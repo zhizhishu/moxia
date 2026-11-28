@@ -99,13 +99,13 @@ function RuleRow({ rule, selected, hasDraft, canMoveUp, canMoveDown, moveDisable
                 selected && 'bg-primary/5 hover:bg-primary/10',
             )}
         >
-            <td className="max-w-0 py-3 pl-4 pr-2 sm:pl-5">
+            <td className="w-full min-w-[14rem] max-w-0 py-3 pl-4 pr-2 sm:pl-5">
                 <div className="flex min-w-0 flex-wrap items-center gap-2">
-                    <span className={cn('min-w-0 truncate text-sm font-semibold', !rule.enabled && 'text-muted-foreground')}>{rule.name}</span>
+                    <span title={rule.name} className={cn('min-w-0 truncate text-sm font-semibold', !rule.enabled && 'text-muted-foreground')}>{rule.name}</span>
                     {hasDraft ? <Badge variant="outline" className="shrink-0 border-amber-500/50 text-amber-600">未保存</Badge> : null}
                 </div>
                 {preview ? (
-                    <div className={cn('mt-0.5 truncate text-xs', rule.enabled ? 'text-muted-foreground' : 'text-muted-foreground/60 line-through decoration-muted-foreground/40')}>
+                    <div title={preview} className={cn('mt-0.5 truncate text-xs', rule.enabled ? 'text-muted-foreground' : 'text-muted-foreground/60 line-through decoration-muted-foreground/40')}>
                         {preview}
                     </div>
                 ) : (
