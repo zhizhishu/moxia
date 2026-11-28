@@ -1,0 +1,233 @@
+import { useMemo } from 'react';
+import type { APIKey, UpdateAPIKeyRequest } from './apikey';
+import { useSettingList } from './setting';
+
+// 发上游前风控审查（request_audit 设置）的前端形状。
+// 设置值是一段 JSON，后端 internal/relay/requestaudit.Config 只认 enabled / channel_id / rules，
+// 校验口径在 ParseConfig（规则 id 唯一非空、instructions 非空、action ∈ {block,warn}、threshold ∈ (0,1]），
+// 这里逐条照抄，前端只做输入辅助与早失败提示，最终判官仍是后端 Validate。
+//
+// 注意（口径差，落地时别假装已经生效）：
+//   - relay 现在把决策模型写死成 gpt-6-luna（internal/relay/request_audit_hook.go 的 outcome 调用），
+//     Config 没有 model 字段；
+//   - 没有「默认阈值」（阈值只存在每条规则上）和「每天上限」字段。
+// 这三项照原型的卡片写进同一个 JSON（model / threshold / daily_cap）。多出来的键后端 Unmarshal 时忽略、
+// 设置值本身原样保存，所以不会报错也不会生效——等后端加字段就能直接用，页面上一句话说明这个状态。
+
+/** 设置键：与 internal/model/setting.go 的 SettingKeyRequestAudit 一致。 */
+export const REQUEST_AUDIT_SETTING_KEY = 'request_audit';
+
+/** 规则阈值默认值：与 requestaudit.Rule.UnmarshalJSON 的默认 0.8 一致。 */
+export const DEFAULT_REQUEST_AUDIT_THRESHOLD = 0.8;
+
+/** relay 目前固定使用的决策模型（Config 还没有 model 字段）。 */
+export const REQUEST_AUDIT_FIXED_MODEL = 'gpt-6-luna';
+
+export type RequestAuditAction = 'block' | 'warn';
+
+/** 一条审查规则：字段与 internal/relay/requestaudit.Rule 的 JSON tag 逐字对齐。 */
+export type RequestAuditRule = {
+    id: string;
+    name: string;
+    enabled: boolean;
+    instructions: string;
+    action: RequestAuditAction;
+    threshold: number;
+};
+
+/** 整份审查配置：enabled / channel_id / rules 是三段真字段，后三项是目前只会被存下来的扩展键。 */
+export type RequestAuditConfig = {
+    enabled: boolean;
+    channel_id: number;
+    rules: RequestAuditRule[];
+    /** 决策模型（后端暂无字段，relay 仍固定 REQUEST_AUDIT_FIXED_MODEL）。 */
+    model: string;
+    /** 默认阈值，0 = 用每条规则自己的阈值（后端暂无字段）。 */
+    threshold: number;
+    /** 每天审查上限，0 = 不限（后端暂无字段）。 */
+    daily_cap: number;
+};
+
+export function blankRequestAuditRule(index = 1): RequestAuditRule {
+    return {
+        id: `r${index}`,
+        name: '',
+        enabled: true,
+        instructions: '',
+        action: 'block',
+        threshold: DEFAULT_REQUEST_AUDIT_THRESHOLD,
+    };
+}
+
+export function blankRequestAuditConfig(): RequestAuditConfig {
+    return { enabled: false, channel_id: 0, rules: [], model: '', threshold: 0, daily_cap: 0 };
+}
+
+function finiteOr(value: unknown, fallback: number): number {
+    const n = typeof value === 'number' ? value : Number(value);
+    return Number.isFinite(n) ? n : fallback;
+}
+
+/** 规则里 action 只认 block / warn，其它值按后端默认（block）读，避免脏数据让整页崩。 */
+function normalizeAction(value: unknown): RequestAuditAction {
+    return value === 'warn' ? 'warn' : 'block';
+}
+
+/**
+ * 解析设置值。空串 = 全关（后端 ParseConfig 同口径）；坏 JSON 也要能把页面画出来，
+ * 所以带上 error 一起返回，页面据此提示「设置值不是合法 JSON」而不是白屏。
+ */
+export function parseRequestAuditConfig(raw: string): { config: RequestAuditConfig; error: string | null } {
+    const blank = blankRequestAuditConfig();
+    if (!raw || !raw.trim()) return { config: blank, error: null };
+    let parsed: unknown;
+    try {
+        parsed = JSON.parse(raw);
+    } catch (error) {
+        return { config: blank, error: (error as Error | null)?.message ?? 'invalid JSON' };
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return { config: blank, error: 'not an object' };
+    }
+    const record = parsed as Record<string, unknown>;
+    const rawRules = Array.isArray(record.rules) ? record.rules : [];
+    const rules: RequestAuditRule[] = rawRules.map((item, index) => {
+        const rule = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
+        return {
+            id: typeof rule.id === 'string' ? rule.id : '',
+            name: typeof rule.name === 'string' ? rule.name : '',
+            // Rule.UnmarshalJSON 的默认是 enabled=true：字段缺省时算启用。
+            enabled: rule.enabled !== false,
+            instructions: typeof rule.instructions === 'string' ? rule.instructions : '',
+            action: normalizeAction(rule.action),
+            threshold: finiteOr(rule.threshold, DEFAULT_REQUEST_AUDIT_THRESHOLD) || DEFAULT_REQUEST_AUDIT_THRESHOLD,
+        };
+    });
+    return {
+        config: {
+            enabled: record.enabled === true,
+            channel_id: finiteOr(record.channel_id, 0),
+            rules,
+            model: typeof record.model === 'string' ? record.model : '',
+            threshold: finiteOr(record.threshold, 0),
+            daily_cap: finiteOr(record.daily_cap, 0),
+        },
+        error: null,
+    };
+}
+
+/** 存回设置里：只写约定的键，顺序固定，方便人肉看 diff。 */
+export function serializeRequestAuditConfig(config: RequestAuditConfig): string {
+    return JSON.stringify({
+        enabled: config.enabled,
+        channel_id: config.channel_id,
+        model: config.model,
+        threshold: config.threshold,
+        daily_cap: config.daily_cap,
+        rules: config.rules.map((rule) => ({
+            id: rule.id.trim(),
+            name: rule.name.trim(),
+            enabled: rule.enabled,
+            instructions: rule.instructions,
+            action: rule.action,
+            threshold: rule.threshold,
+        })),
+    });
+}
+
+/** 规则表 / 弹窗里显示的动作与阈值。 */
+export type RequestAuditRuleProblem = 'needId' | 'dupId' | 'needInstructions' | 'badThreshold';
+
+/**
+ * 保存前校验，口径同后端 ParseConfig。返回问题代码（页面翻译成白话），null = 可以保存。
+ * `others` 是除这一条以外的规则：id 只是「和别的规则撞上」才算重复，改名不算。
+ */
+export function requestAuditRuleProblem(rule: RequestAuditRule, others: RequestAuditRule[]): RequestAuditRuleProblem | null {
+    const id = rule.id.trim();
+    if (!id) return 'needId';
+    if (others.some((other) => other.id.trim() === id)) return 'dupId';
+    if (!rule.instructions.trim()) return 'needInstructions';
+    if (!(rule.threshold > 0 && rule.threshold <= 1)) return 'badThreshold';
+    return null;
+}
+
+/** 读 request_audit 设置：整份配置 + 解析错误 + 加载态。 */
+export function useRequestAuditSetting() {
+    const { data: settings = [], isLoading } = useSettingList();
+    const raw = useMemo(
+        () => settings.find((setting) => setting.key === REQUEST_AUDIT_SETTING_KEY)?.value ?? '',
+        [settings],
+    );
+    const parsed = useMemo(() => parseRequestAuditConfig(raw), [raw]);
+    return { raw, config: parsed.config, error: parsed.error, isLoading };
+}
+
+/** 只改审查开关 / 阈值，其它字段按原值回传。 */
+export type APIKeyAuditPatch = { request_audit?: boolean; request_audit_threshold?: number };
+
+/**
+ * POST /api/v1/apikey/update 要整行体（后端 model.APIKey 直接 Save，没发的字段会被清零），
+ * 所以按列表里的原值拼一份完整 body；不带 access_plan_ids —— 后端只在带了方案时才动方案，
+ * 这里改审查不该顺手重写别人的方案。
+ */
+export function apiKeyAuditBody(key: APIKey, patch: APIKeyAuditPatch): UpdateAPIKeyRequest {
+    return {
+        id: key.id,
+        name: key.name,
+        user_id: key.user_id,
+        enabled: key.enabled,
+        expire_at: key.expire_at ?? 0,
+        max_cost: key.max_cost ?? 0,
+        supported_models: key.supported_models ?? '',
+        endpoint_families: key.endpoint_families ?? null,
+        request_audit: patch.request_audit ?? key.request_audit ?? false,
+        request_audit_threshold: patch.request_audit_threshold ?? key.request_audit_threshold ?? 0,
+    };
+}
+
+// ── 拦截记录 / 审查费用：后端还没有查询接口，下面只有形状，没有接线 ──
+//
+// 需要的接口（建议）：
+//   GET /api/v1/request-audit/records
+//       query: page(1 起) / page_size(默认 20) / verdict(all|block|warn|pass|unaudited) /
+//              api_key_id / rule_id / q(搜 Key 名或规则名) / from / to(RFC3339 或 Unix 秒)
+//       resp : { total: number; items: RequestAuditRecord[] }
+//   字段直接取 internal/model/request_audit_record.go 的 JSON tag：
+//       id / created_at / api_key_id / channel_id / audit_model / duration_ms / called /
+//       input_tokens / verdict(pass|block|unaudited) / rules_hit(逗号串) / max_score /
+//       cost_state / reason / sample_text(只在拦截时存)。
+//   GET /api/v1/request-audit/cost?days=7&group_by=day|key
+//       resp : { cards: { calls, input_tokens, output_tokens, cost, blocked, warned },
+//                rows: [{ date? | api_key_id?, calls, input_tokens, output_tokens, cost, blocked, warned }] }
+// 两张表都只读、都要求 AdminOnly（和 setting / apikey 一样）。在接口到位之前，页面用空态 + 说明占位。
+
+/** 一条拦截记录（形状按 request_audit_records 表的 JSON tag 预写，接口到位后直接用）。 */
+export type RequestAuditRecord = {
+    id: number;
+    created_at: string;
+    api_key_id: number;
+    api_key_name?: string;
+    channel_id: number;
+    audit_model: string;
+    duration_ms: number;
+    called: boolean;
+    input_tokens: number;
+    verdict: 'pass' | 'block' | 'unaudited';
+    rules_hit?: string;
+    max_score?: number;
+    reason?: string;
+    sample_text?: string;
+};
+
+/** 拦截记录分页返回（接口到位后 page/page_size 直接传）。 */
+export type RequestAuditRecordPage = { total: number; items: RequestAuditRecord[] };
+
+/** 审查费用卡（按天 / 按 Key 两个视角共用同一个形状）。 */
+export type RequestAuditCost = {
+    calls: number;
+    input_tokens: number;
+    output_tokens: number;
+    cost: number;
+    blocked: number;
+    warned: number;
+};

@@ -20,7 +20,7 @@ test('real Usage follows dashboard and remains available to both roles', () => {
     assert.deepEqual([...config.USER_ROUTE_IDS], ['home', 'usage', 'key', 'log', 'mcp']);
     // ADMIN_ROUTE_IDS 跟着管理员侧栏的分组顺序走（ADMIN_NAV_GROUPS 各组按序拼接，18bd520f 重排过）：
     // 权限集合一字不变，只是顺序换了。
-    assert.deepEqual([...config.ADMIN_ROUTE_IDS], ['home', 'dashboard', 'usage', 'user', 'key', 'access-plan', 'model', 'channel', 'redact', 'migration', 'mcp', 'prompt', 'audit', 'log', 'setting']);
+    assert.deepEqual([...config.ADMIN_ROUTE_IDS], ['home', 'dashboard', 'usage', 'user', 'key', 'access-plan', 'model', 'channel', 'redact', 'migration', 'mcp', 'prompt', 'audit', 'risk-audit', 'log', 'setting']);
 });
 
 test('routesForRole keeps the role order for the mobile bottom bar, not the ROUTES declaration order', () => {

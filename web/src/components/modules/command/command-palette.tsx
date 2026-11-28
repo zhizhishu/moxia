@@ -91,6 +91,7 @@ export function CommandPalette() {
             migration: ['迁移', '导入导出', 'migration', 'import', 'export', 'backup'],
             prompt: ['提示词', '提示词管理', 'prompt', 'prompts'],
             audit: ['检测', '审计', '模型检测', '模型审计', '真假', '线索', 'audit', 'probe'],
+            'risk-audit': ['风控', '风控审查', '审查', '拦截记录', 'risk audit', 'request audit', 'audit record'],
             log: ['日志', '请求日志', 'log', 'logs'],
             setting: ['设置', '系统设置', 'setting', 'settings', 'config'],
         };

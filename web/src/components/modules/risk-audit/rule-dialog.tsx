@@ -1,0 +1,237 @@
+'use client';
+
+import { useState, type ReactNode } from 'react';
+import { Check, Loader2, Trash2, X } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import {
+    DEFAULT_REQUEST_AUDIT_THRESHOLD,
+    requestAuditRuleProblem,
+    type RequestAuditAction,
+    type RequestAuditRule,
+} from '@/api/endpoints/request-audit';
+import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
+import { Switch } from '@/components/ui/switch';
+import { HelpTip, Seg, btn, btnDanger, btnPrimary, chip, chipOn } from '@/components/modules/user/components/ui-bits';
+import { cn } from '@/lib/utils';
+
+// 审查规则编辑（稿 06）：规则表行点击弹出的居中弹窗。
+// 字段严格对齐 internal/relay/requestaudit.Rule：id / name / enabled / instructions / action / threshold，
+// 结构化表单、不手写 JSON；校验口径同后端 ParseConfig（id 唯一非空、instructions 非空、
+// action ∈ {block,warn}、threshold ∈ (0,1]），服务端 Validate 仍是最终判官。
+
+const THRESHOLD_PRESETS = [0.7, 0.8, 0.85, 0.9];
+
+const inputCls = 'h-9 w-full rounded-xl border border-input bg-background px-3 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring';
+
+function Field({ label, tip, hint, right, children }: {
+    label: string;
+    tip?: string;
+    hint?: string;
+    right?: ReactNode;
+    children: ReactNode;
+}) {
+    return (
+        <div className="min-w-0">
+            <div className="mb-1.5 flex items-center gap-1 text-xs font-medium text-muted-foreground">
+                {label}
+                {tip ? <HelpTip content={tip} /> : null}
+                {right ? <span className="ml-auto font-normal">{right}</span> : null}
+            </div>
+            {children}
+            {hint ? <div className="mt-1.5 text-[11px] leading-5 text-muted-foreground">{hint}</div> : null}
+        </div>
+    );
+}
+
+export function RuleDialog({ mode, rule, others, saving, onSave, onDelete, onClose }: {
+    mode: 'create' | 'edit';
+    /** 打开时的初值（编辑=现有规则，新建=blankRequestAuditRule）。 */
+    rule: RequestAuditRule;
+    /** 除这一条以外的规则：id 查重只看它们。 */
+    others: RequestAuditRule[];
+    saving: boolean;
+    onSave: (next: RequestAuditRule) => void;
+    onDelete: () => void;
+    onClose: () => void;
+}) {
+    const t = useTranslations('riskAudit');
+    const td = useTranslations('riskAudit.ruleDialog');
+    const [draft, setDraft] = useState<RequestAuditRule>(rule);
+    const [confirmDelete, setConfirmDelete] = useState(false);
+    // 阈值单独存原文：直接钳位数字态会在敲 "0.8" 的中间态（"0."）误判成非法。
+    const [thresholdText, setThresholdText] = useState(rule.threshold > 0 ? String(rule.threshold) : '');
+    const set = (patch: Partial<RequestAuditRule>) => setDraft((current) => ({ ...current, ...patch }));
+    const parsedThreshold = Number.parseFloat(thresholdText);
+    const value: RequestAuditRule = { ...draft, threshold: Number.isFinite(parsedThreshold) ? parsedThreshold : 0 };
+    const problem = requestAuditRuleProblem(value, others);
+    const thresholdOk = value.threshold > 0 && value.threshold <= 1;
+
+    const submit = () => {
+        if (problem) return;
+        onSave({
+            ...value,
+            id: value.id.trim(),
+            name: value.name.trim(),
+            instructions: value.instructions,
+        });
+    };
+
+    return (
+        <Dialog open onOpenChange={(next) => { if (!next) onClose(); }}>
+            <DialogContent
+                showCloseButton={false}
+                aria-describedby={undefined}
+                className="top-0 right-0 bottom-0 left-0 m-auto flex h-fit max-h-[calc(100dvh-1rem)] w-[calc(100vw-1rem)] max-w-full translate-none flex-col gap-0 overflow-hidden rounded-3xl border-border bg-card p-0 sm:max-h-[calc(100dvh-3rem)] sm:max-w-[720px]"
+            >
+                <div className="flex shrink-0 items-start justify-between gap-3 border-b border-border px-4 py-4 sm:px-5">
+                    <div className="min-w-0">
+                        <DialogTitle className="flex min-w-0 flex-wrap items-center gap-2">
+                            <span className="min-w-0 truncate text-lg font-semibold">{value.name.trim() || td('createTitle')}</span>
+                            <span className={cn(
+                                'shrink-0 rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap',
+                                value.action === 'warn' ? 'bg-amber-500/15 text-amber-700 dark:text-amber-400' : 'bg-destructive/10 text-destructive',
+                            )}>
+                                {value.action === 'warn' ? t('rules.warn') : t('rules.block')}
+                            </span>
+                            <span className={cn(
+                                'shrink-0 rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap',
+                                value.enabled ? 'bg-primary/15 text-primary' : 'bg-muted text-muted-foreground',
+                            )}>
+                                {value.enabled ? td('enabledOn') : td('enabledOff')}
+                            </span>
+                        </DialogTitle>
+                        <div className="mt-1 truncate text-xs text-muted-foreground">
+                            {mode === 'edit' ? `#${rule.id}` : td('createHint')}
+                        </div>
+                    </div>
+                    <button type="button" aria-label={td('close')} onClick={onClose} className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground">
+                        <X className="size-4" />
+                    </button>
+                </div>
+
+                <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:px-5">
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:items-start">
+                        <Field label={td('name')}>
+                            <input
+                                className={inputCls}
+                                value={draft.name}
+                                maxLength={60}
+                                onChange={(event) => set({ name: event.target.value })}
+                                placeholder={td('namePh')}
+                                aria-label={td('name')}
+                            />
+                        </Field>
+                        <Field label={td('id')} tip={td('idTip')} hint={td('idHint')}>
+                            <input
+                                className={cn(inputCls, 'font-mono')}
+                                value={draft.id}
+                                maxLength={32}
+                                onChange={(event) => set({ id: event.target.value })}
+                                placeholder="r1"
+                                aria-label={td('id')}
+                            />
+                        </Field>
+                    </div>
+
+                    <div className="mt-4">
+                        <Field
+                            label={td('instructions')}
+                            tip={td('instructionsTip')}
+                            hint={td('instructionsHint')}
+                            right={<span className="tabular-nums">{value.instructions.length} {td('chars')}</span>}
+                        >
+                            <textarea
+                                value={value.instructions}
+                                onChange={(event) => set({ instructions: event.target.value })}
+                                placeholder={td('instructionsPh')}
+                                aria-label={td('instructions')}
+                                className="min-h-32 w-full rounded-xl border border-border bg-background px-3 py-2.5 text-sm leading-6 text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                            />
+                        </Field>
+                    </div>
+
+                    <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 sm:items-start">
+                        <Field label={td('action')} hint={td('actionHint')}>
+                            <Seg
+                                value={value.action}
+                                onChange={(action) => set({ action })}
+                                className="w-full"
+                                itemClassName="flex-1"
+                                options={[
+                                    { value: 'block' as RequestAuditAction, label: t('rules.block') },
+                                    { value: 'warn' as RequestAuditAction, label: t('rules.warn') },
+                                ]}
+                            />
+                        </Field>
+                        <Field label={td('threshold')} tip={td('thresholdTip')} hint={td('thresholdHint')}>
+                            <div className="flex items-center gap-2">
+                                <input
+                                    type="number"
+                                    min={0}
+                                    max={1}
+                                    step={0.05}
+                                    value={thresholdText}
+                                    onChange={(event) => setThresholdText(event.target.value)}
+                                    aria-label={td('threshold')}
+                                    className={cn(inputCls, 'w-24 tabular-nums', !thresholdOk && 'border-destructive')}
+                                />
+                                <span className="text-xs text-muted-foreground">{td('thresholdUnit')}</span>
+                            </div>
+                            <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                                {THRESHOLD_PRESETS.map((preset) => (
+                                    <button
+                                        key={preset}
+                                        type="button"
+                                        onClick={() => setThresholdText(String(preset))}
+                                        aria-pressed={value.threshold === preset}
+                                        className={cn(chip, 'h-7 tabular-nums', value.threshold === preset && chipOn)}
+                                    >
+                                        {preset.toFixed(2)}
+                                    </button>
+                                ))}
+                                <button
+                                    type="button"
+                                    onClick={() => setThresholdText(String(DEFAULT_REQUEST_AUDIT_THRESHOLD))}
+                                    className={cn(chip, 'h-7', value.threshold === DEFAULT_REQUEST_AUDIT_THRESHOLD && chipOn)}
+                                >
+                                    {td('thresholdDefault')}
+                                </button>
+                            </div>
+                        </Field>
+                    </div>
+
+                    <label className="mt-4 flex items-center gap-3 rounded-2xl border border-border/70 bg-muted/20 px-4 py-3">
+                        <div className="min-w-0 flex-1">
+                            <div className="text-sm font-medium">{td('enabled')}</div>
+                            <div className="text-xs text-muted-foreground">{td('enabledHint')}</div>
+                        </div>
+                        <Switch checked={value.enabled} onCheckedChange={(enabled) => set({ enabled })} aria-label={td('enabled')} />
+                    </label>
+
+                    {problem ? <span role="alert" className="mt-2 inline-block text-xs font-medium text-destructive">{td(`problem.${problem}`)}</span> : null}
+                </div>
+
+                <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border bg-card px-4 py-3 sm:px-5">
+                    {mode === 'edit' ? (
+                        <button
+                            type="button"
+                            className={btnDanger}
+                            disabled={saving}
+                            onClick={confirmDelete ? () => { setConfirmDelete(false); onDelete(); } : () => setConfirmDelete(true)}
+                            aria-label={confirmDelete ? td('confirmDelete') : td('delete')}
+                            title={confirmDelete ? td('confirmDelete') : td('deleteHint')}
+                        >
+                            <Trash2 className="size-4" />
+                            {confirmDelete ? td('confirmDelete') : td('delete')}
+                        </button>
+                    ) : null}
+                    <button type="button" className={cn(btn, 'ml-auto')} onClick={onClose}>{td('cancel')}</button>
+                    <button type="button" className={btnPrimary} disabled={saving || Boolean(problem)} onClick={submit}>
+                        {saving ? <Loader2 className="size-4 animate-spin" /> : <Check className="size-4" />}
+                        {td('save')}
+                    </button>
+                </div>
+            </DialogContent>
+        </Dialog>
+    );
+}

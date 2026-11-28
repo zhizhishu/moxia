@@ -1,7 +1,7 @@
 import { lazyWithPreload } from './lazy-with-preload';
 import { lazy, ComponentType } from 'react';
 import type { LucideIcon } from 'lucide-react';
-import { BadgeDollarSign, ChartColumn, Home, Radio, Settings, Logs, KeyRound, Users, GitBranch, MessageSquareText, Database, Shield, EyeOff, LayoutDashboard, Plug } from 'lucide-react';
+import { BadgeDollarSign, ChartColumn, Home, Radio, Settings, Logs, KeyRound, Users, GitBranch, MessageSquareText, Database, ScanEye, Shield, EyeOff, LayoutDashboard, Plug } from 'lucide-react';
 
 export type LazyComponent = ReturnType<typeof lazy> & {
     preload: () => Promise<{ default: ComponentType<Record<string, never>> }>
@@ -26,6 +26,7 @@ const Setting_Module = lazyWithPreload(() => import('@/components/modules/settin
 const Key_Module = lazyWithPreload(() => import('@/components/modules/key').then(m => ({ default: m.Key })));
 const Prompt_Module = lazyWithPreload(() => import('@/components/modules/prompt').then(m => ({ default: m.PromptManagement })));
 const Audit_Module = lazyWithPreload(() => import('@/components/modules/model-audit').then(m => ({ default: m.ModelAudit })));
+const RiskAudit_Module = lazyWithPreload(() => import('@/components/modules/risk-audit').then(m => ({ default: m.RiskAudit })));
 const User_Module = lazyWithPreload(() => import('@/components/modules/user').then(m => ({ default: m.UserManagement })));
 const MCP_Module = lazyWithPreload(() => import('@/components/modules/mcp').then(m => ({ default: m.MCP })));
 const Usage_Module = lazyWithPreload(() => import('@/components/modules/usage').then(m => ({ default: m.Usage })));
@@ -44,6 +45,7 @@ export const ROUTES: RouteConfig[] = [
     { id: 'mcp', label: 'MCP', icon: Plug, component: MCP_Module },
     { id: 'prompt', label: 'Prompt', icon: MessageSquareText, component: Prompt_Module },
     { id: 'audit', label: 'Audit', icon: Shield, component: Audit_Module },
+    { id: 'risk-audit', label: 'Risk Audit', icon: ScanEye, component: RiskAudit_Module },
     { id: 'log', label: 'Log', icon: Logs, component: Log_Module },
     { id: 'setting', label: 'Setting', icon: Settings, component: Setting_Module },
 ];
@@ -54,7 +56,7 @@ export const CONTENT_MAP = ROUTES.reduce((acc, route) => {
 }, {} as Record<string, LazyComponent>);
 
 // 'dashboard'（仪表盘）只给管理员：它的接口是全站口径、AdminOnly。
-export const ADMIN_ROUTE_IDS = ['home', 'dashboard', 'usage', 'user', 'key', 'access-plan', 'model', 'channel', 'redact', 'migration', 'mcp', 'prompt', 'audit', 'log', 'setting'] as const;
+export const ADMIN_ROUTE_IDS = ['home', 'dashboard', 'usage', 'user', 'key', 'access-plan', 'model', 'channel', 'redact', 'migration', 'mcp', 'prompt', 'audit', 'risk-audit', 'log', 'setting'] as const;
 export const USER_ROUTE_IDS = ['home', 'usage', 'key', 'log', 'mcp'] as const;
 
 export function routeIdsForRole(role?: string | null) {
@@ -85,7 +87,7 @@ export const ADMIN_NAV_GROUPS: readonly NavGroupConfig[] = [
     { labelKey: 'groupOverview', routeIds: ['home', 'dashboard', 'usage'] },
     { labelKey: 'groupAccess', routeIds: ['user', 'key', 'access-plan', 'model'] },
     { labelKey: 'groupUpstream', routeIds: ['channel', 'redact', 'migration', 'mcp'] },
-    { labelKey: 'groupControl', routeIds: ['prompt', 'audit', 'log'] },
+    { labelKey: 'groupControl', routeIds: ['prompt', 'audit', 'risk-audit', 'log'] },
     { labelKey: 'groupSetting', routeIds: ['setting'] },
 ];
 export function navGroupsForRole(role?: string | null): readonly NavGroupConfig[] | null { return role === 'admin' ? ADMIN_NAV_GROUPS : null; }

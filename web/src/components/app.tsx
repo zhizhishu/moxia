@@ -227,6 +227,27 @@ export function AppContainer() {
                             );
                             break;
                         }
+                        case 'risk-audit': {
+                            prefetches.push(
+                                queryClient.prefetchQuery({
+                                    queryKey: ['settings', 'list'],
+                                    queryFn: async () => apiClient.get('/api/v1/setting/list'),
+                                })
+                            );
+                            prefetches.push(
+                                queryClient.prefetchQuery({
+                                    queryKey: ['channels', 'list'],
+                                    queryFn: async () => apiClient.get('/api/v1/channel/list'),
+                                })
+                            );
+                            prefetches.push(
+                                queryClient.prefetchQuery({
+                                    queryKey: ['apikeys', 'list'],
+                                    queryFn: async () => apiClient.get('/api/v1/apikey/list'),
+                                })
+                            );
+                            break;
+                        }
                         case 'audit': {
                             prefetches.push(
                                 queryClient.prefetchQuery({
