@@ -32,14 +32,19 @@ package modeltest
 //   4. codex 探测保留 instructions + 工具 —— 直测链路保留探针自己的 instructions 与
 //      4 个精简工具，正式整装按 CLI 形状补完整工具表（runner-unify-refs-1129.md 4.2
 //      的 ①②③：instructions、tools、text.verbosity）。
+//   5. 正式整装替非 CLI 调用方补 Claude-CLI 形状字段 —— thinking.type=adaptive /
+//      thinking.display、context_management.edits、safeguards 只在正式整装注入
+//      （relay/claude_shape_body.go ensureClaudeCLIShapeTopLevelKeys），直测链路不注入。
+//      【Hark 11-29 批：白名单第 5 条，只记现状；unify-base-1129 拆底座时收回——
+//      届时两条路走同一条出站编排，这些子树差异消失，本条必须删。】
 //
 // 白名单条目的写法：每条都带理由，逐条列在对应 case 的 allow 里（超出用户原话字面的
 // 只有 responses 的 $.text —— 依据是 runner-unify-refs-1129.md 4.2 ③ 把
 // text.verbosity 明确列为已知差异；要不要长期允许请主管拍板，删一行就变红）。
-// 反过来，正式整装替非 CLI 调用方补的 Claude CLI 顶层成员（thinking / output_config /
+// 正式整装替非 CLI 调用方补的 Claude CLI 顶层成员（thinking / output_config /
 // context_management / safeguards，见 relay/claude_shape_body.go 的
-// ensureClaudeCLIShapeTopLevelKeys）**故意不列白名单**：它们是本基线要暴露的真实差异，
-// 不是用户批过的"故意差异"。
+// ensureClaudeCLIShapeTopLevelKeys）曾经故意不列白名单以暴露真实差异；Hark 11-29
+// 批为白名单第 5 条（见上），anthropic-claude 用例按整棵子树放过，拆底座时收回。
 //
 // 逐请求随机标识（会话 id / 轮次 id / 时间戳）：两条路都是"每次请求现场生成"，
 // 真实 CLI 本身也每次都不同，值没法比；这里只把 uuid 与轮次时间戳归一化掉，
@@ -223,6 +228,9 @@ func packingParityCases() []packingParityCase {
 			clientKeyOrder: true,
 			allow: []packingParityAllowance{
 				{path: "$.max_tokens", reason: "白名单第 1 条：探测固定 budget 64000（正式整装透传调用方的 32000）"},
+				{path: "$.thinking", reason: "白名单第 5 条：正式整装补 Claude-CLI 形状字段（adaptive/display），拆底座时收回"},
+				{path: "$.context_management", reason: "白名单第 5 条：正式整装补 context_management.edits，拆底座时收回"},
+				{path: "$.safeguards", reason: "白名单第 5 条：正式整装补 safeguards 分类器上下文，拆底座时收回"},
 			},
 		},
 		{
