@@ -229,6 +229,7 @@ func packingParityCases() []packingParityCase {
 			allow: []packingParityAllowance{
 				{path: "$.max_tokens", reason: "白名单第 1 条：探测固定 budget 64000（正式整装透传调用方的 32000）"},
 				{path: "$.thinking", reason: "白名单第 5 条：正式整装补 Claude-CLI 形状字段（adaptive/display），拆底座时收回"},
+				{path: "$.output_config", reason: "白名单第 5 条同族：正式整装补 output_config.effort（同属 ensureClaudeCLIShapeTopLevelKeys 的 CLI 形状字段），拆底座时收回"},
 				{path: "$.context_management", reason: "白名单第 5 条：正式整装补 context_management.edits，拆底座时收回"},
 				{path: "$.safeguards", reason: "白名单第 5 条：正式整装补 safeguards 分类器上下文，拆底座时收回"},
 			},
