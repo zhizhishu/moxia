@@ -117,9 +117,10 @@ test('管理UI只改普通提示词配置、草稿不丢且含管理者专用范
     assert.match(editor, /\{ value: 'include', label: '只在这些' \}/);
     assert.match(editor, /\{ value: 'exclude', label: '除了这些' \}/);
     assert.match(editor, /channel_ids: current\.channel_ids\.includes\(channel\.id\)/);
-    // 渠道分组/折叠能力仍可用（数据源还在 prompt-ui-state），列表也能按渠道筛规则。
+    // 渠道分组/折叠能力仍可用（数据源还在 prompt-ui-state）；规则表的筛选是状态 tabs + 搜索。
     assert.deepEqual(groupChannelsByType([{ id: 2, type: 2 }, { id: 1, type: 2 }]).map((group) => group.type), [2]);
-    assert.match(list, /promptRuleChannelAllows\(rule, channelFilter\)/);
+    assert.match(list, /matchesRuleSearch\(query, rule\)/, '表里仍按搜索词筛');
+    assert.match(list, /status === 'on' \? rule\.enabled : !rule\.enabled/, '顶行分段 tabs 按启用状态筛');
     // 合并预览走独立面板，命中与合并文本都由后端 /preview 算（前端不自拼、不重排）。
     assert.match(source, /<MergePreview/);
     assert.match(preview, /usePreviewPromptRules\(/);

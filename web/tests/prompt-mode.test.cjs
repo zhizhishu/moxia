@@ -112,11 +112,12 @@ test('提示词页主屏只留短句，细节放进 ? 里', () => {
     assert.ok(!src.includes('拼接顺序') && !src.includes('<OrderPopover'), '顺序说明搬去合并预览，规则页不再有弹层');
     assert.ok(!/`\$\{planOn\}\+\$\{routeOn\}`/.test(src), '筛选数量只显示一个数');
     assert.ok(!src.includes('方案层 · ') && !src.includes('路由层 · '), '不再有「方案层 · …」「路由层 · …」这种长小标题');
-    // 新主屏：规则卡片列表 + 右侧编辑区；筛选是一排短 chip（「全部 N」+ 范围 chip + 「只看开着的」）。
-    assert.ok(src.includes('<RuleList') && src.includes('<RuleEditor'), '规则页是左列表右编辑');
-    // 宽屏布局：左边列表固定 360px、右边编辑区自适应（a9789da3 排版重做后的形态）。
-    assert.ok(/md:grid-cols-\[360px_minmax\(0,1fr\)\]/.test(src), '宽屏列表 360px 在左、编辑区在右');
-    assert.ok(list.includes('全部 {rules.length}') && list.includes('只看开着的'), '筛选是一排短 chip');
+    // 新主屏（稿 03）：一张白卡 + 通栏规则表，编辑进居中弹窗；筛选是顶行灰色分段 tabs + 搜索。
+    assert.ok(src.includes('<RuleList') && src.includes('<RuleEditor'), '规则页是通栏表格 + 弹窗编辑');
+    assert.ok(src.includes('identitySlot='), '快速模板收进新建规则的弹窗，不再占页顶一块');
+    // 顶行是灰色分段 tabs（全部 / 已启用 / 已关闭）+ 搜索框；范围筛选不再占行。
+    assert.ok(list.includes("value: 'on', label: '已启用'") && list.includes("value: 'off', label: '已关闭'"), '顶行是全部/已启用/已关闭分段 tabs');
+    assert.ok(list.includes('placeholder="搜名字或内容"'), '顶行有搜索框');
     // 叠加顺序只在合并预览里讲，并逐段标注「前面 / 后面 / 客户端」。
     const preview = read('src/components/modules/prompt/merge-preview.tsx');
     assert.ok(preview.includes('usePreviewPromptRules('), '合并预览的命中与合并文本走后端 /preview');

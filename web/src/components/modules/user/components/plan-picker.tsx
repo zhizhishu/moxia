@@ -6,7 +6,8 @@ import type { AccessPlan } from '@/api/endpoints/access-plan';
 import { cn } from '@/lib/utils';
 import { planLabel } from './shared';
 
-// 能用的方案（点选）+ 默认用哪个。至少要留一个；默认必须在选中的里面。
+// 能用的方案（点选）+ 默认用哪个。默认必须在选中的里面。
+// 「至少选一个」不在选的当下即时标红（边选边报红太噪），两个弹窗都在点「保存」时拦一次。
 export function PlanPicker({ plans, value, defaultID, onChange }: {
     plans: AccessPlan[];
     value: number[];
@@ -43,7 +44,6 @@ export function PlanPicker({ plans, value, defaultID, onChange }: {
                     );
                 })}
             </div>
-            {value.length === 0 && <div className="mt-2 text-xs text-destructive">{t('pickOne')}</div>}
             {value.length > 0 && (
                 <div className="mt-3 grid grid-cols-[auto_1fr] items-center gap-3">
                     <div className="text-xs text-muted-foreground">{t('default')}</div>

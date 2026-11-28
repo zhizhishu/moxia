@@ -2230,6 +2230,8 @@
       "dailyLimit": "每天能用（美元）",
       "expire": "到期日",
       "expireTip": "这一天结束时到期。",
+      "expireEmpty": "没设置",
+      "expireClear": "清空",
       "usedToday": "今天已用 {used} / {limit}",
       "clearToday": "清零今天",
       "clearTodayTip": "马上把今天已用改成 0，不用点保存。",
@@ -2597,6 +2599,8 @@
       "viewLogs": "看它最近的请求",
       "requestAudit": "上游前风控审查",
       "requestAuditHint": "发送上游前用决策模型审查请求内容，命中规则按配置警告或拦截",
+      "requestAuditThreshold": "阈值覆盖",
+      "requestAuditThresholdHint": "留空 = 用规则默认 0.8",
       "requestAuditThresholdPh": "阈值覆盖（0~1，空=用规则默认0.8）"
     },
     "guide": {

@@ -1,7 +1,6 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { ArrowRight, BookOpen, Check, Copy, Loader2, Logs, Search, Trash2, X } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { useCopyToClipboard } from '@uidotdev/usehooks';
@@ -16,6 +15,7 @@ import {
 } from '@/api/endpoints/apikey';
 import { useAuthStore, type User, type UserUsageRange } from '@/api/endpoints/user';
 import type { AccessPlan } from '@/api/endpoints/access-plan';
+import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
 import { formatUSD } from '@/components/modules/user/lib/balance-preview';
@@ -87,8 +87,10 @@ function draftFrom(key: APIKey | null, owner: User | undefined, plans: AccessPla
     };
 }
 
-// 右侧宽抽屉：「设置」改这把 Key，「用量」看它花了多少。key=null 时是「新建 Key」。
-// 桌面上两栏：左边是这把 Key 本身（名称、归属、开关、上限、有效期），右边是它能用什么（模型、协议、方案）。
+// 编辑 / 新建 API Key（稿 02）：原来是右侧最宽 960px 的抽屉，现在是 1040px 居中弹窗：
+// 左栏这把 Key 本身（名称、归属、开关、Key、上游前风控审查、能用的协议），
+// 右栏它能用什么（模型、方案），花费上限 + 有效期沉到弹窗底部通栏一条，
+// 底部 删除 Key · 取消 · 保存。key=null 时是「新建 Key」。
 export function KeyDrawer({ open, onOpenChange, apiKey, tab, onTabChange, users, plans, spentOf, onDelete, onGuide, onViewLogs }: {
     open: boolean;
     onOpenChange: (open: boolean) => void;
@@ -103,36 +105,35 @@ export function KeyDrawer({ open, onOpenChange, apiKey, tab, onTabChange, users,
     onViewLogs: (key: APIKey) => void;
 }) {
     return (
-        <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
-            <DialogPrimitive.Portal>
-                <DialogPrimitive.Overlay className="data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 fixed inset-0 z-50 bg-black/40" />
-                <DialogPrimitive.Content
+        <Dialog open={open} onOpenChange={onOpenChange}>
+            {open && (
+                // 居中用 inset-0 + m-auto + h-fit（与用户弹窗、方案页整块编辑弹窗同一套外壳）。
+                <DialogContent
+                    showCloseButton={false}
                     aria-describedby={undefined}
-                    data-key-drawer
-                    className="data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:slide-out-to-right data-[state=open]:slide-in-from-right fixed inset-y-0 right-0 z-50 flex w-full flex-col border-l border-border bg-background shadow-2xl duration-200 sm:w-[600px] lg:w-[min(960px,calc(100vw-12rem))]"
+                    data-key-dialog
+                    className="top-0 right-0 bottom-0 left-0 m-auto flex h-fit max-h-[calc(100dvh-1rem)] w-[calc(100vw-1rem)] max-w-full translate-none flex-col gap-0 overflow-hidden rounded-3xl border-border bg-card p-0 sm:max-h-[calc(100dvh-3rem)] sm:max-w-[min(1040px,calc(100vw-3rem))]"
                 >
-                    {open && (
-                        <DrawerBody
-                            key={apiKey?.id ?? 'new'}
-                            apiKey={apiKey}
-                            tab={apiKey ? tab : 'settings'}
-                            onTabChange={onTabChange}
-                            users={users}
-                            plans={plans}
-                            spentOf={spentOf}
-                            onClose={() => onOpenChange(false)}
-                            onDelete={onDelete}
-                            onGuide={onGuide}
-                            onViewLogs={onViewLogs}
-                        />
-                    )}
-                </DialogPrimitive.Content>
-            </DialogPrimitive.Portal>
-        </DialogPrimitive.Root>
+                    <DialogBody
+                        key={apiKey?.id ?? 'new'}
+                        apiKey={apiKey}
+                        tab={apiKey ? tab : 'settings'}
+                        onTabChange={onTabChange}
+                        users={users}
+                        plans={plans}
+                        spentOf={spentOf}
+                        onClose={() => onOpenChange(false)}
+                        onDelete={onDelete}
+                        onGuide={onGuide}
+                        onViewLogs={onViewLogs}
+                    />
+                </DialogContent>
+            )}
+        </Dialog>
     );
 }
 
-function DrawerBody({ apiKey, tab, onTabChange, users, plans, spentOf, onClose, onDelete, onGuide, onViewLogs }: {
+function DialogBody({ apiKey, tab, onTabChange, users, plans, spentOf, onClose, onDelete, onGuide, onViewLogs }: {
     apiKey: APIKey | null;
     tab: KeyDrawerTab;
     onTabChange: (tab: KeyDrawerTab) => void;
@@ -204,108 +205,120 @@ function DrawerBody({ apiKey, tab, onTabChange, users, plans, spentOf, onClose, 
 
     return (
         <>
-            <DrawerHead apiKey={apiKey} spent={spent} nowSec={nowSec} isAdmin={isAdmin} />
+            <DialogHead apiKey={apiKey} spent={spent} nowSec={nowSec} isAdmin={isAdmin} onClose={onClose} />
             {apiKey && (
-                <div className="flex flex-wrap items-center justify-between gap-2 px-6 pt-4">
+                <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/60 px-6 py-3">
                     <Seg value={tab} onChange={onTabChange} options={[{ value: 'settings', label: t('settings') }, { value: 'usage', label: t('usage') }]} />
                     {tab === 'usage'
                         ? <UsageRangeSeg value={range} onChange={setRange} />
                         : <button type="button" className={cn(btn, 'h-8')} onClick={() => onGuide(apiKey)}><BookOpen className="size-4" />{t('guide')}</button>}
                 </div>
             )}
-            <div className="min-h-0 flex-1 overflow-y-auto px-6 pt-5 pb-6">
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 pt-5 pb-6">
                 {apiKey && tab === 'usage' ? (
                     <KeyUsageTab apiKey={apiKey} range={range} spent={spent} nowSec={nowSec} onViewLogs={() => onViewLogs(apiKey)} />
                 ) : (
-                    <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 lg:items-start">
-                        <div className="space-y-4">
-                            <section className="space-y-3">
-                                <div className={cn('grid grid-cols-1 gap-3', isAdmin && 'sm:grid-cols-2')}>
-                                    <label className="block">
-                                        <div className={label}>{t('name')}</div>
-                                        <input className={inputCls} value={draft.name} maxLength={100} placeholder={t('namePlaceholder')} onChange={(e) => set({ name: e.target.value })} autoFocus={!apiKey} />
-                                    </label>
-                                    {isAdmin && (
+                    <div className="space-y-4">
+                        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 lg:items-start">
+                            <div className="space-y-4">
+                                <section className="space-y-3">
+                                    <div className={cn('grid grid-cols-1 gap-3', isAdmin && 'sm:grid-cols-2')}>
                                         <label className="block">
-                                            <div className={label}>{t('owner')}<HelpTip content={t('ownerTip')} align="end" /></div>
-                                            <select className={inputCls} value={draft.userID ?? ''} onChange={(e) => changeOwner(Number(e.target.value))}>
-                                                {users.map((u) => (
-                                                    <option key={u.id} value={u.id}>{u.username}{u.role === 'admin' ? `（${t('roleAdmin')}）` : ''}</option>
-                                                ))}
-                                            </select>
+                                            <div className={label}>{t('name')}</div>
+                                            <input className={inputCls} value={draft.name} maxLength={100} placeholder={t('namePlaceholder')} onChange={(e) => set({ name: e.target.value })} autoFocus={!apiKey} />
                                         </label>
-                                    )}
-                                </div>
-                                <label className="flex items-center gap-3 rounded-2xl border border-border/70 bg-muted/20 px-4 py-3">
-                                    <div className="min-w-0 flex-1">
-                                        <div className="text-sm font-medium">{draft.enabled ? t('enabledOn') : t('enabledOff')}</div>
-                                        <div className="text-xs text-muted-foreground">{t('enabledHint')}</div>
+                                        {isAdmin && (
+                                            <label className="block">
+                                                <div className={label}>{t('owner')}<HelpTip content={t('ownerTip')} align="end" /></div>
+                                                <select className={inputCls} value={draft.userID ?? ''} onChange={(e) => changeOwner(Number(e.target.value))}>
+                                                    {users.map((u) => (
+                                                        <option key={u.id} value={u.id}>{u.username}{u.role === 'admin' ? `（${t('roleAdmin')}）` : ''}</option>
+                                                    ))}
+                                                </select>
+                                            </label>
+                                        )}
                                     </div>
-                                    <Switch checked={draft.enabled} onCheckedChange={(enabled) => set({ enabled })} />
-                                </label>
-                                {apiKey && <KeyLine value={apiKey.api_key} />}
-                                <label className="flex items-center gap-3 rounded-2xl border border-border/70 bg-muted/20 px-4 py-3">
-                                    <div className="min-w-0 flex-1">
-                                        <div className="text-sm font-medium">{t('requestAudit')}</div>
-                                        <div className="text-xs text-muted-foreground">{t('requestAuditHint')}</div>
+                                    <label className="flex items-center gap-3 rounded-2xl border border-border/70 bg-muted/20 px-4 py-3">
+                                        <div className="min-w-0 flex-1">
+                                            <div className="text-sm font-medium">{draft.enabled ? t('enabledOn') : t('enabledOff')}</div>
+                                            <div className="text-xs text-muted-foreground">{t('enabledHint')}</div>
+                                        </div>
+                                        <Switch checked={draft.enabled} onCheckedChange={(enabled) => set({ enabled })} />
+                                    </label>
+                                    {apiKey && <KeyLine value={apiKey.api_key} />}
+                                    <div className="rounded-2xl border border-border/70 bg-muted/20 px-4 py-3">
+                                        <div className="flex items-center gap-3">
+                                            <div className="min-w-0 flex-1">
+                                                <div className="text-sm font-medium">{t('requestAudit')}</div>
+                                                <div className="text-xs text-muted-foreground">{t('requestAuditHint')}</div>
+                                            </div>
+                                            <Switch checked={draft.requestAudit} onCheckedChange={(requestAudit) => set({ requestAudit })} />
+                                        </div>
+                                        {draft.requestAudit && (
+                                            <div className="mt-2.5 flex items-center gap-2">
+                                                <span className="shrink-0 text-xs text-muted-foreground">{t('requestAuditThreshold')}</span>
+                                                <input
+                                                    type="number" min={0} max={1} step={0.05}
+                                                    value={draft.requestAuditThreshold}
+                                                    onChange={(e) => set({ requestAuditThreshold: e.target.value })}
+                                                    placeholder={t('requestAuditThresholdPh')}
+                                                    aria-label={t('requestAuditThreshold')}
+                                                    className="h-9 w-24 rounded-xl border border-border bg-background px-3 text-sm"
+                                                />
+                                                <span className="text-xs text-muted-foreground">{t('requestAuditThresholdHint')}</span>
+                                            </div>
+                                        )}
                                     </div>
-                                    <Switch checked={draft.requestAudit} onCheckedChange={(requestAudit) => set({ requestAudit })} />
-                                </label>
-                                {draft.requestAudit && (
-                                    <input
-                                        type="number" min={0} max={1} step={0.05}
-                                        value={draft.requestAuditThreshold}
-                                        onChange={(e) => set({ requestAuditThreshold: e.target.value })}
-                                        placeholder={t('requestAuditThresholdPh')}
-                                        aria-label={t('requestAudit')}
-                                        className="w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
-                                    />
-                                )}
-                            </section>
+                                </section>
 
-                            <section className="space-y-4 rounded-2xl border border-border/70 bg-muted/20 p-4">
+                                <FamiliesField value={draft.families} onChange={(families) => set({ families })} />
+                            </div>
+
+                            <div className="space-y-4">
+                                <ModelsField
+                                    ownerID={isAdmin ? draft.userID : undefined}
+                                    mode={draft.modelMode}
+                                    models={draft.models}
+                                    onMode={(modelMode) => set({ modelMode })}
+                                    onModels={(models) => set({ models })}
+                                />
+                                <section className="rounded-2xl border border-border/70 p-4">
+                                    <div className="mb-2 flex items-center justify-between">
+                                        <h4 className="flex items-center gap-1 text-sm font-semibold">{t('plans')}<HelpTip content={isAdmin ? t('plansTip') : t('plansTipUser')} /></h4>
+                                        {isAdmin && <span className="text-xs text-muted-foreground">{t('plansHint')}</span>}
+                                    </div>
+                                    {isAdmin ? (
+                                        <PlanPicker
+                                            plans={plans.filter((p) => p.enabled || draft.planIDs.includes(p.id))}
+                                            value={draft.planIDs}
+                                            defaultID={draft.defaultPlanID}
+                                            onChange={(planIDs, defaultPlanID) => set({ planIDs, defaultPlanID })}
+                                        />
+                                    ) : (
+                                        <div className="flex flex-wrap gap-1.5">
+                                            {(apiKey?.access_plans ?? []).length === 0
+                                                ? <span className="text-xs text-muted-foreground">{t('plansAuto')}</span>
+                                                : apiKey!.access_plans!.map((p) => (
+                                                    <Pill key={p.id} tone={p.id === (apiKey!.default_access_plan_id || apiKey!.access_plans![0].id) ? 'pri' : 'outline'}>{p.display_name?.trim() || p.slug}</Pill>
+                                                ))}
+                                        </div>
+                                    )}
+                                </section>
+                            </div>
+                        </div>
+
+                        {/* 通栏底栏：这把 Key 的钱和期限 */}
+                        <section className="rounded-2xl border border-border/70 bg-muted/20 p-4">
+                            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                                 <CapField cap={draft.cap} capOk={capOk} capNum={capNum} spent={spent} showSpent={!!apiKey} onChange={(cap) => set({ cap })} />
                                 <ExpiryField expireAt={draft.expireAt} nowSec={nowSec} onChange={(expireAt) => set({ expireAt })} />
-                            </section>
-                        </div>
-
-                        <div className="space-y-4">
-                            <ModelsField
-                                ownerID={isAdmin ? draft.userID : undefined}
-                                mode={draft.modelMode}
-                                models={draft.models}
-                                onMode={(modelMode) => set({ modelMode })}
-                                onModels={(models) => set({ models })}
-                            />
-                            <FamiliesField value={draft.families} onChange={(families) => set({ families })} />
-                            <section className="rounded-2xl border border-border/70 p-4">
-                                <div className="mb-2 flex items-center justify-between">
-                                    <h4 className="flex items-center gap-1 text-sm font-semibold">{t('plans')}<HelpTip content={isAdmin ? t('plansTip') : t('plansTipUser')} /></h4>
-                                    {isAdmin && <span className="text-xs text-muted-foreground">{t('plansHint')}</span>}
-                                </div>
-                                {isAdmin ? (
-                                    <PlanPicker
-                                        plans={plans.filter((p) => p.enabled || draft.planIDs.includes(p.id))}
-                                        value={draft.planIDs}
-                                        defaultID={draft.defaultPlanID}
-                                        onChange={(planIDs, defaultPlanID) => set({ planIDs, defaultPlanID })}
-                                    />
-                                ) : (
-                                    <div className="flex flex-wrap gap-1.5">
-                                        {(apiKey?.access_plans ?? []).length === 0
-                                            ? <span className="text-xs text-muted-foreground">{t('plansAuto')}</span>
-                                            : apiKey!.access_plans!.map((p) => (
-                                                <Pill key={p.id} tone={p.id === (apiKey!.default_access_plan_id || apiKey!.access_plans![0].id) ? 'pri' : 'outline'}>{p.display_name?.trim() || p.slug}</Pill>
-                                            ))}
-                                    </div>
-                                )}
-                            </section>
-                        </div>
+                            </div>
+                        </section>
                     </div>
                 )}
             </div>
             {(!apiKey || tab === 'settings') && (
-                <div className="flex items-center gap-2 border-t border-border bg-background px-6 py-4">
+                <div className="flex shrink-0 items-center gap-2 border-t border-border bg-card px-6 py-4">
                     {apiKey && <button type="button" className={btnDanger} onClick={() => onDelete(apiKey)}><Trash2 className="size-4" />{t('delete')}</button>}
                     <button type="button" className={cn(btn, 'ml-auto')} onClick={onClose}>{t('cancel')}</button>
                     <button type="button" className={btnPrimary} disabled={pending} onClick={save}>
@@ -318,16 +331,16 @@ function DrawerBody({ apiKey, tab, onTabChange, users, plans, spentOf, onClose, 
     );
 }
 
-function DrawerHead({ apiKey, spent, nowSec, isAdmin }: { apiKey: APIKey | null; spent: number; nowSec: number; isAdmin: boolean }) {
+function DialogHead({ apiKey, spent, nowSec, isAdmin, onClose }: { apiKey: APIKey | null; spent: number; nowSec: number; isAdmin: boolean; onClose: () => void }) {
     const t = useTranslations('keys.drawer');
     const rel = useRelTime();
     return (
-        <div className="flex items-start justify-between gap-3 border-b border-border px-6 py-5">
+        <div className="flex shrink-0 items-start justify-between gap-3 border-b border-border px-6 py-5">
             <div className="min-w-0">
-                <DialogPrimitive.Title className="flex min-w-0 items-center gap-2">
+                <DialogTitle className="flex min-w-0 items-center gap-2">
                     <span className="truncate text-lg font-semibold">{apiKey ? apiKey.name : t('createTitle')}</span>
                     {apiKey && <KeyStatusPill status={keyStatus(apiKey, spent, nowSec)} />}
-                </DialogPrimitive.Title>
+                </DialogTitle>
                 <div className="mt-1 truncate text-xs text-muted-foreground">
                     {apiKey ? (
                         <>
@@ -338,7 +351,7 @@ function DrawerHead({ apiKey, spent, nowSec, isAdmin }: { apiKey: APIKey | null;
                     ) : t('createHint')}
                 </div>
             </div>
-            <DialogPrimitive.Close className={iconBtn} aria-label={t('close')}><X className="size-4" /></DialogPrimitive.Close>
+            <button type="button" className={iconBtn} aria-label={t('close')} onClick={onClose}><X className="size-4" /></button>
         </div>
     );
 }

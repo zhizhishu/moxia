@@ -1,7 +1,7 @@
 'use client';
 
 import { type Dispatch, type SetStateAction, useEffect, useMemo, useRef, useState } from 'react';
-import { GitBranch, KeyRound, Loader2, MessageSquareText, Radio } from 'lucide-react';
+import { ChevronLeft, KeyRound, Loader2, MessageSquareText, GitBranch, Radio } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { ApiError } from '@/api/types';
 import { useAccessPlanList } from '@/api/endpoints/access-plan';
@@ -46,6 +46,9 @@ import {
 
 // 提示词页：管理员按「一条规则 = 一段文字 + 管哪些方案/渠道/模型 + 放在前面还是后面」
 // 管理；普通用户只看到由管理员统一管理的说明。命中与合并效果都以后端结果为准。
+//
+// 排版（稿 03）：① 页顶一句话（标题由应用壳提供）② 一张白卡 ③ 卡顶一行（分段 tabs｜搜索｜
+// outline 小按钮 + 新建）④ 规则表格通栏，行点击弹居中弹窗（稿 04）编辑；快速模板收进「新建」弹窗。
 
 function apiErrorMessage(error: unknown): string | undefined {
     return (error as ApiError | undefined)?.message;
@@ -131,11 +134,25 @@ function UserPromptView() {
     );
 }
 
-const SECTION = 'rounded-3xl border border-border bg-card p-4 sm:p-5';
+const BOTTOM_PAD = 'pb-[calc(7rem+env(safe-area-inset-bottom))] md:pb-4';
 
 type WorkspaceTab = 'rules' | 'preview' | 'redteam';
 
-/** 管理员工作区：规则 / 合并预览 / 破甲实验 三个 tab。三个面板都保持挂载，切 tab 不丢草稿。 */
+/** 预览 / 破甲实验面板顶上的一条：说清现在在哪，并能一键回规则表。 */
+function PanelBar({ title, hint, onBack }: { title: string; hint: string; onBack: () => void }) {
+    return (
+        <div className="flex flex-wrap items-center gap-2 px-1">
+            <Button type="button" variant="outline" size="sm" className="h-9 rounded-xl px-2.5" onClick={onBack}>
+                <ChevronLeft className="size-4" />
+                返回规则
+            </Button>
+            <span className="text-sm font-semibold">{title}</span>
+            <span className="min-w-0 truncate text-xs text-muted-foreground">{hint}</span>
+        </div>
+    );
+}
+
+/** 管理员工作区：规则表 / 合并预览 / 破甲实验。三个面板都保持挂载，切走不卸载、不丢草稿。 */
 function AdminPromptWorkspace() {
     const [tab, setTab] = useState<WorkspaceTab>('rules');
     const [drafts, setDrafts] = useState<PromptRuleDraftMap>({});
@@ -178,6 +195,8 @@ function AdminPromptWorkspace() {
         if (tab === 'rules' && dirtyCount > 0) {
             toast.warning(`规则页有 ${dirtyCount} 条没保存，改动留在草稿里，回「规则」页保存才生效。`);
         }
+        // 切面板时先把编辑弹窗关掉：弹窗盖在面板上，留着会挡住要看的预览/实验。
+        setSelectedKey(null);
         setTab(next);
     };
 
@@ -186,26 +205,14 @@ function AdminPromptWorkspace() {
         { value: 'preview', label: '合并预览' },
         { value: 'redteam', label: '破甲实验' },
     ];
+    // 面板顶上那行用同一个标签表，不另写一份文案。
+    const tabLabel = (value: WorkspaceTab) => tabs.find((item) => item.value === value)?.label ?? '';
 
     const dataLoading = plansLoading || channelsLoading || rulesLoading;
 
     return (
         <div className="flex h-full min-h-0 flex-col">
-            <div role="tablist" aria-label="提示词管理工作区" className="mx-3 mb-2 mt-2 flex shrink-0 flex-wrap items-center gap-2 rounded-2xl border border-border bg-card p-1.5 sm:mx-4">
-                {tabs.map((item) => (
-                    <button
-                        key={item.value}
-                        type="button"
-                        role="tab"
-                        aria-selected={tab === item.value}
-                        onClick={() => switchTab(item.value)}
-                        className={cn('min-h-11 flex-1 rounded-xl px-4 text-sm font-medium sm:flex-none', tab === item.value ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-muted/50')}
-                    >
-                        {item.label}
-                    </button>
-                ))}
-            </div>
-            {/* 三个面板常驻挂载：切 tab、切条目都不丢未保存草稿。 */}
+            {/* 三个面板常驻挂载：切面板、切条目都不丢未保存草稿。 */}
             <div className="min-h-0 flex-1" hidden={tab !== 'rules'}>
                 <AdminRulesView
                     rules={rules}
@@ -215,16 +222,21 @@ function AdminPromptWorkspace() {
                     setDrafts={setDrafts}
                     selectedKey={selectedKey}
                     setSelectedKey={setSelectedKey}
-                    onJumpToPreview={() => switchTab('preview')}
+                    onPreview={() => switchTab('preview')}
+                    onRedteam={() => switchTab('redteam')}
                 />
             </div>
             <div className="min-h-0 flex-1" hidden={tab !== 'preview'}>
-                <PageWrapper className="h-full min-h-0 overflow-y-auto overscroll-contain space-y-4 rounded-t-3xl pb-[calc(7rem+env(safe-area-inset-bottom))] md:pb-4">
+                <div className={cn('h-full min-h-0 space-y-4 overflow-y-auto overscroll-contain px-1', BOTTOM_PAD)}>
+                    <PanelBar title={tabLabel('preview')} hint="只在本地算：不发上游请求，也不会调用模型。" onBack={() => switchTab('rules')} />
                     <MergePreview plans={plans} channels={channels} loading={dataLoading} rulesVersion={rulesVersion} />
-                </PageWrapper>
+                </div>
             </div>
             <div className="min-h-0 flex-1" hidden={tab !== 'redteam'}>
-                <RedTeamLab />
+                <div className={cn('h-full min-h-0 space-y-4 overflow-y-auto overscroll-contain px-1', BOTTOM_PAD)}>
+                    <PanelBar title={tabLabel('redteam')} hint="用自己的 Key 打一次真实请求，看管理员提示词有没有守住。" onBack={() => switchTab('rules')} />
+                    <RedTeamLab />
+                </div>
             </div>
         </div>
     );
@@ -238,7 +250,8 @@ function AdminRulesView({
     setDrafts,
     selectedKey,
     setSelectedKey,
-    onJumpToPreview,
+    onPreview,
+    onRedteam,
 }: {
     rules: PromptRule[];
     rulesLoading: boolean;
@@ -247,7 +260,8 @@ function AdminRulesView({
     setDrafts: Dispatch<SetStateAction<PromptRuleDraftMap>>;
     selectedKey: string | null;
     setSelectedKey: (key: string | null) => void;
-    onJumpToPreview: () => void;
+    onPreview: () => void;
+    onRedteam: () => void;
 }) {
     const { data: plans = [] } = useAccessPlanList();
     const { data: channelItems = [] } = useChannelList();
@@ -275,6 +289,7 @@ function AdminRulesView({
     const draft = selectedKey ? drafts[selectedKey] ?? null : null;
     const dirtyKeys = useMemo(() => new Set(dirtyRuleDraftKeys(drafts)), [drafts]);
     const dirtyCount = dirtyKeys.size;
+    const enabledCount = rules.filter((rule) => rule.enabled).length;
 
     const select = (key: string) => {
         if (key === selectedKey) return;
@@ -349,7 +364,7 @@ function AdminRulesView({
         }
         toggle.mutateAsync({ id: rule.id, enabled })
             .then(() => {
-                // 服务端已经改过了：草稿里的 enabled 要跟上，否则右栏再保存会把开关开/关回去。
+                // 服务端已经改过了：草稿里的 enabled 要跟上，否则弹窗里再保存会把开关开/关回去。
                 // 只动 enabled，其它字段（包括保存后又打的字）原样保留。
                 setDrafts((map) => {
                     const entry = map[key];
@@ -410,69 +425,86 @@ function AdminRulesView({
     };
 
     return (
-        <PageWrapper className="h-full min-h-0 overflow-y-auto overscroll-contain space-y-4 rounded-t-3xl pb-[calc(7rem+env(safe-area-inset-bottom))] md:pb-4">
-            <PromptIdentityBuilder
-                mode={identityMode}
-                onModeChange={setIdentityMode}
-                displayName={identityName}
-                onDisplayNameChange={setIdentityName}
-                style={identityStyle}
-                onStyleChange={setIdentityStyle}
-                preview={identityPreset}
-                onApplyGlobal={applyIdentityToGlobalRule}
-            />
+        <PageWrapper className={cn('h-full min-h-0 space-y-3 overflow-y-auto overscroll-contain rounded-t-3xl px-1', BOTTOM_PAD)}>
+            {/* ① 一句话：这一页在干什么 + 现在有多少条 */}
+            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                <p className="min-w-0 flex-1 text-sm text-muted-foreground">
+                    按方案、渠道、模型给请求加系统提示词。命中后按「放在前面 / 后面」拼进 system 消息，请求自带的提示词不会被删。点任意一行改这一条。
+                </p>
+                <span className="shrink-0 text-xs text-muted-foreground">{rules.length} 条规则 · {enabledCount} 条启用</span>
+            </div>
+
             {dirtyCount > 0 ? (
                 <p className="rounded-xl border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-sm">
-                    有 {dirtyCount} 条规则的改动还没保存；在页内切页签、换条不会丢，离开这个页面前记得先点「保存」。
+                    有 {dirtyCount} 条规则的改动还没保存；在页内切面板、换条不会丢，离开这个页面前记得先点「保存」。
                 </p>
             ) : null}
+
+            {/* ②③④ 一张白卡：顶行（tabs｜搜索｜按钮）+ 通栏表格 + 底部一句话 */}
             {dataLoading && !rulesLoading ? (
-                <section className={cn(SECTION, 'flex justify-center py-10 text-muted-foreground')}>
+                <section className="flex justify-center rounded-3xl border border-border bg-card py-16 text-muted-foreground">
                     <Loader2 className="size-5 animate-spin" />
                 </section>
             ) : (
-                <div className="grid min-w-0 items-start gap-3 md:grid-cols-[360px_minmax(0,1fr)]">
-                    <RuleList
-                        rules={rules}
-                        plans={planOptions}
-                        channels={channelOptions}
-                        loading={rulesLoading}
-                        selectedKey={selectedKey}
-                        togglePendingId={toggle.isPending ? toggle.variables?.id ?? null : null}
-                        dirtyKeys={dirtyKeys}
-                        onSelect={select}
-                        onNew={startNew}
-                        onToggle={toggleRule}
-                        onMove={moveRule}
-                        reorderPending={reorder.isPending}
-                        planNames={planNames}
-                        channelNames={channelNames}
-                    />
-                    <RuleEditor
-                        key={selectedKey ?? 'none'}
-                        saved={savedRule}
-                        draft={draft}
-                        saving={update.isPending || create.isPending}
-                        copying={create.isPending && Boolean(savedRule)}
-                        deleting={remove.isPending}
-                        plans={planOptions}
-                        channels={channelOptions}
-                        planNames={planNames}
-                        channelNames={channelNames}
-                        savedRules={rules}
-                        identityPreset={identityPreset}
-                        onChange={(mutate) => {
-                            if (!selectedKey) return;
-                            setDrafts((map) => editRuleDraft(map, selectedKey, savedRule ?? blankPromptRuleDraft(), mutate));
-                        }}
-                        onSave={() => void submit()}
-                        onDelete={() => void removeCurrent()}
-                        onCopy={() => void copyCurrent()}
-                        onNew={startNew}
-                        onJumpToPreview={onJumpToPreview}
-                    />
-                </div>
+                <RuleList
+                    rules={rules}
+                    loading={rulesLoading}
+                    selectedKey={selectedKey}
+                    togglePendingId={toggle.isPending ? toggle.variables?.id ?? null : null}
+                    dirtyKeys={dirtyKeys}
+                    onSelect={select}
+                    onNew={startNew}
+                    onToggle={toggleRule}
+                    onMove={moveRule}
+                    reorderPending={reorder.isPending}
+                    onPreview={onPreview}
+                    onRedteam={onRedteam}
+                    planNames={planNames}
+                    channelNames={channelNames}
+                />
             )}
+
+            {/* 编辑弹窗：只有选中某一条（或新建）时才挂载，关掉即丢草稿态之外的临时输入。 */}
+            {selectedKey ? (
+                <RuleEditor
+                    key={selectedKey}
+                    saved={savedRule}
+                    draft={draft}
+                    saving={update.isPending || create.isPending}
+                    copying={create.isPending && Boolean(savedRule)}
+                    deleting={remove.isPending}
+                    plans={planOptions}
+                    channels={channelOptions}
+                    planNames={planNames}
+                    channelNames={channelNames}
+                    savedRules={rules}
+                    identityPreset={identityPreset}
+                    identitySlot={!savedRule ? (
+                        <div className="mb-4">
+                            {/* 快速模板（原页顶那块「品牌助手设置」）只在新建时出现，编辑已有规则时不再一键覆盖。 */}
+                            <PromptIdentityBuilder
+                                mode={identityMode}
+                                onModeChange={setIdentityMode}
+                                displayName={identityName}
+                                onDisplayNameChange={setIdentityName}
+                                style={identityStyle}
+                                onStyleChange={setIdentityStyle}
+                                preview={identityPreset}
+                                onApplyGlobal={applyIdentityToGlobalRule}
+                            />
+                        </div>
+                    ) : null}
+                    onChange={(mutate) => {
+                        if (!selectedKey) return;
+                        setDrafts((map) => editRuleDraft(map, selectedKey, savedRule ?? blankPromptRuleDraft(), mutate));
+                    }}
+                    onSave={() => void submit()}
+                    onDelete={() => void removeCurrent()}
+                    onCopy={() => void copyCurrent()}
+                    onClose={() => setSelectedKey(null)}
+                    onJumpToPreview={onPreview}
+                />
+            ) : null}
         </PageWrapper>
     );
 }

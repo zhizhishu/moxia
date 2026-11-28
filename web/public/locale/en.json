@@ -2230,6 +2230,8 @@
       "dailyLimit": "Per day (USD)",
       "expire": "Expires",
       "expireTip": "Expires at the end of this day.",
+      "expireEmpty": "Not set",
+      "expireClear": "Clear",
       "usedToday": "Used today {used} / {limit}",
       "clearToday": "Reset today",
       "clearTodayTip": "Sets today's usage to 0 right away — no need to save.",
@@ -2597,6 +2599,8 @@
       "viewLogs": "View its recent requests",
       "requestAudit": "Pre-upstream content audit",
       "requestAuditHint": "Audit request content with the decisions model before sending upstream; hits warn or block per rule",
+      "requestAuditThreshold": "Threshold override",
+      "requestAuditThresholdHint": "Blank = rule default 0.8",
       "requestAuditThresholdPh": "Threshold override (0~1, empty = rule default 0.8)"
     },
     "guide": {

@@ -2230,6 +2230,8 @@
       "dailyLimit": "每天能用（美元）",
       "expire": "到期日",
       "expireTip": "這一天結束時到期。",
+      "expireEmpty": "沒設定",
+      "expireClear": "清空",
       "usedToday": "今天已用 {used} / {limit}",
       "clearToday": "清零今天",
       "clearTodayTip": "馬上把今天已用改成 0，不用點儲存。",
@@ -2597,6 +2599,8 @@
       "viewLogs": "看它最近的請求",
       "requestAudit": "上游前風控審查",
       "requestAuditHint": "發送上游前用決策模型審查請求內容，命中規則按配置警告或攔截",
+      "requestAuditThreshold": "閾值覆蓋",
+      "requestAuditThresholdHint": "留空 = 用規則預設 0.8",
       "requestAuditThresholdPh": "閾值覆蓋（0~1，空=用規則預設0.8）"
     },
     "guide": {

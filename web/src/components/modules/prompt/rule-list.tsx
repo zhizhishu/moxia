@@ -1,23 +1,20 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { ArrowDown, ArrowUp, Loader2, Plus, Search, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronRight, Eye, Loader2, Plus, Search, Siren, X } from 'lucide-react';
 import type { PromptRule } from '@/api/endpoints/prompt-rule';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
+import { useRelTime } from '@/components/modules/user/components/shared';
 import { InfoTip } from '../dashboard/parts';
 import { cn } from '@/lib/utils';
-import type { ChannelOption } from './rule-editor';
-import {
-    matchesRuleSearch,
-    promptRuleCanMove,
-    promptRuleChannelAllows,
-    promptRuleOrdered,
-    promptRulePlanAllows,
-    promptRuleScopeTags,
-} from './rule-model';
-// 规则页左栏三行：搜索+新建／方案分段控件／渠道+开关，下面是带 ⓘ 说明的规则卡片列表。编辑器在右栏（rule-editor.tsx）。
+import { matchesRuleSearch, promptRuleCanMove, promptRuleOrdered, promptRuleScopeTags } from './rule-model';
+
+// 提示词规则表（稿 03）：整页只有这一张白卡——
+// 卡顶一行：左 灰色分段 tabs（全部 / 已启用 / 已关闭）· 搜索 · 右 outline 小按钮（合并预览 / 破甲实验）+ 主按钮（新建规则）；
+// 卡中通栏表格，行点击进居中弹窗编辑；卡底一行：条数 + 叠加顺序说明。
+// 全页只有这一个空态位（表里一行字），不再另开空态卡片。
 
 const TAG_STYLES: Record<string, string> = {
     plan: 'bg-primary/10 text-primary',
@@ -26,112 +23,159 @@ const TAG_STYLES: Record<string, string> = {
     audience: 'bg-amber-500/10 text-amber-700 dark:text-amber-300',
 };
 
-/** 规则卡片：名字、启用开关、放前面/放后面、文本一行预览、范围小标签、同类里上移下移。 */
-function RuleCard({
-    rule,
-    selected,
-    hasDraft,
-    canMoveUp,
-    canMoveDown,
-    moveDisabled,
-    onSelect,
-    onToggle,
-    onMove,
-    togglePending,
-    planNames,
-    channelNames,
-}: {
+/** updated_at 是 RFC3339 字符串；解析不了就当作「—」，不编一个时间出来。 */
+export function promptRuleUpdatedUnix(rule: PromptRule): number {
+    const ts = rule.updated_at ? new Date(rule.updated_at).getTime() : NaN;
+    return Number.isFinite(ts) ? Math.floor(ts / 1000) : 0;
+}
+
+type StatusFilter = 'all' | 'on' | 'off';
+
+function SegTabs({ value, onChange, counts }: {
+    value: StatusFilter;
+    onChange: (next: StatusFilter) => void;
+    counts: { all: number; on: number; off: number };
+}) {
+    const options: Array<{ value: StatusFilter; label: string; count: number }> = [
+        { value: 'all', label: '全部', count: counts.all },
+        { value: 'on', label: '已启用', count: counts.on },
+        { value: 'off', label: '已关闭', count: counts.off },
+    ];
+    return (
+        <div role="tablist" aria-label="按状态筛选规则" className="inline-flex items-center rounded-lg bg-muted p-[3px] text-muted-foreground max-sm:min-h-11 max-sm:p-1">
+            {options.map((option) => (
+                <button
+                    key={option.value}
+                    type="button"
+                    role="tab"
+                    aria-selected={value === option.value}
+                    onClick={() => onChange(option.value)}
+                    className={cn(
+                        'inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-sm font-medium whitespace-nowrap transition-colors',
+                        value === option.value ? 'bg-background text-foreground shadow-sm' : 'hover:text-foreground',
+                    )}
+                >
+                    {option.label}
+                    <span className="text-xs tabular-nums text-muted-foreground">{option.count}</span>
+                </button>
+            ))}
+        </div>
+    );
+}
+
+function RuleRow({ rule, selected, hasDraft, canMoveUp, canMoveDown, moveDisabled, onOpen, onToggle, onMove, togglePending, planNames, channelNames, nowSec }: {
     rule: PromptRule;
     selected: boolean;
     hasDraft: boolean;
     canMoveUp: boolean;
     canMoveDown: boolean;
     moveDisabled: boolean;
-    onSelect: () => void;
+    onOpen: () => void;
     onToggle: (enabled: boolean) => void;
     onMove: (direction: 'up' | 'down') => void;
     togglePending: boolean;
     planNames: Map<number, string>;
     channelNames: Map<number, string>;
+    nowSec: number;
 }) {
+    const rel = useRelTime();
     const tags = promptRuleScopeTags(rule, planNames, channelNames);
     const preview = rule.text.trim();
+    const updated = promptRuleUpdatedUnix(rule);
     return (
-        <article
+        <tr
+            data-rule-row={rule.id}
+            tabIndex={0}
+            aria-label={`编辑规则 ${rule.name}`}
+            onClick={onOpen}
+            onKeyDown={(event) => {
+                if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    onOpen();
+                }
+            }}
             className={cn(
-                'rounded-2xl border transition-colors',
-                selected ? 'border-primary/60 bg-primary/5' : 'border-border bg-background/60 hover:border-border',
+                'cursor-pointer border-b border-border/50 align-top transition-colors last:border-b-0 hover:bg-muted/40 focus-visible:bg-muted/40 focus-visible:outline-none',
+                selected && 'bg-primary/5 hover:bg-primary/10',
             )}
         >
-            <div className="flex items-start gap-2 p-3">
-                <button
-                    type="button"
-                    onClick={onSelect}
-                    aria-pressed={selected}
-                    aria-label={`选中规则 ${rule.name}`}
-                    className="min-h-11 min-w-0 flex-1 py-0.5 text-left"
-                >
-                    <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                        <span className="min-w-0 truncate text-sm font-semibold">{rule.name}</span>
-                        <span className="shrink-0 text-xs text-muted-foreground">{rule.position === 'after' ? '放在后面' : '放在前面'}</span>
-                        {hasDraft ? <Badge variant="outline" className="shrink-0 border-amber-500/50 text-amber-600">未保存</Badge> : null}
-                    </span>
-                    {preview ? (
-                        <span className={cn('mt-0.5 block truncate text-xs', rule.enabled ? 'text-muted-foreground' : 'text-muted-foreground/60 line-through decoration-muted-foreground/40')}>
-                            {preview}
-                        </span>
-                    ) : (
-                        <span className="mt-0.5 block truncate text-xs text-muted-foreground/50">（还没写内容）</span>
-                    )}
-                    <span className="mt-1.5 flex flex-wrap gap-1">
-                        {tags.map((tag) => (
-                            <span key={`${tag.kind}-${tag.label}`} title={tag.title} className={cn('rounded-lg px-1.5 py-0.5 text-[11px] font-semibold', TAG_STYLES[tag.kind])}>
-                                {tag.label}
-                            </span>
-                        ))}
-                    </span>
-                </button>
-                <div className="flex shrink-0 flex-col items-center gap-1">
-                    <label className="flex cursor-pointer items-center" title={rule.enabled ? '已启用，点开关关闭后请求原样转发' : '已关闭，打开后按位置加进系统提示词'}>
-                        <Switch
-                            checked={rule.enabled}
-                            disabled={togglePending}
-                            onCheckedChange={onToggle}
-                            aria-label={`${rule.enabled ? '关闭' : '启用'}规则 ${rule.name}`}
-                        />
-                    </label>
-                    <div className="flex items-center gap-0.5">
-                        <button
-                            type="button"
-                            onClick={() => onMove('up')}
-                            disabled={!canMoveUp || moveDisabled}
-                            aria-label={`把规则 ${rule.name} 往前挪`}
-                            title={!canMoveUp ? '上面没有同类规则了' : moveDisabled ? '清空搜索和筛选后才能调顺序' : '和上面同类规则换位置'}
-                            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:text-foreground disabled:cursor-not-allowed disabled:opacity-30"
-                        >
-                            <ArrowUp className="size-4" />
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => onMove('down')}
-                            disabled={!canMoveDown || moveDisabled}
-                            aria-label={`把规则 ${rule.name} 往后挪`}
-                            title={!canMoveDown ? '下面没有同类规则了' : moveDisabled ? '清空搜索和筛选后才能调顺序' : '和下面同类规则换位置'}
-                            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:text-foreground disabled:cursor-not-allowed disabled:opacity-30"
-                        >
-                            <ArrowDown className="size-4" />
-                        </button>
-                    </div>
+            <td className="max-w-0 py-3 pl-4 pr-2 sm:pl-5">
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
+                    <span className={cn('min-w-0 truncate text-sm font-semibold', !rule.enabled && 'text-muted-foreground')}>{rule.name}</span>
+                    {hasDraft ? <Badge variant="outline" className="shrink-0 border-amber-500/50 text-amber-600">未保存</Badge> : null}
                 </div>
-            </div>
-        </article>
+                {preview ? (
+                    <div className={cn('mt-0.5 truncate text-xs', rule.enabled ? 'text-muted-foreground' : 'text-muted-foreground/60 line-through decoration-muted-foreground/40')}>
+                        {preview}
+                    </div>
+                ) : (
+                    <div className="mt-0.5 truncate text-xs text-muted-foreground/50">（还没写内容）</div>
+                )}
+            </td>
+            <td className="px-2 py-3">
+                <span className="inline-flex items-center rounded-full border border-border px-2 py-0.5 text-xs whitespace-nowrap">
+                    {rule.position === 'after' ? '后面' : '前面'}
+                </span>
+            </td>
+            <td className="px-2 py-3">
+                <div className="flex flex-wrap gap-1">
+                    {tags.map((tag) => (
+                        <span key={`${tag.kind}-${tag.label}`} title={tag.title} className={cn('rounded-lg px-1.5 py-0.5 text-[11px] font-semibold', TAG_STYLES[tag.kind])}>
+                            {tag.label}
+                        </span>
+                    ))}
+                </div>
+            </td>
+            <td className="px-2 py-3" onClick={(event) => event.stopPropagation()}>
+                <label className="flex cursor-pointer items-center" title={rule.enabled ? '已启用，点开关关闭后请求原样转发' : '已关闭，打开后按位置加进系统提示词'}>
+                    <Switch
+                        checked={rule.enabled}
+                        disabled={togglePending}
+                        onCheckedChange={onToggle}
+                        aria-label={`${rule.enabled ? '关闭' : '启用'}规则 ${rule.name}`}
+                    />
+                </label>
+            </td>
+            <td className="px-2 py-3 text-xs whitespace-nowrap text-muted-foreground">{updated > 0 ? rel(updated, nowSec) : '—'}</td>
+            <td className="py-3 pl-2 pr-4 sm:pr-5" onClick={(event) => event.stopPropagation()}>
+                <div className="flex items-center justify-end gap-0.5">
+                    <button
+                        type="button"
+                        onClick={() => onMove('up')}
+                        disabled={!canMoveUp || moveDisabled}
+                        aria-label={`把规则 ${rule.name} 往前挪`}
+                        title={!canMoveUp ? '上面没有同类规则了' : moveDisabled ? '清空搜索和筛选后才能调顺序' : '和上面同类规则换位置'}
+                        className="inline-flex size-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-30 max-sm:size-11"
+                    >
+                        <ArrowUp className="size-4" />
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => onMove('down')}
+                        disabled={!canMoveDown || moveDisabled}
+                        aria-label={`把规则 ${rule.name} 往后挪`}
+                        title={!canMoveDown ? '下面没有同类规则了' : moveDisabled ? '清空搜索和筛选后才能调顺序' : '和下面同类规则换位置'}
+                        className="inline-flex size-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-30 max-sm:size-11"
+                    >
+                        <ArrowDown className="size-4" />
+                    </button>
+                    <button
+                        type="button"
+                        onClick={onOpen}
+                        aria-label={`编辑规则 ${rule.name}`}
+                        title="打开编辑弹窗"
+                        className="inline-flex size-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground max-sm:size-11"
+                    >
+                        <ChevronRight className="size-4" />
+                    </button>
+                </div>
+            </td>
+        </tr>
     );
 }
 
 export function RuleList({
     rules,
-    plans,
-    channels,
     loading,
     selectedKey,
     togglePendingId,
@@ -141,14 +185,14 @@ export function RuleList({
     onToggle,
     onMove,
     reorderPending,
+    onPreview,
+    onRedteam,
     planNames,
     channelNames,
 }: {
     rules: PromptRule[];
-    plans: Array<{ id: number; name: string }>;
-    channels: ChannelOption[];
     loading: boolean;
-    /** 当前选中的规则 key：规则 id 字符串或 NEW_RULE_KEY；null = 没选中。 */
+    /** 弹窗正在编辑的规则 key：规则 id 字符串或 NEW_RULE_KEY；null = 弹窗关着。 */
     selectedKey: string | null;
     togglePendingId: number | null;
     dirtyKeys: Set<string>;
@@ -157,152 +201,136 @@ export function RuleList({
     onToggle: (rule: PromptRule, enabled: boolean) => void;
     onMove: (rule: PromptRule, direction: 'up' | 'down') => void;
     reorderPending: boolean;
+    /** 顶行的两个 outline 小按钮：切到合并预览 / 破甲实验（两个面板常驻挂载，切走不丢状态）。 */
+    onPreview: () => void;
+    onRedteam: () => void;
     planNames: Map<number, string>;
     channelNames: Map<number, string>;
 }) {
     const [query, setQuery] = useState('');
-    const [planFilter, setPlanFilter] = useState<'all' | number>('all');
-    const [channelFilter, setChannelFilter] = useState<'all' | number>('all');
-    const [onlyEnabled, setOnlyEnabled] = useState(false);
+    const [status, setStatus] = useState<StatusFilter>('all');
+    const nowSec = useMemo(() => Math.floor(Date.now() / 1000), []);
+
+    const counts = useMemo(() => {
+        const on = rules.filter((rule) => rule.enabled).length;
+        return { all: rules.length, on, off: rules.length - on };
+    }, [rules]);
 
     const filtered = useMemo(
-        () => rules.filter((rule) => (planFilter === 'all' || promptRulePlanAllows(rule, planFilter))
-            && (channelFilter === 'all' || promptRuleChannelAllows(rule, channelFilter))
-            && (!onlyEnabled || rule.enabled)
-            && matchesRuleSearch(query, rule)),
-        [rules, planFilter, channelFilter, onlyEnabled, query],
+        () => rules.filter((rule) => (status === 'all' || (status === 'on' ? rule.enabled : !rule.enabled)) && matchesRuleSearch(query, rule)),
+        [rules, status, query],
     );
-    // 列表顺序就是真实叠加顺序（全局 → 方案 → 模型 → 渠道；同级按 sort、id），不另排一套。
+    // 表格顺序就是真实叠加顺序（全局 → 方案 → 模型 → 渠道；同级按 sort、id），不另排一套。
     const visible = useMemo(() => promptRuleOrdered(filtered), [filtered]);
-    // 有搜索/筛选时列表不是全量，上移下移会跳过看不见的规则，所以先禁用并说明原因。
-    const moveDisabled = query.trim() !== '' || planFilter !== 'all' || channelFilter !== 'all' || onlyEnabled || reorderPending;
-
-    // 紧凑分段控件的段样式：对齐 rule-editor 的 SegControl。
-    const seg = (active: boolean) => cn(
-        'min-h-9 shrink-0 whitespace-nowrap rounded-lg px-2.5 text-[13px] transition-colors',
-        active ? 'bg-background font-semibold text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground',
-    );
+    // 有搜索/筛选时表里不是全量，上移下移会跳过看不见的规则，所以先禁用并说明原因。
+    const moveDisabled = query.trim() !== '' || status !== 'all' || reorderPending;
 
     return (
-        <section aria-label="规则列表" className="min-w-0">
-            <div className="flex items-center gap-2">
-                <label className="relative min-w-0 flex-1">
+        <section aria-label="规则列表" className="rounded-3xl border border-border bg-card">
+            <div className="flex flex-wrap items-center gap-2 border-b border-border/60 px-4 py-3 sm:px-5">
+                <SegTabs value={status} onChange={setStatus} counts={counts} />
+                <div className="min-w-0 flex-1" />
+                <label className="relative min-w-0 max-sm:w-full sm:w-56">
                     <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
                     <input
                         value={query}
                         onChange={(event) => setQuery(event.target.value)}
-                        placeholder="搜索名字、内容"
+                        placeholder="搜名字或内容"
                         aria-label="搜索规则"
-                        className="min-h-11 w-full rounded-xl border border-input bg-background pl-9 pr-9 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        className="h-9 w-full rounded-xl border border-input bg-background pl-9 pr-9 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring max-sm:h-11"
                     />
                     {query ? (
                         <button
                             type="button"
                             aria-label="清空搜索"
                             onClick={() => setQuery('')}
-                            className="absolute right-1 top-1/2 inline-flex size-11 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground hover:text-foreground"
+                            className="absolute right-1 top-1/2 inline-flex size-7 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground hover:text-foreground max-sm:size-11"
                         >
                             <X className="size-4" />
                         </button>
                     ) : null}
                 </label>
-                <Button type="button" size="sm" className="min-h-11 shrink-0 rounded-xl px-3" onClick={onNew}>
+                <Button type="button" size="sm" variant="outline" className="h-9 shrink-0 rounded-xl px-3 max-sm:h-11" onClick={onPreview}>
+                    <Eye className="size-4" />
+                    合并预览
+                </Button>
+                <Button type="button" size="sm" variant="outline" className="h-9 shrink-0 rounded-xl px-3 max-sm:h-11" onClick={onRedteam}>
+                    <Siren className="size-4" />
+                    破甲实验
+                </Button>
+                <Button type="button" size="sm" className="h-9 shrink-0 rounded-xl px-3 max-sm:h-11" onClick={onNew}>
                     <Plus className="size-4" />
-                    新建
+                    新建规则
                 </Button>
             </div>
 
-            {/* 第二行：对象/方案紧凑分段控件；段太多时整行内部横滚，不撑破页面。 */}
-            <div role="group" aria-label="按方案筛选" className="mt-2 flex max-w-full overflow-x-auto rounded-xl border border-input bg-muted/40 p-0.5">
-                <div className="flex w-max items-center gap-0.5 px-0.5 py-0.5">
-                    <button
-                        type="button"
-                        aria-pressed={planFilter === 'all'}
-                        onClick={() => setPlanFilter('all')}
-                        className={seg(planFilter === 'all')}
-                    >
-                        全部 {rules.length}
-                    </button>
-                    {plans.map((plan) => (
-                        <button
-                            key={plan.id}
-                            type="button"
-                            aria-pressed={planFilter === plan.id}
-                            title={plan.name}
-                            onClick={() => setPlanFilter((current) => (current === plan.id ? 'all' : plan.id))}
-                            className={seg(planFilter === plan.id)}
-                        >
-                            {plan.name}
-                        </button>
-                    ))}
-                </div>
+            <div className="w-full overflow-x-auto">
+                <table className="w-full min-w-[52rem] text-sm">
+                    <thead>
+                        <tr className="border-b border-border/60 text-left text-xs text-muted-foreground">
+                            <th className="py-2 pl-4 pr-2 font-medium sm:pl-5">规则</th>
+                            <th className="w-[72px] px-2 py-2 font-medium">放在</th>
+                            <th className="px-2 py-2 font-medium">作用范围</th>
+                            <th className="w-[80px] px-2 py-2 font-medium">状态</th>
+                            <th className="w-[104px] px-2 py-2 font-medium">更新</th>
+                            <th className="w-[132px] py-2 pl-2 pr-4 text-right font-medium sm:pr-5"><span className="sr-only">操作</span></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {loading ? (
+                            <tr>
+                                <td colSpan={6} className="py-12 text-center text-muted-foreground">
+                                    <Loader2 className="mx-auto size-5 animate-spin" />
+                                </td>
+                            </tr>
+                        ) : visible.length === 0 ? (
+                            <tr>
+                                <td colSpan={6} className="px-4 py-12 text-center text-sm text-muted-foreground sm:px-5">
+                                    {rules.length === 0 ? (
+                                        <span className="inline-flex flex-col items-center gap-3">
+                                            <span>还没有规则。新建一条，写好内容，选好作用范围再保存。</span>
+                                            <Button type="button" size="sm" className="rounded-xl" onClick={onNew}>
+                                                <Plus className="size-4" />
+                                                新建规则
+                                            </Button>
+                                        </span>
+                                    ) : (
+                                        '没有符合条件的规则'
+                                    )}
+                                </td>
+                            </tr>
+                        ) : (
+                            visible.map((rule) => (
+                                <RuleRow
+                                    key={rule.id}
+                                    rule={rule}
+                                    selected={selectedKey === String(rule.id)}
+                                    hasDraft={dirtyKeys.has(String(rule.id))}
+                                    canMoveUp={promptRuleCanMove(rules, rule.id, 'up')}
+                                    canMoveDown={promptRuleCanMove(rules, rule.id, 'down')}
+                                    moveDisabled={moveDisabled}
+                                    onOpen={() => onSelect(String(rule.id))}
+                                    onToggle={(enabled) => onToggle(rule, enabled)}
+                                    onMove={(direction) => onMove(rule, direction)}
+                                    togglePending={togglePendingId === rule.id}
+                                    planNames={planNames}
+                                    channelNames={channelNames}
+                                    nowSec={nowSec}
+                                />
+                            ))
+                        )}
+                    </tbody>
+                </table>
             </div>
 
-            {/* 第三行：渠道筛选 + 只看开着的，同一行。 */}
-            <div className="mt-2 flex items-center gap-2">
-                <label
-                    className="inline-flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-1 rounded-xl border border-input bg-background px-2.5"
-                    title="按最后真正转发到的渠道筛选"
-                >
-                    <span className="sr-only">按渠道筛选</span>
-                    <select
-                        value={channelFilter === 'all' ? '' : String(channelFilter)}
-                        onChange={(event) => setChannelFilter(event.target.value === '' ? 'all' : Number(event.target.value))}
-                        aria-label="按渠道筛选"
-                        className="h-11 w-full min-w-0 max-w-40 cursor-pointer bg-transparent text-[13px] outline-none"
-                    >
-                        <option value="">按渠道…</option>
-                        {channels.map((channel) => (
-                            <option key={channel.id} value={channel.id}>#{channel.id} {channel.name}</option>
-                        ))}
-                    </select>
-                </label>
-                <label
-                    className="flex shrink-0 cursor-pointer items-center gap-1.5 text-[13px] text-muted-foreground"
-                    title="只列出已启用的规则"
-                >
-                    <Switch checked={onlyEnabled} onCheckedChange={setOnlyEnabled} aria-label="只看开着的" />
-                    只看开着的
-                </label>
-            </div>
-
-            {/* 列表标题行：数量 + 叠加顺序 ⓘ（原来底部的大段说明收进悬停提示）。 */}
-            <div className="mt-3 flex min-w-0 items-center gap-1">
-                <h4 className="text-[13px] font-semibold">规则列表</h4>
-                <span className="text-xs text-muted-foreground">{visible.length}</span>
-                <InfoTip label="叠加顺序说明">
-                    列表从上到下就是加进系统提示词的先后：越靠下的规则越靠外。同一类规则之间用 ↑ ↓ 调先后；范围选「所有方案 + 所有渠道 + 所有模型」就是那条全局规则。
-                </InfoTip>
-            </div>
-
-            <div className="mt-2 grid content-start gap-2">
-                {loading ? (
-                    <div className="flex justify-center py-10 text-muted-foreground">
-                        <Loader2 className="size-5 animate-spin" />
-                    </div>
-                ) : visible.length === 0 ? (
-                    <div className="rounded-2xl border border-dashed border-border px-4 py-8 text-center text-sm text-muted-foreground">
-                        {rules.length === 0 ? '还没有规则，点「新建」写第一条' : '没有符合条件的规则'}
-                    </div>
-                ) : (
-                    visible.map((rule) => (
-                        <RuleCard
-                            key={rule.id}
-                            rule={rule}
-                            selected={selectedKey === String(rule.id)}
-                            hasDraft={dirtyKeys.has(String(rule.id))}
-                            canMoveUp={promptRuleCanMove(rules, rule.id, 'up')}
-                            canMoveDown={promptRuleCanMove(rules, rule.id, 'down')}
-                            moveDisabled={moveDisabled}
-                            onSelect={() => onSelect(String(rule.id))}
-                            onToggle={(enabled) => onToggle(rule, enabled)}
-                            onMove={(direction) => onMove(rule, direction)}
-                            togglePending={togglePendingId === rule.id}
-                            planNames={planNames}
-                            channelNames={channelNames}
-                        />
-                    ))
-                )}
+            <div className="flex flex-wrap items-center gap-2 border-t border-border/60 px-4 py-2.5 text-xs text-muted-foreground sm:px-5">
+                <span>共 {rules.length} 条 · {counts.on} 条启用</span>
+                <span className="ml-auto flex min-w-0 items-center gap-1">
+                    按叠加顺序排列，越靠下越靠外
+                    <InfoTip label="叠加顺序说明">
+                        表从上到下就是加进系统提示词的先后：越靠下的规则越靠外。同一类规则之间用 ↑ ↓ 调先后；范围选「所有方案 + 所有渠道 + 所有模型」就是那条全局规则。
+                    </InfoTip>
+                </span>
             </div>
         </section>
     );

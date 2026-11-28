@@ -43,6 +43,11 @@ export function dateInputToEndOfDayUnix(value: string) {
     return Math.floor(new Date(y, m - 1, d, 23, 59, 59).getTime() / 1000);
 }
 
+/** 日历里点中的那一天 → 那天 23:59:59（与 dateInputToEndOfDayUnix 同一口径）。 */
+export function dateToEndOfDayUnix(date: Date) {
+    return Math.floor(new Date(date.getFullYear(), date.getMonth(), date.getDate(), 23, 59, 59).getTime() / 1000);
+}
+
 /** +7 天 / +30 天：还没到期就从原到期日往后加，已经到期或没开就从今天 23:59:59 往后加。 */
 export function extendExpire(expireAt: number, days: number, nowSec: number) {
     const now = new Date(nowSec * 1000);
