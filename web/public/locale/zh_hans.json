@@ -2868,7 +2868,7 @@
       "channelTip": "审查请求走这个渠道的 Key，和正常转发共用同一套渠道闸门（并发 / RPM / TPM）。渠道停用或没有可用 Key 时审查失败，按「未审查」放行。",
       "model": "审查模型",
       "modelTip": "模型下拉跟着渠道变，和「渠道测试」「ProbeModel」用的是同一套可选模型。",
-      "modelHint": "留空 = 用渠道的探测模型",
+      "modelHint": "留空 = 用默认模型 gpt-6-luna",
       "pickChannel": "选择渠道",
       "searchChannel": "搜渠道名 / 编号 / 模型…",
       "noChannel": "暂无渠道",
@@ -2885,7 +2885,7 @@
       "sampleTest": "用示例请求试审查",
       "sampleTestUnavailable": "后端还没有「试审查」接口，先用渠道测试里的一次真实请求对照",
       "note": "取样 24 KB · 超时 2 秒 · 结果按 sha256 指纹缓存 1 小时（不存原文）· 失败放行并标「未审查」。",
-      "pendingNote": "「审查模型 / 默认阈值 / 每天上限」三项会一起写进 request_audit 设置；relay 目前仍固定用 gpt-6-luna 和每条规则自己的阈值，这三项要等后端接线后才生效。"
+      "pendingNote": "「审查模型」已接线：选中的模型就是 decisions 请求里的 model，留空 = gpt-6-luna。「默认阈值 / 每天上限」两项仍只会写进设置值，relay 继续按每条规则自己的阈值计分，要等后端接线后才生效。"
     },
     "rules": {
       "title": "规则",
@@ -2946,7 +2946,24 @@
       "title": "拦截记录",
       "desc": "只留结论和原文摘录，展开看被拦下的那段话",
       "empty": "暂时没有记录可看",
-      "hint": "拦截记录存在 request_audit_records 表里；后端还没有查询接口，这一块先占位，接口到位后按 时间 / Key / 命中规则 / 分数 / 原文展开 显示。"
+      "hint": "记录存在 request_audit_records 表里；只有被拦下的请求会存原文摘录，放行和未审查的行没有原文。",
+      "total": "共 {n} 条",
+      "colTime": "时间",
+      "colKey": "Key",
+      "colRules": "命中规则",
+      "colScore": "分数",
+      "colSample": "原文",
+      "expand": "展开",
+      "collapse": "收起",
+      "noSample": "—",
+      "noSampleTip": "只有被拦下的请求才存原文",
+      "verdictBlock": "拦截",
+      "verdictPass": "放行",
+      "verdictUnaudited": "未审查",
+      "prev": "上一页",
+      "next": "下一页",
+      "pageOf": "第 {current} / {total} 页",
+      "loadFailed": "拦截记录加载失败：{error}"
     },
     "cost": {
       "title": "审查费用",

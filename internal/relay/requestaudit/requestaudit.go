@@ -54,9 +54,12 @@ func (r *Rule) UnmarshalJSON(raw []byte) error {
 }
 
 type Config struct {
-	Enabled   bool   `json:"enabled"`
-	ChannelID int    `json:"channel_id"` // 审查走的上游渠道（如生产 68）；0=未配置
-	Rules     []Rule `json:"rules"`
+	Enabled   bool `json:"enabled"`
+	ChannelID int  `json:"channel_id"` // 审查走的上游渠道（如生产 68）；0=未配置
+	// Model 决策模型（next-1129 第 5 件）：可选，不校验必填；空=由 relay 层用默认值
+	// （gpt-6-luna，见 relay/request_audit_hook.go）。只影响 decisions 请求体的 model。
+	Model string `json:"model,omitempty"`
+	Rules []Rule `json:"rules"`
 }
 
 // ParseConfig 解析并校验设置值。校验口径照 gpt-load audit.go validate：
@@ -69,6 +72,8 @@ func ParseConfig(raw string) (*Config, error) {
 	if err := json.Unmarshal([]byte(raw), cfg); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidConfig, err)
 	}
+	// 决策模型可选：只去空白，空串留给 relay 层补默认值，不在此处校验必填。
+	cfg.Model = strings.TrimSpace(cfg.Model)
 	seen := map[string]bool{}
 	for i := range cfg.Rules {
 		r := &cfg.Rules[i]

@@ -1,17 +1,19 @@
 import { useMemo } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { apiClient } from '../client';
 import type { APIKey, UpdateAPIKeyRequest } from './apikey';
 import { useSettingList } from './setting';
 
 // 发上游前风控审查（request_audit 设置）的前端形状。
-// 设置值是一段 JSON，后端 internal/relay/requestaudit.Config 只认 enabled / channel_id / rules，
+// 设置值是一段 JSON，后端 internal/relay/requestaudit.Config 只认 enabled / channel_id / model / rules，
 // 校验口径在 ParseConfig（规则 id 唯一非空、instructions 非空、action ∈ {block,warn}、threshold ∈ (0,1]），
 // 这里逐条照抄，前端只做输入辅助与早失败提示，最终判官仍是后端 Validate。
 //
 // 注意（口径差，落地时别假装已经生效）：
-//   - relay 现在把决策模型写死成 gpt-6-luna（internal/relay/request_audit_hook.go 的 outcome 调用），
-//     Config 没有 model 字段；
+//   - model 已接线（next-1129 第 5 件）：Config 有 model 字段，relay 用它打 decisions；
+//     留空 = 默认 gpt-6-luna（旧行为）；
 //   - 没有「默认阈值」（阈值只存在每条规则上）和「每天上限」字段。
-// 这三项照原型的卡片写进同一个 JSON（model / threshold / daily_cap）。多出来的键后端 Unmarshal 时忽略、
+// threshold / daily_cap 照原型的卡片写进同一个 JSON。多出来的键后端 Unmarshal 时忽略、
 // 设置值本身原样保存，所以不会报错也不会生效——等后端加字段就能直接用，页面上一句话说明这个状态。
 
 /** 设置键：与 internal/model/setting.go 的 SettingKeyRequestAudit 一致。 */
@@ -20,7 +22,7 @@ export const REQUEST_AUDIT_SETTING_KEY = 'request_audit';
 /** 规则阈值默认值：与 requestaudit.Rule.UnmarshalJSON 的默认 0.8 一致。 */
 export const DEFAULT_REQUEST_AUDIT_THRESHOLD = 0.8;
 
-/** relay 目前固定使用的决策模型（Config 还没有 model 字段）。 */
+/** 决策模型的默认值：设置里 model 留空时 relay 用的就是它（旧行为）。 */
 export const REQUEST_AUDIT_FIXED_MODEL = 'gpt-6-luna';
 
 export type RequestAuditAction = 'block' | 'warn';
@@ -35,12 +37,12 @@ export type RequestAuditRule = {
     threshold: number;
 };
 
-/** 整份审查配置：enabled / channel_id / rules 是三段真字段，后三项是目前只会被存下来的扩展键。 */
+/** 整份审查配置：enabled / channel_id / model / rules 是真字段，后两项目前只会被存下来。 */
 export type RequestAuditConfig = {
     enabled: boolean;
     channel_id: number;
     rules: RequestAuditRule[];
-    /** 决策模型（后端暂无字段，relay 仍固定 REQUEST_AUDIT_FIXED_MODEL）。 */
+    /** 决策模型；空 = relay 用默认 REQUEST_AUDIT_FIXED_MODEL。 */
     model: string;
     /** 默认阈值，0 = 用每条规则自己的阈值（后端暂无字段）。 */
     threshold: number;
@@ -185,28 +187,27 @@ export function apiKeyAuditBody(key: APIKey, patch: APIKeyAuditPatch): UpdateAPI
     };
 }
 
-// ── 拦截记录 / 审查费用：后端还没有查询接口，下面只有形状，没有接线 ──
+// ── 拦截记录：接口已接线（next-1129 第 5 件补完）──
 //
-// 需要的接口（建议）：
-//   GET /api/v1/request-audit/records
-//       query: page(1 起) / page_size(默认 20) / verdict(all|block|warn|pass|unaudited) /
-//              api_key_id / rule_id / q(搜 Key 名或规则名) / from / to(RFC3339 或 Unix 秒)
-//       resp : { total: number; items: RequestAuditRecord[] }
-//   字段直接取 internal/model/request_audit_record.go 的 JSON tag：
+//   GET /api/v1/request-audit/records?page=1&page_size=20[&api_key_id=12]
+//   resp : { total: number; items: RequestAuditRecord[] }
+//   权限：管理员（Auth + AdminOnly）。page 从 1 起、page_size 默认 20 / 上限 100，
+//   按 created_at 倒序；item 字段就是 internal/model/request_audit_record.go 的 JSON tag：
 //       id / created_at / api_key_id / channel_id / audit_model / duration_ms / called /
 //       input_tokens / verdict(pass|block|unaudited) / rules_hit(逗号串) / max_score /
 //       cost_state / reason / sample_text(只在拦截时存)。
+//
+// 审查费用（统计卡 + 按天表）仍然没有聚合接口，页面保留空态：
 //   GET /api/v1/request-audit/cost?days=7&group_by=day|key
 //       resp : { cards: { calls, input_tokens, output_tokens, cost, blocked, warned },
 //                rows: [{ date? | api_key_id?, calls, input_tokens, output_tokens, cost, blocked, warned }] }
-// 两张表都只读、都要求 AdminOnly（和 setting / apikey 一样）。在接口到位之前，页面用空态 + 说明占位。
 
-/** 一条拦截记录（形状按 request_audit_records 表的 JSON tag 预写，接口到位后直接用）。 */
+/** 一条审查记录（字段与 request_audit_records 表的 JSON tag 逐字对齐）。 */
 export type RequestAuditRecord = {
     id: number;
+    /** RFC3339（Go time.Time 序列化）。 */
     created_at: string;
     api_key_id: number;
-    api_key_name?: string;
     channel_id: number;
     audit_model: string;
     duration_ms: number;
@@ -215,14 +216,35 @@ export type RequestAuditRecord = {
     verdict: 'pass' | 'block' | 'unaudited';
     rules_hit?: string;
     max_score?: number;
+    cost_state?: string;
     reason?: string;
+    /** 取样原文：只在拦截（block）时落库，其它结论为空。 */
     sample_text?: string;
 };
 
-/** 拦截记录分页返回（接口到位后 page/page_size 直接传）。 */
+/** 拦截记录分页返回（与后端 requestAuditRecordListResponse 一致）。 */
 export type RequestAuditRecordPage = { total: number; items: RequestAuditRecord[] };
 
-/** 审查费用卡（按天 / 按 Key 两个视角共用同一个形状）。 */
+/** 一页多少条：与后端默认值一致。 */
+export const REQUEST_AUDIT_RECORD_PAGE_SIZE = 20;
+
+/**
+ * 拦截记录列表（管理员）。键里带 page/pageSize，翻页就是换缓存键。
+ * 不轮询：这是事后查账用的表，不需要秒级新鲜。
+ */
+export function useRequestAuditRecords(page = 1, pageSize = REQUEST_AUDIT_RECORD_PAGE_SIZE) {
+    const safePage = page >= 1 ? Math.floor(page) : 1;
+    const safePageSize = pageSize >= 1 ? Math.floor(pageSize) : REQUEST_AUDIT_RECORD_PAGE_SIZE;
+    return useQuery({
+        queryKey: ['request-audit', 'records', safePage, safePageSize],
+        queryFn: () =>
+            apiClient.get<RequestAuditRecordPage>(
+                `/api/v1/request-audit/records?page=${safePage}&page_size=${safePageSize}`,
+            ),
+    });
+}
+
+/** 审查费用卡（按天 / 按 Key 两个视角共用同一个形状；接口未接线）。 */
 export type RequestAuditCost = {
     calls: number;
     input_tokens: number;

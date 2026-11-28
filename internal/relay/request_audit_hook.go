@@ -89,11 +89,17 @@ func maybeAuditRequest(c *gin.Context, apiKeyID int, body []byte) bool {
 		}
 	}
 	auditStart := time.Now()
-	outcome := requestAuditor.Audit(c.Request.Context(), cfg, cfg.ChannelID, "gpt-6-luna", body)
+	// next-1129 第 5 件：决策模型可选，默认沿用旧值。Config.Model 空 = 没选，
+	// 仍用 gpt-6-luna；非空则原样进 decisions 请求体的 model（见 requestaudit/upstream.go）。
+	model := cfg.Model
+	if model == "" {
+		model = "gpt-6-luna"
+	}
+	outcome := requestAuditor.Audit(c.Request.Context(), cfg, cfg.ChannelID, model, body)
 	// next-1129 第 8 件：每笔审查记账一条（字段照 gpt-load jev/observation.go:5-24 适配）。
 	// 费用平台自担——本链路无任何下游扣费调用；成本按 tokens 记账，花费在查询侧按
 	// 审计模型价格换算。落库失败不阻塞请求路径（审查本身已出结论）。
-	recordAuditRecord(apiKeyID, cfg.ChannelID, body, outcome, time.Since(auditStart))
+	recordAuditRecord(apiKeyID, cfg.ChannelID, model, body, outcome, time.Since(auditStart))
 	if !outcome.Audited {
 		// fail-open：放行但记「未审查」，原因带在日志里（不记原文、不记 key）。
 		log.Warnf("request audit unaudited (fail-open): key_id=%d reason=%s", apiKeyID, outcome.Reason)
@@ -115,11 +121,12 @@ func maybeAuditRequest(c *gin.Context, apiKeyID int, body []byte) bool {
 
 // recordAuditRecord 把一笔审查写进 request_audit_records。同步插入（单行、本地库），
 // 相比刚做完的上游 decisions 调用开销可忽略；失败只记日志不影响放行/拦截结论。
-func recordAuditRecord(apiKeyID, channelID int, body []byte, outcome requestaudit.Outcome, dur time.Duration) {
+// model 是本次真正用的决策模型（含默认值）：记录里不能写死一个没真用的模型名。
+func recordAuditRecord(apiKeyID, channelID int, model string, body []byte, outcome requestaudit.Outcome, dur time.Duration) {
 	rec := dbmodel.RequestAuditRecord{
 		APIKeyID:    apiKeyID,
 		ChannelID:   channelID,
-		AuditModel:  "gpt-6-luna",
+		AuditModel:  model,
 		DurationMs:  dur.Milliseconds(),
 		Called:      !outcome.CacheHit && outcome.Audited,
 		InputTokens: int64(len(body)) / 4,

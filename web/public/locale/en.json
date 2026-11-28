@@ -2868,7 +2868,7 @@
       "channelTip": "The audit call uses this channel's key and shares the same channel gate (concurrency / RPM / TPM) as normal traffic. A disabled channel, or one without a usable key, makes the audit fail open as \"unaudited\".",
       "model": "Audit model",
       "modelTip": "The model list follows the channel - same picker as Channel test / ProbeModel.",
-      "modelHint": "Blank = the channel's probe model",
+      "modelHint": "Blank = the default model gpt-6-luna",
       "pickChannel": "Pick a channel",
       "searchChannel": "Search channel name / id / model…",
       "noChannel": "No channels yet",
@@ -2885,7 +2885,7 @@
       "sampleTest": "Try the audit with a sample request",
       "sampleTestUnavailable": "The backend has no \"try audit\" endpoint yet - compare with a real request from Channel test",
       "note": "Sample 24 KB · timeout 2 s · verdicts cached by sha256 fingerprint for 1 hour (raw text not stored) · failures fail open as \"unaudited\".",
-      "pendingNote": "\"Audit model / default threshold / daily cap\" are written into the request_audit setting; the relay still uses gpt-6-luna and each rule's own threshold, so these three only take effect once the backend is wired up."
+      "pendingNote": "The audit model is wired: the selected model is the `model` sent to decisions, blank = gpt-6-luna. \"Default threshold / daily cap\" are still only stored, so the relay keeps scoring each rule with its own threshold until the backend is wired up."
     },
     "rules": {
       "title": "Rules",
@@ -2946,7 +2946,24 @@
       "title": "Blocked records",
       "desc": "Only verdicts and an excerpt are kept; expand a row to read what was blocked",
       "empty": "No records to show yet",
-      "hint": "Records live in the request_audit_records table; the backend has no query endpoint yet, so this block is a placeholder. Once wired it shows time / key / hit rule / score / expandable excerpt."
+      "hint": "Records live in the request_audit_records table. Only blocked requests keep the original excerpt; passed and unaudited rows show no text.",
+      "total": "{n} records",
+      "colTime": "Time",
+      "colKey": "Key",
+      "colRules": "Hit rule",
+      "colScore": "Score",
+      "colSample": "Excerpt",
+      "expand": "Expand",
+      "collapse": "Collapse",
+      "noSample": "—",
+      "noSampleTip": "The original text is only stored for blocked requests",
+      "verdictBlock": "blocked",
+      "verdictPass": "passed",
+      "verdictUnaudited": "unaudited",
+      "prev": "Previous",
+      "next": "Next",
+      "pageOf": "Page {current} / {total}",
+      "loadFailed": "Could not load the records: {error}"
     },
     "cost": {
       "title": "Audit cost",
