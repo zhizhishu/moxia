@@ -1,7 +1,11 @@
 package migrate
 
 import (
+	"sync"
 	"testing"
+
+	"github.com/zhizhishu/octopus/internal/model"
+	"gorm.io/gorm/schema"
 )
 
 // 存量库（users / access_plans 两表在，新列是 NULL）→ 032：所有新列都收敛成确定的 0，
@@ -125,3 +129,86 @@ type accessPlanRequestLimitMigrateRow struct {
 }
 
 func (accessPlanRequestLimitMigrateRow) TableName() string { return "access_plans" }
+
+// 升级路径（报告 R25）：已记 032 的库（旧分支那版 032 已经在别的库里落过成功记录）不会重跑
+// 这条迁移，新列由 AutoMigrate 加出来、NULL 读进 int 就是零值 —— 行为仍然是「单用户例外关 +
+// 0 = 不限 / 跟随全站默认」。未记 032 的库（全新库或没跑过旧分支的库）照样收敛，
+// 重复启动不重复生效。这条用例把两种分支都钉住，顺便证明它不会把运营商配过的值清零。
+func TestMigration032HonoursTheMigrationRecord(t *testing.T) {
+	db := new026DB(t)
+	if err := db.AutoMigrate(&MigrationRecord{}, &userRequestLimitMigrateRow{}, &accessPlanRequestLimitMigrateRow{}); err != nil {
+		t.Fatalf("create tables: %v", err)
+	}
+	if err := db.Exec(`INSERT INTO users (id, username, request_limit_enabled, request_limit_window_minutes, request_limit_requests, request_limit_success)
+		VALUES (1,'null-limit',NULL,NULL,NULL,NULL)`).Error; err != nil {
+		t.Fatalf("insert null user: %v", err)
+	}
+	if err := db.Exec(`INSERT INTO users (id, username, request_limit_enabled, request_limit_window_minutes, request_limit_requests, request_limit_success)
+		VALUES (2,'configured-limit',1,5,600,500)`).Error; err != nil {
+		t.Fatalf("insert configured user: %v", err)
+	}
+
+	// 已记 032：runner 直接跳过，NULL 保持原样（零值语义）。
+	if err := upsertMigrationRecord(db, 32, MigrationRecordStatusSuccess); err != nil {
+		t.Fatalf("record 032: %v", err)
+	}
+	if err := runMigrationsWithRecord(db, []Migration{{Version: 32, Up: migrateUserRequestLimitColumns}}); err != nil {
+		t.Fatalf("runner with a recorded 032: %v", err)
+	}
+	var nulls int64
+	if err := db.Table("users").Where("request_limit_requests IS NULL").Count(&nulls).Error; err != nil {
+		t.Fatalf("count null rows: %v", err)
+	}
+	if nulls != 1 {
+		t.Fatalf("a recorded 032 must be skipped (1 NULL row expected), got %d", nulls)
+	}
+
+	// 未记 032（全新库/没跑过旧分支）：runner 真的执行，NULL 收敛成 0，配过的值不动。
+	if err := db.Where("version = ?", 32).Delete(&MigrationRecord{}).Error; err != nil {
+		t.Fatalf("drop the 032 record: %v", err)
+	}
+	if err := runMigrationsWithRecord(db, []Migration{{Version: 32, Up: migrateUserRequestLimitColumns}}); err != nil {
+		t.Fatalf("runner without a recorded 032: %v", err)
+	}
+	if err := db.Table("users").Where("request_limit_requests IS NULL").Count(&nulls).Error; err != nil {
+		t.Fatalf("count null rows after converge: %v", err)
+	}
+	if nulls != 0 {
+		t.Fatalf("032 without a record must converge the NULLs, %d left", nulls)
+	}
+	var configured struct {
+		Enabled  int
+		Window   int
+		Requests int
+		Success  int
+	}
+	if err := db.Table("users").
+		Select("request_limit_enabled AS enabled, request_limit_window_minutes AS window, request_limit_requests AS requests, request_limit_success AS success").
+		Where("id = 2").Scan(&configured).Error; err != nil {
+		t.Fatalf("read the configured user: %v", err)
+	}
+	if configured.Enabled != 1 || configured.Window != 5 || configured.Requests != 600 || configured.Success != 500 {
+		t.Fatalf("032 must never overwrite configured values, got %#v", configured)
+	}
+
+	// 重复启动：再跑一次不报错、不改数。
+	if err := runMigrationsWithRecord(db, []Migration{{Version: 32, Up: migrateUserRequestLimitColumns}}); err != nil {
+		t.Fatalf("second startup: %v", err)
+	}
+}
+
+// 报告 R19/R25：旧按 Key 的 RPM 闸整层退场 —— 运行时不再有 api_keys.max_rpm / users.max_rpm
+// 这两个字段（列留在库里供回退/核对，不做线上 drop；但没有任何读写路径）。
+// 这条用例防的是「有人把旧口径加回来」：加回来就会红。
+func TestLegacyKeyRPMColumnsStayRetired(t *testing.T) {
+	cache := &sync.Map{}
+	for _, entity := range []any{&model.User{}, &model.APIKey{}} {
+		parsed, err := schema.Parse(entity, cache, schema.NamingStrategy{})
+		if err != nil {
+			t.Fatalf("parse %T: %v", entity, err)
+		}
+		if field, ok := parsed.FieldsByDBName["max_rpm"]; ok {
+			t.Fatalf("%T still declares the retired per-key/per-user RPM column %q (field %s): 旧 key 级闸必须保持退场", entity, field.DBName, field.Name)
+		}
+	}
+}
