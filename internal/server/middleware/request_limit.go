@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -93,14 +94,29 @@ import (
 //   - 被拒的请求**不消耗额度、不进渠道闸/裁判/救援/上游**：闸门在 APIKeyAuth 成功出口、
 //     c.Next() 之前（报告 R1）——鉴权/访客限制/额度与 Key 预留/端点权限的既有失败顺序
 //     一个字不改，已经占下的在途预留由那几个既有 defer 原样释放（报告 R3）；
-//   - 失败请求不计「成功数」窗口（防刷失败消耗）：只有下游响应状态 < 400 才记一笔成功。
+//   - 失败请求不计「成功数」窗口（防刷失败消耗）：只有明确成功的请求才记一笔成功。
+//
+// 成功数的口径（M1，next-1130）：
+//   - 成功位**准入即预留**：同一把互斥锁里清过期 → 看「已完成数 + 在途数」与总请求数 →
+//     两项都过才写总量标记、在途位 +1。改前只「看」已完成数、在途一律放行，于是 10 个并发
+//     请求能一起挤过 1 个成功名额；现在第 N+1 个在途请求当场 429。
+//   - 结算一次：准入时先注册「按未完成归还」，handler 返回时结算 —— **WebSocket 与流式**
+//     端点由 relay 的终态记账（internal/relay 的 metrics.Save）报明确的成功／失败，没有
+//     明确终态就退回「最终 HTTP 状态 < 400」；流的 200 头、WebSocket 的 101 头一律不算成功
+//     （见 RequestLimitSettleTerminal）。兜底那一层先看客户端还在不在：请求上下文已取消
+//     （客户端中途断开）就按未完成归还，哪怕状态码写着 200（那可能是 gin 的默认 200）。
+//   - 成功 = 释放在途位 + 按**完成时刻**记一笔进滑窗；失败／取消／panic = 只释放在途位；
+//     重复结算幂等；总量标记在准入之后不退（总请求数就是「来过几次」）。
+//   - 在途位不属于任何窗口：运行中改窗口／上限不会抹掉在途状态，结算用的是准入时那条桶，
+//     时间戳在锁内取，并发下不会出现乱序记账。
 
 const (
 	// requestLimitCode 是 429 的错误码（客户端与日志共用）。
 	requestLimitCode = "request_limited"
 
 	// requestLimitSucceededMaxStatus 是「这次算成功」的上界：< 400 视为成功。
-	// 流内错误（HTTP 200 + SSE error 帧）按成功计，属已知近似，见文件头。
+	// 它是**兜底**口径（没有明确终态的普通请求），不是流的口径：流/实时会话的 200/101 头
+	// 不算成功 —— relay 的终态记账会先结算（见 RequestLimitSettleTerminal）。
 	requestLimitSucceededMaxStatus = 400
 
 	// requestLimitMaxBuckets 是每张表（请求数窗口 / 成功数窗口）的桶数上限。
@@ -477,6 +493,10 @@ type requestLimitWindow struct {
 	marks     []int64 // unix nano
 	lastTouch int64   // 最近一次判定/记账的时间
 	window    time.Duration
+	// inFlight 是已经准入、还没结算的成功位（M1）。它不参与「已完成数」的滑窗，但参与准入
+	// 判定（已完成数 + 在途数 >= 上限就拒）；结算在锁内 -1，成功才补一笔 marks。
+	// 只有成功数表会用这个字段；请求数表的 inFlight 恒为 0。
+	inFlight int
 }
 
 func (w *requestLimitWindow) prune(cutoff int64) {
@@ -519,13 +539,20 @@ type requestLimitDecision struct {
 	current    int
 	limit      int
 	retryAfter time.Duration
-	// kind 是「哪一档」挡的：requests = 请求数，success = 成功数。
+	// kind 是「哪一档」挡的：requests = 请求数，success = 成功数（已完成数到上限），
+	// success_in_flight = 成功位在途占满，success_capacity = 成功表满且无可回收空桶。
 	kind string
 }
 
 const (
 	requestLimitKindRequests = "requests"
 	requestLimitKindSuccess  = "success"
+	// requestLimitKindSuccessInFlight：成功位的**在途**占满了（已完成数还没到上限）。
+	// 腾位靠某个在途请求结算，不是等某一笔滑窗记账到期，所以 Retry-After 用短值。
+	requestLimitKindSuccessInFlight = "success_in_flight"
+	// requestLimitKindSuccessCapacity：成功表满、且没有「过期且无在途」的桶可回收。
+	// 只拒「需要新建成功桶」的这次准入，已有桶的硬上限不动（计划口径）。
+	requestLimitKindSuccessCapacity = "success_capacity"
 )
 
 // requestLimitLimiter 是进程内的全部窗口：请求数窗口与成功数窗口各一张表。
@@ -586,6 +613,9 @@ func (l *requestLimitLimiter) bucketLocked(which requestLimitTable, key requestL
 
 // purgeLocked 每 requestLimitPurgeInterval 扫一遍两张表，把「窗口里一笔都不剩」的桶删掉：
 // 进程内表不能无限长（报告 R12）。删的是空桶，不会给任何人多算或者少算一笔额度。
+//
+// 成功表多一条限制（M1）：**在途位没结算的桶不能回收** —— 在途位是账，桶被删掉之后结算
+// 就无处可落（既不能凭空造桶，也不该记负数），所以只回收「过期且无在途」的桶。
 func (l *requestLimitLimiter) purgeLocked(nowNano int64) {
 	if nowNano-l.lastPurge < int64(requestLimitPurgeInterval) {
 		return
@@ -599,9 +629,55 @@ func (l *requestLimitLimiter) purgeLocked(nowNano int64) {
 				window = time.Minute
 			}
 			entry.prune(nowNano - int64(window))
+			if which == requestLimitTableSuccess && entry.inFlight > 0 {
+				// 有在途位：记账空了也不能删（结算还要落在它上面）。
+				continue
+			}
 			if len(entry.marks) == 0 {
 				delete(*table, key)
 			}
+		}
+	}
+}
+
+// successBucketLocked 取/建一个成功数桶。调用方必须已持有 l.mu。
+//
+// 与 bucketLocked 的差别只有两条（M1 计划口径）：
+//   - 回收只处理「过期且无在途」的桶（见 reclaimIdleSuccessLocked）；
+//   - 表满且没有可回收的空桶时**拒绝**这次准入（ok=false），而不是淘汰某个仍然活着的
+//     桶 —— 成功表的硬上限不靠牺牲别人的额度来维持。
+func (l *requestLimitLimiter) successBucketLocked(key requestLimitCounterKey, window time.Duration, nowNano int64) (*requestLimitWindow, bool) {
+	if l.success == nil {
+		l.success = make(map[requestLimitCounterKey]*requestLimitWindow)
+	}
+	if entry := l.success[key]; entry != nil {
+		entry.window = window
+		entry.lastTouch = nowNano
+		return entry, true
+	}
+	l.reclaimIdleSuccessLocked(nowNano)
+	if len(l.success) >= requestLimitMaxBuckets {
+		return nil, false
+	}
+	entry := &requestLimitWindow{window: window, lastTouch: nowNano}
+	l.success[key] = entry
+	return entry, true
+}
+
+// reclaimIdleSuccessLocked 回收成功表里「过期且无在途」的桶（新建桶前的最后一步）。
+// 与 purgeLocked 的区别：不受扫描间隔限制，也不碰有在途位的桶。
+func (l *requestLimitLimiter) reclaimIdleSuccessLocked(nowNano int64) {
+	for key, entry := range l.success {
+		if entry.inFlight > 0 {
+			continue
+		}
+		window := entry.window
+		if window <= 0 {
+			window = time.Minute
+		}
+		entry.prune(nowNano - int64(window))
+		if len(entry.marks) == 0 {
+			delete(l.success, key)
 		}
 	}
 }
@@ -626,55 +702,166 @@ func (l *requestLimitLimiter) evictOldestLocked(table *map[requestLimitCounterKe
 	delete(*table, oldestKey)
 }
 
-// guardSuccess 只看不记：窗口里已记的成功数到顶就拒。
+// requestLimitSuccessSlot 是一次「成功位」的在途预留（M1）。
 //
-// 先看成功数再记请求数：被「成功数」挡下的请求不该再吃掉一个请求数名额。
-func (l *requestLimitLimiter) guardSuccess(key requestLimitCounterKey, limit int, window time.Duration, now time.Time) requestLimitDecision {
-	if l == nil || limit <= 0 {
-		return requestLimitDecision{allowed: true}
-	}
-	nowNano := now.UnixNano()
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.purgeLocked(nowNano)
-	entry := l.success[key]
-	if entry == nil {
-		return requestLimitDecision{allowed: true}
-	}
-	entry.prune(nowNano - int64(window))
-	if len(entry.marks) >= limit {
-		return requestLimitDecision{current: len(entry.marks), limit: limit, retryAfter: entry.retryAfter(nowNano, window, limit), kind: requestLimitKindSuccess}
-	}
-	return requestLimitDecision{allowed: true}
+// 准入时在锁内 inFlight+1 得到它，结算时（且只结算一次）在锁内 inFlight-1；成功才按
+// 完成时刻补一笔进滑窗。它被同时挂在 gin 上下文与请求上下文上（见 admitRequestLimit），
+// 所以 relay 的终态记账（只有 ctx、没有 gin.Context）也能拿它结算。
+type requestLimitSuccessSlot struct {
+	limiter *requestLimitLimiter
+	key     requestLimitCounterKey
+	// settled 只在 limiter.mu 内读写：「结算只能生效一次」这个判断必须在同一把锁里做，
+	// 否则两个结算路径（终态记账 + handler 返回时的兜底）会各记一笔。
+	settled bool
 }
 
-// admit 在同一把锁里做完「清窗 → 数数 → 判定 → 记账」：并发请求不会一起挤过上限。
-// 被拒的请求**不**记账（否则一直重试的客户端会把窗口永远撑满，越重试越出不来）。
-func (l *requestLimitLimiter) admit(key requestLimitCounterKey, limit int, window time.Duration, now time.Time) requestLimitDecision {
-	if l == nil || limit <= 0 {
-		return requestLimitDecision{allowed: true}
-	}
-	nowNano := now.UnixNano()
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	entry := l.bucketLocked(requestLimitTableRequests, key, window, nowNano)
-	entry.prune(nowNano - int64(window))
-	if len(entry.marks) >= limit {
-		return requestLimitDecision{current: len(entry.marks), limit: limit, retryAfter: entry.retryAfter(nowNano, window, limit), kind: requestLimitKindRequests}
-	}
-	entry.marks = append(entry.marks, nowNano)
-	return requestLimitDecision{allowed: true, current: len(entry.marks), limit: limit, kind: requestLimitKindRequests}
-}
-
-// recordSuccess 在请求**成功**之后记一笔成功数窗口（失败不计，防刷失败消耗）。
-func (l *requestLimitLimiter) recordSuccess(key requestLimitCounterKey, limit int, window time.Duration, now time.Time) {
-	if l == nil || limit <= 0 {
+// settle 结算这一笔预留：success=true 才占成功数名额，失败/取消/panic 只归还在途位。
+func (s *requestLimitSuccessSlot) settle(success bool) {
+	if s == nil || s.limiter == nil {
 		return
 	}
-	nowNano := now.UnixNano()
+	s.limiter.settleSuccess(s, success)
+}
+
+// admit 在同一把锁里做完「清窗 → 数数 → 判定 → 记账」：
+//
+//  1. 清过期（两张表）；
+//  2. 成功位：已完成数 >= 上限 → 拒（Retry-After 算到窗口腾位）；
+//     已完成数 + 在途数 >= 上限 → 拒（在途占满，短 Retry-After）；
+//  3. 总请求数：窗口里已有 >= 上限 笔 → 拒；
+//  4. 两项都过才写：总量标记 +1、成功在途位 +1（成功表满且无可回收空桶时拒，不写总量）。
+//
+// 被拒的请求**不**记账（否则一直重试的客户端会把窗口永远撑满，越重试越出不来）；
+// 总量那一项拒绝了也不留成功预留（先判定、后写入）。
+//
+// 时间在锁内取（不走调用者的 now 参数），并发下「谁先记账」与「谁的时间戳更早」一定同序：
+// 成功滑窗的 marks 因此始终单调递增，prune/retryAfter 的下标算法才成立。
+func (l *requestLimitLimiter) admit(key requestLimitCounterKey, maxRequests int, maxSuccess int, window time.Duration) (requestLimitDecision, *requestLimitSuccessSlot) {
+	if l == nil {
+		return requestLimitDecision{allowed: true}, nil
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	entry := l.bucketLocked(requestLimitTableSuccess, key, window, nowNano)
+	nowNano := requestLimitNow().UnixNano()
+	l.purgeLocked(nowNano)
+
+	// ---- 成功位：已完成数 + 在途数一起看 ----
+	var successEntry *requestLimitWindow
+	if maxSuccess > 0 {
+		successEntry = l.success[key]
+		if successEntry != nil {
+			successEntry.window = window
+			successEntry.lastTouch = nowNano
+			successEntry.prune(nowNano - int64(window))
+		}
+	}
+	if maxSuccess > 0 {
+		completed, inFlight := 0, 0
+		if successEntry != nil {
+			completed, inFlight = len(successEntry.marks), successEntry.inFlight
+		}
+		if completed >= maxSuccess {
+			// 已完成数到上限：Retry-After 等到窗口里第一笔足够腾位的记账滑出。
+			retryAfter := time.Second
+			if successEntry != nil {
+				retryAfter = successEntry.retryAfter(nowNano, window, maxSuccess)
+			}
+			return requestLimitDecision{
+				current:    completed,
+				limit:      maxSuccess,
+				retryAfter: retryAfter,
+				kind:       requestLimitKindSuccess,
+			}, nil
+		}
+		if completed+inFlight >= maxSuccess {
+			// 腾位的是「某个在途请求结算」，不是某一笔滑窗记账到期：窗口算式给不出意义，
+			// 固定 1 秒短值让调用方稍后再试（计划：仅在途占满时用短 Retry-After）。
+			return requestLimitDecision{
+				current:    completed + inFlight,
+				limit:      maxSuccess,
+				retryAfter: time.Second,
+				kind:       requestLimitKindSuccessInFlight,
+			}, nil
+		}
+	}
+
+	// ---- 总请求数 ----
+	if maxRequests > 0 {
+		requestEntry := l.requests[key]
+		if requestEntry != nil {
+			requestEntry.window = window
+			requestEntry.lastTouch = nowNano
+			requestEntry.prune(nowNano - int64(window))
+			if len(requestEntry.marks) >= maxRequests {
+				return requestLimitDecision{
+					current:    len(requestEntry.marks),
+					limit:      maxRequests,
+					retryAfter: requestEntry.retryAfter(nowNano, window, maxRequests),
+					kind:       requestLimitKindRequests,
+				}, nil
+			}
+		}
+	}
+
+	// ---- 两项都过：写总量标记 + 占成功在途位 ----
+	decision := requestLimitDecision{allowed: true, limit: maxRequests, kind: requestLimitKindRequests}
+	var slot *requestLimitSuccessSlot
+	if maxSuccess > 0 {
+		entry, ok := l.successBucketLocked(key, window, nowNano)
+		if !ok {
+			// 成功表满且没有「过期且无在途」的桶可回收：只拒这次需要新建桶的准入。
+			// 不写总量标记（准入没成，更不该占请求数名额）。
+			return requestLimitDecision{
+				limit:      maxSuccess,
+				retryAfter: time.Second,
+				kind:       requestLimitKindSuccessCapacity,
+			}, nil
+		}
+		entry.inFlight++
+		slot = &requestLimitSuccessSlot{limiter: l, key: key}
+	}
+	if maxRequests > 0 {
+		entry := l.bucketLocked(requestLimitTableRequests, key, window, nowNano)
+		entry.prune(nowNano - int64(window))
+		entry.marks = append(entry.marks, nowNano)
+		decision.current = len(entry.marks)
+	}
+	return decision, slot
+}
+
+// settleSuccess 结算一次成功位（幂等，只有第一次生效）。
+//
+// 成功：在途位 -1、按**完成时刻**（锁内取）补一笔进滑窗；失败：只归还在途位。
+// 总量标记不退 —— 请求已经来过一次，失败也占过发作额度。
+func (l *requestLimitLimiter) settleSuccess(slot *requestLimitSuccessSlot, success bool) {
+	if l == nil || slot == nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if slot.settled {
+		return
+	}
+	slot.settled = true
+	entry := l.success[slot.key]
+	if entry == nil {
+		// 桶已经不在了（进程内表被 ResetRequestLimits 清空，或它从未建成）：不凭空造桶，
+		// 也不记一笔负的在途。
+		return
+	}
+	nowNano := requestLimitNow().UnixNano()
+	entry.lastTouch = nowNano
+	if entry.inFlight > 0 {
+		entry.inFlight--
+	}
+	if !success {
+		return
+	}
+	window := entry.window
+	if window <= 0 {
+		window = time.Minute
+	}
+	// 完成时刻补记：长请求跨窗口时，它记的是“什么时候真的成功”，不是“什么时候进门”。
 	entry.prune(nowNano - int64(window))
 	entry.marks = append(entry.marks, nowNano)
 }
@@ -740,7 +927,8 @@ func RequestLimitAdmissionOf(c *gin.Context) (RequestLimitAdmission, bool) {
 // 返回值：
 //   - rejected=true：已经写好 429（含 Retry-After 头与 body，并落了请求日志），
 //     调用方立刻 Abort + return，不要再往下走任何闸门；
-//   - finish 非 nil：这次请求已被准入，调用方在 handler 跑完之后调它一次（记成功数窗口）。
+//   - finish 非 nil：这次请求已占下一个成功在途位，调用方在 handler 跑完之后调它一次
+//     （一次性结算：成功记一笔、失败/取消/panic 只归还在途位）。
 //
 // 直接放行、不计数（也不写 429）的两种情况见 resolveRequestLimit：整层没启用/读不到默认，
 // 或这条路由选档但方案解析失败 —— 后者让端点自己的 403/400 说话（报告 H3）。
@@ -765,12 +953,9 @@ func admitRequestLimit(c *gin.Context, apiKey model.APIKey, owner model.User) (f
 	// 计数桶只有 (用户, 有效方案 ID) 两项：同用户多 Key 同方案合计、换方案分桶，
 	// 见文件头 R10/R18。
 	key := requestLimitCounterKey{userID: owner.ID, planID: planID}
-	now := requestLimitNow()
-	if decision := requestLimiter.guardSuccess(key, layer.maxSuccess, layer.window(), now); !decision.allowed {
-		writeRequestLimitRejection(c, layer, decision, planID, apiKey, owner)
-		return nil, true
-	}
-	if decision := requestLimiter.admit(key, layer.maxRequests, layer.window(), now); !decision.allowed {
+	// 准入与预留是一次原子动作：两项上限都看过之后才写总量标记、才占成功在途位。
+	decision, slot := requestLimiter.admit(key, layer.maxRequests, layer.maxSuccess, layer.window())
+	if !decision.allowed {
 		writeRequestLimitRejection(c, layer, decision, planID, apiKey, owner)
 		return nil, true
 	}
@@ -782,17 +967,151 @@ func admitRequestLimit(c *gin.Context, apiKey model.APIKey, owner model.User) (f
 		MaxRequests:   layer.maxRequests,
 		MaxSuccess:    layer.maxSuccess,
 	})
-	if layer.maxSuccess <= 0 {
+	if slot == nil {
+		// 零成功上限（maxSuccess<=0）：没有成功预留，也就不需要在 handler 返回时结算。
 		return nil, false
 	}
-	// 成功数窗口只在准入之后记：状态码由 HTTP 层判定（<400 = 成功；流内错误按成功计）。
-	window := layer.window()
-	return func() {
-		if c.Writer.Status() >= requestLimitSucceededMaxStatus {
-			return
-		}
-		requestLimiter.recordSuccess(key, layer.maxSuccess, window, requestLimitNow())
-	}, false
+	// 进门先注册失败归还：终态状态同时挂在 gin 上下文（下面这个 finish）与请求上下文
+	// （relay 的终态记账只有 ctx）上，两边拿到的都是同一个一次性结算对象。
+	state := &requestLimitTerminalState{slot: slot}
+	c.Set(requestLimitTerminalContextKey, state)
+	c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), requestLimitTerminalCtxKey{}, state))
+	return func() { state.settleAuto(c) }, false
+}
+
+// ---- 成功位的终态结算（M1） ----
+
+// requestLimitTerminalContextKey 是 gin 上下文里存终态状态的键（handler 返回时的兜底结算用）。
+const requestLimitTerminalContextKey = "request_limit_terminal"
+
+// requestLimitTerminalCtxKey 是**请求上下文**里的同一个状态：relay 的终态记账只有 ctx，
+// 没有 gin.Context，靠这个键把同一个一次性结算对象传出去。
+type requestLimitTerminalCtxKey struct{}
+
+// requestLimitTerminalState 是一条请求的成功位结算状态。
+//
+// 两个入口抢着结算，但只有第一次生效：
+//   - relay 在**明确终态**（流正常收尾、实时会话正常终态、任务被受理……）主动调
+//     RequestLimitSettleTerminal；
+//   - APIKeyAuth 的 finish 在 handler 返回时兜底：没收到明确终态就按最终 HTTP 状态 < 400 判。
+type requestLimitTerminalState struct {
+	slot *requestLimitSuccessSlot
+	mu   sync.Mutex
+	// settled 只在本锁内读写；真正的记账由 slot 在 limiter.mu 内做。
+	settled bool
+}
+
+// settle 结算一次（幂等）。返回 true 表示这一次真的结算了。
+func (t *requestLimitTerminalState) settle(success bool) bool {
+	if t == nil || t.slot == nil {
+		return false
+	}
+	t.mu.Lock()
+	if t.settled {
+		t.mu.Unlock()
+		return false
+	}
+	t.settled = true
+	t.mu.Unlock()
+	// 不持 state.mu 去拿 limiter.mu：两把锁不同时持有，不可能互相等。
+	t.slot.settle(success)
+	return true
+}
+
+// settleAuto 是 handler 返回时的兜底：已经结算过就什么都不做（**明确终态优先**）；否则按
+// requestLimitAutoSucceeded 的口径判，只有真成功终态才记成功。
+//
+// 普通请求（非流式）的终态就是状态码，这条兜底足够；流式/实时会话的 200/101 头已经在
+// relay 那边由 RequestLimitSettleTerminal 提前结算，轮不到这里。
+// 这里绝不把「handler 正常返回」当成成功：走到这条兜底时多半没有明确终态，状态码是唯一
+// 依据 —— 而状态码自己也会撒谎（客户端取消时见 requestLimitAutoSucceeded）。
+func (t *requestLimitTerminalState) settleAuto(c *gin.Context) {
+	if t == nil || t.slot == nil {
+		return
+	}
+	t.mu.Lock()
+	settled := t.settled
+	t.mu.Unlock()
+	if settled {
+		return
+	}
+	t.settle(requestLimitAutoSucceeded(c))
+}
+
+// requestLimitAutoSucceeded 是兜底口径「这次算不算真成功终态」，两道关按顺序判：
+//
+//  1. 请求取消优先于状态码。客户端中途断开时 net/http 会取消请求上下文，而这条路径上的
+//     handler 往往一个字节都没写就返回 —— gin 的 ResponseWriter 初值就是 200，`Status()`
+//     读到的是那个默认 200，不是任何终态；已经写过 200 再断开（流式响应）也一样，头写出去
+//     只证明开始、不证明跑完。拿它当成功等于白送一个成功位，所以取消 = 只归还在途位。
+//  2. 否则才看最终 HTTP 状态 < 400。
+func requestLimitAutoSucceeded(c *gin.Context) bool {
+	if c == nil || c.Writer == nil {
+		return false
+	}
+	if requestCanceled(c) {
+		return false
+	}
+	return c.Writer.Status() < requestLimitSucceededMaxStatus
+}
+
+// requestCanceled 报告这条请求的客户端连接是否已经没了：请求上下文被取消（客户端断开）或
+// 超时。它是「取消」这件事在 gin 侧唯一可信的证据。
+func requestCanceled(c *gin.Context) bool {
+	if c == nil || c.Request == nil {
+		return false
+	}
+	ctx := c.Request.Context()
+	return ctx != nil && ctx.Err() != nil
+}
+
+// requestLimitTerminalStateOf 取出本次请求的终态状态（gin 上下文）。
+func requestLimitTerminalStateOf(c *gin.Context) *requestLimitTerminalState {
+	if c == nil {
+		return nil
+	}
+	value, ok := c.Get(requestLimitTerminalContextKey)
+	if !ok {
+		return nil
+	}
+	state, _ := value.(*requestLimitTerminalState)
+	return state
+}
+
+// requestLimitTerminalStateFromContext 取出本次请求的终态状态（请求上下文）。
+func requestLimitTerminalStateFromContext(ctx context.Context) *requestLimitTerminalState {
+	if ctx == nil {
+		return nil
+	}
+	state, _ := ctx.Value(requestLimitTerminalCtxKey{}).(*requestLimitTerminalState)
+	return state
+}
+
+// RequestLimitSettleTerminal 由 relay 在**明确的业务终态**记账点调一次（success=true 表示
+// 这次请求确实成功），送达方式是准入时写进请求上下文的那个一次性结算对象。
+//
+// 为什么不能只看 HTTP 状态：流式响应的 200 头在真实内容/错误到达之前就写出去了，WebSocket
+// 的 101 也只证明握手升级。拿「头已写 200/101」当成功，会让一次仅心跳后失败、流中拒绝、
+// 客户端中途断开全部计成成功。relay 里唯一同时知道业务终态的地方是各族转发的终态记账
+// （internal/relay 的 metricsSave），所以结算接在那里：重复调用幂等，第一次结算为准。
+//
+// 没有任何准入（闸关、maxSuccess=0、内部测试请求）时是空操作。
+func RequestLimitSettleTerminal(ctx context.Context, success bool) {
+	state := requestLimitTerminalStateFromContext(ctx)
+	if state == nil {
+		return
+	}
+	state.settle(success)
+}
+
+// RequestLimitSettleTerminalOf 与 RequestLimitSettleTerminal 同义，只给手上是 gin 上下文的
+// 调用点用（实时语音会话退出、异步任务受理）。
+func RequestLimitSettleTerminalOf(c *gin.Context, success bool) {
+	state := requestLimitTerminalStateOf(c)
+	if state == nil {
+		return
+	}
+	state.settle(success)
 }
 
 // requestLimitRouteSemantics 是一条路由的「方案语义」分类（报告 H3）。
@@ -925,8 +1244,14 @@ func requestLimitBucketLabel(planID int) string {
 // requestLimitMessage 是给客户端与日志共用的一句话：写清是「哪一层、哪个桶、多少/上限、多久后能再来」。
 func requestLimitMessage(layer requestLimitLayer, decision requestLimitDecision, planID int, seconds int) string {
 	what := "requests"
-	if decision.kind == requestLimitKindSuccess {
+	switch decision.kind {
+	case requestLimitKindSuccess:
 		what = "successful requests"
+	case requestLimitKindSuccessInFlight:
+		// 在途占满：已完成数还没到上限，当前数目是「已完成 + 在途」。
+		what = "successful requests in flight"
+	case requestLimitKindSuccessCapacity:
+		what = "successful request windows"
 	}
 	return "request limit exceeded: " + what + " " + strconv.Itoa(decision.current) + "/" + strconv.Itoa(decision.limit) +
 		" in " + strconv.Itoa(layer.windowMinutes) + "m (" + layer.label + ", bucket " + requestLimitBucketLabel(planID) +

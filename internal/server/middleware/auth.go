@@ -181,10 +181,22 @@ func APIKeyAuth() gin.HandlerFunc {
 			c.Abort()
 			return
 		}
-		// 记成功数窗口的回调：在 c.Next() 之前注册，等整条 handler 链跑完（状态码已定）
-		// 才执行，与上面两笔在途预留的 defer 同一种写法。
+		// 记成功数（用户×方案）的回调：在 c.Next() 之前注册，等整条 handler 链跑完（状态码已定）
+		// 才执行，与上面两笔在途预留的 defer 同一种写法。准入时已经占下的成功在途位只能靠
+		// 它归还，所以它必须包住所有返回路径。
+		//
+		// panic 单独处理：handler 炸了就没有「正常返回」，这条请求按**未完成**结算 —— 只归还
+		// 在途位、一个成功名额都不占（此时 c.Writer.Status() 还是默认的 200，拿它当成功等于
+		// 白送一个名额）。结算完把 panic 原样抛回去，交给上层的 gin.Recovery 收口，
+		// 既有的 500 行为一个字不改。
 		if requestLimitDone != nil {
-			defer requestLimitDone()
+			defer func() {
+				if recovered := recover(); recovered != nil {
+					RequestLimitSettleTerminalOf(c, false)
+					panic(recovered)
+				}
+				requestLimitDone()
+			}()
 		}
 		c.Next()
 	}

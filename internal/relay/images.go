@@ -26,6 +26,7 @@ import (
 	"github.com/zhizhishu/octopus/internal/relay/bodycache"
 	"github.com/zhizhishu/octopus/internal/relay/errorjudge"
 	"github.com/zhizhishu/octopus/internal/requestsource"
+	"github.com/zhizhishu/octopus/internal/server/middleware"
 	"github.com/zhizhishu/octopus/internal/server/resp"
 	"github.com/zhizhishu/octopus/internal/transformer/outbound"
 	"github.com/zhizhishu/octopus/internal/utils/log"
@@ -836,6 +837,9 @@ func applyImagesUsageCost(snapshot *model.AccessPlanBillingSnapshot, usage *imag
 }
 
 func (m *imagesRelayMetrics) Save(ctx context.Context, success bool, err error, attempts []model.ChannelAttempt) {
+	// 请求次数限制（用户×方案）的成功位在这里结算（M1，next-1130）：图片链（含 M2 的流式
+	// 终态）的成/败已经由本函数的 success 定下来，流头已写 200 也不等于成功。
+	middleware.RequestLimitSettleTerminal(ctx, success)
 	duration := time.Since(m.StartTime)
 	persistCtx, cancel := metricsPersistContext()
 	defer cancel()

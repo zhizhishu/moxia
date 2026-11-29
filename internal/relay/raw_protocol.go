@@ -26,6 +26,7 @@ import (
 	"github.com/zhizhishu/octopus/internal/price"
 	"github.com/zhizhishu/octopus/internal/relay/balancer"
 	"github.com/zhizhishu/octopus/internal/relay/bodycache"
+	"github.com/zhizhishu/octopus/internal/server/middleware"
 	"github.com/zhizhishu/octopus/internal/server/resp"
 	transformerModel "github.com/zhizhishu/octopus/internal/transformer/model"
 	"github.com/zhizhishu/octopus/internal/transformer/outbound"
@@ -1524,6 +1525,9 @@ func rawProtocolUnpricedWarningCount(modelName string) int {
 }
 
 func (m *rawProtocolRelayMetrics) Save(ctx context.Context, success bool, err error, attempts []model.ChannelAttempt) {
+	// 请求次数限制（用户×方案）的成功位在这里结算（M1，next-1130）：raw 透传族的终态
+	// 以本函数的 success 为准（流头 200 不算成功；实时语音的成功由会话终态单独报）。
+	middleware.RequestLimitSettleTerminal(ctx, success)
 	duration := time.Since(m.StartTime)
 	persistCtx, cancel := metricsPersistContext()
 	defer cancel()
