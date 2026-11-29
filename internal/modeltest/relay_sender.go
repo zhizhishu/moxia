@@ -102,6 +102,14 @@ func (s *RelaySender) SetCreativeThinkingDefaults(v bool) {
 
 // pelicanGeminiThinkingConfig 按模型代际返回 Gemini CLI 默认思考配置；
 // 认不出代际返回 nil（不注入）。
+// probeGLMThinkingModel 判定上游模型是不是智谱 GLM/z.ai 系（thinking 开关
+// 家族）。与 transformer/outbound/openai/chat.go 的 isGLMModel 同一口径，
+// 那边不导出，这里只在检测构造器里用。
+func probeGLMThinkingModel(model string) bool {
+	lower := strings.ToLower(model)
+	return strings.Contains(lower, "glm") || strings.Contains(lower, "zai")
+}
+
 func pelicanGeminiThinkingConfig(model string) map[string]any {
 	m := strings.ToLower(strings.TrimSpace(model))
 	switch {
@@ -252,6 +260,15 @@ func (s *RelaySender) buildRelayRequest(ask modelverify.Ask) (relayRequestSpec, 
 		}
 		if s.creativeThinking {
 			body["reasoning_effort"] = "medium"
+		} else if probeGLMThinkingModel(model) {
+			// 智谱官方 GLM（glm-4.5+）默认开启思考：探针不带思考意图时
+			// applyGLMThinking 原样放行（默认分支不动），上游自己开思考，
+			// reasoning_content 吃光输出预算、content 采空——检测不是报错而是
+			// 静默没东西可判。探针显式压灭思考（ReasoningEffort="none" 走
+			// glmDisablesThinking 现成通道，chat.go 出站翻译成
+			// thinking:{"type":"disabled"}）。只影响检测链路：真实 relay 请求
+			// 不经过这个构造器。
+			body["reasoning_effort"] = "none"
 		}
 		spec = relayRequestSpec{method: http.MethodPost, path: "/v1/chat/completions"}
 		spec.body, err = json.Marshal(body)
