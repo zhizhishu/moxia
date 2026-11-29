@@ -48,6 +48,9 @@ export type RequestAuditOpenAI = {
 };
 
 /** 官方审查类别（与后端 OpenAICategories 一致）。 */
+/** 图片输入实际参与打分的 6 个类别（OpenAI 文档：图片只按这组类目分类，hate/harassment/self-harm 仅文本）。 */
+export const OPENAI_IMAGE_CATEGORIES: string[] = ['illicit', 'illicit/violent', 'sexual', 'sexual/minors', 'violence', 'violence/graphic'];
+
 export const OPENAI_MODERATION_CATEGORIES = [
     'harassment', 'harassment/threatening',
     'hate', 'hate/threatening',

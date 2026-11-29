@@ -3067,7 +3067,7 @@
     },
     "openai": {
       "title": "OpenAI 审查",
-      "desc": "第二种审查方法：走所选渠道调 /v1/moderations",
+      "desc": "按类别打分，走所选渠道的 /v1/moderations",
       "toggle": "OpenAI 审查",
       "on": "OpenAI 审查已启用",
       "off": "OpenAI 审查已关闭",
@@ -3084,7 +3084,24 @@
       "categoriesHint": "留空 = 不检查。上游未回分数的类别记「未覆盖」，绝不记为通过。",
       "footer": "顺序：本地规则 → OpenAI → 决策模型。超时/429 记「此方法未审」继续。费用精确为 0，调用数单列。",
       "offHint": "OpenAI 审查当前关闭。开启后，请求先过平台审查，再到决策模型。",
-      "incompleteRequired": "OpenAI 审查的渠道和模型必须都选齐才能保存。"
+      "incompleteRequired": "OpenAI 审查的渠道和模型必须都选齐才能保存。",
+      "scopeShared": "审查范围与决策模型共用。",
+      "catImage": "含图片",
+      "cat": {
+        "harassment": "骚扰",
+        "harassment_threatening": "骚扰·威胁",
+        "hate": "仇恨",
+        "hate_threatening": "仇恨·威胁",
+        "illicit": "违法",
+        "illicit_violent": "违法·暴力",
+        "self-harm": "自伤",
+        "self-harm_instructions": "自伤·指导",
+        "self-harm_intent": "自伤·意图",
+        "sexual": "色情",
+        "sexual_minors": "色情·未成年人",
+        "violence": "暴力",
+        "violence_graphic": "暴力·血腥"
+      }
     }
   }
 }

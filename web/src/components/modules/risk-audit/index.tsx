@@ -11,6 +11,7 @@ import {
     REQUEST_AUDIT_SETTING_KEY,
     blankRequestAuditRule,
     serializeRequestAuditConfig,
+    OPENAI_IMAGE_CATEGORIES,
     OPENAI_MODERATION_CATEGORIES,
     useRequestAuditCost,
     useRequestAuditRecords,
@@ -436,7 +437,7 @@ export function RiskAudit() {
                         />
                     </div>
                 )}
-                footer={<span>{t('openai.footer')}</span>}
+                footer={<span>{t('openai.footer')} {t('openai.scopeShared')}</span>}
             >
                 {draft.openai ? (
                     <div className="px-4 py-4 sm:px-5">
@@ -473,9 +474,13 @@ export function RiskAudit() {
                             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
                                 {OPENAI_MODERATION_CATEGORIES.map((category) => {
                                     const value = draft.openai?.category_thresholds?.[category] ?? 0;
+                                    const imageCapable = OPENAI_IMAGE_CATEGORIES.includes(category);
                                     return (
                                         <div key={category} className="flex items-center gap-2">
-                                            <span className="w-40 truncate text-xs text-muted-foreground" title={category}>{category}</span>
+                                            <span className="flex w-40 items-center gap-1 truncate text-xs text-muted-foreground" title={category}>
+                                                {t(`openai.cat.${category.replace(/\//g, '_')}`)}
+                                                {imageCapable ? <span className="shrink-0 rounded bg-muted px-1 text-[10px] leading-4 text-muted-foreground">{t('openai.catImage')}</span> : null}
+                                            </span>
                                             <NumberField
                                                 className="h-8 w-24"
                                                 value={value}

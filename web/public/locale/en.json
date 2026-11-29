@@ -3067,7 +3067,7 @@
     },
     "openai": {
       "title": "OpenAI moderation",
-      "desc": "Second audit method: posts to the channel /v1/moderations endpoint",
+      "desc": "Scores by category via the channel /v1/moderations endpoint",
       "toggle": "OpenAI moderation",
       "on": "OpenAI moderation enabled",
       "off": "OpenAI moderation disabled",
@@ -3084,7 +3084,24 @@
       "categoriesHint": "Empty = not checked. A category the upstream does not score is recorded as uncovered, never as a pass.",
       "footer": "Order: local rules → OpenAI → decision model. Timeout/429 records \"this method did not audit\" and the chain continues. Cost is exactly 0; calls are counted separately.",
       "offHint": "OpenAI moderation is off. Turn it on to add a platform moderation pass before the decision model.",
-      "incompleteRequired": "OpenAI moderation needs both a channel and a model before saving."
+      "incompleteRequired": "OpenAI moderation needs both a channel and a model before saving.",
+      "scopeShared": "Shares the audit scope with the decision model.",
+      "catImage": "image",
+      "cat": {
+        "harassment": "Harassment",
+        "harassment_threatening": "Harassment · threatening",
+        "hate": "Hate",
+        "hate_threatening": "Hate · threatening",
+        "illicit": "Illicit",
+        "illicit_violent": "Illicit · violent",
+        "self-harm": "Self-harm",
+        "self-harm_instructions": "Self-harm · instructions",
+        "self-harm_intent": "Self-harm · intent",
+        "sexual": "Sexual",
+        "sexual_minors": "Sexual · minors",
+        "violence": "Violence",
+        "violence_graphic": "Violence · graphic"
+      }
     }
   }
 }
