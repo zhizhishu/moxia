@@ -715,7 +715,7 @@ func midjourneySubmitPinned(c *gin.Context, ctx context.Context, plan midjourney
 		return midjourneyForward(ctx, c, http.MethodPost, upstreamPath, body, channel, channelKey)
 	}()
 	if fwdErr != nil {
-		policyReplay.noteDenial(fwdErr, attemptStatusCode(statusCode, fwdErr), channel.ID, plan.model, auditSampleOf(body))
+		policyReplay.noteDenial(fwdErr, attemptStatusCode(statusCode, fwdErr), channel.ID, plan.model, policyReplaySample(auditSampleOf(body)))
 		metrics.Save(ctx, false, fwdErr, midjourneySingleAttempt(channel, entry.channelKeyID, actualModel, false, started, auditErrorMessage(fwdErr), 1))
 		status, _, message := relayErrorResponse(fwdErr, attemptSecretValues(channel, channelKey)...)
 		writeMidjourneyError(c, status, message)
@@ -895,7 +895,7 @@ runIterator:
 			recordStatusCode := attemptStatusCode(statusCode, fwdErr)
 			// 同用户同内容重发（next-1130 第 2 件）：结构化上游政策拒绝抢在失败响应/换家
 			// 之前落表；普通 4xx/5xx 与客户端中断都不写。
-			policyReplay.noteDenial(fwdErr, recordStatusCode, channel.ID, plan.model, auditSampleOf(body))
+			policyReplay.noteDenial(fwdErr, recordStatusCode, channel.ID, plan.model, policyReplaySample(auditSampleOf(body)))
 			op.ChannelKeyRecordUse(usedKey, recordStatusCode, usedAt, 0)
 			span.End(model.AttemptFailed, recordStatusCode, auditErrorMessage(fwdErr))
 			breakerCounted := shouldRecordBreakerFailure(recordStatusCode, fwdErr)
@@ -987,7 +987,7 @@ func finishMidjourneySubmit(c *gin.Context, ctx context.Context, plan midjourney
 	_ = json.Unmarshal(respBody, &parsed)
 	accepted := midjourneySubmitAccepted(statusCode, parsed)
 	if !accepted {
-		policyReplay.noteDenial(newUpstreamError(statusCode, respBody), statusCode, channel.ID, plan.model, auditSampleOf(requestBody))
+		policyReplay.noteDenial(newUpstreamError(statusCode, respBody), statusCode, channel.ID, plan.model, policyReplaySample(auditSampleOf(requestBody)))
 	}
 	metrics.ActualModel = actualModel
 	taskID := ""

@@ -61,7 +61,10 @@ func TestPlanAuditsChannelByScope(t *testing.T) {
 func TestOutOfScopeChannelSkipsSampleAndKeepsConclusionOpen(t *testing.T) {
 	p := newRequestAuditPlan(scopeCfg(requestaudit.ScopeChannels, []int{7}), 1)
 	sampled := false
-	blocked := p.blocksChannel(context.Background(), 8, func() []byte { sampled = true; return []byte("x") })
+	blocked := p.blocksChannel(context.Background(), 8, func() requestaudit.RequestInput {
+		sampled = true
+		return requestaudit.RequestInput{Body: []byte("x")}
+	})
 	if blocked {
 		t.Fatal("out-of-scope channel must never block")
 	}
@@ -87,7 +90,10 @@ func TestConclusionReusedAcrossChannelsWithinSameRequest(t *testing.T) {
 	p.mu.Unlock()
 
 	sampled := false
-	if !p.blocksChannel(context.Background(), 42, func() []byte { sampled = true; return []byte("x") }) {
+	if !p.blocksChannel(context.Background(), 42, func() requestaudit.RequestInput {
+		sampled = true
+		return requestaudit.RequestInput{Body: []byte("x")}
+	}) {
 		t.Fatal("reused blocked conclusion must block the next in-scope channel")
 	}
 	if sampled {

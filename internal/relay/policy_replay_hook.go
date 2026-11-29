@@ -117,6 +117,18 @@ func (p *policyReplayPlan) noteDenialAt(err error, statusCode, channelID int, re
 	p.noteEvidence(ev, statusCode, channelID, requestModel, sample, observedAt)
 }
 
+// policyReplaySample 把审查取样器（next-1130-3 改成返回 requestaudit.RequestInput）
+// 适配成重放台账要的原始字节取样——拦截记录只存原始正文节选，指纹在建 plan 时已算好。
+func policyReplaySample(sample func() requestaudit.RequestInput) func() []byte {
+	if sample == nil {
+		return nil
+	}
+	return func() []byte {
+		input := sample()
+		return input.Body
+	}
+}
+
 // noteDenialAtTentative 竞速版（round 4）：与 noteDenialAt 同口径但写暂定项，
 // 返回是否真的新建了一代暂定项（竞速波次据此决定结束后撤销/转正的对象）。
 func (p *policyReplayPlan) noteDenialAtTentative(err error, statusCode, channelID int, requestModel string, sample func() []byte, observedAt time.Time) (string, bool) {
@@ -331,7 +343,7 @@ func notePolicyReplayDenial(req *relayRequest, err error, statusCode, channelID 
 	}
 	var sample func() []byte
 	if req.internalRequest != nil {
-		sample = auditSampleOf(req.internalRequest.RawRequest)
+		sample = policyReplaySample(auditSampleOf(req.internalRequest.RawRequest))
 	}
 	req.policyReplay.noteDenial(err, statusCode, channelID, req.requestModel, sample)
 }

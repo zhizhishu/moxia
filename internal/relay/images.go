@@ -266,10 +266,8 @@ runIterator:
 				return
 			}
 
-			// 风控审查（next-1129b）：候选渠道已确定、还没占闸门名额/封口、没发包。取样取请求
-			// 正文前 24KB（multipart 也直接取字节），范围外不读 body。命中 block 直接结束，
-			// 不再换渠道。
-			if auditPlan.blocksChannel(ctx, channel.ID, auditSampleFromBodyCache(bc)) {
+			// 风控审查在发包前执行；范围外不读正文，multipart 随原边界结构化提取。
+			if auditPlan.blocksChannel(ctx, channel.ID, auditSampleFromBodyCache(bc, boundary)) {
 				writeRequestAuditBlockedPlain(c)
 				return
 			}
@@ -381,7 +379,7 @@ runIterator:
 			recordStatusCode := attemptStatusCode(statusCode, fwdErr)
 			// 同用户同内容重发（next-1130 第 2 件）：结构化上游政策拒绝抢在失败响应/换家
 			// 之前落表；普通 4xx/5xx 与客户端中断都不写。
-			policyReplay.noteDenial(fwdErr, recordStatusCode, channel.ID, requestModel, auditSampleFromBodyCache(bc))
+			policyReplay.noteDenial(fwdErr, recordStatusCode, channel.ID, requestModel, policyReplaySample(auditSampleFromBodyCache(bc)))
 			op.ChannelKeyRecordUse(usedKey, recordStatusCode, usedAt, 0)
 			span.End(model.AttemptFailed, recordStatusCode, auditErrorMessage(fwdErr))
 

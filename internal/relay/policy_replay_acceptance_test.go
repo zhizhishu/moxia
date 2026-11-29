@@ -193,13 +193,13 @@ func newPolicyReplayFixture(t *testing.T, ctx context.Context, code string, stat
 func enableReplayTestAudit(t *testing.T, calls *atomic.Int32) {
 	t.Helper()
 	previous := requestAuditor
-	requestAuditor = requestaudit.NewAuditor(func(context.Context, requestaudit.SampleContext, []requestaudit.Question) (map[string]float64, error) {
+	requestAuditor = requestaudit.NewAuditor(func(context.Context, requestaudit.SampleContext, []requestaudit.Question) (map[string]float64, bool, error) {
 		calls.Add(1)
-		return map[string]float64{"allow-fixture": 0}, nil
-	})
+		return map[string]float64{"allow-fixture": 0}, true, nil
+	}, nil)
 	t.Cleanup(func() { requestAuditor = previous })
 	cfg, err := json.Marshal(requestaudit.Config{
-		Enabled: true, Scope: requestaudit.ScopeGlobal, ChannelID: 1, Model: "audit-fixture",
+		Enabled: true, Scope: requestaudit.ScopeGlobal, ChannelID: 1, Model: reservationChatModel,
 		Rules: []requestaudit.Rule{{ID: "allow-fixture", Enabled: true, Instructions: "Rate fixture text.", Action: "block", Threshold: 0.5}},
 	})
 	if err != nil {

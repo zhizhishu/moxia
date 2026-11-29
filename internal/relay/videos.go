@@ -339,7 +339,7 @@ runIterator:
 			recordStatusCode := attemptStatusCode(statusCode, fwdErr)
 			// 同用户同内容重发（next-1130 第 2 件）：结构化上游政策拒绝抢在失败响应/换家
 			// 之前落表；普通 4xx/5xx 与客户端中断都不写。
-			policyReplay.noteDenial(fwdErr, recordStatusCode, channel.ID, requestModel, auditSampleFromBodyCache(bc))
+			policyReplay.noteDenial(fwdErr, recordStatusCode, channel.ID, requestModel, policyReplaySample(auditSampleFromBodyCache(bc)))
 			op.ChannelKeyRecordUse(usedKey, recordStatusCode, usedAt, 0)
 			span.End(model.AttemptFailed, recordStatusCode, auditErrorMessage(fwdErr))
 			breakerCounted := shouldRecordBreakerFailure(recordStatusCode, fwdErr)

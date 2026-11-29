@@ -26,6 +26,7 @@ import (
 	"github.com/zhizhishu/octopus/internal/price"
 	"github.com/zhizhishu/octopus/internal/relay/balancer"
 	"github.com/zhizhishu/octopus/internal/relay/bodycache"
+	"github.com/zhizhishu/octopus/internal/relay/requestaudit"
 	"github.com/zhizhishu/octopus/internal/server/middleware"
 	"github.com/zhizhishu/octopus/internal/server/resp"
 	transformerModel "github.com/zhizhishu/octopus/internal/transformer/model"
@@ -265,9 +266,17 @@ runIterator:
 				return
 			}
 
-			// 风控审查（next-1129b）：候选渠道已确定、还没占闸门名额/封口、没发包。取样取
-			// 请求正文前 24KB，范围外不读 body。命中 block 直接结束，不再换渠道。
-			if auditPlan.blocksChannel(ctx, channel.ID, auditSampleFromBodyCache(bc)) {
+			// 风控审查（next-1129b）：候选渠道已确定、还没占闸门名额/封口、没发包。
+			// 范围外不读 body；命中 block 直接结束，不再换渠道。
+			readAuditBody := auditSampleFromBodyCache(bc, boundary)
+			if auditPlan.blocksChannel(ctx, channel.ID, func() requestaudit.RequestInput {
+				input := readAuditBody()
+				switch options.Endpoint {
+				case "/audio/transcriptions", "/audio/translations", "/stt":
+					input.MultipartAudioFile = true
+				}
+				return input
+			}) {
 				writeRequestAuditBlockedPlain(c)
 				return
 			}
@@ -367,7 +376,7 @@ runIterator:
 			recordStatusCode := attemptStatusCode(statusCode, fwdErr)
 			// 同用户同内容重发（next-1130 第 2 件）：结构化上游政策拒绝抢在失败响应/换家
 			// 之前落表；普通 4xx/5xx 与客户端中断都不写。
-			policyReplay.noteDenial(fwdErr, recordStatusCode, channel.ID, requestModel, auditSampleFromBodyCache(bc))
+			policyReplay.noteDenial(fwdErr, recordStatusCode, channel.ID, requestModel, policyReplaySample(auditSampleFromBodyCache(bc)))
 			op.ChannelKeyRecordUse(usedKey, recordStatusCode, usedAt, 0)
 			span.End(model.AttemptFailed, recordStatusCode, auditErrorMessage(fwdErr))
 			breakerCounted := shouldRecordBreakerFailure(recordStatusCode, fwdErr)

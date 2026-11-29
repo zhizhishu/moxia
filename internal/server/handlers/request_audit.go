@@ -40,6 +40,10 @@ func init() {
 		AddRoute(
 			router.NewRoute("/policy-blocks/:id", http.MethodDelete).
 				Handle(releaseRequestAuditPolicyBlock),
+		).
+		AddRoute(
+			router.NewRoute("/cost", http.MethodGet).
+				Handle(requestAuditCost),
 		)
 }
 
@@ -135,4 +139,40 @@ func releaseRequestAuditPolicyBlock(c *gin.Context) {
 		"policy_block_id": blockID,
 		"released":        released,
 	})
+}
+
+// requestAuditCost 按天返回审查调用聚合（next-1130 第 3 笔的费用入口）。
+// query: days 默认 7、上限 90。cost 恒 0——OpenAI 精确零费用、decisions 的
+// 费用估算未实现（占位），接口只数真实调用数。
+func requestAuditCost(c *gin.Context) {
+	days, _ := strconv.Atoi(c.DefaultQuery("days", "7"))
+	if days < 1 {
+		days = 7
+	}
+	rows, err := op.RequestAuditCostByDay(c.Request.Context(), days)
+	if err != nil {
+		resp.Error(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if rows == nil {
+		rows = make([]op.RequestAuditCostDay, 0)
+	}
+	// cards 由同一组 rows 汇总（Fusion 18:01 合成口径：保留 legacy 的 cards 字段）。
+	cards := struct {
+		Calls        int64 `json:"calls"`
+		InputTokens  int64 `json:"input_tokens"`
+		OutputTokens int64 `json:"output_tokens"`
+		Cost         int64 `json:"cost"`
+		Blocked      int64 `json:"blocked"`
+		Warned       int64 `json:"warned"`
+	}{}
+	for _, row := range rows {
+		cards.Calls += row.Calls
+		cards.InputTokens += row.InputTokens
+		cards.OutputTokens += row.OutputTokens
+		cards.Cost += row.Cost
+		cards.Blocked += row.Blocked
+		cards.Warned += row.Warned
+	}
+	resp.Success(c, gin.H{"rows": rows, "cards": cards})
 }

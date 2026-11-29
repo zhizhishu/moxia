@@ -35,7 +35,30 @@ export type RequestAuditRule = {
     instructions: string;
     action: RequestAuditAction;
     threshold: number;
+    /** 本地字面词条（next-1130-3，可缺省）：填了先在本地做字面匹配，不等决策模型。 */
+    literals?: string[];
 };
+
+/** OpenAI 审查方法块（next-1130-3）：渠道+模型必选无默认，无独立凭据。 */
+export type RequestAuditOpenAI = {
+    channel_id: number;
+    model: string;
+    /** 按类别阈值（可缺省）：写了的类别 score >= threshold 命中；没写的走 API 类别标记。 */
+    category_thresholds?: Record<string, number>;
+};
+
+/** 官方审查类别（与后端 OpenAICategories 一致）。 */
+/** 图片输入实际参与打分的 6 个类别（OpenAI omni-moderation 文档：图片只按 自伤×3/色情/暴力/暴力·血腥 这组类目打分）。 */
+export const OPENAI_IMAGE_CATEGORIES: string[] = ['self-harm', 'self-harm/instructions', 'self-harm/intent', 'sexual', 'violence', 'violence/graphic'];
+
+export const OPENAI_MODERATION_CATEGORIES = [
+    'harassment', 'harassment/threatening',
+    'hate', 'hate/threatening',
+    'illicit', 'illicit/violent',
+    'self-harm', 'self-harm/instructions', 'self-harm/intent',
+    'sexual', 'sexual/minors',
+    'violence', 'violence/graphic',
+] as const;
 
 /** 整份审查配置。threshold 只作「新建规则预填」（纯前端，不写进后端判定）；channel_id/model 必选（14:21）。 */
 export type RequestAuditConfig = {
@@ -50,6 +73,8 @@ export type RequestAuditConfig = {
     scope: 'off' | 'global' | 'channels';
     /** 范围=channels 时要审的业务渠道 ID。 */
     channel_ids: number[];
+    /** OpenAI 审查方法块：null/缺省 = 此方法关闭。 */
+    openai: RequestAuditOpenAI | null;
 };
 
 export function blankRequestAuditRule(index = 1, prefillThreshold = DEFAULT_REQUEST_AUDIT_THRESHOLD): RequestAuditRule {
@@ -65,7 +90,7 @@ export function blankRequestAuditRule(index = 1, prefillThreshold = DEFAULT_REQU
 }
 
 export function blankRequestAuditConfig(): RequestAuditConfig {
-    return { enabled: false, channel_id: 0, rules: [], model: '', threshold: 0, scope: 'off', channel_ids: [] };
+    return { enabled: false, channel_id: 0, rules: [], model: '', threshold: 0, scope: 'off', channel_ids: [], openai: null };
 }
 
 function finiteOr(value: unknown, fallback: number): number {
@@ -106,8 +131,24 @@ export function parseRequestAuditConfig(raw: string): { config: RequestAuditConf
             instructions: typeof rule.instructions === 'string' ? rule.instructions : '',
             action: normalizeAction(rule.action),
             threshold: finiteOr(rule.threshold, DEFAULT_REQUEST_AUDIT_THRESHOLD) || DEFAULT_REQUEST_AUDIT_THRESHOLD,
+            literals: Array.isArray(rule.literals) ? rule.literals.filter((x): x is string => typeof x === 'string' && x.trim() !== '') : undefined,
         };
     });
+    const rawOpenAI = (record.openai && typeof record.openai === 'object' ? record.openai : null) as Record<string, unknown> | null;
+    let openai: RequestAuditOpenAI | null = null;
+    if (rawOpenAI) {
+        const rawThresholds = (rawOpenAI.category_thresholds && typeof rawOpenAI.category_thresholds === 'object' ? rawOpenAI.category_thresholds : {}) as Record<string, unknown>;
+        const thresholds: Record<string, number> = {};
+        for (const [category, value] of Object.entries(rawThresholds)) {
+            const n = finiteOr(value, 0);
+            if (n > 0) thresholds[category] = n;
+        }
+        openai = {
+            channel_id: finiteOr(rawOpenAI.channel_id, 0),
+            model: typeof rawOpenAI.model === 'string' ? rawOpenAI.model : '',
+            category_thresholds: thresholds,
+        };
+    }
     return {
         config: {
             enabled: record.enabled === true,
@@ -117,6 +158,7 @@ export function parseRequestAuditConfig(raw: string): { config: RequestAuditConf
             threshold: finiteOr(record.threshold, 0),
             scope: record.scope === 'global' || record.scope === 'channels' ? record.scope : 'off',
             channel_ids: Array.isArray(record.channel_ids) ? record.channel_ids.filter((id): id is number => typeof id === 'number' && id > 0) : [],
+            openai,
         },
         error: null,
     };
@@ -131,6 +173,15 @@ export function serializeRequestAuditConfig(config: RequestAuditConfig): string 
         threshold: config.threshold,
         scope: config.scope,
         channel_ids: config.channel_ids,
+        ...(config.openai ? {
+            openai: {
+                channel_id: config.openai.channel_id,
+                model: config.openai.model,
+                ...(config.openai.category_thresholds && Object.keys(config.openai.category_thresholds).length > 0
+                    ? { category_thresholds: config.openai.category_thresholds }
+                    : {}),
+            },
+        } : {}),
         rules: config.rules.map((rule) => ({
             id: rule.id.trim(),
             name: rule.name.trim(),
@@ -138,12 +189,13 @@ export function serializeRequestAuditConfig(config: RequestAuditConfig): string 
             instructions: rule.instructions,
             action: rule.action,
             threshold: rule.threshold,
+            ...(rule.literals && rule.literals.length > 0 ? { literals: rule.literals } : {}),
         })),
     });
 }
 
 /** 规则表 / 弹窗里显示的动作与阈值。 */
-export type RequestAuditRuleProblem = 'needId' | 'dupId' | 'needInstructions' | 'badThreshold';
+export type RequestAuditRuleProblem = 'needId' | 'dupId' | 'needInstructions' | 'badThreshold' | 'needInstructionsOrLiterals';
 
 /**
  * 保存前校验，口径同后端 ParseConfig。返回问题代码（页面翻译成白话），null = 可以保存。
@@ -153,7 +205,8 @@ export function requestAuditRuleProblem(rule: RequestAuditRule, others: RequestA
     const id = rule.id.trim();
     if (!id) return 'needId';
     if (others.some((other) => other.id.trim() === id)) return 'dupId';
-    if (!rule.instructions.trim()) return 'needInstructions';
+    // 两种写法至少一种（next-1130-3）：自然语言 instructions 或字面词条 literals。
+    if (!rule.instructions.trim() && !(rule.literals && rule.literals.some((x) => x.trim()))) return 'needInstructionsOrLiterals';
     if (!(rule.threshold > 0 && rule.threshold <= 1)) return 'badThreshold';
     return null;
 }
@@ -226,6 +279,10 @@ export type RequestAuditRecord = {
     called: boolean;
     input_tokens: number;
     verdict: 'pass' | 'block' | 'unaudited' | 'released';
+    /** 审查方法：local / openai / decisions；旧行为空 = decisions。 */
+    method?: string;
+    /** OpenAI 命中类别（逗号串）。 */
+    categories?: string;
     rules_hit?: string;
     max_score?: number;
     cost_state?: string;
@@ -299,5 +356,30 @@ export function useReleaseRequestAuditPolicyBlock() {
         onSuccess: () => {
             void queryClient.invalidateQueries({ queryKey: ['request-audit', 'records'] });
         },
+    });
+}
+
+// ── 审查费用聚合：GET /api/v1/request-audit/cost?days=N（next-1130-3 接线）──
+// cost 恒 0：OpenAI 精确零费用，decisions 费用估算未实现（占位，不拿空数据冒充零）。
+
+export type RequestAuditCostDay = {
+    date: string;
+    openai_calls: number;
+    decisions_calls: number;
+    local_runs: number;
+    // 配置不完整·未审（legacy 合成）：单列——它不是调用，混进调用数会误导（用户 11-29 裁定）。
+    config_incomplete: number;
+    blocked: number;
+    warned: number;
+    calls: number;
+    input_tokens: number;
+    output_tokens: number;
+    cost: number;
+};
+
+export function useRequestAuditCost(days = 7) {
+    return useQuery({
+        queryKey: ['request-audit', 'cost', days],
+        queryFn: () => apiClient.get<{ rows: RequestAuditCostDay[] }>(`/api/v1/request-audit/cost?days=${days}`),
     });
 }
