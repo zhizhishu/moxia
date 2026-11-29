@@ -2881,7 +2881,7 @@
       "masterOn": "Request auditing enabled",
       "masterOff": "Request auditing disabled",
       "channel": "Audit channel",
-      "channelTip": "The audit call uses this channel's key and shares the same channel gate (concurrency / RPM / TPM) as normal traffic. A disabled channel, or one without a usable key, makes the audit fail open as \"unaudited\".",
+      "channelTip": "The audit call uses this channel's key and shares the same channel gate (concurrency / RPM / TPM) as normal traffic. A disabled channel, or one without a usable key, makes the audit fail open as \",unaudited\".",
       "model": "Audit model",
       "modelTip": "The model list follows the channel - same picker as Channel test / ProbeModel.",
       "modelHint": "Blank = the default model gpt-6-luna",
@@ -2911,7 +2911,8 @@
       "scopeSearchChannel": "Search channels",
       "scopeNoChannel": "No channels",
       "scopeSelected": "{n} selected",
-      "scopeNeedChannel": "Pick at least one channel for channel scope to take effect"
+      "scopeNeedChannel": "Pick at least one channel for channel scope to take effect",
+      "channels": "Audit channels"
     },
     "rules": {
       "title": "Rules",
