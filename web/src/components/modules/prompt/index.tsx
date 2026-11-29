@@ -428,7 +428,7 @@ function AdminRulesView({
         <PageWrapper className={cn('h-full min-h-0 space-y-3 overflow-y-auto overscroll-contain rounded-t-3xl px-1', BOTTOM_PAD)}>
             {/* ① 一句话：这一页在干什么 + 现在有多少条 */}
             <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                <p className="min-w-0 flex-1 text-sm text-muted-foreground">
+                <p className="min-w-0 flex-1 px-1 text-sm text-muted-foreground">
                     按方案、渠道、模型给请求加系统提示词。命中后按「放在前面 / 后面」拼进 system 消息，请求自带的提示词不会被删。点任意一行改这一条。
                 </p>
                 <span className="shrink-0 text-xs text-muted-foreground">{rules.length} 条规则 · {enabledCount} 条启用</span>

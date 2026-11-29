@@ -521,13 +521,13 @@
       "invalid": "上游靜默逾時必須是 0 或正整數秒"
     },
     "firstTokenTimeOutDefault": {
-      "label": "首字逾時（全域預設）",
-      "defaultHint": "分組自身設為 0 時用它",
-      "hint": "只限制每次嘗試從送出請求到上游吐出第一個真內容的時間。上游回了回應標頭卻一直不出字，到點就按下面的開關決定是否立刻換候選；0 = 關閉這條死線（保留分組級設定優先）。",
-      "description": "上游卡著不出字時的絕對死線，按分組優先、全域兜底生效。",
-      "placeholder": "120",
+      "label": "首字逾時全域預設",
+      "hint": "當分組自身首字逾時為 0 時回退使用的單一渠道首個 Token 逾時時長；在此時間內沒等到首字就換下一個渠道，僅對串流響應生效。",
+      "description": "僅作回退：分組自身的首字逾時仍優先。0 表示關閉全域預設，維持僅按分組設定的舊行為。",
+      "defaultHint": "預設 0（關閉）",
+      "placeholder": "0",
       "seconds": "秒",
-      "invalid": "首字逾時必須是 0 或正整數秒"
+      "invalid": "首字逾時全域預設必須是 0 或正整數秒"
     },
     "firstTokenTimeoutSwitch": {
       "label": "首字逾時後立即換渠道",
@@ -563,15 +563,6 @@
       "placeholder": "0",
       "seconds": "秒",
       "invalid": "會話保持全域預設必須是 0 或正整數秒"
-    },
-    "firstTokenTimeOutDefault": {
-      "label": "首字逾時全域預設",
-      "hint": "當分組自身首字逾時為 0 時回退使用的單一渠道首個 Token 逾時時長；在此時間內沒等到首字就換下一個渠道，僅對串流響應生效。",
-      "description": "僅作回退：分組自身的首字逾時仍優先。0 表示關閉全域預設，維持僅按分組設定的舊行為。",
-      "defaultHint": "預設 0（關閉）",
-      "placeholder": "0",
-      "seconds": "秒",
-      "invalid": "首字逾時全域預設必須是 0 或正整數秒"
     },
     "routeModeOverride": {
       "label": "預設分配方式",
@@ -1021,6 +1012,22 @@
       "stream": "串流與逾時",
       "registration": "註冊與驗證",
       "cache": "省錢快取"
+    },
+    "requestLimit": {
+      "title": "請求次數限制",
+      "description": "按「使用者 × 方案」限制週期內的請求次數，在渠道限額之前生效；超限回 429 並帶 Retry-After（寫進請求日誌，不消耗額度）。",
+      "enabled": "啟用",
+      "windowMinutes": "週期（分鐘）",
+      "windowMinutesHint": "滑動視窗長度，1~1440 分鐘",
+      "maxRequests": "最大請求數",
+      "maxRequestsHint": "0 = 不限",
+      "maxSuccess": "最大成功請求數",
+      "maxSuccessHint": "0 = 不限；失敗不計，防刷失敗消耗",
+      "scopeHint": "全站預設；方案級覆蓋在「方案」頁按列設定，單使用者例外在使用者彈窗（優先序：使用者例外 > 方案 > 全站預設）",
+      "save": "儲存",
+      "badWindow": "週期必須是 1~1440 的整數分鐘",
+      "badRequests": "最大請求數必須是 0 或正整數",
+      "badSuccess": "最大成功請求數必須是 0 或正整數"
     },
     "cacheCard": {
       "description": "只給請求加快取標記，不改請求標頭，也不影響身分偽裝。"
@@ -2219,6 +2226,16 @@
       "balanceTipAdmin": "管理員不扣費，這裡的數不會變少。",
       "adjustBalance": "調整餘額",
       "history": "最近的餘額記錄",
+      "periodTab": "週期限制",
+      "periodTitle": "單使用者例外",
+      "periodHint": "開啟後無視方案與全站預設，僅按此處限制",
+      "periodWindow": "週期（分鐘）",
+      "periodRequests": "最大請求數",
+      "periodSuccess": "最大成功數",
+      "periodFootnote": "超限回 429 + Retry-After，並寫進請求日誌；與渠道限額互不影響（先過使用者限制，再過渠道閘）。0 = 不限。",
+      "periodBadWindow": "週期必須是 1~1440 的整數分鐘（開啟單使用者例外時至少 1 分鐘）",
+      "periodBadRequests": "最大請求數必須是 0 或正整數",
+      "periodBadSuccess": "最大成功數必須是 0 或正整數",
       "mode": {
         "add": "加",
         "subtract": "減",
@@ -2598,11 +2615,10 @@
       "totalTip": "從建立到現在，不隨上面的時間段變。上限按這個數算。",
       "lastUsedTitle": "最近使用",
       "viewLogs": "看它最近的請求",
-      "requestAudit": "上游前風控審查",
-      "requestAuditHint": "發送上游前用決策模型審查請求內容，命中規則按配置警告或攔截",
-      "requestAuditThreshold": "閾值覆蓋",
-      "requestAuditThresholdHint": "留空 = 用規則預設 0.8",
-      "requestAuditThresholdPh": "閾值覆蓋（0~1，空=用規則預設0.8）"
+      "requestAuditLine": "風控審查：{state}",
+      "requestAuditOn": "已開",
+      "requestAuditOff": "未開",
+      "requestAuditManage": "去風控審查頁改"
     },
     "guide": {
       "title": "接入說明",
@@ -2854,7 +2870,7 @@
     "loadFailed": "讀取週期限制失敗。"
   },
   "riskAudit": {
-    "lead": "請求發往上游之前，先讓決策模型讀一遍正文前 24KB：命中規則就按動作攔下、或只記一條警告。審查失敗一律放行並標「未審查」，不會因為審查把請求卡死。",
+    "lead": "選擇審查模型、配置攔截規則，並查看攔截記錄。",
     "saved": "已儲存",
     "saveFailed": "儲存失敗",
     "invalidConfig": "request_audit 設定不是合法 JSON（{error}），先修好這一項，下面的改動才存得進去。",
@@ -2866,6 +2882,7 @@
       "masterOff": "風控審查已關閉",
       "channel": "審查渠道",
       "channelTip": "審查請求走這個渠道的 Key，和正常轉發共用同一套渠道閘門（並發 / RPM / TPM）。渠道停用或沒有可用 Key 時審查失敗，按「未審查」放行。",
+        "channels": "審查渠道",
       "model": "審查模型",
       "modelTip": "模型下拉跟著渠道變，和「渠道測試」「ProbeModel」用的是同一套可選模型。",
       "modelHint": "留空 = 用預設模型 gpt-6-luna",
@@ -2876,16 +2893,26 @@
       "searchModel": "搜模型名…",
       "noModel": "該渠道沒有可選模型",
       "disabledSuffix": "（未啟用）",
-      "threshold": "預設閾值",
+      "threshold": "默認閾值（/1.00）",
       "thresholdTip": "分數 ≥ 閾值才觸發。單條規則可以自己覆蓋；留空 = 用規則自己寫死的 0.8。",
       "thresholdUnit": "/ 1.00",
-      "dailyCap": "每天審查上限",
+      "dailyCap": "每天審查上限（次）",
       "dailyCapTip": "一天最多審查多少次，超了當天不再審查（按「未審查」放行）。留空 = 不限。",
       "capUnit": "次",
       "sampleTest": "用示例請求試審查",
       "sampleTestUnavailable": "後端還沒有「試審查」介面，先用渠道測試裡的一次真實請求對照",
       "note": "取樣 24 KB · 逾時 2 秒 · 結果按 sha256 指紋快取 1 小時（不存原文）· 失敗放行並標「未審查」。",
-      "pendingNote": "「審查模型」已接線：選中的模型就是 decisions 請求裡的 model，留空 = gpt-6-luna。「預設閾值 / 每天上限」兩項仍只會寫進設定值，relay 繼續按每條規則自己的閾值計分，要等後端接線後才生效。"
+      "pendingNote": "「默認閾值 / 每天上限」目前只保存、暫不生效：是否攔截按每條規則自己的閾值判定，審查次數暫不設限。",
+      "scope": "審查範圍",
+      "scopeTip": "關閉：不審查；全局：所有業務轉發都審；指定渠道：只審查選中的渠道。判斷時機是候選渠道確定後、發往上游前。",
+      "scopeOff": "關閉",
+      "scopeGlobal": "全局",
+      "scopeChannels": "指定渠道",
+      "scopePickChannels": "選擇要審查的渠道",
+      "scopeSearchChannel": "搜索渠道",
+      "scopeNoChannel": "沒有渠道",
+      "scopeSelected": "已選 {n} 個",
+      "scopeNeedChannel": "指定渠道至少選一個才生效"
     },
     "rules": {
       "title": "規則",
@@ -2912,6 +2939,7 @@
     },
     "keys": {
       "title": "哪些 Key 開了審查",
+      "tab": "Key 審查",
       "desc": "預設關閉；打開後按這把 Key 的閾值計分，空著就用規則預設",
       "selected": "已選 {n}",
       "batchOn": "批量啟用",
@@ -2957,6 +2985,7 @@
       "collapse": "收起",
       "noSample": "—",
       "noSampleTip": "只有被攔下的請求才存原文",
+      "textExpired": "原文已過保留期",
       "verdictBlock": "攔截",
       "verdictPass": "放行",
       "verdictUnaudited": "未審查",
@@ -2976,6 +3005,7 @@
       "cost7dSub": "等介面接上再顯示日均",
       "per1k": "每千次審查",
       "per1kSub": "等介面接上再顯示命中率",
+      "retention": "保留期：原文 {text} 天、記錄 {row} 天（在 request_audit 設定裡改）",
       "colDate": "日期",
       "colCalls": "審查次數",
       "colInput": "輸入 tokens",

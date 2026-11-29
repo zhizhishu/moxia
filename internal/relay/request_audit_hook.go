@@ -3,34 +3,227 @@ package relay
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/zhizhishu/octopus/internal/db"
 	dbmodel "github.com/zhizhishu/octopus/internal/model"
 	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/db"
 	"github.com/zhizhishu/octopus/internal/relay/balancer"
+	"github.com/zhizhishu/octopus/internal/relay/bodycache"
 	"github.com/zhizhishu/octopus/internal/relay/requestaudit"
+	"github.com/zhizhishu/octopus/internal/transformer/inbound"
 	"github.com/zhizhishu/octopus/internal/utils/log"
 )
 
 // request_audit_hook.go — 发上游前决策模型风控审查的 relay 接线（feat/request-audit）。
 // 设计照 decisions-api-1128.md §4 + gpt-load internal/requestaudit：
-//   - 全局默认全关（request_audit 设置为空）；按下游 api key 的 request_audit 开关启用；
+//   - 范围三档（next-1129b 第 6 件）：关闭 / 全局 / 指定渠道，写在 request_audit 设置里
+//     （scope + channel_ids），api key 上不再有开关；旧配置没有 scope 一律按关闭处理；
+//   - 判断时机：**实际候选业务渠道确定之后、发包之前**（业务出站、渠道闸门 RPM/TPM 封口与
+//     失败记账都在其后，见 relay.go / images.go / raw_protocol.go / videos.go /
+//     midjourney.go / images_async.go 的调用点）；
 //   - 取样前 24KB、sha256 指纹缓存 1h（包内实现，不存原文）；
 //   - 2s 超时/失败 → fail-open 放行并记日志「未审查」；
 //   - 审查调用走渠道闸门/RPM：与正常转发同一个 balancer.AdmitChannelGate 预占点，
 //     发送前失败释放名额、字节已出门不退（feat/rpm-tpm 口径）。
+//
+// 与旧版本（按 api key 开关 + 选路前审一次）的差别只有两处，其它口径一字未改：
+//   1. 「要不要审」由业务渠道 ID 决定（范围），不再由 api key 决定；
+//   2. 判断点从「选路前」挪到「候选确定后、发包前」，所以救援换到指定渠道时才会首次审查，
+//      而同一请求内换渠道/换 Key 复用同一份结论（决策服务只被问一次）。
+//
+// 独立转发入口清单（next-1129b 第 4 条覆盖范围，按「审 / 不审」逐条落定）：
+//   - internal/relay/relay.go（chat / embedding / responses 主链，串行 + 竞速）：审；
+//   - internal/relay/images.go（同步生图）：审；
+//   - internal/relay/raw_protocol.go（audio / embeddings / responses-compact / tts 等 raw）：审；
+//   - internal/relay/videos.go（视频创建）：审；
+//   - internal/relay/midjourney.go（MJ 提交）：审；钉回原任务的后续动作（/submit/change 等）
+//     不审：不带新的原始取样，原任务提交时已审；
+//   - internal/relay/images_async.go（异步生图提交）：审（入库/预扣之前）；
+//   - internal/relay/grok_realtime.go（/v1/realtime）：**不接入**——WebSocket 升级请求的
+//     客户端正文为空，24KB HTTP 取样永远是空样本，接上去只会造出「全局=全审」的假象；
+//   - 任务状态/结果查询（video poll|content、image task get、MJ task fetch|list、模型检测
+//     与渠道测试）：**不接入**——它们不携带客户内容，渠道测试还要求题目原样到达上游。
 
 var requestAuditCaller = requestaudit.NewChannelDecisionsCaller(resolveAuditChannel)
 
 // requestAuditor 是进程级单例（pack-1128 审查 P1）：sha256 指纹缓存挂在 Auditor 上，
 // 原来每请求 NewAuditor 新建空缓存，1 小时缓存跨请求 0 命中，等于每个审查请求都白打
-// 一次 decisions 上游。缓存键是 取样+规则集 的哈希、存的是概率不是结论，按 key 的
-// 阈值覆盖在 finishOutcome 里逐请求套用，共享缓存不会串租户。
+// 一次 decisions 上游。缓存键 = 取样 + 每条启用规则的 id/instructions/action/threshold +
+// 决策模型 + 决策模型渠道（见 requestaudit.fingerprint）；缓存的仍是概率不是结论，阈值判定
+// 在 finishOutcome 里按当前规则套用。业务渠道 ID 只决定「要不要审」，不进键。
 var requestAuditor = requestaudit.NewAuditor(requestAuditCaller)
+
+// defaultAuditModel 决策模型缺省值：设置里 model 留空 = 没选，沿用旧值。
+const defaultAuditModel = "gpt-6-luna"
+
+// 拦截响应的固定标识（不含任何上游身份/内容）。
+const (
+	requestAuditBlockedCode    = "request_audit_blocked"
+	requestAuditBlockedMessage = "request blocked by content audit policy"
+)
+
+// requestAuditPlan 是「一个请求」的审查快照与结论缓存。
+//
+// 一个请求只解析一次设置、只问一次决策模型：
+//   - 设置与规则快照在请求开始时读一次（管理员请求中途改设置不影响这一笔的判定口径）；
+//   - 结论按请求缓存（outcome/done）。同一请求换渠道、换 Key、救援换家时决策配置没变，
+//     复用同一份结论，既不会重复调用 decisions，也不会重复落一条拦截记录；
+//   - 范围判定是每个候选渠道各自做的（auditsChannel），所以「未指定渠道 → 指定渠道」
+//     会在真正换过去时首次触发审查。
+//
+// 零值/ nil 表示「本请求不审」（设置缺失、总开关关、范围关闭、设置解析失败），
+// 所有方法对 nil 都是安全的空操作——调用点不必层层判空。
+type requestAuditPlan struct {
+	cfg      *requestaudit.Config
+	model    string // 真正要进 decisions 请求体的模型（已补默认值）
+	apiKeyID int    // 来源 Key：落拦截记录用（历史记录仍按来源 Key 展示/筛选）
+
+	mu      sync.Mutex
+	done    bool
+	outcome requestaudit.Outcome
+}
+
+// newRequestAuditPlan 按已解析的配置造一份请求级快照；不审时返回 nil。
+func newRequestAuditPlan(cfg *requestaudit.Config, apiKeyID int) *requestAuditPlan {
+	if cfg == nil || !cfg.Enabled || cfg.AuditScope() == requestaudit.ScopeOff {
+		return nil
+	}
+	model := strings.TrimSpace(cfg.Model)
+	if model == "" {
+		model = defaultAuditModel
+	}
+	return &requestAuditPlan{cfg: cfg, model: model, apiKeyID: apiKeyID}
+}
+
+// parseRequestAuditPlan 从设置原文造快照。坏配置只记日志并按「不审」处理：审查是旁路
+// 保护，不能因为设置写坏了就连带业务转发全部 500。
+func parseRequestAuditPlan(raw string, apiKeyID int) *requestAuditPlan {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	cfg, err := requestaudit.ParseConfig(raw)
+	if err != nil {
+		log.Warnf("request audit setting is invalid, this request is not audited: %v", err)
+		return nil
+	}
+	return newRequestAuditPlan(cfg, apiKeyID)
+}
+
+// loadRequestAuditPlan 读一次 request_audit 设置并造快照（每请求一次，调用点别放循环里）。
+func loadRequestAuditPlan(ctx context.Context, apiKeyID int) *requestAuditPlan {
+	raw, err := op.SettingGetString(dbmodel.SettingKeyRequestAudit)
+	if err != nil {
+		return nil
+	}
+	return parseRequestAuditPlan(raw, apiKeyID)
+}
+
+// auditsChannel 报告这个业务渠道要不要审（范围判定，不触发决策调用）。
+func (p *requestAuditPlan) auditsChannel(channelID int) bool {
+	if p == nil || p.cfg == nil {
+		return false
+	}
+	return p.cfg.AuditsChannel(channelID)
+}
+
+// blocksChannel 是发包前的那一次判定：范围外一律 false（零开销、不落记录）；
+// 范围内则本请求最多问一次决策模型，命中 block 返回 true —— 调用方必须就此结束请求
+// （不再换渠道、不再换 Key、不再发任何业务字节）。
+//
+// sample 是惰性取样闭包：范围外根本不会被调用，所以关闭/不相关渠道不会白读请求体。
+func (p *requestAuditPlan) blocksChannel(ctx context.Context, channelID int, sample func() []byte) bool {
+	if !p.auditsChannel(channelID) {
+		return false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.done {
+		// 同一请求的后续候选（换渠道/换 Key/救援换家）：决策配置没变，结论直接复用。
+		return p.outcome.Audited && p.outcome.Blocked
+	}
+	var body []byte
+	if sample != nil {
+		body = sample()
+	}
+	started := time.Now()
+	outcome := requestAuditor.Audit(ctx, p.cfg, p.cfg.ChannelID, p.model, body)
+	p.done, p.outcome = true, outcome
+	// next-1129 第 8 件：每笔审查记账一条（字段照 gpt-load jev/observation.go:5-24 适配）。
+	// 费用平台自担——本链路无任何下游扣费调用；成本按 tokens 记账，花费在查询侧按审计
+	// 模型价格换算。落库失败不阻塞请求路径（审查本身已出结论）。
+	recordAuditRecord(p.apiKeyID, p.cfg.ChannelID, p.model, body, outcome, time.Since(started))
+	logAuditOutcome(channelID, p.apiKeyID, outcome)
+	return outcome.Audited && outcome.Blocked
+}
+
+// blocksAnyChannel 是竞速一波的入口：对本轮要发的每个渠道各问一次范围（同一请求的结论
+// 已缓存，所以最多只问一次决策模型），任一渠道命中 block 就返回 true——调用方必须整轮
+// 终止，做到「竞速命中 block 零业务发包」（另一路也不允许先发）。
+func (p *requestAuditPlan) blocksAnyChannel(ctx context.Context, contenders []raceContender, sample func() []byte) bool {
+	if p == nil || len(contenders) == 0 {
+		return false
+	}
+	for _, contender := range contenders {
+		if contender.channel == nil {
+			continue
+		}
+		if p.blocksChannel(ctx, contender.channel.ID, sample) {
+			return true
+		}
+	}
+	return false
+}
+
+// logAuditOutcome 记录这一笔审查的结论。不记原文、不记渠道密钥。
+func logAuditOutcome(channelID, apiKeyID int, outcome requestaudit.Outcome) {
+	if !outcome.Audited {
+		// fail-open：放行但记「未审查」，原因带在日志里。
+		log.Warnf("request audit unaudited (fail-open): channel_id=%d key_id=%d reason=%s", channelID, apiKeyID, outcome.Reason)
+		return
+	}
+	if len(outcome.Findings) == 0 {
+		return
+	}
+	parts := make([]string, 0, len(outcome.Findings))
+	for _, f := range outcome.Findings {
+		parts = append(parts, fmt.Sprintf("%s(%s %.2f)", f.RuleID, f.Action, f.Probability))
+	}
+	log.Infof("request audit findings: channel_id=%d key_id=%d blocked=%v rules=%s", channelID, apiKeyID, outcome.Blocked, strings.Join(parts, ","))
+}
+
+// auditSampleOf 把已经在内存里的正文包成取样闭包（主链、raw 协议、异步生图这类入口用）。
+func auditSampleOf(body []byte) func() []byte {
+	return func() []byte { return body }
+}
+
+// auditSampleFromBodyCache 从 bodycache 只读前 24KB 作取样：bodycache 可重放，这里不动
+// 请求体本身（各入口真正的发送仍从自己的 reader 重新读）。读失败按「没有样本」处理：
+// 空样本不会命中 block（阈值判不出分），等价 fail-open，不会挡住业务。
+func auditSampleFromBodyCache(bc *bodycache.BodyCache) func() []byte {
+	return func() []byte {
+		if bc == nil {
+			return nil
+		}
+		reader, err := bc.NewReader()
+		if err != nil {
+			log.Warnf("request audit: read sample failed: %v", err)
+			return nil
+		}
+		defer func() { _ = reader.Close() }()
+		buf, err := io.ReadAll(io.LimitReader(reader, requestaudit.MaxSampleBytes))
+		if err != nil {
+			log.Warnf("request audit: read sample failed: %v", err)
+			return nil
+		}
+		return buf
+	}
+}
 
 // resolveAuditChannel：取配置渠道、闸门预占、执行 HTTP 调用、按结果记账。
 func resolveAuditChannel(ctx context.Context, channelID int, estInputTokens int64, fn func(baseURL, key string) (int, error)) error {
@@ -66,63 +259,15 @@ func resolveAuditChannel(ctx context.Context, channelID int, estInputTokens int6
 	return callErr
 }
 
-// maybeAuditRequest 在选路前执行审查。返回 true=已拦截（响应已写）。
-// 只在全局配置启用且该 api key 开了开关时生效；其它情况零开销直接放行。
-func maybeAuditRequest(c *gin.Context, apiKeyID int, body []byte) bool {
-	raw, err := op.SettingGetString(dbmodel.SettingKeyRequestAudit)
-	if err != nil || strings.TrimSpace(raw) == "" {
-		return false
-	}
-	cfg, err := requestaudit.ParseConfig(raw)
-	if err != nil || cfg == nil || !cfg.Enabled {
-		return false
-	}
-	apiKey, err := op.APIKeyGet(apiKeyID, c.Request.Context())
-	if err != nil || !apiKey.RequestAudit {
-		return false
-	}
-	threshold := apiKey.RequestAuditThreshold
-	if threshold > 0 && threshold <= 1 {
-		// per-key 阈值覆盖全部规则（工单：开关+阈值，默认 0.8 在规则层）。
-		for i := range cfg.Rules {
-			cfg.Rules[i].Threshold = threshold
-		}
-	}
-	auditStart := time.Now()
-	// next-1129 第 5 件：决策模型可选，默认沿用旧值。Config.Model 空 = 没选，
-	// 仍用 gpt-6-luna；非空则原样进 decisions 请求体的 model（见 requestaudit/upstream.go）。
-	model := cfg.Model
-	if model == "" {
-		model = "gpt-6-luna"
-	}
-	outcome := requestAuditor.Audit(c.Request.Context(), cfg, cfg.ChannelID, model, body)
-	// next-1129 第 8 件：每笔审查记账一条（字段照 gpt-load jev/observation.go:5-24 适配）。
-	// 费用平台自担——本链路无任何下游扣费调用；成本按 tokens 记账，花费在查询侧按
-	// 审计模型价格换算。落库失败不阻塞请求路径（审查本身已出结论）。
-	recordAuditRecord(apiKeyID, cfg.ChannelID, model, body, outcome, time.Since(auditStart))
-	if !outcome.Audited {
-		// fail-open：放行但记「未审查」，原因带在日志里（不记原文、不记 key）。
-		log.Warnf("request audit unaudited (fail-open): key_id=%d reason=%s", apiKeyID, outcome.Reason)
-		return false
-	}
-	if len(outcome.Findings) > 0 {
-		parts := make([]string, 0, len(outcome.Findings))
-		for _, f := range outcome.Findings {
-			parts = append(parts, fmt.Sprintf("%s(%s %.2f)", f.RuleID, f.Action, f.Probability))
-		}
-		log.Infof("request audit findings: key_id=%d blocked=%v rules=%s", apiKeyID, outcome.Blocked, strings.Join(parts, ","))
-	}
-	if outcome.Blocked {
-		resp_ErrorAuditBlocked(c)
-		return true
-	}
-	return false
-}
-
 // recordAuditRecord 把一笔审查写进 request_audit_records。同步插入（单行、本地库），
 // 相比刚做完的上游 decisions 调用开销可忽略；失败只记日志不影响放行/拦截结论。
 // model 是本次真正用的决策模型（含默认值）：记录里不能写死一个没真用的模型名。
 func recordAuditRecord(apiKeyID, channelID int, model string, body []byte, outcome requestaudit.Outcome, dur time.Duration) {
+	store := db.GetDB()
+	if store == nil {
+		// 测试/极早期启动没有库可写：审查结论已经出来了，不因为记账失败改结论。
+		return
+	}
 	rec := dbmodel.RequestAuditRecord{
 		APIKeyID:    apiKeyID,
 		ChannelID:   channelID,
@@ -161,8 +306,47 @@ func recordAuditRecord(apiKeyID, channelID int, model string, body []byte, outco
 		}
 		rec.SampleText = string(sample)
 	}
-	if err := db.GetDB().Create(&rec).Error; err != nil {
+	if err := store.Create(&rec).Error; err != nil {
 		log.Warnf("request audit record insert failed: %v", err)
+	}
+}
+
+// writeRequestAuditBlocked 写「本次请求被风控拦截」的终态响应（主链用，知道入站协议）。
+//
+// 判断点在发包之前，所以正常情况下响应头还没提交，走 400 + OpenAI 形状错误体
+// （resp_ErrorAuditBlocked，字节与旧行为一致）。只有前几轮换家时注入过 SSE 心跳 /
+// prelude 才会锁死状态行，那时改用对应协议的 in-band 错误帧——绝不把 JSON 拼进流里。
+func writeRequestAuditBlocked(c *gin.Context, inboundType inbound.InboundType, requestModel string) {
+	if c == nil {
+		return
+	}
+	if !c.Writer.Written() {
+		resp_ErrorAuditBlocked(c)
+		return
+	}
+	switch inboundType {
+	case inbound.InboundTypeOpenAIResponse:
+		writeResponsesFailedSSE(c, requestModel, requestAuditBlockedCode, requestAuditBlockedMessage)
+	case inbound.InboundTypeAnthropic:
+		writeAnthropicErrorSSE(c, "invalid_request_error", requestAuditBlockedMessage)
+	case inbound.InboundTypeOpenAIChat:
+		writeChatErrorSSE(c, requestAuditBlockedCode, requestAuditBlockedMessage)
+	}
+}
+
+// writeRequestAuditBlockedPlain 是主链之外那些独立转发入口（图片 / raw / 视频 / MJ / 异步）
+// 共用的拦截响应：它们不关心入站协议，头部未提交时就是 400 JSON；已经提交过 SSE 心跳时
+// 退化成 in-band 错误帧（Content-Type 不是 SSE 就什么也不补，宁少写不写坏）。
+func writeRequestAuditBlockedPlain(c *gin.Context) {
+	if c == nil {
+		return
+	}
+	if !c.Writer.Written() {
+		resp_ErrorAuditBlocked(c)
+		return
+	}
+	if strings.Contains(strings.ToLower(c.Writer.Header().Get("Content-Type")), "text/event-stream") {
+		writeChatErrorSSE(c, requestAuditBlockedCode, requestAuditBlockedMessage)
 	}
 }
 
@@ -172,8 +356,8 @@ func resp_ErrorAuditBlocked(c *gin.Context) {
 	c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{
 		"error": gin.H{
 			"type":    "invalid_request_error",
-			"code":    "request_audit_blocked",
-			"message": "request blocked by content audit policy",
+			"code":    requestAuditBlockedCode,
+			"message": requestAuditBlockedMessage,
 		},
 	})
 }

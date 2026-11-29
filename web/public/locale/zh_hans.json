@@ -521,13 +521,13 @@
       "invalid": "上游静默超时必须是 0 或正整数秒"
     },
     "firstTokenTimeOutDefault": {
-      "label": "首字超时（全局默认）",
-      "defaultHint": "分组自身设为 0 时用它",
-      "hint": "只限制每次尝试从发出请求到上游吐出第一个真内容的时间。上游回了响应头却一直不出字，到点就按下面的开关决定是否立刻换候选；0 = 关闭这条死线（保留分组级设置优先）。",
-      "description": "上游卡着不出字时的绝对死线，按分组优先、全局兜底生效。",
-      "placeholder": "120",
+      "label": "首字超时全局默认",
+      "hint": "当分组自身首字超时为 0 时回退使用的单渠道首个 Token 超时时长；在此时间内没等到首字就换下一个渠道，仅对流式响应生效。",
+      "description": "仅作回退：分组自身的首字超时仍优先。0 表示关闭全局默认，维持仅按分组配置的旧行为。",
+      "defaultHint": "默认 0（关闭）",
+      "placeholder": "0",
       "seconds": "秒",
-      "invalid": "首字超时必须是 0 或正整数秒"
+      "invalid": "首字超时全局默认必须是 0 或正整数秒"
     },
     "firstTokenTimeoutSwitch": {
       "label": "首字超时后立即换渠道",
@@ -563,15 +563,6 @@
       "placeholder": "0",
       "seconds": "秒",
       "invalid": "会话保持全局默认必须是 0 或正整数秒"
-    },
-    "firstTokenTimeOutDefault": {
-      "label": "首字超时全局默认",
-      "hint": "当分组自身首字超时为 0 时回退使用的单渠道首个 Token 超时时长；在此时间内没等到首字就换下一个渠道，仅对流式响应生效。",
-      "description": "仅作回退：分组自身的首字超时仍优先。0 表示关闭全局默认，维持仅按分组配置的旧行为。",
-      "defaultHint": "默认 0（关闭）",
-      "placeholder": "0",
-      "seconds": "秒",
-      "invalid": "首字超时全局默认必须是 0 或正整数秒"
     },
     "routeModeOverride": {
       "label": "默认分配方式",
@@ -1021,6 +1012,22 @@
       "stream": "流式与超时",
       "registration": "注册与验证",
       "cache": "省钱缓存"
+    },
+    "requestLimit": {
+      "title": "请求次数限制",
+      "description": "按「用户 × 方案」限制周期内的请求次数，在渠道限额之前生效；超限返回 429 并带 Retry-After（写进请求日志，不消耗额度）。",
+      "enabled": "启用",
+      "windowMinutes": "周期（分钟）",
+      "windowMinutesHint": "滑动窗口长度，1~1440 分钟",
+      "maxRequests": "最大请求数",
+      "maxRequestsHint": "0 = 不限",
+      "maxSuccess": "最大成功请求数",
+      "maxSuccessHint": "0 = 不限；失败不计，防刷失败消耗",
+      "scopeHint": "全站默认；方案级覆盖在「方案」页按行配置，单用户例外在用户弹窗（优先级：用户例外 > 方案 > 全站默认）",
+      "save": "保存",
+      "badWindow": "周期必须是 1~1440 的整数分钟",
+      "badRequests": "最大请求数必须是 0 或正整数",
+      "badSuccess": "最大成功请求数必须是 0 或正整数"
     },
     "cacheCard": {
       "description": "只给请求加缓存标记，不改请求头，也不影响身份伪装。"
@@ -2219,6 +2226,16 @@
       "balanceTipAdmin": "管理员不扣费，这里的数不会变少。",
       "adjustBalance": "调整余额",
       "history": "最近的余额记录",
+      "periodTab": "周期限制",
+      "periodTitle": "单用户例外",
+      "periodHint": "开启后无视方案与全站默认，仅按此处限制",
+      "periodWindow": "周期（分钟）",
+      "periodRequests": "最大请求数",
+      "periodSuccess": "最大成功数",
+      "periodFootnote": "超限返回 429 + Retry-After，并写进请求日志；与渠道限额互不影响（先过用户限制，再过渠道闸）。0 = 不限。",
+      "periodBadWindow": "周期必须是 1~1440 的整数分钟（打开单用户例外时至少 1 分钟）",
+      "periodBadRequests": "最大请求数必须是 0 或正整数",
+      "periodBadSuccess": "最大成功数必须是 0 或正整数",
       "mode": {
         "add": "加",
         "subtract": "减",
@@ -2598,11 +2615,10 @@
       "totalTip": "从创建到现在，不随上面的时间段变。上限按这个数算。",
       "lastUsedTitle": "最近使用",
       "viewLogs": "看它最近的请求",
-      "requestAudit": "上游前风控审查",
-      "requestAuditHint": "发送上游前用决策模型审查请求内容，命中规则按配置警告或拦截",
-      "requestAuditThreshold": "阈值覆盖",
-      "requestAuditThresholdHint": "留空 = 用规则默认 0.8",
-      "requestAuditThresholdPh": "阈值覆盖（0~1，空=用规则默认0.8）"
+      "requestAuditLine": "风控审查：{state}",
+      "requestAuditOn": "已开",
+      "requestAuditOff": "未开",
+      "requestAuditManage": "去风控审查页改"
     },
     "guide": {
       "title": "接入说明",
@@ -2854,7 +2870,7 @@
     "loadFailed": "读取周期限制失败。"
   },
   "riskAudit": {
-    "lead": "请求发往上游之前，先让决策模型读一遍正文前 24KB：命中规则就按动作拦下、或只记一条警告。审查失败一律放行并标「未审查」，不会因为审查把请求卡死。",
+    "lead": "选择审查模型、配置拦截规则，并查看拦截记录。",
     "saved": "已保存",
     "saveFailed": "保存失败",
     "invalidConfig": "request_audit 设置不是合法 JSON（{error}），先修好这一项，下面的改动才存得进去。",
@@ -2866,6 +2882,7 @@
       "masterOff": "风控审查已关闭",
       "channel": "审查渠道",
       "channelTip": "审查请求走这个渠道的 Key，和正常转发共用同一套渠道闸门（并发 / RPM / TPM）。渠道停用或没有可用 Key 时审查失败，按「未审查」放行。",
+        "channels": "审查渠道",
       "model": "审查模型",
       "modelTip": "模型下拉跟着渠道变，和「渠道测试」「ProbeModel」用的是同一套可选模型。",
       "modelHint": "留空 = 用默认模型 gpt-6-luna",
@@ -2876,22 +2893,32 @@
       "searchModel": "搜模型名…",
       "noModel": "该渠道没有可选模型",
       "disabledSuffix": "（未启用）",
-      "threshold": "默认阈值",
+      "threshold": "默认阈值（/1.00）",
       "thresholdTip": "分数 ≥ 阈值才触发。单条规则可以自己覆盖；留空 = 用规则自己写死的 0.8。",
       "thresholdUnit": "/ 1.00",
-      "dailyCap": "每天审查上限",
+      "dailyCap": "每天审查上限（次）",
       "dailyCapTip": "一天最多审查多少次，超了当天不再审查（按「未审查」放行）。留空 = 不限。",
       "capUnit": "次",
       "sampleTest": "用示例请求试审查",
       "sampleTestUnavailable": "后端还没有「试审查」接口，先用渠道测试里的一次真实请求对照",
       "note": "取样 24 KB · 超时 2 秒 · 结果按 sha256 指纹缓存 1 小时（不存原文）· 失败放行并标「未审查」。",
-      "pendingNote": "「审查模型」已接线：选中的模型就是 decisions 请求里的 model，留空 = gpt-6-luna。「默认阈值 / 每天上限」两项仍只会写进设置值，relay 继续按每条规则自己的阈值计分，要等后端接线后才生效。"
+      "pendingNote": "「默认阈值 / 每天上限」目前只保存、暂不生效：是否拦截按每条规则自己的阈值判定，审查次数暂不设限。",
+      "scope": "审查范围",
+      "scopeTip": "关闭：不审查；全局：所有业务转发都审；指定渠道：只审查选中的渠道。判断时机是候选渠道确定后、发往上游前。",
+      "scopeOff": "关闭",
+      "scopeGlobal": "全局",
+      "scopeChannels": "指定渠道",
+      "scopePickChannels": "选择要审查的渠道",
+      "scopeSearchChannel": "搜索渠道",
+      "scopeNoChannel": "没有渠道",
+      "scopeSelected": "已选 {n} 个",
+      "scopeNeedChannel": "指定渠道至少选一个才生效"
     },
     "rules": {
       "title": "规则",
       "desc": "一句判断指令交给决策模型打分，分数 ≥ 阈值就按动作处理",
       "new": "新建规则",
-      "empty": "还没有规则。新建一条，写清「什么样算命中」再保存。",
+      "empty": "暂无审查规则",
       "footer": "{n} 条规则 · {on} 条启用",
       "footerHint": "点任意一行改这一条，规则字段不手写 JSON",
       "footerTip": "每条规则独立打分，达到自己的阈值就按动作处理；多条同时命中时，拦截优先于只警告。",
@@ -2912,6 +2939,7 @@
     },
     "keys": {
       "title": "哪些 Key 开了审查",
+      "tab": "Key 审查",
       "desc": "默认关闭；打开后按这把 Key 的阈值计分，空着就用规则默认",
       "selected": "已选 {n}",
       "batchOn": "批量启用",
@@ -2940,7 +2968,7 @@
       "batchDoneOn": "已开启 {n} 个 Key 的审查",
       "batchDoneOff": "已关闭 {n} 个 Key 的审查",
       "batchFailed": "有 {n} 个 Key 没改成，看日志或重试",
-      "empty": "还没有 Key"
+      "empty": "暂无 Key"
     },
     "records": {
       "title": "拦截记录",
@@ -2957,6 +2985,7 @@
       "collapse": "收起",
       "noSample": "—",
       "noSampleTip": "只有被拦下的请求才存原文",
+      "textExpired": "原文已过保留期",
       "verdictBlock": "拦截",
       "verdictPass": "放行",
       "verdictUnaudited": "未审查",
@@ -2968,14 +2997,15 @@
     "cost": {
       "title": "审查费用",
       "desc": "审查调用本身也走渠道计费，按天和按 Key 折算",
-      "calls": "今天审查次数",
+      "calls": "调用次数",
       "callsSub": "等接口接上再显示平均 tokens",
-      "cost": "今天折算费用",
+      "cost": "今日费用",
       "costSub": "平台自担，不扣下游 Key",
-      "cost7d": "近 7 天费用",
+      "cost7d": "近 7 日",
       "cost7dSub": "等接口接上再显示日均",
-      "per1k": "每千次审查",
+      "per1k": "每千次",
       "per1kSub": "等接口接上再显示命中率",
+      "retention": "保留期：原文 {text} 天、记录 {row} 天（在 request_audit 设置里改）",
       "colDate": "日期",
       "colCalls": "审查次数",
       "colInput": "输入 tokens",

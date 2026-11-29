@@ -94,7 +94,7 @@ func createAPIKey(c *gin.Context) {
 		resp.Error(c, http.StatusInternalServerError, err.Error())
 		return
 	}
-	resp.Success(c, created)
+	respondAPIKey(c, actor, created)
 }
 
 func listAPIKey(c *gin.Context) {
@@ -108,7 +108,7 @@ func listAPIKey(c *gin.Context) {
 		resp.Error(c, http.StatusInternalServerError, err.Error())
 		return
 	}
-	resp.Success(c, apiKeys)
+	respondAPIKeyList(c, actor, apiKeys)
 }
 
 func updateAPIKey(c *gin.Context) {
@@ -137,7 +137,18 @@ func updateAPIKey(c *gin.Context) {
 		resp.Error(c, http.StatusInternalServerError, err.Error())
 		return
 	}
-	resp.Success(c, updated)
+	respondAPIKey(c, actor, updated)
+}
+
+// respondAPIKey / respondAPIKeyList：下发 Key。管理员与普通用户拿到的是同一种形状——
+// 风控审查的旧字段（request_audit / request_audit_threshold）已在 next-1129b 退役，
+// 不再存在「按角色投影刷掉字段」的特例（model.APIKeyUserView 一并删除）。
+func respondAPIKey(c *gin.Context, _ model.User, key model.APIKey) {
+	resp.Success(c, key)
+}
+
+func respondAPIKeyList(c *gin.Context, _ model.User, keys []model.APIKey) {
+	resp.Success(c, keys)
 }
 
 func deleteAPIKey(c *gin.Context) {

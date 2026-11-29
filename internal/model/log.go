@@ -48,6 +48,17 @@ const (
 	// supported_models allow-list refused. Same posture as the route-selection rows: the
 	// request never reached an upstream, so an audit log is the only clue an operator gets.
 	RelayLogErrorCodeModelNotSupported = "octopus_model_not_supported"
+	// RelayLogErrorCodeRequestLimited marks a request refused by the user×plan
+	// 「请求次数限制」(N minutes at most M times, next-1129b). Nothing was forwarded, no
+	// quota was spent, and the row carries no usage: it is the operator's only trace that
+	// somebody is hitting their own limit (面向前端的字样就是 request_limited)。
+	RelayLogErrorCodeRequestLimited = "request_limited"
+	// RelayLogErrorStrategyLocalRequestLimit is the strategy string of that row:
+	// local_request_limit + reason=request_limited + the same "上游未被触达 / 不计费 /
+	// 不进统计" 标记。op.relayLogExcludedFromModelTelemetry 认这个前缀，因此它不会
+	// 污染模型健康 / 排名的统计口径。
+	RelayLogErrorStrategyLocalRequestLimit     = "local_request_limit;reason=request_limited;upstream_forwarded=false;billable=false;stats_counted=false"
+	RelayLogErrorStrategyLocalRequestLimitPart = "local_request_limit"
 )
 
 const (

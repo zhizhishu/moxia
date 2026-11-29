@@ -151,6 +151,15 @@ func readIdentitySSEEvent(br *bufio.Reader, identity passthroughIdentity, stopOn
 	if len(bytes.TrimSpace(payload)) == 0 || bytes.Equal(bytes.TrimSpace(payload), []byte("[DONE]")) {
 		return lines, finalErr
 	}
+	// M2：上游错误帧**不重写**、按原文放行——重写会把 message 换成 "task failed"，
+	// 下游（images.go 的安全错误帧逻辑）就再也拿不到原始诊断做 clientSafeUpstreamMessage
+	// 精确打码。错误帧里的敏感信息（渠道 key、上游地址）由调用方的安全帧负责抹掉，
+	// 身份字段（模型名/指纹）在错误信封里本来就不是重写对象。
+	// 判定口径与 imagesSSEErrorPayload 一致（报告 M2 返工 3）：非空 error 字段、
+	// 顶层 type:error、event: error 都算。
+	if identitySSEEventIsUpstreamError(currentEvent, payload) {
+		return lines, finalErr
+	}
 	rewritten, err := rewriteIdentityJSON(payload, identity)
 	if err != nil {
 		return nil, fmt.Errorf("invalid upstream SSE JSON: %w", err)
@@ -168,6 +177,31 @@ func readIdentitySSEEvent(br *bufio.Reader, identity passthroughIdentity, stopOn
 		}
 	}
 	return out, finalErr
+}
+
+// identitySSEEventIsUpstreamError 判定一帧 SSE 是不是上游错误帧（报告 M2 / 6b247a1a）。
+//
+// 与 imagesSSEErrorPayload 的有效 JSON 分支同一口径：非空 error 字段、顶层 type:error
+// （Anthropic 风格）、event: error 都算错误帧 —— 这些帧必须按原文穿过身份重写，否则
+// 安全错误帧逻辑拿到的就是被改写过的 "task failed"，精确打码没了原文。
+//
+// 解不开的载荷不在这里判（仍按原来的 passthroughIdentityError 处理），不扩大这一层的
+// 宽口径面。
+func identitySSEEventIsUpstreamError(eventName string, payload []byte) bool {
+	var probe struct {
+		Error json.RawMessage `json:"error"`
+		Type  string          `json:"type"`
+	}
+	if err := json.Unmarshal(payload, &probe); err != nil {
+		return false
+	}
+	if field := bytes.TrimSpace(probe.Error); len(field) > 0 && !bytes.Equal(field, []byte("null")) {
+		return true
+	}
+	if strings.EqualFold(strings.TrimSpace(probe.Type), "error") {
+		return true
+	}
+	return strings.EqualFold(strings.TrimSpace(eventName), "error")
 }
 
 // Visit protocol envelopes only; arbitrary messages/tools/signatures are values.

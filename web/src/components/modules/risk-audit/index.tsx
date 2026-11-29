@@ -3,13 +3,12 @@
 import { Fragment, useMemo, useState, type ReactNode } from 'react';
 import { Activity, Ban, ChevronLeft, ChevronRight, CircleCheck, Loader2, Plus, ShieldCheck } from 'lucide-react';
 import { useTranslations } from 'next-intl';
-import { useAPIKeyList, useUpdateAPIKey, type APIKey } from '@/api/endpoints/apikey';
+import { useAPIKeyList } from '@/api/endpoints/apikey';
 import { useChannelList } from '@/api/endpoints/channel';
 import { useSetSetting } from '@/api/endpoints/setting';
 import {
     REQUEST_AUDIT_RECORD_PAGE_SIZE,
     REQUEST_AUDIT_SETTING_KEY,
-    apiKeyAuditBody,
     blankRequestAuditRule,
     serializeRequestAuditConfig,
     useRequestAuditRecords,
@@ -24,17 +23,17 @@ import { Switch } from '@/components/ui/switch';
 import { getSelectedChannelModels } from '@/components/modules/channel/channel-utils';
 import { HelpTip, Pill, btn, btnPrimary } from '@/components/modules/user/components/ui-bits';
 import { cn } from '@/lib/utils';
-import { KeyAuditSummary, KeyAuditTable } from './key-audit-table';
+import { ChannelMultiSelect } from './channel-multiselect';
 import { RuleDialog } from './rule-dialog';
 
 // 风控审查页（稿 05）：管控组新增的一页，和提示词 / 检测 / 日志并列。
-// 五块：① 决策模型（渠道 + 模型 + 默认阈值 + 每天上限，总开关）
+// 四块：① 决策模型（审查范围 + 渠道 + 模型 + 默认阈值 + 每天上限，总开关）
 //      ② 规则表（行点击弹居中弹窗编辑，结构同错误规则表单）
-//      ③ 哪些 Key 开了审查（勾选 + 开关 + 阈值覆盖 + 批量）
-//      ④ 拦截记录（GET /api/v1/request-audit/records，next-1129 第 5 件补完）
-//      ⑤ 审查费用（统计卡 + 按天表的壳，数字等聚合接口）
-// 数据来源：request_audit 设置（/setting/list + /setting/set）、api key 列表（/apikey/list）、
-// 审查记录（/request-audit/records）。写 Key 的开关/阈值走 /apikey/update（整行体，见 apiKeyAuditBody）。
+//      ③ 拦截记录（GET /api/v1/request-audit/records，next-1129 第 5 件补完）
+//      ④ 审查费用（统计卡 + 按天表的壳，数字等聚合接口）
+// 数据来源：request_audit 设置（/setting/list + /setting/set）、api key 列表（/apikey/list，只用于拦截记录 Key 列的名字）、
+// 审查记录（/request-audit/records）。审查范围改为关闭/全局/指定渠道（用户 11-28 12:10），
+// 「哪些 Key 开了审查」整块连同写 Key 审查字段的接口调用已删除。
 
 function Card({ title, desc, actions, footer, children }: {
     title: string;
@@ -136,7 +135,6 @@ export function RiskAudit() {
     const t = useTranslations('riskAudit');
     const { raw, config, error, isLoading } = useRequestAuditSetting();
     const setSetting = useSetSetting();
-    const updateKey = useUpdateAPIKey();
     const { data: channelItems = [] } = useChannelList();
     const { data: keys = [], isLoading: keysLoading } = useAPIKeyList();
 
@@ -149,8 +147,6 @@ export function RiskAudit() {
     }
 
     const [editing, setEditing] = useState<{ mode: 'create' | 'edit'; rule: RequestAuditRule } | null>(null);
-    const [selected, setSelected] = useState<Set<number>>(new Set());
-    const [pendingKeyId, setPendingKeyId] = useState<number | null>(null);
 
     // 拦截记录：一页 20 条（与后端默认一致），翻页只换 query key，不重拉配置。
     const [recordsPage, setRecordsPage] = useState(1);
@@ -224,57 +220,6 @@ export function RiskAudit() {
         saveConfig({ ...draft, rules: draft.rules.map((item) => (item.id === rule.id ? { ...item, enabled } : item)) });
     };
 
-    const auditKey = (apiKey: APIKey, enabled: boolean) => {
-        setPendingKeyId(apiKey.id);
-        updateKey.mutate(apiKeyAuditBody(apiKey, { request_audit: enabled }), {
-            onSuccess: () => toast.success(enabled ? t('keys.turnedOn', { name: apiKey.name }) : t('keys.turnedOff', { name: apiKey.name })),
-            onError: (mutateError) => toast.error(t('keys.saveFailed'), { description: (mutateError as { message?: string } | null)?.message }),
-            onSettled: () => setPendingKeyId(null),
-        });
-    };
-
-    const auditThreshold = (apiKey: APIKey, threshold: number) => {
-        setPendingKeyId(apiKey.id);
-        updateKey.mutate(apiKeyAuditBody(apiKey, { request_audit_threshold: threshold }), {
-            onSuccess: () => toast.success(t('keys.thresholdSaved', { name: apiKey.name })),
-            onError: (mutateError) => toast.error(t('keys.saveFailed'), { description: (mutateError as { message?: string } | null)?.message }),
-            onSettled: () => setPendingKeyId(null),
-        });
-    };
-
-    const batchAudit = async (enabled: boolean) => {
-        const ids = [...selected].filter((id) => keys.some((apiKey) => apiKey.id === id));
-        if (ids.length === 0) return;
-        let failed = 0;
-        for (const id of ids) {
-            const apiKey = keys.find((item) => item.id === id);
-            if (!apiKey) continue;
-            try {
-                await updateKey.mutateAsync(apiKeyAuditBody(apiKey, { request_audit: enabled }));
-            } catch {
-                failed += 1;
-            }
-        }
-        if (failed > 0) toast.error(t('keys.batchFailed', { n: failed }));
-        else toast.success(enabled ? t('keys.batchDoneOn', { n: ids.length }) : t('keys.batchDoneOff', { n: ids.length }));
-        setSelected(new Set());
-    };
-
-    const toggleOne = (id: number, on: boolean) => setSelected((current) => {
-        const next = new Set(current);
-        if (on) next.add(id);
-        else next.delete(id);
-        return next;
-    });
-    const togglePage = (on: boolean) => setSelected((current) => {
-        const next = new Set(current);
-        for (const apiKey of keys) {
-            if (on) next.add(apiKey.id);
-            else next.delete(apiKey.id);
-        }
-        return next;
-    });
-
     const enabledRules = draft.rules.filter((rule) => rule.enabled).length;
     // Key 列：能对上列表里的名字就用名字，对不上就按 id 后 4 位（不编名字、不露 key）。
     const recordKeyLabel = (apiKeyId: number): string => {
@@ -345,6 +290,37 @@ export function RiskAudit() {
             >
                 <div className="px-4 py-4 sm:px-5">
                     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4 lg:items-start">
+                        {/* 审查范围三档（用户 11-28 12:10 / 12:51）：与下面渠道/模型/阈值同一样式同一行，
+                            放不下随网格自然换行但列对齐。 */}
+                        <Field label={t('decision.scope')} tip={t('decision.scopeTip')}>
+                            <SearchableSelect
+                                value={draft.scope}
+                                onValueChange={(scope) => saveConfig({ ...draft, scope: scope as RequestAuditConfig['scope'] })}
+                                options={[
+                                    { value: 'off', label: t('decision.scopeOff') },
+                                    { value: 'global', label: t('decision.scopeGlobal') },
+                                    { value: 'channels', label: t('decision.scopeChannels') },
+                                ]}
+                                placeholder={t('decision.scopeOff')}
+                                searchPlaceholder={t('decision.scopeOff')}
+                                emptyText={t('decision.scopeOff')}
+                                className="h-9 w-full"
+                            />
+                        </Field>
+                        {draft.scope === 'channels' ? (
+                            <Field label={t('decision.scopePickChannels')} hint={draft.channel_ids.length === 0 ? t('decision.scopeNeedChannel') : undefined}>
+                                <ChannelMultiSelect
+                                    value={draft.channel_ids.map(String)}
+                                    onChange={(next) => saveConfig({ ...draft, channel_ids: next.map(Number).filter((id) => id > 0) })}
+                                    options={channelOptions}
+                                    placeholder={t('decision.scopePickChannels')}
+                                    searchPlaceholder={t('decision.scopeSearchChannel')}
+                                    emptyText={t('decision.scopeNoChannel')}
+                                    summary={(n) => t('decision.scopeSelected', { n })}
+                                    className="h-9 w-full"
+                                />
+                            </Field>
+                        ) : null}
                         <Field label={t('decision.channel')} tip={t('decision.channelTip')}>
                             <SearchableSelect
                                 value={draft.channel_id > 0 ? String(draft.channel_id) : ''}
@@ -371,23 +347,23 @@ export function RiskAudit() {
                         <Field label={t('decision.threshold')} tip={t('decision.thresholdTip')}>
                             <div className="flex items-center gap-2">
                                 <NumberField
+                                    className="w-full"
                                     value={draft.threshold}
                                     max={1}
                                     step={0.05}
                                     ariaLabel={t('decision.threshold')}
                                     onCommit={(threshold) => saveConfig({ ...draft, threshold })}
                                 />
-                                <span className="shrink-0 text-xs text-muted-foreground">{t('decision.thresholdUnit')}</span>
                             </div>
                         </Field>
                         <Field label={t('decision.dailyCap')} tip={t('decision.dailyCapTip')}>
                             <div className="flex items-center gap-2">
                                 <NumberField
+                                    className="w-full"
                                     value={draft.daily_cap}
                                     ariaLabel={t('decision.dailyCap')}
                                     onCommit={(daily_cap) => saveConfig({ ...draft, daily_cap })}
                                 />
-                                <span className="shrink-0 text-xs text-muted-foreground">{t('decision.capUnit')}</span>
                             </div>
                         </Field>
                     </div>
@@ -478,40 +454,6 @@ export function RiskAudit() {
                         </tbody>
                     </table>
                 </div>
-            </Card>
-
-            {/* ④ 哪些 Key 开了审查 */}
-            <Card
-                title={t('keys.title')}
-                desc={t('keys.desc')}
-                actions={(
-                    <div className="flex shrink-0 items-center gap-2">
-                        <span className="text-xs text-muted-foreground">{t('keys.selected', { n: selected.size })}</span>
-                        <button type="button" className={cn(btn, 'h-8')} disabled={selected.size === 0} onClick={() => void batchAudit(true)}>
-                            <CircleCheck className="size-4" />
-                            {t('keys.batchOn')}
-                        </button>
-                        <button type="button" className={cn(btn, 'h-8')} disabled={selected.size === 0} onClick={() => void batchAudit(false)}>
-                            <Ban className="size-4" />
-                            {t('keys.batchOff')}
-                        </button>
-                    </div>
-                )}
-                footer={<KeyAuditSummary keys={keys} />}
-            >
-                {keysLoading ? (
-                    <div className="flex justify-center py-10 text-muted-foreground"><Loader2 className="size-5 animate-spin" /></div>
-                ) : (
-                    <KeyAuditTable
-                        keys={keys}
-                        selected={selected}
-                        onSelect={toggleOne}
-                        onSelectPage={togglePage}
-                        onAudit={auditKey}
-                        onThreshold={auditThreshold}
-                        pendingKeyId={pendingKeyId}
-                    />
-                )}
             </Card>
 
             {/* ⑤ 拦截记录：GET /api/v1/request-audit/records（next-1129 第 5 件补完） */}

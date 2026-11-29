@@ -389,18 +389,29 @@ func UserCreate(req model.UserCreateRequest, ctx context.Context) (model.User, e
 		return model.User{}, err
 	}
 	monthlyResetAt = ensureMonthlyResetAt(monthlyLimit, monthlyExpireAt, monthlyResetAt, time.Now())
+	// 请求次数限制的单用户例外：负数拒绝；开关打开时周期必须 ≥ 1 分钟（0 = 用全站默认周期）。
+	if err := model.ValidateRequestLimitCounts(req.RequestLimitRequests, req.RequestLimitSuccess); err != nil {
+		return model.User{}, err
+	}
+	if err := model.ValidateRequestLimitWindow(req.RequestLimitWindowMinutes, req.RequestLimitEnabled); err != nil {
+		return model.User{}, err
+	}
 
 	user := model.User{
-		Username:        username,
-		Password:        req.Password,
-		Role:            role,
-		Status:          status,
-		Balance:         maxFloat(req.Balance, 0),
-		MonthlyLimit:    monthlyLimit,
-		MonthlyUsed:     monthlyUsed,
-		MonthlyExpireAt: monthlyExpireAt,
-		MonthlyResetAt:  monthlyResetAt,
-		Note:            req.Note,
+		Username:                  username,
+		Password:                  req.Password,
+		Role:                      role,
+		Status:                    status,
+		Balance:                   maxFloat(req.Balance, 0),
+		MonthlyLimit:              monthlyLimit,
+		MonthlyUsed:               monthlyUsed,
+		MonthlyExpireAt:           monthlyExpireAt,
+		MonthlyResetAt:            monthlyResetAt,
+		Note:                      req.Note,
+		RequestLimitEnabled:       req.RequestLimitEnabled,
+		RequestLimitWindowMinutes: req.RequestLimitWindowMinutes,
+		RequestLimitRequests:      req.RequestLimitRequests,
+		RequestLimitSuccess:       req.RequestLimitSuccess,
 	}
 	if err := user.HashPassword(); err != nil {
 		return model.User{}, err

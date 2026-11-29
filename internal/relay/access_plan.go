@@ -4,11 +4,12 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/gin-gonic/gin"
 	dbmodel "github.com/zhizhishu/octopus/internal/model"
 	"github.com/zhizhishu/octopus/internal/op"
+	"github.com/zhizhishu/octopus/internal/server/middleware"
 	"github.com/zhizhishu/octopus/internal/transformer/inbound"
 	transformermodel "github.com/zhizhishu/octopus/internal/transformer/model"
-	"github.com/gin-gonic/gin"
 )
 
 type routeGroupResult struct {
@@ -20,7 +21,7 @@ type routeGroupResult struct {
 
 func selectRouteGroup(c *gin.Context, apiKeyID int, requestModel string, aliases ...string) (routeGroupResult, int, string, error) {
 	ctx := c.Request.Context()
-	plan, err := op.AccessPlanSelect(apiKeyID, accessPlanHeader(c), ctx)
+	plan, err := resolveRequestAccessPlan(c, apiKeyID)
 	if err != nil {
 		return routeGroupResult{}, http.StatusForbidden, err.Error(), err
 	}
@@ -106,6 +107,22 @@ func accessPlanHeader(c *gin.Context) string {
 		return value
 	}
 	return strings.TrimSpace(c.GetHeader("X-Octopus-Group"))
+}
+
+// resolveRequestAccessPlan 取这次请求的方案，**优先用限速闸门已经在 APIKeyAuth 出口
+// 解析过的那一份**（报告 H3 合并条件 2：授权、计数和实际处理共用一次解析结果）。
+//
+// 为什么要共用而不是各解一遍：中间件按解析出的方案 ID 计桶，选路再解一次就可能解出
+// 另一个方案（两次调用之间缓存/绑定变了）——限速按 A 方案计、请求却按 B 方案发，
+// 两边就都不是调用方看到的那条上限。
+//
+// 没拿到（限速层没启用、调用方绕过 APIKeyAuth 直接调 handler，例如内部渠道测试）就按
+// 原样自己解析：与改造前逐字一致，不依赖中间件一定跑过。
+func resolveRequestAccessPlan(c *gin.Context, apiKeyID int) (*dbmodel.AccessPlan, error) {
+	if resolution, ok := middleware.AccessPlanResolutionOf(c); ok && resolution.APIKeyID == apiKeyID {
+		return resolution.Plan, resolution.Err
+	}
+	return op.AccessPlanSelect(apiKeyID, accessPlanHeader(c), c.Request.Context())
 }
 
 // shouldReturnToOriginalGroup decides whether, after every targeted route candidate

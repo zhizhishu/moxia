@@ -205,6 +205,47 @@ func userPatchLocked(req model.UserPatchRequest, actorID int, ctx context.Contex
 		}
 	}
 
+	// 请求次数限制的单用户例外（最高优先级层）：nil = 不改。每一项都先校验收到的值，
+	// 再按「改完之后」的组合校验一次（开关打开时周期必须 ≥ 1 分钟）；负数直接报错，
+	// 不收敛成 0 —— 那会把「填错了」静默变成「不限」。
+	requestLimitTouched := false
+	if req.RequestLimitEnabled != nil {
+		user.RequestLimitEnabled = *req.RequestLimitEnabled
+		updates["request_limit_enabled"] = user.RequestLimitEnabled
+		requestLimitTouched = true
+	}
+	if req.RequestLimitWindowMinutes != nil {
+		if err := model.ValidateRequestLimitWindow(*req.RequestLimitWindowMinutes, false); err != nil {
+			return model.User{}, "", err
+		}
+		user.RequestLimitWindowMinutes = *req.RequestLimitWindowMinutes
+		updates["request_limit_window_minutes"] = user.RequestLimitWindowMinutes
+		requestLimitTouched = true
+	}
+	if req.RequestLimitRequests != nil || req.RequestLimitSuccess != nil {
+		nextRequests, nextSuccess := user.RequestLimitRequests, user.RequestLimitSuccess
+		if req.RequestLimitRequests != nil {
+			nextRequests = *req.RequestLimitRequests
+		}
+		if req.RequestLimitSuccess != nil {
+			nextSuccess = *req.RequestLimitSuccess
+		}
+		if err := model.ValidateRequestLimitCounts(nextRequests, nextSuccess); err != nil {
+			return model.User{}, "", err
+		}
+		user.RequestLimitRequests = nextRequests
+		user.RequestLimitSuccess = nextSuccess
+		updates["request_limit_requests"] = nextRequests
+		updates["request_limit_success"] = nextSuccess
+		requestLimitTouched = true
+	}
+	if requestLimitTouched {
+		// 这一层真的启用了才要求周期合法：未启用时 0 只是「还没填」，闸门会回退到全站默认周期。
+		if err := model.ValidateRequestLimitWindow(user.RequestLimitWindowMinutes, user.RequestLimitEnabled); err != nil {
+			return model.User{}, "", err
+		}
+	}
+
 	if len(updates) > 0 {
 		err := db.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			if err := tx.Model(&model.User{}).Where("id = ?", user.ID).Updates(updates).Error; err != nil {

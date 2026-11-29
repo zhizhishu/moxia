@@ -105,6 +105,10 @@ func AccessPlanUpdate(plan *model.AccessPlan, ctx context.Context) error {
 	// 方案保存只管方案和路由：系统提示词三列一律沿用库里的值（改提示词走 AccessPlanUpdatePrompt）。
 	// 方案页不再带这些字段，整行 Save 时不能把它们清空。
 	keepPlanPrompt(plan, existing)
+	// 请求次数限制的两列同理：只由 AccessPlanUpdateRequestLimits 写。整行 Save 用的 `plan`
+	// 是请求体绑定来的，老客户端/其它入口只发改了字段的部分体会让它们变成 0（= 跟随全站
+	// 默认），等于「改个方案名就把运营配的次数覆盖值清了」——与 H2 同一类回归，这里直接堵死。
+	keepPlanRequestLimit(plan, existing)
 	if err := normalizeAccessPlan(plan); err != nil {
 		return err
 	}
@@ -1827,6 +1831,10 @@ func normalizeAccessPlan(plan *model.AccessPlan) error {
 	}
 	plan.SystemPromptOverride = strings.TrimSpace(plan.SystemPromptOverride)
 	model.NormalizePromptOverride(&plan.PromptOverrideEnabled, &plan.PromptOverrideMode, plan.SystemPromptOverride)
+	// 请求次数限制（方案层覆盖）：0 = 跟随全站默认，负数一律拒绝。
+	if err := model.ValidateRequestLimitCounts(plan.RequestLimitRequests, plan.RequestLimitSuccess); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -2020,6 +2028,53 @@ func keepPlanPrompt(plan *model.AccessPlan, existing model.AccessPlan) {
 	plan.PromptOverrideMode = existing.PromptOverrideMode
 	plan.PromptOverrideEnabled = existing.PromptOverrideEnabled
 	plan.PromptAudience = existing.PromptAudience
+}
+
+// keepPlanRequestLimit copies the stored 请求次数限制 columns onto a plan being saved from
+// the 方案 page, which writes them only through AccessPlanUpdateRequestLimits.
+func keepPlanRequestLimit(plan *model.AccessPlan, existing model.AccessPlan) {
+	plan.RequestLimitRequests = existing.RequestLimitRequests
+	plan.RequestLimitSuccess = existing.RequestLimitSuccess
+}
+
+// AccessPlanUpdateRequestLimits writes only a plan's 请求次数限制 override (方案页行内两列).
+// Routing, billing and every other column are left exactly as stored; nil = 不改这一项。
+// 负数在这里被拒绝（不做静默收敛成 0/不限），上限沿用 model.RequestLimitMaxCount。
+func AccessPlanUpdateRequestLimits(planID int, requests, success *int, ctx context.Context) (model.AccessPlan, error) {
+	if planID <= 0 {
+		return model.AccessPlan{}, fmt.Errorf("invalid access plan id")
+	}
+	var existing model.AccessPlan
+	if err := db.GetDB().WithContext(ctx).First(&existing, planID).Error; err != nil {
+		return model.AccessPlan{}, err
+	}
+	cols := map[string]any{}
+	if requests != nil {
+		cols["request_limit_requests"] = *requests
+	}
+	if success != nil {
+		cols["request_limit_success"] = *success
+	}
+	if len(cols) == 0 {
+		return accessPlanGetCached(planID, ctx)
+	}
+	if err := model.ValidateRequestLimitCounts(valueOrZero(requests), valueOrZero(success)); err != nil {
+		return model.AccessPlan{}, err
+	}
+	if err := db.GetDB().WithContext(ctx).Model(&model.AccessPlan{}).Where("id = ?", planID).Updates(cols).Error; err != nil {
+		return model.AccessPlan{}, err
+	}
+	if err := accessPlanRefreshCache(ctx); err != nil {
+		return model.AccessPlan{}, err
+	}
+	return accessPlanGetCached(planID, ctx)
+}
+
+func valueOrZero(v *int) int {
+	if v == nil {
+		return 0
+	}
+	return *v
 }
 
 // keepRulePrompt is keepPlanPrompt for a route rule.

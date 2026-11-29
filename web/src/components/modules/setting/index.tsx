@@ -15,6 +15,7 @@ import { SettingLLMSync } from './LLMSync';
 import { SettingLog } from './Log';
 import { SettingBackup } from './Backup';
 import { SettingCircuitBreaker } from './CircuitBreaker';
+import { SettingRequestLimit } from './RequestLimit';
 import { SettingUserAccessAlert } from './UserAccessAlert';
 import {
     DEFAULT_SETTING_TAB,
@@ -81,6 +82,9 @@ function renderTabRows(tab: SettingTabId): ReactNode[] {
                     <SettingLog section="rescue" />
                 </div>,
                 <SettingSystem key="stream" section="stream" />,
+                // 用户 × 方案 请求次数限制（next-1129b 第 2 件）：与熔断/流式同一层「准入/拒绝(429)」，
+                // 放在转发与容错里最顺（示意 mock1-settings-card.html）。
+                <SettingRequestLimit key="requestLimit" />,
                 <div key="errors" className={TWO_COLUMNS}>
                     <SettingSystem section="upstreamError" />
                     <SettingRouteModeMoved />

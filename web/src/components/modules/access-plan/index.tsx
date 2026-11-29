@@ -202,6 +202,12 @@ const ACCESS_PLAN_TEXT = {
         slug: '调用代号',
         enabled: '启用',
         defaultPlan: '设为默认方案',
+        // 用户 × 方案 请求次数限制（next-1129b 第 2 件）：方案层只覆盖两个「次数」，
+        // 周期共用设置页全站默认的 window_minutes；0 / 留空 = 跟随全站默认。
+        requestLimit: '请求次数限制（N 分钟最多 M 次）',
+        requestLimitRequests: '请求数/周期',
+        requestLimitSuccess: '成功数/周期',
+        requestLimitHint: '0 / 留空 = 跟随全站默认；优先级：用户例外 > 方案 > 全站默认。超限回 429 + Retry-After，先过这道限制再过渠道闸。',
     },
     billing: {
         title: '计费倍率',
@@ -771,12 +777,23 @@ function PlanBasicsEditor({ plan }: { plan: AccessPlan }) {
     const [slug, setSlug] = useState(plan.slug);
     const [enabled, setEnabled] = useState(plan.enabled);
     const [isDefault, setIsDefault] = useState(plan.is_default);
+    // 请求次数限制的两列（数字字符串；空 = 0 = 跟随全站默认）。
+    const [requestLimitRequests, setRequestLimitRequests] = useState(String(plan.request_limit_requests ?? 0));
+    const [requestLimitSuccess, setRequestLimitSuccess] = useState(String(plan.request_limit_success ?? 0));
     const [confirmDelete, setConfirmDelete] = useState(false);
     const [confirmCloseOpen, setConfirmCloseOpen] = useState(false);
     // 打开弹窗那一刻的值：草稿从它起步，也拿它判断改没改（列表回刷不会改到正在编辑的草稿）。
-    const draftOf = (p: AccessPlan) => ({ displayName: p.display_name, slug: p.slug, enabled: p.enabled, isDefault: p.is_default });
+    const draftOf = (p: AccessPlan) => ({
+        displayName: p.display_name,
+        slug: p.slug,
+        enabled: p.enabled,
+        isDefault: p.is_default,
+        requestLimitRequests: String(p.request_limit_requests ?? 0),
+        requestLimitSuccess: String(p.request_limit_success ?? 0),
+    });
     const [openedWith, setOpenedWith] = useState(() => draftOf(plan));
-    const dirty = open && !sameDraft({ displayName, slug, enabled, isDefault }, openedWith);
+    const currentDraft = { displayName, slug, enabled, isDefault, requestLimitRequests, requestLimitSuccess };
+    const dirty = open && !sameDraft(currentDraft, openedWith);
     const openEditor = () => {
         const base = draftOf(plan);
         setOpenedWith(base);
@@ -784,6 +801,8 @@ function PlanBasicsEditor({ plan }: { plan: AccessPlan }) {
         setSlug(base.slug);
         setEnabled(base.enabled);
         setIsDefault(base.isDefault);
+        setRequestLimitRequests(base.requestLimitRequests);
+        setRequestLimitSuccess(base.requestLimitSuccess);
         setConfirmDelete(false);
         setOpen(true);
     };
@@ -803,6 +822,12 @@ function PlanBasicsEditor({ plan }: { plan: AccessPlan }) {
         setOpen(false);
     };
 
+    // 两项都只认非负整数；空串按 0（= 跟随全站默认）。负号在输入时就被剥掉，后端还会再拒一次。
+    const limitNumber = (value: string) => {
+        const n = Number.parseInt(value.trim() === '' ? '0' : value.trim(), 10);
+        return Number.isFinite(n) && n > 0 ? n : 0;
+    };
+
     const save = () => {
         updatePlan.mutate(
             {
@@ -811,6 +836,9 @@ function PlanBasicsEditor({ plan }: { plan: AccessPlan }) {
                 slug: normalizeSlug(slug),
                 enabled,
                 is_default: isDefault,
+                // 只写这两列（后端按指针处理，nil = 不改）；这里总是带上当前显示值。
+                request_limit_requests: limitNumber(requestLimitRequests),
+                request_limit_success: limitNumber(requestLimitSuccess),
             },
             {
                 onSuccess: () => {
@@ -905,6 +933,33 @@ function PlanBasicsEditor({ plan }: { plan: AccessPlan }) {
                         <span>{t('basic.defaultPlan')}</span>
                         <Switch checked={isDefault} onCheckedChange={setIsDefault} />
                     </label>
+                    <label className="grid gap-1 text-xs text-muted-foreground">
+                        {t('basic.requestLimitRequests')}
+                        <Input
+                            type="number"
+                            inputMode="numeric"
+                            min={0}
+                            step={1}
+                            placeholder="0"
+                            value={requestLimitRequests}
+                            onChange={(event) => setRequestLimitRequests(event.target.value.replace(/[^\d]/g, ''))}
+                            className="rounded-xl"
+                        />
+                    </label>
+                    <label className="grid gap-1 text-xs text-muted-foreground">
+                        {t('basic.requestLimitSuccess')}
+                        <Input
+                            type="number"
+                            inputMode="numeric"
+                            min={0}
+                            step={1}
+                            placeholder="0"
+                            value={requestLimitSuccess}
+                            onChange={(event) => setRequestLimitSuccess(event.target.value.replace(/[^\d]/g, ''))}
+                            className="rounded-xl"
+                        />
+                    </label>
+                    <p className="text-xs leading-5 text-muted-foreground md:col-span-2">{t('basic.requestLimitHint')}</p>
                 </div>
 
                 <DialogFooter className="flex-col gap-2 border-t border-border px-5 py-3 sm:flex-row">

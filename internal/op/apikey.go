@@ -90,6 +90,8 @@ func APIKeyUpdate(key *model.APIKey, actor model.User, ctx context.Context) erro
 	key.RevokedAt = existing.RevokedAt
 	key.Note = existing.Note
 	if !actor.IsAdmin() {
+		// 普通用户只能改自己 Key 的展示类字段：归属一律沿用原值。
+		// （风控审查的旧字段已在 next-1129b 退役：请求体里带了也不会落库，静默不生效。）
 		key.UserID = existing.UserID
 	} else if key.UserID <= 0 {
 		key.UserID = existing.UserID

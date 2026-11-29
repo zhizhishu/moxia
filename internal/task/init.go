@@ -9,6 +9,7 @@ import (
 	"github.com/zhizhishu/octopus/internal/price"
 	"github.com/zhizhishu/octopus/internal/relay"
 	"github.com/zhizhishu/octopus/internal/relay/balancer"
+	"github.com/zhizhishu/octopus/internal/relay/requestaudit"
 	"github.com/zhizhishu/octopus/internal/utils/log"
 )
 
@@ -52,6 +53,38 @@ func settingIntOr(key model.SettingKey, def int) int {
 		return def
 	}
 	return v
+}
+
+// requestAuditRetentionDays 读 request_audit 设置里拦截记录的保留天数：原文留几天、整行留几天。
+//
+// 设置读不到 / JSON 解析不了 / 字段缺省（0 或负值）都用默认 30/180 继续跑——清理任务宁可按
+// 默认口径干活，也不该因为一份坏 JSON 整轮跳过（与 settingIntOr 的取舍同一个理由）。
+// 注意这里读的是设置原文而不是拦截开关：审查关着的时候记录不新增，但老记录还是该按
+// 同一套天数清掉。
+func requestAuditRetentionDays() (textDays, rowDays int) {
+	raw, err := op.SettingGetString(model.SettingKeyRequestAudit)
+	if err != nil {
+		log.Warnf("request audit retention: setting unreadable (%v); using defaults %d/%d day(s)",
+			err, requestaudit.DefaultTextRetentionDays, requestaudit.DefaultRowRetentionDays)
+		return requestaudit.DefaultTextRetentionDays, requestaudit.DefaultRowRetentionDays
+	}
+	cfg, err := requestaudit.ParseConfig(raw)
+	if err != nil {
+		log.Warnf("request audit retention: config invalid (%v); using defaults %d/%d day(s)",
+			err, requestaudit.DefaultTextRetentionDays, requestaudit.DefaultRowRetentionDays)
+		return requestaudit.DefaultTextRetentionDays, requestaudit.DefaultRowRetentionDays
+	}
+	// 天数超过可表示上限（天数 × 24h 溢出 time.Duration）时，取值方法会卡到上限：
+	// 这里把实际采用值记下来，免得运维以为自己填的 20 万天生效了（报告低-1）。
+	if cfg.TextRetentionDays > requestaudit.MaxRetentionDays {
+		log.Warnf("request audit retention: text_retention_days=%d is beyond the representable maximum; using %d day(s)",
+			cfg.TextRetentionDays, requestaudit.MaxRetentionDays)
+	}
+	if cfg.RowRetentionDays > requestaudit.MaxRetentionDays {
+		log.Warnf("request audit retention: row_retention_days=%d is beyond the representable maximum; using %d day(s)",
+			cfg.RowRetentionDays, requestaudit.MaxRetentionDays)
+	}
+	return cfg.SampleTextRetentionDays(), cfg.RecordRowRetentionDays()
 }
 
 func Init() {
@@ -130,6 +163,21 @@ func Init() {
 			log.Warnf("model audit creative purge failed: %v", err)
 		} else if n > 0 {
 			log.Infof("model audit creative purge removed %d item(s)", n)
+		}
+		// 风控审查拦截记录分层保留（方案 A，用户 11-29 批）：原文 30 天清空留行、
+		// 元数据 180 天删行；天数跟着 request_audit 设置走（text_retention_days /
+		// row_retention_days，0/缺省 = 30/180）。读配置失败就按默认天数照跑、清理本身
+		// 失败只 warn——5 分钟后下一轮还会再来，不必为此单开任务。
+		textDays, rowDays := requestAuditRetentionDays()
+		if n, err := op.RequestAuditRecordTextPurge(ctx, time.Now(), time.Duration(textDays)*24*time.Hour); err != nil {
+			log.Warnf("request audit record text purge failed: %v", err)
+		} else if n > 0 {
+			log.Infof("request audit record text purge cleared %d sample(s) older than %d day(s)", n, textDays)
+		}
+		if n, err := op.RequestAuditRecordPurge(ctx, time.Now(), time.Duration(rowDays)*24*time.Hour); err != nil {
+			log.Warnf("request audit record purge failed: %v", err)
+		} else if n > 0 {
+			log.Infof("request audit record purge removed %d record(s) older than %d day(s)", n, rowDays)
 		}
 	})
 

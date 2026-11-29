@@ -521,13 +521,13 @@
       "invalid": "Stream idle timeout must be 0 or a positive integer number of seconds"
     },
     "firstTokenTimeOutDefault": {
-      "label": "First-token timeout (global default)",
-      "defaultHint": "used when the group's own value is 0",
-      "hint": "Caps how long each attempt may wait for the upstream's first real content. When the upstream sends response headers but never produces content, the switch below decides whether the attempt moves to the next candidate. 0 disables this deadline (a group-level value still wins).",
-      "description": "Absolute deadline for an upstream that answers with headers and then stays silent; the group's value wins, this is the fallback.",
-      "placeholder": "120",
+      "label": "Global first-token timeout default",
+      "hint": "Fallback per-channel first-token timeout for groups whose own value is 0; if no first token arrives within this window the request moves on to the next channel. Streaming responses only.",
+      "description": "Only a fallback: a group's own first-token timeout still takes precedence. 0 disables the global default and keeps the legacy per-group-only behavior.",
+      "defaultHint": "Default 0 (off)",
+      "placeholder": "0",
       "seconds": "sec",
-      "invalid": "First-token timeout must be 0 or a positive integer number of seconds"
+      "invalid": "Global first-token timeout default must be 0 or a positive integer number of seconds"
     },
     "firstTokenTimeoutSwitch": {
       "label": "Switch channel on first-token timeout",
@@ -563,15 +563,6 @@
       "placeholder": "0",
       "seconds": "sec",
       "invalid": "Global session-keep default must be 0 or a positive integer number of seconds"
-    },
-    "firstTokenTimeOutDefault": {
-      "label": "Global first-token timeout default",
-      "hint": "Fallback per-channel first-token timeout for groups whose own value is 0; if no first token arrives within this window the request moves on to the next channel. Streaming responses only.",
-      "description": "Only a fallback: a group's own first-token timeout still takes precedence. 0 disables the global default and keeps the legacy per-group-only behavior.",
-      "defaultHint": "Default 0 (off)",
-      "placeholder": "0",
-      "seconds": "sec",
-      "invalid": "Global first-token timeout default must be 0 or a positive integer number of seconds"
     },
     "routeModeOverride": {
       "label": "Default channel order",
@@ -1021,6 +1012,22 @@
       "stream": "Streaming & timeouts",
       "registration": "Sign-up & verification",
       "cache": "Money-saving cache"
+    },
+    "requestLimit": {
+      "title": "Request count limit",
+      "description": "Caps how many requests a user may make per period, per user × plan. Runs before the channel limits; over the cap the caller gets 429 + Retry-After (logged, no quota spent).",
+      "enabled": "Enabled",
+      "windowMinutes": "Period (minutes)",
+      "windowMinutesHint": "Sliding window length, 1-1440 minutes",
+      "maxRequests": "Max requests",
+      "maxRequestsHint": "0 = unlimited",
+      "maxSuccess": "Max successful requests",
+      "maxSuccessHint": "0 = unlimited; failures are not counted, so failed hammering burns nothing",
+      "scopeHint": "Site default; per-plan overrides live on the Plans page, single-user exceptions in the user dialog (priority: user exception > plan > site default)",
+      "save": "Save",
+      "badWindow": "Period must be a whole number of minutes between 1 and 1440",
+      "badRequests": "Max requests must be 0 or a positive whole number",
+      "badSuccess": "Max successful requests must be 0 or a positive whole number"
     },
     "cacheCard": {
       "description": "Only adds cache markers to the request. Headers and identity are not changed."
@@ -2219,6 +2226,16 @@
       "balanceTipAdmin": "Admins aren't charged; this won't go down.",
       "adjustBalance": "Adjust balance",
       "history": "Recent balance changes",
+      "periodTab": "Count limit",
+      "periodTitle": "Single-user exception",
+      "periodHint": "When on, the plan and site defaults are ignored; only this limit applies",
+      "periodWindow": "Period (minutes)",
+      "periodRequests": "Max requests",
+      "periodSuccess": "Max successful requests",
+      "periodFootnote": "Over the limit the caller gets 429 + Retry-After and the request is logged; channel limits are unaffected (this limit runs first). 0 = unlimited.",
+      "periodBadWindow": "Period must be a whole number of minutes between 1 and 1440 (at least 1 when the exception is on)",
+      "periodBadRequests": "Max requests must be 0 or a positive whole number",
+      "periodBadSuccess": "Max successful requests must be 0 or a positive whole number",
       "mode": {
         "add": "Add",
         "subtract": "Subtract",
@@ -2598,11 +2615,10 @@
       "totalTip": "Since creation; doesn't follow the range above. The cap uses this number.",
       "lastUsedTitle": "Last used",
       "viewLogs": "View its recent requests",
-      "requestAudit": "Pre-upstream content audit",
-      "requestAuditHint": "Audit request content with the decisions model before sending upstream; hits warn or block per rule",
-      "requestAuditThreshold": "Threshold override",
-      "requestAuditThresholdHint": "Blank = rule default 0.8",
-      "requestAuditThresholdPh": "Threshold override (0~1, empty = rule default 0.8)"
+      "requestAuditLine": "Request audit: {state}",
+      "requestAuditOn": "on",
+      "requestAuditOff": "off",
+      "requestAuditManage": "Change on the Risk audit page"
     },
     "guide": {
       "title": "Setup guide",
@@ -2854,7 +2870,7 @@
     "loadFailed": "Could not load period limits."
   },
   "riskAudit": {
-    "lead": "Before a request goes upstream the decision model reads the first 24 KB of the body: a hit is blocked or only logged as a warning, depending on the rule action. A failed audit always lets the request through and marks it \"unaudited\" — auditing never stalls traffic.",
+    "lead": "Pick the audit model, configure block rules, and review intercept records.",
     "saved": "Saved",
     "saveFailed": "Save failed",
     "invalidConfig": "The request_audit setting is not valid JSON ({error}). Fix it first, then the changes below can be stored.",
@@ -2865,7 +2881,7 @@
       "masterOn": "Request auditing enabled",
       "masterOff": "Request auditing disabled",
       "channel": "Audit channel",
-      "channelTip": "The audit call uses this channel's key and shares the same channel gate (concurrency / RPM / TPM) as normal traffic. A disabled channel, or one without a usable key, makes the audit fail open as \"unaudited\".",
+      "channelTip": "The audit call uses this channel's key and shares the same channel gate (concurrency / RPM / TPM) as normal traffic. A disabled channel, or one without a usable key, makes the audit fail open as \",unaudited\".",
       "model": "Audit model",
       "modelTip": "The model list follows the channel - same picker as Channel test / ProbeModel.",
       "modelHint": "Blank = the default model gpt-6-luna",
@@ -2876,16 +2892,27 @@
       "searchModel": "Search model name…",
       "noModel": "This channel has no selectable model",
       "disabledSuffix": " (disabled)",
-      "threshold": "Default threshold",
+      "threshold": "Default threshold (/1.00)",
       "thresholdTip": "Triggered when the score is ≥ the threshold. Each rule can override it; blank = the rule's own 0.8.",
       "thresholdUnit": "/ 1.00",
-      "dailyCap": "Daily audit cap",
+      "dailyCap": "Daily audit cap (times)",
       "dailyCapTip": "Maximum audits per day; once reached the rest of the day is not audited (marked \"unaudited\"). Blank = unlimited.",
       "capUnit": "calls",
       "sampleTest": "Try the audit with a sample request",
       "sampleTestUnavailable": "The backend has no \"try audit\" endpoint yet - compare with a real request from Channel test",
       "note": "Sample 24 KB · timeout 2 s · verdicts cached by sha256 fingerprint for 1 hour (raw text not stored) · failures fail open as \"unaudited\".",
-      "pendingNote": "The audit model is wired: the selected model is the `model` sent to decisions, blank = gpt-6-luna. \"Default threshold / daily cap\" are still only stored, so the relay keeps scoring each rule with its own threshold until the backend is wired up."
+      "pendingNote": "\"Default threshold / daily cap\" are saved but not yet enforced: blocking uses each rule's own threshold and audit volume is currently unlimited.",
+      "scope": "Audit scope",
+      "scopeTip": "Off: no audit; Global: audit all business traffic; Channels: audit only selected channels. Evaluated after the candidate channel is decided, before sending upstream.",
+      "scopeOff": "Off",
+      "scopeGlobal": "Global",
+      "scopeChannels": "Channels",
+      "scopePickChannels": "Pick channels to audit",
+      "scopeSearchChannel": "Search channels",
+      "scopeNoChannel": "No channels",
+      "scopeSelected": "{n} selected",
+      "scopeNeedChannel": "Pick at least one channel for channel scope to take effect",
+      "channels": "Audit channels"
     },
     "rules": {
       "title": "Rules",
@@ -2912,6 +2939,7 @@
     },
     "keys": {
       "title": "Keys with auditing on",
+      "tab": "Key audit",
       "desc": "Off by default; when on, this key is scored with its own threshold, blank = rule default",
       "selected": "{n} selected",
       "batchOn": "Enable selected",
@@ -2957,6 +2985,7 @@
       "collapse": "Collapse",
       "noSample": "—",
       "noSampleTip": "The original text is only stored for blocked requests",
+      "textExpired": "The original text is past its retention period",
       "verdictBlock": "blocked",
       "verdictPass": "passed",
       "verdictUnaudited": "unaudited",
@@ -2976,6 +3005,7 @@
       "cost7dSub": "daily average shown once the endpoint exists",
       "per1k": "Per 1k audits",
       "per1kSub": "hit rate shown once the endpoint exists",
+      "retention": "Retention: excerpt {text} days, record {row} days (edit in the request_audit setting)",
       "colDate": "Date",
       "colCalls": "Audits",
       "colInput": "Input tokens",

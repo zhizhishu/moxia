@@ -81,6 +81,7 @@ test('tabs: clearing only removes a settings-tab hash', () => {
 const CARD_TYPES = new Set([
     'SettingInfo', 'SettingAccount', 'SettingAppearance', 'SettingAccessToken', 'SettingCircuitBreaker',
     'SettingLog', 'SettingSystem', 'SettingFingerprintProfile', 'SettingLLMSync', 'SettingBackup', 'SettingUserAccessAlert',
+    'SettingRequestLimit',
 ]);
 
 function makePage(initialHash) {
@@ -119,6 +120,7 @@ function makePage(initialHash) {
         './Backup': widgets('SettingBackup'),
         './CircuitBreaker': widgets('SettingCircuitBreaker'),
         './UserAccessAlert': widgets('SettingUserAccessAlert'),
+        './RequestLimit': widgets('SettingRequestLimit'),
     });
     let tree;
     const cleanups = [];
@@ -172,7 +174,7 @@ test('page: clicking a tab switches the cards and writes the hash', () => {
     assert.equal(page.activeTab(), 'relay');
     assert.equal(page.browser.location.hash, '#relay');
     const types = page.cards().map((n) => n.props.section ? `${n.type}:${n.props.section}` : n.type);
-    assert.deepEqual(types, ['SettingCircuitBreaker', 'SettingLog:rescue', 'SettingSystem:stream', 'SettingSystem:upstreamError']);
+    assert.deepEqual(types, ['SettingCircuitBreaker', 'SettingLog:rescue', 'SettingSystem:stream', 'SettingRequestLimit', 'SettingSystem:upstreamError']);
     assert.ok(collect(page.tree, (n) => n.type?.name === 'SettingRouteModeMoved').length === 1, 'route-mode hint card lives in 转发与容错');
 
     page.tabButtons().find((b) => b.key === 'logs').props.onClick();

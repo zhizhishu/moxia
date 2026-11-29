@@ -24,6 +24,7 @@ import (
 	"github.com/zhizhishu/octopus/internal/price"
 	"github.com/zhizhishu/octopus/internal/relay/balancer"
 	"github.com/zhizhishu/octopus/internal/relay/bodycache"
+	"github.com/zhizhishu/octopus/internal/relay/errorjudge"
 	"github.com/zhizhishu/octopus/internal/requestsource"
 	"github.com/zhizhishu/octopus/internal/server/resp"
 	"github.com/zhizhishu/octopus/internal/transformer/outbound"
@@ -45,6 +46,10 @@ func ImagesHandler(endpoint string, c *gin.Context) {
 
 	apiKeyID := c.GetInt("api_key_id")
 	userID := c.GetInt("user_id")
+
+	// 风控审查（next-1129b）：OpenAI Images 是主链之外的独立转发入口，全局/指定渠道
+	// 范围必须同样覆盖。设置读一次当本请求快照；真正的判定在每个候选渠道的发包前。
+	auditPlan := loadRequestAuditPlan(ctx, apiKeyID)
 
 	// 缓存请求体，支持多次重试重放
 	bc, err := bodycache.New(c.Request.Body)
@@ -173,6 +178,15 @@ func ImagesHandler(endpoint string, c *gin.Context) {
 		gateSkipReason      string
 		gateSkippedChannels []balancer.GateCandidate
 		gateRequeued        bool
+		// 首字超时未提交时的「同渠道重试」状态（next-1129b 第 2 件）。主链的同渠道重试由
+		// 自动救援循环承担（它每轮重打候选，单渠道也能连续救），图片链没有救援循环，所以
+		// 候选（含回退池）全跑完之后按同一口径在当前渠道再补一次：
+		//   - firstTokenRetryItem：上一次「首字超时 + 没提交」失败的候选（原始分组条目）；
+		//   - firstTokenRetryPending：最后一次失败是否就是要按这个口径重试的失败；
+		//   - firstTokenRetried：只能补一次，绝不因为慢上游把请求拖成无限重试。
+		firstTokenRetryItem    model.GroupItem
+		firstTokenRetryPending bool
+		firstTokenRetried     bool
 	)
 
 runIterator:
@@ -186,6 +200,9 @@ runIterator:
 		}
 
 		item := iter.Item()
+		// candidateItem 保留改写前的分组条目（ModelName 还是客户端别名），供「无候选就在当前
+		// 渠道重试」重建单候选迭代器：重跑时照样按渠道映射改写，与第一轮逐字节一致。
+		candidateItem := item
 
 		// 获取通道
 		channel, err := op.ChannelGet(item.ChannelID, ctx)
@@ -239,6 +256,14 @@ runIterator:
 				continue
 			}
 
+			// 风控审查（next-1129b）：候选渠道已确定、还没占闸门名额/封口、没发包。取样取请求
+			// 正文前 24KB（multipart 也直接取字节），范围外不读 body。命中 block 直接结束，
+			// 不再换渠道。
+			if auditPlan.blocksChannel(ctx, channel.ID, auditSampleFromBodyCache(bc)) {
+				writeRequestAuditBlockedPlain(c)
+				return
+			}
+
 			log.Infof("images request model %s, mode: %d, forwarding to channel: %s model: %s (attempt %d/%d, key %d/%d, sticky=%t, stream=%t)",
 				requestModel, group.Mode, channel.Name, item.ModelName,
 				iter.Index()+1, iter.Len(), keyIndex+1, len(availableKeys), iter.IsSticky(), stream)
@@ -272,7 +297,7 @@ runIterator:
 			// 尝试一次转发
 			var (
 				statusCode int
-				written    bool
+				committed  bool // 真内容已写给下游（committed 分界，见 imagesAttempt 注释）
 				usage      *imagesUsage
 				upstreamCT string
 				fwdErr     error
@@ -286,9 +311,9 @@ runIterator:
 					releaseGate.Seal() // 这些协议的准入与发送之间无实质失败分支：就地封口，成败/超时都计数（feat/rpm-tpm）
 				}
 				if channel.Type == outbound.OutboundTypeGemini {
-					statusCode, written, usage, upstreamCT, fwdErr = geminiImagesAttempt(ctx, endpoint, c, isMultipart, bc, boundary, jsonPayload, stream, channel, usedKey.ChannelKey, metrics, item.ModelName)
+					statusCode, committed, usage, upstreamCT, fwdErr = geminiImagesAttempt(ctx, endpoint, c, isMultipart, bc, boundary, jsonPayload, stream, channel, usedKey.ChannelKey, metrics, item.ModelName)
 				} else {
-					statusCode, written, usage, upstreamCT, fwdErr = imagesAttempt(ctx, endpoint, c, bc, isMultipart, boundary, jsonPayload, stream, channel, usedKey.ChannelKey, group.FirstTokenTimeOut, metrics, item.ModelName)
+					statusCode, committed, usage, upstreamCT, fwdErr = imagesAttempt(ctx, endpoint, c, bc, isMultipart, boundary, jsonPayload, stream, channel, usedKey.ChannelKey, group.FirstTokenTimeOut, metrics, item.ModelName)
 				}
 			}()
 
@@ -347,8 +372,27 @@ runIterator:
 			op.ChannelKeyRecordUse(usedKey, recordStatusCode, usedAt, 0)
 			span.End(model.AttemptFailed, recordStatusCode, auditErrorMessage(fwdErr))
 
+			// 统一裁判：图片链不再自己拍「失败怎么处理」，改为走与主链 attempt 失败分支同一个
+			// 入口（relay.go：judgeFailureEvidence）。两个证据位必须与主链同口径：
+			//   - upstreamAnswered：上游回过 HTTP 响应（statusCode != 0），对齐 ra.upstreamResponded；
+			//   - DownstreamCommitted = committed：**真内容**已经写给下游才算提交（见 imagesAttempt
+			//     返回值 committed 的说明），既不是「上游回过字节」，也不算注入的 keepalive 注释。
+			//     原口径 `written || c.Writer.Written()` 会把「只吐过心跳」当成已提交，于是
+			//     upstream.first_token_timeout_uncommitted 在图片路径上永远不成立，
+			//     「未提交首字超时 → 换候选」开关在图片端点失效（SWE-2 中危）。
+			decision := judgeFailureEvidence(fwdErr, recordStatusCode, statusCode != 0, committed)
+
 			// Channel 维度统计
-			breakerCounted := shouldRecordBreakerFailure(recordStatusCode, fwdErr)
+			// 熔断/健康分口径跟随裁判（同主链）：先看裁判的 CountFailure，再用既有渠道健康
+			// 白名单收窄（客户端中断、确定性 4xx、半截流不过账），额外放行运维自定义规则。
+			// 「慢≠坏」：首字超时判定 CountFailure=false，慢渠道不再被图片请求拉进熔断。
+			//
+			// 口径边界（别读成「与主链一字不差」）：这里只消费裁判的 CountFailure / ShouldRetry /
+			// RuleID。applyErrorDecisionEffects 的强处置（EffectDisableKey 硬停 Key、
+			// EffectDisableChannel 停渠道）与 channel.DisableCircuitBreaker 这个按渠道的豁免
+			// 在图片链**没有**接上——今天仍是 base 的行为。要接属于产品取舍（一次图片错误
+			// 就硬停渠道/Key 的影响面），不在这一包里顺手改。
+			breakerCounted := decision.CountFailure && (shouldRecordBreakerFailure(recordStatusCode, fwdErr) || strings.HasPrefix(decision.RuleID, "custom."))
 			if breakerCounted {
 				retryAfter, _ := retryAfterFromError(fwdErr)
 				balancer.RecordRuntimeFailure(channel.ID, usedKey.ID, item.ModelName, recordStatusCode, span.Duration(), retryAfter)
@@ -369,16 +413,39 @@ runIterator:
 				metrics.Save(ctx, false, fwdErr, append(allAttempts, iter.Attempts()...))
 				if !c.Writer.Written() {
 					resp.Error(c, http.StatusBadGateway, "invalid upstream response")
+				} else if stream {
+					// 下游已经是 200 + text/event-stream（心跳或前导字节写过）：JSON 错误体
+					// 塞不进状态行，客户端只会把它当坏帧。改写成带内安全错误帧。
+					writeImagesStreamFailure(c, fwdErr)
 				}
 				return
 			}
-			if written || c.Writer.Written() {
+			// 已提交：真内容已经到客户端，换家会重复输出/重复计费 → 不换渠道。
+			if committed {
 				metrics.Save(ctx, false, fwdErr, append(allAttempts, iter.Attempts()...))
+				// 内容撒不回、也不能换家，但流必须有终态：否则客户端只能等到超时。
+				// 与主链 writeCommittedStreamFailure 同一口径：固定安全文案、不带渠道/上游身份。
+				// 非流式响应体已经写出字节时不能补 SSE 帧（那会把 JSON 体弄坏），所以只限 stream。
+				if stream {
+					writeImagesStreamFailure(c, fwdErr)
+				}
 				return
 			}
 
+			// 记下「未提交首字超时」这次失败：候选（含回退池）全跑完后要在当前渠道补一轮（见
+			// 下方 firstTokenRetryPending 收尾）。其它失败不补——这里只把裁判的消费接上，
+			// 不改图片链原有的一次性候选遍历口径。
+			if decision.RuleID == errorjudge.RuleFirstTokenTimeoutUncommitted && decision.ShouldRetry() {
+				firstTokenRetryItem = candidateItem
+				firstTokenRetryPending = true
+			} else {
+				firstTokenRetryPending = false
+			}
+
 			lastErr = fmt.Errorf("channel %s failed: %w", channel.Name, fwdErr)
-			if !shouldTryNextChannelKey(recordStatusCode) {
+			// 重试方向由裁判定（开关开：首字超时未提交 → 继续跑候选；开关关：维持改动前的
+			// fallback.ambiguous → 不重试）；429 保留既有的同渠道换 Key 口径。
+			if !decision.ShouldRetry() && !shouldTryNextChannelKey(recordStatusCode) {
 				break
 			}
 		}
@@ -403,6 +470,23 @@ runIterator:
 				goto runIterator
 			}
 		}
+	}
+
+	// 未提交的首字超时 + 候选（含回退池）已跑完：按主链口径在当前渠道再试一次（只补一轮）。
+	// 主链的「同渠道重试」由自动救援循环承担（每轮重打候选，单渠道也能连续救）；图片链没有
+	// 救援循环，所以这里补一轮：不改 300s 救援窗口、不改四条救援规则、不加无限重试。
+	// 不能拿 c.Writer.Written() 当闸门：注入过 keepalive 心跳也算写过字节，而「只吐过心跳」
+	// 恰恰就是未提交的那半边（SSE 注释行客户端直接忽略，在同一响应里继续写内容不会重复输出）。
+	// 位置在 allAttempts 汇聚之后：不然本轮 attempt 记录会从日志/指标里丢掉。
+	if firstTokenRetryPending && !firstTokenRetried && ctx.Err() == nil {
+		firstTokenRetried = true
+		firstTokenRetryPending = false
+		sameChannelGroup := group
+		sameChannelGroup.Items = []model.GroupItem{firstTokenRetryItem}
+		iter = balancer.NewIteratorWithSession(sameChannelGroup, apiKeyID, requestModel, clientSessionKey, false)
+		iter.SeedCount(len(allAttempts)) // pack-1128 D: 接力迭代器序号连续
+		metrics.debug.route("first-token-retry", sameChannelGroup, iter, false)
+		goto runIterator
 	}
 
 	// 渠道级硬限流闸门：一整轮候选跑完仍全被拒、且本请求还没排过队时，先排队——预算取
@@ -431,6 +515,15 @@ runIterator:
 		}
 	}
 	metrics.Save(ctx, false, finalErr, allAttempts)
+	// SSE 已经开给客户端（只写过心跳/协议外壳，真内容一行都没发）：终态不能再写 JSON。
+	//
+	// 报告 M2：这一层已经写出 200 + text/event-stream，resp.ErrorWithCode 的 JSON 错误体
+	// 既改不了状态行，也不在 SSE 事件里 —— 客户端看到的是“流凭空断了”。改成写一帧
+	// 带内安全错误（同样不带渠道/上游身份）。未开流时下面照旧回 HTTP 错误（状态码语义不变）。
+	if stream && c.Writer.Written() {
+		writeImagesStreamFailure(c, finalErr)
+		return
+	}
 	status, code, message := relayErrorResponse(finalErr, attemptSecrets...)
 	if gateExhausted {
 		// 头部未提交时才写得出节奏提示；Retry-After 口径与 relay.go 相同（固定 1s）。
@@ -1009,6 +1102,18 @@ func parseMultipartModelAndStream(bc *bodycache.BodyCache, boundary string) (mod
 	return modelName, stream, nil
 }
 
+// imagesAttempt 转发一次图片请求。
+//
+// 返回值里的 committed 是 **committed 分界**（next-1129b 第 2 件）：这次尝试是否已经把
+// 上游的**真内容**写给下游，也就是统一裁判 errorjudge.Evidence.DownstreamCommitted 的
+// 唯一来源。口径与主链 relayAttempt.wroteMeaningfulDownstream 一致：
+//   - 流式（proxySSE）：第一行上游 SSE 真的落到 c.Writer 才算；注入的 keepalive 注释
+//     (":\n\n") 不算内容（下游 writer 已经写不动等于客户端走了，也不重试）；
+//   - 非流式（proxyNonStream）：响应体真的写出去字节才算（这条路径没有心跳）。
+//
+// 上游回过响应、回过字节都不等于提交：上游可能吐了响应头就沉默（首字超时），那正是
+// 「可换候选」的窗口。改动前这里直接返回 c.Writer.Written()，把心跳当成熟成提交，
+// 于是图片路径永远换不成候选。
 func imagesAttempt(
 	ctx context.Context,
 	endpoint string,
@@ -1023,7 +1128,7 @@ func imagesAttempt(
 	firstTokenTimeOutSec int,
 	metrics *imagesRelayMetrics,
 	actualModel string,
-) (statusCode int, written bool, usage *imagesUsage, upstreamCT string, err error) {
+) (statusCode int, committed bool, usage *imagesUsage, upstreamCT string, err error) {
 	if metrics != nil {
 		bindPassthroughIdentity(c, metrics.RequestModel, &metrics.passthroughIdentityEvidence)
 	}
@@ -1146,8 +1251,10 @@ func imagesAttempt(
 			log.Warnf("images upstream returned non-2xx: status=%d, code=%s, strategy=%s", upErr.StatusCode(), upErr.ErrorCode(), upErr.Strategy())
 			return respUp.StatusCode, false, nil, upstreamCT, upErr
 		}
-		u, w, err := proxySSE(ctx, c, respUp, firstTokenTimeOutSec, metrics, false)
-		return respUp.StatusCode, w, u, upstreamCT, err
+		commit := &imagesStreamCommit{metrics: metrics}
+		// 带上本次尝试实际用到的敏感原文：上游错误事件回下游前要按这两项做精确替换。
+		u, _, err := proxySSE(ctx, c, respUp, firstTokenTimeOutSec, commit, false, attemptSecretValues(channel, channelKey)...)
+		return respUp.StatusCode, commit.committed, u, upstreamCT, err
 	}
 
 	// 非流式：2xx 透传，否则读取限长错误体用于错误信息与重试判定
@@ -1160,6 +1267,7 @@ func imagesAttempt(
 	}
 
 	u, w, err := proxyNonStream(c, respUp)
+	// 非流式没有心跳：响应体真的写出字节（w = c.Writer.Written()）就是提交。
 	return respUp.StatusCode, w, u, upstreamCT, err
 }
 
@@ -1300,8 +1408,57 @@ type firstTokenMetrics interface {
 	SetFirstTokenTime(time.Time)
 }
 
-func proxySSE(ctx context.Context, c *gin.Context, respUp *http.Response, firstTokenTimeOutSec int, metrics firstTokenMetrics, scanAllData bool) (*imagesUsage, bool, error) {
-	usage, written, _, err := proxySSEWithOptions(ctx, c, respUp, firstTokenTimeOutSec, metrics, proxySSEOptions{ScanAllData: scanAllData})
+// downstreamCommitReporter 由「需要知道真内容有没有落到下游」的 metrics 实现。
+//
+// 用途：proxySSE 的返回值 written 就是 c.Writer.Written()（raw protocol 等家族靠它
+// + FirstToken 自己算提交口径），而图片链需要的是「真内容已提交」——注入的 keepalive
+// 注释 (":\n\n") 会把 Written() 拉成 true 而什么都没提交。靠一个可选接口把「第一行真
+// 上游内容写下去」这个事实报给调用方，不改 proxySSEWithOptions 的共享签名（raw protocol /
+// videos 等家族零影响）。
+type downstreamCommitReporter interface {
+	recordDownstreamCommit()
+}
+
+// recordDownstreamCommitIfSupported 把「真内容已写给下游」报给实现了该接口的 metrics。
+// 心跳注释不走这里（它们不算内容，主链同一口径：opener/心跳不提交）。
+func recordDownstreamCommitIfSupported(metrics firstTokenMetrics) {
+	if reporter, ok := metrics.(downstreamCommitReporter); ok && reporter != nil {
+		reporter.recordDownstreamCommit()
+	}
+}
+
+// imagesStreamCommit 是图片流式尝试的两件事的合并接收方：
+//   - SetFirstTokenTime：首字时间（日志 Ftut / 运行时健康），转给 imagesRelayMetrics；
+//   - recordDownstreamCommit：真内容已经写给下游（本次尝试的 DownstreamCommitted）。
+type imagesStreamCommit struct {
+	metrics   *imagesRelayMetrics
+	committed bool
+}
+
+func (s *imagesStreamCommit) SetFirstTokenTime(t time.Time) {
+	if s == nil || s.metrics == nil {
+		return
+	}
+	s.metrics.SetFirstTokenTime(t)
+}
+
+func (s *imagesStreamCommit) recordDownstreamCommit() {
+	if s == nil {
+		return
+	}
+	s.committed = true
+}
+
+func proxySSE(ctx context.Context, c *gin.Context, respUp *http.Response, firstTokenTimeOutSec int, metrics firstTokenMetrics, scanAllData bool, clientSafeSecrets ...string) (*imagesUsage, bool, error) {
+	usage, written, _, err := proxySSEWithOptions(ctx, c, respUp, firstTokenTimeOutSec, metrics, proxySSEOptions{
+		ScanAllData: scanAllData,
+		// 图片链的两条客户端口径（raw / videos 等家族不跟着改，见选项自己的说明）：
+		//   - event: 外壳在事件确认前不写下游（换候选不留半个 opener）；
+		//   - 上游错误事件只把 clientSafeUpstreamMessage 打码后的一句写给客户端。
+		HoldEventShell:            true,
+		RedactUpstreamErrorEvents: true,
+		ClientSafeSecrets:         clientSafeSecrets,
+	})
 	return usage, written, err
 }
 
@@ -1309,6 +1466,268 @@ type proxySSEOptions struct {
 	ScanAllData             bool
 	CaptureResponsesID      bool
 	StopOnResponsesTerminal bool
+	// HoldEventShell 让 event: 这类**协议外壳**扣在本地，等这个事件被 data 行确认后再一起写下游
+	// （报告 M2 及其返工 2）：换候选时整组丢弃，不留「半个 opener」。
+	//
+	// 为什么只对图片链开：图片是会跨候选重试的路径，上游先发 event: 再沉默时，直接
+	// flush 的 event: 会留在下游，换家后新候选的 data 就套上了前一个家的事件名（半个
+	// opener 串家）。raw / videos 等家族维持逐行 flush 的原有行为，不在这一包里改口径。
+	HoldEventShell bool
+	// RedactUpstreamErrorEvents 把上游 SSE 里的错误帧与普通数据分开处理：客户端只看到
+	// clientSafeUpstreamMessage 打码后的一句安全文案，原始诊断只进内部日志（报告 M2）。
+	//
+	// 打开后按**完整帧**判定（报告 M2 返工 3）：帧内所有 data: 行按 SSE 规则连起来再判，
+	// 所以「无事件名、被拆成多行的 JSON 错误」「顶层 type:error」都认得；判定前整帧扣在
+	// 本地，一旦确认是上游错误就只写一帧安全错误并结束这条流（不再继续读到 EOF 记成功）。
+	RedactUpstreamErrorEvents bool
+	// ClientSafeSecrets 是本次尝试实际用到的敏感原文（渠道 key、base URL 原文与 host），
+	// 供 clientSafeUpstreamMessage 做精确替换。
+	ClientSafeSecrets []string
+}
+
+// errImagesUpstreamErrorFrame：上游在 SSE 里发来了错误帧，已经给客户端写过**一帧**安全错误，
+// 这条流到此为止（报告 M2 返工 3）。
+//
+// 主链把它当普通失败收口：不计成功、不计费、不记成功数窗口（与其它失败路径同一口径），
+// 只是 writeImagesStreamFailure 认得它、不再补第二帧 —— 否则客户端会收到两帧错误。
+var errImagesUpstreamErrorFrame = errors.New("upstream sent an SSE error event; the stream ended with one safe error frame")
+
+// upstreamStreamFrameError 在哨兵之外带上游错误帧的原始诊断（Fusion 三轮中危 4）：
+// 健康记账/内部裁判要按**原始分类**判定（政策拒绝不进熔断），通用哨兵把结构丢光了。
+// errors.Is 仍命中 errImagesUpstreamErrorFrame（writeImagesStreamFailure 的认出不变）。
+type upstreamStreamFrameError struct {
+	diagnostic string
+	// payload 是错误帧的完整原文（Fusion 三轮高危 2/中危 4）：内部裁判按原始
+	// type/code/message 分类，提取过的 diagnostic 只剩一句 message、结构全丢。
+	payload string
+}
+
+func (e *upstreamStreamFrameError) Error() string { return errImagesUpstreamErrorFrame.Error() }
+func (e *upstreamStreamFrameError) Unwrap() error { return errImagesUpstreamErrorFrame }
+
+// errUpstreamStreamFailedTerminal：responses 家族上游以 response.failed 终态正常收尾。
+// 客户端已经看过完整帧（终态事件必须透传），但这次请求**不是成功**——成功/失败记账
+// 要按失败（Fusion 三轮验收 TestRawCompactFailedTerminalDoesNotRecordSuccess）。
+type upstreamStreamFailedTerminalError struct {
+	payload string
+}
+
+func (e *upstreamStreamFailedTerminalError) Error() string {
+	return "upstream stream ended with a failed terminal state"
+}
+
+// writeImagesStreamFailure 在**已经开给客户端**的图片 SSE 流上写一帧带内安全错误。
+//
+// 为什么不能沿用 resp.ErrorWithCode：图片流一旦被心跳或前导字节打开，状态行与响应头
+// 早就发出去了（200 + text/event-stream），此时再写 JSON 错误体，客户端的 SSE 解析器
+// 只会把它当坏帧——用户看到的是“流凭空断了”（报告 M2）。这里按主链已提交失败的同一
+// 口径收尾：固定安全文案，不带任何渠道/上游身份。
+//
+// 客户端自己先断了（写失败）时什么都不写：那条路径的“错误”就是写不动本身。
+func writeImagesStreamFailure(c *gin.Context, fwdErr error) {
+	if c == nil || c.Writer == nil {
+		return
+	}
+	if isClientAbortError(fwdErr) {
+		return
+	}
+	if errors.Is(fwdErr, errImagesUpstreamErrorFrame) {
+		// 上游错误帧那条路径已经写过一帧安全错误并主动结束了这条流：这里再补一帧就成了两帧。
+		return
+	}
+	message := chatStreamFailureMessage(fwdErr)
+	if strings.TrimSpace(message) == "" {
+		message = "upstream stream failed"
+	}
+	payload, err := json.Marshal(map[string]any{
+		"error": map[string]any{
+			"message": message,
+			"type":    "upstream_error",
+			"code":    "upstream_error",
+		},
+	})
+	if err != nil {
+		return
+	}
+	if _, werr := c.Writer.Write(append(append([]byte("data: "), payload...), '\n', '\n')); werr != nil {
+		_ = c.Error(werr)
+		return
+	}
+	c.Writer.Flush()
+}
+
+// imagesSSEErrorPayload 判断一条上游 data: 载荷是不是**上游错误事件**，并取出它的诊断文案。
+//
+// 认得的形状：event: error（上游用事件名分开表达）、载荷带非空 error 字段（OpenAI /
+// Gemini 兼容的 {"error":{"message":…}}）。诊断文案优先取 error.message，其次 error.status /
+// error.type / 顶层 message / 顶层 type；什么都没有就回整段载荷（调用方会截断进日志）。
+//
+// 普通生图事件（image_generation.partial_image / completed…）一律返回 false，原样透传。
+func imagesSSEErrorPayload(eventName string, payload []byte) (string, bool) {
+	trimmed := bytes.TrimSpace(payload)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("[DONE]")) {
+		return "", false
+	}
+	namedError := strings.EqualFold(strings.TrimSpace(eventName), "error")
+	var envelope struct {
+		Error   json.RawMessage `json:"error"`
+		Message string          `json:"message"`
+		Type    string          `json:"type"`
+	}
+	if err := json.Unmarshal(trimmed, &envelope); err != nil {
+		if namedError || imagesSSELooksLikeErrorText(trimmed) {
+			return string(trimmed), true
+		}
+		return "", false
+	}
+	errorField := bytes.TrimSpace(envelope.Error)
+	hasErrorField := len(errorField) > 0 && !bytes.Equal(errorField, []byte("null"))
+	// 顶层 type:error（Anthropic 风格的 {"type":"error","message":…}）也是上游错误帧：
+	// 它可能连 error 字段都没有，旧口径只认 event:error 和非空 error 字段，会把它当普通
+	// 数据透传下去（报告 M2 返工 3）。
+	typedError := strings.EqualFold(strings.TrimSpace(envelope.Type), "error")
+	if !namedError && !hasErrorField && !typedError {
+		return "", false
+	}
+	if hasErrorField {
+		var object struct {
+			Message string `json:"message"`
+			Type    string `json:"type"`
+			Status  string `json:"status"`
+		}
+		if json.Unmarshal(errorField, &object) == nil {
+			for _, candidate := range []string{object.Message, object.Status, object.Type} {
+				if value := strings.TrimSpace(candidate); value != "" {
+					return value, true
+				}
+			}
+		} else {
+			var text string
+			if json.Unmarshal(errorField, &text) == nil && strings.TrimSpace(text) != "" {
+				return strings.TrimSpace(text), true
+			}
+		}
+	}
+	for _, candidate := range []string{envelope.Message, envelope.Type} {
+		if value := strings.TrimSpace(candidate); value != "" {
+			return value, true
+		}
+	}
+	return string(trimmed), true
+}
+
+// imagesSSELooksLikeErrorText 是「整帧 JSON 解不开」时的兜底（报告 M2 返工 3）。
+//
+// 上游把一帧的 data 行拆成多行时，按 SSE 规则 join 回来的 JSON 可能在 token 中间多出一个
+// 换行而解析不了；但错误信封的开头通常还是完整的。把空白压掉后按错误信封的几个固定
+// 片段认一遍（{"error":null} 这类不算错误）。只用来判「这帧是不是错误」，诊断文案仍取
+// 整帧原文。
+func imagesSSELooksLikeErrorText(payload []byte) bool {
+	compacted := make([]byte, 0, len(payload))
+	for _, b := range payload {
+		switch b {
+		case ' ', '\t', '\r', '\n':
+			continue
+		}
+		compacted = append(compacted, b)
+	}
+	for _, marker := range [][]byte{
+		[]byte(`{"error":{`), []byte(`{"error":"`),
+		[]byte(`,"error":{`), []byte(`,"error":"`),
+		[]byte(`{"type":"error"`), []byte(`,"type":"error"`),
+	} {
+		if bytes.Contains(compacted, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+// imagesSSEFrame 是图片链按**完整 SSE 帧**判定上游错误的缓冲（报告 M2 返工 2/3）。
+//
+// SSE 的一帧 = 上一处空行之后到下一个空行（帧边界）之间的所有行；data: 行可以有多条，
+// 按规范用 "\n" 连起来才是这一帧的载荷。所以「event: 行 + 它后面的注释行/空行」与
+// 「被拆成多行的错误 JSON」都只有到帧边界才看得全：逐行判定的旧写法既认不出拆开的
+// 错误帧，又因为先把 event: / 半截 data 写了出去而收不回来（换候选时会留下半个 opener）。
+type imagesSSEFrame struct {
+	lines [][]byte
+	data  [][]byte
+	event string
+	size  int
+}
+
+// imagesSSEFrameFlushBytes 是整帧缓冲的上限：正常一帧远小于它（一个 event + 一条 data）。
+// 上游若一直不发帧边界（空行），攒到上限就先写出去，绝不无限占内存。
+// Fusion 四轮中危 2：整帧上限与读取器行上限同源（maxSSEEventSize，默认 32 MiB，
+// 合法大图片事件可达 10MB+，1 MiB 会误杀）。
+// 终审中危：必须函数直读生效值——包级副本在 init() 应用环境变量覆盖之前就拍下了默认值，
+// 配 64 MiB 时读取器 64、整帧仍 32。
+func imagesSSEFrameFlushBytes() int { return maxSSEEventSize }
+
+// add 收一行原始 SSE 行（含行尾换行，原样保留），并按 SSE 规则更新帧内事件名与载荷。
+func (f *imagesSSEFrame) add(trimmed, line []byte) {
+	f.lines = append(f.lines, line)
+	f.size += len(line)
+	switch {
+	case bytes.HasPrefix(trimmed, []byte("event:")):
+		f.event = strings.TrimSpace(string(trimmed[len("event:"):]))
+	case bytes.HasPrefix(trimmed, []byte("data:")):
+		f.data = append(f.data, bytes.TrimSpace(trimmed[len("data:"):]))
+	}
+}
+
+func (f *imagesSSEFrame) empty() bool     { return len(f.lines) == 0 }
+func (f *imagesSSEFrame) payload() []byte { return bytes.Join(f.data, []byte("\n")) }
+
+// pendingEvent：这一帧只有 event: 外壳（及它后面的注释行/空行），还没有一条 data 行
+// 确认它 —— 报告 M2 返工 2 定义的「未完成事件」。这类组在候选被换掉之前不写下游
+// （由 flushFrame 扣进 pendingShell）：候选被放弃就整组丢掉，候选活下来就随后面那一帧
+// 一起原样透传（报告 M2 返工 3：扣的只是被放弃候选的半 opener）。
+//
+// 注意帧内只要出现过一条 data 行（哪怕载荷是空的），这一帧就已经是「被确认的事件」，
+// 事件名属于它，必须跟它一起透传。
+func (f *imagesSSEFrame) pendingEvent() bool { return f.event != "" && len(f.data) == 0 }
+
+func (f *imagesSSEFrame) reset() {
+	f.lines = nil
+	f.data = nil
+	f.event = ""
+	f.size = 0
+}
+
+// imagesSSEPendingEventLine 判定这一行要不要跟着已扣住的 event: 外壳继续扣着（报告 M2 返工 2）。
+//
+// event: 行与它后面的注释行、空行、id:/retry: 都属于**同一个尚未被 data 行确认的事件**：
+// 只要还没见到 data 行，它们就一起扣在本地，换候选时整组丢弃。旧写法只扣 event: 那一行，
+// 于是「event: x」+「: ping」里那句心跳已经把半个 opener 送出去了 —— 换家后新候选的 data
+// 就套上了前一个家的事件名。
+func imagesSSEPendingEventLine(trimmed []byte, holding bool) bool {
+	if holding {
+		return !bytes.HasPrefix(trimmed, []byte("data:"))
+	}
+	return bytes.HasPrefix(trimmed, []byte("event:"))
+}
+
+// imagesSSESafeErrorLine 把一条上游错误事件换成客户端只看安全文案的 SSE data 行。
+//
+// 形状用 OpenAI 的 {"error":{message,type,code}}（与 resp.OpenAIError 同一套词汇）：
+// 客户端认得它、它也说不出来源。原始诊断已经由调用方写进内部日志。
+func imagesSSESafeErrorLine(diagnostic string, clientSafeSecrets []string) []byte {
+	message := clientSafeUpstreamMessage(strings.TrimSpace(diagnostic), clientSafeSecrets...)
+	if strings.TrimSpace(message) == "" {
+		message = "upstream stream error"
+	}
+	payload, err := json.Marshal(map[string]any{
+		"error": map[string]any{
+			"message": message,
+			"type":    "upstream_error",
+			"code":    "upstream_error",
+		},
+	})
+	if err != nil {
+		return []byte("data: {\"error\":{\"message\":\"upstream stream error\",\"type\":\"upstream_error\",\"code\":\"upstream_error\"}}\n")
+	}
+	return append(append([]byte("data: "), payload...), '\n')
 }
 
 func proxySSEWithOptions(ctx context.Context, c *gin.Context, respUp *http.Response, firstTokenTimeOutSec int, metrics firstTokenMetrics, options proxySSEOptions) (*imagesUsage, bool, string, error) {
@@ -1432,8 +1851,136 @@ func proxySSEWithOptions(ctx context.Context, c *gin.Context, respUp *http.Respo
 		completedScanner  = newUsageScanner()
 		idScanner         = newResponsesIDScanner()
 		stopAfterBoundary bool
+		// failedTerminalPayload 记上游 response.failed 终态帧原文：流正常收尾后按失败记账。
+		failedTerminalPayload []byte
 		lastWriteAt       = time.Now()
+		// pendingShell 是扣在本地、尚未写下游的行组：event: 外壳，加上它后面还没被
+		// data 行确认的注释行/空行（见下面的 HoldEventShell 说明）。换候选时直接丢掉：
+		// 没写出去就没有「半个 opener」；这个候选活下来（后面来了 data）时，它按原顺序
+		// 接到那一帧前面透传 —— 扣的只是**被放弃候选**的未完成事件，不是候选自己的 opener。
+		pendingShell [][]byte
+		// pendingShellBytes 跟着 pendingShell 一起记：上游可以一直发外壳不发 data，
+		// 攒到 imagesSSEFrameFlushBytes 就不再扣（上限保护，见下面的 flushFrame），绝不无限占内存。
+		pendingShellBytes int
+		// frame 是「按完整帧判错」用的缓冲（报告 M2 返工 2/3，见下面的 frameMode）。
+		frame imagesSSEFrame
 	)
+
+	// frameMode：按完整 SSE 帧处理（图片链 + raw/compact）。
+	//
+	// 错误识别+脱敏先于终态判断和写出（Fusion 三轮高危 2）：StopOnResponsesTerminal 只是
+	// 「读到终态行就收尾」，与「攒满一帧判是不是上游错误」不冲突——终态行照样按行识别、
+	// 帧边界照样收尾，但任何一帧在写出前都必须先过错误判定。两选项同开不再退回逐行 flush
+	// （旧退回会让 responses/compact 的错误帧原样下写、绕过 clientSafeUpstreamMessage）。
+	frameMode := options.RedactUpstreamErrorEvents
+
+	// emitLines 把一组已经决定要写的行写给下游，并做与逐行版完全一致的记账：
+	// 写失败 = 客户端已经断了（按「已提交」收口，不再换候选）；写过 data 承载行才算
+	// DownstreamCommit / 首字时间（心跳注释、event: 外壳、空行都不算内容）。
+	emitLines := func(lines [][]byte, carriesPayload bool) error {
+		var writeErr error
+		for _, outLine := range lines {
+			if _, werr := c.Writer.Write(outLine); werr != nil {
+				writeErr = werr
+				break
+			}
+		}
+		if writeErr != nil {
+			recordDownstreamCommitIfSupported(metrics)
+			return writeErr
+		}
+		c.Writer.Flush()
+		lastWriteAt = time.Now()
+		if !carriesPayload {
+			return nil
+		}
+		recordDownstreamCommitIfSupported(metrics)
+		if firstWrite {
+			if metrics != nil {
+				metrics.SetFirstTokenTime(time.Now())
+			}
+			firstWrite = false
+			if firstTokenTimer != nil {
+				if !firstTokenTimer.Stop() {
+					select {
+					case <-firstTokenTimer.C:
+					default:
+					}
+				}
+				firstTokenTimer = nil
+				firstTokenC = nil
+			}
+		}
+		return nil
+	}
+
+	// endStreamOnUpstreamError 判定整帧是不是上游错误帧；是就写**一帧**安全错误并结束这条流
+	// （报告 M2 返工 3）。返回非 nil 表示流到此为止，调用方直接把返回值交给主链：主链按失败
+	// 记账（不计成功、不计费），writeImagesStreamFailure 认得这个哨兵、不再补第二帧。
+	endStreamOnUpstreamError := func(eventName string, payload []byte) error {
+		diagnostic, isUpstreamError := imagesSSEErrorPayload(eventName, payload)
+		if !isUpstreamError {
+			return nil
+		}
+		// 原始诊断只进内部日志（按 pack-1128 口径原文保留），客户端只拿打码后的一句。
+		log.Warnf("images upstream stream error event: event=%q message=%s", eventName, upstreamBodySummary(diagnostic))
+		safeFrame := [][]byte{imagesSSESafeErrorLine(diagnostic, options.ClientSafeSecrets), []byte("\n")}
+		if err := emitLines(safeFrame, true); err != nil {
+			return err
+		}
+		_ = respUp.Body.Close()
+		return &upstreamStreamFrameError{diagnostic: diagnostic, payload: string(payload)}
+	}
+
+	// flushFrame 把扣着的整帧交给下游。帧边界（空行）/缓冲上限/上游 EOF 三处都走这里；
+	// frameMode 下先判整帧是不是上游错误，是就不再写原文、只写一帧安全错误并结束流。
+	//
+	// 「未完成事件」（只有 event: 外壳与它后面的注释行/空行，还没有一条 data 行确认它，
+	// 报告 M2 返工 2）按**扣留**而不是丢弃处理：
+	//   - 还没交出真内容（firstWrite，这个候选随时可能被换掉）：这个事件名一行都不写下游，
+	//     先连同它带着的注释行/空行一起扣在 pendingShell 里等 data 行；换候选时本次尝试
+	//     直接返回，扣着的整组随调用栈丢掉，客户端那边不存在「半个 opener」；
+	//   - 这个候选活下来（后面某帧来了 data）：扣着的行按原顺序接到那一帧前面原样透传 ——
+	//     被选中的服务候选自己的 opener（哪怕中间夹了注释行/空行）一个字节都不少；
+	//   - 已经交出真内容（!firstWrite，这个候选就是服务候选、不可能再换）：事件外壳一律
+	//     原样透传，不再扣也不再丢（报告 M2 返工 3）。
+	// 不带事件名的帧（上游心跳注释、空行）不属于事件外壳，任何时候都直通。
+	// 只有攒到 imagesSSEFrameFlushBytes（上游一直发外壳不发 data）时才按旧口径整组丢掉。
+	flushFrame := func() error {
+		if frame.empty() {
+			return nil
+		}
+		carriesPayload := len(frame.data) > 0
+		if frame.pendingEvent() && firstWrite {
+			pendingShell = append(pendingShell, frame.lines...)
+			pendingShellBytes += frame.size
+			frame.reset()
+			if pendingShellBytes < imagesSSEFrameFlushBytes() {
+				return nil
+			}
+			// 上限保护：上游一直发外壳不发 data（攒到 1MB 的 event:/注释行）就不再扣了 ——
+			// 按旧口径整组丢掉：未确认的事件名在换家之前绝不写下游（宁可丢名字，不可漏半个
+			// opener），也不无限占内存。「服务候选 opener 必须透传」说的是正常帧形状，
+			// 攒到 1MB 外壳还没有一字节 data 的上游已经不是在发图片事件了。
+			pendingShell, pendingShellBytes = nil, 0
+			return nil
+		}
+		lines := append(append([][]byte(nil), pendingShell...), frame.lines...)
+		pendingShell, pendingShellBytes = nil, 0
+		var err error
+		if frameMode && carriesPayload {
+			err = endStreamOnUpstreamError(frame.event, frame.payload())
+		}
+		if err != nil {
+			frame.reset()
+			return err
+		}
+		if frameMode && carriesPayload && responsesSSEFailedPayload(frame.event, frame.payload()) {
+			lines = sanitizeResponsesFailedFrameLines(lines, frame.payload(), options.ClientSafeSecrets)
+		}
+		frame.reset()
+		return emitLines(lines, carriesPayload)
+	}
 
 	for {
 		select {
@@ -1455,6 +2002,11 @@ func proxySSEWithOptions(ctx context.Context, c *gin.Context, respUp *http.Respo
 			// 注释心跳不参与 usage/id 扫描，也不改 firstWrite/firstToken 计时。
 			if time.Since(lastWriteAt) >= keepaliveInterval {
 				if _, werr := c.Writer.Write(streamKeepaliveComment); werr != nil {
+					// 客户端已经断了：这条尝试按「已提交」收口（不要再拿下一个候选重复生图）。
+					// 第二返回值只是「写过字节」，判官读的是 recordDownstreamCommit 标记 ——
+					// 不在这里补一刀，committed 还是 false，收尾就会为一个死掉的下游再打一次上游
+					// （一次可计费的生图）。
+					recordDownstreamCommitIfSupported(metrics)
 					return completedScanner.Usage(), true, idScanner.ID(), werr
 				}
 				c.Writer.Flush()
@@ -1473,9 +2025,23 @@ func proxySSEWithOptions(ctx context.Context, c *gin.Context, respUp *http.Respo
 
 		case r, ok := <-results:
 			if !ok {
+				// 上游读完了（reader 关掉了 channel）：先把扣在本地、还没到帧边界的整帧处理掉
+				// （错误帧也可能就是最后一行，报告 M2 返工 3），再按原口径收尾。
+				if err := flushFrame(); err != nil {
+					return completedScanner.Usage(), c.Writer.Written(), idScanner.ID(), err
+				}
+				if failedTerminalPayload != nil {
+					return completedScanner.Usage(), c.Writer.Written(), idScanner.ID(), &upstreamStreamFailedTerminalError{payload: string(failedTerminalPayload)}
+				}
 				return completedScanner.Usage(), c.Writer.Written(), idScanner.ID(), nil
 			}
 			if r.eof {
+				if err := flushFrame(); err != nil {
+					return completedScanner.Usage(), c.Writer.Written(), idScanner.ID(), err
+				}
+				if failedTerminalPayload != nil {
+					return completedScanner.Usage(), c.Writer.Written(), idScanner.ID(), &upstreamStreamFailedTerminalError{payload: string(failedTerminalPayload)}
+				}
 				return completedScanner.Usage(), c.Writer.Written(), idScanner.ID(), nil
 			}
 			if r.err != nil {
@@ -1495,12 +2061,13 @@ func proxySSEWithOptions(ctx context.Context, c *gin.Context, respUp *http.Respo
 			line := r.line
 			trimmed := bytes.TrimRight(line, "\r\n")
 			terminalPayloadLine := false
+			lineCarriesPayload := bytes.HasPrefix(trimmed, []byte("data:"))
 			if len(trimmed) == 0 {
 				// 空行：事件边界
 				currentEvent = ""
 			} else if bytes.HasPrefix(trimmed, []byte("event:")) {
 				currentEvent = strings.TrimSpace(string(trimmed[len("event:"):]))
-			} else if bytes.HasPrefix(trimmed, []byte("data:")) {
+			} else if lineCarriesPayload {
 				// 仅在 completed 事件上尝试提取 usage（避免解析/分配巨大 b64_json）
 				payload := bytes.TrimSpace(trimmed[len("data:"):])
 				if options.ScanAllData || currentEvent == "image_generation.completed" || bytes.Contains(payload, []byte(`"type":"image_generation.completed"`)) {
@@ -1511,33 +2078,68 @@ func proxySSEWithOptions(ctx context.Context, c *gin.Context, respUp *http.Respo
 				}
 				payloadTerminal := responsesSSETerminalPayload("", payload)
 				eventTerminal := responsesSSETerminalPayload(currentEvent, payload)
+				if responsesSSEFailedPayload(currentEvent, payload) && failedTerminalPayload == nil {
+					failedTerminalPayload = append([]byte(nil), payload...)
+				}
 				if options.StopOnResponsesTerminal && (payloadTerminal || eventTerminal) {
 					stopAfterBoundary = true
 					terminalPayloadLine = payloadTerminal || eventTerminal
 				}
 			}
 
-			if _, werr := c.Writer.Write(line); werr != nil {
-				return completedScanner.Usage(), true, idScanner.ID(), werr
-			}
-			c.Writer.Flush()
-			lastWriteAt = time.Now()
-
-			if firstWrite {
-				if metrics != nil {
-					metrics.SetFirstTokenTime(time.Now())
+			// 报告 M2（返工 2/3）：图片链按**完整 SSE 帧**处理。
+			//   - event: 行与它后面的注释行/空行在 data 行确认之前都属于同一个未完成事件：
+			//     整组扣在本地（flushFrame 里的 pendingShell），候选被换掉时一条都没写过，
+			//     客户端那边不存在「半个 opener」；候选活下来就随后面那一帧原样透传
+			//     （服务候选自己的 opener 一定要到客户端）；
+			//   - data 行也不单独 flush：一整帧（event: + 注释 + 一条或多条 data 行直到空行）
+			//     攒齐之后才判定它是不是上游错误帧 —— 错误帧因此可以没有事件名、可以被拆成
+			//     多行，判定之后也只写**一帧**安全错误并结束这条流（不再读到 EOF 记成功）。
+			if frameMode {
+				frame.add(trimmed, line)
+				// 帧边界（空行）才写：整帧攒齐、完成错误判定之后才放行。攒到缓冲上限
+				// 既不是帧边界也不能判定——未识别的半帧**绝不写出**（Fusion 三轮中危 3：
+				// 上游可以把一帧错误 JSON 拖过上限，提前写出就把原文漏给了客户端），
+				// 按安全终止处理：一帧通用安全错误 + 结束这条流按失败记。
+				if len(trimmed) != 0 && frame.size < imagesSSEFrameFlushBytes() {
+					continue
 				}
-				firstWrite = false
-				if firstTokenTimer != nil {
-					if !firstTokenTimer.Stop() {
-						select {
-						case <-firstTokenTimer.C:
-						default:
-						}
+				if len(trimmed) != 0 {
+					log.Warnf("images upstream SSE frame exceeded %d bytes without a frame boundary; terminating stream safely", imagesSSEFrameFlushBytes())
+					safeFrame := [][]byte{imagesSSESafeErrorLine("", options.ClientSafeSecrets), []byte("\n")}
+					_ = emitLines(safeFrame, true)
+					_ = respUp.Body.Close()
+					return completedScanner.Usage(), c.Writer.Written(), idScanner.ID(), errImagesUpstreamErrorFrame
+				}
+				if err := flushFrame(); err != nil {
+					return completedScanner.Usage(), c.Writer.Written(), idScanner.ID(), err
+				}
+				if stopAfterBoundary {
+					// frameMode 下的终态收尾（Fusion 三轮回归）：终态帧已经整帧写好，
+					// 与逐行路径同口径在这里截断，不再等上游后续字节。
+					_ = respUp.Body.Close()
+					if failedTerminalPayload != nil {
+						return completedScanner.Usage(), c.Writer.Written(), idScanner.ID(), &upstreamStreamFailedTerminalError{payload: string(failedTerminalPayload)}
 					}
-					firstTokenTimer = nil
-					firstTokenC = nil
+					return completedScanner.Usage(), c.Writer.Written(), idScanner.ID(), nil
 				}
+				continue
+			}
+
+			// 报告 M2（返工 2）：event: 行与它后面的注释行/空行在 data 行确认之前都属于
+			// 同一个未完成事件，一起扣在本地；换候选时整组丢弃。直接 flush 出去的后果是
+			// 下游留下半个 opener：前一个渠道的 event: 名会套到后一个渠道的 data 上。
+			if options.HoldEventShell && imagesSSEPendingEventLine(trimmed, len(pendingShell) > 0) {
+				pendingShell = append(pendingShell, append([]byte(nil), line...))
+				continue
+			}
+			outLines := pendingShell
+			pendingShell = nil
+			outLines = append(outLines, line)
+			if err := emitLines(outLines, lineCarriesPayload); err != nil {
+				// 下游已写不动（客户端断了）：这不再是「还能换家」的现场——重试只会把同一
+				// 请求再发一次上游。按已提交上报（与改动前 return true 的行为一致）。
+				return completedScanner.Usage(), true, idScanner.ID(), err
 			}
 			if stopAfterBoundary {
 				if len(trimmed) == 0 {
@@ -1634,6 +2236,59 @@ func responsesIDFromPayload(payload []byte) string {
 		return strings.TrimSpace(envelope.Response.ID)
 	}
 	return ""
+}
+
+// sanitizeResponsesFailedFrameLines：response.failed 终态帧写出前，把嵌套 error.message
+// 换成 clientSafeUpstreamMessage 打码后的安全文案（Fusion 四轮高危 1）：终态帧本身必须透传
+// （客户端靠它知道生成失败），但上游塞进去的原文 message 不能泄密。输出压缩成单行 data，
+// event: 行保留，帧内注释行丢弃（终态帧里没有需要保真的注释语义）。
+func sanitizeResponsesFailedFrameLines(lines [][]byte, payload []byte, secrets []string) [][]byte {
+	var doc map[string]any
+	if err := json.Unmarshal(payload, &doc); err != nil {
+		return lines
+	}
+	response, ok := doc["response"].(map[string]any)
+	if !ok {
+		return lines
+	}
+	errObj, ok := response["error"].(map[string]any)
+	if !ok {
+		return lines
+	}
+	message, _ := errObj["message"].(string)
+	if strings.TrimSpace(message) == "" {
+		return lines
+	}
+	errObj["message"] = clientSafeUpstreamMessage(message, secrets...)
+	out, err := json.Marshal(doc)
+	if err != nil {
+		return lines
+	}
+	var rewritten [][]byte
+	for _, line := range lines {
+		trimmed := bytes.TrimRight(line, "\r\n")
+		if bytes.HasPrefix(trimmed, []byte("event:")) {
+			rewritten = append(rewritten, line)
+		}
+	}
+	rewritten = append(rewritten, append(append([]byte("data: "), out...), '\n'))
+	rewritten = append(rewritten, []byte("\n"))
+	return rewritten
+}
+
+// responsesSSEFailedPayload：终态里的失败态（response.failed）。incomplete 不算失败——
+// 它是有产出的截断收尾，口径与成功/失败记账分开。
+func responsesSSEFailedPayload(event string, payload []byte) bool {
+	if strings.TrimSpace(event) == "response.failed" {
+		return true
+	}
+	var envelope struct {
+		Type string `json:"type"`
+	}
+	if err := json.Unmarshal(payload, &envelope); err != nil {
+		return false
+	}
+	return strings.TrimSpace(envelope.Type) == "response.failed"
 }
 
 func responsesSSETerminalPayload(event string, payload []byte) bool {

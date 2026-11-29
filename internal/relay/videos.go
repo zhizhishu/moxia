@@ -120,6 +120,10 @@ func VideosHandlerKind(c *gin.Context, mediaKind string) {
 	apiKeyID := c.GetInt("api_key_id")
 	userID := c.GetInt("user_id")
 
+	// 风控审查（next-1129b）：视频任务是主链之外的独立转发入口，全局/指定渠道范围必须
+	// 同样覆盖。设置读一次当本请求快照；判定在每个候选渠道的发包前（预扣/保险之前）。
+	auditPlan := loadRequestAuditPlan(ctx, apiKeyID)
+
 	bc, err := bodycache.New(c.Request.Body)
 	if err != nil {
 		var tooLarge *bodycache.BodyTooLargeError
@@ -243,6 +247,14 @@ runIterator:
 			if iter.SkipCircuitBreak(channel.ID, usedKey.ID, channel.Name) {
 				continue
 			}
+
+			// 风控审查（next-1129b）：候选渠道已确定、还没占闸门名额/封口、没发包。命中 block
+			// 直接结束，不再换渠道（也不会建出任务行/扣费）。
+			if auditPlan.blocksChannel(ctx, channel.ID, auditSampleFromBodyCache(bc)) {
+				writeRequestAuditBlockedPlain(c)
+				return
+			}
+
 			log.Infof("video create model %s, forwarding to channel: %s model: %s (attempt %d/%d, key %d/%d)",
 				requestModel, channel.Name, item.ModelName, iter.Index()+1, iter.Len(), keyIndex+1, len(availableKeys))
 

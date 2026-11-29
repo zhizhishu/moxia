@@ -129,6 +129,14 @@ type AccessPlan struct {
 	// gates on this flag: every plan with a route profile is synced.
 	AutoSyncChannels bool `json:"auto_sync_channels" gorm:"default:false"`
 
+	// 「用户 × 方案 请求次数限制」的方案层覆盖（next-1129b 第 2 件，见 model/request_limit.go）：
+	// N 分钟最多 M 次。两项都是 0 = 这一项跟随全站默认（周期也共用全站默认的 window_minutes，
+	// 与 new-api 的 ModelRequestRateLimitGroup 同口径）。负数由写入口拒绝，不做静默收敛。
+	// 只写这两列走 AccessPlanUpdateRequestLimits：方案整行 Save 时它们一律沿用库里的值，
+	// 老客户端只发改了字段的部分体不会把覆盖值清成「跟随默认」。
+	RequestLimitRequests int `json:"request_limit_requests" gorm:"not null;default:0"`
+	RequestLimitSuccess  int `json:"request_limit_success" gorm:"not null;default:0"`
+
 	RouteProfile   *AccessRouteProfile   `json:"route_profile,omitempty" gorm:"foreignKey:RouteProfileID"`
 	BillingProfile *AccessBillingProfile `json:"billing_profile,omitempty" gorm:"foreignKey:BillingProfileID"`
 

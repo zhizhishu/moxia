@@ -95,6 +95,22 @@ func updateAccessPlan(c *gin.Context) {
 	// 方案保存不动系统提示词；老客户端显式带了提示词字段时，再单独只写那几列（兼容）。
 	var patch model.PromptOverridePatch
 	_ = c.ShouldBindBodyWith(&patch, binding.JSON)
+	// 请求次数限制的两列同理：只认指针（nil = 不改），由下面单独只写这两列；
+	// op.AccessPlanUpdate 整行 Save 时一律沿用库里的值，所以部分体不会把覆盖值清成「跟随默认」。
+	var limitPatch struct {
+		RequestLimitRequests *int `json:"request_limit_requests"`
+		RequestLimitSuccess  *int `json:"request_limit_success"`
+	}
+	_ = c.ShouldBindBodyWith(&limitPatch, binding.JSON)
+	// 先写这两列再存方案：非法值（负数/超上限）在动任何其它字段之前就 400 回去，
+	// 而随后的整行 Save 会从库里读到刚写的值（keepPlanRequestLimit），响应也是同一份。
+	if limitPatch.RequestLimitRequests != nil || limitPatch.RequestLimitSuccess != nil {
+		if _, err := op.AccessPlanUpdateRequestLimits(plan.ID, limitPatch.RequestLimitRequests, limitPatch.RequestLimitSuccess, c.Request.Context()); err != nil {
+			// 负数/超上限在这里是「填错了」，不是服务器故障。
+			resp.Error(c, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
 	if err := op.AccessPlanUpdate(&plan, c.Request.Context()); err != nil {
 		resp.Error(c, http.StatusInternalServerError, err.Error())
 		return

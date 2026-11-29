@@ -115,6 +115,13 @@ var defaultContentPolicyTerms = []string{
 	"previous_response_not_found",
 }
 
+// RuleFirstTokenTimeoutUncommitted is the built-in rule id for the pre-commit
+// first-token timeout (user rule 2026-11-29 02:56). Exported so a caller that has
+// to recognise that one verdict — the images family retries the current channel
+// once it has no other candidate left — can compare Decision.RuleID against the
+// identifier instead of a copy of the literal text.
+const RuleFirstTokenTimeoutUncommitted = "upstream.first_token_timeout_uncommitted"
+
 func baseDecision(ev Evidence) Decision {
 	now := ev.Now
 	if now.IsZero() {
@@ -171,7 +178,7 @@ func baseDecision(ev Evidence) Decision {
 	// CountFailure is deliberately false: a slow upstream is not a broken channel, so
 	// this must not charge the circuit breaker or the runtime health score.
 	if ev.FirstTokenTimeout && !ev.DownstreamCommitted {
-		return Decision{Category: CategoryUpstreamError, Retry: RetryNextChannel, KeyEffect: EffectNone, ChannelEffect: EffectNone, Rescue: true, CountFailure: false, RuleID: "upstream.first_token_timeout_uncommitted", Reason: "no content before the first-token deadline with nothing committed downstream"}
+		return Decision{Category: CategoryUpstreamError, Retry: RetryNextChannel, KeyEffect: EffectNone, ChannelEffect: EffectNone, Rescue: true, CountFailure: false, RuleID: RuleFirstTokenTimeoutUncommitted, Reason: "no content before the first-token deadline with nothing committed downstream"}
 	}
 
 	if ev.TransientCapacity && (ev.StatusCode == http.StatusBadRequest || ev.StatusCode == http.StatusUnprocessableEntity) {

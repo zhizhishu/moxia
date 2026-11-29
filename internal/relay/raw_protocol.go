@@ -63,6 +63,11 @@ func RawProtocolHandler(options RawProtocolOptions, c *gin.Context) {
 	apiKeyID := c.GetInt("api_key_id")
 	userID := c.GetInt("user_id")
 
+	// 风控审查（next-1129b）：raw 协议是主链之外的独立转发入口（audio / embeddings /
+	// responses-compact / tts 等都在这里），全局/指定渠道范围必须同样覆盖。设置读一次当
+	// 本请求快照；真正的判定在每个候选渠道的发包前。
+	auditPlan := loadRequestAuditPlan(ctx, apiKeyID)
+
 	bc, err := bodycache.New(c.Request.Body)
 	if err != nil {
 		var tooLarge *bodycache.BodyTooLargeError
@@ -250,6 +255,13 @@ runIterator:
 				continue
 			}
 
+			// 风控审查（next-1129b）：候选渠道已确定、还没占闸门名额/封口、没发包。取样取
+			// 请求正文前 24KB，范围外不读 body。命中 block 直接结束，不再换渠道。
+			if auditPlan.blocksChannel(ctx, channel.ID, auditSampleFromBodyCache(bc)) {
+				writeRequestAuditBlockedPlain(c)
+				return
+			}
+
 			log.Infof("raw protocol %s request model %s, mode: %d, forwarding to channel: %s model: %s (attempt %d/%d, key %d/%d, sticky=%t, stream=%t)",
 				options.Name, requestModel, group.Mode, channel.Name, item.ModelName,
 				iter.Index()+1, iter.Len(), keyIndex+1, len(availableKeys), iter.IsSticky(), stream)
@@ -376,7 +388,14 @@ runIterator:
 				return
 			}
 			if written {
-				if isResponsesInboundPath(c.Request.URL.Path) {
+				// 同收尾路径的口径（Fusion 三轮）：上游自己的 response.failed 终态/已打码的
+				// 安全错误帧已经给过客户端一帧，这里只补失败记账，绝不再写第二帧。
+				terminalAlreadyDelivered := errors.Is(fwdErr, errImagesUpstreamErrorFrame)
+				if !terminalAlreadyDelivered {
+					var failedTerm *upstreamStreamFailedTerminalError
+					terminalAlreadyDelivered = errors.As(fwdErr, &failedTerm)
+				}
+				if !terminalAlreadyDelivered && isResponsesInboundPath(c.Request.URL.Path) {
 					if message := responsesStreamFailureMessage(fwdErr); message != "" {
 						writeResponsesFailedSSE(c, requestModel, "upstream_error", message)
 					}
@@ -453,6 +472,18 @@ runIterator:
 		// comments, never real content) while we failed over across every channel. The
 		// status line is locked, so resp.ErrorWithCode cannot set a status and would splice
 		// JSON into the stream; deliver the failure as an in-band SSE error event instead.
+		//
+		// 两种终态已经在流里给过客户端一帧，绝不再补第二帧（Fusion 三轮）：
+		//   - errImagesUpstreamErrorFrame：proxySSE 已写过一帧打码后的安全错误；
+		//   - upstreamStreamFailedTerminalError：上游自己的 response.failed 终态帧已透传，
+		//     这里只做失败记账。
+		if errors.Is(finalErr, errImagesUpstreamErrorFrame) {
+			return
+		}
+		var failedTerm *upstreamStreamFailedTerminalError
+		if errors.As(finalErr, &failedTerm) {
+			return
+		}
 		if isResponsesInboundPath(c.Request.URL.Path) {
 			if m := responsesStreamFailureMessage(finalErr); m != "" {
 				writeResponsesFailedSSE(c, requestModel, code, m)
@@ -1183,6 +1214,11 @@ func rawProtocolAttempt(
 			ScanAllData:             true,
 			CaptureResponsesID:      isResponsesCompactRawProtocol(options),
 			StopOnResponsesTerminal: isResponsesCompactRawProtocol(options),
+			// Fusion 预审第 4 条（用户 11-28 15:32）：raw 共用同一读取器，上游错误帧
+			// （含无 event:error 的多行错误 JSON）也必须按完整帧识别，客户端只拿到
+			// clientSafeUpstreamMessage 打码后的一句，原文只进内部日志。
+			RedactUpstreamErrorEvents: true,
+			ClientSafeSecrets:         attemptSecretValues(channel, channelKey),
 		})
 		// Report "committed" for failover suppression only when REAL upstream content was
 		// forwarded (first token seen — set at the first upstream data line, never by a

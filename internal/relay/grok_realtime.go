@@ -104,6 +104,13 @@ func headerHasToken(h http.Header, name, token string) bool {
 }
 
 // GrokRealtimeHandler 处理 GET /v1/realtime。
+//
+// 风控审查（next-1129b）不接这里，理由：这是 WebSocket 升级请求，**客户端正文根本不在
+// HTTP body 里**（body 为空，对话内容都在升级后的双向 WS 帧里）。24KB 取样拿到的永远
+// 是空样本，接上去只会造出「全局=全审」的假象（永远 pass）并白花一笔决策调用。真要审
+// realtime 内容得在帧级拦截并自行拼接样本，那是另一件事（见 request_audit_hook.go 的
+// 入口清单）。任务状态查询/内容下载类端点（videos poll/content、image task get、MJ task
+// fetch）同属“不扫正文”的一类。
 func GrokRealtimeHandler(c *gin.Context) {
 	if !IsWebSocketUpgradeRequest(c.Request) {
 		resp.ErrorWithCode(c, http.StatusUpgradeRequired, "websocket_upgrade_required", "WebSocket upgrade required (Upgrade: websocket)")

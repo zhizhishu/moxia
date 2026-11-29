@@ -212,6 +212,12 @@ const (
 	// and only the existing candidate sweep / rescue loop reaches the next candidate).
 	SettingKeyRelayFirstTokenTimeoutSwitchChannel SettingKey = "relay_first_token_timeout_switch_channel"
 
+	// SettingKeyUserRequestLimit 是「用户 × 方案 请求次数限制」的全站默认层（next-1129b 第 2 件）。
+	// 值是一份 JSON：{"enabled":bool,"window_minutes":int,"max_requests":int,"max_success":int}，
+	// 形状与校验见 model/request_limit.go。层优先级 用户例外 > 方案 > 全站默认；0 = 不限；
+	// 超限 429 + Retry-After（判定在 middleware.APIKeyAuth 的统一闸门里，先过用户限制再过渠道闸）。
+	SettingKeyUserRequestLimit SettingKey = "user_request_limit"
+
 	SettingKeyRouteModeOverride       SettingKey = "route_mode_override"      // 路由默认模式: spread=轮询, fill_first=优先填充；不覆盖 ModeLocked 规则
 	SettingKeyRouteStickyCacheFirst   SettingKey = "route_sticky_cache_first" // 轮询类分组里纯优化型会话(prompt_cache_key/user/safety_identifier/oct 自造指纹)的粘性取舍: false=分摊优先(默认, 不粘、真轮转), true=缓存优先(非空来源也粘, 换上游 prompt-cache 命中)。语义详见 internal/relay/route_sticky.go
 	SettingKeyPromptOverrideSystem    SettingKey = "prompt_override_system"
@@ -727,7 +733,10 @@ func DefaultSettings() []Setting {
 		{Key: SettingKeyRelayCircuitRescueWait, Value: "true"},                                          // 默认开: 熔断/冷却全满时在300秒救援窗内等到最早恢复; 关=立即503
 		{Key: SettingKeyRelayFirstTokenTimeoutSwitchChannel, Value: "true"},                             // 默认开: 未提交首字超时当场换下一个候选(Key/渠道)、不计熔断、不失救援; 关=回到改动前的通用判定(只靠救援循环重试)
 		{Key: SettingKeyRouteModeOverride, Value: DefaultRouteModeOverride},                             // 默认优先填充；已有独立模式的规则不受影响
-		{Key: SettingKeyRouteStickyCacheFirst, Value: "false"},                                          // 默认 false=分摊优先(现行为不变); 设 true 切「缓存优先」: 轮询分组里非空的纯优化型会话也保留粘性
+		// 用户×方案请求次数限制（next-1129b 第 2 件）：默认整层关着 —— 升级后行为一个字都不变，
+		// 运维在「设置 → 转发与容错」把开关打开才开始计数。0 = 不限。
+		{Key: SettingKeyUserRequestLimit, Value: DefaultRequestLimitSettingValue()},
+		{Key: SettingKeyRouteStickyCacheFirst, Value: "false"}, // 默认 false=分摊优先(现行为不变); 设 true 切「缓存优先」: 轮询分组里非空的纯优化型会话也保留粘性
 		{Key: SettingKeyPromptOverrideSystem, Value: ""},
 		{Key: SettingKeyPromptOverrideMode, Value: string(PromptOverrideModeBefore)},
 		{Key: SettingKeyPromptOverrideEnabled, Value: "false"},            // 全局提示词开关: 默认关; 开=按 prompt_override_mode(before/after)加 prompt_override_system
@@ -897,6 +906,10 @@ func (s *Setting) Validate() error {
 	case SettingKeyRequestAudit:
 		// 委托 requestaudit.ParseConfig（形状/校验照抄 gpt-load internal/requestaudit/audit.go）。
 		return ValidateRequestAuditConfig(s.Value)
+	case SettingKeyUserRequestLimit:
+		// 负数一律拒绝（不做「负数=不限」的静默收敛）；开关打开时周期必须 ≥ 1 分钟。
+		_, err := ParseRequestLimitConfig(s.Value)
+		return err
 	case SettingKeyModelInfoUpdateInterval, SettingKeySyncLLMInterval, SettingKeyRelayLogKeepPeriod,
 		SettingKeyCircuitBreakerThreshold, SettingKeyCircuitBreakerCooldown, SettingKeyCircuitBreakerMaxCooldown:
 		_, err := strconv.Atoi(s.Value)

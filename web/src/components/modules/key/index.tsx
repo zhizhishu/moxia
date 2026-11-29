@@ -112,7 +112,7 @@ export function Key() {
         },
         onDelete: (k) => setDeleteTarget(k),
     };
-
+    // 风控审查开关 / 阈值只在风控审查页改：Key 弹窗里只留一个跳转（仅管理员看得到）。
     const toggleOne = (id: number, on: boolean) => setSelected((s) => { const n = new Set(s); if (on) n.add(id); else n.delete(id); return n; });
     const togglePage = (on: boolean) => setSelected((s) => { const n = new Set(s); for (const k of paged.items) { if (on) n.add(k.id); else n.delete(k.id); } return n; });
     const openCreate = () => setDrawer({ open: true, keyID: null, tab: 'settings' });
