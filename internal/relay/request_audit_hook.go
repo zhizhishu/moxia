@@ -218,30 +218,40 @@ func logAuditOutcome(channelID, apiKeyID int, outcome requestaudit.Outcome) {
 func auditSampleOf(body []byte) func() requestaudit.RequestInput {
 	return func() requestaudit.RequestInput {
 		if len(body) > auditBodyCacheCap {
-			return requestaudit.RequestInput{Uncovered: "request body exceeds 32 MiB"}
+			return oversizeAuditInput(requestaudit.Sample(body))
 		}
 		return requestaudit.RequestInput{Body: body}
 	}
 }
 
-// auditSampleFromBodyCache reads complete framing or reports why the body is uncovered.
-// It never hands a clipped JSON or multipart fragment to the auditor.
 const auditBodyCacheCap = 32 << 20
 
+func oversizeAuditInput(sample []byte) requestaudit.RequestInput {
+	return requestaudit.RequestInput{
+		Body: sample, SampleOnly: true, Uncovered: "request body exceeds 32 MiB",
+	}
+}
+
+// auditSampleFromBodyCache reads complete framing for OpenAI, or only the raw
+// sample for local rules and decisions when the body exceeds the framing cap.
 func auditSampleFromBodyCache(bc *bodycache.BodyCache, multipartBoundary ...string) func() requestaudit.RequestInput {
 	return func() requestaudit.RequestInput {
 		if bc == nil {
 			return requestaudit.RequestInput{Uncovered: "request body is unavailable"}
 		}
 		size := bc.Size()
-		if size > auditBodyCacheCap {
-			return requestaudit.RequestInput{Uncovered: "request body exceeds 32 MiB"}
-		}
 		reader, err := bc.NewReader()
 		if err != nil {
 			return requestaudit.RequestInput{Uncovered: "request body could not be read"}
 		}
 		defer reader.Close()
+		if size > auditBodyCacheCap {
+			sample := make([]byte, requestaudit.MaxSampleBytes)
+			if _, err := io.ReadFull(reader, sample); err != nil {
+				return requestaudit.RequestInput{Uncovered: "request body could not be read completely"}
+			}
+			return oversizeAuditInput(sample)
+		}
 		buf, err := io.ReadAll(io.LimitReader(reader, size+1))
 		if err != nil || int64(len(buf)) != size {
 			return requestaudit.RequestInput{Uncovered: "request body could not be read completely"}

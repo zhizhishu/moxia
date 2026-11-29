@@ -549,11 +549,15 @@ func matchLiterals(sample string, literals []string) []string {
 	return hits
 }
 
-// RequestInput carries the replayable body, optional multipart framing or a reason it cannot be read.
+// RequestInput carries a full body, a raw sample, or an uncovered reason.
 type RequestInput struct {
-	Body              []byte
-	MultipartBoundary string
-	Uncovered         string
+	Body               []byte
+	MultipartBoundary  string
+	MultipartAudioFile bool // The multipart form's file field is audio by endpoint contract.
+	Uncovered          string
+	// SampleOnly means Body is usable by the raw sample methods, but not by OpenAI.
+	// It must be accompanied by an Uncovered reason.
+	SampleOnly bool
 }
 
 // Audit audits a JSON request body.
@@ -572,6 +576,7 @@ func (a *Auditor) AuditRequest(ctx context.Context, cfg *Config, channelID int, 
 	}
 	rules := cfg.activeRules()
 	sample := Sample(input.Body)
+	sampleUnavailable := input.Uncovered != "" && !input.SampleOnly
 	out := Outcome{Audited: true}
 	anyAudited := false
 	unauditedReasons := make([]string, 0, 2)
@@ -586,7 +591,7 @@ func (a *Auditor) AuditRequest(ctx context.Context, cfg *Config, channelID int, 
 	if len(localRules) > 0 {
 		started := a.now()
 		method := MethodOutcome{Method: MethodLocal, Audited: true, Model: ""}
-		if input.Uncovered != "" {
+		if sampleUnavailable {
 			method.Audited = false
 			method.Uncovered = []string{input.Uncovered}
 			method.Reason = "uncovered input: " + input.Uncovered
@@ -714,7 +719,7 @@ func (a *Auditor) AuditRequest(ctx context.Context, cfg *Config, channelID int, 
 		started := a.now()
 		method := MethodOutcome{Method: MethodDecisions, Model: model, ChannelID: channelID}
 		fp := fingerprint(sample, nlRules, model, channelID)
-		if input.Uncovered != "" {
+		if sampleUnavailable {
 			method.Uncovered = []string{input.Uncovered}
 			method.Reason = "uncovered input: " + input.Uncovered
 		} else if verdicts, ok := a.cache.get(fp, a.now()); ok {

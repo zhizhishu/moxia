@@ -100,7 +100,7 @@ func extractModerationInput(input RequestInput) ModerationInput {
 		return c.ModerationInput
 	}
 	if input.MultipartBoundary != "" {
-		if err := c.multipart(input.Body, input.MultipartBoundary); err != nil {
+		if err := c.multipart(input.Body, input.MultipartBoundary, input.MultipartAudioFile); err != nil {
 			return ModerationInput{Uncovered: []string{"invalid or incomplete multipart body"}}
 		}
 	} else if len(bytes.TrimSpace(input.Body)) > 0 {
@@ -302,7 +302,7 @@ func (c *moderationCollector) imageBytes(data []byte) {
 	c.Images = append(c.Images, prefix+base64.StdEncoding.EncodeToString(data))
 }
 
-func (c *moderationCollector) multipart(body []byte, boundary string) error {
+func (c *moderationCollector) multipart(body []byte, boundary string, audioFile bool) error {
 	reader := multipart.NewReader(bytes.NewReader(body), boundary)
 	for {
 		part, err := reader.NextPart()
@@ -323,7 +323,7 @@ func (c *moderationCollector) multipart(body []byte, boundary string) error {
 		kind, _, _ := mime.ParseMediaType(part.Header.Get("Content-Type"))
 		sniffed := http.DetectContentType(data)
 		switch {
-		case strings.HasPrefix(kind, "audio/"), strings.HasPrefix(sniffed, "audio/"), name == "audio", name == "input_audio", name == "audio_file":
+		case audioFile && name == "file", strings.HasPrefix(kind, "audio/"), strings.HasPrefix(sniffed, "audio/"), name == "audio", name == "input_audio", name == "audio_file":
 			c.omit(uncoveredAudio)
 		case strings.HasPrefix(kind, "video/"), strings.HasPrefix(sniffed, "video/"):
 			c.omit(uncoveredVideo)
