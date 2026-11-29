@@ -16,6 +16,7 @@ import (
 	"github.com/zhizhishu/octopus/internal/batchimage"
 	"github.com/zhizhishu/octopus/internal/model"
 	"github.com/zhizhishu/octopus/internal/op"
+	"github.com/zhizhishu/octopus/internal/server/resp"
 	"github.com/zhizhishu/octopus/internal/utils/log"
 )
 
@@ -45,16 +46,16 @@ func cancelBatchImageJob(ctx context.Context, job *model.BatchImageJob) (*model.
 
 	// 尽力撤上游。失败不阻断：上游可能已经自己跑完了，而本地状态必须收口，
 	// 否则这条任务会一直挂在队列里被反复捡起来。
+	//
+	// 【U5 门票】撤单也是一次真实上游操作（控制操作，模型输入 0），与 worker 的
+	// 到期取消共用同一条门票边界：先过渠道闸占票，占不到就**不发**。闸满不能把
+	// 客户的"取消"卡住（下面照样 CAS 与结算），但也不能绕过闸硬发。
+	// 终态已在上面返回、空作业引用不进这个分支：这两种情况本来就没有远端取消。
 	if provider, channelCtx, err := resolveBatchImageProvider(ctx, job); err == nil {
 		if job.ProviderJobName != "" {
-			if err := provider.Cancel(ctx, batchimage.CancelRequest{
-				Channel: channelCtx,
-				BatchID: job.BatchID,
-				Model:   job.Model,
-				JobName: job.ProviderJobName,
-			}); err != nil {
-				log.Warnf("batch image: cancel upstream %s: %v", job.BatchID, err)
-			}
+			// 票与 worker 的到期取消、读结果共用同一条边界：见
+			// batchimage.AcquireChannelTicket（内容读取那几个入口用的是同一张票）。
+			cancelBatchImageUpstream(ctx, provider, channelCtx, job)
 		}
 	} else {
 		log.Warnf("batch image: cannot resolve provider to cancel %s: %v", job.BatchID, err)
@@ -92,6 +93,40 @@ func cancelBatchImageJob(ctx context.Context, job *model.BatchImageJob) (*model.
 	return job, nil
 }
 
+// cancelBatchImageUpstream 带渠道闸门票地撤一次上游作业。
+//
+// 【为什么票要包住 Cancel 调用】撤单和轮询、读结果一样会把字节发到上游：它占一个
+// 并发位、在 RPM 窗口里记一次尝试。占不到票时真实出站为 0，此时**不发**、只记一笔
+// ——上游可能还在烧额度，但本地必须立刻收口（调用方接着做 CAS 与结算）。
+//
+// 票在 Cancel 之后、无论成败都归还（defer）；Release 幂等，不归还就等于永久占着
+// 一个并发位。
+func cancelBatchImageUpstream(ctx context.Context, provider batchimage.Provider, channelCtx batchimage.ChannelContext, job *model.BatchImageJob) {
+	ticket, err := batchimage.AcquireChannelTicket(ctx, channelCtx)
+	if err != nil {
+		log.Warnf("batch image: channel gate rejected upstream cancel %s: %v", job.BatchID, err)
+		return
+	}
+	defer ticket.Release()
+	if err := provider.Cancel(ctx, batchimage.CancelRequest{
+		Channel: channelCtx,
+		BatchID: job.BatchID,
+		Model:   job.Model,
+		JobName: job.ProviderJobName,
+	}); err != nil {
+		log.Warnf("batch image: cancel upstream %s: %v", job.BatchID, err)
+	}
+}
+
+// writeBatchImageGateBusy 在还没写出任何响应字节时如实回 429。
+//
+// 渠道闸占不到票不是上游失败、也不是我们的 bug：本轮真实出站为 0，客户端等窗口
+// 滑过重试即可。用 429 而不是 500，与 relay 那边的限流口径一致。
+func writeBatchImageGateBusy(c *gin.Context) {
+	resp.OpenAIError(c, http.StatusTooManyRequests, "rate_limit_error", "BATCH_IMAGE_CHANNEL_BUSY",
+		"the channel serving this batch is at its rate limit; retry shortly")
+}
+
 // resolveBatchImageProvider 是取渠道 + provider 的薄封装。
 func resolveBatchImageProvider(ctx context.Context, job *model.BatchImageJob) (batchimage.Provider, batchimage.ChannelContext, error) {
 	if batchImageContentResolver == nil {
@@ -108,6 +143,12 @@ func streamBatchImageItem(c *gin.Context, job *model.BatchImageJob, item *model.
 			// 索引说成功但上游没有这一行：状态过期了（上游清理过结果）。
 			// 不是 500——如实说取不到。
 			return false, nil
+		}
+		if errors.Is(err, batchimage.ErrChannelGateBusy) {
+			// 取图是一次真实上游读取：渠道闸占不到票就一次也不发。此时响应头
+			// 一个字节都还没写，能干净地回 429（返回 true 表示响应已由这里结掉）。
+			writeBatchImageGateBusy(c)
+			return true, nil
 		}
 		return false, err
 	}
@@ -166,6 +207,13 @@ func streamBatchImageZip(c *gin.Context, job *model.BatchImageJob, items []model
 			return nil
 		})
 	if err != nil {
+		if errors.Is(err, batchimage.ErrChannelGateBusy) {
+			// 打包下载的响应头在进这个函数之前就已经发出去了（见
+			// HandleBatchImageDownload），所以这里改不了状态码：按现有协议中断
+			// 这条流（客户端拿到的是一个不完整的 zip，而不是假装成功的空文件），
+			// 并把"闸满"这件事在日志里写清楚。客户端重试即可。
+			log.Warnf("batch image: channel gate rejected download of %s: %v", job.BatchID, err)
+		}
 		return err
 	}
 
