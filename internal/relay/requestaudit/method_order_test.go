@@ -210,8 +210,8 @@ func TestExtractModerationInput(t *testing.T) {
 }
 
 func TestModerationOmissionsKeepRemainingText(t *testing.T) {
-	// One byte beyond the decoded image limit still fits in a 32 MiB JSON body.
-	image := "data:image/png;base64," + strings.Repeat("A", (maxModerationImageBytes+1+2)/3*4)
+	// Above the data URL limit but below the 32 MiB request-body cap.
+	image := "data:image/png;base64," + strings.Repeat("A", maxModerationImageBytes)
 	body := []byte(`{"prompt":"` + strings.Repeat("字", maxModerationInputRunes+1) + `","reference_image":"` + image + `","video_url":"https://upstream.example/video.mp4"}`)
 	got := extractModerationInput(RequestInput{Body: body})
 	if got.Text != strings.Repeat("字", maxModerationInputRunes) || len(got.Images) != 0 || strings.Join(got.Uncovered, "; ") != "image exceeds 20 MiB; video is not supported; text exceeds 12000 characters" {

@@ -30,7 +30,7 @@ const OpenAIModerationTimeout = 3 * time.Second
 // maxModerationInputRunes 文本输入上限（sub2api maxModerationInputRunes 同值）。
 const maxModerationInputRunes = 12000
 
-// maxModerationImageBytes 限制单张图片解码后的字节数，超出时标记未覆盖。
+// maxModerationImageBytes 保留单张图片 data URL 的 20 MiB 送审上限。
 const maxModerationImageBytes = 20 << 20
 
 // moderationAPIRequest / Response 是 /v1/moderations 的最小形状。
@@ -264,8 +264,7 @@ func (c *moderationCollector) image(value any) {
 }
 
 func (c *moderationCollector) inlineImage(data, dataURL string) {
-	// Use the decoded byte limit for both data URLs and multipart images.
-	if base64.RawStdEncoding.DecodedLen(len(strings.TrimRight(data, "="))) > maxModerationImageBytes {
+	if len(dataURL) > maxModerationImageBytes || len(data) > maxModerationImageBytes {
 		c.omit(oversizeImage)
 		return
 	}
@@ -295,7 +294,12 @@ func (c *moderationCollector) imageBytes(data []byte) {
 		c.omit("image format is not supported")
 		return
 	}
-	c.Images = append(c.Images, "data:"+kind+";base64,"+base64.StdEncoding.EncodeToString(data))
+	prefix := "data:" + kind + ";base64,"
+	if len(prefix)+base64.StdEncoding.EncodedLen(len(data)) > maxModerationImageBytes {
+		c.omit(oversizeImage)
+		return
+	}
+	c.Images = append(c.Images, prefix+base64.StdEncoding.EncodeToString(data))
 }
 
 func (c *moderationCollector) multipart(body []byte, boundary string) error {
