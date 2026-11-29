@@ -157,15 +157,6 @@ func resolveRequestAccessPlan(c *gin.Context, apiKeyID int) (*dbmodel.AccessPlan
 	return op.AccessPlanSelect(apiKeyID, accessPlanHeader(c), c.Request.Context())
 }
 
-// shouldReturnToOriginalGroup decides whether, after every targeted route candidate
-// has failed at runtime, the request should fall back to the model pool (the original
-// group) and try its channels. Every fallback mode except an explicit "none" spills to
-// the pool — including the default AccessRouteFallbackGroup ("failover"), whose very
-// name means "fall back to the group". Previously only "return_group" spilled, so a
-// route left on the default mode would dead-end on its primary channel even when the
-// pool held a healthy redundant channel (a single flaky upstream then took the model
-// fully down). This mirrors the selection-time behaviour in selectRouteGroup, which
-// already falls through to the pool for any non-"none" mode. Only "none" opts out.
 // routeOriginPlanID 取这次请求「发源档」的 ID，供异步任务持久化（origin_plan_id）。
 //
 // 只有方案真的是 Key 显式持有、候选池被它钉住（PlanMembersOnly）时才有可靠来源：兜底推导出来的
@@ -178,6 +169,18 @@ func routeOriginPlanID(routeResult routeGroupResult) int {
 	return routeResult.AccessPlan.ID
 }
 
+// shouldReturnToOriginalGroup decides whether, after every targeted route candidate
+// has failed at runtime, the request should fall back to the model pool (the original
+// group) and try its channels. Every fallback mode except an explicit "none" spills to
+// the pool — including the default AccessRouteFallbackGroup ("failover"), whose very
+// name means "fall back to the group". Previously only "return_group" spilled, so a
+// route left on the default mode would dead-end on its primary channel even when the
+// pool held a healthy redundant channel (a single flaky upstream then took the model
+// fully down). This mirrors the selection-time behaviour in selectRouteGroup, which
+// already falls through to the pool for any non-"none" mode. Only "none" opts out.
+//
+// 唯一的另一个例外是用户档位的硬边界（PlanMembersOnly）：显式持有的方案之外没有候选池
+// 可以回——那种请求的「原分组」本身就是这一档，回退再跨出去就等于越过授权。
 func shouldReturnToOriginalGroup(routeResult routeGroupResult, alreadyTried bool) bool {
 	// 档内回退永不跨档：显式持有的档失败后，模型池里的档外渠道一次都不许试——
 	// 否则「VIP 的请求只在 VIP 成员里跑」这条边界被一次失败的回退直接绕过去。

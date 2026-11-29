@@ -64,8 +64,8 @@ func AccessPlanExplicitlyHeldByKey(apiKeyID, planID int, ctx context.Context) (b
 		// 主人没有可读的授权集（未指派/待确认）：不拿「查不到」当授权。
 		return false, nil
 	}
-	_, ok = allowed[planID]
-	return ok, nil
+	_, granted := allowed[planID]
+	return granted, nil
 }
 
 // AccessPlanOriginChannelAllowed 报告某渠道是否还能作为「发源档 = planID」的任务的出站渠道。
