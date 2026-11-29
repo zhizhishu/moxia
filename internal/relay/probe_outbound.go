@@ -97,6 +97,13 @@ func PrepareProbeOutbound(
 		},
 		channel: channel,
 	}
+	// 检测没有真实客户端会话：调用方连用户／Key 种子维度都没有时，会话 ID 若走匿名
+	// 随机兜底，同一渠道同一 Key 的每次检测出站都长得不一样——既不是生产形状（真实
+	// CLI 同一台安装复用会话），也让基准与探针无从对照。按渠道+Key 给确定性种子，
+	// 与 claudeFingerprintSessionID 的用户/Key 分支一样走 SHA1 派生。
+	if shape.UserID == 0 && shape.APIKeyID == 0 {
+		ra.clientSessionKey = fmt.Sprintf("probe:%d:%d", channel.ID, key.ID)
+	}
 
 	// 嵌入探针没有任何 chat 形状：EmbeddingOutbound 直接拒收 stream，指纹字段也不该出现在
 	// 嵌入流量上（同 applyHeaderDefaults / outboundTLSFace 里的嵌入例外）。生产 embedding
