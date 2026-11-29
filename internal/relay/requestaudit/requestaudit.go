@@ -56,13 +56,44 @@ func (r *Rule) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 
+const (
+	// DefaultTextRetentionDays 拦截记录原文（sample_text）默认保留 30 天：过了只清原文、
+	// 行和元数据（结论/命中规则/分数/tokens）继续留着。
+	DefaultTextRetentionDays = 30
+	// DefaultRowRetentionDays 拦截记录整行默认保留 180 天：到点连元数据一起删。
+	DefaultRowRetentionDays = 180
+)
+
 type Config struct {
 	Enabled   bool `json:"enabled"`
 	ChannelID int  `json:"channel_id"` // 审查走的上游渠道（如生产 68）；0=未配置
 	// Model 决策模型（next-1129 第 5 件）：可选，不校验必填；空=由 relay 层用默认值
 	// （gpt-6-luna，见 relay/request_audit_hook.go）。只影响 decisions 请求体的 model。
 	Model string `json:"model,omitempty"`
-	Rules []Rule `json:"rules"`
+	// TextRetentionDays / RowRetentionDays 拦截记录保留策略（next-1129b 第 4 件，方案 A）：
+	// 原文留多少天、整行留多少天。可选、不强制校验——0/缺省 = 默认 30/180（负值同样按
+	// 缺省处理，见下面两个取值方法）。保留天数填错最多是早清/晚清，不该让整份审查配置
+	// 存不进去，所以不进 ParseConfig 的校验分支。
+	TextRetentionDays int    `json:"text_retention_days,omitempty"`
+	RowRetentionDays  int    `json:"row_retention_days,omitempty"`
+	Rules             []Rule `json:"rules"`
+}
+
+// SampleTextRetentionDays 生效的原文保留天数：0/缺省/负值都用默认 30 天。
+// nil 配置按缺省读，调用方不必先判空（设置读不到的路径就是 nil）。
+func (c *Config) SampleTextRetentionDays() int {
+	if c == nil || c.TextRetentionDays <= 0 {
+		return DefaultTextRetentionDays
+	}
+	return c.TextRetentionDays
+}
+
+// RecordRowRetentionDays 生效的整行保留天数：0/缺省/负值都用默认 180 天。
+func (c *Config) RecordRowRetentionDays() int {
+	if c == nil || c.RowRetentionDays <= 0 {
+		return DefaultRowRetentionDays
+	}
+	return c.RowRetentionDays
 }
 
 // ParseConfig 解析并校验设置值。校验口径照 gpt-load audit.go validate：

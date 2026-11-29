@@ -92,6 +92,56 @@ function formatScore(score?: number): string {
     return score && score > 0 ? score.toFixed(2) : '—';
 }
 
+/**
+ * 保留期默认天数：与 internal/relay/requestaudit 的 DefaultTextRetentionDays /
+ * DefaultRowRetentionDays 一致（设置里 0/缺省/负值都按这个算）。
+ */
+const DEFAULT_TEXT_RETENTION_DAYS = 30;
+const DEFAULT_ROW_RETENTION_DAYS = 180;
+
+/**
+ * 从设置原文里读保留期天数。这两个键没有编辑入口（写在同一份 request_audit JSON 里），
+ * 坏 JSON / 没写就按后端默认口径显示——这里只负责说人话，不代替后端校验。
+ */
+function retentionDays(raw: string): { text: number; row: number } {
+    let parsed: Record<string, unknown> = {};
+    try {
+        const value: unknown = raw.trim() ? JSON.parse(raw) : null;
+        if (value && typeof value === 'object' && !Array.isArray(value)) {
+            parsed = value as Record<string, unknown>;
+        }
+    } catch {
+        // 设置值不是合法 JSON 时页面别处已提示，这里按默认天数显示。
+    }
+    const pick = (value: unknown, fallback: number): number => {
+        const n = typeof value === 'number' ? value : Number(value);
+        return Number.isInteger(n) && n > 0 ? n : fallback;
+    };
+    return {
+        text: pick(parsed.text_retention_days, DEFAULT_TEXT_RETENTION_DAYS),
+        row: pick(parsed.row_retention_days, DEFAULT_ROW_RETENTION_DAYS),
+    };
+}
+
+/**
+ * 存回设置时把保留期两个键按原值带回：serializeRequestAuditConfig 只写它认识的键，
+ * 而保留期（text_retention_days / row_retention_days）没有编辑入口、是运维写进设置 JSON 的，
+ * 不带回的话改一条规则保存一次就把天数冲回默认。
+ */
+function withRetentionDays(value: string, raw: string): string {
+    if (!raw.trim()) return value;
+    try {
+        const source = JSON.parse(raw) as Record<string, unknown>;
+        const merged = JSON.parse(value) as Record<string, unknown>;
+        for (const key of ['text_retention_days', 'row_retention_days']) {
+            if (source[key] !== undefined) merged[key] = source[key];
+        }
+        return JSON.stringify(merged);
+    } catch {
+        return value;
+    }
+}
+
 /** 数值输入：失焦才提交，空 = 0；非法值原样退回已保存值（与熔断页的数值键同一套）。 */
 function NumberField({ value, max, step, ariaLabel, className, onCommit }: {
     value: number;
@@ -165,6 +215,8 @@ export function RiskAudit() {
         else next.add(id);
         return next;
     });
+    // 保留期说明用：天数写在 request_audit 设置里，没写就是后端默认 30/180。
+    const retention = useMemo(() => retentionDays(raw), [raw]);
 
     const channels = useMemo(
         // 渠道按 id 升序（= 创建顺序）：接口顺序来自后端内存表，每次可能不同。
@@ -183,7 +235,7 @@ export function RiskAudit() {
         const previous = draft;
         setDraft(next);
         setSetting.mutate(
-            { key: REQUEST_AUDIT_SETTING_KEY, value: serializeRequestAuditConfig(next) },
+            { key: REQUEST_AUDIT_SETTING_KEY, value: withRetentionDays(serializeRequestAuditConfig(next), raw) },
             {
                 onSuccess: () => toast.success(successMessage ?? t('saved')),
                 onError: (mutateError) => {
@@ -584,6 +636,10 @@ export function RiskAudit() {
                             ) : records.map((record) => {
                                 const expanded = expandedRecords.has(record.id);
                                 const sample = record.sample_text ?? '';
+                                // 拦截记录分层保留（方案 A）：原文过 30 天就清空留行，所以拦截行的原文
+                                // 可能是空串——展开区显示「原文已过保留期」；放行/未审查的行从来没有
+                                // 原文，仍然显示「—」。
+                                const expandable = sample !== '' || record.verdict === 'block';
                                 return (
                                     <Fragment key={record.id}>
                                         <tr className="border-b border-border/50 align-top last:border-b-0">
@@ -601,7 +657,7 @@ export function RiskAudit() {
                                             </td>
                                             <td className="px-2 py-3 text-right text-sm tabular-nums">{formatScore(record.max_score)}</td>
                                             <td className="py-3 pl-2 pr-4 text-right sm:pr-5">
-                                                {sample ? (
+                                                {expandable ? (
                                                     <button
                                                         type="button"
                                                         className={cn(btn, 'h-7 px-2 text-xs')}
@@ -616,10 +672,14 @@ export function RiskAudit() {
                                                 )}
                                             </td>
                                         </tr>
-                                        {expanded && sample ? (
+                                        {expanded && expandable ? (
                                             <tr className="border-b border-border/50 last:border-b-0">
                                                 <td colSpan={5} className="bg-muted/20 px-4 py-3 sm:px-5">
-                                                    <pre className="max-h-64 overflow-auto rounded-lg border border-border/60 bg-background p-3 text-xs leading-5 whitespace-pre-wrap break-words text-foreground [overflow-wrap:anywhere]">{sample}</pre>
+                                                    {sample ? (
+                                                        <pre className="max-h-64 overflow-auto rounded-lg border border-border/60 bg-background p-3 text-xs leading-5 whitespace-pre-wrap break-words text-foreground [overflow-wrap:anywhere]">{sample}</pre>
+                                                    ) : (
+                                                        <p className="text-xs text-muted-foreground">{t('records.textExpired')}</p>
+                                                    )}
                                                 </td>
                                             </tr>
                                         ) : null}
@@ -648,6 +708,9 @@ export function RiskAudit() {
                             </div>
                         ))}
                     </div>
+                    <p className="mt-2 text-[11px] leading-5 text-muted-foreground">
+                        {t('cost.retention', { text: retention.text, row: retention.row })}
+                    </p>
                 </div>
                 <div className="w-full overflow-x-auto">
                     <table className="w-full min-w-[36rem] text-sm">
