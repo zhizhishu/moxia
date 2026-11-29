@@ -98,16 +98,17 @@ func migrateUserTierMasterPlans(db *gorm.DB) error {
 	if err := db.Transaction(func(tx *gorm.DB) error {
 		for _, userID := range userIDs {
 			master, candidates := classifyUserTierMaster(byUser[userID], enabledPlans)
-			if storedMasters[userID] == master {
-				// 已经收敛过：标记若是错的（例如被手工改过）仍然要纠正，但正常路径不再写库。
-				if master != 0 && hasUserTierDefault(tx, userID, master) {
-					confirmed++
-					continue
-				}
-				if master == 0 && !hasUserTierDefault(tx, userID, 0) {
+			// 「已经收敛」必须两个表达同时成立：主档列与归类一致，且绑定上的默认标记也已经
+			// 就是归类结果。只比主档列不够 —— 歧义用户的这一列本来就可能是 0（历史行没写过
+			// 这列），而绑定上还留着两个默认标记，那样会漏掉「清歧义默认」这一步，
+			// 待确认用户带着多主档标记上线。
+			if storedMasters[userID] == master && hasUserTierDefault(tx, userID, master) {
+				if master == 0 {
 					pending = append(pending, pendingUser{userID: userID, candidates: candidates})
-					continue
+				} else {
+					confirmed++
 				}
+				continue
 			}
 			if err := clearUserTierDefaults(tx, userID); err != nil {
 				return err
