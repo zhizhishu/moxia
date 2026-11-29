@@ -690,6 +690,11 @@ func ImageTaskRunUpstream(
 	// 真正发往上游之前先过渠道闸门（并发位 + RPM 名额，balancer/channel_gate.go），
 	// 口径与同步图片/聊天路径一致。后台执行器没有别的渠道可换：占不到就把这次
 	// 执行按失败收，下一轮轮询重新走完整挑选+闸门。
+	//
+	// 准入点必须在**请求构造全部完成之后**（上游 body/URL/头/HTTP client 都已就绪）：
+	// 本地配置/构造失败时上游一个字节也不会出门，就不应该把 RPM/TPM 预占下来。
+	// 本函数就是这张票的所有者：准入在这里，并发位由下面的 defer Release 归还，封口交给
+	// 实际发送点（紧贴 httpClient.Do，见下面的 sealGateAdmissionBeforeSend）。
 	releaseGate, gateReason := balancer.AdmitChannelGate(ctx, channel.ID, channel.MaxConcurrent, channel.RPMLimit, channel.TPMLimit, estInputTokensForBodyBytes(int64(len(upstreamBody))), 0, func() bool { return ctx.Err() != nil })
 	if gateReason != "" {
 		if releaseGate != nil {
@@ -697,6 +702,7 @@ func ImageTaskRunUpstream(
 		}
 		// 闸门满不是上游失败：返回哨兵错误，轮询方据此把任务留在队列里
 		// 下一轮重试（image_task_poll.go），不判终态、不退款。
+		// 这条出口**零业务出站**：一次上游请求都没发，所以不能封口。
 		return 0, nil, "", fmt.Errorf("%w: %s", ErrImageTaskChannelGateBusy, gateReason)
 	}
 	defer func() {
@@ -705,10 +711,10 @@ func ImageTaskRunUpstream(
 		}
 	}()
 	debugCall := taskLog.debugBegin(channel)
-	// 字节出门口：封口后名额不退（feat/rpm-tpm）。
-	if releaseGate != nil {
-		releaseGate.Seal()
-	}
+	// 字节出门口：请求已构造完、只差这一下真的发出去。封口后名额不退（feat/rpm-tpm：
+	// 上游 4xx/5xx/超时都算一次）；req 的 context 已结束（单条超时/整轮预算收工）时
+	// sealGateAdmissionBeforeSend 不封口，交给上面的 Release 按 seq 退还 RPM/TPM 预占。
+	sealGateAdmissionBeforeSend(releaseGate, req)
 	respUp, derr := httpClient.Do(req)
 	debugCall.end(req, respUp, derr)
 	if derr != nil {
@@ -719,6 +725,9 @@ func ImageTaskRunUpstream(
 			log.Debugf("image task upstream: close response body failed: %v", cerr)
 		}
 	}()
+
+	// 响应关闭点就在上面：读完（或被限制截断）后由 defer 关闭，然后在函数返回时上面的
+	// Release 归还在途并发位。两个 defer 的登记顺序保证 body 先关、并发位后还。
 
 	respBody, readErr := io.ReadAll(io.LimitReader(respUp.Body, imageTaskUpstreamReadLimit))
 
