@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -62,6 +63,25 @@ func performRequestLimitRequest(t *testing.T, router *gin.Engine, path string, s
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
 	return rec
+}
+
+// bindRequestLimitPlan 把一个/几个方案先挂到用户名下，再绑到这些 Key 上。
+//
+// 为什么是两步：op.APIKeyAccessPlanSet 会校验「这把 Key 的 owner 到底能用哪些方案」
+// （op.userAllowedAccessPlanIDSet）。用户建出来时只挂了默认方案（UserCreate →
+// UserAccessPlanSet），用例里新建的方案如果没先挂到用户名下，绑 Key 会被直接拒成
+// `access plan "x" is not available for API key owner`。绑法照
+// internal/modeltest/runner_test.go：先 UserAccessPlanSet，再 APIKeyAccessPlanSet。
+func bindRequestLimitPlan(t *testing.T, ctx context.Context, user model.User, keys []model.APIKey, planIDs []int, defaultPlanID int) {
+	t.Helper()
+	if err := op.UserAccessPlanSet(user.ID, planIDs, defaultPlanID, ctx); err != nil {
+		t.Fatalf("bind plans to user: %v", err)
+	}
+	for _, key := range keys {
+		if err := op.APIKeyAccessPlanSet(key.ID, planIDs, defaultPlanID, ctx); err != nil {
+			t.Fatalf("bind plans to key %d: %v", key.ID, err)
+		}
+	}
 }
 
 func TestRequestLimitGateRejectsAtTheUnifiedEntry(t *testing.T) {
@@ -152,9 +172,7 @@ func TestRequestLimitPriorityUserBeatsPlanBeatsSiteDefault(t *testing.T) {
 	if err := op.AccessPlanCreate(&plan, ctx); err != nil {
 		t.Fatalf("create plan: %v", err)
 	}
-	if err := op.APIKeyAccessPlanSet(key.ID, []int{plan.ID}, plan.ID, ctx); err != nil {
-		t.Fatalf("bind plan: %v", err)
-	}
+	bindRequestLimitPlan(t, ctx, user, []model.APIKey{key}, []int{plan.ID}, plan.ID)
 
 	downstream := 0
 	router := requestLimitTestRouter("/v1/chat/completions", &downstream)
@@ -214,11 +232,15 @@ func TestRequestLimitSuccessWindowCountsOnlySuccessfulRequests(t *testing.T) {
 	calls := 0
 	router := gin.New()
 	router.POST("/v1/chat/completions", APIKeyAuth(), func(c *gin.Context) { calls++; c.Status(http.StatusOK) })
-	router.POST("/v1/broken", APIKeyAuth(), func(c *gin.Context) { calls++; c.Status(http.StatusInternalServerError) })
+	// 「下游失败」这一发必须走一条**已归类**的转发路径：/v1/broken 这种没登记的路径会被
+	// apiKeyEndpointFamilyForPath 判成 Unclassified，而 model.APIKey.AllowsEndpointFamily
+	// 对 Unclassified 恒为 false —— 于是中间件先回 403 endpoint_not_allowed，根本走不到
+	// 这道次数闸。这里用同族（openai-compatible）的 /v1/embeddings 造失败响应。
+	router.POST("/v1/embeddings", APIKeyAuth(), func(c *gin.Context) { calls++; c.Status(http.StatusInternalServerError) })
 
 	// 两次失败：都放行，但一个成功名额都不占。
 	for i := 1; i <= 2; i++ {
-		if rec := performRequestLimitRequest(t, router, "/v1/broken", key.APIKey); rec.Code != http.StatusInternalServerError {
+		if rec := performRequestLimitRequest(t, router, "/v1/embeddings", key.APIKey); rec.Code != http.StatusInternalServerError {
 			t.Fatalf("failing request %d must still be admitted, got %d: %s", i, rec.Code, rec.Body.String())
 		}
 	}
@@ -257,9 +279,7 @@ func TestRequestLimitModelMetadataAndConsoleUseTheNoPlanBucket(t *testing.T) {
 	if err := op.AccessPlanCreate(&plan, ctx); err != nil {
 		t.Fatalf("create plan: %v", err)
 	}
-	if err := op.APIKeyAccessPlanSet(key.ID, []int{plan.ID}, plan.ID, ctx); err != nil {
-		t.Fatalf("bind plan: %v", err)
-	}
+	bindRequestLimitPlan(t, ctx, user, []model.APIKey{key}, []int{plan.ID}, plan.ID)
 
 	calls := 0
 	router := gin.New()
@@ -331,11 +351,7 @@ func TestRequestLimitSameUserTwoKeysShareOnePlanWindow(t *testing.T) {
 	if err := op.AccessPlanCreate(&plan, ctx); err != nil {
 		t.Fatalf("create plan: %v", err)
 	}
-	for _, key := range []model.APIKey{keyA, keyB} {
-		if err := op.APIKeyAccessPlanSet(key.ID, []int{plan.ID}, plan.ID, ctx); err != nil {
-			t.Fatalf("bind plan to key %d: %v", key.ID, err)
-		}
-	}
+	bindRequestLimitPlan(t, ctx, user, []model.APIKey{keyA, keyB}, []int{plan.ID}, plan.ID)
 
 	downstream := 0
 	router := requestLimitTestRouter("/v1/chat/completions", &downstream)
@@ -376,9 +392,7 @@ func TestRequestLimitUserExceptionAppliesToEveryPlanBucket(t *testing.T) {
 	if err := op.AccessPlanCreate(&planB, ctx); err != nil {
 		t.Fatalf("create plan B: %v", err)
 	}
-	if err := op.APIKeyAccessPlanSet(key.ID, []int{planA.ID, planB.ID}, planA.ID, ctx); err != nil {
-		t.Fatalf("bind plans: %v", err)
-	}
+	bindRequestLimitPlan(t, ctx, user, []model.APIKey{key}, []int{planA.ID, planB.ID}, planA.ID)
 
 	enabled, window, requests := true, 1, 1
 	if _, err := op.UserPatch(model.UserPatchRequest{
@@ -428,9 +442,7 @@ func TestRequestLimitInvalidPlanHeaderFallsBackToNoPlanBucket(t *testing.T) {
 	if err := op.AccessPlanCreate(&plan, ctx); err != nil {
 		t.Fatalf("create plan: %v", err)
 	}
-	if err := op.APIKeyAccessPlanSet(key.ID, []int{plan.ID}, plan.ID, ctx); err != nil {
-		t.Fatalf("bind plan: %v", err)
-	}
+	bindRequestLimitPlan(t, ctx, user, []model.APIKey{key}, []int{plan.ID}, plan.ID)
 
 	downstream := 0
 	router := requestLimitTestRouter("/v1/chat/completions", &downstream)
@@ -467,9 +479,7 @@ func TestRequestLimitRuleChangeKeepsTheSameWindow(t *testing.T) {
 	if err := op.AccessPlanCreate(&plan, ctx); err != nil {
 		t.Fatalf("create plan: %v", err)
 	}
-	if err := op.APIKeyAccessPlanSet(key.ID, []int{plan.ID}, plan.ID, ctx); err != nil {
-		t.Fatalf("bind plan: %v", err)
-	}
+	bindRequestLimitPlan(t, ctx, user, []model.APIKey{key}, []int{plan.ID}, plan.ID)
 
 	downstream := 0
 	router := requestLimitTestRouter("/v1/chat/completions", &downstream)
