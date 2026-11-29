@@ -276,7 +276,7 @@ func NewChannelModerationCaller(resolve ChannelResolver) OpenAIModerationCaller 
 			return nil, false, err
 		}
 		var result *ModerationResult
-		call := func(baseURL, key string, client *http.Client) (int, error) {
+		call := func(baseURL, key string, client *http.Client, admit AdmitAuditCall) (int, error) {
 			reqCtx, cancel := context.WithTimeout(ctx, OpenAIModerationTimeout)
 			defer cancel()
 			url := joinModerationsURL(baseURL)
@@ -286,7 +286,13 @@ func NewChannelModerationCaller(resolve ChannelResolver) OpenAIModerationCaller 
 			}
 			req.Header.Set("Content-Type", "application/json")
 			req.Header.Set("Authorization", "Bearer "+key)
-			resp, err := oneShotClient(client).Do(req)
+			client = oneShotClient(client)
+			release, err := admit(reqCtx)
+			if err != nil {
+				return 0, err
+			}
+			defer release()
+			resp, err := client.Do(req)
 			called = true // 请求已发出（含超时/连接错）：计调用 1
 			if err != nil {
 				return 0, err

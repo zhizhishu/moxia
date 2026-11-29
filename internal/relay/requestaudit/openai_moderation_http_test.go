@@ -15,8 +15,10 @@ import (
 // 绝不打真实上游。
 
 // fakeResolver 把 baseURL/key 直接递给 fn（绕过闸门，纯 HTTP 形状测试）。
-func fakeResolver(_ context.Context, channelID int, est int64, fn func(baseURL, key string, client *http.Client) (int, error)) error {
-	_, err := fn(testModerationServer.URL, "sk-test", nil)
+func fakeResolver(_ context.Context, channelID int, est int64, fn func(baseURL, key string, client *http.Client, admit AdmitAuditCall) (int, error)) error {
+	_, err := fn(testModerationServer.URL, "sk-test", nil, func(context.Context) (func(), error) {
+		return func() {}, nil
+	})
 	return err
 }
 
@@ -69,6 +71,26 @@ func TestModerationCallerSuccess(t *testing.T) {
 			t.Fatalf("result = %+v", result)
 		}
 	})
+}
+
+func TestAuditCallersDoNotAdmitUnbuildableRequest(t *testing.T) {
+	admissions := 0
+	resolve := func(_ context.Context, _ int, _ int64, fn func(string, string, *http.Client, AdmitAuditCall) (int, error)) error {
+		_, err := fn("://invalid", "test-key", nil, func(context.Context) (func(), error) {
+			admissions++
+			return func() {}, nil
+		})
+		return err
+	}
+	ctx := context.Background()
+	_, called, err := NewChannelDecisionsCaller(resolve)(ctx, SampleContext{ChannelID: 1, Model: "m", Sample: chatSample("x")}, nil)
+	if err == nil || called || admissions != 0 {
+		t.Fatalf("decisions: error=%v called=%t admissions=%d", err, called, admissions)
+	}
+	_, called, err = NewChannelModerationCaller(resolve)(ctx, 1, "m", chatSample("x"))
+	if err == nil || called || admissions != 0 {
+		t.Fatalf("moderation: error=%v called=%t admissions=%d", err, called, admissions)
+	}
 }
 
 // 429：错误 + called=true（「真实发起遇到 429 也计调用 1」）。

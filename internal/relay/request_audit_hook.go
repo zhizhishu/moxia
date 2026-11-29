@@ -244,10 +244,10 @@ func auditSampleFromBodyCache(bc *bodycache.BodyCache) func() []byte {
 	}
 }
 
-// resolveAuditChannel：取配置渠道、闸门预占、执行 HTTP 调用、按结果记账。
+// resolveAuditChannel：取配置渠道，向调用方提供临发送的闸门准入回调。
 // HTTP 客户端按渠道构造（helper.ChannelHttpClientContext：代理/TLS face 与正常
 // 转发同一路，Fusion 15:52 中-5），构造失败等同于渠道不可用、按未审处理。
-func resolveAuditChannel(ctx context.Context, channelID int, estInputTokens int64, fn func(baseURL, key string, client *http.Client) (int, error)) error {
+func resolveAuditChannel(ctx context.Context, channelID int, estInputTokens int64, fn func(baseURL, key string, client *http.Client, admit requestaudit.AdmitAuditCall) (int, error)) error {
 	if channelID <= 0 {
 		return fmt.Errorf("audit channel not configured")
 	}
@@ -269,20 +269,21 @@ func resolveAuditChannel(ctx context.Context, channelID int, estInputTokens int6
 	if err != nil {
 		return fmt.Errorf("audit channel %d http client: %w", channelID, err)
 	}
-	admission, reason := balancer.AdmitChannelGate(ctx, channel.ID, channel.MaxConcurrent, channel.RPMLimit, channel.TPMLimit, estInputTokens, 0, func() bool { return ctx.Err() != nil })
-	if reason != "" {
-		if admission != nil {
-			admission.Release()
+	admit := func(reqCtx context.Context) (func(), error) {
+		admission, reason := balancer.AdmitChannelGate(reqCtx, channel.ID, channel.MaxConcurrent, channel.RPMLimit, channel.TPMLimit, estInputTokens, 0, func() bool { return reqCtx.Err() != nil })
+		if reason != "" {
+			if admission != nil {
+				admission.Release()
+			}
+			return nil, fmt.Errorf("audit channel gate closed: %s", reason)
 		}
-		return fmt.Errorf("audit channel gate closed: %s", reason)
-	}
-	// 与 raw_protocol.go:290 同口径：准入与发送之间无实质失败分支，就地封口——
-	// 成败/超时都计一次上游尝试；Release 只归还并发位（已封口不退 RPM/TPM）。
-	if admission != nil {
+		if admission == nil {
+			return func() {}, nil
+		}
 		admission.Seal()
-		defer admission.Release()
+		return admission.Release, nil
 	}
-	_, callErr := fn(channel.GetBaseUrl(), key, httpClient)
+	_, callErr := fn(channel.GetBaseUrl(), key, httpClient, admit)
 	return callErr
 }
 
