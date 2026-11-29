@@ -347,23 +347,23 @@ export function RiskAudit() {
                         <Field label={t('decision.threshold')} tip={t('decision.thresholdTip')}>
                             <div className="flex items-center gap-2">
                                 <NumberField
+                                    className="w-full"
                                     value={draft.threshold}
                                     max={1}
                                     step={0.05}
                                     ariaLabel={t('decision.threshold')}
                                     onCommit={(threshold) => saveConfig({ ...draft, threshold })}
                                 />
-                                <span className="shrink-0 text-xs text-muted-foreground">{t('decision.thresholdUnit')}</span>
                             </div>
                         </Field>
                         <Field label={t('decision.dailyCap')} tip={t('decision.dailyCapTip')}>
                             <div className="flex items-center gap-2">
                                 <NumberField
+                                    className="w-full"
                                     value={draft.daily_cap}
                                     ariaLabel={t('decision.dailyCap')}
                                     onCommit={(daily_cap) => saveConfig({ ...draft, daily_cap })}
                                 />
-                                <span className="shrink-0 text-xs text-muted-foreground">{t('decision.capUnit')}</span>
                             </div>
                         </Field>
                     </div>

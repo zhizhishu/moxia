@@ -118,9 +118,9 @@ function RuleRow({ rule, selected, hasDraft, canMoveUp, canMoveDown, moveDisable
                 </span>
             </td>
             <td className="px-2 py-3">
-                {/* 用户 11-28 12:51：作用范围标签保持横排一行（不换行撑高行、不挤压规则名称列），
+                {/* 用户 11-28 12:51：作用范围标签放不下就换行、行高跟着长、不裁（用户 11-28 13:45 覆盖 12:51 横排一行）。
                     超宽截断，完整内容悬停各标签 title 可见。 */}
-                <div className="flex max-w-[16rem] flex-nowrap gap-1 overflow-hidden">
+                <div className="flex max-w-[16rem] flex-wrap gap-1">
                     {tags.map((tag) => (
                         <span key={`${tag.kind}-${tag.label}`} title={tag.title} className={cn('shrink-0 whitespace-nowrap rounded-lg px-1.5 py-0.5 text-[11px] font-semibold', TAG_STYLES[tag.kind])}>
                             {tag.label}
