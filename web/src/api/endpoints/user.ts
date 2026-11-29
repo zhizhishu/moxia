@@ -38,8 +38,6 @@ export interface User {
     monthly_used: number;
     monthly_expire_at: number;
     monthly_reset_at: number;
-    /** 该用户全 Key 合计的每分钟请求上限（滑动 60 秒，0 = 不限）。 */
-    max_rpm?: number;
     daily_limit?: number;
     daily_used?: number;
     daily_remaining?: number;
@@ -405,7 +403,6 @@ export type CreateUserRequest = {
     monthly_limit?: number;
     monthly_expire_at?: number;
     note?: string;
-    max_rpm?: number;
     access_plan_ids?: number[];
     default_access_plan_id?: number;
 };
@@ -467,7 +464,6 @@ export type PatchUserRequest = { id: number } & Partial<{
     monthly_limit: number;
     monthly_used: number;
     monthly_expire_at: number;
-    max_rpm: number;
     access_plan_ids: number[];
     default_access_plan_id: number;
 }>;

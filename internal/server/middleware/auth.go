@@ -154,12 +154,6 @@ func APIKeyAuth() gin.HandlerFunc {
 		// 统一任务查询（GET /v1/tasks*）跨族：中间件不按族拦，由 handler 按这份清单只给 key 能看的任务类型。
 		c.Set(APIKeyEndpointFamiliesContextKey, apiKeyObj.EffectiveEndpointFamilies())
 		c.Set("api_key_id", apiKeyObj.ID)
-		// 下游限速两层（next-1129b 第 1 件）：Key 和 owner 已经在这里读到手上，顺手把两侧的
-		// 每分钟请求上限交给 relay，省掉每个转发请求再查一次库。0 = 不限。
-		// 判定点在 relay 主链（鉴权后、选渠道前），429 + Retry-After 口径见
-		// internal/relay/downstream_rpm.go。
-		c.Set(APIKeyRPMLimitContextKey, apiKeyObj.MaxRPM)
-		c.Set(UserRPMLimitContextKey, owner.MaxRPM)
 		clientIP := ResolveClientIP(c)
 		c.Set("request_ip", clientIP)
 		// 用户页「客户端指纹」：只读入站请求（头名顺序 / UA / 非秘密身份头 / 反代转交的 JA3/JA4），
@@ -306,14 +300,6 @@ const APIKeyReservationContextKey = "api_key_quota_reservation"
 
 // APIKeyEndpointFamiliesContextKey 与 relay.APIKeyEndpointFamiliesContextKey 同值（relay 测试里有断言）。
 const APIKeyEndpointFamiliesContextKey = "api_key_endpoint_families"
-
-// 下游限速两层（next-1129b 第 1 件）的上限透传：APIKeyAuth 写、relay 主链读，
-// 与 relay.apiKeyRPMLimitContextKey / relay.userRPMLimitContextKey 同值（relay 测试里有断言）。
-// 值是 int，0 = 不限。
-const (
-	APIKeyRPMLimitContextKey = "api_key_rpm_limit"
-	UserRPMLimitContextKey   = "user_rpm_limit"
-)
 
 // apiKeyEndpointFamilyForRequest 在路径分类之上只多一条按方法的例外：
 // 统一任务接口的**查询**（GET /v1/tasks、GET /v1/tasks/:id）一次覆盖视频 / 图片 / MJ 三类任务，

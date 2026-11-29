@@ -400,7 +400,6 @@ func UserCreate(req model.UserCreateRequest, ctx context.Context) (model.User, e
 		MonthlyUsed:     monthlyUsed,
 		MonthlyExpireAt: monthlyExpireAt,
 		MonthlyResetAt:  monthlyResetAt,
-		MaxRPM:          maxInt(req.MaxRPM, 0), // 每分钟请求上限(next-1129b)：0=不限，负数为非法值
 		Note:            req.Note,
 	}
 	if err := user.HashPassword(); err != nil {

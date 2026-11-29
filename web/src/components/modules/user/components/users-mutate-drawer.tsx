@@ -30,7 +30,7 @@ import { UserUsageTab, UsageRangeSeg } from './user-usage-tab';
 import { UserAccessTab } from './user-access';
 import { UserLimitsPanel } from './user-limits';
 import { ClientTelemetryPanel } from './user-client';
-import { Bar, HelpTip, Pill, Seg, btn, btnDanger, btnPrimary, chip, chipOn, iconBtn, label } from './ui-bits';
+import { Bar, HelpTip, Pill, Seg, btn, btnDanger, btnPrimary, chip, iconBtn, label } from './ui-bits';
 
 export type DrawerTab = 'profile' | 'usage' | 'access' | 'client' | 'limits';
 
@@ -44,8 +44,6 @@ interface Draft {
     password: string;
     dailyLimit: string;
     expireAt: number;
-    /** 每分钟请求上限（数字字符串，空 = 0 = 不限）。 */
-    maxRPM: string;
     planIDs: number[];
     defaultPlanID?: number;
     initialBalance: string;
@@ -63,8 +61,6 @@ function draftFrom(user: User | null, plans: AccessPlan[]): Draft {
         password: '',
         dailyLimit: user && user.monthly_limit > 0 ? String(user.monthly_limit) : '',
         expireAt: user?.monthly_expire_at ?? 0,
-        // 频率上限：存 0 = 不限，所以 0 在输入框里显示为空（与上面的每日额度同一套写法）。
-        maxRPM: user?.max_rpm ? String(user.max_rpm) : '',
         planIDs: ids,
         defaultPlanID: user?.default_access_plan_id || ids[0],
         initialBalance: '',
@@ -143,14 +139,11 @@ function DialogBody({ user, plans, tab, onTabChange, onClose, onBalance, onDelet
 
     const limitNum = draft.dailyLimit.trim() === '' ? 0 : Number(draft.dailyLimit);
     const limitOk = Number.isFinite(limitNum) && limitNum >= 0;
-    const rpmNum = draft.maxRPM.trim() === '' ? 0 : Number(draft.maxRPM);
-    const rpmOk = Number.isInteger(rpmNum) && rpmNum >= 0;
     const initialPreview = computeBalancePreview(0, 'set', draft.initialBalance || '0');
 
     const save = async () => {
         if (!draft.username.trim()) { toast.error(t('drawer.needName')); return; }
         if (!limitOk) { toast.error(t('drawer.badLimit')); return; }
-        if (!rpmOk) { toast.error(t('drawer.badRpm')); return; }
         // 「至少选一个方案」只在保存时拦一次，不再在选的时候标红。
         if (draft.planIDs.length === 0) { toast.error(t('plans.pickOne')); return; }
         try {
@@ -165,7 +158,6 @@ function DialogBody({ user, plans, tab, onTabChange, onClose, onBalance, onDelet
                     balance: initialPreview.ok ? initialPreview.amount : 0,
                     monthly_limit: limitNum,
                     monthly_expire_at: draft.expireAt,
-                    max_rpm: rpmNum,
                     access_plan_ids: draft.planIDs,
                     default_access_plan_id: draft.defaultPlanID,
                 });
@@ -181,7 +173,6 @@ function DialogBody({ user, plans, tab, onTabChange, onClose, onBalance, onDelet
             if (draft.status !== user.status) req.status = draft.status;
             if (limitNum !== user.monthly_limit) req.monthly_limit = limitNum;
             if (draft.expireAt !== user.monthly_expire_at) req.monthly_expire_at = draft.expireAt;
-            if (rpmNum !== (user.max_rpm ?? 0)) req.max_rpm = rpmNum;
             if (!sameIDs(draft.planIDs, userPlanIDs(user)) || (draft.defaultPlanID && draft.defaultPlanID !== user.default_access_plan_id)) {
                 req.access_plan_ids = draft.planIDs;
                 if (draft.defaultPlanID) req.default_access_plan_id = draft.defaultPlanID;
@@ -303,24 +294,6 @@ function DialogBody({ user, plans, tab, onTabChange, onClose, onBalance, onDelet
                                     <button type="button" className={chip} onClick={() => set({ expireAt: 0, dailyLimit: '' })}>{t('drawer.stopCard')}</button>
                                     <span className="text-[11px] text-muted-foreground">{t('drawer.applyOnSave')}</span>
                                 </div>
-                            </section>
-                            <section className="rounded-2xl border border-border/70 bg-muted/20 p-4">
-                                <div className="flex items-center justify-between gap-2">
-                                    <h4 className="flex items-center gap-1 text-sm font-semibold">{t('drawer.rpmLimit')}<HelpTip content={t('drawer.rpmLimitTip')} /></h4>
-                                    <span className="text-xs text-muted-foreground">{rpmNum > 0 ? t('drawer.rpmValue', { n: rpmNum }) : t('drawer.rpmUnlimited')}</span>
-                                </div>
-                                <div className="mt-3 flex items-center gap-2">
-                                    <input
-                                        className={cn(input, 'min-w-0 flex-1', !rpmOk && 'border-destructive')}
-                                        type="number" min={0} step={1} inputMode="numeric"
-                                        placeholder="0"
-                                        value={draft.maxRPM}
-                                        aria-label={t('drawer.rpmLimit')}
-                                        onChange={(e) => set({ maxRPM: e.target.value.replace(/[^\d]/g, '') })}
-                                    />
-                                    <button type="button" className={cn(chip, 'h-9', rpmNum === 0 && chipOn)} onClick={() => set({ maxRPM: '' })}>{t('drawer.rpmUnlimited')}</button>
-                                </div>
-                                <div className="mt-1.5 text-xs text-muted-foreground">{t('drawer.rpmLimitHint')}</div>
                             </section>
                         </div>
                     </div>

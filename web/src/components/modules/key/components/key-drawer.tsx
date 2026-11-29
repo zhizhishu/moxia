@@ -55,8 +55,6 @@ interface Draft {
     enabled: boolean;
     expireAt: number;
     cap: string;
-    /** 每分钟请求上限（数字字符串，空 = 0 = 不限）。 */
-    maxRPM: string;
     modelMode: 'all' | 'only';
     models: string[];
     families: KeyFamily[];
@@ -79,8 +77,6 @@ function draftFrom(key: APIKey | null, owner: User | undefined, plans: AccessPla
         // 新建默认 30 天（和原来一样）；编辑保持原样。
         expireAt: key ? key.expire_at ?? 0 : expireAfterDays(30, nowSec),
         cap: key?.max_cost ? String(key.max_cost) : '',
-        // 频率上限：存 0 = 不限，所以 0 在输入框里显示为空（与花费上限同一套写法）。
-        maxRPM: key?.max_rpm ? String(key.max_rpm) : '',
         modelMode: models.length > 0 ? 'only' : 'all',
         models,
         families: key ? keyFamilies(key) : [...KEY_FAMILIES],
@@ -163,8 +159,6 @@ function DialogBody({ apiKey, tab, onTabChange, users, plans, spentOf, onClose, 
 
     const capNum = draft.cap.trim() === '' ? 0 : Number(draft.cap);
     const capOk = Number.isFinite(capNum) && capNum >= 0;
-    const rpmNum = draft.maxRPM.trim() === '' ? 0 : Number(draft.maxRPM);
-    const rpmOk = Number.isInteger(rpmNum) && rpmNum >= 0;
 
     const changeOwner = (id: number) => {
         const owner = users.find((u) => u.id === id);
@@ -176,7 +170,6 @@ function DialogBody({ apiKey, tab, onTabChange, users, plans, spentOf, onClose, 
     const save = async () => {
         if (!draft.name.trim()) { toast.error(t('needName')); return; }
         if (!capOk) { toast.error(t('badCap')); return; }
-        if (!rpmOk) { toast.error(t('badRpm')); return; }
         if (draft.modelMode === 'only' && draft.models.length === 0) { toast.error(t('needModel')); return; }
         if (draft.families.length === 0) { toast.error(t('needFamily')); return; }
         const expireChanged = !apiKey || (apiKey.expire_at ?? 0) !== draft.expireAt;
@@ -187,7 +180,6 @@ function DialogBody({ apiKey, tab, onTabChange, users, plans, spentOf, onClose, 
             enabled: draft.enabled,
             expire_at: draft.expireAt,
             max_cost: capNum,
-            max_rpm: rpmNum,
             supported_models: draft.modelMode === 'only' ? draft.models.join(',') : '',
             endpoint_families: draft.families,
             request_audit: draft.requestAudit,
@@ -315,12 +307,11 @@ function DialogBody({ apiKey, tab, onTabChange, users, plans, spentOf, onClose, 
                             </div>
                         </div>
 
-                        {/* 通栏底栏：这把 Key 的钱、期限和频率 */}
+                        {/* 通栏底栏：这把 Key 的钱和期限 */}
                         <section className="rounded-2xl border border-border/70 bg-muted/20 p-4">
-                            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                                 <CapField cap={draft.cap} capOk={capOk} capNum={capNum} spent={spent} showSpent={!!apiKey} onChange={(cap) => set({ cap })} />
                                 <ExpiryField expireAt={draft.expireAt} nowSec={nowSec} onChange={(expireAt) => set({ expireAt })} />
-                                <RPMField value={draft.maxRPM} ok={rpmOk} onChange={(maxRPM) => set({ maxRPM })} />
                             </div>
                         </section>
                     </div>
@@ -410,30 +401,6 @@ function CapField({ cap, capOk, capNum, spent, showSpent, onChange }: { cap: str
                     </>
                 )
             )}
-        </div>
-    );
-}
-
-/** 每分钟请求上限（RPM）：滑动 60 秒窗口、0 = 不限。超了只拦这把 Key（429 + Retry-After），
- *  不熔断、不计渠道失败、也不换渠道——它和花费上限是两回事。 */
-function RPMField({ value, ok, onChange }: { value: string; ok: boolean; onChange: (v: string) => void }) {
-    const t = useTranslations('keys.drawer');
-    const unlimited = value.trim() === '' || Number(value) === 0;
-    return (
-        <div>
-            <div className={label}>{t('rpmLimit')}<HelpTip content={t('rpmLimitTip')} /></div>
-            <div className="flex items-center gap-2">
-                <input
-                    type="number" min={0} step={1} inputMode="numeric"
-                    className={cn(inputCls, 'min-w-0 flex-1', !ok && 'border-destructive')}
-                    value={value}
-                    placeholder={t('rpmLimitPlaceholder')}
-                    aria-label={t('rpmLimit')}
-                    onChange={(e) => onChange(e.target.value.replace(/[^\d]/g, ''))}
-                />
-                <button type="button" className={cn(chip, 'h-9', unlimited && chipOn)} onClick={() => onChange('')}>{t('rpmUnlimited')}</button>
-            </div>
-            <div className="mt-1.5 text-xs text-muted-foreground">{unlimited ? t('rpmUnlimitedHint') : t('rpmLimitHint')}</div>
         </div>
     );
 }

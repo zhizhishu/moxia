@@ -2219,12 +2219,6 @@
       "balanceTipAdmin": "管理員不扣費，這裡的數不會變少。",
       "adjustBalance": "調整餘額",
       "history": "最近的餘額記錄",
-      "rpmLimit": "RPM 上限",
-      "rpmLimitTip": "滑動 60 秒視窗，按這個使用者全部 Key 合計。超了回 429 + Retry-After：不熔斷、不計渠道失敗、不換渠道。",
-      "rpmLimitHint": "統計這個使用者最近 60 秒內被受理的轉發請求數。",
-      "rpmUnlimited": "不限",
-      "rpmValue": "每分鐘 {n} 次",
-      "badRpm": "RPM 上限必須是 0 或正整數",
       "mode": {
         "add": "加",
         "subtract": "減",
@@ -2608,14 +2602,7 @@
       "requestAuditHint": "發送上游前用決策模型審查請求內容，命中規則按配置警告或攔截",
       "requestAuditThreshold": "閾值覆蓋",
       "requestAuditThresholdHint": "留空 = 用規則預設 0.8",
-      "requestAuditThresholdPh": "閾值覆蓋（0~1，空=用規則預設0.8）",
-      "rpmLimit": "RPM 上限",
-      "rpmLimitTip": "滑動 60 秒視窗。超了只攔這把 Key，回 429 + Retry-After：不熔斷、不計渠道失敗、不換渠道。",
-      "rpmLimitPlaceholder": "例如 60",
-      "rpmUnlimited": "不限",
-      "rpmLimitHint": "這把 Key 在最近 60 秒內最多發多少次請求。",
-      "rpmUnlimitedHint": "這把 Key 不限制每分鐘請求數。",
-      "badRpm": "RPM 上限必須是 0 或正整數"
+      "requestAuditThresholdPh": "閾值覆蓋（0~1，空=用規則預設0.8）"
     },
     "guide": {
       "title": "接入說明",
