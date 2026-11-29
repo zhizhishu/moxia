@@ -174,6 +174,73 @@ func TestRequestAuditImagesEditDispatchesMultipartImage(t *testing.T) {
 	}
 }
 
+func TestRequestAuditRawAudioModeratesMultipartTextOnly(t *testing.T) {
+	const endpoint = "/audio/transcriptions"
+	const prompt = "transcribe this fixture recording"
+	const text = "fixture transcript context"
+	const audio = "fLaC\x00audio-fixture-bytes"
+	f := newAuditRelayFixture(t, auditRelayModerationReply(auditRelayPass), 0.1)
+	f.config.Rules = nil
+	f.config.ChannelID, f.config.Model = 0, ""
+	upstream, hits := newFirstTokenUpstream(t, func(w http.ResponseWriter, r *http.Request, _ int32) {
+		file, _, err := r.FormFile("file")
+		if err != nil {
+			t.Errorf("business upstream did not receive the audio attachment: %v", err)
+			http.Error(w, "missing fixture audio", http.StatusBadRequest)
+			return
+		}
+		defer file.Close()
+		data, err := io.ReadAll(file)
+		if err != nil || string(data) != audio || r.FormValue("prompt") != prompt || r.FormValue("text") != text {
+			t.Error("business upstream did not receive the original audio and text fields")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"text":"fixture transcription"}`)
+	})
+	addAuditRelayChannel(t, upstream.URL, auditRelayBusinessModel, 1)
+	f.businessHits = append(f.businessHits, hits)
+	rawConfig, err := json.Marshal(f.config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	setIdleSetting(t, dbmodel.SettingKeyRequestAudit, string(rawConfig))
+
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	for _, field := range [][2]string{{"model", auditRelayBusinessModel}, {"prompt", prompt}, {"text", text}} {
+		if err := form.WriteField(field[0], field[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// CreateFormFile uses application/octet-stream; FLAC is not identified as audio by MIME sniffing.
+	file, err := form.CreateFormFile("file", "fixture.flac")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(file, audio); err != nil {
+		t.Fatal(err)
+	}
+	if err := form.Close(); err != nil {
+		t.Fatal(err)
+	}
+	c, rec := newBodyLogGinContext(http.MethodPost, "/v1"+endpoint, &body, form.FormDataContentType())
+	RawProtocolHandler(RawProtocolOptions{Endpoint: endpoint, Name: "audio_transcriptions"}, c)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "fixture transcription") {
+		t.Fatalf("wanted a successful transcription, got %d: %s", rec.Code, rec.Body.String())
+	}
+	f.assertCalls(t, [3]int32{1, 0, 1})
+	assertAuditRelayRecords(t, auditRelayRecord{requestaudit.MethodOpenAI, "pass", true})
+	rows, _, err := op.RequestAuditRecordList(t.Context(), op.RequestAuditRecordListFilter{})
+	if err != nil || len(rows) != 1 || !strings.Contains(rows[0].Reason, "partially uncovered: uncovered input: audio is not supported") {
+		t.Fatalf("wanted one OpenAI record identifying unsupported audio, got %+v (%v)", rows, err)
+	}
+	input := f.openaiInput.Load()
+	var gotText string
+	if input == nil || json.Unmarshal(*input, &gotText) != nil || gotText != prompt+"\n"+text {
+		t.Fatal("moderation input must contain only the prompt and text fields, without the audio file")
+	}
+}
+
 func TestRequestAuditRelayRecordsCoverageSeparatelyFromVerdict(t *testing.T) {
 	for _, tc := range []struct {
 		name, content, verdict, reason string

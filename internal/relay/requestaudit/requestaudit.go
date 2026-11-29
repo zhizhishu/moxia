@@ -541,9 +541,10 @@ func matchLiterals(sample string, literals []string) []string {
 
 // RequestInput carries a full body, a raw sample, or an uncovered reason.
 type RequestInput struct {
-	Body              []byte
-	MultipartBoundary string
-	Uncovered         string
+	Body               []byte
+	MultipartBoundary  string
+	MultipartAudioFile bool // The multipart form's file field is audio by endpoint contract.
+	Uncovered          string
 	// SampleOnly means Body is usable by the raw sample methods, but not by OpenAI.
 	// It must be accompanied by an Uncovered reason.
 	SampleOnly bool
