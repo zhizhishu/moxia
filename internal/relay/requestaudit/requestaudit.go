@@ -74,6 +74,11 @@ const (
 	DefaultTextRetentionDays = 30
 	// DefaultRowRetentionDays 拦截记录整行默认保留 180 天：到点连元数据一起删。
 	DefaultRowRetentionDays = 180
+
+	// MaxRetentionDays 是保留天数能表示的**上限**：清理按 time.Duration 算，天数 × 24h
+	// 超过 int64 纳秒上限（约 292 年）就会溢出成负数，purge 会把负数当成「不动」而静默
+	// 停清（报告低-1）。上限取 floor(time.Duration 上限 / 24h) = 106751 天。
+	MaxRetentionDays = int(time.Duration(1<<63-1) / (24 * time.Hour))
 )
 
 type Config struct {
@@ -90,20 +95,22 @@ type Config struct {
 	Model string `json:"model,omitempty"`
 	// TextRetentionDays / RowRetentionDays 拦截记录保留策略（next-1129b 第 4 件，方案 A）：
 	// 原文留多少天、整行留多少天。可选、不强制校验——0/缺省 = 默认 30/180（负值同样按
-	// 缺省处理，见下面两个取值方法）。保留天数填错最多是早清/晚清，不该让整份审查配置
-	// 存不进去，所以不进 ParseConfig 的校验分支。
+	// 缺省处理，超过 MaxRetentionDays 按上限算，见下面两个取值方法）。保留天数填错最多是
+	// 早清/晚清，不该让整份审查配置存不进去，所以不进 ParseConfig 的校验分支。
 	TextRetentionDays int    `json:"text_retention_days,omitempty"`
 	RowRetentionDays  int    `json:"row_retention_days,omitempty"`
 	Rules             []Rule `json:"rules"`
 }
 
-// SampleTextRetentionDays 生效的原文保留天数：0/缺省/负值都用默认 30 天。
+// SampleTextRetentionDays 生效的原文保留天数：0/缺省/负值都用默认 30 天；
+// 超过 MaxRetentionDays（天数乘 24h 会溢出）按上限算 —— 宁可按最长可表示天数清，
+// 也不能溢出成负数后被当成「不动」而静默停清。
 // nil 配置按缺省读，调用方不必先判空（设置读不到的路径就是 nil）。
 func (c *Config) SampleTextRetentionDays() int {
 	if c == nil || c.TextRetentionDays <= 0 {
 		return DefaultTextRetentionDays
 	}
-	return c.TextRetentionDays
+	return clampRetentionDays(c.TextRetentionDays)
 }
 
 // RecordRowRetentionDays 生效的整行保留天数：0/缺省/负值都用默认 180 天。
@@ -111,7 +118,15 @@ func (c *Config) RecordRowRetentionDays() int {
 	if c == nil || c.RowRetentionDays <= 0 {
 		return DefaultRowRetentionDays
 	}
-	return c.RowRetentionDays
+	return clampRetentionDays(c.RowRetentionDays)
+}
+
+// clampRetentionDays 把天数卡到可表示范围（见 MaxRetentionDays）。
+func clampRetentionDays(days int) int {
+	if days > MaxRetentionDays {
+		return MaxRetentionDays
+	}
+	return days
 }
 
 // ParseConfig 解析并校验设置值。校验口径照 gpt-load audit.go validate：

@@ -74,6 +74,16 @@ func requestAuditRetentionDays() (textDays, rowDays int) {
 			err, requestaudit.DefaultTextRetentionDays, requestaudit.DefaultRowRetentionDays)
 		return requestaudit.DefaultTextRetentionDays, requestaudit.DefaultRowRetentionDays
 	}
+	// 天数超过可表示上限（天数 × 24h 溢出 time.Duration）时，取值方法会卡到上限：
+	// 这里把实际采用值记下来，免得运维以为自己填的 20 万天生效了（报告低-1）。
+	if cfg.TextRetentionDays > requestaudit.MaxRetentionDays {
+		log.Warnf("request audit retention: text_retention_days=%d is beyond the representable maximum; using %d day(s)",
+			cfg.TextRetentionDays, requestaudit.MaxRetentionDays)
+	}
+	if cfg.RowRetentionDays > requestaudit.MaxRetentionDays {
+		log.Warnf("request audit retention: row_retention_days=%d is beyond the representable maximum; using %d day(s)",
+			cfg.RowRetentionDays, requestaudit.MaxRetentionDays)
+	}
 	return cfg.SampleTextRetentionDays(), cfg.RecordRowRetentionDays()
 }
 

@@ -200,3 +200,23 @@ func TestRequestAuditRecordPurgeUsesDefaultRetentionWhenUnset(t *testing.T) {
 		t.Fatalf("200 天前的行该按默认 180 天删掉")
 	}
 }
+
+// 报告低-1：保留期换算不能溢出。天数是调用方乘 24h 传进来的（现已在
+// relay/requestaudit 卡到可表示范围），本层再兜一次：超过 time.Duration 上限按上限算，
+// 乘爆成负数仍按「一行不动」处理 —— 绝不算出一个偏早的 cutoff 把没到期的数据清掉。
+func TestRequestAuditRetentionCutoffStaysInRange(t *testing.T) {
+	now := time.Now()
+	cutoff, ok := requestAuditRetentionCutoff(now, 30*24*time.Hour)
+	if !ok || !cutoff.Equal(now.Add(-30*24*time.Hour)) {
+		t.Fatalf("正常保留期该原样算 cutoff，ok=%v cutoff=%v", ok, cutoff)
+	}
+	// 可表示的最大保留期：按上限算，不溢出、不 panic、也不会落到 now 之后。
+	cutoff, ok = requestAuditRetentionCutoff(now, requestAuditMaxRetention)
+	if !ok || cutoff.After(now) {
+		t.Fatalf("最大保留期该得到一个过去的 cutoff，ok=%v cutoff=%v", ok, cutoff)
+	}
+	// 天数 × 24h 乘爆成负数：任何负数都必须按「不动」处理。
+	if _, ok := requestAuditRetentionCutoff(now, -time.Hour); ok {
+		t.Fatal("负数保留期必须按不动处理（否则会把刚写的记录清掉）")
+	}
+}

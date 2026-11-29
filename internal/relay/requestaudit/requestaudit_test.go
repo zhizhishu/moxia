@@ -153,3 +153,31 @@ func TestJoinDecisionsURL(t *testing.T) {
 		}
 	}
 }
+
+// 报告低-1：保留天数必须卡在**可表示范围**内。
+//
+// 清理按 time.Duration 算（天数 × 24h）：填得离谱时乘出来是负数，purge 会把负数当成
+// 「不动」而静默停清——看起来一切正常，数据却一直不清。所以取值方法卡到上限，
+// 同时保留原始填写值（运维能看出自己填了个离谱的数）。
+func TestRetentionDaysClampToRepresentableRange(t *testing.T) {
+	cfg, err := ParseConfig(`{"text_retention_days":200000,"row_retention_days":106752}`)
+	if err != nil {
+		t.Fatalf("parse config with extreme retention: %v", err)
+	}
+	if cfg.TextRetentionDays != 200000 || cfg.RowRetentionDays != 106752 {
+		t.Fatalf("解析不该丢掉原始填写值，实际 %d/%d", cfg.TextRetentionDays, cfg.RowRetentionDays)
+	}
+	if got := cfg.SampleTextRetentionDays(); got != MaxRetentionDays {
+		t.Fatalf("原文保留天数该卡到上限 %d，实际 %d", MaxRetentionDays, got)
+	}
+	if got := cfg.RecordRowRetentionDays(); got != MaxRetentionDays {
+		t.Fatalf("整行保留天数该卡到上限 %d，实际 %d", MaxRetentionDays, got)
+	}
+	// 上限本身换成 duration 是正数，上限 +1 天就会溢出成负数（这正是要卡住的那一格）。
+	if d := time.Duration(MaxRetentionDays) * 24 * time.Hour; d <= 0 {
+		t.Fatalf("上限 %d 天换成 duration 必须是正数，实际 %v", MaxRetentionDays, d)
+	}
+	if d := time.Duration(MaxRetentionDays+1) * 24 * time.Hour; d > 0 {
+		t.Fatalf("上限 +1 天应当已经溢出，实际 %v（这条上限就没有守住）", d)
+	}
+}
