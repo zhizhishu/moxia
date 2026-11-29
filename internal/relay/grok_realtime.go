@@ -679,13 +679,25 @@ var realtimeSessionFingerprintKeys = []string{"instructions", "tools", "tool_cho
 // realtimeSessionDeepMerge 把一次 session.update 的部分字段并入累计会话状态：
 // session.update 是部分更新（SWE-2 19:25），没提到的键保持原值——
 // 分两次 update 不丢前次的 instructions。map 递归合并，其余类型（数组/标量）整体替换。
+// 显式 JSON null 是"复位这个键"而不是"把这个键设成空值"：按删除处理，state 里
+// 不留该键（嵌套 map 同理），指纹也就不带 "key":null——"先设 instructions 再
+// update 成 null"与从未设过等价。
 func realtimeSessionDeepMerge(state, update map[string]any) {
 	for key, value := range update {
+		if value == nil {
+			delete(state, key)
+			continue
+		}
 		if valueMap, ok := value.(map[string]any); ok {
-			if stateMap, ok := state[key].(map[string]any); ok {
-				realtimeSessionDeepMerge(stateMap, valueMap)
-				continue
+			stateMap, ok := state[key].(map[string]any)
+			if !ok {
+				// 之前没有 map 或类型不同：从空 map 起递归，这样这层里显式的 null
+				// 同样被丢弃，不会借整体替换把 "key":null 带进指纹。
+				stateMap = map[string]any{}
 			}
+			realtimeSessionDeepMerge(stateMap, valueMap)
+			state[key] = stateMap
+			continue
 		}
 		state[key] = value
 	}
