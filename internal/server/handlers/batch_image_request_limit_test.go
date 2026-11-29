@@ -16,6 +16,7 @@ import (
 	"github.com/zhizhishu/octopus/internal/model"
 	"github.com/zhizhishu/octopus/internal/op"
 	"github.com/zhizhishu/octopus/internal/server/middleware"
+	"github.com/zhizhishu/octopus/internal/transformer/outbound"
 )
 
 // 报告 H3 合并条件 3/6：批量图片提交的桶与方案头口径。
@@ -101,6 +102,35 @@ func TestBatchImageSubmitUsesTheNoPlanBucket(t *testing.T) {
 	}
 	if err := op.APIKeyAccessPlanSet(key.ID, []int{plan.ID}, plan.ID, ctx); err != nil {
 		t.Fatalf("bind plan to key: %v", err)
+	}
+	// 档内模型边界：这把 Key 显式持有这一档，空方案头提交走的就是这一档，所以夹具必须把 batch 模型
+	// 显式勾进档内（一条渠道 + 一条该档的路由），否则请求在选档那一步就按「档内没有这个模型」404，
+	// 根本走不到限速桶。与 internal/relay/request_limit_endpoint_buckets_test.go 的
+	// bindPlanRouteChannel 同一口径：只补夹具，断言一个都不改。
+	//
+	// 渠道指向本机假地址，且下面的 batch 服务已经换成桩：这条夹具只用于「这个模型在这一档里」，
+	// 一次出站都不会发生。
+	scopeChannel := model.Channel{
+		Name:     "batch-image-limit-model",
+		Enabled:  true,
+		Type:     outbound.OutboundTypeOpenAIChat,
+		Model:    "batch-model",
+		BaseUrls: []model.BaseUrl{{URL: "http://127.0.0.1:1/v1"}},
+		Keys:     []model.ChannelKey{{Enabled: true, ChannelKey: "sk-batch-image-limit-fixture"}},
+	}
+	if err := op.ChannelCreate(&scopeChannel, ctx); err != nil {
+		t.Fatalf("create plan scope channel: %v", err)
+	}
+	if _, err := op.AccessPlanUpdateRouteTargets(plan.ID, []model.AccessRouteTarget{{
+		AccessPlanID:  plan.ID,
+		RequestModel:  "batch-model",
+		ChannelID:     scopeChannel.ID,
+		UpstreamModel: "batch-model",
+		Priority:      1,
+		Weight:        1,
+		Enabled:       true,
+	}}, ctx); err != nil {
+		t.Fatalf("bind batch model into plan: %v", err)
 	}
 
 	service := &countingBatchImageService{}
