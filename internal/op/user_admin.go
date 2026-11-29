@@ -72,11 +72,16 @@ func UserPatch(req model.UserPatchRequest, actorID int, ctx context.Context) (mo
 		if req.DefaultAccessPlanID != nil {
 			defaultID = *req.DefaultAccessPlanID
 		}
-		normalized, err := normalizeUserPlanSelection(req.ID, planIDs, defaultID, ctx)
-		if err != nil {
-			return model.User{}, err
+		if req.AccessPlanIDs != nil && len(*req.AccessPlanIDs) == 0 && defaultID <= 0 {
+			// 显式清空 = 把这个人改回「未指派」：不拿站点默认顶上，也不留任何档。
+			selection = &userTierSelection{UserID: req.ID}
+		} else {
+			normalized, err := normalizeUserPlanSelection(req.ID, planIDs, defaultID, ctx)
+			if err != nil {
+				return model.User{}, err
+			}
+			selection = &normalized
 		}
-		selection = &normalized
 	}
 
 	mu := lockUser(req.ID)
