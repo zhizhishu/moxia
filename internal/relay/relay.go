@@ -881,7 +881,13 @@ attemptChannels:
 	// 不得自动重试/自动停机; budget=0 则整个机器救援关闭。显式 operator 动作
 	// (operatorRescueRequested)仍然保留。无论是否救援，请求仍会转发每一个正常候选。
 	rescueAllowed := rescueLease != nil && rescueLease.Allowed
-	autoRescue := rescuable && rescueAllowed && (intervention.Enabled() || sawNoBreakerChannel) && rescueBudget > 0
+	// 档内专用（显式持有档）不做自动重打：这一档的成员候选首发已经全部跑过一遍，档外一次
+	// 都不许试（见 shouldReturnToOriginalGroup），自动救援再选一次档也只能拿到同一批渠道 ——
+	// 没有「换一条没试过的」可做，重打只是把同一批已失败的渠道每秒再炮击一次，直到救援窗口
+	// 结束（现场：一次失败被拖成 250s+ 不返回、同一渠道被打几十次）。所以这里直接按真实上游
+	// 失败收尾。运维显式介入（operatorRescueRequested / 人工选渠道）不受影响：那是人给的决定。
+	planLockedNoRescue := routeResult.PlanMembersOnly
+	autoRescue := rescuable && !planLockedNoRescue && rescueAllowed && (intervention.Enabled() || sawNoBreakerChannel) && rescueBudget > 0
 	manualIntervention := (shouldHoldForOperator(req, fatalClientErr, finalErr) && rescueAllowed && rescueBudget > 0) ||
 		(operatorRescueRequested && isRescueableHeldRequest(req, fatalClientErr, finalErr))
 	// Re-entry previously continued rescue blindly even when the latest attempt produced a
@@ -1052,6 +1058,16 @@ attemptChannels:
 					}
 					// If the chosen channel had 0 items, remain in intervention loop
 					continue
+				}
+
+				// 档内专用：机器重选档这一支同样没有新候选可换（档内成员都试过了、档外不许进），
+				// 重打只会对同一批渠道连续开炮。已经登记给运维决定时继续等（人工选渠道的分支在上面，
+				// 不受这里影响）；纯自动救援则不会再有什么可救的，直接收尾。
+				if planLockedNoRescue {
+					if interventionRegistered {
+						continue
+					}
+					break
 				}
 
 				// Machine-first automatic rescue retry: select fresh route group
