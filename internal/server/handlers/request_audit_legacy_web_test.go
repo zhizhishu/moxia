@@ -108,7 +108,11 @@ function compile(base) {
                 useRequestAuditCost: () => ({ data: { rows }, isLoading: false }),
             };
         }
-        if (name === '@tanstack/react-query') return {};
+        if (name === '@tanstack/react-query') return {
+            useQueryClient: () => ({ invalidateQueries: () => {}, cancelQueries: () => {} }),
+            useQuery: () => ({ data: undefined, isLoading: false }),
+            useMutation: () => ({ mutate: () => {}, mutateAsync: async () => ({}), isPending: false }),
+        };
         if (name.startsWith('@/')) return compile(path.join(src, name.slice(2)));
         if (name.startsWith('.')) return compile(path.resolve(path.dirname(file), name));
         return require(name);

@@ -122,6 +122,49 @@ var defaultContentPolicyTerms = []string{
 // identifier instead of a copy of the literal text.
 const RuleFirstTokenTimeoutUncommitted = "upstream.first_token_timeout_uncommitted"
 
+// policyDenialCodes is the exact-match subset of defaultContentPolicyTerms that
+// really means "the upstream refused this content on policy grounds".
+//
+// 为什么另列一份而不是直接用整张词表：baseDecision 那套判定为了不放过真拒绝，
+// 对 code/type/正文都做了「包含即命中」，连 invalid_request_error、
+// context_length_exceeded 这类通用请求错也算进 content_policy。那是「这一次怎么处理」
+// 的口径，不能拿来当「这份内容以后 10 分钟都别再发给上游」的依据——否则一个
+// 写错参数的请求会把用户正常内容拦在本地。这里只认**结构化 envelope 里 code/type
+// 精确等于**下面某一条的情况（next-1130 第 2 件）。
+var policyDenialCodes = []string{
+	"cyber_policy",
+	"cyber_policy_violation",
+	"bio_policy",
+	"misalignment_policy_violation",
+	"content_policy_violation",
+	"image_content_policy_violation",
+	"content_policy",
+	"safety_policy",
+}
+
+// StructuredPolicyDenial reports the normalised policy code when the evidence came
+// from a PARSED upstream error envelope (HTTP body JSON or SSE error event) whose
+// code/type is exactly one of the built-in policy codes.
+//
+// Evidence.Code / Evidence.Type are only ever filled from such an envelope
+// (failureEvidenceFromError extracts them from the upstream body or the stream
+// error fields), so plain 403/429s, free-text bodies that merely mention a policy
+// word, client aborts and octopus' own rules all fall through to false.
+func StructuredPolicyDenial(ev Evidence) (string, bool) {
+	for _, candidate := range []string{ev.Code, ev.Type} {
+		code := strings.ToLower(strings.TrimSpace(candidate))
+		if code == "" {
+			continue
+		}
+		for _, term := range policyDenialCodes {
+			if code == term {
+				return code, true
+			}
+		}
+	}
+	return "", false
+}
+
 func baseDecision(ev Evidence) Decision {
 	now := ev.Now
 	if now.IsZero() {

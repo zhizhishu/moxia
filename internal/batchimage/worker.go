@@ -11,6 +11,7 @@ import (
 
 	"github.com/zhizhishu/octopus/internal/model"
 	"github.com/zhizhishu/octopus/internal/op"
+	"github.com/zhizhishu/octopus/internal/relay"
 	"github.com/zhizhishu/octopus/internal/utils/log"
 )
 
@@ -300,6 +301,13 @@ func (w *Worker) submitOne(ctx context.Context, job *model.BatchImageJob, provid
 		return w.abort(ctx, job, "batch_image_build_failed", err)
 	}
 
+	digest, hasDigest := batchImagePolicyDigest(items, job.ResponseMimeType, job.AspectRatio, job.ImageSize)
+	if hasDigest {
+		if _, code, message, hit := relay.CheckPolicyReplayDigest(job.OwnerUserID, job.OwnerTokenID, digest); hit {
+			return w.fail(ctx, job, code, errors.New(message), false)
+		}
+	}
+
 	result, err := provider.Submit(ctx, SubmitRequest{
 		Channel:     channel,
 		BatchID:     job.BatchID,
@@ -310,9 +318,14 @@ func (w *Worker) submitOne(ctx context.Context, job *model.BatchImageJob, provid
 	})
 	if err != nil {
 		var upstream *upstreamError
-		if errors.As(err, &upstream) && upstream.Temporary() {
-			// 可重试的错误：保持 queued，下一轮再来。不动钱。
-			return fmt.Errorf("temporary submit failure, will retry: %w", err)
+		if errors.As(err, &upstream) {
+			if hasDigest {
+				relay.NotePolicyReplayHTTPDenial(job.OwnerUserID, job.OwnerTokenID, job.ChannelID, upstream.StatusCode, job.RequestModel, digest, upstream.policyBody)
+			}
+			if upstream.Temporary() {
+				// 可重试的错误：保持 queued，下一轮再来。不动钱。
+				return fmt.Errorf("temporary submit failure, will retry: %w", err)
+			}
 		}
 		return w.abort(ctx, job, "batch_image_submit_failed", err)
 	}
@@ -548,6 +561,10 @@ func (w *Worker) markMissingItemsFailed(ctx context.Context, job *model.BatchIma
 
 // abort 把一条任务标失败、退款、清理。
 func (w *Worker) abort(ctx context.Context, job *model.BatchImageJob, code string, cause error) error {
+	return w.fail(ctx, job, code, cause, true)
+}
+
+func (w *Worker) fail(ctx context.Context, job *model.BatchImageJob, code string, cause error, cleanup bool) error {
 	message := "batch image job failed"
 	if cause != nil {
 		message = truncateText(sanitizeUpstreamMessage(cause.Error()), maxPublicErrorChars)
@@ -575,7 +592,9 @@ func (w *Worker) abort(ctx context.Context, job *model.BatchImageJob, code strin
 	if _, err := w.Service.Settle(ctx, job); err != nil {
 		log.Errorf("batch image worker: settle aborted job %s: %v", job.BatchID, err)
 	}
-	w.cleanupUpstream(ctx, job, true, false)
+	if cleanup {
+		w.cleanupUpstream(ctx, job, true, false)
+	}
 	return nil
 }
 

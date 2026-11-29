@@ -98,6 +98,13 @@ func handlerImpl(inboundType inbound.InboundType, c *gin.Context, testChannel *d
 	if internalTestChannelNil(testChannel) {
 		requestAudit = loadRequestAuditPlan(c.Request.Context(), apiKeyID)
 	}
+	// 同用户同内容重发本地拦截（next-1130 第 2 件）：入站内容已经读完，指纹取客户端原样
+	// 正文的**完整有序内容**（不是 24KB 审查取样）。拿不到完整内容就 nil，沿原路径。
+	// 内部测试请求（渠道测试/模型检测）不拦：检测题目必须原样到达上游。
+	var policyReplay *policyReplayPlan
+	if internalTestChannelNil(testChannel) {
+		policyReplay = loadPolicyReplayPlan(userID, apiKeyID, c.GetHeader("Content-Type"), internalRequest.RawRequest)
+	}
 	clientSession := deriveManagedClientSessionInfo(c.Request.Header, internalRequest)
 	clientSessionKey := clientSession.Key
 
@@ -235,6 +242,7 @@ func handlerImpl(inboundType inbound.InboundType, c *gin.Context, testChannel *d
 		iter:                iter,
 		requestState:        requestState,
 		totalTimeoutSec:     group.TotalTimeOut,
+		policyReplay:        policyReplay,
 	}
 	// 第三道钟（见 request_total_timeout.go）：整次请求的绝对时长上限。死线在此刻钉死——
 	// 之后任何事件、换家、救援回合都只能消耗剩下的部分，无法重置或延长它。
@@ -582,6 +590,13 @@ attemptChannels:
 				}
 			}
 
+			// 同用户同内容重发（next-1130 第 2 件）：这份内容 10 分钟内已被上游明确按政策
+			// 拒绝过，本地直接收尾。放在决策审查之前——命中时业务上游与决策模型都是 0 次调用，
+			// 竞速一路也不许先发。
+			if policyReplay.blockPolicyReplay(c, inboundType, requestModel) {
+				return
+			}
+
 			// 竞速一波发包前统一判一次风控审查：任一参赛渠道在范围内即审（同一请求只问一次
 			// 决策模型），命中 block 则整轮终止、零业务发包——绝不能让另一路先发出去。
 			// 与串行路径同一时机：候选确定之后、闸门占位/封口与发包之前。
@@ -692,6 +707,12 @@ attemptChannels:
 			capabilityKey := routingCapabilityKey(internalRequest, channel)
 			if !channel.DisableCircuitBreaker && iter.SkipCircuitBreakScoped(channel.ID, usedKey.ID, channel.Name, requestEndpoint, capabilityKey) {
 				continue
+			}
+
+			// 同用户同内容重发（next-1130 第 2 件）：与竞速路径同一时机——候选已确定、
+			// 还没占渠道闸/发任何业务字节，且排在决策审查之前（命中时两边都是 0 次调用）。
+			if policyReplay.blockPolicyReplay(c, inboundType, requestModel) {
+				return
 			}
 
 			// 风控审查（next-1129b）：候选业务渠道已确定、还没发包（渠道闸门预占/封口、
@@ -1382,6 +1403,10 @@ func (ra *relayAttempt) attempt() attemptResult {
 	recordStatusCode := attemptStatusCode(statusCode, fwdErr)
 	committed := ra.wroteMeaningfulDownstream
 	decision := judgeFailureEvidence(fwdErr, recordStatusCode, ra.upstreamResponded, committed)
+	// 同用户同内容重发（next-1130 第 2 件）：这一次若被上游按结构化政策拒绝，抢在失败
+	// 响应发客户端之前同步落表（原请求仍走下面的既有救援/安全出口，本调用不改终态）。
+	// 判定只认解析出来的 envelope 里精确的政策码，普通 4xx/5xx/客户端中断都不写。
+	notePolicyReplayDenial(ra.relayRequest, fwdErr, recordStatusCode, ra.channel.ID)
 	op.ChannelKeyRecordUse(ra.usedKey, recordStatusCode, usedAt, 0)
 	applyErrorDecisionEffects(decision, ra.channel.ID, ra.usedKey.ID, runtimeModel, ra.metrics.RequestEndpoint, ra.routingCapabilityKey(), ra.usedKey)
 	span.End(dbmodel.AttemptFailed, recordStatusCode, attemptAuditMessage(ra.upstreamResponded, recordStatusCode, fwdErr))
@@ -3373,6 +3398,7 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 					code:     "octopus_upstream_stream_error",
 					strategy: "stream_transform_error;upstream_forwarded=true",
 					message:  fmt.Sprintf("failed to transform stream event: %v", err),
+					cause:    err,
 				}
 			}
 			// 凭据脱敏: 在调用端格式产出后、写下游前逐事件还原占位符。占位符跨事件被缓冲时

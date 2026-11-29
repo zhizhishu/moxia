@@ -465,7 +465,7 @@ func (o *ResponseOutbound) TransformStream(ctx context.Context, eventData []byte
 
 	case "response.completed":
 		if streamEvent.Response != nil && streamEvent.Response.Status == nil && streamEvent.Response.Error != nil {
-			return nil, fmt.Errorf("responses stream failed: %s", responsesStreamFailureReason(eventData))
+			return nil, parseResponsesStreamFailure(eventData)
 		}
 		var usage *ResponsesUsage
 		if streamEvent.Response != nil {
@@ -497,7 +497,7 @@ func (o *ResponseOutbound) TransformStream(ctx context.Context, eventData []byte
 					// failure, so terminate as an error instead of letting prior
 					// partial text pass the stream as a success. Preserve the same
 					// redacted reason used by the response.failed / error events.
-					return nil, fmt.Errorf("responses stream failed: %s", responsesStreamFailureReason(eventData))
+					return nil, parseResponsesStreamFailure(eventData)
 				}
 			}
 			choice := model.Choice{Index: 0, FinishReason: finishReason}
@@ -536,7 +536,7 @@ func (o *ResponseOutbound) TransformStream(ctx context.Context, eventData []byte
 		// existing relay error path records it (and emits response.failed
 		// downstream once the stream already started). The reason is preserved and
 		// redacted so providers can never leak secrets through the error text.
-		return nil, fmt.Errorf("responses stream failed: %s", responsesStreamFailureReason(eventData))
+		return nil, parseResponsesStreamFailure(eventData)
 
 	default:
 		// Skip unhandled events
@@ -1891,19 +1891,21 @@ type responsesStreamError struct {
 	Message string             `json:"message,omitempty"`
 }
 
-// responsesStreamFailureReason extracts a redacted, human-readable failure reason
-// from a terminal Responses failure event (response.failed / error /
-// response.completed-with-failed-status), mirroring the reference proxy's
-// codexTerminalFailureBody precedence for the nested `response.error`, nested
-// `error`, and flattened top-level `code`/`message` shapes. When no detail is
-// present it falls back to a generic message so a failure can never be misread as
-// a clean stop. The result is passed through xredact.Secrets so a provider error
-// body can never leak credentials into the returned error text.
+// ResponsesStreamFailure keeps the parsed upstream fields separate from the
+// diagnostic Error text. Only the structured fields are policy replay evidence.
+type ResponsesStreamFailure struct {
+	Code, Type, Message string
+}
+
+func (e *ResponsesStreamFailure) Error() string {
+	return "responses stream failed: " + e.reason()
+}
+
 func responsesStreamFailureReason(eventData []byte) string {
-	const generic = "upstream stream failed without error details"
-	if len(bytes.TrimSpace(eventData)) == 0 {
-		return generic
-	}
+	return parseResponsesStreamFailure(eventData).reason()
+}
+
+func parseResponsesStreamFailure(eventData []byte) *ResponsesStreamFailure {
 	var raw struct {
 		Type     string                `json:"type"`
 		Code     ResponsesErrorCode    `json:"code,omitempty"`
@@ -1914,7 +1916,7 @@ func responsesStreamFailureReason(eventData []byte) string {
 		} `json:"response,omitempty"`
 	}
 	if err := json.Unmarshal(eventData, &raw); err != nil {
-		return generic
+		return &ResponsesStreamFailure{}
 	}
 	// Prefer the nested error carried on the response envelope for events that
 	// normally wrap one (response.failed / response.completed); a bare "error"
@@ -1933,29 +1935,30 @@ func responsesStreamFailureReason(eventData []byte) string {
 	// Flattened top-level code/message as the fallback when no nested error
 	// object (or an empty one) is present.
 	if detail == nil || (detail.Message == "" && detail.Code == "" && detail.Type == "") {
-		flat := &responsesStreamError{Code: raw.Code, Message: raw.Message}
-		if detail != nil {
-			flat.Type = detail.Type
-		}
-		detail = flat
+		detail = &responsesStreamError{Code: raw.Code, Message: raw.Message}
 	}
+	return &ResponsesStreamFailure{
+		Code: strings.TrimSpace(string(detail.Code)), Type: strings.TrimSpace(detail.Type), Message: strings.TrimSpace(detail.Message),
+	}
+}
+
+func (e *ResponsesStreamFailure) reason() string {
 	// Preserve every piece of the upstream reason (message plus code/type when
 	// present) so the failure is diagnosable. pack-1128 审查 P2：此处不打码——
 	// 这段 reason 会烤进 error 本体经 attempts.Msg/relayLogs.Error 落库，本地/管理端
 	// 按拍板必须原样；回下游客户端的打码由唯一出口 clientSafeUpstreamMessage 统一做。
 	var parts []string
-	if msg := strings.TrimSpace(detail.Message); msg != "" {
-		parts = append(parts, msg)
+	if e.Message != "" {
+		parts = append(parts, e.Message)
 	}
-	if code := strings.TrimSpace(string(detail.Code)); code != "" {
-		parts = append(parts, "code: "+code)
+	if e.Code != "" {
+		parts = append(parts, "code: "+e.Code)
 	}
-	if typ := strings.TrimSpace(detail.Type); typ != "" {
-		parts = append(parts, "type: "+typ)
+	if e.Type != "" {
+		parts = append(parts, "type: "+e.Type)
 	}
-	reason := strings.Join(parts, ", ")
-	if reason == "" {
-		return generic
+	if len(parts) == 0 {
+		return "upstream stream failed without error details"
 	}
-	return reason
+	return strings.Join(parts, ", ")
 }

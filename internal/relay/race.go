@@ -15,8 +15,10 @@ import (
 	"github.com/zhizhishu/octopus/internal/op"
 	"github.com/zhizhishu/octopus/internal/redact"
 	"github.com/zhizhishu/octopus/internal/relay/balancer"
+	"github.com/zhizhishu/octopus/internal/relay/requestaudit"
 	"github.com/zhizhishu/octopus/internal/transformer/model"
 	"github.com/zhizhishu/octopus/internal/transformer/outbound"
+	"github.com/zhizhishu/octopus/internal/utils/log"
 	"github.com/zhizhishu/octopus/internal/utils/safe"
 )
 
@@ -322,6 +324,32 @@ func runRaceContenders(
 	var winnerFound atomicBool
 	var wg sync.WaitGroup
 
+	// Snapshot the inbound plan and sample before a winner can replace the request.
+	policyReplay, requestModel := parentReq.policyReplay, parentReq.requestModel
+	var policySample func() []byte
+	if policyReplay != nil && parentReq.internalRequest != nil {
+		policySample = policyReplaySample(auditSampleOf(parentReq.internalRequest.RawRequest))
+	}
+	// round 4（Fusion 18:26）：候选被拒写**暂定项**——立即生效拦同内容新请求，
+	// 但竞速有人成功交付就撤销（内容本身被判可用，拒绝只是这一路上游的风控），
+	// 全败才转正。created 只认本波真正新建的那一代（同指纹老一代不归本波处置）。
+	var tentativeCreated atomicBool
+	var tentativeMu sync.Mutex
+	tentativeBlockID := ""
+	noteRefusal := func(err error, statusCode, channelID int, observedAt time.Time) {
+		blockID, created := policyReplay.noteDenialAtTentative(err, attemptStatusCode(statusCode, err), channelID, requestModel, policySample, observedAt)
+		if created {
+			// 同指纹一波只新建一代（第二条候选拒绝时 MarkTentativeAt 原样返回已有代，
+			// created=false）——所以这里拿到的就是本波唯一一代的 BlockID。
+			tentativeMu.Lock()
+			if tentativeBlockID == "" {
+				tentativeBlockID = blockID
+			}
+			tentativeMu.Unlock()
+			tentativeCreated.compareAndSwap(false, true)
+		}
+	}
+
 	for i := range contenders {
 		idx := i
 		contender := contenders[i]
@@ -576,12 +604,13 @@ func runRaceContenders(
 				probeAdapter := outbound.Get(contender.channel.Type)
 				probeErr := awaitRaceContent(racerCtx, resp, probeAdapter, wantsStream, raceContentBudget(firstTokenTimeout))
 				if probeErr != nil {
-					// Probe failure == this contender loses; close resources like any failure.
-					// Classify cancellation (a real winner canceled us) BEFORE self-cancel.
+					observedAt := time.Now()
+					// Snapshot cancellation before recording the refusal or cleaning up.
+					isCanceled := racerCtx.Err() != nil || raceCtx.Err() != nil
+					noteRefusal(probeErr, resp.StatusCode, contender.channel.ID, observedAt)
 					if resp.Body != nil {
 						_ = resp.Body.Close()
 					}
-					isCanceled := racerCtx.Err() != nil || raceCtx.Err() != nil
 					cleanedUp = true
 					finishAttempt()
 					racerCancel()
@@ -681,12 +710,14 @@ func runRaceContenders(
 			// （与 error_body_read.go 同一修口径）。
 			_ = unwrapResponseEncoding(resp)
 			body, _ := io.ReadAll(io.LimitReader(resp.Body, upstreamErrorBodyLimit))
+			observedAt := time.Now()
+			upErr := newUpstreamError(resp.StatusCode, body)
+			noteRefusal(upErr, resp.StatusCode, contender.channel.ID, observedAt)
 			_ = resp.Body.Close()
 			cleanedUp = true
 			ra.debugErrorBody(body)
 			finishAttempt()
 			racerCancel()
-			upErr := newUpstreamError(resp.StatusCode, body)
 			if d, ok := retryAfterFromHeader(resp.Header); ok {
 				upErr.retryAfter = d
 				upErr.hasRetryAfter = true
@@ -706,6 +737,30 @@ func runRaceContenders(
 			}
 		})
 	}
+
+	// round 4 波次结算：所有候选的真实结局都在 close 前落定（noteRefusal 先于结果入队），
+	// 所以 wg.Wait 之后撤销/转正不会漏掉迟到拒绝。赢家存在 = 内容被至少一路上游接受，
+	// 暂定项撤销；全败转正，到期仍按最早拒绝时间+10 分钟。
+	go func() {
+		wg.Wait()
+		if !tentativeCreated.get() || policyReplay == nil {
+			return
+		}
+		// SWE-2 19:25：撤销/转正都带本波新建那一代的 BlockID——前波晚结算时
+		// 若指纹已被解除/过期并由后波新建一代，代 ID 对不上就不动后波的条目。
+		tentativeMu.Lock()
+		blockID := tentativeBlockID
+		tentativeMu.Unlock()
+		if winnerFound.get() {
+			if requestaudit.PolicyReplay.RevokeTentative(policyReplay.userID, policyReplay.digest, blockID) {
+				log.Infof("policy replay: tentative race refusal revoked after winner delivery user_id=%d", policyReplay.userID)
+			}
+		} else {
+			if requestaudit.PolicyReplay.ConfirmTentative(policyReplay.userID, policyReplay.digest, blockID) {
+				log.Infof("policy replay: tentative race refusal confirmed after all contenders failed user_id=%d", policyReplay.userID)
+			}
+		}
+	}()
 
 	// Drain goroutine to ensure channel close after wg
 	go func() {
@@ -790,6 +845,9 @@ func runRaceContenders(
 
 		// Handle the response using existing handler immediately so stream has lowest latency
 		handleErr := winnerRA.executeWinnerResponse(winner.response, winner.outAdapter)
+		if handleErr != nil {
+			noteRefusal(handleErr, winner.statusCode, winner.channel.ID, time.Now())
+		}
 		if winner.finishAttempt != nil {
 			winner.finishAttempt()
 		}

@@ -11,6 +11,8 @@ import (
 	"github.com/zhizhishu/octopus/internal/op"
 	"github.com/zhizhishu/octopus/internal/relay/balancer"
 	"github.com/zhizhishu/octopus/internal/relay/errorjudge"
+	transformmodel "github.com/zhizhishu/octopus/internal/transformer/model"
+	"github.com/zhizhishu/octopus/internal/transformer/outbound/openai"
 	"github.com/zhizhishu/octopus/internal/utils/log"
 )
 
@@ -46,7 +48,7 @@ func failureEvidenceFromError(err error, statusCode int, upstreamAnswered bool, 
 	if errors.As(err, &upErr) && upErr != nil {
 		ev.StatusCode = upErr.StatusCode()
 		body := upErr.Body()
-		ev.Code = normalizeErrorCode(extractUpstreamErrorCode([]byte(body)))
+		ev.Code, ev.Type = upstreamErrorFields([]byte(body))
 		ev.Message = upstreamBodySummary(body)
 		if ev.ErrorText == "" {
 			ev.ErrorText = upErr.DetailedMessage()
@@ -60,15 +62,27 @@ func failureEvidenceFromError(err error, statusCode int, upstreamAnswered bool, 
 			ev.NonRescuable = true
 		}
 	}
-	if strings.Contains(ev.ErrorText, "responses stream failed:") || strings.Contains(ev.ErrorText, "stream_transform_error") {
+	var responsesErr *openai.ResponsesStreamFailure
+	if errors.As(err, &responsesErr) && responsesErr != nil {
 		ev.StreamError = true
-		if ev.StatusCode == 0 || ev.StatusCode >= 500 {
+		if ev.StatusCode >= 500 {
 			ev.StatusCode = 0
 		}
-		ev.Code = firstNonEmpty(extractStreamErrorField(ev.ErrorText, "code"), ev.Code)
-		ev.Type = extractStreamErrorField(ev.ErrorText, "type")
-		// An upstream error event is an explicit rejection, not proof that generation
-		// started; replay safety still comes from meaningful downstream commitment.
+		ev.Code, ev.Type = responsesErr.Code, responsesErr.Type
+		if responsesErr.Message != "" {
+			ev.Message = responsesErr.Message
+		} else {
+			ev.Message = "upstream stream failed without an error message"
+		}
+	}
+	var responseErr *transformmodel.ResponseError
+	if errors.As(err, &responseErr) && responseErr != nil {
+		ev.StreamError = responseErr.StatusCode == 0
+		if responseErr.StatusCode != 0 {
+			ev.StatusCode = responseErr.StatusCode
+		}
+		ev.Code, ev.Type = responseErr.Detail.Code, responseErr.Detail.Type
+		ev.Message = responseErr.Detail.Message
 	}
 	var frameErr *upstreamStreamFrameError
 	if errors.As(err, &frameErr) && frameErr != nil {
@@ -76,23 +90,8 @@ func failureEvidenceFromError(err error, statusCode int, upstreamAnswered bool, 
 		// 政策拒绝/请求形状错误进不了熔断，上游真故障才进。哨兵文案本身没有结构，
 		// 不从 ErrorText 猜。
 		ev.StreamError = true
-		payload := []byte(firstNonEmpty(frameErr.payload, frameErr.diagnostic))
-		ev.Code = firstNonEmpty(normalizeErrorCode(extractUpstreamErrorCode(payload)), ev.Code)
+		ev.Code, ev.Type = upstreamErrorFields([]byte(frameErr.payload))
 		ev.Message = upstreamBodySummary(firstNonEmpty(frameErr.payload, frameErr.diagnostic))
-		var typed struct {
-			Type string `json:"type"`
-		}
-		if err := json.Unmarshal(payload, &typed); err == nil {
-			ev.Type = typed.Type
-		}
-		var env struct {
-			Error struct {
-				Type string `json:"type"`
-			} `json:"error"`
-		}
-		if err := json.Unmarshal(payload, &env); err == nil && env.Error.Type != "" {
-			ev.Type = firstNonEmpty(env.Error.Type, ev.Type)
-		}
 	}
 	var failedTerm *upstreamStreamFailedTerminalError
 	if errors.As(err, &failedTerm) && failedTerm != nil {
@@ -104,18 +103,13 @@ func failureEvidenceFromError(err error, statusCode int, upstreamAnswered bool, 
 		// 政策类失败（content_policy_violation 等）因此不进熔断。
 		var doc struct {
 			Response struct {
-				Error struct {
-					Code    string `json:"code"`
-					Type    string `json:"type"`
-					Message string `json:"message"`
-				} `json:"error"`
+				Error json.RawMessage `json:"error"`
 			} `json:"response"`
 		}
 		if err := json.Unmarshal([]byte(failedTerm.payload), &doc); err == nil {
-			ev.Code = firstNonEmpty(normalizeErrorCode(doc.Response.Error.Code), ev.Code)
-			ev.Type = firstNonEmpty(doc.Response.Error.Type, ev.Type)
-			if doc.Response.Error.Message != "" {
-				ev.Message = upstreamBodySummary(doc.Response.Error.Message)
+			ev.Code, ev.Type = upstreamErrorFields(doc.Response.Error)
+			if message := extractUpstreamErrorMessage(doc.Response.Error); message != "" {
+				ev.Message = upstreamBodySummary(message)
 			}
 		}
 	}
@@ -171,20 +165,6 @@ func configuredContentPolicyTerms() []string {
 		}
 	}
 	return terms
-}
-
-func extractStreamErrorField(text, field string) string {
-	lower := strings.ToLower(text)
-	needle := strings.ToLower(field) + ": "
-	idx := strings.Index(lower, needle)
-	if idx < 0 {
-		return ""
-	}
-	value := text[idx+len(needle):]
-	if cut := strings.IndexAny(value, ",;\n"); cut >= 0 {
-		value = value[:cut]
-	}
-	return strings.TrimSpace(value)
 }
 
 func firstNonEmpty(values ...string) string {

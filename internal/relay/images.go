@@ -71,6 +71,9 @@ func ImagesHandler(endpoint string, c *gin.Context) {
 
 	contentType := c.GetHeader("Content-Type")
 	isMultipart := strings.Contains(strings.ToLower(contentType), "multipart/form-data")
+	// 同用户同内容重发本地拦截（next-1130 第 2 件）：正文已读进可重读缓存，指纹取完整
+	// 有序内容（multipart 哈希文件字节与对应字段）。拿不到完整内容就是 nil，沿原路径。
+	policyReplay := loadPolicyReplayPlanFromBodyCache(userID, apiKeyID, contentType, bc)
 
 	// 解析 requestModel 与 stream（严格模式：model 必填）
 	var (
@@ -257,6 +260,12 @@ runIterator:
 				continue
 			}
 
+			// 同用户同内容重发（next-1130 第 2 件）：这份内容还在上游政策拒绝的拦截期内，
+			// 本地直接收尾（不占闸门、不发业务字节、不问决策模型）。
+			if policyReplay.blockPolicyReplayPlain(c) {
+				return
+			}
+
 			// 风控审查在发包前执行；范围外不读正文，multipart 随原边界结构化提取。
 			if auditPlan.blocksChannel(ctx, channel.ID, auditSampleFromBodyCache(bc, boundary)) {
 				writeRequestAuditBlockedPlain(c)
@@ -368,6 +377,9 @@ runIterator:
 
 			// ====== 失败 ======
 			recordStatusCode := attemptStatusCode(statusCode, fwdErr)
+			// 同用户同内容重发（next-1130 第 2 件）：结构化上游政策拒绝抢在失败响应/换家
+			// 之前落表；普通 4xx/5xx 与客户端中断都不写。
+			policyReplay.noteDenial(fwdErr, recordStatusCode, channel.ID, requestModel, policyReplaySample(auditSampleFromBodyCache(bc)))
 			op.ChannelKeyRecordUse(usedKey, recordStatusCode, usedAt, 0)
 			span.End(model.AttemptFailed, recordStatusCode, auditErrorMessage(fwdErr))
 

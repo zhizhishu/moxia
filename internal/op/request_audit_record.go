@@ -71,6 +71,19 @@ func RequestAuditRecordList(ctx context.Context, f RequestAuditRecordListFilter)
 	return records, total, nil
 }
 
+// RequestAuditRecordCreate 插入一条审查/拦截记录。
+//
+// next-1130 第 2 件把「上游政策拒绝 / 重发拦截 / 管理员解除」三类事件也落在这一张表上
+// （字段见 model.RequestAuditRecord 的 Policy* 系列），relay 记账与管理员解除留痕共用
+// 这一个写入口，免得两边各拼一份 insert。
+func RequestAuditRecordCreate(ctx context.Context, rec model.RequestAuditRecord) error {
+	store := db.GetDB()
+	if store == nil {
+		return gorm.ErrInvalidDB
+	}
+	return store.WithContext(ctx).Create(&rec).Error
+}
+
 // RequestAuditCostDay 按天的审查调用聚合（next-1130 第 3 笔 + legacy 合成，Fusion 18:01 口径）。
 // rows 字段并集：openai/decisions 只计实际派发、local 计本地规则运行、config_incomplete
 // 只数 verdict=unaudited 且 reason 精确匹配的行（零调用零 tokens）；calls = openai+decisions。

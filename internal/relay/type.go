@@ -337,6 +337,12 @@ type relayRequest struct {
 	// ever read through the nil-safe accessors). A pointer keeps sync.Mutex out of the
 	// relayRequest struct itself so the racer shallow copy cannot copy a lock.
 	rescueClock *relayRescueClock
+
+	// policyReplay 是本请求的「同用户同内容重发本地拦截」快照（next-1130 第 2 件）：
+	// 用户 + 完整有序内容摘要。nil = 拿不到完整内容/没有用户身份，所有方法都是 no-op。
+	// 指针：各 racer 副本与救援重跑都继承同一份（同一请求的同一份内容），
+	// 它们只读不写，表本身在 requestaudit.PolicyReplay 里带锁。
+	policyReplay *policyReplayPlan
 }
 
 // relayAttempt 尝试级上下文

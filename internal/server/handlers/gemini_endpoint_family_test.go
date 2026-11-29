@@ -9,11 +9,13 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/gin-gonic/gin"
+
 	"github.com/zhizhishu/octopus/internal/db"
 	"github.com/zhizhishu/octopus/internal/model"
 	"github.com/zhizhishu/octopus/internal/op"
+	"github.com/zhizhishu/octopus/internal/relay/requestaudit"
 	"github.com/zhizhishu/octopus/internal/transformer/outbound"
-	"github.com/gin-gonic/gin"
 )
 
 // TestGeminiAllowedModelsReturnsAllChannelTypes guards the inbound Gemini
@@ -105,6 +107,8 @@ func TestGeminiAllowedModelsReturnsAllChannelTypes(t *testing.T) {
 
 func setupGeminiModelsDB(t *testing.T) context.Context {
 	t.Helper()
+	requestaudit.PolicyReplay.Reset()
+	t.Cleanup(requestaudit.PolicyReplay.Reset)
 	if err := db.InitDB("sqlite", filepath.Join(t.TempDir(), "octopus.db"), false); err != nil {
 		t.Fatalf("init db: %v", err)
 	}
