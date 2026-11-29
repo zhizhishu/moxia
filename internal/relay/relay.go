@@ -19,7 +19,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/tmaxmax/go-sse"
-	"github.com/zhizhishu/octopus/internal/client"
 	"github.com/zhizhishu/octopus/internal/helper"
 	dbmodel "github.com/zhizhishu/octopus/internal/model"
 	"github.com/zhizhishu/octopus/internal/op"
@@ -1587,145 +1586,37 @@ func (ra *relayAttempt) forward(span *balancer.AttemptSpan) (int, error) {
 		log.Infof("anthropic stream request for channel %s model %s will use non-stream upstream and re-emit SSE", ra.channel.Name, ra.internalRequest.Model)
 	}
 
-retryWithAdapter:
-
-	originalStream := ra.internalRequest.Stream
-	originalPreviousResponseID := ra.internalRequest.PreviousResponseID
-	originalMessages := append([]model.Message(nil), ra.internalRequest.Messages...)
-	originalResponsesInputRaw := cloneRawJSONMessage(ra.internalRequest.ResponsesInputRaw)
-	// Capture the current top-level instructions verbatim (a *string): nil stays nil and
-	// suppressCodexHoistedContext's non-nil "" sentinel stays non-nil. Rolled back after
-	// TransformRequest like the other originals, so a goto re-entry and the next attempt
-	// both rebuild from the ORIGINAL instructions rather than a prior pass's placeholders.
-	originalResponsesInstructions := ra.internalRequest.ResponsesInstructions
-	// Capture Stop verbatim for the same reason as instructions: applyInboundRedaction
-	// REPLACES internalRequest.Stop with a freshly built (redacted) value, and
-	// internalRequest is shared across attempts (every relayAttempt embeds the same
-	// *relayRequest). Without this rollback, a retry would re-scan the previous pass's
-	// placeholders: the worker protects an existing token instead of re-tokenizing the
-	// original text, so the real stop sequence can never come back — a silent
-	// behaviour change where the client's stop sequences stop truncating.
-	originalStop := ra.internalRequest.Stop
-	forwardedPreviousResponseID := originalPreviousResponseID
-	if dropResponsesSessionCursor {
-		if originalPreviousResponseID != nil && ra.shouldBridgePlainResponsesCodexHistory() {
-			ra.applyPlainResponsesCodexHistoryForPreviousResponseID(*originalPreviousResponseID)
-		}
-		ra.internalRequest.PreviousResponseID = nil
-		forwardedPreviousResponseID = nil
-	} else {
-		ra.prepareResponsesSessionCursor(outAdapter)
-		forwardedPreviousResponseID = ra.internalRequest.PreviousResponseID
-	}
-	if dropResponsesEncryptedContent {
-		stripResponsesEncryptedContent(ra.internalRequest)
-	} else {
-		ra.prepareResponsesEncryptedContent(outAdapter)
-		// Blunt strips above are all-or-nothing: dropResponsesEncryptedContent nukes every
-		// reasoning signature and prepareResponsesEncryptedContent rebuilds from stored
-		// state. Neither knows WHICH ciphertext an upstream already refused, so a poisoned
-		// one comes back every turn. Strip just the remembered rejects here, after the
-		// rebuild, so a continuation keeps the reasoning context it can still use.
-		if rejected := knownRejectedResponsesEncryptedDigests(ra.encryptedRejectSessionKey()); len(rejected) > 0 {
-			if stripResponsesEncryptedContentMatching(ra.internalRequest, rejected) {
-				log.Infof("stripped previously rejected encrypted reasoning content for this session on channel %s", ra.channel.Name)
-			}
-		}
-	}
-	// 凭据脱敏（调用端侧模块）: 排序契约 — 必须在【所有历史并入点】（applyTransformOptions 的
-	// chat/Anthropic 桥、dropResponsesSessionCursor 分支的 Codex 桥、prepareResponsesSessionCursor
-	// 的 chat-sourced 游标 graft、以及上面的 encrypted-content 处理）之后、出站 TransformRequest
-	// 之前调用，用当次渠道 flags 扫描客户端原样字节 (RawRequest)，把 Messages/ResponsesInstructions/
-	// ResponsesInputRaw 换成占位符——这样并入的历史文字也一并被扫，且之后的 TransformRequest
-	// 构建出的 body 自然携占位符。session 挂在 attempt 上, 每次尝试独立; 失败即 attempt 显式
-	// 失败 (fail-closed), 绝不裸发原文。
-	if err := ra.applyInboundRedaction(); err != nil {
-		return 0, err
-	}
-	forceResponsesStreamUpstream := ra.shouldForceOpenAIResponsesStreamUpstream(outAdapter) && !forceNonStreamUpstream
-	forceAnthropicStreamUpstream := ra.shouldForceAnthropicStreamUpstream() && !forceNonStreamUpstream
-	if forceResponsesStreamUpstream || forceAnthropicStreamUpstream {
-		stream := true
-		ra.internalRequest.Stream = &stream
-	} else if forceNonStreamUpstream {
-		stream := false
-		ra.internalRequest.Stream = &stream
-	}
-	if ra.shouldBridgeImageGenerationToImages() {
-		ra.internalRequest.Stream = originalStream
-		return ra.forwardImageGenerationViaImages(ctx, func(upstreamPath string) {
-			if upstreamPath == "" || span == nil {
-				return
-			}
-			if len(upstreamPaths) == 0 || upstreamPaths[len(upstreamPaths)-1] != upstreamPath {
+	var recordAttemptPath func(string)
+	if span != nil {
+		recordAttemptPath = func(upstreamPath string) {
+			if upstreamPath != "" && (len(upstreamPaths) == 0 || upstreamPaths[len(upstreamPaths)-1] != upstreamPath) {
 				upstreamPaths = append(upstreamPaths, upstreamPath)
 			}
 			span.SetUpstreamPath(strings.Join(upstreamPaths, " -> "))
-		})
+		}
 	}
 
-	// A rebuilt responses->chat history is stored un-normalized (pending tool_calls kept for
-	// future turns); enforce the chat tool-call pairing invariant here, on the wire copy only.
-	// originalMessages (captured above) is restored after TransformRequest, so the re-recorded
-	// transcript keeps the full history.
-	if ra.chatHistoryRebuilt {
-		ra.internalRequest.Messages = normalizeChatToolCallPairing(ra.internalRequest.Messages)
-	}
-
-	// 自定义渠道的嵌入适配器看到这个标记就不再拼接 /v1/embeddings。
-	// 只包住这一次 TransformRequest，下一跳渠道不会继承。
-	previousVerbatim := ra.internalRequest.TransformOptions.VerbatimUpstreamURL
-	ra.internalRequest.TransformOptions.VerbatimUpstreamURL = ra.channel.Type == outbound.OutboundTypeCustomOpenAIChat
-	// 构建出站请求
-	outboundRequest, err := outAdapter.TransformRequest(
-		ctx,
-		ra.internalRequest,
-		ra.outboundBaseURL(),
-		ra.usedKey.ChannelKey,
-	)
-	ra.internalRequest.Stream = originalStream
-	ra.internalRequest.PreviousResponseID = originalPreviousResponseID
-	ra.internalRequest.Messages = originalMessages
-	ra.internalRequest.ResponsesInputRaw = originalResponsesInputRaw
-	ra.internalRequest.ResponsesInstructions = originalResponsesInstructions
-	ra.internalRequest.Stop = originalStop
-	ra.internalRequest.TransformOptions.VerbatimUpstreamURL = previousVerbatim
+retryWithAdapter:
+	prepared, err := ra.prepareOutboundAttempt(ctx, outAdapter, &outboundRetryOptions{
+		dropResponsesSessionCursor:    dropResponsesSessionCursor,
+		dropResponsesEncryptedContent: dropResponsesEncryptedContent,
+		forceNonStreamUpstream:        forceNonStreamUpstream,
+	}, recordAttemptPath)
 	if err != nil {
-		log.Warnf("failed to create request: %v", err.Error())
-		return 0, fmt.Errorf("failed to create request: %w", err)
-	}
-	if outboundRequest != nil && outboundRequest.URL != nil && span != nil {
-		upstreamPath := outboundRequest.URL.EscapedPath()
-		if upstreamPath == "" {
-			upstreamPath = outboundRequest.URL.Path
-		}
-		if upstreamPath != "" && (len(upstreamPaths) == 0 || upstreamPaths[len(upstreamPaths)-1] != upstreamPath) {
-			upstreamPaths = append(upstreamPaths, upstreamPath)
-		}
-		span.SetUpstreamPath(strings.Join(upstreamPaths, " -> "))
-	}
-
-	// Apply the same body override contract used by synthetic channel tests.
-	if err := ApplyParamOverride(outboundRequest, ra.channel.ParamOverride); err != nil {
 		return 0, err
 	}
-
-	// 真实出站请求体快照（开关控制，默认关）。位置必须在 ApplyParamOverride
-	// 之后：只有那之后的字节才是真正写给上游的内容。RequestContent 记的是
-	// 内部结构还原后的假象，排查"我们到底发了什么参数"时会被它误导。
-	if upstreamRequestBodyLogEnabled() {
-		snapshot, snapErr := snapshotOutboundRequestBody(outboundRequest)
-		if snapErr != nil {
-			// Body 已被消费掉一部分，继续发就是残缺请求体——按尝试失败处理，走换家。
-			return 0, snapErr
-		}
-		if len(snapshot) > 0 {
-			ra.metrics.SetUpstreamRequestBody(snapshot)
-		}
+	if prepared.bridgeImages {
+		return ra.forwardImageGenerationViaImages(ctx, func(upstreamPath string) {
+			if upstreamPath != "" && recordAttemptPath != nil {
+				recordAttemptPath(upstreamPath)
+			}
+		})
 	}
-
-	// 复制请求头
-	ra.copyHeaders(outboundRequest)
+	originalStream := prepared.originalStream
+	forwardedPreviousResponseID := prepared.forwardedPreviousResponseID
+	forceResponsesStreamUpstream := prepared.forceResponsesStreamUpstream
+	forceAnthropicStreamUpstream := prepared.forceAnthropicStreamUpstream
+	outboundRequest := prepared.request
 
 	// 发送请求
 	// keepalive 注入的是 SSE 心跳，只有【下游客户端】收流式时才可注入（否则污染非流式响应）。
@@ -2145,23 +2036,13 @@ func cloneRawJSONMessages(items []json.RawMessage) []json.RawMessage {
 	return out
 }
 
+// outboundBaseURL 保留方法形态给既有调用点（image_generation_bridge 等）；
+// 实现已收拢到 outbound_request.go 的 channelOutboundBaseURL，规则一字不动。
 func (ra *relayAttempt) outboundBaseURL() string {
-	if ra == nil || ra.channel == nil {
+	if ra == nil {
 		return ""
 	}
-	// 自定义渠道（type 6）的地址是最终请求地址：不拼聊天路径，也不拼嵌入路径。
-	// 绝对地址覆盖（ParseEndpointOverride）仍然生效。嵌入判断留在这个分支里面，
-	// 这样「勾了 embeddings 且配了绝对嵌入地址」不会被聊天地址盖掉。
-	if ra.channel.Type == outbound.OutboundTypeCustomOpenAIChat {
-		embedding := ra.internalRequest != nil && ra.internalRequest.IsEmbeddingRequest()
-		return ra.channel.VerbatimRequestBaseURL(embedding)
-	}
-	// 🔴 嵌入判断必须在其它渠道类型判断**之前**：否则一个勾了 embeddings、
-	// 又配了 openai_embeddings_path 的渠道会把嵌入请求打到聊天地址上。
-	if ra.internalRequest != nil && ra.internalRequest.IsEmbeddingRequest() {
-		return ra.channel.GetOpenAIEmbeddingsBaseUrl()
-	}
-	return ra.channel.GetBaseUrl()
+	return channelOutboundBaseURL(ra.channel, ra.internalRequest)
 }
 
 // outboundAdapterFor 选出本次尝试的出站适配器。
@@ -2852,20 +2733,7 @@ func (ra *relayAttempt) sendRequestObserved(req *http.Request) (*http.Response, 
 }
 
 func (ra *relayAttempt) sendRequest(req *http.Request) (*http.Response, error) {
-	lowercaseAnthropicCLIHeaderNames(req.Header)
-	// A channel that presents a CLI identity dresses the TLS face to match the headers
-	// it already sends: an Anthropic channel wears the Claude Code face, a Responses
-	// channel the codex rustls face, and a Chat channel whatever its cloak shape asked
-	// for. Generic channels keep the path-based default.
-	//
-	// The face is decided by identity, never by transport, so it is applied here and
-	// honoured downstream even when the channel reaches the upstream through a proxy:
-	// the handshake is tunnelled through that proxy rather than dropped.
-	//
-	if face := ra.outboundTLSFace(); face != "" {
-		req = req.WithContext(client.WithTLSFace(req.Context(), face))
-	}
-	httpClient, err := helper.ChannelHttpClientContext(req.Context(), ra.channel)
+	req, httpClient, err := prepareOutboundHTTPClient(req, ra.channel, ra.outboundTLSFace())
 	if err != nil {
 		log.Warnf("failed to get http client: %v", err)
 		return nil, err
