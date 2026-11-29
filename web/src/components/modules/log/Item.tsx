@@ -61,15 +61,17 @@ import {
 import { useAuthStore } from '@/api/endpoints/user';
 
 /**
- * 敏感信息（API Key 名等）打码开关。默认打码，点筛选栏的眼睛才显形——
- * 截图/录屏给人看时不漏密钥名。state 放这里，筛选栏（index.tsx）控制开关。
+ * 敏感信息（API Key 名等）显形开关。默认原样可见（Hark 11-28 12:05：本地日志/
+ * 审计/管理端一律原样，管理员要能审计下游用户用的是哪把 Key）；点筛选栏的
+ * 眼睛可临时打码——截图/录屏给人看时不漏密钥名。state 放这里，筛选栏
+ * （index.tsx）控制开关。
  */
 interface SensitiveState {
     sensitiveVisible: boolean;
     setSensitiveVisible: (visible: boolean) => void;
 }
 export const useSensitiveStore = create<SensitiveState>((set) => ({
-    sensitiveVisible: false,
+    sensitiveVisible: true,
     setSensitiveVisible: (sensitiveVisible) => set({ sensitiveVisible }),
 }));
 
