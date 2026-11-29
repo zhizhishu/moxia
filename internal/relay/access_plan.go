@@ -17,6 +17,14 @@ type routeGroupResult struct {
 	AccessPlan      *dbmodel.AccessPlan
 	AccessRouteRule *dbmodel.AccessRouteRule
 	AccessRouteUsed bool
+	// PlanMembersOnly 表示这次请求的方案是 Key **显式持有**的档（见
+	// op.AccessPlanExplicitlyHeldByKey）：候选池被钉死在这一档的成员里。
+	//
+	// 档内没有这个模型 = 404，档内有模型但没有可用成员渠道 = 503；档内候选全失败也绝不
+	// 回落到全站模型池（shouldReturnToOriginalGroup 在这个标记为真时一律拒绝）。
+	// 没有显式持有（空绑定推导出来的主人主档 / 站点默认）不置这个标记：那条路径是兜底，
+	// 收窄成硬边界会把所有未显式授权的存量请求打成 404。
+	PlanMembersOnly bool
 }
 
 func selectRouteGroup(c *gin.Context, apiKeyID int, requestModel string, aliases ...string) (routeGroupResult, int, string, error) {
@@ -26,14 +34,25 @@ func selectRouteGroup(c *gin.Context, apiKeyID int, requestModel string, aliases
 		return routeGroupResult{}, http.StatusForbidden, err.Error(), err
 	}
 
+	// 这一档是不是「显式授权范围内的候选池」：是的话首发路由只在档内成员里选。
+	planMembersOnly := false
+	if plan != nil {
+		held, heldErr := op.AccessPlanExplicitlyHeldByKey(apiKeyID, plan.ID, ctx)
+		if heldErr != nil {
+			return routeGroupResult{}, http.StatusInternalServerError, heldErr.Error(), heldErr
+		}
+		planMembersOnly = held
+	}
+
 	var rule *dbmodel.AccessRouteRule
 	for _, candidate := range routeModelCandidates(requestModel, aliases...) {
+		exact := strings.EqualFold(strings.TrimSpace(candidate), strings.TrimSpace(requestModel))
 		if plan != nil {
 			group, matchedRule, ok, err := op.AccessPlanGroupForModel(plan, candidate, ctx)
 			if err != nil {
 				return routeGroupResult{}, http.StatusInternalServerError, err.Error(), err
 			}
-			if matchedRule != nil && strings.EqualFold(strings.TrimSpace(candidate), strings.TrimSpace(requestModel)) {
+			if matchedRule != nil && exact {
 				rule = matchedRule
 			}
 			if ok {
@@ -42,11 +61,24 @@ func selectRouteGroup(c *gin.Context, apiKeyID int, requestModel string, aliases
 					AccessPlan:      plan,
 					AccessRouteRule: matchedRule,
 					AccessRouteUsed: true,
+					PlanMembersOnly: planMembersOnly,
 				}, 0, "", nil
 			}
-			if strings.EqualFold(strings.TrimSpace(candidate), strings.TrimSpace(requestModel)) && matchedRule != nil && matchedRule.FallbackMode == dbmodel.AccessRouteFallbackNone {
-				return routeGroupResult{}, http.StatusServiceUnavailable, "no available channel", nil
+			// 档内有这条模型的规则但没有可用成员渠道：503。显式持有的档一律如此
+			//（档外渠道不许进来充数）；非严格模式下只有 fallback_mode=none 才停在这里，
+			// 其余模式沿用「回落到模型池」的既有语义。
+			if matchedRule != nil && (planMembersOnly || (exact && matchedRule.FallbackMode == dbmodel.AccessRouteFallbackNone)) {
+				return routeGroupResult{
+					AccessPlan:      plan,
+					AccessRouteRule: matchedRule,
+					AccessRouteUsed: true,
+					PlanMembersOnly: planMembersOnly,
+				}, http.StatusServiceUnavailable, "no available channel", nil
 			}
+		}
+		if planMembersOnly {
+			// 显式持有的档是硬边界：档内没有这个模型，不许拿全站模型池顶上。
+			continue
 		}
 
 		group, err := op.GroupGetEnabledMap(candidate, ctx)
@@ -135,6 +167,11 @@ func resolveRequestAccessPlan(c *gin.Context, apiKeyID int) (*dbmodel.AccessPlan
 // fully down). This mirrors the selection-time behaviour in selectRouteGroup, which
 // already falls through to the pool for any non-"none" mode. Only "none" opts out.
 func shouldReturnToOriginalGroup(routeResult routeGroupResult, alreadyTried bool) bool {
+	// 档内回退永不跨档：显式持有的档失败后，模型池里的档外渠道一次都不许试——
+	// 否则「VIP 的请求只在 VIP 成员里跑」这条边界被一次失败的回退直接绕过去。
+	if routeResult.PlanMembersOnly {
+		return false
+	}
 	return !alreadyTried &&
 		routeResult.AccessRouteUsed &&
 		routeResult.AccessRouteRule != nil &&
