@@ -6,19 +6,23 @@ const { load } = require('./load-typescript.cjs');
 
 const draft = () => load('src/components/modules/risk-audit/channel-draft.ts');
 
-test('switching channel keeps model only when the new channel also offers it', () => {
-    const { pickChannelDraft } = draft();
-    const cur = { channel_id: 1, model: 'glm-4.6' };
-    // 新渠道没有同名模型 → 清空
-    assert.deepEqual(pickChannelDraft(cur, 2, ['omni-moderation-latest']), { channel_id: 2, model: '' });
-    // 新渠道有同名模型 → 保留
-    assert.deepEqual(pickChannelDraft(cur, 2, ['glm-4.6', 'other']), { channel_id: 2, model: 'glm-4.6' });
+test('switching channel clears the selected model even when both channels offer it', () => {
+    const { pickChannelDraft, shouldPersist } = draft();
+    const current = { channel_id: 1, model: 'glm-4.6' };
+    for (const newChannel of [
+        { id: 2, models: ['omni-moderation-latest'] },
+        { id: 3, models: ['glm-4.6', 'other'] },
+    ]) {
+        const next = { ...current, ...pickChannelDraft(newChannel.id) };
+        assert.deepEqual(next, { channel_id: newChannel.id, model: '' }, `new channel models: ${newChannel.models}`);
+        assert.equal(shouldPersist(next), false);
+    }
 });
 
 test('half-filled pick must NOT persist; complete pick must persist', () => {
     const { shouldPersist, pickChannelDraft } = draft();
     // 首次打开 OpenAI：渠道已选、模型空 → 不持久化（这是上轮卡死点）
-    const first = pickChannelDraft({ channel_id: 0, model: '' }, 2, ['omni-moderation-latest']);
+    const first = pickChannelDraft(2);
     assert.equal(shouldPersist(first), false, 'channel-only must stay a draft');
     // 模型再选上 → 持久化
     assert.equal(shouldPersist({ channel_id: 2, model: 'omni-moderation-latest' }), true);

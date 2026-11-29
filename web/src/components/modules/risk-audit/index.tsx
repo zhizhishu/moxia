@@ -26,7 +26,7 @@ import { Switch } from '@/components/ui/switch';
 import { getSelectedChannelModels } from '@/components/modules/channel/channel-utils';
 import { HelpTip, Pill, btn, btnPrimary } from '@/components/modules/user/components/ui-bits';
 import { cn } from '@/lib/utils';
-import { pickChannelDraft, pickModelDraft, shouldPersist, type MethodPick } from './channel-draft';
+import { pickChannelDraft, pickModelDraft, shouldPersist } from './channel-draft';
 import { ChannelMultiSelect } from './channel-multiselect';
 import { RuleDialog } from './rule-dialog';
 
@@ -214,17 +214,8 @@ export function RiskAudit() {
     };
 
     const pickChannel = (value: string) => {
-        const id = Number(value) || 0;
-        const channel = channels.find((item) => item.id === id);
-        const models = channel
-            ? [...new Set([(channel.probe_model ?? '').trim(), ...getSelectedChannelModels(channel)].filter(Boolean))]
-            : [];
-        // 换渠道清空模型（用户 11-28 14:21），只更新草稿不持久化（Fusion 16:20 高-3）：
-        // 半填值落库会被前后端校验双打回、下拉随回退消失；选齐模型那一刻才保存。
-        const pick = pickChannelDraft({ channel_id: draft.channel_id, model: draft.model }, id, models);
-        const next = { ...draft, channel_id: pick.channel_id, model: pick.model };
-        if (shouldPersist(pick)) saveConfig(next);
-        else setDraft(next);
+        // 换渠道只更新草稿；重新选齐模型后才保存。
+        setDraft({ ...draft, ...pickChannelDraft(Number(value) || 0) });
     };
 
     // OpenAI 方法：换渠道/选模型先更新草稿，选齐才持久化（Fusion 16:20 高-3）——
@@ -238,14 +229,8 @@ export function RiskAudit() {
         else setDraft(next);
     };
     const pickOpenAIChannel = (value: string) => {
-        const id = Number(value) || 0;
-        const channel = channels.find((item) => item.id === id);
-        const models = channel
-            ? [...new Set([(channel.probe_model ?? '').trim(), ...getSelectedChannelModels(channel)].filter(Boolean))]
-            : [];
-        const current = draft.openai ?? { channel_id: 0, model: '', category_thresholds: {} };
-        const pick = pickChannelDraft(current, id, models);
-        mutateOpenAI(pick);
+        const current = draft.openai ?? { category_thresholds: {} };
+        setDraft({ ...draft, openai: { ...current, ...pickChannelDraft(Number(value) || 0) } });
     };
     const toggleOpenAI = (on: boolean) => {
         if (on) {

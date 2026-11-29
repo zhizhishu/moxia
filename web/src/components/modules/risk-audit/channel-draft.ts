@@ -6,10 +6,9 @@
 
 export type MethodPick = { channel_id: number; model: string };
 
-/** 换渠道的结果：模型只在「新渠道也有同名模型」时保留，否则清空等人工再选。 */
-export function pickChannelDraft(current: MethodPick, channelID: number, channelModels: string[]): MethodPick {
-    const model = channelModels.includes(current.model) ? current.model : '';
-    return { channel_id: channelID, model };
+/** 换渠道一律清空模型，即使新渠道也有同名模型。 */
+export function pickChannelDraft(channelID: number): MethodPick {
+    return { channel_id: channelID, model: '' };
 }
 
 /** 选模型的结果：原样采用（模型候选本来就来自己选渠道）。 */
