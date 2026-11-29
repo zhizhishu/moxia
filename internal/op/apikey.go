@@ -90,11 +90,9 @@ func APIKeyUpdate(key *model.APIKey, actor model.User, ctx context.Context) erro
 	key.RevokedAt = existing.RevokedAt
 	key.Note = existing.Note
 	if !actor.IsAdmin() {
+		// 普通用户只能改自己 Key 的展示类字段：归属一律沿用原值。
+		// （风控审查的旧字段已在 next-1129b 退役：请求体里带了也不会落库，静默不生效。）
 		key.UserID = existing.UserID
-		// 风控审查开关 / 阈值是管理员的活（只在风控审查页改）：普通用户的请求里带了也一律
-		// 忽略，保留库里原值——静默不生效、不报错，老客户端/普通用户弹窗照常保存其它字段。
-		key.RequestAudit = existing.RequestAudit
-		key.RequestAuditThreshold = existing.RequestAuditThreshold
 	} else if key.UserID <= 0 {
 		key.UserID = existing.UserID
 	}

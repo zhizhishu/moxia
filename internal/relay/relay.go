@@ -90,11 +90,14 @@ func handlerImpl(inboundType inbound.InboundType, c *gin.Context, testChannel *d
 	apiKeyID := c.GetInt("api_key_id")
 	userID := c.GetInt("user_id")
 
-	// 发上游前决策模型风控审查（feat/request-audit）：默认全关，仅当下游 key 开了
-	// request_audit 且全局配置启用时执行；内部零开销短路。命中 block → 400 拦截；
-	// warn 只记日志；审查自身失败/超时 fail-open 放行并记「未审查」。
-	if internalTestChannelNil(testChannel) && maybeAuditRequest(c, apiKeyID, internalRequest.RawRequest) {
-		return
+	// 发上游前决策模型风控审查（feat/request-audit / next-1129b）：设置读一次就是本请求的
+	// 审查快照（范围三档：关闭 / 全局 / 指定渠道）。判断点不在选路前，而是在下面每个
+	// **实际候选业务渠道确定之后、发包之前**——业务渠道 ID 才决定这一笔要不要审，所以
+	// 救援从未指定渠道换到指定渠道时会在这里首次触发审查。内部测试请求（渠道测试/模型
+	// 检测）不审查：检测题目必须原样到达上游。
+	var requestAudit *requestAuditPlan
+	if internalTestChannelNil(testChannel) {
+		requestAudit = loadRequestAuditPlan(c.Request.Context(), apiKeyID)
 	}
 	clientSession := deriveManagedClientSessionInfo(c.Request.Header, internalRequest)
 	clientSessionKey := clientSession.Key
@@ -580,6 +583,14 @@ attemptChannels:
 				}
 			}
 
+			// 竞速一波发包前统一判一次风控审查：任一参赛渠道在范围内即审（同一请求只问一次
+			// 决策模型），命中 block 则整轮终止、零业务发包——绝不能让另一路先发出去。
+			// 与串行路径同一时机：候选确定之后、闸门占位/封口与发包之前。
+			if requestAudit.blocksAnyChannel(c.Request.Context(), contenders, auditSampleOf(internalRequest.RawRequest)) {
+				writeRequestAuditBlocked(c, inboundType, requestModel)
+				return
+			}
+
 			raceStartedAt := time.Now()
 			requestState.startRound(channel.Name, item.ModelName)
 			endAttempt := beginControlledAttempt()
@@ -682,6 +693,15 @@ attemptChannels:
 			capabilityKey := routingCapabilityKey(internalRequest, channel)
 			if !channel.DisableCircuitBreaker && iter.SkipCircuitBreakScoped(channel.ID, usedKey.ID, channel.Name, requestEndpoint, capabilityKey) {
 				continue
+			}
+
+			// 风控审查（next-1129b）：候选业务渠道已确定、还没发包（渠道闸门预占/封口、
+			// 熔断与失败记账全在 attempt() 里）之前判一次。范围外零开销；同一请求复用同一份
+			// 结论，所以换 Key / 换渠道 / 救援换家都不会再问一次决策模型。命中 block 直接
+			// 结束请求：不换渠道、不再发任何业务字节。
+			if requestAudit.blocksChannel(c.Request.Context(), channel.ID, auditSampleOf(internalRequest.RawRequest)) {
+				writeRequestAuditBlocked(c, inboundType, requestModel)
+				return
 			}
 
 			log.Infof("request model %s, mode: %d, forwarding to channel: %s model: %s (attempt %d/%d, key %d/%d, sticky=%t)",

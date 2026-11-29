@@ -48,6 +48,10 @@ export type RequestAuditConfig = {
     threshold: number;
     /** 每天审查上限，0 = 不限（后端暂无字段）。 */
     daily_cap: number;
+    /** 审查范围：off 关闭 / global 全局 / channels 指定渠道（缺省按 off，与后端同口径）。 */
+    scope: 'off' | 'global' | 'channels';
+    /** 范围=channels 时要审的业务渠道 ID。 */
+    channel_ids: number[];
 };
 
 export function blankRequestAuditRule(index = 1): RequestAuditRule {
@@ -62,7 +66,7 @@ export function blankRequestAuditRule(index = 1): RequestAuditRule {
 }
 
 export function blankRequestAuditConfig(): RequestAuditConfig {
-    return { enabled: false, channel_id: 0, rules: [], model: '', threshold: 0, daily_cap: 0 };
+    return { enabled: false, channel_id: 0, rules: [], model: '', threshold: 0, daily_cap: 0, scope: 'off', channel_ids: [] };
 }
 
 function finiteOr(value: unknown, fallback: number): number {
@@ -113,6 +117,8 @@ export function parseRequestAuditConfig(raw: string): { config: RequestAuditConf
             model: typeof record.model === 'string' ? record.model : '',
             threshold: finiteOr(record.threshold, 0),
             daily_cap: finiteOr(record.daily_cap, 0),
+            scope: record.scope === 'global' || record.scope === 'channels' ? record.scope : 'off',
+            channel_ids: Array.isArray(record.channel_ids) ? record.channel_ids.filter((id): id is number => typeof id === 'number' && id > 0) : [],
         },
         error: null,
     };
@@ -126,6 +132,8 @@ export function serializeRequestAuditConfig(config: RequestAuditConfig): string 
         model: config.model,
         threshold: config.threshold,
         daily_cap: config.daily_cap,
+        scope: config.scope,
+        channel_ids: config.channel_ids,
         rules: config.rules.map((rule) => ({
             id: rule.id.trim(),
             name: rule.name.trim(),

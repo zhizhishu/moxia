@@ -78,11 +78,6 @@ func createAPIKey(c *gin.Context) {
 	req.Guest = false
 	req.RevokedAt = 0
 	req.Note = ""
-	// 风控审查开关 / 阈值同属管理员：普通用户建 Key 时带了也当没带（新 Key 默认不审查）。
-	if !actor.IsAdmin() {
-		req.RequestAudit = false
-		req.RequestAuditThreshold = 0
-	}
 	req.APIKey = auth.GenerateAPIKey()
 	if err := op.APIKeyCreate(&req, c.Request.Context()); err != nil {
 		resp.Error(c, http.StatusInternalServerError, err.Error())
@@ -145,23 +140,15 @@ func updateAPIKey(c *gin.Context) {
 	respondAPIKey(c, actor, updated)
 }
 
-// respondAPIKey / respondAPIKeyList：按角色下发 Key。
-// 管理员拿完整 model.APIKey（风控审查页要用 request_audit 开关 / 阈值）；
-// 普通用户拿 model.APIKeyUserView —— 这两个字段不下发（见 model.APIKeyUserView 的注释）。
-func respondAPIKey(c *gin.Context, actor model.User, key model.APIKey) {
-	if actor.IsAdmin() {
-		resp.Success(c, key)
-		return
-	}
-	resp.Success(c, model.NewAPIKeyUserView(key))
+// respondAPIKey / respondAPIKeyList：下发 Key。管理员与普通用户拿到的是同一种形状——
+// 风控审查的旧字段（request_audit / request_audit_threshold）已在 next-1129b 退役，
+// 不再存在「按角色投影刷掉字段」的特例（model.APIKeyUserView 一并删除）。
+func respondAPIKey(c *gin.Context, _ model.User, key model.APIKey) {
+	resp.Success(c, key)
 }
 
-func respondAPIKeyList(c *gin.Context, actor model.User, keys []model.APIKey) {
-	if actor.IsAdmin() {
-		resp.Success(c, keys)
-		return
-	}
-	resp.Success(c, model.NewAPIKeyUserViews(keys))
+func respondAPIKeyList(c *gin.Context, _ model.User, keys []model.APIKey) {
+	resp.Success(c, keys)
 }
 
 func deleteAPIKey(c *gin.Context) {

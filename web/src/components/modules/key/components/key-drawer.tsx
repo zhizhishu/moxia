@@ -88,8 +88,7 @@ function draftFrom(key: APIKey | null, owner: User | undefined, plans: AccessPla
 // 右栏它能用什么（模型、方案），花费上限 + 有效期沉到弹窗底部通栏一条，
 // 底部 删除 Key · 取消 · 保存。key=null 时是「新建 Key」。
 // 风控审查不在这里改：开关 / 阈值只在风控审查页改，弹窗里普通用户完全不显示、管理员只看一行
-// 只读状态 + 跳转链接，见下方 AuditLine。
-export function KeyDrawer({ open, onOpenChange, apiKey, tab, onTabChange, users, plans, spentOf, onDelete, onGuide, onViewLogs, onOpenRiskAudit }: {
+export function KeyDrawer({ open, onOpenChange, apiKey, tab, onTabChange, users, plans, spentOf, onDelete, onGuide, onViewLogs }: {
     open: boolean;
     onOpenChange: (open: boolean) => void;
     apiKey: APIKey | null;
@@ -101,7 +100,6 @@ export function KeyDrawer({ open, onOpenChange, apiKey, tab, onTabChange, users,
     onDelete: (key: APIKey) => void;
     onGuide: (key: APIKey) => void;
     onViewLogs: (key: APIKey) => void;
-    onOpenRiskAudit: () => void;
 }) {
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
@@ -125,7 +123,6 @@ export function KeyDrawer({ open, onOpenChange, apiKey, tab, onTabChange, users,
                         onDelete={onDelete}
                         onGuide={onGuide}
                         onViewLogs={onViewLogs}
-                        onOpenRiskAudit={onOpenRiskAudit}
                     />
                 </DialogContent>
             )}
@@ -133,7 +130,7 @@ export function KeyDrawer({ open, onOpenChange, apiKey, tab, onTabChange, users,
     );
 }
 
-function DialogBody({ apiKey, tab, onTabChange, users, plans, spentOf, onClose, onDelete, onGuide, onViewLogs, onOpenRiskAudit }: {
+function DialogBody({ apiKey, tab, onTabChange, users, plans, spentOf, onClose, onDelete, onGuide, onViewLogs }: {
     apiKey: APIKey | null;
     tab: KeyDrawerTab;
     onTabChange: (tab: KeyDrawerTab) => void;
@@ -144,7 +141,6 @@ function DialogBody({ apiKey, tab, onTabChange, users, plans, spentOf, onClose, 
     onDelete: (key: APIKey) => void;
     onGuide: (key: APIKey) => void;
     onViewLogs: (key: APIKey) => void;
-    onOpenRiskAudit: () => void;
 }) {
     const t = useTranslations('keys.drawer');
     const me = useAuthStore((s) => s.user);
@@ -247,8 +243,6 @@ function DialogBody({ apiKey, tab, onTabChange, users, plans, spentOf, onClose, 
                                         <Switch checked={draft.enabled} onCheckedChange={(enabled) => set({ enabled })} />
                                     </label>
                                     {apiKey && <KeyLine value={apiKey.api_key} />}
-                                    {/* 风控审查：管理员只看一行只读状态 + 跳转链接；普通用户连这一行都不显示。 */}
-                                    {isAdmin && apiKey && <AuditLine enabled={apiKey.request_audit === true} onOpen={onOpenRiskAudit} />}
                                 </section>
 
                                 <FamiliesField value={draft.families} onChange={(families) => set({ families })} />
@@ -353,20 +347,6 @@ function KeyLine({ value }: { value: string }) {
     );
 }
 
-/**
- * 风控审查（只读，仅管理员）：开关 / 阈值只在风控审查页改，这里只报一个状态 + 给个跳转。
- * 普通用户不渲染这个组件（调用处按 isAdmin 判，见 DialogBody）。
- * 状态读的是已加载的 apiKey.request_audit：普通用户的响应里根本没这个字段，也不会走到这。
- */
-function AuditLine({ enabled, onOpen }: { enabled: boolean; onOpen: () => void }) {
-    const t = useTranslations('keys.drawer');
-    return (
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-2xl border border-border/70 bg-muted/20 px-4 py-2.5 text-xs text-muted-foreground">
-            <span>{t('requestAuditLine', { state: enabled ? t('requestAuditOn') : t('requestAuditOff') })}</span>
-            <button type="button" className="text-primary hover:underline" onClick={onOpen}>{t('requestAuditManage')}</button>
-        </div>
-    );
-}
 
 function CapField({ cap, capOk, capNum, spent, showSpent, onChange }: { cap: string; capOk: boolean; capNum: number; spent: number; showSpent: boolean; onChange: (v: string) => void }) {
     const t = useTranslations('keys.drawer');

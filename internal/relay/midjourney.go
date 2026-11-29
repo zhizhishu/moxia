@@ -714,6 +714,11 @@ func midjourneySubmitPinned(c *gin.Context, ctx context.Context, plan midjourney
 // midjourneySubmitRouted：新任务按模型名走正常的分组 / 负载均衡。
 func midjourneySubmitRouted(c *gin.Context, ctx context.Context, plan midjourneySubmitPlan, upstreamPath string, body []byte, metrics *rawProtocolRelayMetrics) {
 	apiKeyID := c.GetInt("api_key_id")
+	// 风控审查（next-1129b）：MJ 提交是主链之外的独立转发入口，全局/指定渠道范围必须
+	// 同样覆盖。设置读一次当本请求快照；判定在每个候选渠道的发包前。
+	// （后续动作 /submit/change 等钉回原任务的路径不动：那只是回到已审过的任务渠道，
+	//   不携带新的原始取样；原始 submit 已在本函数里审过。）
+	auditPlan := loadRequestAuditPlan(ctx, apiKeyID)
 	routeResult, status, message, err := selectRouteGroup(c, apiKeyID, plan.model)
 	if err != nil || status != 0 {
 		if message == "" && err != nil {
@@ -793,6 +798,14 @@ runIterator:
 			if iter.SkipCircuitBreak(channel.ID, usedKey.ID, channel.Name) {
 				continue
 			}
+
+			// 风控审查（next-1129b）：候选渠道已确定、还没占闸门名额/封口、没发包。命中 block
+			// 直接结束请求（不会换渠道、不会建出 MJ 任务）。
+			if auditPlan.blocksChannel(ctx, channel.ID, auditSampleOf(body)) {
+				writeRequestAuditBlockedPlain(c)
+				return
+			}
+
 			log.Infof("midjourney %s model %s, forwarding to channel: %s model: %s (attempt %d/%d, key %d/%d)",
 				plan.action, plan.model, channel.Name, item.ModelName, iter.Index()+1, iter.Len(), keyIndex+1, len(availableKeys))
 

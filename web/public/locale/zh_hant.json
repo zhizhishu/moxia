@@ -521,13 +521,13 @@
       "invalid": "上游靜默逾時必須是 0 或正整數秒"
     },
     "firstTokenTimeOutDefault": {
-      "label": "首字逾時（全域預設）",
-      "defaultHint": "分組自身設為 0 時用它",
-      "hint": "只限制每次嘗試從送出請求到上游吐出第一個真內容的時間。上游回了回應標頭卻一直不出字，到點就按下面的開關決定是否立刻換候選；0 = 關閉這條死線（保留分組級設定優先）。",
-      "description": "上游卡著不出字時的絕對死線，按分組優先、全域兜底生效。",
-      "placeholder": "120",
+      "label": "首字逾時全域預設",
+      "hint": "當分組自身首字逾時為 0 時回退使用的單一渠道首個 Token 逾時時長；在此時間內沒等到首字就換下一個渠道，僅對串流響應生效。",
+      "description": "僅作回退：分組自身的首字逾時仍優先。0 表示關閉全域預設，維持僅按分組設定的舊行為。",
+      "defaultHint": "預設 0（關閉）",
+      "placeholder": "0",
       "seconds": "秒",
-      "invalid": "首字逾時必須是 0 或正整數秒"
+      "invalid": "首字逾時全域預設必須是 0 或正整數秒"
     },
     "firstTokenTimeoutSwitch": {
       "label": "首字逾時後立即換渠道",
@@ -563,15 +563,6 @@
       "placeholder": "0",
       "seconds": "秒",
       "invalid": "會話保持全域預設必須是 0 或正整數秒"
-    },
-    "firstTokenTimeOutDefault": {
-      "label": "首字逾時全域預設",
-      "hint": "當分組自身首字逾時為 0 時回退使用的單一渠道首個 Token 逾時時長；在此時間內沒等到首字就換下一個渠道，僅對串流響應生效。",
-      "description": "僅作回退：分組自身的首字逾時仍優先。0 表示關閉全域預設，維持僅按分組設定的舊行為。",
-      "defaultHint": "預設 0（關閉）",
-      "placeholder": "0",
-      "seconds": "秒",
-      "invalid": "首字逾時全域預設必須是 0 或正整數秒"
     },
     "routeModeOverride": {
       "label": "預設分配方式",
@@ -2910,7 +2901,17 @@
       "sampleTest": "用示例請求試審查",
       "sampleTestUnavailable": "後端還沒有「試審查」介面，先用渠道測試裡的一次真實請求對照",
       "note": "取樣 24 KB · 逾時 2 秒 · 結果按 sha256 指紋快取 1 小時（不存原文）· 失敗放行並標「未審查」。",
-      "pendingNote": "「審查模型」已接線：選中的模型就是 decisions 請求裡的 model，留空 = gpt-6-luna。「預設閾值 / 每天上限」兩項仍只會寫進設定值，relay 繼續按每條規則自己的閾值計分，要等後端接線後才生效。"
+      "pendingNote": "「審查模型」已接線：選中的模型就是 decisions 請求裡的 model，留空 = gpt-6-luna。「預設閾值 / 每天上限」兩項仍只會寫進設定值，relay 繼續按每條規則自己的閾值計分，要等後端接線後才生效。",
+      "scope": "審查範圍",
+      "scopeTip": "關閉：不審查；全局：所有業務轉發都審；指定渠道：只審查選中的渠道。判斷時機是候選渠道確定後、發往上游前。",
+      "scopeOff": "關閉",
+      "scopeGlobal": "全局",
+      "scopeChannels": "指定渠道",
+      "scopePickChannels": "選擇要審查的渠道",
+      "scopeSearchChannel": "搜索渠道",
+      "scopeNoChannel": "沒有渠道",
+      "scopeSelected": "已選 {n} 個",
+      "scopeNeedChannel": "指定渠道至少選一個才生效"
     },
     "rules": {
       "title": "規則",

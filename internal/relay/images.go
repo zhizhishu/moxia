@@ -47,6 +47,10 @@ func ImagesHandler(endpoint string, c *gin.Context) {
 	apiKeyID := c.GetInt("api_key_id")
 	userID := c.GetInt("user_id")
 
+	// 风控审查（next-1129b）：OpenAI Images 是主链之外的独立转发入口，全局/指定渠道
+	// 范围必须同样覆盖。设置读一次当本请求快照；真正的判定在每个候选渠道的发包前。
+	auditPlan := loadRequestAuditPlan(ctx, apiKeyID)
+
 	// 缓存请求体，支持多次重试重放
 	bc, err := bodycache.New(c.Request.Body)
 	if err != nil {
@@ -250,6 +254,14 @@ runIterator:
 			// 熔断检查（熔断 key 使用 actualModel=item.ModelName）
 			if iter.SkipCircuitBreak(channel.ID, usedKey.ID, channel.Name) {
 				continue
+			}
+
+			// 风控审查（next-1129b）：候选渠道已确定、还没占闸门名额/封口、没发包。取样取请求
+			// 正文前 24KB（multipart 也直接取字节），范围外不读 body。命中 block 直接结束，
+			// 不再换渠道。
+			if auditPlan.blocksChannel(ctx, channel.ID, auditSampleFromBodyCache(bc)) {
+				writeRequestAuditBlockedPlain(c)
+				return
 			}
 
 			log.Infof("images request model %s, mode: %d, forwarding to channel: %s model: %s (attempt %d/%d, key %d/%d, sticky=%t, stream=%t)",

@@ -223,6 +223,14 @@ func ImagesAsyncSubmit(endpoint string, c *gin.Context) {
 		return
 	}
 
+	// 风控审查（next-1129b）：异步生图是主链之外的独立转发入口，全局/指定渠道范围必须
+	// 同样覆盖。判定放在「候选渠道已定、还没预占额度/预扣/落任务行/发包」之前：命中
+	// block 直接 400，不产生任务、不扣钱。取样就是客户端发来的原始 JSON 正文。
+	if auditPlan := loadRequestAuditPlan(ctx, apiKeyID); auditPlan.blocksChannel(ctx, channel.ID, auditSampleOf(rawBody)) {
+		writeRequestAuditBlockedPlain(c)
+		return
+	}
+
 	// 0) 定价：照 new-api（ModelPriceHelperPerCall）——没价的模型直接拒绝，而不是
 	//    "先受理、按 0 收"。异步任务一旦受理就会真花上游的钱，没价等于白送。
 	//    管理员从不扣费（op.UserRecordUsage 对管理员直接返回），相当于 new-api 的自用模式，放行。

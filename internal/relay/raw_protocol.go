@@ -63,6 +63,11 @@ func RawProtocolHandler(options RawProtocolOptions, c *gin.Context) {
 	apiKeyID := c.GetInt("api_key_id")
 	userID := c.GetInt("user_id")
 
+	// 风控审查（next-1129b）：raw 协议是主链之外的独立转发入口（audio / embeddings /
+	// responses-compact / tts 等都在这里），全局/指定渠道范围必须同样覆盖。设置读一次当
+	// 本请求快照；真正的判定在每个候选渠道的发包前。
+	auditPlan := loadRequestAuditPlan(ctx, apiKeyID)
+
 	bc, err := bodycache.New(c.Request.Body)
 	if err != nil {
 		var tooLarge *bodycache.BodyTooLargeError
@@ -248,6 +253,13 @@ runIterator:
 			attemptSecrets = append(attemptSecrets, attemptSecretValues(channel, usedKey.ChannelKey)...)
 			if iter.SkipCircuitBreak(channel.ID, usedKey.ID, channel.Name) {
 				continue
+			}
+
+			// 风控审查（next-1129b）：候选渠道已确定、还没占闸门名额/封口、没发包。取样取
+			// 请求正文前 24KB，范围外不读 body。命中 block 直接结束，不再换渠道。
+			if auditPlan.blocksChannel(ctx, channel.ID, auditSampleFromBodyCache(bc)) {
+				writeRequestAuditBlockedPlain(c)
+				return
 			}
 
 			log.Infof("raw protocol %s request model %s, mode: %d, forwarding to channel: %s model: %s (attempt %d/%d, key %d/%d, sticky=%t, stream=%t)",

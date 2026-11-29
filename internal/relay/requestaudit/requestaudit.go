@@ -1,10 +1,10 @@
 // Package requestaudit 发上游前的决策模型风控审查（feat/request-audit）。
 // 照抄 gpt-load internal/requestaudit（audit.go / review.go / content.go）的形状：
-//   - 配置形状（enabled + rules[{id,name,enabled,instructions,action,threshold}]，
+//   - 配置形状（enabled + scope/scope 渠道列表 + rules[{id,name,enabled,instructions,action,threshold}]，
 //     默认 action=block、threshold=0.8）照 audit.go Rule/Config；
 //   - sha256 指纹缓存 1 小时、不存原文，照 review.go hashParts + evidence cache；
-//     键 = 取样 + 每条启用规则的 id/instructions/action/threshold + 决策模型（next-1129b
-//     第 3 件：原先只有规则 id，改文本/改模型也会命中旧结论）；
+//     键 = 取样 + 每条启用规则的 id/instructions/action/threshold + 决策模型 + 决策模型渠道
+//     （next-1129b 第 3 件：原先只有规则 id，改文本/改模型也会命中旧结论；第 6 件补决策渠道）；
 //   - 24KB 取样、2 秒超时、fail-open（失败放行并标「未审查」）照 decisions-api-1128.md §4。
 //
 // 与 gpt-load 的差异：取样不做头中尾三段摘录，按工单直接取请求正文前 24KB；
@@ -33,6 +33,18 @@ const MaxSampleBytes = 24 << 10
 const (
 	ActionBlock = "block"
 	ActionWarn  = "warn"
+)
+
+// 审查范围三档（next-1129b 第 6 件）：哪一类业务渠道要审，与「决策模型渠道」
+// （Config.ChannelID，问谁判）是两件事，别混。
+const (
+	// ScopeOff 关闭：不审查。旧配置没有 scope 字段时也按这一档处理——原先只有少数
+	// api key 开了审查，直接把那批规则当成全站规则会把影响面放大到所有流量。
+	ScopeOff = "off"
+	// ScopeGlobal 全局：所有业务转发渠道都审（聊天/图片/raw/视频/MJ/异步等独立入口）。
+	ScopeGlobal = "global"
+	// ScopeChannels 指定渠道：只审 ChannelIDs 里列出的业务渠道。
+	ScopeChannels = "channels"
 )
 
 var ErrInvalidConfig = errors.New("invalid request audit configuration")
@@ -65,8 +77,14 @@ const (
 )
 
 type Config struct {
-	Enabled   bool `json:"enabled"`
-	ChannelID int  `json:"channel_id"` // 审查走的上游渠道（如生产 68）；0=未配置
+	Enabled bool `json:"enabled"`
+	// Scope 审查范围：off / global / channels（见上面的常量）。空值（旧配置）按 off 读：
+	// 换范围必须是管理员显式选择，不能让升级把旧配置的规则直接放大到全站。
+	Scope string `json:"scope,omitempty"`
+	// ChannelIDs 范围=channels 时要审的业务渠道 ID（去重、只留 >0）。业务渠道 ID 只决定
+	// 「要不要审」，所以它不进指纹缓存键（见 fingerprint 的说明）。
+	ChannelIDs []int `json:"channel_ids,omitempty"`
+	ChannelID  int   `json:"channel_id"` // 审查走的上游渠道（决策模型渠道，如生产 68）；0=未配置
 	// Model 决策模型（next-1129 第 5 件）：可选，不校验必填；空=由 relay 层用默认值
 	// （gpt-6-luna，见 relay/request_audit_hook.go）。只影响 decisions 请求体的 model。
 	Model string `json:"model,omitempty"`
@@ -108,6 +126,14 @@ func ParseConfig(raw string) (*Config, error) {
 	}
 	// 决策模型可选：只去空白，空串留给 relay 层补默认值，不在此处校验必填。
 	cfg.Model = strings.TrimSpace(cfg.Model)
+	// 范围只认三档：空串（旧配置）= off；写错的值直接报错，别在运行时猜。
+	cfg.Scope = strings.ToLower(strings.TrimSpace(cfg.Scope))
+	switch cfg.Scope {
+	case "", ScopeOff, ScopeGlobal, ScopeChannels:
+	default:
+		return nil, fmt.Errorf("%w: scope must be off, global or channels", ErrInvalidConfig)
+	}
+	cfg.ChannelIDs = normalizeChannelIDs(cfg.ChannelIDs)
 	seen := map[string]bool{}
 	for i := range cfg.Rules {
 		r := &cfg.Rules[i]
@@ -130,6 +156,75 @@ func ParseConfig(raw string) (*Config, error) {
 		}
 	}
 	return cfg, nil
+}
+
+// normalizeChannelIDs 去重、去零、去负，保持提交顺序（指纹/日志里读起来和人选的一致）。
+// 数量不设硬上限：渠道 ID 是管理员自己选的，多选了只是多审几类流量，不该因此存不进设置。
+func normalizeChannelIDs(ids []int) []int {
+	if len(ids) == 0 {
+		return nil
+	}
+	seen := make(map[int]struct{}, len(ids))
+	out := make([]int, 0, len(ids))
+	for _, id := range ids {
+		if id <= 0 {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// AuditScope 归一化后的审查范围：未知值一律按 off 读（脏数据只可能少审，不可能多审）。
+// nil 配置按 off 读，调用方不必先判空。
+func (c *Config) AuditScope() string {
+	if c == nil {
+		return ScopeOff
+	}
+	switch strings.ToLower(strings.TrimSpace(c.Scope)) {
+	case ScopeGlobal:
+		return ScopeGlobal
+	case ScopeChannels:
+		if len(normalizeChannelIDs(c.ChannelIDs)) == 0 {
+			// 指定渠道但一条都没选：等于没选范围，按关闭处理（不猜、不放行全站）。
+			return ScopeOff
+		}
+		return ScopeChannels
+	default:
+		return ScopeOff
+	}
+}
+
+// AuditsChannel 报告这个业务渠道是否要审查：
+//   - 总开关关 / 范围 off → 不审；
+//   - global → 全审（不看 ChannelIDs）；
+//   - channels → 只在列表里才审。
+//
+// 这是「要不要审」的唯一判据：relay 每个候选业务渠道在发包前都问它一次。
+func (c *Config) AuditsChannel(channelID int) bool {
+	if c == nil || !c.Enabled {
+		return false
+	}
+	switch c.AuditScope() {
+	case ScopeGlobal:
+		return true
+	case ScopeChannels:
+		for _, id := range c.ChannelIDs {
+			if id == channelID {
+				return true
+			}
+		}
+		return false
+	default:
+		return false
+	}
 }
 
 func (c *Config) activeRules() []Rule {
@@ -159,13 +254,13 @@ func Sample(body []byte) []byte {
 //   - 每条启用规则的 id + instructions + action + threshold（按启用顺序，顺序敏感：
 //     decisions 的 questions 就是按这个顺序发出去的）；
 //   - 决策模型 model（空串也是确定值：relay 层钩子已经把默认模型名填好才调进来，见
-//     relay/request_audit_hook.go，所以这里照实进哈希）。
+//     relay/request_audit_hook.go，所以这里照实进哈希）；
+//   - 决策模型渠道 ID（Config.ChannelID）：换渠道等于换了一个上游裁判，同一份取样问不同
+//     上游没有理由复用概率（next-1129b 第 6 件补的漏项：指纹原先只看 model 名字）。
 //
-// 按 api key 的阈值覆盖（request_audit_threshold）在钩子里是**改写** cfg.Rules[i].Threshold
-// 之后才调 Audit 的，所以它自动落到哈希里：同一个样本、同一条规则、不同阈值的两个 key
-// 不会再共用同一条缓存。这正是「同一样本同一规则同一阈值同一模型必须同结果」的充分条件；
-// 代价只是跨 key 的命中率略降，结论永远对应当前配置。
-func fingerprint(sample []byte, rules []Rule, model string) [32]byte {
+// 业务渠道 ID 刻意**不**进哈希：它只决定「要不要审」，不影响「审出来的概率」。所以同一
+// 请求换渠道、甚至跨请求换渠道，只要取样/规则/阈值/模型/决策渠道一致就命中同一条缓存。
+func fingerprint(sample []byte, rules []Rule, model string, decisionChannelID int) [32]byte {
 	h := sha256.New()
 	var length [8]byte
 	writePart := func(part []byte) {
@@ -175,6 +270,9 @@ func fingerprint(sample []byte, rules []Rule, model string) [32]byte {
 	}
 	writePart(sample)
 	writePart([]byte(model))
+	var decisionChannel [8]byte
+	binary.LittleEndian.PutUint64(decisionChannel[:], uint64(uint32(decisionChannelID)))
+	writePart(decisionChannel[:])
 	for _, r := range rules {
 		writePart([]byte(r.ID))
 		writePart([]byte(r.Instructions))
@@ -292,6 +390,7 @@ func NewAuditor(caller DecisionsCaller) *Auditor {
 }
 
 // Audit 对一段请求正文执行全部启用规则。任何失败/超时 → fail-open：Audited=false 放行。
+// channelID 是**决策模型渠道**（问谁判），与「业务渠道要不要审」无关（见 AuditsChannel）。
 func (a *Auditor) Audit(ctx context.Context, cfg *Config, channelID int, model string, body []byte) Outcome {
 	if cfg == nil || !cfg.Enabled {
 		return Outcome{Audited: true}
@@ -301,7 +400,7 @@ func (a *Auditor) Audit(ctx context.Context, cfg *Config, channelID int, model s
 		return Outcome{Audited: true}
 	}
 	sample := Sample(body)
-	fp := fingerprint(sample, rules, model)
+	fp := fingerprint(sample, rules, model, channelID)
 	if verdicts, ok := a.cache.get(fp, a.now()); ok {
 		return finishOutcome(rules, verdicts, true)
 	}
