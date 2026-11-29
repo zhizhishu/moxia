@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '../client';
 import type { APIKey, UpdateAPIKeyRequest } from './apikey';
 import { useSettingList } from './setting';
@@ -207,6 +207,13 @@ export function apiKeyAuditBody(key: APIKey, patch: APIKeyAuditPatch): UpdateAPI
 //       resp : { cards: { calls, input_tokens, output_tokens, cost, blocked, warned },
 //                rows: [{ date? | api_key_id?, calls, input_tokens, output_tokens, cost, blocked, warned }] }
 
+/**
+ * 政策拒绝事件的类型（next-1130 第 2 件）：上游第一次明确拒绝 / 同样的内容又被本地
+ * 拦下 / 管理员按代 ID 解除。与 internal/model/request_audit_record.go 的
+ * PolicyEvent* 常量逐字对齐。
+ */
+export type RequestAuditPolicyEvent = 'initial_rejection' | 'replay_blocked' | 'admin_release';
+
 /** 一条审查记录（字段与 request_audit_records 表的 JSON tag 逐字对齐）。 */
 export type RequestAuditRecord = {
     id: number;
@@ -218,13 +225,22 @@ export type RequestAuditRecord = {
     duration_ms: number;
     called: boolean;
     input_tokens: number;
-    verdict: 'pass' | 'block' | 'unaudited';
+    verdict: 'pass' | 'block' | 'unaudited' | 'released';
     rules_hit?: string;
     max_score?: number;
     cost_state?: string;
     reason?: string;
     /** 取样原文：只在拦截（block）时落库，其它结论为空。 */
     sample_text?: string;
+    /** 政策拒绝事件（next-1130 第 2 件）：只有 initial_rejection / replay_blocked /
+     *  admin_release 三类记录才有；旧的审查记录没有这组字段。 */
+    user_id?: number;
+    policy_event?: RequestAuditPolicyEvent;
+    /** 拦截代 ID：管理员按它单条解除，重发记录沿用同一代（同 ID、同失效时间）。 */
+    policy_block_id?: string;
+    /** 这一代的失效时间（首次明确拒绝 + 10 分钟，本地命中不续期）。 */
+    expires_at?: string;
+    policy_category?: string;
 };
 
 /** 拦截记录分页返回（与后端 requestAuditRecordListResponse 一致）。 */
@@ -258,3 +274,30 @@ export type RequestAuditCost = {
     blocked: number;
     warned: number;
 };
+
+/** 解除一条重发拦截的返回（DELETE /api/v1/request-audit/policy-blocks/:id）。 */
+export type RequestAuditPolicyBlockRelease = {
+    policy_block_id: string;
+    /** false = 这一代已经过期/被解除/ID 不认识：接口幂等成功，不是错误。 */
+    released: boolean;
+};
+
+/**
+ * 管理员单条解除一条重发拦截（next-1130 第 2 件）。
+ *
+ * 按**代 ID**解除：只解掉当前那一代，旧记录里的 ID 点了解不掉同指纹的新一代；
+ * 已过期/已解除重复调用按幂等成功处理（released=false）。解除后同样的内容可以再让
+ * 上游判一次。成功后刷新拦截记录列表（解除动作本身会落一条 admin_release 记录）。
+ */
+export function useReleaseRequestAuditPolicyBlock() {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: (blockID: string) =>
+            apiClient.delete<RequestAuditPolicyBlockRelease>(
+                `/api/v1/request-audit/policy-blocks/${encodeURIComponent(blockID)}`,
+            ),
+        onSuccess: () => {
+            void queryClient.invalidateQueries({ queryKey: ['request-audit', 'records'] });
+        },
+    });
+}

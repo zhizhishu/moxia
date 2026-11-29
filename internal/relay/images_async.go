@@ -223,6 +223,14 @@ func ImagesAsyncSubmit(endpoint string, c *gin.Context) {
 		return
 	}
 
+	// 同用户同内容重发本地拦截（next-1130 第 2 件）：接收后、建任务/预扣之前查。命中就
+	// 在建出任何任务行之前收尾——不预占额度、不落库、不发上游。指纹取客户端原始 JSON
+	// 正文的完整有序内容；解析不出来就是 nil，沿原路径。
+	policyReplay := loadPolicyReplayPlan(userID, apiKeyID, c.GetHeader("Content-Type"), rawBody)
+	if policyReplay.blockPolicyReplayPlain(c) {
+		return
+	}
+
 	// 风控审查（next-1129b）：异步生图是主链之外的独立转发入口，全局/指定渠道范围必须
 	// 同样覆盖。判定放在「候选渠道已定、还没预占额度/预扣/落任务行/发包」之前：命中
 	// block 直接 400，不产生任务、不扣钱。取样就是客户端发来的原始 JSON 正文。

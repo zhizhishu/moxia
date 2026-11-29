@@ -958,6 +958,10 @@ func runRaceContenders(
 		})
 		winnerRA.metrics.ParamOverride = paramOverrideValue(winner.channel.ParamOverride)
 
+		// 同用户同内容重发（next-1130 第 2 件）：赢家回包在转换/流式阶段被上游按结构化
+		// 政策拒绝时，在写终态帧之前把 (用户, 完整内容) 落表。普通流中断不写。
+		notePolicyReplayDenial(winnerRA.relayRequest, handleErr, recStatus, winner.channel.ID)
+
 		committed := winnerRA.wroteMeaningfulDownstream
 		if committed {
 			writeCommittedStreamFailure(winnerRA, handleErr)
@@ -984,6 +988,9 @@ func runRaceContenders(
 	// 2xx 输家补计渠道 RPM 后再做失败记账；赢家不在此处重复计（见
 	// recordLoserRPMSuccess 注释）。
 	recordLoserRPMSuccess(loserResults)
+	// 一整波没有任何赢家：输家里的结构化政策拒绝归给本请求（同一用户、同一份内容、
+	// 同一指纹，只有第一代；取消/闸门跳过/非政策错误不写）。
+	notePolicyReplayDenials(parentReq, loserResults)
 	lastErr = recordLoserResults(parentReq, endpoint, loserResults, &bestFailStatus)
 
 	// 整波都被渠道级硬限流闸门拒了（每个 contender 一个字节都没发出去）：

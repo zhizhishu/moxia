@@ -67,3 +67,16 @@ func RequestAuditRecordList(ctx context.Context, f RequestAuditRecordListFilter)
 	}
 	return records, total, nil
 }
+
+// RequestAuditRecordCreate 插入一条审查/拦截记录。
+//
+// next-1130 第 2 件把「上游政策拒绝 / 重发拦截 / 管理员解除」三类事件也落在这一张表上
+// （字段见 model.RequestAuditRecord 的 Policy* 系列），relay 记账与管理员解除留痕共用
+// 这一个写入口，免得两边各拼一份 insert。
+func RequestAuditRecordCreate(ctx context.Context, rec model.RequestAuditRecord) error {
+	store := db.GetDB()
+	if store == nil {
+		return gorm.ErrInvalidDB
+	}
+	return store.WithContext(ctx).Create(&rec).Error
+}

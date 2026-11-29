@@ -216,6 +216,10 @@ func executeOneImageTask(ctx context.Context, task model.ImageTask) {
 		return
 	}
 	if failReason != "" {
+		// 同用户同内容重发（next-1130 第 2 件）：后台这一发才是上游真正给结论的地方。
+		// 回包是明确的结构化政策拒绝时，把任务归属用户 + 这份提交的完整有序内容写进
+		// 拦截表；普通 4xx/5xx 与网络失败都不写。判失败/退款的既有路径不改。
+		relay.NoteImageTaskPolicyDenial(task.OwnerUserID, task.OwnerTokenID, task.ChannelID, statusCode, task.RequestModel, []byte(task.RequestBody), body)
 		failImageTask(task, imageTaskRedactFailure(failReason), taskLog, statusCode)
 		return
 	}

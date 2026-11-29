@@ -719,6 +719,9 @@ func midjourneySubmitRouted(c *gin.Context, ctx context.Context, plan midjourney
 	// （后续动作 /submit/change 等钉回原任务的路径不动：那只是回到已审过的任务渠道，
 	//   不携带新的原始取样；原始 submit 已在本函数里审过。）
 	auditPlan := loadRequestAuditPlan(ctx, apiKeyID)
+	// 同用户同内容重发本地拦截（next-1130 第 2 件）：MJ 提交走的就是客户端原样正文
+	// （body），指纹取完整有序内容。拿不到完整内容就是 nil，沿原路径。
+	policyReplay := loadPolicyReplayPlan(c.GetInt("user_id"), apiKeyID, c.GetHeader("Content-Type"), body)
 	routeResult, status, message, err := selectRouteGroup(c, apiKeyID, plan.model)
 	if err != nil || status != 0 {
 		if message == "" && err != nil {
@@ -799,6 +802,12 @@ runIterator:
 				continue
 			}
 
+			// 同用户同内容重发（next-1130 第 2 件）：这份内容还在上游政策拒绝的拦截期内，
+			// 本地直接收尾（不占闸门、不发业务字节、不建 MJ 任务）。
+			if policyReplay.blockPolicyReplayPlain(c) {
+				return
+			}
+
 			// 风控审查（next-1129b）：候选渠道已确定、还没占闸门名额/封口、没发包。命中 block
 			// 直接结束请求（不会换渠道、不会建出 MJ 任务）。
 			if auditPlan.blocksChannel(ctx, channel.ID, auditSampleOf(body)) {
@@ -866,6 +875,9 @@ runIterator:
 			}
 
 			recordStatusCode := attemptStatusCode(statusCode, fwdErr)
+			// 同用户同内容重发（next-1130 第 2 件）：结构化上游政策拒绝抢在失败响应/换家
+			// 之前落表；普通 4xx/5xx 与客户端中断都不写。
+			policyReplay.noteDenial(fwdErr, recordStatusCode, channel.ID, plan.model, auditSampleOf(body))
 			op.ChannelKeyRecordUse(usedKey, recordStatusCode, usedAt, 0)
 			span.End(model.AttemptFailed, recordStatusCode, auditErrorMessage(fwdErr))
 			breakerCounted := shouldRecordBreakerFailure(recordStatusCode, fwdErr)

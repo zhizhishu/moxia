@@ -4,10 +4,12 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/zhizhishu/octopus/internal/model"
 	"github.com/zhizhishu/octopus/internal/op"
+	"github.com/zhizhishu/octopus/internal/relay/requestaudit"
 	"github.com/zhizhishu/octopus/internal/server/middleware"
 	"github.com/zhizhishu/octopus/internal/server/resp"
 	"github.com/zhizhishu/octopus/internal/server/router"
@@ -32,6 +34,12 @@ func init() {
 		AddRoute(
 			router.NewRoute("/records", http.MethodGet).
 				Handle(listRequestAuditRecords),
+		).
+		// next-1130 第 2 件：管理员按代 ID 单条解除（同用户同内容重发本地拦截）。
+		// 与 /records 同一组（Auth + AdminOnly）：普通用户拿不到这个口子。
+		AddRoute(
+			router.NewRoute("/policy-blocks/:id", http.MethodDelete).
+				Handle(releaseRequestAuditPolicyBlock),
 		)
 }
 
@@ -82,4 +90,49 @@ func listRequestAuditRecords(c *gin.Context) {
 		items = make([]model.RequestAuditRecord, 0)
 	}
 	resp.Success(c, requestAuditRecordListResponse{Items: items, Total: total})
+}
+
+// releaseRequestAuditPolicyBlock 管理员单条解除一条重发拦截（next-1130 第 2 件）。
+//
+// 语义：
+//   - 按**代 ID**解除，只解掉当前仍在生效的那一代；已过期/已解除/未知 ID 都是幂等成功
+//     （released=false），不报错——管理员重复点、拿旧记录里的 ID 点都不该变成 500；
+//   - 旧代的 ID 不会删掉同指纹的新一代：解除后同样的内容可以再让上游判一次，判出来的
+//     新代照样接着拦（见 requestaudit.PolicyReplayStore.Release）；
+//   - 解除动作本身留一条 admin_release 记录（同一张审查记录表），管理员身份与结果都在
+//     记录里，管理员视图能看出「谁在哪一代上点过解除」；
+//   - 明文/原文一律不出现：解除只需要代 ID，正文与凭据不落这条记录。
+func releaseRequestAuditPolicyBlock(c *gin.Context) {
+	blockID := strings.TrimSpace(c.Param("id"))
+	if blockID == "" {
+		resp.Error(c, http.StatusBadRequest, resp.ErrInvalidParam)
+		return
+	}
+	receipt, released := requestaudit.PolicyReplay.Release(blockID)
+	adminID := middleware.CurrentUserID(c)
+	if released {
+		expires := receipt.ExpiresAt
+		record := model.RequestAuditRecord{
+			UserID:          receipt.UserID,
+			APIKeyID:        receipt.APIKeyID,
+			Verdict:         "released",
+			CostState:       "platform",
+			Reason:          "policy block released by administrator user " + strconv.Itoa(adminID),
+			PolicyEvent:     model.PolicyEventAdminRelease,
+			PolicyBlockID:   receipt.BlockID,
+			PolicyExpiresAt: &expires,
+			PolicyCategory:  receipt.Category,
+			CreatedAt:       time.Now(),
+		}
+		if err := op.RequestAuditRecordCreate(c.Request.Context(), record); err != nil {
+			// 解除已经生效（进程内那一代已经删掉），但留痕写不进去必须如实报错：
+			// 管理员不该以为「点了解除且记了账」。不静默成功。
+			resp.Error(c, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	resp.Success(c, gin.H{
+		"policy_block_id": blockID,
+		"released":        released,
+	})
 }
