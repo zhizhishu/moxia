@@ -941,53 +941,28 @@ func (r *modelRunner) testChannelKey(ctx context.Context, channel *dbmodel.Chann
 	if len(r.probeMessages) > 0 && channel.Type == outbound.OutboundTypeAnthropic {
 		internalRequest.Messages = r.probeMessages
 	}
-	// Mirror production relay (relay.go sets this from the same cloak switch): the
-	// synthetic Claude billing/agent-identity system blocks are injected only when the
-	// channel cloak applies (auto/always). Without this the test always injected them
-	// (zero-value false), so a cloak=never channel's test would send Claude identity the
-	// real relay would strip, and a cloaked channel's test must inject it (the block
-	// strict relays gate on) — so the test faithfully reflects exactly what the upstream
-	// receives in production.
-	internalRequest.TransformOptions.SuppressClaudeIdentity = !shouldApplyChannelCloak(channel.Cloak)
-	// Resolve the channel's fingerprint profile once and feed it to every body-shape
-	// helper so the test's device_id / installation id match the relay forward path
-	// for this channel (test==real-traffic invariant).
+	// 渠道指纹的 profile 只在这里解一次：Codex 探针的 installation id 就取它，与 relay
+	// 转发路径是同一个 channel profile。
 	fp := resolveFingerprint(channel)
 	if channel.Type == outbound.OutboundTypeAnthropic && !embeddingProbe {
 		// Claude model -> Claude Code probe (tools). Gate on the model actually being a
 		// Claude model so a non-Claude model sharing an Anthropic channel is never
-		// touched; codex/gpt models get prepareCodexModelTestRequest instead, other
-		// models get nothing. Simple model-family judgement, no collateral damage.
+		// touched; codex/gpt models get the codex probe shape instead, other models
+		// get nothing. Simple model-family judgement, no collateral damage.
+		//
+		// 第三个参数显式声明「探针是普通客户端」：签名探针会自带 thinking 形状，而共用
+		// 准备用 isNativeAnthropicClaudeShape 判断调用方是不是原生 CLI，光有 thinking
+		// 不算证明；探针的四个工具是探针自己的输入，不能被那条判断连带清掉。
+		// 同一个 helper 可重复调用（已有 tools 就原样返回）。
 		transformermodel.ApplyClaudeCodeFallbackTools(internalRequest, shouldApplyChannelCloak(channel.Cloak), true)
-		if channel.AnthropicContext1M {
-			internalRequest.TransformOptions.AnthropicOneMillionBeta = true
-		}
-		if enabled, err := op.SettingGetBool(dbmodel.SettingKeyAnthropicAutoCacheControl); err == nil {
-			internalRequest.TransformOptions.AnthropicAutoCacheControl = enabled
-		}
-		prepareClaudeOneMillionModelTestShape(internalRequest, r.request, fp)
-		// The outbound for an Anthropic channel is ALWAYS a /v1/messages claude request,
-		// regardless of which inbound test endpoint (anthropic_messages / openai_responses /
-		// openai_chat) the UI picked. The claude-cli body shape was gated on the endpoint
-		// NAME (see internalRequest: max_tokens 64000 / streamed / thinking only for
-		// "anthropic_messages"), so the model-test page — whose default endpoint is
-		// openai_responses — emitted a degraded non-CLI body (max_tokens 8 / no thinking /
-		// stream=false) that strict Claude-Code-gating relays reject as "non-Claude".
-		// Pin the cli body shape by CHANNEL TYPE so the test == relay on every endpoint.
 		if shouldApplyChannelCloak(channel.Cloak) {
-			forceClaudeModelTestBodyShape(internalRequest, r.request, fp)
+			// 检测侧只留探测预算（白名单第 1 条）：Anthropic 渠道按 claude-cli 的
+			// 64000 预算，与测试页选了哪个入站端点无关。thinking / output_config（含
+			// effort）/ context_management / safeguards / metadata.user_id / 流式形态
+			// 全部由共用准备按生产口径补齐（U3 step 4）。
+			maxTokens := int64(anthropicProbeMaxTokens)
+			internalRequest.MaxTokens = &maxTokens
 		}
-	}
-	if channel.Type == outbound.OutboundTypeOpenAIResponse && !embeddingProbe {
-		// Shape lock: a real codex client ALWAYS streams to the upstream, and the relay
-		// forces a streaming upstream for every codex (Responses) channel regardless of
-		// what the client asked (relay.shouldForceOpenAIResponsesStreamUpstream). A
-		// non-stream request to a codex upstream is off-shape and strict relays (the relay)
-		// risk-reject it. Mirror the relay so a channel test is byte-shaped like real codex
-		// traffic — the stream toggle must not be able to send a non-stream request to a
-		// codex upstream (the UI locks the switch for codex channels accordingly).
-		stream := true
-		internalRequest.Stream = &stream
 	}
 	if !embeddingProbe && modelTestUsesCodexFingerprint(channel, r.request.Endpoint) {
 		prepareCodexModelTestRequest(internalRequest, channel.Type, fp)
@@ -1037,8 +1012,10 @@ func (r *modelRunner) testChannelKey(ctx context.Context, channel *dbmodel.Chann
 	// 适配器必须用准备产物里的那一个解码：client 与 header 都是按同一渠道配置选的，
 	// 分开重建就会变成"准备用 A、发送用 B"。
 	//
-	// ProbeOutboundShape 只带预算与会话种子两个维度：Codex 的 instructions／四工具这
-	// 一片仍由本包的 prepareCodexModelTestRequest 注入，打包一致性留到 §4 再动。
+	// ProbeOutboundShape 只带预算与会话种子两个维度；探针自己的 instructions／四工具
+	// 留由本包的 prepareCodexModelTestRequest 注入（U3 step 4 已把剩下的重复整形交回
+	// 共用准备，本包不再有第二份 thinking／output_config／context_management／safeguards
+	// 与 codex include／reasoning／history input／turn metadata）。
 	prepared, err := relay.PrepareProbeOutbound(ctx, channel, key, upstreamModel, endpoint.inbound, internalRequest, relay.ProbeOutboundShape{
 		MaxOutputTokens: probeBudget,
 		UserID:          r.request.UserID,
@@ -1233,27 +1210,15 @@ func (r *modelRunner) internalRequest(upstreamModel string) *transformermodel.In
 		Stream:       &stream,
 		RawAPIFormat: endpoint.apiFormat,
 	}
-	if endpoint.name == "anthropic_messages" {
-		if transformermodel.AnthropicModelWantsOneMillionBeta(upstreamModel) || transformermodel.AnthropicModelWantsOneMillionBeta(r.result.RequestModel) {
-			internalRequest.TransformOptions.AnthropicOneMillionBeta = true
-		} else if !r.probeThinking {
-			// Genuine claude-cli always carries an explicit thinking object; on a plain
-			// (non-1M / non-adaptive) turn it is {"type":"disabled"}. Sending no thinking
-			// field at all is a non-CLI tell, so set it to match real traffic. (The 1M
-			// path sets adaptive thinking via prepareClaudeOneMillionModelTestShape.)
-			//
-			// probeThinking 为真时故意留空，由 testChannelKey 补上 enabled 形态。
-			// 前提：该标志只在 Anthropic **渠道**上被置真（签名探针按 Protocol() 把关），
-			// 所以这里不必再判渠道——入站端点是 anthropic_messages 但渠道是别家时，
-			// 标志恒为假，走的仍是下面这条 disabled 路径。
-			//
-			// 「不思考」的写法按模型取（transformermodel.ClaudeThinkingOff）：opus-5-5 /
-			// sonnet-5-5 等不能关思考的模型收到 disabled 一律 400，改发 -p 画像
-			// adaptive+display omitted+effort low（真 CLI 从不发 between_tools）；
-			// 其余模型仍是原来的 {"type":"disabled"}，形状不变。
-			internalRequest.AnthropicThinking, internalRequest.AnthropicOutputConfig = transformermodel.ClaudeThinkingOff(upstreamModel)
-		}
+	if endpoint.name == "anthropic_messages" &&
+		(transformermodel.AnthropicModelWantsOneMillionBeta(upstreamModel) || transformermodel.AnthropicModelWantsOneMillionBeta(r.result.RequestModel)) {
+		// 1M 是探针自己索要的 beta（检测请求没有入站 anthropic-beta 头可继承）；渠道侧
+		// 的 AnthropicContext1M 由共用准备按生产口径补，这里不重复。
+		internalRequest.TransformOptions.AnthropicOneMillionBeta = true
 	}
+	// thinking / output_config 故意留空：探测请求在这里只交题面、预算和流式意图，
+	// 「不思考」或「默认思考强度」的写法由共用准备按生产口径落（U3 step 4）。
+	// 签名探针要的思考形状是它自己的输入，由 testChannelKey 补。
 	return internalRequest
 }
 
@@ -1416,10 +1381,19 @@ func modelTestUsesCodexFingerprint(channel *dbmodel.Channel, endpointName string
 	}
 }
 
+// prepareCodexModelTestRequest 只补探针自己的 Codex 形状输入。检测侧留的是探针本来就有的
+// 东西：会话种子（prompt_cache_key + window id + installation id）和它自己的
+// instructions／四工具／tool_choice。include、store、fast mode、默认与归一后的思考强度、
+// reasoning.context、parallel_tool_calls、history input、turn metadata 全部由共用准备
+// （relay.PrepareProbeOutbound → applyResolvedModelOutboundShaping →
+// relay.prepareCodexRequestShape）按生产口径补齐，这里不再有第二份（U3 step 4）。
 func prepareCodexModelTestRequest(req *transformermodel.InternalLLMRequest, channelType outbound.OutboundType, fp resolvedFingerprint) {
 	if req == nil {
 		return
 	}
+	// 会话种子：一次探针就是一个固定会话，prompt_cache_key 与 window id 同源，installation
+	// id 取渠道 profile（与 relay 转发路径是同一个设备）。turn metadata 不在本地拼——
+	// 共用准备会给缺失项补上真 codex serde 键序的那一份。
 	sessionID := ""
 	if req.PromptCacheKey != nil {
 		sessionID = strings.TrimSpace(*req.PromptCacheKey)
@@ -1432,7 +1406,6 @@ func prepareCodexModelTestRequest(req *transformermodel.InternalLLMRequest, chan
 		metadata := map[string]any{
 			"x-codex-installation-id": fp.CodexInstallationID(),
 			"x-codex-window-id":       sessionID + ":0",
-			"x-codex-turn-metadata":   codexModelTestTurnMetadata(sessionID, fp.CodexInstallationID()),
 		}
 		req.ClientMetadata, _ = json.Marshal(metadata)
 	}
@@ -1442,112 +1415,11 @@ func prepareCodexModelTestRequest(req *transformermodel.InternalLLMRequest, chan
 	prepareCodexModelTestShape(req)
 }
 
-func prepareClaudeOneMillionModelTestShape(req *transformermodel.InternalLLMRequest, request dbmodel.ModelTestRequest, fp resolvedFingerprint) {
-	if req == nil || !transformermodel.AnthropicRequestWantsOneMillionBeta(req) {
-		return
-	}
-	maxTokens := int64(64000)
-	req.MaxTokens = &maxTokens
-	// Same rule and model guards as the relay forward path (client wins, fill only when the
-	// test request carries no thinking choice), so a channel test matches real traffic.
-	// context_management mirrors the relay's 补齐 Claude CLI 请求字段 switch, and like there it
-	// is only added while thinking is on (clear_thinking 400s otherwise).
-	if filled, _ := transformermodel.ApplyClaudeDefaultEffort(req, relay.ClaudeDefaultEffortSetting()); filled != "" &&
-		len(req.AnthropicContextManagement) == 0 && settingBool(dbmodel.SettingKeyRelayClaudeCLIShapeKeys, true) {
-		req.AnthropicContextManagement = json.RawMessage(`{"edits":[{"type":"clear_thinking_20251015","keep":"all"}]}`)
-	}
-	sessionID := ""
-	if req.PromptCacheKey != nil {
-		sessionID = strings.TrimSpace(*req.PromptCacheKey)
-	}
-	if sessionID == "" {
-		sessionID = uuid.NewSHA1(uuid.NameSpaceOID, []byte("octopus:claude-1m:model-test:"+fmt.Sprintf("user=%d|api_key=%d|model=%s", request.UserID, request.APIKeyID, req.Model))).String()
-		req.PromptCacheKey = &sessionID
-	}
-	if !modelTestMessagesContainInstruction(req.Messages) {
-		content := "You are a Claude agent, built on Anthropic's Claude Agent SDK."
-		req.Messages = append([]transformermodel.Message{{
-			Role: "system",
-			Content: transformermodel.MessageContent{
-				Content: &content,
-			},
-		}}, req.Messages...)
-	}
-	if req.Metadata == nil {
-		req.Metadata = map[string]string{}
-	}
-	if strings.TrimSpace(req.Metadata["user_id"]) == "" {
-		// Same shared builder AND the same device id the relay forward path would use for
-		// THIS channel's profile (fp.claudeDeviceID) so a channel test's metadata.user_id
-		// is byte-for-byte identical to real traffic — one device, not a per-test one.
-		req.Metadata["user_id"] = transformermodel.BuildClaudeMetadataUserID(fp.ClaudeDeviceID(), sessionID)
-	}
-}
-
-// forceClaudeModelTestBodyShape pins the genuine claude-cli body shape for a cloaked
-// Anthropic channel test irrespective of the inbound test endpoint: 64000 max_tokens
-// (a tiny 8 is a glaring non-CLI tell), streamed, an explicit thinking object, and a
-// body metadata.user_id. prepareClaudeOneMillionModelTestShape already sets
-// max_tokens/adaptive-thinking/metadata for 1M channels; this additionally pins stream
-// (the residual 1M divergence on non-anthropic endpoints) and covers plain (non-1M)
-// claude channels, mirroring the relay forward path (ensureClaudeMetadataUserID + the
-// client's native cli body) so a channel/model test is byte-shaped like real traffic
-// no matter which endpoint the UI selected. Gated on cloak by the caller, exactly like
-// the relay's own fingerprint injection.
-func forceClaudeModelTestBodyShape(req *transformermodel.InternalLLMRequest, request dbmodel.ModelTestRequest, fp resolvedFingerprint) {
+// prepareCodexModelTestShape 只落探针自己的 Responses 形状：自己的 instructions、精确
+// 四个工具、tool_choice=auto。其余 codex body 整形同样归共用准备。
+func prepareCodexModelTestShape(req *transformermodel.InternalLLMRequest) {
 	if req == nil {
 		return
-	}
-	maxTokens := int64(64000)
-	req.MaxTokens = &maxTokens
-	// Shape lock: a real claude-cli ALWAYS streams, and the relay forces a streaming
-	// upstream for cloaked Anthropic channels regardless of the client's stream flag
-	// (relay.shouldForceAnthropicStreamUpstream) — strict relays (the relay) risk-reject a
-	// non-stream request on gated models (opus). This helper is already gated on cloak by
-	// the caller, so mirror the relay unconditionally here (the UI locks the stream switch
-	// for cloaked claude channels accordingly).
-	stream := true
-	req.Stream = &stream
-	// Genuine claude-cli always carries an explicit thinking object; on a plain turn it
-	// is {"type":"disabled"}. The 1M path may already have set adaptive thinking
-	// (AdaptiveThinking), so only fill the default when neither is present.
-	// The "off" spelling follows the model (transformermodel.ClaudeThinkingOff): disabled where
-	// accepted (unchanged shape); adaptive+omitted+low where disabled 400s (CLI /-p form).
-	if len(req.AnthropicThinking) == 0 && !req.AdaptiveThinking {
-		thinking, outputConfig := transformermodel.ClaudeThinkingOff(req.Model)
-		req.AnthropicThinking = thinking
-		if len(outputConfig) > 0 && len(req.AnthropicOutputConfig) == 0 {
-			req.AnthropicOutputConfig = outputConfig
-		}
-	}
-	sessionID := ""
-	if req.PromptCacheKey != nil {
-		sessionID = strings.TrimSpace(*req.PromptCacheKey)
-	}
-	if sessionID == "" {
-		sessionID = uuid.NewSHA1(uuid.NameSpaceOID, []byte("octopus:claude:model-test:"+fmt.Sprintf("user=%d|api_key=%d|model=%s", request.UserID, request.APIKeyID, req.Model))).String()
-		req.PromptCacheKey = &sessionID
-	}
-	if req.Metadata == nil {
-		req.Metadata = map[string]string{}
-	}
-	if strings.TrimSpace(req.Metadata["user_id"]) == "" {
-		// Same shared builder + the device id the relay forward path would use for THIS
-		// channel's profile (fp.claudeDeviceID / model.BuildClaudeMetadataUserID) so the
-		// test's metadata.user_id is byte-for-byte what real claude traffic sends.
-		req.Metadata["user_id"] = transformermodel.BuildClaudeMetadataUserID(fp.ClaudeDeviceID(), sessionID)
-	}
-}
-
-func prepareCodexModelTestShape(req *transformermodel.InternalLLMRequest) {
-	addCodexModelTestInclude(req)
-	if req.Store == nil {
-		store := false
-		req.Store = &store
-	}
-	if settingBool(dbmodel.SettingKeyCodexFastMode, false) && (req.ServiceTier == nil || strings.TrimSpace(*req.ServiceTier) == "") {
-		tier := "priority"
-		req.ServiceTier = &tier
 	}
 	// 探针的 instructions 走显式的顶层 ResponsesInstructions，而不是合成一条 system 消息：
 	// 共用准备里的 codex 整形（relay.prepareCodexRequestShape）把「raw input 已是 codex
@@ -1562,41 +1434,11 @@ func prepareCodexModelTestShape(req *transformermodel.InternalLLMRequest) {
 	if len(req.Tools) == 0 && len(req.ResponsesToolsRaw) == 0 {
 		req.Tools = defaultCodexModelTestTools()
 	}
+	// tool_choice 还是探针自己的：真 codex CLI 会在顶层带它，而探针没有客户端可以继承。
 	if req.ToolChoice == nil && len(req.ResponsesToolChoiceRaw) == 0 && len(req.Tools) > 0 {
 		choice := "auto"
 		req.ToolChoice = &transformermodel.ToolChoice{ToolChoice: &choice}
 	}
-	if len(req.ResponsesInputRaw) == 0 {
-		req.ResponsesInputRaw = synthesizeCodexModelTestInput(req.Messages)
-	}
-	// Run the SAME codex reasoning normalization the relay forward path runs. The modeltest
-	// path also injects X-Openai-Internal-Codex-Responses-Lite via applyCodexHeaderDefaults
-	// (runner.go applyHeaderDefaults case OutboundTypeOpenAIResponse), so the upstream
-	// applies the same body-field pairing rule and would otherwise 400 the probe with the
-	// same `requires reasoning.context to be all_turns` / `level "minimal" not supported`
-	// the relay path used to 400 on. Without this the web "channel test" button 400s even
-	// when the real relay path is fixed. Placed AFTER the FastMode default above so it
-	// never gets overwritten, and after input synthesis so a synthesized input cannot
-	// accidentally clear what these set.
-	relay.NormalizeCodexReasoningEffort(req)
-	relay.EnsureCodexReasoningContext(req)
-	// parallel_tool_calls MUST be forced to false too: the upstream added a third
-	// hard pairing rule to the same Lite header, rejecting any request that omits
-	// it or sends true with `requires parallel_tool_calls to be false`. The default
-	// tools injected above plus tool_choice="auto" mean omitempty would otherwise
-	// drop the field and the probe 400s the same way the relay path used to 400 on
-	// before the fix. Run the SAME shared shaper (Ponytail: one canonical seam, no
-	// duplicated wheel here) — never hand-roll a second copy.
-	relay.EnsureCodexParallelToolCalls(req)
-}
-
-func addCodexModelTestInclude(req *transformermodel.InternalLLMRequest) {
-	for _, item := range req.Include {
-		if strings.EqualFold(strings.TrimSpace(item), "reasoning.encrypted_content") {
-			return
-		}
-	}
-	req.Include = append(req.Include, "reasoning.encrypted_content")
 }
 
 func modelTestMessagesContainInstruction(messages []transformermodel.Message) bool {
@@ -1629,84 +1471,6 @@ func codexModelTestTool(name, description, parameters string) transformermodel.T
 			Strict:      &strict,
 		},
 	}
-}
-
-func synthesizeCodexModelTestInput(messages []transformermodel.Message) json.RawMessage {
-	items := make([]map[string]any, 0, len(messages))
-	for _, msg := range messages {
-		role := strings.TrimSpace(msg.Role)
-		if role == "system" || role == "developer" {
-			continue
-		}
-		text := strings.TrimSpace(messageText(&msg))
-		if text == "" {
-			continue
-		}
-		if role == "" || role == "tool" || role == "function" {
-			role = "user"
-		}
-		contentType := "input_text"
-		if role == "assistant" {
-			contentType = "output_text"
-		}
-		items = append(items, map[string]any{
-			"type": "message",
-			"role": role,
-			"content": []map[string]any{{
-				"type": contentType,
-				"text": text,
-			}},
-		})
-	}
-	if len(items) == 0 {
-		return nil
-	}
-	raw, err := json.Marshal(items)
-	if err != nil {
-		return nil
-	}
-	return raw
-}
-
-func codexModelTestTurnMetadata(sessionID, installationID string) string {
-	// Same shared helper the relay forward path uses, so a channel test's codex
-	// turn-metadata is byte-shape-identical to real traffic (real serde key order, no
-	// workspaces for a synthesized identity).
-	return transformermodel.BuildCodexTurnMetadata(
-		installationID, sessionID, uuid.NewString(), transformermodel.CodexDefaultSandbox, time.Now().UnixMilli(),
-	)
-}
-
-func settingString(key dbmodel.SettingKey, fallback string) string {
-	value, err := op.SettingGetString(key)
-	if err != nil {
-		return fallback
-	}
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return fallback
-	}
-	// KNOWN HARMLESS RESIDUE: these two legacy read-time overrides are now dead code —
-	// op.settingLegacyDefaultUpgrades converges 2.1.126 / 0.81.0 to the current default
-	// in the DB at startup, so the cache never holds them here. They are intentionally
-	// left in place (they read the SAME converged cache the relay path does, so the two
-	// paths cannot diverge). The relay copy of settingString dropped them; this copy is
-	// kept unchanged to keep the diff scoped.
-	if key == dbmodel.SettingKeyClaudeHeaderUserAgent && value == "claude-cli/2.1.126 (external, claude-vscode, agent-sdk/0.2.126)" {
-		return fallback
-	}
-	if key == dbmodel.SettingKeyClaudeHeaderPackage && value == "0.81.0" {
-		return fallback
-	}
-	return value
-}
-
-func settingBool(key dbmodel.SettingKey, fallback bool) bool {
-	value, err := op.SettingGetBool(key)
-	if err != nil {
-		return fallback
-	}
-	return value
 }
 
 func upstreamErrorSummary(body []byte) (string, string) {
