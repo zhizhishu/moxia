@@ -119,6 +119,57 @@ func TestTierUnassignedRegistrationHasNoPlan(t *testing.T) {
 	}
 }
 
+// 未显式授权 ≠ 档位硬边界：管理员创建时一张档都没点的用户是「未指派」，不该凭空
+// 多出一条「站点默认档」的绑定；他的 Key 建出来也不能「跟随」出一个没人授予过的主档。
+//
+// 为什么钉在写入端而不是选路端：绑定一旦落库，op.AccessPlanExplicitlyHeldByKey 就只能
+// 报「显式持有」，选路据此把一张还一条成员都没配的档当硬边界（档内没有这个模型 404、
+// 失败也永不回落模型池）—— MCP / hlwy 这类按普通用户请求走的内部调用方，以及所有
+// 未显式授权的存量请求会被整体打成 404。
+func TestTierCreateWithoutPlanStaysUnassigned(t *testing.T) {
+	ctx, _, _ := tierFixture(t)
+	user, err := UserCreate(model.UserCreateRequest{
+		Username: "tier-unassigned-create", Password: "test-password-123",
+		Role: model.UserRoleUser, Status: model.UserStatusActive,
+	}, ctx)
+	if err != nil {
+		t.Fatalf("create user without plan input: %v", err)
+	}
+	var userRows int64
+	if err := db.GetDB().WithContext(ctx).Model(&model.UserAccessPlan{}).Where("user_id = ?", user.ID).Count(&userRows).Error; err != nil {
+		t.Fatal(err)
+	}
+	if userRows != 0 || user.DefaultAccessPlanID != 0 {
+		t.Errorf("admin-created user without plan input received %d plan bindings and default %d, want none", userRows, user.DefaultAccessPlanID)
+	}
+	key := model.APIKey{UserID: user.ID, Name: "tier unassigned key", APIKey: "sk-octopus-tier-unassigned-create", Enabled: true}
+	if err := APIKeyCreate(&key, ctx); err != nil {
+		t.Fatalf("create key: %v", err)
+	}
+	var keyRows int64
+	if err := db.GetDB().WithContext(ctx).Model(&model.APIKeyAccessPlan{}).Where("api_key_id = ?", key.ID).Count(&keyRows).Error; err != nil {
+		t.Fatal(err)
+	}
+	if keyRows != 0 {
+		t.Errorf("key of an unassigned user received %d plan bindings, want none", keyRows)
+	}
+	// 选路仍然能取到一张「推导出来的档」（站点默认），但它不是显式持有：那个分支必须回落到模型池。
+	plan, err := AccessPlanSelectStrict(key.ID, "", ctx)
+	if err != nil {
+		t.Fatalf("select plan for unassigned key: %v", err)
+	}
+	if plan == nil {
+		return
+	}
+	held, err := AccessPlanExplicitlyHeldByKey(key.ID, plan.ID, ctx)
+	if err != nil {
+		t.Fatalf("check explicitly held plan: %v", err)
+	}
+	if held {
+		t.Errorf("an unassigned key is treated as explicitly holding plan %q: the tier boundary would 404 every model outside it", plan.Slug)
+	}
+}
+
 func TestTierOwnerAndDowngradeAreAtomic(t *testing.T) {
 	t.Run("InvalidPlanLeavesUserUnchanged", testTierInvalidPlanLeavesUserUnchanged)
 	t.Run("KeyBindingWriteFailureRollsBackDowngrade", testTierKeyBindingWriteFailureRollsBackDowngrade)

@@ -1198,8 +1198,12 @@ type userTierSelection struct {
 //  1. 不可用档一律拒绝（不存在 / 已停用），不静默丢弃；
 //  2. 主档绝不猜：只有请求里点名的那个才算，没点名就是待确认（Master = 0），
 //     不按价格、ID 顺序、绑定顺序或站点默认挑一个；
-//  3. 完全没有给档（planIDs 为空且没有默认）时，管理员创建/批量设档沿用原约定：
-//     取站点默认方案作为**管理员预选**（管理界面预选值），此时它也确实是这次写入的主档。
+//  3. 完全没有给档（planIDs 为空且没有默认）= **未指派**：一条绑定都不写、主档留 0，
+//     绝不拿站点默认方案当授权写进库（任务书 §1.1：未指派必须与已授予显式区分）。
+//     站点默认只允许作为管理界面的**预选显示**，发起路由请求时只读已授档位 —— 写入端
+//     一旦按站点默认补一行，从没被管理员授予过任何档的用户/Key 就凭空「持有」了一个
+//     还没人配成员的档：选路据此走硬边界（档内没有这个模型 → 404，且永不回落模型池），
+//     所有未显式授权的存量请求会被整体打成 404。
 func normalizeUserPlanSelection(userID int, planIDs []int, defaultPlanID int, ctx context.Context) (userTierSelection, error) {
 	if userID <= 0 {
 		return userTierSelection{}, fmt.Errorf("invalid user id")
@@ -1228,16 +1232,8 @@ func normalizeUserPlanSelection(userID int, planIDs []int, defaultPlanID int, ct
 		}
 	}
 	if len(ids) == 0 {
-		defaultPlan, err := accessPlanDefault(ctx)
-		if err != nil {
-			return userTierSelection{}, err
-		}
-		if defaultPlan == nil {
-			return userTierSelection{}, fmt.Errorf("no enabled access plan is available")
-		}
-		ids = append(ids, defaultPlan.ID)
-		seen[defaultPlan.ID] = struct{}{}
-		master = defaultPlan.ID
+		// 未指派：不写任何绑定、主档 0（applyUserAccessPlanChangeTx 会把这个人的旧绑定清空）。
+		return userTierSelection{UserID: userID}, nil
 	}
 	for _, id := range ids {
 		plan, ok := accessPlanCache.Get(id)

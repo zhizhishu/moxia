@@ -68,8 +68,9 @@ func performRequestLimitRequest(t *testing.T, router *gin.Engine, path string, s
 // bindRequestLimitPlan 把一个/几个方案先挂到用户名下，再绑到这些 Key 上。
 //
 // 为什么是两步：op.APIKeyAccessPlanSet 会校验「这把 Key 的 owner 到底能用哪些方案」
-// （op.userAllowedAccessPlanIDSet）。用户建出来时只挂了默认方案（UserCreate →
-// UserAccessPlanSet），用例里新建的方案如果没先挂到用户名下，绑 Key 会被直接拒成
+// （op.userAllowedAccessPlanIDSet）。用户建出来时一条档都没有（未指派，见
+// op.normalizeUserPlanSelection：没点时不给档，也不拿站点默认冒充），用例里新建的方案
+// 如果没先挂到用户名下，绑 Key 会被直接拒成
 // `access plan "x" is not available for API key owner`。绑法照
 // internal/modeltest/runner_test.go：先 UserAccessPlanSet，再 APIKeyAccessPlanSet。
 func bindRequestLimitPlan(t *testing.T, ctx context.Context, user model.User, keys []model.APIKey, planIDs []int, defaultPlanID int) {
