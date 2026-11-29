@@ -248,6 +248,21 @@ type AccessPlanBillingSnapshot struct {
 	FinalCacheWriteCost float64                  `json:"final_cache_write_cost,omitempty"`
 }
 
+// AccessPlanChannel 是一条显式「方案成员」关系：管理员把某个渠道授权给了某个方案。
+// 唯一键 (plan_id, channel_id)。
+//
+// 为什么单独存一张表：渠道「启用了 + 模型对得上」不等于「这个方案要它」。同步
+// （op.AccessPlanSyncEnabledChannels）只给成员渠道建 route target，没有这一行的渠道
+// 一行目标都不建 —— 否则全站渠道会被默认塞进每个方案，A 档的请求就能打到只有 B 档
+// 才该用的渠道。共享渠道必须逐档勾选，所以成员关系按 plan ID 存，不能按路由档案存。
+//
+// 升级前自动补出来的旧目标行不因「不是成员」被删（见 op/access_plan_member.go）。
+type AccessPlanChannel struct {
+	ID        int `json:"id" gorm:"primaryKey"`
+	PlanID    int `json:"plan_id" gorm:"not null;index:idx_access_plan_channel,unique"`
+	ChannelID int `json:"channel_id" gorm:"not null;index:idx_access_plan_channel,unique"`
+}
+
 func NormalizeAccessPlanSlug(slug string) string {
 	return strings.ToLower(strings.TrimSpace(slug))
 }

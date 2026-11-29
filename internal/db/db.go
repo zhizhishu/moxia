@@ -89,6 +89,8 @@ func InitDB(dbType, dsn string, debug bool) error {
 		&model.AccessBillingProfile{},
 		&model.AccessBillingModelRule{},
 		&model.AccessPlan{},
+		// 方案成员（显式 (plan_id, channel_id)），同步只给成员建 route target。
+		&model.AccessPlanChannel{},
 		&model.APIKeyAccessPlan{},
 		&model.UserAccessPlan{},
 		&model.LLMInfo{},

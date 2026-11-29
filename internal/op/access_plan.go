@@ -152,6 +152,11 @@ func AccessPlanDelete(id int, ctx context.Context) error {
 		tx.Rollback()
 		return err
 	}
+	// 方案删了，它的显式成员关系也一同清掉，不留指向已不在方案的渠道行。
+	if err := tx.Where("plan_id = ?", id).Delete(&model.AccessPlanChannel{}).Error; err != nil {
+		tx.Rollback()
+		return err
+	}
 	// 主档落库列不能指着一个已经删掉的方案：这些用户回到「待确认」（交管理员重新确认主档）。
 	if err := tx.Table("users").Where("default_access_plan_id = ?", id).
 		UpdateColumn("default_access_plan_id", 0).Error; err != nil {
@@ -276,14 +281,29 @@ func AccessRouteTargetCreate(target *model.AccessRouteTarget, ctx context.Contex
 		return err
 	}
 	wantDisabled := !target.Enabled
-	if err := db.GetDB().WithContext(ctx).Create(target).Error; err != nil {
+	tx := db.GetDB().WithContext(ctx).Begin()
+	if err := tx.Error; err != nil {
+		return err
+	}
+	if err := tx.Create(target).Error; err != nil {
+		tx.Rollback()
+		return err
+	}
+	// 管理员把一个渠道显式加到某条规则上，就是一条显式成员关系：同一个事务里记进成员表。
+	// 不反向加成员，同步（AccessPlanSyncEnabledChannels）就会把它当成档外渠道，一行都不建。
+	if err := addAccessPlanMemberForRouteRuleTx(tx, target.RouteRuleID, target.ChannelID); err != nil {
+		tx.Rollback()
 		return err
 	}
 	if wantDisabled {
 		target.Enabled = false
-		if err := restoreDisabledRouteTargets(db.GetDB().WithContext(ctx), []model.AccessRouteTarget{*target}, []int{0}); err != nil {
+		if err := restoreDisabledRouteTargets(tx, []model.AccessRouteTarget{*target}, []int{0}); err != nil {
+			tx.Rollback()
 			return err
 		}
+	}
+	if err := tx.Commit().Error; err != nil {
+		return err
 	}
 	return accessPlanRefreshCache(ctx)
 }
@@ -502,13 +522,21 @@ func AccessPlanGroupForModel(plan *model.AccessPlan, requestModel string, ctx co
 //   - removes targets whose channel is disabled or no longer serves the model
 //   - deduplicates same-rule/same-channel rows, keeping the lowest target ID
 //   - updates surviving UpstreamModel to the current served name
-//   - adds missing enabled-channel targets
+//   - adds missing targets, but only for the plan's explicit member channels
 //   - spread: all desired priorities = 1 and PriorityOverridden = false
 //   - fill-first without override: priorities 1..N by ascending channel ID
 //   - fill-first with override: preserves survivor order and appends after max priority
 //
+// 显式成员是这条同步的硬边界：没有 (plan_id, channel_id) 成员关系的渠道，同步**一行目标都不建**。
+// 「渠道启用了 + 模型对得上」不等于「这个方案要它」—— 按那个口径补行，等于把全站渠道默认塞进
+// 每个方案（VIP 的请求能打到只有 SVIP 才该用的渠道）。没勾选的渠道只留给管理员逐档确认。
+// 旧的自动目标行不因「不是成员」被删（没有可靠来源，删掉等于替管理员改存量路由），但停用/删除/
+// 不再服务该模型的渠道仍按原口径清理。
+//
 // Missing rules are created from served request models using the global
-// route_mode_override default (spread or fill_first).
+// route_mode_override default (spread or fill_first), again only for channels the
+// plan explicitly lists as members — a model served solely by non-member channels
+// never grows a rule here.
 func AccessPlanSyncEnabledChannels(ctx context.Context) error {
 	if err := ensureAccessPlanCache(ctx); err != nil {
 		return err
@@ -580,6 +608,12 @@ func AccessPlanSyncEnabledChannels(ctx context.Context) error {
 		globalDefaultMode = model.GroupModeFillFirst
 	}
 
+	// 显式成员快照：没有这一行的渠道不得被同步补进目标侧（见上方注释）。
+	membersByPlan, err := accessPlanMemberChannelIDsByPlan(db.GetDB().WithContext(ctx))
+	if err != nil {
+		return err
+	}
+
 	tx := db.GetDB().WithContext(ctx).Begin()
 	if err := tx.Error; err != nil {
 		return err
@@ -605,6 +639,8 @@ func AccessPlanSyncEnabledChannels(ctx context.Context) error {
 		if plan.RouteProfile == nil {
 			continue
 		}
+		// 这个档的成员集合。空集合 = 一个渠道都没勾选过：同步只能做清理，不能新建目标行。
+		members := membersByPlan[plan.ID]
 
 		rules := make([]model.AccessRouteRule, len(plan.RouteProfile.Rules))
 		copy(rules, plan.RouteProfile.Rules)
@@ -674,6 +710,10 @@ func AccessPlanSyncEnabledChannels(ctx context.Context) error {
 			// 那些数字是管理员在画布上显式设的分层，被同步抹掉就等于按钮失效（用户 2026-09-30 要求）。
 			if rule.Mode.IsSpreadFamily() {
 				for _, chID := range channelIDs {
+					if !members[chID] {
+						// 档外渠道：一行都不建。
+						continue
+					}
 					sm, serves := enabledByID[chID][ruleModel]
 					if !serves || seenChannel[chID] {
 						continue
@@ -696,6 +736,9 @@ func AccessPlanSyncEnabledChannels(ctx context.Context) error {
 				if !rule.PriorityOverridden {
 					desiredChIDs := make([]int, 0)
 					for _, chID := range channelIDs {
+						if !members[chID] {
+							continue
+						}
 						if _, serves := enabledByID[chID][ruleModel]; serves {
 							desiredChIDs = append(desiredChIDs, chID)
 						}
@@ -705,6 +748,11 @@ func AccessPlanSyncEnabledChannels(ctx context.Context) error {
 						desiredPriority[chID] = idx + 1
 					}
 					for _, s := range survivors {
+						if !members[s.ChannelID] {
+							// 非成员的存量目标行不改数字：desiredPriority 里没有它（取到的 expected 会是 0），
+							// 跟着重排就把它写成 0 号优先级了。
+							continue
+						}
 						expected := desiredPriority[s.ChannelID]
 						if s.Priority != expected {
 							if err := tx.Model(&model.AccessRouteTarget{}).Where("id = ?", s.ID).Update("priority", expected).Error; err != nil {
@@ -746,6 +794,9 @@ func AccessPlanSyncEnabledChannels(ctx context.Context) error {
 						nextPriority = maxP + 1
 					}
 					for _, chID := range channelIDs {
+						if !members[chID] {
+							continue
+						}
 						sm, serves := enabledByID[chID][ruleModel]
 						if !serves || seenChannel[chID] {
 							continue
@@ -775,6 +826,9 @@ func AccessPlanSyncEnabledChannels(ctx context.Context) error {
 		}
 		missingModels := make(map[string]string)
 		for _, chID := range channelIDs {
+			if !members[chID] {
+				continue
+			}
 			for mKey, sm := range enabledByID[chID] {
 				if _, exists := existingRuleModels[mKey]; exists {
 					continue
@@ -793,6 +847,20 @@ func AccessPlanSyncEnabledChannels(ctx context.Context) error {
 
 		for _, mKey := range missingKeys {
 			reqModel := missingModels[mKey]
+			// 先算出这个模型在成员里的渠道，再建规则：没有任何成员渠道服务该模型时，
+			// 连规则都不该长出来（空规则会让画布多一个永远无候选的桶）。
+			var ruleChIDs []int
+			for _, chID := range channelIDs {
+				if !members[chID] {
+					continue
+				}
+				if _, serves := enabledByID[chID][mKey]; serves {
+					ruleChIDs = append(ruleChIDs, chID)
+				}
+			}
+			if len(ruleChIDs) == 0 {
+				continue
+			}
 			newRule := model.AccessRouteRule{
 				RouteProfileID:     plan.RouteProfile.ID,
 				RequestModel:       reqModel,
@@ -807,13 +875,6 @@ func AccessPlanSyncEnabledChannels(ctx context.Context) error {
 				return err
 			}
 			changed = true
-
-			var ruleChIDs []int
-			for _, chID := range channelIDs {
-				if _, serves := enabledByID[chID][mKey]; serves {
-					ruleChIDs = append(ruleChIDs, chID)
-				}
-			}
 
 			for idx, chID := range ruleChIDs {
 				sm := enabledByID[chID][mKey]
@@ -1496,6 +1557,16 @@ func AccessPlanUpdateRouteTargets(accessPlanID int, targets []model.AccessRouteT
 				return model.AccessPlan{}, err
 			}
 		}
+	}
+	// 方案页整表保存：这次提交里出现的渠道就是这个档显式勾选的成员集合，成员表随同一个事务
+	// 整体换掉。少了这一步，刚保存完的档依旧没有成员关系，同步不会再给它建任何目标行。
+	memberChannels := make([]int, 0, len(targets))
+	for _, target := range targets {
+		memberChannels = append(memberChannels, target.ChannelID)
+	}
+	if err := replaceAccessPlanMembersTx(tx, plan.ID, memberChannels); err != nil {
+		tx.Rollback()
+		return model.AccessPlan{}, err
 	}
 	if err := tx.Commit().Error; err != nil {
 		return model.AccessPlan{}, err
