@@ -971,6 +971,11 @@ func videoTaskOwnerFromDB(ctx context.Context, taskID string) (videoTaskEntry, b
 // mediaKind 是这一行创建时用的子路径（model.VideoTask.MediaKind）：后台轮询
 // 和前台轮询一样，必须回到任务真正所在的子路径，否则一条 edits 任务会在第一轮
 // 就被上游 404 判死。空串 = 兼容别名 /v1/videos，也是存量行的零值。
+//
+// U4 §3：后台轮询是一次**远端读取**，同样占一张渠道闸门票。渠道就是任务行上记录的
+// 归属渠道（调用方按 channel/key 绑定），读没有模型输入 → TPM 估算 0。占不到票时
+// 返回可恢复错误（statusCode 0），调用方本轮跳过、下一轮再问，绝不把任务判失败；
+// 票在真实 Do 之前封口，本次响应收尾（body Close）之后才还并发位。
 func VideoTaskPollStatus(ctx context.Context, channel *model.Channel, channelKey, upstreamTaskID, mediaKind string) (int, []byte, error) {
 	if channel == nil {
 		return 0, nil, fmt.Errorf("video poll: channel is nil")
@@ -1003,6 +1008,20 @@ func VideoTaskPollStatus(ctx context.Context, channel *model.Channel, channelKey
 	if err != nil {
 		return 0, nil, err
 	}
+	// 闸门票：归属渠道 + 这一行的 Key（调用方已经按任务行解析完），TPM 估算 0。
+	// 占不到不是任务失败——返回可恢复错误，让 video_poll 走「本轮跳过、下一轮再试」那条路
+	// （statusCode 0 不是 404，不会被当成上游不认这条任务的终态）。
+	// defer 顺序刻意如此：Release 先注册、Body.Close 后注册，LIFO 让这次读取彻底收尾
+	// （读完 / 错误体 / 超时关流）之后才还并发位。
+	readTicket, gateReason := admitVideoReadTicket(ctx, channel)
+	if gateReason != "" {
+		return 0, nil, videoReadGateRejectedError(gateReason)
+	}
+	defer readTicket.Release()
+
+	// 字节出门口：URL/头/HTTP client 全部构造成功，下面这一下就是真实 Do。封口之后名额不退
+	// （真派发的一次读取计一次）；上面任何构造失败都在封口之前返回，预占由 Release 退还。
+	sealGateAdmissionBeforeSend(readTicket, req)
 	respUp, err := helper.DoPreserveMethodRedirect(httpClient, req)
 	if err != nil {
 		return 0, nil, fmt.Errorf("failed to send video poll request: %w", err)

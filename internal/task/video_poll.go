@@ -512,6 +512,10 @@ func videoTaskChannelKey(channel *model.Channel, keyID int) (channelKey string, 
 //
 // 集中在一处，是为了让「单条上限」只有一份定义：分散到两个调用点迟早会漏掉一个，
 // 而漏掉的那一个正是「一条慢查询拖死整轮」的复发点。
+//
+// 每次调用都是一次**远端读取**，渠道闸门票在 relay.VideoTaskPollStatus 里按任务行记录的
+// 归属渠道占（TPM 0）。占不到票时它返回的错误与其他网络/5xx 错误同一路：调用方本轮跳过
+// 这一条并 touchVideoTaskPolled 排到队尾，下一轮再试——延后推进的语义不因加票而变。
 func queryVideoTaskUpstream(ctx context.Context, channel *model.Channel, channelKey, upstreamTaskID, mediaKind string) (int, []byte, error) {
 	queryCtx, cancel := context.WithTimeout(ctx, videoTaskPollTaskTimeout)
 	defer cancel()
