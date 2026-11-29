@@ -2219,6 +2219,12 @@
       "balanceTipAdmin": "管理员不扣费，这里的数不会变少。",
       "adjustBalance": "调整余额",
       "history": "最近的余额记录",
+      "rpmLimit": "RPM 上限",
+      "rpmLimitTip": "滑动 60 秒窗口，按这个用户全部 Key 合计。超了回 429 + Retry-After：不熔断、不计渠道失败、不换渠道。",
+      "rpmLimitHint": "统计这个用户最近 60 秒内被受理的转发请求数。",
+      "rpmUnlimited": "不限",
+      "rpmValue": "每分钟 {n} 次",
+      "badRpm": "RPM 上限必须是 0 或正整数",
       "mode": {
         "add": "加",
         "subtract": "减",
@@ -2602,7 +2608,14 @@
       "requestAuditHint": "发送上游前用决策模型审查请求内容，命中规则按配置警告或拦截",
       "requestAuditThreshold": "阈值覆盖",
       "requestAuditThresholdHint": "留空 = 用规则默认 0.8",
-      "requestAuditThresholdPh": "阈值覆盖（0~1，空=用规则默认0.8）"
+      "requestAuditThresholdPh": "阈值覆盖（0~1，空=用规则默认0.8）",
+      "rpmLimit": "RPM 上限",
+      "rpmLimitTip": "滑动 60 秒窗口。超了只拦这把 Key，回 429 + Retry-After：不熔断、不计渠道失败、不换渠道。",
+      "rpmLimitPlaceholder": "例如 60",
+      "rpmUnlimited": "不限",
+      "rpmLimitHint": "这把 Key 在最近 60 秒内最多发多少次请求。",
+      "rpmUnlimitedHint": "这把 Key 不限制每分钟请求数。",
+      "badRpm": "RPM 上限必须是 0 或正整数"
     },
     "guide": {
       "title": "接入说明",

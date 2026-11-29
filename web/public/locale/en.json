@@ -2219,6 +2219,12 @@
       "balanceTipAdmin": "Admins aren't charged; this won't go down.",
       "adjustBalance": "Adjust balance",
       "history": "Recent balance changes",
+      "rpmLimit": "Requests per minute",
+      "rpmLimitTip": "Sliding 60-second window across all of this user's keys. Over the limit the request gets 429 + Retry-After: no circuit breaker, no channel failover.",
+      "rpmLimitHint": "Counts every admitted relay request of this user in the last 60 seconds.",
+      "rpmUnlimited": "Unlimited",
+      "rpmValue": "{n}/min",
+      "badRpm": "Requests per minute must be 0 or a positive whole number",
       "mode": {
         "add": "Add",
         "subtract": "Subtract",
@@ -2602,7 +2608,14 @@
       "requestAuditHint": "Audit request content with the decisions model before sending upstream; hits warn or block per rule",
       "requestAuditThreshold": "Threshold override",
       "requestAuditThresholdHint": "Blank = rule default 0.8",
-      "requestAuditThresholdPh": "Threshold override (0~1, empty = rule default 0.8)"
+      "requestAuditThresholdPh": "Threshold override (0~1, empty = rule default 0.8)",
+      "rpmLimit": "Requests per minute",
+      "rpmLimitTip": "Sliding 60-second window. Over the limit only this key gets 429 + Retry-After: no circuit breaker, no channel failover.",
+      "rpmLimitPlaceholder": "e.g. 60",
+      "rpmUnlimited": "Unlimited",
+      "rpmLimitHint": "Max requests from this key in the last 60 seconds.",
+      "rpmUnlimitedHint": "No per-minute cap on this key.",
+      "badRpm": "Requests per minute must be 0 or a positive whole number"
     },
     "guide": {
       "title": "Setup guide",

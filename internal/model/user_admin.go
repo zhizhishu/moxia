@@ -60,6 +60,7 @@ type UserPatchRequest struct {
 	MonthlyResetAtISO   *string     `json:"monthly_reset_at_iso,omitempty"`
 	NextResetAtISO      *string     `json:"next_reset_at_iso,omitempty"`
 	Note                *string     `json:"note,omitempty"`
+	MaxRPM              *int        `json:"max_rpm,omitempty"` // 每分钟请求上限(0=不限)；nil = 不改
 	AccessPlanIDs       *[]int      `json:"access_plan_ids,omitempty"`
 	DefaultAccessPlanID *int        `json:"default_access_plan_id,omitempty"`
 }

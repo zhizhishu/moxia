@@ -146,6 +146,17 @@ func userPatchLocked(req model.UserPatchRequest, actorID int, ctx context.Contex
 		updates["note"] = user.Note
 	}
 
+	// 每分钟请求上限（next-1129b 第 1 件）：nil = 不改；负数没有意义，收敛成 0（不限）。
+	// 只写这一列，不影响余额 / 月卡 / 方案那些分支。
+	if req.MaxRPM != nil {
+		limit := *req.MaxRPM
+		if limit < 0 {
+			limit = 0
+		}
+		user.MaxRPM = limit
+		updates["max_rpm"] = limit
+	}
+
 	monthlyTouched := false
 	if req.DailyQuota != nil || req.DailyLimit != nil || req.MonthlyLimit != nil {
 		current := user.MonthlyLimit

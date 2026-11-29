@@ -33,6 +33,7 @@ type User struct {
 	MonthlyUsed     float64    `json:"monthly_used" gorm:"type:real;default:0"`
 	MonthlyExpireAt int64      `json:"monthly_expire_at" gorm:"default:0"`
 	MonthlyResetAt  int64      `json:"monthly_reset_at" gorm:"default:0"`
+	MaxRPM          int        `json:"max_rpm" gorm:"default:0"` // 该用户全 Key 合计的每分钟请求上限(滑动60秒,0=不限,超了 429+Retry-After; 见 relay/downstream_rpm.go)
 	RegisterIP      string     `json:"register_ip,omitempty" gorm:"size:128"`
 	LastRelayIP     string     `json:"last_relay_ip,omitempty" gorm:"size:128"`
 	LastRelayAt     int64      `json:"last_relay_at" gorm:"default:0"`
@@ -125,6 +126,7 @@ type UserCreateRequest struct {
 	MonthlyResetAtISO   string     `json:"monthly_reset_at_iso,omitempty"`
 	NextResetAtISO      string     `json:"next_reset_at_iso,omitempty"`
 	Note                string     `json:"note"`
+	MaxRPM              int        `json:"max_rpm"` // 建用户时就能定的每分钟请求上限(0=不限)
 	AccessPlanIDs       []int      `json:"access_plan_ids,omitempty"`
 	DefaultAccessPlanID int        `json:"default_access_plan_id,omitempty"`
 }

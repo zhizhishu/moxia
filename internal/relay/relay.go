@@ -88,6 +88,15 @@ func handlerImpl(inboundType inbound.InboundType, c *gin.Context, testChannel *d
 
 	requestModel := internalRequest.Model
 	apiKeyID := c.GetInt("api_key_id")
+	userID := c.GetInt("user_id")
+
+	// 下游限速两层（next-1129b 第 1 件，见 downstream_rpm.go）：按 Key / 按用户的 RPM
+	// 上限在**鉴权之后、选渠道之前**判定，超限当场 429 + Retry-After 收口。这里还没建
+	// 候选迭代器、一次上游都没打，所以既不熔断、不计渠道失败，也不会进救援换渠道。
+	// 渠道测试/模型检测（进程内入口，没有下游身份）不占这道闸。
+	if internalTestChannelNil(testChannel) && rejectDownstreamRPMLimit(c, inboundType) {
+		return
+	}
 
 	// 发上游前决策模型风控审查（feat/request-audit）：默认全关，仅当下游 key 开了
 	// request_audit 且全局配置启用时执行；内部零开销短路。命中 block → 400 拦截；
@@ -95,7 +104,6 @@ func handlerImpl(inboundType inbound.InboundType, c *gin.Context, testChannel *d
 	if internalTestChannelNil(testChannel) && maybeAuditRequest(c, apiKeyID, internalRequest.RawRequest) {
 		return
 	}
-	userID := c.GetInt("user_id")
 	clientSession := deriveManagedClientSessionInfo(c.Request.Header, internalRequest)
 	clientSessionKey := clientSession.Key
 

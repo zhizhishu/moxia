@@ -24,6 +24,9 @@ export interface APIKey {
     enabled: boolean;
     expire_at?: number; // Unix 时间戳（秒），不传表示永不过期
     max_cost?: number; // 不传表示无限制
+    /** 这把 Key 自己的每分钟请求上限（滑动 60 秒，0/不传 = 不限）。超了回 429 + Retry-After，
+     *  只拦这把 Key：不熔断、不计渠道失败、不换渠道。 */
+    max_rpm?: number;
     request_audit?: boolean;
     request_audit_threshold?: number;
     supported_models?: string; // 不传表示支持所有模型

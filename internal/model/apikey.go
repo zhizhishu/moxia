@@ -29,6 +29,7 @@ type APIKey struct {
 	Enabled          bool                   `json:"enabled" gorm:"default:true"`
 	ExpireAt         int64                  `json:"expire_at,omitempty"`
 	MaxCost          float64                `json:"max_cost,omitempty"`
+	MaxRPM           int                    `json:"max_rpm" gorm:"default:0"` // 这把下游 Key 自己的每分钟请求上限(滑动60秒,0=不限,超了 429+Retry-After,只拦这把 Key; 见 relay/downstream_rpm.go)
 	SupportedModels  string                 `json:"supported_models,omitempty"`
 	EndpointFamilies []APIKeyEndpointFamily `json:"endpoint_families,omitempty" gorm:"serializer:json"`
 	// LastUsedAt / LastUsedIP：这把 Key 最近一次转发请求的时间和来源 IP（与 User.LastRelayAt/IP 同口径，
