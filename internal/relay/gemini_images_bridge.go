@@ -16,6 +16,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/zhizhishu/octopus/internal/helper"
 	dbmodel "github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/octopus/internal/relay/balancer"
 	"github.com/zhizhishu/octopus/internal/relay/bodycache"
 	transformerModel "github.com/zhizhishu/octopus/internal/transformer/model"
 	"github.com/zhizhishu/octopus/internal/utils/imageprobe"
@@ -53,6 +54,10 @@ type geminiImagePrediction struct {
 // 返回的 written 与 imagesAttempt 的 committed 是同一个口径（next-1129b 第 2 件）：只有
 // 适配后的 JSON 响应体真的写给下游才算提交；上游回 2xx 但转换失败（written=false）时什么
 // 也没落到客户端，依旧可以换候选。
+//
+// gateTicket 是调用方（images.go / images_test_entry.go）为本次尝试占到的渠道闸门票：票由
+// 调用方持有并在收尾 Release，本函数只在本地请求构造成功、紧贴真实 Do 之前封口；管道内的
+// 响应格式转换不是第二次生成，不另取票。
 func geminiImagesAttempt(
 	ctx context.Context,
 	endpoint string,
@@ -66,6 +71,7 @@ func geminiImagesAttempt(
 	channelKey string,
 	metrics *imagesRelayMetrics,
 	actualModel string,
+	gateTicket *balancer.GateAdmission,
 ) (statusCode int, written bool, usage *imagesUsage, upstreamCT string, err error) {
 	if endpoint != "/images/generations" && endpoint != "/images/edits" {
 		return 0, false, nil, "", fmt.Errorf("unsupported Gemini images endpoint %s", endpoint)
@@ -125,6 +131,10 @@ func geminiImagesAttempt(
 	if err != nil {
 		return 0, false, nil, "", err
 	}
+	// 字节出门口：endpoint/入参校验、prompt/model 提取、body 与 target URL 拼接、请求构造、
+	// 出站快照、头与 UA、HTTP client 全部成功了，下面只会走到真实 Do。在此之前任何一步
+	// 本地失败（包括渠道 base_url/key 配错）都是零字节出门，票留给调用方 Release 退还。
+	sealGateAdmissionBeforeSend(gateTicket, req)
 	debugCall := debugBegin(req)
 	respUp, err := httpClient.Do(req)
 	debugCall.end(req, respUp, err)

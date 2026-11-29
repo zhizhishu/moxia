@@ -215,16 +215,18 @@ func forwardImagesChannelTest(
 			return
 		}
 		func() {
-			// 闸门位与在途位分开释放（幂等）：成功/失败/panic 都会经这里，对齐生产路径。
+			// 并发位与在途位分开释放（幂等）：成功/失败/panic 都会经这里，对齐生产路径。
+			// 票交给实际发送函数（imagesAttempt / geminiImagesAttempt）：渠道 base_url/key 配错、
+			// body 构造或 client 建不出来这种「本地就失败」的情况零字节出门，票不封口，
+			// 下面的 Release 会把 RPM/TPM 预占退还（检测不该因为配错而白扣名额）。
 			if releaseGate != nil {
 				defer releaseGate.Release()
-				releaseGate.Seal() // 这些协议的准入与发送之间无实质失败分支：就地封口，成败/超时都计数（feat/rpm-tpm）
 			}
 			if channel.Type == outbound.OutboundTypeGemini {
-				statusCode, written, _, _, fwdErr = geminiImagesAttempt(ctx, endpoint, c, isMultipart, bc, boundary, jsonPayload, stream, channel, usedKey.ChannelKey, metrics, actualModel)
+				statusCode, written, _, _, fwdErr = geminiImagesAttempt(ctx, endpoint, c, isMultipart, bc, boundary, jsonPayload, stream, channel, usedKey.ChannelKey, metrics, actualModel, releaseGate)
 			} else {
 				// firstTokenTimeOutSec 传 0：渠道测试不设首字节超时，整体由调用方 context 兜底。
-				statusCode, written, _, _, fwdErr = imagesAttempt(ctx, endpoint, c, bc, isMultipart, boundary, jsonPayload, stream, channel, usedKey.ChannelKey, 0, metrics, actualModel)
+				statusCode, written, _, _, fwdErr = imagesAttempt(ctx, endpoint, c, bc, isMultipart, boundary, jsonPayload, stream, channel, usedKey.ChannelKey, 0, metrics, actualModel, releaseGate)
 			}
 		}()
 		if fwdErr == nil {

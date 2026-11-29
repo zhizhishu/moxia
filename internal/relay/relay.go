@@ -1610,12 +1610,14 @@ retryWithAdapter:
 		return 0, err
 	}
 	if prepared.bridgeImages {
-		// 图片桥（image_generation_bridge.go / gemini_images_bridge.go）本片还没接票：它的真实 Do 是
-		// 桥内自己的发送点（任务书 §2「图片桥」一行）。为了不让「封口移到实际发送层」顺手把桥接流量
-		// 的 RPM/TPM 变成退还，这里维持既有口径——桥接发送仍算一次渠道尝试（本地准备已经过了，
-		// 上面 prepareOutboundAttempt 失败时仍未封口）。
-		// §2 把票接进桥内真实 Do（那里新增一行 ra.sealGateTicket()）后，删掉这里的临时封口。
-		ra.sealGateTicket()
+		// 图片桥（image_generation_bridge.go / gemini_images_bridge.go）：票跟着这次 attempt
+		// （ra.gateTicket），封口由**桥内自己的真实 Do**在 URL/body/头/HTTP client 构造成功、紧贴
+		// httpClient.Do 之前完成（OpenAI 图片桥与 Gemini 图片桥各一处 sealGateAdmissionBeforeSend）。
+		//
+		// 所以这里不再提前封口：桥内 payload/URL/body/client 任一构造失败都还没有字节出门，票保持
+		// 未封口，收尾 Release 会按 seq 退还 RPM/TPM 预占；真的派发（含上游 4xx/5xx/超时）才计一次。
+		// 桥内取回结果（ensureResponsesImageResultsBase64 的图片下载）与格式转换都属于**这一次**
+		// 上游生成，不另取票、不另记一次渠道尝试，也绝不把结果 URL 当成渠道标识。
 		return ra.forwardImageGenerationViaImages(ctx, func(upstreamPath string) {
 			if upstreamPath != "" && recordAttemptPath != nil {
 				recordAttemptPath(upstreamPath)
@@ -2756,6 +2758,28 @@ func (ra *relayAttempt) sealGateTicket() {
 		return
 	}
 	ra.gateTicket.Seal()
+}
+
+// sealGateAdmissionBeforeSend 是**没有 relayAttempt 的发送点**（raw 协议、同步图片、
+// Gemini 图片适配、渠道图片检测、后台异步图片）的统一封口助手。
+//
+// 这些路径的票由各自的循环/执行器持有（准入在循环里做，并发位由收尾的 defer Release
+// 归还），但封口必须发生在本地 URL/body/头/HTTP client 全部构造成功、紧贴真实 Do 之前：
+// 一拿到票就封的话，本地构造失败（渠道配错、marshal 失败、client 建不出来）也会被记成
+// 一次上游尝试，RPM/TPM 白扣。
+//
+// 与 relayAttempt.sendRequest 同一口径：req 的 context 已经结束（客户端断开／整次请求
+// 到点／后台任务超时）时一个字节也发不出去，票留在未封口，由 Release 按 seq 退还预占。
+// nil 安全（没有票、渠道 ID 无效、闸门不接管时直接返回）；Seal 幂等（同一张票被重发/
+// 换 key 复用也只计一次）。
+func sealGateAdmissionBeforeSend(ticket *balancer.GateAdmission, req *http.Request) {
+	if ticket == nil || req == nil {
+		return
+	}
+	if req.Context().Err() != nil {
+		return
+	}
+	ticket.Seal()
 }
 
 func (ra *relayAttempt) sendRequest(req *http.Request) (*http.Response, error) {

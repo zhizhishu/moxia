@@ -308,12 +308,14 @@ runIterator:
 			statusCode, written, usage, upstreamCT, upstreamResponseID, fwdErr := func() (int, bool, *imagesUsage, string, string, error) {
 				finishRuntimeAttempt := balancer.BeginRuntimeAttempt(channel.ID, usedKey.ID, item.ModelName)
 				defer finishRuntimeAttempt()
-				// 闸门位与在途位分开释放（两者都幂等）：成功/失败/panic 都会经这里。
+				// 并发位与在途位分开释放（两者都幂等）：成功/失败/panic 都会经这里。
+				// 票交给实际发送层（rawProtocolAttemptWithGate）：本地 URL/body/头/HTTP client 构造失败
+				// 时票保持未封口，这个 defer 的 Release 会把 RPM/TPM 预占退还（本地失败零用量）；
+				// 真的派发（含上游 4xx/5xx/超时）才计一次。
 				if releaseGate != nil {
 					defer releaseGate.Release()
-					releaseGate.Seal() // 这些协议的准入与发送之间无实质失败分支：就地封口，成败/超时都计数（feat/rpm-tpm）
 				}
-				return rawProtocolAttempt(ctx, options, c, bc, isMultipart, boundary, jsonPayload, stream, channel, usedKey.ChannelKey, group.FirstTokenTimeOut, metrics, item.ModelName, clientSessionKey, forwardCompactCursor)
+				return rawProtocolAttemptWithGate(ctx, options, c, bc, isMultipart, boundary, jsonPayload, stream, channel, usedKey.ChannelKey, group.FirstTokenTimeOut, metrics, item.ModelName, clientSessionKey, forwardCompactCursor, releaseGate)
 			}()
 			usedAt := time.Now().Unix()
 
@@ -1041,6 +1043,11 @@ func parseMultipartModelAndStreamWithDefault(bc *bodycache.BodyCache, boundary s
 	return modelName, stream, nil
 }
 
+// rawProtocolAttempt 是不带渠道闸门票的入口（单测与「没有票」的调用）。
+//
+// 生产路径走 rawProtocolAttemptWithGate（raw_protocol.go 的选路循环把这次尝试的
+// gateTicket 一并传下去，让封口落在实际发送层）；本函数保持原签名只为不改变旧调用面，
+// 行为与“没有票”的闸门语义完全一致：不封口、不退还，全部交给调用方。
 func rawProtocolAttempt(
 	ctx context.Context,
 	options RawProtocolOptions,
@@ -1057,6 +1064,30 @@ func rawProtocolAttempt(
 	actualModel string,
 	clientSessionKey string,
 	forwardCompactCursor bool,
+) (statusCode int, written bool, usage *imagesUsage, upstreamCT string, upstreamResponseID string, err error) {
+	return rawProtocolAttemptWithGate(ctx, options, c, bc, isMultipart, boundary, jsonPayload, stream, channel, channelKey, firstTokenTimeOutSec, metrics, actualModel, clientSessionKey, forwardCompactCursor, nil)
+}
+
+// rawProtocolAttemptWithGate 转发一次 raw 协议请求。gateTicket 是选路循环为本次尝试
+// 占到的渠道闸门票：票由调用方持有并在收尾 Release（并发位），本函数只在本地 URL/body/
+// 头/HTTP client 全部构造成功、紧贴真实 Do 之前封口（Seal==字节出门，此后 RPM/TPM 不退）。
+func rawProtocolAttemptWithGate(
+	ctx context.Context,
+	options RawProtocolOptions,
+	c *gin.Context,
+	bc *bodycache.BodyCache,
+	isMultipart bool,
+	boundary string,
+	jsonPayload map[string]any,
+	stream bool,
+	channel *model.Channel,
+	channelKey string,
+	firstTokenTimeOutSec int,
+	metrics *rawProtocolRelayMetrics,
+	actualModel string,
+	clientSessionKey string,
+	forwardCompactCursor bool,
+	gateTicket *balancer.GateAdmission,
 ) (statusCode int, written bool, usage *imagesUsage, upstreamCT string, upstreamResponseID string, err error) {
 	targetURL, err := rawProtocolTargetURL(channel, options)
 	if err != nil {
@@ -1197,6 +1228,11 @@ func rawProtocolAttempt(
 		stopFirstByteKeepalive = startDownstreamFirstByteKeepalive(ctx, c)
 	}
 	debugCall := debugBegin(req)
+	// 字节出门口：URL/body/头与 HTTP client 都已构造成功（包括上面的 TLS 面容与首字节
+	// keepalive），下面只会走到真实 Do。封口后 RPM/TPM 名额不再退还（feat/rpm-tpm 口径：
+	// 上游 4xx/5xx/超时都算一次）；上面任一本地失败都是零字节出门，票留给调用方 Release 退还。
+	// 响应体由下面的 defer respUp.Body.Close() 关闭，并发位在本次尝试返回（流已读完）后归还。
+	sealGateAdmissionBeforeSend(gateTicket, req)
 	respUp, err := helper.DoPreserveMethodRedirect(httpClient, req)
 	debugCall.end(req, respUp, err)
 	if stopFirstByteKeepalive != nil {

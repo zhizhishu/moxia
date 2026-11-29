@@ -304,15 +304,17 @@ runIterator:
 			func() {
 				finishRuntimeAttempt := balancer.BeginRuntimeAttempt(channel.ID, usedKey.ID, item.ModelName)
 				defer finishRuntimeAttempt()
-				// 闸门位与在途位分开释放（两者都幂等）：成功/失败/panic 都会经这里。
+				// 并发位与在途位分开释放（两者都幂等）：成功/失败/panic 都会经这里。
+				// 流式响应是把上游读完才返回的，所以并发位最长跟着响应 body 的生命周期走。
+				// 票本身交给下面的实际发送函数（imagesAttempt / geminiImagesAttempt）：本地 URL/body/
+				// 头/HTTP client 构造失败时票保持未封口，这个 defer 的 Release 会把 RPM/TPM 预占退还。
 				if releaseGate != nil {
 					defer releaseGate.Release()
-					releaseGate.Seal() // 这些协议的准入与发送之间无实质失败分支：就地封口，成败/超时都计数（feat/rpm-tpm）
 				}
 				if channel.Type == outbound.OutboundTypeGemini {
-					statusCode, committed, usage, upstreamCT, fwdErr = geminiImagesAttempt(ctx, endpoint, c, isMultipart, bc, boundary, jsonPayload, stream, channel, usedKey.ChannelKey, metrics, item.ModelName)
+					statusCode, committed, usage, upstreamCT, fwdErr = geminiImagesAttempt(ctx, endpoint, c, isMultipart, bc, boundary, jsonPayload, stream, channel, usedKey.ChannelKey, metrics, item.ModelName, releaseGate)
 				} else {
-					statusCode, committed, usage, upstreamCT, fwdErr = imagesAttempt(ctx, endpoint, c, bc, isMultipart, boundary, jsonPayload, stream, channel, usedKey.ChannelKey, group.FirstTokenTimeOut, metrics, item.ModelName)
+					statusCode, committed, usage, upstreamCT, fwdErr = imagesAttempt(ctx, endpoint, c, bc, isMultipart, boundary, jsonPayload, stream, channel, usedKey.ChannelKey, group.FirstTokenTimeOut, metrics, item.ModelName, releaseGate)
 				}
 			}()
 
@@ -1116,6 +1118,11 @@ func parseMultipartModelAndStream(bc *bodycache.BodyCache, boundary string) (mod
 // 上游回过响应、回过字节都不等于提交：上游可能吐了响应头就沉默（首字超时），那正是
 // 「可换候选」的窗口。改动前这里直接返回 c.Writer.Written()，把心跳当成熟成提交，
 // 于是图片路径永远换不成候选。
+//
+// gateTicket 是调用方（images.go 选路循环 / images_test_entry.go 逐 key 测试）为本次
+// 尝试占到的渠道闸门票：票由调用方持有并在收尾 Release（并发位），本函数只在本地请求
+// 构造成功、紧贴真实 Do 之前封口（Seal==字节出门，此后 RPM/TPM 不退）。所以 base_url/
+// marshal/请求构造/HTTP client 任一失败都是零字节出门的未封口票，Release 按 seq 退还预占。
 func imagesAttempt(
 	ctx context.Context,
 	endpoint string,
@@ -1130,6 +1137,7 @@ func imagesAttempt(
 	firstTokenTimeOutSec int,
 	metrics *imagesRelayMetrics,
 	actualModel string,
+	gateTicket *balancer.GateAdmission,
 ) (statusCode int, committed bool, usage *imagesUsage, upstreamCT string, err error) {
 	if metrics != nil {
 		bindPassthroughIdentity(c, metrics.RequestModel, &metrics.passthroughIdentityEvidence)
@@ -1234,6 +1242,11 @@ func imagesAttempt(
 		return 0, false, nil, "", err
 	}
 
+	// 字节出门口：URL/body/头与 HTTP client 都已构造成功，下面只会走到真实 Do。
+	// 在此封口后 RPM/TPM 名额不再退还（feat/rpm-tpm 口径：上游 4xx/5xx/超时都算一次）；
+	// 上面（含 ChannelHttpClient）任一失败时票仍未封口，调用方的 Release 会退还预占。
+	// 响应体由下面的 defer respUp.Body.Close() 关闭，并发位在本次尝试返回（流已读完）后归还。
+	sealGateAdmissionBeforeSend(gateTicket, req)
 	debugCall := debugBegin(req)
 	respUp, err := httpClient.Do(req)
 	debugCall.end(req, respUp, err)
