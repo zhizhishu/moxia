@@ -20,11 +20,17 @@ type RequestAuditRecord struct {
 	DurationMs int64  `json:"duration_ms"`
 	Called     bool   `json:"called"` // false=指纹缓存命中，未真打上游
 
+	// Method 审查方法标识（next-1130 第 3 笔）：local / openai / decisions。
+	// 旧行没有这列（空串）——查询/展示按 decisions 读（「旧行仍是 decisions」）。
+	Method     string `gorm:"index" json:"method,omitempty"`
+	// Categories OpenAI 方法命中类别（逗号串）；其它方法为空。
+	Categories string `json:"categories,omitempty"`
+
 	InputTokens int64   `json:"input_tokens"` // 估算 len(sample)/4，与 relay 估算同口径
 	Verdict     string  `gorm:"index" json:"verdict"` // pass / block / unaudited（fail-open）
 	RulesHit    string  `json:"rules_hit,omitempty"`  // 命中规则 id 逗号串
 	MaxScore    float64 `json:"max_score,omitempty"`
-	CostState   string  `json:"cost_state"` // 固定 "platform"：平台自担
+	CostState   string  `json:"cost_state"` // decisions="platform" 平台自担；local/openai="platform_zero" 费用精确 0
 	Reason      string  `json:"reason,omitempty"`
 
 	// SampleText 只在拦截时保存取样原文原样（拦截记录块要查）；pass/unaudited 不存，

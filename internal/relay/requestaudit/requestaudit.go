@@ -50,12 +50,19 @@ const (
 var ErrInvalidConfig = errors.New("invalid request audit configuration")
 
 type Rule struct {
-	ID           string  `json:"id"`
-	Name         string  `json:"name"`
-	Enabled      bool    `json:"enabled"`
-	Instructions string  `json:"instructions"`
-	Action       string  `json:"action"`    // block | warn
-	Threshold    float64 `json:"threshold"` // 命中概率达到该值即触发；默认 0.8
+	ID           string   `json:"id"`
+	Name         string   `json:"name"`
+	Enabled      bool     `json:"enabled"`
+	Instructions string   `json:"instructions"`
+	Action       string   `json:"action"`    // block | warn
+	Threshold    float64  `json:"threshold"` // 命中概率达到该值即触发；默认 0.8
+	// Literals 本地字面词条（next-1130 第 3 笔，可缺省）：规则写法二选一——
+	// 填了词条的规则先在本地阶段做字面匹配（子串、不区分大小写），命中即按
+	// action 触发，不等决策模型；instructions 非空的规则仍送决策模型解释。
+	// 两者都填 = 本地先筛一遍、决策模型再评一遍；都空 = 坏规则（ParseConfig 拒）。
+	// 只识别明确定义的字面词，绝不做正则/语义猜测，也禁止把已有自然语言规则
+	// 暗中改成关键词（用户拍板）。
+	Literals []string `json:"literals,omitempty"`
 }
 
 func (r *Rule) UnmarshalJSON(raw []byte) error {
@@ -81,6 +88,30 @@ const (
 	MaxRetentionDays = int(time.Duration(1<<63-1) / (24 * time.Hour))
 )
 
+// OpenAI 审查方法的官方类别（omni-moderation 系列返回的 category 键）。
+// 显式阈值只接受这些键：写错的键多半是手滑，静默收下会让管理员以为
+// 阈值生效了其实永远不匹配。
+var OpenAICategories = []string{
+	"harassment", "harassment/threatening",
+	"hate", "hate/threatening",
+	"illicit", "illicit/violent",
+	"self-harm", "self-harm/instructions", "self-harm/intent",
+	"sexual", "sexual/minors",
+	"violence", "violence/graphic",
+}
+
+// OpenAIConfig 是 OpenAI 审查方法块（next-1130 第 3 笔，用户两条改动之一）：
+// 不用独立凭据——复用现有渠道（ChannelID）与其 key 调 /v1/moderations，
+// 渠道与模型都必选、无留空默认。整个块可缺省：没有这块 = 此方法关闭。
+type OpenAIConfig struct {
+	ChannelID int    `json:"channel_id"` // 必选：调 /v1/moderations 走的渠道（用该渠道 key）
+	Model     string `json:"model"`      // 必选：如 omni-moderation-latest，无默认兜底
+	// CategoryThresholds 按类别阈值（可缺省）：显式写了的类别用 score >= threshold
+	// 判定；没写的类别用 API 返回的类别标记（categories.xxx bool）。键只认
+	// OpenAICategories 里的官方类别，值 ∈ (0,1]。
+	CategoryThresholds map[string]float64 `json:"category_thresholds,omitempty"`
+}
+
 type Config struct {
 	Enabled bool `json:"enabled"`
 	// Scope 审查范围：off / global / channels（见上面的常量）。空值（旧配置）按 off 读：
@@ -100,6 +131,9 @@ type Config struct {
 	TextRetentionDays int    `json:"text_retention_days,omitempty"`
 	RowRetentionDays  int    `json:"row_retention_days,omitempty"`
 	Rules             []Rule `json:"rules"`
+	// OpenAI OpenAI 审查方法块（可缺省）：渠道+模型必选，顺序在本地规则之后、
+	// 决策模型之前（本地规则 → OpenAI → 决策模型）。
+	OpenAI *OpenAIConfig `json:"openai,omitempty"`
 }
 
 // SampleTextRetentionDays 生效的原文保留天数：0/缺省/负值都用默认 30 天；
@@ -149,14 +183,31 @@ func ParseConfig(raw string) (*Config, error) {
 		return nil, fmt.Errorf("%w: scope must be off, global or channels", ErrInvalidConfig)
 	}
 	cfg.ChannelIDs = normalizeChannelIDs(cfg.ChannelIDs)
-	// 启用必须选齐审查渠道和审查模型（用户 11-28 14:21）：没有「留空=默认模型」的兜底，
-	// 未选齐直接拒收——运行时读到这种配置视同坏配置不审，保存侧走 ValidateRequestAuditConfig 拒写。
-	if cfg.Enabled {
-		if cfg.ChannelID <= 0 {
-			return nil, fmt.Errorf("%w: audit channel is required when enabled", ErrInvalidConfig)
+	// OpenAI 方法块：存在即要求渠道+模型都选齐（用户 11-28 改动①：无留空默认、
+	// 无独立凭据）；类别阈值的键只认官方类别、值 ∈ (0,1]。
+	if cfg.OpenAI != nil {
+		if cfg.OpenAI.ChannelID <= 0 {
+			return nil, fmt.Errorf("%w: openai audit channel is required", ErrInvalidConfig)
 		}
-		if cfg.Model == "" {
-			return nil, fmt.Errorf("%w: audit model is required when enabled", ErrInvalidConfig)
+		if strings.TrimSpace(cfg.OpenAI.Model) == "" {
+			return nil, fmt.Errorf("%w: openai audit model is required", ErrInvalidConfig)
+		}
+		cfg.OpenAI.Model = strings.TrimSpace(cfg.OpenAI.Model)
+		for category, threshold := range cfg.OpenAI.CategoryThresholds {
+			if !isOpenAICategory(category) {
+				return nil, fmt.Errorf("%w: unknown openai moderation category %q", ErrInvalidConfig, category)
+			}
+			if threshold <= 0 || threshold > 1 {
+				return nil, fmt.Errorf("%w: openai category %q threshold must be in (0,1]", ErrInvalidConfig, category)
+			}
+		}
+	}
+	// 启用必须至少一种方法选齐（用户 11-28 14:21 + next-1130 第 3 笔）：决策模型
+	// 渠道+模型，或 OpenAI 方法块。没有「留空=默认模型」的兜底，未选齐直接拒收。
+	if cfg.Enabled {
+		decisionsReady := cfg.ChannelID > 0 && cfg.Model != ""
+		if !decisionsReady && cfg.OpenAI == nil {
+			return nil, fmt.Errorf("%w: audit channel/model or openai method is required when enabled", ErrInvalidConfig)
 		}
 	}
 	seen := map[string]bool{}
@@ -170,8 +221,22 @@ func ParseConfig(raw string) (*Config, error) {
 			return nil, fmt.Errorf("%w: duplicate rule id %q", ErrInvalidConfig, r.ID)
 		}
 		seen[r.ID] = true
-		if strings.TrimSpace(r.Instructions) == "" {
-			return nil, fmt.Errorf("%w: rule %q has empty instructions", ErrInvalidConfig, r.ID)
+		// 两种写法至少一种：自然语言 instructions（送决策模型）或字面词条
+		// literals（本地阶段）。词条逐条去空白、弃空串；全空等于没写。
+		if strings.TrimSpace(r.Instructions) == "" && len(r.Literals) == 0 {
+			return nil, fmt.Errorf("%w: rule %q needs instructions or literals", ErrInvalidConfig, r.ID)
+		}
+		if len(r.Literals) > 0 {
+			cleaned := make([]string, 0, len(r.Literals))
+			for _, literal := range r.Literals {
+				if t := strings.TrimSpace(literal); t != "" {
+					cleaned = append(cleaned, t)
+				}
+			}
+			r.Literals = cleaned
+			if len(r.Literals) == 0 && strings.TrimSpace(r.Instructions) == "" {
+				return nil, fmt.Errorf("%w: rule %q needs instructions or literals", ErrInvalidConfig, r.ID)
+			}
 		}
 		if r.Action != ActionBlock && r.Action != ActionWarn {
 			return nil, fmt.Errorf("%w: rule %q action must be block or warn", ErrInvalidConfig, r.ID)
@@ -181,6 +246,16 @@ func ParseConfig(raw string) (*Config, error) {
 		}
 	}
 	return cfg, nil
+}
+
+// isOpenAICategory 报告键是不是官方审查类别。
+func isOpenAICategory(category string) bool {
+	for _, known := range OpenAICategories {
+		if category == known {
+			return true
+		}
+	}
+	return false
 }
 
 // normalizeChannelIDs 去重、去零、去负，保持提交顺序（指纹/日志里读起来和人选的一致）。
@@ -301,6 +376,7 @@ func fingerprint(sample []byte, rules []Rule, model string, decisionChannelID in
 	for _, r := range rules {
 		writePart([]byte(r.ID))
 		writePart([]byte(r.Instructions))
+		writePart([]byte(strings.Join(r.Literals, "\x1f")))
 		writePart([]byte(r.Action))
 		// 阈值按 IEEE-754 位串入哈希：不受浮点转字符串的格式差异影响。
 		var threshold [8]byte
@@ -370,12 +446,36 @@ type Finding struct {
 	Probability float64 `json:"probability"`
 }
 
+// 审查方法标识（执行顺序即此顺序：本地规则 → OpenAI → 决策模型，用户拍板）。
+const (
+	MethodLocal     = "local"
+	MethodOpenAI    = "openai"
+	MethodDecisions = "decisions"
+)
+
+// MethodOutcome 一个方法的执行明细：短路未跑的方法不出现在列表里
+// （「短路没有调用数」）；跑了但失败的方法 Audited=false 并带 Reason
+// （「此方法未审」），不阻断后续方法。
+type MethodOutcome struct {
+	Method     string   `json:"method"`
+	Audited    bool     `json:"audited"`
+	Called     bool     `json:"called"` // 真打了上游（local 恒 false；openai 429/超时也 true）
+	Blocked    bool     `json:"blocked"`
+	DurationMs int64    `json:"duration_ms"`
+	Categories []string `json:"categories,omitempty"` // openai 命中类别
+	Model      string   `json:"model,omitempty"`      // 本方法实际用的模型（记账用真值）
+	Reason     string   `json:"reason,omitempty"`
+}
+
 type Outcome struct {
-	Audited  bool      `json:"audited"` // false=未审查（fail-open 放行）
+	Audited  bool      `json:"audited"` // false=未审查（fail-open 放行）：所有该跑的方法全未审
 	Blocked  bool      `json:"blocked"`
 	CacheHit bool      `json:"cache_hit"`
 	Findings []Finding `json:"findings,omitempty"`
 	Reason   string    `json:"reason,omitempty"`
+	// Methods 逐方法明细（next-1130 第 3 笔）：记账/页面按它拆方法行，
+	// 空 = 旧口径单一决策方法（兼容路径不会出现——新实现总是填）。
+	Methods []MethodOutcome `json:"methods,omitempty"`
 }
 
 // DecisionsCaller 生产实现见 upstream.go（走渠道闸门/RPM/2 秒超时）；
@@ -405,48 +505,192 @@ func buildQuestions(rules []Rule) []Question {
 }
 
 type Auditor struct {
-	caller DecisionsCaller
-	cache  *fingerprintCache
-	now    func() time.Time
+	caller     DecisionsCaller
+	moderation OpenAIModerationCaller
+	cache      *fingerprintCache
+	now        func() time.Time
 }
 
-func NewAuditor(caller DecisionsCaller) *Auditor {
-	return &Auditor{caller: caller, cache: newFingerprintCache(), now: time.Now}
+func NewAuditor(caller DecisionsCaller, moderation OpenAIModerationCaller) *Auditor {
+	return &Auditor{caller: caller, moderation: moderation, cache: newFingerprintCache(), now: time.Now}
 }
 
-// Audit 对一段请求正文执行全部启用规则。任何失败/超时 → fail-open：Audited=false 放行。
-// channelID 是**决策模型渠道**（问谁判），与「业务渠道要不要审」无关（见 AuditsChannel）。
+// matchLiterals 本地字面匹配：子串、不区分大小写（中文无大小写、英文用户预期
+// 不敏感）。只识别明确定义的词条，不做正则/语义猜测。返回命中的词条。
+func matchLiterals(sample string, literals []string) []string {
+	lowered := strings.ToLower(sample)
+	hits := make([]string, 0, 1)
+	for _, literal := range literals {
+		if literal == "" {
+			continue
+		}
+		if strings.Contains(lowered, strings.ToLower(literal)) {
+			hits = append(hits, literal)
+		}
+	}
+	return hits
+}
+
+// Audit 按「本地规则 → OpenAI → 决策模型」顺序执行（next-1130 第 3 笔，用户拍板）。
+// 任一方法明确阻断立即短路（后续方法不跑、没有调用数）；告警继续。某方法超时/
+// 429/不可解析只记该方法「未审」并继续后续方法；全部该跑的方法都未审才整体
+// fail-open（Audited=false 放行）。channelID/model 是决策方法的渠道与模型
+// （OpenAI 方法的渠道/模型在 cfg.OpenAI 里）。
 func (a *Auditor) Audit(ctx context.Context, cfg *Config, channelID int, model string, body []byte) Outcome {
 	if cfg == nil || !cfg.Enabled {
 		return Outcome{Audited: true}
 	}
 	rules := cfg.activeRules()
-	if len(rules) == 0 {
-		return Outcome{Audited: true}
-	}
 	sample := Sample(body)
-	fp := fingerprint(sample, rules, model, channelID)
-	if verdicts, ok := a.cache.get(fp, a.now()); ok {
-		return finishOutcome(rules, verdicts, true)
+	out := Outcome{Audited: true}
+	anyAudited := false
+	unauditedReasons := make([]string, 0, 2)
+
+	// ── 阶段 1：本地字面规则（零上游、零调用数）──
+	localRules := make([]Rule, 0, len(rules))
+	for _, r := range rules {
+		if len(r.Literals) > 0 {
+			localRules = append(localRules, r)
+		}
 	}
-	if a.caller == nil {
-		return Outcome{Audited: false, Reason: "no caller"}
+	if len(localRules) > 0 {
+		started := a.now()
+		method := MethodOutcome{Method: MethodLocal, Audited: true, Model: ""}
+		text := string(sample)
+		blocked := false
+		for _, r := range localRules {
+			hits := matchLiterals(text, r.Literals)
+			if len(hits) == 0 {
+				continue
+			}
+			// 字面命中是确定事件不是概率：按 1.0 记，阈值恒过。
+			out.Findings = append(out.Findings, Finding{RuleID: r.ID, Name: r.Name, Action: r.Action, Probability: 1.0})
+			if r.Action == ActionBlock {
+				blocked = true
+			}
+		}
+		method.Blocked = blocked
+		method.DurationMs = a.now().Sub(started).Milliseconds()
+		out.Methods = append(out.Methods, method)
+		anyAudited = true
+		if blocked {
+			out.Blocked = true
+			return out
+		}
 	}
-	verdicts, err := a.caller(ctx, SampleContext{ChannelID: channelID, Sample: sample, Model: model}, buildQuestions(rules))
-	if err != nil {
-		// fail-open：超时/上游失败都放行，调用方负责记「未审查」日志。
-		return Outcome{Audited: false, Reason: err.Error()}
+
+	// ── 阶段 2：OpenAI 审查（配置了就跑；无输入/失败只记该方法未审）──
+	if cfg.OpenAI != nil {
+		started := a.now()
+		method := MethodOutcome{Method: MethodOpenAI, Model: cfg.OpenAI.Model}
+		if a.moderation == nil {
+			method.Audited = false
+			method.Reason = "no moderation caller"
+		} else {
+			result, called, err := a.moderation(ctx, cfg.OpenAI.ChannelID, cfg.OpenAI.Model, sample)
+			method.Called = called
+			switch {
+			case err != nil:
+				method.Audited = false
+				method.Reason = err.Error()
+			case result == nil:
+				// 无输入：没有可审内容不算失败——此方法视同通过（没有调用数）。
+				method.Audited = true
+			default:
+				method.Audited = true
+				hits := evaluateModeration(result.Categories, result.CategoryScores, cfg.OpenAI.CategoryThresholds)
+				method.Categories = hits
+				for _, category := range hits {
+					out.Findings = append(out.Findings, Finding{
+						RuleID:      "openai:" + category,
+						Name:        "OpenAI 审查 · " + category,
+						Action:      ActionBlock,
+						Probability: result.CategoryScores[category],
+					})
+				}
+				if len(hits) > 0 {
+					method.Blocked = true
+				}
+			}
+		}
+		method.DurationMs = a.now().Sub(started).Milliseconds()
+		out.Methods = append(out.Methods, method)
+		if method.Audited {
+			anyAudited = true
+		} else if method.Reason != "" {
+			unauditedReasons = append(unauditedReasons, "openai: "+method.Reason)
+		}
+		if method.Blocked {
+			out.Blocked = true
+			return out
+		}
 	}
-	a.cache.put(fp, verdicts, a.now())
-	return finishOutcome(rules, verdicts, false)
+
+	// ── 阶段 3：决策模型（只问 instructions 非空的规则；渠道/模型缺则此方法不跑）──
+	nlRules := make([]Rule, 0, len(rules))
+	for _, r := range rules {
+		if strings.TrimSpace(r.Instructions) != "" {
+			nlRules = append(nlRules, r)
+		}
+	}
+	if len(nlRules) > 0 && channelID > 0 && model != "" {
+		started := a.now()
+		method := MethodOutcome{Method: MethodDecisions, Model: model}
+		fp := fingerprint(sample, nlRules, model, channelID)
+		if verdicts, ok := a.cache.get(fp, a.now()); ok {
+			method.Audited = true
+			out.CacheHit = true
+			blocked := applyVerdicts(&out, nlRules, verdicts)
+			method.Blocked = blocked
+		} else if a.caller == nil {
+			method.Audited = false
+			method.Reason = "no caller"
+		} else {
+			verdicts, err := a.caller(ctx, SampleContext{ChannelID: channelID, Sample: sample, Model: model}, buildQuestions(nlRules))
+			if err != nil {
+				// decisions caller 的错误无法区分「没发出去」（渠道不可用）与「发了失败」，
+				// 从简不计调用（费用恒平台自担，调用数只影响统计）。
+				method.Audited = false
+				method.Reason = err.Error()
+			} else {
+				method.Called = true
+				a.cache.put(fp, verdicts, a.now())
+				method.Audited = true
+				blocked := applyVerdicts(&out, nlRules, verdicts)
+				method.Blocked = blocked
+			}
+		}
+		method.DurationMs = a.now().Sub(started).Milliseconds()
+		out.Methods = append(out.Methods, method)
+		if method.Audited {
+			anyAudited = true
+		} else if method.Reason != "" {
+			unauditedReasons = append(unauditedReasons, "decisions: "+method.Reason)
+		}
+		if method.Blocked {
+			out.Blocked = true
+			return out
+		}
+	}
+
+	// 整体口径：没有任何方法真正审成 = 未审查（fail-open 放行，调用方记日志）。
+	if len(out.Methods) > 0 && !anyAudited {
+		out.Audited = false
+		out.Reason = strings.Join(unauditedReasons, "; ")
+	} else if len(unauditedReasons) > 0 {
+		// 部分方法未审但整体仍审过：原因带上，页面/记账可见「此方法未审」。
+		out.Reason = strings.Join(unauditedReasons, "; ")
+	}
+	return out
 }
 
-func finishOutcome(rules []Rule, verdicts map[string]float64, cacheHit bool) Outcome {
-	out := Outcome{Audited: true, CacheHit: cacheHit}
+// applyVerdicts 把决策概率套到规则上：超过阈值的进 findings，任一 block 返回 true。
+func applyVerdicts(out *Outcome, rules []Rule, verdicts map[string]float64) bool {
 	byID := make(map[string]Rule, len(rules))
 	for _, r := range rules {
 		byID[r.ID] = r
 	}
+	blocked := false
 	for id, p := range verdicts {
 		rule, ok := byID[id]
 		if !ok || p < rule.Threshold {
@@ -454,8 +698,9 @@ func finishOutcome(rules []Rule, verdicts map[string]float64, cacheHit bool) Out
 		}
 		out.Findings = append(out.Findings, Finding{RuleID: id, Name: rule.Name, Action: rule.Action, Probability: p})
 		if rule.Action == ActionBlock {
-			out.Blocked = true
+			blocked = true
 		}
 	}
-	return out
+	return blocked
 }
+

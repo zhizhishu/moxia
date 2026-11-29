@@ -23,7 +23,7 @@ func testCfg() *requestaudit.Config {
 }
 
 func TestNilCallerFailsOpen(t *testing.T) {
-	out := requestaudit.NewAuditor(nil).Audit(context.Background(), testCfg(), 68, "gpt-6-luna", []byte("x"))
+	out := requestaudit.NewAuditor(nil, nil).Audit(context.Background(), testCfg(), 68, "gpt-6-luna", []byte("x"))
 	if out.Audited || out.Blocked {
 		t.Fatalf("nil caller must fail open: %+v", out)
 	}
@@ -38,7 +38,7 @@ func TestHighProbabilityBlocks(t *testing.T) {
 			t.Fatalf("bad sample len %d", len(sc.Sample))
 		}
 		return map[string]float64{"r1": 0.95}, nil
-	})
+	}, nil)
 	out := a.Audit(context.Background(), testCfg(), 68, "gpt-6-luna", []byte("bad content"))
 	if !out.Blocked || len(out.Findings) != 1 || out.Findings[0].RuleID != "r1" {
 		t.Fatalf("expected block: %+v", out)
@@ -48,7 +48,7 @@ func TestHighProbabilityBlocks(t *testing.T) {
 func TestCallerErrorFailsOpen(t *testing.T) {
 	a := requestaudit.NewAuditor(func(_ context.Context, sc requestaudit.SampleContext, qs []requestaudit.Question) (map[string]float64, error) {
 		return nil, errors.New("boom")
-	})
+	}, nil)
 	out := a.Audit(context.Background(), testCfg(), 68, "gpt-6-luna", []byte("other"))
 	if out.Audited || out.Blocked {
 		t.Fatalf("fail-open expected: %+v", out)

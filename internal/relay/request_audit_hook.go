@@ -52,12 +52,16 @@ import (
 
 var requestAuditCaller = requestaudit.NewChannelDecisionsCaller(resolveAuditChannel)
 
+// requestAuditModerationCaller 是 OpenAI 审查方法的生产 caller：与 decisions 走同一个
+// 渠道闸门/RPM 记账（resolveAuditChannel），渠道+模型来自配置块，无独立凭据（用户改动①）。
+var requestAuditModerationCaller = requestaudit.NewChannelModerationCaller(resolveAuditChannel)
+
 // requestAuditor 是进程级单例（pack-1128 审查 P1）：sha256 指纹缓存挂在 Auditor 上，
 // 原来每请求 NewAuditor 新建空缓存，1 小时缓存跨请求 0 命中，等于每个审查请求都白打
 // 一次 decisions 上游。缓存键 = 取样 + 每条启用规则的 id/instructions/action/threshold +
 // 决策模型 + 决策模型渠道（见 requestaudit.fingerprint）；缓存的仍是概率不是结论，阈值判定
 // 在 finishOutcome 里按当前规则套用。业务渠道 ID 只决定「要不要审」，不进键。
-var requestAuditor = requestaudit.NewAuditor(requestAuditCaller)
+var requestAuditor = requestaudit.NewAuditor(requestAuditCaller, requestAuditModerationCaller)
 
 
 // 拦截响应的固定标识（不含任何上游身份/内容）。
@@ -260,55 +264,100 @@ func resolveAuditChannel(ctx context.Context, channelID int, estInputTokens int6
 	return callErr
 }
 
-// recordAuditRecord 把一笔审查写进 request_audit_records。同步插入（单行、本地库），
-// 相比刚做完的上游 decisions 调用开销可忽略；失败只记日志不影响放行/拦截结论。
-// model 是本次真正用的决策模型（含默认值）：记录里不能写死一个没真用的模型名。
+// recordAuditRecord 把一笔审查写进 request_audit_records（next-1130 第 3 笔改为
+// 逐方法一行：Methods 里每个跑过的方法一行，method 列区分 local/openai/decisions，
+// 旧行视为 decisions）。同步插入（本地库）；失败只记日志不影响放行/拦截结论。
+// OpenAI 行费用精确 0（moderations 不计费口径）；decisions 行沿用平台自担 tokens 记账。
 func recordAuditRecord(apiKeyID, channelID int, model string, body []byte, outcome requestaudit.Outcome, dur time.Duration) {
 	store := db.GetDB()
 	if store == nil {
-		// 测试/极早期启动没有库可写：审查结论已经出来了，不因为记账失败改结论。
 		return
 	}
-	rec := dbmodel.RequestAuditRecord{
-		APIKeyID:    apiKeyID,
-		ChannelID:   channelID,
-		AuditModel:  model,
-		DurationMs:  dur.Milliseconds(),
-		Called:      !outcome.CacheHit && outcome.Audited,
-		InputTokens: int64(len(body)) / 4,
-		CostState:   "platform",
-		Reason:      outcome.Reason,
-	}
-	switch {
-	case !outcome.Audited:
-		rec.Verdict = "unaudited"
-	case outcome.Blocked:
-		rec.Verdict = "block"
-	default:
-		rec.Verdict = "pass"
-	}
-	maxScore := 0.0
-	hit := make([]string, 0, len(outcome.Findings))
-	for _, f := range outcome.Findings {
-		if f.Action != "" {
-			hit = append(hit, f.RuleID)
-		}
-		if f.Probability > maxScore {
-			maxScore = f.Probability
-		}
-	}
-	rec.RulesHit = strings.Join(hit, ",")
-	rec.MaxScore = maxScore
+	sample := ""
 	if outcome.Blocked {
 		// 拦截记录要查原文（风控审查页四块之一）：原样存取样，不打码。
-		sample := body
-		if len(sample) > 24576 {
-			sample = sample[:24576]
+		raw := body
+		if len(raw) > 24576 {
+			raw = raw[:24576]
 		}
-		rec.SampleText = string(sample)
+		sample = string(raw)
 	}
-	if err := store.Create(&rec).Error; err != nil {
-		log.Warnf("request audit record insert failed: %v", err)
+	methods := outcome.Methods
+	if len(methods) == 0 {
+		// 兼容空明细（理论上新实现总会填；防御一次插入崩溃）：按旧口径落一行 decisions。
+		methods = []requestaudit.MethodOutcome{{
+			Method:   requestaudit.MethodDecisions,
+			Audited:  outcome.Audited,
+			Called:   !outcome.CacheHit && outcome.Audited,
+			Blocked:  outcome.Blocked,
+			Model:    model,
+			Reason:   outcome.Reason,
+			DurationMs: dur.Milliseconds(),
+		}}
+	}
+	for _, method := range methods {
+		rec := dbmodel.RequestAuditRecord{
+			APIKeyID:   apiKeyID,
+			ChannelID:  channelID,
+			AuditModel: method.Model,
+			DurationMs: method.DurationMs,
+			Called:     method.Called,
+			Method:     method.Method,
+			Categories: strings.Join(method.Categories, ","),
+			Reason:     method.Reason,
+		}
+		if rec.AuditModel == "" && method.Method == requestaudit.MethodDecisions {
+			rec.AuditModel = model
+		}
+		switch {
+		case !method.Audited:
+			rec.Verdict = "unaudited"
+		case method.Blocked:
+			rec.Verdict = "block"
+		default:
+			rec.Verdict = "pass"
+		}
+		// 整体未审查（所有方法都失败）时原因在 outcome 上，逐行补齐。
+		if rec.Reason == "" && !outcome.Audited {
+			rec.Reason = outcome.Reason
+		}
+		if method.Method == requestaudit.MethodOpenAI {
+			// OpenAI 审查费用精确 0（拍板）：cost_state 单列零费用，调用数看 called。
+			rec.CostState = "platform_zero"
+			rec.InputTokens = 0
+		} else if method.Method == requestaudit.MethodLocal {
+			rec.CostState = "platform_zero"
+			rec.InputTokens = 0
+		} else {
+			rec.CostState = "platform"
+			rec.InputTokens = int64(len(body)) / 4
+		}
+		// 命中规则与分数：按行所属方法过滤 findings（openai 的 findings RuleID 带
+		// "openai:" 前缀；local/decisions 是规则 id）。
+		maxScore := 0.0
+		hit := make([]string, 0, len(outcome.Findings))
+		for _, f := range outcome.Findings {
+			isOpenAI := strings.HasPrefix(f.RuleID, "openai:")
+			if (method.Method == requestaudit.MethodOpenAI) != isOpenAI {
+				continue
+			}
+			if method.Method == requestaudit.MethodLocal {
+				// local 命中只归 local 行：decisions 行的命中由 verdicts 决定，
+				// 但短路的请求 decisions 根本没跑——findings 里没有它的份，自然为空。
+			}
+			hit = append(hit, f.RuleID)
+			if f.Probability > maxScore {
+				maxScore = f.Probability
+			}
+		}
+		rec.RulesHit = strings.Join(hit, ",")
+		rec.MaxScore = maxScore
+		if method.Blocked {
+			rec.SampleText = sample
+		}
+		if err := store.Create(&rec).Error; err != nil {
+			log.Warnf("request audit record insert failed: %v", err)
+		}
 	}
 }
 
