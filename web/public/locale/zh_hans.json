@@ -1022,6 +1022,22 @@
       "registration": "注册与验证",
       "cache": "省钱缓存"
     },
+    "requestLimit": {
+      "title": "请求次数限制",
+      "description": "按「用户 × 方案」限制周期内的请求次数，在渠道限额之前生效；超限返回 429 并带 Retry-After（写进请求日志，不消耗额度）。",
+      "enabled": "启用",
+      "windowMinutes": "周期（分钟）",
+      "windowMinutesHint": "滑动窗口长度，1~1440 分钟",
+      "maxRequests": "最大请求数",
+      "maxRequestsHint": "0 = 不限",
+      "maxSuccess": "最大成功请求数",
+      "maxSuccessHint": "0 = 不限；失败不计，防刷失败消耗",
+      "scopeHint": "全站默认；方案级覆盖在「方案」页按行配置，单用户例外在用户弹窗（优先级：用户例外 > 方案 > 全站默认）",
+      "save": "保存",
+      "badWindow": "周期必须是 1~1440 的整数分钟",
+      "badRequests": "最大请求数必须是 0 或正整数",
+      "badSuccess": "最大成功请求数必须是 0 或正整数"
+    },
     "cacheCard": {
       "description": "只给请求加缓存标记，不改请求头，也不影响身份伪装。"
     },
@@ -2219,6 +2235,16 @@
       "balanceTipAdmin": "管理员不扣费，这里的数不会变少。",
       "adjustBalance": "调整余额",
       "history": "最近的余额记录",
+      "periodTab": "周期限制",
+      "periodTitle": "单用户例外",
+      "periodHint": "开启后无视方案与全站默认，仅按此处限制",
+      "periodWindow": "周期（分钟）",
+      "periodRequests": "最大请求数",
+      "periodSuccess": "最大成功数",
+      "periodFootnote": "超限返回 429 + Retry-After，并写进请求日志；与渠道限额互不影响（先过用户限制，再过渠道闸）。0 = 不限。",
+      "periodBadWindow": "周期必须是 1~1440 的整数分钟（打开单用户例外时至少 1 分钟）",
+      "periodBadRequests": "最大请求数必须是 0 或正整数",
+      "periodBadSuccess": "最大成功数必须是 0 或正整数",
       "mode": {
         "add": "加",
         "subtract": "减",

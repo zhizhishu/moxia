@@ -1022,6 +1022,22 @@
       "registration": "註冊與驗證",
       "cache": "省錢快取"
     },
+    "requestLimit": {
+      "title": "請求次數限制",
+      "description": "按「使用者 × 方案」限制週期內的請求次數，在渠道限額之前生效；超限回 429 並帶 Retry-After（寫進請求日誌，不消耗額度）。",
+      "enabled": "啟用",
+      "windowMinutes": "週期（分鐘）",
+      "windowMinutesHint": "滑動視窗長度，1~1440 分鐘",
+      "maxRequests": "最大請求數",
+      "maxRequestsHint": "0 = 不限",
+      "maxSuccess": "最大成功請求數",
+      "maxSuccessHint": "0 = 不限；失敗不計，防刷失敗消耗",
+      "scopeHint": "全站預設；方案級覆蓋在「方案」頁按列設定，單使用者例外在使用者彈窗（優先序：使用者例外 > 方案 > 全站預設）",
+      "save": "儲存",
+      "badWindow": "週期必須是 1~1440 的整數分鐘",
+      "badRequests": "最大請求數必須是 0 或正整數",
+      "badSuccess": "最大成功請求數必須是 0 或正整數"
+    },
     "cacheCard": {
       "description": "只給請求加快取標記，不改請求標頭，也不影響身分偽裝。"
     },
@@ -2219,6 +2235,16 @@
       "balanceTipAdmin": "管理員不扣費，這裡的數不會變少。",
       "adjustBalance": "調整餘額",
       "history": "最近的餘額記錄",
+      "periodTab": "週期限制",
+      "periodTitle": "單使用者例外",
+      "periodHint": "開啟後無視方案與全站預設，僅按此處限制",
+      "periodWindow": "週期（分鐘）",
+      "periodRequests": "最大請求數",
+      "periodSuccess": "最大成功數",
+      "periodFootnote": "超限回 429 + Retry-After，並寫進請求日誌；與渠道限額互不影響（先過使用者限制，再過渠道閘）。0 = 不限。",
+      "periodBadWindow": "週期必須是 1~1440 的整數分鐘（開啟單使用者例外時至少 1 分鐘）",
+      "periodBadRequests": "最大請求數必須是 0 或正整數",
+      "periodBadSuccess": "最大成功數必須是 0 或正整數",
       "mode": {
         "add": "加",
         "subtract": "減",

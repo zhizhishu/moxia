@@ -38,6 +38,13 @@ export interface User {
     monthly_used: number;
     monthly_expire_at: number;
     monthly_reset_at: number;
+    /** 请求次数限制的「单用户例外」（next-1129b，优先级最高）：开关打开就无视方案与全站默认，
+     *  只按 request_limit_window_minutes 分钟最多 request_limit_requests 次 / 成功 request_limit_success 次。
+     *  0 = 不限；window 为 0 时回退到全站默认周期。 */
+    request_limit_enabled?: boolean;
+    request_limit_window_minutes?: number;
+    request_limit_requests?: number;
+    request_limit_success?: number;
     daily_limit?: number;
     daily_used?: number;
     daily_remaining?: number;
@@ -403,6 +410,10 @@ export type CreateUserRequest = {
     monthly_limit?: number;
     monthly_expire_at?: number;
     note?: string;
+    request_limit_enabled?: boolean;
+    request_limit_window_minutes?: number;
+    request_limit_requests?: number;
+    request_limit_success?: number;
     access_plan_ids?: number[];
     default_access_plan_id?: number;
 };
@@ -464,6 +475,10 @@ export type PatchUserRequest = { id: number } & Partial<{
     monthly_limit: number;
     monthly_used: number;
     monthly_expire_at: number;
+    request_limit_enabled: boolean;
+    request_limit_window_minutes: number;
+    request_limit_requests: number;
+    request_limit_success: number;
     access_plan_ids: number[];
     default_access_plan_id: number;
 }>;

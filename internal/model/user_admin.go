@@ -43,25 +43,30 @@ type UserBalanceAdjustResponse struct {
 // /api/v1/user/update 用它解析请求体，所以旧的「整条发」客户端行为不变，
 // 新客户端只发改了的字段，不会把没发的列清空。
 type UserPatchRequest struct {
-	ID                  int         `json:"id"`
-	Username            *string     `json:"username,omitempty"`
-	Role                *UserRole   `json:"role,omitempty"`
-	Status              *UserStatus `json:"status,omitempty"`
-	Balance             *float64    `json:"balance,omitempty"`
-	BalanceReason       *string     `json:"balance_reason,omitempty"`
-	MonthlyLimit        *float64    `json:"monthly_limit,omitempty"`
-	MonthlyUsed         *float64    `json:"monthly_used,omitempty"`
-	MonthlyExpireAt     *int64      `json:"monthly_expire_at,omitempty"`
-	MonthlyResetAt      *int64      `json:"monthly_reset_at,omitempty"`
-	DailyLimit          *float64    `json:"daily_limit,omitempty"`
-	DailyQuota          *float64    `json:"daily_quota,omitempty"`
-	DailyUsed           *float64    `json:"daily_used,omitempty"`
-	MonthlyExpireAtISO  *string     `json:"monthly_expire_at_iso,omitempty"`
-	MonthlyResetAtISO   *string     `json:"monthly_reset_at_iso,omitempty"`
-	NextResetAtISO      *string     `json:"next_reset_at_iso,omitempty"`
-	Note                *string     `json:"note,omitempty"`
-	AccessPlanIDs       *[]int      `json:"access_plan_ids,omitempty"`
-	DefaultAccessPlanID *int        `json:"default_access_plan_id,omitempty"`
+	ID                 int         `json:"id"`
+	Username           *string     `json:"username,omitempty"`
+	Role               *UserRole   `json:"role,omitempty"`
+	Status             *UserStatus `json:"status,omitempty"`
+	Balance            *float64    `json:"balance,omitempty"`
+	BalanceReason      *string     `json:"balance_reason,omitempty"`
+	MonthlyLimit       *float64    `json:"monthly_limit,omitempty"`
+	MonthlyUsed        *float64    `json:"monthly_used,omitempty"`
+	MonthlyExpireAt    *int64      `json:"monthly_expire_at,omitempty"`
+	MonthlyResetAt     *int64      `json:"monthly_reset_at,omitempty"`
+	DailyLimit         *float64    `json:"daily_limit,omitempty"`
+	DailyQuota         *float64    `json:"daily_quota,omitempty"`
+	DailyUsed          *float64    `json:"daily_used,omitempty"`
+	MonthlyExpireAtISO *string     `json:"monthly_expire_at_iso,omitempty"`
+	MonthlyResetAtISO  *string     `json:"monthly_reset_at_iso,omitempty"`
+	NextResetAtISO     *string     `json:"next_reset_at_iso,omitempty"`
+	Note               *string     `json:"note,omitempty"`
+	// 单用户例外（「用户 × 方案 请求次数限制」的最高优先级层）：nil = 不改。
+	RequestLimitEnabled       *bool  `json:"request_limit_enabled,omitempty"`
+	RequestLimitWindowMinutes *int   `json:"request_limit_window_minutes,omitempty"`
+	RequestLimitRequests      *int   `json:"request_limit_requests,omitempty"`
+	RequestLimitSuccess       *int   `json:"request_limit_success,omitempty"`
+	AccessPlanIDs             *[]int `json:"access_plan_ids,omitempty"`
+	DefaultAccessPlanID       *int   `json:"default_access_plan_id,omitempty"`
 }
 
 const (

@@ -59,6 +59,9 @@ export const SettingKey = {
     // 首字超时后立即换渠道：默认开。关掉时首字超时回到改动前的通用判定。
     RelayFirstTokenTimeoutSwitchChannel: 'relay_first_token_timeout_switch_channel',
     RouteModeOverride: 'route_mode_override',
+    // 用户 × 方案 请求次数限制的全站默认层（next-1129b）：值是 JSON
+    // {"enabled":bool,"window_minutes":int,"max_requests":int,"max_success":int}，0 = 不限。
+    UserRequestLimit: 'user_request_limit',
     ClaudeHeaderUserAgent: 'claude_header_defaults_user_agent',
     ClaudeHeaderPackageVersion: 'claude_header_defaults_package_version',
     ClaudeHeaderRuntimeVersion: 'claude_header_defaults_runtime_version',

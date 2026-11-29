@@ -32,7 +32,7 @@ import { UserLimitsPanel } from './user-limits';
 import { ClientTelemetryPanel } from './user-client';
 import { Bar, HelpTip, Pill, Seg, btn, btnDanger, btnPrimary, chip, iconBtn, label } from './ui-bits';
 
-export type DrawerTab = 'profile' | 'usage' | 'access' | 'client' | 'limits';
+export type DrawerTab = 'profile' | 'period' | 'usage' | 'access' | 'client' | 'limits';
 
 const input = 'flex h-9 w-full rounded-xl border border-input bg-background px-3 text-sm outline-none focus:border-ring disabled:opacity-60';
 
@@ -44,6 +44,11 @@ interface Draft {
     password: string;
     dailyLimit: string;
     expireAt: number;
+    /** 请求次数限制的单用户例外（示意 mock3-user-dialog.html）：开关 + 三个数字字符串。 */
+    requestLimitEnabled: boolean;
+    requestLimitWindow: string;
+    requestLimitRequests: string;
+    requestLimitSuccess: string;
     planIDs: number[];
     defaultPlanID?: number;
     initialBalance: string;
@@ -61,6 +66,10 @@ function draftFrom(user: User | null, plans: AccessPlan[]): Draft {
         password: '',
         dailyLimit: user && user.monthly_limit > 0 ? String(user.monthly_limit) : '',
         expireAt: user?.monthly_expire_at ?? 0,
+        requestLimitEnabled: user?.request_limit_enabled ?? false,
+        requestLimitWindow: user?.request_limit_window_minutes ? String(user.request_limit_window_minutes) : '',
+        requestLimitRequests: user?.request_limit_requests ? String(user.request_limit_requests) : '',
+        requestLimitSuccess: user?.request_limit_success ? String(user.request_limit_success) : '',
         planIDs: ids,
         defaultPlanID: user?.default_access_plan_id || ids[0],
         initialBalance: '',
@@ -139,11 +148,22 @@ function DialogBody({ user, plans, tab, onTabChange, onClose, onBalance, onDelet
 
     const limitNum = draft.dailyLimit.trim() === '' ? 0 : Number(draft.dailyLimit);
     const limitOk = Number.isFinite(limitNum) && limitNum >= 0;
+    // 请求次数限制（单用户例外）：数字串空 = 0（不限）。打开开关时周期必须是 1~1440 分钟，
+    // 与后端 model.ValidateRequestLimitWindow / ValidateRequestLimitCounts 同一套范围。
+    const limitWindowNum = draft.requestLimitWindow.trim() === '' ? 0 : Number(draft.requestLimitWindow);
+    const limitRequestsNum = draft.requestLimitRequests.trim() === '' ? 0 : Number(draft.requestLimitRequests);
+    const limitSuccessNum = draft.requestLimitSuccess.trim() === '' ? 0 : Number(draft.requestLimitSuccess);
+    const limitWindowOk = Number.isInteger(limitWindowNum) && limitWindowNum >= 0 && limitWindowNum <= 1440 && (!draft.requestLimitEnabled || limitWindowNum >= 1);
+    const limitRequestsOk = Number.isInteger(limitRequestsNum) && limitRequestsNum >= 0;
+    const limitSuccessOk = Number.isInteger(limitSuccessNum) && limitSuccessNum >= 0;
     const initialPreview = computeBalancePreview(0, 'set', draft.initialBalance || '0');
 
     const save = async () => {
         if (!draft.username.trim()) { toast.error(t('drawer.needName')); return; }
         if (!limitOk) { toast.error(t('drawer.badLimit')); return; }
+        if (!limitWindowOk) { toast.error(t('drawer.periodBadWindow')); return; }
+        if (!limitRequestsOk) { toast.error(t('drawer.periodBadRequests')); return; }
+        if (!limitSuccessOk) { toast.error(t('drawer.periodBadSuccess')); return; }
         // 「至少选一个方案」只在保存时拦一次，不再在选的时候标红。
         if (draft.planIDs.length === 0) { toast.error(t('plans.pickOne')); return; }
         try {
@@ -158,6 +178,10 @@ function DialogBody({ user, plans, tab, onTabChange, onClose, onBalance, onDelet
                     balance: initialPreview.ok ? initialPreview.amount : 0,
                     monthly_limit: limitNum,
                     monthly_expire_at: draft.expireAt,
+                    request_limit_enabled: draft.requestLimitEnabled,
+                    request_limit_window_minutes: limitWindowNum,
+                    request_limit_requests: limitRequestsNum,
+                    request_limit_success: limitSuccessNum,
                     access_plan_ids: draft.planIDs,
                     default_access_plan_id: draft.defaultPlanID,
                 });
@@ -173,6 +197,11 @@ function DialogBody({ user, plans, tab, onTabChange, onClose, onBalance, onDelet
             if (draft.status !== user.status) req.status = draft.status;
             if (limitNum !== user.monthly_limit) req.monthly_limit = limitNum;
             if (draft.expireAt !== user.monthly_expire_at) req.monthly_expire_at = draft.expireAt;
+            // 单用户例外：只发变了的项（后端按指针处理，没发的保持原值）。
+            if (draft.requestLimitEnabled !== (user.request_limit_enabled ?? false)) req.request_limit_enabled = draft.requestLimitEnabled;
+            if (limitWindowNum !== (user.request_limit_window_minutes ?? 0)) req.request_limit_window_minutes = limitWindowNum;
+            if (limitRequestsNum !== (user.request_limit_requests ?? 0)) req.request_limit_requests = limitRequestsNum;
+            if (limitSuccessNum !== (user.request_limit_success ?? 0)) req.request_limit_success = limitSuccessNum;
             if (!sameIDs(draft.planIDs, userPlanIDs(user)) || (draft.defaultPlanID && draft.defaultPlanID !== user.default_access_plan_id)) {
                 req.access_plan_ids = draft.planIDs;
                 if (draft.defaultPlanID) req.default_access_plan_id = draft.defaultPlanID;
@@ -198,7 +227,7 @@ function DialogBody({ user, plans, tab, onTabChange, onClose, onBalance, onDelet
     };
 
     const now = nowUnix();
-    const showFoot = !user || tab === 'profile';
+    const showFoot = !user || tab === 'profile' || tab === 'period';
     return (
         <>
             <DialogHead user={user} onClose={onClose} />
@@ -206,6 +235,8 @@ function DialogBody({ user, plans, tab, onTabChange, onClose, onBalance, onDelet
                 <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/60 px-6 py-3">
                     <Seg value={tab} onChange={onTabChange} className="max-w-full flex-wrap" options={[
                         { value: 'profile', label: t('drawer.profile') },
+                        // 请求次数限制的单用户例外（示意 mock3-user-dialog.html 的「周期限制」页）
+                        { value: 'period', label: t('drawer.periodTab') },
                         { value: 'usage', label: t('drawer.usage') },
                         { value: 'limits', label: limitsT('title') },
                         { value: 'access', label: <span className="inline-flex items-center gap-1">{t('access.tab')}{alertCount > 0 && <span aria-label={t('access.alertTitle')} className="size-1.5 rounded-full bg-amber-500" />}</span> },
@@ -215,7 +246,15 @@ function DialogBody({ user, plans, tab, onTabChange, onClose, onBalance, onDelet
                 </div>
             )}
             <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 pt-5 pb-6">
-                {user && tab === 'limits' ? (
+                {user && tab === 'period' ? (
+                    <PeriodLimitSection
+                        draft={draft}
+                        windowOk={limitWindowOk}
+                        requestsOk={limitRequestsOk}
+                        successOk={limitSuccessOk}
+                        onChange={(patch) => set(patch)}
+                    />
+                ) : user && tab === 'limits' ? (
                     <UserLimitsPanel userID={user.id} />
                 ) : user && tab === 'client' ? (
                     <ClientTelemetryPanel userId={user.id} />
@@ -310,6 +349,72 @@ function DialogBody({ user, plans, tab, onTabChange, onClose, onBalance, onDelet
                 </div>
             )}
         </>
+    );
+}
+
+/** 「周期限制」页：请求次数限制的单用户例外（示意 mock3-user-dialog.html）。
+ *
+ *  三层配置里这一层优先级最高：开关打开就无视方案与全站默认，只按这里的 N 分钟最多 M 次。
+ *  保存走与「基本」页同一个增量 patch（footer 在这一页也显示），只发改了的字段。 */
+function PeriodLimitSection({ draft, windowOk, requestsOk, successOk, onChange }: {
+    draft: Draft;
+    windowOk: boolean;
+    requestsOk: boolean;
+    successOk: boolean;
+    onChange: (patch: Partial<Draft>) => void;
+}) {
+    const t = useTranslations('user.drawer');
+    const digits = (value: string) => value.replace(/[^\d]/g, '');
+    return (
+        <section className="space-y-4">
+            <div className="flex items-start justify-between gap-3 rounded-2xl border border-border/70 bg-muted/20 px-4 py-3">
+                <div className="min-w-0">
+                    <div className="text-sm font-medium">{t('periodTitle')}</div>
+                    <p className="mt-0.5 text-xs text-muted-foreground">{t('periodHint')}</p>
+                </div>
+                <Switch
+                    checked={draft.requestLimitEnabled}
+                    onCheckedChange={(requestLimitEnabled) => onChange({ requestLimitEnabled })}
+                    aria-label={t('periodTitle')}
+                />
+            </div>
+            <div className={cn('grid grid-cols-1 gap-3 sm:grid-cols-3', !draft.requestLimitEnabled && 'opacity-60')}>
+                <label className="block">
+                    <div className={label}>{t('periodWindow')}</div>
+                    <input
+                        className={cn(input, !windowOk && 'border-destructive')}
+                        type="number" min={1} max={1440} step={1} inputMode="numeric"
+                        placeholder="1"
+                        value={draft.requestLimitWindow}
+                        aria-label={t('periodWindow')}
+                        onChange={(e) => onChange({ requestLimitWindow: digits(e.target.value) })}
+                    />
+                </label>
+                <label className="block">
+                    <div className={label}>{t('periodRequests')}</div>
+                    <input
+                        className={cn(input, !requestsOk && 'border-destructive')}
+                        type="number" min={0} step={1} inputMode="numeric"
+                        placeholder="0"
+                        value={draft.requestLimitRequests}
+                        aria-label={t('periodRequests')}
+                        onChange={(e) => onChange({ requestLimitRequests: digits(e.target.value) })}
+                    />
+                </label>
+                <label className="block">
+                    <div className={label}>{t('periodSuccess')}</div>
+                    <input
+                        className={cn(input, !successOk && 'border-destructive')}
+                        type="number" min={0} step={1} inputMode="numeric"
+                        placeholder="0"
+                        value={draft.requestLimitSuccess}
+                        aria-label={t('periodSuccess')}
+                        onChange={(e) => onChange({ requestLimitSuccess: digits(e.target.value) })}
+                    />
+                </label>
+            </div>
+            <p className="text-xs leading-5 text-muted-foreground">{t('periodFootnote')}</p>
+        </section>
     );
 }
 

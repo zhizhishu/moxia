@@ -1022,6 +1022,22 @@
       "registration": "Sign-up & verification",
       "cache": "Money-saving cache"
     },
+    "requestLimit": {
+      "title": "Request count limit",
+      "description": "Caps how many requests a user may make per period, per user × plan. Runs before the channel limits; over the cap the caller gets 429 + Retry-After (logged, no quota spent).",
+      "enabled": "Enabled",
+      "windowMinutes": "Period (minutes)",
+      "windowMinutesHint": "Sliding window length, 1-1440 minutes",
+      "maxRequests": "Max requests",
+      "maxRequestsHint": "0 = unlimited",
+      "maxSuccess": "Max successful requests",
+      "maxSuccessHint": "0 = unlimited; failures are not counted, so failed hammering burns nothing",
+      "scopeHint": "Site default; per-plan overrides live on the Plans page, single-user exceptions in the user dialog (priority: user exception > plan > site default)",
+      "save": "Save",
+      "badWindow": "Period must be a whole number of minutes between 1 and 1440",
+      "badRequests": "Max requests must be 0 or a positive whole number",
+      "badSuccess": "Max successful requests must be 0 or a positive whole number"
+    },
     "cacheCard": {
       "description": "Only adds cache markers to the request. Headers and identity are not changed."
     },
@@ -2219,6 +2235,16 @@
       "balanceTipAdmin": "Admins aren't charged; this won't go down.",
       "adjustBalance": "Adjust balance",
       "history": "Recent balance changes",
+      "periodTab": "Count limit",
+      "periodTitle": "Single-user exception",
+      "periodHint": "When on, the plan and site defaults are ignored; only this limit applies",
+      "periodWindow": "Period (minutes)",
+      "periodRequests": "Max requests",
+      "periodSuccess": "Max successful requests",
+      "periodFootnote": "Over the limit the caller gets 429 + Retry-After and the request is logged; channel limits are unaffected (this limit runs first). 0 = unlimited.",
+      "periodBadWindow": "Period must be a whole number of minutes between 1 and 1440 (at least 1 when the exception is on)",
+      "periodBadRequests": "Max requests must be 0 or a positive whole number",
+      "periodBadSuccess": "Max successful requests must be 0 or a positive whole number",
       "mode": {
         "add": "Add",
         "subtract": "Subtract",
