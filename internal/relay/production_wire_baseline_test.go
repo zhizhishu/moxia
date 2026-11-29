@@ -178,11 +178,12 @@ type prodWireCase struct {
 	wantNoRawNamesFold []string
 	// wantNoRawNames 是必须不出现的原始头名（大小写敏感）。
 	wantNoRawNames []string
-	// wantBodyPaths 是 body 里必须精确等于该值的路径。
+	// wantBodyPaths 是 body 里必须精确等于该值的路径：叶子路径比起取值，容器路径
+	// 比种类标记（prodWireObjectValue / prodWireArrayValue）。
 	wantBodyPaths map[string]string
-	// wantBodyPresent 是 body 里必须出现（取值不钉）的路径。
+	// wantBodyPresent 是 body 里必须出现（取值与种类都不钉）的路径。
 	wantBodyPresent []string
-	// wantBodyAbsent 是 body 里必须不出现的路径。
+	// wantBodyAbsent 是 body 里必须不出现的路径（叶子、对象、数组一视同仁）。
 	wantBodyAbsent []string
 	// wantBodyIncludes / wantBodyExcludes 是 body 原文里必须出现 / 必须不出现的片段。
 	wantBodyIncludes []string
@@ -243,10 +244,10 @@ func prodWireBaselineCases() []prodWireCase {
 				"$.model":      claudeModel,
 				"$.stream":     "true",
 				"$.max_tokens": "64", // 现状：生产透传调用方自己的预算（TODO-U3：探针是 64000）
+				// 生产给非 CLI 调用方补 Claude Code 工具表（ApplyClaudeCodeFallbackTools）：
+				// 位置必须在、种类必须是数组；具体条目不在本条钉（TODO-U3 与探针的 4 工具对齐）。
+				"$.tools": prodWireArrayValue,
 			},
-			// 生产给非 CLI 调用方补 Claude Code 工具表（ApplyClaudeCodeFallbackTools）。
-			// TODO-U3：探针只带自己的 4 工具，两边合到共用准备时这条差异要重新定案。
-			wantBodyPresent:    []string{"$.tools"},
 			wantBodyIncludes:   claudeIdentityIncludes,
 			wantDownstreamSSE:  true,
 			wantDownstreamText: []string{"message_stop", "OK"},
@@ -316,8 +317,11 @@ func prodWireBaselineCases() []prodWireCase {
 				"$.model":      claudeModel,
 				"$.stream":     "true", // 客户端非流，cloak 强制上游流式
 				"$.max_tokens": "2048",
+				// 客户端显式要的思考块原样上行：它是个**对象**（内含 type / budget_tokens），
+				// 不是字符串也不是数组——这是 U1 只收叶子路径时漏掉的那条父路径。
+				"$.thinking": prodWireObjectValue,
+				"$.tools":    prodWireArrayValue,
 			},
-			wantBodyPresent:    []string{"$.thinking", "$.tools"},
 			wantBodyIncludes:   claudeIdentityIncludes,
 			wantDownstreamSSE:  false, // 客户端要的是非流：上游 SSE 被聚合成单份 JSON
 			wantDownstreamText: []string{"OK"},
@@ -781,7 +785,24 @@ func prodWireRawHasFold(names []string, want string) bool {
 	return false
 }
 
+// 容器路径在索引里的取值标记：对象与数组本身没有标量取值，用一个与真实取值不可能
+// 混淆的标记代替，于是“路径在不在”与“容器是对象还是数组”两件事都能钉。
+const (
+	prodWireObjectValue = "<object>"
+	prodWireArrayValue  = "<array>"
+)
+
 // prodWireBodyIndex 把出站 body 展开成 "JSON 路径 → 取值" 的索引（数组下标写进路径）。
+// 每个路径都进索引：**父路径（容器）与叶子路径同等待遇**，叶子记取值，对象记
+// prodWireObjectValue、数组记 prodWireArrayValue。
+//
+// 为什么父路径也要收（U1 修正）：只收叶子时，基线里写 "$.thinking"（对象）永远查不到
+// （能查到的只有 "$.thinking.type"），而 wantBodyAbsent 里写 "$.messages"（数组）
+// 则无论 body 有没有 messages 都会被判成“不出现”—— 缺席断言成了空话。收了父路径，
+// “路径存在”只剩一种含义，present / absent / 取值三类断言才对同一份 body 说同一套话；
+// 容器种类也因此能被钉死（thinking 必须是对象、tools 必须是数组），比只钉某个子字段
+// 更能锁住出站线格式。
+//
 // 只用来钉"明确不动态"的字段；逐请求现场生成的会话标识一律不放进断言。
 func prodWireBodyIndex(t *testing.T, body []byte) map[string]string {
 	t.Helper()
@@ -798,6 +819,7 @@ func prodWireBodyIndex(t *testing.T, body []byte) map[string]string {
 		case json.Delim:
 			switch value {
 			case '{':
+				index[path] = prodWireObjectValue
 				for dec.More() {
 					keyTok, errKey := dec.Token()
 					if errKey != nil {
@@ -811,6 +833,7 @@ func prodWireBodyIndex(t *testing.T, body []byte) map[string]string {
 				_, errClose := dec.Token()
 				return errClose
 			case '[':
+				index[path] = prodWireArrayValue
 				for i := 0; dec.More(); i++ {
 					if errWalk := walk(fmt.Sprintf("%s[%d]", path, i)); errWalk != nil {
 						return errWalk
@@ -842,6 +865,43 @@ func prodWirePaths(index map[string]string) []string {
 		paths = append(paths, path)
 	}
 	return paths
+}
+
+// TestProdWireBodyIndexPathSemantics 钉住 U1 修正后的路径枚举语义：父路径（容器）和
+// 叶子路径都在索引里，容器带种类标记。它不跑生产转发，只防"路径枚举又退回只收叶子"
+// 把那两条基线重新变成永远查不到的断言。
+func TestProdWireBodyIndexPathSemantics(t *testing.T) {
+	index := prodWireBodyIndex(t, []byte(`{"thinking":{"type":"enabled","budget_tokens":1024},`+
+		`"tools":[{"name":"shell"}],"stream":true,"empty":{},"list":[]}`))
+
+	want := map[string]string{
+		"$":                        prodWireObjectValue,
+		"$.thinking":               prodWireObjectValue,
+		"$.thinking.type":          "enabled",
+		"$.thinking.budget_tokens": "1024",
+		"$.tools":                  prodWireArrayValue,
+		"$.tools[0]":               prodWireObjectValue,
+		"$.tools[0].name":          "shell",
+		"$.stream":                 "true",
+		"$.empty":                  prodWireObjectValue,
+		"$.list":                   prodWireArrayValue,
+	}
+	for path, wantValue := range want {
+		got, ok := index[path]
+		if !ok {
+			t.Fatalf("路径索引缺少 %s，实际路径 %v", path, prodWirePaths(index))
+		}
+		if got != wantValue {
+			t.Fatalf("路径 %s = %q，期望 %q", path, got, wantValue)
+		}
+	}
+	if len(index) != len(want) {
+		t.Fatalf("路径索引应恰好 %d 条，实际 %d 条：%v", len(want), len(index), prodWirePaths(index))
+	}
+	// 缺席断言对容器必须真能红：body 里没有 messages，索引就不许凭空给出一条。
+	if got, ok := index["$.messages"]; ok {
+		t.Fatalf("body 里没有 $.messages，索引却给了 %q", got)
+	}
 }
 
 // inboundModelOf 从下游请求体里取出客户端写的模型名（用例用它建映射源）。

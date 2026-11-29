@@ -23,6 +23,7 @@ package modeltest
 // 这两条要么消失、要么必须显式进白名单。
 
 import (
+	"encoding/json"
 	"strconv"
 	"strings"
 	"testing"
@@ -228,6 +229,18 @@ func TestProbeOutboundFixedChannelKeyAndModel(t *testing.T) {
 				}
 				if hasPrefixLine(skeleton, "$.tools["+strconv.Itoa(len(tc.wantTools))+"]") {
 					t.Fatalf("探针工具必须**精确 %d 个**，实际多了第 %d 个：%v", len(tc.wantTools), len(tc.wantTools)+1, skeleton)
+				}
+				// 上面两条断言读的是 jsonSkeleton 的叶子行：工具若是个空对象/空数组，
+				// 就没有 "$.tools[i].name" 这一行，挤在末尾的空容器条目会看不见。
+				// 数组长度不看元素内容，所以再钉一条条数（U1 自查：不让本用例侥幸绿）。
+				var toolEnvelope struct {
+					Tools []json.RawMessage `json:"tools"`
+				}
+				if err := json.Unmarshal(request.body, &toolEnvelope); err != nil {
+					t.Fatalf("拆解探针 body 的 tools 失败: %v\nbody=%s", err, request.body)
+				}
+				if len(toolEnvelope.Tools) != len(tc.wantTools) {
+					t.Fatalf("探针工具必须**精确 %d 个**（含空容器条目也算），实际 %d 个", len(tc.wantTools), len(toolEnvelope.Tools))
 				}
 			}
 
