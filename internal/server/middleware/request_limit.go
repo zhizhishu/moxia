@@ -406,6 +406,10 @@ func requestLimitMidjourneySubmitMode(c *gin.Context) (string, bool) {
 //
 // 读过的字节一个不丢地交还给下游（requestLimitReplayBody），限速层只看不修改请求体；
 // 只有 video 这一个模式会走到这里，不是热路径的一部分。
+// RequestLimitMidjourneyPayloadContextKey 存限速层已经解析好的 MJ 提交正文（Fusion
+// 三轮高危 1：中间件和 handler 只准共用这一次解析，接受输入完全一致）。
+const RequestLimitMidjourneyPayloadContextKey = "request_limit_mj_payload"
+
 func requestLimitMidjourneyBodyBindsTask(c *gin.Context) bool {
 	if c == nil || c.Request == nil || c.Request.Body == nil || c.Request.ContentLength == 0 {
 		return false
@@ -420,13 +424,18 @@ func requestLimitMidjourneyBodyBindsTask(c *gin.Context) bool {
 		// 限速约束），也不能让它从限速层溜过去。
 		return true
 	}
-	var payload struct {
-		TaskID string `json:"taskId"`
-	}
-	if err := json.Unmarshal(bytes.TrimSpace(peek), &payload); err != nil {
+	// 与 relay 侧 handler 同一把尺子：UseNumber 解 map、taskId 只认字符串（mjString
+	// 口径）。struct 解码的键大小写不敏感/类型 coercion 差异曾经是两边判不同分支
+	// 的根源——解出的 payload 存进 context，handler 直接复用不再二次解析。
+	var payload map[string]any
+	dec := json.NewDecoder(bytes.NewReader(bytes.TrimSpace(peek)))
+	dec.UseNumber()
+	if err := dec.Decode(&payload); err != nil || payload == nil {
 		return false
 	}
-	return strings.TrimSpace(payload.TaskID) != ""
+	c.Set(RequestLimitMidjourneyPayloadContextKey, payload)
+	taskID, _ := payload["taskId"].(string)
+	return strings.TrimSpace(taskID) != ""
 }
 
 // requestLimitReplayBody 把「已经被限速层读过一段」的请求体原样交还给下游：Read 先回放

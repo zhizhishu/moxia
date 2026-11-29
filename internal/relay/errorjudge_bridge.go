@@ -2,6 +2,7 @@ package relay
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -68,6 +69,37 @@ func failureEvidenceFromError(err error, statusCode int, upstreamAnswered bool, 
 		ev.Type = extractStreamErrorField(ev.ErrorText, "type")
 		// An upstream error event is an explicit rejection, not proof that generation
 		// started; replay safety still comes from meaningful downstream commitment.
+	}
+	var frameErr *upstreamStreamFrameError
+	if errors.As(err, &frameErr) && frameErr != nil {
+		// SSE 带内错误帧（Fusion 三轮中危 4）：按帧里的原始 type/code/message 分类——
+		// 政策拒绝/请求形状错误进不了熔断，上游真故障才进。哨兵文案本身没有结构，
+		// 不从 ErrorText 猜。
+		ev.StreamError = true
+		payload := []byte(firstNonEmpty(frameErr.payload, frameErr.diagnostic))
+		ev.Code = firstNonEmpty(normalizeErrorCode(extractUpstreamErrorCode(payload)), ev.Code)
+		ev.Message = upstreamBodySummary(firstNonEmpty(frameErr.payload, frameErr.diagnostic))
+		var typed struct {
+			Type string `json:"type"`
+		}
+		if err := json.Unmarshal(payload, &typed); err == nil {
+			ev.Type = typed.Type
+		}
+		var env struct {
+			Error struct {
+				Type string `json:"type"`
+			} `json:"error"`
+		}
+		if err := json.Unmarshal(payload, &env); err == nil && env.Error.Type != "" {
+			ev.Type = firstNonEmpty(env.Error.Type, ev.Type)
+		}
+	}
+	var failedTerm *upstreamStreamFailedTerminalError
+	if errors.As(err, &failedTerm) && failedTerm != nil {
+		// response.failed 终态（Fusion 三轮验收）：上游显式失败——按终态原文分类，
+		// 政策类失败不进熔断；它算不算渠道健康由裁判的通用规则决定。
+		ev.StreamError = true
+		ev.Message = upstreamBodySummary(failedTerm.payload)
 	}
 	var localErr *localRelayError
 	if errors.As(err, &localErr) && localErr != nil {

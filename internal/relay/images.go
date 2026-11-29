@@ -1492,6 +1492,30 @@ type proxySSEOptions struct {
 // 只是 writeImagesStreamFailure 认得它、不再补第二帧 —— 否则客户端会收到两帧错误。
 var errImagesUpstreamErrorFrame = errors.New("upstream sent an SSE error event; the stream ended with one safe error frame")
 
+// upstreamStreamFrameError 在哨兵之外带上游错误帧的原始诊断（Fusion 三轮中危 4）：
+// 健康记账/内部裁判要按**原始分类**判定（政策拒绝不进熔断），通用哨兵把结构丢光了。
+// errors.Is 仍命中 errImagesUpstreamErrorFrame（writeImagesStreamFailure 的认出不变）。
+type upstreamStreamFrameError struct {
+	diagnostic string
+	// payload 是错误帧的完整原文（Fusion 三轮高危 2/中危 4）：内部裁判按原始
+	// type/code/message 分类，提取过的 diagnostic 只剩一句 message、结构全丢。
+	payload string
+}
+
+func (e *upstreamStreamFrameError) Error() string { return errImagesUpstreamErrorFrame.Error() }
+func (e *upstreamStreamFrameError) Unwrap() error { return errImagesUpstreamErrorFrame }
+
+// errUpstreamStreamFailedTerminal：responses 家族上游以 response.failed 终态正常收尾。
+// 客户端已经看过完整帧（终态事件必须透传），但这次请求**不是成功**——成功/失败记账
+// 要按失败（Fusion 三轮验收 TestRawCompactFailedTerminalDoesNotRecordSuccess）。
+type upstreamStreamFailedTerminalError struct {
+	payload string
+}
+
+func (e *upstreamStreamFailedTerminalError) Error() string {
+	return "upstream stream ended with a failed terminal state"
+}
+
 // writeImagesStreamFailure 在**已经开给客户端**的图片 SSE 流上写一帧带内安全错误。
 //
 // 为什么不能沿用 resp.ErrorWithCode：图片流一旦被心跳或前导字节打开，状态行与响应头
@@ -1823,6 +1847,8 @@ func proxySSEWithOptions(ctx context.Context, c *gin.Context, respUp *http.Respo
 		completedScanner  = newUsageScanner()
 		idScanner         = newResponsesIDScanner()
 		stopAfterBoundary bool
+		// failedTerminalPayload 记上游 response.failed 终态帧原文：流正常收尾后按失败记账。
+		failedTerminalPayload []byte
 		lastWriteAt       = time.Now()
 		// pendingShell 是扣在本地、尚未写下游的行组：event: 外壳，加上它后面还没被
 		// data 行确认的注释行/空行（见下面的 HoldEventShell 说明）。换候选时直接丢掉：
@@ -1836,11 +1862,13 @@ func proxySSEWithOptions(ctx context.Context, c *gin.Context, respUp *http.Respo
 		frame imagesSSEFrame
 	)
 
-	// frameMode：按完整 SSE 帧处理（图片链）。
+	// frameMode：按完整 SSE 帧处理（图片链 + raw/compact）。
 	//
-	// 两个选项是互斥的：StopOnResponsesTerminal 是 responses 家族「读到终态行就收尾」的
-	// 口径，与这里「攒满一帧再判是不是上游错误」不是一回事，同时打开时一律退回逐行 flush。
-	frameMode := options.RedactUpstreamErrorEvents && !options.StopOnResponsesTerminal
+	// 错误识别+脱敏先于终态判断和写出（Fusion 三轮高危 2）：StopOnResponsesTerminal 只是
+	// 「读到终态行就收尾」，与「攒满一帧判是不是上游错误」不冲突——终态行照样按行识别、
+	// 帧边界照样收尾，但任何一帧在写出前都必须先过错误判定。两选项同开不再退回逐行 flush
+	// （旧退回会让 responses/compact 的错误帧原样下写、绕过 clientSafeUpstreamMessage）。
+	frameMode := options.RedactUpstreamErrorEvents
 
 	// emitLines 把一组已经决定要写的行写给下游，并做与逐行版完全一致的记账：
 	// 写失败 = 客户端已经断了（按「已提交」收口，不再换候选）；写过 data 承载行才算
@@ -1897,7 +1925,7 @@ func proxySSEWithOptions(ctx context.Context, c *gin.Context, respUp *http.Respo
 			return err
 		}
 		_ = respUp.Body.Close()
-		return errImagesUpstreamErrorFrame
+		return &upstreamStreamFrameError{diagnostic: diagnostic, payload: string(payload)}
 	}
 
 	// flushFrame 把扣着的整帧交给下游。帧边界（空行）/缓冲上限/上游 EOF 三处都走这里；
@@ -1995,11 +2023,17 @@ func proxySSEWithOptions(ctx context.Context, c *gin.Context, respUp *http.Respo
 				if err := flushFrame(); err != nil {
 					return completedScanner.Usage(), c.Writer.Written(), idScanner.ID(), err
 				}
+				if failedTerminalPayload != nil {
+					return completedScanner.Usage(), c.Writer.Written(), idScanner.ID(), &upstreamStreamFailedTerminalError{payload: string(failedTerminalPayload)}
+				}
 				return completedScanner.Usage(), c.Writer.Written(), idScanner.ID(), nil
 			}
 			if r.eof {
 				if err := flushFrame(); err != nil {
 					return completedScanner.Usage(), c.Writer.Written(), idScanner.ID(), err
+				}
+				if failedTerminalPayload != nil {
+					return completedScanner.Usage(), c.Writer.Written(), idScanner.ID(), &upstreamStreamFailedTerminalError{payload: string(failedTerminalPayload)}
 				}
 				return completedScanner.Usage(), c.Writer.Written(), idScanner.ID(), nil
 			}
@@ -2037,6 +2071,9 @@ func proxySSEWithOptions(ctx context.Context, c *gin.Context, respUp *http.Respo
 				}
 				payloadTerminal := responsesSSETerminalPayload("", payload)
 				eventTerminal := responsesSSETerminalPayload(currentEvent, payload)
+				if responsesSSEFailedPayload(currentEvent, payload) && failedTerminalPayload == nil {
+					failedTerminalPayload = append([]byte(nil), payload...)
+				}
 				if options.StopOnResponsesTerminal && (payloadTerminal || eventTerminal) {
 					stopAfterBoundary = true
 					terminalPayloadLine = payloadTerminal || eventTerminal
@@ -2053,13 +2090,31 @@ func proxySSEWithOptions(ctx context.Context, c *gin.Context, respUp *http.Respo
 			//     多行，判定之后也只写**一帧**安全错误并结束这条流（不再读到 EOF 记成功）。
 			if frameMode {
 				frame.add(trimmed, line)
-				// 帧边界（空行）或攒到缓冲上限才写：上限只是「上游一直不发空行」时的内存
-				// 保险，正常一帧远小于它。
+				// 帧边界（空行）才写：整帧攒齐、完成错误判定之后才放行。攒到缓冲上限
+				// 既不是帧边界也不能判定——未识别的半帧**绝不写出**（Fusion 三轮中危 3：
+				// 上游可以把一帧错误 JSON 拖过上限，提前写出就把原文漏给了客户端），
+				// 按安全终止处理：一帧通用安全错误 + 结束这条流按失败记。
 				if len(trimmed) != 0 && frame.size < imagesSSEFrameFlushBytes {
 					continue
 				}
+				if len(trimmed) != 0 {
+					log.Warnf("images upstream SSE frame exceeded %d bytes without a frame boundary; terminating stream safely", imagesSSEFrameFlushBytes)
+					safeFrame := [][]byte{imagesSSESafeErrorLine("", options.ClientSafeSecrets), []byte("\n")}
+					_ = emitLines(safeFrame, true)
+					_ = respUp.Body.Close()
+					return completedScanner.Usage(), c.Writer.Written(), idScanner.ID(), errImagesUpstreamErrorFrame
+				}
 				if err := flushFrame(); err != nil {
 					return completedScanner.Usage(), c.Writer.Written(), idScanner.ID(), err
+				}
+				if stopAfterBoundary {
+					// frameMode 下的终态收尾（Fusion 三轮回归）：终态帧已经整帧写好，
+					// 与逐行路径同口径在这里截断，不再等上游后续字节。
+					_ = respUp.Body.Close()
+					if failedTerminalPayload != nil {
+						return completedScanner.Usage(), c.Writer.Written(), idScanner.ID(), &upstreamStreamFailedTerminalError{payload: string(failedTerminalPayload)}
+					}
+					return completedScanner.Usage(), c.Writer.Written(), idScanner.ID(), nil
 				}
 				continue
 			}
@@ -2174,6 +2229,21 @@ func responsesIDFromPayload(payload []byte) string {
 		return strings.TrimSpace(envelope.Response.ID)
 	}
 	return ""
+}
+
+// responsesSSEFailedPayload：终态里的失败态（response.failed）。incomplete 不算失败——
+// 它是有产出的截断收尾，口径与成功/失败记账分开。
+func responsesSSEFailedPayload(event string, payload []byte) bool {
+	if strings.TrimSpace(event) == "response.failed" {
+		return true
+	}
+	var envelope struct {
+		Type string `json:"type"`
+	}
+	if err := json.Unmarshal(payload, &envelope); err != nil {
+		return false
+	}
+	return strings.TrimSpace(envelope.Type) == "response.failed"
 }
 
 func responsesSSETerminalPayload(event string, payload []byte) bool {
