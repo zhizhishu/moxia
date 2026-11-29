@@ -287,11 +287,13 @@ runIterator:
 				finish := balancer.BeginRuntimeAttempt(channel.ID, usedKey.ID, item.ModelName)
 				defer finish()
 				// 闸门位与在途位分开释放（两者都幂等）：成功/失败/panic 都会经这里。
+				// 封口不在这里拍板：票随这次调用一起交给 videoForward，由它在上游 URL/body/头/
+				// HTTP client 全部构造成功、紧贴真实 Do 之前封口（本地构造失败＝零业务出站，
+				// 上面的 Release 按 seq 退还 RPM/TPM 预占，成败/超时/真派发的 4xx/5xx 才计一次）。
 				if releaseGate != nil {
 					defer releaseGate.Release()
-					releaseGate.Seal() // 这些协议的准入与发送之间无实质失败分支：就地封口，成败/超时都计数（feat/rpm-tpm）
 				}
-				return videoForward(ctx, c, http.MethodPost, videoUpstreamPathForChannel(channel, mediaKind, "", false), payload, item.ModelName, channel, usedKey.ChannelKey, metrics.bodyLog())
+				return videoForward(ctx, c, http.MethodPost, videoUpstreamPathForChannel(channel, mediaKind, "", false), payload, item.ModelName, channel, usedKey.ChannelKey, metrics.bodyLog(), releaseGate)
 			}()
 			usedAt := time.Now().Unix()
 
@@ -540,12 +542,24 @@ func videoTaskRelayTarget(c *gin.Context, ctx context.Context, taskID string) (v
 	return entry, channel, channelKey, true
 }
 
+// gateTicketOf 取「可选票」参数里的那一张：videoForward / midjourneyForward 是多条路径共用的
+// 转发 helper（视频/MJ 任务查询与列表没有票），所以票做成可选参数；不传等价于 nil，
+// sealGateAdmissionBeforeSend 与 GateAdmission.Seal 本身都 nil 安全。
+func gateTicketOf(gate []*balancer.GateAdmission) *balancer.GateAdmission {
+	if len(gate) == 0 {
+		return nil
+	}
+	return gate[0]
+}
+
 // videoForward builds and sends a single upstream request (POST create or GET
 // poll), buffering the small JSON response so the caller can inspect it (to
 // record task ownership) before writing it downstream. It reuses the shared
 // image/raw helpers for auth headers and the channel HTTP client.
 // bodyLog 非 nil 时（视频创建）记录真实出站请求体快照；轮询是无 body 的 GET，传 nil。
-func videoForward(ctx context.Context, c *gin.Context, method, upstreamPath string, payload map[string]any, actualModel string, channel *model.Channel, channelKey string, bodyLog *upstreamBodyLog) (int, []byte, string, error) {
+// gate 是最多一张的渠道闸门票：视频创建路径把调用方持有的票传进来，封口点就在这里、
+// 紧贴真实 Do（sealGateAdmissionBeforeSend）；任务状态查询这类没有票的路径不传，等价于 nil。
+func videoForward(ctx context.Context, c *gin.Context, method, upstreamPath string, payload map[string]any, actualModel string, channel *model.Channel, channelKey string, bodyLog *upstreamBodyLog, gate ...*balancer.GateAdmission) (int, []byte, string, error) {
 	targetURL, err := openAIUpstreamURL(channel, upstreamPath)
 	if err != nil {
 		return 0, nil, "", fmt.Errorf("failed to build video url: %w", err)
@@ -589,6 +603,10 @@ func videoForward(ctx context.Context, c *gin.Context, method, upstreamPath stri
 		return 0, nil, "", err
 	}
 	debugCall := debugBegin(req)
+	// 字节出门口：上游 URL/查询参数、body、头、HTTP client 全部构造成功，下面这一下就是
+	// 真实 Do。封口后 RPM/TPM 名额不退（feat/rpm-tpm：上游 4xx/5xx/超时都算一次上游尝试）；
+	// 上面任何构造失败都在封口之前返回，票留在未封口，调用方的 Release 退还预占。
+	sealGateAdmissionBeforeSend(gateTicketOf(gate), req)
 	respUp, err := helper.DoPreserveMethodRedirect(httpClient, req)
 	debugCall.end(req, respUp, err)
 	if err != nil {
