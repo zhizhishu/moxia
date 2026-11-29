@@ -43,6 +43,10 @@ func chatSample(text string) []byte {
 	return body
 }
 
+func moderationTextInput(text string) ModerationInput {
+	return extractModerationInput(RequestInput{Body: chatSample(text)})
+}
+
 // 200 + 标准响应：类别与分数原样传出，called=true。
 func TestModerationCallerSuccess(t *testing.T) {
 	withModerationServer(t, func(w http.ResponseWriter, r *http.Request) {
@@ -63,7 +67,7 @@ func TestModerationCallerSuccess(t *testing.T) {
 		}
 		w.Write([]byte(`{"results":[{"flagged":true,"categories":{"hate":true},"category_scores":{"hate":0.92}}]}`))
 	}, func(caller OpenAIModerationCaller) {
-		result, called, err := caller(context.Background(), 70, "omni-moderation-latest", chatSample("hello world"))
+		result, called, err := caller(context.Background(), 70, "omni-moderation-latest", moderationTextInput("hello world"))
 		if err != nil || !called || result == nil {
 			t.Fatalf("err=%v called=%v result=%+v", err, called, result)
 		}
@@ -87,7 +91,7 @@ func TestAuditCallersDoNotAdmitUnbuildableRequest(t *testing.T) {
 	if err == nil || called || admissions != 0 {
 		t.Fatalf("decisions: error=%v called=%t admissions=%d", err, called, admissions)
 	}
-	_, called, err = NewChannelModerationCaller(resolve)(ctx, 1, "m", chatSample("x"))
+	_, called, err = NewChannelModerationCaller(resolve)(ctx, 1, "m", moderationTextInput("x"))
 	if err == nil || called || admissions != 0 {
 		t.Fatalf("moderation: error=%v called=%t admissions=%d", err, called, admissions)
 	}
@@ -98,7 +102,7 @@ func TestModerationCaller429CountsCall(t *testing.T) {
 	withModerationServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusTooManyRequests)
 	}, func(caller OpenAIModerationCaller) {
-		_, called, err := caller(context.Background(), 70, "m", chatSample("x"))
+		_, called, err := caller(context.Background(), 70, "m", moderationTextInput("x"))
 		if err == nil {
 			t.Fatal("429 should error")
 		}
@@ -115,7 +119,7 @@ func TestModerationCallerTimeoutCountsCall(t *testing.T) {
 	}, func(caller OpenAIModerationCaller) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
 		defer cancel()
-		_, called, err := caller(ctx, 70, "m", chatSample("x"))
+		_, called, err := caller(ctx, 70, "m", moderationTextInput("x"))
 		if err == nil {
 			t.Fatal("timeout should error")
 		}
@@ -131,7 +135,7 @@ func TestModerationCallerEmptyInputNoCall(t *testing.T) {
 	withModerationServer(t, func(w http.ResponseWriter, r *http.Request) {
 		hits++
 	}, func(caller OpenAIModerationCaller) {
-		result, called, err := caller(context.Background(), 70, "m", []byte("   "))
+		result, called, err := caller(context.Background(), 70, "m", ModerationInput{Text: "   "})
 		if err != nil || called || result != nil {
 			t.Fatalf("err=%v called=%v result=%+v", err, called, result)
 		}
@@ -146,7 +150,7 @@ func TestModerationCallerUnparseable(t *testing.T) {
 	withModerationServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte("not json"))
 	}, func(caller OpenAIModerationCaller) {
-		_, _, err := caller(context.Background(), 70, "m", chatSample("x"))
+		_, _, err := caller(context.Background(), 70, "m", moderationTextInput("x"))
 		if err == nil || !strings.Contains(err.Error(), "parse") {
 			t.Fatalf("err = %v", err)
 		}
@@ -165,7 +169,7 @@ func TestModerationCallerMultimodalInput(t *testing.T) {
 		w.Write([]byte(`{"results":[{"flagged":false,"categories":{},"category_scores":{}}]}`))
 	}, func(caller OpenAIModerationCaller) {
 		sample := []byte(`{"messages":[{"role":"user","content":[{"type":"text","text":"看图"},{"type":"image_url","image_url":{"url":"data:image/png;base64,AAA"}}]}]}`)
-		_, called, err := caller(context.Background(), 70, "m", sample)
+		_, called, err := caller(context.Background(), 70, "m", extractModerationInput(RequestInput{Body: sample}))
 		if err != nil || !called {
 			t.Fatalf("err=%v called=%v", err, called)
 		}

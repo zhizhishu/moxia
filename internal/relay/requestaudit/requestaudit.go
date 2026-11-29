@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -460,18 +461,18 @@ const (
 // （「短路没有调用数」）；跑了但失败的方法 Audited=false 并带 Reason
 // （「此方法未审」），不阻断后续方法。
 type MethodOutcome struct {
-	Method     string   `json:"method"`
-	Audited    bool     `json:"audited"`
-	Called     bool     `json:"called"` // 真打了上游（local 恒 false；openai 429/超时也 true）
-	InputTokens int64   `json:"input_tokens,omitempty"` // 决策模型实际派送的采样估算
-	Blocked    bool     `json:"blocked"`
-	DurationMs int64    `json:"duration_ms"`
-	Categories []string `json:"categories,omitempty"` // openai 命中类别
-	// Uncovered 显式阈值但上游未回分数的类别：这些类别未覆盖，不得记为通过。
-	Uncovered  []string `json:"uncovered,omitempty"`
-	Model      string   `json:"model,omitempty"`      // 本方法实际用的模型（记账用真值）
-	ChannelID  int      `json:"channel_id,omitempty"` // 本方法实际走的渠道（记账按它存，Fusion 中-6）
-	Reason     string   `json:"reason,omitempty"`
+	Method      string   `json:"method"`
+	Audited     bool     `json:"audited"`
+	Called      bool     `json:"called"` // 真打了上游（local 恒 false；openai 429/超时也 true）
+	InputTokens int64    `json:"input_tokens,omitempty"` // 决策模型实际派送的采样估算
+	Blocked     bool     `json:"blocked"`
+	DurationMs  int64    `json:"duration_ms"`
+	Categories  []string `json:"categories,omitempty"` // openai 命中类别
+	// Uncovered 记录未送审内容的原因，以及显式阈值但上游未回分数的类别。
+	Uncovered []string `json:"uncovered,omitempty"`
+	Model     string   `json:"model,omitempty"`      // 本方法实际用的模型（记账用真值）
+	ChannelID int      `json:"channel_id,omitempty"` // 本方法实际走的渠道（记账按它存，Fusion 中-6）
+	Reason    string   `json:"reason,omitempty"`
 }
 
 type Outcome struct {
@@ -538,17 +539,29 @@ func matchLiterals(sample string, literals []string) []string {
 	return hits
 }
 
-// Audit 按「本地规则 → OpenAI → 决策模型」顺序执行（next-1130 第 3 笔，用户拍板）。
+// RequestInput carries the replayable body, optional multipart framing or a reason it cannot be read.
+type RequestInput struct {
+	Body              []byte
+	MultipartBoundary string
+	Uncovered         string
+}
+
+// Audit audits a JSON request body.
+func (a *Auditor) Audit(ctx context.Context, cfg *Config, channelID int, model string, body []byte) Outcome {
+	return a.AuditRequest(ctx, cfg, channelID, model, RequestInput{Body: body})
+}
+
+// AuditRequest 按「本地规则 → OpenAI → 决策模型」顺序执行（next-1130 第 3 笔，用户拍板）。
 // 任一方法明确阻断立即短路（后续方法不跑、没有调用数）；告警继续。某方法超时/
 // 429/不可解析只记该方法「未审」并继续后续方法；全部该跑的方法都未审才整体
 // fail-open（Audited=false 放行）。channelID/model 是决策方法的渠道与模型
 // （OpenAI 方法的渠道/模型在 cfg.OpenAI 里）。
-func (a *Auditor) Audit(ctx context.Context, cfg *Config, channelID int, model string, body []byte) Outcome {
+func (a *Auditor) AuditRequest(ctx context.Context, cfg *Config, channelID int, model string, input RequestInput) Outcome {
 	if cfg == nil || !cfg.Enabled {
 		return Outcome{Audited: true}
 	}
 	rules := cfg.activeRules()
-	sample := Sample(body)
+	sample := Sample(input.Body)
 	out := Outcome{Audited: true}
 	anyAudited := false
 	unauditedReasons := make([]string, 0, 2)
@@ -563,6 +576,12 @@ func (a *Auditor) Audit(ctx context.Context, cfg *Config, channelID int, model s
 	if len(localRules) > 0 {
 		started := a.now()
 		method := MethodOutcome{Method: MethodLocal, Audited: true, Model: ""}
+		if input.Uncovered != "" {
+			method.Audited = false
+			method.Uncovered = []string{input.Uncovered}
+			method.Reason = "uncovered input: " + input.Uncovered
+			unauditedReasons = append(unauditedReasons, "local: "+method.Reason)
+		}
 		text := string(sample)
 		blocked := false
 		for _, r := range localRules {
@@ -579,7 +598,7 @@ func (a *Auditor) Audit(ctx context.Context, cfg *Config, channelID int, model s
 		method.Blocked = blocked
 		method.DurationMs = a.now().Sub(started).Milliseconds()
 		out.Methods = append(out.Methods, method)
-		anyAudited = true
+		anyAudited = method.Audited
 		if blocked {
 			out.Blocked = true
 			return out
@@ -589,16 +608,15 @@ func (a *Auditor) Audit(ctx context.Context, cfg *Config, channelID int, model s
 	// ── 阶段 2：OpenAI 审查（配置了就跑；无输入/失败只记该方法未审）──
 	if cfg.OpenAI != nil {
 		started := a.now()
-		method := MethodOutcome{Method: MethodOpenAI, Model: cfg.OpenAI.Model}
+		method := MethodOutcome{Method: MethodOpenAI, Model: cfg.OpenAI.Model, ChannelID: cfg.OpenAI.ChannelID}
+		moderationInput := extractModerationInput(input)
+		method.Uncovered = moderationInput.Uncovered
 		if a.moderation == nil {
-			method.Audited = false
 			method.Reason = "no moderation caller"
+		} else if moderationInput.empty() {
+			method.Reason = "no auditable input (uncovered)"
 		} else {
-			method.ChannelID = cfg.OpenAI.ChannelID
-			// OpenAI 吃全文可重读正文，不是决策模型的 24KB 采样（Fusion 16:20 高-2）：
-			// 截断 JSON 会被当纯文本送审、真图片根本没送出。结构化提取+上限在
-			// openai_moderation.go 内部做；sample 继续只喂本地规则与决策模型。
-			result, called, err := a.moderation(ctx, cfg.OpenAI.ChannelID, cfg.OpenAI.Model, body)
+			result, called, err := a.moderation(ctx, cfg.OpenAI.ChannelID, cfg.OpenAI.Model, moderationInput)
 			method.Called = called
 			switch {
 			case err != nil:
@@ -619,20 +637,21 @@ func (a *Auditor) Audit(ctx context.Context, cfg *Config, channelID int, model s
 				method.Categories = hits
 				// 显式阈值类别但上游没回分数：不能记为该类别通过（Fusion 中-4）——
 				// 记进 uncovered 让页面/日志看到「此类未覆盖」。
+				var missingScores []string
 				for category := range cfg.OpenAI.CategoryThresholds {
 					if _, scored := result.CategoryScores[category]; !scored {
-						method.Uncovered = append(method.Uncovered, category)
+						missingScores = append(missingScores, category)
 					}
 				}
-				if len(method.Uncovered) > 0 {
-					// uncovered 必须进库（Fusion 16:20 中-4）：拼进 Reason，记录行不再丢。
-					method.Reason = "uncovered categories: " + strings.Join(method.Uncovered, ",")
-					// 配置的类别全部没回分：此方法等于没审（Fusion 16:20 验收），
-					// 不能写 pass——verdict 落入 unaudited 行。
-					if len(method.Uncovered) == len(cfg.OpenAI.CategoryThresholds) {
+				if len(missingScores) > 0 {
+					sort.Strings(missingScores)
+					method.Uncovered = append(method.Uncovered, missingScores...)
+					prefix := "uncovered categories: "
+					if len(missingScores) == len(cfg.OpenAI.CategoryThresholds) {
 						method.Audited = false
-						method.Reason = "all configured categories uncovered: " + strings.Join(method.Uncovered, ",")
+						prefix = "all configured categories uncovered: "
 					}
+					method.Reason = prefix + strings.Join(missingScores, ",")
 				}
 				for _, category := range hits {
 					out.Findings = append(out.Findings, Finding{
@@ -648,11 +667,19 @@ func (a *Auditor) Audit(ctx context.Context, cfg *Config, channelID int, model s
 				}
 			}
 		}
+		if len(moderationInput.Uncovered) > 0 {
+			reason := "uncovered input: " + strings.Join(moderationInput.Uncovered, ", ")
+			if method.Reason != "" {
+				reason = method.Reason + "; " + reason
+			}
+			method.Reason = reason
+		}
 		method.DurationMs = a.now().Sub(started).Milliseconds()
 		out.Methods = append(out.Methods, method)
 		if method.Audited {
 			anyAudited = true
-		} else if method.Reason != "" {
+		}
+		if method.Reason != "" {
 			unauditedReasons = append(unauditedReasons, "openai: "+method.Reason)
 		}
 		if method.Blocked {
@@ -673,7 +700,10 @@ func (a *Auditor) Audit(ctx context.Context, cfg *Config, channelID int, model s
 		started := a.now()
 		method := MethodOutcome{Method: MethodDecisions, Model: model, ChannelID: channelID}
 		fp := fingerprint(sample, nlRules, model, channelID)
-		if verdicts, ok := a.cache.get(fp, a.now()); ok {
+		if input.Uncovered != "" {
+			method.Uncovered = []string{input.Uncovered}
+			method.Reason = "uncovered input: " + input.Uncovered
+		} else if verdicts, ok := a.cache.get(fp, a.now()); ok {
 			method.Audited = true
 			out.CacheHit = true
 			blocked := applyVerdicts(&out, nlRules, verdicts)
@@ -708,6 +738,7 @@ func (a *Auditor) Audit(ctx context.Context, cfg *Config, channelID int, model s
 		}
 		if method.Blocked {
 			out.Blocked = true
+			out.Reason = strings.Join(unauditedReasons, "; ")
 			return out
 		}
 	}

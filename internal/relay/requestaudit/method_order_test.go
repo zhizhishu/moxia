@@ -1,9 +1,9 @@
 package requestaudit
 
 import (
-	"strings"
 	"context"
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -20,8 +20,10 @@ type orderFixture struct {
 	decisionsErr   error
 }
 
+var orderTextInput = []byte(`{"input":"fixture text"}`)
+
 func (f *orderFixture) auditor() *Auditor {
-	moderation := func(_ context.Context, channelID int, model string, sample []byte) (*ModerationResult, bool, error) {
+	moderation := func(_ context.Context, channelID int, model string, input ModerationInput) (*ModerationResult, bool, error) {
 		f.openaiCalls++
 		return f.openaiResult, true, f.openaiErr
 	}
@@ -69,7 +71,7 @@ func TestOrderOpenAIBlockShortCircuits(t *testing.T) {
 	}}
 	a := f.auditor()
 	cfg := &Config{Enabled: true, OpenAI: openAIBlock(), Rules: []Rule{nlBlockRule()}}
-	out := a.Audit(context.Background(), cfg, 68, "m", []byte("clean looking text"))
+	out := a.Audit(context.Background(), cfg, 68, "m", []byte(`{"input":"clean looking text"}`))
 	if !out.Blocked {
 		t.Fatalf("expected blocked: %+v", out)
 	}
@@ -92,7 +94,7 @@ func TestOrderDecisionsBlockAfterOpenAIPass(t *testing.T) {
 	}
 	a := f.auditor()
 	cfg := &Config{Enabled: true, OpenAI: openAIBlock(), Rules: []Rule{nlBlockRule()}}
-	out := a.Audit(context.Background(), cfg, 68, "m", []byte("x"))
+	out := a.Audit(context.Background(), cfg, 68, "m", orderTextInput)
 	if !out.Blocked {
 		t.Fatalf("expected blocked: %+v", out)
 	}
@@ -112,7 +114,7 @@ func TestOrderAllPass(t *testing.T) {
 	}
 	a := f.auditor()
 	cfg := &Config{Enabled: true, OpenAI: openAIBlock(), Rules: []Rule{nlBlockRule()}}
-	out := a.Audit(context.Background(), cfg, 68, "m", []byte("x"))
+	out := a.Audit(context.Background(), cfg, 68, "m", orderTextInput)
 	if out.Blocked || !out.Audited {
 		t.Fatalf("out = %+v", out)
 	}
@@ -130,7 +132,7 @@ func TestOrderOpenAITimeoutContinues(t *testing.T) {
 	}
 	a := f.auditor()
 	cfg := &Config{Enabled: true, OpenAI: openAIBlock(), Rules: []Rule{nlBlockRule()}}
-	out := a.Audit(context.Background(), cfg, 68, "m", []byte("x"))
+	out := a.Audit(context.Background(), cfg, 68, "m", orderTextInput)
 	if out.Blocked || !out.Audited {
 		t.Fatalf("out = %+v", out)
 	}
@@ -156,7 +158,7 @@ func TestOrderAllMethodsFailedFailOpen(t *testing.T) {
 	}
 	a := f.auditor()
 	cfg := &Config{Enabled: true, OpenAI: openAIBlock(), Rules: []Rule{nlBlockRule()}}
-	out := a.Audit(context.Background(), cfg, 68, "m", []byte("x"))
+	out := a.Audit(context.Background(), cfg, 68, "m", orderTextInput)
 	if out.Audited || out.Blocked {
 		t.Fatalf("fail-open expected: %+v", out)
 	}
@@ -181,33 +183,47 @@ func TestEvaluateModerationThresholds(t *testing.T) {
 	}
 }
 
-// 提取输入：chat messages 文本拼接、多模态 parts、data URL 图片、超 20MB 图丢弃、
-// 非 JSON 原样当文本、12000 runes 截断。
 func TestExtractModerationInput(t *testing.T) {
-	text, images := extractModerationInput([]byte(`{"messages":[{"role":"user","content":"hello"},{"role":"assistant","content":"world"}]}`))
-	if text != "hello\nworld" || len(images) != 0 {
-		t.Fatalf("text=%q images=%d", text, len(images))
+	extract := func(body string) ModerationInput { return extractModerationInput(RequestInput{Body: []byte(body)}) }
+	got := extract(`{"messages":[{"role":"user","content":"hello"},{"role":"assistant","content":"world"}]}`)
+	if got.Text != "hello\nworld" || len(got.Images) != 0 || len(got.Uncovered) != 0 {
+		t.Fatalf("input=%+v", got)
 	}
-	multimodal := `{"messages":[{"role":"user","content":[{"type":"text","text":"看图"},{"type":"image_url","image_url":{"url":"data:image/png;base64,AAA"}}]}]}`
-	text, images = extractModerationInput([]byte(multimodal))
-	if text != "看图" || len(images) != 1 || images[0] != "data:image/png;base64,AAA" {
-		t.Fatalf("text=%q images=%v", text, images)
+	got = extract(`{"messages":[{"role":"user","content":[{"type":"text","text":"看图"},{"type":"image_url","image_url":{"url":"data:image/png;base64,AAA"}}]}]}`)
+	if got.Text != "看图" || len(got.Images) != 1 || got.Images[0] != "data:image/png;base64,AAA" || len(got.Uncovered) != 0 {
+		t.Fatalf("input=%+v", got)
 	}
-	// http 链接图不收（不二次拉取）。
-	withHTTP := `{"messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"https://x/y.png"}}]}]}`
-	_, images = extractModerationInput([]byte(withHTTP))
-	if len(images) != 0 {
-		t.Fatalf("http image should be dropped: %v", images)
+	got = extract(`{"messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"https://upstream.example/y.png"}}]}]}`)
+	if !got.empty() || len(got.Uncovered) != 1 || !strings.Contains(got.Uncovered[0], "remote image") {
+		t.Fatalf("remote-only input must not be sent and must carry a reason: %+v", got)
 	}
-	// 非 JSON：原样文本。
-	text, _ = extractModerationInput([]byte("not json at all"))
-	if text != "not json at all" {
-		t.Fatalf("text=%q", text)
+	for _, malformed := range []string{`{"prompt":"clip`, `{"prompt":"valid prefix"} garbage`, "not json at all"} {
+		got = extract(malformed)
+		if !got.empty() || len(got.Uncovered) != 1 || !strings.Contains(got.Uncovered[0], "JSON") {
+			t.Fatalf("malformed body must not become text: %+v", got)
+		}
 	}
-	// prompt 字段（补全/raw 形状）。
-	text, _ = extractModerationInput([]byte(`{"prompt":"draw a pelican"}`))
-	if text != "draw a pelican" {
-		t.Fatalf("text=%q", text)
+	got = extract(`{"prompt":"draw a pelican"}`)
+	if got.Text != "draw a pelican" {
+		t.Fatalf("input=%+v", got)
+	}
+}
+
+func TestModerationOmissionsKeepRemainingText(t *testing.T) {
+	// One byte beyond the decoded image limit still fits in a 32 MiB JSON body.
+	image := "data:image/png;base64," + strings.Repeat("A", (maxModerationImageBytes+1+2)/3*4)
+	body := []byte(`{"prompt":"` + strings.Repeat("字", maxModerationInputRunes+1) + `","reference_image":"` + image + `","video_url":"https://upstream.example/video.mp4"}`)
+	got := extractModerationInput(RequestInput{Body: body})
+	if got.Text != strings.Repeat("字", maxModerationInputRunes) || len(got.Images) != 0 || strings.Join(got.Uncovered, "; ") != "image exceeds 20 MiB; video is not supported; text exceeds 12000 characters" {
+		t.Fatalf("text bytes=%d, images=%d, reasons=%v", len(got.Text), len(got.Images), got.Uncovered)
+	}
+}
+
+func TestModerationRejectsMultipartWithoutClosingBoundary(t *testing.T) {
+	body := []byte("--fixture\r\nContent-Disposition: form-data; name=\"prompt\"\r\n\r\ntruncated text")
+	got := extractModerationInput(RequestInput{Body: body, MultipartBoundary: "fixture"})
+	if !got.empty() || len(got.Uncovered) != 1 || !strings.Contains(got.Uncovered[0], "multipart") {
+		t.Fatalf("incomplete multipart must not become text: %+v", got)
 	}
 }
 
@@ -273,8 +289,9 @@ func TestChainEmptyInputIsUncovered(t *testing.T) {
 		Enabled: true,
 		OpenAI:  &OpenAIConfig{ChannelID: 1, Model: "omni", CategoryThresholds: map[string]float64{"hate": 0.5}},
 	}
-	caller := func(ctx context.Context, channelID int, model string, sample []byte) (*ModerationResult, bool, error) {
-		return nil, false, nil // 模拟提取不到可审内容
+	caller := func(ctx context.Context, channelID int, model string, input ModerationInput) (*ModerationResult, bool, error) {
+		t.Fatal("empty input must not reach the caller")
+		return nil, false, nil
 	}
 	a := NewAuditor(nil, caller)
 	outcome := a.Audit(context.Background(), cfg, 1, "m", nil)
@@ -296,14 +313,14 @@ func TestChainUnscoredCategoryIsUncovered(t *testing.T) {
 		Enabled: true,
 		OpenAI:  &OpenAIConfig{ChannelID: 1, Model: "omni", CategoryThresholds: map[string]float64{"hate": 0.5, "self-harm": 0.5}},
 	}
-	caller := func(ctx context.Context, channelID int, model string, sample []byte) (*ModerationResult, bool, error) {
+	caller := func(ctx context.Context, channelID int, model string, input ModerationInput) (*ModerationResult, bool, error) {
 		return &ModerationResult{
 			Categories:      map[string]bool{"hate": false},
 			CategoryScores:  map[string]float64{"hate": 0.1}, // self-harm 缺分
 		}, true, nil
 	}
 	a := NewAuditor(nil, caller)
-	outcome := a.Audit(context.Background(), cfg, 1, "m", []byte("x"))
+	outcome := a.Audit(context.Background(), cfg, 1, "m", orderTextInput)
 	m := outcome.Methods[0]
 	if len(m.Uncovered) != 1 || m.Uncovered[0] != "self-harm" {
 		t.Fatalf("self-harm must be uncovered: %+v", m.Uncovered)
@@ -313,21 +330,21 @@ func TestChainUnscoredCategoryIsUncovered(t *testing.T) {
 // Fusion 15:52 高-2：Responses input 形状的文本+图片都要提取出来。
 func TestExtractResponsesInputShape(t *testing.T) {
 	body := []byte(`{"input":[{"role":"user","content":[{"type":"input_text","text":"hello world"},{"type":"input_image","image_url":"data:image/png;base64,AAA"}]}]}`)
-	text, images := extractModerationInput(body)
-	if !strings.Contains(text, "hello world") {
-		t.Fatalf("responses input_text not extracted: %q", text)
+	got := extractModerationInput(RequestInput{Body: body})
+	if !strings.Contains(got.Text, "hello world") {
+		t.Fatalf("responses input_text not extracted: %q", got.Text)
 	}
-	if len(images) != 1 || images[0] != "data:image/png;base64,AAA" {
-		t.Fatalf("responses input_image not extracted: %+v", images)
+	if len(got.Images) != 1 || got.Images[0] != "data:image/png;base64,AAA" {
+		t.Fatalf("responses input_image not extracted: %+v", got.Images)
 	}
 }
 
 // 对象形 input_image（{"image_url":{"url":"data:..."}}）兼容。
 func TestExtractResponsesNestedImageURL(t *testing.T) {
 	body := []byte(`{"input":[{"role":"user","content":[{"type":"input_image","image_url":{"url":"data:image/png;base64,BBB"}}]}]}`)
-	_, images := extractModerationInput(body)
-	if len(images) != 1 || images[0] != "data:image/png;base64,BBB" {
-		t.Fatalf("nested image url not extracted: %+v", images)
+	got := extractModerationInput(RequestInput{Body: body})
+	if len(got.Images) != 1 || got.Images[0] != "data:image/png;base64,BBB" {
+		t.Fatalf("nested image url not extracted: %+v", got.Images)
 	}
 }
 
@@ -337,11 +354,11 @@ func TestChainMethodChannelIDs(t *testing.T) {
 		Enabled: true, ChannelID: 9, Model: "dm",
 		OpenAI: &OpenAIConfig{ChannelID: 5, Model: "omni", CategoryThresholds: map[string]float64{"hate": 0.5}},
 	}
-	caller := func(ctx context.Context, channelID int, model string, sample []byte) (*ModerationResult, bool, error) {
+	caller := func(ctx context.Context, channelID int, model string, input ModerationInput) (*ModerationResult, bool, error) {
 		return &ModerationResult{Categories: map[string]bool{}, CategoryScores: map[string]float64{}}, true, nil
 	}
 	a := NewAuditor(nil, caller)
-	outcome := a.Audit(context.Background(), cfg, 9, "dm", []byte("x"))
+	outcome := a.Audit(context.Background(), cfg, 9, "dm", orderTextInput)
 	if outcome.Methods[0].ChannelID != 5 {
 		t.Fatalf("openai method channel must be 5: %+v", outcome.Methods[0])
 	}

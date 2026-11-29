@@ -2,7 +2,7 @@
 
 import { Fragment, useMemo, useState, type ReactNode } from 'react';
 import { Activity, Ban, ChevronLeft, ChevronRight, CircleCheck, Loader2, Plus, ShieldCheck } from 'lucide-react';
-import { useTranslations } from 'next-intl';
+import { useLocale, useTranslations } from 'next-intl';
 import { useAPIKeyList } from '@/api/endpoints/apikey';
 import { useChannelList } from '@/api/endpoints/channel';
 import { useSetSetting } from '@/api/endpoints/setting';
@@ -137,6 +137,7 @@ function NumberField({ value, max, step, ariaLabel, className, onCommit }: {
 
 export function RiskAudit() {
     const t = useTranslations('riskAudit');
+    const locale = useLocale();
     const { raw, config, error, isLoading } = useRequestAuditSetting();
     const setSetting = useSetSetting();
     const { data: channelItems = [] } = useChannelList();
@@ -288,13 +289,16 @@ export function RiskAudit() {
         if (match && match.name) return match.name;
         return `#${String(apiKeyId).slice(-4)}`;
     };
+    const partiallyUncovered = (record: RequestAuditRecord) => record.verdict === 'pass' &&
+        (record.reason?.startsWith('partially uncovered:') || record.reason?.startsWith('uncovered categories:'));
     const recordVerdictTone = (record: RequestAuditRecord): 'bad' | 'ok' | 'off' => {
         if (record.verdict === 'block') return 'bad';
-        if (record.verdict === 'pass') return 'ok';
+        if (record.verdict === 'pass' && !partiallyUncovered(record)) return 'ok';
         return 'off';
     };
     const recordVerdictLabel = (record: RequestAuditRecord): string => {
         if (record.verdict === 'block') return t('records.verdictBlock');
+        if (partiallyUncovered(record)) return locale === 'zh_hans' ? '部分未覆盖' : locale === 'zh_hant' ? '部分未覆蓋' : 'Partially uncovered';
         if (record.verdict === 'pass') return t('records.verdictPass');
         return t('records.verdictUnaudited');
     };

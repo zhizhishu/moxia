@@ -1,6 +1,7 @@
 package relay
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -151,8 +152,8 @@ func (p *requestAuditPlan) auditsChannel(channelID int) bool {
 // 范围内则本请求最多问一次决策模型，命中 block 返回 true —— 调用方必须就此结束请求
 // （不再换渠道、不再换 Key、不再发任何业务字节）。
 //
-// sample 是惰性取样闭包：范围外根本不会被调用，所以关闭/不相关渠道不会白读请求体。
-func (p *requestAuditPlan) blocksChannel(ctx context.Context, channelID int, sample func() []byte) bool {
+// readInput 是惰性取样闭包：范围外不会被调用，所以关闭/不相关渠道不会白读请求体。
+func (p *requestAuditPlan) blocksChannel(ctx context.Context, channelID int, readInput func() requestaudit.RequestInput) bool {
 	if !p.auditsChannel(channelID) {
 		return false
 	}
@@ -162,17 +163,17 @@ func (p *requestAuditPlan) blocksChannel(ctx context.Context, channelID int, sam
 		// 同一请求的后续候选（换渠道/换 Key/救援换家）：决策配置没变，结论直接复用。
 		return p.outcome.Blocked
 	}
-	var body []byte
-	if sample != nil {
-		body = sample()
+	var input requestaudit.RequestInput
+	if readInput != nil {
+		input = readInput()
 	}
 	started := time.Now()
-	outcome := requestAuditor.Audit(ctx, p.cfg, p.cfg.ChannelID, p.model, body)
+	outcome := requestAuditor.AuditRequest(ctx, p.cfg, p.cfg.ChannelID, p.model, input)
 	p.done, p.outcome = true, outcome
 	// next-1129 第 8 件：每笔审查记账一条（字段照 gpt-load jev/observation.go:5-24 适配）。
 	// 费用平台自担——本链路无任何下游扣费调用；成本按 tokens 记账，花费在查询侧按审计
 	// 模型价格换算。落库失败不阻塞请求路径（审查本身已出结论）。
-	recordAuditRecord(p.apiKeyID, p.cfg.ChannelID, p.model, body, outcome, time.Since(started))
+	recordAuditRecord(p.apiKeyID, p.cfg.ChannelID, p.model, input.Body, outcome, time.Since(started))
 	logAuditOutcome(channelID, p.apiKeyID, outcome)
 	return outcome.Blocked
 }
@@ -180,7 +181,7 @@ func (p *requestAuditPlan) blocksChannel(ctx context.Context, channelID int, sam
 // blocksAnyChannel 是竞速一波的入口：对本轮要发的每个渠道各问一次范围（同一请求的结论
 // 已缓存，所以最多只问一次决策模型），任一渠道命中 block 就返回 true——调用方必须整轮
 // 终止，做到「竞速命中 block 零业务发包」（另一路也不允许先发）。
-func (p *requestAuditPlan) blocksAnyChannel(ctx context.Context, contenders []raceContender, sample func() []byte) bool {
+func (p *requestAuditPlan) blocksAnyChannel(ctx context.Context, contenders []raceContender, sample func() requestaudit.RequestInput) bool {
 	if p == nil || len(contenders) == 0 {
 		return false
 	}
@@ -213,34 +214,45 @@ func logAuditOutcome(channelID, apiKeyID int, outcome requestaudit.Outcome) {
 }
 
 // auditSampleOf 把已经在内存里的正文包成取样闭包（主链、raw 协议、异步生图这类入口用）。
-func auditSampleOf(body []byte) func() []byte {
-	return func() []byte { return body }
+func auditSampleOf(body []byte) func() requestaudit.RequestInput {
+	return func() requestaudit.RequestInput {
+		if len(body) > auditBodyCacheCap {
+			return requestaudit.RequestInput{Uncovered: "request body exceeds 32 MiB"}
+		}
+		return requestaudit.RequestInput{Body: body}
+	}
 }
 
-// auditSampleFromBodyCache 从 bodycache 读可重读正文（上限 auditBodyCacheCap）：bodycache
-// 可重放，这里不动请求体本身。OpenAI 审查要完整结构化内容（图片/data: URL 常在 24KB
-// 之外，Fusion 16:20 高-2），截断只发生在链内喂本地规则/决策模型那一层；超大正文
-// （视频/raw）仍设上限防内存翻倍，超过部分按「未覆盖」语义由提取层自然丢弃。
-// 读失败按「没有样本」处理：空样本不会命中 block（阈值判不出分），等价 fail-open。
+// auditSampleFromBodyCache reads complete framing or reports why the body is uncovered.
+// It never hands a clipped JSON or multipart fragment to the auditor.
 const auditBodyCacheCap = 32 << 20
 
-func auditSampleFromBodyCache(bc *bodycache.BodyCache) func() []byte {
-	return func() []byte {
+func auditSampleFromBodyCache(bc *bodycache.BodyCache, multipartBoundary ...string) func() requestaudit.RequestInput {
+	return func() requestaudit.RequestInput {
 		if bc == nil {
-			return nil
+			return requestaudit.RequestInput{Uncovered: "request body is unavailable"}
+		}
+		size := bc.Size()
+		if size > auditBodyCacheCap {
+			return requestaudit.RequestInput{Uncovered: "request body exceeds 32 MiB"}
 		}
 		reader, err := bc.NewReader()
 		if err != nil {
-			log.Warnf("request audit: read sample failed: %v", err)
-			return nil
+			return requestaudit.RequestInput{Uncovered: "request body could not be read"}
 		}
-		defer func() { _ = reader.Close() }()
-		buf, err := io.ReadAll(io.LimitReader(reader, auditBodyCacheCap))
-		if err != nil {
-			log.Warnf("request audit: read sample failed: %v", err)
-			return nil
+		defer reader.Close()
+		buf, err := io.ReadAll(io.LimitReader(reader, size+1))
+		if err != nil || int64(len(buf)) != size {
+			return requestaudit.RequestInput{Uncovered: "request body could not be read completely"}
 		}
-		return buf
+		var boundary string
+		if len(multipartBoundary) > 0 {
+			boundary = multipartBoundary[0]
+		} else if line, _, ok := bytes.Cut(buf, []byte{'\n'}); ok && bytes.HasPrefix(line, []byte("--")) && len(line) <= 74 {
+			// Raw multipart starts with a delimiter; fall back to JSON validation otherwise.
+			boundary = strings.TrimRight(string(line[2:]), "\r\t ")
+		}
+		return requestaudit.RequestInput{Body: buf, MultipartBoundary: boundary}
 	}
 }
 
@@ -346,6 +358,10 @@ func recordAuditRecord(apiKeyID, channelID int, model string, body []byte, outco
 			rec.Verdict = "unaudited"
 		default:
 			rec.Verdict = "pass"
+			if len(method.Uncovered) > 0 {
+				// The pass verdict describes the decision; Reason describes its limited coverage.
+				rec.Reason = "partially uncovered: " + rec.Reason
+			}
 		}
 		// 整体未审查（所有方法都失败）时原因在 outcome 上，逐行补齐。
 		if rec.Reason == "" && !outcome.Audited {

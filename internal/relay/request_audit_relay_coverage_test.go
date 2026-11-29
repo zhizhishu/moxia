@@ -1,13 +1,19 @@
 package relay
 
 import (
+	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
+	"mime/multipart"
 	"net/http"
 	"strings"
 	"testing"
 
+	dbmodel "github.com/zhizhishu/octopus/internal/model"
 	"github.com/zhizhishu/octopus/internal/op"
+	"github.com/zhizhishu/octopus/internal/relay/bodycache"
 	"github.com/zhizhishu/octopus/internal/relay/requestaudit"
 	"github.com/zhizhishu/octopus/internal/transformer/inbound"
 )
@@ -119,5 +125,104 @@ func TestRequestAuditRelayCountsBlockWithUncoveredCategory(t *testing.T) {
 	days, err := op.RequestAuditCostByDay(t.Context(), 1)
 	if err != nil || len(days) != 1 || days[0].Blocked != 1 || days[0].OpenAICalls != 1 {
 		t.Fatalf("daily totals must include the uncovered block and its call: %+v (%v)", days, err)
+	}
+}
+
+func TestRequestAuditImagesEditDispatchesMultipartImage(t *testing.T) {
+	const image = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGOora39DwAFaQJ35L9sOAAAAABJRU5ErkJggg=="
+	png, err := base64.StdEncoding.DecodeString(image)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := newAuditRelayFixture(t, auditRelayModerationReply(auditRelayBlock), 0.1)
+	f.addBusiness(t, http.StatusOK)
+	rawConfig, err := json.Marshal(f.config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	setIdleSetting(t, dbmodel.SettingKeyRequestAudit, string(rawConfig))
+
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	if err := form.WriteField("model", auditRelayBusinessModel); err != nil {
+		t.Fatal(err)
+	}
+	if err := form.WriteField("prompt", "edit this fixture image"); err != nil {
+		t.Fatal(err)
+	}
+	file, err := form.CreateFormFile("image[]", "fixture.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := file.Write(png); err != nil {
+		t.Fatal(err)
+	}
+	if err := form.Close(); err != nil {
+		t.Fatal(err)
+	}
+	rec, c := newPathTestGin(http.MethodPost, "/v1/images/edits", body.String())
+	c.Request.Header.Set("Content-Type", form.FormDataContentType())
+	ImagesHandler("/images/edits", c)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), requestAuditBlockedCode) {
+		t.Fatalf("wanted audit block, got %d: %s", rec.Code, rec.Body.String())
+	}
+	f.assertCalls(t, [3]int32{1, 0, 0})
+	input := f.openaiInput.Load()
+	if input == nil || !bytes.Contains(*input, []byte("data:image/png;base64,"+image)) || !bytes.Contains(*input, []byte("edit this fixture image")) {
+		t.Fatal("moderation did not receive both the multipart image and the prompt")
+	}
+}
+
+func TestRequestAuditRelayRecordsCoverageSeparatelyFromVerdict(t *testing.T) {
+	for _, tc := range []struct {
+		name, content, verdict, reason string
+		openAICalls                    int32
+	}{
+		{"remote and audio with text", `[{"type":"text","text":"describe these"},{"type":"image_url","image_url":{"url":"https://upstream.example/image.png"}},{"type":"input_audio","input_audio":{"data":"AAAA","format":"wav"}}]`, "pass", "partially uncovered: uncovered input: remote image URL is not fetched, audio is not supported", 1},
+		{"only remote", `[{"type":"image_url","image_url":{"url":"https://upstream.example/image.png"}}]`, "unaudited", "remote image URL is not fetched", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newAuditRelayFixture(t, auditRelayModerationReply(auditRelayPass), 0.1)
+			f.config.Rules = nil
+			f.config.ChannelID, f.config.Model = 0, ""
+			f.addBusiness(t, http.StatusOK)
+			f.run(t, "/v1/chat/completions", inbound.InboundTypeOpenAIChat, auditRelayChatBody(tc.content), http.StatusOK)
+			f.assertCalls(t, [3]int32{tc.openAICalls, 0, 1})
+			rows, _, err := op.RequestAuditRecordList(t.Context(), op.RequestAuditRecordListFilter{})
+			if err != nil || len(rows) != 1 {
+				t.Fatalf("audit records: got %d rows (%v), want 1", len(rows), err)
+			}
+			if row := rows[0]; row.Verdict != tc.verdict || !strings.Contains(row.Reason, tc.reason) {
+				t.Fatalf("verdict=%q reason=%q; want %q with %q", row.Verdict, row.Reason, tc.verdict, tc.reason)
+			}
+			if tc.openAICalls != 0 {
+				input := f.openaiInput.Load()
+				if input == nil || string(*input) != `"describe these"` {
+					t.Fatal("remote image or audio leaked into moderation input")
+				}
+			}
+		})
+	}
+}
+
+func TestRequestAuditBodyCacheDoesNotReadOversizeFragment(t *testing.T) {
+	t.Setenv("OCTOPUS_IMAGES_BODY_MAX_MB", "64")
+	t.Setenv("OCTOPUS_IMAGES_BODY_TMP_DIR", t.TempDir())
+	body := io.NopCloser(strings.NewReader(`{"prompt":"` + strings.Repeat("x", auditBodyCacheCap) + `"}`))
+	bc, err := bodycache.New(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bc.Close()
+	input := auditSampleFromBodyCache(bc)()
+	if len(input.Body) != 0 || !strings.Contains(input.Uncovered, "32 MiB") {
+		t.Fatalf("body bytes=%d, uncovered=%q", len(input.Body), input.Uncovered)
+	}
+	cfg := testCfg()
+	cfg.OpenAI = &requestaudit.OpenAIConfig{ChannelID: 1, Model: "m"}
+	a := requestaudit.NewAuditor(nil, nil)
+	out := a.AuditRequest(t.Context(), cfg, cfg.ChannelID, "m", input)
+	if out.Audited || out.Blocked || !strings.Contains(out.Reason, "32 MiB") {
+		t.Fatalf("oversize body must be uncovered without a block: %+v", out)
 	}
 }

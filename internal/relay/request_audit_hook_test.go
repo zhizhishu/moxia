@@ -101,7 +101,7 @@ func TestPlanEntryNothingReadyIsNil(t *testing.T) {
 // 只开 OpenAI 时链内调用计数：openai=1、decisions=0（Hark 15:50 点名补的测试）。
 func TestChainOpenAIOnlyCallCounts(t *testing.T) {
 	openaiCalls, decisionsCalls := 0, 0
-	moderation := func(_ context.Context, channelID int, model string, sample []byte) (*requestaudit.ModerationResult, bool, error) {
+	moderation := func(_ context.Context, channelID int, model string, input requestaudit.ModerationInput) (*requestaudit.ModerationResult, bool, error) {
 		openaiCalls++
 		return &requestaudit.ModerationResult{
 			Categories:     map[string]bool{},
@@ -119,7 +119,7 @@ func TestChainOpenAIOnlyCallCounts(t *testing.T) {
 		Rules:   []requestaudit.Rule{},
 	}
 	// 决策渠道 0 / 模型空（OpenAI-only 配置的真实形状）：链内决策阶段不跑。
-	out := a.Audit(context.Background(), cfg, 0, "", []byte("hello"))
+	out := a.Audit(context.Background(), cfg, 0, "", []byte(`{"input":"hello"}`))
 	if !out.Audited || out.Blocked {
 		t.Fatalf("out = %+v", out)
 	}
@@ -131,7 +131,7 @@ func TestChainOpenAIOnlyCallCounts(t *testing.T) {
 // 三者全关（cfg disabled）：零调用（Hark 15:50 点名）。
 func TestChainAllOffZeroCalls(t *testing.T) {
 	openaiCalls, decisionsCalls := 0, 0
-	moderation := func(_ context.Context, channelID int, model string, sample []byte) (*requestaudit.ModerationResult, bool, error) {
+	moderation := func(_ context.Context, channelID int, model string, input requestaudit.ModerationInput) (*requestaudit.ModerationResult, bool, error) {
 		openaiCalls++
 		return &requestaudit.ModerationResult{}, true, nil
 	}

@@ -256,10 +256,8 @@ runIterator:
 				continue
 			}
 
-			// 风控审查（next-1129b）：候选渠道已确定、还没占闸门名额/封口、没发包。取样取请求
-			// 正文前 24KB（multipart 也直接取字节），范围外不读 body。命中 block 直接结束，
-			// 不再换渠道。
-			if auditPlan.blocksChannel(ctx, channel.ID, auditSampleFromBodyCache(bc)) {
+			// 风控审查在发包前执行；范围外不读正文，multipart 随原边界结构化提取。
+			if auditPlan.blocksChannel(ctx, channel.ID, auditSampleFromBodyCache(bc, boundary)) {
 				writeRequestAuditBlockedPlain(c)
 				return
 			}

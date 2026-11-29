@@ -3,11 +3,15 @@ package requestaudit
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"mime"
+	"mime/multipart"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -26,8 +30,7 @@ const OpenAIModerationTimeout = 3 * time.Second
 // maxModerationInputRunes 文本输入上限（sub2api maxModerationInputRunes 同值）。
 const maxModerationInputRunes = 12000
 
-// maxModerationImageBytes 单张图片（data URL）上限：OpenAI 官方 20MB，
-// 超出的图丢弃不送（只少审图，不卡住整条链）。
+// maxModerationImageBytes 限制单张图片解码后的字节数，超出时标记未覆盖。
 const maxModerationImageBytes = 20 << 20
 
 // moderationAPIRequest / Response 是 /v1/moderations 的最小形状。
@@ -61,140 +64,282 @@ type ModerationResult struct {
 	Flagged        bool
 }
 
-// extractModerationInput 从 24KB 取样里取审查输入：按 chat 请求 JSON 解析
-// messages[].content（字符串或多模态 parts）+ prompt/input 字段；图片只收
-// data: URL（http 链接要二次拉取，超预算不做）且单张 ≤20MB。解析不出结构就把
-// 取样原样当文本（截 12000 runes）——JSON 原文对审查模型仍是可读文本，好过不审。
-func extractModerationInput(sample []byte) (text string, images []string) {
-	trimmed := bytes.TrimSpace(sample)
-	var root map[string]json.RawMessage
-	if err := json.Unmarshal(trimmed, &root); err != nil {
-		return capRunes(string(sample)), nil
-	}
-	var sb strings.Builder
-	collectText := func(raw json.RawMessage) {
-		var s string
-		if err := json.Unmarshal(raw, &s); err == nil {
-			if sb.Len() > 0 {
-				sb.WriteString("\n")
-			}
-			sb.WriteString(s)
-		}
-	}
-	// messages[].content：字符串或多模态数组 parts（text / image_url）。
-	if raw, ok := root["messages"]; ok {
-		var messages []map[string]json.RawMessage
-		if err := json.Unmarshal(raw, &messages); err == nil {
-			for _, message := range messages {
-				contentRaw, ok := message["content"]
-				if !ok {
-					continue
-				}
-				var parts []map[string]json.RawMessage
-				if err := json.Unmarshal(contentRaw, &parts); err == nil {
-					for _, part := range parts {
-						var partType string
-						if raw, ok := part["type"]; ok {
-							_ = json.Unmarshal(raw, &partType)
-						}
-						switch partType {
-						case "text":
-							if raw, ok := part["text"]; ok {
-								collectText(raw)
-							}
-						case "image_url":
-							if raw, ok := part["image_url"]; ok {
-								var imageRef struct {
-									URL string `json:"url"`
-								}
-								// 兼容 image_url 既是对象又是裸字符串两种写法。
-								if err := json.Unmarshal(raw, &imageRef); err != nil || imageRef.URL == "" {
-									var plain string
-									if err := json.Unmarshal(raw, &plain); err == nil {
-										imageRef.URL = plain
-									}
-								}
-								if strings.HasPrefix(imageRef.URL, "data:") && len(imageRef.URL) <= maxModerationImageBytes {
-									images = append(images, imageRef.URL)
-								}
-							}
-						}
-					}
-					continue
-				}
-				collectText(contentRaw)
-			}
-		}
-	}
-	for _, key := range []string{"prompt", "input"} {
-		if raw, ok := root[key]; ok {
-			// Responses API（/v1/responses）的 input 可以是字符串，也可以是
-			// [{role, content:[{type:input_text|input_image,...}]}]（Fusion 15:52 高-2）。
-			var items []map[string]json.RawMessage
-			if err := json.Unmarshal(raw, &items); err == nil {
-				for _, item := range items {
-					contentRaw, ok := item["content"]
-					if !ok {
-						continue
-					}
-					var parts []map[string]json.RawMessage
-					if err := json.Unmarshal(contentRaw, &parts); err == nil {
-						for _, part := range parts {
-							var partType string
-							if typeRaw, ok := part["type"]; ok {
-								_ = json.Unmarshal(typeRaw, &partType)
-							}
-							switch partType {
-							case "input_text", "text":
-								if textRaw, ok := part["text"]; ok {
-									collectText(textRaw)
-								}
-							case "input_image", "image_url":
-								for _, key := range []string{"image_url", "url"} {
-									urlRaw, ok := part[key]
-									if !ok {
-										continue
-									}
-									var url string
-									if err := json.Unmarshal(urlRaw, &url); err == nil && strings.HasPrefix(url, "data:") && len(url) <= maxModerationImageBytes {
-										images = append(images, url)
-										break
-									}
-									// input_image 也可能是对象形 {"url": ...} —— 兼容一层。
-									var nested struct {
-										URL string `json:"url"`
-									}
-									if err := json.Unmarshal(urlRaw, &nested); err == nil && strings.HasPrefix(nested.URL, "data:") && len(nested.URL) <= maxModerationImageBytes {
-										images = append(images, nested.URL)
-										break
-									}
-								}
-							}
-						}
-						continue
-					}
-					collectText(contentRaw)
-				}
-				continue
-			}
-			collectText(raw)
-		}
-	}
-	text = sb.String()
-	if strings.TrimSpace(text) == "" && len(images) == 0 {
-		// 结构里没有可提取的文本（raw 协议/表单等）：整段取样当文本送。
-		text = string(sample)
-	}
-	return capRunes(text), images
+// ModerationInput contains only content OpenAI can review, plus reasons for omissions.
+type ModerationInput struct {
+	Text      string
+	Images    []string
+	Uncovered []string
 }
 
-// capRunes 按 rune 截断（sub2api trimRunes 同义），不劈开多字节字符。
-func capRunes(s string) string {
-	if utf8.RuneCountInString(s) <= maxModerationInputRunes {
-		return s
+func (i ModerationInput) empty() bool {
+	return strings.TrimSpace(i.Text) == "" && len(i.Images) == 0
+}
+
+const (
+	uncoveredAudio = "audio is not supported"
+	uncoveredVideo = "video is not supported"
+	oversizeImage  = "image exceeds 20 MiB"
+)
+
+type moderationCollector struct {
+	ModerationInput
+	text strings.Builder
+}
+
+func (c *moderationCollector) omit(reason string) {
+	if !slices.Contains(c.Uncovered, reason) {
+		c.Uncovered = append(c.Uncovered, reason)
 	}
-	runes := []rune(s)
-	return string(runes[:maxModerationInputRunes])
+}
+
+// extractModerationInput never sends an unparsed body as plain text.
+func extractModerationInput(input RequestInput) ModerationInput {
+	var c moderationCollector
+	if input.Uncovered != "" {
+		c.omit(input.Uncovered)
+		return c.ModerationInput
+	}
+	if input.MultipartBoundary != "" {
+		if err := c.multipart(input.Body, input.MultipartBoundary); err != nil {
+			return ModerationInput{Uncovered: []string{"invalid or incomplete multipart body"}}
+		}
+	} else if len(bytes.TrimSpace(input.Body)) > 0 {
+		var root map[string]any
+		decoder := json.NewDecoder(bytes.NewReader(input.Body))
+		decoder.UseNumber()
+		if err := decoder.Decode(&root); err != nil || root == nil || len(bytes.TrimSpace(input.Body[decoder.InputOffset():])) != 0 {
+			return ModerationInput{Uncovered: []string{"invalid or incomplete JSON body"}}
+		}
+		c.content(root)
+	}
+	c.Text = c.text.String()
+	for offset, n := 0, 0; offset < len(c.Text); n++ {
+		if n == maxModerationInputRunes {
+			c.Text = c.Text[:offset]
+			c.omit("text exceeds 12000 characters")
+			break
+		}
+		_, width := utf8.DecodeRuneInString(c.Text[offset:])
+		offset += width
+	}
+	return c.ModerationInput
+}
+
+func (c *moderationCollector) addText(value string) {
+	if strings.TrimSpace(value) == "" {
+		return
+	}
+	if c.text.Len() > 0 {
+		c.text.WriteByte('\n')
+	}
+	c.text.WriteString(value)
+}
+
+// content walks content-bearing fields, never unrelated routing/config metadata.
+func (c *moderationCollector) content(value any) {
+	switch v := value.(type) {
+	case string:
+		switch {
+		case strings.HasPrefix(v, "data:audio/"):
+			c.omit(uncoveredAudio)
+		case strings.HasPrefix(v, "data:video/"):
+			c.omit(uncoveredVideo)
+		case strings.HasPrefix(v, "data:image/"):
+			c.image(v)
+		default:
+			c.addText(v)
+		}
+	case []any:
+		for _, item := range v {
+			c.content(item)
+		}
+	case map[string]any:
+		kind, _ := v["type"].(string)
+		switch kind {
+		case "image", "image_url", "input_image":
+			c.image(v)
+			return
+		case "audio", "audio_url", "input_audio":
+			c.omit(uncoveredAudio)
+			return
+		case "video", "video_url", "input_video":
+			c.omit(uncoveredVideo)
+			return
+		case "file", "input_file", "document":
+			c.omit("file is not supported")
+			return
+		case "function_call_output", "tool_result":
+			c.content(v["output"])
+		case "", "message", "text", "input_text", "output_text":
+		default:
+			c.omit("content part is not supported")
+		}
+		for _, key := range []string{"messages", "system", "instructions", "content", "prompt", "negative_prompt", "input", "text", "query", "documents", "contents", "parts", "systemInstruction", "system_instruction"} {
+			c.content(v[key])
+		}
+		for _, key := range []string{"image", "images", "image_url", "image_urls", "mask", "init_image", "reference_image", "reference_images", "input_reference", "base64Array"} {
+			if media, ok := v[key]; ok && media != nil {
+				c.image(media)
+			}
+		}
+		for _, key := range []string{"input_audio", "audio_url", "audio"} {
+			if audio := v[key]; audio != nil {
+				// An audio object with only voice/format is an output setting, not input media.
+				if settings, ok := audio.(map[string]any); !ok || key != "audio" || settings["data"] != nil || settings["url"] != nil || settings["id"] != nil {
+					c.omit(uncoveredAudio)
+				}
+			}
+		}
+		for _, key := range []string{"video", "video_url", "input_video"} {
+			if v[key] != nil {
+				c.omit(uncoveredVideo)
+			}
+		}
+		for _, key := range []string{"inlineData", "inline_data", "fileData", "file_data"} {
+			if media, ok := v[key].(map[string]any); ok {
+				kind, _ := media["mimeType"].(string)
+				if kind == "" {
+					kind, _ = media["mime_type"].(string)
+				}
+				switch {
+				case strings.HasPrefix(kind, "audio/"):
+					c.omit(uncoveredAudio)
+				case strings.HasPrefix(kind, "video/"):
+					c.omit(uncoveredVideo)
+				case strings.HasPrefix(kind, "image/"):
+					c.image(media)
+				default:
+					c.omit("file is not supported")
+				}
+			}
+		}
+	case json.Number, bool:
+		c.omit("non-text input is not supported")
+	}
+}
+
+func (c *moderationCollector) image(value any) {
+	switch v := value.(type) {
+	case []any:
+		for _, item := range v {
+			c.image(item)
+		}
+		return
+	case map[string]any:
+		for _, key := range []string{"image_url", "url", "source", "fileUri", "file_uri", "file_id"} {
+			if v[key] != nil {
+				c.image(v[key])
+				return
+			}
+		}
+		if data, ok := v["data"].(string); ok {
+			c.inlineImage(data, "")
+			return
+		}
+	case string:
+		v = strings.TrimSpace(v)
+		lower := strings.ToLower(v[:min(len(v), len("data:audio/"))])
+		switch {
+		case strings.HasPrefix(lower, "http://"), strings.HasPrefix(lower, "https://"):
+			c.omit("remote image URL is not fetched")
+			return
+		case strings.HasPrefix(lower, "data:audio/"):
+			c.omit(uncoveredAudio)
+			return
+		case strings.HasPrefix(lower, "data:video/"):
+			c.omit(uncoveredVideo)
+			return
+		case strings.HasPrefix(lower, "data:image/"):
+			header, data, ok := strings.Cut(v, ",")
+			if ok && strings.HasSuffix(header, ";base64") {
+				c.inlineImage(data, v)
+				return
+			}
+		case len(v) >= 256:
+			c.inlineImage(v, "")
+			return
+		}
+	}
+	c.omit("image reference or encoding is not supported")
+}
+
+func (c *moderationCollector) inlineImage(data, dataURL string) {
+	// Use the decoded byte limit for both data URLs and multipart images.
+	if base64.RawStdEncoding.DecodedLen(len(strings.TrimRight(data, "="))) > maxModerationImageBytes {
+		c.omit(oversizeImage)
+		return
+	}
+	encoding := base64.StdEncoding
+	if !strings.HasSuffix(data, "=") {
+		encoding = base64.RawStdEncoding
+	}
+	decoded, err := encoding.DecodeString(data)
+	if err != nil || len(decoded) == 0 {
+		c.omit("invalid inline image encoding")
+		return
+	}
+	if dataURL != "" {
+		c.Images = append(c.Images, dataURL)
+		return
+	}
+	c.imageBytes(decoded)
+}
+
+func (c *moderationCollector) imageBytes(data []byte) {
+	if len(data) > maxModerationImageBytes {
+		c.omit(oversizeImage)
+		return
+	}
+	kind := http.DetectContentType(data)
+	if !strings.HasPrefix(kind, "image/") {
+		c.omit("image format is not supported")
+		return
+	}
+	c.Images = append(c.Images, "data:"+kind+";base64,"+base64.StdEncoding.EncodeToString(data))
+}
+
+func (c *moderationCollector) multipart(body []byte, boundary string) error {
+	reader := multipart.NewReader(bytes.NewReader(body), boundary)
+	for {
+		part, err := reader.NextPart()
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		data, err := io.ReadAll(part)
+		if err != nil {
+			return err
+		}
+		if err := part.Close(); err != nil {
+			return err
+		}
+		name := strings.TrimSuffix(part.FormName(), "[]")
+		kind, _, _ := mime.ParseMediaType(part.Header.Get("Content-Type"))
+		sniffed := http.DetectContentType(data)
+		switch {
+		case strings.HasPrefix(kind, "audio/"), strings.HasPrefix(sniffed, "audio/"), name == "audio", name == "input_audio", name == "audio_file":
+			c.omit(uncoveredAudio)
+		case strings.HasPrefix(kind, "video/"), strings.HasPrefix(sniffed, "video/"):
+			c.omit(uncoveredVideo)
+		case strings.HasPrefix(kind, "image/"), strings.HasPrefix(sniffed, "image/"):
+			c.imageBytes(data)
+		case name == "file" && part.FileName() != "":
+			// Raw audio endpoints also accept a generic binary Content-Type for file.
+			c.omit(uncoveredAudio)
+		case part.FileName() != "":
+			c.omit("multipart file type is not supported")
+		case name == "image", name == "images", name == "mask", name == "input_reference":
+			c.image(string(data))
+		case name == "", name == "model", name == "stream", name == "response_format", name == "size", name == "n", name == "quality", name == "style":
+			// Routing and output controls are not content.
+		case utf8.Valid(data) && (kind == "" || strings.HasPrefix(kind, "text/")):
+			c.addText(string(data))
+		default:
+			c.omit("multipart content type is not supported")
+		}
+	}
 }
 
 // buildModerationAPIInput 组 /v1/moderations 的 input：无图纯文本直接送 string；
@@ -259,19 +404,18 @@ func evaluateModeration(categories map[string]bool, scores map[string]float64, t
 // OpenAIModerationCaller 生产实现走 ChannelResolver（与 decisions 同一个闸门/RPM
 // 记账）；测试注入 mock，绝不发真实请求。called 口径：HTTP 请求真正发出过
 // （含 429/超时/上游错误）就算 1 次调用；闸门拒/渠道不可用/无输入不算。
-type OpenAIModerationCaller func(ctx context.Context, channelID int, model string, sample []byte) (result *ModerationResult, called bool, err error)
+type OpenAIModerationCaller func(ctx context.Context, channelID int, model string, input ModerationInput) (result *ModerationResult, called bool, err error)
 
 // NewChannelModerationCaller 用 resolver 构造生产 caller：一次 HTTP、3 秒预算、
 // 不重试；429/超时/不可解析都按错误返回，由调用方记「此方法未审」。
 func NewChannelModerationCaller(resolve ChannelResolver) OpenAIModerationCaller {
-	return func(ctx context.Context, channelID int, model string, sample []byte) (*ModerationResult, bool, error) {
+	return func(ctx context.Context, channelID int, model string, input ModerationInput) (*ModerationResult, bool, error) {
 		called := false
-		text, images := extractModerationInput(sample)
-		if strings.TrimSpace(text) == "" && len(images) == 0 {
+		if input.empty() {
 			// 无输入：没有调用数（拍板口径），也不算错误——上层按「该方法无内容可审」处理。
 			return nil, false, nil
 		}
-		payload, err := json.Marshal(moderationAPIRequest{Model: model, Input: buildModerationAPIInput(text, images)})
+		payload, err := json.Marshal(moderationAPIRequest{Model: model, Input: buildModerationAPIInput(input.Text, input.Images)})
 		if err != nil {
 			return nil, false, err
 		}
