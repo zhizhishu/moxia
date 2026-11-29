@@ -1507,14 +1507,15 @@ func prepareCodexModelTestShape(req *transformermodel.InternalLLMRequest) {
 		tier := "priority"
 		req.ServiceTier = &tier
 	}
+	// 探针的 instructions 走显式的顶层 ResponsesInstructions，而不是合成一条 system 消息：
+	// 共用准备里的 codex 整形（relay.prepareCodexRequestShape）把「raw input 已是 codex
+	// 形状 + Messages 里带 instruction」判成客户端自包含请求，会按真 CLI 口径把 Messages
+	// 派生的 instructions/tools 抑制掉；探针的四个工具是顶层 req.Tools，不是派生量，不能
+	// 被那条抑制连带清掉（U1 基线：cloaked codex 探针带自己的 instructions 与精确四个
+	// 工具）。Responses 协议本来就允许把 instructions 显式放在顶层。
 	if req.ResponsesInstructions == nil && !modelTestMessagesContainInstruction(req.Messages) {
-		content := defaultCodexInstructions
-		req.Messages = append([]transformermodel.Message{{
-			Role: "system",
-			Content: transformermodel.MessageContent{
-				Content: &content,
-			},
-		}}, req.Messages...)
+		instructions := defaultCodexInstructions
+		req.ResponsesInstructions = &instructions
 	}
 	if len(req.Tools) == 0 && len(req.ResponsesToolsRaw) == 0 {
 		req.Tools = defaultCodexModelTestTools()
