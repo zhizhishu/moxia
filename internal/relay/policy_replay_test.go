@@ -20,6 +20,7 @@ package relay
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -30,6 +31,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/gorilla/websocket"
 
 	dbmodel "github.com/zhizhishu/octopus/internal/model"
 	"github.com/zhizhishu/octopus/internal/op"
@@ -369,22 +371,184 @@ func TestPolicyReplayOnlyStructuredUpstreamDenials(t *testing.T) {
 	}
 }
 
-func TestPolicyReplayRaceWindowUsesEarliestStructuredFailure(t *testing.T) {
-	setupRelayErrorDB(t)
-	resetPolicyReplayState(t)
-	first := time.Date(2026, 11, 30, 16, 15, 0, 123, time.UTC)
-	requestaudit.PolicyReplay.SetClock(func() time.Time { return first.Add(time.Minute) })
+func TestPolicyReplayRealtimePerRound(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		update    bool
+		refusal   string
+		wantType  string
+		wantBlock bool
+	}{
+		{"session-update", true, `{"type":"error","error":{"event_id":"first-round","code":"cyber_policy"}}`, "error", true},
+		{"response-failed", false, `{"type":"response.failed","event_id":"server-failure","response":{"id":"fixture-response","status":"failed","status_details":{"error":{"code":"generic","type":"cyber_policy"}}}}`, "response.failed", true},
+		{"response-failed-without-id", false, `{"type":"response.failed","response":{"error":{"code":"cyber_policy"}}}`, "response.failed", true},
+		{"response-failed-non-policy", false, `{"type":"response.failed","response":{"error":{"code":"not_cyber_policy","message":"cyber_policy"}}}`, "response.failed", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := setupRelayErrorDB(t)
+			resetPolicyReplayState(t)
+			audits := startEntranceReplayAudit(t, ctx)
+			owner := seedRequestLimitUser(t, ctx)
+			var business atomic.Int32
+			up := newFakeRealtimeUpstream(t, 0, nil, func(conn *websocket.Conn, mt int, data []byte) {
+				var frame struct {
+					Type string `json:"type"`
+				}
+				if mt != websocket.TextMessage || json.Unmarshal(data, &frame) != nil {
+					t.Error("expected a text frame")
+					return
+				}
+				var reply string
+				switch frame.Type {
+				case "session.update":
+					reply = `{"type":"session.updated","session":{"voice":"fixture-voice"}}`
+				case "response.create":
+					if business.Add(1) == 1 {
+						reply = tc.refusal
+					} else {
+						reply = `{"type":"response.done","response":{"id":"fixture-unblocked","status":"completed"}}`
+					}
+				default:
+					t.Errorf("unexpected frame type %q", frame.Type)
+					return
+				}
+				if err := conn.WriteMessage(websocket.TextMessage, []byte(reply)); err != nil {
+					t.Errorf("write fake realtime reply: %v", err)
+				}
+			})
+			createRawProtocolGroup(t, ctx, up.srv.URL, GrokRealtimeDefaultModel, "grok-voice-3.0", "fixture-rt-key")
+			dialer := websocket.Dialer{HandshakeTimeout: 3 * time.Second}
+			conn, _, err := dialer.Dial(realtimeWSURL(newRealtimeGateway(t, owner.ID), ""), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			send := func(frame string) map[string]any {
+				t.Helper()
+				if err := conn.WriteMessage(websocket.TextMessage, []byte(frame)); err != nil {
+					t.Fatal(err)
+				}
+				ev, err := readRealtimeEvent(t, conn, 3*time.Second)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return ev
+			}
+			const body = `{"conversation":"none","input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"A postcard from the garden."}]}]}`
+			if ev := send(`{"type":"response.create","event_id":"first-round","response":` + body + `}`); ev["type"] != tc.wantType || business.Load() != 1 {
+				t.Fatalf("first refusal: event=%v business=%d", ev, business.Load())
+			}
+			if tc.update {
+				if ev := send(`{"type":"session.update","event_id":"voice-config","session":{"voice":"fixture-voice"}}`); ev["type"] != "session.updated" {
+					t.Fatalf("configuration not forwarded normally: %v", ev)
+				}
+			}
+			beforeBusiness, beforeAudit := business.Load(), audits.Load()
+			replay := send(`{"type":"response.create","event_id":"retry-round","response":` + body + `}`)
+			b, a := business.Load()-beforeBusiness, audits.Load()-beforeAudit
+			if !tc.wantBlock {
+				if b != 1 || a != 0 || replay["type"] != "response.done" {
+					t.Errorf("non-policy replay: event=%v delta=(%d,%d), want response.done and (1,0)", replay, b, a)
+				}
+				return
+			}
+			if b != 0 || a != 0 {
+				t.Errorf("replay delta: business=%d audit=%d, want (0,0)", b, a)
+			}
+			detail, _ := replay["error"].(map[string]any)
+			if replay["type"] != "error" || detail["code"] != "cyber_policy" || detail["message"] != entranceReplaySafeMessage {
+				t.Errorf("expected a local policy error, got %v", replay)
+			}
+		})
+	}
+}
+
+func TestPolicyReplayRealtimeDoesNotAttributeAmbiguousFailure(t *testing.T) {
+	rounds := newRealtimeReplayRounds()
 	plan := loadPolicyReplayPlan(42, 7, "application/json", []byte(`{"input":"a postcard"}`))
-	channel := &dbmodel.Channel{ID: 1}
-	refused := newUpstreamError(http.StatusForbidden, []byte(policyReplayRefusalBody))
-	notePolicyReplayDenials(&relayRequest{policyReplay: plan}, []racerResult{
-		{channel: channel, err: refused, failedAt: first.Add(20 * time.Second)},
-		{channel: channel, err: refused, failedAt: first.Add(-time.Second), canceled: true},
-		{channel: channel, err: refused, failedAt: first},
-	})
-	entry, ok := plan.entry()
-	if !ok || !entry.FirstSeen.Equal(first) || !entry.ExpiresAt.Equal(first.Add(requestaudit.PolicyReplayTTL)) {
-		t.Fatalf("race recorded wrong first refusal: block=%+v hit=%v", entry, ok)
+	rounds.sent("response.create", "complete", plan)
+	rounds.sent("response.create", "fragment", nil)
+	var ev grokRealtimeEvent
+	if err := json.Unmarshal([]byte(`{"type":"response.failed","event_id":"complete","response":{"id":"server-response","error":{"code":"cyber_policy"}}}`), &ev); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := rounds.upstream(&ev, grokRealtimeResponseTerminalOf(&ev)); got != nil {
+		t.Fatal("server event_id is not a client event reference and two rounds are pending")
+	}
+}
+
+func TestPolicyReplayRaceWindowUsesEarliestStructuredFailure(t *testing.T) {
+	fast := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = io.WriteString(w, policyReplayRefusalBody)
+	}))
+	t.Cleanup(fast.Close)
+	slowStarted := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(slowStarted)
+		select {
+		case <-r.Context().Done():
+			return
+		case <-release:
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = io.WriteString(w, policyReplayRefusalBody)
+	}))
+	t.Cleanup(slow.Close)
+	_, req, fastChannel := setupRaceTestRequest(t, fast.URL)
+	resetPolicyReplayState(t)
+	// A fallback to the store clock must not pass the observation-time check.
+	requestaudit.PolicyReplay.SetClock(func() time.Time { return time.Now().Add(2 * time.Minute) })
+	plan := loadPolicyReplayPlan(42, 7, "application/json", []byte(`{"input":"a postcard"}`))
+	req.policyReplay = plan
+	slowChannel := *fastChannel
+	slowChannel.ID = fastChannel.ID + 1
+	slowChannel.BaseUrls = []dbmodel.BaseUrl{{URL: slow.URL}}
+	done := make(chan struct{})
+	startedAt := time.Now()
+	go func() {
+		defer close(done)
+		runRaceContenders(req, []raceContender{
+			{channel: fastChannel, key: dbmodel.ChannelKey{ID: 1, ChannelID: fastChannel.ID, Enabled: true, ChannelKey: "fast-fixture"}, internalRequest: req.internalRequest, runtimeModel: req.requestModel},
+			{channel: &slowChannel, key: dbmodel.ChannelKey{ID: 2, ChannelID: slowChannel.ID, Enabled: true, ChannelKey: "slow-fixture"}, internalRequest: req.internalRequest, runtimeModel: req.requestModel},
+		}, "chat", 30)
+	}()
+	defer func() {
+		unblock()
+		<-done
+	}()
+	select {
+	case <-slowStarted:
+	case <-time.After(3 * time.Second):
+		t.Fatal("slow contender never reached the upstream")
+	}
+
+	deadline := time.After(3 * time.Second)
+	tick := time.NewTicker(time.Millisecond)
+	defer tick.Stop()
+	var first requestaudit.PolicyReplayEntry
+	for first.BlockID == "" {
+		select {
+		case <-done:
+			t.Fatal("wave completed before the held contender was released")
+		case <-deadline:
+			t.Fatal("early refusal did not become visible while another contender was pending")
+		case <-tick.C:
+			first, _ = plan.entry()
+		}
+	}
+	if first.FirstSeen.Before(startedAt) || first.FirstSeen.After(time.Now()) || !first.ExpiresAt.Equal(first.FirstSeen.Add(requestaudit.PolicyReplayTTL)) {
+		t.Fatalf("race recorded wrong first refusal window: %+v", first)
+	}
+	unblock()
+	<-done
+	if after, ok := plan.entry(); !ok || after.BlockID != first.BlockID || after.ExpiresAt != first.ExpiresAt {
+		t.Fatalf("second refusal changed the first window: before=%+v after=%+v hit=%v", first, after, ok)
 	}
 }
 

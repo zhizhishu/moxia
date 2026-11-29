@@ -647,7 +647,7 @@ func grokRealtimeRequestLog(requestModel string, query url.Values) string {
 	return string(b)
 }
 
-// grokRealtimeEvent 只解析计费与业务终态需要的字段。
+// grokRealtimeEvent 只解析计费、业务终态和政策拒绝归因需要的字段。
 type grokRealtimeEvent struct {
 	Type     string `json:"type"`
 	Delta    string `json:"delta"`
@@ -655,35 +655,33 @@ type grokRealtimeEvent struct {
 	Response *struct {
 		// Status 是那一次回复的终态（response.done/failed 带）：completed / failed /
 		// cancelled / incomplete。缺省（老上游只发 {"type":"response.done"}）按 completed 算。
-		Status string             `json:"status"`
-		Usage  *grokRealtimeUsage `json:"usage"`
+		ID            string             `json:"id"`
+		Status        string             `json:"status"`
+		Usage         *grokRealtimeUsage `json:"usage"`
+		Error         json.RawMessage    `json:"error"`
+		StatusDetails json.RawMessage    `json:"status_details"`
 	} `json:"response"`
 	Error json.RawMessage `json:"error"`
 }
 
 // realtimePolicyReplayRound accepts only self-contained response.create events.
-// Session/audio fragments and server-side conversation references cannot be
-// attributed to a complete request; only an explicit event ID associates a
-// refusal with the round, and the ID is not part of its digest.
-func realtimePolicyReplayRound(msg []byte, userID, apiKeyID int, sessionConfigured *bool) (string, *policyReplayPlan) {
+// Session updates and fragments do not contribute to the digest; neither does
+// the client event ID, which is used only to correlate a refusal.
+func realtimePolicyReplayRound(msg []byte, userID, apiKeyID int) (string, string, *policyReplayPlan) {
 	var event struct {
 		Type     string          `json:"type"`
-		EventID  string          `json:"event_id"`
+		EventID  json.RawMessage `json:"event_id"`
 		Response json.RawMessage `json:"response"`
 	}
 	if json.Unmarshal(msg, &event) != nil {
-		return "", nil
+		return "", "", nil
 	}
-	if event.Type == "session.update" {
-		// Later frames can inherit client-supplied instructions/tools that
-		// are not present in response.create. Do not hash a partial round.
-		*sessionConfigured = true
+	var eventID string
+	if json.Unmarshal(event.EventID, &eventID) != nil || len(eventID) > 256 {
+		eventID = ""
 	}
-	if len(event.EventID) > 256 {
-		event.EventID = ""
-	}
-	if event.Type != "response.create" || *sessionConfigured {
-		return event.EventID, nil
+	if event.Type != "response.create" {
+		return event.Type, eventID, nil
 	}
 	var round struct {
 		Conversation string `json:"conversation"`
@@ -692,14 +690,161 @@ func realtimePolicyReplayRound(msg []byte, userID, apiKeyID int, sessionConfigur
 		} `json:"input"`
 	}
 	if json.Unmarshal(event.Response, &round) != nil || round.Conversation != "none" || len(round.Input) == 0 {
-		return event.EventID, nil
+		return event.Type, eventID, nil
 	}
 	for _, item := range round.Input {
 		if item.Type == "" || item.Type == "item_reference" {
-			return event.EventID, nil
+			return event.Type, eventID, nil
 		}
 	}
-	return event.EventID, loadPolicyReplayPlan(userID, apiKeyID, "application/json", event.Response)
+	return event.Type, eventID, loadPolicyReplayPlan(userID, apiKeyID, "application/json", event.Response)
+}
+
+type realtimeReplayRound struct {
+	eventID    string
+	responseID string
+	plan       *policyReplayPlan
+}
+
+// realtimeReplayRounds is shared by the two pumps. Retain ID tombstones so a
+// duplicate terminal or reused ID cannot be attributed to a later response.
+type realtimeReplayRounds struct {
+	mu              sync.Mutex
+	clientEvents    map[string]*realtimeReplayRound
+	serverResponses map[string]*realtimeReplayRound
+	pending         map[*realtimeReplayRound]struct{}
+	implicitUnsafe  bool
+}
+
+const realtimeReplayIDLimit = 1024
+
+func newRealtimeReplayRounds() *realtimeReplayRounds {
+	return &realtimeReplayRounds{
+		clientEvents:    make(map[string]*realtimeReplayRound),
+		serverResponses: make(map[string]*realtimeReplayRound),
+		pending:         make(map[*realtimeReplayRound]struct{}),
+	}
+}
+
+func (r *realtimeReplayRounds) sent(eventType, eventID string, plan *policyReplayPlan) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	// Audio may trigger a response via server VAD without a response.create.
+	switch eventType {
+	case "binary", "input_audio_buffer.append", "input_audio_buffer.commit":
+		r.implicitUnsafe = true
+	}
+	var round *realtimeReplayRound
+	if eventType == "response.create" {
+		round = &realtimeReplayRound{eventID: eventID, plan: plan}
+		if len(r.pending) < realtimeReplayIDLimit {
+			r.pending[round] = struct{}{}
+		} else {
+			r.implicitUnsafe = true
+		}
+	}
+	if eventID != "" {
+		if _, used := r.clientEvents[eventID]; used {
+			r.clientEvents[eventID] = nil
+		} else if len(r.clientEvents) < realtimeReplayIDLimit {
+			r.clientEvents[eventID] = round
+		}
+	}
+}
+
+func (r *realtimeReplayRounds) upstream(ev *grokRealtimeEvent, terminal grokRealtimeResponseTerminal) (*policyReplayPlan, json.RawMessage) {
+	if ev.Type != "error" && ev.Type != "response.created" && terminal == grokRealtimeResponseNone {
+		return nil, nil
+	}
+	detail := ev.Error
+	responseID := ""
+	if ev.Response != nil {
+		responseID = ev.Response.ID
+		if ev.Type == "response.failed" {
+			var status struct {
+				Error json.RawMessage `json:"error"`
+			}
+			_ = json.Unmarshal(ev.Response.StatusDetails, &status)
+			if len(status.Error) != 0 && string(status.Error) != "null" {
+				detail = status.Error
+			} else if len(ev.Response.Error) != 0 && string(ev.Response.Error) != "null" {
+				detail = ev.Response.Error
+			}
+		}
+	}
+	eventRef := func(raw json.RawMessage) string {
+		var ref struct {
+			EventID string `json:"event_id"`
+		}
+		if json.Unmarshal(raw, &ref) != nil {
+			return ""
+		}
+		return ref.EventID
+	}
+	eventID, rootEventID := eventRef(detail), eventRef(ev.Error)
+	if eventID != "" && rootEventID != "" && eventID != rootEventID {
+		return nil, nil
+	}
+	if eventID == "" {
+		eventID = rootEventID
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var round *realtimeReplayRound
+	byResponse, seen := r.serverResponses[responseID]
+	switch {
+	case eventID != "":
+		round = r.clientEvents[eventID]
+		if (seen && byResponse != round) || (round != nil && responseID != "" && round.responseID != "" && round.responseID != responseID) {
+			return nil, nil
+		}
+	case ev.Type == "error":
+		return nil, nil // An unqualified error may be about a non-business frame.
+	case seen:
+		round = byResponse
+	case !r.implicitUnsafe && len(r.pending) == 1 && (responseID != "" || ev.Type != "response.created"):
+		// Only a sole unbound round can be inferred without an explicit link.
+		for candidate := range r.pending {
+			if candidate.responseID == "" {
+				round = candidate
+			}
+		}
+	}
+	if responseID != "" && !seen && (ev.Type != "response.created" || round != nil) {
+		if len(responseID) <= 256 && len(r.serverResponses) < realtimeReplayIDLimit {
+			r.serverResponses[responseID] = round
+		} else {
+			r.implicitUnsafe = true
+		}
+	}
+	if round == nil {
+		if !seen && eventID == "" && (len(r.pending) != 0 || ev.Type == "response.created") {
+			// Future unqualified events could refer to this unknown response.
+			r.implicitUnsafe = true
+		}
+		return nil, nil
+	}
+	if ev.Type == "response.created" {
+		if responseID != "" {
+			round.responseID = responseID
+		}
+		return nil, nil
+	}
+	delete(r.pending, round)
+	if r.clientEvents[round.eventID] == round {
+		r.clientEvents[round.eventID] = nil
+	}
+	if responseID != "" && r.serverResponses[responseID] == round {
+		r.serverResponses[responseID] = nil
+	}
+	if round.responseID != "" && r.serverResponses[round.responseID] == round {
+		r.serverResponses[round.responseID] = nil
+	}
+	if ev.Type == "error" || ev.Type == "response.failed" {
+		return round.plan, detail
+	}
+	return nil, nil
 }
 
 // grokRealtimeResponseTerminalOf 把一条事件翻译成「那次回复的业务终态」（不是终态事件就返回 none）。
@@ -770,10 +915,7 @@ func runGrokRealtimeSession(ctx context.Context, client, upstream *websocket.Con
 		usageMu          sync.Mutex
 		firstOnce        sync.Once
 		clientWriteMu    sync.Mutex
-		roundMu          sync.Mutex
-		// Keep used IDs (nil is a tombstone) so a delayed error cannot be
-		// assigned to a later request reusing the same event ID.
-		rounds = make(map[string]*policyReplayPlan)
+		rounds           = newRealtimeReplayRounds()
 		// billKick 让结算 goroutine 立刻结一次（response.done、第一次出现音频）；容量 1、非阻塞，
 		// 连着来的多次合并成一次即可，结算总是按"到此刻的累计"算。
 		billKick = make(chan struct{}, 1)
@@ -814,22 +956,12 @@ func runGrokRealtimeSession(ctx context.Context, client, upstream *websocket.Con
 			} else if mt == websocket.TextMessage {
 				var ev grokRealtimeEvent
 				if json.Unmarshal(msg, &ev) == nil {
-					if ev.Type == "error" && len(ev.Error) != 0 {
-						var detail struct {
-							EventID string `json:"event_id"`
-						}
-						if json.Unmarshal(ev.Error, &detail) == nil && detail.EventID != "" {
-							roundMu.Lock()
-							plan := rounds[detail.EventID]
-							if plan != nil {
-								rounds[detail.EventID] = nil
-							}
-							roundMu.Unlock()
-							if plan != nil {
-								code, typ := upstreamErrorFields(ev.Error)
-								plan.noteEvidence(errorjudge.Evidence{Code: code, Type: typ},
-									http.StatusBadRequest, channelID, metrics.RequestModel, nil, time.Time{})
-							}
+					terminal := grokRealtimeResponseTerminalOf(&ev)
+					if metrics.UserID > 0 {
+						if plan, detail := rounds.upstream(&ev, terminal); plan != nil {
+							code, typ := upstreamErrorFields(detail)
+							plan.noteEvidence(errorjudge.Evidence{Code: code, Type: typ},
+								http.StatusBadRequest, channelID, metrics.RequestModel, nil, time.Time{})
 						}
 					}
 					if grokRealtimeEventHasAudio(&ev) {
@@ -837,7 +969,7 @@ func runGrokRealtimeSession(ctx context.Context, client, upstream *websocket.Con
 					}
 					// 业务终态（M1 返工）：每次回复结束/失败都记下这一次的结论，最后一次为准。
 					// 计数与结算分开：ResponsesDone 是日志里的「跑完过几次」，结算只认终态。
-					if terminal := grokRealtimeResponseTerminalOf(&ev); terminal != grokRealtimeResponseNone {
+					if terminal != grokRealtimeResponseNone {
 						responseTerminal.Store(int64(terminal))
 					}
 					if ev.Type == "response.done" {
@@ -883,7 +1015,6 @@ func runGrokRealtimeSession(ctx context.Context, client, upstream *websocket.Con
 
 	// 客户端 → 上游
 	go func() {
-		var sessionConfigured bool
 		for {
 			mt, msg, err := client.ReadMessage()
 			if err != nil {
@@ -893,9 +1024,12 @@ func runGrokRealtimeSession(ctx context.Context, client, upstream *websocket.Con
 			clientMsgs.Add(1)
 			if mt == websocket.BinaryMessage {
 				markAudio()
+				if metrics.UserID > 0 {
+					rounds.sent("binary", "", nil)
+				}
 			} else if mt == websocket.TextMessage {
 				if metrics.UserID > 0 {
-					eventID, plan := realtimePolicyReplayRound(msg, metrics.UserID, metrics.APIKeyID, &sessionConfigured)
+					eventType, eventID, plan := realtimePolicyReplayRound(msg, metrics.UserID, metrics.APIKeyID)
 					if status, code, message, hit := plan.replayRejection(); hit {
 						payload, _ := json.Marshal(gin.H{"type": "error", "error": gin.H{
 							"type": policyReplayBlockedType, "status": status, "code": code,
@@ -910,15 +1044,7 @@ func runGrokRealtimeSession(ctx context.Context, client, upstream *websocket.Con
 						}
 						continue
 					}
-					if eventID != "" {
-						roundMu.Lock()
-						if _, used := rounds[eventID]; used {
-							rounds[eventID] = nil
-						} else if len(rounds) < 1024 {
-							rounds[eventID] = plan
-						}
-						roundMu.Unlock()
-					}
+					rounds.sent(eventType, eventID, plan)
 				}
 				if !audio.Load() {
 					var ev grokRealtimeEvent

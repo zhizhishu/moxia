@@ -240,6 +240,58 @@ func TestPolicyReplayStoreDeferredObservation(t *testing.T) {
 	}
 }
 
+func TestPolicyReplayStoreCapacity(t *testing.T) {
+	t.Setenv("OCTOPUS_POLICY_REPLAY_MAX_ENTRIES", "invalid")
+	if cap := NewPolicyReplayStore().maxEntries; cap != 65536 {
+		t.Fatalf("default capacity = %d, want 65536", cap)
+	}
+	t.Setenv("OCTOPUS_POLICY_REPLAY_MAX_ENTRIES", "2")
+	store := NewPolicyReplayStore()
+	base := time.Date(2026, 11, 30, 16, 15, 0, 123, time.UTC)
+	now := base
+	store.SetClock(func() time.Time { return now })
+	mark := func(key byte) PolicyReplayEntry {
+		t.Helper()
+		entry, created := store.Mark(1, [32]byte{key}, "content_policy", 1, 400)
+		if !created {
+			t.Fatalf("key %d: expected a new entry", key)
+		}
+		return entry
+	}
+
+	expired := mark(1)
+	now = base.Add(time.Minute)
+	oldestActive := mark(2)
+	now = base.Add(PolicyReplayTTL)
+	mark(3)
+	if n, count := store.Len(), store.CapacityEvictions(); n != 2 || count != 0 {
+		t.Fatalf("after expiry: size=%d forced evictions=%d, want (2,0)", n, count)
+	}
+	if _, hit := store.Lookup(1, expired.Digest); hit {
+		t.Fatal("expired entry is still present")
+	}
+	if _, hit := store.Lookup(1, oldestActive.Digest); !hit {
+		t.Fatal("an active entry was evicted despite an expired slot")
+	}
+
+	now = now.Add(time.Nanosecond)
+	mark(4)
+	if n, count := store.Len(), store.CapacityEvictions(); n != 2 || count != 1 {
+		t.Fatalf("after forced eviction: size=%d forced evictions=%d, want (2,1)", n, count)
+	}
+	if _, hit := store.Lookup(1, oldestActive.Digest); hit {
+		t.Fatal("oldest active entry was not evicted")
+	}
+	if _, released := store.Release(oldestActive.BlockID); released {
+		t.Fatal("forced eviction left the administrator index live")
+	}
+	for _, key := range []byte{3, 4} {
+		if _, hit := store.Lookup(1, [32]byte{key}); !hit {
+			t.Errorf("newer entry %d was unexpectedly evicted", key)
+		}
+	}
+}
+
 // TestPolicyReplayStoreRelease 钉管理员解除：按代 ID、幂等、旧代 ID 解不掉新一代。
 func TestPolicyReplayStoreRelease(t *testing.T) {
 	store := NewPolicyReplayStore()

@@ -68,7 +68,6 @@ type racerResult struct {
 	err            error
 	upstreamPaths  []string
 	startTime      time.Time
-	failedAt       time.Time // when the contender observed upstream failure, not wave completion
 	duration       time.Duration
 	canceled       bool // true if active loser canceled due to another winner
 	finishAttempt  func()
@@ -406,6 +405,16 @@ func runRaceContenders(
 	var winnerFound atomicBool
 	var wg sync.WaitGroup
 
+	// Snapshot the inbound plan and sample before a winner can replace the request.
+	policyReplay, requestModel := parentReq.policyReplay, parentReq.requestModel
+	var policySample func() []byte
+	if policyReplay != nil && parentReq.internalRequest != nil {
+		policySample = auditSampleOf(parentReq.internalRequest.RawRequest)
+	}
+	noteRefusal := func(err error, statusCode, channelID int, observedAt time.Time) {
+		policyReplay.noteDenialAt(err, attemptStatusCode(statusCode, err), channelID, requestModel, policySample, observedAt)
+	}
+
 	for i := range contenders {
 		idx := i
 		contender := contenders[i]
@@ -660,13 +669,13 @@ func runRaceContenders(
 				probeAdapter := outbound.Get(contender.channel.Type)
 				probeErr := awaitRaceContent(racerCtx, resp, probeAdapter, wantsStream, raceContentBudget(firstTokenTimeout))
 				if probeErr != nil {
-					failedAt := time.Now()
-					// Probe failure == this contender loses; close resources like any failure.
-					// Classify cancellation (a real winner canceled us) BEFORE self-cancel.
+					observedAt := time.Now()
+					// Snapshot cancellation before recording the refusal or cleaning up.
+					isCanceled := racerCtx.Err() != nil || raceCtx.Err() != nil
+					noteRefusal(probeErr, resp.StatusCode, contender.channel.ID, observedAt)
 					if resp.Body != nil {
 						_ = resp.Body.Close()
 					}
-					isCanceled := racerCtx.Err() != nil || raceCtx.Err() != nil
 					cleanedUp = true
 					finishAttempt()
 					racerCancel()
@@ -686,7 +695,6 @@ func runRaceContenders(
 						err:            probeErr,
 						upstreamPaths:  upstreamPaths,
 						startTime:      startTime,
-						failedAt:       failedAt,
 						duration:       duration,
 						canceled:       isCanceled,
 						runtimeModel:   contender.runtimeModel,
@@ -767,13 +775,14 @@ func runRaceContenders(
 			// （与 error_body_read.go 同一修口径）。
 			_ = unwrapResponseEncoding(resp)
 			body, _ := io.ReadAll(io.LimitReader(resp.Body, upstreamErrorBodyLimit))
-			failedAt := time.Now()
+			observedAt := time.Now()
+			upErr := newUpstreamError(resp.StatusCode, body)
+			noteRefusal(upErr, resp.StatusCode, contender.channel.ID, observedAt)
 			_ = resp.Body.Close()
 			cleanedUp = true
 			ra.debugErrorBody(body)
 			finishAttempt()
 			racerCancel()
-			upErr := newUpstreamError(resp.StatusCode, body)
 			if d, ok := retryAfterFromHeader(resp.Header); ok {
 				upErr.retryAfter = d
 				upErr.hasRetryAfter = true
@@ -786,7 +795,6 @@ func runRaceContenders(
 				err:            upErr,
 				upstreamPaths:  upstreamPaths,
 				startTime:      startTime,
-				failedAt:       failedAt,
 				duration:       duration,
 				runtimeModel:   contender.runtimeModel,
 				capabilityKey:  contender.capabilityKey,
@@ -879,7 +887,7 @@ func runRaceContenders(
 		// Handle the response using existing handler immediately so stream has lowest latency
 		handleErr := winnerRA.executeWinnerResponse(winner.response, winner.outAdapter)
 		if handleErr != nil {
-			notePolicyReplayDenial(winnerRA.relayRequest, handleErr, attemptStatusCode(winner.statusCode, handleErr), winner.channel.ID)
+			noteRefusal(handleErr, winner.statusCode, winner.channel.ID, time.Now())
 		}
 		if winner.finishAttempt != nil {
 			winner.finishAttempt()
@@ -992,8 +1000,6 @@ func runRaceContenders(
 	// 2xx 输家补计渠道 RPM 后再做失败记账；赢家不在此处重复计（见
 	// recordLoserRPMSuccess 注释）。
 	recordLoserRPMSuccess(loserResults)
-	// 只有整波无赢家才归因；窗口仍从最早的明确拒绝起算，不从整波结束起算。
-	notePolicyReplayDenials(parentReq, loserResults)
 	lastErr = recordLoserResults(parentReq, endpoint, loserResults, &bestFailStatus)
 
 	// 整波都被渠道级硬限流闸门拒了（每个 contender 一个字节都没发出去）：

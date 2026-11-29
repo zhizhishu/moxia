@@ -106,11 +106,15 @@ func (p *policyReplayPlan) entry() (requestaudit.PolicyReplayEntry, bool) {
 // 同指纹只有第一代：本地命中与并行的同类拒绝都不新建代、不延 TTL（Mark 内部保证）。
 // sample 是给管理员视图看的取样（前 24 KB），**不是**拒绝指纹；指纹永远是完整内容摘要。
 func (p *policyReplayPlan) noteDenial(err error, statusCode, channelID int, requestModel string, sample func() []byte) {
+	p.noteDenialAt(err, statusCode, channelID, requestModel, sample, time.Time{})
+}
+
+func (p *policyReplayPlan) noteDenialAt(err error, statusCode, channelID int, requestModel string, sample func() []byte, observedAt time.Time) {
 	if p == nil || !p.ready || err == nil {
 		return
 	}
 	ev := failureEvidenceFromError(err, statusCode, false, false)
-	p.noteEvidence(ev, statusCode, channelID, requestModel, sample, time.Time{})
+	p.noteEvidence(ev, statusCode, channelID, requestModel, sample, observedAt)
 }
 
 func (p *policyReplayPlan) noteEvidence(ev errorjudge.Evidence, statusCode, channelID int, requestModel string, sample func() []byte, observedAt time.Time) bool {
@@ -273,37 +277,6 @@ func notePolicyReplayDenial(req *relayRequest, err error, statusCode, channelID 
 		sample = auditSampleOf(req.internalRequest.RawRequest)
 	}
 	req.policyReplay.noteDenial(err, statusCode, channelID, req.requestModel, sample)
-}
-
-// notePolicyReplayDenials 把竞速一波里每个失败 racer 的结构化政策拒绝归给本请求：
-// 同一份内容、同一用户、同一指纹（只有第一代）。被赢家取消的 loser 与闸门跳过不算
-// 拒绝，非政策错误在 noteDenial 里自然落空。
-//
-// 只在「一整波没有任何赢家」时调用：另一路已经成功说明这份内容被上游接受，不能因为
-// 输家的拒绝把用户后面同样的内容拦在本地。
-func notePolicyReplayDenials(req *relayRequest, results []racerResult) {
-	if req == nil || req.policyReplay == nil {
-		return
-	}
-	var first racerResult
-	var evidence errorjudge.Evidence
-	for _, res := range results {
-		if res.channel == nil || res.canceled || res.gateSkipped || res.err == nil || res.failedAt.IsZero() ||
-			(!first.failedAt.IsZero() && !res.failedAt.Before(first.failedAt)) {
-			continue
-		}
-		ev := failureEvidenceFromError(res.err, attemptStatusCode(res.statusCode, res.err), false, false)
-		if _, ok := errorjudge.StructuredPolicyDenial(ev); ok {
-			first, evidence = res, ev
-		}
-	}
-	if !first.failedAt.IsZero() {
-		var sample func() []byte
-		if req.internalRequest != nil {
-			sample = auditSampleOf(req.internalRequest.RawRequest)
-		}
-		req.policyReplay.noteEvidence(evidence, attemptStatusCode(first.statusCode, first.err), first.channel.ID, req.requestModel, sample, first.failedAt)
-	}
 }
 
 // NoteImageTaskPolicyDenial 是异步图片任务（后台执行器）的落表入口：任务入队时上游还没

@@ -20,6 +20,7 @@ package requestaudit
 import (
 	"bufio"
 	"bytes"
+	"container/heap"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
@@ -30,11 +31,14 @@ import (
 	"io"
 	"mime"
 	"mime/multipart"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/zhizhishu/octopus/internal/utils/log"
 )
 
 // PolicyReplayTTL 是一条拦截的存活时长：首次明确拒绝起算 10 分钟，本地命中不续期。
@@ -364,29 +368,71 @@ type policyReplayKey struct {
 	digest [32]byte
 }
 
-// policyReplayMaxEntries 是表的内存上限：10 分钟窗口内正常不会到这个量级，
-// 真到了就按首次时间淘汰最旧的，绝不无界增长。
-const policyReplayMaxEntries = 8192
+const policyReplayDefaultMaxEntries = 65536
+
+// With a fixed TTL the earliest first refusal also expires first. A single
+// heap serves both expiration and eviction without scanning the whole table.
+type policyReplayNode struct {
+	entry PolicyReplayEntry
+	seq   uint64
+	index int
+}
+
+type policyReplayHeap []*policyReplayNode
+
+func (h policyReplayHeap) Len() int { return len(h) }
+func (h policyReplayHeap) Less(i, j int) bool {
+	a, b := h[i], h[j]
+	if a.entry.FirstSeen.Equal(b.entry.FirstSeen) {
+		return a.seq < b.seq
+	}
+	return a.entry.FirstSeen.Before(b.entry.FirstSeen)
+}
+func (h policyReplayHeap) Swap(i, j int) {
+	h[i], h[j] = h[j], h[i]
+	h[i].index, h[j].index = i, j
+}
+func (h *policyReplayHeap) Push(item any) {
+	node := item.(*policyReplayNode)
+	node.index = len(*h)
+	*h = append(*h, node)
+}
+func (h *policyReplayHeap) Pop() any {
+	i := len(*h) - 1
+	node := (*h)[i]
+	(*h)[i] = nil
+	*h = (*h)[:i]
+	return node
+}
 
 // PolicyReplayStore 是进程内的重发拦截表：键 = 用户 ID + 完整内容摘要，
 // 值 = 首次时间 / 失效时间 / 拒绝类别 / 记录代 ID。
 type PolicyReplayStore struct {
 	mu      sync.Mutex
-	entries map[policyReplayKey]PolicyReplayEntry
+	entries map[policyReplayKey]*policyReplayNode
 	// blocks 是代 ID 到键的反查索引：管理员按代 ID 解除用（旧代 ID 解不掉新一代）。
-	blocks map[string]policyReplayKey
-	seq    uint64
-	prefix string
-	now    func() time.Time
+	blocks       map[string]policyReplayKey
+	oldest       policyReplayHeap
+	maxEntries   int
+	capEvictions uint64
+	seq          uint64
+	prefix       string
+	now          func() time.Time
 }
 
-// NewPolicyReplayStore 造一张空表。now 默认 time.Now（测试注入假时钟用 SetClock）。
+// NewPolicyReplayStore uses OCTOPUS_POLICY_REPLAY_MAX_ENTRIES when it is a
+// positive integer; otherwise it uses the default limit of 65536.
 func NewPolicyReplayStore() *PolicyReplayStore {
+	maxEntries, err := strconv.Atoi(strings.TrimSpace(os.Getenv("OCTOPUS_POLICY_REPLAY_MAX_ENTRIES")))
+	if err != nil || maxEntries <= 0 {
+		maxEntries = policyReplayDefaultMaxEntries
+	}
 	return &PolicyReplayStore{
-		entries: make(map[policyReplayKey]PolicyReplayEntry),
-		blocks:  make(map[string]policyReplayKey),
-		prefix:  newPolicyBlockPrefix(),
-		now:     time.Now,
+		entries:    make(map[policyReplayKey]*policyReplayNode),
+		blocks:     make(map[string]policyReplayKey),
+		maxEntries: maxEntries,
+		prefix:     newPolicyBlockPrefix(),
+		now:        time.Now,
 	}
 }
 
@@ -439,8 +485,9 @@ func (s *PolicyReplayStore) Reset() {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.entries = make(map[policyReplayKey]PolicyReplayEntry)
+	s.entries = make(map[policyReplayKey]*policyReplayNode)
 	s.blocks = make(map[string]policyReplayKey)
+	s.oldest = nil
 }
 
 // Lookup 报告这份内容是否还在拦截期内。过期值在这里被忽略并清除。
@@ -452,17 +499,16 @@ func (s *PolicyReplayStore) Lookup(userID int, digest [32]byte) (PolicyReplayEnt
 	key := policyReplayKey{userID: userID, digest: digest}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	entry, ok := s.entries[key]
+	node, ok := s.entries[key]
 	if !ok {
 		return PolicyReplayEntry{}, false
 	}
-	if !now.Before(entry.ExpiresAt) {
+	if !now.Before(node.entry.ExpiresAt) {
 		// 到期即失效：顺手清掉，下一次真实上游判定照常发生。
-		delete(s.entries, key)
-		delete(s.blocks, entry.BlockID)
+		s.removeLocked(node)
 		return PolicyReplayEntry{}, false
 	}
-	return entry, true
+	return node.entry, true
 }
 
 // Mark 记下「这个用户的这份内容被上游按结构化政策拒绝了一次」。
@@ -474,9 +520,9 @@ func (s *PolicyReplayStore) Mark(userID int, digest [32]byte, category string, a
 	return s.MarkAt(userID, digest, category, apiKeyID, statusCode, time.Time{})
 }
 
-// MarkAt preserves the observation time when attribution is deferred (e.g. an
-// all-failed race). Delayed observations cannot create an already expired block
-// or revive a block behind a newer active generation.
+// MarkAt preserves the upstream observation time (e.g. a race contender's
+// refusal). A delayed observation cannot create an already expired block or
+// replace an active generation.
 func (s *PolicyReplayStore) MarkAt(userID int, digest [32]byte, category string, apiKeyID, statusCode int, observedAt time.Time) (PolicyReplayEntry, bool) {
 	if s == nil || userID <= 0 {
 		return PolicyReplayEntry{}, false
@@ -491,10 +537,16 @@ func (s *PolicyReplayStore) MarkAt(userID int, digest [32]byte, category string,
 	}
 	key := policyReplayKey{userID: userID, digest: digest}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.purgeLocked(now)
-	if entry, ok := s.entries[key]; ok {
-		return entry, false
+	if node, ok := s.entries[key]; ok {
+		s.mu.Unlock()
+		return node.entry, false
+	}
+	var evictions uint64
+	if len(s.entries) >= s.maxEntries {
+		s.removeLocked(s.oldest[0])
+		s.capEvictions++
+		evictions = s.capEvictions
 	}
 	s.seq++
 	entry := PolicyReplayEntry{
@@ -507,9 +559,14 @@ func (s *PolicyReplayStore) MarkAt(userID int, digest [32]byte, category string,
 		ExpiresAt:  expiresAt,
 		Digest:     digest,
 	}
-	s.entries[key] = entry
+	node := &policyReplayNode{entry: entry, seq: s.seq}
+	s.entries[key] = node
 	s.blocks[entry.BlockID] = key
-	s.enforceCapLocked()
+	heap.Push(&s.oldest, node)
+	s.mu.Unlock()
+	if evictions != 0 {
+		log.Warnf("policy replay: capacity evicted the oldest active entry limit=%d capacity_evictions=%d", s.maxEntries, evictions)
+	}
 	return entry, true
 }
 
@@ -533,13 +590,12 @@ func (s *PolicyReplayStore) Release(blockID string) (PolicyReplayEntry, bool) {
 	if !ok {
 		return PolicyReplayEntry{}, false
 	}
-	delete(s.blocks, blockID)
-	entry, ok := s.entries[key]
-	if !ok || entry.BlockID != blockID {
+	node, ok := s.entries[key]
+	if !ok || node.entry.BlockID != blockID {
 		return PolicyReplayEntry{}, false
 	}
-	delete(s.entries, key)
-	return entry, true
+	s.removeLocked(node)
+	return node.entry, true
 }
 
 // Len 报告当前存活的条目数（管理员视图/测试用，不参与判定）。
@@ -554,35 +610,26 @@ func (s *PolicyReplayStore) Len() int {
 	return len(s.entries)
 }
 
+// CapacityEvictions counts forced evictions of still-active entries. Expiry,
+// administrator release and table reset do not increment it.
+func (s *PolicyReplayStore) CapacityEvictions() uint64 {
+	if s == nil {
+		return 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.capEvictions
+}
+
 func (s *PolicyReplayStore) purgeLocked(now time.Time) {
-	for key, entry := range s.entries {
-		if !now.Before(entry.ExpiresAt) {
-			delete(s.entries, key)
-			delete(s.blocks, entry.BlockID)
-		}
+	for len(s.oldest) > 0 && !now.Before(s.oldest[0].entry.ExpiresAt) {
+		s.removeLocked(s.oldest[0])
 	}
 }
 
-func (s *PolicyReplayStore) enforceCapLocked() {
-	if len(s.entries) <= policyReplayMaxEntries {
-		return
-	}
-	type aged struct {
-		key   policyReplayKey
-		first time.Time
-	}
-	all := make([]aged, 0, len(s.entries))
-	for key, entry := range s.entries {
-		all = append(all, aged{key: key, first: entry.FirstSeen})
-	}
-	sort.Slice(all, func(i, j int) bool { return all[i].first.Before(all[j].first) })
-	for _, item := range all {
-		if len(s.entries) <= policyReplayMaxEntries {
-			return
-		}
-		if entry, ok := s.entries[item.key]; ok {
-			delete(s.blocks, entry.BlockID)
-		}
-		delete(s.entries, item.key)
-	}
+func (s *PolicyReplayStore) removeLocked(node *policyReplayNode) {
+	heap.Remove(&s.oldest, node.index)
+	entry := node.entry
+	delete(s.entries, policyReplayKey{userID: entry.UserID, digest: entry.Digest})
+	delete(s.blocks, entry.BlockID)
 }
