@@ -7,8 +7,11 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"sync"
 
 	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/octopus/internal/op"
+	"github.com/zhizhishu/octopus/internal/relay/balancer"
 )
 
 // 取图。
@@ -53,6 +56,84 @@ func DefaultContentResolver(ctx context.Context, job *model.BatchImageJob) (Prov
 	return provider, channelContextOf(channel, channelKey), nil
 }
 
+// —— U5：渠道闸门票 ——
+//
+// 口径见 internal/relay/balancer/channel_gate.go 与任务书 §2：**每一次真实上游操作**
+// 认一张票（并发位 + RPM 名额 + TPM 估算输入），票在字节出门前封口。
+//
+// 取图这条路径上的操作单位是「打开一次结果流」。它内部可能发好几次 HTTP
+// （Gemini 先查文件元数据再下载；Vertex 先换 token、列前缀，再逐个分片下载），
+// 但对外仍是一次结果读取，只占一张票：把内部跳数拆成多张票，会让一次下载把渠道的
+// 并发位和 RPM 名额吃掉好几份，等于我们自己把渠道打成限流。
+//
+// 【票的寿命】票在打开之前取、由返回的读取器持有。读取是流式的，票必须覆盖整个
+// 读取过程：提前归还等于让同渠道的下一次操作在「我们还在读」时挤进来，并发位就
+// 形同虚设；漏归还则会把渠道永久占死。所以每个出口（读完、解析失败、客户端断开）
+// 都走 reader.Close()，那一处统一归还。
+
+// ErrChannelGateBusy 表示渠道闸此刻占不到票。
+//
+// 这不是上游失败、也不是我们的 bug：本轮真实出站是 0，客户端等窗口滑过重试即可。
+var ErrChannelGateBusy = errors.New("batch image: channel gate is busy")
+
+// channelGateLimits 取这次操作要用的渠道硬限（并发／RPM／TPM，<=0 表示该维度不限）。
+//
+// 渠道行走 op.ChannelGet（内存缓存，不额外打库）。取不到就按「不限」处理：真正的
+// 失败会发生在 provider 那段（它要 BaseURL 与密钥），不该在这里造一个假的限流。
+func channelGateLimits(ctx context.Context, channel ChannelContext) (maxConcurrent, rpmLimit, tpmLimit int) {
+	if channel.ChannelID <= 0 {
+		return 0, 0, 0
+	}
+	row, err := op.ChannelGet(channel.ChannelID, ctx)
+	if err != nil || row == nil {
+		return 0, 0, 0
+	}
+	return row.MaxConcurrent, row.RPMLimit, row.TPMLimit
+}
+
+// AcquireChannelTicket 为一次真实上游操作在渠道闸上占一张票并封口。
+//
+// 调用方必须在操作结束后 Release（幂等）：票管的是「此刻这个渠道能出去几次」，
+// 不归还就等于永久占着一个并发位。
+//
+// 两条口径：
+//   - 控制类操作（读结果、撤单）的模型输入是 0——我们不往模型送任何 token，
+//     所以 TPM 维度只会被同渠道别的操作已经记下的量挡住；
+//   - maxWait=0：客户端的下载/取消请求不排队，占不到就如实报忙。后台推进同理
+//     （任务书「worker 零等待准入」）。
+func AcquireChannelTicket(ctx context.Context, channel ChannelContext) (*balancer.GateAdmission, error) {
+	maxConcurrent, rpmLimit, tpmLimit := channelGateLimits(ctx, channel)
+	admission, reason := balancer.AdmitChannelGate(ctx, channel.ChannelID,
+		maxConcurrent, rpmLimit, tpmLimit, 0, 0,
+		func() bool { return ctx != nil && ctx.Err() != nil })
+	if reason != "" {
+		if admission != nil {
+			admission.Release()
+		}
+		return nil, fmt.Errorf("%w: %s", ErrChannelGateBusy, reason)
+	}
+	// 封口时机：provider.OpenResult 一进去就发第一个真实 HTTP 请求，这里没有更细的
+	// 钩子把它和「本地准备失败」区分开。所以按「即将出门」封口——宁可多记一次上游
+	// 尝试（fail-closed），也不要在上游已经收到请求时把 RPM 名额退回去。
+	admission.Seal()
+	return admission, nil
+}
+
+// gateTicketReader 把一个上游结果读取器连票一起交出去。
+//
+// Close 是唯一归还点：读完、解析失败、客户端断开都会走到它；重复 Close 幂等。
+type gateTicketReader struct {
+	io.ReadCloser
+	ticket *balancer.GateAdmission
+	once   sync.Once
+}
+
+func (r *gateTicketReader) Close() error {
+	err := r.ReadCloser.Close()
+	r.once.Do(func() { r.ticket.Release() })
+	return err
+}
+
 // OpenItemImage 打开某个子项的图片字节流。
 //
 // 返回的 ReadCloser 由调用方负责关闭。mimeType 取自结果里声明的类型。
@@ -68,6 +149,12 @@ func OpenItemImage(ctx context.Context, resolve ContentResolver, job *model.Batc
 		return nil, "", err
 	}
 
+	// U5：打开结果是一次真实上游操作（可能是元数据查询 + 下载两次 HTTP），占一张票。
+	// 票挂在读取器上，下面的 defer 保证任何出口（写完、解析失败、找不到）都归还。
+	ticket, err := AcquireChannelTicket(ctx, channelCtx)
+	if err != nil {
+		return nil, "", err
+	}
 	reader, err := provider.OpenResult(ctx, ResultRequest{
 		Channel:   channelCtx,
 		BatchID:   job.BatchID,
@@ -75,8 +162,13 @@ func OpenItemImage(ctx context.Context, resolve ContentResolver, job *model.Batc
 		OutputRef: job.ProviderOutputRef,
 	})
 	if err != nil {
+		// 出站已经发过了（票已封口）：只还并发位，RPM 名额留在窗口里。
+		ticket.Release()
 		return nil, "", err
 	}
+	gated := &gateTicketReader{ReadCloser: reader, ticket: ticket}
+	// 关掉上游流：图只在下面这一小段里被读进内存，读完就没有继续持有连接的理由。
+	defer gated.Close()
 
 	// 边读边找，找到就停。图片字节落在一个有界的单行里（见 maxResultLineBytes）。
 	var (
@@ -84,7 +176,7 @@ func OpenItemImage(ctx context.Context, resolve ContentResolver, job *model.Batc
 		mimeType string
 		found    bool
 	)
-	parseErr := ParseResults(reader, func(lineNumber int, result ParsedResult) error {
+	parseErr := ParseResults(gated, func(lineNumber int, result ParsedResult) error {
 		if found {
 			return errStopResultScan
 		}
@@ -105,8 +197,6 @@ func OpenItemImage(ctx context.Context, resolve ContentResolver, job *model.Batc
 		found = true
 		return errStopResultScan
 	})
-	// 关掉上游流：图已经在内存里了，继续持有连接没有意义。
-	_ = reader.Close()
 	if parseErr != nil && !found {
 		return nil, "", parseErr
 	}
@@ -169,6 +259,12 @@ func StreamAllImages(ctx context.Context, resolve ContentResolver, job *model.Ba
 	if err != nil {
 		return err
 	}
+	// U5：打包下载是流式的，票必须活到读取器 Close —— 读完之前提前归还等于把
+	// 并发位让给同渠道的下一次操作，而我们的上游连接还开着。
+	ticket, err := AcquireChannelTicket(ctx, channelCtx)
+	if err != nil {
+		return err
+	}
 	reader, err := provider.OpenResult(ctx, ResultRequest{
 		Channel:   channelCtx,
 		BatchID:   job.BatchID,
@@ -176,9 +272,12 @@ func StreamAllImages(ctx context.Context, resolve ContentResolver, job *model.Ba
 		OutputRef: job.ProviderOutputRef,
 	})
 	if err != nil {
+		// 出站已经发过了（票已封口）：只还并发位。
+		ticket.Release()
 		return err
 	}
-	defer reader.Close()
+	gated := &gateTicketReader{ReadCloser: reader, ticket: ticket}
+	defer gated.Close()
 
 	// 回调错误用**局部**变量捕获（不能是包级变量：并发打包的多个请求会互相覆盖，
 	// 那会让 A 的客户端断开导致 B 的响应被判定为失败）。
@@ -186,7 +285,7 @@ func StreamAllImages(ctx context.Context, resolve ContentResolver, job *model.Ba
 	emitted := make(map[string]bool, len(wanted))
 
 	// 上游可能乱序（见 worker.go 里 indexOne 的注释），所以按 key 匹配而不是按出现顺序。
-	parseErr := ParseResults(reader, func(lineNumber int, result ParsedResult) error {
+	parseErr := ParseResults(gated, func(lineNumber int, result ParsedResult) error {
 		if sendErr != nil {
 			// 客户端已经断了：继续读只会把剩余上游流白白下进内存再丢弃。
 			return errStopResultScan
