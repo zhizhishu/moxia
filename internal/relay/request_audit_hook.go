@@ -269,6 +269,14 @@ func auditSampleFromBodyCache(bc *bodycache.BodyCache, multipartBoundary ...stri
 // resolveAuditChannel：取配置渠道，向调用方提供临发送的闸门准入回调。
 // HTTP 客户端按渠道构造（helper.ChannelHttpClientContext：代理/TLS face 与正常
 // 转发同一路，Fusion 15:52 中-5），构造失败等同于渠道不可用、按未审处理。
+//
+// 票的所有者与封口口径（U4）：准入只发生在**实际配置的审查渠道**上（决策模型按决策
+// 渠道、OpenAI 方法也用同一个配置渠道），用这个渠道自己的 key（channel.GetChannelKey）
+// 与它自己的并发/RPM/TPM 上限记账；官方固定 OpenAI 端点仍用它自己的凭据和调用统计，
+// 正在服务的业务渠道既不进这道闸、也不需替审查调用代占名额（审查在各转发入口的
+// blocksChannel 里跑在业务渠道准入之前）。
+// 封口（Seal）由回调在调用方「请求构造成功后、紧贴 Do」时触发；reqCtx 已结束时不封口，
+// 让 release 按 seq 退还预占（与主链 sealGateAdmissionBeforeSend 同口径）。
 func resolveAuditChannel(ctx context.Context, channelID int, estInputTokens int64, fn func(baseURL, key string, client *http.Client, admit requestaudit.AdmitAuditCall) (int, error)) error {
 	if channelID <= 0 {
 		return fmt.Errorf("audit channel not configured")
@@ -302,7 +310,13 @@ func resolveAuditChannel(ctx context.Context, channelID int, estInputTokens int6
 		if admission == nil {
 			return func() {}, nil
 		}
-		admission.Seal()
+		// 调用方（requestaudit 的 decisions / moderations caller）在本回调之后紧贴 Do，
+		// 请求构造失败时根本走不到这里；唯一要拦在封口之前的是「已经取消」：reqCtx
+		// 已经结束（下游断开/整轮收工/审查预算已过）时一个字节也发不出去，票留在未封口，
+		// 下面返回的 release 按 seq 退还 RPM/TPM 预占，不白扣一次上游尝试。
+		if reqCtx == nil || reqCtx.Err() == nil {
+			admission.Seal()
+		}
 		return admission.Release, nil
 	}
 	_, callErr := fn(channel.GetBaseUrl(), key, httpClient, admit)
