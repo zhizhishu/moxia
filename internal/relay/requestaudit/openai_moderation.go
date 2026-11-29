@@ -325,9 +325,6 @@ func (c *moderationCollector) multipart(body []byte, boundary string) error {
 			c.omit(uncoveredVideo)
 		case strings.HasPrefix(kind, "image/"), strings.HasPrefix(sniffed, "image/"):
 			c.imageBytes(data)
-		case name == "file" && part.FileName() != "":
-			// Raw audio endpoints also accept a generic binary Content-Type for file.
-			c.omit(uncoveredAudio)
 		case part.FileName() != "":
 			c.omit("multipart file type is not supported")
 		case name == "image", name == "images", name == "mask", name == "input_reference":

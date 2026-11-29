@@ -620,12 +620,8 @@ func (a *Auditor) AuditRequest(ctx context.Context, cfg *Config, channelID int, 
 			method.Called = called
 			switch {
 			case err != nil:
-				method.Audited = false
 				method.Reason = err.Error()
 			case result == nil:
-				// 无输入/内容不可审：明确记「未覆盖」（Fusion 15:52 中-4），不假装通过——
-				// 没打上游（没有调用数）但也绝不写 Audited=true 的通过假象。
-				method.Audited = false
 				method.Reason = "no auditable input (uncovered)"
 			case len(result.Categories) == 0 && len(result.CategoryScores) == 0:
 				// HTTP 200 但零类别零评分：等于没审（Fusion 16:20 中-4），不得记通过。
@@ -715,9 +711,6 @@ func (a *Auditor) AuditRequest(ctx context.Context, cfg *Config, channelID int, 
 			verdicts, called, err := a.caller(ctx, SampleContext{ChannelID: channelID, Sample: sample, Model: model}, buildQuestions(nlRules))
 			// caller 自报是否真正发出（Fusion 16:20 中-6）：超时/非 200 但已派发也计调用 1。
 			method.Called = called
-			if called {
-				method.InputTokens = int64(len(sample)) / 4
-			}
 			if err != nil {
 				method.Audited = false
 				method.Reason = err.Error()
@@ -727,6 +720,9 @@ func (a *Auditor) AuditRequest(ctx context.Context, cfg *Config, channelID int, 
 				method.Audited = true
 				blocked := applyVerdicts(&out, nlRules, verdicts)
 				method.Blocked = blocked
+			}
+			if method.Called {
+				method.InputTokens = int64(len(sample)) / 4
 			}
 		}
 		method.DurationMs = a.now().Sub(started).Milliseconds()

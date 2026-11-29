@@ -1,7 +1,6 @@
 package relay
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -245,14 +244,13 @@ func auditSampleFromBodyCache(bc *bodycache.BodyCache, multipartBoundary ...stri
 		if err != nil || int64(len(buf)) != size {
 			return requestaudit.RequestInput{Uncovered: "request body could not be read completely"}
 		}
-		var boundary string
+		input := requestaudit.RequestInput{Body: buf}
+		// Use only the declared boundary; an arbitrary delimiter in the body could be a preamble.
+		// Callers without a boundary are treated as JSON and otherwise remain uncovered.
 		if len(multipartBoundary) > 0 {
-			boundary = multipartBoundary[0]
-		} else if line, _, ok := bytes.Cut(buf, []byte{'\n'}); ok && bytes.HasPrefix(line, []byte("--")) && len(line) <= 74 {
-			// Raw multipart starts with a delimiter; fall back to JSON validation otherwise.
-			boundary = strings.TrimRight(string(line[2:]), "\r\t ")
+			input.MultipartBoundary = multipartBoundary[0]
 		}
-		return requestaudit.RequestInput{Body: buf, MultipartBoundary: boundary}
+		return input
 	}
 }
 
