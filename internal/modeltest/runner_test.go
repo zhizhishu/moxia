@@ -1157,7 +1157,7 @@ func TestRunClaudeChannelKeepsCLIBodyShapeOnNonAnthropicEndpoint(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = w.Write([]byte(`event: message_start
-data: {"type":"message_start","message":{"id":"msg_model_test","type":"message","role":"assistant","model":"claude-haiku-4-5","content":[],"usage":{"input_tokens":3,"output_tokens":0}}}
+data: {"type":"message_start","message":{"id":"msg_model_test","type":"message","role":"assistant","model":"claude-opus-4-6","content":[],"usage":{"input_tokens":3,"output_tokens":0}}}
 
 event: content_block_delta
 data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"OK"}}
@@ -1170,7 +1170,7 @@ data: {"type":"message_stop"}
 	t.Cleanup(upstream.Close)
 
 	channel := dbmodel.Channel{
-		Model:    "claude-haiku-4-5",
+		Model:    "claude-opus-4-6",
 		Priority: 1,
 		Name:     "Claude-Plain",
 		Type:     outbound.OutboundTypeAnthropic,
@@ -1184,7 +1184,7 @@ data: {"type":"message_stop"}
 
 	// Inbound endpoint = openai_responses (the model-test page default), NOT anthropic_messages.
 	response, err := Run(ctx, dbmodel.ModelTestRequest{
-		Model:    "claude-haiku-4-5",
+		Model:    "claude-opus-4-6",
 		Endpoint: "openai_responses",
 	})
 	if err != nil {
@@ -1196,8 +1196,11 @@ data: {"type":"message_stop"}
 	if sawMaxTokens != 64000 {
 		t.Fatalf("expected cli max_tokens=64000 (not the degraded 8) on openai_responses endpoint, got %v", sawMaxTokens)
 	}
-	if !strings.Contains(sawThinking, "disabled") {
-		t.Fatalf("expected explicit thinking object on plain claude test, got %q", sawThinking)
+	// U3 step 4 起 thinking / output_config 由共用准备按生产口径落：非 CLI 调用方在
+	// adaptive-only 模型上拿到的就是 Claude Code 黄金形状（adaptive + display omitted），
+	// 检测侧不再自己拼那个 {"type":"disabled"}。
+	if !strings.Contains(sawThinking, "adaptive") || strings.Contains(sawThinking, "disabled") {
+		t.Fatalf("expected the shared claude-cli thinking shape (adaptive, not disabled) on a claude test, got %q", sawThinking)
 	}
 	if !strings.Contains(sawMetadata, "session_id") || !strings.Contains(sawMetadata, "device_id") {
 		t.Fatalf("expected body metadata.user_id (device_id+session_id) like the relay, got %q", sawMetadata)

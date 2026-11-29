@@ -38,7 +38,6 @@ type ProbeSender struct {
 	upstreamModel string
 	endpoint      string
 	stream        *bool
-	adapter       transformermodel.Outbound
 }
 
 // NewProbeSender 绑定一个渠道与密钥，准备重复发题。
@@ -88,8 +87,9 @@ func NewProbeSender(channel dbmodel.Channel, upstreamModel, endpoint string) (*P
 		}
 		return nil, fmt.Errorf("%w，恢复后会自动重试", ErrProbeKeysCoolingDown)
 	}
-	adapter := modelTestOutboundAdapter(channel.Type, endpoint)
-	if adapter == nil {
+	// 出站适配器由共用准备（relay.PrepareProbeOutbound）按请求形态选（含嵌入分支），
+	// 这里只保留一道准入：渠道类型本身没有出厂适配器时当场说清楚，不把错误拖到发送时。
+	if outbound.Get(channel.Type) == nil {
 		return nil, fmt.Errorf("渠道类型 %d 没有对应的出站适配器", channel.Type)
 	}
 	if strings.TrimSpace(endpoint) == "" {
@@ -100,7 +100,6 @@ func NewProbeSender(channel dbmodel.Channel, upstreamModel, endpoint string) (*P
 		key:           keys[0],
 		upstreamModel: upstreamModel,
 		endpoint:      endpoint,
-		adapter:       adapter,
 	}, nil
 }
 
@@ -129,7 +128,7 @@ func (s *ProbeSender) Ask(ctx context.Context, ask modelverify.Ask) (modelverify
 	if ask.Thinking {
 		r.probeThinking = true
 	}
-	status, parsed, err := r.testChannelKey(ctx, s.adapter, &s.channel, s.key, s.upstreamModel)
+	status, parsed, err := r.testChannelKey(ctx, &s.channel, s.key, s.upstreamModel)
 	if err != nil {
 		// 带状态码的类型化错误：判定层据此区分「上游明确拒收」（4xx，对签名
 		// 回放探针是判定级观测）与「网络/5xx 没跑成」（不算证据）。

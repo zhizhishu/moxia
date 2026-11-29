@@ -1,145 +1,106 @@
 package modeltest
 
 import (
+	"reflect"
 	"testing"
 
+	dbmodel "github.com/zhizhishu/octopus/internal/model"
 	transformermodel "github.com/zhizhishu/octopus/internal/transformer/model"
 	"github.com/zhizhishu/octopus/internal/transformer/outbound"
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
 )
 
 // resolvedFingerprint with no profile returns the global setting value for every getter,
 // so a zero-value fp is the right shape for these unit tests (we do not exercise the
-// fingerprint profile code paths here, only the codex reasoning normalization wiring).
+// fingerprint profile code paths here, only the probe's own codex shape inputs).
 func zeroFP() resolvedFingerprint { return resolvedFingerprint{} }
 
-// prepareCodexModelTestRequest must run the SAME reasoning context + effort normalization
-// the relay forward path runs, because the modeltest path also synthesizes the
-// X-OpenAI-Internal-Codex-Responses-Lite header (via applyCodexHeaderDefaults in
-// runOne -> applyHeaderDefaults), so the upstream applies the same body-field pairing
-// rule. Without this the web "channel test" button 400s on the same
-// `requires reasoning.context to be all_turns` / `level "minimal" not supported` the
-// relay path used to 400 on.
+// U3 step 4：检测侧只剩探针自己的 codex 形状输入——会话种子、自己的 instructions、
+// 精确四个工具、tool_choice。include / store / fast mode / reasoning 归一 /
+// reasoning.context / parallel_tool_calls / history input / turn metadata 全部由共用准备
+// （relay.PrepareProbeOutbound → relay.prepareCodexRequestShape）按生产口径补齐，这些行为
+// 的生产侧测试在 internal/relay（codex_shape / codex_reasoning_* /
+// codex_parallel_tool_calls）。本文件钉两件事：探针自己的那几项还在，且本包不再自己写
+// 第二份共用整形。
 
-func TestPrepareCodexModelTestDefaultsContextAndHighEffortForGPT56(t *testing.T) {
-	req := &transformermodel.InternalLLMRequest{
-		Model:            "gpt-5.6-sol",
-		ReasoningEffort:  "",
-		ReasoningContext: "",
-	}
+func TestPrepareCodexModelTestKeepsProbeInstructionsToolsAndChoice(t *testing.T) {
+	req := &transformermodel.InternalLLMRequest{Model: "gpt-5.6-sol"}
 	prepareCodexModelTestRequest(req, outbound.OutboundTypeOpenAIResponse, zeroFP())
-	if req.ReasoningContext != "all_turns" {
-		t.Fatalf("expected reasoning.context=all_turns on default gpt-5.6 modeltest probe, got %q", req.ReasoningContext)
+
+	if req.ResponsesInstructions == nil || *req.ResponsesInstructions != defaultCodexInstructions {
+		t.Fatalf("探针必须带自己的 instructions，实际 %#v", req.ResponsesInstructions)
 	}
-	if req.ReasoningEffort != "high" {
-		t.Fatalf("expected reasoning.effort=high (empty default for gpt-5.6), got %q", req.ReasoningEffort)
+	names := make([]string, 0, len(req.Tools))
+	for _, tool := range req.Tools {
+		names = append(names, tool.Function.Name)
+	}
+	want := []string{"shell_command", "update_plan", "request_user_input", "view_image"}
+	if !reflect.DeepEqual(names, want) {
+		t.Fatalf("探针工具必须精确是 %v，实际 %v", want, names)
+	}
+	if req.ToolChoice == nil || req.ToolChoice.ToolChoice == nil || *req.ToolChoice.ToolChoice != "auto" {
+		t.Fatalf("探针必须带 tool_choice=auto，实际 %#v", req.ToolChoice)
 	}
 }
 
-func TestPrepareCodexModelTestRemapsMinimalEffortToLowForGPT56(t *testing.T) {
-	req := &transformermodel.InternalLLMRequest{
-		Model:            "gpt-5.6-sol",
-		ReasoningEffort:  "minimal",
-		ReasoningContext: "",
-	}
+// 共用准备负责的部分本包一个都不许自己写：写了就是第二份实现，也正是 U3 §4 要收回的
+// 重复整形。这里把「探针形状落完后这些字段仍然为空」钉死。
+func TestPrepareCodexModelTestLeavesSharedShapingUntouched(t *testing.T) {
+	req := &transformermodel.InternalLLMRequest{Model: "gpt-5.6-sol"}
 	prepareCodexModelTestRequest(req, outbound.OutboundTypeOpenAIResponse, zeroFP())
-	if req.ReasoningEffort != "low" {
-		t.Fatalf("expected reasoning.effort=low (minimal remap for gpt-5.6), got %q", req.ReasoningEffort)
+
+	if len(req.Include) != 0 {
+		t.Fatalf("include 归共用准备（reasoning.encrypted_content），本包不该自己加：%v", req.Include)
 	}
-	if req.ReasoningContext != "all_turns" {
-		t.Fatalf("expected reasoning.context=all_turns, got %q", req.ReasoningContext)
+	if req.Store != nil {
+		t.Fatalf("store 归共用准备（强制 false），本包不该自己写：%#v", req.Store)
+	}
+	if req.ServiceTier != nil {
+		t.Fatalf("fast mode 的 service_tier 归共用准备，本包不该自己写：%#v", req.ServiceTier)
+	}
+	if req.ReasoningEffort != "" || req.ReasoningContext != "" {
+		t.Fatalf("reasoning 归一归共用准备，本包不该自己写：effort=%q context=%q", req.ReasoningEffort, req.ReasoningContext)
+	}
+	if req.ParallelToolCalls != nil {
+		t.Fatalf("parallel_tool_calls 归共用准备，本包不该自己写：%#v", req.ParallelToolCalls)
+	}
+	if len(req.ResponsesInputRaw) != 0 {
+		t.Fatalf("history input 归共用准备，本包不该自己合成：%s", req.ResponsesInputRaw)
 	}
 }
 
-func TestPrepareCodexModelTestPreservesExplicitHighEffortForGPT56(t *testing.T) {
-	req := &transformermodel.InternalLLMRequest{
-		Model:            "gpt-5.6-sol",
-		ReasoningEffort:  "high",
-		ReasoningContext: "",
-	}
+// 会话种子仍留在检测侧：一次探针就是一个固定会话（prompt_cache_key + window id +
+// 渠道 profile 的 installation id）。turn metadata 不在这里——共用准备会补。
+func TestPrepareCodexModelTestKeepsSessionSeed(t *testing.T) {
+	req := &transformermodel.InternalLLMRequest{Model: "gpt-5.6-sol"}
 	prepareCodexModelTestRequest(req, outbound.OutboundTypeOpenAIResponse, zeroFP())
-	if req.ReasoningEffort != "high" {
-		t.Fatalf("expected explicit reasoning.effort=high to pass through, got %q", req.ReasoningEffort)
+
+	if req.PromptCacheKey == nil || *req.PromptCacheKey == "" {
+		t.Fatalf("探针必须固定一个会话 id，实际 %#v", req.PromptCacheKey)
 	}
-	if req.ReasoningContext != "all_turns" {
-		t.Fatalf("expected reasoning.context=all_turns, got %q", req.ReasoningContext)
+	if len(req.ClientMetadata) == 0 {
+		t.Fatal("探针必须带会话种子 client_metadata")
 	}
 }
 
-func TestPrepareCodexModelTestContextStillInjectedForNon56Model(t *testing.T) {
-	// A non-5.6 codex model outside the Lite denylist: effort "minimal" is NOT remapped
-	// (only gpt-5.6 has the allow-set restriction), and context is STILL injected because
-	// the Lite header ships for every non-denied codex outbound.
-	req := &transformermodel.InternalLLMRequest{
-		Model:            "gpt-4.1-mini",
-		ReasoningEffort:  "minimal",
-		ReasoningContext: "",
-	}
-	prepareCodexModelTestRequest(req, outbound.OutboundTypeOpenAIResponse, zeroFP())
-	if req.ReasoningEffort != "minimal" {
-		t.Fatalf("expected non-5.6 model to leave minimal effort untouched, got %q", req.ReasoningEffort)
-	}
-}
-
-func TestPrepareCodexModelTestSkipsPairingFieldsForDeniedModel(t *testing.T) {
-	// Ghost-pairing guard on the modeltest path: gpt-5.5 is Lite-denied, so it gets NO
-	// Lite header on the wire and must NOT receive the pairing-only reasoning.context
-	// default either. Its explicit minimal effort also passes through untouched.
-	req := &transformermodel.InternalLLMRequest{
-		Model:            "gpt-5.5",
-		ReasoningEffort:  "minimal",
-		ReasoningContext: "",
-	}
-	prepareCodexModelTestRequest(req, outbound.OutboundTypeOpenAIResponse, zeroFP())
-	if req.ReasoningEffort != "minimal" {
-		t.Fatalf("expected denied model to leave minimal effort untouched, got %q", req.ReasoningEffort)
-	}
-	if req.ReasoningContext != "" {
-		t.Fatalf("expected denied model to skip reasoning.context injection, got %q", req.ReasoningContext)
-	}
-}
-
-func TestPrepareCodexModelTestOverridesIncompatibleClientContext(t *testing.T) {
-	// Lite's hard pairing rule requires all_turns regardless of the downstream client's
-	// preference; forwarding another value would be rejected before inference.
-	req := &transformermodel.InternalLLMRequest{
-		Model:            "gpt-5.6-sol",
-		ReasoningEffort:  "high",
-		ReasoningContext: "client_chosen",
-	}
-	prepareCodexModelTestRequest(req, outbound.OutboundTypeOpenAIResponse, zeroFP())
-	if req.ReasoningContext != "all_turns" {
-		t.Fatalf("expected Lite-compatible reasoning.context, got %q", req.ReasoningContext)
-	}
-}
-
-// Sanity-check the wiring through the channel type branch: a NON-OpenAIResponse channel
-// type returns early from prepareCodexModelTestRequest after the metadata setup, so
-// reasoning normalization must NOT have run. (The header apply is also gated on the
-// channel type via applyHeaderDefaults, so this is consistent: no Lite header on a
-// non-codex channel => no context/effort injection either.)
-func TestPrepareCodexModelTestSkipsReasoningForNonOpenAIResponseChannel(t *testing.T) {
-	req := &transformermodel.InternalLLMRequest{
-		Model:            "gpt-5.6-sol",
-		ReasoningEffort:  "minimal",
-		ReasoningContext: "",
-	}
+// 探针的 Responses 形状只在 codex 出站（type=1）上成立；chat 渠道拿到的是自己的会话
+// 种子，但不注入 responses 专属的 instructions／工具（与共用整形的渠道类型门一致）。
+func TestPrepareCodexModelTestSkipsResponsesShapeForChatChannel(t *testing.T) {
+	req := &transformermodel.InternalLLMRequest{Model: "gpt-5.6-sol"}
 	prepareCodexModelTestRequest(req, outbound.OutboundTypeOpenAIChat, zeroFP())
-	if req.ReasoningContext != "" {
-		t.Fatalf("expected no reasoning.context on a non-codex channel, got %q", req.ReasoningContext)
+
+	if req.PromptCacheKey == nil || *req.PromptCacheKey == "" {
+		t.Fatal("会话种子与渠道类型无关")
 	}
-	// effort also untouched on a non-codex channel: the normalization lives behind the
-	// OpenAIResponse gate in prepareCodexModelTestShape.
-	if req.ReasoningEffort != "minimal" {
-		t.Fatalf("expected no effort remap on a non-codex channel, got %q", req.ReasoningEffort)
+	if req.ResponsesInstructions != nil || len(req.Tools) != 0 || req.ToolChoice != nil {
+		t.Fatalf("chat 渠道不该注入 responses 探针形状：instructions=%#v tools=%d choice=%#v",
+			req.ResponsesInstructions, len(req.Tools), req.ToolChoice)
 	}
 }
 
-// modelTestUsesCodexFingerprint gates whether runOne calls prepareCodexModelTestRequest
-// (which sets reasoning.context=all_turns + normalizes effort). The gate MUST agree with
-// applyHeaderDefaults about whether the Lite header will be added — otherwise the
-// header goes out without its paired body field and the upstream 400s with the same
-// `requires reasoning.context to be all_turns` the relay path used to 400 on.
+// modelTestUsesCodexFingerprint gates whether runOne calls prepareCodexModelTestRequest.
+// The gate MUST agree with applyHeaderDefaults about whether the Lite header will be added
+// — otherwise the header goes out without its paired body fields and the upstream 400s
+// with the same `requires reasoning.context to be all_turns` the relay path used to 400 on.
 //
 // The web UI's "channel test" button defaults to the openai_chat endpoint, NOT
 // openai_responses. applyHeaderDefaults adds the Lite header to a type=1 codex channel
@@ -222,74 +183,5 @@ func TestModelTestUsesCodexFingerprintSkipsNonCodexChannelTypes(t *testing.T) {
 		if got := modelTestUsesCodexFingerprint(ch, "openai_chat"); got {
 			t.Fatalf("channel type %d must NOT use codex fingerprint on openai_chat, got true", chType)
 		}
-	}
-}
-
-// The upstream added a third hard pairing rule to the same Lite header: a request carrying
-// X-OpenAI-Internal-Codex-Responses-Lite: true MUST also set parallel_tool_calls=false,
-// else it is rejected outright:
-//
-//	400 X-OpenAI-Internal-Codex-Responses-Lite requires `parallel_tool_calls` to be false.
-//
-// The modeltest path synthesizes the Lite header via applyCodexHeaderDefaults for every
-// type=1 codex channel on every endpoint (see modelTestUsesCodexFingerprint above), so the
-// paired body field MUST be set too. prepareCodexModelTestShape injects default tools +
-// tool_choice="auto" — without the shared shaper, omitempty would drop parallel_tool_calls
-// and the web "channel test" button 400s the same way the relay path used to 400 on a
-// missing reasoning.context. These tests lock the Ponytail seam: one shared helper
-// (relay.EnsureCodexParallelToolCalls), called by both paths, no duplicated wheel.
-
-func TestPrepareCodexModelTestDefaultsParallelToolCallsFalse(t *testing.T) {
-	req := &transformermodel.InternalLLMRequest{
-		Model: "gpt-5.6-sol",
-	}
-	prepareCodexModelTestRequest(req, outbound.OutboundTypeOpenAIResponse, zeroFP())
-	if req.ParallelToolCalls == nil || *req.ParallelToolCalls != false {
-		t.Fatalf("expected parallel_tool_calls to default to false on default modeltest probe, got %#v", req.ParallelToolCalls)
-	}
-}
-
-// A client that explicitly sent parallel_tool_calls=true under the Lite header MUST be
-// coerced to false by the shared shaper — the upstream demands a single hard value.
-func TestPrepareCodexModelTestOverridesExplicitTrueParallelToolCalls(t *testing.T) {
-	trueVal := true
-	req := &transformermodel.InternalLLMRequest{
-		Model:             "gpt-5.6-sol",
-		ParallelToolCalls: &trueVal,
-	}
-	prepareCodexModelTestRequest(req, outbound.OutboundTypeOpenAIResponse, zeroFP())
-	if req.ParallelToolCalls == nil || *req.ParallelToolCalls != false {
-		t.Fatalf("expected explicit true to be coerced to false, got %#v", req.ParallelToolCalls)
-	}
-}
-
-// A genuine codex CLI already sends parallel_tool_calls=false; echoing that back is what
-// keeps octopus faithful, so an explicit client false MUST survive untouched.
-func TestPrepareCodexModelTestPreservesExplicitFalseParallelToolCalls(t *testing.T) {
-	falseVal := false
-	req := &transformermodel.InternalLLMRequest{
-		Model:             "gpt-5.6-sol",
-		ParallelToolCalls: &falseVal,
-	}
-	prepareCodexModelTestRequest(req, outbound.OutboundTypeOpenAIResponse, zeroFP())
-	if req.ParallelToolCalls == nil || *req.ParallelToolCalls != false {
-		t.Fatalf("expected explicit false to survive, got %#v", req.ParallelToolCalls)
-	}
-}
-
-// Sanity-check the wiring through the channel type branch: a NON-OpenAIResponse channel
-// type returns early from prepareCodexModelTestRequest after the metadata setup, so
-// parallel_tool_calls normalization must NOT have run. (The header apply is also gated on
-// the channel type via applyHeaderDefaults, so this is consistent: no Lite header on a
-// non-codex channel => no parallel_tool_calls injection either.)
-func TestPrepareCodexModelTestSkipsParallelToolCallsForNonOpenAIResponseChannel(t *testing.T) {
-	trueVal := true
-	req := &transformermodel.InternalLLMRequest{
-		Model:             "gpt-5.6-sol",
-		ParallelToolCalls: &trueVal,
-	}
-	prepareCodexModelTestRequest(req, outbound.OutboundTypeOpenAIChat, zeroFP())
-	if req.ParallelToolCalls == nil || *req.ParallelToolCalls != true {
-		t.Fatalf("expected explicit true to survive on a non-codex channel, got %#v", req.ParallelToolCalls)
 	}
 }

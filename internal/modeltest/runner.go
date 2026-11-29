@@ -14,7 +14,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/tmaxmax/go-sse"
-	"github.com/zhizhishu/octopus/internal/client"
 	"github.com/zhizhishu/octopus/internal/helper"
 	dbmodel "github.com/zhizhishu/octopus/internal/model"
 	"github.com/zhizhishu/octopus/internal/modelverify"
@@ -821,8 +820,10 @@ func (r *modelRunner) tryChannel(ctx context.Context, channel *dbmodel.Channel, 
 		return false
 	}
 
-	adapter := modelTestOutboundAdapter(channel.Type, r.request.Endpoint)
-	if adapter == nil {
+	// 出站适配器由共用准备（relay.PrepareProbeOutbound）按请求形态与渠道类型选，这里
+	// 只保留准入：渠道类型本身没有出厂适配器时照旧跳过（U3 第 2 片删掉了本地的
+	// modelTestOutboundAdapter，嵌入那半的选型归共用准备）。
+	if outbound.Get(channel.Type) == nil {
 		r.recordAttempt(channel.ID, 0, channelName, upstreamModel, "", dbmodel.AttemptSkipped, 0, 0, fmt.Sprintf("unsupported channel type: %d", channel.Type))
 		return false
 	}
@@ -840,11 +841,21 @@ func (r *modelRunner) tryChannel(ctx context.Context, channel *dbmodel.Channel, 
 
 	for _, key := range keys {
 		started := time.Now()
-		status, parsed, err := r.testChannelKey(ctx, adapter, channel, key, upstreamModel)
+		status, parsed, err := r.testChannelKey(ctx, channel, key, upstreamModel)
 		duration := int(time.Since(started).Milliseconds())
 		if err == nil {
 			r.succeed(channel, key, upstreamModel, status, duration, parsed)
 			return true
+		}
+		// 本地渠道闸门拒绝（并发位/RPM/TPM 满，见 testChannelKey 的持票段）：一次都
+		// 没发到上游，既不是这把 key 的错，也不是渠道的失败样本——按 Skip 记账，
+		// 并整轮停下。闸门按渠道计数，换下一把 key 照样被拦，所以不走上游 429 的
+		// 换 key 口径。
+		if IsChannelGateBusy(err) {
+			r.recordAttempt(channel.ID, key.ID, channelName, upstreamModel, "", dbmodel.AttemptSkipped, status, duration, err.Error())
+			r.result.Error = err.Error()
+			r.result.StatusCode = status
+			return false
 		}
 		r.recordAttempt(channel.ID, key.ID, channelName, upstreamModel, r.result.UpstreamPath, dbmodel.AttemptFailed, status, duration, err.Error())
 		r.result.Error = err.Error()
@@ -889,7 +900,7 @@ func (r *modelRunner) tryChannelViaRelay(ctx context.Context, channel *dbmodel.C
 	return false
 }
 
-func (r *modelRunner) testChannelKey(ctx context.Context, adapter transformermodel.Outbound, channel *dbmodel.Channel, key dbmodel.ChannelKey, upstreamModel string) (int, *transformermodel.InternalLLMResponse, error) {
+func (r *modelRunner) testChannelKey(ctx context.Context, channel *dbmodel.Channel, key dbmodel.ChannelKey, upstreamModel string) (int, *transformermodel.InternalLLMResponse, error) {
 	internalRequest := r.internalRequest(upstreamModel)
 	// 嵌入探针没有任何 chat 形状：下面的渠道形状分支（思考预算、claude body shape、
 	// responses 强制流式、codex 指纹）对它一律不适用——嵌入请求带 Stream 会被出站
@@ -897,9 +908,11 @@ func (r *modelRunner) testChannelKey(ctx context.Context, adapter transformermod
 	embeddingProbe := internalRequest.IsEmbeddingRequest()
 	// 模型校验探针可自带输出预算，仅在非 Anthropic 渠道覆盖。
 	// Anthropic 渠道保持 claude-cli 的 64000（见 probeMaxTokens 字段注释）。
+	// 真正落值由共用准备完成（relay.ProbeOutboundShape.MaxOutputTokens）：传 0 就是
+	// 不干预，Anthropic 上形状自己的预算因此不会被探针覆盖。
+	probeBudget := 0
 	if r.probeMaxTokens > 0 && channel.Type != outbound.OutboundTypeAnthropic && !embeddingProbe {
-		probeMax := int64(r.probeMaxTokens)
-		internalRequest.MaxTokens = &probeMax
+		probeBudget = r.probeMaxTokens
 	}
 	// 探针索要 extended thinking（签名验真用）。用显式的 enabled 形态：它自洽于
 	// AnthropicThinking 一个字段，不牵连 output_config/effort，也不依赖 1M adaptive
@@ -928,135 +941,111 @@ func (r *modelRunner) testChannelKey(ctx context.Context, adapter transformermod
 	if len(r.probeMessages) > 0 && channel.Type == outbound.OutboundTypeAnthropic {
 		internalRequest.Messages = r.probeMessages
 	}
-	// Mirror production relay (relay.go sets this from the same cloak switch): the
-	// synthetic Claude billing/agent-identity system blocks are injected only when the
-	// channel cloak applies (auto/always). Without this the test always injected them
-	// (zero-value false), so a cloak=never channel's test would send Claude identity the
-	// real relay would strip, and a cloaked channel's test must inject it (the block
-	// strict relays gate on) — so the test faithfully reflects exactly what the upstream
-	// receives in production.
-	internalRequest.TransformOptions.SuppressClaudeIdentity = !shouldApplyChannelCloak(channel.Cloak)
-	// Resolve the channel's fingerprint profile once and feed it to every body-shape
-	// helper so the test's device_id / installation id match the relay forward path
-	// for this channel (test==real-traffic invariant).
+	// 渠道指纹的 profile 只在这里解一次：Codex 探针的 installation id 就取它，与 relay
+	// 转发路径是同一个 channel profile。
 	fp := resolveFingerprint(channel)
 	if channel.Type == outbound.OutboundTypeAnthropic && !embeddingProbe {
 		// Claude model -> Claude Code probe (tools). Gate on the model actually being a
 		// Claude model so a non-Claude model sharing an Anthropic channel is never
-		// touched; codex/gpt models get prepareCodexModelTestRequest instead, other
-		// models get nothing. Simple model-family judgement, no collateral damage.
+		// touched; codex/gpt models get the codex probe shape instead, other models
+		// get nothing. Simple model-family judgement, no collateral damage.
+		//
+		// 第三个参数显式声明「探针是普通客户端」：签名探针会自带 thinking 形状，而共用
+		// 准备用 isNativeAnthropicClaudeShape 判断调用方是不是原生 CLI，光有 thinking
+		// 不算证明；探针的四个工具是探针自己的输入，不能被那条判断连带清掉。
+		// 同一个 helper 可重复调用（已有 tools 就原样返回）。
 		transformermodel.ApplyClaudeCodeFallbackTools(internalRequest, shouldApplyChannelCloak(channel.Cloak), true)
-		if channel.AnthropicContext1M {
-			internalRequest.TransformOptions.AnthropicOneMillionBeta = true
-		}
-		if enabled, err := op.SettingGetBool(dbmodel.SettingKeyAnthropicAutoCacheControl); err == nil {
-			internalRequest.TransformOptions.AnthropicAutoCacheControl = enabled
-		}
-		prepareClaudeOneMillionModelTestShape(internalRequest, r.request, fp)
-		// The outbound for an Anthropic channel is ALWAYS a /v1/messages claude request,
-		// regardless of which inbound test endpoint (anthropic_messages / openai_responses /
-		// openai_chat) the UI picked. The claude-cli body shape was gated on the endpoint
-		// NAME (see internalRequest: max_tokens 64000 / streamed / thinking only for
-		// "anthropic_messages"), so the model-test page — whose default endpoint is
-		// openai_responses — emitted a degraded non-CLI body (max_tokens 8 / no thinking /
-		// stream=false) that strict Claude-Code-gating relays reject as "non-Claude".
-		// Pin the cli body shape by CHANNEL TYPE so the test == relay on every endpoint.
 		if shouldApplyChannelCloak(channel.Cloak) {
-			forceClaudeModelTestBodyShape(internalRequest, r.request, fp)
+			// 检测侧只留探测预算（白名单第 1 条）：Anthropic 渠道按 claude-cli 的
+			// 64000 预算，与测试页选了哪个入站端点无关。thinking / output_config（含
+			// effort）/ context_management / safeguards / metadata.user_id / 流式形态
+			// 全部由共用准备按生产口径补齐（U3 step 4）。
+			maxTokens := int64(anthropicProbeMaxTokens)
+			internalRequest.MaxTokens = &maxTokens
 		}
-	}
-	if channel.Type == outbound.OutboundTypeOpenAIResponse && !embeddingProbe {
-		// Shape lock: a real codex client ALWAYS streams to the upstream, and the relay
-		// forces a streaming upstream for every codex (Responses) channel regardless of
-		// what the client asked (relay.shouldForceOpenAIResponsesStreamUpstream). A
-		// non-stream request to a codex upstream is off-shape and strict relays (the relay)
-		// risk-reject it. Mirror the relay so a channel test is byte-shaped like real codex
-		// traffic — the stream toggle must not be able to send a non-stream request to a
-		// codex upstream (the UI locks the switch for codex channels accordingly).
-		stream := true
-		internalRequest.Stream = &stream
 	}
 	if !embeddingProbe && modelTestUsesCodexFingerprint(channel, r.request.Endpoint) {
 		prepareCodexModelTestRequest(internalRequest, channel.Type, fp)
 	}
 
-	internalRequest.TransformOptions.VerbatimUpstreamURL = channel.Type == outbound.OutboundTypeCustomOpenAIChat
-	outboundRequest, err := adapter.TransformRequest(ctx, internalRequest, modelTestOutboundBaseURL(channel, internalRequest), key.ChannelKey)
-	if err != nil {
-		return 0, nil, fmt.Errorf("build request: %w", err)
-	}
-	if outboundRequest != nil && outboundRequest.URL != nil {
-		r.result.UpstreamPath = outboundRequest.URL.EscapedPath()
-		if r.result.UpstreamPath == "" {
-			r.result.UpstreamPath = outboundRequest.URL.Path
-		}
-	}
-	r.result.IsStream = internalRequest.Stream != nil && *internalRequest.Stream
 	endpoint, err := normalizeEndpoint(r.request.Endpoint)
 	if err != nil {
 		return 0, nil, err
 	}
-	if embeddingProbe {
-		// 生产 applyHeaderDefaults 对嵌入请求提前返回，只补通用 UA，不走
-		// ApplyChannelWireHeaders。能力位放开后 Anthropic/Responses 渠道也能接到
-		// 嵌入；若这里仍套渠道 CLI 身份，检测请求会带上 Originator / Anthropic-Beta，
-		// 和真实转发不一致。
-		relay.ApplyGenericChannelHeaders(outboundRequest, channel)
-	} else {
-		relay.ApplyChannelWireHeaders(outboundRequest, relay.ChannelWireHeaderOptions{
-			Channel:         channel,
-			InboundType:     endpoint.inbound,
-			InternalRequest: internalRequest,
-			ClaudeSessionID: modelTestClaudeSessionID(internalRequest),
-		})
-	}
-	if err := relay.ApplyParamOverride(outboundRequest, channel.ParamOverride); err != nil {
-		return 0, nil, err
-	}
-
-	// ── 让检测请求穿上与真实转发**同一身**出站身份（test == real traffic）────────────────
+	// ── 渠道闸门：同一个发送边界持票（U3 第 3 片）──────────────────────────────
 	//
-	// 为什么必须有这一段：检测的价值前提是"上游看不出这是检测"。而 relay 的发请求路径
-	// （relay.sendRequest）在真正发出前还会做两件按渠道身份决定的事，检测路径原先两件都
-	// 没做：
+	// 独立直测与固定探针不走 relay 的 attempt 循环，这次真实尝试的准入就由本函数
+	// 自己过：与生产同一个闸门、同一个计数点（见 balancer/channel_gate.go），票也由
+	// 这条发送边界全程持有。
 	//
-	//   1. lowercaseAnthropicCLIHeaderNames —— 真 Claude CLI（node/undici）线上发的是全小写的
-	//      `anthropic-beta` / `anthropic-version` / `x-app`，而 Go 的 header.Set 会规范化成
-	//      `Anthropic-Beta`。这个大小写差异本身就是上游可识别的"非 CLI"特征。
-	//   2. channelTLSFace → client.WithTLSFace —— 渠道一旦承诺了 CLI 身份，TLS ClientHello
-	//      （JA3/JA4）也必须是那家的。缺这一步的后果最严重：headers 全说是 codex，握手却是
-	//      标准 Go 的 —— 比完全不伪装更容易被认出来，严格校验来源的渠道会直接拒掉，
-	//      表现为"这个渠道根本检测不了"。
+	//   - 先取票再准备：下面 PrepareProbeOutbound 里的适配器/参数/client 任一构建
+	//     失败、或发送前就取消，都只 Release 未封口的预占（并发位归还，RPM/TPM
+	//     名额按 seq 退还），一次都没出门；
+	//   - 真正发之前才 Seal：字节出门后名额不退，成败/超时都计数；
+	//   - 收尾 defer Release：响应解析完毕、body 关闭、取消、panic 都经过它。
 	//
-	// 注意作用范围：这里只影响**检测/探针**这一次出站，因为本函数是 modeltest 自己的发送
-	// 实现。relay 真实转发字节一个都不动（Shape 铁律）。TLS face 走 context 传递而不是改
-	// client 构造，正是 relay 已有的做法，复用同一条通道 —— 检测与转发因此不可能漂移。
-	relay.LowercaseAnthropicCLIHeaderNames(outboundRequest.Header)
-	clientCtx := outboundRequest.Context()
-	// 生产 outboundTLSFace 对嵌入流量返回空面容。检测路径必须同样留空，
-	// 否则头是通用的、握手却是 claude/codex CLI。
-	if !embeddingProbe {
-		if face := relay.ChannelTLSFace(channel); face != "" {
-			clientCtx = client.WithTLSFace(clientCtx, face)
-			outboundRequest = outboundRequest.WithContext(clientCtx)
+	// 占不到不是渠道故障，而是「此刻发不出去」：返回本包既有的本地限流归因
+	// （ErrChannelGateBusy，状态码沿用 relay channel_rate_limited 的 429），调用方
+	// 按既有排队重试（hlwy／红队）。断路器探测那边因为 probeRequestSent 仍是 false，
+	// 归因落在「没出门」上，不产生渠道失败样本。
+	//
+	// TPM 的估算输入按生产口径取入站原始请求体字节数：探针是合成请求，本来没有
+	// 入站 body（RawInboundBodyBytes 为 0），所以这里不预占输入名额；TPM 上限的判定
+	// 仍看窗口里已有的计量。排队也留在调用方（本边界 maxWait=0，不在这里等）。
+	releaseGate, gateReason := balancer.AdmitChannelGate(ctx, channel.ID, channel.MaxConcurrent, channel.RPMLimit, channel.TPMLimit, 0, 0, nil)
+	if gateReason != "" {
+		if releaseGate != nil {
+			releaseGate.Release()
 		}
+		return http.StatusTooManyRequests, nil, fmt.Errorf("%w：%s", ErrChannelGateBusy, gateReason)
 	}
-
-	client, err := helper.ChannelHttpClientContext(clientCtx, channel)
+	if releaseGate != nil {
+		defer releaseGate.Release()
+	}
+	// ── 出站准备只有一份（U3 第 2 片）────────────────────────────────────────
+	//
+	// 从这里往下不再有检测自己的第二套整装：已解析模型的整形、适配器选择（含嵌入
+	// 分支）、URL/转换、强制流式判定、参数覆盖、wire 头、TLS 面容与直连／代理 client
+	// 全由 relay.PrepareProbeOutbound 用生产同一份实现完成。检测侧只交探针本来就有的
+	// 形状输入（自带输出预算与会话种子维度）；题目、条件观察、判定与诊断留在本包。
+	//
+	// 适配器必须用准备产物里的那一个解码：client 与 header 都是按同一渠道配置选的，
+	// 分开重建就会变成"准备用 A、发送用 B"。
+	//
+	// ProbeOutboundShape 只带预算与会话种子两个维度；探针自己的 instructions／四工具
+	// 留由本包的 prepareCodexModelTestRequest 注入（U3 step 4 已把剩下的重复整形交回
+	// 共用准备，本包不再有第二份 thinking／output_config／context_management／safeguards
+	// 与 codex include／reasoning／history input／turn metadata）。
+	prepared, err := relay.PrepareProbeOutbound(ctx, channel, key, upstreamModel, endpoint.inbound, internalRequest, relay.ProbeOutboundShape{
+		MaxOutputTokens: probeBudget,
+		UserID:          r.request.UserID,
+		APIKeyID:        r.request.APIKeyID,
+	})
 	if err != nil {
 		return 0, nil, err
 	}
+	if prepared.Request != nil && prepared.Request.URL != nil {
+		r.result.UpstreamPath = prepared.Request.URL.EscapedPath()
+		if r.result.UpstreamPath == "" {
+			r.result.UpstreamPath = prepared.Request.URL.Path
+		}
+	}
+	// 实际出站 stream 形态以准备产物为准（生产同一段 decideOutboundUpstreamStream），
+	// 是这台渠道上真正会发出去的流式标记，而不是调用方的原始意图。
+	r.result.IsStream = prepared.Stream
 
-	// 条件观察点：此刻 outboundRequest 已经吸收了参数覆盖、wire header 与 TLS face，
+	// 条件观察点：此刻 prepared.Request 已经吸收了参数覆盖、wire header 与 TLS face，
 	// 正是即将发出的最终请求；proto 与实际出站一致。观察器只经 GetBody 读克隆体，
 	// 不消费 Body，且只有调用方通过 ctx 显式 opt-in 时才读取（无 observer 时连
 	// GetBody 都不碰）。用原始的 Ask ctx，保证 opt-in 沿调用链传递。
-	observeFinalOutboundConditions(ctx, probeProtocolOf(channel.Type), outboundRequest)
+	observeFinalOutboundConditions(ctx, probeProtocolOf(channel.Type), prepared.Request)
 
-	// 从这里往下就是“已经发出去”了：断路器探测的归因靠这个标记区分“渠道没应答”
+	// 字节出门口：封口后 RPM/TPM 名额不再退还（与生产 attempt 的 Seal 同一语义），
+	// 紧接着才是「已经发出去」——断路器探测的归因靠这个标记区分“渠道没应答”
 	// 和我们自己把请求构建坏了（见 modelRunner 的 probeRequestSent 注释）。
+	releaseGate.Seal()
 	r.probeRequestSent = true
-	response, err := helper.DoPreserveMethodRedirect(client, outboundRequest)
+	response, err := helper.DoPreserveMethodRedirect(prepared.HTTPClient, prepared.Request)
 	if err != nil {
 		if r.captureProbeFailure {
 			// 同一字段组的另一半：请求已发出但没拿到响应。只存错误对象，供断路器探测
@@ -1107,10 +1096,10 @@ func (r *modelRunner) testChannelKey(ctx context.Context, adapter transformermod
 	r.lastHeaderFamilies = dbmodel.ClassifyUpstreamHeaderFamilies(response.Header)
 
 	var parsed *transformermodel.InternalLLMResponse
-	if internalRequest.Stream != nil && *internalRequest.Stream {
-		parsed, err = transformModelTestStreamWithEnvelope(ctx, adapter, response, &r.lastStreamEnvelope)
+	if prepared.Stream {
+		parsed, err = transformModelTestStreamWithEnvelope(ctx, prepared.Adapter, response, &r.lastStreamEnvelope)
 	} else {
-		parsed, err = adapter.TransformResponse(ctx, response)
+		parsed, err = prepared.Adapter.TransformResponse(ctx, response)
 	}
 	if err != nil {
 		return response.StatusCode, nil, fmt.Errorf("parse response: %w", err)
@@ -1139,22 +1128,6 @@ func (r *modelRunner) testChannelKey(ctx context.Context, adapter transformermod
 	return response.StatusCode, parsed, nil
 }
 
-func modelTestOutboundBaseURL(channel *dbmodel.Channel, internalRequest *transformermodel.InternalLLMRequest) string {
-	if channel == nil {
-		return ""
-	}
-	// 与生产 relay.outboundBaseURL 对齐：type 6 的地址是最终地址，
-	// 嵌入请求只在嵌入路径是绝对网址时改用那条地址。
-	if channel.Type == outbound.OutboundTypeCustomOpenAIChat {
-		embedding := internalRequest != nil && internalRequest.IsEmbeddingRequest()
-		return channel.VerbatimRequestBaseURL(embedding)
-	}
-	if internalRequest != nil && internalRequest.IsEmbeddingRequest() {
-		return channel.GetOpenAIEmbeddingsBaseUrl()
-	}
-	return channel.GetBaseUrl()
-}
-
 // isEmbeddingTestEndpoint 判断端点名是否为嵌入端点。空值按默认端点（openai_chat）
 // 处理，与 NewProbeSender 的默认语义一致。
 func isEmbeddingTestEndpoint(endpoint string) bool {
@@ -1163,30 +1136,6 @@ func isEmbeddingTestEndpoint(endpoint string) bool {
 		return false
 	}
 	return normalized.name == embeddingTestEndpointName
-}
-
-// modelTestOutboundAdapter 选出本次渠道检测/探针的出站适配器。
-//
-// 与 relay 侧同理：嵌入流量永远走通用 EmbeddingOutbound。它的报文只有
-// model/input/dimensions/encoding_format/user 五个字段，任何 OpenAI 兼容上游都吃这一套。
-// 渠道类型决定"能接什么"，不决定"嵌入报文长什么样"。
-//
-// 存量之所以没暴雷，是因为 EmbeddingChannelTypes 只有 OpenAIEmbedding，嵌入渠道必然是
-// type 5，outbound.Get(5) 正好拿到 EmbeddingOutbound。一旦放开能力位，这个巧合就没了：
-// Responses 渠道勾上 embeddings 后测嵌入端点，adapter 还是 ResponseOutbound，会拿嵌入请求
-// 去序列化成 responses body。
-//
-// 渠道类型本身没有出厂适配器时（outbound.Get 返回 nil）原样返回 nil，让调用点既有的
-// "unsupported channel type" 跳过逻辑继续生效。
-func modelTestOutboundAdapter(channelType outbound.OutboundType, endpoint string) transformermodel.Outbound {
-	adapter := outbound.Get(channelType)
-	if adapter == nil || !isEmbeddingTestEndpoint(endpoint) {
-		return adapter
-	}
-	if embeddingAdapter := outbound.Get(outbound.OutboundTypeOpenAIEmbedding); embeddingAdapter != nil {
-		return embeddingAdapter
-	}
-	return adapter
 }
 
 func (r *modelRunner) internalRequest(upstreamModel string) *transformermodel.InternalLLMRequest {
@@ -1261,27 +1210,15 @@ func (r *modelRunner) internalRequest(upstreamModel string) *transformermodel.In
 		Stream:       &stream,
 		RawAPIFormat: endpoint.apiFormat,
 	}
-	if endpoint.name == "anthropic_messages" {
-		if transformermodel.AnthropicModelWantsOneMillionBeta(upstreamModel) || transformermodel.AnthropicModelWantsOneMillionBeta(r.result.RequestModel) {
-			internalRequest.TransformOptions.AnthropicOneMillionBeta = true
-		} else if !r.probeThinking {
-			// Genuine claude-cli always carries an explicit thinking object; on a plain
-			// (non-1M / non-adaptive) turn it is {"type":"disabled"}. Sending no thinking
-			// field at all is a non-CLI tell, so set it to match real traffic. (The 1M
-			// path sets adaptive thinking via prepareClaudeOneMillionModelTestShape.)
-			//
-			// probeThinking 为真时故意留空，由 testChannelKey 补上 enabled 形态。
-			// 前提：该标志只在 Anthropic **渠道**上被置真（签名探针按 Protocol() 把关），
-			// 所以这里不必再判渠道——入站端点是 anthropic_messages 但渠道是别家时，
-			// 标志恒为假，走的仍是下面这条 disabled 路径。
-			//
-			// 「不思考」的写法按模型取（transformermodel.ClaudeThinkingOff）：opus-5-5 /
-			// sonnet-5-5 等不能关思考的模型收到 disabled 一律 400，改发 -p 画像
-			// adaptive+display omitted+effort low（真 CLI 从不发 between_tools）；
-			// 其余模型仍是原来的 {"type":"disabled"}，形状不变。
-			internalRequest.AnthropicThinking, internalRequest.AnthropicOutputConfig = transformermodel.ClaudeThinkingOff(upstreamModel)
-		}
+	if endpoint.name == "anthropic_messages" &&
+		(transformermodel.AnthropicModelWantsOneMillionBeta(upstreamModel) || transformermodel.AnthropicModelWantsOneMillionBeta(r.result.RequestModel)) {
+		// 1M 是探针自己索要的 beta（检测请求没有入站 anthropic-beta 头可继承）；渠道侧
+		// 的 AnthropicContext1M 由共用准备按生产口径补，这里不重复。
+		internalRequest.TransformOptions.AnthropicOneMillionBeta = true
 	}
+	// thinking / output_config 故意留空：探测请求在这里只交题面、预算和流式意图，
+	// 「不思考」或「默认思考强度」的写法由共用准备按生产口径落（U3 step 4）。
+	// 签名探针要的思考形状是它自己的输入，由 testChannelKey 补。
 	return internalRequest
 }
 
@@ -1416,15 +1353,6 @@ func shouldApplyChannelCloak(cloak dbmodel.ChannelCloak) bool {
 	return relay.ShouldApplyChannelCloak(cloak)
 }
 
-func modelTestClaudeSessionID(internalRequest *transformermodel.InternalLLMRequest) string {
-	if internalRequest != nil && internalRequest.PromptCacheKey != nil {
-		if value := strings.TrimSpace(*internalRequest.PromptCacheKey); value != "" {
-			return value
-		}
-	}
-	return uuid.NewString()
-}
-
 func modelTestUsesCodexFingerprint(channel *dbmodel.Channel, endpointName string) bool {
 	if channel == nil || !shouldApplyChannelCloak(channel.Cloak) {
 		return false
@@ -1453,10 +1381,19 @@ func modelTestUsesCodexFingerprint(channel *dbmodel.Channel, endpointName string
 	}
 }
 
+// prepareCodexModelTestRequest 只补探针自己的 Codex 形状输入。检测侧留的是探针本来就有的
+// 东西：会话种子（prompt_cache_key + window id + installation id）和它自己的
+// instructions／四工具／tool_choice。include、store、fast mode、默认与归一后的思考强度、
+// reasoning.context、parallel_tool_calls、history input、turn metadata 全部由共用准备
+// （relay.PrepareProbeOutbound → applyResolvedModelOutboundShaping →
+// relay.prepareCodexRequestShape）按生产口径补齐，这里不再有第二份（U3 step 4）。
 func prepareCodexModelTestRequest(req *transformermodel.InternalLLMRequest, channelType outbound.OutboundType, fp resolvedFingerprint) {
 	if req == nil {
 		return
 	}
+	// 会话种子：一次探针就是一个固定会话，prompt_cache_key 与 window id 同源，installation
+	// id 取渠道 profile（与 relay 转发路径是同一个设备）。turn metadata 不在本地拼——
+	// 共用准备会给缺失项补上真 codex serde 键序的那一份。
 	sessionID := ""
 	if req.PromptCacheKey != nil {
 		sessionID = strings.TrimSpace(*req.PromptCacheKey)
@@ -1469,7 +1406,6 @@ func prepareCodexModelTestRequest(req *transformermodel.InternalLLMRequest, chan
 		metadata := map[string]any{
 			"x-codex-installation-id": fp.CodexInstallationID(),
 			"x-codex-window-id":       sessionID + ":0",
-			"x-codex-turn-metadata":   codexModelTestTurnMetadata(sessionID, fp.CodexInstallationID()),
 		}
 		req.ClientMetadata, _ = json.Marshal(metadata)
 	}
@@ -1479,160 +1415,30 @@ func prepareCodexModelTestRequest(req *transformermodel.InternalLLMRequest, chan
 	prepareCodexModelTestShape(req)
 }
 
-func prepareClaudeOneMillionModelTestShape(req *transformermodel.InternalLLMRequest, request dbmodel.ModelTestRequest, fp resolvedFingerprint) {
-	if req == nil || !transformermodel.AnthropicRequestWantsOneMillionBeta(req) {
-		return
-	}
-	maxTokens := int64(64000)
-	req.MaxTokens = &maxTokens
-	// Same rule and model guards as the relay forward path (client wins, fill only when the
-	// test request carries no thinking choice), so a channel test matches real traffic.
-	// context_management mirrors the relay's 补齐 Claude CLI 请求字段 switch, and like there it
-	// is only added while thinking is on (clear_thinking 400s otherwise).
-	if filled, _ := transformermodel.ApplyClaudeDefaultEffort(req, relay.ClaudeDefaultEffortSetting()); filled != "" &&
-		len(req.AnthropicContextManagement) == 0 && settingBool(dbmodel.SettingKeyRelayClaudeCLIShapeKeys, true) {
-		req.AnthropicContextManagement = json.RawMessage(`{"edits":[{"type":"clear_thinking_20251015","keep":"all"}]}`)
-	}
-	sessionID := ""
-	if req.PromptCacheKey != nil {
-		sessionID = strings.TrimSpace(*req.PromptCacheKey)
-	}
-	if sessionID == "" {
-		sessionID = uuid.NewSHA1(uuid.NameSpaceOID, []byte("octopus:claude-1m:model-test:"+fmt.Sprintf("user=%d|api_key=%d|model=%s", request.UserID, request.APIKeyID, req.Model))).String()
-		req.PromptCacheKey = &sessionID
-	}
-	if !modelTestMessagesContainInstruction(req.Messages) {
-		content := "You are a Claude agent, built on Anthropic's Claude Agent SDK."
-		req.Messages = append([]transformermodel.Message{{
-			Role: "system",
-			Content: transformermodel.MessageContent{
-				Content: &content,
-			},
-		}}, req.Messages...)
-	}
-	if req.Metadata == nil {
-		req.Metadata = map[string]string{}
-	}
-	if strings.TrimSpace(req.Metadata["user_id"]) == "" {
-		// Same shared builder AND the same device id the relay forward path would use for
-		// THIS channel's profile (fp.claudeDeviceID) so a channel test's metadata.user_id
-		// is byte-for-byte identical to real traffic — one device, not a per-test one.
-		req.Metadata["user_id"] = transformermodel.BuildClaudeMetadataUserID(fp.ClaudeDeviceID(), sessionID)
-	}
-}
-
-// forceClaudeModelTestBodyShape pins the genuine claude-cli body shape for a cloaked
-// Anthropic channel test irrespective of the inbound test endpoint: 64000 max_tokens
-// (a tiny 8 is a glaring non-CLI tell), streamed, an explicit thinking object, and a
-// body metadata.user_id. prepareClaudeOneMillionModelTestShape already sets
-// max_tokens/adaptive-thinking/metadata for 1M channels; this additionally pins stream
-// (the residual 1M divergence on non-anthropic endpoints) and covers plain (non-1M)
-// claude channels, mirroring the relay forward path (ensureClaudeMetadataUserID + the
-// client's native cli body) so a channel/model test is byte-shaped like real traffic
-// no matter which endpoint the UI selected. Gated on cloak by the caller, exactly like
-// the relay's own fingerprint injection.
-func forceClaudeModelTestBodyShape(req *transformermodel.InternalLLMRequest, request dbmodel.ModelTestRequest, fp resolvedFingerprint) {
+// prepareCodexModelTestShape 只落探针自己的 Responses 形状：自己的 instructions、精确
+// 四个工具、tool_choice=auto。其余 codex body 整形同样归共用准备。
+func prepareCodexModelTestShape(req *transformermodel.InternalLLMRequest) {
 	if req == nil {
 		return
 	}
-	maxTokens := int64(64000)
-	req.MaxTokens = &maxTokens
-	// Shape lock: a real claude-cli ALWAYS streams, and the relay forces a streaming
-	// upstream for cloaked Anthropic channels regardless of the client's stream flag
-	// (relay.shouldForceAnthropicStreamUpstream) — strict relays (the relay) risk-reject a
-	// non-stream request on gated models (opus). This helper is already gated on cloak by
-	// the caller, so mirror the relay unconditionally here (the UI locks the stream switch
-	// for cloaked claude channels accordingly).
-	stream := true
-	req.Stream = &stream
-	// Genuine claude-cli always carries an explicit thinking object; on a plain turn it
-	// is {"type":"disabled"}. The 1M path may already have set adaptive thinking
-	// (AdaptiveThinking), so only fill the default when neither is present.
-	// The "off" spelling follows the model (transformermodel.ClaudeThinkingOff): disabled where
-	// accepted (unchanged shape); adaptive+omitted+low where disabled 400s (CLI /-p form).
-	if len(req.AnthropicThinking) == 0 && !req.AdaptiveThinking {
-		thinking, outputConfig := transformermodel.ClaudeThinkingOff(req.Model)
-		req.AnthropicThinking = thinking
-		if len(outputConfig) > 0 && len(req.AnthropicOutputConfig) == 0 {
-			req.AnthropicOutputConfig = outputConfig
-		}
-	}
-	sessionID := ""
-	if req.PromptCacheKey != nil {
-		sessionID = strings.TrimSpace(*req.PromptCacheKey)
-	}
-	if sessionID == "" {
-		sessionID = uuid.NewSHA1(uuid.NameSpaceOID, []byte("octopus:claude:model-test:"+fmt.Sprintf("user=%d|api_key=%d|model=%s", request.UserID, request.APIKeyID, req.Model))).String()
-		req.PromptCacheKey = &sessionID
-	}
-	if req.Metadata == nil {
-		req.Metadata = map[string]string{}
-	}
-	if strings.TrimSpace(req.Metadata["user_id"]) == "" {
-		// Same shared builder + the device id the relay forward path would use for THIS
-		// channel's profile (fp.claudeDeviceID / model.BuildClaudeMetadataUserID) so the
-		// test's metadata.user_id is byte-for-byte what real claude traffic sends.
-		req.Metadata["user_id"] = transformermodel.BuildClaudeMetadataUserID(fp.ClaudeDeviceID(), sessionID)
-	}
-}
-
-func prepareCodexModelTestShape(req *transformermodel.InternalLLMRequest) {
-	addCodexModelTestInclude(req)
-	if req.Store == nil {
-		store := false
-		req.Store = &store
-	}
-	if settingBool(dbmodel.SettingKeyCodexFastMode, false) && (req.ServiceTier == nil || strings.TrimSpace(*req.ServiceTier) == "") {
-		tier := "priority"
-		req.ServiceTier = &tier
-	}
+	// 探针的 instructions 走显式的顶层 ResponsesInstructions，而不是合成一条 system 消息：
+	// 共用准备里的 codex 整形（relay.prepareCodexRequestShape）把「raw input 已是 codex
+	// 形状 + Messages 里带 instruction」判成客户端自包含请求，会按真 CLI 口径把 Messages
+	// 派生的 instructions/tools 抑制掉；探针的四个工具是顶层 req.Tools，不是派生量，不能
+	// 被那条抑制连带清掉（U1 基线：cloaked codex 探针带自己的 instructions 与精确四个
+	// 工具）。Responses 协议本来就允许把 instructions 显式放在顶层。
 	if req.ResponsesInstructions == nil && !modelTestMessagesContainInstruction(req.Messages) {
-		content := defaultCodexInstructions
-		req.Messages = append([]transformermodel.Message{{
-			Role: "system",
-			Content: transformermodel.MessageContent{
-				Content: &content,
-			},
-		}}, req.Messages...)
+		instructions := defaultCodexInstructions
+		req.ResponsesInstructions = &instructions
 	}
 	if len(req.Tools) == 0 && len(req.ResponsesToolsRaw) == 0 {
 		req.Tools = defaultCodexModelTestTools()
 	}
+	// tool_choice 还是探针自己的：真 codex CLI 会在顶层带它，而探针没有客户端可以继承。
 	if req.ToolChoice == nil && len(req.ResponsesToolChoiceRaw) == 0 && len(req.Tools) > 0 {
 		choice := "auto"
 		req.ToolChoice = &transformermodel.ToolChoice{ToolChoice: &choice}
 	}
-	if len(req.ResponsesInputRaw) == 0 {
-		req.ResponsesInputRaw = synthesizeCodexModelTestInput(req.Messages)
-	}
-	// Run the SAME codex reasoning normalization the relay forward path runs. The modeltest
-	// path also injects X-Openai-Internal-Codex-Responses-Lite via applyCodexHeaderDefaults
-	// (runner.go applyHeaderDefaults case OutboundTypeOpenAIResponse), so the upstream
-	// applies the same body-field pairing rule and would otherwise 400 the probe with the
-	// same `requires reasoning.context to be all_turns` / `level "minimal" not supported`
-	// the relay path used to 400 on. Without this the web "channel test" button 400s even
-	// when the real relay path is fixed. Placed AFTER the FastMode default above so it
-	// never gets overwritten, and after input synthesis so a synthesized input cannot
-	// accidentally clear what these set.
-	relay.NormalizeCodexReasoningEffort(req)
-	relay.EnsureCodexReasoningContext(req)
-	// parallel_tool_calls MUST be forced to false too: the upstream added a third
-	// hard pairing rule to the same Lite header, rejecting any request that omits
-	// it or sends true with `requires parallel_tool_calls to be false`. The default
-	// tools injected above plus tool_choice="auto" mean omitempty would otherwise
-	// drop the field and the probe 400s the same way the relay path used to 400 on
-	// before the fix. Run the SAME shared shaper (Ponytail: one canonical seam, no
-	// duplicated wheel here) — never hand-roll a second copy.
-	relay.EnsureCodexParallelToolCalls(req)
-}
-
-func addCodexModelTestInclude(req *transformermodel.InternalLLMRequest) {
-	for _, item := range req.Include {
-		if strings.EqualFold(strings.TrimSpace(item), "reasoning.encrypted_content") {
-			return
-		}
-	}
-	req.Include = append(req.Include, "reasoning.encrypted_content")
 }
 
 func modelTestMessagesContainInstruction(messages []transformermodel.Message) bool {
@@ -1665,84 +1471,6 @@ func codexModelTestTool(name, description, parameters string) transformermodel.T
 			Strict:      &strict,
 		},
 	}
-}
-
-func synthesizeCodexModelTestInput(messages []transformermodel.Message) json.RawMessage {
-	items := make([]map[string]any, 0, len(messages))
-	for _, msg := range messages {
-		role := strings.TrimSpace(msg.Role)
-		if role == "system" || role == "developer" {
-			continue
-		}
-		text := strings.TrimSpace(messageText(&msg))
-		if text == "" {
-			continue
-		}
-		if role == "" || role == "tool" || role == "function" {
-			role = "user"
-		}
-		contentType := "input_text"
-		if role == "assistant" {
-			contentType = "output_text"
-		}
-		items = append(items, map[string]any{
-			"type": "message",
-			"role": role,
-			"content": []map[string]any{{
-				"type": contentType,
-				"text": text,
-			}},
-		})
-	}
-	if len(items) == 0 {
-		return nil
-	}
-	raw, err := json.Marshal(items)
-	if err != nil {
-		return nil
-	}
-	return raw
-}
-
-func codexModelTestTurnMetadata(sessionID, installationID string) string {
-	// Same shared helper the relay forward path uses, so a channel test's codex
-	// turn-metadata is byte-shape-identical to real traffic (real serde key order, no
-	// workspaces for a synthesized identity).
-	return transformermodel.BuildCodexTurnMetadata(
-		installationID, sessionID, uuid.NewString(), transformermodel.CodexDefaultSandbox, time.Now().UnixMilli(),
-	)
-}
-
-func settingString(key dbmodel.SettingKey, fallback string) string {
-	value, err := op.SettingGetString(key)
-	if err != nil {
-		return fallback
-	}
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return fallback
-	}
-	// KNOWN HARMLESS RESIDUE: these two legacy read-time overrides are now dead code —
-	// op.settingLegacyDefaultUpgrades converges 2.1.126 / 0.81.0 to the current default
-	// in the DB at startup, so the cache never holds them here. They are intentionally
-	// left in place (they read the SAME converged cache the relay path does, so the two
-	// paths cannot diverge). The relay copy of settingString dropped them; this copy is
-	// kept unchanged to keep the diff scoped.
-	if key == dbmodel.SettingKeyClaudeHeaderUserAgent && value == "claude-cli/2.1.126 (external, claude-vscode, agent-sdk/0.2.126)" {
-		return fallback
-	}
-	if key == dbmodel.SettingKeyClaudeHeaderPackage && value == "0.81.0" {
-		return fallback
-	}
-	return value
-}
-
-func settingBool(key dbmodel.SettingKey, fallback bool) bool {
-	value, err := op.SettingGetBool(key)
-	if err != nil {
-		return fallback
-	}
-	return value
 }
 
 func upstreamErrorSummary(body []byte) (string, string) {
