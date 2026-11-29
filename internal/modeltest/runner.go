@@ -987,6 +987,36 @@ func (r *modelRunner) testChannelKey(ctx context.Context, channel *dbmodel.Chann
 	if err != nil {
 		return 0, nil, err
 	}
+	// ── 渠道闸门：同一个发送边界持票（U3 第 3 片）──────────────────────────────
+	//
+	// 独立直测与固定探针不走 relay 的 attempt 循环，这次真实尝试的准入就由本函数
+	// 自己过：与生产同一个闸门、同一个计数点（见 balancer/channel_gate.go），票也由
+	// 这条发送边界全程持有。
+	//
+	//   - 先取票再准备：下面 PrepareProbeOutbound 里的适配器/参数/client 任一构建
+	//     失败、或发送前就取消，都只 Release 未封口的预占（并发位归还，RPM/TPM
+	//     名额按 seq 退还），一次都没出门；
+	//   - 真正发之前才 Seal：字节出门后名额不退，成败/超时都计数；
+	//   - 收尾 defer Release：响应解析完毕、body 关闭、取消、panic 都经过它。
+	//
+	// 占不到不是渠道故障，而是「此刻发不出去」：返回本包既有的本地限流归因
+	// （ErrChannelGateBusy，状态码沿用 relay channel_rate_limited 的 429），调用方
+	// 按既有排队重试（hlwy／红队）。断路器探测那边因为 probeRequestSent 仍是 false，
+	// 归因落在「没出门」上，不产生渠道失败样本。
+	//
+	// TPM 的估算输入按生产口径取入站原始请求体字节数：探针是合成请求，本来没有
+	// 入站 body（RawInboundBodyBytes 为 0），所以这里不预占输入名额；TPM 上限的判定
+	// 仍看窗口里已有的计量。排队也留在调用方（本边界 maxWait=0，不在这里等）。
+	releaseGate, gateReason := balancer.AdmitChannelGate(ctx, channel.ID, channel.MaxConcurrent, channel.RPMLimit, channel.TPMLimit, 0, 0, nil)
+	if gateReason != "" {
+		if releaseGate != nil {
+			releaseGate.Release()
+		}
+		return http.StatusTooManyRequests, nil, fmt.Errorf("%w：%s", ErrChannelGateBusy, gateReason)
+	}
+	if releaseGate != nil {
+		defer releaseGate.Release()
+	}
 	// ── 出站准备只有一份（U3 第 2 片）────────────────────────────────────────
 	//
 	// 从这里往下不再有检测自己的第二套整装：已解析模型的整形、适配器选择（含嵌入
@@ -1023,8 +1053,10 @@ func (r *modelRunner) testChannelKey(ctx context.Context, channel *dbmodel.Chann
 	// GetBody 都不碰）。用原始的 Ask ctx，保证 opt-in 沿调用链传递。
 	observeFinalOutboundConditions(ctx, probeProtocolOf(channel.Type), prepared.Request)
 
-	// 从这里往下就是“已经发出去”了：断路器探测的归因靠这个标记区分“渠道没应答”
+	// 字节出门口：封口后 RPM/TPM 名额不再退还（与生产 attempt 的 Seal 同一语义），
+	// 紧接着才是「已经发出去」——断路器探测的归因靠这个标记区分“渠道没应答”
 	// 和我们自己把请求构建坏了（见 modelRunner 的 probeRequestSent 注释）。
+	releaseGate.Seal()
 	r.probeRequestSent = true
 	response, err := helper.DoPreserveMethodRedirect(prepared.HTTPClient, prepared.Request)
 	if err != nil {
