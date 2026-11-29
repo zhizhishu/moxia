@@ -296,11 +296,13 @@ runIterator:
 				finish := balancer.BeginRuntimeAttempt(channel.ID, usedKey.ID, item.ModelName)
 				defer finish()
 				// 闸门位与在途位分开释放（两者都幂等）：成功/失败/panic 都会经这里。
+				// 封口不在这里拍板：票随这次调用一起交给 videoForward，由它在上游 URL/body/头/
+				// HTTP client 全部构造成功、紧贴真实 Do 之前封口（本地构造失败＝零业务出站，
+				// 上面的 Release 按 seq 退还 RPM/TPM 预占，成败/超时/真派发的 4xx/5xx 才计一次）。
 				if releaseGate != nil {
 					defer releaseGate.Release()
-					releaseGate.Seal() // 这些协议的准入与发送之间无实质失败分支：就地封口，成败/超时都计数（feat/rpm-tpm）
 				}
-				return videoForward(ctx, c, http.MethodPost, videoUpstreamPathForChannel(channel, mediaKind, "", false), payload, item.ModelName, channel, usedKey.ChannelKey, metrics.bodyLog())
+				return videoForward(ctx, c, http.MethodPost, videoUpstreamPathForChannel(channel, mediaKind, "", false), payload, item.ModelName, channel, usedKey.ChannelKey, metrics.bodyLog(), releaseGate)
 			}()
 			usedAt := time.Now().Unix()
 
@@ -450,7 +452,19 @@ func VideoPollHandler(c *gin.Context) {
 	bindPassthroughIdentity(c, entry.requestModel, &metrics.passthroughIdentityEvidence)
 	metrics.debug.target(channel, entry.channelKeyID)
 
-	statusCode, body, upstreamCT, fwdErr := videoForward(ctx, c, http.MethodGet, videoUpstreamPathForChannel(channel, entry.mediaKind, taskID, false), nil, entry.model, channel, channelKey, nil)
+	// U4 §3：客户端触发的远端状态读取也是一次真实上游尝试，远端读取占一票。归属已按任务
+	// 记录绑定到实际渠道/Key，票就记在这条渠道上；读没有模型输入 → TPM 估算 0。
+	// 封口在 videoForward 紧贴真实 Do 处：上面任何本地构造失败都保持未封口，收尾的 Release
+	// 退还预占（零用量）；真派发的失败只计这一次，breaker 判定不动（读路径本来就不记）。
+	readTicket, gateReason := admitVideoReadTicket(ctx, channel)
+	if gateReason != "" {
+		metrics.Save(ctx, false, videoReadGateRejectedError(gateReason), nil)
+		writeVideoReadGateRejected(c)
+		return
+	}
+	defer readTicket.Release()
+
+	statusCode, body, upstreamCT, fwdErr := videoForward(ctx, c, http.MethodGet, videoUpstreamPathForChannel(channel, entry.mediaKind, taskID, false), nil, entry.model, channel, channelKey, nil, readTicket)
 	if fwdErr != nil {
 		metrics.Save(ctx, false, fwdErr, nil)
 		status, code, message := relayErrorResponse(fwdErr, attemptSecretValues(channel, channelKey)...)
@@ -493,7 +507,19 @@ func VideoContentHandler(c *gin.Context) {
 	bindPassthroughIdentity(c, entry.requestModel, &metrics.passthroughIdentityEvidence)
 	metrics.debug.target(channel, entry.channelKeyID)
 
-	statusCode, fwdErr := videoForwardContent(ctx, c, videoUpstreamPathForChannel(channel, entry.mediaKind, taskID, true), channel, channelKey)
+	// U4 §3：取成品同样是一次真实上游尝试（远端读取占一票，无模型输入 → TPM 0）。
+	// 这是**有限并发下载**：票在响应头到达时仍持有，只有这条流真正收尾才释放——
+	// 收尾点就是本函数的返回，它在 videoForwardContent 里的 defer Body.Close 之后
+	// （正常读完、复制出错、客户端取消关流三种终态都走同一条路）。
+	readTicket, gateReason := admitVideoReadTicket(ctx, channel)
+	if gateReason != "" {
+		metrics.Save(ctx, false, videoReadGateRejectedError(gateReason), nil)
+		writeVideoReadGateRejected(c)
+		return
+	}
+	defer readTicket.Release()
+
+	statusCode, fwdErr := videoForwardContent(ctx, c, videoUpstreamPathForChannel(channel, entry.mediaKind, taskID, true), channel, channelKey, readTicket)
 	if fwdErr != nil {
 		metrics.Save(ctx, false, fwdErr, nil)
 		status, code, message := relayErrorResponse(fwdErr, attemptSecretValues(channel, channelKey)...)
@@ -542,12 +568,63 @@ func videoTaskRelayTarget(c *gin.Context, ctx context.Context, taskID string) (v
 	return entry, channel, channelKey, true
 }
 
+// gateTicketOf 取「可选票」参数里的那一张：videoForward / videoForwardContent /
+// midjourneyForward 是多条路径共用的转发 helper，所以票做成可选参数；不传等价于 nil，
+// sealGateAdmissionBeforeSend 与 GateAdmission.Seal 本身都 nil 安全。
+//
+// U4 §3 之后视频的三条远端读取（客户端状态查询、客户端取成品、后台轮询）都自己带票；
+// 只查本地库的入口（如 listVideoTasks）从头到尾不取票，也就不传。
+func gateTicketOf(gate []*balancer.GateAdmission) *balancer.GateAdmission {
+	if len(gate) == 0 {
+		return nil
+	}
+	return gate[0]
+}
+
+// admitVideoReadTicket 为一次**远端读取**（客户端触发的状态/成品查询、后台轮询）占一张渠道闸门票。
+//
+// 为什么读也要票：feat/rpm-tpm 的计数单位是「实际出站尝试」，而视频状态查询与取成品此前完全
+// 不进闸——上游真实看到的读取频率比本地计数高，渠道 RPM/并发上限对这条路径是失真的。
+// 归属已经按任务记录绑定到实际渠道/Key（videoTaskRelayTarget / VideoTaskPollStatus），票就记在
+// 这条渠道上；读取没有入站模型输入，TPM 估算恒为 0。
+//
+// maxWait=0：读路径没有候选轮换，占不到就各走各的终态（客户端 429、后台延后一轮），绝不在
+// handler 里排队——一个慢渠道会把所有在途任务的查询一起拖成阻塞点。
+// 返回的 reason 非空表示这张票没拿到（一个字节都没发上游）；ticket 非 nil 时调用方负责 Release。
+func admitVideoReadTicket(ctx context.Context, channel *model.Channel) (*balancer.GateAdmission, string) {
+	if channel == nil || channel.ID <= 0 {
+		return nil, ""
+	}
+	return balancer.AdmitChannelGate(ctx, channel.ID, channel.MaxConcurrent, channel.RPMLimit, channel.TPMLimit, 0, 0, func() bool {
+		return ctx != nil && ctx.Err() != nil
+	})
+}
+
+// videoReadGateRejectedError 把「读路径在本地闸门被拒」说成一条错误：上游一个字节也没收到。
+//
+// 两个消费者对它的处理刻意不同，但都沿用各自原有的语义：客户端路径落一条失败日志后回
+// 429（见 writeVideoReadGateRejected）；后台轮询把它当可恢复错误，本轮跳过、下一轮再问，
+// 绝不把一条健康任务判失败。
+func videoReadGateRejectedError(gateReason string) error {
+	return fmt.Errorf("channel gate: video read rejected (%s), no upstream read was sent", gateReason)
+}
+
+// writeVideoReadGateRejected 写视频读路径的闸门终态：与视频创建「整轮候选全被拒」同一条
+// 客户端错误协议（429 channel_rate_limited + 固定 Retry-After），客户端只需按同一个码重试。
+func writeVideoReadGateRejected(c *gin.Context) {
+	c.Header("Retry-After", strconv.Itoa(channelRateLimitedRetryAfterSeconds))
+	resp.ErrorWithCode(c, http.StatusTooManyRequests, channelRateLimitedCode, channelRateLimitedMessage)
+}
+
 // videoForward builds and sends a single upstream request (POST create or GET
 // poll), buffering the small JSON response so the caller can inspect it (to
 // record task ownership) before writing it downstream. It reuses the shared
 // image/raw helpers for auth headers and the channel HTTP client.
 // bodyLog 非 nil 时（视频创建）记录真实出站请求体快照；轮询是无 body 的 GET，传 nil。
-func videoForward(ctx context.Context, c *gin.Context, method, upstreamPath string, payload map[string]any, actualModel string, channel *model.Channel, channelKey string, bodyLog *upstreamBodyLog) (int, []byte, string, error) {
+// gate 是最多一张的渠道闸门票：视频创建与客户端状态查询都把调用方持有的票传进来，
+// 封口点就在这里、紧贴真实 Do（sealGateAdmissionBeforeSend）。U4 §3 之后已没有「远端读取
+// 不带票」的调用点；参数仍保持可选（不传等价于 nil），只查本地库的路径与单测不需要造票。
+func videoForward(ctx context.Context, c *gin.Context, method, upstreamPath string, payload map[string]any, actualModel string, channel *model.Channel, channelKey string, bodyLog *upstreamBodyLog, gate ...*balancer.GateAdmission) (int, []byte, string, error) {
 	targetURL, err := openAIUpstreamURL(channel, upstreamPath)
 	if err != nil {
 		return 0, nil, "", fmt.Errorf("failed to build video url: %w", err)
@@ -591,6 +668,10 @@ func videoForward(ctx context.Context, c *gin.Context, method, upstreamPath stri
 		return 0, nil, "", err
 	}
 	debugCall := debugBegin(req)
+	// 字节出门口：上游 URL/查询参数、body、头、HTTP client 全部构造成功，下面这一下就是
+	// 真实 Do。封口后 RPM/TPM 名额不退（feat/rpm-tpm：上游 4xx/5xx/超时都算一次上游尝试）；
+	// 上面任何构造失败都在封口之前返回，票留在未封口，调用方的 Release 退还预占。
+	sealGateAdmissionBeforeSend(gateTicketOf(gate), req)
 	respUp, err := helper.DoPreserveMethodRedirect(httpClient, req)
 	debugCall.end(req, respUp, err)
 	if err != nil {
@@ -636,7 +717,10 @@ func writeVideoResponse(c *gin.Context, statusCode int, contentType string, body
 // 返回的 error 只在「还没向客户端写过任何字节」时出现：非 2xx 的错误体在这里
 // 被读成 upstream error（与查询路径一致）；2xx 之后的读写错误只能记日志，
 // 不能再回头改响应头。
-func videoForwardContent(ctx context.Context, c *gin.Context, upstreamPath string, channel *model.Channel, channelKey string) (int, error) {
+//
+// gate 是最多一张的渠道闸门票（取成品 = 一次远端读取，U4 §3）：票由 handler 持有并在
+// 整个流期间不释放，这里只负责在真实 Do 之前封口（sealGateAdmissionBeforeSend）。
+func videoForwardContent(ctx context.Context, c *gin.Context, upstreamPath string, channel *model.Channel, channelKey string, gate ...*balancer.GateAdmission) (int, error) {
 	if channel == nil {
 		return 0, fmt.Errorf("video content: channel is nil")
 	}
@@ -666,6 +750,10 @@ func videoForwardContent(ctx context.Context, c *gin.Context, upstreamPath strin
 		return 0, err
 	}
 	debugCall := debugBegin(req)
+	// 字节出门口（同 videoForward）：URL/头/HTTP client 全部构造成功，下面这一下就是真实 Do。
+	// 封口之后 RPM 名额不退；上面任何构造失败都在封口之前返回，票留在未封口，handler 收尾的
+	// Release 按 seq 退还预占（构造失败零用量）。
+	sealGateAdmissionBeforeSend(gateTicketOf(gate), req)
 	respUp, err := helper.DoPreserveMethodRedirect(httpClient, req)
 	debugCall.end(req, respUp, err)
 	if err != nil {
@@ -886,6 +974,11 @@ func videoTaskOwnerFromDB(ctx context.Context, taskID string) (videoTaskEntry, b
 // mediaKind 是这一行创建时用的子路径（model.VideoTask.MediaKind）：后台轮询
 // 和前台轮询一样，必须回到任务真正所在的子路径，否则一条 edits 任务会在第一轮
 // 就被上游 404 判死。空串 = 兼容别名 /v1/videos，也是存量行的零值。
+//
+// U4 §3：后台轮询是一次**远端读取**，同样占一张渠道闸门票。渠道就是任务行上记录的
+// 归属渠道（调用方按 channel/key 绑定），读没有模型输入 → TPM 估算 0。占不到票时
+// 返回可恢复错误（statusCode 0），调用方本轮跳过、下一轮再问，绝不把任务判失败；
+// 票在真实 Do 之前封口，本次响应收尾（body Close）之后才还并发位。
 func VideoTaskPollStatus(ctx context.Context, channel *model.Channel, channelKey, upstreamTaskID, mediaKind string) (int, []byte, error) {
 	if channel == nil {
 		return 0, nil, fmt.Errorf("video poll: channel is nil")
@@ -918,6 +1011,20 @@ func VideoTaskPollStatus(ctx context.Context, channel *model.Channel, channelKey
 	if err != nil {
 		return 0, nil, err
 	}
+	// 闸门票：归属渠道 + 这一行的 Key（调用方已经按任务行解析完），TPM 估算 0。
+	// 占不到不是任务失败——返回可恢复错误，让 video_poll 走「本轮跳过、下一轮再试」那条路
+	// （statusCode 0 不是 404，不会被当成上游不认这条任务的终态）。
+	// defer 顺序刻意如此：Release 先注册、Body.Close 后注册，LIFO 让这次读取彻底收尾
+	// （读完 / 错误体 / 超时关流）之后才还并发位。
+	readTicket, gateReason := admitVideoReadTicket(ctx, channel)
+	if gateReason != "" {
+		return 0, nil, videoReadGateRejectedError(gateReason)
+	}
+	defer readTicket.Release()
+
+	// 字节出门口：URL/头/HTTP client 全部构造成功，下面这一下就是真实 Do。封口之后名额不退
+	// （真派发的一次读取计一次）；上面任何构造失败都在封口之前返回，预占由 Release 退还。
+	sealGateAdmissionBeforeSend(readTicket, req)
 	respUp, err := helper.DoPreserveMethodRedirect(httpClient, req)
 	if err != nil {
 		return 0, nil, fmt.Errorf("failed to send video poll request: %w", err)

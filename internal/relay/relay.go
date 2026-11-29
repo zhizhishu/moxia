@@ -1370,9 +1370,14 @@ func (ra *relayAttempt) attempt() attemptResult {
 			}},
 		}
 	}
+	// 票的所有者锁在这次 attempt 上（relayAttempt.gateTicket）：封口不在这里拍板，而在实际
+	// 发送层 relayAttempt.sendRequest 紧贴真实 Do 之前，所以下面任何一步本地构造/准备失败
+	// 或发送前取消都还是未封口票，这个 defer 的 Release 会把 RPM/TPM 预占精确退还。
+	//
 	// 第一层释放保险：成功/失败/客户端断开/流中断/panic 都会经过这个 defer。
 	// releaseGate 幂等，和后面 BeginRuntimeAttempt 自己的 finish closure 互不依赖。
 	if releaseGate != nil {
+		ra.gateTicket = releaseGate
 		defer releaseGate.Release()
 	}
 
@@ -1387,11 +1392,10 @@ func (ra *relayAttempt) attempt() attemptResult {
 	// 凭据脱敏: 每次 attempt 自己的 session (占位符映射随 attempt 丢弃), attempt 返回即释放 VM。
 	defer ra.redactClose()
 
-	// 转发请求。字节出门口在此：封口后 RPM/TPM 名额不再退还（feat/rpm-tpm 口径，
-	// 成败/超时都计数）；没走到这里的提前返回才会由 Release 退还预占。
-	if releaseGate != nil {
-		releaseGate.Seal()
-	}
+	// 转发请求。字节出门口不在这里：票已经交给这次 attempt（ra.gateTicket），由实际发送层
+	// relayAttempt.sendRequest 在本地 URL/body/头/HTTP client 全部构造成功、紧贴真实 Do 之前
+	// 封口（feat/rpm-tpm 口径：封口后 RPM/TPM 名额不再退还，成败/超时都计数）。
+	// 所以 forward() 里准备/构造失败、发送前取消都是未封口票，交给上面的 Release 精确退还。
 	statusCode, fwdErr := ra.forward(span)
 
 	usedAt := time.Now().Unix()
@@ -1658,6 +1662,14 @@ retryWithAdapter:
 		return 0, err
 	}
 	if prepared.bridgeImages {
+		// 图片桥（image_generation_bridge.go / gemini_images_bridge.go）：票跟着这次 attempt
+		// （ra.gateTicket），封口由**桥内自己的真实 Do**在 URL/body/头/HTTP client 构造成功、紧贴
+		// httpClient.Do 之前完成（OpenAI 图片桥与 Gemini 图片桥各一处 sealGateAdmissionBeforeSend）。
+		//
+		// 所以这里不再提前封口：桥内 payload/URL/body/client 任一构造失败都还没有字节出门，票保持
+		// 未封口，收尾 Release 会按 seq 退还 RPM/TPM 预占；真的派发（含上游 4xx/5xx/超时）才计一次。
+		// 桥内取回结果（ensureResponsesImageResultsBase64 的图片下载）与格式转换都属于**这一次**
+		// 上游生成，不另取票、不另记一次渠道尝试，也绝不把结果 URL 当成渠道标识。
 		// chat→images 桥在 image_generation_bridge.go 里自己发包，本层看不到它的发包时刻:
 		// 声明不观测，记账继续用 span 自己的计时（宁可少收紧，不能把真发包记成 0）。
 		ra.metrics.markAttemptDispatchUnobserved()
@@ -2791,11 +2803,57 @@ func (ra *relayAttempt) sendRequestObserved(req *http.Request) (*http.Response, 
 	return resp, err
 }
 
+// sealGateTicket 在**实际发送层**封口本次尝试的渠道闸门票（字节即将出门）。
+//
+// 票的所有者是 attempt（见 relayAttempt.gateTicket）：准入在 attempt()／race.go 的 contender
+// goroutine 里做，封口必须发生在本地 URL/body/头/HTTP client 全部构造成功、紧贴真实 Do 之前，
+// 而不是在拿到票之后、还没做任何本地准备就提前封。只有这样，本地构造/准备失败（零字节出门）
+// 的票才会保持未封口，由收尾的 Release 按 seq 把 RPM/TPM 预占精确退还。
+//
+// 幂等：GateAdmission.Seal 本身幂等，所以同一 attempt 里的 goto 重发（换适配器）不会重复记帐。
+// nil 安全：没有票（渠道 ID 无效/闸门不接管）或 ra 为 nil 时直接返回。
+func (ra *relayAttempt) sealGateTicket() {
+	if ra == nil || ra.gateTicket == nil {
+		return
+	}
+	ra.gateTicket.Seal()
+}
+
+// sealGateAdmissionBeforeSend 是**没有 relayAttempt 的发送点**（raw 协议、同步图片、
+// Gemini 图片适配、渠道图片检测、后台异步图片）的统一封口助手。
+//
+// 这些路径的票由各自的循环/执行器持有（准入在循环里做，并发位由收尾的 defer Release
+// 归还），但封口必须发生在本地 URL/body/头/HTTP client 全部构造成功、紧贴真实 Do 之前：
+// 一拿到票就封的话，本地构造失败（渠道配错、marshal 失败、client 建不出来）也会被记成
+// 一次上游尝试，RPM/TPM 白扣。
+//
+// 与 relayAttempt.sendRequest 同一口径：req 的 context 已经结束（客户端断开／整次请求
+// 到点／后台任务超时）时一个字节也发不出去，票留在未封口，由 Release 按 seq 退还预占。
+// nil 安全（没有票、渠道 ID 无效、闸门不接管时直接返回）；Seal 幂等（同一张票被重发/
+// 换 key 复用也只计一次）。
+func sealGateAdmissionBeforeSend(ticket *balancer.GateAdmission, req *http.Request) {
+	if ticket == nil || req == nil {
+		return
+	}
+	if req.Context().Err() != nil {
+		return
+	}
+	ticket.Seal()
+}
+
 func (ra *relayAttempt) sendRequest(req *http.Request) (*http.Response, error) {
 	req, httpClient, err := prepareOutboundHTTPClient(req, ra.channel, ra.outboundTLSFace())
 	if err != nil {
 		log.Warnf("failed to get http client: %v", err)
 		return nil, err
+	}
+	// 字节出门口：URL/body/头部与 HTTP client 都已构造成功，下面两条分支只会走到真实 Do。
+	// 在此封口后 RPM/TPM 名额不再退还（feat/rpm-tpm 口径，成败/超时都计数）；上面
+	// prepareOutboundHTTPClient 失败时票仍未封口，收尾的 Release 会退还预占。
+	// 唯一要拦在封口之前的是「已经取消」：上下文已经结束（客户端断开／整次请求到点）时
+	// Do 一个字节也发不出去，票留在未封口，Release 按 seq 退还 RPM/TPM 预占。
+	if req.Context().Err() == nil {
+		ra.sealGateTicket()
 	}
 
 	// 只给"等上游下发响应头"这一段加预算（默认 0 = 不启用，旧行为不变）。

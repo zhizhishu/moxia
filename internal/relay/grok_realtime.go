@@ -258,11 +258,11 @@ runIterator:
 			// 兜底：panic 会绕过上面那些显式调用。两个闭包都幂等，正常路径上这一行是空操作；
 			// 不挂它的话，一次 panic 会把渠道的并发位永久占死（比在途计数漏减严重得多）。
 			defer finishRuntimeAttempt()
-			// 字节出门口（dial 即上行）：封口后名额不退（feat/rpm-tpm）。
-			if releaseGate != nil {
-				releaseGate.Seal()
-			}
-			upstream, statusCode, dialErr := dialGrokRealtimeUpstream(ctx, c, channel, usedKey.ChannelKey, item.ModelName)
+			// 封口不在这里拍板：票随这次握手交给 dialGrokRealtimeUpstream，由它在握手 URL/查询参数、
+			// 鉴权与自定义头、代理、拨号超时全部构造成功、紧贴真实 DialContext 之前封口（构造失败
+			// ＝零业务出站，下面的 finishRuntimeAttempt → Release 按 seq 退还 RPM/TPM 预占）。
+			// 一条上游握手一票：业务帧共用这张会话票，并发位在会话收尾统一归还（连上即成功口径）。
+			upstream, statusCode, dialErr := dialGrokRealtimeUpstream(ctx, c, channel, usedKey.ChannelKey, item.ModelName, releaseGate)
 			if dialErr != nil {
 				finishRuntimeAttempt()
 				usedAt := time.Now().Unix()
@@ -430,7 +430,10 @@ func grokRealtimeTargetURL(channel *model.Channel, upstreamModel string, clientQ
 	return u.String(), nil
 }
 
-func dialGrokRealtimeUpstream(ctx context.Context, c *gin.Context, channel *model.Channel, channelKey string, upstreamModel string) (*websocket.Conn, int, error) {
+// dialGrokRealtimeUpstream 构造并发出上游 WS 握手。gateTicket 是调用方持有的渠道闸门票：
+// 封口点就在这里、紧贴真实 DialContext（握手成败/立刻断开都算一次上游尝试）；构造失败或
+// 拨号前 ctx 已结束时不封口，由调用方的 Release 按 seq 退还 RPM/TPM 预占。
+func dialGrokRealtimeUpstream(ctx context.Context, c *gin.Context, channel *model.Channel, channelKey string, upstreamModel string, gateTicket *balancer.GateAdmission) (*websocket.Conn, int, error) {
 	target, err := grokRealtimeTargetURL(channel, upstreamModel, c.Request.URL.Query())
 	if err != nil {
 		return nil, 0, fmt.Errorf("failed to build realtime url: %w", err)
@@ -452,7 +455,15 @@ func dialGrokRealtimeUpstream(ctx context.Context, c *gin.Context, channel *mode
 	}
 	dialCtx, cancel := context.WithTimeout(ctx, grokRealtimeDialTimeout)
 	defer cancel()
-	conn, httpResp, err := grokRealtimeDialer(proxyURL).DialContext(dialCtx, target, header)
+	dialer := grokRealtimeDialer(proxyURL)
+	// 字节出门口（dial 即上行）：握手 URL/查询参数、鉴权与自定义头、代理、拨号超时都已构造完，
+	// 剩下这一下就是真实握手。封口后名额不退（feat/rpm-tpm，握手成败/立刻断开都算一次尝试）；
+	// dialCtx 已经结束（客户端断开/整次请求到点/拨号预算已过）时一个字节也发不出去，票留在
+	// 未封口，由调用方收尾的 Release 按 seq 退还 RPM/TPM 预占。nil 票（闸门不接管）是空操作。
+	if dialCtx.Err() == nil {
+		gateTicket.Seal()
+	}
+	conn, httpResp, err := dialer.DialContext(dialCtx, target, header)
 	if err != nil {
 		if httpResp != nil {
 			body := []byte(nil)

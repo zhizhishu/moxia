@@ -120,6 +120,10 @@ func listVideoTasks(c *gin.Context) {
 		pageSize = videoTaskDefaultPageSize
 	}
 
+	// 【U4 §3：本地入口零票】本接口从头到尾只查本地库：没有上游调用，就不取渠道闸门票——
+	// 一条任务列表不该占渠道的并发位/RPM，也不该被渠道限流挡成 429。
+	// 带票的是真正发出上游读取的入口（relay.VideoPollHandler / VideoContentHandler /
+	// relay.VideoTaskPollStatus），它们按任务行上的归属渠道各占一票。
 	tasks, total, err := op.VideoTaskListByOwner(c.Request.Context(), op.VideoTaskListFilter{
 		OwnerUserID: userID,
 		Status:      status,
