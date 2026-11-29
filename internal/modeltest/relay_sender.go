@@ -488,7 +488,13 @@ func (s *RelaySender) Send(ctx context.Context, ask modelverify.Ask) (int, *tran
 	parsed := relay.InternalTestResponse(ginCtx)
 	if status >= 400 || parsed == nil {
 		body := recorder.Body.Bytes()
-		message := relayErrorMessage(body)
+		// 管理端明细优先：relay 写给客户端的响应体是 clientSafeUpstreamMessage
+		// 打码后的通用文案，管理员看不出上游为什么拒；测试入口把 auditErrorMessage
+		// 口径的原话（含 "upstream said: …"）回写在 gin context 里（Hark 11:48）。
+		message := relay.InternalTestError(ginCtx)
+		if message == "" {
+			message = relayErrorMessage(body)
+		}
 		if message == "" {
 			message = fmt.Sprintf("relay 转发失败（HTTP %d）", status)
 		}

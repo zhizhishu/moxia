@@ -2,6 +2,7 @@ package relay
 
 import (
 	"github.com/gin-gonic/gin"
+	dbmodel "github.com/zhizhishu/octopus/internal/model"
 	transformerModel "github.com/zhizhishu/octopus/internal/transformer/model"
 )
 
@@ -43,6 +44,49 @@ func stashInternalResponse(c *gin.Context, metrics *RelayMetrics) {
 		return
 	}
 	c.Set(internalResponseContextKey, metrics.InternalResponse)
+}
+
+// internalErrorContextKey 是 gin context 里回写管理员视角失败明细的键。
+// 检测链路（RelaySender）读到的是 relay 写给下游客户端的响应体——那是
+// clientSafeUpstreamMessage 统一出口打码后的通用文案，管理员看不出上游为什么
+// 拒（如 "API budget exhausted"）。转发主链在收尾时把 auditErrorMessage 口径的
+// 管理端明细写进这个键，仅测试入口请求。客户端出口不受影响。
+const internalErrorContextKey = "octopus_internal_test_error"
+
+// stashInternalTestError 把管理端失败明细回写到 gin context（仅测试入口请求）。
+// 优先取最后一条失败 attempt 的消息——它走 attemptAuditMessage/auditErrorMessage，
+// 上游原话（"upstream said: …"）已经在里面；没有 attempt 明细时回落 finalErr 本身。
+func stashInternalTestError(c *gin.Context, finalErr error, attempts []dbmodel.ChannelAttempt) {
+	if c == nil || finalErr == nil {
+		return
+	}
+	msg := ""
+	for i := len(attempts) - 1; i >= 0; i-- {
+		if attempts[i].Status == dbmodel.AttemptFailed && attempts[i].Msg != "" {
+			msg = attempts[i].Msg
+			break
+		}
+	}
+	if msg == "" {
+		msg = auditErrorMessage(finalErr)
+	}
+	if msg != "" {
+		c.Set(internalErrorContextKey, msg)
+	}
+}
+
+// InternalTestError 供进程内调用方（modeltest 的 relay 发送器）取回管理员视角
+// 失败明细；非测试入口或没有明细时返回空串。
+func InternalTestError(c *gin.Context) string {
+	if c == nil {
+		return ""
+	}
+	v, ok := c.Get(internalErrorContextKey)
+	if !ok {
+		return ""
+	}
+	msg, _ := v.(string)
+	return msg
 }
 
 // InternalTestResponse 供进程内调用方（modeltest 的 relay 发送器）在

@@ -1106,6 +1106,9 @@ attemptChannels:
 		stopInterventionKeepalive()
 		stopInterventionKeepalive = nil
 	}
+	if metrics.internalTest {
+		stashInternalTestError(c, finalErr, append(allAttempts, iter.Attempts()...))
+	}
 	metrics.Save(originalRequest.Context(), false, finalErr, allAttempts)
 	status, code, message := relayErrorResponse(finalErr, attemptSecrets...)
 	if gateExhausted {
