@@ -2099,6 +2099,10 @@
       "card": "月卡 · 今天",
       "cardTip": "月卡有效时，每次调用只记在月卡上，不动余额；当天额度用完就不能用，到点清零。",
       "plans": "方案",
+      "master": "主档",
+      "masterTip": "主档是他唯一确认的档位；附加档只是额外授权，不算主档。待确认表示没有唯一主档（未指派、授权有歧义或主档已停用）。",
+      "masterPending": "待确认",
+      "masterPendingTip": "没有确认的唯一主档：未指派、授权有歧义，或主档已停用。",
       "usage": "累计用量",
       "usageTip": "从开始到现在，他所有 API Key 加起来的花费和请求次数。",
       "lastRelay": "最近调用",
@@ -2120,7 +2124,8 @@
       "cardNone": "没有月卡",
       "cardExpired": "月卡已过期",
       "cardToday": "月卡 今天 {used} / {limit}",
-      "usedAt": "{when}用过"
+      "usedAt": "{when}用过",
+      "master": "主档"
     },
     "common": {
       "cancel": "取消",
@@ -2598,6 +2603,9 @@
       "plansTipUser": "管理员给这把 Key 配的方案，实心的是默认。",
       "plansHint": "可多选，默认在下面选",
       "plansAuto": "跟账号的默认方案",
+      "planFollows": "跟随主档",
+      "planFollowsHint": "这把 Key 跟着主人的主档走：主人换了主档，它自动跟着换。",
+      "planFollowsNewHint": "新建的 Key 默认跟随主人的主档。",
       "delete": "删除 Key",
       "cancel": "取消",
       "save": "保存",

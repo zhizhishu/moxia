@@ -20,6 +20,8 @@ export interface FilterableUser {
     monthly_expire_at: number;
     access_plan_ids?: number[];
     access_plans?: { id: number }[];
+    /** 用户主档（唯一主档方案 ID；0/缺省 = 没有确认的主档），由后端按绑定缓存派生。 */
+    default_access_plan_id?: number;
 }
 
 export interface UserFilters {
@@ -49,6 +51,16 @@ export function userPlanIDs(user: FilterableUser): number[] {
     return user.access_plans?.map((p) => p.id) ?? [];
 }
 
+/**
+ * 主档（唯一主档方案）的 ID；0 = 没有确认的主档（未指派 / 授权歧义待确认 / 主档已停用）。
+ *
+ * 「方案筛选」按主档算，不按授权并集算：一个 SVIP 主档、VIP 只是附加档的用户，不能出现在
+ * 「VIP」筛选里——附加档是额外授权，不是这个人的档位。
+ */
+export function userMasterPlanID(user: FilterableUser): number {
+    return Number(user.default_access_plan_id) || 0;
+}
+
 /** 搜用户名、邮箱、备注（不分大小写）；"#12" 按编号找。 */
 export function matchesSearch(user: FilterableUser, query: string): boolean {
     const q = query.trim().toLowerCase();
@@ -61,8 +73,9 @@ function matchesFacets(user: FilterableUser, f: UserFilters, nowSec: number): bo
     if (!matchesSearch(user, f.search)) return false;
     if (f.roles.length > 0 && !f.roles.includes(user.role)) return false;
     if (f.planIDs.length > 0) {
-        const ids = userPlanIDs(user);
-        if (!f.planIDs.some((id) => ids.includes(id))) return false;
+        // 只看主档：附加档不算。没有主档（待确认/未指派）的用户不落在任何档位筛选里。
+        const masterID = userMasterPlanID(user);
+        if (masterID === 0 || !f.planIDs.includes(masterID)) return false;
     }
     if (f.cards.length > 0 && !f.cards.includes(cardState(user, nowSec))) return false;
     return true;
@@ -75,7 +88,7 @@ export function filterUsers<T extends FilterableUser>(users: T[], f: UserFilters
     });
 }
 
-/** 全部 / 启用 / 停用 的人数：按其余筛选（搜索、角色、方案、月卡）算，不看状态这一项。 */
+/** 全部 / 启用 / 停用 的人数：按其余筛选（搜索、角色、主档、月卡）算，不看状态这一项。 */
 export function statusCounts(users: FilterableUser[], f: UserFilters, nowSec: number) {
     const counts = { all: 0, active: 0, disabled: 0 };
     for (const u of users) {

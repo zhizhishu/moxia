@@ -6,7 +6,7 @@ import type { AccessPlan } from '@/api/endpoints/access-plan';
 import { SafeText } from '@/components/common/SafeText';
 import { cn } from '@/lib/utils';
 import { formatUSD } from '../lib/balance-preview';
-import { cardState } from '../lib/user-filters';
+import { cardState, userMasterPlanID } from '../lib/user-filters';
 import { planLabel, userPlans, useRelTime } from './shared';
 import { DataTableRowActions, type UserRowHandlers } from './data-table-row-actions';
 import { Bar, Pill } from './ui-bits';
@@ -35,6 +35,11 @@ export function UsersMobileList({ users, plans, access, nowSec, handlers }: {
                 else if (state === 'none') cardLine = t('mobile.cardNone');
                 else if (state === 'expired') cardLine = t('mobile.cardExpired');
                 else cardLine = t('mobile.cardToday', { used: formatUSD(used), limit: formatUSD(limit) });
+                // 主档单独一行：附加档只算额外授权，不能并进主档里显示（与桌面表格同口径）。
+                const allPlans = userPlans(u, plans);
+                const masterID = userMasterPlanID(u);
+                const master = masterID > 0 ? allPlans.find((p) => p.id === masterID) : undefined;
+                const extraPlans = allPlans.filter((p) => p.id !== masterID);
                 return (
                     <div
                         key={u.id}
@@ -63,7 +68,13 @@ export function UsersMobileList({ users, plans, access, nowSec, handlers }: {
                             <Bar value={limit > 0 ? (used / limit) * 100 : 0} tone={state === 'exhausted' ? 'danger' : 'primary'} className="mt-2" />
                         )}
                         <div className="mt-2 flex items-center justify-between gap-2 text-xs text-muted-foreground">
-                            <span className="min-w-0 truncate">{userPlans(u, plans).map(planLabel).join(' · ') || '—'}</span>
+                            <span className="min-w-0 truncate" data-user-master={masterID}>
+                                <span className="text-foreground/80">{t('mobile.master')} </span>
+                                {masterID <= 0
+                                    ? <span>{t('table.masterPending')}</span>
+                                    : <b className="font-medium text-foreground">{master ? planLabel(master) : `#${masterID}`}</b>}
+                                {extraPlans.length > 0 && <span> · {extraPlans.map(planLabel).join(' · ')}</span>}
+                            </span>
                             <span className="shrink-0">{lastAt > 0 ? t('mobile.usedAt', { when: rel(lastAt, nowSec) }) : t('table.neverUsed')}</span>
                         </div>
                         <AccessLine user={u} summary={summary} onOpen={() => handlers.onEdit(u, 'access')} />
