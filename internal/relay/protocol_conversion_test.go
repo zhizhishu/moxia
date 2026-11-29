@@ -2,8 +2,10 @@ package relay
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -135,110 +137,132 @@ func TestGeminiNativeRequestConvertsThroughOpenAIChannel(t *testing.T) {
 
 func TestCustomOpenAIChatChannelUsesConfiguredEndpointPath(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	ctx := setupRelayErrorDB(t)
+	const chatBody = `{"model":"request-model","messages":[{"role":"user","content":"ping"}]}`
+	const chatReply = `{"id":"chatcmpl-custom","object":"chat.completion","created":123,"model":"upstream-model","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":2,"completion_tokens":1,"total_tokens":3}}`
+	for _, tc := range []struct {
+		name, basePath, embeddingOverride string
+		channelType                      outbound.OutboundType
+		inboundType                      inbound.InboundType
+		inboundPath, body, reply          string
+		wantPath, wantQuery               string
+	}{
+		{
+			name: "custom_chat", basePath: "/api/coding%2Fpaas/v4?mode=a%2Fb&mode=c+d",
+			channelType: outbound.OutboundTypeCustomOpenAIChat, inboundType: inbound.InboundTypeOpenAIChat,
+			inboundPath: "/v1/chat/completions", body: chatBody, reply: chatReply,
+			wantPath: "/api/coding%2Fpaas/v4", wantQuery: "mode=a%2Fb&mode=c+d",
+		},
+		{
+			name: "custom_embedding_override", basePath: "/chat-only", embeddingOverride: "/vector%20index?mode=embed%2Fv2",
+			channelType: outbound.OutboundTypeCustomOpenAIChat, inboundType: inbound.InboundTypeOpenAIEmbedding,
+			inboundPath: "/v1/embeddings", body: `{"model":"request-model","input":"ping"}`,
+			reply:    `{"object":"list","model":"upstream-model","data":[{"object":"embedding","index":0,"embedding":[0.5]}],"usage":{"prompt_tokens":1,"total_tokens":1}}`,
+			wantPath: "/vector%20index", wantQuery: "mode=embed%2Fv2",
+		},
+		{
+			name: "ordinary_chat", basePath: "/api",
+			channelType: outbound.OutboundTypeOpenAIChat, inboundType: inbound.InboundTypeOpenAIChat,
+			inboundPath: "/v1/chat/completions", body: chatBody, reply: chatReply,
+			wantPath: "/api/v1/chat/completions",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := setupRelayErrorDB(t)
+			const key = "sk-selected-path-fixture"
+			var mu sync.Mutex
+			var hits int
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				hits++
+				mu.Unlock()
+				if r.Method != http.MethodPost || r.URL.EscapedPath() != tc.wantPath || r.URL.RawQuery != tc.wantQuery {
+					t.Errorf("upstream target = %s %s, want POST path %q query %q", r.Method, r.RequestURI, tc.wantPath, tc.wantQuery)
+				}
+				raw := checkOutboundBearer(t, r, key)
+				var body struct{ Model string }
+				if err := json.Unmarshal(raw, &body); err != nil || body.Model != "upstream-model" {
+					t.Errorf("upstream model = %q, want upstream-model (decode error: %v)", body.Model, err)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(tc.reply))
+			}))
+			t.Cleanup(upstream.Close)
 
-	var (
-		mu       sync.Mutex
-		gotPath  string
-		gotAuth  string
-		gotModel string
-	)
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var body transformerModel.InternalLLMRequest
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-			t.Errorf("decode upstream body: %v", err)
+			channel := createPathTestChannel(t, ctx, tc.name, tc.channelType, upstream.URL+tc.basePath, "upstream-model", func(ch *dbmodel.Channel) {
+				ch.Keys[0].ChannelKey = key
+				ch.ModelMapping = map[string]string{"request-model": "upstream-model"}
+				if tc.channelType == outbound.OutboundTypeCustomOpenAIChat {
+					ch.OpenAIChatPath = "/chat/completions"
+				}
+				if tc.embeddingOverride != "" {
+					ch.Capabilities = []string{dbmodel.CapabilityEmbeddings}
+					ch.OpenAIEmbeddingsPath = upstream.URL + tc.embeddingOverride
+				}
+			})
+			rec, c := newPathTestGin(http.MethodPost, tc.inboundPath, tc.body)
+			c.Request.Header.Set("Authorization", "Bearer sk-downstream-fixture")
+			c.Request.Header.Set("X-Api-Key", "sk-downstream-fixture")
+			c.Request.Header.Set("X-Goog-Api-Key", "sk-downstream-fixture")
+			Handler(tc.inboundType, c)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("relay returned %d: %s", rec.Code, rec.Body.String())
+			}
+			mu.Lock()
+			gotHits := hits
+			mu.Unlock()
+			if gotHits != 1 {
+				t.Fatalf("upstream calls = %d, want 1", gotHits)
+			}
+			logs, err := op.RelayLogList(ctx, nil, nil, 1, 10, nil)
+			if err != nil || len(logs) != 1 || len(logs[0].Attempts) != 1 {
+				t.Fatalf("expected one audited attempt: logs=%+v err=%v", logs, err)
+			}
+			if attempt := logs[0].Attempts[0]; attempt.ChannelID != channel.ID || attempt.UpstreamPath != tc.wantPath {
+				t.Fatalf("audited attempt = %+v, want channel %d path %q", attempt, channel.ID, tc.wantPath)
+			}
+		})
+	}
+}
+
+// checkOutboundBearer inspects the headers and the exact body the fake upstream received.
+func checkOutboundBearer(t *testing.T, r *http.Request, key string) []byte {
+	t.Helper()
+	if !slices.Equal(r.Header.Values("Authorization"), []string{"Bearer " + key}) {
+		t.Error("upstream must receive exactly one Authorization value for the selected key")
+	}
+	for _, name := range []string{"X-Api-Key", "X-Goog-Api-Key", "Proxy-Authorization"} {
+		if len(r.Header.Values(name)) != 0 {
+			t.Errorf("unexpected upstream credential header %s", name)
 		}
-		mu.Lock()
-		gotPath = r.URL.Path
-		gotAuth = r.Header.Get("Authorization")
-		gotModel = body.Model
-		mu.Unlock()
-
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{
-			"id":"chatcmpl-custom",
-			"object":"chat.completion",
-			"created":123,
-			"model":"glm-upstream",
-			"choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],
-			"usage":{"prompt_tokens":2,"completion_tokens":1,"total_tokens":3}
-		}`))
-	}))
-	t.Cleanup(upstream.Close)
-
-	channel := dbmodel.Channel{
-		Name:           "zhipu-custom-openai",
-		Type:           outbound.OutboundTypeCustomOpenAIChat,
-		Enabled:        true,
-		OpenAIChatPath: "/chat/completions",
-		BaseUrls: []dbmodel.BaseUrl{{
-			URL: upstream.URL + "/api/coding/paas/v4",
-		}},
-		Keys:         []dbmodel.ChannelKey{{Enabled: true, ChannelKey: "custom-key"}},
-		Model:        "glm-upstream",
-		ModelMapping: map[string]string{"request-glm": "glm-upstream"},
-		Priority:     1,
 	}
-	if err := op.ChannelCreate(&channel, ctx); err != nil {
-		t.Fatalf("create channel: %v", err)
+	if r.URL.Query().Has("key") {
+		t.Error("unexpected upstream query credential")
 	}
-
-	rec := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(rec)
-	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{
-		"model":"request-glm",
-		"messages":[{"role":"user","content":"ping"}]
-	}`))
-	req.Header.Set("Content-Type", "application/json")
-	c.Request = req
-	c.Set("api_key_id", 0)
-	c.Set("user_id", 0)
-	c.Set("request_ip", "127.0.0.1")
-
-	Handler(inbound.InboundTypeOpenAIChat, c)
-
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected custom OpenAI chat request to succeed, got %d body %s", rec.Code, rec.Body.String())
-	}
-	mu.Lock()
-	path, auth, modelName := gotPath, gotAuth, gotModel
-	mu.Unlock()
-	if path != "/api/coding/paas/v4" {
-		t.Fatalf("unexpected upstream path: %q", path)
-	}
-	if auth != "Bearer custom-key" {
-		t.Fatalf("unexpected auth: %q", auth)
-	}
-	if modelName != "glm-upstream" {
-		t.Fatalf("expected upstream model rewrite, got %q", modelName)
-	}
-
-	logs, err := op.RelayLogList(ctx, nil, nil, 1, 10, nil)
+	raw, err := io.ReadAll(r.Body)
 	if err != nil {
-		t.Fatalf("list relay logs: %v", err)
+		t.Errorf("read upstream body: %v", err)
 	}
-	if len(logs) == 0 || len(logs[0].Attempts) == 0 {
-		t.Fatalf("expected relay log attempt")
+	if strings.Contains(string(raw), key) || strings.Contains(string(raw), "sk-downstream-fixture") {
+		t.Error("credential appeared in upstream body")
 	}
-	if logs[0].Attempts[0].UpstreamPath != "/api/coding/paas/v4" {
-		t.Fatalf("expected audited custom upstream path, got %+v", logs[0].Attempts)
-	}
+	return raw
 }
 
 func TestOpenAIResponsesFallsBackToChatForCompatibleUpstream(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	ctx := setupRelayErrorDB(t)
+	const key = "cpa-key"
 
 	var (
 		mu        sync.Mutex
 		paths     []string
-		gotAuth   string
 		gotModel  string
 		gotPrompt string
 	)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw := checkOutboundBearer(t, r, key)
 		mu.Lock()
-		paths = append(paths, r.URL.Path)
+		paths = append(paths, r.RequestURI)
 		mu.Unlock()
 
 		w.Header().Set("Content-Type", "application/json")
@@ -249,11 +273,10 @@ func TestOpenAIResponsesFallsBackToChatForCompatibleUpstream(t *testing.T) {
 			return
 		case "/v1/chat/completions":
 			var body transformerModel.InternalLLMRequest
-			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			if err := json.Unmarshal(raw, &body); err != nil {
 				t.Errorf("decode chat fallback body: %v", err)
 			}
 			mu.Lock()
-			gotAuth = r.Header.Get("Authorization")
 			gotModel = body.Model
 			if len(body.Messages) > 0 && body.Messages[0].Content.Content != nil {
 				gotPrompt = *body.Messages[0].Content.Content
@@ -282,7 +305,7 @@ func TestOpenAIResponsesFallsBackToChatForCompatibleUpstream(t *testing.T) {
 		Enabled:      true,
 		Cloak:        dbmodel.ChannelCloak{Mode: "never"},
 		BaseUrls:     []dbmodel.BaseUrl{{URL: upstream.URL}},
-		Keys:         []dbmodel.ChannelKey{{Enabled: true, ChannelKey: "cpa-key"}},
+		Keys:         []dbmodel.ChannelKey{{Enabled: true, ChannelKey: key}},
 		Model:        "gpt-5.5",
 		ModelMapping: map[string]string{"request-gpt": "gpt-5.5"},
 		Priority:     1,
@@ -310,13 +333,10 @@ func TestOpenAIResponsesFallsBackToChatForCompatibleUpstream(t *testing.T) {
 	}
 	mu.Lock()
 	gotPaths := append([]string(nil), paths...)
-	auth, modelName, prompt := gotAuth, gotModel, gotPrompt
+	modelName, prompt := gotModel, gotPrompt
 	mu.Unlock()
-	if strings.Join(gotPaths, ",") != "/v1/responses,/v1/chat/completions" {
+	if !slices.Equal(gotPaths, []string{"/v1/responses", "/v1/chat/completions"}) {
 		t.Fatalf("expected responses then chat fallback paths, got %#v", gotPaths)
-	}
-	if auth != "Bearer cpa-key" {
-		t.Fatalf("unexpected auth: %q", auth)
 	}
 	if modelName != "gpt-5.5" {
 		t.Fatalf("expected upstream model rewrite, got %q", modelName)
