@@ -34,6 +34,10 @@ import (
 // 整组就扣在本地；换候选时整组丢弃。旧写法只扣 event: 那一行，注释行到的时候把已扣的
 // event: 一起刷了出去 —— 客户端先收到半个 opener，换家后新候选的 data 就套上了被放弃
 // 那一家的事件名。
+//
+// 另一半是同一个口径的反面：服务候选（换家后赢的那家）自己的 opener 不能被同一套扣留
+// 误伤 —— 它先用「event: + 注释 + 空行」把事件名发出去，data 行在下一帧才到，两帧拼起来
+// 就是它自己的完整事件，原样到客户端。
 func TestImagesHalfOpenerWithCommentSwitchesWithoutLeakingTheAbandonedEvent(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	ctx := setupRelayErrorDB(t)
@@ -56,7 +60,16 @@ func TestImagesHalfOpenerWithCommentSwitchesWithoutLeakingTheAbandonedEvent(t *t
 		<-r.Context().Done()
 	})
 	healthy, healthyHits := newFirstTokenUpstream(t, func(w http.ResponseWriter, _ *http.Request, _ int32) {
-		writeImagesSSECompleted(w, "https://upstream.example/img-from-comment-case.png")
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		// 服务候选自己的完整事件：opener（event: + 注释 + 空行）先发，data 行在下一帧。
+		// 这两帧合起来就是它的事件名 + 载荷，一个字节都不能被扣住。
+		_, _ = w.Write([]byte("event: image_generation.completed\n" +
+			": served-candidate-comment\n\n" +
+			`data: {"type":"image_generation.completed","data":[{"url":"https://upstream.example/img-from-comment-case.png"}]}` + "\n\n"))
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
 	})
 
 	createPathTestChannel(t, ctx, "img-half-opener-comment", outbound.OutboundTypeOpenAIChat, halfOpener.URL, "img-half-opener-comment-model", func(ch *dbmodel.Channel) {
@@ -82,6 +95,9 @@ func TestImagesHalfOpenerWithCommentSwitchesWithoutLeakingTheAbandonedEvent(t *t
 	}
 	if !strings.Contains(body, "event: image_generation.completed") {
 		t.Fatalf("the served candidate's own opener must be preserved, got %q", body)
+	}
+	if !strings.Contains(body, "served-candidate-comment") {
+		t.Fatalf("the served candidate's own opener must arrive together with its comment line, got %q", body)
 	}
 	if got := atomic.LoadInt32(halfOpenerHits); got != 1 {
 		t.Fatalf("the half-opener candidate must be dispatched exactly once, got %d", got)

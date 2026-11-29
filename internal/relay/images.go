@@ -1652,7 +1652,12 @@ func (f *imagesSSEFrame) empty() bool     { return len(f.lines) == 0 }
 func (f *imagesSSEFrame) payload() []byte { return bytes.Join(f.data, []byte("\n")) }
 
 // pendingEvent：这一帧只有 event: 外壳（及它后面的注释行/空行），还没有一条 data 行
-// 确认它 —— 报告 M2 返工 2 定义的「未完成事件」。这类组不写下游，直接丢弃。
+// 确认它 —— 报告 M2 返工 2 定义的「未完成事件」。这类组在候选被换掉之前不写下游
+// （由 flushFrame 扣进 pendingShell）：候选被放弃就整组丢掉，候选活下来就随后面那一帧
+// 一起原样透传（报告 M2 返工 3：扣的只是被放弃候选的半 opener）。
+//
+// 注意帧内只要出现过一条 data 行（哪怕载荷是空的），这一帧就已经是「被确认的事件」，
+// 事件名属于它，必须跟它一起透传。
 func (f *imagesSSEFrame) pendingEvent() bool { return f.event != "" && len(f.data) == 0 }
 
 func (f *imagesSSEFrame) reset() {
@@ -1821,8 +1826,12 @@ func proxySSEWithOptions(ctx context.Context, c *gin.Context, respUp *http.Respo
 		lastWriteAt       = time.Now()
 		// pendingShell 是扣在本地、尚未写下游的行组：event: 外壳，加上它后面还没被
 		// data 行确认的注释行/空行（见下面的 HoldEventShell 说明）。换候选时直接丢掉：
-		// 没写出去就没有「半个 opener」。
+		// 没写出去就没有「半个 opener」；这个候选活下来（后面来了 data）时，它按原顺序
+		// 接到那一帧前面透传 —— 扣的只是**被放弃候选**的未完成事件，不是候选自己的 opener。
 		pendingShell [][]byte
+		// pendingShellBytes 跟着 pendingShell 一起记：上游可以一直发外壳不发 data，
+		// 攒到 imagesSSEFrameFlushBytes 就不再扣（上限保护，见下面的 flushFrame），绝不无限占内存。
+		pendingShellBytes int
 		// frame 是「按完整帧判错」用的缓冲（报告 M2 返工 2/3，见下面的 frameMode）。
 		frame imagesSSEFrame
 	)
@@ -1893,20 +1902,39 @@ func proxySSEWithOptions(ctx context.Context, c *gin.Context, respUp *http.Respo
 
 	// flushFrame 把扣着的整帧交给下游。帧边界（空行）/缓冲上限/上游 EOF 三处都走这里；
 	// frameMode 下先判整帧是不是上游错误，是就不再写原文、只写一帧安全错误并结束流。
-	// 只有 event: 外壳、还没有 data 行确认它的「未完成事件」整组丢弃（报告 M2 返工 2）。
+	//
+	// 「未完成事件」（只有 event: 外壳与它后面的注释行/空行，还没有一条 data 行确认它，
+	// 报告 M2 返工 2）按**扣留**而不是丢弃处理：
+	//   - 还没交出真内容（firstWrite，这个候选随时可能被换掉）：这个事件名一行都不写下游，
+	//     先连同它带着的注释行/空行一起扣在 pendingShell 里等 data 行；换候选时本次尝试
+	//     直接返回，扣着的整组随调用栈丢掉，客户端那边不存在「半个 opener」；
+	//   - 这个候选活下来（后面某帧来了 data）：扣着的行按原顺序接到那一帧前面原样透传 ——
+	//     被选中的服务候选自己的 opener（哪怕中间夹了注释行/空行）一个字节都不少；
+	//   - 已经交出真内容（!firstWrite，这个候选就是服务候选、不可能再换）：事件外壳一律
+	//     原样透传，不再扣也不再丢（报告 M2 返工 3）。
+	// 不带事件名的帧（上游心跳注释、空行）不属于事件外壳，任何时候都直通。
+	// 只有攒到 imagesSSEFrameFlushBytes（上游一直发外壳不发 data）时才按旧口径整组丢掉。
 	flushFrame := func() error {
 		if frame.empty() {
 			return nil
 		}
-		if frame.pendingEvent() {
-			// event: 行与它后面的注释行/空行都属于这个未确认的事件：整组丢弃，客户端
-			// 那边一行都没写出去，换候选也不会留下半个 opener。
+		carriesPayload := len(frame.data) > 0
+		if frame.pendingEvent() && firstWrite {
+			pendingShell = append(pendingShell, frame.lines...)
+			pendingShellBytes += frame.size
 			frame.reset()
+			if pendingShellBytes < imagesSSEFrameFlushBytes {
+				return nil
+			}
+			// 上限保护：上游一直发外壳不发 data（攒到 1MB 的 event:/注释行）就不再扣了 ——
+			// 按旧口径整组丢掉：未确认的事件名在换家之前绝不写下游（宁可丢名字，不可漏半个
+			// opener），也不无限占内存。「服务候选 opener 必须透传」说的是正常帧形状，
+			// 攒到 1MB 外壳还没有一字节 data 的上游已经不是在发图片事件了。
+			pendingShell, pendingShellBytes = nil, 0
 			return nil
 		}
 		lines := append(append([][]byte(nil), pendingShell...), frame.lines...)
-		pendingShell = nil
-		carriesPayload := len(frame.data) > 0
+		pendingShell, pendingShellBytes = nil, 0
 		var err error
 		if frameMode && carriesPayload {
 			err = endStreamOnUpstreamError(frame.event, frame.payload())
@@ -2017,8 +2045,9 @@ func proxySSEWithOptions(ctx context.Context, c *gin.Context, respUp *http.Respo
 
 			// 报告 M2（返工 2/3）：图片链按**完整 SSE 帧**处理。
 			//   - event: 行与它后面的注释行/空行在 data 行确认之前都属于同一个未完成事件：
-			//     整组扣在本地，到帧边界/换候选时一条都没写过，客户端那边不存在「半个 opener」
-			//     （未确认的组在 flushFrame 里整组丢弃）；
+			//     整组扣在本地（flushFrame 里的 pendingShell），候选被换掉时一条都没写过，
+			//     客户端那边不存在「半个 opener」；候选活下来就随后面那一帧原样透传
+			//     （服务候选自己的 opener 一定要到客户端）；
 			//   - data 行也不单独 flush：一整帧（event: + 注释 + 一条或多条 data 行直到空行）
 			//     攒齐之后才判定它是不是上游错误帧 —— 错误帧因此可以没有事件名、可以被拆成
 			//     多行，判定之后也只写**一帧**安全错误并结束这条流（不再读到 EOF 记成功）。
