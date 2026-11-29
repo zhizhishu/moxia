@@ -24,6 +24,7 @@ import (
 	"github.com/zhizhishu/octopus/internal/price"
 	"github.com/zhizhishu/octopus/internal/relay/balancer"
 	"github.com/zhizhishu/octopus/internal/relay/bodycache"
+	"github.com/zhizhishu/octopus/internal/relay/errorjudge"
 	"github.com/zhizhishu/octopus/internal/requestsource"
 	"github.com/zhizhishu/octopus/internal/server/resp"
 	"github.com/zhizhishu/octopus/internal/transformer/outbound"
@@ -173,6 +174,15 @@ func ImagesHandler(endpoint string, c *gin.Context) {
 		gateSkipReason      string
 		gateSkippedChannels []balancer.GateCandidate
 		gateRequeued        bool
+		// 首字超时未提交时的「同渠道重试」状态（next-1129b 第 2 件）。主链的同渠道重试由
+		// 自动救援循环承担（它每轮重打候选，单渠道也能连续救），图片链没有救援循环，所以
+		// 候选（含回退池）全跑完之后按同一口径在当前渠道再补一次：
+		//   - firstTokenRetryItem：上一次「首字超时 + 没提交」失败的候选（原始分组条目）；
+		//   - firstTokenRetryPending：最后一次失败是否就是要按这个口径重试的失败；
+		//   - firstTokenRetried：只能补一次，绝不因为慢上游把请求拖成无限重试。
+		firstTokenRetryItem    model.GroupItem
+		firstTokenRetryPending bool
+		firstTokenRetried     bool
 	)
 
 runIterator:
@@ -186,6 +196,9 @@ runIterator:
 		}
 
 		item := iter.Item()
+		// candidateItem 保留改写前的分组条目（ModelName 还是客户端别名），供「无候选就在当前
+		// 渠道重试」重建单候选迭代器：重跑时照样按渠道映射改写，与第一轮逐字节一致。
+		candidateItem := item
 
 		// 获取通道
 		channel, err := op.ChannelGet(item.ChannelID, ctx)
@@ -272,7 +285,7 @@ runIterator:
 			// 尝试一次转发
 			var (
 				statusCode int
-				written    bool
+				committed  bool // 真内容已写给下游（committed 分界，见 imagesAttempt 注释）
 				usage      *imagesUsage
 				upstreamCT string
 				fwdErr     error
@@ -286,9 +299,9 @@ runIterator:
 					releaseGate.Seal() // 这些协议的准入与发送之间无实质失败分支：就地封口，成败/超时都计数（feat/rpm-tpm）
 				}
 				if channel.Type == outbound.OutboundTypeGemini {
-					statusCode, written, usage, upstreamCT, fwdErr = geminiImagesAttempt(ctx, endpoint, c, isMultipart, bc, boundary, jsonPayload, stream, channel, usedKey.ChannelKey, metrics, item.ModelName)
+					statusCode, committed, usage, upstreamCT, fwdErr = geminiImagesAttempt(ctx, endpoint, c, isMultipart, bc, boundary, jsonPayload, stream, channel, usedKey.ChannelKey, metrics, item.ModelName)
 				} else {
-					statusCode, written, usage, upstreamCT, fwdErr = imagesAttempt(ctx, endpoint, c, bc, isMultipart, boundary, jsonPayload, stream, channel, usedKey.ChannelKey, group.FirstTokenTimeOut, metrics, item.ModelName)
+					statusCode, committed, usage, upstreamCT, fwdErr = imagesAttempt(ctx, endpoint, c, bc, isMultipart, boundary, jsonPayload, stream, channel, usedKey.ChannelKey, group.FirstTokenTimeOut, metrics, item.ModelName)
 				}
 			}()
 
@@ -347,8 +360,21 @@ runIterator:
 			op.ChannelKeyRecordUse(usedKey, recordStatusCode, usedAt, 0)
 			span.End(model.AttemptFailed, recordStatusCode, auditErrorMessage(fwdErr))
 
+			// 统一裁判：图片链不再自己拍「失败怎么处理」，改为走与主链 attempt 失败分支同一个
+			// 入口（relay.go：judgeFailureEvidence）。两个证据位必须与主链同口径：
+			//   - upstreamAnswered：上游回过 HTTP 响应（statusCode != 0），对齐 ra.upstreamResponded；
+			//   - DownstreamCommitted = committed：**真内容**已经写给下游才算提交（见 imagesAttempt
+			//     返回值 committed 的说明），既不是「上游回过字节」，也不算注入的 keepalive 注释。
+			//     原口径 `written || c.Writer.Written()` 会把「只吐过心跳」当成已提交，于是
+			//     upstream.first_token_timeout_uncommitted 在图片路径上永远不成立，
+			//     「未提交首字超时 → 换候选」开关在图片端点失效（SWE-2 中危）。
+			decision := judgeFailureEvidence(fwdErr, recordStatusCode, statusCode != 0, committed)
+
 			// Channel 维度统计
-			breakerCounted := shouldRecordBreakerFailure(recordStatusCode, fwdErr)
+			// 熔断/健康分口径跟随裁判（同主链）：先看裁判的 CountFailure，再用既有渠道健康
+			// 白名单收窄（客户端中断、确定性 4xx、半截流不过账），额外放行运维自定义规则。
+			// 「慢≠坏」：首字超时判定 CountFailure=false，慢渠道不再被图片请求拉进熔断。
+			breakerCounted := decision.CountFailure && (shouldRecordBreakerFailure(recordStatusCode, fwdErr) || strings.HasPrefix(decision.RuleID, "custom."))
 			if breakerCounted {
 				retryAfter, _ := retryAfterFromError(fwdErr)
 				balancer.RecordRuntimeFailure(channel.ID, usedKey.ID, item.ModelName, recordStatusCode, span.Duration(), retryAfter)
@@ -372,13 +398,26 @@ runIterator:
 				}
 				return
 			}
-			if written || c.Writer.Written() {
+			// 已提交：真内容已经到客户端，换家会重复输出/重复计费 → 不换渠道。
+			if committed {
 				metrics.Save(ctx, false, fwdErr, append(allAttempts, iter.Attempts()...))
 				return
 			}
 
+			// 记下「未提交首字超时」这次失败：候选（含回退池）全跑完后要在当前渠道补一轮（见
+			// 下方 firstTokenRetryPending 收尾）。其它失败不补——这里只把裁判的消费接上，
+			// 不改图片链原有的一次性候选遍历口径。
+			if decision.RuleID == errorjudge.RuleFirstTokenTimeoutUncommitted && decision.ShouldRetry() {
+				firstTokenRetryItem = candidateItem
+				firstTokenRetryPending = true
+			} else {
+				firstTokenRetryPending = false
+			}
+
 			lastErr = fmt.Errorf("channel %s failed: %w", channel.Name, fwdErr)
-			if !shouldTryNextChannelKey(recordStatusCode) {
+			// 重试方向由裁判定（开关开：首字超时未提交 → 继续跑候选；开关关：维持改动前的
+			// fallback.ambiguous → 不重试）；429 保留既有的同渠道换 Key 口径。
+			if !decision.ShouldRetry() && !shouldTryNextChannelKey(recordStatusCode) {
 				break
 			}
 		}
@@ -403,6 +442,23 @@ runIterator:
 				goto runIterator
 			}
 		}
+	}
+
+	// 未提交的首字超时 + 候选（含回退池）已跑完：按主链口径在当前渠道再试一次（只补一轮）。
+	// 主链的「同渠道重试」由自动救援循环承担（每轮重打候选，单渠道也能连续救）；图片链没有
+	// 救援循环，所以这里补一轮：不改 300s 救援窗口、不改四条救援规则、不加无限重试。
+	// 不能拿 c.Writer.Written() 当闸门：注入过 keepalive 心跳也算写过字节，而「只吐过心跳」
+	// 恰恰就是未提交的那半边（SSE 注释行客户端直接忽略，在同一响应里继续写内容不会重复输出）。
+	// 位置在 allAttempts 汇聚之后：不然本轮 attempt 记录会从日志/指标里丢掉。
+	if firstTokenRetryPending && !firstTokenRetried && ctx.Err() == nil {
+		firstTokenRetried = true
+		firstTokenRetryPending = false
+		sameChannelGroup := group
+		sameChannelGroup.Items = []model.GroupItem{firstTokenRetryItem}
+		iter = balancer.NewIteratorWithSession(sameChannelGroup, apiKeyID, requestModel, clientSessionKey, false)
+		iter.SeedCount(len(allAttempts)) // pack-1128 D: 接力迭代器序号连续
+		metrics.debug.route("first-token-retry", sameChannelGroup, iter, false)
+		goto runIterator
 	}
 
 	// 渠道级硬限流闸门：一整轮候选跑完仍全被拒、且本请求还没排过队时，先排队——预算取
@@ -1009,6 +1065,18 @@ func parseMultipartModelAndStream(bc *bodycache.BodyCache, boundary string) (mod
 	return modelName, stream, nil
 }
 
+// imagesAttempt 转发一次图片请求。
+//
+// 返回值里的 committed 是 **committed 分界**（next-1129b 第 2 件）：这次尝试是否已经把
+// 上游的**真内容**写给下游，也就是统一裁判 errorjudge.Evidence.DownstreamCommitted 的
+// 唯一来源。口径与主链 relayAttempt.wroteMeaningfulDownstream 一致：
+//   - 流式（proxySSE）：第一行上游 SSE 真的落到 c.Writer 才算；注入的 keepalive 注释
+//     (":\n\n") 不算内容（下游 writer 已经写不动等于客户端走了，也不重试）；
+//   - 非流式（proxyNonStream）：响应体真的写出去字节才算（这条路径没有心跳）。
+//
+// 上游回过响应、回过字节都不等于提交：上游可能吐了响应头就沉默（首字超时），那正是
+// 「可换候选」的窗口。改动前这里直接返回 c.Writer.Written()，把心跳当成熟成提交，
+// 于是图片路径永远换不成候选。
 func imagesAttempt(
 	ctx context.Context,
 	endpoint string,
@@ -1023,7 +1091,7 @@ func imagesAttempt(
 	firstTokenTimeOutSec int,
 	metrics *imagesRelayMetrics,
 	actualModel string,
-) (statusCode int, written bool, usage *imagesUsage, upstreamCT string, err error) {
+) (statusCode int, committed bool, usage *imagesUsage, upstreamCT string, err error) {
 	if metrics != nil {
 		bindPassthroughIdentity(c, metrics.RequestModel, &metrics.passthroughIdentityEvidence)
 	}
@@ -1146,8 +1214,9 @@ func imagesAttempt(
 			log.Warnf("images upstream returned non-2xx: status=%d, code=%s, strategy=%s", upErr.StatusCode(), upErr.ErrorCode(), upErr.Strategy())
 			return respUp.StatusCode, false, nil, upstreamCT, upErr
 		}
-		u, w, err := proxySSE(ctx, c, respUp, firstTokenTimeOutSec, metrics, false)
-		return respUp.StatusCode, w, u, upstreamCT, err
+		commit := &imagesStreamCommit{metrics: metrics}
+		u, _, err := proxySSE(ctx, c, respUp, firstTokenTimeOutSec, commit, false)
+		return respUp.StatusCode, commit.committed, u, upstreamCT, err
 	}
 
 	// 非流式：2xx 透传，否则读取限长错误体用于错误信息与重试判定
@@ -1160,6 +1229,7 @@ func imagesAttempt(
 	}
 
 	u, w, err := proxyNonStream(c, respUp)
+	// 非流式没有心跳：响应体真的写出字节（w = c.Writer.Written()）就是提交。
 	return respUp.StatusCode, w, u, upstreamCT, err
 }
 
@@ -1298,6 +1368,47 @@ func proxyNonStreamWithResponseID(c *gin.Context, respUp *http.Response) (*image
 // proxySSE 将上游 SSE 逐行解析 event/data/空行并透传到下游；首事件计为 FirstTokenTime；支持 FirstTokenTimeOut 切换。
 type firstTokenMetrics interface {
 	SetFirstTokenTime(time.Time)
+}
+
+// downstreamCommitReporter 由「需要知道真内容有没有落到下游」的 metrics 实现。
+//
+// 用途：proxySSE 的返回值 written 就是 c.Writer.Written()（raw protocol 等家族靠它
+// + FirstToken 自己算提交口径），而图片链需要的是「真内容已提交」——注入的 keepalive
+// 注释 (":\n\n") 会把 Written() 拉成 true 而什么都没提交。靠一个可选接口把「第一行真
+// 上游内容写下去」这个事实报给调用方，不改 proxySSEWithOptions 的共享签名（raw protocol /
+// videos 等家族零影响）。
+type downstreamCommitReporter interface {
+	recordDownstreamCommit()
+}
+
+// recordDownstreamCommitIfSupported 把「真内容已写给下游」报给实现了该接口的 metrics。
+// 心跳注释不走这里（它们不算内容，主链同一口径：opener/心跳不提交）。
+func recordDownstreamCommitIfSupported(metrics firstTokenMetrics) {
+	if reporter, ok := metrics.(downstreamCommitReporter); ok && reporter != nil {
+		reporter.recordDownstreamCommit()
+	}
+}
+
+// imagesStreamCommit 是图片流式尝试的两件事的合并接收方：
+//   - SetFirstTokenTime：首字时间（日志 Ftut / 运行时健康），转给 imagesRelayMetrics；
+//   - recordDownstreamCommit：真内容已经写给下游（本次尝试的 DownstreamCommitted）。
+type imagesStreamCommit struct {
+	metrics   *imagesRelayMetrics
+	committed bool
+}
+
+func (s *imagesStreamCommit) SetFirstTokenTime(t time.Time) {
+	if s == nil || s.metrics == nil {
+		return
+	}
+	s.metrics.SetFirstTokenTime(t)
+}
+
+func (s *imagesStreamCommit) recordDownstreamCommit() {
+	if s == nil {
+		return
+	}
+	s.committed = true
 }
 
 func proxySSE(ctx context.Context, c *gin.Context, respUp *http.Response, firstTokenTimeOutSec int, metrics firstTokenMetrics, scanAllData bool) (*imagesUsage, bool, error) {
@@ -1518,10 +1629,16 @@ func proxySSEWithOptions(ctx context.Context, c *gin.Context, respUp *http.Respo
 			}
 
 			if _, werr := c.Writer.Write(line); werr != nil {
+				// 下游已写不动（客户端断了）：这不再是「还能换家」的现场——重试只会把同一
+				// 请求再发一次上游。按已提交上报（与改动前 return true 的行为一致）。
+				recordDownstreamCommitIfSupported(metrics)
 				return completedScanner.Usage(), true, idScanner.ID(), werr
 			}
 			c.Writer.Flush()
 			lastWriteAt = time.Now()
+			// 走到这里就是**真上游内容**已经落到下游（心跳注释不走这条分支，它们写在
+			// keepaliveC 里且不碰 firstWrite）：这就是图片链 DownstreamCommitted 的来源。
+			recordDownstreamCommitIfSupported(metrics)
 
 			if firstWrite {
 				if metrics != nil {

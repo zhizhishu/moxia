@@ -48,6 +48,11 @@ type geminiImagePrediction struct {
 	RaiFilteredReason  string `json:"raiFilteredReason,omitempty"`
 }
 
+// geminiImagesAttempt 把 Gemini 原生生图/编辑适配成 OpenAI Images 响应。
+//
+// 返回的 written 与 imagesAttempt 的 committed 是同一个口径（next-1129b 第 2 件）：只有
+// 适配后的 JSON 响应体真的写给下游才算提交；上游回 2xx 但转换失败（written=false）时什么
+// 也没落到客户端，依旧可以换候选。
 func geminiImagesAttempt(
 	ctx context.Context,
 	endpoint string,
