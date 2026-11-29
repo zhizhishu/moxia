@@ -1,6 +1,7 @@
 package relay
 
 import (
+	"crypto/sha256"
 	"context"
 	"encoding/json"
 	"errors"
@@ -22,6 +23,7 @@ import (
 	"github.com/zhizhishu/octopus/internal/op"
 	"github.com/zhizhishu/octopus/internal/price"
 	"github.com/zhizhishu/octopus/internal/relay/balancer"
+	"github.com/zhizhishu/octopus/internal/relay/errorjudge"
 	"github.com/zhizhishu/octopus/internal/server/middleware"
 	"github.com/zhizhishu/octopus/internal/server/resp"
 	"github.com/zhizhishu/octopus/internal/transformer/outbound"
@@ -172,7 +174,7 @@ func GrokRealtimeHandler(c *gin.Context) {
 	var (
 		lastErr          error
 		allAttempts      []model.ChannelAttempt
-		attemptSecrets     []string
+		attemptSecrets   []string
 		triedReturnGroup bool
 		// 渠道级硬限流闸门（见 balancer/channel_gate.go）整轮排队状态：gateSkippedCount/
 		// gateSkipReason 汇总被拒事实，gateSkippedChannels 收集被拒渠道（含上限配置）供
@@ -256,11 +258,11 @@ runIterator:
 			// 兜底：panic 会绕过上面那些显式调用。两个闭包都幂等，正常路径上这一行是空操作；
 			// 不挂它的话，一次 panic 会把渠道的并发位永久占死（比在途计数漏减严重得多）。
 			defer finishRuntimeAttempt()
-			// 字节出门口（dial 即上行）：封口后名额不退（feat/rpm-tpm）。
-			if releaseGate != nil {
-				releaseGate.Seal()
-			}
-			upstream, statusCode, dialErr := dialGrokRealtimeUpstream(ctx, c, channel, usedKey.ChannelKey, item.ModelName)
+			// 封口不在这里拍板：票随这次握手交给 dialGrokRealtimeUpstream，由它在握手 URL/查询参数、
+			// 鉴权与自定义头、代理、拨号超时全部构造成功、紧贴真实 DialContext 之前封口（构造失败
+			// ＝零业务出站，下面的 finishRuntimeAttempt → Release 按 seq 退还 RPM/TPM 预占）。
+			// 一条上游握手一票：业务帧共用这张会话票，并发位在会话收尾统一归还（连上即成功口径）。
+			upstream, statusCode, dialErr := dialGrokRealtimeUpstream(ctx, c, channel, usedKey.ChannelKey, item.ModelName, releaseGate)
 			if dialErr != nil {
 				finishRuntimeAttempt()
 				usedAt := time.Now().Unix()
@@ -274,11 +276,6 @@ runIterator:
 					balancer.RecordFailureWithStatus(channel.ID, usedKey.ID, item.ModelName, recordStatusCode)
 					applyCircuitErrorRules(channel.ID, usedKey.ID, item.ModelName, recordStatusCode, dialErr)
 				}
-				channelStats := model.StatsMetrics{WaitTime: span.Duration().Milliseconds()}
-				if breakerCounted {
-					channelStats.RequestFailed = 1
-				}
-				op.StatsChannelUpdate(channel.ID, channelStats)
 				log.Warnf("realtime upstream dial failed: channel=%s model=%s status=%d err=%v", channel.Name, item.ModelName, recordStatusCode, dialErr)
 				lastErr = fmt.Errorf("channel %s failed: %w", channel.Name, dialErr)
 				if !shouldTryNextChannelKey(recordStatusCode) {
@@ -301,7 +298,7 @@ runIterator:
 			}
 
 			biller := newGrokRealtimeBiller(c, metrics, item.ModelName)
-			session := runGrokRealtimeSession(ctx, clientConn, upstream, metrics, biller)
+			session := runGrokRealtimeSession(ctx, clientConn, upstream, metrics, biller, channel.ID)
 			finishRuntimeAttempt()
 			usedAt := time.Now().Unix()
 
@@ -326,7 +323,6 @@ runIterator:
 				OutputTokens: metrics.Stats.OutputToken,
 				Stream:       true,
 			})
-			op.StatsChannelUpdate(channel.ID, model.StatsMetrics{WaitTime: span.Duration().Milliseconds(), RequestSuccess: 1})
 			balancer.RecordSuccess(channel.ID, usedKey.ID, item.ModelName)
 			if stickyEnabled {
 				balancer.SetStickyWithSessionKey(apiKeyID, requestModel, clientSession.Key, channel.ID, usedKey.ID)
@@ -434,7 +430,10 @@ func grokRealtimeTargetURL(channel *model.Channel, upstreamModel string, clientQ
 	return u.String(), nil
 }
 
-func dialGrokRealtimeUpstream(ctx context.Context, c *gin.Context, channel *model.Channel, channelKey string, upstreamModel string) (*websocket.Conn, int, error) {
+// dialGrokRealtimeUpstream 构造并发出上游 WS 握手。gateTicket 是调用方持有的渠道闸门票：
+// 封口点就在这里、紧贴真实 DialContext（握手成败/立刻断开都算一次上游尝试）；构造失败或
+// 拨号前 ctx 已结束时不封口，由调用方的 Release 按 seq 退还 RPM/TPM 预占。
+func dialGrokRealtimeUpstream(ctx context.Context, c *gin.Context, channel *model.Channel, channelKey string, upstreamModel string, gateTicket *balancer.GateAdmission) (*websocket.Conn, int, error) {
 	target, err := grokRealtimeTargetURL(channel, upstreamModel, c.Request.URL.Query())
 	if err != nil {
 		return nil, 0, fmt.Errorf("failed to build realtime url: %w", err)
@@ -456,7 +455,15 @@ func dialGrokRealtimeUpstream(ctx context.Context, c *gin.Context, channel *mode
 	}
 	dialCtx, cancel := context.WithTimeout(ctx, grokRealtimeDialTimeout)
 	defer cancel()
-	conn, httpResp, err := grokRealtimeDialer(proxyURL).DialContext(dialCtx, target, header)
+	dialer := grokRealtimeDialer(proxyURL)
+	// 字节出门口（dial 即上行）：握手 URL/查询参数、鉴权与自定义头、代理、拨号超时都已构造完，
+	// 剩下这一下就是真实握手。封口后名额不退（feat/rpm-tpm，握手成败/立刻断开都算一次尝试）；
+	// dialCtx 已经结束（客户端断开/整次请求到点/拨号预算已过）时一个字节也发不出去，票留在
+	// 未封口，由调用方收尾的 Release 按 seq 退还 RPM/TPM 预占。nil 票（闸门不接管）是空操作。
+	if dialCtx.Err() == nil {
+		gateTicket.Seal()
+	}
+	conn, httpResp, err := dialer.DialContext(dialCtx, target, header)
 	if err != nil {
 		if httpResp != nil {
 			body := []byte(nil)
@@ -646,7 +653,7 @@ func grokRealtimeRequestLog(requestModel string, query url.Values) string {
 	return string(b)
 }
 
-// grokRealtimeEvent 只解析计费与业务终态需要的字段。
+// grokRealtimeEvent 只解析计费、业务终态和政策拒绝归因需要的字段。
 type grokRealtimeEvent struct {
 	Type     string `json:"type"`
 	Delta    string `json:"delta"`
@@ -654,9 +661,249 @@ type grokRealtimeEvent struct {
 	Response *struct {
 		// Status 是那一次回复的终态（response.done/failed 带）：completed / failed /
 		// cancelled / incomplete。缺省（老上游只发 {"type":"response.done"}）按 completed 算。
-		Status string             `json:"status"`
-		Usage  *grokRealtimeUsage `json:"usage"`
+		ID            string             `json:"id"`
+		Status        string             `json:"status"`
+		Usage         *grokRealtimeUsage `json:"usage"`
+		Error         json.RawMessage    `json:"error"`
+		StatusDetails json.RawMessage    `json:"status_details"`
 	} `json:"response"`
+	Error json.RawMessage `json:"error"`
+}
+
+// realtimeSessionFingerprintKeys 是计入重放指纹的会话配置键白名单（Fusion 18:26 点名
+// instructions、tools，19:25 补 modalities；tool_choice 影响是否真正调工具，同属内容语义）。
+// voice/温度这类呈现层或采样层配置不进指纹——政策拒绝裁定的是内容语义，
+// 换个音色重发仍是同一请求（round 3 验收口径）。
+var realtimeSessionFingerprintKeys = []string{"instructions", "tools", "tool_choice", "modalities"}
+
+// realtimeSessionDeepMerge 把一次 session.update 的部分字段并入累计会话状态：
+// session.update 是部分更新（SWE-2 19:25），没提到的键保持原值——
+// 分两次 update 不丢前次的 instructions。map 递归合并，其余类型（数组/标量）整体替换。
+func realtimeSessionDeepMerge(state, update map[string]any) {
+	for key, value := range update {
+		if valueMap, ok := value.(map[string]any); ok {
+			if stateMap, ok := state[key].(map[string]any); ok {
+				realtimeSessionDeepMerge(stateMap, valueMap)
+				continue
+			}
+		}
+		state[key] = value
+	}
+}
+
+// realtimeSessionCanonical 把累计会话状态里白名单键规范化成稳定字节序：
+// Go 的 json.Marshal 对 map 键排序，嵌套结构同序——同一配置恒定同一字节串。
+// 白名单键一个都没有时返回 nil（指纹退回纯内容口径）。
+func realtimeSessionCanonical(state map[string]any) []byte {
+	if len(state) == 0 {
+		return nil
+	}
+	picked := map[string]any{}
+	for _, key := range realtimeSessionFingerprintKeys {
+		if value, ok := state[key]; ok {
+			picked[key] = value
+		}
+	}
+	if len(picked) == 0 {
+		return nil
+	}
+	canonical, err := json.Marshal(picked)
+	if err != nil {
+		return nil
+	}
+	return canonical
+}
+
+// realtimePolicyReplayRound accepts only self-contained response.create events.
+// Session updates and fragments do not contribute to the digest; neither does
+// the client event ID, which is used only to correlate a refusal.
+// round 4（Fusion 18:26）：轮次指纹 = 当前生效会话配置（instructions/tools 等，
+// 规范化顺序）+ 本轮完整有序内容——同一轮在不同会话上下文不再是同一请求。
+func realtimePolicyReplayRound(msg []byte, userID, apiKeyID int, sessionConfig []byte) (string, string, *policyReplayPlan) {
+	var event struct {
+		Type     string          `json:"type"`
+		EventID  json.RawMessage `json:"event_id"`
+		Response json.RawMessage `json:"response"`
+	}
+	if json.Unmarshal(msg, &event) != nil {
+		return "", "", nil
+	}
+	var eventID string
+	if json.Unmarshal(event.EventID, &eventID) != nil || len(eventID) > 256 {
+		eventID = ""
+	}
+	if event.Type != "response.create" {
+		return event.Type, eventID, nil
+	}
+	var round struct {
+		Conversation string `json:"conversation"`
+		Input        []struct {
+			Type string `json:"type"`
+		} `json:"input"`
+	}
+	if json.Unmarshal(event.Response, &round) != nil || round.Conversation != "none" || len(round.Input) == 0 {
+		return event.Type, eventID, nil
+	}
+	for _, item := range round.Input {
+		if item.Type == "" || item.Type == "item_reference" {
+			return event.Type, eventID, nil
+		}
+	}
+	plan := loadPolicyReplayPlan(userID, apiKeyID, "application/json", event.Response)
+	if plan != nil && len(sessionConfig) > 0 {
+		// 会话配置进指纹：sha256(内容指纹 || 规范化会话配置)，两部分都是定长/规范化字节，
+		// 无拼接歧义。无会话配置（还没收过 session.update）按原内容指纹，行为不回归。
+		folded := sha256.Sum256(append(append([]byte{}, plan.digest[:]...), sessionConfig...))
+		plan.digest = folded
+	}
+	return event.Type, eventID, plan
+}
+
+type realtimeReplayRound struct {
+	eventID    string
+	responseID string
+	plan       *policyReplayPlan
+}
+
+// realtimeReplayRounds is shared by the two pumps. Retain ID tombstones so a
+// duplicate terminal or reused ID cannot be attributed to a later response.
+type realtimeReplayRounds struct {
+	mu              sync.Mutex
+	clientEvents    map[string]*realtimeReplayRound
+	serverResponses map[string]*realtimeReplayRound
+	pending         map[*realtimeReplayRound]struct{}
+	implicitUnsafe  bool
+}
+
+const realtimeReplayIDLimit = 1024
+
+func newRealtimeReplayRounds() *realtimeReplayRounds {
+	return &realtimeReplayRounds{
+		clientEvents:    make(map[string]*realtimeReplayRound),
+		serverResponses: make(map[string]*realtimeReplayRound),
+		pending:         make(map[*realtimeReplayRound]struct{}),
+	}
+}
+
+func (r *realtimeReplayRounds) sent(eventType, eventID string, plan *policyReplayPlan) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	// Audio may trigger a response via server VAD without a response.create.
+	switch eventType {
+	case "binary", "input_audio_buffer.append", "input_audio_buffer.commit":
+		r.implicitUnsafe = true
+	}
+	var round *realtimeReplayRound
+	if eventType == "response.create" {
+		round = &realtimeReplayRound{eventID: eventID, plan: plan}
+		if len(r.pending) < realtimeReplayIDLimit {
+			r.pending[round] = struct{}{}
+		} else {
+			r.implicitUnsafe = true
+		}
+	}
+	if eventID != "" {
+		if _, used := r.clientEvents[eventID]; used {
+			r.clientEvents[eventID] = nil
+		} else if len(r.clientEvents) < realtimeReplayIDLimit {
+			r.clientEvents[eventID] = round
+		}
+	}
+}
+
+func (r *realtimeReplayRounds) upstream(ev *grokRealtimeEvent, terminal grokRealtimeResponseTerminal) (*policyReplayPlan, json.RawMessage) {
+	if ev.Type != "error" && ev.Type != "response.created" && terminal == grokRealtimeResponseNone {
+		return nil, nil
+	}
+	detail := ev.Error
+	responseID := ""
+	if ev.Response != nil {
+		responseID = ev.Response.ID
+		if ev.Type == "response.failed" {
+			var status struct {
+				Error json.RawMessage `json:"error"`
+			}
+			_ = json.Unmarshal(ev.Response.StatusDetails, &status)
+			if len(status.Error) != 0 && string(status.Error) != "null" {
+				detail = status.Error
+			} else if len(ev.Response.Error) != 0 && string(ev.Response.Error) != "null" {
+				detail = ev.Response.Error
+			}
+		}
+	}
+	eventRef := func(raw json.RawMessage) string {
+		var ref struct {
+			EventID string `json:"event_id"`
+		}
+		if json.Unmarshal(raw, &ref) != nil {
+			return ""
+		}
+		return ref.EventID
+	}
+	eventID, rootEventID := eventRef(detail), eventRef(ev.Error)
+	if eventID != "" && rootEventID != "" && eventID != rootEventID {
+		return nil, nil
+	}
+	if eventID == "" {
+		eventID = rootEventID
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var round *realtimeReplayRound
+	byResponse, seen := r.serverResponses[responseID]
+	switch {
+	case eventID != "":
+		round = r.clientEvents[eventID]
+		if (seen && byResponse != round) || (round != nil && responseID != "" && round.responseID != "" && round.responseID != responseID) {
+			return nil, nil
+		}
+	case ev.Type == "error":
+		return nil, nil // An unqualified error may be about a non-business frame.
+	case seen:
+		round = byResponse
+	case !r.implicitUnsafe && len(r.pending) == 1 && (responseID != "" || ev.Type != "response.created"):
+		// Only a sole unbound round can be inferred without an explicit link.
+		for candidate := range r.pending {
+			if candidate.responseID == "" {
+				round = candidate
+			}
+		}
+	}
+	if responseID != "" && !seen && (ev.Type != "response.created" || round != nil) {
+		if len(responseID) <= 256 && len(r.serverResponses) < realtimeReplayIDLimit {
+			r.serverResponses[responseID] = round
+		} else {
+			r.implicitUnsafe = true
+		}
+	}
+	if round == nil {
+		if !seen && eventID == "" && (len(r.pending) != 0 || ev.Type == "response.created") {
+			// Future unqualified events could refer to this unknown response.
+			r.implicitUnsafe = true
+		}
+		return nil, nil
+	}
+	if ev.Type == "response.created" {
+		if responseID != "" {
+			round.responseID = responseID
+		}
+		return nil, nil
+	}
+	delete(r.pending, round)
+	if r.clientEvents[round.eventID] == round {
+		r.clientEvents[round.eventID] = nil
+	}
+	if responseID != "" && r.serverResponses[responseID] == round {
+		r.serverResponses[responseID] = nil
+	}
+	if round.responseID != "" && r.serverResponses[round.responseID] == round {
+		r.serverResponses[round.responseID] = nil
+	}
+	if ev.Type == "error" || ev.Type == "response.failed" {
+		return round.plan, detail
+	}
+	return nil, nil
 }
 
 // grokRealtimeResponseTerminalOf 把一条事件翻译成「那次回复的业务终态」（不是终态事件就返回 none）。
@@ -714,7 +961,7 @@ func grokRealtimeEventHasAudio(ev *grokRealtimeEvent) bool {
 // 发往上游的数据帧只有客户端→上游这一个泵在写；发往客户端的数据帧由上游→客户端的泵与
 // "用完断开"的 error 事件共用 clientWriteMu。收尾的 close 帧走 WriteControl（gorilla 允许并发）。
 // biller 为 nil 时不做中途结算（没有用户可扣的场景），行为与以前一致。
-func runGrokRealtimeSession(ctx context.Context, client, upstream *websocket.Conn, metrics *rawProtocolRelayMetrics, biller *grokRealtimeBiller) *grokRealtimeSession {
+func runGrokRealtimeSession(ctx context.Context, client, upstream *websocket.Conn, metrics *rawProtocolRelayMetrics, biller *grokRealtimeBiller, channelID int) *grokRealtimeSession {
 	client.SetReadLimit(grokRealtimeReadLimit)
 	s := &grokRealtimeSession{Started: time.Now()}
 	var (
@@ -727,6 +974,7 @@ func runGrokRealtimeSession(ctx context.Context, client, upstream *websocket.Con
 		usageMu          sync.Mutex
 		firstOnce        sync.Once
 		clientWriteMu    sync.Mutex
+		rounds           = newRealtimeReplayRounds()
 		// billKick 让结算 goroutine 立刻结一次（response.done、第一次出现音频）；容量 1、非阻塞，
 		// 连着来的多次合并成一次即可，结算总是按"到此刻的累计"算。
 		billKick = make(chan struct{}, 1)
@@ -767,12 +1015,20 @@ func runGrokRealtimeSession(ctx context.Context, client, upstream *websocket.Con
 			} else if mt == websocket.TextMessage {
 				var ev grokRealtimeEvent
 				if json.Unmarshal(msg, &ev) == nil {
+					terminal := grokRealtimeResponseTerminalOf(&ev)
+					if metrics.UserID > 0 {
+						if plan, detail := rounds.upstream(&ev, terminal); plan != nil {
+							code, typ := upstreamErrorFields(detail)
+							plan.noteEvidence(errorjudge.Evidence{Code: code, Type: typ},
+								http.StatusBadRequest, channelID, metrics.RequestModel, nil, time.Time{})
+						}
+					}
 					if grokRealtimeEventHasAudio(&ev) {
 						markAudio()
 					}
 					// 业务终态（M1 返工）：每次回复结束/失败都记下这一次的结论，最后一次为准。
 					// 计数与结算分开：ResponsesDone 是日志里的「跑完过几次」，结算只认终态。
-					if terminal := grokRealtimeResponseTerminalOf(&ev); terminal != grokRealtimeResponseNone {
+					if terminal != grokRealtimeResponseNone {
 						responseTerminal.Store(int64(terminal))
 					}
 					if ev.Type == "response.done" {
@@ -817,6 +1073,8 @@ func runGrokRealtimeSession(ctx context.Context, client, upstream *websocket.Con
 	}()
 
 	// 客户端 → 上游
+	var sessionConfig []byte
+	sessionState := map[string]any{}
 	go func() {
 		for {
 			mt, msg, err := client.ReadMessage()
@@ -827,10 +1085,46 @@ func runGrokRealtimeSession(ctx context.Context, client, upstream *websocket.Con
 			clientMsgs.Add(1)
 			if mt == websocket.BinaryMessage {
 				markAudio()
-			} else if mt == websocket.TextMessage && !audio.Load() {
-				var ev grokRealtimeEvent
-				if json.Unmarshal(msg, &ev) == nil && grokRealtimeEventHasAudio(&ev) {
-					markAudio()
+				if metrics.UserID > 0 {
+					rounds.sent("binary", "", nil)
+				}
+			} else if mt == websocket.TextMessage {
+				// 会话配置跟踪（round 4）：session.update 是部分更新，深合并进累计会话状态
+				// 再取白名单键规范化——后续每个业务轮的指纹都折入它，分次 update 不丢前次配置。
+				var envelope struct {
+					Type    string          `json:"type"`
+					Session json.RawMessage `json:"session"`
+				}
+				if json.Unmarshal(msg, &envelope) == nil && envelope.Type == "session.update" && len(envelope.Session) > 0 {
+					var update map[string]any
+					if json.Unmarshal(envelope.Session, &update) == nil {
+						realtimeSessionDeepMerge(sessionState, update)
+						sessionConfig = realtimeSessionCanonical(sessionState)
+					}
+				}
+				if metrics.UserID > 0 {
+					eventType, eventID, plan := realtimePolicyReplayRound(msg, metrics.UserID, metrics.APIKeyID, sessionConfig)
+					if status, code, message, hit := plan.replayRejection(); hit {
+						payload, _ := json.Marshal(gin.H{"type": "error", "error": gin.H{
+							"type": policyReplayBlockedType, "status": status, "code": code,
+							"message": message, "event_id": eventID,
+						}})
+						clientWriteMu.Lock()
+						err := client.WriteMessage(websocket.TextMessage, payload)
+						clientWriteMu.Unlock()
+						if err != nil {
+							done <- endReason{"client", err}
+							return
+						}
+						continue
+					}
+					rounds.sent(eventType, eventID, plan)
+				}
+				if !audio.Load() {
+					var ev grokRealtimeEvent
+					if json.Unmarshal(msg, &ev) == nil && grokRealtimeEventHasAudio(&ev) {
+						markAudio()
+					}
 				}
 			}
 			if err := upstream.WriteMessage(mt, msg); err != nil {

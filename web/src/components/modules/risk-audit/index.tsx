@@ -2,7 +2,7 @@
 
 import { Fragment, useMemo, useState, type ReactNode } from 'react';
 import { Activity, Ban, ChevronLeft, ChevronRight, CircleCheck, Loader2, Plus, ShieldCheck } from 'lucide-react';
-import { useLocale, useTranslations } from 'next-intl';
+import { useTranslations } from 'next-intl';
 import { useAPIKeyList } from '@/api/endpoints/apikey';
 import { useChannelList } from '@/api/endpoints/channel';
 import { useSetSetting } from '@/api/endpoints/setting';
@@ -11,6 +11,7 @@ import {
     REQUEST_AUDIT_SETTING_KEY,
     blankRequestAuditRule,
     serializeRequestAuditConfig,
+    useReleaseRequestAuditPolicyBlock,
     OPENAI_IMAGE_CATEGORIES,
     OPENAI_MODERATION_CATEGORIES,
     useRequestAuditCost,
@@ -137,7 +138,6 @@ function NumberField({ value, max, step, ariaLabel, className, onCommit }: {
 
 export function RiskAudit() {
     const t = useTranslations('riskAudit');
-    const locale = useLocale();
     const { raw, config, error, isLoading } = useRequestAuditSetting();
     const setSetting = useSetSetting();
     const { data: channelItems = [] } = useChannelList();
@@ -160,6 +160,24 @@ export function RiskAudit() {
     const records = recordsQuery.data?.items ?? [];
     const recordsTotal = recordsQuery.data?.total ?? 0;
     const recordsTotalPages = Math.max(1, Math.ceil(recordsTotal / REQUEST_AUDIT_RECORD_PAGE_SIZE));
+    // 单条解除（next-1130 第 2 件）：按代 ID 解除，成功后刷新列表（解除动作本身会落一条
+    // admin_release 记录）。已过期/已解除的重复点按幂等成功提示，不当错误。
+    const releasePolicyBlock = useReleaseRequestAuditPolicyBlock();
+    const [releasingBlockID, setReleasingBlockID] = useState('');
+    const handleReleasePolicyBlock = (blockID: string) => {
+        setReleasingBlockID(blockID);
+        releasePolicyBlock.mutate(blockID, {
+            onSuccess: (result) => {
+                setReleasingBlockID('');
+                if (result.released) toast.success(t('records.releaseDone'));
+                else toast.success(t('records.releaseIdempotent'));
+            },
+            onError: (error) => {
+                setReleasingBlockID('');
+                toast.error(t('records.releaseFailed'), { description: (error as { message?: string } | null)?.message });
+            },
+        });
+    };
     const toggleRecord = (id: number) => setExpandedRecords((current) => {
         const next = new Set(current);
         if (next.has(id)) next.delete(id);
@@ -293,14 +311,24 @@ export function RiskAudit() {
         (record.reason?.startsWith('partially uncovered:') || record.reason?.startsWith('uncovered categories:'));
     const recordVerdictTone = (record: RequestAuditRecord): 'bad' | 'ok' | 'off' => {
         if (record.verdict === 'block') return 'bad';
+        if (record.verdict === 'released') return 'ok';
         if (record.verdict === 'pass' && !partiallyUncovered(record)) return 'ok';
         return 'off';
     };
     const recordVerdictLabel = (record: RequestAuditRecord): string => {
         if (record.verdict === 'block') return t('records.verdictBlock');
-        if (partiallyUncovered(record)) return locale === 'zh_hans' ? '部分未覆盖' : locale === 'zh_hant' ? '部分未覆蓋' : 'Partially uncovered';
+        if (partiallyUncovered(record)) return t('records.verdictPartiallyUncovered');
         if (record.verdict === 'pass') return t('records.verdictPass');
+        if (record.verdict === 'released') return t('records.verdictReleased');
+        if (record.reason === 'config_incomplete') return t('records.verdictConfigIncomplete');
         return t('records.verdictUnaudited');
+    };
+    // 政策拒绝三类事件（next-1130 第 2 件）：初次拒绝 / 重发拦截 / 管理员解除。
+    const recordPolicyEventLabel = (record: RequestAuditRecord): string => {
+        if (record.policy_event === 'initial_rejection') return t('records.policyInitial');
+        if (record.policy_event === 'replay_blocked') return t('records.policyReplay');
+        if (record.policy_event === 'admin_release') return t('records.policyRelease');
+        return '';
     };
     const channelOptions: SearchableSelectOption[] = channels.map((channel) => ({
         value: String(channel.id),
@@ -309,6 +337,13 @@ export function RiskAudit() {
     }));
     const modelOptions: SearchableSelectOption[] = channelModels.map((model) => ({ value: model, label: model }));
     const openaiModelOptions: SearchableSelectOption[] = openaiModels.map((model) => ({ value: model, label: model }));
+
+    // 配置不完整红条（fix/audit-legacy-config + Fusion 18:01 合成口径）：启用但决策渠道/模型
+    // 未选齐时顶置硬警告。其他方法（OpenAI/本地词条）已在审时，文案限定为决策方法——
+    // 此时决策方法逐笔记「配置不完整·未审」，其余方法照常执行。
+    const decisionsIncomplete = draft.enabled && (draft.channel_id <= 0 || !draft.model.trim());
+    const otherMethodsActive = Boolean(draft.openai && draft.openai.channel_id > 0 && (draft.openai.model ?? '').trim())
+        || draft.rules.some((rule) => rule.enabled && (rule.literals?.length ?? 0) > 0);
 
     if (isLoading) {
         return (
@@ -326,6 +361,12 @@ export function RiskAudit() {
             {error ? (
                 <p role="alert" className="rounded-xl border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
                     {t('invalidConfig', { error })}
+                </p>
+            ) : null}
+
+            {decisionsIncomplete ? (
+                <p role="alert" className="rounded-xl border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+                    {otherMethodsActive ? t('incompleteBannerDecisions') : t('incompleteBanner')}
                 </p>
             ) : null}
 
@@ -642,25 +683,26 @@ export function RiskAudit() {
                                 <th className="w-[168px] px-2 py-2 font-medium">{t('records.colKey')}</th>
                                 <th className="px-2 py-2 font-medium">{t('records.colRules')}</th>
                                 <th className="w-[72px] px-2 py-2 text-right font-medium">{t('records.colScore')}</th>
-                                <th className="w-[88px] py-2 pl-2 pr-4 text-right font-medium sm:pr-5">{t('records.colSample')}</th>
+                                <th className="w-[88px] py-2 pl-2 pr-2 text-right font-medium">{t('records.colSample')}</th>
+                                <th className="w-[96px] py-2 pl-2 pr-4 text-right font-medium sm:pr-5">{t('records.colAction')}</th>
                             </tr>
                         </thead>
                         <tbody>
                             {recordsQuery.isLoading ? (
                                 <tr>
-                                    <td colSpan={5} className="px-4 py-10 text-center text-muted-foreground sm:px-5">
+                                    <td colSpan={6} className="px-4 py-10 text-center text-muted-foreground sm:px-5">
                                         <Loader2 className="mx-auto size-5 animate-spin" />
                                     </td>
                                 </tr>
                             ) : recordsQuery.isError ? (
                                 <tr>
-                                    <td colSpan={5} className="px-4 py-10 text-center text-sm text-destructive sm:px-5">
+                                    <td colSpan={6} className="px-4 py-10 text-center text-sm text-destructive sm:px-5">
                                         {t('records.loadFailed', { error: (recordsQuery.error as { message?: string } | null)?.message ?? '' })}
                                     </td>
                                 </tr>
                             ) : records.length === 0 ? (
                                 <tr>
-                                    <td colSpan={5} className="px-4 py-10 text-center sm:px-5">
+                                    <td colSpan={6} className="px-4 py-10 text-center sm:px-5">
                                         <ShieldCheck className="mx-auto size-6 text-muted-foreground/60" />
                                         <p className="mt-2 text-sm text-muted-foreground">{t('records.empty')}</p>
                                         <p className="mx-auto mt-1 max-w-xl text-xs leading-5 text-muted-foreground/80">{t('records.hint')}</p>
@@ -674,7 +716,10 @@ export function RiskAudit() {
                                         <tr className="border-b border-border/50 align-top last:border-b-0">
                                             <td className="py-3 pl-4 pr-2 whitespace-nowrap sm:pl-5">
                                                 <div className="text-xs tabular-nums text-muted-foreground">{formatRecordTime(record.created_at)}</div>
-                                                <Pill tone={recordVerdictTone(record)} className="mt-1">{recordVerdictLabel(record)}</Pill>
+                                                <div className="mt-1 flex flex-wrap items-center gap-1">
+                                                    <Pill tone={recordVerdictTone(record)}>{recordVerdictLabel(record)}</Pill>
+                                                    {record.policy_event ? <Pill tone="off">{recordPolicyEventLabel(record)}</Pill> : null}
+                                                </div>
                                             </td>
                                             <td className="max-w-0 px-2 py-3">
                                                 <div className="truncate text-sm">{recordKeyLabel(record.api_key_id)}</div>
@@ -683,6 +728,13 @@ export function RiskAudit() {
                                             <td className="max-w-0 px-2 py-3">
                                                 <div className="truncate text-xs" title={formatRulesHit(record.rules_hit)}>{formatRulesHit(record.rules_hit)}</div>
                                                 {record.reason ? <div className="truncate text-[11px] text-muted-foreground" title={record.reason}>{record.reason}</div> : null}
+                                                {record.policy_block_id ? (
+                                                    <div className="truncate text-[11px] text-muted-foreground" title={record.policy_block_id}>
+                                                        {t('records.policyBlockID', { id: record.policy_block_id })}
+                                                        {' · '}
+                                                        {t('records.policyExpiresAt', { time: formatRecordTime(record.expires_at) })}
+                                                    </div>
+                                                ) : null}
                                             </td>
                                             <td className="px-2 py-3 text-right text-sm tabular-nums">{formatScore(record.max_score)}</td>
                                             <td className="py-3 pl-2 pr-4 text-right sm:pr-5">
@@ -700,10 +752,31 @@ export function RiskAudit() {
                                                     <span className="text-xs text-muted-foreground" title={t('records.noSampleTip')}>{t('records.noSample')}</span>
                                                 )}
                                             </td>
+                                            <td className="py-3 pl-2 pr-4 text-right sm:pr-5">
+                                                {record.policy_block_id && record.policy_event !== 'admin_release' ? (
+                                                    <button
+                                                        type="button"
+                                                        className={cn(btn, 'h-7 px-2 text-xs')}
+                                                        disabled={releasingBlockID === record.policy_block_id}
+                                                        aria-label={t('records.release')}
+                                                        onClick={() => {
+                                                            if (record.policy_block_id) handleReleasePolicyBlock(record.policy_block_id);
+                                                        }}
+                                                    >
+                                                        {releasingBlockID === record.policy_block_id ? (
+                                                            <Loader2 className="size-3.5 animate-spin" />
+                                                        ) : (
+                                                            t('records.release')
+                                                        )}
+                                                    </button>
+                                                ) : (
+                                                    <span className="text-xs text-muted-foreground">—</span>
+                                                )}
+                                            </td>
                                         </tr>
                                         {expanded && sample ? (
                                             <tr className="border-b border-border/50 last:border-b-0">
-                                                <td colSpan={5} className="bg-muted/20 px-4 py-3 sm:px-5">
+                                                <td colSpan={6} className="bg-muted/20 px-4 py-3 sm:px-5">
                                                     <pre className="max-h-64 overflow-auto rounded-lg border border-border/60 bg-background p-3 text-xs leading-5 whitespace-pre-wrap break-words text-foreground [overflow-wrap:anywhere]">{sample}</pre>
                                                 </td>
                                             </tr>
@@ -744,6 +817,7 @@ export function RiskAudit() {
                                 <th className="w-[120px] px-2 py-2 text-right font-medium">{t('cost.colOpenai')}</th>
                                 <th className="w-[120px] px-2 py-2 text-right font-medium">{t('cost.colDecisions')}</th>
                                 <th className="w-[100px] px-2 py-2 text-right font-medium">{t('cost.colLocal')}</th>
+                                <th className="w-[110px] px-2 py-2 text-right font-medium">{t('cost.colIncomplete')}</th>
                                 <th className="w-[100px] px-2 py-2 text-right font-medium">{t('cost.colBlocked')}</th>
                                 <th className="w-[100px] py-2 pl-2 pr-4 text-right font-medium sm:pr-5">{t('cost.colCost')}</th>
                             </tr>
@@ -751,7 +825,7 @@ export function RiskAudit() {
                         <tbody>
                             {costRows.length === 0 ? (
                                 <tr>
-                                    <td colSpan={6} className="px-4 py-10 text-center text-sm text-muted-foreground sm:px-5">{t('cost.empty')}</td>
+                                    <td colSpan={7} className="px-4 py-10 text-center text-sm text-muted-foreground sm:px-5">{t('cost.empty')}</td>
                                 </tr>
                             ) : costRows.map((row) => (
                                 <tr key={row.date} className="border-b border-border/50 last:border-b-0">
@@ -759,6 +833,7 @@ export function RiskAudit() {
                                     <td className="px-2 py-2.5 text-right text-sm tabular-nums">{row.openai_calls}</td>
                                     <td className="px-2 py-2.5 text-right text-sm tabular-nums">{row.decisions_calls}</td>
                                     <td className="px-2 py-2.5 text-right text-sm tabular-nums">{row.local_runs}</td>
+                                    <td className="px-2 py-2.5 text-right text-sm tabular-nums">{row.config_incomplete}</td>
                                     <td className="px-2 py-2.5 text-right text-sm tabular-nums">{row.blocked}</td>
                                     <td className="py-2.5 pl-2 pr-4 text-right text-sm text-muted-foreground sm:pr-5" title={t('cost.costZeroTip')}>{t('cost.unestimated')}</td>
                                 </tr>

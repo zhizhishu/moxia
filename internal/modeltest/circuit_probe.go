@@ -234,8 +234,9 @@ func circuitProbeAttempt(ctx context.Context, channel dbmodel.Channel, keyID int
 	if strings.TrimSpace(channel.GetBaseUrl()) == "" {
 		return circuitProbeSkip(channel, result, "channel has no base url")
 	}
-	adapter := modelTestOutboundAdapter(channel.Type, ep.name)
-	if adapter == nil {
+	// 出站适配器由共用准备（relay.PrepareProbeOutbound）按请求形态选（含嵌入分支）；
+	// 这里只保留准入：渠道类型本身没有出厂适配器时不发，也就没有“本地准备失败”。
+	if outbound.Get(channel.Type) == nil {
 		return circuitProbeSkip(channel, result, fmt.Sprintf("channel type %d has no outbound adapter", channel.Type))
 	}
 	key, ok := circuitProbeKey(channel, keyID)
@@ -270,7 +271,7 @@ func circuitProbeAttempt(ctx context.Context, channel dbmodel.Channel, keyID int
 		captureProbeFailure: true,
 	}
 	started := time.Now()
-	status, parsed, sendErr := runner.testChannelKey(probeCtx, adapter, &channel, key, result.UpstreamModel)
+	status, parsed, sendErr := runner.testChannelKey(probeCtx, &channel, key, result.UpstreamModel)
 	result.Duration = time.Since(started)
 	// 出站事实（管理端日志用）。跳过/未发出时保持零值。
 	result.UpstreamPath = runner.result.UpstreamPath

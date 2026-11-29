@@ -70,8 +70,9 @@ func TestNewProbeSenderAcceptsEmbeddingChannel(t *testing.T) {
 	if sender.endpoint != embeddingTestEndpointName {
 		t.Fatalf("sender endpoint = %q, want %q", sender.endpoint, embeddingTestEndpointName)
 	}
-	if sender.adapter == nil {
-		t.Fatalf("embedding channel must resolve an outbound adapter")
+	// 适配器不再缓存在 sender 上：共用准备按请求形态选，这里验它能为这个渠道出准备。
+	if _, err := prepareProbeOutboundForTest(t, &sender.channel, sender.endpoint, "test-embed-model"); err != nil {
+		t.Fatalf("embedding channel must resolve a shared probe outbound: %v", err)
 	}
 
 	// 未定义的类型（既非 chat 也非 embedding）仍必须被拒。
@@ -256,10 +257,10 @@ func TestRunChannelEmbeddingProbeSucceedsWithoutCLIShape(t *testing.T) {
 // 检测与生产必须选中同一个 base url，尤其是「CustomOpenAIChat + 嵌入能力」
 // 这条合法组合。
 //
-// 生产 relay 的 outboundBaseURL 先判 IsEmbeddingRequest()，再判渠道类型，注释
-// 里写明了理由；而检测入口 modelTestOutboundBaseURL 曾经是反的：先判
-// CustomOpenAIChat 并提前返回聊天 base url。于是这条组合下**生产打嵌入地址、
-// 检测打聊天地址**，检测测的不是真实链路，绿灯毫无意义。
+// 生产 relay 的 channelOutboundBaseURL 先判 IsEmbeddingRequest()，再判渠道类型；
+// U3 第 2 片起检测走的就是这一个函数（relay.PrepareProbeOutbound），不再自有第二份
+// modelTestOutboundBaseURL。曾经那份是反的：先判 CustomOpenAIChat 并提前返回聊天
+// base url，于是这条组合下**生产打嵌入地址、检测打聊天地址**，检测测的不是真实链路。
 func TestModelTestBaseURLMatchesProductionForEmbeddings(t *testing.T) {
 	channel := &dbmodel.Channel{
 		Type: outbound.OutboundTypeCustomOpenAIChat,
@@ -269,6 +270,7 @@ func TestModelTestBaseURLMatchesProductionForEmbeddings(t *testing.T) {
 		OpenAIChatPath:       "/chat/completions",
 		OpenAIEmbeddingsPath: "/embeddings",
 		Capabilities:         []string{"embeddings"},
+		Keys:                 []dbmodel.ChannelKey{{Enabled: true, ChannelKey: "sk-test"}},
 	}
 	chatBase := channel.GetOpenAIChatBaseUrl()
 	embedBase := channel.GetOpenAIEmbeddingsBaseUrl()
@@ -276,24 +278,22 @@ func TestModelTestBaseURLMatchesProductionForEmbeddings(t *testing.T) {
 		t.Fatalf("这个用例要能区分两条地址，但两者都是 %q（配置没生效，测试无效）", chatBase)
 	}
 
-	req := &transformermodel.InternalLLMRequest{
-		EmbeddingInput: &transformermodel.EmbeddingInput{Single: strPtrLocal("hi")},
+	prepared, err := prepareProbeOutboundForTest(t, channel, embeddingTestEndpointName, "embed-model")
+	if err != nil {
+		t.Fatalf("嵌入请求准备失败: %v", err)
 	}
-	if !req.IsEmbeddingRequest() {
-		t.Fatal("EmbeddingInput 设了但 IsEmbeddingRequest() 为假，用例前提不成立")
-	}
-
-	got := modelTestOutboundBaseURL(channel, req)
 	// 相对嵌入路径不是完整地址：不能退回聊天地址。
-	if got != "" {
-		t.Fatalf("相对嵌入路径应跳过，检测却选了 %q", got)
+	if got := prepared.Request.URL.String(); got != "" {
+		t.Fatalf("相对嵌入路径应跳过，检测却打到了 %q", got)
 	}
 
 	absolute := *channel
 	absolute.OpenAIEmbeddingsPath = "https://embed.example/api/v3/embeddings"
-	if got := modelTestOutboundBaseURL(&absolute, req); got != "https://embed.example/api/v3/embeddings" {
+	prepared, err = prepareProbeOutboundForTest(t, &absolute, embeddingTestEndpointName, "embed-model")
+	if err != nil {
+		t.Fatalf("绝对嵌入地址准备失败: %v", err)
+	}
+	if got, want := prepared.Request.URL.String(), "https://embed.example/api/v3/embeddings"; got != want {
 		t.Fatalf("绝对嵌入地址应原样采用，got %q", got)
 	}
 }
-
-func strPtrLocal(s string) *string { return &s }

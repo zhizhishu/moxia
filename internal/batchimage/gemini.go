@@ -608,7 +608,8 @@ type upstreamError struct {
 	// Code 是上游给的错误码串（如 INVALID_ARGUMENT）。
 	Code string
 	// Message 是**已脱敏**的消息，可以进日志与客户端。
-	Message string
+	Message    string
+	policyBody []byte // original structured HTTP error; not used in public diagnostics
 }
 
 func (e *upstreamError) Error() string {
@@ -632,7 +633,7 @@ func newUpstreamError(op string, statusCode int, body []byte) *upstreamError {
 	if message == "" {
 		message = "upstream returned status " + strconv.Itoa(statusCode)
 	}
-	return &upstreamError{Op: op, StatusCode: statusCode, Code: code, Message: message}
+	return &upstreamError{Op: op, StatusCode: statusCode, Code: code, Message: message, policyBody: body}
 }
 
 // parseUpstreamErrorBody 从上游错误体里抠出 code 与 message。

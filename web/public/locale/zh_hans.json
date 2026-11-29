@@ -2998,7 +2998,20 @@
       "prev": "上一页",
       "next": "下一页",
       "pageOf": "第 {current} / {total} 页",
-      "loadFailed": "拦截记录加载失败：{error}"
+      "loadFailed": "拦截记录加载失败：{error}",
+      "colAction": "解除",
+      "release": "解除",
+      "releaseDone": "已解除这一代拦截",
+      "releaseIdempotent": "这一代已经失效或被解除过，无需再解",
+      "releaseFailed": "解除失败",
+      "verdictReleased": "已解除",
+      "policyInitial": "上游初次拒绝",
+      "policyReplay": "重发拦截",
+      "policyRelease": "管理员解除",
+      "policyBlockID": "拦截代 {id}",
+      "policyExpiresAt": "至 {time}",
+      "verdictConfigIncomplete": "配置不完整·未审",
+      "verdictPartiallyUncovered": "部分未覆盖"
     },
     "cost": {
       "title": "审查费用",
@@ -3031,7 +3044,8 @@
       "colLocal": "本地",
       "colBlocked": "拦截",
       "costZeroTip": "OpenAI 审查费用精确为 0；决策模型费用估算未实现——这个 0 不是估算值。",
-      "unestimated": "未估算"
+      "unestimated": "未估算",
+      "colIncomplete": "配置不完整"
     },
     "ruleDialog": {
       "createTitle": "新建审查规则",
@@ -3111,6 +3125,8 @@
         "violence": "暴力",
         "violence_graphic": "暴力·血腥"
       }
-    }
+    },
+    "incompleteBanner": "审查模型未选，当前未审查",
+    "incompleteBannerDecisions": "决策模型未选，决策方法未审"
   }
 }

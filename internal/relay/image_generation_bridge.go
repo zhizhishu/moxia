@@ -164,6 +164,10 @@ func (ra *relayAttempt) forwardImageGenerationViaImages(ctx context.Context, spa
 	if err != nil {
 		return 0, err
 	}
+	// 字节出门口（OpenAI 图片桥）：URL/body/头与 HTTP client 都已构造成功，下面只会走到真实 Do。
+	// 票属于这次 attempt（ra.gateTicket），封口只在这里发生一次；上面任何本地构造失败（payload/
+	// URL/body/client）都不封口，收尾 Release 按 seq 退还 RPM/TPM 预占。
+	sealGateAdmissionBeforeSend(ra.gateTicket, req)
 	debugCall := ra.debugBeginCall()
 	respUp, err := httpClient.Do(req)
 	ra.debugEndCall(debugCall, req, respUp, err)
@@ -243,6 +247,9 @@ func (ra *relayAttempt) forwardGeminiImageGenerationViaImages(ctx context.Contex
 	if err != nil {
 		return 0, err
 	}
+	// 字节出门口（Gemini 图片桥）：同上——票是这次 attempt 的，封口紧贴真实 Do，
+	// 上面 payload/prompt/URL/body/client 任一构造失败都不封口（Release 退还预占）。
+	sealGateAdmissionBeforeSend(ra.gateTicket, req)
 	debugCall := ra.debugBeginCall()
 	respUp, err := httpClient.Do(req)
 	ra.debugEndCall(debugCall, req, respUp, err)
@@ -357,6 +364,10 @@ const maxDownloadedImageBytes = 32 << 20
 // URL is fetched and re-encoded as a data URL (ExtractBase64FromDataURL then yields base64).
 // b64 upstreams already carry a data URL and are skipped, so gpt-image-2 pays nothing. Chat
 // downstreams keep the URL (rendered as a Markdown link), so this only runs for Responses.
+//
+// 闸门口径：这次附带下载是**同一笔生成**的收尾（把已生成的图取回来编码），不是又一次
+// 上游生成——所以这里既不取新票也不封口，票仍然只算在发起生成的那次 attempt 上；下载走
+// imageDownloadClient（不穿渠道代理），绝不用结果 URL 的主机/路径去代表渠道。
 func (ra *relayAttempt) ensureResponsesImageResultsBase64(ctx context.Context, response *transformerModel.InternalLLMResponse) error {
 	if response == nil || ra.inboundType != inbound.InboundTypeOpenAIResponse {
 		return nil

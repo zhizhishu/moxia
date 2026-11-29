@@ -98,6 +98,13 @@ func handlerImpl(inboundType inbound.InboundType, c *gin.Context, testChannel *d
 	if internalTestChannelNil(testChannel) {
 		requestAudit = loadRequestAuditPlan(c.Request.Context(), apiKeyID)
 	}
+	// 同用户同内容重发本地拦截（next-1130 第 2 件）：入站内容已经读完，指纹取客户端原样
+	// 正文的**完整有序内容**（不是 24KB 审查取样）。拿不到完整内容就 nil，沿原路径。
+	// 内部测试请求（渠道测试/模型检测）不拦：检测题目必须原样到达上游。
+	var policyReplay *policyReplayPlan
+	if internalTestChannelNil(testChannel) {
+		policyReplay = loadPolicyReplayPlan(userID, apiKeyID, c.GetHeader("Content-Type"), internalRequest.RawRequest)
+	}
 	clientSession := deriveManagedClientSessionInfo(c.Request.Header, internalRequest)
 	clientSessionKey := clientSession.Key
 
@@ -235,6 +242,7 @@ func handlerImpl(inboundType inbound.InboundType, c *gin.Context, testChannel *d
 		iter:                iter,
 		requestState:        requestState,
 		totalTimeoutSec:     group.TotalTimeOut,
+		policyReplay:        policyReplay,
 	}
 	// 第三道钟（见 request_total_timeout.go）：整次请求的绝对时长上限。死线在此刻钉死——
 	// 之后任何事件、换家、救援回合都只能消耗剩下的部分，无法重置或延长它。
@@ -582,6 +590,13 @@ attemptChannels:
 				}
 			}
 
+			// 同用户同内容重发（next-1130 第 2 件）：这份内容 10 分钟内已被上游明确按政策
+			// 拒绝过，本地直接收尾。放在决策审查之前——命中时业务上游与决策模型都是 0 次调用，
+			// 竞速一路也不许先发。
+			if policyReplay.blockPolicyReplay(c, inboundType, requestModel) {
+				return
+			}
+
 			// 竞速一波发包前统一判一次风控审查：任一参赛渠道在范围内即审（同一请求只问一次
 			// 决策模型），命中 block 则整轮终止、零业务发包——绝不能让另一路先发出去。
 			// 与串行路径同一时机：候选确定之后、闸门占位/封口与发包之前。
@@ -692,6 +707,12 @@ attemptChannels:
 			capabilityKey := routingCapabilityKey(internalRequest, channel)
 			if !channel.DisableCircuitBreaker && iter.SkipCircuitBreakScoped(channel.ID, usedKey.ID, channel.Name, requestEndpoint, capabilityKey) {
 				continue
+			}
+
+			// 同用户同内容重发（next-1130 第 2 件）：与竞速路径同一时机——候选已确定、
+			// 还没占渠道闸/发任何业务字节，且排在决策审查之前（命中时两边都是 0 次调用）。
+			if policyReplay.blockPolicyReplay(c, inboundType, requestModel) {
+				return
 			}
 
 			// 风控审查（next-1129b）：候选业务渠道已确定、还没发包（渠道闸门预占/封口、
@@ -1235,6 +1256,44 @@ func recordAttemptProxy(span *balancer.AttemptSpan, channel *dbmodel.Channel) {
 	span.SetProxy(info.Used, info.Source, info.Scheme, info.Host)
 }
 
+// endAttemptSpan 结束这次尝试的审计 span，并把记账用的等待时间起点收紧到「真的发包」。
+//
+// AttemptSpan 从 StartAttempt 起表，那时还在做本地准备（适配器转换、序列化、建 HTTP
+// 客户端、闸门排队）——那段时间没有等上游，不属于渠道 wait_time。span.End 会把它算进
+// attempt.Duration，也就是记到渠道的等待时间里。所以这里改用「发出请求」的那一刻重算，
+// 只覆盖 Duration 这一个账面字段：status/msg/审计/熔断器用的 span.Duration() 一律不变。
+//
+// 没发过包（本地准备就失败）的尝试没有渠道等待时间，记 0：从起表到失败的那段是
+// 我们自己没准备好，不是渠道慢。
+func (ra *relayAttempt) endAttemptSpan(span *balancer.AttemptSpan, status dbmodel.AttemptStatus, statusCode int, msg string) {
+	if span == nil {
+		return
+	}
+	before := 0
+	if ra != nil && ra.iter != nil {
+		before = len(ra.iter.Attempts())
+	}
+	span.End(status, statusCode, msg)
+	if ra == nil || ra.iter == nil {
+		return
+	}
+	attempts := ra.iter.Attempts()
+	// span.End 是幂等的：已经 End 过就不会再追加一行，这时没有「本次尝试」
+	// 可改，碰最后一行会抹掉别人的时长。
+	if len(attempts) <= before {
+		return
+	}
+	// 发包不在本层观测范围（chat→images 桥）：保留 span 自己的计时。
+	if ra.metrics != nil && ra.metrics.attemptDispatchUnobserved {
+		return
+	}
+	wait := time.Duration(0)
+	if ra.metrics != nil && !ra.metrics.attemptDispatchAt.IsZero() {
+		wait = time.Since(ra.metrics.attemptDispatchAt)
+	}
+	attempts[len(attempts)-1].Duration = int(wait.Milliseconds())
+}
+
 // attemptGateContext 返回「这次尝试还该不该继续等」所依据的上下文。
 //
 // 它就是本轮的 c.Request，因此同时携带客户端断开与救援/总钟取消：闸门排队期间
@@ -1331,25 +1390,32 @@ func (ra *relayAttempt) attempt() attemptResult {
 			}},
 		}
 	}
+	// 票的所有者锁在这次 attempt 上（relayAttempt.gateTicket）：封口不在这里拍板，而在实际
+	// 发送层 relayAttempt.sendRequest 紧贴真实 Do 之前，所以下面任何一步本地构造/准备失败
+	// 或发送前取消都还是未封口票，这个 defer 的 Release 会把 RPM/TPM 预占精确退还。
+	//
 	// 第一层释放保险：成功/失败/客户端断开/流中断/panic 都会经过这个 defer。
 	// releaseGate 幂等，和后面 BeginRuntimeAttempt 自己的 finish closure 互不依赖。
 	if releaseGate != nil {
+		ra.gateTicket = releaseGate
 		defer releaseGate.Release()
 	}
 
 	span := ra.iter.StartAttempt(ra.channel.ID, ra.usedKey.ID, ra.channel.Name)
 	span.SetRouteScope(ra.metrics.RequestEndpoint, ra.routingCapabilityKey())
 	recordAttemptProxy(span, ra.channel)
+	// 每次 attempt 重新起算「真的发包」时刻：上一次尝试的时刻不能留到这一次
+	// （否则本地准备就失败的尝试会拿着上一次的时长记账）。
+	ra.metrics.resetAttemptDispatch()
 	finishRuntimeAttempt := balancer.BeginRuntimeAttempt(ra.channel.ID, ra.usedKey.ID, runtimeModel)
 	defer finishRuntimeAttempt()
 	// 凭据脱敏: 每次 attempt 自己的 session (占位符映射随 attempt 丢弃), attempt 返回即释放 VM。
 	defer ra.redactClose()
 
-	// 转发请求。字节出门口在此：封口后 RPM/TPM 名额不再退还（feat/rpm-tpm 口径，
-	// 成败/超时都计数）；没走到这里的提前返回才会由 Release 退还预占。
-	if releaseGate != nil {
-		releaseGate.Seal()
-	}
+	// 转发请求。字节出门口不在这里：票已经交给这次 attempt（ra.gateTicket），由实际发送层
+	// relayAttempt.sendRequest 在本地 URL/body/头/HTTP client 全部构造成功、紧贴真实 Do 之前
+	// 封口（feat/rpm-tpm 口径：封口后 RPM/TPM 名额不再退还，成败/超时都计数）。
+	// 所以 forward() 里准备/构造失败、发送前取消都是未封口票，交给上面的 Release 精确退还。
 	statusCode, fwdErr := ra.forward(span)
 
 	usedAt := time.Now().Unix()
@@ -1369,18 +1435,12 @@ func (ra *relayAttempt) attempt() attemptResult {
 
 		// 纯观测: 流式分支若已记下输出不完整, 带到审计 span 上; 状态/消息/返回值一律不变。
 		span.SetOutputIncompleteReason(ra.outputIncompleteReason)
-		span.End(dbmodel.AttemptSuccess, statusCode, "")
+		ra.endAttemptSpan(span, dbmodel.AttemptSuccess, statusCode, "")
 		balancer.RecordRuntimeSuccess(ra.channel.ID, ra.usedKey.ID, runtimeModel, balancer.AttemptRuntimeMetrics{
 			Duration:     span.Duration(),
 			FirstToken:   firstTokenDurationSince(ra.metrics.FirstTokenTime, span.StartedAt()),
 			OutputTokens: ra.metrics.Stats.OutputToken,
 			Stream:       internalRequestPrefersStream(ra.internalRequest),
-		})
-
-		// Channel 维度统计
-		op.StatsChannelUpdate(ra.channel.ID, dbmodel.StatsMetrics{
-			WaitTime:       span.Duration().Milliseconds(),
-			RequestSuccess: 1,
 		})
 
 		// 熔断器：记录成功
@@ -1402,9 +1462,13 @@ func (ra *relayAttempt) attempt() attemptResult {
 	recordStatusCode := attemptStatusCode(statusCode, fwdErr)
 	committed := ra.wroteMeaningfulDownstream
 	decision := judgeFailureEvidence(fwdErr, recordStatusCode, ra.upstreamResponded, committed)
+	// 同用户同内容重发（next-1130 第 2 件）：这一次若被上游按结构化政策拒绝，抢在失败
+	// 响应发客户端之前同步落表（原请求仍走下面的既有救援/安全出口，本调用不改终态）。
+	// 判定只认解析出来的 envelope 里精确的政策码，普通 4xx/5xx/客户端中断都不写。
+	notePolicyReplayDenial(ra.relayRequest, fwdErr, recordStatusCode, ra.channel.ID)
 	op.ChannelKeyRecordUse(ra.usedKey, recordStatusCode, usedAt, 0)
 	applyErrorDecisionEffects(decision, ra.channel.ID, ra.usedKey.ID, runtimeModel, ra.metrics.RequestEndpoint, ra.routingCapabilityKey(), ra.usedKey)
-	span.End(dbmodel.AttemptFailed, recordStatusCode, attemptAuditMessage(ra.upstreamResponded, recordStatusCode, fwdErr))
+	ra.endAttemptSpan(span, dbmodel.AttemptFailed, recordStatusCode, attemptAuditMessage(ra.upstreamResponded, recordStatusCode, fwdErr))
 
 	// Built-in channel-health counting keeps the existing status whitelist. Operator
 	// rules may explicitly upgrade a normally non-channel failure (for example a
@@ -1413,21 +1477,13 @@ func (ra *relayAttempt) attempt() attemptResult {
 	// A DisableCircuitBreaker channel never accumulates circuit/runtime failure state: a
 	// burst of upstream errors must neither trip its breaker nor soft-cool its keys
 	// (either would short-circuit later requests and defeat "forward every request like a
-	// direct client"). Cost tracking + 401 quarantine (ChannelKeyRecordUse above) and the
-	// failure stat below still run for operator visibility; only the health/routing
-	// governors are suppressed.
+	// direct client"). Key use and terminal channel accounting still apply; only the
+	// health/routing governors are suppressed.
 	recordChannelHealth := breakerCounted && !ra.channel.DisableCircuitBreaker
 	if recordChannelHealth {
 		retryAfter, _ := retryAfterFromError(fwdErr)
 		balancer.RecordRuntimeFailure(ra.channel.ID, ra.usedKey.ID, runtimeModel, recordStatusCode, span.Duration(), retryAfter)
 	}
-
-	// Channel 维度统计
-	channelStats := dbmodel.StatsMetrics{WaitTime: span.Duration().Milliseconds()}
-	if breakerCounted {
-		channelStats.RequestFailed = 1
-	}
-	op.StatsChannelUpdate(ra.channel.ID, channelStats)
 
 	// 熔断器：记录失败
 	// Do not let downstream disconnects or caller-side timeouts poison channel health.
@@ -1626,6 +1682,17 @@ retryWithAdapter:
 		return 0, err
 	}
 	if prepared.bridgeImages {
+		// 图片桥（image_generation_bridge.go / gemini_images_bridge.go）：票跟着这次 attempt
+		// （ra.gateTicket），封口由**桥内自己的真实 Do**在 URL/body/头/HTTP client 构造成功、紧贴
+		// httpClient.Do 之前完成（OpenAI 图片桥与 Gemini 图片桥各一处 sealGateAdmissionBeforeSend）。
+		//
+		// 所以这里不再提前封口：桥内 payload/URL/body/client 任一构造失败都还没有字节出门，票保持
+		// 未封口，收尾 Release 会按 seq 退还 RPM/TPM 预占；真的派发（含上游 4xx/5xx/超时）才计一次。
+		// 桥内取回结果（ensureResponsesImageResultsBase64 的图片下载）与格式转换都属于**这一次**
+		// 上游生成，不另取票、不另记一次渠道尝试，也绝不把结果 URL 当成渠道标识。
+		// chat→images 桥在 image_generation_bridge.go 里自己发包，本层看不到它的发包时刻:
+		// 声明不观测，记账继续用 span 自己的计时（宁可少收紧，不能把真发包记成 0）。
+		ra.metrics.markAttemptDispatchUnobserved()
 		return ra.forwardImageGenerationViaImages(ctx, func(upstreamPath string) {
 			if upstreamPath != "" && recordAttemptPath != nil {
 				recordAttemptPath(upstreamPath)
@@ -1652,7 +1719,11 @@ retryWithAdapter:
 	// 诊断计时(仅 diagnostic_mode 消费, time.Now 成本可忽略): 记录发出上游请求 / 收到响应头
 	// 的时刻。二者之差即"等响应头"(首包)耗时——现有 metrics 缺这段, 首包卡死时只有它能定位。
 	if ra.metrics != nil {
-		ra.metrics.RequestSentTime = time.Now()
+		sentAt := time.Now()
+		ra.metrics.RequestSentTime = sentAt
+		// 渠道等待时间的记账起点：从真正发包这一刻起算，之前的本地准备
+		// （适配器转换 / 序列化 / 建客户端 / 闸门排队）不在渠道身上。
+		ra.metrics.markAttemptDispatch(sentAt)
 	}
 	response, err := ra.sendRequestObserved(outboundRequest)
 	if stopFirstByteKeepalive != nil {
@@ -2752,11 +2823,57 @@ func (ra *relayAttempt) sendRequestObserved(req *http.Request) (*http.Response, 
 	return resp, err
 }
 
+// sealGateTicket 在**实际发送层**封口本次尝试的渠道闸门票（字节即将出门）。
+//
+// 票的所有者是 attempt（见 relayAttempt.gateTicket）：准入在 attempt()／race.go 的 contender
+// goroutine 里做，封口必须发生在本地 URL/body/头/HTTP client 全部构造成功、紧贴真实 Do 之前，
+// 而不是在拿到票之后、还没做任何本地准备就提前封。只有这样，本地构造/准备失败（零字节出门）
+// 的票才会保持未封口，由收尾的 Release 按 seq 把 RPM/TPM 预占精确退还。
+//
+// 幂等：GateAdmission.Seal 本身幂等，所以同一 attempt 里的 goto 重发（换适配器）不会重复记帐。
+// nil 安全：没有票（渠道 ID 无效/闸门不接管）或 ra 为 nil 时直接返回。
+func (ra *relayAttempt) sealGateTicket() {
+	if ra == nil || ra.gateTicket == nil {
+		return
+	}
+	ra.gateTicket.Seal()
+}
+
+// sealGateAdmissionBeforeSend 是**没有 relayAttempt 的发送点**（raw 协议、同步图片、
+// Gemini 图片适配、渠道图片检测、后台异步图片）的统一封口助手。
+//
+// 这些路径的票由各自的循环/执行器持有（准入在循环里做，并发位由收尾的 defer Release
+// 归还），但封口必须发生在本地 URL/body/头/HTTP client 全部构造成功、紧贴真实 Do 之前：
+// 一拿到票就封的话，本地构造失败（渠道配错、marshal 失败、client 建不出来）也会被记成
+// 一次上游尝试，RPM/TPM 白扣。
+//
+// 与 relayAttempt.sendRequest 同一口径：req 的 context 已经结束（客户端断开／整次请求
+// 到点／后台任务超时）时一个字节也发不出去，票留在未封口，由 Release 按 seq 退还预占。
+// nil 安全（没有票、渠道 ID 无效、闸门不接管时直接返回）；Seal 幂等（同一张票被重发/
+// 换 key 复用也只计一次）。
+func sealGateAdmissionBeforeSend(ticket *balancer.GateAdmission, req *http.Request) {
+	if ticket == nil || req == nil {
+		return
+	}
+	if req.Context().Err() != nil {
+		return
+	}
+	ticket.Seal()
+}
+
 func (ra *relayAttempt) sendRequest(req *http.Request) (*http.Response, error) {
 	req, httpClient, err := prepareOutboundHTTPClient(req, ra.channel, ra.outboundTLSFace())
 	if err != nil {
 		log.Warnf("failed to get http client: %v", err)
 		return nil, err
+	}
+	// 字节出门口：URL/body/头部与 HTTP client 都已构造成功，下面两条分支只会走到真实 Do。
+	// 在此封口后 RPM/TPM 名额不再退还（feat/rpm-tpm 口径，成败/超时都计数）；上面
+	// prepareOutboundHTTPClient 失败时票仍未封口，收尾的 Release 会退还预占。
+	// 唯一要拦在封口之前的是「已经取消」：上下文已经结束（客户端断开／整次请求到点）时
+	// Do 一个字节也发不出去，票留在未封口，Release 按 seq 退还 RPM/TPM 预占。
+	if req.Context().Err() == nil {
+		ra.sealGateTicket()
 	}
 
 	// 只给"等上游下发响应头"这一段加预算（默认 0 = 不启用，旧行为不变）。
@@ -3393,6 +3510,7 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 					code:     "octopus_upstream_stream_error",
 					strategy: "stream_transform_error;upstream_forwarded=true",
 					message:  fmt.Sprintf("failed to transform stream event: %v", err),
+					cause:    err,
 				}
 			}
 			// 凭据脱敏: 在调用端格式产出后、写下游前逐事件还原占位符。占位符跨事件被缓冲时

@@ -164,6 +164,21 @@ func clampRetentionDays(days int) int {
 	return days
 }
 
+// ReasonConfigIncomplete 是「配置不完整·未审」的记录原因常量：记录 reason、日聚合
+// config_incomplete 桶、前端标签三处共用同一个字面值。
+const ReasonConfigIncomplete = "config_incomplete"
+
+// Incomplete 报告「已启用但一种审查方法都没选齐」——旧版允许「启用+模型留空」走默认
+// 模型，升级后解析照常容忍、运行时每笔记 unaudited/config_incomplete，保存仍拒。
+// 判据与保存校验同口径：决策模型渠道+模型，或 OpenAI 方法块，至少其一选齐才算完整。
+func (c *Config) Incomplete() bool {
+	if c == nil || !c.Enabled {
+		return false
+	}
+	decisionsReady := c.ChannelID > 0 && strings.TrimSpace(c.Model) != ""
+	return !decisionsReady && c.OpenAI == nil
+}
+
 // ParseConfig 解析并校验设置值。校验口径照 gpt-load audit.go validate：
 // 规则 id 唯一非空、instructions 非空、action ∈ {block,warn}、threshold ∈ (0,1]。
 func ParseConfig(raw string) (*Config, error) {
@@ -203,14 +218,9 @@ func ParseConfig(raw string) (*Config, error) {
 			}
 		}
 	}
-	// 启用必须至少一种方法选齐（用户 11-28 14:21 + next-1130 第 3 笔）：决策模型
-	// 渠道+模型，或 OpenAI 方法块。没有「留空=默认模型」的兜底，未选齐直接拒收。
-	if cfg.Enabled {
-		decisionsReady := cfg.ChannelID > 0 && cfg.Model != ""
-		if !decisionsReady && cfg.OpenAI == nil {
-			return nil, fmt.Errorf("%w: audit channel/model or openai method is required when enabled", ErrInvalidConfig)
-		}
-	}
+	// 启用未选齐**不在解析时拒**（用户 11-29 升级裁定）：旧版允许「启用+模型留空」走
+	// 默认模型，升级后旧配置照常加载、审查链逐笔记「配置不完整·未审」；保存侧仍严
+	// （见 model.ValidateRequestAuditConfig），新增/编辑必须选齐至少一种方法。
 	seen := map[string]bool{}
 	for i := range cfg.Rules {
 		r := &cfg.Rules[i]
@@ -696,6 +706,14 @@ func (a *Auditor) AuditRequest(ctx context.Context, cfg *Config, channelID int, 
 		if strings.TrimSpace(r.Instructions) != "" {
 			nlRules = append(nlRules, r)
 		}
+	}
+	// 旧配置补未审（用户 11-29 升级裁定 + Fusion 18:01 合成口径）：有自然语言规则要审、
+	// 但决策渠道/模型没选齐时，此方法不落「静默跳过」——记一条 unaudited/config_incomplete
+	// 的 decisions 行（零调用、零 tokens），其他已配置方法在上面照常执行。
+	if len(nlRules) > 0 && (channelID <= 0 || model == "") {
+		method := MethodOutcome{Method: MethodDecisions, Reason: ReasonConfigIncomplete, ChannelID: channelID}
+		out.Methods = append(out.Methods, method)
+		unauditedReasons = append(unauditedReasons, "decisions: "+ReasonConfigIncomplete)
 	}
 	if len(nlRules) > 0 && channelID > 0 && model != "" {
 		started := a.now()

@@ -32,19 +32,18 @@ package modeltest
 //   4. codex 探测保留 instructions + 工具 —— 直测链路保留探针自己的 instructions 与
 //      4 个精简工具，正式整装按 CLI 形状补完整工具表（runner-unify-refs-1129.md 4.2
 //      的 ①②③：instructions、tools、text.verbosity）。
-//   5. 正式整装替非 CLI 调用方补 Claude-CLI 形状字段 —— thinking.type=adaptive /
-//      thinking.display、context_management.edits、safeguards 只在正式整装注入
-//      （relay/claude_shape_body.go ensureClaudeCLIShapeTopLevelKeys），直测链路不注入。
-//      【Hark 11-29 批：白名单第 5 条，只记现状；unify-base-1129 拆底座时收回——
-//      届时两条路走同一条出站编排，这些子树差异消失，本条必须删。】
+//   5. 正式整装替非 CLI 调用方补 Claude-CLI 形状字段 —— 【U3 step 4 已收回】：两条路
+//      现在都经 relay.PrepareProbeOutbound 跑同一份出站整形
+//      （applyResolvedModelOutboundShaping → ensureClaudeCLIShapeTopLevelKeys），
+//      thinking / output_config（含 effort）/ context_management / safeguards 四个成员
+//      同源，不再有任何白名单，按真实发出去的样子逐项对照（出现、取值、缺失都必须一致，
+//      见 checkClaudeCLIShapeParity）。
 //
-// 白名单条目的写法：每条都带理由，逐条列在对应 case 的 allow 里（超出用户原话字面的
-// 只有 responses 的 $.text —— 依据是 runner-unify-refs-1129.md 4.2 ③ 把
-// text.verbosity 明确列为已知差异；要不要长期允许请主管拍板，删一行就变红）。
-// 正式整装替非 CLI 调用方补的 Claude CLI 顶层成员（thinking / output_config /
-// context_management / safeguards，见 relay/claude_shape_body.go 的
-// ensureClaudeCLIShapeTopLevelKeys）曾经故意不列白名单以暴露真实差异；Hark 11-29
-// 批为白名单第 5 条（见上），anthropic-claude 用例按整棵子树放过，拆底座时收回。
+// 白名单条目的写法：每条都带理由，逐条列在对应 case 的 allow 里。目前只剩用户原话
+// 批准的定向差异：第 1 条（探针固定预算）与第 4 条（codex 探针自己的 instructions/
+// 工具表）；超出用户原话字面的 responses $.text 也随 U3 step 4 一起删了——探针现在
+// 同样出自共用整形（relay.ensureCodexTextVerbosity），两侧的 text.verbosity 一致，
+// runner-unify-refs-1129.md 4.2 ③ 的差异不复存在，再留一行豁免就是掩盖真实差异。
 //
 // 逐请求随机标识（会话 id / 轮次 id / 时间戳）：两条路都是"每次请求现场生成"，
 // 真实 CLI 本身也每次都不同，值没法比；这里只把 uuid 与轮次时间戳归一化掉，
@@ -54,6 +53,7 @@ package modeltest
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -212,7 +212,6 @@ func packingParityCases() []packingParityCase {
 			allow: []packingParityAllowance{
 				{path: "$.instructions", reason: "白名单第 4 条：codex 探测保留自己的 instructions"},
 				{path: "$.tools", reason: "白名单第 4 条：codex 探测保留自己的 4 个工具，正式整装补完整工具表"},
-				{path: "$.text", reason: "证据 runner-unify-refs-1129.md 4.2 ③：正式整装补 text.verbosity=low，探针不带"},
 			},
 		},
 		{
@@ -226,12 +225,11 @@ func packingParityCases() []packingParityCase {
 				_, _ = io.WriteString(w, packingParityAnthropicSSE(claudeModel))
 			},
 			clientKeyOrder: true,
+			// 白名单第 5 条已收回（U3 step 4）：thinking / output_config（含 effort）/
+			// context_management / safeguards 现在两侧都出自同一份共用整形，所以只剩第 1
+			// 条的探测预算差异——那四项由 checkClaudeCLIShapeParity 逐项对照。
 			allow: []packingParityAllowance{
 				{path: "$.max_tokens", reason: "白名单第 1 条：探测固定 budget 64000（正式整装透传调用方的 32000）"},
-				{path: "$.thinking", reason: "白名单第 5 条：正式整装补 Claude-CLI 形状字段（adaptive/display），拆底座时收回"},
-				{path: "$.output_config", reason: "白名单第 5 条同族：正式整装补 output_config.effort（同属 ensureClaudeCLIShapeTopLevelKeys 的 CLI 形状字段），拆底座时收回"},
-				{path: "$.context_management", reason: "白名单第 5 条：正式整装补 context_management.edits，拆底座时收回"},
-				{path: "$.safeguards", reason: "白名单第 5 条：正式整装补 safeguards 分类器上下文，拆底座时收回"},
 			},
 		},
 		{
@@ -372,6 +370,9 @@ func checkPackingParityBodies(t *testing.T, tc packingParityCase, official, dire
 		if line, ok := packingParityLine(directLines, "$.max_tokens"); !ok || line != "$.max_tokens=64000" {
 			t.Errorf("%s：直测链路在 Anthropic 渠道上必须带 max_tokens=64000（探针固定预算），实际 %q", tc.name, line)
 		}
+		// 白名单第 5 条收回（U3 step 4）：这四项两侧都出自共用整形，按真实发出去的
+		// 样子逐项对照（出现、取值、缺失都必须一致）。
+		checkClaudeCLIShapeParity(t, tc.name, official, direct)
 	}
 
 	if bytes.Equal(official, direct) {
@@ -408,6 +409,53 @@ func checkPackingParityBodies(t *testing.T, tc packingParityCase, official, dire
 		}
 		t.Errorf("%s：白名单外差异 %s", tc.name, diff)
 	}
+}
+
+// packingParityClaudeShapeMembers 是白名单第 5 条收回后要求两侧同源的 Claude CLI 顶层
+// 成员：production 侧由 relay/claude_shape_body.go 的 ensureClaudeCLIShapeTopLevelKeys 补，
+// 检测侧现在也走同一个函数，所以它们的出现、取值与缺失必须逐项一致。
+var packingParityClaudeShapeMembers = []string{"thinking", "output_config", "context_management", "safeguards"}
+
+// checkClaudeCLIShapeParity 对照真实发出去的 thinking / output_config（含 effort） /
+// context_management / safeguards：两侧同源就必须同进同出、取值同字节。两份 body 都
+// 逐字节相同时不在这里重复判；只要有人又把其中一项做成只在一侧出现（或只在一侧有空），
+// 这里就直接报红，不用等到整份骨架对比。
+//
+// 「两侧都没有」也算错：非 CLI 调用方走 cloaked Anthropic 渠道时，共用整形本来就该把
+// 四项补上（默认思考强度 high ＋ 补齐 CLI 字段开关开），缺了说明探针又绕开了共用准备。
+func checkClaudeCLIShapeParity(t *testing.T, name string, official, direct []byte) {
+	t.Helper()
+	officialMembers := packingParityTopLevelMembers(t, official)
+	directMembers := packingParityTopLevelMembers(t, direct)
+	for _, member := range packingParityClaudeShapeMembers {
+		officialRaw, officialOK := officialMembers[member]
+		directRaw, directOK := directMembers[member]
+		switch {
+		case !officialOK && !directOK:
+			t.Errorf("%s：%s 两侧都没有——非 CLI 调用方走 cloaked Anthropic 渠道时这四项应由共用整形补齐，两侧都缺说明探针绕开了共用准备", name, member)
+		case officialOK != directOK:
+			missing := "直测链路"
+			if !officialOK {
+				missing = "正式整装"
+			}
+			t.Errorf("%s：%s 在%s侧缺失（正式整装=%q，直测链路=%q）", name, member, missing,
+				packingParityClip(string(officialRaw)), packingParityClip(string(directRaw)))
+		case !bytes.Equal(bytes.TrimSpace(officialRaw), bytes.TrimSpace(directRaw)):
+			t.Errorf("%s：%s 取值不同：正式整装=%q 直测链路=%q", name, member,
+				packingParityClip(string(officialRaw)), packingParityClip(string(directRaw)))
+		}
+	}
+}
+
+// packingParityTopLevelMembers 把 body 拆成顶层成员→原始取值（保留成员内部的键序与
+// 字节），只用于上面四个成员的逐项对照；整份 body 的键序对照仍走 jsonSkeleton。
+func packingParityTopLevelMembers(t *testing.T, body []byte) map[string]json.RawMessage {
+	t.Helper()
+	var members map[string]json.RawMessage
+	if err := json.Unmarshal(body, &members); err != nil {
+		t.Fatalf("请求体不是合法 JSON: %v\n%s", err, body)
+	}
+	return members
 }
 
 // packingParityLine 在骨架里找一条精确路径对应的行。

@@ -15,8 +15,10 @@ import (
 	"github.com/zhizhishu/octopus/internal/op"
 	"github.com/zhizhishu/octopus/internal/redact"
 	"github.com/zhizhishu/octopus/internal/relay/balancer"
+	"github.com/zhizhishu/octopus/internal/relay/requestaudit"
 	"github.com/zhizhishu/octopus/internal/transformer/model"
 	"github.com/zhizhishu/octopus/internal/transformer/outbound"
+	"github.com/zhizhishu/octopus/internal/utils/log"
 	"github.com/zhizhishu/octopus/internal/utils/safe"
 )
 
@@ -322,6 +324,32 @@ func runRaceContenders(
 	var winnerFound atomicBool
 	var wg sync.WaitGroup
 
+	// Snapshot the inbound plan and sample before a winner can replace the request.
+	policyReplay, requestModel := parentReq.policyReplay, parentReq.requestModel
+	var policySample func() []byte
+	if policyReplay != nil && parentReq.internalRequest != nil {
+		policySample = policyReplaySample(auditSampleOf(parentReq.internalRequest.RawRequest))
+	}
+	// round 4（Fusion 18:26）：候选被拒写**暂定项**——立即生效拦同内容新请求，
+	// 但竞速有人成功交付就撤销（内容本身被判可用，拒绝只是这一路上游的风控），
+	// 全败才转正。created 只认本波真正新建的那一代（同指纹老一代不归本波处置）。
+	var tentativeCreated atomicBool
+	var tentativeMu sync.Mutex
+	tentativeBlockID := ""
+	noteRefusal := func(err error, statusCode, channelID int, observedAt time.Time) {
+		blockID, created := policyReplay.noteDenialAtTentative(err, attemptStatusCode(statusCode, err), channelID, requestModel, policySample, observedAt)
+		if created {
+			// 同指纹一波只新建一代（第二条候选拒绝时 MarkTentativeAt 原样返回已有代，
+			// created=false）——所以这里拿到的就是本波唯一一代的 BlockID。
+			tentativeMu.Lock()
+			if tentativeBlockID == "" {
+				tentativeBlockID = blockID
+			}
+			tentativeMu.Unlock()
+			tentativeCreated.compareAndSwap(false, true)
+		}
+	}
+
 	for i := range contenders {
 		idx := i
 		contender := contenders[i]
@@ -366,8 +394,10 @@ func runRaceContenders(
 			// 照下面 winnerFound 早退的样式 return（不跑任何上游代码，不发结果给竞速判定）。
 			// 等待预算给 0：竞速本身就是并发多路试探，卡在闸门上只会拉长整波延迟，
 			// 同波其它 contender / 后续 wave 还有机会。
-			// 注：下面「注册窗口」早退的 racer 已经占掉了一个 RPM 名额（RPM 是消耗品，
-			// release 不归还），窗口很窄，且只会多算不会少算——往严的一侧偏，不会绕过上限。
+			// 注：本 contender 的票在这里只是**拿到**（并发位 + RPM/TPM 预占），不在这里封口；
+			// 封口交给实际发送层（relayAttempt.sendRequest 紧贴真实 Do）。所以下面任何一条
+			// 未走到真实发送的早退（注册窗口、不支持的渠道类型、准备失败）都是未封口票，
+			// finishAttempt 里的 Release 会把 RPM/TPM 预占精确退还（本地失败零用量）。
 			releaseGate, gateReason := balancer.AdmitChannelGate(racerCtx, contender.channel.ID, contender.channel.MaxConcurrent, contender.channel.RPMLimit, contender.channel.TPMLimit, estInputTokensForGate(contender.internalRequest), 0, func() bool { return racerCtx.Err() != nil })
 			if gateReason != "" {
 				if releaseGate != nil {
@@ -438,12 +468,6 @@ func runRaceContenders(
 				racerRA   *relayAttempt
 			)
 
-			// 竞速 contender 也是真实上行：封口后名额不退，赢家输家都计数（feat/rpm-tpm，
-			// 方案 7.2「竞速 contender 全走同一闸」）。输家被取消时字节已出门，属预期计数。
-			if releaseGate != nil {
-				releaseGate.Seal()
-			}
-
 			// Ensure loser runtime reservation, context cancel, and unread body are cleaned
 			// up safely in all exit paths (prep fail, send fail, fast 200 incompatible, probe
 			// fail, 2xx loser, non-2xx). The winner's redaction session is carried through
@@ -498,12 +522,22 @@ func runRaceContenders(
 				return
 			}
 
+			// 票的所有权交给这个 contender 自己的 attempt（一 contender 一票）：封口不在本 goroutine
+			// 里拍板，而是由实际发送层 relayAttempt.sendRequest 在 URL/body/头/client 构造完、紧贴
+			// 真实 Do 之前完成。上面准备失败（prepareRacerAttemptForTemplate）时票仍未封口，
+			// finishAttempt 的 Release 会退还 RPM/TPM 预占；真的发出去（包括输家被取消、赢家成功）
+			// 封口后名额不退，按实际派发次数计一次（feat/rpm-tpm 方案 7.2）。
+			if ra != nil {
+				ra.gateTicket = releaseGate
+			}
+
 			// Bound this racer's upstream lifetime by the request's absolute ceiling (a no-op
 			// when no budget is armed). cancelAll only cancels raceCtx, and the winner's
 			// racerCancel is released after response handling, so the winner body stays readable.
 			if outboundReq != nil {
 				outboundReq = outboundReq.WithContext(ra.boundUpstreamLifetime(racerCtx))
 			}
+			startTime = time.Now()
 			resp, sendErr = ra.sendRequestObserved(outboundReq)
 			duration := time.Since(startTime)
 
@@ -559,7 +593,7 @@ func runRaceContenders(
 						err:            fmt.Errorf("upstream returned non-SSE content-type %q for stream request: %s", resp.Header.Get("Content-Type"), string(body)),
 						upstreamPaths:  upstreamPaths,
 						startTime:      startTime,
-						duration:       duration,
+						duration:       time.Since(startTime),
 						runtimeModel:   contender.runtimeModel,
 						capabilityKey:  contender.capabilityKey,
 						promptSnapshot: contender.promptSnapshot,
@@ -576,12 +610,13 @@ func runRaceContenders(
 				probeAdapter := outbound.Get(contender.channel.Type)
 				probeErr := awaitRaceContent(racerCtx, resp, probeAdapter, wantsStream, raceContentBudget(firstTokenTimeout))
 				if probeErr != nil {
-					// Probe failure == this contender loses; close resources like any failure.
-					// Classify cancellation (a real winner canceled us) BEFORE self-cancel.
+					observedAt := time.Now()
+					// Snapshot cancellation before recording the refusal or cleaning up.
+					isCanceled := racerCtx.Err() != nil || raceCtx.Err() != nil
+					noteRefusal(probeErr, resp.StatusCode, contender.channel.ID, observedAt)
 					if resp.Body != nil {
 						_ = resp.Body.Close()
 					}
-					isCanceled := racerCtx.Err() != nil || raceCtx.Err() != nil
 					cleanedUp = true
 					finishAttempt()
 					racerCancel()
@@ -601,7 +636,7 @@ func runRaceContenders(
 						err:            probeErr,
 						upstreamPaths:  upstreamPaths,
 						startTime:      startTime,
-						duration:       duration,
+						duration:       time.Since(startTime),
 						canceled:       isCanceled,
 						runtimeModel:   contender.runtimeModel,
 						capabilityKey:  contender.capabilityKey,
@@ -681,12 +716,14 @@ func runRaceContenders(
 			// （与 error_body_read.go 同一修口径）。
 			_ = unwrapResponseEncoding(resp)
 			body, _ := io.ReadAll(io.LimitReader(resp.Body, upstreamErrorBodyLimit))
+			observedAt := time.Now()
+			upErr := newUpstreamError(resp.StatusCode, body)
+			noteRefusal(upErr, resp.StatusCode, contender.channel.ID, observedAt)
 			_ = resp.Body.Close()
 			cleanedUp = true
 			ra.debugErrorBody(body)
 			finishAttempt()
 			racerCancel()
-			upErr := newUpstreamError(resp.StatusCode, body)
 			if d, ok := retryAfterFromHeader(resp.Header); ok {
 				upErr.retryAfter = d
 				upErr.hasRetryAfter = true
@@ -699,13 +736,37 @@ func runRaceContenders(
 				err:            upErr,
 				upstreamPaths:  upstreamPaths,
 				startTime:      startTime,
-				duration:       duration,
+				duration:       time.Since(startTime),
 				runtimeModel:   contender.runtimeModel,
 				capabilityKey:  contender.capabilityKey,
 				promptSnapshot: contender.promptSnapshot,
 			}
 		})
 	}
+
+	// round 4 波次结算：所有候选的真实结局都在 close 前落定（noteRefusal 先于结果入队），
+	// 所以 wg.Wait 之后撤销/转正不会漏掉迟到拒绝。赢家存在 = 内容被至少一路上游接受，
+	// 暂定项撤销；全败转正，到期仍按最早拒绝时间+10 分钟。
+	go func() {
+		wg.Wait()
+		if !tentativeCreated.get() || policyReplay == nil {
+			return
+		}
+		// SWE-2 19:25：撤销/转正都带本波新建那一代的 BlockID——前波晚结算时
+		// 若指纹已被解除/过期并由后波新建一代，代 ID 对不上就不动后波的条目。
+		tentativeMu.Lock()
+		blockID := tentativeBlockID
+		tentativeMu.Unlock()
+		if winnerFound.get() {
+			if requestaudit.PolicyReplay.RevokeTentative(policyReplay.userID, policyReplay.digest, blockID) {
+				log.Infof("policy replay: tentative race refusal revoked after winner delivery user_id=%d", policyReplay.userID)
+			}
+		} else {
+			if requestaudit.PolicyReplay.ConfirmTentative(policyReplay.userID, policyReplay.digest, blockID) {
+				log.Infof("policy replay: tentative race refusal confirmed after all contenders failed user_id=%d", policyReplay.userID)
+			}
+		}
+	}()
 
 	// Drain goroutine to ensure channel close after wg
 	go func() {
@@ -790,6 +851,10 @@ func runRaceContenders(
 
 		// Handle the response using existing handler immediately so stream has lowest latency
 		handleErr := winnerRA.executeWinnerResponse(winner.response, winner.outAdapter)
+		winnerDuration := time.Since(winner.startTime)
+		if handleErr != nil {
+			noteRefusal(handleErr, winner.statusCode, winner.channel.ID, time.Now())
+		}
 		if winner.finishAttempt != nil {
 			winner.finishAttempt()
 		}
@@ -831,16 +896,12 @@ func runRaceContenders(
 
 			// 纯观测: 赢家自己那条 attempt 的输出完整性标记; 输家的标记不可能写到这里。
 			span.SetOutputIncompleteReason(winnerRA.outputIncompleteReason)
-			span.End(dbmodel.AttemptSuccess, winner.statusCode, "")
+			endRaceAttempt(parentReq.iter, span, dbmodel.AttemptSuccess, winner.statusCode, "", winnerDuration)
 			balancer.RecordRuntimeSuccess(winner.channel.ID, winnerRA.usedKey.ID, winner.runtimeModel, balancer.AttemptRuntimeMetrics{
-				Duration:     span.Duration(),
-				FirstToken:   firstTokenDurationSince(winnerRA.metrics.FirstTokenTime, span.StartedAt()),
+				Duration:     winnerDuration,
+				FirstToken:   firstTokenDurationSince(winnerRA.metrics.FirstTokenTime, winner.startTime),
 				OutputTokens: winnerRA.metrics.Stats.OutputToken,
 				Stream:       internalRequestPrefersStream(winnerRA.internalRequest),
-			})
-			op.StatsChannelUpdate(winner.channel.ID, dbmodel.StatsMetrics{
-				WaitTime:       span.Duration().Milliseconds(),
-				RequestSuccess: 1,
 			})
 			balancer.RecordSuccessScoped(winner.channel.ID, winnerRA.usedKey.ID, winner.runtimeModel, endpoint, winner.capabilityKey)
 			if winnerRA.stickyEnabled {
@@ -860,19 +921,15 @@ func runRaceContenders(
 		// Handling failed after winning response header
 		recStatus := attemptStatusCode(winner.statusCode, handleErr)
 		op.ChannelKeyRecordUse(winnerRA.usedKey, recStatus, usedAt, 0)
-		span.End(dbmodel.AttemptFailed, recStatus, auditErrorMessage(handleErr))
+		endRaceAttempt(parentReq.iter, span, dbmodel.AttemptFailed, recStatus, auditErrorMessage(handleErr), winnerDuration)
 
 		breakerCounted := shouldRecordBreakerFailure(recStatus, handleErr)
 		if breakerCounted && !winner.channel.DisableCircuitBreaker {
 			retryAfter, _ := retryAfterFromError(handleErr)
-			balancer.RecordRuntimeFailure(winner.channel.ID, winnerRA.usedKey.ID, winner.runtimeModel, recStatus, span.Duration(), retryAfter)
+			balancer.RecordRuntimeFailure(winner.channel.ID, winnerRA.usedKey.ID, winner.runtimeModel, recStatus, winnerDuration, retryAfter)
 			balancer.RecordFailureWithStatusScoped(winner.channel.ID, winnerRA.usedKey.ID, winner.runtimeModel, endpoint, winner.capabilityKey, recStatus)
 			applyCircuitErrorRulesScoped(winner.channel.ID, winnerRA.usedKey.ID, winner.runtimeModel, recStatus, handleErr, endpoint, winner.capabilityKey)
 		}
-		op.StatsChannelUpdate(winner.channel.ID, dbmodel.StatsMetrics{
-			WaitTime:      span.Duration().Milliseconds(),
-			RequestFailed: 1,
-		})
 		winnerRA.metrics.ParamOverride = paramOverrideValue(winner.channel.ParamOverride)
 
 		committed := winnerRA.wroteMeaningfulDownstream
@@ -1124,6 +1181,14 @@ func recordLoserRPMSuccess(results []racerResult) {
 	}
 }
 
+// End appends to the iterator on its owning goroutine. Use the measured
+// duration rather than the time spent recording the race result.
+func endRaceAttempt(iter *balancer.Iterator, span *balancer.AttemptSpan, status dbmodel.AttemptStatus, statusCode int, msg string, duration time.Duration) {
+	span.End(status, statusCode, msg)
+	attempts := iter.Attempts()
+	attempts[len(attempts)-1].Duration = int(duration.Milliseconds())
+}
+
 func recordLoserResults(
 	parentReq *relayRequest,
 	endpoint string,
@@ -1172,7 +1237,7 @@ func recordLoserResults(
 			}
 		}
 		op.ChannelKeyRecordUse(res.key, recStatus, usedAt, 0)
-		span.End(dbmodel.AttemptFailed, recStatus, auditErrorMessage(res.err))
+		endRaceAttempt(parentReq.iter, span, dbmodel.AttemptFailed, recStatus, auditErrorMessage(res.err), res.duration)
 
 		breakerCounted := shouldRecordBreakerFailure(recStatus, res.err)
 		if breakerCounted && !res.channel.DisableCircuitBreaker {
@@ -1181,10 +1246,6 @@ func recordLoserResults(
 			balancer.RecordFailureWithStatusScoped(res.channel.ID, res.key.ID, res.runtimeModel, endpoint, res.capabilityKey, recStatus)
 			applyCircuitErrorRulesScoped(res.channel.ID, res.key.ID, res.runtimeModel, recStatus, res.err, endpoint, res.capabilityKey)
 		}
-		op.StatsChannelUpdate(res.channel.ID, dbmodel.StatsMetrics{
-			WaitTime:      res.duration.Milliseconds(),
-			RequestFailed: 1,
-		})
 		if res.err != nil {
 			lastErr = res.err
 		}

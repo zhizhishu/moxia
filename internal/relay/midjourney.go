@@ -16,11 +16,11 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/zhizhishu/octopus/internal/helper"
-	"github.com/zhizhishu/octopus/internal/server/middleware"
 	"github.com/zhizhishu/octopus/internal/model"
 	"github.com/zhizhishu/octopus/internal/op"
 	"github.com/zhizhishu/octopus/internal/relay/balancer"
 	"github.com/zhizhishu/octopus/internal/relay/bodycache"
+	"github.com/zhizhishu/octopus/internal/server/middleware"
 	"github.com/zhizhishu/octopus/internal/transformer/outbound"
 	"github.com/zhizhishu/octopus/internal/utils/log"
 	"github.com/zhizhishu/octopus/internal/utils/xurl"
@@ -357,7 +357,11 @@ func midjourneyUpstreamURL(channel *model.Channel, upstreamPath string, query ur
 // midjourneyForward 发一次上游请求。头部是**逐个手工设置**的，不复用
 // copyHeadersToUpstream：客户端可能用 mj-api-secret 头带着自己的 octopus key 进来，
 // 镜像客户端头会把它原样送给上游。
-func midjourneyForward(ctx context.Context, c *gin.Context, method, upstreamPath string, body []byte, channel *model.Channel, channelKey string) (int, []byte, string, error) {
+//
+// gate 是最多一张的渠道闸门票：MJ 的新建/绑定动作/查询/列表四条路径都把调用方持有的票传进来
+// （票由各自循环准入 + defer Release），封口点就在这里、紧贴真实 Do；列表与 tasks.go 的
+// 后台查询这类没有票的路径不传，等价于 nil。
+func midjourneyForward(ctx context.Context, c *gin.Context, method, upstreamPath string, body []byte, channel *model.Channel, channelKey string, gate ...*balancer.GateAdmission) (int, []byte, string, error) {
 	var query url.Values
 	if c != nil && c.Request != nil {
 		query = c.Request.URL.Query()
@@ -396,6 +400,10 @@ func midjourneyForward(ctx context.Context, c *gin.Context, method, upstreamPath
 		return 0, nil, "", err
 	}
 	debugCall := debugBegin(req)
+	// 字节出门口：上游 URL/查询参数、body、头、HTTP client 全部构造成功，下面这一下就是
+	// 真实 Do。封口后 RPM/TPM 名额不退（feat/rpm-tpm：上游 4xx/5xx/超时都算一次上游尝试）；
+	// 上面任何构造失败都在封口之前返回，票留在未封口，调用方的 Release 退还预占。
+	sealGateAdmissionBeforeSend(gateTicketOf(gate), req)
 	respUp, err := helper.DoPreserveMethodRedirect(httpClient, req)
 	debugCall.end(req, respUp, err)
 	if err != nil {
@@ -655,11 +663,6 @@ func MidjourneySubmitHandler(c *gin.Context, mode string) {
 			log.Warnf("failed to close midjourney body cache: %v", cerr)
 		}
 	}()
-	reader, err := bc.NewReader()
-	if err != nil {
-		writeMidjourneyError(c, http.StatusInternalServerError, "read_request_body_failed")
-		return
-	}
 	// 与限速中间件共用一次解析（Fusion 三轮高危 1）：限速层看过正文的直接复用它的
 	// 结果，两边对 taskId/分支的判定不可能再因为解码差异而分叉。
 	var payload map[string]any
@@ -667,6 +670,12 @@ func MidjourneySubmitHandler(c *gin.Context, mode string) {
 		payload, _ = cached.(map[string]any)
 	}
 	if payload == nil {
+		reader, err := bc.NewReader()
+		if err != nil {
+			writeMidjourneyError(c, http.StatusInternalServerError, "read_request_body_failed")
+			return
+		}
+		defer reader.Close()
 		dec := json.NewDecoder(reader)
 		dec.UseNumber()
 		if err := dec.Decode(&payload); err != nil || payload == nil {
@@ -719,6 +728,14 @@ func midjourneySubmitPinned(c *gin.Context, ctx context.Context, plan midjourney
 		metrics.Save(ctx, false, fmt.Errorf("midjourney origin task %s not available", plan.originTaskID), nil)
 		return
 	}
+	policyReplay := loadPolicyReplayPlan(c.GetInt("user_id"), c.GetInt("api_key_id"), "application/json", body)
+	if status, code, message, hit := policyReplay.replayRejection(); hit {
+		c.AbortWithStatusJSON(status, gin.H{
+			"code": midjourneyRequestErrorCode, "description": message,
+			"type": policyReplayBlockedType, "error_code": code,
+		})
+		return
+	}
 	var quotaErr error
 	metrics.quota, quotaErr = admitRelayUserQuota(c, plan.model)
 	if quotaErr != nil {
@@ -747,17 +764,19 @@ func midjourneySubmitPinned(c *gin.Context, ctx context.Context, plan midjourney
 	statusCode, respBody, upstreamCT, fwdErr := func() (int, []byte, string, error) {
 		if releaseGate != nil {
 			defer releaseGate.Release()
-			releaseGate.Seal() // 这些协议的准入与发送之间无实质失败分支：就地封口，成败/超时都计数（feat/rpm-tpm）
 		}
-		return midjourneyForward(ctx, c, http.MethodPost, upstreamPath, body, channel, channelKey)
+		// 封口在真实发送层（midjourneyForward 在 URL/body/头/HTTP client 构造完、紧贴 Do 之前）：
+		// 边界前构造失败＝零业务出站，Release 按 seq 退还 RPM/TPM 预占；真派发才计一次。
+		return midjourneyForward(ctx, c, http.MethodPost, upstreamPath, body, channel, channelKey, releaseGate)
 	}()
 	if fwdErr != nil {
+		policyReplay.noteDenial(fwdErr, attemptStatusCode(statusCode, fwdErr), channel.ID, plan.model, policyReplaySample(auditSampleOf(body)))
 		metrics.Save(ctx, false, fwdErr, midjourneySingleAttempt(channel, entry.channelKeyID, actualModel, false, started, auditErrorMessage(fwdErr), 1))
 		status, _, message := relayErrorResponse(fwdErr, attemptSecretValues(channel, channelKey)...)
 		writeMidjourneyError(c, status, message)
 		return
 	}
-	accepted := finishMidjourneySubmit(c, ctx, plan, channel, entry.channelKeyID, actualModel, statusCode, respBody, upstreamCT, entry.originPlanID, metrics)
+	accepted := finishMidjourneySubmit(c, ctx, plan, channel, entry.channelKeyID, actualModel, statusCode, respBody, upstreamCT, entry.originPlanID, metrics, policyReplay, body)
 	metricsErr := error(nil)
 	if !accepted {
 		metricsErr = midjourneyRejectedError(respBody)
@@ -773,6 +792,9 @@ func midjourneySubmitRouted(c *gin.Context, ctx context.Context, plan midjourney
 	// （后续动作 /submit/change 等钉回原任务的路径不动：那只是回到已审过的任务渠道，
 	//   不携带新的原始取样；原始 submit 已在本函数里审过。）
 	auditPlan := loadRequestAuditPlan(ctx, apiKeyID)
+	// 同用户同内容重发本地拦截（next-1130 第 2 件）：MJ 提交走的就是客户端原样正文
+	// （body），指纹取完整有序内容。拿不到完整内容就是 nil，沿原路径。
+	policyReplay := loadPolicyReplayPlan(c.GetInt("user_id"), apiKeyID, c.GetHeader("Content-Type"), body)
 	routeResult, status, message, err := selectRouteGroup(c, apiKeyID, plan.model)
 	if err != nil || status != 0 {
 		if message == "" && err != nil {
@@ -799,7 +821,7 @@ func midjourneySubmitRouted(c *gin.Context, ctx context.Context, plan midjourney
 	var (
 		lastErr          error
 		allAttempts      []model.ChannelAttempt
-		attemptSecrets     []string
+		attemptSecrets   []string
 		triedReturnGroup bool
 		// 渠道级硬限流闸门（见 balancer/channel_gate.go）整轮排队状态：gateSkippedCount/
 		// gateSkipReason 汇总被拒事实，gateSkippedChannels 收集被拒渠道（含上限配置）供
@@ -853,6 +875,12 @@ runIterator:
 				continue
 			}
 
+			// 同用户同内容重发（next-1130 第 2 件）：这份内容还在上游政策拒绝的拦截期内，
+			// 本地直接收尾（不占闸门、不发业务字节、不建 MJ 任务）。
+			if policyReplay.blockPolicyReplayPlain(c) {
+				return
+			}
+
 			// 风控审查（next-1129b）：候选渠道已确定、还没占闸门名额/封口、没发包。命中 block
 			// 直接结束请求（不会换渠道、不会建出 MJ 任务）。
 			if auditPlan.blocksChannel(ctx, channel.ID, auditSampleOf(body)) {
@@ -892,25 +920,26 @@ runIterator:
 				finish := balancer.BeginRuntimeAttempt(channel.ID, usedKey.ID, item.ModelName)
 				defer finish()
 				// 闸门位与在途位分开释放（两者都幂等）：成功/失败/panic 都会经这里。
+				// 封口在真实发送层（midjourneyForward 紧贴 Do）：边界前构造失败＝零业务出站，
+				// Release 按 seq 退还 RPM/TPM 预占；真派发（含上游 4xx/5xx/超时）才计一次。
 				if releaseGate != nil {
 					defer releaseGate.Release()
-					releaseGate.Seal() // 这些协议的准入与发送之间无实质失败分支：就地封口，成败/超时都计数（feat/rpm-tpm）
 				}
-				return midjourneyForward(ctx, c, http.MethodPost, upstreamPath, body, channel, usedKey.ChannelKey)
+				return midjourneyForward(ctx, c, http.MethodPost, upstreamPath, body, channel, usedKey.ChannelKey, releaseGate)
 			}()
 			usedAt := time.Now().Unix()
 
 			if fwdErr == nil {
-				op.ChannelKeyRecordUse(usedKey, statusCode, usedAt, 0)
 				span.End(model.AttemptSuccess, statusCode, "")
 				balancer.RecordRuntimeSuccess(channel.ID, usedKey.ID, item.ModelName, balancer.AttemptRuntimeMetrics{
 					Duration:   span.Duration(),
 					FirstToken: span.Duration(),
 				})
-				op.StatsChannelUpdate(channel.ID, model.StatsMetrics{WaitTime: span.Duration().Milliseconds(), RequestSuccess: 1})
 				balancer.RecordSuccess(channel.ID, usedKey.ID, item.ModelName)
 				// HTTP 2xx：上游已经给出业务结论（受理或拒绝），无论哪种都不再换渠道。
-				accepted := finishMidjourneySubmit(c, ctx, plan, channel, usedKey.ID, item.ModelName, statusCode, respBody, upstreamCT, routeOriginPlanID(routeResult), metrics)
+				accepted := finishMidjourneySubmit(c, ctx, plan, channel, usedKey.ID, item.ModelName, statusCode, respBody, upstreamCT, routeOriginPlanID(routeResult), metrics, policyReplay, body)
+				costDelta := metrics.Stats.InputCost + metrics.Stats.OutputCost
+				op.ChannelKeyRecordUse(usedKey, statusCode, usedAt, costDelta)
 				metricsErr := error(nil)
 				if !accepted {
 					metricsErr = midjourneyRejectedError(respBody)
@@ -920,20 +949,18 @@ runIterator:
 			}
 
 			recordStatusCode := attemptStatusCode(statusCode, fwdErr)
+			// 同用户同内容重发（next-1130 第 2 件）：结构化上游政策拒绝抢在失败响应/换家
+			// 之前落表；普通 4xx/5xx 与客户端中断都不写。
+			policyReplay.noteDenial(fwdErr, recordStatusCode, channel.ID, plan.model, policyReplaySample(auditSampleOf(body)))
 			op.ChannelKeyRecordUse(usedKey, recordStatusCode, usedAt, 0)
 			span.End(model.AttemptFailed, recordStatusCode, auditErrorMessage(fwdErr))
 			breakerCounted := shouldRecordBreakerFailure(recordStatusCode, fwdErr)
 			if breakerCounted {
 				retryAfter, _ := retryAfterFromError(fwdErr)
 				balancer.RecordRuntimeFailure(channel.ID, usedKey.ID, item.ModelName, recordStatusCode, span.Duration(), retryAfter)
-			}
-			channelStats := model.StatsMetrics{WaitTime: span.Duration().Milliseconds()}
-			if breakerCounted {
-				channelStats.RequestFailed = 1
 				balancer.RecordFailureWithStatus(channel.ID, usedKey.ID, item.ModelName, recordStatusCode)
 				applyCircuitErrorRules(channel.ID, usedKey.ID, item.ModelName, recordStatusCode, fwdErr)
 			}
-			op.StatsChannelUpdate(channel.ID, channelStats)
 
 			lastErr = fmt.Errorf("channel %s failed: %w", channel.Name, fwdErr)
 			// 传输层失败（没拿到任何 HTTP 状态）是含糊的：上游可能已经建了任务。
@@ -1006,10 +1033,13 @@ runIterator:
 
 // finishMidjourneySubmit 处理一次 HTTP 2xx 的提交回包：判定受理、记归属、计费、
 // 改写 21/22、写回客户端。返回是否受理。
-func finishMidjourneySubmit(c *gin.Context, ctx context.Context, plan midjourneySubmitPlan, channel *model.Channel, channelKeyID int, actualModel string, statusCode int, respBody []byte, upstreamCT string, originPlanID int, metrics *rawProtocolRelayMetrics) bool {
+func finishMidjourneySubmit(c *gin.Context, ctx context.Context, plan midjourneySubmitPlan, channel *model.Channel, channelKeyID int, actualModel string, statusCode int, respBody []byte, upstreamCT string, originPlanID int, metrics *rawProtocolRelayMetrics, policyReplay *policyReplayPlan, requestBody []byte) bool {
 	var parsed midjourneySubmitResponse
 	_ = json.Unmarshal(respBody, &parsed)
 	accepted := midjourneySubmitAccepted(statusCode, parsed)
+	if !accepted {
+		policyReplay.noteDenial(newUpstreamError(statusCode, respBody), statusCode, channel.ID, plan.model, policyReplaySample(auditSampleOf(requestBody)))
+	}
 	metrics.ActualModel = actualModel
 	taskID := ""
 	if s, ok := parsed.Result.(string); ok {
@@ -1094,9 +1124,10 @@ func MidjourneyTaskFetchHandler(c *gin.Context, suffix string) {
 	statusCode, body, upstreamCT, fwdErr := func() (int, []byte, string, error) {
 		if releaseGate != nil {
 			defer releaseGate.Release()
-			releaseGate.Seal() // 这些协议的准入与发送之间无实质失败分支：就地封口，成败/超时都计数（feat/rpm-tpm）
 		}
-		return midjourneyForward(ctx, c, http.MethodGet, "/mj/task/"+url.PathEscape(taskID)+"/"+suffix, nil, channel, channelKey)
+		// 封口在真实发送层（midjourneyForward 紧贴 Do）：任务已按归属渠道+key 钉住，查询本身
+		// 构造失败时上游一个字节也没收到，Release 退还预占；真派发才计一次。
+		return midjourneyForward(ctx, c, http.MethodGet, "/mj/task/"+url.PathEscape(taskID)+"/"+suffix, nil, channel, channelKey, releaseGate)
 	}()
 	if fwdErr != nil {
 		metrics.Save(ctx, false, fwdErr, midjourneySingleAttempt(channel, entry.channelKeyID, entry.model, false, started, auditErrorMessage(fwdErr), 1))
@@ -1179,9 +1210,10 @@ func MidjourneyTaskListByConditionHandler(c *gin.Context) {
 		_, respBody, _, fwdErr := func() (int, []byte, string, error) {
 			if releaseGate != nil {
 				defer releaseGate.Release()
-				releaseGate.Seal() // 这些协议的准入与发送之间无实质失败分支：就地封口，成败/超时都计数（feat/rpm-tpm）
 			}
-			return midjourneyForward(ctx, c, http.MethodPost, "/mj/task/list-by-condition", body, channel, key)
+			// 封口在真实发送层（midjourneyForward 紧贴 Do）：这一组任务按归属渠道+key 钉住，
+			// 构造失败时上游一个字节也没收到，Release 退还预占；真派发才计一次。
+			return midjourneyForward(ctx, c, http.MethodPost, "/mj/task/list-by-condition", body, channel, key, releaseGate)
 		}()
 		if fwdErr != nil {
 			log.Warnf("midjourney list-by-condition on channel %d failed: %v", channel.ID, fwdErr)

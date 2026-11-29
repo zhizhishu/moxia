@@ -175,6 +175,11 @@ func executeOneImageTask(ctx context.Context, task model.ImageTask) {
 
 	// 历史日志：终态时由赢得 CAS 的那一方写恰好一行（见 relay/images_async_log.go）。
 	taskLog := relay.NewImageTaskLog(task)
+	requestBody := []byte(task.RequestBody)
+	if status, _, message, hit := relay.CheckImageTaskPolicyReplay(task.OwnerUserID, task.OwnerTokenID, requestBody); hit {
+		failImageTask(task, message, taskLog, status)
+		return
+	}
 
 	channel, err := op.ChannelGet(task.ChannelID, taskCtx)
 	if err != nil {
@@ -193,14 +198,19 @@ func executeOneImageTask(ctx context.Context, task model.ImageTask) {
 	}
 
 	taskLog.BeginUpstream()
+	// 渠道闸门票属于**上游调用本身**（relay.ImageTaskRunUpstream）：准入在请求构造完
+	// 之后，并发位与响应关闭都在那里收口（body 先关、并发位后还），封口紧贴真实 Do。
+	// 本函数（跑在 runImageTaskBatch 开的 "image-task-run" goroutine 里、占着一个并发槽）
+	// 只负责把结果推成终态：闸满（ErrImageTaskChannelGateBusy）推迟到下一轮重试，
+	// 真派发过的失败才判终态并结算/退款。
 	statusCode, body, failReason, runErr := relay.ImageTaskRunUpstream(
-		taskCtx, channel, channelKey, task.Endpoint, task.Model, []byte(task.RequestBody), taskLog,
+		taskCtx, channel, channelKey, task.Endpoint, task.Model, requestBody, taskLog,
 	)
 	taskLog.EndUpstream()
 	if runErr != nil {
 		if errors.Is(runErr, relay.ErrImageTaskChannelGateBusy) {
 			// 渠道闸门满（并发位/RPM 名额占不到）：不判终态、不退款——一次上游
-			// 请求都没发出去，没有东西可退。把下一次可执行时间挪过一个轮询间隔，
+			// 请求都没发出去（零业务出站、也不封口），没有东西可退。把下一次可执行时间挪过一个轮询间隔，
 			// 否则按 id 先进先出的队头 20 条全卡在同一个满渠道上时，后面其他渠道
 			// 的任务永远进不了批（队头阻塞）。到点后它仍按 processing 被重新捞到，
 			// 走完整挑选+闸门；期间一次上游都没打，谈不上重复计费。
@@ -216,6 +226,10 @@ func executeOneImageTask(ctx context.Context, task model.ImageTask) {
 		return
 	}
 	if failReason != "" {
+		// 同用户同内容重发（next-1130 第 2 件）：后台这一发才是上游真正给结论的地方。
+		// 回包是明确的结构化政策拒绝时，把任务归属用户 + 这份提交的完整有序内容写进
+		// 拦截表；普通 4xx/5xx 与网络失败都不写。判失败/退款的既有路径不改。
+		relay.NoteImageTaskPolicyDenial(task.OwnerUserID, task.OwnerTokenID, task.ChannelID, statusCode, task.RequestModel, requestBody, body)
 		failImageTask(task, imageTaskRedactFailure(failReason), taskLog, statusCode)
 		return
 	}

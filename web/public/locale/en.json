@@ -2998,7 +2998,20 @@
       "prev": "Previous",
       "next": "Next",
       "pageOf": "Page {current} / {total}",
-      "loadFailed": "Could not load the records: {error}"
+      "loadFailed": "Could not load the records: {error}",
+      "colAction": "Release",
+      "release": "Release",
+      "releaseDone": "This block generation was released",
+      "releaseIdempotent": "This generation already expired or was released",
+      "releaseFailed": "Could not release the block",
+      "verdictReleased": "released",
+      "policyInitial": "upstream refusal",
+      "policyReplay": "replay blocked",
+      "policyRelease": "admin release",
+      "policyBlockID": "block {id}",
+      "policyExpiresAt": "until {time}",
+      "verdictConfigIncomplete": "incomplete config · unaudited",
+      "verdictPartiallyUncovered": "Partially uncovered"
     },
     "cost": {
       "title": "Audit cost",
@@ -3031,7 +3044,8 @@
       "colLocal": "Local",
       "colBlocked": "Blocked",
       "costZeroTip": "OpenAI moderation is exactly 0; decision-model cost estimation is not implemented yet — this 0 must not be read as an estimate.",
-      "unestimated": "n/a"
+      "unestimated": "n/a",
+      "colIncomplete": "incomplete config"
     },
     "ruleDialog": {
       "createTitle": "New audit rule",
@@ -3111,6 +3125,8 @@
         "violence": "Violence",
         "violence_graphic": "Violence · graphic"
       }
-    }
+    },
+    "incompleteBanner": "Audit model not selected — traffic is currently not audited",
+    "incompleteBannerDecisions": "Decisions model not selected — the decisions method is not auditing"
   }
 }

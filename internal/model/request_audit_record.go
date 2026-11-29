@@ -36,7 +36,27 @@ type RequestAuditRecord struct {
 	// SampleText 只在拦截时保存取样原文原样（拦截记录块要查）；pass/unaudited 不存，
 	// 免得全量复制用户请求体。原文原样、不打码（用户 11-28 拍板）。
 	SampleText string `gorm:"type:text" json:"sample_text,omitempty"`
+
+	// 以下是 next-1130 第 2 件（同用户同内容重发本地拒绝）的三类事件字段，沿用本表：
+	// 初次拒绝、重发拦截、管理员解除。旧记录没有这些字段，按空值读。
+	//
+	// UserID 是 APIKeyAuth 的 owner.ID（同用户两把 Key 共用一条拦截）；PolicyBlockID
+	// 是拦截代 ID（Manager 解除按它来）；PolicyExpiresAt 是这一代的失效时间（首次明确
+	// 拒绝 + 10 分钟，重发命中不续期）；PolicyCategory 是规范化后的政策码。
+	UserID             int        `gorm:"index" json:"user_id"`
+	PolicyEvent        string     `gorm:"index" json:"policy_event,omitempty"`
+	PolicyBlockID      string     `gorm:"index" json:"policy_block_id,omitempty"`
+	PolicyExpiresAt    *time.Time `json:"expires_at,omitempty"`
+	PolicyCategory     string     `json:"policy_category,omitempty"`
 }
+
+// 政策拒绝记录的事件类型（next-1130 第 2 件）：管理员视图要能区分「上游第一次
+// 明确拒绝这份内容」「同样的内容又被本地拦下」「管理员手动解除了哪一代」。
+const (
+	PolicyEventInitialRejection = "initial_rejection"
+	PolicyEventReplayBlocked    = "replay_blocked"
+	PolicyEventAdminRelease     = "admin_release"
+)
 
 func (RequestAuditRecord) TableName() string {
 	return "request_audit_records"

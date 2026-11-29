@@ -12,8 +12,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/transformer/model"
 	"github.com/tmaxmax/go-sse"
+	"github.com/zhizhishu/octopus/internal/transformer/model"
 )
 
 const (
@@ -119,7 +119,14 @@ func awaitRaceContent(ctx context.Context, response *http.Response, adapter mode
 			class := classifyStreamEvent(event.Data)
 			for _, eventType := range []string{event.Type, class.eventType} {
 				switch strings.TrimSpace(eventType) {
-				case "error", "response.failed", "response.incomplete":
+				case "error":
+					return &upstreamStreamFrameError{payload: event.Data}
+				case "response.failed":
+					if _, err := adapter.TransformStream(ctx, []byte(event.Data)); err != nil {
+						return fmt.Errorf("failed to transform race stream: %w", err)
+					}
+					return &upstreamStreamFailedTerminalError{payload: event.Data}
+				case "response.incomplete":
 					return errors.New("upstream race stream returned an error event")
 				}
 			}

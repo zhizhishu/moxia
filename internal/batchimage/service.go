@@ -11,6 +11,8 @@ import (
 
 	"github.com/zhizhishu/octopus/internal/model"
 	"github.com/zhizhishu/octopus/internal/op"
+	"github.com/zhizhishu/octopus/internal/relay"
+	"github.com/zhizhishu/octopus/internal/relay/requestaudit"
 	"github.com/zhizhishu/octopus/internal/utils/log"
 )
 
@@ -105,6 +107,13 @@ var ErrInsufficientQuota = errors.New("insufficient quota")
 // ErrIdempotencyConflict 表示同一个幂等键配了不同的请求体。
 var ErrIdempotencyConflict = errors.New("idempotency key reused with a different request")
 
+// PolicyReplayRejection is a local denial before any job or quota hold is created.
+type PolicyReplayRejection struct {
+	Code, Message string
+}
+
+func (e *PolicyReplayRejection) Error() string { return e.Message }
+
 // SubmitInput 是一次提交的全部输入（已由 handler 解析完）。
 type SubmitInput struct {
 	OwnerUserID  int
@@ -146,6 +155,12 @@ func (s *Service) Submit(ctx context.Context, input SubmitInput) (*model.BatchIm
 		if promptLen := len([]rune(input.Items[index].Prompt)); promptLen > maxPromptChars {
 			return nil, fmt.Errorf("batch image: item %q prompt is %d characters, at most %d allowed",
 				input.Items[index].CustomID, promptLen, maxPromptChars)
+		}
+	}
+
+	if digest, ok := batchImagePolicyDigest(input.Items, input.ResponseMimeType, input.AspectRatio, input.ImageSize); ok {
+		if _, code, message, hit := relay.CheckPolicyReplayDigest(input.OwnerUserID, input.OwnerTokenID, digest); hit {
+			return nil, &PolicyReplayRejection{Code: code, Message: message}
 		}
 	}
 
@@ -358,6 +373,39 @@ func (s *Service) requestHash(input SubmitInput) string {
 		return ""
 	}
 	return op.BatchImageRequestHash(raw)
+}
+
+// batchImagePolicyDigest uses the same complete content at admission and at
+// dispatch, without model/provider/metadata or the generated batch handle.
+func batchImagePolicyDigest(items []SubmitItem, responseMimeType, aspectRatio, imageSize string) ([32]byte, bool) {
+	type reference struct {
+		MIMEType string `json:"mime_type"`
+		DataHash string `json:"data_hash"`
+		FileURI  string `json:"file_uri"`
+	}
+	content := make([]map[string]any, 0, len(items))
+	for _, item := range items {
+		refs := make([]reference, 0, len(item.ReferenceImages))
+		for _, image := range item.ReferenceImages {
+			refs = append(refs, reference{image.MimeType, op.BatchImageRequestHash(image.Data), image.FileURI})
+		}
+		content = append(content, map[string]any{
+			"custom_id": strings.TrimSpace(item.CustomID),
+			"prompt":    item.Prompt,
+			"count":     item.OutputCount,
+			"refs":      refs,
+		})
+	}
+	payload, err := json.Marshal(map[string]any{
+		"batch_image_items":  content,
+		"response_mime_type": responseMimeType,
+		"aspect_ratio":       aspectRatio,
+		"image_size":         imageSize,
+	})
+	if err != nil {
+		return [32]byte{}, false
+	}
+	return requestaudit.PolicyReplayDigest("application/json", payload)
 }
 
 // fingerprintItems 把输入条目变成稳定的指纹串。

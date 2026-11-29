@@ -88,6 +88,9 @@ func RawProtocolHandler(options RawProtocolOptions, c *gin.Context) {
 
 	contentType := c.GetHeader("Content-Type")
 	isMultipart := strings.Contains(strings.ToLower(contentType), "multipart/form-data")
+	// 同用户同内容重发本地拦截（next-1130 第 2 件）：正文已读进可重读缓存，指纹取完整
+	// 有序内容。拿不到完整内容就是 nil，沿原路径。
+	policyReplay := loadPolicyReplayPlanFromBodyCache(userID, apiKeyID, contentType, bc)
 
 	var (
 		requestModel string
@@ -257,6 +260,12 @@ runIterator:
 				continue
 			}
 
+			// 同用户同内容重发（next-1130 第 2 件）：这份内容还在上游政策拒绝的拦截期内，
+			// 本地直接收尾（不占闸门、不发业务字节、不问决策模型）。
+			if policyReplay.blockPolicyReplayPlain(c) {
+				return
+			}
+
 			// 风控审查（next-1129b）：候选渠道已确定、还没占闸门名额/封口、没发包。
 			// 范围外不读 body；命中 block 直接结束，不再换渠道。
 			readAuditBody := auditSampleFromBodyCache(bc, boundary)
@@ -308,12 +317,14 @@ runIterator:
 			statusCode, written, usage, upstreamCT, upstreamResponseID, fwdErr := func() (int, bool, *imagesUsage, string, string, error) {
 				finishRuntimeAttempt := balancer.BeginRuntimeAttempt(channel.ID, usedKey.ID, item.ModelName)
 				defer finishRuntimeAttempt()
-				// 闸门位与在途位分开释放（两者都幂等）：成功/失败/panic 都会经这里。
+				// 并发位与在途位分开释放（两者都幂等）：成功/失败/panic 都会经这里。
+				// 票交给实际发送层（rawProtocolAttemptWithGate）：本地 URL/body/头/HTTP client 构造失败
+				// 时票保持未封口，这个 defer 的 Release 会把 RPM/TPM 预占退还（本地失败零用量）；
+				// 真的派发（含上游 4xx/5xx/超时）才计一次。
 				if releaseGate != nil {
 					defer releaseGate.Release()
-					releaseGate.Seal() // 这些协议的准入与发送之间无实质失败分支：就地封口，成败/超时都计数（feat/rpm-tpm）
 				}
-				return rawProtocolAttempt(ctx, options, c, bc, isMultipart, boundary, jsonPayload, stream, channel, usedKey.ChannelKey, group.FirstTokenTimeOut, metrics, item.ModelName, clientSessionKey, forwardCompactCursor)
+				return rawProtocolAttemptWithGate(ctx, options, c, bc, isMultipart, boundary, jsonPayload, stream, channel, usedKey.ChannelKey, group.FirstTokenTimeOut, metrics, item.ModelName, clientSessionKey, forwardCompactCursor, releaseGate)
 			}()
 			usedAt := time.Now().Unix()
 
@@ -351,10 +362,6 @@ runIterator:
 					OutputTokens: metrics.Stats.OutputToken,
 					Stream:       stream,
 				})
-				op.StatsChannelUpdate(channel.ID, model.StatsMetrics{
-					WaitTime:       span.Duration().Milliseconds(),
-					RequestSuccess: 1,
-				})
 				balancer.RecordSuccess(channel.ID, usedKey.ID, item.ModelName)
 				if stickyEnabled {
 					balancer.SetStickyWithSessionKey(apiKeyID, requestModel, clientSessionKey, channel.ID, usedKey.ID)
@@ -365,19 +372,15 @@ runIterator:
 			}
 
 			recordStatusCode := attemptStatusCode(statusCode, fwdErr)
+			// 同用户同内容重发（next-1130 第 2 件）：结构化上游政策拒绝抢在失败响应/换家
+			// 之前落表；普通 4xx/5xx 与客户端中断都不写。
+			policyReplay.noteDenial(fwdErr, recordStatusCode, channel.ID, requestModel, policyReplaySample(auditSampleFromBodyCache(bc)))
 			op.ChannelKeyRecordUse(usedKey, recordStatusCode, usedAt, 0)
 			span.End(model.AttemptFailed, recordStatusCode, auditErrorMessage(fwdErr))
 			breakerCounted := shouldRecordBreakerFailure(recordStatusCode, fwdErr)
 			if breakerCounted {
 				retryAfter, _ := retryAfterFromError(fwdErr)
 				balancer.RecordRuntimeFailure(channel.ID, usedKey.ID, item.ModelName, recordStatusCode, span.Duration(), retryAfter)
-			}
-			channelStats := model.StatsMetrics{WaitTime: span.Duration().Milliseconds()}
-			if breakerCounted {
-				channelStats.RequestFailed = 1
-			}
-			op.StatsChannelUpdate(channel.ID, channelStats)
-			if breakerCounted {
 				balancer.RecordFailureWithStatus(channel.ID, usedKey.ID, item.ModelName, recordStatusCode)
 				applyCircuitErrorRules(channel.ID, usedKey.ID, item.ModelName, recordStatusCode, fwdErr)
 			}
@@ -1041,6 +1044,11 @@ func parseMultipartModelAndStreamWithDefault(bc *bodycache.BodyCache, boundary s
 	return modelName, stream, nil
 }
 
+// rawProtocolAttempt 是不带渠道闸门票的入口（单测与「没有票」的调用）。
+//
+// 生产路径走 rawProtocolAttemptWithGate（raw_protocol.go 的选路循环把这次尝试的
+// gateTicket 一并传下去，让封口落在实际发送层）；本函数保持原签名只为不改变旧调用面，
+// 行为与“没有票”的闸门语义完全一致：不封口、不退还，全部交给调用方。
 func rawProtocolAttempt(
 	ctx context.Context,
 	options RawProtocolOptions,
@@ -1057,6 +1065,30 @@ func rawProtocolAttempt(
 	actualModel string,
 	clientSessionKey string,
 	forwardCompactCursor bool,
+) (statusCode int, written bool, usage *imagesUsage, upstreamCT string, upstreamResponseID string, err error) {
+	return rawProtocolAttemptWithGate(ctx, options, c, bc, isMultipart, boundary, jsonPayload, stream, channel, channelKey, firstTokenTimeOutSec, metrics, actualModel, clientSessionKey, forwardCompactCursor, nil)
+}
+
+// rawProtocolAttemptWithGate 转发一次 raw 协议请求。gateTicket 是选路循环为本次尝试
+// 占到的渠道闸门票：票由调用方持有并在收尾 Release（并发位），本函数只在本地 URL/body/
+// 头/HTTP client 全部构造成功、紧贴真实 Do 之前封口（Seal==字节出门，此后 RPM/TPM 不退）。
+func rawProtocolAttemptWithGate(
+	ctx context.Context,
+	options RawProtocolOptions,
+	c *gin.Context,
+	bc *bodycache.BodyCache,
+	isMultipart bool,
+	boundary string,
+	jsonPayload map[string]any,
+	stream bool,
+	channel *model.Channel,
+	channelKey string,
+	firstTokenTimeOutSec int,
+	metrics *rawProtocolRelayMetrics,
+	actualModel string,
+	clientSessionKey string,
+	forwardCompactCursor bool,
+	gateTicket *balancer.GateAdmission,
 ) (statusCode int, written bool, usage *imagesUsage, upstreamCT string, upstreamResponseID string, err error) {
 	targetURL, err := rawProtocolTargetURL(channel, options)
 	if err != nil {
@@ -1197,6 +1229,11 @@ func rawProtocolAttempt(
 		stopFirstByteKeepalive = startDownstreamFirstByteKeepalive(ctx, c)
 	}
 	debugCall := debugBegin(req)
+	// 字节出门口：URL/body/头与 HTTP client 都已构造成功（包括上面的 TLS 面容与首字节
+	// keepalive），下面只会走到真实 Do。封口后 RPM/TPM 名额不再退还（feat/rpm-tpm 口径：
+	// 上游 4xx/5xx/超时都算一次）；上面任一本地失败都是零字节出门，票留给调用方 Release 退还。
+	// 响应体由下面的 defer respUp.Body.Close() 关闭，并发位在本次尝试返回（流已读完）后归还。
+	sealGateAdmissionBeforeSend(gateTicket, req)
 	respUp, err := helper.DoPreserveMethodRedirect(httpClient, req)
 	debugCall.end(req, respUp, err)
 	if stopFirstByteKeepalive != nil {
@@ -1550,7 +1587,7 @@ func (m *rawProtocolRelayMetrics) Save(ctx context.Context, success bool, err er
 	op.StatsHourlyUpdate(globalStats)
 	op.StatsDailyUpdate(persistCtx, globalStats)
 	op.StatsAPIKeyUpdate(m.APIKeyID, globalStats)
-	op.StatsChannelUpdate(channelID, globalStats)
+	saveChannelStats(channelID, globalStats, attempts)
 	if err := op.UserRecordRelayIP(m.UserID, m.RequestIP, m.StartTime.Unix(), persistCtx); err != nil {
 		log.Warnf("failed to record user relay ip: %v", err)
 	}

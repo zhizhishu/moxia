@@ -158,6 +158,7 @@ type localRelayError struct {
 	code     string
 	strategy string
 	message  string
+	cause    error
 	// retryAfter, when > 0, is the earliest moment a held candidate becomes routable
 	// again; it becomes the response's Retry-After.
 	retryAfter time.Duration
@@ -169,6 +170,8 @@ func (e *localRelayError) Error() string {
 	}
 	return e.message
 }
+
+func (e *localRelayError) Unwrap() error { return e.cause }
 
 func localRelayErrorDetails(err error) (status int, code string, strategy string, ok bool) {
 	var localErr *localRelayError
@@ -564,6 +567,26 @@ func extractUpstreamErrorCode(body []byte) string {
 		}
 	}
 	return ""
+}
+
+// upstreamErrorFields keeps code and type distinct for policy evidence. A
+// numeric or generic code must not prevent a structured type from being read.
+func upstreamErrorFields(body []byte) (code, typ string) {
+	var root map[string]json.RawMessage
+	if err := json.Unmarshal(body, &root); err != nil {
+		return "", ""
+	}
+	field := func(raw json.RawMessage) string {
+		var value string
+		if json.Unmarshal(raw, &value) != nil {
+			return ""
+		}
+		return strings.TrimSpace(value)
+	}
+	var detail map[string]json.RawMessage
+	_ = json.Unmarshal(root["error"], &detail)
+	return firstNonEmpty(field(detail["code"]), field(root["code"])),
+		firstNonEmpty(field(detail["type"]), field(root["type"]))
 }
 
 func stringValue(value any) string {
@@ -1025,9 +1048,9 @@ func terminalContentPolicyResponse(err error) (status int, typ string, code stri
 	if typ == "" {
 		typ = "invalid_request_error"
 	}
-	code = ev.Code
+	code, _ = errorjudge.StructuredPolicyDenial(ev)
 	if code == "" {
-		code = typ
+		code = firstNonEmpty(normalizeErrorCode(ev.Code), typ)
 	}
 	message = ev.Message
 	if message == "" {

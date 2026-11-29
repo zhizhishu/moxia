@@ -71,6 +71,9 @@ func ImagesHandler(endpoint string, c *gin.Context) {
 
 	contentType := c.GetHeader("Content-Type")
 	isMultipart := strings.Contains(strings.ToLower(contentType), "multipart/form-data")
+	// 同用户同内容重发本地拦截（next-1130 第 2 件）：正文已读进可重读缓存，指纹取完整
+	// 有序内容（multipart 哈希文件字节与对应字段）。拿不到完整内容就是 nil，沿原路径。
+	policyReplay := loadPolicyReplayPlanFromBodyCache(userID, apiKeyID, contentType, bc)
 
 	// 解析 requestModel 与 stream（严格模式：model 必填）
 	var (
@@ -257,6 +260,12 @@ runIterator:
 				continue
 			}
 
+			// 同用户同内容重发（next-1130 第 2 件）：这份内容还在上游政策拒绝的拦截期内，
+			// 本地直接收尾（不占闸门、不发业务字节、不问决策模型）。
+			if policyReplay.blockPolicyReplayPlain(c) {
+				return
+			}
+
 			// 风控审查在发包前执行；范围外不读正文，multipart 随原边界结构化提取。
 			if auditPlan.blocksChannel(ctx, channel.ID, auditSampleFromBodyCache(bc, boundary)) {
 				writeRequestAuditBlockedPlain(c)
@@ -304,15 +313,17 @@ runIterator:
 			func() {
 				finishRuntimeAttempt := balancer.BeginRuntimeAttempt(channel.ID, usedKey.ID, item.ModelName)
 				defer finishRuntimeAttempt()
-				// 闸门位与在途位分开释放（两者都幂等）：成功/失败/panic 都会经这里。
+				// 并发位与在途位分开释放（两者都幂等）：成功/失败/panic 都会经这里。
+				// 流式响应是把上游读完才返回的，所以并发位最长跟着响应 body 的生命周期走。
+				// 票本身交给下面的实际发送函数（imagesAttempt / geminiImagesAttempt）：本地 URL/body/
+				// 头/HTTP client 构造失败时票保持未封口，这个 defer 的 Release 会把 RPM/TPM 预占退还。
 				if releaseGate != nil {
 					defer releaseGate.Release()
-					releaseGate.Seal() // 这些协议的准入与发送之间无实质失败分支：就地封口，成败/超时都计数（feat/rpm-tpm）
 				}
 				if channel.Type == outbound.OutboundTypeGemini {
-					statusCode, committed, usage, upstreamCT, fwdErr = geminiImagesAttempt(ctx, endpoint, c, isMultipart, bc, boundary, jsonPayload, stream, channel, usedKey.ChannelKey, metrics, item.ModelName)
+					statusCode, committed, usage, upstreamCT, fwdErr = geminiImagesAttempt(ctx, endpoint, c, isMultipart, bc, boundary, jsonPayload, stream, channel, usedKey.ChannelKey, metrics, item.ModelName, releaseGate)
 				} else {
-					statusCode, committed, usage, upstreamCT, fwdErr = imagesAttempt(ctx, endpoint, c, bc, isMultipart, boundary, jsonPayload, stream, channel, usedKey.ChannelKey, group.FirstTokenTimeOut, metrics, item.ModelName)
+					statusCode, committed, usage, upstreamCT, fwdErr = imagesAttempt(ctx, endpoint, c, bc, isMultipart, boundary, jsonPayload, stream, channel, usedKey.ChannelKey, group.FirstTokenTimeOut, metrics, item.ModelName, releaseGate)
 				}
 			}()
 
@@ -349,12 +360,6 @@ runIterator:
 					Stream:       stream,
 				})
 
-				// Channel 维度统计
-				op.StatsChannelUpdate(channel.ID, model.StatsMetrics{
-					WaitTime:       span.Duration().Milliseconds(),
-					RequestSuccess: 1,
-				})
-
 				// 熔断器：记录成功
 				balancer.RecordSuccess(channel.ID, usedKey.ID, item.ModelName)
 				// 会话保持：更新粘性记录
@@ -368,6 +373,9 @@ runIterator:
 
 			// ====== 失败 ======
 			recordStatusCode := attemptStatusCode(statusCode, fwdErr)
+			// 同用户同内容重发（next-1130 第 2 件）：结构化上游政策拒绝抢在失败响应/换家
+			// 之前落表；普通 4xx/5xx 与客户端中断都不写。
+			policyReplay.noteDenial(fwdErr, recordStatusCode, channel.ID, requestModel, policyReplaySample(auditSampleFromBodyCache(bc)))
 			op.ChannelKeyRecordUse(usedKey, recordStatusCode, usedAt, 0)
 			span.End(model.AttemptFailed, recordStatusCode, auditErrorMessage(fwdErr))
 
@@ -381,7 +389,6 @@ runIterator:
 			//     「未提交首字超时 → 换候选」开关在图片端点失效（SWE-2 中危）。
 			decision := judgeFailureEvidence(fwdErr, recordStatusCode, statusCode != 0, committed)
 
-			// Channel 维度统计
 			// 熔断/健康分口径跟随裁判（同主链）：先看裁判的 CountFailure，再用既有渠道健康
 			// 白名单收窄（客户端中断、确定性 4xx、半截流不过账），额外放行运维自定义规则。
 			// 「慢≠坏」：首字超时判定 CountFailure=false，慢渠道不再被图片请求拉进熔断。
@@ -396,12 +403,6 @@ runIterator:
 				retryAfter, _ := retryAfterFromError(fwdErr)
 				balancer.RecordRuntimeFailure(channel.ID, usedKey.ID, item.ModelName, recordStatusCode, span.Duration(), retryAfter)
 			}
-			channelStats := model.StatsMetrics{WaitTime: span.Duration().Milliseconds()}
-			if breakerCounted {
-				channelStats.RequestFailed = 1
-			}
-			op.StatsChannelUpdate(channel.ID, channelStats)
-
 			// 熔断器：记录失败
 			if breakerCounted {
 				balancer.RecordFailureWithStatus(channel.ID, usedKey.ID, item.ModelName, recordStatusCode)
@@ -851,7 +852,7 @@ func (m *imagesRelayMetrics) Save(ctx context.Context, success bool, err error, 
 	op.StatsHourlyUpdate(globalStats)
 	op.StatsDailyUpdate(persistCtx, globalStats)
 	op.StatsAPIKeyUpdate(m.APIKeyID, globalStats)
-	op.StatsChannelUpdate(channelID, globalStats)
+	saveChannelStats(channelID, globalStats, attempts)
 	if err := op.UserRecordRelayIP(m.UserID, m.RequestIP, m.StartTime.Unix(), persistCtx); err != nil {
 		log.Warnf("failed to record user relay ip: %v", err)
 	}
@@ -1116,6 +1117,11 @@ func parseMultipartModelAndStream(bc *bodycache.BodyCache, boundary string) (mod
 // 上游回过响应、回过字节都不等于提交：上游可能吐了响应头就沉默（首字超时），那正是
 // 「可换候选」的窗口。改动前这里直接返回 c.Writer.Written()，把心跳当成熟成提交，
 // 于是图片路径永远换不成候选。
+//
+// gateTicket 是调用方（images.go 选路循环 / images_test_entry.go 逐 key 测试）为本次
+// 尝试占到的渠道闸门票：票由调用方持有并在收尾 Release（并发位），本函数只在本地请求
+// 构造成功、紧贴真实 Do 之前封口（Seal==字节出门，此后 RPM/TPM 不退）。所以 base_url/
+// marshal/请求构造/HTTP client 任一失败都是零字节出门的未封口票，Release 按 seq 退还预占。
 func imagesAttempt(
 	ctx context.Context,
 	endpoint string,
@@ -1130,6 +1136,7 @@ func imagesAttempt(
 	firstTokenTimeOutSec int,
 	metrics *imagesRelayMetrics,
 	actualModel string,
+	gateTicket *balancer.GateAdmission,
 ) (statusCode int, committed bool, usage *imagesUsage, upstreamCT string, err error) {
 	if metrics != nil {
 		bindPassthroughIdentity(c, metrics.RequestModel, &metrics.passthroughIdentityEvidence)
@@ -1234,6 +1241,11 @@ func imagesAttempt(
 		return 0, false, nil, "", err
 	}
 
+	// 字节出门口：URL/body/头与 HTTP client 都已构造成功，下面只会走到真实 Do。
+	// 在此封口后 RPM/TPM 名额不再退还（feat/rpm-tpm 口径：上游 4xx/5xx/超时都算一次）；
+	// 上面（含 ChannelHttpClient）任一失败时票仍未封口，调用方的 Release 会退还预占。
+	// 响应体由下面的 defer respUp.Body.Close() 关闭，并发位在本次尝试返回（流已读完）后归还。
+	sealGateAdmissionBeforeSend(gateTicket, req)
 	debugCall := debugBegin(req)
 	respUp, err := httpClient.Do(req)
 	debugCall.end(req, respUp, err)
