@@ -2237,6 +2237,16 @@ func shouldRecordBreakerFailure(_ int, err error) bool {
 	if err == nil || errors.Is(err, errRunningRequestRescue) {
 		return false
 	}
+	var frameErr *upstreamStreamFrameError
+	if errors.As(err, &frameErr) {
+		// SSE 带内错误帧：分类权交内部裁判（Fusion 三轮中危 4）——政策拒绝/无效请求
+		// CountFailure=false 不进熔断，上游真故障照进。通用哨兵（无诊断）按失败计。
+		return judgeFailureEvidence(err, 0, true, false).CountFailure
+	}
+	var failedTerm *upstreamStreamFailedTerminalError
+	if errors.As(err, &failedTerm) {
+		return judgeFailureEvidence(err, 0, true, false).CountFailure
+	}
 	if isClientAbortError(err) {
 		return false
 	}

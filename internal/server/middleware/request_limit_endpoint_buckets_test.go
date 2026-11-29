@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -235,5 +236,132 @@ func TestRequestLimitPlanEndpointsShareOneResolutionWithTheHandler(t *testing.T)
 	}
 	if admissionPlanID != plan.ID {
 		t.Fatalf("the counted bucket = plan %d, want %d (counting and processing must agree)", admissionPlanID, plan.ID)
+	}
+}
+
+// ---- 返工（Fusion 预审 H3）：MJ 绑定原任务的后续动作固定落无方案桶 ----
+
+// 分类本体：哪一次 MJ 提交是「绑定原任务的后续动作」。钉错了就是把一次**不重新选档**的
+// 提交记进方案桶（甚至因为方案解析失败而完全不计数），所以逐条列出来。
+func TestRequestLimitMidjourneyBoundSubmitClassification(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	cases := []struct {
+		name string
+		path string
+		body string
+		want bool
+	}{
+		// 这些模式必须带 taskId（relay 会 400 拒绝缺 taskId 的请求）：只看路径就能定。
+		{"change", "/mj/submit/change", `{"taskId":"origin-1","action":"UPSCALE","index":1}`, true},
+		{"simple-change", "/mj/submit/simple-change", `{"content":"origin-1 U1"}`, true},
+		{"modal", "/mj/submit/modal", `{"taskId":"origin-1","prompt":"x"}`, true},
+		{"action", "/mj/submit/action", `{"taskId":"origin-1","customId":"MJ::JOB::upsample::1::x"}`, true},
+
+		// video 有没有 taskId 是两条不同分支：带的钉回原任务，不带的真选档。
+		{"video with task", "/mj/submit/video", `{"taskId":"origin-1","prompt":"move"}`, true},
+		{"video without task", "/mj/submit/video", `{"prompt":"move"}`, false},
+		{"video with empty task", "/mj/submit/video", `{"taskId":"  ","prompt":"move"}`, false},
+
+		// 其余提交都自己按模型选档。
+		{"imagine", "/mj/submit/imagine", `{"prompt":"a cat"}`, false},
+		{"describe", "/mj/submit/describe", `{"prompt":"a cat"}`, false},
+		{"blend", "/mj/submit/blend", `{"prompt":["a","b"]}`, false},
+		{"upload", "/mj/submit/upload-discord-images", `{"base64Array":["data:image/png;base64,AA"]}`, false},
+		{"swap-face", "/mj/insight-face/swap", `{"sourceBase64":"AA"}`, false},
+
+		// /v1/tasks 的 MJ 提交是同一个处理器、同一条链：mode 从查询串来（缺省 imagine）。
+		{"tasks mj default", "/v1/tasks/midjourney", `{"prompt":"a cat"}`, false},
+		{"tasks mj change", "/v1/tasks/midjourney?mode=change", `{"taskId":"origin-1","action":"UPSCALE","index":1}`, true},
+		{"tasks mj video", "/v1/tasks/mj?mode=video", `{"taskId":"origin-1","prompt":"move"}`, true},
+		{"tasks mj video free", "/v1/tasks/mj?mode=video", `{"prompt":"move"}`, false},
+		// 统一任务入口里的非 MJ 提交（视频/图片）仍然真选档。
+		{"tasks video", "/v1/tasks/video", `{"taskId":"origin-1"}`, false},
+	}
+
+	for _, tc := range cases {
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		req := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(tc.body))
+		req.Header.Set("Content-Type", "application/json")
+		c.Request = req
+		if got := requestLimitMidjourneyBoundSubmit(c); got != tc.want {
+			t.Errorf("%s (%s %s): bound = %v, want %v", tc.name, http.MethodPost, tc.path, got, tc.want)
+		}
+		// 只读判定：请求体必须一个字节不少地留给下游（video 分支要读 body 才能定桶）。
+		replayed, err := io.ReadAll(c.Request.Body)
+		if err != nil {
+			t.Fatalf("%s: read replayed body: %v", tc.name, err)
+		}
+		if string(replayed) != tc.body {
+			t.Fatalf("%s: the limiter must hand the request body back untouched, got %q want %q", tc.name, string(replayed), tc.body)
+		}
+		if err := c.Request.Body.Close(); err != nil {
+			t.Fatalf("%s: close body: %v", tc.name, err)
+		}
+	}
+}
+
+// 行为口径：绑定原任务的后续动作**不写方案头也照样计**，写错方案头也不许溜过去 ——
+// 无方案桶满了就 429，handler 一次都不跑（relay 那边就是「零上游调用、零新任务登记」）。
+func TestRequestLimitMidjourneyBoundSubmitUsesTheNoPlanBucket(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	ctx := setupMiddlewareAuthDB(t)
+	ResetRequestLimits()
+	t.Cleanup(ResetRequestLimits)
+
+	user := createMiddlewareAuthUser(t, ctx)
+	key := createMiddlewareAuthAPIKey(t, ctx, user, "rl-h3-mj-bound", "sk-octopus-rl-h3-mj-bound", nil)
+	// 无方案桶 1 个名额；方案桶 5 个。
+	setRequestLimitSetting(t, model.RequestLimitConfig{Enabled: true, WindowMinutes: 1, MaxRequests: 1})
+	plan := model.AccessPlan{Slug: "h3-mj-bound", DisplayName: "MJ bound", Enabled: true, IsDefault: true, RequestLimitRequests: 5}
+	if err := op.AccessPlanCreate(&plan, ctx); err != nil {
+		t.Fatalf("create plan: %v", err)
+	}
+	bindRequestLimitPlan(t, ctx, user, []model.APIKey{key}, []int{plan.ID}, plan.ID)
+
+	var (
+		boundSubmits  int
+		admissionPlan = -1
+	)
+	boundRouter := requestLimitRouteTestRouter(http.MethodPost, "/mj/submit/change", &boundSubmits, func(c *gin.Context) {
+		if admission, ok := RequestLimitAdmissionOf(c); ok {
+			admissionPlan = admission.PlanID
+		}
+	})
+	relayRequests := 0
+	relayRouter := requestLimitRouteTestRouter(http.MethodPost, "/v1/chat/completions", &relayRequests, nil)
+
+	// 第一发：绑定原任务的后续动作带**合法**方案头也落无方案桶（它压根不按方案选路）。
+	if rec := performRequestLimitRouteRequest(t, boundRouter, http.MethodPost, "/mj/submit/change", key.APIKey, plan.Slug); rec.Code != http.StatusOK {
+		t.Fatalf("the first bound submit must pass under the no-plan bucket, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if admissionPlan != 0 {
+		t.Fatalf("a bound follow-up must be counted in the no-plan bucket (plan 0), got %d", admissionPlan)
+	}
+
+	// 第二发：无方案桶满了 + 方案头写错 —— 老缺陷在这里既不计桶又照发上游；现在必须 429。
+	rec := performRequestLimitRouteRequest(t, boundRouter, http.MethodPost, "/mj/submit/change", key.APIKey, "no-such-plan")
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("a bound follow-up with an unresolvable plan header must still be rate limited, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "no plan") {
+		t.Fatalf("the 429 must name the no-plan bucket, got %s", rec.Body.String())
+	}
+	if boundSubmits != 1 {
+		t.Fatalf("a limited bound submit must never reach the handler (that would send upstream and register a task), calls = %d", boundSubmits)
+	}
+
+	// 方案桶一个名额都没被它吃掉：普通推理的 5 个名额都还在。
+	for i := 1; i <= 5; i++ {
+		if rec := performRequestLimitRouteRequest(t, relayRouter, http.MethodPost, "/v1/chat/completions", key.APIKey, ""); rec.Code != http.StatusOK {
+			t.Fatalf("relay request %d must pass under the plan bucket (5), got %d: %s", i, rec.Code, rec.Body.String())
+		}
+	}
+	if rec := performRequestLimitRouteRequest(t, relayRouter, http.MethodPost, "/v1/chat/completions", key.APIKey, ""); rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("the sixth relay request must be limited by the plan bucket, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if relayRequests != 5 {
+		t.Fatalf("relay handler calls = %d, want 5", relayRequests)
 	}
 }
