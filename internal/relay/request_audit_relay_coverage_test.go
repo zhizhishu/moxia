@@ -2,6 +2,7 @@ package relay
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -205,24 +206,72 @@ func TestRequestAuditRelayRecordsCoverageSeparatelyFromVerdict(t *testing.T) {
 	}
 }
 
-func TestRequestAuditBodyCacheDoesNotReadOversizeFragment(t *testing.T) {
+func TestRequestAuditBodyCacheReadsOnlyOversizeSample(t *testing.T) {
 	t.Setenv("OCTOPUS_IMAGES_BODY_MAX_MB", "64")
 	t.Setenv("OCTOPUS_IMAGES_BODY_TMP_DIR", t.TempDir())
-	body := io.NopCloser(strings.NewReader(`{"prompt":"` + strings.Repeat("x", auditBodyCacheCap) + `"}`))
-	bc, err := bodycache.New(body)
+	body := `{"prompt":"` + strings.Repeat("x", auditBodyCacheCap) + `"}`
+	bc, err := bodycache.New(io.NopCloser(strings.NewReader(body)))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer bc.Close()
 	input := auditSampleFromBodyCache(bc)()
-	if len(input.Body) != 0 || !strings.Contains(input.Uncovered, "32 MiB") {
-		t.Fatalf("body bytes=%d, uncovered=%q", len(input.Body), input.Uncovered)
+	if !input.SampleOnly || string(input.Body) != body[:24<<10] || !strings.Contains(input.Uncovered, "32 MiB") {
+		t.Fatalf("sample-only=%t, body bytes=%d, uncovered=%q; want the first 24 KiB and the coverage reason", input.SampleOnly, len(input.Body), input.Uncovered)
 	}
-	cfg := testCfg()
-	cfg.OpenAI = &requestaudit.OpenAIConfig{ChannelID: 1, Model: "m"}
-	a := requestaudit.NewAuditor(nil, nil)
-	out := a.AuditRequest(t.Context(), cfg, cfg.ChannelID, "m", input)
+	cfg := &requestaudit.Config{Enabled: true, OpenAI: &requestaudit.OpenAIConfig{ChannelID: 1, Model: "m"}}
+	a := requestaudit.NewAuditor(nil, func(context.Context, int, string, requestaudit.ModerationInput) (*requestaudit.ModerationResult, bool, error) {
+		t.Fatal("a clipped fragment must not be sent for moderation")
+		return nil, false, nil
+	})
+	out := a.AuditRequest(t.Context(), cfg, 0, "", input)
 	if out.Audited || out.Blocked || !strings.Contains(out.Reason, "32 MiB") {
-		t.Fatalf("oversize body must be uncovered without a block: %+v", out)
+		t.Fatalf("OpenAI must leave the oversize fragment uncovered without a block: %+v", out)
+	}
+}
+
+func TestRequestAuditImagesOversizeStillRunsSampleMethods(t *testing.T) {
+	t.Setenv("OCTOPUS_IMAGES_BODY_MAX_MB", "64")
+	t.Setenv("OCTOPUS_IMAGES_BODY_TMP_DIR", t.TempDir())
+	const marker = "oversize-prompt-marker"
+	const ruleID = "oversize-sample-rule"
+	f := newAuditRelayFixture(t, auditRelayModerationReply(auditRelayBlock), 0.95)
+	f.addBusiness(t, http.StatusOK)
+	f.config.Rules = append(f.config.Rules, requestaudit.Rule{
+		ID: ruleID, Enabled: true, Action: requestaudit.ActionWarn, Threshold: 0.8, Literals: []string{marker},
+	})
+	rawConfig, err := json.Marshal(f.config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	setIdleSetting(t, dbmodel.SettingKeyRequestAudit, string(rawConfig))
+
+	prefix := fmt.Sprintf(`{"model":%q,"prompt":%q}`, auditRelayBusinessModel, marker)
+	// Even though the prefix parses as JSON, it must not reach OpenAI.
+	body := io.MultiReader(strings.NewReader(prefix), strings.NewReader(strings.Repeat(" ", auditBodyCacheCap)))
+	c, rec := newBodyLogGinContext(http.MethodPost, "/v1/images/generations", body, "application/json")
+	ImagesHandler("/images/generations", c)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), requestAuditBlockedCode) {
+		t.Fatalf("wanted audit block, got %d: %s", rec.Code, rec.Body.String())
+	}
+	f.assertCalls(t, [3]int32{0, 1, 0})
+	assertAuditRelayRecords(t,
+		auditRelayRecord{requestaudit.MethodLocal, "pass", false},
+		auditRelayRecord{requestaudit.MethodOpenAI, "unaudited", false},
+		auditRelayRecord{requestaudit.MethodDecisions, "block", true},
+	)
+	rows, _, err := op.RequestAuditRecordList(t.Context(), op.RequestAuditRecordListFilter{})
+	if err != nil || len(rows) != 3 {
+		t.Fatalf("audit records: got %d rows (%v), want 3", len(rows), err)
+	}
+	if row := rows[2]; row.RulesHit != ruleID {
+		t.Errorf("local rule hits = %q, want %q", row.RulesHit, ruleID)
+	}
+	if row := rows[1]; !strings.Contains(row.Reason, "uncovered input: request body exceeds 32 MiB") {
+		t.Errorf("OpenAI coverage reason = %q, want the body limit reason", row.Reason)
+	}
+	const sampleBytes = 24 << 10
+	if row := rows[0]; row.SampleText != prefix+strings.Repeat(" ", sampleBytes-len(prefix)) || row.InputTokens != sampleBytes/4 {
+		t.Errorf("decisions record: got %d sample bytes / %d tokens, want exact 24 KiB prefix / %d tokens", len(row.SampleText), row.InputTokens, sampleBytes/4)
 	}
 }
