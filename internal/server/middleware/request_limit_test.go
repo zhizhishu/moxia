@@ -190,6 +190,49 @@ func TestRequestLimitPriorityUserBeatsPlanBeatsSiteDefault(t *testing.T) {
 	}
 }
 
+// 「最大成功请求数」是单独一条窗口，且失败不计（防刷失败消耗）：
+// 只有下游响应 < 400 的那几次才吃掉成功数名额。
+func TestRequestLimitSuccessWindowCountsOnlySuccessfulRequests(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	ctx := setupMiddlewareAuthDB(t)
+	ResetRequestLimits()
+	t.Cleanup(ResetRequestLimits)
+
+	user := createMiddlewareAuthUser(t, ctx)
+	key := createMiddlewareAuthAPIKey(t, ctx, user, "request-limit-success", "sk-octopus-request-limit-success", nil)
+	// 请求数不限（0），只留 2 个「成功」名额。
+	setRequestLimitSetting(t, model.RequestLimitConfig{Enabled: true, WindowMinutes: 1, MaxRequests: 0, MaxSuccess: 2})
+
+	calls := 0
+	router := gin.New()
+	router.POST("/v1/chat/completions", APIKeyAuth(), func(c *gin.Context) { calls++; c.Status(http.StatusOK) })
+	router.POST("/v1/broken", APIKeyAuth(), func(c *gin.Context) { calls++; c.Status(http.StatusInternalServerError) })
+
+	// 两次失败：都放行，但一个成功名额都不占。
+	for i := 1; i <= 2; i++ {
+		if rec := performRequestLimitRequest(t, router, "/v1/broken", key.APIKey); rec.Code != http.StatusInternalServerError {
+			t.Fatalf("failing request %d must still be admitted, got %d: %s", i, rec.Code, rec.Body.String())
+		}
+	}
+	// 两次成功：刚好用满 2 个成功名额。
+	for i := 1; i <= 2; i++ {
+		if rec := performRequestLimitRequest(t, router, "/v1/chat/completions", key.APIKey); rec.Code != http.StatusOK {
+			t.Fatalf("successful request %d must be admitted, got %d: %s", i, rec.Code, rec.Body.String())
+		}
+	}
+	// 第三次成功：成功数窗口满了 → 429，且没进 handler。
+	rec := performRequestLimitRequest(t, router, "/v1/chat/completions", key.APIKey)
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("the third success must be limited once the success window is full, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "successful requests 2/2") {
+		t.Fatalf("the 429 must name the success window, got %s", rec.Body.String())
+	}
+	if calls != 4 {
+		t.Fatalf("handler calls = %d, want 4 (2 failures + 2 successes; the limited one never runs)", calls)
+	}
+}
+
 // /api/* 自助接口与 GET /v1/models 不算转发请求：客户端轮询它们不该吃掉用户的请求名额。
 func TestRequestLimitSkipsConsoleAndModelListPaths(t *testing.T) {
 	gin.SetMode(gin.TestMode)
