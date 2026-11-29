@@ -847,6 +847,16 @@ func (r *modelRunner) tryChannel(ctx context.Context, channel *dbmodel.Channel, 
 			r.succeed(channel, key, upstreamModel, status, duration, parsed)
 			return true
 		}
+		// 本地渠道闸门拒绝（并发位/RPM/TPM 满，见 testChannelKey 的持票段）：一次都
+		// 没发到上游，既不是这把 key 的错，也不是渠道的失败样本——按 Skip 记账，
+		// 并整轮停下。闸门按渠道计数，换下一把 key 照样被拦，所以不走上游 429 的
+		// 换 key 口径。
+		if IsChannelGateBusy(err) {
+			r.recordAttempt(channel.ID, key.ID, channelName, upstreamModel, "", dbmodel.AttemptSkipped, status, duration, err.Error())
+			r.result.Error = err.Error()
+			r.result.StatusCode = status
+			return false
+		}
 		r.recordAttempt(channel.ID, key.ID, channelName, upstreamModel, r.result.UpstreamPath, dbmodel.AttemptFailed, status, duration, err.Error())
 		r.result.Error = err.Error()
 		r.result.StatusCode = status
