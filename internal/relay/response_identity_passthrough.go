@@ -151,6 +151,16 @@ func readIdentitySSEEvent(br *bufio.Reader, identity passthroughIdentity, stopOn
 	if len(bytes.TrimSpace(payload)) == 0 || bytes.Equal(bytes.TrimSpace(payload), []byte("[DONE]")) {
 		return lines, finalErr
 	}
+	// M2：上游错误事件**不重写**、按原文放行——重写会把 message 换成 "task failed"，
+	// 下游（images.go 的安全错误帧逻辑）就再也拿不到原始诊断做 clientSafeUpstreamMessage
+	// 精确打码。错误事件里的敏感信息（渠道 key、上游地址）由调用方的安全帧负责抹掉，
+	// 身份字段（模型名/指纹）在错误信封里本来就不是重写对象。
+	var errorProbe struct {
+		Error json.RawMessage `json:"error"`
+	}
+	if json.Unmarshal(payload, &errorProbe) == nil && len(errorProbe.Error) > 0 && string(errorProbe.Error) != "null" {
+		return lines, finalErr
+	}
 	rewritten, err := rewriteIdentityJSON(payload, identity)
 	if err != nil {
 		return nil, fmt.Errorf("invalid upstream SSE JSON: %w", err)
