@@ -84,8 +84,10 @@ func TestPlanEntryLocalLiteralsOnlyNotNil(t *testing.T) {
 	}
 }
 
-func TestPlanEntryNothingReadyIsNil(t *testing.T) {
-	// 启用但三种方法都不可用（无决策渠道/模型、无 OpenAI 块、无字面规则）：不进链。
+func TestPlanEntryNothingReadyStillEntersChain(t *testing.T) {
+	// 启用但三种方法都不可用（无决策渠道/模型、无 OpenAI 块、无字面规则）：仍进链——
+	// 这是旧配置「启用+模型留空」升级而来的形状，审查链必须逐笔记 unaudited/
+	// config_incomplete，绝不能静默跳过（用户 11-29 升级裁定 + Fusion 18:01 合成口径）。
 	cfg := &requestaudit.Config{
 		Enabled: true,
 		Scope:   requestaudit.ScopeGlobal,
@@ -93,8 +95,8 @@ func TestPlanEntryNothingReadyIsNil(t *testing.T) {
 			{ID: "r1", Enabled: true, Instructions: "q", Action: requestaudit.ActionBlock, Threshold: 0.8},
 		},
 	}
-	if plan := newRequestAuditPlan(cfg, 1); plan != nil {
-		t.Fatal("no-method-ready config must not enter the chain")
+	if plan := newRequestAuditPlan(cfg, 1); plan == nil {
+		t.Fatal("no-method-ready legacy config must still enter the chain to record config_incomplete")
 	}
 }
 

@@ -2,9 +2,11 @@ package op
 
 import (
 	"context"
+	"sort"
 	"time"
 
 	"github.com/zhizhishu/octopus/internal/db"
+	"github.com/zhizhishu/octopus/internal/relay/requestaudit"
 	"github.com/zhizhishu/octopus/internal/model"
 	"gorm.io/gorm"
 )
@@ -69,20 +71,29 @@ func RequestAuditRecordList(ctx context.Context, f RequestAuditRecordListFilter)
 	return records, total, nil
 }
 
-// RequestAuditCostDay 按天的审查调用聚合（next-1130 第 3 笔）。
-// OpenAI 行费用精确 0（moderations 不计费），Cost 恒 0——decisions 的真实
-// 费用估算未实现（页面占位口径不变），这里只数调用数，绝不拿空数据冒充零成本。
+// RequestAuditCostDay 按天的审查调用聚合（next-1130 第 3 笔 + legacy 合成，Fusion 18:01 口径）。
+// rows 字段并集：openai/decisions 只计实际派发、local 计本地规则运行、config_incomplete
+// 只数 verdict=unaudited 且 reason 精确匹配的行（零调用零 tokens）；calls = openai+decisions。
+// OpenAI 行费用精确 0（moderations 不计费），Cost 恒 0——decisions 的真实费用估算未实现
+// （页面占位口径「未估算」不变），绝不拿空数据冒充零成本。warned/output_tokens 是兼容字段。
 type RequestAuditCostDay struct {
-	Date           string `json:"date"`
-	OpenAICalls    int64  `json:"openai_calls"`
-	DecisionsCalls int64  `json:"decisions_calls"`
-	LocalRuns      int64  `json:"local_runs"`
-	Blocked        int64  `json:"blocked"`
-	Cost           int64  `json:"cost"` // 恒 0：OpenAI 精确 0、decisions 费用估算未实现（占位）
+	Date             string `json:"date"`
+	OpenAICalls      int64  `json:"openai_calls"`
+	DecisionsCalls   int64  `json:"decisions_calls"`
+	LocalRuns        int64  `json:"local_runs"`
+	ConfigIncomplete int64  `json:"config_incomplete"`
+	Blocked          int64  `json:"blocked"`
+	Warned           int64  `json:"warned"`
+	Calls            int64  `json:"calls"`
+	InputTokens      int64  `json:"input_tokens"`
+	OutputTokens     int64  `json:"output_tokens"`
+	Cost             int64  `json:"cost"` // 恒 0：OpenAI 精确 0、decisions 费用估算未实现（占位）
 }
 
 // RequestAuditCostByDay 返回最近 days 天按天的调用聚合。method 空串的旧行
 // 按 decisions 计（「旧行仍是 decisions」）。只读聚合，不改写原值。
+// 跨库写法（Fusion 18:01）：时间下界和按天分桶都在 Go 侧算——date() 是 SQLite 专用，
+// MySQL/PostgreSQL 部署不能用。只扫需要的列，按 UTC 日期聚合（与 created_at 展示口径一致）。
 func RequestAuditCostByDay(ctx context.Context, days int) ([]RequestAuditCostDay, error) {
 	if days < 1 {
 		days = 7
@@ -91,56 +102,70 @@ func RequestAuditCostByDay(ctx context.Context, days int) ([]RequestAuditCostDay
 		days = 90
 	}
 	type row struct {
-		Date           string
-		Method         string
-		Calls          int64
-		CalledCount    int64
-		BlockedCount   int64
+		CreatedAt   time.Time
+		Method      string
+		Called      bool
+		Verdict     string
+		Reason      string
+		InputTokens int64
 	}
-	// 按 date(created_at) + method 分组；called 只算实际派发，block 不受未覆盖原因影响。
-	var rows []struct {
-		Date   string `gorm:"column:day"`
-		Method string `gorm:"column:method"`
-		Total  int64  `gorm:"column:total"`
-		Called int64  `gorm:"column:called"`
-		Blocks int64  `gorm:"column:blocks"`
-	}
-	since := time.Now().AddDate(0, 0, -days)
+	var rows []row
+	since := time.Now().UTC().AddDate(0, 0, -days)
 	err := db.GetDB().WithContext(ctx).Model(&model.RequestAuditRecord{}).
-		Select("date(created_at) as day, method, count(*) as total, sum(case when called then 1 else 0 end) as called, sum(case when verdict = 'block' then 1 else 0 end) as blocks").
+		Select("created_at, method, called, verdict, reason, input_tokens").
 		Where("created_at >= ?", since).
-		Group("date(created_at), method").
-		Order("day DESC").
 		Scan(&rows).Error
 	if err != nil {
 		return nil, err
 	}
 	byDay := map[string]*RequestAuditCostDay{}
-	order := make([]string, 0, len(rows))
+	order := make([]string, 0, 32)
 	for _, r := range rows {
-		day, ok := byDay[r.Date]
+		date := r.CreatedAt.UTC().Format("2006-01-02")
+		day, ok := byDay[date]
 		if !ok {
-			day = &RequestAuditCostDay{Date: r.Date}
-			byDay[r.Date] = day
-			order = append(order, r.Date)
+			day = &RequestAuditCostDay{Date: date}
+			byDay[date] = day
+			order = append(order, date)
 		}
-		method := r.Method
-		if method == "" {
-			method = "decisions" // 旧行仍是 decisions
+		// config_incomplete 优先于方法分桶（Fusion 18:01）：这类行零调用零 tokens，单列。
+		if r.Verdict == "unaudited" && r.Reason == requestaudit.ReasonConfigIncomplete {
+			day.ConfigIncomplete++
+		} else {
+			method := r.Method
+			if method == "" {
+				method = "decisions" // 旧行仍是 decisions
+			}
+			switch method {
+			case "openai":
+				if r.Called {
+					day.OpenAICalls++
+				}
+			case "local":
+				day.LocalRuns++
+			default:
+				if r.Called {
+					day.DecisionsCalls++
+				}
+			}
+			if r.Called {
+				day.InputTokens += r.InputTokens
+			}
 		}
-		switch method {
-		case "openai":
-			day.OpenAICalls += r.Called
-		case "local":
-			day.LocalRuns += r.Total
-		default:
-			day.DecisionsCalls += r.Called
+		if r.Verdict == "block" {
+			day.Blocked++
 		}
-		day.Blocked += r.Blocks
+		if r.Verdict == "warn" {
+			day.Warned++
+		}
 	}
+	// 日期倒序（新→旧），与前端按天表一致。
+	sort.Sort(sort.Reverse(sort.StringSlice(order)))
 	out := make([]RequestAuditCostDay, 0, len(order))
 	for _, date := range order {
-		out = append(out, *byDay[date])
+		day := byDay[date]
+		day.Calls = day.OpenAICalls + day.DecisionsCalls
+		out = append(out, *day)
 	}
 	return out, nil
 }

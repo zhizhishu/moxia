@@ -109,9 +109,11 @@ func newRequestAuditPlan(cfg *requestaudit.Config, apiKeyID int) *requestAuditPl
 			break
 		}
 	}
+	// 一种方法都不可用也不返回 nil（用户 11-29 升级裁定）：多半是旧配置「启用+模型留空」
+	// 升级而来——审查链照常进，决策方法逐笔记 unaudited/config_incomplete（见
+	// Auditor.AuditRequest 阶段 3 前段），绝不能静默跳过。
 	if !decisionsReady && cfg.OpenAI == nil && !hasLocal {
-		log.Warnf("request audit enabled but no method ready (decisions/openai/local), treating as unaudited")
-		return nil
+		log.Warnf("request audit enabled but no method ready (decisions/openai/local), recording config_incomplete unaudited")
 	}
 	return &requestAuditPlan{cfg: cfg, model: model, apiKeyID: apiKeyID}
 }

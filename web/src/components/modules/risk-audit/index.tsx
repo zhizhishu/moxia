@@ -2,7 +2,7 @@
 
 import { Fragment, useMemo, useState, type ReactNode } from 'react';
 import { Activity, Ban, ChevronLeft, ChevronRight, CircleCheck, Loader2, Plus, ShieldCheck } from 'lucide-react';
-import { useLocale, useTranslations } from 'next-intl';
+import { useTranslations } from 'next-intl';
 import { useAPIKeyList } from '@/api/endpoints/apikey';
 import { useChannelList } from '@/api/endpoints/channel';
 import { useSetSetting } from '@/api/endpoints/setting';
@@ -137,7 +137,6 @@ function NumberField({ value, max, step, ariaLabel, className, onCommit }: {
 
 export function RiskAudit() {
     const t = useTranslations('riskAudit');
-    const locale = useLocale();
     const { raw, config, error, isLoading } = useRequestAuditSetting();
     const setSetting = useSetSetting();
     const { data: channelItems = [] } = useChannelList();
@@ -298,8 +297,9 @@ export function RiskAudit() {
     };
     const recordVerdictLabel = (record: RequestAuditRecord): string => {
         if (record.verdict === 'block') return t('records.verdictBlock');
-        if (partiallyUncovered(record)) return locale === 'zh_hans' ? '部分未覆盖' : locale === 'zh_hant' ? '部分未覆蓋' : 'Partially uncovered';
+        if (partiallyUncovered(record)) return t('records.verdictPartiallyUncovered');
         if (record.verdict === 'pass') return t('records.verdictPass');
+        if (record.reason === 'config_incomplete') return t('records.verdictConfigIncomplete');
         return t('records.verdictUnaudited');
     };
     const channelOptions: SearchableSelectOption[] = channels.map((channel) => ({
@@ -309,6 +309,13 @@ export function RiskAudit() {
     }));
     const modelOptions: SearchableSelectOption[] = channelModels.map((model) => ({ value: model, label: model }));
     const openaiModelOptions: SearchableSelectOption[] = openaiModels.map((model) => ({ value: model, label: model }));
+
+    // 配置不完整红条（fix/audit-legacy-config + Fusion 18:01 合成口径）：启用但决策渠道/模型
+    // 未选齐时顶置硬警告。其他方法（OpenAI/本地词条）已在审时，文案限定为决策方法——
+    // 此时决策方法逐笔记「配置不完整·未审」，其余方法照常执行。
+    const decisionsIncomplete = draft.enabled && (draft.channel_id <= 0 || !draft.model.trim());
+    const otherMethodsActive = Boolean(draft.openai && draft.openai.channel_id > 0 && (draft.openai.model ?? '').trim())
+        || draft.rules.some((rule) => rule.enabled && (rule.literals?.length ?? 0) > 0);
 
     if (isLoading) {
         return (
@@ -326,6 +333,12 @@ export function RiskAudit() {
             {error ? (
                 <p role="alert" className="rounded-xl border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
                     {t('invalidConfig', { error })}
+                </p>
+            ) : null}
+
+            {decisionsIncomplete ? (
+                <p role="alert" className="rounded-xl border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+                    {otherMethodsActive ? t('incompleteBannerDecisions') : t('incompleteBanner')}
                 </p>
             ) : null}
 
@@ -744,6 +757,7 @@ export function RiskAudit() {
                                 <th className="w-[120px] px-2 py-2 text-right font-medium">{t('cost.colOpenai')}</th>
                                 <th className="w-[120px] px-2 py-2 text-right font-medium">{t('cost.colDecisions')}</th>
                                 <th className="w-[100px] px-2 py-2 text-right font-medium">{t('cost.colLocal')}</th>
+                                <th className="w-[110px] px-2 py-2 text-right font-medium">{t('cost.colIncomplete')}</th>
                                 <th className="w-[100px] px-2 py-2 text-right font-medium">{t('cost.colBlocked')}</th>
                                 <th className="w-[100px] py-2 pl-2 pr-4 text-right font-medium sm:pr-5">{t('cost.colCost')}</th>
                             </tr>
@@ -751,7 +765,7 @@ export function RiskAudit() {
                         <tbody>
                             {costRows.length === 0 ? (
                                 <tr>
-                                    <td colSpan={6} className="px-4 py-10 text-center text-sm text-muted-foreground sm:px-5">{t('cost.empty')}</td>
+                                    <td colSpan={7} className="px-4 py-10 text-center text-sm text-muted-foreground sm:px-5">{t('cost.empty')}</td>
                                 </tr>
                             ) : costRows.map((row) => (
                                 <tr key={row.date} className="border-b border-border/50 last:border-b-0">
@@ -759,6 +773,7 @@ export function RiskAudit() {
                                     <td className="px-2 py-2.5 text-right text-sm tabular-nums">{row.openai_calls}</td>
                                     <td className="px-2 py-2.5 text-right text-sm tabular-nums">{row.decisions_calls}</td>
                                     <td className="px-2 py-2.5 text-right text-sm tabular-nums">{row.local_runs}</td>
+                                    <td className="px-2 py-2.5 text-right text-sm tabular-nums">{row.config_incomplete}</td>
                                     <td className="px-2 py-2.5 text-right text-sm tabular-nums">{row.blocked}</td>
                                     <td className="py-2.5 pl-2 pr-4 text-right text-sm text-muted-foreground sm:pr-5" title={t('cost.costZeroTip')}>{t('cost.unestimated')}</td>
                                 </tr>

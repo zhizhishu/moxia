@@ -104,5 +104,22 @@ func requestAuditCost(c *gin.Context) {
 	if rows == nil {
 		rows = make([]op.RequestAuditCostDay, 0)
 	}
-	resp.Success(c, gin.H{"rows": rows})
+	// cards 由同一组 rows 汇总（Fusion 18:01 合成口径：保留 legacy 的 cards 字段）。
+	cards := struct {
+		Calls        int64 `json:"calls"`
+		InputTokens  int64 `json:"input_tokens"`
+		OutputTokens int64 `json:"output_tokens"`
+		Cost         int64 `json:"cost"`
+		Blocked      int64 `json:"blocked"`
+		Warned       int64 `json:"warned"`
+	}{}
+	for _, row := range rows {
+		cards.Calls += row.Calls
+		cards.InputTokens += row.InputTokens
+		cards.OutputTokens += row.OutputTokens
+		cards.Cost += row.Cost
+		cards.Blocked += row.Blocked
+		cards.Warned += row.Warned
+	}
+	resp.Success(c, gin.H{"rows": rows, "cards": cards})
 }

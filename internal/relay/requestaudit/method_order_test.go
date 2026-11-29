@@ -264,11 +264,20 @@ func TestParseConfigOpenAIValidation(t *testing.T) {
 		"bad category":  `{"enabled":true,"openai":{"channel_id":70,"model":"m","category_thresholds":{"nope":0.5}},"rules":[]}`,
 		"bad threshold": `{"enabled":true,"openai":{"channel_id":70,"model":"m","category_thresholds":{"hate":1.5}},"rules":[]}`,
 		"empty rule":    `{"enabled":true,"openai":{"channel_id":70,"model":"m"},"rules":[{"id":"x","action":"block","threshold":0.8}]}`,
-		"no method":     `{"enabled":true,"rules":[{"id":"x","instructions":"q","action":"block","threshold":0.8}]}`,
 	} {
 		if _, err := ParseConfig(raw); err == nil {
 			t.Fatalf("%s should be rejected", name)
 		}
+	}
+	// 「启用但一种方法都没选齐」解析不再拒（用户 11-29 升级裁定）：旧版允许这种配置，
+	// 升级后照常加载、逐笔记 config_incomplete；保存侧严格拒（model.ValidateRequestAuditConfig）。
+	legacyIncomplete := `{"enabled":true,"rules":[{"id":"x","instructions":"q","action":"block","threshold":0.8}]}`
+	parsed, err := ParseConfig(legacyIncomplete)
+	if err != nil {
+		t.Fatalf("legacy incomplete cfg must parse: %v", err)
+	}
+	if !parsed.Incomplete() {
+		t.Fatal("enabled config with no method ready must report Incomplete()")
 	}
 	// literals-only 规则合法；literals 全空串视同没写。
 	ok := `{"enabled":true,"openai":{"channel_id":70,"model":"m"},"rules":[{"id":"x","literals":["危险"],"action":"block","threshold":0.8}]}`
