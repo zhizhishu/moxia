@@ -532,8 +532,21 @@ func runRaceContenders(
 			if outboundReq != nil {
 				outboundReq = outboundReq.WithContext(ra.boundUpstreamLifetime(racerCtx))
 			}
+			// 渠道等待时间的起点统一到「真的发包」那一刻：sendRequestObserved 底层
+			// （dispatchUpstream）打点，普通链和竞速 contender 用的是同一处。metrics 是
+			// parent.metrics 的副本，父请求上一次尝试留下的时刻必须先清掉，否则本地准备
+			// 就失败的 racer 会拿着上一轮的时刻记账（与 relay.go attempt() 同一口径）。
+			if ra.metrics != nil {
+				ra.metrics.resetAttemptDispatch()
+			}
 			startTime = time.Now()
 			resp, sendErr = ra.sendRequestObserved(outboundReq)
+			// 打点拿到了就按它起算：这次尝试里发包之前的本地准备（鉴权 / body 构建 /
+			// 审计 / 建客户端）不是在等渠道，不能记到渠道头上。没走到发包点（打点仍为
+			// 零）才退回发包前那个兜底时刻。
+			if ra.metrics != nil && !ra.metrics.attemptDispatchAt.IsZero() {
+				startTime = ra.metrics.attemptDispatchAt
+			}
 			duration := time.Since(startTime)
 
 			if sendErr != nil {
