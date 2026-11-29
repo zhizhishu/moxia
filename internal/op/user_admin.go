@@ -54,22 +54,15 @@ func trimBalanceReason(reason string) string {
 }
 
 // UserPatch 只改请求里带了的字段，没带的保持原值。
+//
+// 用户字段、用户方案绑定、主档列与受影响 Key 的绑定在**同一条事务**里写（任务书 §1.2）：
+// 要么全变，要么一个字节都不变。写库失败时连用户名、状态也不会留在半个新值上。
 func UserPatch(req model.UserPatchRequest, actorID int, ctx context.Context) (model.User, error) {
 	if req.ID <= 0 {
 		return model.User{}, fmt.Errorf("invalid user id")
 	}
-	mu := lockUser(req.ID)
-	mu.Lock()
-	user, oldUsername, err := userPatchLocked(req, actorID, ctx)
-	mu.Unlock()
-	if err != nil {
-		return model.User{}, err
-	}
-	if oldUsername != user.Username {
-		userNameIDMap.Del(normalizeUsername(oldUsername))
-	}
-	userNameIDMap.Set(normalizeUsername(user.Username), user.ID)
-
+	// 方案选择先校验（不存在的档 / 停用档当场拒）：校验失败时一行都不写。
+	var selection *userTierSelection
 	if req.AccessPlanIDs != nil || (req.DefaultAccessPlanID != nil && *req.DefaultAccessPlanID > 0) {
 		var planIDs []int
 		if req.AccessPlanIDs != nil {
@@ -79,7 +72,43 @@ func UserPatch(req model.UserPatchRequest, actorID int, ctx context.Context) (mo
 		if req.DefaultAccessPlanID != nil {
 			defaultID = *req.DefaultAccessPlanID
 		}
-		if err := UserAccessPlanSet(user.ID, planIDs, defaultID, ctx); err != nil {
+		normalized, err := normalizeUserPlanSelection(req.ID, planIDs, defaultID, ctx)
+		if err != nil {
+			return model.User{}, err
+		}
+		selection = &normalized
+	}
+
+	mu := lockUser(req.ID)
+	mu.Lock()
+	var user model.User
+	var oldUsername string
+	err := db.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		patched, previousName, err := userPatchLocked(tx, req, actorID, ctx)
+		if err != nil {
+			return err
+		}
+		user, oldUsername = patched, previousName
+		if selection == nil {
+			return nil
+		}
+		return applyUserAccessPlanChangeTx(tx, *selection)
+	})
+	mu.Unlock()
+	if err != nil {
+		return model.User{}, err
+	}
+	if selection != nil {
+		// 主档列刚在事务里写过：持锁的缓存副本同步一下，别让缓存里留旧主档。
+		user.DefaultAccessPlanID = selection.Master
+	}
+	userCache.Set(user.ID, user)
+	if oldUsername != user.Username {
+		userNameIDMap.Del(normalizeUsername(oldUsername))
+	}
+	userNameIDMap.Set(normalizeUsername(user.Username), user.ID)
+	if selection != nil {
+		if err := accessPlanRefreshCache(ctx); err != nil {
 			return model.User{}, err
 		}
 	}
@@ -90,7 +119,7 @@ func UserPatch(req model.UserPatchRequest, actorID int, ctx context.Context) (mo
 	return user, nil
 }
 
-func userPatchLocked(req model.UserPatchRequest, actorID int, ctx context.Context) (model.User, string, error) {
+func userPatchLocked(tx *gorm.DB, req model.UserPatchRequest, actorID int, ctx context.Context) (model.User, string, error) {
 	if req.Role != nil || req.Status != nil {
 		userAdminAccessMu.Lock()
 		defer userAdminAccessMu.Unlock()
@@ -247,21 +276,14 @@ func userPatchLocked(req model.UserPatchRequest, actorID int, ctx context.Contex
 	}
 
 	if len(updates) > 0 {
-		err := db.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-			if err := tx.Model(&model.User{}).Where("id = ?", user.ID).Updates(updates).Error; err != nil {
-				return fmt.Errorf("failed to update user: %w", err)
-			}
-			if balanceLog != nil {
-				if err := tx.Create(balanceLog).Error; err != nil {
-					return fmt.Errorf("failed to record balance change: %w", err)
-				}
-			}
-			return nil
-		})
-		if err != nil {
-			return model.User{}, "", err
+		if err := tx.Model(&model.User{}).Where("id = ?", user.ID).Updates(updates).Error; err != nil {
+			return model.User{}, "", fmt.Errorf("failed to update user: %w", err)
 		}
-		userCache.Set(user.ID, user)
+		if balanceLog != nil {
+			if err := tx.Create(balanceLog).Error; err != nil {
+				return model.User{}, "", fmt.Errorf("failed to record balance change: %w", err)
+			}
+		}
 	}
 	return user, oldUsername, nil
 }
