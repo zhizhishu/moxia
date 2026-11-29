@@ -357,7 +357,11 @@ func midjourneyUpstreamURL(channel *model.Channel, upstreamPath string, query ur
 // midjourneyForward 发一次上游请求。头部是**逐个手工设置**的，不复用
 // copyHeadersToUpstream：客户端可能用 mj-api-secret 头带着自己的 octopus key 进来，
 // 镜像客户端头会把它原样送给上游。
-func midjourneyForward(ctx context.Context, c *gin.Context, method, upstreamPath string, body []byte, channel *model.Channel, channelKey string) (int, []byte, string, error) {
+//
+// gate 是最多一张的渠道闸门票：MJ 的新建/绑定动作/查询/列表四条路径都把调用方持有的票传进来
+// （票由各自循环准入 + defer Release），封口点就在这里、紧贴真实 Do；列表与 tasks.go 的
+// 后台查询这类没有票的路径不传，等价于 nil。
+func midjourneyForward(ctx context.Context, c *gin.Context, method, upstreamPath string, body []byte, channel *model.Channel, channelKey string, gate ...*balancer.GateAdmission) (int, []byte, string, error) {
 	var query url.Values
 	if c != nil && c.Request != nil {
 		query = c.Request.URL.Query()
@@ -396,6 +400,10 @@ func midjourneyForward(ctx context.Context, c *gin.Context, method, upstreamPath
 		return 0, nil, "", err
 	}
 	debugCall := debugBegin(req)
+	// 字节出门口：上游 URL/查询参数、body、头、HTTP client 全部构造成功，下面这一下就是
+	// 真实 Do。封口后 RPM/TPM 名额不退（feat/rpm-tpm：上游 4xx/5xx/超时都算一次上游尝试）；
+	// 上面任何构造失败都在封口之前返回，票留在未封口，调用方的 Release 退还预占。
+	sealGateAdmissionBeforeSend(gateTicketOf(gate), req)
 	respUp, err := helper.DoPreserveMethodRedirect(httpClient, req)
 	debugCall.end(req, respUp, err)
 	if err != nil {
@@ -701,9 +709,10 @@ func midjourneySubmitPinned(c *gin.Context, ctx context.Context, plan midjourney
 	statusCode, respBody, upstreamCT, fwdErr := func() (int, []byte, string, error) {
 		if releaseGate != nil {
 			defer releaseGate.Release()
-			releaseGate.Seal() // 这些协议的准入与发送之间无实质失败分支：就地封口，成败/超时都计数（feat/rpm-tpm）
 		}
-		return midjourneyForward(ctx, c, http.MethodPost, upstreamPath, body, channel, channelKey)
+		// 封口在真实发送层（midjourneyForward 在 URL/body/头/HTTP client 构造完、紧贴 Do 之前）：
+		// 边界前构造失败＝零业务出站，Release 按 seq 退还 RPM/TPM 预占；真派发才计一次。
+		return midjourneyForward(ctx, c, http.MethodPost, upstreamPath, body, channel, channelKey, releaseGate)
 	}()
 	if fwdErr != nil {
 		metrics.Save(ctx, false, fwdErr, midjourneySingleAttempt(channel, entry.channelKeyID, actualModel, false, started, auditErrorMessage(fwdErr), 1))
@@ -846,11 +855,12 @@ runIterator:
 				finish := balancer.BeginRuntimeAttempt(channel.ID, usedKey.ID, item.ModelName)
 				defer finish()
 				// 闸门位与在途位分开释放（两者都幂等）：成功/失败/panic 都会经这里。
+				// 封口在真实发送层（midjourneyForward 紧贴 Do）：边界前构造失败＝零业务出站，
+				// Release 按 seq 退还 RPM/TPM 预占；真派发（含上游 4xx/5xx/超时）才计一次。
 				if releaseGate != nil {
 					defer releaseGate.Release()
-					releaseGate.Seal() // 这些协议的准入与发送之间无实质失败分支：就地封口，成败/超时都计数（feat/rpm-tpm）
 				}
-				return midjourneyForward(ctx, c, http.MethodPost, upstreamPath, body, channel, usedKey.ChannelKey)
+				return midjourneyForward(ctx, c, http.MethodPost, upstreamPath, body, channel, usedKey.ChannelKey, releaseGate)
 			}()
 			usedAt := time.Now().Unix()
 
@@ -1047,9 +1057,10 @@ func MidjourneyTaskFetchHandler(c *gin.Context, suffix string) {
 	statusCode, body, upstreamCT, fwdErr := func() (int, []byte, string, error) {
 		if releaseGate != nil {
 			defer releaseGate.Release()
-			releaseGate.Seal() // 这些协议的准入与发送之间无实质失败分支：就地封口，成败/超时都计数（feat/rpm-tpm）
 		}
-		return midjourneyForward(ctx, c, http.MethodGet, "/mj/task/"+url.PathEscape(taskID)+"/"+suffix, nil, channel, channelKey)
+		// 封口在真实发送层（midjourneyForward 紧贴 Do）：任务已按归属渠道+key 钉住，查询本身
+		// 构造失败时上游一个字节也没收到，Release 退还预占；真派发才计一次。
+		return midjourneyForward(ctx, c, http.MethodGet, "/mj/task/"+url.PathEscape(taskID)+"/"+suffix, nil, channel, channelKey, releaseGate)
 	}()
 	if fwdErr != nil {
 		metrics.Save(ctx, false, fwdErr, midjourneySingleAttempt(channel, entry.channelKeyID, entry.model, false, started, auditErrorMessage(fwdErr), 1))
@@ -1132,9 +1143,10 @@ func MidjourneyTaskListByConditionHandler(c *gin.Context) {
 		_, respBody, _, fwdErr := func() (int, []byte, string, error) {
 			if releaseGate != nil {
 				defer releaseGate.Release()
-				releaseGate.Seal() // 这些协议的准入与发送之间无实质失败分支：就地封口，成败/超时都计数（feat/rpm-tpm）
 			}
-			return midjourneyForward(ctx, c, http.MethodPost, "/mj/task/list-by-condition", body, channel, key)
+			// 封口在真实发送层（midjourneyForward 紧贴 Do）：这一组任务按归属渠道+key 钉住，
+			// 构造失败时上游一个字节也没收到，Release 退还预占；真派发才计一次。
+			return midjourneyForward(ctx, c, http.MethodPost, "/mj/task/list-by-condition", body, channel, key, releaseGate)
 		}()
 		if fwdErr != nil {
 			log.Warnf("midjourney list-by-condition on channel %d failed: %v", channel.ID, fwdErr)
