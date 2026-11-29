@@ -532,6 +532,7 @@ func runRaceContenders(
 			if outboundReq != nil {
 				outboundReq = outboundReq.WithContext(ra.boundUpstreamLifetime(racerCtx))
 			}
+			startTime = time.Now()
 			resp, sendErr = ra.sendRequestObserved(outboundReq)
 			duration := time.Since(startTime)
 
@@ -587,7 +588,7 @@ func runRaceContenders(
 						err:            fmt.Errorf("upstream returned non-SSE content-type %q for stream request: %s", resp.Header.Get("Content-Type"), string(body)),
 						upstreamPaths:  upstreamPaths,
 						startTime:      startTime,
-						duration:       duration,
+						duration:       time.Since(startTime),
 						runtimeModel:   contender.runtimeModel,
 						capabilityKey:  contender.capabilityKey,
 						promptSnapshot: contender.promptSnapshot,
@@ -630,7 +631,7 @@ func runRaceContenders(
 						err:            probeErr,
 						upstreamPaths:  upstreamPaths,
 						startTime:      startTime,
-						duration:       duration,
+						duration:       time.Since(startTime),
 						canceled:       isCanceled,
 						runtimeModel:   contender.runtimeModel,
 						capabilityKey:  contender.capabilityKey,
@@ -730,7 +731,7 @@ func runRaceContenders(
 				err:            upErr,
 				upstreamPaths:  upstreamPaths,
 				startTime:      startTime,
-				duration:       duration,
+				duration:       time.Since(startTime),
 				runtimeModel:   contender.runtimeModel,
 				capabilityKey:  contender.capabilityKey,
 				promptSnapshot: contender.promptSnapshot,
@@ -845,6 +846,7 @@ func runRaceContenders(
 
 		// Handle the response using existing handler immediately so stream has lowest latency
 		handleErr := winnerRA.executeWinnerResponse(winner.response, winner.outAdapter)
+		winnerDuration := time.Since(winner.startTime)
 		if handleErr != nil {
 			noteRefusal(handleErr, winner.statusCode, winner.channel.ID, time.Now())
 		}
@@ -889,16 +891,12 @@ func runRaceContenders(
 
 			// 纯观测: 赢家自己那条 attempt 的输出完整性标记; 输家的标记不可能写到这里。
 			span.SetOutputIncompleteReason(winnerRA.outputIncompleteReason)
-			span.End(dbmodel.AttemptSuccess, winner.statusCode, "")
+			endRaceAttempt(parentReq.iter, span, dbmodel.AttemptSuccess, winner.statusCode, "", winnerDuration)
 			balancer.RecordRuntimeSuccess(winner.channel.ID, winnerRA.usedKey.ID, winner.runtimeModel, balancer.AttemptRuntimeMetrics{
-				Duration:     span.Duration(),
-				FirstToken:   firstTokenDurationSince(winnerRA.metrics.FirstTokenTime, span.StartedAt()),
+				Duration:     winnerDuration,
+				FirstToken:   firstTokenDurationSince(winnerRA.metrics.FirstTokenTime, winner.startTime),
 				OutputTokens: winnerRA.metrics.Stats.OutputToken,
 				Stream:       internalRequestPrefersStream(winnerRA.internalRequest),
-			})
-			op.StatsChannelUpdate(winner.channel.ID, dbmodel.StatsMetrics{
-				WaitTime:       span.Duration().Milliseconds(),
-				RequestSuccess: 1,
 			})
 			balancer.RecordSuccessScoped(winner.channel.ID, winnerRA.usedKey.ID, winner.runtimeModel, endpoint, winner.capabilityKey)
 			if winnerRA.stickyEnabled {
@@ -918,19 +916,15 @@ func runRaceContenders(
 		// Handling failed after winning response header
 		recStatus := attemptStatusCode(winner.statusCode, handleErr)
 		op.ChannelKeyRecordUse(winnerRA.usedKey, recStatus, usedAt, 0)
-		span.End(dbmodel.AttemptFailed, recStatus, auditErrorMessage(handleErr))
+		endRaceAttempt(parentReq.iter, span, dbmodel.AttemptFailed, recStatus, auditErrorMessage(handleErr), winnerDuration)
 
 		breakerCounted := shouldRecordBreakerFailure(recStatus, handleErr)
 		if breakerCounted && !winner.channel.DisableCircuitBreaker {
 			retryAfter, _ := retryAfterFromError(handleErr)
-			balancer.RecordRuntimeFailure(winner.channel.ID, winnerRA.usedKey.ID, winner.runtimeModel, recStatus, span.Duration(), retryAfter)
+			balancer.RecordRuntimeFailure(winner.channel.ID, winnerRA.usedKey.ID, winner.runtimeModel, recStatus, winnerDuration, retryAfter)
 			balancer.RecordFailureWithStatusScoped(winner.channel.ID, winnerRA.usedKey.ID, winner.runtimeModel, endpoint, winner.capabilityKey, recStatus)
 			applyCircuitErrorRulesScoped(winner.channel.ID, winnerRA.usedKey.ID, winner.runtimeModel, recStatus, handleErr, endpoint, winner.capabilityKey)
 		}
-		op.StatsChannelUpdate(winner.channel.ID, dbmodel.StatsMetrics{
-			WaitTime:      span.Duration().Milliseconds(),
-			RequestFailed: 1,
-		})
 		winnerRA.metrics.ParamOverride = paramOverrideValue(winner.channel.ParamOverride)
 
 		committed := winnerRA.wroteMeaningfulDownstream
@@ -1182,6 +1176,14 @@ func recordLoserRPMSuccess(results []racerResult) {
 	}
 }
 
+// End appends to the iterator on its owning goroutine. Use the measured
+// duration rather than the time spent recording the race result.
+func endRaceAttempt(iter *balancer.Iterator, span *balancer.AttemptSpan, status dbmodel.AttemptStatus, statusCode int, msg string, duration time.Duration) {
+	span.End(status, statusCode, msg)
+	attempts := iter.Attempts()
+	attempts[len(attempts)-1].Duration = int(duration.Milliseconds())
+}
+
 func recordLoserResults(
 	parentReq *relayRequest,
 	endpoint string,
@@ -1230,7 +1232,7 @@ func recordLoserResults(
 			}
 		}
 		op.ChannelKeyRecordUse(res.key, recStatus, usedAt, 0)
-		span.End(dbmodel.AttemptFailed, recStatus, auditErrorMessage(res.err))
+		endRaceAttempt(parentReq.iter, span, dbmodel.AttemptFailed, recStatus, auditErrorMessage(res.err), res.duration)
 
 		breakerCounted := shouldRecordBreakerFailure(recStatus, res.err)
 		if breakerCounted && !res.channel.DisableCircuitBreaker {
@@ -1239,10 +1241,6 @@ func recordLoserResults(
 			balancer.RecordFailureWithStatusScoped(res.channel.ID, res.key.ID, res.runtimeModel, endpoint, res.capabilityKey, recStatus)
 			applyCircuitErrorRulesScoped(res.channel.ID, res.key.ID, res.runtimeModel, recStatus, res.err, endpoint, res.capabilityKey)
 		}
-		op.StatsChannelUpdate(res.channel.ID, dbmodel.StatsMetrics{
-			WaitTime:      res.duration.Milliseconds(),
-			RequestFailed: 1,
-		})
 		if res.err != nil {
 			lastErr = res.err
 		}

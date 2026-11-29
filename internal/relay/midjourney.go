@@ -874,16 +874,16 @@ runIterator:
 			usedAt := time.Now().Unix()
 
 			if fwdErr == nil {
-				op.ChannelKeyRecordUse(usedKey, statusCode, usedAt, 0)
 				span.End(model.AttemptSuccess, statusCode, "")
 				balancer.RecordRuntimeSuccess(channel.ID, usedKey.ID, item.ModelName, balancer.AttemptRuntimeMetrics{
 					Duration:   span.Duration(),
 					FirstToken: span.Duration(),
 				})
-				op.StatsChannelUpdate(channel.ID, model.StatsMetrics{WaitTime: span.Duration().Milliseconds(), RequestSuccess: 1})
 				balancer.RecordSuccess(channel.ID, usedKey.ID, item.ModelName)
 				// HTTP 2xx：上游已经给出业务结论（受理或拒绝），无论哪种都不再换渠道。
 				accepted := finishMidjourneySubmit(c, ctx, plan, channel, usedKey.ID, item.ModelName, statusCode, respBody, upstreamCT, metrics, policyReplay, body)
+				costDelta := metrics.Stats.InputCost + metrics.Stats.OutputCost
+				op.ChannelKeyRecordUse(usedKey, statusCode, usedAt, costDelta)
 				metricsErr := error(nil)
 				if !accepted {
 					metricsErr = midjourneyRejectedError(respBody)
@@ -902,14 +902,9 @@ runIterator:
 			if breakerCounted {
 				retryAfter, _ := retryAfterFromError(fwdErr)
 				balancer.RecordRuntimeFailure(channel.ID, usedKey.ID, item.ModelName, recordStatusCode, span.Duration(), retryAfter)
-			}
-			channelStats := model.StatsMetrics{WaitTime: span.Duration().Milliseconds()}
-			if breakerCounted {
-				channelStats.RequestFailed = 1
 				balancer.RecordFailureWithStatus(channel.ID, usedKey.ID, item.ModelName, recordStatusCode)
 				applyCircuitErrorRules(channel.ID, usedKey.ID, item.ModelName, recordStatusCode, fwdErr)
 			}
-			op.StatsChannelUpdate(channel.ID, channelStats)
 
 			lastErr = fmt.Errorf("channel %s failed: %w", channel.Name, fwdErr)
 			// 传输层失败（没拿到任何 HTTP 状态）是含糊的：上游可能已经建了任务。

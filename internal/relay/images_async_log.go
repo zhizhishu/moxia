@@ -8,6 +8,7 @@ import (
 
 	"github.com/zhizhishu/octopus/internal/model"
 	"github.com/zhizhishu/octopus/internal/op"
+	"github.com/zhizhishu/octopus/internal/relay/balancer"
 	"github.com/zhizhishu/octopus/internal/utils/log"
 )
 
@@ -49,9 +50,15 @@ type ImageTaskLog struct {
 	channelID   int
 	channelName string
 	keyID       int
+	channelKey  model.ChannelKey
 	callStart   time.Time
 	callDur     time.Duration
 	called      bool
+	// dispatched 标记「这一次已经真的把请求发往上游了」。它与 called 的区别就是本次
+	// 修复的核心：BeginUpstream/EndUpstream 只包住「准备+发包」整段，本地准备（拼
+	// body / 拼 URL / 建客户端）就失败时同样会走到 EndUpstream。没发出去的失败不是
+	// 渠道的错，不能记渠道 request_failed，也不能拿准备耗时当渠道等待时间。
+	dispatched bool
 
 	settlement    ImageTaskSettlement
 	hasSettlement bool
@@ -115,16 +122,25 @@ func (l *ImageTaskLog) bodyLog() *upstreamBodyLog {
 	return l.metrics.bodyLog()
 }
 
-// SetChannel 记下执行这条任务的渠道（名字用于日志展示）。
+// SetChannel 记下执行渠道和任务绑定的 Key，供终态记账和日志展示。
 func (l *ImageTaskLog) SetChannel(channel *model.Channel) {
 	if l == nil || channel == nil {
 		return
 	}
 	l.channelID = channel.ID
 	l.channelName = channel.Name
+	for _, key := range channel.Keys {
+		if key.ID == l.keyID {
+			l.channelKey = key
+			break
+		}
+	}
 }
 
 // BeginUpstream / EndUpstream 包住那一次上游调用，用来算 UseTime 与生成一条 attempt。
+//
+// EndUpstream 只是「这段结束了」：真正算不算一次渠道调用，看 BeginDispatch 有没有在
+// 发包前被打过。没打过的（本地准备就失败了）不算，called 保持 false。
 func (l *ImageTaskLog) BeginUpstream() {
 	if l == nil {
 		return
@@ -132,8 +148,19 @@ func (l *ImageTaskLog) BeginUpstream() {
 	l.callStart = time.Now()
 }
 
+// BeginDispatch 在真正把请求交给上游客端之前调用：副作用是把渠道等待时间的起点
+// 从「开始准备」收紧到「真正发包」，并把本次标记为真的发过请求。
+func (l *ImageTaskLog) BeginDispatch() {
+	if l == nil {
+		return
+	}
+	l.callStart = time.Now()
+	l.dispatched = true
+}
+
 func (l *ImageTaskLog) EndUpstream() {
-	if l == nil || l.callStart.IsZero() {
+	if l == nil || !l.dispatched {
+		// 一个字节都没发出去：没有渠道调用、没有渠道等待时间。
 		return
 	}
 	l.called = true
@@ -273,7 +300,21 @@ func (l *ImageTaskLog) Finish(success bool, statusCode int, resultJSON string, f
 	op.StatsHourlyUpdate(stats)
 	op.StatsDailyUpdate(ctx, stats)
 	op.StatsAPIKeyUpdate(m.APIKeyID, stats)
-	op.StatsChannelUpdate(l.channelID, stats)
+	saveChannelStats(l.channelID, stats, attempts)
+	// Finish is called only by the terminal-state winner. Don't mark a key used
+	// for tasks that expired in the queue or never got an upstream response.
+	if l.called && l.channelKey.ID != 0 && statusCode != 0 {
+		usedAt := l.callStart.Add(l.callDur).Unix()
+		if err := op.ChannelKeyRecordUse(l.channelKey, statusCode, usedAt, cost); err != nil {
+			log.Warnf("image task log: record channel key use failed: %v", err)
+		}
+		if success {
+			balancer.RecordRuntimeSuccess(l.channelID, l.keyID, l.task.Model, balancer.AttemptRuntimeMetrics{
+				Duration:     l.callDur,
+				OutputTokens: stats.OutputToken,
+			})
+		}
+	}
 	if err := op.UserRecordRelayIP(m.UserID, m.RequestIP, m.StartTime.Unix(), ctx); err != nil {
 		log.Warnf("image task log: record user relay ip failed: %v", err)
 	}

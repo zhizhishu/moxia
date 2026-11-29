@@ -1236,6 +1236,44 @@ func recordAttemptProxy(span *balancer.AttemptSpan, channel *dbmodel.Channel) {
 	span.SetProxy(info.Used, info.Source, info.Scheme, info.Host)
 }
 
+// endAttemptSpan 结束这次尝试的审计 span，并把记账用的等待时间起点收紧到「真的发包」。
+//
+// AttemptSpan 从 StartAttempt 起表，那时还在做本地准备（适配器转换、序列化、建 HTTP
+// 客户端、闸门排队）——那段时间没有等上游，不属于渠道 wait_time。span.End 会把它算进
+// attempt.Duration，也就是记到渠道的等待时间里。所以这里改用「发出请求」的那一刻重算，
+// 只覆盖 Duration 这一个账面字段：status/msg/审计/熔断器用的 span.Duration() 一律不变。
+//
+// 没发过包（本地准备就失败）的尝试没有渠道等待时间，记 0：从起表到失败的那段是
+// 我们自己没准备好，不是渠道慢。
+func (ra *relayAttempt) endAttemptSpan(span *balancer.AttemptSpan, status dbmodel.AttemptStatus, statusCode int, msg string) {
+	if span == nil {
+		return
+	}
+	before := 0
+	if ra != nil && ra.iter != nil {
+		before = len(ra.iter.Attempts())
+	}
+	span.End(status, statusCode, msg)
+	if ra == nil || ra.iter == nil {
+		return
+	}
+	attempts := ra.iter.Attempts()
+	// span.End 是幂等的：已经 End 过就不会再追加一行，这时没有「本次尝试」
+	// 可改，碰最后一行会抹掉别人的时长。
+	if len(attempts) <= before {
+		return
+	}
+	// 发包不在本层观测范围（chat→images 桥）：保留 span 自己的计时。
+	if ra.metrics != nil && ra.metrics.attemptDispatchUnobserved {
+		return
+	}
+	wait := time.Duration(0)
+	if ra.metrics != nil && !ra.metrics.attemptDispatchAt.IsZero() {
+		wait = time.Since(ra.metrics.attemptDispatchAt)
+	}
+	attempts[len(attempts)-1].Duration = int(wait.Milliseconds())
+}
+
 // attemptGateContext 返回「这次尝试还该不该继续等」所依据的上下文。
 //
 // 它就是本轮的 c.Request，因此同时携带客户端断开与救援/总钟取消：闸门排队期间
@@ -1341,6 +1379,9 @@ func (ra *relayAttempt) attempt() attemptResult {
 	span := ra.iter.StartAttempt(ra.channel.ID, ra.usedKey.ID, ra.channel.Name)
 	span.SetRouteScope(ra.metrics.RequestEndpoint, ra.routingCapabilityKey())
 	recordAttemptProxy(span, ra.channel)
+	// 每次 attempt 重新起算「真的发包」时刻：上一次尝试的时刻不能留到这一次
+	// （否则本地准备就失败的尝试会拿着上一次的时长记账）。
+	ra.metrics.resetAttemptDispatch()
 	finishRuntimeAttempt := balancer.BeginRuntimeAttempt(ra.channel.ID, ra.usedKey.ID, runtimeModel)
 	defer finishRuntimeAttempt()
 	// 凭据脱敏: 每次 attempt 自己的 session (占位符映射随 attempt 丢弃), attempt 返回即释放 VM。
@@ -1370,18 +1411,12 @@ func (ra *relayAttempt) attempt() attemptResult {
 
 		// 纯观测: 流式分支若已记下输出不完整, 带到审计 span 上; 状态/消息/返回值一律不变。
 		span.SetOutputIncompleteReason(ra.outputIncompleteReason)
-		span.End(dbmodel.AttemptSuccess, statusCode, "")
+		ra.endAttemptSpan(span, dbmodel.AttemptSuccess, statusCode, "")
 		balancer.RecordRuntimeSuccess(ra.channel.ID, ra.usedKey.ID, runtimeModel, balancer.AttemptRuntimeMetrics{
 			Duration:     span.Duration(),
 			FirstToken:   firstTokenDurationSince(ra.metrics.FirstTokenTime, span.StartedAt()),
 			OutputTokens: ra.metrics.Stats.OutputToken,
 			Stream:       internalRequestPrefersStream(ra.internalRequest),
-		})
-
-		// Channel 维度统计
-		op.StatsChannelUpdate(ra.channel.ID, dbmodel.StatsMetrics{
-			WaitTime:       span.Duration().Milliseconds(),
-			RequestSuccess: 1,
 		})
 
 		// 熔断器：记录成功
@@ -1409,7 +1444,7 @@ func (ra *relayAttempt) attempt() attemptResult {
 	notePolicyReplayDenial(ra.relayRequest, fwdErr, recordStatusCode, ra.channel.ID)
 	op.ChannelKeyRecordUse(ra.usedKey, recordStatusCode, usedAt, 0)
 	applyErrorDecisionEffects(decision, ra.channel.ID, ra.usedKey.ID, runtimeModel, ra.metrics.RequestEndpoint, ra.routingCapabilityKey(), ra.usedKey)
-	span.End(dbmodel.AttemptFailed, recordStatusCode, attemptAuditMessage(ra.upstreamResponded, recordStatusCode, fwdErr))
+	ra.endAttemptSpan(span, dbmodel.AttemptFailed, recordStatusCode, attemptAuditMessage(ra.upstreamResponded, recordStatusCode, fwdErr))
 
 	// Built-in channel-health counting keeps the existing status whitelist. Operator
 	// rules may explicitly upgrade a normally non-channel failure (for example a
@@ -1418,21 +1453,13 @@ func (ra *relayAttempt) attempt() attemptResult {
 	// A DisableCircuitBreaker channel never accumulates circuit/runtime failure state: a
 	// burst of upstream errors must neither trip its breaker nor soft-cool its keys
 	// (either would short-circuit later requests and defeat "forward every request like a
-	// direct client"). Cost tracking + 401 quarantine (ChannelKeyRecordUse above) and the
-	// failure stat below still run for operator visibility; only the health/routing
-	// governors are suppressed.
+	// direct client"). Key use and terminal channel accounting still apply; only the
+	// health/routing governors are suppressed.
 	recordChannelHealth := breakerCounted && !ra.channel.DisableCircuitBreaker
 	if recordChannelHealth {
 		retryAfter, _ := retryAfterFromError(fwdErr)
 		balancer.RecordRuntimeFailure(ra.channel.ID, ra.usedKey.ID, runtimeModel, recordStatusCode, span.Duration(), retryAfter)
 	}
-
-	// Channel 维度统计
-	channelStats := dbmodel.StatsMetrics{WaitTime: span.Duration().Milliseconds()}
-	if breakerCounted {
-		channelStats.RequestFailed = 1
-	}
-	op.StatsChannelUpdate(ra.channel.ID, channelStats)
 
 	// 熔断器：记录失败
 	// Do not let downstream disconnects or caller-side timeouts poison channel health.
@@ -1631,6 +1658,9 @@ retryWithAdapter:
 		return 0, err
 	}
 	if prepared.bridgeImages {
+		// chat→images 桥在 image_generation_bridge.go 里自己发包，本层看不到它的发包时刻:
+		// 声明不观测，记账继续用 span 自己的计时（宁可少收紧，不能把真发包记成 0）。
+		ra.metrics.markAttemptDispatchUnobserved()
 		return ra.forwardImageGenerationViaImages(ctx, func(upstreamPath string) {
 			if upstreamPath != "" && recordAttemptPath != nil {
 				recordAttemptPath(upstreamPath)
@@ -1657,7 +1687,11 @@ retryWithAdapter:
 	// 诊断计时(仅 diagnostic_mode 消费, time.Now 成本可忽略): 记录发出上游请求 / 收到响应头
 	// 的时刻。二者之差即"等响应头"(首包)耗时——现有 metrics 缺这段, 首包卡死时只有它能定位。
 	if ra.metrics != nil {
-		ra.metrics.RequestSentTime = time.Now()
+		sentAt := time.Now()
+		ra.metrics.RequestSentTime = sentAt
+		// 渠道等待时间的记账起点：从真正发包这一刻起算，之前的本地准备
+		// （适配器转换 / 序列化 / 建客户端 / 闸门排队）不在渠道身上。
+		ra.metrics.markAttemptDispatch(sentAt)
 	}
 	response, err := ra.sendRequestObserved(outboundRequest)
 	if stopFirstByteKeepalive != nil {

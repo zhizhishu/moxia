@@ -276,11 +276,6 @@ runIterator:
 					balancer.RecordFailureWithStatus(channel.ID, usedKey.ID, item.ModelName, recordStatusCode)
 					applyCircuitErrorRules(channel.ID, usedKey.ID, item.ModelName, recordStatusCode, dialErr)
 				}
-				channelStats := model.StatsMetrics{WaitTime: span.Duration().Milliseconds()}
-				if breakerCounted {
-					channelStats.RequestFailed = 1
-				}
-				op.StatsChannelUpdate(channel.ID, channelStats)
 				log.Warnf("realtime upstream dial failed: channel=%s model=%s status=%d err=%v", channel.Name, item.ModelName, recordStatusCode, dialErr)
 				lastErr = fmt.Errorf("channel %s failed: %w", channel.Name, dialErr)
 				if !shouldTryNextChannelKey(recordStatusCode) {
@@ -328,7 +323,6 @@ runIterator:
 				OutputTokens: metrics.Stats.OutputToken,
 				Stream:       true,
 			})
-			op.StatsChannelUpdate(channel.ID, model.StatsMetrics{WaitTime: span.Duration().Milliseconds(), RequestSuccess: 1})
 			balancer.RecordSuccess(channel.ID, usedKey.ID, item.ModelName)
 			if stickyEnabled {
 				balancer.SetStickyWithSessionKey(apiKeyID, requestModel, clientSession.Key, channel.ID, usedKey.ID)

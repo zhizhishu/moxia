@@ -235,10 +235,10 @@ data: [DONE]
 			t.Fatalf("downstream status=%d body=%s", status, body)
 		}
 		after := op.StatsChannelGet(channel.ID)
-		// TODO: When the duplicate channel success count is fixed, expect +1.
-		// The successful attempt and RelayMetrics.Save currently mark the same
-		// channel. Only RelayMetrics.Save contributes token usage.
-		if after.RequestSuccess-before.RequestSuccess != 2 || after.RequestFailed != before.RequestFailed ||
+		// Channel accounting has a single exit (RelayMetrics.Save -> saveChannelStats ->
+		// StatsChannelUpdate), so one successful attempt is exactly +1. Token usage is
+		// contributed only by Save, on the final channel.
+		if after.RequestSuccess-before.RequestSuccess != 1 || after.RequestFailed != before.RequestFailed ||
 			after.InputToken-before.InputToken != 11 || after.OutputToken-before.OutputToken != 7 ||
 			after.CacheHitToken-before.CacheHitToken != 3 {
 			t.Fatalf("channel stats changed: before=%+v after=%+v", before.StatsMetrics, after.StatsMetrics)
