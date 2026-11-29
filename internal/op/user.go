@@ -351,9 +351,8 @@ func UserRegister(req model.UserRegister, registerIP string, ctx context.Context
 	if options.EmailVerificationEnabled && email != "" {
 		ConsumeEmailCode(email)
 	}
-	if err := UserAccessPlanSet(registeredUser.ID, nil, 0, ctx); err != nil {
-		return model.User{}, err
-	}
+	// 未指派的注册**不授予任何档位**（任务书 §1.1）：主档与附加档都只能由管理员显式授予，
+	// 这里不再把站点默认方案挂到新用户名下。登录照旧（UserVerify 不看档位），只是还没法转发。
 	attachUserAccessPlans(&registeredUser)
 	return registeredUser, nil
 }
