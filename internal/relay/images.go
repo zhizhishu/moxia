@@ -1663,8 +1663,10 @@ type imagesSSEFrame struct {
 // imagesSSEFrameFlushBytes 是整帧缓冲的上限：正常一帧远小于它（一个 event + 一条 data）。
 // 上游若一直不发帧边界（空行），攒到上限就先写出去，绝不无限占内存。
 // Fusion 四轮中危 2：整帧上限与读取器行上限同源（maxSSEEventSize，默认 32 MiB，
-// 合法大图片事件可达 10MB+，1 MiB 会误杀）。var 而非 const：跟随环境变量覆盖。
-var imagesSSEFrameFlushBytes = maxSSEEventSize
+// 合法大图片事件可达 10MB+，1 MiB 会误杀）。
+// 终审中危：必须函数直读生效值——包级副本在 init() 应用环境变量覆盖之前就拍下了默认值，
+// 配 64 MiB 时读取器 64、整帧仍 32。
+func imagesSSEFrameFlushBytes() int { return maxSSEEventSize }
 
 // add 收一行原始 SSE 行（含行尾换行，原样保留），并按 SSE 规则更新帧内事件名与载荷。
 func (f *imagesSSEFrame) add(trimmed, line []byte) {
@@ -1957,7 +1959,7 @@ func proxySSEWithOptions(ctx context.Context, c *gin.Context, respUp *http.Respo
 			pendingShell = append(pendingShell, frame.lines...)
 			pendingShellBytes += frame.size
 			frame.reset()
-			if pendingShellBytes < imagesSSEFrameFlushBytes {
+			if pendingShellBytes < imagesSSEFrameFlushBytes() {
 				return nil
 			}
 			// 上限保护：上游一直发外壳不发 data（攒到 1MB 的 event:/注释行）就不再扣了 ——
@@ -2103,11 +2105,11 @@ func proxySSEWithOptions(ctx context.Context, c *gin.Context, respUp *http.Respo
 				// 既不是帧边界也不能判定——未识别的半帧**绝不写出**（Fusion 三轮中危 3：
 				// 上游可以把一帧错误 JSON 拖过上限，提前写出就把原文漏给了客户端），
 				// 按安全终止处理：一帧通用安全错误 + 结束这条流按失败记。
-				if len(trimmed) != 0 && frame.size < imagesSSEFrameFlushBytes {
+				if len(trimmed) != 0 && frame.size < imagesSSEFrameFlushBytes() {
 					continue
 				}
 				if len(trimmed) != 0 {
-					log.Warnf("images upstream SSE frame exceeded %d bytes without a frame boundary; terminating stream safely", imagesSSEFrameFlushBytes)
+					log.Warnf("images upstream SSE frame exceeded %d bytes without a frame boundary; terminating stream safely", imagesSSEFrameFlushBytes())
 					safeFrame := [][]byte{imagesSSESafeErrorLine("", options.ClientSafeSecrets), []byte("\n")}
 					_ = emitLines(safeFrame, true)
 					_ = respUp.Body.Close()
