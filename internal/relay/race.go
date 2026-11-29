@@ -444,12 +444,12 @@ func runRaceContenders(
 				finishAttempt()
 				racerCancel()
 				resultsChan <- racerResult{
-					keyIndex:       idx,
-					channel:        contender.channel,
-					key:            contender.key,
-					statusCode:     http.StatusBadRequest,
-					err:            fmt.Errorf("unsupported channel type: %d", contender.channel.Type),
-					startTime:      startTime,
+					keyIndex:   idx,
+					channel:    contender.channel,
+					key:        contender.key,
+					statusCode: http.StatusBadRequest,
+					err:        fmt.Errorf("unsupported channel type: %d", contender.channel.Type),
+					startTime:  startTime,
 					// 一个字节都没发出去：没有渠道等待时间（与普通链 endAttemptSpan 同口径）。
 					duration:       0,
 					runtimeModel:   contender.runtimeModel,
@@ -512,13 +512,13 @@ func runRaceContenders(
 				finishAttempt()
 				racerCancel()
 				resultsChan <- racerResult{
-					keyIndex:       idx,
-					channel:        contender.channel,
-					key:            contender.key,
-					statusCode:     http.StatusBadRequest,
-					err:            prepErr,
-					upstreamPaths:  upstreamPaths,
-					startTime:      startTime,
+					keyIndex:      idx,
+					channel:       contender.channel,
+					key:           contender.key,
+					statusCode:    http.StatusBadRequest,
+					err:           prepErr,
+					upstreamPaths: upstreamPaths,
+					startTime:     startTime,
 					// 同上：本地准备就失败，请求没发出去，渠道没被等过。
 					duration:       0,
 					runtimeModel:   contender.runtimeModel,
