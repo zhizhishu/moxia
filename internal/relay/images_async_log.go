@@ -54,6 +54,11 @@ type ImageTaskLog struct {
 	callStart   time.Time
 	callDur     time.Duration
 	called      bool
+	// dispatched 标记「这一次已经真的把请求发往上游了」。它与 called 的区别就是本次
+	// 修复的核心：BeginUpstream/EndUpstream 只包住「准备+发包」整段，本地准备（拼
+	// body / 拼 URL / 建客户端）就失败时同样会走到 EndUpstream。没发出去的失败不是
+	// 渠道的错，不能记渠道 request_failed，也不能拿准备耗时当渠道等待时间。
+	dispatched bool
 
 	settlement    ImageTaskSettlement
 	hasSettlement bool
@@ -133,6 +138,9 @@ func (l *ImageTaskLog) SetChannel(channel *model.Channel) {
 }
 
 // BeginUpstream / EndUpstream 包住那一次上游调用，用来算 UseTime 与生成一条 attempt。
+//
+// EndUpstream 只是「这段结束了」：真正算不算一次渠道调用，看 BeginDispatch 有没有在
+// 发包前被打过。没打过的（本地准备就失败了）不算，called 保持 false。
 func (l *ImageTaskLog) BeginUpstream() {
 	if l == nil {
 		return
@@ -140,8 +148,19 @@ func (l *ImageTaskLog) BeginUpstream() {
 	l.callStart = time.Now()
 }
 
+// BeginDispatch 在真正把请求交给上游客端之前调用：副作用是把渠道等待时间的起点
+// 从「开始准备」收紧到「真正发包」，并把本次标记为真的发过请求。
+func (l *ImageTaskLog) BeginDispatch() {
+	if l == nil {
+		return
+	}
+	l.callStart = time.Now()
+	l.dispatched = true
+}
+
 func (l *ImageTaskLog) EndUpstream() {
-	if l == nil || l.callStart.IsZero() {
+	if l == nil || !l.dispatched {
+		// 一个字节都没发出去：没有渠道调用、没有渠道等待时间。
 		return
 	}
 	l.called = true

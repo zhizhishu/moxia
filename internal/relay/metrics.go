@@ -60,6 +60,17 @@ type RelayMetrics struct {
 	RequestSentTime    time.Time
 	ResponseHeaderTime time.Time
 
+	// attemptDispatchAt 是本次尝试「真的把请求发往上游」的时刻，渠道等待时间的记账
+	// 起点。AttemptSpan 从 StartAttempt 就起表，那时还在做本地准备（适配器转换、
+	// 序列化、建 HTTP 客户端、硬限流闸门）——那段没有等上游，不属于渠道 wait_time。
+	// 每次 attempt 开始时清空（resetAttemptDispatch），同一次尝试里换适配器重发
+	// 只认第一次（markAttemptDispatch 幂等）。零值 = 这次尝试没发出过请求。
+	attemptDispatchAt time.Time
+	// attemptDispatchUnobserved 为真时，这次尝试的发包不在本层的观测范围里
+	// （chat→images 桥自己发请求，见 image_generation_bridge.go），此时不重算等待时间，
+	// 保留 span 自己的计时——宁可不收紧，也不能把一次真实上游调用记成 0ms。
+	attemptDispatchUnobserved bool
+
 	// 请求和响应内容
 	InternalRequest  *transformerModel.InternalLLMRequest
 	InternalResponse *transformerModel.InternalLLMResponse
@@ -136,6 +147,33 @@ func NewRelayMetrics(apiKeyID int, userID int, requestIP string, requestModel st
 
 func (m *RelayMetrics) SetFirstTokenTime(t time.Time) {
 	m.FirstTokenTime = t
+}
+
+// markAttemptDispatch 记下这次尝试真正发包的时刻（第一次为准，重复调用是空操作）。
+// 渠道等待时间从这一刻起算：此前的本地准备不是「在等渠道」。
+func (m *RelayMetrics) markAttemptDispatch(at time.Time) {
+	if m == nil || !m.attemptDispatchAt.IsZero() {
+		return
+	}
+	m.attemptDispatchAt = at
+}
+
+// markAttemptDispatchUnobserved 声明本次尝试的发包由别的路径完成（chat→images 桥），
+// 记账时不按这里观测到的发包时刻重算。
+func (m *RelayMetrics) markAttemptDispatchUnobserved() {
+	if m == nil {
+		return
+	}
+	m.attemptDispatchUnobserved = true
+}
+
+// resetAttemptDispatch 清掉上一次尝试的发包观测，由每次 attempt 入口调用。
+func (m *RelayMetrics) resetAttemptDispatch() {
+	if m == nil {
+		return
+	}
+	m.attemptDispatchAt = time.Time{}
+	m.attemptDispatchUnobserved = false
 }
 
 // truncateUserAgentForLog caps the stored client User-Agent at 512 runes (the

@@ -709,6 +709,9 @@ func ImageTaskRunUpstream(
 	if releaseGate != nil {
 		releaseGate.Seal()
 	}
+	// 渠道等待时间从真正发包起算：上面的 body/URL/客户端/闸门都是本地准备，
+	// 没到发包就失败的任务不算一次渠道调用（不记渠道 request_failed，也不记等待时间）。
+	taskLog.BeginDispatch()
 	respUp, derr := httpClient.Do(req)
 	debugCall.end(req, respUp, derr)
 	if derr != nil {
