@@ -117,6 +117,16 @@ func (p *policyReplayPlan) noteDenialAt(err error, statusCode, channelID int, re
 	p.noteEvidence(ev, statusCode, channelID, requestModel, sample, observedAt)
 }
 
+// noteDenialAtTentative 竞速版（round 4）：与 noteDenialAt 同口径但写暂定项，
+// 返回是否真的新建了一代暂定项（竞速波次据此决定结束后撤销/转正的对象）。
+func (p *policyReplayPlan) noteDenialAtTentative(err error, statusCode, channelID int, requestModel string, sample func() []byte, observedAt time.Time) bool {
+	if p == nil || !p.ready || err == nil {
+		return false
+	}
+	ev := failureEvidenceFromError(err, statusCode, false, false)
+	return p.noteEvidenceTentative(ev, statusCode, channelID, requestModel, sample, observedAt)
+}
+
 func (p *policyReplayPlan) noteEvidence(ev errorjudge.Evidence, statusCode, channelID int, requestModel string, sample func() []byte, observedAt time.Time) bool {
 	if p == nil || !p.ready {
 		return false
@@ -125,11 +135,58 @@ func (p *policyReplayPlan) noteEvidence(ev errorjudge.Evidence, statusCode, chan
 	if !ok {
 		return false
 	}
-	receipt, created := requestaudit.PolicyReplay.MarkAt(p.userID, p.digest, category, p.apiKeyID, statusCode, observedAt)
+	receipt, created := markPolicyReplayDenial(p, category, statusCode, observedAt, false)
 	if !created {
 		return false
 	}
 	log.Infof("policy replay: upstream policy rejection recorded user_id=%d key_id=%d block=%s category=%s status=%d",
+		p.userID, p.apiKeyID, receipt.BlockID, receipt.Category, statusCode)
+	expires := receipt.ExpiresAt
+	record := dbmodel.RequestAuditRecord{
+		UserID:          p.userID,
+		APIKeyID:        p.apiKeyID,
+		ChannelID:       channelID,
+		AuditModel:      requestModel,
+		Verdict:         "block",
+		CostState:       "platform",
+		Reason:          "upstream content policy rejection (code=" + category + ")",
+		PolicyEvent:     dbmodel.PolicyEventInitialRejection,
+		PolicyBlockID:   receipt.BlockID,
+		PolicyExpiresAt: &expires,
+		PolicyCategory:  category,
+	}
+	if sample != nil {
+		if body := sample(); len(body) > 0 {
+			record.SampleText = string(requestaudit.Sample(body))
+		}
+	}
+	recordPolicyReplayEvent(record)
+	return true
+}
+
+// markPolicyReplayDenial 是 MarkAt/MarkTentativeAt 的分发口：竞速路径写暂定项、其余照旧。
+func markPolicyReplayDenial(p *policyReplayPlan, category string, statusCode int, observedAt time.Time, tentative bool) (requestaudit.PolicyReplayEntry, bool) {
+	if tentative {
+		return requestaudit.PolicyReplay.MarkTentativeAt(p.userID, p.digest, category, p.apiKeyID, statusCode, observedAt)
+	}
+	return requestaudit.PolicyReplay.MarkAt(p.userID, p.digest, category, p.apiKeyID, statusCode, observedAt)
+}
+
+// noteEvidenceTentative 竞速版记账（round 4）：写暂定项（立即生效拦同内容新请求），
+// 竞速结束后由主流程决定撤销（有人成功交付）或转正（全败）。其余口径与 noteEvidence 一致。
+func (p *policyReplayPlan) noteEvidenceTentative(ev errorjudge.Evidence, statusCode, channelID int, requestModel string, sample func() []byte, observedAt time.Time) bool {
+	if p == nil || !p.ready {
+		return false
+	}
+	category, ok := errorjudge.StructuredPolicyDenial(ev)
+	if !ok {
+		return false
+	}
+	receipt, created := markPolicyReplayDenial(p, category, statusCode, observedAt, true)
+	if !created {
+		return false
+	}
+	log.Infof("policy replay: tentative race refusal recorded user_id=%d key_id=%d block=%s category=%s status=%d",
 		p.userID, p.apiKeyID, receipt.BlockID, receipt.Category, statusCode)
 	expires := receipt.ExpiresAt
 	record := dbmodel.RequestAuditRecord{

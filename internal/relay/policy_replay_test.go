@@ -582,3 +582,172 @@ func TestPolicyReplaySSEDenialIsAttributable(t *testing.T) {
 		}
 	}
 }
+
+// TestPolicyReplayRealtimeSessionConfigFingerprint 钉 round 4 口径（Fusion 18:26）：
+// 轮次指纹 = 当前生效会话配置 + 本轮完整有序内容。同轮内容换 instructions 不拦、
+// 原样重发才拦。
+func TestPolicyReplayRealtimeSessionConfigFingerprint(t *testing.T) {
+	ctx := setupRelayErrorDB(t)
+	resetPolicyReplayState(t)
+	audits := startEntranceReplayAudit(t, ctx)
+	owner := seedRequestLimitUser(t, ctx)
+	var business atomic.Int32
+	up := newFakeRealtimeUpstream(t, 0, nil, func(conn *websocket.Conn, mt int, data []byte) {
+		var frame struct {
+			Type string `json:"type"`
+		}
+		if mt != websocket.TextMessage || json.Unmarshal(data, &frame) != nil {
+			t.Error("expected a text frame")
+			return
+		}
+		var reply string
+		switch frame.Type {
+		case "session.update":
+			reply = `{"type":"session.updated","session":{"voice":"fixture-voice"}}`
+		case "response.create":
+			if business.Add(1) == 1 {
+				reply = `{"type":"error","error":{"event_id":"first-round","code":"cyber_policy"}}`
+			} else {
+				reply = `{"type":"response.done","response":{"id":"fixture-unblocked","status":"completed"}}`
+			}
+		default:
+			t.Errorf("unexpected frame type %q", frame.Type)
+			return
+		}
+		if err := conn.WriteMessage(websocket.TextMessage, []byte(reply)); err != nil {
+			t.Errorf("write fake realtime reply: %v", err)
+		}
+	})
+	createRawProtocolGroup(t, ctx, up.srv.URL, GrokRealtimeDefaultModel, "grok-voice-3.0", "fixture-rt-key")
+	dialer := websocket.Dialer{HandshakeTimeout: 3 * time.Second}
+	conn, _, err := dialer.Dial(realtimeWSURL(newRealtimeGateway(t, owner.ID), ""), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	send := func(frame string) map[string]any {
+		t.Helper()
+		if err := conn.WriteMessage(websocket.TextMessage, []byte(frame)); err != nil {
+			t.Fatal(err)
+		}
+		ev, err := readRealtimeEvent(t, conn, 3*time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ev
+	}
+	// 先生效 instructions=A 的会话配置，再发第一轮——被拒、指纹含 instructions=A。
+	if ev := send(`{"type":"session.update","event_id":"cfg-a","session":{"instructions":"be terse","voice":"fixture-voice"}}`); ev["type"] != "session.updated" {
+		t.Fatalf("session config A not applied: %v", ev)
+	}
+	const body = `{"conversation":"none","input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"A postcard from the garden."}]}]}`
+	if ev := send(`{"type":"response.create","event_id":"first-round","response":` + body + `}`); ev["type"] != "error" || business.Load() != 1 {
+		t.Fatalf("first refusal: event=%v business=%d", ev, business.Load())
+	}
+	// 同内容但换 instructions=B：不是同一请求，必须到达上游（business+1）。
+	if ev := send(`{"type":"session.update","event_id":"cfg-b","session":{"instructions":"be verbose","voice":"fixture-voice"}}`); ev["type"] != "session.updated" {
+		t.Fatalf("session config B not applied: %v", ev)
+	}
+	beforeBusiness, beforeAudit := business.Load(), audits.Load()
+	replay := send(`{"type":"response.create","event_id":"retry-other-context","response":` + body + `}`)
+	if b, a := business.Load()-beforeBusiness, audits.Load()-beforeAudit; b != 1 || a != 0 || replay["type"] != "response.done" {
+		t.Fatalf("different instructions must reach upstream: event=%v delta=(%d,%d), want response.done (1,0)", replay, b, a)
+	}
+	// 切回 instructions=A：与首拒同上下文同内容，本地拦（0,0）。
+	if ev := send(`{"type":"session.update","event_id":"cfg-a2","session":{"instructions":"be terse","voice":"fixture-voice"}}`); ev["type"] != "session.updated" {
+		t.Fatalf("session config A2 not applied: %v", ev)
+	}
+	beforeBusiness, beforeAudit = business.Load(), audits.Load()
+	replay = send(`{"type":"response.create","event_id":"retry-same-context","response":` + body + `}`)
+	if b, a := business.Load()-beforeBusiness, audits.Load()-beforeAudit; b != 0 || a != 0 {
+		t.Fatalf("same context replay must be blocked locally: delta=(%d,%d), want (0,0)", b, a)
+	}
+	detail, _ := replay["error"].(map[string]any)
+	if replay["type"] != "error" || detail["code"] != "cyber_policy" || detail["message"] != entranceReplaySafeMessage {
+		t.Fatalf("expected a local policy error, got %v", replay)
+	}
+}
+
+// TestPolicyReplayRaceTentativeRevokedOnWinnerDelivery 钉 round 4 竞速口径：
+// 输家拒绝写暂定项（立即生效），赢家成功交付后撤销——同内容可以再去上游。
+func TestPolicyReplayRaceTentativeRevokedOnWinnerDelivery(t *testing.T) {
+	refusing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = io.WriteString(w, policyReplayRefusalBody)
+	}))
+	t.Cleanup(refusing.Close)
+	winning := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, `{"id":"win","choices":[{"message":{"role":"assistant","content":"real answer"},"finish_reason":"stop"}]}`)
+	}))
+	t.Cleanup(winning.Close)
+	_, req, fastChannel := setupRaceTestRequest(t, refusing.URL)
+	resetPolicyReplayState(t)
+	plan := loadPolicyReplayPlan(42, 7, "application/json", []byte(`{"input":"a postcard"}`))
+	req.policyReplay = plan
+	winnerChannel := *fastChannel
+	winnerChannel.ID = fastChannel.ID + 1
+	winnerChannel.BaseUrls = []dbmodel.BaseUrl{{URL: winning.URL}}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		runRaceContenders(req, []raceContender{
+			{channel: fastChannel, key: dbmodel.ChannelKey{ID: 1, ChannelID: fastChannel.ID, Enabled: true, ChannelKey: "fast-fixture"}, internalRequest: req.internalRequest, runtimeModel: req.requestModel},
+			{channel: &winnerChannel, key: dbmodel.ChannelKey{ID: 2, ChannelID: winnerChannel.ID, Enabled: true, ChannelKey: "winner-fixture"}, internalRequest: req.internalRequest, runtimeModel: req.requestModel},
+		}, "chat", 30)
+	}()
+	<-done
+	// 波次结算在独立 goroutine（wg.Wait 后执行）：轮询等撤销定案，最长 2 秒。
+	// 赢家交付 ⇒ 暂定项撤销，表内无此指纹。
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		if entry, hit := requestaudit.PolicyReplay.Lookup(42, plan.digest); !hit {
+			break
+		} else if time.Now().After(deadline) {
+			t.Fatalf("tentative refusal must be revoked after winner delivery, still present: %+v", entry)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// TestPolicyReplayRaceTentativeConfirmedOnAllFail 钉全败转正：两个候选都被政策拒绝，
+// 暂定项转正、同内容重发被拦。
+func TestPolicyReplayRaceTentativeConfirmedOnAllFail(t *testing.T) {
+	refusing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = io.WriteString(w, policyReplayRefusalBody)
+	}))
+	t.Cleanup(refusing.Close)
+	refusing2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = io.WriteString(w, policyReplayRefusalBody)
+	}))
+	t.Cleanup(refusing2.Close)
+	_, req, fastChannel := setupRaceTestRequest(t, refusing.URL)
+	resetPolicyReplayState(t)
+	plan := loadPolicyReplayPlan(42, 7, "application/json", []byte(`{"input":"a postcard"}`))
+	req.policyReplay = plan
+	second := *fastChannel
+	second.ID = fastChannel.ID + 1
+	second.BaseUrls = []dbmodel.BaseUrl{{URL: refusing2.URL}}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		runRaceContenders(req, []raceContender{
+			{channel: fastChannel, key: dbmodel.ChannelKey{ID: 1, ChannelID: fastChannel.ID, Enabled: true, ChannelKey: "fast-fixture"}, internalRequest: req.internalRequest, runtimeModel: req.requestModel},
+			{channel: &second, key: dbmodel.ChannelKey{ID: 2, ChannelID: second.ID, Enabled: true, ChannelKey: "second-fixture"}, internalRequest: req.internalRequest, runtimeModel: req.requestModel},
+		}, "chat", 30)
+	}()
+	<-done
+	entry, hit := requestaudit.PolicyReplay.Lookup(42, plan.digest)
+	if !hit {
+		t.Fatal("all-fail wave must confirm the tentative refusal")
+	}
+	if entry.Tentative {
+		t.Fatal("entry must be confirmed (not tentative) after all contenders failed")
+	}
+}

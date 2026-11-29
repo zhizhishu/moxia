@@ -1,6 +1,7 @@
 package relay
 
 import (
+	"crypto/sha256"
 	"context"
 	"encoding/json"
 	"errors"
@@ -664,10 +665,43 @@ type grokRealtimeEvent struct {
 	Error json.RawMessage `json:"error"`
 }
 
+// realtimeSessionCanonical 把 session.update 的会话配置规范化成稳定字节序：
+// Go 的 json.Marshal 对 map 键排序，嵌套结构同序——同一配置恒定同一字节串。
+// 指纹只认「影响输出的字段」：instructions/tools/ voice/模型/温度/模态等整组会话配置，
+// 剔除时间戳类噪声（会话配置对象本身不含）。
+func realtimeSessionCanonical(session json.RawMessage) []byte {
+	if len(session) == 0 {
+		return nil
+	}
+	var parsed map[string]any
+	if json.Unmarshal(session, &parsed) != nil {
+		return nil
+	}
+	// 只取内容语义相关的键（Fusion 18:26 点名 instructions、tools；tool_choice 影响
+	// 是否真正调工具，同属内容语义）。voice/模态/温度这类呈现层或采样层配置不进指纹——
+	// 政策拒绝裁定的是内容语义，换个音色重发仍是同一请求（round 3 验收口径）。
+	picked := map[string]any{}
+	for _, key := range []string{"instructions", "tools", "tool_choice"} {
+		if value, ok := parsed[key]; ok {
+			picked[key] = value
+		}
+	}
+	if len(picked) == 0 {
+		return nil
+	}
+	canonical, err := json.Marshal(picked)
+	if err != nil {
+		return nil
+	}
+	return canonical
+}
+
 // realtimePolicyReplayRound accepts only self-contained response.create events.
 // Session updates and fragments do not contribute to the digest; neither does
 // the client event ID, which is used only to correlate a refusal.
-func realtimePolicyReplayRound(msg []byte, userID, apiKeyID int) (string, string, *policyReplayPlan) {
+// round 4（Fusion 18:26）：轮次指纹 = 当前生效会话配置（instructions/tools 等，
+// 规范化顺序）+ 本轮完整有序内容——同一轮在不同会话上下文不再是同一请求。
+func realtimePolicyReplayRound(msg []byte, userID, apiKeyID int, sessionConfig []byte) (string, string, *policyReplayPlan) {
 	var event struct {
 		Type     string          `json:"type"`
 		EventID  json.RawMessage `json:"event_id"`
@@ -697,7 +731,14 @@ func realtimePolicyReplayRound(msg []byte, userID, apiKeyID int) (string, string
 			return event.Type, eventID, nil
 		}
 	}
-	return event.Type, eventID, loadPolicyReplayPlan(userID, apiKeyID, "application/json", event.Response)
+	plan := loadPolicyReplayPlan(userID, apiKeyID, "application/json", event.Response)
+	if plan != nil && len(sessionConfig) > 0 {
+		// 会话配置进指纹：sha256(内容指纹 || 规范化会话配置)，两部分都是定长/规范化字节，
+		// 无拼接歧义。无会话配置（还没收过 session.update）按原内容指纹，行为不回归。
+		folded := sha256.Sum256(append(append([]byte{}, plan.digest[:]...), sessionConfig...))
+		plan.digest = folded
+	}
+	return event.Type, eventID, plan
 }
 
 type realtimeReplayRound struct {
@@ -1014,6 +1055,7 @@ func runGrokRealtimeSession(ctx context.Context, client, upstream *websocket.Con
 	}()
 
 	// 客户端 → 上游
+	var sessionConfig []byte
 	go func() {
 		for {
 			mt, msg, err := client.ReadMessage()
@@ -1028,8 +1070,19 @@ func runGrokRealtimeSession(ctx context.Context, client, upstream *websocket.Con
 					rounds.sent("binary", "", nil)
 				}
 			} else if mt == websocket.TextMessage {
+				// 会话配置跟踪（round 4）：session.update 的 session 对象规范化后生效，
+				// 后续每个业务轮的指纹都折入它——换音色/换 instructions 就是不同上下文。
+				var envelope struct {
+					Type    string          `json:"type"`
+					Session json.RawMessage `json:"session"`
+				}
+				if json.Unmarshal(msg, &envelope) == nil && envelope.Type == "session.update" && len(envelope.Session) > 0 {
+					if canonical := realtimeSessionCanonical(envelope.Session); canonical != nil {
+						sessionConfig = canonical
+					}
+				}
 				if metrics.UserID > 0 {
-					eventType, eventID, plan := realtimePolicyReplayRound(msg, metrics.UserID, metrics.APIKeyID)
+					eventType, eventID, plan := realtimePolicyReplayRound(msg, metrics.UserID, metrics.APIKeyID, sessionConfig)
 					if status, code, message, hit := plan.replayRejection(); hit {
 						payload, _ := json.Marshal(gin.H{"type": "error", "error": gin.H{
 							"type": policyReplayBlockedType, "status": status, "code": code,

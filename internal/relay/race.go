@@ -15,8 +15,10 @@ import (
 	"github.com/zhizhishu/octopus/internal/op"
 	"github.com/zhizhishu/octopus/internal/redact"
 	"github.com/zhizhishu/octopus/internal/relay/balancer"
+	"github.com/zhizhishu/octopus/internal/relay/requestaudit"
 	"github.com/zhizhishu/octopus/internal/transformer/model"
 	"github.com/zhizhishu/octopus/internal/transformer/outbound"
+	"github.com/zhizhishu/octopus/internal/utils/log"
 	"github.com/zhizhishu/octopus/internal/utils/safe"
 )
 
@@ -411,8 +413,14 @@ func runRaceContenders(
 	if policyReplay != nil && parentReq.internalRequest != nil {
 		policySample = auditSampleOf(parentReq.internalRequest.RawRequest)
 	}
+	// round 4（Fusion 18:26）：候选被拒写**暂定项**——立即生效拦同内容新请求，
+	// 但竞速有人成功交付就撤销（内容本身被判可用，拒绝只是这一路上游的风控），
+	// 全败才转正。created 只认本波真正新建的那一代（同指纹老一代不归本波处置）。
+	var tentativeCreated atomicBool
 	noteRefusal := func(err error, statusCode, channelID int, observedAt time.Time) {
-		policyReplay.noteDenialAt(err, attemptStatusCode(statusCode, err), channelID, requestModel, policySample, observedAt)
+		if policyReplay.noteDenialAtTentative(err, attemptStatusCode(statusCode, err), channelID, requestModel, policySample, observedAt) {
+			tentativeCreated.compareAndSwap(false, true)
+		}
 	}
 
 	for i := range contenders {
@@ -802,6 +810,25 @@ func runRaceContenders(
 			}
 		})
 	}
+
+	// round 4 波次结算：所有候选的真实结局都在 close 前落定（noteRefusal 先于结果入队），
+	// 所以 wg.Wait 之后撤销/转正不会漏掉迟到拒绝。赢家存在 = 内容被至少一路上游接受，
+	// 暂定项撤销；全败转正，到期仍按最早拒绝时间+10 分钟。
+	go func() {
+		wg.Wait()
+		if !tentativeCreated.get() || policyReplay == nil {
+			return
+		}
+		if winnerFound.get() {
+			if requestaudit.PolicyReplay.RevokeTentative(policyReplay.userID, policyReplay.digest) {
+				log.Infof("policy replay: tentative race refusal revoked after winner delivery user_id=%d", policyReplay.userID)
+			}
+		} else {
+			if requestaudit.PolicyReplay.ConfirmTentative(policyReplay.userID, policyReplay.digest) {
+				log.Infof("policy replay: tentative race refusal confirmed after all contenders failed user_id=%d", policyReplay.userID)
+			}
+		}
+	}()
 
 	// Drain goroutine to ensure channel close after wg
 	go func() {

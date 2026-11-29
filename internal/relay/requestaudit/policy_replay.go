@@ -361,6 +361,10 @@ type PolicyReplayEntry struct {
 	FirstSeen  time.Time `json:"first_seen"`
 	ExpiresAt  time.Time `json:"expires_at"`
 	Digest     [32]byte  `json:"-"`
+
+	// Tentative 竞速暂定项（next-1130-2 round 4）：候选被拒立即生效拦同内容新请求，
+	// 但竞速有人成功交付就撤销；全败才转正。撤销只动仍是暂定的项——转正后的不碰。
+	Tentative bool `json:"tentative,omitempty"`
 }
 
 type policyReplayKey struct {
@@ -568,6 +572,91 @@ func (s *PolicyReplayStore) MarkAt(userID int, digest [32]byte, category string,
 		log.Warnf("policy replay: capacity evicted the oldest active entry limit=%d capacity_evictions=%d", s.maxEntries, evictions)
 	}
 	return entry, true
+}
+
+// MarkTentativeAt 记下一条竞速暂定项（round 4）：与 MarkAt 同口径（同指纹只留一代、
+// 不续期、到期按首拒+TTL），唯一差别是带 Tentative 标记——竞速赢家成功交付后由
+// RevokeTentative 撤销，全败由 ConfirmTentative 转正。Lookup 对暂定项与正式项
+// 一视同仁（立即生效拦同内容新请求）。已有存活一代（无论暂定/正式）都原样返回不新建。
+func (s *PolicyReplayStore) MarkTentativeAt(userID int, digest [32]byte, category string, apiKeyID, statusCode int, observedAt time.Time) (PolicyReplayEntry, bool) {
+	if s == nil || userID <= 0 {
+		return PolicyReplayEntry{}, false
+	}
+	now := s.clock()
+	if observedAt.IsZero() {
+		observedAt = now
+	}
+	expiresAt := observedAt.Add(PolicyReplayTTL)
+	if !now.Before(expiresAt) {
+		return PolicyReplayEntry{}, false
+	}
+	key := policyReplayKey{userID: userID, digest: digest}
+	s.mu.Lock()
+	s.purgeLocked(now)
+	if node, ok := s.entries[key]; ok {
+		s.mu.Unlock()
+		return node.entry, false
+	}
+	var evictions uint64
+	if len(s.entries) >= s.maxEntries {
+		s.removeLocked(s.oldest[0])
+		s.capEvictions++
+		evictions = s.capEvictions
+	}
+	s.seq++
+	entry := PolicyReplayEntry{
+		UserID:     userID,
+		APIKeyID:   apiKeyID,
+		BlockID:    fmt.Sprintf("%s-%d", s.prefix, s.seq),
+		Category:   category,
+		StatusCode: statusCode,
+		FirstSeen:  observedAt,
+		ExpiresAt:  expiresAt,
+		Digest:     digest,
+		Tentative:  true,
+	}
+	node := &policyReplayNode{entry: entry, seq: s.seq}
+	s.entries[key] = node
+	s.blocks[entry.BlockID] = key
+	heap.Push(&s.oldest, node)
+	s.mu.Unlock()
+	if evictions != 0 {
+		log.Warnf("policy replay: capacity evicted the oldest active entry limit=%d capacity_evictions=%d", s.maxEntries, evictions)
+	}
+	return entry, true
+}
+
+// ConfirmTentative 把指定指纹的暂定项转正（竞速全败）。已是正式项或不存在都幂等返回 false。
+func (s *PolicyReplayStore) ConfirmTentative(userID int, digest [32]byte) bool {
+	if s == nil || userID <= 0 {
+		return false
+	}
+	key := policyReplayKey{userID: userID, digest: digest}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	node, ok := s.entries[key]
+	if !ok || !node.entry.Tentative {
+		return false
+	}
+	node.entry.Tentative = false
+	return true
+}
+
+// RevokeTentative 撤销指定指纹的暂定项（竞速有人成功交付）。只删仍是暂定的——
+// 已转正、已过期、不存在都不动，返回是否真的撤销了一条。
+func (s *PolicyReplayStore) RevokeTentative(userID int, digest [32]byte) bool {
+	if s == nil || userID <= 0 {
+		return false
+	}
+	key := policyReplayKey{userID: userID, digest: digest}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	node, ok := s.entries[key]
+	if !ok || !node.entry.Tentative {
+		return false
+	}
+	s.removeLocked(node)
+	return true
 }
 
 // Release 按代 ID 解除一条拦截（管理员动作），返回被解除的那一代。
