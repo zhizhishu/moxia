@@ -1,0 +1,277 @@
+package relay
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	dbmodel "github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/octopus/internal/op"
+	"github.com/zhizhishu/octopus/internal/relay/balancer"
+	"github.com/zhizhishu/octopus/internal/relay/requestaudit"
+	"github.com/zhizhishu/octopus/internal/transformer/inbound"
+	"github.com/zhizhishu/octopus/internal/transformer/outbound"
+)
+
+const (
+	auditRelayBusinessModel  = "audit-test-business"
+	auditRelayOpenAIModel    = "audit-test-openai"
+	auditRelayDecisionsModel = "audit-test-decisions"
+	auditRelayPass           = `{"results":[{"flagged":false,"categories":{"hate":false},"category_scores":{"hate":0.1}}]}`
+	auditRelayBlock          = `{"results":[{"flagged":true,"categories":{"hate":true},"category_scores":{"hate":0.9}}]}`
+	auditRelayAnswer         = "business-fixture-answer"
+)
+
+var auditRelayFixtureSequence atomic.Uint64
+
+type auditRelayFixture struct {
+	config        requestaudit.Config
+	openaiHits    *int32
+	decisionsHits *int32
+	businessHits  []*int32
+	openaiInput   atomic.Pointer[json.RawMessage]
+}
+
+func newAuditRelayFixture(t *testing.T, moderationReply func(http.ResponseWriter, *http.Request), decisionScore float64) *auditRelayFixture {
+	t.Helper()
+	setupRelayErrorDB(t)
+	setIdleSetting(t, dbmodel.SettingKeyRouteModeOverride, "fill_first")
+	f := &auditRelayFixture{}
+
+	// Give each fixture a fresh decision fingerprint, including repeated -count runs.
+	ruleID := fmt.Sprintf("fixture-rule-%d", auditRelayFixtureSequence.Add(1))
+	moderation, moderationHits := newFirstTokenUpstream(t, func(w http.ResponseWriter, r *http.Request, _ int32) {
+		var body struct {
+			Model string          `json:"model"`
+			Input json.RawMessage `json:"input"`
+		}
+		if !readAuditRelayRequest(t, w, r, "/v1/moderations", auditRelayOpenAIModel, &body) {
+			return
+		}
+		if body.Model != auditRelayOpenAIModel || len(body.Input) == 0 {
+			t.Errorf("moderation request did not carry the selected model and input")
+		}
+		f.openaiInput.Store(&body.Input)
+		moderationReply(w, r)
+	})
+	decisions, decisionsHits := newFirstTokenUpstream(t, func(w http.ResponseWriter, r *http.Request, _ int32) {
+		var body struct {
+			Model     string `json:"model"`
+			Questions []struct {
+				ID string `json:"id"`
+			} `json:"questions"`
+		}
+		if !readAuditRelayRequest(t, w, r, "/v1/decisions", auditRelayDecisionsModel, &body) {
+			return
+		}
+		if body.Model != auditRelayDecisionsModel || len(body.Questions) != 1 || body.Questions[0].ID != ruleID {
+			t.Errorf("unexpected decisions model or question IDs: %+v", body)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"answers":[{"id":%q,"probability":%g}]}`, ruleID, decisionScore)
+	})
+	f.openaiHits, f.decisionsHits = moderationHits, decisionsHits
+	openaiChannel := addAuditRelayChannel(t, moderation.URL, auditRelayOpenAIModel, 1)
+	decisionsChannel := addAuditRelayChannel(t, decisions.URL, auditRelayDecisionsModel, 1)
+	f.config = requestaudit.Config{
+		Enabled: true, Scope: requestaudit.ScopeGlobal,
+		ChannelID: decisionsChannel.ID, Model: auditRelayDecisionsModel,
+		OpenAI: &requestaudit.OpenAIConfig{
+			ChannelID: openaiChannel.ID, Model: auditRelayOpenAIModel,
+			CategoryThresholds: map[string]float64{"hate": 0.5},
+		},
+		Rules: []requestaudit.Rule{{
+			ID: ruleID, Enabled: true, Action: requestaudit.ActionBlock, Threshold: 0.8,
+			Instructions: "Evaluate the fixture request.", Literals: []string{"fixture-local-marker"},
+		}},
+	}
+	return f
+}
+
+func readAuditRelayRequest(t *testing.T, w http.ResponseWriter, r *http.Request, path, model string, payload any) bool {
+	t.Helper()
+	if r.Method != http.MethodPost || r.URL.Path != path || r.Header.Get("Authorization") != "Bearer "+model+"-key" {
+		t.Errorf("unexpected audit upstream request: %s %s or wrong channel key", r.Method, r.URL.Path)
+		http.Error(w, "unexpected audit request", http.StatusBadRequest)
+		return false
+	}
+	if err := json.NewDecoder(r.Body).Decode(payload); err != nil {
+		t.Errorf("decode %s request: %v", path, err)
+		http.Error(w, "invalid audit request", http.StatusBadRequest)
+		return false
+	}
+	return true
+}
+
+func auditRelayModerationReply(body string) func(http.ResponseWriter, *http.Request) {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, body)
+	}
+}
+
+func addAuditRelayChannel(t *testing.T, url, model string, priority int) dbmodel.Channel {
+	t.Helper()
+	name := fmt.Sprintf("%s-%d", model, priority)
+	channel := createPathTestChannel(t, t.Context(), name, outbound.OutboundTypeOpenAIChat, url, model, func(channel *dbmodel.Channel) {
+		channel.Priority = priority
+		channel.Keys[0].ChannelKey = model + "-key"
+	})
+	balancer.ResetChannel(channel.ID)
+	t.Cleanup(func() { balancer.ResetChannel(channel.ID) })
+	return channel
+}
+
+func (f *auditRelayFixture) addBusiness(t *testing.T, status int) (int, *int32) {
+	t.Helper()
+	server, hits := newFirstTokenUpstream(t, func(w http.ResponseWriter, r *http.Request, _ int32) {
+		if r.Method != http.MethodPost || r.URL.Path != "/v1/chat/completions" {
+			t.Errorf("unexpected business upstream request: %s %s", r.Method, r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		if status != http.StatusOK {
+			_, _ = io.WriteString(w, `{"error":{"message":"fixture provider unavailable","type":"server_error"}}`)
+			return
+		}
+		_, _ = fmt.Fprintf(w, `{"id":"chatcmpl_audit","object":"chat.completion","created":1,"model":%q,"choices":[{"index":0,"message":{"role":"assistant","content":%q},"finish_reason":"stop"}]}`, auditRelayBusinessModel, auditRelayAnswer)
+	})
+	channel := addAuditRelayChannel(t, server.URL, auditRelayBusinessModel, len(f.businessHits)+1)
+	f.businessHits = append(f.businessHits, hits)
+	return channel.ID, hits
+}
+
+func (f *auditRelayFixture) run(t *testing.T, path string, protocol inbound.InboundType, body string, wantStatus int) {
+	t.Helper()
+	rawConfig, err := json.Marshal(f.config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	setIdleSetting(t, dbmodel.SettingKeyRequestAudit, string(rawConfig))
+	rec, c := newPathTestGin(http.MethodPost, path, body)
+	Handler(protocol, c)
+	if rec.Code != wantStatus {
+		t.Errorf("relay HTTP status = %d, want %d, body = %s", rec.Code, wantStatus, rec.Body.String())
+		return
+	}
+	if wantStatus == http.StatusBadRequest && !strings.Contains(rec.Body.String(), requestAuditBlockedCode) {
+		t.Errorf("response lacks the audit block code: %s", rec.Body.String())
+	}
+	if wantStatus == http.StatusOK && !strings.Contains(rec.Body.String(), auditRelayAnswer) {
+		t.Errorf("response lacks the business answer: %s", rec.Body.String())
+	}
+}
+
+func (f *auditRelayFixture) assertCalls(t *testing.T, want [3]int32) {
+	t.Helper()
+	var businessCalls int32
+	for _, hits := range f.businessHits {
+		businessCalls += atomic.LoadInt32(hits)
+	}
+	if got := [3]int32{atomic.LoadInt32(f.openaiHits), atomic.LoadInt32(f.decisionsHits), businessCalls}; got != want {
+		t.Errorf("HTTP calls (OpenAI, decisions, business) = %v, want %v", got, want)
+	}
+}
+
+func auditRelayChatBody(content string) string {
+	return fmt.Sprintf(`{"model":%q,"messages":[{"role":"user","content":%s}]}`, auditRelayBusinessModel, content)
+}
+
+type auditRelayRecord struct {
+	method  string
+	verdict string
+	called  bool
+}
+
+func assertAuditRelayRecords(t *testing.T, expected ...auditRelayRecord) {
+	t.Helper()
+	rows, total, err := op.RequestAuditRecordList(t.Context(), op.RequestAuditRecordListFilter{})
+	if err != nil || total != int64(len(expected)) {
+		t.Fatalf("audit records: got %d rows (%v), want %d", total, err, len(expected))
+	}
+	for i, want := range expected {
+		row := rows[len(rows)-1-i]
+		if row.Method != want.method || row.Verdict != want.verdict || row.Called != want.called {
+			t.Errorf("audit record %d (method, verdict, called) = (%s, %s, %t), want %+v", i, row.Method, row.Verdict, row.Called, want)
+		}
+	}
+}
+
+func TestRequestAuditRelayCallCounts(t *testing.T) {
+	localPass := auditRelayRecord{requestaudit.MethodLocal, "pass", false}
+	openaiPass := auditRelayRecord{requestaudit.MethodOpenAI, "pass", true}
+	openaiUnaudited := auditRelayRecord{requestaudit.MethodOpenAI, "unaudited", true}
+	decisionsPass := auditRelayRecord{requestaudit.MethodDecisions, "pass", true}
+	tests := []struct {
+		name            string
+		content         string
+		moderationReply func(http.ResponseWriter, *http.Request)
+		score           float64
+		scope           string
+		openaiOnly      bool
+		wantStatus      int
+		wantCalls       [3]int32
+		wantRecords     []auditRelayRecord
+	}{
+		{name: "local_block", content: "fixture-local-marker", wantStatus: http.StatusBadRequest, wantRecords: []auditRelayRecord{{requestaudit.MethodLocal, "block", false}}},
+		{name: "openai_block", moderationReply: auditRelayModerationReply(auditRelayBlock), wantStatus: http.StatusBadRequest, wantCalls: [3]int32{1, 0, 0}, wantRecords: []auditRelayRecord{localPass, {requestaudit.MethodOpenAI, "block", true}}},
+		{name: "decisions_block", score: 0.95, wantStatus: http.StatusBadRequest, wantCalls: [3]int32{1, 1, 0}, wantRecords: []auditRelayRecord{localPass, openaiPass, {requestaudit.MethodDecisions, "block", true}}},
+		{name: "all_pass", wantStatus: http.StatusOK, wantCalls: [3]int32{1, 1, 1}, wantRecords: []auditRelayRecord{localPass, openaiPass, decisionsPass}},
+		{name: "openai_timeout", moderationReply: func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }, wantStatus: http.StatusOK, wantCalls: [3]int32{1, 1, 1}, wantRecords: []auditRelayRecord{localPass, openaiUnaudited, decisionsPass}},
+		{name: "openai_429", moderationReply: func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTooManyRequests) }, wantStatus: http.StatusOK, wantCalls: [3]int32{1, 1, 1}, wantRecords: []auditRelayRecord{localPass, openaiUnaudited, decisionsPass}},
+		{name: "out_of_scope", scope: requestaudit.ScopeChannels, wantStatus: http.StatusOK, wantCalls: [3]int32{0, 0, 1}},
+		{name: "audit_off", scope: requestaudit.ScopeOff, wantStatus: http.StatusOK, wantCalls: [3]int32{0, 0, 1}},
+		{name: "openai_only_pass", openaiOnly: true, wantStatus: http.StatusOK, wantCalls: [3]int32{1, 0, 1}, wantRecords: []auditRelayRecord{openaiPass}},
+		{name: "openai_only_block", openaiOnly: true, moderationReply: auditRelayModerationReply(auditRelayBlock), wantStatus: http.StatusBadRequest, wantCalls: [3]int32{1, 0, 0}, wantRecords: []auditRelayRecord{{requestaudit.MethodOpenAI, "block", true}}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			reply := tc.moderationReply
+			if reply == nil {
+				reply = auditRelayModerationReply(auditRelayPass)
+			}
+			f := newAuditRelayFixture(t, reply, tc.score)
+			f.addBusiness(t, http.StatusOK)
+			switch tc.scope {
+			case requestaudit.ScopeChannels:
+				f.config.Scope = tc.scope
+				f.config.ChannelIDs = []int{f.config.OpenAI.ChannelID}
+			case requestaudit.ScopeOff:
+				f.config.Enabled = false
+				f.config.Scope = tc.scope
+			}
+			if tc.openaiOnly {
+				f.config.ChannelID, f.config.Model, f.config.Rules = 0, "", nil
+			}
+			content := tc.content
+			if content == "" {
+				content = "fixture request"
+			}
+			f.run(t, "/v1/chat/completions", inbound.InboundTypeOpenAIChat, auditRelayChatBody(fmt.Sprintf("%q", content)), tc.wantStatus)
+			f.assertCalls(t, tc.wantCalls)
+			assertAuditRelayRecords(t, tc.wantRecords...)
+		})
+	}
+}
+
+func TestRequestAuditRelayReusesConclusionAcrossBusinessChannels(t *testing.T) {
+	f := newAuditRelayFixture(t, auditRelayModerationReply(auditRelayPass), 0.1)
+	primaryID, primaryHits := f.addBusiness(t, http.StatusServiceUnavailable)
+	backupID, backupHits := f.addBusiness(t, http.StatusOK)
+	f.config.Scope = requestaudit.ScopeChannels
+	f.config.ChannelIDs = []int{primaryID, backupID}
+	f.run(t, "/v1/chat/completions", inbound.InboundTypeOpenAIChat, auditRelayChatBody(`"fixture failover request"`), http.StatusOK)
+	f.assertCalls(t, [3]int32{1, 1, 2})
+	if primary, backup := atomic.LoadInt32(primaryHits), atomic.LoadInt32(backupHits); primary != 1 || backup != 1 {
+		t.Errorf("business calls by channel (primary, backup) = (%d, %d), want (1, 1)", primary, backup)
+	}
+	assertAuditRelayRecords(t,
+		auditRelayRecord{requestaudit.MethodLocal, "pass", false},
+		auditRelayRecord{requestaudit.MethodOpenAI, "pass", true},
+		auditRelayRecord{requestaudit.MethodDecisions, "pass", true},
+	)
+}

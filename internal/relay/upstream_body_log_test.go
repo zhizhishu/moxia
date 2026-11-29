@@ -3,16 +3,22 @@ package relay
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
 
+	dbmodel "github.com/zhizhishu/octopus/internal/model"
 	"github.com/zhizhishu/octopus/internal/op"
+	"github.com/zhizhishu/octopus/internal/transformer/inbound"
 	transformerModel "github.com/zhizhishu/octopus/internal/transformer/model"
+	"github.com/zhizhishu/octopus/internal/transformer/outbound"
 	openaiOutbound "github.com/zhizhishu/octopus/internal/transformer/outbound/openai"
 )
 
@@ -74,6 +80,116 @@ func TestSnapshotOutboundRequestBodyKeepsBodySendable(t *testing.T) {
 	}
 	if req.ContentLength != int64(len(snapshot)) {
 		t.Fatalf("ContentLength not restored: %d", req.ContentLength)
+	}
+}
+
+func enableOutboundBodyLogForTest(t *testing.T) {
+	t.Helper()
+	previous, err := op.SettingGetInt(dbmodel.SettingKeyUpstreamRequestBodyLog)
+	if err != nil {
+		t.Fatalf("read body log setting: %v", err)
+	}
+	if err := op.SettingSetInt(dbmodel.SettingKeyUpstreamRequestBodyLog, 1); err != nil {
+		t.Fatalf("enable body logging: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := op.SettingSetInt(dbmodel.SettingKeyUpstreamRequestBodyLog, previous); err != nil {
+			t.Errorf("restore body log setting: %v", err)
+		}
+	})
+}
+
+type outboundPrepTestAdapter struct {
+	transformerModel.Outbound
+	transform func(context.Context, *transformerModel.InternalLLMRequest, string, string) (*http.Request, error)
+}
+
+func (a outboundPrepTestAdapter) TransformRequest(ctx context.Context, req *transformerModel.InternalLLMRequest, baseURL, key string) (*http.Request, error) {
+	return a.transform(ctx, req, baseURL, key)
+}
+
+type outboundPrepBrokenBody struct{ err error }
+
+func (b outboundPrepBrokenBody) Read(p []byte) (int, error) { return copy(p, "{"), b.err }
+func (outboundPrepBrokenBody) Close() error                { return nil }
+
+func TestOutboundPreparationFailuresNeverSend(t *testing.T) {
+	setupRelayErrorDB(t)
+	enableOutboundBodyLogForTest(t)
+	var hits atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	t.Cleanup(upstream.Close)
+
+	failure := errors.New("fixture preparation failure")
+	for _, tc := range []struct {
+		name, wantPrefix string
+		failTransform    bool
+	}{
+		{name: "transform", wantPrefix: "failed to create request:", failTransform: true},
+		{name: "snapshot", wantPrefix: "failed to read outbound request body:"},
+	} {
+		for _, racer := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/racer=%t", tc.name, racer), func(t *testing.T) {
+				_, c := newPathTestGin(http.MethodPost, "/v1/chat/completions", "")
+				original := newChatInternalRequest("fixture-model")
+				empty := ""
+				stream := false
+				stop := &transformerModel.Stop{Stop: &empty}
+				original.Stream = &stream
+				original.ResponsesInstructions = &empty
+				original.Stop = stop
+				req := &relayRequest{c: c, inboundType: inbound.InboundTypeOpenAIChat, internalRequest: original}
+				channel := &dbmodel.Channel{
+					Type:     outbound.OutboundTypeCustomOpenAIChat,
+					BaseUrls: []dbmodel.BaseUrl{{URL: upstream.URL + "/custom"}},
+				}
+				calls := 0
+				adapter := outboundPrepTestAdapter{transform: func(ctx context.Context, req *transformerModel.InternalLLMRequest, baseURL, _ string) (*http.Request, error) {
+					calls++
+					if !req.TransformOptions.VerbatimUpstreamURL || req.ResponsesInstructions != &empty {
+						t.Error("transform did not see the temporary URL flag and explicit empty instructions")
+					}
+					req.Stream = nil
+					req.PreviousResponseID = &empty
+					req.Messages[0] = transformerModel.Message{}
+					req.ResponsesInputRaw = json.RawMessage(`[]`)
+					req.ResponsesInstructions = nil
+					req.Stop = nil
+					if tc.failTransform {
+						return nil, failure
+					}
+					return http.NewRequestWithContext(ctx, http.MethodPost, baseURL, outboundPrepBrokenBody{failure})
+				}}
+				key := dbmodel.ChannelKey{ChannelKey: "fixture-key"}
+				var err error
+				if racer {
+					var attempt *relayAttempt
+					var wire *http.Request
+					var paths []string
+					attempt, wire, paths, err = prepareRacerAttempt(t.Context(), req, channel, key, adapter)
+					if attempt != nil || wire != nil || paths != nil {
+						t.Fatal("failed racer exposed a prepared attempt, wire request or path")
+					}
+				} else {
+					attempt := &relayAttempt{relayRequest: req, channel: channel, usedKey: key, outAdapter: adapter}
+					var status int
+					status, err = attempt.forward(nil)
+					if status != 0 || attempt.upstreamResponded {
+						t.Fatalf("failed preparation reached response handling: status=%d", status)
+					}
+				}
+				if !errors.Is(err, failure) || !strings.HasPrefix(err.Error(), tc.wantPrefix) || calls != 1 || hits.Load() != 0 {
+					t.Fatalf("want one failed preparation and no HTTP calls: err=%v transform=%d HTTP=%d", err, calls, hits.Load())
+				}
+				if original.Stream != &stream || original.PreviousResponseID != nil || len(original.Messages) != 1 || original.Messages[0].Role != "user" ||
+					original.ResponsesInputRaw != nil || original.ResponsesInstructions != &empty || original.Stop != stop || original.TransformOptions.VerbatimUpstreamURL {
+					t.Fatal("preparation failure left wire-only fields on the original request")
+				}
+			})
+		}
 	}
 }
 

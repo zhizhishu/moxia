@@ -2,6 +2,7 @@ package relay
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -21,16 +22,36 @@ import (
 func TestHandlerRetriesNextChannelKeyAfter429(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	ctx := setupRelayKeyRetryDB(t)
+	enableOutboundBodyLogForTest(t)
 
 	var (
 		mu          sync.Mutex
 		seenAuth    []string
+		seenBodies  []string
 		firstKeyHit bool
 	)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		auth := r.Header.Get("Authorization")
+		key, otherKey := "key-one", "key-two"
+		if auth == "Bearer key-two" {
+			key, otherKey = otherKey, key
+		}
+		raw := checkOutboundBearer(t, r, key)
+		if strings.Contains(string(raw), otherKey) {
+			t.Error("other channel key appeared in the outbound body")
+		}
+		var payload struct {
+			Model    string `json:"model"`
+			Messages []struct {
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		if err := json.Unmarshal(raw, &payload); err != nil || payload.Model != "upstream-model" || len(payload.Messages) != 1 || payload.Messages[0].Content != "ping" {
+			t.Errorf("unexpected upstream payload: %s (decode error: %v)", raw, err)
+		}
 		mu.Lock()
 		seenAuth = append(seenAuth, auth)
+		seenBodies = append(seenBodies, string(raw))
 		if auth == "Bearer key-one" {
 			firstKeyHit = true
 		}
@@ -98,6 +119,7 @@ func TestHandlerRetriesNextChannelKeyAfter429(t *testing.T) {
 	mu.Lock()
 	gotFirstKeyHit := firstKeyHit
 	gotAuth := append([]string(nil), seenAuth...)
+	gotBodies := append([]string(nil), seenBodies...)
 	mu.Unlock()
 	if !gotFirstKeyHit {
 		t.Fatalf("expected first key to receive the 429 response")
@@ -111,6 +133,19 @@ func TestHandlerRetriesNextChannelKeyAfter429(t *testing.T) {
 		if gotAuth[i] != wantAuth[i] {
 			t.Fatalf("auth attempt %d: got %q, want %q", i, gotAuth[i], wantAuth[i])
 		}
+	}
+
+	logs, err := op.RelayLogList(ctx, nil, nil, 1, 5, nil)
+	if err != nil || len(logs) == 0 || len(logs[0].Attempts) != 2 {
+		t.Fatalf("expected two audited attempts: logs=%+v err=%v", logs, err)
+	}
+	for i, attempt := range logs[0].Attempts {
+		if attempt.ChannelKeyID != channel.Keys[i].ID || attempt.UpstreamPath != "/v1/chat/completions" {
+			t.Fatalf("attempt %d has wrong key or path: %+v", i, attempt)
+		}
+	}
+	if body := latestUpstreamRequestBody(t, ctx); body != gotBodies[1] {
+		t.Fatalf("logged body differs from the successful key's wire body: %q", body)
 	}
 
 	stored, err := op.ChannelGet(channel.ID, ctx)

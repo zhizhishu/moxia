@@ -32,6 +32,10 @@ func init() {
 		AddRoute(
 			router.NewRoute("/records", http.MethodGet).
 				Handle(listRequestAuditRecords),
+		).
+		AddRoute(
+			router.NewRoute("/cost", http.MethodGet).
+				Handle(requestAuditCost),
 		)
 }
 
@@ -82,4 +86,23 @@ func listRequestAuditRecords(c *gin.Context) {
 		items = make([]model.RequestAuditRecord, 0)
 	}
 	resp.Success(c, requestAuditRecordListResponse{Items: items, Total: total})
+}
+
+// requestAuditCost 按天返回审查调用聚合（next-1130 第 3 笔的费用入口）。
+// query: days 默认 7、上限 90。cost 恒 0——OpenAI 精确零费用、decisions 的
+// 费用估算未实现（占位），接口只数真实调用数。
+func requestAuditCost(c *gin.Context) {
+	days, _ := strconv.Atoi(c.DefaultQuery("days", "7"))
+	if days < 1 {
+		days = 7
+	}
+	rows, err := op.RequestAuditCostByDay(c.Request.Context(), days)
+	if err != nil {
+		resp.Error(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if rows == nil {
+		rows = make([]op.RequestAuditCostDay, 0)
+	}
+	resp.Success(c, gin.H{"rows": rows})
 }

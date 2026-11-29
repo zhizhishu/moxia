@@ -2,6 +2,7 @@ package op
 
 import (
 	"context"
+	"time"
 
 	"github.com/zhizhishu/octopus/internal/db"
 	"github.com/zhizhishu/octopus/internal/model"
@@ -66,4 +67,80 @@ func RequestAuditRecordList(ctx context.Context, f RequestAuditRecordListFilter)
 		return nil, 0, err
 	}
 	return records, total, nil
+}
+
+// RequestAuditCostDay 按天的审查调用聚合（next-1130 第 3 笔）。
+// OpenAI 行费用精确 0（moderations 不计费），Cost 恒 0——decisions 的真实
+// 费用估算未实现（页面占位口径不变），这里只数调用数，绝不拿空数据冒充零成本。
+type RequestAuditCostDay struct {
+	Date           string `json:"date"`
+	OpenAICalls    int64  `json:"openai_calls"`
+	DecisionsCalls int64  `json:"decisions_calls"`
+	LocalRuns      int64  `json:"local_runs"`
+	Blocked        int64  `json:"blocked"`
+	Cost           int64  `json:"cost"` // 恒 0：OpenAI 精确 0、decisions 费用估算未实现（占位）
+}
+
+// RequestAuditCostByDay 返回最近 days 天按天的调用聚合。method 空串的旧行
+// 按 decisions 计（「旧行仍是 decisions」）。只读聚合，不改写原值。
+func RequestAuditCostByDay(ctx context.Context, days int) ([]RequestAuditCostDay, error) {
+	if days < 1 {
+		days = 7
+	}
+	if days > 90 {
+		days = 90
+	}
+	type row struct {
+		Date           string
+		Method         string
+		Calls          int64
+		CalledCount    int64
+		BlockedCount   int64
+	}
+	// 按 date(created_at) + method 分组；called 只算实际派发，block 不受未覆盖原因影响。
+	var rows []struct {
+		Date   string `gorm:"column:day"`
+		Method string `gorm:"column:method"`
+		Total  int64  `gorm:"column:total"`
+		Called int64  `gorm:"column:called"`
+		Blocks int64  `gorm:"column:blocks"`
+	}
+	since := time.Now().AddDate(0, 0, -days)
+	err := db.GetDB().WithContext(ctx).Model(&model.RequestAuditRecord{}).
+		Select("date(created_at) as day, method, count(*) as total, sum(case when called then 1 else 0 end) as called, sum(case when verdict = 'block' then 1 else 0 end) as blocks").
+		Where("created_at >= ?", since).
+		Group("date(created_at), method").
+		Order("day DESC").
+		Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	byDay := map[string]*RequestAuditCostDay{}
+	order := make([]string, 0, len(rows))
+	for _, r := range rows {
+		day, ok := byDay[r.Date]
+		if !ok {
+			day = &RequestAuditCostDay{Date: r.Date}
+			byDay[r.Date] = day
+			order = append(order, r.Date)
+		}
+		method := r.Method
+		if method == "" {
+			method = "decisions" // 旧行仍是 decisions
+		}
+		switch method {
+		case "openai":
+			day.OpenAICalls += r.Called
+		case "local":
+			day.LocalRuns += r.Total
+		default:
+			day.DecisionsCalls += r.Called
+		}
+		day.Blocked += r.Blocks
+	}
+	out := make([]RequestAuditCostDay, 0, len(order))
+	for _, date := range order {
+		out = append(out, *byDay[date])
+	}
+	return out, nil
 }
