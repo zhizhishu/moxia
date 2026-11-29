@@ -3,6 +3,8 @@
 //   - 配置形状（enabled + rules[{id,name,enabled,instructions,action,threshold}]，
 //     默认 action=block、threshold=0.8）照 audit.go Rule/Config；
 //   - sha256 指纹缓存 1 小时、不存原文，照 review.go hashParts + evidence cache；
+//     键 = 取样 + 每条启用规则的 id/instructions/action/threshold + 决策模型（next-1129b
+//     第 3 件：原先只有规则 id，改文本/改模型也会命中旧结论）；
 //   - 24KB 取样、2 秒超时、fail-open（失败放行并标「未审查」）照 decisions-api-1128.md §4。
 //
 // 与 gpt-load 的差异：取样不做头中尾三段摘录，按工单直接取请求正文前 24KB；
@@ -16,6 +18,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"sync"
 	"time"
@@ -117,16 +120,38 @@ func Sample(body []byte) []byte {
 }
 
 // fingerprint 照 gpt-load review.go hashParts：长度前缀+分段 sha256，只存哈希不存原文。
-func fingerprint(sample []byte, ruleIDs []string) [32]byte {
+//
+// next-1129b 第 3 件（SWE-2 中危）：原来只把「取样 + 启用规则 id」喂进哈希，于是改规则
+// 文本 / 改 action / 改阈值 / 换决策模型之后，1 小时内的旧概率仍会被命中——命中给出的结论
+// 跟当前配置没有关系。现在把真正决定「问什么、问谁」的成分全部纳入：
+//   - 取样原文；
+//   - 每条启用规则的 id + instructions + action + threshold（按启用顺序，顺序敏感：
+//     decisions 的 questions 就是按这个顺序发出去的）；
+//   - 决策模型 model（空串也是确定值：relay 层钩子已经把默认模型名填好才调进来，见
+//     relay/request_audit_hook.go，所以这里照实进哈希）。
+//
+// 按 api key 的阈值覆盖（request_audit_threshold）在钩子里是**改写** cfg.Rules[i].Threshold
+// 之后才调 Audit 的，所以它自动落到哈希里：同一个样本、同一条规则、不同阈值的两个 key
+// 不会再共用同一条缓存。这正是「同一样本同一规则同一阈值同一模型必须同结果」的充分条件；
+// 代价只是跨 key 的命中率略降，结论永远对应当前配置。
+func fingerprint(sample []byte, rules []Rule, model string) [32]byte {
 	h := sha256.New()
 	var length [8]byte
-	binary.LittleEndian.PutUint64(length[:], uint64(len(sample)))
-	h.Write(length[:])
-	h.Write(sample)
-	for _, id := range ruleIDs {
-		binary.LittleEndian.PutUint64(length[:], uint64(len(id)))
+	writePart := func(part []byte) {
+		binary.LittleEndian.PutUint64(length[:], uint64(len(part)))
 		h.Write(length[:])
-		h.Write([]byte(id))
+		h.Write(part)
+	}
+	writePart(sample)
+	writePart([]byte(model))
+	for _, r := range rules {
+		writePart([]byte(r.ID))
+		writePart([]byte(r.Instructions))
+		writePart([]byte(r.Action))
+		// 阈值按 IEEE-754 位串入哈希：不受浮点转字符串的格式差异影响。
+		var threshold [8]byte
+		binary.LittleEndian.PutUint64(threshold[:], math.Float64bits(r.Threshold))
+		writePart(threshold[:])
 	}
 	var digest [32]byte
 	copy(digest[:], h.Sum(nil))
@@ -245,11 +270,7 @@ func (a *Auditor) Audit(ctx context.Context, cfg *Config, channelID int, model s
 		return Outcome{Audited: true}
 	}
 	sample := Sample(body)
-	ruleIDs := make([]string, len(rules))
-	for i, r := range rules {
-		ruleIDs[i] = r.ID
-	}
-	fp := fingerprint(sample, ruleIDs)
+	fp := fingerprint(sample, rules, model)
 	if verdicts, ok := a.cache.get(fp, a.now()); ok {
 		return finishOutcome(rules, verdicts, true)
 	}

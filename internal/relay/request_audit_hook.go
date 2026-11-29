@@ -28,8 +28,14 @@ var requestAuditCaller = requestaudit.NewChannelDecisionsCaller(resolveAuditChan
 
 // requestAuditor 是进程级单例（pack-1128 审查 P1）：sha256 指纹缓存挂在 Auditor 上，
 // 原来每请求 NewAuditor 新建空缓存，1 小时缓存跨请求 0 命中，等于每个审查请求都白打
-// 一次 decisions 上游。缓存键是 取样+规则集 的哈希、存的是概率不是结论，按 key 的
-// 阈值覆盖在 finishOutcome 里逐请求套用，共享缓存不会串租户。
+// 一次 decisions 上游。缓存键（next-1129b 第 3 件）= 取样 + 每条启用规则的
+// id/instructions/action/threshold + 决策模型；缓存的仍是概率不是结论，阈值判定在
+// finishOutcome 里按当前规则套用。
+//
+// 按 key 的阈值覆盖（下面的 apiKey.RequestAuditThreshold）是**改写 cfg.Rules[i].Threshold**
+// 之后才调 Audit 的，所以它本身也进了缓存键：同一个样本、同一条规则、不同阈值的两个 api key
+// 不会互相命中。这正是「同一样本同一规则同一阈值同一模型必须同结果」的充分条件（代价只是
+// 跨 key 命中率略降）。
 var requestAuditor = requestaudit.NewAuditor(requestAuditCaller)
 
 // resolveAuditChannel：取配置渠道、闸门预占、执行 HTTP 调用、按结果记账。
