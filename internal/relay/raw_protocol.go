@@ -26,6 +26,7 @@ import (
 	"github.com/zhizhishu/octopus/internal/price"
 	"github.com/zhizhishu/octopus/internal/relay/balancer"
 	"github.com/zhizhishu/octopus/internal/relay/bodycache"
+	"github.com/zhizhishu/octopus/internal/relay/requestaudit"
 	"github.com/zhizhishu/octopus/internal/server/middleware"
 	"github.com/zhizhishu/octopus/internal/server/resp"
 	transformerModel "github.com/zhizhishu/octopus/internal/transformer/model"
@@ -256,9 +257,17 @@ runIterator:
 				continue
 			}
 
-			// 风控审查（next-1129b）：候选渠道已确定、还没占闸门名额/封口、没发包。取样取
-			// 请求正文前 24KB，范围外不读 body。命中 block 直接结束，不再换渠道。
-			if auditPlan.blocksChannel(ctx, channel.ID, auditSampleFromBodyCache(bc)) {
+			// 风控审查（next-1129b）：候选渠道已确定、还没占闸门名额/封口、没发包。
+			// 范围外不读 body；命中 block 直接结束，不再换渠道。
+			readAuditBody := auditSampleFromBodyCache(bc, boundary)
+			if auditPlan.blocksChannel(ctx, channel.ID, func() requestaudit.RequestInput {
+				input := readAuditBody()
+				switch options.Endpoint {
+				case "/audio/transcriptions", "/audio/translations", "/stt":
+					input.MultipartAudioFile = true
+				}
+				return input
+			}) {
 				writeRequestAuditBlockedPlain(c)
 				return
 			}

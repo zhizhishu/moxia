@@ -2,9 +2,9 @@ package requestaudit
 
 import (
 	"bytes"
-	"errors"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -36,15 +36,31 @@ type decisionsResponse struct {
 	} `json:"answers"`
 }
 
-// ChannelResolver 由 relay 层注入：按配置渠道 id 取 base_url+key 并做闸门/RPM 记账。
-// 放在接口后面，包本身不 import model/relay，方便单测 mock。
-type ChannelResolver func(ctx context.Context, channelID int, estInputTokens int64, fn func(baseURL, key string) (int, error)) error
+// AdmitAuditCall 预占并封存渠道额度。只在请求构造成功后、紧贴 Do 调用；
+// 返回的 release 归还并发位，不退已封存的 RPM/TPM。
+type AdmitAuditCall func(context.Context) (release func(), err error)
 
-// NewChannelDecisionsCaller 用 resolver 构造生产 caller。
-// resolver 内部必须：AdmitChannelGate 预占 RPM/TPM → 执行 fn（真正发 HTTP）→
-// 成败都按「上游尝试」记账（feat/rpm-tpm 语义），2 秒超时由本函数控制。
+// ChannelResolver 提供渠道 base URL、凭据、HTTP 客户端和延迟准入回调。
+type ChannelResolver func(ctx context.Context, channelID int, estInputTokens int64, fn func(baseURL, key string, client *http.Client, admit AdmitAuditCall) (int, error)) error
+
+// oneShotClient 审查调用只发一次（Fusion 15:52 中-5）：不跟随重定向——重定向
+// 会让「一次审查」变成多次上游请求，还把授权头带去别的 host。基于渠道客户端
+// 拷贝一层 CheckRedirect，不改共享实例。
+func oneShotClient(base *http.Client) *http.Client {
+	if base == nil {
+		base = http.DefaultClient
+	}
+	cp := *base
+	cp.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	return &cp
+}
+
+// NewChannelDecisionsCaller 用 resolver 构造生产 caller；请求准备完毕才准入，
+// Do 成败都按「上游尝试」记账，2 秒超时由本函数控制。
 func NewChannelDecisionsCaller(resolve ChannelResolver) DecisionsCaller {
-	return func(ctx context.Context, sc SampleContext, questions []Question) (map[string]float64, error) {
+	return func(ctx context.Context, sc SampleContext, questions []Question) (map[string]float64, bool, error) {
 		payload := decisionsRequest{
 			Model:     sc.Model,
 			Input:     string(sc.Sample),
@@ -56,14 +72,15 @@ func NewChannelDecisionsCaller(resolve ChannelResolver) DecisionsCaller {
 		// 无默认兜底（用户 11-28 14:21）：模型为空 = 配置未选齐，直接报错按未审查处理，
 		// 绝不回落隐藏默认（原 gpt-6-luna 兜底已按用户拍板删除）。
 		if payload.Model == "" {
-			return nil, errors.New("request audit model is required")
+			return nil, false, errors.New("request audit model is required")
 		}
 		raw, err := json.Marshal(payload)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		var out map[string]float64
-		call := func(baseURL, key string) (int, error) {
+		dispatched := false
+		call := func(baseURL, key string, client *http.Client, admit AdmitAuditCall) (int, error) {
 			// pack-1128 审查 P3：超时壳从调用方 ctx 派生，不再 context.Background
 			// 裸奔——下游断开/上游慢都能正确取消。
 			reqCtx, cancel := context.WithTimeout(ctx, AuditTimeout)
@@ -75,7 +92,16 @@ func NewChannelDecisionsCaller(resolve ChannelResolver) DecisionsCaller {
 			}
 			req.Header.Set("Content-Type", "application/json")
 			req.Header.Set("Authorization", "Bearer "+key)
-			resp, err := http.DefaultClient.Do(req)
+			client = oneShotClient(client)
+			release, err := admit(reqCtx)
+			if err != nil {
+				return 0, err
+			}
+			defer release()
+			resp, err := client.Do(req)
+			// 已发出即计调用（Fusion 16:20 中-6）：超时/连接错也是一次真实上游尝试，
+			// Called 必须在 timeout/非 200 时也是 true，不能只在成功路径记。
+			dispatched = true
 			if err != nil {
 				return 0, err
 			}
@@ -99,12 +125,12 @@ func NewChannelDecisionsCaller(resolve ChannelResolver) DecisionsCaller {
 		}
 		estTokens := estInputTokens(len(raw))
 		if err := resolve(ctx, sc.ChannelID, estTokens, call); err != nil {
-			return nil, err
+			return nil, dispatched, err
 		}
 		if out == nil {
-			return nil, fmt.Errorf("decisions call produced no verdicts")
+			return nil, dispatched, fmt.Errorf("decisions call produced no verdicts")
 		}
-		return out, nil
+		return out, dispatched, nil
 	}
 }
 
