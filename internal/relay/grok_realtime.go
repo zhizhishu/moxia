@@ -22,6 +22,7 @@ import (
 	"github.com/zhizhishu/octopus/internal/op"
 	"github.com/zhizhishu/octopus/internal/price"
 	"github.com/zhizhishu/octopus/internal/relay/balancer"
+	"github.com/zhizhishu/octopus/internal/server/middleware"
 	"github.com/zhizhishu/octopus/internal/server/resp"
 	"github.com/zhizhishu/octopus/internal/transformer/outbound"
 	"github.com/zhizhishu/octopus/internal/utils/log"
@@ -304,6 +305,12 @@ runIterator:
 			finishRuntimeAttempt()
 			usedAt := time.Now().Unix()
 
+			// 请求次数限制（用户×方案）的成功位：WebSocket 的 101 只是握手 —— 头已写 101 不等于
+			// 会话成功，所以握手本身不结算，会话正常终态才记成功；服务端 cutoff（余额/上限用完）、
+			// 异常关闭码、传输错误一律按未完成归还（只释放在途位）。
+			// 这一句必须排在下面 metrics.Save 之前：Save 会按它自己的 success 结算，要先说清真实终态。
+			middleware.RequestLimitSettleTerminalOf(c, session.requestLimitSuccessTerminal())
+
 			metrics.ActualModel = item.ModelName
 			applyGrokRealtimeCost(metrics, item.ModelName, session)
 			metrics.ResponseContent = session.logContent()
@@ -517,6 +524,28 @@ type grokRealtimeSession struct {
 	CloseText      string
 	// Cutoff 非空表示是因为余额 / key 花费上限用完被服务端断开的。
 	Cutoff *grokRealtimeCutoff
+}
+
+// requestLimitSuccessTerminal 报告这次实时会话是否以「正常终态」结束，供「用户×方案」
+// 成功数结算（M1，next-1130）用。
+//
+// 口径：只有对端用正常关闭码（1000 正常关闭 / 1001 对端离开）收场、且服务端没有因为它
+// 自己的原因（余额或 Key 花费上限用完，即 Cutoff）断开，才算成功。
+// 以下都算未完成，只归还在途位、不记成功：
+//   - 服务端 cutoff：会话是被我们打断的，不是“正常完成”；
+//   - 1005/1006 这类“没有关闭帧就消失”（对端崩溃、断网、TCP 被断）：协议失败；
+//   - 其它非正常关闭码；
+//   - 整个会话一条帧都没有（只握了一下手就断）。
+func (s *grokRealtimeSession) requestLimitSuccessTerminal() bool {
+	if s == nil || s.Cutoff != nil {
+		return false
+	}
+	switch s.CloseCode {
+	case websocket.CloseNormalClosure, websocket.CloseGoingAway:
+	default:
+		return false
+	}
+	return s.ClientMessages > 0 || s.UpstreamMsgs > 0
 }
 
 func (s *grokRealtimeSession) logContent() string {

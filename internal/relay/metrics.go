@@ -12,6 +12,7 @@ import (
 	"github.com/zhizhishu/octopus/internal/modelverify/behavior"
 	"github.com/zhizhishu/octopus/internal/op"
 	"github.com/zhizhishu/octopus/internal/price"
+	"github.com/zhizhishu/octopus/internal/server/middleware"
 	transformerModel "github.com/zhizhishu/octopus/internal/transformer/model"
 	"github.com/zhizhishu/octopus/internal/utils/log"
 	"github.com/zhizhishu/octopus/internal/utils/tokenizer"
@@ -818,6 +819,11 @@ func (m *RelayMetrics) MarkUsageDelivered() {
 }
 
 func (m *RelayMetrics) Save(ctx context.Context, success bool, err error, attempts []model.ChannelAttempt) {
+	// 请求次数限制（用户×方案）的成功位在这里结算（M1，next-1130）：Save 是主链唯一的
+	// 终态记账点，success 已经是「这次业务到底成不成」的结论 —— 不是拿 HTTP 状态码反推，
+	// 所以「仅心跳后失败」「流中拒绝」「客户端断开」即便头已写 200 也不会被计成成功。
+	// 第一次结算为准（重复调用幂等）；没有准入（闸关 / maxSuccess=0）时是空操作。
+	middleware.RequestLimitSettleTerminal(ctx, success)
 	duration := time.Since(m.StartTime)
 	persistCtx, cancel := metricsPersistContext()
 	defer cancel()
