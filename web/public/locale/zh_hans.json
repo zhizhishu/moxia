@@ -2882,7 +2882,7 @@
       "masterOff": "风控审查已关闭",
       "channel": "审查渠道",
       "channelTip": "审查请求走这个渠道的 Key，和正常转发共用同一套渠道闸门（并发 / RPM / TPM）。渠道停用或没有可用 Key 时审查失败，按「未审查」放行。",
-        "channels": "审查渠道",
+      "channels": "审查渠道",
       "model": "审查模型",
       "modelTip": "模型下拉跟着渠道变，和「渠道测试」「ProbeModel」用的是同一套可选模型。",
       "pickChannel": "选择渠道",
@@ -2990,7 +2990,8 @@
       "prev": "上一页",
       "next": "下一页",
       "pageOf": "第 {current} / {total} 页",
-      "loadFailed": "拦截记录加载失败：{error}"
+      "loadFailed": "拦截记录加载失败：{error}",
+      "verdictConfigIncomplete": "配置不完整·未审"
     },
     "cost": {
       "title": "审查费用",
@@ -3011,7 +3012,9 @@
       "colCost": "折算费用",
       "colVerdict": "拦截 / 警告",
       "empty": "暂时没有费用数据",
-      "hint": "按审查渠道当前价目折算，和「用量」页的扣费口径一致；后端还没有按天聚合接口。"
+      "hint": "按审查渠道当前价目折算，和「用量」页的扣费口径一致；后端还没有按天聚合接口。",
+      "colIncomplete": "配置不完整",
+      "blockedN": "拦截 {n}"
     },
     "ruleDialog": {
       "createTitle": "新建审查规则",
@@ -3049,6 +3052,7 @@
         "needInstructions": "判断指令不能空",
         "badThreshold": "阈值要在 0 和 1 之间（不含 0）"
       }
-    }
+    },
+    "incompleteBanner": "审查模型未选，当前未审查"
   }
 }

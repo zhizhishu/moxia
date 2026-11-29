@@ -11,6 +11,7 @@ import {
     REQUEST_AUDIT_SETTING_KEY,
     blankRequestAuditRule,
     serializeRequestAuditConfig,
+    useRequestAuditCost,
     useRequestAuditRecords,
     useRequestAuditSetting,
     type RequestAuditConfig,
@@ -155,6 +156,8 @@ export function RiskAudit() {
     const records = recordsQuery.data?.items ?? [];
     const recordsTotal = recordsQuery.data?.total ?? 0;
     const recordsTotalPages = Math.max(1, Math.ceil(recordsTotal / REQUEST_AUDIT_RECORD_PAGE_SIZE));
+    const costQuery = useRequestAuditCost(7);
+    const costRows = costQuery.data?.rows ?? [];
     const toggleRecord = (id: number) => setExpandedRecords((current) => {
         const next = new Set(current);
         if (next.has(id)) next.delete(id);
@@ -246,6 +249,7 @@ export function RiskAudit() {
     const recordVerdictLabel = (record: RequestAuditRecord): string => {
         if (record.verdict === 'block') return t('records.verdictBlock');
         if (record.verdict === 'pass') return t('records.verdictPass');
+        if (record.reason === 'config_incomplete') return t('records.verdictConfigIncomplete');
         return t('records.verdictUnaudited');
     };
     const channelOptions: SearchableSelectOption[] = channels.map((channel) => ({
@@ -271,6 +275,14 @@ export function RiskAudit() {
             {error ? (
                 <p role="alert" className="rounded-xl border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
                     {t('invalidConfig', { error })}
+                </p>
+            ) : null}
+
+            {/* 配置不完整红条（fix/audit-legacy-config）：启用但模型未选（含旧配置留空升级而来）时
+                顶置硬警告——此时审查链逐笔记「配置不完整·未审」，不打决策上游（用户 11-29 裁定）。 */}
+            {draft.enabled && !draft.model.trim() ? (
+                <p role="alert" className="rounded-xl border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+                    {t('incompleteBanner')}
                 </p>
             ) : null}
 
@@ -596,6 +608,7 @@ export function RiskAudit() {
                             <tr className="border-y border-border/60 text-left text-xs text-muted-foreground">
                                 <th className="py-2 pl-4 pr-2 font-medium sm:pl-5">{t('cost.colDate')}</th>
                                 <th className="w-[120px] px-2 py-2 text-right font-medium">{t('cost.colCalls')}</th>
+                                <th className="w-[130px] px-2 py-2 text-right font-medium">{t('cost.colIncomplete')}</th>
                                 <th className="w-[140px] px-2 py-2 text-right font-medium">{t('cost.colInput')}</th>
                                 <th className="w-[140px] px-2 py-2 text-right font-medium">{t('cost.colOutput')}</th>
                                 <th className="w-[120px] px-2 py-2 text-right font-medium">{t('cost.colCost')}</th>
@@ -603,9 +616,23 @@ export function RiskAudit() {
                             </tr>
                         </thead>
                         <tbody>
-                            <tr>
-                                <td colSpan={6} className="px-4 py-10 text-center text-sm text-muted-foreground sm:px-5">{t('cost.empty')}</td>
-                            </tr>
+                            {costRows.length === 0 ? (
+                                <tr>
+                                    <td colSpan={7} className="px-4 py-10 text-center text-sm text-muted-foreground sm:px-5">{t('cost.empty')}</td>
+                                </tr>
+                            ) : costRows.map((row) => (
+                                <tr key={row.date} className="border-b border-border/50 last:border-b-0">
+                                    <td className="py-2.5 pl-4 pr-2 text-xs tabular-nums text-muted-foreground sm:pl-5">{row.date}</td>
+                                    <td className="px-2 py-2.5 text-right text-sm tabular-nums">{row.decisions_calls}</td>
+                                    <td className="px-2 py-2.5 text-right text-sm tabular-nums">{row.config_incomplete}</td>
+                                    <td className="px-2 py-2.5 text-right text-sm tabular-nums">{row.input_tokens}</td>
+                                    <td className="px-2 py-2.5 text-right text-sm tabular-nums">{row.output_tokens}</td>
+                                    <td className="px-2 py-2.5 text-right text-sm tabular-nums">{row.cost > 0 ? row.cost.toFixed(4) : '—'}</td>
+                                    <td className="py-2.5 pl-2 pr-4 text-right text-xs tabular-nums text-muted-foreground sm:pr-5">
+                                        {row.blocked > 0 ? `${t('cost.blockedN', { n: row.blocked })}` : '—'}
+                                    </td>
+                                </tr>
+                            ))}
                         </tbody>
                     </table>
                 </div>

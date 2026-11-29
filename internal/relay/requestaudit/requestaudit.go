@@ -149,16 +149,10 @@ func ParseConfig(raw string) (*Config, error) {
 		return nil, fmt.Errorf("%w: scope must be off, global or channels", ErrInvalidConfig)
 	}
 	cfg.ChannelIDs = normalizeChannelIDs(cfg.ChannelIDs)
-	// 启用必须选齐审查渠道和审查模型（用户 11-28 14:21）：没有「留空=默认模型」的兜底，
-	// 未选齐直接拒收——运行时读到这种配置视同坏配置不审，保存侧走 ValidateRequestAuditConfig 拒写。
-	if cfg.Enabled {
-		if cfg.ChannelID <= 0 {
-			return nil, fmt.Errorf("%w: audit channel is required when enabled", ErrInvalidConfig)
-		}
-		if cfg.Model == "" {
-			return nil, fmt.Errorf("%w: audit model is required when enabled", ErrInvalidConfig)
-		}
-	}
+	// 启用但未选齐审查渠道/模型不在解析期拒绝（fix/audit-legacy-config）：升级前存在
+	// 「已启用+模型留空走默认」的旧配置，解析拒绝会让整条审查链静默跳过、记录全无。
+	// 旧配置必须照常加载——运行时按「配置不完整·未审」逐笔记账（见 hook），保存侧由
+	// ValidateRequestAuditConfig 单独拒写（不回落默认、不静默跳过，用户 11-29 裁定）。
 	seen := map[string]bool{}
 	for i := range cfg.Rules {
 		r := &cfg.Rules[i]
@@ -181,6 +175,16 @@ func ParseConfig(raw string) (*Config, error) {
 		}
 	}
 	return cfg, nil
+}
+
+// ReasonConfigIncomplete 是「配置不完整·未审」的记录原因常量：记录 reason、日聚合
+// config_incomplete 桶、前端标签三处共用同一个字面值。
+const ReasonConfigIncomplete = "config_incomplete"
+
+// Incomplete 报告「已启用但审查渠道/模型未选齐」——旧版允许这种配置（留空走默认模型），
+// 升级后解析照常接受、运行时每笔记 unaudited/config_incomplete，保存仍拒。
+func (c *Config) Incomplete() bool {
+	return c != nil && c.Enabled && (c.ChannelID <= 0 || strings.TrimSpace(c.Model) == "")
 }
 
 // normalizeChannelIDs 去重、去零、去负，保持提交顺序（指纹/日志里读起来和人选的一致）。

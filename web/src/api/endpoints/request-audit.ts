@@ -249,7 +249,7 @@ export function useRequestAuditRecords(page = 1, pageSize = REQUEST_AUDIT_RECORD
     });
 }
 
-/** 审查费用卡（按天 / 按 Key 两个视角共用同一个形状；接口未接线）。 */
+/** 审查费用卡（按天 / 按 Key 两个视角共用同一个形状）。 */
 export type RequestAuditCost = {
     calls: number;
     input_tokens: number;
@@ -258,3 +258,29 @@ export type RequestAuditCost = {
     blocked: number;
     warned: number;
 };
+
+/** 按天聚合的一行（GET /api/v1/request-audit/cost）。
+ *  config_incomplete 单列「配置不完整·未审」——它不是调用，混进 calls 会误导（用户 11-29 裁定）。 */
+export type RequestAuditCostDay = {
+    date: string;
+    decisions_calls: number;
+    openai_calls: number;
+    local_runs: number;
+    config_incomplete: number;
+    blocked: number;
+    warned: number;
+    calls: number;
+    input_tokens: number;
+    output_tokens: number;
+    cost: number;
+};
+
+export type RequestAuditCostResponse = { cards: RequestAuditCost; rows: RequestAuditCostDay[] };
+
+/** 审查费用按天聚合（管理员）。不轮询：事后查账表。 */
+export function useRequestAuditCost(days = 7) {
+    return useQuery({
+        queryKey: ['request-audit', 'cost', days],
+        queryFn: () => apiClient.get<RequestAuditCostResponse>(`/api/v1/request-audit/cost?days=${days}`),
+    });
+}

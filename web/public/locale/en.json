@@ -2990,7 +2990,8 @@
       "prev": "Previous",
       "next": "Next",
       "pageOf": "Page {current} / {total}",
-      "loadFailed": "Could not load the records: {error}"
+      "loadFailed": "Could not load the records: {error}",
+      "verdictConfigIncomplete": "incomplete config · unaudited"
     },
     "cost": {
       "title": "Audit cost",
@@ -3011,7 +3012,9 @@
       "colCost": "Cost",
       "colVerdict": "Blocked / warned",
       "empty": "No cost data yet",
-      "hint": "Converted with the audit channel's current price list, same basis as the Usage page; the backend has no daily aggregation endpoint yet."
+      "hint": "Converted with the audit channel's current price list, same basis as the Usage page; the backend has no daily aggregation endpoint yet.",
+      "colIncomplete": "incomplete config",
+      "blockedN": "blocked {n}"
     },
     "ruleDialog": {
       "createTitle": "New audit rule",
@@ -3049,6 +3052,7 @@
         "needInstructions": "Judgment instruction cannot be empty",
         "badThreshold": "Threshold must be between 0 and 1 (0 not allowed)"
       }
-    }
+    },
+    "incompleteBanner": "Audit model not selected — traffic is currently not audited"
   }
 }

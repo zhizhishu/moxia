@@ -78,9 +78,10 @@ const (
 // 零值/ nil 表示「本请求不审」（设置缺失、总开关关、范围关闭、设置解析失败），
 // 所有方法对 nil 都是安全的空操作——调用点不必层层判空。
 type requestAuditPlan struct {
-	cfg      *requestaudit.Config
-	model    string // 真正要进 decisions 请求体的模型（已补默认值）
-	apiKeyID int    // 来源 Key：落拦截记录用（历史记录仍按来源 Key 展示/筛选）
+	cfg        *requestaudit.Config
+	model      string // 真正要进 decisions 请求体的模型（已补默认值）
+	apiKeyID   int    // 来源 Key：落拦截记录用（历史记录仍按来源 Key 展示/筛选）
+	incomplete bool   // 启用但渠道/模型未选齐：只记账「配置不完整·未审」，不打决策上游
 
 	mu      sync.Mutex
 	done    bool
@@ -92,14 +93,11 @@ func newRequestAuditPlan(cfg *requestaudit.Config, apiKeyID int) *requestAuditPl
 	if cfg == nil || !cfg.Enabled || cfg.AuditScope() == requestaudit.ScopeOff {
 		return nil
 	}
-	// 无默认兜底（用户 11-28 14:21）：模型为空说明配置未选齐——ParseConfig 本应已拒，
-	// 这里双保险按不审处理，绝不悄悄回落到任何隐藏默认模型。
+	// 配置不完整（启用但渠道/模型未选齐，fix/audit-legacy-config）：不返回 nil——
+	// 返回带 incomplete 标记的快照，每个范围内请求落一条「配置不完整·未审」记录，
+	// 绝不悄悄回落到任何隐藏默认模型、也不静默跳过（用户 11-29 裁定）。
 	model := strings.TrimSpace(cfg.Model)
-	if model == "" || cfg.ChannelID <= 0 {
-		log.Warnf("request audit enabled but channel/model unset, treating as unaudited")
-		return nil
-	}
-	return &requestAuditPlan{cfg: cfg, model: model, apiKeyID: apiKeyID}
+	return &requestAuditPlan{cfg: cfg, model: model, apiKeyID: apiKeyID, incomplete: cfg.Incomplete()}
 }
 
 // parseRequestAuditPlan 从设置原文造快照。坏配置只记日志并按「不审」处理：审查是旁路
@@ -147,6 +145,15 @@ func (p *requestAuditPlan) blocksChannel(ctx context.Context, channelID int, sam
 	if p.done {
 		// 同一请求的后续候选（换渠道/换 Key/救援换家）：决策配置没变，结论直接复用。
 		return p.outcome.Audited && p.outcome.Blocked
+	}
+	if p.incomplete {
+		// 配置不完整·未审（用户 11-29 裁定）：不打决策上游、不取样（tokens/样本都为零）、
+		// 业务照常放行，但每个范围内请求落一条可见记录，日聚合单列 config_incomplete。
+		outcome := requestaudit.Outcome{Audited: false, Reason: requestaudit.ReasonConfigIncomplete}
+		p.done, p.outcome = true, outcome
+		recordAuditRecord(p.apiKeyID, p.cfg.ChannelID, "", nil, outcome, 0)
+		log.Warnf("request audit incomplete config, unaudited: channel_id=%d key_id=%d", channelID, p.apiKeyID)
+		return false
 	}
 	var body []byte
 	if sample != nil {

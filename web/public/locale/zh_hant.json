@@ -2882,7 +2882,7 @@
       "masterOff": "風控審查已關閉",
       "channel": "審查渠道",
       "channelTip": "審查請求走這個渠道的 Key，和正常轉發共用同一套渠道閘門（並發 / RPM / TPM）。渠道停用或沒有可用 Key 時審查失敗，按「未審查」放行。",
-        "channels": "審查渠道",
+      "channels": "審查渠道",
       "model": "審查模型",
       "modelTip": "模型下拉跟著渠道變，和「渠道測試」「ProbeModel」用的是同一套可選模型。",
       "pickChannel": "選擇渠道",
@@ -2990,7 +2990,8 @@
       "prev": "上一頁",
       "next": "下一頁",
       "pageOf": "第 {current} / {total} 頁",
-      "loadFailed": "攔截記錄載入失敗：{error}"
+      "loadFailed": "攔截記錄載入失敗：{error}",
+      "verdictConfigIncomplete": "配置不完整·未審"
     },
     "cost": {
       "title": "審查費用",
@@ -3011,7 +3012,9 @@
       "colCost": "折算費用",
       "colVerdict": "攔截 / 警告",
       "empty": "暫時沒有費用資料",
-      "hint": "按審查渠道當前價目折算，和「用量」頁的扣費口徑一致；後端還沒有按天聚合介面。"
+      "hint": "按審查渠道當前價目折算，和「用量」頁的扣費口徑一致；後端還沒有按天聚合介面。",
+      "colIncomplete": "配置不完整",
+      "blockedN": "攔截 {n}"
     },
     "ruleDialog": {
       "createTitle": "新建審查規則",
@@ -3049,6 +3052,7 @@
         "needInstructions": "判斷指令不能空",
         "badThreshold": "閾值要在 0 和 1 之間（不含 0）"
       }
-    }
+    },
+    "incompleteBanner": "審查模型未選，當前未審查"
   }
 }
