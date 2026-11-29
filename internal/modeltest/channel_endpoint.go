@@ -89,7 +89,7 @@ func testEndpointChannelType(name string) (outbound.OutboundType, bool) {
 func customChannelTestEndpoint(channel *dbmodel.Channel, endpointName string) (*dbmodel.Channel, error) {
 	// The derivation source is the URL this channel really posts chat traffic to:
 	// an absolute chat-path override wins over the stored base URL, exactly as in
-	// modelTestOutboundBaseURL / VerbatimRequestBaseURL.
+	// the relay's channelOutboundBaseURL / VerbatimRequestBaseURL.
 	chatURL := strings.TrimSpace(channel.VerbatimRequestBaseURL(false))
 	if chatURL == "" {
 		return nil, fmt.Errorf("custom channel has no full request URL, so a %s endpoint cannot be derived from it", endpointName)

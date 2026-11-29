@@ -996,6 +996,9 @@ func (r *modelRunner) testChannelKey(ctx context.Context, channel *dbmodel.Chann
 	//
 	// 适配器必须用准备产物里的那一个解码：client 与 header 都是按同一渠道配置选的，
 	// 分开重建就会变成"准备用 A、发送用 B"。
+	//
+	// ProbeOutboundShape 只带预算与会话种子两个维度：Codex 的 instructions／四工具这
+	// 一片仍由本包的 prepareCodexModelTestRequest 注入，打包一致性留到 §4 再动。
 	prepared, err := relay.PrepareProbeOutbound(ctx, channel, key, upstreamModel, endpoint.inbound, internalRequest, relay.ProbeOutboundShape{
 		MaxOutputTokens: probeBudget,
 		UserID:          r.request.UserID,
@@ -1106,22 +1109,6 @@ func (r *modelRunner) testChannelKey(ctx context.Context, channel *dbmodel.Chann
 	return response.StatusCode, parsed, nil
 }
 
-func modelTestOutboundBaseURL(channel *dbmodel.Channel, internalRequest *transformermodel.InternalLLMRequest) string {
-	if channel == nil {
-		return ""
-	}
-	// 与生产 relay.outboundBaseURL 对齐：type 6 的地址是最终地址，
-	// 嵌入请求只在嵌入路径是绝对网址时改用那条地址。
-	if channel.Type == outbound.OutboundTypeCustomOpenAIChat {
-		embedding := internalRequest != nil && internalRequest.IsEmbeddingRequest()
-		return channel.VerbatimRequestBaseURL(embedding)
-	}
-	if internalRequest != nil && internalRequest.IsEmbeddingRequest() {
-		return channel.GetOpenAIEmbeddingsBaseUrl()
-	}
-	return channel.GetBaseUrl()
-}
-
 // isEmbeddingTestEndpoint 判断端点名是否为嵌入端点。空值按默认端点（openai_chat）
 // 处理，与 NewProbeSender 的默认语义一致。
 func isEmbeddingTestEndpoint(endpoint string) bool {
@@ -1130,30 +1117,6 @@ func isEmbeddingTestEndpoint(endpoint string) bool {
 		return false
 	}
 	return normalized.name == embeddingTestEndpointName
-}
-
-// modelTestOutboundAdapter 选出本次渠道检测/探针的出站适配器。
-//
-// 与 relay 侧同理：嵌入流量永远走通用 EmbeddingOutbound。它的报文只有
-// model/input/dimensions/encoding_format/user 五个字段，任何 OpenAI 兼容上游都吃这一套。
-// 渠道类型决定"能接什么"，不决定"嵌入报文长什么样"。
-//
-// 存量之所以没暴雷，是因为 EmbeddingChannelTypes 只有 OpenAIEmbedding，嵌入渠道必然是
-// type 5，outbound.Get(5) 正好拿到 EmbeddingOutbound。一旦放开能力位，这个巧合就没了：
-// Responses 渠道勾上 embeddings 后测嵌入端点，adapter 还是 ResponseOutbound，会拿嵌入请求
-// 去序列化成 responses body。
-//
-// 渠道类型本身没有出厂适配器时（outbound.Get 返回 nil）原样返回 nil，让调用点既有的
-// "unsupported channel type" 跳过逻辑继续生效。
-func modelTestOutboundAdapter(channelType outbound.OutboundType, endpoint string) transformermodel.Outbound {
-	adapter := outbound.Get(channelType)
-	if adapter == nil || !isEmbeddingTestEndpoint(endpoint) {
-		return adapter
-	}
-	if embeddingAdapter := outbound.Get(outbound.OutboundTypeOpenAIEmbedding); embeddingAdapter != nil {
-		return embeddingAdapter
-	}
-	return adapter
 }
 
 func (r *modelRunner) internalRequest(upstreamModel string) *transformermodel.InternalLLMRequest {
@@ -1381,15 +1344,6 @@ func (r *modelRunner) recordAttempt(channelID, keyID int, channelName, modelName
 
 func shouldApplyChannelCloak(cloak dbmodel.ChannelCloak) bool {
 	return relay.ShouldApplyChannelCloak(cloak)
-}
-
-func modelTestClaudeSessionID(internalRequest *transformermodel.InternalLLMRequest) string {
-	if internalRequest != nil && internalRequest.PromptCacheKey != nil {
-		if value := strings.TrimSpace(*internalRequest.PromptCacheKey); value != "" {
-			return value
-		}
-	}
-	return uuid.NewString()
 }
 
 func modelTestUsesCodexFingerprint(channel *dbmodel.Channel, endpointName string) bool {

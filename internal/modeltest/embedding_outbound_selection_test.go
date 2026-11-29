@@ -1,7 +1,6 @@
 package modeltest
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -12,7 +11,6 @@ import (
 
 	dbmodel "github.com/zhizhishu/octopus/internal/model"
 	"github.com/zhizhishu/octopus/internal/op"
-	transformermodel "github.com/zhizhishu/octopus/internal/transformer/model"
 	"github.com/zhizhishu/octopus/internal/transformer/outbound"
 	openaiOutbound "github.com/zhizhishu/octopus/internal/transformer/outbound/openai"
 )
@@ -30,35 +28,52 @@ func capabilityEmbeddingChannel() dbmodel.Channel {
 
 // 契约第四节之二：渠道检测里同一个坑 —— 嵌入端点必须换 adapter，否则一个勾了
 // embeddings 的 chat 型渠道会拿嵌入请求去序列化成 responses body。
-// 存量之所以没暴雷，是因为嵌入渠道必然是 type 5，outbound.Get(5) 正好是
-// EmbeddingOutbound；能力位放开后这个巧合就没了。
+// U3 第 2 片起适配器选型只剩共用准备（relay.PrepareProbeOutbound）一份，这里直接验
+// 它的产物，而不是另测一份本地实现。
 func TestModelTestOutboundAdapterSwapsEmbeddingEndpoint(t *testing.T) {
-	adapter := modelTestOutboundAdapter(outbound.OutboundTypeOpenAIResponse, embeddingTestEndpointName)
-	if _, ok := adapter.(*openaiOutbound.EmbeddingOutbound); !ok {
-		t.Fatalf("嵌入端点在 chat 型渠道上选出 %T, want *openai.EmbeddingOutbound", adapter)
+	channel := capabilityEmbeddingChannel()
+	prepared, err := prepareProbeOutboundForTest(t, &channel, embeddingTestEndpointName, "doubao-embedding")
+	if err != nil {
+		t.Fatalf("嵌入端点在 chat 型渠道上准备失败: %v", err)
 	}
-	if _, wrong := adapter.(*openaiOutbound.ResponseOutbound); wrong {
+	if _, ok := prepared.Adapter.(*openaiOutbound.EmbeddingOutbound); !ok {
+		t.Fatalf("嵌入端点在 chat 型渠道上选出 %T, want *openai.EmbeddingOutbound", prepared.Adapter)
+	}
+	if _, wrong := prepared.Adapter.(*openaiOutbound.ResponseOutbound); wrong {
 		t.Fatalf("嵌入端点绝不能落到 ResponseOutbound")
 	}
 
 	// 别名端点同样要换（normalizeEndpoint 认 "embeddings"）。
-	if _, ok := modelTestOutboundAdapter(outbound.OutboundTypeOpenAIResponse, "embeddings").(*openaiOutbound.EmbeddingOutbound); !ok {
-		t.Fatalf("别名端点 embeddings 也必须换到 EmbeddingOutbound")
+	alias, err := prepareProbeOutboundForTest(t, &channel, "embeddings", "doubao-embedding")
+	if err != nil {
+		t.Fatalf("别名端点 embeddings 准备失败: %v", err)
+	}
+	if _, ok := alias.Adapter.(*openaiOutbound.EmbeddingOutbound); !ok {
+		t.Fatalf("别名端点 embeddings 也必须换到 EmbeddingOutbound, got %T", alias.Adapter)
 	}
 
 	// 存量行为零变化：chat 端点仍然按渠道类型取出厂适配器。
-	chatAdapter := modelTestOutboundAdapter(outbound.OutboundTypeOpenAIResponse, "openai_chat")
-	if got, want := fmt.Sprintf("%T", chatAdapter), "*openai.ResponseOutbound"; got != want {
+	chat, err := prepareProbeOutboundForTest(t, &channel, "openai_chat", "doubao-pro")
+	if err != nil {
+		t.Fatalf("chat 端点准备失败: %v", err)
+	}
+	if got, want := fmt.Sprintf("%T", chat.Adapter), "*openai.ResponseOutbound"; got != want {
 		t.Fatalf("chat 端点 + chat 型渠道选出 %s, want %s", got, want)
 	}
 	// 空端点按默认端点（openai_chat）处理，与 NewProbeSender 的默认语义一致。
-	if got, want := fmt.Sprintf("%T", modelTestOutboundAdapter(outbound.OutboundTypeOpenAIResponse, "")), "*openai.ResponseOutbound"; got != want {
+	empty, err := prepareProbeOutboundForTest(t, &channel, "", "doubao-pro")
+	if err != nil {
+		t.Fatalf("空端点准备失败: %v", err)
+	}
+	if got, want := fmt.Sprintf("%T", empty.Adapter), "*openai.ResponseOutbound"; got != want {
 		t.Fatalf("空端点默认不是嵌入端点: got %s, want %s", got, want)
 	}
 
-	// 没有出厂适配器的类型仍然返回 nil（既有 "unsupported channel type" 跳过逻辑不变）。
-	if adapter := modelTestOutboundAdapter(outbound.OutboundType(99), embeddingTestEndpointName); adapter != nil {
-		t.Fatalf("未知渠道类型返回 %T, want nil", adapter)
+	// 没有出厂适配器的类型仍然出不了准备（既有 "unsupported channel type" 准入不变）。
+	unknown := channel
+	unknown.Type = outbound.OutboundType(99)
+	if _, err := prepareProbeOutboundForTest(t, &unknown, embeddingTestEndpointName, "doubao-embedding"); err == nil {
+		t.Fatalf("未知渠道类型必须准备失败")
 	}
 }
 
@@ -108,21 +123,14 @@ func TestNewProbeSenderGateUsesCapabilityBit(t *testing.T) {
 	}
 }
 
-// 端到端形态证据：chat 型渠道 + 嵌入端点，选出来的适配器构建出的 body 只有嵌入字段。
+// 端到端形态证据：chat 型渠道 + 嵌入端点，共用准备构建出的 body 只有嵌入字段。
 func TestEmbeddingEndpointOnCapabilityChannelBuildsEmbeddingBody(t *testing.T) {
 	channel := capabilityEmbeddingChannel()
-	runner := &modelRunner{request: dbmodel.ModelTestRequest{
-		Endpoint: embeddingTestEndpointName,
-		Prompt:   "请只回答算式结果，不要解释：1 + 1 = ?",
-	}}
-	internalRequest := runner.internalRequest("doubao-embedding")
-	adapter := modelTestOutboundAdapter(channel.Type, runner.request.Endpoint)
-
-	outboundRequest, err := adapter.TransformRequest(context.Background(), internalRequest, modelTestOutboundBaseURL(&channel, internalRequest), "sk-test")
+	prepared, err := prepareProbeOutboundForTest(t, &channel, embeddingTestEndpointName, "doubao-embedding")
 	if err != nil {
-		t.Fatalf("TransformRequest: %v", err)
+		t.Fatalf("prepare probe outbound: %v", err)
 	}
-	body, err := io.ReadAll(outboundRequest.Body)
+	body, err := io.ReadAll(prepared.Request.Body)
 	if err != nil {
 		t.Fatalf("read body: %v", err)
 	}
@@ -317,28 +325,25 @@ func TestRunChannelGateUsesCapabilityBit(t *testing.T) {
 	}
 }
 
-// 检测与真实转发同一条链路：渠道配了 openai_embeddings_path 时，检测的 base url
-// 必须与 relay 的 outboundBaseURL 一致。
+// 检测与真实转发同一条链路：渠道配了 openai_embeddings_path 时，检测请求真正落的
+// 地址必须与 relay 的 channelOutboundBaseURL 一致（U3 第 2 片起就是生产同一份实现）。
 func TestModelTestOutboundBaseURLUsesEmbeddingsPath(t *testing.T) {
 	channel := capabilityEmbeddingChannel()
 	channel.OpenAIEmbeddingsPath = "/embeddings"
-	embeddingRequest := &transformermodel.InternalLLMRequest{
-		Model:          "doubao-embedding",
-		EmbeddingInput: &transformermodel.EmbeddingInput{},
-		RawAPIFormat:   transformermodel.APIFormatOpenAIEmbedding,
+
+	prepared, err := prepareProbeOutboundForTest(t, &channel, embeddingTestEndpointName, "doubao-embedding")
+	if err != nil {
+		t.Fatalf("嵌入请求准备失败: %v", err)
 	}
-	if got, want := modelTestOutboundBaseURL(&channel, embeddingRequest), "https://ark.example.com/api/v3/embeddings"; got != want {
-		t.Fatalf("嵌入请求的检测 base url = %q, want %q", got, want)
+	if got, want := prepared.Request.URL.String(), "https://ark.example.com/api/v3/embeddings"; got != want {
+		t.Fatalf("嵌入请求的检测地址 = %q, want %q", got, want)
 	}
 
-	prompt := "hi"
-	chatRequest := &transformermodel.InternalLLMRequest{Model: "doubao-pro"}
-	chatRequest.Messages = []transformermodel.Message{{
-		Role:    "user",
-		Content: transformermodel.MessageContent{Content: &prompt},
-	}}
-	chatRequest.RawAPIFormat = transformermodel.APIFormatOpenAIChatCompletion
-	if got, want := modelTestOutboundBaseURL(&channel, chatRequest), "https://ark.example.com/api/v3"; got != want {
-		t.Fatalf("chat 请求的检测 base url = %q, want %q", got, want)
+	chat, err := prepareProbeOutboundForTest(t, &channel, "openai_chat", "doubao-pro")
+	if err != nil {
+		t.Fatalf("chat 请求准备失败: %v", err)
+	}
+	if got, want := chat.Request.URL.String(), "https://ark.example.com/api/v3"; !strings.HasPrefix(got, want) {
+		t.Fatalf("chat 请求的检测 base url 不是 %q: %q", want, got)
 	}
 }
