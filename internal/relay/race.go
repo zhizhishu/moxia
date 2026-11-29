@@ -921,10 +921,6 @@ func runRaceContenders(
 				OutputTokens: winnerRA.metrics.Stats.OutputToken,
 				Stream:       internalRequestPrefersStream(winnerRA.internalRequest),
 			})
-			op.StatsChannelUpdate(winner.channel.ID, dbmodel.StatsMetrics{
-				WaitTime:       span.Duration().Milliseconds(),
-				RequestSuccess: 1,
-			})
 			balancer.RecordSuccessScoped(winner.channel.ID, winnerRA.usedKey.ID, winner.runtimeModel, endpoint, winner.capabilityKey)
 			if winnerRA.stickyEnabled {
 				balancer.SetStickyWithSessionKey(winnerRA.apiKeyID, winnerRA.requestModel, winnerRA.clientSessionKey, winner.channel.ID, winnerRA.usedKey.ID)
