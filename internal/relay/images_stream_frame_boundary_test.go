@@ -13,7 +13,7 @@ func TestImagesSSETruncatedLargeDataEventIsNotDelivered(t *testing.T) {
 	upstream := &http.Response{
 		StatusCode: http.StatusOK,
 		Header:     http.Header{"Content-Type": {"text/event-stream"}},
-		Body:       io.NopCloser(strings.NewReader(start + strings.Repeat("A", imagesSSEFrameFlushBytes) + "\n")),
+		Body:       io.NopCloser(strings.NewReader(start + strings.Repeat("A", imagesSSEFrameFlushBytes()) + "\n")),
 	}
 	defer upstream.Body.Close()
 
@@ -25,3 +25,4 @@ func TestImagesSSETruncatedLargeDataEventIsNotDelivered(t *testing.T) {
 		t.Error("unclosed image data event was delivered to the client")
 	}
 }
+
