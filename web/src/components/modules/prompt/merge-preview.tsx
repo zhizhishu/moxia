@@ -122,7 +122,11 @@ export function MergePreview({
 
     return (
         <div className="grid content-start gap-3">
-            <section aria-label="预览条件" className="rounded-3xl border border-border bg-card p-4 sm:p-5">
+            {/* 面板首行一句说明：这里算的是本地合并结果，不发上游请求 */}
+            <p className="text-sm leading-5 text-muted-foreground">
+                本地合并预览：按下面这组条件当场算这次会加哪几条、模型最后看到什么；不发上游请求，也不会调用模型。
+            </p>
+            <section aria-label="预览条件" className="rounded-2xl border border-border/70 bg-card p-4">
                 <div className="flex flex-wrap items-end gap-3">
                     <label className="grid min-w-0 gap-1 text-xs text-muted-foreground">
                         方案
@@ -179,7 +183,7 @@ export function MergePreview({
                             ))}
                         </div>
                     </div>
-                    <span className="text-xs text-muted-foreground sm:ml-auto">在这里查看合并效果，不会调用模型</span>
+                    <span className="text-xs text-muted-foreground sm:ml-auto">改哪一项都会立刻重算</span>
                 </div>
                 <label className="mt-3 grid gap-1 text-xs text-muted-foreground">
                     客户端示例（可选）
@@ -194,21 +198,21 @@ export function MergePreview({
             </section>
 
             {loading ? (
-                <section className="flex justify-center rounded-3xl border border-border bg-card py-10 text-muted-foreground">
+                <section className="flex justify-center rounded-2xl border border-border/70 bg-card py-10 text-muted-foreground">
                     <Loader2 className="size-5 animate-spin" />
                 </section>
             ) : error ? (
-                <section role="alert" className="rounded-3xl border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive sm:p-5">
+                <section role="alert" className="rounded-2xl border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">
                     预览没算出来：{error}
                 </section>
             ) : view === null ? (
-                <section className="flex items-center justify-center gap-2 rounded-3xl border border-border bg-card py-10 text-sm text-muted-foreground">
+                <section className="flex items-center justify-center gap-2 rounded-2xl border border-border/70 bg-card py-10 text-sm text-muted-foreground">
                     <Loader2 className="size-4 animate-spin" />
                     正在按这些条件算…
                 </section>
             ) : (
                 <div className={cn('grid items-start gap-3 transition-opacity lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]', stale && 'opacity-60')}>
-                    <section aria-label="命中结论" className="min-w-0 rounded-3xl border border-border bg-card p-4 sm:p-5">
+                    <section aria-label="命中结论" className="min-w-0 rounded-2xl border border-border/70 bg-card p-4">
                         <div className="flex items-center justify-between gap-2">
                             <h3 className="text-sm font-semibold">这次会加哪几条</h3>
                             {stale ? <span className="text-xs text-muted-foreground">正在重算…</span> : null}
@@ -240,7 +244,7 @@ export function MergePreview({
                         </ul>
                     </section>
 
-                    <section aria-label="最终系统提示词" className="min-w-0 rounded-3xl border border-border bg-card p-4 sm:p-5">
+                    <section aria-label="最终系统提示词" className="min-w-0 rounded-2xl border border-border/70 bg-card p-4">
                         <h3 className="text-sm font-semibold">模型最后看到的系统提示词</h3>
                         <div className="mt-3 grid content-start gap-2">
                             {view.segments.map((seg, index) => {

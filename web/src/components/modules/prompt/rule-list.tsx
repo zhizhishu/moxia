@@ -1,7 +1,7 @@
 'use client';
 
-import { useMemo, useState } from 'react';
-import { ArrowDown, ArrowUp, ChevronRight, Eye, Loader2, Plus, Search, Siren, X } from 'lucide-react';
+import { useMemo, useState, type ReactNode } from 'react';
+import { ArrowDown, ArrowUp, ChevronRight, Loader2, Plus, Search, X } from 'lucide-react';
 import type { PromptRule } from '@/api/endpoints/prompt-rule';
 import { Switch } from '@/components/ui/switch';
 import { useRelTime } from '@/components/modules/user/components/shared';
@@ -10,11 +10,13 @@ import { InfoTip } from '../dashboard/parts';
 import { cn } from '@/lib/utils';
 import { matchesRuleSearch, promptRuleCanMove, promptRuleOrdered, promptRuleScopeTags } from './rule-model';
 
-// 提示词规则表（稿 03）：整页只有这一张白卡——
-// 卡顶一行：左 灰色分段 tabs（全部 / 已启用 / 已关闭）· 搜索 · 右 outline 小按钮（合并预览 / 破甲实验 / 新建规则）；
+// 提示词页唯一那张主卡（稿 03 / ui-polish-1129-plan）：
+// 卡顶一行：左 灰底工作区分段（规则 N / 合并预览 / 破甲实验，三个面板都可见）· 搜索 · 右 outline「新建规则」；
+// 第二行：「全部 / 已启用 / 已关闭」状态筛选紧邻列表（手机落在搜索下方）；
 // 卡中通栏表格，行点击进居中弹窗编辑；卡底一行：条数 + 叠加顺序说明。
 // 全页只有这一个空态位（表里一行字），不再另开空态卡片。
 // 字号层级 / 留白 / 表格密度对齐用户页那张表（表头 40 高、单元格 px-3 py-3）；绿色实心只留给弹窗的「保存」。
+// 手机（<768px）照用户页移动列表：一张卡一条规则，首行名字 + 状态，中间范围 / 位置 / 更新时间，末行原操作。
 
 const th = 'h-10 px-3 text-left align-middle text-xs font-medium whitespace-nowrap text-muted-foreground';
 const td = 'px-3 py-3 align-middle';
@@ -30,6 +32,27 @@ const TAG_STYLES: Record<string, string> = {
 export function promptRuleUpdatedUnix(rule: PromptRule): number {
     const ts = rule.updated_at ? new Date(rule.updated_at).getTime() : NaN;
     return Number.isFinite(ts) ? Math.floor(ts / 1000) : 0;
+}
+
+/** 主卡卡顶那行：工作区分段靠左（三个面板都可见），右边放本面板的操作，第三块是紧邻列表的第二行。 */
+export function PanelCardHead({ tabs, actions, second }: {
+    /** 工作区分段（规则 / 合并预览 / 破甲实验）：由页面统一生成，三个面板用同一个。 */
+    tabs: ReactNode;
+    /** 本面板的操作（规则面板 = 搜索 + 新建规则）。 */
+    actions?: ReactNode;
+    /** 第二行：规则面板的状态筛选（手机落在搜索下方）。 */
+    second?: ReactNode;
+}) {
+    return (
+        <div className="border-b border-border/70">
+            <div className={cn('flex flex-wrap items-center gap-2 px-3 pt-3 sm:px-4 sm:pt-4', second ? 'pb-2' : 'pb-3 sm:pb-4')}>
+                <div className="min-w-0 max-w-full">{tabs}</div>
+                <div className="min-w-0 flex-1" />
+                {actions}
+            </div>
+            {second ? <div className="flex flex-wrap items-center gap-2 px-3 pb-3 sm:px-4">{second}</div> : null}
+        </div>
+    );
 }
 
 type StatusFilter = 'all' | 'on' | 'off';
@@ -62,6 +85,26 @@ function SegTabs({ value, onChange, counts }: {
                     <span className="text-xs tabular-nums text-muted-foreground">{option.count}</span>
                 </button>
             ))}
+        </div>
+    );
+}
+
+/** 范围 / 位置 / 更新时间这一串小字：表格行和手机卡共用，免得两处写两套。 */
+function RuleMeta({ rule, planNames, channelNames, nowSec, className }: {
+    rule: PromptRule;
+    planNames: Map<number, string>;
+    channelNames: Map<number, string>;
+    nowSec: number;
+    className?: string;
+}) {
+    const rel = useRelTime();
+    const updated = promptRuleUpdatedUnix(rule);
+    return (
+        <div className={cn('flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground', className)}>
+            <span className="min-w-0 break-words">{promptRuleScopeTags(rule, planNames, channelNames).map((tag) => tag.label).join(' · ') || '—'}</span>
+            <span aria-hidden>·</span>
+            <span className="shrink-0">{rule.position === 'after' ? '放在后面' : '放在前面'}</span>
+            <span className="ml-auto shrink-0 tabular-nums">{updated > 0 ? rel(updated, nowSec) : '—'}</span>
         </div>
     );
 }
@@ -175,6 +218,86 @@ function RuleRow({ rule, selected, hasDraft, canMoveUp, canMoveDown, moveDisable
     );
 }
 
+/** 手机：一条规则一张卡（照用户页移动列表的密度）。点卡片打开居中弹窗编辑。 */
+function RuleMobileCard({ rule, hasDraft, canMoveUp, canMoveDown, moveDisabled, onOpen, onToggle, onMove, togglePending, planNames, channelNames, nowSec }: {
+    rule: PromptRule;
+    hasDraft: boolean;
+    canMoveUp: boolean;
+    canMoveDown: boolean;
+    moveDisabled: boolean;
+    onOpen: () => void;
+    onToggle: (enabled: boolean) => void;
+    onMove: (direction: 'up' | 'down') => void;
+    togglePending: boolean;
+    planNames: Map<number, string>;
+    channelNames: Map<number, string>;
+    nowSec: number;
+}) {
+    const preview = rule.text.trim();
+    return (
+        <div
+            data-rule-card={rule.id}
+            role="button"
+            tabIndex={0}
+            aria-label={`编辑规则 ${rule.name}`}
+            onClick={onOpen}
+            onKeyDown={(event) => {
+                if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    onOpen();
+                }
+            }}
+            className={cn('rounded-2xl border border-border bg-card px-3 py-2.5', !rule.enabled && 'opacity-80')}
+        >
+            <div className="flex min-w-0 items-center gap-2">
+                <span className={cn('min-w-0 flex-1 truncate text-sm font-medium', !rule.enabled && 'text-muted-foreground')} title={rule.name}>{rule.name}</span>
+                {hasDraft ? <Pill tone="warn" className="shrink-0">未保存</Pill> : null}
+                <span className="shrink-0">{rule.enabled ? <Pill tone="ok">启用</Pill> : <Pill tone="off">已关闭</Pill>}</span>
+            </div>
+            {preview ? (
+                <p className={cn('mt-1 truncate text-xs', rule.enabled ? 'text-muted-foreground' : 'text-muted-foreground/60')} title={preview}>{preview}</p>
+            ) : (
+                <p className="mt-1 truncate text-xs text-muted-foreground/50">（还没写内容）</p>
+            )}
+            <RuleMeta rule={rule} planNames={planNames} channelNames={channelNames} nowSec={nowSec} className="mt-1.5" />
+            <div className="mt-2 flex items-center gap-1" onClick={(event) => event.stopPropagation()}>
+                <label className="flex min-h-11 cursor-pointer items-center" title={rule.enabled ? '点开关关闭后请求原样转发' : '打开后按位置加进系统提示词'}>
+                    <Switch
+                        checked={rule.enabled}
+                        disabled={togglePending}
+                        onCheckedChange={onToggle}
+                        aria-label={`${rule.enabled ? '关闭' : '启用'}规则 ${rule.name}`}
+                    />
+                </label>
+                <button
+                    type="button"
+                    onClick={() => onMove('up')}
+                    disabled={!canMoveUp || moveDisabled}
+                    aria-label={`把规则 ${rule.name} 往前挪`}
+                    title={!canMoveUp ? '上面没有同类规则了' : moveDisabled ? '清空搜索和筛选后才能调顺序' : '和上面同类规则换位置'}
+                    className="inline-flex size-11 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-30"
+                >
+                    <ArrowUp className="size-4" />
+                </button>
+                <button
+                    type="button"
+                    onClick={() => onMove('down')}
+                    disabled={!canMoveDown || moveDisabled}
+                    aria-label={`把规则 ${rule.name} 往后挪`}
+                    title={!canMoveDown ? '下面没有同类规则了' : moveDisabled ? '清空搜索和筛选后才能调顺序' : '和下面同类规则换位置'}
+                    className="inline-flex size-11 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-30"
+                >
+                    <ArrowDown className="size-4" />
+                </button>
+                <button type="button" onClick={onOpen} className={cn(btn, 'ml-auto h-11 px-2.5')}>
+                    编辑
+                    <ChevronRight className="size-4" />
+                </button>
+            </div>
+        </div>
+    );
+}
+
 export function RuleList({
     rules,
     loading,
@@ -186,8 +309,7 @@ export function RuleList({
     onToggle,
     onMove,
     reorderPending,
-    onPreview,
-    onRedteam,
+    tabs,
     planNames,
     channelNames,
 }: {
@@ -202,9 +324,8 @@ export function RuleList({
     onToggle: (rule: PromptRule, enabled: boolean) => void;
     onMove: (rule: PromptRule, direction: 'up' | 'down') => void;
     reorderPending: boolean;
-    /** 顶行的两个 outline 小按钮：切到合并预览 / 破甲实验（两个面板常驻挂载，切走不丢状态）。 */
-    onPreview: () => void;
-    onRedteam: () => void;
+    /** 卡顶的工作区分段（规则 N / 合并预览 / 破甲实验）：由页面统一生成，三个面板共用同一个。 */
+    tabs: ReactNode;
     planNames: Map<number, string>;
     channelNames: Map<number, string>;
 }) {
@@ -225,104 +346,94 @@ export function RuleList({
     const visible = useMemo(() => promptRuleOrdered(filtered), [filtered]);
     // 有搜索/筛选时表里不是全量，上移下移会跳过看不见的规则，所以先禁用并说明原因。
     const moveDisabled = query.trim() !== '' || status !== 'all' || reorderPending;
+    // 整张卡只有一个状态位：先加载，再空表 / 无匹配，最后才是表格（手机是叠排卡片）。
+    const emptyText = rules.length === 0 ? '还没有提示词规则' : '没有符合条件的规则';
+    const rowProps = (rule: PromptRule) => ({
+        rule,
+        hasDraft: dirtyKeys.has(String(rule.id)),
+        canMoveUp: promptRuleCanMove(rules, rule.id, 'up'),
+        canMoveDown: promptRuleCanMove(rules, rule.id, 'down'),
+        moveDisabled,
+        onOpen: () => onSelect(String(rule.id)),
+        onToggle: (enabled: boolean) => onToggle(rule, enabled),
+        onMove: (direction: 'up' | 'down') => onMove(rule, direction),
+        togglePending: togglePendingId === rule.id,
+        planNames,
+        channelNames,
+        nowSec,
+    });
 
     return (
         <section aria-label="规则列表" className="rounded-3xl border border-border bg-card">
-            <div className="flex flex-wrap items-center gap-2 border-b border-border/70 p-4">
-                <SegTabs value={status} onChange={setStatus} counts={counts} />
-                <div className="min-w-0 flex-1" />
-                <label className="relative min-w-0 max-sm:w-full sm:w-56">
-                    <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-                    <input
-                        value={query}
-                        onChange={(event) => setQuery(event.target.value)}
-                        placeholder="搜名字或内容"
-                        aria-label="搜索规则"
-                        className="h-9 w-full rounded-xl border border-input bg-background pl-9 pr-9 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring max-sm:h-11"
-                    />
-                    {query ? (
-                        <button
-                            type="button"
-                            aria-label="清空搜索"
-                            onClick={() => setQuery('')}
-                            className="absolute right-1 top-1/2 inline-flex size-7 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground hover:text-foreground max-sm:size-11"
-                        >
-                            <X className="size-4" />
+            <PanelCardHead
+                tabs={tabs}
+                actions={(
+                    <>
+                        <label className="relative min-w-0 max-sm:w-full sm:w-56">
+                            <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+                            <input
+                                value={query}
+                                onChange={(event) => setQuery(event.target.value)}
+                                placeholder="搜名字或内容"
+                                aria-label="搜索规则"
+                                className="h-9 w-full rounded-xl border border-input bg-background pr-9 pl-9 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring max-sm:h-11"
+                            />
+                            {query ? (
+                                <button
+                                    type="button"
+                                    aria-label="清空搜索"
+                                    onClick={() => setQuery('')}
+                                    className="absolute top-1/2 right-1 inline-flex size-7 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground hover:text-foreground max-sm:size-11"
+                                >
+                                    <X className="size-4" />
+                                </button>
+                            ) : null}
+                        </label>
+                        <button type="button" className={cn(btn, 'shrink-0 max-sm:h-11')} onClick={onNew}>
+                            <Plus className="size-4" />
+                            新建规则
                         </button>
-                    ) : null}
-                </label>
-                <button type="button" className={cn(btn, 'shrink-0 max-sm:h-11')} onClick={onPreview}>
-                    <Eye className="size-4" />
-                    合并预览
-                </button>
-                <button type="button" className={cn(btn, 'shrink-0 max-sm:h-11')} onClick={onRedteam}>
-                    <Siren className="size-4" />
-                    破甲实验
-                </button>
-                <button type="button" className={cn(btn, 'shrink-0 max-sm:h-11')} onClick={onNew}>
-                    <Plus className="size-4" />
-                    新建规则
-                </button>
-            </div>
+                    </>
+                )}
+                second={<SegTabs value={status} onChange={setStatus} counts={counts} />}
+            />
 
-            <div className="w-full overflow-x-auto">
-                <table className="w-full min-w-[52rem] text-sm">
-                    <thead>
-                        <tr className="border-b border-border/70">
-                            <th className={th}>规则</th>
-                            <th className={cn(th, 'w-[72px]')}>放在</th>
-                            <th className={th}>作用范围</th>
-                            <th className={cn(th, 'w-[80px]')}>状态</th>
-                            <th className={cn(th, 'w-[104px]')}>更新</th>
-                            <th className={cn(th, 'w-[132px] text-right')}><span className="sr-only">操作</span></th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {loading ? (
-                            <tr>
-                                <td colSpan={6} className="py-12 text-center text-muted-foreground">
-                                    <Loader2 className="mx-auto size-5 animate-spin" />
-                                </td>
-                            </tr>
-                        ) : visible.length === 0 ? (
-                            <tr>
-                                <td colSpan={6} className="px-3 py-12 text-center text-sm text-muted-foreground">
-                                    {rules.length === 0 ? (
-                                        <span className="inline-flex flex-col items-center gap-3">
-                                            <span>还没有规则。新建一条，写好内容，选好作用范围再保存。</span>
-                                            <button type="button" className={btn} onClick={onNew}>
-                                                <Plus className="size-4" />
-                                                新建规则
-                                            </button>
-                                        </span>
-                                    ) : (
-                                        '没有符合条件的规则'
-                                    )}
-                                </td>
-                            </tr>
-                        ) : (
-                            visible.map((rule) => (
-                                <RuleRow
-                                    key={rule.id}
-                                    rule={rule}
-                                    selected={selectedKey === String(rule.id)}
-                                    hasDraft={dirtyKeys.has(String(rule.id))}
-                                    canMoveUp={promptRuleCanMove(rules, rule.id, 'up')}
-                                    canMoveDown={promptRuleCanMove(rules, rule.id, 'down')}
-                                    moveDisabled={moveDisabled}
-                                    onOpen={() => onSelect(String(rule.id))}
-                                    onToggle={(enabled) => onToggle(rule, enabled)}
-                                    onMove={(direction) => onMove(rule, direction)}
-                                    togglePending={togglePendingId === rule.id}
-                                    planNames={planNames}
-                                    channelNames={channelNames}
-                                    nowSec={nowSec}
-                                />
-                            ))
-                        )}
-                    </tbody>
-                </table>
-            </div>
+            {loading ? (
+                <div className="flex justify-center py-12 text-muted-foreground">
+                    <Loader2 className="size-5 animate-spin" />
+                </div>
+            ) : visible.length === 0 ? (
+                <div className="px-3 py-12 text-center text-sm text-muted-foreground">{emptyText}</div>
+            ) : (
+                <>
+                    {/* 桌面：通栏表格，操作靠右 */}
+                    <div className="hidden w-full overflow-x-auto md:block">
+                        <table className="w-full min-w-[52rem] text-sm">
+                            <thead>
+                                <tr className="border-b border-border/70">
+                                    <th className={th}>规则</th>
+                                    <th className={cn(th, 'w-[72px]')}>放在</th>
+                                    <th className={th}>作用范围</th>
+                                    <th className={cn(th, 'w-[80px]')}>状态</th>
+                                    <th className={cn(th, 'w-[104px]')}>更新</th>
+                                    <th className={cn(th, 'w-[132px] text-right')}><span className="sr-only">操作</span></th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {visible.map((rule) => (
+                                    <RuleRow key={rule.id} {...rowProps(rule)} selected={selectedKey === String(rule.id)} />
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                    {/* 手机：一条规则一张卡，密度同用户页移动列表 */}
+                    <div className="space-y-2.5 p-3 md:hidden">
+                        {visible.map((rule) => (
+                            <RuleMobileCard key={rule.id} {...rowProps(rule)} />
+                        ))}
+                    </div>
+                </>
+            )}
 
             <div className="flex flex-wrap items-center gap-2 border-t border-border/70 px-4 py-2.5 text-xs text-muted-foreground">
                 <span>共 {rules.length} 条 · {counts.on} 条启用</span>

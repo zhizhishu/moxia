@@ -446,9 +446,12 @@ export function RuleEditor({
                         </div>
 
                         {coRules.length ? (
-                            <div className="mt-2 text-xs leading-5 text-muted-foreground">
-                                和另外 {coRules.length} 条规则会同时生效：
-                                <ul className="mt-0.5 leading-5">
+                            // 对照信息默认收起，但入口一直在（展开看会和哪几条一起生效）。
+                            <details className="mt-2 text-xs leading-5 text-muted-foreground">
+                                <summary className="cursor-pointer py-1 outline-none select-none focus-visible:ring-2 focus-visible:ring-ring max-sm:min-h-11">
+                                    和另外 {coRules.length} 条规则会同时生效（展开对照）
+                                </summary>
+                                <ul className="mt-1 leading-5">
                                     {coRules.map((co) => (
                                         <li key={co.id} className="min-w-0">
                                             <span className="font-medium text-foreground">「{co.name}」</span>
@@ -456,14 +459,14 @@ export function RuleEditor({
                                         </li>
                                     ))}
                                 </ul>
-                            </div>
+                            </details>
                         ) : (
                             <div className="mt-2 text-xs leading-5 text-muted-foreground">和其它规则不会同时命中同一个请求。</div>
                         )}
                     </div>
                 </div>
 
-                <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border bg-card px-4 py-3 sm:px-5">
+                <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border bg-card px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:px-5 sm:pb-3">
                     <Button
                         type="button"
                         size="sm"
