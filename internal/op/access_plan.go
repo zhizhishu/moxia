@@ -387,12 +387,11 @@ func AccessPlanSelect(apiKeyID int, headerPlan string, ctx context.Context) (*mo
 		return nil, err
 	}
 	normalizedHeader := normalizeAccessPlanSlug(headerPlan)
-	bindings, hasBindings := apiKeyAccessPlanCache.Get(apiKeyID)
-	if apiKeyID > 0 && !hasBindings {
-		if err := APIKeyAccessPlanBindDefaultIfEmpty(apiKeyID, ctx); err != nil {
-			return nil, err
-		}
-		bindings, hasBindings = apiKeyAccessPlanCache.Get(apiKeyID)
+	// 选档是**读路径**：这里绝不补绑、不改写任何 Key 绑定。没有绑定的 Key 只按「主人主档」
+	// 只读推导（跟随模式本该物化出来的那一条），推导结果不写回库里。
+	bindings, hasBindings, err := keyPlanBindings(apiKeyID, ctx)
+	if err != nil {
+		return nil, err
 	}
 	bindings = enabledBindings(bindings)
 
@@ -923,6 +922,11 @@ func accessPlansForAPIKeyRoutes(apiKeyID int, ctx context.Context) ([]model.Acce
 		bindings, hasBindings = apiKeyAccessPlanCache.Get(apiKeyID)
 	}
 	if !hasBindings {
+		// 未指派用户（主人没有任何授权、也没有确认主档）：不拿站点默认或全档冒充授权。
+		// 无主 Key（user_id = 0 的历史夹具）保持原样。
+		if ownerHasNoAccessPlan(apiKeyID, ctx) {
+			return nil, nil
+		}
 		return enabledAccessPlans(), nil
 	}
 
@@ -1367,6 +1371,7 @@ func APIKeyAccessPlanBindDefaultIfEmpty(apiKeyID int, ctx context.Context) error
 	}
 	plan, err := accessPlanDefaultForUser(apiKey.UserID, ctx)
 	if err != nil || plan == nil {
+		// 主人没有确认的主档（未指派 / 待确认）：不物化绑定，也不拿站点默认冒充授权。
 		return err
 	}
 	row := model.APIKeyAccessPlan{
@@ -1391,28 +1396,99 @@ func apiKeyForAccessPlanBinding(apiKeyID int, ctx context.Context) (model.APIKey
 	return apiKey, nil
 }
 
+// keyPlanBindings 是这把 Key **真正生效**的方案绑定，纯读，绝不写库。
+//
+// 顺序：
+//  1. Key 自己的绑定（存在且非空）——显式绑定与已物化的跟随绑定都走这条；
+//  2. 主人已确认的唯一主档——空绑定的 Key（迁移前的遗留、手工导入）按主人授权只读推导；
+//  3. 主人没有任何绑定 / 主档待确认——返回 (nil, true)：有主人但没有可用主档，
+//     选档不能拿站点默认去冒充授权（第 2 笔的严格路由在这里回 403）；
+//  4. 无主 Key（user_id = 0，历史夹具）按站点默认推导，仅为保持存量行为。
+//
+// hasBindings=false 只表示「这把 Key 不属于任何档案体系」（apiKeyID <= 0 的内部直调），
+// 调用方按无 Key 语义处理。
+func keyPlanBindings(apiKeyID int, ctx context.Context) ([]model.APIKeyAccessPlan, bool, error) {
+	if apiKeyID <= 0 {
+		return nil, false, nil
+	}
+	if bindings, ok := apiKeyAccessPlanCache.Get(apiKeyID); ok && len(bindings) > 0 {
+		return bindings, true, nil
+	}
+	apiKey, err := apiKeyForAccessPlanBinding(apiKeyID, ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	if apiKey.UserID > 0 {
+		if master, ok := userMasterPlanID(apiKey.UserID); ok {
+			return []model.APIKeyAccessPlan{{
+				APIKeyID:     apiKeyID,
+				AccessPlanID: master,
+				IsDefault:    true,
+			}}, true, nil
+		}
+		return nil, true, nil
+	}
+	if plan, err := accessPlanDefault(ctx); err == nil && plan != nil {
+		return []model.APIKeyAccessPlan{{
+			APIKeyID:     apiKeyID,
+			AccessPlanID: plan.ID,
+			IsDefault:    true,
+		}}, true, nil
+	}
+	return nil, false, nil
+}
+
+// ownerHasNoAccessPlan 报告这把 Key 的主人存在、但一张授权都没有（未指派注册）。
+// 无主 Key（user_id = 0）与查不到的 Key 都返回 false：保持存量行为，由调用方按原样处理。
+func ownerHasNoAccessPlan(apiKeyID int, ctx context.Context) bool {
+	apiKey, err := apiKeyForAccessPlanBinding(apiKeyID, ctx)
+	if err != nil || apiKey.UserID <= 0 {
+		return false
+	}
+	bindings, ok := userAccessPlanCache.Get(apiKey.UserID)
+	return !ok || len(bindings) == 0
+}
+
+// userMasterPlanID 只认「唯一且启用」的默认标记（主档），不按 ID 顺序猜。
+// 多个默认、默认指向停用/不存在的方案一律当「待确认」（ok=false）。
+// 调用方必须已加载方案缓存。
+func userMasterPlanID(userID int) (int, bool) {
+	if userID <= 0 {
+		return 0, false
+	}
+	bindings, ok := userAccessPlanCache.Get(userID)
+	if !ok || len(bindings) == 0 {
+		return 0, false
+	}
+	master := 0
+	for _, binding := range bindings {
+		if !binding.IsDefault {
+			continue
+		}
+		plan, ok := accessPlanCache.Get(binding.AccessPlanID)
+		if !ok || !plan.Enabled || master != 0 {
+			return 0, false
+		}
+		master = binding.AccessPlanID
+	}
+	return master, master != 0
+}
+
 func accessPlanDefaultForUser(userID int, ctx context.Context) (*model.AccessPlan, error) {
 	if err := ensureAccessPlanCache(ctx); err != nil {
 		return nil, err
 	}
 	if userID > 0 {
-		bindings, ok := userAccessPlanCache.Get(userID)
-		if ok {
-			bindings = enabledUserBindings(bindings)
-			if len(bindings) == 0 {
-				return nil, fmt.Errorf("no access plan is available for this user")
-			}
-			sort.Slice(bindings, func(i, j int) bool {
-				if bindings[i].IsDefault != bindings[j].IsDefault {
-					return bindings[i].IsDefault
-				}
-				return bindings[i].AccessPlanID < bindings[j].AccessPlanID
-			})
-			plan, ok := accessPlanCache.Get(bindings[0].AccessPlanID)
-			if ok && plan.Enabled {
-				return copyAccessPlan(plan), nil
-			}
+		// 主档只认唯一默认标记：绑定集里「Id 最小」或「站点默认」都不算这个人的档。
+		// 没有确认的主档（未指派 / 待确认）就返回 nil，由调用方按「无档」处理。
+		master, ok := userMasterPlanID(userID)
+		if !ok {
+			return nil, nil
 		}
+		if plan, ok := accessPlanCache.Get(master); ok && plan.Enabled {
+			return copyAccessPlan(plan), nil
+		}
+		return nil, nil
 	}
 	return accessPlanDefault(ctx)
 }
