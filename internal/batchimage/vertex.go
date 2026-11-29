@@ -906,6 +906,10 @@ func (r *vertexCombinedReader) Close() error {
 }
 
 // openObject 打开一个 GCS 对象（media 下载）。
+//
+// 【不认票】这一跳属于 OpenResult 已经认下的那一张票（换 token、列前缀、逐分片下载
+// 全是一次结果读取的内部跳数）。在这里再 AdmitOperation 会让一次多分片读取吃掉好几
+// 份并发位与 RPM 名额，并发位=1 的渠道上还会被自己前一张票挡住。
 func (r *vertexCombinedReader) openObject(object string) (io.ReadCloser, error) {
 	endpoint := gcsBaseURL(r.settings.baseURL) + "/storage/v1/b/" + url.PathEscape(r.settings.bucket) +
 		"/o/" + url.PathEscape(object) + "?alt=media"

@@ -111,6 +111,13 @@ func (t *ChannelGateTicket) Release() {
 // 【为什么不等】批处理本来就是下一轮再来的模型，为一个名额在 worker 里阻塞几十秒
 // 只会把 4 个并发槽全堵住。渠道 ID 无效（假的/没绑定的上下文）时闸门不接管，
 // 返回一张什么都不做的票。
+//
+// 【这是**唯一**的占票点】一次 provider 操作（提交、轮询、撤单、打开结果）内部可能
+// 发好几跳 HTTP，但只在这里认一张票；调用方（content.go 的取图/撤单入口、handler、
+// worker）**不得**在它外面再占一张：两层各占一张时，并发位=1 的渠道上第二张必然被
+// 第一张自己挡住（channel_concurrency_limit），多分片读取与撤单会自我卡死，而且一次
+// 操作会吃掉渠道两份 RPM 名额。调用方想先确认闸有没有空位，用 content.go 里那道
+// 只检票、不占名额的 AcquireChannelTicket。
 func (c ChannelContext) AdmitOperation(ctx context.Context, estInputTokens int64) (*ChannelGateTicket, error) {
 	admission, reason := balancer.AdmitChannelGate(ctx, c.ChannelID, c.MaxConcurrent, c.RPMLimit, c.TPMLimit, estInputTokens, 0, nil)
 	if admission == nil {
