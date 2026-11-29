@@ -3022,7 +3022,8 @@
       "colDecisions": "决策",
       "colLocal": "本地",
       "colBlocked": "拦截",
-      "costZeroTip": "OpenAI 审查费用精确为 0；决策模型费用估算未实现——这个 0 不是估算值。"
+      "costZeroTip": "OpenAI 审查费用精确为 0；决策模型费用估算未实现——这个 0 不是估算值。",
+      "unestimated": "未估算"
     },
     "ruleDialog": {
       "createTitle": "新建审查规则",

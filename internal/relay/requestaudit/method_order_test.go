@@ -25,9 +25,9 @@ func (f *orderFixture) auditor() *Auditor {
 		f.openaiCalls++
 		return f.openaiResult, true, f.openaiErr
 	}
-	decisions := func(_ context.Context, sc SampleContext, qs []Question) (map[string]float64, error) {
+	decisions := func(_ context.Context, sc SampleContext, qs []Question) (map[string]float64, bool, error) {
 		f.decisionsCalls++
-		return f.decisionsOut, f.decisionsErr
+		return f.decisionsOut, true, f.decisionsErr
 	}
 	return NewAuditor(decisions, moderation)
 }

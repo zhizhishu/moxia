@@ -67,14 +67,14 @@ func testRules() []Rule {
 }
 
 func TestAuditBlockWarnAndBelowThreshold(t *testing.T) {
-	caller := func(_ context.Context, sc SampleContext, qs []Question) (map[string]float64, error) {
+	caller := func(_ context.Context, sc SampleContext, qs []Question) (map[string]float64, bool, error) {
 		if len(qs) != 2 {
 			t.Fatalf("questions = %d", len(qs))
 		}
 		if len(sc.Sample) == 0 {
 			t.Fatal("empty sample")
 		}
-		return map[string]float64{"block-rule": 0.9, "warn-rule": 0.6}, nil
+		return map[string]float64{"block-rule": 0.9, "warn-rule": 0.6}, true, nil
 	}
 	a := NewAuditor(caller, nil)
 	cfg := &Config{Enabled: true, Rules: testRules()}
@@ -83,8 +83,8 @@ func TestAuditBlockWarnAndBelowThreshold(t *testing.T) {
 		t.Fatalf("out = %+v", out)
 	}
 
-	caller2 := func(_ context.Context, sc SampleContext, qs []Question) (map[string]float64, error) {
-		return map[string]float64{"block-rule": 0.1}, nil
+	caller2 := func(_ context.Context, sc SampleContext, qs []Question) (map[string]float64, bool, error) {
+		return map[string]float64{"block-rule": 0.1}, true, nil
 	}
 	a2 := NewAuditor(caller2, nil)
 	out2 := a2.Audit(context.Background(), cfg, 68, "m", []byte("other-body"))
@@ -94,8 +94,8 @@ func TestAuditBlockWarnAndBelowThreshold(t *testing.T) {
 }
 
 func TestAuditFailOpenOnError(t *testing.T) {
-	a := NewAuditor(func(_ context.Context, sc SampleContext, qs []Question) (map[string]float64, error) {
-		return nil, errors.New("timeout")
+	a := NewAuditor(func(_ context.Context, sc SampleContext, qs []Question) (map[string]float64, bool, error) {
+		return nil, false, errors.New("timeout")
 	}, nil)
 	out := a.Audit(context.Background(), &Config{Enabled: true, Rules: testRules()}, 68, "m", []byte("x"))
 	if out.Audited || out.Blocked {
@@ -108,9 +108,9 @@ func TestAuditFailOpenOnError(t *testing.T) {
 
 func TestFingerprintCacheHitSkipsCaller(t *testing.T) {
 	calls := 0
-	a := NewAuditor(func(_ context.Context, sc SampleContext, qs []Question) (map[string]float64, error) {
+	a := NewAuditor(func(_ context.Context, sc SampleContext, qs []Question) (map[string]float64, bool, error) {
 		calls++
-		return map[string]float64{"block-rule": 0.1}, nil
+		return map[string]float64{"block-rule": 0.1}, true, nil
 	}, nil)
 	cfg := &Config{Enabled: true, Rules: testRules()}
 	body := []byte("same body")
@@ -126,9 +126,9 @@ func TestFingerprintCacheHitSkipsCaller(t *testing.T) {
 
 func TestFingerprintCacheExpiresAfter1h(t *testing.T) {
 	calls := 0
-	a := NewAuditor(func(_ context.Context, sc SampleContext, qs []Question) (map[string]float64, error) {
+	a := NewAuditor(func(_ context.Context, sc SampleContext, qs []Question) (map[string]float64, bool, error) {
 		calls++
-		return map[string]float64{"block-rule": 0.1}, nil
+		return map[string]float64{"block-rule": 0.1}, true, nil
 	}, nil)
 	now := time.Now()
 	a.now = func() time.Time { return now }

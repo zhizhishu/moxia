@@ -19,9 +19,9 @@ import (
 // auditCacheCallCounter 返回一个数调用次数的 caller 和它的计数指针。
 func auditCacheCallCounter() (DecisionsCaller, *int) {
 	calls := new(int)
-	return func(_ context.Context, _ SampleContext, _ []Question) (map[string]float64, error) {
+	return func(_ context.Context, _ SampleContext, _ []Question) (map[string]float64, bool, error) {
 		(*calls)++
-		return map[string]float64{"risk-rule": 0.1}, nil
+		return map[string]float64{"risk-rule": 0.1}, true, nil
 	}, calls
 }
 

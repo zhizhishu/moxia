@@ -440,6 +440,9 @@ func (c *fingerprintCache) put(key [32]byte, verdicts map[string]float64, now ti
 }
 
 type Finding struct {
+	// Method 标记这条命中来自哪个方法（local/openai/decisions）：记账按方法分列，
+	// 不能再让 local 与 decisions 共用全部非 openai 命中（Fusion 16:20 中-6）。
+	Method string `json:"method,omitempty"`
 	RuleID      string  `json:"rule_id"`
 	Name        string  `json:"name"`
 	Action      string  `json:"action"`
@@ -483,7 +486,7 @@ type Outcome struct {
 
 // DecisionsCaller 生产实现见 upstream.go（走渠道闸门/RPM/2 秒超时）；
 // 测试注入 mock，绝不发真实请求。
-type DecisionsCaller func(ctx context.Context, sc SampleContext, questions []Question) (map[string]float64, error)
+type DecisionsCaller func(ctx context.Context, sc SampleContext, questions []Question) (map[string]float64, bool, error)
 
 // SampleContext 导出以便 relay 层与测试注入 caller。
 type SampleContext struct {
@@ -567,7 +570,7 @@ func (a *Auditor) Audit(ctx context.Context, cfg *Config, channelID int, model s
 				continue
 			}
 			// 字面命中是确定事件不是概率：按 1.0 记，阈值恒过。
-			out.Findings = append(out.Findings, Finding{RuleID: r.ID, Name: r.Name, Action: r.Action, Probability: 1.0})
+			out.Findings = append(out.Findings, Finding{Method: MethodLocal, RuleID: r.ID, Name: r.Name, Action: r.Action, Probability: 1.0})
 			if r.Action == ActionBlock {
 				blocked = true
 			}
@@ -591,7 +594,10 @@ func (a *Auditor) Audit(ctx context.Context, cfg *Config, channelID int, model s
 			method.Reason = "no moderation caller"
 		} else {
 			method.ChannelID = cfg.OpenAI.ChannelID
-			result, called, err := a.moderation(ctx, cfg.OpenAI.ChannelID, cfg.OpenAI.Model, sample)
+			// OpenAI 吃全文可重读正文，不是决策模型的 24KB 采样（Fusion 16:20 高-2）：
+			// 截断 JSON 会被当纯文本送审、真图片根本没送出。结构化提取+上限在
+			// openai_moderation.go 内部做；sample 继续只喂本地规则与决策模型。
+			result, called, err := a.moderation(ctx, cfg.OpenAI.ChannelID, cfg.OpenAI.Model, body)
 			method.Called = called
 			switch {
 			case err != nil:
@@ -602,6 +608,10 @@ func (a *Auditor) Audit(ctx context.Context, cfg *Config, channelID int, model s
 				// 没打上游（没有调用数）但也绝不写 Audited=true 的通过假象。
 				method.Audited = false
 				method.Reason = "no auditable input (uncovered)"
+			case len(result.Categories) == 0 && len(result.CategoryScores) == 0:
+				// HTTP 200 但零类别零评分：等于没审（Fusion 16:20 中-4），不得记通过。
+				method.Audited = false
+				method.Reason = "empty moderation result (uncovered)"
 			default:
 				method.Audited = true
 				hits := evaluateModeration(result.Categories, result.CategoryScores, cfg.OpenAI.CategoryThresholds)
@@ -613,8 +623,19 @@ func (a *Auditor) Audit(ctx context.Context, cfg *Config, channelID int, model s
 						method.Uncovered = append(method.Uncovered, category)
 					}
 				}
+				if len(method.Uncovered) > 0 {
+					// uncovered 必须进库（Fusion 16:20 中-4）：拼进 Reason，记录行不再丢。
+					method.Reason = "uncovered categories: " + strings.Join(method.Uncovered, ",")
+					// 配置的类别全部没回分：此方法等于没审（Fusion 16:20 验收），
+					// 不能写 pass——verdict 落入 unaudited 行。
+					if len(method.Uncovered) == len(cfg.OpenAI.CategoryThresholds) {
+						method.Audited = false
+						method.Reason = "all configured categories uncovered: " + strings.Join(method.Uncovered, ",")
+					}
+				}
 				for _, category := range hits {
 					out.Findings = append(out.Findings, Finding{
+						Method:      MethodOpenAI,
 						RuleID:      "openai:" + category,
 						Name:        "OpenAI 审查 · " + category,
 						Action:      ActionBlock,
@@ -659,10 +680,10 @@ func (a *Auditor) Audit(ctx context.Context, cfg *Config, channelID int, model s
 			method.Audited = false
 			method.Reason = "no caller"
 		} else {
-			verdicts, err := a.caller(ctx, SampleContext{ChannelID: channelID, Sample: sample, Model: model}, buildQuestions(nlRules))
+			verdicts, called, err := a.caller(ctx, SampleContext{ChannelID: channelID, Sample: sample, Model: model}, buildQuestions(nlRules))
+			// caller 自报是否真正发出（Fusion 16:20 中-6）：超时/非 200 但已派发也计调用 1。
+			method.Called = called
 			if err != nil {
-				// decisions caller 的错误无法区分「没发出去」（渠道不可用）与「发了失败」，
-				// 从简不计调用（费用恒平台自担，调用数只影响统计）。
 				method.Audited = false
 				method.Reason = err.Error()
 			} else {
@@ -709,7 +730,7 @@ func applyVerdicts(out *Outcome, rules []Rule, verdicts map[string]float64) bool
 		if !ok || p < rule.Threshold {
 			continue
 		}
-		out.Findings = append(out.Findings, Finding{RuleID: id, Name: rule.Name, Action: rule.Action, Probability: p})
+		out.Findings = append(out.Findings, Finding{Method: MethodDecisions, RuleID: id, Name: rule.Name, Action: rule.Action, Probability: p})
 		if rule.Action == ActionBlock {
 			blocked = true
 		}

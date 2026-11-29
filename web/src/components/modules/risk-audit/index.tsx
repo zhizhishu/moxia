@@ -26,6 +26,7 @@ import { Switch } from '@/components/ui/switch';
 import { getSelectedChannelModels } from '@/components/modules/channel/channel-utils';
 import { HelpTip, Pill, btn, btnPrimary } from '@/components/modules/user/components/ui-bits';
 import { cn } from '@/lib/utils';
+import { pickChannelDraft, pickModelDraft, shouldPersist, type MethodPick } from './channel-draft';
 import { ChannelMultiSelect } from './channel-multiselect';
 import { RuleDialog } from './rule-dialog';
 
@@ -218,15 +219,23 @@ export function RiskAudit() {
         const models = channel
             ? [...new Set([(channel.probe_model ?? '').trim(), ...getSelectedChannelModels(channel)].filter(Boolean))]
             : [];
-        // 换渠道清空模型（用户 11-28 14:21）：不自动代选，模型必须人工再选一次。
-        const model = models.includes(draft.model) ? draft.model : '';
-        saveConfig({ ...draft, channel_id: id, model });
+        // 换渠道清空模型（用户 11-28 14:21），只更新草稿不持久化（Fusion 16:20 高-3）：
+        // 半填值落库会被前后端校验双打回、下拉随回退消失；选齐模型那一刻才保存。
+        const pick = pickChannelDraft({ channel_id: draft.channel_id, model: draft.model }, id, models);
+        const next = { ...draft, channel_id: pick.channel_id, model: pick.model };
+        if (shouldPersist(pick)) saveConfig(next);
+        else setDraft(next);
     };
 
-    // OpenAI 方法：换渠道先更新草稿、清空模型，选齐再保存（Fusion 15:52 中-3：与决策同一规矩）。
+    // OpenAI 方法：换渠道/选模型先更新草稿，选齐才持久化（Fusion 16:20 高-3）——
+    // 首次从空配置打开时渠道/模型都空，直接走保存会被启用态校验拦死或后端打回，
+    // 下拉随草稿回退消失、页面无法完成配置。阈值等非必填项仍即改即存。
     const mutateOpenAI = (patch: Partial<NonNullable<RequestAuditConfig['openai']>>) => {
         const current = draft.openai ?? { channel_id: 0, model: '', category_thresholds: {} };
-        saveConfig({ ...draft, openai: { ...current, ...patch } });
+        const merged = { ...current, ...patch };
+        const next = { ...draft, openai: merged };
+        if (shouldPersist(merged)) saveConfig(next);
+        else setDraft(next);
     };
     const pickOpenAIChannel = (value: string) => {
         const id = Number(value) || 0;
@@ -234,11 +243,17 @@ export function RiskAudit() {
         const models = channel
             ? [...new Set([(channel.probe_model ?? '').trim(), ...getSelectedChannelModels(channel)].filter(Boolean))]
             : [];
-        const model = models.includes(draft.openai?.model ?? '') ? (draft.openai?.model ?? '') : '';
-        mutateOpenAI({ channel_id: id, model });
+        const current = draft.openai ?? { channel_id: 0, model: '', category_thresholds: {} };
+        const pick = pickChannelDraft(current, id, models);
+        mutateOpenAI(pick);
     };
     const toggleOpenAI = (on: boolean) => {
-        saveConfig({ ...draft, openai: on ? { channel_id: 0, model: '', category_thresholds: {} } : null }, on ? t('openai.on') : t('openai.off'));
+        if (on) {
+            // 打开只进草稿（Fusion 16:20 高-3）：渠道/模型还没选，持久化必然半填。
+            setDraft({ ...draft, openai: { channel_id: 0, model: '', category_thresholds: {} } });
+            return;
+        }
+        saveConfig({ ...draft, openai: null }, t('openai.off'));
     };
 
     // 未选齐（渠道/模型缺一）不能启用也不能保存启用态（用户 11-28 14:21）：前端挡 + 后端 ParseConfig 拒。
@@ -396,7 +411,12 @@ export function RiskAudit() {
                         <Field label={t('decision.model')} tip={t('decision.modelTip')} hint={draft.model ? undefined : t('decision.modelRequired')}>
                             <SearchableSelect
                                 value={draft.model}
-                                onValueChange={(model) => saveConfig({ ...draft, model })}
+                                onValueChange={(model) => {
+                                    const pick = pickModelDraft({ channel_id: draft.channel_id, model: draft.model }, model);
+                                    const next = { ...draft, model: pick.model };
+                                    if (shouldPersist(pick)) saveConfig(next);
+                                    else setDraft(next);
+                                }}
                                 options={modelOptions}
                                 placeholder={t('decision.pickModel')}
                                 searchPlaceholder={t('decision.searchModel')}
@@ -716,7 +736,7 @@ export function RiskAudit() {
                         {[
                             { label: t('cost.openaiCalls'), value: String(costTotals.openai), sub: t('cost.openaiCallsSub') },
                             { label: t('cost.decisionsCalls'), value: String(costTotals.decisions), sub: t('cost.decisionsCallsSub') },
-                            { label: t('cost.cost'), value: '0', sub: t('cost.costSub') },
+                            { label: t('cost.cost'), value: t('cost.unestimated'), sub: t('cost.costSub') },
                             { label: t('cost.blocked'), value: String(costTotals.blocked), sub: t('cost.blockedSub') },
                         ].map((item) => (
                             <div key={item.label} className="rounded-2xl border border-border/70 bg-muted/20 px-3.5 py-3">
@@ -751,7 +771,7 @@ export function RiskAudit() {
                                     <td className="px-2 py-2.5 text-right text-sm tabular-nums">{row.decisions_calls}</td>
                                     <td className="px-2 py-2.5 text-right text-sm tabular-nums">{row.local_runs}</td>
                                     <td className="px-2 py-2.5 text-right text-sm tabular-nums">{row.blocked}</td>
-                                    <td className="py-2.5 pl-2 pr-4 text-right text-sm tabular-nums sm:pr-5" title={t('cost.costZeroTip')}>0</td>
+                                    <td className="py-2.5 pl-2 pr-4 text-right text-sm text-muted-foreground sm:pr-5" title={t('cost.costZeroTip')}>{t('cost.unestimated')}</td>
                                 </tr>
                             ))}
                         </tbody>

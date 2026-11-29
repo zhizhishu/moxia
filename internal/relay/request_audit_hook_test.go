@@ -30,14 +30,14 @@ func TestNilCallerFailsOpen(t *testing.T) {
 }
 
 func TestHighProbabilityBlocks(t *testing.T) {
-	a := requestaudit.NewAuditor(func(_ context.Context, sc requestaudit.SampleContext, qs []requestaudit.Question) (map[string]float64, error) {
+	a := requestaudit.NewAuditor(func(_ context.Context, sc requestaudit.SampleContext, qs []requestaudit.Question) (map[string]float64, bool, error) {
 		if sc.ChannelID != 68 || len(qs) != 1 || qs[0].RuleID != "r1" {
 			t.Fatalf("caller got sc=%+v qs=%+v", sc, qs)
 		}
 		if len(sc.Sample) == 0 || len(sc.Sample) > requestaudit.MaxSampleBytes {
 			t.Fatalf("bad sample len %d", len(sc.Sample))
 		}
-		return map[string]float64{"r1": 0.95}, nil
+		return map[string]float64{"r1": 0.95}, true, nil
 	}, nil)
 	out := a.Audit(context.Background(), testCfg(), 68, "gpt-6-luna", []byte("bad content"))
 	if !out.Blocked || len(out.Findings) != 1 || out.Findings[0].RuleID != "r1" {
@@ -46,8 +46,8 @@ func TestHighProbabilityBlocks(t *testing.T) {
 }
 
 func TestCallerErrorFailsOpen(t *testing.T) {
-	a := requestaudit.NewAuditor(func(_ context.Context, sc requestaudit.SampleContext, qs []requestaudit.Question) (map[string]float64, error) {
-		return nil, errors.New("boom")
+	a := requestaudit.NewAuditor(func(_ context.Context, sc requestaudit.SampleContext, qs []requestaudit.Question) (map[string]float64, bool, error) {
+		return nil, false, errors.New("boom")
 	}, nil)
 	out := a.Audit(context.Background(), testCfg(), 68, "gpt-6-luna", []byte("other"))
 	if out.Audited || out.Blocked {
@@ -108,9 +108,9 @@ func TestChainOpenAIOnlyCallCounts(t *testing.T) {
 			CategoryScores: map[string]float64{"hate": 0.01},
 		}, true, nil
 	}
-	decisions := func(_ context.Context, sc requestaudit.SampleContext, qs []requestaudit.Question) (map[string]float64, error) {
+	decisions := func(_ context.Context, sc requestaudit.SampleContext, qs []requestaudit.Question) (map[string]float64, bool, error) {
 		decisionsCalls++
-		return map[string]float64{}, nil
+		return map[string]float64{}, true, nil
 	}
 	a := requestaudit.NewAuditor(decisions, moderation)
 	cfg := &requestaudit.Config{
@@ -135,9 +135,9 @@ func TestChainAllOffZeroCalls(t *testing.T) {
 		openaiCalls++
 		return &requestaudit.ModerationResult{}, true, nil
 	}
-	decisions := func(_ context.Context, sc requestaudit.SampleContext, qs []requestaudit.Question) (map[string]float64, error) {
+	decisions := func(_ context.Context, sc requestaudit.SampleContext, qs []requestaudit.Question) (map[string]float64, bool, error) {
 		decisionsCalls++
-		return map[string]float64{}, nil
+		return map[string]float64{}, true, nil
 	}
 	a := requestaudit.NewAuditor(decisions, moderation)
 	cfg := &requestaudit.Config{

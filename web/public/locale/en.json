@@ -3022,7 +3022,8 @@
       "colDecisions": "Decisions",
       "colLocal": "Local",
       "colBlocked": "Blocked",
-      "costZeroTip": "OpenAI moderation is exactly 0; decision-model cost estimation is not implemented yet — this 0 must not be read as an estimate."
+      "costZeroTip": "OpenAI moderation is exactly 0; decision-model cost estimation is not implemented yet — this 0 must not be read as an estimate.",
+      "unestimated": "n/a"
     },
     "ruleDialog": {
       "createTitle": "New audit rule",

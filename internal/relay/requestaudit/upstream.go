@@ -59,7 +59,7 @@ func oneShotClient(base *http.Client) *http.Client {
 // resolver 内部必须：AdmitChannelGate 预占 RPM/TPM → 执行 fn（真正发 HTTP）→
 // 成败都按「上游尝试」记账（feat/rpm-tpm 语义），2 秒超时由本函数控制。
 func NewChannelDecisionsCaller(resolve ChannelResolver) DecisionsCaller {
-	return func(ctx context.Context, sc SampleContext, questions []Question) (map[string]float64, error) {
+	return func(ctx context.Context, sc SampleContext, questions []Question) (map[string]float64, bool, error) {
 		payload := decisionsRequest{
 			Model:     sc.Model,
 			Input:     string(sc.Sample),
@@ -71,13 +71,14 @@ func NewChannelDecisionsCaller(resolve ChannelResolver) DecisionsCaller {
 		// 无默认兜底（用户 11-28 14:21）：模型为空 = 配置未选齐，直接报错按未审查处理，
 		// 绝不回落隐藏默认（原 gpt-6-luna 兜底已按用户拍板删除）。
 		if payload.Model == "" {
-			return nil, errors.New("request audit model is required")
+			return nil, false, errors.New("request audit model is required")
 		}
 		raw, err := json.Marshal(payload)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		var out map[string]float64
+		dispatched := false
 		call := func(baseURL, key string, client *http.Client) (int, error) {
 			// pack-1128 审查 P3：超时壳从调用方 ctx 派生，不再 context.Background
 			// 裸奔——下游断开/上游慢都能正确取消。
@@ -91,6 +92,9 @@ func NewChannelDecisionsCaller(resolve ChannelResolver) DecisionsCaller {
 			req.Header.Set("Content-Type", "application/json")
 			req.Header.Set("Authorization", "Bearer "+key)
 			resp, err := oneShotClient(client).Do(req)
+			// 已发出即计调用（Fusion 16:20 中-6）：超时/连接错也是一次真实上游尝试，
+			// Called 必须在 timeout/非 200 时也是 true，不能只在成功路径记。
+			dispatched = true
 			if err != nil {
 				return 0, err
 			}
@@ -114,12 +118,12 @@ func NewChannelDecisionsCaller(resolve ChannelResolver) DecisionsCaller {
 		}
 		estTokens := estInputTokens(len(raw))
 		if err := resolve(ctx, sc.ChannelID, estTokens, call); err != nil {
-			return nil, err
+			return nil, dispatched, err
 		}
 		if out == nil {
-			return nil, fmt.Errorf("decisions call produced no verdicts")
+			return nil, dispatched, fmt.Errorf("decisions call produced no verdicts")
 		}
-		return out, nil
+		return out, dispatched, nil
 	}
 }
 

@@ -3022,7 +3022,8 @@
       "colDecisions": "決策",
       "colLocal": "本地",
       "colBlocked": "攔截",
-      "costZeroTip": "OpenAI 審查費用精確為 0；決策模型費用估算未實現——這個 0 不是估算值。"
+      "costZeroTip": "OpenAI 審查費用精確為 0；決策模型費用估算未實現——這個 0 不是估算值。",
+      "unestimated": "未估算"
     },
     "ruleDialog": {
       "createTitle": "新建審查規則",

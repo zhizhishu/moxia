@@ -217,9 +217,13 @@ func auditSampleOf(body []byte) func() []byte {
 	return func() []byte { return body }
 }
 
-// auditSampleFromBodyCache 从 bodycache 只读前 24KB 作取样：bodycache 可重放，这里不动
-// 请求体本身（各入口真正的发送仍从自己的 reader 重新读）。读失败按「没有样本」处理：
-// 空样本不会命中 block（阈值判不出分），等价 fail-open，不会挡住业务。
+// auditSampleFromBodyCache 从 bodycache 读可重读正文（上限 auditBodyCacheCap）：bodycache
+// 可重放，这里不动请求体本身。OpenAI 审查要完整结构化内容（图片/data: URL 常在 24KB
+// 之外，Fusion 16:20 高-2），截断只发生在链内喂本地规则/决策模型那一层；超大正文
+// （视频/raw）仍设上限防内存翻倍，超过部分按「未覆盖」语义由提取层自然丢弃。
+// 读失败按「没有样本」处理：空样本不会命中 block（阈值判不出分），等价 fail-open。
+const auditBodyCacheCap = 32 << 20
+
 func auditSampleFromBodyCache(bc *bodycache.BodyCache) func() []byte {
 	return func() []byte {
 		if bc == nil {
@@ -231,7 +235,7 @@ func auditSampleFromBodyCache(bc *bodycache.BodyCache) func() []byte {
 			return nil
 		}
 		defer func() { _ = reader.Close() }()
-		buf, err := io.ReadAll(io.LimitReader(reader, requestaudit.MaxSampleBytes))
+		buf, err := io.ReadAll(io.LimitReader(reader, auditBodyCacheCap))
 		if err != nil {
 			log.Warnf("request audit: read sample failed: %v", err)
 			return nil
@@ -259,6 +263,12 @@ func resolveAuditChannel(ctx context.Context, channelID int, estInputTokens int6
 	if key == "" {
 		return fmt.Errorf("audit channel %d has no usable key", channelID)
 	}
+	// 客户端先构造再进闸门（Fusion 16:20 中-5）：构造失败时一次都没发，
+	// 绝不能白占渠道 RPM/TPM 额度。
+	httpClient, err := helper.ChannelHttpClientContext(ctx, channel)
+	if err != nil {
+		return fmt.Errorf("audit channel %d http client: %w", channelID, err)
+	}
 	admission, reason := balancer.AdmitChannelGate(ctx, channel.ID, channel.MaxConcurrent, channel.RPMLimit, channel.TPMLimit, estInputTokens, 0, func() bool { return ctx.Err() != nil })
 	if reason != "" {
 		if admission != nil {
@@ -271,10 +281,6 @@ func resolveAuditChannel(ctx context.Context, channelID int, estInputTokens int6
 	if admission != nil {
 		admission.Seal()
 		defer admission.Release()
-	}
-	httpClient, err := helper.ChannelHttpClientContext(ctx, channel)
-	if err != nil {
-		return fmt.Errorf("audit channel %d http client: %w", channelID, err)
 	}
 	_, callErr := fn(channel.GetBaseUrl(), key, httpClient)
 	return callErr
@@ -359,8 +365,17 @@ func recordAuditRecord(apiKeyID, channelID int, model string, body []byte, outco
 		maxScore := 0.0
 		hit := make([]string, 0, len(outcome.Findings))
 		for _, f := range outcome.Findings {
-			isOpenAI := strings.HasPrefix(f.RuleID, "openai:")
-			if (method.Method == requestaudit.MethodOpenAI) != isOpenAI {
+			// 按方法精确分列（Fusion 16:20 中-6）：Finding.Method 是链内打的真值；
+			// 兼容空 Method 的旧路径用 openai: 前缀判。
+			fm := f.Method
+			if fm == "" {
+				if strings.HasPrefix(f.RuleID, "openai:") {
+					fm = requestaudit.MethodOpenAI
+				} else {
+					fm = requestaudit.MethodDecisions
+				}
+			}
+			if fm != method.Method {
 				continue
 			}
 			hit = append(hit, f.RuleID)
