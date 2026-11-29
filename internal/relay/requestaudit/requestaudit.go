@@ -463,6 +463,7 @@ type MethodOutcome struct {
 	Method     string   `json:"method"`
 	Audited    bool     `json:"audited"`
 	Called     bool     `json:"called"` // 真打了上游（local 恒 false；openai 429/超时也 true）
+	InputTokens int64   `json:"input_tokens,omitempty"` // 决策模型实际派送的采样估算
 	Blocked    bool     `json:"blocked"`
 	DurationMs int64    `json:"duration_ms"`
 	Categories []string `json:"categories,omitempty"` // openai 命中类别
@@ -684,6 +685,9 @@ func (a *Auditor) Audit(ctx context.Context, cfg *Config, channelID int, model s
 			verdicts, called, err := a.caller(ctx, SampleContext{ChannelID: channelID, Sample: sample, Model: model}, buildQuestions(nlRules))
 			// caller 自报是否真正发出（Fusion 16:20 中-6）：超时/非 200 但已派发也计调用 1。
 			method.Called = called
+			if called {
+				method.InputTokens = int64(len(sample)) / 4
+			}
 			if err != nil {
 				method.Audited = false
 				method.Reason = err.Error()

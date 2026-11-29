@@ -41,6 +41,11 @@ func TestRequestAuditRelaySendsImageBeyond24KiBToModeration(t *testing.T) {
 			f.run(t, tc.path, tc.protocol, tc.body, http.StatusOK)
 			f.assertCalls(t, [3]int32{1, 1, 1})
 
+			rows, _, err := op.RequestAuditRecordList(t.Context(), op.RequestAuditRecordListFilter{})
+			if err != nil || len(rows) != 3 || rows[0].Method != requestaudit.MethodDecisions || rows[0].InputTokens != sampleLimit/4 {
+				t.Fatalf("decision record must count the dispatched 24 KiB sample: rows=%d error=%v", len(rows), err)
+			}
+
 			var parts []struct {
 				Type     string `json:"type"`
 				Text     string `json:"text"`

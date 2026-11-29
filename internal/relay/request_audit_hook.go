@@ -360,7 +360,7 @@ func recordAuditRecord(apiKeyID, channelID int, model string, body []byte, outco
 			// decisions 是平台自担但费用未估算（占位口径）：tokens 记账保留供查询，
 			// cost_state=platform 的含义是「有成本、未换算」，页面不得把它当 0 展示。
 			rec.CostState = "platform"
-			rec.InputTokens = int64(len(body)) / 4
+			rec.InputTokens = method.InputTokens
 		}
 		// 命中规则与分数：按行所属方法过滤 findings（openai 的 findings RuleID 带
 		// "openai:" 前缀；local/decisions 是规则 id）。
