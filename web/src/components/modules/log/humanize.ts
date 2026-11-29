@@ -46,6 +46,9 @@ const ERROR_CODE_LABELS: Record<string, string> = {
     // 路由前置拒绝（上游未被触达）：网关侧给出的两个新码
     octopus_request_unparsable: '请求体读不出来（超体积上限或格式不对）',
     octopus_model_not_supported: '模型不在该 API Key 的允许清单里',
+    // 用户×方案请求次数限制（next-1129b）：本地拦下、上游一次没打。
+    // 这条必须能认出来，否则下面的 status===429 会把自家限流说成「被上游限流」（报告 R24）。
+    request_limited: '触发用户请求次数限制（本地拦下，没打上游）',
 
     // ---- 上游供应商原样透出的码（上游 JSON 里的 code / type，开放集，只收高频）----
     // 后端 internal/relay/upstream_error.go 会把上游返回的 error.code/type 原样塞进 error_code，
@@ -379,6 +382,14 @@ export function getLogVerdict(
         return {
             kind: 'client',
             text: '❌ 失败：网关没能读出客户端请求体（超过体积上限或格式不对），请求根本没发出去。',
+        };
+    }
+    // 用户×方案请求次数限制（next-1129b）：也是「上游一次没打」的本地拒绝，
+    // 不归到上游；必须排在下面的 status===429（上游限流）之前，否则会被误读成渠道故障（报告 R24）。
+    if (code === 'request_limited') {
+        return {
+            kind: 'config',
+            text: '❌ 失败：这个用户在「当前方案」的周期内请求次数到上限，网关本地直接回了 429 —— 上游一次都没打，也没消耗额度，不是渠道故障。等 Retry-After，或到「设置→转发与容错 / 方案 / 用户」把请求次数上限调高。',
         };
     }
     if (code === 'octopus_no_available_channel') {
