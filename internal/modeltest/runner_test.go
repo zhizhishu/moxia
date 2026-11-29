@@ -1366,9 +1366,8 @@ func TestRunRedactsSecretsFromUpstreamErrorSummary(t *testing.T) {
 
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		// relay 设计下客户端能看到上游细节的唯一路径是 request-invalid（400/422 +
-		// invalid_request_error，见 upstream_error.go relayErrorResponse）：其余状态
-		// 一律 generic。所以本测试用 400 透细节，密钥必须在这条通路上被打码。
+		// 上游错误 message 里可能回声 key 形状的串。本测试钉住：检测明细（管理端）
+		// 原样照抄上游 message，不做客户端出口那套打码。
 		w.WriteHeader(http.StatusBadRequest)
 		_, _ = w.Write([]byte(`{"error":{"type":"invalid_request_error","code":"invalid_api_key","message":"Authorization: Bearer sk-leaked-provider and x-api-key: sk-second-leaked"}}`))
 	}))
@@ -1403,14 +1402,12 @@ func TestRunRedactsSecretsFromUpstreamErrorSummary(t *testing.T) {
 	if len(result.Attempts) > 0 {
 		combined += " " + result.Attempts[0].Msg
 	}
-	// pack-1128 监工纠偏：runner 读的是「客户端线」上的响应文本——物理上就是下游
-	// 客户端看到的那份，按口径必须打码；原样原文在 relay 日志/审计侧（另由
-	// relay/client_redact_pack1128_test.go 双向钉住）。
-	if strings.Contains(combined, "sk-leaked") || strings.Contains(combined, "sk-second") {
-		t.Fatalf("client-wire error must not carry platform upstream key material: %#v", result)
-	}
-	if !strings.Contains(result.Error, "[redacted]") {
-		t.Fatalf("expected redacted client-wire error, got %#v", result)
+	// Hark 11-28 11:48（覆盖 pack-1128 时「runner 读客户端线必须打码」的前提）：
+	// 检测页/失败明细是管理端盘面，按既定打码口径（落库/审计/管理端一律原样）
+	// 显示上游原始 message——管理员必须能看出「上游额度用尽」这类真实原因。
+	// 下游客户端出口的打码不变，由 relay/client_redact_pack1128_test.go 双向钉住。
+	if !strings.Contains(combined, "sk-leaked-provider") {
+		t.Fatalf("admin-facing test detail must carry the upstream message verbatim, got %#v", result)
 	}
 }
 
