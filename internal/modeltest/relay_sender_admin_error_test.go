@@ -1,9 +1,9 @@
 package modeltest
 
 // Hark 11-28 11:48：检测页/失败明细对管理员显示上游原始 message（本地原样）。
-// 生产案例：mistral-vibe 上游 402，原话 "Mistral Vibe Code: API budget exhausted.
-// (HTTP 402, 2303)"，检测页只看到通用文案 "Upstream request failed (status 402,
-// code octopus_upstream_non_2xx)"，管理员看不出原因。本测试钉住：RunChannel 走
+// 背景案例是生产一次 402：检测页只看到通用文案 "Upstream request failed (status
+// 402, code octopus_upstream_non_2xx)"，管理员看不出原因。fixture 全部使用虚构
+// 上游名与虚构文案（公开仓边界，不写真实上游标识）。本测试钉住：RunChannel 走
 // 正式整装（relay 主链）失败时，result.Error 与失败 attempt 明细里必须带上游
 // message 原文；客户端出口 clientSafeUpstreamMessage 的打码口径不受影响（那是
 // relay 包自己的测试范围）。
@@ -21,7 +21,7 @@ import (
 
 func TestRelaySenderAdminErrorCarriesUpstreamMessage(t *testing.T) {
 	ctx := setupModelTestDB(t)
-	const upstreamMessage = "Mistral Vibe Code: API budget exhausted. (HTTP 402, 2303)"
+	const upstreamMessage = "example-provider: synthetic budget exhausted message. (HTTP 402, 9001)"
 	upstream := newPackingParityUpstream(t, func(w http.ResponseWriter) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusPaymentRequired)
@@ -32,7 +32,7 @@ func TestRelaySenderAdminErrorCarriesUpstreamMessage(t *testing.T) {
 		Name:     "admin-error-402",
 		Type:     outbound.OutboundTypeOpenAIChat,
 		Enabled:  true,
-		Model:    "mistral-vibe-pro",
+		Model:    "demo-vibe-pro",
 		BaseUrls: []dbmodel.BaseUrl{{URL: upstream.url()}},
 		Keys:     []dbmodel.ChannelKey{{Enabled: true, ChannelKey: "sk-admin-err-not-a-real-key-0001"}},
 	}
@@ -46,7 +46,7 @@ func TestRelaySenderAdminErrorCarriesUpstreamMessage(t *testing.T) {
 
 	noStream := false
 	request := dbmodel.ModelTestRequest{
-		Model:          "mistral-vibe-pro",
+		Model:          "demo-vibe-pro",
 		ChannelID:      channel.ID,
 		Endpoint:       "openai_chat",
 		Prompt:         packingParityPrompt,
