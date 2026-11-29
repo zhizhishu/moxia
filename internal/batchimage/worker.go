@@ -705,6 +705,12 @@ func channelContextOf(channel *model.Channel, channelKey *model.ChannelKey) Chan
 		out.APIKey = channelKey.ChannelKey
 	}
 	out.BaseURL = channel.GetBaseUrl()
+	// 运行期限额随绑定一起快照进上下文：额度紧张时只能等下一轮，不许换 Key
+	// 换渠道（理由见 ChannelContext.MaxConcurrent 的注释）。渠道没配限额时是 0，
+	// 闸门按「不限」处理——旧任务行因此不受影响。
+	out.MaxConcurrent = channel.MaxConcurrent
+	out.RPMLimit = channel.RPMLimit
+	out.TPMLimit = channel.TPMLimit
 	if channel.BatchImage != nil {
 		out.ProjectID = strings.TrimSpace(channel.BatchImage.ProjectID)
 		out.Location = strings.TrimSpace(channel.BatchImage.Location)
