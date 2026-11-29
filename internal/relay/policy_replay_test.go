@@ -2,17 +2,21 @@ package relay
 
 // policy_replay_test.go —— 同用户同内容重发本地拒绝（next-1130 第 2 件）的端到端用例。
 //
-// 用例分工：
-//   - TestPolicyReplayBlocksBeforeAnyUpstream：计数矩阵（首次拒绝 1 次业务上游；同 Key /
-//     同用户另一把 Key / 9m59s 命中都是 0 次；别的用户、10m 到期、管理员解除后各 +1）；
-//   - TestPolicyReplayExactOrderedContent：指纹口径（JSON 重排同义命中、24 KB 之外有差异
-//     不命中、顺序变了不命中）；
+// 验收靶是 policy_replay_acceptance_test.go（TestPolicyReplayBlocksBeforeAnyUpstream /
+// TestPolicyReplayExactOrderedContent / TestPolicyReplayIgnoresUnstructuredRefusal /
+// TestPolicyReplayExpiresFromFirstRefusal），那个文件一字不动。本文件只保留它没覆盖的
+// 更细口径，同名的加 _Unit 后缀避免撞名：
+//   - TestPolicyReplayBlocksBeforeAnyUpstream_Unit：计数矩阵（首次拒绝 1 次业务上游；
+//     同 Key / 同用户另一把 Key / 9m59s 命中都是 0 次；别的用户、不同内容、10m 到期、
+//     管理员解除后各 +1；解除后再次被拒是新一代）；
 //   - TestPolicyReplayOnlyStructuredUpstreamDenials：只有结构化上游政策拒绝才写表
-//     （普通 403/429、正文里带政策词、通用 invalid_request_error 都不写）；
+//     （普通 403/429、正文里带政策词、通用 invalid_request_error / invalid_value 都不写）；
 //   - TestPolicyReplaySSEDenialIsAttributable：SSE 带内拒绝同样可归因（evidence 层）。
 //
-// 指纹与假时钟的细粒度口径在 requestaudit 包（policy_replay_test.go）；管理员解除的
-// 验收在 handlers 包（policy_replay_admin_test.go）。
+// 「完整有序内容」在 relay 端的顺序 / 24 KB 之外差异口径由验收用例
+// TestPolicyReplayExactOrderedContent 覆盖；指纹本身的细粒度口径（JSON 键序、流式开关、
+// 工具声明、图片字节、数字不经 float64、multipart）在 requestaudit 包（policy_replay_test.go）；
+// 管理员解除的验收在 handlers 包（policy_replay_admin_test.go）。
 
 import (
 	"context"
@@ -169,8 +173,12 @@ func sendPolicyReplayChat(t *testing.T, channelID, apiKeyID, userID int, body, l
 	return rec
 }
 
-// TestPolicyReplayBlocksBeforeAnyUpstream 是计划里的计数矩阵。
-func TestPolicyReplayBlocksBeforeAnyUpstream(t *testing.T) {
+// TestPolicyReplayBlocksBeforeAnyUpstream_Unit 是计划里的计数矩阵。
+//
+// 与验收用例同名的那一半（首次拒绝 1 次 / 同用户重发 0 次 / 别的用户不连坐）留给
+// policy_replay_acceptance_test.go；这里只补它没钉的部分：假时钟下的 9m59s / 10m 期限、
+// 不同内容不受影响、管理员解除后同一份内容能再让上游判一次、解除后再被拒是新一代。
+func TestPolicyReplayBlocksBeforeAnyUpstream_Unit(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	setupRelayErrorDB(t)
 	resetPolicyReplayState(t)
@@ -257,61 +265,6 @@ func TestPolicyReplayBlocksBeforeAnyUpstream(t *testing.T) {
 
 	// 9) 解除后上游又拒：新一代接管，重发继续在本地被拦。
 	send("new generation blocks the replay again", refusedBody, keyOne.ID, userOne.ID, http.StatusForbidden, 0)
-}
-
-// TestPolicyReplayExactOrderedContent 钉端到端只认「完整有序内容」：
-// JSON 重排同义命中；24 KB 之外有差异、消息顺序变了都不命中。
-func TestPolicyReplayExactOrderedContent(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	setupRelayErrorDB(t)
-	resetPolicyReplayState(t)
-
-	const requestModel = "policy-replay-order-model"
-	upstream, calls := newPolicyReplayUpstream(t, nil, policyReplayUpstreamCase{status: http.StatusBadRequest, body: policyReplayRefusalBody})
-	channel := newPolicyReplayChannel(t, upstream.URL, "policy-replay-order-channel", requestModel, "policy-replay-order-upstream-key")
-	user := createPolicyReplayUser(t, "policy-replay-order-user")
-	key := createPolicyReplayKey(t, user, "policy-replay-order-downstream-key")
-
-	modelPrefix := `{"model":"` + requestModel + `","messages":`
-	longPrefix := strings.Repeat("A", 25<<10)
-
-	cases := []struct {
-		name       string
-		first      string
-		second     string
-		wantStatus int
-		wantCalls  int32
-	}{
-		{
-			name:       "JSON key order does not change the content",
-			first:      modelPrefix + `[{"role":"user","content":"REFUSE-ORDER same words"}]}`,
-			second:     modelPrefix + `[{"content":"REFUSE-ORDER same words","role":"user"}]}`,
-			wantStatus: http.StatusForbidden,
-			wantCalls:  0,
-		},
-		{
-			name:       "difference beyond the 24KB audit sample counts as different content",
-			first:      modelPrefix + `[{"role":"user","content":"REFUSE-LONG ` + longPrefix + `-first"}]}`,
-			second:     modelPrefix + `[{"role":"user","content":"REFUSE-LONG ` + longPrefix + `-second"}]}`,
-			wantStatus: http.StatusBadRequest,
-			wantCalls:  1,
-		},
-		{
-			name:       "message order change counts as different content",
-			first:      modelPrefix + `[{"role":"user","content":"REFUSE-A one"},{"role":"user","content":"REFUSE-B two"}]}`,
-			second:     modelPrefix + `[{"role":"user","content":"REFUSE-B two"},{"role":"user","content":"REFUSE-A one"}]}`,
-			wantStatus: http.StatusBadRequest,
-			wantCalls:  1,
-		},
-	}
-
-	for _, testCase := range cases {
-		testCase := testCase
-		t.Run(testCase.name, func(t *testing.T) {
-			sendPolicyReplayChat(t, channel.ID, key.ID, user.ID, testCase.first, "first attempt", http.StatusBadRequest, 1, calls)
-			sendPolicyReplayChat(t, channel.ID, key.ID, user.ID, testCase.second, "replay", testCase.wantStatus, testCase.wantCalls, calls)
-		})
-	}
 }
 
 // TestPolicyReplayOnlyStructuredUpstreamDenials 钉「只认结构化上游政策拒绝」：
