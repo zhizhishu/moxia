@@ -9,6 +9,7 @@ import (
 
 	"github.com/zhizhishu/octopus/internal/db"
 	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/octopus/internal/relay/requestaudit"
 	"github.com/zhizhishu/octopus/internal/utils/cache"
 )
 
@@ -119,6 +120,13 @@ func settingSetStringLocked(key model.SettingKey, value string) error {
 	}
 	if key == model.SettingKeyPromptOverrideMode {
 		value = string(model.NormalizePromptOverrideMode(model.PromptOverrideMode(value)))
+	}
+	if key == model.SettingKeyRequestAudit {
+		// 必选闭环（Fusion 15:52 中-3）：渠道必须存在且启用，模型必须属于该渠道
+		// （selected_models 或 probe_model）；决策模型半填（只填一个）同样拒绝。
+		if err := validateRequestAuditChannels(value); err != nil {
+			return err
+		}
 	}
 	if _, ok := settingCache.Get(key); !ok {
 		return fmt.Errorf("setting not found")
@@ -282,4 +290,52 @@ func SettingGetFloat(key model.SettingKey) (float64, error) {
 		return 0, fmt.Errorf("setting not found")
 	}
 	return strconv.ParseFloat(strings.TrimSpace(setting), 64)
+}
+
+// validateRequestAuditChannels 是 request_audit 设置的渠道级校验（在 ParseConfig
+// 形状校验之上）。审查关掉/配置为空直接放行——关掉的配置不存在「选齐」一说；
+// 启用时才逐方法核渠道与模型。不打印任何渠道 key。
+func validateRequestAuditChannels(raw string) error {
+	cfg, err := requestaudit.ParseConfig(raw)
+	if err != nil {
+		return err
+	}
+	if cfg == nil || !cfg.Enabled {
+		return nil
+	}
+	check := func(channelID int, modelName, method string) error {
+		channel, err := ChannelGet(channelID, context.Background())
+		if err != nil || channel == nil {
+			return fmt.Errorf("request audit %s channel %d does not exist", method, channelID)
+		}
+		if !channel.Enabled {
+			return fmt.Errorf("request audit %s channel %d is disabled", method, channelID)
+		}
+		for _, m := range channel.SelectedModels {
+			if m == modelName {
+				return nil
+			}
+		}
+		if strings.TrimSpace(channel.ProbeModel) == modelName {
+			return nil
+		}
+		return fmt.Errorf("request audit %s model %q is not in channel %d selected models", method, modelName, channelID)
+	}
+	// 决策模型半填拒绝（Fusion 中-3）：两个都空 = 此方法不用（OpenAI/本地兜底），
+	// 只填一个是坏配置。
+	decisionsHalf := (cfg.ChannelID > 0) != (cfg.Model != "")
+	if decisionsHalf {
+		return fmt.Errorf("request audit decisions channel and model must be both set or both empty")
+	}
+	if cfg.ChannelID > 0 && cfg.Model != "" {
+		if err := check(cfg.ChannelID, cfg.Model, "decisions"); err != nil {
+			return err
+		}
+	}
+	if cfg.OpenAI != nil {
+		if err := check(cfg.OpenAI.ChannelID, cfg.OpenAI.Model, "openai"); err != nil {
+			return err
+		}
+	}
+	return nil
 }

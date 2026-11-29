@@ -54,3 +54,104 @@ func TestCallerErrorFailsOpen(t *testing.T) {
 		t.Fatalf("fail-open expected: %+v", out)
 	}
 }
+
+// Fusion 15:50 阻断的回归：任一方法可用即进链，不再只看决策模型。
+// 只开 OpenAI 时 plan 非 nil（调用数 openai=1/decisions=0 的链内行为由
+// requestaudit 包的 TestOrderOpenAIBlockShortCircuits 等覆盖）；三者全不可用 = nil。
+
+func TestPlanEntryOpenAIOnlyNotNil(t *testing.T) {
+	cfg := &requestaudit.Config{
+		Enabled: true,
+		Scope:   requestaudit.ScopeGlobal,
+		OpenAI:  &requestaudit.OpenAIConfig{ChannelID: 70, Model: "omni-moderation-latest"},
+		Rules:   []requestaudit.Rule{},
+	}
+	if plan := newRequestAuditPlan(cfg, 1); plan == nil {
+		t.Fatal("openai-only config must enter the audit chain")
+	}
+}
+
+func TestPlanEntryLocalLiteralsOnlyNotNil(t *testing.T) {
+	cfg := &requestaudit.Config{
+		Enabled: true,
+		Scope:   requestaudit.ScopeGlobal,
+		Rules: []requestaudit.Rule{
+			{ID: "r1", Enabled: true, Literals: []string{"危险"}, Action: requestaudit.ActionBlock, Threshold: 0.8},
+		},
+	}
+	if plan := newRequestAuditPlan(cfg, 1); plan == nil {
+		t.Fatal("local-literals-only config must enter the audit chain")
+	}
+}
+
+func TestPlanEntryNothingReadyIsNil(t *testing.T) {
+	// 启用但三种方法都不可用（无决策渠道/模型、无 OpenAI 块、无字面规则）：不进链。
+	cfg := &requestaudit.Config{
+		Enabled: true,
+		Scope:   requestaudit.ScopeGlobal,
+		Rules: []requestaudit.Rule{
+			{ID: "r1", Enabled: true, Instructions: "q", Action: requestaudit.ActionBlock, Threshold: 0.8},
+		},
+	}
+	if plan := newRequestAuditPlan(cfg, 1); plan != nil {
+		t.Fatal("no-method-ready config must not enter the chain")
+	}
+}
+
+// 只开 OpenAI 时链内调用计数：openai=1、decisions=0（Hark 15:50 点名补的测试）。
+func TestChainOpenAIOnlyCallCounts(t *testing.T) {
+	openaiCalls, decisionsCalls := 0, 0
+	moderation := func(_ context.Context, channelID int, model string, sample []byte) (*requestaudit.ModerationResult, bool, error) {
+		openaiCalls++
+		return &requestaudit.ModerationResult{
+			Categories:     map[string]bool{},
+			CategoryScores: map[string]float64{"hate": 0.01},
+		}, true, nil
+	}
+	decisions := func(_ context.Context, sc requestaudit.SampleContext, qs []requestaudit.Question) (map[string]float64, error) {
+		decisionsCalls++
+		return map[string]float64{}, nil
+	}
+	a := requestaudit.NewAuditor(decisions, moderation)
+	cfg := &requestaudit.Config{
+		Enabled: true,
+		OpenAI:  &requestaudit.OpenAIConfig{ChannelID: 70, Model: "omni-moderation-latest"},
+		Rules:   []requestaudit.Rule{},
+	}
+	// 决策渠道 0 / 模型空（OpenAI-only 配置的真实形状）：链内决策阶段不跑。
+	out := a.Audit(context.Background(), cfg, 0, "", []byte("hello"))
+	if !out.Audited || out.Blocked {
+		t.Fatalf("out = %+v", out)
+	}
+	if openaiCalls != 1 || decisionsCalls != 0 {
+		t.Fatalf("calls = (openai %d, decisions %d), want (1,0)", openaiCalls, decisionsCalls)
+	}
+}
+
+// 三者全关（cfg disabled）：零调用（Hark 15:50 点名）。
+func TestChainAllOffZeroCalls(t *testing.T) {
+	openaiCalls, decisionsCalls := 0, 0
+	moderation := func(_ context.Context, channelID int, model string, sample []byte) (*requestaudit.ModerationResult, bool, error) {
+		openaiCalls++
+		return &requestaudit.ModerationResult{}, true, nil
+	}
+	decisions := func(_ context.Context, sc requestaudit.SampleContext, qs []requestaudit.Question) (map[string]float64, error) {
+		decisionsCalls++
+		return map[string]float64{}, nil
+	}
+	a := requestaudit.NewAuditor(decisions, moderation)
+	cfg := &requestaudit.Config{
+		Enabled: false,
+		OpenAI:  &requestaudit.OpenAIConfig{ChannelID: 70, Model: "m"},
+		Rules: []requestaudit.Rule{
+			{ID: "r1", Enabled: true, Instructions: "q", Literals: []string{"x"}, Action: requestaudit.ActionBlock, Threshold: 0.8},
+		},
+	}
+	out := a.Audit(context.Background(), cfg, 68, "m", []byte("x"))
+	if !out.Audited || out.Blocked {
+		t.Fatalf("disabled cfg passes clean: %+v", out)
+	}
+	if openaiCalls != 0 || decisionsCalls != 0 {
+		t.Fatalf("calls = (%d,%d), want (0,0)", openaiCalls, decisionsCalls)
+	}
+}

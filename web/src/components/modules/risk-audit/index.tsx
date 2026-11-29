@@ -11,6 +11,8 @@ import {
     REQUEST_AUDIT_SETTING_KEY,
     blankRequestAuditRule,
     serializeRequestAuditConfig,
+    OPENAI_MODERATION_CATEGORIES,
+    useRequestAuditCost,
     useRequestAuditRecords,
     useRequestAuditSetting,
     type RequestAuditConfig,
@@ -162,11 +164,29 @@ export function RiskAudit() {
         return next;
     });
 
+    const costQuery = useRequestAuditCost(7);
+    const costRows = useMemo(() => [...(costQuery.data?.rows ?? [])].sort((a, b) => (a.date < b.date ? 1 : -1)), [costQuery.data]);
+    const costTotals = useMemo(() => {
+        const openai = costRows.reduce((sum, row) => sum + row.openai_calls, 0);
+        const decisions = costRows.reduce((sum, row) => sum + row.decisions_calls, 0);
+        const blocked = costRows.reduce((sum, row) => sum + row.blocked, 0);
+        return { openai, decisions, blocked };
+    }, [costRows]);
+
     const channels = useMemo(
         // 渠道按 id 升序（= 创建顺序）：接口顺序来自后端内存表，每次可能不同。
         () => [...channelItems.map((item) => item.raw)].sort((a, b) => a.id - b.id),
         [channelItems],
     );
+    // OpenAI 审查方法的渠道/模型候选（与决策模型同一路：渠道下拉复用现有渠道、
+    // 模型取自所选渠道，Fusion 15:52 中-3）。
+    const openaiChannel = draft.openai ? channels.find((channel) => channel.id === draft.openai?.channel_id) : undefined;
+    const openaiModels = useMemo(() => {
+        if (!openaiChannel) return [] as string[];
+        const probe = (openaiChannel.probe_model ?? '').trim();
+        const list = getSelectedChannelModels(openaiChannel);
+        return [...new Set([probe, ...list].filter(Boolean))];
+    }, [openaiChannel]);
     const currentChannel = channels.find((channel) => channel.id === draft.channel_id);
     const channelModels = useMemo(() => {
         if (!currentChannel) return [] as string[];
@@ -202,11 +222,40 @@ export function RiskAudit() {
         saveConfig({ ...draft, channel_id: id, model });
     };
 
+    // OpenAI 方法：换渠道先更新草稿、清空模型，选齐再保存（Fusion 15:52 中-3：与决策同一规矩）。
+    const mutateOpenAI = (patch: Partial<NonNullable<RequestAuditConfig['openai']>>) => {
+        const current = draft.openai ?? { channel_id: 0, model: '', category_thresholds: {} };
+        saveConfig({ ...draft, openai: { ...current, ...patch } });
+    };
+    const pickOpenAIChannel = (value: string) => {
+        const id = Number(value) || 0;
+        const channel = channels.find((item) => item.id === id);
+        const models = channel
+            ? [...new Set([(channel.probe_model ?? '').trim(), ...getSelectedChannelModels(channel)].filter(Boolean))]
+            : [];
+        const model = models.includes(draft.openai?.model ?? '') ? (draft.openai?.model ?? '') : '';
+        mutateOpenAI({ channel_id: id, model });
+    };
+    const toggleOpenAI = (on: boolean) => {
+        saveConfig({ ...draft, openai: on ? { channel_id: 0, model: '', category_thresholds: {} } : null }, on ? t('openai.on') : t('openai.off'));
+    };
+
     // 未选齐（渠道/模型缺一）不能启用也不能保存启用态（用户 11-28 14:21）：前端挡 + 后端 ParseConfig 拒。
+    // 决策模型半填、OpenAI 开了但渠道/模型缺一同样拒（Fusion 15:52 中-3：必选闭环）。
     const saveConfig = (next: RequestAuditConfig, successMessage?: string) => {
-        if (next.enabled && (next.channel_id <= 0 || !next.model.trim())) {
-            toast.error(t('decision.incompleteRequired'));
-            return;
+        if (next.enabled) {
+            const decisionsHalf = (next.channel_id > 0) !== (next.model.trim() !== '');
+            if (decisionsHalf || (next.channel_id <= 0 && !next.model.trim() && !next.openai && !next.rules.some((rule) => rule.enabled && rule.literals && rule.literals.length > 0))) {
+                // 全无审查手段时启用总开关没意义；半填是坏配置。任一方法齐整即可启用。
+                if (decisionsHalf) {
+                    toast.error(t('decision.incompleteRequired'));
+                    return;
+                }
+            }
+            if (next.openai && (next.openai.channel_id <= 0 || !next.openai.model.trim())) {
+                toast.error(t('openai.incompleteRequired'));
+                return;
+            }
         }
         saveConfigRaw(next, successMessage);
     };
@@ -254,6 +303,7 @@ export function RiskAudit() {
         keywords: `#${channel.id} ${channel.name} ${(channel.selected_models ?? []).join(' ')}`,
     }));
     const modelOptions: SearchableSelectOption[] = channelModels.map((model) => ({ value: model, label: model }));
+    const openaiModelOptions: SearchableSelectOption[] = openaiModels.map((model) => ({ value: model, label: model }));
 
     if (isLoading) {
         return (
@@ -369,6 +419,86 @@ export function RiskAudit() {
                     </div>
                     <p className="mt-3 text-[11px] leading-5 text-muted-foreground">{t('decision.note')}</p>
                 </div>
+            </Card>
+
+            {/* ②-b OpenAI 审查（next-1130-3）：本地规则之后、决策模型之前的第二种方法。
+                无独立凭据——复用现有渠道的 key 调 /v1/moderations，渠道+模型必选无默认。 */}
+            <Card
+                title={t('openai.title')}
+                desc={t('openai.desc')}
+                actions={(
+                    <div className="flex shrink-0 items-center gap-2">
+                        <span className="text-xs text-muted-foreground">{t('openai.toggle')}</span>
+                        <Switch
+                            checked={draft.openai != null}
+                            onCheckedChange={toggleOpenAI}
+                            aria-label={t('openai.toggle')}
+                        />
+                    </div>
+                )}
+                footer={<span>{t('openai.footer')}</span>}
+            >
+                {draft.openai ? (
+                    <div className="px-4 py-4 sm:px-5">
+                        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4 lg:items-start">
+                            <Field label={t('openai.channel')} tip={t('openai.channelTip')} hint={draft.openai.channel_id > 0 ? undefined : t('openai.channelRequired')}>
+                                <SearchableSelect
+                                    value={draft.openai.channel_id > 0 ? String(draft.openai.channel_id) : ''}
+                                    onValueChange={pickOpenAIChannel}
+                                    options={channelOptions}
+                                    placeholder={t('openai.pickChannel')}
+                                    searchPlaceholder={t('decision.searchChannel')}
+                                    emptyText={t('decision.noChannel')}
+                                    className="h-9 w-full"
+                                />
+                            </Field>
+                            <Field label={t('openai.model')} tip={t('openai.modelTip')} hint={draft.openai.model ? undefined : t('openai.modelRequired')}>
+                                <SearchableSelect
+                                    value={draft.openai.model}
+                                    onValueChange={(model) => mutateOpenAI({ model })}
+                                    options={openaiModelOptions}
+                                    placeholder={t('openai.pickModel')}
+                                    searchPlaceholder={t('decision.searchModel')}
+                                    emptyText={t('decision.noModel')}
+                                    className="h-9 w-full"
+                                    disabled={openaiModelOptions.length === 0}
+                                />
+                            </Field>
+                        </div>
+                        <div className="mt-4">
+                            <div className="mb-1.5 flex items-center gap-1 text-xs font-medium text-muted-foreground">
+                                {t('openai.categories')}
+                                <HelpTip content={t('openai.categoriesTip')} />
+                            </div>
+                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                                {OPENAI_MODERATION_CATEGORIES.map((category) => {
+                                    const value = draft.openai?.category_thresholds?.[category] ?? 0;
+                                    return (
+                                        <div key={category} className="flex items-center gap-2">
+                                            <span className="w-40 truncate text-xs text-muted-foreground" title={category}>{category}</span>
+                                            <NumberField
+                                                className="h-8 w-24"
+                                                value={value}
+                                                max={1}
+                                                step={0.05}
+                                                ariaLabel={`${t('openai.categories')} ${category}`}
+                                                onCommit={(next) => {
+                                                    const thresholds = { ...(draft.openai?.category_thresholds ?? {}) };
+                                                    if (next > 0) thresholds[category] = next;
+                                                    else delete thresholds[category];
+                                                    mutateOpenAI({ category_thresholds: thresholds });
+                                                }}
+                                            />
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                            <p className="mt-2 text-[11px] leading-5 text-muted-foreground">{t('openai.categoriesHint')}</p>
+                        </div>
+                    </div>
+                ) : (
+                    <p className="px-4 py-6 text-sm text-muted-foreground sm:px-5">{t('openai.offHint')}</p>
+                )}
             </Card>
 
             {/* ③ 规则表 */}
@@ -572,19 +702,21 @@ export function RiskAudit() {
                 </div>
             </Card>
 
-            {/* ⑥ 审查费用：还没有按天/按 Key 聚合接口，统计卡与按天表先留空态（不编数字） */}
+            {/* ⑥ 审查费用（next-1130-3 接线 GET /api/v1/request-audit/cost）：OpenAI 是
+                精确零费用（真 0），决策模型费用估算未实现——cost 列展示 0 但必须带口径说明，
+                不拿未估算冒充零。 */}
             <Card title={t('cost.title')} desc={t('cost.desc')} footer={<span>{t('cost.hint')}</span>}>
                 <div className="px-4 py-4 sm:px-5">
                     <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
                         {[
-                            { label: t('cost.calls'), sub: t('cost.callsSub') },
-                            { label: t('cost.cost'), sub: t('cost.costSub') },
-                            { label: t('cost.cost7d'), sub: t('cost.cost7dSub') },
-                            { label: t('cost.per1k'), sub: t('cost.per1kSub') },
+                            { label: t('cost.openaiCalls'), value: String(costTotals.openai), sub: t('cost.openaiCallsSub') },
+                            { label: t('cost.decisionsCalls'), value: String(costTotals.decisions), sub: t('cost.decisionsCallsSub') },
+                            { label: t('cost.cost'), value: '0', sub: t('cost.costSub') },
+                            { label: t('cost.blocked'), value: String(costTotals.blocked), sub: t('cost.blockedSub') },
                         ].map((item) => (
                             <div key={item.label} className="rounded-2xl border border-border/70 bg-muted/20 px-3.5 py-3">
                                 <div className="text-xs text-muted-foreground">{item.label}</div>
-                                <div className="mt-0.5 text-xl font-semibold tabular-nums">—</div>
+                                <div className="mt-0.5 text-xl font-semibold tabular-nums">{costQuery.isLoading ? '—' : item.value}</div>
                                 <div className="text-[11px] text-muted-foreground">{item.sub}</div>
                             </div>
                         ))}
@@ -595,17 +727,28 @@ export function RiskAudit() {
                         <thead>
                             <tr className="border-y border-border/60 text-left text-xs text-muted-foreground">
                                 <th className="py-2 pl-4 pr-2 font-medium sm:pl-5">{t('cost.colDate')}</th>
-                                <th className="w-[120px] px-2 py-2 text-right font-medium">{t('cost.colCalls')}</th>
-                                <th className="w-[140px] px-2 py-2 text-right font-medium">{t('cost.colInput')}</th>
-                                <th className="w-[140px] px-2 py-2 text-right font-medium">{t('cost.colOutput')}</th>
-                                <th className="w-[120px] px-2 py-2 text-right font-medium">{t('cost.colCost')}</th>
-                                <th className="w-[120px] py-2 pl-2 pr-4 text-right font-medium sm:pr-5">{t('cost.colVerdict')}</th>
+                                <th className="w-[120px] px-2 py-2 text-right font-medium">{t('cost.colOpenai')}</th>
+                                <th className="w-[120px] px-2 py-2 text-right font-medium">{t('cost.colDecisions')}</th>
+                                <th className="w-[100px] px-2 py-2 text-right font-medium">{t('cost.colLocal')}</th>
+                                <th className="w-[100px] px-2 py-2 text-right font-medium">{t('cost.colBlocked')}</th>
+                                <th className="w-[100px] py-2 pl-2 pr-4 text-right font-medium sm:pr-5">{t('cost.colCost')}</th>
                             </tr>
                         </thead>
                         <tbody>
-                            <tr>
-                                <td colSpan={6} className="px-4 py-10 text-center text-sm text-muted-foreground sm:px-5">{t('cost.empty')}</td>
-                            </tr>
+                            {costRows.length === 0 ? (
+                                <tr>
+                                    <td colSpan={6} className="px-4 py-10 text-center text-sm text-muted-foreground sm:px-5">{t('cost.empty')}</td>
+                                </tr>
+                            ) : costRows.map((row) => (
+                                <tr key={row.date} className="border-b border-border/50 last:border-b-0">
+                                    <td className="py-2.5 pl-4 pr-2 text-xs tabular-nums sm:pl-5">{row.date}</td>
+                                    <td className="px-2 py-2.5 text-right text-sm tabular-nums">{row.openai_calls}</td>
+                                    <td className="px-2 py-2.5 text-right text-sm tabular-nums">{row.decisions_calls}</td>
+                                    <td className="px-2 py-2.5 text-right text-sm tabular-nums">{row.local_runs}</td>
+                                    <td className="px-2 py-2.5 text-right text-sm tabular-nums">{row.blocked}</td>
+                                    <td className="py-2.5 pl-2 pr-4 text-right text-sm tabular-nums sm:pr-5" title={t('cost.costZeroTip')}>0</td>
+                                </tr>
+                            ))}
                         </tbody>
                     </table>
                 </div>

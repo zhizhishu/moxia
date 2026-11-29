@@ -463,7 +463,10 @@ type MethodOutcome struct {
 	Blocked    bool     `json:"blocked"`
 	DurationMs int64    `json:"duration_ms"`
 	Categories []string `json:"categories,omitempty"` // openai 命中类别
+	// Uncovered 显式阈值但上游未回分数的类别：这些类别未覆盖，不得记为通过。
+	Uncovered  []string `json:"uncovered,omitempty"`
 	Model      string   `json:"model,omitempty"`      // 本方法实际用的模型（记账用真值）
+	ChannelID  int      `json:"channel_id,omitempty"` // 本方法实际走的渠道（记账按它存，Fusion 中-6）
 	Reason     string   `json:"reason,omitempty"`
 }
 
@@ -587,6 +590,7 @@ func (a *Auditor) Audit(ctx context.Context, cfg *Config, channelID int, model s
 			method.Audited = false
 			method.Reason = "no moderation caller"
 		} else {
+			method.ChannelID = cfg.OpenAI.ChannelID
 			result, called, err := a.moderation(ctx, cfg.OpenAI.ChannelID, cfg.OpenAI.Model, sample)
 			method.Called = called
 			switch {
@@ -594,12 +598,21 @@ func (a *Auditor) Audit(ctx context.Context, cfg *Config, channelID int, model s
 				method.Audited = false
 				method.Reason = err.Error()
 			case result == nil:
-				// 无输入：没有可审内容不算失败——此方法视同通过（没有调用数）。
-				method.Audited = true
+				// 无输入/内容不可审：明确记「未覆盖」（Fusion 15:52 中-4），不假装通过——
+				// 没打上游（没有调用数）但也绝不写 Audited=true 的通过假象。
+				method.Audited = false
+				method.Reason = "no auditable input (uncovered)"
 			default:
 				method.Audited = true
 				hits := evaluateModeration(result.Categories, result.CategoryScores, cfg.OpenAI.CategoryThresholds)
 				method.Categories = hits
+				// 显式阈值类别但上游没回分数：不能记为该类别通过（Fusion 中-4）——
+				// 记进 uncovered 让页面/日志看到「此类未覆盖」。
+				for category := range cfg.OpenAI.CategoryThresholds {
+					if _, scored := result.CategoryScores[category]; !scored {
+						method.Uncovered = append(method.Uncovered, category)
+					}
+				}
 				for _, category := range hits {
 					out.Findings = append(out.Findings, Finding{
 						RuleID:      "openai:" + category,
@@ -635,7 +648,7 @@ func (a *Auditor) Audit(ctx context.Context, cfg *Config, channelID int, model s
 	}
 	if len(nlRules) > 0 && channelID > 0 && model != "" {
 		started := a.now()
-		method := MethodOutcome{Method: MethodDecisions, Model: model}
+		method := MethodOutcome{Method: MethodDecisions, Model: model, ChannelID: channelID}
 		fp := fingerprint(sample, nlRules, model, channelID)
 		if verdicts, ok := a.cache.get(fp, a.now()); ok {
 			method.Audited = true

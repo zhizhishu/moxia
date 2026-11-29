@@ -11,6 +11,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/zhizhishu/octopus/internal/db"
+	"github.com/zhizhishu/octopus/internal/helper"
 	dbmodel "github.com/zhizhishu/octopus/internal/model"
 	"github.com/zhizhishu/octopus/internal/op"
 	"github.com/zhizhishu/octopus/internal/relay/balancer"
@@ -96,11 +97,20 @@ func newRequestAuditPlan(cfg *requestaudit.Config, apiKeyID int) *requestAuditPl
 	if cfg == nil || !cfg.Enabled || cfg.AuditScope() == requestaudit.ScopeOff {
 		return nil
 	}
-	// 无默认兜底（用户 11-28 14:21）：模型为空说明配置未选齐——ParseConfig 本应已拒，
-	// 这里双保险按不审处理，绝不悄悄回落到任何隐藏默认模型。
+	// 三种方法任一可用即进链（Fusion 15:50 阻断修复）：入口不再只看决策模型——
+	// 决策渠道+模型 / OpenAI 方法块 / 本地字面规则，任一成立都要审。各方法在链内
+	// 按自己的开关执行：决策渠道缺失只跳过决策阶段，OpenAI 块缺省只跳过 OpenAI 阶段。
 	model := strings.TrimSpace(cfg.Model)
-	if model == "" || cfg.ChannelID <= 0 {
-		log.Warnf("request audit enabled but channel/model unset, treating as unaudited")
+	decisionsReady := cfg.ChannelID > 0 && model != ""
+	hasLocal := false
+	for _, r := range cfg.Rules {
+		if r.Enabled && len(r.Literals) > 0 {
+			hasLocal = true
+			break
+		}
+	}
+	if !decisionsReady && cfg.OpenAI == nil && !hasLocal {
+		log.Warnf("request audit enabled but no method ready (decisions/openai/local), treating as unaudited")
 		return nil
 	}
 	return &requestAuditPlan{cfg: cfg, model: model, apiKeyID: apiKeyID}
@@ -231,7 +241,9 @@ func auditSampleFromBodyCache(bc *bodycache.BodyCache) func() []byte {
 }
 
 // resolveAuditChannel：取配置渠道、闸门预占、执行 HTTP 调用、按结果记账。
-func resolveAuditChannel(ctx context.Context, channelID int, estInputTokens int64, fn func(baseURL, key string) (int, error)) error {
+// HTTP 客户端按渠道构造（helper.ChannelHttpClientContext：代理/TLS face 与正常
+// 转发同一路，Fusion 15:52 中-5），构造失败等同于渠道不可用、按未审处理。
+func resolveAuditChannel(ctx context.Context, channelID int, estInputTokens int64, fn func(baseURL, key string, client *http.Client) (int, error)) error {
 	if channelID <= 0 {
 		return fmt.Errorf("audit channel not configured")
 	}
@@ -260,7 +272,11 @@ func resolveAuditChannel(ctx context.Context, channelID int, estInputTokens int6
 		admission.Seal()
 		defer admission.Release()
 	}
-	_, callErr := fn(channel.GetBaseUrl(), key)
+	httpClient, err := helper.ChannelHttpClientContext(ctx, channel)
+	if err != nil {
+		return fmt.Errorf("audit channel %d http client: %w", channelID, err)
+	}
+	_, callErr := fn(channel.GetBaseUrl(), key, httpClient)
 	return callErr
 }
 
@@ -296,9 +312,15 @@ func recordAuditRecord(apiKeyID, channelID int, model string, body []byte, outco
 		}}
 	}
 	for _, method := range methods {
+		// 渠道按方法存实际走的那个（Fusion 15:52 中-6）：openai 行是 OpenAI 渠道、
+		// decisions 行是决策渠道；method.ChannelID 缺值才回落决策渠道（兼容路径）。
+		methodChannel := method.ChannelID
+		if methodChannel <= 0 {
+			methodChannel = channelID
+		}
 		rec := dbmodel.RequestAuditRecord{
 			APIKeyID:   apiKeyID,
-			ChannelID:  channelID,
+			ChannelID:  methodChannel,
 			AuditModel: method.Model,
 			DurationMs: method.DurationMs,
 			Called:     method.Called,
@@ -321,14 +343,14 @@ func recordAuditRecord(apiKeyID, channelID int, model string, body []byte, outco
 		if rec.Reason == "" && !outcome.Audited {
 			rec.Reason = outcome.Reason
 		}
-		if method.Method == requestaudit.MethodOpenAI {
-			// OpenAI 审查费用精确 0（拍板）：cost_state 单列零费用，调用数看 called。
-			rec.CostState = "platform_zero"
-			rec.InputTokens = 0
-		} else if method.Method == requestaudit.MethodLocal {
+		if method.Method == requestaudit.MethodOpenAI || method.Method == requestaudit.MethodLocal {
+			// 免费精确 0（Fusion 中-6：与「未估算」分开）：moderations 不计费、本地字面
+			// 零上游——这两行 cost_state=platform_zero 是确定的真零。
 			rec.CostState = "platform_zero"
 			rec.InputTokens = 0
 		} else {
+			// decisions 是平台自担但费用未估算（占位口径）：tokens 记账保留供查询，
+			// cost_state=platform 的含义是「有成本、未换算」，页面不得把它当 0 展示。
 			rec.CostState = "platform"
 			rec.InputTokens = int64(len(body)) / 4
 		}
@@ -340,10 +362,6 @@ func recordAuditRecord(apiKeyID, channelID int, model string, body []byte, outco
 			isOpenAI := strings.HasPrefix(f.RuleID, "openai:")
 			if (method.Method == requestaudit.MethodOpenAI) != isOpenAI {
 				continue
-			}
-			if method.Method == requestaudit.MethodLocal {
-				// local 命中只归 local 行：decisions 行的命中由 verdicts 决定，
-				// 但短路的请求 decisions 根本没跑——findings 里没有它的份，自然为空。
 			}
 			hit = append(hit, f.RuleID)
 			if f.Probability > maxScore {

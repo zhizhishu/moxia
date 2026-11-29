@@ -3011,7 +3011,18 @@
       "colCost": "Cost",
       "colVerdict": "Blocked / warned",
       "empty": "No cost data yet",
-      "hint": "Converted with the audit channel's current price list, same basis as the Usage page; the backend has no daily aggregation endpoint yet."
+      "hint": "Converted with the audit channel's current price list, same basis as the Usage page; the backend has no daily aggregation endpoint yet.",
+      "openaiCalls": "OpenAI calls (7d)",
+      "openaiCallsSub": "Exactly zero cost",
+      "decisionsCalls": "Decision calls (7d)",
+      "decisionsCallsSub": "Cost not estimated yet",
+      "blocked": "Blocked (7d)",
+      "blockedSub": "All methods combined",
+      "colOpenai": "OpenAI",
+      "colDecisions": "Decisions",
+      "colLocal": "Local",
+      "colBlocked": "Blocked",
+      "costZeroTip": "OpenAI moderation is exactly 0; decision-model cost estimation is not implemented yet — this 0 must not be read as an estimate."
     },
     "ruleDialog": {
       "createTitle": "New audit rule",
@@ -3048,7 +3059,32 @@
         "dupId": "Rule ID duplicates another rule",
         "needInstructions": "Judgment instruction cannot be empty",
         "badThreshold": "Threshold must be between 0 and 1 (0 not allowed)"
-      }
+      },
+      "literals": "Literal terms (local match)",
+      "literalsTip": "One per line, case-insensitive substring match against the request. Hits are handled locally — nothing is sent upstream.",
+      "literalsHint": "Two independent ways to write a rule: natural-language instructions and/or literal terms. Either alone or both. Existing instructions are never rewritten into keywords.",
+      "literalsPh": "one term per line"
+    },
+    "openai": {
+      "title": "OpenAI moderation",
+      "desc": "Second audit method: posts to the channel /v1/moderations endpoint",
+      "toggle": "OpenAI moderation",
+      "on": "OpenAI moderation enabled",
+      "off": "OpenAI moderation disabled",
+      "channel": "Channel",
+      "channelTip": "Reuses an existing channel key — no separate credentials. Required, no default.",
+      "channelRequired": "Required: pick a channel",
+      "pickChannel": "Pick a channel",
+      "model": "Model",
+      "modelTip": "Moderation model offered by the selected channel, e.g. omni-moderation-latest. Required.",
+      "modelRequired": "Required: pick a model",
+      "pickModel": "Pick a model",
+      "categories": "Category thresholds",
+      "categoriesTip": "Block when the category score reaches the threshold. Empty means the category is not checked.",
+      "categoriesHint": "Empty = not checked. A category the upstream does not score is recorded as uncovered, never as a pass.",
+      "footer": "Order: local rules → OpenAI → decision model. Timeout/429 records \"this method did not audit\" and the chain continues. Cost is exactly 0; calls are counted separately.",
+      "offHint": "OpenAI moderation is off. Turn it on to add a platform moderation pass before the decision model.",
+      "incompleteRequired": "OpenAI moderation needs both a channel and a model before saving."
     }
   }
 }

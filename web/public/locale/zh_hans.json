@@ -2882,7 +2882,7 @@
       "masterOff": "风控审查已关闭",
       "channel": "审查渠道",
       "channelTip": "审查请求走这个渠道的 Key，和正常转发共用同一套渠道闸门（并发 / RPM / TPM）。渠道停用或没有可用 Key 时审查失败，按「未审查」放行。",
-        "channels": "审查渠道",
+      "channels": "审查渠道",
       "model": "审查模型",
       "modelTip": "模型下拉跟着渠道变，和「渠道测试」「ProbeModel」用的是同一套可选模型。",
       "pickChannel": "选择渠道",
@@ -3011,7 +3011,18 @@
       "colCost": "折算费用",
       "colVerdict": "拦截 / 警告",
       "empty": "暂时没有费用数据",
-      "hint": "按审查渠道当前价目折算，和「用量」页的扣费口径一致；后端还没有按天聚合接口。"
+      "hint": "按审查渠道当前价目折算，和「用量」页的扣费口径一致；后端还没有按天聚合接口。",
+      "openaiCalls": "OpenAI 调用（7 天）",
+      "openaiCallsSub": "费用精确为 0",
+      "decisionsCalls": "决策调用（7 天）",
+      "decisionsCallsSub": "费用估算未实现",
+      "blocked": "拦截（7 天）",
+      "blockedSub": "三种方法合计",
+      "colOpenai": "OpenAI",
+      "colDecisions": "决策",
+      "colLocal": "本地",
+      "colBlocked": "拦截",
+      "costZeroTip": "OpenAI 审查费用精确为 0；决策模型费用估算未实现——这个 0 不是估算值。"
     },
     "ruleDialog": {
       "createTitle": "新建审查规则",
@@ -3048,7 +3059,32 @@
         "dupId": "规则 ID 和别的规则重了",
         "needInstructions": "判断指令不能空",
         "badThreshold": "阈值要在 0 和 1 之间（不含 0）"
-      }
+      },
+      "literals": "字面词条（本地匹配）",
+      "literalsTip": "一行一条，对请求做大小写不敏感的子串匹配。命中在本地处理，不打任何上游。",
+      "literalsHint": "一条规则有两种独立写法：自然语言说明 和/或 字面词条，可单用也可叠加。已有自然语言说明绝不被暗中改写成关键词。",
+      "literalsPh": "一行一个词条"
+    },
+    "openai": {
+      "title": "OpenAI 审查",
+      "desc": "第二种审查方法：走所选渠道调 /v1/moderations",
+      "toggle": "OpenAI 审查",
+      "on": "OpenAI 审查已启用",
+      "off": "OpenAI 审查已关闭",
+      "channel": "渠道",
+      "channelTip": "复用现有渠道的 key，不用独立凭据。必选，无默认。",
+      "channelRequired": "必选：请选择渠道",
+      "pickChannel": "选择渠道",
+      "model": "模型",
+      "modelTip": "所选渠道提供的审查模型，如 omni-moderation-latest。必选。",
+      "modelRequired": "必选：请选择模型",
+      "pickModel": "选择模型",
+      "categories": "按类别阈值",
+      "categoriesTip": "类别评分达到阈值即拦截。留空表示该类别不检查。",
+      "categoriesHint": "留空 = 不检查。上游未回分数的类别记「未覆盖」，绝不记为通过。",
+      "footer": "顺序：本地规则 → OpenAI → 决策模型。超时/429 记「此方法未审」继续。费用精确为 0，调用数单列。",
+      "offHint": "OpenAI 审查当前关闭。开启后，请求先过平台审查，再到决策模型。",
+      "incompleteRequired": "OpenAI 审查的渠道和模型必须都选齐才能保存。"
     }
   }
 }

@@ -36,9 +36,24 @@ type decisionsResponse struct {
 	} `json:"answers"`
 }
 
-// ChannelResolver 由 relay 层注入：按配置渠道 id 取 base_url+key 并做闸门/RPM 记账。
-// 放在接口后面，包本身不 import model/relay，方便单测 mock。
-type ChannelResolver func(ctx context.Context, channelID int, estInputTokens int64, fn func(baseURL, key string) (int, error)) error
+// ChannelResolver 由 relay 层注入：按配置渠道 id 取 base_url+key+渠道 HTTP 客户端
+// （代理/TLS face 与正常转发同一路）并做闸门/RPM 记账。放在接口后面，包本身不
+// import model/relay，方便单测 mock。
+type ChannelResolver func(ctx context.Context, channelID int, estInputTokens int64, fn func(baseURL, key string, client *http.Client) (int, error)) error
+
+// oneShotClient 审查调用只发一次（Fusion 15:52 中-5）：不跟随重定向——重定向
+// 会让「一次审查」变成多次上游请求，还把授权头带去别的 host。基于渠道客户端
+// 拷贝一层 CheckRedirect，不改共享实例。
+func oneShotClient(base *http.Client) *http.Client {
+	if base == nil {
+		base = http.DefaultClient
+	}
+	cp := *base
+	cp.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	return &cp
+}
 
 // NewChannelDecisionsCaller 用 resolver 构造生产 caller。
 // resolver 内部必须：AdmitChannelGate 预占 RPM/TPM → 执行 fn（真正发 HTTP）→
@@ -63,7 +78,7 @@ func NewChannelDecisionsCaller(resolve ChannelResolver) DecisionsCaller {
 			return nil, err
 		}
 		var out map[string]float64
-		call := func(baseURL, key string) (int, error) {
+		call := func(baseURL, key string, client *http.Client) (int, error) {
 			// pack-1128 审查 P3：超时壳从调用方 ctx 派生，不再 context.Background
 			// 裸奔——下游断开/上游慢都能正确取消。
 			reqCtx, cancel := context.WithTimeout(ctx, AuditTimeout)
@@ -75,7 +90,7 @@ func NewChannelDecisionsCaller(resolve ChannelResolver) DecisionsCaller {
 			}
 			req.Header.Set("Content-Type", "application/json")
 			req.Header.Set("Authorization", "Bearer "+key)
-			resp, err := http.DefaultClient.Do(req)
+			resp, err := oneShotClient(client).Do(req)
 			if err != nil {
 				return 0, err
 			}

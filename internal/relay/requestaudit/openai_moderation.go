@@ -128,6 +128,55 @@ func extractModerationInput(sample []byte) (text string, images []string) {
 	}
 	for _, key := range []string{"prompt", "input"} {
 		if raw, ok := root[key]; ok {
+			// Responses API（/v1/responses）的 input 可以是字符串，也可以是
+			// [{role, content:[{type:input_text|input_image,...}]}]（Fusion 15:52 高-2）。
+			var items []map[string]json.RawMessage
+			if err := json.Unmarshal(raw, &items); err == nil {
+				for _, item := range items {
+					contentRaw, ok := item["content"]
+					if !ok {
+						continue
+					}
+					var parts []map[string]json.RawMessage
+					if err := json.Unmarshal(contentRaw, &parts); err == nil {
+						for _, part := range parts {
+							var partType string
+							if typeRaw, ok := part["type"]; ok {
+								_ = json.Unmarshal(typeRaw, &partType)
+							}
+							switch partType {
+							case "input_text", "text":
+								if textRaw, ok := part["text"]; ok {
+									collectText(textRaw)
+								}
+							case "input_image", "image_url":
+								for _, key := range []string{"image_url", "url"} {
+									urlRaw, ok := part[key]
+									if !ok {
+										continue
+									}
+									var url string
+									if err := json.Unmarshal(urlRaw, &url); err == nil && strings.HasPrefix(url, "data:") && len(url) <= maxModerationImageBytes {
+										images = append(images, url)
+										break
+									}
+									// input_image 也可能是对象形 {"url": ...} —— 兼容一层。
+									var nested struct {
+										URL string `json:"url"`
+									}
+									if err := json.Unmarshal(urlRaw, &nested); err == nil && strings.HasPrefix(nested.URL, "data:") && len(nested.URL) <= maxModerationImageBytes {
+										images = append(images, nested.URL)
+										break
+									}
+								}
+							}
+						}
+						continue
+					}
+					collectText(contentRaw)
+				}
+				continue
+			}
 			collectText(raw)
 		}
 	}
@@ -227,7 +276,7 @@ func NewChannelModerationCaller(resolve ChannelResolver) OpenAIModerationCaller 
 			return nil, false, err
 		}
 		var result *ModerationResult
-		call := func(baseURL, key string) (int, error) {
+		call := func(baseURL, key string, client *http.Client) (int, error) {
 			reqCtx, cancel := context.WithTimeout(ctx, OpenAIModerationTimeout)
 			defer cancel()
 			url := joinModerationsURL(baseURL)
@@ -237,7 +286,7 @@ func NewChannelModerationCaller(resolve ChannelResolver) OpenAIModerationCaller 
 			}
 			req.Header.Set("Content-Type", "application/json")
 			req.Header.Set("Authorization", "Bearer "+key)
-			resp, err := http.DefaultClient.Do(req)
+			resp, err := oneShotClient(client).Do(req)
 			called = true // 请求已发出（含超时/连接错）：计调用 1
 			if err != nil {
 				return 0, err
