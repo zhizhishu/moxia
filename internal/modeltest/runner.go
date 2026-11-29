@@ -14,7 +14,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/tmaxmax/go-sse"
-	"github.com/zhizhishu/octopus/internal/client"
 	"github.com/zhizhishu/octopus/internal/helper"
 	dbmodel "github.com/zhizhishu/octopus/internal/model"
 	"github.com/zhizhishu/octopus/internal/modelverify"
@@ -821,8 +820,10 @@ func (r *modelRunner) tryChannel(ctx context.Context, channel *dbmodel.Channel, 
 		return false
 	}
 
-	adapter := modelTestOutboundAdapter(channel.Type, r.request.Endpoint)
-	if adapter == nil {
+	// 出站适配器由共用准备（relay.PrepareProbeOutbound）按请求形态与渠道类型选，这里
+	// 只保留准入：渠道类型本身没有出厂适配器时照旧跳过（U3 第 2 片删掉了本地的
+	// modelTestOutboundAdapter，嵌入那半的选型归共用准备）。
+	if outbound.Get(channel.Type) == nil {
 		r.recordAttempt(channel.ID, 0, channelName, upstreamModel, "", dbmodel.AttemptSkipped, 0, 0, fmt.Sprintf("unsupported channel type: %d", channel.Type))
 		return false
 	}
@@ -840,7 +841,7 @@ func (r *modelRunner) tryChannel(ctx context.Context, channel *dbmodel.Channel, 
 
 	for _, key := range keys {
 		started := time.Now()
-		status, parsed, err := r.testChannelKey(ctx, adapter, channel, key, upstreamModel)
+		status, parsed, err := r.testChannelKey(ctx, channel, key, upstreamModel)
 		duration := int(time.Since(started).Milliseconds())
 		if err == nil {
 			r.succeed(channel, key, upstreamModel, status, duration, parsed)
@@ -889,7 +890,7 @@ func (r *modelRunner) tryChannelViaRelay(ctx context.Context, channel *dbmodel.C
 	return false
 }
 
-func (r *modelRunner) testChannelKey(ctx context.Context, adapter transformermodel.Outbound, channel *dbmodel.Channel, key dbmodel.ChannelKey, upstreamModel string) (int, *transformermodel.InternalLLMResponse, error) {
+func (r *modelRunner) testChannelKey(ctx context.Context, channel *dbmodel.Channel, key dbmodel.ChannelKey, upstreamModel string) (int, *transformermodel.InternalLLMResponse, error) {
 	internalRequest := r.internalRequest(upstreamModel)
 	// 嵌入探针没有任何 chat 形状：下面的渠道形状分支（思考预算、claude body shape、
 	// responses 强制流式、codex 指纹）对它一律不适用——嵌入请求带 Stream 会被出站
@@ -897,9 +898,11 @@ func (r *modelRunner) testChannelKey(ctx context.Context, adapter transformermod
 	embeddingProbe := internalRequest.IsEmbeddingRequest()
 	// 模型校验探针可自带输出预算，仅在非 Anthropic 渠道覆盖。
 	// Anthropic 渠道保持 claude-cli 的 64000（见 probeMaxTokens 字段注释）。
+	// 真正落值由共用准备完成（relay.ProbeOutboundShape.MaxOutputTokens）：传 0 就是
+	// 不干预，Anthropic 上形状自己的预算因此不会被探针覆盖。
+	probeBudget := 0
 	if r.probeMaxTokens > 0 && channel.Type != outbound.OutboundTypeAnthropic && !embeddingProbe {
-		probeMax := int64(r.probeMaxTokens)
-		internalRequest.MaxTokens = &probeMax
+		probeBudget = r.probeMaxTokens
 	}
 	// 探针索要 extended thinking（签名验真用）。用显式的 enabled 形态：它自洽于
 	// AnthropicThinking 一个字段，不牵连 output_config/effort，也不依赖 1M adaptive
@@ -980,83 +983,47 @@ func (r *modelRunner) testChannelKey(ctx context.Context, adapter transformermod
 		prepareCodexModelTestRequest(internalRequest, channel.Type, fp)
 	}
 
-	internalRequest.TransformOptions.VerbatimUpstreamURL = channel.Type == outbound.OutboundTypeCustomOpenAIChat
-	outboundRequest, err := adapter.TransformRequest(ctx, internalRequest, modelTestOutboundBaseURL(channel, internalRequest), key.ChannelKey)
-	if err != nil {
-		return 0, nil, fmt.Errorf("build request: %w", err)
-	}
-	if outboundRequest != nil && outboundRequest.URL != nil {
-		r.result.UpstreamPath = outboundRequest.URL.EscapedPath()
-		if r.result.UpstreamPath == "" {
-			r.result.UpstreamPath = outboundRequest.URL.Path
-		}
-	}
-	r.result.IsStream = internalRequest.Stream != nil && *internalRequest.Stream
 	endpoint, err := normalizeEndpoint(r.request.Endpoint)
 	if err != nil {
 		return 0, nil, err
 	}
-	if embeddingProbe {
-		// 生产 applyHeaderDefaults 对嵌入请求提前返回，只补通用 UA，不走
-		// ApplyChannelWireHeaders。能力位放开后 Anthropic/Responses 渠道也能接到
-		// 嵌入；若这里仍套渠道 CLI 身份，检测请求会带上 Originator / Anthropic-Beta，
-		// 和真实转发不一致。
-		relay.ApplyGenericChannelHeaders(outboundRequest, channel)
-	} else {
-		relay.ApplyChannelWireHeaders(outboundRequest, relay.ChannelWireHeaderOptions{
-			Channel:         channel,
-			InboundType:     endpoint.inbound,
-			InternalRequest: internalRequest,
-			ClaudeSessionID: modelTestClaudeSessionID(internalRequest),
-		})
-	}
-	if err := relay.ApplyParamOverride(outboundRequest, channel.ParamOverride); err != nil {
-		return 0, nil, err
-	}
-
-	// ── 让检测请求穿上与真实转发**同一身**出站身份（test == real traffic）────────────────
+	// ── 出站准备只有一份（U3 第 2 片）────────────────────────────────────────
 	//
-	// 为什么必须有这一段：检测的价值前提是"上游看不出这是检测"。而 relay 的发请求路径
-	// （relay.sendRequest）在真正发出前还会做两件按渠道身份决定的事，检测路径原先两件都
-	// 没做：
+	// 从这里往下不再有检测自己的第二套整装：已解析模型的整形、适配器选择（含嵌入
+	// 分支）、URL/转换、强制流式判定、参数覆盖、wire 头、TLS 面容与直连／代理 client
+	// 全由 relay.PrepareProbeOutbound 用生产同一份实现完成。检测侧只交探针本来就有的
+	// 形状输入（自带输出预算与会话种子维度）；题目、条件观察、判定与诊断留在本包。
 	//
-	//   1. lowercaseAnthropicCLIHeaderNames —— 真 Claude CLI（node/undici）线上发的是全小写的
-	//      `anthropic-beta` / `anthropic-version` / `x-app`，而 Go 的 header.Set 会规范化成
-	//      `Anthropic-Beta`。这个大小写差异本身就是上游可识别的"非 CLI"特征。
-	//   2. channelTLSFace → client.WithTLSFace —— 渠道一旦承诺了 CLI 身份，TLS ClientHello
-	//      （JA3/JA4）也必须是那家的。缺这一步的后果最严重：headers 全说是 codex，握手却是
-	//      标准 Go 的 —— 比完全不伪装更容易被认出来，严格校验来源的渠道会直接拒掉，
-	//      表现为"这个渠道根本检测不了"。
-	//
-	// 注意作用范围：这里只影响**检测/探针**这一次出站，因为本函数是 modeltest 自己的发送
-	// 实现。relay 真实转发字节一个都不动（Shape 铁律）。TLS face 走 context 传递而不是改
-	// client 构造，正是 relay 已有的做法，复用同一条通道 —— 检测与转发因此不可能漂移。
-	relay.LowercaseAnthropicCLIHeaderNames(outboundRequest.Header)
-	clientCtx := outboundRequest.Context()
-	// 生产 outboundTLSFace 对嵌入流量返回空面容。检测路径必须同样留空，
-	// 否则头是通用的、握手却是 claude/codex CLI。
-	if !embeddingProbe {
-		if face := relay.ChannelTLSFace(channel); face != "" {
-			clientCtx = client.WithTLSFace(clientCtx, face)
-			outboundRequest = outboundRequest.WithContext(clientCtx)
-		}
-	}
-
-	client, err := helper.ChannelHttpClientContext(clientCtx, channel)
+	// 适配器必须用准备产物里的那一个解码：client 与 header 都是按同一渠道配置选的，
+	// 分开重建就会变成"准备用 A、发送用 B"。
+	prepared, err := relay.PrepareProbeOutbound(ctx, channel, key, upstreamModel, endpoint.inbound, internalRequest, relay.ProbeOutboundShape{
+		MaxOutputTokens: probeBudget,
+		UserID:          r.request.UserID,
+		APIKeyID:        r.request.APIKeyID,
+	})
 	if err != nil {
 		return 0, nil, err
 	}
+	if prepared.Request != nil && prepared.Request.URL != nil {
+		r.result.UpstreamPath = prepared.Request.URL.EscapedPath()
+		if r.result.UpstreamPath == "" {
+			r.result.UpstreamPath = prepared.Request.URL.Path
+		}
+	}
+	// 实际出站 stream 形态以准备产物为准（生产同一段 decideOutboundUpstreamStream），
+	// 是这台渠道上真正会发出去的流式标记，而不是调用方的原始意图。
+	r.result.IsStream = prepared.Stream
 
-	// 条件观察点：此刻 outboundRequest 已经吸收了参数覆盖、wire header 与 TLS face，
+	// 条件观察点：此刻 prepared.Request 已经吸收了参数覆盖、wire header 与 TLS face，
 	// 正是即将发出的最终请求；proto 与实际出站一致。观察器只经 GetBody 读克隆体，
 	// 不消费 Body，且只有调用方通过 ctx 显式 opt-in 时才读取（无 observer 时连
 	// GetBody 都不碰）。用原始的 Ask ctx，保证 opt-in 沿调用链传递。
-	observeFinalOutboundConditions(ctx, probeProtocolOf(channel.Type), outboundRequest)
+	observeFinalOutboundConditions(ctx, probeProtocolOf(channel.Type), prepared.Request)
 
 	// 从这里往下就是“已经发出去”了：断路器探测的归因靠这个标记区分“渠道没应答”
 	// 和我们自己把请求构建坏了（见 modelRunner 的 probeRequestSent 注释）。
 	r.probeRequestSent = true
-	response, err := helper.DoPreserveMethodRedirect(client, outboundRequest)
+	response, err := helper.DoPreserveMethodRedirect(prepared.HTTPClient, prepared.Request)
 	if err != nil {
 		if r.captureProbeFailure {
 			// 同一字段组的另一半：请求已发出但没拿到响应。只存错误对象，供断路器探测
@@ -1107,10 +1074,10 @@ func (r *modelRunner) testChannelKey(ctx context.Context, adapter transformermod
 	r.lastHeaderFamilies = dbmodel.ClassifyUpstreamHeaderFamilies(response.Header)
 
 	var parsed *transformermodel.InternalLLMResponse
-	if internalRequest.Stream != nil && *internalRequest.Stream {
-		parsed, err = transformModelTestStreamWithEnvelope(ctx, adapter, response, &r.lastStreamEnvelope)
+	if prepared.Stream {
+		parsed, err = transformModelTestStreamWithEnvelope(ctx, prepared.Adapter, response, &r.lastStreamEnvelope)
 	} else {
-		parsed, err = adapter.TransformResponse(ctx, response)
+		parsed, err = prepared.Adapter.TransformResponse(ctx, response)
 	}
 	if err != nil {
 		return response.StatusCode, nil, fmt.Errorf("parse response: %w", err)

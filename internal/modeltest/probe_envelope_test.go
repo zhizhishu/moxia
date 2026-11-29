@@ -142,10 +142,6 @@ func TestProbeAskLeavesIDsEmptyOnNonAnthropicChannel(t *testing.T) {
 // 响应头家族只在 2xx 时记：错误页的头来自网关/前置层，不是模型后端的证据。
 func TestHeaderFamiliesRecordedOnlyOn2xx(t *testing.T) {
 	ctx := setupModelTestDB(t)
-	adapter := outbound.Get(outbound.OutboundTypeOpenAIChat)
-	if adapter == nil {
-		t.Fatal("openai chat outbound adapter unavailable")
-	}
 
 	cases := []struct {
 		name   string
@@ -184,7 +180,7 @@ func TestHeaderFamiliesRecordedOnlyOn2xx(t *testing.T) {
 				Keys:     []dbmodel.ChannelKey{{Enabled: true, ChannelKey: "test-key"}},
 			}
 			r := &modelRunner{request: dbmodel.ModelTestRequest{Endpoint: "openai_chat", Prompt: "hi"}}
-			status, _, err := r.testChannelKey(ctx, adapter, channel, channel.Keys[0], "gpt-5.6")
+			status, _, err := r.testChannelKey(ctx, channel, channel.Keys[0], "gpt-5.6")
 			if status != tc.status {
 				t.Fatalf("status = %d, want %d", status, tc.status)
 			}

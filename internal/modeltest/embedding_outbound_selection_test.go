@@ -62,14 +62,19 @@ func TestModelTestOutboundAdapterSwapsEmbeddingEndpoint(t *testing.T) {
 	}
 }
 
-// 探针侧：勾了 embeddings 能力位的 chat 型渠道 + 嵌入端点，适配器必须是 EmbeddingOutbound。
+// 探针侧：勾了 embeddings 能力位的 chat 型渠道 + 嵌入端点，共用准备选出的适配器
+// 必须是 EmbeddingOutbound。
 func TestNewProbeSenderSelectsEmbeddingOutboundForCapabilityChannel(t *testing.T) {
 	sender, err := NewProbeSender(capabilityEmbeddingChannel(), "doubao-embedding", embeddingTestEndpointName)
 	if err != nil {
 		t.Fatalf("NewProbeSender: %v", err)
 	}
-	if _, ok := sender.adapter.(*openaiOutbound.EmbeddingOutbound); !ok {
-		t.Fatalf("探针适配器 = %T, want *openai.EmbeddingOutbound", sender.adapter)
+	prepared, err := prepareProbeOutboundForTest(t, &sender.channel, sender.endpoint, "doubao-embedding")
+	if err != nil {
+		t.Fatalf("prepare probe outbound: %v", err)
+	}
+	if _, ok := prepared.Adapter.(*openaiOutbound.EmbeddingOutbound); !ok {
+		t.Fatalf("探针适配器 = %T, want *openai.EmbeddingOutbound", prepared.Adapter)
 	}
 }
 

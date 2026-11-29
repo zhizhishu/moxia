@@ -70,8 +70,9 @@ func TestNewProbeSenderAcceptsEmbeddingChannel(t *testing.T) {
 	if sender.endpoint != embeddingTestEndpointName {
 		t.Fatalf("sender endpoint = %q, want %q", sender.endpoint, embeddingTestEndpointName)
 	}
-	if sender.adapter == nil {
-		t.Fatalf("embedding channel must resolve an outbound adapter")
+	// 适配器不再缓存在 sender 上：共用准备按请求形态选，这里验它能为这个渠道出准备。
+	if _, err := prepareProbeOutboundForTest(t, &sender.channel, sender.endpoint, "test-embed-model"); err != nil {
+		t.Fatalf("embedding channel must resolve a shared probe outbound: %v", err)
 	}
 
 	// 未定义的类型（既非 chat 也非 embedding）仍必须被拒。
