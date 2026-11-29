@@ -665,24 +665,37 @@ type grokRealtimeEvent struct {
 	Error json.RawMessage `json:"error"`
 }
 
-// realtimeSessionCanonical 把 session.update 的会话配置规范化成稳定字节序：
+// realtimeSessionFingerprintKeys 是计入重放指纹的会话配置键白名单（Fusion 18:26 点名
+// instructions、tools，19:25 补 modalities；tool_choice 影响是否真正调工具，同属内容语义）。
+// voice/温度这类呈现层或采样层配置不进指纹——政策拒绝裁定的是内容语义，
+// 换个音色重发仍是同一请求（round 3 验收口径）。
+var realtimeSessionFingerprintKeys = []string{"instructions", "tools", "tool_choice", "modalities"}
+
+// realtimeSessionDeepMerge 把一次 session.update 的部分字段并入累计会话状态：
+// session.update 是部分更新（SWE-2 19:25），没提到的键保持原值——
+// 分两次 update 不丢前次的 instructions。map 递归合并，其余类型（数组/标量）整体替换。
+func realtimeSessionDeepMerge(state, update map[string]any) {
+	for key, value := range update {
+		if valueMap, ok := value.(map[string]any); ok {
+			if stateMap, ok := state[key].(map[string]any); ok {
+				realtimeSessionDeepMerge(stateMap, valueMap)
+				continue
+			}
+		}
+		state[key] = value
+	}
+}
+
+// realtimeSessionCanonical 把累计会话状态里白名单键规范化成稳定字节序：
 // Go 的 json.Marshal 对 map 键排序，嵌套结构同序——同一配置恒定同一字节串。
-// 指纹只认「影响输出的字段」：instructions/tools/ voice/模型/温度/模态等整组会话配置，
-// 剔除时间戳类噪声（会话配置对象本身不含）。
-func realtimeSessionCanonical(session json.RawMessage) []byte {
-	if len(session) == 0 {
+// 白名单键一个都没有时返回 nil（指纹退回纯内容口径）。
+func realtimeSessionCanonical(state map[string]any) []byte {
+	if len(state) == 0 {
 		return nil
 	}
-	var parsed map[string]any
-	if json.Unmarshal(session, &parsed) != nil {
-		return nil
-	}
-	// 只取内容语义相关的键（Fusion 18:26 点名 instructions、tools；tool_choice 影响
-	// 是否真正调工具，同属内容语义）。voice/模态/温度这类呈现层或采样层配置不进指纹——
-	// 政策拒绝裁定的是内容语义，换个音色重发仍是同一请求（round 3 验收口径）。
 	picked := map[string]any{}
-	for _, key := range []string{"instructions", "tools", "tool_choice"} {
-		if value, ok := parsed[key]; ok {
+	for _, key := range realtimeSessionFingerprintKeys {
+		if value, ok := state[key]; ok {
 			picked[key] = value
 		}
 	}
@@ -1056,6 +1069,7 @@ func runGrokRealtimeSession(ctx context.Context, client, upstream *websocket.Con
 
 	// 客户端 → 上游
 	var sessionConfig []byte
+	sessionState := map[string]any{}
 	go func() {
 		for {
 			mt, msg, err := client.ReadMessage()
@@ -1070,15 +1084,17 @@ func runGrokRealtimeSession(ctx context.Context, client, upstream *websocket.Con
 					rounds.sent("binary", "", nil)
 				}
 			} else if mt == websocket.TextMessage {
-				// 会话配置跟踪（round 4）：session.update 的 session 对象规范化后生效，
-				// 后续每个业务轮的指纹都折入它——换音色/换 instructions 就是不同上下文。
+				// 会话配置跟踪（round 4）：session.update 是部分更新，深合并进累计会话状态
+				// 再取白名单键规范化——后续每个业务轮的指纹都折入它，分次 update 不丢前次配置。
 				var envelope struct {
 					Type    string          `json:"type"`
 					Session json.RawMessage `json:"session"`
 				}
 				if json.Unmarshal(msg, &envelope) == nil && envelope.Type == "session.update" && len(envelope.Session) > 0 {
-					if canonical := realtimeSessionCanonical(envelope.Session); canonical != nil {
-						sessionConfig = canonical
+					var update map[string]any
+					if json.Unmarshal(envelope.Session, &update) == nil {
+						realtimeSessionDeepMerge(sessionState, update)
+						sessionConfig = realtimeSessionCanonical(sessionState)
 					}
 				}
 				if metrics.UserID > 0 {

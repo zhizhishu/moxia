@@ -751,3 +751,88 @@ func TestPolicyReplayRaceTentativeConfirmedOnAllFail(t *testing.T) {
 		t.Fatal("entry must be confirmed (not tentative) after all contenders failed")
 	}
 }
+
+// TestPolicyReplayRealtimeSessionPartialUpdateMerge 钉 SWE-2 19:25 两条：
+// session.update 是部分更新——只提 voice 的第二次 update 不丢前次 instructions（深合并）；
+// modalities 计入指纹白名单——只换 modalities 就是不同上下文，同内容不拦。
+func TestPolicyReplayRealtimeSessionPartialUpdateMerge(t *testing.T) {
+	ctx := setupRelayErrorDB(t)
+	resetPolicyReplayState(t)
+	audits := startEntranceReplayAudit(t, ctx)
+	owner := seedRequestLimitUser(t, ctx)
+	var business atomic.Int32
+	up := newFakeRealtimeUpstream(t, 0, nil, func(conn *websocket.Conn, mt int, data []byte) {
+		var frame struct {
+			Type string `json:"type"`
+		}
+		if mt != websocket.TextMessage || json.Unmarshal(data, &frame) != nil {
+			t.Error("expected a text frame")
+			return
+		}
+		var reply string
+		switch frame.Type {
+		case "session.update":
+			reply = `{"type":"session.updated","session":{"voice":"fixture-voice"}}`
+		case "response.create":
+			if business.Add(1) == 1 {
+				reply = `{"type":"error","error":{"event_id":"first-round","code":"cyber_policy"}}`
+			} else {
+				reply = `{"type":"response.done","response":{"id":"fixture-unblocked","status":"completed"}}`
+			}
+		default:
+			t.Errorf("unexpected frame type %q", frame.Type)
+			return
+		}
+		if err := conn.WriteMessage(websocket.TextMessage, []byte(reply)); err != nil {
+			t.Errorf("write fake realtime reply: %v", err)
+		}
+	})
+	createRawProtocolGroup(t, ctx, up.srv.URL, GrokRealtimeDefaultModel, "grok-voice-3.0", "fixture-rt-key")
+	dialer := websocket.Dialer{HandshakeTimeout: 3 * time.Second}
+	conn, _, err := dialer.Dial(realtimeWSURL(newRealtimeGateway(t, owner.ID), ""), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	send := func(frame string) map[string]any {
+		t.Helper()
+		if err := conn.WriteMessage(websocket.TextMessage, []byte(frame)); err != nil {
+			t.Fatal(err)
+		}
+		ev, err := readRealtimeEvent(t, conn, 3*time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ev
+	}
+	const body = `{"conversation":"none","input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"A postcard from the garden."}]}]}`
+	// instructions=X 生效后发第一轮：被拒，指纹含 instructions=X。
+	if ev := send(`{"type":"session.update","event_id":"cfg-1","session":{"instructions":"be terse"}}`); ev["type"] != "session.updated" {
+		t.Fatalf("session cfg-1 not applied: %v", ev)
+	}
+	if ev := send(`{"type":"response.create","event_id":"first-round","response":` + body + `}`); ev["type"] != "error" || business.Load() != 1 {
+		t.Fatalf("first refusal: event=%v business=%d", ev, business.Load())
+	}
+	// 第二次 update 只提 voice（部分更新）：深合并必须保住 instructions=X——
+	// 同内容仍是同上下文，本地拦（0,0）。若整帧替换，instructions 丢失会放行上游。
+	if ev := send(`{"type":"session.update","event_id":"cfg-2","session":{"voice":"alloy"}}`); ev["type"] != "session.updated" {
+		t.Fatalf("session cfg-2 not applied: %v", ev)
+	}
+	beforeBusiness, beforeAudit := business.Load(), audits.Load()
+	replay := send(`{"type":"response.create","event_id":"retry-after-voice-only","response":` + body + `}`)
+	if b, a := business.Load()-beforeBusiness, audits.Load()-beforeAudit; b != 0 || a != 0 {
+		t.Fatalf("partial update must keep instructions (deep merge): delta=(%d,%d), want (0,0), event=%v", b, a, replay)
+	}
+	if replay["type"] != "error" {
+		t.Fatalf("expected local policy error, got %v", replay)
+	}
+	// 只换 modalities：白名单成员变了就是不同上下文，同内容必须到达上游（1,0）。
+	if ev := send(`{"type":"session.update","event_id":"cfg-3","session":{"modalities":["text"]}}`); ev["type"] != "session.updated" {
+		t.Fatalf("session cfg-3 not applied: %v", ev)
+	}
+	beforeBusiness, beforeAudit = business.Load(), audits.Load()
+	replay = send(`{"type":"response.create","event_id":"retry-other-modalities","response":` + body + `}`)
+	if b, a := business.Load()-beforeBusiness, audits.Load()-beforeAudit; b != 1 || a != 0 || replay["type"] != "response.done" {
+		t.Fatalf("different modalities must reach upstream: event=%v delta=(%d,%d), want response.done (1,0)", replay, b, a)
+	}
+}

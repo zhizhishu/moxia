@@ -390,3 +390,55 @@ func TestPolicyReplayStoreParallelFirstWriteWins(t *testing.T) {
 		t.Fatal("新建的一代必须有代 ID")
 	}
 }
+
+// TestPolicyReplayTentativeGenerationGuard 钉 SWE-2 19:25 的代 ID 幂等口径：
+// 前波晚结算携带的旧代 BlockID 不能撤销/转正后波新建的暂定项。
+func TestPolicyReplayTentativeGenerationGuard(t *testing.T) {
+	store := NewPolicyReplayStore()
+	base := time.Date(2026, 11, 30, 17, 0, 0, 0, time.UTC)
+	now := base
+	store.SetClock(func() time.Time { return now })
+
+	userID := 7
+	digest := mustDigest(t, "application/json", `{"messages":[{"role":"user","content":"refused"}]}`)
+
+	// 前波新建 gen1，随后被管理员解除，后波新建 gen2（同指纹）。
+	gen1, created := store.MarkTentativeAt(userID, digest, "cyber_policy", 3, 403, base)
+	if !created || !gen1.Tentative {
+		t.Fatal("前波必须新建一代暂定项")
+	}
+	if _, released := store.Release(gen1.BlockID); !released {
+		t.Fatal("管理员必须能解除 gen1")
+	}
+	gen2, created := store.MarkTentativeAt(userID, digest, "cyber_policy", 3, 403, base)
+	if !created || gen2.BlockID == gen1.BlockID {
+		t.Fatal("后波必须新建不同代 ID 的一代")
+	}
+
+	// 前波晚结算：带 gen1 的 BlockID 撤销/转正，都不能动 gen2。
+	if store.RevokeTentative(userID, digest, gen1.BlockID) {
+		t.Fatal("旧代 BlockID 的撤销必须幂等 false，不能误撤后波暂定项")
+	}
+	if store.ConfirmTentative(userID, digest, gen1.BlockID) {
+		t.Fatal("旧代 BlockID 的转正必须幂等 false，不能误转正后波暂定项")
+	}
+	entry, hit := store.Lookup(userID, digest)
+	if !hit || !entry.Tentative || entry.BlockID != gen2.BlockID {
+		t.Fatalf("gen2 必须原样存活: hit=%v entry=%+v", hit, entry)
+	}
+
+	// 后波自己的结算：带 gen2 的 BlockID 才生效。
+	if !store.ConfirmTentative(userID, digest, gen2.BlockID) {
+		t.Fatal("本波 BlockID 必须能转正自己的暂定项")
+	}
+	if entry, _ := store.Lookup(userID, digest); entry.Tentative {
+		t.Fatal("转正后 Tentative 必须清零")
+	}
+	// 已转正后即使 BlockID 对也不能再撤销（赢家迟到的撤销不动正式项）。
+	if store.RevokeTentative(userID, digest, gen2.BlockID) {
+		t.Fatal("已转正的条目不能再被撤销")
+	}
+	if _, hit := store.Lookup(userID, digest); !hit {
+		t.Fatal("正式项必须继续拦截")
+	}
+}

@@ -119,9 +119,9 @@ func (p *policyReplayPlan) noteDenialAt(err error, statusCode, channelID int, re
 
 // noteDenialAtTentative 竞速版（round 4）：与 noteDenialAt 同口径但写暂定项，
 // 返回是否真的新建了一代暂定项（竞速波次据此决定结束后撤销/转正的对象）。
-func (p *policyReplayPlan) noteDenialAtTentative(err error, statusCode, channelID int, requestModel string, sample func() []byte, observedAt time.Time) bool {
+func (p *policyReplayPlan) noteDenialAtTentative(err error, statusCode, channelID int, requestModel string, sample func() []byte, observedAt time.Time) (string, bool) {
 	if p == nil || !p.ready || err == nil {
-		return false
+		return "", false
 	}
 	ev := failureEvidenceFromError(err, statusCode, false, false)
 	return p.noteEvidenceTentative(ev, statusCode, channelID, requestModel, sample, observedAt)
@@ -174,17 +174,17 @@ func markPolicyReplayDenial(p *policyReplayPlan, category string, statusCode int
 
 // noteEvidenceTentative 竞速版记账（round 4）：写暂定项（立即生效拦同内容新请求），
 // 竞速结束后由主流程决定撤销（有人成功交付）或转正（全败）。其余口径与 noteEvidence 一致。
-func (p *policyReplayPlan) noteEvidenceTentative(ev errorjudge.Evidence, statusCode, channelID int, requestModel string, sample func() []byte, observedAt time.Time) bool {
+func (p *policyReplayPlan) noteEvidenceTentative(ev errorjudge.Evidence, statusCode, channelID int, requestModel string, sample func() []byte, observedAt time.Time) (string, bool) {
 	if p == nil || !p.ready {
-		return false
+		return "", false
 	}
 	category, ok := errorjudge.StructuredPolicyDenial(ev)
 	if !ok {
-		return false
+		return "", false
 	}
 	receipt, created := markPolicyReplayDenial(p, category, statusCode, observedAt, true)
 	if !created {
-		return false
+		return "", false
 	}
 	log.Infof("policy replay: tentative race refusal recorded user_id=%d key_id=%d block=%s category=%s status=%d",
 		p.userID, p.apiKeyID, receipt.BlockID, receipt.Category, statusCode)
@@ -208,7 +208,7 @@ func (p *policyReplayPlan) noteEvidenceTentative(ev errorjudge.Evidence, statusC
 		}
 	}
 	recordPolicyReplayEvent(record)
-	return true
+	return receipt.BlockID, true
 }
 
 // blockPolicyReplay 是主链的检查点：命中就在写任何业务字节之前收尾。

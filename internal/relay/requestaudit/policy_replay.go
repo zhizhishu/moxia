@@ -627,15 +627,17 @@ func (s *PolicyReplayStore) MarkTentativeAt(userID int, digest [32]byte, categor
 }
 
 // ConfirmTentative 把指定指纹的暂定项转正（竞速全败）。已是正式项或不存在都幂等返回 false。
-func (s *PolicyReplayStore) ConfirmTentative(userID int, digest [32]byte) bool {
-	if s == nil || userID <= 0 {
+// 必须带本波新建的那一代 BlockID（SWE-2 19:25，照 Release 的代 ID 幂等写法）：
+// 前波晚结算时若指纹已被管理员解除/过期并由后波新建一代，BlockID 对不上就不动后波的条目。
+func (s *PolicyReplayStore) ConfirmTentative(userID int, digest [32]byte, blockID string) bool {
+	if s == nil || userID <= 0 || blockID == "" {
 		return false
 	}
 	key := policyReplayKey{userID: userID, digest: digest}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	node, ok := s.entries[key]
-	if !ok || !node.entry.Tentative {
+	if !ok || !node.entry.Tentative || node.entry.BlockID != blockID {
 		return false
 	}
 	node.entry.Tentative = false
@@ -644,15 +646,17 @@ func (s *PolicyReplayStore) ConfirmTentative(userID int, digest [32]byte) bool {
 
 // RevokeTentative 撤销指定指纹的暂定项（竞速有人成功交付）。只删仍是暂定的——
 // 已转正、已过期、不存在都不动，返回是否真的撤销了一条。
-func (s *PolicyReplayStore) RevokeTentative(userID int, digest [32]byte) bool {
-	if s == nil || userID <= 0 {
+// 必须带本波新建的那一代 BlockID（SWE-2 19:25，照 Release 的代 ID 幂等写法）：
+// 前波晚结算误撤后波暂定项是真实竞态——BlockID 对不上就不动。
+func (s *PolicyReplayStore) RevokeTentative(userID int, digest [32]byte, blockID string) bool {
+	if s == nil || userID <= 0 || blockID == "" {
 		return false
 	}
 	key := policyReplayKey{userID: userID, digest: digest}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	node, ok := s.entries[key]
-	if !ok || !node.entry.Tentative {
+	if !ok || !node.entry.Tentative || node.entry.BlockID != blockID {
 		return false
 	}
 	s.removeLocked(node)

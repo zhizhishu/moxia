@@ -417,8 +417,18 @@ func runRaceContenders(
 	// 但竞速有人成功交付就撤销（内容本身被判可用，拒绝只是这一路上游的风控），
 	// 全败才转正。created 只认本波真正新建的那一代（同指纹老一代不归本波处置）。
 	var tentativeCreated atomicBool
+	var tentativeMu sync.Mutex
+	tentativeBlockID := ""
 	noteRefusal := func(err error, statusCode, channelID int, observedAt time.Time) {
-		if policyReplay.noteDenialAtTentative(err, attemptStatusCode(statusCode, err), channelID, requestModel, policySample, observedAt) {
+		blockID, created := policyReplay.noteDenialAtTentative(err, attemptStatusCode(statusCode, err), channelID, requestModel, policySample, observedAt)
+		if created {
+			// 同指纹一波只新建一代（第二条候选拒绝时 MarkTentativeAt 原样返回已有代，
+			// created=false）——所以这里拿到的就是本波唯一一代的 BlockID。
+			tentativeMu.Lock()
+			if tentativeBlockID == "" {
+				tentativeBlockID = blockID
+			}
+			tentativeMu.Unlock()
 			tentativeCreated.compareAndSwap(false, true)
 		}
 	}
@@ -819,12 +829,17 @@ func runRaceContenders(
 		if !tentativeCreated.get() || policyReplay == nil {
 			return
 		}
+		// SWE-2 19:25：撤销/转正都带本波新建那一代的 BlockID——前波晚结算时
+		// 若指纹已被解除/过期并由后波新建一代，代 ID 对不上就不动后波的条目。
+		tentativeMu.Lock()
+		blockID := tentativeBlockID
+		tentativeMu.Unlock()
 		if winnerFound.get() {
-			if requestaudit.PolicyReplay.RevokeTentative(policyReplay.userID, policyReplay.digest) {
+			if requestaudit.PolicyReplay.RevokeTentative(policyReplay.userID, policyReplay.digest, blockID) {
 				log.Infof("policy replay: tentative race refusal revoked after winner delivery user_id=%d", policyReplay.userID)
 			}
 		} else {
-			if requestaudit.PolicyReplay.ConfirmTentative(policyReplay.userID, policyReplay.digest) {
+			if requestaudit.PolicyReplay.ConfirmTentative(policyReplay.userID, policyReplay.digest, blockID) {
 				log.Infof("policy replay: tentative race refusal confirmed after all contenders failed user_id=%d", policyReplay.userID)
 			}
 		}
