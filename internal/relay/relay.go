@@ -1672,16 +1672,14 @@ retryWithAdapter:
 		ra.internalRequest.Messages = normalizeChatToolCallPairing(ra.internalRequest.Messages)
 	}
 
-	// 自定义渠道的嵌入适配器看到这个标记就不再拼接 /v1/embeddings。
-	// 只包住这一次 TransformRequest，下一跳渠道不会继承。
-	previousVerbatim := ra.internalRequest.TransformOptions.VerbatimUpstreamURL
-	ra.internalRequest.TransformOptions.VerbatimUpstreamURL = ra.channel.Type == outbound.OutboundTypeCustomOpenAIChat
-	// 构建出站请求
-	outboundRequest, err := outAdapter.TransformRequest(
+	// 单次出站变换走 U2 共用底座（outbound_request.go）：VerbatimUpstreamURL 只在
+	// 这一次变换内置位，底座内恢复；其余临时字段仍在这里按原顺序回滚。
+	outboundRequest, err := transformOutboundAttempt(
 		ctx,
-		ra.internalRequest,
-		ra.outboundBaseURL(),
+		outAdapter,
+		ra.channel,
 		ra.usedKey.ChannelKey,
+		ra.internalRequest,
 	)
 	ra.internalRequest.Stream = originalStream
 	ra.internalRequest.PreviousResponseID = originalPreviousResponseID
@@ -1689,7 +1687,6 @@ retryWithAdapter:
 	ra.internalRequest.ResponsesInputRaw = originalResponsesInputRaw
 	ra.internalRequest.ResponsesInstructions = originalResponsesInstructions
 	ra.internalRequest.Stop = originalStop
-	ra.internalRequest.TransformOptions.VerbatimUpstreamURL = previousVerbatim
 	if err != nil {
 		log.Warnf("failed to create request: %v", err.Error())
 		return 0, fmt.Errorf("failed to create request: %w", err)
@@ -2145,23 +2142,13 @@ func cloneRawJSONMessages(items []json.RawMessage) []json.RawMessage {
 	return out
 }
 
+// outboundBaseURL 保留方法形态给既有调用点（image_generation_bridge 等）；
+// 实现已收拢到 outbound_request.go 的 channelOutboundBaseURL，规则一字不动。
 func (ra *relayAttempt) outboundBaseURL() string {
-	if ra == nil || ra.channel == nil {
+	if ra == nil {
 		return ""
 	}
-	// 自定义渠道（type 6）的地址是最终请求地址：不拼聊天路径，也不拼嵌入路径。
-	// 绝对地址覆盖（ParseEndpointOverride）仍然生效。嵌入判断留在这个分支里面，
-	// 这样「勾了 embeddings 且配了绝对嵌入地址」不会被聊天地址盖掉。
-	if ra.channel.Type == outbound.OutboundTypeCustomOpenAIChat {
-		embedding := ra.internalRequest != nil && ra.internalRequest.IsEmbeddingRequest()
-		return ra.channel.VerbatimRequestBaseURL(embedding)
-	}
-	// 🔴 嵌入判断必须在其它渠道类型判断**之前**：否则一个勾了 embeddings、
-	// 又配了 openai_embeddings_path 的渠道会把嵌入请求打到聊天地址上。
-	if ra.internalRequest != nil && ra.internalRequest.IsEmbeddingRequest() {
-		return ra.channel.GetOpenAIEmbeddingsBaseUrl()
-	}
-	return ra.channel.GetBaseUrl()
+	return channelOutboundBaseURL(ra.channel, ra.internalRequest)
 }
 
 // outboundAdapterFor 选出本次尝试的出站适配器。

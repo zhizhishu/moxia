@@ -307,15 +307,14 @@ func prepareRacerAttemptForTemplate(
 		ra.internalRequest.Messages = normalizeChatToolCallPairing(ra.internalRequest.Messages)
 	}
 
-	previousVerbatim := ra.internalRequest.TransformOptions.VerbatimUpstreamURL
-	if ra.channel != nil {
-		ra.internalRequest.TransformOptions.VerbatimUpstreamURL = ra.channel.Type == outbound.OutboundTypeCustomOpenAIChat
-	}
-	outboundRequest, err := adapter.TransformRequest(
+	// 单次出站变换走 U2 共用底座（outbound_request.go），与普通链同一份实现；
+	// 临时字段回滚保持原顺序不变。
+	outboundRequest, err := transformOutboundAttempt(
 		parentCtx,
-		ra.internalRequest,
-		ra.outboundBaseURL(),
+		adapter,
+		ra.channel,
 		ra.usedKey.ChannelKey,
+		ra.internalRequest,
 	)
 	ra.internalRequest.Stream = originalStream
 	ra.internalRequest.PreviousResponseID = originalPreviousResponseID
@@ -323,7 +322,6 @@ func prepareRacerAttemptForTemplate(
 	ra.internalRequest.ResponsesInputRaw = originalResponsesInputRaw
 	ra.internalRequest.ResponsesInstructions = originalResponsesInstructions
 	ra.internalRequest.Stop = originalStop
-	ra.internalRequest.TransformOptions.VerbatimUpstreamURL = previousVerbatim
 	if err != nil {
 		ra.redactClose()
 		return nil, nil, nil, fmt.Errorf("failed to create request: %w", err)
