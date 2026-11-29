@@ -199,6 +199,10 @@ func TestCustomOpenAIChatChannelUsesConfiguredEndpointPath(t *testing.T) {
 					ch.OpenAIEmbeddingsPath = upstream.URL + tc.embeddingOverride
 				}
 			})
+			var sinceLogID int64
+			if latest, lerr := op.RelayLogList(ctx, nil, nil, 1, 1, nil); lerr == nil && len(latest) > 0 {
+				sinceLogID = latest[0].ID
+			}
 			rec, c := newPathTestGin(http.MethodPost, tc.inboundPath, tc.body)
 			c.Request.Header.Set("Authorization", "Bearer sk-downstream-fixture")
 			c.Request.Header.Set("X-Api-Key", "sk-downstream-fixture")
@@ -213,11 +217,25 @@ func TestCustomOpenAIChatChannelUsesConfiguredEndpointPath(t *testing.T) {
 			if gotHits != 1 {
 				t.Fatalf("upstream calls = %d, want 1", gotHits)
 			}
-			logs, err := op.RelayLogList(ctx, nil, nil, 1, 10, nil)
-			if err != nil || len(logs) != 1 || len(logs[0].Attempts) != 1 {
-				t.Fatalf("expected one audited attempt: logs=%+v err=%v", logs, err)
+			// The relay test database is shared process-wide (db.InitDB binds the first
+			// sqlite file once), so audit rows from sibling tests — even sibling subtests
+			// reusing channel id 1 — are visible here. Snapshot the newest log id before
+			// the request and only inspect rows written by this subtest.
+			logs, err := op.RelayLogList(ctx, nil, nil, 1, 200, nil)
+			if err != nil {
+				t.Fatalf("list relay logs: %v", err)
 			}
-			if attempt := logs[0].Attempts[0]; attempt.ChannelID != channel.ID || attempt.UpstreamPath != tc.wantPath {
+			var attempts []dbmodel.ChannelAttempt
+			for _, entry := range logs {
+				if entry.ID <= sinceLogID {
+					continue
+				}
+				attempts = append(attempts, entry.Attempts...)
+			}
+			if len(attempts) != 1 {
+				t.Fatalf("expected one audited attempt for channel %d, got %d", channel.ID, len(attempts))
+			}
+			if attempt := attempts[0]; attempt.ChannelID != channel.ID || attempt.UpstreamPath != tc.wantPath {
 				t.Fatalf("audited attempt = %+v, want channel %d path %q", attempt, channel.ID, tc.wantPath)
 			}
 		})
