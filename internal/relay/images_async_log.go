@@ -8,6 +8,7 @@ import (
 
 	"github.com/zhizhishu/octopus/internal/model"
 	"github.com/zhizhishu/octopus/internal/op"
+	"github.com/zhizhishu/octopus/internal/relay/balancer"
 	"github.com/zhizhishu/octopus/internal/utils/log"
 )
 
@@ -49,6 +50,7 @@ type ImageTaskLog struct {
 	channelID   int
 	channelName string
 	keyID       int
+	channelKey  model.ChannelKey
 	callStart   time.Time
 	callDur     time.Duration
 	called      bool
@@ -115,13 +117,19 @@ func (l *ImageTaskLog) bodyLog() *upstreamBodyLog {
 	return l.metrics.bodyLog()
 }
 
-// SetChannel 记下执行这条任务的渠道（名字用于日志展示）。
+// SetChannel 记下执行渠道和任务绑定的 Key，供终态记账和日志展示。
 func (l *ImageTaskLog) SetChannel(channel *model.Channel) {
 	if l == nil || channel == nil {
 		return
 	}
 	l.channelID = channel.ID
 	l.channelName = channel.Name
+	for _, key := range channel.Keys {
+		if key.ID == l.keyID {
+			l.channelKey = key
+			break
+		}
+	}
 }
 
 // BeginUpstream / EndUpstream 包住那一次上游调用，用来算 UseTime 与生成一条 attempt。
@@ -273,7 +281,21 @@ func (l *ImageTaskLog) Finish(success bool, statusCode int, resultJSON string, f
 	op.StatsHourlyUpdate(stats)
 	op.StatsDailyUpdate(ctx, stats)
 	op.StatsAPIKeyUpdate(m.APIKeyID, stats)
-	op.StatsChannelUpdate(l.channelID, stats)
+	saveChannelStats(l.channelID, stats, attempts)
+	// Finish is called only by the terminal-state winner. Don't mark a key used
+	// for tasks that expired in the queue or never got an upstream response.
+	if l.called && l.channelKey.ID != 0 && statusCode != 0 {
+		usedAt := l.callStart.Add(l.callDur).Unix()
+		if err := op.ChannelKeyRecordUse(l.channelKey, statusCode, usedAt, cost); err != nil {
+			log.Warnf("image task log: record channel key use failed: %v", err)
+		}
+		if success {
+			balancer.RecordRuntimeSuccess(l.channelID, l.keyID, l.task.Model, balancer.AttemptRuntimeMetrics{
+				Duration:     l.callDur,
+				OutputTokens: stats.OutputToken,
+			})
+		}
+	}
 	if err := op.UserRecordRelayIP(m.UserID, m.RequestIP, m.StartTime.Unix(), ctx); err != nil {
 		log.Warnf("image task log: record user relay ip failed: %v", err)
 	}

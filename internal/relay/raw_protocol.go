@@ -342,10 +342,6 @@ runIterator:
 					OutputTokens: metrics.Stats.OutputToken,
 					Stream:       stream,
 				})
-				op.StatsChannelUpdate(channel.ID, model.StatsMetrics{
-					WaitTime:       span.Duration().Milliseconds(),
-					RequestSuccess: 1,
-				})
 				balancer.RecordSuccess(channel.ID, usedKey.ID, item.ModelName)
 				if stickyEnabled {
 					balancer.SetStickyWithSessionKey(apiKeyID, requestModel, clientSessionKey, channel.ID, usedKey.ID)
@@ -362,13 +358,6 @@ runIterator:
 			if breakerCounted {
 				retryAfter, _ := retryAfterFromError(fwdErr)
 				balancer.RecordRuntimeFailure(channel.ID, usedKey.ID, item.ModelName, recordStatusCode, span.Duration(), retryAfter)
-			}
-			channelStats := model.StatsMetrics{WaitTime: span.Duration().Milliseconds()}
-			if breakerCounted {
-				channelStats.RequestFailed = 1
-			}
-			op.StatsChannelUpdate(channel.ID, channelStats)
-			if breakerCounted {
 				balancer.RecordFailureWithStatus(channel.ID, usedKey.ID, item.ModelName, recordStatusCode)
 				applyCircuitErrorRules(channel.ID, usedKey.ID, item.ModelName, recordStatusCode, fwdErr)
 			}
@@ -1541,7 +1530,7 @@ func (m *rawProtocolRelayMetrics) Save(ctx context.Context, success bool, err er
 	op.StatsHourlyUpdate(globalStats)
 	op.StatsDailyUpdate(persistCtx, globalStats)
 	op.StatsAPIKeyUpdate(m.APIKeyID, globalStats)
-	op.StatsChannelUpdate(channelID, globalStats)
+	saveChannelStats(channelID, globalStats, attempts)
 	if err := op.UserRecordRelayIP(m.UserID, m.RequestIP, m.StartTime.Unix(), persistCtx); err != nil {
 		log.Warnf("failed to record user relay ip: %v", err)
 	}

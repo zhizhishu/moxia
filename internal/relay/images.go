@@ -351,12 +351,6 @@ runIterator:
 					Stream:       stream,
 				})
 
-				// Channel 维度统计
-				op.StatsChannelUpdate(channel.ID, model.StatsMetrics{
-					WaitTime:       span.Duration().Milliseconds(),
-					RequestSuccess: 1,
-				})
-
 				// 熔断器：记录成功
 				balancer.RecordSuccess(channel.ID, usedKey.ID, item.ModelName)
 				// 会话保持：更新粘性记录
@@ -383,7 +377,6 @@ runIterator:
 			//     「未提交首字超时 → 换候选」开关在图片端点失效（SWE-2 中危）。
 			decision := judgeFailureEvidence(fwdErr, recordStatusCode, statusCode != 0, committed)
 
-			// Channel 维度统计
 			// 熔断/健康分口径跟随裁判（同主链）：先看裁判的 CountFailure，再用既有渠道健康
 			// 白名单收窄（客户端中断、确定性 4xx、半截流不过账），额外放行运维自定义规则。
 			// 「慢≠坏」：首字超时判定 CountFailure=false，慢渠道不再被图片请求拉进熔断。
@@ -398,12 +391,6 @@ runIterator:
 				retryAfter, _ := retryAfterFromError(fwdErr)
 				balancer.RecordRuntimeFailure(channel.ID, usedKey.ID, item.ModelName, recordStatusCode, span.Duration(), retryAfter)
 			}
-			channelStats := model.StatsMetrics{WaitTime: span.Duration().Milliseconds()}
-			if breakerCounted {
-				channelStats.RequestFailed = 1
-			}
-			op.StatsChannelUpdate(channel.ID, channelStats)
-
 			// 熔断器：记录失败
 			if breakerCounted {
 				balancer.RecordFailureWithStatus(channel.ID, usedKey.ID, item.ModelName, recordStatusCode)
@@ -853,7 +840,7 @@ func (m *imagesRelayMetrics) Save(ctx context.Context, success bool, err error, 
 	op.StatsHourlyUpdate(globalStats)
 	op.StatsDailyUpdate(persistCtx, globalStats)
 	op.StatsAPIKeyUpdate(m.APIKeyID, globalStats)
-	op.StatsChannelUpdate(channelID, globalStats)
+	saveChannelStats(channelID, globalStats, attempts)
 	if err := op.UserRecordRelayIP(m.UserID, m.RequestIP, m.StartTime.Unix(), persistCtx); err != nil {
 		log.Warnf("failed to record user relay ip: %v", err)
 	}

@@ -849,7 +849,7 @@ func (m *RelayMetrics) Save(ctx context.Context, success bool, err error, attemp
 	op.StatsHourlyUpdate(globalStats)
 	op.StatsDailyUpdate(persistCtx, globalStats)
 	op.StatsAPIKeyUpdate(m.APIKeyID, globalStats)
-	op.StatsChannelUpdate(channelID, globalStats)
+	saveChannelStats(channelID, globalStats, attempts)
 	// 落库分工: UserRecordRelayIP 是纯审计字段, 只写内存 + 周期任务批量补 DB;
 	// UserRecordUsage 是计费(月卡/余额), 必须留在同步路径上扣减——额度判断零滞后,
 	// 不能等批刷(用户定)。saveLog 里的中继日志同样已改成后台批量落库。
@@ -987,6 +987,39 @@ func finalChannel(attempts []model.ChannelAttempt) (int, string) {
 		}
 	}
 	return lastID, lastName
+}
+
+// saveChannelStats writes each attempted channel once at request termination.
+// Only the final channel gets usage and cost. A recovered channel can count one
+// failure and one success, but the wait time excludes time between attempts.
+func saveChannelStats(finalChannelID int, requestStats model.StatsMetrics, attempts []model.ChannelAttempt) {
+	byChannel := make(map[int]model.StatsMetrics)
+	for _, attempt := range attempts {
+		if attempt.ChannelID <= 0 || attempt.Msg == model.AttemptMsgRacedOut {
+			continue
+		}
+		stats := byChannel[attempt.ChannelID]
+		switch attempt.Status {
+		case model.AttemptSuccess:
+			stats.RequestSuccess = 1
+		case model.AttemptFailed:
+			stats.RequestFailed = 1
+		default:
+			continue
+		}
+		stats.WaitTime += int64(attempt.Duration)
+		byChannel[attempt.ChannelID] = stats
+	}
+	for channelID, stats := range byChannel {
+		if channelID == finalChannelID {
+			requestStats.WaitTime = stats.WaitTime
+			if requestStats.RequestSuccess > 0 {
+				requestStats.RequestFailed = stats.RequestFailed
+			}
+			stats = requestStats
+		}
+		op.StatsChannelUpdate(channelID, stats)
+	}
 }
 
 // retryAttemptCount 数的是「真实的渠道尝试次数」, 也就是 len(attempts) 去掉竞速输家。

@@ -309,16 +309,13 @@ runIterator:
 				applyVideoCallCost(metrics, item.ModelName)
 				// balancer/channel_gate.go）：视频创建是真实上游成功请求，必须占名额，
 				// 否则上游真实看到的 RPM 会比计数高（fix-1128 件2）。
-				op.ChannelKeyRecordUse(usedKey, statusCode, usedAt, 0)
+				costDelta := metrics.Stats.InputCost + metrics.Stats.OutputCost
+				op.ChannelKeyRecordUse(usedKey, statusCode, usedAt, costDelta)
 				span.End(model.AttemptSuccess, statusCode, "")
 				balancer.RecordRuntimeSuccess(channel.ID, usedKey.ID, item.ModelName, balancer.AttemptRuntimeMetrics{
 					Duration:   span.Duration(),
 					FirstToken: span.Duration(),
 					Stream:     false,
-				})
-				op.StatsChannelUpdate(channel.ID, model.StatsMetrics{
-					WaitTime:       span.Duration().Milliseconds(),
-					RequestSuccess: 1,
 				})
 				balancer.RecordSuccess(channel.ID, usedKey.ID, item.ModelName)
 
@@ -334,13 +331,6 @@ runIterator:
 			if breakerCounted {
 				retryAfter, _ := retryAfterFromError(fwdErr)
 				balancer.RecordRuntimeFailure(channel.ID, usedKey.ID, item.ModelName, recordStatusCode, span.Duration(), retryAfter)
-			}
-			channelStats := model.StatsMetrics{WaitTime: span.Duration().Milliseconds()}
-			if breakerCounted {
-				channelStats.RequestFailed = 1
-			}
-			op.StatsChannelUpdate(channel.ID, channelStats)
-			if breakerCounted {
 				balancer.RecordFailureWithStatus(channel.ID, usedKey.ID, item.ModelName, recordStatusCode)
 				applyCircuitErrorRules(channel.ID, usedKey.ID, item.ModelName, recordStatusCode, fwdErr)
 			}

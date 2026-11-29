@@ -1388,21 +1388,13 @@ func (ra *relayAttempt) attempt() attemptResult {
 	// A DisableCircuitBreaker channel never accumulates circuit/runtime failure state: a
 	// burst of upstream errors must neither trip its breaker nor soft-cool its keys
 	// (either would short-circuit later requests and defeat "forward every request like a
-	// direct client"). Cost tracking + 401 quarantine (ChannelKeyRecordUse above) and the
-	// failure stat below still run for operator visibility; only the health/routing
-	// governors are suppressed.
+	// direct client"). Key use and terminal channel accounting still apply; only the
+	// health/routing governors are suppressed.
 	recordChannelHealth := breakerCounted && !ra.channel.DisableCircuitBreaker
 	if recordChannelHealth {
 		retryAfter, _ := retryAfterFromError(fwdErr)
 		balancer.RecordRuntimeFailure(ra.channel.ID, ra.usedKey.ID, runtimeModel, recordStatusCode, span.Duration(), retryAfter)
 	}
-
-	// Channel 维度统计
-	channelStats := dbmodel.StatsMetrics{WaitTime: span.Duration().Milliseconds()}
-	if breakerCounted {
-		channelStats.RequestFailed = 1
-	}
-	op.StatsChannelUpdate(ra.channel.ID, channelStats)
 
 	// 熔断器：记录失败
 	// Do not let downstream disconnects or caller-side timeouts poison channel health.
