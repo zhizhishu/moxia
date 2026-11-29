@@ -156,7 +156,7 @@ export function PromptIdentityBuilder({
                 <p className="min-w-0 flex-1 text-xs leading-5 text-muted-foreground">
                     建议先在全局启用，再按需对 VIP/SVIP/渠道做差异化设置；应用后可继续编辑，必须手动保存才会生效。
                 </p>
-                <Button type="button" className="min-h-11 rounded-xl" disabled={!preview.trim()} onClick={onApplyGlobal} aria-label="填入全局品牌草稿">
+                <Button type="button" variant="outline" className="min-h-11 rounded-xl" disabled={!preview.trim()} onClick={onApplyGlobal} aria-label="填入全局品牌草稿">
                     <ArrowDownToLine className="mr-1.5 size-4" />
                     填入全局草稿
                 </Button>
