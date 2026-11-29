@@ -95,11 +95,11 @@ func TestPolicyReplayDigestExactOrderedContent(t *testing.T) {
 // TestPolicyReplayDigestMultipart 钉 multipart 口径：哈希字段名 + 文件字节，
 // 文件名/part 头不进指纹（换个文件名还是同一份内容）。
 func TestPolicyReplayDigestMultipart(t *testing.T) {
-	build := func(t *testing.T, filename, image []byte, prompt string) (string, []byte) {
+	build := func(t *testing.T, filename, image []byte, prompt, model string) (string, []byte) {
 		t.Helper()
 		var buf bytes.Buffer
 		writer := multipart.NewWriter(&buf)
-		if err := writer.WriteField("model", "image-model"); err != nil {
+		if err := writer.WriteField("model", model); err != nil {
 			t.Fatalf("write model field: %v", err)
 		}
 		part, err := writer.CreateFormFile("image", string(filename))
@@ -118,20 +118,20 @@ func TestPolicyReplayDigestMultipart(t *testing.T) {
 		return writer.FormDataContentType(), buf.Bytes()
 	}
 
-	contentTypeA, bodyA := build(t, []byte("cat.png"), []byte("PNGDATA"), "a cat")
-	contentTypeB, bodyB := build(t, []byte("renamed.png"), []byte("PNGDATA"), "a cat")
-	contentTypeC, bodyC := build(t, []byte("cat.png"), []byte("PNGDATB"), "a cat")
+	contentTypeA, bodyA := build(t, []byte("cat.png"), []byte("PNGDATA"), "a cat", "model-a")
+	contentTypeB, bodyB := build(t, []byte("renamed.png"), []byte("PNGDATA"), "a cat", "model-b")
+	contentTypeC, bodyC := build(t, []byte("cat.png"), []byte("PNGDATB"), "a cat", "model-a")
 
 	digestA, ok := PolicyReplayDigest(contentTypeA, bodyA)
 	if !ok {
 		t.Fatal("multipart body must produce a digest")
 	}
-	digestB, ok := PolicyReplayDigest(contentTypeB, bodyB)
+	digestB, ok := PolicyReplayDigestReader(contentTypeB, bytes.NewReader(bodyB))
 	if !ok {
 		t.Fatal("multipart body must produce a digest")
 	}
 	if digestA != digestB {
-		t.Fatal("只换文件名不换内容：必须命中同一指纹")
+		t.Fatal("changing only the filename and routing model must not change the digest")
 	}
 	digestC, ok := PolicyReplayDigest(contentTypeC, bodyC)
 	if !ok {
@@ -163,7 +163,7 @@ func TestPolicyReplayDigestUnparsable(t *testing.T) {
 // 重发/并行的同类拒绝都不续期。
 func TestPolicyReplayStoreWindow(t *testing.T) {
 	store := NewPolicyReplayStore()
-	base := time.Date(2026, 11, 30, 16, 15, 0, 0, time.UTC)
+	base := time.Date(2026, 11, 30, 16, 15, 0, 123456789, time.UTC)
 	now := base
 	store.SetClock(func() time.Time { return now })
 
@@ -205,6 +205,10 @@ func TestPolicyReplayStoreWindow(t *testing.T) {
 		t.Fatal("别的用户不能被同一份内容连坐")
 	}
 
+	now = base.Add(PolicyReplayTTL - time.Nanosecond)
+	if _, hit := store.Lookup(userID, digest); !hit {
+		t.Fatal("block must still be active one nanosecond before expiry")
+	}
 	// 10m 整：到期，下一次真实上游判定照常发生。
 	now = base.Add(PolicyReplayTTL)
 	if _, hit := store.Lookup(userID, digest); hit {
@@ -217,6 +221,22 @@ func TestPolicyReplayStoreWindow(t *testing.T) {
 		t.Fatal("到期后再被拒绝必须能新建一代")
 	} else if entry2.BlockID == entry.BlockID {
 		t.Fatal("新的一代必须是新的代 ID")
+	}
+}
+
+func TestPolicyReplayStoreDeferredObservation(t *testing.T) {
+	store := NewPolicyReplayStore()
+	first := time.Date(2026, 11, 30, 16, 15, 0, 123, time.UTC)
+	now := first.Add(45 * time.Second)
+	store.SetClock(func() time.Time { return now })
+	digest := mustDigest(t, "application/json", `{"input":"a postcard"}`)
+	entry, created := store.MarkAt(1, digest, "content_policy", 1, 400, first)
+	if !created || !entry.FirstSeen.Equal(first) || !entry.ExpiresAt.Equal(first.Add(PolicyReplayTTL)) {
+		t.Fatalf("deferred attribution reset the refusal clock: %+v", entry)
+	}
+	now = first.Add(PolicyReplayTTL)
+	if _, created := store.MarkAt(1, digest, "content_policy", 1, 400, first); created {
+		t.Fatal("an expired observation must never create a new block")
 	}
 }
 

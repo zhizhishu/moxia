@@ -15,6 +15,7 @@ import (
 	"github.com/zhizhishu/octopus/internal/db"
 	dbmodel "github.com/zhizhishu/octopus/internal/model"
 	"github.com/zhizhishu/octopus/internal/op"
+	"github.com/zhizhishu/octopus/internal/relay/requestaudit"
 	"github.com/zhizhishu/octopus/internal/transformer/inbound"
 	"github.com/zhizhishu/octopus/internal/transformer/outbound"
 )
@@ -598,6 +599,8 @@ func TestAuditErrorMessageDoesNotChangePublicResponse(t *testing.T) {
 
 func setupRelayErrorDB(t *testing.T) context.Context {
 	t.Helper()
+	requestaudit.PolicyReplay.Reset()
+	t.Cleanup(requestaudit.PolicyReplay.Reset)
 
 	if err := db.InitDB("sqlite", filepath.Join(t.TempDir(), "octopus.db"), false); err != nil {
 		t.Fatalf("init db: %v", err)

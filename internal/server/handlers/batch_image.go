@@ -148,6 +148,11 @@ func writeBatchImageError(c *gin.Context, err error) {
 	if err == nil {
 		err = errors.New("unknown batch image error")
 	}
+	var replay *batchimage.PolicyReplayRejection
+	if errors.As(err, &replay) {
+		resp.OpenAIError(c, http.StatusForbidden, "invalid_request_error", replay.Code, replay.Message)
+		return
+	}
 	// 归属缺失这类"查不到"必须是 404 而不是 403：403 等于确认这个批号存在。
 	switch {
 	case errors.Is(err, op.ErrUserQuotaExceeded):

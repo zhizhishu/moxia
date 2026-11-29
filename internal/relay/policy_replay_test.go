@@ -39,6 +39,7 @@ import (
 	"github.com/zhizhishu/octopus/internal/relay/requestaudit"
 	"github.com/zhizhishu/octopus/internal/transformer/inbound"
 	"github.com/zhizhishu/octopus/internal/transformer/outbound"
+	"github.com/zhizhishu/octopus/internal/transformer/outbound/openai"
 )
 
 const policyReplayOkBody = `{"id":"chatcmpl-policy-replay","object":"chat.completion","model":"policy-replay-model","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`
@@ -369,19 +370,52 @@ func TestPolicyReplayOnlyStructuredUpstreamDenials(t *testing.T) {
 	}
 }
 
+func TestPolicyReplayRaceWindowUsesEarliestStructuredFailure(t *testing.T) {
+	setupRelayErrorDB(t)
+	resetPolicyReplayState(t)
+	first := time.Date(2026, 11, 30, 16, 15, 0, 123, time.UTC)
+	requestaudit.PolicyReplay.SetClock(func() time.Time { return first.Add(time.Minute) })
+	plan := loadPolicyReplayPlan(42, 7, "application/json", []byte(`{"input":"a postcard"}`))
+	channel := &dbmodel.Channel{ID: 1}
+	refused := newUpstreamError(http.StatusForbidden, []byte(policyReplayRefusalBody))
+	notePolicyReplayDenials(&relayRequest{policyReplay: plan}, []racerResult{
+		{channel: channel, err: refused, failedAt: first.Add(20 * time.Second)},
+		{channel: channel, err: refused, failedAt: first.Add(-time.Second), canceled: true},
+		{channel: channel, err: refused, failedAt: first},
+	})
+	entry, ok := plan.entry()
+	if !ok || !entry.FirstSeen.Equal(first) || !entry.ExpiresAt.Equal(first.Add(requestaudit.PolicyReplayTTL)) {
+		t.Fatalf("race recorded wrong first refusal: block=%+v hit=%v", entry, ok)
+	}
+}
+
 // TestPolicyReplaySSEDenialIsAttributable 钉 SSE 带内拒绝的归因口径：流内错误帧里
 // 解析出来的政策码同样是「结构化上游拒绝」（evidence 层，不动救援规则）。
 func TestPolicyReplaySSEDenialIsAttributable(t *testing.T) {
 	setupRelayErrorDB(t)
-	// 流内错误在 relay 里的形状是 "responses stream failed: <解析出来的字段>"，
-	// failureEvidenceFromError 从里面抽出 code/type（见 errorjudge_bridge.go）。
-	streamErr := fmt.Errorf("responses stream failed: error event: code: cyber_policy, message: refused")
-	category, ok := errorjudge.StructuredPolicyDenial(failureEvidenceFromError(streamErr, 0, false, false))
-	if !ok || category != "cyber_policy" {
-		t.Fatalf("SSE 带内政策拒绝必须可归因，got category=%q ok=%v", category, ok)
+	for _, tc := range []struct{ event, category string }{
+		{`{"type":"error","error":{"code":"cyber_policy","message":"refused"}}`, "cyber_policy"},
+		{`{"type":"response.failed","response":{"error":{"code":"generic","type":"cyber_policy"}}}`, "cyber_policy"},
+		{`{"type":"error","error":{"code":"rate_limit_exceeded","message":"slow down"}}`, ""},
+		{`{"type":"error","message":"diagnostic code: cyber_policy, type: content_policy"}`, ""},
+	} {
+		_, err := (&openai.ResponseOutbound{}).TransformStream(context.Background(), []byte(tc.event))
+		if err == nil {
+			t.Fatalf("fixture must produce a terminal stream error: %s", tc.event)
+		}
+		wrapped := &localRelayError{status: http.StatusBadGateway, message: "failed to transform stream event: " + err.Error(), cause: err}
+		got, ok := errorjudge.StructuredPolicyDenial(failureEvidenceFromError(wrapped, 0, false, false))
+		if got != tc.category || ok != (tc.category != "") {
+			t.Errorf("%s: category=%q ok=%v, want %q", tc.event, got, ok, tc.category)
+		}
 	}
-	plainErr := fmt.Errorf("responses stream failed: error event: code: rate_limit_exceeded, message: slow down")
-	if category, ok := errorjudge.StructuredPolicyDenial(failureEvidenceFromError(plainErr, 0, false, false)); ok {
-		t.Fatalf("SSE 带内普通错误不能当政策拒绝，got %q", category)
+	for _, body := range []string{
+		`{"error":{"code":"generic","type":"cyber_policy"}}`,
+		`{"error":{"code":403,"type":"cyber_policy"}}`,
+	} {
+		upstream := newUpstreamError(http.StatusForbidden, []byte(body))
+		if got, ok := errorjudge.StructuredPolicyDenial(failureEvidenceFromError(upstream, http.StatusForbidden, false, false)); !ok || got != "cyber_policy" {
+			t.Fatalf("generic HTTP code obscured policy type: category=%q ok=%v", got, ok)
+		}
 	}
 }

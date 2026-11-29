@@ -22,6 +22,7 @@ import (
 	"github.com/zhizhishu/octopus/internal/op"
 	"github.com/zhizhishu/octopus/internal/price"
 	"github.com/zhizhishu/octopus/internal/relay/balancer"
+	"github.com/zhizhishu/octopus/internal/relay/errorjudge"
 	"github.com/zhizhishu/octopus/internal/server/resp"
 	"github.com/zhizhishu/octopus/internal/transformer/outbound"
 	"github.com/zhizhishu/octopus/internal/utils/log"
@@ -171,7 +172,7 @@ func GrokRealtimeHandler(c *gin.Context) {
 	var (
 		lastErr          error
 		allAttempts      []model.ChannelAttempt
-		attemptSecrets     []string
+		attemptSecrets   []string
 		triedReturnGroup bool
 		// 渠道级硬限流闸门（见 balancer/channel_gate.go）整轮排队状态：gateSkippedCount/
 		// gateSkipReason 汇总被拒事实，gateSkippedChannels 收集被拒渠道（含上限配置）供
@@ -300,7 +301,7 @@ runIterator:
 			}
 
 			biller := newGrokRealtimeBiller(c, metrics, item.ModelName)
-			session := runGrokRealtimeSession(ctx, clientConn, upstream, metrics, biller)
+			session := runGrokRealtimeSession(ctx, clientConn, upstream, metrics, biller, channel.ID)
 			finishRuntimeAttempt()
 			usedAt := time.Now().Unix()
 
@@ -571,7 +572,6 @@ func grokRealtimeRequestLog(requestModel string, query url.Values) string {
 	return string(b)
 }
 
-// grokRealtimeEvent 只解析计费需要的字段。
 type grokRealtimeEvent struct {
 	Type     string `json:"type"`
 	Delta    string `json:"delta"`
@@ -579,6 +579,48 @@ type grokRealtimeEvent struct {
 	Response *struct {
 		Usage *grokRealtimeUsage `json:"usage"`
 	} `json:"response"`
+	Error json.RawMessage `json:"error"`
+}
+
+// realtimePolicyReplayRound accepts only self-contained response.create events.
+// Session/audio fragments and server-side conversation references cannot be
+// attributed to a complete request; only an explicit event ID associates a
+// refusal with the round, and the ID is not part of its digest.
+func realtimePolicyReplayRound(msg []byte, userID, apiKeyID int, sessionConfigured *bool) (string, *policyReplayPlan) {
+	var event struct {
+		Type     string          `json:"type"`
+		EventID  string          `json:"event_id"`
+		Response json.RawMessage `json:"response"`
+	}
+	if json.Unmarshal(msg, &event) != nil {
+		return "", nil
+	}
+	if event.Type == "session.update" {
+		// Later frames can inherit client-supplied instructions/tools that
+		// are not present in response.create. Do not hash a partial round.
+		*sessionConfigured = true
+	}
+	if len(event.EventID) > 256 {
+		event.EventID = ""
+	}
+	if event.Type != "response.create" || *sessionConfigured {
+		return event.EventID, nil
+	}
+	var round struct {
+		Conversation string `json:"conversation"`
+		Input        []struct {
+			Type string `json:"type"`
+		} `json:"input"`
+	}
+	if json.Unmarshal(event.Response, &round) != nil || round.Conversation != "none" || len(round.Input) == 0 {
+		return event.EventID, nil
+	}
+	for _, item := range round.Input {
+		if item.Type == "" || item.Type == "item_reference" {
+			return event.EventID, nil
+		}
+	}
+	return event.EventID, loadPolicyReplayPlan(userID, apiKeyID, "application/json", event.Response)
 }
 
 // grokRealtimeUsage 是 OpenAI Realtime response.done 的 usage 形态（xAI 兼容）。
@@ -607,7 +649,7 @@ func grokRealtimeEventHasAudio(ev *grokRealtimeEvent) bool {
 // 发往上游的数据帧只有客户端→上游这一个泵在写；发往客户端的数据帧由上游→客户端的泵与
 // "用完断开"的 error 事件共用 clientWriteMu。收尾的 close 帧走 WriteControl（gorilla 允许并发）。
 // biller 为 nil 时不做中途结算（没有用户可扣的场景），行为与以前一致。
-func runGrokRealtimeSession(ctx context.Context, client, upstream *websocket.Conn, metrics *rawProtocolRelayMetrics, biller *grokRealtimeBiller) *grokRealtimeSession {
+func runGrokRealtimeSession(ctx context.Context, client, upstream *websocket.Conn, metrics *rawProtocolRelayMetrics, biller *grokRealtimeBiller, channelID int) *grokRealtimeSession {
 	client.SetReadLimit(grokRealtimeReadLimit)
 	s := &grokRealtimeSession{Started: time.Now()}
 	var (
@@ -616,6 +658,10 @@ func runGrokRealtimeSession(ctx context.Context, client, upstream *websocket.Con
 		usageMu                                 sync.Mutex
 		firstOnce                               sync.Once
 		clientWriteMu                           sync.Mutex
+		roundMu                                 sync.Mutex
+		// Keep used IDs (nil is a tombstone) so a delayed error cannot be
+		// assigned to a later request reusing the same event ID.
+		rounds = make(map[string]*policyReplayPlan)
 		// billKick 让结算 goroutine 立刻结一次（response.done、第一次出现音频）；容量 1、非阻塞，
 		// 连着来的多次合并成一次即可，结算总是按"到此刻的累计"算。
 		billKick = make(chan struct{}, 1)
@@ -656,6 +702,24 @@ func runGrokRealtimeSession(ctx context.Context, client, upstream *websocket.Con
 			} else if mt == websocket.TextMessage {
 				var ev grokRealtimeEvent
 				if json.Unmarshal(msg, &ev) == nil {
+					if ev.Type == "error" && len(ev.Error) != 0 {
+						var detail struct {
+							EventID string `json:"event_id"`
+						}
+						if json.Unmarshal(ev.Error, &detail) == nil && detail.EventID != "" {
+							roundMu.Lock()
+							plan := rounds[detail.EventID]
+							if plan != nil {
+								rounds[detail.EventID] = nil
+							}
+							roundMu.Unlock()
+							if plan != nil {
+								code, typ := upstreamErrorFields(ev.Error)
+								plan.noteEvidence(errorjudge.Evidence{Code: code, Type: typ},
+									http.StatusBadRequest, channelID, metrics.RequestModel, nil, time.Time{})
+							}
+						}
+					}
 					if grokRealtimeEventHasAudio(&ev) {
 						markAudio()
 					}
@@ -702,6 +766,7 @@ func runGrokRealtimeSession(ctx context.Context, client, upstream *websocket.Con
 
 	// 客户端 → 上游
 	go func() {
+		var sessionConfigured bool
 		for {
 			mt, msg, err := client.ReadMessage()
 			if err != nil {
@@ -711,10 +776,38 @@ func runGrokRealtimeSession(ctx context.Context, client, upstream *websocket.Con
 			clientMsgs.Add(1)
 			if mt == websocket.BinaryMessage {
 				markAudio()
-			} else if mt == websocket.TextMessage && !audio.Load() {
-				var ev grokRealtimeEvent
-				if json.Unmarshal(msg, &ev) == nil && grokRealtimeEventHasAudio(&ev) {
-					markAudio()
+			} else if mt == websocket.TextMessage {
+				if metrics.UserID > 0 {
+					eventID, plan := realtimePolicyReplayRound(msg, metrics.UserID, metrics.APIKeyID, &sessionConfigured)
+					if status, code, message, hit := plan.replayRejection(); hit {
+						payload, _ := json.Marshal(gin.H{"type": "error", "error": gin.H{
+							"type": policyReplayBlockedType, "status": status, "code": code,
+							"message": message, "event_id": eventID,
+						}})
+						clientWriteMu.Lock()
+						err := client.WriteMessage(websocket.TextMessage, payload)
+						clientWriteMu.Unlock()
+						if err != nil {
+							done <- endReason{"client", err}
+							return
+						}
+						continue
+					}
+					if eventID != "" {
+						roundMu.Lock()
+						if _, used := rounds[eventID]; used {
+							rounds[eventID] = nil
+						} else if len(rounds) < 1024 {
+							rounds[eventID] = plan
+						}
+						roundMu.Unlock()
+					}
+				}
+				if !audio.Load() {
+					var ev grokRealtimeEvent
+					if json.Unmarshal(msg, &ev) == nil && grokRealtimeEventHasAudio(&ev) {
+						markAudio()
+					}
 				}
 			}
 			if err := upstream.WriteMessage(mt, msg); err != nil {

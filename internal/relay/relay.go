@@ -3530,6 +3530,7 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 					code:     "octopus_upstream_stream_error",
 					strategy: "stream_transform_error;upstream_forwarded=true",
 					message:  fmt.Sprintf("failed to transform stream event: %v", err),
+					cause:    err,
 				}
 			}
 			// 凭据脱敏: 在调用端格式产出后、写下游前逐事件还原占位符。占位符跨事件被缓冲时

@@ -18,9 +18,9 @@ package relay
 
 import (
 	"context"
-	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -82,11 +82,11 @@ func loadPolicyReplayPlanFromBodyCache(userID, apiKeyID int, contentType string,
 		return nil
 	}
 	defer func() { _ = reader.Close() }()
-	body, err := io.ReadAll(reader)
-	if err != nil {
+	digest, ok := requestaudit.PolicyReplayDigestReader(contentType, reader)
+	if !ok {
 		return nil
 	}
-	return loadPolicyReplayPlan(userID, apiKeyID, contentType, body)
+	return &policyReplayPlan{userID: userID, apiKeyID: apiKeyID, digest: digest, ready: true}
 }
 
 // entry 查一次短期表：命中说明这份内容还在拦截期内。
@@ -110,13 +110,20 @@ func (p *policyReplayPlan) noteDenial(err error, statusCode, channelID int, requ
 		return
 	}
 	ev := failureEvidenceFromError(err, statusCode, false, false)
+	p.noteEvidence(ev, statusCode, channelID, requestModel, sample, time.Time{})
+}
+
+func (p *policyReplayPlan) noteEvidence(ev errorjudge.Evidence, statusCode, channelID int, requestModel string, sample func() []byte, observedAt time.Time) bool {
+	if p == nil || !p.ready {
+		return false
+	}
 	category, ok := errorjudge.StructuredPolicyDenial(ev)
 	if !ok {
-		return
+		return false
 	}
-	receipt, created := requestaudit.PolicyReplay.Mark(p.userID, p.digest, category, p.apiKeyID, statusCode)
+	receipt, created := requestaudit.PolicyReplay.MarkAt(p.userID, p.digest, category, p.apiKeyID, statusCode, observedAt)
 	if !created {
-		return
+		return false
 	}
 	log.Infof("policy replay: upstream policy rejection recorded user_id=%d key_id=%d block=%s category=%s status=%d",
 		p.userID, p.apiKeyID, receipt.BlockID, receipt.Category, statusCode)
@@ -140,6 +147,7 @@ func (p *policyReplayPlan) noteDenial(err error, statusCode, channelID int, requ
 		}
 	}
 	recordPolicyReplayEvent(record)
+	return true
 }
 
 // blockPolicyReplay 是主链的检查点：命中就在写任何业务字节之前收尾。
@@ -277,11 +285,24 @@ func notePolicyReplayDenials(req *relayRequest, results []racerResult) {
 	if req == nil || req.policyReplay == nil {
 		return
 	}
+	var first racerResult
+	var evidence errorjudge.Evidence
 	for _, res := range results {
-		if res.channel == nil || res.canceled || res.gateSkipped || res.err == nil {
+		if res.channel == nil || res.canceled || res.gateSkipped || res.err == nil || res.failedAt.IsZero() ||
+			(!first.failedAt.IsZero() && !res.failedAt.Before(first.failedAt)) {
 			continue
 		}
-		notePolicyReplayDenial(req, res.err, attemptStatusCode(res.statusCode, res.err), res.channel.ID)
+		ev := failureEvidenceFromError(res.err, attemptStatusCode(res.statusCode, res.err), false, false)
+		if _, ok := errorjudge.StructuredPolicyDenial(ev); ok {
+			first, evidence = res, ev
+		}
+	}
+	if !first.failedAt.IsZero() {
+		var sample func() []byte
+		if req.internalRequest != nil {
+			sample = auditSampleOf(req.internalRequest.RawRequest)
+		}
+		req.policyReplay.noteEvidence(evidence, attemptStatusCode(first.statusCode, first.err), first.channel.ID, req.requestModel, sample, first.failedAt)
 	}
 }
 
@@ -292,41 +313,42 @@ func notePolicyReplayDenials(req *relayRequest, results []racerResult) {
 // 这次的错误回包；只有解析出来 code/type 精确等于内置政策码才算政策拒绝。返回 true 表示
 // 这次真的新建了一代（上游第一次明确拒绝这份内容）。
 func NoteImageTaskPolicyDenial(userID, apiKeyID, channelID, statusCode int, modelName string, requestBody, responseBody []byte) bool {
-	if userID <= 0 || len(requestBody) == 0 {
+	code, typ := upstreamErrorFields(responseBody)
+	ev := errorjudge.Evidence{StatusCode: statusCode, Code: code, Type: typ}
+	if _, ok := errorjudge.StructuredPolicyDenial(ev); !ok {
 		return false
 	}
-	evidence := errorjudge.Evidence{
-		StatusCode: statusCode,
-		Code:       normalizeErrorCode(extractUpstreamErrorCode(responseBody)),
-		Message:    upstreamBodySummary(string(responseBody)),
+	return loadPolicyReplayPlan(userID, apiKeyID, "application/json", requestBody).
+		noteEvidence(ev, statusCode, channelID, modelName, nil, time.Time{})
+}
+
+// CheckImageTaskPolicyReplay rechecks queued image content before an executor
+// can dispatch it. The caller uses its ordinary failed-task settlement path.
+func CheckImageTaskPolicyReplay(userID, apiKeyID int, requestBody []byte) (status int, code, message string, hit bool) {
+	p := loadPolicyReplayPlan(userID, apiKeyID, "application/json", requestBody)
+	return p.replayRejection()
+}
+
+// CheckPolicyReplayDigest checks a digest reconstructed by a non-HTTP worker.
+func CheckPolicyReplayDigest(userID, apiKeyID int, digest [32]byte) (status int, code, message string, hit bool) {
+	p := policyReplayPlan{userID: userID, apiKeyID: apiKeyID, digest: digest, ready: true}
+	return p.replayRejection()
+}
+
+func (p *policyReplayPlan) replayRejection() (status int, code, message string, hit bool) {
+	receipt, hit := p.entry()
+	if !hit {
+		return 0, "", "", false
 	}
-	category, ok := errorjudge.StructuredPolicyDenial(evidence)
-	if !ok {
-		return false
-	}
-	digest, ok := requestaudit.PolicyReplayDigest("application/json", requestBody)
-	if !ok {
-		return false
-	}
-	receipt, created := requestaudit.PolicyReplay.Mark(userID, digest, category, apiKeyID, statusCode)
-	if !created {
-		return false
-	}
-	log.Infof("policy replay: async image upstream policy rejection recorded user_id=%d key_id=%d block=%s category=%s status=%d",
-		userID, apiKeyID, receipt.BlockID, receipt.Category, statusCode)
-	expires := receipt.ExpiresAt
-	recordPolicyReplayEvent(dbmodel.RequestAuditRecord{
-		UserID:          userID,
-		APIKeyID:        apiKeyID,
-		ChannelID:       channelID,
-		AuditModel:      modelName,
-		Verdict:         "block",
-		CostState:       "platform",
-		Reason:          "upstream content policy rejection (code=" + category + ", async image task)",
-		PolicyEvent:     dbmodel.PolicyEventInitialRejection,
-		PolicyBlockID:   receipt.BlockID,
-		PolicyExpiresAt: &expires,
-		PolicyCategory:  category,
-	})
-	return true
+	p.recordReplayBlock(receipt)
+	status, code, message = policyReplayResponse(receipt)
+	return status, code, message, true
+}
+
+// NotePolicyReplayHTTPDenial records structured HTTP evidence for a worker's
+// complete request, without storing its potentially sensitive body.
+func NotePolicyReplayHTTPDenial(userID, apiKeyID, channelID, statusCode int, modelName string, digest [32]byte, responseBody []byte) {
+	code, typ := upstreamErrorFields(responseBody)
+	p := policyReplayPlan{userID: userID, apiKeyID: apiKeyID, digest: digest, ready: true}
+	p.noteEvidence(errorjudge.Evidence{StatusCode: statusCode, Code: code, Type: typ}, statusCode, channelID, modelName, nil, time.Time{})
 }

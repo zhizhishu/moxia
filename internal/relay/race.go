@@ -68,6 +68,7 @@ type racerResult struct {
 	err            error
 	upstreamPaths  []string
 	startTime      time.Time
+	failedAt       time.Time // when the contender observed upstream failure, not wave completion
 	duration       time.Duration
 	canceled       bool // true if active loser canceled due to another winner
 	finishAttempt  func()
@@ -659,6 +660,7 @@ func runRaceContenders(
 				probeAdapter := outbound.Get(contender.channel.Type)
 				probeErr := awaitRaceContent(racerCtx, resp, probeAdapter, wantsStream, raceContentBudget(firstTokenTimeout))
 				if probeErr != nil {
+					failedAt := time.Now()
 					// Probe failure == this contender loses; close resources like any failure.
 					// Classify cancellation (a real winner canceled us) BEFORE self-cancel.
 					if resp.Body != nil {
@@ -684,6 +686,7 @@ func runRaceContenders(
 						err:            probeErr,
 						upstreamPaths:  upstreamPaths,
 						startTime:      startTime,
+						failedAt:       failedAt,
 						duration:       duration,
 						canceled:       isCanceled,
 						runtimeModel:   contender.runtimeModel,
@@ -764,6 +767,7 @@ func runRaceContenders(
 			// （与 error_body_read.go 同一修口径）。
 			_ = unwrapResponseEncoding(resp)
 			body, _ := io.ReadAll(io.LimitReader(resp.Body, upstreamErrorBodyLimit))
+			failedAt := time.Now()
 			_ = resp.Body.Close()
 			cleanedUp = true
 			ra.debugErrorBody(body)
@@ -782,6 +786,7 @@ func runRaceContenders(
 				err:            upErr,
 				upstreamPaths:  upstreamPaths,
 				startTime:      startTime,
+				failedAt:       failedAt,
 				duration:       duration,
 				runtimeModel:   contender.runtimeModel,
 				capabilityKey:  contender.capabilityKey,
@@ -873,6 +878,9 @@ func runRaceContenders(
 
 		// Handle the response using existing handler immediately so stream has lowest latency
 		handleErr := winnerRA.executeWinnerResponse(winner.response, winner.outAdapter)
+		if handleErr != nil {
+			notePolicyReplayDenial(winnerRA.relayRequest, handleErr, attemptStatusCode(winner.statusCode, handleErr), winner.channel.ID)
+		}
 		if winner.finishAttempt != nil {
 			winner.finishAttempt()
 		}
@@ -958,10 +966,6 @@ func runRaceContenders(
 		})
 		winnerRA.metrics.ParamOverride = paramOverrideValue(winner.channel.ParamOverride)
 
-		// 同用户同内容重发（next-1130 第 2 件）：赢家回包在转换/流式阶段被上游按结构化
-		// 政策拒绝时，在写终态帧之前把 (用户, 完整内容) 落表。普通流中断不写。
-		notePolicyReplayDenial(winnerRA.relayRequest, handleErr, recStatus, winner.channel.ID)
-
 		committed := winnerRA.wroteMeaningfulDownstream
 		if committed {
 			writeCommittedStreamFailure(winnerRA, handleErr)
@@ -988,8 +992,7 @@ func runRaceContenders(
 	// 2xx 输家补计渠道 RPM 后再做失败记账；赢家不在此处重复计（见
 	// recordLoserRPMSuccess 注释）。
 	recordLoserRPMSuccess(loserResults)
-	// 一整波没有任何赢家：输家里的结构化政策拒绝归给本请求（同一用户、同一份内容、
-	// 同一指纹，只有第一代；取消/闸门跳过/非政策错误不写）。
+	// 只有整波无赢家才归因；窗口仍从最早的明确拒绝起算，不从整波结束起算。
 	notePolicyReplayDenials(parentReq, loserResults)
 	lastErr = recordLoserResults(parentReq, endpoint, loserResults, &bestFailStatus)
 

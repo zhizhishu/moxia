@@ -175,6 +175,11 @@ func executeOneImageTask(ctx context.Context, task model.ImageTask) {
 
 	// 历史日志：终态时由赢得 CAS 的那一方写恰好一行（见 relay/images_async_log.go）。
 	taskLog := relay.NewImageTaskLog(task)
+	requestBody := []byte(task.RequestBody)
+	if status, _, message, hit := relay.CheckImageTaskPolicyReplay(task.OwnerUserID, task.OwnerTokenID, requestBody); hit {
+		failImageTask(task, message, taskLog, status)
+		return
+	}
 
 	channel, err := op.ChannelGet(task.ChannelID, taskCtx)
 	if err != nil {
@@ -194,7 +199,7 @@ func executeOneImageTask(ctx context.Context, task model.ImageTask) {
 
 	taskLog.BeginUpstream()
 	statusCode, body, failReason, runErr := relay.ImageTaskRunUpstream(
-		taskCtx, channel, channelKey, task.Endpoint, task.Model, []byte(task.RequestBody), taskLog,
+		taskCtx, channel, channelKey, task.Endpoint, task.Model, requestBody, taskLog,
 	)
 	taskLog.EndUpstream()
 	if runErr != nil {
@@ -219,7 +224,7 @@ func executeOneImageTask(ctx context.Context, task model.ImageTask) {
 		// 同用户同内容重发（next-1130 第 2 件）：后台这一发才是上游真正给结论的地方。
 		// 回包是明确的结构化政策拒绝时，把任务归属用户 + 这份提交的完整有序内容写进
 		// 拦截表；普通 4xx/5xx 与网络失败都不写。判失败/退款的既有路径不改。
-		relay.NoteImageTaskPolicyDenial(task.OwnerUserID, task.OwnerTokenID, task.ChannelID, statusCode, task.RequestModel, []byte(task.RequestBody), body)
+		relay.NoteImageTaskPolicyDenial(task.OwnerUserID, task.OwnerTokenID, task.ChannelID, statusCode, task.RequestModel, requestBody, body)
 		failImageTask(task, imageTaskRedactFailure(failReason), taskLog, statusCode)
 		return
 	}

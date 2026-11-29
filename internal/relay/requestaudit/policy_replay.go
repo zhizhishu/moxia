@@ -18,6 +18,7 @@ package requestaudit
 // 读写时机与落库在 relay（见 relay/policy_replay_hook.go）。
 
 import (
+	"bufio"
 	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
@@ -40,7 +41,7 @@ import (
 const PolicyReplayTTL = 10 * time.Minute
 
 // PolicyReplayDigestVersion 是指纹第一段：口径一改就升版本，旧键自然不再命中。
-const PolicyReplayDigestVersion = "policy-replay/v1"
+const PolicyReplayDigestVersion = "policy-replay/v2"
 
 // 指纹形状：同一种正文形态才可能互相命中（JSON 的规范化结果和 multipart 的
 // 分段摘要本来就不该有交集）。
@@ -110,67 +111,74 @@ var policyReplayIgnoredFields = map[string]struct{}{
 // 返回 false = 拿不到完整内容（空正文、声明 JSON 却解析不了、multipart 读不出 parts…）：
 // 调用方必须沿用原路径，**不写短截指纹**——宁可不拦，也不能用半份内容判同一份内容。
 func PolicyReplayDigest(contentType string, body []byte) ([32]byte, bool) {
+	return PolicyReplayDigestReader(contentType, bytes.NewReader(body))
+}
+
+// PolicyReplayDigestReader hashes directly from a body reader. Binary bodies and
+// multipart parts are streamed; JSON retains only a token at a time and the
+// key/digest pairs needed to sort each open object, not a second canonical body.
+func PolicyReplayDigestReader(contentType string, body io.Reader) ([32]byte, bool) {
 	var zero [32]byte
-	if len(body) == 0 {
-		return zero, false
-	}
 	mediaType, params, mimeErr := mime.ParseMediaType(strings.TrimSpace(contentType))
-	if mimeErr == nil && strings.EqualFold(mediaType, "multipart/form-data") {
+	if mimeErr == nil && mediaType == "multipart/form-data" {
 		return policyReplayMultipartDigest(params["boundary"], body)
 	}
-	trimmed := bytes.TrimSpace(body)
-	if len(trimmed) > 0 && (trimmed[0] == '{' || trimmed[0] == '[') {
-		return policyReplayJSONDigest(trimmed)
+	reader := bufio.NewReader(body)
+	prefix := sha256.New()
+	var whitespace int64
+	for {
+		next, err := reader.Peek(1)
+		if err != nil && err != io.EOF {
+			return zero, false
+		}
+		if len(next) == 0 || !strings.ContainsRune(" \t\r\n", rune(next[0])) {
+			if len(next) > 0 && (next[0] == '{' || next[0] == '[') {
+				return policyReplayJSONDigest(reader)
+			}
+			break
+		}
+		_, _ = prefix.Write(next)
+		_, _ = reader.Discard(1)
+		whitespace++
 	}
-	if mimeErr == nil && strings.EqualFold(mediaType, "application/json") {
-		// 声明是 JSON 却解析不出来：不猜、不截断，沿原路径。
+	if mimeErr == nil && mediaType == "application/json" {
 		return zero, false
 	}
-	return policyReplayRawDigest(body), true
-}
-
-// policyReplayRawDigest 处理非 JSON、非 multipart 的正文（音频字节、表单等）：
-// 正文本身就是完整有序内容，原样进哈希。
-func policyReplayRawDigest(body []byte) [32]byte {
+	n, err := io.Copy(prefix, reader)
+	if err != nil || n+whitespace == 0 {
+		return zero, false
+	}
 	w := newPolicyReplayHasher(policyReplayShapeRaw)
-	w.writePart(body)
-	return w.sum()
+	w.writePart(prefix.Sum(nil))
+	return w.sum(), true
 }
 
-// policyReplayJSONDigest 规范化 JSON 后取摘要。键序排序、数字保持原文。
-func policyReplayJSONDigest(body []byte) ([32]byte, bool) {
+func policyReplayJSONDigest(reader io.Reader) ([32]byte, bool) {
 	var zero [32]byte
-	decoder := json.NewDecoder(bytes.NewReader(body))
-	// UseNumber：数字保持字面量，不经过 float64（大整数/长小数不会走样）。
+	decoder := json.NewDecoder(reader)
 	decoder.UseNumber()
-	var root any
-	if err := decoder.Decode(&root); err != nil {
+	root, err := policyReplayJSONValue(decoder, 0, true)
+	if err != nil {
 		return zero, false
 	}
-	// 尾部只允许空白：多段 JSON（NDJSON 之类）不猜，按「拿不到完整内容」处理。
-	var extra any
-	if err := decoder.Decode(&extra); err != io.EOF {
-		return zero, false
-	}
-	var buf bytes.Buffer
-	if !writePolicyReplayCanonical(&buf, root, true) {
+	if _, err := decoder.Token(); err != io.EOF {
 		return zero, false
 	}
 	w := newPolicyReplayHasher(policyReplayShapeJSON)
-	w.writePart(buf.Bytes())
+	w.writePart(root[:])
 	return w.sum(), true
 }
 
 // policyReplayMultipartDigest 按 part 出现顺序哈希「字段名 + 该 part 内容的摘要」。
 //
-// 文件名、part 头（Content-Type 等）不进哈希：换个文件名还是同一份内容；内容字节变了
-// 才算变了内容。读不出 part 流就不出指纹。
-func policyReplayMultipartDigest(boundary string, body []byte) ([32]byte, bool) {
+// 文件名、part 头（Content-Type 等）不进哈希；字段排除规则与 JSON 顶层相同。
+// 内容字节变了才算变了内容。读不出 part 流就不出指纹。
+func policyReplayMultipartDigest(boundary string, body io.Reader) ([32]byte, bool) {
 	var zero [32]byte
 	if strings.TrimSpace(boundary) == "" {
 		return zero, false
 	}
-	reader := multipart.NewReader(bytes.NewReader(body), boundary)
+	reader := multipart.NewReader(body, boundary)
 	w := newPolicyReplayHasher(policyReplayShapeMultipart)
 	parts := 0
 	for {
@@ -181,7 +189,14 @@ func policyReplayMultipartDigest(boundary string, body []byte) ([32]byte, bool) 
 		if err != nil {
 			return zero, false
 		}
-		w.writePart([]byte(part.FormName()))
+		name := part.FormName()
+		if policyReplayIgnoresField(name) {
+			if _, err := io.Copy(io.Discard, part); err != nil {
+				return zero, false
+			}
+			continue
+		}
+		w.writePart([]byte(name))
 		if err := w.writeStream(part); err != nil {
 			_ = part.Close()
 			return zero, false
@@ -195,65 +210,99 @@ func policyReplayMultipartDigest(boundary string, body []byte) ([32]byte, bool) 
 	return w.sum(), true
 }
 
-// writePolicyReplayCanonical 把解析后的 JSON 值写成规范化文本：
-// 对象键升序、数组保持原顺序、字符串用 Go 的确定性转义、数字用原文。
-// topLevel 为真时先剔除不参与指纹的顶层字段。
-func writePolicyReplayCanonical(buf *bytes.Buffer, value any, topLevel bool) bool {
-	switch v := value.(type) {
-	case map[string]any:
-		keys := make([]string, 0, len(v))
-		for key := range v {
-			if topLevel && policyReplayIgnoresField(key) {
-				continue
-			}
-			keys = append(keys, key)
-		}
-		sort.Strings(keys)
-		buf.WriteByte('{')
-		for i, key := range keys {
-			if i > 0 {
-				buf.WriteByte(',')
-			}
-			buf.WriteString(strconv.Quote(key))
-			buf.WriteByte(':')
-			if !writePolicyReplayCanonical(buf, v[key], false) {
-				return false
-			}
-		}
-		buf.WriteByte('}')
-	case []any:
-		buf.WriteByte('[')
-		for i, item := range v {
-			if i > 0 {
-				buf.WriteByte(',')
-			}
-			if !writePolicyReplayCanonical(buf, item, false) {
-				return false
-			}
-		}
-		buf.WriteByte(']')
-	case string:
-		buf.WriteString(strconv.Quote(v))
-	case json.Number:
-		// 只做合法性校验，不转成 float64：写回原字面量。
-		if _, err := v.Int64(); err != nil {
-			if _, ferr := v.Float64(); ferr != nil {
-				return false
-			}
-		}
-		buf.WriteString(v.String())
-	case bool:
-		if v {
-			buf.WriteString("true")
-			return true
-		}
-		buf.WriteString("false")
-	case nil:
-		buf.WriteString("null")
-	default:
-		return false
+// policyReplayJSONValue hashes tagged values and sorts only object members.
+// Repeated object keys use the last value, like decoding into map[string]any.
+func policyReplayJSONValue(decoder *json.Decoder, depth int, keep bool) ([32]byte, error) {
+	var zero [32]byte
+	if depth > 10000 {
+		return zero, fmt.Errorf("policy replay JSON exceeds maximum depth")
 	}
-	return true
+	token, err := decoder.Token()
+	if err != nil {
+		return zero, err
+	}
+	var w *policyReplayHasher
+	if keep {
+		w = &policyReplayHasher{h: sha256.New()}
+	}
+	switch v := token.(type) {
+	case json.Delim:
+		switch v {
+		case '{':
+			var members map[string][32]byte
+			if keep {
+				w.writePart([]byte("object"))
+				members = make(map[string][32]byte)
+			}
+			for decoder.More() {
+				key, err := decoder.Token()
+				if err != nil {
+					return zero, err
+				}
+				name := key.(string) // Decoder.Token returned a valid object key.
+				include := keep && (depth != 0 || !policyReplayIgnoresField(name))
+				digest, err := policyReplayJSONValue(decoder, depth+1, include)
+				if err != nil {
+					return zero, err
+				}
+				if include {
+					members[name] = digest
+				}
+			}
+			if keep {
+				keys := make([]string, 0, len(members))
+				for key := range members {
+					keys = append(keys, key)
+				}
+				sort.Strings(keys)
+				for _, key := range keys {
+					w.writePart([]byte(key))
+					digest := members[key]
+					w.writePart(digest[:])
+				}
+			}
+		case '[':
+			if keep {
+				w.writePart([]byte("array"))
+			}
+			for decoder.More() {
+				digest, err := policyReplayJSONValue(decoder, depth+1, keep)
+				if err != nil {
+					return zero, err
+				}
+				if keep {
+					w.writePart(digest[:])
+				}
+			}
+		default:
+			return zero, fmt.Errorf("unexpected JSON delimiter %q", v)
+		}
+		if _, err := decoder.Token(); err != nil {
+			return zero, err
+		}
+	case string:
+		if keep {
+			w.writePart([]byte("string"))
+			w.writePart([]byte(v))
+		}
+	case json.Number:
+		if keep {
+			w.writePart([]byte("number"))
+			w.writePart([]byte(v))
+		}
+	case bool:
+		if keep {
+			w.writePart([]byte(strconv.FormatBool(v)))
+		}
+	case nil:
+		if keep {
+			w.writePart([]byte("null"))
+		}
+	}
+	if !keep {
+		return zero, nil
+	}
+	return w.sum(), nil
 }
 
 func policyReplayIgnoresField(key string) bool {
@@ -422,10 +471,24 @@ func (s *PolicyReplayStore) Lookup(userID int, digest [32]byte) (PolicyReplayEnt
 // 的同类拒绝都不能把 10 分钟往后推）。返回值 created 表示这次真的新建了一代。
 // 写入时顺便清理过期项。
 func (s *PolicyReplayStore) Mark(userID int, digest [32]byte, category string, apiKeyID, statusCode int) (PolicyReplayEntry, bool) {
+	return s.MarkAt(userID, digest, category, apiKeyID, statusCode, time.Time{})
+}
+
+// MarkAt preserves the observation time when attribution is deferred (e.g. an
+// all-failed race). Delayed observations cannot create an already expired block
+// or revive a block behind a newer active generation.
+func (s *PolicyReplayStore) MarkAt(userID int, digest [32]byte, category string, apiKeyID, statusCode int, observedAt time.Time) (PolicyReplayEntry, bool) {
 	if s == nil || userID <= 0 {
 		return PolicyReplayEntry{}, false
 	}
 	now := s.clock()
+	if observedAt.IsZero() {
+		observedAt = now
+	}
+	expiresAt := observedAt.Add(PolicyReplayTTL)
+	if !now.Before(expiresAt) {
+		return PolicyReplayEntry{}, false
+	}
 	key := policyReplayKey{userID: userID, digest: digest}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -440,12 +503,9 @@ func (s *PolicyReplayStore) Mark(userID int, digest [32]byte, category string, a
 		BlockID:    fmt.Sprintf("%s-%d", s.prefix, s.seq),
 		Category:   category,
 		StatusCode: statusCode,
-		FirstSeen:  now,
-		// 失效时间取整秒：这一代会被写进管理员视图（request_audit_records.policy_expires_at）
-		// 再读回来，整秒值经 SQLite 往返仍是同一个时刻——同一次拒绝的第一次记录与后续
-		// 重发记录能逐字对上（亚秒精度在库里可能与内存里的值对不上）。
-		ExpiresAt: now.Truncate(time.Second).Add(PolicyReplayTTL),
-		Digest:    digest,
+		FirstSeen:  observedAt,
+		ExpiresAt:  expiresAt,
+		Digest:     digest,
 	}
 	s.entries[key] = entry
 	s.blocks[entry.BlockID] = key

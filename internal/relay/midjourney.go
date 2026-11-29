@@ -16,11 +16,11 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/zhizhishu/octopus/internal/helper"
-	"github.com/zhizhishu/octopus/internal/server/middleware"
 	"github.com/zhizhishu/octopus/internal/model"
 	"github.com/zhizhishu/octopus/internal/op"
 	"github.com/zhizhishu/octopus/internal/relay/balancer"
 	"github.com/zhizhishu/octopus/internal/relay/bodycache"
+	"github.com/zhizhishu/octopus/internal/server/middleware"
 	"github.com/zhizhishu/octopus/internal/transformer/outbound"
 	"github.com/zhizhishu/octopus/internal/utils/log"
 	"github.com/zhizhishu/octopus/internal/utils/xurl"
@@ -609,11 +609,6 @@ func MidjourneySubmitHandler(c *gin.Context, mode string) {
 			log.Warnf("failed to close midjourney body cache: %v", cerr)
 		}
 	}()
-	reader, err := bc.NewReader()
-	if err != nil {
-		writeMidjourneyError(c, http.StatusInternalServerError, "read_request_body_failed")
-		return
-	}
 	// 与限速中间件共用一次解析（Fusion 三轮高危 1）：限速层看过正文的直接复用它的
 	// 结果，两边对 taskId/分支的判定不可能再因为解码差异而分叉。
 	var payload map[string]any
@@ -621,6 +616,12 @@ func MidjourneySubmitHandler(c *gin.Context, mode string) {
 		payload, _ = cached.(map[string]any)
 	}
 	if payload == nil {
+		reader, err := bc.NewReader()
+		if err != nil {
+			writeMidjourneyError(c, http.StatusInternalServerError, "read_request_body_failed")
+			return
+		}
+		defer reader.Close()
 		dec := json.NewDecoder(reader)
 		dec.UseNumber()
 		if err := dec.Decode(&payload); err != nil || payload == nil {
@@ -673,6 +674,14 @@ func midjourneySubmitPinned(c *gin.Context, ctx context.Context, plan midjourney
 		metrics.Save(ctx, false, fmt.Errorf("midjourney origin task %s not available", plan.originTaskID), nil)
 		return
 	}
+	policyReplay := loadPolicyReplayPlan(c.GetInt("user_id"), c.GetInt("api_key_id"), "application/json", body)
+	if status, code, message, hit := policyReplay.replayRejection(); hit {
+		c.AbortWithStatusJSON(status, gin.H{
+			"code": midjourneyRequestErrorCode, "description": message,
+			"type": policyReplayBlockedType, "error_code": code,
+		})
+		return
+	}
 	var quotaErr error
 	metrics.quota, quotaErr = admitRelayUserQuota(c, plan.model)
 	if quotaErr != nil {
@@ -706,12 +715,13 @@ func midjourneySubmitPinned(c *gin.Context, ctx context.Context, plan midjourney
 		return midjourneyForward(ctx, c, http.MethodPost, upstreamPath, body, channel, channelKey)
 	}()
 	if fwdErr != nil {
+		policyReplay.noteDenial(fwdErr, attemptStatusCode(statusCode, fwdErr), channel.ID, plan.model, auditSampleOf(body))
 		metrics.Save(ctx, false, fwdErr, midjourneySingleAttempt(channel, entry.channelKeyID, actualModel, false, started, auditErrorMessage(fwdErr), 1))
 		status, _, message := relayErrorResponse(fwdErr, attemptSecretValues(channel, channelKey)...)
 		writeMidjourneyError(c, status, message)
 		return
 	}
-	accepted := finishMidjourneySubmit(c, ctx, plan, channel, entry.channelKeyID, actualModel, statusCode, respBody, upstreamCT, metrics)
+	accepted := finishMidjourneySubmit(c, ctx, plan, channel, entry.channelKeyID, actualModel, statusCode, respBody, upstreamCT, metrics, policyReplay, body)
 	metricsErr := error(nil)
 	if !accepted {
 		metricsErr = midjourneyRejectedError(respBody)
@@ -756,7 +766,7 @@ func midjourneySubmitRouted(c *gin.Context, ctx context.Context, plan midjourney
 	var (
 		lastErr          error
 		allAttempts      []model.ChannelAttempt
-		attemptSecrets     []string
+		attemptSecrets   []string
 		triedReturnGroup bool
 		// 渠道级硬限流闸门（见 balancer/channel_gate.go）整轮排队状态：gateSkippedCount/
 		// gateSkipReason 汇总被拒事实，gateSkippedChannels 收集被拒渠道（含上限配置）供
@@ -873,7 +883,7 @@ runIterator:
 				op.StatsChannelUpdate(channel.ID, model.StatsMetrics{WaitTime: span.Duration().Milliseconds(), RequestSuccess: 1})
 				balancer.RecordSuccess(channel.ID, usedKey.ID, item.ModelName)
 				// HTTP 2xx：上游已经给出业务结论（受理或拒绝），无论哪种都不再换渠道。
-				accepted := finishMidjourneySubmit(c, ctx, plan, channel, usedKey.ID, item.ModelName, statusCode, respBody, upstreamCT, metrics)
+				accepted := finishMidjourneySubmit(c, ctx, plan, channel, usedKey.ID, item.ModelName, statusCode, respBody, upstreamCT, metrics, policyReplay, body)
 				metricsErr := error(nil)
 				if !accepted {
 					metricsErr = midjourneyRejectedError(respBody)
@@ -972,10 +982,13 @@ runIterator:
 
 // finishMidjourneySubmit 处理一次 HTTP 2xx 的提交回包：判定受理、记归属、计费、
 // 改写 21/22、写回客户端。返回是否受理。
-func finishMidjourneySubmit(c *gin.Context, ctx context.Context, plan midjourneySubmitPlan, channel *model.Channel, channelKeyID int, actualModel string, statusCode int, respBody []byte, upstreamCT string, metrics *rawProtocolRelayMetrics) bool {
+func finishMidjourneySubmit(c *gin.Context, ctx context.Context, plan midjourneySubmitPlan, channel *model.Channel, channelKeyID int, actualModel string, statusCode int, respBody []byte, upstreamCT string, metrics *rawProtocolRelayMetrics, policyReplay *policyReplayPlan, requestBody []byte) bool {
 	var parsed midjourneySubmitResponse
 	_ = json.Unmarshal(respBody, &parsed)
 	accepted := midjourneySubmitAccepted(statusCode, parsed)
+	if !accepted {
+		policyReplay.noteDenial(newUpstreamError(statusCode, respBody), statusCode, channel.ID, plan.model, auditSampleOf(requestBody))
+	}
 	metrics.ActualModel = actualModel
 	taskID := ""
 	if s, ok := parsed.Result.(string); ok {
