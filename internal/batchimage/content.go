@@ -71,10 +71,7 @@ func DefaultContentResolver(ctx context.Context, job *model.BatchImageJob) (Prov
 // 形同虚设；漏归还则会把渠道永久占死。所以每个出口（读完、解析失败、客户端断开）
 // 都走 reader.Close()，那一处统一归还。
 
-// ErrChannelGateBusy 表示渠道闸此刻占不到票。
-//
-// 这不是上游失败、也不是我们的 bug：本轮真实出站是 0，客户端等窗口滑过重试即可。
-var ErrChannelGateBusy = errors.New("batch image: channel gate is busy")
+// ErrChannelGateBusy 的唯一声明在 provider.go（slice 1），本文件共用。
 
 // channelGateLimits 取这次操作要用的渠道硬限（并发／RPM／TPM，<=0 表示该维度不限）。
 //
