@@ -267,98 +267,17 @@ func prepareRacerAttemptForTemplate(
 		return nil, nil, nil, err
 	}
 
-	adapter := ra.outAdapter
 	upstreamPaths := make([]string, 0, 2)
-
-	originalStream := ra.internalRequest.Stream
-	originalPreviousResponseID := ra.internalRequest.PreviousResponseID
-	originalMessages := append([]model.Message(nil), ra.internalRequest.Messages...)
-	originalResponsesInputRaw := cloneRawJSONMessage(ra.internalRequest.ResponsesInputRaw)
-	// Capture the current top-level instructions verbatim (a *string) so the post-transform
-	// rollback restores the pre-redaction form (nil stays nil; "" sentinel stays non-nil).
-	originalResponsesInstructions := ra.internalRequest.ResponsesInstructions
-	// Stop is replaced (not mutated) by applyInboundRedaction; capture the pre-redaction
-	// pointer so the rollback can put it back. See forward() for the full rationale.
-	originalStop := ra.internalRequest.Stop
-
-	ra.prepareResponsesSessionCursor(adapter)
-	ra.prepareResponsesEncryptedContent(adapter)
-
-	// 凭据脱敏: 与 forward() 同一排序契约 — 在所有历史并入点之后、出站构建之前, 用当次渠道
-	// flags 扫描客户端原样字节, 把脱敏后的 message 字段换回 internalRequest。每个 racer
-	// 自己的 attempt 级 session, 失败即 prep 失败 (fail-closed)。
-	if err := ra.applyInboundRedaction(); err != nil {
-		ra.redactClose()
-		return nil, nil, nil, err
-	}
-
-	forceNonStreamUpstream := ra.shouldPreferAnthropicNonStreamUpstream()
-	forceResponsesStreamUpstream := ra.shouldForceOpenAIResponsesStreamUpstream(adapter) && !forceNonStreamUpstream
-	forceAnthropicStreamUpstream := ra.shouldForceAnthropicStreamUpstream() && !forceNonStreamUpstream
-	if forceResponsesStreamUpstream || forceAnthropicStreamUpstream {
-		stream := true
-		ra.internalRequest.Stream = &stream
-	} else if forceNonStreamUpstream {
-		stream := false
-		ra.internalRequest.Stream = &stream
-	}
-
-	if ra.chatHistoryRebuilt {
-		ra.internalRequest.Messages = normalizeChatToolCallPairing(ra.internalRequest.Messages)
-	}
-
-	// 单次出站变换走 U2 共用底座（outbound_request.go），与普通链同一份实现；
-	// 临时字段回滚保持原顺序不变。
-	outboundRequest, err := transformOutboundAttempt(
-		parentCtx,
-		adapter,
-		ra.channel,
-		ra.usedKey.ChannelKey,
-		ra.internalRequest,
-	)
-	ra.internalRequest.Stream = originalStream
-	ra.internalRequest.PreviousResponseID = originalPreviousResponseID
-	ra.internalRequest.Messages = originalMessages
-	ra.internalRequest.ResponsesInputRaw = originalResponsesInputRaw
-	ra.internalRequest.ResponsesInstructions = originalResponsesInstructions
-	ra.internalRequest.Stop = originalStop
+	prepared, err := ra.prepareOutboundAttempt(parentCtx, ra.outAdapter, nil, func(path string) {
+		if path != "" {
+			upstreamPaths = append(upstreamPaths, path)
+		}
+	})
 	if err != nil {
 		ra.redactClose()
-		return nil, nil, nil, fmt.Errorf("failed to create request: %w", err)
-	}
-	if outboundRequest != nil && outboundRequest.URL != nil {
-		upstreamPath := outboundRequest.URL.EscapedPath()
-		if upstreamPath == "" {
-			upstreamPath = outboundRequest.URL.Path
-		}
-		if upstreamPath != "" {
-			upstreamPaths = append(upstreamPaths, upstreamPath)
-		}
-	}
-
-	if err := ApplyParamOverride(outboundRequest, ra.channel.ParamOverride); err != nil {
-		ra.redactClose()
 		return nil, nil, nil, err
 	}
-
-	// 真实出站请求体快照（与主路径同一份开关与辅助函数；位置同样在
-	// ApplyParamOverride 之后）。竞速路径每个 racer 各自快照，最终只有赢家
-	// 的 metrics 会落库。
-	if upstreamRequestBodyLogEnabled() {
-		snapshot, snapErr := snapshotOutboundRequestBody(outboundRequest)
-		if snapErr != nil {
-			// Body 已被消费掉一部分——与主路径同口径，按本次尝试失败处理，
-			// 让竞速换人，而不是把残缺请求体发出去。
-			ra.redactClose()
-			return nil, nil, nil, snapErr
-		}
-		if len(snapshot) > 0 {
-			ra.metrics.SetUpstreamRequestBody(snapshot)
-		}
-	}
-
-	ra.copyHeaders(outboundRequest)
-	return ra, outboundRequest, upstreamPaths, nil
+	return ra, prepared.request, upstreamPaths, nil
 }
 
 // isRacerFastIncompatible200 checks if an upstream 200 response has a header

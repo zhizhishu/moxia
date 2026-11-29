@@ -2,17 +2,16 @@ package relay
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"net/http"
+	"slices"
 
 	dbmodel "github.com/zhizhishu/octopus/internal/model"
 	"github.com/zhizhishu/octopus/internal/transformer/model"
 	"github.com/zhizhishu/octopus/internal/transformer/outbound"
+	"github.com/zhizhishu/octopus/internal/utils/log"
 )
-
-// outbound_request.go 是普通转发（relay.go forward）与渠道竞速（race.go）共用的
-// 单次出站准备底座（unify-base U2 第 1 步）。只收拢两边逐字重复的纯函数：
-// URL 决策与「仅在一次变换内生效」的 TransformRequest 调用。选路、重试、计账、
-// 竞速胜负仍归各调用点；行为必须字节级不变。
 
 // channelOutboundBaseURL 决定这次尝试打向哪个 base URL。规则与重构前
 // relayAttempt.outboundBaseURL 完全一致：
@@ -37,9 +36,7 @@ func channelOutboundBaseURL(channel *dbmodel.Channel, req *model.InternalLLMRequ
 
 // transformOutboundAttempt 以已选 adapter 和 Key 做单次 TransformRequest。
 // VerbatimUpstreamURL 只在这一次变换内置位（自定义渠道的嵌入适配器看到它就不再
-// 拼接 /v1/embeddings），返回前恢复原值，下一跳渠道不会继承。临时字段
-// （Stream/Messages/游标/instructions/Stop）的捕获与回滚仍由调用点持有——
-// 那里牵着脱敏与重试语义，不在本函数范围内。
+// 拼接 /v1/embeddings），返回前恢复原值，下一跳渠道不会继承。
 func transformOutboundAttempt(
 	ctx context.Context,
 	adapter model.Outbound,
@@ -54,4 +51,162 @@ func transformOutboundAttempt(
 	outboundRequest, err := adapter.TransformRequest(ctx, req, channelOutboundBaseURL(channel, req), key)
 	req.TransformOptions.VerbatimUpstreamURL = previousVerbatim
 	return outboundRequest, err
+}
+
+// outboundWireFields belong to one serialization pass. Keep the shaped values,
+// including pointer identity (e.g. Codex's non-nil empty instructions sentinel).
+// VerbatimUpstreamURL is scoped more narrowly by transformOutboundAttempt.
+type outboundWireFields struct {
+	stream                *bool
+	previousResponseID    *string
+	messages              []model.Message
+	responsesInputRaw     json.RawMessage
+	responsesInstructions *string
+	stop                  *model.Stop
+}
+
+func captureOutboundWireFields(req *model.InternalLLMRequest) outboundWireFields {
+	return outboundWireFields{
+		stream:                req.Stream,
+		previousResponseID:    req.PreviousResponseID,
+		messages:              slices.Clone(req.Messages),
+		responsesInputRaw:     slices.Clone(req.ResponsesInputRaw),
+		responsesInstructions: req.ResponsesInstructions,
+		stop:                  req.Stop,
+	}
+}
+
+func (f outboundWireFields) restore(req *model.InternalLLMRequest) {
+	req.Stream = f.stream
+	req.PreviousResponseID = f.previousResponseID
+	req.Messages = f.messages
+	req.ResponsesInputRaw = f.responsesInputRaw
+	req.ResponsesInstructions = f.responsesInstructions
+	req.Stop = f.stop
+}
+
+// outboundRetryOptions are decisions owned by ordinary forwarding. Racers pass nil:
+// they do not run same-key recovery, the rejected-digest filter or the Images bridge.
+type outboundRetryOptions struct {
+	dropResponsesSessionCursor    bool
+	dropResponsesEncryptedContent bool
+	forceNonStreamUpstream        bool
+}
+
+type preparedOutboundAttempt struct {
+	request                      *http.Request
+	originalStream               *bool
+	forwardedPreviousResponseID  *string
+	forceResponsesStreamUpstream bool
+	forceAnthropicStreamUpstream bool
+	bridgeImages                 bool
+}
+
+// prepareOutboundAttempt runs after the caller's mapping and channel shaping. That
+// stage owns the initial protocol history bridges and is not repeated on same-key
+// retries. Here only the serialization pass is rolled back; attemptBase still owns
+// restoration between keys/channels, and the racer owns its isolated request.
+func (ra *relayAttempt) prepareOutboundAttempt(
+	ctx context.Context,
+	adapter model.Outbound,
+	retry *outboundRetryOptions,
+	recordPath func(string),
+) (preparedOutboundAttempt, error) {
+	req := ra.internalRequest
+	original := captureOutboundWireFields(req)
+	prepared := preparedOutboundAttempt{originalStream: original.stream}
+
+	if retry != nil && retry.dropResponsesSessionCursor {
+		if original.previousResponseID != nil && ra.shouldBridgePlainResponsesCodexHistory() {
+			ra.applyPlainResponsesCodexHistoryForPreviousResponseID(*original.previousResponseID)
+		}
+		req.PreviousResponseID = nil
+	} else {
+		ra.prepareResponsesSessionCursor(adapter)
+	}
+	prepared.forwardedPreviousResponseID = req.PreviousResponseID
+
+	if retry != nil && retry.dropResponsesEncryptedContent {
+		stripResponsesEncryptedContent(req)
+	} else {
+		ra.prepareResponsesEncryptedContent(adapter)
+		if retry != nil {
+			// Rebuilding can bring back a remembered rejection; remove just those
+			// ciphertexts so the rest of the continuation still reaches upstream.
+			if rejected := knownRejectedResponsesEncryptedDigests(ra.encryptedRejectSessionKey()); len(rejected) > 0 {
+				if stripResponsesEncryptedContentMatching(req, rejected) {
+					log.Infof("stripped previously rejected encrypted reasoning content for this session on channel %s", ra.channel.Name)
+				}
+			}
+		}
+	}
+
+	// Scan only after all history/cursor merges and encrypted-content handling,
+	// so the merged text is covered. A failure aborts before any wire preparation;
+	// redaction only publishes replacement fields on success. The caller retains
+	// ownership of the shaped request on this early exit, just as for shaping errors.
+	if err := ra.applyInboundRedaction(); err != nil {
+		return prepared, err
+	}
+
+	var forceNonStreamUpstream bool
+	if retry != nil {
+		forceNonStreamUpstream = retry.forceNonStreamUpstream
+	} else {
+		forceNonStreamUpstream = ra.shouldPreferAnthropicNonStreamUpstream()
+	}
+	prepared.forceResponsesStreamUpstream = ra.shouldForceOpenAIResponsesStreamUpstream(adapter) && !forceNonStreamUpstream
+	prepared.forceAnthropicStreamUpstream = ra.shouldForceAnthropicStreamUpstream() && !forceNonStreamUpstream
+	if prepared.forceResponsesStreamUpstream || prepared.forceAnthropicStreamUpstream {
+		stream := true
+		req.Stream = &stream
+	} else if forceNonStreamUpstream {
+		stream := false
+		req.Stream = &stream
+	}
+	if retry != nil && ra.shouldBridgeImageGenerationToImages() {
+		// The bridge owns its payload, including the prepared history; it uses the
+		// original downstream stream preference, not the adapter's upstream one.
+		req.Stream = original.stream
+		prepared.bridgeImages = true
+		return prepared, nil
+	}
+
+	// Pair tools only on the wire. The stored chat transcript keeps pending calls.
+	if ra.chatHistoryRebuilt {
+		req.Messages = normalizeChatToolCallPairing(req.Messages)
+	}
+	outboundRequest, err := transformOutboundAttempt(ctx, adapter, ra.channel, ra.usedKey.ChannelKey, req)
+	original.restore(req)
+	if err != nil {
+		if retry != nil {
+			log.Warnf("failed to create request: %v", err.Error())
+		}
+		return prepared, fmt.Errorf("failed to create request: %w", err)
+	}
+
+	if recordPath != nil && outboundRequest != nil && outboundRequest.URL != nil {
+		path := outboundRequest.URL.EscapedPath()
+		if path == "" {
+			path = outboundRequest.URL.Path
+		}
+		recordPath(path)
+	}
+	if err := ApplyParamOverride(outboundRequest, ra.channel.ParamOverride); err != nil {
+		return prepared, err
+	}
+	// Only the post-override bytes are the actual wire body. If reading consumes
+	// part of the body and fails, abort rather than sending a truncated request.
+	if upstreamRequestBodyLogEnabled() {
+		snapshot, err := snapshotOutboundRequestBody(outboundRequest)
+		if err != nil {
+			return prepared, err
+		}
+		if len(snapshot) > 0 {
+			ra.metrics.SetUpstreamRequestBody(snapshot)
+		}
+	}
+	ra.copyHeaders(outboundRequest)
+	prepared.request = outboundRequest
+	return prepared, nil
 }

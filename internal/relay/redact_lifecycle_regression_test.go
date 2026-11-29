@@ -356,11 +356,13 @@ func TestRelayRedactInstructionsRolledBackAcrossAttempts(t *testing.T) {
 // channel cannot observe this field either way.
 func TestRelayRedactStopRolledBackAcrossAttempts(t *testing.T) {
 	setupRedactDB(t)
+	enableOutboundBodyLogForTest(t)
 
 	const secret = "contact a@example.com"
+	const firstKey, secondKey = "fixture-first-channel-key", "fixture-second-channel-key"
 
 	var mu sync.Mutex
-	var first, second string
+	var first, second, secondBody string
 	readStop := func(raw []byte) string {
 		var v struct {
 			Stop json.RawMessage `json:"stop"`
@@ -385,7 +387,10 @@ func TestRelayRedactStopRolledBackAcrossAttempts(t *testing.T) {
 	}
 
 	a := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
+		body := checkOutboundBearer(t, r, firstKey)
+		if strings.Contains(string(body), secondKey) {
+			t.Error("second channel key leaked into the first outbound body")
+		}
 		mu.Lock()
 		first = readStop(body)
 		mu.Unlock()
@@ -393,9 +398,12 @@ func TestRelayRedactStopRolledBackAcrossAttempts(t *testing.T) {
 	}))
 	t.Cleanup(a.Close)
 	b := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
+		body := checkOutboundBearer(t, r, secondKey)
+		if strings.Contains(string(body), firstKey) {
+			t.Error("first channel key leaked into the second outbound body")
+		}
 		mu.Lock()
-		second = readStop(body)
+		second, secondBody = readStop(body), string(body)
 		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		w.Write([]byte(`{"id":"c1","object":"chat.completion","created":1,"model":"upstream-model",` +
@@ -408,8 +416,19 @@ func TestRelayRedactStopRolledBackAcrossAttempts(t *testing.T) {
 	// tell "the original text came back" from "attempt A's placeholder was re-sent":
 	// B would leave the placeholder untouched either way. B must be unable to redact
 	// this value by itself, so a placeholder arriving there can only be a leak.
-	newRedactChannelFull(t, "redact-stop-a", a.URL, outbound.OutboundTypeOpenAIChat, true, "E", 1)
-	newRedactChannelFull(t, "redact-stop-b", b.URL, outbound.OutboundTypeOpenAIChat, true, "S", 2)
+	createChannel := func(name, baseURL, flags, key string, priority int) dbmodel.Channel {
+		ch := createPathTestChannel(t, t.Context(), name, outbound.OutboundTypeOpenAIChat, baseURL, "upstream-model", func(ch *dbmodel.Channel) {
+			ch.ModelMapping = map[string]string{"request-model": "upstream-model"}
+			ch.Keys[0].ChannelKey = key
+			ch.Priority = priority
+			ch.RedactEnabled = true
+			ch.RedactFlags = flags
+		})
+		balancer.ResetChannel(ch.ID)
+		return ch
+	}
+	firstChannel := createChannel("redact-stop-a", a.URL, "E", firstKey, 1)
+	secondChannel := createChannel("redact-stop-b", b.URL, "S", secondKey, 2)
 
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)
@@ -423,7 +442,7 @@ func TestRelayRedactStopRolledBackAcrossAttempts(t *testing.T) {
 	Handler(inbound.InboundTypeOpenAIChat, c)
 
 	mu.Lock()
-	f, s := first, second
+	f, s, winnerBody := first, second, secondBody
 	mu.Unlock()
 	if f == "" || s == "" {
 		t.Fatalf("both attempts must reach upstream with a stop value: first=%q second=%q", f, s)
@@ -436,6 +455,18 @@ func TestRelayRedactStopRolledBackAcrossAttempts(t *testing.T) {
 	}
 	if !strings.Contains(s, secret) {
 		t.Fatalf("attempt B must send the ORIGINAL stop sequence, got %q", s)
+	}
+	logs, err := op.RelayLogList(t.Context(), nil, nil, 1, 5, nil)
+	if err != nil || len(logs) == 0 || len(logs[0].Attempts) != 2 {
+		t.Fatalf("expected two audited attempts: logs=%+v err=%v", logs, err)
+	}
+	for i, channel := range []dbmodel.Channel{firstChannel, secondChannel} {
+		if attempt := logs[0].Attempts[i]; attempt.ChannelID != channel.ID || attempt.ChannelKeyID != channel.Keys[0].ID {
+			t.Fatalf("attempt %d has wrong channel or key: %+v", i, attempt)
+		}
+	}
+	if got := latestUpstreamRequestBody(t, t.Context()); got != winnerBody {
+		t.Fatalf("logged body does not match the successful channel's wire body: %q", got)
 	}
 }
 

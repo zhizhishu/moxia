@@ -12,6 +12,7 @@ import (
 
 	"github.com/zhizhishu/octopus/internal/db"
 	dbmodel "github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/octopus/internal/op"
 	"github.com/zhizhishu/octopus/internal/relay/balancer"
 	"github.com/zhizhishu/octopus/internal/transformer/inbound"
 	transformerModel "github.com/zhizhishu/octopus/internal/transformer/model"
@@ -286,13 +287,37 @@ func TestCopyRelayRequestForRacerSnapshotIsIndependent(t *testing.T) {
 }
 
 func TestGroupRaceEmptyBodyLosesToRealChannel(t *testing.T) {
+	emptyWire, realWire := make(chan string, 1), make(chan string, 1)
+	emptyArrived := make(chan struct{})
 	emptyServer := httptest.NewServer(http.HandlerFunc(func(responseWriter http.ResponseWriter, request *http.Request) {
+		body := checkOutboundBearer(t, request, "race-empty-key")
+		select {
+		case emptyWire <- string(body):
+			close(emptyArrived)
+		default:
+			t.Error("empty contender sent more than once")
+		}
 		responseWriter.Header().Set("Content-Type", "application/json")
 		_, _ = responseWriter.Write([]byte(`{}`))
 	}))
 	defer emptyServer.Close()
 	realServer := httptest.NewServer(http.HandlerFunc(func(responseWriter http.ResponseWriter, request *http.Request) {
-		// Resolve AFTER the empty contender so the loser/winner ordering is deterministic.
+		body := checkOutboundBearer(t, request, "race-real-key")
+		select {
+		case realWire <- string(body):
+		default:
+			t.Error("real contender sent more than once")
+		}
+		// Wait for both requests to reach the fake upstream before replying to the winner.
+		select {
+		case <-emptyArrived:
+		case <-request.Context().Done():
+			return
+		case <-time.After(5 * time.Second):
+			t.Error("empty contender did not arrive before winner response")
+			responseWriter.WriteHeader(http.StatusGatewayTimeout)
+			return
+		}
 		time.Sleep(120 * time.Millisecond)
 		responseWriter.Header().Set("Content-Type", "application/json")
 		_, _ = responseWriter.Write([]byte(`{"id":"win","choices":[{"message":{"role":"assistant","content":"real answer"},"finish_reason":"stop"}]}`))
@@ -300,12 +325,21 @@ func TestGroupRaceEmptyBodyLosesToRealChannel(t *testing.T) {
 	defer realServer.Close()
 
 	_, request, _ := setupRaceTestRequest(t, emptyServer.URL)
+	if err := op.InitCache(); err != nil {
+		t.Fatalf("init cache: %v", err)
+	}
+	enableOutboundBodyLogForTest(t)
+	original := request.internalRequest
 	emptyChannel := &dbmodel.Channel{ID: 1, Name: "empty", Type: outbound.OutboundTypeOpenAIChat, Enabled: true, RaceMode: true, BaseUrls: []dbmodel.BaseUrl{{URL: emptyServer.URL}}}
 	realChannel := &dbmodel.Channel{ID: 2, Name: "real", Type: outbound.OutboundTypeOpenAIChat, Enabled: true, RaceMode: true, BaseUrls: []dbmodel.BaseUrl{{URL: realServer.URL}}}
+	emptyChannel.ModelMapping = map[string]string{"gpt-4o": "empty-model"}
+	realChannel.ModelMapping = map[string]string{"gpt-4o": "winner-model"}
+	override := `{"user":"winner-wire"}`
+	realChannel.ParamOverride = &override
 
 	contenders := []raceContender{
-		{channel: emptyChannel, key: dbmodel.ChannelKey{ID: 1, ChannelID: 1, Enabled: true, ChannelKey: "k1"}, internalRequest: request.internalRequest, runtimeModel: "gpt-4o"},
-		{channel: realChannel, key: dbmodel.ChannelKey{ID: 2, ChannelID: 2, Enabled: true, ChannelKey: "k2"}, internalRequest: request.internalRequest, runtimeModel: "gpt-4o"},
+		{channel: emptyChannel, key: dbmodel.ChannelKey{ID: 1, ChannelID: 1, Enabled: true, ChannelKey: "race-empty-key"}, internalRequest: original, runtimeModel: "gpt-4o"},
+		{channel: realChannel, key: dbmodel.ChannelKey{ID: 2, ChannelID: 2, Enabled: true, ChannelKey: "race-real-key"}, internalRequest: original, runtimeModel: "gpt-4o"},
 	}
 	result, winner := runRaceContenders(request, contenders, "chat", 30)
 	if !result.Success {
@@ -314,10 +348,37 @@ func TestGroupRaceEmptyBodyLosesToRealChannel(t *testing.T) {
 	if winner == nil || winner.channel.ID != 2 {
 		t.Fatalf("winner = %#v, want the real channel", winner)
 	}
+	readWire := func(wire <-chan string) string {
+		t.Helper()
+		select {
+		case body := <-wire:
+			return body
+		default:
+			t.Fatal("contender did not reach the fake upstream")
+			return ""
+		}
+	}
+	loserBody, winnerBody := readWire(emptyWire), readWire(realWire)
+	if !strings.Contains(loserBody, `"model":"empty-model"`) || strings.Contains(loserBody, "winner-wire") || strings.Contains(loserBody, "race-real-key") {
+		t.Fatalf("loser received the wrong body: %s", loserBody)
+	}
+	if !strings.Contains(winnerBody, `"model":"winner-model"`) || !strings.Contains(winnerBody, `"user":"winner-wire"`) || strings.Contains(winnerBody, "race-empty-key") {
+		t.Fatalf("winner received the wrong body: %s", winnerBody)
+	}
+	if original.Model != "gpt-4o" || request.internalRequest == original || request.metrics.upstreamRequestBody != winnerBody {
+		t.Fatalf("race changed the input or published the wrong wire snapshot: %q", request.metrics.upstreamRequestBody)
+	}
+	sawWinner := false
 	for _, attempt := range request.iter.Attempts() {
 		if attempt.ChannelID == 1 && attempt.Msg == "raced_out" {
 			t.Fatalf("a probed-but-empty 200 must not be recorded as raced_out: %#v", request.iter.Attempts())
 		}
+		if attempt.ChannelID == realChannel.ID && attempt.ChannelKeyID == 2 && attempt.Status == dbmodel.AttemptSuccess && attempt.UpstreamPath == "/v1/chat/completions" {
+			sawWinner = true
+		}
+	}
+	if !sawWinner {
+		t.Fatalf("winning key/path missing from audit: %+v", request.iter.Attempts())
 	}
 }
 
