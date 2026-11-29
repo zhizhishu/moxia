@@ -57,7 +57,13 @@ func planRescueNext(ctx context.Context, group dbmodel.Group, endpoint string, i
 				// 档内还有一条没试过、现在就能发的成员：立刻换过去。
 				return planRescuePacing{retry: true}
 			}
-			// 试过、也不在冷却：重打它就是每秒炮击同一批，不算救援。
+			// 渠道试过但管理员在窗口内换了 Key（禁用失败的、启用新的）：这条渠道对
+			// 本请求而言还有从没派发过的可用 Key，重打它不是炮击同一批——这正是
+			// 救援四条里「换 Key 再试」的档内形态，立刻再试。
+			if planMemberHasUntriedKey(channel, item.ChannelID, attempts) {
+				return planRescuePacing{retry: true}
+			}
+			// 试过、也不在冷却、又没有新 Key：重打它就是每秒炮击同一批，不算救援。
 			continue
 		}
 		if earliest == 0 || wait < earliest {
@@ -170,4 +176,42 @@ func attemptedChannelIDs(attempts []dbmodel.ChannelAttempt) map[int]struct{} {
 		}
 	}
 	return tried
+}
+
+// planMemberHasUntriedKey 判断这条已经派发过的渠道现在是否还有**本请求从没用过**的
+// 可用 Key：救援窗口内管理员换掉失败的 Key（禁旧启新）后，渠道 ID 没变、但候发 Key
+// 集合变了——按渠道级「试过」把它排除会把换 Key 救援直接堵死（档内只剩这一条成员时
+// 尤其如此：救援四条里的换 Key 再试一次都走不到）。
+//
+// 口径保守：历史尝试没带 Key ID（ChannelKeyID=0，例如健康检查拒发那一档）时无法证明
+// 哪条 Key 用过，只有当当前可用的 Key 一条都不在「已知的已试 Key」集合里、且已知集合
+// 非空时才算有新 Key；完全没有任何 Key 级记录时按没有新 Key 处理（退回渠道级口径，
+// 不多发一次冤枉请求）。
+func planMemberHasUntriedKey(channel *dbmodel.Channel, channelID int, attempts []dbmodel.ChannelAttempt) bool {
+	if channel == nil {
+		return false
+	}
+	triedKeys := make(map[int]struct{})
+	keyEvidence := false
+	for _, attempt := range attempts {
+		if attempt.ChannelID != channelID {
+			continue
+		}
+		if attempt.ChannelKeyID != 0 {
+			triedKeys[attempt.ChannelKeyID] = struct{}{}
+			keyEvidence = true
+		}
+	}
+	if !keyEvidence {
+		return false
+	}
+	for _, key := range channel.GetAllEnabledChannelKeys() {
+		if key.ID == 0 {
+			continue
+		}
+		if _, seen := triedKeys[key.ID]; !seen {
+			return true
+		}
+	}
+	return false
 }

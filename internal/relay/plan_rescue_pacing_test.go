@@ -60,7 +60,8 @@ func planRescueAttempts(channels ...dbmodel.Channel) []dbmodel.ChannelAttempt {
 // member recovery the plan already recorded (upstream Retry-After / transient soft
 // cooldown), never the old fixed one-second round.
 func TestPlanRescuePacingWaitsForEarliestPlanMemberRecovery(t *testing.T) {
-	ctx := setupRescueDeadlineDB(t)
+	setupRescueDeadlineDB(t)
+	ctx := context.Background()
 	const requestModel, upstreamModel = "plan-pace-request", "plan-pace-upstream"
 	slow := planRescueFixtureChannel(t, ctx, "http://127.0.0.1:1", "plan-pace-slow", requestModel, upstreamModel)
 	fast := planRescueFixtureChannel(t, ctx, "http://127.0.0.1:2", "plan-pace-fast", requestModel, upstreamModel)
@@ -90,7 +91,8 @@ func TestPlanRescuePacingWaitsForEarliestPlanMemberRecovery(t *testing.T) {
 // The upstream's own recovery hint keeps its historical 1-hour ceiling (rescue rule 3):
 // a longer cooldown may not park an in-plan request beyond it.
 func TestPlanRescuePacingCapsRecoveryHintAtOneHour(t *testing.T) {
-	ctx := setupRescueDeadlineDB(t)
+	setupRescueDeadlineDB(t)
+	ctx := context.Background()
 	const requestModel, upstreamModel = "plan-cap-request", "plan-cap-upstream"
 	member := planRescueFixtureChannel(t, ctx, "http://127.0.0.1:3", "plan-cap-member", requestModel, upstreamModel)
 	group := planRescueGroup(requestModel, upstreamModel, member)
@@ -112,7 +114,8 @@ func TestPlanRescuePacingCapsRecoveryHintAtOneHour(t *testing.T) {
 // round is exactly the tight loop that dragged one in-plan failure out past 250s. The
 // rescue must end (with the real upstream failure) instead.
 func TestPlanRescuePacingStopsWhenNothingIsLeftToWaitFor(t *testing.T) {
-	ctx := setupRescueDeadlineDB(t)
+	setupRescueDeadlineDB(t)
+	ctx := context.Background()
 	const requestModel, upstreamModel = "plan-stop-request", "plan-stop-upstream"
 	first := planRescueFixtureChannel(t, ctx, "http://127.0.0.1:4", "plan-stop-first", requestModel, upstreamModel)
 	second := planRescueFixtureChannel(t, ctx, "http://127.0.0.1:5", "plan-stop-second", requestModel, upstreamModel)
@@ -127,7 +130,8 @@ func TestPlanRescuePacingStopsWhenNothingIsLeftToWaitFor(t *testing.T) {
 // A member the plan has not tried yet and that is routable right now is the one thing an
 // in-plan rescue may dispatch without waiting (the in-plan hand-over).
 func TestPlanRescuePacingDispatchesUntriedRoutableMemberImmediately(t *testing.T) {
-	ctx := setupRescueDeadlineDB(t)
+	setupRescueDeadlineDB(t)
+	ctx := context.Background()
 	const requestModel, upstreamModel = "plan-handover-request", "plan-handover-upstream"
 	tried := planRescueFixtureChannel(t, ctx, "http://127.0.0.1:6", "plan-handover-tried", requestModel, upstreamModel)
 	fresh := planRescueFixtureChannel(t, ctx, "http://127.0.0.1:7", "plan-handover-fresh", requestModel, upstreamModel)
