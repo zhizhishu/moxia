@@ -1633,7 +1633,7 @@ func accessPlanDefaultForUser(userID int, ctx context.Context) (*model.AccessPla
 		return nil, err
 	}
 	if userID > 0 {
-		// 主档只认唯一默认标记：绑定集里「Id 最小」或「站点默认」都不算这个人的档。
+		// 主档只认唯一默认标记：绑定集里「ID 最小」或「站点默认」都不算这个人的档。
 		// 没有确认的主档（未指派 / 待确认）就返回 nil，由调用方按「无档」处理。
 		master, ok := userMasterPlanID(userID)
 		if !ok {
