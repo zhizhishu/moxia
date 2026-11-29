@@ -59,8 +59,6 @@ var requestAuditCaller = requestaudit.NewChannelDecisionsCaller(resolveAuditChan
 // 在 finishOutcome 里按当前规则套用。业务渠道 ID 只决定「要不要审」，不进键。
 var requestAuditor = requestaudit.NewAuditor(requestAuditCaller)
 
-// defaultAuditModel 决策模型缺省值：设置里 model 留空 = 没选，沿用旧值。
-const defaultAuditModel = "gpt-6-luna"
 
 // 拦截响应的固定标识（不含任何上游身份/内容）。
 const (
@@ -94,9 +92,12 @@ func newRequestAuditPlan(cfg *requestaudit.Config, apiKeyID int) *requestAuditPl
 	if cfg == nil || !cfg.Enabled || cfg.AuditScope() == requestaudit.ScopeOff {
 		return nil
 	}
+	// 无默认兜底（用户 11-28 14:21）：模型为空说明配置未选齐——ParseConfig 本应已拒，
+	// 这里双保险按不审处理，绝不悄悄回落到任何隐藏默认模型。
 	model := strings.TrimSpace(cfg.Model)
-	if model == "" {
-		model = defaultAuditModel
+	if model == "" || cfg.ChannelID <= 0 {
+		log.Warnf("request audit enabled but channel/model unset, treating as unaudited")
+		return nil
 	}
 	return &requestAuditPlan{cfg: cfg, model: model, apiKeyID: apiKeyID}
 }

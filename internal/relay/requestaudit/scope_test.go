@@ -44,7 +44,7 @@ func TestChannelsScopeEmptyListAuditsNothing(t *testing.T) {
 
 // channel_ids 归一化在解析层：负数/零/重复被过滤，非法 scope 直接拒收。
 func TestParseConfigNormalizesChannelIDs(t *testing.T) {
-	raw := `{"enabled":true,"scope":"channels","channel_ids":[-1,0,3,3,5],"rules":[{"id":"r1","enabled":true,"instructions":"x","action":"block","threshold":0.5}]}`
+	raw := `{"enabled":true,"channel_id":68,"model":"m","scope":"channels","channel_ids":[-1,0,3,3,5],"rules":[{"id":"r1","enabled":true,"instructions":"x","action":"block","threshold":0.5}]}`
 	cfg, err := ParseConfig(raw)
 	if err != nil {
 		t.Fatalf("parse: %v", err)

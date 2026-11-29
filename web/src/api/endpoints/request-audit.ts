@@ -13,7 +13,7 @@ import { useSettingList } from './setting';
 //   - model 已接线（next-1129 第 5 件）：Config 有 model 字段，relay 用它打 decisions；
 //     留空 = 默认 gpt-6-luna（旧行为）；
 //   - 没有「默认阈值」（阈值只存在每条规则上）和「每天上限」字段。
-// threshold / daily_cap 照原型的卡片写进同一个 JSON。多出来的键后端 Unmarshal 时忽略、
+// threshold（预填用途）写进同一个 JSON。多出来的键后端 Unmarshal 时忽略、
 // 设置值本身原样保存，所以不会报错也不会生效——等后端加字段就能直接用，页面上一句话说明这个状态。
 
 /** 设置键：与 internal/model/setting.go 的 SettingKeyRequestAudit 一致。 */
@@ -37,36 +37,35 @@ export type RequestAuditRule = {
     threshold: number;
 };
 
-/** 整份审查配置：enabled / channel_id / model / rules 是真字段，后两项目前只会被存下来。 */
+/** 整份审查配置。threshold 只作「新建规则预填」（纯前端，不写进后端判定）；channel_id/model 必选（14:21）。 */
 export type RequestAuditConfig = {
     enabled: boolean;
     channel_id: number;
     rules: RequestAuditRule[];
-    /** 决策模型；空 = relay 用默认 REQUEST_AUDIT_FIXED_MODEL。 */
+    /** 决策模型：必选，空 = 未选齐（后端拒启用、relay 不审，无默认兜底）。 */
     model: string;
-    /** 默认阈值，0 = 用每条规则自己的阈值（后端暂无字段）。 */
+    /** 新建规则的预填阈值（纯前端 UX，后端不读这个键）。 */
     threshold: number;
-    /** 每天审查上限，0 = 不限（后端暂无字段）。 */
-    daily_cap: number;
     /** 审查范围：off 关闭 / global 全局 / channels 指定渠道（缺省按 off，与后端同口径）。 */
     scope: 'off' | 'global' | 'channels';
     /** 范围=channels 时要审的业务渠道 ID。 */
     channel_ids: number[];
 };
 
-export function blankRequestAuditRule(index = 1): RequestAuditRule {
+export function blankRequestAuditRule(index = 1, prefillThreshold = DEFAULT_REQUEST_AUDIT_THRESHOLD): RequestAuditRule {
     return {
         id: `r${index}`,
         name: '',
         enabled: true,
         instructions: '',
         action: 'block',
-        threshold: DEFAULT_REQUEST_AUDIT_THRESHOLD,
+        // 预填阈值来自决策设置卡的「新建规则预填阈值」，用户 11-28 14:18。
+        threshold: prefillThreshold > 0 ? prefillThreshold : DEFAULT_REQUEST_AUDIT_THRESHOLD,
     };
 }
 
 export function blankRequestAuditConfig(): RequestAuditConfig {
-    return { enabled: false, channel_id: 0, rules: [], model: '', threshold: 0, daily_cap: 0, scope: 'off', channel_ids: [] };
+    return { enabled: false, channel_id: 0, rules: [], model: '', threshold: 0, scope: 'off', channel_ids: [] };
 }
 
 function finiteOr(value: unknown, fallback: number): number {
@@ -116,7 +115,6 @@ export function parseRequestAuditConfig(raw: string): { config: RequestAuditConf
             rules,
             model: typeof record.model === 'string' ? record.model : '',
             threshold: finiteOr(record.threshold, 0),
-            daily_cap: finiteOr(record.daily_cap, 0),
             scope: record.scope === 'global' || record.scope === 'channels' ? record.scope : 'off',
             channel_ids: Array.isArray(record.channel_ids) ? record.channel_ids.filter((id): id is number => typeof id === 'number' && id > 0) : [],
         },
@@ -131,7 +129,6 @@ export function serializeRequestAuditConfig(config: RequestAuditConfig): string 
         channel_id: config.channel_id,
         model: config.model,
         threshold: config.threshold,
-        daily_cap: config.daily_cap,
         scope: config.scope,
         channel_ids: config.channel_ids,
         rules: config.rules.map((rule) => ({
