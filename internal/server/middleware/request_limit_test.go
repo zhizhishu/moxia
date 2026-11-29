@@ -426,9 +426,14 @@ func TestRequestLimitUserExceptionAppliesToEveryPlanBucket(t *testing.T) {
 	}
 }
 
-// 报告 R8：裸 header / 非法方案不生成桶 —— 解析失败落到「无方案」桶（用全站默认层限），
-// 由 relay 那条原有路径去回它自己的 403/400；方案桶一点都不受影响。
-func TestRequestLimitInvalidPlanHeaderFallsBackToNoPlanBucket(t *testing.T) {
+// 报告 R8 + H3：裸 header / 非法方案不生成桶 —— 选档端点的方案解析失败时，限速层
+// **不计数、不发 429**，沿端点自己的拒绝语义（relay.selectRouteGroup 回它自己的 403/400）。
+//
+// 改动前这里的行为是「解析失败落无方案桶」：无方案桶满时，一个写错方案头的请求先收到
+// 429，而它本来会被下游回成 403（报告 H3 第二条不一致）。现在两件事一起钉：
+//   - 错的方案头既不生成新桶、也不吃无方案桶的一个名额；
+//   - 方案桶一点没被影响。
+func TestRequestLimitInvalidPlanHeaderDefersToTheEndpointSemantics(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	ctx := setupMiddlewareAuthDB(t)
 	ResetRequestLimits()
@@ -444,23 +449,47 @@ func TestRequestLimitInvalidPlanHeaderFallsBackToNoPlanBucket(t *testing.T) {
 	}
 	bindRequestLimitPlan(t, ctx, user, []model.APIKey{key}, []int{plan.ID}, plan.ID)
 
-	downstream := 0
-	router := requestLimitTestRouter("/v1/chat/completions", &downstream)
+	chatCalls, listingCalls := 0, 0
+	router := gin.New()
+	router.POST("/v1/chat/completions", APIKeyAuth(), func(c *gin.Context) { chatCalls++; c.Status(http.StatusOK) })
+	router.GET("/v1/models", APIKeyAuth(), func(c *gin.Context) { listingCalls++; c.Status(http.StatusOK) })
 
-	if rec := performRequestLimitRequestWithPlan(t, router, "/v1/chat/completions", key.APIKey, "no-such-plan"); rec.Code != http.StatusOK {
-		t.Fatalf("an invalid plan header must not hard-fail here, got %d: %s", rec.Code, rec.Body.String())
+	// 两发都带非法方案头：两发都必须走到 handler（限速层不抢 403），且谁都没动无方案桶。
+	for i := 1; i <= 2; i++ {
+		if rec := performRequestLimitRequestWithPlan(t, router, "/v1/chat/completions", key.APIKey, "no-such-plan"); rec.Code != http.StatusOK {
+			t.Fatalf("invalid plan header request %d must not be answered by the limiter, got %d: %s", i, rec.Code, rec.Body.String())
+		}
 	}
-	// 第二发还是 429：非法头名没有生成新桶，两发都在同一个「无方案」桶里（1 个名额）。
-	rec := performRequestLimitRequestWithPlan(t, router, "/v1/chat/completions", key.APIKey, "no-such-plan")
-	if rec.Code != http.StatusTooManyRequests {
-		t.Fatalf("an invalid plan header must never mint a fresh bucket, got %d: %s", rec.Code, rec.Body.String())
+	if chatCalls != 2 {
+		t.Fatalf("handler calls = %d, want 2 (an unresolvable plan must defer to the endpoint, not eat a bucket)", chatCalls)
 	}
-	if !strings.Contains(rec.Body.String(), "no plan") {
-		t.Fatalf("the 429 must name the no-plan bucket, got %s", rec.Body.String())
+
+	// 无方案桶的那 1 个名额还在：第一发模型清单能过，第二发才 429。
+	get := func(path string) int {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("Authorization", "Bearer "+key.APIKey)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec.Code
 	}
-	// 方案桶一个名额都没被吃掉。
-	if rec := performRequestLimitRequestWithPlan(t, router, "/v1/chat/completions", key.APIKey, plan.Slug); rec.Code != http.StatusOK {
-		t.Fatalf("the real plan bucket must be untouched by the invalid header, got %d: %s", rec.Code, rec.Body.String())
+	if code := get("/v1/models"); code != http.StatusOK {
+		t.Fatalf("the no-plan bucket must be untouched by the invalid header, got %d", code)
+	}
+	if code := get("/v1/models"); code != http.StatusTooManyRequests {
+		t.Fatalf("the no-plan bucket is 1 and must be exhausted by the second listing, got %d", code)
+	}
+	if listingCalls != 1 {
+		t.Fatalf("model listing calls = %d, want 1 (the limited one never runs)", listingCalls)
+	}
+
+	// 方案桶同样一个名额都没被吃掉：5 个都在。
+	for i := 1; i <= 5; i++ {
+		if rec := performRequestLimitRequestWithPlan(t, router, "/v1/chat/completions", key.APIKey, plan.Slug); rec.Code != http.StatusOK {
+			t.Fatalf("plan bucket request %d must pass, got %d: %s", i, rec.Code, rec.Body.String())
+		}
+	}
+	if rec := performRequestLimitRequestWithPlan(t, router, "/v1/chat/completions", key.APIKey, plan.Slug); rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("the sixth plan request must be limited, got %d: %s", rec.Code, rec.Body.String())
 	}
 }
 

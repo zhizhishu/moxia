@@ -37,7 +37,40 @@ import (
 //   - 用户例外也按方案分桶（R18）：例外配置对这个人**每个方案桶**生效，不是把这个人
 //     所有方案的流量揉进一条窗口；
 //   - planID = 0 是固定的「无方案」桶，只给没有方案语义的端点用（见
-//     requestLimitNoPlanSemantics），用 全站默认 / 用户例外 限，不套路由默认方案（R9）。
+//     requestLimitRouteSemanticsFor），用 全站默认 / 用户例外 限，不套路由默认方案（R9）。
+//
+// 每条 APIKeyAuth 路由的「方案语义」（报告 H3：桶里的方案必须是这条端点**实际用的**方案）：
+//
+//	选档（桶 = 解析出的方案 ID）
+//	  POST /v1/chat/completions、/v1/responses、/v1/messages、/v1/embeddings、
+//	  POST /v1/completions、/v1/edits、/v1/responses/compact、/v1/audio/*、/v1/tts、
+//	  POST /v1/stt、/v1/moderations、/v1/rerank、/v1/systemone、/v1/decisions（raw 族）、
+//	  POST /v1beta/models/{model}:generateContent（Gemini 真实推理）、
+//	  POST /v1/images/{generations,edits,variations}[…/async]、POST /v1/videos[…]、
+//	  POST /mj/submit/*、POST /mj/insight-face/swap、
+//	  POST /v1/tasks/{kind}（委托给上面这些原生提交）、POST /v1/video/generations（new-api 视频提交别名）、
+//	  GET /v1/realtime（xAI 实时语音 WebSocket）
+//	  → 这些入口都经 relay.selectRouteGroup 选路；方案解析**只做一次**，授权、计数、
+//	    实际处理共用（中间件解析后写进上下文，relay 只读，见 AccessPlanResolutionOf）。
+//	    解析失败（裸 header / 非法方案 / 临时渠道）**不计数、不发 429**：沿用该端点自己的
+//	    403/400（relay 选路失败），否则错的方案头会先吃掉一个名额把端点原有的权限错误盖掉。
+//
+//	无方案桶（固定 planID = 0，不解析方案头）
+//	  GET /v1/models[/:id]、GET /v1beta/models*                模型清单/详情（R9）
+//	  /api/*                                                   控制台 Key 自助接口（R9）
+//	  GET /v1/tasks[/:id]、GET /v1/videos*、GET /v1/video/*、
+//	  GET /v1/images/tasks/:id、GET /mj/task/*、
+//	  POST /mj/task/list-by-condition                          按任务归属查，不选档
+//	  /v1/images/batches*（含提交）                            见下
+//	  POST /v1/messages/count_tokens                           本地 tiktoken 估算，零上游
+//
+// 批量图片为什么是「无方案」：batchimage 包按**全局**渠道选渠（op.ChannelList →
+// SelectChannel），既不读方案头、也不按方案过滤渠道。所以方案级上限**不覆盖**批量提交，
+// 这一族（含提交）明确用固定无方案桶（全站默认 / 用户例外）计数。要让它兑现方案上限，
+// 前提是 batchimage 真的按方案选渠（档位包的渠道隔离），不在限速层假装。
+//
+// 「无方案」的那几条**仍然受**这道闸（R5：模型清单、控制台自助、任务查询都纳入口径），
+// 只是不进方案桶。
 //
 // 为什么放在中间件而不在 relay 主链：所有走出站转发的入口（chat/responses/messages/
 // gemini、图片、视频、MJ、统一任务、实时语音、raw 协议）都挂在 APIKeyAuth 上，
@@ -122,27 +155,34 @@ func parseRequestLimitSetting(raw string) (model.RequestLimitConfig, error) {
 // resolveRequestLimit 按 **用户例外 > 方案 > 全站默认** 解析这次请求生效的那一层，
 // 同时给出这次请求的计数桶（有效方案 ID，0 = 无方案桶）。
 //
-// 读不到全站默认（设置键缺失/JSON 坏了）或整层没启用时返回零值层 = 不限，
-// 闸门直接放行：一个读配置的抖动不该变成「所有请求 429」。
-//
-// 方案层解析失败（例如请求头点名了一个这把 Key 用不了的方案）不在这里抢错误码：
-// 这次请求落到「无方案」桶（不拿那个名字造桶），relay 那条原有路径去回它自己的 403/400。
-func resolveRequestLimit(c *gin.Context, apiKey model.APIKey, owner model.User) (requestLimitLayer, int) {
+// 返回值 countable = false 表示「这次请求**不计数**」（既不占名额、也不发 429）：
+//  1. 整层没启用，或全站默认读不出来（设置键缺失/JSON 坏了）——一个读配置的抖动
+//     不该变成「所有请求 429」；
+//  2. 这条路由选档，但方案解析失败（裸 header / 非法方案 / 临时渠道）：报告 H3 合并
+//     条件 5 —— 沿用该端点自己的拒绝语义（relay.selectRouteGroup 回它自己的 403/400），
+//     绝不能先拿一个「无方案」名额换成一个 429，把端点原本的权限错误盖掉。
+func resolveRequestLimit(c *gin.Context, apiKey model.APIKey, owner model.User) (requestLimitLayer, int, bool) {
 	raw, err := op.SettingGetString(model.SettingKeyUserRequestLimit)
 	if err != nil {
-		return requestLimitLayer{}, 0
+		return requestLimitLayer{}, 0, false
 	}
 	global, err := parseRequestLimitSetting(raw)
 	if err != nil {
 		log.Warnf("request limit: invalid setting %s, treated as disabled: %v", model.SettingKeyUserRequestLimit, err)
-		return requestLimitLayer{}, 0
+		return requestLimitLayer{}, 0, false
 	}
 	// 整层关着（出厂值就是关的）：连方案都不解析，行为与改造前一个字不差。
 	if !global.Enabled {
-		return requestLimitLayer{}, 0
+		return requestLimitLayer{}, 0, false
 	}
 	// 桶先算：用户例外 / 方案覆盖 / 全站默认都要记到「(用户, 有效方案)」这条窗口上。
-	plan := requestLimitPlanForRequest(c, apiKey.ID)
+	// 报告 H3 合并条件 2：有选档的路由在这里**只解析一次**——解析结果同时交给计数
+	// （桶）和实际处理（relay 从上下文只读），不存在「限速按这个方案算、真发请求
+	// 又按另一个方案走」的可能。无方案语义的路由不解析、不拿方案头造桶。
+	plan, planErr := requestLimitResolvePlanForRoute(c, apiKey.ID)
+	if planErr != nil {
+		return requestLimitLayer{}, 0, false
+	}
 	planID := 0
 	if plan != nil && plan.ID > 0 {
 		planID = plan.ID
@@ -164,7 +204,7 @@ func resolveRequestLimit(c *gin.Context, apiKey model.APIKey, owner model.User) 
 			windowMinutes: windowMinutes,
 			maxRequests:   owner.RequestLimitRequests,
 			maxSuccess:    owner.RequestLimitSuccess,
-		}, planID
+		}, planID, true
 	}
 
 	// 2) 方案覆盖：0 = 这一项跟随全站默认；两项都是 0 = 这一层没做覆盖，落到全站默认。
@@ -183,7 +223,7 @@ func resolveRequestLimit(c *gin.Context, apiKey model.APIKey, owner model.User) 
 			if layer.maxSuccess <= 0 {
 				layer.maxSuccess = global.MaxSuccess
 			}
-			return layer, planID
+			return layer, planID, true
 		}
 	}
 
@@ -193,30 +233,58 @@ func resolveRequestLimit(c *gin.Context, apiKey model.APIKey, owner model.User) 
 		windowMinutes: globalWindow,
 		maxRequests:   global.MaxRequests,
 		maxSuccess:    global.MaxSuccess,
-	}, planID
+	}, planID, true
 }
 
-// requestLimitPlanForRequest 解析这次请求实际上会走的方案（与 relay.selectRouteGroup 同源：
-// Key 绑定的默认方案 + X-Octopus-Plan / 旧 X-Octopus-Group 头点名）。
-//
-// 返回 nil 的三种情况都落到固定的「无方案」桶（planID = 0）：
-//  1. 这个端点没有方案语义（模型清单/详情、控制台自助接口，见 requestLimitNoPlanSemantics）；
-//  2. 解析失败（裸 header / 非法方案 / 临时渠道）——报告 R8「解析失败沿该路径既有语义拒绝，
-//     裸 header、非法方案和临时渠道不能生成桶」：这里不抢错误码，让 relay 自己回 403/400，
-//     也不拿那个名字造桶；
-//  3. 方案缓存/绑定读不出来。
-func requestLimitPlanForRequest(c *gin.Context, apiKeyID int) *model.AccessPlan {
-	if c == nil || c.Request == nil {
-		return nil
+// requestLimitAccessPlanContextKey 存这次请求的**唯一一次**方案解析结果（报告 H3 合并条件 2）。
+// 由 admitRequestLimit 在 APIKeyAuth 出口写一次（只在选档路由上写），relay.selectRouteGroup
+// 只读（见 middleware.AccessPlanResolutionOf），不自己再解一遍——两边解两次就可能解出两个
+// 不同的方案（缓存/绑定在两次调用之间变了），限速和实际选路于是各按一套方案走。
+const requestLimitAccessPlanContextKey = "request_limit_access_plan"
+
+// AccessPlanResolution 是一次方案解析的结果：Plan 与 Err 只会有一个有意义。
+// ok = false（AccessPlanResolutionOf）表示这次请求**没有走限速闸的方案解析**
+// （闸没开、或这条路由不选档），调用方按原样自己解析。
+type AccessPlanResolution struct {
+	// APIKeyID 是解析时用的 Key：拿到别人的解析结果就重新解析（防串用）。
+	APIKeyID int
+	Plan     *model.AccessPlan
+	Err      error
+}
+
+// AccessPlanResolutionOf 只读地取 APIKeyAuth 出口那次方案解析的结果（报告 H3）。
+func AccessPlanResolutionOf(c *gin.Context) (AccessPlanResolution, bool) {
+	if c == nil {
+		return AccessPlanResolution{}, false
 	}
-	if requestLimitNoPlanSemantics(c.Request.Method, c.Request.URL.Path) {
-		return nil
+	value, ok := c.Get(requestLimitAccessPlanContextKey)
+	if !ok {
+		return AccessPlanResolution{}, false
+	}
+	resolution, ok := value.(AccessPlanResolution)
+	return resolution, ok
+}
+
+// requestLimitResolvePlanForRoute 按路由语义解析方案：只有选档路由才读方案头、调
+// op.AccessPlanSelect（与 relay.selectRouteGroup 同源：Key 绑定的默认方案 +
+// X-Octopus-Plan / 旧 X-Octopus-Group 头点名）。无方案语义的路由返回 (nil, nil)：
+// 固定落「无方案」桶，方案头在那些路由上没有语义，也不能拿它造桶（报告 R8/H3）。
+//
+// 解析结果（含失败）写给同一请求的 relay 处理路径：解析失败不抢错误码，让 relay 自己回
+// 403/400（报告 R8「解析失败沿该路径既有语义拒绝」）。
+func requestLimitResolvePlanForRoute(c *gin.Context, apiKeyID int) (*model.AccessPlan, error) {
+	if c == nil || c.Request == nil {
+		return nil, nil
+	}
+	if requestLimitRouteSemanticsFor(c.Request.Method, c.Request.URL.Path) != requestLimitRoutePlan {
+		return nil, nil
 	}
 	plan, err := op.AccessPlanSelect(apiKeyID, requestLimitHeaderPlan(c), c.Request.Context())
+	c.Set(requestLimitAccessPlanContextKey, AccessPlanResolution{APIKeyID: apiKeyID, Plan: plan, Err: err})
 	if err != nil {
-		return nil
+		return nil, err
 	}
-	return plan
+	return plan, nil
 }
 
 // requestLimitHeaderPlan 与 relay.accessPlanHeader 同口径（同一组头名的同一个优先级）。
@@ -511,6 +579,9 @@ func RequestLimitAdmissionOf(c *gin.Context) (RequestLimitAdmission, bool) {
 //   - rejected=true：已经写好 429（含 Retry-After 头与 body，并落了请求日志），
 //     调用方立刻 Abort + return，不要再往下走任何闸门；
 //   - finish 非 nil：这次请求已被准入，调用方在 handler 跑完之后调它一次（记成功数窗口）。
+//
+// 直接放行、不计数（也不写 429）的两种情况见 resolveRequestLimit：整层没启用/读不到默认，
+// 或这条路由选档但方案解析失败 —— 后者让端点自己的 403/400 说话（报告 H3）。
 func admitRequestLimit(c *gin.Context, apiKey model.APIKey, owner model.User) (finish func(), rejected bool) {
 	if c == nil || c.Request == nil {
 		return nil, false
@@ -521,8 +592,8 @@ func admitRequestLimit(c *gin.Context, apiKey model.APIKey, owner model.User) (f
 	if _, admitted := RequestLimitAdmissionOf(c); admitted {
 		return nil, false
 	}
-	layer, planID := resolveRequestLimit(c, apiKey, owner)
-	if layer.unlimited() {
+	layer, planID, countable := resolveRequestLimit(c, apiKey, owner)
+	if !countable || layer.unlimited() {
 		return nil, false
 	}
 	if owner.ID <= 0 {
@@ -562,22 +633,93 @@ func admitRequestLimit(c *gin.Context, apiKey model.APIKey, owner model.User) (f
 	}, false
 }
 
-// requestLimitNoPlanSemantics 报告 R9：没有方案语义的端点不解析方案，固定落「无方案」桶
-// （planID = 0），用 全站默认 / 用户例外 这两层限它。
+// requestLimitRouteSemantics 是一条路由的「方案语义」分类（报告 H3）。
 //
-// 为什么不能硬套路由默认方案：
-//   - GET /v1/models、GET /v1/models/{id}、GET /v1beta/models*：这几个清单按 Key 可见的
-//     方案聚合模型，强行走「路由默认方案」可能改变查询可见性，也会把清单算进某个方案的额度；
-//   - /api/* 下的 Key 自助接口（login/stats）：控制台自查，方案解析对它没有意义。
+// 为什么要分类而不是“一律读方案头”：限速层的桶必须是这条端点**实际用的**方案。
+// 端点自己用方案选路时，解析结果必须两边共用（见 requestLimitResolvePlanForRoute）；
+// 端点根本不选档时（任务查询、模型清单、批量图片、控制台自助），读方案头只会
+// 拿一个与处理无关的桶去卡它（而且错的方案头会先吃一个 429，把端点原本的
+// 权限错误/归属查询盖掉）。
+type requestLimitRouteSemantics int
+
+const (
+	// requestLimitRouteNoPlan：这条路由不选档 —— 固定落「无方案」桶（planID = 0），
+	// 不读方案头、也不调 op.AccessPlanSelect。
+	requestLimitRouteNoPlan requestLimitRouteSemantics = iota
+	// requestLimitRoutePlan：这条路由自己会按方案选路（relay.selectRouteGroup 及其
+	// 各家族入口）—— 解析一次方案，授权、计数、实际处理共用这个结果。
+	requestLimitRoutePlan
+)
+
+// requestLimitRouteSemanticsFor 把入站路径映射到上面的两类（完整路由清单见文件头）。
 //
-// 这三类仍然**受**这道闸（报告 R5 要求 login/stats、模型列表/详情也纳入口径），
-// 只是不进方案桶（R9「保留原请求处理语义」）。
-func requestLimitNoPlanSemantics(method, requestPath string) bool {
+// 默认是「选档」：转发类端点绝大多数自己就按方案选路，漏登记的代价是“少卡一个桶”，
+// 比“把真实推理错记进无方案桶”可控。已知的无选档路由全部在下面逐条列出。
+func requestLimitRouteSemanticsFor(method, requestPath string) requestLimitRouteSemantics {
 	cleaned := path.Clean("/" + strings.TrimSpace(requestPath))
+
+	// 控制台 Key 自助接口（login/stats/list/…）：自查，没有方案语义（报告 R9）。
 	if cleaned == "/api" || strings.HasPrefix(cleaned, "/api/") {
+		return requestLimitRouteNoPlan
+	}
+	// 模型清单/详情：按 Key 可见方案聚合，强套方案会改变查询可见性（报告 R9）。
+	if requestLimitModelMetadataPath(method, cleaned) {
+		return requestLimitRouteNoPlan
+	}
+	// 任务查询：按任务归属读已落库的行（或向任务所属渠道问状态），不选档。
+	if requestLimitTaskQueryPath(method, cleaned) {
+		return requestLimitRouteNoPlan
+	}
+	// 批量图片整族（含提交）：batchimage 按全局渠道选渠，方案级上限不覆盖它，
+	// 明确定义为无方案口径（理由见文件头）。
+	if requestLimitBatchImagePath(cleaned) {
+		return requestLimitRouteNoPlan
+	}
+	// /v1/messages/count_tokens 是本地 tiktoken 估算，一次上游都不打。
+	if method == http.MethodPost && cleaned == "/v1/messages/count_tokens" {
+		return requestLimitRouteNoPlan
+	}
+	return requestLimitRoutePlan
+}
+
+// requestLimitTaskQueryPath 判断是不是“查已有任务”的路由：
+//   - GET /v1/tasks、GET /v1/tasks/{id}（统一任务查询，跨族，由 handler 按 key 的族过滤）；
+//   - GET /v1/videos*（含 /generations、/edits、/extensions 的 :id 与 /content）；
+//   - GET /v1/video/generations/{id}（new-api 视频查询别名）；
+//   - GET /v1/images/tasks/{id}（异步生图任务查询）；
+//   - GET /mj/task/{id}/fetch|image-seed、POST /mj/task/list-by-condition（按任务所属渠道问）。
+//
+// 提交不在这条分支：POST /v1/tasks/{kind}、POST /v1/video/generations、POST /v1/videos* 都是
+// 委托给原生提交，仍然按方案选路。
+func requestLimitTaskQueryPath(method, cleanedPath string) bool {
+	if method == http.MethodPost {
+		return cleanedPath == "/mj/task/list-by-condition"
+	}
+	if method != http.MethodGet && method != http.MethodHead {
+		return false
+	}
+	if cleanedPath == "/v1/tasks" {
 		return true
 	}
-	return requestLimitModelMetadataPath(method, cleaned)
+	if rest, ok := strings.CutPrefix(cleanedPath, "/v1/tasks/"); ok {
+		// POST /v1/tasks/{kind} 是提交：只有单段 id 的 GET 才是查询。
+		return rest != "" && !strings.Contains(rest, "/")
+	}
+	if cleanedPath == "/v1/videos" || strings.HasPrefix(cleanedPath, "/v1/videos/") {
+		return true
+	}
+	if strings.HasPrefix(cleanedPath, "/v1/video/") {
+		return true
+	}
+	if cleanedPath == "/v1/images/tasks" || strings.HasPrefix(cleanedPath, "/v1/images/tasks/") {
+		return true
+	}
+	return strings.HasPrefix(cleanedPath, "/mj/task/")
+}
+
+// requestLimitBatchImagePath 判断是不是批量图片那一族（提交与查询都算）。
+func requestLimitBatchImagePath(cleanedPath string) bool {
+	return cleanedPath == "/v1/images/batches" || strings.HasPrefix(cleanedPath, "/v1/images/batches/")
 }
 
 // requestLimitModelMetadataPath 判断是不是「只读模型清单/详情」：只有它们是无方案语义的转发路径。
