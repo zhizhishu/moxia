@@ -13,10 +13,10 @@ function user(over) {
 }
 
 const users = [
-    user({ id: 1, username: 'alice', email: 'alice@example.com', role: 'admin', access_plan_ids: [1] }),
-    user({ id: 2, username: 'bob', note: 'VIP 客户', monthly_limit: 5, monthly_used: 1, monthly_expire_at: NOW + 20 * DAY, access_plan_ids: [1, 2] }),
-    user({ id: 3, username: 'carol', status: 'disabled', monthly_limit: 5, monthly_used: 5, monthly_expire_at: NOW + 10 * DAY, access_plan_ids: [2] }),
-    user({ id: 4, username: 'dave', monthly_limit: 5, monthly_expire_at: NOW + 2 * DAY, access_plans: [{ id: 3 }] }),
+    user({ id: 1, username: 'alice', email: 'alice@example.com', role: 'admin', access_plan_ids: [1], default_access_plan_id: 1 }),
+    user({ id: 2, username: 'bob', note: 'VIP 客户', monthly_limit: 5, monthly_used: 1, monthly_expire_at: NOW + 20 * DAY, access_plan_ids: [1, 2], default_access_plan_id: 2 }),
+    user({ id: 3, username: 'carol', status: 'disabled', monthly_limit: 5, monthly_used: 5, monthly_expire_at: NOW + 10 * DAY, access_plan_ids: [2], default_access_plan_id: 2 }),
+    user({ id: 4, username: 'dave', monthly_limit: 5, monthly_expire_at: NOW + 2 * DAY, access_plans: [{ id: 3 }], default_access_plan_id: 3 }),
     user({ id: 5, username: 'erin', status: 'disabled', monthly_limit: 5, monthly_expire_at: NOW - DAY }),
     user({ id: 12, username: 'frank' }),
 ];
@@ -48,7 +48,8 @@ test('status, role, plan (any-of), card filters combine with AND', () => {
     assert.deepEqual(ids(filterUsers(users, f({ status: 'disabled' }), NOW)), [3, 5]);
     assert.deepEqual(ids(filterUsers(users, f({ roles: ['admin'] }), NOW)), [1]);
     assert.deepEqual(ids(filterUsers(users, f({ planIDs: [2] }), NOW)), [2, 3]);
-    assert.deepEqual(ids(filterUsers(users, f({ planIDs: [1, 3] }), NOW)), [1, 2, 4], 'access_plans fallback is used when ids are missing');
+    // 方案筛选按主档：bob 附加持有档 1 但主档是 2，不在 [1,3] 之列
+    assert.deepEqual(ids(filterUsers(users, f({ planIDs: [1, 3] }), NOW)), [1, 4], 'master plan only');
     assert.deepEqual(ids(filterUsers(users, f({ cards: ['soon', 'exhausted'] }), NOW)), [3, 4]);
     assert.deepEqual(ids(filterUsers(users, f({ status: 'active', planIDs: [2] }), NOW)), [2]);
 });
