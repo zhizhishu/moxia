@@ -177,7 +177,9 @@ func TestRetentionDaysClampToRepresentableRange(t *testing.T) {
 	if d := time.Duration(MaxRetentionDays) * 24 * time.Hour; d <= 0 {
 		t.Fatalf("上限 %d 天换成 duration 必须是正数，实际 %v", MaxRetentionDays, d)
 	}
-	if d := time.Duration(MaxRetentionDays+1) * 24 * time.Hour; d > 0 {
+	// 用 var 强制运行时求值：常量表达式在编译期就因溢出报错，根本跑不到断言。
+	overMax := MaxRetentionDays + 1
+	if d := time.Duration(overMax) * 24 * time.Hour; d > 0 {
 		t.Fatalf("上限 +1 天应当已经溢出，实际 %v（这条上限就没有守住）", d)
 	}
 }
