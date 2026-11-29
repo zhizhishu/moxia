@@ -425,7 +425,7 @@ function AdminRulesView({
     };
 
     return (
-        <PageWrapper className={cn('h-full min-h-0 space-y-3 overflow-y-auto overscroll-contain rounded-t-3xl px-1', BOTTOM_PAD)}>
+        <PageWrapper className={cn('h-full min-h-0 space-y-4 overflow-y-auto overscroll-contain rounded-t-3xl px-1', BOTTOM_PAD)}>
             {/* ① 一句话：这一页在干什么 + 现在有多少条 */}
             <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
                 <p className="min-w-0 flex-1 text-sm text-muted-foreground">

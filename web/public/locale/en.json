@@ -2937,6 +2937,7 @@
     },
     "keys": {
       "title": "Keys with auditing on",
+      "tab": "Key audit",
       "desc": "Off by default; when on, this key is scored with its own threshold, blank = rule default",
       "selected": "{n} selected",
       "batchOn": "Enable selected",

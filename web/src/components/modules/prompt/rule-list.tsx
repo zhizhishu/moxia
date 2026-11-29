@@ -3,18 +3,21 @@
 import { useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, ChevronRight, Eye, Loader2, Plus, Search, Siren, X } from 'lucide-react';
 import type { PromptRule } from '@/api/endpoints/prompt-rule';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { useRelTime } from '@/components/modules/user/components/shared';
+import { Pill, btn } from '@/components/modules/user/components/ui-bits';
 import { InfoTip } from '../dashboard/parts';
 import { cn } from '@/lib/utils';
 import { matchesRuleSearch, promptRuleCanMove, promptRuleOrdered, promptRuleScopeTags } from './rule-model';
 
 // 提示词规则表（稿 03）：整页只有这一张白卡——
-// 卡顶一行：左 灰色分段 tabs（全部 / 已启用 / 已关闭）· 搜索 · 右 outline 小按钮（合并预览 / 破甲实验）+ 主按钮（新建规则）；
+// 卡顶一行：左 灰色分段 tabs（全部 / 已启用 / 已关闭）· 搜索 · 右 outline 小按钮（合并预览 / 破甲实验 / 新建规则）；
 // 卡中通栏表格，行点击进居中弹窗编辑；卡底一行：条数 + 叠加顺序说明。
 // 全页只有这一个空态位（表里一行字），不再另开空态卡片。
+// 字号层级 / 留白 / 表格密度对齐用户页那张表（表头 40 高、单元格 px-3 py-3）；绿色实心只留给弹窗的「保存」。
+
+const th = 'h-10 px-3 text-left align-middle text-xs font-medium whitespace-nowrap text-muted-foreground';
+const td = 'px-3 py-3 align-middle';
 
 const TAG_STYLES: Record<string, string> = {
     plan: 'bg-primary/10 text-primary',
@@ -42,7 +45,7 @@ function SegTabs({ value, onChange, counts }: {
         { value: 'off', label: '已关闭', count: counts.off },
     ];
     return (
-        <div role="tablist" aria-label="按状态筛选规则" className="inline-flex items-center rounded-lg bg-muted p-[3px] text-muted-foreground max-sm:min-h-11 max-sm:p-1">
+        <div role="tablist" aria-label="按状态筛选规则" className="inline-flex h-9 items-center rounded-lg bg-muted p-[3px] text-muted-foreground max-sm:h-13 max-sm:p-1">
             {options.map((option) => (
                 <button
                     key={option.value}
@@ -51,7 +54,7 @@ function SegTabs({ value, onChange, counts }: {
                     aria-selected={value === option.value}
                     onClick={() => onChange(option.value)}
                     className={cn(
-                        'inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-sm font-medium whitespace-nowrap transition-colors',
+                        'inline-flex h-full items-center gap-1.5 rounded-md px-3 text-sm font-medium whitespace-nowrap transition-colors',
                         value === option.value ? 'bg-background text-foreground shadow-sm' : 'hover:text-foreground',
                     )}
                 >
@@ -95,14 +98,14 @@ function RuleRow({ rule, selected, hasDraft, canMoveUp, canMoveDown, moveDisable
                 }
             }}
             className={cn(
-                'cursor-pointer border-b border-border/50 align-top transition-colors last:border-b-0 hover:bg-muted/40 focus-visible:bg-muted/40 focus-visible:outline-none',
+                'cursor-pointer border-b border-border/70 transition-colors last:border-b-0 hover:bg-muted/30 focus-visible:bg-muted/30 focus-visible:outline-none',
                 selected && 'bg-primary/5 hover:bg-primary/10',
             )}
         >
-            <td className="w-full min-w-[14rem] max-w-0 py-3 pl-4 pr-2 sm:pl-5">
+            <td className={cn(td, 'w-full min-w-[14rem] max-w-0')}>
                 <div className="flex min-w-0 flex-wrap items-center gap-2">
-                    <span title={rule.name} className={cn('min-w-0 truncate text-sm font-semibold', !rule.enabled && 'text-muted-foreground')}>{rule.name}</span>
-                    {hasDraft ? <Badge variant="outline" className="shrink-0 border-amber-500/50 text-amber-600">未保存</Badge> : null}
+                    <span title={rule.name} className={cn('min-w-0 truncate text-sm font-medium', !rule.enabled && 'text-muted-foreground')}>{rule.name}</span>
+                    {hasDraft ? <Pill tone="warn" className="shrink-0">未保存</Pill> : null}
                 </div>
                 {preview ? (
                     <div title={preview} className={cn('mt-0.5 truncate text-xs', rule.enabled ? 'text-muted-foreground' : 'text-muted-foreground/60 line-through decoration-muted-foreground/40')}>
@@ -112,12 +115,10 @@ function RuleRow({ rule, selected, hasDraft, canMoveUp, canMoveDown, moveDisable
                     <div className="mt-0.5 truncate text-xs text-muted-foreground/50">（还没写内容）</div>
                 )}
             </td>
-            <td className="px-2 py-3">
-                <span className="inline-flex items-center rounded-full border border-border px-2 py-0.5 text-xs whitespace-nowrap">
-                    {rule.position === 'after' ? '后面' : '前面'}
-                </span>
+            <td className={td}>
+                <Pill className="font-normal">{rule.position === 'after' ? '后面' : '前面'}</Pill>
             </td>
-            <td className="px-2 py-3">
+            <td className={td}>
                 <div className="flex flex-wrap gap-1">
                     {tags.map((tag) => (
                         <span key={`${tag.kind}-${tag.label}`} title={tag.title} className={cn('rounded-lg px-1.5 py-0.5 text-[11px] font-semibold', TAG_STYLES[tag.kind])}>
@@ -126,7 +127,7 @@ function RuleRow({ rule, selected, hasDraft, canMoveUp, canMoveDown, moveDisable
                     ))}
                 </div>
             </td>
-            <td className="px-2 py-3" onClick={(event) => event.stopPropagation()}>
+            <td className={td} onClick={(event) => event.stopPropagation()}>
                 <label className="flex cursor-pointer items-center" title={rule.enabled ? '已启用，点开关关闭后请求原样转发' : '已关闭，打开后按位置加进系统提示词'}>
                     <Switch
                         checked={rule.enabled}
@@ -136,8 +137,8 @@ function RuleRow({ rule, selected, hasDraft, canMoveUp, canMoveDown, moveDisable
                     />
                 </label>
             </td>
-            <td className="px-2 py-3 text-xs whitespace-nowrap text-muted-foreground">{updated > 0 ? rel(updated, nowSec) : '—'}</td>
-            <td className="py-3 pl-2 pr-4 sm:pr-5" onClick={(event) => event.stopPropagation()}>
+            <td className={cn(td, 'text-xs whitespace-nowrap text-muted-foreground')}>{updated > 0 ? rel(updated, nowSec) : '—'}</td>
+            <td className={cn(td, 'text-right')} onClick={(event) => event.stopPropagation()}>
                 <div className="flex items-center justify-end gap-0.5">
                     <button
                         type="button"
@@ -227,7 +228,7 @@ export function RuleList({
 
     return (
         <section aria-label="规则列表" className="rounded-3xl border border-border bg-card">
-            <div className="flex flex-wrap items-center gap-2 border-b border-border/60 px-4 py-3 sm:px-5">
+            <div className="flex flex-wrap items-center gap-2 border-b border-border/70 p-4">
                 <SegTabs value={status} onChange={setStatus} counts={counts} />
                 <div className="min-w-0 flex-1" />
                 <label className="relative min-w-0 max-sm:w-full sm:w-56">
@@ -250,30 +251,30 @@ export function RuleList({
                         </button>
                     ) : null}
                 </label>
-                <Button type="button" size="sm" variant="outline" className="h-9 shrink-0 rounded-xl px-3 max-sm:h-11" onClick={onPreview}>
+                <button type="button" className={cn(btn, 'shrink-0 max-sm:h-11')} onClick={onPreview}>
                     <Eye className="size-4" />
                     合并预览
-                </Button>
-                <Button type="button" size="sm" variant="outline" className="h-9 shrink-0 rounded-xl px-3 max-sm:h-11" onClick={onRedteam}>
+                </button>
+                <button type="button" className={cn(btn, 'shrink-0 max-sm:h-11')} onClick={onRedteam}>
                     <Siren className="size-4" />
                     破甲实验
-                </Button>
-                <Button type="button" size="sm" className="h-9 shrink-0 rounded-xl px-3 max-sm:h-11" onClick={onNew}>
+                </button>
+                <button type="button" className={cn(btn, 'shrink-0 max-sm:h-11')} onClick={onNew}>
                     <Plus className="size-4" />
                     新建规则
-                </Button>
+                </button>
             </div>
 
             <div className="w-full overflow-x-auto">
                 <table className="w-full min-w-[52rem] text-sm">
                     <thead>
-                        <tr className="border-b border-border/60 text-left text-xs text-muted-foreground">
-                            <th className="py-2 pl-4 pr-2 font-medium sm:pl-5">规则</th>
-                            <th className="w-[72px] px-2 py-2 font-medium">放在</th>
-                            <th className="px-2 py-2 font-medium">作用范围</th>
-                            <th className="w-[80px] px-2 py-2 font-medium">状态</th>
-                            <th className="w-[104px] px-2 py-2 font-medium">更新</th>
-                            <th className="w-[132px] py-2 pl-2 pr-4 text-right font-medium sm:pr-5"><span className="sr-only">操作</span></th>
+                        <tr className="border-b border-border/70">
+                            <th className={th}>规则</th>
+                            <th className={cn(th, 'w-[72px]')}>放在</th>
+                            <th className={th}>作用范围</th>
+                            <th className={cn(th, 'w-[80px]')}>状态</th>
+                            <th className={cn(th, 'w-[104px]')}>更新</th>
+                            <th className={cn(th, 'w-[132px] text-right')}><span className="sr-only">操作</span></th>
                         </tr>
                     </thead>
                     <tbody>
@@ -285,14 +286,14 @@ export function RuleList({
                             </tr>
                         ) : visible.length === 0 ? (
                             <tr>
-                                <td colSpan={6} className="px-4 py-12 text-center text-sm text-muted-foreground sm:px-5">
+                                <td colSpan={6} className="px-3 py-12 text-center text-sm text-muted-foreground">
                                     {rules.length === 0 ? (
                                         <span className="inline-flex flex-col items-center gap-3">
                                             <span>还没有规则。新建一条，写好内容，选好作用范围再保存。</span>
-                                            <Button type="button" size="sm" className="rounded-xl" onClick={onNew}>
+                                            <button type="button" className={btn} onClick={onNew}>
                                                 <Plus className="size-4" />
                                                 新建规则
-                                            </Button>
+                                            </button>
                                         </span>
                                     ) : (
                                         '没有符合条件的规则'
@@ -323,7 +324,7 @@ export function RuleList({
                 </table>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 border-t border-border/60 px-4 py-2.5 text-xs text-muted-foreground sm:px-5">
+            <div className="flex flex-wrap items-center gap-2 border-t border-border/70 px-4 py-2.5 text-xs text-muted-foreground">
                 <span>共 {rules.length} 条 · {counts.on} 条启用</span>
                 <span className="ml-auto flex min-w-0 items-center gap-1">
                     按叠加顺序排列，越靠下越靠外

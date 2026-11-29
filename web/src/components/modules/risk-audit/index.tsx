@@ -1,7 +1,7 @@
 'use client';
 
 import { Fragment, useMemo, useState, type ReactNode } from 'react';
-import { Activity, Ban, ChevronLeft, ChevronRight, CircleCheck, Loader2, Plus, ShieldCheck } from 'lucide-react';
+import { Activity, Ban, ChevronRight, CircleCheck, Loader2, Plus, ShieldCheck } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { useAPIKeyList, useUpdateAPIKey, type APIKey } from '@/api/endpoints/apikey';
 import { useChannelList } from '@/api/endpoints/channel';
@@ -22,54 +22,35 @@ import { toast } from '@/components/common/Toast';
 import { SearchableSelect, type SearchableSelectOption } from '@/components/ui/searchable-select';
 import { Switch } from '@/components/ui/switch';
 import { getSelectedChannelModels } from '@/components/modules/channel/channel-utils';
-import { HelpTip, Pill, btn, btnPrimary } from '@/components/modules/user/components/ui-bits';
+import { HelpTip, Pill, Seg, btn } from '@/components/modules/user/components/ui-bits';
+import { Pager } from '@/components/modules/user/components/pager';
 import { cn } from '@/lib/utils';
 import { KeyAuditSummary, KeyAuditTable } from './key-audit-table';
 import { RuleDialog } from './rule-dialog';
 
-// 风控审查页（稿 05）：管控组新增的一页，和提示词 / 检测 / 日志并列。
-// 五块：① 决策模型（渠道 + 模型 + 默认阈值 + 每天上限，总开关）
-//      ② 规则表（行点击弹居中弹窗编辑，结构同错误规则表单）
-//      ③ 哪些 Key 开了审查（勾选 + 开关 + 阈值覆盖 + 批量）
-//      ④ 拦截记录（GET /api/v1/request-audit/records，next-1129 第 5 件补完）
-//      ⑤ 审查费用（统计卡 + 按天表的壳，数字等聚合接口）
+// 风控审查页（稿 05），排版对齐「用户页」这套标准样子：
+// ① 页顶一句话 ② 决策模型 = 顶部紧凑设置条（一行内联控件，不是大卡）
+// ③ 一张白卡：灰底分段标签（规则 / Key 审查 / 拦截记录）一页一视图，视图里只有一张通栏表
+// ④ 审查费用 = 一行内联数字，不成卡。
 // 数据来源：request_audit 设置（/setting/list + /setting/set）、api key 列表（/apikey/list）、
 // 审查记录（/request-audit/records）。写 Key 的开关/阈值走 /apikey/update（整行体，见 apiKeyAuditBody）。
 
-function Card({ title, desc, actions, footer, children }: {
-    title: string;
-    desc?: string;
-    actions?: ReactNode;
-    footer?: ReactNode;
-    children: ReactNode;
-}) {
+/** 内联控件 + 小字标签：紧凑设置条里用，一行能塞下四五个。 */
+function InlineField({ label, tip, children }: { label: string; tip?: string; children: ReactNode }) {
     return (
-        <section className="rounded-3xl border border-border bg-card">
-            <div className="flex flex-wrap items-center gap-2 border-b border-border/60 px-4 py-3 sm:px-5">
-                <h3 className="text-sm font-semibold">{title}</h3>
-                {desc ? <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{desc}</span> : <span className="min-w-0 flex-1" />}
-                {actions}
-            </div>
-            {children}
-            {footer ? (
-                <div className="flex flex-wrap items-center gap-2 border-t border-border/60 px-4 py-2.5 text-xs text-muted-foreground sm:px-5">{footer}</div>
-            ) : null}
-        </section>
-    );
-}
-
-function Field({ label, tip, hint, children }: { label: string; tip?: string; hint?: string; children: ReactNode }) {
-    return (
-        <div className="min-w-0">
-            <div className="mb-1.5 flex items-center gap-1 text-xs font-medium text-muted-foreground">
+        <div className="flex shrink-0 items-center gap-1.5">
+            <span className="inline-flex shrink-0 items-center gap-0.5 text-xs whitespace-nowrap text-muted-foreground">
                 {label}
                 {tip ? <HelpTip content={tip} /> : null}
-            </div>
+            </span>
             {children}
-            {hint ? <div className="mt-1.5 text-[11px] leading-5 text-muted-foreground">{hint}</div> : null}
         </div>
     );
 }
+
+// 表格密度照用户页那张表：表头 40 高、单元格 px-3 py-3、行分隔线 border-border/70。
+const th = 'h-10 px-3 text-left align-middle text-xs font-medium whitespace-nowrap text-muted-foreground';
+const td = 'px-3 py-3 align-middle';
 
 const inputCls = 'h-9 w-full rounded-xl border border-input bg-background px-3 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring';
 
@@ -182,6 +163,8 @@ function NumberField({ value, max, step, ariaLabel, className, onCommit }: {
     );
 }
 
+type RiskView = 'rules' | 'keys' | 'records';
+
 export function RiskAudit() {
     const t = useTranslations('riskAudit');
     const { raw, config, error, isLoading } = useRequestAuditSetting();
@@ -198,6 +181,8 @@ export function RiskAudit() {
         setDraft(config);
     }
 
+    // 一张白卡里三块内容，灰底分段标签切换：一页一视图，不再三张大白卡往下堆。
+    const [view, setView] = useState<RiskView>('rules');
     const [editing, setEditing] = useState<{ mode: 'create' | 'edit'; rule: RequestAuditRule } | null>(null);
     const [selected, setSelected] = useState<Set<number>>(new Set());
     const [pendingKeyId, setPendingKeyId] = useState<number | null>(null);
@@ -352,6 +337,16 @@ export function RiskAudit() {
     }));
     const modelOptions: SearchableSelectOption[] = channelModels.map((model) => ({ value: model, label: model }));
 
+    // 分段标签：三块内容各一个视图，数字放在标签里（同用户页「全部 12」）。
+    const auditedKeys = keys.filter((apiKey) => apiKey.request_audit === true).length;
+    const tabCount = 'ml-1 text-xs tabular-nums text-muted-foreground';
+    const viewOptions: { value: RiskView; label: ReactNode }[] = [
+        { value: 'rules', label: <>{t('rules.title')}<span className={tabCount}>{draft.rules.length}</span></> },
+        { value: 'keys', label: <>{t('keys.tab')}<span className={tabCount}>{auditedKeys}</span></> },
+        { value: 'records', label: <>{t('records.title')}<span className={tabCount}>{recordsTotal}</span></> },
+    ];
+    const viewDesc = view === 'rules' ? t('rules.desc') : view === 'keys' ? t('keys.desc') : t('records.desc');
+
     if (isLoading) {
         return (
             <div className="flex h-full items-center justify-center text-muted-foreground">
@@ -361,7 +356,7 @@ export function RiskAudit() {
     }
 
     return (
-        <div className="h-full min-h-0 space-y-3 overflow-y-auto overscroll-contain rounded-t-3xl px-1 pb-24 md:pb-4">
+        <div className="h-full min-h-0 space-y-4 overflow-y-auto overscroll-contain rounded-t-3xl px-1 pb-24 md:pb-4">
             {/* ① 页顶一句话 */}
             <p className="text-sm text-muted-foreground">{t('lead')}</p>
 
@@ -371,367 +366,328 @@ export function RiskAudit() {
                 </p>
             ) : null}
 
-            {/* ② 决策模型 */}
-            <Card
-                title={t('decision.title')}
-                desc={t('decision.desc')}
-                actions={(
-                    <div className="flex shrink-0 items-center gap-2">
+            {/* ② 决策模型：顶部紧凑设置条，一行内联控件（窄屏自然折成两行），不再是一张大卡 */}
+            <section aria-label={t('decision.title')} className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl border border-border bg-card px-3 py-2">
+                <span className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold">
+                    {t('decision.title')}
+                    <HelpTip content={<>{t('decision.desc')} {t('decision.note')} {t('decision.pendingNote')}</>} />
+                </span>
+                <span className="flex shrink-0 items-center gap-1.5">
+                    <Switch
+                        checked={draft.enabled}
+                        onCheckedChange={(enabled) => saveConfig({ ...draft, enabled }, enabled ? t('decision.masterOn') : t('decision.masterOff'))}
+                        aria-label={t('decision.master')}
+                    />
+                    <span className="text-xs whitespace-nowrap text-muted-foreground">{t('decision.master')}</span>
+                </span>
+                <span aria-hidden className="hidden h-4 w-px shrink-0 bg-border sm:block" />
+                <InlineField label={t('decision.channel')} tip={t('decision.channelTip')}>
+                    <SearchableSelect
+                        value={draft.channel_id > 0 ? String(draft.channel_id) : ''}
+                        onValueChange={pickChannel}
+                        options={channelOptions}
+                        placeholder={t('decision.pickChannel')}
+                        searchPlaceholder={t('decision.searchChannel')}
+                        emptyText={t('decision.noChannel')}
+                        className="h-8 w-40 text-xs max-sm:h-11"
+                    />
+                </InlineField>
+                <InlineField label={t('decision.model')} tip={`${t('decision.modelTip')} ${t('decision.modelHint')}`}>
+                    <SearchableSelect
+                        value={draft.model}
+                        onValueChange={(model) => saveConfig({ ...draft, model })}
+                        options={modelOptions}
+                        placeholder={t('decision.pickModel')}
+                        searchPlaceholder={t('decision.searchModel')}
+                        emptyText={t('decision.noModel')}
+                        className="h-8 w-40 text-xs max-sm:h-11"
+                        disabled={modelOptions.length === 0}
+                    />
+                </InlineField>
+                <InlineField label={t('decision.threshold')} tip={t('decision.thresholdTip')}>
+                    <span className="flex items-center gap-1">
+                        <NumberField
+                            value={draft.threshold}
+                            max={1}
+                            step={0.05}
+                            ariaLabel={t('decision.threshold')}
+                            className="h-8 w-16 px-2 text-right text-xs max-sm:h-11"
+                            onCommit={(threshold) => saveConfig({ ...draft, threshold })}
+                        />
+                        <span className="text-[11px] whitespace-nowrap text-muted-foreground">{t('decision.thresholdUnit')}</span>
+                    </span>
+                </InlineField>
+                <InlineField label={t('decision.dailyCap')} tip={t('decision.dailyCapTip')}>
+                    <span className="flex items-center gap-1">
+                        <NumberField
+                            value={draft.daily_cap}
+                            ariaLabel={t('decision.dailyCap')}
+                            className="h-8 w-16 px-2 text-right text-xs max-sm:h-11"
+                            onCommit={(daily_cap) => saveConfig({ ...draft, daily_cap })}
+                        />
+                        <span className="text-[11px] whitespace-nowrap text-muted-foreground">{t('decision.capUnit')}</span>
+                    </span>
+                </InlineField>
+                <button
+                    type="button"
+                    className={cn(btn, 'ml-auto h-8 max-sm:h-11')}
+                    disabled
+                    title={t('decision.sampleTestUnavailable')}
+                >
+                    <Activity className="size-4" />
+                    {t('decision.sampleTest')}
+                </button>
+            </section>
+
+            {/* ③④⑤ 一张白卡：卡顶灰底分段标签（规则 / Key 审查 / 拦截记录）+ 本视图的小按钮，卡里只有一张通栏表 */}
+            <section className="rounded-3xl border border-border bg-card">
+                <div className="flex flex-wrap items-center gap-2 border-b border-border/70 p-4">
+                    <Seg value={view} options={viewOptions} onChange={setView} />
+                    <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{viewDesc}</span>
+                    {view === 'rules' ? (
                         <button
                             type="button"
-                            className={cn(btn, 'h-8')}
-                            disabled
-                            title={t('decision.sampleTestUnavailable')}
+                            className={cn(btn, 'shrink-0')}
+                            onClick={() => setEditing({ mode: 'create', rule: blankRequestAuditRule(draft.rules.length + 1) })}
                         >
-                            <Activity className="size-4" />
-                            {t('decision.sampleTest')}
+                            <Plus className="size-4" />
+                            {t('rules.new')}
                         </button>
-                        <span className="text-xs text-muted-foreground">{t('decision.master')}</span>
-                        <Switch
-                            checked={draft.enabled}
-                            onCheckedChange={(enabled) => saveConfig({ ...draft, enabled }, enabled ? t('decision.masterOn') : t('decision.masterOff'))}
-                            aria-label={t('decision.master')}
-                        />
-                    </div>
-                )}
-            >
-                <div className="px-4 py-4 sm:px-5">
-                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4 lg:items-start">
-                        <Field label={t('decision.channel')} tip={t('decision.channelTip')}>
-                            <SearchableSelect
-                                value={draft.channel_id > 0 ? String(draft.channel_id) : ''}
-                                onValueChange={pickChannel}
-                                options={channelOptions}
-                                placeholder={t('decision.pickChannel')}
-                                searchPlaceholder={t('decision.searchChannel')}
-                                emptyText={t('decision.noChannel')}
-                                className="h-9 w-full"
-                            />
-                        </Field>
-                        <Field label={t('decision.model')} tip={t('decision.modelTip')} hint={t('decision.modelHint')}>
-                            <SearchableSelect
-                                value={draft.model}
-                                onValueChange={(model) => saveConfig({ ...draft, model })}
-                                options={modelOptions}
-                                placeholder={t('decision.pickModel')}
-                                searchPlaceholder={t('decision.searchModel')}
-                                emptyText={t('decision.noModel')}
-                                className="h-9 w-full"
-                                disabled={modelOptions.length === 0}
-                            />
-                        </Field>
-                        <Field label={t('decision.threshold')} tip={t('decision.thresholdTip')}>
-                            <div className="flex items-center gap-2">
-                                <NumberField
-                                    value={draft.threshold}
-                                    max={1}
-                                    step={0.05}
-                                    ariaLabel={t('decision.threshold')}
-                                    onCommit={(threshold) => saveConfig({ ...draft, threshold })}
-                                />
-                                <span className="shrink-0 text-xs text-muted-foreground">{t('decision.thresholdUnit')}</span>
-                            </div>
-                        </Field>
-                        <Field label={t('decision.dailyCap')} tip={t('decision.dailyCapTip')}>
-                            <div className="flex items-center gap-2">
-                                <NumberField
-                                    value={draft.daily_cap}
-                                    ariaLabel={t('decision.dailyCap')}
-                                    onCommit={(daily_cap) => saveConfig({ ...draft, daily_cap })}
-                                />
-                                <span className="shrink-0 text-xs text-muted-foreground">{t('decision.capUnit')}</span>
-                            </div>
-                        </Field>
-                    </div>
-                    <p className="mt-3 text-[11px] leading-5 text-muted-foreground">{t('decision.note')}</p>
-                    <p className="text-[11px] leading-5 text-muted-foreground">{t('decision.pendingNote')}</p>
+                    ) : null}
+                    {view === 'keys' ? (
+                        <div className="flex shrink-0 flex-wrap items-center gap-2">
+                            <span className="text-xs text-muted-foreground">{t('keys.selected', { n: selected.size })}</span>
+                            <button type="button" className={btn} disabled={selected.size === 0} onClick={() => void batchAudit(true)}>
+                                <CircleCheck className="size-4" />
+                                {t('keys.batchOn')}
+                            </button>
+                            <button type="button" className={btn} disabled={selected.size === 0} onClick={() => void batchAudit(false)}>
+                                <Ban className="size-4" />
+                                {t('keys.batchOff')}
+                            </button>
+                        </div>
+                    ) : null}
                 </div>
-            </Card>
 
-            {/* ③ 规则表 */}
-            <Card
-                title={t('rules.title')}
-                desc={t('rules.desc')}
-                actions={(
-                    <button type="button" className={cn(btnPrimary, 'h-8')} onClick={() => setEditing({ mode: 'create', rule: blankRequestAuditRule(draft.rules.length + 1) })}>
-                        <Plus className="size-4" />
-                        {t('rules.new')}
-                    </button>
-                )}
-                footer={(
-                    <>
+                {view === 'rules' ? (
+                    <div className="w-full overflow-x-auto">
+                        <table className="w-full min-w-[42rem] text-sm">
+                            <thead>
+                                <tr className="border-b border-border/70">
+                                    <th className={th}>{t('rules.colRule')}</th>
+                                    <th className={cn(th, 'w-[96px]')}>{t('rules.colAction')}</th>
+                                    <th className={cn(th, 'w-[88px]')}>{t('rules.colThreshold')}</th>
+                                    <th className={cn(th, 'w-[72px]')}>{t('rules.colEnabled')}</th>
+                                    <th className={cn(th, 'w-[112px] text-right')}>{t('rules.colHits')}</th>
+                                    <th className={cn(th, 'w-[56px]')}><span className="sr-only">{t('rules.colEdit')}</span></th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {draft.rules.length === 0 ? (
+                                    <tr>
+                                        <td colSpan={6} className="px-3 py-12 text-center text-sm text-muted-foreground">{t('rules.empty')}</td>
+                                    </tr>
+                                ) : draft.rules.map((rule) => (
+                                    <tr
+                                        key={rule.id}
+                                        tabIndex={0}
+                                        aria-label={t('rules.editRule', { name: rule.name || rule.id })}
+                                        onClick={() => setEditing({ mode: 'edit', rule })}
+                                        onKeyDown={(event) => {
+                                            if (event.key === 'Enter' || event.key === ' ') {
+                                                event.preventDefault();
+                                                setEditing({ mode: 'edit', rule });
+                                            }
+                                        }}
+                                        className="cursor-pointer border-b border-border/70 transition-colors last:border-b-0 hover:bg-muted/30 focus-visible:bg-muted/30 focus-visible:outline-none"
+                                    >
+                                        <td className={cn(td, 'max-w-0')}>
+                                            <div className="truncate text-sm font-medium">{rule.name || rule.id}</div>
+                                            <div className="truncate text-xs text-muted-foreground">{rule.instructions}</div>
+                                        </td>
+                                        <td className={td}>
+                                            <Pill tone={rule.action === 'warn' ? 'warn' : 'bad'}>{rule.action === 'warn' ? t('rules.warn') : t('rules.block')}</Pill>
+                                        </td>
+                                        <td className={cn(td, 'tabular-nums')}>{rule.threshold.toFixed(2)}</td>
+                                        <td className={td} onClick={(event) => event.stopPropagation()}>
+                                            <Switch
+                                                checked={rule.enabled}
+                                                onCheckedChange={(enabled) => toggleRule(rule, enabled)}
+                                                aria-label={`${rule.enabled ? t('rules.turnOff') : t('rules.turnOn')} ${rule.name || rule.id}`}
+                                            />
+                                        </td>
+                                        <td className={cn(td, 'text-right text-xs text-muted-foreground')} title={t('rules.hitsUnavailable')}>—</td>
+                                        <td className={cn(td, 'text-right')} onClick={(event) => event.stopPropagation()}>
+                                            <button
+                                                type="button"
+                                                onClick={() => setEditing({ mode: 'edit', rule })}
+                                                aria-label={t('rules.editRule', { name: rule.name || rule.id })}
+                                                className="inline-flex size-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground max-sm:size-11"
+                                            >
+                                                <ChevronRight className="size-4" />
+                                            </button>
+                                        </td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                ) : null}
+
+                {view === 'keys' ? (
+                    keysLoading ? (
+                        <div className="flex justify-center py-12 text-muted-foreground"><Loader2 className="size-5 animate-spin" /></div>
+                    ) : (
+                        <KeyAuditTable
+                            keys={keys}
+                            selected={selected}
+                            onSelect={toggleOne}
+                            onSelectPage={togglePage}
+                            onAudit={auditKey}
+                            onThreshold={auditThreshold}
+                            pendingKeyId={pendingKeyId}
+                        />
+                    )
+                ) : null}
+
+                {/* 拦截记录：GET /api/v1/request-audit/records（next-1129 第 5 件补完） */}
+                {view === 'records' ? (
+                    <div className="w-full overflow-x-auto">
+                        <table className="w-full min-w-[44rem] text-sm">
+                            <thead>
+                                <tr className="border-b border-border/70">
+                                    <th className={cn(th, 'w-[152px]')}>{t('records.colTime')}</th>
+                                    <th className={cn(th, 'w-[168px]')}>{t('records.colKey')}</th>
+                                    <th className={th}>{t('records.colRules')}</th>
+                                    <th className={cn(th, 'w-[72px] text-right')}>{t('records.colScore')}</th>
+                                    <th className={cn(th, 'w-[88px] text-right')}>{t('records.colSample')}</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {recordsQuery.isLoading ? (
+                                    <tr>
+                                        <td colSpan={5} className="px-3 py-12 text-center text-muted-foreground">
+                                            <Loader2 className="mx-auto size-5 animate-spin" />
+                                        </td>
+                                    </tr>
+                                ) : recordsQuery.isError ? (
+                                    <tr>
+                                        <td colSpan={5} className="px-3 py-12 text-center text-sm text-destructive">
+                                            {t('records.loadFailed', { error: (recordsQuery.error as { message?: string } | null)?.message ?? '' })}
+                                        </td>
+                                    </tr>
+                                ) : records.length === 0 ? (
+                                    <tr>
+                                        <td colSpan={5} className="px-3 py-12 text-center">
+                                            <ShieldCheck className="mx-auto size-6 text-muted-foreground/60" />
+                                            <p className="mt-2 text-sm text-muted-foreground">{t('records.empty')}</p>
+                                            <p className="mx-auto mt-1 max-w-xl text-xs leading-5 text-muted-foreground/80">{t('records.hint')}</p>
+                                        </td>
+                                    </tr>
+                                ) : records.map((record) => {
+                                    const expanded = expandedRecords.has(record.id);
+                                    const sample = record.sample_text ?? '';
+                                    // 拦截记录分层保留（方案 A）：原文过 30 天就清空留行，所以拦截行的原文
+                                    // 可能是空串——展开区显示「原文已过保留期」；放行/未审查的行从来没有
+                                    // 原文，仍然显示「—」。
+                                    const expandable = sample !== '' || record.verdict === 'block';
+                                    return (
+                                        <Fragment key={record.id}>
+                                            <tr className="border-b border-border/70 last:border-b-0">
+                                                <td className={cn(td, 'whitespace-nowrap')}>
+                                                    <div className="text-xs tabular-nums text-muted-foreground">{formatRecordTime(record.created_at)}</div>
+                                                    <Pill tone={recordVerdictTone(record)} className="mt-1">{recordVerdictLabel(record)}</Pill>
+                                                </td>
+                                                <td className={cn(td, 'max-w-0')}>
+                                                    <div className="truncate text-sm">{recordKeyLabel(record.api_key_id)}</div>
+                                                    <div className="truncate text-[11px] text-muted-foreground">#{record.api_key_id}</div>
+                                                </td>
+                                                <td className={cn(td, 'max-w-0')}>
+                                                    <div className="truncate text-xs" title={formatRulesHit(record.rules_hit)}>{formatRulesHit(record.rules_hit)}</div>
+                                                    {record.reason ? <div className="truncate text-[11px] text-muted-foreground" title={record.reason}>{record.reason}</div> : null}
+                                                </td>
+                                                <td className={cn(td, 'text-right tabular-nums')}>{formatScore(record.max_score)}</td>
+                                                <td className={cn(td, 'text-right')}>
+                                                    {expandable ? (
+                                                        <button
+                                                            type="button"
+                                                            className={cn(btn, 'h-7 px-2 text-xs')}
+                                                            aria-expanded={expanded}
+                                                            aria-label={expanded ? t('records.collapse') : t('records.expand')}
+                                                            onClick={() => toggleRecord(record.id)}
+                                                        >
+                                                            {expanded ? t('records.collapse') : t('records.expand')}
+                                                        </button>
+                                                    ) : (
+                                                        <span className="text-xs text-muted-foreground" title={t('records.noSampleTip')}>{t('records.noSample')}</span>
+                                                    )}
+                                                </td>
+                                            </tr>
+                                            {expanded && expandable ? (
+                                                <tr className="border-b border-border/70 last:border-b-0">
+                                                    <td colSpan={5} className="bg-muted/20 px-3 py-3">
+                                                        {sample ? (
+                                                            <pre className="max-h-64 overflow-auto rounded-lg border border-border/60 bg-background p-3 text-xs leading-5 whitespace-pre-wrap break-words text-foreground [overflow-wrap:anywhere]">{sample}</pre>
+                                                        ) : (
+                                                            <p className="text-xs text-muted-foreground">{t('records.textExpired')}</p>
+                                                        )}
+                                                    </td>
+                                                </tr>
+                                            ) : null}
+                                        </Fragment>
+                                    );
+                                })}
+                            </tbody>
+                        </table>
+                    </div>
+                ) : null}
+
+                {/* 卡底一行：本视图的一句话 + 需要的翻页（拦截记录用用户页同款 Pager） */}
+                {view === 'rules' ? (
+                    <div className="flex flex-wrap items-center gap-2 border-t border-border/70 px-4 py-2.5 text-xs text-muted-foreground">
                         <span>{t('rules.footer', { n: draft.rules.length, on: enabledRules })}</span>
                         <span className="ml-auto flex min-w-0 items-center gap-1">
                             {t('rules.footerHint')}
                             <HelpTip content={t('rules.footerTip')} align="end" />
                         </span>
-                    </>
-                )}
-            >
-                <div className="w-full overflow-x-auto">
-                    <table className="w-full min-w-[42rem] text-sm">
-                        <thead>
-                            <tr className="border-b border-border/60 text-left text-xs text-muted-foreground">
-                                <th className="py-2 pl-4 pr-2 font-medium sm:pl-5">{t('rules.colRule')}</th>
-                                <th className="w-[96px] px-2 py-2 font-medium">{t('rules.colAction')}</th>
-                                <th className="w-[88px] px-2 py-2 font-medium">{t('rules.colThreshold')}</th>
-                                <th className="w-[72px] px-2 py-2 font-medium">{t('rules.colEnabled')}</th>
-                                <th className="w-[112px] px-2 py-2 text-right font-medium">{t('rules.colHits')}</th>
-                                <th className="w-[56px] py-2 pl-2 pr-4 font-medium sm:pr-5"><span className="sr-only">{t('rules.colEdit')}</span></th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {draft.rules.length === 0 ? (
-                                <tr>
-                                    <td colSpan={6} className="px-4 py-10 text-center text-sm text-muted-foreground sm:px-5">{t('rules.empty')}</td>
-                                </tr>
-                            ) : draft.rules.map((rule) => (
-                                <tr
-                                    key={rule.id}
-                                    tabIndex={0}
-                                    aria-label={t('rules.editRule', { name: rule.name || rule.id })}
-                                    onClick={() => setEditing({ mode: 'edit', rule })}
-                                    onKeyDown={(event) => {
-                                        if (event.key === 'Enter' || event.key === ' ') {
-                                            event.preventDefault();
-                                            setEditing({ mode: 'edit', rule });
-                                        }
-                                    }}
-                                    className="cursor-pointer border-b border-border/50 align-top transition-colors last:border-b-0 hover:bg-muted/40 focus-visible:bg-muted/40 focus-visible:outline-none"
-                                >
-                                    <td className="max-w-0 py-3 pl-4 pr-2 sm:pl-5">
-                                        <div className="truncate text-sm font-semibold">{rule.name || rule.id}</div>
-                                        <div className="truncate text-xs text-muted-foreground">{rule.instructions}</div>
-                                    </td>
-                                    <td className="px-2 py-3">
-                                        <Pill tone={rule.action === 'warn' ? 'warn' : 'bad'}>{rule.action === 'warn' ? t('rules.warn') : t('rules.block')}</Pill>
-                                    </td>
-                                    <td className="px-2 py-3 text-sm tabular-nums">{rule.threshold.toFixed(2)}</td>
-                                    <td className="px-2 py-3" onClick={(event) => event.stopPropagation()}>
-                                        <Switch
-                                            checked={rule.enabled}
-                                            onCheckedChange={(enabled) => toggleRule(rule, enabled)}
-                                            aria-label={`${rule.enabled ? t('rules.turnOff') : t('rules.turnOn')} ${rule.name || rule.id}`}
-                                        />
-                                    </td>
-                                    <td className="px-2 py-3 text-right text-xs text-muted-foreground" title={t('rules.hitsUnavailable')}>—</td>
-                                    <td className="py-3 pl-2 pr-4 sm:pr-5" onClick={(event) => event.stopPropagation()}>
-                                        <button
-                                            type="button"
-                                            onClick={() => setEditing({ mode: 'edit', rule })}
-                                            aria-label={t('rules.editRule', { name: rule.name || rule.id })}
-                                            className="inline-flex size-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground max-sm:size-11"
-                                        >
-                                            <ChevronRight className="size-4" />
-                                        </button>
-                                    </td>
-                                </tr>
-                            ))}
-                        </tbody>
-                    </table>
-                </div>
-            </Card>
-
-            {/* ④ 哪些 Key 开了审查 */}
-            <Card
-                title={t('keys.title')}
-                desc={t('keys.desc')}
-                actions={(
-                    <div className="flex shrink-0 items-center gap-2">
-                        <span className="text-xs text-muted-foreground">{t('keys.selected', { n: selected.size })}</span>
-                        <button type="button" className={cn(btn, 'h-8')} disabled={selected.size === 0} onClick={() => void batchAudit(true)}>
-                            <CircleCheck className="size-4" />
-                            {t('keys.batchOn')}
-                        </button>
-                        <button type="button" className={cn(btn, 'h-8')} disabled={selected.size === 0} onClick={() => void batchAudit(false)}>
-                            <Ban className="size-4" />
-                            {t('keys.batchOff')}
-                        </button>
                     </div>
-                )}
-                footer={<KeyAuditSummary keys={keys} />}
-            >
-                {keysLoading ? (
-                    <div className="flex justify-center py-10 text-muted-foreground"><Loader2 className="size-5 animate-spin" /></div>
-                ) : (
-                    <KeyAuditTable
-                        keys={keys}
-                        selected={selected}
-                        onSelect={toggleOne}
-                        onSelectPage={togglePage}
-                        onAudit={auditKey}
-                        onThreshold={auditThreshold}
-                        pendingKeyId={pendingKeyId}
+                ) : null}
+                {view === 'keys' ? (
+                    <div className="flex flex-wrap items-center gap-2 border-t border-border/70 px-4 py-2.5 text-xs text-muted-foreground">
+                        <KeyAuditSummary keys={keys} />
+                    </div>
+                ) : null}
+                {view === 'records' ? (
+                    <Pager
+                        size={REQUEST_AUDIT_RECORD_PAGE_SIZE}
+                        page={recordsPage}
+                        pages={recordsTotalPages}
+                        total={recordsTotal}
+                        onPage={setRecordsPage}
+                        summary={t('records.total', { n: recordsTotal })}
                     />
-                )}
-            </Card>
+                ) : null}
+            </section>
 
-            {/* ⑤ 拦截记录：GET /api/v1/request-audit/records（next-1129 第 5 件补完） */}
-            <Card
-                title={t('records.title')}
-                desc={t('records.desc')}
-                footer={(
-                    <>
-                        <span>{t('records.total', { n: recordsTotal })}</span>
-                        {recordsTotalPages > 1 ? (
-                            <span className="ml-auto flex items-center gap-2">
-                                <button
-                                    type="button"
-                                    className={cn(btn, 'h-8')}
-                                    disabled={recordsPage <= 1 || recordsQuery.isFetching}
-                                    onClick={() => setRecordsPage((value) => Math.max(1, value - 1))}
-                                    aria-label={t('records.prev')}
-                                >
-                                    <ChevronLeft className="size-4" />
-                                    {t('records.prev')}
-                                </button>
-                                <span className="tabular-nums">{t('records.pageOf', { current: recordsPage, total: recordsTotalPages })}</span>
-                                <button
-                                    type="button"
-                                    className={cn(btn, 'h-8')}
-                                    disabled={recordsPage >= recordsTotalPages || recordsQuery.isFetching}
-                                    onClick={() => setRecordsPage((value) => Math.min(recordsTotalPages, value + 1))}
-                                    aria-label={t('records.next')}
-                                >
-                                    {t('records.next')}
-                                    <ChevronRight className="size-4" />
-                                </button>
-                            </span>
-                        ) : null}
-                    </>
-                )}
-            >
-                <div className="w-full overflow-x-auto">
-                    <table className="w-full min-w-[44rem] text-sm">
-                        <thead>
-                            <tr className="border-b border-border/60 text-left text-xs text-muted-foreground">
-                                <th className="w-[152px] py-2 pl-4 pr-2 font-medium sm:pl-5">{t('records.colTime')}</th>
-                                <th className="w-[168px] px-2 py-2 font-medium">{t('records.colKey')}</th>
-                                <th className="px-2 py-2 font-medium">{t('records.colRules')}</th>
-                                <th className="w-[72px] px-2 py-2 text-right font-medium">{t('records.colScore')}</th>
-                                <th className="w-[88px] py-2 pl-2 pr-4 text-right font-medium sm:pr-5">{t('records.colSample')}</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {recordsQuery.isLoading ? (
-                                <tr>
-                                    <td colSpan={5} className="px-4 py-10 text-center text-muted-foreground sm:px-5">
-                                        <Loader2 className="mx-auto size-5 animate-spin" />
-                                    </td>
-                                </tr>
-                            ) : recordsQuery.isError ? (
-                                <tr>
-                                    <td colSpan={5} className="px-4 py-10 text-center text-sm text-destructive sm:px-5">
-                                        {t('records.loadFailed', { error: (recordsQuery.error as { message?: string } | null)?.message ?? '' })}
-                                    </td>
-                                </tr>
-                            ) : records.length === 0 ? (
-                                <tr>
-                                    <td colSpan={5} className="px-4 py-10 text-center sm:px-5">
-                                        <ShieldCheck className="mx-auto size-6 text-muted-foreground/60" />
-                                        <p className="mt-2 text-sm text-muted-foreground">{t('records.empty')}</p>
-                                        <p className="mx-auto mt-1 max-w-xl text-xs leading-5 text-muted-foreground/80">{t('records.hint')}</p>
-                                    </td>
-                                </tr>
-                            ) : records.map((record) => {
-                                const expanded = expandedRecords.has(record.id);
-                                const sample = record.sample_text ?? '';
-                                // 拦截记录分层保留（方案 A）：原文过 30 天就清空留行，所以拦截行的原文
-                                // 可能是空串——展开区显示「原文已过保留期」；放行/未审查的行从来没有
-                                // 原文，仍然显示「—」。
-                                const expandable = sample !== '' || record.verdict === 'block';
-                                return (
-                                    <Fragment key={record.id}>
-                                        <tr className="border-b border-border/50 align-top last:border-b-0">
-                                            <td className="py-3 pl-4 pr-2 whitespace-nowrap sm:pl-5">
-                                                <div className="text-xs tabular-nums text-muted-foreground">{formatRecordTime(record.created_at)}</div>
-                                                <Pill tone={recordVerdictTone(record)} className="mt-1">{recordVerdictLabel(record)}</Pill>
-                                            </td>
-                                            <td className="max-w-0 px-2 py-3">
-                                                <div className="truncate text-sm">{recordKeyLabel(record.api_key_id)}</div>
-                                                <div className="truncate text-[11px] text-muted-foreground">#{record.api_key_id}</div>
-                                            </td>
-                                            <td className="max-w-0 px-2 py-3">
-                                                <div className="truncate text-xs" title={formatRulesHit(record.rules_hit)}>{formatRulesHit(record.rules_hit)}</div>
-                                                {record.reason ? <div className="truncate text-[11px] text-muted-foreground" title={record.reason}>{record.reason}</div> : null}
-                                            </td>
-                                            <td className="px-2 py-3 text-right text-sm tabular-nums">{formatScore(record.max_score)}</td>
-                                            <td className="py-3 pl-2 pr-4 text-right sm:pr-5">
-                                                {expandable ? (
-                                                    <button
-                                                        type="button"
-                                                        className={cn(btn, 'h-7 px-2 text-xs')}
-                                                        aria-expanded={expanded}
-                                                        aria-label={expanded ? t('records.collapse') : t('records.expand')}
-                                                        onClick={() => toggleRecord(record.id)}
-                                                    >
-                                                        {expanded ? t('records.collapse') : t('records.expand')}
-                                                    </button>
-                                                ) : (
-                                                    <span className="text-xs text-muted-foreground" title={t('records.noSampleTip')}>{t('records.noSample')}</span>
-                                                )}
-                                            </td>
-                                        </tr>
-                                        {expanded && expandable ? (
-                                            <tr className="border-b border-border/50 last:border-b-0">
-                                                <td colSpan={5} className="bg-muted/20 px-4 py-3 sm:px-5">
-                                                    {sample ? (
-                                                        <pre className="max-h-64 overflow-auto rounded-lg border border-border/60 bg-background p-3 text-xs leading-5 whitespace-pre-wrap break-words text-foreground [overflow-wrap:anywhere]">{sample}</pre>
-                                                    ) : (
-                                                        <p className="text-xs text-muted-foreground">{t('records.textExpired')}</p>
-                                                    )}
-                                                </td>
-                                            </tr>
-                                        ) : null}
-                                    </Fragment>
-                                );
-                            })}
-                        </tbody>
-                    </table>
-                </div>
-            </Card>
-
-            {/* ⑥ 审查费用：还没有按天/按 Key 聚合接口，统计卡与按天表先留空态（不编数字） */}
-            <Card title={t('cost.title')} desc={t('cost.desc')} footer={<span>{t('cost.hint')}</span>}>
-                <div className="px-4 py-4 sm:px-5">
-                    <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
-                        {[
-                            { label: t('cost.calls'), sub: t('cost.callsSub') },
-                            { label: t('cost.cost'), sub: t('cost.costSub') },
-                            { label: t('cost.cost7d'), sub: t('cost.cost7dSub') },
-                            { label: t('cost.per1k'), sub: t('cost.per1kSub') },
-                        ].map((item) => (
-                            <div key={item.label} className="rounded-2xl border border-border/70 bg-muted/20 px-3.5 py-3">
-                                <div className="text-xs text-muted-foreground">{item.label}</div>
-                                <div className="mt-0.5 text-xl font-semibold tabular-nums">—</div>
-                                <div className="text-[11px] text-muted-foreground">{item.sub}</div>
-                            </div>
-                        ))}
-                    </div>
-                    <p className="mt-2 text-[11px] leading-5 text-muted-foreground">
-                        {t('cost.retention', { text: retention.text, row: retention.row })}
-                    </p>
-                </div>
-                <div className="w-full overflow-x-auto">
-                    <table className="w-full min-w-[36rem] text-sm">
-                        <thead>
-                            <tr className="border-y border-border/60 text-left text-xs text-muted-foreground">
-                                <th className="py-2 pl-4 pr-2 font-medium sm:pl-5">{t('cost.colDate')}</th>
-                                <th className="w-[120px] px-2 py-2 text-right font-medium">{t('cost.colCalls')}</th>
-                                <th className="w-[140px] px-2 py-2 text-right font-medium">{t('cost.colInput')}</th>
-                                <th className="w-[140px] px-2 py-2 text-right font-medium">{t('cost.colOutput')}</th>
-                                <th className="w-[120px] px-2 py-2 text-right font-medium">{t('cost.colCost')}</th>
-                                <th className="w-[120px] py-2 pl-2 pr-4 text-right font-medium sm:pr-5">{t('cost.colVerdict')}</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            <tr>
-                                <td colSpan={6} className="px-4 py-10 text-center text-sm text-muted-foreground sm:px-5">{t('cost.empty')}</td>
-                            </tr>
-                        </tbody>
-                    </table>
-                </div>
-            </Card>
+            {/* ⑥ 审查费用：一行内联统计，不成卡（后端还没有按天聚合接口，数字先留「—」） */}
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-xs text-muted-foreground">
+                <span className="inline-flex items-center gap-1 font-semibold text-foreground">
+                    {t('cost.title')}
+                    <HelpTip content={<>{t('cost.desc')} {t('cost.hint')}</>} />
+                </span>
+                {[
+                    { label: t('cost.calls'), sub: t('cost.callsSub') },
+                    { label: t('cost.cost'), sub: t('cost.costSub') },
+                    { label: t('cost.cost7d'), sub: t('cost.cost7dSub') },
+                    { label: t('cost.per1k'), sub: t('cost.per1kSub') },
+                ].map((item) => (
+                    <span key={item.label} title={item.sub} className="inline-flex items-baseline gap-1 whitespace-nowrap">
+                        {item.label}
+                        <b className="text-sm font-semibold tabular-nums text-foreground">—</b>
+                    </span>
+                ))}
+                <span className="ml-auto max-sm:w-full">{t('cost.retention', { text: retention.text, row: retention.row })}</span>
+            </div>
 
             {editing ? (
                 <RuleDialog
