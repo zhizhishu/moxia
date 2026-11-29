@@ -2,9 +2,11 @@ package op
 
 import (
 	"context"
-	"strconv"
+	"sort"
+	"time"
 
 	"github.com/zhizhishu/octopus/internal/db"
+	"github.com/zhizhishu/octopus/internal/relay/requestaudit"
 	"github.com/zhizhishu/octopus/internal/model"
 	"gorm.io/gorm"
 )
@@ -69,26 +71,30 @@ func RequestAuditRecordList(ctx context.Context, f RequestAuditRecordListFilter)
 	return records, total, nil
 }
 
-// RequestAuditCostDay 是按天聚合的一行审查成本（fix/audit-legacy-config 新增）。
-// decisions/openai/local 三种审查方法分列调用数；配置不完整未审单列 config_incomplete——
-// 它是「没审」而不是「审了」，混进任何调用数都会误导（用户 11-29 裁定）。
+// RequestAuditCostDay 按天的审查调用聚合（next-1130 第 3 笔 + legacy 合成，Fusion 18:01 口径）。
+// rows 字段并集：openai/decisions 只计实际派发、local 计本地规则运行、config_incomplete
+// 只数 verdict=unaudited 且 reason 精确匹配的行（零调用零 tokens）；calls = openai+decisions。
+// OpenAI 行费用精确 0（moderations 不计费），Cost 恒 0——decisions 的真实费用估算未实现
+// （页面占位口径「未估算」不变），绝不拿空数据冒充零成本。warned/output_tokens 是兼容字段。
 type RequestAuditCostDay struct {
 	Date             string `json:"date"`
-	DecisionsCalls   int    `json:"decisions_calls"`
-	OpenAICalls      int    `json:"openai_calls"`
-	LocalRuns        int    `json:"local_runs"`
-	ConfigIncomplete int    `json:"config_incomplete"`
-	Blocked          int    `json:"blocked"`
-	Warned           int    `json:"warned"`
-	Calls            int    `json:"calls"`
+	OpenAICalls      int64  `json:"openai_calls"`
+	DecisionsCalls   int64  `json:"decisions_calls"`
+	LocalRuns        int64  `json:"local_runs"`
+	ConfigIncomplete int64  `json:"config_incomplete"`
+	Blocked          int64  `json:"blocked"`
+	Warned           int64  `json:"warned"`
+	Calls            int64  `json:"calls"`
 	InputTokens      int64  `json:"input_tokens"`
 	OutputTokens     int64  `json:"output_tokens"`
-	Cost             float64 `json:"cost"`
+	Cost             int64  `json:"cost"` // 恒 0：OpenAI 精确 0、decisions 费用估算未实现（占位）
 }
 
-// RequestAuditCostDaily 按天聚合最近 days 天的审查记录。日期用记录的 UTC 日期，
-// 与 created_at 的存储口径一致（记录查询侧同样按 UTC 展示）。
-func RequestAuditCostDaily(ctx context.Context, days int) ([]RequestAuditCostDay, error) {
+// RequestAuditCostByDay 返回最近 days 天按天的调用聚合。method 空串的旧行
+// 按 decisions 计（「旧行仍是 decisions」）。只读聚合，不改写原值。
+// 跨库写法（Fusion 18:01）：时间下界和按天分桶都在 Go 侧算——date() 是 SQLite 专用，
+// MySQL/PostgreSQL 部署不能用。只扫需要的列，按 UTC 日期聚合（与 created_at 展示口径一致）。
+func RequestAuditCostByDay(ctx context.Context, days int) ([]RequestAuditCostDay, error) {
 	if days < 1 {
 		days = 7
 	}
@@ -96,45 +102,70 @@ func RequestAuditCostDaily(ctx context.Context, days int) ([]RequestAuditCostDay
 		days = 90
 	}
 	type row struct {
-		Date             string
-		DecisionsCalls   int
-		ConfigIncomplete int
-		Blocked          int
-		Warned           int
-		Calls            int
-		InputTokens      int64
+		CreatedAt   time.Time
+		Method      string
+		Called      bool
+		Verdict     string
+		Reason      string
+		InputTokens int64
 	}
 	var rows []row
+	since := time.Now().UTC().AddDate(0, 0, -days)
 	err := db.GetDB().WithContext(ctx).Model(&model.RequestAuditRecord{}).
-		Select(`date(created_at) AS date,
-			SUM(CASE WHEN called THEN 1 ELSE 0 END) AS decisions_calls,
-			SUM(CASE WHEN reason = 'config_incomplete' THEN 1 ELSE 0 END) AS config_incomplete,
-			SUM(CASE WHEN verdict = 'block' THEN 1 ELSE 0 END) AS blocked,
-			SUM(CASE WHEN verdict = 'warn' THEN 1 ELSE 0 END) AS warned,
-			SUM(CASE WHEN called THEN 1 ELSE 0 END) AS calls,
-			COALESCE(SUM(input_tokens), 0) AS input_tokens`).
-		Where("created_at >= datetime('now', ?)", "-"+itoa(days)+" days").
-		Group("date(created_at)").
-		Order("date(created_at) DESC").
+		Select("created_at, method, called, verdict, reason, input_tokens").
+		Where("created_at >= ?", since).
 		Scan(&rows).Error
 	if err != nil {
 		return nil, err
 	}
-	out := make([]RequestAuditCostDay, 0, len(rows))
+	byDay := map[string]*RequestAuditCostDay{}
+	order := make([]string, 0, 32)
 	for _, r := range rows {
-		out = append(out, RequestAuditCostDay{
-			Date:             r.Date,
-			DecisionsCalls:   r.DecisionsCalls,
-			ConfigIncomplete: r.ConfigIncomplete,
-			Blocked:          r.Blocked,
-			Warned:           r.Warned,
-			Calls:            r.Calls,
-			InputTokens:      r.InputTokens,
-		})
+		date := r.CreatedAt.UTC().Format("2006-01-02")
+		day, ok := byDay[date]
+		if !ok {
+			day = &RequestAuditCostDay{Date: date}
+			byDay[date] = day
+			order = append(order, date)
+		}
+		// config_incomplete 优先于方法分桶（Fusion 18:01）：这类行零调用零 tokens，单列。
+		if r.Verdict == "unaudited" && r.Reason == requestaudit.ReasonConfigIncomplete {
+			day.ConfigIncomplete++
+		} else {
+			method := r.Method
+			if method == "" {
+				method = "decisions" // 旧行仍是 decisions
+			}
+			switch method {
+			case "openai":
+				if r.Called {
+					day.OpenAICalls++
+				}
+			case "local":
+				day.LocalRuns++
+			default:
+				if r.Called {
+					day.DecisionsCalls++
+				}
+			}
+			if r.Called {
+				day.InputTokens += r.InputTokens
+			}
+		}
+		if r.Verdict == "block" {
+			day.Blocked++
+		}
+		if r.Verdict == "warn" {
+			day.Warned++
+		}
+	}
+	// 日期倒序（新→旧），与前端按天表一致。
+	sort.Sort(sort.Reverse(sort.StringSlice(order)))
+	out := make([]RequestAuditCostDay, 0, len(order))
+	for _, date := range order {
+		day := byDay[date]
+		day.Calls = day.OpenAICalls + day.DecisionsCalls
+		out = append(out, *day)
 	}
 	return out, nil
-}
-
-func itoa(v int) string {
-	return strconv.Itoa(v)
 }

@@ -11,6 +11,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/zhizhishu/octopus/internal/db"
+	"github.com/zhizhishu/octopus/internal/helper"
 	dbmodel "github.com/zhizhishu/octopus/internal/model"
 	"github.com/zhizhishu/octopus/internal/op"
 	"github.com/zhizhishu/octopus/internal/relay/balancer"
@@ -52,12 +53,16 @@ import (
 
 var requestAuditCaller = requestaudit.NewChannelDecisionsCaller(resolveAuditChannel)
 
+// requestAuditModerationCaller 是 OpenAI 审查方法的生产 caller：与 decisions 走同一个
+// 渠道闸门/RPM 记账（resolveAuditChannel），渠道+模型来自配置块，无独立凭据（用户改动①）。
+var requestAuditModerationCaller = requestaudit.NewChannelModerationCaller(resolveAuditChannel)
+
 // requestAuditor 是进程级单例（pack-1128 审查 P1）：sha256 指纹缓存挂在 Auditor 上，
 // 原来每请求 NewAuditor 新建空缓存，1 小时缓存跨请求 0 命中，等于每个审查请求都白打
 // 一次 decisions 上游。缓存键 = 取样 + 每条启用规则的 id/instructions/action/threshold +
 // 决策模型 + 决策模型渠道（见 requestaudit.fingerprint）；缓存的仍是概率不是结论，阈值判定
 // 在 finishOutcome 里按当前规则套用。业务渠道 ID 只决定「要不要审」，不进键。
-var requestAuditor = requestaudit.NewAuditor(requestAuditCaller)
+var requestAuditor = requestaudit.NewAuditor(requestAuditCaller, requestAuditModerationCaller)
 
 
 // 拦截响应的固定标识（不含任何上游身份/内容）。
@@ -78,10 +83,9 @@ const (
 // 零值/ nil 表示「本请求不审」（设置缺失、总开关关、范围关闭、设置解析失败），
 // 所有方法对 nil 都是安全的空操作——调用点不必层层判空。
 type requestAuditPlan struct {
-	cfg        *requestaudit.Config
-	model      string // 真正要进 decisions 请求体的模型（已补默认值）
-	apiKeyID   int    // 来源 Key：落拦截记录用（历史记录仍按来源 Key 展示/筛选）
-	incomplete bool   // 启用但渠道/模型未选齐：只记账「配置不完整·未审」，不打决策上游
+	cfg      *requestaudit.Config
+	model    string // 真正要进 decisions 请求体的模型（已补默认值）
+	apiKeyID int    // 来源 Key：落拦截记录用（历史记录仍按来源 Key 展示/筛选）
 
 	mu      sync.Mutex
 	done    bool
@@ -93,11 +97,25 @@ func newRequestAuditPlan(cfg *requestaudit.Config, apiKeyID int) *requestAuditPl
 	if cfg == nil || !cfg.Enabled || cfg.AuditScope() == requestaudit.ScopeOff {
 		return nil
 	}
-	// 配置不完整（启用但渠道/模型未选齐，fix/audit-legacy-config）：不返回 nil——
-	// 返回带 incomplete 标记的快照，每个范围内请求落一条「配置不完整·未审」记录，
-	// 绝不悄悄回落到任何隐藏默认模型、也不静默跳过（用户 11-29 裁定）。
+	// 三种方法任一可用即进链（Fusion 15:50 阻断修复）：入口不再只看决策模型——
+	// 决策渠道+模型 / OpenAI 方法块 / 本地字面规则，任一成立都要审。各方法在链内
+	// 按自己的开关执行：决策渠道缺失只跳过决策阶段，OpenAI 块缺省只跳过 OpenAI 阶段。
 	model := strings.TrimSpace(cfg.Model)
-	return &requestAuditPlan{cfg: cfg, model: model, apiKeyID: apiKeyID, incomplete: cfg.Incomplete()}
+	decisionsReady := cfg.ChannelID > 0 && model != ""
+	hasLocal := false
+	for _, r := range cfg.Rules {
+		if r.Enabled && len(r.Literals) > 0 {
+			hasLocal = true
+			break
+		}
+	}
+	// 一种方法都不可用也不返回 nil（用户 11-29 升级裁定）：多半是旧配置「启用+模型留空」
+	// 升级而来——审查链照常进，决策方法逐笔记 unaudited/config_incomplete（见
+	// Auditor.AuditRequest 阶段 3 前段），绝不能静默跳过。
+	if !decisionsReady && cfg.OpenAI == nil && !hasLocal {
+		log.Warnf("request audit enabled but no method ready (decisions/openai/local), recording config_incomplete unaudited")
+	}
+	return &requestAuditPlan{cfg: cfg, model: model, apiKeyID: apiKeyID}
 }
 
 // parseRequestAuditPlan 从设置原文造快照。坏配置只记日志并按「不审」处理：审查是旁路
@@ -135,8 +153,8 @@ func (p *requestAuditPlan) auditsChannel(channelID int) bool {
 // 范围内则本请求最多问一次决策模型，命中 block 返回 true —— 调用方必须就此结束请求
 // （不再换渠道、不再换 Key、不再发任何业务字节）。
 //
-// sample 是惰性取样闭包：范围外根本不会被调用，所以关闭/不相关渠道不会白读请求体。
-func (p *requestAuditPlan) blocksChannel(ctx context.Context, channelID int, sample func() []byte) bool {
+// readInput 是惰性取样闭包：范围外不会被调用，所以关闭/不相关渠道不会白读请求体。
+func (p *requestAuditPlan) blocksChannel(ctx context.Context, channelID int, readInput func() requestaudit.RequestInput) bool {
 	if !p.auditsChannel(channelID) {
 		return false
 	}
@@ -144,36 +162,27 @@ func (p *requestAuditPlan) blocksChannel(ctx context.Context, channelID int, sam
 	defer p.mu.Unlock()
 	if p.done {
 		// 同一请求的后续候选（换渠道/换 Key/救援换家）：决策配置没变，结论直接复用。
-		return p.outcome.Audited && p.outcome.Blocked
+		return p.outcome.Blocked
 	}
-	if p.incomplete {
-		// 配置不完整·未审（用户 11-29 裁定）：不打决策上游、不取样（tokens/样本都为零）、
-		// 业务照常放行，但每个范围内请求落一条可见记录，日聚合单列 config_incomplete。
-		outcome := requestaudit.Outcome{Audited: false, Reason: requestaudit.ReasonConfigIncomplete}
-		p.done, p.outcome = true, outcome
-		recordAuditRecord(p.apiKeyID, p.cfg.ChannelID, "", nil, outcome, 0)
-		log.Warnf("request audit incomplete config, unaudited: channel_id=%d key_id=%d", channelID, p.apiKeyID)
-		return false
-	}
-	var body []byte
-	if sample != nil {
-		body = sample()
+	var input requestaudit.RequestInput
+	if readInput != nil {
+		input = readInput()
 	}
 	started := time.Now()
-	outcome := requestAuditor.Audit(ctx, p.cfg, p.cfg.ChannelID, p.model, body)
+	outcome := requestAuditor.AuditRequest(ctx, p.cfg, p.cfg.ChannelID, p.model, input)
 	p.done, p.outcome = true, outcome
 	// next-1129 第 8 件：每笔审查记账一条（字段照 gpt-load jev/observation.go:5-24 适配）。
 	// 费用平台自担——本链路无任何下游扣费调用；成本按 tokens 记账，花费在查询侧按审计
 	// 模型价格换算。落库失败不阻塞请求路径（审查本身已出结论）。
-	recordAuditRecord(p.apiKeyID, p.cfg.ChannelID, p.model, body, outcome, time.Since(started))
+	recordAuditRecord(p.apiKeyID, p.cfg.ChannelID, p.model, input.Body, outcome, time.Since(started))
 	logAuditOutcome(channelID, p.apiKeyID, outcome)
-	return outcome.Audited && outcome.Blocked
+	return outcome.Blocked
 }
 
 // blocksAnyChannel 是竞速一波的入口：对本轮要发的每个渠道各问一次范围（同一请求的结论
 // 已缓存，所以最多只问一次决策模型），任一渠道命中 block 就返回 true——调用方必须整轮
 // 终止，做到「竞速命中 block 零业务发包」（另一路也不允许先发）。
-func (p *requestAuditPlan) blocksAnyChannel(ctx context.Context, contenders []raceContender, sample func() []byte) bool {
+func (p *requestAuditPlan) blocksAnyChannel(ctx context.Context, contenders []raceContender, sample func() requestaudit.RequestInput) bool {
 	if p == nil || len(contenders) == 0 {
 		return false
 	}
@@ -190,7 +199,7 @@ func (p *requestAuditPlan) blocksAnyChannel(ctx context.Context, contenders []ra
 
 // logAuditOutcome 记录这一笔审查的结论。不记原文、不记渠道密钥。
 func logAuditOutcome(channelID, apiKeyID int, outcome requestaudit.Outcome) {
-	if !outcome.Audited {
+	if !outcome.Audited && !outcome.Blocked {
 		// fail-open：放行但记「未审查」，原因带在日志里。
 		log.Warnf("request audit unaudited (fail-open): channel_id=%d key_id=%d reason=%s", channelID, apiKeyID, outcome.Reason)
 		return
@@ -206,35 +215,51 @@ func logAuditOutcome(channelID, apiKeyID int, outcome requestaudit.Outcome) {
 }
 
 // auditSampleOf 把已经在内存里的正文包成取样闭包（主链、raw 协议、异步生图这类入口用）。
-func auditSampleOf(body []byte) func() []byte {
-	return func() []byte { return body }
-}
-
-// auditSampleFromBodyCache 从 bodycache 只读前 24KB 作取样：bodycache 可重放，这里不动
-// 请求体本身（各入口真正的发送仍从自己的 reader 重新读）。读失败按「没有样本」处理：
-// 空样本不会命中 block（阈值判不出分），等价 fail-open，不会挡住业务。
-func auditSampleFromBodyCache(bc *bodycache.BodyCache) func() []byte {
-	return func() []byte {
-		if bc == nil {
-			return nil
+func auditSampleOf(body []byte) func() requestaudit.RequestInput {
+	return func() requestaudit.RequestInput {
+		if len(body) > auditBodyCacheCap {
+			return requestaudit.RequestInput{Uncovered: "request body exceeds 32 MiB"}
 		}
-		reader, err := bc.NewReader()
-		if err != nil {
-			log.Warnf("request audit: read sample failed: %v", err)
-			return nil
-		}
-		defer func() { _ = reader.Close() }()
-		buf, err := io.ReadAll(io.LimitReader(reader, requestaudit.MaxSampleBytes))
-		if err != nil {
-			log.Warnf("request audit: read sample failed: %v", err)
-			return nil
-		}
-		return buf
+		return requestaudit.RequestInput{Body: body}
 	}
 }
 
-// resolveAuditChannel：取配置渠道、闸门预占、执行 HTTP 调用、按结果记账。
-func resolveAuditChannel(ctx context.Context, channelID int, estInputTokens int64, fn func(baseURL, key string) (int, error)) error {
+// auditSampleFromBodyCache reads complete framing or reports why the body is uncovered.
+// It never hands a clipped JSON or multipart fragment to the auditor.
+const auditBodyCacheCap = 32 << 20
+
+func auditSampleFromBodyCache(bc *bodycache.BodyCache, multipartBoundary ...string) func() requestaudit.RequestInput {
+	return func() requestaudit.RequestInput {
+		if bc == nil {
+			return requestaudit.RequestInput{Uncovered: "request body is unavailable"}
+		}
+		size := bc.Size()
+		if size > auditBodyCacheCap {
+			return requestaudit.RequestInput{Uncovered: "request body exceeds 32 MiB"}
+		}
+		reader, err := bc.NewReader()
+		if err != nil {
+			return requestaudit.RequestInput{Uncovered: "request body could not be read"}
+		}
+		defer reader.Close()
+		buf, err := io.ReadAll(io.LimitReader(reader, size+1))
+		if err != nil || int64(len(buf)) != size {
+			return requestaudit.RequestInput{Uncovered: "request body could not be read completely"}
+		}
+		input := requestaudit.RequestInput{Body: buf}
+		// Use only the declared boundary; an arbitrary delimiter in the body could be a preamble.
+		// Callers without a boundary are treated as JSON and otherwise remain uncovered.
+		if len(multipartBoundary) > 0 {
+			input.MultipartBoundary = multipartBoundary[0]
+		}
+		return input
+	}
+}
+
+// resolveAuditChannel：取配置渠道，向调用方提供临发送的闸门准入回调。
+// HTTP 客户端按渠道构造（helper.ChannelHttpClientContext：代理/TLS face 与正常
+// 转发同一路，Fusion 15:52 中-5），构造失败等同于渠道不可用、按未审处理。
+func resolveAuditChannel(ctx context.Context, channelID int, estInputTokens int64, fn func(baseURL, key string, client *http.Client, admit requestaudit.AdmitAuditCall) (int, error)) error {
 	if channelID <= 0 {
 		return fmt.Errorf("audit channel not configured")
 	}
@@ -250,72 +275,140 @@ func resolveAuditChannel(ctx context.Context, channelID int, estInputTokens int6
 	if key == "" {
 		return fmt.Errorf("audit channel %d has no usable key", channelID)
 	}
-	admission, reason := balancer.AdmitChannelGate(ctx, channel.ID, channel.MaxConcurrent, channel.RPMLimit, channel.TPMLimit, estInputTokens, 0, func() bool { return ctx.Err() != nil })
-	if reason != "" {
-		if admission != nil {
-			admission.Release()
+	// 客户端先构造再进闸门（Fusion 16:20 中-5）：构造失败时一次都没发，
+	// 绝不能白占渠道 RPM/TPM 额度。
+	httpClient, err := helper.ChannelHttpClientContext(ctx, channel)
+	if err != nil {
+		return fmt.Errorf("audit channel %d http client: %w", channelID, err)
+	}
+	admit := func(reqCtx context.Context) (func(), error) {
+		admission, reason := balancer.AdmitChannelGate(reqCtx, channel.ID, channel.MaxConcurrent, channel.RPMLimit, channel.TPMLimit, estInputTokens, 0, func() bool { return reqCtx.Err() != nil })
+		if reason != "" {
+			if admission != nil {
+				admission.Release()
+			}
+			return nil, fmt.Errorf("audit channel gate closed: %s", reason)
 		}
-		return fmt.Errorf("audit channel gate closed: %s", reason)
-	}
-	// 与 raw_protocol.go:290 同口径：准入与发送之间无实质失败分支，就地封口——
-	// 成败/超时都计一次上游尝试；Release 只归还并发位（已封口不退 RPM/TPM）。
-	if admission != nil {
+		if admission == nil {
+			return func() {}, nil
+		}
 		admission.Seal()
-		defer admission.Release()
+		return admission.Release, nil
 	}
-	_, callErr := fn(channel.GetBaseUrl(), key)
+	_, callErr := fn(channel.GetBaseUrl(), key, httpClient, admit)
 	return callErr
 }
 
-// recordAuditRecord 把一笔审查写进 request_audit_records。同步插入（单行、本地库），
-// 相比刚做完的上游 decisions 调用开销可忽略；失败只记日志不影响放行/拦截结论。
-// model 是本次真正用的决策模型（含默认值）：记录里不能写死一个没真用的模型名。
+// recordAuditRecord 把一笔审查写进 request_audit_records（next-1130 第 3 笔改为
+// 逐方法一行：Methods 里每个跑过的方法一行，method 列区分 local/openai/decisions，
+// 旧行视为 decisions）。同步插入（本地库）；失败只记日志不影响放行/拦截结论。
+// OpenAI 行费用精确 0（moderations 不计费口径）；decisions 行沿用平台自担 tokens 记账。
 func recordAuditRecord(apiKeyID, channelID int, model string, body []byte, outcome requestaudit.Outcome, dur time.Duration) {
 	store := db.GetDB()
 	if store == nil {
-		// 测试/极早期启动没有库可写：审查结论已经出来了，不因为记账失败改结论。
 		return
 	}
-	rec := dbmodel.RequestAuditRecord{
-		APIKeyID:    apiKeyID,
-		ChannelID:   channelID,
-		AuditModel:  model,
-		DurationMs:  dur.Milliseconds(),
-		Called:      !outcome.CacheHit && outcome.Audited,
-		InputTokens: int64(len(body)) / 4,
-		CostState:   "platform",
-		Reason:      outcome.Reason,
-	}
-	switch {
-	case !outcome.Audited:
-		rec.Verdict = "unaudited"
-	case outcome.Blocked:
-		rec.Verdict = "block"
-	default:
-		rec.Verdict = "pass"
-	}
-	maxScore := 0.0
-	hit := make([]string, 0, len(outcome.Findings))
-	for _, f := range outcome.Findings {
-		if f.Action != "" {
-			hit = append(hit, f.RuleID)
-		}
-		if f.Probability > maxScore {
-			maxScore = f.Probability
-		}
-	}
-	rec.RulesHit = strings.Join(hit, ",")
-	rec.MaxScore = maxScore
+	sample := ""
 	if outcome.Blocked {
 		// 拦截记录要查原文（风控审查页四块之一）：原样存取样，不打码。
-		sample := body
-		if len(sample) > 24576 {
-			sample = sample[:24576]
+		raw := body
+		if len(raw) > 24576 {
+			raw = raw[:24576]
 		}
-		rec.SampleText = string(sample)
+		sample = string(raw)
 	}
-	if err := store.Create(&rec).Error; err != nil {
-		log.Warnf("request audit record insert failed: %v", err)
+	methods := outcome.Methods
+	if len(methods) == 0 {
+		// 兼容空明细（理论上新实现总会填；防御一次插入崩溃）：按旧口径落一行 decisions。
+		methods = []requestaudit.MethodOutcome{{
+			Method:   requestaudit.MethodDecisions,
+			Audited:  outcome.Audited,
+			Called:   !outcome.CacheHit && outcome.Audited,
+			Blocked:  outcome.Blocked,
+			Model:    model,
+			Reason:   outcome.Reason,
+			DurationMs: dur.Milliseconds(),
+		}}
+	}
+	for _, method := range methods {
+		// 渠道按方法存实际走的那个（Fusion 15:52 中-6）：openai 行是 OpenAI 渠道、
+		// decisions 行是决策渠道；method.ChannelID 缺值才回落决策渠道（兼容路径）。
+		methodChannel := method.ChannelID
+		if methodChannel <= 0 {
+			methodChannel = channelID
+		}
+		rec := dbmodel.RequestAuditRecord{
+			APIKeyID:   apiKeyID,
+			ChannelID:  methodChannel,
+			AuditModel: method.Model,
+			DurationMs: method.DurationMs,
+			Called:     method.Called,
+			Method:     method.Method,
+			Categories: strings.Join(method.Categories, ","),
+			Reason:     method.Reason,
+		}
+		if rec.AuditModel == "" && method.Method == requestaudit.MethodDecisions {
+			rec.AuditModel = model
+		}
+		switch {
+		case method.Blocked:
+			// 明确拦截优先，未覆盖原因仍保存在 Reason。
+			rec.Verdict = "block"
+		case !method.Audited:
+			rec.Verdict = "unaudited"
+		default:
+			rec.Verdict = "pass"
+			if len(method.Uncovered) > 0 {
+				// The pass verdict describes the decision; Reason describes its limited coverage.
+				rec.Reason = "partially uncovered: " + rec.Reason
+			}
+		}
+		// 整体未审查（所有方法都失败）时原因在 outcome 上，逐行补齐。
+		if rec.Reason == "" && !outcome.Audited {
+			rec.Reason = outcome.Reason
+		}
+		if method.Method == requestaudit.MethodOpenAI || method.Method == requestaudit.MethodLocal {
+			// 免费精确 0（Fusion 中-6：与「未估算」分开）：moderations 不计费、本地字面
+			// 零上游——这两行 cost_state=platform_zero 是确定的真零。
+			rec.CostState = "platform_zero"
+			rec.InputTokens = 0
+		} else {
+			// decisions 是平台自担但费用未估算（占位口径）：tokens 记账保留供查询，
+			// cost_state=platform 的含义是「有成本、未换算」，页面不得把它当 0 展示。
+			rec.CostState = "platform"
+			rec.InputTokens = method.InputTokens
+		}
+		// 命中规则与分数：按行所属方法过滤 findings（openai 的 findings RuleID 带
+		// "openai:" 前缀；local/decisions 是规则 id）。
+		maxScore := 0.0
+		hit := make([]string, 0, len(outcome.Findings))
+		for _, f := range outcome.Findings {
+			// 按方法精确分列（Fusion 16:20 中-6）：Finding.Method 是链内打的真值；
+			// 兼容空 Method 的旧路径用 openai: 前缀判。
+			fm := f.Method
+			if fm == "" {
+				if strings.HasPrefix(f.RuleID, "openai:") {
+					fm = requestaudit.MethodOpenAI
+				} else {
+					fm = requestaudit.MethodDecisions
+				}
+			}
+			if fm != method.Method {
+				continue
+			}
+			hit = append(hit, f.RuleID)
+			if f.Probability > maxScore {
+				maxScore = f.Probability
+			}
+		}
+		rec.RulesHit = strings.Join(hit, ",")
+		rec.MaxScore = maxScore
+		if method.Blocked {
+			rec.SampleText = sample
+		}
+		if err := store.Create(&rec).Error; err != nil {
+			log.Warnf("request audit record insert failed: %v", err)
+		}
 	}
 }
 

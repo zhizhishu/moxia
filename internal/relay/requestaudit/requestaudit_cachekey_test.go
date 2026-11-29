@@ -19,9 +19,9 @@ import (
 // auditCacheCallCounter 返回一个数调用次数的 caller 和它的计数指针。
 func auditCacheCallCounter() (DecisionsCaller, *int) {
 	calls := new(int)
-	return func(_ context.Context, _ SampleContext, _ []Question) (map[string]float64, error) {
+	return func(_ context.Context, _ SampleContext, _ []Question) (map[string]float64, bool, error) {
 		(*calls)++
-		return map[string]float64{"risk-rule": 0.1}, nil
+		return map[string]float64{"risk-rule": 0.1}, true, nil
 	}, calls
 }
 
@@ -49,7 +49,7 @@ func auditCacheConfig(mutate func(*Config)) *Config {
 // 改规则文本 → 旧缓存不再命中（必须重新问一次 decisions）。
 func TestAuditCacheKeyIncludesRuleInstructions(t *testing.T) {
 	caller, calls := auditCacheCallCounter()
-	a := NewAuditor(caller)
+	a := NewAuditor(caller, nil)
 	body := []byte(`{"model":"m","messages":[{"role":"user","content":"hi"}]}`)
 
 	a.Audit(context.Background(), auditCacheConfig(nil), 68, "gpt-6-luna", body)
@@ -71,7 +71,7 @@ func TestAuditCacheKeyIncludesRuleInstructions(t *testing.T) {
 // 改决策模型 → 旧缓存不再命中（换模型等于换裁判，概率不可复用）。
 func TestAuditCacheKeyIncludesDecisionModel(t *testing.T) {
 	caller, calls := auditCacheCallCounter()
-	a := NewAuditor(caller)
+	a := NewAuditor(caller, nil)
 	cfg := auditCacheConfig(nil)
 	body := []byte("same body")
 
@@ -89,7 +89,7 @@ func TestAuditCacheKeyIncludesDecisionModel(t *testing.T) {
 // 其余成分一字不动 → 仍然命中（缓存本身没被打废）。
 func TestAuditCacheKeyStillHitsWhenNothingChanged(t *testing.T) {
 	caller, calls := auditCacheCallCounter()
-	a := NewAuditor(caller)
+	a := NewAuditor(caller, nil)
 	body := []byte("same body")
 	cfg := auditCacheConfig(nil)
 
@@ -110,7 +110,7 @@ func TestAuditCacheKeyStillHitsWhenNothingChanged(t *testing.T) {
 // 阈值变化（按 api key 覆盖 request_audit_threshold 就是这条路径）→ 也不能命中。
 func TestAuditCacheKeyIncludesRuleThreshold(t *testing.T) {
 	caller, calls := auditCacheCallCounter()
-	a := NewAuditor(caller)
+	a := NewAuditor(caller, nil)
 	body := []byte("same body")
 
 	a.Audit(context.Background(), auditCacheConfig(nil), 68, "gpt-6-luna", body)

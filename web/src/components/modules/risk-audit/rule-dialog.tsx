@@ -73,6 +73,7 @@ export function RuleDialog({ mode, rule, others, saving, onSave, onDelete, onClo
             id: value.id.trim(),
             name: value.name.trim(),
             instructions: value.instructions,
+            literals: (value.literals ?? []).map((line) => line.trim()).filter(Boolean),
         });
     };
 
@@ -146,6 +147,25 @@ export function RuleDialog({ mode, rule, others, saving, onSave, onDelete, onClo
                                 placeholder={td('instructionsPh')}
                                 aria-label={td('instructions')}
                                 className="min-h-32 w-full rounded-xl border border-border bg-background px-3 py-2.5 text-sm leading-6 text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                            />
+                        </Field>
+                    </div>
+
+                    {/* 字面词条（next-1130-3）：本地规则的第一段匹配。一行一条，大小写不敏感
+                        子串匹配；命中即按本条动作处理，不打任何上游。与自然语言说明是两种
+                        独立写法，可单用一种也可叠加——绝不把已有自然语言暗中改写成关键词。 */}
+                    <div className="mt-4">
+                        <Field
+                            label={td('literals')}
+                            tip={td('literalsTip')}
+                            hint={td('literalsHint')}
+                        >
+                            <textarea
+                                value={(draft.literals ?? []).join('\n')}
+                                onChange={(event) => set({ literals: event.target.value.split('\n').map((line) => line.trim()).filter(Boolean) })}
+                                placeholder={td('literalsPh')}
+                                aria-label={td('literals')}
+                                className="min-h-20 w-full rounded-xl border border-border bg-background px-3 py-2.5 font-mono text-sm leading-6 text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
                             />
                         </Field>
                     </div>

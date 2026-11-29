@@ -35,44 +35,8 @@ func init() {
 		).
 		AddRoute(
 			router.NewRoute("/cost", http.MethodGet).
-				Handle(getRequestAuditCost),
+				Handle(requestAuditCost),
 		)
-}
-
-// getRequestAuditCost 是按天聚合的审查成本接口（fix/audit-legacy-config）。
-// rows 按日期倒序；配置不完整未审单列 config_incomplete，与决策调用数分开（用户 11-29 裁定）。
-func getRequestAuditCost(c *gin.Context) {
-	days := 7
-	if raw := c.Query("days"); raw != "" {
-		if v, err := strconv.Atoi(raw); err == nil {
-			days = v
-		}
-	}
-	rows, err := op.RequestAuditCostDaily(c.Request.Context(), days)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-	cards := struct {
-		Calls        int     `json:"calls"`
-		InputTokens  int64   `json:"input_tokens"`
-		OutputTokens int64   `json:"output_tokens"`
-		Cost         float64 `json:"cost"`
-		Blocked      int     `json:"blocked"`
-		Warned       int     `json:"warned"`
-	}{}
-	for _, row := range rows {
-		cards.Calls += row.Calls
-		cards.InputTokens += row.InputTokens
-		cards.OutputTokens += row.OutputTokens
-		cards.Cost += row.Cost
-		cards.Blocked += row.Blocked
-		cards.Warned += row.Warned
-	}
-	resp.Success(c, gin.H{
-		"cards": cards,
-		"rows":  rows,
-	})
 }
 
 // requestAuditRecordListResponse 是列表的对外形状。
@@ -122,4 +86,40 @@ func listRequestAuditRecords(c *gin.Context) {
 		items = make([]model.RequestAuditRecord, 0)
 	}
 	resp.Success(c, requestAuditRecordListResponse{Items: items, Total: total})
+}
+
+// requestAuditCost 按天返回审查调用聚合（next-1130 第 3 笔的费用入口）。
+// query: days 默认 7、上限 90。cost 恒 0——OpenAI 精确零费用、decisions 的
+// 费用估算未实现（占位），接口只数真实调用数。
+func requestAuditCost(c *gin.Context) {
+	days, _ := strconv.Atoi(c.DefaultQuery("days", "7"))
+	if days < 1 {
+		days = 7
+	}
+	rows, err := op.RequestAuditCostByDay(c.Request.Context(), days)
+	if err != nil {
+		resp.Error(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if rows == nil {
+		rows = make([]op.RequestAuditCostDay, 0)
+	}
+	// cards 由同一组 rows 汇总（Fusion 18:01 合成口径：保留 legacy 的 cards 字段）。
+	cards := struct {
+		Calls        int64 `json:"calls"`
+		InputTokens  int64 `json:"input_tokens"`
+		OutputTokens int64 `json:"output_tokens"`
+		Cost         int64 `json:"cost"`
+		Blocked      int64 `json:"blocked"`
+		Warned       int64 `json:"warned"`
+	}{}
+	for _, row := range rows {
+		cards.Calls += row.Calls
+		cards.InputTokens += row.InputTokens
+		cards.OutputTokens += row.OutputTokens
+		cards.Cost += row.Cost
+		cards.Blocked += row.Blocked
+		cards.Warned += row.Warned
+	}
+	resp.Success(c, gin.H{"rows": rows, "cards": cards})
 }
