@@ -152,6 +152,12 @@ func AccessPlanDelete(id int, ctx context.Context) error {
 		tx.Rollback()
 		return err
 	}
+	// 主档落库列不能指着一个已经删掉的方案：这些用户回到「待确认」（交管理员重新确认主档）。
+	if err := tx.Table("users").Where("default_access_plan_id = ?", id).
+		UpdateColumn("default_access_plan_id", 0).Error; err != nil {
+		tx.Rollback()
+		return err
+	}
 	if err := tx.Delete(&model.AccessPlan{}, id).Error; err != nil {
 		tx.Rollback()
 		return err
