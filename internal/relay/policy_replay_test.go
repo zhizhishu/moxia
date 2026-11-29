@@ -20,7 +20,6 @@ package relay
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -342,7 +341,7 @@ func TestPolicyReplayOnlyStructuredUpstreamDenials(t *testing.T) {
 				map[string]policyReplayUpstreamCase{testCase.marker: {status: testCase.status, body: testCase.body}},
 				policyReplayUpstreamCase{status: testCase.status, body: testCase.body},
 			)
-			channel := newPolicyReplayChannel(t, upstream.URL, "policy-replay-denial-channel", requestModel, "policy-replay-denial-upstream-key")
+			channel := newPolicyReplayChannel(t, upstream.URL, "policy-replay-denial-channel-"+strings.ToLower(testCase.marker), requestModel, "policy-replay-denial-upstream-key")
 			user := createPolicyReplayUser(t, "policy-replay-denial-user-"+testCase.marker)
 			key := createPolicyReplayKey(t, user, "policy-replay-denial-downstream-"+testCase.marker)
 			body := `{"model":"` + requestModel + `","messages":[{"role":"user","content":"` + testCase.marker + ` payload"}]}`

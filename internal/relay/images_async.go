@@ -550,6 +550,11 @@ func buildImageTaskResponse(task model.ImageTask) imageTaskResponse {
 		}
 	case model.ImageTaskStatusFailed:
 		out.Error = &imageTaskErrorPayload{Code: "image_generation_failed", Message: "image generation failed"}
+		// 本地政策重发拦截的固定安全文案可以原文下发（它本来就是客户端安全的常量）；
+		// 其余失败原因留通用文案——error_message 只做截断，不做凭据打码，不能原样外发。
+		if strings.TrimSpace(task.ErrorMessage) == clientSafeUpstreamMessage(policyReplayBlockedMessage) {
+			out.Error = &imageTaskErrorPayload{Code: policyReplayBlockedCode, Message: task.ErrorMessage}
+		}
 	}
 	return out
 }
