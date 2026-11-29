@@ -1011,20 +1011,60 @@ func metricsPersistContext() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), metricsPersistTimeout)
 }
 
+// countedChannelAttempt 是「聚合计账认不认这一条」的唯一口径：真向某个渠道发过、
+// 不是竞速输家、并且已经落到终态（成功/失败）。跳过项（CircuitBreak/GateSkipped）、
+// raced_out、没有渠道号的审计行都不算——它们没在渠道上跑过。
+//
+// finalChannel 与 saveChannelStats 必须用同一个口径（见 finalChannel 注释），
+// 所以这个判断只能有一份。
+func countedChannelAttempt(attempt model.ChannelAttempt) bool {
+	if attempt.ChannelID <= 0 || attempt.Msg == model.AttemptMsgRacedOut {
+		return false
+	}
+	switch attempt.Status {
+	case model.AttemptSuccess, model.AttemptFailed:
+		return true
+	default:
+		return false
+	}
+}
+
+// finalChannel 返回「这次请求的渠道」：优先最后一个成功的有效尝试，否则最后一个失败
+// 的有效尝试。
+//
+// 它必须与 saveChannelStats 的聚合口径同源，否则费用/token 会落空：Save 只把 usage /
+// cost 给 finalChannelID 这一个渠道，而那个渠道只有出现在聚合结果里才会被写到。
+// 以前这里是「从后往前找第一个 ChannelID != 0」，于是真实失败之后菜单里再跟一条
+// CircuitBreak / 闸门跳过，末尾那条跳过项就成了 finalChannel——它不在聚合结果里，
+// 真正失败那个渠道拿不到 RequestFailed 之外的任何东西，费用和 token 全丢。
 func finalChannel(attempts []model.ChannelAttempt) (int, string) {
-	var lastID int
-	var lastName string
+	var lastFailedID int
+	var lastFailedName string
 	for i := len(attempts) - 1; i >= 0; i-- {
 		a := attempts[i]
+		if !countedChannelAttempt(a) {
+			continue
+		}
 		if a.Status == model.AttemptSuccess {
 			return a.ChannelID, a.ChannelName
 		}
-		if lastID == 0 && a.ChannelID != 0 {
-			lastID = a.ChannelID
-			lastName = a.ChannelName
+		if lastFailedID == 0 {
+			lastFailedID = a.ChannelID
+			lastFailedName = a.ChannelName
 		}
 	}
-	return lastID, lastName
+	if lastFailedID != 0 {
+		return lastFailedID, lastFailedName
+	}
+	// 一条有效尝试都没有（全是熔断/闸门跳过）：照旧把最后碰过的渠道报回去，
+	// 让排障日志与面板仍能看出「这次是谁挡住的」。这种时候聚合结果本来就是空的，
+	// 没有任何费用/token 会因为这个返回值落空。
+	for i := len(attempts) - 1; i >= 0; i-- {
+		if a := attempts[i]; a.ChannelID != 0 {
+			return a.ChannelID, a.ChannelName
+		}
+	}
+	return 0, ""
 }
 
 // saveChannelStats writes each attempted channel once at request termination.
@@ -1033,17 +1073,15 @@ func finalChannel(attempts []model.ChannelAttempt) (int, string) {
 func saveChannelStats(finalChannelID int, requestStats model.StatsMetrics, attempts []model.ChannelAttempt) {
 	byChannel := make(map[int]model.StatsMetrics)
 	for _, attempt := range attempts {
-		if attempt.ChannelID <= 0 || attempt.Msg == model.AttemptMsgRacedOut {
+		// 同一份口径：finalChannel 与这里对「哪些尝试算账」的理解必须完全一致。
+		if !countedChannelAttempt(attempt) {
 			continue
 		}
 		stats := byChannel[attempt.ChannelID]
-		switch attempt.Status {
-		case model.AttemptSuccess:
+		if attempt.Status == model.AttemptSuccess {
 			stats.RequestSuccess = 1
-		case model.AttemptFailed:
+		} else {
 			stats.RequestFailed = 1
-		default:
-			continue
 		}
 		stats.WaitTime += int64(attempt.Duration)
 		byChannel[attempt.ChannelID] = stats
