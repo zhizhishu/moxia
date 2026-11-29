@@ -366,8 +366,10 @@ func runRaceContenders(
 			// 照下面 winnerFound 早退的样式 return（不跑任何上游代码，不发结果给竞速判定）。
 			// 等待预算给 0：竞速本身就是并发多路试探，卡在闸门上只会拉长整波延迟，
 			// 同波其它 contender / 后续 wave 还有机会。
-			// 注：下面「注册窗口」早退的 racer 已经占掉了一个 RPM 名额（RPM 是消耗品，
-			// release 不归还），窗口很窄，且只会多算不会少算——往严的一侧偏，不会绕过上限。
+			// 注：本 contender 的票在这里只是**拿到**（并发位 + RPM/TPM 预占），不在这里封口；
+			// 封口交给实际发送层（relayAttempt.sendRequest 紧贴真实 Do）。所以下面任何一条
+			// 未走到真实发送的早退（注册窗口、不支持的渠道类型、准备失败）都是未封口票，
+			// finishAttempt 里的 Release 会把 RPM/TPM 预占精确退还（本地失败零用量）。
 			releaseGate, gateReason := balancer.AdmitChannelGate(racerCtx, contender.channel.ID, contender.channel.MaxConcurrent, contender.channel.RPMLimit, contender.channel.TPMLimit, estInputTokensForGate(contender.internalRequest), 0, func() bool { return racerCtx.Err() != nil })
 			if gateReason != "" {
 				if releaseGate != nil {
@@ -438,12 +440,6 @@ func runRaceContenders(
 				racerRA   *relayAttempt
 			)
 
-			// 竞速 contender 也是真实上行：封口后名额不退，赢家输家都计数（feat/rpm-tpm，
-			// 方案 7.2「竞速 contender 全走同一闸」）。输家被取消时字节已出门，属预期计数。
-			if releaseGate != nil {
-				releaseGate.Seal()
-			}
-
 			// Ensure loser runtime reservation, context cancel, and unread body are cleaned
 			// up safely in all exit paths (prep fail, send fail, fast 200 incompatible, probe
 			// fail, 2xx loser, non-2xx). The winner's redaction session is carried through
@@ -496,6 +492,15 @@ func runRaceContenders(
 					promptSnapshot: contender.promptSnapshot,
 				}
 				return
+			}
+
+			// 票的所有权交给这个 contender 自己的 attempt（一 contender 一票）：封口不在本 goroutine
+			// 里拍板，而是由实际发送层 relayAttempt.sendRequest 在 URL/body/头/client 构造完、紧贴
+			// 真实 Do 之前完成。上面准备失败（prepareRacerAttemptForTemplate）时票仍未封口，
+			// finishAttempt 的 Release 会退还 RPM/TPM 预占；真的发出去（包括输家被取消、赢家成功）
+			// 封口后名额不退，按实际派发次数计一次（feat/rpm-tpm 方案 7.2）。
+			if ra != nil {
+				ra.gateTicket = releaseGate
 			}
 
 			// Bound this racer's upstream lifetime by the request's absolute ceiling (a no-op

@@ -348,6 +348,19 @@ type relayAttempt struct {
 	usedKey              dbmodel.ChannelKey
 	firstTokenTimeOutSec int
 
+	// gateTicket 是这次尝试从渠道级硬限流闸门（balancer.AdmitChannelGate）拿到的那张票
+	// （并发位 + RPM 滑动窗口名额 + TPM 估算输入名额）。票的**所有者就是 attempt 自己**：
+	// 准入在 attempt() 里做，收尾的 Release 也在那里 defer（成功/失败/取消/panic 都归还并发位）。
+	//
+	// 封口（Seal＝字节已出门，此后 RPM/TPM 名额不退）不在这里拍板，而是交给**实际发送层**：
+	// relayAttempt.sendRequest 在本地 URL/body/头/HTTP client 全部构造成功、紧贴真实 Do 之前
+	// 调 sealGateTicket()。所以准备/构建失败、发送前取消时票都没封口，Release 会按 seq 把
+	// RPM/TPM 预占精确退还（本地失败零用量）；真的派发出去（哪怕上游回 4xx/5xx/超时）才算一次。
+	//
+	// 竞速路径一 contender 一票：race.go 把每个 contender 自己那张票挂到它自己的 attempt 上，
+	// 封口同样落在实际发送层的同一个点。nil 表示渠道 ID 无效/闸门不接管（全部方法 nil 安全）。
+	gateTicket *balancer.GateAdmission
+
 	// modelMapped is set to true by applyModelMapping when channel.ModelMapping
 	// translated internalRequest.Model to an upstream name. Response transformers
 	// use this flag to restore the original client-visible name (ra.requestModel)
