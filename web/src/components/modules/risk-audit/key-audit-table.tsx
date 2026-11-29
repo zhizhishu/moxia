@@ -14,8 +14,9 @@ import { cn } from '@/lib/utils';
 // 「近 7 天审查 / 命中」两列要按 api_key_id 聚合拦截记录，后端还没有那个查询接口，
 // 所以先显示「—」并挂一句说明，不编数字。
 // 表格密度和用户页那张表一致：表头 40 高、单元格 px-3 py-3、行分隔线 border-border/70。
+// 手机（<768px）照用户页移动列表叠排：勾选 + 名称 / 所有者 + 上次使用 / 开关 + 阈值 / 统计在末尾。
 
-const inputCls = 'h-8 w-20 rounded-lg border border-input bg-background px-2 text-right text-xs tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring';
+const inputCls = 'h-8 w-20 rounded-lg border border-input bg-background px-2 text-right text-xs tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring max-sm:h-11';
 
 const th = 'h-10 px-3 text-left align-middle text-xs font-medium whitespace-nowrap text-muted-foreground';
 const td = 'px-3 py-3 align-middle';
@@ -57,6 +58,11 @@ function ThresholdCell({ apiKey, disabled, onCommit }: { apiKey: APIKey; disable
     );
 }
 
+/** 所有者：对不上用户名就按用户 id 显示，不编名字。 */
+function ownerLabel(apiKey: APIKey): string {
+    return apiKey.user_name || (apiKey.user_id ? `#${apiKey.user_id}` : '—');
+}
+
 export function KeyAuditTable({ keys, selected, onSelect, onSelectPage, onAudit, onThreshold, pendingKeyId }: {
     keys: APIKey[];
     selected: Set<number>;
@@ -71,71 +77,133 @@ export function KeyAuditTable({ keys, selected, onSelect, onSelectPage, onAudit,
     const [nowSec] = useState(() => Math.floor(Date.now() / 1000));
     const allSelected = keys.length > 0 && keys.every((apiKey) => selected.has(apiKey.id));
 
+    if (keys.length === 0) {
+        return <div className="px-3 py-12 text-center text-sm text-muted-foreground">{t('empty')}</div>;
+    }
+
     return (
-        <div className="w-full overflow-x-auto">
-            <table className="w-full min-w-[46rem] text-sm">
-                <thead>
-                    <tr className="border-b border-border/70">
-                        <th className={cn(th, 'w-[44px] pr-0')}>
-                            <Checkbox
-                                checked={allSelected}
-                                indeterminate={!allSelected && keys.some((apiKey) => selected.has(apiKey.id))}
-                                onChange={onSelectPage}
-                                label={t('selectAll')}
-                            />
-                        </th>
-                        <th className={th}>{t('key')}</th>
-                        <th className={cn(th, 'w-[116px]')}>{t('owner')}</th>
-                        <th className={cn(th, 'w-[80px]')}>{t('audit')}</th>
-                        <th className={cn(th, 'w-[132px]')}>{t('threshold')}</th>
-                        <th className={cn(th, 'w-[112px] text-right')}>{t('hits7d')}</th>
-                        <th className={cn(th, 'w-[92px] text-right')}>{t('hitCount')}</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {keys.length === 0 ? (
-                        <tr>
-                            <td colSpan={7} className="px-3 py-12 text-center text-sm text-muted-foreground">{t('empty')}</td>
+        <>
+            {/* 桌面：通栏表 */}
+            <div className="hidden w-full overflow-x-auto md:block">
+                <table className="w-full min-w-[46rem] text-sm">
+                    <thead>
+                        <tr className="border-b border-border/70">
+                            <th className={cn(th, 'w-[44px] pr-0')}>
+                                <Checkbox
+                                    checked={allSelected}
+                                    indeterminate={!allSelected && keys.some((apiKey) => selected.has(apiKey.id))}
+                                    onChange={onSelectPage}
+                                    label={t('selectAll')}
+                                />
+                            </th>
+                            <th className={th}>{t('key')}</th>
+                            <th className={cn(th, 'w-[116px]')}>{t('owner')}</th>
+                            <th className={cn(th, 'w-[80px]')}>{t('audit')}</th>
+                            <th className={cn(th, 'w-[132px]')}>{t('threshold')}</th>
+                            <th className={cn(th, 'w-[112px] text-right')}>{t('hits7d')}</th>
+                            <th className={cn(th, 'w-[92px] text-right')}>{t('hitCount')}</th>
                         </tr>
-                    ) : keys.map((apiKey) => {
+                    </thead>
+                    <tbody>
+                        {keys.map((apiKey) => {
+                            const on = apiKey.request_audit === true;
+                            return (
+                                <tr key={apiKey.id} className={cn('border-b border-border/70 transition-colors last:border-b-0 hover:bg-muted/30', selected.has(apiKey.id) && 'bg-primary/5')}>
+                                    <td className={cn(td, 'w-[44px] pr-0')}>
+                                        <Checkbox
+                                            checked={selected.has(apiKey.id)}
+                                            onChange={(next) => onSelect(apiKey.id, next)}
+                                            label={t('selectOne', { name: apiKey.name })}
+                                        />
+                                    </td>
+                                    <td className={cn(td, 'max-w-0')}>
+                                        <div className="truncate text-sm font-medium">{apiKey.name}</div>
+                                        <div className="truncate text-[11px] text-muted-foreground">
+                                            #{apiKey.id}
+                                            {' · '}
+                                            {apiKey.last_used_at ? t('lastUsed', { when: rel(apiKey.last_used_at, nowSec) }) : t('neverUsed')}
+                                        </div>
+                                    </td>
+                                    <td className={cn(td, 'truncate text-xs')}>{ownerLabel(apiKey)}</td>
+                                    <td className={td}>
+                                        <Switch
+                                            checked={on}
+                                            disabled={pendingKeyId === apiKey.id}
+                                            onCheckedChange={(next) => onAudit(apiKey, next)}
+                                            aria-label={`${on ? t('turnOff') : t('turnOn')} ${apiKey.name}`}
+                                        />
+                                    </td>
+                                    <td className={td}>
+                                        <ThresholdCell apiKey={apiKey} disabled={pendingKeyId === apiKey.id} onCommit={(threshold) => onThreshold(apiKey, threshold)} />
+                                    </td>
+                                    <td className={cn(td, 'text-right text-xs text-muted-foreground')} title={t('hitsUnavailable')}>—</td>
+                                    <td className={cn(td, 'text-right text-xs text-muted-foreground')} title={t('hitsUnavailable')}>—</td>
+                                </tr>
+                            );
+                        })}
+                    </tbody>
+                </table>
+            </div>
+
+            {/* 手机：一把 Key 一张卡（勾选 + 名称 / 所有者 + 上次使用 / 开关 + 阈值 / 统计在末尾） */}
+            <div className="p-3 md:hidden">
+                <div className="mb-2 flex items-center gap-2 text-xs text-muted-foreground">
+                    <Checkbox
+                        checked={allSelected}
+                        indeterminate={!allSelected && keys.some((apiKey) => selected.has(apiKey.id))}
+                        onChange={onSelectPage}
+                        label={t('selectAll')}
+                    />
+                    {t('selectAll')}
+                </div>
+                <div className="space-y-2.5">
+                    {keys.map((apiKey) => {
                         const on = apiKey.request_audit === true;
                         return (
-                            <tr key={apiKey.id} className={cn('border-b border-border/70 transition-colors last:border-b-0 hover:bg-muted/30', selected.has(apiKey.id) && 'bg-primary/5')}>
-                                <td className={cn(td, 'w-[44px] pr-0')}>
+                            <div
+                                key={apiKey.id}
+                                data-audit-key-card={apiKey.id}
+                                className={cn('rounded-2xl border border-border px-3 py-2.5', selected.has(apiKey.id) && 'border-primary/40 bg-primary/5')}
+                            >
+                                <div className="flex min-w-0 items-center gap-2">
                                     <Checkbox
                                         checked={selected.has(apiKey.id)}
                                         onChange={(next) => onSelect(apiKey.id, next)}
                                         label={t('selectOne', { name: apiKey.name })}
                                     />
-                                </td>
-                                <td className={cn(td, 'max-w-0')}>
-                                    <div className="truncate text-sm font-medium">{apiKey.name}</div>
-                                    <div className="truncate text-[11px] text-muted-foreground">
-                                        #{apiKey.id}
-                                        {' · '}
+                                    <span className="min-w-0 flex-1 truncate text-sm font-medium">{apiKey.name}</span>
+                                    <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">#{apiKey.id}</span>
+                                </div>
+                                <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                                    <span className="min-w-0 truncate">{t('owner')} {ownerLabel(apiKey)}</span>
+                                    <span aria-hidden>·</span>
+                                    <span className="shrink-0">
                                         {apiKey.last_used_at ? t('lastUsed', { when: rel(apiKey.last_used_at, nowSec) }) : t('neverUsed')}
-                                    </div>
-                                </td>
-                                <td className={cn(td, 'truncate text-xs')}>{apiKey.user_name || (apiKey.user_id ? `#${apiKey.user_id}` : '—')}</td>
-                                <td className={td}>
-                                    <Switch
-                                        checked={on}
-                                        disabled={pendingKeyId === apiKey.id}
-                                        onCheckedChange={(next) => onAudit(apiKey, next)}
-                                        aria-label={`${on ? t('turnOff') : t('turnOn')} ${apiKey.name}`}
-                                    />
-                                </td>
-                                <td className={td}>
+                                    </span>
+                                </div>
+                                <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                                    <label className="flex min-h-11 items-center">
+                                        <Switch
+                                            checked={on}
+                                            disabled={pendingKeyId === apiKey.id}
+                                            onCheckedChange={(next) => onAudit(apiKey, next)}
+                                            aria-label={`${on ? t('turnOff') : t('turnOn')} ${apiKey.name}`}
+                                        />
+                                    </label>
+                                    <span className="text-xs text-muted-foreground">{t('threshold')}</span>
                                     <ThresholdCell apiKey={apiKey} disabled={pendingKeyId === apiKey.id} onCommit={(threshold) => onThreshold(apiKey, threshold)} />
-                                </td>
-                                <td className={cn(td, 'text-right text-xs text-muted-foreground')} title={t('hitsUnavailable')}>—</td>
-                                <td className={cn(td, 'text-right text-xs text-muted-foreground')} title={t('hitsUnavailable')}>—</td>
-                            </tr>
+                                </div>
+                                <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted-foreground">
+                                    <span className="tabular-nums" title={t('hitsUnavailable')}>{t('hits7d')} —</span>
+                                    <span aria-hidden>·</span>
+                                    <span className="tabular-nums" title={t('hitsUnavailable')}>{t('hitCount')} —</span>
+                                </div>
+                            </div>
                         );
                     })}
-                </tbody>
-            </table>
-        </div>
+                </div>
+            </div>
+        </>
     );
 }
 

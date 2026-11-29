@@ -2879,7 +2879,7 @@
     "loadFailed": "读取周期限制失败。"
   },
   "riskAudit": {
-    "lead": "请求发往上游之前，先让决策模型读一遍正文前 24KB：命中规则就按动作拦下、或只记一条警告。审查失败一律放行并标「未审查」，不会因为审查把请求卡死。",
+    "lead": "选择审查模型、配置拦截规则，并查看 Key 和拦截记录。",
     "saved": "已保存",
     "saveFailed": "保存失败",
     "invalidConfig": "request_audit 设置不是合法 JSON（{error}），先修好这一项，下面的改动才存得进去。",
@@ -2916,7 +2916,7 @@
       "title": "规则",
       "desc": "一句判断指令交给决策模型打分，分数 ≥ 阈值就按动作处理",
       "new": "新建规则",
-      "empty": "还没有规则。新建一条，写清「什么样算命中」再保存。",
+      "empty": "暂无审查规则",
       "footer": "{n} 条规则 · {on} 条启用",
       "footerHint": "点任意一行改这一条，规则字段不手写 JSON",
       "footerTip": "每条规则独立打分，达到自己的阈值就按动作处理；多条同时命中时，拦截优先于只警告。",
@@ -2966,7 +2966,7 @@
       "batchDoneOn": "已开启 {n} 个 Key 的审查",
       "batchDoneOff": "已关闭 {n} 个 Key 的审查",
       "batchFailed": "有 {n} 个 Key 没改成，看日志或重试",
-      "empty": "还没有 Key"
+      "empty": "暂无 Key"
     },
     "records": {
       "title": "拦截记录",
@@ -2995,13 +2995,13 @@
     "cost": {
       "title": "审查费用",
       "desc": "审查调用本身也走渠道计费，按天和按 Key 折算",
-      "calls": "今天审查次数",
+      "calls": "调用次数",
       "callsSub": "等接口接上再显示平均 tokens",
-      "cost": "今天折算费用",
+      "cost": "今日费用",
       "costSub": "平台自担，不扣下游 Key",
-      "cost7d": "近 7 天费用",
+      "cost7d": "近 7 日",
       "cost7dSub": "等接口接上再显示日均",
-      "per1k": "每千次审查",
+      "per1k": "每千次",
       "per1kSub": "等接口接上再显示命中率",
       "retention": "保留期：原文 {text} 天、记录 {row} 天（在 request_audit 设置里改）",
       "colDate": "日期",
