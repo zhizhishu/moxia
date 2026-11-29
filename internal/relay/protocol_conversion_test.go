@@ -225,17 +225,19 @@ func TestCustomOpenAIChatChannelUsesConfiguredEndpointPath(t *testing.T) {
 			if err != nil {
 				t.Fatalf("list relay logs: %v", err)
 			}
-			var attempts []dbmodel.ChannelAttempt
+			var fresh []dbmodel.RelayLog
 			for _, entry := range logs {
-				if entry.ID <= sinceLogID {
-					continue
+				if entry.ID > sinceLogID {
+					fresh = append(fresh, entry)
 				}
-				attempts = append(attempts, entry.Attempts...)
 			}
-			if len(attempts) != 1 {
-				t.Fatalf("expected one audited attempt for channel %d, got %d", channel.ID, len(attempts))
+			if len(fresh) != 1 {
+				t.Fatalf("expected exactly one new audit log for this subtest, got %d", len(fresh))
 			}
-			if attempt := attempts[0]; attempt.ChannelID != channel.ID || attempt.UpstreamPath != tc.wantPath {
+			if len(fresh[0].Attempts) != 1 {
+				t.Fatalf("expected exactly one audited attempt in the new log, got %d", len(fresh[0].Attempts))
+			}
+			if attempt := fresh[0].Attempts[0]; attempt.ChannelID != channel.ID || attempt.UpstreamPath != tc.wantPath {
 				t.Fatalf("audited attempt = %+v, want channel %d path %q", attempt, channel.ID, tc.wantPath)
 			}
 		})
