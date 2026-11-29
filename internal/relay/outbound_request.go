@@ -104,6 +104,35 @@ type preparedOutboundAttempt struct {
 	bridgeImages                 bool
 }
 
+// outboundStreamDecision 记录这次出站「实际发给上游的 stream 形态」由谁决定（不是下游
+// 客户端的原始意图）。生产普通/竞速与检测准备共用这一个判定点，两边打到上游的流式形态
+// 因此同源。
+type outboundStreamDecision struct {
+	forceResponsesStream bool
+	forceAnthropicStream bool
+	stream               bool
+}
+
+// decideOutboundUpstreamStream 按本次 adapter 与渠道身份决定上游 stream，并把决定就地
+// 写回内部请求（transform 序列化读的就是它）。forceNonStreamUpstream 来自调用方：普通
+// 转发传自己的重试决定，检测准备传 shouldPreferAnthropicNonStreamUpstream 的口径。
+func (ra *relayAttempt) decideOutboundUpstreamStream(adapter model.Outbound, forceNonStreamUpstream bool) outboundStreamDecision {
+	decision := outboundStreamDecision{
+		forceResponsesStream: ra.shouldForceOpenAIResponsesStreamUpstream(adapter) && !forceNonStreamUpstream,
+		forceAnthropicStream: ra.shouldForceAnthropicStreamUpstream() && !forceNonStreamUpstream,
+	}
+	switch {
+	case decision.forceResponsesStream || decision.forceAnthropicStream:
+		stream := true
+		ra.internalRequest.Stream = &stream
+	case forceNonStreamUpstream:
+		stream := false
+		ra.internalRequest.Stream = &stream
+	}
+	decision.stream = ra.internalRequest.Stream != nil && *ra.internalRequest.Stream
+	return decision
+}
+
 // prepareOutboundAttempt runs after the caller's mapping and channel shaping. That
 // stage owns the initial protocol history bridges and is not repeated on same-key
 // retries. Here only the serialization pass is rolled back; attemptBase still owns
@@ -157,15 +186,9 @@ func (ra *relayAttempt) prepareOutboundAttempt(
 	} else {
 		forceNonStreamUpstream = ra.shouldPreferAnthropicNonStreamUpstream()
 	}
-	prepared.forceResponsesStreamUpstream = ra.shouldForceOpenAIResponsesStreamUpstream(adapter) && !forceNonStreamUpstream
-	prepared.forceAnthropicStreamUpstream = ra.shouldForceAnthropicStreamUpstream() && !forceNonStreamUpstream
-	if prepared.forceResponsesStreamUpstream || prepared.forceAnthropicStreamUpstream {
-		stream := true
-		req.Stream = &stream
-	} else if forceNonStreamUpstream {
-		stream := false
-		req.Stream = &stream
-	}
+	decision := ra.decideOutboundUpstreamStream(adapter, forceNonStreamUpstream)
+	prepared.forceResponsesStreamUpstream = decision.forceResponsesStream
+	prepared.forceAnthropicStreamUpstream = decision.forceAnthropicStream
 	if retry != nil && ra.shouldBridgeImageGenerationToImages() {
 		// The bridge owns its payload, including the prepared history; it uses the
 		// original downstream stream preference, not the adapter's upstream one.

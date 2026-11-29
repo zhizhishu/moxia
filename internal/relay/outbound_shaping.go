@@ -24,8 +24,18 @@ import (
 //
 // 覆盖范围 = 本函数体全部；不覆盖：ParamOverride（作用在出站 HTTP 请求体上，
 // 两边都在出站变换后各自调 relay.ApplyParamOverride——顺序同源）。
+//
+// 顺序固定为「先按渠道 model_mapping 解析模型，再做已解析模型的整形」：检测侧
+// （PrepareProbeOutbound）的上游模型由调用方选定，因此只进第二阶段
+// applyResolvedModelOutboundShaping——同一份整形实现，但绝不做二次映射。
 func (ra *relayAttempt) applyChannelOutboundShaping(updateInboundSetter bool) error {
 	ra.applyModelMapping()
+	return ra.applyResolvedModelOutboundShaping(updateInboundSetter)
+}
+
+// applyResolvedModelOutboundShaping 是上一条的第二阶段：模型名已经解析完（生产=刚做完
+// model_mapping，检测=调用方指定的上游模型），这里只落请求级形状，不再碰模型名。
+func (ra *relayAttempt) applyResolvedModelOutboundShaping(updateInboundSetter bool) error {
 	ra.internalRequest.TransformOptions.AnthropicAutoCacheControl = false
 	// Channel cloak mode "never" disables Claude identity simulation end to end:
 	// header defaults are already gated by shouldApplyChannelCloak; this flag carries
@@ -115,6 +125,18 @@ func ApplyChannelOutboundShaping(req *model.InternalLLMRequest, channel *dbmodel
 	if req == nil || channel == nil {
 		return nil
 	}
+	ra := &relayAttempt{
+		relayRequest: &relayRequest{c: syntheticClientContext(cliShaped), internalRequest: req, inboundType: inboundType},
+		channel:      channel,
+	}
+	return ra.applyChannelOutboundShaping(false)
+}
+
+// syntheticClientContext 造一个只承载「调用方形状」的合成下游上下文：条件推算与模型
+// 检测都没有真实客户端请求，但整形链要看调用方是不是 CLI 形状（clientIsCLIShaped 读
+// UA / Anthropic-Beta，codex 判定读 Originator 一族头）。cliShaped=false 时不带任何
+// CLI 头——那是合成请求的中性身份，真 CLI 永远不会长这样。
+func syntheticClientContext(cliShaped bool) *gin.Context {
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
 	hr := httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
@@ -122,11 +144,7 @@ func ApplyChannelOutboundShaping(req *model.InternalLLMRequest, channel *dbmodel
 		hr.Header.Set("User-Agent", "claude-cli/2.0.0 (external, cli)")
 	}
 	c.Request = hr
-	ra := &relayAttempt{
-		relayRequest: &relayRequest{c: c, internalRequest: req, inboundType: inboundType},
-		channel:      channel,
-	}
-	return ra.applyChannelOutboundShaping(false)
+	return c
 }
 
 // OutboundShapingSettingsSnapshot 读出 applyChannelOutboundShaping 调用树实际读取的
