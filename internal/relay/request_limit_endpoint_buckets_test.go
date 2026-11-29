@@ -183,3 +183,104 @@ func TestRequestLimitUnifiedTaskQueryUsesTheNoPlanBucket(t *testing.T) {
 		t.Fatalf("chat handler calls = %d, want 5", chatCalls)
 	}
 }
+
+// 返工（Fusion 预审 H3）：MJ 里绑定原任务的后续动作（放大 / 变换 / 弹窗 / 自定义 id）
+// 不重新选档，桶必须是固定的「无方案」桶。
+//
+// 老缺陷：这些提交在中间件里被当成选档端点，方案解析失败（写错方案头 / 没有默认方案）
+// 就走「不计数」分支；而它们在 relay 侧走的是钉扎路径（midjourneySubmitPinned），根本
+// 不调 selectRouteGroup，所以既不会被 403 拒绝，也不受限速 —— 桶满照样发上游、照样
+// 登记新任务。这里钉住修好后的口径：桶满 = 429 + 零上游调用 + 零新任务登记。
+func TestRequestLimitMidjourneyBoundSubmitUsesTheNoPlanBucket(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	ctx := setupRelayErrorDB(t)
+	resetMJMemory(t)
+	middleware.ResetRequestLimits()
+	t.Cleanup(middleware.ResetRequestLimits)
+
+	user := seedRequestLimitUser(t, ctx)
+	key := seedRequestLimitKey(t, ctx, user.ID, "sk-octopus-rl-h3-mj-bound")
+	// 无方案桶 1 个名额（全站默认）；方案桶 5 个。
+	setRequestLimitGate(t, 1)
+	seedRequestLimitPlan(t, ctx, user.ID, key.ID, "rl-h3-mj-bound-plan", 5)
+
+	upstream := newFakeMJ(t, func(w http.ResponseWriter, r *http.Request, call mjCall) {
+		if call.path == "/mj/submit/imagine" {
+			_, _ = w.Write([]byte(`{"code":1,"result":"origin-1"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"code":1,"result":"child-` + strings.TrimPrefix(call.path, "/mj/submit/") + `"}`))
+	})
+	createMJChannel(t, ctx, "rl-h3-mj-bound-channel", upstream.srv.URL, []string{"mj-bound-key"},
+		"mj_imagine,mj_upscale", 1, outbound.OutboundTypeOpenAIChat)
+
+	router := gin.New()
+	mj := router.Group("/mj")
+	mj.Use(middleware.APIKeyAuth())
+	mj.POST("/submit/imagine", func(c *gin.Context) { MidjourneySubmitHandler(c, MidjourneyModeImagine) })
+	mj.POST("/submit/change", func(c *gin.Context) { MidjourneySubmitHandler(c, MidjourneyModeChange) })
+
+	ownedTasks := func() int64 {
+		t.Helper()
+		_, total, err := op.MidjourneyTaskListOwned(ctx, op.TaskOwnerScope{TokenID: key.ID, UserID: user.ID}, op.TaskListWindow{})
+		if err != nil {
+			t.Fatalf("list midjourney tasks: %v", err)
+		}
+		return total
+	}
+	changeCalls := func() int {
+		n := 0
+		for _, call := range upstream.Calls() {
+			if call.path == "/mj/submit/change" {
+				n++
+			}
+		}
+		return n
+	}
+
+	// 原生提交：真选档，落方案桶（1/5），并登记 origin-1 的归属。
+	if rec := doRequestLimitEndpoint(t, router, http.MethodPost, "/mj/submit/imagine", key.APIKey, "", `{"prompt":"a cat"}`); rec.Code != http.StatusOK {
+		t.Fatalf("imagine must pass, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if got := ownedTasks(); got != 1 {
+		t.Fatalf("registered midjourney tasks = %d, want 1 (the original submit)", got)
+	}
+
+	// 后续动作第一发：无方案桶的唯一名额，允许，并登记子任务。
+	if rec := doRequestLimitEndpoint(t, router, http.MethodPost, "/mj/submit/change", key.APIKey, "",
+		`{"taskId":"origin-1","action":"UPSCALE","index":1}`); rec.Code != http.StatusOK {
+		t.Fatalf("the first bound follow-up must pass under the no-plan bucket, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if got := changeCalls(); got != 1 {
+		t.Fatalf("upstream follow-up calls = %d, want 1", got)
+	}
+	if got := ownedTasks(); got != 2 {
+		t.Fatalf("registered midjourney tasks = %d, want 2", got)
+	}
+
+	// 后续动作第二发：无方案桶满了 + 方案头写错（老缺陷在这里完全不计数、照发上游）。
+	rec := doRequestLimitEndpoint(t, router, http.MethodPost, "/mj/submit/change", key.APIKey, "no-such-plan",
+		`{"taskId":"origin-1","action":"UPSCALE","index":2}`)
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("a full no-plan bucket must reject the follow-up before any upstream call, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "no plan") {
+		t.Fatalf("the 429 must name the no-plan bucket, got %s", rec.Body.String())
+	}
+	if got := changeCalls(); got != 1 {
+		t.Fatalf("a limited follow-up must not reach the upstream, calls = %d", got)
+	}
+	if got := ownedTasks(); got != 2 {
+		t.Fatalf("a limited follow-up must not register a new task, tasks = %d", got)
+	}
+
+	// 方案桶一个名额都没被后续动作吃掉：还有 4 个（5 - 1 次 imagine）。
+	for i := 2; i <= 5; i++ {
+		if rec := doRequestLimitEndpoint(t, router, http.MethodPost, "/mj/submit/imagine", key.APIKey, "", `{"prompt":"a cat"}`); rec.Code != http.StatusOK {
+			t.Fatalf("imagine %d must pass under the plan bucket (5), got %d: %s", i, rec.Code, rec.Body.String())
+		}
+	}
+	if rec := doRequestLimitEndpoint(t, router, http.MethodPost, "/mj/submit/imagine", key.APIKey, "", `{"prompt":"a cat"}`); rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("the sixth imagine must be limited by the plan bucket, got %d: %s", rec.Code, rec.Body.String())
+	}
+}

@@ -1,6 +1,7 @@
 package relay
 
 import (
+	"context"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -11,6 +12,7 @@ import (
 	"github.com/zhizhishu/octopus/internal/op"
 	"github.com/zhizhishu/octopus/internal/transformer/outbound"
 	"github.com/zhizhishu/octopus/internal/utils/log"
+	"github.com/zhizhishu/octopus/internal/price"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 	"go.uber.org/zap/zaptest/observer"
@@ -266,5 +268,45 @@ func TestImagesUpstreamErrorEventIsRedactedForTheClient(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("the internal log must record the upstream error event (raw diagnostic is the only copy)")
+	}
+}
+
+// Fusion 四轮中危 2：1 MiB 以上的合法大图片事件必须完整下发（上限与读取器同为 32 MiB）。
+func TestImagesSSELargeLegitDataEventIsDelivered(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	ctx := setupRelayErrorDB(t)
+	t.Cleanup(func() { _ = op.RelayLogClear(context.Background(), nil) })
+	setIdleSetting(t, dbmodel.SettingKeyFirstTokenTimeOutDefault, "30")
+	setIdleSetting(t, dbmodel.SettingKeyRelayStreamDataTimeoutSec, "30")
+	setIdleSetting(t, dbmodel.SettingKeyRelayStreamKeepaliveSec, "0")
+
+	const modelName = "img-large-legit-model"
+	// 2 MiB 的合法 base64 载荷：旧 1 MiB 帧上限会误杀，32 MiB 下必须完整透传。
+	big := strings.Repeat("a", 2<<20)
+	upstream, _ := newFirstTokenUpstream(t, func(w http.ResponseWriter, _ *http.Request, _ int32) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte(`data: {"type":"image_generation.completed","data":[{"b64_json":"` + big + `"}]}` + "\n\n"))
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+	})
+	createPathTestChannel(t, ctx, "img-large-legit", outbound.OutboundTypeOpenAIChat, upstream.URL, modelName, nil)
+	price.SetLLMPrice(modelName, dbmodel.LLMPrice{PerCall: 0.5})
+	t.Cleanup(func() { price.SetLLMPrice(modelName, dbmodel.LLMPrice{}) })
+	user, err := op.UserCreate(dbmodel.UserCreateRequest{
+		Username: "img-large-legit-user", Password: "test-password-123",
+		Role: dbmodel.UserRoleUser, Status: dbmodel.UserStatusActive, Balance: 10,
+	}, ctx)
+	if err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+
+	rec, c := newPathTestGin(http.MethodPost, "/v1/images/generations",
+		`{"model":"`+modelName+`","prompt":"a cat","stream":true,"n":1,"response_format":"b64_json"}`)
+	c.Set("user_id", user.ID)
+	ImagesHandler("/images/generations", c)
+
+	if !strings.Contains(rec.Body.String(), big) {
+		t.Fatalf("a legit 2 MiB data event must be delivered in full, body len=%d", len(rec.Body.String()))
 	}
 }

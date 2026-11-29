@@ -16,6 +16,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/zhizhishu/octopus/internal/helper"
+	"github.com/zhizhishu/octopus/internal/server/middleware"
 	"github.com/zhizhishu/octopus/internal/model"
 	"github.com/zhizhishu/octopus/internal/op"
 	"github.com/zhizhishu/octopus/internal/relay/balancer"
@@ -613,12 +614,19 @@ func MidjourneySubmitHandler(c *gin.Context, mode string) {
 		writeMidjourneyError(c, http.StatusInternalServerError, "read_request_body_failed")
 		return
 	}
+	// 与限速中间件共用一次解析（Fusion 三轮高危 1）：限速层看过正文的直接复用它的
+	// 结果，两边对 taskId/分支的判定不可能再因为解码差异而分叉。
 	var payload map[string]any
-	dec := json.NewDecoder(reader)
-	dec.UseNumber()
-	if err := dec.Decode(&payload); err != nil || payload == nil {
-		writeMidjourneyError(c, http.StatusBadRequest, "bind_request_body_failed")
-		return
+	if cached, ok := c.Get(middleware.RequestLimitMidjourneyPayloadContextKey); ok {
+		payload, _ = cached.(map[string]any)
+	}
+	if payload == nil {
+		dec := json.NewDecoder(reader)
+		dec.UseNumber()
+		if err := dec.Decode(&payload); err != nil || payload == nil {
+			writeMidjourneyError(c, http.StatusBadRequest, "bind_request_body_failed")
+			return
+		}
 	}
 
 	plan, desc := planMidjourneySubmit(mode, payload)
