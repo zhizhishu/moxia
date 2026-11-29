@@ -277,6 +277,15 @@ function DialogBody({ apiKey, tab, onTabChange, users, plans, spentOf, onClose, 
                                                 ))}
                                         </div>
                                     )}
+                                    {/* 绑定模式：跟随主档 / 显式绑定。跟随模式是新建 Key 的默认，换主档时自动跟着换；
+                                        管理员一动手选方案就变成显式绑定，这里如实标出来，不再自称「跟随」。 */}
+                                    <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground" data-key-plan-follows={apiKey?.access_plan_follows_user ? 'true' : 'false'}>
+                                        {apiKey == null
+                                            ? <><Pill tone="outline">{t('planFollows')}</Pill><span>{t('planFollowsNewHint')}</span></>
+                                            : apiKey.access_plan_follows_user
+                                                ? <><Pill tone="pri">{t('planFollows')}</Pill><span>{t('planFollowsHint')}</span></>
+                                                : null}
+                                    </div>
                                 </section>
                             </div>
                         </div>
