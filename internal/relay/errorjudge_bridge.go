@@ -100,6 +100,24 @@ func failureEvidenceFromError(err error, statusCode int, upstreamAnswered bool, 
 		// 政策类失败不进熔断；它算不算渠道健康由裁判的通用规则决定。
 		ev.StreamError = true
 		ev.Message = upstreamBodySummary(failedTerm.payload)
+		// Fusion 四轮中危 3：嵌套 error 的 code/type/message 也要进裁判——
+		// 政策类失败（content_policy_violation 等）因此不进熔断。
+		var doc struct {
+			Response struct {
+				Error struct {
+					Code    string `json:"code"`
+					Type    string `json:"type"`
+					Message string `json:"message"`
+				} `json:"error"`
+			} `json:"response"`
+		}
+		if err := json.Unmarshal([]byte(failedTerm.payload), &doc); err == nil {
+			ev.Code = firstNonEmpty(normalizeErrorCode(doc.Response.Error.Code), ev.Code)
+			ev.Type = firstNonEmpty(doc.Response.Error.Type, ev.Type)
+			if doc.Response.Error.Message != "" {
+				ev.Message = upstreamBodySummary(doc.Response.Error.Message)
+			}
+		}
 	}
 	var localErr *localRelayError
 	if errors.As(err, &localErr) && localErr != nil {

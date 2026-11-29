@@ -1658,7 +1658,9 @@ type imagesSSEFrame struct {
 
 // imagesSSEFrameFlushBytes 是整帧缓冲的上限：正常一帧远小于它（一个 event + 一条 data）。
 // 上游若一直不发帧边界（空行），攒到上限就先写出去，绝不无限占内存。
-const imagesSSEFrameFlushBytes = 1 << 20
+// Fusion 四轮中危 2：整帧上限与读取器行上限同源（maxSSEEventSize，默认 32 MiB，
+// 合法大图片事件可达 10MB+，1 MiB 会误杀）。var 而非 const：跟随环境变量覆盖。
+var imagesSSEFrameFlushBytes = maxSSEEventSize
 
 // add 收一行原始 SSE 行（含行尾换行，原样保留），并按 SSE 规则更新帧内事件名与载荷。
 func (f *imagesSSEFrame) add(trimmed, line []byte) {
@@ -1971,6 +1973,9 @@ func proxySSEWithOptions(ctx context.Context, c *gin.Context, respUp *http.Respo
 			frame.reset()
 			return err
 		}
+		if frameMode && carriesPayload && responsesSSEFailedPayload(frame.event, frame.payload()) {
+			lines = sanitizeResponsesFailedFrameLines(lines, frame.payload(), options.ClientSafeSecrets)
+		}
 		frame.reset()
 		return emitLines(lines, carriesPayload)
 	}
@@ -2229,6 +2234,44 @@ func responsesIDFromPayload(payload []byte) string {
 		return strings.TrimSpace(envelope.Response.ID)
 	}
 	return ""
+}
+
+// sanitizeResponsesFailedFrameLines：response.failed 终态帧写出前，把嵌套 error.message
+// 换成 clientSafeUpstreamMessage 打码后的安全文案（Fusion 四轮高危 1）：终态帧本身必须透传
+// （客户端靠它知道生成失败），但上游塞进去的原文 message 不能泄密。输出压缩成单行 data，
+// event: 行保留，帧内注释行丢弃（终态帧里没有需要保真的注释语义）。
+func sanitizeResponsesFailedFrameLines(lines [][]byte, payload []byte, secrets []string) [][]byte {
+	var doc map[string]any
+	if err := json.Unmarshal(payload, &doc); err != nil {
+		return lines
+	}
+	response, ok := doc["response"].(map[string]any)
+	if !ok {
+		return lines
+	}
+	errObj, ok := response["error"].(map[string]any)
+	if !ok {
+		return lines
+	}
+	message, _ := errObj["message"].(string)
+	if strings.TrimSpace(message) == "" {
+		return lines
+	}
+	errObj["message"] = clientSafeUpstreamMessage(message, secrets...)
+	out, err := json.Marshal(doc)
+	if err != nil {
+		return lines
+	}
+	var rewritten [][]byte
+	for _, line := range lines {
+		trimmed := bytes.TrimRight(line, "\r\n")
+		if bytes.HasPrefix(trimmed, []byte("event:")) {
+			rewritten = append(rewritten, line)
+		}
+	}
+	rewritten = append(rewritten, append(append([]byte("data: "), out...), '\n'))
+	rewritten = append(rewritten, []byte("\n"))
+	return rewritten
 }
 
 // responsesSSEFailedPayload：终态里的失败态（response.failed）。incomplete 不算失败——
