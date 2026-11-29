@@ -1,7 +1,7 @@
 'use client';
 
-import { type Dispatch, type ReactNode, type SetStateAction, useEffect, useMemo, useRef, useState } from 'react';
-import { KeyRound, Loader2, MessageSquareText, GitBranch, Radio } from 'lucide-react';
+import { type Dispatch, type SetStateAction, useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronLeft, KeyRound, Loader2, MessageSquareText, GitBranch, Radio } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { ApiError } from '@/api/types';
 import { useAccessPlanList } from '@/api/endpoints/access-plan';
@@ -20,14 +20,13 @@ import { PageWrapper } from '@/components/common/PageWrapper';
 import { toast } from '@/components/common/Toast';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Seg } from '@/components/modules/user/components/ui-bits';
 import { useNavStore } from '../navbar/nav-store';
 import { cn } from '@/lib/utils';
 import { sortChannelsStable } from './prompt-rows';
 import { PromptIdentityBuilder } from './PromptIdentityBuilder';
 import { RedTeamLab } from './RedTeamLab';
 import { buildIdentityPreset, upsertIdentityPreset, type IdentityPresetMode } from './prompt-identity';
-import { PanelCardHead, RuleList } from './rule-list';
+import { RuleList } from './rule-list';
 import { RuleEditor, type ChannelOption, type PlanOption } from './rule-editor';
 import { MergePreview } from './merge-preview';
 import {
@@ -48,11 +47,8 @@ import {
 // 提示词页：管理员按「一条规则 = 一段文字 + 管哪些方案/渠道/模型 + 放在前面还是后面」
 // 管理；普通用户只看到由管理员统一管理的说明。命中与合并效果都以后端结果为准。
 //
-// 排版（ui-polish-1129-plan「提示词页」）：① 页头一句说明（标题由应用壳提供）
-// ② 一张主卡，卡顶左侧灰底分段「规则 N / 合并预览 / 破甲实验」，三个面板都看得见
-// ③ 规则面板：卡顶右侧搜索 + 描边「新建规则」，第二行是全部/已启用/已关闭，下面通栏表格
-// ④ 点一行弹居中弹窗编辑（与用户、Key 的编辑弹窗同一套外壳），快速模板只在「新建规则」里
-// ⑤ 合并预览 / 破甲实验沿用原组件，只把说明压到面板首行，不再有重复的「返回规则」条。
+// 排版（稿 03）：① 页顶一句话（标题由应用壳提供）② 一张白卡 ③ 卡顶一行（分段 tabs｜搜索｜
+// outline 小按钮 + 新建）④ 规则表格通栏，行点击弹居中弹窗（稿 04）编辑；快速模板收进「新建」弹窗。
 
 function apiErrorMessage(error: unknown): string | undefined {
     return (error as ApiError | undefined)?.message;
@@ -142,13 +138,17 @@ const BOTTOM_PAD = 'pb-[calc(7rem+env(safe-area-inset-bottom))] md:pb-4';
 
 type WorkspaceTab = 'rules' | 'preview' | 'redteam';
 
-/** 主卡：一张白卡 = 卡顶分段 + 本面板内容（三个面板同时挂载，只有显示的那个占位）。 */
-function PanelCard({ tabs, children }: { tabs: ReactNode; children: ReactNode }) {
+/** 预览 / 破甲实验面板顶上的一条：说清现在在哪，并能一键回规则表。 */
+function PanelBar({ title, hint, onBack }: { title: string; hint: string; onBack: () => void }) {
     return (
-        <section className="rounded-3xl border border-border bg-card">
-            <PanelCardHead tabs={tabs} />
-            {children}
-        </section>
+        <div className="flex flex-wrap items-center gap-2 px-1">
+            <Button type="button" variant="outline" size="sm" className="h-9 rounded-xl px-2.5" onClick={onBack}>
+                <ChevronLeft className="size-4" />
+                返回规则
+            </Button>
+            <span className="text-sm font-semibold">{title}</span>
+            <span className="min-w-0 truncate text-xs text-muted-foreground">{hint}</span>
+        </div>
     );
 }
 
@@ -200,59 +200,49 @@ function AdminPromptWorkspace() {
         setTab(next);
     };
 
-    // 卡顶那组分段三个面板共用；规则带条数（同用户页「全部 12」）。
-    const tabOptions: Array<{ value: WorkspaceTab; label: ReactNode }> = [
-        { value: 'rules', label: <>规则<span className="ml-1 text-xs tabular-nums text-muted-foreground">{rules.length}</span></> },
+    const tabs: Array<{ value: WorkspaceTab; label: string }> = [
+        { value: 'rules', label: '规则' },
         { value: 'preview', label: '合并预览' },
         { value: 'redteam', label: '破甲实验' },
     ];
-    const tabs = <Seg value={tab} options={tabOptions} onChange={switchTab} className="max-w-full" />;
+    // 面板顶上那行用同一个标签表，不另写一份文案。
+    const tabLabel = (value: WorkspaceTab) => tabs.find((item) => item.value === value)?.label ?? '';
+
+    const dataLoading = plansLoading || channelsLoading || rulesLoading;
 
     return (
-        <PageWrapper className={cn('flex h-full min-h-0 flex-col gap-4 overflow-y-auto overscroll-contain rounded-t-3xl px-1', BOTTOM_PAD)}>
-            {/* 页头一句说明：标题由应用壳给，这里只补一句这页在干什么 */}
-            <p className="px-2 text-sm leading-5 text-muted-foreground">按方案、渠道和模型，为发往上游的请求加提示词。</p>
-
-            <div className="flex min-w-0 flex-col gap-4">
-                {/* 三个面板常驻挂载：切面板、切条目都不丢未保存草稿。 */}
-                <div className="min-w-0" hidden={tab !== 'rules'}>
-                    <AdminRulesView
-                        tabs={tabs}
-                        rules={rules}
-                        rulesLoading={rulesLoading}
-                        dataLoading={plansLoading || channelsLoading || rulesLoading}
-                        drafts={drafts}
-                        setDrafts={setDrafts}
-                        selectedKey={selectedKey}
-                        setSelectedKey={setSelectedKey}
-                        onPreview={() => switchTab('preview')}
-                    />
-                </div>
-                <div className="min-w-0" hidden={tab !== 'preview'}>
-                    <PanelCard tabs={tabs}>
-                        {/* 说明在面板首行（merge-preview 里），这里只留容器留白 */}
-                        <div className="p-3 sm:p-4">
-                            <MergePreview plans={plans} channels={channels} loading={plansLoading || channelsLoading || rulesLoading} rulesVersion={rulesVersion} />
-                        </div>
-                    </PanelCard>
-                </div>
-                <div className="min-w-0" hidden={tab !== 'redteam'}>
-                    <PanelCard tabs={tabs}>
-                        <p className="px-3 pt-3 text-sm leading-5 text-muted-foreground sm:px-4">
-                            用自己的 Key 打一次真实请求，看管理员提示词有没有守住。这一步会真的计费，只在你勾选确认后才发。
-                        </p>
-                        <div className="p-3 sm:p-4">
-                            <RedTeamLab />
-                        </div>
-                    </PanelCard>
+        <div className="flex h-full min-h-0 flex-col">
+            {/* 三个面板常驻挂载：切面板、切条目都不丢未保存草稿。 */}
+            <div className="min-h-0 flex-1" hidden={tab !== 'rules'}>
+                <AdminRulesView
+                    rules={rules}
+                    rulesLoading={rulesLoading}
+                    dataLoading={dataLoading}
+                    drafts={drafts}
+                    setDrafts={setDrafts}
+                    selectedKey={selectedKey}
+                    setSelectedKey={setSelectedKey}
+                    onPreview={() => switchTab('preview')}
+                    onRedteam={() => switchTab('redteam')}
+                />
+            </div>
+            <div className="min-h-0 flex-1" hidden={tab !== 'preview'}>
+                <div className={cn('h-full min-h-0 space-y-4 overflow-y-auto overscroll-contain px-1', BOTTOM_PAD)}>
+                    <PanelBar title={tabLabel('preview')} hint="只在本地算：不发上游请求，也不会调用模型。" onBack={() => switchTab('rules')} />
+                    <MergePreview plans={plans} channels={channels} loading={dataLoading} rulesVersion={rulesVersion} />
                 </div>
             </div>
-        </PageWrapper>
+            <div className="min-h-0 flex-1" hidden={tab !== 'redteam'}>
+                <div className={cn('h-full min-h-0 space-y-4 overflow-y-auto overscroll-contain px-1', BOTTOM_PAD)}>
+                    <PanelBar title={tabLabel('redteam')} hint="用自己的 Key 打一次真实请求，看管理员提示词有没有守住。" onBack={() => switchTab('rules')} />
+                    <RedTeamLab />
+                </div>
+            </div>
+        </div>
     );
 }
 
 function AdminRulesView({
-    tabs,
     rules,
     rulesLoading,
     dataLoading,
@@ -261,8 +251,8 @@ function AdminRulesView({
     selectedKey,
     setSelectedKey,
     onPreview,
+    onRedteam,
 }: {
-    tabs: ReactNode;
     rules: PromptRule[];
     rulesLoading: boolean;
     dataLoading: boolean;
@@ -271,6 +261,7 @@ function AdminRulesView({
     selectedKey: string | null;
     setSelectedKey: (key: string | null) => void;
     onPreview: () => void;
+    onRedteam: () => void;
 }) {
     const { data: plans = [] } = useAccessPlanList();
     const { data: channelItems = [] } = useChannelList();
@@ -298,6 +289,7 @@ function AdminRulesView({
     const draft = selectedKey ? drafts[selectedKey] ?? null : null;
     const dirtyKeys = useMemo(() => new Set(dirtyRuleDraftKeys(drafts)), [drafts]);
     const dirtyCount = dirtyKeys.size;
+    const enabledCount = rules.filter((rule) => rule.enabled).length;
 
     const select = (key: string) => {
         if (key === selectedKey) return;
@@ -433,24 +425,28 @@ function AdminRulesView({
     };
 
     return (
-        <div className="flex min-w-0 flex-col gap-4">
+        <PageWrapper className={cn('h-full min-h-0 space-y-3 overflow-y-auto overscroll-contain rounded-t-3xl px-1', BOTTOM_PAD)}>
+            {/* ① 一句话：这一页在干什么 + 现在有多少条 */}
+            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                <p className="min-w-0 flex-1 text-sm text-muted-foreground">
+                    按方案、渠道、模型给请求加系统提示词。命中后按「放在前面 / 后面」拼进 system 消息，请求自带的提示词不会被删。点任意一行改这一条。
+                </p>
+                <span className="shrink-0 text-xs text-muted-foreground">{rules.length} 条规则 · {enabledCount} 条启用</span>
+            </div>
+
             {dirtyCount > 0 ? (
                 <p className="rounded-xl border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-sm">
                     有 {dirtyCount} 条规则的改动还没保存；在页内切面板、换条不会丢，离开这个页面前记得先点「保存」。
                 </p>
             ) : null}
 
-            {/* 一张白卡：卡顶（分段｜搜索｜新建规则）+ 状态筛选 + 通栏表格 + 底部一句话 */}
+            {/* ②③④ 一张白卡：顶行（tabs｜搜索｜按钮）+ 通栏表格 + 底部一句话 */}
             {dataLoading && !rulesLoading ? (
-                <section className="rounded-3xl border border-border bg-card">
-                    <PanelCardHead tabs={tabs} />
-                    <div className="flex justify-center py-16 text-muted-foreground">
-                        <Loader2 className="size-5 animate-spin" />
-                    </div>
+                <section className="flex justify-center rounded-3xl border border-border bg-card py-16 text-muted-foreground">
+                    <Loader2 className="size-5 animate-spin" />
                 </section>
             ) : (
                 <RuleList
-                    tabs={tabs}
                     rules={rules}
                     loading={rulesLoading}
                     selectedKey={selectedKey}
@@ -461,6 +457,8 @@ function AdminRulesView({
                     onToggle={toggleRule}
                     onMove={moveRule}
                     reorderPending={reorder.isPending}
+                    onPreview={onPreview}
+                    onRedteam={onRedteam}
                     planNames={planNames}
                     channelNames={channelNames}
                 />
@@ -507,7 +505,7 @@ function AdminRulesView({
                     onJumpToPreview={onPreview}
                 />
             ) : null}
-        </div>
+        </PageWrapper>
     );
 }
 

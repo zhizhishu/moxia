@@ -211,7 +211,7 @@ export function RuleDialog({ mode, rule, others, saving, onSave, onDelete, onClo
                     {problem ? <span role="alert" className="mt-2 inline-block text-xs font-medium text-destructive">{td(`problem.${problem}`)}</span> : null}
                 </div>
 
-                <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border bg-card px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:px-5 sm:pb-3">
+                <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border bg-card px-4 py-3 sm:px-5">
                     {mode === 'edit' ? (
                         <button
                             type="button"

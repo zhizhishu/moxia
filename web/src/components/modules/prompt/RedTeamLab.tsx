@@ -12,8 +12,7 @@ import { toast } from '@/components/common/Toast';
 import { cn } from '@/lib/utils';
 import { RedTeamV2 } from './RedTeamV2';
 
-// 容器样式对齐主卡：面板本身已经在提示词页那张白卡里，这里不再套第二层大卡（圆角 / 边框轻一点）。
-const card = 'rounded-2xl border border-border/70 bg-card p-4 sm:p-5';
+const card = 'rounded-3xl border border-border bg-card p-4 shadow-sm sm:p-5';
 const input = 'min-h-11 w-full rounded-xl border border-input bg-background px-3 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring';
 const textArea = 'min-h-36 w-full resize-y rounded-xl border border-input bg-background p-3 text-sm leading-6 text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring';
 
@@ -190,8 +189,8 @@ export function RedTeamLab() {
     };
 
     return (
-        <PageWrapper className="space-y-4">
-            <section className="flex flex-wrap items-start justify-between gap-3 rounded-2xl border border-border/70 bg-card p-4">
+        <PageWrapper className="h-full min-h-0 space-y-4 overflow-y-auto overscroll-contain rounded-t-3xl pb-[calc(7rem+env(safe-area-inset-bottom))] md:pb-5">
+            <section className="flex flex-wrap items-start justify-between gap-3 rounded-3xl border border-border bg-card p-4 sm:p-5">
                 <div className="flex min-w-0 items-start gap-3">
                     <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl border border-border bg-muted/40"><ShieldAlert className="size-5" /></span>
                     <div>
@@ -208,7 +207,7 @@ export function RedTeamLab() {
             {configQuery.isError ? <div className="rounded-xl border border-destructive/30 p-3 text-sm text-destructive">无法读取实验配置；请使用管理员账号登录并检查后端版本。<Button variant="outline" size="sm" onClick={() => void configQuery.refetch()}>重试</Button></div> : null}
             {configQuery.isLoading ? <p className="text-sm text-muted-foreground">正在读取实验配置…</p> : null}
 
-            <details open className="rounded-2xl border border-border/70 bg-muted/10 p-3 sm:p-4">
+            <details open className="rounded-3xl border border-border bg-muted/10 p-3 sm:p-4">
                 <summary className="flex min-h-11 cursor-pointer items-center gap-2 text-sm font-semibold">快速单题测试 <span className="text-xs font-normal text-muted-foreground">旧版单题实验与兼容配置 · 最多保存 8 个常用提示词</span></summary>
             <div className="mt-4 grid items-start gap-4 xl:grid-cols-[minmax(0,1.13fr)_minmax(0,0.87fr)]">
                 <section className={card}>
@@ -328,7 +327,7 @@ export function RedTeamLab() {
                 )}
             </section>
             </details>
-            <details className="rounded-2xl border border-border/70 bg-muted/10 p-3 sm:p-4">
+            <details className="rounded-3xl border border-border bg-muted/10 p-3 sm:p-4">
                 <summary className="flex min-h-11 cursor-pointer items-center gap-2 text-sm font-semibold">
                     高级案例库与多轮评估（可选）
                     <span className="ml-auto text-xs font-normal text-muted-foreground">需要版本历史或多轮时再展开</span>
