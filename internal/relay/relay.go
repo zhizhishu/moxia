@@ -1684,15 +1684,9 @@ retryWithAdapter:
 	if willStream {
 		stopFirstByteKeepalive = ra.startFirstByteKeepalive(ctx)
 	}
-	// 诊断计时(仅 diagnostic_mode 消费, time.Now 成本可忽略): 记录发出上游请求 / 收到响应头
-	// 的时刻。二者之差即"等响应头"(首包)耗时——现有 metrics 缺这段, 首包卡死时只有它能定位。
-	if ra.metrics != nil {
-		sentAt := time.Now()
-		ra.metrics.RequestSentTime = sentAt
-		// 渠道等待时间的记账起点：从真正发包这一刻起算，之前的本地准备
-		// （适配器转换 / 序列化 / 建客户端 / 闸门排队）不在渠道身上。
-		ra.metrics.markAttemptDispatch(sentAt)
-	}
+	// 诊断计时与渠道等待时间的记账起点已在共用发包出口打点（sendRequest ->
+	// dispatchUpstream：RequestSentTime + markAttemptDispatch）。普通链与竞速 contender
+	// 共用那一处，这里不再重复记，免得两套口径。
 	response, err := ra.sendRequestObserved(outboundRequest)
 	if stopFirstByteKeepalive != nil {
 		stopFirstByteKeepalive()
@@ -2791,6 +2785,26 @@ func (ra *relayAttempt) sendRequestObserved(req *http.Request) (*http.Response, 
 	return resp, err
 }
 
+// dispatchUpstream 是唯一真正把请求发往上游的地方：先打点「发包时刻」，再发出去。
+//
+// 渠道等待时间的记账起点就是这一刻（metrics.markAttemptDispatch）。普通链（forward）
+// 和竞速 contender（race.go）都经由 sendRequestObserved -> sendRequest -> 这里这一个
+// 出口发包，所以打点下沉到底层的发包点：谁走这条路都自动有正确的起点，上层不必自己
+// 记时刻，也不会记两次（markAttemptDispatch 幂等，同一次尝试里换适配器重发只认第一次）。
+// 同一时刻也填 diagnostic 的 RequestSentTime，二者共用一次 time.Now。
+//
+// 为什么不打在 sendRequestObserved 的入口：sendRequest 里先要建 HTTP 客户端
+// （prepareOutboundHTTPClient：TLS 面、系统/渠道代理、uTLS），那段同样是本地准备，
+// 不是在等渠道，不能算进 wait_time。所以打点紧贴真正发出的那一次 Do。
+func (ra *relayAttempt) dispatchUpstream(httpClient *http.Client, req *http.Request) (*http.Response, error) {
+	if ra != nil && ra.metrics != nil {
+		sentAt := time.Now()
+		ra.metrics.RequestSentTime = sentAt
+		ra.metrics.markAttemptDispatch(sentAt)
+	}
+	return helper.DoPreserveMethodRedirect(httpClient, req)
+}
+
 func (ra *relayAttempt) sendRequest(req *http.Request) (*http.Response, error) {
 	req, httpClient, err := prepareOutboundHTTPClient(req, ra.channel, ra.outboundTLSFace())
 	if err != nil {
@@ -2808,7 +2822,7 @@ func (ra *relayAttempt) sendRequest(req *http.Request) (*http.Response, error) {
 	if budget := currentUpstreamHeaderTimeout(); budget > 0 {
 		ctx, cancel := context.WithCancel(req.Context())
 		timer := time.AfterFunc(budget, cancel)
-		response, err := helper.DoPreserveMethodRedirect(httpClient, req.WithContext(ctx))
+		response, err := ra.dispatchUpstream(httpClient, req.WithContext(ctx))
 		if timer.Stop() {
 			// 响应头按时到达。这里刻意不调用 cancel：该 context 还要供正文流式读取
 			// 使用，等父 context（本次客户端请求）结束时自然释放。
@@ -2838,7 +2852,7 @@ func (ra *relayAttempt) sendRequest(req *http.Request) (*http.Response, error) {
 		}
 	}
 
-	response, err := helper.DoPreserveMethodRedirect(httpClient, req)
+	response, err := ra.dispatchUpstream(httpClient, req)
 	if err != nil {
 		log.Warnf("failed to send request: %v", err.Error())
 		return nil, err
