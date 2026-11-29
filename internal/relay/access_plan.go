@@ -149,12 +149,13 @@ func accessPlanHeader(c *gin.Context) string {
 // 两边就都不是调用方看到的那条上限。
 //
 // 没拿到（限速层没启用、调用方绕过 APIKeyAuth 直接调 handler，例如内部渠道测试）就按
-// 原样自己解析：与改造前逐字一致，不依赖中间件一定跑过。
+// 原样自己解析：与改造前逐字一致，不依赖中间件一定跑过。解析用**严格**口径
+// （op.AccessPlanSelectStrict）：请求的档不可用时回 403，不用站点默认档顶替。
 func resolveRequestAccessPlan(c *gin.Context, apiKeyID int) (*dbmodel.AccessPlan, error) {
 	if resolution, ok := middleware.AccessPlanResolutionOf(c); ok && resolution.APIKeyID == apiKeyID {
 		return resolution.Plan, resolution.Err
 	}
-	return op.AccessPlanSelect(apiKeyID, accessPlanHeader(c), c.Request.Context())
+	return op.AccessPlanSelectStrict(apiKeyID, accessPlanHeader(c), c.Request.Context())
 }
 
 // routeOriginPlanID 取这次请求「发源档」的 ID，供异步任务持久化（origin_plan_id）。

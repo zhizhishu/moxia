@@ -473,6 +473,65 @@ func AccessPlanSelect(apiKeyID int, headerPlan string, ctx context.Context) (*mo
 	return accessPlanDefault(ctx)
 }
 
+// AccessPlanSelectStrict 是**转发路径**的选档口径：请求的档（点名的方案头，或这把 Key 的
+// 主档）不可用就直接报错，绝不用站点默认档、也绝不拿这一档之外的任何档顶替。
+//
+// 与 AccessPlanSelect 的差别只有一处：那把 Key 自己的绑定全都不可用（档被停用，或主档失效后
+// 只剩待配置的绑定）时，AccessPlanSelect 会回落到站点默认档 —— 那是给「一把档停用别把整把
+// Key 的模型清单打死」留的兼容读路径口子；真正发请求时这个回落等于拿管理员没授权给这把 Key
+// 的档替它选路。这里一律拒绝（协议 403，且在所有上游调用之前）。
+//
+// 范围只限「Key 自己有绑定行」的档位化 Key。没有绑定行的 Key（老 Key、空绑定按主人主档只读
+// 推导、无主 Key 与内部直调 api_key_id <= 0）沿用 AccessPlanSelect 的存量口径：那条路径本来
+// 就没有「谁被授权了哪一档」可查，把它收窄成硬边界等于把所有未显式授权的存量请求打成 403。
+func AccessPlanSelectStrict(apiKeyID int, headerPlan string, ctx context.Context) (*model.AccessPlan, error) {
+	plan, err := AccessPlanSelect(apiKeyID, headerPlan, ctx)
+	if err != nil || apiKeyID <= 0 {
+		return plan, err
+	}
+	if normalizeAccessPlanSlug(headerPlan) != "" {
+		// 点名档：AccessPlanSelect 只认「Key 自己的绑定 ∩ 启用中的档」，本来就是严格的。
+		return plan, nil
+	}
+	own, ok := apiKeyAccessPlanCache.Get(apiKeyID)
+	if !ok || len(own) == 0 {
+		return plan, nil
+	}
+	// 无头请求要的就是主档：唯一标记默认的那一条。主档不可用（停用 / 待配置 / 歧义）一律拒绝。
+	requested, ok := strictMasterBinding(own)
+	if !ok {
+		return nil, fmt.Errorf("no access plan is available for this API key")
+	}
+	requestedPlan, ok := accessPlanCache.Get(requested.AccessPlanID)
+	if !ok || !requestedPlan.Enabled {
+		return nil, fmt.Errorf("access plan %d is not available for this API key", requested.AccessPlanID)
+	}
+	// 解析出来的不是请求的那一档 = 发生了顶替（站点默认 / 别的档），拒绝而不是照它选路。
+	if plan == nil || plan.ID != requestedPlan.ID {
+		return nil, fmt.Errorf("access plan %q is not available for this API key", requestedPlan.Slug)
+	}
+	return plan, nil
+}
+
+// strictMasterBinding 取这把 Key 的主档绑定：**唯一**标记默认的那一条。
+// 没有默认标记（主档待配置）或有多个默认（歧义）都算「没有主档」，调用方一律拒绝 ——
+// 不按 ID 顺序、不按站点默认猜一个顶上。
+func strictMasterBinding(bindings []model.APIKeyAccessPlan) (model.APIKeyAccessPlan, bool) {
+	master := model.APIKeyAccessPlan{}
+	found := false
+	for _, binding := range bindings {
+		if !binding.IsDefault {
+			continue
+		}
+		if found {
+			return model.APIKeyAccessPlan{}, false
+		}
+		master = binding
+		found = true
+	}
+	return master, found
+}
+
 func AccessPlanGroupForModel(plan *model.AccessPlan, requestModel string, ctx context.Context) (model.Group, *model.AccessRouteRule, bool, error) {
 	if plan == nil || plan.RouteProfile == nil {
 		return model.Group{}, nil, false, nil

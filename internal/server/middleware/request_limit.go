@@ -296,9 +296,13 @@ func AccessPlanResolutionOf(c *gin.Context) (AccessPlanResolution, bool) {
 }
 
 // requestLimitResolvePlanForRoute 按路由语义解析方案：只有选档路由才读方案头、调
-// op.AccessPlanSelect（与 relay.selectRouteGroup 同源：Key 绑定的默认方案 +
+// op.AccessPlanSelectStrict（与 relay.selectRouteGroup 同源：Key 绑定的主档 +
 // X-Octopus-Plan / 旧 X-Octopus-Group 头点名）。无方案语义的路由返回 (nil, nil)：
 // 固定落「无方案」桶，方案头在那些路由上没有语义，也不能拿它造桶（报告 R8/H3）。
+//
+// 这里用**严格**选档而不是 op.AccessPlanSelect：请求的档不可用时（档被停用、主档待配置）
+// 必须报错、让 relay 回 403，绝不能让站点默认档顶替一把档位化 Key 的请求。两边用同一个
+// 函数解析，限速计桶与实际选路拿到的才始终是同一档。
 //
 // 解析结果（含失败）写给同一请求的 relay 处理路径：解析失败不抢错误码，让 relay 自己回
 // 403/400（报告 R8「解析失败沿该路径既有语义拒绝」）。
@@ -316,7 +320,7 @@ func requestLimitResolvePlanForRoute(c *gin.Context, apiKeyID, ownerID int) (*mo
 		// 一旦按「解析失败不计数」放过去，它既不受限速约束、又照发上游并登记新任务。
 		return nil, nil
 	}
-	plan, err := op.AccessPlanSelect(apiKeyID, requestLimitHeaderPlan(c), c.Request.Context())
+	plan, err := op.AccessPlanSelectStrict(apiKeyID, requestLimitHeaderPlan(c), c.Request.Context())
 	planID := 0
 	if plan != nil {
 		planID = plan.ID
