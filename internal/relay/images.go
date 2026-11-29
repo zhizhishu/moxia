@@ -374,6 +374,12 @@ runIterator:
 			// 熔断/健康分口径跟随裁判（同主链）：先看裁判的 CountFailure，再用既有渠道健康
 			// 白名单收窄（客户端中断、确定性 4xx、半截流不过账），额外放行运维自定义规则。
 			// 「慢≠坏」：首字超时判定 CountFailure=false，慢渠道不再被图片请求拉进熔断。
+			//
+			// 口径边界（别读成「与主链一字不差」）：这里只消费裁判的 CountFailure / ShouldRetry /
+			// RuleID。applyErrorDecisionEffects 的强处置（EffectDisableKey 硬停 Key、
+			// EffectDisableChannel 停渠道）与 channel.DisableCircuitBreaker 这个按渠道的豁免
+			// 在图片链**没有**接上——今天仍是 base 的行为。要接属于产品取舍（一次图片错误
+			// 就硬停渠道/Key 的影响面），不在这一包里顺手改。
 			breakerCounted := decision.CountFailure && (shouldRecordBreakerFailure(recordStatusCode, fwdErr) || strings.HasPrefix(decision.RuleID, "custom."))
 			if breakerCounted {
 				retryAfter, _ := retryAfterFromError(fwdErr)
@@ -1566,6 +1572,11 @@ func proxySSEWithOptions(ctx context.Context, c *gin.Context, respUp *http.Respo
 			// 注释心跳不参与 usage/id 扫描，也不改 firstWrite/firstToken 计时。
 			if time.Since(lastWriteAt) >= keepaliveInterval {
 				if _, werr := c.Writer.Write(streamKeepaliveComment); werr != nil {
+					// 客户端已经断了：这条尝试按「已提交」收口（不要再拿下一个候选重复生图）。
+					// 第二返回值只是「写过字节」，判官读的是 recordDownstreamCommit 标记 ——
+					// 不在这里补一刀，committed 还是 false，收尾就会为一个死掉的下游再打一次上游
+					// （一次可计费的生图）。
+					recordDownstreamCommitIfSupported(metrics)
 					return completedScanner.Usage(), true, idScanner.ID(), werr
 				}
 				c.Writer.Flush()
@@ -1636,11 +1647,16 @@ func proxySSEWithOptions(ctx context.Context, c *gin.Context, respUp *http.Respo
 			}
 			c.Writer.Flush()
 			lastWriteAt = time.Now()
-			// 走到这里就是**真上游内容**已经落到下游（心跳注释不走这条分支，它们写在
-			// keepaliveC 里且不碰 firstWrite）：这就是图片链 DownstreamCommitted 的来源。
-			recordDownstreamCommitIfSupported(metrics)
+			// 「真上游内容」= 一条 data: 载荷行。注释（": ping"）、event: 名、空行都只是
+			// 协议外壳：上游先发它们再沉默，不该被当成「内容已经到客户端」（否则首字钟
+			// 被提前停掉、DownstreamCommitted 变 true，未提交首字超时就再也换不了候选）。
+			// 这跟主链 relay.go 的 wroteMeaningfulDownstream 是同一个口径。
+			lineCarriesPayload := bytes.HasPrefix(trimmed, []byte("data:"))
+			if lineCarriesPayload {
+				recordDownstreamCommitIfSupported(metrics)
+			}
 
-			if firstWrite {
+			if firstWrite && lineCarriesPayload {
 				if metrics != nil {
 					metrics.SetFirstTokenTime(time.Now())
 				}
