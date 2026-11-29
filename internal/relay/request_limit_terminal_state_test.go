@@ -237,6 +237,52 @@ func TestRequestLimitUsesRelayTerminalState(t *testing.T) {
 			},
 		},
 		{
+			// response.done 带 status=completed：这是真正的业务终态 —— 正常关闭收场就记成功。
+			// （上面 ws_normal_terminal 钉的是「只发 {"type":"response.done"}、没 status」的老写法，
+			// 缺省按 completed 算；这条钉的是显式 status 的解析。）
+			name:        "ws_response_done_completed",
+			wantSuccess: true,
+			run: func(t *testing.T, ctx context.Context, key dbmodel.APIKey) {
+				upstream := newFakeRealtimeUpstream(t, 0,
+					func(conn *websocket.Conn) {
+						_ = conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"session.created"}`))
+					},
+					func(conn *websocket.Conn, _ int, _ []byte) {
+						_ = conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.done","response":{"id":"resp_terminal_ok","object":"response","status":"completed"}}`))
+					})
+				runTerminalRealtimeCase(t, ctx, key, upstream, `{"type":"response.create"}`)
+			},
+		},
+		{
+			// 只收到 session.created（建立帧）就以 1000 正常关闭（M1 返工中危 2 反例①）：
+			// 握手 101、收过帧、正常关闭码三样都齐了，但一次 response.done 都没有 ——
+			// 名额归还、成功数不增。
+			name:        "ws_session_created_only",
+			wantSuccess: false,
+			run: func(t *testing.T, ctx context.Context, key dbmodel.APIKey) {
+				upstream := newFakeRealtimeUpstream(t, 0, func(conn *websocket.Conn) {
+					_ = conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"session.created","session":{"id":"sess_terminal_fixture"}}`))
+				}, nil)
+				runTerminalRealtimeCase(t, ctx, key, upstream, "")
+			},
+		},
+		{
+			// response.failed 之后以 1000 正常关闭（M1 返工中危 2 反例②）：正常关闭码只说明
+			// 双方收场干净，不说明业务成功 —— 名额归还、成功数不增。
+			name:        "ws_response_failed_then_normal_close",
+			wantSuccess: false,
+			run: func(t *testing.T, ctx context.Context, key dbmodel.APIKey) {
+				upstream := newFakeRealtimeUpstream(t, 0,
+					func(conn *websocket.Conn) {
+						_ = conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"session.created"}`))
+					},
+					func(conn *websocket.Conn, _ int, _ []byte) {
+						_ = conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.failed","response":{"id":"resp_terminal_fixture","object":"response","status":"failed","status_details":{"error":{"type":"server_error","message":"fixture response failed"}}}}`))
+					})
+				runTerminalRealtimeCase(t, ctx, key, upstream, `{"type":"response.create"}`)
+			},
+		},
+		{
 			// WebSocket 协议失败：握手 101 成功了，但对面没有关闭帧就消失 —— 按未完成归还。
 			name:        "ws_abnormal_close",
 			wantSuccess: false,
@@ -298,6 +344,38 @@ func TestRequestLimitUsesRelayTerminalState(t *testing.T) {
 			}
 		})
 	}
+}
+
+// runTerminalRealtimeCase 跑一次最小实时会话（M1 返工的实时用例共用）：建 raw-protocol 渠道 →
+// 真网关握手 → 读第一条上游帧（session.created）→ clientFrame 非空时再发一帧并读回上游的
+// 业务终态帧 → 用 1000 正常关闭收场 → 等 handler 返回（会话终态已经落账）。
+//
+// 调用方随后打探针就能看出这一发在「用户×方案」成功数上到底记没记。
+func runTerminalRealtimeCase(t *testing.T, ctx context.Context, key dbmodel.APIKey, upstream *fakeRealtimeUpstream, clientFrame string) {
+	t.Helper()
+	createRawProtocolGroup(t, ctx, upstream.srv.URL, GrokRealtimeDefaultModel, GrokRealtimeDefaultModel, "rt-terminal-key")
+	gw, settled := newTerminalRealtimeGateway(t)
+	client, resp, err := websocket.DefaultDialer.Dial(realtimeWSURL(gw, ""),
+		http.Header{"Authorization": []string{"Bearer " + key.APIKey}})
+	if err != nil {
+		t.Fatalf("dial gateway: %v (resp=%v)", err, resp)
+	}
+	_ = client.SetReadDeadline(time.Now().Add(3 * time.Second))
+	if _, _, err := client.ReadMessage(); err != nil {
+		t.Fatalf("client read session.created: %v", err)
+	}
+	if clientFrame != "" {
+		if err := client.WriteMessage(websocket.TextMessage, []byte(clientFrame)); err != nil {
+			t.Fatalf("client write: %v", err)
+		}
+		_ = client.SetReadDeadline(time.Now().Add(3 * time.Second))
+		if _, _, err := client.ReadMessage(); err != nil {
+			t.Fatalf("client read terminal frame: %v", err)
+		}
+	}
+	_ = client.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, "bye"), time.Now().Add(time.Second))
+	_ = client.Close()
+	waitTerminalRealtimeSettled(t, settled)
 }
 
 // newTerminalRealtimeGateway 起一个真 HTTP 服务（WebSocket 需要 Hijack）：/v1/realtime 挂真

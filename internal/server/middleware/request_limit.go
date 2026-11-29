@@ -103,7 +103,8 @@ import (
 //   - 结算一次：准入时先注册「按未完成归还」，handler 返回时结算 —— **WebSocket 与流式**
 //     端点由 relay 的终态记账（internal/relay 的 metrics.Save）报明确的成功／失败，没有
 //     明确终态就退回「最终 HTTP 状态 < 400」；流的 200 头、WebSocket 的 101 头一律不算成功
-//     （见 RequestLimitSettleTerminal）。
+//     （见 RequestLimitSettleTerminal）。兜底那一层先看客户端还在不在：请求上下文已取消
+//     （客户端中途断开）就按未完成归还，哪怕状态码写着 200（那可能是 gin 的默认 200）。
 //   - 成功 = 释放在途位 + 按**完成时刻**记一笔进滑窗；失败／取消／panic = 只释放在途位；
 //     重复结算幂等；总量标记在准入之后不退（总请求数就是「来过几次」）。
 //   - 在途位不属于任何窗口：运行中改窗口／上限不会抹掉在途状态，结算用的是准入时那条桶，
@@ -1017,11 +1018,13 @@ func (t *requestLimitTerminalState) settle(success bool) bool {
 	return true
 }
 
-// settleAuto 是 handler 返回时的兜底：已经结算过就什么都不做；否则按最终 HTTP 状态判
-// （<400 = 成功）。
+// settleAuto 是 handler 返回时的兜底：已经结算过就什么都不做（**明确终态优先**）；否则按
+// requestLimitAutoSucceeded 的口径判，只有真成功终态才记成功。
 //
 // 普通请求（非流式）的终态就是状态码，这条兜底足够；流式/实时会话的 200/101 头已经在
 // relay 那边由 RequestLimitSettleTerminal 提前结算，轮不到这里。
+// 这里绝不把「handler 正常返回」当成成功：走到这条兜底时多半没有明确终态，状态码是唯一
+// 依据 —— 而状态码自己也会撒谎（客户端取消时见 requestLimitAutoSucceeded）。
 func (t *requestLimitTerminalState) settleAuto(c *gin.Context) {
 	if t == nil || t.slot == nil {
 		return
@@ -1032,11 +1035,34 @@ func (t *requestLimitTerminalState) settleAuto(c *gin.Context) {
 	if settled {
 		return
 	}
-	success := false
-	if c != nil && c.Writer != nil && c.Writer.Status() < requestLimitSucceededMaxStatus {
-		success = true
+	t.settle(requestLimitAutoSucceeded(c))
+}
+
+// requestLimitAutoSucceeded 是兜底口径「这次算不算真成功终态」，两道关按顺序判：
+//
+//  1. 请求取消优先于状态码。客户端中途断开时 net/http 会取消请求上下文，而这条路径上的
+//     handler 往往一个字节都没写就返回 —— gin 的 ResponseWriter 初值就是 200，`Status()`
+//     读到的是那个默认 200，不是任何终态；已经写过 200 再断开（流式响应）也一样，头写出去
+//     只证明开始、不证明跑完。拿它当成功等于白送一个成功位，所以取消 = 只归还在途位。
+//  2. 否则才看最终 HTTP 状态 < 400。
+func requestLimitAutoSucceeded(c *gin.Context) bool {
+	if c == nil || c.Writer == nil {
+		return false
 	}
-	t.settle(success)
+	if requestCanceled(c) {
+		return false
+	}
+	return c.Writer.Status() < requestLimitSucceededMaxStatus
+}
+
+// requestCanceled 报告这条请求的客户端连接是否已经没了：请求上下文被取消（客户端断开）或
+// 超时。它是「取消」这件事在 gin 侧唯一可信的证据。
+func requestCanceled(c *gin.Context) bool {
+	if c == nil || c.Request == nil {
+		return false
+	}
+	ctx := c.Request.Context()
+	return ctx != nil && ctx.Err() != nil
 }
 
 // requestLimitTerminalStateOf 取出本次请求的终态状态（gin 上下文）。

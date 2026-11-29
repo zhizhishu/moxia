@@ -49,7 +49,13 @@ func requestLimitSuccessBucketMark(userID, planID int) (int64, bool) {
 
 // doRequestLimitSlotRequest 发一发最小请求（可在 goroutine 里用：不碰 testing.T）。
 func doRequestLimitSlotRequest(router *gin.Engine, secret string) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"m"}`))
+	return doRequestLimitSlotRequestWithContext(router, context.Background(), secret)
+}
+
+// doRequestLimitSlotRequestWithContext 同 doRequestLimitSlotRequest，但用调用方给的上下文：
+// 用例要在 handler 里把请求上下文取消掉（＝客户端中途断开），验兜底结算。
+func doRequestLimitSlotRequestWithContext(router *gin.Engine, ctx context.Context, secret string) *httptest.ResponseRecorder {
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"m"}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+secret)
 	rec := httptest.NewRecorder()
@@ -228,6 +234,67 @@ func TestRequestLimitSuccessSlotCompleteOnce(t *testing.T) {
 		}
 		if completed, inFlight, _ := requestLimitSuccessBucket(user.ID, planID.load()); completed != 0 || inFlight != 0 {
 			t.Fatalf("取消之后 = (completed %d, inFlight %d)，want (0, 0)", completed, inFlight)
+		}
+	})
+
+	t.Run("兜底口径：写了 200 后客户端取消不记成功", func(t *testing.T) {
+		ResetRequestLimits()
+		key := seedRequestLimitSlot(t, ctx, user, "rl-auto-cancel", "sk-octopus-rl-auto-cancel",
+			model.RequestLimitConfig{Enabled: true, WindowMinutes: 1, MaxRequests: 0, MaxSuccess: 1})
+		var planID requestLimitSlotPlanID
+		// 这条 handler 只走**兜底**结算（不调 RequestLimitSettleTerminalOf，也不写失败状态码）：
+		// 头已经写成 200、内容也吐了一半，然后客户端断开（请求上下文取消）。返工前这一发按
+		// 「状态 < 400」被记成成功；返工后必须只归还在途位、成功数不增。
+		reqCtx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		router := newRequestLimitSlotRouter(&planID, func(c *gin.Context) {
+			c.Status(http.StatusOK)
+			_, _ = c.Writer.WriteString("partial")
+			cancel()
+		})
+		rec := doRequestLimitSlotRequestWithContext(router, reqCtx, key.APIKey)
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "partial") {
+			t.Fatalf("取消请求 = %d（%s），want 200 且已写出内容", rec.Code, rec.Body.String())
+		}
+		if reqCtx.Err() == nil {
+			t.Fatal("前置条件不成立：请求上下文必须已经被取消")
+		}
+		if completed, inFlight, ok := requestLimitSuccessBucket(user.ID, planID.load()); !ok || completed != 0 || inFlight != 0 {
+			t.Fatalf("客户端取消之后 = (completed %d, inFlight %d, ok %t)，want (0, 0, true)：名额归还、成功数不增", completed, inFlight, ok)
+		}
+		// 名额真的还回来了：下一条普通请求进门并记一笔成功。
+		plain := newRequestLimitSlotRouter(&planID, func(c *gin.Context) { c.Status(http.StatusOK) })
+		if rec := doRequestLimitSlotRequest(plain, key.APIKey); rec.Code != http.StatusOK {
+			t.Fatalf("取消之后的下一条 = %d，want 200: %s", rec.Code, rec.Body.String())
+		}
+		if completed, inFlight, _ := requestLimitSuccessBucket(user.ID, planID.load()); completed != 1 || inFlight != 0 {
+			t.Fatalf("取消之后正常的一条 = (completed %d, inFlight %d)，want (1, 0)", completed, inFlight)
+		}
+	})
+
+	t.Run("兜底口径：断开且一个字没写（默认 200）不记成功", func(t *testing.T) {
+		ResetRequestLimits()
+		key := seedRequestLimitSlot(t, ctx, user, "rl-auto-cancel-default", "sk-octopus-rl-auto-cancel-default",
+			model.RequestLimitConfig{Enabled: true, WindowMinutes: 1, MaxRequests: 0, MaxSuccess: 1})
+		var planID requestLimitSlotPlanID
+		// 断得更早：一个字节都没写就返回。gin 的 ResponseWriter 初值就是 200，
+		// 拿 Status() 当终态就是白送一个成功位。
+		reqCtx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		router := newRequestLimitSlotRouter(&planID, func(c *gin.Context) { cancel() })
+		rec := doRequestLimitSlotRequestWithContext(router, reqCtx, key.APIKey)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("取消请求 = %d，want 200（gin 默认写出的状态）", rec.Code)
+		}
+		if completed, inFlight, ok := requestLimitSuccessBucket(user.ID, planID.load()); !ok || completed != 0 || inFlight != 0 {
+			t.Fatalf("断连且未写状态之后 = (completed %d, inFlight %d, ok %t)，want (0, 0, true)：名额归还、成功数不增", completed, inFlight, ok)
+		}
+		plain := newRequestLimitSlotRouter(&planID, func(c *gin.Context) { c.Status(http.StatusOK) })
+		if rec := doRequestLimitSlotRequest(plain, key.APIKey); rec.Code != http.StatusOK {
+			t.Fatalf("断连之后的下一条 = %d，want 200: %s", rec.Code, rec.Body.String())
+		}
+		if completed, inFlight, _ := requestLimitSuccessBucket(user.ID, planID.load()); completed != 1 || inFlight != 0 {
+			t.Fatalf("断连之后正常的一条 = (completed %d, inFlight %d)，want (1, 0)", completed, inFlight)
 		}
 	})
 
