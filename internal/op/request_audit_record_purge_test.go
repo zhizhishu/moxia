@@ -145,7 +145,7 @@ func TestRequestAuditRecordTextPurgeIsIdempotentOnEmptySample(t *testing.T) {
 func TestRequestAuditRecordPurgeUsesDefaultRetentionWhenUnset(t *testing.T) {
 	ctx := setupAuditQueueTest(t)
 
-	cfg, err := requestaudit.ParseConfig(`{"enabled":true,"channel_id":68,"rules":[]}`)
+	cfg, err := requestaudit.ParseConfig(`{"enabled":true,"channel_id":68,"model":"test-audit-model","rules":[]}`)
 	if err != nil {
 		t.Fatalf("parse config without retention fields: %v", err)
 	}

@@ -2,6 +2,7 @@ package requestaudit
 
 import (
 	"bytes"
+	"errors"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -52,10 +53,10 @@ func NewChannelDecisionsCaller(resolve ChannelResolver) DecisionsCaller {
 		for i, q := range questions {
 			payload.Questions[i] = decisionsQuestion{ID: q.RuleID, Type: "predicate", Text: q.Query}
 		}
-		// pack-1128 审查 P3：默认 model 必须在 marshal 之前补上，否则 "gpt-6-luna"
-		// 永远进不了 body（原先 marshal 后补，补了个寂寞）。
+		// 无默认兜底（用户 11-28 14:21）：模型为空 = 配置未选齐，直接报错按未审查处理，
+		// 绝不回落隐藏默认（原 gpt-6-luna 兜底已按用户拍板删除）。
 		if payload.Model == "" {
-			payload.Model = "gpt-6-luna"
+			return nil, errors.New("request audit model is required")
 		}
 		raw, err := json.Marshal(payload)
 		if err != nil {
