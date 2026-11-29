@@ -140,6 +140,24 @@ func TestChatOutboundGLMDisablesThinkingForMinimalEffort(t *testing.T) {
 	}
 }
 
+func TestChatOutboundGLMDisablesThinkingForNoneEffort(t *testing.T) {
+	// 检测探针固定发 "none"（relay_sender probeGLMThinkingModel），与 minimal
+	// 同走 glmDisablesThinking，但单独钉住：检测链路就押在这条线上。
+	payload := chatRequestBody(t, &model.InternalLLMRequest{
+		Model:           "glm-4.5",
+		ReasoningEffort: "none",
+		Messages:        userMessages(),
+	})
+
+	typ, ok := thinkingType(t, payload)
+	if !ok {
+		t.Fatalf("expected thinking field for none effort, got %#v", payload)
+	}
+	if typ != "disabled" {
+		t.Fatalf("expected thinking type disabled for none effort, got %q", typ)
+	}
+}
+
 func TestChatOutboundGLMDoesNotOverrideClientThinking(t *testing.T) {
 	payload := chatRequestBody(t, &model.InternalLLMRequest{
 		Model:           "glm-4.6",

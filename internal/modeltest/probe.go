@@ -351,6 +351,13 @@ func ProbeResponseFrom(resp *transformermodel.InternalLLMResponse) modelverify.R
 			out.FinishReason = *choice.FinishReason
 		}
 	}
+	// 智谱 GLM 类上游默认开思考时正文可能为空、内容全在 reasoning_content。
+	// 行为探针只读 Content（system_prompt_probe 等），读不到就等于静默采空
+	// 样本。content 空时回落 reasoning_content（与 new-api openai_request.go
+	// 的读法同口径）；ReasoningContent 字段本身保持原样，签名探针不受影响。
+	if out.Content == "" && out.ReasoningContent != "" {
+		out.Content = out.ReasoningContent
+	}
 	if resp.Usage != nil {
 		out.Usage = modelverify.Usage{
 			Prompt:     int(resp.Usage.PromptTokens),
