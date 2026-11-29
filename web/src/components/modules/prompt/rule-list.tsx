@@ -28,6 +28,9 @@ const TAG_STYLES: Record<string, string> = {
     audience: 'bg-amber-500/10 text-amber-700 dark:text-amber-300',
 };
 
+/** 全覆盖作用范围的标签文案：这些合成灰字，不高亮（Hark 11-28 12:30）。 */
+const SCOPE_ALL_LABELS = new Set(['所有方案', '所有渠道', '所有模型', '所有用户']);
+
 /** updated_at 是 RFC3339 字符串；解析不了就当作「—」，不编一个时间出来。 */
 export function promptRuleUpdatedUnix(rule: PromptRule): number {
     const ts = rule.updated_at ? new Date(rule.updated_at).getTime() : NaN;
@@ -161,12 +164,21 @@ function RuleRow({ rule, selected, hasDraft, canMoveUp, canMoveDown, moveDisable
             <td className={td}>
                 <Pill className="font-normal">{rule.position === 'after' ? '后面' : '前面'}</Pill>
             </td>
-            <td className={td}>
-                <div className="flex flex-wrap gap-1">
+            <td className={cn(td, 'max-w-[18rem]')}>
+                {/* Hark 11-28 12:30：标签一个个竖排把行撑太高。改成横向可换行的小标签，
+                    「所有方案/所有渠道/所有模型/所有用户」这类全覆盖项合成灰字不高亮，
+                    只有真正收窄范围的（具体方案/渠道/模型、仅管理员、没选方案的 Key）用高亮。 */}
+                <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
                     {tags.map((tag) => (
-                        <span key={`${tag.kind}-${tag.label}`} title={tag.title} className={cn('rounded-lg px-1.5 py-0.5 text-[11px] font-semibold', TAG_STYLES[tag.kind])}>
-                            {tag.label}
-                        </span>
+                        SCOPE_ALL_LABELS.has(tag.label) ? (
+                            <span key={`${tag.kind}-${tag.label}`} title={tag.title} className="text-xs text-muted-foreground">
+                                {tag.label}
+                            </span>
+                        ) : (
+                            <span key={`${tag.kind}-${tag.label}`} title={tag.title} className={cn('rounded-lg px-1.5 py-0.5 text-[11px] font-semibold whitespace-normal', TAG_STYLES[tag.kind])}>
+                                {tag.label}
+                            </span>
+                        )
                     ))}
                 </div>
             </td>
@@ -369,6 +381,8 @@ export function RuleList({
                 tabs={tabs}
                 actions={(
                     <>
+                        {/* Hark 11-28 12:30：状态筛选与工具行同一排（搜索框左边），不再单独占一行。 */}
+                        <SegTabs value={status} onChange={setStatus} counts={counts} />
                         <label className="relative min-w-0 max-sm:w-full sm:w-56">
                             <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
                             <input
@@ -395,7 +409,6 @@ export function RuleList({
                         </button>
                     </>
                 )}
-                second={<SegTabs value={status} onChange={setStatus} counts={counts} />}
             />
 
             {loading ? (

@@ -211,7 +211,7 @@ function AdminPromptWorkspace() {
     return (
         <PageWrapper className={cn('flex h-full min-h-0 flex-col gap-4 overflow-y-auto overscroll-contain rounded-t-3xl px-1', BOTTOM_PAD)}>
             {/* 页头一句说明：标题由应用壳给，这里只补一句这页在干什么 */}
-            <p className="text-sm leading-5 text-muted-foreground">按方案、渠道和模型，为发往上游的请求加提示词。</p>
+            <p className="px-2 text-sm leading-5 text-muted-foreground">按方案、渠道和模型，为发往上游的请求加提示词。</p>
 
             <div className="flex min-w-0 flex-col gap-4">
                 {/* 三个面板常驻挂载：切面板、切条目都不丢未保存草稿。 */}
