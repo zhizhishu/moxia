@@ -619,8 +619,9 @@ func writeVideoReadGateRejected(c *gin.Context) {
 // record task ownership) before writing it downstream. It reuses the shared
 // image/raw helpers for auth headers and the channel HTTP client.
 // bodyLog 非 nil 时（视频创建）记录真实出站请求体快照；轮询是无 body 的 GET，传 nil。
-// gate 是最多一张的渠道闸门票：视频创建路径把调用方持有的票传进来，封口点就在这里、
-// 紧贴真实 Do（sealGateAdmissionBeforeSend）；任务状态查询这类没有票的路径不传，等价于 nil。
+// gate 是最多一张的渠道闸门票：视频创建与客户端状态查询都把调用方持有的票传进来，
+// 封口点就在这里、紧贴真实 Do（sealGateAdmissionBeforeSend）。U4 §3 之后已没有「远端读取
+// 不带票」的调用点；参数仍保持可选（不传等价于 nil），只查本地库的路径与单测不需要造票。
 func videoForward(ctx context.Context, c *gin.Context, method, upstreamPath string, payload map[string]any, actualModel string, channel *model.Channel, channelKey string, bodyLog *upstreamBodyLog, gate ...*balancer.GateAdmission) (int, []byte, string, error) {
 	targetURL, err := openAIUpstreamURL(channel, upstreamPath)
 	if err != nil {
