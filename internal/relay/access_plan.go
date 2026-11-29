@@ -166,6 +166,18 @@ func resolveRequestAccessPlan(c *gin.Context, apiKeyID int) (*dbmodel.AccessPlan
 // pool held a healthy redundant channel (a single flaky upstream then took the model
 // fully down). This mirrors the selection-time behaviour in selectRouteGroup, which
 // already falls through to the pool for any non-"none" mode. Only "none" opts out.
+// routeOriginPlanID 取这次请求「发源档」的 ID，供异步任务持久化（origin_plan_id）。
+//
+// 只有方案真的是 Key 显式持有、候选池被它钉住（PlanMembersOnly）时才有可靠来源：兜底推导出来的
+// 档（空绑定 → 主人主档 / 站点默认）不是管理员给的范围，记下来只会让后续轮询/放大按一个从没
+// 约束过路由的档去拒绝。那种情况记 0 = 无可靠来源，与存量任务同一口径。
+func routeOriginPlanID(routeResult routeGroupResult) int {
+	if !routeResult.PlanMembersOnly || routeResult.AccessPlan == nil {
+		return 0
+	}
+	return routeResult.AccessPlan.ID
+}
+
 func shouldReturnToOriginalGroup(routeResult routeGroupResult, alreadyTried bool) bool {
 	// 档内回退永不跨档：显式持有的档失败后，模型池里的档外渠道一次都不许试——
 	// 否则「VIP 的请求只在 VIP 成员里跑」这条边界被一次失败的回退直接绕过去。

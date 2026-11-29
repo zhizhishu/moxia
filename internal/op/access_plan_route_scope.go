@@ -68,15 +68,23 @@ func AccessPlanExplicitlyHeldByKey(apiKeyID, planID int, ctx context.Context) (b
 	return ok, nil
 }
 
-// AccessPlanHasChannelMember 报告某渠道是不是这一档的显式成员（(plan_id, channel_id) 一行）。
-// 任务来源校验（后续出站是否还落在原档）与同步同口径：成员表是唯一真值。
-func AccessPlanHasChannelMember(planID, channelID int, ctx context.Context) (bool, error) {
+// AccessPlanOriginChannelAllowed 报告某渠道是否还能作为「发源档 = planID」的任务的出站渠道。
+//
+// 返回值：allowed = 允许；enforce = 这一档到底有没有成员配置。
+//   - enforce=false（这一档一条成员都没勾）: 不拿空成员表当拒绝理由 —— 存量方案与升级瞬间
+//     的在途任务不该因为管理员还没逐档确认成员就集体失败（上线口径：先核对成员清单、排空不可
+//     追溯的存量任务，而不是反向把存量当成违规）；
+//   - enforce=true: 成员表就是这一档的授权真值，不在表里的渠道不允许再替这一档出站。
+func AccessPlanOriginChannelAllowed(planID, channelID int, ctx context.Context) (bool, bool, error) {
 	if planID <= 0 || channelID <= 0 {
-		return false, nil
+		return false, false, nil
 	}
 	members, err := accessPlanMemberChannelIDsTx(db.GetDB().WithContext(ctx), planID)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
-	return members[channelID], nil
+	if len(members) == 0 {
+		return true, false, nil
+	}
+	return members[channelID], true, nil
 }
