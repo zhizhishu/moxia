@@ -2797,7 +2797,11 @@ func (ra *relayAttempt) sendRequestObserved(req *http.Request) (*http.Response, 
 // （prepareOutboundHTTPClient：TLS 面、系统/渠道代理、uTLS），那段同样是本地准备，
 // 不是在等渠道，不能算进 wait_time。所以打点紧贴真正发出的那一次 Do。
 func (ra *relayAttempt) dispatchUpstream(httpClient *http.Client, req *http.Request) (*http.Response, error) {
-	if ra != nil && ra.metrics != nil {
+	// metrics 是嵌入的 *relayRequest 上的字段：relayRequest 为 nil 时读 ra.metrics 本身
+	// 就是一次空指针解引用 —— 连 `ra.metrics != nil` 这个判空写法都会崩（envelope-only
+	// 的探针 / 单测夹具只建 attempt、不建 relayRequest，见 upstream_header_timeout_test.go）。
+	// 所以先挡 relayRequest，再挡 metrics；生产路径三处构造都带了 relayRequest，不受影响。
+	if ra != nil && ra.relayRequest != nil && ra.metrics != nil {
 		sentAt := time.Now()
 		ra.metrics.RequestSentTime = sentAt
 		ra.metrics.markAttemptDispatch(sentAt)
