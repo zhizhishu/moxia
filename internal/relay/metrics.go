@@ -63,6 +63,8 @@ type RelayMetrics struct {
 	// attemptDispatchAt 是本次尝试「真的把请求发往上游」的时刻，渠道等待时间的记账
 	// 起点。AttemptSpan 从 StartAttempt 就起表，那时还在做本地准备（适配器转换、
 	// 序列化、建 HTTP 客户端、硬限流闸门）——那段没有等上游，不属于渠道 wait_time。
+	// 打点位置只有一个：底层发包出口 relayAttempt.dispatchUpstream（普通链 forward 与
+	// 竞速 contender 共用，见 race.go），上层不再自己记时刻。
 	// 每次 attempt 开始时清空（resetAttemptDispatch），同一次尝试里换适配器重发
 	// 只认第一次（markAttemptDispatch 幂等）。零值 = 这次尝试没发出过请求。
 	attemptDispatchAt time.Time
