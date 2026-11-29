@@ -1195,6 +1195,11 @@ func rawProtocolAttempt(
 			ScanAllData:             true,
 			CaptureResponsesID:      isResponsesCompactRawProtocol(options),
 			StopOnResponsesTerminal: isResponsesCompactRawProtocol(options),
+			// Fusion 预审第 4 条（用户 11-28 15:32）：raw 共用同一读取器，上游错误帧
+			// （含无 event:error 的多行错误 JSON）也必须按完整帧识别，客户端只拿到
+			// clientSafeUpstreamMessage 打码后的一句，原文只进内部日志。
+			RedactUpstreamErrorEvents: true,
+			ClientSafeSecrets:         attemptSecretValues(channel, channelKey),
 		})
 		// Report "committed" for failover suppression only when REAL upstream content was
 		// forwarded (first token seen — set at the first upstream data line, never by a
