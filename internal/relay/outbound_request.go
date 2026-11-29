@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"slices"
 
+	"github.com/zhizhishu/octopus/internal/client"
+	"github.com/zhizhishu/octopus/internal/helper"
 	dbmodel "github.com/zhizhishu/octopus/internal/model"
 	"github.com/zhizhishu/octopus/internal/transformer/model"
 	"github.com/zhizhishu/octopus/internal/transformer/outbound"
@@ -209,4 +211,16 @@ func (ra *relayAttempt) prepareOutboundAttempt(
 	ra.copyHeaders(outboundRequest)
 	prepared.request = outboundRequest
 	return prepared, nil
+}
+
+// prepareOutboundHTTPClient preserves the final wire header casing and applies
+// the attempt's TLS face before selecting the direct or proxied client. The
+// caller supplies an empty face for embeddings and other non-CLI traffic.
+func prepareOutboundHTTPClient(req *http.Request, channel *dbmodel.Channel, tlsFace string) (*http.Request, *http.Client, error) {
+	lowercaseAnthropicCLIHeaderNames(req.Header)
+	if tlsFace != "" {
+		req = req.WithContext(client.WithTLSFace(req.Context(), tlsFace))
+	}
+	httpClient, err := helper.ChannelHttpClientContext(req.Context(), channel)
+	return req, httpClient, err
 }

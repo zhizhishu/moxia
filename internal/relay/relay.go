@@ -19,7 +19,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/tmaxmax/go-sse"
-	"github.com/zhizhishu/octopus/internal/client"
 	"github.com/zhizhishu/octopus/internal/helper"
 	dbmodel "github.com/zhizhishu/octopus/internal/model"
 	"github.com/zhizhishu/octopus/internal/op"
@@ -2734,20 +2733,7 @@ func (ra *relayAttempt) sendRequestObserved(req *http.Request) (*http.Response, 
 }
 
 func (ra *relayAttempt) sendRequest(req *http.Request) (*http.Response, error) {
-	lowercaseAnthropicCLIHeaderNames(req.Header)
-	// A channel that presents a CLI identity dresses the TLS face to match the headers
-	// it already sends: an Anthropic channel wears the Claude Code face, a Responses
-	// channel the codex rustls face, and a Chat channel whatever its cloak shape asked
-	// for. Generic channels keep the path-based default.
-	//
-	// The face is decided by identity, never by transport, so it is applied here and
-	// honoured downstream even when the channel reaches the upstream through a proxy:
-	// the handshake is tunnelled through that proxy rather than dropped.
-	//
-	if face := ra.outboundTLSFace(); face != "" {
-		req = req.WithContext(client.WithTLSFace(req.Context(), face))
-	}
-	httpClient, err := helper.ChannelHttpClientContext(req.Context(), ra.channel)
+	req, httpClient, err := prepareOutboundHTTPClient(req, ra.channel, ra.outboundTLSFace())
 	if err != nil {
 		log.Warnf("failed to get http client: %v", err)
 		return nil, err
