@@ -142,6 +142,14 @@ func TestRequestLimitUsesRelayTerminalState(t *testing.T) {
 		},
 		{
 			// 救援成功：首发 500，救援轮打同一渠道成功 —— 最终只结一次成功。
+			//
+			// 救援的前置条件必须真的成立，否则这条用例测的就不是「救援成功」：setupRelayErrorDB
+			// 关掉了 relay_intervention_enabled（普通用例要快速失败），此时 relay 的
+			// autoRescue = rescuable && (intervention.Enabled() || sawNoBreakerChannel) && 预算 > 0
+			// 只有「无熔断渠道」（channel.DisableCircuitBreaker）这一条路可走，而
+			// relay_no_breaker_retry_budget_seconds 这份预算也只对无熔断渠道生效。渠道不带这个
+			// 标记时，首发 500 之后一个候选都不剩、救援窗口压根没开，收尾就是上游那个 500 的公开
+			// 包装（502 service_busy），跟成功位结算毫无关系 —— 这条用例曾经这样红过。
 			name:        "rescue_success",
 			wantSuccess: true,
 			run: func(t *testing.T, ctx context.Context, key dbmodel.APIKey) {
@@ -153,7 +161,11 @@ func TestRequestLimitUsesRelayTerminalState(t *testing.T) {
 					}
 					writeReservationChatSuccess(w)
 				})
-				createPathTestChannel(t, ctx, "terminal-rescue", outbound.OutboundTypeOpenAIChat, upstream.URL, reservationChatModel, nil)
+				// DisableCircuitBreaker：这条渠道按「无熔断渠道」自救（预算在上一步配成 10s），
+				// 首发失败后自动救援会重新选到它自己并在下一轮成功。
+				createPathTestChannel(t, ctx, "terminal-rescue", outbound.OutboundTypeOpenAIChat, upstream.URL, reservationChatModel, func(ch *dbmodel.Channel) {
+					ch.DisableCircuitBreaker = true
+				})
 				router := newReservationRouter("/v1/chat/completions", inbound.InboundTypeOpenAIChat)
 				rec := runReservationRequest(router, ctx, "/v1/chat/completions", key.APIKey, "", reservationChatBody)
 				if rec.Code != http.StatusOK {
