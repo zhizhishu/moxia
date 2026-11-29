@@ -1,6 +1,7 @@
 package model
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 )
@@ -56,6 +57,50 @@ type APIKey struct {
 	AccessPlanIDs       []int        `json:"access_plan_ids,omitempty" gorm:"-"`
 	DefaultAccessPlanID int          `json:"default_access_plan_id,omitempty" gorm:"-"`
 	AccessPlans         []AccessPlan `json:"access_plans,omitempty" gorm:"-"`
+}
+
+// APIKeyUserView 是「普通用户看到的 Key」：风控审查的开关 / 阈值（request_audit、
+// request_audit_threshold）是管理员的活——这两个只在风控审查页改——所以普通用户的 Key
+// 响应里干脆不带它们（不是 0，是没这个键），前端也就无从显示、无从提交。
+//
+// 注意别改成「外层同名字段 + json:"-"」那种写法：encoding/json 会把带 "-" 的字段
+// 整个跳过，嵌入 APIKey 的同名提升字段因此不会被盖住，照样发出去（看着像遮了，实际没有）。
+// 这里用 MarshalJSON 把完整 Key 编码成字段表再删两个键：APIKey 以后加字段自动跟着
+// 下发，不用维护第二份手抄字段表（少一份手抄就少一处漂移）。管理员仍拿完整 APIKey。
+type APIKeyUserView struct {
+	APIKey
+}
+
+// hiddenAPIKeyUserFields 是普通用户 Key 响应里不下发的字段。
+var hiddenAPIKeyUserFields = [...]string{"request_audit", "request_audit_threshold"}
+
+// MarshalJSON：整行 Key 照原样编码，再去掉隐藏字段；其它字段（含 omitempty 后的形状）
+// 一字不改，只少了上面那两个键。
+func (view APIKeyUserView) MarshalJSON() ([]byte, error) {
+	raw, err := json.Marshal(view.APIKey)
+	if err != nil {
+		return nil, err
+	}
+	fields := make(map[string]json.RawMessage, len(hiddenAPIKeyUserFields)+16)
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return nil, err
+	}
+	for _, field := range hiddenAPIKeyUserFields {
+		delete(fields, field)
+	}
+	return json.Marshal(fields)
+}
+
+func NewAPIKeyUserView(key APIKey) APIKeyUserView {
+	return APIKeyUserView{APIKey: key}
+}
+
+func NewAPIKeyUserViews(keys []APIKey) []APIKeyUserView {
+	views := make([]APIKeyUserView, 0, len(keys))
+	for _, key := range keys {
+		views = append(views, NewAPIKeyUserView(key))
+	}
+	return views
 }
 
 // API Key 批量操作（POST /api/v1/apikey/batch）。请求和结果的形状与 /user/batch 一致。

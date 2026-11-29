@@ -112,6 +112,11 @@ export function Key() {
         },
         onDelete: (k) => setDeleteTarget(k),
     };
+    // 风控审查开关 / 阈值只在风控审查页改：Key 弹窗里只留一个跳转（仅管理员看得到）。
+    const openRiskAudit = () => {
+        setDrawer((d) => ({ ...d, open: false }));
+        setActiveItem('risk-audit');
+    };
 
     const toggleOne = (id: number, on: boolean) => setSelected((s) => { const n = new Set(s); if (on) n.add(id); else n.delete(id); return n; });
     const togglePage = (on: boolean) => setSelected((s) => { const n = new Set(s); for (const k of paged.items) { if (on) n.add(k.id); else n.delete(k.id); } return n; });
@@ -192,6 +197,7 @@ export function Key() {
                 onDelete={handlers.onDelete}
                 onGuide={handlers.onGuide}
                 onViewLogs={handlers.onViewLogs}
+                onOpenRiskAudit={openRiskAudit}
             />
             <KeyGuideDialog
                 key={`${guide.keyID ?? 'none'}-${guide.n}`}

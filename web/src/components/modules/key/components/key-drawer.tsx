@@ -11,7 +11,6 @@ import {
     useCreateAPIKey,
     useUpdateAPIKey,
     type APIKey,
-    type CreateAPIKeyRequest,
 } from '@/api/endpoints/apikey';
 import { useAuthStore, type User, type UserUsageRange } from '@/api/endpoints/user';
 import type { AccessPlan } from '@/api/endpoints/access-plan';
@@ -25,6 +24,7 @@ import { useRelTime } from '@/components/modules/user/components/shared';
 import { UsageOverview, UsageRangeSeg } from '@/components/modules/user/components/user-usage-tab';
 import { Bar, CheckMark, HelpTip, Pill, Seg, btn, btnDanger, btnPrimary, chip, chipOn, iconBtn, label } from '@/components/modules/user/components/ui-bits';
 import { isPastExpire } from '../lib/expire';
+import { keySaveBody } from '../lib/key-save';
 import {
     KEY_FAMILIES,
     expiryState,
@@ -48,8 +48,6 @@ export type KeyDrawerTab = 'settings' | 'usage';
 const EXPIRE_PRESETS = [1, 30, 90];
 
 interface Draft {
-    requestAudit: boolean;
-    requestAuditThreshold: string;
     name: string;
     userID?: number;
     enabled: boolean;
@@ -80,18 +78,18 @@ function draftFrom(key: APIKey | null, owner: User | undefined, plans: AccessPla
         modelMode: models.length > 0 ? 'only' : 'all',
         models,
         families: key ? keyFamilies(key) : [...KEY_FAMILIES],
-        requestAudit: key?.request_audit ?? false,
-        requestAuditThreshold: key?.request_audit_threshold ? String(key.request_audit_threshold) : '',
         planIDs,
         defaultPlanID: key?.default_access_plan_id || (owner && !key ? owner.default_access_plan_id : undefined) || planIDs[0],
     };
 }
 
 // 编辑 / 新建 API Key（稿 02）：原来是右侧最宽 960px 的抽屉，现在是 1040px 居中弹窗：
-// 左栏这把 Key 本身（名称、归属、开关、Key、上游前风控审查、能用的协议），
+// 左栏这把 Key 本身（名称、归属、开关、Key、能用的协议），
 // 右栏它能用什么（模型、方案），花费上限 + 有效期沉到弹窗底部通栏一条，
 // 底部 删除 Key · 取消 · 保存。key=null 时是「新建 Key」。
-export function KeyDrawer({ open, onOpenChange, apiKey, tab, onTabChange, users, plans, spentOf, onDelete, onGuide, onViewLogs }: {
+// 风控审查不在这里改：开关 / 阈值只在风控审查页改，弹窗里普通用户完全不显示、管理员只看一行
+// 只读状态 + 跳转链接，见下方 AuditLine。
+export function KeyDrawer({ open, onOpenChange, apiKey, tab, onTabChange, users, plans, spentOf, onDelete, onGuide, onViewLogs, onOpenRiskAudit }: {
     open: boolean;
     onOpenChange: (open: boolean) => void;
     apiKey: APIKey | null;
@@ -103,6 +101,7 @@ export function KeyDrawer({ open, onOpenChange, apiKey, tab, onTabChange, users,
     onDelete: (key: APIKey) => void;
     onGuide: (key: APIKey) => void;
     onViewLogs: (key: APIKey) => void;
+    onOpenRiskAudit: () => void;
 }) {
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
@@ -126,6 +125,7 @@ export function KeyDrawer({ open, onOpenChange, apiKey, tab, onTabChange, users,
                         onDelete={onDelete}
                         onGuide={onGuide}
                         onViewLogs={onViewLogs}
+                        onOpenRiskAudit={onOpenRiskAudit}
                     />
                 </DialogContent>
             )}
@@ -133,7 +133,7 @@ export function KeyDrawer({ open, onOpenChange, apiKey, tab, onTabChange, users,
     );
 }
 
-function DialogBody({ apiKey, tab, onTabChange, users, plans, spentOf, onClose, onDelete, onGuide, onViewLogs }: {
+function DialogBody({ apiKey, tab, onTabChange, users, plans, spentOf, onClose, onDelete, onGuide, onViewLogs, onOpenRiskAudit }: {
     apiKey: APIKey | null;
     tab: KeyDrawerTab;
     onTabChange: (tab: KeyDrawerTab) => void;
@@ -144,6 +144,7 @@ function DialogBody({ apiKey, tab, onTabChange, users, plans, spentOf, onClose, 
     onDelete: (key: APIKey) => void;
     onGuide: (key: APIKey) => void;
     onViewLogs: (key: APIKey) => void;
+    onOpenRiskAudit: () => void;
 }) {
     const t = useTranslations('keys.drawer');
     const me = useAuthStore((s) => s.user);
@@ -174,21 +175,21 @@ function DialogBody({ apiKey, tab, onTabChange, users, plans, spentOf, onClose, 
         if (draft.families.length === 0) { toast.error(t('needFamily')); return; }
         const expireChanged = !apiKey || (apiKey.expire_at ?? 0) !== draft.expireAt;
         if (expireChanged && isPastExpire(draft.expireAt)) { toast.error(t('pastExpire')); return; }
-        const body: CreateAPIKeyRequest = {
-            name: draft.name.trim(),
-            user_id: isAdmin ? draft.userID : undefined,
+        // 风控审查开关 / 阈值不归弹窗管（只在风控审查页改），body 的拼法见 lib/key-save.ts。
+        const body = keySaveBody({
+            existing: apiKey,
+            isAdmin,
+            name: draft.name,
+            userID: draft.userID,
             enabled: draft.enabled,
-            expire_at: draft.expireAt,
-            max_cost: capNum,
-            supported_models: draft.modelMode === 'only' ? draft.models.join(',') : '',
-            endpoint_families: draft.families,
-            request_audit: draft.requestAudit,
-            request_audit_threshold: Number.parseFloat(draft.requestAuditThreshold) || 0,
-        };
-        if (isAdmin && draft.planIDs.length > 0) {
-            body.access_plan_ids = draft.planIDs;
-            body.default_access_plan_id = draft.defaultPlanID && draft.planIDs.includes(draft.defaultPlanID) ? draft.defaultPlanID : draft.planIDs[0];
-        }
+            expireAt: draft.expireAt,
+            maxCost: capNum,
+            modelMode: draft.modelMode,
+            models: draft.models,
+            families: draft.families,
+            planIDs: draft.planIDs,
+            defaultPlanID: draft.defaultPlanID,
+        });
         try {
             if (apiKey) {
                 await update.mutateAsync({ ...body, id: apiKey.id });
@@ -246,29 +247,8 @@ function DialogBody({ apiKey, tab, onTabChange, users, plans, spentOf, onClose, 
                                         <Switch checked={draft.enabled} onCheckedChange={(enabled) => set({ enabled })} />
                                     </label>
                                     {apiKey && <KeyLine value={apiKey.api_key} />}
-                                    <div className="rounded-2xl border border-border/70 bg-muted/20 px-4 py-3">
-                                        <div className="flex items-center gap-3">
-                                            <div className="min-w-0 flex-1">
-                                                <div className="text-sm font-medium">{t('requestAudit')}</div>
-                                                <div className="text-xs text-muted-foreground">{t('requestAuditHint')}</div>
-                                            </div>
-                                            <Switch checked={draft.requestAudit} onCheckedChange={(requestAudit) => set({ requestAudit })} />
-                                        </div>
-                                        {draft.requestAudit && (
-                                            <div className="mt-2.5 flex items-center gap-2">
-                                                <span className="shrink-0 text-xs text-muted-foreground">{t('requestAuditThreshold')}</span>
-                                                <input
-                                                    type="number" min={0} max={1} step={0.05}
-                                                    value={draft.requestAuditThreshold}
-                                                    onChange={(e) => set({ requestAuditThreshold: e.target.value })}
-                                                    placeholder={t('requestAuditThresholdPh')}
-                                                    aria-label={t('requestAuditThreshold')}
-                                                    className="h-9 w-24 rounded-xl border border-border bg-background px-3 text-sm"
-                                                />
-                                                <span className="text-xs text-muted-foreground">{t('requestAuditThresholdHint')}</span>
-                                            </div>
-                                        )}
-                                    </div>
+                                    {/* 风控审查：管理员只看一行只读状态 + 跳转链接；普通用户连这一行都不显示。 */}
+                                    {isAdmin && apiKey && <AuditLine enabled={apiKey.request_audit === true} onOpen={onOpenRiskAudit} />}
                                 </section>
 
                                 <FamiliesField value={draft.families} onChange={(families) => set({ families })} />
@@ -369,6 +349,21 @@ function KeyLine({ value }: { value: string }) {
             <button type="button" className={cn(btn, 'h-8')} onClick={async () => { await copy(value); toast.success(t('copied')); }}>
                 <Copy className="size-4" />{t('copy')}
             </button>
+        </div>
+    );
+}
+
+/**
+ * 风控审查（只读，仅管理员）：开关 / 阈值只在风控审查页改，这里只报一个状态 + 给个跳转。
+ * 普通用户不渲染这个组件（调用处按 isAdmin 判，见 DialogBody）。
+ * 状态读的是已加载的 apiKey.request_audit：普通用户的响应里根本没这个字段，也不会走到这。
+ */
+function AuditLine({ enabled, onOpen }: { enabled: boolean; onOpen: () => void }) {
+    const t = useTranslations('keys.drawer');
+    return (
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-2xl border border-border/70 bg-muted/20 px-4 py-2.5 text-xs text-muted-foreground">
+            <span>{t('requestAuditLine', { state: enabled ? t('requestAuditOn') : t('requestAuditOff') })}</span>
+            <button type="button" className="text-primary hover:underline" onClick={onOpen}>{t('requestAuditManage')}</button>
         </div>
     );
 }

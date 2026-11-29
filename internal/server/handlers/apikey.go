@@ -78,6 +78,11 @@ func createAPIKey(c *gin.Context) {
 	req.Guest = false
 	req.RevokedAt = 0
 	req.Note = ""
+	// 风控审查开关 / 阈值同属管理员：普通用户建 Key 时带了也当没带（新 Key 默认不审查）。
+	if !actor.IsAdmin() {
+		req.RequestAudit = false
+		req.RequestAuditThreshold = 0
+	}
 	req.APIKey = auth.GenerateAPIKey()
 	if err := op.APIKeyCreate(&req, c.Request.Context()); err != nil {
 		resp.Error(c, http.StatusInternalServerError, err.Error())
@@ -94,7 +99,7 @@ func createAPIKey(c *gin.Context) {
 		resp.Error(c, http.StatusInternalServerError, err.Error())
 		return
 	}
-	resp.Success(c, created)
+	respondAPIKey(c, actor, created)
 }
 
 func listAPIKey(c *gin.Context) {
@@ -108,7 +113,7 @@ func listAPIKey(c *gin.Context) {
 		resp.Error(c, http.StatusInternalServerError, err.Error())
 		return
 	}
-	resp.Success(c, apiKeys)
+	respondAPIKeyList(c, actor, apiKeys)
 }
 
 func updateAPIKey(c *gin.Context) {
@@ -137,7 +142,26 @@ func updateAPIKey(c *gin.Context) {
 		resp.Error(c, http.StatusInternalServerError, err.Error())
 		return
 	}
-	resp.Success(c, updated)
+	respondAPIKey(c, actor, updated)
+}
+
+// respondAPIKey / respondAPIKeyList：按角色下发 Key。
+// 管理员拿完整 model.APIKey（风控审查页要用 request_audit 开关 / 阈值）；
+// 普通用户拿 model.APIKeyUserView —— 这两个字段不下发（见 model.APIKeyUserView 的注释）。
+func respondAPIKey(c *gin.Context, actor model.User, key model.APIKey) {
+	if actor.IsAdmin() {
+		resp.Success(c, key)
+		return
+	}
+	resp.Success(c, model.NewAPIKeyUserView(key))
+}
+
+func respondAPIKeyList(c *gin.Context, actor model.User, keys []model.APIKey) {
+	if actor.IsAdmin() {
+		resp.Success(c, keys)
+		return
+	}
+	resp.Success(c, model.NewAPIKeyUserViews(keys))
 }
 
 func deleteAPIKey(c *gin.Context) {

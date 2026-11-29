@@ -2624,11 +2624,10 @@
       "totalTip": "從建立到現在，不隨上面的時間段變。上限按這個數算。",
       "lastUsedTitle": "最近使用",
       "viewLogs": "看它最近的請求",
-      "requestAudit": "上游前風控審查",
-      "requestAuditHint": "發送上游前用決策模型審查請求內容，命中規則按配置警告或攔截",
-      "requestAuditThreshold": "閾值覆蓋",
-      "requestAuditThresholdHint": "留空 = 用規則預設 0.8",
-      "requestAuditThresholdPh": "閾值覆蓋（0~1，空=用規則預設0.8）"
+      "requestAuditLine": "風控審查：{state}",
+      "requestAuditOn": "已開",
+      "requestAuditOff": "未開",
+      "requestAuditManage": "去風控審查頁改"
     },
     "guide": {
       "title": "接入說明",

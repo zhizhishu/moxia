@@ -2624,11 +2624,10 @@
       "totalTip": "从创建到现在，不随上面的时间段变。上限按这个数算。",
       "lastUsedTitle": "最近使用",
       "viewLogs": "看它最近的请求",
-      "requestAudit": "上游前风控审查",
-      "requestAuditHint": "发送上游前用决策模型审查请求内容，命中规则按配置警告或拦截",
-      "requestAuditThreshold": "阈值覆盖",
-      "requestAuditThresholdHint": "留空 = 用规则默认 0.8",
-      "requestAuditThresholdPh": "阈值覆盖（0~1，空=用规则默认0.8）"
+      "requestAuditLine": "风控审查：{state}",
+      "requestAuditOn": "已开",
+      "requestAuditOff": "未开",
+      "requestAuditManage": "去风控审查页改"
     },
     "guide": {
       "title": "接入说明",

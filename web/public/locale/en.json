@@ -2624,11 +2624,10 @@
       "totalTip": "Since creation; doesn't follow the range above. The cap uses this number.",
       "lastUsedTitle": "Last used",
       "viewLogs": "View its recent requests",
-      "requestAudit": "Pre-upstream content audit",
-      "requestAuditHint": "Audit request content with the decisions model before sending upstream; hits warn or block per rule",
-      "requestAuditThreshold": "Threshold override",
-      "requestAuditThresholdHint": "Blank = rule default 0.8",
-      "requestAuditThresholdPh": "Threshold override (0~1, empty = rule default 0.8)"
+      "requestAuditLine": "Request audit: {state}",
+      "requestAuditOn": "on",
+      "requestAuditOff": "off",
+      "requestAuditManage": "Change on the Risk audit page"
     },
     "guide": {
       "title": "Setup guide",
