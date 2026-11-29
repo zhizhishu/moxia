@@ -29,8 +29,15 @@ import (
 //      周期共用全站默认的 window_minutes）；
 //   3. settings 的 user_request_limit JSON（model.RequestLimitConfig）。
 //
-// 计数键是 **(用户, 生效配置)**：同一个人切到另一个方案就是另一条窗口（用户原话
-// 02:49 的「按用户计数，键组合（user, 生效配置）」），换 Key 不换方案则共用同一条窗口。
+// 计数桶（键）里只有 **(用户, 有效方案 ID)** 两项（报告 R10 口径）：
+//   - 换 Key 不换方案 → 同一条窗口（同一个人多把 Key 在同一个方案上合计）；
+//   - 同一个方案改名 / 换别名 / 渠道回退 → 还是同一个数值 plan ID，还是同一条窗口；
+//   - 桶里**不**放「生效的是哪一层规则」：运维给方案加/减覆盖值只是改上限，不能顺手
+//     给用户发一条新的满额窗口（R10「别加规则来源，否则改配置会额外给一份额度」）；
+//   - 用户例外也按方案分桶（R18）：例外配置对这个人**每个方案桶**生效，不是把这个人
+//     所有方案的流量揉进一条窗口；
+//   - planID = 0 是固定的「无方案」桶，只给没有方案语义的端点用（见
+//     requestLimitNoPlanSemantics），用 全站默认 / 用户例外 限，不套路由默认方案（R9）。
 //
 // 为什么放在中间件而不在 relay 主链：所有走出站转发的入口（chat/responses/messages/
 // gemini、图片、视频、MJ、统一任务、实时语音、raw 协议）都挂在 APIKeyAuth 上，
@@ -39,31 +46,36 @@ import (
 // 记录与可观测：
 //   - 超限当场落一条请求日志（request_endpoint + error_code=request_limited，
 //     error_strategy 带 billable=false;stats_counted=false），运营在日志页看得见；
-//   - 被拒的请求**不消耗额度**：判定发生在 op.UserCanRelay / op.APIKeyReserve 之前，
-//     连在途预留都没占；
+//   - 被拒的请求**不消耗额度、不进渠道闸/裁判/救援/上游**：闸门在 APIKeyAuth 成功出口、
+//     c.Next() 之前（报告 R1）——鉴权/访客限制/额度与 Key 预留/端点权限的既有失败顺序
+//     一个字不改，已经占下的在途预留由那几个既有 defer 原样释放（报告 R3）；
 //   - 失败请求不计「成功数」窗口（防刷失败消耗）：只有下游响应状态 < 400 才记一笔成功。
 
 const (
 	// requestLimitCode 是 429 的错误码（客户端与日志共用）。
 	requestLimitCode = "request_limited"
 
-	// 计数键里的「生效配置」部分：用户例外 / 方案 / 全站默认各一条窗口。
-	requestLimitScopeUser   = "user"
-	requestLimitScopeGlobal = "global"
-	requestLimitScopePlan   = "plan:"
-
 	// requestLimitSucceededMaxStatus 是「这次算成功」的上界：< 400 视为成功。
 	// 流内错误（HTTP 200 + SSE error 帧）按成功计，属已知近似，见文件头。
 	requestLimitSucceededMaxStatus = 400
+
+	// requestLimitMaxBuckets 是每张表（请求数窗口 / 成功数窗口）的桶数上限。
+	// 报告 R12：「进程内滑窗需要上限和过期桶清理」。到顶后按「最久没动」淘汰，见 evictLocked。
+	requestLimitMaxBuckets = 20000
+
+	// requestLimitPurgeInterval 是「扫一遍空桶」的最小间隔：清理是顺带的，不必每个请求
+	// 都全表扫一遍；真正的判定仍在每次 admit 的 O(窗口内笔数) 上。
+	requestLimitPurgeInterval = time.Minute
 )
 
 // requestLimitNow 是时钟缝：测试把窗口拨过去（不必真等 N 分钟）。生产就是 time.Now。
 var requestLimitNow = time.Now
 
 // requestLimitLayer 是一次请求最终生效的那一层配置。
+//
+// 它只决定「上限是多少、窗口多长、层名叫什么」，**不进计数桶**：桶的身份是
+// (用户, 有效方案 ID)，见文件头（报告 R10）。
 type requestLimitLayer struct {
-	// scope 是计数键的「生效配置」部分（user / plan:<id> / global）。
-	scope string
 	// label 是 429 body 与请求日志里给人看的层名。
 	label string
 	// windowMinutes 是这一层生效的周期（分钟）。方案层与全站默认共用全站默认周期。
@@ -107,25 +119,33 @@ func parseRequestLimitSetting(raw string) (model.RequestLimitConfig, error) {
 	return cfg, err
 }
 
-// resolveRequestLimit 按 **用户例外 > 方案 > 全站默认** 解析这次请求生效的那一层。
+// resolveRequestLimit 按 **用户例外 > 方案 > 全站默认** 解析这次请求生效的那一层，
+// 同时给出这次请求的计数桶（有效方案 ID，0 = 无方案桶）。
 //
 // 读不到全站默认（设置键缺失/JSON 坏了）或整层没启用时返回零值层 = 不限，
 // 闸门直接放行：一个读配置的抖动不该变成「所有请求 429」。
 //
-// 方案层解析失败（例如请求头点名了一个这把 Key 用不了的方案）同样退到全站默认，
-// 让 relay 那条原有路径去回它自己的 403/400 —— 这里不抢着用错的错误码。
-func resolveRequestLimit(c *gin.Context, apiKey model.APIKey, owner model.User) requestLimitLayer {
+// 方案层解析失败（例如请求头点名了一个这把 Key 用不了的方案）不在这里抢错误码：
+// 这次请求落到「无方案」桶（不拿那个名字造桶），relay 那条原有路径去回它自己的 403/400。
+func resolveRequestLimit(c *gin.Context, apiKey model.APIKey, owner model.User) (requestLimitLayer, int) {
 	raw, err := op.SettingGetString(model.SettingKeyUserRequestLimit)
 	if err != nil {
-		return requestLimitLayer{}
+		return requestLimitLayer{}, 0
 	}
 	global, err := parseRequestLimitSetting(raw)
 	if err != nil {
 		log.Warnf("request limit: invalid setting %s, treated as disabled: %v", model.SettingKeyUserRequestLimit, err)
-		return requestLimitLayer{}
+		return requestLimitLayer{}, 0
 	}
+	// 整层关着（出厂值就是关的）：连方案都不解析，行为与改造前一个字不差。
 	if !global.Enabled {
-		return requestLimitLayer{}
+		return requestLimitLayer{}, 0
+	}
+	// 桶先算：用户例外 / 方案覆盖 / 全站默认都要记到「(用户, 有效方案)」这条窗口上。
+	plan := requestLimitPlanForRequest(c, apiKey.ID)
+	planID := 0
+	if plan != nil && plan.ID > 0 {
+		planID = plan.ID
 	}
 	globalWindow := global.WindowMinutes
 	if globalWindow < model.RequestLimitMinWindowMinutes {
@@ -140,20 +160,18 @@ func resolveRequestLimit(c *gin.Context, apiKey model.APIKey, owner model.User) 
 			windowMinutes = globalWindow
 		}
 		return requestLimitLayer{
-			scope:         requestLimitScopeUser,
 			label:         "user exception",
 			windowMinutes: windowMinutes,
 			maxRequests:   owner.RequestLimitRequests,
 			maxSuccess:    owner.RequestLimitSuccess,
-		}
+		}, planID
 	}
 
 	// 2) 方案覆盖：0 = 这一项跟随全站默认；两项都是 0 = 这一层没做覆盖，落到全站默认。
-	if plan := requestLimitPlanForRequest(c, apiKey.ID); plan != nil {
+	if plan != nil && plan.ID > 0 {
 		override := model.RequestLimitLayerCounts{Requests: plan.RequestLimitRequests, Success: plan.RequestLimitSuccess}
 		if override.Overrides() {
 			layer := requestLimitLayer{
-				scope:         requestLimitScopePlan + strconv.Itoa(plan.ID),
 				label:         "plan " + plan.DisplayName,
 				windowMinutes: globalWindow,
 				maxRequests:   override.Requests,
@@ -165,26 +183,33 @@ func resolveRequestLimit(c *gin.Context, apiKey model.APIKey, owner model.User) 
 			if layer.maxSuccess <= 0 {
 				layer.maxSuccess = global.MaxSuccess
 			}
-			return layer
+			return layer, planID
 		}
 	}
 
 	// 3) 全站默认。
 	return requestLimitLayer{
-		scope:         requestLimitScopeGlobal,
 		label:         "site default",
 		windowMinutes: globalWindow,
 		maxRequests:   global.MaxRequests,
 		maxSuccess:    global.MaxSuccess,
-	}
+	}, planID
 }
 
 // requestLimitPlanForRequest 解析这次请求实际上会走的方案（与 relay.selectRouteGroup 同源：
-// Key 绑定的默认方案 + X-Octopus-Plan / X-Octopus-Group 头点名）。
+// Key 绑定的默认方案 + X-Octopus-Plan / 旧 X-Octopus-Group 头点名）。
 //
-// 出错只返回 nil（见 resolveRequestLimit 的说明），这里不写响应。
+// 返回 nil 的三种情况都落到固定的「无方案」桶（planID = 0）：
+//  1. 这个端点没有方案语义（模型清单/详情、控制台自助接口，见 requestLimitNoPlanSemantics）；
+//  2. 解析失败（裸 header / 非法方案 / 临时渠道）——报告 R8「解析失败沿该路径既有语义拒绝，
+//     裸 header、非法方案和临时渠道不能生成桶」：这里不抢错误码，让 relay 自己回 403/400，
+//     也不拿那个名字造桶；
+//  3. 方案缓存/绑定读不出来。
 func requestLimitPlanForRequest(c *gin.Context, apiKeyID int) *model.AccessPlan {
 	if c == nil || c.Request == nil {
+		return nil
+	}
+	if requestLimitNoPlanSemantics(c.Request.Method, c.Request.URL.Path) {
 		return nil
 	}
 	plan, err := op.AccessPlanSelect(apiKeyID, requestLimitHeaderPlan(c), c.Request.Context())
@@ -202,17 +227,26 @@ func requestLimitHeaderPlan(c *gin.Context) string {
 	return strings.TrimSpace(c.GetHeader("X-Octopus-Group"))
 }
 
-// requestLimitCounterKey 是计数键：**(用户, 生效配置)**。同一用户换方案 = 另一条窗口；
-// 换 Key 但方案没变 = 同一条窗口（用户 02:49「按用户计数」）。
+// requestLimitCounterKey 是计数桶：**(用户, 有效方案 ID)**。同一用户换方案 = 另一条窗口；
+// 换 Key 但方案没变 = 同一条窗口（用户 02:49「按用户计数」）。planID = 0 = 无方案桶。
 type requestLimitCounterKey struct {
 	userID int
-	scope  string
+	planID int
 }
 
-// requestLimitWindow 是一个计数键的滑动窗口记账：marks 按时间单调追加，
+// requestLimitWindow 是一个计数桶的滑动窗口记账：marks 按时间单调追加，
 // prune 从头部摘掉滑出窗口的记录（与 balancer channelGate.rpmWindow 同一形状）。
+//
+// window / lastTouch 只为「过期桶清理 + 表满淘汰」服务（报告 R12），不参与判定。
+//
+// 生效窗口（报告 R14「扩大 N 时需定义可回看的历史上限或明确生效窗口」）：prune 只按
+// **当前**周期裁剪，所以把 N 调大后，旧周期下已经被摘掉的记账不会回来 ——— 扩大的窗口
+// 只对「改动之后仍在内存里的记账」生效。这里选的是 R14 的「明确生效窗口」分支：
+// 「保留更长历史」要把每桶记账按最长周期（24h）留一遍，内存放大上千倍，不划算。
 type requestLimitWindow struct {
-	marks []int64 // unix nano
+	marks     []int64 // unix nano
+	lastTouch int64   // 最近一次判定/记账的时间
+	window    time.Duration
 }
 
 func (w *requestLimitWindow) prune(cutoff int64) {
@@ -225,13 +259,24 @@ func (w *requestLimitWindow) prune(cutoff int64) {
 	}
 }
 
-// retryAfter 返回「窗口里最早那笔记账滑出去还要多久」：滚动窗口没有固定重置点，
-// 只能按最早那笔算（同 error-handler 的「离重置还有多少秒」）。至少 1 秒。
-func (w *requestLimitWindow) retryAfter(now int64, window time.Duration) time.Duration {
+// retryAfter 返回「要等到哪一笔滑出去才够数」：滚动窗口没有固定重置点，只能按记账时刻算。
+//
+// 不能只看最早那一笔：上限被调低时（例如窗口里已有 10 笔、limit 从 10 改成 2），
+// 最早一笔滑出后还剩 9 笔，客户端按那个秒数重试仍然 429（报告 R13）。
+// 要让窗口里剩下 < limit 笔，必须等到第 len(marks)-limit+1 早的那笔滑出去。
+// 至少 1 秒。
+func (w *requestLimitWindow) retryAfter(now int64, window time.Duration, limit int) time.Duration {
 	if len(w.marks) == 0 {
 		return time.Second
 	}
-	wait := time.Duration(w.marks[0] + int64(window) - now)
+	index := len(w.marks) - limit
+	if index < 0 {
+		index = 0
+	}
+	if index >= len(w.marks) {
+		index = len(w.marks) - 1
+	}
+	wait := time.Duration(w.marks[index] + int64(window) - now)
 	if wait < time.Second {
 		return time.Second
 	}
@@ -255,20 +300,100 @@ const (
 
 // requestLimitLimiter 是进程内的全部窗口：请求数窗口与成功数窗口各一张表。
 //
-// 只给真的配了 >0 上限的 (用户, 生效配置) 建表项：不限的请求一个字节都不占。
-// 单进程内存 = 单实例部署的硬上限（与渠道闸同构）；多副本时上限按副本数放大，
-// 这是本项目既有的架构口径，不在这里另起一套 Redis。
+// 只给真的配了 >0 上限的 (用户, 有效方案) 建表项：不限的请求一个字节都不占。
+// 单进程内存 = 单实例部署的硬上限（与渠道闸同构）：重启清空、多副本不合计，
+// 上限按副本数放大——这是本项目既有的架构口径，不在这里另起一套 Redis（报告 R12）。
 type requestLimitLimiter struct {
-	mu       sync.Mutex
-	requests map[requestLimitCounterKey]*requestLimitWindow
-	success  map[requestLimitCounterKey]*requestLimitWindow
+	mu        sync.Mutex
+	requests  map[requestLimitCounterKey]*requestLimitWindow
+	success   map[requestLimitCounterKey]*requestLimitWindow
+	lastPurge int64
 }
+
+// requestLimitTable 选哪一张表（两张表的清理/淘汰/建桶逻辑完全一样）。
+type requestLimitTable int
+
+const (
+	requestLimitTableRequests requestLimitTable = iota
+	requestLimitTableSuccess
+)
 
 func newRequestLimitLimiter() *requestLimitLimiter {
 	return &requestLimitLimiter{
 		requests: make(map[requestLimitCounterKey]*requestLimitWindow),
 		success:  make(map[requestLimitCounterKey]*requestLimitWindow),
 	}
+}
+
+// tableOf 返回指定表的引用（建桶/淘汰需要能写回 map 本身）。调用方必须已持有 l.mu。
+func (l *requestLimitLimiter) tableOf(which requestLimitTable) *map[requestLimitCounterKey]*requestLimitWindow {
+	if which == requestLimitTableSuccess {
+		return &l.success
+	}
+	return &l.requests
+}
+
+// bucketLocked 取/建一个桶。建之前做两件事（报告 R12）：过期的空桶清理、表满时按最久没动淘汰。
+// 调用方必须已持有 l.mu。
+func (l *requestLimitLimiter) bucketLocked(which requestLimitTable, key requestLimitCounterKey, window time.Duration, nowNano int64) *requestLimitWindow {
+	table := l.tableOf(which)
+	if *table == nil {
+		*table = make(map[requestLimitCounterKey]*requestLimitWindow)
+	}
+	if entry := (*table)[key]; entry != nil {
+		entry.window = window
+		entry.lastTouch = nowNano
+		return entry
+	}
+	l.purgeLocked(nowNano)
+	for len(*table) >= requestLimitMaxBuckets {
+		l.evictOldestLocked(table)
+	}
+	entry := &requestLimitWindow{window: window, lastTouch: nowNano}
+	(*table)[key] = entry
+	return entry
+}
+
+// purgeLocked 每 requestLimitPurgeInterval 扫一遍两张表，把「窗口里一笔都不剩」的桶删掉：
+// 进程内表不能无限长（报告 R12）。删的是空桶，不会给任何人多算或者少算一笔额度。
+func (l *requestLimitLimiter) purgeLocked(nowNano int64) {
+	if nowNano-l.lastPurge < int64(requestLimitPurgeInterval) {
+		return
+	}
+	l.lastPurge = nowNano
+	for _, which := range []requestLimitTable{requestLimitTableRequests, requestLimitTableSuccess} {
+		table := l.tableOf(which)
+		for key, entry := range *table {
+			window := entry.window
+			if window <= 0 {
+				window = time.Minute
+			}
+			entry.prune(nowNano - int64(window))
+			if len(entry.marks) == 0 {
+				delete(*table, key)
+			}
+		}
+	}
+}
+
+// evictOldestLocked 在表满时淘汰「最久没动」的那个桶。
+//
+// 为什么是 fail-open 而不是拒绝：表满就 429 全站，比「被淘汰的那个桶从头计数
+// （最多多给一个窗口的额度）」糟糕得多；上限够大（requestLimitMaxBuckets），
+// 真遇到时只会发生在早已不活跃的用户身上。
+func (l *requestLimitLimiter) evictOldestLocked(table *map[requestLimitCounterKey]*requestLimitWindow) {
+	var oldestKey requestLimitCounterKey
+	var oldest int64
+	found := false
+	for key, entry := range *table {
+		if !found || entry.lastTouch < oldest {
+			oldestKey, oldest, found = key, entry.lastTouch, true
+		}
+	}
+	if !found {
+		return
+	}
+	delete(*table, oldestKey)
 }
 
 // guardSuccess 只看不记：窗口里已记的成功数到顶就拒。
@@ -281,13 +406,14 @@ func (l *requestLimitLimiter) guardSuccess(key requestLimitCounterKey, limit int
 	nowNano := now.UnixNano()
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.purgeLocked(nowNano)
 	entry := l.success[key]
 	if entry == nil {
 		return requestLimitDecision{allowed: true}
 	}
 	entry.prune(nowNano - int64(window))
 	if len(entry.marks) >= limit {
-		return requestLimitDecision{current: len(entry.marks), limit: limit, retryAfter: entry.retryAfter(nowNano, window), kind: requestLimitKindSuccess}
+		return requestLimitDecision{current: len(entry.marks), limit: limit, retryAfter: entry.retryAfter(nowNano, window, limit), kind: requestLimitKindSuccess}
 	}
 	return requestLimitDecision{allowed: true}
 }
@@ -299,20 +425,12 @@ func (l *requestLimitLimiter) admit(key requestLimitCounterKey, limit int, windo
 		return requestLimitDecision{allowed: true}
 	}
 	nowNano := now.UnixNano()
-	cutoff := nowNano - int64(window)
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.requests == nil {
-		l.requests = make(map[requestLimitCounterKey]*requestLimitWindow)
-	}
-	entry := l.requests[key]
-	if entry == nil {
-		entry = &requestLimitWindow{}
-		l.requests[key] = entry
-	}
-	entry.prune(cutoff)
+	entry := l.bucketLocked(requestLimitTableRequests, key, window, nowNano)
+	entry.prune(nowNano - int64(window))
 	if len(entry.marks) >= limit {
-		return requestLimitDecision{current: len(entry.marks), limit: limit, retryAfter: entry.retryAfter(nowNano, window), kind: requestLimitKindRequests}
+		return requestLimitDecision{current: len(entry.marks), limit: limit, retryAfter: entry.retryAfter(nowNano, window, limit), kind: requestLimitKindRequests}
 	}
 	entry.marks = append(entry.marks, nowNano)
 	return requestLimitDecision{allowed: true, current: len(entry.marks), limit: limit, kind: requestLimitKindRequests}
@@ -326,14 +444,7 @@ func (l *requestLimitLimiter) recordSuccess(key requestLimitCounterKey, limit in
 	nowNano := now.UnixNano()
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.success == nil {
-		l.success = make(map[requestLimitCounterKey]*requestLimitWindow)
-	}
-	entry := l.success[key]
-	if entry == nil {
-		entry = &requestLimitWindow{}
-		l.success[key] = entry
-	}
+	entry := l.bucketLocked(requestLimitTableSuccess, key, window, nowNano)
 	entry.prune(nowNano - int64(window))
 	entry.marks = append(entry.marks, nowNano)
 }
@@ -347,6 +458,7 @@ func (l *requestLimitLimiter) reset() {
 	defer l.mu.Unlock()
 	l.requests = make(map[requestLimitCounterKey]*requestLimitWindow)
 	l.success = make(map[requestLimitCounterKey]*requestLimitWindow)
+	l.lastPurge = 0
 }
 
 // requestLimiter 是进程内唯一的一份窗口。
@@ -361,8 +473,39 @@ func ResetRequestLimits() {
 	requestLimitSettingCache.mu.Unlock()
 }
 
+// RequestLimitAdmissionContextKey 存这次请求的准入结果（报告 R7「保存请求级准入结果，
+// handler 只读」）。
+const RequestLimitAdmissionContextKey = "request_limit_admission"
+
+// RequestLimitAdmission 是「用户 × 方案 请求次数限制」对这次请求的判定结果。
+//
+// 只由 APIKeyAuth 出口写一次；handler 需要时用 RequestLimitAdmissionOf 只读。
+type RequestLimitAdmission struct {
+	UserID int
+	// PlanID 是计数桶（有效方案 ID），0 = 无方案桶。
+	PlanID        int
+	Layer         string
+	WindowMinutes int
+	MaxRequests   int
+	MaxSuccess    int
+}
+
+// RequestLimitAdmissionOf 只读地取这次请求的准入结果。
+// ok=false 表示这道闸没判过它：整层没启用、端点不限、没用户身份，或者请求在闸门之前就被拒了。
+func RequestLimitAdmissionOf(c *gin.Context) (RequestLimitAdmission, bool) {
+	if c == nil {
+		return RequestLimitAdmission{}, false
+	}
+	value, ok := c.Get(RequestLimitAdmissionContextKey)
+	if !ok {
+		return RequestLimitAdmission{}, false
+	}
+	admission, ok := value.(RequestLimitAdmission)
+	return admission, ok
+}
+
 // admitRequestLimit 是「用户 × 方案 请求次数限制」的统一闸门，由 APIKeyAuth 在
-// **鉴权成功后**调一次（不按路径接线，所有出口自动覆盖）。
+// **鉴权成功后、c.Next() 之前的成功出口**调一次（不按路径接线，所有出口自动覆盖）。
 //
 // 返回值：
 //   - rejected=true：已经写好 429（含 Retry-After 头与 body，并落了请求日志），
@@ -372,29 +515,40 @@ func admitRequestLimit(c *gin.Context, apiKey model.APIKey, owner model.User) (f
 	if c == nil || c.Request == nil {
 		return nil, false
 	}
-	// 控制台自助接口（/api/*）与模型清单（GET /v1/models*）不算「转发请求」，不进这道闸：
-	// 前者是查用量/用 Key 登录，后者只读本地模型表、一次上游都不打。
-	if !requestLimitAppliesToPath(c.Request.URL.Path) {
+	// 每请求只在 APIKeyAuth 出口扣一次（R7）：上下文里已经有准入结果，就说明这条请求
+	// 已经被判过、已经记过账。任何后续/重复的调用（比如路由上多挂一层 APIKeyAuth）
+	// 都只读不扣，杜绝同一条请求被两个入口各扣一次；也不会漏扣（所有出口都经过这里）。
+	if _, admitted := RequestLimitAdmissionOf(c); admitted {
 		return nil, false
 	}
-	layer := resolveRequestLimit(c, apiKey, owner)
+	layer, planID := resolveRequestLimit(c, apiKey, owner)
 	if layer.unlimited() {
 		return nil, false
 	}
-	key := requestLimitCounterKey{userID: owner.ID, scope: layer.scope}
-	if key.userID <= 0 {
+	if owner.ID <= 0 {
 		// 没有用户身份的请求（理论上过不了鉴权）不该被一条共享窗口误伤，直接放行。
 		return nil, false
 	}
+	// 计数桶只有 (用户, 有效方案 ID) 两项：同用户多 Key 同方案合计、换方案分桶，
+	// 见文件头 R10/R18。
+	key := requestLimitCounterKey{userID: owner.ID, planID: planID}
 	now := requestLimitNow()
 	if decision := requestLimiter.guardSuccess(key, layer.maxSuccess, layer.window(), now); !decision.allowed {
-		writeRequestLimitRejection(c, layer, decision, apiKey, owner)
+		writeRequestLimitRejection(c, layer, decision, planID, apiKey, owner)
 		return nil, true
 	}
 	if decision := requestLimiter.admit(key, layer.maxRequests, layer.window(), now); !decision.allowed {
-		writeRequestLimitRejection(c, layer, decision, apiKey, owner)
+		writeRequestLimitRejection(c, layer, decision, planID, apiKey, owner)
 		return nil, true
 	}
+	c.Set(RequestLimitAdmissionContextKey, RequestLimitAdmission{
+		UserID:        owner.ID,
+		PlanID:        planID,
+		Layer:         layer.label,
+		WindowMinutes: layer.windowMinutes,
+		MaxRequests:   layer.maxRequests,
+		MaxSuccess:    layer.maxSuccess,
+	})
 	if layer.maxSuccess <= 0 {
 		return nil, false
 	}
@@ -408,27 +562,41 @@ func admitRequestLimit(c *gin.Context, apiKey model.APIKey, owner model.User) (f
 	}, false
 }
 
-// requestLimitAppliesToPath 判断这条路径算不算「转发请求」。
+// requestLimitNoPlanSemantics 报告 R9：没有方案语义的端点不解析方案，固定落「无方案」桶
+// （planID = 0），用 全站默认 / 用户例外 这两层限它。
 //
-// 挂在 APIKeyAuth 上的路由有两类：模型转发（/v1/*、/mj/*、/backend-api/codex/*、
-// /responses* 等）与 Key 自助控制台（/api/v1/apikey/stats|login）。只有前者算次数：
-// 客户端轮询 /api/v1/apikey/stats 或列模型不该吃掉用户的请求名额。
-func requestLimitAppliesToPath(requestPath string) bool {
+// 为什么不能硬套路由默认方案：
+//   - GET /v1/models、GET /v1/models/{id}、GET /v1beta/models*：这几个清单按 Key 可见的
+//     方案聚合模型，强行走「路由默认方案」可能改变查询可见性，也会把清单算进某个方案的额度；
+//   - /api/* 下的 Key 自助接口（login/stats）：控制台自查，方案解析对它没有意义。
+//
+// 这三类仍然**受**这道闸（报告 R5 要求 login/stats、模型列表/详情也纳入口径），
+// 只是不进方案桶（R9「保留原请求处理语义」）。
+func requestLimitNoPlanSemantics(method, requestPath string) bool {
 	cleaned := path.Clean("/" + strings.TrimSpace(requestPath))
-	switch {
-	case strings.HasPrefix(cleaned, "/api/"):
-		return false
-	case cleaned == "/v1/models" || strings.HasPrefix(cleaned, "/v1/models/"):
+	if cleaned == "/api" || strings.HasPrefix(cleaned, "/api/") {
+		return true
+	}
+	return requestLimitModelMetadataPath(method, cleaned)
+}
+
+// requestLimitModelMetadataPath 判断是不是「只读模型清单/详情」：只有它们是无方案语义的转发路径。
+// /v1beta/models/{model}:generateContent 是 POST 的真实推理，仍然按方案桶算。
+func requestLimitModelMetadataPath(method, cleanedPath string) bool {
+	if method != http.MethodGet && method != http.MethodHead {
 		return false
 	}
-	return true
+	if cleanedPath == "/v1/models" || strings.HasPrefix(cleanedPath, "/v1/models/") {
+		return true
+	}
+	return cleanedPath == "/v1beta/models" || strings.HasPrefix(cleanedPath, "/v1beta/models/")
 }
 
 // writeRequestLimitRejection 写 429：响应头 Retry-After（秒）+ body 里同一个秒数，
 // 并落一条运营可见的请求日志（error_code=request_limited）。
 //
 // 头只在没写过任何字节时写得出；本函数只在进入转发之前被调用，所以实际永远写得出来。
-func writeRequestLimitRejection(c *gin.Context, layer requestLimitLayer, decision requestLimitDecision, apiKey model.APIKey, owner model.User) {
+func writeRequestLimitRejection(c *gin.Context, layer requestLimitLayer, decision requestLimitDecision, planID int, apiKey model.APIKey, owner model.User) {
 	seconds := int((decision.retryAfter + time.Second - 1) / time.Second)
 	if seconds < 1 {
 		seconds = 1
@@ -436,19 +604,29 @@ func writeRequestLimitRejection(c *gin.Context, layer requestLimitLayer, decisio
 	if !c.Writer.Written() {
 		c.Header("Retry-After", strconv.Itoa(seconds))
 	}
-	message := requestLimitMessage(layer, decision, seconds)
+	message := requestLimitMessage(layer, decision, planID, seconds)
 	requestLimitLogRejection(c, apiKey, owner, message)
 	writeRequestLimitErrorBody(c, message)
 }
 
-// requestLimitMessage 是给客户端与日志共用的一句话：写清是「哪一层、多少/上限、多久后能再来」。
-func requestLimitMessage(layer requestLimitLayer, decision requestLimitDecision, seconds int) string {
+// requestLimitBucketLabel 把计数桶写成给人看的一段：运营看日志时能分清是哪条窗口挡的
+// （报告 R24：拒绝事件要能在独立限流观测里认出来，不能误读成渠道故障）。
+func requestLimitBucketLabel(planID int) string {
+	if planID > 0 {
+		return "plan #" + strconv.Itoa(planID)
+	}
+	return "no plan"
+}
+
+// requestLimitMessage 是给客户端与日志共用的一句话：写清是「哪一层、哪个桶、多少/上限、多久后能再来」。
+func requestLimitMessage(layer requestLimitLayer, decision requestLimitDecision, planID int, seconds int) string {
 	what := "requests"
 	if decision.kind == requestLimitKindSuccess {
 		what = "successful requests"
 	}
 	return "request limit exceeded: " + what + " " + strconv.Itoa(decision.current) + "/" + strconv.Itoa(decision.limit) +
-		" in " + strconv.Itoa(layer.windowMinutes) + "m (" + layer.label + "), retry after " + strconv.Itoa(seconds) + "s"
+		" in " + strconv.Itoa(layer.windowMinutes) + "m (" + layer.label + ", bucket " + requestLimitBucketLabel(planID) +
+		"), retry after " + strconv.Itoa(seconds) + "s"
 }
 
 // writeRequestLimitErrorBody 按入站协议写 429 body：/responses（含 backend-api/codex）
@@ -483,15 +661,15 @@ func requestLimitLogRejection(c *gin.Context, apiKey model.APIKey, owner model.U
 	if c.Request != nil && c.Request.URL != nil {
 		requestPath = c.Request.URL.Path
 	}
-	// request_ip 在本中间件里比这道闸晚一步写进上下文（用户页「客户端指纹」那一段），
-	// 所以这里自己解析一次同一口径的客户端 IP，别让日志行丢来源。
+	// request_ip 已经由 APIKeyAuth 在前面写进上下文（闸门在它的成功出口）；
+	// 万一哪条接线没写，再自己解一次同一口径的客户端 IP，别让日志行丢来源。
 	requestIP := c.GetString("request_ip")
 	if requestIP == "" {
 		requestIP = ResolveClientIP(c)
 	}
 	relayLog := model.RelayLog{
-		UserID:             c.GetInt("user_id"),
-		APIKeyID:           c.GetInt("api_key_id"),
+		UserID:             owner.ID,
+		APIKeyID:           apiKey.ID,
 		RequestIP:          requestIP,
 		Time:               time.Now().Unix(),
 		RequestEndpoint:    requestLimitEndpointName(requestPath),

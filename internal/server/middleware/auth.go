@@ -113,21 +113,11 @@ func APIKeyAuth() gin.HandlerFunc {
 			c.Abort()
 			return
 		}
-		// 「用户 × 方案 请求次数限制」的唯一闸门（next-1129b 第 2/3 件，见 request_limit.go）：
-		// N 分钟最多 M 次，按用户计数、键组合 (user, 生效配置)，优先级 用户例外 > 方案 > 全站默认。
-		// 位置刻意放在鉴权成功后的第一道、且在额度/渠道闸之前（用户 02:49 口径「先过用户限制
-		// 再过渠道闸」）——所有挂 APIKeyAuth 的出口（chat/图片/视频/MJ/任务/实时语音/raw）一次覆盖，
-		// 不逐路径接线。超限当场 429 + Retry-After 并落请求日志，不消耗额度，不熔断、不进救援。
-		requestLimitDone, requestLimited := admitRequestLimit(c, apiKeyObj, owner)
-		if requestLimited {
-			c.Abort()
-			return
-		}
-		// 记成功数窗口的回调：挂在 c.Next() 之前注册，等整条 handler 链跑完（状态码已定）
-		// 才执行，与下面两笔在途预留的 defer 同一种写法。
-		if requestLimitDone != nil {
-			defer requestLimitDone()
-		}
+		// 「用户 × 方案 请求次数限制」的唯一闸门（next-1129b 第 2/3 件，见 request_limit.go）
+		// 在本函数的**成功出口、c.Next() 之前**判定（报告 R1）——也就是下面这些门全过了之后，
+		// 调用点见函数末尾。所有挂 APIKeyAuth 的出口（chat/图片/视频/MJ/任务/实时语音/raw）
+		// 一次覆盖，不逐路径接线。
+		//
 		// 准入即预留：UserCanRelay 在锁内扣下一笔在途额度，防住"N 个并发请求
 		// 在扣费发生前全部读到余额>0 而一起放行"。返回的 reservation 必须归还，
 		// 由 defer 兜住所有返回路径（含 panic）。
@@ -184,6 +174,18 @@ func APIKeyAuth() gin.HandlerFunc {
 			SetCurrentUser(c, owner)
 		}
 		c.Set("user_id", owner.ID)
+		// 请求次数限制的最后一道：鉴权与本中间件其它门都过了，就在这里判（R1 的「成功出口」）。
+		// 拒了就 Abort + return，一个字节的响应体没写过，所以 429 与 Retry-After 都写得出去。
+		requestLimitDone, requestLimited := admitRequestLimit(c, apiKeyObj, owner)
+		if requestLimited {
+			c.Abort()
+			return
+		}
+		// 记成功数窗口的回调：在 c.Next() 之前注册，等整条 handler 链跑完（状态码已定）
+		// 才执行，与上面两笔在途预留的 defer 同一种写法。
+		if requestLimitDone != nil {
+			defer requestLimitDone()
+		}
 		c.Next()
 	}
 }
