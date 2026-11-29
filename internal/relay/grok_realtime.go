@@ -22,6 +22,7 @@ import (
 	"github.com/zhizhishu/octopus/internal/op"
 	"github.com/zhizhishu/octopus/internal/price"
 	"github.com/zhizhishu/octopus/internal/relay/balancer"
+	"github.com/zhizhishu/octopus/internal/server/middleware"
 	"github.com/zhizhishu/octopus/internal/server/resp"
 	"github.com/zhizhishu/octopus/internal/transformer/outbound"
 	"github.com/zhizhishu/octopus/internal/utils/log"
@@ -304,6 +305,12 @@ runIterator:
 			finishRuntimeAttempt()
 			usedAt := time.Now().Unix()
 
+			// 请求次数限制（用户×方案）的成功位：WebSocket 的 101 只是握手 —— 头已写 101 不等于
+			// 会话成功，所以握手本身不结算，会话正常终态才记成功；服务端 cutoff（余额/上限用完）、
+			// 异常关闭码、传输错误一律按未完成归还（只释放在途位）。
+			// 这一句必须排在下面 metrics.Save 之前：Save 会按它自己的 success 结算，要先说清真实终态。
+			middleware.RequestLimitSettleTerminalOf(c, session.requestLimitSuccessTerminal())
+
 			metrics.ActualModel = item.ModelName
 			applyGrokRealtimeCost(metrics, item.ModelName, session)
 			metrics.ResponseContent = session.logContent()
@@ -510,41 +517,109 @@ type grokRealtimeSession struct {
 	UpstreamMsgs   int64
 	AudioObserved  bool
 	ResponsesDone  int64
-	Usage          imagesUsage
-	UsageSeen      bool
-	CloseCode      int
-	CloseSide      string
-	CloseText      string
+	// ResponseTerminal 是会话里**最近一次**回复的业务终态（M1 返工）：成功数结算只认它，
+	// 见 requestLimitSuccessTerminal。
+	ResponseTerminal grokRealtimeResponseTerminal
+	Usage            imagesUsage
+	UsageSeen        bool
+	CloseCode        int
+	CloseSide        string
+	CloseText        string
 	// Cutoff 非空表示是因为余额 / key 花费上限用完被服务端断开的。
 	Cutoff *grokRealtimeCutoff
 }
 
+// grokRealtimeResponseTerminal 是实时会话里「一次回复」的业务终态（M1 返工）。
+//
+// 协议里唯一能证明一次回复真的跑完的帧是 response.done，而且它自己带 response.status
+// （completed / failed / cancelled / incomplete）。session.created、session.updated 这类
+// 建立帧只证明握手成功，一帧都不证明有哪次回复跑完了；response.failed 则是一次明确的失败
+// 终态 —— 它们后面再跟一个 1000/1001 正常关闭，也改不了这次会话没有成功终态的事实。
+// 终态口径与 responses 家族的 responsesSSEFailedPayload/responsesSSETerminalPayload 对齐
+// （incomplete 属于「截断收尾」，不算跑完）。
+type grokRealtimeResponseTerminal int
+
+const (
+	// grokRealtimeResponseNone：会话里一次回复都没结束过（只握手、只发帧就断）。
+	grokRealtimeResponseNone grokRealtimeResponseTerminal = iota
+	// grokRealtimeResponseCompleted：最近一次回复以 completed 收场。
+	grokRealtimeResponseCompleted
+	// grokRealtimeResponseUnsuccessful：最近一次回复是 failed / cancelled / incomplete。
+	grokRealtimeResponseUnsuccessful
+)
+
+func (t grokRealtimeResponseTerminal) String() string {
+	switch t {
+	case grokRealtimeResponseCompleted:
+		return "completed"
+	case grokRealtimeResponseUnsuccessful:
+		return "unsuccessful"
+	default:
+		return "none"
+	}
+}
+
+// requestLimitSuccessTerminal 报告这次实时会话是否以「正常终态」结束，供「用户×方案」
+// 成功数结算（M1，next-1130）用。
+//
+// 口径（M1 返工后）：业务终态只认 response.done —— 必须**真的观察到一次以 completed 收场
+// 的回复**（会话里最近一次回复的终态就是它），同时对端用正常关闭码（1000 正常关闭 /
+// 1001 对端离开）收场、服务端也没有因为它自己的原因（余额或 Key 花费上限用完，即 Cutoff）
+// 断开，才算成功。
+//
+// 只看「收到过帧 + 正常关闭」是不够的（返工前的反例）：
+//   - 只收到 session.created（或任何建立帧/心跳）就关：一次回复都没跑完，不算成功；
+//   - response.failed（或 status=failed/cancelled/incomplete 的 response.done）之后再以
+//     1000/1001 正常关闭：正常关闭码只说明双方收场干净，不说明业务成功，不算成功；
+//   - 服务端 cutoff：会话是被我们打断的，不是“正常完成”；
+//   - 1005/1006 这类“没有关闭帧就消失”（对端崩溃、断网、TCP 被断）：协议失败；
+//   - 其它非正常关闭码。
+//
+// 反向冗余：一次会话里先有 cancelled/incomplete（比如用户打断）再有一次 completed 收场，
+// 按「最近一次终态」算成功 —— 打断是实时语音的常态，不该把整场会话判成失败。
+func (s *grokRealtimeSession) requestLimitSuccessTerminal() bool {
+	if s == nil || s.Cutoff != nil {
+		return false
+	}
+	if s.ResponseTerminal != grokRealtimeResponseCompleted {
+		return false
+	}
+	switch s.CloseCode {
+	case websocket.CloseNormalClosure, websocket.CloseGoingAway:
+	default:
+		return false
+	}
+	return true
+}
+
 func (s *grokRealtimeSession) logContent() string {
 	type sessionLog struct {
-		Protocol        string       `json:"protocol"`
-		DurationMS      int64        `json:"duration_ms"`
-		ClientMessages  int64        `json:"client_messages"`
-		UpstreamMessage int64        `json:"upstream_messages"`
-		ResponsesDone   int64        `json:"responses_done"`
-		AudioObserved   bool         `json:"audio_observed"`
-		Usage           *imagesUsage `json:"usage,omitempty"`
-		ClosedBy        string       `json:"closed_by,omitempty"`
-		CloseCode       int          `json:"close_code,omitempty"`
-		CloseReason     string       `json:"close_reason,omitempty"`
-		CutoffCode      string       `json:"cutoff,omitempty"`
-		Note            string       `json:"note"`
+		Protocol         string       `json:"protocol"`
+		DurationMS       int64        `json:"duration_ms"`
+		ClientMessages   int64        `json:"client_messages"`
+		UpstreamMessage  int64        `json:"upstream_messages"`
+		ResponsesDone    int64        `json:"responses_done"`
+		ResponseTerminal string       `json:"response_terminal"`
+		AudioObserved    bool         `json:"audio_observed"`
+		Usage            *imagesUsage `json:"usage,omitempty"`
+		ClosedBy         string       `json:"closed_by,omitempty"`
+		CloseCode        int          `json:"close_code,omitempty"`
+		CloseReason      string       `json:"close_reason,omitempty"`
+		CutoffCode       string       `json:"cutoff,omitempty"`
+		Note             string       `json:"note"`
 	}
 	obj := sessionLog{
-		Protocol:        grokRealtimeProtocol,
-		DurationMS:      s.Duration.Milliseconds(),
-		ClientMessages:  s.ClientMessages,
-		UpstreamMessage: s.UpstreamMsgs,
-		ResponsesDone:   s.ResponsesDone,
-		AudioObserved:   s.AudioObserved,
-		ClosedBy:        s.CloseSide,
-		CloseCode:       s.CloseCode,
-		CloseReason:     truncateString(s.CloseText, 256), // pack-1128：关闭帧文本原样保留
-		Note:            "realtime events and audio omitted for storage",
+		Protocol:         grokRealtimeProtocol,
+		DurationMS:       s.Duration.Milliseconds(),
+		ClientMessages:   s.ClientMessages,
+		UpstreamMessage:  s.UpstreamMsgs,
+		ResponsesDone:    s.ResponsesDone,
+		ResponseTerminal: s.ResponseTerminal.String(),
+		AudioObserved:    s.AudioObserved,
+		ClosedBy:         s.CloseSide,
+		CloseCode:        s.CloseCode,
+		CloseReason:      truncateString(s.CloseText, 256), // pack-1128：关闭帧文本原样保留
+		Note:             "realtime events and audio omitted for storage",
 	}
 	if s.UsageSeen {
 		u := s.Usage
@@ -571,14 +646,46 @@ func grokRealtimeRequestLog(requestModel string, query url.Values) string {
 	return string(b)
 }
 
-// grokRealtimeEvent 只解析计费需要的字段。
+// grokRealtimeEvent 只解析计费与业务终态需要的字段。
 type grokRealtimeEvent struct {
 	Type     string `json:"type"`
 	Delta    string `json:"delta"`
 	Audio    string `json:"audio"`
 	Response *struct {
-		Usage *grokRealtimeUsage `json:"usage"`
+		// Status 是那一次回复的终态（response.done/failed 带）：completed / failed /
+		// cancelled / incomplete。缺省（老上游只发 {"type":"response.done"}）按 completed 算。
+		Status string             `json:"status"`
+		Usage  *grokRealtimeUsage `json:"usage"`
 	} `json:"response"`
+}
+
+// grokRealtimeResponseTerminalOf 把一条事件翻译成「那次回复的业务终态」（不是终态事件就返回 none）。
+// 它是实时会话成功口径的唯一入口（见 grokRealtimeResponseTerminal / requestLimitSuccessTerminal）。
+func grokRealtimeResponseTerminalOf(ev *grokRealtimeEvent) grokRealtimeResponseTerminal {
+	if ev == nil {
+		return grokRealtimeResponseNone
+	}
+	switch ev.Type {
+	case "response.done":
+		// response.done 是「这一次回复结束」的帧，它自己的 status 才是结论：
+		// 缺省或 completed = 真的跑完了；failed / cancelled / incomplete 都不算。
+		status := ""
+		if ev.Response != nil {
+			status = strings.ToLower(strings.TrimSpace(ev.Response.Status))
+		}
+		switch status {
+		case "", "completed":
+			return grokRealtimeResponseCompleted
+		default:
+			return grokRealtimeResponseUnsuccessful
+		}
+	case "response.failed", "response.cancelled", "response.incomplete":
+		// 有些实现（xAI / responses 兼容层）不靠 response.done 的 status 传达结论，
+		// 而是直接发一条单独的终态帧。
+		return grokRealtimeResponseUnsuccessful
+	default:
+		return grokRealtimeResponseNone
+	}
 }
 
 // grokRealtimeUsage 是 OpenAI Realtime response.done 的 usage 形态（xAI 兼容）。
@@ -613,9 +720,13 @@ func runGrokRealtimeSession(ctx context.Context, client, upstream *websocket.Con
 	var (
 		clientMsgs, upstreamMsgs, responsesDone atomic.Int64
 		audio                                   atomic.Bool
-		usageMu                                 sync.Mutex
-		firstOnce                               sync.Once
-		clientWriteMu                           sync.Mutex
+		// responseTerminal：会话里最近一次回复的业务终态（0 none / 1 completed / 2 unsuccessful，
+		// 即 grokRealtimeResponseTerminal 的取值）。只有它能让这次会话记成成功：收过帧、正常
+		// 关闭都不算，见 requestLimitSuccessTerminal。
+		responseTerminal atomic.Int64
+		usageMu          sync.Mutex
+		firstOnce        sync.Once
+		clientWriteMu    sync.Mutex
 		// billKick 让结算 goroutine 立刻结一次（response.done、第一次出现音频）；容量 1、非阻塞，
 		// 连着来的多次合并成一次即可，结算总是按"到此刻的累计"算。
 		billKick = make(chan struct{}, 1)
@@ -658,6 +769,11 @@ func runGrokRealtimeSession(ctx context.Context, client, upstream *websocket.Con
 				if json.Unmarshal(msg, &ev) == nil {
 					if grokRealtimeEventHasAudio(&ev) {
 						markAudio()
+					}
+					// 业务终态（M1 返工）：每次回复结束/失败都记下这一次的结论，最后一次为准。
+					// 计数与结算分开：ResponsesDone 是日志里的「跑完过几次」，结算只认终态。
+					if terminal := grokRealtimeResponseTerminalOf(&ev); terminal != grokRealtimeResponseNone {
+						responseTerminal.Store(int64(terminal))
 					}
 					if ev.Type == "response.done" {
 						responsesDone.Add(1)
@@ -816,6 +932,9 @@ func runGrokRealtimeSession(ctx context.Context, client, upstream *websocket.Con
 	s.ClientMessages = clientMsgs.Load()
 	s.UpstreamMsgs = upstreamMsgs.Load()
 	s.ResponsesDone = responsesDone.Load()
+	if terminal := responseTerminal.Load(); terminal > 0 {
+		s.ResponseTerminal = grokRealtimeResponseTerminal(terminal)
+	}
 	s.AudioObserved = audio.Load()
 	s.CloseSide = first.side
 	if cutoff != nil {

@@ -149,6 +149,16 @@ func ParseConfig(raw string) (*Config, error) {
 		return nil, fmt.Errorf("%w: scope must be off, global or channels", ErrInvalidConfig)
 	}
 	cfg.ChannelIDs = normalizeChannelIDs(cfg.ChannelIDs)
+	// 启用必须选齐审查渠道和审查模型（用户 11-28 14:21）：没有「留空=默认模型」的兜底，
+	// 未选齐直接拒收——运行时读到这种配置视同坏配置不审，保存侧走 ValidateRequestAuditConfig 拒写。
+	if cfg.Enabled {
+		if cfg.ChannelID <= 0 {
+			return nil, fmt.Errorf("%w: audit channel is required when enabled", ErrInvalidConfig)
+		}
+		if cfg.Model == "" {
+			return nil, fmt.Errorf("%w: audit model is required when enabled", ErrInvalidConfig)
+		}
+	}
 	seen := map[string]bool{}
 	for i := range cfg.Rules {
 		r := &cfg.Rules[i]

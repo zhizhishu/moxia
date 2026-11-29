@@ -175,7 +175,7 @@ export function RiskAudit() {
         return [...new Set([probe, ...list].filter(Boolean))];
     }, [currentChannel]);
 
-    const saveConfig = (next: RequestAuditConfig, successMessage?: string) => {
+    const saveConfigRaw = (next: RequestAuditConfig, successMessage?: string) => {
         const previous = draft;
         setDraft(next);
         setSetting.mutate(
@@ -197,8 +197,18 @@ export function RiskAudit() {
         const models = channel
             ? [...new Set([(channel.probe_model ?? '').trim(), ...getSelectedChannelModels(channel)].filter(Boolean))]
             : [];
-        const model = models.includes(draft.model) ? draft.model : (models[0] ?? '');
+        // 换渠道清空模型（用户 11-28 14:21）：不自动代选，模型必须人工再选一次。
+        const model = models.includes(draft.model) ? draft.model : '';
         saveConfig({ ...draft, channel_id: id, model });
+    };
+
+    // 未选齐（渠道/模型缺一）不能启用也不能保存启用态（用户 11-28 14:21）：前端挡 + 后端 ParseConfig 拒。
+    const saveConfig = (next: RequestAuditConfig, successMessage?: string) => {
+        if (next.enabled && (next.channel_id <= 0 || !next.model.trim())) {
+            toast.error(t('decision.incompleteRequired'));
+            return;
+        }
+        saveConfigRaw(next, successMessage);
     };
 
     const upsertRule = (next: RequestAuditRule) => {
@@ -321,7 +331,7 @@ export function RiskAudit() {
                                 />
                             </Field>
                         ) : null}
-                        <Field label={t('decision.channel')} tip={t('decision.channelTip')}>
+                        <Field label={t('decision.channel')} tip={t('decision.channelTip')} hint={draft.channel_id > 0 ? undefined : t('decision.channelRequired')}>
                             <SearchableSelect
                                 value={draft.channel_id > 0 ? String(draft.channel_id) : ''}
                                 onValueChange={pickChannel}
@@ -332,7 +342,7 @@ export function RiskAudit() {
                                 className="h-9 w-full"
                             />
                         </Field>
-                        <Field label={t('decision.model')} tip={t('decision.modelTip')} hint={t('decision.modelHint')}>
+                        <Field label={t('decision.model')} tip={t('decision.modelTip')} hint={draft.model ? undefined : t('decision.modelRequired')}>
                             <SearchableSelect
                                 value={draft.model}
                                 onValueChange={(model) => saveConfig({ ...draft, model })}
@@ -356,19 +366,8 @@ export function RiskAudit() {
                                 />
                             </div>
                         </Field>
-                        <Field label={t('decision.dailyCap')} tip={t('decision.dailyCapTip')}>
-                            <div className="flex items-center gap-2">
-                                <NumberField
-                                    className="w-full"
-                                    value={draft.daily_cap}
-                                    ariaLabel={t('decision.dailyCap')}
-                                    onCommit={(daily_cap) => saveConfig({ ...draft, daily_cap })}
-                                />
-                            </div>
-                        </Field>
                     </div>
                     <p className="mt-3 text-[11px] leading-5 text-muted-foreground">{t('decision.note')}</p>
-                    <p className="text-[11px] leading-5 text-muted-foreground">{t('decision.pendingNote')}</p>
                 </div>
             </Card>
 
@@ -377,7 +376,7 @@ export function RiskAudit() {
                 title={t('rules.title')}
                 desc={t('rules.desc')}
                 actions={(
-                    <button type="button" className={cn(btnPrimary, 'h-8')} onClick={() => setEditing({ mode: 'create', rule: blankRequestAuditRule(draft.rules.length + 1) })}>
+                    <button type="button" className={cn(btnPrimary, 'h-8')} onClick={() => setEditing({ mode: 'create', rule: blankRequestAuditRule(draft.rules.length + 1, draft.threshold) })}>
                         <Plus className="size-4" />
                         {t('rules.new')}
                     </button>

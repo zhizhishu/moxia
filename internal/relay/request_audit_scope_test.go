@@ -12,6 +12,8 @@ import (
 func scopeCfg(scope string, ids []int) *requestaudit.Config {
 	return &requestaudit.Config{
 		Enabled:    true,
+		ChannelID:  68,
+		Model:      "test-audit-model",
 		Scope:      scope,
 		ChannelIDs: ids,
 		Rules:      []requestaudit.Rule{{ID: "r1", Enabled: true, Instructions: "x", Action: "block", Threshold: 0.5}},

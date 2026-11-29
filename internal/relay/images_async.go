@@ -18,6 +18,7 @@ import (
 	"github.com/zhizhishu/octopus/internal/model"
 	"github.com/zhizhishu/octopus/internal/op"
 	"github.com/zhizhishu/octopus/internal/relay/balancer"
+	"github.com/zhizhishu/octopus/internal/server/middleware"
 	"github.com/zhizhishu/octopus/internal/server/resp"
 	"github.com/zhizhishu/octopus/internal/transformer/outbound"
 	"github.com/zhizhishu/octopus/internal/utils/log"
@@ -332,6 +333,12 @@ func ImagesAsyncSubmit(endpoint string, c *gin.Context) {
 	// 没发，提交后重放会重复建任务/重复扣费，执行器那边只有闸门占不到时的下一轮重试（见
 	// ImageTaskRunUpstream 的 ErrImageTaskChannelGateBusy）。统一裁判的
 	// errorjudge.Evidence.DownstreamCommitted 只对同步转发路径（images.go）有意义。
+	//
+	// 请求次数限制（用户×方案）的成功数（M1，next-1130）：异步提交的「成功」就是任务被
+	// **成功受理**（任务行已经建好、额度与 Key 花费预留已经占上）。后台执行器的作业状态
+	// 与本请求无关，也不会再给这条请求结第二次帐（它走 ImageTaskRunUpstream，没有这条
+	// 请求的准入）。这句必须写在写 202 之前：再往后就算响应发不出去，任务也已经受理了。
+	middleware.RequestLimitSettleTerminalOf(c, true)
 	c.Header("Cache-Control", "no-store")
 	c.Header("Location", imageTaskPollURL(taskID))
 	c.Header("Retry-After", imageTaskPollRetryAfter)

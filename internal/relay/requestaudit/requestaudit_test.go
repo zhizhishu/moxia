@@ -9,7 +9,7 @@ import (
 )
 
 func TestParseConfigDefaultsAndValidation(t *testing.T) {
-	cfg, err := ParseConfig(`{"enabled":true,"channel_id":68,"rules":[{"id":"r1","name":"nsfw","instructions":"是否含违规内容"}]}`)
+	cfg, err := ParseConfig(`{"enabled":true,"channel_id":68,"model":"test-audit-model","rules":[{"id":"r1","name":"nsfw","instructions":"是否含违规内容"}]}`)
 	if err != nil {
 		t.Fatal(err)
 	}
