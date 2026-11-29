@@ -160,7 +160,7 @@ func (p *requestAuditPlan) blocksChannel(ctx context.Context, channelID int, sam
 	defer p.mu.Unlock()
 	if p.done {
 		// 同一请求的后续候选（换渠道/换 Key/救援换家）：决策配置没变，结论直接复用。
-		return p.outcome.Audited && p.outcome.Blocked
+		return p.outcome.Blocked
 	}
 	var body []byte
 	if sample != nil {
@@ -174,7 +174,7 @@ func (p *requestAuditPlan) blocksChannel(ctx context.Context, channelID int, sam
 	// 模型价格换算。落库失败不阻塞请求路径（审查本身已出结论）。
 	recordAuditRecord(p.apiKeyID, p.cfg.ChannelID, p.model, body, outcome, time.Since(started))
 	logAuditOutcome(channelID, p.apiKeyID, outcome)
-	return outcome.Audited && outcome.Blocked
+	return outcome.Blocked
 }
 
 // blocksAnyChannel 是竞速一波的入口：对本轮要发的每个渠道各问一次范围（同一请求的结论
@@ -197,7 +197,7 @@ func (p *requestAuditPlan) blocksAnyChannel(ctx context.Context, contenders []ra
 
 // logAuditOutcome 记录这一笔审查的结论。不记原文、不记渠道密钥。
 func logAuditOutcome(channelID, apiKeyID int, outcome requestaudit.Outcome) {
-	if !outcome.Audited {
+	if !outcome.Audited && !outcome.Blocked {
 		// fail-open：放行但记「未审查」，原因带在日志里。
 		log.Warnf("request audit unaudited (fail-open): channel_id=%d key_id=%d reason=%s", channelID, apiKeyID, outcome.Reason)
 		return
@@ -338,10 +338,11 @@ func recordAuditRecord(apiKeyID, channelID int, model string, body []byte, outco
 			rec.AuditModel = model
 		}
 		switch {
+		case method.Blocked:
+			// 明确拦截优先，未覆盖原因仍保存在 Reason。
+			rec.Verdict = "block"
 		case !method.Audited:
 			rec.Verdict = "unaudited"
-		case method.Blocked:
-			rec.Verdict = "block"
 		default:
 			rec.Verdict = "pass"
 		}

@@ -95,3 +95,24 @@ func TestRequestAuditRelayPersistsMissingModerationScoreAsUncovered(t *testing.T
 	}
 	t.Fatal("no OpenAI audit record was persisted")
 }
+
+func TestRequestAuditRelayCountsBlockWithUncoveredCategory(t *testing.T) {
+	const defaultCategoryHit = `{"results":[{"flagged":true,"categories":{"violence":true},"category_scores":{}}]}`
+	f := newAuditRelayFixture(t, auditRelayModerationReply(defaultCategoryHit), 0.1)
+	f.addBusiness(t, http.StatusOK)
+	f.run(t, "/v1/chat/completions", inbound.InboundTypeOpenAIChat, auditRelayChatBody(`"fixture uncovered block"`), http.StatusBadRequest)
+	f.assertCalls(t, [3]int32{1, 0, 0})
+	assertAuditRelayRecords(t, auditRelayRecord{requestaudit.MethodLocal, "pass", false}, auditRelayRecord{requestaudit.MethodOpenAI, "block", true})
+
+	rows, _, err := op.RequestAuditRecordList(t.Context(), op.RequestAuditRecordListFilter{})
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("audit records: got %d rows (%v), want 2", len(rows), err)
+	}
+	if row := rows[0]; !strings.Contains(row.Reason, "uncovered") || !strings.Contains(row.Reason, "hate") || row.Categories != "violence" {
+		t.Fatalf("expected both the uncovered hate score and the violence hit: reason=%q categories=%q", row.Reason, row.Categories)
+	}
+	days, err := op.RequestAuditCostByDay(t.Context(), 1)
+	if err != nil || len(days) != 1 || days[0].Blocked != 1 || days[0].OpenAICalls != 1 {
+		t.Fatalf("daily totals must include the uncovered block and its call: %+v (%v)", days, err)
+	}
+}

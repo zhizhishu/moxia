@@ -97,7 +97,7 @@ func RequestAuditCostByDay(ctx context.Context, days int) ([]RequestAuditCostDay
 		CalledCount    int64
 		BlockedCount   int64
 	}
-	// 按 date(created_at) + method 分组；called 计数只算真打了上游的行。
+	// 按 date(created_at) + method 分组；called 只算实际派发，block 不受未覆盖原因影响。
 	var rows []struct {
 		Date   string `gorm:"column:day"`
 		Method string `gorm:"column:method"`

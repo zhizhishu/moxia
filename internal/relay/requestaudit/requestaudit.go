@@ -656,6 +656,7 @@ func (a *Auditor) Audit(ctx context.Context, cfg *Config, channelID int, model s
 		}
 		if method.Blocked {
 			out.Blocked = true
+			out.Reason = method.Reason
 			return out
 		}
 	}
