@@ -9,6 +9,7 @@ import (
 	"github.com/zhizhishu/octopus/internal/db"
 	"github.com/zhizhishu/octopus/internal/model"
 	"github.com/zhizhishu/octopus/internal/utils/cache"
+	"gorm.io/gorm"
 )
 
 var accessPlanCache = cache.New[int, model.AccessPlan](16)
@@ -1007,9 +1008,7 @@ func APIKeyAccessPlanSet(apiKeyID int, planIDs []int, defaultPlanID int, ctx con
 	if len(uniqueIDs) == 0 {
 		return fmt.Errorf("at least one access plan is required")
 	}
-	if defaultPlanID <= 0 {
-		defaultPlanID = uniqueIDs[0]
-	}
+	// 不猜默认档：没点名就进「待配置」（没有默认），不拿列表第一个顶上。
 	if err := ensureAccessPlanCache(ctx); err != nil {
 		return err
 	}
@@ -1046,24 +1045,44 @@ func APIKeyAccessPlanSet(apiKeyID int, planIDs []int, defaultPlanID int, ctx con
 		tx.Rollback()
 		return err
 	}
+	// 管理员亲手设了子集：这把 Key 从「跟随主人主档」转成显式绑定，以后主人换主档不重写它。
+	if err := tx.Model(&model.APIKey{}).Where("id = ?", apiKeyID).
+		Update("access_plan_follows_user", false).Error; err != nil {
+		tx.Rollback()
+		return err
+	}
 	if err := tx.Commit().Error; err != nil {
 		return err
 	}
 	return accessPlanRefreshCache(ctx)
 }
 
-func UserAccessPlanSet(userID int, planIDs []int, defaultPlanID int, ctx context.Context) error {
+// userTierSelection 是一次「用户主档 + 附加档」选择，已经过 normalizeUserPlanSelection 校验。
+// PlanIDs 是用户可用的全部档（主档 + 管理员逐项授予的附加档），Master 是唯一主档
+// （0 = 主档待确认：此时绑定里一条默认标记都没有）。
+type userTierSelection struct {
+	UserID  int
+	PlanIDs []int
+	Master  int
+}
+
+// normalizeUserPlanSelection 把一次选档请求收敛成「去重 + 存在且启用 + 主档必须在集合里」。
+//
+// 三条硬口径：
+//  1. 不可用档一律拒绝（不存在 / 已停用），不静默丢弃；
+//  2. 主档绝不猜：只有请求里点名的那个才算，没点名就是待确认（Master = 0），
+//     不按价格、ID 顺序、绑定顺序或站点默认挑一个；
+//  3. 完全没有给档（planIDs 为空且没有默认）时，管理员创建/批量设档沿用原约定：
+//     取站点默认方案作为**管理员预选**（管理界面预选值），此时它也确实是这次写入的主档。
+func normalizeUserPlanSelection(userID int, planIDs []int, defaultPlanID int, ctx context.Context) (userTierSelection, error) {
 	if userID <= 0 {
-		return fmt.Errorf("invalid user id")
-	}
-	if _, err := UserGet(userID); err != nil {
-		return err
+		return userTierSelection{}, fmt.Errorf("invalid user id")
 	}
 	if err := ensureAccessPlanCache(ctx); err != nil {
-		return err
+		return userTierSelection{}, err
 	}
-	uniqueIDs := make([]int, 0, len(planIDs)+1)
 	seen := make(map[int]struct{}, len(planIDs)+1)
+	ids := make([]int, 0, len(planIDs)+1)
 	for _, id := range planIDs {
 		if id <= 0 {
 			continue
@@ -1072,59 +1091,188 @@ func UserAccessPlanSet(userID int, planIDs []int, defaultPlanID int, ctx context
 			continue
 		}
 		seen[id] = struct{}{}
-		uniqueIDs = append(uniqueIDs, id)
+		ids = append(ids, id)
 	}
+	master := 0
 	if defaultPlanID > 0 {
+		master = defaultPlanID
 		if _, ok := seen[defaultPlanID]; !ok {
 			seen[defaultPlanID] = struct{}{}
-			uniqueIDs = append(uniqueIDs, defaultPlanID)
+			ids = append(ids, defaultPlanID)
 		}
 	}
-	if len(uniqueIDs) == 0 {
+	if len(ids) == 0 {
 		defaultPlan, err := accessPlanDefault(ctx)
 		if err != nil {
-			return err
+			return userTierSelection{}, err
 		}
 		if defaultPlan == nil {
-			return fmt.Errorf("no enabled access plan is available")
+			return userTierSelection{}, fmt.Errorf("no enabled access plan is available")
 		}
-		uniqueIDs = append(uniqueIDs, defaultPlan.ID)
-		defaultPlanID = defaultPlan.ID
+		ids = append(ids, defaultPlan.ID)
+		seen[defaultPlan.ID] = struct{}{}
+		master = defaultPlan.ID
 	}
-	if defaultPlanID <= 0 {
-		defaultPlanID = uniqueIDs[0]
-	}
-	for _, id := range uniqueIDs {
+	for _, id := range ids {
 		plan, ok := accessPlanCache.Get(id)
 		if !ok || !plan.Enabled {
-			return fmt.Errorf("access plan %d not found or disabled", id)
+			return userTierSelection{}, fmt.Errorf("access plan %d not found or disabled", id)
 		}
 	}
+	sort.Ints(ids)
+	return userTierSelection{UserID: userID, PlanIDs: ids, Master: master}, nil
+}
 
-	tx := db.GetDB().WithContext(ctx).Begin()
-	if err := tx.Where("user_id = ?", userID).Delete(&model.UserAccessPlan{}).Error; err != nil {
-		tx.Rollback()
+// applyUserAccessPlanChangeTx 在**同一个事务**里写用户档位的三处事实：
+//  1. user_access_plans（主档 + 附加档）；
+//  2. users.default_access_plan_id（主档落库列）；
+//  3. 该用户名下受影响 Key 的绑定（跟随主档 / 显式绑定只留仍授权项）。
+//
+// 任何一步失败整体回滚：用户信息、用户绑定与 Key 绑定不会一半新一半旧
+// （降档写到一半就报错的场景就是这条事务兜住的）。
+func applyUserAccessPlanChangeTx(tx *gorm.DB, selection userTierSelection) error {
+	if tx == nil {
+		return fmt.Errorf("transaction is required")
+	}
+	if selection.UserID <= 0 {
+		return fmt.Errorf("invalid user id")
+	}
+	if err := tx.Where("user_id = ?", selection.UserID).Delete(&model.UserAccessPlan{}).Error; err != nil {
+		return fmt.Errorf("failed to rewrite user access plans: %w", err)
+	}
+	if len(selection.PlanIDs) > 0 {
+		rows := make([]model.UserAccessPlan, 0, len(selection.PlanIDs))
+		for _, id := range selection.PlanIDs {
+			rows = append(rows, model.UserAccessPlan{
+				UserID:       selection.UserID,
+				AccessPlanID: id,
+				IsDefault:    id == selection.Master,
+			})
+		}
+		if err := tx.Create(&rows).Error; err != nil {
+			return fmt.Errorf("failed to write user access plans: %w", err)
+		}
+	}
+	if err := tx.Model(&model.User{}).
+		Where("id = ?", selection.UserID).
+		Update("default_access_plan_id", selection.Master).Error; err != nil {
+		return fmt.Errorf("failed to write user master plan: %w", err)
+	}
+	return rebuildUserKeyBindingsTx(tx, selection)
+}
+
+// rebuildUserKeyBindingsTx 按新授权重建该用户名下 Key 的绑定（与用户主档同一个事务）。
+//
+//   - 跟随主档的 Key（AccessPlanFollowsUser，含从未绑定过的 Key）：物化成**唯一主档**；
+//     主档待确认时清空绑定（进「待配置」，不拿附加档或站点默认顶上）；
+//   - 显式绑定的 Key：只保留主人当前仍授权的项；默认项失效就不再写默认（待配置），
+//     后续请求继续被拒，直到管理员重新设主档；已停用方案的绑定在主人仍授权时保留。
+//
+// 只写真正变了的 Key：同一条主档重写（例如只改了备注）不该在 Key 绑定表上制造写风暴。
+func rebuildUserKeyBindingsTx(tx *gorm.DB, selection userTierSelection) error {
+	var keys []model.APIKey
+	if err := tx.Select("id", "user_id", "access_plan_follows_user").
+		Where("user_id = ?", selection.UserID).
+		Find(&keys).Error; err != nil {
+		return fmt.Errorf("failed to load user API keys: %w", err)
+	}
+	if len(keys) == 0 {
+		return nil
+	}
+	keyIDs := make([]int, 0, len(keys))
+	for _, key := range keys {
+		keyIDs = append(keyIDs, key.ID)
+	}
+	var current []model.APIKeyAccessPlan
+	if err := tx.Where("api_key_id IN ?", keyIDs).Find(&current).Error; err != nil {
+		return fmt.Errorf("failed to load key access plans: %w", err)
+	}
+	byKey := make(map[int][]model.APIKeyAccessPlan, len(keys))
+	for _, binding := range current {
+		byKey[binding.APIKeyID] = append(byKey[binding.APIKeyID], binding)
+	}
+	allowed := make(map[int]struct{}, len(selection.PlanIDs))
+	for _, id := range selection.PlanIDs {
+		allowed[id] = struct{}{}
+	}
+	for _, key := range keys {
+		existing := byKey[key.ID]
+		next := make([]model.APIKeyAccessPlan, 0, len(existing)+1)
+		if key.AccessPlanFollowsUser || len(existing) == 0 {
+			if selection.Master > 0 {
+				next = append(next, model.APIKeyAccessPlan{APIKeyID: key.ID, AccessPlanID: selection.Master, IsDefault: true})
+			}
+		} else {
+			for _, binding := range existing {
+				if _, ok := allowed[binding.AccessPlanID]; !ok {
+					continue
+				}
+				next = append(next, model.APIKeyAccessPlan{
+					APIKeyID:     key.ID,
+					AccessPlanID: binding.AccessPlanID,
+					// 默认项只有仍授权才保留；否则这条 Key 进「待配置」（没有默认）。
+					IsDefault: binding.IsDefault && selection.Master == binding.AccessPlanID,
+				})
+			}
+		}
+		if keyBindingsEqual(existing, next) {
+			continue
+		}
+		if err := tx.Where("api_key_id = ?", key.ID).Delete(&model.APIKeyAccessPlan{}).Error; err != nil {
+			return fmt.Errorf("failed to rewrite key %d access plans: %w", key.ID, err)
+		}
+		if len(next) == 0 {
+			continue
+		}
+		if err := tx.Create(&next).Error; err != nil {
+			return fmt.Errorf("failed to write key %d access plans: %w", key.ID, err)
+		}
+	}
+	return nil
+}
+
+// keyBindingsEqual 报告两组 Key 绑定是否等价（方案 ID 集合 + 默认项相同）。
+func keyBindingsEqual(current, next []model.APIKeyAccessPlan) bool {
+	if len(current) != len(next) {
+		return false
+	}
+	set := func(rows []model.APIKeyAccessPlan) map[int]bool {
+		out := make(map[int]bool, len(rows))
+		for _, row := range rows {
+			out[row.AccessPlanID] = out[row.AccessPlanID] || row.IsDefault
+		}
+		return out
+	}
+	a, b := set(current), set(next)
+	if len(a) != len(b) {
+		return false
+	}
+	for id, isDefault := range a {
+		if other, ok := b[id]; !ok || other != isDefault {
+			return false
+		}
+	}
+	return true
+}
+
+// UserAccessPlanSet 写入一个用户的可用档与主档（单事务原子写：用户绑定 + 主档列 + 受影响 Key）。
+func UserAccessPlanSet(userID int, planIDs []int, defaultPlanID int, ctx context.Context) error {
+	if userID <= 0 {
+		return fmt.Errorf("invalid user id")
+	}
+	if _, err := UserGet(userID); err != nil {
 		return err
 	}
-	rows := make([]model.UserAccessPlan, 0, len(uniqueIDs))
-	for _, id := range uniqueIDs {
-		rows = append(rows, model.UserAccessPlan{
-			UserID:       userID,
-			AccessPlanID: id,
-			IsDefault:    id == defaultPlanID,
-		})
-	}
-	if err := tx.Create(&rows).Error; err != nil {
-		tx.Rollback()
+	selection, err := normalizeUserPlanSelection(userID, planIDs, defaultPlanID, ctx)
+	if err != nil {
 		return err
 	}
-	if err := tx.Commit().Error; err != nil {
+	if err := db.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return applyUserAccessPlanChangeTx(tx, selection)
+	}); err != nil {
 		return err
 	}
-	if err := accessPlanRefreshCache(ctx); err != nil {
-		return err
-	}
-	return trimAPIKeyBindingsForUser(userID, ctx)
+	return accessPlanRefreshCache(ctx)
 }
 
 func AccessPlanUpdateBillingRules(accessPlanID int, defaultMultiplier float64, rules []model.AccessBillingModelRule, ctx context.Context) (model.AccessPlan, error) {
@@ -1509,52 +1657,6 @@ func userAllowedAccessPlanIDSet(userID int, ctx context.Context) (map[int]struct
 		allowed[binding.AccessPlanID] = struct{}{}
 	}
 	return allowed, true, nil
-}
-
-func trimAPIKeyBindingsForUser(userID int, ctx context.Context) error {
-	if userID <= 0 {
-		return nil
-	}
-	if err := ensureAccessPlanCache(ctx); err != nil {
-		return err
-	}
-	allowed, restricted, err := userAllowedAccessPlanIDSet(userID, ctx)
-	if err != nil || !restricted {
-		return err
-	}
-	keys, err := APIKeyListAll(ctx)
-	if err != nil {
-		return err
-	}
-	for _, key := range keys {
-		if key.UserID != userID {
-			continue
-		}
-		nextIDs := make([]int, 0, len(key.AccessPlanIDs))
-		defaultID := key.DefaultAccessPlanID
-		for _, id := range key.AccessPlanIDs {
-			if _, ok := allowed[id]; ok {
-				nextIDs = append(nextIDs, id)
-			}
-		}
-		if len(nextIDs) == 0 {
-			defaultPlan, err := accessPlanDefaultForUser(userID, ctx)
-			if err != nil {
-				return err
-			}
-			if defaultPlan == nil {
-				return fmt.Errorf("no access plan is available for user %d", userID)
-			}
-			nextIDs = append(nextIDs, defaultPlan.ID)
-			defaultID = defaultPlan.ID
-		} else if _, ok := allowed[defaultID]; !ok {
-			defaultID = nextIDs[0]
-		}
-		if err := APIKeyAccessPlanSet(key.ID, nextIDs, defaultID, ctx); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func ensureAPIKeyExists(apiKeyID int, ctx context.Context) error {
