@@ -1466,19 +1466,31 @@ type proxySSEOptions struct {
 	ScanAllData             bool
 	CaptureResponsesID      bool
 	StopOnResponsesTerminal bool
-	// HoldEventShell 让 event: 这类**协议外壳**扣在本地，等下一条 data 行到齐再一起写下游（报告 M2）。
+	// HoldEventShell 让 event: 这类**协议外壳**扣在本地，等这个事件被 data 行确认后再一起写下游
+	// （报告 M2 及其返工 2）：换候选时整组丢弃，不留「半个 opener」。
 	//
 	// 为什么只对图片链开：图片是会跨候选重试的路径，上游先发 event: 再沉默时，直接
 	// flush 的 event: 会留在下游，换家后新候选的 data 就套上了前一个家的事件名（半个
 	// opener 串家）。raw / videos 等家族维持逐行 flush 的原有行为，不在这一包里改口径。
 	HoldEventShell bool
-	// RedactUpstreamErrorEvents 把上游 SSE 里的错误事件与普通数据分开处理：客户端只看到
+	// RedactUpstreamErrorEvents 把上游 SSE 里的错误帧与普通数据分开处理：客户端只看到
 	// clientSafeUpstreamMessage 打码后的一句安全文案，原始诊断只进内部日志（报告 M2）。
+	//
+	// 打开后按**完整帧**判定（报告 M2 返工 3）：帧内所有 data: 行按 SSE 规则连起来再判，
+	// 所以「无事件名、被拆成多行的 JSON 错误」「顶层 type:error」都认得；判定前整帧扣在
+	// 本地，一旦确认是上游错误就只写一帧安全错误并结束这条流（不再继续读到 EOF 记成功）。
 	RedactUpstreamErrorEvents bool
 	// ClientSafeSecrets 是本次尝试实际用到的敏感原文（渠道 key、base URL 原文与 host），
 	// 供 clientSafeUpstreamMessage 做精确替换。
 	ClientSafeSecrets []string
 }
+
+// errImagesUpstreamErrorFrame：上游在 SSE 里发来了错误帧，已经给客户端写过**一帧**安全错误，
+// 这条流到此为止（报告 M2 返工 3）。
+//
+// 主链把它当普通失败收口：不计成功、不计费、不记成功数窗口（与其它失败路径同一口径），
+// 只是 writeImagesStreamFailure 认得它、不再补第二帧 —— 否则客户端会收到两帧错误。
+var errImagesUpstreamErrorFrame = errors.New("upstream sent an SSE error event; the stream ended with one safe error frame")
 
 // writeImagesStreamFailure 在**已经开给客户端**的图片 SSE 流上写一帧带内安全错误。
 //
@@ -1493,6 +1505,10 @@ func writeImagesStreamFailure(c *gin.Context, fwdErr error) {
 		return
 	}
 	if isClientAbortError(fwdErr) {
+		return
+	}
+	if errors.Is(fwdErr, errImagesUpstreamErrorFrame) {
+		// 上游错误帧那条路径已经写过一帧安全错误并主动结束了这条流：这里再补一帧就成了两帧。
 		return
 	}
 	message := chatStreamFailureMessage(fwdErr)
@@ -1535,14 +1551,18 @@ func imagesSSEErrorPayload(eventName string, payload []byte) (string, bool) {
 		Type    string          `json:"type"`
 	}
 	if err := json.Unmarshal(trimmed, &envelope); err != nil {
-		if namedError {
+		if namedError || imagesSSELooksLikeErrorText(trimmed) {
 			return string(trimmed), true
 		}
 		return "", false
 	}
 	errorField := bytes.TrimSpace(envelope.Error)
 	hasErrorField := len(errorField) > 0 && !bytes.Equal(errorField, []byte("null"))
-	if !namedError && !hasErrorField {
+	// 顶层 type:error（Anthropic 风格的 {"type":"error","message":…}）也是上游错误帧：
+	// 它可能连 error 字段都没有，旧口径只认 event:error 和非空 error 字段，会把它当普通
+	// 数据透传下去（报告 M2 返工 3）。
+	typedError := strings.EqualFold(strings.TrimSpace(envelope.Type), "error")
+	if !namedError && !hasErrorField && !typedError {
 		return "", false
 	}
 	if hasErrorField {
@@ -1570,6 +1590,89 @@ func imagesSSEErrorPayload(eventName string, payload []byte) (string, bool) {
 		}
 	}
 	return string(trimmed), true
+}
+
+// imagesSSELooksLikeErrorText 是「整帧 JSON 解不开」时的兜底（报告 M2 返工 3）。
+//
+// 上游把一帧的 data 行拆成多行时，按 SSE 规则 join 回来的 JSON 可能在 token 中间多出一个
+// 换行而解析不了；但错误信封的开头通常还是完整的。把空白压掉后按错误信封的几个固定
+// 片段认一遍（{"error":null} 这类不算错误）。只用来判「这帧是不是错误」，诊断文案仍取
+// 整帧原文。
+func imagesSSELooksLikeErrorText(payload []byte) bool {
+	compacted := make([]byte, 0, len(payload))
+	for _, b := range payload {
+		switch b {
+		case ' ', '\t', '\r', '\n':
+			continue
+		}
+		compacted = append(compacted, b)
+	}
+	for _, marker := range [][]byte{
+		[]byte(`{"error":{`), []byte(`{"error":"`),
+		[]byte(`,"error":{`), []byte(`,"error":"`),
+		[]byte(`{"type":"error"`), []byte(`,"type":"error"`),
+	} {
+		if bytes.Contains(compacted, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+// imagesSSEFrame 是图片链按**完整 SSE 帧**判定上游错误的缓冲（报告 M2 返工 2/3）。
+//
+// SSE 的一帧 = 上一处空行之后到下一个空行（帧边界）之间的所有行；data: 行可以有多条，
+// 按规范用 "\n" 连起来才是这一帧的载荷。所以「event: 行 + 它后面的注释行/空行」与
+// 「被拆成多行的错误 JSON」都只有到帧边界才看得全：逐行判定的旧写法既认不出拆开的
+// 错误帧，又因为先把 event: / 半截 data 写了出去而收不回来（换候选时会留下半个 opener）。
+type imagesSSEFrame struct {
+	lines [][]byte
+	data  [][]byte
+	event string
+	size  int
+}
+
+// imagesSSEFrameFlushBytes 是整帧缓冲的上限：正常一帧远小于它（一个 event + 一条 data）。
+// 上游若一直不发帧边界（空行），攒到上限就先写出去，绝不无限占内存。
+const imagesSSEFrameFlushBytes = 1 << 20
+
+// add 收一行原始 SSE 行（含行尾换行，原样保留），并按 SSE 规则更新帧内事件名与载荷。
+func (f *imagesSSEFrame) add(trimmed, line []byte) {
+	f.lines = append(f.lines, line)
+	f.size += len(line)
+	switch {
+	case bytes.HasPrefix(trimmed, []byte("event:")):
+		f.event = strings.TrimSpace(string(trimmed[len("event:"):]))
+	case bytes.HasPrefix(trimmed, []byte("data:")):
+		f.data = append(f.data, bytes.TrimSpace(trimmed[len("data:"):]))
+	}
+}
+
+func (f *imagesSSEFrame) empty() bool     { return len(f.lines) == 0 }
+func (f *imagesSSEFrame) payload() []byte { return bytes.Join(f.data, []byte("\n")) }
+
+// pendingEvent：这一帧只有 event: 外壳（及它后面的注释行/空行），还没有一条 data 行
+// 确认它 —— 报告 M2 返工 2 定义的「未完成事件」。这类组不写下游，直接丢弃。
+func (f *imagesSSEFrame) pendingEvent() bool { return f.event != "" && len(f.data) == 0 }
+
+func (f *imagesSSEFrame) reset() {
+	f.lines = nil
+	f.data = nil
+	f.event = ""
+	f.size = 0
+}
+
+// imagesSSEPendingEventLine 判定这一行要不要跟着已扣住的 event: 外壳继续扣着（报告 M2 返工 2）。
+//
+// event: 行与它后面的注释行、空行、id:/retry: 都属于**同一个尚未被 data 行确认的事件**：
+// 只要还没见到 data 行，它们就一起扣在本地，换候选时整组丢弃。旧写法只扣 event: 那一行，
+// 于是「event: x」+「: ping」里那句心跳已经把半个 opener 送出去了 —— 换家后新候选的 data
+// 就套上了前一个家的事件名。
+func imagesSSEPendingEventLine(trimmed []byte, holding bool) bool {
+	if holding {
+		return !bytes.HasPrefix(trimmed, []byte("data:"))
+	}
+	return bytes.HasPrefix(trimmed, []byte("event:"))
 }
 
 // imagesSSESafeErrorLine 把一条上游错误事件换成客户端只看安全文案的 SSE data 行。
@@ -1716,10 +1819,105 @@ func proxySSEWithOptions(ctx context.Context, c *gin.Context, respUp *http.Respo
 		idScanner         = newResponsesIDScanner()
 		stopAfterBoundary bool
 		lastWriteAt       = time.Now()
-		// pendingShell 是扣在本地、尚未写下游的 event: 外壳行（见下面的 HoldEventShell 说明）。
-		// 换候选时直接丢掉：没写出去就没有「半个 opener」。
+		// pendingShell 是扣在本地、尚未写下游的行组：event: 外壳，加上它后面还没被
+		// data 行确认的注释行/空行（见下面的 HoldEventShell 说明）。换候选时直接丢掉：
+		// 没写出去就没有「半个 opener」。
 		pendingShell [][]byte
+		// frame 是「按完整帧判错」用的缓冲（报告 M2 返工 2/3，见下面的 frameMode）。
+		frame imagesSSEFrame
 	)
+
+	// frameMode：按完整 SSE 帧处理（图片链）。
+	//
+	// 两个选项是互斥的：StopOnResponsesTerminal 是 responses 家族「读到终态行就收尾」的
+	// 口径，与这里「攒满一帧再判是不是上游错误」不是一回事，同时打开时一律退回逐行 flush。
+	frameMode := options.RedactUpstreamErrorEvents && !options.StopOnResponsesTerminal
+
+	// emitLines 把一组已经决定要写的行写给下游，并做与逐行版完全一致的记账：
+	// 写失败 = 客户端已经断了（按「已提交」收口，不再换候选）；写过 data 承载行才算
+	// DownstreamCommit / 首字时间（心跳注释、event: 外壳、空行都不算内容）。
+	emitLines := func(lines [][]byte, carriesPayload bool) error {
+		var writeErr error
+		for _, outLine := range lines {
+			if _, werr := c.Writer.Write(outLine); werr != nil {
+				writeErr = werr
+				break
+			}
+		}
+		if writeErr != nil {
+			recordDownstreamCommitIfSupported(metrics)
+			return writeErr
+		}
+		c.Writer.Flush()
+		lastWriteAt = time.Now()
+		if !carriesPayload {
+			return nil
+		}
+		recordDownstreamCommitIfSupported(metrics)
+		if firstWrite {
+			if metrics != nil {
+				metrics.SetFirstTokenTime(time.Now())
+			}
+			firstWrite = false
+			if firstTokenTimer != nil {
+				if !firstTokenTimer.Stop() {
+					select {
+					case <-firstTokenTimer.C:
+					default:
+					}
+				}
+				firstTokenTimer = nil
+				firstTokenC = nil
+			}
+		}
+		return nil
+	}
+
+	// endStreamOnUpstreamError 判定整帧是不是上游错误帧；是就写**一帧**安全错误并结束这条流
+	// （报告 M2 返工 3）。返回非 nil 表示流到此为止，调用方直接把返回值交给主链：主链按失败
+	// 记账（不计成功、不计费），writeImagesStreamFailure 认得这个哨兵、不再补第二帧。
+	endStreamOnUpstreamError := func(eventName string, payload []byte) error {
+		diagnostic, isUpstreamError := imagesSSEErrorPayload(eventName, payload)
+		if !isUpstreamError {
+			return nil
+		}
+		// 原始诊断只进内部日志（按 pack-1128 口径原文保留），客户端只拿打码后的一句。
+		log.Warnf("images upstream stream error event: event=%q message=%s", eventName, upstreamBodySummary(diagnostic))
+		safeFrame := [][]byte{imagesSSESafeErrorLine(diagnostic, options.ClientSafeSecrets), []byte("\n")}
+		if err := emitLines(safeFrame, true); err != nil {
+			return err
+		}
+		_ = respUp.Body.Close()
+		return errImagesUpstreamErrorFrame
+	}
+
+	// flushFrame 把扣着的整帧交给下游。帧边界（空行）/缓冲上限/上游 EOF 三处都走这里；
+	// frameMode 下先判整帧是不是上游错误，是就不再写原文、只写一帧安全错误并结束流。
+	// 只有 event: 外壳、还没有 data 行确认它的「未完成事件」整组丢弃（报告 M2 返工 2）。
+	flushFrame := func() error {
+		if frame.empty() {
+			return nil
+		}
+		if frame.pendingEvent() {
+			// event: 行与它后面的注释行/空行都属于这个未确认的事件：整组丢弃，客户端
+			// 那边一行都没写出去，换候选也不会留下半个 opener。
+			frame.reset()
+			return nil
+		}
+		lines := append(append([][]byte(nil), pendingShell...), frame.lines...)
+		pendingShell = nil
+		carriesPayload := len(frame.data) > 0
+		var err error
+		if frameMode && carriesPayload {
+			err = endStreamOnUpstreamError(frame.event, frame.payload())
+		}
+		if err != nil {
+			frame.reset()
+			return err
+		}
+		frame.reset()
+		return emitLines(lines, carriesPayload)
+	}
 
 	for {
 		select {
@@ -1764,9 +1962,17 @@ func proxySSEWithOptions(ctx context.Context, c *gin.Context, respUp *http.Respo
 
 		case r, ok := <-results:
 			if !ok {
+				// 上游读完了（reader 关掉了 channel）：先把扣在本地、还没到帧边界的整帧处理掉
+				// （错误帧也可能就是最后一行，报告 M2 返工 3），再按原口径收尾。
+				if err := flushFrame(); err != nil {
+					return completedScanner.Usage(), c.Writer.Written(), idScanner.ID(), err
+				}
 				return completedScanner.Usage(), c.Writer.Written(), idScanner.ID(), nil
 			}
 			if r.eof {
+				if err := flushFrame(); err != nil {
+					return completedScanner.Usage(), c.Writer.Written(), idScanner.ID(), err
+				}
 				return completedScanner.Usage(), c.Writer.Written(), idScanner.ID(), nil
 			}
 			if r.err != nil {
@@ -1807,67 +2013,42 @@ func proxySSEWithOptions(ctx context.Context, c *gin.Context, respUp *http.Respo
 					stopAfterBoundary = true
 					terminalPayloadLine = payloadTerminal || eventTerminal
 				}
-				// 报告 M2：上游错误事件与普通数据分开处理。客户端只拿
-				// clientSafeUpstreamMessage 打码后的一句，原始诊断留在内部日志里
-				// （日志是内部边界，按 pack-1128 口径原文保留）。
-				if options.RedactUpstreamErrorEvents {
-					if diagnostic, isUpstreamError := imagesSSEErrorPayload(currentEvent, payload); isUpstreamError {
-						log.Warnf("images upstream stream error event: event=%q message=%s",
-							currentEvent, upstreamBodySummary(diagnostic))
-						line = imagesSSESafeErrorLine(diagnostic, options.ClientSafeSecrets)
-					}
-				}
 			}
 
-			// 报告 M2：event: 这类协议外壳在**下一条 data 行确认这个事件之前**先扣在本地。
-			// 直接 flush 出去的后果是换候选时下游留下半个 opener：前一个渠道的 event: 名
-			// 会套到后一个渠道的 data 上（事件名与载荷串了家）。扣住的字节在换家时丢弃
-			// —— 客户端那边一行都没写出去，就不存在「半个事件」。
-			if options.HoldEventShell && bytes.HasPrefix(trimmed, []byte("event:")) {
+			// 报告 M2（返工 2/3）：图片链按**完整 SSE 帧**处理。
+			//   - event: 行与它后面的注释行/空行在 data 行确认之前都属于同一个未完成事件：
+			//     整组扣在本地，到帧边界/换候选时一条都没写过，客户端那边不存在「半个 opener」
+			//     （未确认的组在 flushFrame 里整组丢弃）；
+			//   - data 行也不单独 flush：一整帧（event: + 注释 + 一条或多条 data 行直到空行）
+			//     攒齐之后才判定它是不是上游错误帧 —— 错误帧因此可以没有事件名、可以被拆成
+			//     多行，判定之后也只写**一帧**安全错误并结束这条流（不再读到 EOF 记成功）。
+			if frameMode {
+				frame.add(trimmed, line)
+				// 帧边界（空行）或攒到缓冲上限才写：上限只是「上游一直不发空行」时的内存
+				// 保险，正常一帧远小于它。
+				if len(trimmed) != 0 && frame.size < imagesSSEFrameFlushBytes {
+					continue
+				}
+				if err := flushFrame(); err != nil {
+					return completedScanner.Usage(), c.Writer.Written(), idScanner.ID(), err
+				}
+				continue
+			}
+
+			// 报告 M2（返工 2）：event: 行与它后面的注释行/空行在 data 行确认之前都属于
+			// 同一个未完成事件，一起扣在本地；换候选时整组丢弃。直接 flush 出去的后果是
+			// 下游留下半个 opener：前一个渠道的 event: 名会套到后一个渠道的 data 上。
+			if options.HoldEventShell && imagesSSEPendingEventLine(trimmed, len(pendingShell) > 0) {
 				pendingShell = append(pendingShell, append([]byte(nil), line...))
 				continue
 			}
 			outLines := pendingShell
 			pendingShell = nil
 			outLines = append(outLines, line)
-			var writeErr error
-			for _, outLine := range outLines {
-				if _, werr := c.Writer.Write(outLine); werr != nil {
-					writeErr = werr
-					break
-				}
-			}
-			if writeErr != nil {
+			if err := emitLines(outLines, lineCarriesPayload); err != nil {
 				// 下游已写不动（客户端断了）：这不再是「还能换家」的现场——重试只会把同一
 				// 请求再发一次上游。按已提交上报（与改动前 return true 的行为一致）。
-				recordDownstreamCommitIfSupported(metrics)
-				return completedScanner.Usage(), true, idScanner.ID(), writeErr
-			}
-			c.Writer.Flush()
-			lastWriteAt = time.Now()
-			// 「真上游内容」= 一条 data: 载荷行。注释（": ping"）、event: 名、空行都只是
-			// 协议外壳：上游先发它们再沉默，不该被当成「内容已经到客户端」（否则首字钟
-			// 被提前停掉、DownstreamCommitted 变 true，未提交首字超时就再也换不了候选）。
-			// 这跟主链 relay.go 的 wroteMeaningfulDownstream 是同一个口径。
-			if lineCarriesPayload {
-				recordDownstreamCommitIfSupported(metrics)
-			}
-
-			if firstWrite && lineCarriesPayload {
-				if metrics != nil {
-					metrics.SetFirstTokenTime(time.Now())
-				}
-				firstWrite = false
-				if firstTokenTimer != nil {
-					if !firstTokenTimer.Stop() {
-						select {
-						case <-firstTokenTimer.C:
-						default:
-						}
-					}
-					firstTokenTimer = nil
-					firstTokenC = nil
-				}
+				return completedScanner.Usage(), true, idScanner.ID(), err
 			}
 			if stopAfterBoundary {
 				if len(trimmed) == 0 {

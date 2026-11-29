@@ -1,6 +1,9 @@
 package middleware
 
 import (
+	"bytes"
+	"encoding/json"
+	"io"
 	"net/http"
 	"path"
 	"strconv"
@@ -63,6 +66,14 @@ import (
 //	  POST /mj/task/list-by-condition                          按任务归属查，不选档
 //	  /v1/images/batches*（含提交）                            见下
 //	  POST /v1/messages/count_tokens                           本地 tiktoken 估算，零上游
+//
+// MJ 的「绑定原任务的后续动作」（放大 / 变换 / 弹窗 / 自定义 id / 带 taskId 的视频）
+// 也落在**无方案桶**（Fusion 预审 H3 返工）：POST /mj/submit/{change,simple-change,modal,action}、
+// POST /mj/submit/video（正文带 taskId 时）、以及 POST /v1/tasks/{midjourney|mj}?mode= 同一套模式。
+// 这些请求按任务归属钉回原任务的渠道（relay.midjourneySubmitPinned），**完全不重新选档**，
+// 所以桶必须按实际分支算：解析方案头只会把「没选档的请求」记进方案桶；更糟的是解析失败时
+// 会落进「不计数」分支，那条路径又不会被 relay 的选路拒绝 —— 于是一次有上游调用、有任务
+// 登记的真实提交可以完全绕过限速。桶满了就该零上游调用、零新任务（见文件尾的识别函数）。
 //
 // 批量图片为什么是「无方案」：batchimage 包按**全局**渠道选渠（op.ChannelList →
 // SelectChannel），既不读方案头、也不按方案过滤渠道。所以方案级上限**不覆盖**批量提交，
@@ -279,6 +290,13 @@ func requestLimitResolvePlanForRoute(c *gin.Context, apiKeyID int) (*model.Acces
 	if requestLimitRouteSemanticsFor(c.Request.Method, c.Request.URL.Path) != requestLimitRoutePlan {
 		return nil, nil
 	}
+	if requestLimitMidjourneyBoundSubmit(c) {
+		// 报告 H3（Fusion 预审返工）：MJ 里绑定原任务的后续动作钉回原任务的渠道，**不重新
+		// 选档** —— 固定落无方案桶，与上面那些「无方案语义」的路由同一口径。这段必须在
+		// 解析方案之前返回：钉扎路径根本不解析方案，方案解析失败也就不会让 relay 回 403，
+		// 一旦按「解析失败不计数」放过去，它既不受限速约束、又照发上游并登记新任务。
+		return nil, nil
+	}
 	plan, err := op.AccessPlanSelect(apiKeyID, requestLimitHeaderPlan(c), c.Request.Context())
 	c.Set(requestLimitAccessPlanContextKey, AccessPlanResolution{APIKeyID: apiKeyID, Plan: plan, Err: err})
 	if err != nil {
@@ -294,6 +312,141 @@ func requestLimitHeaderPlan(c *gin.Context) string {
 	}
 	return strings.TrimSpace(c.GetHeader("X-Octopus-Group"))
 }
+
+// ---- MJ 绑定原任务的后续动作（报告 H3 返工） ----
+//
+// 下面这组名字与 relay 的 MidjourneyMode* / resolveTaskSubmitTarget 是同一组字面量：
+// middleware 不能反向依赖 relay（relay 已经依赖本包），只能逐字对齐；两边不分叉由
+// internal/relay 的端到端用例（TestRequestLimitMidjourneyBoundSubmitUsesTheNoPlanBucket）
+// 与 internal/server/middleware 的分类用例同时钉住。
+const (
+	requestLimitMidjourneyModeImagine      = "imagine"
+	requestLimitMidjourneyModeChange       = "change"
+	requestLimitMidjourneyModeSimpleChange = "simple-change"
+	requestLimitMidjourneyModeModal        = "modal"
+	requestLimitMidjourneyModeAction       = "action"
+	requestLimitMidjourneyModeVideo        = "video"
+)
+
+// requestLimitMidjourneyModeBindsTask：这些模式的正文里**必须**带原任务 id（relay 侧
+// planMidjourneySubmit 会以 task_id_is_required 拒掉没有 taskId 的请求），所以它们 100%
+// 是绑定原任务的后续动作 —— 不需要看正文就能定桶。
+var requestLimitMidjourneyModeBindsTask = map[string]bool{
+	requestLimitMidjourneyModeChange:       true,
+	requestLimitMidjourneyModeSimpleChange: true,
+	requestLimitMidjourneyModeModal:        true,
+	requestLimitMidjourneyModeAction:       true,
+}
+
+// requestLimitMidjourneyPeekMax 是限速层为了在正文里找 taskId 而缓冲的上限。超过这个
+// 体积的正文不整份解析（按「可能绑原任务」的保守口径计桶，见下）。
+const requestLimitMidjourneyPeekMax = 4 << 20
+
+// requestLimitMidjourneyBoundSubmit 判定这次提交是不是「绑定原任务的后续动作」。
+//
+// 这类请求走 relay.midjourneySubmitPinned：按任务归属钉回原任务的渠道与 key，**不调
+// selectRouteGroup、不重新选档**（new-api RelayMidjourneySubmit 同口径），所以它们的
+// 计数桶必须是固定的无方案桶：
+//   - 方案头/方案解析对它们没有语义；
+//   - 方案解析失败的「不计数」分支在这里是漏洞：钉扎路径不会被选路拒绝，请求照样发上游、
+//     照样登记新任务，于是桶满也挡不住它（H3 返工要修的就是这条）。
+func requestLimitMidjourneyBoundSubmit(c *gin.Context) bool {
+	mode, ok := requestLimitMidjourneySubmitMode(c)
+	if !ok {
+		return false
+	}
+	if requestLimitMidjourneyModeBindsTask[mode] {
+		return true
+	}
+	if mode != requestLimitMidjourneyModeVideo {
+		return false
+	}
+	// video 既可以凭空生成，也可以从一张已有任务的图出发（带 taskId）：只有正文说明
+	// 这一次走哪条分支（relay 侧 planMidjourneySubmit 同样按 taskId 分流）。
+	return requestLimitMidjourneyBodyBindsTask(c)
+}
+
+// requestLimitMidjourneySubmitMode 取出这条 POST 对应的 MJ 提交模式：
+//   - POST /mj/submit/<mode>、POST /mj/insight-face/swap（swap-face）；
+//   - POST /v1/tasks/{midjourney|mj}?mode=<mode>（缺省 imagine，与 relay.resolveTaskSubmitTarget
+//     一致）—— 统一任务入口与 /mj/submit/* 走的是同一个处理器，也就是同一条缺陷链。
+//
+// ok = false：这条路径不是 MJ 提交（/v1/tasks/video|image 等是真选档的提交）。
+func requestLimitMidjourneySubmitMode(c *gin.Context) (string, bool) {
+	if c == nil || c.Request == nil || c.Request.URL == nil || c.Request.Method != http.MethodPost {
+		return "", false
+	}
+	cleaned := path.Clean("/" + strings.TrimSpace(c.Request.URL.Path))
+	if cleaned == "/mj/insight-face/swap" {
+		return "swap-face", true
+	}
+	if rest, cut := strings.CutPrefix(cleaned, "/mj/submit/"); cut {
+		if rest == "" || strings.Contains(rest, "/") {
+			return "", false
+		}
+		return strings.ToLower(rest), true
+	}
+	if rest, cut := strings.CutPrefix(cleaned, "/v1/tasks/"); cut {
+		if rest == "" || strings.Contains(rest, "/") {
+			return "", false
+		}
+		switch strings.ToLower(rest) {
+		case "midjourney", "mj":
+			mode := strings.ToLower(strings.TrimSpace(c.Query("mode")))
+			if mode == "" {
+				mode = requestLimitMidjourneyModeImagine
+			}
+			return mode, true
+		}
+	}
+	return "", false
+}
+
+// requestLimitMidjourneyBodyBindsTask 只读地看一眼 JSON 请求体里有没有 taskId。
+//
+// 读过的字节一个不丢地交还给下游（requestLimitReplayBody），限速层只看不修改请求体；
+// 只有 video 这一个模式会走到这里，不是热路径的一部分。
+func requestLimitMidjourneyBodyBindsTask(c *gin.Context) bool {
+	if c == nil || c.Request == nil || c.Request.Body == nil || c.Request.ContentLength == 0 {
+		return false
+	}
+	peek, err := io.ReadAll(io.LimitReader(c.Request.Body, requestLimitMidjourneyPeekMax+1))
+	c.Request.Body = &requestLimitReplayBody{prefix: peek, body: c.Request.Body}
+	if err != nil {
+		return false
+	}
+	if len(peek) > requestLimitMidjourneyPeekMax {
+		// 正文大到读不完：按「可能绑原任务」计桶。宁可让它跟全站默认那一层算（依然受
+		// 限速约束），也不能让它从限速层溜过去。
+		return true
+	}
+	var payload struct {
+		TaskID string `json:"taskId"`
+	}
+	if err := json.Unmarshal(bytes.TrimSpace(peek), &payload); err != nil {
+		return false
+	}
+	return strings.TrimSpace(payload.TaskID) != ""
+}
+
+// requestLimitReplayBody 把「已经被限速层读过一段」的请求体原样交还给下游：Read 先回放
+// 已读的字节，再接着读原始流；Close 关的是原始流本身（不能像 io.NopCloser 那样把
+// bodycache 的 defer Close 变成空操作）。
+type requestLimitReplayBody struct {
+	prefix []byte
+	body   io.ReadCloser
+}
+
+func (b *requestLimitReplayBody) Read(p []byte) (int, error) {
+	if len(b.prefix) > 0 {
+		n := copy(p, b.prefix)
+		b.prefix = b.prefix[n:]
+		return n, nil
+	}
+	return b.body.Read(p)
+}
+
+func (b *requestLimitReplayBody) Close() error { return b.body.Close() }
 
 // requestLimitCounterKey 是计数桶：**(用户, 有效方案 ID)**。同一用户换方案 = 另一条窗口；
 // 换 Key 但方案没变 = 同一条窗口（用户 02:49「按用户计数」）。planID = 0 = 无方案桶。
