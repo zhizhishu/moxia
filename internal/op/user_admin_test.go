@@ -42,6 +42,16 @@ func nearly(a, b float64) bool { return math.Abs(a-b) < 1e-6 }
 func TestUserPatchKeepsFieldsNotSent(t *testing.T) {
 	ctx := setupUserTest(t)
 	user := newAdminTestUser(t, ctx, "patch-keep", model.UserRoleUser, 12.5)
+	// 夹具先显式授予一档：未指派用户本来就没有任何档（见 normalizeUserPlanSelection）,
+	// 而这条用例要验证的是「部分更新不许把已经有的档清掉」——不给档的话 before/after
+	// 都是空集合，断言会空转。
+	plans, err := AccessPlanList(ctx)
+	if err != nil || len(plans) == 0 {
+		t.Fatalf("list plans: %v", err)
+	}
+	if err := UserAccessPlanSet(user.ID, []int{plans[0].ID}, plans[0].ID, ctx); err != nil {
+		t.Fatalf("grant plan to fixture user: %v", err)
+	}
 	limit, expire := 5.0, time.Now().Add(72*time.Hour).Unix()
 	if _, err := UserPatch(model.UserPatchRequest{ID: user.ID, MonthlyLimit: &limit, MonthlyExpireAt: &expire}, 0, ctx); err != nil {
 		t.Fatalf("set monthly: %v", err)

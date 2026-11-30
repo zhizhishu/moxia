@@ -318,6 +318,11 @@ func HandleBatchImageSubmit(c *gin.Context) {
 			"model is required")
 		return
 	}
+	// 档内模型边界：Key 显式持有档时，档内没有这个模型就不建任务、不出站（404），
+	// 档内有模型但没有可用成员渠道就 503——与聊天入口同一口径，绝不拿档外渠道顶上。
+	if !enforceHeldPlanModel(c, tokenID, strings.TrimSpace(request.Model)) {
+		return
+	}
 	if len(request.Items) == 0 {
 		resp.OpenAIError(c, http.StatusBadRequest, "invalid_request_error", "missing_items",
 			"items must contain at least one entry")

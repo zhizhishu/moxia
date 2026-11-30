@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/zhizhishu/octopus/internal/model"
@@ -12,6 +13,7 @@ import (
 	"github.com/zhizhishu/octopus/internal/server/middleware"
 	"github.com/zhizhishu/octopus/internal/server/resp"
 	"github.com/zhizhishu/octopus/internal/server/router"
+	"github.com/zhizhishu/octopus/internal/utils/log"
 )
 
 func init() {
@@ -138,6 +140,12 @@ func login(c *gin.Context) {
 		resp.Error(c, http.StatusInternalServerError, resp.ErrInternalServer)
 		return
 	}
+	// 最近一次**成功网页登录**的可信 IP / 时间：只写管理字段，不参与鉴权，写失败也只记
+	// 诊断、照常发 token。IP 走 ResolveClientIP（只有可信代理给的转发头才算数，伪造就
+	// 等于直连地址）；失败密码在上面已经返回，Key 登录与 JWT 刷新不过这里，都不写。
+	if recordErr := op.UserRecordWebLogin(user.ID, middleware.ResolveClientIP(c), time.Now().Unix(), c.Request.Context()); recordErr != nil {
+		log.Warnf("failed to record the latest web login of user %d: %v", user.ID, recordErr)
+	}
 	resp.Success(c, model.UserLoginResponse{Token: token, ExpireAt: expire, User: model.NewUserResponse(user)})
 }
 
@@ -258,7 +266,8 @@ func listUser(c *gin.Context) {
 		resp.Error(c, http.StatusInternalServerError, err.Error())
 		return
 	}
-	resp.Success(c, model.NewUserResponses(users))
+	// 管理列表用 AdminUserResponse：只有这里会带上「最近一次成功网页登录的可信 IP / 时间」。
+	resp.Success(c, model.NewAdminUserResponses(users))
 }
 
 func createUser(c *gin.Context) {

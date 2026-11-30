@@ -158,6 +158,21 @@ func TestRelayAccountingAudit(t *testing.T) {
 			t.Cleanup(upstream.Close)
 			channel.BaseUrls = []model.BaseUrl{{URL: upstream.URL}}
 			auditMust(t, op.ChannelCreate(&channel, ctx))
+			// 用户档位的硬边界：Key 显式持有这一档且请求显式按这一档选路（X-Octopus-Plan），
+			// 档内没有这条模型的路由规则就是 404——夹具必须把场景渠道作为这一档的路由目标
+			// 钉进去，请求才走得到上游。与 internal/relay/request_limit_endpoint_buckets_test.go
+			// 的 bindPlanRouteChannel 同一口径：只补夹具，断言一个都不改。
+			if _, err := op.AccessPlanUpdateRouteTargets(plan.ID, []model.AccessRouteTarget{{
+				AccessPlanID:  plan.ID,
+				RequestModel:  modelName,
+				ChannelID:     channel.ID,
+				UpstreamModel: modelName,
+				Priority:      1,
+				Weight:        1,
+				Enabled:       true,
+			}}, ctx); err != nil {
+				t.Fatalf("bind scenario channel into plan: %v", err)
+			}
 
 			var admission modelAccessAdmission
 			router := gin.New()

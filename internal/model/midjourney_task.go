@@ -33,6 +33,11 @@ type MidjourneyTask struct {
 	// OwnerTokenID / OwnerUserID：只有创建者能 fetch / 继续操作这条任务。
 	OwnerTokenID int `json:"owner_token_id" gorm:"index;default:0"`
 	OwnerUserID  int `json:"owner_user_id" gorm:"index;default:0"`
+
+	// OriginPlanID 是这条任务**发源**的方案 ID（用户档位隔离）：后续 fetch / 放大 /
+	// 变换等还要出站的动作必须按它复核——主人仍持有该档、渠道仍是该档成员，否则拒绝。
+	// 0 = 发源时没有方案（存量任务 / 无方案桶）：不猜、不按当前 Key 或全局池补一个。
+	OriginPlanID int `json:"origin_plan_id" gorm:"default:0"`
 }
 
 // TableName 固定表名，避免 GORM 复数化规则将来变动导致迁移与运行时错位。

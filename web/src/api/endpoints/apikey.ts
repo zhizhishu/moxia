@@ -33,6 +33,12 @@ export interface APIKey {
     allowed_endpoint_families?: APIKeyEndpointFamilyValue;
     endpoint_family_scopes?: APIKeyEndpointFamilyValue;
     default_access_plan_id?: number;
+    /**
+     * 方案绑定模式：
+     *   true  = 跟随主人主档（写入时物化主人唯一主档，主人换主档时自动跟着换）；
+     *   false = 管理员显式绑定（默认项失效就进「待配置」，不会被动跟随）。
+     */
+    access_plan_follows_user?: boolean;
     /** 最近一次转发的时间（Unix 秒，0 = 没用过）和来源 IP。 */
     last_used_at?: number;
     last_used_ip?: string;

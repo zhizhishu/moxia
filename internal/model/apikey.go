@@ -53,9 +53,17 @@ type APIKey struct {
 	// 库里的旧列故意保留：回滚这一笔时旧配置还在，不需要迁移。老客户端提交这两个字段
 	// 按无效字段忽略（encoding/json 默认忽略未知字段，与“静默不生效”同语义）。
 
-	AccessPlanIDs       []int        `json:"access_plan_ids,omitempty" gorm:"-"`
-	DefaultAccessPlanID int          `json:"default_access_plan_id,omitempty" gorm:"-"`
-	AccessPlans         []AccessPlan `json:"access_plans,omitempty" gorm:"-"`
+	// AccessPlanFollowsUser 是这把 Key 的方案绑定模式：
+	//   - true  = 跟随主人主档：写入时把「主人唯一主档」物化成唯一一条绑定，主人主档变化时
+	//     由同一条事务重建（见 op.rebuildKeyBindingsTx）；
+	//   - false = 管理员显式绑定：只保留主人当前仍授权的项，默认项失效就进「待配置」（无默认），
+	//     不会被主人换主档悄悄改写。
+	// 新 Key 由 APIKeyCreate 落在跟随模式；APIKeyAccessPlanSet（管理员显式设档）把它改成显式。
+	// 存量 Key 迁移后一律按显式处理：它们的绑定照旧保留，只做「仍授权项」裁剪，行为与升级前一致。
+	AccessPlanFollowsUser bool         `json:"access_plan_follows_user,omitempty" gorm:"not null;default:false"`
+	AccessPlanIDs         []int        `json:"access_plan_ids,omitempty" gorm:"-"`
+	DefaultAccessPlanID   int          `json:"default_access_plan_id,omitempty" gorm:"-"`
+	AccessPlans           []AccessPlan `json:"access_plans,omitempty" gorm:"-"`
 }
 
 // API Key 批量操作（POST /api/v1/apikey/batch）。请求和结果的形状与 /user/batch 一致。

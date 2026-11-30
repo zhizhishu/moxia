@@ -63,7 +63,11 @@ func TestRequestLimitSuccessSlotConcurrentAdmission(t *testing.T) {
 		case <-r.Context().Done():
 		}
 	})
-	createPathTestChannel(t, ctx, "reservation-chat", outbound.OutboundTypeOpenAIChat, upstream.URL, reservationChatModel, nil)
+	reservationChannel := createPathTestChannel(t, ctx, "reservation-chat", outbound.OutboundTypeOpenAIChat, upstream.URL, reservationChatModel, nil)
+	// 两个方案都要显式勾上这条渠道：Key 显式持有的档只在档内成员里选路（见 bindPlanRouteChannel）。
+	for _, item := range []dbmodel.AccessPlan{plan, otherPlan} {
+		bindPlanRouteChannel(t, ctx, item, reservationChatModel, reservationChannel.ID)
+	}
 	router := newReservationRouter("/v1/chat/completions", inbound.InboundTypeOpenAIChat)
 	requestCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	start := make(chan struct{})

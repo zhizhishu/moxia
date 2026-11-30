@@ -188,7 +188,7 @@ func parseRequestLimitSetting(raw string) (model.RequestLimitConfig, error) {
 //  2. 这条路由选档，但方案解析失败（裸 header / 非法方案 / 临时渠道）：报告 H3 合并
 //     条件 5 —— 沿用该端点自己的拒绝语义（relay.selectRouteGroup 回它自己的 403/400），
 //     绝不能先拿一个「无方案」名额换成一个 429，把端点原本的权限错误盖掉。
-func resolveRequestLimit(c *gin.Context, apiKey model.APIKey, owner model.User) (requestLimitLayer, int, bool) {
+func resolveRequestLimit(c *gin.Context, owner model.User, plan *model.AccessPlan, planErr error) (requestLimitLayer, int, bool) {
 	raw, err := op.SettingGetString(model.SettingKeyUserRequestLimit)
 	if err != nil {
 		return requestLimitLayer{}, 0, false
@@ -198,18 +198,17 @@ func resolveRequestLimit(c *gin.Context, apiKey model.APIKey, owner model.User) 
 		log.Warnf("request limit: invalid setting %s, treated as disabled: %v", model.SettingKeyUserRequestLimit, err)
 		return requestLimitLayer{}, 0, false
 	}
-	// 整层关着（出厂值就是关的）：连方案都不解析，行为与改造前一个字不差。
-	if !global.Enabled {
-		return requestLimitLayer{}, 0, false
-	}
-	// 桶先算：用户例外 / 方案覆盖 / 全站默认都要记到「(用户, 有效方案)」这条窗口上。
-	// 报告 H3 合并条件 2：有选档的路由在这里**只解析一次**——解析结果同时交给计数
-	// （桶）和实际处理（relay 从上下文只读），不存在「限速按这个方案算、真发请求
-	// 又按另一个方案走」的可能。无方案语义的路由不解析、不拿方案头造桶。
-	plan, planErr := requestLimitResolvePlanForRoute(c, apiKey.ID)
+	// 选档失败：不计数、不发 429，沿用端点自己的 403/400（报告 H3 合并条件 5）。
 	if planErr != nil {
 		return requestLimitLayer{}, 0, false
 	}
+	// 整层关着（出厂值就是关的）：不计数。但选档已在调用方做过一次 —— 计数开关不是授权开关，
+	// 快照照旧交给下游（见 admitRequestLimit）。
+	if !global.Enabled {
+		return requestLimitLayer{}, 0, false
+	}
+	// 桶只认 (实际主人, 有效方案 ID)（报告 R10/R18）：换 Key 不换方案 = 同一条窗口；
+	// 切档 = 进目标 ID 的桶；旧数据按窗口自然退场。方案对象由调用方传入，这里不再解第二遍。
 	planID := 0
 	if plan != nil && plan.ID > 0 {
 		planID = plan.ID
@@ -270,13 +269,17 @@ func resolveRequestLimit(c *gin.Context, apiKey model.APIKey, owner model.User) 
 const requestLimitAccessPlanContextKey = "request_limit_access_plan"
 
 // AccessPlanResolution 是一次方案解析的结果：Plan 与 Err 只会有一个有意义。
-// ok = false（AccessPlanResolutionOf）表示这次请求**没有走限速闸的方案解析**
-// （闸没开、或这条路由不选档），调用方按原样自己解析。
+// ok = false（AccessPlanResolutionOf）表示这次请求**没有走鉴权出口的方案解析**
+// （无方案语义的端点，或请求在鉴权前就被拒了），调用方按原样自己解析。
 type AccessPlanResolution struct {
 	// APIKeyID 是解析时用的 Key：拿到别人的解析结果就重新解析（防串用）。
 	APIKeyID int
-	Plan     *model.AccessPlan
-	Err      error
+	// OwnerID 是**实际主人**（访客 Key 也是它真正的主人），计数桶的身份就用它。
+	OwnerID int
+	// PlanID 是稳定方案 ID（0 = 无方案桶）：切档换的就是这个数字，改名 / 换别名不换桶。
+	PlanID int
+	Plan   *model.AccessPlan
+	Err    error
 }
 
 // AccessPlanResolutionOf 只读地取 APIKeyAuth 出口那次方案解析的结果（报告 H3）。
@@ -293,13 +296,17 @@ func AccessPlanResolutionOf(c *gin.Context) (AccessPlanResolution, bool) {
 }
 
 // requestLimitResolvePlanForRoute 按路由语义解析方案：只有选档路由才读方案头、调
-// op.AccessPlanSelect（与 relay.selectRouteGroup 同源：Key 绑定的默认方案 +
+// op.AccessPlanSelectStrict（与 relay.selectRouteGroup 同源：Key 绑定的主档 +
 // X-Octopus-Plan / 旧 X-Octopus-Group 头点名）。无方案语义的路由返回 (nil, nil)：
 // 固定落「无方案」桶，方案头在那些路由上没有语义，也不能拿它造桶（报告 R8/H3）。
 //
+// 这里用**严格**选档而不是 op.AccessPlanSelect：请求的档不可用时（档被停用、主档待配置）
+// 必须报错、让 relay 回 403，绝不能让站点默认档顶替一把档位化 Key 的请求。两边用同一个
+// 函数解析，限速计桶与实际选路拿到的才始终是同一档。
+//
 // 解析结果（含失败）写给同一请求的 relay 处理路径：解析失败不抢错误码，让 relay 自己回
 // 403/400（报告 R8「解析失败沿该路径既有语义拒绝」）。
-func requestLimitResolvePlanForRoute(c *gin.Context, apiKeyID int) (*model.AccessPlan, error) {
+func requestLimitResolvePlanForRoute(c *gin.Context, apiKeyID, ownerID int) (*model.AccessPlan, error) {
 	if c == nil || c.Request == nil {
 		return nil, nil
 	}
@@ -313,8 +320,18 @@ func requestLimitResolvePlanForRoute(c *gin.Context, apiKeyID int) (*model.Acces
 		// 一旦按「解析失败不计数」放过去，它既不受限速约束、又照发上游并登记新任务。
 		return nil, nil
 	}
-	plan, err := op.AccessPlanSelect(apiKeyID, requestLimitHeaderPlan(c), c.Request.Context())
-	c.Set(requestLimitAccessPlanContextKey, AccessPlanResolution{APIKeyID: apiKeyID, Plan: plan, Err: err})
+	plan, err := op.AccessPlanSelectStrict(apiKeyID, requestLimitHeaderPlan(c), c.Request.Context())
+	planID := 0
+	if plan != nil {
+		planID = plan.ID
+	}
+	c.Set(requestLimitAccessPlanContextKey, AccessPlanResolution{
+		APIKeyID: apiKeyID,
+		OwnerID:  ownerID,
+		PlanID:   planID,
+		Plan:     plan,
+		Err:      err,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -942,7 +959,11 @@ func admitRequestLimit(c *gin.Context, apiKey model.APIKey, owner model.User) (f
 	if _, admitted := RequestLimitAdmissionOf(c); admitted {
 		return nil, false
 	}
-	layer, planID, countable := resolveRequestLimit(c, apiKey, owner)
+	// **一次选档（不管计数开关开不开）**：计数开关不是授权开关 —— 选档端点的授权快照
+	// 就是这一次解析的结果，写进上下文给 relay 与 handler 共用（报告 H3 合并条件 2）。
+	// 闸门只负责把它算进哪个桶，不再自己解析第二遍。
+	plan, planErr := requestLimitResolvePlanForRoute(c, apiKey.ID, owner.ID)
+	layer, planID, countable := resolveRequestLimit(c, owner, plan, planErr)
 	if !countable || layer.unlimited() {
 		return nil, false
 	}

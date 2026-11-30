@@ -1009,6 +1009,20 @@ attemptChannels:
 			// 整次请求总时长上限收口。同渠道可被反复重试（单渠道也能连续救超过 3 次）。
 			for {
 				interventionRounds++
+				// 档内专用（显式持有档）的救援节奏：档外一个候选都不许进，所以下一轮打谁、
+				// 什么时候打，只能看档内成员自己的可用时刻（见 plan_rescue_pacing.go）。
+				// 成员都在冷却就睡到最早恢复时刻再试；档内成员全都试过、也没有任何一个在
+				// 冷却 —— 没有可等可试的对象 —— 就按真实上游失败收尾（救援四条第四条：
+				// 窗内等不到就走既有终态），绝不按固定轮次每秒重打同一批：此前正是这一条把
+				// 一次档内失败拖成 250s+ 的连发。人工选渠道的 preempt 分支不受影响。
+				var planWait time.Duration
+				if routeResult.PlanMembersOnly {
+					pacing := planRescueNext(c.Request.Context(), routeResult.Group, requestEndpoint, internalRequest, allAttempts)
+					if !pacing.retry {
+						break
+					}
+					planWait = pacing.wait
+				}
 				backoff := rescueRoundBackoff(interventionRounds, sawNoBreakerChannel)
 				backoff = rescueBackoffWithRecoveryWait(backoff, finalErr)
 				// 上游明确要求"多久之后再来"时，这个节奏归它：比它更早重试只会再吃一次
@@ -1020,6 +1034,12 @@ attemptChannels:
 				// 扫完一轮下一轮就是固定 1s。
 				if !sawNoBreakerChannel && retryAfterFloor > backoff {
 					backoff = retryAfterFloor
+				}
+				// 档内节奏就是档内成员自己的恢复节奏：等到的时刻比固定轮次早（上游给的是更短的
+				// 恢复时间）就按它来，比它晚也按它来——只有「现在就有没试过的成员」的 0 沿用上面
+				// 的固定轮次。
+				if planWait > 0 {
+					backoff = planWait
 				}
 				retryAfterFloor = 0
 				// 整次请求的绝对时长上限同样约束救援节奏(与第三道钟共用同一预算，不另算一套)：

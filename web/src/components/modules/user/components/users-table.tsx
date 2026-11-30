@@ -10,6 +10,7 @@ import { cn } from '@/lib/utils';
 import { formatUSD } from '../lib/balance-preview';
 import { formatCount } from '../lib/format';
 import { CardCell, planLabel, userPlans } from './shared';
+import { userMasterPlanID } from '../lib/user-filters';
 import { DataTableRowActions, type UserRowHandlers } from './data-table-row-actions';
 import { Checkbox, HelpTip, Pill, iconBtn } from './ui-bits';
 import { AccessCell } from './user-access';
@@ -48,6 +49,7 @@ export function UsersTable({ users, plans, usage, access, nowSec, selected, onSe
                     <th className={th}><span className="inline-flex items-center gap-1">{t('table.balance')}<HelpTip content={t('table.balanceTip')} /></span></th>
                     <th className={th}><span className="inline-flex items-center gap-1">{t('table.card')}<HelpTip content={t('table.cardTip')} /></span></th>
                     <th className={th}>{t('table.plans')}</th>
+                    <th className={th}><span className="inline-flex items-center gap-1">{t('table.master')}<HelpTip content={t('table.masterTip')} /></span></th>
                     <th className={th}><span className="inline-flex items-center gap-1">{t('table.usage')}<HelpTip content={t('table.usageTip')} /></span></th>
                     <th className={th}><span className="inline-flex items-center gap-1">{t('table.lastRelay')}<HelpTip content={t('table.lastRelayTip')} align="end" /></span></th>
                     <th className={cn(th, 'w-28')}><span className="sr-only">{t('table.actions')}</span></th>
@@ -59,6 +61,8 @@ export function UsersTable({ users, plans, usage, access, nowSec, selected, onSe
                     const isSel = selected.has(u.id);
                     const used = usage.get(u.id);
                     const ups = userPlans(u, plans);
+                    const masterID = userMasterPlanID(u);
+                    const master = masterID > 0 ? ups.find((p) => p.id === masterID) : undefined;
                     return (
                         <tr key={u.id} data-user-row={u.id} className={cn('border-b border-border/70 transition-colors last:border-b-0 hover:bg-muted/30', isSel && 'bg-primary/5')}>
                             <td className={cn(td, 'w-10 pr-0')}>
@@ -93,6 +97,13 @@ export function UsersTable({ users, plans, usage, access, nowSec, selected, onSe
                                         </Pill>
                                     ))}
                                 </div>
+                            </td>
+                            <td className={cn(td, dim)} data-user-master={masterID}>
+                                {masterID <= 0
+                                    ? <Pill tone="outline" title={t('table.masterPendingTip')}>{t('table.masterPending')}</Pill>
+                                    : <Pill tone={master && master.enabled === false ? 'off' : 'pri'} title={master ? planLabel(master) : `#${masterID}`}>
+                                        <span className="truncate">{master ? planLabel(master) : `#${masterID}`}</span>
+                                    </Pill>}
                             </td>
                             <td className={cn(td, dim, 'text-xs tabular-nums whitespace-nowrap')}>
                                 <div className="font-medium text-foreground">{formatUSD(used?.total_cost ?? 0)}</div>

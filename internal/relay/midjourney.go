@@ -472,6 +472,9 @@ type midjourneyTaskEntry struct {
 	requestModel string
 	ownerTokenID int
 	ownerUserID  int
+	// originPlanID 是任务发源的方案（0 = 发源时没有方案）：后续还要出站的动作
+	// （fetch / 放大 / 变换 / 弹窗）按它复核来源，子任务继承父任务的来源。
+	originPlanID int
 	expiresAt    time.Time
 }
 
@@ -505,6 +508,7 @@ func recordMidjourneyTaskOwner(ctx context.Context, taskID string, entry midjour
 		Action:         action,
 		OwnerTokenID:   entry.ownerTokenID,
 		OwnerUserID:    entry.ownerUserID,
+		OriginPlanID:   entry.originPlanID,
 		CreatedAt:      now.Unix(),
 	}); err != nil {
 		// 上游已经受理（并计费），客户端马上拿到 id：落库失败只记日志，内存仍能服务本进程。
@@ -543,6 +547,7 @@ func midjourneyTaskOwner(ctx context.Context, taskID string) (midjourneyTaskEntr
 		requestModel: row.RequestModel,
 		ownerTokenID: row.OwnerTokenID,
 		ownerUserID:  row.OwnerUserID,
+		originPlanID: row.OriginPlanID,
 	}, true
 }
 
@@ -561,12 +566,53 @@ func midjourneyTaskTarget(c *gin.Context, ctx context.Context, taskID string) (m
 		writeMidjourneyError(c, http.StatusBadGateway, "task_channel_unavailable")
 		return midjourneyTaskEntry{}, nil, "", false
 	}
+	// 发源档校验：后续还会出站的动作（fetch / 放大 / 变换 / 弹窗）必须仍落在原档里。
+	// 放在取 key 之前：档已经不属于调用方时，连「渠道还能不能用」都不该向外透露。
+	if !midjourneyOriginPlanAllows(c, ctx, entry, channel) {
+		return midjourneyTaskEntry{}, nil, "", false
+	}
 	key, ok := videoChannelKeyByID(channel, entry.channelKeyID)
 	if !ok {
 		writeMidjourneyError(c, http.StatusBadGateway, "task_channel_key_unavailable")
 		return midjourneyTaskEntry{}, nil, "", false
 	}
 	return entry, channel, key, true
+}
+
+// midjourneyOriginPlanAllows 复核「这条任务的发源档还对这次出站有效」。
+//
+// 要同时成立的：请求的 Key 仍显式持有发源档、主人此刻仍被授予该档（降档就是在这里生效）、
+// 这条任务的渠道仍是该档成员（这一档已经确认过成员时）。任何一项不成立就拒绝，
+// **绝不**拿调用方当前的档重新选路、也不回全局池找一条渠道——那等于让用户换一下档就能
+// 继续用已经不属于他的任务。
+//
+// 发源档为 0（存量任务 / 发源时就没有方案）时不新增限制：那时没有可靠来源，
+// 按任务写下来那一刻谁也不能从今天的 Key 或全局池反推出来。
+func midjourneyOriginPlanAllows(c *gin.Context, ctx context.Context, entry midjourneyTaskEntry, channel *model.Channel) bool {
+	if entry.originPlanID <= 0 {
+		return true
+	}
+	held, err := op.AccessPlanExplicitlyHeldByKey(c.GetInt("api_key_id"), entry.originPlanID, ctx)
+	if err != nil {
+		log.Warnf("midjourney origin plan check failed (task plan %d): %v", entry.originPlanID, err)
+		writeMidjourneyError(c, http.StatusForbidden, "origin_plan_unavailable")
+		return false
+	}
+	if !held {
+		writeMidjourneyError(c, http.StatusForbidden, "origin_plan_unavailable")
+		return false
+	}
+	allowed, _, err := op.AccessPlanOriginChannelAllowed(entry.originPlanID, channel.ID, ctx)
+	if err != nil {
+		log.Warnf("midjourney origin plan member check failed (plan %d, channel %d): %v", entry.originPlanID, channel.ID, err)
+		writeMidjourneyError(c, http.StatusForbidden, "origin_plan_unavailable")
+		return false
+	}
+	if !allowed {
+		writeMidjourneyError(c, http.StatusForbidden, "origin_plan_unavailable")
+		return false
+	}
+	return true
 }
 
 func midjourneyTaskChannel(ctx context.Context, entry midjourneyTaskEntry) (*model.Channel, bool) {
@@ -730,7 +776,7 @@ func midjourneySubmitPinned(c *gin.Context, ctx context.Context, plan midjourney
 		writeMidjourneyError(c, status, message)
 		return
 	}
-	accepted := finishMidjourneySubmit(c, ctx, plan, channel, entry.channelKeyID, actualModel, statusCode, respBody, upstreamCT, metrics, policyReplay, body)
+	accepted := finishMidjourneySubmit(c, ctx, plan, channel, entry.channelKeyID, actualModel, statusCode, respBody, upstreamCT, entry.originPlanID, metrics, policyReplay, body)
 	metricsErr := error(nil)
 	if !accepted {
 		metricsErr = midjourneyRejectedError(respBody)
@@ -891,7 +937,7 @@ runIterator:
 				})
 				balancer.RecordSuccess(channel.ID, usedKey.ID, item.ModelName)
 				// HTTP 2xx：上游已经给出业务结论（受理或拒绝），无论哪种都不再换渠道。
-				accepted := finishMidjourneySubmit(c, ctx, plan, channel, usedKey.ID, item.ModelName, statusCode, respBody, upstreamCT, metrics, policyReplay, body)
+				accepted := finishMidjourneySubmit(c, ctx, plan, channel, usedKey.ID, item.ModelName, statusCode, respBody, upstreamCT, routeOriginPlanID(routeResult), metrics, policyReplay, body)
 				costDelta := metrics.Stats.InputCost + metrics.Stats.OutputCost
 				op.ChannelKeyRecordUse(usedKey, statusCode, usedAt, costDelta)
 				metricsErr := error(nil)
@@ -987,7 +1033,7 @@ runIterator:
 
 // finishMidjourneySubmit 处理一次 HTTP 2xx 的提交回包：判定受理、记归属、计费、
 // 改写 21/22、写回客户端。返回是否受理。
-func finishMidjourneySubmit(c *gin.Context, ctx context.Context, plan midjourneySubmitPlan, channel *model.Channel, channelKeyID int, actualModel string, statusCode int, respBody []byte, upstreamCT string, metrics *rawProtocolRelayMetrics, policyReplay *policyReplayPlan, requestBody []byte) bool {
+func finishMidjourneySubmit(c *gin.Context, ctx context.Context, plan midjourneySubmitPlan, channel *model.Channel, channelKeyID int, actualModel string, statusCode int, respBody []byte, upstreamCT string, originPlanID int, metrics *rawProtocolRelayMetrics, policyReplay *policyReplayPlan, requestBody []byte) bool {
 	var parsed midjourneySubmitResponse
 	_ = json.Unmarshal(respBody, &parsed)
 	accepted := midjourneySubmitAccepted(statusCode, parsed)
@@ -1008,6 +1054,7 @@ func finishMidjourneySubmit(c *gin.Context, ctx context.Context, plan midjourney
 				requestModel: plan.model,
 				ownerTokenID: c.GetInt("api_key_id"),
 				ownerUserID:  c.GetInt("user_id"),
+				originPlanID: originPlanID,
 			}, plan.action)
 		}
 		if plan.billable {

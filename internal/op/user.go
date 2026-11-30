@@ -351,9 +351,8 @@ func UserRegister(req model.UserRegister, registerIP string, ctx context.Context
 	if options.EmailVerificationEnabled && email != "" {
 		ConsumeEmailCode(email)
 	}
-	if err := UserAccessPlanSet(registeredUser.ID, nil, 0, ctx); err != nil {
-		return model.User{}, err
-	}
+	// 未指派的注册**不授予任何档位**（任务书 §1.1）：主档与附加档都只能由管理员显式授予，
+	// 这里不再把站点默认方案挂到新用户名下。登录照旧（UserVerify 不看档位），只是还没法转发。
 	attachUserAccessPlans(&registeredUser)
 	return registeredUser, nil
 }
@@ -854,6 +853,39 @@ func UserRecordRelayIP(userID int, requestIP string, relayAt int64, ctx context.
 	userRelayIPPending[user.ID] = userRelayIPRecord{ip: requestIP, relayAt: relayAt}
 	userRelayIPPendingLock.Unlock()
 	return nil
+}
+
+// UserRecordWebLogin 记一次**成功**的网页登录：最近可信 IP + 时间。
+//
+// 与 UserRecordRelayIP 的区别：登录不是热路径（一个用户一次登录一条），所以直接落库，
+// 不进周期批量表。落库用单条「按时间单调」的条件更新（last_login_at <= 本次时间才写）：
+// 两个并发登录、或一个慢的旧登录在新登录之后才写进去，都不会把新的地址/时间盖成旧的。
+// 写失败只记诊断、不影响登录本身（调用方处理错误）。
+func UserRecordWebLogin(userID int, requestIP string, loginAt int64, ctx context.Context) error {
+	requestIP = normalizeRequestIP(requestIP)
+	if userID <= 0 || requestIP == "" {
+		return nil
+	}
+	if loginAt <= 0 {
+		loginAt = time.Now().Unix()
+	}
+	// 缓存里也只写「不倒退」的那一份：同一个 per-user 锁下读最新的缓存用户，只改这两个
+	// 字段写回，既不会用过时快照盖掉并发扣费，也不会让缓存比 DB 更新。
+	mu := lockUser(userID)
+	mu.Lock()
+	if user, err := UserGet(userID); err == nil && loginAt >= user.LastLoginAt {
+		user.LastLoginIP = requestIP
+		user.LastLoginAt = loginAt
+		userCache.Set(user.ID, user)
+	}
+	mu.Unlock()
+
+	return db.GetDB().WithContext(ctx).Model(&model.User{}).
+		Where("id = ? AND last_login_at <= ?", userID, loginAt).
+		UpdateColumns(map[string]any{
+			"last_login_ip": requestIP,
+			"last_login_at": loginAt,
+		}).Error
 }
 
 // UserRelayIPSaveDB 把待落库的 relay IP 审计批量写入数据库(每个用户只写最后一次)。

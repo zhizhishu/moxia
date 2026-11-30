@@ -649,6 +649,10 @@ func TestAccessPlanSyncEnabledChannelsReconcile(t *testing.T) {
 	if err := AccessRouteRuleCreate(&rule, ctx); err != nil {
 		t.Fatalf("create route rule: %v", err)
 	}
+	// 显式成员夹具：同步只给方案成员建目标行，没勾选过的渠道一行都不建（见 access_plan_member.go）。
+	if err := AccessPlanMemberChannelsSet(svip.ID, []int{ch.ID}, ctx); err != nil {
+		t.Fatalf("mark channel as svip member: %v", err)
+	}
 
 	// --- Phase 1: sync with channel enabled → target should be added ---
 	if err := AccessPlanSyncEnabledChannels(ctx); err != nil {
@@ -741,6 +745,11 @@ func TestAccessPlanSyncEvictsDeletedChannel(t *testing.T) {
 	if err := AccessRouteRuleCreate(&rule, ctx); err != nil {
 		t.Fatalf("create route rule: %v", err)
 	}
+	// 显式成员夹具：同步只给方案成员建目标行。keepAlive 故意没勾选，它只服务于
+	// 「删完后渠道缓存非空」这一件事，同步不该也不会给它建行。
+	if err := AccessPlanMemberChannelsSet(svip.ID, []int{ch.ID}, ctx); err != nil {
+		t.Fatalf("mark channel as svip member: %v", err)
+	}
 
 	// --- Phase 1: sync with channel enabled → target should be added ---
 	if err := AccessPlanSyncEnabledChannels(ctx); err != nil {
@@ -831,6 +840,10 @@ func TestAccessPlanSyncHonorsChannelModelMapping(t *testing.T) {
 	}
 	if err := AccessRouteRuleCreate(&rule, ctx); err != nil {
 		t.Fatalf("create route rule: %v", err)
+	}
+	// 显式成员夹具：映射渠道要先被这个方案勾选，同步才会把它的目标行建出来。
+	if err := AccessPlanMemberChannelsSet(svip.ID, []int{ch.ID}, ctx); err != nil {
+		t.Fatalf("mark mapping channel as svip member: %v", err)
 	}
 
 	if err := AccessPlanSyncEnabledChannels(ctx); err != nil {
@@ -1036,6 +1049,10 @@ func TestAccessPlanSyncCreatesMappedRuleWithGlobalRouteMode(t *testing.T) {
 					t.Fatalf("create channel %d: %v", i, err)
 				}
 			}
+			// 显式成员夹具：两个映射渠道先被 svip 勾选，同步才会为它们建目标行。
+			if err := AccessPlanMemberChannelsSet(svip.ID, []int{channels[0].ID, channels[1].ID}, ctx); err != nil {
+				t.Fatalf("mark mapped channels as svip members: %v", err)
+			}
 			if err := AccessPlanSyncEnabledChannels(ctx); err != nil {
 				t.Fatalf("sync enabled channels: %v", err)
 			}
@@ -1133,6 +1150,10 @@ func TestAccessPlanSyncPreservesOverriddenFillFirstOrder(t *testing.T) {
 	third := model.Channel{Name: "override-third", Enabled: true, Model: "override-model"}
 	if err := ChannelCreate(&third, ctx); err != nil {
 		t.Fatalf("create third channel: %v", err)
+	}
+	// 显式成员夹具：第三条渠道也得先被 svip 勾选，同步才会把它追加到规则尾部。
+	if err := AccessPlanMemberChannelsSet(svip.ID, []int{first.ID, second.ID, third.ID}, ctx); err != nil {
+		t.Fatalf("mark channels as svip members: %v", err)
 	}
 	if err := AccessPlanSyncEnabledChannels(ctx); err != nil {
 		t.Fatalf("sync after new channel: %v", err)
@@ -1469,6 +1490,10 @@ func TestAccessPlanSyncKeepsTieredSpreadNumbers(t *testing.T) {
 	}
 	if err := ChannelCreate(&newcomer, ctx); err != nil {
 		t.Fatalf("create newcomer channel: %v", err)
+	}
+	// 显式成员夹具：新渠道先被 svip 勾选（共享渠道必须逐档选择），同步才会把它补进最低层。
+	if err := AccessPlanMemberChannelsSet(svip.ID, []int{channels[0].ID, channels[1].ID, newcomer.ID}, ctx); err != nil {
+		t.Fatalf("mark channels as svip members: %v", err)
 	}
 	if err := AccessPlanSyncEnabledChannels(ctx); err != nil {
 		t.Fatalf("sync enabled channels: %v", err)

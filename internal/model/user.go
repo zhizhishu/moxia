@@ -43,14 +43,25 @@ type User struct {
 	RegisterIP                string `json:"register_ip,omitempty" gorm:"size:128"`
 	LastRelayIP               string `json:"last_relay_ip,omitempty" gorm:"size:128"`
 	LastRelayAt               int64  `json:"last_relay_at" gorm:"default:0"`
-	Note                      string `json:"note,omitempty"`
-	Email                     string `json:"email,omitempty" gorm:"size:255;index"`
-	EmailVerified             bool   `json:"email_verified" gorm:"default:false"`
-	CreatedAt                 int64  `json:"created_at" gorm:"autoCreateTime"`
-	UpdatedAt                 int64  `json:"updated_at" gorm:"autoUpdateTime"`
+	// LastLoginIP / LastLoginAt 是「最近一次**成功网页登录**」的可信 IP 与时间
+	// （经 middleware.ResolveClientIP 解析，见 internal/server/middleware/client_ip.go）。
+	// 这两个字段刻意没有 JSON 名：嵌入 User 的通用响应（登录响应、自助状态、Key 归属…）
+	// 一律不得带出它们，只有管理列表/详情的 AdminUserResponse 会显式返回。
+	LastLoginIP   string `json:"-" gorm:"size:128"`
+	LastLoginAt   int64  `json:"-" gorm:"default:0"`
+	Note          string `json:"note,omitempty"`
+	Email         string `json:"email,omitempty" gorm:"size:255;index"`
+	EmailVerified bool   `json:"email_verified" gorm:"default:false"`
+	CreatedAt     int64  `json:"created_at" gorm:"autoCreateTime"`
+	UpdatedAt     int64  `json:"updated_at" gorm:"autoUpdateTime"`
 
+	// DefaultAccessPlanID 是用户主档（唯一主档方案 ID）的落库列，与
+	// user_access_plans.is_default 是同一件事的两处表达，由同一条事务一起写（见
+	// op.applyUserAccessPlanChangeTx）：0 = 没有确认的主档（未指派 / 待确认 / 主档已停用）。
+	// 主档未确认只能用「没有唯一默认标记」表示，绝不按价格、ID、顺序或站点默认猜一个出来。
+	// 读接口返回的 DefaultAccessPlanID 仍以绑定缓存派生为准（见 op.attachUserAccessPlans）。
+	DefaultAccessPlanID int          `json:"default_access_plan_id,omitempty" gorm:"not null;default:0"`
 	AccessPlanIDs       []int        `json:"access_plan_ids,omitempty" gorm:"-"`
-	DefaultAccessPlanID int          `json:"default_access_plan_id,omitempty" gorm:"-"`
 	AccessPlans         []AccessPlan `json:"access_plans,omitempty" gorm:"-"`
 }
 
@@ -288,6 +299,39 @@ func NewUserResponses(users []User) []UserResponse {
 	now := time.Now()
 	for _, user := range users {
 		responses = append(responses, NewUserResponseAt(user, now))
+	}
+	return responses
+}
+
+// AdminUserResponse 是管理列表/详情的用户视图：在通用 UserResponse 之上补「最近一次成功
+// 网页登录的可信 IP / 时间」。
+//
+// 为什么单开一个结构而不是把字段挂到 UserResponse 上：UserResponse 同时是登录响应的
+// user 字段（model.UserLoginResponse），挂上去等于把登录历史上报给调用方本人；而挂在
+// User 上又会通过嵌入泄到每一个用户响应。只有管理响应能返回这两个字段。
+type AdminUserResponse struct {
+	UserResponse
+	LastLoginIP string `json:"last_login_ip"`
+	LastLoginAt int64  `json:"last_login_at"`
+}
+
+func NewAdminUserResponse(user User) AdminUserResponse {
+	return NewAdminUserResponseAt(user, time.Now())
+}
+
+func NewAdminUserResponseAt(user User, now time.Time) AdminUserResponse {
+	return AdminUserResponse{
+		UserResponse: NewUserResponseAt(user, now),
+		LastLoginIP:  user.LastLoginIP,
+		LastLoginAt:  user.LastLoginAt,
+	}
+}
+
+func NewAdminUserResponses(users []User) []AdminUserResponse {
+	responses := make([]AdminUserResponse, 0, len(users))
+	now := time.Now()
+	for _, user := range users {
+		responses = append(responses, NewAdminUserResponseAt(user, now))
 	}
 	return responses
 }

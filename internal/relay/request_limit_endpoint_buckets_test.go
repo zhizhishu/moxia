@@ -45,6 +45,26 @@ func seedRequestLimitPlan(t *testing.T, ctx context.Context, userID, keyID int, 
 	return plan
 }
 
+// bindPlanRouteChannel 把「档 → 模型 → 渠道」写成方案的显式成员与目标行（同一个写事务）。
+//
+// 用户档位隔离上线后，Key 显式持有的档只在自己的成员渠道里选路：夹具不声明成员，请求会按
+// 「档内没有这个模型」404。本文件的用例考的是计数桶与「被拒时上游零调用」，不是选路本身，
+// 所以夹具照新口径显式勾选 —— 断言一个都不改。
+func bindPlanRouteChannel(t *testing.T, ctx context.Context, plan dbmodel.AccessPlan, requestModel string, channelID int) {
+	t.Helper()
+	if _, err := op.AccessPlanUpdateRouteTargets(plan.ID, []dbmodel.AccessRouteTarget{{
+		AccessPlanID:  plan.ID,
+		RequestModel:  requestModel,
+		ChannelID:     channelID,
+		UpstreamModel: requestModel,
+		Priority:      1,
+		Weight:        1,
+		Enabled:       true,
+	}}, ctx); err != nil {
+		t.Fatalf("bind plan %q route %q to channel %d: %v", plan.Slug, requestModel, channelID, err)
+	}
+}
+
 // requestLimitEndpointRouter 挂 APIKeyAuth 的最小 engine：统一任务查询 + 普通推理。
 func requestLimitEndpointRouter(taskQueries, chatCalls *int) *gin.Engine {
 	gin.SetMode(gin.TestMode)
@@ -92,10 +112,11 @@ func TestRequestLimitBadPlanHeaderKeepsTheRelayRejection(t *testing.T) {
 	key := seedRequestLimitKey(t, ctx, user.ID, "sk-octopus-rl-h3-bad-plan")
 	// 无方案桶（全站默认）1 个名额；方案桶 5 个。
 	setRequestLimitGate(t, 1)
-	seedRequestLimitPlan(t, ctx, user.ID, key.ID, "rl-h3-bad-plan-plan", 5)
+	plan := seedRequestLimitPlan(t, ctx, user.ID, key.ID, "rl-h3-bad-plan-plan", 5)
 
 	chatUpstream := newGateUpstream(t, http.StatusOK, 0)
-	createPathTestChannel(t, ctx, "rl-h3-bad-plan-chat", outbound.OutboundTypeOpenAIChat, chatUpstream.URL, requestLimitChatModel, nil)
+	chatChannel := createPathTestChannel(t, ctx, "rl-h3-bad-plan-chat", outbound.OutboundTypeOpenAIChat, chatUpstream.URL, requestLimitChatModel, nil)
+	bindPlanRouteChannel(t, ctx, plan, requestLimitChatModel, chatChannel.ID)
 
 	taskQueries, chatCalls := 0, 0
 	router := requestLimitEndpointRouter(&taskQueries, &chatCalls)
@@ -150,7 +171,8 @@ func TestRequestLimitUnifiedTaskQueryUsesTheNoPlanBucket(t *testing.T) {
 	plan := seedRequestLimitPlan(t, ctx, user.ID, key.ID, "rl-h3-task-query-plan", 5)
 
 	chatUpstream := newGateUpstream(t, http.StatusOK, 0)
-	createPathTestChannel(t, ctx, "rl-h3-task-query-chat", outbound.OutboundTypeOpenAIChat, chatUpstream.URL, requestLimitChatModel, nil)
+	chatChannel := createPathTestChannel(t, ctx, "rl-h3-task-query-chat", outbound.OutboundTypeOpenAIChat, chatUpstream.URL, requestLimitChatModel, nil)
+	bindPlanRouteChannel(t, ctx, plan, requestLimitChatModel, chatChannel.ID)
 
 	taskQueries, chatCalls := 0, 0
 	router := requestLimitEndpointRouter(&taskQueries, &chatCalls)
@@ -202,7 +224,7 @@ func TestRequestLimitMidjourneyBoundSubmitUsesTheNoPlanBucket(t *testing.T) {
 	key := seedRequestLimitKey(t, ctx, user.ID, "sk-octopus-rl-h3-mj-bound")
 	// 无方案桶 1 个名额（全站默认）；方案桶 5 个。
 	setRequestLimitGate(t, 1)
-	seedRequestLimitPlan(t, ctx, user.ID, key.ID, "rl-h3-mj-bound-plan", 5)
+	plan := seedRequestLimitPlan(t, ctx, user.ID, key.ID, "rl-h3-mj-bound-plan", 5)
 
 	upstream := newFakeMJ(t, func(w http.ResponseWriter, r *http.Request, call mjCall) {
 		if call.path == "/mj/submit/imagine" {
@@ -211,8 +233,10 @@ func TestRequestLimitMidjourneyBoundSubmitUsesTheNoPlanBucket(t *testing.T) {
 		}
 		_, _ = w.Write([]byte(`{"code":1,"result":"child-` + strings.TrimPrefix(call.path, "/mj/submit/") + `"}`))
 	})
-	createMJChannel(t, ctx, "rl-h3-mj-bound-channel", upstream.srv.URL, []string{"mj-bound-key"},
+	mjChannel := createMJChannel(t, ctx, "rl-h3-mj-bound-channel", upstream.srv.URL, []string{"mj-bound-key"},
 		"mj_imagine,mj_upscale", 1, outbound.OutboundTypeOpenAIChat)
+	// MJ 提交是真选档：档里必须有 mj_imagine 的显式成员渠道，后续动作才谈得上「回到原档」。
+	bindPlanRouteChannel(t, ctx, plan, "mj_imagine", mjChannel.ID)
 
 	router := gin.New()
 	mj := router.Group("/mj")
