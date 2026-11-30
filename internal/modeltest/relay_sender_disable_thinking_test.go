@@ -77,6 +77,9 @@ func TestRelayProbeDisableThinkingChat(t *testing.T) {
 		"openrouter/deepseek-v4-pro", // 厂商前缀同属 isDeepSeekThinkingCapable 口径
 		"glm-4.6",
 		"zai-glm-5-3",
+		// 路由段含 claude 不是 Claude 型号证据：只按末段（deepseek-v4-pro）判，
+		// 否则 "claude-fallback" 这一跳会让探针漏发关思考。
+		"router/claude-fallback/deepseek-v4-pro",
 	} {
 		t.Run(model, func(t *testing.T) {
 			s := relayShapeSender(inbound.InboundTypeOpenAIChat)
@@ -201,7 +204,11 @@ func TestRelayProbeDisableThinkingVendorPrefix(t *testing.T) {
 
 // TestRelayProbeDisableThinkingResponses Responses 分支写 reasoning.effort=none。
 func TestRelayProbeDisableThinkingResponses(t *testing.T) {
-	for _, model := range []string{"deepseek-v4-pro", "glm-4.6", "zai-glm-5-3"} {
+	// 末段 deepseek-v4-pro：路由段 "claude-fallback" 不构成 Claude 证据。
+	for _, model := range []string{
+		"deepseek-v4-pro", "glm-4.6", "zai-glm-5-3",
+		"router/claude-fallback/deepseek-v4-pro",
+	} {
 		t.Run(model, func(t *testing.T) {
 			s := relayShapeSender(inbound.InboundTypeOpenAIResponse)
 			s.requestModel = model
@@ -219,7 +226,11 @@ func TestRelayProbeDisableThinkingResponses(t *testing.T) {
 
 // TestRelayProbeDisableThinkingAnthropic Anthropic 分支写 thinking.type=disabled。
 func TestRelayProbeDisableThinkingAnthropic(t *testing.T) {
-	for _, model := range []string{"deepseek-v4-pro", "glm-4.6", "zai-glm-5-3"} {
+	// 末段 deepseek-v4-pro：路由段 "claude-fallback" 不构成 Claude 证据。
+	for _, model := range []string{
+		"deepseek-v4-pro", "glm-4.6", "zai-glm-5-3",
+		"router/claude-fallback/deepseek-v4-pro",
+	} {
 		t.Run(model, func(t *testing.T) {
 			s := relayShapeSender(inbound.InboundTypeAnthropic)
 			s.requestModel = model
@@ -444,6 +455,203 @@ func TestRelayProbeDisableThinkingRouteSegmentNotCapability(t *testing.T) {
 		}
 		if effort, _ := reasoning["effort"].(string); effort != "none" {
 			t.Fatalf("reasoning.effort = %v, want none", reasoning["effort"])
+		}
+	})
+}
+
+// TestRelayProbeDisableThinkingChannelMapping 渠道 model_mapping 回归：关思考的判定
+// 必须按**映射后**的上游型号，而不是入站别名。
+//
+// relay 为一次请求只查一次表（relay.go:568-570 的熔断键与 :2577-2586 的
+// applyModelMapping，口径都是 `channel.ModelMapping[入站名]`、只认非空命中），
+// 出站整形随后按映射后的型号判族（chat.go:566/589/856 读 request.Model）。所以
+// 「上游到底是哪一族」只由映射结果决定，别名完全可能叫成另一族：
+//   - alias → deepseek-v4-pro / glm-4.6：默认开思考那一族，三分支都要写关思考；
+//   - 入站体必须仍是别名：映射由 relay 做一次，探针不替它映射、也不追第二跳
+//     （表里同时有 "deepseek-v4-pro"→"claude-sonnet-4" 时，入站带别名的这一次
+//     wire 只会映射到第一跳，所以照常注入）；
+//   - 入站名已经是映射源（渠道测试路径 runner.go:450-454/875 会把已映射的上游名
+//     传进来）：再映射一次得到的就是 wire 上的型号，结果为 Claude → 一律不注入。
+func TestRelayProbeDisableThinkingChannelMapping(t *testing.T) {
+	branches := []struct {
+		name        string
+		inboundType inbound.InboundType
+		key         string
+		want        string
+	}{
+		{"chat", inbound.InboundTypeOpenAIChat, "reasoning_effort", `"none"`},
+		{"responses", inbound.InboundTypeOpenAIResponse, "reasoning", `{"effort":"none"}`},
+		{"anthropic", inbound.InboundTypeAnthropic, "thinking", `{"type":"disabled"}`},
+	}
+	for _, br := range branches {
+		for _, upstream := range []string{"deepseek-v4-pro", "glm-4.6"} {
+			t.Run("mapped_"+br.name+"_"+upstream, func(t *testing.T) {
+				ask := modelverify.Ask{Prompt: "回复 OK"}
+
+				// 1) 别名 → 默认开思考的上游：必须写关思考，且入站体里还是别名。
+				s := relayShapeSender(br.inboundType)
+				s.requestModel = "probe-alias"
+				s.channel.ModelMapping = map[string]string{
+					"probe-alias": upstream,
+					upstream:      "claude-sonnet-4", // 第二跳陷阱：探针不许追
+				}
+				body := buildProbeBody(t, s, ask)
+				if got := readJSONString(t, body["model"]); got != "probe-alias" {
+					t.Fatalf("入站体 model = %q, want probe-alias（映射交给 relay 做一次）", got)
+				}
+				if got := string(body[br.key]); got != br.want {
+					t.Fatalf("别名→%s 的 %s = %s, want %s（按映射后的型号关思考）",
+						upstream, br.key, got, br.want)
+				}
+
+				// 2) 入站名已是映射源（渠道测试的传法）：wire 上会是 claude-sonnet-4，
+				//    出站走 Claude 那套 → 不许注入。
+				s.requestModel = upstream
+				assertNoThinkingFields(t, upstream+" → claude-sonnet-4 的 "+br.name+" 分支",
+					buildProbeBody(t, s, ask))
+
+				// 3) 别名单跳直接映到 Claude（裸名 + 厂商前缀的短别名）：同样不许注入。
+				//    zai/claude-sonnet-4、zai/sonnet-4 是映射后判出来的 Claude：走旧
+				//    GLM 支就会因 "zai" 前缀写出 reasoning_effort=none 打到真 Claude 上。
+				s.requestModel = "probe-alias"
+				for _, claudeModel := range []string{
+					"claude-sonnet-4", "zai/claude-sonnet-4", "zai/sonnet-4", "openrouter/haiku-4-5",
+				} {
+					s.channel.ModelMapping = map[string]string{"probe-alias": claudeModel}
+					assertNoThinkingFields(t, "probe-alias → "+claudeModel+" 的 "+br.name+" 分支",
+						buildProbeBody(t, s, ask))
+				}
+			})
+		}
+	}
+}
+
+// TestRelayProbeDisableThinkingChannelMappingChatGLMLeg Chat 的 GLM 支（leg 1）在渠道
+// 映射下的口径：映射后判的是上游实际型号，末段是 Claude 或本身就是常开思考型号就
+// 一次都不许写（出站不是剥离而是**转换成** thinking disabled）；无映射时旧口径
+// （zai/... 全名命中，含常开型号）一字不变。
+func TestRelayProbeDisableThinkingChannelMappingChatGLMLeg(t *testing.T) {
+	ask := modelverify.Ask{Prompt: "回复 OK"}
+	t.Run("unmapped_legacy_glm_still_writes_none", func(t *testing.T) {
+		// 回归护栏：无映射时 zai/claude-sonnet-4 仍按旧 GLM/zai 全名口径写 none。
+		// 这条钉住「probeChatGLMLeg 的排除只在有映射时生效」——写成无条件
+		// 就是收窄旧行为。
+		for _, model := range []string{"zai/claude-sonnet-4", "zai/sonnet-4"} {
+			s := relayShapeSender(inbound.InboundTypeOpenAIChat)
+			s.requestModel = model
+			body := buildProbeBody(t, s, ask)
+			if got := readJSONString(t, body["reasoning_effort"]); got != "none" {
+				t.Fatalf("%s chat reasoning_effort = %q, want none（无映射时旧 GLM/zai 口径不得收窄）", model, got)
+			}
+		}
+	})
+	t.Run("mapped_to_always_thinking_not_injected", func(t *testing.T) {
+		// 映射后是「前缀 + 常开思考」：Chat 不得写关思考。出站不剥离而是**转换**
+		// （applyGLMThinking 把 reasoning_effort 变成 thinking:{"type":"disabled"}，
+		// chat.go:855-878），等于给不吃开关的型号塞一个 disabled；映射前（按别名判）
+		// 本来什么都不写，凭空多出来就是回归。
+		for _, upstream := range []string{"zai/deepseek-reasoner", "zai/deepseek-r1", "deepseek-v4-thinking"} {
+			s := relayShapeSender(inbound.InboundTypeOpenAIChat)
+			s.requestModel = "probe-alias"
+			s.channel.ModelMapping = map[string]string{"probe-alias": upstream}
+			assertNoThinkingFields(t, "probe-alias → "+upstream+" 的 chat 分支", buildProbeBody(t, s, ask))
+		}
+	})
+	t.Run("direct_legacy_glm_leg_still_writes_none", func(t *testing.T) {
+		// 无映射（入站名就是它本身）保持旧口径：leg 1 的全名命中历来不看常开排除。
+		for _, model := range []string{"zai/deepseek-reasoner", "zai/deepseek-r1"} {
+			s := relayShapeSender(inbound.InboundTypeOpenAIChat)
+			s.requestModel = model
+			body := buildProbeBody(t, s, ask)
+			if got := readJSONString(t, body["reasoning_effort"]); got != "none" {
+				t.Fatalf("%s chat reasoning_effort = %q, want none（无映射时旧口径不得收窄）", model, got)
+			}
+		}
+	})
+}
+
+// TestRelayProbeDisableThinkingChannelMappingAlwaysThinking 映射到「前缀 + 常开思考」
+// 型号：Responses / Anthropic 的 probeDisableThinkingModel 本就排除它们，映射不该把
+// 它们变成「可关」——给不吃开关的型号发关思考只会被静默吞掉或直接 400。
+func TestRelayProbeDisableThinkingChannelMappingAlwaysThinking(t *testing.T) {
+	branches := []struct {
+		name        string
+		inboundType inbound.InboundType
+	}{
+		{"responses", inbound.InboundTypeOpenAIResponse},
+		{"anthropic", inbound.InboundTypeAnthropic},
+	}
+	for _, br := range branches {
+		for _, upstream := range []string{"zai/deepseek-reasoner", "zai/deepseek-r1", "deepseek-v4-thinking"} {
+			t.Run(br.name+"_"+upstream, func(t *testing.T) {
+				s := relayShapeSender(br.inboundType)
+				s.requestModel = "probe-alias"
+				s.channel.ModelMapping = map[string]string{"probe-alias": upstream}
+				assertNoThinkingFields(t, "probe-alias → "+upstream+" 的 "+br.name+" 分支",
+					buildProbeBody(t, s, modelverify.Ask{Prompt: "回复 OK"}))
+			})
+		}
+	}
+}
+
+// TestRelayProbeDisableThinkingTrailingSlash 尾斜杠必须先 TrimRight 再取末段：
+// 斜杠只该被忽略，不该让型号整体失去识别，也不该给前缀绕开排除留口子。
+func TestRelayProbeDisableThinkingTrailingSlash(t *testing.T) {
+	branches := []struct {
+		name        string
+		inboundType inbound.InboundType
+		key         string
+		want        string
+	}{
+		{"chat", inbound.InboundTypeOpenAIChat, "reasoning_effort", `"none"`},
+		{"responses", inbound.InboundTypeOpenAIResponse, "reasoning", `{"effort":"none"}`},
+		{"anthropic", inbound.InboundTypeAnthropic, "thinking", `{"type":"disabled"}`},
+	}
+	for _, br := range branches {
+		t.Run("still_disabled_"+br.name, func(t *testing.T) {
+			// 末段仍是 v4 / GLM：尾斜杠不许把能力判定漏掉。
+			// openrouter/deepseek-v4-pro/ 同时是「前缀 + 尾斜杠」双层反例。
+			for _, model := range []string{"deepseek-v4-pro/", "openrouter/deepseek-v4-pro/", "zai/glm-4.6/"} {
+				s := relayShapeSender(br.inboundType)
+				s.requestModel = model
+				body := buildProbeBody(t, s, modelverify.Ask{Prompt: "回复 OK"})
+				if got := string(body[br.key]); got != br.want {
+					t.Fatalf("%s 的 %s = %s, want %s（尾斜杠不该让型号失去识别）", model, br.key, got, br.want)
+				}
+			}
+		})
+		t.Run("claude_bare_"+br.name, func(t *testing.T) {
+			// 裸 Claude + 尾斜杠：三分支都必须排除。
+			s := relayShapeSender(br.inboundType)
+			s.requestModel = "claude-sonnet-4/"
+			assertNoThinkingFields(t, "claude-sonnet-4/ 的 "+br.name+" 分支",
+				buildProbeBody(t, s, modelverify.Ask{Prompt: "回复 OK"}))
+		})
+	}
+	t.Run("claude_short_alias_behind_prefix_new_branches", func(t *testing.T) {
+		// zai/sonnet-4/ 的末段是 Claude 短别名：回退整串的写法会把它当 GLM（整串
+		// 既不是裸别名也不含 -sonnet-）而误注入；TrimRight 后末段是 sonnet-4 → 排除。
+		for _, br := range []struct {
+			name        string
+			inboundType inbound.InboundType
+		}{
+			{"responses", inbound.InboundTypeOpenAIResponse},
+			{"anthropic", inbound.InboundTypeAnthropic},
+		} {
+			s := relayShapeSender(br.inboundType)
+			s.requestModel = "zai/sonnet-4/"
+			assertNoThinkingFields(t, "zai/sonnet-4/ 的 "+br.name+" 分支",
+				buildProbeBody(t, s, modelverify.Ask{Prompt: "回复 OK"}))
+		}
+	})
+	t.Run("chat_legacy_glm_leg_unchanged", func(t *testing.T) {
+		// Chat 的 leg 1 无映射时按全名判（zai/sonnet-4 历来写 none，见
+		// TestRelayProbeDisableThinkingVendorPrefix/chat_legacy_glm_leg_still_wins）：
+		// 尾斜杠版与之一致，不是漏排除。
+		s := relayShapeSender(inbound.InboundTypeOpenAIChat)
+		s.requestModel = "zai/sonnet-4/"
+		if got := readJSONString(t, buildProbeBody(t, s, modelverify.Ask{Prompt: "回复 OK"})["reasoning_effort"]); got != "none" {
+			t.Fatalf("zai/sonnet-4/ chat reasoning_effort = %q, want none（无映射时旧 GLM/zai 口径）", got)
 		}
 	})
 }
