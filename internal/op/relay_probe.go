@@ -1,6 +1,7 @@
 package op
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -8,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/octopus/internal/transformer/outbound"
 	"github.com/zhizhishu/octopus/internal/utils/tokenizer"
 )
 
@@ -63,6 +65,11 @@ type RelayProbeInput struct {
 	// InputTokens + 缓存命中 + 缓存写入；否则等于 InputTokens。
 	// 由 relay 侧按 usageCacheStats 的同一套规则算好传进来，探针不再自己推。
 	CacheFoldedInputTokens int
+
+	// ReasoningTokensSeparate 表示上游把思考 token 与可见输出并列报告（Gemini
+	// candidatesTokenCount + thoughtsTokenCount），OutputTokens 本身不含思考；
+	// 这种协议里 reasoning/thoughts 明细只证明“有明细”，不能再从输出数扣一次。
+	ReasoningTokensSeparate bool
 
 	// UsageSource 是这条日志 token 数字的来源（model.RelayLogUsageSource*）。
 	// 分词器残差只在 upstream_usage 时有意义：本地估算的数字是我们自己用同一个
@@ -321,7 +328,7 @@ func probeCharTokenRatio(in RelayProbeInput) ([]model.RelayProbeFinding, bool) {
 	// 的 details 就是这个数的拆分），所以两个字段里的 reasoning_tokens 都可扣。
 	// （Gemini 的 thoughtsTokenCount 归一化后也落在 completion_tokens_details 里，
 	// 在 op 这一层与 OpenAI 形状不可分辨——见交付说明中的残余风险。）
-	subtractable := hasReasoningDetail && reasoningTokens > 0
+	subtractable := hasReasoningDetail && reasoningTokens > 0 && !in.ReasoningTokensSeparate
 
 	if subtractable && reasoningTokens >= in.OutputTokens {
 		// 明细扣完没有可见输出：这才是"扣不出来"，不是"没报"。
@@ -629,9 +636,9 @@ func (u replyUsageNumbers) detailField(name string) *int {
 // 跳过比值核对的三种真实原因。说明文案必须与原因一致，不能把“没有可数正文”
 // 写成“思考明细扣不出来”，也不能把“明细扣完没了”写成“上游没报明细”。
 const (
-	ratioSkipNoVisibleText   = "no_visible_text"
-	ratioSkipDetailMissing   = "reasoning_detail_missing"
-	ratioSkipDetailUnusable  = "reasoning_detail_not_subtractable"
+	ratioSkipNoVisibleText  = "no_visible_text"
+	ratioSkipDetailMissing  = "reasoning_detail_missing"
+	ratioSkipDetailUnusable = "reasoning_detail_not_subtractable"
 )
 
 // ratioUnavailableNote 是"用量对比不评估"的中性说明：不是告警、不是命中、
@@ -1408,6 +1415,9 @@ func computeRelayProbesForLog(relayLog model.RelayLog) []model.RelayProbeFinding
 	// TotalTokens 不在 RelayLog 上——日志只存了输入/输出两栏, 总数由二者相加。
 	// 所以账目检查在这里没有可用的第三个数, 跳过它而不是自己编一个再自己核对。
 	in.TotalTokens = in.InputTokens + in.OutputTokens
+	if channel, err := ChannelGet(relayLog.ChannelId, context.Background()); err == nil && channel.Type == outbound.OutboundTypeGemini {
+		in.ReasoningTokensSeparate = true
+	}
 	res := ComputeRelayLogProbes(in)
 	// 总数是我们自己算的, 拿它去核对它自己必然相等, 这条检查在日志路径上无意义。
 	out := make([]model.RelayProbeFinding, 0, len(res.Findings))

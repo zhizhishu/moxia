@@ -486,15 +486,15 @@ func TestRelayProbeReasoningIntentNegatives(t *testing.T) {
 // TestRelayProbeReasoningIntentPositives 显式开启思考时，没明细就只出 info。
 func TestRelayProbeReasoningIntentPositives(t *testing.T) {
 	requests := map[string]string{
-		"reasoning_effort high":         `{"model":"kimi-k3","reasoning_effort":"high","messages":[]}`,
-		"reasoning_effort minimal":      `{"model":"kimi-k3","reasoning_effort":"minimal","messages":[]}`,
-		"reasoning_effort xhigh":        `{"model":"kimi-k3","reasoning_effort":"xhigh","messages":[]}`,
-		"reasoning.effort high":         `{"model":"kimi-k3","reasoning":{"effort":"high"},"messages":[]}`,
-		"thinking enabled with budget":  `{"model":"kimi-k3","thinking":{"type":"enabled","budget_tokens":1024},"messages":[]}`,
+		"reasoning_effort high":        `{"model":"kimi-k3","reasoning_effort":"high","messages":[]}`,
+		"reasoning_effort minimal":     `{"model":"kimi-k3","reasoning_effort":"minimal","messages":[]}`,
+		"reasoning_effort xhigh":       `{"model":"kimi-k3","reasoning_effort":"xhigh","messages":[]}`,
+		"reasoning.effort high":        `{"model":"kimi-k3","reasoning":{"effort":"high"},"messages":[]}`,
+		"thinking enabled with budget": `{"model":"kimi-k3","thinking":{"type":"enabled","budget_tokens":1024},"messages":[]}`,
 		"thinking type adaptive":       `{"model":"kimi-k3","thinking":{"type":"adaptive"},"messages":[]}`,
-		"thinking_budget positive":      `{"model":"kimi-k3","thinking_budget":1024,"messages":[]}`,
-		"enable_thinking true":          `{"model":"kimi-k3","enable_thinking":true,"messages":[]}`,
-		"adaptive_thinking true":        `{"model":"kimi-k3","adaptive_thinking":true,"messages":[]}`,
+		"thinking_budget positive":     `{"model":"kimi-k3","thinking_budget":1024,"messages":[]}`,
+		"enable_thinking true":         `{"model":"kimi-k3","enable_thinking":true,"messages":[]}`,
+		"adaptive_thinking true":       `{"model":"kimi-k3","adaptive_thinking":true,"messages":[]}`,
 	}
 	for name, req := range requests {
 		t.Run(name, func(t *testing.T) {
@@ -733,8 +733,8 @@ func TestRelayProbeBlankThinkingBlockKeepsSilence(t *testing.T) {
 //  2. enabled:false 优先于同对象里的正向档位（effort=high 不能推翻关闭）。
 func TestRelayProbeReasoningIntentNullAndPrecedence(t *testing.T) {
 	cases := []struct {
-		name           string
-		request        string
+		name              string
+		request           string
 		wantSkipAsNotEval bool
 	}{
 		{
@@ -841,5 +841,36 @@ func TestRelayProbeExplicitZeroDetailEvaluatesWithoutSuppression(t *testing.T) {
 	}
 	if _, ok := f.Evidence["visible_output_tokens"]; ok {
 		t.Fatalf("显式 0 不该出现扣减后的分母：%v", f.Evidence)
+	}
+}
+
+// TestRelayProbeGeminiThoughtsAreNotSubtracted Gemini 归一化后 reasoning/thoughts
+// 明细也落在 completion_tokens_details，但 candidatesTokenCount 本来就不含 thoughts。
+// 这种出站协议只能用明细证明“上游报了思考量”，不能再从输出数扣一次。
+func TestRelayProbeGeminiThoughtsAreNotSubtracted(t *testing.T) {
+	body := `{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"` +
+		strings.Repeat("字", 72) + `"}}],` +
+		`"usage":{"prompt_tokens":12,"completion_tokens":72,"total_tokens":862,` +
+		`"completion_tokens_details":{"reasoning_tokens":778}}}`
+	res := ComputeRelayLogProbes(RelayProbeInput{
+		RequestedModel:          "gemini-3-pro",
+		InputTokens:             12,
+		OutputTokens:            72,
+		TotalTokens:             862,
+		ResponseContent:         body,
+		ReasoningTokensSeparate: true,
+	})
+	if f := findCode(res, probeCodeCharTokenRatioUnavailable); f != nil {
+		t.Fatalf("Gemini thoughts 不许二次扣减，实际留了不可用说明：%s", f.Title)
+	}
+	f := findCode(res, model.ProbeCodeCharTokenRatio)
+	if f == nil {
+		t.Fatal("72/72 必须按原比值正常评估并报警，不能因 thoughts 明细跳过")
+	}
+	if f.Evidence["output_tokens"] != 72 {
+		t.Fatalf("Gemini 分母必须仍是 candidates 72，实际 %v", f.Evidence)
+	}
+	if _, ok := f.Evidence["visible_output_tokens"]; ok {
+		t.Fatalf("Gemini 不该出现扣减后的分母：%v", f.Evidence)
 	}
 }
