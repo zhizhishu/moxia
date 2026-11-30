@@ -1,18 +1,18 @@
 {
   "source_repository": "https://github.com/Ikaleio/lm-detector",
-  "source_commit": "2c61f8f836de93d3ce60a9f76f8b8ff9e15011ac",
-  "bank_built_at": "2026-11-12T18:48:30.723628+00:00",
-  "model_count": 70,
-  "detector_sha256": "fe32914d74896c097c46ab4e8346224a738e59716f4190b7dc667ac639020c5f",
-  "bank_sha256": "dff79cd5d1d381b5d470f4b8dd7ddb58e1ae96b1ac09b6c8b43106aa0a880ad5",
-  "reference_sha256": "d9736030e1153a95dd01b14af2c4ded49b0c02df0017edfb85f9099b4dbad1b1",
+  "source_commit": "2033f1769ed57c1243b47fc65e60323dfe64dee8",
+  "bank_built_at": "2026-11-29T06:23:30.572768+00:00",
+  "model_count": 78,
+  "detector_sha256": "56186cb57b994d1a7d3a5f6413c8934498b5c98fe701d9f46a4ff4e92668f16c",
+  "bank_sha256": "9535c6205893ac996371b83b6586762cb7a4ddcf1e76a100d54bec3640ff0a82",
+  "reference_sha256": "aca5790fcc5e514cb34342e9d033fd2f61f548573c8bb887d87bef4e87618141",
   "suite_sha256": "18ccae737392254cbe3bc274a01d5adc8f896a64e79d2bacac0d3ac1444f40c9",
   "calibration": {
     "schema": "shared-confidence-v2",
     "method": "ranking-temperature",
-    "tau": 4.748070348990396,
-    "base_sha256": "3fbb2b979b905b3c21ace1343a9ce8f35a47fc9c97530d71a75ee8d5615ebd68",
-    "reference_sha256": "d9736030e1153a95dd01b14af2c4ded49b0c02df0017edfb85f9099b4dbad1b1"
+    "tau": 4.755735671873849,
+    "base_sha256": "d44e3d8a558caa4e243fcef5766ebc24163ad347f8851404d1da6b1ab1a56702",
+    "reference_sha256": "aca5790fcc5e514cb34342e9d033fd2f61f548573c8bb887d87bef4e87618141"
   },
   "fixture_sources": [
     "claude-opus-4.6",
