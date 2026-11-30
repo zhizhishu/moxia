@@ -11,8 +11,8 @@ func TestCatalogBankAndCalibrationStayPaired(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(models.Models) != 70 || len(det.ModelIDs) != 70 || len(det.ResponseCounts) != 70 {
-		t.Fatalf("expected the reviewed 70-model snapshot: models=%d detector=%d counts=%d", len(models.Models), len(det.ModelIDs), len(det.ResponseCounts))
+	if len(models.Models) != 78 || len(det.ModelIDs) != 78 || len(det.ResponseCounts) != 78 {
+		t.Fatalf("expected the reviewed 78-model snapshot: models=%d detector=%d counts=%d", len(models.Models), len(det.ModelIDs), len(det.ResponseCounts))
 	}
 	needed := map[string]bool{"gemini-4-argon": false, "gemini-4-carbon": false, "gemini-4-hydrogen": false}
 	for i, model := range models.Models {

@@ -1,27 +1,27 @@
 {
  "schema": "octopus-fingerprint-neighbors-v1",
- "bank_built_at": "2026-11-12T18:48:30.723628+00:00",
+ "bank_built_at": "2026-11-29T06:23:30.572768+00:00",
  "models": {
   "claude-fable-5": [
    {
     "model": "claude-opus-5",
-    "distance": 1.087
-   },
-   {
-    "model": "claude-opus-4.8",
-    "distance": 1.094
+    "distance": 1.089
    },
    {
     "model": "claude-sonnet-5",
-    "distance": 1.113
+    "distance": 1.111
    },
    {
     "model": "claude-fable-5.1",
-    "distance": 1.126
+    "distance": 1.127
    },
    {
-    "model": "claude-opus-4.7",
-    "distance": 1.174
+    "model": "glm-5.3-flash",
+    "distance": 1.268
+   },
+   {
+    "model": "glm-5.3",
+    "distance": 1.28
    }
   ],
   "claude-fable-5.1": [
@@ -35,91 +35,91 @@
    },
    {
     "model": "claude-sonnet-5",
-    "distance": 1.109
-   },
-   {
-    "model": "claude-opus-4.8",
-    "distance": 1.125
+    "distance": 1.107
    },
    {
     "model": "claude-sonnet-5.5",
-    "distance": 1.151
+    "distance": 1.156
+   },
+   {
+    "model": "claude-opus-5.5",
+    "distance": 1.163
    }
   ],
   "claude-fable-5.2": [
    {
-    "model": "kimi-k3.1-pro",
-    "distance": 1.045
-   },
-   {
-    "model": "gpt-6-astra",
+    "model": "glm-5.4",
     "distance": 1.049
    },
    {
+    "model": "kimi-k3.1-pro",
+    "distance": 1.05
+   },
+   {
+    "model": "gpt-6-astra",
+    "distance": 1.053
+   },
+   {
     "model": "kimi-k3",
-    "distance": 1.06
+    "distance": 1.061
    },
    {
     "model": "claude-opus-5.5",
     "distance": 1.081
-   },
-   {
-    "model": "muse-spark-1.3",
-    "distance": 1.091
    }
   ],
   "claude-haiku-4.5": [
    {
+    "model": "hy4-flash",
+    "distance": 1.123
+   },
+   {
     "model": "hy4-preview",
-    "distance": 1.121
+    "distance": 1.123
+   },
+   {
+    "model": "claude-opus-4.7",
+    "distance": 1.124
+   },
+   {
+    "model": "claude-opus-4.8",
+    "distance": 1.128
    },
    {
     "model": "glm-5.2",
-    "distance": 1.129
-   },
-   {
-    "model": "mimo-v2.5",
-    "distance": 1.133
-   },
-   {
-    "model": "deepseek-v3.2",
-    "distance": 1.136
-   },
-   {
-    "model": "muse-ember",
-    "distance": 1.139
+    "distance": 1.134
    }
   ],
   "claude-haiku-5.5": [
    {
-    "model": "muse-spark-1.3",
+    "model": "claude-fable-5.1",
     "distance": 1.186
    },
    {
-    "model": "claude-fable-5.1",
-    "distance": 1.188
+    "model": "muse-spark-1.3",
+    "distance": 1.187
    },
    {
-    "model": "glm-5.3",
-    "distance": 1.193
+    "model": "swe-2.1",
+    "distance": 1.192
    },
    {
-    "model": "claude-opus-5.5",
-    "distance": 1.193
+    "model": "hy4",
+    "distance": 1.192
    },
    {
     "model": "deepseek-v3.2",
-    "distance": 1.195
+    "distance": 1.192
    }
   ],
   "claude-opus-4.6": [
    {
     "model": "qwen3.8-27b",
-    "distance": 1.144
+    "distance": 1.141
    },
    {
     "model": "qwen3.8-omni-flash",
-    "distance": 1.145
+    "distance": 1.144
    },
    {
     "model": "grok-4.7",
@@ -130,168 +130,172 @@
     "distance": 1.165
    },
    {
-    "model": "grok-4.6",
-    "distance": 1.166
+    "model": "claude-sonnet-4.6",
+    "distance": 1.167
    }
   ],
   "claude-opus-4.7": [
    {
     "model": "claude-opus-4.8",
-    "distance": 1.305
+    "distance": 1.144
    },
    {
-    "model": "claude-sonnet-5",
-    "distance": 1.483
-   },
-   {
-    "model": "claude-opus-5",
-    "distance": 1.526
-   },
-   {
-    "model": "claude-fable-5",
-    "distance": 1.602
+    "model": "glm-5.2",
+    "distance": 1.262
    },
    {
     "model": "hy4-preview",
-    "distance": 1.681
+    "distance": 1.305
+   },
+   {
+    "model": "claude-sonnet-4.6",
+    "distance": 1.306
+   },
+   {
+    "model": "seed-2.0-lite",
+    "distance": 1.316
    }
   ],
   "claude-opus-4.8": [
    {
     "model": "claude-opus-4.7",
-    "distance": 1.012
-   },
-   {
-    "model": "claude-opus-5",
-    "distance": 1.13
-   },
-   {
-    "model": "claude-sonnet-5",
-    "distance": 1.141
-   },
-   {
-    "model": "claude-fable-5",
-    "distance": 1.205
+    "distance": 1.021
    },
    {
     "model": "hy4-preview",
-    "distance": 1.302
+    "distance": 1.095
+   },
+   {
+    "model": "claude-opus-5",
+    "distance": 1.138
+   },
+   {
+    "model": "grok-4.5",
+    "distance": 1.139
+   },
+   {
+    "model": "hy4-flash",
+    "distance": 1.149
    }
   ],
   "claude-opus-5": [
    {
-    "model": "claude-opus-4.8",
-    "distance": 1.077
-   },
-   {
-    "model": "claude-opus-4.7",
-    "distance": 1.13
-   },
-   {
     "model": "claude-fable-5",
-    "distance": 1.158
+    "distance": 1.153
    },
    {
     "model": "claude-sonnet-5",
-    "distance": 1.187
+    "distance": 1.184
    },
    {
     "model": "claude-fable-5.1",
     "distance": 1.213
+   },
+   {
+    "model": "hy4-preview",
+    "distance": 1.226
+   },
+   {
+    "model": "glm-5.3-flash",
+    "distance": 1.282
    }
   ],
   "claude-opus-5.5": [
    {
     "model": "kimi-k3.1-pro",
-    "distance": 1.051
+    "distance": 1.053
    },
    {
     "model": "claude-fable-5.1",
-    "distance": 1.076
+    "distance": 1.068
    },
    {
     "model": "gpt-5.4",
-    "distance": 1.08
+    "distance": 1.077
    },
    {
     "model": "kimi-k3",
-    "distance": 1.081
+    "distance": 1.084
    },
    {
-    "model": "claude-fable-5.2",
-    "distance": 1.087
+    "model": "hy4",
+    "distance": 1.084
    }
   ],
   "claude-sonnet-4.6": [
    {
+    "model": "claude-opus-4.8",
+    "distance": 1.161
+   },
+   {
     "model": "qwen3.8-max-0902",
-    "distance": 1.162
-   },
-   {
-    "model": "mimo-v2.6-flash",
-    "distance": 1.178
-   },
-   {
-    "model": "seed-2.0-lite",
-    "distance": 1.197
+    "distance": 1.164
    },
    {
     "model": "claude-opus-4.7",
-    "distance": 1.197
+    "distance": 1.168
    },
    {
-    "model": "mimo-v2.5-pro",
-    "distance": 1.202
+    "model": "mimo-v2.6-flash",
+    "distance": 1.179
+   },
+   {
+    "model": "seed-2.0-lite",
+    "distance": 1.199
    }
   ],
   "claude-sonnet-5": [
    {
-    "model": "claude-opus-4.8",
-    "distance": 1.169
-   },
-   {
-    "model": "claude-opus-4.7",
-    "distance": 1.221
-   },
-   {
     "model": "claude-fable-5",
-    "distance": 1.232
+    "distance": 1.227
    },
    {
     "model": "claude-opus-5",
-    "distance": 1.275
+    "distance": 1.272
    },
    {
     "model": "claude-fable-5.1",
-    "distance": 1.328
+    "distance": 1.32
+   },
+   {
+    "model": "glm-5.3-flashx",
+    "distance": 1.377
+   },
+   {
+    "model": "qwen3.8-27b",
+    "distance": 1.387
    }
   ],
   "claude-sonnet-5.5": [
    {
     "model": "claude-fable-5.1",
-    "distance": 1.078
+    "distance": 1.075
    },
    {
     "model": "claude-opus-5",
-    "distance": 1.107
+    "distance": 1.105
    },
    {
     "model": "claude-fable-5",
-    "distance": 1.11
+    "distance": 1.105
    },
    {
     "model": "gpt-6-astra",
-    "distance": 1.113
+    "distance": 1.121
    },
    {
     "model": "deepseek-v4-flash-0731",
-    "distance": 1.117
+    "distance": 1.123
    }
   ],
   "deepseek-v3.2": [
    {
     "model": "grok-4.5",
-    "distance": 1.04
+    "distance": 1.042
+   },
+   {
+    "model": "hy4-flash",
+    "distance": 1.051
    },
    {
     "model": "grok-4.6",
@@ -299,15 +303,11 @@
    },
    {
     "model": "gpt-5.4",
-    "distance": 1.064
+    "distance": 1.067
    },
    {
     "model": "claude-opus-5",
-    "distance": 1.072
-   },
-   {
-    "model": "hy4-preview",
-    "distance": 1.077
+    "distance": 1.068
    }
   ],
   "deepseek-v4-flash": [
@@ -321,50 +321,46 @@
    },
    {
     "model": "kimi-k3.1-pro",
-    "distance": 1.083
+    "distance": 1.078
    },
    {
-    "model": "kimi-k3",
-    "distance": 1.088
+    "model": "glm-5.3",
+    "distance": 1.087
    },
    {
     "model": "deepseek-v4.1-flash",
-    "distance": 1.09
+    "distance": 1.089
    }
   ],
   "deepseek-v4-flash-0731": [
    {
     "model": "kimi-k3",
-    "distance": 1.011
-   },
-   {
-    "model": "kimi-k3.1-pro",
-    "distance": 1.026
+    "distance": 1.014
    },
    {
     "model": "gpt-6-astra",
-    "distance": 1.026
+    "distance": 1.029
    },
    {
-    "model": "deepseek-v4-flash",
+    "model": "kimi-k3.1-pro",
     "distance": 1.033
    },
    {
+    "model": "deepseek-v4-flash",
+    "distance": 1.035
+   },
+   {
     "model": "gpt-5.6-sol",
-    "distance": 1.06
+    "distance": 1.063
    }
   ],
   "deepseek-v4-pro": [
    {
     "model": "deepseek-v4-pro-0813",
-    "distance": 0.999
+    "distance": 0.998
    },
    {
     "model": "openpangu-2.0-pro",
-    "distance": 1.06
-   },
-   {
-    "model": "deepseek-v4-flash-0731",
     "distance": 1.061
    },
    {
@@ -372,102 +368,106 @@
     "distance": 1.063
    },
    {
-    "model": "muse-spark-1.2",
-    "distance": 1.069
+    "model": "deepseek-v4-flash-0731",
+    "distance": 1.064
+   },
+   {
+    "model": "mimo-v2.6-pro",
+    "distance": 1.067
    }
   ],
   "deepseek-v4-pro-0813": [
    {
     "model": "deepseek-v4-pro",
-    "distance": 1.003
-   },
-   {
-    "model": "qwen3.8-max-0902",
-    "distance": 1.073
-   },
-   {
-    "model": "gpt-6-astra",
-    "distance": 1.075
+    "distance": 1.002
    },
    {
     "model": "gpt-5.5",
+    "distance": 1.074
+   },
+   {
+    "model": "qwen3.8-max-0902",
+    "distance": 1.075
+   },
+   {
+    "model": "gemini-4-neon",
     "distance": 1.077
    },
    {
     "model": "muse-spark-1.2",
-    "distance": 1.08
+    "distance": 1.079
    }
   ],
   "deepseek-v4.1-flash": [
    {
     "model": "deepseek-v4.1-flash-1017",
-    "distance": 1.054
-   },
-   {
-    "model": "gpt-6-astra",
-    "distance": 1.063
+    "distance": 1.052
    },
    {
     "model": "gpt-5.5",
-    "distance": 1.066
+    "distance": 1.065
+   },
+   {
+    "model": "gpt-6-astra",
+    "distance": 1.067
    },
    {
     "model": "muse-spark-1.3",
-    "distance": 1.074
+    "distance": 1.076
    },
    {
     "model": "gpt-6.1-terra",
-    "distance": 1.077
+    "distance": 1.076
    }
   ],
   "deepseek-v4.1-flash-1017": [
    {
     "model": "deepseek-v4.1-flash",
-    "distance": 1.052
+    "distance": 1.05
    },
    {
     "model": "claude-fable-5.2",
-    "distance": 1.052
+    "distance": 1.055
    },
    {
     "model": "gpt-6-astra",
-    "distance": 1.053
+    "distance": 1.056
    },
    {
     "model": "gpt-6-sol",
-    "distance": 1.063
+    "distance": 1.065
    },
    {
-    "model": "gemini-4-hydrogen",
-    "distance": 1.08
+    "model": "gemini-4-neon",
+    "distance": 1.071
    }
   ],
   "gemini-2.5-pro": [
    {
     "model": "kimi-k3.1-pro",
-    "distance": 1.098
+    "distance": 1.095
    },
    {
     "model": "kimi-k3",
-    "distance": 1.112
+    "distance": 1.116
    },
    {
     "model": "seed-2.0-mini",
-    "distance": 1.157
-   },
-   {
-    "model": "gemini-3.8-flash",
-    "distance": 1.171
+    "distance": 1.152
    },
    {
     "model": "gemini-3.7-flash",
-    "distance": 1.171
+    "distance": 1.165
+   },
+   {
+    "model": "deepseek-v3.2",
+    "distance": 1.168
    }
   ],
   "gemini-3.1-pro-preview": [
    {
     "model": "gemini-3.5-flash",
-    "distance": 1.066
+    "distance": 1.067
    },
    {
     "model": "gemini-3.5-flash-lite",
@@ -475,103 +475,103 @@
    },
    {
     "model": "gemini-3.6-flash",
-    "distance": 1.097
-   },
-   {
-    "model": "deepseek-v3.2",
     "distance": 1.098
    },
    {
-    "model": "gemini-4-hydrogen",
-    "distance": 1.103
+    "model": "deepseek-v3.2",
+    "distance": 1.1
+   },
+   {
+    "model": "hy4-preview",
+    "distance": 1.102
    }
   ],
   "gemini-3.5-flash": [
    {
     "model": "openpangu-2.0-flash",
-    "distance": 1.134
+    "distance": 1.128
    },
    {
     "model": "gemini-3.8-flash",
-    "distance": 1.135
+    "distance": 1.132
    },
    {
     "model": "seed-2.0-lite",
-    "distance": 1.137
+    "distance": 1.134
    },
    {
     "model": "gemini-3.6-flash",
-    "distance": 1.153
+    "distance": 1.151
    },
    {
     "model": "gemini-3.5-flash-lite",
-    "distance": 1.16
+    "distance": 1.154
    }
   ],
   "gemini-3.5-flash-lite": [
    {
     "model": "gemini-3.5-flash",
-    "distance": 1.044
+    "distance": 1.047
    },
    {
     "model": "gemini-3.8-flash",
-    "distance": 1.066
+    "distance": 1.068
+   },
+   {
+    "model": "seed-2.0-mini",
+    "distance": 1.069
    },
    {
     "model": "gemini-3.1-pro-preview",
     "distance": 1.069
    },
    {
-    "model": "seed-2.0-mini",
-    "distance": 1.072
-   },
-   {
     "model": "openpangu-2.0-flash",
-    "distance": 1.079
+    "distance": 1.078
    }
   ],
   "gemini-3.6-flash": [
    {
     "model": "gemini-3.8-flash",
-    "distance": 1.035
+    "distance": 1.032
    },
    {
     "model": "gemini-3.5-flash",
-    "distance": 1.047
+    "distance": 1.044
    },
    {
     "model": "gemini-3.7-flash",
-    "distance": 1.049
+    "distance": 1.045
    },
    {
     "model": "kimi-k3.1-pro",
-    "distance": 1.054
+    "distance": 1.058
    },
    {
     "model": "kimi-k3",
-    "distance": 1.055
+    "distance": 1.06
    }
   ],
   "gemini-3.7-flash": [
    {
     "model": "gemini-3.8-flash",
-    "distance": 1.007
+    "distance": 1.016
    },
    {
     "model": "gemini-3.6-flash",
-    "distance": 1.046
+    "distance": 1.051
+   },
+   {
+    "model": "gemini-4-neon",
+    "distance": 1.064
    },
    {
     "model": "gemini-3.5-flash",
-    "distance": 1.067
-   },
-   {
-    "model": "openpangu-2.0-flash",
     "distance": 1.075
    },
    {
-    "model": "gemini-4-hydrogen",
-    "distance": 1.083
+    "model": "openpangu-2.0-flash",
+    "distance": 1.076
    }
   ],
   "gemini-3.8-flash": [
@@ -585,81 +585,103 @@
    },
    {
     "model": "gemini-3.5-flash",
-    "distance": 1.049
+    "distance": 1.05
+   },
+   {
+    "model": "gemini-4-neon",
+    "distance": 1.059
    },
    {
     "model": "openpangu-2.0-flash",
-    "distance": 1.063
-   },
-   {
-    "model": "gemini-4-hydrogen",
-    "distance": 1.066
+    "distance": 1.06
    }
   ],
   "gemini-4-argon": [
    {
     "model": "gemini-4-carbon",
-    "distance": 1.017
+    "distance": 1.016
+   },
+   {
+    "model": "gemini-4-neon",
+    "distance": 1.019
    },
    {
     "model": "gemini-4-hydrogen",
-    "distance": 1.066
+    "distance": 1.071
    },
    {
     "model": "qwen3.8-omni-flash",
-    "distance": 1.092
+    "distance": 1.087
    },
    {
     "model": "qwen3.8-max-0902",
-    "distance": 1.105
-   },
-   {
-    "model": "seed-2.1-turbo",
-    "distance": 1.129
+    "distance": 1.106
    }
   ],
   "gemini-4-carbon": [
    {
     "model": "gemini-4-argon",
-    "distance": 1.022
+    "distance": 1.019
+   },
+   {
+    "model": "gemini-4-neon",
+    "distance": 1.064
    },
    {
     "model": "qwen3.8-omni-flash",
-    "distance": 1.068
+    "distance": 1.064
    },
    {
     "model": "gemini-4-hydrogen",
-    "distance": 1.081
+    "distance": 1.082
    },
    {
     "model": "gemini-3.7-flash",
-    "distance": 1.107
-   },
-   {
-    "model": "seed-2.1-turbo",
-    "distance": 1.114
+    "distance": 1.105
    }
   ],
   "gemini-4-hydrogen": [
    {
+    "model": "gemini-4-neon",
+    "distance": 0.961
+   },
+   {
     "model": "gemini-4-argon",
-    "distance": 1.02
+    "distance": 1.021
    },
    {
     "model": "gemini-4-carbon",
-    "distance": 1.04
+    "distance": 1.043
    },
    {
     "model": "qwen3.8-max-0902",
     "distance": 1.063
    },
    {
-    "model": "gemini-3.8-flash",
-    "distance": 1.066
+    "model": "gemini-3.7-flash",
+    "distance": 1.065
+   }
+  ],
+  "gemini-4-neon": [
+   {
+    "model": "gemini-4-hydrogen",
+    "distance": 1.071
+   },
+   {
+    "model": "gemini-4-argon",
+    "distance": 1.072
+   },
+   {
+    "model": "gemini-4-carbon",
+    "distance": 1.113
+   },
+   {
+    "model": "qwen3.8-max-0902",
+    "distance": 1.137
    },
    {
     "model": "gemini-3.7-flash",
-    "distance": 1.068
+    "distance": 1.163
    }
   ],
   "glm-5.2": [
@@ -669,129 +691,151 @@
    },
    {
     "model": "mimo-v2.5-pro",
-    "distance": 1.278
+    "distance": 1.28
+   },
+   {
+    "model": "qwen4-max",
+    "distance": 1.283
    },
    {
     "model": "muse-ember",
-    "distance": 1.286
+    "distance": 1.284
    },
    {
-    "model": "seed-2.0-mini",
-    "distance": 1.292
-   },
-   {
-    "model": "glm-5.3",
-    "distance": 1.293
+    "model": "claude-opus-4.7",
+    "distance": 1.289
    }
   ],
   "glm-5.3": [
    {
     "model": "claude-opus-5",
-    "distance": 1.071
-   },
-   {
-    "model": "claude-fable-5",
-    "distance": 1.074
-   },
-   {
-    "model": "glm-5.3-flashx",
-    "distance": 1.082
-   },
-   {
-    "model": "claude-sonnet-5",
-    "distance": 1.082
-   },
-   {
-    "model": "glm-5.3-flash",
-    "distance": 1.085
-   }
-  ],
-  "glm-5.3-flash": [
-   {
-    "model": "glm-5.3-flashx",
-    "distance": 0.985
-   },
-   {
-    "model": "claude-opus-5",
-    "distance": 1.026
-   },
-   {
-    "model": "claude-fable-5",
-    "distance": 1.038
-   },
-   {
-    "model": "claude-opus-4.8",
-    "distance": 1.039
-   },
-   {
-    "model": "hy4-preview",
-    "distance": 1.048
-   }
-  ],
-  "glm-5.3-flashx": [
-   {
-    "model": "glm-5.3-flash",
-    "distance": 1.002
-   },
-   {
-    "model": "claude-opus-5",
-    "distance": 1.052
-   },
-   {
-    "model": "hy4-preview",
-    "distance": 1.067
+    "distance": 1.069
    },
    {
     "model": "claude-fable-5",
     "distance": 1.07
    },
    {
+    "model": "claude-sonnet-5",
+    "distance": 1.078
+   },
+   {
+    "model": "qwen4-max",
+    "distance": 1.086
+   },
+   {
+    "model": "glm-5.3-flashx",
+    "distance": 1.088
+   }
+  ],
+  "glm-5.3-flash": [
+   {
+    "model": "glm-5.3-flashx",
+    "distance": 0.983
+   },
+   {
+    "model": "claude-opus-5",
+    "distance": 1.021
+   },
+   {
+    "model": "claude-fable-5",
+    "distance": 1.031
+   },
+   {
+    "model": "hy4-preview",
+    "distance": 1.05
+   },
+   {
+    "model": "claude-fable-5.1",
+    "distance": 1.05
+   }
+  ],
+  "glm-5.3-flashx": [
+   {
+    "model": "glm-5.3-flash",
+    "distance": 0.999
+   },
+   {
+    "model": "claude-opus-5",
+    "distance": 1.048
+   },
+   {
+    "model": "claude-fable-5",
+    "distance": 1.066
+   },
+   {
+    "model": "hy4-preview",
+    "distance": 1.072
+   },
+   {
     "model": "glm-5.3",
-    "distance": 1.073
+    "distance": 1.075
+   }
+  ],
+  "glm-5.4": [
+   {
+    "model": "claude-fable-5.2",
+    "distance": 1.001
+   },
+   {
+    "model": "kimi-k3.1-pro",
+    "distance": 1.043
+   },
+   {
+    "model": "gpt-6-astra",
+    "distance": 1.044
+   },
+   {
+    "model": "claude-fable-5.1",
+    "distance": 1.046
+   },
+   {
+    "model": "claude-opus-5.5",
+    "distance": 1.05
    }
   ],
   "gpt-4o": [
    {
     "model": "deepseek-v3.2",
-    "distance": 1.033
+    "distance": 1.036
    },
    {
     "model": "glm-5.2",
-    "distance": 1.042
-   },
-   {
-    "model": "gemini-3.5-flash",
     "distance": 1.043
    },
    {
-    "model": "openpangu-2.0-flash",
-    "distance": 1.049
+    "model": "gemini-3.5-flash",
+    "distance": 1.044
    },
    {
-    "model": "gpt-5.4",
-    "distance": 1.049
+    "model": "openpangu-2.0-flash",
+    "distance": 1.048
+   },
+   {
+    "model": "seed-2.0-mini",
+    "distance": 1.051
    }
   ],
   "gpt-5.4": [
    {
     "model": "kimi-k3.1-pro",
-    "distance": 1.075
+    "distance": 1.078
    },
    {
     "model": "claude-opus-5.5",
-    "distance": 1.092
+    "distance": 1.088
    },
    {
     "model": "kimi-k3",
-    "distance": 1.097
+    "distance": 1.101
    },
    {
-    "model": "gpt-6-astra",
-    "distance": 1.108
+    "model": "hy4",
+    "distance": 1.102
    },
    {
-    "model": "deepseek-v3.2",
-    "distance": 1.115
+    "model": "swe-2.1",
+    "distance": 1.106
    }
   ],
   "gpt-5.5": [
@@ -801,36 +845,36 @@
    },
    {
     "model": "gpt-5.6-sol",
-    "distance": 1.088
+    "distance": 1.087
    },
    {
     "model": "kimi-k3.1-pro",
-    "distance": 1.094
+    "distance": 1.1
    },
    {
     "model": "gpt-6-astra",
-    "distance": 1.096
+    "distance": 1.1
    },
    {
     "model": "gpt-6-sol",
-    "distance": 1.099
+    "distance": 1.101
    }
   ],
   "gpt-5.6-luna": [
    {
     "model": "gpt-6-luna",
-    "distance": 1.158
+    "distance": 1.157
    },
    {
     "model": "gpt-5.6-terra",
-    "distance": 1.18
-   },
-   {
-    "model": "gpt-6-astra",
-    "distance": 1.183
+    "distance": 1.184
    },
    {
     "model": "gpt-5.6-sol",
+    "distance": 1.185
+   },
+   {
+    "model": "gpt-6-astra",
     "distance": 1.186
    },
    {
@@ -841,397 +885,485 @@
   "gpt-5.6-sol": [
    {
     "model": "kimi-k3.1-pro",
-    "distance": 1.028
+    "distance": 1.043
    },
    {
     "model": "kimi-k3",
-    "distance": 1.051
+    "distance": 1.062
    },
    {
     "model": "gpt-5.5",
-    "distance": 1.059
-   },
-   {
-    "model": "gpt-6-astra",
-    "distance": 1.068
+    "distance": 1.062
    },
    {
     "model": "gpt-6-luna",
     "distance": 1.068
+   },
+   {
+    "model": "gpt-5.6-luna",
+    "distance": 1.069
    }
   ],
   "gpt-5.6-terra": [
    {
     "model": "gpt-5.6-luna",
-    "distance": 1.064
-   },
-   {
-    "model": "gpt-6-astra",
-    "distance": 1.065
+    "distance": 1.066
    },
    {
     "model": "gpt-5.5",
     "distance": 1.067
    },
    {
+    "model": "gpt-6-astra",
+    "distance": 1.071
+   },
+   {
     "model": "gpt-5.6-sol",
-    "distance": 1.074
+    "distance": 1.076
    },
    {
     "model": "gpt-6-sol",
-    "distance": 1.079
+    "distance": 1.08
    }
   ],
   "gpt-6-astra": [
    {
     "model": "kimi-k3.1-pro",
-    "distance": 1.091
+    "distance": 1.095
+   },
+   {
+    "model": "gpt-6.2-sol",
+    "distance": 1.102
    },
    {
     "model": "gpt-6.1-terra",
-    "distance": 1.107
-   },
-   {
-    "model": "kimi-k3",
-    "distance": 1.107
+    "distance": 1.103
    },
    {
     "model": "claude-fable-5.2",
-    "distance": 1.11
+    "distance": 1.109
    },
    {
-    "model": "gpt-6-sol",
-    "distance": 1.114
+    "model": "kimi-k3",
+    "distance": 1.111
    }
   ],
   "gpt-6-luna": [
    {
-    "model": "gpt-5.6-luna",
-    "distance": 1.171
+    "model": "gpt-5.5",
+    "distance": 1.17
    },
    {
-    "model": "gpt-5.5",
-    "distance": 1.171
+    "model": "gpt-5.6-luna",
+    "distance": 1.173
    },
    {
     "model": "gpt-6-astra",
-    "distance": 1.198
-   },
-   {
-    "model": "gpt-6.1-terra",
-    "distance": 1.204
+    "distance": 1.201
    },
    {
     "model": "qwen3.8-omni-flash",
-    "distance": 1.206
+    "distance": 1.203
+   },
+   {
+    "model": "gpt-6.1-terra",
+    "distance": 1.205
    }
   ],
   "gpt-6-sol": [
    {
     "model": "gpt-6-astra",
-    "distance": 1.044
+    "distance": 1.047
    },
    {
     "model": "gpt-5.6-sol",
-    "distance": 1.066
-   },
-   {
-    "model": "gemini-4-hydrogen",
-    "distance": 1.07
+    "distance": 1.068
    },
    {
     "model": "gpt-5.6-terra",
-    "distance": 1.072
+    "distance": 1.073
    },
    {
-    "model": "gpt-5.5",
-    "distance": 1.077
+    "model": "gemini-4-hydrogen",
+    "distance": 1.074
+   },
+   {
+    "model": "gemini-4-neon",
+    "distance": 1.078
    }
   ],
   "gpt-6.1-terra": [
    {
     "model": "gpt-6-astra",
-    "distance": 1.038
+    "distance": 1.041
    },
    {
     "model": "gpt-6-luna",
-    "distance": 1.057
-   },
-   {
-    "model": "gpt-5.4",
-    "distance": 1.071
-   },
-   {
-    "model": "kimi-k3.1-pro",
-    "distance": 1.073
+    "distance": 1.054
    },
    {
     "model": "gpt-5.6-terra",
-    "distance": 1.074
+    "distance": 1.071
+   },
+   {
+    "model": "gpt-5.4",
+    "distance": 1.075
+   },
+   {
+    "model": "gpt-6.2-sol",
+    "distance": 1.075
+   }
+  ],
+  "gpt-6.2-astra": [
+   {
+    "model": "gpt-6.2-sol",
+    "distance": 1.124
+   },
+   {
+    "model": "gpt-6-astra",
+    "distance": 1.128
+   },
+   {
+    "model": "deepseek-v3.2",
+    "distance": 1.137
+   },
+   {
+    "model": "hy4-flash",
+    "distance": 1.144
+   },
+   {
+    "model": "gpt-5.4",
+    "distance": 1.145
+   }
+  ],
+  "gpt-6.2-sol": [
+   {
+    "model": "gpt-6-astra",
+    "distance": 1.014
+   },
+   {
+    "model": "gpt-6.2-astra",
+    "distance": 1.042
+   },
+   {
+    "model": "gpt-5.4",
+    "distance": 1.052
+   },
+   {
+    "model": "kimi-k3.1-pro",
+    "distance": 1.057
+   },
+   {
+    "model": "claude-fable-5.2",
+    "distance": 1.061
    }
   ],
   "grok-4.5": [
    {
     "model": "grok-4.6",
-    "distance": 1.056
+    "distance": 1.055
    },
    {
     "model": "qwen3.8-27b",
-    "distance": 1.063
+    "distance": 1.064
+   },
+   {
+    "model": "hy4-flash",
+    "distance": 1.072
    },
    {
     "model": "grok-4.7",
     "distance": 1.093
    },
    {
-    "model": "deepseek-v3.2",
-    "distance": 1.094
-   },
-   {
     "model": "claude-opus-4.8",
-    "distance": 1.126
+    "distance": 1.095
    }
   ],
   "grok-4.6": [
    {
     "model": "grok-4.5",
-    "distance": 1.009
+    "distance": 1.006
    },
    {
     "model": "qwen3.8-27b",
-    "distance": 1.038
+    "distance": 1.032
    },
    {
     "model": "deepseek-v3.2",
-    "distance": 1.054
+    "distance": 1.058
+   },
+   {
+    "model": "hy4",
+    "distance": 1.063
    },
    {
     "model": "grok-4.7",
-    "distance": 1.064
-   },
-   {
-    "model": "qwen3.8-omni-flash",
-    "distance": 1.072
+    "distance": 1.065
    }
   ],
   "grok-4.7": [
    {
     "model": "grok-4.5",
-    "distance": 1.137
+    "distance": 1.14
    },
    {
     "model": "grok-4.6",
-    "distance": 1.152
+    "distance": 1.154
    },
    {
     "model": "qwen3.8-27b",
-    "distance": 1.16
+    "distance": 1.157
    },
    {
     "model": "qwen3.8-omni-flash",
-    "distance": 1.17
+    "distance": 1.167
    },
    {
-    "model": "deepseek-v3.2",
-    "distance": 1.193
+    "model": "claude-opus-4.8",
+    "distance": 1.181
+   }
+  ],
+  "hy4": [
+   {
+    "model": "claude-fable-5.1",
+    "distance": 1.107
+   },
+   {
+    "model": "kimi-k3.1-pro",
+    "distance": 1.109
+   },
+   {
+    "model": "swe-2.1",
+    "distance": 1.11
+   },
+   {
+    "model": "claude-opus-5.5",
+    "distance": 1.112
+   },
+   {
+    "model": "grok-4.6",
+    "distance": 1.127
+   }
+  ],
+  "hy4-flash": [
+   {
+    "model": "grok-4.5",
+    "distance": 1.127
+   },
+   {
+    "model": "hy4-preview",
+    "distance": 1.131
+   },
+   {
+    "model": "claude-opus-4.8",
+    "distance": 1.159
+   },
+   {
+    "model": "claude-opus-5",
+    "distance": 1.178
+   },
+   {
+    "model": "qwen3.8-27b",
+    "distance": 1.179
    }
   ],
   "hy4-preview": [
    {
     "model": "claude-opus-5",
-    "distance": 1.155
+    "distance": 1.149
    },
    {
     "model": "claude-opus-4.8",
-    "distance": 1.235
+    "distance": 1.229
+   },
+   {
+    "model": "hy4-flash",
+    "distance": 1.232
    },
    {
     "model": "glm-5.3",
-    "distance": 1.263
+    "distance": 1.261
    },
    {
-    "model": "grok-4.5",
-    "distance": 1.267
-   },
-   {
-    "model": "mimo-v2.6-flash",
-    "distance": 1.268
+    "model": "claude-opus-4.7",
+    "distance": 1.264
    }
   ],
   "kimi-k2.8-preview": [
    {
     "model": "claude-opus-5",
-    "distance": 1.051
+    "distance": 1.049
    },
    {
     "model": "claude-fable-5.1",
-    "distance": 1.061
+    "distance": 1.06
    },
    {
-    "model": "hy4-preview",
+    "model": "swe-2.1",
     "distance": 1.064
    },
    {
-    "model": "grok-4.7",
-    "distance": 1.073
+    "model": "hy4-preview",
+    "distance": 1.067
    },
    {
-    "model": "gpt-5.4",
-    "distance": 1.078
+    "model": "grok-4.7",
+    "distance": 1.072
    }
   ],
   "kimi-k3": [
    {
     "model": "kimi-k3.1-pro",
-    "distance": 0.957
+    "distance": 0.954
    },
    {
     "model": "openpangu-2.0-flash",
-    "distance": 1.368
+    "distance": 1.36
+   },
+   {
+    "model": "hy4",
+    "distance": 1.364
    },
    {
     "model": "seed-2.0-lite",
-    "distance": 1.388
-   },
-   {
-    "model": "claude-fable-5.2",
-    "distance": 1.4
+    "distance": 1.378
    },
    {
     "model": "deepseek-v3.2",
-    "distance": 1.403
+    "distance": 1.39
    }
   ],
   "kimi-k3.1-pro": [
    {
     "model": "kimi-k3",
-    "distance": 1.391
+    "distance": 1.382
+   },
+   {
+    "model": "hy4",
+    "distance": 2.689
    },
    {
     "model": "deepseek-v3.2",
-    "distance": 2.787
-   },
-   {
-    "model": "claude-opus-5.5",
-    "distance": 2.796
+    "distance": 2.734
    },
    {
     "model": "claude-fable-5.1",
-    "distance": 2.837
+    "distance": 2.768
    },
    {
-    "model": "openpangu-2.0-flash",
-    "distance": 2.893
+    "model": "claude-opus-5.5",
+    "distance": 2.771
    }
   ],
   "mimo-v2.5": [
    {
     "model": "mimo-v2.6-flash",
-    "distance": 1.024
+    "distance": 1.023
    },
    {
     "model": "claude-sonnet-4.6",
-    "distance": 1.027
+    "distance": 1.025
    },
    {
     "model": "qwen3.8-27b",
-    "distance": 1.034
+    "distance": 1.032
    },
    {
-    "model": "glm-5.2",
-    "distance": 1.038
+    "model": "claude-opus-4.8",
+    "distance": 1.037
    },
    {
-    "model": "openpangu-2.0-flash",
-    "distance": 1.039
+    "model": "qwen3.8-flash",
+    "distance": 1.04
    }
   ],
   "mimo-v2.5-pro": [
    {
     "model": "seed-2.0-mini",
-    "distance": 1.032
+    "distance": 1.031
    },
    {
     "model": "openpangu-2.0-pro",
     "distance": 1.074
    },
    {
-    "model": "openpangu-2.0-flash",
-    "distance": 1.079
-   },
-   {
     "model": "claude-sonnet-4.6",
-    "distance": 1.08
+    "distance": 1.078
    },
    {
-    "model": "qwen3.8-27b",
+    "model": "openpangu-2.0-flash",
     "distance": 1.082
+   },
+   {
+    "model": "claude-opus-4.8",
+    "distance": 1.083
    }
   ],
   "mimo-v2.6-flash": [
    {
     "model": "openpangu-2.0-flash",
-    "distance": 1.055
+    "distance": 1.056
    },
    {
     "model": "hy4-preview",
-    "distance": 1.065
+    "distance": 1.066
    },
    {
     "model": "seed-2.0-lite",
-    "distance": 1.069
+    "distance": 1.07
+   },
+   {
+    "model": "claude-opus-4.8",
+    "distance": 1.072
    },
    {
     "model": "mimo-v2.5",
-    "distance": 1.075
-   },
-   {
-    "model": "claude-sonnet-4.6",
-    "distance": 1.08
+    "distance": 1.076
    }
   ],
   "mimo-v2.6-pro": [
    {
     "model": "seed-2.0-mini",
-    "distance": 1.157
+    "distance": 1.158
    },
    {
     "model": "mimo-v2.5-pro",
-    "distance": 1.171
+    "distance": 1.174
    },
    {
     "model": "openpangu-2.0-pro",
-    "distance": 1.177
+    "distance": 1.182
    },
    {
     "model": "claude-sonnet-4.6",
-    "distance": 1.187
+    "distance": 1.19
    },
    {
     "model": "qwen3.8-flash",
-    "distance": 1.191
+    "distance": 1.194
    }
   ],
   "minimax-m3.1-flash": [
    {
     "model": "seed-2.1-turbo",
-    "distance": 1.159
+    "distance": 1.162
    },
    {
     "model": "qwen3.8-27b",
-    "distance": 1.17
+    "distance": 1.168
+   },
+   {
+    "model": "claude-opus-4.7",
+    "distance": 1.177
    },
    {
     "model": "muse-ember",
-    "distance": 1.18
+    "distance": 1.181
    },
    {
     "model": "glm-5.2",
-    "distance": 1.183
-   },
-   {
-    "model": "deepseek-v4.1-flash-1017",
-    "distance": 1.187
+    "distance": 1.184
    }
   ],
   "muse-ember": [
@@ -1245,25 +1377,25 @@
    },
    {
     "model": "glm-5.2",
-    "distance": 1.096
+    "distance": 1.094
+   },
+   {
+    "model": "claude-opus-4.7",
+    "distance": 1.12
    },
    {
     "model": "mimo-v2.6-flash",
-    "distance": 1.129
-   },
-   {
-    "model": "claude-sonnet-4.6",
-    "distance": 1.135
+    "distance": 1.124
    }
   ],
   "muse-spark-1.2": [
    {
     "model": "muse-spark-1.3",
-    "distance": 1.038
+    "distance": 1.04
    },
    {
     "model": "openpangu-2.0-pro",
-    "distance": 1.07
+    "distance": 1.067
    },
    {
     "model": "kimi-k3.1-pro",
@@ -1271,11 +1403,11 @@
    },
    {
     "model": "deepseek-v4-pro",
-    "distance": 1.076
+    "distance": 1.073
    },
    {
-    "model": "seed-2.1-turbo",
-    "distance": 1.078
+    "model": "seed-2.0-mini",
+    "distance": 1.074
    }
   ],
   "muse-spark-1.3": [
@@ -1285,15 +1417,15 @@
    },
    {
     "model": "kimi-k3.1-pro",
-    "distance": 1.037
+    "distance": 1.045
    },
    {
     "model": "muse-spark-1.2",
-    "distance": 1.064
+    "distance": 1.06
    },
    {
     "model": "gpt-6-astra",
-    "distance": 1.098
+    "distance": 1.1
    },
    {
     "model": "claude-fable-5.2",
@@ -1303,29 +1435,29 @@
   "muse-wonder": [
    {
     "model": "muse-ember",
-    "distance": 1.086
+    "distance": 1.084
    },
    {
     "model": "glm-5.2",
-    "distance": 1.109
+    "distance": 1.11
+   },
+   {
+    "model": "qwen4-max",
+    "distance": 1.11
+   },
+   {
+    "model": "gpt-6.2-astra",
+    "distance": 1.118
    },
    {
     "model": "seed-2.0-lite",
-    "distance": 1.121
-   },
-   {
-    "model": "seed-2.1-turbo",
-    "distance": 1.139
-   },
-   {
-    "model": "gemini-3.6-flash",
-    "distance": 1.14
+    "distance": 1.119
    }
   ],
   "openpangu-2.0-flash": [
    {
     "model": "seed-2.0-mini",
-    "distance": 1.196
+    "distance": 1.193
    },
    {
     "model": "glm-5.2",
@@ -1333,29 +1465,29 @@
    },
    {
     "model": "openpangu-2.0-pro",
-    "distance": 1.221
+    "distance": 1.219
    },
    {
     "model": "seed-2.0-lite",
-    "distance": 1.236
+    "distance": 1.235
    },
    {
     "model": "kimi-k3",
-    "distance": 1.243
+    "distance": 1.245
    }
   ],
   "openpangu-2.0-pro": [
    {
     "model": "seed-2.0-mini",
-    "distance": 0.997
+    "distance": 0.993
    },
    {
     "model": "openpangu-2.0-flash",
-    "distance": 1.019
+    "distance": 1.018
    },
    {
     "model": "mimo-v2.5",
-    "distance": 1.041
+    "distance": 1.039
    },
    {
     "model": "mimo-v2.5-pro",
@@ -1363,7 +1495,7 @@
    },
    {
     "model": "seed-2.1-turbo",
-    "distance": 1.05
+    "distance": 1.049
    }
   ],
   "qwen3.8-27b": [
@@ -1377,21 +1509,21 @@
    },
    {
     "model": "qwen3.8-flash",
-    "distance": 1.073
+    "distance": 1.074
    },
    {
     "model": "grok-4.6",
-    "distance": 1.087
+    "distance": 1.091
    },
    {
-    "model": "grok-4.7",
-    "distance": 1.111
+    "model": "hy4-flash",
+    "distance": 1.112
    }
   ],
   "qwen3.8-flash": [
    {
     "model": "qwen3.8-27b",
-    "distance": 0.975
+    "distance": 0.974
    },
    {
     "model": "qwen3.8-omni-flash",
@@ -1403,47 +1535,47 @@
    },
    {
     "model": "mimo-v2.5-pro",
-    "distance": 1.011
+    "distance": 1.009
    },
    {
-    "model": "claude-opus-4.8",
+    "model": "hy4-flash",
     "distance": 1.015
    }
   ],
   "qwen3.8-max-0902": [
    {
     "model": "glm-5.2",
-    "distance": 1.136
+    "distance": 1.131
+   },
+   {
+    "model": "gemini-4-neon",
+    "distance": 1.132
    },
    {
     "model": "claude-sonnet-4.6",
-    "distance": 1.14
+    "distance": 1.136
+   },
+   {
+    "model": "qwen4-max",
+    "distance": 1.152
    },
    {
     "model": "gemini-4-argon",
-    "distance": 1.155
-   },
-   {
-    "model": "gpt-6-sol",
-    "distance": 1.167
-   },
-   {
-    "model": "gemini-4-hydrogen",
-    "distance": 1.172
+    "distance": 1.154
    }
   ],
   "qwen3.8-omni-flash": [
    {
     "model": "qwen3.8-27b",
-    "distance": 1.073
+    "distance": 1.074
    },
    {
     "model": "gemini-4-carbon",
-    "distance": 1.107
+    "distance": 1.11
    },
    {
     "model": "grok-4.7",
-    "distance": 1.111
+    "distance": 1.115
    },
    {
     "model": "qwen3.8-flash",
@@ -1451,79 +1583,101 @@
    },
    {
     "model": "gemini-4-argon",
-    "distance": 1.13
+    "distance": 1.132
+   }
+  ],
+  "qwen4-max": [
+   {
+    "model": "glm-5.2",
+    "distance": 1.054
+   },
+   {
+    "model": "qwen3.8-max-0902",
+    "distance": 1.092
+   },
+   {
+    "model": "muse-wonder",
+    "distance": 1.114
+   },
+   {
+    "model": "glm-5.3",
+    "distance": 1.114
+   },
+   {
+    "model": "deepseek-v4-flash",
+    "distance": 1.128
    }
   ],
   "seed-2.0-lite": [
    {
     "model": "seed-2.1-turbo",
-    "distance": 1.089
+    "distance": 1.083
    },
    {
     "model": "openpangu-2.0-flash",
-    "distance": 1.129
+    "distance": 1.116
    },
    {
     "model": "seed-2.0-mini",
-    "distance": 1.138
-   },
-   {
-    "model": "glm-5.2",
-    "distance": 1.139
+    "distance": 1.125
    },
    {
     "model": "claude-sonnet-4.6",
-    "distance": 1.141
+    "distance": 1.129
+   },
+   {
+    "model": "glm-5.2",
+    "distance": 1.129
    }
   ],
   "seed-2.0-mini": [
    {
     "model": "mimo-v2.5-pro",
-    "distance": 1.11
+    "distance": 1.112
    },
    {
     "model": "openpangu-2.0-pro",
-    "distance": 1.12
+    "distance": 1.119
    },
    {
     "model": "seed-2.1-turbo",
-    "distance": 1.131
+    "distance": 1.134
    },
    {
     "model": "openpangu-2.0-flash",
-    "distance": 1.141
+    "distance": 1.14
    },
    {
     "model": "seed-2.0-lite",
-    "distance": 1.157
+    "distance": 1.162
    }
   ],
   "seed-2.1-turbo": [
    {
     "model": "seed-2.0-mini",
-    "distance": 1.053
+    "distance": 1.05
    },
    {
     "model": "seed-2.0-lite",
-    "distance": 1.066
+    "distance": 1.071
+   },
+   {
+    "model": "gemini-4-neon",
+    "distance": 1.073
    },
    {
     "model": "qwen3.8-omni-flash",
-    "distance": 1.075
+    "distance": 1.074
    },
    {
     "model": "gemini-4-argon",
-    "distance": 1.076
-   },
-   {
-    "model": "minimax-m3.1-flash",
-    "distance": 1.085
+    "distance": 1.08
    }
   ],
   "step-5-preview": [
    {
     "model": "qwen3.8-omni-flash",
-    "distance": 1.014
+    "distance": 1.015
    },
    {
     "model": "claude-fable-5.1",
@@ -1531,15 +1685,37 @@
    },
    {
     "model": "qwen3.8-27b",
-    "distance": 1.023
-   },
-   {
-    "model": "deepseek-v4-flash",
-    "distance": 1.028
+    "distance": 1.022
    },
    {
     "model": "claude-sonnet-5",
-    "distance": 1.032
+    "distance": 1.029
+   },
+   {
+    "model": "deepseek-v4-flash",
+    "distance": 1.029
+   }
+  ],
+  "swe-2.1": [
+   {
+    "model": "kimi-k3.1-pro",
+    "distance": 1.066
+   },
+   {
+    "model": "gpt-5.4",
+    "distance": 1.068
+   },
+   {
+    "model": "hy4",
+    "distance": 1.073
+   },
+   {
+    "model": "kimi-k3",
+    "distance": 1.077
+   },
+   {
+    "model": "claude-fable-5.1",
+    "distance": 1.08
    }
   ]
  }

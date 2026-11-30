@@ -8,7 +8,7 @@ import { registerHooks } from 'node:module';
 import { dirname, resolve, extname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const sourceCommit = '2c61f8f836de93d3ce60a9f76f8b8ff9e15011ac';
+const sourceCommit = '2033f1769ed57c1243b47fc65e60323dfe64dee8';
 const [referenceArg, evidenceArg, baselineArg] = process.argv.slice(2);
 if (!referenceArg || !evidenceArg || !baselineArg) throw new Error('reference, evidence and baseline directories are required');
 const reference = resolve(referenceArg);
@@ -37,8 +37,8 @@ const { analyzeSharedOutputs, calibrateRanking, supportsSharedDetector } = await
 const { parseReference } = await upstream('reference.ts');
 const detectorBytes = await readFile(resolve(reference, 'data/shared_detector.bin'));
 const bankBytes = await readFile(resolve(reference, 'data/unified_bank.json'));
-if (sha256(detectorBytes) !== 'fe32914d74896c097c46ab4e8346224a738e59716f4190b7dc667ac639020c5f' ||
-    sha256(bankBytes) !== 'dff79cd5d1d381b5d470f4b8dd7ddb58e1ae96b1ac09b6c8b43106aa0a880ad5') {
+if (sha256(detectorBytes) !== '56186cb57b994d1a7d3a5f6413c8934498b5c98fe701d9f46a4ff4e92668f16c' ||
+    sha256(bankBytes) !== '9535c6205893ac996371b83b6586762cb7a4ddcf1e76a100d54bec3640ff0a82') {
   throw new Error('Reference data is not the reviewed snapshot; review and update the source pin first');
 }
 const suiteBytes = await readFile(resolve(reference, 'data/enrollment-suite.json'));
@@ -55,6 +55,7 @@ const existing = await readJSON(resolve(oldData, 'testdata/g_full.json'));
 const inputs = existing.map(({source,texts,expected_count}) => ({source,texts,expected_count}));
 const additional = ['gpt-5.5', 'gemini-3.1-pro-preview', 'gemini-4-argon', 'gemini-4-carbon', 'gemini-4-hydrogen'];
 for (const id of additional) {
+  if (inputs.some(input => input.source === id)) continue;
   const samples = batches.filter(batch => batch.model.id === id).flatMap(batch => batch.samples);
   const picked = ['query-01','query-02','query-03'].map(challenge => samples.find(sample => sample.challenge_id === challenge));
   if (picked.some(sample => !sample)) throw new Error('Missing fixed reference samples for ' + id);
