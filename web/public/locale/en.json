@@ -2833,6 +2833,7 @@
   },
   "userLimits": {
     "title": "Period limits",
+    "tabLabel": "Usage limits",
     "notConfigured": "No period limits are set for this user. Requests are not checked against these limits and use the existing balance or daily card path.",
     "enabled": "Period limits are on",
     "disabled": "Period limits are off",

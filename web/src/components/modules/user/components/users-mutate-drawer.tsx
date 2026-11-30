@@ -238,7 +238,7 @@ function DialogBody({ user, plans, tab, onTabChange, onClose, onBalance, onDelet
                         // 请求次数限制的单用户例外（示意 mock3-user-dialog.html 的「周期限制」页）
                         { value: 'period', label: t('drawer.periodTab') },
                         { value: 'usage', label: t('drawer.usage') },
-                        { value: 'limits', label: limitsT('title') },
+                        { value: 'limits', label: limitsT('tabLabel') },
                         { value: 'access', label: <span className="inline-flex items-center gap-1">{t('access.tab')}{alertCount > 0 && <span aria-label={t('access.alertTitle')} className="size-1.5 rounded-full bg-amber-500" />}</span> },
                         { value: 'client', label: t('client.tab') },
                     ]} />
