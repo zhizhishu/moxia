@@ -477,6 +477,7 @@ func (o *ResponseOutbound) TransformStream(ctx context.Context, eventData []byte
 				o.streamModel = streamEvent.Response.Model
 				resp.Model = o.streamModel
 			}
+			resp.ServiceTier = streamEvent.Response.ServiceTier
 			terminalChoice := o.terminalOutputChoice(streamEvent.Response)
 			var finishReason *string
 			if streamEvent.Response.Status != nil {
@@ -1038,14 +1039,15 @@ type ResponsesReasoning struct {
 
 // ResponsesResponse represents the OpenAI Responses API response format.
 type ResponsesResponse struct {
-	Object    string          `json:"object"`
-	ID        string          `json:"id"`
-	Model     string          `json:"model"`
-	CreatedAt int64           `json:"created_at"`
-	Output    []ResponsesItem `json:"output"`
-	Status    *string         `json:"status,omitempty"`
-	Usage     *ResponsesUsage `json:"usage,omitempty"`
-	Error     *ResponsesError `json:"error,omitempty"`
+	Object      string          `json:"object"`
+	ID          string          `json:"id"`
+	Model       string          `json:"model"`
+	CreatedAt   int64           `json:"created_at"`
+	Output      []ResponsesItem `json:"output"`
+	Status      *string         `json:"status,omitempty"`
+	Usage       *ResponsesUsage `json:"usage,omitempty"`
+	Error       *ResponsesError `json:"error,omitempty"`
+	ServiceTier string          `json:"service_tier,omitempty"`
 }
 
 type ResponsesUsage struct {
@@ -1688,10 +1690,11 @@ func convertToLLMResponseFromResponses(resp *ResponsesResponse) *model.InternalL
 	}
 
 	result := &model.InternalLLMResponse{
-		ID:      resp.ID,
-		Object:  "chat.completion",
-		Model:   resp.Model,
-		Created: resp.CreatedAt,
+		ID:          resp.ID,
+		Object:      "chat.completion",
+		Model:       resp.Model,
+		Created:     resp.CreatedAt,
+		ServiceTier: resp.ServiceTier,
 	}
 
 	var (

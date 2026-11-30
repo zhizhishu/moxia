@@ -5094,8 +5094,9 @@ func (ra *relayAttempt) captureUpstreamDeclaredModel(resp *model.InternalLLMResp
 }
 
 // captureUpstreamIdentity copies system_fingerprint and service_tier before the
-// client projection clears the fingerprint on its shallow copy. First non-empty
-// wins inside the attempt. The inbound adapter stores that copy, so this is the
+// client projection clears the fingerprint on its shallow copy. The fingerprint keeps
+// first non-empty inside the attempt; service_tier lets a later terminal event replace
+// an earlier transient value. The inbound adapter stores that copy, so this is the
 // only place the original values survive for the winning collectResponse.
 func (ra *relayAttempt) captureUpstreamIdentity(resp *model.InternalLLMResponse) {
 	if ra == nil || resp == nil {
