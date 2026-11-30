@@ -109,6 +109,26 @@ func runOneAuditResult(ctx context.Context, res *model.ModelAuditResult) {
 		return
 	}
 
+	// 全退役/空探针集的旧 CSV：必须在任何渠道查询、密钥冷却、单飞闸门等
+	// 副作用之前直接跳过（attempt=1，不重试——重试结果一样）。与 op 的
+	// auditProbeIDsOf 严格同口径：空 CSV 才用默认集合，非空无现役 → 空集。
+	ids := parseAuditProbesOrEmpty(job.Probes)
+	if len(ids) == 0 {
+		skip := db.GetDB().WithContext(ctx).Model(&model.ModelAuditResult{}).
+			Where("id = ? AND status = ?", res.ID, model.AuditResultPending).
+			Updates(map[string]any{
+				"status":        model.AuditResultSkipped,
+				"error_msg":     "检测项已全部退役（旧任务携带的探针 ID 均不再支持），本次跳过",
+				"attempt":       res.Attempt + 1,
+				"finished_at":   time.Now(),
+				"next_retry_at": nil,
+			})
+		if skip.Error == nil && skip.RowsAffected > 0 {
+			op.ModelAuditJobProgress(ctx, res.JobID)
+		}
+		return
+	}
+
 	// 先抢占成 running，并**同时写下租约到期时间**。
 	//
 	// 以前这里只改 status，于是进程一重启那行就永远停在 running：没有续租、
@@ -275,8 +295,7 @@ func runOneAuditResult(ctx context.Context, res *model.ModelAuditResult) {
 	clearModelAuditYield(res.ID)
 	defer release()
 
-	// 任务行在分派时已经读过（hlwyDispatchJob）：这里直接用，不再查一遍。
-	ids := parseAuditProbesOrEmpty(job.Probes)
+	// ids 已在分派后校验过（全退役/空集在上面的副作用前置检查里跳过）。
 	runCtx, cancel := context.WithTimeout(ctx, auditRunTimeout(job.TimeoutSeconds, ids))
 	defer cancel()
 	runCtx = withAuditFingerprintPromptMode(runCtx)
@@ -291,23 +310,25 @@ func runOneAuditResult(ctx context.Context, res *model.ModelAuditResult) {
 
 	results := behavior.Run(runCtx, ids, sender, upstreamModel)
 
-	// 关键判断：**一个探针都没成功，就不算"检测完成"**。
+	// 关键判断：**一个探针都没执行到（连响应都没拿到），就不算"检测完成"**。
 	//
 	// 以前这里无条件写 done。后果是：上游超时/鉴权错/限流时，所有探针都失败，
 	// 报告照样生成、照样标 done、verdict 落成 unknown —— 于是"没测到"和"测了没
 	// 发现问题"在库里长得一模一样，用户看到的是一条"已完成"，实际什么都没验。
 	// 这正是"执行未完成却不重试"最隐蔽的一种：它不是崩了，是**假装跑完了**。
 	//
-	// 现在把这两种结果分开：全挂 → 走 failOrRetry（退避重试，试满才判 failed）；
-	// 至少一个探针拿到真实响应 → 才算 done，unknown 才是真的 unknown。
-	usable := 0
+	// 现在把这两种结果分开：全 Err（连响应都没拿到）→ 走 failOrRetry（退避重试，
+	// 试满才判 failed）；至少一个探针拿到真实响应 → 才算 done，unknown 才是真的
+	// unknown。判定只用 Err，**不用 OK**：阳性风险（探针跑通了、OK=false、
+	// 有正分风险项，如连通回错串）同样是"执行到过"，绝不能被当成全挂重试吞掉。
+	executed := 0
 	var firstErr string
 	for _, r := range results {
-		if r.Err == nil && r.OK {
-			usable++
+		if r.Err == nil {
+			executed++
 			continue
 		}
-		if firstErr == "" && r.Err != nil {
+		if firstErr == "" {
 			firstErr = r.Err.Error()
 		}
 	}
@@ -326,7 +347,7 @@ func runOneAuditResult(ctx context.Context, res *model.ModelAuditResult) {
 		reportJSON = string(b)
 	}
 
-	if usable == 0 {
+	if executed == 0 {
 		if firstErr == "" {
 			firstErr = "所有探针均未获得有效响应"
 		}
@@ -339,9 +360,10 @@ func runOneAuditResult(ctx context.Context, res *model.ModelAuditResult) {
 
 // auditRunTimeout 一条结果的整单超时。
 //
-// 任务行里存的是入队时按 op.AuditTimeoutFor 放大过的值；这里再按同一口径封顶
-// （默认上限 300 秒，含分词器等大请求量探针时按计划请求数放大，最多 30 分钟），
-// 防止库里的脏值或旧任务把单 worker 堵死。没有存值时用缺省值并同样放大。
+// 任务行里存的是入队时按 op.AuditTimeoutFor 算过的值（现役探针无加成，
+// 即入队口径的 base）；这里再按同一口径封顶（上限 300 秒），防止库里的脏值
+// 或旧任务把单 worker 堵死。没有存值时用缺省值。
+// 分词器等大请求量探针退役后不再有按请求量放大；退役 ID 透传不解释。
 func auditRunTimeout(stored int, ids []behavior.ProbeID) time.Duration {
 	probes := make([]string, len(ids))
 	for i, id := range ids {
@@ -357,7 +379,10 @@ func auditRunTimeout(stored int, ids []behavior.ProbeID) time.Duration {
 	return time.Duration(timeout) * time.Second
 }
 
-// parseAuditProbesOrEmpty 把逗号分隔的探针串还原成 ID 列表；空/无效则用默认集合。
+// parseAuditProbesOrEmpty 把逗号分隔的探针串还原成 ID 列表。
+// 口径与 op 的 auditProbeIDsOf 严格同源：**空串才用默认集合**；非空但没有任何
+// 现役 ID 返回空集合（调用方按"跳过"处理，不回退默认、不进重试——回退等于
+// 替用户发付费请求）。
 func parseAuditProbesOrEmpty(s string) []behavior.ProbeID {
 	s = strings.TrimSpace(s)
 	if s == "" {
@@ -373,9 +398,6 @@ func parseAuditProbesOrEmpty(s string) []behavior.ProbeID {
 		if behavior.IsKnownProbe(id) {
 			out = append(out, id)
 		}
-	}
-	if len(out) == 0 {
-		return behavior.DefaultProbes()
 	}
 	return out
 }

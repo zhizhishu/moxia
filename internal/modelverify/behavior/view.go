@@ -3,6 +3,7 @@ package behavior
 import (
 	"encoding/json"
 	"math"
+	"strings"
 )
 
 // ViewReport 是给管理面板用的只读报告。
@@ -177,6 +178,85 @@ func sanitizeLegacyView(v ViewReport) ViewReport {
 	}
 	v.Highlights = highlights
 	return v
+}
+
+// SanitizeLegacyViewReport 是 sanitizeLegacyView 的导出入口：handlers/op 的旧报告
+// 读取路径在反序列化后用它清洗退役内容。只过滤 8 个退役探针 id 与 3 个退役要点
+// 类别（tokenizer/system_prompt/signature），不重算 verdict/score/plain；
+// hlwy 等非 behavior 形态的报告绝不能走这里。
+func SanitizeLegacyViewReport(v ViewReport) ViewReport {
+	return sanitizeLegacyView(v)
+}
+
+// SanitizeLegacyViewJSON 在不丢未知字段的前提下清洗旧报告 JSON。
+// 只处理 JSON object；hlwy（kind=hlwy_compare 或带 baseline_comparison）与坏 JSON
+// 返回 ok=false，调用方必须原样透传。behavior/疑似 behavior 报告按 RawMessage
+// 重编码：未删除的字段与数组条目逐字节保留（含超出 float64 精度的大整数），
+// 不会经 map[string]any 或 ViewReport struct 被裁掉/改数。返回值 ok=true 表示
+// 可以安全使用返回文本。
+func SanitizeLegacyViewJSON(report string) (string, bool) {
+	if strings.TrimSpace(report) == "" {
+		return report, false
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(report), &obj); err != nil || obj == nil {
+		return report, false
+	}
+	var kind string
+	if raw, ok := obj["kind"]; ok {
+		_ = json.Unmarshal(raw, &kind)
+	}
+	if kind == "hlwy_compare" {
+		return report, false
+	}
+	if _, ok := obj["baseline_comparison"]; ok {
+		return report, false
+	}
+
+	touched := false
+	filterObjects := func(key, idField string, retired func(string) bool) {
+		raw, ok := obj[key]
+		if !ok {
+			return
+		}
+		var items []json.RawMessage
+		if err := json.Unmarshal(raw, &items); err != nil {
+			return
+		}
+		touched = true
+		out := make([]json.RawMessage, 0, len(items))
+		for _, item := range items {
+			var entry map[string]json.RawMessage
+			if json.Unmarshal(item, &entry) == nil {
+				var id string
+				if rawID, ok := entry[idField]; ok {
+					_ = json.Unmarshal(rawID, &id)
+				}
+				if retired(id) {
+					continue
+				}
+			}
+			out = append(out, item)
+		}
+		if b, err := json.Marshal(out); err == nil {
+			obj[key] = b
+		}
+	}
+	filterObjects("findings", "probe", func(id string) bool { return retiredProbeID(ProbeID(id)) })
+	filterObjects("results", "probe_id", func(id string) bool { return retiredProbeID(ProbeID(id)) })
+	filterObjects("errors", "probe", func(id string) bool { return retiredProbeID(ProbeID(id)) })
+	filterObjects("highlights", "kind", func(id string) bool {
+		_, ok := retiredHighlightKinds[id]
+		return ok
+	})
+	if !touched {
+		return report, false
+	}
+	b, err := json.Marshal(obj)
+	if err != nil {
+		return report, false
+	}
+	return string(b), true
 }
 
 // dropRetiredFindings 过滤退役探针的风险项（Report 形态，ToView 防御用）。

@@ -37,10 +37,10 @@ const (
 	AuditDefaultTimeoutSeconds = 300
 	AuditMaxTimeoutSeconds     = 300
 
-	// auditSecondsPerPlannedRequest 请求量大的探针每次计划请求追加的秒数（见 AuditTimeoutFor）。
-	auditSecondsPerPlannedRequest = 10
-	// AuditScaledMaxTimeoutSeconds 按请求量放大后的整单超时上限（30 分钟）。
-	// 单 worker 串行：一单跑太久会堵住后面所有任务，所以放大也要封顶。
+	// AuditScaledMaxTimeoutSeconds 整单超时的硬上限（30 分钟）。单 worker 串行：
+	// 一单跑太久会堵住后面所有任务，所以放大也要封顶。分词器等大请求量探针退役
+	// 后，探针检测不再有按请求量放大的加成，现役组合永远到不了这个上限；
+	// 它现在只作为 hlwy 对照的运行上限（HlwyMaxRunTimeoutSeconds）继续存在。
 	AuditScaledMaxTimeoutSeconds = 1800
 
 	// AuditMaxAttempts 单条结果最多试几次（含第一次）。
@@ -93,28 +93,20 @@ func AuditRetryBackoff(attempt int) time.Duration {
 	return d
 }
 
-// AuditTimeoutFor 按计划请求量放大整单超时。
+// AuditTimeoutFor 返回本轮检测的整单超时（现役探针无按请求量加成）。
 //
-// base 是调用方原有口径算出的超时（入队/同步接口各自的缺省值与 300 秒上限照旧），
-// 这里只对请求量远超默认预算的探针（behavior.ExtraPlannedRequests，目前是分词器两项）
-// 每次计划请求追加 auditSecondsPerPlannedRequest 秒，总数封顶 AuditScaledMaxTimeoutSeconds。
-// 其余探针组合结果与 base 完全相同——不改变既有任务的超时。
+// 分词器等大请求量探针退役后，不再有「超出默认预算按计划请求数放大」的加成：
+// 现役三项（liveness/token_delta/fingerprint）的计划请求量都在默认预算内，
+// 直接沿用调用方口径的 base（缺省值与 300 秒上限由入队/同步接口各自保证），
+// 现役组合的超时一秒都不变。
 //
 // 租约不需要跟着改：worker 跑的过程中每 AuditRunHeartbeat 续一次租（见 AuditRunLease），
 // 跑得再久，只要心跳在，回收循环就不会捡走它；真正掐断长任务的只有这个整单超时。
 func AuditTimeoutFor(probes []string, base int) int {
-	extra := 0
-	for _, p := range probes {
-		extra += behavior.ExtraPlannedRequests(behavior.ProbeID(strings.TrimSpace(p))) * auditSecondsPerPlannedRequest
-	}
-	if extra == 0 {
-		return base
-	}
-	total := base + extra
-	if total > AuditScaledMaxTimeoutSeconds {
-		total = AuditScaledMaxTimeoutSeconds
-	}
-	return total
+	// 分词器等大请求量探针退役后无加成项；保留参数以维持
+	// 入队/同步接口/worker 三处同口径调用。
+	_ = probes
+	return base
 }
 
 // ModelAuditEnqueueInput 一次入队请求。
@@ -573,8 +565,10 @@ type ModelAuditJobSummary struct {
 	Live *AuditLiveProgress `json:"live,omitempty"`
 }
 
-// auditProbeIDsOf 把任务行上逗号分隔的探针串还原成 ID 列表；空/全无效用默认集合。
-// 与 worker 的 parseAuditProbesOrEmpty 同一口径。
+// auditProbeIDsOf 把任务行上逗号分隔的探针串还原成 ID 列表。
+// 口径与 worker 的 parseAuditProbesOrEmpty 严格同源：**空 CSV 才用默认集合**；
+// 非空但全是退役/未知 ID 时返回空集合（对应任务会被 worker 跳过，
+// 计划/已发请求数按 0 算）——绝不回退默认，回退等于替用户发付费请求。
 func auditProbeIDsOf(csv string) []behavior.ProbeID {
 	out := make([]behavior.ProbeID, 0, 8)
 	for _, p := range strings.Split(csv, ",") {
@@ -586,7 +580,7 @@ func auditProbeIDsOf(csv string) []behavior.ProbeID {
 			out = append(out, id)
 		}
 	}
-	if len(out) == 0 {
+	if len(out) == 0 && strings.TrimSpace(csv) == "" {
 		return behavior.DefaultProbes()
 	}
 	return out
@@ -695,13 +689,19 @@ func ModelAuditJobListSummaries(ctx context.Context, limit int) ([]ModelAuditJob
 				sum.SingleVerdict = r.Verdict
 			}
 			if r.Report != "" {
+				// 旧报告兼容：非 hlwy 任务在读取前清洗退役探针行/要点。
+				// 只读 plain（清洗不改写 plain），hlwy 报告是另一种形态，绝不过 behavior 清洗。
+				reportJSON := r.Report
+				if !isHlwy {
+					reportJSON = SanitizeAuditReportJSON(r.Report)
+				}
 				var view struct {
 					Plain struct {
 						Headline string `json:"headline"`
 						Summary  string `json:"summary"`
 					} `json:"plain"`
 				}
-				if json.Unmarshal([]byte(r.Report), &view) == nil {
+				if json.Unmarshal([]byte(reportJSON), &view) == nil {
 					sum.PlainHeadline = view.Plain.Headline
 					sum.PlainSummary = view.Plain.Summary
 				}
@@ -718,12 +718,16 @@ func ModelAuditJobListSummaries(ctx context.Context, limit int) ([]ModelAuditJob
 }
 
 func inferPreset(probesCSV string) string {
-	probes := strings.Split(probesCSV, ",")
 	set := map[string]struct{}{}
-	for _, p := range probes {
+	hasItem := false
+	for _, p := range strings.Split(probesCSV, ",") {
 		p = strings.TrimSpace(p)
 		if p != "" {
-			set[p] = struct{}{}
+			hasItem = true
+			// 只按现役集合推断：退役/未知 ID 不参与预设判定，混写时按现役子集认。
+			if behavior.IsKnownProbe(behavior.ProbeID(p)) {
+				set[p] = struct{}{}
+			}
 		}
 	}
 	match := func(ids []behavior.ProbeID) bool {
@@ -737,14 +741,20 @@ func inferPreset(probesCSV string) string {
 		}
 		return true
 	}
-	if probesCSV == "" || match(behavior.DefaultProbes()) {
-		return "标准"
+	if probesCSV == "" || strings.TrimSpace(probesCSV) == "" {
+		return "标准" // 空 CSV = 入队时未指定探针，按默认集合跑
 	}
 	if match(behavior.QuickProbeIDs()) {
 		return "快速"
 	}
 	if match(behavior.FullProbeIDs()) {
 		return "全面"
+	}
+	if match(behavior.DefaultProbes()) {
+		return "标准"
+	}
+	if !hasItem || len(set) == 0 {
+		return "" // 显式写的全是退役/未知 ID：没有现役集合可推断，不下预设
 	}
 	return "自定义"
 }
@@ -758,7 +768,10 @@ func ModelAuditLatestByChannel(ctx context.Context, channelID int) ([]model.Mode
 		return nil, errors.New("渠道不能为空")
 	}
 	var rows []model.ModelAuditResult
-	// 只取终态：pending/running 不算“最近一次结论”。
+	// 只取带结论的终态：pending/running 不算“最近一次结论”，
+	// skipped（取消/退役占位）没有结论，也不能盖掉同模型上一条有效报告——
+	// 否则一次全退役旧任务的 skipped 占位行会把渠道卡片上的旧结论换成空白。
+	// 详情按 id 打开仍能看到 skipped 行本身。
 	//
 	// hlwy 对照不参与风险判定，不能顶掉旧检测留给该模型的结论：否则渠道卡片上
 	// 原本的“高危”会被一次常规对照替换成“没查清”。因此先在 SQL 里把 hlwy 任务
@@ -767,7 +780,7 @@ func ModelAuditLatestByChannel(ctx context.Context, channelID int) ([]model.Mode
 		Select("id").Where("kind = ?", model.AuditKindHlwy)
 	err := db.GetDB().WithContext(ctx).
 		Where("channel_id = ? AND status IN ?", channelID,
-			[]string{model.AuditResultDone, model.AuditResultFailed, model.AuditResultSkipped}).
+			[]string{model.AuditResultDone, model.AuditResultFailed}).
 		Where("job_id NOT IN (?)", hlwyJobs).
 		Order("finished_at DESC, id DESC").
 		Find(&rows).Error
@@ -781,7 +794,28 @@ func ModelAuditLatestByChannel(ctx context.Context, channelID int) ([]model.Mode
 			continue
 		}
 		seen[r.Model] = struct{}{}
+		// 旧报告兼容：SQL 已排除 hlwy 任务（其报告绝不能过 behavior 清洗），
+		// 这里对每行的报告 JSON 做退役清洗——只删退役探针行/要点，不改结论，
+		// 解析失败（坏 JSON/旧 hlwy 残留）原样透传。
+		r.Report = SanitizeAuditReportJSON(r.Report)
 		out = append(out, r)
 	}
 	return out, nil
+}
+
+// SanitizeAuditReportJSON 对一条（非 hlwy）检测结果的旧报告 JSON 做退役清洗：
+// 删除 8 个退役探针 id 的结果/风险项/错误与 tokenizer/system_prompt/signature
+// 三个要点类别；verdict/score/plain 原样保留，不重新评分。
+//
+// 形态闸门（先看原始 JSON 的键，再动手）：
+//   - 带顶层 kind 或 baseline_comparison 的报告（hlwy 等自带种类标记的形态，
+//     即便外层 kind 闸漏过）原样透传——behavior.ViewReport 重编码会丢 hlwy 的
+//     采样字段，绝不能过这里；
+//   - 没有 behavior 报告的特征键（disclaimer，ViewReport 无 omitempty 恒存在）
+//     或解析失败时原样透传——绝不把未知/旧报告当坏 JSON，也绝不丢字段。
+func SanitizeAuditReportJSON(report string) string {
+	if cleaned, ok := behavior.SanitizeLegacyViewJSON(report); ok {
+		return cleaned
+	}
+	return report
 }

@@ -147,10 +147,25 @@ func enqueueModelAudit(c *gin.Context) {
 		resp.Error(c, http.StatusBadRequest, "hlwy 参数需要 kind=hlwy_compare")
 		return
 	}
+	// 探针 ID 与 /run 同一套校验（parseAuditProbes：退役/未知一律报错、去重、规范化）。
+	// 入队是花钱动作：显式退役/未知必须 400，混入现役也不能默默发付费请求；
+	// 空 probes 保持原语义（不写 CSV，worker 侧按默认集合跑、预设显示标准）。
+	probes := req.Probes
+	if len(probes) > 0 {
+		parsed, parseErr := parseAuditProbes(req.Probes)
+		if parseErr != nil {
+			resp.Error(c, http.StatusBadRequest, parseErr.Error())
+			return
+		}
+		probes = make([]string, 0, len(parsed))
+		for _, id := range parsed {
+			probes = append(probes, string(id))
+		}
+	}
 	jobID, err := op.ModelAuditEnqueue(c.Request.Context(), op.ModelAuditEnqueueInput{
 		ChannelID:      req.ChannelID,
 		Models:         req.Models,
-		Probes:         req.Probes,
+		Probes:         probes,
 		TimeoutSeconds: req.TimeoutSeconds,
 		LogID:          req.LogID,
 		Trigger:        "manual",
@@ -296,11 +311,14 @@ func getChannelLatestAudits(c *gin.Context) {
 		if r.Report != "" {
 			var view behavior.ViewReport
 			if json.Unmarshal([]byte(r.Report), &view) == nil {
+				// 数据源 op.ModelAuditLatestByChannel 已做过退役清洗；这里对解析结果
+				// 再过一遍是防御性的（同函数幂等）。
+				view = behavior.SanitizeLegacyViewReport(view)
 				it.Headline = view.Plain.Headline
 				it.Summary = view.Plain.Summary
 				for _, f := range view.Findings {
 					if f.Score <= 0 {
-						continue // tokenizer / 参考项不上 tip 的待复核点
+						continue // 0 分提示（如未标定的用量差分）不上 tip 的待复核点
 					}
 					line := f.Title
 					if f.PlainEvidence != "" {
@@ -334,6 +352,14 @@ func getModelAuditJob(c *gin.Context) {
 	if err != nil {
 		resp.Error(c, http.StatusNotFound, "job not found")
 		return
+	}
+	// 旧报告兼容：非 hlwy 任务的详情在透传前做退役清洗（只删 8 个退役探针的
+	// 结果/风险项/错误与 3 个退役要点，不改 verdict/score/plain）；
+	// hlwy 报告是另一种形态，绝不能过 behavior 清洗。
+	if job.Kind != model.AuditKindHlwy {
+		for i := range results {
+			results[i].Report = op.SanitizeAuditReportJSON(results[i].Report)
+		}
 	}
 	resp.Success(c, gin.H{"job": job, "results": results})
 }
@@ -442,7 +468,8 @@ func runModelAudit(c *gin.Context) {
 	if timeout > auditMaxTimeoutSeconds {
 		timeout = auditMaxTimeoutSeconds
 	}
-	// 与队列同口径：分词器等大请求量探针按计划请求数放大超时（封顶 30 分钟）。
+	// 与队列同口径：现役探针无按请求量加成，超时保持原 base/上限口径
+	// （AuditTimeoutFor 现在直接透传 base）。
 	probeNames := make([]string, len(ids))
 	for i, id := range ids {
 		probeNames[i] = string(id)
