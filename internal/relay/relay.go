@@ -2841,7 +2841,6 @@ func (ra *relayAttempt) dispatchUpstream(httpClient *http.Client, req *http.Requ
 	return helper.DoPreserveMethodRedirect(httpClient, req)
 }
 
-
 // sealGateTicket 在**实际发送层**封口本次尝试的渠道闸门票（字节即将出门）。
 //
 // 票的所有者是 attempt（见 relayAttempt.gateTicket）：准入在 attempt()／race.go 的 contender
@@ -5055,6 +5054,9 @@ func (ra *relayAttempt) collectResponse() {
 	// 原文一致，不会把占位符存进 transcript（后续独立会话无该 token 映射会形成还原缺口）。
 	internalResponse = ra.restoreInternalResponseTexts(internalResponse)
 	ra.metrics.SetInternalResponse(internalResponse, ra.internalRequest.Model)
+	if ra.internalRequest != nil && ra.internalRequest.ServiceTier != nil {
+		ra.metrics.RequestServiceTier = strings.TrimSpace(*ra.internalRequest.ServiceTier)
+	}
 	// Declared model, envelope, and identity are committed together from this
 	// attempt. The inbound aggregate is the client projection, so fingerprint and
 	// service tier come from the attempt observation, not from that aggregate.
@@ -5092,8 +5094,9 @@ func (ra *relayAttempt) captureUpstreamDeclaredModel(resp *model.InternalLLMResp
 }
 
 // captureUpstreamIdentity copies system_fingerprint and service_tier before the
-// client projection clears the fingerprint on its shallow copy. First non-empty
-// wins inside the attempt. The inbound adapter stores that copy, so this is the
+// client projection clears the fingerprint on its shallow copy. The fingerprint keeps
+// first non-empty inside the attempt; service_tier lets a later terminal event replace
+// an earlier transient value. The inbound adapter stores that copy, so this is the
 // only place the original values survive for the winning collectResponse.
 func (ra *relayAttempt) captureUpstreamIdentity(resp *model.InternalLLMResponse) {
 	if ra == nil || resp == nil {
@@ -5104,10 +5107,10 @@ func (ra *relayAttempt) captureUpstreamIdentity(resp *model.InternalLLMResponse)
 			ra.upstreamSystemFingerprint = fp
 		}
 	}
-	if ra.upstreamServiceTier == "" {
-		if tier := strings.TrimSpace(resp.ServiceTier); tier != "" {
-			ra.upstreamServiceTier = tier
-		}
+	if tier := strings.TrimSpace(resp.ServiceTier); tier != "" {
+		// Responses 流早期 created/in_progress 常回 auto，最终 response.completed
+		// 才是本次结算口径；后来的非空值必须覆盖早期回显。
+		ra.upstreamServiceTier = tier
 	}
 }
 

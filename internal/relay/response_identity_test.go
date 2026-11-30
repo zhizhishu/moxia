@@ -7,8 +7,12 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	dbmodel "github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/octopus/internal/op"
+	"github.com/zhizhishu/octopus/internal/transformer/inbound"
 	"github.com/zhizhishu/octopus/internal/transformer/inbound/openai"
 	"github.com/zhizhishu/octopus/internal/transformer/model"
+	"github.com/zhizhishu/octopus/internal/transformer/outbound"
 )
 
 func identityUsage() *model.Usage {
@@ -233,5 +237,98 @@ func TestSetInternalResponseKeepsUnprojectedFingerprint(t *testing.T) {
 	row = m.buildRelayLog(context.Background(), nil, 0, nil, 1, "fake")
 	if row.UpstreamSystemFingerprint != "" || row.UpstreamServiceTier != "" {
 		t.Fatalf("projected aggregate refilled a committed empty identity: %q / %q", row.UpstreamSystemFingerprint, row.UpstreamServiceTier)
+	}
+}
+
+func TestServiceTierFinalEventAndRequestServiceTierLogged(t *testing.T) {
+	ra := newIdentityAttempt("public-a")
+	tier := "priority"
+	ra.relayRequest.internalRequest.ServiceTier = &tier
+
+	created := identityBody("hello-body")
+	created.ServiceTier = "auto"
+	ra.captureUpstreamIdentity(created)
+	completed := identityBody("hello-body")
+	completed.ServiceTier = "default"
+	ra.captureUpstreamIdentity(completed)
+
+	projected := ra.projectClientResponse(completed)
+	if _, err := ra.inAdapter.TransformResponse(context.Background(), projected); err != nil {
+		t.Fatalf("transform: %v", err)
+	}
+	ra.collectResponse()
+
+	if ra.metrics.UpstreamServiceTier != "default" {
+		t.Fatalf("final response.completed tier must win over created auto, got %q", ra.metrics.UpstreamServiceTier)
+	}
+	logRow := ra.metrics.buildRelayLog(context.Background(), nil, 0, nil, 9, "fake-channel")
+	if logRow.RequestServiceTier != "priority" || logRow.UpstreamServiceTier != "default" {
+		t.Fatalf("log tiers = request %q upstream %q", logRow.RequestServiceTier, logRow.UpstreamServiceTier)
+	}
+}
+
+func TestServiceTierEmptyAndClientFlexAreLoggedVerbatim(t *testing.T) {
+	ra := newIdentityAttempt("public-a")
+	tier := "flex"
+	ra.relayRequest.internalRequest.ServiceTier = &tier
+	resp := identityBody("hello-body")
+	resp.ServiceTier = "priority"
+	ra.captureUpstreamIdentity(resp)
+	projected := ra.projectClientResponse(resp)
+	if _, err := ra.inAdapter.TransformResponse(context.Background(), projected); err != nil {
+		t.Fatalf("transform: %v", err)
+	}
+	ra.collectResponse()
+	logRow := ra.metrics.buildRelayLog(context.Background(), nil, 0, nil, 9, "fake-channel")
+	if logRow.RequestServiceTier != "flex" {
+		t.Fatalf("client-written tier must be logged verbatim, got %q", logRow.RequestServiceTier)
+	}
+}
+
+func TestCodexFastModeRequestServiceTierLogging(t *testing.T) {
+	setupRelayErrorDB(t)
+	t.Cleanup(func() { _ = op.SettingSetString(dbmodel.SettingKeyCodexFastMode, "false") })
+
+	for _, tc := range []struct {
+		name       string
+		fastMode   string
+		clientTier string
+		want       string
+	}{
+		{name: "fast on fills priority", fastMode: "true", want: "priority"},
+		{name: "fast on preserves client flex", fastMode: "true", clientTier: "flex", want: "flex"},
+		{name: "fast off stays empty", fastMode: "false", want: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := op.SettingSetString(dbmodel.SettingKeyCodexFastMode, tc.fastMode); err != nil {
+				t.Fatalf("set fast mode: %v", err)
+			}
+			ra := newIdentityAttempt("public-a")
+			content := "Say OK only"
+			req := ra.relayRequest.internalRequest
+			req.Model = "gpt-5.6-sol"
+			req.RawAPIFormat = model.APIFormatOpenAIResponse
+			req.Messages = []model.Message{{Role: "user", Content: model.MessageContent{Content: &content}}}
+			if tc.clientTier != "" {
+				tier := tc.clientTier
+				req.ServiceTier = &tier
+			}
+			ra.relayRequest.inboundType = inbound.InboundTypeOpenAIResponse
+			ra.channel = &dbmodel.Channel{Type: outbound.OutboundTypeOpenAIResponse}
+			ra.prepareCodexRequestShape()
+
+			resp := identityBody("hello-body")
+			resp.ServiceTier = "default"
+			ra.captureUpstreamIdentity(resp)
+			projected := ra.projectClientResponse(resp)
+			if _, err := ra.inAdapter.TransformResponse(context.Background(), projected); err != nil {
+				t.Fatalf("transform: %v", err)
+			}
+			ra.collectResponse()
+			row := ra.metrics.buildRelayLog(context.Background(), nil, 0, nil, 9, "fake-channel")
+			if row.RequestServiceTier != tc.want {
+				t.Fatalf("request service tier = %q, want %q", row.RequestServiceTier, tc.want)
+			}
+		})
 	}
 }

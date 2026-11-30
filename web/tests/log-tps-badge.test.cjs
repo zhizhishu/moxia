@@ -259,3 +259,10 @@ test('徽标现在是原生 button：键盘/触摸可展开，且不误开整卡
     assert.ok(dashTrigger, 'a row with no reading at all still gets a trigger button');
     assert.ok(String(dashTrigger.props.title).includes('tpsUnavailableHint'), 'a row with no reading at all keeps the unavailable hover text');
 });
+
+test('Fast badge follows the recorded request service_tier only', () => {
+    const { shouldShowFastServiceTier } = loadCard();
+    assert.equal(shouldShowFastServiceTier('priority'), true);
+    assert.equal(shouldShowFastServiceTier('fast'), true);
+    for (const tier of ['', 'flex', undefined]) assert.equal(shouldShowFastServiceTier(tier), false);
+});

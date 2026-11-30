@@ -36,12 +36,12 @@ type RelayMetrics struct {
 	// 一轮上百次采样会刷出上百行，日志页失去可读性（fix-1127 第 3 项）。只压
 	// saveLog 的 relay_logs 落库，Stats 统计与 RPM 计数不受影响；汇总行由调用方
 	// 在整轮结束时自己落一条。
-	suppressRelayLog  bool
+	suppressRelayLog bool
 	// internalTest：本请求是「渠道测试/模型检测」的内部转发（HandlerForChannelTest
 	// 进程内入口，见 channel_test_entry.go）。为 true 时计费闸门整段跳过——不扣任何
 	// 用户余额/额度（检测没有任何用户资产），费用仍随转发日志照记；UserRecordRelayIP
 	// 也不写（127.0.0.1 的内部来源不该污染用户客户端指纹记录）。
-	internalTest      bool
+	internalTest     bool
 	APIKeyID         int
 	UserID           int
 	RequestIP        string
@@ -98,6 +98,7 @@ type RelayMetrics struct {
 	// InternalResponse once an attempt has committed its own observation.
 	UpstreamSystemFingerprint string
 	UpstreamServiceTier       string
+	RequestServiceTier        string
 	// upstreamIdentityCaptured is set by CommitUpstreamIdentity. Until then,
 	// SetInternalResponse may copy fingerprint and service tier from a response
 	// that was never projected (legacy and image callers). After a commit, even an
@@ -1302,6 +1303,7 @@ func (m *RelayMetrics) buildRelayLog(ctx context.Context, err error, duration ti
 	}
 	relayLog.UpstreamSystemFingerprint = truncateRunes(fingerprint, 128)
 	relayLog.UpstreamServiceTier = truncateRunes(serviceTier, 32)
+	relayLog.RequestServiceTier = truncateRunes(m.RequestServiceTier, 32)
 
 	// 响应内容
 	if m.InternalResponse != nil {
