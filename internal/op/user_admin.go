@@ -86,6 +86,14 @@ func UserPatch(req model.UserPatchRequest, actorID int, ctx context.Context) (mo
 
 	mu := lockUser(req.ID)
 	mu.Lock()
+	// 「最后一个管理员」的检查和写库必须绑在同一把锁里（userAdminAccessMu 的口径）：
+	// 方案同事务改造把写库挪进了外层事务，锁如果只盖到 userPatchLocked 返回，检查到提交
+	// 之间就开了窗——并发批量停用时每个 goroutine 都在对方提交前点数，最后一个管理员也
+	// 能被停掉。所以锁在这里拿、跨整个事务持到提交后。锁序仍是 lockUser -> userAdminAccessMu。
+	adminAccessLocked := req.Role != nil || req.Status != nil
+	if adminAccessLocked {
+		userAdminAccessMu.Lock()
+	}
 	var user model.User
 	var oldUsername string
 	err := db.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -99,6 +107,9 @@ func UserPatch(req model.UserPatchRequest, actorID int, ctx context.Context) (mo
 		}
 		return applyUserAccessPlanChangeTx(tx, *selection)
 	})
+	if adminAccessLocked {
+		userAdminAccessMu.Unlock()
+	}
 	mu.Unlock()
 	if err != nil {
 		return model.User{}, err
@@ -125,10 +136,8 @@ func UserPatch(req model.UserPatchRequest, actorID int, ctx context.Context) (mo
 }
 
 func userPatchLocked(tx *gorm.DB, req model.UserPatchRequest, actorID int, ctx context.Context) (model.User, string, error) {
-	if req.Role != nil || req.Status != nil {
-		userAdminAccessMu.Lock()
-		defer userAdminAccessMu.Unlock()
-	}
+	// userAdminAccessMu 由外层 UserPatch 在事务前就位（见那里的注）：这里不能再拿，
+	// Go 的 sync.Mutex 不可重入，再拿就是死锁。
 	user, err := UserGet(req.ID)
 	if err != nil {
 		return model.User{}, "", err
