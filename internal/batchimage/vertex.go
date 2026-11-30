@@ -106,6 +106,10 @@ func (p *vertexProvider) Submit(ctx context.Context, request SubmitRequest) (*Su
 	if len(request.JSONL) == 0 {
 		return nil, fmt.Errorf("batch image: empty jsonl")
 	}
+	// 空 model 是纯本地配置错误：提到占票之前，它不该吃掉一次渠道名额。
+	if strings.TrimSpace(request.Model) == "" {
+		return nil, fmt.Errorf("batch image: empty model")
+	}
 	client := p.httpClient(request.Channel)
 
 	// 输入对象名带批号：同一个批次重放（进程重启后重试）会写到同一个对象上，
@@ -115,25 +119,26 @@ func (p *vertexProvider) Submit(ctx context.Context, request SubmitRequest) (*Su
 	outputPrefix := settings.gcsURI(settings.objectName(request.BatchID, "output/"))
 
 	// 鉴权 + GCS 上传 + 创建是**一次**真实操作：一张票。本地准备（服务账号 JSON、
-	// 区域、桶、对象名）全在占票之前，那些失败归原错误分支且不吃名额。
-	// 鉴权是这个动作的第一次真实出站，所以在它之前封口。
+	// 区域、桶、对象名、模型名）全在占票之前，那些失败归原错误分支且不吃名额。
 	ticket, err := request.Channel.AdmitOperation(ctx, estimateModelInputTokens(request.JSONL))
 	if err != nil {
 		return nil, err
 	}
 	defer ticket.Release()
-	ticket.Seal()
+	// 封口（RPM/TPM 名额从此不退）推迟到第一跳真的要出门：冷缓存时是换 token 的
+	// POST，热缓存时是 GCS 上传。占票后、出门前失败可全额退名额。
+	sealOnce := sync.OnceFunc(ticket.Seal)
 
-	token, err := p.accessToken(ctx, client, settings)
+	token, err := p.accessToken(ctx, client, settings, sealOnce)
 	if err != nil {
 		return nil, err
 	}
 
-	if err := p.uploadGCSObject(ctx, client, settings, token, inputObject, request.JSONL); err != nil {
+	if err := p.uploadGCSObject(ctx, client, settings, token, sealOnce, inputObject, request.JSONL); err != nil {
 		return nil, err
 	}
 
-	jobName, rawState, err := p.createBatchPredictionJob(ctx, client, settings, token, request, inputURI, outputPrefix)
+	jobName, rawState, err := p.createBatchPredictionJob(ctx, client, settings, token, request, inputURI, outputPrefix, sealOnce)
 	if err != nil {
 		// 建作业失败就把刚上传的输入删掉，别在桶里留垃圾（桶是用户自己的，会占他钱）。
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
@@ -231,7 +236,7 @@ func (p *vertexProvider) resolveSettings(channel ChannelContext) (vertexSettings
 }
 
 // accessToken 拿一个可用的 OAuth2 token（有缓存）。
-func (p *vertexProvider) accessToken(ctx context.Context, client *http.Client, settings vertexSettings) (string, error) {
+func (p *vertexProvider) accessToken(ctx context.Context, client *http.Client, settings vertexSettings, seal func()) (string, error) {
 	cacheKey := settings.account.ClientEmail + "|" + vertexScope
 
 	p.tokenMu.Lock()
@@ -242,7 +247,7 @@ func (p *vertexProvider) accessToken(ctx context.Context, client *http.Client, s
 		return cached.token, nil
 	}
 
-	token, expiresIn, err := p.fetchAccessToken(ctx, client, settings.account)
+	token, expiresIn, err := p.fetchAccessToken(ctx, client, settings.account, seal)
 	if err != nil {
 		return "", err
 	}
@@ -268,7 +273,7 @@ func (p *vertexProvider) invalidateToken(settings vertexSettings) {
 //   - assertion 的 iss = client_email、sub 可省、aud = token_uri、scope = 目标权限；
 //   - 用 RS256 签；
 //   - POST 到 token_uri 换 access_token。
-func (p *vertexProvider) fetchAccessToken(ctx context.Context, client *http.Client, account vertexServiceAccount) (string, int, error) {
+func (p *vertexProvider) fetchAccessToken(ctx context.Context, client *http.Client, account vertexServiceAccount, seal func()) (string, int, error) {
 	tokenURL := strings.TrimSpace(account.TokenURI)
 	if tokenURL == "" {
 		tokenURL = vertexJWTTokenURL
@@ -297,6 +302,10 @@ func (p *vertexProvider) fetchAccessToken(ctx context.Context, client *http.Clie
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("User-Agent", batchImageUserAgent)
+	// 封口点：请求体已构造好，字节马上出门——冷缓存下这就是本次操作的第一跳。
+	if seal != nil {
+		seal()
+	}
 
 	resp, err := client.Do(req)
 	if err != nil {
@@ -389,7 +398,7 @@ func gcsBaseURL(baseURL string) string {
 }
 
 // uploadGCSObject 上传一个对象到 GCS（简单上传，media 直传）。
-func (p *vertexProvider) uploadGCSObject(ctx context.Context, client *http.Client, settings vertexSettings, token, object string, payload []byte) error {
+func (p *vertexProvider) uploadGCSObject(ctx context.Context, client *http.Client, settings vertexSettings, token string, seal func(), object string, payload []byte) error {
 	endpoint := gcsBaseURL(settings.baseURL) + "/upload/storage/v1/b/" + url.PathEscape(settings.bucket) +
 		"/o?uploadType=media&name=" + url.QueryEscape(object)
 
@@ -402,6 +411,10 @@ func (p *vertexProvider) uploadGCSObject(ctx context.Context, client *http.Clien
 	// 按 instancesFormat=jsonl 解析失败并报一个看不出原因的错。
 	req.Header.Set("Content-Type", "application/jsonl")
 	req.Header.Set("User-Agent", batchImageUserAgent)
+	// 热缓存且没有 token 跳时，上传就是第一跳：出门即封口。
+	if seal != nil {
+		seal()
+	}
 
 	resp, err := client.Do(req)
 	if err != nil {
@@ -465,6 +478,7 @@ func (p *vertexProvider) createBatchPredictionJob(
 	request SubmitRequest,
 	inputURI string,
 	outputPrefix string,
+	seal func(),
 ) (string, string, error) {
 	modelName := strings.TrimSpace(request.Model)
 	if modelName == "" {
@@ -510,6 +524,9 @@ func (p *vertexProvider) createBatchPredictionJob(
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", batchImageUserAgent)
+	if seal != nil {
+		seal()
+	}
 
 	resp, err := client.Do(req)
 	if err != nil {
@@ -554,26 +571,28 @@ func (p *vertexProvider) Poll(ctx context.Context, request PollRequest) (*PollRe
 	if err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(request.JobName) == "" {
+	// 先规范化再判空："" 和 "/" 都要在占票之前判死（"/" 去前导斜杠后为空，
+	// 拼出来的地址会打到 /v1/ 上，是个看不出原因的 404）。
+	jobName := strings.TrimPrefix(strings.TrimSpace(request.JobName), "/")
+	if jobName == "" {
 		return nil, fmt.Errorf("batch image: poll without a job name")
 	}
 	client := p.httpClient(request.Channel)
 
-	// 轮询是一次真实上游操作：一张票，模型输入 0。鉴权（若缓存未命中）是这个动作的
-	// 第一次真实出站，所以在它之前封口；上面的配置/作业名校验都是本地准备。
+	// 轮询是一次真实上游操作：一张票，模型输入 0。上面的配置/作业名校验都是本地准备。
 	ticket, err := request.Channel.AdmitOperation(ctx, 0)
 	if err != nil {
 		return nil, err
 	}
 	defer ticket.Release()
-	ticket.Seal()
+	// 封口推迟到第一跳真要出门（冷缓存=换 token，热缓存=轮询本身）。
+	sealOnce := sync.OnceFunc(ticket.Seal)
 
-	token, err := p.accessToken(ctx, client, settings)
+	token, err := p.accessToken(ctx, client, settings, sealOnce)
 	if err != nil {
 		return nil, err
 	}
 
-	jobName := strings.TrimPrefix(strings.TrimSpace(request.JobName), "/")
 	endpoint := vertexAiplatformHost(settings.baseURL, settings.location) + "/v1/" + jobName
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
@@ -582,6 +601,9 @@ func (p *vertexProvider) Poll(ctx context.Context, request PollRequest) (*PollRe
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("User-Agent", batchImageUserAgent)
+	if sealOnce != nil {
+		sealOnce()
+	}
 
 	resp, err := client.Do(req)
 	if err != nil {
@@ -662,7 +684,9 @@ func (p *vertexProvider) Cancel(ctx context.Context, request CancelRequest) erro
 	if err != nil {
 		return err
 	}
-	if strings.TrimSpace(request.JobName) == "" {
+	// 同样先规范化再判空：没有作业名（含 "/"）就是本地无事可做，直接成功返回。
+	jobName := strings.TrimPrefix(strings.TrimSpace(request.JobName), "/")
+	if jobName == "" {
 		return nil
 	}
 	client := p.httpClient(request.Channel)
@@ -674,14 +698,14 @@ func (p *vertexProvider) Cancel(ctx context.Context, request CancelRequest) erro
 		return err
 	}
 	defer ticket.Release()
-	ticket.Seal()
+	// 封口推迟到第一跳真要出门（冷缓存=换 token，热缓存=撤单本身）。
+	sealOnce := sync.OnceFunc(ticket.Seal)
 
-	token, err := p.accessToken(ctx, client, settings)
+	token, err := p.accessToken(ctx, client, settings, sealOnce)
 	if err != nil {
 		return err
 	}
 
-	jobName := strings.TrimPrefix(strings.TrimSpace(request.JobName), "/")
 	endpoint := vertexAiplatformHost(settings.baseURL, settings.location) + "/v1/" + jobName + ":cancel"
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader("{}"))
@@ -691,6 +715,9 @@ func (p *vertexProvider) Cancel(ctx context.Context, request CancelRequest) erro
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", batchImageUserAgent)
+	if sealOnce != nil {
+		sealOnce()
+	}
 
 	resp, err := client.Do(req)
 	if err != nil {
@@ -739,14 +766,15 @@ func (p *vertexProvider) OpenResult(ctx context.Context, request ResultRequest) 
 			ticket.Release()
 		}
 	}()
-	ticket.Seal()
+	// 封口推迟到列表请求真要出门（冷缓存时先换 token）：占票后、出门前失败可退名额。
+	sealOnce := sync.OnceFunc(ticket.Seal)
 
-	token, err := p.accessToken(ctx, client, settings)
+	token, err := p.accessToken(ctx, client, settings, sealOnce)
 	if err != nil {
 		return nil, err
 	}
 
-	objects, err := p.listGCSObjects(ctx, client, settings, token, prefix)
+	objects, err := p.listGCSObjects(ctx, client, settings, token, prefix, sealOnce)
 	if err != nil {
 		return nil, err
 	}
@@ -791,7 +819,7 @@ func gcsPrefixFromURI(uri, expectedBucket string) (string, error) {
 }
 
 // listGCSObjects 列出一个前缀下的全部对象名（自动翻页）。
-func (p *vertexProvider) listGCSObjects(ctx context.Context, client *http.Client, settings vertexSettings, token, prefix string) ([]string, error) {
+func (p *vertexProvider) listGCSObjects(ctx context.Context, client *http.Client, settings vertexSettings, token, prefix string, seal func()) ([]string, error) {
 	const pageSize = 1000
 	var objects []string
 	pageToken := ""
@@ -811,6 +839,10 @@ func (p *vertexProvider) listGCSObjects(ctx context.Context, client *http.Client
 		}
 		req.Header.Set("Authorization", "Bearer "+token)
 		req.Header.Set("User-Agent", batchImageUserAgent)
+		// 热缓存时列表就是第一跳；调用方穿进来的是一次性回调，多页也只封一次。
+		if seal != nil {
+			seal()
+		}
 
 		resp, err := client.Do(req)
 		if err != nil {
@@ -952,7 +984,8 @@ func (p *vertexProvider) Cleanup(ctx context.Context, request CleanupRequest) er
 	}
 
 	client := p.httpClient(request.Channel)
-	token, err := p.accessToken(ctx, client, settings)
+	// 清理不占门票（沿用既有口径）：传 nil 回调，helper 判空即跳过封口。
+	token, err := p.accessToken(ctx, client, settings, nil)
 	if err != nil {
 		return err
 	}
@@ -967,7 +1000,7 @@ func (p *vertexProvider) Cleanup(ctx context.Context, request CleanupRequest) er
 
 	var firstErr error
 	for _, prefix := range targets {
-		objects, listErr := p.listGCSObjects(ctx, client, settings, token, prefix)
+		objects, listErr := p.listGCSObjects(ctx, client, settings, token, prefix, nil)
 		if listErr != nil {
 			if firstErr == nil {
 				firstErr = listErr

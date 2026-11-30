@@ -18,12 +18,15 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/zhizhishu/octopus/internal/db"
 	"github.com/zhizhishu/octopus/internal/model"
 	"github.com/zhizhishu/octopus/internal/op"
+	"github.com/zhizhishu/octopus/internal/relay/balancer"
 	"github.com/zhizhishu/octopus/internal/transformer/outbound"
 )
 
@@ -594,6 +597,275 @@ func TestVertexSubmitShape(t *testing.T) {
 	if !strings.HasPrefix(result.ProviderInputRef, "gs://my-bucket/") {
 		t.Errorf("input ref = %q, want a gs:// uri", result.ProviderInputRef)
 	}
+}
+
+// vertexSealTransport 是这一组用例的假上游：不联网，把每一跳的「方法+路径」按顺序记进
+// 同一条事件日志。测试自己注入的封口回调也往这条日志写，于是夹具内部的事件顺序可以被断言。
+type vertexSealTransport struct {
+	mu      sync.Mutex
+	log     []string
+	respond func(req *http.Request) *http.Response
+}
+
+func (t *vertexSealTransport) record(event string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.log = append(t.log, event)
+}
+
+func (t *vertexSealTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	t.record("hop " + req.Method + " " + req.URL.Path)
+	resp := t.respond(req)
+	resp.Request = req
+	if resp.Body == nil {
+		resp.Body = io.NopCloser(strings.NewReader("{}"))
+	}
+	return resp, nil
+}
+
+func (t *vertexSealTransport) events() []string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return append([]string(nil), t.log...)
+}
+
+// vertexSealChannelSeq 是跨轮次单调的渠道号来源。
+//
+// -count=N 会在**同一个进程**里重跑本文件的用例，渠道闸状态还留在内存里：若把计数器
+// 放在测试函数内，第二轮就会复用首轮那个 RPM=1、窗口还没滑出的渠道号，出站前就被自己
+// 挡住。所以计数器提到包级，子例之间与轮次之间都不会重号。
+var vertexSealChannelSeq atomic.Int64
+
+func nextVertexSealChannelID() int { return int(9_000_000 + vertexSealChannelSeq.Add(1)) }
+
+// TestVertexOpenResultFirstHopSeal 盯 OpenResult 封口时机的可观测面。先把这组用例
+// **能**和**不能**证明的事写清（避免把夹具的性质当成生产接线的证据）：
+//
+//   - helper 级子例（第一个）用的是**测试自己注入**的回调：日志里「seal 在 hop 之前」
+//     只描述这份夹具里回调与 RoundTrip 的相对顺序；分页那例只出现一次 seal，是这份夹具
+//     自己用 sync.OnceFunc 包了回调的结果。它们不构成「生产接线也这样调用」的证明。
+//   - 端到端子例（后两组）只能观察到：上游收到几跳、退出后渠道 RPM 窗口里留几票、
+//     并发位有没有归还。它们分不出「封口在 Do 之前」还是「退出前才封」，也数不出封口
+//     被调了几次。
+//   - 本地判死那组断言零出站 + RPM 留 0；这对事实只能说「退出时票没占名额」，无法区分
+//     「先占后退」与「从未占票」，所以它是与实现一致的守卫，不是退款的独立证据。
+func TestVertexOpenResultFirstHopSeal(t *testing.T) {
+	const bucket = "seal-bucket"
+	const baseURL = "https://seal-upstream.test"
+	const tokenURI = baseURL + "/token"
+	const listPath = "/storage/v1/b/" + bucket + "/o"
+
+	jsonResponse := func(req *http.Request, status int, body string) *http.Response {
+		return &http.Response{
+			StatusCode: status,
+			Status:     fmt.Sprintf("%d %s", status, http.StatusText(status)),
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(body)),
+			Request:    req,
+		}
+	}
+	accountJSON := func(t *testing.T, privateKey string) string {
+		t.Helper()
+		raw, err := json.Marshal(map[string]string{
+			"type":         "service_account",
+			"project_id":   "proj",
+			"client_email": "svc@proj.iam.gserviceaccount.com",
+			"private_key":  privateKey,
+			"token_uri":    tokenURI,
+		})
+		if err != nil {
+			t.Fatalf("marshal service account: %v", err)
+		}
+		return string(raw)
+	}
+	// sealSpy 造一个往事件日志写 "seal" 的回调。once=false 用裸回调，once=true 用
+	// sync.OnceFunc（即这份夹具自己选择了「只记一次」）。
+	sealSpy := func(tr *vertexSealTransport, once bool) (func(), func() int) {
+		calls := 0
+		run := func() {
+			calls++
+			tr.record("seal")
+		}
+		if once {
+			return sync.OnceFunc(run), func() int { return calls }
+		}
+		return run, func() int { return calls }
+	}
+
+	// 注意：本子例断言的是「测试注入的回调」与假 Transport 的先后，不是生产接线的行为。
+	t.Run("an injected seal callback is logged before the fixture takes the request", func(t *testing.T) {
+		account := vertexServiceAccount{
+			ClientEmail: "svc@proj.iam.gserviceaccount.com",
+			PrivateKey:  testPrivateKeyPEM(t),
+			TokenURI:    tokenURI,
+		}
+		settings := vertexSettings{bucket: bucket, baseURL: baseURL, projectID: "proj", location: "global"}
+
+		tr := &vertexSealTransport{respond: func(req *http.Request) *http.Response {
+			return jsonResponse(req, http.StatusBadRequest, `{}`)
+		}}
+		provider := &vertexProvider{client: &http.Client{Transport: tr}, tokenCache: map[string]cachedVertexToken{}}
+		seal, sealCount := sealSpy(tr, false)
+		if _, _, err := provider.fetchAccessToken(t.Context(), provider.client, account, seal); err == nil {
+			t.Fatal("a 400 from the token endpoint must surface as an error")
+		}
+		if got, want := strings.Join(tr.events(), " | "), "seal | hop POST /token"; got != want {
+			t.Fatalf("token events = %q, want %q", got, want)
+		}
+		if sealCount() != 1 {
+			t.Fatalf("the injected callback ran %d times, want exactly 1", sealCount())
+		}
+
+		tr = &vertexSealTransport{respond: func(req *http.Request) *http.Response {
+			return jsonResponse(req, http.StatusOK, `{}`)
+		}}
+		provider = &vertexProvider{client: &http.Client{Transport: tr}, tokenCache: map[string]cachedVertexToken{}}
+		seal, sealCount = sealSpy(tr, false)
+		if err := provider.uploadGCSObject(t.Context(), provider.client, settings, "tok", seal, "img/input/batch.jsonl", []byte("{}\n")); err != nil {
+			t.Fatalf("uploadGCSObject: %v", err)
+		}
+		if got, want := strings.Join(tr.events(), " | "), "seal | hop POST /upload/storage/v1/b/"+bucket+"/o"; got != want {
+			t.Fatalf("upload events = %q, want %q", got, want)
+		}
+		if sealCount() != 1 {
+			t.Fatalf("the injected callback ran %d times, want exactly 1", sealCount())
+		}
+
+		tr = &vertexSealTransport{respond: func(req *http.Request) *http.Response {
+			return jsonResponse(req, http.StatusOK, `{"name":"projects/proj/locations/global/batchPredictionJobs/1","state":"JOB_STATE_PENDING"}`)
+		}}
+		provider = &vertexProvider{client: &http.Client{Transport: tr}, tokenCache: map[string]cachedVertexToken{}}
+		seal, sealCount = sealSpy(tr, false)
+		name, _, err := provider.createBatchPredictionJob(t.Context(), provider.client, settings, "tok",
+			SubmitRequest{BatchID: "imgbatch_1", Model: "gemini-2.5-flash-image"},
+			"gs://"+bucket+"/img/input/batch.jsonl", "gs://"+bucket+"/img/output/", seal)
+		if err != nil || name == "" {
+			t.Fatalf("createBatchPredictionJob: name=%q err=%v", name, err)
+		}
+		want := "seal | hop POST /v1/projects/proj/locations/global/batchPredictionJobs"
+		if got := strings.Join(tr.events(), " | "); got != want {
+			t.Fatalf("create events = %q, want %q", got, want)
+		}
+		if sealCount() != 1 {
+			t.Fatalf("the injected callback ran %d times, want exactly 1", sealCount())
+		}
+
+		// 两页列表 + 本夹具自己的 sync.OnceFunc：日志里只能有一次 seal。这只说明夹具
+		// 的包装方式，不说明生产接线（生产里的包装在 vertex.go 内，本层观察不到）。
+		tr = &vertexSealTransport{respond: func(req *http.Request) *http.Response {
+			if req.URL.Query().Get("pageToken") != "" {
+				return jsonResponse(req, http.StatusOK, `{"items":[{"name":"img/output/predictions-1.jsonl"}]}`)
+			}
+			return jsonResponse(req, http.StatusOK, `{"items":[{"name":"img/output/predictions-0.jsonl"}],"nextPageToken":"p2"}`)
+		}}
+		provider = &vertexProvider{client: &http.Client{Transport: tr}, tokenCache: map[string]cachedVertexToken{}}
+		seal, sealCount = sealSpy(tr, true)
+		objects, err := provider.listGCSObjects(t.Context(), provider.client, settings, "tok", "img/output", seal)
+		if err != nil || len(objects) != 2 {
+			t.Fatalf("listGCSObjects: objects=%v err=%v", objects, err)
+		}
+		want = "seal | hop GET " + listPath + " | hop GET " + listPath
+		if got := strings.Join(tr.events(), " | "); got != want {
+			t.Fatalf("list events = %q, want %q (the fixture wrapped the callback in sync.OnceFunc)", got, want)
+		}
+		if sealCount() != 1 {
+			t.Fatalf("the fixture-wrapped callback ran %d times, want exactly 1", sealCount())
+		}
+	})
+
+	// 首跳 400 对照：冷缓存只有换 token 的 POST，热缓存只有列表 GET；两例各用独立渠道号。
+	// RPM=1 只表明「退出时票没被退回」，推不出封口在 Do 之前或只封一次。
+	for _, tc := range []struct {
+		name     string
+		warm     bool
+		wantHops string
+	}{
+		{name: "a cold cache puts the token post on the wire", wantHops: "POST /token"},
+		{name: "a hot cache puts the list get on the wire", warm: true, wantHops: "GET " + listPath},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tr := &vertexSealTransport{respond: func(req *http.Request) *http.Response {
+				return jsonResponse(req, http.StatusBadRequest, `{}`)
+			}}
+			channelID := nextVertexSealChannelID()
+			provider := &vertexProvider{client: &http.Client{Transport: tr}, tokenCache: map[string]cachedVertexToken{}}
+			if tc.warm {
+				// 热缓存：token 还在有效期内，换 token 那一跳不发生，首跳就是列表。
+				provider.tokenCache["svc@proj.iam.gserviceaccount.com|"+vertexScope] = cachedVertexToken{
+					token:     "cached-token",
+					expiresAt: time.Now().Add(time.Hour),
+				}
+			}
+			channel := ChannelContext{
+				ChannelID: channelID, RPMLimit: 1, GCSBucket: bucket, BaseURL: baseURL,
+				APIKey: accountJSON(t, testPrivateKeyPEM(t)),
+			}
+			if _, err := provider.OpenResult(t.Context(), ResultRequest{
+				Channel:   channel,
+				OutputRef: "gs://" + bucket + "/imgbatch_1/output/",
+			}); err == nil {
+				t.Fatal("a 400 on the first hop must surface as an error")
+			}
+			if got := strings.Join(tr.events(), " | "); got != "hop "+tc.wantHops {
+				t.Fatalf("upstream hops = %q, want %q", got, "hop "+tc.wantHops)
+			}
+			// 可观测事实：退出时票仍占着 RPM 窗口（没被退），并发位已归还。
+			if rpm := balancer.ChannelGateCurrentRPM(channelID); rpm != 1 {
+				t.Fatalf("channel rpm = %d, want 1 (the ticket was not refunded on exit)", rpm)
+			}
+			if !balancer.ChannelGateHasRoom(channelID, 1, 0, 0) {
+				t.Fatal("the OpenResult ticket was not returned to the channel")
+			}
+		})
+	}
+
+	// 本地判死：一次出站都不许有。零出站 + RPM 留 0 只能说「退出时票没占名额」，
+	// 区分不了「先占票后退款」与「从未占票」——不要当成退款的独立证据。
+	t.Run("local refusals never leave the process", func(t *testing.T) {
+		for _, tc := range []struct {
+			name       string
+			outputRef  string
+			privateKey string
+		}{
+			{name: "an illegal uri", outputRef: "https://example.com/x"},
+			{name: "a foreign bucket", outputRef: "gs://someone-else/output/"},
+			// 合法 URI + 非空坏 PEM：本地校验都能过（说明后续是签名阶段失败的），
+			// 但本子例不断言它曾占票——理由同上。
+			{name: "a bad private key", outputRef: "gs://" + bucket + "/imgbatch_1/output/", privateKey: "not-a-pem"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				tr := &vertexSealTransport{respond: func(req *http.Request) *http.Response {
+					return jsonResponse(req, http.StatusBadRequest, `{}`)
+				}}
+				channelID := nextVertexSealChannelID()
+				key := tc.privateKey
+				if key == "" {
+					key = testPrivateKeyPEM(t)
+				}
+				provider := &vertexProvider{client: &http.Client{Transport: tr}, tokenCache: map[string]cachedVertexToken{}}
+				channel := ChannelContext{
+					ChannelID: channelID, RPMLimit: 1, GCSBucket: bucket, BaseURL: baseURL,
+					APIKey: accountJSON(t, key),
+				}
+				_, err := provider.OpenResult(t.Context(), ResultRequest{Channel: channel, OutputRef: tc.outputRef})
+				if err == nil {
+					t.Fatalf("OpenResult(%q) must fail locally", tc.outputRef)
+				}
+				if tc.privateKey != "" && !errors.Is(err, ErrProviderNotConfigured) {
+					t.Fatalf("bad private key error = %v, want it to wrap ErrProviderNotConfigured", err)
+				}
+				if got := tr.events(); len(got) != 0 {
+					t.Fatalf("a locally refused read reached the wire: %v", got)
+				}
+				if rpm := balancer.ChannelGateCurrentRPM(channelID); rpm != 0 {
+					t.Fatalf("channel rpm = %d, want 0", rpm)
+				}
+				if !balancer.ChannelGateHasRoom(channelID, 1, 0, 0) {
+					t.Fatal("a locally refused read did not return its concurrency slot")
+				}
+			})
+		}
+	})
 }
 
 func TestVertexModelResourceVariants(t *testing.T) {
