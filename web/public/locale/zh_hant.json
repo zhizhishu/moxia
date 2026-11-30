@@ -2833,6 +2833,7 @@
   },
   "userLimits": {
     "title": "週期限制",
+    "tabLabel": "用量限制",
     "notConfigured": "此使用者尚未設定週期限制。請求不受這些上限檢查，仍按原有餘額或日卡路徑計費。",
     "enabled": "週期限制已啟用",
     "disabled": "週期限制已停用",

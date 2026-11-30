@@ -2833,6 +2833,7 @@
   },
   "userLimits": {
     "title": "周期限制",
+    "tabLabel": "用量限制",
     "notConfigured": "此用户尚未设置周期限制。请求不受这些上限检查，仍按原有余额或日卡路径计费。",
     "enabled": "周期限制已启用",
     "disabled": "周期限制已停用",
