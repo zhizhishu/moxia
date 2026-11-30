@@ -16,7 +16,7 @@ import type { AuditProbeResult } from '@/api/endpoints/model-audit';
  *   fingerprint_probability_scope / fingerprint_probability / fingerprint_error /
  *   fingerprint_candidates[{model,display_name,family,family_name,score,probability}]（全部候选）/
  *   fingerprint_model_count / fingerprint_prompt_mode / fingerprint_model_like /
- *   fingerprint_samples[{index,parsed,minimum,expected,accepted,anomalous,language}] /
+ *   fingerprint_samples[{index,parsed,minimum,expected,accepted,anomalous,language,reason}] /
  *   fingerprint_anomalous_samples / fingerprint_low_confidence / fingerprint_neighbors /
  *   fingerprint_declared_model / fingerprint_declared_rank / fingerprint_declared_probability
  *
@@ -41,6 +41,8 @@ export type FingerprintSample = {
     anomalous: boolean;
     /** 这道题用的语言（人话名）。 */
     language: string;
+    /** 这道题为什么没被采用（后端的逐题原因）；正常回答或旧报告为空串。 */
+    reason: string;
 };
 
 export type FingerprintCandidate = {
@@ -152,6 +154,8 @@ function readSamples(value: unknown): FingerprintSample[] {
             accepted: entry.accepted === true,
             anomalous: entry.anomalous === true,
             language: asString(entry.language),
+            // 旧报告没有这一位：asString 退化成空串，逐题行回退旧提示，绝不当成"没问题"。
+            reason: asString(entry.reason),
         };
         const expected = asNumber(entry.expected);
         if (expected !== undefined && expected > 0) sample.expected = expected;

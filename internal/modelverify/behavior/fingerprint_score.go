@@ -63,6 +63,25 @@ func fingerprintFindings(res Result, requestedModel string) []Finding {
 		return nil
 	}
 
+	// 「上游开着思考，把输出额度吃光」是用户能照着动手的一件事（去关这个渠道的思考），
+	// 所以直接沿用探针层写好的完整原因：匹配用 reason，Title 也用同一个 reason，
+	// 不再重拼——后半句可能还带着这轮的补充解释（只够排一条名 / 形态不像模型手写）。
+	// 措辞唯一出处是 fingerprint/analyze.go 的 thinkingBudgetConclusion（本包读不到私有常量）。
+	const budgetConclusion = "上游开着思考，把输出额度吃光，指纹无法判断；请确认该渠道能关思考"
+	reason := analysis.Reason
+	// 有排名有置信度的结论不走这条：那种结论的 reason 是校准口径说明，不是"查不出的原因"。
+	if analysis.Decision != fingerprint.DecisionScorable {
+		// 精确命中与"命中后再追加「；说明」"两支都必须在这个守卫之内。
+		if reason == budgetConclusion || strings.HasPrefix(reason, budgetConclusion+"；") {
+			return []Finding{{
+				Probe:    ProbeFingerprint,
+				Severity: SeverityLow,
+				Score:    0,
+				Title:    reason,
+			}}
+		}
+	}
+
 	switch analysis.Decision {
 	case fingerprint.DecisionUnscorable:
 		return []Finding{{

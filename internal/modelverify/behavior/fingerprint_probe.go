@@ -117,9 +117,23 @@ func runFingerprint(ctx context.Context, s modelverify.Sender, targetModel strin
 			res.Err = fmt.Errorf("第 %d 题请求失败: %w", len(outputs)+1, askErr)
 			return res
 		}
+		// 只认可见正文：Content 若是从 reasoning_content 回落的，正文其实是空
+		// ——思维链里挑的数不是「凭第一反应取值」的样本，不能进分布比对。交给
+		// 判定层当空回答：解析数为 0、不采信。
+		//
+		// 结束原因与思考用量一并带回：判定层要靠它们把「模型拒答」与「上游无视
+		// 关思考、推理把 4096 输出额度吃光」分开。后者只报一句「证据不足」时，
+		// 用户看不出原因，也就想不到去关思考。
+		text := resp.Content
+		if resp.ContentFromReasoning {
+			text = ""
+		}
 		outputs = append(outputs, fingerprint.Output{
-			Text:          resp.Content,
-			ExpectedCount: challenge.ExpectedCount,
+			Text:                 text,
+			ExpectedCount:        challenge.ExpectedCount,
+			FinishReason:         resp.FinishReason,
+			ContentFromReasoning: resp.ContentFromReasoning,
+			ReasoningTokens:      resp.Usage.Reasoning,
 		})
 		challengeIDs = append(challengeIDs, challenge.CHALLENGEID)
 		res.Data[fmt.Sprintf("challenge_%d", len(outputs))] = map[string]any{
@@ -128,7 +142,7 @@ func runFingerprint(ctx context.Context, s modelverify.Sender, targetModel strin
 			"expected_count": challenge.ExpectedCount,
 			"language":       challenge.Language,
 			"finish_reason":  resp.FinishReason,
-			"content_len":    len(resp.Content),
+			"content_len":    len(text),
 		}
 	}
 
@@ -181,6 +195,16 @@ func runFingerprint(ctx context.Context, s modelverify.Sender, targetModel strin
 	res.Data["fingerprint_probability_scope"] = analysis.ProbabilityNote
 	res.Data["fingerprint_model_count"] = analysis.ModelCount
 	res.Data["fingerprint_samples"] = fingerprintSamples(analysis, challenges)
+	// 逐题把「这题为什么没用上」写回题目小卡：只给一句总结时用户分不清是哪一题
+	// 出的问题。只有真拿到原因才写键，正常题不写 reason: ""。
+	for _, d := range analysis.Diagnostics {
+		if d.Reason == "" {
+			continue
+		}
+		if card, ok := res.Data[fmt.Sprintf("challenge_%d", d.Index+1)].(map[string]any); ok {
+			card["reason"] = d.Reason
+		}
+	}
 	if analysis.Sequence != nil {
 		// 结果页只说"像模型手写 / 像脚本生成"；原始数值留在证据里备查。
 		res.Data["fingerprint_model_like"] = analysis.Sequence.ModelLike
@@ -253,6 +277,9 @@ func fingerprintSamples(analysis *fingerprint.Analysis, challenges []fingerprint
 			"minimum":   d.MinimumNumbers,
 			"accepted":  d.Accepted,
 			"anomalous": d.Anomalous,
+		}
+		if d.Reason != "" {
+			item["reason"] = d.Reason
 		}
 		if d.Index < len(challenges) {
 			item["expected"] = challenges[d.Index].ExpectedCount

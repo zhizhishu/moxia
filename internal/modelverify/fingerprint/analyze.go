@@ -4,12 +4,23 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strings"
 )
 
-// Output 是一条回答（原文 + 期望数量）。
+// Output 是一条回答（原文 + 期望数量 + 结束原因/思考用量）。
 type Output struct {
 	Text          string
 	ExpectedCount int
+	// FinishReason 是上游给的结束原因（stop / length ...）。
+	// length 且正文没有可用内容时，样本无效的原因是"输出额度被吃光"，
+	// 不是模型拒答——这两种情况对用户的含义完全不同。
+	FinishReason string
+	// ContentFromReasoning 标记 Text 原本是从 reasoning_content 回落的：
+	// 回落的正文不是"凭第一反应取值"的样本（探针层已把 Text 清空），
+	// 判定层据此解释这条为什么没用上。
+	ContentFromReasoning bool
+	// ReasoningTokens 是上游自报的思考用量（上游没报为 0）。
+	ReasoningTokens int
 }
 
 // Diagnostic 是每条回答的解析体检，用于向用户解释"为什么这条没用上"。
@@ -22,6 +33,9 @@ type Diagnostic struct {
 	MinimumValue int `json:"minimum_value"`
 	// Anomalous：有效整数全都 ≥ 200，分布异常，这条样本不可靠。
 	Anomalous bool `json:"anomalous"`
+	// Reason 是这条回答没用上的直接原因（空表示按常规解析口径判定）。
+	// 只在有专门结论时填，例如思考把输出额度吃光。
+	Reason string `json:"reason,omitempty"`
 }
 
 // Candidate 是一个候选模型的排名结果。
@@ -45,6 +59,19 @@ const (
 	// DecisionNotModel 序列形态不像模型手写（像脚本生成、排序或打乱），不给排名。
 	// 这是"证据不足"，不是"造假"：形态筛选不能证明数字的来源。
 	DecisionNotModel = "not_model"
+)
+
+// 判定原因文案。
+//
+// 有些模型（GLM / DeepSeek 等）默认开着思考，探针虽然要求关思考，上游也可能
+// 直接无视。推理把单题 4096 的输出额度用完后，正文要么是空的、要么被 length
+// 截断——这类样本的分布本来就不可比。以前这种情况只报一句"证据不足"，用户
+// 看不出原因，也就想不到"去把这个渠道的思考关掉"，所以判定层要分开说。
+const (
+	// thinkingBudgetSample 是单题层面的原因：这题的输出额度被思考吃光了。
+	thinkingBudgetSample = "思考吃光输出额度"
+	// thinkingBudgetConclusion 是全部或多数题都因此无效时的结论：能做的是去关思考。
+	thinkingBudgetConclusion = "上游开着思考，把输出额度吃光，指纹无法判断；请确认该渠道能关思考"
 )
 
 // Analysis 是一次指纹检测的完整结论。
@@ -84,6 +111,16 @@ func minimumAccepted(expected int) int {
 	return floor
 }
 
+// withBudgetConclusion 把"上游开着思考把额度吃光"这句提示放在结论最前面，后面
+// 接这条分支自己的解释。两句都得留：提示告诉用户下一步能做什么（去关思考），
+// 解释说明这次到底卡在哪一步（形态不像模型手写 / 只够排一条名）。
+func withBudgetConclusion(explanation string) string {
+	if explanation == "" {
+		return thinkingBudgetConclusion
+	}
+	return thinkingBudgetConclusion + "；" + explanation
+}
+
 // Analyze 执行完整推理：解析 → 校验 → 排名 → 校准 → 出结论。
 func Analyze(outputs []Output) (*Analysis, error) {
 	det, err := LoadDetector()
@@ -111,9 +148,19 @@ func Analyze(outputs []Output) (*Analysis, error) {
 	parsed := make([]([]int), len(outputs))
 	diagnostics := make([]Diagnostic, len(outputs))
 	usable := make([][]int, 0, len(outputs))
+	budgetHits := 0
 	for i, o := range outputs {
-		nums := ParseNumbers(o.Text)
 		minimum := minimumAccepted(o.ExpectedCount)
+		// 命中条件三条之一：到了输出上限，且（正文空 / 正文来自思维链回落 /
+		// 上游报了思考用量）。这时正文要么是空的、要么是半截，分布不可比，
+		// 解析没有意义；记下原因后跳过——题号与最低整数数保留，供小卡展示。
+		if o.FinishReason == "length" && (strings.TrimSpace(o.Text) == "" ||
+			o.ContentFromReasoning || o.ReasoningTokens > 0) {
+			diagnostics[i] = Diagnostic{Index: i, MinimumNumbers: minimum, Reason: thinkingBudgetSample}
+			budgetHits++
+			continue
+		}
+		nums := ParseNumbers(o.Text)
 		accepted := len(nums) >= minimum
 		parsed[i] = nums
 		diagnostics[i] = Diagnostic{
@@ -143,9 +190,17 @@ func Analyze(outputs []Output) (*Analysis, error) {
 		}
 	}
 
+	// 多数题都是"思考吃光输出额度"：这是用户能动手改的一件事（去关思考），
+	// 必须写进结论，不能让它沉成一句笼统的"证据不足"。
+	budgetExhausted := budgetHits*2 > len(outputs)
+
 	if len(usable) == 0 {
 		base.Decision = DecisionUnscorable
 		base.Reason = "没有一条回答含足够多的合法整数，无法比对"
+		if budgetExhausted {
+			// 全部题都是被思考吃光的，"整数不够"只是症状，换成能照着做的提示。
+			base.Reason = thinkingBudgetConclusion
+		}
 		return base, nil
 	}
 
@@ -156,6 +211,12 @@ func Analyze(outputs []Output) (*Analysis, error) {
 	if !shape.ModelLike {
 		base.Decision = DecisionNotModel
 		base.Reason = "回答不像模型手写：相邻数字的变化方式更像脚本生成、排序或打乱过的数字，未生成排名"
+		if budgetExhausted {
+			// 多数题其实是被思考吃光了额度，形态把关只来得及看剩下的那条。
+			// 判定仍是 not_model、仍不给排名，但结论要先给关思考提示、再补
+			// 形态解释：只说"不像模型手写"，用户会以为这就是模型的原样回答。
+			base.Reason = withBudgetConclusion(base.Reason)
+		}
 		return base, nil
 	}
 
@@ -206,6 +267,10 @@ func Analyze(outputs []Output) (*Analysis, error) {
 		base.Decision = DecisionPartial
 		if len(usable) < 3 {
 			base.Reason = fmt.Sprintf("只有 %d 条有效回答，给出的是排名而非置信度", len(usable))
+			if budgetExhausted {
+				// 排名照给、置信度照旧不给；"为什么只剩一条"要说出来。
+				base.Reason = withBudgetConclusion(base.Reason)
+			}
 		} else {
 			base.Reason = "校准参数与当前检测器不匹配，只给排名不给置信度"
 		}
