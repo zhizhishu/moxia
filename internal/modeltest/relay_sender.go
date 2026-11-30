@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -71,6 +72,18 @@ type RelaySender struct {
 	// creativeThinking：鹈鹕（creative）专用——按真实 CLI 默认给请求带上思考
 	// 配置（fix-1127 返工第 10 条）。只作用于 creative，其他检测题不设。
 	creativeThinking bool
+	// lastThinkingOffRejected：上一次 Send 是否因「关思考字段被上游拒收」去掉注入
+	// 重发过（腾讯 relay_audit.py 口径：带关推理参数，遇 400 去掉重试一次）。
+	// 只做观测/归因——重试后的结果本身就是本次发送的结论，不再改写返回值。
+	// 用 atomic 是因为同一个 sender 可能被并发调用（hlwy 采样），写入以最后一次
+	// 落定为准，读侧永远拿到一个完整的 bool。
+	lastThinkingOffRejected atomic.Bool
+}
+
+// LastThinkingOffRejected 报告上一次 Send 是否发生过「关思考被拒 → 去掉重发」，
+// 供上层在检测报告里说明本次请求体做过降级（只读，不改变发送行为）。
+func (s *RelaySender) LastThinkingOffRejected() bool {
+	return s.lastThinkingOffRejected.Load()
 }
 
 // SetSuppressRelayLog 让之后每次 Send 都不落逐请求转发日志行（汇总行由调用方
@@ -351,12 +364,26 @@ type relayRequestSpec struct {
 	method string
 	path   string
 	body   []byte
+	// injectedThinkingOff 表示本次请求体确实写入了「关思考」字段（Chat 的
+	// reasoning_effort=none / Responses 的 reasoning.effort=none / Anthropic 的
+	// thinking.type=disabled）。只有为真，Send 才会在「上游说不认识这个参数」的
+	// 400 上把它去掉重发一次。creative 的 medium 是**开**思考，不算。
+	injectedThinkingOff bool
 }
 
 // buildRelayRequest 按入站协议渲染请求体。stream 一律 false：内部调用方要的是
 // 整段回复，relay 出站侧若对该渠道强制流式（Anthropic 场景）会自行聚合成一个
 // 完整 JSON 再写给客户端——这正是普通客户端非流式调用的同款行为。
+//
+// 默认带「关思考」字段；sendWithRelayHandler 在被上游以「不认识该参数」拒收后，
+// 会用 buildRelayRequestWithThinkingOff(ask, false) 去掉它们重发一次。
 func (s *RelaySender) buildRelayRequest(ask modelverify.Ask) (relayRequestSpec, error) {
+	return s.buildRelayRequestWithThinkingOff(ask, true)
+}
+
+// buildRelayRequestWithThinkingOff 是 buildRelayRequest 的本体：injectOff=false
+// 时一个关思考字段都不写，其余形状（model/messages/预算/stream）与 true 完全一致。
+func (s *RelaySender) buildRelayRequestWithThinkingOff(ask modelverify.Ask, injectOff bool) (relayRequestSpec, error) {
 	prompt := strings.TrimSpace(ask.Prompt)
 	if len(ask.Turns) == 0 && prompt == "" {
 		return relayRequestSpec{}, fmt.Errorf("探针题目为空")
@@ -376,6 +403,7 @@ func (s *RelaySender) buildRelayRequest(ask modelverify.Ask) (relayRequestSpec, 
 	}
 	var spec relayRequestSpec
 	var err error
+	var injectedThinkingOff bool
 	switch s.inboundType {
 	case inbound.InboundTypeOpenAIChat:
 		body := map[string]any{"model": model, "stream": false}
@@ -401,7 +429,7 @@ func (s *RelaySender) buildRelayRequest(ask modelverify.Ask) (relayRequestSpec, 
 		}
 		if s.creativeThinking {
 			body["reasoning_effort"] = "medium"
-		} else if probeChatGLMLeg(model, thinkingModel) || (!ask.Thinking && probeDeepSeekThinkingSwitchModel(thinkingModel)) {
+		} else if injectOff && (probeChatGLMLeg(model, thinkingModel) || (!ask.Thinking && probeDeepSeekThinkingSwitchModel(thinkingModel))) {
 			// leg 1 = 既有 GLM/z.ai 判定，无映射时原样保留（含 zai/glm 与 claude
 			// 交叉命名的历史行为，也没有 ask.Thinking 守卫——改它就是回归）；有映射时
 			// 先把末段 Claude 与常开思考型号排掉（见 probeChatGLMLeg：别名→
@@ -420,6 +448,7 @@ func (s *RelaySender) buildRelayRequest(ask modelverify.Ask) (relayRequestSpec, 
 			// 入站体不自己塞 thinking，保持 chat 形状与真实客户端一致。只影响检测
 			// 链路：真实 relay 请求不经过这个构造器。
 			body["reasoning_effort"] = "none"
+			injectedThinkingOff = true
 		}
 		spec = relayRequestSpec{method: http.MethodPost, path: "/v1/chat/completions"}
 		spec.body, err = json.Marshal(body)
@@ -442,7 +471,7 @@ func (s *RelaySender) buildRelayRequest(ask modelverify.Ask) (relayRequestSpec, 
 		}
 		if s.creativeThinking {
 			body["reasoning"] = map[string]any{"effort": "medium"}
-		} else if !ask.Thinking && probeDisableThinkingModel(thinkingModel) {
+		} else if injectOff && !ask.Thinking && probeDisableThinkingModel(thinkingModel) {
 			// 同 Chat 分支：非 Claude 的默认开思考型号显式压灭思考意图。
 			// 落地看出站协议：
 			//   - Responses 同协议出站：原样写成 reasoning.effort，不做 thinking
@@ -451,6 +480,7 @@ func (s *RelaySender) buildRelayRequest(ask modelverify.Ask) (relayRequestSpec, 
 			//     thinking:{"type":"disabled"} + reasoning_effort:"none"
 			//     （chat.go:605-609），GLM 由 applyGLMThinking 转（:855-878）。
 			body["reasoning"] = map[string]any{"effort": "none"}
+			injectedThinkingOff = true
 		}
 		spec = relayRequestSpec{method: http.MethodPost, path: "/v1/responses"}
 		spec.body, err = json.Marshal(body)
@@ -467,7 +497,7 @@ func (s *RelaySender) buildRelayRequest(ask modelverify.Ask) (relayRequestSpec, 
 			// 真 claude 客户端开思考都带预算；1024 是出站护栏认可的最小值
 			// （budget floor），足够签名探针采到 thinking 块。
 			body["thinking"] = map[string]any{"type": "enabled", "budget_tokens": 1024}
-		} else if !s.creativeThinking && probeDisableThinkingModel(thinkingModel) {
+		} else if injectOff && !s.creativeThinking && probeDisableThinkingModel(thinkingModel) {
 			// Claude 以外的默认开思考型号（GLM/z.ai、DeepSeek v4/flash）：
 			// Anthropic 协议上的「关」就是 thinking:{"type":"disabled"}（不带预算，
 			// 否则是非法 enabled）。落地按端点/协议分三种，别一概而论：
@@ -484,6 +514,7 @@ func (s *RelaySender) buildRelayRequest(ask modelverify.Ask) (relayRequestSpec, 
 			//     关思考（关思考只在同协议 Anthropic 出站成立）。
 			// Claude 型号已在 probeDisableThinkingModel 里排除，行为不变。
 			body["thinking"] = map[string]any{"type": "disabled"}
+			injectedThinkingOff = true
 		}
 		messages := make([]any, 0, max(1, len(ask.Turns)))
 		if len(ask.Turns) > 0 {
@@ -551,6 +582,7 @@ func (s *RelaySender) buildRelayRequest(ask modelverify.Ask) (relayRequestSpec, 
 	default:
 		return spec, fmt.Errorf("relay 检测不支持入站类型 %d", s.inboundType)
 	}
+	spec.injectedThinkingOff = injectedThinkingOff
 	return spec, nil
 }
 
@@ -642,66 +674,110 @@ func waitChannelGateRoom(ctx context.Context, wait time.Duration, canceled func(
 
 // Send 经 relay 链路发一次题，返回 (HTTP 状态码, 最终内部响应, 错误)。
 //
-// 成功判定：relay 把最终内部响应回写在 gin context 上（relay.InternalPinnedResponse），
+// 成功判定：relay 把最终内部响应回写在 gin context 上（relay.InternalTestResponse），
 // 且合成响应的状态码是 2xx。失败时错误带状态码（modelverify.UpstreamStatusError），
 // 便于判定层区分「上游明确拒收」与「没跑成」。
+//
+// 关思考降级（腾讯 relay_audit.py 口径「带关推理参数，遇 400 去掉重试一次」）：
+// 见 sendWithRelayHandler。
 func (s *RelaySender) Send(ctx context.Context, ask modelverify.Ask) (int, *transformermodel.InternalLLMResponse, error) {
-	spec, err := s.buildRelayRequest(ask)
-	if err != nil {
-		return 0, nil, err
-	}
-	recorder := httptest.NewRecorder()
-	ginCtx, _ := gin.CreateTestContext(recorder)
-	httpReq := httptest.NewRequest(spec.method, spec.path, bytes.NewReader(spec.body))
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("User-Agent", relayInternalUserAgent)
-	reqCtx := ctx
-	if s.inboundType == inbound.InboundTypeGemini {
-		// gemini 入站的 model/stream 来自 URL 动作而非请求体（与 handlers/gemini.go
-		// 同一口径），必须在请求上下文里带过去。
-		reqCtx = geminiInbound.WithRequestOptions(ctx, s.requestModel, false)
-	}
-	httpReq = httpReq.WithContext(reqCtx)
-	ginCtx.Request = httpReq
+	return s.sendWithRelayHandler(ctx, ask, func(c *gin.Context) *transformermodel.InternalLLMResponse {
+		relay.HandlerForChannelTest(s.inboundType, c, s.channel)
+		return relay.InternalTestResponse(c)
+	})
+}
 
-	// 身份全零值：没有任何 API Key/用户。统计与 last_used 的 op 层函数对零 id
-	// 本来就是空操作；user_role 给 admin 只是让身份语义自洽（测试入口在 relay
-	// 里已整段跳过提示词注入，与角色无关）。
-	if s.suppressRelayLog {
-		relay.MarkSuppressInternalTestRelayLog(ginCtx)
-	}
-	ginCtx.Set("api_key_id", 0)
-	ginCtx.Set("user_id", 0)
-	ginCtx.Set("user_role", string(dbmodel.UserRoleAdmin))
-	ginCtx.Set("request_ip", "127.0.0.1")
-	ginCtx.Set("supported_models", "")
+// sendWithRelayHandler 是 Send 的本体：handle 决定这一跳怎么送进 relay 链路并把
+// 最终内部响应交回来（生产是 HandlerForChannelTest + InternalTestResponse，测试
+// 可换成记录请求体的假处理器）。
+//
+// 只在这一种情况下重发：本次确实注入了关思考字段（spec.injectedThinkingOff）、
+// 上游状态码恰为 400、且响应体文案在说这几个参数不认识（thinkingOffRejected）——
+// 此时去掉注入重发**一次**，以第二次结果为准。判据取响应体而非管理端明细：拒参时
+// 上游原话通常原样出现在 4xx 体里；文案被打码到没有关键词就宁可不重试，别凭猜测
+// 多发一次请求。是否降级过记在 lastThinkingOffRejected 上（LastThinkingOffRejected），
+// 每次 Send 都会重算（没重试即复位为 false）。每次尝试都新建请求与 recorder，
+// 上下文/身份与单发时一模一样；只重试一次，其他情况（无关 400、422/429/5xx、
+// 本来就没注入的 Claude 型号等）一律不重试。
+func (s *RelaySender) sendWithRelayHandler(ctx context.Context, ask modelverify.Ask, handle func(*gin.Context) *transformermodel.InternalLLMResponse) (int, *transformermodel.InternalLLMResponse, error) {
+	rejected := false
+	defer func() { s.lastThinkingOffRejected.Store(rejected) }()
+	for injectOff := true; ; injectOff = false {
+		spec, err := s.buildRelayRequestWithThinkingOff(ask, injectOff)
+		if err != nil {
+			return 0, nil, err
+		}
+		recorder := httptest.NewRecorder()
+		ginCtx, _ := gin.CreateTestContext(recorder)
+		httpReq := httptest.NewRequest(spec.method, spec.path, bytes.NewReader(spec.body))
+		httpReq.Header.Set("Content-Type", "application/json")
+		httpReq.Header.Set("User-Agent", relayInternalUserAgent)
+		reqCtx := ctx
+		if s.inboundType == inbound.InboundTypeGemini {
+			// gemini 入站的 model/stream 来自 URL 动作而非请求体（与 handlers/gemini.go
+			// 同一口径），必须在请求上下文里带过去。
+			reqCtx = geminiInbound.WithRequestOptions(ctx, s.requestModel, false)
+		}
+		httpReq = httpReq.WithContext(reqCtx)
+		ginCtx.Request = httpReq
 
-	relay.HandlerForChannelTest(s.inboundType, ginCtx, s.channel)
+		// 身份全零值：没有任何 API Key/用户。统计与 last_used 的 op 层函数对零 id
+		// 本来就是空操作；user_role 给 admin 只是让身份语义自洽（测试入口在 relay
+		// 里已整段跳过提示词注入，与角色无关）。
+		if s.suppressRelayLog {
+			relay.MarkSuppressInternalTestRelayLog(ginCtx)
+		}
+		ginCtx.Set("api_key_id", 0)
+		ginCtx.Set("user_id", 0)
+		ginCtx.Set("user_role", string(dbmodel.UserRoleAdmin))
+		ginCtx.Set("request_ip", "127.0.0.1")
+		ginCtx.Set("supported_models", "")
 
-	status := recorder.Code
-	parsed := relay.InternalTestResponse(ginCtx)
-	if status >= 400 || parsed == nil {
+		parsed := handle(ginCtx)
+
+		status := recorder.Code
 		body := recorder.Body.Bytes()
-		// 管理端明细优先：relay 写给客户端的响应体是 clientSafeUpstreamMessage
-		// 打码后的通用文案，管理员看不出上游为什么拒；测试入口把 auditErrorMessage
-		// 口径的原话（含 "upstream said: …"）回写在 gin context 里（Hark 11:48）。
-		message := relay.InternalTestError(ginCtx)
-		if message == "" {
-			message = relayErrorMessage(body)
+		if injectOff && spec.injectedThinkingOff && status == http.StatusBadRequest && thinkingOffRejected(relayErrorMessage(body)) {
+			// 上游不认关思考参数：去掉注入重发一次，以第二次结果为准。
+			rejected = true
+			continue
 		}
-		if message == "" {
-			message = fmt.Sprintf("relay 转发失败（HTTP %d）", status)
+		if status >= 400 || parsed == nil {
+			// 管理端明细优先：relay 写给客户端的响应体是 clientSafeUpstreamMessage
+			// 打码后的通用文案，管理员看不出上游为什么拒；测试入口把 auditErrorMessage
+			// 口径的原话（含 "upstream said: …"）回写在 gin context 里（Hark 11:48）。
+			message := relay.InternalTestError(ginCtx)
+			if message == "" {
+				message = relayErrorMessage(body)
+			}
+			if message == "" {
+				message = fmt.Sprintf("relay 转发失败（HTTP %d）", status)
+			}
+			// 本地渠道闸门终态（relay.go channelRateLimitedCode，一次都没发到上游）
+			// 必须与上游 429 分开归因：这是「渠道此刻满」，等名额空了再发即可，
+			// 不是上游拒收。判定靠响应体里我们自己的错误码——上游 429 的转发体
+			// 不会带这个字面量。
+			if status == http.StatusTooManyRequests && bytes.Contains(body, []byte("channel_rate_limited")) {
+				return status, nil, &modelverify.UpstreamStatusError{Status: status, Err: ErrChannelGateBusy}
+			}
+			return status, nil, &modelverify.UpstreamStatusError{Status: status, Err: errors.New(message)}
 		}
-		// 本地渠道闸门终态（relay.go channelRateLimitedCode，一次都没发到上游）
-		// 必须与上游 429 分开归因：这是「渠道此刻满」，等名额空了再发即可，
-		// 不是上游拒收。判定靠响应体里我们自己的错误码——上游 429 的转发体
-		// 不会带这个字面量。
-		if status == http.StatusTooManyRequests && bytes.Contains(body, []byte("channel_rate_limited")) {
-			return status, nil, &modelverify.UpstreamStatusError{Status: status, Err: ErrChannelGateBusy}
-		}
-		return status, nil, &modelverify.UpstreamStatusError{Status: status, Err: errors.New(message)}
+		return status, parsed, nil
 	}
-	return status, parsed, nil
+}
+
+// thinkingOffRejected 判定上游 400 文案是不是在拒绝「关思考」参数（小写后含
+// reasoning / thinking / effort / unsupported / unknown parameter / unrecognized
+// 之一即算）。只认这几种拒参措辞：文案为空（被打码）或语义无关（invalid model、
+// 余额不足 …）都不重试——凭猜测重发会把一次真实失败写成两次无谓请求。
+func thinkingOffRejected(message string) bool {
+	message = strings.ToLower(message)
+	for _, word := range []string{"reasoning", "thinking", "effort", "unsupported", "unknown parameter", "unrecognized"} {
+		if strings.Contains(message, word) {
+			return true
+		}
+	}
+	return false
 }
 
 // relayErrorMessage 从 relay 写给客户端的错误响应体里取人话错误（OpenAI / Anthropic /
