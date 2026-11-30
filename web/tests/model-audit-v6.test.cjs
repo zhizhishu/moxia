@@ -495,7 +495,9 @@ test('test tab: multi-model submit keeps one job per probe set, shows totals and
     assert.match(body, /定时体检/);
     assert.match(body, /日常监测/);
 
-    // 单模型：全面 3 项 = 1 + 2 + 3 = 6 次。
+    // 单模型：显式切到全面，3 项 = 1 + 2 + 3 = 6 次（默认快速不在此断言）。
+    findElement(tree, (n) => n.type === 'button' && squash(n).includes('全面')).props.onClick();
+    tree = runtime.render(ModelAudit, {});
     findElement(tree, (n) => n.type === 'MultiPicker').props.onChange(['claude-opus-5-5']);
     tree = runtime.render(ModelAudit, {});
     assert.match(squash(tree), /开始检测 · 1 个模型 · 约 6 次/);

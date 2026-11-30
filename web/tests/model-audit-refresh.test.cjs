@@ -584,7 +584,9 @@ test('Claude and non-Claude models submit the same three probes', () => {
     for (const model of ['claude-opus-4-8', 'grok-4.7', 'claudex-fake']) {
         const page = auditPage();
         page.setChannels([{ raw: { id: 1, name: 'c', enabled: true, type: 2, selected_models: [model] } }]);
-        const tree = page.render();
+        let tree = page.render();
+        findElement(tree, (n) => n.type === 'button' && text(n).includes('全面')).props.onClick();
+        tree = page.render();
         enqueueAndStart(tree, page);
         assert.deepEqual(page.enqueued[0]?.probes, ['liveness', 'token_delta', 'fingerprint'], model);
     }
@@ -779,6 +781,9 @@ test('every preset submits only the three live probes', () => {
         }
         if (step === 'quick') {
             findElement(tree, (n) => n.type === 'button' && text(n).includes('快速')).props.onClick();
+        }
+        if (step === 'full') {
+            findElement(tree, (n) => n.type === 'button' && text(n).includes('全面')).props.onClick();
         }
         tree = page.render();
         enqueueAndStart(tree, page);

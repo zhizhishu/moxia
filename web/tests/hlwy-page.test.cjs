@@ -499,10 +499,10 @@ test('the submit button quotes 3 requests for 快速 and 6 for 全面', () => {
     // 这里不比绝对个数，只看「换档位前后数量不变」。
     const buttonsBefore = submitButtons(tree).length;
     assert.ok(buttonsBefore >= 1, 'there is a submit action');
-    // 默认档是「全面」：1 + 2 + 3 = 6 次。
-    assert.match(squash(submitButton(tree)), /约 6 次/);
-    findElement(tree, (node) => node.type === 'button' && squash(node).includes('快速')).props.onClick();
-    tree = p.render();
+    // 默认档是「快速」：连通 1 + 差分 2 = 3 次；切「全面」再加指纹 3 次。
     assert.match(squash(submitButton(tree)), /约 3 次/);
+    findElement(tree, (node) => node.type === 'button' && squash(node).includes('全面')).props.onClick();
+    tree = p.render();
+    assert.match(squash(submitButton(tree)), /约 6 次/);
     assert.equal(submitButtons(tree).length, buttonsBefore, 'switching preset never adds or removes a submit button');
 });

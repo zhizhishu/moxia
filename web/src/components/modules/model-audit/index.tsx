@@ -516,7 +516,7 @@ export function ModelAudit() {
     const [channelId, setChannelId] = useState<number>(0);
     // 模型可以多选；空数组 = 默认用这个渠道的第一个模型。
     const [modelNames, setModelNames] = useState<string[]>([]);
-    const [preset, setPreset] = useState<AuditPreset>('full');
+    const [preset, setPreset] = useState<AuditPreset>('quick');
     // 自定义里勾的检查项（连通会自动带上，不用勾）。
     const [selected, setSelected] = useState<AuditProbeId[]>(['token_delta', 'fingerprint']);
     const [pageState, setPageState] = useState<PageState>('idle');
