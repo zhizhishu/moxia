@@ -670,10 +670,13 @@ func HlwyFinish(ctx context.Context, claim HlwyClaim, in HlwyFinishInput, now ti
 				duration = d.Milliseconds()
 			}
 		}
+		// verdict/score 跟着报告走：上面刚 RefreshHlwyVerdict 过，这两个值就是
+		// 本轮证据的结论。继续硬写 unknown/0，库里的列会和报告 JSON 各说各话
+		// （列表说「未判定」、详情说「正品」）。
 		upd := hlwyOwnedQuery(tx, claim, now, claim.Token).Updates(map[string]any{
 			"status":        status,
-			"verdict":       model.HlwyVerdictUnknown,
-			"score":         0,
+			"verdict":       rep.Verdict,
+			"score":         rep.Score,
 			"finding_n":     0,
 			"report":        token,
 			"error_msg":     errMsg,
@@ -1276,8 +1279,6 @@ func hlwyKnownString(v string) bool {
 func hlwyRefreshReport(rep *model.HlwyAuditReport, opts model.HlwyOptions) {
 	bc := &rep.BaselineComparison
 	rep.Kind = model.AuditKindHlwy
-	rep.Score = 0
-	rep.Verdict = model.HlwyVerdictUnknown
 	bc.SchemaVersion = numberdist.SchemaVersion
 	bc.AlgorithmVersion = numberdist.AlgorithmVer
 	bc.ValidCount = len(bc.RawNumbers)
@@ -1324,10 +1325,14 @@ func hlwyRefreshReport(rep *model.HlwyAuditReport, opts model.HlwyOptions) {
 	bc.Comparability = comparability
 	bc.ReasonCodes = codes
 	// 不可比的理由优先于“样本不够”：两者处置相反，写成 insufficient_samples
-	// 会让人以为多采几次就有分。
+	// 会让人以为多采几次就有分。已经停到证据作废的具体原因上时保留那个原因
+	// （compare_failed / prompt_mismatch……）——它不是「采样规则不同」。
 	if comparability == model.HlwyComparabilityIncompatible &&
 		(reason == "" || reason == "insufficient_samples") {
 		reason = model.HlwyReasonIncompatibleProtocol
+		if stop := strings.TrimSpace(bc.StopReason); hlwyInvalidatesEvidence(stop) {
+			reason = stop
+		}
 	}
 	bc.Scorable = model.HlwyScorable(bc.ValidCount, comparability)
 	if !bc.Scorable {
@@ -1341,7 +1346,9 @@ func hlwyRefreshReport(rep *model.HlwyAuditReport, opts model.HlwyOptions) {
 	bc.Reason = reason
 	bc.Matches = matches
 	bc.Sufficiency = model.HlwySufficiency(bc.ValidCount)
-	rep.Plain = model.HlwyPlainOf(*bc, bc.SelfCompare)
+	// 顶层 score/verdict/plain 一起从本轮证据复算（必须放在 Scorable/Matches/
+	// Sufficiency 都写完之后）：同名官方基准可比时才给判定，其余维持 0/unknown。
+	rep.RefreshHlwyVerdict()
 }
 
 // hlwyInitialReport 构造领取时的初始报告：计划已知、证据为空。
@@ -1482,6 +1489,10 @@ func hlwyReclaimExpiredResult(ctx context.Context, res model.ModelAuditResult, n
 			msg = "已取消；已采到的样本保留，取消不重跑"
 		}
 		report := cur.Report
+		// 判定与分数跟着报告走（与 HlwyFinish 同口径）：重算后的报告给了结论，
+		// 列里却留 unknown/0，列表与详情就会互相打脸。报告坏到不能解析时保留
+		// 原值——不拿一份「修正过」的结论覆盖它，也不凭猜测补一个。
+		verdict, score := cur.Verdict, cur.Score
 		if opts, oerr := model.ParseHlwyOptions(locked.OptionsJSON); oerr == nil {
 			if rep, rerr := model.ParseHlwyReport(cur.Report); rerr == nil {
 				// 报告里已经记下「本轮不可比」的原因时不得改写：回收只改变
@@ -1493,6 +1504,7 @@ func hlwyReclaimExpiredResult(ctx context.Context, res model.ModelAuditResult, n
 				hlwyRefreshReport(&rep, opts)
 				if enc, eerr := rep.Encode(); eerr == nil && rep.Validate() == nil {
 					report = enc
+					verdict, score = rep.Verdict, float64(rep.Score)
 				}
 			}
 		}
@@ -1503,6 +1515,8 @@ func hlwyReclaimExpiredResult(ctx context.Context, res model.ModelAuditResult, n
 			Where("next_retry_at IS NULL OR next_retry_at <= ?", at).
 			Updates(map[string]any{
 				"status":        status,
+				"verdict":       verdict,
+				"score":         score,
 				"report":        report,
 				"error_msg":     msg,
 				"next_retry_at": nil,

@@ -102,10 +102,16 @@ func HlwyRecompare(ctx context.Context, resultID int64, baselineID string) (mode
 	scorable := model.HlwyScorable(cmp.ValidCount, comparability)
 	matches := cmp.Matches
 	reason := cmp.Reason
-	// 不可比的理由优先于“样本不够”。
+	// 不可比的理由优先于“样本不够”。但报告里已经记下具体原因（题目变过、
+	// 算分坏过……）时必须保留它：统统改写成 incompatible_protocol，会把
+	// 「这一轮的证据作废了」误报成「基准的采样规则不同」——前者重采样也没用，
+	// 后者换个基准就行，处置完全相反。
 	if comparability == model.HlwyComparabilityIncompatible &&
 		(reason == "" || reason == "insufficient_samples") {
 		reason = model.HlwyReasonIncompatibleProtocol
+		if stop := strings.TrimSpace(bc.StopReason); hlwyInvalidatesEvidence(stop) {
+			reason = stop
+		}
 	}
 	if !scorable {
 		matches = nil
@@ -121,9 +127,6 @@ func HlwyRecompare(ctx context.Context, resultID int64, baselineID string) (mode
 	if out.UpstreamModel == "" {
 		out.UpstreamModel = res.UpstreamModel
 	}
-	out.Score = 0
-	out.Verdict = model.HlwyVerdictUnknown
-
 	obc := out.BaselineComparison
 	obc.SchemaVersion = numberdist.SchemaVersion
 	obc.AlgorithmVersion = numberdist.AlgorithmVer
@@ -140,7 +143,9 @@ func HlwyRecompare(ctx context.Context, resultID int64, baselineID string) (mode
 	obc.Sufficiency = model.HlwySufficiency(cmp.ValidCount)
 	obc.SelfCompare = selfCompare
 	out.BaselineComparison = obc
-	out.Plain = model.HlwyPlainOf(obc, selfCompare)
+	// 顶层 score/verdict/plain 一次算齐：与请求型号同名的官方内置基准可比时按
+	// hlwy 分档给结论，否则回到 0/unknown 并写明为什么没有判定。
+	out.RefreshHlwyVerdict()
 
 	// 交出去之前自校验一遍：任何字段被这次重算写坏，都在这里断掉，
 	// 而不是让界面拿到一份自相矛盾的报告。

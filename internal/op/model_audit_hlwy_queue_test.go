@@ -893,3 +893,132 @@ func TestHlwyDoesNotStealLatestChip(t *testing.T) {
 		t.Fatalf("卡片被 hlwy 对照顶掉了: job %d（期望 %d）", rows[0].JobID, plainJob.ID)
 	}
 }
+
+// hlwyOpOfficialSuffix 是「官方内置件」夹具的载荷哈希前 12 位：
+// numberdist.deriveID 用 hashHex(raw)[:12] 拼 id，所以 id 后缀必须与
+// payload_sha256 一致，否则它在报告层本来就不算合法内置件。
+const hlwyOpOfficialSuffix = "0123456789ab"
+
+// hlwyOpOfficialBaseline 组一份「同名 hlwy 官方内置」基准（形状照抄 embed/deriveID：
+// kind=builtin_hlwy、hlwy-builtin:<stem>@<hash12>、path=data/hlwy/<stem>.json）。
+func hlwyOpOfficialBaseline(t *testing.T, stem string, numbers []int) numberdist.Baseline {
+	t.Helper()
+	b := hlwyOpBaseline(t, "hlwy-builtin:"+stem+"@"+hlwyOpOfficialSuffix, "官方 "+stem, numbers)
+	b.PayloadSHA256 = hlwyOpOfficialSuffix + strings.Repeat("0", 52)
+	b.Source = numberdist.Source{
+		Kind:   numberdist.SourceBuiltin,
+		Repo:   "hlwy",
+		Commit: "7bddead107da09ddec459522df4b74eb0c7f8ac6",
+		Path:   "data/hlwy/" + stem + ".json",
+	}
+	return b
+}
+
+// TestHlwyFinishPersistsVerdictFromReport 守住终态写库的 verdict/score 就是报告
+// 里那两个值：库里列与报告 JSON 一旦各说各话，列表说「未判定」、详情说「正品」。
+func TestHlwyFinishPersistsVerdictFromReport(t *testing.T) {
+	ctx := setupAuditQueueTest(t)
+
+	t.Run("official_baseline", func(t *testing.T) {
+		// 同型号的官方内置基准 + 样本够 ⇒ 报告必须给出判定，终态行也得跟着它走。
+		official := hlwyOpOfficialBaseline(t, "test-model", hlwyOpNumbers(100, 66))
+		opts := hlwyOpOptionsFor(t, official.ID, official)
+		rep := hlwyOpReport(t, hlwyReportSpec{
+			Numbers:   hlwyOpNumbers(100, 67),
+			Planned:   model.HlwyDefaultSamples,
+			Execution: model.HlwyExecutionComplete,
+			Chosen:    official,
+		})
+		res, claim := hlwyQueueSeedRunning(t, opts, rep)
+
+		if err := HlwyFinish(ctx, claim, HlwyFinishInput{
+			Execution: model.HlwyExecutionComplete,
+		}, time.Now()); err != nil {
+			t.Fatalf("finish: %v", err)
+		}
+		row, out := hlwyQueueReload(t, ctx, res.ID)
+		if out.Verdict == model.HlwyVerdictUnknown {
+			t.Fatalf("同名官方基准且样本够时必须给出判定: comparability=%q reason=%q",
+				out.BaselineComparison.Comparability, out.BaselineComparison.Reason)
+		}
+		// 库里的 score 列是 float64（旧日志列同义）：直接比，不取整——
+		// 取整会漏掉小数偏差，正是「列与报告不一致」要防的那类漂移。
+		if row.Verdict != out.Verdict || row.Score != float64(out.Score) {
+			t.Fatalf("终态行 %q/%v 必须与报告 %q/%d 一致",
+				row.Verdict, row.Score, out.Verdict, out.Score)
+		}
+	})
+
+	t.Run("no_official_baseline", func(t *testing.T) {
+		// 导入件不是「该型号的官方基准」：报告不判定，终态行必须留在 unknown/0。
+		base := hlwyOpImportBaseline(t, ctx, "finish-verdict-none", hlwyOpNumbers(100, 68))
+		opts := hlwyOpOptionsFor(t, base.ID, base)
+		rep := hlwyOpReport(t, hlwyReportSpec{
+			Numbers:   hlwyOpNumbers(100, 69),
+			Planned:   model.HlwyDefaultSamples,
+			Execution: model.HlwyExecutionComplete,
+			Chosen:    base,
+		})
+		res, claim := hlwyQueueSeedRunning(t, opts, rep)
+
+		if err := HlwyFinish(ctx, claim, HlwyFinishInput{
+			Execution: model.HlwyExecutionComplete,
+		}, time.Now()); err != nil {
+			t.Fatalf("finish: %v", err)
+		}
+		row, out := hlwyQueueReload(t, ctx, res.ID)
+		if out.Verdict != model.HlwyVerdictUnknown || out.Score != 0 {
+			t.Fatalf("没有官方基准时报告不该给判定: %q/%d", out.Verdict, out.Score)
+		}
+		if row.Verdict != model.HlwyVerdictUnknown || row.Score != 0 {
+			t.Fatalf("终态行必须留在 unknown/0，收到 %q/%v", row.Verdict, row.Score)
+		}
+	})
+}
+
+// TestHlwyReclaimPersistsVerdictFromReport 守住租约回收也把判定写进列：
+// 回收会把报告重算成终态（interrupted），同一句 UPDATE 必须把重算后的
+// verdict/score 一并写下，否则回收过的行依旧是「列表 unknown、详情有结论」。
+func TestHlwyReclaimPersistsVerdictFromReport(t *testing.T) {
+	ctx := setupAuditQueueTest(t)
+	// 同型号的官方内置基准 + 样本够 ⇒ 回收重算后的报告会给判定。
+	official := hlwyOpOfficialBaseline(t, "test-model", hlwyOpNumbers(100, 70))
+	opts := hlwyOpOptionsFor(t, official.ID, official)
+	rep := hlwyOpReport(t, hlwyReportSpec{
+		Numbers:   hlwyOpNumbers(100, 71),
+		Planned:   model.HlwyDefaultSamples,
+		Execution: model.HlwyExecutionComplete,
+		Chosen:    official,
+	})
+	res, _ := hlwyQueueSeedRunning(t, opts, rep)
+
+	// 进程卡死：租约过期。
+	if err := db.GetDB().Model(&model.ModelAuditResult{}).Where("id = ?", res.ID).
+		Update("next_retry_at", time.Now().Add(-time.Minute)).Error; err != nil {
+		t.Fatalf("expire lease: %v", err)
+	}
+	var row model.ModelAuditResult
+	if err := db.GetDB().WithContext(ctx).Where("id = ?", res.ID).First(&row).Error; err != nil {
+		t.Fatalf("reload: %v", err)
+	}
+	isHlwy, touched := hlwyReclaimExpiredResult(ctx, row, time.Now())
+	if !isHlwy || !touched {
+		t.Fatalf("isHlwy=%v touched=%v", isHlwy, touched)
+	}
+
+	final, out := hlwyQueueReload(t, ctx, res.ID)
+	if final.Status != model.AuditResultFailed {
+		t.Fatalf("status = %q, want failed", final.Status)
+	}
+	if out.BaselineComparison.Execution != model.HlwyExecutionInterrupted {
+		t.Fatalf("execution = %q, want interrupted", out.BaselineComparison.Execution)
+	}
+	if out.Verdict == model.HlwyVerdictUnknown {
+		t.Fatalf("同名官方基准且样本够时回收后的报告必须给出判定: comparability=%q reason=%q",
+			out.BaselineComparison.Comparability, out.BaselineComparison.Reason)
+	}
+	if final.Verdict != out.Verdict || final.Score != float64(out.Score) {
+		t.Fatalf("回收后的行 %q/%v 必须与报告 %q/%d 一致",
+			final.Verdict, final.Score, out.Verdict, out.Score)
+	}
+}

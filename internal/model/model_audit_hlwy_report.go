@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"regexp"
 	"strings"
 
 	"github.com/zhizhishu/octopus/internal/modelverify/numberdist"
@@ -15,8 +16,11 @@ import (
 // 为什么在 model 包里独立定义、而不复用 modelverify/behavior 的 ViewReport：
 //
 //   - 旧报告是「风险计分」的载体：score/verdict/findings 都是一套判定规则的输出。
-//     hlwy 对照不做真伪判定，把它的结果塞进 verdict，就必然出现「verdict=unknown
-//     ⇒ 界面显示检测失败」这种错话。
+//     hlwy 对照默认只做描述性对照，把「像哪份基准」硬塞进 verdict 就必然出现
+//     「verdict=unknown ⇒ 界面显示检测失败」这种错话。所以 verdict 只在**主对照是
+//     与请求型号同名的 hlwy 官方内置基准**时按 hlwy 原规则分档，其余情况一律 unknown。
+//   - 有判定时 score 是一致率整数百分比，无判定时两者固定为 0/unknown；
+//     旧报告存下来的 0/unknown 永远可读，不因为「现在能判了」就变成坏数据。
 //   - 但顶层的 score/verdict/results/findings/errors/plain 必须**保持同形**：
 //     历史列表、详情页、导出都按这些键取值。所以这里显式复刻一份向后兼容的外壳，
 //     对照结果放在独立的 baseline_comparison 里，两套语义不互相污染。
@@ -47,14 +51,40 @@ const (
 	HlwyComparabilityIncompatible = "incompatible"
 )
 
-// HlwyVerdictUnknown 是 hlwy 报告顶层 verdict 的固定值：本模式不参与风险判定。
-const HlwyVerdictUnknown = "unknown"
-
-// HlwyReasonIncompatibleProtocol 是「不可比所以不给分」的原因码。
+// 顶层 verdict 的取值。
 //
-// 用单独的原因码而不是复用 insufficient_samples：两者的处置完全不同——
-// 前者再采样也没用，后者再多跑几轮就可以。
-const HlwyReasonIncompatibleProtocol = "incompatible_protocol"
+// unknown 表示本轮没有给出真伪结论（没有该型号的官方基准、不可比、样本不足）；
+// low/medium/high 只在主对照是与请求型号同名的 hlwy 内置基准、且能取到它的一致率时
+// 才给出，分档照抄 hlwy 原规则：≥96% 正品（low）、≥92% 少许降智（medium）、
+// <92% 降智或偷换（high）。取值与 modelverify/behavior 的 Verdict 同一套。
+const (
+	HlwyVerdictUnknown = "unknown"
+	HlwyVerdictLow     = "low"
+	HlwyVerdictMedium  = "medium"
+	HlwyVerdictHigh    = "high"
+)
+
+// hlwyDateSuffix 匹配模型名末尾的 MMDD 日期后缀（如 deepseek-v4.1-flash-1017）。
+// 「哪一天采的」不改变型号：带不带这个后缀都算同一个型号。
+var hlwyDateSuffix = regexp.MustCompile(`-(0[1-9]|1[0-2])(0[1-9]|[12][0-9]|3[01])$`)
+
+// hlwyBuiltinPathPrefix 是内置基准来源路径前缀（numberdist 的 builtinDir，未导出，
+// 这里按同一字符串复核：loadBuiltins 恒把 path 置为 <prefix><name>.json）。
+const hlwyBuiltinPathPrefix = "data/hlwy/"
+
+// 「不给分」的原因码。
+//
+// 分类而不是复用 insufficient_samples：几者的处置完全不同——采样规则不同再采也
+// 没用，缺基准要重新选/重新导入，算分失败要查库里的数据。后两个由 op 层写进
+// report.reason（那边是字面量，不在本次改动范围，这里只按同值分类），报告层负责
+// 把它们说成不同的人话——不能统统说成「采样规则不同」。
+const (
+	HlwyReasonIncompatibleProtocol = "incompatible_protocol"
+	// HlwyReasonBaselineMissing 与 op 层的 chosen_baseline_missing 同值。
+	HlwyReasonBaselineMissing = "chosen_baseline_missing"
+	// HlwyReasonCompareFailed 与 op.HlwyStopCompareFailed 同值。
+	HlwyReasonCompareFailed = "compare_failed"
+)
 
 // 报告校验错误。分开定义是为了让调用方能区分「没有快照」和「快照坏了」：
 // 前者是正常的旧结果，后者必须停下来查，不能当成同一种情况处理。
@@ -69,7 +99,8 @@ type HlwyAuditReport struct {
 	RequestedModel string `json:"requested_model"`
 	// UpstreamModel 是实际发往上游的型号（有映射时与 RequestedModel 不同）。
 	UpstreamModel string `json:"upstream_model"`
-	// Score/Verdict 恒为 0/unknown：本模式不产出风险分。
+	// Score 是 hlwy 一致率整数百分比（0..100，落在 verdict 对应档内），Verdict 是它的分档；
+	// 没有同名官方内置基准可比时两者固定为 0/unknown——本模式不自己编风险分。
 	Score   int    `json:"score"`
 	Verdict string `json:"verdict"`
 	// 三个数组沿用旧报告的键名与语义（旧组件会读它们）。
@@ -184,7 +215,9 @@ func (r HlwyAuditReport) Encode() (string, error) {
 //
 // 校验的每一条都是「不这样做就会有人拿坏数据当结论」的地方：
 // 种类对不对、计数恒等式、有效数字范围与条数、分布/统计与数字是否一致、
-// 分数是否有限且落在 0..1。任何一条不成立都返回错误，绝不修正后继续。
+// 候选相似度是否有限且落在 0..1（顶层 score 是整数百分比，不在此列），
+// 以及顶层 score/verdict 能否与所选匹配行对上。任何一条不成立都返回错误，
+// 绝不修正后继续。
 func ParseHlwyReport(raw string) (HlwyAuditReport, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
@@ -206,13 +239,11 @@ func (r HlwyAuditReport) Validate() error {
 		return fmt.Errorf("%w: kind=%q", ErrHlwyReportKind, r.Kind)
 	}
 	bc := r.BaselineComparison
-	// 风险分与判定必须保持“本模式不参与风险计分”这个事实。
-	// 允许它们被随便写成 55/high，等于给界面递了一个假结论。
-	if r.Score != 0 {
-		return fmt.Errorf("hlwy 报告不应带风险分（score=%d）", r.Score)
-	}
-	if r.Verdict != HlwyVerdictUnknown {
-		return fmt.Errorf("hlwy 报告的 verdict 必须是 %q，收到 %q", HlwyVerdictUnknown, r.Verdict)
+	// 未判定时 score 必须是 0：这是唯一一条不需要看快照就能查的规则。
+	// 非 unknown 的判定要等快照与候选行都验完再核对（见函数末尾）：先确认
+	// 「分数来自哪一行」，才谈得上「那一行支持这个结论」。
+	if r.Verdict == HlwyVerdictUnknown && r.Score != 0 {
+		return fmt.Errorf("hlwy 未判定时 score 必须为 0，收到 %d", r.Score)
 	}
 	if bc.SchemaVersion != numberdist.SchemaVersion {
 		return fmt.Errorf("报告结构版本 %d 不受支持（当前 %d）",
@@ -350,7 +381,7 @@ func (r HlwyAuditReport) Validate() error {
 		if strings.TrimSpace(bc.Reason) == "" {
 			return errors.New("不可评分却没有给出原因")
 		}
-		return nil
+		return r.checkHlwyVerdict()
 	}
 	if len(bc.Matches) != len(snapIDs) {
 		return fmt.Errorf("可评分时每份快照应恰好一条分数：%d 份快照 vs %d 条分数",
@@ -375,7 +406,7 @@ func (r HlwyAuditReport) Validate() error {
 	if _, ok := matchIDs[bc.ChosenBaselineID]; !ok {
 		return fmt.Errorf("主对照 %q 没有对应的分数", bc.ChosenBaselineID)
 	}
-	return nil
+	return r.checkHlwyVerdict()
 }
 
 // validateHlwyScore 校验单条分数：必须有限、落在 0..1、排名从 1 起。
@@ -405,6 +436,166 @@ func validateHlwyScore(m numberdist.ScoreResult) error {
 		}
 	}
 	return nil
+}
+
+// checkHlwyVerdict 校验「报告自己写的 score/verdict」与所选匹配行算出的一致。
+//
+// 它查的是**报告的内部一致性**，不是重新从原始样本算一遍相似度：相似度由
+// numberdist 在采样/重算时算好，这里只负责确认顶层那两个值没有和它脱节。
+func (r HlwyAuditReport) checkHlwyVerdict() error {
+	if r.Verdict == HlwyVerdictUnknown {
+		return nil
+	}
+	score, verdict, _ := r.hlwyVerdict()
+	if r.Score != score || r.Verdict != verdict {
+		return fmt.Errorf("hlwy score/verdict 与所选匹配行不一致：报告 %d/%q，该行算出 %d/%q",
+			r.Score, r.Verdict, score, verdict)
+	}
+	return nil
+}
+
+// hlwyPercentOf 把一致率换算成「整数百分比 + 档位」。
+//
+// 顺序是关键，不能颠倒：
+//  1. 档位按**原始** Overall 与 .96/.92 比较得出（hlwy 原规则就写在浮点值上）；
+//  2. 再把显示的整数百分比钳进这一档：(0..91) / (92..95) / (96..100)。
+//
+// 如果先用取整后的整数判档，0.92 的前一个浮点值会因 100*0.9199999999999999
+// 恰好舍入成 92.0 而被升成「少许降智」——那是放宽规则。反过来，若只按浮点判档
+// 不管显示，又会输出「一致率 92% + 降智」这种互相拆台的话。两步都做，数字与
+// 结论才既不放宽也不矛盾。
+func hlwyPercentOf(v float64) (int, string) {
+	score := int(100 * v) // 正数截断即向下取整
+	switch {
+	case v >= 0.96:
+		if score < 96 {
+			score = 96
+		}
+		return score, HlwyVerdictLow
+	case v >= 0.92:
+		if score < 92 {
+			score = 92
+		}
+		if score > 95 {
+			score = 95
+		}
+		return score, HlwyVerdictMedium
+	default:
+		if score > 91 {
+			score = 91
+		}
+		if score < 0 {
+			score = 0
+		}
+		return score, HlwyVerdictHigh
+	}
+}
+
+// hlwyVerdictLabel 是 verdict 的中文档位名（只进人话，不改 verdict 本身）。
+func hlwyVerdictLabel(verdict string) string {
+	switch verdict {
+	case HlwyVerdictLow:
+		return "正品"
+	case HlwyVerdictMedium:
+		return "少许降智"
+	default:
+		return "降智或偷换"
+	}
+}
+
+// hlwyModelStem 取型号名的末段并去掉 MMDD 日期后缀。
+//
+// 请求侧可能是 "vendor/deepseek-v4.1-flash-1017"（渠道前缀 + 采集日期），基准侧是
+// 内置文件名 "deepseek-v4.1-flash"；两者指的是同一个型号，比较前先归一到这里。
+func hlwyModelStem(s string) string {
+	s = strings.TrimSpace(s)
+	if i := strings.LastIndexByte(s, '/'); i >= 0 {
+		s = s[i+1:]
+	}
+	return strings.TrimSpace(hlwyDateSuffix.ReplaceAllString(strings.TrimSpace(s), ""))
+}
+
+// hlwyBuiltinStem 从内置基准 id（hlwy-builtin:<文件名 stem>@<hash12>）取出文件名 stem。
+//
+// 这里查的是**快照元数据是否自洽**，不是防篡改：来源类别必须是内置件；id 必须是
+// numberdist.deriveID 生成的内置形状（前缀 + 非空 stem + payload_sha256 前 12 位）；
+// 来源路径必须正好是 data/hlwy/<stem>.json。五项全对上才认它是「我们发布的官方件」，
+// 从而挡掉导入件、自采件、手改过的报告，以及把 A 型号的文件当成 B 型号的依据。
+// 它证明不了数字没被替换过——报告本来由服务器生成，这层拦的是形状错误与张冠李戴。
+func hlwyBuiltinStem(b numberdist.Baseline) (string, bool) {
+	if b.Source.Kind != numberdist.SourceBuiltin {
+		return "", false
+	}
+	rest, ok := strings.CutPrefix(b.ID, "hlwy-builtin:")
+	if !ok {
+		return "", false
+	}
+	stem, suffix, tagged := strings.Cut(rest, "@")
+	if !tagged || strings.TrimSpace(stem) == "" {
+		return "", false
+	}
+	if len(suffix) != 12 || !strings.HasPrefix(b.PayloadSHA256, suffix) {
+		return "", false
+	}
+	if b.Source.Path != hlwyBuiltinPathPrefix+stem+".json" {
+		return "", false
+	}
+	return stem, true
+}
+
+// hlwySameModel 判断基准文件名是否与请求型号/上游型号同名（忽略大小写与日期后缀）。
+func hlwySameModel(stem, requested, upstream string) bool {
+	n := hlwyModelStem(stem)
+	if n == "" {
+		return false
+	}
+	return strings.EqualFold(n, requested) || strings.EqualFold(n, upstream)
+}
+
+// hlwyVerdict 按 hlwy 原规则复算顶层判定：返回整数百分比、verdict、一句人话说明。
+//
+// 只有三个条件同时成立才给结论：本轮可评分（样本够且可对照）、主对照是 hlwy 内置
+// 基准（形状校验见 hlwyBuiltinStem）、且该基准文件名与请求型号/上游型号同名
+// （去掉 MMDD 日期后缀后比较）。少任何一条都只能说「像哪份基准」，不能替用户回答
+// 「是不是正品」——拿 A 型号的官方分布去判 B 型号，结论连方向都可能是错的。
+func (r HlwyAuditReport) hlwyVerdict() (int, string, string) {
+	bc := r.BaselineComparison
+	if !bc.Scorable {
+		return 0, HlwyVerdictUnknown, ""
+	}
+	requested, upstream := hlwyModelStem(r.RequestedModel), hlwyModelStem(r.UpstreamModel)
+	note := "无基线，不评估（没有该型号的 hlwy 官方基准）。"
+	for _, b := range bc.BaselineSnapshots {
+		stem, ok := hlwyBuiltinStem(b)
+		if !ok || !hlwySameModel(stem, requested, upstream) {
+			continue
+		}
+		if b.ID != bc.ChosenBaselineID {
+			note = "无基线，不评估（未选用该型号的 hlwy 官方基准）。"
+			continue
+		}
+		// 主对照不必是排名第一（别的型号更像不代表它是官方件），所以按 BaselineID 取行。
+		for _, m := range bc.Matches {
+			if m.BaselineID != b.ID || !isFiniteFloat(m.Overall) ||
+				m.Overall < 0 || m.Overall > 1 {
+				continue
+			}
+			pct, verdict := hlwyPercentOf(m.Overall)
+			return pct, verdict, fmt.Sprintf(
+				"按 hlwy 规则：%s（一致率 %d%%，不是「真品概率」）。", hlwyVerdictLabel(verdict), pct)
+		}
+		return 0, HlwyVerdictUnknown, "所选 hlwy 官方基准缺少可用的一致率，不判定真伪。"
+	}
+	return 0, HlwyVerdictUnknown, note
+}
+
+// RefreshHlwyVerdict 按本轮证据重算顶层 score/verdict 与 plain。
+//
+// 唯一入口：队列每次落库、离线重算都只调它，避免出现「判定改了、文案没改」。
+func (r *HlwyAuditReport) RefreshHlwyVerdict() {
+	score, verdict, note := r.hlwyVerdict()
+	r.Score, r.Verdict = score, verdict
+	r.Plain = hlwyPlainOf(r.BaselineComparison, r.BaselineComparison.SelfCompare, note)
 }
 
 // HlwySufficiency 由有效样本数给出充分性档位。
@@ -615,9 +806,17 @@ func hlwyKnown(v string) bool {
 // HlwyPlainOf 生成对照模式的 headline/summary。
 //
 // 关键差别：这里**不**套 PlainVerdictFor(unknown) 的「没查清」标题。
-// 一次正常的对照，verdict 注定是 unknown（本模式不计风险），
-// 用旧的 unknown 措辞会把「对照做完了」说成「检测失败」。
+// 拿不到判定（没有同名官方基准、不可比、样本不足）不等于「检测失败」，
+// 用旧的 unknown 措辞会把「对照做完了」说成「没测成」。
 func HlwyPlainOf(bc HlwyBaselineComparison, selfCompare bool) HlwyPlain {
+	return hlwyPlainOf(bc, selfCompare, "")
+}
+
+// hlwyPlainOf 是 HlwyPlainOf 的本体：note 是本轮判定的说明（可为空）。
+//
+// 判定说明与「不判定真伪」那句互斥——一句说「按规则：正品」、一句说「不判定真伪」
+// 同时出现就是自打嘴巴，所以 note 直接顶替最后那句。
+func hlwyPlainOf(bc HlwyBaselineComparison, selfCompare bool, note string) HlwyPlain {
 	headline := "对照完成"
 	switch bc.Execution {
 	case HlwyExecutionSampling:
@@ -636,19 +835,37 @@ func HlwyPlainOf(bc HlwyBaselineComparison, selfCompare bool) HlwyPlain {
 		fmt.Sprintf("本轮有效样本 %d 个（计划 %d 次采样）。",
 			bc.Counts.Valid, bc.Counts.PlannedCalls),
 	}
-	if bc.ValidCount < numberdist.MinScorable {
+	switch {
+	case bc.Comparability == HlwyComparabilityIncompatible:
+		// 「不给分」的原因不同，处置也不同：说成「采样规则不同」会让人去换基准，
+		// 说成「样本不足」会让人去重采样——两种都是白花钱。已知原因逐个说明，
+		// 未知原因只讲「不可比」，不替它编一个原因。不可比优先于样本数。
+		switch strings.TrimSpace(bc.Reason) {
+		case HlwyReasonBaselineMissing:
+			parts = append(parts, "本轮没有可用的对照基准（快照缺失），不给出相似度分数。")
+		case HlwyReasonCompareFailed:
+			// 只陈述「这一步没算出分」，不替它指定原因（可能是快照、也可能是计算路径）。
+			parts = append(parts, "本轮对照算分失败，不给出相似度分数。")
+		case HlwyReasonIncompatibleProtocol:
+			parts = append(parts, "所选基准与本轮不是同一套采样规则，不给出相似度分数。")
+		case "empty_distribution": // numberdist.Compare 的原因码：一个有效数字都没有
+			parts = append(parts, "本轮没有采到任何有效数字，不给出相似度分数。")
+		default:
+			parts = append(parts, "本轮证据不可比，不给出相似度分数。")
+		}
+	case bc.ValidCount < numberdist.MinScorable:
 		parts = append(parts, fmt.Sprintf("有效样本不足 %d 个，不给出相似度分数。",
 			numberdist.MinScorable))
-	} else if bc.Comparability == HlwyComparabilityIncompatible {
-		// 样本够但题目/解析/协议不同：不能给分，也不能说成「样本不够」。
-		parts = append(parts, "所选基准与本轮不是同一套采样规则，不给出相似度分数。")
-	} else {
+	default:
 		parts = append(parts, fmt.Sprintf("对照基准 %s，相似度见下方分项。", bc.ChosenBaselineID))
 	}
 	if selfCompare {
 		parts = append(parts, "这是同一批样本的自比，不构成独立验证。")
 	}
-	parts = append(parts, "相似度是分布描述，不判定真伪。")
+	if note == "" {
+		note = "相似度是分布描述，不判定真伪。"
+	}
+	parts = append(parts, note)
 	return HlwyPlain{Headline: headline, Summary: strings.Join(parts, "")}
 }
 
