@@ -78,12 +78,12 @@ func hlwyVerdictReport(t *testing.T, numbers []int, requested, upstream string,
 		reason = "insufficient_samples"
 	}
 	bc := HlwyBaselineComparison{
-		SchemaVersion:     numberdist.SchemaVersion,
-		AlgorithmVersion:  numberdist.AlgorithmVer,
-		Execution:         HlwyExecutionComplete,
-		Sufficiency:       HlwySufficiency(len(numbers)),
-		Comparability:     HlwyComparabilityMatched,
-		ReasonCodes:       []string{},
+		SchemaVersion:    numberdist.SchemaVersion,
+		AlgorithmVersion: numberdist.AlgorithmVer,
+		Execution:        HlwyExecutionComplete,
+		Sufficiency:      HlwySufficiency(len(numbers)),
+		Comparability:    HlwyComparabilityMatched,
+		ReasonCodes:      []string{},
 		Counts: HlwyCounts{
 			PlannedCalls: HlwyDefaultSamples,
 			StartedSlots: HlwyDefaultSamples,
