@@ -86,31 +86,49 @@ function formatDuration(ms: number): string {
 }
 
 /**
- * 「可疑」只看多探针结论。基准对照不参与风险计分，把它算进可疑等于凭空造了一个结论。
+ * 任务归类：**执行状态**（done / failed）与**证据结论**（pass / fail / unknown /
+ * not_applicable）分开。
+ *
+ * - 'failed'：执行失败——任务行 status=failed，或批次里有结果行 failed/skipped。
+ * - 'insufficient'：跑完了但证据不足（done + verdict unknown，常见于探针因不适用而
+ *   没拿到样本）。它不是失败：报告已落库，只是没有能下结论的证据。
+ * - 'suspect'：跑出中/高风险。
+ * - 'ok'：其余。
  */
-function jobIsSuspect(job: AuditJob): boolean {
-    if (isHlwyJob(job)) return false;
-    return (
+export type QueueJobBucket = 'suspect' | 'failed' | 'insufficient' | 'ok';
+
+export function queueJobBucket(job: AuditJob): QueueJobBucket {
+    if (isHlwyJob(job)) return hlwyJobBucket(job) === 'failed' ? 'failed' : 'ok';
+    if (job.single_status === 'failed' || (job.verdict_counts?.failed ?? 0) > 0) return 'failed';
+    if (
         job.single_verdict === 'medium' ||
         job.single_verdict === 'high' ||
         (job.verdict_counts?.medium ?? 0) + (job.verdict_counts?.high ?? 0) > 0
-    );
+    ) {
+        return 'suspect';
+    }
+    // 只有 unknown 的批次（包括探针因不适用而没拿到样本的）：单立一类，
+    // 既不算 ok（"没问题"），也不算 failed（"没测成"）。
+    if (job.single_verdict === 'unknown' || (job.verdict_counts?.unknown ?? 0) > 0) return 'insufficient';
+    return 'ok';
+}
+
+/** 「可疑」只看多探针结论。基准对照不参与风险计分，把它算进可疑等于凭空造了一个结论。 */
+function jobIsSuspect(job: AuditJob): boolean {
+    return queueJobBucket(job) === 'suspect';
 }
 
 /**
- * 「没测成」对基准对照的另一条口径：只有真失败算。
+ * 「没测成」只认执行失败。
  *
- * 旧的判据是 `single_verdict === 'unknown'`——对照结论本来就不是风险档位，
- * 套上去会把一次跑满 100 个样本、报告齐全的对照显示成「没测成」。
- * 取消/超时/中断也不算没测成：它们保留了已有结果，只是提前停了。
+ * 判定全部交给 queueJobBucket：任务行 failed / 批次里有 failed 结果行才算。
+ * 两件旧事在这里交代清楚：
+ *   - 对照任务的结论本来就不是风险档位，不能拿 single_verdict 去套；
+ *   - done + unknown（探针不适用或证据不足）与取消产生的 skipped 都不是失败，
+ *     它们有各自的一类，混进来会让「取消」和「没查清」都显示成「没测成」。
  */
 function jobIsFailed(job: AuditJob): boolean {
-    if (isHlwyJob(job)) return hlwyJobBucket(job) === 'failed';
-    return (
-        job.single_status === 'failed' ||
-        job.single_verdict === 'unknown' ||
-        (job.verdict_counts?.failed ?? 0) > 0
-    );
+    return queueJobBucket(job) === 'failed';
 }
 
 /** 任务状态 → 进度条文案。 */
@@ -360,11 +378,14 @@ function batchSummary(job: AuditJob): string {
     const warn = (c.medium ?? 0) + (c.high ?? 0);
     const unknown = c.unknown ?? 0;
     const failed = c.failed ?? 0;
+    // 取消不是失败：单列一段，别把用户自己按的取消写成"没测成"。
+    const skipped = c.skipped ?? 0;
     const parts: string[] = [];
     if (ok) parts.push(`${ok} 个没问题`);
     if (warn) parts.push(`${warn} 个可疑`);
     if (unknown) parts.push(`${unknown} 个数据不够`);
     if (failed) parts.push(`${failed} 个没测成`);
+    if (skipped) parts.push(`${skipped} 个已取消`);
     if (parts.length === 0) return `${job.channel_name} · ${job.total} 个模型`;
     return `${job.channel_name} · ${job.total} 个模型 · ${parts.join('，')}`;
 }

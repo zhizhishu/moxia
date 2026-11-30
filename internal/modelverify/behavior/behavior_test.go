@@ -289,6 +289,37 @@ func TestLivenessTruncatedDegradesToLow(t *testing.T) {
 	}
 }
 
+// 「被截断所以没看到回显」不是「看到了异常」：探针必须自己带上可机器判读的不足标记。
+//
+// 不补这个标记，界面只能看 ok=false，于是把「长上下文尾部没回显、但回答自己被输出
+// 上限截断」这类噪声读成「已测出异常」——而评分层根本没有出这一项风险。
+func TestTruncatedProbesMarkInsufficientEvidence(t *testing.T) {
+	s := stubSender{fn: func(modelverify.Ask) (modelverify.Response, error) {
+		return modelverify.Response{Content: "partial", FinishReason: "length"}, nil
+	}}
+	for _, id := range []ProbeID{ProbeLiveness, ProbeEchoRewrite, ProbeContextCanary} {
+		res := RunProbe(context.Background(), id, s)
+		if res.Err != nil {
+			t.Fatalf("%s: %v", id, res.Err)
+		}
+		if res.OK {
+			t.Fatalf("%s: 截断且没回显不应判 OK", id)
+		}
+		if !boolOf(res.Data, "insufficient_evidence") {
+			t.Fatalf("%s: 必须标 insufficient_evidence, data=%v", id, res.Data)
+		}
+		// 评分层不能给出定罪级风险项；context_canary 被截断时一条都不出。
+		for _, f := range BuildReport([]Result{res}, "gpt-5.5").Findings {
+			if f.Score > 5 {
+				t.Fatalf("%s: 截断样本不应产出 >5 分的风险项, 得到 %+v", id, f)
+			}
+			if id == ProbeContextCanary {
+				t.Fatalf("context_canary 被截断时不应出风险项, 得到 %+v", f)
+			}
+		}
+	}
+}
+
 func TestRunEchoRewriteDetectsSuspiciousTerms(t *testing.T) {
 	s := stubSender{fn: func(ask modelverify.Ask) (modelverify.Response, error) {
 		return modelverify.Response{
@@ -330,7 +361,7 @@ func TestRunTokenDeltaFlagsImpossibleDifferential(t *testing.T) {
 			Usage:        modelverify.Usage{Prompt: prompt, Completion: 1},
 		}, nil
 	}}
-	res := RunProbe(context.Background(), ProbeTokenDelta, s)
+	res := runProbe(context.Background(), ProbeTokenDelta, s, "gpt-5.5")
 	if res.Err != nil {
 		t.Fatalf("probe error: %v", res.Err)
 	}
@@ -346,21 +377,24 @@ func TestRunTokenDeltaFlagsImpossibleDifferential(t *testing.T) {
 	}
 }
 
-// 落在已知分词器区间内 → 不报警。
+// 落在标定值上 → 不报警。
 //
 // "不报警"只意味着"没发现矛盾"，绝不等于"确认是官方分词器"，所以这里断言的是
 // 零 finding，而不是某个正向结论。
-func TestRunTokenDeltaAcceptsKnownTokenizerRange(t *testing.T) {
+//
+// 型号必须显式给：stubSender 没有 ModelNamer，走 RunProbe 会取到空型号 ⇒ 未标定
+// ⇒ 0 分 not_applicable，这条断言就失去意义了。
+func TestRunTokenDeltaAcceptsCalibratedDelta(t *testing.T) {
 	s := stubSender{fn: func(ask modelverify.Ask) (modelverify.Response, error) {
 		prompt := 20
 		if len(ask.Prompt) > 100 {
-			prompt = 130 // Δ=110，落在老/新分词器区间的重叠段
+			prompt = 100 // Δ=80：o200k/cl100k 对 80 个 " apple" 各计 1 token
 		}
 		return modelverify.Response{Content: "ok", Usage: modelverify.Usage{Prompt: prompt, Completion: 1}}, nil
 	}}
-	res := RunProbe(context.Background(), ProbeTokenDelta, s)
-	if findings := BuildReport([]Result{res}, "gpt-5").Findings; len(findings) != 0 {
-		t.Fatalf("已知识分词器区间内不应报警, 得到 %+v", findings)
+	res := runProbe(context.Background(), ProbeTokenDelta, s, "gpt-5.5")
+	if findings := BuildReport([]Result{res}, "gpt-5.5").Findings; len(findings) != 0 {
+		t.Fatalf("落在标定值上不应报警, 得到 %+v", findings)
 	}
 }
 
@@ -369,11 +403,11 @@ func TestRunTokenDeltaUnusableUsageProducesNoFinding(t *testing.T) {
 	s := stubSender{fn: func(modelverify.Ask) (modelverify.Response, error) {
 		return modelverify.Response{Content: "ok", Usage: modelverify.Usage{Prompt: 19, Completion: 1}}, nil
 	}}
-	res := RunProbe(context.Background(), ProbeTokenDelta, s)
+	res := runProbe(context.Background(), ProbeTokenDelta, s, "gpt-5.5")
 	if boolOf(res.Data, "usable") {
 		t.Fatal("两次输入 token 相同应判为不可用")
 	}
-	if findings := BuildReport([]Result{res}, "gpt-5").Findings; len(findings) != 0 {
+	if findings := BuildReport([]Result{res}, "gpt-5.5").Findings; len(findings) != 0 {
 		t.Fatalf("不可用的样本不能当证据, 得到 %+v", findings)
 	}
 }
@@ -387,13 +421,65 @@ func TestRunTokenDeltaFlagsSuppressedRepeat(t *testing.T) {
 		}
 		return modelverify.Response{Content: "ok", Usage: modelverify.Usage{Prompt: prompt, Completion: 1}}, nil
 	}}
-	res := RunProbe(context.Background(), ProbeTokenDelta, s)
-	findings := BuildReport([]Result{res}, "gpt-5").Findings
+	res := runProbe(context.Background(), ProbeTokenDelta, s, "gpt-5.5")
+	findings := BuildReport([]Result{res}, "gpt-5.5").Findings
 	if len(findings) != 1 {
 		t.Fatalf("应产出 1 条 finding, 得到 %+v", findings)
 	}
 	if !strings.Contains(findings[0].Title, "未被计入") {
 		t.Fatalf("偏低应给出「未被计入」的标题, 得到 %q", findings[0].Title)
+	}
+}
+
+// 未标定家族：仍然保留一条 0 分提示（正文不丢），但既不计分也不进有效样本。
+func TestRunTokenDeltaUncalibratedFamilyIsNotApplicable(t *testing.T) {
+	s := stubSender{fn: func(ask modelverify.Ask) (modelverify.Response, error) {
+		prompt := 20
+		if len(ask.Prompt) > 100 {
+			prompt = 100
+		}
+		return modelverify.Response{Content: "ok", Usage: modelverify.Usage{Prompt: prompt, Completion: 1}}, nil
+	}}
+	res := runProbe(context.Background(), ProbeTokenDelta, s, "qwen3.5")
+	if boolOf(res.Data, "calibrated") {
+		t.Fatalf("qwen 不在标定表里, data=%v", res.Data)
+	}
+	if boolOf(res.Data, "usable") || probeCountsTowardVerdict(res) {
+		t.Fatal("未标定的家族不能计入有效样本")
+	}
+	findings := BuildReport([]Result{res}, "qwen3.5").Findings
+	if len(findings) != 1 || findings[0].Score != 0 || findings[0].Status != findingStatusNotApplicable {
+		t.Fatalf("应保留一条 0 分 not_applicable 提示, 得到 %+v", findings)
+	}
+}
+
+// 家族歧义（既是 claude 又是 openai 兼容）：选不出唯一区间 ⇒ 同样只提示。
+func TestTokenDeltaAmbiguousFamilyIsNotApplicable(t *testing.T) {
+	res := Result{ProbeID: ProbeTokenDelta, OK: true, Data: map[string]any{
+		"method": "differential", "usable": false, "delta": 80, "calibrated": false,
+	}}
+	findings := BuildReport([]Result{res}, "claude via openai-compatible thing").Findings
+	if len(findings) != 1 || findings[0].Status != findingStatusNotApplicable {
+		t.Fatalf("多家族必须标 not_applicable, 得到 %+v", findings)
+	}
+}
+
+// 旧粗估口径（无 method 字段）的阈值兼容：200 不报警、201 得 25 分。
+func TestTokenDeltaLegacyEstimateThresholdKept(t *testing.T) {
+	cases := []struct {
+		delta int
+		want  int
+	}{{200, 0}, {201, 25}}
+	for _, tc := range cases {
+		res := Result{ProbeID: ProbeTokenDelta, OK: true, Data: map[string]any{"delta": tc.delta}}
+		findings := BuildReport([]Result{res}, "gpt-5.5").Findings
+		got := 0
+		if len(findings) > 0 {
+			got = findings[0].Score
+		}
+		if got != tc.want {
+			t.Fatalf("delta=%d 期望 %d 分, 得到 %+v", tc.delta, tc.want, findings)
+		}
 	}
 }
 

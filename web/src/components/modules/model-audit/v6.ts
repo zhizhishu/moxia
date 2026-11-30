@@ -21,7 +21,7 @@ export const PROBE_SHORT_LABEL: Record<string, string> = {
     liveness: '连通',
     echo_rewrite: '回复原样',
     context_canary: '长内容',
-    token_delta: 'Token 对比',
+    token_delta: '用量差分',
     fingerprint: '取数指纹',
     identity: '自报身份',
     system_prompt: '系统提示',

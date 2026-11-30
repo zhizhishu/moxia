@@ -19,6 +19,11 @@ test('review count ignores score-0 reference findings (tokenizer never 待复核
     assert.equal(v.countReviewFindings([]), 0);
 });
 
+test('not_applicable 提示（未标定家族）不进待复核数', () => {
+    assert.equal(v.countReviewFindings([{ score: 0, status: 'not_applicable' }]), 0);
+    assert.equal(v.countReviewFindings([{ score: 0, status: 'not_applicable' }, { score: 25 }]), 1);
+});
+
 test('chip mapping matches backend ChipForResult', () => {
     assert.equal(v.chipForResult('done', 'none'), 'ok');
     assert.equal(v.chipForResult('done', 'low'), 'ok');

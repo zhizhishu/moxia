@@ -1,6 +1,7 @@
 package behavior
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -98,5 +99,31 @@ func TestToViewSerializesGlitchCandidates(t *testing.T) {
 	}
 	if _, ok := view.Results[0].Data["candidates"]; !ok {
 		t.Fatalf("candidates dropped: %#v", view.Results[0].Data)
+	}
+}
+
+// Status 只在非空时序列化：空值 = 可判，旧报告的 JSON 不能多出一个键。
+func TestToViewSerializesFindingStatusOnlyWhenSet(t *testing.T) {
+	plainReport := Report{Findings: []Finding{{
+		Probe: ProbeTokenDelta, Severity: SeverityLow, Score: 0, Title: "x",
+	}}}
+	raw, err := json.Marshal(ToView(plainReport))
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if strings.Contains(string(raw), `"status"`) {
+		t.Fatalf("空 Status 不应下发 status 键: %s", raw)
+	}
+
+	notApplicable := Report{Findings: []Finding{{
+		Probe: ProbeTokenDelta, Severity: SeverityLow, Score: 0,
+		Title: "输入用量差分未标定，不参与判定", Status: findingStatusNotApplicable,
+	}}}
+	raw, err = json.Marshal(ToView(notApplicable))
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if !strings.Contains(string(raw), `"status":"not_applicable"`) {
+		t.Fatalf("not_applicable 必须下发: %s", raw)
 	}
 }

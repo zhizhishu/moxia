@@ -453,6 +453,8 @@ func runModelAudit(c *gin.Context) {
 
 	started := time.Now()
 	ctx = withAuditFingerprintPromptMode(ctx)
+	// 家族判定统一用宣称型号（映射前），与下面 BuildReport 的 modelName 同源。
+	ctx = behavior.WithClaimedModel(ctx, modelName)
 	results := behavior.Run(ctx, ids, sender, upstreamModel)
 	report := behavior.ToView(behavior.BuildReport(results, modelName))
 

@@ -419,3 +419,67 @@ test('clear finished asks first and says running ones are kept', () => {
     findElement(tree, (n) => n.props?.onClick && text(n).trim() === '确定清空').props.onClick();
     assert.deepEqual(q.state.deleted, [['clear']]);
 });
+
+// ---------------------------------------------------------------------------
+// 执行状态 vs 证据结论
+// ---------------------------------------------------------------------------
+
+test('done + unknown（探针不适用）是证据不足，不是执行失败', () => {
+    const q = loadQueue({ jobs: [] });
+    const done = { status: 'done', single_status: 'done' };
+    const bucket = (over) => q.mod.queueJobBucket({ ...done, ...over });
+
+    // 执行失败：任务行自己 failed，或批次里有 failed 的结果行（skipped 是取消，不算）。
+    assert.equal(bucket({ single_status: 'failed', single_verdict: 'unknown' }), 'failed');
+    assert.equal(bucket({ verdict_counts: { failed: 1, unknown: 1 } }), 'failed');
+    // 跑完但证据不足：done + unknown —— 报告在库里，只是没查到能下结论的东西。
+    assert.equal(bucket({ single_verdict: 'unknown' }), 'insufficient');
+    // 风险档照旧。
+    assert.equal(bucket({ single_verdict: 'medium' }), 'suspect');
+    assert.equal(bucket({ verdict_counts: { high: 1 } }), 'suspect');
+    assert.equal(bucket({ single_verdict: 'none' }), 'ok');
+});
+
+test('只含 unknown 的批次单立「证据不足」，既不算 ok 也不算 failed', () => {
+    const q = loadQueue({ jobs: [] });
+    const done = { status: 'done', single_status: 'done' };
+
+    assert.equal(q.mod.queueJobBucket({ ...done, verdict_counts: { unknown: 2 } }), 'insufficient');
+    // 保留一个干净、一个未知：整批仍是证据不足，不能读成「没问题」。
+    assert.equal(q.mod.queueJobBucket({ ...done, verdict_counts: { none: 1, unknown: 1 } }), 'insufficient');
+});
+
+test('取消留下的 skipped 不算 failed、不进「有问题」', () => {
+    const q = loadQueue({
+        jobs: [
+            makeJob({ id: 4, status: 'canceled', single_status: 'skipped', single_verdict: '' }),
+            makeJob({ id: 5, status: 'canceled', verdict_counts: { skipped: 2 } }),
+        ],
+    });
+    assert.equal(q.mod.queueJobBucket({ status: 'canceled', single_status: 'skipped' }), 'ok');
+    assert.equal(q.mod.queueJobBucket({ status: 'canceled', verdict_counts: { skipped: 2 } }), 'ok');
+    const body = text(q.render());
+    assert.ok(body.includes('有问题 0'), `取消不算有问题: ${body.slice(0, 300)}`);
+    // 汇总里取消单独一段，不能写成「没测成」。
+    assert.ok(body.includes('2 个已取消'), `取消要单列: ${body.slice(0, 400)}`);
+    assert.equal(body.includes('个没测成'), false, '取消不应显示为没测成');
+});
+
+test('“有问题”计数不把 done + unknown 算进去', () => {
+    const q = loadQueue({
+        jobs: [
+            makeJob({ id: 1, status: 'done', single_model: 'gpt-test', single_status: 'done', single_verdict: 'unknown' }),
+            makeJob({ id: 2, status: 'done', single_model: 'gpt-test', single_status: 'done', single_verdict: 'none' }),
+        ],
+    });
+    const body = text(q.render());
+    assert.ok(body.includes('有问题 0'), `done+unknown 不应计为有问题: ${body.slice(0, 300)}`);
+});
+
+test('真正失败的记录仍计入“有问题”', () => {
+    const q = loadQueue({
+        jobs: [makeJob({ id: 3, status: 'done', single_model: 'gpt-test', single_status: 'failed' })],
+    });
+    const body = text(q.render());
+    assert.ok(body.includes('有问题 1'), `执行失败必须计入有问题: ${body.slice(0, 300)}`);
+});

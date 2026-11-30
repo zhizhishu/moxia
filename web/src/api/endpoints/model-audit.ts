@@ -43,6 +43,8 @@ export type AuditFinding = {
     evidence?: Record<string, unknown>;
     recommendation?: string;
     plain_evidence?: string;
+    /** Go 侧 ViewFinding.Status：缺省 = 可判；not_applicable = 未标定/歧义，只作提示（旧报告没有这个键）。 */
+    status?: 'not_applicable';
 };
 
 export type AuditProbeResult = {

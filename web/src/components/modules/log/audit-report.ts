@@ -23,6 +23,8 @@ export interface AuditReportFinding {
     title?: string;
     evidence?: Record<string, unknown>;
     recommendation?: string;
+    /** Go 侧 ViewFinding.Status（omitempty）：缺省 = 可判，not_applicable = 只作提示。 */
+    status?: string;
 }
 
 /** 后端 ProbeError 的真实形态是 `{probe, error}` —— 不是 probe_id/message。 */

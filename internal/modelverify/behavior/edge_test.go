@@ -267,3 +267,73 @@ func TestScoreAndPlainVerdictAgreeOnUsable(t *testing.T) {
 		t.Fatalf("文案 = %q, 期望提到 2 项（可用项应与评分口径一致）", plain.Meaning)
 	}
 }
+
+// 未标定的 token_delta：提示要留下来，但不能凑成证据。
+//
+// 这两种错都很难看：把 0 分提示当风险（误报），或把提示丢掉、分母也不计
+// （用户看不到为什么这行是灰的）。所以两个断言必须同时成立。
+func TestTokenDeltaNotApplicableKeepsHintWithoutEvidence(t *testing.T) {
+	res := Result{ProbeID: ProbeTokenDelta, OK: true, Data: map[string]any{
+		"method": "differential", "usable": false, "delta": 80, "calibrated": false,
+	}}
+	report := BuildReport([]Result{res}, "qwen3.5")
+	if len(report.Findings) != 1 {
+		t.Fatalf("0 分提示必须保留在报告里, 得到 %+v", report.Findings)
+	}
+	if f := report.Findings[0]; f.Score != 0 || f.Status != findingStatusNotApplicable {
+		t.Fatalf("应为 0 分 not_applicable, 得到 %+v", f)
+	}
+	if CountScoredFindings(report.Findings) != 0 {
+		t.Fatal("not_applicable 不得计入待复核")
+	}
+	if report.Verdict != VerdictUnknown {
+		t.Fatalf("只有一条未标定提示时不能落到 none, 得到 %q", report.Verdict)
+	}
+}
+
+// 分母与文案继续用同一套判据：未标定项在两边都不算跑通。
+func TestTokenDeltaNotApplicableAgreesBetweenScoreAndView(t *testing.T) {
+	res := Result{ProbeID: ProbeTokenDelta, OK: true, Data: map[string]any{
+		"method": "differential", "usable": false, "delta": 80, "calibrated": false,
+	}}
+	report := BuildReport([]Result{res}, "qwen3.5")
+	usable := 0
+	for _, r := range report.Results {
+		if probeCountsTowardVerdictFor(r, report.RequestedFamilies) {
+			usable++
+		}
+	}
+	view := ToView(report)
+	if usable != 0 {
+		t.Fatalf("未标定项不应计入 usable, 得到 %d", usable)
+	}
+	if !strings.Contains(view.Plain.Meaning, "0 项") {
+		t.Fatalf("文案口径必须一致, 得到 %q", view.Plain.Meaning)
+	}
+}
+
+// 旧版本产出的差分结果只有 usable=true（没有 calibrated 键）。重放到未标定家族时，
+// 它不能凑成第三条有效样本——否则「两条真跑通 + 一条没标定过」会落到 none。
+func TestLegacyDifferentialReplayOnUncalibratedFamilyNotCounted(t *testing.T) {
+	clean := func(id ProbeID) Result {
+		return Result{ProbeID: id, OK: true, Data: map[string]any{}}
+	}
+	oldDelta := Result{ProbeID: ProbeTokenDelta, OK: true, Data: map[string]any{
+		"method": "differential", "usable": true, "delta": tokenDeltaRepeats,
+	}}
+
+	replay := BuildReport([]Result{clean(ProbeLiveness), clean(ProbeEchoRewrite), oldDelta}, "qwen3.5")
+	if replay.Verdict != VerdictUnknown {
+		t.Fatalf("未标定家族的旧样本不能凑证据, 应判 unknown, 得到 %q", replay.Verdict)
+	}
+	// 提示仍然要留下来：用户得看到这一行为什么是灰的。
+	if len(replay.Findings) != 1 || replay.Findings[0].Status != findingStatusNotApplicable {
+		t.Fatalf("0 分 not_applicable 提示必须保留, 得到 %+v", replay.Findings)
+	}
+
+	// 同一个旧样本在已标定家族（openai）下仍是有效证据：三条跑通 ⇒ none。
+	calibrated := BuildReport([]Result{clean(ProbeLiveness), clean(ProbeEchoRewrite), oldDelta}, "gpt-5.5")
+	if calibrated.Verdict != VerdictNone {
+		t.Fatalf("已标定家族的旧样本应仍计入分母, 应判 none, 得到 %q", calibrated.Verdict)
+	}
+}
