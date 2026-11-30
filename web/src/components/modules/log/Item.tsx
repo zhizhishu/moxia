@@ -690,7 +690,7 @@ function LogRouteHeader({
             variant="outline"
             className="shrink-0 text-xs border-border/60 bg-muted/30 px-1.5 py-0"
             title={t('fastBadgeTitle', {
-                tier: log.request_service_tier,
+                tier: log.request_service_tier ?? '',
                 upstream: log.upstream_service_tier || t('fastUpstreamMissing'),
             })}
         >
@@ -778,7 +778,7 @@ function LogRouteHeader({
     );
 }
 
-export function shouldShowFastServiceTier(value) {
+export function shouldShowFastServiceTier(value: string | undefined) {
     return value === 'priority' || value === 'fast';
 }
 
