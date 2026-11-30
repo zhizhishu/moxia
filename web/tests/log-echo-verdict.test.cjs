@@ -348,7 +348,8 @@ test('row without any passive data shows no passive chip (old rows / passive off
 test('passive badge turns amber with the strongest reason when a hint fires', () => {
     const { LogCard } = loadCard();
     const grid = renderCardHeader(LogCard, sampleLog({
-        passive_summary: { version: 'v1', status: 'not_applicable', reason: 'tool_output' },
+        // 适用行（不是 not_applicable）：线索可以把它推成可疑。
+        passive_summary: { version: 'v1', status: 'insufficient_evidence', reason: 'no_calibrated_profile' },
         passive_source: { hints: [
             { platform: 'aws', strength: 'medium', code: 'header_aws', evidence: 'x-amz*' },
             { platform: 'aws_kiro', strength: 'strong', code: 'model_prefix_kiro', evidence: 'kiro-claude-sonnet' },
@@ -362,6 +363,21 @@ test('passive badge turns amber with the strongest reason when a hint fires', ()
     const content = text(popover);
     assert.ok(content.includes('kiro-claude-sonnet'), 'hint evidence shown');
     assert.ok(content.includes('passiveVerdictCaveat'), 'caveat shown: passive can only disprove');
+});
+
+test('not_applicable row never turns suspicious, even with strong hints', () => {
+    const { LogCard } = loadCard();
+    const grid = renderCardHeader(LogCard, sampleLog({
+        passive_summary: { version: 'v1', status: 'not_applicable', reason: 'tool_output' },
+        passive_source: { hints: [
+            { platform: 'aws_kiro', strength: 'strong', code: 'model_prefix_kiro', evidence: 'kiro-claude-sonnet' },
+        ] },
+    }));
+    const suspicious = collect(
+        grid.props.children,
+        (node) => node.type === 'Badge' && node.props?.children === 'passiveVerdictSuspicious',
+    );
+    assert.equal(suspicious.length, 0, 'not_applicable must never be suspicious');
 });
 
 test('passive summary badge shows the six features and stays neutral (never a risk colour)', () => {

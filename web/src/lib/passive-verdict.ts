@@ -117,16 +117,36 @@ export function passiveVerdict(log: PassiveVerdictInput): PassiveVerdict {
     const source = log.passive_source ?? null;
     const rawProbes = log.passive_probes;
     const probes: readonly unknown[] = Array.isArray(rawProbes) ? rawProbes : [];
+    // 说明型 finding（severity info）不是证据：既不算命中，也不能因为它就说「看过了」。
+    const countedProbes = probes.filter(
+        (probe) => (probe as { severity?: unknown } | null)?.severity !== 'info',
+    );
 
     // 2. 三处被动证据一个都没有：旧记录或没开被动检测，没东西可说。
-    if (!summary && !source && probes.length === 0) return null;
+    if (!summary && !source && countedProbes.length === 0) return null;
 
-    // 3. 明确「这条请求不适用被动检测」的原因（报错/被取消/越界）不参与结论。
-    if (summary && summary.status === 'not_applicable' && NO_VERDICT_REASONS.has(summary.reason ?? '')) {
-        return null;
+    // 3. 「不适用」行：原本不给结论的原因继续 null；其余给中性结论（没发现问题），
+    //    且 **绝不** 因为线索或探针变成「可疑」——“未评估/范围外”与“可疑”互斥。
+    if (summary && summary.status === 'not_applicable') {
+        return NO_VERDICT_REASONS.has(summary.reason ?? '') ? null : { kind: 'clean' };
     }
 
-    // 4. 够格出结论的线索（weak 不够格），或硬事实探针命中。
+    // 4. “要了思考、上游却没给明细”的日志在用量比值这一项上是未评估状态。
+    //    Hark 的字面规则：未评估不得与可疑并存——即使它同时还有别的探针命中或强线索，
+    //    这一行也只给中性结论（详情区仍能看到说明与全部证据）。
+    const hasUnevaluatedRatio = probes.some((probe) => {
+        const p = probe as {
+            code?: unknown;
+            severity?: unknown;
+            evidence?: { skip_reason?: unknown } | null;
+        } | null;
+        return p?.severity === 'info' &&
+            p?.code === 'char_token_ratio_unavailable' &&
+            p?.evidence?.skip_reason === 'reasoning_detail_missing';
+    });
+    if (hasUnevaluatedRatio) return { kind: 'clean' };
+
+    // 5. 够格出结论的线索（weak 不够格），或硬事实探针命中。
     const rawHints = source ? source.hints : null;
     const hints: PassiveHint[] = Array.isArray(rawHints) ? rawHints : [];
     const reasons: string[] = [];
@@ -137,10 +157,11 @@ export function passiveVerdict(log: PassiveVerdictInput): PassiveVerdict {
         if (typeof hint.code !== 'string' || !hint.code) continue;
         if (!reasons.includes(hint.code)) reasons.push(hint.code);
     }
-    if (reasons.length > 0 || probes.length > 0) {
-        return { kind: 'suspicious', reasons, probeCount: probes.length };
+    const countedProbeHits = countedProbes.length;
+    if (reasons.length > 0 || countedProbeHits > 0) {
+        return { kind: 'suspicious', reasons, probeCount: countedProbeHits };
     }
 
-    // 5. 看过了，没发现问题。注意这只是「没发现」，不是「验真」。
+    // 6. 看过了，没发现问题。注意这只是「没发现」，不是「验真」。
     return { kind: 'clean' };
 }

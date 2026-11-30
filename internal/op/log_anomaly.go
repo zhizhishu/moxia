@@ -133,6 +133,10 @@ func ScanLogAnomalies(logs []model.RelayLog, now time.Time) model.LogAnomalyRepo
 			probeChecked[cmKey]++
 			modelName := logAnomalyModelName(relayLog)
 			for _, f := range relayLog.PassiveProbes {
+				if f.Severity == relayProbeSeverityInfo {
+					// 说明不是命中：算进分子会稀释真实命中率，还会多出永远"命中"的桶。
+					continue
+				}
 				pk := logAnomalyProbeBucketKey(relayLog.ChannelId, modelName, f.Code, f.Severity)
 				pb := probes[pk]
 				if pb == nil {
