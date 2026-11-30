@@ -769,17 +769,16 @@ func (s *RelaySender) sendWithRelayHandler(ctx context.Context, ask modelverify.
 }
 
 // thinkingOffRejected 判定上游 400 文案是不是在拒绝「关思考」参数（小写后含
-// reasoning / thinking / effort / unsupported / unknown parameter / unrecognized
-// 之一即算）。只认这几种拒参措辞：文案为空（被打码）或语义无关（invalid model、
-// 余额不足 …）都不重试——凭猜测重发会把一次真实失败写成两次无谓请求。
+// reasoning / thinking / effort 之一即算；reasoning_effort 已由 reasoning 覆盖）。
+// 泛化拒参措辞（unsupported / unknown parameter / unrecognized）本身不算：它们只有
+// 和上面几个参数名同时出现才算，而那时参数名已经先命中。文案为空（被打码）或语义
+// 无关（invalid model、余额不足 …）都不重试——凭猜测重发会把一次真实失败写成两次
+// 无谓请求。
 func thinkingOffRejected(message string) bool {
 	message = strings.ToLower(message)
-	for _, word := range []string{"reasoning", "thinking", "effort", "unsupported", "unknown parameter", "unrecognized"} {
-		if strings.Contains(message, word) {
-			return true
-		}
-	}
-	return false
+	return strings.Contains(message, "reasoning") ||
+		strings.Contains(message, "thinking") ||
+		strings.Contains(message, "effort")
 }
 
 // relayErrorMessage 从 relay 写给客户端的错误响应体里取人话错误（OpenAI / Anthropic /
