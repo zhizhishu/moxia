@@ -57,7 +57,8 @@ type User struct {
 
 	// DefaultAccessPlanID 是用户主档（唯一主档方案 ID）的落库列，与
 	// user_access_plans.is_default 是同一件事的两处表达，由同一条事务一起写（见
-	// op.applyUserAccessPlanChangeTx）：0 = 没有确认的主档（未指派 / 待确认 / 主档已停用）。
+	// op.applyUserAccessPlanChangeTx）：0 = 没有确认的主档（未指派 / 授权有歧义）。
+	// 主档本身被停用时**不是** 0：那条默认绑定仍在，读接口照实返回它的 ID（只是用不了）。
 	// 主档未确认只能用「没有唯一默认标记」表示，绝不按价格、ID、顺序或站点默认猜一个出来。
 	// 读接口返回的 DefaultAccessPlanID 仍以绑定缓存派生为准（见 op.attachUserAccessPlans）。
 	DefaultAccessPlanID int          `json:"default_access_plan_id,omitempty" gorm:"not null;default:0"`

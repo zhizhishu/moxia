@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -294,6 +295,11 @@ func updateUser(c *gin.Context) {
 	}
 	user, err := op.UserPatch(req, middleware.CurrentUserID(c), c.Request.Context())
 	if err != nil {
+		// 方案被别人先改过：409 + 稳定错误码，前端据此提示「关掉重开再改」；不要重试。
+		if errors.Is(err, op.ErrAccessPlanConflict) {
+			resp.ErrorWithCode(c, http.StatusConflict, "user_plans_conflict", err.Error())
+			return
+		}
 		resp.Error(c, http.StatusBadRequest, err.Error())
 		return
 	}

@@ -90,6 +90,10 @@ func AccessPlanUpdate(plan *model.AccessPlan, ctx context.Context) error {
 	if plan.ID <= 0 {
 		return fmt.Errorf("invalid access plan id")
 	}
+	// 与单用户方案保存共用一把进程内锁：停用 / 启用插不进「选档校验 → 写绑定」中间，
+	// 否则会把刚停用的档写进授权。锁序规则见 userPlanWriteMu。
+	userPlanWriteMu.Lock()
+	defer userPlanWriteMu.Unlock()
 	var existing model.AccessPlan
 	if err := db.GetDB().WithContext(ctx).First(&existing, plan.ID).Error; err != nil {
 		return err
@@ -143,6 +147,9 @@ func AccessPlanDelete(id int, ctx context.Context) error {
 	if id <= 0 {
 		return fmt.Errorf("invalid access plan id")
 	}
+	// 同上：删档与单用户保存互斥，避免「刚校验完、档被删掉」写出悬空授权。
+	userPlanWriteMu.Lock()
+	defer userPlanWriteMu.Unlock()
 	tx := db.GetDB().WithContext(ctx).Begin()
 	if err := tx.Where("access_plan_id = ?", id).Delete(&model.UserAccessPlan{}).Error; err != nil {
 		tx.Rollback()

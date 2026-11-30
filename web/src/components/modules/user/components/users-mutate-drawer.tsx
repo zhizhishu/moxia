@@ -25,7 +25,7 @@ import { computeBalancePreview, formatUSD } from '../lib/balance-preview';
 import { dateToEndOfDayUnix, daysLeft, extendExpire, nowUnix, unixToDateInput } from '../lib/format';
 import { cardState, userPlanIDs } from '../lib/user-filters';
 import { PlanPicker } from './plan-picker';
-import { formatDateShort, useRelTime } from './shared';
+import { formatDateShort, planLabel, useRelTime } from './shared';
 import { UserUsageTab, UsageRangeSeg } from './user-usage-tab';
 import { UserAccessTab } from './user-access';
 import { UserLimitsPanel } from './user-limits';
@@ -71,7 +71,8 @@ function draftFrom(user: User | null, plans: AccessPlan[]): Draft {
         requestLimitRequests: user?.request_limit_requests ? String(user.request_limit_requests) : '',
         requestLimitSuccess: user?.request_limit_success ? String(user.request_limit_success) : '',
         planIDs: ids,
-        defaultPlanID: user?.default_access_plan_id || ids[0],
+        // 编辑：主档只认后端那一个（0/缺省 = 待确认），与列表同口径，不拿首项顶；新建：预选默认方案。
+        defaultPlanID: user ? user.default_access_plan_id || undefined : ids[0],
         initialBalance: '',
     };
 }
@@ -138,11 +139,16 @@ function DialogBody({ user, plans, tab, onTabChange, onClose, onBalance, onDelet
     const t = useTranslations('user');
     const limitsT = useTranslations('userLimits');
     const [draft, setDraft] = useState<Draft>(() => draftFrom(user, plans));
+    // 开窗快照：列表每 30 秒刷新一次（useUserList），user 是活对象，draft 只初始化这一次。
+    // 「改了哪一项」一律与这份快照比；比刷新后的 user，别人改过的字段会被我们原样写回去。
+    const [openedWith] = useState<Draft>(() => draftFrom(user, plans));
     const [range, setRange] = useState<UserUsageRange>('7d');
     const patch = usePatchUser();
     const create = useCreateUser();
     const resetPassword = useResetUserPassword();
     const enabledPlans = plans.filter((p) => p.enabled || draft.planIDs.includes(p.id));
+    // 手上还留着已停用方案：后端会整体拒掉「含停用档的授权」，只能提示先取消勾选，绝不静默删授权。
+    const disabledGranted = enabledPlans.filter((p) => !p.enabled);
     const pending = patch.isPending || create.isPending || resetPassword.isPending;
     const set = (p: Partial<Draft>) => setDraft((d) => ({ ...d, ...p }));
 
@@ -164,8 +170,17 @@ function DialogBody({ user, plans, tab, onTabChange, onClose, onBalance, onDelet
         if (!limitWindowOk) { toast.error(t('drawer.periodBadWindow')); return; }
         if (!limitRequestsOk) { toast.error(t('drawer.periodBadRequests')); return; }
         if (!limitSuccessOk) { toast.error(t('drawer.periodBadSuccess')); return; }
-        // 「至少选一个方案」只在保存时拦一次，不再在选的时候标红。
-        if (draft.planIDs.length === 0) { toast.error(t('plans.pickOne')); return; }
+        // 方案只在真动过时才校验/提交：编辑一个「未指派」的人只改备注，不该被方案拦住。
+        const planIDsChanged = !!user && !sameIDs(draft.planIDs, openedWith.planIDs);
+        const masterChanged = !!user && (draft.defaultPlanID ?? 0) !== (openedWith.defaultPlanID ?? 0);
+        const plansTouched = planIDsChanged || masterChanged;
+        // 快路径：轮询已经把「别人改过」带过来了就先提示；权威判定在服务端事务里（409）。
+        const planConflict = !!user && plansTouched && (!sameIDs(openedWith.planIDs, userPlanIDs(user)) || (openedWith.defaultPlanID ?? 0) !== (user.default_access_plan_id ?? 0));
+        if (planConflict) { toast.error(t('plans.conflict')); return; }
+        // 「至少选一个方案」：新建必拦；编辑只有真把方案改成空（撤销全部授权）时才拦。
+        if (draft.planIDs.length === 0 && (!user || planIDsChanged)) { toast.error(t('plans.pickOne')); return; }
+        // 授权里还带着停用档时后端会拒：先提示取消勾选，不静默删授权。
+        if (plansTouched && disabledGranted.length > 0) { toast.error(t('plans.disabledGranted', { names: disabledGranted.map(planLabel).join(' · ') })); return; }
         try {
             if (!user) {
                 if (!draft.password.trim()) { toast.error(t('drawer.needPassword')); return; }
@@ -189,22 +204,31 @@ function DialogBody({ user, plans, tab, onTabChange, onClose, onBalance, onDelet
                 onClose();
                 return;
             }
-            // 只发改了的字段：没改的后端保持原值，余额和今天已用永远不随「保存」写回。
+            // 只发改了的字段：与开窗快照比，且按归一化后的值比（首尾空格、100 vs 100.0、清空本就是 0 的额度都不算改）。
+            // 余额和今天已用永远不随「保存」写回。
+            const openLimit = openedWith.dailyLimit.trim() === '' ? 0 : Number(openedWith.dailyLimit);
+            const openWindow = openedWith.requestLimitWindow.trim() === '' ? 0 : Number(openedWith.requestLimitWindow);
+            const openRequests = openedWith.requestLimitRequests.trim() === '' ? 0 : Number(openedWith.requestLimitRequests);
+            const openSuccess = openedWith.requestLimitSuccess.trim() === '' ? 0 : Number(openedWith.requestLimitSuccess);
             const req: PatchUserRequest = { id: user.id };
-            if (draft.username.trim() !== user.username) req.username = draft.username.trim();
-            if (draft.note !== (user.note ?? '')) req.note = draft.note;
-            if (draft.role !== user.role) req.role = draft.role;
-            if (draft.status !== user.status) req.status = draft.status;
-            if (limitNum !== user.monthly_limit) req.monthly_limit = limitNum;
-            if (draft.expireAt !== user.monthly_expire_at) req.monthly_expire_at = draft.expireAt;
+            if (draft.username.trim() !== openedWith.username.trim()) req.username = draft.username.trim();
+            if (draft.note !== openedWith.note) req.note = draft.note;
+            if (draft.role !== openedWith.role) req.role = draft.role;
+            if (draft.status !== openedWith.status) req.status = draft.status;
+            if (limitNum !== openLimit) req.monthly_limit = limitNum;
+            if (draft.expireAt !== openedWith.expireAt) req.monthly_expire_at = draft.expireAt;
             // 单用户例外：只发变了的项（后端按指针处理，没发的保持原值）。
-            if (draft.requestLimitEnabled !== (user.request_limit_enabled ?? false)) req.request_limit_enabled = draft.requestLimitEnabled;
-            if (limitWindowNum !== (user.request_limit_window_minutes ?? 0)) req.request_limit_window_minutes = limitWindowNum;
-            if (limitRequestsNum !== (user.request_limit_requests ?? 0)) req.request_limit_requests = limitRequestsNum;
-            if (limitSuccessNum !== (user.request_limit_success ?? 0)) req.request_limit_success = limitSuccessNum;
-            if (!sameIDs(draft.planIDs, userPlanIDs(user)) || (draft.defaultPlanID && draft.defaultPlanID !== user.default_access_plan_id)) {
+            if (draft.requestLimitEnabled !== openedWith.requestLimitEnabled) req.request_limit_enabled = draft.requestLimitEnabled;
+            if (limitWindowNum !== openWindow) req.request_limit_window_minutes = limitWindowNum;
+            if (limitRequestsNum !== openRequests) req.request_limit_requests = limitRequestsNum;
+            if (limitSuccessNum !== openSuccess) req.request_limit_success = limitSuccessNum;
+            // 方案成对发全 + 带上开窗时看到的旧方案：服务端在同一事务里比对后才落库，别人先改过就 409。
+            // 后端只接受「期望值 + 方案字段」一起发，这里正是这么发的。
+            if (plansTouched) {
                 req.access_plan_ids = draft.planIDs;
-                if (draft.defaultPlanID) req.default_access_plan_id = draft.defaultPlanID;
+                req.default_access_plan_id = draft.defaultPlanID ?? 0;
+                req.expected_access_plan_ids = openedWith.planIDs;
+                req.expected_default_access_plan_id = openedWith.defaultPlanID ?? 0;
             }
             if (Object.keys(req).length > 1) await patch.mutateAsync(req);
             if (draft.password.trim()) {
@@ -214,6 +238,9 @@ function DialogBody({ user, plans, tab, onTabChange, onClose, onBalance, onDelet
             toast.success(t('drawer.saved'));
             onClose();
         } catch (error) {
+            // 409 = 服务端在同一事务里发现方案被别人先改了：提示关掉重开，不显示成普通保存失败、也不要重试。
+            // 刻意不在这里刷列表（列表读进程内绑定缓存，刷新链路见待办）。
+            if ((error as { code?: number } | null)?.code === 409) { toast.error(t('plans.conflict')); return; }
             toast.error(t('drawer.saveFailed'), { description: (error as { message?: string } | null)?.message });
         }
     };
@@ -291,10 +318,16 @@ function DialogBody({ user, plans, tab, onTabChange, onClose, onBalance, onDelet
 
                             <section>
                                 <div className="mb-2 flex items-center justify-between">
-                                    <h4 className="flex items-center gap-1 text-sm font-semibold">{t('plans.title')}<HelpTip content={t('plans.tip')} /></h4>
-                                    <span className="text-xs text-muted-foreground">{t('plans.hint')}</span>
+                                    {/* 编辑已有用户：旧「新建 Key 先用默认」的提示不成立，主档说明只留选择器那一处。 */}
+                                    <h4 className="flex items-center gap-1 text-sm font-semibold">{t('plans.title')}{!user && <HelpTip content={t('plans.tip')} />}</h4>
+                                    {!user && <span className="text-xs text-muted-foreground">{t('plans.hint')}</span>}
                                 </div>
-                                <PlanPicker plans={enabledPlans} value={draft.planIDs} defaultID={draft.defaultPlanID} onChange={(planIDs, defaultPlanID) => set({ planIDs, defaultPlanID })} />
+                                <PlanPicker plans={enabledPlans} value={draft.planIDs} defaultID={draft.defaultPlanID} explicitMaster={!!user} onChange={(planIDs, defaultPlanID) => set({ planIDs, defaultPlanID })} />
+                                {user && disabledGranted.length > 0 && (
+                                    <p className="mt-2 text-xs leading-5 text-amber-700 dark:text-amber-400">
+                                        {t('plans.disabledGranted', { names: disabledGranted.map(planLabel).join(' · ') })}
+                                    </p>
+                                )}
                             </section>
                         </div>
 

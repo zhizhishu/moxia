@@ -481,6 +481,9 @@ export type PatchUserRequest = { id: number } & Partial<{
     request_limit_success: number;
     access_plan_ids: number[];
     default_access_plan_id: number;
+    /** 乐观并发：开窗时看到的旧方案；必须与上面两项同时发，服务端在同一事务里比对（不一致 → 409）。 */
+    expected_access_plan_ids: number[];
+    expected_default_access_plan_id: number;
 }>;
 
 export function usePatchUser() {
