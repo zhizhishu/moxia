@@ -6,9 +6,9 @@ import (
 	"testing"
 )
 
-// TestModelAuditDefaultsOff 锁死: 出厂默认下两个旧的自动检测开关都为 false。这是"后台不再自动
-// 启动消耗 token 的 behavior 探针"的默认面; 接线面(Init 不注册、RelayLogAdd 不跟进)由 task/op
-// 层测试另测——单独断言默认 false 而漏接线不算覆盖。
+// TestModelAuditDefaultsOff 锁死: 出厂默认下会打上游的两个开关都为 false, 零上游请求的两项为 true。
+// 这是"后台不再自动启动消耗 token 的 behavior 探针"的默认面; 接线面(Init 不注册、RelayLogAdd
+// 不跟进)由 task/op 层测试另测——单独断言默认值而漏接线不算覆盖。
 func TestModelAuditDefaultsOff(t *testing.T) {
 	values := map[SettingKey]string{}
 	for _, s := range DefaultSettings() {
@@ -21,6 +21,19 @@ func TestModelAuditDefaultsOff(t *testing.T) {
 		}
 		if got != "false" {
 			t.Fatalf("DefaultSettings %s = %q, want \"false\"", key, got)
+		}
+	}
+	// 被动探针只读已有日志、指纹随机出题只换题面，两者都不额外打上游，所以出厂即开。
+	for _, key := range []SettingKey{
+		SettingKeyLogPassiveProbeEnabled,
+		SettingKeyModelAuditFingerprintRandomPrompts,
+	} {
+		got, ok := values[key]
+		if !ok {
+			t.Fatalf("DefaultSettings must seed %s", key)
+		}
+		if got != "true" {
+			t.Fatalf("DefaultSettings %s = %q, want \"true\"", key, got)
 		}
 	}
 }

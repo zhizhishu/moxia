@@ -233,7 +233,7 @@ const (
 	// probe below really hits the upstream and really costs money, so nothing auto-runs until an
 	// operator turns it on. ModelAuditEnabled is the MASTER gate — with it off (or unreadable)
 	// neither the scheduled sampling audit nor the suspicious-log follow-up fires anything.
-	SettingKeyModelAuditEnabled         SettingKey = "model_audit_enabled"          // 少量 token 抽检总开关，默认关
+	SettingKeyModelAuditEnabled         SettingKey = "model_audit_enabled"          // Quick 抽检总开关，默认关；关着时定时抽检和日志跟查都不打上游
 	SettingKeyModelAuditFollowUpEnabled SettingKey = "model_audit_followup_enabled" // 抽检开着时，可疑日志是否自动跟查；默认关
 	// SettingKeyModelAuditHlwyEnabled 只控制**新的** hlwy 基准对照能否入队，出厂 false。
 	//
@@ -260,8 +260,8 @@ const (
 	// write for the probe columns).
 	SettingKeyLogPassiveProbeEnabled SettingKey = "log_passive_probe_enabled"
 	// SettingKeyModelAuditFingerprintRandomPrompts 指纹探针的出题方式：true（默认）= 每次随机出题
-	// （语言/措辞/数量随机，中转站无法靠字面认出检测题）；false = 重放参考库 36 道固定题，作对照。
-	// 只改题目文字，不碰出站形状。
+	// （语言/措辞/数量随机，中转站无法靠字面认出检测题）；false = 从参考库 36 道固定题中抽 3 题，作对照。
+	// 两种模式都只发 3 题（confidence 校准的前提），只改题目文字，不碰出站形状。
 	SettingKeyModelAuditFingerprintRandomPrompts SettingKey = "model_audit_fingerprint_random_prompts"
 	// Credential redaction (CosyRedactGateway-style). The global switch is the
 	// master gate: even channels with redact_enabled=true do nothing while it is
@@ -749,7 +749,7 @@ func DefaultSettings() []Setting {
 		{Key: SettingKeyRedactEnabled, Value: "false"},             // 凭据脱敏总闸: 默认关; 开启后 redact_enabled=true 的渠道才会在出站 body 上做密钥→占位符替换+响应还原(指纹路径零改动)
 		{Key: SettingKeyRedactDefaultFlags, Value: "HPSIBEG"},      // 渠道未自定义 flags 时的默认检测器: H高熵 P电话 S密钥 I身份证 B银行卡 E邮箱 G gitleaks
 		{Key: SettingKeyRedactNoticeEnabled, Value: "true"},        // 脱敏时向首条用户消息注入占位符说明(提高模型保真); 可关
-		{Key: SettingKeyModelAuditEnabled, Value: "false"},         // 少量 token 抽检总开关: 默认关; 关着时定时抽检与可疑日志跟查都不打上游
+		{Key: SettingKeyModelAuditEnabled, Value: "false"},         // 少量 token 抽检总开关: 默认关; 关着时定时抽检与可疑日志跟查都不打上游（两条路径都用 Quick 预设）
 		{Key: SettingKeyModelAuditFollowUpEnabled, Value: "false"}, // 抽检开着时, 可疑日志是否自动跟查: 默认关
 		{Key: SettingKeyModelAuditHlwyEnabled, Value: "false"},     // hlwy 基准对照入队开关: 出厂关; 只拦新入队, 不拦历史查看/导入/本地重算
 		// 抽检的两道钱包闸门: 全站每天 200 次上游请求 / 每渠道每天 1 轮。
@@ -779,7 +779,7 @@ func DefaultSettings() []Setting {
 		{Key: SettingKeyCircuitProbeChannelDailyCap, Value: "20"},
 		{Key: SettingKeyCircuitProbeMaxConsecutiveFailures, Value: "3"},
 		{Key: SettingKeyCircuitProbeEmbeddingsEnabled, Value: "false"},
-		{Key: SettingKeyModelAuditFingerprintRandomPrompts, Value: "true"}, // 指纹探针默认随机出题; false=固定 36 题对照
+		{Key: SettingKeyModelAuditFingerprintRandomPrompts, Value: "true"}, // 指纹探针默认随机出题; false=从 36 道固定题中抽 3 题对照
 		{Key: SettingKeyCheckInEnabled, Value: "false"},
 		{Key: SettingKeyCheckInRewardMode, Value: "fixed"},
 		{Key: SettingKeyCheckInRewardAmount, Value: "100"},
