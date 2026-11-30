@@ -2,6 +2,7 @@ import type {
     AuditJob,
     AuditPlanResponse,
     AuditProbeId,
+    AuditViewReport,
     CreativeItem,
     HlwyBaselineEntry,
 } from '@/api/endpoints/model-audit';
@@ -19,16 +20,8 @@ export type AuditPreset = 'quick' | 'full' | 'custom';
 /** 每一项检查在任务卡片和自定义列表里的短名字（大白话）。 */
 export const PROBE_SHORT_LABEL: Record<string, string> = {
     liveness: '连通',
-    echo_rewrite: '回复原样',
-    context_canary: '长内容',
     token_delta: '用量差分',
     fingerprint: '取数指纹',
-    identity: '自报身份',
-    system_prompt: '系统提示',
-    glitch: '怪词反应',
-    signature: 'Claude 签名',
-    tokenizer_id: '分词器',
-    tokenizer_baseline: '录正品基线',
     hlwy: '数字习惯',
 };
 
@@ -36,8 +29,65 @@ export function probeShortLabel(id: string): string {
     return PROBE_SHORT_LABEL[id] ?? id;
 }
 
-/** 自定义里「自报身份 / 系统提示 / 怪词」三项合成一个勾。 */
-export const IDENTITY_GROUP: readonly AuditProbeId[] = ['identity', 'system_prompt', 'glitch'];
+/* ---------------------------- 主动检测白名单与退役探针 ---------------------------- */
+
+/** 主动检测只剩这三项；hlwy（数字习惯）是独立模式，不在探针枚举里。 */
+export const ACTIVE_PROBE_IDS: readonly AuditProbeId[] = ['liveness', 'token_delta', 'fingerprint'];
+
+/**
+ * 前端已退役的探针：入口、勾选、结果行都不再有它们，但旧报告和旧任务里仍存着。
+ *
+ * 历史 ID 已经不在 AuditProbeId 联合里了，所以只能按字符串认。
+ */
+export const RETIRED_PROBE_IDS: readonly string[] = [
+    'identity',
+    'system_prompt',
+    'glitch',
+    'signature',
+    'context_canary',
+    'echo_rewrite',
+    'tokenizer_id',
+    'tokenizer_baseline',
+];
+
+/** 旧报告要点行里退役的 kind（注意是 tokenizer，不是 tokenizer_id）。 */
+export const RETIRED_HIGHLIGHT_KINDS: readonly string[] = ['tokenizer', 'system_prompt', 'signature'];
+
+const RETIRED_PROBE_SET = new Set<string>(RETIRED_PROBE_IDS);
+const RETIRED_HIGHLIGHT_SET = new Set<string>(RETIRED_HIGHLIGHT_KINDS);
+
+/** 这一项还在主动检测里吗（入队前拿它再筛一遍，退役项一律不发）。 */
+export function isActiveProbe(id: string): boolean {
+    return ACTIVE_PROBE_IDS.includes(id as AuditProbeId);
+}
+
+function isRetiredProbeId(value: unknown): boolean {
+    return typeof value === 'string' && RETIRED_PROBE_SET.has(value.trim().toLowerCase());
+}
+
+function isRetiredHighlightKind(value: unknown): boolean {
+    return typeof value === 'string' && RETIRED_HIGHLIGHT_SET.has(value.trim().toLowerCase());
+}
+
+/**
+ * 把一份报告视图里的退役探针抹掉，供页面渲染。
+ *
+ * 只过滤渲染用得到的四个数组，不改入参、不重算历史结论（verdict/plain/provenance/
+ * family 原样透传）：旧报告少数组或带 null 都按空处理，读不懂的条目宁可不出。
+ */
+export function stripRetiredProbes(view: AuditViewReport): AuditViewReport {
+    const results = Array.isArray(view.results) ? view.results : [];
+    const findings = Array.isArray(view.findings) ? view.findings : [];
+    const errors = Array.isArray(view.errors) ? view.errors : [];
+    const highlights = Array.isArray(view.highlights) ? view.highlights : [];
+    return {
+        ...view,
+        results: results.filter((item) => !isRetiredProbeId(item?.probe_id)),
+        findings: findings.filter((item) => !isRetiredProbeId(item?.probe)),
+        errors: errors.filter((item) => !isRetiredProbeId(item?.probe)),
+        highlights: highlights.filter((item) => !isRetiredHighlightKind(item?.kind)),
+    };
+}
 
 /**
  * 按真实计划算一组检查对一个模型要发几次请求。

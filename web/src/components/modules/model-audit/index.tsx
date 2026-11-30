@@ -8,31 +8,20 @@ import {
     Check,
     Binary,
     ChevronRight,
-    Database,
     Dices,
-    Fingerprint,
-    Hash,
     Loader2,
     Play,
     MessageSquareQuote,
     Radar,
-    Repeat2,
-    ScrollText,
-    Signature,
-    TextQuote,
     Wifi,
     XCircle,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import type { ApiError } from '@/api/types';
-import { ChannelType, useChannelList, type Channel } from '@/api/endpoints/channel';
+import { useChannelList } from '@/api/endpoints/channel';
 import {
-    AUDIT_PROBE_IDS,
-    AUDIT_OPT_IN_PROBE_IDS,
-    AUDIT_STANDARD_PROBE_IDS,
     useLogAnomalies,
-    useSaveTokenizerBaseline,
     type AuditFinding,
     type AuditProbeId,
     type AuditProbeResult,
@@ -72,11 +61,13 @@ import { MultiPicker } from './MultiPicker';
 import { TasksView } from './TasksView';
 import { PelicanTest } from './PelicanTest';
 import {
-    IDENTITY_GROUP,
+    ACTIVE_PROBE_IDS,
     autoBaselineFor,
     groupModelsByProbes,
     isActiveJob,
+    isActiveProbe,
     requestsFor,
+    stripRetiredProbes,
     totalRequests,
     type AuditPreset,
 } from './v6';
@@ -126,44 +117,17 @@ import { readFingerprint } from './fingerprint';
 import { FingerprintCard } from './FingerprintCard';
 import { ProvenanceCard } from './ProvenanceCard';
 import { BackgroundAuditPanel } from './BackgroundAuditPanel';
-import {
-    readTokenizer,
-    readTokenizerRecording,
-    describeTokenizer,
-    formatShare,
-    tokenizerRowStatus,
-    type TokenizerRecording,
-    type TokenizerSummary,
-} from './tokenizer';
 
 const PROBES: ProbeMeta[] = [
     { id: 'liveness', name: '连通', hint: '1次', desc: '看渠道能不能正常回话', icon: Wifi },
-    { id: 'identity', name: '自报身份', hint: '仅参考', desc: '问它自己是谁，口供可改，只作参考', icon: Fingerprint },
-    // 复述系统提示词：问它收到的系统提示词长什么样。中转站常在系统提示词里写别家平台的名字，
-    // 这比「自报身份」难改，但同样只是线索（提示词可以被删掉再重写）。
-    { id: 'system_prompt', name: '复述系统提示词', hint: '1次', desc: '让模型复述它收到的系统提示词，看里面有没有别家平台的字样', icon: ScrollText },
-    { id: 'glitch', name: '生僻词反应', hint: '仅参考', desc: '看生僻词反应像哪家，只作参考', icon: Binary },
     { id: 'token_delta', name: '用量虚报', hint: '2次', desc: '输入用量差分，仅对已标定家族有效', icon: Radar },
-    { id: 'echo_rewrite', name: '回复改写', hint: '1次', desc: '检查指定文本是否被原样回传', icon: Repeat2 },
-    { id: 'context_canary', name: '长内容截断', hint: '1次', desc: '确认长上下文尾部标记未被截断', icon: TextQuote },
-    { id: 'signature', name: 'Claude 签名', hint: '仅Claude', desc: '检查思考块是否附带可验证签名', icon: Signature },
     // 随机数指纹：要发三道题、每题几百个整数，是整套检测里最贵的一条，
     // 所以单独标"高开销"，让用户在勾选前就知道代价。
     { id: 'fingerprint', name: '模型指纹', hint: '3次', desc: '按取值习惯比对参考库，看最像谁', icon: Dices },
-    // 以下两项只能手动勾选（AUDIT_OPT_IN_PROBE_IDS），不进「全面」方案。
-    // 分词器识别默认拿内置 lm-detector 分词器库当基线，不需要先录基线。
-    { id: 'tokenizer_id', name: '生僻词反应（分词器）', hint: '约12次', desc: '对照内置分词器库看上游用哪套；只作参考，不计分', icon: Hash },
-    // 录基线放在「02 检查」底下默认收起的高级区，主列表里不出现（见 ADVANCED_PROBE_IDS）。
-    { id: 'tokenizer_baseline', name: '录一份正品基线', hint: '74次', desc: '在正品渠道上录分词器基线；后台无法判断渠道真假', icon: Database },
 ];
 
-/** 只在高级区里出现的检查项：主检测列表不渲染它们。 */
-const ADVANCED_PROBE_IDS: readonly AuditProbeId[] = ['tokenizer_baseline'];
-const ADVANCED_SUMMARY = '高级：用你确定是正品的渠道录一份自己的基线（库里没有的新模型才需要）';
-const ADVANCED_TOOLTIP =
-    '分词器识别默认对照内置库，不录也能用。库里没有的新型号（如 Claude、Grok）才需要：在确定是正品的渠道上发 74 次请求录一份，到检测记录里保存后，之后的分词器识别会一起对照。后台没法判断渠道真假，录错会把冒牌当正品。';
-
-const QUICK_IDS: AuditProbeId[] = ['liveness', 'echo_rewrite', 'context_canary'];
+const QUICK_IDS: AuditProbeId[] = ['liveness', 'token_delta'];
+const FULL_IDS: AuditProbeId[] = [...QUICK_IDS, 'fingerprint'];
 
 type DisplayRow = {
     meta: ProbeMeta;
@@ -179,27 +143,6 @@ type DisplayRow = {
 
 function apiErrorMessage(error: unknown): string | undefined {
     return (error as ApiError | undefined)?.message;
-}
-
-/**
- * 型号是否明确属于 Claude 家族。用「边界匹配」：'claude' 必须作为独立一段出现
- * （名字开头/结尾或被非字母数字分隔），避免 'claudexxx'、'notclaude' 之类含子串的
- * 假名被泛化成 Claude。只作前端预筛，后端仍是权威 gate。
- */
-function isClaudeModelFamily(model: string): boolean {
-    const name = model.trim().toLowerCase();
-    if (!name) return false;
-    return /(^|[^a-z0-9])claude([^a-z0-9]|$)/.test(name);
-}
-
-/**
- * 探针适用性（前端预筛，后端会再权威 gate）：
- * - signature 需 Anthropic 渠道 **且** 型号明确是 Claude（Grok 经 Anthropic 兼容协议也不等于 Claude）；
- * - 其余探针默认适用，是否真有基准由后端返回 not_applicable/insufficient_evidence。
- */
-function isApplicable(channel: Channel | undefined, id: AuditProbeId, model = ''): boolean {
-    if (id !== 'signature') return true;
-    return channel?.type === ChannelType.Anthropic && isClaudeModelFamily(model);
 }
 
 /** 主动检测来源 → 人话（三语键）；未知来源如实标注。 */
@@ -224,10 +167,10 @@ function asRecord(value: unknown): Record<string, unknown> {
     return {};
 }
 
-function rowFromResult(meta: ProbeMeta, report: ModelAuditResponse, t: (key: string) => string): DisplayRow {
-    const result = report.report.results.find((item) => item.probe_id === meta.id);
-    const findings = (report.report.findings ?? []).filter((item) => item.probe === meta.id);
-    const probeError = (report.report.errors ?? []).find((item) => item.probe === meta.id);
+function rowFromResult(meta: ProbeMeta, view: AuditViewReport, t: (key: string) => string): DisplayRow {
+    const result = view.results.find((item) => item.probe_id === meta.id);
+    const findings = (view.findings ?? []).filter((item) => item.probe === meta.id);
+    const probeError = (view.errors ?? []).find((item) => item.probe === meta.id);
     const data = asRecord(result?.data);
 
     // 执行失败优先：探针报错/带 error 既不是「不适用」也不是「没查清」，三个口径分开。
@@ -252,11 +195,6 @@ function rowFromResult(meta: ProbeMeta, report: ModelAuditResponse, t: (key: str
     if (data.insufficient_evidence === true) {
         return { meta, tone: 'info', status: t('statusInsufficient'), result, findings, reason: rowReason(data), insufficient: true };
     }
-    // 分词器识别只作参考（照抄 lm-detector）：后端 0 分，这里也不进「待复核」。
-    if (meta.id === 'tokenizer_id' && result?.ok) {
-        const summary = readTokenizer(report.report);
-        return { meta, tone: 'info', status: summary ? tokenizerRowStatus(summary) : '仅供参考', result, findings };
-    }
     const scored = findings.filter((item) => (item.score ?? 0) > 0);
     if (scored.some((item) => item.severity === 'medium' || item.severity === 'high')) {
         return { meta, tone: 'warn', status: '待复核', result, findings: scored };
@@ -267,20 +205,6 @@ function rowFromResult(meta: ProbeMeta, report: ModelAuditResponse, t: (key: str
     // 仅有 0 分参考项：展示但不进复核。
     if (findings.length > 0) {
         return { meta, tone: 'info', status: '仅参考', result, findings };
-    }
-    // 录制本身不是检查：只说明录没录成，不进 pass/warn。
-    if (meta.id === 'tokenizer_baseline' && result?.ok) {
-        return {
-            meta,
-            tone: 'info',
-            status: data.recordable === true ? '已录制，可保存为基线' : '不可录制',
-            result,
-            findings,
-            reason: typeof data.reason === 'string' ? data.reason : undefined,
-        };
-    }
-    if (meta.id === 'glitch' && result?.ok) {
-        return { meta, tone: 'info', status: '结构可解析', result, findings };
     }
     // 工具没拿到样本（后端 usable=false，如上游没报输入用量）：证据不足，不能落到下面的 pass。
     if (result?.ok && data.usable === false) {
@@ -345,127 +269,6 @@ function evidencePairs(row: DisplayRow): Array<[string, string]> {
     if (row.result?.error) pairs.push(['错误', sanitizeChannelTestError(row.result.error)]);
     if (pairs.length === 0) pairs.push(['备注', '本次没有可展开的证据字段。']);
     return pairs.slice(0, 16);
-}
-
-/**
- * 分词器结论卡（lm-detector 分词器差分探测）。
- *
- * 测出来的是「上游用哪套分词器」，不是「哪个模型」：同一分词器常被多个模型共用，
- * 所以这里只说相容/不符，不说"就是某模型"。测成 o200k/cl100k 时要提示中转站本地估算的可能。
- */
-function TokenizerCard({ summary }: { summary: TokenizerSummary }) {
-    const share = formatShare(summary.confidence);
-    const claimTone =
-        summary.claim === 'inconsistent' && summary.usable
-            ? 'bg-amber-500/15 text-amber-700 dark:text-amber-400'
-            : summary.claim === 'consistent' && summary.usable
-              ? 'bg-primary/10 text-primary'
-              : 'bg-muted text-muted-foreground';
-    const claimText =
-        !summary.usable ? '仅供参考'
-        : summary.claim === 'consistent' ? '与声明相容'
-        : summary.claim === 'inconsistent' ? '与声明不符（仅供参考）'
-        : summary.claim === 'uncertain' ? '不确定'
-        : '无法核对';
-    return (
-        <div className="rounded-2xl border border-border bg-card px-4 py-3">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="min-w-0">
-                    <p className="text-[11px] font-medium tracking-[0.16em] text-muted-foreground">分词器识别 · 输入 token 差分</p>
-                    <p className="mt-1 flex flex-wrap items-baseline gap-2">
-                        <span className="text-lg font-semibold">{summary.errorText ? '未测出' : summary.series || '库内无匹配'}</span>
-                        {summary.lab && <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">{summary.lab}</span>}
-                        {summary.local && <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">本地基线</span>}
-                        <span className={cn('rounded px-1.5 py-0.5 text-[11px]', claimTone)}>{claimText}</span>
-                    </p>
-                    <p className="mt-0.5 text-xs leading-5 text-muted-foreground">{describeTokenizer(summary)}</p>
-                </div>
-                {share && !summary.errorText && (
-                    <div className="shrink-0 rounded-xl bg-muted/50 px-3 py-2 text-center">
-                        <p className="text-[11px] text-muted-foreground">后验</p>
-                        <p className="mt-0.5 text-lg font-semibold">{share}</p>
-                    </div>
-                )}
-            </div>
-            {summary.candidates.length > 0 && (
-                <ol className="mt-3 space-y-1 border-t border-border pt-2">
-                    {summary.candidates.map((candidate, index) => (
-                        <li key={candidate.id} className="flex items-center gap-2 text-xs">
-                            <span className="w-4 shrink-0 text-muted-foreground">{index + 1}</span>
-                            <span className="min-w-0 flex-1 truncate">{candidate.series}</span>
-                            {candidate.lab && <span className="shrink-0 text-[11px] text-muted-foreground">{candidate.lab}</span>}
-                            <span className="w-12 shrink-0 text-right text-[11px] text-muted-foreground">{formatShare(candidate.exact)}</span>
-                        </li>
-                    ))}
-                </ol>
-            )}
-            <p
-                className="mt-2 truncate border-t border-border pt-2 text-[11px] leading-5 text-muted-foreground"
-                title={[
-                    '也可能是中转站自己估算的用量。',
-                    summary.requests > 0 ? `本次 ${summary.requests} 次请求。` : '',
-                    summary.bankClasses > 0 ? `对照分词器库 ${summary.bankClasses} 类${summary.bankGeneratedAt ? `（${summary.bankGeneratedAt}）` : ''}。` : '',
-                    ...summary.warnings,
-                ].filter(Boolean).join('\n')}
-            >
-                {TOKENIZER_FOOTNOTE}
-                {summary.warnings.length > 0 && ` 跳过了 ${summary.warnings.length} 条本地基线。`}
-            </p>
-        </div>
-    );
-}
-
-const TOKENIZER_FOOTNOTE = '只作参考：同一分词器常被多个模型共用，测得一致不等于原厂。';
-const RECORDING_SUMMARY = '高级：这次录的基线，确定渠道是正品再保存';
-const RECORDING_TOOLTIP = '保存后，之后的分词器识别会把它和内置库一起对照。后台没法判断渠道真假，录错会把冒牌当正品。';
-
-/** 录制结果卡：默认收起；可录制时给「保存为可信基线」按钮（需要队列结果 id）。 */
-function TokenizerRecordingCard({ recording, resultId }: { recording: TokenizerRecording; resultId?: number }) {
-    const save = useSaveTokenizerBaseline();
-    const [saved, setSaved] = useState(false);
-    const submit = async (replace: boolean) => {
-        if (!resultId) return;
-        try {
-            await save.mutateAsync({ result_id: resultId, replace });
-            setSaved(true);
-            toast.success('已保存为可信基线，之后的分词器识别会用到它');
-        } catch (error) {
-            const message = error instanceof Error ? error.message : '保存失败';
-            if (!replace && message.includes('已有')) {
-                if (window.confirm(`${message}。要用这次录制覆盖吗？`)) await submit(true);
-                return;
-            }
-            toast.error(message);
-        }
-    };
-    return (
-        <details className="rounded-2xl border border-border bg-card px-4 py-3">
-            <summary className="cursor-pointer text-[11px] leading-5 text-muted-foreground" title={RECORDING_TOOLTIP}>
-                {RECORDING_SUMMARY}
-            </summary>
-            <p className="mt-1 text-sm">
-                {recording.recordable
-                    ? `${recording.targetModel || '该型号'}：${recording.probeCount} 道题计数已录下。`
-                    : `这次录制不能用作基线：${recording.reason || '未知原因'}`}
-            </p>
-            {recording.recordable && (
-                <div className="mt-2">
-                    {resultId ? (
-                        <button
-                            type="button"
-                            disabled={save.isPending || saved}
-                            onClick={() => void submit(false)}
-                            className="rounded-lg border border-border px-3 py-1.5 text-xs hover:bg-muted disabled:opacity-50"
-                        >
-                            {saved ? '已保存' : save.isPending ? '保存中…' : '保存为可信基线'}
-                        </button>
-                    ) : (
-                        <p className="text-[11px] text-muted-foreground">从「检测记录」打开这条结果才能保存。</p>
-                    )}
-                </div>
-            )}
-        </details>
-    );
 }
 
 /**
@@ -715,7 +518,7 @@ export function ModelAudit() {
     const [modelNames, setModelNames] = useState<string[]>([]);
     const [preset, setPreset] = useState<AuditPreset>('full');
     // 自定义里勾的检查项（连通会自动带上，不用勾）。
-    const [selected, setSelected] = useState<AuditProbeId[]>([...AUDIT_STANDARD_PROBE_IDS]);
+    const [selected, setSelected] = useState<AuditProbeId[]>(['token_delta', 'fingerprint']);
     const [pageState, setPageState] = useState<PageState>('idle');
     const [report, setReport] = useState<ModelAuditResponse | null>(null);
     const [errorText] = useState('');
@@ -777,22 +580,22 @@ export function ModelAudit() {
     const planQueries = useAuditPlans(channel?.id ?? 0, targetModels, !!channel);
     const planOf = (name: string) => planQueries[targetModels.indexOf(name)]?.data;
 
-    /** 某一档对某个模型要跑的检查项（不适用的已经去掉）。 */
-    const idsFor = (which: AuditPreset, name: string): AuditProbeId[] => {
-        if (which === 'quick') return QUICK_IDS.filter((id) => isApplicable(channel, id, name));
-        if (which === 'full') return AUDIT_STANDARD_PROBE_IDS.filter((id) => isApplicable(channel, id, name));
-        const picked = AUDIT_PROBE_IDS.filter((id) => selected.includes(id) && id !== 'liveness' && isApplicable(channel, id, name));
+    /** 某一档要跑的检查项：quick=连通+差分，full 再加指纹，custom 只从这三项里选。 */
+    const idsFor = (which: AuditPreset): AuditProbeId[] => {
+        if (which === 'quick') return [...QUICK_IDS];
+        if (which === 'full') return [...FULL_IDS];
+        const picked = ACTIVE_PROBE_IDS.filter((id) => id !== 'liveness' && selected.includes(id));
         // 连通每次都带上：先确认通了，后面「没跑成」才说得清是谁的问题。
+        // 只勾了数字习惯（独立模式）时这里为空：不发空 probes 的主动检测单。
         return picked.length > 0 ? ['liveness', ...picked] : [];
     };
-    const quickReq = totalRequests(targetModels, planOf, (name) => idsFor('quick', name));
-    const fullReq = totalRequests(targetModels, planOf, (name) => idsFor('full', name));
-    const probeReq = totalRequests(targetModels, planOf, (name) => idsFor('custom', name));
-    const quickCount = idsFor('quick', activeModel).length;
-    const fullCount = idsFor('full', activeModel).length;
-    const isClaudeTarget = targetModels.some((name) => isApplicable(channel, 'signature', name));
+    const quickReq = totalRequests(targetModels, planOf, () => idsFor('quick'));
+    const fullReq = totalRequests(targetModels, planOf, () => idsFor('full'));
+    const probeReq = totalRequests(targetModels, planOf, () => idsFor('custom'));
+    const quickCount = idsFor('quick').length;
+    const fullCount = idsFor('full').length;
     /** 自定义列表里每一行的请求数（按第一个模型的计划）。 */
-    const rowReq = (ids: readonly AuditProbeId[]) => requestsFor(planOf(activeModel), ids.filter((id) => isApplicable(channel, id, activeModel)));
+    const rowReq = (ids: readonly AuditProbeId[]) => requestsFor(planOf(activeModel), ids);
 
     /* ---------------- 数字习惯（hlwy 基准对照） ---------------- */
     const hlwyOn = preset === 'custom' && hlwyChecked;
@@ -845,7 +648,7 @@ export function ModelAudit() {
     const hlwyReq = hlwyOn ? (hlwyPlan?.max_calls ?? hlwySamples) * targetModels.length : 0;
     const customReq = probeReq + hlwyReq;
     const totalReq = preset === 'quick' ? quickReq : preset === 'full' ? fullReq : customReq;
-    const probeGroups = groupModelsByProbes(targetModels, (name) => idsFor(preset, name));
+    const probeGroups = groupModelsByProbes(targetModels, () => idsFor(preset));
     const nothingToRun = probeGroups.length === 0 && !hlwyOn;
     const startDisabled =
         submitting || enqueueAudit.isPending || !channel || targetModels.length === 0 || nothingToRun || (hlwyOn && hlwyStart.disabled) || !!rerunChannelMissingReason;
@@ -859,25 +662,23 @@ export function ModelAudit() {
               ? hlwyStart.reason
               : '';
 
+    // 旧报告里可能还有已退役的探针：渲染前统一过滤，页面只读这份视图（不改原报告、不重算结论）。
+    const auditView = useMemo(() => (report ? stripRetiredProbes(report.report) : null), [report]);
     const rows = useMemo(() => {
-        if (!report) return [];
-        const ran = new Set((report.report.results ?? []).map((item) => item.probe_id));
+        if (!auditView) return [];
+        const ran = new Set(auditView.results.map((item) => item.probe_id));
         return orderedRows(
-            PROBES.filter((meta) => ran.has(meta.id)).map((meta) => rowFromResult(meta, report, t)),
+            PROBES.filter((meta) => ran.has(meta.id)).map((meta) => rowFromResult(meta, auditView, t)),
         );
-    }, [report, t]);
+    }, [auditView, t]);
     // 指纹结论单独读出来：它是唯一能认出模型的内容，不能只当一行状态显示。
     const fingerprint = useMemo(() => readFingerprint(report?.report), [report]);
-    const tokenizer = useMemo(() => readTokenizer(report?.report), [report]);
-    // 高级区默认收起；勾着高级项时强制展开，免得「看不见但会跑」。
-    const [advancedOpen, setAdvancedOpen] = useState(false);
-    const advancedSelected = selected.some((id) => ADVANCED_PROBE_IDS.includes(id));
-    const recording = useMemo(() => readTokenizerRecording(report?.report), [report]);
     // 要点行与渠道来源卡都只读后端算好的结论（百分比不自己算、线索不自己判）。
-    const highlights = useMemo(() => highlightRows(report?.report), [report]);
-    const provenance = useMemo(() => provenanceView(report?.report), [report]);
-    // 复核数只计 Score>0；tokenizer 等参考项（tone=info）永不进「需要复核」。
-    const warnCount = report ? (report.report.findings ?? []).filter((f) => (f.score ?? 0) > 0).length : 0;
+    // 要点行也走过滤视图：旧报告里退役项的 kind（分词器/系统提示/签名）一并丢掉。
+    const highlights = useMemo(() => highlightRows(auditView), [auditView]);
+    const provenance = useMemo(() => provenanceView(auditView), [auditView]);
+    // 复核数只计 Score>0；参考项（tone=info）永不进「需要复核」。
+    const warnCount = auditView ? (auditView.findings ?? []).filter((f) => (f.score ?? 0) > 0).length : 0;
     const failCount = rows.filter((row) => row.tone === 'fail').length;
     const insufficientCount = rows.filter((row) => row.insufficient).length;
     const hlwyView = useMemo(() => readHlwyComparison(report?.report), [report]);
@@ -908,16 +709,8 @@ export function ModelAudit() {
 
     const toggleProbes = (ids: readonly AuditProbeId[], checked: boolean) => {
         setPreset('custom');
-        // 手动项勾上时把代价说清楚。
-        if (checked && ids.some((id) => AUDIT_OPT_IN_PROBE_IDS.includes(id))) {
-            toast.warning(
-                ids.includes('tokenizer_baseline')
-                    ? '录基线要发 74 次请求，建议单独跑，只用确定是正品的渠道'
-                    : '分词器识别约 12 次请求（最多 22 次）',
-            );
-        }
         setSelected((current) => {
-            if (checked) return AUDIT_PROBE_IDS.filter((item) => ids.includes(item) || current.includes(item));
+            if (checked) return ACTIVE_PROBE_IDS.filter((item) => ids.includes(item) || current.includes(item));
             return current.filter((item) => !ids.includes(item));
         });
     };
@@ -954,8 +747,11 @@ export function ModelAudit() {
         const errors: string[] = [];
         try {
             for (const group of probeGroups) {
+                // 显式白名单：退役项一律不发；筛完为空就整组不发（不产生空 probes 的单）。
+                const probes = group.probes.filter((id) => isActiveProbe(id));
+                if (probes.length === 0) continue;
                 try {
-                    const res = await enqueueAudit.mutateAsync({ channel_id: channel.id, models: group.models, probes: group.probes });
+                    const res = await enqueueAudit.mutateAsync({ channel_id: channel.id, models: group.models, probes });
                     jobIds.push(res.job_id);
                 } catch (error) {
                     errors.push(error instanceof Error ? error.message : '提交失败');
@@ -1154,6 +950,7 @@ export function ModelAudit() {
 
     const exportJson = () => {
         if (!report) return;
+        // 导出的是原报告：页面渲染才过滤退役探针，导出保留历史原样。
         const blob = new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' });
         const url = URL.createObjectURL(blob);
         const link = document.createElement('a');
@@ -1288,38 +1085,27 @@ export function ModelAudit() {
             <section>
                 <p className="mb-3 text-xs font-medium text-muted-foreground">查多细</p>
                 <div className="grid gap-3">
-                    {presetCard('quick', '快速', `${quickCount} 项 · 约 ${quickReq} 次${modelsSuffix}`, '通不通、回复有没有被改、长内容有没有被截断。')}
+                    {presetCard('quick', '快速', `${quickCount} 项 · 约 ${quickReq} 次${modelsSuffix}`, '通不通、上游报的用量和实际对不对得上。')}
                     {presetCard(
                         'full',
                         '全面',
                         `${fullCount} 项 · 约 ${fullReq} 次${modelsSuffix}`,
-                        `再加身份指纹、自报身份、token 对比${isClaudeTarget ? '、Claude 签名' : ''}。不含分词器和数字习惯。`,
+                        '上面两项再加取数指纹（按取值习惯比对参考库）。不含数字习惯。',
                         '推荐',
                     )}
-                    {presetCard('custom', '自定义', `约 ${customReq} 次${modelsSuffix}`, '自己勾：分词器、数字习惯这些慢的、贵的在这里加。')}
+                    {presetCard('custom', '自定义', `约 ${customReq} 次${modelsSuffix}`, '自己在这三项里勾；数字习惯是独立模式，单独入队。')}
                 </div>
 
                 {preset === 'custom' && (
                     <div className="mt-3 space-y-2 rounded-2xl border border-border bg-muted/20 px-2 py-2">
-                        {groupTitle('①', '身份', '主动')}
+                        {groupTitle('①', '指纹', '主动')}
                         <div className="grid gap-0.5">
                             {renderCheckRow('fingerprint', '取数指纹', ['fingerprint'])}
                             {selected.includes('fingerprint') && <FingerprintPromptToggle />}
-                            {renderCheckRow('identity', '自报身份 / 系统提示 / 怪词', IDENTITY_GROUP)}
-                            {renderCheckRow('tokenizer_id', '分词器（准，慢）', ['tokenizer_id'], {
-                                reqText: `约 ${rowReq(['tokenizer_id'])}`,
-                                title: '对照内置分词器库看上游用哪套；只作参考，不计分',
-                            })}
-                            {renderCheckRow('signature', isClaudeTarget ? 'Claude 签名' : 'Claude 签名（不是 Claude，跳过）', ['signature'], {
-                                disabled: !isClaudeTarget,
-                                title: '检查思考块是否附带可验证签名，只有 Anthropic 渠道上的 Claude 能查',
-                            })}
                         </div>
                         <div className="border-t border-border/60" />
-                        {groupTitle('②', '降级 / 量化', '主动')}
+                        {groupTitle('②', '数字习惯（独立模式）', '独立')}
                         <div className="grid gap-0.5">
-                            {renderCheckRow('context_canary', '长内容不被截断', ['context_canary'])}
-                            {renderCheckRow('echo_rewrite', '回复不被改写', ['echo_rewrite'])}
                             <label className="flex items-center gap-2 rounded-xl px-1 py-1.5 text-sm">
                                 <input
                                     type="checkbox"
@@ -1387,18 +1173,6 @@ export function ModelAudit() {
                             {renderCheckRow('token_delta', '一短一长两条对比', ['token_delta'])}
                         </div>
                         <p className="px-1 text-[11px] leading-5 text-muted-foreground">连通检查会自动带上（1 次），先确认渠道通了再查别的。</p>
-                        <details
-                            className="rounded-xl bg-muted/30 px-2 py-1.5"
-                            open={advancedOpen || advancedSelected}
-                            onToggle={(event) => setAdvancedOpen((event.currentTarget as HTMLDetailsElement).open)}
-                        >
-                            <summary className="cursor-pointer text-[11px] leading-5 text-muted-foreground" title={ADVANCED_TOOLTIP}>
-                                {ADVANCED_SUMMARY}
-                            </summary>
-                            <div className="mt-1 grid gap-1">
-                                {renderCheckRow('tokenizer_baseline', '录一份正品基线', ['tokenizer_baseline'], { reqText: `约 ${rowReq(['tokenizer_baseline'])}` })}
-                            </div>
-                        </details>
                     </div>
                 )}
             </section>
@@ -1597,7 +1371,7 @@ export function ModelAudit() {
                             <div className="grid grid-cols-3 gap-2">
                                 <div className="rounded-2xl bg-muted/40 px-3 py-3">
                                     <p className="text-[11px] text-muted-foreground">已完成检查</p>
-                                    <p className="mt-1 text-2xl font-semibold">{report.report.results.length}</p>
+                                    <p className="mt-1 text-2xl font-semibold">{auditView?.results.length ?? 0}</p>
                                 </div>
                                 <div className="rounded-2xl bg-muted/40 px-3 py-3">
                                     <p className="text-[11px] text-muted-foreground">需要复核</p>
@@ -1616,8 +1390,6 @@ export function ModelAudit() {
                                     retesting={enqueueAudit.isPending}
                                 />
                             )}
-                            {tokenizer && <TokenizerCard summary={tokenizer} />}
-                            {recording && <TokenizerRecordingCard recording={recording} resultId={report.result_id} />}
                             {/* 渠道来源：observed>0 才出，看不够样本时宁可不说。 */}
                             {provenance && <ProvenanceCard view={provenance} />}
                             <div className="flex h-1.5 overflow-hidden rounded-full bg-muted">
