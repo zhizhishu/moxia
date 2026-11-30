@@ -132,6 +132,10 @@ export interface RelayLog {
     actual_model_name: string;   // 实际使用模型名称
     // 上游响应自报的模型名。管理员日志才有；普通用户摘要故意不带。
     upstream_response_model?: string;
+    // 最终发给上游的 service_tier（获胜尝试）；空/缺省=未申请。仅管理员日志返回。
+    request_service_tier?: string;
+    // 上游最终响应自报的 service_tier；空/缺省=未回报。仅作参考。
+    upstream_service_tier?: string;
     // 三态：true=不一致，false=一致，缺省=上游没声明（无法判定）。管理员日志才有。
     upstream_model_mismatch?: boolean;
     // 不一致细分：'alias_variant'=同族别名疑似（剥日期后缀后同族前缀一致）；''/缺省=完全不符。

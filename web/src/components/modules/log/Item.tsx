@@ -685,6 +685,18 @@ function LogRouteHeader({
             {log.is_stream ? t('stream') : t('nonStream')}
         </Badge>
     ) : null;
+    const fastBadge = shouldShowFastServiceTier(log.request_service_tier) ? (
+        <Badge
+            variant="outline"
+            className="shrink-0 text-xs border-border/60 bg-muted/30 px-1.5 py-0"
+            title={t('fastBadgeTitle', {
+                tier: log.request_service_tier,
+                upstream: log.upstream_service_tier || t('fastUpstreamMissing'),
+            })}
+        >
+            {t('fastBadge')}
+        </Badge>
+    ) : null;
     const stickyPin = log.attempts?.some(a => a.sticky)
         ? <Pin className="size-3.5 shrink-0 text-amber-500" />
         : null;
@@ -714,6 +726,7 @@ function LogRouteHeader({
                     {actualModelText}
                 </div>
                 <div data-log-row="1" data-log-cell="3" className="flex min-w-0 flex-nowrap items-center gap-2 md:justify-self-end">
+                    {fastBadge}
                     {streamBadge}
                     {stickyPin}
                 </div>
@@ -758,10 +771,15 @@ function LogRouteHeader({
             {clientSlot}
             {echoGroup}
             {passiveSlot}
+            {fastBadge}
             {streamBadge}
             {stickyPin}
         </>
     );
+}
+
+export function shouldShowFastServiceTier(value) {
+    return value === 'priority' || value === 'fast';
 }
 
 function DetailTile({ icon, label, children }: { icon: ReactNode; label: ReactNode; children: ReactNode }) {

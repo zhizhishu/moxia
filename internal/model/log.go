@@ -176,6 +176,8 @@ type RelayLog struct {
 	// Anthropic 侧对应 service_tier，OpenAI 侧同名。上游不回就不填，绝不猜。
 	// 纯观测字段，不参与路由/计费。
 	UpstreamServiceTier string `json:"upstream_service_tier,omitempty" gorm:"size:32;default:''"`
+	// RequestServiceTier 是最终发给上游的请求体里的 service_tier（获胜尝试）。
+	RequestServiceTier string `json:"request_service_tier,omitempty" gorm:"size:32;default:''"`
 	// UpstreamModelMismatch 三态: nil = 无法判定(上游没声明, 或我们不知道发出去的名字),
 	// false = 一致, true = 不一致。只作线索——上游回显本身可以撒谎, 一致不等于真, 不一致不等于假。
 	UpstreamModelMismatch *bool `json:"upstream_model_mismatch,omitempty"`

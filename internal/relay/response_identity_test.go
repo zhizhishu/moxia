@@ -235,3 +235,48 @@ func TestSetInternalResponseKeepsUnprojectedFingerprint(t *testing.T) {
 		t.Fatalf("projected aggregate refilled a committed empty identity: %q / %q", row.UpstreamSystemFingerprint, row.UpstreamServiceTier)
 	}
 }
+
+func TestServiceTierFinalEventAndRequestServiceTierLogged(t *testing.T) {
+	ra := newIdentityAttempt("public-a")
+	tier := "priority"
+	ra.relayRequest.internalRequest.ServiceTier = &tier
+
+	created := identityBody("hello-body")
+	created.ServiceTier = "auto"
+	ra.captureUpstreamIdentity(created)
+	completed := identityBody("hello-body")
+	completed.ServiceTier = "default"
+	ra.captureUpstreamIdentity(completed)
+
+	projected := ra.projectClientResponse(completed)
+	if _, err := ra.inAdapter.TransformResponse(context.Background(), projected); err != nil {
+		t.Fatalf("transform: %v", err)
+	}
+	ra.collectResponse()
+
+	if ra.metrics.UpstreamServiceTier != "default" {
+		t.Fatalf("final response.completed tier must win over created auto, got %q", ra.metrics.UpstreamServiceTier)
+	}
+	logRow := ra.metrics.buildRelayLog(context.Background(), nil, 0, nil, 9, "fake-channel")
+	if logRow.RequestServiceTier != "priority" || logRow.UpstreamServiceTier != "default" {
+		t.Fatalf("log tiers = request %q upstream %q", logRow.RequestServiceTier, logRow.UpstreamServiceTier)
+	}
+}
+
+func TestServiceTierEmptyAndClientFlexAreLoggedVerbatim(t *testing.T) {
+	ra := newIdentityAttempt("public-a")
+	tier := "flex"
+	ra.relayRequest.internalRequest.ServiceTier = &tier
+	resp := identityBody("hello-body")
+	resp.ServiceTier = "priority"
+	ra.captureUpstreamIdentity(resp)
+	projected := ra.projectClientResponse(resp)
+	if _, err := ra.inAdapter.TransformResponse(context.Background(), projected); err != nil {
+		t.Fatalf("transform: %v", err)
+	}
+	ra.collectResponse()
+	logRow := ra.metrics.buildRelayLog(context.Background(), nil, 0, nil, 9, "fake-channel")
+	if logRow.RequestServiceTier != "flex" {
+		t.Fatalf("client-written tier must be logged verbatim, got %q", logRow.RequestServiceTier)
+	}
+}
