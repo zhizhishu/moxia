@@ -3,7 +3,8 @@
 //   - 百分比只透传后端给的 percent，前端绝不自己算
 //   - 未知 tone 当 info；没有 highlights 就整块不渲染（空数组）
 //   - provenance 缺失 / observed 不是正数 → 不出卡；strong 排在 medium 前；只有 weak 不算可疑
-//   - 新探针 system_prompt 在探针总表和标准方案里，但不在快速方案里
+//   - 退役探针（identity/system_prompt/glitch/context_canary/echo_rewrite/signature/tokenizer_*）
+//     不再出现在入口与方案里，旧报告靠 stripRetiredProbes 在渲染前过滤
 /* eslint-disable @typescript-eslint/no-require-imports -- CommonJS test harness, same as the other tests/*.test.cjs */
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
@@ -21,6 +22,10 @@ const auditApi = load('src/api/endpoints/model-audit.ts', {
 
 const INDEX = path.join(__dirname, '..', 'src', 'components', 'modules', 'model-audit', 'index.tsx');
 const CARD = path.join(__dirname, '..', 'src', 'components', 'modules', 'model-audit', 'ProvenanceCard.tsx');
+
+// 退役名单来源与页面使用的过滤函数：走真实模块，不写替身。
+const retirement = load('src/lib/audit-retirement.ts');
+const v6 = load('src/components/modules/model-audit/v6.ts');
 
 test('highlightRows：没有 highlights → 空数组（界面据此不渲染）', () => {
     assert.deepEqual(hl.highlightRows(null), []);
@@ -124,22 +129,27 @@ test('provenanceView：没有线索但有样本 → 不可疑，头类别照旧�
     assert.equal(weird.suspicious, false);
 });
 
-test('新探针 system_prompt：在探针总表和标准方案里，不在手动项里', () => {
-    assert.ok(auditApi.AUDIT_PROBE_IDS.includes('system_prompt'));
-    assert.ok(auditApi.AUDIT_STANDARD_PROBE_IDS.includes('system_prompt'));
-    assert.ok(!auditApi.AUDIT_OPT_IN_PROBE_IDS.includes('system_prompt'));
+test('退役探针不再出现在前端入口：主动检测只剩三项', () => {
+    assert.deepEqual([...auditApi.AUDIT_PROBE_IDS], ['liveness', 'token_delta', 'fingerprint']);
+    // 两个旧常量随退役项一起下线：没有任何代码再 import 它们。
+    assert.equal(auditApi.AUDIT_OPT_IN_PROBE_IDS, undefined);
+    assert.equal(auditApi.AUDIT_STANDARD_PROBE_IDS, undefined);
     const source = readFileSync(INDEX, 'utf8');
-    assert.match(source, /'system_prompt'/);
-    // 快速方案（QUICK_IDS）不加它：快速方案只答「通不通、有没有被改、有没有被截断」。
-    const quick = source.match(/const QUICK_IDS[^\n]*\n/);
-    assert.ok(quick, '没找到 QUICK_IDS');
-    assert.doesNotMatch(quick[0], /system_prompt/);
+    // 快速＝连通＋差分；全面＝再加指纹。
+    assert.match(source, /const QUICK_IDS: AuditProbeId\[\] = \['liveness', 'token_delta'\];/);
+    assert.match(source, /const FULL_IDS: AuditProbeId\[\] = \[\.\.\.QUICK_IDS, 'fingerprint'\];/);
+    for (const retired of [
+        'identity', 'system_prompt', 'glitch', 'signature',
+        'context_canary', 'echo_rewrite', 'tokenizer_id', 'tokenizer_baseline',
+    ]) {
+        assert.equal(source.includes(`'${retired}'`), false, `index.tsx 仍在引用退役探针 ${retired}`);
+    }
 });
 
 test('界面接上了两块新内容：要点行与渠道来源卡', () => {
     const source = readFileSync(INDEX, 'utf8');
-    assert.match(source, /highlightRows\(report\?\.report\)/);
-    assert.match(source, /provenanceView\(report\?\.report\)/);
+    assert.match(source, /highlightRows\(auditView\)/);
+    assert.match(source, /provenanceView\(auditView\)/);
     assert.match(source, /TONE_DOT_CLASS\[row\.tone\]/);
     assert.match(source, /row\.percentText/);
     assert.match(source, /ProvenanceCard/);
@@ -149,4 +159,54 @@ test('界面接上了两块新内容：要点行与渠道来源卡', () => {
     assert.match(card, /useTranslations\('log\.card'\)/);
     // 边界那句话必须原样在卡里。
     assert.match(card, /只能发现线索，不能证明是官方正品/);
+});
+
+test('stripRetiredProbes：八个退役探针的结果/结论/报错与三个退役 kind 一并过滤', () => {
+    const retired = retirement.RETIRED_PROBE_IDS;
+    const view = {
+        verdict: 'medium',
+        score: 55,
+        results: [...retired.map((probe_id) => ({ probe_id, ok: true })), { probe_id: 'fingerprint', ok: true }, { probe_id: 'token_arithmetic', ok: true }],
+        findings: [...retired.map((probe) => ({ probe, score: 9 })), { probe: 'fingerprint', score: 0 }],
+        errors: [...retired.map((probe) => ({ probe, error: 'x' })), { probe: 'token_delta', error: 'y' }],
+        highlights: [
+            { kind: 'tokenizer', text: '分词器' },
+            { kind: 'system_prompt', text: '系统提示' },
+            { kind: 'signature', text: '签名' },
+            { kind: 'fingerprint', text: '指纹' },
+            { kind: 'agreement', text: '一致度' },
+        ],
+    };
+    const clean = v6.stripRetiredProbes(view);
+    assert.deepEqual(clean.results.map((r) => r.probe_id), ['fingerprint', 'token_arithmetic'], '只剔名单里的，未知 ID 保留');
+    assert.deepEqual(clean.findings.map((f) => f.probe), ['fingerprint'], '退役项的结论不再展示');
+    assert.deepEqual(clean.errors.map((e) => e.probe), ['token_delta']);
+    assert.deepEqual(clean.highlights.map((h) => h.kind), ['fingerprint', 'agreement'], '退役 kind 隐藏，指纹与未知 kind 保留');
+    // 结论不重算、入参不被改。
+    assert.equal(clean.verdict, 'medium');
+    assert.equal(clean.score, 55);
+    assert.equal(view.results.length, 10);
+    assert.equal(view.highlights.length, 5);
+});
+
+test('stripRetiredProbes：旧报告缺数组/带 null 也不炸', () => {
+    const clean = v6.stripRetiredProbes({ verdict: 'low', results: null, findings: undefined, errors: null });
+    assert.deepEqual(clean.results, []);
+    assert.deepEqual(clean.findings, []);
+    assert.deepEqual(clean.errors, []);
+    assert.equal(clean.verdict, 'low');
+});
+
+test('stripRetiredProbes：数组里的 null/脏元素被丢掉，未知 ID 的对象保留', () => {
+    const clean = v6.stripRetiredProbes({
+        verdict: 'low',
+        results: [null, 'x', 7, { probe_id: 'fingerprint', ok: true }, { probe_id: 'token_arithmetic', ok: true }, { probe_id: 'glitch', ok: true }],
+        findings: [null, 42, { probe: 'token_delta', score: 0 }, { probe: 'identity', score: 3 }],
+        errors: [undefined, 'boom', { probe: 'signature', error: 'x' }, { probe: 'liveness', error: 'y' }],
+        highlights: [null, 0, { kind: 'tokenizer', text: 'x' }, { kind: 'unknown_kind', text: 'y' }],
+    });
+    assert.deepEqual(clean.results.map((r) => r.probe_id), ['fingerprint', 'token_arithmetic'], '脏元素丢弃、未知 ID 保留');
+    assert.deepEqual(clean.findings.map((f) => f.probe), ['token_delta']);
+    assert.deepEqual(clean.errors.map((e) => e.probe), ['liveness']);
+    assert.deepEqual(clean.highlights.map((h) => h.kind), ['unknown_kind']);
 });

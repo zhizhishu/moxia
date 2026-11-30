@@ -5,7 +5,7 @@ const path = require('node:path');
 
 const { load } = require('./load-typescript.cjs');
 
-const { parseAuditReport } = load('src/components/modules/log/audit-report.ts');
+const { parseAuditReport, dropRetiredProbes } = load('src/components/modules/log/audit-report.ts');
 
 // `model_audit_report` 是 Go 侧 behavior.ViewReport 的 JSON，前端照着读。
 // 两侧字段名对不上时前端**不会报错**：JSON.parse 成功，每个字段都是 undefined，
@@ -227,4 +227,111 @@ test('not_applicable 提示可读，旧报告的 finding 没有 status 也不受
     assert.equal(withStatus.findings[0].status, 'not_applicable');
     // 提示正文不能丢：前端靠 title/recommendation 展示“为什么这行是灰的”。
     assert.match(withStatus.findings[0].title, /未标定/);
+});
+
+// ── 退役探针（FE2）：旧报告读取时过滤，历史结论不重算 ────────────────────────
+
+const RETIRED = [
+    'identity', 'system_prompt', 'glitch', 'signature',
+    'context_canary', 'echo_rewrite', 'tokenizer_id', 'tokenizer_baseline',
+];
+
+test('旧报告里的八个退役探针在读取时被剔除，未知/旧 ID 保留', () => {
+    const raw = JSON.stringify({
+        requested_model: 'gpt-6-astra',
+        score: 42,
+        verdict: 'high',
+        findings: [
+            ...RETIRED.map((probe) => ({ probe, severity: 'high', score: 10, title: `${probe} 的旧结论` })),
+            { probe: 'token_arithmetic', severity: 'high', score: 30, title: 'token 对不上' },
+        ],
+        results: [
+            ...RETIRED.map((probe_id) => ({ probe_id, ok: true, data: { stale: true } })),
+            { probe_id: 'ttft_histogram', ok: false, error: '上游没返回首字时间' },
+        ],
+        errors: [
+            ...RETIRED.map((probe) => ({ probe, error: '旧的失败' })),
+            { probe: 'liveness', error: '真的失败了' },
+        ],
+        highlights: [
+            { kind: 'tokenizer', text: '分词器要点' },
+            { kind: 'system_prompt', text: '系统提示要点' },
+            { kind: 'signature', text: '签名要点' },
+            { kind: 'fingerprint', text: '指纹要点' },
+        ],
+        plain: { level: 'high', headline: '看着像换过模型', caveat: '这不能证明模型是假的' },
+        disclaimer: '检查结果提供参考，不等同模型真实性证明。',
+        family: 'openai',
+    });
+
+    const parsed = parseAuditReport(raw);
+    assert.ok(parsed);
+    assert.deepEqual(parsed.findings.map((f) => f.probe), ['token_arithmetic'], '退役项的结论不再展示');
+    assert.deepEqual(parsed.results.map((r) => r.probe_id), ['ttft_histogram'], '退役项的原始观测不再展示');
+    assert.deepEqual(parsed.errors.map((e) => e.probe), ['liveness'], '退役项的报错也不刷屏');
+    assert.deepEqual(parsed.highlights.map((h) => h.kind), ['fingerprint'], '退役 kind 隐藏，指纹要点保留');
+    // 历史结论不重算：分数、档位、人话、免责声明全部原样。
+    assert.equal(parsed.score, 42);
+    assert.equal(parsed.verdict, 'high');
+    assert.equal(parsed.plain.headline, '看着像换过模型');
+    assert.equal(parsed.disclaimer, '检查结果提供参考，不等同模型真实性证明。');
+    assert.equal(parsed.family, 'openai');
+});
+
+test('dropRetiredProbes 只动四个数组，不改入参也不改结论', () => {
+    const report = {
+        score: 7,
+        verdict: 'medium',
+        findings: [{ probe: 'glitch', score: 3, title: '旧的' }, { probe: 'token_delta', score: 4, title: '还活着' }],
+        results: [{ probe_id: 'tokenizer_id', ok: true }],
+        errors: [{ probe: 'signature', error: 'x' }],
+        highlights: [{ kind: 'system_prompt', text: '退役' }, { kind: 'provenance', text: '保留' }],
+    };
+    const clean = dropRetiredProbes(report);
+    assert.deepEqual(clean.findings.map((f) => f.probe), ['token_delta']);
+    assert.deepEqual(clean.results, []);
+    assert.deepEqual(clean.errors, []);
+    assert.deepEqual(clean.highlights.map((h) => h.kind), ['provenance']);
+    assert.equal(clean.score, 7);
+    assert.equal(clean.verdict, 'medium');
+    // 入参一个不动：同一份历史数据要能反复读。
+    assert.equal(report.findings.length, 2);
+    assert.equal(report.results.length, 1);
+    assert.equal(report.errors.length, 1);
+    assert.equal(report.highlights.length, 2);
+});
+
+test('字段缺失仍为 undefined；字段存在但不是数组则归一为空数组', () => {
+    // 旧契约：没有这个键就不能凭空造一个空数组。
+    const missing = parseAuditReport('{"verdict":"low"}');
+    assert.equal(missing.findings, undefined);
+    assert.equal(missing.results, undefined);
+    assert.equal(missing.errors, undefined);
+    assert.equal(missing.highlights, undefined);
+
+    // 脏历史数据（写成字符串/对象/数字）：归一为空数组，否则渲染端 .map 直接炸。
+    const dirty = parseAuditReport(
+        JSON.stringify({ verdict: 'low', findings: 'not-an-array', results: { probe_id: 'liveness' }, errors: 42, highlights: 'tokenizer' })
+    );
+    assert.ok(dirty);
+    assert.equal(dirty.verdict, 'low');
+    assert.deepEqual(dirty.findings, []);
+    assert.deepEqual(dirty.results, []);
+    assert.deepEqual(dirty.errors, []);
+    assert.deepEqual(dirty.highlights, []);
+});
+
+test('数组里的 null / 非对象元素被跳过，其余条目照旧', () => {
+    const parsed = parseAuditReport(
+        JSON.stringify({
+            verdict: 'low',
+            findings: [null, 'x', 7, { probe: 'liveness', score: 0, title: 'ok' }],
+            results: [{ probe_id: 'liveness' }, null],
+        })
+    );
+    assert.ok(parsed);
+    assert.deepEqual(parsed.findings.map((f) => f.probe), ['liveness']);
+    assert.deepEqual(parsed.results.map((r) => r.probe_id), ['liveness']);
+    // 没有 highlights 这个键 → 仍是 undefined，不凭空造空数组。
+    assert.equal(parsed.highlights, undefined);
 });

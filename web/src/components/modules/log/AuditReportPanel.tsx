@@ -271,6 +271,8 @@ export function AuditReportPanel({ report, defaultOpen = false }: { report?: str
     const [expanded, setExpanded] = useState(defaultOpen);
     // 原始观测是证据，条数多、键多，默认折起来，别把请求/响应面板挤走。
     const [showResults, setShowResults] = useState(false);
+    // 退役探针（identity/system_prompt/glitch/signature/context_canary/echo_rewrite/tokenizer_*）
+    // 已在 parseAuditReport 里过滤掉：这里拿到的就是能展示的那几项，计数与 hasAnomalyFinding 都跟着它走。
     const parsed = useMemo(() => parseAuditReport(report), [report]);
 
     // 没被检测过（空串）或报告损坏 → 整栏不渲染。摆一个空壳会被读成"检测过但没问题"。

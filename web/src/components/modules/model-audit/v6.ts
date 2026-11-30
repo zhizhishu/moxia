@@ -6,6 +6,8 @@ import type {
     CreativeItem,
     HlwyBaselineEntry,
 } from '@/api/endpoints/model-audit';
+// 退役名单与谓词放 lib：日志详情也要用，不能让它反向依赖整个 v6。
+import { isRetiredHighlightKind, isRetiredProbeId } from '../../../lib/audit-retirement';
 
 /**
  * 检测页 v6 用到的纯函数：估请求数、自动挑基准、任务卡片的小方块、鹈鹕图的隔离框。
@@ -29,44 +31,25 @@ export function probeShortLabel(id: string): string {
     return PROBE_SHORT_LABEL[id] ?? id;
 }
 
-/* ---------------------------- 主动检测白名单与退役探针 ---------------------------- */
+/* ---------------------------- 主动检测白名单 ---------------------------- */
 
 /** 主动检测只剩这三项；hlwy（数字习惯）是独立模式，不在探针枚举里。 */
 export const ACTIVE_PROBE_IDS: readonly AuditProbeId[] = ['liveness', 'token_delta', 'fingerprint'];
-
-/**
- * 前端已退役的探针：入口、勾选、结果行都不再有它们，但旧报告和旧任务里仍存着。
- *
- * 历史 ID 已经不在 AuditProbeId 联合里了，所以只能按字符串认。
- */
-export const RETIRED_PROBE_IDS: readonly string[] = [
-    'identity',
-    'system_prompt',
-    'glitch',
-    'signature',
-    'context_canary',
-    'echo_rewrite',
-    'tokenizer_id',
-    'tokenizer_baseline',
-];
-
-/** 旧报告要点行里退役的 kind（注意是 tokenizer，不是 tokenizer_id）。 */
-export const RETIRED_HIGHLIGHT_KINDS: readonly string[] = ['tokenizer', 'system_prompt', 'signature'];
-
-const RETIRED_PROBE_SET = new Set<string>(RETIRED_PROBE_IDS);
-const RETIRED_HIGHLIGHT_SET = new Set<string>(RETIRED_HIGHLIGHT_KINDS);
 
 /** 这一项还在主动检测里吗（入队前拿它再筛一遍，退役项一律不发）。 */
 export function isActiveProbe(id: string): boolean {
     return ACTIVE_PROBE_IDS.includes(id as AuditProbeId);
 }
 
-function isRetiredProbeId(value: unknown): boolean {
-    return typeof value === 'string' && RETIRED_PROBE_SET.has(value.trim().toLowerCase());
-}
-
-function isRetiredHighlightKind(value: unknown): boolean {
-    return typeof value === 'string' && RETIRED_HIGHLIGHT_SET.has(value.trim().toLowerCase());
+/**
+ * 一个数组元素还能不能展示。
+ *
+ * null / 非对象一律丢弃：旧报告里可能混着脏元素，渲染端一碰 `item.probe_id`
+ * 就是白屏。未知 ID 的对象照旧保留（只剔名单里的那八个/三个）。
+ */
+function isRenderableEntry(item: unknown, field: string, isRetired: (value: unknown) => boolean): boolean {
+    if (item === null || typeof item !== 'object') return false;
+    return !isRetired((item as Record<string, unknown>)[field]);
 }
 
 /**
@@ -82,25 +65,43 @@ export function stripRetiredProbes(view: AuditViewReport): AuditViewReport {
     const highlights = Array.isArray(view.highlights) ? view.highlights : [];
     return {
         ...view,
-        results: results.filter((item) => !isRetiredProbeId(item?.probe_id)),
-        findings: findings.filter((item) => !isRetiredProbeId(item?.probe)),
-        errors: errors.filter((item) => !isRetiredProbeId(item?.probe)),
-        highlights: highlights.filter((item) => !isRetiredHighlightKind(item?.kind)),
+        results: results.filter((item) => isRenderableEntry(item, 'probe_id', isRetiredProbeId)),
+        findings: findings.filter((item) => isRenderableEntry(item, 'probe', isRetiredProbeId)),
+        errors: errors.filter((item) => isRenderableEntry(item, 'probe', isRetiredProbeId)),
+        highlights: highlights.filter((item) => isRenderableEntry(item, 'kind', isRetiredHighlightKind)),
     };
+}
+
+/**
+ * 每项检查的兜底成本：计划没读到时用它。
+ *
+ * **不允许**按 1 次估：少报次数就是少报钱（用量差分要发两次、指纹要发三道题）。
+ * 只有理论上进不了主动列表的未知 ID 才按 1 兜底。
+ */
+const PROBE_FALLBACK_REQUESTS: Record<string, number> = {
+    liveness: 1,
+    token_delta: 2,
+    fingerprint: 3,
+};
+
+function fallbackRequests(id: string): number {
+    return PROBE_FALLBACK_REQUESTS[id] ?? 1;
 }
 
 /**
  * 按真实计划算一组检查对一个模型要发几次请求。
  *
- * 计划没读到时每项按 1 次估（宁可说少一点也不编），不适用的项按 0。
+ * 计划没读到、或计划里缺这一行时，按每项的已知兜底成本算（见上表）；计划说这项
+ * 不适用时按 0。宁可说多也不说少：说少了用户会按错的价格点下去。
  */
 export function requestsFor(plan: AuditPlanResponse | undefined | null, ids: readonly string[]): number {
-    if (!plan?.probes?.length) return ids.length;
-    const byId = new Map(plan.probes.map((row) => [row.id as string, row]));
+    const rows = Array.isArray(plan?.probes) ? plan.probes : [];
+    const byId = new Map(rows.map((row) => [row.id as string, row]));
     return ids.reduce((sum, id) => {
         const row = byId.get(id);
-        if (!row) return sum + 1;
-        return sum + (row.applicable === false ? 0 : row.requests);
+        if (!row) return sum + fallbackRequests(id);
+        if (row.applicable === false) return sum;
+        return sum + (typeof row.requests === 'number' ? row.requests : fallbackRequests(id));
     }, 0);
 }
 

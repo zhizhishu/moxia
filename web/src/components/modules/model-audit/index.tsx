@@ -672,7 +672,9 @@ export function ModelAudit() {
         );
     }, [auditView, t]);
     // 指纹结论单独读出来：它是唯一能认出模型的内容，不能只当一行状态显示。
-    const fingerprint = useMemo(() => readFingerprint(report?.report), [report]);
+    // 必须读过滤后的视图：原始 report.results 可能混着 null/脏元素，
+    // readFingerprint 一碰 item.probe_id 就是整页白屏。
+    const fingerprint = useMemo(() => readFingerprint(auditView), [auditView]);
     // 要点行与渠道来源卡都只读后端算好的结论（百分比不自己算、线索不自己判）。
     // 要点行也走过滤视图：旧报告里退役项的 kind（分词器/系统提示/签名）一并丢掉。
     const highlights = useMemo(() => highlightRows(auditView), [auditView]);

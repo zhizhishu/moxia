@@ -33,28 +33,41 @@ const planWith = (rows) => ({
 
 test('request estimate follows each model plan and skips probes that do not apply', () => {
     const { requestsFor, totalRequests } = v6();
-    const claude = planWith([['liveness', 1], ['signature', 2], ['fingerprint', 3]]);
-    const other = planWith([['liveness', 1], ['signature', 0, false], ['fingerprint', 3]]);
-    assert.equal(requestsFor(claude, ['liveness', 'signature', 'fingerprint']), 6);
-    assert.equal(requestsFor(other, ['liveness', 'signature', 'fingerprint']), 4, 'a probe that does not apply costs nothing');
-    assert.equal(requestsFor(undefined, ['liveness', 'echo_rewrite']), 2, 'no plan yet: one per check, never a made-up bigger number');
-    const plans = { a: claude, b: other };
+    // 现在的主动检测只有三项：连通 1 次、用量差分 2 次、指纹 3 次。
+    const full = planWith([['liveness', 1], ['token_delta', 2], ['fingerprint', 3]]);
+    const noFingerprint = planWith([['liveness', 1], ['token_delta', 2], ['fingerprint', 0, false]]);
+    assert.equal(requestsFor(full, ['liveness', 'token_delta', 'fingerprint']), 6, 'full = 1 + 2 + 3');
+    assert.equal(requestsFor(full, ['liveness', 'token_delta']), 3, 'quick = 1 + 2');
+    assert.equal(requestsFor(noFingerprint, ['liveness', 'token_delta', 'fingerprint']), 3, 'a probe that does not apply costs nothing');
+    // 计划没读到时按每项的已知成本兜底（不是每项 1 次）：少报次数等于少报钱。
+    assert.equal(requestsFor(undefined, ['liveness', 'token_delta']), 3, 'no plan yet: quick still costs 1 + 2');
+    assert.equal(requestsFor(undefined, ['liveness', 'token_delta', 'fingerprint']), 6, 'no plan yet: full still costs 1 + 2 + 3');
+    assert.equal(requestsFor(null, ['liveness', 'token_delta', 'fingerprint']), 6, 'a null plan is the same as no plan');
     assert.equal(
-        totalRequests(['a', 'b'], (m) => plans[m], () => ['liveness', 'signature', 'fingerprint']),
-        10,
+        requestsFor(planWith([['liveness', 1]]), ['liveness', 'token_delta', 'fingerprint']),
+        6,
+        'a missing plan row falls back to the known cost, not to 1',
+    );
+    assert.equal(requestsFor(undefined, ['some_unknown_probe']), 1, 'unknown ids can only be guessed at 1');
+    const plans = { a: full, b: full };
+    assert.equal(
+        totalRequests(['a', 'b'], (m) => plans[m], () => ['liveness', 'token_delta', 'fingerprint']),
+        12,
         'two models are summed with their own plans, not first × count',
     );
+    assert.equal(totalRequests(['a', 'b'], (m) => plans[m], () => ['liveness', 'token_delta']), 6);
 });
 
-test('models are grouped by the checks they will actually run', () => {
+test('models are grouped by the checks they will actually run (no Claude split any more)', () => {
     const { groupModelsByProbes } = v6();
-    const groups = groupModelsByProbes(['claude-a', 'gpt-b', 'claude-c', 'none'], (m) =>
-        m === 'none' ? [] : m.startsWith('claude') ? ['liveness', 'signature'] : ['liveness'],
-    );
+    // signature 退役后，Claude 和非 Claude 跑的是同一套检查 → 必须合成一单。
+    const groups = groupModelsByProbes(['claude-a', 'gpt-b', 'claude-c'], () => ['liveness', 'token_delta', 'fingerprint']);
     assert.deepEqual(groups, [
-        { models: ['claude-a', 'claude-c'], probes: ['liveness', 'signature'] },
-        { models: ['gpt-b'], probes: ['liveness'] },
+        { models: ['claude-a', 'gpt-b', 'claude-c'], probes: ['liveness', 'token_delta', 'fingerprint'] },
     ]);
+    // 没有可跑检查的模型不进单（hlwy 是另一种 kind，不走这里）。
+    const none = groupModelsByProbes(['none', 'gpt-b'], (m) => (m === 'none' ? [] : ['liveness']));
+    assert.deepEqual(none, [{ models: ['gpt-b'], probes: ['liveness'] }]);
 });
 
 test('auto baseline: own capture of the same model, then hlwy builtin of the same model, then any builtin', () => {
@@ -85,12 +98,14 @@ test('task blocks come from live progress, hlwy ledger, or say 等待', () => {
     assert.deepEqual(live.map((b) => [b.label, b.state, b.detail]), [
         ['连通', 'done', '✓ 1/1'],
         ['取数指纹', 'running', '进行中 2/3'],
-        ['分词器', 'waiting', '等待'],
+        // 退役项没有短名了，回落原始 id：旧任务仍能看出当时跑了什么。
+        ['tokenizer_id', 'waiting', '等待'],
     ]);
     const hlwy = taskBlocks({ id: 2, status: 'running', kind: 'hlwy_compare', hlwy_summary: { counts: { planned_calls: 100, started_slots: 60, valid: 58 } } });
     assert.deepEqual(hlwy.map((b) => [b.label, b.state, b.detail]), [['数字习惯', 'running', '采样 60 / 100']]);
     const queued = taskBlocks({ id: 3, status: 'queued', kind: 'audit', probes: 'liveness,echo_rewrite' });
     assert.ok(queued.every((b) => b.state === 'waiting' && b.detail === '等待'), 'nothing is invented for a queued job');
+    assert.deepEqual(queued.map((b) => b.label), ['连通', 'echo_rewrite'], '退役项回落原始 id，不编造新短名');
 
     const order = queueOrder([
         { id: 5, status: 'queued' }, { id: 3, status: 'running' }, { id: 4, status: 'queued' }, { id: 2, status: 'done' },
@@ -415,14 +430,18 @@ test('tasks: running card shows request ledger and blocks, queued ones say where
 
 /* ------------------------------------------------------------------ 检测页 */
 
-test('test tab: multi-model submit splits Claude and non-Claude, shows totals and budget', async () => {
+test('test tab: multi-model submit keeps one job per probe set, shows totals and budget', async () => {
     const runtime = createRuntime();
     const enqueued = [];
     const toasts = [];
+    // 计划按现在的三探针给数：连通 1 次、用量差分 2 次、指纹 3 次 → 快速 3 次 / 全面 6 次。
     const plan = (model) => ({
-        protocol: 'anthropic-messages', model, quick: { ids: [], requests: 0 }, full: { ids: [], requests: 0 },
-        probes: [['liveness', 1], ['identity', 1], ['glitch', 1], ['token_delta', 2], ['echo_rewrite', 1], ['context_canary', 1], ['signature', model.startsWith('claude') ? 2 : 0, model.startsWith('claude')]]
-            .map(([id, requests, applicable = true]) => ({ id, requests, applicable })),
+        protocol: 'openai-chat', model, quick: { ids: [], requests: 0 }, full: { ids: [], requests: 0 },
+        probes: [
+            { id: 'liveness', requests: 1, applicable: true },
+            { id: 'token_delta', requests: 2, applicable: true },
+            { id: 'fingerprint', requests: 3, applicable: true },
+        ],
     });
     const { ModelAudit } = load('src/components/modules/model-audit/index.tsx', {
         react: runtime.react,
@@ -433,11 +452,8 @@ test('test tab: multi-model submit splits Claude and non-Claude, shows totals an
             useChannelList: () => ({ data: [{ raw: { id: 2, name: 'gemini_claude', enabled: true, type: 2, selected_models: ['claude-opus-5-5', 'grok-4.7'] } }], isLoading: false }),
         },
         '@/api/endpoints/model-audit': {
-            AUDIT_PROBE_IDS: ['liveness', 'identity', 'glitch', 'token_delta', 'echo_rewrite', 'context_canary', 'signature', 'tokenizer_id', 'tokenizer_baseline'],
-            AUDIT_OPT_IN_PROBE_IDS: ['tokenizer_id', 'tokenizer_baseline'],
-            AUDIT_STANDARD_PROBE_IDS: ['liveness', 'identity', 'glitch', 'token_delta', 'echo_rewrite', 'context_canary', 'signature'],
+            AUDIT_PROBE_IDS: ['liveness', 'token_delta', 'fingerprint'],
             useLogAnomalies: () => ({ data: undefined }),
-            useSaveTokenizerBaseline: () => ({ isPending: false, mutateAsync: () => Promise.resolve({}) }),
             useEnqueueAudit: () => ({ isPending: false, mutateAsync: (vars) => { enqueued.push(vars); return Promise.resolve({ job_id: enqueued.length }); } }),
             useAuditPlans: (channelId, models) => models.map((m) => ({ data: plan(m) })),
             useAuditBudget: () => ({ data: { used: 37, limit: 200, remaining: 163 } }),
@@ -456,7 +472,8 @@ test('test tab: multi-model submit splits Claude and non-Claude, shows totals an
         '@/components/ui/dialog': widgets('Dialog DialogContent DialogDescription DialogHeader DialogTitle'),
         '@/components/common/Toast': { toast: new Proxy({}, { get: (_, kind) => (...a) => toasts.push([kind, ...a]) }) },
         '@/lib/utils': { cn: (...p) => p.filter(Boolean).join(' ') },
-        '@/lib/audit-highlights': { highlightRows: () => [], provenanceView: () => null, TONE_DOT_CLASS: {} },
+        // 要点行/来源卡用真实模块：恒空替身会绕过页面真正的渲染路径。
+        '@/lib/audit-highlights': load('src/lib/audit-highlights.ts'),
         '@/lib/audit-budget': { settingBool: (v, f) => (v === 'true' ? true : v === 'false' ? false : f) },
         '@/components/modules/channel/channel-utils': { getSelectedChannelModels: (ch) => ch?.selected_models ?? [] },
         '@/lib/channel-test': { sanitizeChannelTestError: (v) => v },
@@ -478,19 +495,31 @@ test('test tab: multi-model submit splits Claude and non-Claude, shows totals an
     assert.match(body, /定时体检/);
     assert.match(body, /日常监测/);
 
+    // 单模型：全面 3 项 = 1 + 2 + 3 = 6 次。
+    findElement(tree, (n) => n.type === 'MultiPicker').props.onChange(['claude-opus-5-5']);
+    tree = runtime.render(ModelAudit, {});
+    assert.match(squash(tree), /开始检测 · 1 个模型 · 约 6 次/);
+
+    // 双模型：每个模型 6 次 → 合计 12 次；同一套探针只入一单，不再按 Claude 拆单。
     findElement(tree, (n) => n.type === 'MultiPicker').props.onChange(['claude-opus-5-5', 'grok-4.7']);
     tree = runtime.render(ModelAudit, {});
     body = squash(tree);
-    // 全面：claude 7 项 9 次，grok 签名不适用 6 项 7 次 → 合计 16 次。
-    assert.match(body, /开始检测 · 2 个模型 · 约 16 次/);
+    assert.match(body, /开始检测 · 2 个模型 · 约 12 次/);
     findElement(tree, (n) => n.type === 'Button' && squash(n).startsWith('开始检测')).props.onClick();
     await setImmediate();
-    assert.equal(enqueued.length, 2, 'Claude and non-Claude go in as two jobs');
-    assert.deepEqual(enqueued[0].models, ['claude-opus-5-5']);
-    assert.ok(enqueued[0].probes.includes('signature'));
-    assert.deepEqual(enqueued[1].models, ['grok-4.7']);
-    assert.equal(enqueued[1].probes.includes('signature'), false);
+    assert.equal(enqueued.length, 1, 'one probe set = one job, whatever the models are');
+    assert.deepEqual(enqueued[0].models, ['claude-opus-5-5', 'grok-4.7']);
+    assert.deepEqual(enqueued[0].probes, ['liveness', 'token_delta', 'fingerprint'], '完整探针表，不只是子集');
     assert.ok(toasts.some(([kind]) => kind === 'success'));
+
+    // 快速：2 项 = 3 次/模型 → 双模型 6 次，probes 只有两项。
+    findElement(tree, (n) => n.type === 'button' && squash(n).includes('快速')).props.onClick();
+    tree = runtime.render(ModelAudit, {});
+    assert.match(squash(tree), /开始检测 · 2 个模型 · 约 6 次/);
+    findElement(tree, (n) => n.type === 'Button' && squash(n).startsWith('开始检测')).props.onClick();
+    await setImmediate();
+    assert.equal(enqueued.length, 2, 'the second click is a second job');
+    assert.deepEqual(enqueued[1].probes, ['liveness', 'token_delta']);
 
     // 三栏切换真的换内容。
     findElement(tree, (n) => n.type === 'button' && squash(n) === '鹈鹕测试').props.onClick();

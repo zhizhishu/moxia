@@ -71,11 +71,9 @@ function page(options = {}) {
             useChannelList: () => ({ data: state.channels, isLoading: false }),
         },
         '@/api/endpoints/model-audit': {
-            AUDIT_PROBE_IDS: ['liveness', 'identity', 'glitch', 'token_delta', 'echo_rewrite', 'context_canary', 'signature'],
-            AUDIT_OPT_IN_PROBE_IDS: ['tokenizer_id', 'tokenizer_baseline'],
-            AUDIT_STANDARD_PROBE_IDS: ['liveness', 'identity', 'glitch', 'token_delta', 'echo_rewrite', 'context_canary', 'signature'],
+            // 主动检测只剩三项；退役项已下线，页面不再 import 那两个旧常量。
+            AUDIT_PROBE_IDS: ['liveness', 'token_delta', 'fingerprint'],
             useLogAnomalies: () => ({ data: undefined }),
-            useSaveTokenizerBaseline: () => ({ isPending: false, mutateAsync: () => Promise.resolve({}) }),
             useRunModelAudit: () => ({ mutateAsync: () => Promise.resolve({}) }),
             useEnqueueAudit: () => ({
                 isPending: false,
@@ -88,18 +86,27 @@ function page(options = {}) {
                 data: {
                     protocol: 'openai-chat',
                     model: 'gpt-test',
-                    probes: [],
-                    quick: { ids: ['liveness'], requests: 3 },
-                    full: { ids: ['liveness', 'identity'], requests: 10 },
+                    // 连通 1 次 + 用量差分 2 次 + 指纹 3 次 → 快速 3 次、全面 6 次。
+                    probes: [
+                        { id: 'liveness', requests: 1, applicable: true },
+                        { id: 'token_delta', requests: 2, applicable: true },
+                        { id: 'fingerprint', requests: 3, applicable: true },
+                    ],
+                    quick: { ids: ['liveness', 'token_delta'], requests: 3 },
+                    full: { ids: ['liveness', 'token_delta', 'fingerprint'], requests: 6 },
                 },
             }),
             useAuditPlans: (channelId, models) => models.map((model) => ({
                 data: {
                     protocol: 'openai-chat',
                     model,
-                    probes: [],
-                    quick: { ids: ['liveness'], requests: 3 },
-                    full: { ids: ['liveness', 'identity'], requests: 10 },
+                    probes: [
+                        { id: 'liveness', requests: 1, applicable: true },
+                        { id: 'token_delta', requests: 2, applicable: true },
+                        { id: 'fingerprint', requests: 3, applicable: true },
+                    ],
+                    quick: { ids: ['liveness', 'token_delta'], requests: 3 },
+                    full: { ids: ['liveness', 'token_delta', 'fingerprint'], requests: 6 },
                 },
             })),
             useAuditBudget: () => ({ data: { used: 37, limit: 200, remaining: 163 } }),
@@ -133,7 +140,8 @@ function page(options = {}) {
         '@/components/ui/dialog': widgets('Dialog DialogContent DialogDescription DialogHeader DialogTitle'),
         '@/components/common/Toast': { toast },
         '@/lib/utils': { cn: (...parts) => parts.filter(Boolean).join(' ') },
-        '@/lib/audit-highlights': { highlightRows: () => [], provenanceView: () => null, TONE_DOT_CLASS: {} },
+        // 要点行/来源卡用真实模块：旧报告回看时退役 kind 的隐藏与指纹的显示都走真逻辑。
+        '@/lib/audit-highlights': load('src/lib/audit-highlights.ts'),
         '@/lib/audit-budget': {
             settingBool: (value, fallback) => (value === 'true' ? true : value === 'false' ? false : fallback),
         },
@@ -481,4 +489,20 @@ test('a rerun whose original channel is gone is blocked, not quietly moved elsew
     tree = p.render();
     assert.equal(submitButton(tree).props.disabled, false, 'an explicitly chosen channel unblocks it');
     assert.equal(squash(tree).includes('已经不在渠道列表里了'), false);
+});
+
+// 次数口径：快速＝连通＋差分（2 项 3 次），全面＝再加指纹（3 项 6 次）。
+test('the submit button quotes 3 requests for 快速 and 6 for 全面', () => {
+    const p = page();
+    let tree = p.render();
+    // 参数区在移动端与桌面端各渲染一份，树里本来就是两个提交按钮：
+    // 这里不比绝对个数，只看「换档位前后数量不变」。
+    const buttonsBefore = submitButtons(tree).length;
+    assert.ok(buttonsBefore >= 1, 'there is a submit action');
+    // 默认档是「全面」：1 + 2 + 3 = 6 次。
+    assert.match(squash(submitButton(tree)), /约 6 次/);
+    findElement(tree, (node) => node.type === 'button' && squash(node).includes('快速')).props.onClick();
+    tree = p.render();
+    assert.match(squash(submitButton(tree)), /约 3 次/);
+    assert.equal(submitButtons(tree).length, buttonsBefore, 'switching preset never adds or removes a submit button');
 });
