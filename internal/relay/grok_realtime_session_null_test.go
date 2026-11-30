@@ -73,6 +73,53 @@ func TestRealtimeSessionUpdateNestedNullWithoutPriorParent(t *testing.T) {
 	}
 }
 
+// 嵌套键全被 null 删光时父键也一起消失：不留 "tools":{} 空壳，指纹与从未设
+// tools 完全一致。
+func TestRealtimeSessionUpdateNestedNullEmptiesParentKeyGone(t *testing.T) {
+	state := map[string]any{}
+	mergeRealtimeSessionUpdate(t, state, `{"tools":{"a":1}}`)
+	if _, ok := state["tools"].(map[string]any); !ok {
+		t.Fatalf("precondition: tools should be tracked as a map, got %#v", state["tools"])
+	}
+
+	mergeRealtimeSessionUpdate(t, state, `{"tools":{"a":null}}`)
+	if parent, tracked := state["tools"]; tracked {
+		t.Fatalf("emptied nested map must drop the parent key, got %#v", parent)
+	}
+
+	neverSet := map[string]any{}
+	got, want := realtimeSessionCanonical(state), realtimeSessionCanonical(neverSet)
+	if !bytes.Equal(got, want) {
+		t.Fatalf("fingerprint after nested full reset = %q, never-set = %q", got, want)
+	}
+	if strings.Contains(string(got), "tools") {
+		t.Fatalf("emptied parent must not reach the fingerprint: %s", got)
+	}
+}
+
+// 只删掉嵌套的一部分 null 时父键必须留着：兄弟键还在，指纹照旧带 tools。
+func TestRealtimeSessionUpdateNestedNullKeepsRemainingSiblings(t *testing.T) {
+	state := map[string]any{}
+	mergeRealtimeSessionUpdate(t, state, `{"tools":{"a":1,"b":2}}`)
+	mergeRealtimeSessionUpdate(t, state, `{"tools":{"a":null}}`)
+
+	nested, ok := state["tools"].(map[string]any)
+	if !ok {
+		t.Fatalf("parent key must survive a partial nested reset, got %#v", state["tools"])
+	}
+	if _, tracked := nested["a"]; tracked {
+		t.Fatalf("null must delete the nested key, got %#v", nested)
+	}
+	if nested["b"] != float64(2) {
+		t.Fatalf("untouched sibling must keep its value, got %#v", nested)
+	}
+
+	const want = `{"tools":{"b":2}}`
+	if got := string(realtimeSessionCanonical(state)); got != want {
+		t.Fatalf("fingerprint = %s, want %s", got, want)
+	}
+}
+
 // 非 null 的部分更新行为不变：未提到的白名单键保持原值，map 递归合并，数组/标量整体替换。
 func TestRealtimeSessionUpdateNonNullStaysPartial(t *testing.T) {
 	state := map[string]any{}

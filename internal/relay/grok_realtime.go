@@ -681,7 +681,8 @@ var realtimeSessionFingerprintKeys = []string{"instructions", "tools", "tool_cho
 // 分两次 update 不丢前次的 instructions。map 递归合并，其余类型（数组/标量）整体替换。
 // 显式 JSON null 是"复位这个键"而不是"把这个键设成空值"：按删除处理，state 里
 // 不留该键（嵌套 map 同理），指纹也就不带 "key":null——"先设 instructions 再
-// update 成 null"与从未设过等价。
+// update 成 null"与从未设过等价。嵌套 map 被 null 删光时父键一并摘掉：空对象
+// "tools":{} 与"从未设置"不等价，留着它会让指纹多一个含义不同的空壳。
 func realtimeSessionDeepMerge(state, update map[string]any) {
 	for key, value := range update {
 		if value == nil {
@@ -696,6 +697,12 @@ func realtimeSessionDeepMerge(state, update map[string]any) {
 				stateMap = map[string]any{}
 			}
 			realtimeSessionDeepMerge(stateMap, valueMap)
+			// 递归后这层被删光（嵌套键全是 null）= 这个父键从没设过：整键摘掉，
+			// 不留空 map。还有兄弟键时照常写回，父键保留。
+			if len(stateMap) == 0 {
+				delete(state, key)
+				continue
+			}
 			state[key] = stateMap
 			continue
 		}
