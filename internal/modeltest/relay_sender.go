@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"time"
 
@@ -100,16 +101,111 @@ func (s *RelaySender) SetCreativeThinkingDefaults(v bool) {
 	s.creativeThinking = v
 }
 
-// pelicanGeminiThinkingConfig 按模型代际返回 Gemini CLI 默认思考配置；
-// 认不出代际返回 nil（不注入）。
 // probeGLMThinkingModel 判定上游模型是不是智谱 GLM/z.ai 系（thinking 开关
 // 家族）。与 transformer/outbound/openai/chat.go 的 isGLMModel 同一口径，
 // 那边不导出，这里只在检测构造器里用。
+//
+// 🔴 Chat 分支的既有行为依赖它，**不做任何收窄**——包括 zai/glm 与 claude 交叉
+// 命名的历史行为（如 zai/claude-sonnet-4 仍命中）。新的关思考判定请用
+// probeDisableThinkingModel / probeDeepSeekThinkingSwitchModel。
 func probeGLMThinkingModel(model string) bool {
 	lower := strings.ToLower(model)
 	return strings.Contains(lower, "glm") || strings.Contains(lower, "zai")
 }
 
+// probeDeepSeekRSeriesRegex 与 transformer/outbound/openai/chat.go:367 的
+// deepseekRSeriesRegex 逐字相同：R 系自带思考，出站在能力判定之前先按它排除。
+var probeDeepSeekRSeriesRegex = regexp.MustCompile(`(?i)deepseek-r\d+`)
+
+// probeActualModelName 取厂商/部署前缀之后的**实际型号名**（最后一个 "/" 之后）。
+// 网关常把模型写成 vendor/model（zai/glm-4.6、openrouter/deepseek-v4-pro），
+// 前缀只是路由、不是型号语义；判定「这是什么型号」必须看末段，否则前缀会把型号
+// 语义盖掉（zai/sonnet-4 被当 GLM、zai/deepseek-reasoner 被当 GLM 关闭型）。
+func probeActualModelName(model string) string {
+	m := strings.ToLower(strings.TrimSpace(model))
+	if i := strings.LastIndex(m, "/"); i >= 0 {
+		if name := strings.TrimSpace(m[i+1:]); name != "" {
+			return name
+		}
+	}
+	return m
+}
+
+// probeClaudeModelName 判定模型名（含厂商前缀形式）是不是 Claude 家族。
+// IsClaudeCodeModel 只认裸名与 -family- 形式："zai/sonnet-4" 这类「前缀 + Claude
+// 短别名」会漏（sonnet-4 既不是裸名也不是 -sonnet-），所以末段型号名必须再判一次。
+func probeClaudeModelName(model string) bool {
+	if transformermodel.IsClaudeCodeModel(model) {
+		return true
+	}
+	return transformermodel.IsClaudeCodeModel(probeActualModelName(model))
+}
+
+// probeAlwaysThinkingModelName 判定「自带思考、不接受开关」的型号名：
+// reasoner / *thinking* / deepseek-r<数字>。判据与出站 chat.go:369-387 的
+// isDeepSeekReasonerModel 对齐——那边会先清空 ReasoningEffort 直接返回
+// （:579-583），发了也是被静默吞掉（Responses 同协议出站则会原样发出去，更有
+// 必要先拦住）。全名与末段任一命中都算命中，避免前缀路由绕开排除。
+func probeAlwaysThinkingModelName(model string) bool {
+	m := strings.ToLower(strings.TrimSpace(model))
+	return strings.Contains(m, "reasoner") || strings.Contains(m, "thinking") ||
+		probeDeepSeekRSeriesRegex.MatchString(m)
+}
+
+// probeDeepSeekThinkingSwitchModel 判定 DeepSeek 型号是否「默认开思考且确有
+// 思考开关」——只有 deepseek-v4* / deepseek-flash* 两族，与
+// transformer/outbound/openai/chat.go:703-709 的 isDeepSeekThinkingCapable 同一族口径。
+//
+// 🔴 能力名单只看**末段实际型号名**：中间路由段不是型号证据
+// （router/deepseek-v4-route/deepseek-chat 实际是普通 deepseek-chat，不支持开关，
+// 发了会被出站清掉（:589-593）或直接 400）。全名仅用于常开思考排除。
+//
+// 刻意排除（宁可不注入也不瞎填）：
+//   - Claude 家族（probeClaudeModelName，含 zai/sonnet-4 这类前缀 + 短别名）：
+//     思考形态由出站模型能力决定，检测链路对它必须一字不变；
+//   - 自带思考、不接受开关的型号（probeAlwaysThinkingModelName）：全名与末段任
+//     一命中都不注入，防止 zai/deepseek-reasoner 这类名字被前缀绕开；
+//   - 普通 deepseek-chat：不在 isDeepSeekThinkingCapable 名单（chat.go:696-709），
+//     出站会把 reasoning_effort 清空（:589-593），只发它关不掉。**只有**对已确认
+//     支持开关的别名，才考虑在探针 Chat 入站直接写 thinking:{"type":"disabled"}
+//     ——:589-593 只清 ReasoningEffort / ThinkingBudget，不动 Thinking，该字段会
+//     原样出站。仓内没有该别名支持开关的证据，故不默认启用。
+func probeDeepSeekThinkingSwitchModel(model string) bool {
+	m := strings.ToLower(strings.TrimSpace(model))
+	if m == "" || probeClaudeModelName(m) {
+		return false
+	}
+	actual := probeActualModelName(m)
+	if probeAlwaysThinkingModelName(m) || probeAlwaysThinkingModelName(actual) {
+		return false
+	}
+	return strings.HasPrefix(actual, "deepseek-v4") || strings.HasPrefix(actual, "deepseek-flash")
+}
+
+// probeDisableThinkingModel 是 Responses / Anthropic 两个分支共用的关思考判定：
+// 这两个分支原先什么都不注入，对 Claude 家族必须一字不变 → 先排除 Claude；
+// 常开思考型号（reasoner / *thinking* / deepseek-r<数字>）无论挂什么厂商前缀都
+// 不注入；其余按**末段实际型号名**判定（前缀只是路由：zai/deepseek-reasoner 不能
+// 因为前缀含 zai 就被当成 GLM 关闭型，zai/sonnet-4 不能因为前缀含 zai 就被当作
+// GLM），DeepSeek 部分复用 probeDeepSeekThinkingSwitchModel。
+// Chat 分支不用它（那里要保留未收窄的旧 GLM/zai 判定）。
+func probeDisableThinkingModel(model string) bool {
+	m := strings.ToLower(strings.TrimSpace(model))
+	if m == "" || probeClaudeModelName(m) {
+		return false
+	}
+	actual := probeActualModelName(m)
+	if probeAlwaysThinkingModelName(m) || probeAlwaysThinkingModelName(actual) {
+		return false
+	}
+	if probeGLMThinkingModel(actual) {
+		return true
+	}
+	return probeDeepSeekThinkingSwitchModel(m)
+}
+
+// pelicanGeminiThinkingConfig 按模型代际返回 Gemini CLI 默认思考配置；
+// 认不出代际返回 nil（不注入）。
 func pelicanGeminiThinkingConfig(model string) map[string]any {
 	m := strings.ToLower(strings.TrimSpace(model))
 	switch {
@@ -260,14 +356,21 @@ func (s *RelaySender) buildRelayRequest(ask modelverify.Ask) (relayRequestSpec, 
 		}
 		if s.creativeThinking {
 			body["reasoning_effort"] = "medium"
-		} else if probeGLMThinkingModel(model) {
-			// 智谱官方 GLM（glm-4.5+）默认开启思考：探针不带思考意图时
-			// applyGLMThinking 原样放行（默认分支不动），上游自己开思考，
-			// reasoning_content 吃光输出预算、content 采空——检测不是报错而是
-			// 静默没东西可判。探针显式压灭思考（ReasoningEffort="none" 走
-			// glmDisablesThinking 现成通道，chat.go 出站翻译成
-			// thinking:{"type":"disabled"}）。只影响检测链路：真实 relay 请求
-			// 不经过这个构造器。
+		} else if probeGLMThinkingModel(model) || (!ask.Thinking && probeDeepSeekThinkingSwitchModel(model)) {
+			// leg 1 = 既有 GLM/z.ai 判定，原样保留（含 zai/glm 与 claude 交叉命名
+			// 的历史行为，也没有 ask.Thinking 守卫——改它就是回归）；leg 2 = 新增的
+			// DeepSeek v4/flash，带 ask.Thinking 守卫：探针显式要思考时不写 none。
+			// 这两族默认开思考：探针不带思考意图时上游自己开，reasoning_content
+			// 吃光输出预算、content 采空——检测不是报错而是静默没东西可判。
+			//
+			// 这里只写调用方意图（ReasoningEffort="none"），出站按模型族分别转换：
+			//   - DeepSeek v4/flash：applyReasoningProjection 的 wantOff 分支**两个
+			//     字段都发** → thinking:{"type":"disabled"} + reasoning_effort:"none"
+			//     （chat.go:605-609）；
+			//   - GLM/z.ai：applyGLMThinking 单独转换成 thinking:{"type":"disabled"}
+			//     并把 ReasoningEffort 清空（chat.go:855-878）。
+			// 入站体不自己塞 thinking，保持 chat 形状与真实客户端一致。只影响检测
+			// 链路：真实 relay 请求不经过这个构造器。
 			body["reasoning_effort"] = "none"
 		}
 		spec = relayRequestSpec{method: http.MethodPost, path: "/v1/chat/completions"}
@@ -291,6 +394,15 @@ func (s *RelaySender) buildRelayRequest(ask modelverify.Ask) (relayRequestSpec, 
 		}
 		if s.creativeThinking {
 			body["reasoning"] = map[string]any{"effort": "medium"}
+		} else if !ask.Thinking && probeDisableThinkingModel(model) {
+			// 同 Chat 分支：非 Claude 的默认开思考型号显式压灭思考意图。
+			// 落地看出站协议：
+			//   - Responses 同协议出站：原样写成 reasoning.effort，不做 thinking
+			//     转换（outbound/openai/response.go:1289-1295）；
+			//   - 跨协议到 Chat 出站：按模型族投影，DeepSeek v4/flash 发
+			//     thinking:{"type":"disabled"} + reasoning_effort:"none"
+			//     （chat.go:605-609），GLM 由 applyGLMThinking 转（:855-878）。
+			body["reasoning"] = map[string]any{"effort": "none"}
 		}
 		spec = relayRequestSpec{method: http.MethodPost, path: "/v1/responses"}
 		spec.body, err = json.Marshal(body)
@@ -307,6 +419,23 @@ func (s *RelaySender) buildRelayRequest(ask modelverify.Ask) (relayRequestSpec, 
 			// 真 claude 客户端开思考都带预算；1024 是出站护栏认可的最小值
 			// （budget floor），足够签名探针采到 thinking 块。
 			body["thinking"] = map[string]any{"type": "enabled", "budget_tokens": 1024}
+		} else if !s.creativeThinking && probeDisableThinkingModel(model) {
+			// Claude 以外的默认开思考型号（GLM/z.ai、DeepSeek v4/flash）：
+			// Anthropic 协议上的「关」就是 thinking:{"type":"disabled"}（不带预算，
+			// 否则是非法 enabled）。落地按端点/协议分三种，别一概而论：
+			//   - 第三方 Anthropic 兼容中转（同协议）：入站解析只把它存进
+			//     AnthropicThinking（inbound/anthropic/messages.go:77-79），出站
+			//     rawThinkingPreserved=true 时原样转发**已解码的 thinking**
+			//     （authropic/messages.go:459-463），并且 :529-533 的基于 effort 的
+			//     关闭分支因 raw 已保留而不进入；
+			//   - 官方 api.anthropic.com：该字段被整个移除（官方当前模型对 disabled
+			//     报 400，省略即等于不思考，authropic/messages.go:42-53）；
+			//   - 跨协议到 Chat 出站：thinking 只停在 AnthropicThinking，disabled
+			//     分支不设 ReasoningEffort（inbound/anthropic/messages.go:387-405），
+			//     而 Chat 出站不读 AnthropicThinking —— 这条路径**不会**因本次注入
+			//     关思考（关思考只在同协议 Anthropic 出站成立）。
+			// Claude 型号已在 probeDisableThinkingModel 里排除，行为不变。
+			body["thinking"] = map[string]any{"type": "disabled"}
 		}
 		messages := make([]any, 0, max(1, len(ask.Turns)))
 		if len(ask.Turns) > 0 {
