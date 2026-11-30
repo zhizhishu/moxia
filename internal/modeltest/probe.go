@@ -354,8 +354,13 @@ func ProbeResponseFrom(resp *transformermodel.InternalLLMResponse) modelverify.R
 	// 行为探针只读 Content（system_prompt_probe 等），读不到就等于静默采空
 	// 样本。content 空时回落 reasoning_content（与 new-api openai_request.go
 	// 的读法同口径）；ReasoningContent 字段本身保持原样，签名探针不受影响。
+	//
+	// 回落同时打来源标记：数字类探针（hlwy 取值分布、随机数指纹）只能读正文，
+	// 思维链里的数字不算一次取值；它们见 ContentFromReasoning=true 就按无效
+	// 样本处理。文本探针（身份、系统提示词复述）照常读 Content，不受影响。
 	if out.Content == "" && out.ReasoningContent != "" {
 		out.Content = out.ReasoningContent
+		out.ContentFromReasoning = true
 	}
 	if resp.Usage != nil {
 		out.Usage = modelverify.Usage{

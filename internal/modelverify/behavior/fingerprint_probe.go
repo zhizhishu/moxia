@@ -117,8 +117,15 @@ func runFingerprint(ctx context.Context, s modelverify.Sender, targetModel strin
 			res.Err = fmt.Errorf("第 %d 题请求失败: %w", len(outputs)+1, askErr)
 			return res
 		}
+		// 只认可见正文：Content 若是从 reasoning_content 回落的，正文其实是空
+		// ——思维链里挑的数不是「凭第一反应取值」的样本，不能进分布比对。交给
+		// 判定层当空回答：解析数为 0、不采信；三题都空则结论降为证据不足。
+		text := resp.Content
+		if resp.ContentFromReasoning {
+			text = ""
+		}
 		outputs = append(outputs, fingerprint.Output{
-			Text:          resp.Content,
+			Text:          text,
 			ExpectedCount: challenge.ExpectedCount,
 		})
 		challengeIDs = append(challengeIDs, challenge.CHALLENGEID)
@@ -128,7 +135,7 @@ func runFingerprint(ctx context.Context, s modelverify.Sender, targetModel strin
 			"expected_count": challenge.ExpectedCount,
 			"language":       challenge.Language,
 			"finish_reason":  resp.FinishReason,
-			"content_len":    len(resp.Content),
+			"content_len":    len(text),
 		}
 	}
 

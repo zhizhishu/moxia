@@ -14,9 +14,16 @@ import (
 type Response struct {
 	Content          string
 	ReasoningContent string
-	FinishReason     string
-	Usage            Usage
-	ToolCalls        []ToolCall
+	// ContentFromReasoning 标记 Content 是「填」出来的：可见正文为空时从
+	// ReasoningContent 回填（见 modeltest.ProbeResponseFrom）。零值 false。
+	//
+	// 文本探针（身份、系统提示词复述）要这份回落，否则上游默认开思考时
+	// 只采到空样本；数字类探针（hlwy 取值分布、随机数指纹）不能要——思维链
+	// 里的数字不是一次「取值」的答案，必须按无效样本排除。
+	ContentFromReasoning bool
+	FinishReason         string
+	Usage                Usage
+	ToolCalls            []ToolCall
 
 	// Signature 是 Anthropic extended thinking 的 thinking.signature 原文
 	// （base64 包裹的 AEAD protobuf，由 Anthropic 私钥签发并绑定模型名）。

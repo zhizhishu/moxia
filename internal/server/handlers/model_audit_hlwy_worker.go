@@ -520,15 +520,20 @@ func hlwySampleOnce(ctx context.Context, sender modelverify.Sender, jobID int64,
 		return op.HlwySlotOutcome{Result: op.HlwySlotFailed}, "", 0, 0
 	}
 
-	parsed := numberdist.Parse(resp.Content)
+	// 只认可见正文：Content 若是从 reasoning_content 回落的，这格采到的数字
+	// 来自思维链，不是一次「1..355 取第一个整数」的答案。按无效样本处理——
+	// 宁可少一格，也不让思维链污染取值分布（hlwy-ai-checker 与 lm-detector
+	// 都只读正文）。截断与用量照旧记录：无效样本也是观测。
 	out := op.HlwySlotOutcome{
 		Result:    op.HlwySlotInvalid,
 		Truncated: hlwyTruncated(resp.FinishReason),
 	}
-	if parsed.Valid {
-		out.Result = op.HlwySlotValid
-		out.Number = parsed.Number
-		out.StrictInteger = parsed.StrictInteger
+	if !resp.ContentFromReasoning {
+		if parsed := numberdist.Parse(resp.Content); parsed.Valid {
+			out.Result = op.HlwySlotValid
+			out.Number = parsed.Number
+			out.StrictInteger = parsed.StrictInteger
+		}
 	}
 	usageInput := resp.Usage.Input
 	if usageInput == 0 {
