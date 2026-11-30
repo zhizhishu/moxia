@@ -462,6 +462,14 @@ func UserUpdate(req model.UserUpdateRequest, actorID int, ctx context.Context) (
 }
 
 func UserDelete(id int, actorID int, ctx context.Context) error {
+	// 与 UserPatch 同一把锁、同一方向：userPlanWriteMu 先、userAdminAccessMu 后。
+	// 不拿 lockUser（删整行，不需要按用户的读改写锁），因此不会与 lockUser 成环。
+	// 这把锁一直持到「提交 + 清缓存 + 重建方案缓存」之后：否则方案 PATCH 能插进
+	// 「已删绑定 → 未删 users」之间把绑定写回去，留下指向已不存在用户的 user_access_plans 行
+	// （本库未开外键约束，数据库不会拦）。
+	// 只覆盖单进程：批量 UserAccessPlanSet、UserCreate 与其它实例的写不共享此锁。
+	userPlanWriteMu.Lock()
+	defer userPlanWriteMu.Unlock()
 	// 检查「最后一个管理员」和删除要在同一把锁里，见 userAdminAccessMu。
 	userAdminAccessMu.Lock()
 	defer userAdminAccessMu.Unlock()

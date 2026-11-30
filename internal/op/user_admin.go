@@ -36,21 +36,26 @@ const userBatchMaxIDs = 500
 
 // userAdminAccessMu 把「还剩几个启用的管理员」的检查和随后的写库绑成一步。
 // 没有它，两个并发的停用（比如批量停用两个管理员）都会先数到「另外还有 1 个」，
-// 然后各自写库，最后一个管理员也没了。锁序：lockUser -> userAdminAccessMu，
-// 持有 userAdminAccessMu 时绝不再去拿 lockUser。
+// 然后各自写库，最后一个管理员也没了。全局锁序（唯一方向）：
+// userPlanWriteMu -> lockUser -> userAdminAccessMu；
+// 持有 userAdminAccessMu 时绝不再去拿 lockUser 或 userPlanWriteMu。
+// UserDelete 不拿 lockUser，但同样先拿 userPlanWriteMu。
 var userAdminAccessMu sync.Mutex
 
 // userPlanWriteMu 串行化「进程内所有会改变用户-方案关系的写」：单用户方案保存（UserPatch）、
-// 方案页的启用/停用（AccessPlanUpdate）与删除（AccessPlanDelete）。
+// 方案页的启用/停用（AccessPlanUpdate）与删除（AccessPlanDelete）、删用户（UserDelete）。
 //
-// 为什么用进程内互斥而不是数据库行锁：方案删除是「先删绑定行 → 再清 users 主档列」，
+// 为什么用进程内互斥而不是数据库行锁：删档 / 删用户是「先删绑定行 → 再动 users」，
 // 单用户保存若先锁 users 行就是相反顺序，MySQL/PG 会死锁。一把锁后顺序天然一致，
 // 三种方言行为相同，零绑定用户也照样覆盖（锁的是代码路径）。
-// 关键作用：它从「选档校验」一直持到事务提交之后，所以校验通过后档被删/停用在本实例内不存在。
+// 关键作用：它从「选档校验」一直持到事务提交之后（删用户还持到清缓存 + 重建方案缓存之后），
+// 所以校验通过后档被删/停用、或人在这期间被删掉，在本实例内不存在。
 // 它挡不住「别的实例改了档、本进程缓存没刷新」：那种靠事务内查库验档
-// （verifyUserPlanSelectionTx，MySQL/PG 上带 FOR UPDATE）兜住，本片不重建绑定缓存。
-// 锁序规则：先 userPlanWriteMu、后 lockUser；另两条路径只拿 userPlanWriteMu，不成环。
-// 覆盖范围：单实例。批量与跨实例不在本片，见待办。
+// （verifyUserPlanSelectionTx，MySQL/PG 上带 FOR UPDATE）与插入绑定前的 users 存在性检查兜住。
+// 全局锁序（唯一方向）：userPlanWriteMu -> lockUser -> userAdminAccessMu。
+// 共享者：UserPatch（写方案时）、AccessPlanUpdate、AccessPlanDelete、UserDelete。
+// 不共享者（本片不保证）：批量 UserAccessPlanSet、UserCreate 的方案写入、其它实例的写。
+// 保证范围：单进程内「方案 PATCH × 删用户 / 删档」互不交错。
 var userPlanWriteMu sync.Mutex
 
 func userActorName(actorID int) string {
@@ -108,6 +113,16 @@ func UserPatch(req model.UserPatchRequest, actorID int, ctx context.Context) (mo
 		} else {
 			normalized, err := normalizeUserPlanSelection(req.ID, planIDs, defaultID, ctx)
 			if err != nil {
+				// 用户已经被删的话，先按「用户不存在」报：选档缓存可能还留着旧东西，
+				// 让「档不存在/停用」盖住真正的因（删用户在前）会误导调用方。
+				var userExists int64
+				if countErr := db.GetDB().WithContext(ctx).Model(&model.User{}).
+					Where("id = ?", req.ID).Count(&userExists).Error; countErr != nil {
+					return model.User{}, fmt.Errorf("failed to check user existence: %w", countErr)
+				}
+				if userExists == 0 {
+					return model.User{}, fmt.Errorf("user %d not found", req.ID)
+				}
 				// 选档失败也可能是「这期间别人改了 / 删了旧方案」：能确认是冲突才报 409，
 				// 否则如实报选档错误（400）。不承诺一律 409。
 				if conflict := assertUserAccessPlanExpectation(db.GetDB().WithContext(ctx), req, ctx); conflict != nil {
@@ -143,12 +158,24 @@ func UserPatch(req model.UserPatchRequest, actorID int, ctx context.Context) (mo
 			if err := assertUserAccessPlanExpectation(tx, req, ctx); err != nil {
 				return err
 			}
+			// 用户可能在本次 PATCH 之前就被删掉：删在先时 userCache 已清，但**非方案 PATCH**
+			// 可能把已删用户的旧缓存条目重新发布，userPatchLocked 的 UserGet 于是还能拿到人，
+			// 绑定就会被插进一个不存在的用户名下。所以插入绑定前直查 users 行：
+			// 位置在 SQLite 首写（beginUserPlanWriteTx）之后，且在**验档之前**（用户已删要优先报缺失，
+			// 不能因为顺带的档变化先报「档不存在/停用」）；不拿 UPDATE 的 RowsAffected 当存在性判断。
+			var userExists int64
+			if err := tx.Model(&model.User{}).Where("id = ?", req.ID).Count(&userExists).Error; err != nil {
+				return fmt.Errorf("failed to check user existence: %w", err)
+			}
+			if userExists == 0 {
+				return fmt.Errorf("user %d not found", req.ID)
+			}
 			// 档必须在库里仍存在且启用；MySQL/PG 上先 FOR UPDATE 锁住档行，
 			// 挡住「验完档、提交前」并发删/停（事务内原子性）。
 			if err := verifyUserPlanSelectionTx(tx, *selection); err != nil {
 				return err
 			}
-			// 先写绑定行、再写 users：与 UserDelete / AccessPlanDelete 同序，避免 MySQL/PG 死锁。
+			// 先写绑定行、再写 users：与 UserDelete 的「绑定 → users」同序。
 			if err := applyUserAccessPlanChangeTx(tx, *selection); err != nil {
 				return err
 			}

@@ -147,7 +147,13 @@ func AccessPlanDelete(id int, ctx context.Context) error {
 	if id <= 0 {
 		return fmt.Errorf("invalid access plan id")
 	}
-	// 同上：删档与单用户保存互斥，避免「刚校验完、档被删掉」写出悬空授权。
+	// 删档与单用户方案保存互斥（同一把 userPlanWriteMu），且必须在 Begin 之前拿、
+	// 在 Commit 与随后的缓存重建之后才放（defer 在函数末尾）：
+	// 下面的「按 access_plan_id 扫 user_access_plans → 清 users.default_access_plan_id →
+	// 删 api_key_access_plans / access_plan_channels → 删 access_plans」整段扫描与提交都在锁内，
+	// 方案 PATCH 不可能在这段中间给同一个档补一条新绑定（否则会留下指向已删档的行）。
+	// 回归：TestAccessPlanDeleteVsPlanPatchOrders（停在扫 users 的那条 UPDATE 上，
+	// 用 TryLock 证明锁仍被删除方持有，并断言终态无悬空绑定）。
 	userPlanWriteMu.Lock()
 	defer userPlanWriteMu.Unlock()
 	tx := db.GetDB().WithContext(ctx).Begin()
