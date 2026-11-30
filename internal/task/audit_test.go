@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/zhizhishu/octopus/internal/db"
 	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/octopus/internal/modelverify/behavior"
 	"github.com/zhizhishu/octopus/internal/op"
 	"github.com/zhizhishu/octopus/internal/transformer/outbound"
 )
@@ -51,7 +53,7 @@ func TestTaskModelAuditQuickNameStable(t *testing.T) {
 // 抽检重新接线后，"默认不花钱"由这一组用例证明：
 //   - 开关关着（或读不出来）：零入队、零上游请求、不写快照；
 //   - 开关开着但额度用完：同样零入队；
-//   - 开关开着且额度够：入队，且题目是认模型的那几项（不是旧的连通/改写/截断）。
+//   - 开关开着且额度够：入队，且题目是 Quick 预设（连通 + 一短一长用量差分）。
 
 // auditEnqueueRecorder 是可注入的入队替身：只记录，不建任务、不发请求。
 type auditEnqueueRecorder struct {
@@ -117,7 +119,7 @@ func newAuditUpstreamProbe(t *testing.T) (*auditUpstreamProbe, string) {
 	return p, srv.URL
 }
 
-// seedAuditChannel 建一个启用渠道（Anthropic 类型 → 抽检会多问签名/系统提示词）。
+// seedAuditChannel 建一个启用渠道（Anthropic 类型 → 覆盖 anthropic-messages 出站分支）。
 func seedAuditChannel(t *testing.T, name, modelName, baseURL string) model.Channel {
 	t.Helper()
 	ctx := context.Background()
@@ -230,7 +232,7 @@ func TestModelAuditQuickTaskBudgetExhaustedEnqueuesNothing(t *testing.T) {
 }
 
 // TestModelAuditQuickTaskEnqueuesModelAwareProbes 开关开着、额度够：入队而不是就地跑，
-// 题目是认模型的指纹/分词器（Anthropic 再加签名/系统提示词），超时按请求量放大。
+// 题目是 Quick 预设（连通 + 一短一长用量差分）；Anthropic 不再额外加题。
 func TestModelAuditQuickTaskEnqueuesModelAwareProbes(t *testing.T) {
 	setupScheduledAuditTestDB(t)
 	upstream, baseURL := newAuditUpstreamProbe(t)
@@ -253,19 +255,14 @@ func TestModelAuditQuickTaskEnqueuesModelAwareProbes(t *testing.T) {
 	if in.Trigger != "schedule" {
 		t.Fatalf("scheduled audit trigger = %q, want schedule", in.Trigger)
 	}
-	probes := strings.Join(in.Probes, ",")
-	for _, want := range []string{"fingerprint", "tokenizer_id", "signature", "system_prompt"} {
-		if !strings.Contains(probes, want) {
-			t.Fatalf("anthropic sampling audit must include probe %q, got %q", want, probes)
-		}
+	if got := strings.Join(in.Probes, ","); got != "liveness,token_delta" {
+		t.Fatalf("scheduled audit probes = %q, want the Quick preset liveness,token_delta", got)
 	}
-	for _, gone := range []string{"liveness", "echo_rewrite", "context_canary"} {
-		if strings.Contains(probes, gone) {
-			t.Fatalf("the old connectivity probes must not be used for sampling, got %q", probes)
-		}
-	}
-	if in.TimeoutSeconds <= op.AuditDefaultTimeoutSeconds {
-		t.Fatalf("queue timeout should be scaled up for request-heavy probes, got %ds", in.TimeoutSeconds)
+	// 超时期望按手动队列的口径算：同一个基础值（op.AuditDefaultTimeoutSeconds）+ 同一组探针
+	// 过同一个换算。不写死秒数，也不复用被测路径自己的常量。
+	wantTimeout := op.AuditTimeoutFor([]string{"liveness", "token_delta"}, op.AuditDefaultTimeoutSeconds)
+	if in.TimeoutSeconds != wantTimeout {
+		t.Fatalf("queue timeout = %ds, want %ds (manual-queue base for liveness,token_delta)", in.TimeoutSeconds, wantTimeout)
 	}
 	// 入队即记冷却：否则下一次节拍会挑同一个渠道，再扣一次额度。
 	if !op.ScheduledAuditOnCooldown(channel.ID, "claude-opus-4-8-on", time.Now(), auditCooldown()) {
@@ -361,10 +358,53 @@ func TestAuditFollowUpEnqueuesWithTrigger(t *testing.T) {
 	if in.LogID != 1234 {
 		t.Fatalf("follow-up must carry the triggering log id, got %d", in.LogID)
 	}
+	if got := strings.Join(in.Probes, ","); got != "liveness,token_delta" {
+		t.Fatalf("follow-up probes = %q, want the Quick preset", got)
+	}
 	if len(in.Models) != 1 || in.Models[0] != "claude-opus-4-8-followup-on" {
 		t.Fatalf("follow-up models = %v", in.Models)
 	}
 	if got := upstream.hits(); got != 0 {
 		t.Fatalf("follow-up must not call upstream directly, got %d request(s)", got)
+	}
+}
+
+// TestAuditProbePresetsAndScheduledPlan 锁死 2026-11-30 拍板的检测口径：
+// Default = Quick = 连通 + 一短一长用量差分（1 + 2 次请求）；Full = Quick + 取数指纹
+// （3 题），合计 6 次。hlwy 数字习惯走独立入口、被动检测只读日志，两者都不进这两套预设。
+func TestAuditProbePresetsAndScheduledPlan(t *testing.T) {
+	wantQuick := []behavior.ProbeID{behavior.ProbeLiveness, behavior.ProbeTokenDelta}
+	if got := behavior.DefaultProbes(); !slices.Equal(got, wantQuick) {
+		t.Fatalf("DefaultProbes = %v, want %v", got, wantQuick)
+	}
+	if got := behavior.QuickProbeIDs(); !slices.Equal(got, wantQuick) {
+		t.Fatalf("QuickProbeIDs = %v, want %v", got, wantQuick)
+	}
+	wantFull := []behavior.ProbeID{behavior.ProbeLiveness, behavior.ProbeTokenDelta, behavior.ProbeFingerprint}
+	if got := behavior.FullProbeIDs(); !slices.Equal(got, wantFull) {
+		t.Fatalf("FullProbeIDs = %v, want %v (Quick + fingerprint)", got, wantFull)
+	}
+	// Full 的计划量必须是 6：liveness 1 + token_delta 2 + fingerprint 3。预算按计划量扣。
+	if got := behavior.SumPlannedRequests(behavior.PlanFor("openai-chat", "claude-opus-4-8"), behavior.FullProbeIDs()); got != 6 {
+		t.Fatalf("Full planned requests = %d, want 6 (liveness 1 + token_delta 2 + fingerprint 3)", got)
+	}
+
+	// 定时抽检/日志跟查都按 Quick 出题；Anthropic 不再额外加题，两条协议分支必须同一份 Quick。
+	for _, tc := range []struct {
+		name string
+		typ  outbound.OutboundType
+	}{
+		{name: "openai chat", typ: outbound.OutboundTypeOpenAIChat},
+		{name: "anthropic messages", typ: outbound.OutboundTypeAnthropic},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			probes, planned := auditPlanForChannel(model.Channel{Type: tc.typ}, "claude-opus-4-8")
+			if !slices.Equal(probes, wantQuick) {
+				t.Fatalf("scheduled probes = %v, want the Quick preset %v", probes, wantQuick)
+			}
+			if planned != 3 {
+				t.Fatalf("planned requests = %d, want 3 (liveness 1 + token_delta 2)", planned)
+			}
+		})
 	}
 }

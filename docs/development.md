@@ -112,6 +112,10 @@ CI 的顺序是：装依赖 → 前端回归 → 前端构建 → 产物就位 �
 4. 架构方位见 [architecture-overview.md](architecture-overview.md)。
 
 
+## 模型检测
+
+Default = Quick：先 `liveness`（1 次），再做腾讯 Tencent/AI-Infra-Guard 系的一短一长 `token_delta`（2 次）；Full 再加 Ikaleio/lm-detector 取数指纹（3 题，随机出题或从 36 道固定题中抽 3 题）。hanlinwenyuan/hlwy-ai-checker 数字习惯走独立入口，不进两套预设。被动检测只读现有日志、不发请求；抽检与跟查默认关，两道开关都开着时才会入队、由 worker 打上游。来源与许可见 [NOTICE](../internal/modelverify/NOTICE.md)。
+
 ## 日志压力保护的边界
 
 日志正文的存储副本在剥离图片和脱敏后按列限制为 1 MiB，超长标记计入上限；真正转发的请求和响应不被截断。只为最终可见的图片占位符建立图片存储引用。依赖完整文本的被动探针在日志明确截断时跳过，不把不完整样本当作模型异常证据。
