@@ -55,6 +55,27 @@ func TestFingerprintThinkingBudgetAllInvalid(t *testing.T) {
 		// 3) 正文非空但撞上 length 且报了思考用量：半截正文同样不可比。
 		{Content: pick(texts, 0), FinishReason: "length", Usage: modelverify.Usage{Reasoning: 2048}},
 	}
+	assertAllBudgetInvalid(t, replies)
+}
+
+// TestFingerprintThinkingBudgetAllEmptyWithUsage：三题全是同一种写法——正文空、
+// 结束原因 length、思考用量把 4096 输出额度占满。这是上游无视关思考时最常见的
+// 形态，必须单独钉住：上面那条混合边界用例里有一题正文非空，覆盖不到"三题都空"。
+func TestFingerprintThinkingBudgetAllEmptyWithUsage(t *testing.T) {
+	exhausted := modelverify.Response{
+		Content:      "",
+		FinishReason: "length",
+		Usage:        modelverify.Usage{Reasoning: wantMaxTokens},
+	}
+	assertAllBudgetInvalid(t, []modelverify.Response{exhausted, exhausted, exhausted})
+}
+
+// assertAllBudgetInvalid 是「三题全都因思考吃光输出额度而无效」的共享断言：
+// 判 unscorable、三题都不采信、不给排名与概率、报告 0 分、视图判 unknown，
+// 总原因与逐题原因都点名去关思考。混合边界与纯耗尽两种输入共用同一套口径，
+// 避免将来只改一条用例就把另一条漏掉。
+func assertAllBudgetInvalid(t *testing.T, replies []modelverify.Response) {
+	t.Helper()
 	res, view := runBudgetProbe(t, replies)
 
 	if got := dataString(res.Data, "fingerprint_decision"); got != fingerprint.DecisionUnscorable {
@@ -152,6 +173,13 @@ func TestFingerprintThinkingBudgetKeepsShapeVerdict(t *testing.T) {
 	wantReason := wantBudgetConclusion + "；" + wantShapeExplanation
 	assertReason(t, res, wantReason)
 	assertViewReason(t, view, wantReason)
+	// 报告标题必须连“为什么没排名”的具体依据一起留下来：只剩下“像脚本生成”时，
+	// 用户看不出到底是排序、打乱还是程序随机数——主卡不得丢掉后端给的这段补充原因。
+	for _, must := range []string{"相邻数字", "排序", "打乱"} {
+		if !strings.Contains(view.Findings[0].Title, must) {
+			t.Fatalf("报告标题丢了具体依据 %q：%s", must, view.Findings[0].Title)
+		}
+	}
 	// 脚本那题数字够、被采信（形态门是另一层）；另两题带额度原因。
 	assertPerChallengeReason(t, res, []int{1, 2}, []int{0})
 	assertViewPerChallengeReason(t, view, []int{1, 2})
@@ -257,6 +285,17 @@ func assertViewReason(t *testing.T, view behavior.ViewReport, want string) {
 	}
 	if got := dataString(view.Results[0].Data, "reason"); got != want {
 		t.Fatalf("下发视图里的原因应为 %q，实际 %q", want, got)
+	}
+	// 判定层必须跟着换口径：以前多数题耗尽时这里还写着"指纹样本不足，仅供参考"
+	// 或"三次回答的取值习惯最接近 X"，用户照着做也不知道该去关思考。
+	// 必须是低严重度、0 分、标题就是同一句完整原因——不产风险分，也不许换个说法再说一遍。
+	if f := view.Findings; len(f) != 1 || f[0].Probe != behavior.ProbeFingerprint ||
+		f[0].Severity != behavior.SeverityLow || f[0].Score != 0 || f[0].Title != want {
+		t.Fatalf("指纹报告应为低严重度、0 分，标题 %q；实际 %+v", want, f)
+	}
+	// 报告总分也必须是 0：耗尽额度不产风险分，这条谁都不许改。
+	if view.Score != 0 {
+		t.Fatalf("耗尽额度不该产风险分，报告总分应为 0，实际 %d", view.Score)
 	}
 }
 

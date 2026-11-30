@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import { ArrowRight, Check, ChevronDown, CircleAlert, Info, Loader2, RotateCcw, TriangleAlert, X } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { getModelIcon } from '@/lib/model-icons';
 import { cn } from '@/lib/utils';
 import { describeDecision, formatProbability, type FingerprintCandidate, type FingerprintSummary } from './fingerprint';
@@ -18,6 +19,15 @@ import { describeDecision, formatProbability, type FingerprintCandidate, type Fi
 
 const VISIBLE_CANDIDATES = 5;
 
+// 后端原话（fingerprint/analyze.go 的 thinkingBudgetSample / thinkingBudgetConclusion）：
+// 总结原因与逐题原因都是固定句，后端还可能在这句后面追加一段补充解释。
+// 前端只做「认得出就换成当前语言」这一步；认不出就照抄后端措辞，绝不吞掉信息。
+const BUDGET_CONCLUSION = '上游开着思考，把输出额度吃光，指纹无法判断；请确认该渠道能关思考';
+const BUDGET_SAMPLE = '思考吃光输出额度';
+// 后端追加的两种补充解释（各对应一条本地化文案）。
+const partialDetailOf = (used: number) => `；只有 ${used} 条有效回答，给出的是排名而非置信度`;
+const SHAPE_DETAIL = '；回答不像模型手写：相邻数字的变化方式更像脚本生成、排序或打乱过的数字，未生成排名';
+
 type Tone = 'pass' | 'warn' | 'fail' | 'muted';
 
 function toneClass(tone: Tone) {
@@ -29,7 +39,7 @@ function toneClass(tone: Tone) {
     );
 }
 
-function RetestButton({ onRetest, retesting, prominent }: { onRetest?: () => void; retesting?: boolean; prominent?: boolean }) {
+function RetestButton({ onRetest, retesting, prominent, label }: { onRetest?: () => void; retesting?: boolean; prominent?: boolean; label?: string }) {
     if (!onRetest) return null;
     return (
         <button
@@ -44,7 +54,7 @@ function RetestButton({ onRetest, retesting, prominent }: { onRetest?: () => voi
             )}
         >
             {retesting ? <Loader2 className="size-3 animate-spin" /> : <RotateCcw className="size-3" />}
-            再测一轮
+            {label ?? '再测一轮'}
         </button>
     );
 }
@@ -95,6 +105,21 @@ export function FingerprintCard({
     retesting?: boolean;
 }) {
     const [showAll, setShowAll] = useState(false);
+    const t = useTranslations('modelAudit');
+    // 只有"上游开着思考把额度吃光"这一类原因才换成本地化文案；别的旧原因原样显示。
+    // errorText 时 summary.reason 不是判定原因，不能当成耗尽提示。
+    const budget =
+        !summary.errorText && (summary.reason === BUDGET_CONCLUSION || summary.reason.startsWith(`${BUDGET_CONCLUSION}；`));
+    const tail = budget ? summary.reason.slice(BUDGET_CONCLUSION.length) : '';
+    // 尾部两种补充解释都要留在主卡：只够排一条名 → 说清还差几条；
+    // 形态不像模型手写 → 连具体依据（相邻数字像排序 / 打乱）一起保留，并限定只针对那条回答。
+    const detail =
+        tail === partialDetailOf(summary.usedOutputs)
+            ? t('fingerprint.partialDetail', { count: summary.usedOutputs })
+            : tail === SHAPE_DETAIL
+              ? t('fingerprint.shapeDetail')
+              : tail;
+    const reason = budget ? t('fingerprint.budget') + detail : summary.reason;
     const top = summary.candidates[0];
     const second = summary.candidates[1];
     const ranked = !summary.errorText && summary.decision !== 'not_model' && summary.decision !== 'unscorable' && !!top;
@@ -109,7 +134,10 @@ export function FingerprintCard({
     const declaredRank = summary.declaredRank;
 
     let verdict: { text: string; tone: Tone } | null = null;
-    if (ranked) {
+    // 思考吃光额度时只有一条回答参与排名：这会儿说"和声明一致"和主卡那句"指纹无法判断"
+    // 直接打架，说"不是一个家族"更是拿一条样本定罪。所以该场景不给任何声明匹配徽标，
+    // 只保留参考排名（同"保留排名、不给置信度"的口径）。
+    if (ranked && !budget) {
         if (!declaredCandidate) verdict = { text: '声明的型号不在参考库里，只能看最像谁', tone: 'muted' };
         else if (declaredRank === 1) verdict = { text: '和声明一致（不等于正品证明）', tone: 'pass' };
         else if (declaredCandidate.familyName && declaredCandidate.familyName === top.familyName)
@@ -128,8 +156,10 @@ export function FingerprintCard({
         !showAll && declaredCandidate && declaredRank !== undefined && declaredRank > VISIBLE_CANDIDATES ? declaredCandidate : undefined;
 
     const anomalous = summary.anomalousSamples.length > 0;
+    // 思考吃光额度也算"必须再测一轮"：一题有效两题耗尽时结论看着还行（有排名），
+    // 但换一批题解决不了——只有先去关思考才有用，所以这块必须顶出来。
     const needsRetest =
-        !!summary.errorText || summary.decision === 'not_model' || summary.decision === 'unscorable' || summary.lowConfidence || anomalous;
+        budget || !!summary.errorText || summary.decision === 'not_model' || summary.decision === 'unscorable' || summary.lowConfidence || anomalous;
     const { Avatar, color } = getModelIcon(top?.model ?? '');
 
     return (
@@ -198,7 +228,7 @@ export function FingerprintCard({
                                 </span>
                             )}
                             {summary.decision === 'partial' && (
-                                <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">有效回答不足三条</span>
+                                <p className="basis-full text-xs text-muted-foreground">{reason || t('fingerprint.partial')}</p>
                             )}
                         </div>
                     </>
@@ -209,9 +239,11 @@ export function FingerprintCard({
                         </span>
                         <div className="min-w-0">
                             <p className="text-lg font-semibold leading-tight">
-                                {summary.errorText ? '这次没测成' : summary.decision === 'not_model' ? '回答像脚本生成' : '证据不足'}
+                                {summary.errorText ? '这次没测成' : summary.decision === 'not_model' && !budget ? '回答像脚本生成' : '证据不足'}
                             </p>
-                            <p className="mt-1 text-xs leading-5 text-muted-foreground">{describeDecision(summary)}</p>
+                            {/* 非耗尽仍走 describeDecision：not_model 那句"这只是证据不足、不说明渠道有问题"
+                                的限定不能丢；只有耗尽时才换成后端完整原因（本地化）。 */}
+                            <p className="mt-1 text-xs leading-5 text-muted-foreground">{budget ? reason : describeDecision(summary)}</p>
                             <p className="mt-1 text-[11px] text-muted-foreground">不给排名、不打风险分。</p>
                         </div>
                     </div>
@@ -261,22 +293,31 @@ export function FingerprintCard({
                                         />
                                     </div>
                                     {sample.anomalous && <p className="mt-1 truncate text-[10px] text-amber-700 dark:text-amber-300">取值偏大</p>}
-                                    {!sample.accepted && <p className="mt-1 truncate text-[10px] text-amber-700 dark:text-amber-300">数字太少，没采用</p>}
+                                    {(sample.reason || !sample.accepted) && (
+                                        <p className="mt-1 break-words text-[10px] text-amber-700 dark:text-amber-300">
+                                            {sample.reason === BUDGET_SAMPLE ? t('fingerprint.budgetSample') : sample.reason || t('fingerprint.rejected')}
+                                        </p>
+                                    )}
                                 </div>
                             );
                         })}
                     </div>
+                    {/* 耗尽时只剩一条回答参与形态判断：这句必须限定范围，否则会被读成"整个渠道在喂脚本"。 */}
                     {summary.modelLike !== undefined && (
                         <p className="mt-2 flex items-center gap-1.5 text-[11px]">
                             {summary.modelLike ? (
                                 <>
                                     <Check className="size-3 text-primary" />
-                                    <span className="text-foreground">回答像模型手写</span>
+                                    <span className="text-foreground">
+                                        {budget ? t('fingerprint.shapeModelLike') : '回答像模型手写'}
+                                    </span>
                                 </>
                             ) : (
                                 <>
                                     <TriangleAlert className="size-3 text-amber-600" />
-                                    <span className="text-amber-800 dark:text-amber-300">回答像脚本生成</span>
+                                    <span className="text-amber-800 dark:text-amber-300">
+                                        {budget ? t('fingerprint.shapeScripted') : '回答像脚本生成'}
+                                    </span>
                                 </>
                             )}
                         </p>
@@ -284,7 +325,7 @@ export function FingerprintCard({
                 </div>
             )}
 
-            {/* 3. 需要再测一轮的提示（低置信度 / 取值异常 / 证据不足） */}
+            {/* 3. 需要再测一轮的提示（思考吃光额度 / 低置信度 / 取值异常 / 证据不足） */}
             {needsRetest && (
                 <div className="flex flex-col gap-2 border-t border-amber-500/25 bg-amber-500/8 px-4 py-2.5 text-xs text-amber-900 sm:flex-row sm:items-center dark:text-amber-200">
                     <div className="flex min-w-0 flex-1 gap-2">
@@ -296,10 +337,24 @@ export function FingerprintCard({
                                     第 {summary.anomalousSamples.map((i) => i + 1).join('、')} 条回答的数字整体偏大（最小的都不小于 200），和模型平时的写法不一样，结论仅供参考。
                                 </p>
                             )}
-                            {!summary.lowConfidence && !anomalous && <p>这一轮证据不够，换一批题再测一轮通常就好。</p>}
+                            {/* 耗尽额度时这一行单独渲染，和上面的取值异常说明并列：
+                                换一批题解决不了额度被思考吃光，不能让它被别的说明顶掉。 */}
+                            {budget ? (
+                                <p>{t('fingerprint.retest')}</p>
+                            ) : (
+                                !summary.lowConfidence && !anomalous && <p>这一轮证据不够，换一批题再测一轮通常就好。</p>
+                            )}
                         </div>
                     </div>
-                    <RetestButton onRetest={onRetest} retesting={retesting} prominent />
+                    {/* 耗尽额度时按钮文案换成"思考已关掉，再测一轮"：入口必须在（用户把渠道改好后
+                        要能用旧报告一键重测），但点之前得先确认思考真的关了——否则同一渠道、
+                        同一型号用新题重跑，结果必然一样。 */}
+                    <RetestButton
+                        onRetest={onRetest}
+                        retesting={retesting}
+                        prominent
+                        label={budget ? t('fingerprint.ackBudget') : undefined}
+                    />
                 </div>
             )}
 
@@ -371,7 +426,9 @@ export function FingerprintCard({
                     </p>
                 </div>
             </details>
-            {!needsRetest && onRetest && (
+            {/* budget 已被 needsRetest 收口（耗尽场景走上面那块）；这里再挡一次，
+                免得将来把 budget 从 needsRetest 挪走后，又把"换一批题"的错误建议放回来。 */}
+            {!needsRetest && !budget && onRetest && (
                 <div className="flex items-center justify-between gap-2 border-t border-border px-4 py-2 text-[11px] text-muted-foreground">
                     <span>想确认结论稳不稳，可以换一批题再测。</span>
                     <RetestButton onRetest={onRetest} retesting={retesting} />

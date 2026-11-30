@@ -1965,6 +1965,18 @@
     }
   },
   "modelAudit": {
+    "fingerprint": {
+      "budget": "Upstream reasoning used up the output budget, so the fingerprint is inconclusive. Check whether reasoning can be disabled for this channel.",
+      "budgetSample": "Reasoning used up the output budget",
+      "partialDetail": " {count, plural, one {Only # valid response} other {Only # valid responses}}: ranking only, no confidence score.",
+      "partial": "Fewer than three valid responses",
+      "rejected": "Too few numbers; not used",
+      "retest": "Check that reasoning can be disabled for this channel before retesting.",
+      "shapeModelLike": "The only usable response reads like model-written text (that answer only)",
+      "shapeScripted": "The only usable response reads like scripted numbers (that answer only; not evidence the channel is bad)",
+      "shapeDetail": " Also, the only usable response does not read like model-written text: neighboring numbers change in a way that looks scripted, sorted, or shuffled, so no ranking was produced (that answer only; not evidence the channel is bad).",
+      "ackBudget": "Reasoning is off — retest"
+    },
     "manualGate": "Real upstream calls at normal rates. Inapplicable checks send nothing.",
     "cancelCheck": "Cancel check",
     "cancelling": "Cancelling",
