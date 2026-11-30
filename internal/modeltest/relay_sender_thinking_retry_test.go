@@ -171,6 +171,34 @@ func TestRelaySenderThinkingOffRetryRelated400(t *testing.T) {
 	}
 }
 
+// TestThinkingOffRejected 钉死关键词判据：「泛化拒参措辞」单独出现不算上游在拒绝
+// 关思考参数（否则 unsupported model / unknown parameter: foo 这种真实失败会被
+// 白重发一次，把一次失败写成两次请求）；只有 reasoning / thinking / effort 命中才重试。
+func TestThinkingOffRejected(t *testing.T) {
+	cases := []struct {
+		name, message string
+		want          bool
+	}{
+		{"unsupported_reasoning_effort", "Unsupported parameter: reasoning_effort", true},
+		{"unknown_thinking", "unknown parameter: thinking", true},
+		{"unsupported_model", "unsupported model", false},
+		{"unknown_foo", "unknown parameter: foo", false},
+		{"unrecognized_reasoning", "Unrecognized request argument supplied: reasoning", true},
+		{"unrecognized_input", "unrecognized request argument: input", false},
+		{"reasoning_only", "reasoning", true},
+		{"thinking_only", "thinking", true},
+		{"effort_only", "effort", true},
+		{"empty", "", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := thinkingOffRejected(tc.message); got != tc.want {
+				t.Fatalf("thinkingOffRejected(%q) = %t, want %t", tc.message, got, tc.want)
+			}
+		})
+	}
+}
+
 // TestRelaySenderThinkingOffRetryUnrelated400 文案与关思考无关时不许重发：
 // 注入了也一样，一次就结束（重发只会把真实失败写成两次请求）。
 func TestRelaySenderThinkingOffRetryUnrelated400(t *testing.T) {
