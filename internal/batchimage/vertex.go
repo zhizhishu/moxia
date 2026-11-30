@@ -108,20 +108,31 @@ func (p *vertexProvider) Submit(ctx context.Context, request SubmitRequest) (*Su
 	}
 	client := p.httpClient(request.Channel)
 
+	// 输入对象名带批号：同一个批次重放（进程重启后重试）会写到同一个对象上，
+	// 天然幂等，不会在桶里堆出一堆同名不同内容的孤儿。
+	inputObject := settings.objectName(request.BatchID, "input/batch.jsonl")
+	inputURI := settings.gcsURI(inputObject)
+	outputPrefix := settings.gcsURI(settings.objectName(request.BatchID, "output/"))
+
+	// 鉴权 + GCS 上传 + 创建是**一次**真实操作：一张票。本地准备（服务账号 JSON、
+	// 区域、桶、对象名）全在占票之前，那些失败归原错误分支且不吃名额。
+	// 鉴权是这个动作的第一次真实出站，所以在它之前封口。
+	ticket, err := request.Channel.AdmitOperation(ctx, estimateModelInputTokens(request.JSONL))
+	if err != nil {
+		return nil, err
+	}
+	defer ticket.Release()
+	ticket.Seal()
+
 	token, err := p.accessToken(ctx, client, settings)
 	if err != nil {
 		return nil, err
 	}
 
-	// 输入对象名带批号：同一个批次重放（进程重启后重试）会写到同一个对象上，
-	// 天然幂等，不会在桶里堆出一堆同名不同内容的孤儿。
-	inputObject := settings.objectName(request.BatchID, "input/batch.jsonl")
-	inputURI := settings.gcsURI(inputObject)
 	if err := p.uploadGCSObject(ctx, client, settings, token, inputObject, request.JSONL); err != nil {
 		return nil, err
 	}
 
-	outputPrefix := settings.gcsURI(settings.objectName(request.BatchID, "output/"))
 	jobName, rawState, err := p.createBatchPredictionJob(ctx, client, settings, token, request, inputURI, outputPrefix)
 	if err != nil {
 		// 建作业失败就把刚上传的输入删掉，别在桶里留垃圾（桶是用户自己的，会占他钱）。
@@ -547,6 +558,16 @@ func (p *vertexProvider) Poll(ctx context.Context, request PollRequest) (*PollRe
 		return nil, fmt.Errorf("batch image: poll without a job name")
 	}
 	client := p.httpClient(request.Channel)
+
+	// 轮询是一次真实上游操作：一张票，模型输入 0。鉴权（若缓存未命中）是这个动作的
+	// 第一次真实出站，所以在它之前封口；上面的配置/作业名校验都是本地准备。
+	ticket, err := request.Channel.AdmitOperation(ctx, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer ticket.Release()
+	ticket.Seal()
+
 	token, err := p.accessToken(ctx, client, settings)
 	if err != nil {
 		return nil, err
@@ -645,6 +666,16 @@ func (p *vertexProvider) Cancel(ctx context.Context, request CancelRequest) erro
 		return nil
 	}
 	client := p.httpClient(request.Channel)
+
+	// 取消也是一次真实上游操作：一张票，模型输入 0。闸拒绝就把 err 交回去，
+	// 上层保住 best-effort 语义（不重试、不阻塞、退款仍幂等）。
+	ticket, err := request.Channel.AdmitOperation(ctx, 0)
+	if err != nil {
+		return err
+	}
+	defer ticket.Release()
+	ticket.Seal()
+
 	token, err := p.accessToken(ctx, client, settings)
 	if err != nil {
 		return err
@@ -689,15 +720,32 @@ func (p *vertexProvider) OpenResult(ctx context.Context, request ResultRequest) 
 		return nil, fmt.Errorf("batch image: no vertex output reference")
 	}
 	client := p.httpClient(request.Channel)
+
+	// 前缀解析是纯本地校验（桶必须是我们配的那个），先做，免得占票后才报错。
+	prefix, err := gcsPrefixFromURI(outputRef, settings.bucket)
+	if err != nil {
+		return nil, err
+	}
+
+	// 一次结果读取 = 一票：列表 + 后续多分片逐个打开都是这一次操作，不各占名额。
+	// 票交给读取器，Close 时才还并发位。
+	ticket, err := request.Channel.AdmitOperation(ctx, 0)
+	if err != nil {
+		return nil, err
+	}
+	handedOff := false
+	defer func() {
+		if !handedOff {
+			ticket.Release()
+		}
+	}()
+	ticket.Seal()
+
 	token, err := p.accessToken(ctx, client, settings)
 	if err != nil {
 		return nil, err
 	}
 
-	prefix, err := gcsPrefixFromURI(outputRef, settings.bucket)
-	if err != nil {
-		return nil, err
-	}
 	objects, err := p.listGCSObjects(ctx, client, settings, token, prefix)
 	if err != nil {
 		return nil, err
@@ -706,13 +754,17 @@ func (p *vertexProvider) OpenResult(ctx context.Context, request ResultRequest) 
 		return nil, fmt.Errorf("batch image: vertex output prefix %q has no objects", prefix)
 	}
 	sort.Strings(objects)
-	return &vertexCombinedReader{
-		ctx:      ctx,
-		provider: p,
-		client:   client,
-		settings: settings,
-		token:    token,
-		objects:  objects,
+	handedOff = true
+	return &gatedResultReader{
+		ReadCloser: &vertexCombinedReader{
+			ctx:      ctx,
+			provider: p,
+			client:   client,
+			settings: settings,
+			token:    token,
+			objects:  objects,
+		},
+		ticket: ticket,
 	}, nil
 }
 
@@ -854,6 +906,10 @@ func (r *vertexCombinedReader) Close() error {
 }
 
 // openObject 打开一个 GCS 对象（media 下载）。
+//
+// 【不认票】这一跳属于 OpenResult 已经认下的那一张票（换 token、列前缀、逐分片下载
+// 全是一次结果读取的内部跳数）。在这里再 AdmitOperation 会让一次多分片读取吃掉好几
+// 份并发位与 RPM 名额，并发位=1 的渠道上还会被自己前一张票挡住。
 func (r *vertexCombinedReader) openObject(object string) (io.ReadCloser, error) {
 	endpoint := gcsBaseURL(r.settings.baseURL) + "/storage/v1/b/" + url.PathEscape(r.settings.bucket) +
 		"/o/" + url.PathEscape(object) + "?alt=media"

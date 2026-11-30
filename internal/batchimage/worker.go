@@ -317,6 +317,12 @@ func (w *Worker) submitOne(ctx context.Context, job *model.BatchImageJob, provid
 		Items:       items,
 	})
 	if err != nil {
+		if errors.Is(err, ErrChannelGateBusy) {
+			// 渠道闸这一拍没名额：本轮真实出站为 0。状态、尝试与资金保持原值，
+			// 原样留待下一轮；也**不**换 Key/换渠道绕开已钉死的绑定。
+			log.Debugf("batch image worker: hold submit %s for channel room: %v", job.BatchID, err)
+			return nil
+		}
 		var upstream *upstreamError
 		if errors.As(err, &upstream) {
 			if hasDigest {
@@ -360,6 +366,11 @@ func (w *Worker) pollOne(ctx context.Context, job *model.BatchImageJob, provider
 		OutputRef: job.ProviderOutputRef,
 	})
 	if err != nil {
+		if errors.Is(err, ErrChannelGateBusy) {
+			// 闸拒绝不是上游失败：保持 submitted，下一轮再问。
+			log.Debugf("batch image worker: hold poll %s for channel room: %v", job.BatchID, err)
+			return nil
+		}
 		var upstream *upstreamError
 		if errors.As(err, &upstream) && upstream.Temporary() {
 			return fmt.Errorf("temporary poll failure, will retry: %w", err)
@@ -420,6 +431,11 @@ func (w *Worker) indexOne(ctx context.Context, job *model.BatchImageJob, provide
 		OutputRef: job.ProviderOutputRef,
 	})
 	if err != nil {
+		if errors.Is(err, ErrChannelGateBusy) {
+			// 闸拒绝时保持 indexing（结果开不了不是上游失败，更不能当“无结果”收口）。
+			log.Debugf("batch image worker: hold result open %s for channel room: %v", job.BatchID, err)
+			return nil
+		}
 		var upstream *upstreamError
 		if errors.As(err, &upstream) && upstream.Temporary() {
 			return fmt.Errorf("temporary result open failure, will retry: %w", err)
@@ -667,6 +683,11 @@ func (w *Worker) cancelUpstream(ctx context.Context, job *model.BatchImageJob) {
 		Model:   job.Model,
 		JobName: job.ProviderJobName,
 	}); err != nil {
+		if errors.Is(err, ErrChannelGateBusy) {
+			// 撤单是 best-effort：闸没名额就这轮不发，不排队、不刷 Warn。
+			log.Debugf("batch image worker: skip cancel of %s while channel gate is busy", job.BatchID)
+			return
+		}
 		log.Warnf("batch image worker: cancel upstream job %s: %v", job.BatchID, err)
 	}
 }
@@ -705,6 +726,12 @@ func channelContextOf(channel *model.Channel, channelKey *model.ChannelKey) Chan
 		out.APIKey = channelKey.ChannelKey
 	}
 	out.BaseURL = channel.GetBaseUrl()
+	// 运行期限额随绑定一起快照进上下文：额度紧张时只能等下一轮，不许换 Key
+	// 换渠道（理由见 ChannelContext.MaxConcurrent 的注释）。渠道没配限额时是 0，
+	// 闸门按「不限」处理——旧任务行因此不受影响。
+	out.MaxConcurrent = channel.MaxConcurrent
+	out.RPMLimit = channel.RPMLimit
+	out.TPMLimit = channel.TPMLimit
 	if channel.BatchImage != nil {
 		out.ProjectID = strings.TrimSpace(channel.BatchImage.ProjectID)
 		out.Location = strings.TrimSpace(channel.BatchImage.Location)

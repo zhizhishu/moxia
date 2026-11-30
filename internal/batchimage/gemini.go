@@ -67,10 +67,18 @@ func (p *geminiProvider) Submit(ctx context.Context, request SubmitRequest) (*Su
 	}
 	client := p.httpClient(request.Channel)
 
+	// 上传 + 创建是**一次**协议动作：一张票，零等待准入。本地准备（JSONL、地址、
+	// multipart 体）都是在占票之前/封口之前做的，本地失败不会吃掉名额。
+	ticket, err := request.Channel.AdmitOperation(ctx, estimateModelInputTokens(request.JSONL))
+	if err != nil {
+		return nil, err
+	}
+	defer ticket.Release()
+
 	// 第 1 步：上传 JSONL。
 	//
 	// displayName 用我们的批号：上游控制台里看到的就是这个，出问题时能双向对照。
-	fileRef, err := p.uploadJSONL(ctx, client, request.Channel, request.BatchID, request.JSONL)
+	fileRef, err := p.uploadJSONL(ctx, client, request.Channel, request.BatchID, request.JSONL, ticket)
 	if err != nil {
 		return nil, err
 	}
@@ -98,7 +106,10 @@ func (p *geminiProvider) Submit(ctx context.Context, request SubmitRequest) (*Su
 }
 
 // uploadJSONL 走 File API 的 multipart 上传，返回文件引用（files/xxx）。
-func (p *geminiProvider) uploadJSONL(ctx context.Context, client *http.Client, channel ChannelContext, batchID string, jsonl []byte) (string, error) {
+//
+// ticket 是本次提交那一张票：上传是第一个真实出站，所以在 client.Do 之前封口；
+// 紧随其后的创建共用同一张票（RPM=1 也不会卡在上传之后）。
+func (p *geminiProvider) uploadJSONL(ctx context.Context, client *http.Client, channel ChannelContext, batchID string, jsonl []byte, ticket *ChannelGateTicket) (string, error) {
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
 
@@ -148,6 +159,8 @@ func (p *geminiProvider) uploadJSONL(ctx context.Context, client *http.Client, c
 	req.Header.Set("Content-Type", writer.FormDataContentType())
 	p.applyHeaders(req, channel)
 
+	// 字节就要出门了：封口。这里之后再失败（含 429）都保留已封口的名额。
+	ticket.Seal()
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("batch image: upload jsonl: %w", err)
@@ -264,6 +277,14 @@ func (p *geminiProvider) Poll(ctx context.Context, request PollRequest) (*PollRe
 	}
 	p.applyHeaders(req, request.Channel)
 
+	// 轮询是一次真实上游操作：一张票，零等待准入。控制操作不送模型输入，预估 0。
+	ticket, err := request.Channel.AdmitOperation(ctx, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer ticket.Release()
+	ticket.Seal()
+
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("batch image: poll batch: %w", err)
@@ -367,6 +388,14 @@ func (p *geminiProvider) Cancel(ctx context.Context, request CancelRequest) erro
 	req.Header.Set("Content-Type", "application/json")
 	p.applyHeaders(req, request.Channel)
 
+	// 取消也是一次真实上游操作：一张票，模型输入 0。闸拒绝时直接跳过（best-effort）。
+	ticket, err := request.Channel.AdmitOperation(ctx, 0)
+	if err != nil {
+		return err
+	}
+	defer ticket.Release()
+	ticket.Seal()
+
 	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("batch image: cancel batch: %w", err)
@@ -387,6 +416,19 @@ func (p *geminiProvider) OpenResult(ctx context.Context, request ResultRequest) 
 	}
 	client := p.httpClient(request.Channel)
 
+	// 一次结果读取 = 一票：元数据查询与下载都算这一次操作，内部跳数不各占名额。
+	// 票由读取器持有，Close 时才还并发位（读流期间还票等于开门让别人挤进来）。
+	ticket, err := request.Channel.AdmitOperation(ctx, 0)
+	if err != nil {
+		return nil, err
+	}
+	handedOff := false
+	defer func() {
+		if !handedOff {
+			ticket.Release()
+		}
+	}()
+
 	// 结果引用有两种形状：文件名（files/xxx）或已经是一个下载 URI。
 	// 后者在上游返回 files/xxx;download 时出现，必须原样用，不能再拼一次。
 	downloadURL := ref
@@ -402,6 +444,7 @@ func (p *geminiProvider) OpenResult(ctx context.Context, request ResultRequest) 
 			return nil, fmt.Errorf("batch image: build file metadata request: %w", err)
 		}
 		p.applyHeaders(metaReq, request.Channel)
+		ticket.Seal()
 		metaResp, err := client.Do(metaReq)
 		if err != nil {
 			return nil, fmt.Errorf("batch image: get result file metadata: %w", err)
@@ -442,6 +485,7 @@ func (p *geminiProvider) OpenResult(ctx context.Context, request ResultRequest) 
 	}
 	// 下载走 header 认证，不走 query：query 里的 key 会进上游访问日志。
 	p.applyHeaders(req, request.Channel)
+	ticket.Seal()
 
 	resp, err := client.Do(req)
 	if err != nil {
@@ -452,7 +496,8 @@ func (p *geminiProvider) OpenResult(ctx context.Context, request ResultRequest) 
 		resp.Body.Close()
 		return nil, newUpstreamError("download result", resp.StatusCode, body)
 	}
-	return resp.Body, nil
+	handedOff = true
+	return &gatedResultReader{ReadCloser: resp.Body, ticket: ticket}, nil
 }
 
 // Cleanup 删掉我们上传的输入文件。

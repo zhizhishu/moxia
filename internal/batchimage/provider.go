@@ -3,10 +3,12 @@ package batchimage
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"time"
 
 	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/octopus/internal/relay/balancer"
 )
 
 // Provider 是"一个能跑离线批处理生图的上游"的全部能力。
@@ -58,6 +60,92 @@ type ChannelContext struct {
 	Headers map[string]string
 	// HTTPTimeout 是整个上游调用的超时（含上传/下载）。
 	HTTPTimeout time.Duration
+	// MaxConcurrent / RPMLimit / TPMLimit 是这个渠道的运行期限额（0 = 不限），
+	// 口径与 relay 的渠道硬闸一致：并发位 + 滑动 60 秒的 RPM/TPM。
+	//
+	// 【为什么钉在这里】提交那一刻选定的渠道与 Key 会写进任务行，之后每一轮都由
+	// 任务行还原出这份快照。额度紧张时**不许**改用别的 Key 或别的渠道：批处理换
+	// 一家上游等于批次句柄作废、钱也没法按原任务结算。所以限额跟绑定一起走，
+	// 而不是在 provider 里重新查库挑一条更空的路。
+	MaxConcurrent int
+	RPMLimit      int
+	TPMLimit      int
+}
+
+// ErrChannelGateBusy 表示渠道闸这一拍没名额（并发位 / RPM / TPM 任一维满）。
+//
+// 它是**准入拒绝**，不是上游失败：调用方必须原样留待下一轮，不改状态、不加尝试、
+// 不动钱，也不许换 Key 或换渠道绕开。
+var ErrChannelGateBusy = errors.New("batch image: channel gate has no room")
+
+// ChannelGateTicket 是一个 provider 协议动作持有的渠道闸门票：并发位 + RPM + TPM。
+//
+// 【为什么一张票覆盖整个动作，而不是每次 HTTP 一跳一张】动作内部的跳数是实现细节：
+// Gemini 的「上传 + 创建」、Vertex 的「鉴权 + GCS 上传 + 创建」都只是一次真实操作。
+// 若每跳各占一次名额，RPM=1 的渠道会在自己刚占的名额上卡死第二跳——上传完永远
+// 轮不到创建。内部跳数只用于观察，不各占名额。
+type ChannelGateTicket struct {
+	admission *balancer.GateAdmission
+}
+
+// Seal 标记「字节已出门」：此后 Release 只还并发位，RPM/TPM 名额留到自然滑出。
+// 幂等，nil 安全。
+func (t *ChannelGateTicket) Seal() {
+	if t == nil {
+		return
+	}
+	t.admission.Seal()
+}
+
+// Release 归还并发位；**没封口**的一并退还 RPM/TPM 预占（发送前就失败可退）。
+// 幂等，nil 安全。
+func (t *ChannelGateTicket) Release() {
+	if t == nil {
+		return
+	}
+	t.admission.Release()
+}
+
+// AdmitOperation 零等待占一张票：拿不到就立刻返回 ErrChannelGateBusy，不排队。
+//
+// 【为什么不等】批处理本来就是下一轮再来的模型，为一个名额在 worker 里阻塞几十秒
+// 只会把 4 个并发槽全堵住。渠道 ID 无效（假的/没绑定的上下文）时闸门不接管，
+// 返回一张什么都不做的票。
+//
+// 【这是**唯一**的占票点】一次 provider 操作（提交、轮询、撤单、打开结果）内部可能
+// 发好几跳 HTTP，但只在这里认一张票；调用方（content.go 的取图/撤单入口、handler、
+// worker）**不得**在它外面再占一张：两层各占一张时，并发位=1 的渠道上第二张必然被
+// 第一张自己挡住（channel_concurrency_limit），多分片读取与撤单会自我卡死，而且一次
+// 操作会吃掉渠道两份 RPM 名额。调用方想先确认闸有没有空位，用 content.go 里那道
+// 只检票、不占名额的 AcquireChannelTicket。
+func (c ChannelContext) AdmitOperation(ctx context.Context, estInputTokens int64) (*ChannelGateTicket, error) {
+	admission, reason := balancer.AdmitChannelGate(ctx, c.ChannelID, c.MaxConcurrent, c.RPMLimit, c.TPMLimit, estInputTokens, 0, nil)
+	if admission == nil {
+		return nil, fmt.Errorf("%w: %s", ErrChannelGateBusy, reason)
+	}
+	return &ChannelGateTicket{admission: admission}, nil
+}
+
+// estimateModelInputTokens 按仓内既有的 len/4 口径估算**真正送模型**的输入 token
+// （与 relay 渠道闸的 TPM 预占同一口径）。批处理送模型的就是这份 JSONL。
+func estimateModelInputTokens(jsonl []byte) int64 {
+	return int64(len(jsonl) / 4)
+}
+
+// gatedResultReader 让结果读取器持有门票：Close 时归还并发位。
+//
+// 【为什么票要活到读完】读结果是一段可能几十秒、几十 MB 的操作，一打开就还票会让
+// 同渠道立刻挤进新请求，读流被限流打断；而票不还就一定漏（并发位只减不加）。
+type gatedResultReader struct {
+	io.ReadCloser
+	ticket *ChannelGateTicket
+}
+
+func (r *gatedResultReader) Close() error {
+	err := r.ReadCloser.Close()
+	r.ticket.Release()
+	r.ticket = nil
+	return err
 }
 
 // SubmitRequest 是一次提交。
