@@ -162,20 +162,20 @@ func probeClaudeModelName(model string) bool {
 // probeChatGLMLeg 是 Chat 分支关思考判定的「GLM/z.ai」那一支（leg 1），也是渠道
 // 映射引入后唯一需要额外护栏的地方。
 //
-//   - 无映射（thinkingModel == inboundModel）：**一字不变**地沿用旧口径，即
+//   - 无映射（缺键或映射值为空）：**一字不变**地沿用旧口径，即
 //     probeGLMThinkingModel 全名判定，含 zai/claude-sonnet-4、zai/deepseek-reasoner
 //     这类 GLM/zai 与 Claude / 常开思考交叉命名的历史行为
 //     （TestRelayProbeDisableThinkingCrossNaming、...VendorPrefix 钉着它们）。
-//   - 有映射：判的是上游实际收到的型号，必须先排除两类不该碰的型号，否则就是映射
-//     引入的回归（映射前按别名判，本来什么都不写）：
+//   - 命中非空映射（含渠道把型号映射到它自己）：判的是上游实际收到的型号，必须先
+//     排除两类不该碰的型号：
 //     1) 末段 Claude（probe-alias→zai/claude-sonnet-4）：旧 GLM 支会因 "zai" 前缀
 //     写进 reasoning_effort=none，出站 applyGLMThinking 再转成
 //     thinking:{"type":"disabled"} 打到真 Claude 上；
 //     2) 常开思考型号（probe-alias→zai/deepseek-reasoner）：出站同样把它**转换**
 //     成 thinking:{"type":"disabled"}（chat.go:855-878，不是剥离），等于给不吃
 //     开关的型号凭空塞一个 disabled。
-func probeChatGLMLeg(inboundModel, thinkingModel string) bool {
-	if thinkingModel == inboundModel {
+func probeChatGLMLeg(inboundModel, thinkingModel string, hasMapping bool) bool {
+	if !hasMapping {
 		return probeGLMThinkingModel(inboundModel)
 	}
 	if probeClaudeModelName(thinkingModel) {
@@ -398,7 +398,9 @@ func (s *RelaySender) buildRelayRequestWithThinkingOff(ask modelverify.Ask, inje
 	// **判定**；入站体里的 model 仍是原名，让 relay 自己映射一次。
 	model := s.requestModel
 	thinkingModel := model
-	if upstream := s.channel.ModelMapping[model]; upstream != "" {
+	upstream := s.channel.ModelMapping[model]
+	hasMapping := upstream != ""
+	if hasMapping {
 		thinkingModel = upstream
 	}
 	var spec relayRequestSpec
@@ -429,7 +431,7 @@ func (s *RelaySender) buildRelayRequestWithThinkingOff(ask modelverify.Ask, inje
 		}
 		if s.creativeThinking {
 			body["reasoning_effort"] = "medium"
-		} else if injectOff && (probeChatGLMLeg(model, thinkingModel) || (!ask.Thinking && probeDeepSeekThinkingSwitchModel(thinkingModel))) {
+		} else if injectOff && (probeChatGLMLeg(model, thinkingModel, hasMapping) || (!ask.Thinking && probeDeepSeekThinkingSwitchModel(thinkingModel))) {
 			// leg 1 = 既有 GLM/z.ai 判定，无映射时原样保留（含 zai/glm 与 claude
 			// 交叉命名的历史行为，也没有 ask.Thinking 守卫——改它就是回归）；有映射时
 			// 先把末段 Claude 与常开思考型号排掉（见 probeChatGLMLeg：别名→

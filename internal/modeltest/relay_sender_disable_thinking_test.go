@@ -484,6 +484,34 @@ func TestRelayProbeDisableThinkingChannelMapping(t *testing.T) {
 		{"anthropic", inbound.InboundTypeAnthropic, "thinking", `{"type":"disabled"}`},
 	}
 	for _, br := range branches {
+		// 显式「自己映射到自己」：命中非空映射，但两名相等。新旧口径只能按「是否命中
+		// 非空映射」区分，不能按「两名是否相等」——命中映射后一律按映射后型号判，
+		// 常开思考（reasoner）排除就必须生效。
+		// 注意本例不是「避免凭空多出字段」的回归：自映射没有不同的别名，无映射时
+		// 同名在 Chat 旧口径下同样会因含 "zai" 写 none
+		// （TestRelayProbeDisableThinkingChannelMappingChatGLMLeg 的
+		// direct_legacy_glm_leg_still_writes_none，:588-598 钉着无映射的情形）。
+		// 这里是有意的口径修正：渠道一旦显式给出非空映射，就不再套用「按名相等兜底」
+		// 的旧 GLM 全名判定。
+		t.Run("self_mapped_reasoner_"+br.name, func(t *testing.T) {
+			const model = "zai/deepseek-reasoner"
+			s := relayShapeSender(br.inboundType)
+			s.requestModel = model
+			s.channel.ModelMapping = map[string]string{model: model}
+			assertNoThinkingFields(t, "自映射 "+model+" 的 "+br.name+" 分支",
+				buildProbeBody(t, s, modelverify.Ask{Prompt: "回复 OK"}))
+		})
+		// 缺键（无映射）必须一字不变地走旧口径：glm-4.6 三分支照旧写关思考。
+		t.Run("unmapped_glm_"+br.name, func(t *testing.T) {
+			s := relayShapeSender(br.inboundType)
+			s.requestModel = "glm-4.6"
+			s.channel.ModelMapping = nil
+			body := buildProbeBody(t, s, modelverify.Ask{Prompt: "回复 OK"})
+			if got := string(body[br.key]); got != br.want {
+				t.Fatalf("无映射 glm-4.6 的 %s 分支: %s = %s, want %s（旧口径不得收窄）",
+					br.name, br.key, got, br.want)
+			}
+		})
 		for _, upstream := range []string{"deepseek-v4-pro", "glm-4.6"} {
 			t.Run("mapped_"+br.name+"_"+upstream, func(t *testing.T) {
 				ask := modelverify.Ask{Prompt: "回复 OK"}
