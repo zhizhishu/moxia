@@ -104,8 +104,8 @@ export function BackgroundAuditPanel() {
                             </span>
                         </p>
                         <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
-                            每个渠道每天抽检 {rounds} 轮，只跑认模型的检查（分词器、指纹；Claude
-                            渠道加签名和复述系统提示词）。全站每天最多 {limit} 次请求。
+                            每个渠道每天抽检 {rounds} 轮，具体检查项由后台抽检计划决定（以后端口径为准）。
+                            全站每天最多 {limit} 次请求。
                         </p>
                     </div>
                     <Switch

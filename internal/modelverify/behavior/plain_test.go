@@ -44,21 +44,19 @@ func TestPlainVerdictAlwaysFillsFourFields(t *testing.T) {
 }
 
 // TestPlainVerdictCaveatDiffersByFamily 守家族差异：
-// Anthropic 有可验证签名，其它家族没有。两者的话术必须不同，
-// 否则用户会以为国产模型也拿到了同等强度的证据。
+// 各家族的边界话术不同，且签名探针退役后，任何家族的文案都不得再拿签名当证据卖点。
 func TestPlainVerdictCaveatDiffersByFamily(t *testing.T) {
-	anthropic := PlainVerdictFor(VerdictNone, 0, 0, 5, "anthropic").Caveat
-	openai := PlainVerdictFor(VerdictNone, 0, 0, 5, "openai").Caveat
-	qwen := PlainVerdictFor(VerdictNone, 0, 0, 5, "qwen").Caveat
+	anthropic := PlainVerdictFor(VerdictNone, 0, 0, 3, "anthropic").Caveat
+	openai := PlainVerdictFor(VerdictNone, 0, 0, 3, "openai").Caveat
+	qwen := PlainVerdictFor(VerdictNone, 0, 0, 3, "qwen").Caveat
 
 	if anthropic == openai {
 		t.Fatalf("Anthropic 与 OpenAI 的边界说明不应相同")
 	}
-	if !strings.Contains(anthropic, "签名") {
-		t.Fatalf("Anthropic 的说明应点明签名是硬证据，实际: %s", anthropic)
-	}
-	if !strings.Contains(openai, "没有可验证的签名") {
-		t.Fatalf("OpenAI 的说明应点明没有签名机制，实际: %s", openai)
+	for _, caveat := range []string{anthropic, openai, qwen} {
+		if strings.Contains(caveat, "签名") {
+			t.Fatalf("签名探针已退役，文案不应再提签名: %s", caveat)
+		}
 	}
 	if !strings.Contains(qwen, "国产") {
 		t.Fatalf("国产家族的说明应有对应措辞，实际: %s", qwen)

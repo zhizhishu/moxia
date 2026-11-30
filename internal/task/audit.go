@@ -46,26 +46,6 @@ const (
 	scheduledAuditManualBaseTimeoutSeconds = op.AuditDefaultTimeoutSeconds
 )
 
-// scheduledAuditProbesDefault 认模型的抽检题目：所有渠道都问这两项。
-//
-// 替换掉旧的「连通 / 改写 / 截断」三项，是因为那三项只能证明"这个渠道会回话"，
-// 证明不了"回话的是不是它声称的那个模型"——而抽检存在的理由就是后者。指纹探针
-// 拿三道题看它把哪些整数记错过（家族/版本的弱指纹），分词器探针拿约 12 次计数
-// 比对 tokenizer 口径。
-var scheduledAuditProbesDefault = []behavior.ProbeID{
-	behavior.ProbeFingerprint,
-	behavior.ProbeTokenizerID,
-}
-
-// scheduledAuditProbesAnthropic Anthropic 渠道再加两项：thinking 签名（harvest + replay
-// 两次请求，中转站伪造不了）与系统提示词复述（看它自报的身份从哪来）。
-var scheduledAuditProbesAnthropic = []behavior.ProbeID{
-	behavior.ProbeFingerprint,
-	behavior.ProbeTokenizerID,
-	behavior.ProbeSignature,
-	behavior.ProbeSystemPrompt,
-}
-
 // enqueueAuditFunc 入队函数。生产是 op.ModelAuditEnqueue；测试可换成计数器，
 // 用来证明"开关关着时零入队"——这是本文件唯一会花钱的动作，所以它必须可注入。
 var enqueueAuditFunc = op.ModelAuditEnqueue
@@ -247,11 +227,7 @@ func collectScheduledAuditTargets(ctx context.Context, now time.Time, cooldown t
 //
 // 第二个返回值表示"今日额度已用完"，调用方据此结束本轮（而不是逐个目标各记一条跳过）。
 //
-// 为什么入队而不是就地跑：旧的就地快检给单目标 45 秒，而认模型的检查跑不完——
-// 指纹三项是三次大输出，分词器约 12 次请求，两项加起来在慢上游上远超 45 秒，
-// 就地跑只会得到一堆"网络超时"，那不是渠道的问题，是我们的预算给错了。检测队列
-// 按计划请求量放大整单超时（op.AuditTimeoutFor），结果进检测历史，并由 worker
-// （model_audit_worker.go 的 finish）把结论先到先得地写回触发的日志行。
+// 定时抽检和日志跟查只入队，由 worker 发请求并保存检测结果。
 func enqueueScheduledAuditTarget(ctx context.Context, target scheduledAuditTarget, now time.Time) (model.ScheduledAuditResult, bool) {
 	probes, planned := auditPlanForChannel(target.channel, target.model)
 	if planned <= 0 {
@@ -309,17 +285,10 @@ func skippedAuditResult(target scheduledAuditTarget, reason string) model.Schedu
 	}
 }
 
-// auditPlanForChannel 给出这个渠道该跑哪些题、以及这些题一共打算发几次请求。
-//
-// 题目按渠道协议挑（Anthropic 才加签名/系统提示词），再用 behavior.PlanFor 的
-// 适用性过滤一遍：签名探针在"型号不是单一明确的 anthropic 家族"时自己就不发题，
-// 计划量也该是 0——预算按真实计划量扣，不是按勾选框扣。
+// auditPlanForChannel 按 Default（Quick）选题，按实际计划请求数计预算。
 func auditPlanForChannel(channel model.Channel, modelName string) ([]behavior.ProbeID, int) {
 	protocol := auditProbeProtocol(channel.Type)
-	base := scheduledAuditProbesDefault
-	if protocol == "anthropic-messages" {
-		base = scheduledAuditProbesAnthropic
-	}
+	base := behavior.DefaultProbes()
 	plan := behavior.PlanFor(protocol, modelName)
 	applicable := make(map[behavior.ProbeID]bool, len(plan))
 	for _, item := range plan {

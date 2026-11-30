@@ -298,10 +298,6 @@ func (s *envelopeStub) Ask(_ context.Context, _ modelverify.Ask) (modelverify.Re
 }
 
 func (s *envelopeStub) TargetModel() string { return "claude-opus-4-8" }
-func (s *envelopeStub) Protocol() string    { return "anthropic-messages" }
-func (s *envelopeStub) InjectedFamilies() []string {
-	return []string{"anthropic"}
-}
 
 // bareStub 只实现 Sender 本身：包装器对没实现的接口必须安静地退化成零值。
 type bareStub struct{}
@@ -331,30 +327,23 @@ func TestRecordingSenderIsConcurrencySafe(t *testing.T) {
 	}
 }
 
-// 包装器必须原样转发内层 sender 的可选接口，否则探针里的类型断言会全部失效。
+// 包装器必须原样转发内层 sender 的可选接口，否则探针里的类型断言会失效。
+// （ProtocolNamer/InjectedFamiliesNamer 只服务已退役探针，已随其删除；
+// ModelNamer 仍被 token_delta 的家族判定回退路径使用。）
 func TestRecordingSenderForwardsOptionalInterfaces(t *testing.T) {
 	inner := &envelopeStub{}
 	rec := &recordingSender{inner: inner, requestModel: "claude-opus-4-8"}
 
 	var _ ModelNamer = rec
-	var _ ProtocolNamer = rec
-	var _ InjectedFamiliesNamer = rec
 
 	if got := rec.TargetModel(); got != "claude-opus-4-8" {
 		t.Fatalf("TargetModel = %q, want forwarded", got)
 	}
-	if got := rec.Protocol(); got != "anthropic-messages" {
-		t.Fatalf("Protocol = %q, want forwarded", got)
-	}
-	if got := rec.InjectedFamilies(); !reflect.DeepEqual(got, []string{"anthropic"}) {
-		t.Fatalf("InjectedFamilies = %v, want forwarded", got)
-	}
 
 	// 内层没实现时退化成零值，而不是 panic 或返回垃圾。
 	bare := &recordingSender{inner: bareStub{}}
-	if bare.TargetModel() != "" || bare.Protocol() != "" || bare.InjectedFamilies() != nil {
-		t.Fatalf("bare wrapper must degrade to zero values: %q %q %v",
-			bare.TargetModel(), bare.Protocol(), bare.InjectedFamilies())
+	if bare.TargetModel() != "" {
+		t.Fatalf("bare wrapper must degrade to zero values: %q", bare.TargetModel())
 	}
 }
 

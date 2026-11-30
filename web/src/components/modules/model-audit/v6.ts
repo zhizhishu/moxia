@@ -2,9 +2,12 @@ import type {
     AuditJob,
     AuditPlanResponse,
     AuditProbeId,
+    AuditViewReport,
     CreativeItem,
     HlwyBaselineEntry,
 } from '@/api/endpoints/model-audit';
+// 退役名单与谓词放 lib：日志详情也要用，不能让它反向依赖整个 v6。
+import { isRetiredHighlightKind, isRetiredProbeId } from '../../../lib/audit-retirement';
 
 /**
  * 检测页 v6 用到的纯函数：估请求数、自动挑基准、任务卡片的小方块、鹈鹕图的隔离框。
@@ -19,16 +22,8 @@ export type AuditPreset = 'quick' | 'full' | 'custom';
 /** 每一项检查在任务卡片和自定义列表里的短名字（大白话）。 */
 export const PROBE_SHORT_LABEL: Record<string, string> = {
     liveness: '连通',
-    echo_rewrite: '回复原样',
-    context_canary: '长内容',
     token_delta: '用量差分',
     fingerprint: '取数指纹',
-    identity: '自报身份',
-    system_prompt: '系统提示',
-    glitch: '怪词反应',
-    signature: 'Claude 签名',
-    tokenizer_id: '分词器',
-    tokenizer_baseline: '录正品基线',
     hlwy: '数字习惯',
 };
 
@@ -36,21 +31,77 @@ export function probeShortLabel(id: string): string {
     return PROBE_SHORT_LABEL[id] ?? id;
 }
 
-/** 自定义里「自报身份 / 系统提示 / 怪词」三项合成一个勾。 */
-export const IDENTITY_GROUP: readonly AuditProbeId[] = ['identity', 'system_prompt', 'glitch'];
+/* ---------------------------- 主动检测白名单 ---------------------------- */
+
+/** 主动检测只剩这三项；hlwy（数字习惯）是独立模式，不在探针枚举里。 */
+export const ACTIVE_PROBE_IDS: readonly AuditProbeId[] = ['liveness', 'token_delta', 'fingerprint'];
+
+/** 这一项还在主动检测里吗（入队前拿它再筛一遍，退役项一律不发）。 */
+export function isActiveProbe(id: string): boolean {
+    return ACTIVE_PROBE_IDS.includes(id as AuditProbeId);
+}
+
+/**
+ * 一个数组元素还能不能展示。
+ *
+ * null / 非对象一律丢弃：旧报告里可能混着脏元素，渲染端一碰 `item.probe_id`
+ * 就是白屏。未知 ID 的对象照旧保留（只剔名单里的那八个/三个）。
+ */
+function isRenderableEntry(item: unknown, field: string, isRetired: (value: unknown) => boolean): boolean {
+    if (item === null || typeof item !== 'object') return false;
+    return !isRetired((item as Record<string, unknown>)[field]);
+}
+
+/**
+ * 把一份报告视图里的退役探针抹掉，供页面渲染。
+ *
+ * 只过滤渲染用得到的四个数组，不改入参、不重算历史结论（verdict/plain/provenance/
+ * family 原样透传）：旧报告少数组或带 null 都按空处理，读不懂的条目宁可不出。
+ */
+export function stripRetiredProbes(view: AuditViewReport): AuditViewReport {
+    const results = Array.isArray(view.results) ? view.results : [];
+    const findings = Array.isArray(view.findings) ? view.findings : [];
+    const errors = Array.isArray(view.errors) ? view.errors : [];
+    const highlights = Array.isArray(view.highlights) ? view.highlights : [];
+    return {
+        ...view,
+        results: results.filter((item) => isRenderableEntry(item, 'probe_id', isRetiredProbeId)),
+        findings: findings.filter((item) => isRenderableEntry(item, 'probe', isRetiredProbeId)),
+        errors: errors.filter((item) => isRenderableEntry(item, 'probe', isRetiredProbeId)),
+        highlights: highlights.filter((item) => isRenderableEntry(item, 'kind', isRetiredHighlightKind)),
+    };
+}
+
+/**
+ * 每项检查的兜底成本：计划没读到时用它。
+ *
+ * **不允许**按 1 次估：少报次数就是少报钱（用量差分要发两次、指纹要发三道题）。
+ * 只有理论上进不了主动列表的未知 ID 才按 1 兜底。
+ */
+const PROBE_FALLBACK_REQUESTS: Record<string, number> = {
+    liveness: 1,
+    token_delta: 2,
+    fingerprint: 3,
+};
+
+function fallbackRequests(id: string): number {
+    return PROBE_FALLBACK_REQUESTS[id] ?? 1;
+}
 
 /**
  * 按真实计划算一组检查对一个模型要发几次请求。
  *
- * 计划没读到时每项按 1 次估（宁可说少一点也不编），不适用的项按 0。
+ * 计划没读到、或计划里缺这一行时，按每项的已知兜底成本算（见上表）；计划说这项
+ * 不适用时按 0。宁可说多也不说少：说少了用户会按错的价格点下去。
  */
 export function requestsFor(plan: AuditPlanResponse | undefined | null, ids: readonly string[]): number {
-    if (!plan?.probes?.length) return ids.length;
-    const byId = new Map(plan.probes.map((row) => [row.id as string, row]));
+    const rows = Array.isArray(plan?.probes) ? plan.probes : [];
+    const byId = new Map(rows.map((row) => [row.id as string, row]));
     return ids.reduce((sum, id) => {
         const row = byId.get(id);
-        if (!row) return sum + 1;
-        return sum + (row.applicable === false ? 0 : row.requests);
+        if (!row) return sum + fallbackRequests(id);
+        if (row.applicable === false) return sum;
+        return sum + (typeof row.requests === 'number' ? row.requests : fallbackRequests(id));
     }, 0);
 }
 

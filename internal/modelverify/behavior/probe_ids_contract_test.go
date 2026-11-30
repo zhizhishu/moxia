@@ -8,6 +8,23 @@ import (
 	"testing"
 )
 
+// 后端目标态：registry 恰好是三项核心探针（trim 后）。FE↔BE 逐字对照仍以下方
+// TestFrontendAuditProbeIDsMatchRegistry 为准（FE1 同批验收前该项可能暂红），
+// 本条只钉死后端自身不越界。
+func TestRegistryMatchesTrimTarget(t *testing.T) {
+	want := map[string]struct{}{
+		"liveness": {}, "token_delta": {}, "fingerprint": {},
+	}
+	if len(probeRegistry) != len(want) {
+		t.Fatalf("registry = %d 项, want 3", len(probeRegistry))
+	}
+	for id := range probeRegistry {
+		if _, ok := want[string(id)]; !ok {
+			t.Fatalf("registry 含非目标探针 %q", id)
+		}
+	}
+}
+
 // 前端能勾选的探针列表必须与后端注册表逐字一致。
 //
 // 两边各自自洽时的两种破法，只跑各自那侧的测试都发现不了：

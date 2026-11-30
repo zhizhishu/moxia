@@ -402,6 +402,12 @@ function auditPage() {
     const calls = [];
     const enqueued = [];
     const queueView = { onOpenReport: undefined };
+    // hlwy 相关替身：默认「开关关着、没有目录、没有计划」，测试可按需覆盖。
+    const hlwy = {
+        settings: [],
+        baselines: [],
+        plan: { data: undefined, error: undefined, isLoading: false },
+    };
     let channelData = [];
     let mutateImpl = () => new Promise(() => {});
     const mutation = { mutateAsync(vars) { calls.push(vars); return mutateImpl(vars); } };
@@ -412,11 +418,8 @@ function auditPage() {
         'next-intl': { useTranslations: () => (key) => key },
         '@/api/endpoints/channel': { ChannelType: { Chat: 0, Anthropic: 2 }, useChannelList: () => ({ data: channelData, isLoading: false }) },
         '@/api/endpoints/model-audit': {
-            AUDIT_PROBE_IDS: ['liveness', 'identity', 'glitch', 'token_delta', 'echo_rewrite', 'context_canary', 'signature', 'tokenizer_id', 'tokenizer_baseline'],
-            // 与真实模块同形：分词器两项只能手动勾选，标准方案与默认勾选都不带。
-            AUDIT_OPT_IN_PROBE_IDS: ['tokenizer_id', 'tokenizer_baseline'],
-            AUDIT_STANDARD_PROBE_IDS: ['liveness', 'identity', 'glitch', 'token_delta', 'echo_rewrite', 'context_canary', 'signature'],
-            useSaveTokenizerBaseline: () => ({ isPending: false, mutateAsync: () => Promise.resolve({}) }),
+            // 主动检测只剩三项；退役项已从入口移除，页面也不再 import 那两个旧常量。
+            AUDIT_PROBE_IDS: ['liveness', 'token_delta', 'fingerprint'],
             useLogAnomalies: () => ({ data: undefined }),
             useRunModelAudit: () => mutation,
             // 后台队列入口。这些测试关心的是"点一下会不会多打上游"，
@@ -429,9 +432,14 @@ function auditPage() {
                 data: {
                     protocol: 'openai-chat',
                     model: 'grok-4.7',
-                    probes: [],
-                    quick: { ids: ['liveness', 'echo_rewrite', 'context_canary'], requests: 3 },
-                    full: { ids: ['liveness', 'identity', 'glitch', 'token_delta', 'echo_rewrite', 'context_canary', 'fingerprint'], requests: 10 },
+                    // 连通 1 次 + 用量差分 2 次 + 指纹 3 次：快速 3 次、全面 6 次。
+                    probes: [
+                        { id: 'liveness', requests: 1, applicable: true },
+                        { id: 'token_delta', requests: 2, applicable: true },
+                        { id: 'fingerprint', requests: 3, applicable: true },
+                    ],
+                    quick: { ids: ['liveness', 'token_delta'], requests: 3 },
+                    full: { ids: ['liveness', 'token_delta', 'fingerprint'], requests: 6 },
                 },
             }),
             // 多选模型时每个模型一份计划；这里每个模型都给同一份（够页面挂载与估数）。
@@ -439,9 +447,13 @@ function auditPage() {
                 data: {
                     protocol: 'openai-chat',
                     model: 'grok-4.7',
-                    probes: [],
-                    quick: { ids: ['liveness', 'echo_rewrite', 'context_canary'], requests: 3 },
-                    full: { ids: ['liveness', 'identity', 'glitch', 'token_delta', 'echo_rewrite', 'context_canary', 'fingerprint'], requests: 10 },
+                    probes: [
+                        { id: 'liveness', requests: 1, applicable: true },
+                        { id: 'token_delta', requests: 2, applicable: true },
+                        { id: 'fingerprint', requests: 3, applicable: true },
+                    ],
+                    quick: { ids: ['liveness', 'token_delta'], requests: 3 },
+                    full: { ids: ['liveness', 'token_delta', 'fingerprint'], requests: 6 },
                 },
             })),
             useAuditBudget: () => ({ data: undefined }),
@@ -450,8 +462,8 @@ function auditPage() {
             // hlwy 基准对照的入口。这个文件测的是"页面会不会多打上游"，
             // 所以每个 hook 都给一个不发请求的替身：计划给 null（等于还没读到），
             // 目录给空，提交入口记下调用但不真的入队。
-            useHlwyBaselines: () => ({ data: { baselines: [] }, isLoading: false }),
-            useHlwyPlan: () => ({ data: undefined, error: undefined, isLoading: false }),
+            useHlwyBaselines: () => ({ data: { baselines: hlwy.baselines }, isLoading: false }),
+            useHlwyPlan: () => hlwy.plan,
             useEnqueueHlwyCompare: () => ({
                 isPending: false,
                 mutateAsync: (vars) => { enqueued.push(vars); return Promise.resolve({ job_id: 2 }); },
@@ -465,7 +477,7 @@ function auditPage() {
         // 检测页顶部的「被动检测」开关卡读设置项；存根只为让页面能挂载，
         // 开关行为本身由 setting-save.test.cjs 覆盖。
         '@/api/endpoints/setting': {
-            useSettingList: () => ({ data: [] }),
+            useSettingList: () => ({ data: hlwy.settings }),
             useSetSetting: () => ({ mutate: () => {}, isPending: false }),
             SettingKey: {
                 LogPassiveProbeEnabled: 'log_passive_probe_enabled',
@@ -476,17 +488,12 @@ function auditPage() {
         '@/components/ui/button': widgets('Button'),
         '@/components/ui/dialog': widgets('Dialog DialogContent DialogDescription DialogHeader DialogTitle'),
         '@/lib/utils': { cn: (...p) => p.filter(Boolean).join(' ') },
-        // 第三期的要点行/渠道来源卡：真逻辑由 audit-highlights.test.cjs 覆盖（纯函数，
-        // 直接加载 src/lib/audit-highlights.ts）；这里只给能让页面挂载的替身，
-        // 因为 @/ 别名走不到真 require。
+        // 要点行/渠道来源卡用真实模块：替身恒空会绕过页面真正的渲染路径
+        //（旧报告里退役 kind 必须真的被过滤、指纹要点必须真的显示出来）。
+        '@/lib/audit-highlights': load('src/lib/audit-highlights.ts'),
         // 提交开关的读数工具：真逻辑由 audit-budget.test.cjs 覆盖，这里只要页面能挂载。
         '@/lib/audit-budget': {
             settingBool: (value, fallback) => (value === 'true' ? true : value === 'false' ? false : fallback),
-        },
-        '@/lib/audit-highlights': {
-            highlightRows: () => [],
-            provenanceView: () => null,
-            TONE_DOT_CLASS: { ok: '', warn: '', info: '' },
         },
         '@/components/modules/channel/channel-utils': { getSelectedChannelModels: (channel) => channel.selected_models ?? [] },
         '@/lib/channel-test': { sanitizeChannelTestError: (value) => value },
@@ -523,6 +530,7 @@ function auditPage() {
         toast,
         setChannels(next) { channelData = next; },
         setMutate(fn) { mutateImpl = fn; },
+        setHlwy(next) { Object.assign(hlwy, next); },
         render() { hooksState.begin(); return ModelAudit(); },
         mount() {
             const cleanups = [];
@@ -563,31 +571,24 @@ test('active audit page: mount and option changes never call upstream; one click
     assert.equal(page.enqueued.length, 1, 'one click = one enqueue');
     assert.equal(page.calls.length, 0, 'the sync /run path is no longer used by the page');
     assert.equal(page.enqueued[0].channel_id, 7);
-    assert.equal(page.enqueued[0].probes.includes('signature'), false, 'grok model never selects the signature probe');
-    assert.equal(page.enqueued[0].probes.includes('tokenizer_id'), false, 'tokenizer probe is opt-in');
-    assert.equal(page.enqueued[0].probes.includes('tokenizer_baseline'), false, '74-request recording is never auto-selected');
+    // 全面档的完整探针表（不是子集）：三项都是主动检测里还活着的。
+    assert.deepEqual(page.enqueued[0].probes, ['liveness', 'token_delta', 'fingerprint']);
     assert.ok(Array.isArray(page.enqueued[0].models) && page.enqueued[0].models.length === 1, 'submits exactly the selected model');
 
     cleanup();
 });
 
-// silent signature 预筛：Anthropic 渠道 + 明确 Claude 型号才选；不把含 'claude' 子串的假名泛化。
-test('signature probe needs both an Anthropic channel and a boundary-matched Claude model', () => {
-    const cases = [
-        { type: 2, model: 'claude-opus-4-8', expect: true },
-        { type: 2, model: 'anthropic/claude-3-5-sonnet', expect: true },
-        { type: 2, model: 'grok-4.7', expect: false },
-        { type: 2, model: 'claudex-fake', expect: false },
-        { type: 2, model: 'notclaude', expect: false },
-        { type: 0, model: 'claude-opus-4-8', expect: false },
-    ];
-    for (const c of cases) {
+// signature 探针退役后，Claude 与非 Claude 不再有任何探针差异：
+// 一次入队就带同一套三项，不会再因为家族被拆单或多花一次签名请求。
+test('Claude and non-Claude models submit the same three probes', () => {
+    for (const model of ['claude-opus-4-8', 'grok-4.7', 'claudex-fake']) {
         const page = auditPage();
-        page.setChannels([{ raw: { id: 1, name: 'c', enabled: true, type: c.type, selected_models: [c.model] } }]);
-        const tree = page.render();
+        page.setChannels([{ raw: { id: 1, name: 'c', enabled: true, type: 2, selected_models: [model] } }]);
+        let tree = page.render();
+        findElement(tree, (n) => n.type === 'button' && text(n).includes('全面')).props.onClick();
+        tree = page.render();
         enqueueAndStart(tree, page);
-        // 探针选择现在随入队请求提交，从 enqueued 取；被守的规则本身没变。
-        assert.equal((page.enqueued[0]?.probes ?? []).includes('signature'), c.expect, `${c.model} on type ${c.type}`);
+        assert.deepEqual(page.enqueued[0]?.probes, ['liveness', 'token_delta', 'fingerprint'], model);
     }
 });
 // 取消：现在取消的是后端任务，不是浏览器里那个 HTTP 连接。
@@ -652,7 +653,8 @@ const minimalReport = () => ({
         score: 0,
         verdict: 'none',
         findings: [],
-        results: [{ probe_id: 'identity', ok: true, data: { insufficient_evidence: true, reason: 'no_calibrated_profile' } }],
+        // 证据不足的样例要挑还活着的探针：退役项在读取时就被过滤掉，行会没。
+        results: [{ probe_id: 'token_delta', ok: true, data: { insufficient_evidence: true, reason: 'no_calibrated_profile' } }],
         errors: [],
         disclaimer: 'x',
     },
@@ -767,9 +769,9 @@ test('LogCard comparator: output-incomplete appearing (or vanishing) still redra
     assert.equal(logCardPropsEqual(withReason, { ...withReason, log: { ...withReason.log } }), true, 'an unchanged row is still skipped');
 });
 
-// 分词器两项（约 12 次 / 74 次请求）只能手动勾选：默认勾选、切渠道、点「标准」都不能把它们带上。
-test('standard plan and default selection never include the opt-in tokenizer probes', () => {
-    for (const step of ['default', 'channel', 'standard']) {
+// 三档方案都只从三项里选：默认/切渠道/快速都不会带上退役探针。
+test('every preset submits only the three live probes', () => {
+    for (const step of ['default', 'channel', 'quick', 'full']) {
         const page = auditPage();
         page.setChannels(grokChannel);
         let tree = page.render();
@@ -777,24 +779,79 @@ test('standard plan and default selection never include the opt-in tokenizer pro
         if (step === 'channel') {
             findElement(tree, (n) => n.type === 'SearchableSelect' && typeof n.props?.onValueChange === 'function').props.onValueChange('7');
         }
-        if (step === 'standard') {
+        if (step === 'quick') {
             findElement(tree, (n) => n.type === 'button' && text(n).includes('快速')).props.onClick();
-            tree = page.render();
+        }
+        if (step === 'full') {
             findElement(tree, (n) => n.type === 'button' && text(n).includes('全面')).props.onClick();
         }
         tree = page.render();
         enqueueAndStart(tree, page);
         const probes = page.enqueued[0]?.probes ?? [];
-        assert.ok(probes.includes('liveness'), `${step}: standard probes are submitted`);
-        assert.equal(probes.includes('tokenizer_id'), false, `${step}: tokenizer_id is opt-in`);
-        assert.equal(probes.includes('tokenizer_baseline'), false, `${step}: tokenizer_baseline is opt-in`);
+        assert.ok(probes.includes('liveness'), `${step}: probes are submitted`);
+        for (const retired of [
+            'identity', 'system_prompt', 'glitch', 'signature',
+            'context_canary', 'echo_rewrite', 'tokenizer_id', 'tokenizer_baseline',
+        ]) {
+            assert.equal(probes.includes(retired), false, `${step}: ${retired} 已退役，不该出现在入队请求里`);
+        }
         cleanup();
     }
 });
 
-// 分词器识别只作参考（照抄 lm-detector）：「与声明不符」要显示出来，但不算「需要复核」，
-// 也不能把页面标题改成「发现 N 项需要复核」。
-test('tokenizer mismatch is shown as reference info and never counted as a review item', async () => {
+// hlwy 是独立模式：只勾数字习惯时，主动检测一单都不发（也不补连通）。
+test('数字习惯 alone enqueues only the comparison job, with no probes field', async () => {
+    const page = auditPage();
+    page.setChannels(grokChannel);
+    page.setHlwy({
+        settings: [{ key: 'model_audit_hlwy_enabled', value: 'true' }],
+        baselines: [{
+            id: 'hlwy:auto@1', label: '内置参照', source_kind: 'builtin_hlwy',
+            declared_model: 'grok-4.7', valid_count: 100, payload_sha256: 'x',
+        }],
+        plan: {
+            data: {
+                kind: 'hlwy_compare', enabled: true, samples: 100, max_calls: 100,
+                timeout_seconds: 60, sample_timeout_seconds: 30, protocol_id: 'hlwy-number355-v1',
+                baseline: { id: 'hlwy:auto@1', label: '内置参照', source_kind: 'builtin_hlwy', valid_count: 100, payload_sha256: 'x' },
+                conditions_note: '',
+            },
+            error: undefined,
+            isLoading: false,
+        },
+    });
+    let tree = page.render();
+    const cleanup = page.mount();
+    findElement(tree, (n) => n.type === 'button' && text(n).includes('自定义')).props.onClick();
+    tree = page.render();
+    // 自定义里默认还勾着「取数指纹」和「一短一长两条对比」：要测「只勾数字习惯」，
+    // 得先按行名把这两项取消（不按渲染顺序取第 N 个勾选框，那样一改布局就脆）。
+    const uncheckRow = (labelText) => {
+        const row = findElement(tree, (n) => n.type === 'label' && text(n).includes(labelText));
+        assert.ok(row, `找不到「${labelText}」这一行`);
+        const box = findElement(row, (n) => n.type === 'input' && n.props?.type === 'checkbox');
+        assert.ok(box, `「${labelText}」行里没有勾选框`);
+        box.props.onChange({ target: { checked: false } });
+        tree = page.render();
+    };
+    uncheckRow('取数指纹');
+    uncheckRow('一短一长两条对比');
+    findElement(tree, (n) => n.type === 'input' && n.props?.['aria-label'] === '数字习惯').props.onChange({ target: { checked: true } });
+    tree = page.render();
+    enqueueAndStart(tree, page);
+    await setImmediate();
+    // 这个 harness 把主动检测和 hlwy 两类入队都记在同一个 enqueued 数组里：
+    // 只勾数字习惯时必须只有一单，而且是不带 probes 的 hlwy_compare。
+    assert.equal(page.enqueued.length, 1, 'one click = one comparison job, no probe job piggybacks');
+    const payload = page.enqueued[0];
+    assert.equal(payload.kind, 'hlwy_compare');
+    assert.equal('probes' in payload, false, 'a comparison is not a probe run');
+    assert.deepEqual(Object.keys(payload).sort(), ['channel_id', 'hlwy', 'kind', 'models']);
+    cleanup();
+});
+
+// 旧报告里的分词器两项已退役：不出行、不计数、没有「分词器」卡，页面结论保持后端原样。
+test('retired tokenizer probes in an old report stay hidden and are never counted', async () => {
     const page = auditPage();
     page.setChannels(grokChannel);
     let tree = page.render();
@@ -807,12 +864,23 @@ test('tokenizer mismatch is shown as reference info and never counted as a revie
         claim_status: 'inconsistent', usable: true, complete: true, requests: 12, confidence: 0.99,
     };
     const view = {
-        requested_model: 'gpt-5.5', score: 0, verdict: 'none', errors: [], disclaimer: 'x',
-        findings: [{ probe: 'tokenizer_id', severity: 'low', score: 0, title: '上游分词器与声明型号不符（仅供参考）：测得 Qwen3.5', evidence: data }],
+        requested_model: 'gpt-5.5', score: 0, verdict: 'none', errors: [{ probe: 'tokenizer_id', error: '旧的失败' }], disclaimer: 'x',
+        findings: [
+            { probe: 'tokenizer_id', severity: 'low', score: 0, title: '上游分词器与声明型号不符（仅供参考）：测得 Qwen3.5', evidence: data },
+            { probe: 'echo_rewrite', severity: 'low', score: 0, title: '回复被改写' },
+        ],
         results: [
             { probe_id: 'liveness', ok: true, data: {} },
             { probe_id: 'echo_rewrite', ok: true, data: {} },
             { probe_id: 'tokenizer_id', ok: true, data },
+            { probe_id: 'tokenizer_baseline', ok: true, data: { recordable: true, counts: { a: 1 } } },
+        ],
+        // 要点行混入三种退役 kind：退役的隐藏，指纹那条照旧显示。
+        highlights: [
+            { kind: 'tokenizer', text: '分词器要点（退役）', tone: 'info' },
+            { kind: 'system_prompt', text: '系统提示要点（退役）', tone: 'info' },
+            { kind: 'signature', text: '签名要点（退役）', tone: 'info' },
+            { kind: 'fingerprint', text: '指纹要点仍在', tone: 'ok', percent: 82 },
         ],
     };
     page.queueView.onOpenReport({
@@ -824,9 +892,74 @@ test('tokenizer mismatch is shown as reference info and never counted as a revie
     findElement(tree, (n) => n.type === 'button' && /^\s*检测\s*$/.test(text(n))).props.onClick();
     tree = page.render();
     const body = text(tree);
-    assert.ok(body.includes('与声明不符 · 仅供参考'), 'row shows the reference-only status');
-    // 卡片文案（含「不计入风险分」）由 tokenizer-summary.test.cjs 覆盖：这里的假渲染不展开子组件。
-    assert.equal(body.includes('项需要复核'), false, 'headline must not count it as a review item');
-    assert.ok(body.includes('未见需要复核的项'), 'headline stays the clean one (the backend verdict is none)');
+    // 退役项的行与状态文字都不再出现（旧逻辑会显示「与声明不符 · 仅供参考」）。
+    assert.equal(body.includes('与声明不符'), false, 'the retired tokenizer row is gone');
+    assert.equal(body.includes('tokenizer_id'), false, 'no retired probe id leaks into the page');
+    assert.equal(body.includes('保存为可信基线'), false, 'the recording card is gone with the probe');
+    // 要点行：退役 kind 隐藏，指纹那条照旧显示，百分比只透传后端的值。
+    assert.equal(body.includes('分词器要点（退役）'), false);
+    assert.equal(body.includes('系统提示要点（退役）'), false);
+    assert.equal(body.includes('签名要点（退役）'), false);
+    assert.ok(body.includes('指纹要点仍在'), 'fingerprint highlight still renders');
+    assert.ok(body.includes('82%'), 'percent comes from the backend, unchanged');
+    // 「已完成检查」只数过滤后的结果：只剩 liveness 一条。
+    assert.ok(body.includes('已完成检查1'), 'the retired results are not counted');
+    // 结论不重算：后端给的是 none，页面照旧说「未见需要复核的项」。
+    assert.equal(body.includes('项需要复核'), false, 'headline must not count retired findings as review items');
+    assert.ok(body.includes('未见需要复核的项'));
+    cleanup();
+});
+
+// 旧报告里 results 可能混着 null（历史脏数据）：页面必须照旧渲染，不能白屏。
+// 根因：readFingerprint 的 `.find((item) => item.probe_id …)` 碰 null 直接抛，
+// 所以指纹卡只能读清洗后的视图（stripRetiredProbes 先丢掉 null/脏元素）。
+// 注：这个 harness 不展开函数组件，所以“卡片渲染”只能查元素树里有没有它。
+test('a stored report whose results contain null still renders the fingerprint card', async () => {
+    const page = auditPage();
+    page.setChannels(grokChannel);
+    let tree = page.render();
+    const cleanup = page.mount();
+    findElement(tree, (n) => n.type === 'button' && /^\s*任务/.test(text(n))).props.onClick();
+    tree = page.render();
+    mountQueueStub(tree, page);
+    const dirtyResults = [
+        null,
+        {
+            probe_id: 'fingerprint', ok: true,
+            // 后端真实取值：scorable / partial / unscorable / not_model / unknown。
+            data: {
+                fingerprint_decision: 'scorable',
+                fingerprint_prediction_name: 'grok-4.7',
+                fingerprint_probability: 0.91,
+                fingerprint_candidates: [],
+            },
+        },
+    ];
+    const view = {
+        requested_model: 'grok-4.7', score: 0, verdict: 'none', errors: [], findings: [], disclaimer: 'x',
+        results: dirtyResults,
+    };
+    page.queueView.onOpenReport({
+        id: 4, job_id: 1, log_id: 0, channel_id: 7, channel_name: 'c', model: 'grok-4.7', upstream_model: '',
+        status: 'done', verdict: 'none', score: 0, finding_n: 0, report: JSON.stringify(view), error_msg: '',
+        duration_ms: 12, created_at: new Date().toISOString(),
+    });
+    tree = page.render(); // 修前这里就抛（白屏）
+    findElement(tree, (n) => n.type === 'button' && /^\s*检测\s*$/.test(text(n))).props.onClick();
+    tree = page.render();
+    const body = text(tree);
+    // 指纹卡真的在树里（harness 不展开子组件，所以查元素），且拿的是清洗后的 declared。
+    const card = findElement(tree, (n) => typeof n.type === 'function' && n.type.name === 'FingerprintCard');
+    assert.ok(card, 'the fingerprint card is in the tree');
+    assert.equal(card.props.declared, 'grok-4.7');
+    // 报告面板真的渲染出来了：指纹那一行在、null 元素不计入结果数、结论照旧。
+    assert.ok(body.includes('模型指纹'), 'the fingerprint row is still listed');
+    assert.ok(body.includes('已完成检查1'), 'the null element is not counted as a result');
+    assert.ok(body.includes('未见需要复核的项'));
+    // 指纹卡的数据源：未清洗的 results 会让 readFingerprint 抛；清洗后能读出结论。
+    const { readFingerprint } = load('src/components/modules/model-audit/fingerprint.ts');
+    const v6 = load('src/components/modules/model-audit/v6.ts');
+    assert.throws(() => readFingerprint({ results: dirtyResults }), '未经清洗的 results 就是白屏路径');
+    assert.equal(readFingerprint(v6.stripRetiredProbes({ ...view })).decision, 'scorable');
     cleanup();
 });

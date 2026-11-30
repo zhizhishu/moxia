@@ -2,6 +2,7 @@ package op
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/zhizhishu/octopus/internal/db"
 	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/octopus/internal/modelverify/behavior"
 )
 
 func setupAuditQueueTest(t *testing.T) context.Context {
@@ -784,5 +786,157 @@ func TestCanceledJobCountsSkippedSeparately(t *testing.T) {
 	}
 	if n := got.VerdictCounts["failed"]; n != 0 {
 		t.Fatalf("取消不得计入 failed，counts=%v", got.VerdictCounts)
+	}
+}
+
+// ---- CSV 口径：空 CSV 才用默认集合；显式全退役/未知一律空集跳过 ----
+
+func TestAuditProbeIDsOfEmptyCSVUsesDefault(t *testing.T) {
+	want := behavior.DefaultProbes()
+	for _, csv := range []string{"", "   "} {
+		got := auditProbeIDsOf(csv)
+		if len(got) != len(want) {
+			t.Fatalf("空/白 CSV 应用默认集合 %v, 得到 %v", want, got)
+		}
+	}
+}
+
+func TestAuditProbeIDsOfAllRetiredIsEmpty(t *testing.T) {
+	got := auditProbeIDsOf("signature,glitch,tokenizer_id")
+	if len(got) != 0 {
+		t.Fatalf("全退役 CSV 必须返回空集合（不回退默认）, 得到 %v", got)
+	}
+	// 混写：现役子集保留，退役项丢弃。
+	got = auditProbeIDsOf("liveness,signature")
+	if len(got) != 1 || got[0] != behavior.ProbeLiveness {
+		t.Fatalf("混写 CSV 应保留现役子集, 得到 %v", got)
+	}
+}
+
+func TestInferPresetCSVSemantics(t *testing.T) {
+	if got := inferPreset(""); got != "标准" {
+		t.Fatalf("空 CSV = 标准, 得到 %q", got)
+	}
+	if got := inferPreset("liveness,token_delta"); got != "快速" {
+		t.Fatalf("显式快速 = 快速, 得到 %q", got)
+	}
+	if got := inferPreset("liveness,token_delta,fingerprint"); got != "全面" {
+		t.Fatalf("显式全面 = 全面, 得到 %q", got)
+	}
+	// 混写退役项：按现役子集推断。
+	if got := inferPreset("liveness,token_delta,signature"); got != "快速" {
+		t.Fatalf("混写 CSV 按现役子集推断 = 快速, 得到 %q", got)
+	}
+	// 显式全退役：没有现役集合可推断，不下预设。
+	if got := inferPreset("signature,glitch"); got != "" {
+		t.Fatalf("全退役 CSV 不应下预设, 得到 %q", got)
+	}
+}
+
+// 新产生的退役 skipped 占位行不能盖掉同模型上一条有效报告：
+// 渠道最近检测必须忽略 skipped 行（详情按 id 打开仍能看）。
+func TestModelAuditLatestIgnoresSkippedPlaceholder(t *testing.T) {
+	ctx := setupAuditQueueTest(t)
+	ch := ensureAuditChannel(t, "最近检测渠道")
+
+	// 旧任务：正常跑完，留下有效报告。
+	oldJob, err := ModelAuditEnqueue(ctx, ModelAuditEnqueueInput{
+		ChannelID: ch.ID, Models: []string{"gpt-4o"}, Probes: []string{"liveness"},
+	})
+	if err != nil {
+		t.Fatalf("enqueue old: %v", err)
+	}
+	if err := db.GetDB().Model(&model.ModelAuditResult{}).
+		Where("job_id = ?", oldJob).
+		Updates(map[string]any{
+			"status": model.AuditResultDone, "verdict": "medium", "score": 40, "finding_n": 1,
+			"report":      `{"verdict":"medium","score":40,"findings":[{"probe":"token_delta","score":25,"title":"用量虚报","plain_evidence":"输入多了约3倍"}],"plain":{"headline":"有可疑点，建议复核"},"results":[],"errors":[],"disclaimer":"x"}`,
+			"finished_at": time.Now().Add(-time.Hour),
+		}).Error; err != nil {
+		t.Fatalf("seed done: %v", err)
+	}
+
+	// 新任务：显式全退役 CSV，落一行 skipped 占位（finished_at 更晚）。
+	newJob, err := ModelAuditEnqueue(ctx, ModelAuditEnqueueInput{
+		ChannelID: ch.ID, Models: []string{"gpt-4o"}, Probes: []string{"signature", "glitch"},
+	})
+	if err != nil {
+		t.Fatalf("enqueue new: %v", err)
+	}
+	if err := db.GetDB().Model(&model.ModelAuditResult{}).
+		Where("job_id = ?", newJob).
+		Updates(map[string]any{
+			"status": model.AuditResultSkipped, "attempt": 1,
+			"error_msg":   "检测项已全部退役（旧任务携带的探针 ID 均不再支持），本次跳过",
+			"finished_at": time.Now(),
+		}).Error; err != nil {
+		t.Fatalf("seed skipped: %v", err)
+	}
+
+	latest, err := ModelAuditLatestByChannel(ctx, ch.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(latest) != 1 {
+		t.Fatalf("skipped 占位行不得成为 latest, 期望 1 条, 得到 %d", len(latest))
+	}
+	if latest[0].Status != model.AuditResultDone || latest[0].Verdict != "medium" {
+		t.Fatalf("应保留旧的有效报告, 得到 %s/%s", latest[0].Status, latest[0].Verdict)
+	}
+}
+
+// SanitizeAuditReportJSON 的形态闸门：hlwy/坏 JSON 一律原样透传；
+// behavior/疑似 behavior JSON 在原 map 上过滤，未知扩展字段不得丢。
+func TestSanitizeAuditReportJSONGatesAndPassthrough(t *testing.T) {
+	// hlwy 形态（带顶层 kind）：采样字段必须原样保留，绝不重编码。
+	hlwy := `{"kind":"hlwy_compare","requested_model":"gpt-4o","verdict":"unknown","score":0,"results":[],"findings":[],"errors":[],"plain":{"headline":"对照完成"},"baseline_comparison":{"pairs":1,"sampled":120,"extra":{"keep":"me"}}}`
+	if got := SanitizeAuditReportJSON(hlwy); got != hlwy {
+		t.Fatalf("hlwy 报告必须原样透传:\n got  %s\n want %s", got, hlwy)
+	}
+	// 只有 baseline_comparison 标记（顶层 kind 缺失的形态）也原样透传。
+	noKind := `{"requested_model":"gpt-4o","baseline_comparison":{"pairs":2}}`
+	if got := SanitizeAuditReportJSON(noKind); got != noKind {
+		t.Fatalf("baseline_comparison 报告必须原样透传: %s", got)
+	}
+	// 无 disclaimer/kind/baseline_comparison 的未知形态：不认定、不重编码。
+	unknown := `{"foo":"bar","sampling":{"x":1}}`
+	if got := SanitizeAuditReportJSON(unknown); got != unknown {
+		t.Fatalf("未确认形态必须原样透传: %s", got)
+	}
+	// 坏 JSON：原样透传，不当坏 JSON。
+	if got := SanitizeAuditReportJSON("{oops"); got != "{oops" {
+		t.Fatalf("bad JSON must pass through: %s", got)
+	}
+	// 确认是 behavior ViewReport（有恒存在的 disclaimer 键）才清洗重编码。
+	legacy := `{"verdict":"medium","score":25,"disclaimer":"x","findings":[{"probe":"identity","score":15,"title":"家族不符"},{"probe":"token_delta","score":25,"title":"用量虚报"}],"results":[{"probe_id":"echo_rewrite","ok":true}],"errors":[],"plain":{"headline":"h"}}`
+	cleaned := SanitizeAuditReportJSON(legacy)
+	var view map[string]any
+	if err := json.Unmarshal([]byte(cleaned), &view); err != nil {
+		t.Fatalf("cleaned must be valid json: %v", err)
+	}
+	findings, _ := view["findings"].([]any)
+	if len(findings) != 1 {
+		t.Fatalf("退役 finding 应被清洗, 得到 %v", view["findings"])
+	}
+	results, _ := view["results"].([]any)
+	if len(results) != 0 {
+		t.Fatalf("退役 result 应被清洗, 得到 %v", view["results"])
+	}
+
+	// 带 disclaimer 的未知/未来扩展字段也不能被 struct 重编码裁掉。
+	extended := `{"verdict":"none","score":0,"disclaimer":"x","results":[],"custom_future_field":{"nested":[1,"a"]},"sampling":{"x":1},"big_exact":9007199254740993}`
+	var extendedView map[string]any
+	if err := json.Unmarshal([]byte(SanitizeAuditReportJSON(extended)), &extendedView); err != nil {
+		t.Fatalf("extended cleaned must be valid json: %v", err)
+	}
+	custom, ok := extendedView["custom_future_field"].(map[string]any)
+	if !ok || len(custom["nested"].([]any)) != 2 {
+		t.Fatalf("未知扩展字段必须保留, 得到 %v", extendedView)
+	}
+	if _, ok := extendedView["sampling"].(map[string]any); !ok {
+		t.Fatalf("未知 sampling 字段必须保留, 得到 %v", extendedView)
+	}
+	if got := SanitizeAuditReportJSON(extended); !strings.Contains(got, `"big_exact":9007199254740993`) {
+		t.Fatalf("大整数词面值必须逐字节保留, 得到 %s", got)
 	}
 }

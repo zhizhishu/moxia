@@ -15,6 +15,7 @@ func setupModelAuditRouter() *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
 	r.POST("/api/v1/model-audit/run", runModelAudit)
+	r.POST("/api/v1/model-audit/enqueue", enqueueModelAudit)
 	return r
 }
 
@@ -29,6 +30,37 @@ func postModelAudit(t *testing.T, body any) *httptest.ResponseRecorder {
 	rec := httptest.NewRecorder()
 	setupModelAuditRouter().ServeHTTP(rec, req)
 	return rec
+}
+
+func postModelAuditEnqueue(t *testing.T, body any) *httptest.ResponseRecorder {
+	t.Helper()
+	raw, err := json.Marshal(body)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/model-audit/enqueue", bytes.NewReader(raw))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	setupModelAuditRouter().ServeHTTP(rec, req)
+	return rec
+}
+
+// /enqueue 与 /run 同一套探针校验：显式退役/未知一律 400，混入现役也不放行
+// （入队是花钱动作，不能默默发付费请求）。
+func TestEnqueueModelAuditRejectsRetiredProbes(t *testing.T) {
+	for _, probes := range [][]string{
+		{"signature"},
+		{"glitch", "tokenizer_id"},
+		{"liveness", "signature"},
+		{"tls_ja3"},
+	} {
+		rec := postModelAuditEnqueue(t, map[string]any{
+			"channel_id": 1, "model": "gpt-4o", "probes": probes,
+		})
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("probes %v: status = %d body=%s", probes, rec.Code, rec.Body.String())
+		}
+	}
 }
 
 func TestRunModelAuditRequiresChannelAndModel(t *testing.T) {
@@ -65,11 +97,11 @@ func TestParseAuditProbesDefaultAndDedupe(t *testing.T) {
 	if len(got) != len(want) {
 		t.Fatalf("default len = %d, want %d", len(got), len(want))
 	}
-	got, err = parseAuditProbes([]string{"liveness", "liveness", " echo_rewrite "})
+	got, err = parseAuditProbes([]string{"liveness", "liveness", " token_delta "})
 	if err != nil {
 		t.Fatalf("dedupe: %v", err)
 	}
-	if len(got) != 2 || got[0] != behavior.ProbeLiveness || got[1] != behavior.ProbeEchoRewrite {
+	if len(got) != 2 || got[0] != behavior.ProbeLiveness || got[1] != behavior.ProbeTokenDelta {
 		t.Fatalf("dedupe result = %#v", got)
 	}
 }

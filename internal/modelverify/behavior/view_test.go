@@ -44,61 +44,54 @@ func TestToViewRedactsProbeErrorsAndKeepsDisclaimer(t *testing.T) {
 	}
 }
 
-func TestToViewKeepsAuthRateLimitFindingTitle(t *testing.T) {
+// 退役探针的风险项不再下发：直接丢弃、不报错（旧报告里的签名回放提示等原样喂进来
+// 也不能复活）。留存探针的风险项不受影响。
+func TestToViewDropsRetiredFindings(t *testing.T) {
 	report := Report{
 		RequestedModel: "claude-sonnet-4-5",
 		Verdict:        VerdictUnknown,
 		Score:          0,
-		Findings: []Finding{{
-			Probe:    ProbeSignature,
-			Severity: SeverityLow,
-			Score:    0,
-			Title:    "签名回放被鉴权/限流拒绝（不可判）",
-			Evidence: map[string]any{
-				"replay_reject_status": 403,
-				"replay_reject_class":  "auth_rate_limit",
+		Findings: []Finding{
+			{
+				Probe:    ProbeID("signature"),
+				Severity: SeverityLow,
+				Score:    0,
+				Title:    "签名回放被鉴权/限流拒绝（不可判）",
+				Evidence: map[string]any{
+					"replay_reject_status": 403,
+					"replay_reject_class":  "auth_rate_limit",
+				},
+				Recommendation: "回放的 thinking 签名被上游 4xx 拒绝：无法区分限流/鉴权/请求构造与签名问题，不作为伪造证据，必要时人工复核。",
 			},
-			Recommendation: "回放的 thinking 签名被上游 4xx 拒绝：无法区分限流/鉴权/请求构造与签名问题，不作为伪造证据，必要时人工复核。",
-		}},
+			{
+				Probe: ProbeTokenDelta, Severity: SeverityLow, Score: 0,
+				Title: "输入用量差分未标定，不参与判定", Status: findingStatusNotApplicable,
+			},
+		},
 	}
 	view := ToView(report)
 	if len(view.Findings) != 1 {
-		t.Fatalf("findings = %d, want 1", len(view.Findings))
+		t.Fatalf("退役 finding 应被丢弃, 得到 %d 条: %+v", len(view.Findings), view.Findings)
 	}
-	if view.Findings[0].Title != report.Findings[0].Title {
-		t.Fatalf("card title %q != raw finding %q", view.Findings[0].Title, report.Findings[0].Title)
-	}
-	if view.Findings[0].Score != 0 || view.Findings[0].Severity != SeverityLow {
-		t.Fatalf("card must keep 0/low: %+v", view.Findings[0])
-	}
-	if got := view.Findings[0].Evidence["replay_reject_status"]; got != float64(403) && got != 403 {
-		t.Fatalf("card evidence status = %#v, want 403", got)
+	if view.Findings[0].Probe != ProbeTokenDelta {
+		t.Fatalf("留下的应是 token_delta, 得到 %q", view.Findings[0].Probe)
 	}
 }
 
-func TestToViewSerializesGlitchCandidates(t *testing.T) {
+// 退役探针的原始结果不再下发（连带它带进来的任何 Data，如 glitch candidates）。
+func TestToViewDropsRetiredResults(t *testing.T) {
 	report := Report{
-		RequestedModel: "claude-sonnet-example",
-		Verdict:        VerdictNone,
-		Results: []Result{{
-			ProbeID: ProbeGlitch,
-			OK:      true,
-			Data: map[string]any{
-				"candidates": []GlitchCandidate{{
-					Family:     "claude",
-					Exact:      true,
-					Consistent: true,
-					Coverage:   1,
-				}},
-			},
-		}},
+		Verdict: VerdictNone,
+		Results: []Result{
+			{ProbeID: ProbeID("glitch"), OK: true, Data: map[string]any{
+				"candidates": []map[string]any{{"family": "claude", "exact": true, "consistent": true}},
+			}},
+			{ProbeID: ProbeFingerprint, OK: true, Data: map[string]any{"fingerprint_decision": "scorable"}},
+		},
 	}
 	view := ToView(report)
-	if view.Results[0].Data == nil {
-		t.Fatal("expected serialized probe data")
-	}
-	if _, ok := view.Results[0].Data["candidates"]; !ok {
-		t.Fatalf("candidates dropped: %#v", view.Results[0].Data)
+	if len(view.Results) != 1 || view.Results[0].ProbeID != ProbeFingerprint {
+		t.Fatalf("退役结果应被丢弃, 得到 %+v", view.Results)
 	}
 }
 
@@ -125,5 +118,73 @@ func TestToViewSerializesFindingStatusOnlyWhenSet(t *testing.T) {
 	}
 	if !strings.Contains(string(raw), `"status":"not_applicable"`) {
 		t.Fatalf("not_applicable 必须下发: %s", raw)
+	}
+}
+
+// 旧报告 JSON 读取路径的清洗专测：删除 8 个退役探针 id 的结果/风险项/错误，
+// 删除 tokenizer/system_prompt/signature 要点；保留指纹、来源线索以及原
+// score/verdict/plain（不按新口径重新评分）。旧 JSON 必须能正常解析——
+// 不能把旧报告当坏 JSON。真实读取点由后续 handlers/op 集成片接线。
+func TestSanitizeLegacyViewReportDropsRetired(t *testing.T) {
+	const legacyJSON = `{
+		"requested_model": "gpt-5.5",
+		"score": 40,
+		"verdict": "medium",
+		"findings": [
+			{"probe": "signature", "severity": "low", "score": 0, "title": "签名回放被上游拒绝（不可判）"},
+			{"probe": "token_delta", "severity": "medium", "score": 25, "title": "输入 token 差分高于标定值"},
+			{"probe": "identity", "severity": "low", "score": 15, "title": "模型自称的家族与请求模型不符"}
+		],
+		"results": [
+			{"probe_id": "echo_rewrite", "ok": true, "data": {"exact_match": true}},
+			{"probe_id": "fingerprint", "ok": true, "data": {"fingerprint_decision": "scorable"}},
+			{"probe_id": "tokenizer_id", "ok": true, "data": {"top_lab": "OpenAI"}}
+		],
+		"errors": [
+			{"probe": "glitch", "error": "upstream status 502"},
+			{"probe": "liveness", "error": "context deadline exceeded"}
+		],
+		"plain": {"level": "medium", "headline": "有可疑点，建议复核", "meaning": "m", "caveat": "c", "next_step": "n", "confidence": "中", "summary": "s"},
+		"highlights": [
+			{"kind": "tokenizer", "text": "分词器像 OpenAI 家", "tone": "ok"},
+			{"kind": "signature", "text": "签名结构异常", "tone": "warn"},
+			{"kind": "system_prompt", "text": "复述的提示词里出现 X", "tone": "warn"},
+			{"kind": "fingerprint", "text": "最像 GPT-5.5", "tone": "ok"},
+			{"kind": "provenance", "text": "没发现转售线索", "tone": "info"}
+		],
+		"provenance": {"observed": 3}
+	}`
+	var legacy ViewReport
+	if err := json.Unmarshal([]byte(legacyJSON), &legacy); err != nil {
+		t.Fatalf("旧报告 JSON 应能正常解析（不是坏 JSON）: %v", err)
+	}
+	clean := sanitizeLegacyView(legacy)
+
+	if len(clean.Findings) != 1 || clean.Findings[0].Probe != ProbeTokenDelta {
+		t.Fatalf("应只留 token_delta 风险项, 得到 %+v", clean.Findings)
+	}
+	if len(clean.Results) != 1 || clean.Results[0].ProbeID != ProbeFingerprint {
+		t.Fatalf("应只留指纹结果, 得到 %+v", clean.Results)
+	}
+	if len(clean.Errors) != 1 || clean.Errors[0].Probe != ProbeLiveness {
+		t.Fatalf("应只留存活探针的错误, 得到 %+v", clean.Errors)
+	}
+	if len(clean.Highlights) != 2 {
+		t.Fatalf("应只留指纹与来源线索要点, 得到 %+v", clean.Highlights)
+	}
+	for _, h := range clean.Highlights {
+		if h.Kind != "fingerprint" && h.Kind != "provenance" {
+			t.Fatalf("退役要点类别不应保留: %q", h.Kind)
+		}
+	}
+	// 旧 score/verdict/plain 原样保留，不走重新评分。
+	if clean.Score != 40 || clean.Verdict != VerdictMedium {
+		t.Fatalf("旧分值/档位应原样保留, 得到 %d/%q", clean.Score, clean.Verdict)
+	}
+	if clean.Plain.Headline != "有可疑点，建议复核" {
+		t.Fatalf("旧 plain 应原样保留, 得到 %+v", clean.Plain)
+	}
+	if clean.Provenance.Observed != 3 {
+		t.Fatalf("来源线索应原样保留, 得到 %+v", clean.Provenance)
 	}
 }
