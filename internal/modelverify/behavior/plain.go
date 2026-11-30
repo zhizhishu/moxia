@@ -107,23 +107,19 @@ func confidenceFor(v Verdict, usable, scored int) string {
 
 // caveatFor 给出**按家族区分**的"这个结论不能说明什么"。
 //
-// 关键差异（这条不是客套，是这套检测的真实边界）：
-//   - Anthropic 有可密码学验证的 thinking 签名，是目前唯一能拿到"硬证据"的家族；
-//   - 其它家族（OpenAI/Gemini/Grok 以及全部国产模型）**没有任何可验证的签名机制**，
-//     只能靠行为统计比对，本质上无法证明真伪。
-//
-// 所以对非 Anthropic 家族，"没查出问题"的含金量本来就低一档，必须写明。
+// 签名探针已退役：所有家族的边界话术都不再拿签名当证据卖点，
+// 一律回到「行为比对」这条真实的证据边界。
 func caveatFor(family, level string) string {
 	switch family {
 	case "anthropic":
 		if level == "none" {
-			return "Anthropic 有可验证的思考签名，是目前证据最硬的一项；但签名通过只说明「是 Anthropic 签发的」，不排除上游是正规转售（如云厂商渠道）。"
+			return "Anthropic 渠道的检查全部跑通、没有发现矛盾；这只说明没查出问题，不排除上游是正规转售（如云厂商渠道）。"
 		}
-		return "Anthropic 的签名验证是硬证据，其余检查仍是行为比对；两者要分开看。"
+		return "对 Anthropic 的检查同样是行为比对；结论仅供参考，不能当作原厂证明。"
 	case "openai", "google", "xai", "meta", "mistral", "mimo":
-		return "这个家族没有可验证的签名机制，只能比「行为像不像」。所以本结论无法证明真假：很像也可能是高仿，不太像也可能只是上游做了改写。"
+		return "这个家族只能比「行为像不像」。本结论无法证明真假：很像也可能是高仿，不太像也可能只是上游做了改写。"
 	case "qwen", "deepseek", "zhipu", "moonshot", "bytedance", "baidu", "minimax":
-		return "国产模型普遍没有可验证的签名机制，且同家族不同版本的输出风格差异本来就大，只能比「大致像不像」。结论仅供参考，不能当作真假依据。"
+		return "国产模型同家族不同版本的输出风格差异本来就大，只能比「大致像不像」。结论仅供参考，不能当作真假依据。"
 	default:
 		return "本检测比较的是「行为像不像官方」，不是密码学验真。所以结论既不能证明是真，也不能证明是假。"
 	}
@@ -234,8 +230,8 @@ func ChipLabel(k ChipKind) string {
 	}
 }
 
-// CountScoredFindings 只计 Score>0 的风险项。0 分参考项（签名拒收提示、
-// 指纹"一致"提示、分词器不一致等）不进"需要复核"的计数。
+// CountScoredFindings 只计 Score>0 的风险项。0 分提示（如 token_delta 未标定的
+// not_applicable 提示）不进"需要复核"的计数。
 func CountScoredFindings(findings []Finding) int {
 	n := 0
 	for _, f := range findings {

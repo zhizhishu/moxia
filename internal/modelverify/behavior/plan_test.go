@@ -5,71 +5,77 @@ import "testing"
 // TestPlannedRequestsAreReal 钉死每项检查的计划请求数——前端展示用，不许猜。
 func TestPlannedRequestsAreReal(t *testing.T) {
 	cases := map[ProbeID]int{
-		ProbeLiveness:      1,
-		ProbeIdentity:      1,
-		ProbeEchoRewrite:   1,
-		ProbeContextCanary: 1,
-		ProbeGlitch:        1,
-		ProbeTokenDelta:    2,
-		ProbeSignature:     2,
-		ProbeFingerprint:   3,
+		ProbeLiveness:    1,
+		ProbeTokenDelta:  2,
+		ProbeFingerprint: 3,
 	}
 	for id, want := range cases {
 		if got := PlannedRequests(id); got != want {
 			t.Fatalf("%s requests = %d, want %d", id, got, want)
 		}
 	}
-	if n := PlannedRequests(ProbeTokenizerID); n < 10 {
-		t.Fatalf("tokenizer_id upper bound too small: %d", n)
-	}
-	if n := PlannedRequests(ProbeTokenizerBaseline); n < 70 {
-		t.Fatalf("tokenizer_baseline too small: %d", n)
-	}
-}
-
-// TestPlanForGreysSignatureOnNonClaude 非 Anthropic 渠道上签名项灰掉且请求数为 0。
-func TestPlanForGreysSignatureOnNonClaude(t *testing.T) {
-	plan := PlanFor("openai-chat", "gpt-4o")
-	var sig *ProbePlan
-	for i := range plan {
-		if plan[i].ID == ProbeSignature {
-			sig = &plan[i]
-			break
+	// 退役探针一律 0：不再注册，也就没有计划请求。
+	for _, id := range []ProbeID{"identity", "glitch", "echo_rewrite", "context_canary",
+		"signature", "system_prompt", "tokenizer_id", "tokenizer_baseline"} {
+		if got := PlannedRequests(id); got != 0 {
+			t.Fatalf("退役探针 %s 的计划请求数应为 0, 得到 %d", id, got)
 		}
 	}
-	if sig == nil {
-		t.Fatal("missing signature plan")
+}
+
+// TestDefaultMatchesQuick 默认集合 = 快速集合：连通 + 用量差分，共 3 次请求。
+func TestDefaultMatchesQuick(t *testing.T) {
+	def := DefaultProbes()
+	quick := QuickProbeIDs()
+	if len(def) != len(quick) {
+		t.Fatalf("Default = %v, Quick = %v", def, quick)
 	}
-	if sig.Applicable || sig.Requests != 0 || sig.SkipReason == "" {
-		t.Fatalf("signature should be greyed: %+v", sig)
+	for i := range def {
+		if def[i] != quick[i] {
+			t.Fatalf("Default[%d] = %s, Quick[%d] = %s", i, def[i], i, quick[i])
+		}
+	}
+	plan := PlanFor("openai-chat", "gpt-4o")
+	if n := SumPlannedRequests(plan, quick); n != 3 {
+		t.Fatalf("快速方案应共 3 次请求, 得到 %d", n)
 	}
 }
 
-// TestPlanForClaudeSignatureApplies Anthropic + Claude 型号才启用签名。
-func TestPlanForClaudeSignatureApplies(t *testing.T) {
+// TestFullAddsFingerprint 全面方案在快速集合上加指纹：共 6 次请求。
+func TestFullAddsFingerprint(t *testing.T) {
+	full := FullProbeIDs()
+	want := []ProbeID{ProbeLiveness, ProbeTokenDelta, ProbeFingerprint}
+	if len(full) != len(want) {
+		t.Fatalf("Full = %v, want %v", full, want)
+	}
+	for i := range want {
+		if full[i] != want[i] {
+			t.Fatalf("Full[%d] = %s, want %s", i, full[i], want[i])
+		}
+	}
 	plan := PlanFor("anthropic-messages", "claude-opus-4")
-	for _, p := range plan {
-		if p.ID == ProbeSignature {
-			if !p.Applicable || p.Requests != 2 {
-				t.Fatalf("signature should apply: %+v", p)
-			}
-			return
-		}
+	if n := SumPlannedRequests(plan, full); n != 6 {
+		t.Fatalf("全面方案应共 6 次请求, 得到 %d", n)
 	}
-	t.Fatal("missing signature")
 }
 
-// TestSumPlannedRequestsSkipsInapplicable 合计时跳过不适用项。
-func TestSumPlannedRequestsSkipsInapplicable(t *testing.T) {
-	plan := PlanFor("openai-chat", "gpt-4o")
-	ids := FullProbeIDs()
-	total := SumPlannedRequests(plan, ids)
-	// 全面方案含 fingerprint(3)+token_delta(2)+… 但不含 signature(0)
-	if total < 8 {
-		t.Fatalf("full plan total too small: %d", total)
-	}
-	quick := SumPlannedRequests(plan, QuickProbeIDs())
-	if quick != 3 {
-		t.Fatalf("quick = %d, want 3", quick)
+// TestPlanForAllApplicable 现存三项对任意协议/型号都适用，没有灰置项。
+func TestPlanForAllApplicable(t *testing.T) {
+	for _, tc := range []struct{ protocol, model string }{
+		{"openai-chat", "gpt-4o"},
+		{"anthropic-messages", "claude-opus-4"},
+	} {
+		plan := PlanFor(tc.protocol, tc.model)
+		if len(plan) != 3 {
+			t.Fatalf("%s/%s: plan = %+v, want 3 entries", tc.protocol, tc.model, plan)
+		}
+		for _, p := range plan {
+			if !p.Applicable || p.Requests == 0 {
+				t.Fatalf("%s/%s: %s 应适用且有请求数: %+v", tc.protocol, tc.model, p.ID, p)
+			}
+			if p.ReferenceOnly || p.Advanced {
+				t.Fatalf("%s/%s: %s 不应再是参考/高级项: %+v", tc.protocol, tc.model, p.ID, p)
+			}
+		}
 	}
 }

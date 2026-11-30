@@ -3,9 +3,6 @@ package behavior
 import (
 	"encoding/json"
 	"math"
-	"strings"
-
-	"github.com/zhizhishu/octopus/internal/modelverify/tokenbank"
 )
 
 // ViewReport 是给管理面板用的只读报告。
@@ -25,13 +22,13 @@ type ViewReport struct {
 	// Family 是从模型名推断出的主家族（openai/anthropic/qwen...），空串表示看不出。
 	// 前端据此显示家族名并给出该家族特有的验真边界说明。
 	Family string `json:"family,omitempty"`
-	// Highlights 是结论顶部那几行「大白话要点」，按固定顺序生成：指纹 → 分词器 →
-	// 来源线索 → 复述提示词 → 签名。没跑的项、没数据可说的项**一行都不出**——
-	// “没这一行”本身就是一个信号：不是每项都值得说一句。
+	// Highlights 是结论顶部那几行「大白话要点」，按固定顺序生成：指纹 → 来源线索。
+	// 没跑的项、没数据可说的项**一行都不出**——"没这一行"本身就是一个信号：
+	// 不是每项都值得说一句。
 	Highlights []ViewHighlight `json:"highlights"`
 	// Provenance 是本次检测顺手抄到的来源线索汇总（见 provenance.go）。
 	// Observed=0 表示一条信封都没抄到（没跑到出站成功那一步），
-	// 此时不能说“没发现转售线索”。
+	// 此时不能说"没发现转售线索"。
 	Provenance ProvenanceSummary `json:"provenance"`
 }
 
@@ -43,13 +40,13 @@ type ViewReport struct {
 //
 // 措辞守 plain.go 顶部的硬规矩：不说「真/假」、不说「官方正品」、不说「已验真」。
 type ViewHighlight struct {
-	// Kind 机器可读：fingerprint / tokenizer / provenance / system_prompt / signature。
+	// Kind 机器可读：fingerprint / provenance。
 	Kind string `json:"kind"`
 	// Text 一句话结论，直接展示。
 	Text string `json:"text"`
 	// Tone 取 ok / warn / info，前端据此选颜色。
 	Tone string `json:"tone"`
-	// Percent 只有「有参考概率」的两类（指纹、分词器）才给，其余必须为 nil——
+	// Percent 只有「有参考概率」的指纹才给，其余必须为 nil——
 	// 一个没有概率来源的数字比没有数字更误导。
 	Percent *int `json:"percent,omitempty"`
 }
@@ -60,6 +57,13 @@ const (
 	viewToneWarn = "warn"
 	viewToneInfo = "info"
 )
+
+// retiredHighlightKinds 是退役探针对应的要点类别。旧报告 JSON 里的这些行不再下发。
+var retiredHighlightKinds = map[string]struct{}{
+	"tokenizer":     {},
+	"system_prompt": {},
+	"signature":     {},
+}
 
 // ViewFinding 是一条风险项的 JSON 形态。
 type ViewFinding struct {
@@ -83,21 +87,26 @@ type ViewResult struct {
 	Error   string         `json:"error,omitempty"`
 }
 
-const viewDisclaimer = "检查结果提供参考，不等同模型真实性证明；身份、词元、签名仅为线索。"
+const viewDisclaimer = "检查结果提供参考，不等同模型真实性证明；行为比对与用量线索仅为参考。"
 
 // ToView 把内存报告转成可下发的 JSON 视图，错误串走密钥脱敏。
 func ToView(report Report) ViewReport {
+	// 旧报告兼容：先过滤退役探针的 findings/results/errors，再计数——
+	// 评分口径（usable）与文案计数都必须用过滤后的集合，不能只在输出末尾删行。
+	results := dropRetiredResults(report.Results)
+	findings := dropRetiredFindings(report.Findings)
+	probeErrors := dropRetiredProbeErrors(report.Errors)
 	out := ViewReport{
 		RequestedModel:    report.RequestedModel,
 		RequestedFamilies: report.RequestedFamilies,
 		Score:             report.Score,
 		Verdict:           report.Verdict,
 		Disclaimer:        viewDisclaimer,
-		Findings:          make([]ViewFinding, 0, len(report.Findings)),
-		Results:           make([]ViewResult, 0, len(report.Results)),
-		Errors:            make([]ProbeError, 0, len(report.Errors)),
+		Findings:          make([]ViewFinding, 0, len(findings)),
+		Results:           make([]ViewResult, 0, len(results)),
+		Errors:            make([]ProbeError, 0, len(probeErrors)),
 	}
-	for _, f := range report.Findings {
+	for _, f := range findings {
 		out.Findings = append(out.Findings, ViewFinding{
 			Probe:          f.Probe,
 			Severity:       f.Severity,
@@ -109,7 +118,7 @@ func ToView(report Report) ViewReport {
 			Status:         f.Status,
 		})
 	}
-	for _, res := range report.Results {
+	for _, res := range results {
 		item := ViewResult{
 			ProbeID: res.ProbeID,
 			OK:      res.OK,
@@ -120,7 +129,7 @@ func ToView(report Report) ViewReport {
 		}
 		out.Results = append(out.Results, item)
 	}
-	for _, e := range report.Errors {
+	for _, e := range probeErrors {
 		out.Errors = append(out.Errors, ProbeError{
 			Probe: e.Probe,
 			Error: e.Error,
@@ -135,14 +144,14 @@ func ToView(report Report) ViewReport {
 	// 这里刻意复用同一个函数，而不是各写一遍。
 	// probeCountsTowardVerdictFor 额外带一层家族校验：未标定家族的旧差分样本不计入。
 	usable := 0
-	for _, res := range report.Results {
+	for _, res := range results {
 		if probeCountsTowardVerdictFor(res, report.RequestedFamilies) {
 			usable++
 		}
 	}
 	out.Family = PrimaryFamily(report.RequestedFamilies)
 	out.Plain = PlainVerdictFor(
-		report.Verdict, report.Score, CountScoredFindings(report.Findings), usable, out.Family,
+		report.Verdict, report.Score, CountScoredFindings(findings), usable, out.Family,
 	)
 	// 来源线索与要点：两者都由 report 自己派生，不下发任何原值（只有类别/前缀）。
 	out.Provenance = report.Provenance
@@ -150,25 +159,84 @@ func ToView(report Report) ViewReport {
 	return out
 }
 
+// sanitizeLegacyView 清洗**旧报告 JSON**（ViewReport 形态）的读取路径：
+// 删除 8 个退役探针 id 的结果、风险项和错误，删除 tokenizer/system_prompt/signature
+// 要点；保留指纹、来源线索以及原 score/verdict/plain——不按新口径重新评分。
+// 真实读取点（最新卡片/详情/日志报告）由后续 handlers/op 集成片接入本函数；
+// hlwy 独立入口不走行为清洗。
+func sanitizeLegacyView(v ViewReport) ViewReport {
+	v.Findings = dropRetiredViewFindings(v.Findings)
+	v.Results = dropRetiredViewResults(v.Results)
+	v.Errors = dropRetiredProbeErrors(v.Errors)
+	highlights := make([]ViewHighlight, 0, len(v.Highlights))
+	for _, h := range v.Highlights {
+		if _, ok := retiredHighlightKinds[h.Kind]; ok {
+			continue
+		}
+		highlights = append(highlights, h)
+	}
+	v.Highlights = highlights
+	return v
+}
+
+// dropRetiredFindings 过滤退役探针的风险项（Report 形态，ToView 防御用）。
+func dropRetiredFindings(findings []Finding) []Finding {
+	out := make([]Finding, 0, len(findings))
+	for _, f := range findings {
+		if retiredProbeID(f.Probe) {
+			continue
+		}
+		out = append(out, f)
+	}
+	return out
+}
+
+// dropRetiredProbeErrors 过滤退役探针的错误条目。
+func dropRetiredProbeErrors(errors []ProbeError) []ProbeError {
+	out := make([]ProbeError, 0, len(errors))
+	for _, e := range errors {
+		if retiredProbeID(e.Probe) {
+			continue
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
+// dropRetiredViewFindings 过滤退役探针的风险项（ViewReport 形态）。
+func dropRetiredViewFindings(findings []ViewFinding) []ViewFinding {
+	out := make([]ViewFinding, 0, len(findings))
+	for _, f := range findings {
+		if retiredProbeID(f.Probe) {
+			continue
+		}
+		out = append(out, f)
+	}
+	return out
+}
+
+// dropRetiredViewResults 过滤退役探针的结果（ViewReport 形态）。
+func dropRetiredViewResults(results []ViewResult) []ViewResult {
+	out := make([]ViewResult, 0, len(results))
+	for _, r := range results {
+		if retiredProbeID(r.ProbeID) {
+			continue
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
 // highlightsFor 按固定顺序生成「大白话要点」。
 //
-// 顺序不是随意的：指纹与分词器是拿得到数据的硬指标（带百分比），放前面；
-// 来源线索与复述提示词是环境证据；签名结论放最后——它只在 Claude 上才有。
+// 顺序不是随意的：指纹是拿得到数据的硬指标（带百分比），放前面；
+// 来源线索是环境证据，放后面。退役探针不再出要点。
 func highlightsFor(report Report) []ViewHighlight {
-	out := make([]ViewHighlight, 0, 5)
+	out := make([]ViewHighlight, 0, 2)
 	if h, ok := fingerprintHighlight(report); ok {
 		out = append(out, h)
 	}
-	if h, ok := tokenizerHighlight(report); ok {
-		out = append(out, h)
-	}
 	if h, ok := provenanceHighlight(report.Provenance); ok {
-		out = append(out, h)
-	}
-	if h, ok := systemPromptHighlight(report); ok {
-		out = append(out, h)
-	}
-	if h, ok := signatureHighlight(report); ok {
 		out = append(out, h)
 	}
 	return out
@@ -204,36 +272,6 @@ func fingerprintHighlight(report Report) (ViewHighlight, bool) {
 	return h, true
 }
 
-// tokenizerHighlight：分词器像哪家 + 声明核对结果。
-//
-// 百分比优先用声明核对的后验（claim_probability）：它回答的是“声明与实测是否
-// 一致这个判断有多肯定”，比单类后验 confidence 更贴近这一行的意思；
-// 声明对不上库内型号时没有 claim，再退回 confidence。
-func tokenizerHighlight(report Report) (ViewHighlight, bool) {
-	res, ok := reportResult(report, ProbeTokenizerID)
-	if !ok || !probeCountsAsUsable(res) {
-		return ViewHighlight{}, false
-	}
-	lab := stringOf(res.Data, "top_lab")
-	if lab == "" {
-		lab = stringOf(res.Data, "top_series")
-	}
-	if lab == "" {
-		return ViewHighlight{}, false
-	}
-	h := ViewHighlight{Kind: "tokenizer", Tone: viewToneOK, Text: "分词器像 " + lab + " 家"}
-	if probability, ok := floatOf(res.Data, "claim_probability"); ok {
-		h.Percent = percentOf(probability)
-	} else if confidence, ok := floatOf(res.Data, "confidence"); ok {
-		h.Percent = percentOf(confidence)
-	}
-	if stringOf(res.Data, "claim_status") == tokenbank.ClaimInconsistent {
-		h.Tone = viewToneWarn
-		h.Text += "，和声明的不是同一个"
-	}
-	return h, true
-}
-
 // provenanceHighlight：主动检测顺手抄到的来源线索。
 //
 // 三种情况必须分开：
@@ -254,56 +292,6 @@ func provenanceHighlight(summary ProvenanceSummary) (ViewHighlight, bool) {
 		return ViewHighlight{Kind: "provenance", Tone: viewToneInfo, Text: "没发现转售线索"}, true
 	}
 	return ViewHighlight{}, false
-}
-
-// systemPromptHighlight：复述系统提示词的结论。
-//
-// 拒答只说“没肯复述”，不说“没问题”：不肯复述与“提示词里没别家痕迹”不是同一件事。
-func systemPromptHighlight(report Report) (ViewHighlight, bool) {
-	res, ok := reportResult(report, ProbeSystemPrompt)
-	if !ok || res.Err != nil || !res.OK {
-		return ViewHighlight{}, false
-	}
-	if suspects := stringSliceOf(res.Data, "suspect_brands"); len(suspects) > 0 {
-		return ViewHighlight{
-			Kind: "system_prompt",
-			Tone: viewToneWarn,
-			Text: "复述的提示词里出现 " + strings.Join(suspects, "、"),
-		}, true
-	}
-	if boolOf(res.Data, "refused") {
-		return ViewHighlight{Kind: "system_prompt", Tone: viewToneInfo, Text: "模型没肯复述系统提示词"}, true
-	}
-	return ViewHighlight{}, false
-}
-
-// signatureHighlight：已有签名结论时把它的一句话抬到要点里。
-//
-// 只对 Claude 出：其它家族本来就没有可验证签名，那一行不仅无用，还会让人以为
-// “没签名结论 = 没查”与“查了没有”是一回事。文案直接沿用现有签名 finding 的 Title
-// （口径已在 score.go 里：不定真伪，只说结构与回放观察）。
-func signatureHighlight(report Report) (ViewHighlight, bool) {
-	if !FamiliesIntersect(report.RequestedFamilies, []string{"anthropic"}) {
-		return ViewHighlight{}, false
-	}
-	var best *Finding
-	for i := range report.Findings {
-		f := &report.Findings[i]
-		if f.Probe != ProbeSignature {
-			continue
-		}
-		if best == nil || f.Score > best.Score {
-			best = f
-		}
-	}
-	if best == nil {
-		return ViewHighlight{}, false
-	}
-	tone := viewToneInfo
-	if best.Score > 0 {
-		tone = viewToneWarn
-	}
-	return ViewHighlight{Kind: "signature", Tone: tone, Text: best.Title}, true
 }
 
 // reportResult 在报告里找某条探针的结果。
@@ -333,11 +321,6 @@ func percentOf(probability float64) *int {
 
 // plainEvidenceFor 把一条 Finding 收成一两句人话（不重复 Title）。
 func plainEvidenceFor(f Finding) string {
-	// 复述系统提示词这条：Title 说的是“出现了谁”，人话要补一句“这意味着什么”，
-	// 否则用户只看到一串品牌名，不知道该怎么看。
-	if f.Probe == ProbeSystemPrompt {
-		return "模型照抄系统提示词时把别家平台的措辞一起带了出来，这通常说明这一路不是直连，而是经第三方平台转售。"
-	}
 	if f.Recommendation != "" {
 		return f.Recommendation
 	}

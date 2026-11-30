@@ -48,165 +48,30 @@ func TestInferFamiliesOtherFamiliesUnchanged(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------- glitch 适用性
+// ---------------------------------------------------------------- Run 调度语义
 
-// glitchSender 计数 stub：记录 Ask 次数，默认返回一份完整的复述。
-type glitchSender struct {
+// countSender 计数 stub：记录 Ask 次数，返回固定响应。
+// 原 glitchSender 的替代品——测试 Run 的调度语义（取消/发题次数）不再依赖具体探针。
+type countSender struct {
 	calls int
 }
 
-func (g *glitchSender) Ask(_ context.Context, _ modelverify.Ask) (modelverify.Response, error) {
-	g.calls++
-	return modelverify.Response{Content: glitchReply(nil), FinishReason: "stop"}, nil
+func (c *countSender) Ask(_ context.Context, _ modelverify.Ask) (modelverify.Response, error) {
+	c.calls++
+	return modelverify.Response{Content: "ok", FinishReason: "stop"}, nil
 }
-
-// 请求家族有本族签名（deepseek）：正常发题；完整复述无失败项 → 不告警（既有行为）。
-func TestGlitchRunsAndFlagsWrongFamilyForDeepSeek(t *testing.T) {
-	s := &glitchSender{}
-	res := Run(context.Background(), []ProbeID{ProbeGlitch}, s, "deepseek-v3")
-	if res[0].Err != nil {
-		t.Fatalf("不应报错: %v", res[0].Err)
-	}
-	if s.calls != 1 {
-		t.Fatalf("适用家族应发题一次, 实际 %d", s.calls)
-	}
-	if findings := BuildReport(res, "deepseek-v3").Findings; len(findings) != 0 {
-		t.Fatalf("完整复述不应告警, 得到 %+v", findings)
-	}
-}
-
-// 请求家族无本族签名（anthropic）：发送前判定不适用，零请求。
-func TestGlitchSkipsFamilyWithoutSignature(t *testing.T) {
-	s := &glitchSender{}
-	res := Run(context.Background(), []ProbeID{ProbeGlitch}, s, "claude-sonnet-4-5")
-	if res[0].Err != nil {
-		t.Fatalf("不应报错: %v", res[0].Err)
-	}
-	if s.calls != 0 {
-		t.Fatalf("无签名家族不应发题, 实际 %d 次", s.calls)
-	}
-	if applicable, _ := res[0].Data["applicable"].(bool); applicable {
-		t.Fatal("应标记不适用")
-	}
-	if findings := BuildReport(res, "claude-sonnet-4-5").Findings; len(findings) != 0 {
-		t.Fatalf("不适用不应产生风险项, 得到 %+v", findings)
-	}
-}
-
-// 型号元数据未知：零请求。
-func TestGlitchSkipsUnknownModel(t *testing.T) {
-	s := &glitchSender{}
-	res := Run(context.Background(), []ProbeID{ProbeGlitch}, s, "totally-unknown-model")
-	if s.calls != 0 {
-		t.Fatalf("未知型号不应发题, 实际 %d 次", s.calls)
-	}
-	if applicable, _ := res[0].Data["applicable"].(bool); applicable {
-		t.Fatal("应标记不适用")
-	}
-}
-
-// 型号元数据缺失（含 Sender 未实现 ModelNamer）：同样零请求，reason=missing_model。
-func TestGlitchSkipsMissingModelMetadata(t *testing.T) {
-	s := &glitchSender{} // 未实现 ModelNamer
-	res := Run(context.Background(), []ProbeID{ProbeGlitch}, s)
-	if s.calls != 0 {
-		t.Fatalf("缺型号元数据不应发题, 实际 %d 次", s.calls)
-	}
-	if applicable, _ := res[0].Data["applicable"].(bool); applicable {
-		t.Fatal("应标记不适用")
-	}
-	if reason := stringOf(res[0].Data, "not_applicable_reason"); reason != "missing_model" {
-		t.Fatalf("reason = %q, 应为 missing_model", reason)
-	}
-}
-
-// 已有签名家族错族仍告警：请求 deepseek，错法特征指向 moonshot → 15 分弱信号。
-func TestGlitchWrongFamilyWithSignatureStillFlags(t *testing.T) {
-	// moonshot 签名是 {5, 11, 12}；全部复述错这三位。
-	text := glitchReply(map[int]string{5: "???", 11: "???", 12: "???"})
-	obs := observeGlitch(text, "stop")
-	res := Result{ProbeID: ProbeGlitch, OK: obs.Analyzable, Data: map[string]any{
-		"candidates": MatchGlitchFamilies(obs.FailedIdx),
-	}}
-	findings := BuildReport([]Result{res}, "deepseek-v3").Findings
-	if len(findings) != 1 || findings[0].Score != 15 {
-		t.Fatalf("已有签名家族的错族仍应告警 15 分, 得到 %+v", findings)
-	}
-}
-
-// score 层防御：请求 anthropic（无 glitch 签名）时，即便结果里带了别的家族
-// 候选也不告警。
-func TestGlitchScoreDefendsNoSignatureFamily(t *testing.T) {
-	res := Result{ProbeID: ProbeGlitch, OK: true, Data: map[string]any{
-		"candidates": MatchGlitchFamilies([]int{5, 11, 12}),
-	}}
-	if findings := BuildReport([]Result{res}, "claude-sonnet-4-5").Findings; len(findings) != 0 {
-		t.Fatalf("无签名家族不得告警, 得到 %+v", findings)
-	}
-}
-
-// ---------------------------------------------------------------- signature 覆盖率
-
-// 带型号元数据的不适用不计 usable：单独一条时结论必须是 unknown 不是 none。
-func TestSignatureNotApplicableDoesNotFakeNone(t *testing.T) {
-	notApplicable := Result{ProbeID: ProbeSignature, OK: true, Data: map[string]any{
-		"applicable": false, "protocol": "openai-chat",
-	}}
-	report := BuildReport([]Result{notApplicable}, "gpt-5")
-	if report.Verdict != VerdictUnknown {
-		t.Fatalf("全不适用时不得判 none, 得到 %q", report.Verdict)
-	}
-}
-
-// 恰好阈值边界：minUsableProbes=3。两条干净 + 一条无签名（不计 usable）
-// → 只有 2 条有效证据，必须 unknown；补一条干净凑到 3 条 → 按原规则判 none。
-// 一条不足不得把多条有效证据全部否掉。
-func TestInsufficientEvidenceThresholdBoundary(t *testing.T) {
-	clean := func(id ProbeID) Result {
-		return Result{ProbeID: id, OK: true, Data: map[string]any{}}
-	}
-	insufficient := Result{ProbeID: ProbeSignature, OK: true, Data: map[string]any{
-		"applicable": true, "signature_present": false, "insufficient_evidence": true,
-	}}
-
-	below := BuildReport([]Result{clean(ProbeLiveness), clean(ProbeEchoRewrite), insufficient}, "claude-sonnet-4-5")
-	if below.Verdict != VerdictUnknown {
-		t.Fatalf("两条干净+一条不足 = 2 条有效证据, 应判 unknown, 得到 %q", below.Verdict)
-	}
-
-	atThreshold := BuildReport([]Result{
-		clean(ProbeLiveness), clean(ProbeEchoRewrite), clean(ProbeContextCanary), insufficient,
-	}, "claude-sonnet-4-5")
-	if atThreshold.Verdict != VerdictNone {
-		t.Fatalf("三条干净探针已到阈值, 应判 none（不足不否掉全部）, 得到 %q", atThreshold.Verdict)
-	}
-}
-
-// 缺 signature_present 键的旧形态 Result 不新造证据：仍按原样计入 usable。
-func TestLegacyResultWithoutSignaturePresentStillUsable(t *testing.T) {
-	clean := func(id ProbeID) Result {
-		return Result{ProbeID: id, OK: true, Data: map[string]any{}}
-	}
-	legacy := Result{ProbeID: ProbeSignature, OK: true, Data: map[string]any{}}
-	report := BuildReport([]Result{clean(ProbeLiveness), clean(ProbeEchoRewrite), legacy}, "claude-sonnet-4-5")
-	if report.Verdict != VerdictNone {
-		t.Fatalf("旧形态空 Data 仍计 usable, 三条应判 none, 得到 %q", report.Verdict)
-	}
-}
-
-// ---------------------------------------------------------------- Run 取消传播
 
 // ctx 已取消时 Run 不应对任何探针发题（fake-count 验证零 Ask）。
 func TestRunWithCanceledContextNeverAsks(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	s := &glitchSender{}
-	results := Run(ctx, []ProbeID{ProbeGlitch, ProbeLiveness, ProbeIdentity}, s, "deepseek-v3")
+	s := &countSender{}
+	results := Run(ctx, []ProbeID{ProbeLiveness, ProbeTokenDelta}, s)
 	if s.calls != 0 {
 		t.Fatalf("取消后不应发题, 实际 %d 次", s.calls)
 	}
-	if len(results) != 3 {
-		t.Fatalf("应返回 3 项, 得到 %d", len(results))
+	if len(results) != 2 {
+		t.Fatalf("应返回 2 项, 得到 %d", len(results))
 	}
 	for _, res := range results {
 		if res.Err == nil {
@@ -215,33 +80,62 @@ func TestRunWithCanceledContextNeverAsks(t *testing.T) {
 	}
 }
 
+// ---------------------------------------------------------------- 集合语义的证据充分性
+
 // 探针自报 usable=false 的，不能凑证据数。
 //
 // 差分法（token_delta）在上游没报输入 token、或两次输入 token 相同时会写
-// usable=false —— 那是"工具没拿到样本"。若把它算进 usable，就会出现
-// 「两条真跑通 + 一条没测成」凑够 minUsableProbes=3、结论落到 none：
-// 一条什么都没查清的审计，对外显示成"全部查过没问题"。
+// usable=false —— 那是"工具没拿到样本"。证据充分按本次实际请求集合全跑通：
+// 快速集合 2/2、全面集合 3/3；只要有一条没跑通，零风险就只能判 unknown。
+// 失败/不可判的结果必须保留在集合里占名额，不能只传两条装作没测过。
 func TestUnusableProbeDoesNotCountTowardThreshold(t *testing.T) {
 	clean := func(id ProbeID) Result {
 		return Result{ProbeID: id, OK: true, Data: map[string]any{}}
 	}
-	// 跑成功了（OK=true），但明确自报没拿到样本。
 	unusable := Result{ProbeID: ProbeTokenDelta, OK: true, Data: map[string]any{
 		"usable": false, "delta": 0,
 	}}
 
-	below := BuildReport([]Result{clean(ProbeLiveness), clean(ProbeEchoRewrite), unusable}, "claude-sonnet-4-5")
+	// 快速集合缺一条：1/2 → unknown（把没测成算成跑通，等于宣称查过没问题）。
+	below := BuildReport([]Result{clean(ProbeLiveness), unusable}, "claude-sonnet-4-5")
 	if below.Verdict != VerdictUnknown {
-		t.Fatalf("两条干净+一条没测成 = 2 条有效证据, 应判 unknown, 得到 %q"+
-			"（把没测成算成跑通，等于宣称查过没问题）", below.Verdict)
+		t.Fatalf("快速集合 1/2 应判 unknown, 得到 %q", below.Verdict)
 	}
 
-	// 补两条真正干净的到阈值，才允许判 none。
-	atThreshold := BuildReport([]Result{
-		clean(ProbeLiveness), clean(ProbeEchoRewrite), clean(ProbeContextCanary), unusable,
+	// 全面集合缺一条（指纹没结论但结果仍在集合里占名额）：2/3 → unknown。
+	partial := Result{ProbeID: ProbeFingerprint, OK: true, Data: map[string]any{
+		"fingerprint_decision": "partial",
+	}}
+	fullBelow := BuildReport([]Result{clean(ProbeLiveness), clean(ProbeTokenDelta), partial}, "claude-sonnet-4-5")
+	if fullBelow.Verdict != VerdictUnknown {
+		t.Fatalf("全面集合 2/3 应判 unknown, 得到 %q", fullBelow.Verdict)
+	}
+
+	// 全面集合 3/3 全跑通：允许判 none。
+	full := BuildReport([]Result{
+		clean(ProbeLiveness),
+		{ProbeID: ProbeTokenDelta, OK: true, Data: map[string]any{"usable": true}},
+		{ProbeID: ProbeFingerprint, OK: true, Data: map[string]any{"fingerprint_decision": "scorable"}},
 	}, "claude-sonnet-4-5")
-	if atThreshold.Verdict != VerdictNone {
-		t.Fatalf("三条干净探针已到阈值, 应判 none, 得到 %q", atThreshold.Verdict)
+	if full.Verdict != VerdictNone {
+		t.Fatalf("全面集合 3/3 应判 none, 得到 %q", full.Verdict)
+	}
+}
+
+// 空集与全错集都是"没查成"，不是"查过没问题"。
+func TestEmptyOrAllFailedSetIsUnknown(t *testing.T) {
+	if report := BuildReport(nil, "gpt-5"); report.Verdict != VerdictUnknown {
+		t.Fatalf("空结果集应判 unknown, 得到 %q", report.Verdict)
+	}
+	allFailed := BuildReport([]Result{
+		{ProbeID: ProbeLiveness, Err: context.DeadlineExceeded},
+		{ProbeID: ProbeTokenDelta, Err: context.DeadlineExceeded},
+	}, "gpt-5")
+	if allFailed.Verdict != VerdictUnknown {
+		t.Fatalf("全错误集应判 unknown, 得到 %q", allFailed.Verdict)
+	}
+	if len(allFailed.Errors) != 2 {
+		t.Fatalf("两条错误都应进 Errors, 得到 %+v", allFailed.Errors)
 	}
 }
 
@@ -249,24 +143,32 @@ func TestUnusableProbeDoesNotCountTowardThreshold(t *testing.T) {
 //
 // 曾经 score.go 与 view.go 各算一遍：view.go 只看 `res.OK && res.Err == nil`，
 // 于是同一个报告会出现「评分判 unknown（证据不足）、文案却说查过没问题」。
+// 文案计数必须来自 ToView 对过滤后集合算出的 usable：退役探针的 clean result
+// 既不算 usable，也不能把「1 条没跑通」的缺口补成「全部跑通」。
 func TestScoreAndPlainVerdictAgreeOnUsable(t *testing.T) {
 	clean := func(id ProbeID) Result {
 		return Result{ProbeID: id, OK: true, Data: map[string]any{}}
 	}
 	unusable := Result{ProbeID: ProbeTokenDelta, OK: true, Data: map[string]any{"usable": false}}
-	results := []Result{clean(ProbeLiveness), clean(ProbeEchoRewrite), unusable}
+	results := []Result{
+		clean(ProbeLiveness),
+		unusable,
+		{ProbeID: ProbeID("signature"), OK: true, Data: map[string]any{}},
+	}
 
 	report := BuildReport(results, "claude-sonnet-4-5")
 	if report.Verdict != VerdictUnknown {
-		t.Fatalf("前置条件：应判 unknown，得到 %q", report.Verdict)
+		t.Fatalf("前置条件：应判 unknown（留存 2 条只跑通 1 条），得到 %q", report.Verdict)
 	}
 
-	// 文案层的可用计数必须也只有 2（不是 3）：文案里会写"N 项检查全部跑通"。
-	plain := PlainVerdictFor(report.Verdict, report.Score, len(report.Findings), 2, PrimaryFamily(report.RequestedFamilies))
-	if !strings.Contains(plain.Meaning, "2 项") {
-		t.Fatalf("文案 = %q, 期望提到 2 项（可用项应与评分口径一致）", plain.Meaning)
+	// 文案计数取自 ToView：usable=1（退役 clean 项不计），不得手填。
+	view := ToView(report)
+	if !strings.Contains(view.Plain.Meaning, "1 项") {
+		t.Fatalf("文案 = %q, 期望提到 1 项（可用项应与评分口径一致，退役项不计）", view.Plain.Meaning)
 	}
 }
+
+// ---------------------------------------------------------------- token_delta 标定兼容
 
 // 未标定的 token_delta：提示要留下来，但不能凑成证据。
 //
@@ -313,7 +215,7 @@ func TestTokenDeltaNotApplicableAgreesBetweenScoreAndView(t *testing.T) {
 }
 
 // 旧版本产出的差分结果只有 usable=true（没有 calibrated 键）。重放到未标定家族时，
-// 它不能凑成第三条有效样本——否则「两条真跑通 + 一条没标定过」会落到 none。
+// 它不能凑成有效样本——否则「两条真跑通 + 一条没标定过」会落到 none。
 func TestLegacyDifferentialReplayOnUncalibratedFamilyNotCounted(t *testing.T) {
 	clean := func(id ProbeID) Result {
 		return Result{ProbeID: id, OK: true, Data: map[string]any{}}
@@ -322,7 +224,7 @@ func TestLegacyDifferentialReplayOnUncalibratedFamilyNotCounted(t *testing.T) {
 		"method": "differential", "usable": true, "delta": tokenDeltaRepeats,
 	}}
 
-	replay := BuildReport([]Result{clean(ProbeLiveness), clean(ProbeEchoRewrite), oldDelta}, "qwen3.5")
+	replay := BuildReport([]Result{clean(ProbeLiveness), oldDelta}, "qwen3.5")
 	if replay.Verdict != VerdictUnknown {
 		t.Fatalf("未标定家族的旧样本不能凑证据, 应判 unknown, 得到 %q", replay.Verdict)
 	}
@@ -331,8 +233,8 @@ func TestLegacyDifferentialReplayOnUncalibratedFamilyNotCounted(t *testing.T) {
 		t.Fatalf("0 分 not_applicable 提示必须保留, 得到 %+v", replay.Findings)
 	}
 
-	// 同一个旧样本在已标定家族（openai）下仍是有效证据：三条跑通 ⇒ none。
-	calibrated := BuildReport([]Result{clean(ProbeLiveness), clean(ProbeEchoRewrite), oldDelta}, "gpt-5.5")
+	// 同一个旧样本在已标定家族（openai）下仍是有效证据：2/2 跑通 ⇒ none。
+	calibrated := BuildReport([]Result{clean(ProbeLiveness), oldDelta}, "gpt-5.5")
 	if calibrated.Verdict != VerdictNone {
 		t.Fatalf("已标定家族的旧样本应仍计入分母, 应判 none, 得到 %q", calibrated.Verdict)
 	}

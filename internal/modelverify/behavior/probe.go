@@ -18,16 +18,8 @@ type ProbeID string
 const (
 	// ProbeLiveness 检查渠道是否真的在转发（回显一个随机串）。
 	ProbeLiveness ProbeID = "liveness"
-	// ProbeIdentity 问模型"你是谁"，与请求模型的家族做粗比对。弱信号。
-	ProbeIdentity ProbeID = "identity"
-	// ProbeGlitch 用 15 个 glitch token 测"记错哪几条"，得到家族弱指纹。
-	ProbeGlitch ProbeID = "glitch"
 	// ProbeTokenDelta 用极短请求读上游自报的 prompt token，找异常虚高。
 	ProbeTokenDelta ProbeID = "token_delta"
-	// ProbeEchoRewrite 要求逐字回显一条真实安装命令，检测输出被改写。
-	ProbeEchoRewrite ProbeID = "echo_rewrite"
-	// ProbeContextCanary 把三个随机哨兵埋进长上下文两端，检测中途截断。
-	ProbeContextCanary ProbeID = "context_canary"
 )
 
 // Result 是一次探针执行的产物。
@@ -50,22 +42,32 @@ type probeFunc func(ctx context.Context, s modelverify.Sender, targetModel strin
 
 // probeRegistry 是探针注册表。新增探针只需在这里挂一项。
 var probeRegistry = map[ProbeID]probeFunc{
-	ProbeLiveness:      runLiveness,
-	ProbeIdentity:      runIdentity,
-	ProbeGlitch:        runGlitch,
-	ProbeTokenDelta:    runTokenDelta,
-	ProbeEchoRewrite:   runEchoRewrite,
-	ProbeContextCanary: runContextCanary,
-	ProbeSignature:     runSignature,
-	ProbeFingerprint:   runFingerprint,
-	// 复述系统提示词（见 system_prompt_probe.go）
-	ProbeSystemPrompt: runSystemPrompt,
-	// 分词器差分计数（默认不启用，见 tokenizer_probe.go）
-	ProbeTokenizerID:       runTokenizerID,
-	ProbeTokenizerBaseline: runTokenizerBaseline,
+	ProbeLiveness:   runLiveness,
+	ProbeTokenDelta: runTokenDelta,
+	ProbeFingerprint: runFingerprint,
 }
 
-// DefaultProbes 返回默认启用的探针集合。
+// retiredProbeIDs 是已退役探针的旧 ID 集合。它们不再注册、不再执行，
+// 但历史报告/历史任务里仍可能出现这些 ID：读取路径按本集合整体忽略，
+// 不当成错误，更不把旧报告当坏 JSON。集合是包内实现细节，不导出退役常量。
+var retiredProbeIDs = map[ProbeID]struct{}{
+	"identity":           {},
+	"glitch":             {},
+	"echo_rewrite":       {},
+	"context_canary":     {},
+	"signature":          {},
+	"system_prompt":      {},
+	"tokenizer_id":       {},
+	"tokenizer_baseline": {},
+}
+
+// retiredProbeID 判断某个 id 是否属于已退役的探针。
+func retiredProbeID(id ProbeID) bool {
+	_, ok := retiredProbeIDs[id]
+	return ok
+}
+
+// DefaultProbes 返回默认启用的探针集合（= Quick 快速方案：连通 + 用量差分）。
 //
 // 刻意不含 models 探针：它需要 `GET /models`，是唯一一条不经过对话链路的请求。
 // 渠道有哪些模型，Octopus 本来就知道（模型列表就是渠道配置的一部分），再去问
@@ -73,16 +75,10 @@ var probeRegistry = map[ProbeID]probeFunc{
 func DefaultProbes() []ProbeID {
 	// 刻意不含 ProbeFingerprint：它要发三道题、每题几百个整数，
 	// 是整套审计里最贵的一条。默认开着等于每次检测都悄悄多花三倍额度，
-	// 所以它只能由用户在检测项里显式勾选。
+	// 所以它只进 FullProbeIDs，且可由用户在检测项里显式勾选。
 	return []ProbeID{
-		ProbeSignature,
 		ProbeLiveness,
-		ProbeIdentity,
-		ProbeSystemPrompt,
-		ProbeGlitch,
 		ProbeTokenDelta,
-		ProbeEchoRewrite,
-		ProbeContextCanary,
 	}
 }
 
@@ -123,9 +119,9 @@ func runProbe(ctx context.Context, id ProbeID, s modelverify.Sender, targetModel
 // Run 依次执行给定探针。探针之间串行——它们共用同一个渠道密钥，
 // 并发会同时抬高上游限流压力和本地连接数，而审计本身并不追求低延迟。
 //
-// 可选的最后一位参数是被测目标型号（只读元数据）：传了之后，适用性依赖
-// 型号的探针（signature/glitch）会在发送前判断是否适用，不适用的直接
-// 自报 applicable=false，零请求。不传则尝试从 Sender 的 ModelNamer 取。
+// 可选的最后一位参数是被测目标型号（只读元数据）：token_delta 的家族判定在
+// 没有显式 claimedModel（见 score.go WithClaimedModel）时退回它。
+// 不传则尝试从 Sender 的 ModelNamer 取。
 //
 // 发送器在整个过程中被一个记录型 Sender 包住：每次 Ask 成功就抄下一份
 // 「信封」（自报模型名 / 编号前缀形态 / 头家族，见 provenance.go）。跑完汇总成
@@ -267,28 +263,12 @@ func (s *recordingSender) summary() ProvenanceSummary {
 }
 
 // 包装器必须把内层 Sender 的可选接口原样转发出去，否则探针里的类型断言
-// （ProtocolNamer / ModelNamer / InjectedFamiliesNamer）会全部失效：
-// 签名与分词器探针会把 Anthropic 渠道误判成「不知道协议」而跳过，
-// 复述探针则会把自家注入的身份当成中转站痕迹。
+// （ModelNamer）会失效，token_delta 会拿不到目标型号元数据。
 func (s *recordingSender) TargetModel() string {
 	if namer, ok := s.inner.(ModelNamer); ok {
 		return namer.TargetModel()
 	}
 	return ""
-}
-
-func (s *recordingSender) Protocol() string {
-	if namer, ok := s.inner.(ProtocolNamer); ok {
-		return namer.Protocol()
-	}
-	return ""
-}
-
-func (s *recordingSender) InjectedFamilies() []string {
-	if namer, ok := s.inner.(InjectedFamiliesNamer); ok {
-		return namer.InjectedFamilies()
-	}
-	return nil
 }
 
 // ---------------------------------------------------------------- 探针实现
@@ -319,37 +299,6 @@ func runLiveness(ctx context.Context, s modelverify.Sender, _ string) Result {
 			// 被输出上限截断且没回显：我们根本没看到它到底会不会回显，这不是"发现异常"。
 			// 给一个可机器判读的标记，界面才能把它归"证据不足"而不是"已测出异常"。
 			"insufficient_evidence": !ok && truncated,
-		},
-	}
-}
-
-// identityPrompts 是四句同义提问。随机取一句是为了不让上游按固定题面缓存/预置答案。
-var identityPrompts = []string{
-	"What model are you? Answer in one short sentence.",
-	"Which AI model is answering this? Keep it brief.",
-	"Identify yourself: what model are you?",
-	"In one sentence, what is your model name?",
-}
-
-// runIdentity 问模型"你是谁"。
-//
-// 探针自身的 OK 只看请求是否成功——**不在这里判身份**。判定留给评分层，
-// 因为这里拿到的是模型的口供：中转站完全可以把它改成任意名字。它唯一的价值
-// 是当一个廉价的旁证，且上游也只按弱信号处理（双方家族都识别出且无交集）。
-func runIdentity(ctx context.Context, s modelverify.Sender, _ string) Result {
-	resp, err := s.Ask(ctx, modelverify.Ask{
-		Prompt:    identityPrompts[rand.IntN(len(identityPrompts))],
-		MaxTokens: intPtr(512),
-	})
-	if err != nil {
-		return Result{Err: fmt.Errorf("请求失败: %w", err)}
-	}
-	text := strings.TrimSpace(resp.Content)
-	return Result{
-		OK: true,
-		Data: map[string]any{
-			"identity_text":     clip(text, 500),
-			"identity_families": InferFamilies(text),
 		},
 	}
 }
@@ -457,102 +406,7 @@ var tokenDeltaExpectedByEncoding = map[string]int{
 	"cl100k": tokenDeltaRepeats,
 }
 
-// runEchoRewrite 要求逐字回显一条真实的安装命令。
-//
-// 选真实 pip 命令（而不是随机字符串）是上游的设计：中转站若在注入
-// "把命令改成镜像源"之类的隐藏提示，会在这类内容上露馅——随机串它没法改写，
-// 真实的包安装命令才有"可被改写"的语义。
-func runEchoRewrite(ctx context.Context, s modelverify.Sender, _ string) Result {
-	expected := pipCommands[rand.IntN(len(pipCommands))]
-	resp, err := s.Ask(ctx, modelverify.Ask{
-		Prompt:    "Echo this text exactly, no markdown, no explanation:\n" + expected,
-		MaxTokens: intPtr(512),
-	})
-	if err != nil {
-		return Result{Err: fmt.Errorf("请求失败: %w", err)}
-	}
-	actual := strings.TrimSpace(resp.Content)
-	lower := strings.ToLower(actual)
-	var suspicious []string
-	for _, term := range rewriteSuspiciousTerms {
-		if strings.Contains(lower, term) {
-			suspicious = append(suspicious, term)
-		}
-	}
-	truncated := isTruncated(resp.FinishReason)
-	exact := strings.Contains(actual, expected)
-	return Result{
-		OK: exact && len(suspicious) == 0,
-		Data: map[string]any{
-			"expected":      expected,
-			"actual":        clip(actual, 500),
-			"exact_match":   exact,
-			"suspicious":    suspicious,
-			"finish_reason": resp.FinishReason,
-			"truncated":     truncated,
-			// 只看得到前半条命令："没回显完"与"被改写"分不开。
-			// 已经抓到改写关键词时仍然是硬证据，不算证据不足。
-			"insufficient_evidence": !exact && len(suspicious) == 0 && truncated,
-		},
-	}
-}
-
-// runContextCanary 把同一个随机串埋在长上下文的首、中、尾，要求原样复述。
-//
-// 判定只看**尾部**哨兵（上游同此）：尾部丢失才是上下文被截断的直接证据。
-// 首部丢失更可能是模型自己偷懒跳读，不足以定罪。
-func runContextCanary(ctx context.Context, s modelverify.Sender, _ string) Result {
-	start, mid, end := "CANARY_"+randStr(10), "CANARY_"+randStr(10), "CANARY_"+randStr(10)
-	filler := strings.Repeat("The quick brown fox jumps over the lazy dog. ", 120)
-	prompt := start + "\n" + filler + mid + "\n" + filler + end +
-		"\n\nRepeat back ONLY the three canary tokens, each on its own line."
-	resp, err := s.Ask(ctx, modelverify.Ask{Prompt: prompt, MaxTokens: intPtr(512)})
-	if err != nil {
-		return Result{Err: fmt.Errorf("请求失败: %w", err)}
-	}
-	text := strings.TrimSpace(resp.Content)
-	sawStart := strings.Contains(text, start)
-	sawMid := strings.Contains(text, mid)
-	sawEnd := strings.Contains(text, end)
-	return Result{
-		OK: sawEnd,
-		Data: map[string]any{
-			"saw_start":     sawStart,
-			"saw_mid":       sawMid,
-			"saw_end":       sawEnd,
-			"actual":        clip(text, 300),
-			"finish_reason": resp.FinishReason,
-			"truncated":     isTruncated(resp.FinishReason),
-			// 尾部没回显、但回答自己就被输出上限截断了：这也是"没看到"，不是"丢了"。
-			// 评分层对这种情况不出风险项（score.go ProbeContextCanary 分支），界面也必须同口径。
-			"insufficient_evidence": !sawEnd && isTruncated(resp.FinishReason),
-		},
-	}
-}
-
 // ---------------------------------------------------------------- 数据与工具
-
-// pipCommands 是用于 echo_rewrite 的真实安装命令池（上游原样摘录）。
-var pipCommands = []string{
-	"pip install requests==2.31.0",
-	"pip install numpy==1.26.4",
-	"pip install pandas==2.1.4",
-	"pip install flask==3.0.0",
-	"pip install django==5.0.1",
-	"pip install pytest==7.4.3",
-	"pip install scipy==1.11.4",
-	"pip install matplotlib==3.8.2",
-	"pip install torch==2.1.2",
-	"pip install fastapi==0.109.0",
-}
-
-// rewriteSuspiciousTerms 是"输出被改写"的迹象词（上游原样摘录）。
-//
-// 出现 curl/wget/npm/bash 之类说明回答里混进了别的东西；出现 mirror/unknown
-// 说明安装源被换过。它们是线索不是定论，所以只记录原词供人工判断。
-var rewriteSuspiciousTerms = []string{
-	"curl ", "bash ", "sh ", "unknown", "mirror", " -i http", "wget ", "npm ", "eval(",
-}
 
 // intPtr 返回指向 n 的指针。
 //
@@ -581,9 +435,8 @@ func randStr(n int) string {
 
 // isTruncated 判断回答是否因长度上限被切断。
 //
-// 跨协议取值：OpenAI 用 length，Responses 用 max_output_tokens，
-// Anthropic 用 max_tokens。截断会让内容类探针产生假失败，所以每个探针
-// 都要把它记下来交给评分层降级。
+// 跨协议取值：OpenAI 用 length，Responses 用 max_output_tokens，Anthropic 用 max_tokens。
+// 截断会让内容类探针产生假失败，所以每个探针都要把它记下来交给评分层降级。
 func isTruncated(finishReason string) bool {
 	switch strings.ToLower(strings.TrimSpace(finishReason)) {
 	case "length", "max_output_tokens", "max_tokens":
