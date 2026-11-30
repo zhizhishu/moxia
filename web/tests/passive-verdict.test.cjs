@@ -47,22 +47,81 @@ test('顺序 2：passive_summary / passive_source / passive_probes 都没有 →
     assert.deepEqual(pv.passiveVerdict({ passive_probes: [], passive_source: {} }), { kind: 'clean' });
 });
 
-test('顺序 3：not_applicable 且 error/canceled/out_of_range → 不出徽章', () => {
+test('顺序 3：not_applicable 与「可疑」互斥（只限硬事实探针）', () => {
+    // ① 原本就不出结论的原因：带探针也不出。
     for (const reason of ['error', 'canceled', 'out_of_range']) {
         const row = { passive_summary: { version: 'v2', status: 'not_applicable', reason } };
         assert.equal(pv.passiveVerdict(row), null, reason);
-        // 其它被动证据也救不回来：这条请求本身就不在适用范围内。
-        assert.equal(pv.passiveVerdict({ ...row, passive_probes: [{ code: 'x' }] }), null, reason);
+        assert.equal(pv.passiveVerdict({ ...row, passive_probes: [{ code: 'x', severity: 'medium' }] }), null, reason);
     }
-    // 其它 not_applicable 原因（如 blank / non_text）不是「判断不了」，照常给结论。
+    // ② 其余 not_applicable（含未知/缺失原因）保持中性结论；探针（含 medium）不得翻成可疑。
     for (const reason of ['blank', 'non_text', 'multiple_choices', 'unknown_finish', 'tool_output',
-        'unparseable', 'oversized_envelope', 'oversized_text', 'opaque_response']) {
+        'unparseable', 'oversized_envelope', 'oversized_text', 'opaque_response', 'something_new', '']) {
+        const row = { passive_summary: { version: 'v2', status: 'not_applicable', reason } };
+        assert.deepEqual(pv.passiveVerdict(row), { kind: 'clean' }, reason);
         assert.deepEqual(
-            pv.passiveVerdict({ passive_summary: { version: 'v2', status: 'not_applicable', reason } }),
+            pv.passiveVerdict({ ...row, passive_probes: [{ code: 'x', severity: 'medium' }] }),
             { kind: 'clean' },
             reason,
         );
     }
+    // ③ 线索也不能把「不适用」行变成可疑：互斥适用于所有触发源。
+    assert.deepEqual(
+        pv.passiveVerdict({
+            passive_summary: { version: 'v2', status: 'not_applicable', reason: 'tool_output' },
+            passive_source: { hints: [{ platform: 'aws', strength: 'strong', code: 'header_aws' }] },
+        }),
+        { kind: 'clean' },
+    );
+    // 缺 reason 字段同样按「不适用但中性」处理。
+    assert.deepEqual(pv.passiveVerdict({ passive_summary: { version: 'v2', status: 'not_applicable' } }),
+        { kind: 'clean' });
+});
+
+test('说明型 finding（severity info）不进可疑徽章、不计 probeCount', () => {
+    const note = { code: 'char_token_ratio_unavailable', severity: 'info',
+        title: '上游未给思考明细，用量对比不评估' };
+    // 只有说明时等于什么都没查到：不出徽章。
+    assert.equal(pv.passiveVerdict({ passive_probes: [note] }), null);
+    assert.deepEqual(pv.passiveVerdict(cleanRow({ passive_probes: [note] })), { kind: 'clean' });
+    // 真命中与说明混排：说明不计入 probeCount。
+    assert.deepEqual(
+        pv.passiveVerdict(cleanRow({ passive_probes: [note,
+            { code: 'token_arithmetic', severity: 'medium', title: 'token 对不上' }] })),
+        { kind: 'suspicious', reasons: [], probeCount: 1 },
+    );
+});
+
+test('缺思考明细的未评估行不得变可疑（不管还有别的命中/线索）', () => {
+    const skipNote = {
+        code: 'char_token_ratio_unavailable',
+        severity: 'info',
+        title: '上游未给思考明细，用量对比不评估',
+        evidence: { skip_reason: 'reasoning_detail_missing' },
+    };
+    // ① 只带说明：中性。
+    assert.deepEqual(pv.passiveVerdict(cleanRow({ passive_probes: [skipNote] })), { kind: 'clean' });
+    // ② 说明 + 真探针命中：仍中性（未评估与可疑互斥）。
+    assert.deepEqual(
+        pv.passiveVerdict(cleanRow({ passive_probes: [skipNote,
+            { code: 'token_arithmetic', severity: 'medium', title: 'token 对不上' }] })),
+        { kind: 'clean' },
+    );
+    // ③ 说明 + 强线索：仍中性。
+    assert.deepEqual(
+        pv.passiveVerdict(cleanRow({
+            passive_probes: [skipNote],
+            passive_source: { hints: [{ platform: 'aws', strength: 'strong', code: 'header_aws' }] },
+        })),
+        { kind: 'clean' },
+    );
+    // ④ 其它 skip_reason（如没有可数正文）不享受这条豁免：真命中照旧可疑。
+    const blankNote = { ...skipNote, evidence: { skip_reason: 'no_visible_text' } };
+    assert.deepEqual(
+        pv.passiveVerdict(cleanRow({ passive_probes: [blankNote,
+            { code: 'token_arithmetic', severity: 'medium', title: 'token 对不上' }] })),
+        { kind: 'suspicious', reasons: [], probeCount: 1 },
+    );
 });
 
 test('顺序 4：strong/medium 线索或探针命中 → suspicious', () => {

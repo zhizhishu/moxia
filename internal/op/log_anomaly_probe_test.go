@@ -103,3 +103,18 @@ func TestScanLogAnomaliesProbeMediumSortsFirst(t *testing.T) {
 		t.Fatalf("medium 应排第一, 实际 %s", report.ProbeFindings[0].Severity)
 	}
 }
+
+// TestScanLogAnomaliesSkipsInfoProbeNotes 说明型 finding（severity info）不算探针命中：
+// 它是解释而不是问题，算进分子会把真实命中率稀释，还会多出一个永远"命中"的桶。
+func TestScanLogAnomaliesSkipsInfoProbeNotes(t *testing.T) {
+	log := probeLog(1, "kimi-k3", chatBody("ok"), 0)
+	log.PassiveProbes = []model.RelayProbeFinding{{
+		Code:     probeCodeCharTokenRatioUnavailable,
+		Severity: relayProbeSeverityInfo,
+		Title:    "上游未给思考明细，用量对比不评估",
+	}}
+	report := ScanLogAnomalies([]model.RelayLog{log}, time.Now())
+	if len(report.ProbeFindings) != 0 {
+		t.Fatalf("说明不该进探针命中桶, 实际 %+v", report.ProbeFindings)
+	}
+}
