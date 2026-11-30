@@ -71,6 +71,8 @@ type ViewFinding struct {
 	Recommendation string         `json:"recommendation,omitempty"`
 	// PlainEvidence 一两句人话证据，给 tooltip / 行展开用；空则前端退回 Title。
 	PlainEvidence string `json:"plain_evidence,omitempty"`
+	// Status 缺省省略：旧报告的 JSON 保持逐字节不变；not_applicable 表示只作提示。
+	Status string `json:"status,omitempty"`
 }
 
 // ViewResult 是单探针原始结果的 JSON 形态。
@@ -104,6 +106,7 @@ func ToView(report Report) ViewReport {
 			Evidence:       jsonSafeMap(f.Evidence),
 			Recommendation: f.Recommendation,
 			PlainEvidence:  plainEvidenceFor(f),
+			Status:         f.Status,
 		})
 	}
 	for _, res := range report.Results {
@@ -130,9 +133,10 @@ func ToView(report Report) ViewReport {
 	// 🔴 判据必须和 score.go 里算 usable 的那套一致，否则会出现
 	// 「评分按 A 口径落到 none、文案按 B 口径说'查过没问题'」的分裂。
 	// 这里刻意复用同一个函数，而不是各写一遍。
+	// probeCountsTowardVerdictFor 额外带一层家族校验：未标定家族的旧差分样本不计入。
 	usable := 0
 	for _, res := range report.Results {
-		if probeCountsTowardVerdict(res) {
+		if probeCountsTowardVerdictFor(res, report.RequestedFamilies) {
 			usable++
 		}
 	}

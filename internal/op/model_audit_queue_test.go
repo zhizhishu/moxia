@@ -756,3 +756,33 @@ func TestAuditEnqueueConcurrentSubmitChargesOnce(t *testing.T) {
 		t.Fatalf("并发提交建出了 %d 个任务 / %d 行结果，每多一份就是多一次上游计费", jobCount, resCount)
 	}
 }
+
+// 取消留下的 skipped 行不能算进 failed：那会把用户自己按的取消读成「没测成」，
+// 列表里整条任务跟着被标成「有问题」。
+func TestCanceledJobCountsSkippedSeparately(t *testing.T) {
+	ctx := setupAuditQueueTest(t)
+	ch := ensureAuditChannel(t, "取消计数渠道")
+	id := enqueueTestJob(t, ch.ID, "m-a", "m-b")
+	setJobStatus(t, id, model.AuditJobCanceled, model.AuditResultSkipped)
+
+	sums, err := ModelAuditJobListSummaries(ctx, 20)
+	if err != nil {
+		t.Fatalf("summaries: %v", err)
+	}
+	var got *ModelAuditJobSummary
+	for i := range sums {
+		if sums[i].ID == id {
+			got = &sums[i]
+			break
+		}
+	}
+	if got == nil {
+		t.Fatalf("任务 %d 不在列表里", id)
+	}
+	if n := got.VerdictCounts["skipped"]; n != 2 {
+		t.Fatalf("skipped 计数 = %d, 期望 2（counts=%v）", n, got.VerdictCounts)
+	}
+	if n := got.VerdictCounts["failed"]; n != 0 {
+		t.Fatalf("取消不得计入 failed，counts=%v", got.VerdictCounts)
+	}
+}

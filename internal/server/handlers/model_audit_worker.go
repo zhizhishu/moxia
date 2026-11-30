@@ -286,6 +286,8 @@ func runOneAuditResult(ctx context.Context, res *model.ModelAuditResult) {
 	live := op.AuditLiveStart(res.JobID, res.ID, upstreamModel, probeProtocolName(channel.Type), ids)
 	defer op.AuditLiveEnd(live)
 	runCtx = behavior.WithProgress(runCtx, live)
+	// 与下面 BuildReport(results, res.Model) 同源：家族只看宣称型号，不看映射后的上游型号。
+	runCtx = behavior.WithClaimedModel(runCtx, res.Model)
 
 	results := behavior.Run(runCtx, ids, sender, upstreamModel)
 

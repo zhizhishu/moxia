@@ -316,6 +316,9 @@ func runLiveness(ctx context.Context, s modelverify.Sender, _ string) Result {
 			"actual":        clip(actual, 300),
 			"finish_reason": resp.FinishReason,
 			"truncated":     truncated,
+			// 被输出上限截断且没回显：我们根本没看到它到底会不会回显，这不是"发现异常"。
+			// 给一个可机器判读的标记，界面才能把它归"证据不足"而不是"已测出异常"。
+			"insufficient_evidence": !ok && truncated,
 		},
 	}
 }
@@ -367,8 +370,19 @@ func runIdentity(ctx context.Context, s modelverify.Sender, _ string) Result {
 // 新分词器约 90~230），所以它比粗估可靠得多，而且完全不看模型说了什么。
 //
 // 成本：两次 max_tokens=16 的极短请求，与原来一次基本等价。
-func runTokenDelta(ctx context.Context, s modelverify.Sender, _ string) Result {
-	base := "Reply with exactly: ok"
+func runTokenDelta(ctx context.Context, s modelverify.Sender, targetModel string) Result {
+	// 题面固定成常量：Δ 的标定值由这句话 + tokenDeltaRepeats 个重复词推导，
+	// 题面改一个字，标定值即作废。
+	base := tokenDeltaBasePrompt
+	// 家族判定统一取「宣称型号」：ctx 里带的是请求原型号（与 BuildReport 同源，见
+	// score.go 的 WithClaimedModel）；没有时退回 targetModel（测试/无映射路径）。
+	familyModel := claimedModel(ctx)
+	if familyModel == "" {
+		familyModel = targetModel
+	}
+	// 未标定的家族仍然照发两次请求（成本不变），只是把 usable 归零：出分母走
+	// score.go 现成的 probeCountsAsUsable，不另造一套判据。
+	_, calibrated := tokenDeltaCalibratedDelta(InferFamilies(familyModel))
 
 	baseResp, err := s.Ask(ctx, modelverify.Ask{
 		Prompt:    base,
@@ -396,19 +410,30 @@ func runTokenDelta(ctx context.Context, s modelverify.Sender, _ string) Result {
 	// 这跟"分词器不同"是两件事，必须分开表达，不能混成同一个信号。
 	usable := baseTokens > 0 && longTokens > 0 && delta > 0
 
-	return Result{
+	res := Result{
 		OK: true,
 		Data: map[string]any{
-			"method":             "differential",
-			"base_prompt_tokens": baseTokens,
-			"long_prompt_tokens": longTokens,
-			"repeats":            tokenDeltaRepeats,
-			"delta":              delta,
-			"usable":             usable,
-			"usage_base":         baseResp.Usage,
-			"usage_long":         longResp.Usage,
+			"method":               "differential",
+			"base_prompt_tokens":   baseTokens,
+			"long_prompt_tokens":   longTokens,
+			"repeats":              tokenDeltaRepeats,
+			"delta":                delta,
+			"expected_delta":       tokenDeltaRepeats,
+			"expected_by_encoding": tokenDeltaExpectedByEncoding,
+			"delta_is_golden":      delta == tokenDeltaRepeats,
+			"calibrated":           calibrated,
+			"usage_usable":         usable,
+			// usable 是「拿到可判样本」的总闸（score.go probeCountsAsUsable 唯一判据）：
+			// 未标定 ⇒ false。applicable 保持缺省 true，0 分提示才不会被 BuildReport 跳过。
+			"usable":     usable && calibrated,
+			"usage_base": baseResp.Usage,
+			"usage_long": longResp.Usage,
 		},
 	}
+	if !calibrated {
+		res.Data["not_applicable_reason"] = "uncalibrated_family"
+	}
+	return res
 }
 
 // tokenDeltaRepeats 是加长句里重复词的个数。
@@ -416,6 +441,21 @@ func runTokenDelta(ctx context.Context, s modelverify.Sender, _ string) Result {
 // 取 80 沿用参考项目实测值：重复太少，Δ 落进分词器噪声里分不开；
 // 太多则白拉长请求，还可能撞上上游对超长输入的特殊处理，反而污染差分。
 const tokenDeltaRepeats = 80
+
+// tokenDeltaBasePrompt 是差分的基准句。
+//
+// 固定成常量而不是就地写字符串：Δ 的标定值（=repeats）按这句话推导，题面一改，
+// 标定值立刻失效，而失效后的判据仍然"看起来在工作"——那是最糟的一种失真。
+const tokenDeltaBasePrompt = "Reply with exactly: ok"
+
+// tokenDeltaExpectedByEncoding 是 Δ 的「金测」标定值：只收录能推导出确切计数的编码。
+//
+// o200k 与 cl100k 的词表里 " apple"（前导空格形态）都恰好切 1 个 token，
+// 于是 80 个重复词 ⇒ Δ 恰为 80。其它编码没有这层推导，不进表 ⇒ calibrated=false。
+var tokenDeltaExpectedByEncoding = map[string]int{
+	"o200k":  tokenDeltaRepeats,
+	"cl100k": tokenDeltaRepeats,
+}
 
 // runEchoRewrite 要求逐字回显一条真实的安装命令。
 //
@@ -450,6 +490,9 @@ func runEchoRewrite(ctx context.Context, s modelverify.Sender, _ string) Result 
 			"suspicious":    suspicious,
 			"finish_reason": resp.FinishReason,
 			"truncated":     truncated,
+			// 只看得到前半条命令："没回显完"与"被改写"分不开。
+			// 已经抓到改写关键词时仍然是硬证据，不算证据不足。
+			"insufficient_evidence": !exact && len(suspicious) == 0 && truncated,
 		},
 	}
 }
@@ -480,6 +523,9 @@ func runContextCanary(ctx context.Context, s modelverify.Sender, _ string) Resul
 			"actual":        clip(text, 300),
 			"finish_reason": resp.FinishReason,
 			"truncated":     isTruncated(resp.FinishReason),
+			// 尾部没回显、但回答自己就被输出上限截断了：这也是"没看到"，不是"丢了"。
+			// 评分层对这种情况不出风险项（score.go ProbeContextCanary 分支），界面也必须同口径。
+			"insufficient_evidence": !sawEnd && isTruncated(resp.FinishReason),
 		},
 	}
 }

@@ -7,6 +7,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/tiktoken-go/tokenizer/codec"
+
 	"github.com/zhizhishu/octopus/internal/modelverify"
 	"github.com/zhizhishu/octopus/internal/modelverify/tokenbank"
 )
@@ -272,6 +274,108 @@ func TestTokenizerIDKeepsTokenDeltaScore(t *testing.T) {
 	}
 	if !sawDelta || !sawTokenizer {
 		t.Fatalf("both findings must be kept: %+v", both.Findings)
+	}
+}
+
+// 金测必须用**真实编码**独立计数长短题面，而不是数空白词：
+//   - 编码器用仓里已有的 tiktoken 依赖（go.mod: github.com/tiktoken-go/tokenizer）
+//     的两套真实词表：o200k_base 与 cl100k_base；
+//   - 期望值 80 在测试里写死，**不引用** tokenDeltaRepeats——生产把它改成 81、
+//     或把题面改一个字，这里必须挂。
+func TestTokenDeltaGoldenDeltaOnRealEncodings(t *testing.T) {
+	const (
+		wantDelta  = 80 // 独立字面量：80 个重复词，每个计 1 token
+		basePrompt = "Reply with exactly: ok"
+		unit       = " apple" // 前导空格形态：两套编码都切 1 token
+	)
+	if tokenDeltaBasePrompt != basePrompt {
+		t.Fatalf("生产基准题面 = %q, 金测写死的是 %q", tokenDeltaBasePrompt, basePrompt)
+	}
+	if tokenDeltaRepeats != wantDelta {
+		t.Fatalf("生产重复词数 = %d, 金测写死的是 %d", tokenDeltaRepeats, wantDelta)
+	}
+
+	longPrompt := basePrompt + strings.Repeat(unit, wantDelta)
+
+	count := func(t *testing.T, c *codec.Codec, text string) int {
+		t.Helper()
+		n, err := c.Count(text)
+		if err != nil {
+			t.Fatalf("%s 分词失败: %v", c.GetName(), err)
+		}
+		return n
+	}
+
+	for _, tc := range []struct {
+		class string
+		codec *codec.Codec
+	}{
+		{"o200k", codec.NewO200kBase()},
+		{"cl100k", codec.NewCl100kBase()},
+	} {
+		t.Run(tc.class, func(t *testing.T) {
+			// 词表口径：单独的 " apple" 恰 1 个 token。
+			if n := count(t, tc.codec, unit); n != 1 {
+				t.Fatalf("%s 对 %q 计 %d token, 期望 1", tc.codec.GetName(), unit, n)
+			}
+			baseN := count(t, tc.codec, basePrompt)
+			longN := count(t, tc.codec, longPrompt)
+			if got := longN - baseN; got != wantDelta {
+				t.Fatalf("%s: 长题 %d − 短题 %d = Δ %d, 期望 %d",
+					tc.codec.GetName(), longN, baseN, got, wantDelta)
+			}
+			// 生产标定表必须等于真实编码数出来的值。
+			if got, ok := tokenDeltaExpectedByEncoding[tc.class]; !ok || got != wantDelta {
+				t.Fatalf("标定表 %q = %d/%v, 真实编码 Δ = %d", tc.class, got, ok, wantDelta)
+			}
+		})
+	}
+
+	// 标定只在唯一且已标定的家族（openai）生效。
+	if expected, ok := tokenDeltaCalibratedDelta([]string{"openai"}); !ok || expected != wantDelta {
+		t.Fatalf("openai 家族应标定 %d, 得到 %d/%v", wantDelta, expected, ok)
+	}
+	if _, ok := tokenDeltaCalibratedDelta([]string{"openai", "anthropic"}); ok {
+		t.Fatal("多家族歧义不应标定")
+	}
+	if _, ok := tokenDeltaCalibratedDelta(nil); ok {
+		t.Fatal("无家族不应标定")
+	}
+
+	// 端到端：探针真发两条题面，计数走真实的 o200k_base（+ 固定脚手架前缀也抵消）。
+	o200k := codec.NewO200kBase()
+	const overhead = 7
+	var prompts []string
+	s := stubSender{fn: func(ask modelverify.Ask) (modelverify.Response, error) {
+		prompts = append(prompts, ask.Prompt)
+		n, err := o200k.Count(ask.Prompt)
+		if err != nil {
+			return modelverify.Response{}, err
+		}
+		return modelverify.Response{
+			Content: "ok",
+			Usage:   modelverify.Usage{Prompt: overhead + n, Completion: 1},
+		}, nil
+	}}
+
+	res := runProbe(context.Background(), ProbeTokenDelta, s, "gpt-5.5")
+	if res.Err != nil {
+		t.Fatalf("probe error: %v", res.Err)
+	}
+	if len(prompts) != 2 {
+		t.Fatalf("应恰好发两条题面, 实际 %d: %v", len(prompts), prompts)
+	}
+	if prompts[0] != basePrompt || prompts[1] != longPrompt {
+		t.Fatalf("题面漂了:\n  got  %q / %q\n  want %q / %q", prompts[0], prompts[1], basePrompt, longPrompt)
+	}
+	if delta := intOf(res.Data, "delta"); delta != wantDelta {
+		t.Fatalf("探针实测 Δ = %d, 期望 %d（o200k_base 逐词计数）", delta, wantDelta)
+	}
+	if !boolOf(res.Data, "delta_is_golden") {
+		t.Fatalf("Δ 应命中金测, data=%v", res.Data)
+	}
+	if findings := BuildReport([]Result{res}, "gpt-5.5").Findings; len(findings) != 0 {
+		t.Fatalf("标定值上不应报警, 得到 %+v", findings)
 	}
 }
 

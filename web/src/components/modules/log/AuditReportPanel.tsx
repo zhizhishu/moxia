@@ -79,15 +79,52 @@ function severityTextStyle(severity: string | undefined): string {
     }
 }
 
-/** 单条原始观测：probe_id + 成功/失败标记，data 可展开逐键看。 */
-function ResultRow({ result }: { result: AuditReportResult }) {
+/** 单条原始观测的展示态：三态分开，不再拿 ok 一个布尔包打天下。 */
+export type AuditResultState = 'failed' | 'skipped' | 'insufficient' | 'flagged' | 'ok';
+
+/**
+ * 把一条原始观测归到五档展示态。
+ *
+ * - failed：执行失败——探针自己报错（有 error 字段）。
+ * - skipped：该探针对本型号不适用（applicable=false / 未标定）。
+ * - insufficient：证据不足——跑完了但样本不可分析（analyzable=false，如 glitch
+ *   回复无法解析）、没拿到用量（usable=false）、或后端标了 insufficient_evidence。
+ * - flagged：测出异常——后端真出了计分风险项，那才是真信号。注意 ok=true 也可能
+ *   落这一档：探针跑通、但结论对不上（已标定的 token_delta Δ 偏离 80）时，
+ *   后端会给正分 finding，不能因为 ok=true 就显绿。
+ * - insufficient 的另一半：ok=false 但后端没出风险项（如长上下文尾部未回显、
+ *   而回答自己就被输出上限截断）——我们没看到结论，不是看到了问题。
+ * - ok：其余。
+ */
+export function auditResultState(
+    result: AuditReportResult,
+    opts?: { hasAnomalyFinding?: boolean }
+): AuditResultState {
+    const data = result.data ?? {};
+    if (result.error) return 'failed';
+    if (data.applicable === false || data.not_applicable_reason !== undefined) return 'skipped';
+    if (data.analyzable === false || data.usable === false || data.insufficient_evidence === true) {
+        return 'insufficient';
+    }
+    if (result.ok === true) {
+        // ok 不等于可判：“测了、跑通了，但结论对不上”（如已标定的 token_delta Δ 偏离 80）
+        // 后端会给一条正分 finding，这一行就不能显绿色。先查风险项，再谈 ok。
+        return opts?.hasAnomalyFinding === true ? 'flagged' : 'ok';
+    }
+    // ok=false：只有后端自己真出了计分风险项才算「测出异常」。
+    // 后端都没出风险项（长上下文尾部未回显但回答自己被截断）→ 证据不足。
+    return opts?.hasAnomalyFinding === true ? 'flagged' : 'insufficient';
+}
+
+/** 单条原始观测：probe_id + 状态标记，data 可展开逐键看。 */
+function ResultRow({ result, hasAnomalyFinding }: { result: AuditReportResult; hasAnomalyFinding?: boolean }) {
     const t = useTranslations('log.card');
     const [showData, setShowData] = useState(false);
     const dataRows = useMemo(
         () => Object.entries(result.data ?? {}).filter(([, value]) => value !== undefined),
         [result.data]
     );
-    const ok = result.ok === true;
+    const state = auditResultState(result, { hasAnomalyFinding });
 
     return (
         <li className="min-w-0">
@@ -98,10 +135,22 @@ function ResultRow({ result }: { result: AuditReportResult }) {
                 <span
                     className={cn(
                         'shrink-0 font-medium',
-                        ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'
+                        state === 'failed' || state === 'flagged'
+                            ? 'text-amber-600 dark:text-amber-400'
+                            : state === 'ok'
+                              ? 'text-emerald-600 dark:text-emerald-400'
+                              : 'text-muted-foreground'
                     )}
                 >
-                    {ok ? t('auditReportResultOk') : t('auditReportResultFail')}
+                    {state === 'failed'
+                        ? t('auditReportResultFail')
+                        : state === 'skipped'
+                          ? t('auditReportResultSkipped')
+                          : state === 'insufficient'
+                            ? t('auditReportResultInsufficient')
+                            : state === 'flagged'
+                              ? t('auditReportResultFlagged')
+                              : t('auditReportResultOk')}
                 </span>
                 {dataRows.length > 0 && (
                     <button
@@ -156,17 +205,26 @@ function FindingRow({ finding }: { finding: AuditReportFinding }) {
         [finding.evidence]
     );
     const severity = finding.severity?.trim().toLowerCase();
+    // not_applicable = 未标定/歧义，只作提示：不给档位色、不显示分数，免得被读成结论。
+    const notApplicable = finding.status === 'not_applicable';
+    const styleSeverity = notApplicable ? undefined : severity;
 
     return (
-        <li className={cn('rounded-lg border px-2.5 py-2', findingStyle(severity))}>
+        <li className={cn('rounded-lg border px-2.5 py-2', findingStyle(styleSeverity))}>
             <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
                 <span className="min-w-0 text-xs leading-5 text-foreground">{finding.title ?? finding.probe ?? ''}</span>
-                {severity && (
-                    <span className={cn('shrink-0 text-[11px] font-medium uppercase', severityTextStyle(severity))}>
-                        {severity}
+                {notApplicable ? (
+                    <span className="shrink-0 text-[11px] font-medium text-muted-foreground">
+                        {t('auditReportResultSkipped')}
                     </span>
+                ) : (
+                    severity && (
+                        <span className={cn('shrink-0 text-[11px] font-medium uppercase', severityTextStyle(severity))}>
+                            {severity}
+                        </span>
+                    )
                 )}
-                {typeof finding.score === 'number' && (
+                {typeof finding.score === 'number' && !notApplicable && (
                     <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
                         {t('auditScore')} {finding.score}
                     </span>
@@ -303,7 +361,17 @@ export function AuditReportPanel({ report, defaultOpen = false }: { report?: str
                             {showResults && (
                                 <ul className="mt-1.5 space-y-1.5">
                                     {results.map((result, index) => (
-                                        <ResultRow key={`${result.probe_id ?? 'result'}-${index}`} result={result} />
+                                        <ResultRow
+                                            key={`${result.probe_id ?? 'result'}-${index}`}
+                                            result={result}
+                                            // 后端自己出了计分风险项（且不是不适用提示）才算「测出异常」。
+                                            hasAnomalyFinding={(findings ?? []).some(
+                                                (f) =>
+                                                    f.probe === result.probe_id &&
+                                                    (f.score ?? 0) > 0 &&
+                                                    f.status !== 'not_applicable'
+                                            )}
+                                        />
                                     ))}
                                 </ul>
                             )}

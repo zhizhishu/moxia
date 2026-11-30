@@ -143,7 +143,7 @@ const PROBES: ProbeMeta[] = [
     // 这比「自报身份」难改，但同样只是线索（提示词可以被删掉再重写）。
     { id: 'system_prompt', name: '复述系统提示词', hint: '1次', desc: '让模型复述它收到的系统提示词，看里面有没有别家平台的字样', icon: ScrollText },
     { id: 'glitch', name: '生僻词反应', hint: '仅参考', desc: '看生僻词反应像哪家，只作参考', icon: Binary },
-    { id: 'token_delta', name: '用量虚报', hint: '2次', desc: '核对上游自报的输入用量是否虚高', icon: Radar },
+    { id: 'token_delta', name: '用量虚报', hint: '2次', desc: '输入用量差分，仅对已标定家族有效', icon: Radar },
     { id: 'echo_rewrite', name: '回复改写', hint: '1次', desc: '检查指定文本是否被原样回传', icon: Repeat2 },
     { id: 'context_canary', name: '长内容截断', hint: '1次', desc: '确认长上下文尾部标记未被截断', icon: TextQuote },
     { id: 'signature', name: 'Claude 签名', hint: '仅Claude', desc: '检查思考块是否附带可验证签名', icon: Signature },
@@ -230,13 +230,7 @@ function rowFromResult(meta: ProbeMeta, report: ModelAuditResponse, t: (key: str
     const probeError = (report.report.errors ?? []).find((item) => item.probe === meta.id);
     const data = asRecord(result?.data);
 
-    if (data.applicable === false) {
-        return { meta, tone: 'skip', status: t('statusNotApplicable'), result, findings: [], reason: rowReason(data) };
-    }
-    // 适用性未知（如身份/签名拿不到证据）：后端标 insufficient_evidence → 不进 pass/warn，只报证据不足。
-    if (data.insufficient_evidence === true) {
-        return { meta, tone: 'info', status: t('statusInsufficient'), result, findings: [], reason: rowReason(data), insufficient: true };
-    }
+    // 执行失败优先：探针报错/带 error 既不是「不适用」也不是「没查清」，三个口径分开。
     if (probeError || result?.error) {
         return {
             meta,
@@ -245,6 +239,18 @@ function rowFromResult(meta: ProbeMeta, report: ModelAuditResponse, t: (key: str
             result,
             findings,
         };
+    }
+    // 不适用：0 分提示照旧带在 findings 里（正文靠 evidencePairs 展开），只是不标绿、不计待复核。
+    if (data.applicable === false) {
+        return { meta, tone: 'skip', status: t('statusNotApplicable'), result, findings, reason: rowReason(data) };
+    }
+    // 未标定家族的 token_delta：后端给 0 分 Status=not_applicable，同样只提示、不计待复核。
+    if (findings.some((item) => item.status === 'not_applicable')) {
+        return { meta, tone: 'skip', status: t('statusNotApplicable'), result, findings, reason: rowReason(data) };
+    }
+    // 适用性未知（如身份/签名拿不到证据）：后端标 insufficient_evidence → 不进 pass/warn，只报证据不足。
+    if (data.insufficient_evidence === true) {
+        return { meta, tone: 'info', status: t('statusInsufficient'), result, findings, reason: rowReason(data), insufficient: true };
     }
     // 分词器识别只作参考（照抄 lm-detector）：后端 0 分，这里也不进「待复核」。
     if (meta.id === 'tokenizer_id' && result?.ok) {
@@ -275,6 +281,10 @@ function rowFromResult(meta: ProbeMeta, report: ModelAuditResponse, t: (key: str
     }
     if (meta.id === 'glitch' && result?.ok) {
         return { meta, tone: 'info', status: '结构可解析', result, findings };
+    }
+    // 工具没拿到样本（后端 usable=false，如上游没报输入用量）：证据不足，不能落到下面的 pass。
+    if (result?.ok && data.usable === false) {
+        return { meta, tone: 'info', status: t('statusInsufficient'), result, findings, reason: rowReason(data), insufficient: true };
     }
     if (result?.ok) {
         return { meta, tone: 'pass', status: '未见异常', result, findings };

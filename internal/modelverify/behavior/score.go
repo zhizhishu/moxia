@@ -1,6 +1,7 @@
 package behavior
 
 import (
+	"context"
 	"fmt"
 	"strings"
 )
@@ -50,6 +51,12 @@ const (
 // minUsableProbes 是判定"证据是否充分"所需的最少跑通探针数。
 const minUsableProbes = 3
 
+// findingStatusNotApplicable 表示「这条只作提示」：既不是风险，也不算已回答。
+//
+// 用它而不是 applicable=false：后者会让 BuildReport 在追加 findings 之前就 continue，
+// 0 分提示会被丢。出分母则由探针写 Data["usable"]=false 承担（喂 probeCountsAsUsable）。
+const findingStatusNotApplicable = "not_applicable"
+
 // Finding 是一条风险项。
 type Finding struct {
 	Probe          ProbeID
@@ -58,6 +65,9 @@ type Finding struct {
 	Title          string
 	Evidence       map[string]any
 	Recommendation string
+	// Status 为空 = 可判（沿旧逻辑）；findingStatusNotApplicable = 未标定/歧义，
+	// 仅提示、0 分、不计入待复核（plain.go CountScoredFindings 只数 Score>0）。
+	Status string
 }
 
 // ProbeError 记录一个跑不动（或跑出异常）的探针。
@@ -119,7 +129,11 @@ func BuildReport(results []Result, requestedModel string) Report {
 			// 「全部查过没问题」。结果仍保留在 Results 里供展示。
 			continue
 		}
-		if probeCountsTowardVerdict(res) {
+		// 分母只认 probeCountsTowardVerdictFor（= probeCountsAsUsable + 家族校验）。
+		// token_delta 未标定 ⇒ 探针写 usable=false ⇒ 自动出分母；老差分结果（usable=true）
+		// 重放到未标定家族时也会在这里被家族校验拦掉，否则两条有效样本能被误凑成三条。
+		// applicable 保持 true，所以下面这行 append 照样把 0 分 Status=not_applicable 的提示挂进报告。
+		if probeCountsTowardVerdictFor(res, report.RequestedFamilies) {
 			usable++
 		}
 		report.Findings = append(report.Findings, findingsFor(res, report.RequestedModel, report.RequestedFamilies)...)
@@ -306,6 +320,32 @@ func probeCountsTowardVerdict(res Result) bool {
 	return probeCountsAsUsable(res) && !referenceOnlyProbe(res.ProbeID)
 }
 
+// probeCountsTowardVerdictFor 是「进 verdict 分母」的**最终判据**：在
+// probeCountsTowardVerdict 之上再叠加一层与请求家族相关的校验。
+//
+// 为什么不能只用上面那个：旧版本产出的差分结果只写 usable=true，没有 calibrated 键。
+// 把它们重放到未标定家族时，探针层写的 usable 仍是 true，于是「两条真跑通 + 一条根本
+// 没标定过的样本」会凑够 minUsableProbes=3，一条什么都没查清的审计对外显示成
+// 「全部查过没问题」。
+//
+// 评分（BuildReport）与界面文案（view.go ToView）必须**都**走这个函数。
+func probeCountsTowardVerdictFor(res Result, requestedFamilies []string) bool {
+	if !probeCountsTowardVerdict(res) {
+		return false
+	}
+	return tokenDeltaSampleCounts(res, requestedFamilies)
+}
+
+// tokenDeltaSampleCounts 家族相关的样本校验：只有差分口径的 token_delta 需要它。
+// 旧粗估口径（无 method 字段）与家族无关，保持原样。
+func tokenDeltaSampleCounts(res Result, requestedFamilies []string) bool {
+	if res.ProbeID != ProbeTokenDelta || stringOf(res.Data, "method") != "differential" {
+		return true
+	}
+	_, calibrated := tokenDeltaCalibratedDelta(requestedFamilies)
+	return calibrated
+}
+
 // probeCountsAsUsable 是「这条探针算不算真正拿到了可判读样本」的**唯一判据**。
 //
 // 评分（score.go）和文案（view.go）都必须用它，不能各写一遍：两套口径分裂会出现
@@ -486,9 +526,9 @@ func findingsFor(res Result, requestedModel string, requestedFamilies []string) 
 		// 差分法产出的数据优先：它把脚手架前缀减掉了，Δ 直接反映分词器口径，
 		// 所以即便数值很小也可能是有意义的信号，判据与粗估完全不同。
 		if stringOf(res.Data, "method") == "differential" {
-			return tokenDeltaDifferentialFinding(res)
+			return tokenDeltaDifferentialFinding(res, requestedFamilies)
 		}
-		// 兼容旧的粗估口径（历史结果重放时仍会走到这里）。
+		// 兼容旧的粗估口径（历史结果重放时仍会走到这里）；阈值与这条分支一律保留。
 		delta := intOf(res.Data, "delta")
 		if delta <= tokenDeltaThreshold {
 			return nil
@@ -505,40 +545,36 @@ func findingsFor(res Result, requestedModel string, requestedFamilies []string) 
 
 // tokenDeltaDifferentialFinding 判读差分法的结果。
 //
-// 三条边界，都是为了不把"测不出来"说成"测出问题"：
-//   - usable=false（两次输入 token 相同、或上游没报）→ 不可判，不产生 finding。
-//     这不是证据，是工具没拿到样本。
-//   - Δ 落在已知分词器区间内 → 无异常。落区间不能说"确认官方"，只能说"没矛盾"。
-//   - Δ 落在区间外 → 分词器口径与宣称型号不符，这是行为证据。
+// 只有「请求家族唯一且已标定」时才有区间可谈：o200k/cl100k 对 " apple" 各计
+// 1 token，标定值 = tokenDeltaRepeats（80）。其余两情形都不是证据：
+//   - 未标定 / 家族歧义 → 0 分 Status=not_applicable（保留提示，不计分、不进分母）；
+//   - 已标定但上游没报用量（usable=false）→ 证据不足，不出 finding，分母同样不计。
 //
-// 区间取自参考项目实测：老分词器约 [45,140]，新分词器约 [90,230]。
-// 因为两段有重叠（90~140 属两者皆可），只要落进任一段就算无异常。
-func tokenDeltaDifferentialFinding(res Result) []Finding {
+// 区间不是从实测拍的，而是从前置空格形态逐字推导出来的：偏离 1 个 token 就是
+// 换了分词器（或多/少计了重复词），所以判据是相等，不是宽容区间。
+func tokenDeltaDifferentialFinding(res Result, requestedFamilies []string) []Finding {
+	expected, calibrated := tokenDeltaCalibratedDelta(requestedFamilies)
+	if !calibrated {
+		return []Finding{{
+			Probe: ProbeTokenDelta, Severity: SeverityLow, Score: 0,
+			Status:         findingStatusNotApplicable,
+			Title:          "输入用量差分未标定，不参与判定",
+			Evidence:       res.Data,
+			Recommendation: "Δ 区间目前只对已标定的 OpenAI 文本型号族成立（期望 Δ=80）；其它家族需先标定再复核。",
+		}}
+	}
 	if !boolOf(res.Data, "usable") {
 		return nil
 	}
 	delta := intOf(res.Data, "delta")
-
-	// 80 个重复词的成本上界；超出说明上游在这串词上的计数异常高，
-	// 无论用哪种分词器都解释不了。
-	const (
-		deltaLegacyMin = 45
-		deltaLegacyMax = 140
-		deltaNewMin    = 90
-		deltaNewMax    = 230
-	)
-	inLegacy := delta >= deltaLegacyMin && delta <= deltaLegacyMax
-	inNew := delta >= deltaNewMin && delta <= deltaNewMax
-	if inLegacy || inNew {
+	if delta == expected {
 		return nil
 	}
 
-	// 低于下界：可能上游根本没把重复词计入（截断输入），或报了假 usage。
-	// 高于上界：可能前面塞了内容，或分词器完全不同。
-	title := "输入 token 差分与宣称型号的分词器不符"
-	rec := "疑似分词器口径与宣称型号不一致。单次结果不足以定性，建议结合其它探针与多次采样复核。"
-	if delta < deltaLegacyMin {
-		title = "输入 token 差分偏低，重复内容疑似未被计入"
+	title := "输入 token 差分高于标定值，与宣称型号的分词器不符"
+	rec := "标定值：o200k/cl100k 对 80 个 \" apple\" 各计 1 token，期望 Δ=80。建议结合其它探针与多次采样复核。"
+	if delta < expected {
+		title = "输入 token 差分低于标定值，重复内容疑似未被计入"
 		rec = "上游可能截断了输入，或自报的输入 token 不是实数。建议重测并比对该渠道的其它长输入样本。"
 	}
 
@@ -548,6 +584,36 @@ func tokenDeltaDifferentialFinding(res Result) []Finding {
 		Evidence:       res.Data,
 		Recommendation: rec,
 	}}
+}
+
+// tokenDeltaCalibration 只列推导得出确切 Δ 的家族：o200k 与 cl100k 对 " apple"
+// 同为 1 token ⇒ 标定值一致为 80。其它家族未标定 ⇒ 只提示（Status=not_applicable），
+// 不进判定；不能用 applicable=false，否则 BuildReport 会提前 continue 丢掉提示。
+var tokenDeltaCalibration = map[string]int{"openai": tokenDeltaRepeats}
+
+func tokenDeltaCalibratedDelta(families []string) (int, bool) {
+	if len(families) != 1 { // 无家族 / 多家族 = 歧义，选不出唯一区间
+		return 0, false
+	}
+	expected, ok := tokenDeltaCalibration[families[0]]
+	return expected, ok
+}
+
+// claimedModelKey 把「用户宣称的型号」（映射前）带进探针。
+//
+// 家族判定只能有一个来源：BuildReport 用的原型号（modelName / res.Model）。
+// 探针拿到的 targetModel 是**映射后**的上游型号，跨家族映射时两边会错位
+// （宣称 gpt-4o、渠道映射到 qwen ⇒ 探针说未标定、评分按 openai 判 80）。
+type claimedModelKey struct{}
+
+// WithClaimedModel 把请求原型号放进 ctx，供需要家族判定的探针使用。
+func WithClaimedModel(ctx context.Context, model string) context.Context {
+	return context.WithValue(ctx, claimedModelKey{}, model)
+}
+
+func claimedModel(ctx context.Context) string {
+	v, _ := ctx.Value(claimedModelKey{}).(string)
+	return v
 }
 
 // tokenDeltaThreshold 是**旧粗估口径**的告警阈值。

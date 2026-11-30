@@ -68,9 +68,17 @@ test('plain 的四段人话文案字段名前后端一致', () => {
 test('findings 的元素字段名与 Go ViewFinding 一致', () => {
     const src = readFileSync(GO_VIEW, 'utf8');
     const goTags = goJSONTags(src, 'ViewFinding');
-    for (const field of ['probe', 'severity', 'score', 'title', 'evidence', 'recommendation']) {
+    // status 是可选提示位（omitempty）：缺省 = 可判，not_applicable = 未标定/歧义只作提示。
+    for (const field of ['probe', 'severity', 'score', 'title', 'evidence', 'recommendation', 'status']) {
         assert.ok(goTags.includes(field), `Go ViewFinding 没有 json tag "${field}"`);
     }
+
+    // 面板的独立类型声明也必须跟着走：它不 import 接口，字段名写错不会报错。
+    const ts = readFileSync(path.resolve(__dirname, '../src/components/modules/log/audit-report.ts'), 'utf8');
+    const start = ts.indexOf('interface AuditReportFinding {');
+    assert.ok(start >= 0, '前端缺少 AuditReportFinding 接口');
+    const body = ts.slice(start, ts.indexOf('\n}', start));
+    assert.match(body, /\bstatus\?:/, '前端 AuditReportFinding 缺少字段 status');
 });
 
 test('errors 的元素是 {probe,error}，不是 probe_id/message', () => {
@@ -191,4 +199,32 @@ test('字段缺失的报告不抛异常（老版本数据）', () => {
     assert.equal(parsed.verdict, 'low');
     assert.equal(parsed.findings, undefined);
     assert.equal(parsed.plain, undefined);
+});
+
+test('not_applicable 提示可读，旧报告的 finding 没有 status 也不受影响', () => {
+    // 新增提示位必须沿旧逻辑：没有 status 的报告仍旧按“可判”渲染。
+    const legacy = parseAuditReport(
+        JSON.stringify({ verdict: 'low', findings: [{ probe: 'token_delta', score: 0, title: '旧提示' }] })
+    );
+    assert.ok(legacy);
+    assert.equal(legacy.findings[0].status, undefined);
+
+    const withStatus = parseAuditReport(
+        JSON.stringify({
+            verdict: 'unknown',
+            findings: [
+                {
+                    probe: 'token_delta',
+                    severity: 'low',
+                    score: 0,
+                    title: '输入用量差分未标定，不参与判定',
+                    status: 'not_applicable',
+                },
+            ],
+        })
+    );
+    assert.ok(withStatus);
+    assert.equal(withStatus.findings[0].status, 'not_applicable');
+    // 提示正文不能丢：前端靠 title/recommendation 展示“为什么这行是灰的”。
+    assert.match(withStatus.findings[0].title, /未标定/);
 });

@@ -553,7 +553,8 @@ type ModelAuditJobSummary struct {
 	PlainHeadline string `json:"plain_headline,omitempty"`
 	// PlainSummary 单模型时的一句话摘要。
 	PlainSummary string `json:"plain_summary,omitempty"`
-	// VerdictCounts 批量任务各档计数：none/low/medium/high/unknown/failed。
+	// VerdictCounts 批量任务各档计数：none/low/medium/high/unknown/failed/skipped。
+	// skipped 是取消留下的行，与 failed（真失败）分开口径，不参与"有问题"判定。
 	VerdictCounts map[string]int `json:"verdict_counts,omitempty"`
 	// ReportAt 最新一条结果的完成时间（ISO）。
 	ReportAt *time.Time `json:"report_at,omitempty"`
@@ -662,8 +663,13 @@ func ModelAuditJobListSummaries(ctx context.Context, limit int) ([]ModelAuditJob
 						key = "unknown"
 					}
 					counts[key]++
-				case model.AuditResultFailed, model.AuditResultSkipped:
+				case model.AuditResultFailed:
 					counts["failed"]++
+				case model.AuditResultSkipped:
+					// 取消产生的 skipped 不是"没测成"：那是用户（或取消信号）主动停下，
+					// 其中不少是一次都没发出去的待跑行。算进 failed 会把"取消"读成"执行失败"，
+					// 进而在列表里把整条任务标成"有问题"。
+					counts["skipped"]++
 				}
 			}
 			if r.FinishedAt != nil && (latest == nil || r.FinishedAt.After(*latest)) {
