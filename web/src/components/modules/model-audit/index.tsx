@@ -63,9 +63,15 @@ import { PelicanTest } from './PelicanTest';
 import {
     ACTIVE_PROBE_IDS,
     autoBaselineFor,
+    differentialCalibrated,
+    evidenceKeyLabel,
+    evidenceValueText,
     groupModelsByProbes,
     isActiveJob,
     isActiveProbe,
+    isDifferentialResult,
+    probeReasonLabel,
+    probeShortLabel,
     requestsFor,
     stripRetiredProbes,
     totalRequests,
@@ -120,7 +126,9 @@ import { BackgroundAuditPanel } from './BackgroundAuditPanel';
 
 const PROBES: ProbeMeta[] = [
     { id: 'liveness', name: '连通', hint: '1次', desc: '看渠道能不能正常回话', icon: Wifi },
-    { id: 'token_delta', name: '用量虚报', hint: '2次', desc: '输入用量差分，仅对已标定家族有效', icon: Radar },
+    // 名字直接读 v6 的短名表：两处各写一遍就会漂（这一行以前叫「用量虚报」，
+    // 而任务卡片、后端文档都叫「用量差分」）。desc 只说它查什么，不下结论。
+    { id: 'token_delta', name: probeShortLabel('token_delta'), hint: '2次', desc: '输入用量差分，仅对已标定家族有效', icon: Radar },
     // 随机数指纹：要发三道题、每题几百个整数，是整套检测里最贵的一条，
     // 所以单独标"高开销"，让用户在勾选前就知道代价。
     { id: 'fingerprint', name: '模型指纹', hint: '3次', desc: '按取值习惯比对参考库，看最像谁', icon: Dices },
@@ -135,7 +143,7 @@ type DisplayRow = {
     status: string;
     result?: AuditProbeResult;
     findings: AuditFinding[];
-    /** 不适用/证据不足等状态下后端给出的原因（用于行内展示）。 */
+    /** 不适用/证据不足时后端给的原因码（渲染时走 probeReasonLabel 翻人话，认不出的原样露出）。 */
     reason?: string;
     /** 证据不足（未认证）标记：headline 据此不再谎称“未见需要复核项”。 */
     insufficient?: boolean;
@@ -187,6 +195,11 @@ function rowFromResult(meta: ProbeMeta, view: AuditViewReport, t: (key: string) 
     if (data.applicable === false) {
         return { meta, tone: 'skip', status: t('statusNotApplicable'), result, findings, reason: rowReason(data) };
     }
+    // 差分的 calibrated=false：后端说这项对本家族不成立（旧报告可能只留下这个键）。
+    // 显式的不适用永远优先于下面的家族推断。
+    if (isDifferentialResult(result) && data.calibrated === false) {
+        return { meta, tone: 'skip', status: t('statusNotApplicable'), result, findings, reason: rowReason(data) };
+    }
     // 未标定家族的 token_delta：后端给 0 分 Status=not_applicable，同样只提示、不计待复核。
     if (findings.some((item) => item.status === 'not_applicable')) {
         return { meta, tone: 'skip', status: t('statusNotApplicable'), result, findings, reason: rowReason(data) };
@@ -211,9 +224,24 @@ function rowFromResult(meta: ProbeMeta, view: AuditViewReport, t: (key: string) 
         return { meta, tone: 'info', status: t('statusInsufficient'), result, findings, reason: rowReason(data), insufficient: true };
     }
     if (result?.ok) {
+        // 旧差分样本没有 calibrated 键：只能看报告里存下来的家族。非 OpenAI / 没记录 ⇒
+        // 这条样本什么都没证明，不能落到下面的 pass（后端重放时也把它踢出分母）。
+        if (isDifferentialResult(result) && !differentialCalibrated(data, view)) {
+            return {
+                meta,
+                tone: 'info',
+                status: t('statusInsufficient'),
+                result,
+                findings,
+                reason: rowReason(data) ?? 'uncalibrated_family',
+                insufficient: true,
+            };
+        }
         return { meta, tone: 'pass', status: '未见异常', result, findings };
     }
-    return { meta, tone: 'fail', status: '证据不足', result, findings };
+    // ok=false 但没有 error、也没有任何 finding：这次没拿到结论，不是“执行失败”。
+    // 归证据不足（tone=info），不计入 failCount，也不写成“执行未完成”。
+    return { meta, tone: 'info', status: t('statusInsufficient'), result, findings, reason: rowReason(data), insufficient: true };
 }
 
 function orderedRows(rows: DisplayRow[]): DisplayRow[] {
@@ -258,13 +286,13 @@ function evidencePairs(row: DisplayRow): Array<[string, string]> {
         pairs.push(['判定', finding.title]);
         if (finding.recommendation) pairs.push(['建议', finding.recommendation]);
         for (const [key, value] of Object.entries(finding.evidence ?? {})) {
-            pairs.push([key, typeof value === 'string' ? value : JSON.stringify(value)]);
+            pairs.push([evidenceKeyLabel(key), evidenceValueText(key, value)]);
         }
     }
     const data = asRecord(row.result?.data);
     for (const [key, value] of Object.entries(data)) {
         if (key === 'applicable') continue;
-        pairs.push([key, typeof value === 'string' ? value : JSON.stringify(value)]);
+        pairs.push([evidenceKeyLabel(key), evidenceValueText(key, value)]);
     }
     if (row.result?.error) pairs.push(['错误', sanitizeChannelTestError(row.result.error)]);
     if (pairs.length === 0) pairs.push(['备注', '本次没有可展开的证据字段。']);
@@ -1429,7 +1457,7 @@ export function ModelAudit() {
                                             <Icon className="size-4 shrink-0 text-muted-foreground" />
                                             <span className="min-w-0 flex-1">
                                                 <span className="block text-sm font-medium">{row.meta.name}</span>
-                                                <span className="block truncate text-xs text-muted-foreground">{row.reason || row.meta.desc}</span>
+                                                <span className="block truncate text-xs text-muted-foreground">{probeReasonLabel(row.reason) || row.meta.desc}</span>
                                             </span>
                                             <span className={cn(
                                                 'rounded-full px-2 py-0.5 text-[11px]',

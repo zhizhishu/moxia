@@ -689,7 +689,10 @@ test('insufficient-evidence rows show their reason and headline no longer claims
 
     const body = text(tree);
     assert.ok(body.includes('statusInsufficient'), 'row shows insufficient status');
-    assert.ok(body.includes('no_calibrated_profile'), 'reason shown (not_applicable_reason/reason alias)');
+    // 原因码翻成人话：已知的 no_calibrated_profile 不再把裸码甩给用户；
+    // 认不出的码仍按裸码露出（走默认回落，见下一个测试）。
+    assert.ok(body.includes('没有可比的标定样本'), 'reason shown in human words');
+    assert.equal(body.includes('no_calibrated_profile'), false, 'known reason code is not dumped raw');
     assert.ok(body.includes('headlineInsufficientTitle'), 'headline reports insufficient evidence');
     assert.equal(body.includes('未见需要复核的项'), false, 'headline must not claim a clean result');
     cleanup();
@@ -961,5 +964,138 @@ test('a stored report whose results contain null still renders the fingerprint c
     const v6 = load('src/components/modules/model-audit/v6.ts');
     assert.throws(() => readFingerprint({ results: dirtyResults }), '未经清洗的 results 就是白屏路径');
     assert.equal(readFingerprint(v6.stripRetiredProbes({ ...view })).decision, 'scorable');
+    cleanup();
+});
+
+/* ------------------------------------------------------------------ *
+ * 切片 3：用量差分的命名、原因文案、旧差分样本的中性口径
+ * ------------------------------------------------------------------ */
+
+// 报告页只从队列回看进入（openStoredReport 解析后端存的 JSON），所以这三条也走真入口。
+function openReport(page, view) {
+    let tree = page.render();
+    findElement(tree, (n) => n.type === 'button' && /^\s*任务/.test(text(n))).props.onClick();
+    tree = page.render();
+    mountQueueStub(tree, page);
+    page.queueView.onOpenReport({
+        id: 11, job_id: 1, log_id: 0, channel_id: 7, channel_name: 'c',
+        model: 'grok-4.7', upstream_model: '', status: 'done',
+        verdict: 'none', score: 0, finding_n: 0,
+        report: JSON.stringify(view), error_msg: '', duration_ms: 12,
+        created_at: new Date().toISOString(),
+    });
+    tree = page.render();
+    findElement(tree, (n) => n.type === 'button' && /^\s*检测\s*$/.test(text(n))).props.onClick();
+    return page.render();
+}
+
+const auditReport = (over = {}) => ({
+    verdict: 'none', score: 0, findings: [], errors: [], disclaimer: 'x',
+    requested_model: 'grok-4.7',
+    ...over,
+});
+
+test('用量差分：页面行与短名表用同一个名字', () => {
+    assert.equal(load('src/components/modules/model-audit/v6.ts').probeShortLabel('token_delta'), '用量差分');
+    const page = auditPage();
+    page.setChannels(grokChannel);
+    const cleanup = page.mount();
+    const body = text(openReport(page, auditReport({
+        family: 'xai',
+        results: [{ probe_id: 'token_delta', ok: true, data: { method: 'differential', calibrated: true, usable: true, delta: 80, expected_delta: 80 } }],
+    })));
+    assert.ok(body.includes('用量差分'), 'the row uses the shared short name');
+    assert.equal(body.includes('用量虚报'), false, 'the old over-reporting name is gone');
+    cleanup();
+});
+
+test('原因码：认识的翻人话，认不出的原样露出', () => {
+    const v6 = load('src/components/modules/model-audit/v6.ts');
+    assert.equal(v6.probeReasonLabel('uncalibrated_family'), '模型家族未标定，这项不参与判定');
+    assert.equal(v6.probeReasonLabel('no_calibrated_profile'), '没有可比的标定样本');
+    assert.equal(v6.probeReasonLabel('brand_new_code'), 'brand_new_code', '未知码原样露出（fallback）');
+    assert.equal(v6.probeReasonLabel(undefined), '');
+    // 常见证据键/值：认识的翻中文，认不出的原样。
+    assert.equal(v6.evidenceKeyLabel('expected_delta'), '标定用量差');
+    assert.equal(v6.evidenceKeyLabel('brand_new_key'), 'brand_new_key');
+    assert.equal(v6.evidenceValueText('calibrated', true), '是');
+    assert.equal(v6.evidenceValueText('reason', 'uncalibrated_family'), '模型家族未标定，这项不参与判定');
+    assert.equal(v6.evidenceValueText('delta', 80), '80');
+
+    const page = auditPage();
+    page.setChannels(grokChannel);
+    const cleanup = page.mount();
+    const body = text(openReport(page, auditReport({
+        verdict: 'unknown',
+        family: 'xai',
+        results: [{
+            probe_id: 'token_delta', ok: true,
+            data: { method: 'differential', calibrated: false, usable: false, not_applicable_reason: 'brand_new_code' },
+        }],
+    })));
+    assert.ok(body.includes('brand_new_code'), 'unknown reason code is shown as-is');
+    cleanup();
+});
+
+// 旧报告里的差分样本没有 calibrated 键，也没留下 not_applicable 提示：能证明什么
+// 全看报告里存下来的家族。非 OpenAI / 没记录 —— 中性，不显绿、不计失败数。
+test('旧差分样本在非 OpenAI 家族上显中性，裸 ok=false 不算失败数', () => {
+    const page = auditPage();
+    page.setChannels(grokChannel);
+    const cleanup = page.mount();
+    const body = text(openReport(page, auditReport({
+        family: 'xai',
+        results: [
+            { probe_id: 'token_delta', ok: true, data: { method: 'differential', usable: true, delta: 80, expected_delta: 80 } },
+            // 没 error、没 finding 的 ok=false：没拿到结果，不是执行失败。
+            { probe_id: 'liveness', ok: false },
+        ],
+    })));
+    assert.equal(body.includes('未见异常'), false, 'neither row may claim a clean pass');
+    assert.equal(body.includes('证据不足，部分检查未完成'), false, 'a bare ok=false is not counted as a failure');
+    assert.ok(body.includes('statusInsufficient'), 'both rows are neutral insufficient');
+    assert.ok(body.includes('模型家族未标定，这项不参与判定'), 'legacy differential says why it is not scored');
+    assert.ok(body.includes('headlineInsufficientTitle'), 'headline no longer claims a clean result');
+    cleanup();
+});
+
+// 家族明确是 OpenAI 的旧差分样本：确实是已标定口径，照旧能显绿。
+test('家族明确是 OpenAI 的旧差分样本照旧显绿（已知已标定）', () => {
+    const page = auditPage();
+    page.setChannels(grokChannel);
+    const cleanup = page.mount();
+    const body = text(openReport(page, auditReport({
+        requested_model: 'gpt-5.5',
+        family: 'openai',
+        results: [
+            { probe_id: 'token_delta', ok: true, data: { method: 'differential', usable: true, delta: 80, expected_delta: 80 } },
+            { probe_id: 'liveness', ok: true, data: {} },
+        ],
+    })));
+    assert.ok(body.includes('未见异常'), 'known calibrated family keeps the pass state');
+    assert.ok(body.includes('未见需要复核的项'), 'no insufficient rows -> clean headline stays');
+    cleanup();
+});
+
+// 当前口径不能被收紧成“永远不绿”：已标定的 finding 与真错误照旧各归其位。
+test('已标定的当前结论与真错误都保留原样', () => {
+    const page = auditPage();
+    page.setChannels(grokChannel);
+    const cleanup = page.mount();
+    const body = text(openReport(page, auditReport({
+        verdict: 'medium',
+        score: 25,
+        requested_model: 'gpt-5.5',
+        family: 'openai',
+        findings: [{ probe: 'token_delta', severity: 'medium', score: 25, title: '输入 token 差分低于标定值，重复内容疑似未被计入' }],
+        errors: [{ probe: 'fingerprint', error: '上游超时' }],
+        results: [
+            { probe_id: 'token_delta', ok: true, data: { method: 'differential', calibrated: true, usable: true, delta: 40, expected_delta: 80 } },
+            { probe_id: 'fingerprint', ok: false, error: '上游超时' },
+        ],
+    })));
+    assert.ok(body.includes('待复核'), 'a current calibrated finding still shows as review');
+    assert.ok(body.includes('执行未完成'), 'true errors still count as unfinished');
+    assert.ok(body.includes('发现 1 项需要复核'), 'stored findings still drive the headline count');
     cleanup();
 });

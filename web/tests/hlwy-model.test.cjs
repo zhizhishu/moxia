@@ -256,13 +256,32 @@ test('stored report reader keeps rejecting broken files, with a reason', () => {
     assert.deepEqual(hlwy.readStoredReport('   '), { ok: false, error: '这份报告是空的' });
     assert.equal(hlwy.readStoredReport('{oops').ok, false);
     assert.match(hlwy.readStoredReport('{oops').error, /解析失败/);
-    // 旧报告仍然要求 results：这是「能不能展示多探针结论」的门槛。
-    const legacy = hlwy.readStoredReport(JSON.stringify({ verdict: 'none' }));
-    assert.equal(legacy.ok, false);
-    assert.match(legacy.error, /不完整/);
+    // 更早期的旧报告根本没有 results 键（不是「有这个键但坏了」）：能打开，
+    // 补空数组；存下来的 verdict/summary 一律不动。
+    const legacy = hlwy.readStoredReport(JSON.stringify({ verdict: 'none', score: 0 }));
+    assert.equal(legacy.ok, true);
+    assert.equal(legacy.hlwy, false, '一份旧的多探针报告不是对照报告');
+    assert.deepEqual(legacy.view.results, [], 'absent results is filled in for the old page shell');
+    assert.equal(legacy.view.verdict, 'none', 'stored verdict is untouched');
+    // results 存在且是空数组：照旧可以打开。
     const legacyOk = hlwy.readStoredReport(JSON.stringify({ verdict: 'none', results: [] }));
     assert.equal(legacyOk.ok, true);
     assert.equal(legacyOk.hlwy, false);
+});
+
+test('stored report reader still rejects present-but-malformed results', () => {
+    // 「没有这个键」和「有这个键但不是数组」是两件事：后者是脏数据，不能补成空数组，
+    // 否则一份读不懂的报告会被伪装成「跑过但没结果」。
+    for (const results of ['x', 3, {}, null, true]) {
+        const read = hlwy.readStoredReport(JSON.stringify({ verdict: 'none', results }));
+        assert.equal(read.ok, false, JSON.stringify(results));
+        assert.match(read.error, /不完整/, JSON.stringify(results));
+    }
+    // hlwy 报告的 results 本来就不是展示依据：那边照旧补空数组（行为不变）。
+    const hlwyMalformed = hlwy.readStoredReport(JSON.stringify(reportFixture({ results: 'x' })));
+    assert.equal(hlwyMalformed.ok, true);
+    assert.equal(hlwyMalformed.hlwy, true);
+    assert.deepEqual(hlwyMalformed.view.results, []);
 });
 
 /* ------------------------------------------------------------------ *

@@ -82,6 +82,126 @@ function severityTextStyle(severity: string | undefined): string {
 /** 单条原始观测的展示态：三态分开，不再拿 ok 一个布尔包打天下。 */
 export type AuditResultState = 'failed' | 'skipped' | 'insufficient' | 'flagged' | 'ok';
 
+/* ---------------------------- 证据与原因的人话 ---------------------------- */
+
+/**
+ * 常见的证据键 → 中文名。
+ *
+ * 与 model-audit/v6.ts 的同名表一致：日志详情不为了这点文案把整个 v6 拖进来
+ * （理由同 lib/audit-retirement.ts 的头注释），两边由测试钉住同一批字符，
+ * 改文案时一起改。认不出的键原样露出——吞掉它会让证据面板看起来完整、其实缺项。
+ */
+const EVIDENCE_KEY_LABELS: Record<string, string> = {
+    method: '比对方式',
+    repeats: '重复词数',
+    base_prompt_tokens: '基准请求输入用量',
+    long_prompt_tokens: '加长请求输入用量',
+    delta: '实测用量差',
+    expected_delta: '标定用量差',
+    expected_by_encoding: '各编码的标定值',
+    delta_is_golden: '差值符合标定',
+    calibrated: '已标定',
+    usage_usable: '用量可用',
+    usable: '可判样本',
+    applicable: '适用',
+    not_applicable_reason: '不适用原因',
+    reason: '原因',
+    insufficient_evidence: '证据不足',
+    truncated: '输出被截断',
+    finish_reason: '结束原因',
+    expected: '期望回显',
+    actual: '实际回显',
+};
+
+/**
+ * 已知的「不适用 / 证据不足」原因码 → 人话。
+ *
+ * uncalibrated_family 来自 internal/modelverify/behavior/probe.go，
+ * no_calibrated_profile 是历史主动检测写过的同义原因。认不出的码原样返回：
+ * 把未知码硬翻成一句可能不对的中文，比露出裸码更糟。
+ */
+const PROBE_REASON_LABELS: Record<string, string> = {
+    uncalibrated_family: '模型家族未标定，这项不参与判定',
+    no_calibrated_profile: '没有可比的标定样本',
+};
+
+/** 证据键的中文名；认不出的键原样返回。 */
+export function evidenceLabel(key: string): string {
+    return EVIDENCE_KEY_LABELS[key] ?? key;
+}
+
+/** 原因码 → 人话；空值给空串（调用方据此不渲染那一行），认不出的码原样返回。 */
+export function auditReasonLabel(reason: unknown): string {
+    if (typeof reason !== 'string') return '';
+    const value = reason.trim();
+    if (value === '') return '';
+    return PROBE_REASON_LABELS[value] ?? value;
+}
+
+/** 证据值转字：布尔说人话、原因码翻已知的，其余原样（对象走 JSON）。 */
+export function auditEvidenceText(key: string, value: unknown): string {
+    if (value === null || value === undefined) return '—';
+    if (typeof value === 'boolean') return value ? '是' : '否';
+    if (typeof value === 'string') {
+        return key === 'reason' || key === 'not_applicable_reason' ? auditReasonLabel(value) : value;
+    }
+    if (typeof value === 'number') return String(value);
+    try {
+        return JSON.stringify(value);
+    } catch {
+        return String(value);
+    }
+}
+
+/* ---------------------------- 差分的标定口径 ---------------------------- */
+
+/** 差分 token_delta 的标定家族：与 model-audit/v6.ts、后端 tokenDeltaCalibration 同一口径。 */
+const DIFFERENTIAL_CALIBRATED_FAMILIES: readonly string[] = ['openai'];
+
+/** 一条观测的可选项：后端对应的风险项与报告里存下来的家族。 */
+export type AuditResultOpts = {
+    /** 后端真出了计分风险项（Score>0 且不是未标定提示）。 */
+    hasAnomalyFinding?: boolean;
+    /** 后端明确标了「不适用」的风险项（Status=not_applicable）；旧报告可能只有它，没有 data 标记。 */
+    hasNotApplicableFinding?: boolean;
+    /** 报告里存下来的主家族（Go 侧 view.go 的 family）。 */
+    family?: string;
+    /** 报告里存下来的家族列表（旧报告可能没有单值 family）。 */
+    families?: readonly string[];
+};
+
+/** 这条结果是不是差分口径的 token_delta（旧粗估口径没有 method，与家族无关）。 */
+function isDifferentialResult(result: AuditReportResult): boolean {
+    return result.probe_id === 'token_delta' && result.data?.method === 'differential';
+}
+
+/**
+ * 报告里存下来的家族：requested_families（后端标定用的就是它）优先，旧报告
+ * 没有这个键时才退回展示用的单值 family。
+ * 空串 = 没记录或记录有歧义（多家族）；这时不能拿型号名去猜（型号是别名）。
+ */
+function storedFamily(opts?: AuditResultOpts): string {
+    const families = opts?.families;
+    if (Array.isArray(families)) {
+        return families.length === 1 && typeof families[0] === 'string' ? families[0].trim().toLowerCase() : '';
+    }
+    const single = typeof opts?.family === 'string' ? opts.family.trim().toLowerCase() : '';
+    return single;
+}
+
+/**
+ * 一条差分结果算不算「已标定样本」。
+ *
+ * 新报告自己写 calibrated；旧报告没有这个键，只能看报告里存下来的家族：只有
+ * 明确是已标定家族（openai）才恢复绿色，非 OpenAI / 没记录 / 记录歧义一律按
+ * 未标定处理——历史重放时探针层的 usable 仍然是 true，照抄它就会把一条什么都
+ * 没标定的检测显示成「没问题」（后端 probeCountsTowardVerdictFor 也是这个口径）。
+ */
+function differentialCalibrated(data: Record<string, unknown>, opts?: AuditResultOpts): boolean {
+    if (typeof data.calibrated === 'boolean') return data.calibrated;
+    return DIFFERENTIAL_CALIBRATED_FAMILIES.includes(storedFamily(opts));
+}
+
 /**
  * 把一条原始观测归到五档展示态。
  *
@@ -94,37 +214,56 @@ export type AuditResultState = 'failed' | 'skipped' | 'insufficient' | 'flagged'
  *   后端会给正分 finding，不能因为 ok=true 就显绿。
  * - insufficient 的另一半：ok=false 但后端没出风险项（如长上下文尾部未回显、
  *   而回答自己就被输出上限截断）——我们没看到结论，不是看到了问题。
+ * - 差分口径的 token_delta 另加一道标定校验：新报告看 data.calibrated（false ⇒
+ *   skipped）；旧报告没这个键时只能看报告存下来的家族，非 OpenAI / 家族不明
+ *   一律归 insufficient（后端重放旧样本时也把它踢出 verdict 分母）。
  * - ok：其余。
  */
-export function auditResultState(
-    result: AuditReportResult,
-    opts?: { hasAnomalyFinding?: boolean }
-): AuditResultState {
+export function auditResultState(result: AuditReportResult, opts?: AuditResultOpts): AuditResultState {
     const data = result.data ?? {};
     if (result.error) return 'failed';
     if (data.applicable === false || data.not_applicable_reason !== undefined) return 'skipped';
+    // 后端自己标了「不适用」（未标定家族的 0 分提示）：显式跳过优先于下面的家族推断。
+    if (opts?.hasNotApplicableFinding === true) return 'skipped';
+    // calibrated=false：后端说这项对本家族不成立（旧报告可能只留下这个键）。
+    if (isDifferentialResult(result) && data.calibrated === false) return 'skipped';
     if (data.analyzable === false || data.usable === false || data.insufficient_evidence === true) {
         return 'insufficient';
     }
     if (result.ok === true) {
-        // ok 不等于可判：“测了、跑通了，但结论对不上”（如已标定的 token_delta Δ 偏离 80）
-        // 后端会给一条正分 finding，这一行就不能显绿色。先查风险项，再谈 ok。
-        return opts?.hasAnomalyFinding === true ? 'flagged' : 'ok';
+        // ok 不等于可判：先看后端自己有没有出计分风险项（只有已标定时才会给分），
+        // 再看旧样本的标定能不能从报告存下来的家族里确认。
+        if (opts?.hasAnomalyFinding === true) return 'flagged';
+        if (isDifferentialResult(result) && !differentialCalibrated(data, opts)) return 'insufficient';
+        return 'ok';
     }
-    // ok=false：只有后端自己真出了计分风险项才算「测出异常」。
-    // 后端都没出风险项（长上下文尾部未回显但回答自己被截断）→ 证据不足。
+    // ok=false：只有后端自己真出了计分风险项才算「测出异常」，否则是证据不足。
     return opts?.hasAnomalyFinding === true ? 'flagged' : 'insufficient';
 }
 
 /** 单条原始观测：probe_id + 状态标记，data 可展开逐键看。 */
-function ResultRow({ result, hasAnomalyFinding }: { result: AuditReportResult; hasAnomalyFinding?: boolean }) {
+function ResultRow({
+    result,
+    family,
+    families,
+    hasAnomalyFinding,
+    hasNotApplicableFinding,
+}: {
+    result: AuditReportResult;
+    family?: string;
+    families?: readonly string[];
+    hasAnomalyFinding?: boolean;
+    hasNotApplicableFinding?: boolean;
+}) {
     const t = useTranslations('log.card');
     const [showData, setShowData] = useState(false);
     const dataRows = useMemo(
         () => Object.entries(result.data ?? {}).filter(([, value]) => value !== undefined),
         [result.data]
     );
-    const state = auditResultState(result, { hasAnomalyFinding });
+    const state = auditResultState(result, { family, families, hasAnomalyFinding, hasNotApplicableFinding });
+    // 不适用/证据不足时把后端的原因码翻成人话直接摆在行里；认不出的码原样露出。
+    const reasonText = auditReasonLabel(result.data?.not_applicable_reason ?? result.data?.reason);
 
     return (
         <li className="min-w-0">
@@ -163,6 +302,12 @@ function ResultRow({ result, hasAnomalyFinding }: { result: AuditReportResult; h
                     </button>
                 )}
             </div>
+            {/* 不适用/证据不足的原因：放在行里，不用展开也能看到为什么。 */}
+            {reasonText !== '' && (state === 'skipped' || state === 'insufficient') && (
+                <p className="mt-0.5 break-words text-[11px] leading-5 text-muted-foreground [overflow-wrap:anywhere]">
+                    {reasonText}
+                </p>
+            )}
             {/* 探针自身报错用琥珀色：与下面的 errors 块同色系，不读成高危。 */}
             {result.error && (
                 <p className="mt-0.5 break-words text-[11px] leading-5 text-amber-700 dark:text-amber-300 [overflow-wrap:anywhere]">
@@ -173,9 +318,9 @@ function ResultRow({ result, hasAnomalyFinding }: { result: AuditReportResult; h
                 <div className="mt-1 space-y-0.5 pl-2">
                     {dataRows.map(([key, value]) => (
                         <div key={key} className="flex flex-wrap items-baseline gap-x-1.5 text-[11px]">
-                            <span className="shrink-0 text-muted-foreground">{key}</span>
+                            <span className="shrink-0 text-muted-foreground">{evidenceLabel(key)}</span>
                             <span className="min-w-0 break-words font-mono tabular-nums text-foreground [overflow-wrap:anywhere]">
-                                {formatEvidenceValue(value)}
+                                {auditEvidenceText(key, value)}
                             </span>
                         </div>
                     ))}
@@ -183,17 +328,6 @@ function ResultRow({ result, hasAnomalyFinding }: { result: AuditReportResult; h
             )}
         </li>
     );
-}
-
-function formatEvidenceValue(value: unknown): string {
-    if (value === null || value === undefined) return '—';
-    if (typeof value === 'string') return value;
-    if (typeof value === 'number' || typeof value === 'boolean') return String(value);
-    try {
-        return JSON.stringify(value);
-    } catch {
-        return String(value);
-    }
 }
 
 /** 单条风险项：标题 + 档位/得分 + 建议 + 证据（折叠）。 */
@@ -248,9 +382,9 @@ function FindingRow({ finding }: { finding: AuditReportFinding }) {
                         <div className="mt-1 space-y-0.5">
                             {evidenceRows.map(([key, value]) => (
                                 <div key={key} className="flex flex-wrap items-baseline gap-x-1.5 text-[11px]">
-                                    <span className="shrink-0 text-muted-foreground">{key}</span>
+                                    <span className="shrink-0 text-muted-foreground">{evidenceLabel(key)}</span>
                                     <span className="min-w-0 break-words font-mono tabular-nums text-foreground [overflow-wrap:anywhere]">
-                                        {formatEvidenceValue(value)}
+                                        {auditEvidenceText(key, value)}
                                     </span>
                                 </div>
                             ))}
@@ -366,12 +500,19 @@ export function AuditReportPanel({ report, defaultOpen = false }: { report?: str
                                         <ResultRow
                                             key={`${result.probe_id ?? 'result'}-${index}`}
                                             result={result}
+                                            // 家族只能读报告里存下来的元数据，不拿型号别名去猜。
+                                            family={parsed.family}
+                                            families={parsed.requested_families}
                                             // 后端自己出了计分风险项（且不是不适用提示）才算「测出异常」。
                                             hasAnomalyFinding={(findings ?? []).some(
                                                 (f) =>
                                                     f.probe === result.probe_id &&
                                                     (f.score ?? 0) > 0 &&
                                                     f.status !== 'not_applicable'
+                                            )}
+                                            // 旧报告的「未标定」提示可能只以 Status 存在，没有 data 标记。
+                                            hasNotApplicableFinding={(findings ?? []).some(
+                                                (f) => f.probe === result.probe_id && f.status === 'not_applicable'
                                             )}
                                         />
                                     ))}

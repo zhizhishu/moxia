@@ -7,19 +7,22 @@ const { load } = require('./load-typescript.cjs');
 
 // 原始观测行的状态归类是纯函数，但它住在组件文件里（渲染与判定必须同一口径，
 // 各写一遍迟早漂移）。这里直接装载组件模块，只测那个导出函数。
-const { auditResultState } = load('src/components/modules/log/AuditReportPanel.tsx', {
-    react: { useMemo: (fn) => fn(), useState: (v) => [v, () => {}] },
-    'lucide-react': new Proxy({}, { get: (_, key) => key }),
-    'next-intl': { useTranslations: () => (key) => key },
-    '@/lib/utils': { cn: (...p) => p.filter(Boolean).join(' ') },
-});
+const { auditResultState, auditEvidenceText, auditReasonLabel, evidenceLabel } = load(
+    'src/components/modules/log/AuditReportPanel.tsx',
+    {
+        react: { useMemo: (fn) => fn(), useState: (v) => [v, () => {}] },
+        'lucide-react': new Proxy({}, { get: (_, key) => key }),
+        'next-intl': { useTranslations: () => (key) => key },
+        '@/lib/utils': { cn: (...p) => p.filter(Boolean).join(' ') },
+    }
+);
 
 test('ok=true 也可能「测出异常」：后端给了正分 finding 就不能显绿', () => {
-    // 已标定的 token_delta：跑通了（ok=true），但 Δ 偏离金测 ⇒ 后端 25 分 finding。
+    // 当前口径的 token_delta：跑通了（ok=true）且已标定，但 Δ 偏离金测 ⇒ 后端 25 分 finding。
     const delta = {
         probe_id: 'token_delta',
         ok: true,
-        data: { method: 'differential', usable: true, delta: 100, expected_delta: 80 },
+        data: { method: 'differential', calibrated: true, usable: true, delta: 100, expected_delta: 80 },
     };
     assert.equal(auditResultState(delta, { hasAnomalyFinding: true }), 'flagged');
     // 同一份 ok=true，但后端没出风险项（Δ=80）才是绿。
@@ -80,4 +83,93 @@ test('正常跑通才是 ok，旧报告缺字段时沿用旧口径', () => {
     assert.equal(auditResultState({ probe_id: 'liveness', ok: true, data: {} }), 'ok');
     // 旧报告没有 usable/analyzable/applicable 任何一个键：仍按 ok 渲染。
     assert.equal(auditResultState({ probe_id: 'liveness', ok: true, data: undefined }), 'ok');
+});
+
+/* ------------------------------------------------------------------ *
+ * 切片 3：旧差分样本的标定口径（只读报告存下来的家族，不拿型号猜）
+ * ------------------------------------------------------------------ */
+
+// 旧版本产出的差分结果只写 usable=true，没有 calibrated 键；报告里也可能没有
+// not_applicable 提示。这类样本能证明什么，全看报告里存下来的家族。
+const legacyDifferential = (data = {}) => ({
+    probe_id: 'token_delta',
+    ok: true,
+    data: { method: 'differential', usable: true, delta: 80, expected_delta: 80, ...data },
+});
+
+test('旧差分样本：存下来的家族是 OpenAI 才算已标定，可以显绿', () => {
+    assert.equal(auditResultState(legacyDifferential(), { family: 'openai' }), 'ok');
+    // 旧报告可能没有 family 单值，只有唯一的 requested_families。
+    assert.equal(auditResultState(legacyDifferential(), { families: ['openai'] }), 'ok');
+    // 规范名的大小写/空白不影响判断。
+    assert.equal(auditResultState(legacyDifferential(), { family: ' OpenAI ' }), 'ok');
+    // 新报告自己写 calibrated=true：不看家族。
+    assert.equal(auditResultState(legacyDifferential({ calibrated: true })), 'ok');
+});
+
+test('旧差分样本：非 OpenAI 或家族不明一律中性，不显绿', () => {
+    for (const opts of [
+        { family: 'anthropic' },
+        { family: 'qwen' },
+        { family: 'xai' },
+        { family: '' },
+        { families: [] },
+        // 多个家族 = 歧义，选不出唯一标定区间（后端 tokenDeltaCalibratedDelta 同口径）。
+        { families: ['openai', 'qwen'] },
+        undefined,
+    ]) {
+        assert.equal(auditResultState(legacyDifferential(), opts), 'insufficient', JSON.stringify(opts));
+    }
+    // 多家族时后端要求「恰好一个」家族才算已标定：展示用的 family 单值是 openai 也不算。
+    assert.equal(
+        auditResultState(legacyDifferential(), { family: 'openai', families: ['openai', 'qwen'] }),
+        'insufficient'
+    );
+});
+
+test('历史家族不拿型号别名猜，也不把泛化别名当规范名', () => {
+    // 报告里只有型号名（requested_model）、没有家族元数据：gpt- 前缀不能当 OpenAI。
+    assert.equal(
+        auditResultState({ ...legacyDifferential(), requested_model: 'gpt-5.5' }, { family: '' }),
+        'insufficient'
+    );
+    for (const alias of ['gpt', 'chatgpt', 'oai', 'openai-compatible']) {
+        assert.equal(auditResultState(legacyDifferential(), { family: alias }), 'insufficient', alias);
+    }
+});
+
+test('显式的不适用优先：calibrated=false / 后端标了 not_applicable 都算跳过', () => {
+    assert.equal(auditResultState(legacyDifferential({ calibrated: false }), { family: 'openai' }), 'skipped');
+    assert.equal(auditResultState(legacyDifferential(), { hasNotApplicableFinding: true }), 'skipped');
+});
+
+test('真风险项压过家族推断：旧报告里的正分 finding 仍然算测出异常', () => {
+    assert.equal(
+        auditResultState(legacyDifferential({ delta: 100 }), { hasAnomalyFinding: true }),
+        'flagged',
+        '后端自己给出的正分 finding 不能被家族推断盖掉'
+    );
+});
+
+test('裸 ok=false（没 error、没 finding）是中性证据不足，不是执行失败', () => {
+    assert.equal(auditResultState({ probe_id: 'token_delta', ok: false }), 'insufficient');
+    assert.equal(auditResultState({ probe_id: 'liveness', ok: false, data: {} }), 'insufficient');
+    // 有 error 才是执行失败。
+    assert.equal(auditResultState({ probe_id: 'token_delta', ok: false, error: '上游超时' }), 'failed');
+});
+
+test('证据键与原因码说人话，认不出的原样露出', () => {
+    assert.equal(auditReasonLabel('uncalibrated_family'), '模型家族未标定，这项不参与判定');
+    assert.equal(auditReasonLabel('no_calibrated_profile'), '没有可比的标定样本');
+    assert.equal(auditReasonLabel('brand_new_code'), 'brand_new_code', '未知码回落到裸码');
+    assert.equal(auditReasonLabel(undefined), '');
+
+    assert.equal(evidenceLabel('expected_delta'), '标定用量差');
+    assert.equal(evidenceLabel('brand_new_key'), 'brand_new_key');
+
+    assert.equal(auditEvidenceText('calibrated', true), '是');
+    assert.equal(auditEvidenceText('delta', 80), '80');
+    assert.equal(auditEvidenceText('reason', 'uncalibrated_family'), '模型家族未标定，这项不参与判定');
+    assert.equal(auditEvidenceText('usage_base', { prompt: 3 }), '{"prompt":3}');
+    assert.equal(auditEvidenceText('brand_new_key', null), '—');
 });

@@ -738,6 +738,11 @@ export function readHlwyComparison(report: unknown): HlwyComparisonView | null {
  * hlwy 报告没有 results 数组（它没有多探针结论），旧代码用 `results` 长度当
  * 门槛，于是这类结果一打开就是「这份报告不完整」——报告其实好着，是门槛错
  * 了。这里把门槛收回到「报告能不能解析」上：hlwy 补空数组，其它照旧。
+ *
+ * 非 hlwy 的旧报告也有同样的历史：更早期落库的报告根本没有 results 键。
+ * 「没有这个键」⇒ 补空数组，报告能打开、结论照旧读库里存的 verdict/plain；
+ * 「有这个键但不是数组」（脏历史数据）⇒ 仍然算不完整：硬补空数组等于把一份
+ * 读不懂的报告伪装成一份「跑过但没结果」的报告。
  */
 export type StoredReportRead =
     | { ok: true; view: Record<string, unknown>; hlwy: boolean }
@@ -757,7 +762,11 @@ export function readStoredReport(text: string): StoredReportRead {
         if (!Array.isArray(parsed.results)) parsed.results = [];
         return { ok: true, view: parsed, hlwy: true };
     }
-    if (!Array.isArray(parsed.results)) return { ok: false, error: '这份报告不完整，无法展示' };
+    // 非 hlwy 多探针报告：results「没有这个键」⇒ 补空数组；「有这个键但不是数组」⇒ 不完整。
+    if (Object.hasOwn(parsed, 'results') && !Array.isArray(parsed.results)) {
+        return { ok: false, error: '这份报告不完整，无法展示' };
+    }
+    if (!Array.isArray(parsed.results)) parsed.results = [];
     return { ok: true, view: parsed, hlwy: false };
 }
 
