@@ -1,0 +1,163 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const path = require('node:path');
+
+const root = path.join(__dirname, '..');
+const LOCALES = ['zh_hans', 'zh_hant', 'en'];
+
+function read(rel) {
+    return readFileSync(path.join(root, rel), 'utf8');
+}
+
+function logList(name) {
+    return JSON.parse(read(`public/locale/${name}.json`)).log.list;
+}
+
+function placeholders(text) {
+    return [...String(text).matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
+}
+
+// 本片从 log/index.tsx 搬进 log.list 的文案。
+const FLAT_KEYS = [
+    'searchPlaceholder',
+    'searchTitle',
+    'clearSearch',
+    'clearFilterAria',
+    'filtersToggleOff',
+    'filtersToggleOn',
+    'filtersToggleAriaOff',
+    'filtersToggleAriaOn',
+    'dateRangeAria',
+    'dateRangeTitle',
+    'dateRangeFoot',
+];
+const FILTER_KEYS = ['endpoint', 'provider', 'model', 'allEndpoints', 'allProviders', 'allModels'];
+const DATE_RANGE_IDS = ['today', 'last7Days', 'last30Days', 'all'];
+
+test('log.list 的筛选/搜索/日期文案三种语言都齐、都不空', () => {
+    for (const name of LOCALES) {
+        const list = logList(name);
+        for (const key of FLAT_KEYS) {
+            assert.equal(typeof list[key], 'string', `${name}: log.list.${key}`);
+            assert.ok(list[key].trim().length > 0, `${name}: log.list.${key} 是空的`);
+        }
+        for (const key of FILTER_KEYS) {
+            assert.equal(typeof list.filters[key], 'string', `${name}: log.list.filters.${key}`);
+            assert.ok(list.filters[key].trim().length > 0, `${name}: log.list.filters.${key} 是空的`);
+        }
+        assert.deepEqual(Object.keys(list.dateRanges).sort(), [...DATE_RANGE_IDS].sort(), `${name}: dateRanges 键不对`);
+        for (const id of DATE_RANGE_IDS) {
+            assert.ok(list.dateRanges[id].trim().length > 0, `${name}: log.list.dateRanges.${id} 是空的`);
+        }
+    }
+});
+
+test('改过的键 ICU 占位符三种语言咬得死一致', () => {
+    const edited = [...FLAT_KEYS, ...FILTER_KEYS.map((k) => `filters.${k}`), ...DATE_RANGE_IDS.map((k) => `dateRanges.${k}`)];
+    const at = (list, dotted) => dotted.split('.').reduce((node, part) => node[part], list);
+
+    const baseline = logList(LOCALES[0]);
+    for (const key of edited) {
+        const expected = placeholders(at(baseline, key));
+        for (const name of LOCALES.slice(1)) {
+            assert.deepEqual(placeholders(at(logList(name), key)), expected, `${name}: ${key} 占位符和 ${LOCALES[0]} 不一致`);
+        }
+    }
+
+    // 天数不是写死的 90，而是走占位符，三种语言都得带上它。
+    for (const name of LOCALES) {
+        assert.deepEqual(placeholders(logList(name).dateRangeTitle), ['days'], `${name}: dateRangeTitle`);
+        assert.deepEqual(placeholders(logList(name).dateRangeFoot), ['days'], `${name}: dateRangeFoot`);
+    }
+});
+
+test('回显筛选的 all 仍是「全部回显」，且 all 仍然省略 mismatch 查询参数', () => {
+    for (const name of LOCALES) {
+        const filters = logList(name).filters;
+        assert.ok(filters.echoAll.trim().length > 0, `${name}: echoAll`);
+        // echoAll 不能退化成跟严重程度那个「全部」一样的词，否则下拉里出现两个「全部」。
+        assert.notEqual(filters.echoAll, filters.all, `${name}: echoAll 被写成了 all`);
+        for (const value of ['mismatch', 'match']) {
+            assert.ok(filters[value].trim().length > 0, `${name}: ${value}`);
+            assert.notEqual(filters[value], filters.echoAll, `${name}: ${value} 和 echoAll 撞了`);
+        }
+    }
+
+    const src = read('src/components/modules/log/index.tsx');
+    // all → undefined：请求里根本不带这个参数，而不是带一个 "all" 值。
+    assert.match(src, /mismatchFilter !== 'all' \? mismatchFilter === 'mismatch' : undefined/);
+    assert.equal(src.match(/upstreamModelMismatch: mismatchParam/g)?.length, 3);
+});
+
+test('log/index.tsx 的筛选/搜索/日期文案都走 log.list，不再写死中文', () => {
+    const src = read('src/components/modules/log/index.tsx');
+
+    const tCalls = [
+        "t('list.searchPlaceholder')",
+        "t('list.searchTitle')",
+        "t('list.clearSearch')",
+        "t('list.clearFilterAria')",
+        "t('list.filtersToggleOn')",
+        "t('list.filtersToggleOff')",
+        "t('list.filtersToggleAriaOn')",
+        "t('list.filtersToggleAriaOff')",
+        "t('list.filters.endpoint')",
+        "t('list.filters.provider')",
+        "t('list.filters.model')",
+        "t('list.filters.allEndpoints')",
+        "t('list.filters.allProviders')",
+        "t('list.filters.allModels')",
+        "t('list.dateRangeAria')",
+        "t('list.dateRangeTitle'",
+        "t('list.dateRangeFoot'",
+        't(`list.dateRanges.${shortcut.id}`)',
+    ];
+    for (const call of tCalls) {
+        assert.ok(src.includes(call), `缺少 ${call}`);
+    }
+
+    // 这些曾经写死在这几个控件上的文案，现在必须只存在于语言包里。
+    const gone = [
+        'placeholder="搜索请求 ID / 令牌 / 错误信息…"',
+        '可搜索用户名、API Key 名',
+        'aria-label="清除该筛选"',
+        'aria-label="清空搜索"',
+        "'收起筛选' : '展开筛选'",
+        "'收起' : '筛选'",
+        'aria-label="选择日期范围"',
+        '选择日期（最长 90 天）',
+        '最长跨 90 天',
+        '<option value="">全部模型</option>',
+        "label: '1天'",
+        "label: '7天'",
+        "label: '30天'",
+        'aria-label="端点"',
+        'aria-label="厂商"',
+        'aria-label="模型"',
+    ];
+    for (const literal of gone) {
+        assert.ok(!src.includes(literal), `还写死在源码里：${literal}`);
+    }
+});
+
+test('选项值不动：端点/回显/日期快捷的 value 与 id 一个没改', () => {
+    const src = read('src/components/modules/log/index.tsx');
+
+    // 端点族前缀是后端匹配口径，改字就等于改协议。
+    for (const value of ["value: ''", "value: 'chat'", "value: 'responses'", "value: 'messages'", "value: 'gemini'", "value: 'systemone'"]) {
+        assert.ok(src.includes(value), `端点选项少了 ${value}`);
+    }
+    // 回显三档的值原样。
+    for (const value of ['<option value="all">', '<option value="mismatch">', '<option value="match">', '<option value="">']) {
+        assert.ok(src.includes(value), `选项值丢了 ${value}`);
+    }
+    // 日期快捷只留 id，四个 id 与原来一致。
+    assert.match(src, /const dateRangeShortcuts: Array<\{ id: LogDateRangeShortcut \}> = \[/);
+    for (const id of DATE_RANGE_IDS) {
+        assert.ok(src.includes(`{ id: '${id}' }`), `日期快捷少了 ${id}`);
+    }
+    // 日期范围上限仍然是 90 天，且由同一个常量喂给文案。
+    assert.ok(src.includes('const DATE_RANGE_MAX_DAYS = 90;'));
+    assert.equal(src.match(/\{ days: DATE_RANGE_MAX_DAYS \}/g)?.length, 2);
+});

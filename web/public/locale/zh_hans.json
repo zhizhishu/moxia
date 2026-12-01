@@ -1299,6 +1299,23 @@
       "loadMoreForFilter": "加载更早日志",
       "refresh": "刷新",
       "streamError": "实时已断开",
+      "searchPlaceholder": "搜索请求 ID / 令牌 / 错误信息…",
+      "searchTitle": "可搜索用户名、API Key 名、请求/实际模型名、渠道名、端点名、路径、会话 Key、错误信息及错误码；输入纯数字时额外精准匹配日志 ID 或渠道 ID",
+      "clearSearch": "清空搜索",
+      "clearFilterAria": "清除该筛选",
+      "filtersToggleOff": "筛选",
+      "filtersToggleOn": "收起",
+      "filtersToggleAriaOff": "展开筛选",
+      "filtersToggleAriaOn": "收起筛选",
+      "dateRangeAria": "选择日期范围",
+      "dateRangeTitle": "选择日期（最长 {days} 天）",
+      "dateRangeFoot": "最长跨 {days} 天，超出按结束日往前裁切",
+      "dateRanges": {
+        "today": "1天",
+        "last7Days": "7天",
+        "last30Days": "30天",
+        "all": "全部"
+      },
       "filters": {
         "all": "全部",
         "success": "成功",
@@ -1307,7 +1324,13 @@
         "echo": "上游回显",
         "echoAll": "全部回显",
         "mismatch": "回显不符",
-        "match": "回显一致"
+        "match": "回显一致",
+        "endpoint": "端点",
+        "provider": "厂商",
+        "model": "模型",
+        "allEndpoints": "全部端点",
+        "allProviders": "全部厂商",
+        "allModels": "全部模型"
       }
     },
     "card": {

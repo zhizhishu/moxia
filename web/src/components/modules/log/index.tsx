@@ -110,11 +110,12 @@ const providerFilters = [
     { value: 'tencent', label: 'Tencent (混元)' },
 ] as const;
 
-const dateRangeShortcuts: Array<{ id: LogDateRangeShortcut; label: string }> = [
-    { id: 'today', label: '1天' },
-    { id: 'last7Days', label: '7天' },
-    { id: 'last30Days', label: '30天' },
-    { id: 'all', label: '全部' },
+// 日期快捷标签的文案走 log.list.dateRanges.*（三个语言包同键），这里只留 id。
+const dateRangeShortcuts: Array<{ id: LogDateRangeShortcut }> = [
+    { id: 'today' },
+    { id: 'last7Days' },
+    { id: 'last30Days' },
+    { id: 'all' },
 ];
 const DATE_RANGE_MAX_DAYS = 90;
 
@@ -201,14 +202,14 @@ function resolveLogTimeRange(startDate: string, endDate: string) {
 }
 
 /** 生效筛选的可删除小药丸：点 × 清掉这一维筛选，让「现在到底在看什么」一目了然。 */
-function FilterPill({ label, onClear }: { label: string; onClear: () => void }) {
+function FilterPill({ label, clearLabel, onClear }: { label: string; clearLabel: string; onClear: () => void }) {
     return (
         <span className="inline-flex items-center gap-1 rounded-full border border-primary/30 bg-primary/10 py-0.5 pl-2.5 pr-1 text-xs font-medium text-primary">
             <span className="max-w-[14rem] truncate">{label}</span>
             <button
                 type="button"
                 onClick={onClear}
-                aria-label="清除该筛选"
+                aria-label={clearLabel}
                 className="grid size-4 place-items-center rounded-full text-primary/70 transition-colors hover:bg-primary/20 hover:text-primary"
             >
                 <X className="size-3" />
@@ -824,15 +825,15 @@ export function Log() {
                             type="text"
                             value={searchKeyword}
                             onChange={(e) => { setSearchKeyword(e.target.value); setCurrentPage(1); }}
-                            placeholder="搜索请求 ID / 令牌 / 错误信息…"
-                            title="可搜索用户名、API Key 名、请求/实际模型名、渠道名、端点名、路径、会话 Key、错误信息及错误码；输入纯数字时额外精准匹配日志 ID 或渠道 ID"
+                            placeholder={t('list.searchPlaceholder')}
+                            title={t('list.searchTitle')}
                             className="h-11 w-full rounded-lg border border-input bg-background pl-8 pr-11 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring sm:h-9 sm:pr-7"
                         />
                         {searchKeyword && (
                             <button
                                 type="button"
                                 onClick={() => { setSearchKeyword(''); setCurrentPage(1); }}
-                                aria-label="清空搜索"
+                                aria-label={t('list.clearSearch')}
                                 className="absolute right-0 top-1/2 grid size-11 -translate-y-1/2 place-items-center rounded-full text-muted-foreground transition-colors hover:text-foreground sm:right-1.5 sm:size-5"
                             >
                                 <X className="size-3" />
@@ -843,7 +844,7 @@ export function Log() {
                         type="button"
                         onClick={() => setMobileFiltersOpen((open) => !open)}
                         aria-expanded={mobileFiltersOpen}
-                        aria-label={mobileFiltersOpen ? '收起筛选' : '展开筛选'}
+                        aria-label={mobileFiltersOpen ? t('list.filtersToggleAriaOn') : t('list.filtersToggleAriaOff')}
                         className={cn(
                             'inline-flex h-11 shrink-0 items-center gap-1 rounded-lg border px-3 text-xs transition-colors sm:hidden',
                             mobileFiltersOpen || hasActiveFilter
@@ -852,42 +853,42 @@ export function Log() {
                         )}
                     >
                         <SlidersHorizontal className="size-3.5" />
-                        <span>{mobileFiltersOpen ? '收起' : '筛选'}</span>
+                        <span>{mobileFiltersOpen ? t('list.filtersToggleOn') : t('list.filtersToggleOff')}</span>
                         {!mobileFiltersOpen && hasActiveFilter && <span className="size-1.5 rounded-full bg-primary" />}
                     </button>
                     </div>
                     <div className={cn('grid grid-cols-3 gap-2 sm:contents', isAdmin && 'grid-cols-2', !mobileFiltersOpen && 'hidden')}>
                     <select
-                        aria-label="端点"
+                        aria-label={t('list.filters.endpoint')}
                         value={selectedEndpoint}
                         onChange={(event) => handleSelectEndpoint(event.target.value)}
                         className="h-11 sm:h-9 min-w-0 w-full rounded-lg border border-input bg-background px-2 text-xs text-foreground outline-none sm:px-3"
                     >
                         {endpointFilters.map((endpoint) => (
                             <option key={endpoint.value || 'all'} value={endpoint.value}>
-                                {endpoint.label}
+                                {endpoint.value ? endpoint.label : t('list.filters.allEndpoints')}
                             </option>
                         ))}
                     </select>
                     <select
-                        aria-label="厂商"
+                        aria-label={t('list.filters.provider')}
                         value={selectedProvider}
                         onChange={(event) => handleSelectProvider(event.target.value)}
                         className="h-11 sm:h-9 min-w-0 w-full rounded-lg border border-input bg-background px-2 text-xs text-foreground outline-none sm:px-3"
                     >
                         {providerFilters.map((provider) => (
                             <option key={provider.value || 'all'} value={provider.value}>
-                                {provider.label}
+                                {provider.value ? provider.label : t('list.filters.allProviders')}
                             </option>
                         ))}
                     </select>
                     <select
-                        aria-label="模型"
+                        aria-label={t('list.filters.model')}
                         value={selectedModel}
                         onChange={(event) => handleSelectModel(event.target.value)}
                         className="h-11 sm:h-9 min-w-0 w-full rounded-lg border border-input bg-background px-2 text-xs text-foreground outline-none sm:px-3"
                     >
-                        <option value="">全部模型</option>
+                        <option value="">{t('list.filters.allModels')}</option>
                         {availableModelOptions.map((modelName) => (
                             <option key={modelName} value={modelName}>
                                 {modelName}
@@ -933,7 +934,7 @@ export function Log() {
                                                 : 'text-muted-foreground hover:bg-background/60 hover:text-foreground'
                                         )}
                                     >
-                                        {shortcut.label}
+                                        {t(`list.dateRanges.${shortcut.id}`)}
                                     </button>
                                 );
                             })}
@@ -943,8 +944,8 @@ export function Log() {
                                 <Button
                                     variant="outline"
                                     size="icon"
-                                    title={startDate && endDate ? `${startDate} ~ ${endDate}` : '选择日期（最长 90 天）'}
-                                    aria-label="选择日期范围"
+                                    title={startDate && endDate ? `${startDate} ~ ${endDate}` : t('list.dateRangeTitle', { days: DATE_RANGE_MAX_DAYS })}
+                                    aria-label={t('list.dateRangeAria')}
                                     className={cn(
                                         'h-11 w-11 shrink-0 rounded-lg sm:h-8 sm:w-8',
                                         !activeDateShortcut && startDate ? 'border-foreground/25 bg-foreground/[0.06]' : ''
@@ -962,7 +963,7 @@ export function Log() {
                                     defaultMonth={calendarSelected?.from ?? todayDate}
                                     disabled={(date) => date > todayDate || date < calendarEarliest}
                                 />
-                                <p className="border-t border-border px-3 py-2 text-[11px] text-muted-foreground">最长跨 90 天，超出按结束日往前裁切</p>
+                                <p className="border-t border-border px-3 py-2 text-[11px] text-muted-foreground">{t('list.dateRangeFoot', { days: DATE_RANGE_MAX_DAYS })}</p>
                             </PopoverContent>
                         </Popover>
                     </div>
@@ -1122,7 +1123,7 @@ export function Log() {
                     <div className="flex flex-wrap items-center gap-1.5 border-t border-border/60 pt-2">
                         <span className="text-xs text-muted-foreground">生效筛选</span>
                         {activePills.map((pill) => (
-                            <FilterPill key={pill.key} label={pill.label} onClear={pill.onClear} />
+                            <FilterPill key={pill.key} label={pill.label} clearLabel={t('list.clearFilterAria')} onClear={pill.onClear} />
                         ))}
                     </div>
                 )}

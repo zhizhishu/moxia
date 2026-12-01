@@ -1299,6 +1299,23 @@
       "loadMoreForFilter": "Load older logs",
       "refresh": "Refresh",
       "streamError": "Live disconnected",
+      "searchPlaceholder": "Search request ID / key / error message…",
+      "searchTitle": "Matches user name, API key name, requested/actual model, channel, endpoint, path, session key, error message and error code; a pure number also matches log ID or channel ID exactly",
+      "clearSearch": "Clear search",
+      "clearFilterAria": "Clear this filter",
+      "filtersToggleOff": "Filters",
+      "filtersToggleOn": "Hide",
+      "filtersToggleAriaOff": "Show filters",
+      "filtersToggleAriaOn": "Hide filters",
+      "dateRangeAria": "Select date range",
+      "dateRangeTitle": "Pick a date (up to {days} days)",
+      "dateRangeFoot": "Up to {days} days; longer ranges are trimmed back from the end date",
+      "dateRanges": {
+        "today": "1 day",
+        "last7Days": "7 days",
+        "last30Days": "30 days",
+        "all": "All"
+      },
       "filters": {
         "all": "All",
         "success": "Success",
@@ -1307,7 +1324,13 @@
         "echo": "Upstream echo",
         "echoAll": "All echoes",
         "mismatch": "Echo mismatch",
-        "match": "Echo match"
+        "match": "Echo match",
+        "endpoint": "Endpoint",
+        "provider": "Provider",
+        "model": "Model",
+        "allEndpoints": "All endpoints",
+        "allProviders": "All providers",
+        "allModels": "All models"
       }
     },
     "card": {
