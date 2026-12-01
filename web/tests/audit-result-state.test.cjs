@@ -107,6 +107,69 @@ test('优先级：正分风险项先于「证据不足」标记，显式跳过�
     );
 });
 
+test('不适用原因只认非空字符串：null / 空串 / 纯空白压不掉正分风险项', () => {
+    // 脏值（历史行里写坏的 data）不是「后端声明了不适用」。以前只判 `!== undefined`，
+    // 一个 null 或空串就能把一条真出了正分 finding 的观测显示成「不适用」。
+    for (const blank of [null, '', '   ', '\n\t']) {
+        assert.equal(
+            auditResultState(
+                { probe_id: 'liveness', ok: true, data: { not_applicable_reason: blank } },
+                { hasAnomalyFinding: true }
+            ),
+            'flagged',
+            `blank reason must not hide a scored finding: ${JSON.stringify(blank)}`
+        );
+        // 没风险项时，脏值也不能把一条跑通的样本说成「不适用」。
+        assert.equal(
+            auditResultState({ probe_id: 'liveness', ok: true, data: { not_applicable_reason: blank } }),
+            'ok',
+            `blank reason is not an explicit skip: ${JSON.stringify(blank)}`
+        );
+    }
+    // 真正的显式跳过照旧最优先（applicable=false / 后端标了 not_applicable / calibrated=false），
+    // 即使同一条 data 上还带着空原因也不能改变这一档。
+    assert.equal(
+        auditResultState(
+            { probe_id: 'liveness', ok: true, data: { applicable: false, not_applicable_reason: '' } },
+            { hasAnomalyFinding: true }
+        ),
+        'skipped'
+    );
+    assert.equal(
+        auditResultState(
+            { probe_id: 'liveness', ok: true, data: { not_applicable_reason: '   ' } },
+            { hasNotApplicableFinding: true, hasAnomalyFinding: true }
+        ),
+        'skipped'
+    );
+    assert.equal(
+        auditResultState(
+            { probe_id: 'token_delta', ok: true, data: { method: 'differential', calibrated: false, not_applicable_reason: null } },
+            { hasAnomalyFinding: true }
+        ),
+        'skipped'
+    );
+    // 非空字符串照旧是显式不适用；前后带空白也不影响。
+    for (const reason of ['uncalibrated_family', '  no_calibrated_profile  ']) {
+        assert.equal(
+            auditResultState(
+                { probe_id: 'liveness', ok: true, data: { not_applicable_reason: reason } },
+                { hasAnomalyFinding: true }
+            ),
+            'skipped',
+            reason
+        );
+    }
+    // 旧字段名 reason 只是补充说明：它单独出现不算「后端声明了不适用」。
+    assert.equal(
+        auditResultState(
+            { probe_id: 'liveness', ok: true, data: { reason: 'no_calibrated_profile' } },
+            { hasAnomalyFinding: true }
+        ),
+        'flagged'
+    );
+});
+
 test('正常跑通才是 ok，旧报告缺字段时沿用旧口径', () => {
     assert.equal(auditResultState({ probe_id: 'liveness', ok: true, data: {} }), 'ok');
     // 旧报告没有 usable/analyzable/applicable 任何一个键：仍按 ok 渲染。

@@ -171,6 +171,17 @@ function rowReason(data: Record<string, unknown>): string | undefined {
     return typeof value === 'string' ? value : undefined;
 }
 
+/**
+ * 「后端声明过不适用」只认非空字符串：null / 空串 / 纯空白都不算声明。
+ *
+ * 只判 not_applicable_reason 这一个键：旧字段名 reason 是展示用的补充说明，
+ * 它单独出现不代表后端声明了不适用（证据不足的样本也带 reason）。
+ */
+function hasNotApplicableReason(data: Record<string, unknown>): boolean {
+    const value = data.not_applicable_reason;
+    return typeof value === 'string' && value.trim() !== '';
+}
+
 function asRecord(value: unknown): Record<string, unknown> {
     if (value && typeof value === 'object' && !Array.isArray(value)) {
         return value as Record<string, unknown>;
@@ -195,9 +206,11 @@ function rowFromResult(meta: ProbeMeta, view: AuditViewReport, t: (key: string) 
     // 显式不适用：applicable=false / 后端写了不适用原因 / 后端标了 not_applicable 提示 /
     // 差分 calibrated=false。0 分提示照旧带在 findings 里（正文靠 evidencePairs 展开），
     // 只是不标绿、不计待复核；显式的不适用永远优先于分数与家族推断。
+    // 唯独「写了原因」只认非空字符串：null / 空串 / 纯空白不是后端声明，
+    // 拿它当跳过会把一条真出了正分风险项的观测压成「不适用」。
     const explicitSkip =
         data.applicable === false ||
-        data.not_applicable_reason !== undefined ||
+        hasNotApplicableReason(data) ||
         findings.some((item) => item.status === 'not_applicable') ||
         (isDifferentialResult(result) && data.calibrated === false);
     if (explicitSkip) {
@@ -726,20 +739,24 @@ export function ModelAudit() {
     // 存下来的结论 = 后端写的风险档位（或 plain 里的 headline，那是另一条分支）。
     // 都没有时就是「读不出来」，不能落到「未见需要复核的项」。
     const noStoredConclusion = !KNOWN_VERDICTS.includes(String(report?.report.verdict ?? ''));
+    // 存下来的 headline 只读不改：有效原话照原样展示（下面算出的中性说明也另起一句，不重写它）。
+    // 但只有**非空字符串**才算存下来的结论：null / 空串 / 纯空白都不是——
+    // 拿空白串当标题只会在页顶留一片空白，还把该说的「明细不可用」挤掉。
+    const storedPlain = !activeView ? report?.report.plain : undefined;
+    const storedHeadlineText = storedPlain && typeof storedPlain.headline === 'string' ? storedPlain.headline : '';
+    const hasStoredHeadline = storedHeadlineText.trim() !== '';
     const copy = activeView
         ? {
             title: activeView.headline || hlwyExecutionLabel(activeView.execution),
             sub: activeView.summary || hlwyComparabilityLabel(activeView.comparability),
         }
         : report
-        ? (report.report.plain?.headline
-            ? { title: report.report.plain.headline, sub: report.report.plain.meaning || report.report.plain.summary || '' }
+        ? (hasStoredHeadline
+            ? { title: storedHeadlineText, sub: storedPlain?.meaning || storedPlain?.summary || '' }
             : headline(report.report.verdict, warnCount, failCount, insufficientCount, t, {
                   emptyData: emptyReportData && noStoredConclusion,
               }))
         : null;
-    // 存下来的 headline 只读不改；有证据不足的行时另起一句中性说明（不重写原话）。
-    const storedHeadlineText = report && !activeView ? String(report.report.plain?.headline ?? '').trim() : '';
 
     const chooseChannel = (id: number) => {
         setChannelId(id);
@@ -1373,7 +1390,7 @@ export function ModelAudit() {
                                 {/* 存下来的 headline 原样展示（不重写、不改档）；但只要有证据不足的行，
                                     就另起一句中性提示——旧标题可能是一份「未见异常」的老结论，
                                     底下的行却什么都没查清，两者必须同屏说清楚。 */}
-                                {storedHeadlineText !== '' && insufficientCount > 0 && (
+                                {hasStoredHeadline && insufficientCount > 0 && (
                                     <p className="mt-1 text-xs leading-5 text-muted-foreground">
                                         {t('headlineInsufficientSub', { count: insufficientCount })}
                                     </p>

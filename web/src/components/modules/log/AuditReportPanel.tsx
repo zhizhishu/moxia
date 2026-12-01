@@ -227,6 +227,17 @@ function differentialCalibrated(data: Record<string, unknown>, opts?: AuditResul
 }
 
 /**
+ * 「后端写了不适用原因」只认非空字符串：null / 空串 / 纯空白都不算声明。
+ *
+ * 这里只判 not_applicable_reason：旧字段名 reason 也会出现在证据不足的样本上（
+ * 它只是补充说明），把它当跳过理由就会盖掉真结论。
+ */
+function hasNotApplicableReason(data: Record<string, unknown>): boolean {
+    const value = data.not_applicable_reason;
+    return typeof value === 'string' && value.trim() !== '';
+}
+
+/**
  * 把一条原始观测归到五档展示态。
  *
  * 两个视图（日志明细与检测页的行）共用同一套优先级，先到先得：
@@ -249,8 +260,9 @@ function differentialCalibrated(data: Record<string, unknown>, opts?: AuditResul
 export function auditResultState(result: AuditReportResult, opts?: AuditResultOpts): AuditResultState {
     const data = result.data ?? {};
     if (result.error) return 'failed';
-    // 显式不适用优先于任何分数判断。
-    if (data.applicable === false || data.not_applicable_reason !== undefined) return 'skipped';
+    // 显式不适用优先于任何分数判断。但「后端写了原因」只认非空字符串：
+    // null / 空串 / 纯空白不算声明，不能拿它把一条真出了正分风险项的观测压成跳过。
+    if (data.applicable === false || hasNotApplicableReason(data)) return 'skipped';
     // 后端自己标了「不适用」（未标定家族的 0 分提示）：显式跳过优先于家族推断。
     if (opts?.hasNotApplicableFinding === true) return 'skipped';
     // calibrated=false：后端说这项对本家族不成立（旧报告可能只留下这个键）。

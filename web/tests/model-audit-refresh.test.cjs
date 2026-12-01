@@ -1194,3 +1194,74 @@ test('page: broken or contradictory family metadata blocks calibrated=true', () 
     assert.ok(body.includes('未见异常'), 'a single calibrated family still passes');
     cleanup();
 });
+
+/* ------------------------------------------------------------------ *
+ * 切片 4：存下来的 headline 只认非空字符串；不适用原因只认非空字符串
+ * ------------------------------------------------------------------ */
+
+// 存下来的 headline 是空白串（null / 空串 / 纯空白）：它不是结论，不能占着标题位
+// 把该说的「明细不可用」挤掉——以前 `plain.headline ?` 只判真假，空白串照样当真。
+test('page: a blank stored headline is not a conclusion', () => {
+    for (const blank of [null, '', '   ', '\n\t ']) {
+        const page = auditPage();
+        page.setChannels(grokChannel);
+        const cleanup = page.mount();
+        const body = text(openReport(page, {
+            requested_model: 'grok-4.7',
+            // 没证据、也没存下来的结论：只能落到中性的「明细不可用」。
+            results: [], findings: [], errors: [], disclaimer: 'x',
+            plain: { headline: blank, meaning: blank },
+        }));
+        assert.ok(
+            body.includes('明细不可用'),
+            `blank headline falls back to the neutral missing-details copy: ${JSON.stringify(blank)}`
+        );
+        assert.equal(
+            body.includes('未见需要复核的项'),
+            false,
+            `a blank headline must never read as a clean result: ${JSON.stringify(blank)}`
+        );
+        cleanup();
+    }
+});
+
+// 有效的原话（哪怕前后带空白）照旧一字不改；底下有证据不足的行时，中性提示也照旧单独一句。
+test('page: a nonblank stored headline keeps its wording and the separate caveat', () => {
+    const page = auditPage();
+    page.setChannels(grokChannel);
+    const cleanup = page.mount();
+    const body = text(openReport(page, auditReport({
+        verdict: 'none',
+        plain: { headline: '  上游结论：看起来没问题  ', meaning: '这是后端存下来的原话' },
+        results: [{ probe_id: 'token_delta', ok: true, data: { insufficient_evidence: true, reason: 'no_calibrated_profile' } }],
+    })));
+    assert.ok(body.includes('上游结论：看起来没问题'), 'the stored wording is shown, not rewritten');
+    assert.ok(body.includes('这是后端存下来的原话'), 'the stored meaning is shown');
+    assert.ok(body.includes('headlineInsufficientSub'), 'the neutral caveat still rides along with a valid stored headline');
+    assert.equal(body.includes('未见需要复核的项'), false, 'no clean headline is substituted under the stored one');
+    cleanup();
+});
+
+// 检测页的行：data 里带着 null / 空串 / 纯空白的 not_applicable_reason 是脏值，
+// 不能把一条真出了正分风险项的观测显示成「不适用」（与日志明细同一口径）。
+test('page: a blank not_applicable_reason never hides a scored finding', () => {
+    for (const blank of [null, '', '   ']) {
+        const page = auditPage();
+        page.setChannels(grokChannel);
+        const cleanup = page.mount();
+        const body = text(openReport(page, auditReport({
+            verdict: 'medium',
+            score: 25,
+            findings: [{ probe: 'liveness', severity: 'medium', score: 25, title: '上游回显与请求不符' }],
+            results: [{ probe_id: 'liveness', ok: true, data: { not_applicable_reason: blank } }],
+        })));
+        assert.ok(body.includes('待复核'), `a scored finding still shows as review: ${JSON.stringify(blank)}`);
+        assert.equal(
+            body.includes('statusNotApplicable'),
+            false,
+            `a blank reason must not turn it into not-applicable: ${JSON.stringify(blank)}`
+        );
+        assert.ok(body.includes('发现 1 项需要复核'), 'the headline still counts the finding');
+        cleanup();
+    }
+});
