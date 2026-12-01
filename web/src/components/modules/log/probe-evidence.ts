@@ -46,6 +46,13 @@ const LABELS: Record<string, string> = {
     ratio: '字符 / token',
     min: '合理下限',
     max: '合理上限',
+    // 扣过推理的情况：分母换成可见输出，两边同源才好复算（见
+    // internal/op/relay_probe.go buildCharTokenRatioFinding）。
+    reasoning_tokens: '推理 token',
+    visible_output_tokens: '可见输出 token',
+    reasoning_chars_excluded: '已扣推理字符数',
+    // 跳过核对时的机器可读原因，值另走 SKIP_REASON_LABELS 翻译。
+    skip_reason: '未评估原因',
     // 分词器口径
     upstream_input: '上游自报输入',
     upstream_input_folded: '上游自报输入（含缓存）',
@@ -83,8 +90,13 @@ const FORMULAS: Record<string, (ev: Record<string, unknown>) => string | undefin
     },
     'char_token_ratio:ratio': (ev) => {
         const c = num(ev.chars);
-        const t = num(ev.output_tokens);
-        if (c === undefined || t === undefined || t === 0) return undefined;
+        // chars 落库时已经是净字符数（推理文字扣掉了），分母要跟着同源：只要 evidence 里
+        // 存在 visible_output_tokens 这一栏就用它（它的键在不在才决定口径），没有这一栏
+        // 的旧数据才退回 output_tokens。
+        // 选中的分母拿不到可用正数（null / 非数字 / 0 / 负数）就不给式子——拿另一个口径顶
+        // 上去，除出来的比值跟面板上的 ratio 对不上，比没有式子更让人糊涂。
+        const t = Object.hasOwn(ev, 'visible_output_tokens') ? num(ev.visible_output_tokens) : num(ev.output_tokens);
+        if (c === undefined || t === undefined || t <= 0) return undefined;
         return `${c} / ${t} = ${(c / t).toFixed(2)}`;
     },
     'tokenizer_residual:relative_diff': (ev) => {
@@ -100,7 +112,21 @@ const ORDER: Record<string, string[]> = {
     token_arithmetic: ['input', 'output', 'sum', 'total', 'diff'],
     cache_exceeds_prompt: ['cache_hit', 'cache_write', 'cache_total', 'input_tokens'],
     empty_output_with_tokens: ['output'],
-    char_token_ratio: ['chars', 'output_tokens', 'ratio', 'min', 'max', 'counted_parts'],
+    // 推理明细参与时，可见输出与已扣推理字符数要排在比值前面：先看分母怎么来的，
+    // 再看结论，否则用户会拿 output_tokens 去验一个用它除不出来的比值。
+    char_token_ratio: [
+        'chars',
+        'output_tokens',
+        'reasoning_tokens',
+        'visible_output_tokens',
+        'reasoning_chars_excluded',
+        'ratio',
+        'min',
+        'max',
+        'counted_parts',
+        'confidence_factors',
+    ],
+    char_token_ratio_unavailable: ['chars', 'output_tokens', 'reasoning_tokens', 'ratio', 'min', 'max', 'skip_reason'],
     tokenizer_residual: ['upstream_input_folded', 'local_recount', 'relative_diff', 'tolerance', 'min_tokens', 'counted_parts', 'confidence_factors', 'upstream_input_raw'],
 };
 
@@ -140,10 +166,29 @@ export function describeProbeEvidence(
         const formula = FORMULAS[`${code}:${key}`]?.(evidence);
         return {
             label: LABELS[key] ?? key,
-            value: formatValue(raw),
+            // skip_reason 是机器码，单独翻；其它字符串值原样露出。
+            value: key === 'skip_reason' ? formatSkipReason(raw) : formatValue(raw),
             formula,
         };
     });
+}
+
+/**
+ * 跳过比值核对的三种原因（internal/op/relay_probe.go 的 ratioSkip* 常量：
+ * no_visible_text / reasoning_detail_missing / reasoning_detail_not_subtractable）。
+ * 只翻这三个已知值：后端以后多一种原因时原样露出裸码，比编一句可能不对的中文
+ * 更安全——用户至少能把码贴回去搜源码。
+ */
+const SKIP_REASON_LABELS: Record<string, string> = {
+    no_visible_text: '没有可数正文',
+    reasoning_detail_missing: '上游未给思考明细（报文缺 reasoning_tokens）',
+    reasoning_detail_not_subtractable: '思考明细扣不出可见 token',
+};
+
+/** skip_reason 值转人话；认不出的原因码原样返回。 */
+function formatSkipReason(v: unknown): string {
+    if (typeof v === 'string') return SKIP_REASON_LABELS[v] ?? v;
+    return formatValue(v);
 }
 
 /** 值转字符串。数字不加千分位——核对时不希望 1200 和 1,200 混着看。 */

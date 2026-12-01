@@ -69,6 +69,10 @@ type RelayProbeInput struct {
 	// ReasoningTokensSeparate 表示上游把思考 token 与可见输出并列报告（Gemini
 	// candidatesTokenCount + thoughtsTokenCount），OutputTokens 本身不含思考；
 	// 这种协议里 reasoning/thoughts 明细只证明“有明细”，不能再从输出数扣一次。
+	//
+	// 但分母不含思考，分子就不能含思考文字：正文里计进来的 thinking/reasoning 文本
+	// 必须从分子剔掉（只剔字符，分母一分不动），否则分子多了思考文字、分母只有可见
+	// 输出，两边口径不同源。
 	ReasoningTokensSeparate bool
 
 	// UsageSource 是这条日志 token 数字的来源（model.RelayLogUsageSource*）。
@@ -282,8 +286,9 @@ func probeCharTokenRatio(in RelayProbeInput) ([]model.RelayProbeFinding, bool) {
 	// 三部分组成，只数正文会把一切带工具调用的回复报成"token 灌水"（生产误报实证：
 	// 13 字正文 + 一条 bash 命令 = 120 token，比值 0.11 触发假警）。
 	// 默认分子把所有可见文字（含推理文字）都算进来——那是原行为，没要思考、也没有
-	// 明细时一字不改；只有真能扣推理 token 时，才用 meta.reasoningChars 把推理文字
-	// 同步从分子里扣掉，让两边同源。
+	// 明细时一字不改。只有分母口径已知时才用 meta.reasoningChars 把推理文字从分子里
+	// 剔掉：能扣推理 token 时两边一起扣；已知并列口径（Gemini）时分母本来就不含思考，
+	// 只剔分子的思考字符、分母不动。
 	text, meta := replyBillableText(in.ResponseContent)
 	chars := len([]rune(text))
 	if strings.TrimSpace(text) == "" {
@@ -326,8 +331,10 @@ func probeCharTokenRatio(in RelayProbeInput) ([]model.RelayProbeFinding, bool) {
 	// 可扣判据只看**明细出现在哪个字段**，不用 total 做任何推断：OpenAI chat 的
 	// completion_tokens 与 Responses 的 output_tokens 都把 reasoning 算在里面（各自
 	// 的 details 就是这个数的拆分），所以两个字段里的 reasoning_tokens 都可扣。
-	// （Gemini 的 thoughtsTokenCount 归一化后也落在 completion_tokens_details 里，
-	// 在 op 这一层与 OpenAI 形状不可分辨——见交付说明中的残余风险。）
+	// 已知并列口径除外：Gemini 的 thoughtsTokenCount 归一化后也落在
+	// completion_tokens_details 里，在 op 这一层与 OpenAI 形状不可分辨，口径只能由
+	// 调用方用 ReasoningTokensSeparate 明确告知；那种 completion 本来就不含思考，
+	// 再扣一次 token 会把可见输出扣成负数。
 	subtractable := hasReasoningDetail && reasoningTokens > 0 && !in.ReasoningTokensSeparate
 
 	if subtractable && reasoningTokens >= in.OutputTokens {
@@ -337,19 +344,28 @@ func probeCharTokenRatio(in RelayProbeInput) ([]model.RelayProbeFinding, bool) {
 		}, false
 	}
 
-	// 规则①：能扣就扣——推理 token 从分母扣，推理文字从分子扣，两边同源再比。
-	// 显式 reasoning_tokens=0（明细在、但没有思考量）不扣，按原逻辑核（分母不动）。
-	numerator := chars
-	denominator := in.OutputTokens
+	// 规则①：分子跟着分母的口径走，两边同源再比。
+	//   - 能扣（inclusive 口径）：推理 token 从分母扣，推理文字从分子扣；
+	//   - 已知并列（separate，Gemini）：分母（completion/candidates）本来就只有可见
+	//     输出，所以**只把计进分子的思考字符剔掉，分母一分不动**——这不是"扣思考
+	//     token"，扣了就把可见输出扣成负数；
+	//   - 其它（口径未知 / 显式 reasoning_tokens=0）：原行为，思考文字照旧计入分子，
+	//     分母也不动。
+	numerator, denominator, excludedChars := chars, in.OutputTokens, 0
 	if subtractable {
 		denominator -= reasoningTokens
-		numerator = chars - meta.reasoningChars
+		excludedChars = meta.reasoningChars
+	} else if in.ReasoningTokensSeparate && meta.reasoningChars > 0 {
+		excludedChars = meta.reasoningChars
+	}
+	if excludedChars > 0 {
+		numerator = chars - excludedChars
 		if numerator < 0 {
 			numerator = 0
 		}
 	}
 	if numerator == 0 {
-		// 正文只有推理文字、扣完没字：真实原因是"没有可数正文"，不是"明细扣不出来"。
+		// 正文字数全在思考文字里、剔完没字：真实原因是"没有可数正文"，不是"明细扣不出来"。
 		return []model.RelayProbeFinding{
 			ratioUnavailableNote(chars, in.OutputTokens, reasoningTokens, ratioSkipNoVisibleText),
 		}, false
@@ -360,14 +376,19 @@ func probeCharTokenRatio(in RelayProbeInput) ([]model.RelayProbeFinding, bool) {
 		// 才把结论记进 Checked（Hark 要求的 850-800=50、1.44 那例）。
 		return nil, subtractable
 	}
-	// 规则③：只有**没有明细**时才保留原方向感知（正文里的推理文字会压低比值，低位
-	// 不可判）。有明细——包括显式 reasoning_tokens:0——分母构成已知，低位照常判，
-	// 不许因为正文里碰巧有推理文字就静默跳过。
-	if !hasReasoningDetail && ratio < model.ProbeCharTokenMin && meta.hasReasoning {
+	// 规则③：只有**口径未知**时才保留原方向感知（正文里的推理文字会压低比值，低位
+	// 不可判）。两种“口径已知”都不许静默跳过：
+	//   - 有明细（含显式 reasoning_tokens:0）：分母构成已知，低位照常判；
+	//   - 已知并列口径（ReasoningTokensSeparate）：思考文字**已经从分子剔掉了**
+	//     （见上面的 excludedChars 分支），分母本来就不含思考，两端口径同源。
+	//     分子里再没有能压低比值的思考文字，低位就是真低位——即便报文里根本
+	//     没有 reasoning_tokens 字段也一样：口径是调用方给的协议事实，不靠明细
+	//     字段存在与否来推断。否则“上游漏报明细”正好成了把灌水藏起来的挡箭牌。
+	if !hasReasoningDetail && !in.ReasoningTokensSeparate && ratio < model.ProbeCharTokenMin && meta.hasReasoning {
 		return nil, false
 	}
 	return []model.RelayProbeFinding{
-		buildCharTokenRatioFinding(numerator, denominator, in.OutputTokens, reasoningTokens, ratio, meta),
+		buildCharTokenRatioFinding(numerator, denominator, in.OutputTokens, reasoningTokens, excludedChars, ratio, meta),
 	}, true
 }
 
@@ -387,8 +408,9 @@ type replyBillableMeta struct {
 // 数的部分：正文 content、tool_calls[].function.arguments、function_call.arguments、
 // 可见的 reasoning_content / reasoning / Anthropic thinking 文本、tool_use.input
 // 的叶子字符串。不数的部分：JSON 包装与键名。
-// 推理文本额外记一份字符数（meta.reasoningChars）：只有“上游给了思考明细、需要扣
-// 推理 token”时，才用它把推理文字从分子里掉，让分子与分母同源。
+// 推理文本额外记一份字符数（meta.reasoningChars）：只有分母口径已知时才用它把推理
+// 文字从分子里剔掉——能扣推理 token 时两边一起扣；已知并列口径（Gemini）时分母本来
+// 不含思考，只剔分子的思考字符。其它情形原行为不变。
 func replyBillableText(body string) (string, replyBillableMeta) {
 	var meta replyBillableMeta
 	if strings.TrimSpace(body) == "" {
@@ -460,8 +482,8 @@ func replyBillableText(body string) (string, replyBillableMeta) {
 				sb.WriteString(s)
 				mark("content")
 			}
-			// 两个推理字段各计各的：原文行为就是分别计入分子，现在也只在“真能扣推理
-			// token”时才把两份一起从分子里扣（meta.reasoningChars 各自累加）。
+			// 两个推理字段各计各的：原文行为就是分别计入分子，现在也只在分母口径
+			// 已知时才把两份一起从分子里剔掉（meta.reasoningChars 各自累加）。
 			if s := rawJSONString(ch.Message.ReasoningContent); strings.TrimSpace(s) != "" {
 				sb.WriteString(s)
 				meta.hasReasoning = true
@@ -675,10 +697,11 @@ func ratioUnavailableNote(chars, outputTokens, reasoningTokens int, reason strin
 	}
 }
 
-// buildCharTokenRatioFinding 组装比值结论。denominator 是真正除的那个数（扣过推理时
-// 是可见输出），totalTokens 是日志里记的输出总量；两者不同时一起摆进证据，
-// 用户才能自己复算。
-func buildCharTokenRatioFinding(chars, denominator, totalTokens, reasoningTokens int, ratio float64, meta replyBillableMeta) model.RelayProbeFinding {
+// buildCharTokenRatioFinding 组装比值结论。chars 是真正当分子用的字数（已按分母口径
+// 剔掉思考文字），denominator 是真正除的那个数（扣过推理时是可见输出），totalTokens 是
+// 日志里记的输出总量；两者不同时一起摆进证据，用户才能自己复算。excludedChars 是分子
+// 剔掉的思考字符数——它与分母有没有变是两件事，所以单独记。
+func buildCharTokenRatioFinding(chars, denominator, totalTokens, reasoningTokens, excludedChars int, ratio float64, meta replyBillableMeta) model.RelayProbeFinding {
 	severity := model.RelayProbeSeverityLow
 	// 只有明显越界才升级：擦边值多半是中文/代码这类正常但极端的文本。
 	farOut := ratio < 1.0 || ratio > 20
@@ -710,14 +733,19 @@ func buildCharTokenRatioFinding(chars, denominator, totalTokens, reasoningTokens
 		"counted_parts": meta.countedParts,
 	}
 	if denominator != totalTokens {
+		// 只有分母真的被扣过（inclusive 口径）才摆"扣减后的分母"。
 		evidence["reasoning_tokens"] = reasoningTokens
 		evidence["visible_output_tokens"] = denominator
-		if meta.reasoningChars > 0 {
-			evidence["reasoning_chars_excluded"] = meta.reasoningChars
-		}
 	}
 	if reasoningTokens > 0 && denominator == totalTokens {
 		evidence["reasoning_tokens"] = reasoningTokens
+	}
+	// 分子剔掉的思考字符与分母变没变是两件事：已知并列口径（Gemini）下分母不动，
+	// 分子照样剔掉了思考文字。分开记，用户才能复算"数到的字数 - 剔除字数 = 参与比值
+	// 的字数"，不会以为这条比值是拿含思考的字数算出来的。
+	if excludedChars > 0 {
+		evidence["reasoning_chars_excluded"] = excludedChars
+		evidence["chars_counted"] = chars + excludedChars
 	}
 	if len(factors) > 0 {
 		evidence["confidence_factors"] = factors
@@ -725,6 +753,8 @@ func buildCharTokenRatioFinding(chars, denominator, totalTokens, reasoningTokens
 	title := fmt.Sprintf("回复可数文本 %d 个字符却记了 %d 个输出 token，相当于每个 token %.2f 个字。"+
 		"正常文本大约每个 token 2–5 个字，这个比例明显偏离，可能是 token 被多算或输出被截断了",
 		chars, totalTokens, ratio)
+	// 标题只许在分母真的被扣过（inclusive 口径）时才说"扣掉 N 个推理 token"。
+	// 已知并列口径（Gemini）分母一分没动，标题只能讲字数和输出 token。
 	if denominator != totalTokens {
 		title = fmt.Sprintf("回复可数文本 %d 个字符，扣掉 %d 个推理 token 后可见输出只有 %d 个 token，"+
 			"相当于每个 token %.2f 个字。正常文本大约每个 token 2–5 个字，这个比例明显偏离，"+
@@ -1415,9 +1445,7 @@ func computeRelayProbesForLog(relayLog model.RelayLog) []model.RelayProbeFinding
 	// TotalTokens 不在 RelayLog 上——日志只存了输入/输出两栏, 总数由二者相加。
 	// 所以账目检查在这里没有可用的第三个数, 跳过它而不是自己编一个再自己核对。
 	in.TotalTokens = in.InputTokens + in.OutputTokens
-	if channel, err := ChannelGet(relayLog.ChannelId, context.Background()); err == nil && channel.Type == outbound.OutboundTypeGemini {
-		in.ReasoningTokensSeparate = true
-	}
+	in.ReasoningTokensSeparate = relayLogReasoningTokensSeparate(relayLog)
 	res := ComputeRelayLogProbes(in)
 	// 总数是我们自己算的, 拿它去核对它自己必然相等, 这条检查在日志路径上无意义。
 	out := make([]model.RelayProbeFinding, 0, len(res.Findings))
@@ -1428,6 +1456,27 @@ func computeRelayProbesForLog(relayLog model.RelayLog) []model.RelayProbeFinding
 		out = append(out, f)
 	}
 	return out
+}
+
+// relayLogReasoningTokensSeparate 决定这条日志的思考 token 口径（见
+// RelayProbeInput.ReasoningTokensSeparate）。
+//
+// 首选落库时钉在「最终成功的那条尝试」上的用量来源标记：只要它在（true 或 false），
+// 那就是请求当时的事实，不需要任何推断。true/false 都算“知道”——false 同样是信息，
+// 它是“上游把思考和可见输出算在一起”，不能因为不是 true 就退回猜测。
+//
+// 只有字段缺失（nil）才退回原来的按渠道类型推断：那是本字段存在之前的历史行，也是
+// 上游根本没报用量的行（没有来源可钉）。推断还要看当前渠道 - 渠道已被改成别的类型或
+// 干脆被删掉时，如实返回 false（不知道就不说“并列”），而不是把一条旧 Gemini 日志
+// 永久当成 Gemini 口径。
+func relayLogReasoningTokensSeparate(relayLog model.RelayLog) bool {
+	if idx, ok := model.RelayLogFinalSuccessAttemptIndex(relayLog.Attempts); ok {
+		if separate := relayLog.Attempts[idx].ReasoningTokensSeparate; separate != nil {
+			return *separate
+		}
+	}
+	channel, err := ChannelGet(relayLog.ChannelId, context.Background())
+	return err == nil && channel.Type == outbound.OutboundTypeGemini
 }
 
 // passiveProbeOn 读被动检测总开关。

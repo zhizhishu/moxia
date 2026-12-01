@@ -412,15 +412,54 @@ func UserCreate(req model.UserCreateRequest, ctx context.Context) (model.User, e
 		RequestLimitRequests:      req.RequestLimitRequests,
 		RequestLimitSuccess:       req.RequestLimitSuccess,
 	}
+	// 口令散列在锁外做：bcrypt 慢，不应该占着 userPlanWriteMu。
 	if err := user.HashPassword(); err != nil {
 		return model.User{}, err
 	}
-	if err := db.GetDB().WithContext(ctx).Create(&user).Error; err != nil {
+	// 方案缓存预热在锁外、事务外做：冷启动那次刷新要读全表，塞进写事务里既拖长写锁，
+	// 也是 SQLite BUSY_SNAPSHOT 的来源。要写的档是否仍存在/启用，随后由事务内的
+	// verifyUserPlanSelectionTx 查库复核（别的实例刚停用的档照样拒）。
+	if err := ensureAccessPlanCache(ctx); err != nil {
+		return model.User{}, err
+	}
+	// 建档 + 档位绑定在**同一条事务**里写：绑定失败（档被删/停用、Key 绑定重建出错）时用户行
+	// 一起回滚，不留「人建好了、档没写上」的半截账号；缓存也只在提交之后才发布。
+	// 锁序：userPlanWriteMu 先（与 UserPatch 的方案写入、UserAccessPlanSet、删档/停用档、删用户
+	// 同一把），且一直持到缓存发布 + 方案缓存重建之后。本函数不拿 lockUser /
+	// userAdminAccessMu，不会与后面两把成环。
+	// 回归：TestUserCreateRollsBackOnPlanFailure / TestAccessPlanDeleteVsUserCreateOrders。
+	userPlanWriteMu.Lock()
+	defer userPlanWriteMu.Unlock()
+	tx := db.GetDB().WithContext(ctx).Begin()
+	if err := tx.Error; err != nil {
+		return model.User{}, err
+	}
+	if err := tx.Create(&user).Error; err != nil {
+		tx.Rollback()
 		return model.User{}, fmt.Errorf("failed to create user: %w", err)
 	}
+	// 选档的档位校验用缓存口径（上面已预热），存在性/启用状态由 userAccessPlanSetLocked
+	// 在事务内再查库复核；零绑定（未指派）仍是一条绑定都不写、主档留 0。
+	selection, err := normalizeUserPlanSelection(user.ID, req.AccessPlanIDs, req.DefaultAccessPlanID, ctx)
+	if err != nil {
+		tx.Rollback()
+		return model.User{}, err
+	}
+	if err := userAccessPlanSetLocked(tx, selection); err != nil {
+		tx.Rollback()
+		return model.User{}, err
+	}
+	if err := tx.Commit().Error; err != nil {
+		return model.User{}, err
+	}
+	// 主档落库列已随事务写好（applyUserAccessPlanChangeTx 写的就是 selection.Master）；
+	// 缓存是发布后的唯一读口径（UserGet 不重算绑定），发布前必须带上同一份主档，
+	// 否则刚建好的人在主档列有值时缓存里恒为 0。
+	user.DefaultAccessPlanID = selection.Master
 	userCache.Set(user.ID, user)
 	userNameIDMap.Set(normalizeUsername(user.Username), user.ID)
-	if err := UserAccessPlanSet(user.ID, req.AccessPlanIDs, req.DefaultAccessPlanID, ctx); err != nil {
+	// 方案缓存重建与返回值的档位挂载仍在缓存发布之后（原有次序）。
+	if err := accessPlanRefreshCache(ctx); err != nil {
 		return model.User{}, err
 	}
 	attachUserAccessPlans(&user)
@@ -462,12 +501,13 @@ func UserUpdate(req model.UserUpdateRequest, actorID int, ctx context.Context) (
 }
 
 func UserDelete(id int, actorID int, ctx context.Context) error {
-	// 与 UserPatch 同一把锁、同一方向：userPlanWriteMu 先、userAdminAccessMu 后。
+	// 与 UserPatch / UserAccessPlanSet / UserCreate / 删档停档同一把锁、同一方向：
+	// userPlanWriteMu 先、userAdminAccessMu 后。
 	// 不拿 lockUser（删整行，不需要按用户的读改写锁），因此不会与 lockUser 成环。
 	// 这把锁一直持到「提交 + 清缓存 + 重建方案缓存」之后：否则方案 PATCH 能插进
 	// 「已删绑定 → 未删 users」之间把绑定写回去，留下指向已不存在用户的 user_access_plans 行
 	// （本库未开外键约束，数据库不会拦）。
-	// 只覆盖单进程：批量 UserAccessPlanSet、UserCreate 与其它实例的写不共享此锁。
+	// 只覆盖单进程：其它实例的写不共享此锁（跨实例靠事务内 users 存在性检查与档校验兜）。
 	userPlanWriteMu.Lock()
 	defer userPlanWriteMu.Unlock()
 	// 检查「最后一个管理员」和删除要在同一把锁里，见 userAdminAccessMu。

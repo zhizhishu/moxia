@@ -87,7 +87,8 @@ function draftFrom(key: APIKey | null, owner: User | undefined, plans: AccessPla
 // 左栏这把 Key 本身（名称、归属、开关、Key、能用的协议），
 // 右栏它能用什么（模型、方案），花费上限 + 有效期沉到弹窗底部通栏一条，
 // 底部 删除 Key · 取消 · 保存。key=null 时是「新建 Key」。
-// 风控审查不在这里改：开关 / 阈值只在风控审查页改，弹窗里普通用户完全不显示、管理员只看一行
+// 风控审查的旧字段 request_audit / request_audit_threshold 已退役（next-1129b）：弹窗里既不显示、
+// 也不从草稿取、更不按旧对象原值回传（见 lib/key-save.ts），审查范围只在风控审查页改。
 export function KeyDrawer({ open, onOpenChange, apiKey, tab, onTabChange, users, plans, spentOf, onDelete, onGuide, onViewLogs }: {
     open: boolean;
     onOpenChange: (open: boolean) => void;
@@ -148,6 +149,10 @@ function DialogBody({ apiKey, tab, onTabChange, users, plans, spentOf, onClose, 
     const [nowSec] = useState(() => Math.floor(Date.now() / 1000));
     const [draft, setDraft] = useState<Draft>(() => draftFrom(apiKey, users.find((u) => u.id === me?.id) ?? (me as User | undefined), plans, nowSec));
     const [range, setRange] = useState<UserUsageRange>('7d');
+    // 管理员这次到底动没动过方案：从 false 起（只改名字 / 额度 / 开关不算），
+    // 换归属、勾方案、改默认项才算。跟随主人主档的 Key 没动过就不发方案字段，
+    // 免得一次改名被后端当成显式绑定（见 lib/key-save.ts）。
+    const [plansTouched, setPlansTouched] = useState(false);
     const create = useCreateAPIKey();
     const update = useUpdateAPIKey();
     const pending = create.isPending || update.isPending;
@@ -161,6 +166,7 @@ function DialogBody({ apiKey, tab, onTabChange, users, plans, spentOf, onClose, 
         const owner = users.find((u) => u.id === id);
         const ids = owner ? userPlanIDs(owner) : [];
         // 换了人：方案跟着换成他自己的（他用不了的方案配上也没用）；限定的模型也清掉，因为能选的模型跟着人变。
+        setPlansTouched(true);
         set({ userID: id, planIDs: ids.length > 0 ? ids : draft.planIDs, defaultPlanID: owner?.default_access_plan_id || ids[0] || draft.defaultPlanID, models: [], modelMode: 'all' });
     };
 
@@ -171,7 +177,8 @@ function DialogBody({ apiKey, tab, onTabChange, users, plans, spentOf, onClose, 
         if (draft.families.length === 0) { toast.error(t('needFamily')); return; }
         const expireChanged = !apiKey || (apiKey.expire_at ?? 0) !== draft.expireAt;
         if (expireChanged && isPastExpire(draft.expireAt)) { toast.error(t('pastExpire')); return; }
-        // 风控审查开关 / 阈值不归弹窗管（只在风控审查页改），body 的拼法见 lib/key-save.ts。
+        // 审查字段 request_audit / request_audit_threshold 已退役：不读草稿、不回传旧值、不落库；
+        // body 的拼法见 lib/key-save.ts。
         const body = keySaveBody({
             existing: apiKey,
             isAdmin,
@@ -185,6 +192,7 @@ function DialogBody({ apiKey, tab, onTabChange, users, plans, spentOf, onClose, 
             families: draft.families,
             planIDs: draft.planIDs,
             defaultPlanID: draft.defaultPlanID,
+            plansTouched,
         });
         try {
             if (apiKey) {
@@ -266,7 +274,7 @@ function DialogBody({ apiKey, tab, onTabChange, users, plans, spentOf, onClose, 
                                             plans={plans.filter((p) => p.enabled || draft.planIDs.includes(p.id))}
                                             value={draft.planIDs}
                                             defaultID={draft.defaultPlanID}
-                                            onChange={(planIDs, defaultPlanID) => set({ planIDs, defaultPlanID })}
+                                            onChange={(planIDs, defaultPlanID) => { set({ planIDs, defaultPlanID }); setPlansTouched(true); }}
                                         />
                                     ) : (
                                         <div className="flex flex-wrap gap-1.5">

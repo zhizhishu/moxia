@@ -1,6 +1,11 @@
 package gemini
 
-import "testing"
+import (
+	"encoding/json"
+	"testing"
+
+	"github.com/zhizhishu/octopus/internal/transformer/model"
+)
 
 // 别名必须归并，否则整个 thinkingConfig 被丢掉。
 //
@@ -61,5 +66,89 @@ func TestReasoningToThinkingBudgetRespectsPerModelCeiling(t *testing.T) {
 				t.Errorf("%s/%s: budget = %d, want %d", tc.model, effort, got, tc.want)
 			}
 		}
+	}
+}
+
+// Gemini 把思考量与可见输出报成并列两栏（usageMetadata.candidatesTokenCount +
+// thoughtsTokenCount），归一化后两者都落在内部的 completion_tokens /
+// completion_tokens_details.reasoning_tokens 上。之后在 op 层已经不可能从数字上分辨
+// “思考算在里面”还是“并列”，所以转换时必须留下解释标记。
+//
+// 注意后半段的“即使这次没思考”两个用例：并列是**协议的形状**，不是样本的属性。
+// 若只在 thoughtsTokenCount>0 时才打标，那些本次没思考的 Gemini 请求就会被
+// 当成 OpenAI 口径（“有 reasoning 明细 => completion 含思考”），下游一扣就把
+// 可见输出扣成负数。
+func TestConvertGeminiToLLMResponseMarksSeparateReasoningTokens(t *testing.T) {
+	const candidates = `"candidates":[{"index":0,"content":{"role":"model","parts":[{"text":"hi"}]},"finishReason":"STOP"}]`
+	cases := []struct {
+		name     string
+		usage    string
+		wantReas int64
+	}{
+		{"with thoughts", `{"promptTokenCount":10,"candidatesTokenCount":7,"thoughtsTokenCount":120,"totalTokenCount":137}`, 120},
+		{"explicit zero thoughts", `{"promptTokenCount":10,"candidatesTokenCount":7,"thoughtsTokenCount":0,"totalTokenCount":17}`, 0},
+		// 官方在“没有思考”时干脆不写这个字段：同样必须打标。
+		{"missing thoughts field", `{"promptTokenCount":10,"candidatesTokenCount":7,"totalTokenCount":17}`, 0},
+	}
+	for _, tc := range cases {
+		for _, isStream := range []bool{false, true} {
+			name := tc.name
+			if isStream {
+				name += "/stream"
+			}
+			t.Run(name, func(t *testing.T) {
+				var resp model.GeminiGenerateContentResponse
+				if err := json.Unmarshal([]byte(`{`+candidates+`,"usageMetadata":`+tc.usage+`}`), &resp); err != nil {
+					t.Fatalf("unmarshal gemini response: %v", err)
+				}
+				got := convertGeminiToLLMResponse(&resp, isStream)
+				if got.Usage == nil {
+					t.Fatal("usage must be converted")
+				}
+				if !got.Usage.SeparateReasoningTokens {
+					t.Fatalf("%q: Gemini 的 thoughts 与 candidates 是并列口径，标记必须打上", tc.name)
+				}
+				// 标记不得改变任何 token 数字：candidates 就是可见输出，不叠 thoughts。
+				if got.Usage.CompletionTokens != 7 || got.Usage.PromptTokens != 10 {
+					t.Fatalf("%q: tokens changed: prompt=%d completion=%d", tc.name, got.Usage.PromptTokens, got.Usage.CompletionTokens)
+				}
+				var reasoning int64
+				if got.Usage.CompletionTokensDetails != nil {
+					reasoning = got.Usage.CompletionTokensDetails.ReasoningTokens
+				}
+				if reasoning != tc.wantReas {
+					t.Fatalf("%q: reasoning tokens = %d, want %d", tc.name, reasoning, tc.wantReas)
+				}
+			})
+		}
+	}
+}
+
+// 标记是 json:"-" 的内部解释字段：它绝不能出现在任何出站/日志 usage JSON 里。
+// 这里把整个 Usage 序列化并按键集合卡住，多一个键就等于改了协议形状。
+func TestUsageJSONShapeUnchangedByReasoningProvenance(t *testing.T) {
+	usage := &model.Usage{
+		PromptTokens:            12,
+		CompletionTokens:        34,
+		TotalTokens:             46,
+		SeparateReasoningTokens: true,
+	}
+	raw, err := json.Marshal(usage)
+	if err != nil {
+		t.Fatalf("marshal usage: %v", err)
+	}
+	var wire map[string]any
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		t.Fatalf("unmarshal usage: %v", err)
+	}
+	for key := range wire {
+		switch key {
+		case "prompt_tokens", "completion_tokens", "total_tokens", "prompt_tokens_details", "completion_tokens_details":
+		default:
+			t.Fatalf("usage json gained an unexpected key %q: %s", key, raw)
+		}
+	}
+	if len(wire) != 5 {
+		t.Fatalf("usage json shape changed: %s", raw)
 	}
 }

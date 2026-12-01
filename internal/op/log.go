@@ -1617,6 +1617,9 @@ func RelayLogOmitContent(relayLog model.RelayLog) model.RelayLog {
 }
 
 // RelayLogGetByID loads one relay log by id for the admin detail dialog.
+//
+// 报告在返回前过一道退役清洗（见 withSanitizedAuditReport）：历史行里可能还带着已退役
+// 探针的结论行，旧版本把整份报告直接下发了。
 func RelayLogGetByID(ctx context.Context, id int64, scope *model.RelayLogScope) (*model.RelayLog, error) {
 	if id == 0 {
 		return nil, gorm.ErrRecordNotFound
@@ -1632,7 +1635,7 @@ func RelayLogGetByID(ctx context.Context, id int64, scope *model.RelayLogScope) 
 			if scope != nil && scope.Redact {
 				item = RelayLogRedact(item)
 			}
-			return &item, nil
+			return withSanitizedAuditReport(&item), nil
 		}
 	}
 	relayLogCacheLock.Unlock()
@@ -1645,7 +1648,25 @@ func RelayLogGetByID(ctx context.Context, id int64, scope *model.RelayLogScope) 
 	if scope != nil && scope.Redact {
 		item = RelayLogRedact(item)
 	}
-	return &item, nil
+	return withSanitizedAuditReport(&item), nil
+}
+
+// withSanitizedAuditReport 把一条要下发的日志行上的检测报告过一道退役清洗。
+//
+// 只改传出去的这一份：DB 行不 UPDATE、缓存里的原副本也不动（两个调用点拿到的都是
+// 值拷贝，上面一个从 relayLogCache 拷、一个从 GORM 拷），所以：
+//   - 不清库、不重新评分，也没必要——下次读到的还是同一份原文；
+//   - 写回（RelayLogMarkAudited）、降级清洗、导出等其他路径的行为一字不变。
+//
+// 清洗沿用检测任务详情的 SanitizeAuditReportJSON：去掉行为审计的退役探针条目，
+// 保留 verdict/score/plain 与仍在使用的条目；hlwy_compare 和带 baseline_comparison
+// 的报告不处理。空报告直接跳过。
+func withSanitizedAuditReport(relayLog *model.RelayLog) *model.RelayLog {
+	if relayLog == nil || relayLog.ModelAuditReport == "" {
+		return relayLog
+	}
+	relayLog.ModelAuditReport = SanitizeAuditReportJSON(relayLog.ModelAuditReport)
+	return relayLog
 }
 
 // RelayLogMarkAudited 把一次行为审计的结论钉回触发它的那一条日志行(先到先得)。

@@ -103,8 +103,10 @@ func channelGateFor(channelID int) *channelGate {
 
 // ResetChannelGates 清空内存里的渠道闸门状态。生产代码不会调用它；测试用它避免
 // 用例之间互相串味（同 ResetRuntimeTelemetry）。
+//
+// 用 Clear 同步清空原 map，不覆盖与渠道闸门读写并发使用的 sync.Map 值。
 func ResetChannelGates() {
-	globalChannelGates = sync.Map{}
+	globalChannelGates.Clear()
 }
 
 // channelGateWindowNanos 是 RPM/TPM 共用的滑动窗口长度：60 秒（service.ts 的 60000ms）。

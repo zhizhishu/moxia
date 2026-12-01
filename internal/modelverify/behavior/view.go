@@ -1,6 +1,7 @@
 package behavior
 
 import (
+	"bytes"
 	"encoding/json"
 	"math"
 	"strings"
@@ -217,6 +218,10 @@ func SanitizeLegacyViewJSON(report string) (string, bool) {
 	filterObjects := func(key, idField string, retired func(string) bool) {
 		raw, ok := obj[key]
 		if !ok {
+			return
+		}
+		// null 不是有效的结果数组。跳过该键，避免重建过滤结果时把它写成 []。
+		if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 			return
 		}
 		var items []json.RawMessage
