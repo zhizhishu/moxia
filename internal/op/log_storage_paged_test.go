@@ -234,3 +234,102 @@ func TestStorageCanceledClearPreservesPending(t *testing.T) {
 		t.Fatalf("canceled/busy clear changed pending rows: %+v", relayLogCache)
 	}
 }
+
+func TestStorageByteExpressionsUTF8AndNull(t *testing.T) {
+	ctx := setupRelayLogTest(t)
+	conn := db.GetDB().WithContext(ctx)
+	// NUL is deliberate: even a byte-oriented ASCII fixture can mask a
+	// regression to SQLite LENGTH(text), which stops at the first NUL.
+	body, projection := "中\x00🙂é", "索引🙂"
+	if err := conn.Exec("INSERT INTO relay_logs (id,request_content,response_content) VALUES (1,?,NULL)", body).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.Exec("INSERT INTO relay_log_search (id,error) VALUES (1,?)", projection).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, fast := range []bool{true, false} {
+		for _, tc := range []struct {
+			table, expr string
+			want        int
+		}{
+			{"relay_logs", relayLogBytesSQL(fast) + "+256", len(body) + 256},
+			{relayLogSearchIndexTable, relayLogIndexBytesSQL(fast), len(projection) + 256},
+		} {
+			var got int
+			if err := conn.Table(tc.table).Select(tc.expr).Where("id=1").Scan(&got).Error; err != nil || got != tc.want {
+				t.Fatalf("fast=%t table=%s bytes=%d want=%d err=%v", fast, tc.table, got, tc.want, err)
+			}
+		}
+	}
+}
+
+func TestStorageSQLiteOctetLengthReadsColumnMetadata(t *testing.T) {
+	ctx := setupRelayLogTest(t)
+	conn := db.GetDB()
+	fast, err := relayLogHasOctetLength(ctx, conn)
+	if err != nil || !fast {
+		t.Fatalf("bundled SQLite must support OCTET_LENGTH: supported=%t err=%v", fast, err)
+	}
+	for _, tc := range []struct {
+		table, expr string
+		fast        bool
+	}{
+		{"relay_logs", relayLogBytesSQL(fast), true},
+		{relayLogSearchIndexTable, relayLogIndexBytesSQL(fast), true},
+		{"relay_logs", relayLogBytesSQL(false), false}, // materializing control
+	} {
+		var program []struct {
+			Opcode string
+			P5     int
+		}
+		if err := conn.WithContext(ctx).Raw("EXPLAIN SELECT " + tc.expr + " FROM " + tc.table).Scan(&program).Error; err != nil {
+			t.Fatal(err)
+		}
+		columns := 0
+		for _, op := range program {
+			if op.Opcode == "Column" {
+				columns++
+				// In this expression OP_Column P5 is SQLite's length-argument
+				// hint (nonzero), versus an ordinary payload read (zero).
+				if (op.P5 != 0) != tc.fast {
+					t.Fatalf("%s fast=%t: unexpected OP_Column P5=%d", tc.table, tc.fast, op.P5)
+				}
+			}
+		}
+		if columns == 0 {
+			t.Fatalf("no OP_Column in plan for %s", tc.table)
+		}
+	}
+}
+
+func TestStorageNoOpRetentionAndDebugSweepPreserveGeneration(t *testing.T) {
+	ctx := setupRelayLogTest(t)
+	now := logModeNow()
+	stamp := now.Add(-time.Duration(model.RelayLogDebugRetentionDays+1) * 24 * time.Hour).Unix()
+	conn := db.GetDB().WithContext(ctx)
+	if err := conn.Exec("INSERT INTO relay_logs (id,time,debug_info) VALUES (1,?,NULL)", stamp).Error; err != nil {
+		t.Fatal(err)
+	}
+	before, err := relayLogStorageEpoch()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := relayLogDeleteExpiredBefore(ctx, stamp); err != nil {
+		t.Fatal(err)
+	}
+	if err := relayLogClearExpiredDebugInfo(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if after, err := relayLogStorageEpoch(); err != nil || after != before {
+		t.Fatalf("no-op sweeps should preserve generation: before=%d after=%d err=%v", before, after, err)
+	}
+	if err := conn.Exec("UPDATE relay_logs SET debug_info='{}' WHERE id=1").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := relayLogClearExpiredDebugInfo(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if after, err := relayLogStorageEpoch(); err != nil || after == before {
+		t.Fatalf("actual sweep should invalidate generation: before=%d after=%d err=%v", before, after, err)
+	}
+}

@@ -3,14 +3,17 @@ package op
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/zhizhishu/octopus/internal/db"
 	"github.com/zhizhishu/octopus/internal/model"
+	"gorm.io/gorm"
 )
 
 // 仪表盘（管理员）的按时间段拆分统计。
@@ -310,34 +313,53 @@ func statsUsageOfLog(l model.RelayLog) model.StatsUsage {
 // statsTimeIndexHint 只在 SQLite 上、且索引确实存在时返回 INDEXED BY。
 // MySQL / Postgres 的规划器对 time 范围本来就会选它，不加提示，免得索引名不同时直接报错。
 func statsTimeIndexHint() string {
-	conn := db.GetDB()
+	return statsIndexHint(db.GetDB(), false)
+}
+
+const statsUsageIndexName = "idx_relay_logs_usage_cover"
+
+func statsIndexHint(conn *gorm.DB, cover bool) string {
 	if conn == nil || conn.Dialector == nil || conn.Dialector.Name() != "sqlite" {
 		return ""
 	}
-	if !conn.Migrator().HasIndex(&model.RelayLog{}, statsTimeIndexName) {
-		return ""
+	if cover && conn.Migrator().HasIndex(&model.RelayLog{}, statsUsageIndexName) {
+		return " INDEXED BY " + statsUsageIndexName
 	}
-	return " INDEXED BY " + statsTimeIndexName
+	if conn.Migrator().HasIndex(&model.RelayLog{}, statsTimeIndexName) {
+		return " INDEXED BY " + statsTimeIndexName
+	}
+	return ""
 }
 
 // statsAggSQL 拼出聚合 SQL。单独拆出来，测试可以对它跑 EXPLAIN QUERY PLAN。
 func statsAggSQL(spec statsAggSpec, rng StatsRange, hint string) (string, []any) {
-	query := "SELECT " + spec.k1 + " AS k1, " + spec.k2 + " AS k2" +
+	return statsAggQuery(spec, rng, hint, statsFailedSQL, false)
+}
+
+func statsAggQuery(spec statsAggSpec, rng StatsRange, hint, failed string, report bool) (string, []any) {
+	cost, strategy, prefix, suffix := statsCostSQL, "COALESCE(error_strategy,'')", "", ""
+	var args []any
+	if report {
+		bucket, bucketArgs := statsBucketSQL(rng.dayBounds())
+		prefix, suffix = bucket+" AS day_bucket, ", ", day_bucket"
+		args = append(args, bucketArgs...)
+		cost, strategy = "COALESCE(cost,0)", "LOWER("+strategy+")"
+	}
+	query := "SELECT " + prefix + spec.k1 + " AS k1, " + spec.k2 + " AS k2" +
 		", COALESCE(MAX(" + spec.name + "),'') AS name" +
 		", COALESCE(MAX(" + spec.owner + "),0) AS owner" +
 		", COUNT(*) AS requests" +
-		", COALESCE(SUM(CASE WHEN " + statsFailedSQL + " THEN 1 ELSE 0 END),0) AS failed" +
+		", COALESCE(SUM(CASE WHEN " + failed + " THEN 1 ELSE 0 END),0) AS failed" +
 		", COALESCE(SUM(input_tokens),0) AS input_token" +
 		", COALESCE(SUM(output_tokens),0) AS output_token" +
 		", COALESCE(SUM(cache_hit_tokens),0) AS cache_hit_token" +
 		", COALESCE(SUM(cache_write_tokens),0) AS cache_write_token" +
 		", COALESCE(SUM(cache_input_tokens),0) AS cache_input_token" +
-		", COALESCE(SUM(" + statsCostSQL + "),0) AS cost" +
+		", COALESCE(SUM(" + cost + "),0) AS cost" +
 		", COALESCE(SUM(use_time),0) AS wait_time" +
 		" FROM relay_logs" + hint +
-		" WHERE time >= ? AND time < ? AND COALESCE(error_strategy,'') NOT LIKE ?" + spec.extraWhere +
-		" GROUP BY k1, k2"
-	args := make([]any, 0, len(spec.k1Args)+len(spec.k2Args)+3+len(spec.extraArgs))
+		" WHERE time >= ? AND time < ? AND " + strategy + " NOT LIKE ?" + spec.extraWhere +
+		" GROUP BY k1, k2" + suffix
 	args = append(args, spec.k1Args...)
 	args = append(args, spec.k2Args...)
 	args = append(args, rng.Start, rng.End, "%"+statsNotCountedMarker+"%")
@@ -346,6 +368,7 @@ func statsAggSQL(spec statsAggSpec, rng StatsRange, hint string) (string, []any)
 }
 
 type statsAggRow struct {
+	DayBucket       int     `gorm:"column:day_bucket"`
 	K1              string  `gorm:"column:k1"`
 	K2              string  `gorm:"column:k2"`
 	Name            string  `gorm:"column:name"`
@@ -371,12 +394,207 @@ type statsAggGroup struct {
 // statsBreakdownSem 限制同时跑的聚合查询：仪表盘一屏会发好几个，别让它们一起压在 SQLite 上。
 var statsBreakdownSem = make(chan struct{}, 2)
 
-func statsAggregate(ctx context.Context, spec statsAggSpec, rng StatsRange) (map[string]*statsAggGroup, error) {
+// Cache only immutable persisted aggregates, never names resolved from the user/key
+// tables or the mutable pending queue. The public report is rebuilt for each caller.
+const statsCacheTTL = 30 * time.Second
+const statsCacheCapacity = 64
+
+type statsScope struct {
+	kind   string // breakdown dimension, user-trend, or usage
+	actor  int
+	role   model.UserRole
+	filter UsageReportFilter
+}
+
+type statsCacheKey struct {
+	statsScope
+	db         *gorm.DB
+	start, end int64
+	zone       string
+	maxID      int64
+	epoch      uint64
+}
+
+type statsSnapshot struct {
+	rows   []statsAggRow
+	oldest int64 // retained history for the report actor (not the requested date filter)
+}
+
+type statsEntry struct {
+	statsSnapshot
+	expires time.Time
+}
+
+type statsFlight struct {
+	done   chan struct{}
+	result statsSnapshot
+	err    error
+}
+
+type statsCache struct {
+	sync.Mutex
+	entries map[statsCacheKey]statsEntry
+	flights map[statsCacheKey]*statsFlight
+}
+
+var persistedStats = statsCache{entries: make(map[statsCacheKey]statsEntry), flights: make(map[statsCacheKey]*statsFlight)}
+
+func (c *statsCache) get(ctx context.Context, key statsCacheKey, load func() (statsSnapshot, error)) (statsSnapshot, error) {
+	for {
+		if err := ctx.Err(); err != nil {
+			return statsSnapshot{}, err
+		}
+		c.Lock()
+		if e, ok := c.entries[key]; ok && time.Now().Before(e.expires) {
+			c.Unlock()
+			return e.statsSnapshot, nil
+		}
+		if f := c.flights[key]; f != nil {
+			c.Unlock()
+			select {
+			case <-ctx.Done():
+				return statsSnapshot{}, ctx.Err()
+			case <-f.done:
+				if err := ctx.Err(); err != nil {
+					return statsSnapshot{}, err
+				}
+				// A disconnected leader does not cancel independent callers.
+				if errors.Is(f.err, context.Canceled) || errors.Is(f.err, context.DeadlineExceeded) {
+					continue
+				}
+				return f.result, f.err
+			}
+		}
+		f := &statsFlight{done: make(chan struct{})}
+		c.flights[key] = f
+		c.Unlock()
+		f.result, f.err = load()
+		if err := ctx.Err(); err != nil {
+			f.err = err
+		}
+		c.Lock()
+		if f.err == nil {
+			if len(c.entries) >= statsCacheCapacity {
+				var oldest statsCacheKey
+				var expires time.Time
+				for k, e := range c.entries {
+					if expires.IsZero() || e.expires.Before(expires) {
+						oldest, expires = k, e.expires
+					}
+				}
+				delete(c.entries, oldest)
+			}
+			c.entries[key] = statsEntry{f.result, time.Now().Add(statsCacheTTL)}
+		}
+		delete(c.flights, key)
+		close(f.done)
+		c.Unlock()
+		return f.result, f.err
+	}
+}
+
+// In SQLite the absence of legacy rows, the watermark, the aggregate, and pending
+// ID deduplication must all describe the same snapshot. Never check severity in a
+// different connection and then assume a concurrent legacy insert cannot exist.
+func statsReadSnapshot(ctx context.Context, base *gorm.DB, scope statsScope, spec statsAggSpec, rng StatsRange) (statsSnapshot, []model.RelayLog, error) {
+	// Admit before opening a transaction or copying pending entries. Queued callers
+	// hold neither database connections nor references to relay request bodies.
 	select {
 	case statsBreakdownSem <- struct{}{}:
 		defer func() { <-statsBreakdownSem }()
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return statsSnapshot{}, nil, ctx.Err()
+	}
+	var candidates []model.RelayLog
+	if scope.kind != "usage" {
+		candidates = statsPendingCandidates(rng, spec.pendingAllow)
+	}
+	var result statsSnapshot
+	var pending []model.RelayLog
+	opts := &sql.TxOptions{}
+	if base.Dialector.Name() != "sqlite" {
+		opts.Isolation = sql.LevelRepeatableRead
+	}
+	err := base.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		key := statsCacheKey{statsScope: scope, db: base, start: rng.Start, end: rng.End, zone: rng.loc.String()}
+		var err error
+		key.epoch, err = relayLogStorageEpoch()
+		cacheable := err == nil // during maintenance read normally, but do not publish/reuse
+		if err = tx.Raw("SELECT COALESCE(MAX(id),0) FROM relay_logs").Scan(&key.maxID).Error; err != nil {
+			return err
+		}
+		if pending, err = statsDedupePending(tx, candidates); err != nil {
+			return err
+		}
+		load := func() (statsSnapshot, error) { return statsLoadSnapshot(tx, scope, spec, rng) }
+		if cacheable {
+			result, err = persistedStats.get(ctx, key, load)
+		} else {
+			result, err = load()
+		}
+		return err
+	}, opts)
+	return result, pending, err
+}
+
+func statsQueryPlan(tx *gorm.DB, scope statsScope) (hint, failed string, err error) {
+	failed = statsFailedSQL
+	if tx.Dialector.Name() != "sqlite" {
+		return
+	}
+	eligible := scope.kind != StatsByChannel && scope.kind != StatsByPlan
+	hint = statsIndexHint(tx, eligible)
+	if hint != " INDEXED BY "+statsUsageIndexName {
+		return
+	}
+	var legacy bool
+	// Standalone severity index makes this a point lookup even for an empty result.
+	err = tx.Raw("SELECT EXISTS(SELECT 1 FROM relay_logs WHERE severity = ?)", model.RelayLogSeverityUnset).Scan(&legacy).Error
+	if err != nil {
+		return
+	}
+	if legacy {
+		hint = statsIndexHint(tx, false) // the legacy predicate also needs error text
+	} else {
+		failed = fmt.Sprintf("severity = %d", model.RelayLogSeverityError)
+	}
+	return
+}
+
+func statsLoadSnapshot(tx *gorm.DB, scope statsScope, spec statsAggSpec, rng StatsRange) (statsSnapshot, error) {
+	var out statsSnapshot
+	hint, failed, err := statsQueryPlan(tx, scope)
+	if err != nil {
+		return out, err
+	}
+	report := scope.kind == "usage"
+	query, args := statsAggQuery(spec, rng, hint, failed, report)
+	if err := tx.Raw(query, args...).Scan(&out.rows).Error; err != nil {
+		return out, err
+	}
+	if report {
+		oldest := "SELECT COALESCE(MIN(time),0) FROM relay_logs"
+		var params []any
+		if scope.role != model.UserRoleAdmin {
+			// Prefer the time/user covering index over fetching potentially large
+			// table rows for each log belonging to this account.
+			if tx.Dialector.Name() == "sqlite" && tx.Migrator().HasIndex(&model.RelayLog{}, statsUsageIndexName) {
+				oldest += " INDEXED BY " + statsUsageIndexName
+			}
+			oldest += " WHERE user_id = ?"
+			params = append(params, scope.actor)
+		}
+		if err := tx.Raw(oldest, params...).Scan(&out.oldest).Error; err != nil {
+			return out, err
+		}
+	}
+	return out, nil
+}
+
+func statsAggregate(ctx context.Context, by string, spec statsAggSpec, rng StatsRange) (map[string]*statsAggGroup, error) {
+	stored, pending, err := statsReadSnapshot(ctx, db.GetDB(), statsScope{kind: by, role: model.UserRoleAdmin}, spec, rng)
+	if err != nil {
+		return nil, err
 	}
 
 	groups := make(map[string]*statsAggGroup)
@@ -390,12 +608,7 @@ func statsAggregate(ctx context.Context, spec statsAggSpec, rng StatsRange) (map
 		return g
 	}
 
-	query, args := statsAggSQL(spec, rng, statsTimeIndexHint())
-	var rows []statsAggRow
-	if err := db.GetDB().WithContext(ctx).Raw(query, args...).Scan(&rows).Error; err != nil {
-		return nil, err
-	}
-	for _, row := range rows {
+	for _, row := range stored.rows {
 		g := get(row.K1, row.K2)
 		if g.name == "" {
 			g.name = row.Name
@@ -416,10 +629,6 @@ func statsAggregate(ctx context.Context, spec statsAggSpec, rng StatsRange) (map
 		})
 	}
 
-	pending, err := statsPendingLogs(ctx, rng, spec.pendingAllow)
-	if err != nil {
-		return nil, err
-	}
 	for _, l := range pending {
 		k1, k2, name, owner := spec.goKey(l)
 		g := get(k1, k2)
@@ -434,9 +643,9 @@ func statsAggregate(ctx context.Context, spec statsAggSpec, rng StatsRange) (map
 	return groups, nil
 }
 
-// statsPendingLogs 取内存队列里还没落库、落在时间段内、计入统计的日志。
-// 已经落库的（flush 进行中两边都有）按 id 去掉，和 model_rank 一样不重复算。
-func statsPendingLogs(ctx context.Context, rng StatsRange, allow func(model.RelayLog) bool) ([]model.RelayLog, error) {
+// Snapshot pending before opening the DB snapshot; a flush cannot make a row
+// disappear between the aggregate and the deduplication read.
+func statsPendingCandidates(rng StatsRange, allow func(model.RelayLog) bool) []model.RelayLog {
 	relayLogCacheLock.Lock()
 	candidates := make([]model.RelayLog, 0, len(relayLogCache))
 	for _, l := range relayLogCache {
@@ -449,6 +658,10 @@ func statsPendingLogs(ctx context.Context, rng StatsRange, allow func(model.Rela
 		candidates = append(candidates, l)
 	}
 	relayLogCacheLock.Unlock()
+	return candidates
+}
+
+func statsDedupePending(tx *gorm.DB, candidates []model.RelayLog) ([]model.RelayLog, error) {
 	if len(candidates) == 0 {
 		return nil, nil
 	}
@@ -464,7 +677,7 @@ func statsPendingLogs(ctx context.Context, rng StatsRange, allow func(model.Rela
 			ids = append(ids, l.ID)
 		}
 		var found []int64
-		if err := db.GetDB().WithContext(ctx).Model(&model.RelayLog{}).Where("id IN ?", ids).Pluck("id", &found).Error; err != nil {
+		if err := tx.Model(&model.RelayLog{}).Where("id IN ?", ids).Pluck("id", &found).Error; err != nil {
 			return nil, err
 		}
 		for _, id := range found {
@@ -518,7 +731,7 @@ func StatsBreakdownGet(ctx context.Context, rng StatsRange, by string, limit int
 	if err != nil {
 		return model.StatsBreakdown{}, err
 	}
-	groups, err := statsAggregate(ctx, spec, rng)
+	groups, err := statsAggregate(ctx, by, spec, rng)
 	if err != nil {
 		return model.StatsBreakdown{}, err
 	}
@@ -608,7 +821,7 @@ func StatsUserTrendGet(ctx context.Context, rng StatsRange, top int) (model.Stat
 	if top > statsUserTrendMaxTop {
 		top = statsUserTrendMaxTop
 	}
-	groups, err := statsAggregate(ctx, statsUserDaySpec(rng), rng)
+	groups, err := statsAggregate(ctx, "user-trend", statsUserDaySpec(rng), rng)
 	if err != nil {
 		return model.StatsUserTrend{}, err
 	}

@@ -159,12 +159,28 @@ const relayLogDebugInfoSweepWindow = 7 * 24 * time.Hour
 
 // relayLogClearExpiredDebugInfo 把超过 RelayLogDebugRetentionDays 的调试详情清成 NULL。
 // 只清这一列，日志行本身按原保留期保留。失败只记 debug 日志，下一轮再试。
-func relayLogClearExpiredDebugInfo(ctx context.Context) {
+func relayLogClearExpiredDebugInfo(ctx context.Context) error {
 	cutoff := logModeNow().Add(-time.Duration(model.RelayLogDebugRetentionDays) * 24 * time.Hour)
 	from := cutoff.Add(-relayLogDebugInfoSweepWindow).Unix()
-	if err := db.GetDB().WithContext(ctx).Model(&model.RelayLog{}).
-		Where("time >= ? AND time < ? AND debug_info IS NOT NULL", from, cutoff.Unix()).
-		Update("debug_info", gorm.Expr("NULL")).Error; err != nil {
+	candidates := func() *gorm.DB {
+		return db.GetDB().WithContext(ctx).Model(&model.RelayLog{}).
+			Where("time >= ? AND time < ? AND debug_info IS NOT NULL", from, cutoff.Unix())
+	}
+	var found int
+	if err := candidates().Select("1").Limit(1).Scan(&found).Error; err != nil {
+		log.Debugf("relay log debug info sweep probe failed: %v", err)
+		return ctx.Err()
+	}
+	if found == 0 {
+		return nil
+	}
+	endMutation, err := relayLogStorageMutation(ctx)
+	if err != nil {
+		return err
+	}
+	defer endMutation()
+	if err := candidates().Update("debug_info", gorm.Expr("NULL")).Error; err != nil {
 		log.Debugf("relay log debug info sweep failed: %v", err)
 	}
+	return nil
 }

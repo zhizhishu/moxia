@@ -38,6 +38,24 @@ test('usage hook scopes its cache to identity and query and disables incomplete 
     await assert.rejects(h.endpoint.downloadUsageReport(query), /export failed/);
 });
 
+test('previous report is retained only for a ready query in the same identity and owner/key scope', () => {
+    const h = harness();
+    const q = { range: '7d', group: 'model', user_id: 3, api_key_id: 4 };
+    const previous = h.endpoint.useUsageReport(q);
+    const data = { rows: ['private'] };
+    const retained = (next = q) => h.endpoint.useUsageReport(next).placeholderData(data, previous);
+    assert.equal(retained({ ...q, range: 'today', group: 'day' }), data);
+    assert.equal(retained({ ...q, user_id: 8 }), undefined);
+    assert.equal(retained({ ...q, api_key_id: 9 }), undefined);
+    assert.equal(retained({ ...q, range: 'custom' }), undefined);
+    h.login({ id: 20, role: 'user' });
+    assert.equal(retained(), undefined);
+    h.login({ id: 10, role: 'admin' });
+    assert.equal(retained(), undefined);
+    h.login(null);
+    assert.equal(retained(), undefined);
+});
+
 test('CSV download uses the authenticated blob endpoint and releases its object URL', async () => {
     const calls = [];
     const endpoint = load('src/api/endpoints/usage-report.ts', {
@@ -69,18 +87,19 @@ function render(report, admin = false) {
     const wrap = ({ children }) => React.createElement('div', null, children);
     const ui = new Proxy({}, { get: () => wrap });
     const dashboard = load('src/components/modules/dashboard/model.ts');
-    const { Usage, usageCacheRate } = load('src/components/modules/usage.tsx', {
+    const queries = [];
+    const { Usage, usageCacheRate, usageCostChart } = load('src/components/modules/usage.tsx', {
         'next-intl': { useTranslations: namespace => { assert.equal(namespace, 'usageReport'); return key => key; } },
         'lucide-react': ui, recharts: ui,
         '@/components/common/PageWrapper': ui,
         '@/components/ui/button': { Button: ({ children, ...props }) => React.createElement('button', props, children) },
         '@/components/ui/input': ui, '@/components/ui/select': ui, '@/components/ui/table': ui,
         '@/api/endpoints/user': { useAuthStore: selector => selector({ user: { id: 10, role: admin ? 'admin' : 'user' } }), useUserList: () => ({ data: [] }) },
-        '@/api/endpoints/usage-report': { useUsageReport: () => report, useUsageReportKeys: () => ({ data: [] }) },
+        '@/api/endpoints/usage-report': { useUsageReport: q => { queries.push(q); return report; }, useUsageReportKeys: () => ({ data: [] }) },
         '@/components/modules/dashboard/model': dashboard,
-        '@/stores/setting': { useSettingStore: () => ({ locale: 'en', setLocale: () => {} }) },
+        '@/components/modules/dashboard/parts': { Segmented: wrap, CostBar: wrap, Panel: wrap, SLICE_COLORS: ['1','2','3','4','5'], OTHERS_COLOR: 'gray' },
     });
-    return { html: renderToStaticMarkup(React.createElement(Usage)), usageCacheRate };
+    return { html: renderToStaticMarkup(React.createElement(Usage)), usageCacheRate, usageCostChart, queries };
 }
 
 test('usage renders real rows without a preview badge and reuses dashboard cache denominator', () => {
@@ -104,4 +123,39 @@ test('empty usage and request failures are explicit, with CSV disabled on failur
     assert.match(error, /loadError/);
     assert.match(error, /disabled=""/);
     assert.match(render({ isLoading: true }).html, /role="status"/);
+});
+
+test('five cost leaders have stable series; other models preserve each daily total', () => {
+    const { usageCostChart, queries } = render({});
+    assert.deepEqual(queries, [{ range: '7d', group: 'model' }]);
+    const daily = [
+        { date: '2026-06-01', models: { a: 2, b: 1, d: 4, e: 5, rest: 9, z: 2, 'a.b': 2 } },
+        { date: '2026-06-02', models: { b: 12, 'a.b': 3, other: 1 } },
+    ];
+    const { chart, series } = usageCostChart(daily);
+    assert.deepEqual(series.map(s => s.model), ['b', 'rest', 'a.b', 'e', 'd', null]);
+    assert.equal(chart[0].rest, 4);
+    assert.equal(chart[1].rest, 1);
+    assert.equal(chart[1].m1, 0);
+    chart.forEach((d, i) => assert.equal(series.reduce((sum, s) => sum + d[s.key], 0), Object.values(daily[i].models).reduce((a,b) => a+b, 0)));
+    assert.deepEqual(usageCostChart([]), { series: [], chart: [] });
+    assert.equal(usageCostChart([{ date: '2026-06-01', models: { a: 0 } }]).series.length, 1);
+});
+
+test('stale report is labelled and cannot export; retention uses stats dates and only warns for earlier days', () => {
+    const usage = { request_success: 1, request_failed: 0, input_token: 1, output_token: 1, cache_hit_token: 0, cache_write_token: 0, cache_input_token: 0, total_cost: 4 };
+    const row = { id: 'key', name: 'group-title', usage, models: [{ id: 'a', name: 'model-child', usage: { ...usage, total_cost: 1 }, models: [] }] };
+    const data = { start: '2026-06-13', end: '2026-06-15', group: 'apikey', oldest_log_time: 1, oldest_log_date: '2026-06-14', summary: usage, daily: [], rows: [row] };
+    const { html } = render({ data, isPlaceholderData: true });
+    assert.match(html, /retainedFrom/);
+    assert.match(html, /updating/);
+    assert.match(html, /disabled=""[^>]*>.*?export<\/button>/);
+    assert.match(html, /model-child/);
+    assert.match(html, /25\.0%/);
+    assert.doesNotMatch(render({ data: { ...data, group: 'model', oldest_log_date: data.start } }).html, /model-child|retainedFrom/);
+    const two = render({ data: { ...data, rows: [row, { ...row, id: '0', name: '0', models: [{ ...row.models[0], name: 'closed-model' }] }] } }).html;
+    assert.match(two, /unknownGroup/);
+    assert.match(two, /model-child/);
+    assert.doesNotMatch(two, /closed-model/);
+    assert.doesNotMatch(render({ data: { ...data, rows: [row, { ...row, id: '2' }, { ...row, id: '3' }] } }).html, /model-child/);
 });
