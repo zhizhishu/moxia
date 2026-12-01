@@ -149,6 +149,10 @@ function DialogBody({ apiKey, tab, onTabChange, users, plans, spentOf, onClose, 
     const [nowSec] = useState(() => Math.floor(Date.now() / 1000));
     const [draft, setDraft] = useState<Draft>(() => draftFrom(apiKey, users.find((u) => u.id === me?.id) ?? (me as User | undefined), plans, nowSec));
     const [range, setRange] = useState<UserUsageRange>('7d');
+    // 管理员这次到底动没动过方案：从 false 起（只改名字 / 额度 / 开关不算），
+    // 换归属、勾方案、改默认项才算。跟随主人主档的 Key 没动过就不发方案字段，
+    // 免得一次改名被后端当成显式绑定（见 lib/key-save.ts）。
+    const [plansTouched, setPlansTouched] = useState(false);
     const create = useCreateAPIKey();
     const update = useUpdateAPIKey();
     const pending = create.isPending || update.isPending;
@@ -162,6 +166,7 @@ function DialogBody({ apiKey, tab, onTabChange, users, plans, spentOf, onClose, 
         const owner = users.find((u) => u.id === id);
         const ids = owner ? userPlanIDs(owner) : [];
         // 换了人：方案跟着换成他自己的（他用不了的方案配上也没用）；限定的模型也清掉，因为能选的模型跟着人变。
+        setPlansTouched(true);
         set({ userID: id, planIDs: ids.length > 0 ? ids : draft.planIDs, defaultPlanID: owner?.default_access_plan_id || ids[0] || draft.defaultPlanID, models: [], modelMode: 'all' });
     };
 
@@ -187,6 +192,7 @@ function DialogBody({ apiKey, tab, onTabChange, users, plans, spentOf, onClose, 
             families: draft.families,
             planIDs: draft.planIDs,
             defaultPlanID: draft.defaultPlanID,
+            plansTouched,
         });
         try {
             if (apiKey) {
@@ -268,7 +274,7 @@ function DialogBody({ apiKey, tab, onTabChange, users, plans, spentOf, onClose, 
                                             plans={plans.filter((p) => p.enabled || draft.planIDs.includes(p.id))}
                                             value={draft.planIDs}
                                             defaultID={draft.defaultPlanID}
-                                            onChange={(planIDs, defaultPlanID) => set({ planIDs, defaultPlanID })}
+                                            onChange={(planIDs, defaultPlanID) => { set({ planIDs, defaultPlanID }); setPlansTouched(true); }}
                                         />
                                     ) : (
                                         <div className="flex flex-wrap gap-1.5">

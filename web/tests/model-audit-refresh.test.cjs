@@ -1099,3 +1099,98 @@ test('已标定的当前结论与真错误都保留原样', () => {
     assert.ok(body.includes('发现 1 项需要复核'), 'stored findings still drive the headline count');
     cleanup();
 });
+
+/* ------------------------------------------------------------------ *
+ * 历史报告：存下来的 headline、空数据、家族元数据（检测页视图的夹具）
+ * ------------------------------------------------------------------ */
+
+// 存下来的 headline 原样保留；但底下有证据不足的行时，要另起一句中性说明。
+test('stored headline is preserved verbatim and a separate neutral caveat flags insufficient rows', () => {
+    const page = auditPage();
+    page.setChannels(grokChannel);
+    const cleanup = page.mount();
+    const body = text(openReport(page, auditReport({
+        verdict: 'none',
+        plain: { headline: '上游结论：看起来没问题', meaning: '这是后端存下来的原话' },
+        results: [{ probe_id: 'token_delta', ok: true, data: { insufficient_evidence: true, reason: 'no_calibrated_profile' } }],
+    })));
+    // 原话一字不改。
+    assert.ok(body.includes('上游结论：看起来没问题'), 'the stored headline is shown unchanged');
+    assert.ok(body.includes('这是后端存下来的原话'), 'the stored meaning is shown unchanged');
+    // 另外给一句中性提示（翻译替身把 i18n key 原样返回）。
+    assert.ok(body.includes('headlineInsufficientSub'), 'a separate neutral caveat is rendered');
+    assert.equal(body.includes('未见需要复核的项'), false, 'no clean headline is substituted under the stored one');
+    cleanup();
+});
+
+// 空数据 + 没有存下来的结论：说「明细不可用」，不能说成「未见需要复核的项」。
+test('a report with no details and no stored conclusion says the details are unavailable', () => {
+    const page = auditPage();
+    page.setChannels(grokChannel);
+    const cleanup = page.mount();
+    const body = text(openReport(page, {
+        requested_model: 'grok-4.7',
+        results: [], findings: [], errors: [], disclaimer: 'x',
+    }));
+    assert.ok(body.includes('明细不可用'), 'empty data without a stored conclusion is called out');
+    assert.equal(body.includes('未见需要复核的项'), false, 'empty data must never read as a clean result');
+    assert.equal(body.includes('headlineInsufficientTitle'), false, 'and it is not dressed up as insufficient evidence either');
+    cleanup();
+});
+
+// 空对象不是报告：打开它只能得到一句假的「未见需要复核的项」，所以直接拒。
+test('an empty stored object is refused instead of opening as a clean report', () => {
+    const page = auditPage();
+    page.setChannels(grokChannel);
+    let tree = page.render();
+    const cleanup = page.mount();
+    findElement(tree, (n) => n.type === 'button' && /^\s*任务/.test(text(n))).props.onClick();
+    tree = page.render();
+    mountQueueStub(tree, page);
+    page.queueView.onOpenReport({
+        id: 12, job_id: 1, log_id: 0, channel_id: 7, channel_name: 'c',
+        model: 'grok-4.7', upstream_model: '', status: 'done',
+        verdict: 'none', score: 0, finding_n: 0,
+        report: '{}', error_msg: '', duration_ms: 12,
+        created_at: new Date().toISOString(),
+    });
+    tree = page.render();
+    assert.equal(page.toast.errors.length, 1, 'the empty object is refused with an error');
+    assert.match(String(page.toast.errors[0].join(' ')), /可识别/, 'the error says the report is unrecognisable');
+    const body = text(tree);
+    assert.equal(body.includes('本次报告'), false, 'no report panel is opened');
+    assert.equal(body.includes('未见需要复核的项'), false, 'no clean headline is invented');
+    cleanup();
+});
+
+// 检测页视图的家族元数据夹具：requested_families 只在缺失时回退；
+// 空/多/类型不对/与 family 矛盾时，calibrated=true 也不能显绿。
+test('page: broken or contradictory family metadata blocks calibrated=true', () => {
+    const differential = {
+        probe_id: 'token_delta', ok: true,
+        data: { method: 'differential', calibrated: true, usable: true, delta: 80, expected_delta: 80 },
+    };
+    for (const meta of [
+        { requested_families: [], family: undefined },
+        { requested_families: ['openai', 'qwen'], family: undefined },
+        { requested_families: ['openai', 7], family: undefined },
+        { requested_families: undefined, family: 'xai' },
+        { requested_families: ['openai'], family: 'xai' },
+    ]) {
+        const page = auditPage();
+        page.setChannels(grokChannel);
+        const cleanup = page.mount();
+        const body = text(openReport(page, auditReport({ ...meta, results: [differential] })));
+        assert.equal(body.includes('未见异常'), false, JSON.stringify(meta));
+        assert.ok(body.includes('statusInsufficient'), JSON.stringify(meta));
+        assert.ok(body.includes('模型家族未标定，这项不参与判定'), JSON.stringify(meta));
+        cleanup();
+    }
+    // 唯一且已标定的家族：照旧显绿（正例不能被一起收紧）。
+    const page = auditPage();
+    page.setChannels(grokChannel);
+    const cleanup = page.mount();
+    const body = text(openReport(page, auditReport({ requested_families: ['openai'], results: [differential] })));
+    assert.ok(body.includes('未见异常'), 'a single calibrated family still passes');
+    cleanup();
+});

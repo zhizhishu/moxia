@@ -64,19 +64,47 @@ test('不可解析 / 没拿到样本 / 不适用都不是「测出异常」', ()
     );
 });
 
-test('后端标了 insufficient_evidence 的 ok=false 一律归证据不足', () => {
-    // 探针层已盖章“没拿到能下结论的样本”（截断且未回显）：即使外面传了
-    // hasAnomalyFinding，也不能归「测出异常」。
+test('优先级：正分风险项先于「证据不足」标记，显式跳过与执行失败又各自更优先', () => {
+    // 后端真给出了计分风险项：这是「测出异常」。两个视图（本文件与检测页的行）用同
+    // 一套顺序：error → 显式跳过 → 正分风险项 → 证据不足标记 → 可判 ok。
     for (const probe of ['liveness', 'echo_rewrite', 'context_canary']) {
         assert.equal(
             auditResultState(
                 { probe_id: probe, ok: false, data: { truncated: true, insufficient_evidence: true } },
                 { hasAnomalyFinding: true }
             ),
+            'flagged',
+            probe
+        );
+        // 没有风险项时，insufficient_evidence 照旧是证据不足：不显绿、也不算执行失败。
+        assert.equal(
+            auditResultState({ probe_id: probe, ok: false, data: { truncated: true, insufficient_evidence: true } }),
+            'insufficient',
+            probe
+        );
+        assert.equal(
+            auditResultState({ probe_id: probe, ok: true, data: { insufficient_evidence: true } }),
             'insufficient',
             probe
         );
     }
+    // 显式不适用比正分风险项更优先：后端已经声明这项对本家族不成立。
+    assert.equal(
+        auditResultState({ probe_id: 'signature', ok: true, data: { applicable: false } }, { hasAnomalyFinding: true }),
+        'skipped'
+    );
+    assert.equal(
+        auditResultState(
+            { probe_id: 'token_delta', ok: true, data: { method: 'differential', calibrated: false } },
+            { hasAnomalyFinding: true }
+        ),
+        'skipped'
+    );
+    // 执行失败压过一切。
+    assert.equal(
+        auditResultState({ probe_id: 'liveness', ok: false, error: '上游超时', data: { applicable: false } }, { hasAnomalyFinding: true }),
+        'failed'
+    );
 });
 
 test('正常跑通才是 ok，旧报告缺字段时沿用旧口径', () => {
@@ -141,6 +169,62 @@ test('历史家族不拿型号别名猜，也不把泛化别名当规范名', ()
 test('显式的不适用优先：calibrated=false / 后端标了 not_applicable 都算跳过', () => {
     assert.equal(auditResultState(legacyDifferential({ calibrated: false }), { family: 'openai' }), 'skipped');
     assert.equal(auditResultState(legacyDifferential(), { hasNotApplicableFinding: true }), 'skipped');
+});
+
+/* ------------------------------------------------------------------ *
+ * 家族元数据：requested_families 只在缺失时回退；写坏了/矛盾了不能翻绿
+ * ------------------------------------------------------------------ */
+
+// 日志详情视图的夹具：同一条旧差分样本，报告里存下来的家族元数据不同。
+const legacyWithCalibrated = (calibrated) => legacyDifferential({ calibrated });
+
+test('requested_families 只在缺失时才回退到 family', () => {
+    // 缺失（连键都没有）= 只能看单值 family。
+    assert.equal(auditResultState(legacyWithCalibrated(undefined), { family: 'openai' }), 'ok');
+    assert.equal(auditResultState(legacyWithCalibrated(undefined), { family: 'xai' }), 'insufficient');
+    // 存在且唯一：按它判，不因为 family 写了别的就冲掉（矛盾见下一条）。
+    assert.equal(auditResultState(legacyWithCalibrated(undefined), { families: ['openai'] }), 'ok');
+    assert.equal(auditResultState(legacyWithCalibrated(undefined), { families: [' OpenAI '] }), 'ok');
+});
+
+test('requested_families 为空/多个/类型不对时不能靠 calibrated=true 翻绿', () => {
+    // 空数组、多家族、元素不是字符串、整个字段不是数组：全部是「读不出唯一家族」，
+    // 不能回退到 family，也不能被结果自己写的 calibrated=true 洗白。
+    for (const families of [[], ['openai', 'qwen'], ['openai', 7], [''], ['   '], 'openai', 7, {}]) {
+        assert.equal(
+            auditResultState(legacyWithCalibrated(true), { families }),
+            'insufficient',
+            JSON.stringify(families)
+        );
+    }
+    // 没有回退：family 写了 openai 也不能把空的 requested_families 补好。
+    assert.equal(
+        auditResultState(legacyWithCalibrated(true), { families: [], family: 'openai' }),
+        'insufficient'
+    );
+    assert.equal(
+        auditResultState(legacyWithCalibrated(undefined), { families: [], family: 'openai' }),
+        'insufficient'
+    );
+});
+
+test('明确的非 OpenAI 家族压过 calibrated=true（矛盾的元数据不能翻绿）', () => {
+    assert.equal(auditResultState(legacyWithCalibrated(true), { family: 'xai' }), 'insufficient');
+    assert.equal(auditResultState(legacyWithCalibrated(true), { families: ['qwen'] }), 'insufficient');
+    // 两处并存但矛盾：只要有一处明确不是已标定家族，就走保守那一侧。
+    assert.equal(
+        auditResultState(legacyWithCalibrated(true), { families: ['openai'], family: 'xai' }),
+        'insufficient'
+    );
+    assert.equal(
+        auditResultState(legacyWithCalibrated(true), { families: ['qwen'], family: 'openai' }),
+        'insufficient'
+    );
+    // 没有任何家族元数据时，新报告自己写的 calibrated=true 仍然是准的。
+    assert.equal(auditResultState(legacyWithCalibrated(true)), 'ok');
+    assert.equal(auditResultState(legacyWithCalibrated(true), { family: '' }), 'ok');
+    // calibrated=false 照旧是显式跳过（不因为家族是 OpenAI 就改口）。
+    assert.equal(auditResultState(legacyWithCalibrated(false), { families: ['openai'] }), 'skipped');
 });
 
 test('真风险项压过家族推断：旧报告里的正分 finding 仍然算测出异常', () => {

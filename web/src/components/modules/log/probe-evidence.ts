@@ -90,10 +90,13 @@ const FORMULAS: Record<string, (ev: Record<string, unknown>) => string | undefin
     },
     'char_token_ratio:ratio': (ev) => {
         const c = num(ev.chars);
-        // chars 落库时已经是净字符数（推理文字扣掉了），分母要跟着同源：有
-        // visible_output_tokens 就用它，没有这一栏的旧数据才退回 output_tokens。
-        const t = num(ev.visible_output_tokens) ?? num(ev.output_tokens);
-        if (c === undefined || t === undefined || t === 0) return undefined;
+        // chars 落库时已经是净字符数（推理文字扣掉了），分母要跟着同源：只要 evidence 里
+        // 存在 visible_output_tokens 这一栏就用它（它的键在不在才决定口径），没有这一栏
+        // 的旧数据才退回 output_tokens。
+        // 选中的分母拿不到可用正数（null / 非数字 / 0 / 负数）就不给式子——拿另一个口径顶
+        // 上去，除出来的比值跟面板上的 ratio 对不上，比没有式子更让人糊涂。
+        const t = Object.hasOwn(ev, 'visible_output_tokens') ? num(ev.visible_output_tokens) : num(ev.output_tokens);
+        if (c === undefined || t === undefined || t <= 0) return undefined;
         return `${c} / ${t} = ${(c / t).toFixed(2)}`;
     },
     'tokenizer_residual:relative_diff': (ev) => {

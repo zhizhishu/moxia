@@ -1300,7 +1300,9 @@
       "refresh": "Refresh",
       "streamError": "Live disconnected",
       "searchPlaceholder": "Search request ID / key / error message…",
+      "searchPlaceholderUser": "Search log ID / key name / model / endpoint / path…",
       "searchTitle": "Matches user name, API key name, requested/actual model, channel, endpoint, path, session key, error message and error code; a pure number also matches log ID or channel ID exactly",
+      "searchTitleUser": "Matches log ID, API key name, requested model, endpoint, path and session key; a pure number also matches the log ID exactly",
       "clearSearch": "Clear search",
       "clearFilterAria": "Clear this filter",
       "filtersToggleOff": "Filters",
@@ -1310,6 +1312,18 @@
       "dateRangeAria": "Select date range",
       "dateRangeTitle": "Pick a date (up to {days} days)",
       "dateRangeFoot": "Up to {days} days; longer ranges are trimmed back from the end date",
+      "activeFilters": "Active filters",
+      "chips": {
+        "dateAll": "All dates",
+        "date": "Date {range}",
+        "search": "Search: {keyword}",
+        "endpoint": "Endpoint {value}",
+        "provider": "Provider {value}",
+        "model": "Model {model}",
+        "status": "Status {value}",
+        "user": "User {name}",
+        "key": "Key {name}"
+      },
       "dateRanges": {
         "today": "1 day",
         "last7Days": "7 days",

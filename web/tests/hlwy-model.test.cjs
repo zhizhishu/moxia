@@ -284,6 +284,47 @@ test('stored report reader still rejects present-but-malformed results', () => {
     assert.deepEqual(hlwyMalformed.view.results, []);
 });
 
+test('stored report reader only normalizes absent results for typed report metadata', () => {
+    // `{}`、只有无关键、或者键名对但值是 null/错类型：都不是一份可读的报告。
+    // 只看到一个熟悉的键名就补空数组，会让页面把读不出来的历史行说成「未见异常」。
+    const rejected = [
+        {},
+        { foo: 'bar' },
+        { verdict: null },
+        { verdict: 3 },
+        { verdict: { level: 'none' } },
+        { plain: [] },
+        { plain: null },
+        { findings: 'oops' },
+        { errors: {} },
+        { requested_model: '   ' },
+        { requested_families: 'openai' },
+        { score: null },
+        { disclaimer: null },
+    ];
+    for (const raw of rejected) {
+        const read = hlwy.readStoredReport(JSON.stringify(raw));
+        assert.equal(read.ok, false, JSON.stringify(raw));
+        assert.match(read.error, /可识别/, JSON.stringify(raw));
+    }
+
+    // 带类型的报告元数据（非空文本 / 有限数字 / 数组 / 普通对象）才允许把缺失的
+    // results 补成空数组：这是历史报告「没有这个键」的旧形状。
+    const accepted = [
+        { verdict: 'none' },
+        { score: 0 },
+        { plain: { headline: 'x' } },
+        { findings: [] },
+        { requested_model: 'gpt-x' },
+    ];
+    for (const raw of accepted) {
+        const read = hlwy.readStoredReport(JSON.stringify(raw));
+        assert.equal(read.ok, true, JSON.stringify(raw));
+        assert.equal(read.hlwy, false, JSON.stringify(raw));
+        assert.deepEqual(read.view.results, [], JSON.stringify(raw));
+    }
+});
+
 /* ------------------------------------------------------------------ *
  * 「开始」按钮的资格：没有计划就没有价格承诺
  * ------------------------------------------------------------------ */

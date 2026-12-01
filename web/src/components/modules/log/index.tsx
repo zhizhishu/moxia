@@ -486,21 +486,22 @@ export function Log() {
         !isDefaultRange;
 
     // 「生效筛选」药丸：把当前每一维筛选摊开成一个可一键删除的小标签，让人清楚现在到底在看什么。
+    // 文案一律走 log.list.chips.*（三个语言包同键、占位符一致），这里只决定放哪些维度。
     const activePills: Array<{ key: string; label: string; onClear: () => void }> = [];
     if (!startDate && !endDate) {
-        activePills.push({ key: 'alldate', label: '全部日期', onClear: () => { setStartDate(defaultRange.startDate); setEndDate(defaultRange.endDate); setCurrentPage(1); } });
+        activePills.push({ key: 'alldate', label: t('list.chips.dateAll'), onClear: () => { setStartDate(defaultRange.startDate); setEndDate(defaultRange.endDate); setCurrentPage(1); } });
     } else if (!isDefaultRange) {
         const dl = startDate && endDate ? (startDate === endDate ? startDate : `${startDate} ~ ${endDate}`) : (startDate || endDate);
-        activePills.push({ key: 'date', label: `日期 ${dl}`, onClear: () => { setStartDate(defaultRange.startDate); setEndDate(defaultRange.endDate); setCurrentPage(1); } });
+        activePills.push({ key: 'date', label: t('list.chips.date', { range: dl }), onClear: () => { setStartDate(defaultRange.startDate); setEndDate(defaultRange.endDate); setCurrentPage(1); } });
     }
-    if (searchKeyword.trim()) activePills.push({ key: 'search', label: `搜索 "${searchKeyword.trim()}"`, onClear: () => { setSearchKeyword(''); setCurrentPage(1); } });
-    if (selectedEndpoint) activePills.push({ key: 'ep', label: `接口 ${selectedEndpoint}`, onClear: () => { setSelectedEndpoint(''); setCurrentPage(1); } });
-    if (selectedProvider) activePills.push({ key: 'prov', label: `厂商 ${providerFilters.find((p) => p.value === selectedProvider)?.label ?? selectedProvider}`, onClear: () => { setSelectedProvider(''); setCurrentPage(1); } });
-    if (selectedModel) activePills.push({ key: 'mod', label: `模型 ${selectedModel}`, onClear: () => { setSelectedModel(''); setCurrentPage(1); } });
-    if (severityFilter !== 'all') activePills.push({ key: 'sev', label: `状态 ${t(`list.filters.${severityFilter}`)}`, onClear: () => { setSeverityFilter('all'); setCurrentPage(1); } });
+    if (searchKeyword.trim()) activePills.push({ key: 'search', label: t('list.chips.search', { keyword: searchKeyword.trim() }), onClear: () => { setSearchKeyword(''); setCurrentPage(1); } });
+    if (selectedEndpoint) activePills.push({ key: 'ep', label: t('list.chips.endpoint', { value: selectedEndpoint }), onClear: () => { setSelectedEndpoint(''); setCurrentPage(1); } });
+    if (selectedProvider) activePills.push({ key: 'prov', label: t('list.chips.provider', { value: providerFilters.find((p) => p.value === selectedProvider)?.label ?? selectedProvider }), onClear: () => { setSelectedProvider(''); setCurrentPage(1); } });
+    if (selectedModel) activePills.push({ key: 'mod', label: t('list.chips.model', { model: selectedModel }), onClear: () => { setSelectedModel(''); setCurrentPage(1); } });
+    if (severityFilter !== 'all') activePills.push({ key: 'sev', label: t('list.chips.status', { value: t(`list.filters.${severityFilter}`) }), onClear: () => { setSeverityFilter('all'); setCurrentPage(1); } });
     if (mismatchFilter !== 'all') activePills.push({ key: 'mismatch', label: t(`list.filters.${mismatchFilter}`), onClear: () => { setMismatchFilter('all'); setCurrentPage(1); } });
-    if (selectedUserID) activePills.push({ key: 'user', label: `用户 ${users.find((u) => u.id === selectedUserID)?.username ?? selectedUserID}`, onClear: () => { setSelectedUserID(undefined); setCurrentPage(1); } });
-    if (effectiveSelectedAPIKeyID) activePills.push({ key: 'key', label: `Key ${selectedAPIKey?.name ?? effectiveSelectedAPIKeyID}`, onClear: () => { setSelectedAPIKeyID(undefined); setCurrentPage(1); } });
+    if (selectedUserID) activePills.push({ key: 'user', label: t('list.chips.user', { name: users.find((u) => u.id === selectedUserID)?.username ?? String(selectedUserID) }), onClear: () => { setSelectedUserID(undefined); setCurrentPage(1); } });
+    if (effectiveSelectedAPIKeyID) activePills.push({ key: 'key', label: t('list.chips.key', { name: selectedAPIKey?.name ?? String(effectiveSelectedAPIKeyID) }), onClear: () => { setSelectedAPIKeyID(undefined); setCurrentPage(1); } });
 
     const activeDateShortcut = useMemo(() => {
         return dateRangeShortcuts.find((shortcut) => {
@@ -825,8 +826,8 @@ export function Log() {
                             type="text"
                             value={searchKeyword}
                             onChange={(e) => { setSearchKeyword(e.target.value); setCurrentPage(1); }}
-                            placeholder={t('list.searchPlaceholder')}
-                            title={t('list.searchTitle')}
+                            placeholder={isAdmin ? t('list.searchPlaceholder') : t('list.searchPlaceholderUser')}
+                            title={isAdmin ? t('list.searchTitle') : t('list.searchTitleUser')}
                             className="h-11 w-full rounded-lg border border-input bg-background pl-8 pr-11 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring sm:h-9 sm:pr-7"
                         />
                         {searchKeyword && (
@@ -1121,7 +1122,7 @@ export function Log() {
 
                 {activePills.length > 0 && (
                     <div className="flex flex-wrap items-center gap-1.5 border-t border-border/60 pt-2">
-                        <span className="text-xs text-muted-foreground">生效筛选</span>
+                        <span className="text-xs text-muted-foreground">{t('list.activeFilters')}</span>
                         {activePills.map((pill) => (
                             <FilterPill key={pill.key} label={pill.label} clearLabel={t('list.clearFilterAria')} onClear={pill.onClear} />
                         ))}

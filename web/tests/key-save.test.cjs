@@ -108,3 +108,44 @@ test('默认方案不在绑定列表里时退回第一个；没绑方案时不�
     assert.equal(Object.hasOwn(none, 'default_access_plan_id'), false);
     assertNoAuditFields(none);
 });
+
+// ---- 回归：跟随主人主档的 Key 不能被一次改名改成显式绑定 -------------------
+// 后端 APIKeyUpdate 看到 access_plan_ids / default_access_plan_id 就会再走
+// APIKeyAccessPlanSet，把那把 Key 从「跟随主人主档」改成显式绑定
+// （access_plan_follows_user 置 false）。所以弹窗里没动过方案的改名必须不发这两个字段。
+const followsKey = { ...legacyKey, access_plan_follows_user: true };
+
+test('管理员只改名：跟随主档的 Key 一个方案字段都不带', () => {
+    const body = keySaveBody({ ...draft({ name: '改过名的 Key' }), existing: followsKey, isAdmin: true, plansTouched: false });
+    assert.equal(body.name, '改过名的 Key', '新名字要发出去');
+    assert.equal(body.user_id, 7, '归属照旧发（没换人）');
+    assert.equal(Object.hasOwn(body, 'access_plan_ids'), false, '没动过方案就不能把绑定发成显式');
+    assert.equal(Object.hasOwn(body, 'default_access_plan_id'), false);
+    assertNoAuditFields(body);
+
+    // 弹窗的初值就是 false：不传 plansTouched 也按「没动过」处理。
+    const implicit = keySaveBody({ ...draft({ name: '改过名的 Key' }), existing: followsKey, isAdmin: true });
+    assert.equal(Object.hasOwn(implicit, 'access_plan_ids'), false);
+    assert.equal(Object.hasOwn(implicit, 'default_access_plan_id'), false);
+});
+
+test('管理员真动过方案 / 显式绑定的 Key / 新建：方案字段照发', () => {
+    const touched = keySaveBody({ ...draft({ planIDs: [3], defaultPlanID: 3 }), existing: followsKey, isAdmin: true, plansTouched: true });
+    assert.deepEqual(touched.access_plan_ids, [3], '动过方案就是管理员的显式意图');
+    assert.equal(touched.default_access_plan_id, 3);
+
+    const explicit = keySaveBody({ ...draft({}), existing: { ...legacyKey, access_plan_follows_user: false }, isAdmin: true });
+    assert.deepEqual(explicit.access_plan_ids, [3, 4], '本来就是显式绑定的 Key 不会掉绑定');
+    assert.equal(explicit.default_access_plan_id, 4);
+
+    const created = keySaveBody({ ...draft({}), existing: null, isAdmin: true });
+    assert.deepEqual(created.access_plan_ids, [3, 4], '新建不受影响');
+    assert.equal(created.default_access_plan_id, 4);
+});
+
+test('普通用户：跟随与否都不发方案字段', () => {
+    const body = keySaveBody({ ...draft({ planIDs: [3, 4] }), existing: followsKey, isAdmin: false, plansTouched: true });
+    assert.equal(Object.hasOwn(body, 'access_plan_ids'), false);
+    assert.equal(Object.hasOwn(body, 'default_access_plan_id'), false);
+    assert.equal(body.user_id, undefined);
+});

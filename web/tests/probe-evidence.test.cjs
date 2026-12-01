@@ -105,6 +105,35 @@ test('可见输出为 0 时不拿 output_tokens 冒充分母，也不编式子',
     assert.equal(rows.find((r) => r.label === '字符 / token').formula, undefined);
 });
 
+// 分母只看「visible_output_tokens 这个键在不在」：键在就用它，不可用就不给式子；
+// 键不在（旧数据）才退回 output_tokens。两件事以前被 ?? 混成了一件。
+test('visible_output_tokens 键在但不可用时，不拿 output_tokens 顶替分母', () => {
+    for (const bad of [null, undefined, 'n/a', -4, 0]) {
+        const rows = describeProbeEvidence('char_token_ratio', {
+            chars: 72,
+            output_tokens: 16,
+            ratio: 0,
+            visible_output_tokens: bad,
+        });
+        assert.equal(
+            rows.find((r) => r.label === '字符 / token').formula,
+            undefined,
+            `visible_output_tokens=${String(bad)} 不该除出式子（output_tokens 是另一个口径）`,
+        );
+    }
+});
+
+test('选中的分母不是正数就不编式子（两个口径都算）', () => {
+    // 有这一栏：负数不行。
+    const visibleNegative = describeProbeEvidence('char_token_ratio', { chars: 72, output_tokens: 16, ratio: 0, visible_output_tokens: -4 });
+    assert.equal(visibleNegative.find((r) => r.label === '字符 / token').formula, undefined);
+    // 没这一栏：退回的 output_tokens 同样得是正数。
+    const outputNegative = describeProbeEvidence('char_token_ratio', { chars: 72, output_tokens: -16, ratio: 0 });
+    assert.equal(outputNegative.find((r) => r.label === '字符 / token').formula, undefined);
+    const outputZero = describeProbeEvidence('char_token_ratio', { chars: 0, output_tokens: 0, ratio: 0 });
+    assert.equal(outputZero.find((r) => r.label === '字符 / token').formula, undefined);
+});
+
 test('扣过推理的证据顺序：分母来源排在比值前面，阈值仍垫底', () => {
     const rows = describeProbeEvidence('char_token_ratio', {
         ratio: 18,

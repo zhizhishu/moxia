@@ -28,6 +28,11 @@ export interface KeySaveInput {
     families: KeyFamily[];
     planIDs: number[];
     defaultPlanID?: number;
+    /**
+     * 管理员这次是否**真**动过方案（换归属 / 勾方案 / 改默认项）。弹窗里从 false 起，
+     * 只有真改了才置 true——「跟随主人主档」的 Key 没被碰过时不能带方案字段（见下）。
+     */
+    plansTouched?: boolean;
 }
 
 export function keySaveBody(input: KeySaveInput): CreateAPIKeyRequest {
@@ -40,7 +45,14 @@ export function keySaveBody(input: KeySaveInput): CreateAPIKeyRequest {
         supported_models: input.modelMode === 'only' ? input.models.join(',') : '',
         endpoint_families: input.families,
     };
-    if (input.isAdmin && input.planIDs.length > 0) {
+    // 方案字段的坑：后端 APIKeyUpdate 只要看到 access_plan_ids / default_access_plan_id，
+    // 就会再走一次 APIKeyAccessPlanSet，把这把 Key 从「跟随主人主档」改成显式绑定
+    // （内部会把 access_plan_follows_user 置 false）。所以「跟随主档」的 Key 只要管理员这
+    // 一次没真动过方案（只改名 / 改额度 / 动开关），这两个字段就不能发；否则一次改名就把
+    // 跟随关系钉死成此刻的子集，主人以后换主档这把 Key 也不会跟。
+    // 真动过（plansTouched）才发——那时管理员的意图就是显式绑定。
+    const followsOwnerPlanUntouched = input.existing?.access_plan_follows_user === true && input.plansTouched !== true;
+    if (input.isAdmin && !followsOwnerPlanUntouched && input.planIDs.length > 0) {
         body.access_plan_ids = input.planIDs;
         body.default_access_plan_id = input.defaultPlanID && input.planIDs.includes(input.defaultPlanID)
             ? input.defaultPlanID

@@ -175,18 +175,37 @@ function isDifferentialResult(result: AuditReportResult): boolean {
     return result.probe_id === 'token_delta' && result.data?.method === 'differential';
 }
 
+/** 报告里存下来的家族口径：不只是名字，还有它能不能当真（与 v6.ts 同口径）。 */
+type StoredFamilyState = {
+    family: string;
+    ambiguous: boolean;
+    explicitOther: boolean;
+};
+
+function normalizeFamilyName(value: unknown): string {
+    return typeof value === 'string' ? value.trim().toLowerCase() : '';
+}
+
 /**
- * 报告里存下来的家族：requested_families（后端标定用的就是它）优先，旧报告
- * 没有这个键时才退回展示用的单值 family。
- * 空串 = 没记录或记录有歧义（多家族）；这时不能拿型号名去猜（型号是别名）。
+ * 报告里存下来的家族：requested_families（后端标定用的就是它）优先，**只有它压根
+ * 不存在时**才回退到展示用的单值 family。空数组 / 多家族 / 类型不对算歧义，不能
+ * 回退再挑一个好看的。空串 = 没记录或没法唯一确定；这时不能拿型号名去猜。
  */
-function storedFamily(opts?: AuditResultOpts): string {
-    const families = opts?.families;
-    if (Array.isArray(families)) {
-        return families.length === 1 && typeof families[0] === 'string' ? families[0].trim().toLowerCase() : '';
+function storedFamilyState(opts?: AuditResultOpts): StoredFamilyState {
+    const single = normalizeFamilyName(opts?.family);
+    const state: StoredFamilyState = { family: '', ambiguous: false, explicitOther: false };
+    const rawFamilies: unknown = opts?.families;
+    if (rawFamilies !== undefined) {
+        const families = Array.isArray(rawFamilies) ? rawFamilies : null;
+        const only = families && families.length === 1 ? normalizeFamilyName(families[0]) : '';
+        if (!families || families.length !== 1 || only === '') state.ambiguous = true;
+        else state.family = only;
+    } else {
+        state.family = single;
     }
-    const single = typeof opts?.family === 'string' ? opts.family.trim().toLowerCase() : '';
-    return single;
+    const explicit = [state.family, single].filter((value) => value !== '');
+    state.explicitOther = explicit.some((value) => !DIFFERENTIAL_CALIBRATED_FAMILIES.includes(value));
+    return state;
 }
 
 /**
@@ -196,49 +215,54 @@ function storedFamily(opts?: AuditResultOpts): string {
  * 明确是已标定家族（openai）才恢复绿色，非 OpenAI / 没记录 / 记录歧义一律按
  * 未标定处理——历史重放时探针层的 usable 仍然是 true，照抄它就会把一条什么都
  * 没标定的检测显示成「没问题」（后端 probeCountsTowardVerdictFor 也是这个口径）。
+ *
+ * calibrated=true 也不是通行证：报告存下来的元数据读不出唯一家族、或明确写的
+ * 是另一个家族（与 calibrated 矛盾）就不能翻绿——两处冲突以保守的那条为准。
  */
 function differentialCalibrated(data: Record<string, unknown>, opts?: AuditResultOpts): boolean {
+    const stored = storedFamilyState(opts);
+    if (stored.ambiguous || stored.explicitOther) return false;
     if (typeof data.calibrated === 'boolean') return data.calibrated;
-    return DIFFERENTIAL_CALIBRATED_FAMILIES.includes(storedFamily(opts));
+    return DIFFERENTIAL_CALIBRATED_FAMILIES.includes(stored.family);
 }
 
 /**
  * 把一条原始观测归到五档展示态。
  *
- * - failed：执行失败——探针自己报错（有 error 字段）。
- * - skipped：该探针对本型号不适用（applicable=false / 未标定）。
- * - insufficient：证据不足——跑完了但样本不可分析（analyzable=false，如 glitch
- *   回复无法解析）、没拿到用量（usable=false）、或后端标了 insufficient_evidence。
- * - flagged：测出异常——后端真出了计分风险项，那才是真信号。注意 ok=true 也可能
- *   落这一档：探针跑通、但结论对不上（已标定的 token_delta Δ 偏离 80）时，
- *   后端会给正分 finding，不能因为 ok=true 就显绿。
- * - insufficient 的另一半：ok=false 但后端没出风险项（如长上下文尾部未回显、
- *   而回答自己就被输出上限截断）——我们没看到结论，不是看到了问题。
- * - 差分口径的 token_delta 另加一道标定校验：新报告看 data.calibrated（false ⇒
- *   skipped）；旧报告没这个键时只能看报告存下来的家族，非 OpenAI / 家族不明
- *   一律归 insufficient（后端重放旧样本时也把它踢出 verdict 分母）。
- * - ok：其余。
+ * 两个视图（日志明细与检测页的行）共用同一套优先级，先到先得：
+ *  1. failed：执行失败——探针自己报错（有 error 字段）。
+ *  2. skipped：显式不适用——applicable=false / 后端写了不适用原因 / 后端标了
+ *     not_applicable 提示 / 差分样本 calibrated=false。
+ *  3. flagged：测出异常——后端真出了计分风险项，那才是真信号。注意 ok=true 也
+ *     可能落这一档：探针跑通、但结论对不上（已标定的 token_delta Δ 偏离 80）时，
+ *     后端会给正分 finding，不能因为 ok=true 就显绿。真结论压过同一条 data 上的
+ *     「证据不足」标记：已经判出问题，就不再说「没查清」。
+ *  4. insufficient：证据不足——跑完了但样本不可分析（analyzable=false，如 glitch
+ *     回复无法解析）、没拿到用量（usable=false）、或后端标了 insufficient_evidence；
+ *     也包括 ok=false 但后端没出风险项（没看到结论，不是看到了问题）。
+ *  5. 差分口径的 token_delta 另加一道标定校验：新报告看 data.calibrated（false ⇒
+ *     skipped，见第 2 条）；旧报告没这个键时只能看报告存下来的家族，非 OpenAI /
+ *     家族不明 / 家族元数据有歧义一律归 insufficient（后端重放旧样本时也把它
+ *     踢出 verdict 分母）。
+ *  6. ok：其余真正跑通且可判的样本。
  */
 export function auditResultState(result: AuditReportResult, opts?: AuditResultOpts): AuditResultState {
     const data = result.data ?? {};
     if (result.error) return 'failed';
+    // 显式不适用优先于任何分数判断。
     if (data.applicable === false || data.not_applicable_reason !== undefined) return 'skipped';
-    // 后端自己标了「不适用」（未标定家族的 0 分提示）：显式跳过优先于下面的家族推断。
+    // 后端自己标了「不适用」（未标定家族的 0 分提示）：显式跳过优先于家族推断。
     if (opts?.hasNotApplicableFinding === true) return 'skipped';
     // calibrated=false：后端说这项对本家族不成立（旧报告可能只留下这个键）。
     if (isDifferentialResult(result) && data.calibrated === false) return 'skipped';
+    // 后端真出了计分风险项：这是结论，不能被同一条 data 上的证据不足标记盖成中性。
+    if (opts?.hasAnomalyFinding === true) return 'flagged';
     if (data.analyzable === false || data.usable === false || data.insufficient_evidence === true) {
         return 'insufficient';
     }
-    if (result.ok === true) {
-        // ok 不等于可判：先看后端自己有没有出计分风险项（只有已标定时才会给分），
-        // 再看旧样本的标定能不能从报告存下来的家族里确认。
-        if (opts?.hasAnomalyFinding === true) return 'flagged';
-        if (isDifferentialResult(result) && !differentialCalibrated(data, opts)) return 'insufficient';
-        return 'ok';
-    }
-    // ok=false：只有后端自己真出了计分风险项才算「测出异常」，否则是证据不足。
-    return opts?.hasAnomalyFinding === true ? 'flagged' : 'insufficient';
+    // ok 不等于可判：旧差分样本的标定只能从报告存下来的家族里确认。
+    if (isDifferentialResult(result) && !differentialCalibrated(data, opts)) return 'insufficient';
+    return result.ok === true ? 'ok' : 'insufficient';
 }
 
 /** 单条原始观测：probe_id + 状态标记，data 可展开逐键看。 */
@@ -397,6 +421,30 @@ function FindingRow({ finding }: { finding: AuditReportFinding }) {
 }
 
 /**
+ * 报告里有没有一样能读的东西。
+ *
+ * `{}` 或一堆无关键的对象 JSON.parse 也能吞下，结果每个字段都是 undefined：
+ * 面板会变成一个只有标题的空壳。那会被读成「检测过，没问题」——正是这一栏
+ * 最不该说的谎。空壳与空串、坏 JSON 同样归为「这行没检测过」，整栏不渲染。
+ */
+function hasReportContent(report: AuditReport): boolean {
+    const hasText = (value: unknown): boolean => typeof value === 'string' && value.trim() !== '';
+    const plain = report.plain ?? {};
+    return (
+        hasText(report.verdict) ||
+        hasText(plain.headline) ||
+        hasText(plain.meaning) ||
+        hasText(plain.caveat) ||
+        hasText(plain.next_step) ||
+        hasText(report.requested_model) ||
+        hasText(report.disclaimer) ||
+        (report.findings?.length ?? 0) > 0 ||
+        (report.results?.length ?? 0) > 0 ||
+        (report.errors?.length ?? 0) > 0
+    );
+}
+
+/**
  * - `defaultOpen`：默认折叠。标题行给「检测明细 + 发现数」，点开才铺内容——
  *   明细很长，默认展开会把下面的请求/响应面板挤走。
  */
@@ -409,8 +457,9 @@ export function AuditReportPanel({ report, defaultOpen = false }: { report?: str
     // 已在 parseAuditReport 里过滤掉：这里拿到的就是能展示的那几项，计数与 hasAnomalyFinding 都跟着它走。
     const parsed = useMemo(() => parseAuditReport(report), [report]);
 
-    // 没被检测过（空串）或报告损坏 → 整栏不渲染。摆一个空壳会被读成"检测过但没问题"。
-    if (!parsed) return null;
+    // 没被检测过（空串）、报告损坏、或对象里没有任何可读字段 → 整栏不渲染。
+    // 摆一个空壳会被读成"检测过但没问题"。
+    if (!parsed || !hasReportContent(parsed)) return null;
 
     const plain = parsed.plain ?? {};
     const findings = parsed.findings ?? [];

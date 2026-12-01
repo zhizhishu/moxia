@@ -131,21 +131,60 @@ export type StoredFamilySource = {
  */
 export const DIFFERENTIAL_CALIBRATED_FAMILIES: readonly string[] = ['openai'];
 
+/** 报告里存下来的家族口径：不只是那个名字，还有「能不能当真」。 */
+export type StoredFamilyState = {
+    /** 规范化的家族名（小写）；读不出唯一家族时是空串。 */
+    family: string;
+    /** 报告里有没有家族元数据（requested_families 或 family）。 */
+    recorded: boolean;
+    /** 元数据在、但读不出唯一家族（空数组 / 多家族 / 类型不对）。 */
+    ambiguous: boolean;
+    /** 元数据里明确写了非已标定家族（两处并存但矛盾时也算）。 */
+    explicitOther: boolean;
+};
+
+function normalizeFamilyName(value: unknown): string {
+    return typeof value === 'string' ? value.trim().toLowerCase() : '';
+}
+
 /**
  * 报告里存下来的家族口径：requested_families（后端标定用的就是它）优先，
- * 只有旧报告没有这个键时才退回展示用的单值 family。
+ * **只有旧报告没有这个键时才退回展示用的单值 family**。
  *
- * 返回空串 = 没记录、或记录有歧义（多个家族）：后端 tokenDeltaCalibratedDelta
- * 要求「恰好一个家族」，所以多家族即使 PrimaryFamily 挑得出一个也不能当已标定。
- * 这时也**不能**拿型号名去猜：型号是渠道/用户自己写的别名，跟真实家族没有可信关系。
+ * 三件不能混为一谈的事：
+ *  - 没记录（不追回退）：family 也读不出名字 ⇒ family 为空串、`recorded=false`；
+ *  - 记录了但读不出唯一家族（空数组 / 多家族 / 类型不对）⇒ `ambiguous=true`。
+ *    后端 tokenDeltaCalibratedDelta 要求「恰好一个家族」，多家族即使 PrimaryFamily
+ *    挑得出一个也不能当已标定；这种时候更不能回退到 family 去挑一个好看的；
+ *  - 记录了且明确是**别的**家族 ⇒ `explicitOther=true`（和 family 矛盾时也算）。
+ *
+ * 这时都**不能**拿型号名去猜：型号是渠道/用户自己写的别名，跟真实家族没有可信关系。
  */
-export function storedFamily(view: StoredFamilySource | null | undefined): string {
-    const families = view?.requested_families;
-    if (Array.isArray(families)) {
-        return families.length === 1 && typeof families[0] === 'string' ? families[0].trim().toLowerCase() : '';
+export function storedFamilyState(view: StoredFamilySource | null | undefined): StoredFamilyState {
+    const single = normalizeFamilyName(view?.family);
+    const state: StoredFamilyState = { family: '', recorded: single !== '', ambiguous: false, explicitOther: false };
+    if (!view) return state;
+    const rawFamilies: unknown = view.requested_families;
+    if (rawFamilies !== undefined) {
+        state.recorded = true;
+        const families = Array.isArray(rawFamilies) ? rawFamilies : null;
+        const only = families && families.length === 1 ? normalizeFamilyName(families[0]) : '';
+        if (!families || families.length !== 1 || only === '') {
+            state.ambiguous = true;
+        } else {
+            state.family = only;
+        }
+    } else {
+        state.family = single;
     }
-    const single = typeof view?.family === 'string' ? view.family.trim().toLowerCase() : '';
-    return single;
+    const explicit = [state.family, single].filter((value) => value !== '');
+    state.explicitOther = explicit.some((value) => !DIFFERENTIAL_CALIBRATED_FAMILIES.includes(value));
+    return state;
+}
+
+/** 报告里存下来的家族名；读不出唯一家族时为空串（调用方据此不显绿）。 */
+export function storedFamily(view: StoredFamilySource | null | undefined): string {
+    return storedFamilyState(view).family;
 }
 
 /** 这条结果是不是差分口径的 token_delta（旧粗估口径没有 method，与家族无关）。 */
@@ -163,13 +202,19 @@ export function isDifferentialResult(
  * 是已标定家族才恢复绿色。非 OpenAI / 没记录 / 记录歧义一律按未标定处理——历史
  * 重放时探针层的 usable 仍然是 true，照抄它就会把一条什么都没标定的检测显示成
  * 「没问题」（后端 probeCountsTowardVerdictFor 也是同一口径把它踢出分母）。
+ *
+ * 但 calibrated=true 也不是通行证：报告存下来的元数据如果读不出唯一家族，
+ * 或明确写的是另一个家族（与 calibrated 矛盾），就不能翻绿——两边冲突时以保守的
+ * 那条为准，否则一条写着 family=xai 的旧样本会被一个手写的 true 洗白。
  */
 export function differentialCalibrated(
     data: Record<string, unknown>,
     view: StoredFamilySource | null | undefined,
 ): boolean {
+    const stored = storedFamilyState(view);
+    if (stored.ambiguous || stored.explicitOther) return false;
     if (typeof data.calibrated === 'boolean') return data.calibrated;
-    return DIFFERENTIAL_CALIBRATED_FAMILIES.includes(storedFamily(view));
+    return DIFFERENTIAL_CALIBRATED_FAMILIES.includes(stored.family);
 }
 
 /**

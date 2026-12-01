@@ -97,6 +97,9 @@ import { useSettingList, useSetSetting, SettingKey } from '@/api/endpoints/setti
 type RowTone = 'pass' | 'warn' | 'info' | 'fail' | 'skip';
 type PageState = 'idle' | 'running' | 'report' | 'error' | 'cancelling' | 'cancelled';
 
+/** 后端会写的风险档位。不在名单里 = 报告没存下结论（历史空对象/脏数据）。 */
+const KNOWN_VERDICTS: readonly string[] = ['none', 'low', 'medium', 'high', 'unknown'];
+
 // 队列项状态。故意只有四态，且 done/failed 是终态——队列跑完不会自动重排，
 // 想再来一次由用户重新加入。skipped 表示轮到它之前队列就被用户停了。
 type QueueState = 'pending' | 'running' | 'done' | 'failed' | 'skipped';
@@ -181,62 +184,53 @@ function rowFromResult(meta: ProbeMeta, view: AuditViewReport, t: (key: string) 
     const probeError = (view.errors ?? []).find((item) => item.probe === meta.id);
     const data = asRecord(result?.data);
 
+    // 优先级与日志明细（log/AuditReportPanel.tsx 的 auditResultState）逐条对齐，先到先得：
+    // 执行失败 → 显式不适用 → 真出了正分风险项 → 证据不足标记 → 可判的 ok → 兜底证据不足。
+    // 两个视图各写一份判定，顺序一漂就会出现「列表说证据不足、详情说待复核」。
+
     // 执行失败优先：探针报错/带 error 既不是「不适用」也不是「没查清」，三个口径分开。
     if (probeError || result?.error) {
-        return {
-            meta,
-            tone: 'fail',
-            status: '执行未完成',
-            result,
-            findings,
-        };
+        return { meta, tone: 'fail', status: '执行未完成', result, findings };
     }
-    // 不适用：0 分提示照旧带在 findings 里（正文靠 evidencePairs 展开），只是不标绿、不计待复核。
-    if (data.applicable === false) {
+    // 显式不适用：applicable=false / 后端写了不适用原因 / 后端标了 not_applicable 提示 /
+    // 差分 calibrated=false。0 分提示照旧带在 findings 里（正文靠 evidencePairs 展开），
+    // 只是不标绿、不计待复核；显式的不适用永远优先于分数与家族推断。
+    const explicitSkip =
+        data.applicable === false ||
+        data.not_applicable_reason !== undefined ||
+        findings.some((item) => item.status === 'not_applicable') ||
+        (isDifferentialResult(result) && data.calibrated === false);
+    if (explicitSkip) {
         return { meta, tone: 'skip', status: t('statusNotApplicable'), result, findings, reason: rowReason(data) };
     }
-    // 差分的 calibrated=false：后端说这项对本家族不成立（旧报告可能只留下这个键）。
-    // 显式的不适用永远优先于下面的家族推断。
-    if (isDifferentialResult(result) && data.calibrated === false) {
-        return { meta, tone: 'skip', status: t('statusNotApplicable'), result, findings, reason: rowReason(data) };
-    }
-    // 未标定家族的 token_delta：后端给 0 分 Status=not_applicable，同样只提示、不计待复核。
-    if (findings.some((item) => item.status === 'not_applicable')) {
-        return { meta, tone: 'skip', status: t('statusNotApplicable'), result, findings, reason: rowReason(data) };
-    }
-    // 适用性未知（如身份/签名拿不到证据）：后端标 insufficient_evidence → 不进 pass/warn，只报证据不足。
-    if (data.insufficient_evidence === true) {
-        return { meta, tone: 'info', status: t('statusInsufficient'), result, findings, reason: rowReason(data), insufficient: true };
-    }
+    // 后端真出了计分风险项：这才是复核信号。它比同一条 data 上的证据不足标记更硬：
+    // 已经判出问题，就不能因为探针同时盖了「没拿到能下结论的样本」而显示成中性。
     const scored = findings.filter((item) => (item.score ?? 0) > 0);
-    if (scored.some((item) => item.severity === 'medium' || item.severity === 'high')) {
-        return { meta, tone: 'warn', status: '待复核', result, findings: scored };
-    }
     if (scored.length > 0) {
         return { meta, tone: 'warn', status: '待复核', result, findings: scored };
     }
-    // 仅有 0 分参考项：展示但不进复核。
+    // 证据不足标记：不可分析 / 没拿到用量 / 后端标了 insufficient_evidence。
+    if (data.analyzable === false || data.usable === false || data.insufficient_evidence === true) {
+        return { meta, tone: 'info', status: t('statusInsufficient'), result, findings, reason: rowReason(data), insufficient: true };
+    }
+    // 旧差分样本没有 calibrated 键：只能看报告里存下来的家族。非 OpenAI / 没记录 / 元数据
+    // 有歧义 ⇒ 这条样本什么都没证明，不能落到下面的 pass（后端重放时也把它踢出分母）。
+    if (isDifferentialResult(result) && !differentialCalibrated(data, view)) {
+        return {
+            meta,
+            tone: 'info',
+            status: t('statusInsufficient'),
+            result,
+            findings,
+            reason: rowReason(data) ?? 'uncalibrated_family',
+            insufficient: true,
+        };
+    }
+    // 仅有 0 分参考项：展示但不进复核（中性，不是证据不足，也不显绿）。
     if (findings.length > 0) {
         return { meta, tone: 'info', status: '仅参考', result, findings };
     }
-    // 工具没拿到样本（后端 usable=false，如上游没报输入用量）：证据不足，不能落到下面的 pass。
-    if (result?.ok && data.usable === false) {
-        return { meta, tone: 'info', status: t('statusInsufficient'), result, findings, reason: rowReason(data), insufficient: true };
-    }
     if (result?.ok) {
-        // 旧差分样本没有 calibrated 键：只能看报告里存下来的家族。非 OpenAI / 没记录 ⇒
-        // 这条样本什么都没证明，不能落到下面的 pass（后端重放时也把它踢出分母）。
-        if (isDifferentialResult(result) && !differentialCalibrated(data, view)) {
-            return {
-                meta,
-                tone: 'info',
-                status: t('statusInsufficient'),
-                result,
-                findings,
-                reason: rowReason(data) ?? 'uncalibrated_family',
-                insufficient: true,
-            };
-        }
         return { meta, tone: 'pass', status: '未见异常', result, findings };
     }
     // ok=false 但没有 error、也没有任何 finding：这次没拿到结论，不是“执行失败”。
@@ -254,7 +248,7 @@ function formatDuration(ms: number): string {
     return `${(ms / 1000).toFixed(1)}s`;
 }
 
-function headline(verdict: AuditVerdict, warnCount: number, failCount: number, insufficientCount: number, t: (key: string, values?: Record<string, string | number>) => string): { title: string; sub: string } {
+function headline(verdict: AuditVerdict, warnCount: number, failCount: number, insufficientCount: number, t: (key: string, values?: Record<string, string | number>) => string, options: { emptyData?: boolean } = {}): { title: string; sub: string } {
     if (failCount > 0 && warnCount === 0) {
         return { title: '证据不足，部分检查未完成', sub: '未完成的检查不记为异常，只说明这次没查清。' };
     }
@@ -272,6 +266,14 @@ function headline(verdict: AuditVerdict, warnCount: number, failCount: number, i
         return {
             title: t('headlineInsufficientTitle'),
             sub: t('headlineInsufficientSub', { count: insufficientCount }),
+        };
+    }
+    // 报告里没有任何可读明细、也没有存下来的结论：这是「明细读不出来」，
+    // 不是「查过没问题」。两者在界面上绝不能长成同一句话。
+    if (options.emptyData) {
+        return {
+            title: '明细不可用',
+            sub: '这份报告里没有可读的检查明细，也没有存下来的结论，不能当成未见异常。',
         };
     }
     return {
@@ -715,6 +717,15 @@ export function ModelAudit() {
     // 换基准重算的视图优先展示，但它只活在内存里。
     const recompareView = useMemo(() => readHlwyComparison(recompare?.report), [recompare]);
     const activeView = recompareView ?? hlwyView;
+    // 「空数据」= 没有结果、没有发现、也没有报错。旧库里有这种只剩外壳的报告。
+    const emptyReportData =
+        !!auditView &&
+        auditView.results.length === 0 &&
+        (auditView.findings ?? []).length === 0 &&
+        (auditView.errors ?? []).length === 0;
+    // 存下来的结论 = 后端写的风险档位（或 plain 里的 headline，那是另一条分支）。
+    // 都没有时就是「读不出来」，不能落到「未见需要复核的项」。
+    const noStoredConclusion = !KNOWN_VERDICTS.includes(String(report?.report.verdict ?? ''));
     const copy = activeView
         ? {
             title: activeView.headline || hlwyExecutionLabel(activeView.execution),
@@ -723,8 +734,12 @@ export function ModelAudit() {
         : report
         ? (report.report.plain?.headline
             ? { title: report.report.plain.headline, sub: report.report.plain.meaning || report.report.plain.summary || '' }
-            : headline(report.report.verdict, warnCount, failCount, insufficientCount, t))
+            : headline(report.report.verdict, warnCount, failCount, insufficientCount, t, {
+                  emptyData: emptyReportData && noStoredConclusion,
+              }))
         : null;
+    // 存下来的 headline 只读不改；有证据不足的行时另起一句中性说明（不重写原话）。
+    const storedHeadlineText = report && !activeView ? String(report.report.plain?.headline ?? '').trim() : '';
 
     const chooseChannel = (id: number) => {
         setChannelId(id);
@@ -1355,6 +1370,14 @@ export function ModelAudit() {
                                     {copy.title}
                                 </h3>
                                 <p className="mt-1 min-w-0 text-sm text-muted-foreground [overflow-wrap:anywhere]">{copy.sub}</p>
+                                {/* 存下来的 headline 原样展示（不重写、不改档）；但只要有证据不足的行，
+                                    就另起一句中性提示——旧标题可能是一份「未见异常」的老结论，
+                                    底下的行却什么都没查清，两者必须同屏说清楚。 */}
+                                {storedHeadlineText !== '' && insufficientCount > 0 && (
+                                    <p className="mt-1 text-xs leading-5 text-muted-foreground">
+                                        {t('headlineInsufficientSub', { count: insufficientCount })}
+                                    </p>
+                                )}
                                 {/* 要点行：后端给几条短句就列几条；没有就整块不渲染。 */}
                                 {highlights.length > 0 && (
                                     <ul className="mt-2 grid gap-1">
