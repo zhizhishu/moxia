@@ -26,10 +26,15 @@ export function NavBar({ activeItem: controlledActiveItem, setActiveItem: contro
     const t = useTranslations('navbar')
     const navRef = useRef<HTMLElement>(null)
 
-    // 手机底栏放不下全部图标、会横向滚动：切页后把当前项滚进可视区，免得高亮的那一项被挡在屏幕外。
+    // 手机底栏放不下全部图标会横向滚动；桌面侧栏在矮窗口下（md:max-h-[calc(100dvh-2rem)] + md:overflow-y-auto）会纵向滚动。
+    // 任一边溢出就说明当前项可能被挤出可视区：切页后把它滚进来（block/inline 都用 nearest，
+    // 只在真被挡住时挪一点）。两边都不溢出就不动，避免平白滚一下桌面侧栏。
     useEffect(() => {
         const nav = navRef.current
-        if (!nav || nav.scrollWidth <= nav.clientWidth) return
+        if (!nav) return
+        const overflowsX = nav.scrollWidth > nav.clientWidth
+        const overflowsY = nav.scrollHeight > nav.clientHeight
+        if (!overflowsX && !overflowsY) return
         const active = nav.querySelector<HTMLElement>('[aria-current="page"]')
         active?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     }, [activeItem])
@@ -57,7 +62,7 @@ export function NavBar({ activeItem: controlledActiveItem, setActiveItem: contro
                 aria-label="Main Navigation"
                 className={cn(
                     "fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] left-1/2 flex max-w-[calc(100vw-1rem)] -translate-x-1/2 items-center gap-1 overflow-x-auto p-2",
-                    "md:sticky md:top-30 md:left-auto md:bottom-auto md:max-w-none md:translate-x-0 md:flex-col md:items-stretch md:gap-0.5 md:max-h-[calc(100vh-9rem)] md:overflow-y-auto md:p-3",
+                    "md:sticky md:top-4 md:left-auto md:bottom-auto md:max-w-none md:translate-x-0 md:flex-col md:items-stretch md:gap-0.5 md:max-h-[calc(100dvh-2rem)] md:overflow-y-auto md:p-3",
                     "bg-sidebar/95 text-sidebar-foreground border border-sidebar-border rounded-3xl backdrop-blur-xl supports-[backdrop-filter]:bg-sidebar/80",
                     "custom-shadow"
                 )}
@@ -68,7 +73,7 @@ export function NavBar({ activeItem: controlledActiveItem, setActiveItem: contro
                 {sections.map((section, sectionIndex) => (
                     <Fragment key={section.labelKey ?? `flat-${sectionIndex}`}>
                         {section.labelKey && (
-                            <div className="hidden px-3 pt-3 pb-1 text-[10px] text-muted-foreground/60 md:block">
+                            <div className="hidden px-3 pt-2 pb-0.5 text-[10px] text-muted-foreground/60 md:block">
                                 {t(section.labelKey)}
                             </div>
                         )}

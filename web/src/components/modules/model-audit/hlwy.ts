@@ -733,11 +733,50 @@ export function readHlwyComparison(report: unknown): HlwyComparisonView | null {
 }
 
 /**
+ * 旧多探针报告（Go 侧 behavior.ViewReport）的根字段。
+ *
+ * 只有至少认识其中一样、且它的形状对得上，才能确认「这确实是一份检测报告」：
+ * `{}`、一堆无关键、或者 `{verdict: null}` 这种「键名对但值是一坨」的对象都
+ * 不是报告。把它们补成 `results: []` 再打开，等于把一份读不懂的历史数据伪装
+ * 成「跑过但没结果」，页面随后还会说「未见需要复核的项」。
+ * 所以这里只认**带类型的证据**：非空字符串 / 有限数字 / 数组 / 普通对象；
+ * null、undefined、写错类型的值都不算——只看到一个熟悉的键名不等于报告可读。
+ * `results` 不在名单里：它在下面单独校验，「有这个键但不是数组」是另一种边界
+ * （脏数据，不是缺字段）。
+ */
+function hasReportMetadata(view: Record<string, unknown>): boolean {
+    const text = (value: unknown): boolean => typeof value === 'string' && value.trim() !== '';
+    const list = (value: unknown): boolean => Array.isArray(value);
+    return (
+        text(view.requested_model) ||
+        list(view.requested_families) ||
+        // score=0 是合法的报告分数，不能按 falsy 判掉。
+        (typeof view.score === 'number' && Number.isFinite(view.score)) ||
+        text(view.verdict) ||
+        list(view.findings) ||
+        list(view.errors) ||
+        list(view.highlights) ||
+        text(view.disclaimer) ||
+        // plain / provenance 是嵌套对象：null、数组、字符串都不算。
+        isRecord(view.plain) ||
+        isRecord(view.provenance) ||
+        text(view.family)
+    );
+}
+
+/**
  * 打开展示旧的「检测记录」结果。
  *
  * hlwy 报告没有 results 数组（它没有多探针结论），旧代码用 `results` 长度当
  * 门槛，于是这类结果一打开就是「这份报告不完整」——报告其实好着，是门槛错
  * 了。这里把门槛收回到「报告能不能解析」上：hlwy 补空数组，其它照旧。
+ *
+ * 非 hlwy 的旧报告也有同样的历史：更早期落库的报告根本没有 results 键。
+ * 「有可识别的报告元数据、只是没有这个键」⇒ 补空数组，报告能打开、结论照旧
+ * 读库里存的 verdict/plain；「有这个键但不是数组」（脏历史数据）⇒ 仍然算不
+ * 完整：硬补空数组等于把一份读不懂的报告伪装成一份「跑过但没结果」的报告。
+ * 完全认不出的对象（`{}`、只有无关键）也拒绝：它不是报告，打开只会得到一句
+ * 假的「未见需要复核的项」。
  */
 export type StoredReportRead =
     | { ok: true; view: Record<string, unknown>; hlwy: boolean }
@@ -757,7 +796,17 @@ export function readStoredReport(text: string): StoredReportRead {
         if (!Array.isArray(parsed.results)) parsed.results = [];
         return { ok: true, view: parsed, hlwy: true };
     }
-    if (!Array.isArray(parsed.results)) return { ok: false, error: '这份报告不完整，无法展示' };
+    // 非 hlwy 多探针报告：results「有这个键但不是数组」⇒ 脏数据，不完整。
+    if (Object.hasOwn(parsed, 'results') && !Array.isArray(parsed.results)) {
+        return { ok: false, error: '这份报告不完整，无法展示' };
+    }
+    if (!Array.isArray(parsed.results)) {
+        // results 缺失时，只有认得出的报告元数据才允许补空数组。
+        if (!hasReportMetadata(parsed)) {
+            return { ok: false, error: '这份报告里没有可识别的检测记录，无法展示' };
+        }
+        parsed.results = [];
+    }
     return { ok: true, view: parsed, hlwy: false };
 }
 

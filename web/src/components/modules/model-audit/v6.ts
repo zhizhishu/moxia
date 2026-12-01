@@ -41,6 +41,182 @@ export function isActiveProbe(id: string): boolean {
     return ACTIVE_PROBE_IDS.includes(id as AuditProbeId);
 }
 
+/* ---------------------------- 证据与原因的人话 ---------------------------- */
+
+/**
+ * 常见的证据键 → 中文名。
+ *
+ * 只翻认识的那几个：后端的 data 是 map[string]any，加一条观测就可能多一个键，
+ * 认不出就原样露出原键——吞掉它会让证据面板看起来完整、其实缺项。
+ *
+ * log/AuditReportPanel.tsx 有一份同样的表：日志详情不为了这点文案把整个 v6
+ * 拖进去（理由同 lib/audit-retirement.ts 的头注释），两边由测试钉住同一批字符。
+ */
+export const EVIDENCE_KEY_LABELS: Record<string, string> = {
+    method: '比对方式',
+    repeats: '重复词数',
+    base_prompt_tokens: '基准请求输入用量',
+    long_prompt_tokens: '加长请求输入用量',
+    delta: '实测用量差',
+    expected_delta: '标定用量差',
+    expected_by_encoding: '各编码的标定值',
+    delta_is_golden: '差值符合标定',
+    calibrated: '已标定',
+    usage_usable: '用量可用',
+    usable: '可判样本',
+    applicable: '适用',
+    not_applicable_reason: '不适用原因',
+    reason: '原因',
+    insufficient_evidence: '证据不足',
+    truncated: '输出被截断',
+    finish_reason: '结束原因',
+    expected: '期望回显',
+    actual: '实际回显',
+};
+
+/** 证据键的中文名；认不出的键原样返回。 */
+export function evidenceKeyLabel(key: string): string {
+    return EVIDENCE_KEY_LABELS[key] ?? key;
+}
+
+/**
+ * 已知的「不适用 / 证据不足」原因码 → 人话。
+ *
+ * uncalibrated_family 来自 internal/modelverify/behavior/probe.go（差分家族未标定），
+ * no_calibrated_profile 是历史主动检测写过的同义原因。认不出的码原样返回：把未知码
+ * 硬翻成一句可能不对的中文，比露出裸码更糟——用户至少能把码贴回日志里搜。
+ */
+export const PROBE_REASON_LABELS: Record<string, string> = {
+    uncalibrated_family: '模型家族未标定，这项不参与判定',
+    no_calibrated_profile: '没有可比的标定样本',
+};
+
+/** 原因码 → 人话；空值给空串（调用方据此回落到说明文字），认不出的码原样返回。 */
+export function probeReasonLabel(reason: unknown): string {
+    if (typeof reason !== 'string') return '';
+    const value = reason.trim();
+    if (value === '') return '';
+    return PROBE_REASON_LABELS[value] ?? value;
+}
+
+/** 证据值转字：布尔说人话、原因码翻已知的，其余原样（对象走 JSON）。 */
+export function evidenceValueText(key: string, value: unknown): string {
+    if (value === null || value === undefined) return '—';
+    if (typeof value === 'boolean') return value ? '是' : '否';
+    if (typeof value === 'string') {
+        return key === 'reason' || key === 'not_applicable_reason' ? probeReasonLabel(value) : value;
+    }
+    if (typeof value === 'number') return String(value);
+    try {
+        return JSON.stringify(value);
+    } catch {
+        return String(value);
+    }
+}
+
+/* ---------------------------- 差分的标定口径 ---------------------------- */
+
+/** 报告里存下来的家族口径（Go 侧 view.go 的 family / requested_families）。 */
+export type StoredFamilySource = {
+    family?: string;
+    requested_families?: readonly string[];
+};
+
+/**
+ * 差分 token_delta 的标定家族：后端 behavior.tokenDeltaCalibration 只有 openai
+ * （o200k/cl100k 对 80 个 " apple" 各计 1 token，期望 Δ=80）。别的家族一律未标定。
+ *
+ * 只认后端写的规范名，不认泛化别名（gpt / chatgpt / oai …）：别名是猜的，猜错的
+ * 代价是把一条根本没有标定的检测显示成「没问题」。
+ */
+export const DIFFERENTIAL_CALIBRATED_FAMILIES: readonly string[] = ['openai'];
+
+/** 报告里存下来的家族口径：不只是那个名字，还有「能不能当真」。 */
+export type StoredFamilyState = {
+    /** 规范化的家族名（小写）；读不出唯一家族时是空串。 */
+    family: string;
+    /** 报告里有没有家族元数据（requested_families 或 family）。 */
+    recorded: boolean;
+    /** 元数据在、但读不出唯一家族（空数组 / 多家族 / 类型不对）。 */
+    ambiguous: boolean;
+    /** 元数据里明确写了非已标定家族（两处并存但矛盾时也算）。 */
+    explicitOther: boolean;
+};
+
+function normalizeFamilyName(value: unknown): string {
+    return typeof value === 'string' ? value.trim().toLowerCase() : '';
+}
+
+/**
+ * 报告里存下来的家族口径：requested_families（后端标定用的就是它）优先，
+ * **只有旧报告没有这个键时才退回展示用的单值 family**。
+ *
+ * 三件不能混为一谈的事：
+ *  - 没记录（不追回退）：family 也读不出名字 ⇒ family 为空串、`recorded=false`；
+ *  - 记录了但读不出唯一家族（空数组 / 多家族 / 类型不对）⇒ `ambiguous=true`。
+ *    后端 tokenDeltaCalibratedDelta 要求「恰好一个家族」，多家族即使 PrimaryFamily
+ *    挑得出一个也不能当已标定；这种时候更不能回退到 family 去挑一个好看的；
+ *  - 记录了且明确是**别的**家族 ⇒ `explicitOther=true`（和 family 矛盾时也算）。
+ *
+ * 这时都**不能**拿型号名去猜：型号是渠道/用户自己写的别名，跟真实家族没有可信关系。
+ */
+export function storedFamilyState(view: StoredFamilySource | null | undefined): StoredFamilyState {
+    const single = normalizeFamilyName(view?.family);
+    const state: StoredFamilyState = { family: '', recorded: single !== '', ambiguous: false, explicitOther: false };
+    if (!view) return state;
+    const rawFamilies: unknown = view.requested_families;
+    if (rawFamilies !== undefined) {
+        state.recorded = true;
+        const families = Array.isArray(rawFamilies) ? rawFamilies : null;
+        const only = families && families.length === 1 ? normalizeFamilyName(families[0]) : '';
+        if (!families || families.length !== 1 || only === '') {
+            state.ambiguous = true;
+        } else {
+            state.family = only;
+        }
+    } else {
+        state.family = single;
+    }
+    const explicit = [state.family, single].filter((value) => value !== '');
+    state.explicitOther = explicit.some((value) => !DIFFERENTIAL_CALIBRATED_FAMILIES.includes(value));
+    return state;
+}
+
+/** 报告里存下来的家族名；读不出唯一家族时为空串（调用方据此不显绿）。 */
+export function storedFamily(view: StoredFamilySource | null | undefined): string {
+    return storedFamilyState(view).family;
+}
+
+/** 这条结果是不是差分口径的 token_delta（旧粗估口径没有 method，与家族无关）。 */
+export function isDifferentialResult(
+    result: { probe_id?: string; data?: Record<string, unknown> } | null | undefined,
+): boolean {
+    if (!result || result.probe_id !== 'token_delta') return false;
+    return result.data?.method === 'differential';
+}
+
+/**
+ * 一条差分结果算不算「已标定样本」。
+ *
+ * 新报告自己写 calibrated；旧报告没有这个键，只能看报告里存下来的家族：只有明确
+ * 是已标定家族才恢复绿色。非 OpenAI / 没记录 / 记录歧义一律按未标定处理——历史
+ * 重放时探针层的 usable 仍然是 true，照抄它就会把一条什么都没标定的检测显示成
+ * 「没问题」（后端 probeCountsTowardVerdictFor 也是同一口径把它踢出分母）。
+ *
+ * 但 calibrated=true 也不是通行证：报告存下来的元数据如果读不出唯一家族，
+ * 或明确写的是另一个家族（与 calibrated 矛盾），就不能翻绿——两边冲突时以保守的
+ * 那条为准，否则一条写着 family=xai 的旧样本会被一个手写的 true 洗白。
+ */
+export function differentialCalibrated(
+    data: Record<string, unknown>,
+    view: StoredFamilySource | null | undefined,
+): boolean {
+    const stored = storedFamilyState(view);
+    if (stored.ambiguous || stored.explicitOther) return false;
+    if (typeof data.calibrated === 'boolean') return data.calibrated;
+    return DIFFERENTIAL_CALIBRATED_FAMILIES.includes(stored.family);
+}
+
 /**
  * 一个数组元素还能不能展示。
  *

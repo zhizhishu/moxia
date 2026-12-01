@@ -1,7 +1,6 @@
 import { useMemo } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '../client';
-import type { APIKey, UpdateAPIKeyRequest } from './apikey';
 import { useSettingList } from './setting';
 
 // 发上游前风控审查（request_audit 设置）的前端形状。
@@ -222,28 +221,9 @@ export function useRequestAuditSetting() {
     return { raw, config: parsed.config, error: parsed.error, isLoading };
 }
 
-/** 只改审查开关 / 阈值，其它字段按原值回传。 */
-export type APIKeyAuditPatch = { request_audit?: boolean; request_audit_threshold?: number };
-
-/**
- * POST /api/v1/apikey/update 要整行体（后端 model.APIKey 直接 Save，没发的字段会被清零），
- * 所以按列表里的原值拼一份完整 body；不带 access_plan_ids —— 后端只在带了方案时才动方案，
- * 这里改审查不该顺手重写别人的方案。
- */
-export function apiKeyAuditBody(key: APIKey, patch: APIKeyAuditPatch): UpdateAPIKeyRequest {
-    return {
-        id: key.id,
-        name: key.name,
-        user_id: key.user_id,
-        enabled: key.enabled,
-        expire_at: key.expire_at ?? 0,
-        max_cost: key.max_cost ?? 0,
-        supported_models: key.supported_models ?? '',
-        endpoint_families: key.endpoint_families ?? null,
-        request_audit: patch.request_audit ?? key.request_audit ?? false,
-        request_audit_threshold: patch.request_audit_threshold ?? key.request_audit_threshold ?? 0,
-    };
-}
+// 这里不再提供「按 Key 改审查开关 / 阈值」的整行体拼装（原 APIKeyAuditPatch / apiKeyAuditBody）：
+// 这两个字段已在 next-1129b 退役（后端 model.APIKey 不再声明，审查范围改成全局设置三档），
+// 仓库内也没有调用方。留着只会让人再写成一份「回传 request_audit」的 body。
 
 // ── 拦截记录：接口已接线（next-1129 第 5 件补完）──
 //
