@@ -87,7 +87,8 @@ function draftFrom(key: APIKey | null, owner: User | undefined, plans: AccessPla
 // 左栏这把 Key 本身（名称、归属、开关、Key、能用的协议），
 // 右栏它能用什么（模型、方案），花费上限 + 有效期沉到弹窗底部通栏一条，
 // 底部 删除 Key · 取消 · 保存。key=null 时是「新建 Key」。
-// 风控审查不在这里改：开关 / 阈值只在风控审查页改，弹窗里普通用户完全不显示、管理员只看一行
+// 风控审查的旧字段 request_audit / request_audit_threshold 已退役（next-1129b）：弹窗里既不显示、
+// 也不从草稿取、更不按旧对象原值回传（见 lib/key-save.ts），审查范围只在风控审查页改。
 export function KeyDrawer({ open, onOpenChange, apiKey, tab, onTabChange, users, plans, spentOf, onDelete, onGuide, onViewLogs }: {
     open: boolean;
     onOpenChange: (open: boolean) => void;
@@ -171,7 +172,8 @@ function DialogBody({ apiKey, tab, onTabChange, users, plans, spentOf, onClose, 
         if (draft.families.length === 0) { toast.error(t('needFamily')); return; }
         const expireChanged = !apiKey || (apiKey.expire_at ?? 0) !== draft.expireAt;
         if (expireChanged && isPastExpire(draft.expireAt)) { toast.error(t('pastExpire')); return; }
-        // 风控审查开关 / 阈值不归弹窗管（只在风控审查页改），body 的拼法见 lib/key-save.ts。
+        // 审查字段 request_audit / request_audit_threshold 已退役：不读草稿、不回传旧值、不落库；
+        // body 的拼法见 lib/key-save.ts。
         const body = keySaveBody({
             existing: apiKey,
             isAdmin,

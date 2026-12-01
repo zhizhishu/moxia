@@ -57,7 +57,7 @@ export function NavBar({ activeItem: controlledActiveItem, setActiveItem: contro
                 aria-label="Main Navigation"
                 className={cn(
                     "fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] left-1/2 flex max-w-[calc(100vw-1rem)] -translate-x-1/2 items-center gap-1 overflow-x-auto p-2",
-                    "md:sticky md:top-30 md:left-auto md:bottom-auto md:max-w-none md:translate-x-0 md:flex-col md:items-stretch md:gap-0.5 md:max-h-[calc(100vh-9rem)] md:overflow-y-auto md:p-3",
+                    "md:sticky md:top-4 md:left-auto md:bottom-auto md:max-w-none md:translate-x-0 md:flex-col md:items-stretch md:gap-0.5 md:max-h-[calc(100dvh-2rem)] md:overflow-y-auto md:p-3",
                     "bg-sidebar/95 text-sidebar-foreground border border-sidebar-border rounded-3xl backdrop-blur-xl supports-[backdrop-filter]:bg-sidebar/80",
                     "custom-shadow"
                 )}
@@ -68,7 +68,7 @@ export function NavBar({ activeItem: controlledActiveItem, setActiveItem: contro
                 {sections.map((section, sectionIndex) => (
                     <Fragment key={section.labelKey ?? `flat-${sectionIndex}`}>
                         {section.labelKey && (
-                            <div className="hidden px-3 pt-3 pb-1 text-[10px] text-muted-foreground/60 md:block">
+                            <div className="hidden px-3 pt-2 pb-0.5 text-[10px] text-muted-foreground/60 md:block">
                                 {t(section.labelKey)}
                             </div>
                         )}

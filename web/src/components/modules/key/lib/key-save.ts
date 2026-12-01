@@ -2,10 +2,10 @@
 //
 // 后端 model.APIKey 直接整行 Save：body 里没发的字段会被写回零值。所以这里只写弹窗里
 // 真能改的字段，其余按「不能动」处理：
-//   - 风控审查开关 / 阈值（request_audit / request_audit_threshold）**不归弹窗管**：开关阈值
-//     只在风控审查页改。所以这两个值永远不从草稿取，编辑时按已加载的 Key 原值回传，避免
-//     整行 Save 把它们清零；普通用户的响应里本来就没这两个字段（后端投影剔掉了），因此
-//     普通用户保存时根本不带 —— 后端也会忽略普通用户传的审查字段。
+//   - 风控审查开关 / 阈值（request_audit / request_audit_threshold）是**退役字段**：
+//     后端 model.APIKey 已不再声明它们（next-1129b，审查范围改成全局设置里的三档），
+//     所以既不从草稿取、也不按原值回传——旧对象（比如升级前缓存在页面里的 Key）就算
+//     还带着这两个键，也不会被拼进 body，更不会落库。
 //   - 归属 user_id 与方案绑定只有管理员能改（普通用户传了后端也不认，这里干脆不发）。
 //   - api_key / user_name / access_plans / last_used_* 是服务端派生或转发路径写的字段，
 //     控制台保存不回传（发了也会被后端 Omit / 忽略）。
@@ -13,7 +13,7 @@ import type { APIKey, CreateAPIKeyRequest } from '@/api/endpoints/apikey';
 import type { KeyFamily } from './key-filters';
 
 export interface KeySaveInput {
-    /** 正在编辑的 Key；新建时为 null。 */
+    /** 正在编辑的 Key；新建时为 null。只用来判断是编辑还是新建，字段值一律从草稿取。 */
     existing: APIKey | null;
     isAdmin: boolean;
     name: string;
@@ -46,11 +46,7 @@ export function keySaveBody(input: KeySaveInput): CreateAPIKeyRequest {
             ? input.defaultPlanID
             : input.planIDs[0];
     }
-    // 审查字段只按已加载的原值回传（编辑 + 管理员）；弹窗自己不产生这两个值，
-    // 普通用户没有原值也不发。
-    if (input.existing && input.isAdmin) {
-        body.request_audit = input.existing.request_audit ?? false;
-        body.request_audit_threshold = input.existing.request_audit_threshold ?? 0;
-    }
+    // 审查字段（request_audit / request_audit_threshold）不在这里拼：它们在 next-1129b 已退役，
+    // 后端不再声明这两个字段。旧对象里带着也不回传。
     return body;
 }

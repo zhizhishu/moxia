@@ -24,8 +24,9 @@ export interface APIKey {
     enabled: boolean;
     expire_at?: number; // Unix 时间戳（秒），不传表示永不过期
     max_cost?: number; // 不传表示无限制
-    request_audit?: boolean;
-    request_audit_threshold?: number;
+    // 风控审查的两个旧字段（request_audit / request_audit_threshold）已在 next-1129b 退役：
+    // 后端 model.APIKey 不再声明它们（请求体里带了也按未知字段忽略），审查范围改由全局
+    // request_audit 设置的三档控制。这里不再声明，避免有人以为「改这个字段能开关审查」。
     supported_models?: string; // 不传表示支持所有模型
     access_plan_ids?: number[];
     endpoint_families?: APIKeyEndpointFamilyValue;
