@@ -1133,6 +1133,15 @@ type Usage struct {
 	// Some OpenAI-compatible proxies expose Anthropic-style cache fields where
 	// input_tokens excludes cache read/write tokens.
 	SeparateCacheInputTokens bool `json:"-"`
+	// SeparateReasoningTokens marks an upstream that reports thinking tokens as a count
+	// of their own, next to the visible output (Gemini: candidatesTokenCount vs
+	// thoughtsTokenCount), so CompletionTokens never contains the thoughts.
+	//
+	// 内部解释标记, 不是协议字段: json:"-" 保证它不进出站形状、也不改任何计费数字
+	// (计费仍只用上游自报的 CompletionTokens)。用途只有两个: 被动探针不再把这种
+	// 并列口径当成“可以从输出里扣掉”的明细; relay 落库时把这份口径钉到最终成功的
+	// 那次尝试上, 让日志读回时不必再靠渠道类型去猜。
+	SeparateReasoningTokens bool `json:"-"`
 }
 
 func (u *Usage) UnmarshalJSON(data []byte) error {

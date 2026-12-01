@@ -153,6 +153,166 @@ func TestFinalChannelKeepsCircuitBreakChannelVisible(t *testing.T) {
 	}
 }
 
+// finalChannel 的选取已经沉到 model.RelayLogFinalSuccessAttemptIndex（落库时的用量口径
+// 要钉在同一个下标上）。这条用例把“末尾的竞速输家 / 跳过项不得把赢家顶掉”钉住，
+// 同时确认失败/全跳过两条回落路径没被改坏。
+func TestFinalChannelIgnoresTrailingRacedOutAndSkips(t *testing.T) {
+	attempts := []dbmodel.ChannelAttempt{
+		{ChannelID: 4, ChannelName: "winner", Status: dbmodel.AttemptSuccess},
+		{ChannelID: 5, ChannelName: "raced-out-loser", Status: dbmodel.AttemptFailed, Msg: dbmodel.AttemptMsgRacedOut},
+		{ChannelID: 6, ChannelName: "skipped", Status: dbmodel.AttemptSkipped},
+		{ChannelID: 7, ChannelName: "held", Status: dbmodel.AttemptCircuitBreak},
+	}
+	if id, name := finalChannel(attempts); id != 4 || name != "winner" {
+		t.Fatalf("final channel = %d(%s), want 4(winner)", id, name)
+	}
+
+	// 全失败：仍然是最后一个有效失败尝试。
+	failed := []dbmodel.ChannelAttempt{
+		{ChannelID: 8, ChannelName: "first", Status: dbmodel.AttemptFailed, Msg: "500"},
+		{ChannelID: 9, ChannelName: "second", Status: dbmodel.AttemptFailed, Msg: "502"},
+		{ChannelID: 10, ChannelName: "skipped", Status: dbmodel.AttemptSkipped},
+	}
+	if id, name := finalChannel(failed); id != 9 || name != "second" {
+		t.Fatalf("failed-only final channel = %d(%s), want 9(second)", id, name)
+	}
+}
+
+// attemptsWithReasoningTokenProvenance 的三条约束：
+//  1. 只钉在最终成功的那一条上（早先那条已带标记的尝试、末尾的竞速输家/跳过项都不动）；
+//  2. 只在用量是上游自报时写（本地估算/根本没报 -> nil = 不知道）；
+//  3. 不改调用方共享的 attempts 切片。
+func TestAttemptsWithReasoningTokenProvenance(t *testing.T) {
+	knownFalse := false
+	attempts := []dbmodel.ChannelAttempt{
+		{ChannelID: 1, ChannelName: "older", Status: dbmodel.AttemptSuccess, ReasoningTokensSeparate: &knownFalse},
+		{ChannelID: 2, ChannelName: "winner", Status: dbmodel.AttemptSuccess},
+		{ChannelID: 3, ChannelName: "raced-out", Status: dbmodel.AttemptFailed, Msg: dbmodel.AttemptMsgRacedOut},
+		{ChannelID: 4, ChannelName: "skipped", Status: dbmodel.AttemptSkipped},
+	}
+	for _, separate := range []bool{true, false} {
+		resp := &transformerModel.InternalLLMResponse{Usage: &transformerModel.Usage{
+			CompletionTokens:        5,
+			SeparateReasoningTokens: separate,
+		}}
+		out := attemptsWithReasoningTokenProvenance(attempts, dbmodel.RelayLogUsageSourceUpstream, resp)
+		if len(out) != len(attempts) {
+			t.Fatalf("attempts truncated: %d -> %d", len(attempts), len(out))
+		}
+		if got := out[1].ReasoningTokensSeparate; got == nil || *got != separate {
+			t.Fatalf("winner flag = %v, want %v", got, separate)
+		}
+		if got := out[0].ReasoningTokensSeparate; got == nil || *got {
+			t.Fatalf("an older attempt's flag must be left alone, got %v", got)
+		}
+		if out[2].ReasoningTokensSeparate != nil || out[3].ReasoningTokensSeparate != nil {
+			t.Fatal("raced-out loser / skip must never carry the provenance")
+		}
+		if attempts[1].ReasoningTokensSeparate != nil {
+			t.Fatal("the caller's attempts slice was mutated")
+		}
+	}
+
+	// 没有上游自报用量时一律不写：nil 才是“不知道”的诚实表示。
+	for _, tc := range []struct {
+		name        string
+		usageSource string
+		resp        *transformerModel.InternalLLMResponse
+	}{
+		{"local estimate", dbmodel.RelayLogUsageSourceLocalEstimate, &transformerModel.InternalLLMResponse{Usage: &transformerModel.Usage{SeparateReasoningTokens: true}}},
+		{"no usage source", dbmodel.RelayLogUsageSourceNoUsage, &transformerModel.InternalLLMResponse{Usage: &transformerModel.Usage{SeparateReasoningTokens: true}}},
+		{"upstream source but no usage", dbmodel.RelayLogUsageSourceUpstream, &transformerModel.InternalLLMResponse{}},
+		{"nil response", dbmodel.RelayLogUsageSourceUpstream, nil},
+	} {
+		out := attemptsWithReasoningTokenProvenance(attempts, tc.usageSource, tc.resp)
+		// 夹具里 attempts[0] 本来就带着一条非 nil 的既有标记（false）。这类用例既不许
+		// 新增标记，也不许把既有标记清掉：把“非 nil”直接当成“新增”会把夹具里存量
+		// 的那一条误判成新戳上去的，用例一跑就假红。
+		if got := out[0].ReasoningTokensSeparate; got == nil || *got {
+			t.Fatalf("%s: the pre-existing flag must be preserved, got %v", tc.name, got)
+		}
+		for i, attempt := range out[1:] {
+			if attempt.ReasoningTokensSeparate != nil {
+				t.Fatalf("%s: attempt %d gained a provenance flag %v", tc.name, i+1, *attempt.ReasoningTokensSeparate)
+			}
+		}
+	}
+	if got := attemptsWithReasoningTokenProvenance(nil, dbmodel.RelayLogUsageSourceUpstream, &transformerModel.InternalLLMResponse{Usage: &transformerModel.Usage{}}); got != nil {
+		t.Fatalf("empty attempts must stay empty, got %#v", got)
+	}
+}
+
+// 落库后的日志行必须自己带着用量口径：读日志的被动探针靠它，不再按渠道类型猜。
+// 这里直接走 buildRelayLog（真正的落库表示），并校对渠道与口径落在同一条尝试上。
+func TestBuildRelayLogBindsReasoningProvenanceToFinalSuccess(t *testing.T) {
+	m := &RelayMetrics{RequestModel: "gemini-2.5-pro"}
+	m.SetInternalResponse(&transformerModel.InternalLLMResponse{
+		Usage: &transformerModel.Usage{
+			PromptTokens:            10,
+			CompletionTokens:        5,
+			TotalTokens:             15,
+			SeparateReasoningTokens: true,
+		},
+	}, "gemini-2.5-pro")
+	attempts := []dbmodel.ChannelAttempt{
+		{ChannelID: 21, ChannelName: "winner", Status: dbmodel.AttemptSuccess},
+		{ChannelID: 22, ChannelName: "raced-out", Status: dbmodel.AttemptFailed, Msg: dbmodel.AttemptMsgRacedOut},
+		{ChannelID: 23, ChannelName: "skipped", Status: dbmodel.AttemptSkipped},
+	}
+
+	row := m.buildRelayLog(context.Background(), nil, 0, attempts, 21, "winner")
+	if row.UsageSource != dbmodel.RelayLogUsageSourceUpstream {
+		t.Fatalf("usage source = %q, want upstream_usage", row.UsageSource)
+	}
+	if len(row.Attempts) != 3 {
+		t.Fatalf("attempts = %d, want 3", len(row.Attempts))
+	}
+	if got := row.Attempts[0].ReasoningTokensSeparate; got == nil || !*got {
+		t.Fatalf("the final successful attempt must carry the provenance, got %v", got)
+	}
+	if row.Attempts[1].ReasoningTokensSeparate != nil || row.Attempts[2].ReasoningTokensSeparate != nil {
+		t.Fatal("raced-out loser / skip must not carry the provenance")
+	}
+	finalID, _ := finalChannel(attempts)
+	if finalID != row.ChannelId {
+		t.Fatalf("channel label %d and flagged attempt disagree (final %d)", row.ChannelId, finalID)
+	}
+	for i := range attempts {
+		if attempts[i].ReasoningTokensSeparate != nil {
+			t.Fatalf("the caller's attempts slice was mutated at %d", i)
+		}
+	}
+	raw, err := json.Marshal(row)
+	if err != nil {
+		t.Fatalf("marshal relay log: %v", err)
+	}
+	if !strings.Contains(string(raw), `"reasoning_tokens_separate":true`) {
+		t.Fatalf("the provenance must live in the persisted attempts JSON: %s", raw)
+	}
+}
+
+// 本地估算的用量不是上游的口径：即便无脑中打了个 true，也不许落库成“知道”。
+func TestBuildRelayLogSkipsReasoningProvenanceForLocalEstimate(t *testing.T) {
+	m := &RelayMetrics{RequestModel: "gemini-2.5-pro"}
+	text := "hello world from a locally counted response"
+	m.SetInternalResponse(&transformerModel.InternalLLMResponse{
+		Choices: []transformerModel.Choice{{Index: 0, Message: &transformerModel.Message{
+			Role:    "assistant",
+			Content: transformerModel.MessageContent{Content: &text},
+		}}},
+		Usage: &transformerModel.Usage{SeparateReasoningTokens: true},
+	}, "gemini-2.5-pro")
+	attempts := []dbmodel.ChannelAttempt{{ChannelID: 31, ChannelName: "winner", Status: dbmodel.AttemptSuccess}}
+
+	row := m.buildRelayLog(context.Background(), nil, 0, attempts, 31, "winner")
+	if row.UsageSource != dbmodel.RelayLogUsageSourceLocalEstimate {
+		t.Fatalf("usage source = %q, want local_estimate", row.UsageSource)
+	}
+	if sep := row.Attempts[0].ReasoningTokensSeparate; sep != nil {
+		t.Fatalf("an estimated usage must not claim a provenance, got %v", *sep)
+	}
+}
+
 func TestRelayMetricsSavePersistsAfterRequestContextCanceled(t *testing.T) {
 	if err := db.InitDB("sqlite", filepath.Join(t.TempDir(), "octopus.db"), false); err != nil {
 		t.Fatalf("init db: %v", err)

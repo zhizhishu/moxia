@@ -1123,6 +1123,12 @@ func convertGeminiToLLMResponse(geminiResp *model.GeminiGenerateContentResponse,
 			CompletionTokens: int64(geminiResp.UsageMetadata.CandidatesTokenCount),
 			TotalTokens:      int64(geminiResp.UsageMetadata.TotalTokenCount),
 		}
+		// Gemini 的 candidatesTokenCount 与 thoughtsTokenCount 是并列两栏：思考 token
+		// 从来不在 candidates 里。这是**协议的形状**，与这次到底思考了多少无关，所以
+		// 即便 thoughtsTokenCount=0（甚至报文根本没写这个字段）也要打上标记——下游若按
+		// “有 thoughts 明细就说明 completion 含思考”去扣，会把可见输出扣成负数。
+		// 只影响本地解释（探针/落库口径），json:"-" 保证它不上线、不计费。
+		usage.SeparateReasoningTokens = true
 
 		// Add cached tokens to prompt tokens details if present
 		if geminiResp.UsageMetadata.CachedContentTokenCount > 0 {

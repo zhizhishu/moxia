@@ -11,6 +11,7 @@ import (
 
 	"github.com/zhizhishu/octopus/internal/model"
 	transformerModel "github.com/zhizhishu/octopus/internal/transformer/model"
+	"github.com/zhizhishu/octopus/internal/transformer/outbound"
 	openaiOutbound "github.com/zhizhishu/octopus/internal/transformer/outbound/openai"
 	"github.com/zhizhishu/octopus/internal/utils/tokenizer"
 )
@@ -872,5 +873,421 @@ func TestRelayProbeGeminiThoughtsAreNotSubtracted(t *testing.T) {
 	}
 	if _, ok := f.Evidence["visible_output_tokens"]; ok {
 		t.Fatalf("Gemini 不该出现扣减后的分母：%v", f.Evidence)
+	}
+}
+
+// TestRelayProbeSeparateThoughtTextExcludedFromNumerator 守并列口径下的分子同源。
+//
+// 口径事实：Gemini 的 completion（candidatesTokenCount）本来就只含可见输出，思考在
+// thoughtsTokenCount 里另算。所以一旦口径已知且并列，正文里计进分子的思考文字就必须
+// 从分子剔掉，否则分子含思考、分母只含可见输出，两边不同源；但**分母一分不动**——
+// 这不能算“扣思考 token”，扣了就把可见输出扣成负数。
+//
+// 全部用合成报文对照（不走上游、不跑集成）：同一份“可见 72 字 + 300 字思考文本”，
+// 只改口径信息，看结论怎么变。
+func TestRelayProbeSeparateThoughtTextExcludedFromNumerator(t *testing.T) {
+	const (
+		visibleChars = 72  // 可见正文：72 个字
+		thoughtChars = 300 // 思考文字：300 个字
+		candidates   = 72  // 并列口径下 candidates 只数可见输出
+	)
+	// 同一个回复，两种 usage：带思考明细（并列口径真实的标记形状）与干脆没有明细
+	// （口径未知）。并列口径下 thoughts 不进 completion，所以明细写多少都不该影响分母。
+	replyBody := func(outputTokens int, withThoughtDetail bool) string {
+		body := fmt.Sprintf(`{"choices":[{"finish_reason":"stop","message":{"role":"assistant",`+
+			`"content":%q,"reasoning_content":%q}}],"usage":{"prompt_tokens":12,`+
+			`"completion_tokens":%d,"total_tokens":%d`,
+			strings.Repeat("字", visibleChars), strings.Repeat("想", thoughtChars), outputTokens, 12+outputTokens)
+		if withThoughtDetail {
+			body += `,"completion_tokens_details":{"reasoning_tokens":778}`
+		}
+		return body + `}}`
+	}
+	probe := func(body string, separate bool) RelayProbeResult {
+		return ComputeRelayLogProbes(RelayProbeInput{
+			RequestedModel:          "gemini-3-pro",
+			InputTokens:             12,
+			OutputTokens:            72,
+			TotalTokens:             84,
+			ResponseContent:         body,
+			ReasoningTokensSeparate: separate,
+		})
+	}
+
+	// ① 口径未知（没有思考明细）：思考文字照旧计入分子，(72+300)/72≈5.17 落在
+	//    1.2–10 区间内 → 不出任何结论。这是原行为。
+	unknown := probe(replyBody(candidates, false), false)
+	if len(unknown.Findings) != 0 {
+		t.Fatalf("口径未知时思考文字照旧计入分子，372/72≈5.17 在区间内，不该有结论，实际 %v", unknown.Findings)
+	}
+	if checkedContains(unknown, model.ProbeCodeCharTokenRatio) {
+		t.Fatal("区间内不出结论，不许写 Checked")
+	}
+
+	// ② 同一个回复标明并列口径：分子剔掉 300 字思考文本只剩 72，72/72=1.0 低于下界
+	//    → 必须报（不剔的话 372/72 落在区间内，低位异常就被抹掉了）。
+	separate := probe(replyBody(candidates, true), true)
+	if n := findCode(separate, probeCodeCharTokenRatioUnavailable); n != nil {
+		t.Fatalf("并列口径不该留「不评估」说明，实际 %s", n.Title)
+	}
+	f := findCode(separate, model.ProbeCodeCharTokenRatio)
+	if f == nil {
+		t.Fatal("剔掉思考文字后 72/72=1.0 低于下界，必须报出来")
+	}
+	if f.Evidence["chars"] != visibleChars {
+		t.Fatalf("分子只能数可见正文 %d 个字符，实际 %v", visibleChars, f.Evidence["chars"])
+	}
+	if f.Evidence["chars_counted"] != visibleChars+thoughtChars ||
+		f.Evidence["reasoning_chars_excluded"] != thoughtChars {
+		t.Fatalf("剔掉的思考字符必须单独进证据（数到 %d、剔掉 %d），实际 %v",
+			visibleChars+thoughtChars, thoughtChars, f.Evidence)
+	}
+	if f.Evidence["output_tokens"] != candidates {
+		t.Fatalf("并列口径的分母必须仍是 candidates %d，实际 %v", candidates, f.Evidence["output_tokens"])
+	}
+	if _, ok := f.Evidence["visible_output_tokens"]; ok {
+		t.Fatalf("分母没动就不许出现扣减后的分母：%v", f.Evidence)
+	}
+	if strings.Contains(f.Title, "扣掉") || strings.Contains(f.Title, "推理 token") {
+		t.Fatalf("并列口径不许在标题里声称扣过思考 token，实际 %q", f.Title)
+	}
+
+	// ③ 反方向也要对：同一份回复只记 30 个可见 token 时，含思考文字的分子
+	//    372/30≈12.4 会越上界误报；剔掉思考文字后 72/30=2.4 在区间内 → 不该报。
+	inclusiveHighSide := ComputeRelayLogProbes(RelayProbeInput{
+		RequestedModel:  "gemini-3-pro",
+		InputTokens:     12,
+		OutputTokens:    30,
+		TotalTokens:     42,
+		ResponseContent: replyBody(30, false),
+	})
+	if findCode(inclusiveHighSide, model.ProbeCodeCharTokenRatio) == nil {
+		t.Fatal("对照：没有口径信息时 372/30≈12.4 越上界，原行为必须照旧报")
+	}
+	separateHighSide := ComputeRelayLogProbes(RelayProbeInput{
+		RequestedModel:          "gemini-3-pro",
+		InputTokens:             12,
+		OutputTokens:            30,
+		TotalTokens:             42,
+		ResponseContent:         replyBody(30, true),
+		ReasoningTokensSeparate: true,
+	})
+	if f := findCode(separateHighSide, model.ProbeCodeCharTokenRatio); f != nil {
+		t.Fatalf("并列口径下 72/30=2.4 属正常，不该报（误报源正是含思考文字的 372），实际 %s", f.Title)
+	}
+	if n := findCode(separateHighSide, probeCodeCharTokenRatioUnavailable); n != nil {
+		t.Fatalf("明细 778 大于可见输出 30 也不能在并列口径下留「不评估」说明，实际 %s", n.Title)
+	}
+
+	// ④ 只有思考文字、没有可见正文：剔完分子是 0，按“没有可数正文”跳过并留中性说明，
+	//    不许拿 300 个思考字符当正文算比值，也不许写 Checked。
+	thoughtOnlyBody := `{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"",` +
+		`"reasoning_content":"` + strings.Repeat("想", thoughtChars) + `"}}],` +
+		`"usage":{"prompt_tokens":12,"completion_tokens":72,"total_tokens":84,` +
+		`"completion_tokens_details":{"reasoning_tokens":778}}}`
+	thoughtOnly := probe(thoughtOnlyBody, true)
+	if f := findCode(thoughtOnly, model.ProbeCodeCharTokenRatio); f != nil {
+		t.Fatalf("没有可见正文时比值不可判，不该报，实际 %s", f.Title)
+	}
+	note := findCode(thoughtOnly, probeCodeCharTokenRatioUnavailable)
+	if note == nil || note.Evidence["skip_reason"] != ratioSkipNoVisibleText {
+		t.Fatalf("只有思考文字时应按「没有可数正文」跳过，实际 %+v", note)
+	}
+	if checkedContains(thoughtOnly, model.ProbeCodeCharTokenRatio) {
+		t.Fatal("跳过核对时不许把比值写进 Checked")
+	}
+}
+
+// TestRelayProbeSeparateThoughtTextWithoutDetailJudgesLowSide 守“口径已知并列、
+// 但报文里根本没有 reasoning_tokens 字段”时的低位判定。
+//
+// 口径事实：ReasoningTokensSeparate 是调用方给的**协议事实**（Gemini 的 candidates
+// 本来就不含 thoughts），不靠报文里有没有明细字段来推断。并列口径既然成立、思考文字
+// 也已经从分子剔掉，分子里就没有能压低比值的思考文字了——低位就是真低位，不许拿
+// “正文里碰巧有推理文字”把结论静默跳过；否则“上游漏报明细”正好成了藏起灌水的挡箭牌。
+//
+// 反方向的保护必须留着：口径**未知**（ReasoningTokensSeparate=false）时思考文字仍
+// 留在分子里，低位不可判，照旧跳过。
+//
+// 全部是本地合成报文，不走上游、不跑集成。
+func TestRelayProbeSeparateThoughtTextWithoutDetailJudgesLowSide(t *testing.T) {
+	const (
+		visibleChars = 72  // 可见正文：72 个字
+		thoughtChars = 300 // 思考文字：口径未知时它留在分子里
+	)
+	// 没有 usage 明细字段：上游**没报** reasoning_tokens（缺项，不是显式 0）。
+	replyBody := func(outputTokens int) string {
+		return fmt.Sprintf(`{"choices":[{"finish_reason":"stop","message":{"role":"assistant",`+
+			`"content":%q,"reasoning_content":%q}}],"usage":{"prompt_tokens":12,`+
+			`"completion_tokens":%d,"total_tokens":%d}}`,
+			strings.Repeat("字", visibleChars), strings.Repeat("想", thoughtChars),
+			outputTokens, 12+outputTokens)
+	}
+	probe := func(outputTokens int, separate bool) RelayProbeResult {
+		return ComputeRelayLogProbes(RelayProbeInput{
+			RequestedModel:          "gemini-3-pro",
+			InputTokens:             12,
+			OutputTokens:            outputTokens,
+			TotalTokens:             12 + outputTokens,
+			ResponseContent:         replyBody(outputTokens),
+			ReasoningTokensSeparate: separate,
+		})
+	}
+
+	// ① 并列口径 + 没明细：分子剔掉 300 字思考文本只剩 72，72/72=1.0 低于下界
+	//    → 必须报（拿“没有明细”静默跳过就等于把这条低位异常藏起来）。
+	//    “缺明细就整条跳过”只在请求要了思考时成立（规则②），这里请求没要思考。
+	separate := probe(72, true)
+	if n := findCode(separate, probeCodeCharTokenRatioUnavailable); n != nil {
+		t.Fatalf("并列口径不该留「不评估」说明，实际 %s", n.Title)
+	}
+	f := findCode(separate, model.ProbeCodeCharTokenRatio)
+	if f == nil {
+		t.Fatal("并列口径已知、思考文字已剔掉时 72/72=1.0 低于下界，必须报出来")
+	}
+	if f.Evidence["chars"] != visibleChars || f.Evidence["output_tokens"] != 72 {
+		t.Fatalf("分子只能是可见正文 %d 字、分母只能是 candidates 72，实际 %v", visibleChars, f.Evidence)
+	}
+	if f.Evidence["reasoning_chars_excluded"] != thoughtChars {
+		t.Fatalf("剔掉的思考字符必须进证据（%d），实际 %v", thoughtChars, f.Evidence)
+	}
+	if _, ok := f.Evidence["visible_output_tokens"]; ok {
+		t.Fatalf("并列口径分母没动，不该出现扣减后的分母：%v", f.Evidence)
+	}
+	if !checkedContains(separate, model.ProbeCodeCharTokenRatio) {
+		t.Fatal("真的按比值下过结论，Checked 里必须有这一项")
+	}
+
+	// ② 同一份回复、口径未知：思考文字留在分子里会把比值压到 372/500=0.74，
+	//    正是“推理文字压低比值”的原形态，低位不可判 → 照旧跳过，不许报。
+	unknown := probe(500, false)
+	if f := findCode(unknown, model.ProbeCodeCharTokenRatio); f != nil {
+		t.Fatalf("口径未知时思考文字会压低比值，低位不可判，不该报，实际 %s", f.Title)
+	}
+	if checkedContains(unknown, model.ProbeCodeCharTokenRatio) {
+		t.Fatal("跳过的检查不许写 Checked")
+	}
+}
+
+// ---------------------------------------------------------------- 用量口径的读取
+//
+// 上面的用例证明「并列口径不能二次扣减」，但它靠调用方手传 ReasoningTokensSeparate。
+// 日志读回时这个值不该再靠猜：relay 落库时把口径钉在「最终成功的那条尝试」上
+// （ChannelAttempt.ReasoningTokensSeparate），读日志时直接取用；只有字段缺失的历史行
+// （本字段存在之前落库、或上游本来就没报用量）才退回按「当前」渠道类型推断。
+//
+// 下面几条钉死这个读取口径：
+//   - 赢家的标记连 false 也算「知道」，不允许被渠道推断推翻（Gemini 渠道上 false 仍是 false）；
+//   - 末尾的 raced_out / skip、以及更早的成功尝试，都抢不走赢家的标记；
+//   - 字段缺失时才推断，渠道改型/删掉后如实说不并列——不把一条旧日志永久当成 Gemini；
+//   - 推断结果真的会进到探针里（不是写了个没人读的字段）。
+
+// probeFlagOf 造一个「已知口径」的指针值。
+func probeFlagOf(v bool) *bool { return &v }
+
+// probeTestChannel 给渠道推断兜底准备一条渠道，用例结束删掉，别漏进同包的其它测试。
+func probeTestChannel(t *testing.T, id int, typ outbound.OutboundType) {
+	t.Helper()
+	channelCache.Set(id, model.Channel{ID: id, Name: "probe-provenance", Type: typ})
+	t.Cleanup(func() { channelCache.Del(id) })
+}
+
+// logProbeFinding 在日志路径的结论集里找某一条码（computeRelayProbesForLog 返回切片，
+// 不是 RelayProbeResult，relay_probe_test.go 的 findCode 吃不下）。
+func logProbeFinding(findings []model.RelayProbeFinding, code string) *model.RelayProbeFinding {
+	for i := range findings {
+		if findings[i].Code == code {
+			return &findings[i]
+		}
+	}
+	return nil
+}
+
+// TestRelayLogReasoningTokensSeparatePrefersFinalSuccessAttempt 守读取优先级：
+// 最终成功尝试上的标记（true 或 false）说了算，缺失才退回渠道推断。
+func TestRelayLogReasoningTokensSeparatePrefersFinalSuccessAttempt(t *testing.T) {
+	const (
+		geminiChannel  = 8_201
+		openAIChannel  = 8_202
+		deletedChannel = 8_203 // 故意不放进缓存：模拟渠道已被删掉
+	)
+	probeTestChannel(t, geminiChannel, outbound.OutboundTypeGemini)
+	probeTestChannel(t, openAIChannel, outbound.OutboundTypeOpenAIChat)
+
+	success := func(flag *bool) model.ChannelAttempt {
+		return model.ChannelAttempt{ChannelID: 11, ChannelName: "c", Status: model.AttemptSuccess, ReasoningTokensSeparate: flag}
+	}
+	failed := func(channelID int, msg string, flag *bool) model.ChannelAttempt {
+		return model.ChannelAttempt{ChannelID: channelID, ChannelName: "c", Status: model.AttemptFailed, Msg: msg, ReasoningTokensSeparate: flag}
+	}
+	skipped := func(channelID int, flag *bool) model.ChannelAttempt {
+		return model.ChannelAttempt{ChannelID: channelID, ChannelName: "c", Status: model.AttemptSkipped, ReasoningTokensSeparate: flag}
+	}
+
+	cases := []struct {
+		name     string
+		attempts []model.ChannelAttempt
+		channel  int
+		want     bool
+	}{
+		{
+			// 标记 true 与渠道推断相反：读对了才会是 true。
+			name:     "赢家的 true 覆盖非 Gemini 渠道的推断",
+			attempts: []model.ChannelAttempt{success(nil), success(probeFlagOf(true))},
+			channel:  openAIChannel,
+			want:     true,
+		},
+		{
+			// false 也是信息：Gemini 渠道不能把它翻回 true。
+			name:     "赢家的 false 覆盖 Gemini 渠道的推断",
+			attempts: []model.ChannelAttempt{success(probeFlagOf(true)), success(probeFlagOf(false))},
+			channel:  geminiChannel,
+			want:     false,
+		},
+		{
+			// 末尾的输家与被跳过的渠道仍会留在 attempts 里，不能被当成赢家。
+			name: "末尾的 raced_out 与 skip 抢不走赢家",
+			attempts: []model.ChannelAttempt{
+				success(probeFlagOf(false)),
+				failed(12, model.AttemptMsgRacedOut, probeFlagOf(true)),
+				skipped(13, probeFlagOf(true)),
+			},
+			channel: geminiChannel,
+			want:    false,
+		},
+		{
+			// 更早成功过的尝试带着 true，但赢家那次没有可用口径 → 只能推断。
+			name:     "更早成功的 true 不顶掉赢家缺失的标记",
+			attempts: []model.ChannelAttempt{success(probeFlagOf(true)), success(nil)},
+			channel:  openAIChannel,
+			want:     false,
+		},
+		{
+			name:     "历史行字段缺失 → 按 Gemini 渠道推断",
+			attempts: []model.ChannelAttempt{success(nil)},
+			channel:  geminiChannel,
+			want:     true,
+		},
+		{
+			name:     "历史行字段缺失 → 非 Gemini 渠道不推断成并列",
+			attempts: []model.ChannelAttempt{success(nil)},
+			channel:  openAIChannel,
+			want:     false,
+		},
+		{
+			// 渠道改了类型/被删掉：不知道就说不知道，别继续拿旧类型下结论。
+			name:     "渠道已改型或删掉 → 不声称并列",
+			attempts: []model.ChannelAttempt{success(nil)},
+			channel:  deletedChannel,
+			want:     false,
+		},
+		{
+			// 没有赢家可钉：退回渠道推断，失败行上的标记不作数。
+			name:     "全失败或只有跳过时退回渠道推断",
+			attempts: []model.ChannelAttempt{failed(11, "", probeFlagOf(true)), skipped(12, nil)},
+			channel:  openAIChannel,
+			want:     false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			before := make([]*bool, len(tc.attempts))
+			for i := range tc.attempts {
+				before[i] = tc.attempts[i].ReasoningTokensSeparate
+			}
+
+			got := relayLogReasoningTokensSeparate(model.RelayLog{ChannelId: tc.channel, Attempts: tc.attempts})
+			if got != tc.want {
+				t.Fatalf("并列口径 = %v，期望 %v", got, tc.want)
+			}
+
+			// 调用方的 attempts 切片不能被读路径改写（它可能与其它 goroutine 共享）。
+			for i := range tc.attempts {
+				if tc.attempts[i].ReasoningTokensSeparate != before[i] {
+					t.Fatalf("读取口径时改写了调用方的 attempts[%d]", i)
+				}
+			}
+		})
+	}
+}
+
+// TestComputeRelayProbesForLogHonoursAttemptProvenance 守的是「标记真的进了探针」。
+//
+// 同一个 72 字 / 72 token / 778 思考量的回复，只改赢家尝试上的口径标记：
+//   - 标记 false（渠道故意配成 Gemini）→ 明细可扣、扣完没有可见输出 → 只留中性说明；
+//   - 标记 true（渠道故意配成 OpenAI）→ 并列口径 → 分母仍是 72，按原比值报警。
+//
+// 渠道类型故意与标记相反，这样“只靠渠道推断”的实现会在这两条上同时红。
+func TestComputeRelayProbesForLogHonoursAttemptProvenance(t *testing.T) {
+	const geminiChannel, openAIChannel = 8_211, 8_212
+	probeTestChannel(t, geminiChannel, outbound.OutboundTypeGemini)
+	probeTestChannel(t, openAIChannel, outbound.OutboundTypeOpenAIChat)
+
+	body := `{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"` +
+		strings.Repeat("字", 72) + `"}}],` +
+		`"usage":{"prompt_tokens":12,"completion_tokens":72,"total_tokens":862,` +
+		`"completion_tokens_details":{"reasoning_tokens":778}}}`
+
+	// ① 赢家标记 false：778 个思考 token 可扣，但扣完就没有可见输出了。
+	falseAttempts := []model.ChannelAttempt{
+		{ChannelID: 11, ChannelName: "gemini-old", Status: model.AttemptSuccess},
+		{ChannelID: 12, ChannelName: "gemini-winner", Status: model.AttemptSuccess, ReasoningTokensSeparate: probeFlagOf(false)},
+		{ChannelID: 13, ChannelName: "raced-out", Status: model.AttemptFailed, Msg: model.AttemptMsgRacedOut, ReasoningTokensSeparate: probeFlagOf(true)},
+		{ChannelID: 14, ChannelName: "held", Status: model.AttemptSkipped},
+	}
+	findings := computeRelayProbesForLog(model.RelayLog{
+		ActualModelName: "gemini-3-pro",
+		ChannelId:       geminiChannel,
+		InputTokens:     12,
+		OutputTokens:    72,
+		ResponseContent: body,
+		Attempts:        falseAttempts,
+	})
+	if f := logProbeFinding(findings, model.ProbeCodeCharTokenRatio); f != nil {
+		t.Fatalf("赢家说思考与可见输出不是并列口径时，思考明细必须先扣（这里应判不可用），实际报了比值：%s", f.Title)
+	}
+	note := logProbeFinding(findings, probeCodeCharTokenRatioUnavailable)
+	if note == nil {
+		t.Fatal("扣完没有可见输出时必须留一条中性说明，不能静默跳过")
+	}
+	if note.Evidence["skip_reason"] != ratioSkipDetailUnusable {
+		t.Fatalf("说明原因应为明细不可扣，实际 %v", note.Evidence["skip_reason"])
+	}
+
+	// ② 同一个回复，赢家标记 true：并列口径，分母不动。
+	trueAttempts := []model.ChannelAttempt{
+		{ChannelID: 21, ChannelName: "openai-old", Status: model.AttemptSuccess},
+		{ChannelID: 22, ChannelName: "openai-winner", Status: model.AttemptSuccess, ReasoningTokensSeparate: probeFlagOf(true)},
+		{ChannelID: 23, ChannelName: "held", Status: model.AttemptSkipped, ReasoningTokensSeparate: probeFlagOf(false)},
+	}
+	findings = computeRelayProbesForLog(model.RelayLog{
+		ActualModelName: "gemini-3-pro",
+		ChannelId:       openAIChannel,
+		InputTokens:     12,
+		OutputTokens:    72,
+		ResponseContent: body,
+		Attempts:        trueAttempts,
+	})
+	if note := logProbeFinding(findings, probeCodeCharTokenRatioUnavailable); note != nil {
+		t.Fatalf("并列口径不许二次扣减，实际留了不可用说明：%s", note.Title)
+	}
+	f := logProbeFinding(findings, model.ProbeCodeCharTokenRatio)
+	if f == nil {
+		t.Fatal("并列口径下 72/72 必须按原比值评估并报警")
+	}
+	if f.Evidence["output_tokens"] != 72 {
+		t.Fatalf("并列口径的分母必须仍是 72，实际 %v", f.Evidence["output_tokens"])
+	}
+	if _, ok := f.Evidence["visible_output_tokens"]; ok {
+		t.Fatalf("并列口径不该出现扣减后的分母：%v", f.Evidence)
+	}
+
+	// 探针只读这条日志，不得改写它携带的 attempts。
+	if falseAttempts[0].ReasoningTokensSeparate != nil || falseAttempts[3].ReasoningTokensSeparate != nil {
+		t.Fatal("读路径给原本没有口径的尝试塞了标记")
+	}
+	if trueAttempts[2].ReasoningTokensSeparate == nil || *trueAttempts[2].ReasoningTokensSeparate {
+		t.Fatal("读路径改写了末尾被跳过尝试上的口径标记")
 	}
 }
