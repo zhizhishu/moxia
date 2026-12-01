@@ -42,20 +42,23 @@ const userBatchMaxIDs = 500
 // UserDelete 不拿 lockUser，但同样先拿 userPlanWriteMu。
 var userAdminAccessMu sync.Mutex
 
-// userPlanWriteMu 串行化「进程内所有会改变用户-方案关系的写」：单用户方案保存（UserPatch）、
+// userPlanWriteMu 串行化「进程内所有会改变用户-方案关系的写」：建档时写方案（UserCreate）、
+// 单用户方案保存（UserPatch）、批量方案授权（UserBatch 的 set_plans，逐个走 UserAccessPlanSet）、
 // 方案页的启用/停用（AccessPlanUpdate）与删除（AccessPlanDelete）、删用户（UserDelete）。
 //
 // 为什么用进程内互斥而不是数据库行锁：删档 / 删用户是「先删绑定行 → 再动 users」，
 // 单用户保存若先锁 users 行就是相反顺序，MySQL/PG 会死锁。一把锁后顺序天然一致，
 // 三种方言行为相同，零绑定用户也照样覆盖（锁的是代码路径）。
-// 关键作用：它从「选档校验」一直持到事务提交之后（删用户还持到清缓存 + 重建方案缓存之后），
-// 所以校验通过后档被删/停用、或人在这期间被删掉，在本实例内不存在。
+// 关键作用：它从「选档校验」一直持到事务提交之后（删用户、建档与单用户/批量方案保存还持到
+// 清缓存 + 重建方案缓存之后），所以校验通过后档被删/停用、或人在这期间被删掉，在本实例内不存在。
 // 它挡不住「别的实例改了档、本进程缓存没刷新」：那种靠事务内查库验档
-// （verifyUserPlanSelectionTx，MySQL/PG 上带 FOR UPDATE）与插入绑定前的 users 存在性检查兜住。
+// （verifyUserPlanSelectionTx，MySQL/PG 上带 FOR UPDATE）、插入绑定前的 users 存在性检查
+// （ensureUserExistsTx）与相应的事务回滚兜住。
 // 全局锁序（唯一方向）：userPlanWriteMu -> lockUser -> userAdminAccessMu。
-// 共享者：UserPatch（写方案时）、AccessPlanUpdate、AccessPlanDelete、UserDelete。
-// 不共享者（本片不保证）：批量 UserAccessPlanSet、UserCreate 的方案写入、其它实例的写。
-// 保证范围：单进程内「方案 PATCH × 删用户 / 删档」互不交错。
+// 共享者：UserCreate（建档+绑定）、UserPatch（写方案时）、UserAccessPlanSet（含批量的逐个写）、
+// AccessPlanUpdate、AccessPlanDelete、UserDelete。
+// 不共享者（本片不保证）：其它实例的写（跨实例靠事务内查库验档与 users 存在性检查兜住）。
+// 保证范围：单进程内「建档 / 方案 PATCH / 批量授权 × 删用户 / 删档 / 停用档」互不交错。
 var userPlanWriteMu sync.Mutex
 
 func userActorName(actorID int) string {
@@ -158,25 +161,11 @@ func UserPatch(req model.UserPatchRequest, actorID int, ctx context.Context) (mo
 			if err := assertUserAccessPlanExpectation(tx, req, ctx); err != nil {
 				return err
 			}
-			// 用户可能在本次 PATCH 之前就被删掉：删在先时 userCache 已清，但**非方案 PATCH**
-			// 可能把已删用户的旧缓存条目重新发布，userPatchLocked 的 UserGet 于是还能拿到人，
-			// 绑定就会被插进一个不存在的用户名下。所以插入绑定前直查 users 行：
-			// 位置在 SQLite 首写（beginUserPlanWriteTx）之后，且在**验档之前**（用户已删要优先报缺失，
-			// 不能因为顺带的档变化先报「档不存在/停用」）；不拿 UPDATE 的 RowsAffected 当存在性判断。
-			var userExists int64
-			if err := tx.Model(&model.User{}).Where("id = ?", req.ID).Count(&userExists).Error; err != nil {
-				return fmt.Errorf("failed to check user existence: %w", err)
-			}
-			if userExists == 0 {
-				return fmt.Errorf("user %d not found", req.ID)
-			}
-			// 档必须在库里仍存在且启用；MySQL/PG 上先 FOR UPDATE 锁住档行，
-			// 挡住「验完档、提交前」并发删/停（事务内原子性）。
-			if err := verifyUserPlanSelectionTx(tx, *selection); err != nil {
-				return err
-			}
-			// 先写绑定行、再写 users：与 UserDelete 的「绑定 → users」同序。
-			if err := applyUserAccessPlanChangeTx(tx, *selection); err != nil {
+			// users 存在性 → 验档 → 写绑定，与单用户方案保存（UserAccessPlanSet）走**同一个**
+			// 事务内检查（userAccessPlanSetLocked），口径不再有两份。
+			// 位置仍在 SQLite 首写（beginUserPlanWriteTx）之后，且「存在性先于验档」：用户已删要
+			// 优先报缺失，不能因为顺带的档变化先报「档不存在/停用」。
+			if err := userAccessPlanSetLocked(tx, *selection); err != nil {
 				return err
 			}
 		}
@@ -282,6 +271,28 @@ func assertUserAccessPlanExpectation(conn *gorm.DB, req model.UserPatchRequest, 
 		if _, ok := current[id]; !ok {
 			return ErrAccessPlanConflict
 		}
+	}
+	return nil
+}
+
+// ensureUserExistsTx 直查 users 行确认这个人还在：不信缓存（删在先时 userCache 已清，但**非方案
+// PATCH** 可能把已删用户的旧缓存条目重新发布，userPatchLocked 的 UserGet 于是还能拿到人，绑定就会
+// 被插进一个不存在的用户名下），也不拿 UPDATE 的 RowsAffected 当存在性判断。
+// 本库没开外键约束，数据库不会拦这种孤儿行，这道关是最后一道。
+// 调用方必须已经开好事务，且按「存在性先于验档」的顺序调用（用户已删要优先报缺失）。
+func ensureUserExistsTx(tx *gorm.DB, userID int) error {
+	if tx == nil {
+		return fmt.Errorf("transaction is required")
+	}
+	if userID <= 0 {
+		return fmt.Errorf("invalid user id")
+	}
+	var count int64
+	if err := tx.Model(&model.User{}).Where("id = ?", userID).Count(&count).Error; err != nil {
+		return fmt.Errorf("failed to check user existence: %w", err)
+	}
+	if count == 0 {
+		return fmt.Errorf("user %d not found", userID)
 	}
 	return nil
 }
@@ -659,6 +670,8 @@ func UserBatch(req model.UserBatchRequest, actorID int, ctx context.Context) (mo
 			return model.UserBatchResult{}, fmt.Errorf("access_plan_ids is required")
 		}
 		apply = func(id int) error {
+			// 逐个走带 userPlanWriteMu 的公开入口：批量因此与建档、方案 PATCH、删档/停用档串行化，
+			// 但每个人仍单独提交、单独报结果（一个人失败不拖累其他人，也不合并成一次大事务）。
 			return UserAccessPlanSet(id, req.AccessPlanIDs, req.DefaultAccessPlanID, ctx)
 		}
 	case model.UserBatchDelete:
