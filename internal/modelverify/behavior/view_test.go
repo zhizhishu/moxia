@@ -188,3 +188,54 @@ func TestSanitizeLegacyViewReportDropsRetired(t *testing.T) {
 		t.Fatalf("来源线索应原样保留, 得到 %+v", clean.Provenance)
 	}
 }
+
+// 保留旧报告显式的 null，不把它改写成有效的空数组。同时仍清理报告中
+// 其他数组里的退役探针；原本就是 [] 的数组继续保留为 []。
+func TestSanitizeLegacyViewJSONPreservesNullArrays(t *testing.T) {
+	const nullArrays = `{
+		"requested_model": "gpt-5.5",
+		"score": 40,
+		"verdict": "medium",
+		"findings": [
+			{"probe": "glitch", "severity": "low", "score": 0, "title": "候选家族不一致"},
+			{"probe": "token_delta", "severity": "medium", "score": 25, "title": "输入 token 差分高于标定值"}
+		],
+		"results": null,
+		"errors": null
+	}`
+	cleaned, ok := SanitizeLegacyViewJSON(nullArrays)
+	if !ok {
+		t.Fatalf("有退役对象应被清洗且 ok=true, 得到 %q", cleaned)
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(cleaned), &obj); err != nil {
+		t.Fatalf("清洗结果应是合法 JSON: %v (%s)", err, cleaned)
+	}
+	if got := string(obj["results"]); got != "null" {
+		t.Fatalf("results 必须原样保留 null, 得到 %q（全文 %s）", got, cleaned)
+	}
+	if got := string(obj["errors"]); got != "null" {
+		t.Fatalf("errors 必须原样保留 null, 得到 %q（全文 %s）", got, cleaned)
+	}
+	var findings []ViewFinding
+	if err := json.Unmarshal(obj["findings"], &findings); err != nil {
+		t.Fatalf("findings 应可解析: %v", err)
+	}
+	if len(findings) != 1 || findings[0].Probe != ProbeTokenDelta {
+		t.Fatalf("退役 glitch 应被删除、只留 token_delta, 得到 %+v", findings)
+	}
+
+	// [] 路径不变：原本是空数组就仍是空数组，不会变 null、也不会丢键。
+	squareBrackets := strings.Replace(nullArrays, `"results": null`, `"results": []`, 1)
+	emptied, ok := SanitizeLegacyViewJSON(squareBrackets)
+	if !ok {
+		t.Fatalf("有退役对象应被清洗且 ok=true, 得到 %q", emptied)
+	}
+	var emptyObj map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(emptied), &emptyObj); err != nil {
+		t.Fatalf("清洗结果应是合法 JSON: %v (%s)", err, emptied)
+	}
+	if got := string(emptyObj["results"]); got != "[]" {
+		t.Fatalf("results 原本是 [] 应保持 [], 得到 %q（全文 %s）", got, emptied)
+	}
+}
