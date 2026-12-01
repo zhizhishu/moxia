@@ -105,10 +105,13 @@ var circuitProbeTraffic sync.Map // key: tuple key -> time.Time
 
 // ResetCircuitProbe 丢掉全部探测状态（含注入的口径与回调）。生产代码不需要它，
 // 接线层的重启/测试用它把内存清干净。
+//
+// 两张表各自用 Clear 同步清空，避免覆盖与流量或探测并发访问的 sync.Map 值。
+// scheduler 指针仍按原语义替换；调用方必须确保没有并发使用 scheduler。
 func ResetCircuitProbe() {
 	circuitProbe = newCircuitProbeScheduler()
-	circuitProbeStreak = sync.Map{}
-	circuitProbeTraffic = sync.Map{}
+	circuitProbeStreak.Clear()
+	circuitProbeTraffic.Clear()
 }
 
 // ConfigureCircuitProbe 刷新口径与回调。接线层每次 tick 前调一次即可（便宜）。

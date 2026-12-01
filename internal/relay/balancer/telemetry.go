@@ -143,8 +143,10 @@ func runtimeEntriesForAttempt(channelID, keyID int, modelName string) []*runtime
 
 // ResetRuntimeTelemetry clears in-memory adaptive routing data. Production code
 // normally never calls this; tests use it to avoid cross-case routing bleed.
+//
+// 用 Clear 同步清空原 map，不覆盖与 LoadOrStore/Load 并发使用的 sync.Map 值。
 func ResetRuntimeTelemetry() {
-	globalRuntimeTelemetry = sync.Map{}
+	globalRuntimeTelemetry.Clear()
 }
 
 // MarkRuntimeSelection records that the balancer just picked this channel/model
