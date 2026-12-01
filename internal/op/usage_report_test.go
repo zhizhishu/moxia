@@ -14,11 +14,15 @@ import (
 	"time"
 
 	"github.com/zhizhishu/octopus/internal/db"
+	"github.com/zhizhishu/octopus/internal/db/migrate"
 	"github.com/zhizhishu/octopus/internal/model"
 )
 
 func TestUsageReportFixtures(t *testing.T) {
 	ctx := setupRelayLogTest(t)
+	if err := migrate.EnsureRelayLogUsageCoverIndex(db.GetDB()); err != nil {
+		t.Fatal(err)
+	}
 	loc, _ := time.LoadLocation("Asia/Shanghai")
 	now := time.Date(2026, 6, 14, 12, 0, 0, 0, loc)
 	rng := mustStatsRange(t, "2026-06-13", "2026-06-14", now)
@@ -159,6 +163,11 @@ func TestUsageCoverPlansAndLegacy(t *testing.T) {
 	if conn.Dialector.Name() != "sqlite" {
 		t.Skip("SQLite EXPLAIN QUERY PLAN")
 	}
+	// AfterAutoMigrate consumes its process-wide registry on the first InitDB.
+	// Install the production index on this test's fresh database as well.
+	if err := migrate.EnsureRelayLogUsageCoverIndex(conn); err != nil {
+		t.Fatal(err)
+	}
 	now := time.Date(2026, 6, 14, 12, 0, 0, 0, time.UTC)
 	rng := mustStatsRange(t, "2026-06-14", "2026-06-14", now)
 	if err := conn.Create(&model.RelayLog{ID: 1, Time: rng.Start, UserID: 11, Cost: 2, Severity: model.RelayLogSeveritySuccess}).Error; err != nil {
@@ -233,6 +242,9 @@ func TestUsageCoverPlansAndLegacy(t *testing.T) {
 func TestUsageReportCacheScopeAndRetention(t *testing.T) {
 	ctx := setupRelayLogTest(t)
 	conn := db.GetDB()
+	if err := migrate.EnsureRelayLogUsageCoverIndex(conn); err != nil {
+		t.Fatal(err)
+	}
 	loc := time.FixedZone("report-zone", 8*3600)
 	now := time.Date(2026, 6, 15, 12, 0, 0, 0, loc)
 	rng := mustStatsRange(t, "2026-06-15", "2026-06-15", now)

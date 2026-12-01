@@ -6,13 +6,13 @@ import (
 )
 
 func init() {
-	RegisterAfterAutoMigration(Migration{Version: 34, Up: migrateRelayLogUsageCoverIndex, AlwaysRun: true})
+	RegisterAfterAutoMigration(Migration{Version: 34, Up: EnsureRelayLogUsageCoverIndex, AlwaysRun: true})
 }
 
 // Reports need a handful of counters and dimensions, not the request and response
 // bodies stored on the same SQLite rows. Put time first for the bounded range scan.
 // Other dialects keep their existing plans. A missing index affects speed only.
-func migrateRelayLogUsageCoverIndex(db *gorm.DB) error {
+func EnsureRelayLogUsageCoverIndex(db *gorm.DB) error {
 	if db.Dialector.Name() == "sqlite" {
 		if err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_relay_logs_usage_cover ON relay_logs(
 			time, user_id, api_key_id, request_model_name, actual_model_name, billing_model,

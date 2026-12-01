@@ -12,7 +12,7 @@ func Test034UsageCoverIndexIdempotent(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 2 {
-		if err := migrateRelayLogUsageCoverIndex(db); err != nil {
+		if err := EnsureRelayLogUsageCoverIndex(db); err != nil {
 			t.Fatal(err)
 		}
 	}
