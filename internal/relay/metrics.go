@@ -1018,18 +1018,11 @@ func metricsPersistContext() (context.Context, context.CancelFunc) {
 // 不是竞速输家、并且已经落到终态（成功/失败）。跳过项（CircuitBreak/GateSkipped）、
 // raced_out、没有渠道号的审计行都不算——它们没在渠道上跑过。
 //
-// finalChannel 与 saveChannelStats 必须用同一个口径（见 finalChannel 注释），
-// 所以这个判断只能有一份。
+// finalChannel 与 saveChannelStats 必须用同一个口径（见 finalChannel 注释）。判据本身
+// 已经沉到 model.RelayLogCountedChannelAttempt：日志侧「用量口径钉在哪条尝试上」也用它，
+// 这样三处不可能漂移。
 func countedChannelAttempt(attempt model.ChannelAttempt) bool {
-	if attempt.ChannelID <= 0 || attempt.Msg == model.AttemptMsgRacedOut {
-		return false
-	}
-	switch attempt.Status {
-	case model.AttemptSuccess, model.AttemptFailed:
-		return true
-	default:
-		return false
-	}
+	return model.RelayLogCountedChannelAttempt(attempt)
 }
 
 // finalChannel 返回「这次请求的渠道」：优先最后一个成功的有效尝试，否则最后一个失败
@@ -1040,16 +1033,20 @@ func countedChannelAttempt(attempt model.ChannelAttempt) bool {
 // 以前这里是「从后往前找第一个 ChannelID != 0」，于是真实失败之后菜单里再跟一条
 // CircuitBreak / 闸门跳过，末尾那条跳过项就成了 finalChannel——它不在聚合结果里，
 // 真正失败那个渠道拿不到 RequestFailed 之外的任何东西，费用和 token 全丢。
+//
+// 选取本身已经沉到 model.RelayLogFinalSuccessAttemptIndex：落库时「这次用的是哪份
+// 用量口径」要钉在同一条尝试上，两处必须是同一个下标。剩下的失败/跳过回落顺序
+// 保持原样。
 func finalChannel(attempts []model.ChannelAttempt) (int, string) {
+	if idx, ok := model.RelayLogFinalSuccessAttemptIndex(attempts); ok {
+		return attempts[idx].ChannelID, attempts[idx].ChannelName
+	}
 	var lastFailedID int
 	var lastFailedName string
 	for i := len(attempts) - 1; i >= 0; i-- {
 		a := attempts[i]
 		if !countedChannelAttempt(a) {
 			continue
-		}
-		if a.Status == model.AttemptSuccess {
-			return a.ChannelID, a.ChannelName
 		}
 		if lastFailedID == 0 {
 			lastFailedID = a.ChannelID
@@ -1215,7 +1212,6 @@ func (m *RelayMetrics) buildRelayLog(ctx context.Context, err error, duration ti
 		ModelFamilyVerdict:    familyVerdict,
 		ModelVendorHint:       vendorHint,
 		UseTime:               int(duration.Milliseconds()),
-		Attempts:              attempts,
 		TotalAttempts:         retryAttemptCount(attempts),
 		SessionKey:            m.SessionKey,
 		SessionSource:         m.SessionSource,
@@ -1278,6 +1274,11 @@ func (m *RelayMetrics) buildRelayLog(ctx context.Context, err error, duration ti
 	relayLog.CacheInputTokens = int(m.Stats.CacheInputToken)
 	relayLog.CacheHitRate = cacheHitRate(m.Stats.CacheHitToken, m.Stats.CacheInputToken)
 	relayLog.Cost = m.Stats.InputCost + m.Stats.OutputCost
+	// 用量口径与用量一起落库：把「思考 token 是否与可见输出并列」钉到这次请求最终成功的
+	// 那条尝试上，且只用上游自报的用量（本地估算/根本没报 -> nil = 不知道，读日志时
+	// 退回旧的按渠道类型推断）。attempts 是与调用方共享的切片，这里只写副本。
+	// 必须在 UsageSource 定下来之后做：它就是「这份用量是不是上游自报」的判据。
+	relayLog.Attempts = attemptsWithReasoningTokenProvenance(attempts, relayLog.UsageSource, m.InternalResponse)
 	if m.InternalResponse != nil && m.InternalResponse.Usage != nil {
 		relayLog.CacheWrite5mTokens = int(m.InternalResponse.Usage.CacheCreation5mInputTokens)
 		relayLog.CacheWrite1hTokens = int(m.InternalResponse.Usage.CacheCreation1hInputTokens)
@@ -1341,6 +1342,41 @@ func (m *RelayMetrics) buildRelayLog(ctx context.Context, err error, duration ti
 	}
 
 	return relayLog
+}
+
+// attemptsWithReasoningTokenProvenance 返回「要落进这条日志的 attempts」：一个副本，
+// 其中**最终成功的那条尝试**带上了本次请求的用量口径（思考 token 是否与可见输出并列）。
+//
+// 为什么要钉在下标而不是另开一列：节奏二选一——一列就是 schema 变更，而 attempts JSON
+// 里本来就属于“这次尝试身上发生了什么”。
+//
+// 三条约束（每一条都有它守的东西）：
+//   - 选的是 model.RelayLogFinalSuccessAttemptIndex 那一条，和 finalChannel / 渠道聚合
+//     同一个口径：渠道名、token、口径必须在同一条尝试上，否则日志自相矛盾，而且末尾的
+//     竞速输家/熔断跳过可能把真正的赢家顶掉；
+//   - 只在 usage_source=upstream_usage 时写：本地估算或根本没报的用量不是上游的口径，
+//     写 true/false 都会把“不知道”冒充成“知道”（历史行为、nil 的语义就是不知道）；
+//   - 只写副本：attempts 是调用方（balancer 迭代器 / 竞速路径）共享的切片，改它等于拿
+//     落库副作用去改别人的状态，还会在并发读取下变成数据竞争。
+//
+// 失败/全跳过时原样返回（没有“最终成功尝试”可钉）——此时日志会保留 nil，读侧继续用
+// 旧的渠道类型推断兜底。
+func attemptsWithReasoningTokenProvenance(attempts []model.ChannelAttempt, usageSource string, resp *transformerModel.InternalLLMResponse) []model.ChannelAttempt {
+	if len(attempts) == 0 || usageSource != model.RelayLogUsageSourceUpstream {
+		return attempts
+	}
+	if resp == nil || resp.Usage == nil {
+		return attempts
+	}
+	idx, ok := model.RelayLogFinalSuccessAttemptIndex(attempts)
+	if !ok {
+		return attempts
+	}
+	out := make([]model.ChannelAttempt, len(attempts))
+	copy(out, attempts)
+	separate := resp.Usage.SeparateReasoningTokens
+	out[idx].ReasoningTokensSeparate = &separate
+	return out
 }
 
 func usageCacheStats(usage *transformerModel.Usage) (hitTokens int64, writeTokens int64, inputTokens int64) {

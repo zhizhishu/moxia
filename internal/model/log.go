@@ -101,9 +101,55 @@ type ChannelAttempt struct {
 	// observed (the normal case). Observation only: it changes no status, message,
 	// severity, error, billing figure or downstream byte.
 	OutputIncompleteReason string `json:"output_incomplete_reason,omitempty"`
+	// ReasoningTokensSeparate records the usage provenance of this attempt: did the
+	// upstream report thinking tokens as a count of their own, next to the visible
+	// output (Gemini's candidatesTokenCount vs thoughtsTokenCount)?
+	//
+	// 三态, 不能是 bool: nil = 不知道 —— 写这个字段之前的所有历史行, 以及用量不是
+	// 上游自报的那些尝试(本地估算/干脆没报)。读日志的被动探针遇到 nil 必须保留旧的
+	// 按渠道类型推断; 只有 true/false 才是“当时真的知道”, 可以直接定口径。
+	// 指针故意和 attempts 一起序列化: 不新增列/不迁移, 与 OutputIncompleteReason
+	// 同一个位置。纯解释标记, 不改状态/错误/计费/出站 byte。
+	ReasoningTokensSeparate *bool `json:"reasoning_tokens_separate,omitempty"`
 	// RetryAfter is the remaining breaker cooldown of a circuit-break skip, kept in memory
 	// only (never logged) so an all-candidates-held 503 can tell the caller when to retry.
 	RetryAfter time.Duration `json:"-" gorm:"-"`
+}
+
+// RelayLogCountedChannelAttempt 是「这一次尝试算不算真的在渠道上跑过」的唯一口径：
+// 必须有渠道号、已经落到终态（成功/失败），且不是竞速输家。跳过项（熔断/闸门跳过）、
+// raced_out、没有渠道号的审计行都不算。
+//
+// 抽到 model 里是因为 relay.finalChannel / relay.saveChannelStats 与本次新增的
+// 「用量口径钉在哪条尝试上」必须用同一份判断：三处各写一遍必然漂移，而漂移的代价是
+// 费用/token 落到一个没被聚合的渠道上，或者把竞速输家的口径写进日志。
+func RelayLogCountedChannelAttempt(attempt ChannelAttempt) bool {
+	if attempt.ChannelID <= 0 || attempt.Msg == AttemptMsgRacedOut {
+		return false
+	}
+	switch attempt.Status {
+	case AttemptSuccess, AttemptFailed:
+		return true
+	default:
+		return false
+	}
+}
+
+// RelayLogFinalSuccessAttemptIndex 返回「这次请求最终成功的那条尝试」的下标：从后往前
+// 找第一条既是有效尝试（RelayLogCountedChannelAttempt）又真正成功的记录。
+//
+// 与 relay.finalChannel 的选取完全同源：末尾的熔断/闸门跳过、竞速输家都不会把赢家
+// 挤掉，所以渠道名、用量、以及本次新增的用量口径都落在同一条尝试上。
+// 第二条返回值 false = 这次请求没有成功的尝试（全失败 / 只有跳过项）。
+// 只读, 不排序也不改写调用方的切片。
+func RelayLogFinalSuccessAttemptIndex(attempts []ChannelAttempt) (int, bool) {
+	for i := len(attempts) - 1; i >= 0; i-- {
+		if !RelayLogCountedChannelAttempt(attempts[i]) || attempts[i].Status != AttemptSuccess {
+			continue
+		}
+		return i, true
+	}
+	return 0, false
 }
 
 // RelayLogOutputIncomplete derives the neutral top-level boolean from one row's attempts.
