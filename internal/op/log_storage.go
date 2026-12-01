@@ -38,6 +38,42 @@ import (
 // SQL 版本必须用同一个常量，否则两条口径会对不上。
 const relayLogRowStructOverhead = 256
 
+// The application uses one active database. Cache the capability for that root
+// handle only (not a GORM session/transaction), so reopening a DB probes again.
+var relayLogStorageDialect = struct {
+	sync.Mutex
+	db             *gorm.DB
+	hasOctetLength bool
+}{}
+
+func relayLogHasOctetLength(ctx context.Context, conn *gorm.DB) (bool, error) {
+	if conn.Dialector.Name() != "sqlite" {
+		// MySQL and PostgreSQL both support OCTET_LENGTH for text columns.
+		return true, nil
+	}
+	relayLogStorageDialect.Lock()
+	defer relayLogStorageDialect.Unlock()
+	if relayLogStorageDialect.db != conn {
+		var size int
+		err := conn.WithContext(ctx).Raw("SELECT OCTET_LENGTH('')").Row().Scan(&size)
+		if err != nil && !strings.Contains(strings.ToLower(err.Error()), "no such function: octet_length") {
+			return false, err // A canceled/busy probe is not a capability result.
+		}
+		relayLogStorageDialect.db = conn
+		relayLogStorageDialect.hasOctetLength = err == nil
+	}
+	return relayLogStorageDialect.hasOctetLength, nil
+}
+
+// Keep the column bare: SQLite can answer OCTET_LENGTH(column) from its
+// record header, without fetching large text/blob payloads from overflow pages.
+func relayLogColumnBytesSQL(column string, hasOctetLength bool) string {
+	if hasOctetLength {
+		return "COALESCE(OCTET_LENGTH(" + column + "),0)"
+	}
+	return "COALESCE(LENGTH(CAST(" + column + " AS BLOB)),0)"
+}
+
 // relayLogBytesSQL 返回按 relayLogApproxBytes 同口径计算字节数的 SQL 表达式。
 //
 // 逐项对应 Go 版：
@@ -46,14 +82,8 @@ const relayLogRowStructOverhead = 256
 //	len(RequestAPIKeyName) + len(ChannelName) + len(ActualModelName) +
 //	len(RequestContent) + len(ResponseContent) + len(Error) +
 //	json.Marshal(Attempts) 的长度 + json.Marshal(DebugInfo) 的长度 + 256
-//
-// LENGTH() 在 SQLite 对文本返回字符数、对 BLOB 返回字节数；日志正文是 UTF-8
-// 文本，字符数会小于字节数，但 Go 侧用的是 len(string) 即字节数。为保持两者一致，
-// 这里用 LENGTH(CAST(x AS BLOB)) 取字节长度。
-func relayLogBytesSQL() string {
-	col := func(name string) string {
-		return "COALESCE(LENGTH(CAST(COALESCE(" + name + ",'') AS BLOB)),0)"
-	}
+func relayLogBytesSQL(hasOctetLength bool) string {
+	col := func(name string) string { return relayLogColumnBytesSQL(name, hasOctetLength) }
 	// attempts 是 JSON 序列化列，DB 里存的就是序列化后的文本，直接量它即可。
 	return "(" + col("request_model_name") +
 		" + " + col("request_endpoint") +
@@ -132,11 +162,11 @@ func relayLogStorageMutation(ctx context.Context) (func(), error) {
 	}, nil
 }
 
-func relayLogIndexBytesSQL() string {
+func relayLogIndexBytesSQL(hasOctetLength bool) string {
 	columns := []string{"user_name", "request_api_key_name", "request_model_name", "actual_model_name", "upstream_response_model", "channel_name", "request_endpoint", "request_path", "session_key", "error", "error_code", "request_user_agent"}
 	parts := make([]string, 0, len(columns))
 	for _, column := range columns {
-		parts = append(parts, "COALESCE(LENGTH(CAST(COALESCE("+column+",'') AS BLOB)),0)")
+		parts = append(parts, relayLogColumnBytesSQL(column, hasOctetLength))
 	}
 	return "(" + strings.Join(parts, "+") + "+256)"
 }
@@ -165,7 +195,10 @@ func relayLogMeasureStorage(ctx context.Context, conn *gorm.DB, scope *model.Rel
 	if err != nil {
 		return total, err
 	}
-	err = conn.WithContext(pageCtx).Model(&model.RelayLog{}).Select("COALESCE(MAX(id),0)").Scan(&total.Upper).Error
+	hasOctetLength, err := relayLogHasOctetLength(pageCtx, conn)
+	if err == nil {
+		err = conn.WithContext(pageCtx).Model(&model.RelayLog{}).Select("COALESCE(MAX(id),0)").Scan(&total.Upper).Error
+	}
 	hasIndex := false
 	if err == nil && includeIndex {
 		hasIndex, err = relayLogStorageHasIndex(pageCtx, conn)
@@ -178,6 +211,7 @@ func relayLogMeasureStorage(ctx context.Context, conn *gorm.DB, scope *model.Rel
 	if err != nil {
 		return relayLogStorageMeasurement{}, err
 	}
+	mainSQL, indexSQL := relayLogBytesSQL(hasOctetLength), relayLogIndexBytesSQL(hasOctetLength)
 	for _, table := range []string{"relay_logs", relayLogSearchIndexTable} {
 		if table == relayLogSearchIndexTable && !hasIndex {
 			continue
@@ -206,11 +240,10 @@ func relayLogMeasureStorage(ctx context.Context, conn *gorm.DB, scope *model.Rel
 					if scope != nil && strings.TrimSpace(scope.Search) != "" {
 						query = relayLogApplySearchOnMainTable(query, strings.TrimSpace(scope.Search), scope.UserProjection)
 					}
-					err = query.Select("COALESCE(SUM(" + relayLogBytesSQL() + "+256),0) AS bytes, COUNT(*) AS rows").Scan(&page).Error
+					err = query.Select("COALESCE(SUM(" + mainSQL + "+256),0) AS bytes, COUNT(*) AS rows").Scan(&page).Error
 				} else {
 					query = query.Where("id <= ? OR NOT EXISTS (SELECT 1 FROM relay_logs WHERE relay_logs.id = relay_log_search.id)", total.Upper)
-					bytesSQL := relayLogIndexBytesSQL()
-					err = query.Select("COALESCE(SUM(" + bytesSQL + "),0) AS bytes, COALESCE(SUM(CASE WHEN NOT EXISTS (SELECT 1 FROM relay_logs WHERE relay_logs.id = relay_log_search.id) THEN " + bytesSQL + " ELSE 0 END),0) AS orphan").Scan(&page).Error
+					err = query.Select("COALESCE(SUM(" + indexSQL + "),0) AS bytes, COALESCE(SUM(CASE WHEN NOT EXISTS (SELECT 1 FROM relay_logs WHERE relay_logs.id = relay_log_search.id) THEN " + indexSQL + " ELSE 0 END),0) AS orphan").Scan(&page).Error
 				}
 			}
 			release()
@@ -256,6 +289,14 @@ func relayLogSearchIndexBytes(ctx context.Context) (int64, error) {
 // 投影表必须同步删：主表删掉后就没有 time 可比了，顺序反了会留下"永远搜得到、
 // 点开却没有"的幽灵行。
 func relayLogDeleteExpiredBefore(ctx context.Context, cutoff int64) error {
+	// Do not evict a valid measurement when the time index has no candidates.
+	// The authoritative batch IDs are read again under the mutation lock.
+	var candidate int
+	probe := db.GetDB().WithContext(ctx).Model(&model.RelayLog{}).
+		Select("1").Where("time < ?", cutoff).Limit(1).Scan(&candidate)
+	if probe.Error != nil || candidate == 0 {
+		return probe.Error
+	}
 	endMutation, err := relayLogStorageMutation(ctx)
 	if err != nil {
 		return err
@@ -320,6 +361,11 @@ func relayLogCleanupStorageMeasured(ctx context.Context) (int64, error) {
 	}
 	// Orphans cannot authorize deletion of unrelated live logs.
 	remaining := measured.MainBytes + measured.IndexBytes - measured.OrphanBytes
+	hasOctetLength, err := relayLogHasOctetLength(ctx, db.GetDB())
+	if err != nil {
+		return 0, err
+	}
+	mainSQL, indexSQL := relayLogBytesSQL(hasOctetLength), relayLogIndexBytesSQL(hasOctetLength)
 	var deleted int64
 	for remaining > maxBytes && measured.Rows-deleted > 1 {
 		pageCtx, release, err := relayLogStorageScanContext(ctx)
@@ -352,7 +398,7 @@ func relayLogCleanupStorageMeasured(ctx context.Context) (int64, error) {
 				limit = int(available)
 			}
 			if err := tx.Model(&model.RelayLog{}).Where("id <= ?", measured.Upper).Order("id ASC").Limit(limit).
-				Select("id, " + relayLogBytesSQL() + "+256 AS bytes").Scan(&candidates).Error; err != nil {
+				Select("id, " + mainSQL + "+256 AS bytes").Scan(&candidates).Error; err != nil {
 				return err
 			}
 			indexBytesByID := make(map[int64]int64, len(candidates))
@@ -362,7 +408,7 @@ func relayLogCleanupStorageMeasured(ctx context.Context) (int64, error) {
 					candidateIDs[i] = candidate.ID
 				}
 				var projection []struct{ ID, Bytes int64 }
-				if err := tx.Table(relayLogSearchIndexTable).Where("id IN ?", candidateIDs).Select("id, " + relayLogIndexBytesSQL() + " AS bytes").Scan(&projection).Error; err != nil {
+				if err := tx.Table(relayLogSearchIndexTable).Where("id IN ?", candidateIDs).Select("id, " + indexSQL + " AS bytes").Scan(&projection).Error; err != nil {
 					return err
 				}
 				for _, row := range projection {

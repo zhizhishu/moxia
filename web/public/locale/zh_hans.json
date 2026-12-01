@@ -45,6 +45,13 @@
     "usageError": "无法读取 MCP 用量。"
   },
   "usageReport": {
+    "groupBy": "分组方式",
+    "refresh": "刷新",
+    "unknownGroup": "未归属",
+    "costShare": "占总费用",
+    "retainedFrom": "可查日志始于 {date}，更早的日期未计入本报表。",
+    "others": "其他模型",
+    "updating": "正在更新筛选结果，当前仍显示上一次的报表。",
     "modelFilter": "筛选模型（完整名称）",
     "loading": "正在加载用量报表…",
     "loadError": "无法加载用量，请检查日期范围后重试。",

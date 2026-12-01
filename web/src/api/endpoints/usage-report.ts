@@ -14,7 +14,9 @@ export interface UsageReportRow {
 export interface UsageReport {
     start: string;
     end: string;
-    group: string;
+    group: UsageReportQuery['group'];
+    oldest_log_time: number;
+    oldest_log_date?: string; // YYYY-MM-DD, in the server's statistics timezone
     summary: LogUsage;
     daily: { date: string; cost: number; models: Record<string, number> }[];
     rows: UsageReportRow[];
@@ -36,11 +38,18 @@ export function usageReportParams(query: UsageReportQuery): Record<string, strin
 
 export function useUsageReport(query: UsageReportQuery) {
     const user = useAuthStore(s => s.user);
+    const ready = !!user && (query.range !== 'custom' || !!(query.start && query.end));
     return useQuery({
-        queryKey: ['usage-report', user?.id, user?.role, query],
+        queryKey: ['usage-report', user?.id, user?.role, query] as const,
         queryFn: ({ signal }) => apiClient.get<UsageReport>('/api/v1/stats/usage-report', usageReportParams(query), { signal }),
-        enabled: !!user && (query.range !== 'custom' || !!(query.start && query.end)),
-        refetchInterval: 30000,
+        enabled: ready,
+        // Keep the last report for range/group changes, never for a different viewer or selected owner/key.
+        placeholderData: (previous, previousQuery) => {
+            const key = previousQuery?.queryKey;
+            return ready && key && key[1] === user.id && key[2] === user.role &&
+                key[3].user_id === query.user_id && key[3].api_key_id === query.api_key_id ? previous : undefined;
+        },
+        staleTime: 30_000,
     });
 }
 

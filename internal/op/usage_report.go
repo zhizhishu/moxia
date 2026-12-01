@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/zhizhishu/octopus/internal/db"
 	"github.com/zhizhishu/octopus/internal/model"
@@ -42,6 +43,7 @@ func ParseUsageReportRange(preset, start, end string) (StatsRange, error) {
 // UsageReportGet reads only persisted relay logs; cost is the recorded charge, including zero.
 func UsageReportGet(ctx context.Context, actor model.User, rng StatsRange, f UsageReportFilter) (model.UsageReport, error) {
 	out := model.UsageReport{Start: rng.FromDate, End: rng.ToDate, Group: f.Group, Rows: []model.UsageReportRow{}, Daily: []model.UsageReportDay{}}
+	base := db.GetDB()
 	if !actor.IsAdmin() {
 		if actor.ID <= 0 {
 			return out, ErrUsageReportForbidden
@@ -49,7 +51,7 @@ func UsageReportGet(ctx context.Context, actor model.User, rng StatsRange, f Usa
 		f.UserID = actor.ID
 		if f.APIKeyID > 0 {
 			var count int64
-			if err := db.GetDB().WithContext(ctx).Model(&model.APIKey{}).Where("id = ? AND user_id = ?", f.APIKeyID, actor.ID).Count(&count).Error; err != nil {
+			if err := base.WithContext(ctx).Model(&model.APIKey{}).Where("id = ? AND user_id = ?", f.APIKeyID, actor.ID).Count(&count).Error; err != nil {
 				return out, err
 			}
 			if count != 1 {
@@ -83,26 +85,16 @@ func UsageReportGet(ctx context.Context, actor model.User, rng StatsRange, f Usa
 		spec.extraWhere += " AND " + statsModelKeySQL + " = ?"
 		spec.extraArgs = append(spec.extraArgs, f.Model)
 	}
-	bucket, bucketArgs := statsBucketSQL(rng.dayBounds())
-	query, args := statsAggSQL(spec, rng, statsTimeIndexHint())
-	query = strings.Replace(query, "SELECT ", "SELECT "+bucket+" AS day_bucket, ", 1) + ", day_bucket"
-	query = strings.Replace(query, statsCostSQL, "COALESCE(cost,0)", 1)
-	query = strings.Replace(query, "COALESCE(error_strategy,'') NOT LIKE", "LOWER(COALESCE(error_strategy,'')) NOT LIKE", 1)
-	args = append(bucketArgs, args...)
-	select {
-	case statsBreakdownSem <- struct{}{}:
-		defer func() { <-statsBreakdownSem }()
-	case <-ctx.Done():
-		return out, ctx.Err()
-	}
-	type UsageAggregate statsAggRow
-	var rows []struct {
-		UsageAggregate
-		DayBucket int
-	}
-	if err := db.GetDB().WithContext(ctx).Raw(query, args...).Scan(&rows).Error; err != nil {
+	scope := statsScope{kind: "usage", actor: actor.ID, role: actor.Role, filter: f}
+	stored, _, err := statsReadSnapshot(ctx, base, scope, spec, rng)
+	if err != nil {
 		return out, err
 	}
+	out.OldestLogTime = stored.oldest
+	if stored.oldest != 0 {
+		out.OldestLogDate = time.Unix(stored.oldest, 0).In(rng.loc).Format("2006-01-02")
+	}
+	rows := stored.rows
 	dates := rng.dates()
 	for _, date := range dates {
 		out.Daily = append(out.Daily, model.UsageReportDay{Date: date, Models: map[string]float64{}})

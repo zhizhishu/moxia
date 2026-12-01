@@ -45,6 +45,13 @@
     "usageError": "Could not load MCP usage."
   },
   "usageReport": {
+    "groupBy": "Group by",
+    "refresh": "Refresh",
+    "unknownGroup": "Unassigned",
+    "costShare": "Share of total cost",
+    "retainedFrom": "Logs are available from {date}. Earlier dates are not included in this report.",
+    "others": "Other models",
+    "updating": "Updating filters. The previous report is still shown.",
     "modelFilter": "Filter model (exact name)",
     "loading": "Loading usage report…",
     "loadError": "Unable to load usage. Check the date range and try again.",

@@ -577,12 +577,9 @@ func relayLogCleanup(ctx context.Context) error {
 		}
 	}
 	// 调试详情比日志本身短命：3 天后只清这一列，日志行照常按保留期走。
-	endMutation, err := relayLogStorageMutation(ctx)
-	if err != nil {
+	if err := relayLogClearExpiredDebugInfo(ctx); err != nil {
 		return err
 	}
-	relayLogClearExpiredDebugInfo(ctx)
-	endMutation()
 
 	return relayLogCleanupByStorage(ctx)
 }
