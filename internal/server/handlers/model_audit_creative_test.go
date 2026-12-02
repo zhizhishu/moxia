@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -11,10 +12,16 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/zhizhishu/octopus/internal/db"
+	"github.com/zhizhishu/octopus/internal/jobs/creative_audit"
 	"github.com/zhizhishu/octopus/internal/model"
 	"github.com/zhizhishu/octopus/internal/op"
 	"github.com/zhizhishu/octopus/internal/server/router"
 )
+
+// Compatibility for model_audit_v6_test.go's moved execution symbol only.
+func runOneCreative(ctx context.Context, row *model.ModelAuditCreative) {
+	creative_audit.New(acquireModelAuditSlot).ExecuteClaimed(ctx, row)
+}
 
 // 鹈鹕图自动存 PNG 的上传/下载接口：走真实注册的路由与中间件链（Auth + AdminOnly），
 // 不绕过鉴权（套路同 log_image_test.go）。
