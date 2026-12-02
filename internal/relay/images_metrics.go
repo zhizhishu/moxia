@@ -1,0 +1,271 @@
+package relay
+
+import (
+	"context"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/octopus/internal/op"
+	"github.com/zhizhishu/octopus/internal/price"
+	"github.com/zhizhishu/octopus/internal/server/middleware"
+	"github.com/zhizhishu/octopus/internal/utils/log"
+)
+
+type imagesRelayMetrics struct {
+	quota *relayUserQuota
+	passthroughIdentityEvidence
+	APIKeyID         int
+	UserID           int
+	RequestIP        string
+	RequestUserAgent string
+	RequestModel     string
+	RequestEndpoint  string
+	RequestPath      string
+	RequestSource    *string
+	ImageCount       int
+	ActualModel      string
+	StartTime        time.Time
+	FirstToken       time.Time
+
+	Stats model.StatsMetrics
+
+	RequestContent  string
+	ResponseContent string
+	AccessPlan      *model.AccessPlan
+	AccessRouteRule *model.AccessRouteRule
+	AccessRouteUsed bool
+	BillingSnapshot model.AccessPlanBillingSnapshot
+	SessionKey      string
+	SessionSource   string
+	UsageSeen       bool
+
+	// 真实出站请求体快照（与聊天主路径同一开关、同一套规则，见 upstream_body_log.go）。
+	upstreamBodyLog
+
+	// 调试详情记录器：只在「日志模式 = 调试」时非 nil（见 debug_capture.go）。
+	debug *debugRecorder
+}
+
+// enableDebugCapture 调试模式打开时挂上记录器，并返回带记录器的 ctx
+// （发送函数从 req 的 ctx 取）。关着时原样返回 ctx。
+func (m *imagesRelayMetrics) enableDebugCapture(ctx context.Context, inbound http.Header) context.Context {
+	if m == nil {
+		return ctx
+	}
+	m.debug = newDebugRecorder(m.StartTime, inbound)
+	return withDebugRecorder(ctx, m.debug)
+}
+
+// bodyLog 返回出站 body 快照的存放处；m 为 nil 时返回 nil（采集函数据此直接跳过）。
+func (m *imagesRelayMetrics) bodyLog() *upstreamBodyLog {
+	if m == nil {
+		return nil
+	}
+	return &m.upstreamBodyLog
+}
+
+func newImagesRelayMetrics(apiKeyID int, userID int, requestIP string, requestModel string, requestEndpoint string, requestPath string) *imagesRelayMetrics {
+	return &imagesRelayMetrics{
+		APIKeyID:        apiKeyID,
+		UserID:          userID,
+		RequestIP:       requestIP,
+		RequestModel:    requestModel,
+		RequestEndpoint: cleanRelayEndpointName(requestEndpoint),
+		RequestPath:     strings.TrimSpace(requestPath),
+		StartTime:       time.Now(),
+	}
+}
+
+func imageEndpointName(endpoint string) string {
+	name := strings.Trim(strings.TrimSpace(endpoint), "/")
+	if strings.HasPrefix(name, "images/") {
+		name = strings.TrimPrefix(name, "images/")
+	}
+	if name == "" {
+		return "images"
+	}
+	return "images_" + strings.ReplaceAll(name, "/", "_")
+}
+
+func (m *imagesRelayMetrics) SetFirstTokenTime(t time.Time) {
+	if m.FirstToken.IsZero() {
+		m.FirstToken = t
+	}
+}
+
+func (m *imagesRelayMetrics) SetAccessPlan(plan *model.AccessPlan, rule *model.AccessRouteRule, routeUsed bool) {
+	m.AccessPlan = plan
+	m.AccessRouteRule = rule
+	m.AccessRouteUsed = routeUsed
+}
+
+func (m *imagesRelayMetrics) SetClientSession(info clientSessionInfo) {
+	m.SessionKey = info.Key
+	m.SessionSource = info.Source
+}
+
+func (m *imagesRelayMetrics) SetUsageFromImages(actualModel string, u imagesUsage) {
+	m.ActualModel = actualModel
+	m.UsageSeen = true
+	m.Stats.InputToken = int64(u.InputTokenCount())
+	m.Stats.OutputToken = int64(u.OutputTokenCount())
+	m.Stats.CacheHitToken = int64(u.CacheReadTokenCount())
+	m.Stats.CacheWriteToken = int64(u.CacheWriteTokenCount())
+	m.Stats.CacheInputToken = int64(u.CacheInputTokenCount())
+
+	m.BillingSnapshot = m.buildBillingSnapshot(actualModel, &u)
+	m.Stats.InputCost = m.BillingSnapshot.FinalInputCost + m.BillingSnapshot.FinalCacheReadCost + m.BillingSnapshot.FinalCacheWriteCost
+	m.Stats.OutputCost = m.BillingSnapshot.FinalOutputCost
+}
+
+func (m *imagesRelayMetrics) currentBillingSnapshot(actualModel string) model.AccessPlanBillingSnapshot {
+	if m.BillingSnapshot.BillingModelName != "" || m.BillingSnapshot.AccessPlanID != 0 {
+		return m.BillingSnapshot
+	}
+	return m.buildBillingSnapshot(actualModel, nil)
+}
+
+func (m *imagesRelayMetrics) buildBillingSnapshot(actualModel string, usage *imagesUsage) model.AccessPlanBillingSnapshot {
+	upstreamModel := strings.TrimSpace(actualModel)
+	if upstreamModel == "" {
+		upstreamModel = m.RequestModel
+	}
+
+	snapshot := model.AccessPlanBillingSnapshot{
+		DefaultMultiplier: 1,
+		ModelMultiplier:   1,
+		FinalMultiplier:   1,
+	}
+
+	billingSource := model.AccessBillingModelSourceRequest
+	if m.AccessPlan != nil {
+		snapshot.AccessPlanID = m.AccessPlan.ID
+		snapshot.AccessPlanSlug = m.AccessPlan.Slug
+		snapshot.AccessPlanName = m.AccessPlan.DisplayName
+		if m.AccessPlan.RouteProfile != nil {
+			snapshot.RouteProfileID = m.AccessPlan.RouteProfile.ID
+			snapshot.RouteProfileName = m.AccessPlan.RouteProfile.Name
+		}
+		if m.AccessPlan.BillingProfile != nil {
+			snapshot.BillingProfileID = m.AccessPlan.BillingProfile.ID
+			snapshot.BillingProfileName = m.AccessPlan.BillingProfile.Name
+			snapshot.DefaultMultiplier = positiveMultiplier(m.AccessPlan.BillingProfile.DefaultMultiplier)
+		}
+	}
+	if m.AccessRouteRule != nil && m.AccessRouteRule.BillingModelSource != "" {
+		billingSource = m.AccessRouteRule.BillingModelSource
+	}
+
+	switch billingSource {
+	case model.AccessBillingModelSourceRequest:
+		snapshot.BillingModelName = m.RequestModel
+	case model.AccessBillingModelSourceOverride:
+		if m.AccessRouteRule != nil && strings.TrimSpace(m.AccessRouteRule.BillingModelOverride) != "" {
+			snapshot.BillingModelName = strings.TrimSpace(m.AccessRouteRule.BillingModelOverride)
+		} else {
+			snapshot.BillingModelName = upstreamModel
+		}
+	default:
+		snapshot.BillingModelName = upstreamModel
+	}
+	if snapshot.BillingModelName == "" {
+		snapshot.BillingModelName = m.RequestModel
+	}
+	snapshot.BillingModelSource = billingSource
+
+	if m.AccessPlan != nil && m.AccessPlan.BillingProfile != nil {
+		snapshot.ModelMultiplier = billingModelMultiplier(m.AccessPlan.BillingProfile.ModelRules, snapshot.BillingModelName)
+	}
+	snapshot.FinalMultiplier = snapshot.DefaultMultiplier * snapshot.ModelMultiplier
+
+	modelPrice := price.GetLLMPrice(snapshot.BillingModelName)
+	if modelPrice == nil {
+		return snapshot
+	}
+	snapshot.BaseInputPrice = modelPrice.Input
+	snapshot.BaseOutputPrice = modelPrice.Output
+	snapshot.BaseCacheReadPrice = modelPrice.CacheRead
+	snapshot.BaseCacheWritePrice = modelPrice.CacheWrite
+	if usage == nil {
+		return snapshot
+	}
+	applyImagesUsageCost(&snapshot, usage)
+	return snapshot
+}
+
+// applyImagesUsageCost 按快照里的 token 单价与倍率算出这次用量的费用，写回快照。
+// 同步路径（现查价）与异步任务结算（提交时冻结的价）共用这一份算法。
+func applyImagesUsageCost(snapshot *model.AccessPlanBillingSnapshot, usage *imagesUsage) {
+	inputTokens := usage.InputTokenCount()
+	cacheReadTokens := usage.CacheReadTokenCount()
+	cacheWriteTokens := usage.CacheWriteTokenCount()
+	if !usage.HasSeparateCacheInputTokens() {
+		if inputTokens < cacheReadTokens+cacheWriteTokens {
+			inputTokens = cacheReadTokens + cacheWriteTokens
+		}
+		inputTokens -= cacheReadTokens
+		if inputTokens < 0 {
+			inputTokens = 0
+		}
+	}
+	snapshot.FinalInputCost = float64(inputTokens) * snapshot.BaseInputPrice * snapshot.FinalMultiplier * 1e-6
+	snapshot.FinalOutputCost = float64(usage.OutputTokenCount()) * snapshot.BaseOutputPrice * snapshot.FinalMultiplier * 1e-6
+	snapshot.FinalCacheReadCost = float64(cacheReadTokens) * snapshot.BaseCacheReadPrice * snapshot.FinalMultiplier * 1e-6
+	snapshot.FinalCacheWriteCost = float64(cacheWriteTokens) * snapshot.BaseCacheWritePrice * snapshot.FinalMultiplier * 1e-6
+}
+
+func (m *imagesRelayMetrics) Save(ctx context.Context, success bool, err error, attempts []model.ChannelAttempt) {
+	// 请求次数限制（用户×方案）的成功位在这里结算（M1，next-1130）：图片链（含 M2 的流式
+	// 终态）的成/败已经由本函数的 success 定下来，流头已写 200 也不等于成功。
+	middleware.RequestLimitSettleTerminal(ctx, success)
+	duration := time.Since(m.StartTime)
+	persistCtx, cancel := metricsPersistContext()
+	defer cancel()
+
+	globalStats := model.StatsMetrics{
+		WaitTime:        duration.Milliseconds(),
+		InputToken:      m.Stats.InputToken,
+		OutputToken:     m.Stats.OutputToken,
+		InputCost:       m.Stats.InputCost,
+		OutputCost:      m.Stats.OutputCost,
+		CacheHitToken:   m.Stats.CacheHitToken,
+		CacheWriteToken: m.Stats.CacheWriteToken,
+		CacheInputToken: m.Stats.CacheInputToken,
+	}
+	if success {
+		globalStats.RequestSuccess = 1
+	} else if !isClientAbortError(err) {
+		globalStats.RequestFailed = 1
+	}
+
+	channelID, channelName := finalChannel(attempts)
+	op.StatsTotalUpdate(globalStats)
+	op.StatsHourlyUpdate(globalStats)
+	op.StatsDailyUpdate(persistCtx, globalStats)
+	op.StatsAPIKeyUpdate(m.APIKeyID, globalStats)
+	saveChannelStats(channelID, globalStats, attempts)
+	if err := op.UserRecordRelayIP(m.UserID, m.RequestIP, m.StartTime.Unix(), persistCtx); err != nil {
+		log.Warnf("failed to record user relay ip: %v", err)
+	}
+	op.APIKeyRecordUse(m.APIKeyID, m.RequestIP, m.StartTime.Unix())
+	quotaCost := 0.0
+	if success {
+		quotaCost = globalStats.InputCost + globalStats.OutputCost
+	}
+	if !m.quota.finish(persistCtx, quotaCost, success) && success {
+		if err := op.UserRecordUsage(m.UserID, globalStats.InputCost+globalStats.OutputCost, persistCtx); err != nil {
+			log.Warnf("failed to record user usage: %v", err)
+		}
+	}
+
+	errorStatus, errorCode, errorStrategy, _ := relayErrorDetails(err)
+	log.Infof("images relay complete: model=%s, channel=%d(%s), success=%t, duration=%dms, input_token=%d, output_token=%d, cache_hit_token=%d, cache_rate=%.2f%%, input_cost=%f, output_cost=%f, total_cost=%f, attempts=%d, error_status=%d, error_code=%s, error_strategy=%s",
+		m.RequestModel, channelID, channelName, success, duration.Milliseconds(),
+		m.Stats.InputToken, m.Stats.OutputToken, m.Stats.CacheHitToken, cacheHitRate(m.Stats.CacheHitToken, m.Stats.CacheInputToken)*100,
+		m.Stats.InputCost, m.Stats.OutputCost, m.Stats.InputCost+m.Stats.OutputCost,
+		len(attempts), errorStatus, errorCode, errorStrategy)
+
+	m.saveLog(persistCtx, err, duration, attempts, channelID, channelName)
+}
