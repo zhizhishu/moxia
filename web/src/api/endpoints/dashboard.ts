@@ -1,5 +1,7 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { apiClient } from '../client';
+import type { StatsMetrics, StatsUsage } from '../../lib/metrics';
+export type { StatsUsage } from '../../lib/metrics';
 
 /**
  * 仪表盘（管理员）用的两个按时间段接口。数据来自请求日志：
@@ -7,18 +9,6 @@ import { apiClient } from '../client';
  */
 
 export type BreakdownDimension = 'model' | 'channel' | 'plan' | 'user' | 'apikey' | 'hour';
-
-export interface StatsUsage {
-    request_success: number;
-    request_failed: number;
-    input_token: number;
-    output_token: number;
-    cache_hit_token: number;
-    cache_write_token: number;
-    cache_input_token: number;
-    total_cost: number;
-    wait_time: number;
-}
 
 export interface StatsBreakdownItem extends StatsUsage {
     key: string;
@@ -99,18 +89,8 @@ export function useStatsUserTrend(params: { from: string; to: string; top?: numb
 }
 
 /** /stats/daily 原始行（不做格式化）；和主页共用同一个缓存键与请求。 */
-export interface StatsDailyRaw {
+export interface StatsDailyRaw extends StatsMetrics {
     date: string;
-    input_token: number;
-    output_token: number;
-    input_cost: number;
-    output_cost: number;
-    wait_time: number;
-    request_success: number;
-    request_failed: number;
-    cache_hit_token: number;
-    cache_write_token: number;
-    cache_input_token: number;
 }
 
 export function useStatsDailyRaw() {

@@ -2,21 +2,8 @@ import { useQuery } from '@tanstack/react-query';
 import { apiClient } from '../client';
 import { formatCount, formatMoney, formatPercent, formatTime } from '@/lib/utils';
 
-/**
- * 统计数据
- */
-export interface StatsMetrics {
-    input_token: number;
-    output_token: number;
-    input_cost: number;
-    output_cost: number;
-    wait_time: number;
-    request_success: number;
-    request_failed: number;
-    cache_hit_token: number;
-    cache_write_token: number;
-    cache_input_token: number;
-}
+import { cacheDenominator, type StatsMetrics } from '../../lib/metrics';
+export type { StatsMetrics } from '../../lib/metrics';
 
 export interface StatsMetricsFormatted {
     input_token: ReturnType<typeof formatCount>;
@@ -144,16 +131,8 @@ export interface StatsModelRankFormatted {
     recent_actual_models: string[];
 }
 
-function getCacheTokenSum(item: StatsMetrics): number {
-    return Math.max(0, item.cache_hit_token || 0) + Math.max(0, item.cache_write_token || 0);
-}
-
 function getCacheRateBase(item: StatsMetrics): number {
-    const reportedBase = Math.max(0, item.cache_input_token || 0);
-    const cacheTokenSum = getCacheTokenSum(item);
-    if (reportedBase > 0) return Math.max(reportedBase, cacheTokenSum);
-    if (cacheTokenSum > 0) return Math.max(Math.max(0, item.input_token || 0), cacheTokenSum);
-    return Math.max(0, item.input_token || 0);
+    return cacheDenominator(item.input_token || 0, item.cache_hit_token || 0, item.cache_write_token || 0, item.cache_input_token || 0);
 }
 
 function getEffectiveInputToken(item: StatsMetrics): number {
