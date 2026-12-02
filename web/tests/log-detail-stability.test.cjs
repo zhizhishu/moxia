@@ -1,8 +1,9 @@
+const { readSplitSource } = require('./read-split-source.cjs');
 // Run on Linux: node --test tests/log-detail-stability.test.cjs
 // Exercise the production state machine, not a duplicate fake implementation.
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { readFileSync } = require('node:fs');
+const readFileSync = readSplitSource;
 const path = require('node:path');
 const { load } = require('./load-typescript.cjs');
 const auto = load('src/lib/log-auto-refresh.ts');
@@ -258,7 +259,7 @@ test('page-level detail lives inside an existing wrapper and cannot add a PageWr
     const ts = require('typescript');
     const fs = require('node:fs');
     const path = require('node:path');
-    const file = path.join(__dirname, '..', 'src/components/modules/log/index.tsx');
+    const file = path.join(__dirname, '..', 'src/components/modules/log/log-request-page.tsx');
     const source = ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
     const candidates = [];
     const visit = node => {

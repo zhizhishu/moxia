@@ -1,9 +1,10 @@
+const { readSplitSource } = require('./read-split-source.cjs');
 // fix-ui1127a 日志页三标签的前端测试（含 r1 小修）：media-task 端点真实模块行为
 // + 实时标签/合并任务面板/整页面板的接线断言。
 // Run from web/: node --test tests/log-tabs-1127.test.cjs
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { readFileSync } = require('node:fs');
+const readFileSync = readSplitSource;
 const path = require('node:path');
 const { setImmediate } = require('node:timers/promises');
 const { QueryClient, QueryObserver, ...realReactQuery } = require('@tanstack/react-query');

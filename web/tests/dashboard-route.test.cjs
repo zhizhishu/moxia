@@ -1,6 +1,7 @@
+const { readSplitSource } = require('./read-split-source.cjs');
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { readFileSync } = require('node:fs');
+const readFileSync = readSplitSource;
 const path = require('node:path');
 const { load } = require('./load-typescript.cjs');
 

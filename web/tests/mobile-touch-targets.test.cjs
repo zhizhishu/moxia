@@ -8,7 +8,7 @@
 // the entire store/API/stream mock graph, which is out of scope here.
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { readFileSync } = require('node:fs');
+const { readSplitSource } = require('./read-split-source.cjs');
 const path = require('node:path');
 const { load } = require('./load-typescript.cjs');
 
@@ -36,7 +36,7 @@ const reactStubs = (extra = {}) => ({
     ...extra.direct,
 });
 
-const src = (rel) => readFileSync(path.resolve(__dirname, '..', rel), 'utf8');
+const src = (rel) => readSplitSource(path.resolve(__dirname, '..', rel), 'utf8');
 
 // ------------------------------ shared Button -------------------------------
 test('Button base: mobile min 44x44, desktop sizes intact', () => {

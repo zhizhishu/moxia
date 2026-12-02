@@ -4,25 +4,10 @@ import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { SearchableSelect, type SearchableSelectOption } from '@/components/ui/searchable-select';
 import { cn } from '@/lib/utils';
-import {
-    HLWY_AXIS_TICKS,
-    HLWY_CHART_HEIGHT,
-    hlwyBarHeightPx,
-    hlwyBinRange,
-    hlwyComparabilityLabel,
-    hlwyComparabilityTone,
-    hlwyConditionCompareRows,
-    hlwyConditionRows,
-    hlwyEntryUnavailableText,
-    hlwyExecutionLabel,
-    hlwyBaselineOptionLabel,
-    hlwyReasonMessages,
-    hlwySourceLabel,
-    hlwyStopReasonLabel,
-    type HlwyComparisonView,
-    type HlwySaveEligibility,
+import { hlwyComparabilityLabel, hlwyComparabilityTone, hlwyConditionCompareRows, hlwyConditionRows, hlwyEntryUnavailableText, hlwyExecutionLabel, hlwyBaselineOptionLabel, hlwyReasonMessages, hlwySourceLabel, hlwyStopReasonLabel, type HlwyComparisonView, type HlwySaveEligibility,
 } from './hlwy';
-import type { HlwyBaselineEntry } from '@/api/endpoints/model-audit';
+import type { HlwyBaselineEntry,
+} from '@/api/endpoints/model-audit';
 
 /**
  * 报告页的「基准对照」块。
@@ -36,7 +21,6 @@ import type { HlwyBaselineEntry } from '@/api/endpoints/model-audit';
  *  - 换基准重算只在本卡片里预览，存下来的原报告一个字都不改；页面顶部有明确
  *    提示条与「改回原报告」。
  */
-
 const TONE_CLASS: Record<'ok' | 'warn' | 'ref', string> = {
     ok: 'bg-emerald-50 text-emerald-700 border-emerald-200',
     warn: 'bg-amber-50 text-amber-800 border-amber-200',
@@ -57,7 +41,6 @@ const CONDITION_STATE_TEXT: Record<'same' | 'differs' | 'unknown', string> = {
     differs: '不同',
     unknown: '未知',
 };
-
 const CONDITION_STATE_CLASS: Record<'same' | 'differs' | 'unknown', string> = {
     same: 'bg-emerald-50 text-emerald-700',
     differs: 'bg-amber-50 text-amber-800',
@@ -95,102 +78,7 @@ function MetaLine({ view }: { view: HlwyComparisonView }) {
     );
 }
 
-function DistributionChart({ view }: { view: HlwyComparisonView }) {
-    if (view.bins.length === 0) {
-        return <p className="text-[11px] text-muted-foreground">报告里没有可用的分布数据，不画图。</p>;
-    }
-    // 缩放用的最大值不含 0；全部为 0 时每根柱子都是 0 高，不画假的 1px。
-    const scale = view.bins.reduce((max, bin) => Math.max(max, bin.run, bin.baseline ?? 0), 0);
-    const hasBaseline = view.bins.some((bin) => bin.baseline !== null);
-    return (
-        <div>
-            <div
-                className="flex items-end gap-[1px]"
-                style={{ height: `${HLWY_CHART_HEIGHT}px` }}
-                role="img"
-                aria-label="本渠道与基准的 36 段数字分布对比"
-            >
-                {view.bins.map((bin, index) => (
-                    <div
-                        key={bin.from}
-                        className="flex h-full min-w-0 flex-1 items-end gap-[1px]"
-                        title={`${hlwyBinRange(index).label} 区间`}
-                    >
-                        <div
-                            data-series="run"
-                            className="w-1/2 rounded-t-sm bg-primary"
-                            style={{ height: `${hlwyBarHeightPx(bin.run, scale)}px` }}
-                        />
-                        {/* 基准没这一段数据就干脆不画：画一根 0 高的柱子会被读成「基准里没有」。 */}
-                        {bin.baseline !== null && (
-                            <div
-                                data-series="baseline"
-                                className="w-1/2 rounded-t-sm bg-muted-foreground/40"
-                                style={{ height: `${hlwyBarHeightPx(bin.baseline, scale)}px` }}
-                            />
-                        )}
-                    </div>
-                ))}
-            </div>
-            <div className="relative mt-1 h-3 text-[10px] tabular-nums text-muted-foreground">
-                {HLWY_AXIS_TICKS.map((tick) => (
-                    <span
-                        key={tick.digit}
-                        className="absolute top-0 whitespace-nowrap"
-                        style={{
-                            left: `${tick.pct}%`,
-                            transform:
-                                tick.pct === 0
-                                    ? 'none'
-                                    : tick.pct === 100
-                                      ? 'translateX(-100%)'
-                                      : 'translateX(-50%)',
-                        }}
-                    >
-                        {tick.digit}
-                    </span>
-                ))}
-            </div>
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
-                <span className="flex items-center gap-1">
-                    <span className="inline-block h-2 w-2 rounded-sm bg-primary" />本渠道
-                </span>
-                {hasBaseline && (
-                    <span className="flex items-center gap-1">
-                        <span className="inline-block h-2 w-2 rounded-sm bg-muted-foreground/40" />主对照基准
-                    </span>
-                )}
-                <span>横轴是数字 1–355 的位置，36 段，每段占比</span>
-            </div>
-            <details className="mt-1.5 rounded-lg bg-muted/30 px-2 py-1.5">
-                <summary className="cursor-pointer list-none text-[11px] font-medium text-muted-foreground">
-                    看数字表（36 段，共 355 个数）
-                </summary>
-                <table className="mt-1.5 w-full table-fixed border-collapse text-[11px] break-all">
-                    <thead>
-                        <tr className="text-muted-foreground">
-                            <th className="py-1 text-left font-medium">区间</th>
-                            <th className="py-1 text-right font-medium">本渠道</th>
-                            <th className="py-1 text-right font-medium">基准</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {view.bins.map((bin, index) => (
-                            <tr key={bin.from} className="border-t border-border/60">
-                                <td className="py-0.5">{hlwyBinRange(index).label}</td>
-                                <td className="py-0.5 text-right">{(bin.run * 100).toFixed(1)}%</td>
-                                <td className="py-0.5 text-right">
-                                    {bin.baseline === null ? '—' : `${(bin.baseline * 100).toFixed(1)}%`}
-                                </td>
-                            </tr>
-                        ))}
-                    </tbody>
-                </table>
-            </details>
-        </div>
-    );
-}
-
+import { DistributionChart } from './BaselineDistributionChart';
 export function BaselineComparisonCard({
     view,
     recompareActive,
@@ -245,7 +133,6 @@ export function BaselineComparisonCard({
                     </button>
                 </div>
             )}
-
             <div className="flex flex-wrap items-center gap-2">
                 <span className="text-sm font-semibold">数字习惯对照</span>
                 <span className="rounded-full border border-border bg-muted px-1.5 py-px text-[10px] text-muted-foreground">
@@ -289,7 +176,6 @@ export function BaselineComparisonCard({
                     这一轮提前结束了，下面保留了已收到的回答。
                 </p>
             )}
-
             {/* 分数 + 旁边就是来源/日期/样本量：光看分数不足以判断这份基准够不够格。 */}
             <div className="min-w-0 rounded-lg bg-muted/30 px-3 py-2">
                 <p className="mb-1 text-sm font-medium break-all">{view.chosen?.label || chosenSnapshot?.label || '参考名称未知'}</p>
@@ -319,7 +205,6 @@ export function BaselineComparisonCard({
                     </>
                 )}
             </div>
-
             {/* 前三名与差距只在有分时出现：没分的时候还列名次，读者就会把名次当分数用。 */}
             {view.hasScore && (
                 <div>
@@ -374,7 +259,6 @@ export function BaselineComparisonCard({
             )}
 
             <DistributionChart view={view} />
-
             {/* 分数成分 + 基准快照指纹：只给一个总分等于让人无从复核。 */}
             <details className="rounded-lg bg-muted/30 px-2 py-1.5">
                 <summary className="cursor-pointer list-none text-[11px] font-medium text-muted-foreground">
@@ -419,7 +303,7 @@ export function BaselineComparisonCard({
                             <dd className="min-w-0 break-words">这一轮没有给分，也就没有成分可列。</dd>
                         </div>
                     )}
-                    <div className="flex gap-1.5 sm:col-span-2">
+                        <div className="flex gap-1.5 sm:col-span-2">
                         <dt className="shrink-0 text-muted-foreground">基准快照 sha256</dt>
                         <dd className="min-w-0 break-all font-mono text-[10px]">
                             {view.chosen?.payloadSha256 || '基准快照里没有指纹（旧文件或报告不完整）'}
@@ -454,7 +338,6 @@ export function BaselineComparisonCard({
                     </div>
                 )}
             </details>
-
             <details className="rounded-lg bg-muted/30 px-2 py-1.5">
                 <summary className="cursor-pointer list-none text-[11px] font-medium text-muted-foreground">
                     采样设置
@@ -474,9 +357,9 @@ export function BaselineComparisonCard({
                         </dl>
                     </>
                 ) : (
-                    <table className="mt-1.5 w-full table-fixed border-collapse text-[11px] break-all">
+                <table className="mt-1.5 w-full table-fixed border-collapse text-[11px] break-all">
                         <thead>
-                            <tr className="text-muted-foreground">
+                        <tr className="text-muted-foreground">
                                 <th className="py-1 text-left font-medium">项目</th>
                                 <th className="py-1 text-left font-medium">本渠道</th>
                                 <th className="py-1 text-left font-medium">基准</th>
@@ -500,7 +383,6 @@ export function BaselineComparisonCard({
                     </table>
                 )}
             </details>
-
             {/* 导出：一个完整报告（白名单），一个旧格式（能被别的 hlwy 工具读）。 */}
             <div className="space-y-2 border-t border-border pt-2">
                 <div className="flex flex-wrap gap-2">
@@ -515,8 +397,7 @@ export function BaselineComparisonCard({
                         {!canExportLegacy && <p className="mt-1">没有原始数字，导不出旧格式</p>}
                     </details>
                 </div>
-
-                <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
                     <Button variant="outline" size="sm" onClick={onSave} disabled={!saveEligibility.eligible || saving}>
                         {saving ? '保存中…' : '保存这次结果作参考'}
                     </Button>
@@ -524,9 +405,8 @@ export function BaselineComparisonCard({
                         {!saveEligibility.eligible && saveEligibility.reason}
                     </span>
                 </div>
-
                 <div className="w-full min-w-0 max-w-full">
-                    <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
                         <span className="text-xs font-medium">换个参考比较</span>
                         <span className="text-[11px] text-muted-foreground">使用已有回答，不消耗渠道额度</span>
                     </div>
@@ -553,7 +433,7 @@ export function BaselineComparisonCard({
                         </Button>
                     </div>
                     {recomparePickEntry && (
-                        <div className="mt-1 flex min-w-0 max-w-full flex-wrap gap-x-3 gap-y-1 text-[11px] leading-5 text-muted-foreground [&>span]:min-w-0 [&>span]:max-w-full [&>span]:break-all">
+        <div className="mt-1 flex min-w-0 max-w-full flex-wrap gap-x-3 gap-y-1 text-[11px] leading-5 text-muted-foreground [&>span]:min-w-0 [&>span]:max-w-full [&>span]:break-all">
                             <span>来源：{hlwySourceLabel(recomparePickEntry.source_kind)}</span>
                             <span>采集日期：{recomparePickEntry.collected_at?.slice(0, 10) || '日期未知'}</span>
                             <span>有效样本：{recomparePickEntry.valid_count ?? '未知'} 个</span>
@@ -566,8 +446,7 @@ export function BaselineComparisonCard({
                     )}
                     {recompareError && <p className="mt-1 text-[11px] text-red-600">重算失败：{recompareError}</p>}
                 </div>
-
-                <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
                     <Button variant="outline" size="sm" onClick={onRerun}>
                         重新采样
                     </Button>

@@ -1,0 +1,65 @@
+'use client';
+
+import { Card } from './risk-fields';
+
+import type { useRiskAuditPage } from './use-risk-audit-page';
+type RiskAuditState = ReturnType<typeof useRiskAuditPage>;
+
+export function renderRiskCost(state: RiskAuditState) {
+    const { t, isLoading, costQuery, costRows, costTotals } = state;
+    return (<>
+            {/* ⑥ 审查费用（next-1130-3 接线 GET /api/v1/request-audit/cost）：OpenAI 是
+                精确零费用（真 0），决策模型费用估算未实现——cost 列展示 0 但必须带口径说明，
+                不拿未估算冒充零。 */}
+            <Card title={t('cost.title')} desc={t('cost.desc')} footer={<span>{t('cost.hint')}</span>}>
+                <div className="px-4 py-4 sm:px-5">
+                    <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+                        {[
+                            { label: t('cost.openaiCalls'), value: String(costTotals.openai), sub: t('cost.openaiCallsSub') },
+                            { label: t('cost.decisionsCalls'), value: String(costTotals.decisions), sub: t('cost.decisionsCallsSub') },
+                            { label: t('cost.cost'), value: t('cost.unestimated'), sub: t('cost.costSub') },
+                            { label: t('cost.blocked'), value: String(costTotals.blocked), sub: t('cost.blockedSub') },
+                        ].map((item) => (
+                            <div key={item.label} className="rounded-2xl border border-border/70 bg-muted/20 px-3.5 py-3">
+                                <div className="text-xs text-muted-foreground">{item.label}</div>
+                                <div className="mt-0.5 text-xl font-semibold tabular-nums">{costQuery.isLoading ? '—' : item.value}</div>
+                                <div className="text-[11px] text-muted-foreground">{item.sub}</div>
+                            </div>
+                        ))}
+                    </div>
+                </div>
+                <div className="w-full overflow-x-auto">
+                    <table className="w-full min-w-[36rem] text-sm">
+                        <thead>
+                            <tr className="border-y border-border/60 text-left text-xs text-muted-foreground">
+                                <th className="py-2 pl-4 pr-2 font-medium sm:pl-5">{t('cost.colDate')}</th>
+                                <th className="w-[120px] px-2 py-2 text-right font-medium">{t('cost.colOpenai')}</th>
+                                <th className="w-[120px] px-2 py-2 text-right font-medium">{t('cost.colDecisions')}</th>
+                                <th className="w-[100px] px-2 py-2 text-right font-medium">{t('cost.colLocal')}</th>
+                                <th className="w-[110px] px-2 py-2 text-right font-medium">{t('cost.colIncomplete')}</th>
+                                <th className="w-[100px] px-2 py-2 text-right font-medium">{t('cost.colBlocked')}</th>
+                                <th className="w-[100px] py-2 pl-2 pr-4 text-right font-medium sm:pr-5">{t('cost.colCost')}</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {costRows.length === 0 ? (
+                                <tr>
+                                    <td colSpan={7} className="px-4 py-10 text-center text-sm text-muted-foreground sm:px-5">{t('cost.empty')}</td>
+                                </tr>
+                            ) : costRows.map((row) => (
+                                <tr key={row.date} className="border-b border-border/50 last:border-b-0">
+                                    <td className="py-2.5 pl-4 pr-2 text-xs tabular-nums sm:pl-5">{row.date}</td>
+                                    <td className="px-2 py-2.5 text-right text-sm tabular-nums">{row.openai_calls}</td>
+                                    <td className="px-2 py-2.5 text-right text-sm tabular-nums">{row.decisions_calls}</td>
+                                    <td className="px-2 py-2.5 text-right text-sm tabular-nums">{row.local_runs}</td>
+                                    <td className="px-2 py-2.5 text-right text-sm tabular-nums">{row.config_incomplete}</td>
+                                    <td className="px-2 py-2.5 text-right text-sm tabular-nums">{row.blocked}</td>
+                                    <td className="py-2.5 pl-2 pr-4 text-right text-sm text-muted-foreground sm:pr-5" title={t('cost.costZeroTip')}>{t('cost.unestimated')}</td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                </div>
+            </Card>
+    </>);
+}

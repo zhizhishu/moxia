@@ -13,13 +13,13 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	adminaudit "github.com/zhizhishu/octopus/internal/admin/audit"
 	"github.com/zhizhishu/octopus/internal/model"
 	"github.com/zhizhishu/octopus/internal/modelverify/numberdist"
 	"github.com/zhizhishu/octopus/internal/op"
 	"github.com/zhizhishu/octopus/internal/server/middleware"
 	"github.com/zhizhishu/octopus/internal/server/resp"
 	"github.com/zhizhishu/octopus/internal/server/router"
-	"github.com/zhizhishu/octopus/internal/transformer/outbound"
 )
 
 // hlwy 基准对照的四个接口：基准目录、导入、存为本轮基准、离线重算。
@@ -188,16 +188,11 @@ func compareHlwyResult(c *gin.Context) {
 // 只用来挡「新建一次对照」。已存在的任务照旧跑完、已采到的数字照旧可读可重算：
 // 关掉开关的意思是「别再花钱开新的」，不是「把已有证据作废」。
 func hlwyAuditEnabled(ctx context.Context) bool {
-	enabled, err := op.SettingGetBool(model.SettingKeyModelAuditHlwyEnabled)
-	if err != nil {
-		// 读不到就当关着：这是一个“要不要花钱”的开关，默认必须是不花。
-		return false
-	}
-	return enabled
+	return adminaudit.HlwyEnabled(ctx)
 }
 
 // hlwyPlanConditionsNote 是计划上固定的一句说明：实际请求体在开跑前无法确知。
-const hlwyPlanConditionsNote = "请求体与采样条件在开跑前不伪造预览：跑完按实际观测记录，条件变了会当场停止采样。"
+const hlwyPlanConditionsNote = adminaudit.HlwyPlanConditionsNote
 
 // hlwyPlan 回答 hlwy 对照的「这一单最多花多少次调用、多久」：零上游请求、零写入。
 //
@@ -228,35 +223,10 @@ func hlwyPlan(c *gin.Context) {
 		resp.Error(c, http.StatusBadRequest, "baseline_id is required")
 		return
 	}
-	channel, err := op.ChannelGet(channelID, ctx)
+	plan, status, err := adminaudit.HlwyPlan(ctx, channelID, baselineID, samples)
 	if err != nil {
-		resp.Error(c, http.StatusNotFound, "渠道不存在")
-		return
-	}
-	if !outbound.IsChatChannelType(channel.Type) {
-		resp.Error(c, http.StatusBadRequest,
-			fmt.Sprintf("渠道类型 %d 不支持 hlwy 数字采样（需要 chat 家族）", int(channel.Type)))
-		return
-	}
-	resolved, err := op.HlwyBaselineResolve(ctx, baselineID)
-	if err != nil {
-		status := http.StatusBadRequest
-		if errors.Is(err, op.ErrHlwyBaselineNotFound) {
-			status = http.StatusNotFound
-		}
 		resp.Error(c, status, err.Error())
 		return
 	}
-	// 开关关着不是错误：计划照实给出，只是 enabled=false，页面据此置灰提交键。
-	resp.Success(c, gin.H{
-		"kind":                   model.AuditKindHlwy,
-		"enabled":                hlwyAuditEnabled(ctx),
-		"samples":                samples,
-		"max_calls":              samples,
-		"timeout_seconds":        op.HlwyRunTimeout(samples),
-		"sample_timeout_seconds": int(op.HlwySampleTimeout / time.Second),
-		"protocol_id":            numberdist.ProtocolID,
-		"baseline":               resolved.Entry(),
-		"conditions_note":        hlwyPlanConditionsNote,
-	})
+	resp.Success(c, plan)
 }

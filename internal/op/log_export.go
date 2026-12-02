@@ -1,0 +1,89 @@
+package op
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"time"
+
+	"github.com/zhizhishu/octopus/internal/model"
+)
+
+// relayLogExportFormatVersion 标记可移植 NDJSON 导出文件的结构版本。
+// 跨设备/重新部署导入时可据此判断兼容性。
+const relayLogExportFormatVersion = 1
+
+// RelayLogExportHeader 是 NDJSON 导出文件的首行元数据，使导出自描述、便于备份与迁移。
+type RelayLogExportHeader struct {
+	Type          string `json:"_export"`
+	FormatVersion int    `json:"format_version"`
+	GeneratedAt   int64  `json:"generated_at"`
+	Redacted      bool   `json:"redacted"`
+	StartTime     *int   `json:"start_time,omitempty"`
+	EndTime       *int   `json:"end_time,omitempty"`
+}
+
+// RelayLogStreamExportNDJSON 以换行分隔 JSON（NDJSON/JSONL）的形式流式导出日志。
+// 首行为自描述的元数据头，其后每行一条完整日志（userSummary 为 true 时写脱敏摘要）。
+// 相比单个大 JSON 数组，NDJSON 每行可独立解析，更适合增量备份、跨设备迁移与重新部署后导入。
+// 该函数与 RelayLogList 共用同一数据源（内存缓存 + 数据库），分页遍历全部匹配日志。
+func RelayLogStreamExportNDJSON(ctx context.Context, w io.Writer, startTime, endTime *int, pageSize int, scope *model.RelayLogScope, userSummary bool) error {
+	if pageSize < 1 {
+		pageSize = 5000
+	}
+	encoder := json.NewEncoder(w)
+	header := RelayLogExportHeader{
+		Type:          "octopus.relay_log",
+		FormatVersion: relayLogExportFormatVersion,
+		GeneratedAt:   time.Now().Unix(),
+		Redacted:      userSummary,
+		StartTime:     startTime,
+		EndTime:       endTime,
+	}
+	if err := encoder.Encode(header); err != nil {
+		return err
+	}
+	if flusher, ok := w.(interface{ Flush() }); ok {
+		flusher.Flush()
+	}
+
+	for page := 1; ; page++ {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		default:
+		}
+		// 非摘要导出（include_content=1，仅管理员）必须真的把那两列取出来，
+		// 否则导出的 NDJSON 里正文恒为空，而界面承诺的是"完整正文"。
+		// 复制一份 scope 而不是就地把调用方的改掉：RelayLogStreamExportNDJSON
+		// 的 scope 可能被上层复用，就地修改会留下隐蔽副作用。
+		exportScope := model.RelayLogScope{}
+		if scope != nil {
+			exportScope = *scope
+		}
+		exportScope.IncludeContent = !userSummary
+		logs, err := RelayLogList(ctx, startTime, endTime, page, pageSize, &exportScope)
+		if err != nil {
+			return err
+		}
+		if len(logs) == 0 {
+			break
+		}
+		for _, relayLog := range logs {
+			if userSummary {
+				if err := encoder.Encode(RelayLogExportSummary(relayLog, exportScope.UserProjection)); err != nil {
+					return err
+				}
+			} else if err := encoder.Encode(relayLog); err != nil {
+				return err
+			}
+		}
+		if flusher, ok := w.(interface{ Flush() }); ok {
+			flusher.Flush()
+		}
+		if len(logs) < pageSize {
+			break
+		}
+	}
+	return nil
+}

@@ -3,30 +3,21 @@ package modeltest
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 
 	"github.com/tmaxmax/go-sse"
 	transformermodel "github.com/zhizhishu/octopus/internal/transformer/model"
+	"github.com/zhizhishu/octopus/internal/utils/xsse"
 )
 
 // isBenignUpstreamStreamEnd 判断上游 SSE 流读取错误是否属于「自然断流」：上游没发
 // data:[DONE] / 完整事件边界就关闭连接（go-sse 报 io.ErrUnexpectedEOF，错误串为
 // "go-sse: unexpected end of input"）。这类算正常结束而非协议错误，应按流结束收尾，
-// 而不是当硬错误上报、触发换渠道。与 relay.isBenignUpstreamStreamEnd 语义一致（该函数
-// 未导出，模型测试包不宜 import relay，故本地复制一份）。
+// 而不是当硬错误上报、触发换渠道。分类规则与 relay 共用 xsse helper。
 func isBenignUpstreamStreamEnd(err error) bool {
-	if err == nil {
-		return false
-	}
-	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-		return true
-	}
-	normalized := strings.ToLower(err.Error())
-	return strings.Contains(normalized, "unexpected end of input") || strings.Contains(normalized, "eof")
+	return xsse.IsBenignUpstreamStreamEnd(err)
 }
 
 // firstStreamToolCallID 取一条流式分片里的首个非空 tool call id。
@@ -96,8 +87,8 @@ func transformModelTestStreamWithEnvelope(ctx context.Context, adapter transform
 			// (go-sse surfaces this as io.ErrUnexpectedEOF, "go-sse: unexpected end of
 			// input"). Treat that natural stream end as a normal finish so the probe
 			// verdict below falls through to the content/reasoning check instead of
-			// being reported as a hard error and flipping the channel. Mirrors
-			// relay.isBenignUpstreamStreamEnd (unexported there, so copied locally).
+			// being reported as a hard error and flipping the channel. The shared
+			// xsse helper preserves the same classification used by relay.
 			if isBenignUpstreamStreamEnd(err) {
 				break
 			}

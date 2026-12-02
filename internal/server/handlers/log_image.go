@@ -2,10 +2,10 @@ package handlers
 
 import (
 	"net/http"
-	"os"
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	adminlogs "github.com/zhizhishu/octopus/internal/admin/logs"
 	"github.com/zhizhishu/octopus/internal/logimage"
 	"github.com/zhizhishu/octopus/internal/server/middleware"
 	"github.com/zhizhishu/octopus/internal/server/resp"
@@ -26,17 +26,11 @@ func init() {
 
 func getLogImage(c *gin.Context) {
 	hash := strings.TrimSpace(c.Param("hash"))
-	// 先校验再拼路径：只有 64 位小写十六进制能走到文件系统，../ 之类根本进不来。
-	if !logimage.ValidHash(hash) {
+	f, ext, err := adminlogs.OpenImage(hash)
+	if err == adminlogs.ErrInvalidImageHash {
 		resp.Error(c, http.StatusBadRequest, resp.ErrInvalidParam)
 		return
 	}
-	path, ext, ok := logimage.Find(hash)
-	if !ok {
-		resp.Error(c, http.StatusNotFound, "image not found")
-		return
-	}
-	f, err := os.Open(path)
 	if err != nil {
 		resp.Error(c, http.StatusNotFound, "image not found")
 		return

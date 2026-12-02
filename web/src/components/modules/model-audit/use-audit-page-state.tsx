@@ -1,0 +1,194 @@
+'use client';
+
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslations } from 'next-intl';
+import { useChannelList } from '@/api/endpoints/channel';
+import { type AuditProbeId, type ModelAuditResponse, useEnqueueAudit, useAuditPlans, useAuditBudget, useAuditJobs, useEnqueueHlwyCompare, useHlwyBaselines, useHlwyPlan, useRecompareHlwy, useSaveHlwyBaselineFromResult, type HlwySampleCount,
+} from '@/api/endpoints/model-audit';
+import { getSelectedChannelModels } from '@/components/modules/channel/channel-utils';
+import { ACTIVE_PROBE_IDS, autoBaselineFor, groupModelsByProbes, isActiveJob, requestsFor, totalRequests, type AuditPreset,
+} from './v6';
+import { hlwyStartState } from './hlwy';
+import { settingBool } from '@/lib/audit-budget';
+import { useSettingList } from '@/api/endpoints/setting';
+
+import { QUICK_IDS, FULL_IDS, type DisplayRow, type PageState } from './page-model';
+
+export function useAuditPageState() {
+    const t = useTranslations('modelAudit');
+    const { data: channelsData, isLoading } = useChannelList();
+    // 后台队列入口：提交后立刻返回 job_id，进度与结果在「任务」里看。
+    const enqueueAudit = useEnqueueAudit();
+    // 顶部三栏的「任务」徽标：有几个在跑/在排队。
+    const { data: allJobs } = useAuditJobs(50);
+    const activeJobCount = (allJobs ?? []).filter(isActiveJob).length;
+    const { data: budget } = useAuditBudget();
+    // 渠道筛选：默认全部。未启用渠道要能被选到（先测后启用是常见流程），
+    // 但默认不抢启用渠道的位置。
+    const [channelFilter, setChannelFilter] = useState<'all' | 'enabled' | 'disabled'>('all');
+    // 渠道来源：**启用与否都收**，但启用的一律排在前面（未启用只是不参与转发，不代表不能测）。
+    const channels = useMemo(() => {
+        const all = (channelsData ?? []).map((item) => item.raw);
+        const enabled = all.filter((item) => item.enabled);
+        const disabled = all.filter((item) => !item.enabled);
+        return [...enabled, ...disabled];
+    }, [channelsData]);
+    const enabledChannels = useMemo(() => channels.filter((item) => item.enabled), [channels]);
+    const visibleChannels = useMemo(() => {
+        if (channelFilter === 'enabled') return enabledChannels;
+        if (channelFilter === 'disabled') return channels.filter((item) => !item.enabled);
+        return channels;
+    }, [channels, enabledChannels, channelFilter]);
+
+    // 顶部三栏：检测（左参数右结果）/ 任务（进度 + 记录）/ 鹈鹕测试。
+    const [tab, setTab] = useState<'test' | 'tasks' | 'pelican'>('test');
+    const [channelId, setChannelId] = useState<number>(0);
+    // 模型可以多选；空数组 = 默认用这个渠道的第一个模型。
+    const [modelNames, setModelNames] = useState<string[]>([]);
+    const [preset, setPreset] = useState<AuditPreset>('quick');
+    // 自定义里勾的检查项（连通会自动带上，不用勾）。
+    const [selected, setSelected] = useState<AuditProbeId[]>(['token_delta', 'fingerprint']);
+    const [pageState, setPageState] = useState<PageState>('idle');
+    const [report, setReport] = useState<ModelAuditResponse | null>(null);
+    const [errorText] = useState('');
+    const [openRow, setOpenRow] = useState<DisplayRow | null>(null);
+    // 数字习惯（hlwy 对照）：只在「自定义」里能勾。它换的是问题本身（同一题问 100/200 次），
+    // 所以和探针分开记：提交时是另一种任务，一个模型一单。
+    const [hlwyChecked, setHlwyChecked] = useState(false);
+    // 手动选的对比基准；空 = 自动（同模型优先自录，没有用 hlwy 内置）。
+    const [hlwyBaselineId, setHlwyBaselineId] = useState('');
+    const [hlwySamples, setHlwySamples] = useState<HlwySampleCount>(100);
+    const [hlwyPanelOpen, setHlwyPanelOpen] = useState(false);
+    // 「再跑一轮」填回去的那个渠道 id：渠道被删以后，靠它把「现在选的已经不是那个渠道」说出口。
+    const [rerunChannelId, setRerunChannelId] = useState<number | null>(null);
+    // 换基准重算的结果：只在内存里预览，不覆盖存下来的原报告。
+    const [recompare, setRecompare] = useState<{ baselineId: string; report: Record<string, unknown> } | null>(null);
+    // 放到后台跑：检测本来就在服务器队列里跑，关页面不会停。不勾 = 提交后直接跳到「任务」看着它跑。
+    const [background, setBackground] = useState(true);
+    // 从「最近检测」点「报告」：跳到任务页并展开那一条。
+    const [focusJobId, setFocusJobId] = useState<number | null>(null);
+    const [submitting, setSubmitting] = useState(false);
+    // 当前正在看的结果 id。用来丢掉「换了报告以后才回来」的重算响应。
+    const reportResultIdRef = useRef<number | null>(null);
+    const channel = channels.find((item) => item.id === channelId) ?? channels[0];
+    const models = useMemo(
+        () => (channel ? getSelectedChannelModels(channel) : []),
+        [channel],
+    );
+    // 真正要测的模型：选了的里面还在这个渠道上的；一个没选就测第一个。
+    const targetModels = useMemo(() => {
+        const picked = modelNames.filter((name) => models.includes(name));
+        if (picked.length > 0) return picked;
+        return models[0] ? [models[0]] : [];
+    }, [modelNames, models]);
+    const activeModel = targetModels[0] ?? '';
+
+    useEffect(() => {
+        if (!channel) return;
+        if (channelId !== channel.id) setChannelId(channel.id);
+    }, [channel, channelId]);
+    // 从渠道页芯片点过来：自动打开任务页。
+    useEffect(() => {
+        try {
+            const store = typeof window !== 'undefined' ? window.sessionStorage : null;
+            const job = store?.getItem('octopus.audit.openJob');
+            if (!job) return;
+            store?.removeItem('octopus.audit.openJob');
+            store?.removeItem('octopus.audit.openResult');
+            const id = Number(job);
+            if (Number.isInteger(id) && id > 0) setFocusJobId(id);
+            setTab('tasks');
+            setPageState('idle');
+        } catch {
+            // 测试环境可能没有 sessionStorage。
+        }
+    }, []);
+
+    // 每个模型各自的计划（零请求）：多选时「约 N 次」按各自的计划加起来。
+    const planQueries = useAuditPlans(channel?.id ?? 0, targetModels, !!channel);
+    const planOf = (name: string) => planQueries[targetModels.indexOf(name)]?.data;
+
+    /** 某一档要跑的检查项：quick=连通+差分，full 再加指纹，custom 只从这三项里选。 */
+    const idsFor = (which: AuditPreset): AuditProbeId[] => {
+        if (which === 'quick') return [...QUICK_IDS];
+        if (which === 'full') return [...FULL_IDS];
+        const picked = ACTIVE_PROBE_IDS.filter((id) => id !== 'liveness' && selected.includes(id));
+        // 连通每次都带上：先确认通了，后面「没跑成」才说得清是谁的问题。
+        // 只勾了数字习惯（独立模式）时这里为空：不发空 probes 的主动检测单。
+        return picked.length > 0 ? ['liveness', ...picked] : [];
+    };
+    const quickReq = totalRequests(targetModels, planOf, () => idsFor('quick'));
+    const fullReq = totalRequests(targetModels, planOf, () => idsFor('full'));
+    const probeReq = totalRequests(targetModels, planOf, () => idsFor('custom'));
+    const quickCount = idsFor('quick').length;
+    const fullCount = idsFor('full').length;
+    /** 自定义列表里每一行的请求数（按第一个模型的计划）。 */
+    const rowReq = (ids: readonly AuditProbeId[]) => requestsFor(planOf(activeModel), ids);
+
+    /* ---------------- 数字习惯（hlwy 基准对照） ---------------- */
+    const hlwyOn = preset === 'custom' && hlwyChecked;
+    const { data: hlwyCatalog } = useHlwyBaselines();
+    const enqueueHlwy = useEnqueueHlwyCompare();
+    const recompareHlwy = useRecompareHlwy();
+    const saveHlwyBaseline = useSaveHlwyBaselineFromResult();
+    const { data: hlwySettings } = useSettingList();
+    const hlwyFlagEnabled = settingBool(
+        hlwySettings?.find((item) => item.key === 'model_audit_hlwy_enabled')?.value,
+        false,
+    );
+    const catalogEntries = hlwyCatalog?.baselines ?? [];
+    const autoBaseline = autoBaselineFor(activeModel, catalogEntries);
+    // 计划和按钮看的是「第一个模型这一单」用哪份基准；多选时每个模型各自自动挑。
+    const effectiveBaselineId = hlwyBaselineId || autoBaseline?.id || '';
+    const hlwyPlanQuery = useHlwyPlan({
+        channelId: channel?.id ?? 0,
+        model: activeModel,
+        samples: hlwySamples,
+        baselineId: effectiveBaselineId,
+        // 没勾数字习惯就不读：读一份不用的计划也是白多一次往返。
+        enabled: hlwyOn,
+    });
+    const hlwyPlan = hlwyPlanQuery.data ?? null;
+    const hlwyPlanError = hlwyPlanQuery.error
+        ? hlwyPlanQuery.error instanceof Error
+            ? hlwyPlanQuery.error.message
+            : String(hlwyPlanQuery.error)
+        : '';
+    const hlwySelectedEntry = catalogEntries.find((entry) => entry.id === effectiveBaselineId) ?? null;
+    // 「再跑一轮」把上一轮的渠道填回来，但那个渠道可能已经被删掉了：不悄悄换一个渠道花钱。
+    const rerunChannelMissing =
+        rerunChannelId !== null && channels.length > 0 && !channels.some((item) => item.id === rerunChannelId);
+    const rerunChannelMissingReason = rerunChannelMissing
+        ? `上一轮用的渠道（#${rerunChannelId}）已经不在渠道列表里了，请重新选一个渠道再提交`
+        : '';
+    const hlwyStart = hlwyStartState({
+        hasTarget: !!channel && !!activeModel,
+        channelMissing: rerunChannelMissingReason,
+        baselineId: effectiveBaselineId,
+        baselineUnavailable: hlwySelectedEntry?.unavailable === true,
+        flagEnabled: hlwyFlagEnabled,
+        plan: hlwyPlan,
+        planError: hlwyPlanError,
+        planLoading: hlwyPlanQuery.isLoading === true,
+        pending: enqueueHlwy.isPending,
+    });
+    // 数字习惯每个模型一单，最多 hlwyPlan.max_calls 次（没读到计划就按采样次数估）。
+    const hlwyReq = hlwyOn ? (hlwyPlan?.max_calls ?? hlwySamples) * targetModels.length : 0;
+    const customReq = probeReq + hlwyReq;
+    const totalReq = preset === 'quick' ? quickReq : preset === 'full' ? fullReq : customReq;
+    const probeGroups = groupModelsByProbes(targetModels, () => idsFor(preset));
+    const nothingToRun = probeGroups.length === 0 && !hlwyOn;
+    const startDisabled =
+        submitting || enqueueAudit.isPending || !channel || targetModels.length === 0 || nothingToRun || (hlwyOn && hlwyStart.disabled) || !!rerunChannelMissingReason;
+    const startReason = !channel
+        ? '先选渠道'
+        : rerunChannelMissingReason
+          ? rerunChannelMissingReason
+          : nothingToRun
+            ? '至少勾一项检查'
+            : hlwyOn && hlwyStart.disabled
+              ? hlwyStart.reason
+              : '';
+
+    return { t, channelsData, isLoading, enqueueAudit, allJobs, activeJobCount, budget, channelFilter, setChannelFilter, channels, enabledChannels, visibleChannels, tab, setTab, channelId, setChannelId, modelNames, setModelNames, preset, setPreset, selected, setSelected, pageState, setPageState, report, setReport, errorText, openRow, setOpenRow, hlwyChecked, setHlwyChecked, hlwyBaselineId, setHlwyBaselineId, hlwySamples, setHlwySamples, hlwyPanelOpen, setHlwyPanelOpen, rerunChannelId, setRerunChannelId, recompare, setRecompare, background, setBackground, focusJobId, setFocusJobId, submitting, setSubmitting, reportResultIdRef, channel, models, targetModels, activeModel, planQueries, planOf, idsFor, quickReq, fullReq, probeReq, quickCount, fullCount, rowReq, hlwyOn, hlwyCatalog, enqueueHlwy, recompareHlwy, saveHlwyBaseline, hlwySettings, hlwyFlagEnabled, catalogEntries, autoBaseline, effectiveBaselineId, hlwyPlanQuery, hlwyPlan, hlwyPlanError, hlwySelectedEntry, rerunChannelMissing, rerunChannelMissingReason, hlwyStart, hlwyReq, customReq, totalReq, probeGroups, nothingToRun, startDisabled, startReason };
+}

@@ -1,0 +1,59 @@
+// Package logs provides scoped log administration without HTTP or stream ownership.
+package logs
+
+import (
+	"context"
+
+	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/octopus/internal/op"
+)
+
+func List(ctx context.Context, startTime, endTime *int, page, pageSize int, scope model.RelayLogScope, isAdmin bool) (any, error) {
+	rows, err := op.RelayLogList(ctx, startTime, endTime, page, pageSize, &scope)
+	if err != nil {
+		return nil, err
+	}
+	if !isAdmin {
+		summaries := make([]model.RelayLogUserSummary, 0, len(rows))
+		for _, row := range rows {
+			summaries = append(summaries, op.RelayLogUserSummary(row))
+		}
+		return summaries, nil
+	}
+	return rows, nil
+}
+
+func Count(ctx context.Context, startTime, endTime *int, scope *model.RelayLogScope) (model.RelayLogSeverityCounts, error) {
+	return op.RelayLogSeverityCounts(ctx, startTime, endTime, scope)
+}
+
+func Detail(ctx context.Context, id int64, scope *model.RelayLogScope, isAdmin bool) (any, error) {
+	item, err := op.RelayLogGetByID(ctx, id, scope)
+	if err != nil {
+		return nil, err
+	}
+	if !isAdmin {
+		return op.RelayLogUserSummary(*item), nil
+	}
+	return item, nil
+}
+
+func Clear(ctx context.Context, scope *model.RelayLogScope) error {
+	return op.RelayLogClear(ctx, scope)
+}
+
+func Storage(ctx context.Context, scope *model.RelayLogScope) (model.RelayLogStorage, error) {
+	return op.RelayLogStorageInfo(ctx, scope)
+}
+
+func Cleanup(ctx context.Context) (op.RelayLogCleanupResult, error) {
+	return op.RelayLogCleanupNow(ctx)
+}
+
+func QueueHealth() (op.RelayLogQueueHealth, error) {
+	return op.RelayLogQueueHealthGet()
+}
+
+func Diagnostics(ctx context.Context, opts op.RelayLogDiagnosticsOptions) (op.RelayLogDiagnosticsReport, error) {
+	return op.RelayLogDiagnostics(ctx, opts)
+}
