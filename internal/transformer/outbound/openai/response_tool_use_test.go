@@ -610,3 +610,84 @@ func TestConvertResponsesUsagePreservesTokenDetails(t *testing.T) {
 		t.Fatalf("expected completion token details to round-trip, got %#v", got.CompletionTokensDetails)
 	}
 }
+
+func TestConvertToResponsesRequestToolStrictDefaults(t *testing.T) {
+	const schema = `{"properties":{"params":{"properties":{},"required":[],"type":"object"},"toolId":{"type":"string"}},"required":["toolId","params"],"type":"object"}`
+	yes, no := true, false
+	for _, tc := range []struct {
+		name   string
+		format model.APIFormat
+		strict *bool
+		raw    bool
+		want   string
+	}{
+		{"chat omitted", model.APIFormatOpenAIChatCompletion, nil, false, "false"}, {"chat true", model.APIFormatOpenAIChatCompletion, &yes, false, "true"}, {"chat false", model.APIFormatOpenAIChatCompletion, &no, false, "false"},
+		{"responses omitted", model.APIFormatOpenAIResponse, nil, false, ""}, {"responses raw", model.APIFormatOpenAIResponse, nil, true, ""}, {"chat raw override", model.APIFormatOpenAIChatCompletion, nil, true, ""}, {"anthropic", model.APIFormatAnthropicMessage, nil, false, ""}, {"gemini", model.APIFormatGeminiContents, nil, false, ""}, {"unmarked", "", nil, false, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := &model.InternalLLMRequest{RawAPIFormat: tc.format, Tools: []model.Tool{{Type: "function", Function: model.Function{Name: "lookup", Parameters: json.RawMessage(schema), Strict: tc.strict}}}}
+			if tc.raw {
+				req.ResponsesToolsRaw = []json.RawMessage{json.RawMessage(`{"type":"function","name":"lookup","parameters":` + schema + `}`)}
+			}
+			b, err := json.Marshal(ConvertToResponsesRequest(req))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var wire struct {
+				Tools []map[string]json.RawMessage `json:"tools"`
+			}
+			if err := json.Unmarshal(b, &wire); err != nil || len(wire.Tools) != 1 {
+				t.Fatalf("tools: %s, %v", b, err)
+			}
+			if got := string(wire.Tools[0]["strict"]); got != tc.want {
+				t.Fatalf("strict = %q, want %q", got, tc.want)
+			}
+			if got := string(wire.Tools[0]["parameters"]); got != schema {
+				t.Fatalf("schema changed: %s", got)
+			}
+		})
+	}
+}
+
+func TestResponseOutboundStreamToolCallIndexStartsAtZero(t *testing.T) {
+	o := &ResponseOutbound{}
+	for _, step := range []struct {
+		event string
+		slot  int
+		id    string
+	}{
+		{`{"type":"response.output_item.added","output_index":0,"item":{"type":"reasoning"}}`, -1, ""},
+		{`{"type":"response.output_item.added","output_index":1,"item":{"type":"message"}}`, -1, ""},
+		{`{"type":"response.output_item.added","output_index":2,"item":{"type":"function_call","call_id":"a","name":"lookup"}}`, 0, "a"},
+		{`{"type":"response.output_item.added","output_index":3,"item":{"type":"function_call","call_id":"b","name":"lookup"}}`, 1, "b"},
+		{`{"type":"response.function_call_arguments.delta","output_index":3,"delta":"{"}`, 1, "b"},
+		{`{"type":"response.function_call_arguments.delta","output_index":2,"delta":"{"}`, 0, "a"},
+		{`{"type":"response.output_item.done","output_index":2,"item":{"type":"function_call","call_id":"a","name":"lookup","arguments":"{}"}}`, 0, "a"},
+		{`{"type":"response.completed","response":{"status":"completed","output":[{"type":"reasoning"},{"type":"message"},{"type":"function_call","call_id":"a","name":"lookup","arguments":"{}"},{"type":"function_call","call_id":"b","name":"lookup","arguments":"{}"}]}}`, 1, "b"},
+	} {
+		r, err := o.TransformStream(context.Background(), []byte(step.event))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if step.slot < 0 {
+			continue
+		}
+		if r == nil || len(r.Choices) != 1 || r.Choices[0].Delta == nil || len(r.Choices[0].Delta.ToolCalls) != 1 {
+			t.Fatalf("missing tool for %s: %#v", step.event, r)
+		}
+		tool := r.Choices[0].Delta.ToolCalls[0]
+		b, err := json.Marshal(tool)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var wire struct {
+			Index *int `json:"index"`
+		}
+		if err := json.Unmarshal(b, &wire); err != nil {
+			t.Fatal(err)
+		}
+		if wire.Index == nil || *wire.Index != step.slot || tool.ID != step.id {
+			t.Fatalf("%s: tool %s, want slot %d for %s", step.event, b, step.slot, step.id)
+		}
+	}
+}

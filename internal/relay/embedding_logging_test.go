@@ -1,16 +1,21 @@
 package relay
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/iotest"
 
+	"github.com/gin-gonic/gin"
 	dbmodel "github.com/zhizhishu/octopus/internal/model"
 	"github.com/zhizhishu/octopus/internal/op"
 	"github.com/zhizhishu/octopus/internal/transformer/inbound"
 	"github.com/zhizhishu/octopus/internal/transformer/outbound"
-	"github.com/gin-gonic/gin"
 )
 
 // 嵌入请求（非 CLI 流量）在 relay 主链路上必须与 chat 一样留下审计行。
@@ -277,4 +282,58 @@ func TestPreRoutingRelayLogWritesNoClientBytes(t *testing.T) {
 	savePreRoutingFailureRelayLog(ctx, c, inbound.InboundTypeOpenAIEmbedding, nil, preRoutingRequestUnparsable, dbmodel.RelayLogErrorCodeRequestUnparsable, http.StatusInternalServerError, "request body rejected before routing")
 	// c 为 nil 直接返回，不 panic。
 	savePreRoutingFailureRelayLog(ctx, nil, inbound.InboundTypeOpenAIEmbedding, nil, preRoutingRequestUnparsable, dbmodel.RelayLogErrorCodeRequestUnparsable, http.StatusInternalServerError, "request body rejected before routing")
+}
+
+func TestParseRequestUnparsableAuditRecordsSafeReason(t *testing.T) {
+	const prefix = "request body rejected before routing"
+	const private = "PRIVATE_PROMPT_SENTINEL_12345"
+	for _, tc := range []struct {
+		stage  string
+		err    error
+		suffix string
+	}{
+		{"read", &http.MaxBytesError{Limit: 128}, " (read): body too large"}, {"read", context.Canceled, " (read): context canceled"}, {"read", context.DeadlineExceeded, " (read): deadline exceeded"}, {"read", errors.New(private), " (read): body read failed"}, {"parse", &json.UnmarshalTypeError{Field: private}, " (parse): invalid JSON field type"}, {"parse", errors.New(private), " (parse): inbound request decode failed"},
+	} {
+		if got := formatPreRoutingUnparsableError(tc.stage, tc.err); got != prefix+tc.suffix {
+			t.Fatalf("unexpected audit label: %q", got)
+		}
+	}
+	gin.SetMode(gin.TestMode)
+	for _, tc := range []struct {
+		name   string
+		body   io.Reader
+		suffix string
+	}{
+		{"read", iotest.ErrReader(io.ErrUnexpectedEOF), " (read): unexpected EOF"}, {"parse", strings.NewReader(`{"PRIVATE_PROMPT_SENTINEL_12345":`), " (parse): invalid JSON"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := setupRelayErrorDB(t)
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", tc.body)
+			_, _, err := parseRequest(inbound.InboundTypeOpenAIChat, c)
+			if err == nil || rec.Code != http.StatusInternalServerError {
+				t.Fatalf("parseRequest: err=%v status=%d", err, rec.Code)
+			}
+			logs, err := op.RelayLogList(ctx, nil, nil, 1, 50, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			found := false
+			for _, l := range logs {
+				if l.ErrorCode != dbmodel.RelayLogErrorCodeRequestUnparsable {
+					continue
+				}
+				if strings.Contains(l.Error, private) {
+					t.Fatal("audit contains request content")
+				}
+				if l.Error == prefix+tc.suffix && l.ErrorStatus == http.StatusInternalServerError {
+					found = true
+				}
+			}
+			if !found {
+				t.Errorf("missing audit reason %q", tc.suffix)
+			}
+		})
+	}
 }

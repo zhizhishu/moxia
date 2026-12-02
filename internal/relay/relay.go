@@ -1549,6 +1549,45 @@ func isRetryableResponsesStreamRejection(err error) bool {
 // (vercel AI Gateway) 413 after the proxy already paid the parse/memory cost.
 const maxClientRequestBodyBytes = 128 << 20
 
+// Use fixed audit categories: arbitrary decoder errors may contain private input.
+func formatPreRoutingUnparsableError(stage string, err error) string {
+	const prefix = "request body rejected before routing"
+	if err == nil {
+		return prefix
+	}
+	switch stage {
+	case "read":
+		var maxErr *http.MaxBytesError
+		switch {
+		case errors.As(err, &maxErr):
+			return prefix + " (read): body too large"
+		case errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, io.EOF):
+			return prefix + " (read): unexpected EOF"
+		case errors.Is(err, context.Canceled):
+			return prefix + " (read): context canceled"
+		case errors.Is(err, context.DeadlineExceeded):
+			return prefix + " (read): deadline exceeded"
+		default:
+			return prefix + " (read): body read failed"
+		}
+	case "parse":
+		var syntaxErr *json.SyntaxError
+		var typeErr *json.UnmarshalTypeError
+		switch {
+		case errors.As(err, &syntaxErr):
+			return prefix + " (parse): invalid JSON"
+		case errors.As(err, &typeErr):
+			return prefix + " (parse): invalid JSON field type"
+		case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+			return prefix + " (parse): empty or truncated JSON"
+		default:
+			return prefix + " (parse): inbound request decode failed"
+		}
+	default:
+		return prefix
+	}
+}
+
 // parseRequest 解析并验证入站请求
 func parseRequest(inboundType inbound.InboundType, c *gin.Context) (*model.InternalLLMRequest, model.Inbound, error) {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxClientRequestBodyBytes)
@@ -1559,11 +1598,11 @@ func parseRequest(inboundType inbound.InboundType, c *gin.Context) (*model.Inter
 			resp.Error(c, http.StatusRequestEntityTooLarge, "request body too large")
 			// 静默窗口补审计：此前这里只写响应不落库（嵌入这类非 CLI 流量尤其容易
 			// 被当成"网关没统计"）。只落库、不碰 c.Writer，响应字节不变。
-			savePreRoutingFailureRelayLog(c.Request.Context(), c, inboundType, nil, preRoutingRequestUnparsable, dbmodel.RelayLogErrorCodeRequestUnparsable, http.StatusRequestEntityTooLarge, "request body rejected before routing")
+			savePreRoutingFailureRelayLog(c.Request.Context(), c, inboundType, nil, preRoutingRequestUnparsable, dbmodel.RelayLogErrorCodeRequestUnparsable, http.StatusRequestEntityTooLarge, formatPreRoutingUnparsableError("read", err))
 			return nil, nil, err
 		}
 		resp.Error(c, http.StatusInternalServerError, err.Error())
-		savePreRoutingFailureRelayLog(c.Request.Context(), c, inboundType, nil, preRoutingRequestUnparsable, dbmodel.RelayLogErrorCodeRequestUnparsable, http.StatusInternalServerError, "request body rejected before routing")
+		savePreRoutingFailureRelayLog(c.Request.Context(), c, inboundType, nil, preRoutingRequestUnparsable, dbmodel.RelayLogErrorCodeRequestUnparsable, http.StatusInternalServerError, formatPreRoutingUnparsableError("read", err))
 		return nil, nil, err
 	}
 
@@ -1575,7 +1614,7 @@ func parseRequest(inboundType inbound.InboundType, c *gin.Context) (*model.Inter
 	if err != nil {
 		resp.Error(c, http.StatusInternalServerError, err.Error())
 		// 同上：入站转换失败（含 JSON 解析失败）此前不落库。
-		savePreRoutingFailureRelayLog(c.Request.Context(), c, inboundType, nil, preRoutingRequestUnparsable, dbmodel.RelayLogErrorCodeRequestUnparsable, http.StatusInternalServerError, "request body rejected before routing")
+		savePreRoutingFailureRelayLog(c.Request.Context(), c, inboundType, nil, preRoutingRequestUnparsable, dbmodel.RelayLogErrorCodeRequestUnparsable, http.StatusInternalServerError, formatPreRoutingUnparsableError("parse", err))
 		return nil, nil, err
 	}
 
