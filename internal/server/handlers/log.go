@@ -71,6 +71,7 @@ func init() {
 	router.NewGroupRouter("/api/v1/log").
 		Use(middleware.Auth()).
 		Use(middleware.AdminOnly()).
+		AddRoute(router.NewRoute("/diagnostics", http.MethodGet).Handle(getLogDiagnostics)).
 		AddRoute(
 			router.NewRoute("/health", http.MethodGet).
 				Handle(getLogQueueHealth),
@@ -471,6 +472,60 @@ func getLogQueueHealth(c *gin.Context) {
 		return
 	}
 	resp.Success(c, health)
+}
+
+// getLogDiagnostics only reads operational metadata; it does not flush pending logs.
+func getLogDiagnostics(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	opts := op.RelayLogDiagnosticsOptions{Endpoint: strings.TrimSpace(c.Query("endpoint")), Model: strings.TrimSpace(c.Query("model")), HideModelTest: hideModelTestFromQuery(c)}
+	if s := strings.TrimSpace(c.Query("provider")); s != "" {
+		opts.Provider = providerFromQuery(c)
+		if opts.Provider == "" {
+			opts.Provider = "__unknown_rejected__"
+		}
+	}
+	q := c.Request.URL.Query()
+	if q.Has("start_time") || q.Has("end_time") {
+		start, end, err := parseLogTimeRange(c)
+		if q.Has("hours") || err != nil || start == nil || end == nil || *start <= 0 || *end < *start || int64(*end)-int64(*start) > int64(op.RelayLogDiagnosticsMaxWindow/time.Second) {
+			resp.Error(c, http.StatusBadRequest, "provide a positive start_time and end_time within 30 days, without hours")
+			return
+		}
+		opts.StartTime, opts.EndTime = int64(*start), int64(*end)
+	} else {
+		hours := op.RelayLogDiagnosticsDefaultHours
+		if q.Has("hours") {
+			var err error
+			hours, err = strconv.Atoi(q.Get("hours"))
+			if err != nil || hours < 1 || hours > int(op.RelayLogDiagnosticsMaxWindow/time.Hour) {
+				resp.Error(c, http.StatusBadRequest, "hours must be between 1 and 720")
+				return
+			}
+		}
+		opts.EndTime = time.Now().Unix()
+		opts.StartTime = opts.EndTime - int64(hours)*3600
+	}
+	for _, f := range []struct {
+		name string
+		dst  *int
+	}{{"user_id", &opts.UserID}, {"api_key_id", &opts.APIKeyID}, {"channel_id", &opts.ChannelID}, {"limit", &opts.Limit}} {
+		if !q.Has(f.name) {
+			continue
+		}
+		n, err := strconv.Atoi(q.Get(f.name))
+		if err != nil || n < 1 {
+			resp.Error(c, http.StatusBadRequest, f.name+" must be a positive integer")
+			return
+		}
+		*f.dst = n
+	}
+	opts.Limit = min(opts.Limit, op.RelayLogDiagnosticsMaxLimit)
+	report, err := op.RelayLogDiagnostics(c.Request.Context(), opts)
+	if err != nil {
+		resp.Error(c, http.StatusInternalServerError, "log diagnostics unavailable")
+		return
+	}
+	resp.Success(c, report)
 }
 
 func getStreamToken(c *gin.Context) {

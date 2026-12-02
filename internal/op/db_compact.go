@@ -58,11 +58,14 @@ type DBCompactInfo struct {
 
 // DBCompactResult 是一次手动压缩的结果。
 type DBCompactResult struct {
-	BeforeBytes int64  `json:"before_bytes"`
-	AfterBytes  int64  `json:"after_bytes"`
-	FreedBytes  int64  `json:"freed_bytes"`
-	DurationMs  int64  `json:"duration_ms"`
-	Mode        string `json:"mode"` // incremental | full
+	BeforeBytes        int64  `json:"before_bytes"`
+	AfterBytes         int64  `json:"after_bytes"`
+	FreedBytes         int64  `json:"freed_bytes"`
+	DurationMs         int64  `json:"duration_ms"`
+	Mode               string `json:"mode"` // incremental | full
+	ReclaimedPages     int64  `json:"reclaimed_pages,omitempty"`
+	RemainingFreeBytes int64  `json:"remaining_free_bytes,omitempty"`
+	Partial            bool   `json:"partial,omitempty"`
 	// CheckpointStatus describes WAL release independently of completed vacuum work.
 	CheckpointStatus    string `json:"checkpoint_status"` // truncated | not_needed | busy | skipped | error
 	CheckpointErrorCode string `json:"checkpoint_error_code,omitempty"`
@@ -236,7 +239,7 @@ func DBCompactNow(ctx context.Context) (DBCompactResult, error) {
 	if !before.StatsValid {
 		return DBCompactResult{}, errors.New("database size unavailable: " + before.ErrorCode)
 	}
-	mode, err := sqliteVacuumLocked(ctx)
+	mode, inc, err := sqliteVacuumLockedWithOpts(ctx, manualIncrementalVacuumOptions())
 	if err != nil {
 		return DBCompactResult{}, err
 	}
@@ -248,16 +251,21 @@ func DBCompactNow(ctx context.Context) (DBCompactResult, error) {
 		logSQLiteWALCheckpoint("compact", checkpoint)
 	}
 	// 自动回收的冷却期也从这里重新计时：刚手动压过，没必要几分钟后又自动重排一次。
-	relayLogLastReclaimUnix.Store(time.Now().Unix())
-
+	partial := mode == "incremental" && inc.partial()
+	recordReclaimCooldown(partial)
 	after := DBCompactInfoGet(ctx)
 	result := DBCompactResult{
-		BeforeBytes: before.FileBytes,
-		AfterBytes:  after.FileBytes,
-		DurationMs:  time.Since(start).Milliseconds(),
-		Mode:        mode,
-		StatsValid:  after.StatsValid,
-		ErrorCode:   after.ErrorCode,
+		ReclaimedPages: inc.ReclaimedPages,
+		Partial:        partial,
+		BeforeBytes:    before.FileBytes,
+		AfterBytes:     after.FileBytes,
+		DurationMs:     time.Since(start).Milliseconds(),
+		Mode:           mode,
+		StatsValid:     after.StatsValid,
+		ErrorCode:      after.ErrorCode,
+	}
+	if after.StatsValid {
+		result.RemainingFreeBytes = after.FreeBytes
 	}
 	switch {
 	case checkpointErr != nil:

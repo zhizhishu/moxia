@@ -658,37 +658,167 @@ func relayLogStorageInfoBounded(ctx context.Context, scope *model.RelayLogScope)
 //
 // 返回 (回收页数, needsFullVacuum, error)。
 func relayLogIncrementalVacuum(ctx context.Context, maxPages int64) (int64, bool, error) {
+	opts := autoIncrementalVacuumOptions()
+	opts.MaxPages, opts.MaxDuration = maxPages, 0
+	r, err := relayLogIncrementalVacuumBatched(ctx, opts)
+	return r.ReclaimedPages, r.NeedsFull, err
+}
+
+var (
+	incrementalVacuumChunkPages           int64 = 2048
+	incrementalVacuumBatchPause                 = 25 * time.Millisecond
+	incrementalVacuumCheckpointEveryPages int64 = 16384
+	incrementalVacuumAutoMaxPages         int64 = 131072
+	incrementalVacuumAutoMaxDuration            = 30 * time.Second
+	incrementalVacuumManualMaxPages       int64 = 524288
+	incrementalVacuumManualMaxDuration          = 2 * time.Minute
+	relayLogReclaimPartialCooldown              = 5 * time.Minute
+	relayLogReclaimShortCooldown          atomic.Bool
+)
+
+type incrementalVacuumOptions struct {
+	ChunkPages, MaxPages, CheckpointEveryPages int64
+	BatchPause, MaxDuration                    time.Duration
+}
+
+type incrementalVacuumResult struct {
+	Mode                                                string
+	InitialFree, RemainingFree, ReclaimedPages, Batches int64
+	NeedsFull, HitBudget, StoppedBusy, StoppedCancel    bool
+}
+
+func autoIncrementalVacuumOptions() incrementalVacuumOptions {
+	return incrementalVacuumOptions{ChunkPages: incrementalVacuumChunkPages, BatchPause: incrementalVacuumBatchPause,
+		CheckpointEveryPages: incrementalVacuumCheckpointEveryPages, MaxPages: incrementalVacuumAutoMaxPages, MaxDuration: incrementalVacuumAutoMaxDuration}
+}
+
+func manualIncrementalVacuumOptions() incrementalVacuumOptions {
+	opts := autoIncrementalVacuumOptions()
+	opts.MaxPages, opts.MaxDuration = incrementalVacuumManualMaxPages, incrementalVacuumManualMaxDuration
+	return opts
+}
+
+func (r incrementalVacuumResult) partial() bool {
+	return !r.NeedsFull && (r.HitBudget || r.StoppedBusy || r.RemainingFree > 0)
+}
+
+func relayLogIncrementalVacuumBatched(parent context.Context, opts incrementalVacuumOptions) (res incrementalVacuumResult, err error) {
+	ctx := parent
+	if opts.MaxDuration > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(parent, opts.MaxDuration)
+		defer cancel()
+	}
+	// Distinguish an operator cancellation from our own maintenance budget,
+	// including timeout while waiting for a connection during the first probe.
+	defer func() {
+		if parent.Err() != nil {
+			res.StoppedCancel = true
+			err = parent.Err()
+			return
+		}
+		if ctx.Err() != nil {
+			res.NeedsFull, res.StoppedCancel, res.HitBudget = false, false, true
+			res.Mode, err = "incremental", nil
+		}
+	}()
+	if err := ctx.Err(); err != nil {
+		res.StoppedCancel = true
+		return res, err
+	}
+	conn := db.GetDB().WithContext(ctx)
 	var mode int64
-	if err := db.GetDB().WithContext(ctx).Raw("PRAGMA auto_vacuum").Row().Scan(&mode); err != nil {
-		return 0, false, err
+	if err := conn.Raw("PRAGMA auto_vacuum").Row().Scan(&mode); err != nil {
+		return res, err
 	}
-	if mode != 2 { // 0=none, 1=full, 2=incremental
-		return 0, true, nil
+	if mode != 2 {
+		res.NeedsFull = true
+		return res, nil
 	}
+	res.Mode = "incremental"
+	if err := conn.Raw("PRAGMA freelist_count").Row().Scan(&res.InitialFree); err != nil {
+		return res, err
+	}
+	res.RemainingFree = res.InitialFree
+	chunk := opts.ChunkPages
+	if chunk <= 0 {
+		chunk = incrementalVacuumChunkPages
+	}
+	var charged, sinceCheckpoint int64
+	for res.RemainingFree > 0 {
+		if err := ctx.Err(); err != nil {
+			res.StoppedCancel = true
+			return res, err
+		}
+		n := min(chunk, res.RemainingFree)
+		if opts.MaxPages > 0 {
+			n = min(n, opts.MaxPages-charged)
+		}
+		charged += n
+		sinceCheckpoint += n
+		// SQLite PRAGMAs do not accept placeholders; n is bounded and numeric.
+		if err := sqliteIncrementalVacuumBatch(conn, n); err != nil {
+			if isSQLiteBusyErr(err) && res.ReclaimedPages > 0 {
+				res.StoppedBusy = true
+				break
+			}
+			return res, err
+		}
+		var after int64
+		if err := conn.Raw("PRAGMA freelist_count").Row().Scan(&after); err != nil {
+			if isSQLiteBusyErr(err) && res.ReclaimedPages > 0 {
+				res.StoppedBusy = true
+				break
+			}
+			return res, err
+		}
+		moved := res.RemainingFree - after
+		res.Batches++
+		res.RemainingFree = after
+		if moved <= 0 {
+			break
+		}
+		// Concurrent writers can consume free pages too; never credit more than requested.
+		moved = min(moved, n)
+		res.ReclaimedPages += moved
+		if after == 0 {
+			break
+		}
+		if opts.MaxPages > 0 && charged >= opts.MaxPages {
+			res.HitBudget = true
+			break
+		}
+		if opts.CheckpointEveryPages > 0 && sinceCheckpoint >= opts.CheckpointEveryPages {
+			if err := sqliteWALCheckpointPassive(ctx); err != nil {
+				log.Debugf("incremental vacuum passive checkpoint: %v", err)
+			}
+			sinceCheckpoint = 0
+		}
+		if pause := opts.BatchPause; pause > 0 {
+			timer := time.NewTimer(pause)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				res.StoppedCancel = true
+				return res, ctx.Err()
+			case <-timer.C:
+			}
+		}
+	}
+	return res, nil
+}
 
-	var free int64
-	if err := db.GetDB().WithContext(ctx).Raw("PRAGMA freelist_count").Row().Scan(&free); err != nil {
-		return 0, false, err
+// SQLite emits a result step for each moved page. Step all the way to DONE;
+// driver Exec implementations need not drain result-producing PRAGMAs.
+func sqliteIncrementalVacuumBatch(conn *gorm.DB, pages int64) error {
+	rows, err := conn.Raw(fmt.Sprintf("PRAGMA incremental_vacuum(%d)", pages)).Rows()
+	if err != nil {
+		return err
 	}
-	if free <= 0 {
-		return 0, false, nil
+	defer rows.Close()
+	for rows.Next() { /* drain without retaining any result */
 	}
-	if maxPages <= 0 || maxPages > free {
-		maxPages = free
-	}
-
-	// 参数化 PRAGMA 不被支持，这里 maxPages 已经过范围钳制，且是 int64，
-	// 拼进语句不存在注入面。
-	if err := db.GetDB().WithContext(ctx).
-		Exec(fmt.Sprintf("PRAGMA incremental_vacuum(%d)", maxPages)).Error; err != nil {
-		return 0, false, err
-	}
-
-	var remain int64
-	if err := db.GetDB().WithContext(ctx).Raw("PRAGMA freelist_count").Row().Scan(&remain); err != nil {
-		return 0, false, err
-	}
-	return free - remain, false, nil
+	return rows.Err()
 }
 
 // relayLogVacuum 在删除后把空间真正还给文件系统。
@@ -702,14 +832,18 @@ func relayLogIncrementalVacuum(ctx context.Context, maxPages int64) (int64, bool
 // VACUUM 会重建整个数据库文件，期间需要约等于当前库大小的临时空间。
 // 因此只在**确实删掉了行**之后调用，且失败不影响清理本身(空间没还回去而已)。
 func relayLogVacuum(ctx context.Context) error {
-	// 与管理员手动「压缩数据库」共用一把锁（见 db_compact.go）：两路 VACUUM 叠在一起
-	// 只会让第二路卡在写锁上，直接跳过，下一轮再试。
+	_, _, err := relayLogVacuumDetailed(ctx, autoIncrementalVacuumOptions())
+	return err
+}
+
+func relayLogVacuumDetailed(ctx context.Context, opts incrementalVacuumOptions) (string, incrementalVacuumResult, error) {
 	if !dbVacuumMu.TryLock() {
-		return ErrDBCompactBusy
+		return "", incrementalVacuumResult{}, ErrDBCompactBusy
 	}
 	defer dbVacuumMu.Unlock()
-	if _, err := sqliteVacuumLocked(ctx); err != nil {
-		return err
+	mode, inc, err := sqliteVacuumLockedWithOpts(ctx, opts)
+	if err != nil {
+		return mode, inc, err
 	}
 	// 回收/VACUUM 写下的页都在 -wal 里，-wal 不会自己变小。趁还持有 dbVacuumMu 顺手截一次：
 	// 先 PASSIVE、全部搬完才用 200ms 预算试 TRUNCATE，忙就放弃（见 db_wal_checkpoint.go），
@@ -719,24 +853,25 @@ func relayLogVacuum(ctx context.Context) error {
 	} else {
 		logSQLiteWALCheckpoint("after vacuum", res)
 	}
-	return nil
+	return mode, inc, nil
 }
 
-// sqliteVacuumLocked 是 relayLogVacuum 的本体，调用方必须已持有 dbVacuumMu。
-// 返回实际走的路径："incremental" 或 "full"。
+// Caller must hold dbVacuumMu throughout vacuum and its final WAL checkpoint.
 func sqliteVacuumLocked(ctx context.Context) (string, error) {
-	// 先试增量：库已是 incremental 模式时，这一步只花几十毫秒。
-	pages, needsFull, err := relayLogIncrementalVacuum(ctx, 0)
-	if err != nil {
-		return "", err
-	}
-	if !needsFull {
-		if pages > 0 {
-			log.Debugf("relay log incremental vacuum reclaimed %d pages", pages)
-		}
-		return "incremental", nil
-	}
+	mode, _, err := sqliteVacuumLockedWithOpts(ctx, autoIncrementalVacuumOptions())
+	return mode, err
+}
 
+func sqliteVacuumLockedWithOpts(ctx context.Context, opts incrementalVacuumOptions) (string, incrementalVacuumResult, error) {
+	inc, err := relayLogIncrementalVacuumBatched(ctx, opts)
+	if err != nil || !inc.NeedsFull {
+		return inc.Mode, inc, err
+	}
+	mode, err := sqliteFullVacuumLocked(ctx)
+	return mode, inc, err
+}
+
+func sqliteFullVacuumLocked(ctx context.Context) (string, error) {
 	safe, reason := relayLogVacuumSafe(ctx)
 	if !safe {
 		return "", errors.New(reason)
@@ -854,6 +989,7 @@ type RelayLogCleanupResult struct {
 	AfterBytes  int64 `json:"after_bytes"`
 	FreedBytes  int64 `json:"freed_bytes"`
 	Vacuumed    bool  `json:"vacuumed"`
+	Partial     bool  `json:"partial,omitempty"`
 	// Note 用中性措辞说明"删了行不等于文件立刻变小"，避免用户以为没生效。
 	Note string `json:"note,omitempty"`
 }
@@ -892,13 +1028,7 @@ func RelayLogCleanupNow(ctx context.Context) (RelayLogCleanupResult, error) {
 		FreedBytes:  before - after,
 	}
 	if result.FreedBytes > 0 {
-		// 只有真删了行才 VACUUM：它要重建整个文件，白跑一次代价很高。
-		if vacuumErr := relayLogVacuum(ctx); vacuumErr != nil {
-			result.Note = "日志已按上限收缩，但回收磁盘空间失败(" + vacuumErr.Error() + ")，文件大小可能暂时不变。"
-		} else {
-			result.Vacuumed = true
-			result.Note = "日志已收缩，磁盘空间已回收。"
-		}
+		result.Note = "日志已按上限收缩。"
 	} else {
 		// 一行都没删，但库里可能仍躺着历史死空间（删日志只标空闲、不还文件）。
 		// 用户点"立即清理"就是想看到空间变小，所以这里也要尝试回收——
@@ -906,19 +1036,26 @@ func RelayLogCleanupNow(ctx context.Context) (RelayLogCleanupResult, error) {
 		result.Note = "当前占用未超过上限，未删除任何日志。"
 		// 手动触发同样服从开关：关掉自动回收的人，不该在点按钮时被静默回收。
 		enabled, _ := SettingGetBool(model.SettingKeyRelayLogReclaimEnabled)
-		due, free, total, reason := false, int64(0), int64(0), ""
+		var due bool
 		if enabled {
-			due, free, total, reason = relayLogReclaimDue(ctx, time.Now())
+			due, _, _, _ = relayLogReclaimDue(ctx, time.Now())
 		}
-		if due {
-			relayLogLastReclaimUnix.Store(time.Now().Unix())
-			if vacuumErr := relayLogVacuum(ctx); vacuumErr != nil {
-				result.Note += " 死空间回收失败(" + vacuumErr.Error() + ")。"
-			} else {
-				result.Vacuumed = true
-				result.Note += fmt.Sprintf(" 已回收历史死空间（空闲页 %d/%d，%s）。", free, total, reason)
-			}
+		if !due {
+			return result, nil
 		}
+	}
+	mode, inc, vacuumErr := relayLogVacuumDetailed(ctx, autoIncrementalVacuumOptions())
+	result.Partial = mode == "incremental" && inc.partial()
+	recordReclaimCooldown(result.Partial || isSQLiteBusyErr(vacuumErr) || errors.Is(vacuumErr, ErrDBCompactBusy))
+	switch {
+	case vacuumErr != nil:
+		result.Note += " 空间回收失败(" + vacuumErr.Error() + ")。"
+	case result.Partial:
+		result.Vacuumed = inc.ReclaimedPages > 0
+		result.Note += fmt.Sprintf(" 本次分批回收尚未完成，已确认回收 %d 页。", inc.ReclaimedPages)
+	default:
+		result.Vacuumed = true
+		result.Note += " 空间整理已完成。"
 	}
 	return result, nil
 }
@@ -973,6 +1110,14 @@ const relayLogReclaimCooldown = 6 * time.Hour
 // 用 atomic 而不是 mutex：这条只在清理任务里读写，但 relayLogVacuum 可能被
 // 管理页的"立即清理"并发调到，用原子操作避免为此引入一把锁。
 var relayLogLastReclaimUnix atomic.Int64
+var reclaimCooldownMu sync.Mutex
+
+func recordReclaimCooldown(short bool) {
+	reclaimCooldownMu.Lock()
+	defer reclaimCooldownMu.Unlock()
+	relayLogReclaimShortCooldown.Store(short)
+	relayLogLastReclaimUnix.Store(time.Now().Unix())
+}
 
 // relayLogReclaimDue 判断当前是否该回收死空间，并给出人话理由。
 //
@@ -984,9 +1129,19 @@ func relayLogReclaimDue(ctx context.Context, now time.Time) (bool, int64, int64,
 	// 这不是微优化：冷却期内去读 PRAGMA 是纯粹的无用功，更糟的是它要求数据库
 	// 一定可用。让"该不该回收"的答案依赖一个根本不需要的信息，会把一个纯策略
 	// 判断变成可能失败的操作。测试里正是因为顺序写反，冷却期用例直接撞了空库 panic。
+	reclaimCooldownMu.Lock()
+	stamp := relayLogLastReclaimUnix.Load()
+	short := relayLogReclaimShortCooldown.Load()
+	reclaimCooldownMu.Unlock()
 	last := time.Time{}
-	if v := relayLogLastReclaimUnix.Load(); v > 0 {
-		last = time.Unix(v, 0)
+	if stamp > 0 {
+		last = time.Unix(stamp, 0)
+	}
+	if !last.IsZero() && short {
+		if since := now.Sub(last); since < relayLogReclaimPartialCooldown {
+			return false, 0, 0, fmt.Sprintf("距上次分批回收仅 %s，短暂冷却期内(阈值 %s)", since.Truncate(time.Second), relayLogReclaimPartialCooldown)
+		}
+		last = time.Time{} // The short cooldown already elapsed; only thresholds remain.
 	}
 	if !last.IsZero() && now.Sub(last) < relayLogReclaimCooldown {
 		_, reason := relayLogReclaimDecision(0, 0, last, now)
@@ -1002,6 +1157,13 @@ func relayLogReclaimDue(ctx context.Context, now time.Time) (bool, int64, int64,
 	}
 
 	due, reason := relayLogReclaimDecision(free, total, last, now)
+	if short && !due {
+		reclaimCooldownMu.Lock()
+		if relayLogLastReclaimUnix.Load() == stamp {
+			relayLogReclaimShortCooldown.Store(false)
+		}
+		reclaimCooldownMu.Unlock()
+	}
 	return due, free, total, reason
 }
 
@@ -1065,16 +1227,19 @@ func RelayLogReclaimDeadSpace(ctx context.Context) error {
 
 	// 先记时间戳再动手：如果 VACUUM 把进程拖死/被 OOM 杀掉，重启后不会立刻又
 	// 扑上来重排一次。宁可晚 6 小时回收，也不要形成"重启→VACUUM→被杀"的死循环。
-	relayLogLastReclaimUnix.Store(now.Unix())
-
+	recordReclaimCooldown(false)
 	log.Infof("relay log dead-space reclaim starting: %s", reason)
 	start := time.Now()
-
-	if err := relayLogVacuum(ctx); err != nil {
-		// 磁盘不够是**预期**情况，不是故障；如实记下来但别刷 WARN。
-		log.Debugf("relay log dead-space reclaim failed after %s: %v", time.Since(start).Truncate(time.Second), err)
+	mode, inc, err := relayLogVacuumDetailed(ctx, autoIncrementalVacuumOptions())
+	if err != nil {
+		if isSQLiteBusyErr(err) || errors.Is(err, ErrDBCompactBusy) {
+			recordReclaimCooldown(true)
+		}
+		logVacuumFailure("relay log dead-space reclaim", err)
 		return nil
 	}
+	more := mode == "incremental" && inc.partial()
+	recordReclaimCooldown(more)
 
 	// 复核实际效果：不假装成功。这里读的是回收后的真实数字。
 	var afterFree int64
@@ -1084,7 +1249,19 @@ func RelayLogReclaimDeadSpace(ctx context.Context) error {
 		return nil
 	}
 
-	log.Infof("relay log dead-space reclaim finished in %s: free pages %d → %d (reclaimed ~%s)",
-		time.Since(start).Truncate(time.Second), free, afterFree, humanBytes((free-afterFree)*4096))
+	var pageSize int64
+	if err := db.GetDB().WithContext(ctx).Raw("PRAGMA page_size").Row().Scan(&pageSize); err != nil {
+		pageSize = 4096
+	}
+	log.Infof("relay log dead-space reclaim finished in %s: mode=%s batches=%d free pages %d → %d (reclaimed ~%s) retry_soon=%t",
+		time.Since(start).Truncate(time.Second), mode, inc.Batches, free, afterFree, humanBytes((free-afterFree)*pageSize), more)
 	return nil
+}
+
+func logVacuumFailure(action string, err error) {
+	if errors.Is(err, ErrDBCompactBusy) || strings.Contains(err.Error(), "磁盘可用空间不足") {
+		log.Debugf("%s skipped: %v", action, err)
+	} else {
+		log.Warnf("%s failed: %v", action, err)
+	}
 }

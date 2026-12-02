@@ -88,6 +88,12 @@ func sqliteWALCheckpoint(ctx context.Context, forceTruncate bool) (sqliteWALChec
 	return sqliteWALCheckpointLocked(ctx, forceTruncate)
 }
 
+// Between vacuum batches never request TRUNCATE or wait for readers.
+func sqliteWALCheckpointPassive(ctx context.Context) error {
+	var busy, frames, checkpointed int64
+	return db.GetDB().WithContext(ctx).Raw("PRAGMA wal_checkpoint(PASSIVE)").Row().Scan(&busy, &frames, &checkpointed)
+}
+
 // sqliteWALCheckpointLocked 是检查点本体，调用方必须已持有 dbVacuumMu（或确知没有 VACUUM 在跑）。
 func sqliteWALCheckpointLocked(ctx context.Context, forceTruncate bool) (res sqliteWALCheckpointResult, err error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
