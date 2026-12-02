@@ -1,0 +1,233 @@
+package archguard
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func TestRepositoryArchitecture(t *testing.T) {
+	root, err := repositoryRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	edges, sizes, err := scanSources(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	migrations, err := scanMigrations(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, check := range []struct {
+		name string
+		run  func() []string
+	}{
+		{"imports", func() []string { return checkImports(edges, legacyImportExceptions) }},
+		{"sizes", func() []string { return checkSizes(sizes, legacySizeCaps) }},
+		{"migrations", func() []string { return checkMigrations(migrations, legacyMigrationFiles) }},
+	} {
+		t.Run(check.name, func(t *testing.T) {
+			for _, issue := range check.run() {
+				t.Error(issue)
+			}
+		})
+	}
+}
+
+func TestForbiddenImportRules(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		source    string
+		target    string
+		forbidden bool
+	}{
+		{"cross admin private root", "admin/users/a.go", "admin/keys/internal", true},
+		{"cross admin private subtree", "admin/users/internal/deep/a.go", "admin/keys/internal/store", true},
+		{"same admin private", "admin/users/api/a.go", "admin/users/internal/store", false},
+		{"cross admin public", "admin/users/a.go", "admin/keys/api", false},
+		{"private segment exact", "admin/users/a.go", "admin/keys/internalish/store", false},
+		{"private segment position", "admin/users/a.go", "admin/keys/api/internal/store", false},
+		{"admin root relay private", "admin/a.go", "relay/internal/store", true},
+		{"admin relay private root", "admin/users/a.go", "relay/internal", true},
+		{"admin relay private subtree", "admin/users/api/a.go", "relay/internal/store", true},
+		{"admin relay public", "admin/users/a.go", "relay/requestaudit", false},
+		{"admin relay private boundary", "admin/users/a.go", "relay/internalish", false},
+		{"admin prefix boundary", "administrator/users/a.go", "relay/internal/store", false},
+		{"relay admin root", "relay/a.go", "admin", true},
+		{"relay subtree admin", "relay/sub/a.go", "admin/users/api", true},
+		{"relay target boundary", "relay/a.go", "administrator/users", false},
+		{"relay source boundary", "relayish/a.go", "admin/users", false},
+		{"model relay", "model/a.go", "relay", true},
+		{"model subtree relay", "model/sub/a.go", "relay/sub", true},
+		{"model transformer", "model/a.go", "transformer/model", true},
+		{"model source boundary", "modeltest/a.go", "transformer/model", false},
+		{"model target boundary", "model/a.go", "transformerish/model", false},
+		{"client op", "client/a.go", "op", true},
+		{"client subtree op", "client/sub/a.go", "op/sub", true},
+		{"client source boundary", "clientish/a.go", "op", false},
+		{"client target boundary", "client/a.go", "operator", false},
+		{"relay server", "relay/a.go", "server", true},
+		{"relay subtree server", "relay/sub/a.go", "server/middleware", true},
+		{"relay server boundary", "relay/a.go", "serverish", false},
+		{"reverse model edge allowed", "transformer/model/a.go", "model", false},
+		{"test files included", "client/sub/a_test.go", "op/sub", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			edge := importEdge{"internal/" + tc.source, expectedModule + "/internal/" + tc.target}
+			if got := forbiddenImport(edge); got != tc.forbidden {
+				t.Fatalf("%s: forbidden=%v, want %v", edge, got, tc.forbidden)
+			}
+		})
+	}
+	t.Run("external module is not local", func(t *testing.T) {
+		if forbiddenImport(importEdge{"internal/model/a.go", expectedModule + "-other/internal/relay"}) {
+			t.Fatal("matched a different module")
+		}
+	})
+}
+
+func TestTelemetryBidirectionalBoundaries(t *testing.T) {
+	for _, outbound := range []string{"client", "relay", "transformer"} {
+		for _, suffix := range []string{"", "/deep/sub"} {
+			for _, reverse := range []bool{false, true} {
+				source, target := "telemetry"+suffix, outbound+suffix
+				if reverse {
+					source, target = target, source
+				}
+				t.Run(source+" to "+target, func(t *testing.T) {
+					if !forbiddenImport(importEdge{"internal/" + source + "/a_test.go", expectedModule + "/internal/" + target}) {
+						t.Fatal("telemetry boundary not enforced")
+					}
+				})
+			}
+		}
+		for _, pair := range [][2]string{
+			{"telemetryish", outbound}, {outbound, "telemetryish"},
+			{"telemetry", outbound + "ish"}, {outbound + "ish", "telemetry"},
+		} {
+			t.Run(pair[0]+" to "+pair[1]+" allowed", func(t *testing.T) {
+				if forbiddenImport(importEdge{"internal/" + pair[0] + "/a.go", expectedModule + "/internal/" + pair[1]}) {
+					t.Fatal("matched a sibling prefix, not a subtree")
+				}
+			})
+		}
+	}
+}
+
+func TestPureCheckers(t *testing.T) {
+	edge := importEdge{"internal/client/a.go", expectedModule + "/internal/op"}
+	cap := []sizeCap{{"internal/old.go", 700}}
+	for _, tc := range []struct {
+		name string
+		run  func() []string
+		want string
+	}{
+		{"forbidden import", func() []string { return checkImports([]importEdge{edge}, nil) }, "new forbidden import"},
+		{"legacy import", func() []string { return checkImports([]importEdge{edge}, []importEdge{edge}) }, ""},
+		{"stale exception", func() []string { return checkImports(nil, []importEdge{edge}) }, "stale import exception"},
+		{"changed importing file", func() []string {
+			moved := importEdge{"internal/client/b.go", edge.path}
+			return checkImports([]importEdge{moved}, []importEdge{edge})
+		}, "new forbidden import"},
+		{"duplicate exception", func() []string { return checkImports([]importEdge{edge}, []importEdge{edge, edge}) }, "strictly sorted"},
+		{"new file over 500", func() []string { return checkSizes(map[string]int{"internal/new.go": 501}, nil) }, "size cap exceeded"},
+		{"new file at 500", func() []string { return checkSizes(map[string]int{"internal/new.go": 500}, nil) }, ""},
+		{"legacy growth", func() []string { return checkSizes(map[string]int{"internal/old.go": 701}, cap) }, "size cap exceeded"},
+		{"legacy unchanged", func() []string { return checkSizes(map[string]int{"internal/old.go": 700}, cap) }, ""},
+		{"legacy shrink", func() []string { return checkSizes(map[string]int{"internal/old.go": 600}, cap) }, ""},
+		{"legacy below threshold", func() []string { return checkSizes(map[string]int{"internal/old.go": 400}, cap) }, ""},
+		{"legacy deletion", func() []string { return checkSizes(nil, cap) }, ""},
+		{"extra migration", func() []string { return checkMigrations([]string{"001.go", "002.go"}, []string{"001.go"}) }, "extra migration"},
+		{"removed migration", func() []string { return checkMigrations(nil, []string{"001.go"}) }, "missing migration"},
+		{"unchanged migration", func() []string { return checkMigrations([]string{"001.go"}, []string{"001.go"}) }, ""},
+		{"test migration addition", func() []string { return checkMigrations([]string{"001.go", "001_test.go"}, []string{"001.go"}) }, "extra migration"},
+		{"nested migration addition", func() []string { return checkMigrations([]string{"001.go", "sub/002.go"}, []string{"001.go"}) }, "extra migration"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			issues := tc.run()
+			if tc.want == "" {
+				if len(issues) != 0 {
+					t.Fatalf("unexpected issues: %v", issues)
+				}
+			} else if !strings.Contains(strings.Join(issues, "\n"), tc.want) {
+				t.Fatalf("want %q, got %v", tc.want, issues)
+			}
+		})
+	}
+}
+
+func TestSourceHelpers(t *testing.T) {
+	t.Run("full syntax errors are fatal", func(t *testing.T) {
+		_, err := parseImports("internal/client/a.go", []byte("package client\nimport \"fmt\"\nfunc broken( {\n"))
+		if err == nil {
+			t.Fatal("accepted invalid function body after valid imports")
+		}
+	})
+	t.Run("AST imports preserve exact identity", func(t *testing.T) {
+		data := "package client\n// import \"fake\"\nimport ( alias \"" + expectedModule + "/internal/op\"; _ `fmt` )\n"
+		got, err := parseImports("internal/client/a_test.go", []byte(data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []importEdge{{"internal/client/a_test.go", expectedModule + "/internal/op"}, {"internal/client/a_test.go", "fmt"}}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("got %v, want %v", got, want)
+		}
+	})
+	for _, tc := range []struct {
+		data  string
+		lines int
+	}{{"", 0}, {"a", 1}, {"a\n", 1}, {"a\nb", 2}, {"a\r\nb\r\n", 2}, {"\n\n", 2}} {
+		t.Run("physical lines "+lineLabel(tc.data), func(t *testing.T) {
+			if got := physicalLines([]byte(tc.data)); got != tc.lines {
+				t.Fatalf("got %d, want %d", got, tc.lines)
+			}
+		})
+	}
+	for _, tc := range []struct {
+		file       string
+		production bool
+	}{
+		{"web/src/components/modules/a.tsx", true},
+		{"web/src/api/endpoints/a.ts", true},
+		{"web/src/components/modules/a.test.tsx", false},
+		{"web/src/components/modules/a.spec.ts", false},
+		{"web/src/components/modules/__tests__/a.ts", false},
+		{"__tests__/a.tsx", false},
+		{"web/src/components/modules/__tests__ish/a.ts", true},
+		{"web/src/components/modules/channel-test-dialog.tsx", true},
+		{"web/src/components/modules/a.js", false},
+	} {
+		t.Run(tc.file, func(t *testing.T) {
+			if got := productionTS(tc.file); got != tc.production {
+				t.Fatalf("production=%v, want %v", got, tc.production)
+			}
+		})
+	}
+}
+
+func lineLabel(s string) string {
+	return strings.NewReplacer("\r", "CR", "\n", "LF").Replace(s)
+}
+
+func TestModuleIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		data  string
+		valid bool
+	}{
+		{"expected", "module " + expectedModule + "\n\ngo 1.26.10\n", true},
+		{"quoted", "module \"" + expectedModule + "\" // comment\n", true},
+		{"wrong module", "module " + expectedModule + "-other\n", false},
+		{"missing module", "// module " + expectedModule + "\n", false},
+		{"duplicate module", "module " + expectedModule + "\nmodule " + expectedModule, false},
+		{"extra token", "module " + expectedModule + " extra", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := checkModule([]byte(tc.data)); (err == nil) != tc.valid {
+				t.Fatalf("valid=%v, error=%v", tc.valid, err)
+			}
+		})
+	}
+}
