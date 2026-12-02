@@ -680,7 +680,7 @@ func applyReasoningProjection(request *model.InternalLLMRequest) {
 		request.ReasoningEffort = ""
 
 	default:
-		if IsKnownNonReasoningChatModel(request.Model) {
+		if fixedChatEffort(request.Model) != "" || IsKnownNonReasoningChatModel(request.Model) {
 			request.ReasoningEffort = ""
 		} else if model.IsEffortOff(effort) {
 			request.ReasoningEffort = "none"
@@ -690,6 +690,16 @@ func applyReasoningProjection(request *model.InternalLLMRequest) {
 		request.EnableThinking = nil
 		request.ThinkingBudget = nil
 	}
+}
+
+// These Chat proxy variants select high reasoning by model ID, not by a body field.
+func fixedChatEffort(name string) string {
+	name = strings.ToLower(strings.TrimSpace(name))
+	switch name[strings.LastIndexByte(name, '/')+1:] {
+	case "gemini-4-carbon-high", "gemini-4-hydrogen-high":
+		return "high"
+	}
+	return ""
 }
 
 var legacyChatFamilies = [...]string{
@@ -1149,6 +1159,9 @@ func extractOpenAICompatibleCachedTokens(body []byte) (int64, bool) {
 // ProjectChatEffort describes the effort represented by this channel's Chat wire
 // fields. It does not send a request or claim the upstream honored those fields.
 func ProjectChatEffort(name, baseURL, effort string) string {
+	if fixed := fixedChatEffort(name); fixed != "" && !isOpenAIOfficialChatBase(baseURL) {
+		return fixed
+	}
 	if IsKnownNonReasoningChatModel(name) {
 		return "unsupported"
 	}
