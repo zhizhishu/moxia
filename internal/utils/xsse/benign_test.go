@@ -11,7 +11,7 @@ import (
 // streamEndAlias exercises errors.Is independently of the displayed message.
 type streamEndAlias struct{ target error }
 
-func (e streamEndAlias) Error() string { return "stream ended" }
+func (e streamEndAlias) Error() string        { return "stream ended" }
 func (e streamEndAlias) Is(target error) bool { return target == e.target }
 
 func TestIsBenignUpstreamStreamEnd(t *testing.T) {
