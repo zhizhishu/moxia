@@ -1,12 +1,12 @@
 package handlers
 
 import (
-	"bytes"
 	"errors"
 	"net/http"
 	"strconv"
 
 	"github.com/gin-gonic/gin"
+	adminreport "github.com/zhizhishu/octopus/internal/admin/report"
 	"github.com/zhizhishu/octopus/internal/op"
 	"github.com/zhizhishu/octopus/internal/server/middleware"
 	"github.com/zhizhishu/octopus/internal/server/resp"
@@ -42,8 +42,13 @@ func getUsageReport(c *gin.Context) {
 			*dst = n
 		}
 	}
-	report, err := op.UsageReportGet(c.Request.Context(), actor, rng, f)
+	isCSV := c.Request.URL.Path == "/api/v1/stats/usage-report.csv"
+	report, csv, csvFailed, err := adminreport.Usage(c.Request.Context(), actor, rng, f, isCSV)
 	if err != nil {
+		if csvFailed {
+			resp.Error(c, http.StatusInternalServerError, "CSV export failed")
+			return
+		}
 		var invalid *op.StatsRangeError
 		switch {
 		case errors.Is(err, op.ErrUsageReportForbidden):
@@ -55,14 +60,9 @@ func getUsageReport(c *gin.Context) {
 		}
 		return
 	}
-	if c.Request.URL.Path == "/api/v1/stats/usage-report.csv" {
-		var buf bytes.Buffer
-		if err := op.WriteUsageReportCSV(&buf, report); err != nil {
-			resp.Error(c, http.StatusInternalServerError, "CSV export failed")
-			return
-		}
+	if isCSV {
 		c.Header("Content-Disposition", `attachment; filename="usage-report.csv"`)
-		c.Data(http.StatusOK, "text/csv; charset=utf-8", buf.Bytes())
+		c.Data(http.StatusOK, "text/csv; charset=utf-8", csv)
 		return
 	}
 	resp.Success(c, report)

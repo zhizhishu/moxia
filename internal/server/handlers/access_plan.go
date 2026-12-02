@@ -6,6 +6,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/gin-gonic/gin/binding"
+	"github.com/zhizhishu/octopus/internal/admin/account"
 	"github.com/zhizhishu/octopus/internal/model"
 	"github.com/zhizhishu/octopus/internal/op"
 	"github.com/zhizhishu/octopus/internal/server/middleware"
@@ -102,28 +103,13 @@ func updateAccessPlan(c *gin.Context) {
 		RequestLimitSuccess  *int `json:"request_limit_success"`
 	}
 	_ = c.ShouldBindBodyWith(&limitPatch, binding.JSON)
-	// 先写这两列再存方案：非法值（负数/超上限）在动任何其它字段之前就 400 回去，
-	// 而随后的整行 Save 会从库里读到刚写的值（keepPlanRequestLimit），响应也是同一份。
-	if limitPatch.RequestLimitRequests != nil || limitPatch.RequestLimitSuccess != nil {
-		if _, err := op.AccessPlanUpdateRequestLimits(plan.ID, limitPatch.RequestLimitRequests, limitPatch.RequestLimitSuccess, c.Request.Context()); err != nil {
-			// 负数/超上限在这里是「填错了」，不是服务器故障。
-			resp.Error(c, http.StatusBadRequest, err.Error())
-			return
+	if err := account.SavePlan(c.Request.Context(), &plan, patch, limitPatch.RequestLimitRequests, limitPatch.RequestLimitSuccess); err != nil {
+		status := http.StatusInternalServerError
+		if account.IsInvalid(err) {
+			status = http.StatusBadRequest
 		}
-	}
-	if err := op.AccessPlanUpdate(&plan, c.Request.Context()); err != nil {
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.Error(c, status, err.Error())
 		return
-	}
-	if !patch.Empty() {
-		updated, err := op.AccessPlanUpdatePrompt(plan.ID, patch, c.Request.Context())
-		if err != nil {
-			resp.Error(c, http.StatusBadRequest, err.Error())
-			return
-		}
-		plan.SystemPromptOverride = updated.SystemPromptOverride
-		plan.PromptOverrideMode = updated.PromptOverrideMode
-		plan.PromptOverrideEnabled = updated.PromptOverrideEnabled
 	}
 	scheduleAccessPlanChannelSync()
 	resp.Success(c, plan)
@@ -239,16 +225,13 @@ func updateAccessRouteRule(c *gin.Context) {
 	}
 	var patch model.PromptOverridePatch
 	_ = c.ShouldBindBodyWith(&patch, binding.JSON)
-	if err := op.AccessRouteRuleUpdate(&rule, c.Request.Context()); err != nil {
-		resp.Error(c, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if !patch.Empty() {
-		if err := op.AccessRouteRuleUpdatePrompt(rule.ID, patch, c.Request.Context()); err != nil {
-			resp.Error(c, http.StatusBadRequest, err.Error())
-			return
+	if err := account.SaveRouteRule(c.Request.Context(), &rule, patch); err != nil {
+		status := http.StatusInternalServerError
+		if account.IsInvalid(err) {
+			status = http.StatusBadRequest
 		}
-		rule.SystemPromptOverride, rule.PromptOverrideMode, rule.PromptOverrideEnabled, _ = patch.Apply(rule.SystemPromptOverride, rule.PromptOverrideMode, rule.PromptOverrideEnabled)
+		resp.Error(c, status, err.Error())
+		return
 	}
 	resp.Success(c, rule)
 }
@@ -429,11 +412,7 @@ func bindAPIKeyAccessPlans(c *gin.Context) {
 		resp.Error(c, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := op.APIKeyAccessPlanSet(apiKeyID, req.AccessPlanIDs, req.DefaultAccessPlanID, c.Request.Context()); err != nil {
-		resp.Error(c, http.StatusInternalServerError, err.Error())
-		return
-	}
-	apiKey, err := op.APIKeyGet(apiKeyID, c.Request.Context())
+	apiKey, err := account.BindKeyPlans(c.Request.Context(), apiKeyID, req.AccessPlanIDs, req.DefaultAccessPlanID)
 	if err != nil {
 		resp.Error(c, http.StatusInternalServerError, err.Error())
 		return

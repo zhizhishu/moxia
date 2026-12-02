@@ -1,0 +1,403 @@
+package op
+
+import (
+	"context"
+	"sort"
+	"strings"
+
+	"github.com/zhizhishu/octopus/internal/db"
+	"github.com/zhizhishu/octopus/internal/model"
+)
+
+// AccessPlanSyncEnabledChannels reconciles channel targets for every access plan
+// that has a route profile, regardless of plan enabled state or AutoSyncChannels.
+// AutoSyncChannels remains an API-compatible field and does not gate this path.
+//
+// For each existing route rule it:
+//   - removes targets whose channel is disabled or no longer serves the model
+//   - deduplicates same-rule/same-channel rows, keeping the lowest target ID
+//   - updates surviving UpstreamModel to the current served name
+//   - adds missing targets, but only for the plan's explicit member channels
+//   - spread: all desired priorities = 1 and PriorityOverridden = false
+//   - fill-first without override: priorities 1..N by ascending channel ID
+//   - fill-first with override: preserves survivor order and appends after max priority
+//
+// 显式成员是这条同步的硬边界：没有 (plan_id, channel_id) 成员关系的渠道，同步**一行目标都不建**。
+// 「渠道启用了 + 模型对得上」不等于「这个方案要它」—— 按那个口径补行，等于把全站渠道默认塞进
+// 每个方案（VIP 的请求能打到只有 SVIP 才该用的渠道）。没勾选的渠道只留给管理员逐档确认。
+// 旧的自动目标行不因「不是成员」被删（没有可靠来源，删掉等于替管理员改存量路由），但停用/删除/
+// 不再服务该模型的渠道仍按原口径清理。
+//
+// Missing rules are created from served request models using the global
+// route_mode_override default (spread or fill_first), again only for channels the
+// plan explicitly lists as members — a model served solely by non-member channels
+// never grows a rule here.
+func AccessPlanSyncEnabledChannels(ctx context.Context) error {
+	if err := ensureAccessPlanCache(ctx); err != nil {
+		return err
+	}
+
+	allChannels := channelCache.GetAll()
+	// Fail-safe: an empty channel cache almost certainly means it isn't loaded yet.
+	if len(allChannels) == 0 {
+		return nil
+	}
+
+	type servedModel struct {
+		request  string
+		upstream string
+	}
+
+	enabledByID := make(map[int]map[string]servedModel)
+	for _, ch := range allChannels {
+		if !ch.Enabled {
+			continue
+		}
+		served := make(map[string]servedModel)
+		selectedSet := make(map[string]struct{})
+		for _, name := range model.ChannelSelectedModelNames(ch) {
+			clean := model.CleanOneMillionCapabilityModelName(name)
+			if key := strings.ToLower(clean); key != "" {
+				served[key] = servedModel{request: clean, upstream: clean}
+				selectedSet[key] = struct{}{}
+			}
+		}
+		// Honor the channel's model_mapping: each mapping key is an additional
+		// client-facing model this channel serves, rewritten to the mapped upstream
+		// name on the wire. This is what lets a mapped channel (e.g. an upstream whose
+		// upstream name is "provider/deepseek-v4-pro") join the pool's canonical
+		// "deepseek-v4-pro" route on the canvas/plan instead of sitting alone under
+		// its upstream alias.
+		for clientName, upstreamName := range ch.ModelMapping {
+			clientClean := model.CleanOneMillionCapabilityModelName(clientName)
+			upstreamClean := model.CleanOneMillionCapabilityModelName(upstreamName)
+			key := strings.ToLower(clientClean)
+			if key == "" || upstreamClean == "" {
+				continue
+			}
+			if _, servesUpstream := selectedSet[strings.ToLower(upstreamClean)]; !servesUpstream {
+				continue
+			}
+			served[key] = servedModel{request: clientClean, upstream: upstreamClean}
+		}
+		if len(served) > 0 {
+			enabledByID[ch.ID] = served
+		}
+	}
+
+	channelIDs := make([]int, 0, len(enabledByID))
+	for id := range enabledByID {
+		channelIDs = append(channelIDs, id)
+	}
+	sort.Ints(channelIDs)
+
+	overrideRaw, _ := SettingGetString(model.SettingKeyRouteModeOverride)
+	// Route-target default mirrors the relay's "spread unless overridden" contract:
+	// empty/unknown → spread (round-robin); only an explicit fill_first override
+	// concentrates onto the priority order.
+	globalDefaultMode := model.GroupModeSpread
+	switch strings.ToLower(strings.TrimSpace(overrideRaw)) {
+	case "spread":
+		globalDefaultMode = model.GroupModeSpread
+	case "fill_first":
+		globalDefaultMode = model.GroupModeFillFirst
+	}
+
+	// 显式成员快照：没有这一行的渠道不得被同步补进目标侧（见上方注释）。
+	membersByPlan, err := accessPlanMemberChannelIDsByPlan(db.GetDB().WithContext(ctx))
+	if err != nil {
+		return err
+	}
+
+	tx := db.GetDB().WithContext(ctx).Begin()
+	if err := tx.Error; err != nil {
+		return err
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			tx.Rollback()
+			panic(r)
+		}
+	}()
+
+	changed := false
+
+	planMap := accessPlanCache.GetAll()
+	plans := make([]model.AccessPlan, 0, len(planMap))
+	for _, p := range planMap {
+		plans = append(plans, p)
+	}
+	sort.Slice(plans, func(i, j int) bool {
+		return plans[i].ID < plans[j].ID
+	})
+	for _, plan := range plans {
+		if plan.RouteProfile == nil {
+			continue
+		}
+		// 这个档的成员集合。空集合 = 一个渠道都没勾选过：同步只能做清理，不能新建目标行。
+		members := membersByPlan[plan.ID]
+
+		rules := make([]model.AccessRouteRule, len(plan.RouteProfile.Rules))
+		copy(rules, plan.RouteProfile.Rules)
+		sort.Slice(rules, func(i, j int) bool {
+			return rules[i].ID < rules[j].ID
+		})
+
+		existingRuleModels := make(map[string]struct{}, len(rules))
+
+		for _, rule := range rules {
+			ruleModel := strings.ToLower(model.CleanOneMillionCapabilityModelName(rule.RequestModel))
+			if ruleModel == "" {
+				continue
+			}
+			existingRuleModels[ruleModel] = struct{}{}
+
+			targets := make([]model.AccessRouteTarget, len(rule.Targets))
+			copy(targets, rule.Targets)
+			sort.Slice(targets, func(i, j int) bool {
+				return targets[i].ID < targets[j].ID
+			})
+
+			var survivors []model.AccessRouteTarget
+			seenChannel := make(map[int]bool)
+			for _, t := range targets {
+				chModels, enabled := enabledByID[t.ChannelID]
+				sm, serves := chModels[ruleModel]
+				if !enabled || !serves || seenChannel[t.ChannelID] {
+					if err := tx.Delete(&model.AccessRouteTarget{}, t.ID).Error; err != nil {
+						tx.Rollback()
+						return err
+					}
+					changed = true
+					continue
+				}
+				seenChannel[t.ChannelID] = true
+				if t.UpstreamModel != sm.upstream {
+					if err := tx.Model(&model.AccessRouteTarget{}).Where("id = ?", t.ID).Update("upstream_model", sm.upstream).Error; err != nil {
+						tx.Rollback()
+						return err
+					}
+					t.UpstreamModel = sm.upstream
+					changed = true
+				}
+				survivors = append(survivors, t)
+			}
+
+			if rule.Mode == model.GroupModeSpread {
+				if rule.PriorityOverridden {
+					if err := tx.Model(&model.AccessRouteRule{}).Where("id = ?", rule.ID).Update("priority_overridden", false).Error; err != nil {
+						tx.Rollback()
+						return err
+					}
+					changed = true
+				}
+				for _, s := range survivors {
+					if s.Priority != 1 {
+						if err := tx.Model(&model.AccessRouteTarget{}).Where("id = ?", s.ID).Update("priority", 1).Error; err != nil {
+							tx.Rollback()
+							return err
+						}
+						changed = true
+					}
+				}
+			}
+			// 分层轮询(6, IsSpreadFamily) 与纯轮询(1) 一样按「新渠道进最低层」补渠道，但绝不重排/清零既有数字：
+			// 那些数字是管理员在画布上显式设的分层，被同步抹掉就等于按钮失效（用户 2026-09-30 要求）。
+			if rule.Mode.IsSpreadFamily() {
+				for _, chID := range channelIDs {
+					if !members[chID] {
+						// 档外渠道：一行都不建。
+						continue
+					}
+					sm, serves := enabledByID[chID][ruleModel]
+					if !serves || seenChannel[chID] {
+						continue
+					}
+					newTarget := model.AccessRouteTarget{
+						RouteRuleID:   rule.ID,
+						ChannelID:     chID,
+						UpstreamModel: sm.upstream,
+						Priority:      1,
+						Weight:        1,
+						Enabled:       true,
+					}
+					if err := tx.Create(&newTarget).Error; err != nil {
+						tx.Rollback()
+						return err
+					}
+					changed = true
+				}
+			} else {
+				if !rule.PriorityOverridden {
+					desiredChIDs := make([]int, 0)
+					for _, chID := range channelIDs {
+						if !members[chID] {
+							continue
+						}
+						if _, serves := enabledByID[chID][ruleModel]; serves {
+							desiredChIDs = append(desiredChIDs, chID)
+						}
+					}
+					desiredPriority := make(map[int]int, len(desiredChIDs))
+					for idx, chID := range desiredChIDs {
+						desiredPriority[chID] = idx + 1
+					}
+					for _, s := range survivors {
+						if !members[s.ChannelID] {
+							// 非成员的存量目标行不改数字：desiredPriority 里没有它（取到的 expected 会是 0），
+							// 跟着重排就把它写成 0 号优先级了。
+							continue
+						}
+						expected := desiredPriority[s.ChannelID]
+						if s.Priority != expected {
+							if err := tx.Model(&model.AccessRouteTarget{}).Where("id = ?", s.ID).Update("priority", expected).Error; err != nil {
+								tx.Rollback()
+								return err
+							}
+							changed = true
+						}
+					}
+					for _, chID := range desiredChIDs {
+						if seenChannel[chID] {
+							continue
+						}
+						sm := enabledByID[chID][ruleModel]
+						newTarget := model.AccessRouteTarget{
+							RouteRuleID:   rule.ID,
+							ChannelID:     chID,
+							UpstreamModel: sm.upstream,
+							Priority:      desiredPriority[chID],
+							Weight:        1,
+							Enabled:       true,
+						}
+						if err := tx.Create(&newTarget).Error; err != nil {
+							tx.Rollback()
+							return err
+						}
+						changed = true
+					}
+				} else {
+					hasSurvivor := len(survivors) > 0
+					nextPriority := 1
+					if hasSurvivor {
+						maxP := survivors[0].Priority
+						for _, s := range survivors[1:] {
+							if s.Priority > maxP {
+								maxP = s.Priority
+							}
+						}
+						nextPriority = maxP + 1
+					}
+					for _, chID := range channelIDs {
+						if !members[chID] {
+							continue
+						}
+						sm, serves := enabledByID[chID][ruleModel]
+						if !serves || seenChannel[chID] {
+							continue
+						}
+						newTarget := model.AccessRouteTarget{
+							RouteRuleID:   rule.ID,
+							ChannelID:     chID,
+							UpstreamModel: sm.upstream,
+							Priority:      nextPriority,
+							Weight:        1,
+							Enabled:       true,
+						}
+						nextPriority++
+						if err := tx.Create(&newTarget).Error; err != nil {
+							tx.Rollback()
+							return err
+						}
+						changed = true
+					}
+				}
+			}
+		}
+
+		type missingModelInfo struct {
+			key          string
+			requestModel string
+		}
+		missingModels := make(map[string]string)
+		for _, chID := range channelIDs {
+			if !members[chID] {
+				continue
+			}
+			for mKey, sm := range enabledByID[chID] {
+				if _, exists := existingRuleModels[mKey]; exists {
+					continue
+				}
+				if _, seen := missingModels[mKey]; !seen {
+					missingModels[mKey] = sm.request
+				}
+			}
+		}
+
+		missingKeys := make([]string, 0, len(missingModels))
+		for k := range missingModels {
+			missingKeys = append(missingKeys, k)
+		}
+		sort.Strings(missingKeys)
+
+		for _, mKey := range missingKeys {
+			reqModel := missingModels[mKey]
+			// 先算出这个模型在成员里的渠道，再建规则：没有任何成员渠道服务该模型时，
+			// 连规则都不该长出来（空规则会让画布多一个永远无候选的桶）。
+			var ruleChIDs []int
+			for _, chID := range channelIDs {
+				if !members[chID] {
+					continue
+				}
+				if _, serves := enabledByID[chID][mKey]; serves {
+					ruleChIDs = append(ruleChIDs, chID)
+				}
+			}
+			if len(ruleChIDs) == 0 {
+				continue
+			}
+			newRule := model.AccessRouteRule{
+				RouteProfileID:     plan.RouteProfile.ID,
+				RequestModel:       reqModel,
+				Mode:               globalDefaultMode,
+				PriorityOverridden: false,
+				FallbackMode:       model.AccessRouteFallbackReturnGroup,
+				BillingModelSource: model.AccessBillingModelSourceRequest,
+				PromptOverrideMode: model.PromptOverrideModeBefore,
+			}
+			if err := tx.Create(&newRule).Error; err != nil {
+				tx.Rollback()
+				return err
+			}
+			changed = true
+
+			for idx, chID := range ruleChIDs {
+				sm := enabledByID[chID][mKey]
+				p := 1
+				if globalDefaultMode != model.GroupModeSpread {
+					p = idx + 1
+				}
+				newTarget := model.AccessRouteTarget{
+					RouteRuleID:   newRule.ID,
+					ChannelID:     chID,
+					UpstreamModel: sm.upstream,
+					Priority:      p,
+					Weight:        1,
+					Enabled:       true,
+				}
+				if err := tx.Create(&newTarget).Error; err != nil {
+					tx.Rollback()
+					return err
+				}
+			}
+		}
+	}
+
+	if err := tx.Commit().Error; err != nil {
+		return err
+	}
+	if changed {
+		return accessPlanRefreshCache(ctx)
+	}
+	return nil
+}

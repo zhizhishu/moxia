@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
@@ -8,13 +9,13 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/zhizhishu/octopus/internal/admin/account"
 	"github.com/zhizhishu/octopus/internal/model"
 	"github.com/zhizhishu/octopus/internal/op"
 	"github.com/zhizhishu/octopus/internal/server/auth"
 	"github.com/zhizhishu/octopus/internal/server/middleware"
 	"github.com/zhizhishu/octopus/internal/server/resp"
 	"github.com/zhizhishu/octopus/internal/server/router"
-	"github.com/zhizhishu/octopus/internal/utils/log"
 )
 
 func init() {
@@ -131,27 +132,22 @@ func login(c *gin.Context) {
 		resp.Error(c, http.StatusBadRequest, resp.ErrInvalidJSON)
 		return
 	}
-	user, err := op.UserVerify(userLogin.Username, userLogin.Password)
+	result, err := account.Login(userLogin, auth.GenerateJWTToken, func() (string, int64, context.Context) {
+		return middleware.ResolveClientIP(c), time.Now().Unix(), c.Request.Context()
+	})
 	if err != nil {
+		if account.TokenFailed(err) {
+			resp.Error(c, http.StatusInternalServerError, resp.ErrInternalServer)
+			return
+		}
 		resp.Error(c, http.StatusUnauthorized, resp.ErrUnauthorized)
 		return
 	}
-	token, expire, err := auth.GenerateJWTToken(user, userLogin.Expire)
-	if err != nil {
-		resp.Error(c, http.StatusInternalServerError, resp.ErrInternalServer)
-		return
-	}
-	// 最近一次**成功网页登录**的可信 IP / 时间：只写管理字段，不参与鉴权，写失败也只记
-	// 诊断、照常发 token。IP 走 ResolveClientIP（只有可信代理给的转发头才算数，伪造就
-	// 等于直连地址）；失败密码在上面已经返回，Key 登录与 JWT 刷新不过这里，都不写。
-	if recordErr := op.UserRecordWebLogin(user.ID, middleware.ResolveClientIP(c), time.Now().Unix(), c.Request.Context()); recordErr != nil {
-		log.Warnf("failed to record the latest web login of user %d: %v", user.ID, recordErr)
-	}
-	resp.Success(c, model.UserLoginResponse{Token: token, ExpireAt: expire, User: model.NewUserResponse(user)})
+	resp.Success(c, result)
 }
 
 func registrationOptions(c *gin.Context) {
-	resp.Success(c, op.UserRegistrationOptions())
+	resp.Success(c, account.RegistrationOptions())
 }
 
 func register(c *gin.Context) {
@@ -160,17 +156,16 @@ func register(c *gin.Context) {
 		resp.Error(c, http.StatusBadRequest, resp.ErrInvalidJSON)
 		return
 	}
-	user, err := op.UserRegister(userRegister, middleware.ResolveClientIP(c), c.Request.Context())
+	result, err := account.Register(userRegister, middleware.ResolveClientIP(c), c.Request.Context(), auth.GenerateJWTToken)
 	if err != nil {
+		if account.TokenFailed(err) {
+			resp.Error(c, http.StatusInternalServerError, resp.ErrInternalServer)
+			return
+		}
 		resp.Error(c, http.StatusBadRequest, err.Error())
 		return
 	}
-	token, expire, err := auth.GenerateJWTToken(user, userRegister.Expire)
-	if err != nil {
-		resp.Error(c, http.StatusInternalServerError, resp.ErrInternalServer)
-		return
-	}
-	resp.Success(c, model.UserLoginResponse{Token: token, ExpireAt: expire, User: model.NewUserResponse(user)})
+	resp.Success(c, result)
 }
 
 func sendVerificationCode(c *gin.Context) {
@@ -194,14 +189,13 @@ func sendVerificationCode(c *gin.Context) {
 	// the same way Auth() does (cryptographic VerifyJWTToken) and only treat the
 	// caller as admin when the token verifies AND the user is an admin. No token,
 	// an invalid token, or a non-admin user all yield isAdmin = false.
-	isAdmin := false
+	var bearer *string
 	if authz := c.GetHeader("Authorization"); strings.HasPrefix(authz, "Bearer ") {
-		if user, ok := auth.VerifyJWTToken(strings.TrimPrefix(authz, "Bearer ")); ok && user.IsAdmin() {
-			isAdmin = true
-		}
+		token := strings.TrimPrefix(authz, "Bearer ")
+		bearer = &token
 	}
 
-	if err := op.SendEmailVerificationCode(req.Email, ipKey, isAdmin); err != nil {
+	if err := account.SendVerificationCode(req.Email, ipKey, bearer, auth.VerifyJWTToken); err != nil {
 		resp.Error(c, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -214,7 +208,7 @@ func changePassword(c *gin.Context) {
 		resp.Error(c, http.StatusBadRequest, resp.ErrInvalidJSON)
 		return
 	}
-	if err := op.UserChangePassword(middleware.CurrentUserID(c), user.OldPassword, user.NewPassword); err != nil {
+	if err := account.ChangePassword(middleware.CurrentUserID(c), user); err != nil {
 		resp.Error(c, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -227,7 +221,7 @@ func changeUsername(c *gin.Context) {
 		resp.Error(c, http.StatusBadRequest, resp.ErrInvalidJSON)
 		return
 	}
-	if err := op.UserChangeUsername(middleware.CurrentUserID(c), user.NewUsername); err != nil {
+	if err := account.ChangeUsername(middleware.CurrentUserID(c), user); err != nil {
 		resp.Error(c, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -240,11 +234,11 @@ func status(c *gin.Context) {
 		resp.Error(c, http.StatusUnauthorized, resp.ErrUnauthorized)
 		return
 	}
-	resp.Success(c, model.NewUserResponse(user))
+	resp.Success(c, account.Profile(user))
 }
 
 func checkInStatus(c *gin.Context) {
-	status, err := op.UserCheckInStatus(middleware.CurrentUserID(c), c.Request.Context())
+	status, err := account.CheckInStatus(middleware.CurrentUserID(c), c.Request.Context())
 	if err != nil {
 		resp.Error(c, http.StatusBadRequest, err.Error())
 		return
@@ -253,7 +247,7 @@ func checkInStatus(c *gin.Context) {
 }
 
 func checkIn(c *gin.Context) {
-	result, err := op.UserCheckIn(middleware.CurrentUserID(c), c.Request.Context())
+	result, err := account.CheckIn(middleware.CurrentUserID(c), c.Request.Context())
 	if err != nil {
 		resp.Error(c, http.StatusBadRequest, err.Error())
 		return
@@ -262,13 +256,13 @@ func checkIn(c *gin.Context) {
 }
 
 func listUser(c *gin.Context) {
-	users, err := op.UserList(c.Request.Context())
+	users, err := account.ListUsers(c.Request.Context())
 	if err != nil {
 		resp.Error(c, http.StatusInternalServerError, err.Error())
 		return
 	}
 	// 管理列表用 AdminUserResponse：只有这里会带上「最近一次成功网页登录的可信 IP / 时间」。
-	resp.Success(c, model.NewAdminUserResponses(users))
+	resp.Success(c, users)
 }
 
 func createUser(c *gin.Context) {
@@ -277,12 +271,12 @@ func createUser(c *gin.Context) {
 		resp.Error(c, http.StatusBadRequest, resp.ErrInvalidJSON)
 		return
 	}
-	user, err := op.UserCreate(req, c.Request.Context())
+	user, err := account.CreateUser(req, c.Request.Context())
 	if err != nil {
 		resp.Error(c, http.StatusBadRequest, err.Error())
 		return
 	}
-	resp.Success(c, model.NewUserResponse(user))
+	resp.Success(c, user)
 }
 
 // updateUser 是部分更新：请求里没带的字段保持原值（见 model.UserPatchRequest）。
@@ -293,7 +287,7 @@ func updateUser(c *gin.Context) {
 		resp.Error(c, http.StatusBadRequest, resp.ErrInvalidJSON)
 		return
 	}
-	user, err := op.UserPatch(req, middleware.CurrentUserID(c), c.Request.Context())
+	user, err := account.PatchUser(req, middleware.CurrentUserID(c), c.Request.Context())
 	if err != nil {
 		// 方案被别人先改过：409 + 稳定错误码，前端据此提示「关掉重开再改」；不要重试。
 		if errors.Is(err, op.ErrAccessPlanConflict) {
@@ -303,7 +297,7 @@ func updateUser(c *gin.Context) {
 		resp.Error(c, http.StatusBadRequest, err.Error())
 		return
 	}
-	resp.Success(c, model.NewUserResponse(user))
+	resp.Success(c, user)
 }
 
 func resetUserPassword(c *gin.Context) {
@@ -312,7 +306,7 @@ func resetUserPassword(c *gin.Context) {
 		resp.Error(c, http.StatusBadRequest, resp.ErrInvalidJSON)
 		return
 	}
-	if err := op.UserResetPassword(req.ID, req.Password, c.Request.Context()); err != nil {
+	if err := account.ResetPassword(req, c.Request.Context()); err != nil {
 		resp.Error(c, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -327,27 +321,12 @@ func updateUserQuota(c *gin.Context) {
 		resp.Error(c, http.StatusBadRequest, resp.ErrInvalidJSON)
 		return
 	}
-	reason := "直接改成（/user/quota）"
-	user, err := op.UserPatch(model.UserPatchRequest{
-		ID:                 req.ID,
-		Balance:            &req.Balance,
-		BalanceReason:      &reason,
-		MonthlyLimit:       &req.MonthlyLimit,
-		MonthlyUsed:        &req.MonthlyUsed,
-		MonthlyExpireAt:    &req.MonthlyExpireAt,
-		MonthlyResetAt:     &req.MonthlyResetAt,
-		DailyLimit:         req.DailyLimit,
-		DailyQuota:         req.DailyQuota,
-		DailyUsed:          req.DailyUsed,
-		MonthlyExpireAtISO: &req.MonthlyExpireAtISO,
-		MonthlyResetAtISO:  &req.MonthlyResetAtISO,
-		NextResetAtISO:     &req.NextResetAtISO,
-	}, middleware.CurrentUserID(c), c.Request.Context())
+	user, err := account.UpdateQuota(req, middleware.CurrentUserID(c), c.Request.Context())
 	if err != nil {
 		resp.Error(c, http.StatusBadRequest, err.Error())
 		return
 	}
-	resp.Success(c, model.NewUserResponse(user))
+	resp.Success(c, user)
 }
 
 func deleteUser(c *gin.Context) {
@@ -371,12 +350,12 @@ func adjustUserBalance(c *gin.Context) {
 		resp.Error(c, http.StatusBadRequest, resp.ErrInvalidJSON)
 		return
 	}
-	user, entry, err := op.UserBalanceAdjust(req, middleware.CurrentUserID(c), c.Request.Context())
+	result, err := account.AdjustBalance(c.Request.Context(), req, middleware.CurrentUserID(c))
 	if err != nil {
 		resp.Error(c, http.StatusBadRequest, err.Error())
 		return
 	}
-	resp.Success(c, model.UserBalanceAdjustResponse{User: model.NewUserResponse(user), Log: entry})
+	resp.Success(c, result)
 }
 
 func listUserBalanceLog(c *gin.Context) {
