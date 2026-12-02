@@ -70,7 +70,13 @@ test('editor resyncs from server only when server data changed and no save is in
 
 // 源码守卫：确保回归点不会被悄悄改回来。
 test('canvas source no longer remounts on updated_at nor fits on every flow change', () => {
-    const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '../src/components/modules/access-plan/index.tsx'), 'utf8');
+    const fs = require('node:fs');
+    const p = require('node:path');
+    const readTree = (dir) => fs.readdirSync(dir, { withFileTypes: true }).map((e) => {
+        const f = p.join(dir, e.name);
+        return e.isDirectory() ? readTree(f) : /\.(ts|tsx)$/.test(e.name) ? fs.readFileSync(f, 'utf8') : '';
+    }).join('\n');
+    const src = readTree(p.join(__dirname, '../src/components/modules/access-plan'));
     assert.ok(src.includes('key={`routes-${selectedPlan.id}`}'), 'routes editor key must only contain plan id');
     assert.ok(!/key=\{`routes-\$\{selectedPlan\.id\}-\$\{selectedPlan\.updated_at/.test(src), 'routes editor key must not include updated_at');
     assert.ok(!/<ReactFlow<FlowNode, Edge>[\s\S]{0,400}\n\s+fitView\n/.test(src), 'ReactFlow must not use the fitView prop (it refits on every remount)');

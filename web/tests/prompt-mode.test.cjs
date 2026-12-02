@@ -69,13 +69,23 @@ test('提示词只在提示词页改：方案页和渠道表单里没有提示�
     assert.ok(ruleList.includes('line-through decoration-muted-foreground/40'), '关闭的规则用删除线区分草稿状态');
     assert.ok(!/fill_missing|append_system|replace_system/.test(promptPage + ruleEditor), '提示词页不再有旧模式');
 
-    const planRaw = read('src/components/modules/access-plan/index.tsx');
+    const fs = require('node:fs');
+    const readDir = (rel) => {
+        const out = [];
+        for (const ent of fs.readdirSync(path.join(root, rel), { withFileTypes: true })) {
+            const sub = path.join(rel, ent.name);
+            if (ent.isDirectory()) out.push(readDir(sub));
+            else if (/\.(ts|tsx)$/.test(ent.name)) out.push(read(sub));
+        }
+        return out.join('\n');
+    };
+    const planRaw = readDir('src/components/modules/access-plan');
     assert.ok(planRaw.includes('withoutPromptFields(target)'), '路由整表保存要剥掉列表回显的提示词字段');
     // 去掉注释和 withoutPromptFields 本身，剩下的代码里不该再有任何提示词相关的东西。
     const plan = planRaw
         .replace(/\/\*[\s\S]*?\*\//g, '')
         .replace(/\/\/.*$/gm, '')
-        .replace(/function withoutPromptFields[\s\S]*?\r?\n}\r?\n/, '');
+        .replace(/(?:export\s+)?function withoutPromptFields[\s\S]*?\r?\n}\r?\n/, '');
     assert.ok(!plan.includes('提示词'), '方案页不该再出现提示词文案');
     assert.ok(!/prompt/i.test(plan.replace(/withoutPromptFields/g, '')), '方案页不该再引用提示词字段或组件');
 

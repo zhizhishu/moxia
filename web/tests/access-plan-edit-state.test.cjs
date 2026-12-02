@@ -1,12 +1,21 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { readFileSync } = require('node:fs');
+const { readFileSync, readdirSync } = require('node:fs');
 const path = require('node:path');
 const { load } = require('./load-typescript.cjs');
 
 const edit = () => load('src/components/modules/access-plan/edit-state.ts');
 const viewport = () => load('src/components/modules/access-plan/canvas-viewport.ts');
-const source = () => readFileSync(path.join(__dirname, '../src/components/modules/access-plan/index.tsx'), 'utf8');
+const readAccessPlanDir = (dir) => {
+    const out = [];
+    for (const ent of readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, ent.name);
+        if (ent.isDirectory()) out.push(readAccessPlanDir(full));
+        else if (/\.(ts|tsx)$/.test(ent.name)) out.push(readFileSync(full, 'utf8'));
+    }
+    return out.join('\n');
+};
+const source = () => readAccessPlanDir(path.join(__dirname, '../src/components/modules/access-plan'));
 
 const tgt = (id, channel_id, priority) => ({ id, channel_id, upstream_model: 'gpt', priority });
 const row = (targets) => ({ requestKey: 'gpt', targets });
