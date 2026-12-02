@@ -4,6 +4,7 @@ import type {
     AuditProbeId,
     AuditViewReport,
     CreativeItem,
+    CreativeReasoningEffort,
     HlwyBaselineEntry,
 } from '@/api/endpoints/model-audit';
 // 退役名单与谓词放 lib：日志详情也要用，不能让它反向依赖整个 v6。
@@ -515,12 +516,33 @@ export function creativePNGToken(): string {
     return Array.from(buf, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-/** 卡片底部的「18 秒 · 1,920 token」。 */
-export function creativeMeta(item: Pick<CreativeItem, 'duration_ms' | 'output_tokens' | 'input_tokens'>): string {
+export const CREATIVE_EFFORT_OPTIONS: readonly { value: CreativeReasoningEffort; label: string }[] = [
+    { value: 'off', label: '关闭' }, { value: 'low', label: '低' }, { value: 'medium', label: '中' },
+    { value: 'high', label: '高（默认）' }, { value: 'xhigh', label: '极高' }, { value: 'max', label: '最高' },
+];
+
+export function creativeEffortLabel(effort?: string): string {
+    const labels: Record<string, string> = { off: '关思考', low: '低思考', medium: '中思考', high: '高思考', xhigh: '极高思考', max: '最高思考', enabled: '开启（不分档）', minimal: '最低思考', unsupported: '不支持' };
+    return effort && Object.hasOwn(labels, effort) ? labels[effort] : '';
+}
+
+export function creativeEffortMetaText(effort?: string, effective?: string): string {
+    const requested = creativeEffortLabel(effort);
+    if (!requested || !effective || effective === effort) return requested;
+    if (effective === 'unsupported') return `${requested}（模型不支持）`;
+    const budget = /^budget:(\d{1,8})$/.exec(effective);
+    if (budget) return `${requested}（预算 ${Number(budget[1]).toLocaleString('en-US')} token）`;
+    const label = creativeEffortLabel(effective);
+    return label ? `${requested}→${label}` : requested;
+}
+export function creativeMeta(item: Pick<CreativeItem, 'duration_ms' | 'output_tokens' | 'input_tokens' | 'reasoning_effort' | 'effective_reasoning_effort' | 'reasoning_tokens'>): string {
     const parts: string[] = [];
     if (item.duration_ms > 0) parts.push(`${Math.max(1, Math.round(item.duration_ms / 1000))} 秒`);
     const tokens = (item.output_tokens ?? 0) + (item.input_tokens ?? 0);
     if (tokens > 0) parts.push(`${tokens.toLocaleString('en-US')} token`);
+    const effort = creativeEffortMetaText(item.reasoning_effort, item.effective_reasoning_effort);
+    if (effort) parts.push(effort);
+    if (typeof item.reasoning_tokens === 'number') parts.push(`思考 ${item.reasoning_tokens.toLocaleString('en-US')}`);
     return parts.join(' · ');
 }
 

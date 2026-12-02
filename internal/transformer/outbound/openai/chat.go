@@ -527,12 +527,8 @@ func sanitizeToolChoiceForStrictUpstream(request *model.InternalLLMRequest) {
 
 // applyReasoningProjection 把内部的思考意图投影成该模型族能接受的出站字段。
 //
-// 三家参考项目的共识（均已在源码核实）：
-//   - 已知厂商走显式转换（new-api 把 DeepSeek 当一等公民处理）
-//   - 已知厂商但模型不支持 → 静默剥离，不发出去让上游 400（CLIProxyAPI）
-//   - 完全未知 → 不猜、不改形（sub2api ThinkingProtocolUnknown）
-//
-// 没有一家选择"发出去让上游 400"。所以默认分支必须是**剥离**而不是透传。
+// 已知厂商按协议投影；明确不支持的模型剥离；其他 Chat 兼容上游保留标准强度字段。
+// sub2api ThinkingProtocolUnknown 处理的是历史思考块，并非 Chat 出站参数规则。
 //
 // 各家接受的字段（均在参考项目源码里核实过）：
 //
@@ -545,8 +541,7 @@ func sanitizeToolChoiceForStrictUpstream(request *model.InternalLLMRequest) {
 //	          掉 reasoning_effort 双字段（zhipu 两个都接受，但 GLM 的 thinking
 //	          是二值的，留着 reasoning_effort 只会让严格上游 400）。
 //	Kimi      收 thinking:{"type":"enabled","effort":<level>}。
-//	其余      （MiniMax / 百川 / 混元 / 阶跃 / 自建中转）参考项目里没有任何
-//	          实现 —— 属于"没处理"，默认剥离最安全。
+//	其余      兼容代理只透传标准 reasoning_effort，不凭模型名合成厂商字段。
 func applyReasoningProjection(request *model.InternalLLMRequest) {
 	if request == nil {
 		return
@@ -685,12 +680,42 @@ func applyReasoningProjection(request *model.InternalLLMRequest) {
 		request.ReasoningEffort = ""
 
 	default:
-		// 未知上游：不猜。剥离所有思考字段，避免陌生参数触发 400——
-		// 这正是当初那行无条件清空想解决的问题，现在只对真正未知的生效。
-		request.ReasoningEffort = ""
+		if IsKnownNonReasoningChatModel(request.Model) {
+			request.ReasoningEffort = ""
+		} else if model.IsEffortOff(effort) {
+			request.ReasoningEffort = "none"
+		} else {
+			request.ReasoningEffort = effort
+		}
 		request.EnableThinking = nil
 		request.ThinkingBudget = nil
 	}
+}
+
+var legacyChatFamilies = [...]string{
+	"gpt-3.5", "gpt-4", "gpt-4o", "gpt-4.1", "gpt-4.5",
+	"claude-3-opus", "claude-3-haiku", "claude-3-sonnet",
+	"claude-3-5-haiku", "claude-3-5-sonnet", "claude-3.5-haiku", "claude-3.5-sonnet",
+	"gemini-1.5", "gemini-2.0-flash",
+}
+
+var gptNonReasoningChatName = regexp.MustCompile(`^gpt-[56](\.[0-9]+)?-chat(-|$)`)
+
+// IsKnownNonReasoningChatModel recognizes only known legacy/non-reasoning families.
+// Unknown aliases are not evidence that an OpenAI-compatible upstream lacks support.
+func IsKnownNonReasoningChatModel(name string) bool {
+	id := strings.ToLower(strings.TrimSpace(name))
+	id = id[strings.LastIndex(id, "/")+1:]
+	if strings.HasPrefix(id, "gemini-") && strings.Contains(id, "thinking") {
+		return false
+	}
+	for _, family := range legacyChatFamilies {
+		if modelMatchesVersionFamily(id, family, "-") {
+			return true
+		}
+	}
+	return gptNonReasoningChatName.MatchString(id) || modelMatchesVersionFamily(id, "grok-2", "-") || id == "grok-3" ||
+		(strings.HasPrefix(id, "grok-") && strings.Contains(id+"-", "-non-reasoning-"))
 }
 
 // isDeepSeekThinkingCapable reports whether the model exposes DeepSeek's
@@ -1119,4 +1144,49 @@ func extractOpenAICompatibleCachedTokens(body []byte) (int64, bool) {
 		return *payload.Timings.CacheN, true
 	}
 	return 0, false
+}
+
+// ProjectChatEffort describes the effort represented by this channel's Chat wire
+// fields. It does not send a request or claim the upstream honored those fields.
+func ProjectChatEffort(name, baseURL, effort string) string {
+	if IsKnownNonReasoningChatModel(name) {
+		return "unsupported"
+	}
+	req := &model.InternalLLMRequest{Model: name, ReasoningEffort: effort}
+	if isOpenAIOfficialChatBase(baseURL) && (isOpenAIReasoningChatModel(name) || isGPT62ReasoningModel(name)) {
+		applyOpenAIReasoningChatCompat(req)
+		if isGPT62ReasoningModel(name) && effort == "none" {
+			req.ReasoningEffort = "low"
+		}
+	}
+	applyGLMThinking(req)
+	applyThirdPartyChatParamCompat(req, baseURL)
+	if req.ReasoningEffort == "none" {
+		return "off"
+	}
+	if req.ReasoningEffort != "" {
+		return req.ReasoningEffort
+	}
+	if req.EnableThinking != nil {
+		if !*req.EnableThinking {
+			return "off"
+		}
+		if req.ThinkingBudget != nil {
+			return fmt.Sprintf("budget:%d", *req.ThinkingBudget)
+		}
+		return "enabled"
+	}
+	var thinking struct{ Type, Effort string }
+	if json.Unmarshal(req.Thinking, &thinking) == nil {
+		if thinking.Effort != "" {
+			return thinking.Effort
+		}
+		switch thinking.Type {
+		case "enabled":
+			return "enabled"
+		case "disabled":
+			return "off"
+		}
+	}
+	return "unsupported"
 }

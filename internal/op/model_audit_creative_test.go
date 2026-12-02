@@ -116,7 +116,7 @@ func TestCreativeEnqueueChargesDailyBudget(t *testing.T) {
 		t.Fatalf("items = %+v, %v", items, err)
 	}
 	rounds, err := ModelAuditCreativeRounds(ctx, 10)
-	if err != nil || len(rounds) != 1 || rounds[0].RoundID != round || rounds[0].Total != 2 || rounds[0].Active != 2 || rounds[0].Kind != CreativeKindPelican {
+	if err != nil || len(rounds) != 1 || rounds[0].RoundID != round || rounds[0].Total != 2 || rounds[0].Active != 2 || rounds[0].Kind != CreativeKindPelican || rounds[0].ReasoningEffort != "high" {
 		t.Fatalf("rounds = %+v, %v", rounds, err)
 	}
 	// 只剩 1 次额度，这一轮要 2 次：一行都不写。
@@ -433,5 +433,41 @@ func TestCreativePNGSetGetAndIdempotency(t *testing.T) {
 	}
 	if int(row.PNGSize) != len(png) {
 		t.Fatalf("png_size = %d, want %d", row.PNGSize, len(png))
+	}
+}
+
+func TestCreativeReasoningLegacyAndReportedTokens(t *testing.T) {
+	ctx := setupAuditQueueTest(t)
+	now := time.Now()
+	// An old row predates all three columns: neither request nor observation is known.
+	if err := db.GetDB().Exec(`INSERT INTO model_audit_creatives (round_id, status, created_at) VALUES (?, ?, ?)`, "old", model.CreativeDone, now).Error; err != nil {
+		t.Fatal(err)
+	}
+	rows, err := ModelAuditCreativeList(ctx, "old")
+	if err != nil || len(rows) != 1 || rows[0].ReasoningEffort != "" || rows[0].EffectiveReasoningEffort != "" || rows[0].ReasoningTokens != nil {
+		t.Fatalf("legacy rows: %+v, %v", rows, err)
+	}
+	rounds, err := ModelAuditCreativeRounds(ctx, 10)
+	if err != nil || len(rounds) != 1 || rounds[0].ReasoningEffort != "" {
+		t.Fatalf("legacy rounds: %+v, %v", rounds, err)
+	}
+	for _, n := range []int{-1, 0, 822} {
+		round := fmt.Sprintf("r-%d", n)
+		id := seedCreativeInRound(t, round, model.CreativeRunning, false, now)
+		out := CreativeOutcome{Status: model.CreativeDone, EffectiveReasoningEffort: "high"}
+		if n >= 0 {
+			out.ReasoningTokens = &n
+		}
+		if err := ModelAuditCreativeFinish(ctx, id, out, now); err != nil {
+			t.Fatal(err)
+		}
+		rows, err := ModelAuditCreativeList(ctx, round)
+		if err != nil || len(rows) != 1 || rows[0].EffectiveReasoningEffort != "high" {
+			t.Fatalf("list %s: %+v %v", round, rows, err)
+		}
+		got := rows[0].ReasoningTokens
+		if (n < 0 && got != nil) || (n >= 0 && (got == nil || *got != n)) {
+			t.Fatalf("%s: tokens %v", round, got)
+		}
 	}
 }

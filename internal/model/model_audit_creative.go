@@ -7,7 +7,7 @@ import (
 )
 
 // CreativePNGSize 是 png_size 的读库类型：老库里可能已经有这一列但存量行是 NULL
-//（nullable 加列在不同方言/版本上的回填行为不一致），扫描时一律按「还没有 PNG」的 0
+// （nullable 加列在不同方言/版本上的回填行为不一致），扫描时一律按「还没有 PNG」的 0
 // 读出来；写库仍是普通整数。这样列表/排队等整行扫描不会被一行 NULL 卡死，不需要
 // 为这次加列再占用一个编号迁移。
 type CreativePNGSize int
@@ -28,6 +28,25 @@ func (n *CreativePNGSize) Scan(src any) error {
 // Value 实现 driver.Valuer：写库始终写确定整数，不写 NULL。
 func (n CreativePNGSize) Value() (driver.Value, error) {
 	return int64(n), nil
+}
+
+// CreativeSafeString reads nullable audit metadata from rows predating the feature.
+type CreativeSafeString string
+
+func (s *CreativeSafeString) Scan(src any) error {
+	var v sql.NullString
+	if err := v.Scan(src); err != nil {
+		return err
+	}
+	*s = CreativeSafeString(v.String)
+	return nil
+}
+
+func (s CreativeSafeString) Value() (driver.Value, error) {
+	if s == "" {
+		return nil, nil
+	}
+	return string(s), nil
 }
 
 // ModelAuditCreative 是「鹈鹕测试」的一张图：同一道创作题发给几个模型，各自交一份
@@ -75,6 +94,11 @@ type ModelAuditCreative struct {
 	DurationMs   int64 `json:"duration_ms" gorm:"default:0"`
 	InputTokens  int   `json:"input_tokens" gorm:"default:0"`
 	OutputTokens int   `json:"output_tokens" gorm:"default:0"`
+
+	// 历史行没有档位；没回报用量也不能当成明确回报了 0。
+	ReasoningEffort          CreativeSafeString `json:"reasoning_effort" gorm:"size:16"`
+	EffectiveReasoningEffort CreativeSafeString `json:"effective_reasoning_effort" gorm:"size:32"`
+	ReasoningTokens          *int               `json:"reasoning_tokens"`
 
 	// Pinned 收藏：收藏的不会被 7 天自动清理、也不会被「清空未收藏」删掉。
 	Pinned bool `json:"pinned" gorm:"index;default:false"`

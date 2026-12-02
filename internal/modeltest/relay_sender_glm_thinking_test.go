@@ -13,7 +13,7 @@ import (
 // zhipu-detect-1129：智谱官方 GLM 默认开思考，探针不显式压灭时 content 采空。
 // 1) GLM 模型的探针请求体必须带 reasoning_effort=none（出站翻译成 thinking disabled）；
 // 2) 非 GLM 模型不得注入；
-// 3) 鹈鹕创作档（creativeThinking）的 medium 优先，不被覆盖；
+// 3) 鹈鹕创作档（creativeThinking）的 high 优先，不被覆盖；
 // 4) 响应只有 reasoning_content 时 Content 回落；两者皆有则 Content 保持原文。
 
 func buildOpenAIProbeBody(t *testing.T, s *RelaySender, prompt string) map[string]json.RawMessage {
@@ -72,10 +72,10 @@ func TestProbeNonGLMLeavesThinkingAlone(t *testing.T) {
 func TestProbeCreativeThinkingWinsOverGLMNone(t *testing.T) {
 	s := relayShapeSender(inbound.InboundTypeOpenAIChat)
 	s.requestModel = "glm-4.5"
-	s.creativeThinking = true
+	s.SetCreativeThinkingDefaults(true)
 	body := buildOpenAIProbeBody(t, s, "画一只鹈鹕")
-	if got := readJSONString(t, body["reasoning_effort"]); got != "medium" {
-		t.Fatalf("reasoning_effort = %q, want medium（创作档思考优先）", got)
+	if got := readJSONString(t, body["reasoning_effort"]); got != "high" {
+		t.Fatalf("reasoning_effort = %q, want high（创作档思考优先）", got)
 	}
 }
 

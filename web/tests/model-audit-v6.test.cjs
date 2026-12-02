@@ -218,9 +218,32 @@ test('pelican: picks only chat models, costs one request each, and sends the par
     start().props.onClick();
     assert.deepEqual(p.state.created, [{
         kind: 'pelican',
+        reasoning_effort: 'high',
         prompt: undefined,
         targets: [{ channel_id: 3, model: 'deepseek-v4.1-flash' }, { channel_id: 3, model: 'zai-glm-5-3' }],
     }]);
+});
+
+test('pelican: selected effort reaches the create request', () => {
+    const p = pelicanPage();
+    findElement(p.render(), n => n.type === 'MultiPicker').props.onChange(['3::deepseek-v4.1-flash']);
+    for (const [label, value] of [['极高', 'xhigh'], ['关闭', 'off']]) {
+        findElement(p.render(), n => n.type === 'button' && squash(n) === label).props.onClick();
+        findElement(p.render(), n => n.type === 'Button' && squash(n).startsWith('一起出图')).props.onClick();
+        assert.equal(p.state.created.at(-1).reasoning_effort, value);
+    }
+});
+
+test('pelican: distinguish requested effort, clamping and reported usage', () => {
+    const { creativeMeta } = v6();
+    const text = over => creativeMeta(creative(over));
+    const base = '18 秒 · 1,920 token';
+    assert.equal(text({ reasoning_tokens: null }), base);
+    assert.equal(text({ reasoning_effort: 'high', reasoning_tokens: 0 }), `${base} · 高思考 · 思考 0`);
+    assert.equal(text({ reasoning_effort: 'high', reasoning_tokens: 822 }), `${base} · 高思考 · 思考 822`);
+    assert.equal(text({ reasoning_effort: 'off', effective_reasoning_effort: 'low' }), `${base} · 关思考→低思考`);
+    assert.equal(text({ reasoning_effort: 'high', effective_reasoning_effort: 'budget:16384' }), `${base} · 高思考（预算 16,384 token）`);
+    assert.equal(text({ reasoning_effort: 'high', effective_reasoning_effort: 'unsupported' }), `${base} · 高思考（模型不支持）`);
 });
 
 test('pelican: a round that does not fit today budget is not sent', () => {

@@ -185,9 +185,7 @@ func TestKimiEffortClampedToModelCapability(t *testing.T) {
 	}
 }
 
-// 未知上游一律剥离：不许发出去让上游 400。
-// 这是当初那行无条件清空想解决的问题，现在只对真正未知的生效。
-func TestUnknownUpstreamStripsEverything(t *testing.T) {
+func TestUnknownUpstreamPreservesStandardEffort(t *testing.T) {
 	b := int64(8000)
 	req := &model.InternalLLMRequest{
 		Model:           "totally-unknown-model",
@@ -196,8 +194,8 @@ func TestUnknownUpstreamStripsEverything(t *testing.T) {
 	}
 	applyReasoningProjection(req)
 
-	if req.ReasoningEffort != "" {
-		t.Errorf("未知上游应清空 reasoning_effort，实际 %q", req.ReasoningEffort)
+	if req.ReasoningEffort != "max" {
+		t.Errorf("未知上游应保留 reasoning_effort，实际 %q", req.ReasoningEffort)
 	}
 	if req.EnableThinking != nil {
 		t.Errorf("未知上游应清空 enable_thinking，实际 %v", req.EnableThinking)
@@ -253,17 +251,29 @@ func TestReasoningProjectionReachesOutboundBody(t *testing.T) {
 	}
 }
 
-// 未知上游的报文里不许出现任何思考字段——这是当初那行无条件清空要防的 400。
-func TestUnknownUpstreamBodyHasNoReasoningFields(t *testing.T) {
-	body := chatRequestBody(t, &model.InternalLLMRequest{
-		Model:           "totally-unknown-model",
-		ReasoningEffort: "max",
-		Messages:        userMessages(),
-	})
-	for _, k := range []string{"reasoning_effort", "thinking", "enable_thinking", "thinking_budget"} {
-		if _, ok := body[k]; ok {
-			t.Errorf("未知上游报文不该含 %q，实际 %v", k, keysOf(body))
-		}
+func TestProxyChatWireEffort(t *testing.T) {
+	for _, tc := range []struct{ name, effort, want string }{
+		{"proxy/unknown", "extra-high", "xhigh"}, {"proxy/unknown", "off", "none"}, {"proxy/unknown", "", ""},
+		{"openai/o3", "high", "high"}, {"openai/gpt-5.1", "low", "low"}, {"gpt-6.2", "high", "high"},
+		{"gpt-3.5-turbo", "max", ""}, {"openai/gpt-4", "high", ""}, {"gpt-4o-mini", "high", ""}, {"gpt-4.1", "high", ""}, {"gpt-4.5-preview", "high", ""},
+		{"gpt-5.1-chat-latest", "high", ""}, {"gpt-6-chat", "high", ""},
+		{"claude-3-opus", "high", ""}, {"claude-3-5-sonnet", "high", ""}, {"claude-3-7-sonnet", "high", "high"},
+		{"grok-2", "high", ""}, {"grok-2-vision-1212", "high", ""}, {"grok-4.1-fast-non-reasoning", "high", ""}, {"grok-4.7", "high", "high"}, {"grok-3", "high", ""}, {"grok-3-mini", "high", "high"}, {"grok-3-non-reasoning", "high", ""},
+		{"gemini-1.5-pro", "high", ""}, {"gemini-2.0-flash", "high", ""}, {"gemini-2.0-flash-thinking-exp", "high", "high"},
+	} {
+		t.Run(tc.name+"/"+tc.effort, func(t *testing.T) {
+			on, budget := true, int64(8000)
+			body := chatBodyWithBase(t, &model.InternalLLMRequest{Model: tc.name, ReasoningEffort: tc.effort, EnableThinking: &on, ThinkingBudget: &budget, Messages: userMessages()}, "https://proxy.example/v1")
+			got, ok := body["reasoning_effort"]
+			if (tc.want == "" && ok) || (tc.want != "" && got != tc.want) {
+				t.Errorf("wire effort = %v, want %q", got, tc.want)
+			}
+			for _, k := range []string{"thinking", "enable_thinking", "thinking_budget"} {
+				if _, ok := body[k]; ok {
+					t.Errorf("unexpected %s", k)
+				}
+			}
+		})
 	}
 }
 

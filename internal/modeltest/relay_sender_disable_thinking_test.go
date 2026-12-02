@@ -251,18 +251,18 @@ func TestRelayProbeDisableThinkingAnthropic(t *testing.T) {
 
 // TestRelayProbeDisableThinkingCreativeWins 创作档（鹈鹕）优先，关思考不覆盖它。
 func TestRelayProbeDisableThinkingCreativeWins(t *testing.T) {
-	t.Run("chat_medium", func(t *testing.T) {
+	t.Run("chat_high", func(t *testing.T) {
 		for _, model := range []string{"deepseek-v4-pro", "glm-4.6"} {
 			s := relayShapeSender(inbound.InboundTypeOpenAIChat)
 			s.requestModel = model
 			s.SetCreativeThinkingDefaults(true)
 			body := buildProbeBody(t, s, modelverify.Ask{Prompt: "画一只鹈鹕"})
-			if got := readJSONString(t, body["reasoning_effort"]); got != "medium" {
-				t.Fatalf("%s creative reasoning_effort = %q, want medium", model, got)
+			if got := readJSONString(t, body["reasoning_effort"]); got != "high" {
+				t.Fatalf("%s creative reasoning_effort = %q, want high", model, got)
 			}
 		}
 	})
-	t.Run("responses_medium", func(t *testing.T) {
+	t.Run("responses_high", func(t *testing.T) {
 		s := relayShapeSender(inbound.InboundTypeOpenAIResponse)
 		s.requestModel = "deepseek-v4-pro"
 		s.SetCreativeThinkingDefaults(true)
@@ -271,12 +271,12 @@ func TestRelayProbeDisableThinkingCreativeWins(t *testing.T) {
 		if !ok {
 			t.Fatalf("creative Responses 必须带 reasoning: %v", body)
 		}
-		if effort, _ := reasoning["effort"].(string); effort != "medium" {
-			t.Fatalf("creative reasoning.effort = %v, want medium", reasoning["effort"])
+		if effort, _ := reasoning["effort"].(string); effort != "high" {
+			t.Fatalf("creative reasoning.effort = %v, want high", reasoning["effort"])
 		}
 	})
 	t.Run("anthropic_unchanged", func(t *testing.T) {
-		// SetCreativeThinkingDefaults 的契约是 Anthropic 保持现状；关思考也不许
+		// 非 Claude 型号不可盲注 Claude 预算；关思考也不许
 		// 反过来给创作档塞 thinking disabled。
 		s := relayShapeSender(inbound.InboundTypeAnthropic)
 		s.requestModel = "deepseek-v4-pro"

@@ -197,3 +197,57 @@ func TestCreativePNGEndpoints(t *testing.T) {
 		}
 	})
 }
+
+func TestCreativeRoundRequestEffort(t *testing.T) {
+	ctx := setupSettingAuthTestDB(t)
+	admin := jwtBearer(t, seedSettingAuthSiteSecrets(t, ctx))
+	channel := model.Channel{Name: "creative-effort", Enabled: true}
+	if err := op.ChannelCreate(&channel, ctx); err != nil {
+		t.Fatal(err)
+	}
+	engine := newCreativePNGEngine(t)
+	const path = "/api/v1/model-audit/creative/rounds"
+	post := func(field string) *httptest.ResponseRecorder {
+		body := fmt.Sprintf(`{"kind":"pelican",%s"targets":[{"channel_id":%d,"model":"m"}]}`, field, channel.ID)
+		return doSettingAuthRequest(engine, http.MethodPost, path, admin, []byte(body))
+	}
+	before, _ := op.ModelAuditBudgetStatus(time.Now())
+	for _, field := range []string{`"reasoning_effort":"unknown",`, `"reasoning_effort":17,`} {
+		rec := post(field)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("invalid effort: %d %s", rec.Code, rec.Body.String())
+		}
+	}
+	if after, _ := op.ModelAuditBudgetStatus(time.Now()); after != before {
+		t.Fatalf("invalid effort charged quota: %d -> %d", before, after)
+	}
+	for _, tc := range []struct{ raw, want string }{{"", "high"}, {"off", "off"}, {"NONE", "off"}, {"low", "low"}, {"medium", "medium"}, {"high", "high"}, {"xhigh", "xhigh"}, {"extra-high", "xhigh"}, {"max", "max"}} {
+		field := ""
+		if tc.raw != "" {
+			field = fmt.Sprintf(`"reasoning_effort":%q,`, tc.raw)
+		}
+		rec := post(field)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%q: %d %s", tc.raw, rec.Code, rec.Body.String())
+		}
+		var result struct {
+			Data struct {
+				RoundID string `json:"round_id"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil || result.Data.RoundID == "" {
+			t.Fatalf("create response: %s", rec.Body.String())
+		}
+		rec = doSettingAuthRequest(engine, http.MethodGet, path+"/"+result.Data.RoundID, admin, nil)
+		var items struct {
+			Data []map[string]json.RawMessage `json:"data"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &items); rec.Code != http.StatusOK || err != nil || len(items.Data) != 1 {
+			t.Fatalf("get round: %d %s", rec.Code, rec.Body.String())
+		}
+		v := items.Data[0]
+		if string(v["reasoning_effort"]) != fmt.Sprintf("%q", tc.want) || string(v["reasoning_tokens"]) != "null" {
+			t.Fatalf("%q: %s", tc.raw, rec.Body.String())
+		}
+	}
+}

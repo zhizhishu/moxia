@@ -15,6 +15,7 @@ import (
 
 	"github.com/zhizhishu/octopus/internal/db"
 	"github.com/zhizhishu/octopus/internal/model"
+	tmodel "github.com/zhizhishu/octopus/internal/transformer/model"
 	"github.com/zhizhishu/octopus/internal/transformer/outbound"
 	"gorm.io/gorm"
 )
@@ -88,6 +89,28 @@ func newCreativeRoundID(now time.Time) string {
 // 额度先扣后写：扣不到就一行都不写；扣到了但写库失败，这一点额度不退
 // （账本只有「扣」没有「退」，宁可少用一点也不让账对不上）。
 func ModelAuditCreativeEnqueue(ctx context.Context, kind, customPrompt string, targets []CreativeTarget, now time.Time) (string, []int64, error) {
+	return ModelAuditCreativeEnqueueWithEffort(ctx, kind, customPrompt, "", targets, now)
+}
+
+func creativeRoundEffort(raw string) (string, error) {
+	if strings.TrimSpace(raw) == "" {
+		return "high", nil
+	}
+	if tmodel.IsEffortOff(raw) {
+		return "off", nil
+	}
+	if tmodel.IsKnownEffort(raw) {
+		return tmodel.CanonicalEffort(raw), nil
+	}
+	return "", errors.New("reasoning_effort 必须是 off、low、medium、high、xhigh 或 max")
+}
+
+// ModelAuditCreativeEnqueueWithEffort validates the requested effort before reserving quota.
+func ModelAuditCreativeEnqueueWithEffort(ctx context.Context, kind, customPrompt, effort string, targets []CreativeTarget, now time.Time) (string, []int64, error) {
+	effort, err := creativeRoundEffort(effort)
+	if err != nil {
+		return "", nil, err
+	}
 	prompt, err := CreativePromptFor(strings.TrimSpace(kind), customPrompt)
 	if err != nil {
 		return "", nil, err
@@ -137,14 +160,15 @@ func ModelAuditCreativeEnqueue(ctx context.Context, kind, customPrompt string, t
 	err = db.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		for _, r := range clean {
 			row := model.ModelAuditCreative{
-				RoundID:     roundID,
-				ChannelID:   r.target.ChannelID,
-				ChannelName: r.name,
-				Model:       r.target.Model,
-				Kind:        kind,
-				Prompt:      prompt,
-				Status:      model.CreativePending,
-				CreatedAt:   now,
+				RoundID:         roundID,
+				ReasoningEffort: model.CreativeSafeString(effort),
+				ChannelID:       r.target.ChannelID,
+				ChannelName:     r.name,
+				Model:           r.target.Model,
+				Kind:            kind,
+				Prompt:          prompt,
+				Status:          model.CreativePending,
+				CreatedAt:       now,
 			}
 			if err := tx.Create(&row).Error; err != nil {
 				return err
@@ -161,13 +185,14 @@ func ModelAuditCreativeEnqueue(ctx context.Context, kind, customPrompt string, t
 
 // CreativeRound 历史轮次列表的一行。
 type CreativeRound struct {
-	RoundID   string    `json:"round_id"`
-	Kind      string    `json:"kind"`
-	Prompt    string    `json:"prompt"`
-	CreatedAt time.Time `json:"created_at"`
-	Total     int       `json:"total"`
-	Active    int       `json:"active"`
-	Pinned    int       `json:"pinned"`
+	ReasoningEffort model.CreativeSafeString `json:"reasoning_effort"`
+	RoundID         string                   `json:"round_id"`
+	Kind            string                   `json:"kind"`
+	Prompt          string                   `json:"prompt"`
+	CreatedAt       time.Time                `json:"created_at"`
+	Total           int                      `json:"total"`
+	Active          int                      `json:"active"`
+	Pinned          int                      `json:"pinned"`
 }
 
 // creativePinnedRoundCap 额外带出来的收藏轮次上限：收藏的轮次不会被 7 天清理删掉，
@@ -225,13 +250,13 @@ func ModelAuditCreativeRounds(ctx context.Context, limit int) ([]CreativeRound, 
 	for _, roundID := range order {
 		r := merged[roundID]
 		var first model.ModelAuditCreative
-		if err := db.GetDB().WithContext(ctx).Select("kind, prompt, created_at").
+		if err := db.GetDB().WithContext(ctx).Select("kind, prompt, created_at, reasoning_effort").
 			Where("round_id = ?", r.RoundID).Order("id ASC").First(&first).Error; err != nil {
 			continue
 		}
 		out = append(out, CreativeRound{
 			RoundID: r.RoundID, Kind: first.Kind, Prompt: first.Prompt, CreatedAt: first.CreatedAt,
-			Total: r.Total, Active: r.Active, Pinned: r.Pinned,
+			ReasoningEffort: first.ReasoningEffort, Total: r.Total, Active: r.Active, Pinned: r.Pinned,
 		})
 	}
 	return out, nil
@@ -383,14 +408,16 @@ func ModelAuditCreativeClaimNext(ctx context.Context) (*model.ModelAuditCreative
 
 // CreativeOutcome 一张图出完后要写回的东西。
 type CreativeOutcome struct {
-	Status       string
-	Format       string
-	Content      string
-	Raw          string
-	Error        string
-	DurationMs   int64
-	InputTokens  int
-	OutputTokens int
+	EffectiveReasoningEffort string
+	ReasoningTokens          *int
+	Status                   string
+	Format                   string
+	Content                  string
+	Raw                      string
+	Error                    string
+	DurationMs               int64
+	InputTokens              int
+	OutputTokens             int
 }
 
 // ModelAuditCreativeFinish 把结果写回。只写还在 running 的行：中途被删了就算了。
@@ -398,15 +425,17 @@ func ModelAuditCreativeFinish(ctx context.Context, id int64, out CreativeOutcome
 	return db.GetDB().WithContext(ctx).Model(&model.ModelAuditCreative{}).
 		Where("id = ? AND status = ?", id, model.CreativeRunning).
 		Updates(map[string]any{
-			"status":        out.Status,
-			"format":        out.Format,
-			"content":       creativeTruncate(out.Content),
-			"raw":           creativeTruncate(out.Raw),
-			"error":         out.Error,
-			"duration_ms":   out.DurationMs,
-			"input_tokens":  out.InputTokens,
-			"output_tokens": out.OutputTokens,
-			"finished_at":   now,
+			"status":                     out.Status,
+			"format":                     out.Format,
+			"content":                    creativeTruncate(out.Content),
+			"raw":                        creativeTruncate(out.Raw),
+			"error":                      out.Error,
+			"duration_ms":                out.DurationMs,
+			"input_tokens":               out.InputTokens,
+			"output_tokens":              out.OutputTokens,
+			"reasoning_tokens":           out.ReasoningTokens,
+			"effective_reasoning_effort": model.CreativeSafeString(out.EffectiveReasoningEffort),
+			"finished_at":                now,
 		}).Error
 }
 

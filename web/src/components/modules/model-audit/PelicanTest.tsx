@@ -20,10 +20,11 @@ import {
     usePinCreative,
     type CreativeItem,
     type CreativeKind,
+    type CreativeReasoningEffort,
 } from '@/api/endpoints/model-audit';
 import { getSelectedChannelModels } from '@/components/modules/channel/channel-utils';
 import { MultiPicker, type MultiPickerOption } from './MultiPicker';
-import { PELICAN_PROMPT, creativeFailureText, creativeHasPNG, creativeMeta, creativePNGCandidate, creativePNGFileName, creativeSrcDoc } from './v6';
+import { CREATIVE_EFFORT_OPTIONS, creativeEffortLabel, PELICAN_PROMPT, creativeFailureText, creativeHasPNG, creativeMeta, creativePNGCandidate, creativePNGFileName, creativeSrcDoc } from './v6';
 import { rasterizeCreativeSVG } from './creative-png';
 
 /**
@@ -200,6 +201,7 @@ function CreativeCard({
 
 export function PelicanTest({ channels }: { channels: Channel[] }) {
     const [kind, setKind] = useState<CreativeKind>('pelican');
+    const [reasoningEffort, setReasoningEffort] = useState<CreativeReasoningEffort>('high');
     const [customPrompt, setCustomPrompt] = useState('');
     const [targets, setTargets] = useState<string[]>([]);
     const [roundId, setRoundId] = useState('');
@@ -320,6 +322,7 @@ export function PelicanTest({ channels }: { channels: Channel[] }) {
         createRound.mutate(
             {
                 kind,
+                reasoning_effort: reasoningEffort,
                 prompt: kind === 'custom' ? customPrompt.trim() : undefined,
                 targets: validTargets.map((target) => {
                     const at = target.indexOf(SEP);
@@ -381,6 +384,17 @@ export function PelicanTest({ channels }: { channels: Channel[] }) {
                                 </button>
                             ))}
                         </div>
+                        <fieldset className="flex flex-wrap gap-2">
+                            <legend className="mb-1 text-xs text-muted-foreground">思考档位</legend>
+                            {CREATIVE_EFFORT_OPTIONS.map(({ value, label }) => (
+                                <button key={value} type="button" aria-pressed={reasoningEffort === value}
+                                    onClick={() => setReasoningEffort(value)}
+                                    className={cn('rounded-full border px-3 py-1 text-xs', reasoningEffort === value ? 'border-primary bg-primary/10 font-semibold text-primary' : 'border-border text-muted-foreground hover:bg-muted')}>
+                                    {label}
+                                </button>
+                            ))}
+                        </fieldset>
+                        <p className="text-xs text-muted-foreground">同一轮使用同一档位。模型不支持所选档位时，卡片会标出转换结果。</p>
                         {kind === 'custom' ? (
                             <div>
                                 <textarea
@@ -461,7 +475,7 @@ export function PelicanTest({ channels }: { channels: Channel[] }) {
             )}
 
             {round && round.prompt && (
-                <p className="px-1 font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">题目：{round.prompt}</p>
+                <p className="px-1 font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">题目：{round.prompt}{round.reasoning_effort && ` · 所选档位：${creativeEffortLabel(round.reasoning_effort)}`}</p>
             )}
 
             {readFailed ? (

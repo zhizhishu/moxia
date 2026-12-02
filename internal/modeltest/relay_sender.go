@@ -22,6 +22,8 @@ import (
 	geminiInbound "github.com/zhizhishu/octopus/internal/transformer/inbound/gemini"
 	transformermodel "github.com/zhizhishu/octopus/internal/transformer/model"
 	"github.com/zhizhishu/octopus/internal/transformer/outbound"
+	geminiOutbound "github.com/zhizhishu/octopus/internal/transformer/outbound/gemini"
+	openaiOutbound "github.com/zhizhishu/octopus/internal/transformer/outbound/openai"
 )
 
 // ErrChannelGateBusy 标记一次发送被**本地渠道闸门**（并发位/RPM 名额）挡下——
@@ -68,10 +70,9 @@ type RelaySender struct {
 	inboundType  inbound.InboundType
 	// suppressRelayLog：批量采样（hlwy）要求逐请求不写转发日志行（fix-1127
 	// 第 3 项：一轮采样只落一条汇总日志，不刷 100–200 条）。
-	suppressRelayLog bool
-	// creativeThinking：鹈鹕（creative）专用——按真实 CLI 默认给请求带上思考
-	// 配置（fix-1127 返工第 10 条）。只作用于 creative，其他检测题不设。
-	creativeThinking bool
+	suppressRelayLog      bool
+	creativeEffort        string       // empty for ordinary probes
+	lastCreativeEffective atomic.Value // stores a wire-level description (string)
 	// lastThinkingOffRejected：上一次 Send 是否因「关思考字段被上游拒收」去掉注入
 	// 重发过（腾讯 relay_audit.py 口径：带关推理参数，遇 400 去掉重试一次）。
 	// 只做观测/归因——重试后的结果本身就是本次发送的结论，不再改写返回值。
@@ -92,26 +93,33 @@ func (s *RelaySender) SetSuppressRelayLog(v bool) {
 	s.suppressRelayLog = v
 }
 
-// SetCreativeThinkingDefaults 开启鹈鹕专用的真实 CLI 默认思考注入（fix-1127
-// 返工第 10 条）：
-//   - OpenAI：reasoning effort=medium。出处：openai/codex docs/config.md
-//     （rust-v0.77.0 等版本）model_reasoning_effort 标注 `"medium" (default)`；
-//     developers.openai.com/codex/config-basic 示例同值。（新版文档说默认跟模型
-//     自身 default_reasoning_level 走——此处按 Hark 拍板取 medium。）
-//   - Gemini：按模型代际——2.5 系 thinkingBudget=8192（google-gemini/gemini-cli
-//     packages/core/src/config/defaultModelConfigs.ts / models.ts
-//     DEFAULT_THINKING_MODE，注释 "Cap the thinking at 8192 to prevent run-away
-//     thinking loops"），3.x 系 thinkingLevel=HIGH；均 includeThoughts=true。
-//     2.5 flash-lite 这类默认不思考的模型 includeThoughts 必须与 budget 同发
-//     （gemini-cli PR #3033），否则 400——所以 budget 永远成对出现；不认识
-//     代际的模型不注入（瞎填比不填更糟）。
-//   - Anthropic：保持现状（relay 出站补 adaptive+effort，见 claude_shape 那套），
-//     这里什么都不加。
-//
-// 注入的是入站请求体里的「调用方取值」：渠道 shape（codex 形状那套）下游照走，
-// 它只在调用方没表达时才填充——正好满足「shape 已有则以 shape 为准，不重复塞」。
+// SetCreativeThinkingDefaults is the compatibility switch for creative callers.
 func (s *RelaySender) SetCreativeThinkingDefaults(v bool) {
-	s.creativeThinking = v
+	if v {
+		s.SetCreativeThinkingEffort("high")
+	} else {
+		s.creativeEffort = ""
+		s.lastCreativeEffective.Store("")
+	}
+}
+
+// SetCreativeThinkingEffort configures the sender before its first request.
+// An omitted selection uses high. Public request validation rejects invalid values.
+func (s *RelaySender) SetCreativeThinkingEffort(level string) {
+	switch level {
+	case "off", "low", "medium", "high", "xhigh", "max":
+		s.creativeEffort = level
+	default:
+		s.creativeEffort = "high"
+	}
+	s.lastCreativeEffective.Store("")
+}
+
+// LastCreativeEffectiveEffort describes the projected request, not a promise
+// that the model honored it. Ordinary probes leave this value empty.
+func (s *RelaySender) LastCreativeEffectiveEffort() string {
+	level, _ := s.lastCreativeEffective.Load().(string)
+	return level
 }
 
 // probeGLMThinkingModel 判定上游模型是不是智谱 GLM/z.ai 系（thinking 开关
@@ -139,6 +147,7 @@ var probeDeepSeekRSeriesRegex = regexp.MustCompile(`(?i)deepseek-r\d+`)
 //   - 回退整串（旧实现）：zai/sonnet-4/ 整串既不是裸别名也不含 -sonnet-，
 //     Claude 排除会漏；openrouter/deepseek-v4-pro/ 也没法被 HasPrefix 命中 v4 族；
 //   - 不 TrimRight 直接切：末段变空，能力判断与 Claude 排除一起丢。
+//
 // 所以 zai/sonnet-4/ 的实际型号是 sonnet-4（Claude）、
 // openrouter/deepseek-v4-pro/ 是 deepseek-v4-pro（v4 族）。
 func probeActualModelName(model string) string {
@@ -250,18 +259,35 @@ func probeDisableThinkingModel(model string) bool {
 	return probeDeepSeekThinkingSwitchModel(m)
 }
 
-// pelicanGeminiThinkingConfig 按模型代际返回 Gemini CLI 默认思考配置；
-// 认不出代际返回 nil（不注入）。
-func pelicanGeminiThinkingConfig(model string) map[string]any {
-	m := strings.ToLower(strings.TrimSpace(model))
-	switch {
-	case strings.Contains(m, "gemini-3"):
-		return map[string]any{"thinkingLevel": "HIGH", "includeThoughts": true}
-	case strings.Contains(m, "gemini-2.5"):
-		return map[string]any{"thinkingBudget": 8192, "includeThoughts": true}
-	default:
-		return nil
+func pelicanAnthropicThinking(body map[string]any, name, effort string) string {
+	actual := probeActualModelName(name)
+	if !strings.HasPrefix(actual, "claude-") {
+		return "unsupported"
 	}
+	id := transformermodel.NormalizeClaudeModelID(actual)
+	family := func(prefix string) bool { return id == prefix || strings.HasPrefix(id, prefix+"-") }
+	manual := family("claude-3-7-sonnet") || family("claude-opus-4") || family("claude-sonnet-4") || family("claude-haiku-4-5")
+	if !manual && !transformermodel.ClaudeEffortCapabilityFor(name).Adaptive {
+		return "unsupported"
+	}
+	if effort == "none" {
+		thinking, config := transformermodel.ClaudeThinkingOff(name)
+		body["thinking"] = thinking
+		if config != nil {
+			body["output_config"] = config
+			return "low"
+		}
+		return "off"
+	}
+	if level := transformermodel.ClampClaudeEffort(name, effort); level != "" {
+		body["thinking"] = map[string]any{"type": "adaptive"}
+		body["output_config"] = map[string]any{"effort": level}
+		return level
+	}
+	// Keep room for the answer beneath the 32000-token Messages limit.
+	budget := map[string]int{"low": 1024, "medium": 8192, "high": 16384, "xhigh": 20480, "max": 24576}[effort]
+	body["thinking"] = map[string]any{"type": "enabled", "budget_tokens": budget}
+	return fmt.Sprintf("budget:%d", budget)
 }
 
 // relayAnthropicMaxTokens 是 Anthropic 入站必须携带的输出预算。
@@ -367,7 +393,7 @@ type relayRequestSpec struct {
 	// injectedThinkingOff 表示本次请求体确实写入了「关思考」字段（Chat 的
 	// reasoning_effort=none / Responses 的 reasoning.effort=none / Anthropic 的
 	// thinking.type=disabled）。只有为真，Send 才会在「上游说不认识这个参数」的
-	// 400 上把它去掉重发一次。creative 的 medium 是**开**思考，不算。
+	// 400 上把它去掉重发一次。creative 的显式偏好（包括 off）绝不走这个重试。
 	injectedThinkingOff bool
 }
 
@@ -406,6 +432,11 @@ func (s *RelaySender) buildRelayRequestWithThinkingOff(ask modelverify.Ask, inje
 	var spec relayRequestSpec
 	var err error
 	var injectedThinkingOff bool
+	effort := s.creativeEffort
+	effective := "unsupported"
+	if effort == "off" {
+		effort = "none"
+	}
 	switch s.inboundType {
 	case inbound.InboundTypeOpenAIChat:
 		body := map[string]any{"model": model, "stream": false}
@@ -429,8 +460,11 @@ func (s *RelaySender) buildRelayRequestWithThinkingOff(ask modelverify.Ask, inje
 		if ask.MaxTokens != nil && *ask.MaxTokens > 0 {
 			body["max_tokens"] = *ask.MaxTokens
 		}
-		if s.creativeThinking {
-			body["reasoning_effort"] = "medium"
+		if effort != "" {
+			effective = openaiOutbound.ProjectChatEffort(thinkingModel, s.channel.GetBaseUrl(), effort)
+			if effective != "unsupported" {
+				body["reasoning_effort"] = effort
+			}
 		} else if injectOff && (probeChatGLMLeg(model, thinkingModel, hasMapping) || (!ask.Thinking && probeDeepSeekThinkingSwitchModel(thinkingModel))) {
 			// leg 1 = 既有 GLM/z.ai 判定，无映射时原样保留（含 zai/glm 与 claude
 			// 交叉命名的历史行为，也没有 ask.Thinking 守卫——改它就是回归）；有映射时
@@ -471,8 +505,27 @@ func (s *RelaySender) buildRelayRequestWithThinkingOff(ask modelverify.Ask, inje
 		if ask.MaxTokens != nil && *ask.MaxTokens > 0 {
 			body["max_output_tokens"] = *ask.MaxTokens
 		}
-		if s.creativeThinking {
-			body["reasoning"] = map[string]any{"effort": "medium"}
+		if effort != "" {
+			// Medium detail is a creative output preference independent of relay
+			// settings; GPT-5/6 chat-only variants are excluded.
+			actual := probeActualModelName(thinkingModel)
+			gptFamily := func(prefix string) bool {
+				return actual == prefix || strings.HasPrefix(actual, prefix+"-") || strings.HasPrefix(actual, prefix+".")
+			}
+			if (gptFamily("gpt-5") || gptFamily("gpt-6")) && !strings.Contains(actual, "-chat") {
+				body["text"] = map[string]any{"verbosity": "medium"}
+			}
+			if !openaiOutbound.IsKnownNonReasoningChatModel(thinkingModel) {
+				req := &transformermodel.InternalLLMRequest{Model: thinkingModel, ReasoningEffort: effort}
+				if s.channel.Type == outbound.OutboundTypeOpenAIResponse && modelTestUsesCodexFingerprint(&s.channel, s.endpoint) {
+					relay.NormalizeCodexReasoningEffort(req)
+				}
+				body["reasoning"] = map[string]any{"effort": req.ReasoningEffort}
+				effective = req.ReasoningEffort
+				if effective == "none" {
+					effective = "off"
+				}
+			}
 		} else if injectOff && !ask.Thinking && probeDisableThinkingModel(thinkingModel) {
 			// 同 Chat 分支：非 Claude 的默认开思考型号显式压灭思考意图。
 			// 落地看出站协议：
@@ -495,11 +548,13 @@ func (s *RelaySender) buildRelayRequestWithThinkingOff(ask modelverify.Ask, inje
 			"max_tokens": relayAnthropicMaxTokens,
 			"stream":     false,
 		}
-		if ask.Thinking {
+		if effort != "" {
+			effective = pelicanAnthropicThinking(body, thinkingModel, effort)
+		} else if ask.Thinking {
 			// 真 claude 客户端开思考都带预算；1024 是出站护栏认可的最小值
 			// （budget floor），足够签名探针采到 thinking 块。
 			body["thinking"] = map[string]any{"type": "enabled", "budget_tokens": 1024}
-		} else if injectOff && !s.creativeThinking && probeDisableThinkingModel(thinkingModel) {
+		} else if injectOff && probeDisableThinkingModel(thinkingModel) {
 			// Claude 以外的默认开思考型号（GLM/z.ai、DeepSeek v4/flash）：
 			// Anthropic 协议上的「关」就是 thinking:{"type":"disabled"}（不带预算，
 			// 否则是非法 enabled）。落地按端点/协议分三种，别一概而论：
@@ -555,8 +610,10 @@ func (s *RelaySender) buildRelayRequestWithThinkingOff(ask modelverify.Ask, inje
 		if ask.MaxTokens != nil && *ask.MaxTokens > 0 {
 			body["generationConfig"] = map[string]any{"maxOutputTokens": *ask.MaxTokens}
 		}
-		if s.creativeThinking {
-			if thinking := pelicanGeminiThinkingConfig(model); thinking != nil {
+		if effort != "" {
+			var thinking map[string]any
+			thinking, effective = geminiOutbound.ProjectGeminiEffort(thinkingModel, effort)
+			if thinking != nil {
 				gc, _ := body["generationConfig"].(map[string]any)
 				if gc == nil {
 					gc = map[string]any{}
@@ -583,6 +640,13 @@ func (s *RelaySender) buildRelayRequestWithThinkingOff(ask modelverify.Ask, inje
 		}
 	default:
 		return spec, fmt.Errorf("relay 检测不支持入站类型 %d", s.inboundType)
+	}
+	if effort != "" {
+		// Channel overrides are applied after projection and can replace any field.
+		if override := s.channel.ParamOverride; override != nil && strings.TrimSpace(*override) != "" {
+			effective = ""
+		}
+		s.lastCreativeEffective.Store(effective)
 	}
 	spec.injectedThinkingOff = injectedThinkingOff
 	return spec, nil

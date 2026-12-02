@@ -369,7 +369,7 @@ func ProbeResponseFrom(resp *transformermodel.InternalLLMResponse) modelverify.R
 		}
 		// 在场标记：上游没报思考用量字段时 Reasoning 保持 0，但 Reported=false，
 		// 评分层据此区分「明确为 0」与「没有数据」，不把缺失当异常扣分。
-		if resp.Usage.CompletionTokensDetails != nil {
+		if resp.Usage.CompletionTokensDetails.HasReasoningTokens() {
 			out.Usage.Reasoning = int(resp.Usage.CompletionTokensDetails.ReasoningTokens)
 			out.Usage.ReasoningReported = true
 		}

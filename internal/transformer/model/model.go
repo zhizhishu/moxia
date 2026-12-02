@@ -1217,6 +1217,9 @@ func (u *Usage) UnmarshalJSON(data []byte) error {
 	}
 	if u.CompletionTokensDetails == nil {
 		u.CompletionTokensDetails = aux.OutputTokensDetails
+	} else if !u.CompletionTokensDetails.HasReasoningTokens() && aux.OutputTokensDetails.HasReasoningTokens() {
+		u.CompletionTokensDetails.ReasoningTokens = aux.OutputTokensDetails.ReasoningTokens
+		u.CompletionTokensDetails.ReasoningTokensPresent = true
 	}
 	return nil
 }
@@ -1255,10 +1258,33 @@ func (u *Usage) GetPromptTokens() *int64 {
 
 // CompletionTokensDetails Breakdown of tokens used in a completion.
 type CompletionTokensDetails struct {
+	ReasoningTokensPresent   bool  `json:"-"`
 	AudioTokens              int64 `json:"audio_tokens"`
 	ReasoningTokens          int64 `json:"reasoning_tokens"`
 	AcceptedPredictionTokens int64 `json:"accepted_prediction_tokens"`
 	RejectedPredictionTokens int64 `json:"rejected_prediction_tokens"`
+}
+
+func (d *CompletionTokensDetails) UnmarshalJSON(data []byte) error {
+	type alias CompletionTokensDetails
+	var wire struct {
+		alias
+		Reasoning *int64 `json:"reasoning_tokens"`
+	}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	*d = CompletionTokensDetails(wire.alias)
+	if wire.Reasoning != nil {
+		d.ReasoningTokens = *wire.Reasoning
+		d.ReasoningTokensPresent = true
+	}
+	return nil
+}
+
+// HasReasoningTokens includes positive counts populated directly by native adapters.
+func (d *CompletionTokensDetails) HasReasoningTokens() bool {
+	return d != nil && (d.ReasoningTokensPresent || d.ReasoningTokens > 0)
 }
 
 // PromptTokensDetails Breakdown of tokens used in the prompt.

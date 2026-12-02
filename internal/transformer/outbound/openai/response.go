@@ -1077,6 +1077,7 @@ type ResponsesUsage struct {
 		AcceptedPredictionTokens int64 `json:"accepted_prediction_tokens,omitempty"`
 		RejectedPredictionTokens int64 `json:"rejected_prediction_tokens,omitempty"`
 	} `json:"output_tokens_details"`
+	ReasoningTokensPresent   bool  `json:"-"`
 	TotalTokens              int64 `json:"total_tokens"`
 	CacheCreationInputTokens int64 `json:"cache_creation_input_tokens,omitempty"`
 	CacheReadInputTokens     int64 `json:"cache_read_input_tokens,omitempty"`
@@ -1183,20 +1184,28 @@ func (u *ResponsesUsage) UnmarshalJSON(data []byte) error {
 	}
 	var aux struct {
 		responsesUsageAlias
-		PromptTokens             *int64              `json:"prompt_tokens"`
-		CompletionTokens         *int64              `json:"completion_tokens"`
-		PromptTokensDetails      *tokenDetails       `json:"prompt_tokens_details"`
-		CompletionTokensDetails  *outputTokenDetails `json:"completion_tokens_details"`
-		CachedTokens             *int64              `json:"cached_tokens"`
-		PromptCacheHitTokens     *int64              `json:"prompt_cache_hit_tokens"`
-		CacheCreationInputTokens *int64              `json:"cache_creation_input_tokens"`
-		CacheReadInputTokens     *int64              `json:"cache_read_input_tokens"`
+		OutputDetails            *model.CompletionTokensDetails `json:"output_tokens_details"`
+		PromptTokens             *int64                         `json:"prompt_tokens"`
+		CompletionTokens         *int64                         `json:"completion_tokens"`
+		PromptTokensDetails      *tokenDetails                  `json:"prompt_tokens_details"`
+		CompletionTokensDetails  *outputTokenDetails            `json:"completion_tokens_details"`
+		CachedTokens             *int64                         `json:"cached_tokens"`
+		PromptCacheHitTokens     *int64                         `json:"prompt_cache_hit_tokens"`
+		CacheCreationInputTokens *int64                         `json:"cache_creation_input_tokens"`
+		CacheReadInputTokens     *int64                         `json:"cache_read_input_tokens"`
 	}
 	if err := json.Unmarshal(data, &aux); err != nil {
 		return err
 	}
 
 	*u = ResponsesUsage(aux.responsesUsageAlias)
+	if d := aux.OutputDetails; d != nil {
+		u.OutputTokenDetails.ReasoningTokens = d.ReasoningTokens
+		u.OutputTokenDetails.AudioTokens = d.AudioTokens
+		u.OutputTokenDetails.AcceptedPredictionTokens = d.AcceptedPredictionTokens
+		u.OutputTokenDetails.RejectedPredictionTokens = d.RejectedPredictionTokens
+		u.ReasoningTokensPresent = d.HasReasoningTokens()
+	}
 	if u.InputTokens == 0 && aux.PromptTokens != nil {
 		u.InputTokens = *aux.PromptTokens
 	}
@@ -1232,7 +1241,8 @@ func (u *ResponsesUsage) UnmarshalJSON(data []byte) error {
 		}
 	}
 	if aux.CompletionTokensDetails != nil {
-		if u.OutputTokenDetails.ReasoningTokens == 0 && aux.CompletionTokensDetails.ReasoningTokens != nil {
+		if !u.ReasoningTokensPresent && aux.CompletionTokensDetails.ReasoningTokens != nil {
+			u.ReasoningTokensPresent = true
 			u.OutputTokenDetails.ReasoningTokens = *aux.CompletionTokensDetails.ReasoningTokens
 		}
 		if u.OutputTokenDetails.AudioTokens == 0 && aux.CompletionTokensDetails.AudioTokens != nil {
@@ -1892,8 +1902,9 @@ func convertResponsesUsage(usage *ResponsesUsage) *model.Usage {
 		result.SeparateCacheInputTokens = result.CacheTokensExceedPrompt()
 	}
 
-	if usage.OutputTokenDetails.ReasoningTokens > 0 || usage.OutputTokenDetails.AudioTokens > 0 || usage.OutputTokenDetails.AcceptedPredictionTokens > 0 || usage.OutputTokenDetails.RejectedPredictionTokens > 0 {
+	if usage.ReasoningTokensPresent || usage.OutputTokenDetails.ReasoningTokens > 0 || usage.OutputTokenDetails.AudioTokens > 0 || usage.OutputTokenDetails.AcceptedPredictionTokens > 0 || usage.OutputTokenDetails.RejectedPredictionTokens > 0 {
 		result.CompletionTokensDetails = &model.CompletionTokensDetails{
+			ReasoningTokensPresent:   usage.ReasoningTokensPresent,
 			ReasoningTokens:          usage.OutputTokenDetails.ReasoningTokens,
 			AudioTokens:              usage.OutputTokenDetails.AudioTokens,
 			AcceptedPredictionTokens: usage.OutputTokenDetails.AcceptedPredictionTokens,

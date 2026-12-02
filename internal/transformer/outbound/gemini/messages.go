@@ -1139,11 +1139,11 @@ func convertGeminiToLLMResponse(geminiResp *model.GeminiGenerateContentResponse,
 		}
 
 		// Add thoughts tokens to completion tokens details if present
-		if geminiResp.UsageMetadata.ThoughtsTokenCount > 0 {
-			if usage.CompletionTokensDetails == nil {
-				usage.CompletionTokensDetails = &model.CompletionTokensDetails{}
+		if geminiResp.UsageMetadata.HasThoughtsTokenCount() {
+			usage.CompletionTokensDetails = &model.CompletionTokensDetails{
+				ReasoningTokens:        int64(geminiResp.UsageMetadata.ThoughtsTokenCount),
+				ReasoningTokensPresent: true,
 			}
-			usage.CompletionTokensDetails.ReasoningTokens = int64(geminiResp.UsageMetadata.ThoughtsTokenCount)
 		}
 
 		resp.Usage = usage
@@ -1631,4 +1631,28 @@ func geminiValidAspectRatio(raw string) string {
 		}
 	}
 	return value
+}
+
+// ProjectGeminiEffort selects the native control for a creative request using
+// the same budget ceilings and level clamps as the outbound transformer.
+func ProjectGeminiEffort(name, effort string) (map[string]any, string) {
+	name = strings.ToLower(strings.TrimSpace(name))
+	if i := strings.LastIndexByte(name, '/'); i >= 0 {
+		name = name[i+1:]
+	}
+	if geminiThreeOrFour(name) {
+		level := modernGeminiThinkingLevel(effort, nil, name)
+		if level != "" {
+			return map[string]any{"thinkingLevel": level, "includeThoughts": true}, strings.ToLower(level)
+		}
+	} else if strings.HasPrefix(name, "gemini-2.5-") {
+		if effort == "none" {
+			if strings.HasPrefix(name, "gemini-2.5-flash") {
+				return map[string]any{"thinkingBudget": 0, "includeThoughts": false}, "off"
+			}
+		} else if budget, ok := reasoningToThinkingBudget(effort, name); ok {
+			return map[string]any{"thinkingBudget": budget, "includeThoughts": true}, fmt.Sprintf("budget:%d", budget)
+		}
+	}
+	return nil, "unsupported"
 }

@@ -66,9 +66,10 @@ func init() {
 }
 
 type creativeRoundRequest struct {
-	Kind    string              `json:"kind"`
-	Prompt  string              `json:"prompt"`
-	Targets []op.CreativeTarget `json:"targets"`
+	ReasoningEffort string              `json:"reasoning_effort"`
+	Kind            string              `json:"kind"`
+	Prompt          string              `json:"prompt"`
+	Targets         []op.CreativeTarget `json:"targets"`
 }
 
 func createCreativeRound(c *gin.Context) {
@@ -77,7 +78,7 @@ func createCreativeRound(c *gin.Context) {
 		resp.Error(c, http.StatusBadRequest, resp.ErrInvalidJSON)
 		return
 	}
-	roundID, ids, err := op.ModelAuditCreativeEnqueue(c.Request.Context(), req.Kind, req.Prompt, req.Targets, time.Now())
+	roundID, ids, err := op.ModelAuditCreativeEnqueueWithEffort(c.Request.Context(), req.Kind, req.Prompt, req.ReasoningEffort, req.Targets, time.Now())
 	if err != nil {
 		if errors.Is(err, op.ErrCreativeBudget) {
 			resp.Error(c, http.StatusTooManyRequests, err.Error())
@@ -328,8 +329,12 @@ func runOneCreative(ctx context.Context, row *model.ModelAuditCreative) {
 		finish(op.CreativeOutcome{Status: model.CreativeFailed, Error: err.Error()})
 		return
 	}
-	// 鹈鹕专用：按真实 CLI 默认开思考（fix-1127 返工第 10 条），只作用于此路。
-	sender.SetCreativeThinkingDefaults(true)
+	// Upgraded pending rows predate the selector; keep the same default as new rounds.
+	effort := string(row.ReasoningEffort)
+	if effort == "" {
+		effort = "high"
+	}
+	sender.SetCreativeThinkingEffort(effort)
 
 	// 同一 (渠道, 上游模型) 有检测在跑时等它一会儿，等不到就放弃（不发请求）。
 	deadline := time.Now().Add(creativeSlotWait)
@@ -347,22 +352,25 @@ func runOneCreative(ctx context.Context, row *model.ModelAuditCreative) {
 	runCtx, cancel := context.WithTimeout(ctx, creativeRunTimeout)
 	defer cancel()
 	res, err := sender.Ask(runCtx, modelverify.Ask{Prompt: row.Prompt})
+	out := op.CreativeOutcome{EffectiveReasoningEffort: sender.LastCreativeEffectiveEffort()}
 	if err != nil {
+		out.Status = model.CreativeFailed
+		out.Error = strings.TrimSpace(err.Error())
 		if errors.Is(runCtx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) {
-			finish(op.CreativeOutcome{Status: model.CreativeTimeout, Error: "超时（" + strconv.Itoa(int(creativeRunTimeout.Seconds())) + " 秒没出完）"})
-			return
+			out.Status = model.CreativeTimeout
+			out.Error = "超时（" + strconv.Itoa(int(creativeRunTimeout.Seconds())) + " 秒没出完）"
 		}
-		finish(op.CreativeOutcome{Status: model.CreativeFailed, Error: strings.TrimSpace(err.Error())})
+		finish(out)
 		return
 	}
-	input := res.Usage.Input
-	if input == 0 {
-		input = res.Usage.Prompt
+	out.Raw = res.Content
+	out.InputTokens = res.Usage.Input
+	if out.InputTokens == 0 {
+		out.InputTokens = res.Usage.Prompt
 	}
-	out := op.CreativeOutcome{
-		Raw:          res.Content,
-		InputTokens:  input,
-		OutputTokens: res.Usage.Completion,
+	out.OutputTokens = res.Usage.Completion
+	if res.Usage.ReasoningReported {
+		out.ReasoningTokens = &res.Usage.Reasoning
 	}
 	format, content, okExtract, reason := op.ExtractCreative(res.Content)
 	if !okExtract {

@@ -205,5 +205,27 @@ type GeminiUsageMetadata struct {
 	CachedContentTokenCount int `json:"cachedContentTokenCount,omitempty"`
 
 	// ThoughtsTokenCount is the number of tokens in the model's thoughts
-	ThoughtsTokenCount int `json:"thoughtsTokenCount,omitempty"`
+	ThoughtsTokenCount        int  `json:"thoughtsTokenCount,omitempty"`
+	ThoughtsTokenCountPresent bool `json:"-"`
+}
+
+func (u *GeminiUsageMetadata) UnmarshalJSON(data []byte) error {
+	type alias GeminiUsageMetadata
+	var wire struct {
+		alias
+		Thoughts *int `json:"thoughtsTokenCount"`
+	}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	*u = GeminiUsageMetadata(wire.alias)
+	if wire.Thoughts != nil {
+		u.ThoughtsTokenCount = *wire.Thoughts
+		u.ThoughtsTokenCountPresent = true
+	}
+	return nil
+}
+
+func (u *GeminiUsageMetadata) HasThoughtsTokenCount() bool {
+	return u != nil && (u.ThoughtsTokenCountPresent || u.ThoughtsTokenCount > 0)
 }

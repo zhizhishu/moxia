@@ -543,6 +543,7 @@ export function useClearFinishedAuditJobs() {
  * ------------------------------------------------------------------ */
 
 export type CreativeKind = 'pelican' | 'html' | 'custom';
+export type CreativeReasoningEffort = 'off' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 export type CreativeStatus = 'pending' | 'running' | 'done' | 'invalid' | 'failed' | 'timeout';
 
 export type CreativeItem = {
@@ -561,6 +562,9 @@ export type CreativeItem = {
     duration_ms: number;
     input_tokens: number;
     output_tokens: number;
+    reasoning_tokens?: number | null;
+    reasoning_effort?: string;
+    effective_reasoning_effort?: string;
     pinned: boolean;
     // 自动存的 PNG：列表只带字节数（0 = 还没有），字节要下载时另取。
     png_size: number;
@@ -569,6 +573,7 @@ export type CreativeItem = {
 };
 
 export type CreativeRound = {
+    reasoning_effort?: string;
     round_id: string;
     kind: CreativeKind | string;
     prompt: string;
@@ -618,7 +623,7 @@ function invalidateCreative(queryClient: ReturnType<typeof useQueryClient>) {
 export function useCreateCreativeRound() {
     const queryClient = useQueryClient();
     return useMutation({
-        mutationFn: async (payload: { kind: CreativeKind; prompt?: string; targets: CreativeTarget[] }) =>
+        mutationFn: async (payload: { kind: CreativeKind; prompt?: string; targets: CreativeTarget[]; reasoning_effort?: CreativeReasoningEffort }) =>
             apiClient.post<{ round_id: string; ids: number[] }>('/api/v1/model-audit/creative/rounds', payload),
         onSuccess: () => invalidateCreative(queryClient),
     });
