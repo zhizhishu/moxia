@@ -4,7 +4,7 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { load } = require('./load-typescript.cjs');
-const { readFileSync } = require('node:fs');
+const { readFileSync, readdirSync } = require('node:fs');
 
 const mod = load(require('node:path').join(__dirname, '../src/components/modules/setting/ErrorRulesEditor.tsx'), {
     'next-intl': { useTranslations: () => (k) => k },
@@ -50,7 +50,13 @@ test('parseRulesJson + rulesToJson round-trip survives disabled flag', () => {
     assert.equal(JSON.parse(round)[0].disabled, true);
 });
 test('CircuitBreaker wires structured editor and policy keyword setting', () => {
-    const src = readFileSync(require('node:path').join(__dirname, '../src/components/modules/setting/CircuitBreaker.tsx'), 'utf8');
+    const path = require('node:path');
+    const settingDir = path.join(__dirname, '../src/components/modules/setting');
+    const splitDir = path.join(settingDir, 'circuit-breaker');
+    const src = [
+        path.join(settingDir, 'CircuitBreaker.tsx'),
+        ...readdirSync(splitDir).filter((name) => /\.tsx?$/.test(name)).sort().map((name) => path.join(splitDir, name)),
+    ].map((file) => readFileSync(file, 'utf8')).join('\n');
     assert.match(src, /ErrorRulesEditor value=\{rules\}/);
     assert.match(src, /relay_content_policy_keywords/);
     // 精确化（pack-1128 合并）：request-audit 的审查 JSON textarea 与规则编辑器同页共存，

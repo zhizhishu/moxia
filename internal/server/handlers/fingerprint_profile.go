@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strconv"
 
+	adminsetting "github.com/zhizhishu/octopus/internal/admin/setting"
 	"github.com/zhizhishu/octopus/internal/model"
 	"github.com/zhizhishu/octopus/internal/op"
 	"github.com/zhizhishu/octopus/internal/server/middleware"
@@ -50,11 +51,12 @@ func createFingerprintProfile(c *gin.Context) {
 		resp.Error(c, http.StatusBadRequest, resp.ErrInvalidJSON)
 		return
 	}
-	if err := op.FingerprintProfileCreate(&profile, c.Request.Context()); err != nil {
+	created, err := adminsetting.CreateFingerprintProfile(c.Request.Context(), profile)
+	if err != nil {
 		resp.Error(c, http.StatusInternalServerError, err.Error())
 		return
 	}
-	resp.Success(c, profile)
+	resp.Success(c, created)
 }
 
 func updateFingerprintProfile(c *gin.Context) {

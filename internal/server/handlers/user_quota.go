@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"github.com/gin-gonic/gin"
+	"github.com/zhizhishu/octopus/internal/admin/account"
 	"github.com/zhizhishu/octopus/internal/model"
 	"github.com/zhizhishu/octopus/internal/op"
 	"github.com/zhizhishu/octopus/internal/server/middleware"
@@ -71,8 +72,12 @@ func saveUserLimits(c *gin.Context) {
 		resp.Error(c, http.StatusBadRequest, resp.ErrInvalidJSON)
 		return
 	}
-	policy.UserID = id
-	if _, err := op.UserQuotaPolicySave(c.Request.Context(), policy); err != nil {
+	state, saved, err := account.SaveLimits(c.Request.Context(), id, policy)
+	if err != nil {
+		if saved {
+			resp.Error(c, http.StatusInternalServerError, "failed to read user limits")
+			return
+		}
 		status := http.StatusBadRequest
 		if errors.Is(err, op.ErrUserQuotaConflict) {
 			status = http.StatusConflict
@@ -80,5 +85,5 @@ func saveUserLimits(c *gin.Context) {
 		resp.Error(c, status, err.Error())
 		return
 	}
-	writeUserLimits(c, id)
+	resp.Success(c, state)
 }

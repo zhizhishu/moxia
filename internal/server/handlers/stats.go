@@ -6,7 +6,7 @@ import (
 	"strconv"
 
 	"github.com/gin-gonic/gin"
-	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/octopus/internal/admin/report"
 	"github.com/zhizhishu/octopus/internal/op"
 	"github.com/zhizhishu/octopus/internal/server/middleware"
 	"github.com/zhizhishu/octopus/internal/server/resp"
@@ -100,19 +100,11 @@ func statsScopeIsAdmin(c *gin.Context) bool {
 }
 
 func getStatsToday(c *gin.Context) {
-	if !statsScopeIsAdmin(c) {
-		resp.Success(c, model.StatsDaily{})
-		return
-	}
-	resp.Success(c, op.StatsTodayGet())
+	resp.Success(c, report.Today(statsScopeIsAdmin(c)))
 }
 
 func getStatsDaily(c *gin.Context) {
-	if !statsScopeIsAdmin(c) {
-		resp.Success(c, []model.StatsDaily{})
-		return
-	}
-	statsDaily, err := op.StatsGetDaily(c.Request.Context())
+	statsDaily, err := report.Daily(c.Request.Context(), statsScopeIsAdmin(c))
 	if err != nil {
 		resp.Error(c, http.StatusInternalServerError, err.Error())
 		return
@@ -121,29 +113,15 @@ func getStatsDaily(c *gin.Context) {
 }
 
 func getStatsHourly(c *gin.Context) {
-	if !statsScopeIsAdmin(c) {
-		resp.Success(c, []model.StatsHourly{})
-		return
-	}
-	resp.Success(c, op.StatsHourlyGet())
+	resp.Success(c, report.Hourly(statsScopeIsAdmin(c)))
 }
 
 func getStatsTotal(c *gin.Context) {
-	if !statsScopeIsAdmin(c) {
-		resp.Success(c, model.StatsTotal{})
-		return
-	}
-	resp.Success(c, op.StatsTotalGet())
+	resp.Success(c, report.Total(statsScopeIsAdmin(c)))
 }
 
 func getModelHealth(c *gin.Context) {
-	if !statsScopeIsAdmin(c) {
-		// 渠道健康度是运维视角的系统指标：哪个渠道在挂、错误率多少。
-		// 对普通用户暴露它没有用处，只会泄露上游结构。
-		resp.Success(c, model.ModelHealthResponse{})
-		return
-	}
-	health, err := op.ModelHourlyHealth(c.Request.Context())
+	health, err := report.ModelHealth(c.Request.Context(), statsScopeIsAdmin(c))
 	if err != nil {
 		resp.Error(c, http.StatusInternalServerError, err.Error())
 		return
@@ -152,11 +130,7 @@ func getModelHealth(c *gin.Context) {
 }
 
 func getStatsModelRank(c *gin.Context) {
-	if !statsScopeIsAdmin(c) {
-		resp.Success(c, []model.ModelRankItem{})
-		return
-	}
-	rank, err := op.ModelRequestRank(c.Request.Context())
+	rank, err := report.ModelRank(c.Request.Context(), statsScopeIsAdmin(c))
 	if err != nil {
 		resp.Error(c, http.StatusInternalServerError, err.Error())
 		return
@@ -170,24 +144,16 @@ func getStatsAPIKey(c *gin.Context) {
 		resp.Error(c, http.StatusUnauthorized, resp.ErrUnauthorized)
 		return
 	}
-	if actor.IsAdmin() {
-		resp.Success(c, model.NewStatsAPIKeyUsageList(op.StatsAPIKeyList()))
-		return
-	}
-	keys, err := op.APIKeyList(c.Request.Context(), actor)
+	stats, err := report.KeyUsage(c.Request.Context(), actor)
 	if err != nil {
 		resp.Error(c, http.StatusInternalServerError, err.Error())
 		return
-	}
-	stats := make([]model.StatsAPIKeyUsage, 0, len(keys))
-	for _, key := range keys {
-		stats = append(stats, model.NewStatsAPIKeyUsage(op.StatsAPIKeyGet(key.ID)))
 	}
 	resp.Success(c, stats)
 }
 
 func getStatsUserRank(c *gin.Context) {
-	rank, err := op.UserUsageRank(c.Request.Context())
+	rank, err := report.UserRank(c.Request.Context())
 	if err != nil {
 		resp.Error(c, http.StatusInternalServerError, err.Error())
 		return
@@ -246,7 +212,7 @@ func getStatsBreakdown(c *gin.Context) {
 	if !ok {
 		return
 	}
-	result, err := op.StatsBreakdownGet(c.Request.Context(), rng, c.Query("by"), limit)
+	result, err := report.Breakdown(c.Request.Context(), rng, c.Query("by"), limit)
 	if err != nil {
 		statsRespondErr(c, err)
 		return
@@ -264,7 +230,7 @@ func getStatsUserTrend(c *gin.Context) {
 	if !ok {
 		return
 	}
-	result, err := op.StatsUserTrendGet(c.Request.Context(), rng, top)
+	result, err := report.UserTrend(c.Request.Context(), rng, top)
 	if err != nil {
 		statsRespondErr(c, err)
 		return
