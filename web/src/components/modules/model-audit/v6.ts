@@ -44,76 +44,13 @@ export function isActiveProbe(id: string): boolean {
 
 /* ---------------------------- 证据与原因的人话 ---------------------------- */
 
-/**
- * 常见的证据键 → 中文名。
- *
- * 只翻认识的那几个：后端的 data 是 map[string]any，加一条观测就可能多一个键，
- * 认不出就原样露出原键——吞掉它会让证据面板看起来完整、其实缺项。
- *
- * log/AuditReportPanel.tsx 有一份同样的表：日志详情不为了这点文案把整个 v6
- * 拖进去（理由同 lib/audit-retirement.ts 的头注释），两边由测试钉住同一批字符。
- */
-export const EVIDENCE_KEY_LABELS: Record<string, string> = {
-    method: '比对方式',
-    repeats: '重复词数',
-    base_prompt_tokens: '基准请求输入用量',
-    long_prompt_tokens: '加长请求输入用量',
-    delta: '实测用量差',
-    expected_delta: '标定用量差',
-    expected_by_encoding: '各编码的标定值',
-    delta_is_golden: '差值符合标定',
-    calibrated: '已标定',
-    usage_usable: '用量可用',
-    usable: '可判样本',
-    applicable: '适用',
-    not_applicable_reason: '不适用原因',
-    reason: '原因',
-    insufficient_evidence: '证据不足',
-    truncated: '输出被截断',
-    finish_reason: '结束原因',
-    expected: '期望回显',
-    actual: '实际回显',
-};
-
-/** 证据键的中文名；认不出的键原样返回。 */
-export function evidenceKeyLabel(key: string): string {
-    return EVIDENCE_KEY_LABELS[key] ?? key;
-}
-
-/**
- * 已知的「不适用 / 证据不足」原因码 → 人话。
- *
- * uncalibrated_family 来自 internal/modelverify/behavior/probe.go（差分家族未标定），
- * no_calibrated_profile 是历史主动检测写过的同义原因。认不出的码原样返回：把未知码
- * 硬翻成一句可能不对的中文，比露出裸码更糟——用户至少能把码贴回日志里搜。
- */
-export const PROBE_REASON_LABELS: Record<string, string> = {
-    uncalibrated_family: '模型家族未标定，这项不参与判定',
-    no_calibrated_profile: '没有可比的标定样本',
-};
-
-/** 原因码 → 人话；空值给空串（调用方据此回落到说明文字），认不出的码原样返回。 */
-export function probeReasonLabel(reason: unknown): string {
-    if (typeof reason !== 'string') return '';
-    const value = reason.trim();
-    if (value === '') return '';
-    return PROBE_REASON_LABELS[value] ?? value;
-}
-
-/** 证据值转字：布尔说人话、原因码翻已知的，其余原样（对象走 JSON）。 */
-export function evidenceValueText(key: string, value: unknown): string {
-    if (value === null || value === undefined) return '—';
-    if (typeof value === 'boolean') return value ? '是' : '否';
-    if (typeof value === 'string') {
-        return key === 'reason' || key === 'not_applicable_reason' ? probeReasonLabel(value) : value;
-    }
-    if (typeof value === 'number') return String(value);
-    try {
-        return JSON.stringify(value);
-    } catch {
-        return String(value);
-    }
-}
+export {
+    EVIDENCE_KEY_LABELS,
+    PROBE_REASON_LABELS,
+    evidenceKeyLabel,
+    probeReasonLabel,
+    evidenceValueText,
+} from '../../../lib/audit-labels';
 
 /* ---------------------------- 差分的标定口径 ---------------------------- */
 

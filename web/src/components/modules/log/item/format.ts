@@ -1,0 +1,93 @@
+import type { RelayLog, ChannelAttempt } from '@/api/endpoints/log';
+
+export function maskSensitive(value: string, visible: boolean): string {
+    if (!value) return '';
+    return visible ? value : '••••';
+}
+
+export function formatTime(timestamp: number): string {
+    const millis = timestamp > 1_000_000_000_000 ? timestamp : timestamp * 1000;
+    const date = new Date(millis);
+    const now = new Date();
+    const sameYear = date.getFullYear() === now.getFullYear();
+    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return date.toLocaleString('zh-CN', {
+        year: sameYear ? undefined : 'numeric', month: '2-digit', day: '2-digit',
+        hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone, timeZoneName: 'short',
+    });
+}
+
+export function formatDuration(ms: number): string {
+    return `${(ms / 1000).toFixed(2)}s`;
+}
+
+export function latencyTextColor(ms: number, goodMax: number, warnMax: number): string {
+    if (!Number.isFinite(ms) || ms <= 0) return 'text-muted-foreground';
+    if (ms <= goodMax) return 'text-emerald-600 dark:text-emerald-400';
+    if (ms <= warnMax) return 'text-amber-600 dark:text-amber-400';
+    return 'text-destructive';
+}
+
+export function formatCacheRate(rate: number | undefined): string {
+    return `${((rate ?? 0) * 100).toFixed((rate ?? 0) > 0 && (rate ?? 0) < 0.01 ? 2 : 1)}%`;
+}
+
+export function formatTokensSummary(log: RelayLog): string {
+    const total = (log.input_tokens ?? 0) + (log.output_tokens ?? 0);
+    if (total === 0 && (log.cache_hit_tokens ?? 0) === 0) return 'Tokens: 0';
+    const inStr = (log.input_tokens ?? 0).toLocaleString();
+    const outStr = (log.output_tokens ?? 0).toLocaleString();
+    const cacheTokens = (log.cache_hit_tokens ?? 0).toLocaleString();
+    const cacheRate = (log.cache_hit_rate ?? 0) > 0 ? ` · ${formatCacheRate(log.cache_hit_rate)}` : '';
+    return `Tokens: ${total.toLocaleString()} (入 ${inStr} / 出 ${outStr} / 缓 ${cacheTokens}${cacheRate})`;
+}
+
+export function formatAttemptStatus(status: ChannelAttempt['status'], t: (key: string) => string): string {
+    switch (status) {
+        case 'success': return t('success');
+        case 'failed': return t('failed');
+        case 'skipped': return t('skipped');
+        case 'circuit_break': return t('circuitBreak');
+        default: return String(status).replace(/_/g, ' ');
+    }
+}
+
+export function attemptStatusBadgeClass(status: ChannelAttempt['status']): string {
+    if (status === 'success') return 'bg-primary/15 text-primary';
+    if (status === 'failed') return 'bg-destructive/15 text-destructive';
+    return 'bg-amber-500/15 text-amber-600 dark:text-amber-400';
+}
+
+export const OUTPUT_INCOMPLETE_BADGE_CLASS = 'border-border/60 bg-muted/30 font-normal text-muted-foreground';
+
+export function formatEndpointName(endpoint: string | undefined): string {
+    let value = endpoint?.trim() ?? '';
+    value = value.replace(/^\/?v1beta\//, '').replace(/^\/?v1\//, '');
+    value = value.replace(/^models\//, 'gemini_');
+    value = value.replace(':streamGenerateContent', '_stream_generate_content');
+    value = value.replace(':generateContent', '_generate_content');
+    switch (value) {
+        case 'chat':
+        case 'chat_completions': return 'chat';
+        case 'responses': return 'responses';
+        case 'messages': return 'messages';
+        case 'embeddings': return 'embeddings';
+        default: return value.replace(/_/g, '/');
+    }
+}
+
+export function ipFamilyLabel(ip: string): string {
+    return ip.includes(':') ? 'IPv6' : 'IPv4';
+}
+
+export function attemptRouteLabel(a: Pick<ChannelAttempt, 'proxy_used' | 'proxy_scheme' | 'proxy_target'>): string {
+    if (!a.proxy_used) return 'direct';
+    const parts: string[] = [];
+    if (a.proxy_scheme) parts.push(a.proxy_scheme);
+    if (a.proxy_target) parts.push(a.proxy_target);
+    return parts.length ? `proxy · ${parts.join(' ')}` : 'proxy';
+}
+
+export function shouldShowFastServiceTier(value: string | undefined) {
+    return value === 'priority' || value === 'fast';
+}

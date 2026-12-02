@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { apiClient } from '../client';
 import { useAuthStore } from './user';
 import type { APIKey } from './apikey';
-import type { LogUsage } from '@/components/modules/dashboard/model';
+import type { LogUsage } from '../../lib/metrics';
 
 export interface UsageReportRow {
     id: string;

@@ -5,6 +5,9 @@
  * 不读浏览器时区，免得服务器和浏览器不在一个时区时「今天」对不上。
  */
 
+import { cacheDenominator, type DailyMetrics, type LogUsage } from '../../../lib/metrics';
+export type { DailyMetrics, LogUsage } from '../../../lib/metrics';
+
 export type RangePreset = 'today' | 'yesterday' | '7d' | '30d' | 'month' | 'custom';
 export type Granularity = 'hour' | 'day';
 export type TrendMetric = 'cost' | 'count' | 'tokens' | 'success';
@@ -134,34 +137,6 @@ export function matchPreset(range: DateRange, today: string): RangePreset {
 
 /* ---------------- 合计 ---------------- */
 
-/** /stats/daily、/stats/today 的一行（StatsMetrics）。 */
-export interface DailyMetrics {
-    date?: string;
-    input_token: number;
-    output_token: number;
-    input_cost: number;
-    output_cost: number;
-    wait_time: number;
-    request_success: number;
-    request_failed: number;
-    cache_hit_token: number;
-    cache_write_token: number;
-    cache_input_token: number;
-}
-
-/** 日志接口的一行（StatsUsage）。 */
-export interface LogUsage {
-    request_success: number;
-    request_failed: number;
-    input_token: number;
-    output_token: number;
-    cache_hit_token: number;
-    cache_write_token: number;
-    cache_input_token: number;
-    total_cost: number;
-    wait_time: number;
-}
-
 export interface Usage {
     success: number;
     failed: number;
@@ -208,11 +183,7 @@ export function fromLog(row: LogUsage | undefined | null): Usage {
 
 /** 缓存率分母：和主页（stats.ts getCacheRateBase）同一口径。 */
 export function cacheRateBase(u: Usage): number {
-    const reported = Math.max(0, u.cacheInput);
-    const sum = Math.max(0, u.cacheHit) + Math.max(0, u.cacheWrite);
-    if (reported > 0) return Math.max(reported, sum);
-    if (sum > 0) return Math.max(Math.max(0, u.input), sum);
-    return Math.max(0, u.input);
+    return cacheDenominator(u.input, u.cacheHit, u.cacheWrite, u.cacheInput);
 }
 
 /** Tokens 合计 = 有效输入 + 输出，和主页的 total_token 同一口径。 */

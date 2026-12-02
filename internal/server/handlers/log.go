@@ -151,6 +151,23 @@ func providerFromQuery(c *gin.Context) string {
 	return p
 }
 
+func parseLogFilterParams(c *gin.Context, scope model.RelayLogScope) model.RelayLogScope {
+	if endpoint := strings.TrimSpace(c.Query("endpoint")); endpoint != "" {
+		scope.Endpoint = endpoint
+	}
+	if rawProv := strings.TrimSpace(c.Query("provider")); rawProv != "" {
+		if prov := providerFromQuery(c); prov != "" {
+			scope.Provider = prov
+		} else {
+			scope.Provider = "__unknown_rejected__"
+		}
+	}
+	if modelParam := strings.TrimSpace(c.Query("model")); modelParam != "" {
+		scope.Model = modelParam
+	}
+	return scope
+}
+
 func listLog(c *gin.Context) {
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	pageSize, _ := strconv.Atoi(c.DefaultQuery("page_size", "20"))
@@ -169,19 +186,7 @@ func listLog(c *gin.Context) {
 	}
 
 	scope := logScopeFromContext(c)
-	if endpoint := strings.TrimSpace(c.Query("endpoint")); endpoint != "" {
-		scope.Endpoint = endpoint
-	}
-	if rawProv := strings.TrimSpace(c.Query("provider")); rawProv != "" {
-		if prov := providerFromQuery(c); prov != "" {
-			scope.Provider = prov
-		} else {
-			scope.Provider = "__unknown_rejected__"
-		}
-	}
-	if modelParam := strings.TrimSpace(c.Query("model")); modelParam != "" {
-		scope.Model = modelParam
-	}
+	scope = parseLogFilterParams(c, scope)
 	if middleware.CurrentUserIsAdmin(c) {
 		var err error
 		scope, err = logScopeFromAdminQuery(c, scope)
@@ -227,19 +232,7 @@ func countLog(c *gin.Context) {
 	}
 
 	scope := logScopeFromContext(c)
-	if endpoint := strings.TrimSpace(c.Query("endpoint")); endpoint != "" {
-		scope.Endpoint = endpoint
-	}
-	if rawProv := strings.TrimSpace(c.Query("provider")); rawProv != "" {
-		if prov := providerFromQuery(c); prov != "" {
-			scope.Provider = prov
-		} else {
-			scope.Provider = "__unknown_rejected__"
-		}
-	}
-	if modelParam := strings.TrimSpace(c.Query("model")); modelParam != "" {
-		scope.Model = modelParam
-	}
+	scope = parseLogFilterParams(c, scope)
 	if middleware.CurrentUserIsAdmin(c) {
 		var err error
 		scope, err = logScopeFromAdminQuery(c, scope)
@@ -278,19 +271,7 @@ func exportLog(c *gin.Context) {
 	}
 
 	scope := logScopeFromContext(c)
-	if endpoint := strings.TrimSpace(c.Query("endpoint")); endpoint != "" {
-		scope.Endpoint = endpoint
-	}
-	if rawProv := strings.TrimSpace(c.Query("provider")); rawProv != "" {
-		if prov := providerFromQuery(c); prov != "" {
-			scope.Provider = prov
-		} else {
-			scope.Provider = "__unknown_rejected__"
-		}
-	}
-	if modelParam := strings.TrimSpace(c.Query("model")); modelParam != "" {
-		scope.Model = modelParam
-	}
+	scope = parseLogFilterParams(c, scope)
 	isAdmin := middleware.CurrentUserIsAdmin(c)
 	if isAdmin {
 		var err error
