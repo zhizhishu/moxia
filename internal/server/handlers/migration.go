@@ -3,15 +3,14 @@ package handlers
 import (
 	"net/http"
 
-	"github.com/zhizhishu/octopus/internal/db"
-	"github.com/zhizhishu/octopus/internal/migration/newapi"
+	"github.com/zhizhishu/octopus/internal/admin/migration"
 	"github.com/zhizhishu/octopus/internal/server/middleware"
 	"github.com/zhizhishu/octopus/internal/server/resp"
 	"github.com/zhizhishu/octopus/internal/server/router"
 	"github.com/gin-gonic/gin"
 )
 
-var newAPIMigrationJobs = newapi.NewJobManager()
+var newAPIMigrationJobs = migration.New()
 
 func init() {
 	router.NewGroupRouter("/api/v1/migration/newapi").
@@ -37,12 +36,12 @@ func init() {
 }
 
 func startNewAPIMigrationJob(c *gin.Context) {
-	var request newapi.JobStartRequest
+	var request migration.JobStartRequest
 	if err := c.ShouldBindJSON(&request); err != nil {
 		resp.Error(c, http.StatusBadRequest, resp.ErrInvalidJSON)
 		return
 	}
-	job, err := newAPIMigrationJobs.Start(request, db.GetDB())
+	job, err := newAPIMigrationJobs.Start(request)
 	if err != nil {
 		resp.Error(c, http.StatusBadRequest, err.Error())
 		return

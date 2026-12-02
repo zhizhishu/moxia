@@ -1,17 +1,17 @@
 package handlers
 
 import (
-	"errors"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"github.com/zhizhishu/octopus/internal/admin/promptrule"
 	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/prompt"
 	"github.com/zhizhishu/octopus/internal/server/middleware"
 	"github.com/zhizhishu/octopus/internal/server/resp"
 	"github.com/zhizhishu/octopus/internal/server/router"
 )
+
+var promptRuleService = promptrule.New()
 
 func init() {
 	router.NewGroupRouter("/api/v1/prompt-rule").
@@ -27,21 +27,26 @@ func init() {
 		AddRoute(router.NewRoute("/preview", http.MethodPost).Handle(previewPromptRules))
 }
 
-// promptRuleStatus 把 op 写路径的错误分成 400/500：定位不到/校验失败/重排不匹配
-// 是调用方的问题；其余（store、DB）是服务端问题。
+// promptRuleStatus translates service failures without owning business decisions.
 func promptRuleStatus(err error) int {
-	switch {
-	case errors.Is(err, op.ErrPromptRuleNotFound),
-		errors.Is(err, op.ErrPromptRuleInvalid),
-		errors.Is(err, op.ErrPromptRuleReorder):
+	switch promptrule.Kind(err) {
+	case promptrule.Invalid:
 		return http.StatusBadRequest
+	case promptrule.NotFound:
+		return http.StatusNotFound
+	case promptrule.Forbidden:
+		return http.StatusForbidden
+	case promptrule.Conflict:
+		return http.StatusConflict
+	case promptrule.Upstream:
+		return http.StatusBadGateway
 	default:
 		return http.StatusInternalServerError
 	}
 }
 
 func listPromptRules(c *gin.Context) {
-	rules, err := op.PromptRuleList(c.Request.Context())
+	rules, err := promptRuleService.List(c.Request.Context())
 	if err != nil {
 		resp.Error(c, http.StatusInternalServerError, err.Error())
 		return
@@ -55,7 +60,7 @@ func createPromptRule(c *gin.Context) {
 		resp.Error(c, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := op.PromptRuleCreate(&rule, c.Request.Context()); err != nil {
+	if err := promptRuleService.Create(c.Request.Context(), &rule); err != nil {
 		resp.Error(c, promptRuleStatus(err), err.Error())
 		return
 	}
@@ -70,7 +75,7 @@ func updatePromptRule(c *gin.Context) {
 	}
 	// 完整覆盖式更新：定位只认 body 里的 id；created_at 保留（body 不可伪造），
 	// updated_at 由服务端推进。
-	if err := op.PromptRuleUpdate(&rule, c.Request.Context()); err != nil {
+	if err := promptRuleService.Update(c.Request.Context(), &rule); err != nil {
 		resp.Error(c, promptRuleStatus(err), err.Error())
 		return
 	}
@@ -85,7 +90,7 @@ func deletePromptRule(c *gin.Context) {
 		resp.Error(c, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := op.PromptRuleDelete(req.ID, c.Request.Context()); err != nil {
+	if err := promptRuleService.Delete(c.Request.Context(), req.ID); err != nil {
 		resp.Error(c, promptRuleStatus(err), err.Error())
 		return
 	}
@@ -101,7 +106,7 @@ func togglePromptRule(c *gin.Context) {
 		resp.Error(c, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := op.PromptRuleToggle(req.ID, req.Enabled, c.Request.Context()); err != nil {
+	if err := promptRuleService.Toggle(c.Request.Context(), req.ID, req.Enabled); err != nil {
 		resp.Error(c, promptRuleStatus(err), err.Error())
 		return
 	}
@@ -116,7 +121,7 @@ func reorderPromptRules(c *gin.Context) {
 		resp.Error(c, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := op.PromptRuleReorder(req.IDs, c.Request.Context()); err != nil {
+	if err := promptRuleService.Reorder(c.Request.Context(), req.IDs); err != nil {
 		resp.Error(c, promptRuleStatus(err), err.Error())
 		return
 	}
@@ -137,16 +142,10 @@ func previewPromptRules(c *gin.Context) {
 		resp.Error(c, http.StatusBadRequest, err.Error())
 		return
 	}
-	rules, err := op.PromptRuleList(c.Request.Context())
+	result, err := promptRuleService.Preview(c.Request.Context(), promptrule.PreviewRequest(req))
 	if err != nil {
 		resp.Error(c, http.StatusInternalServerError, err.Error())
 		return
 	}
-	scope := prompt.Scope{
-		PlanID:       req.PlanID,
-		RequestModel: req.Model,
-		ChannelID:    req.ChannelID,
-		IsAdmin:      req.IsAdmin,
-	}
-	resp.Success(c, prompt.Preview(rules, scope, req.ClientSystem))
+	resp.Success(c, result)
 }
