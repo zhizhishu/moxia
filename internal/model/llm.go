@@ -1,6 +1,20 @@
 package model
 
-import "github.com/zhizhishu/octopus/internal/transformer/outbound"
+import "github.com/zhizhishu/octopus/internal/snapshot/channeltype"
+
+// ChannelType is the persisted protocol identifier shared with outbound adapters.
+type ChannelType = channeltype.ChannelType
+
+const (
+	ChannelTypeOpenAIChat     = channeltype.OpenAIChat
+	ChannelTypeOpenAIResponse = channeltype.OpenAIResponse
+	ChannelTypeAnthropic      = channeltype.Anthropic
+	ChannelTypeGemini         = channeltype.Gemini
+	// 4 is the permanently retired Volcengine slot.
+	ChannelTypeOpenAIEmbedding  = channeltype.OpenAIEmbedding
+	ChannelTypeCustomOpenAIChat = channeltype.CustomOpenAIChat
+	ChannelTypeSystemOne        = channeltype.SystemOne
+)
 
 type LLMPrice struct {
 	Input      float64 `json:"input"`
@@ -78,11 +92,11 @@ type LLMInfo struct {
 }
 
 type LLMChannel struct {
-	Name        string                `json:"name"`
-	Enabled     bool                  `json:"enabled"`
-	ChannelID   int                   `json:"channel_id"`
-	ChannelName string                `json:"channel_name"`
-	ChannelType outbound.OutboundType `json:"channel_type"`
+	Name        string      `json:"name"`
+	Enabled     bool        `json:"enabled"`
+	ChannelID   int         `json:"channel_id"`
+	ChannelName string      `json:"channel_name"`
+	ChannelType ChannelType `json:"channel_type"`
 }
 
 type GeminiModel struct {

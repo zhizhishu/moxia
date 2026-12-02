@@ -10,13 +10,13 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/zhizhishu/octopus/internal/db"
 	"github.com/zhizhishu/octopus/internal/helper"
 	dbmodel "github.com/zhizhishu/octopus/internal/model"
 	"github.com/zhizhishu/octopus/internal/op"
 	"github.com/zhizhishu/octopus/internal/relay/balancer"
 	"github.com/zhizhishu/octopus/internal/relay/bodycache"
 	"github.com/zhizhishu/octopus/internal/relay/requestaudit"
+	"github.com/zhizhishu/octopus/internal/snapshot"
 	"github.com/zhizhishu/octopus/internal/transformer/inbound"
 	"github.com/zhizhishu/octopus/internal/utils/log"
 )
@@ -63,7 +63,6 @@ var requestAuditModerationCaller = requestaudit.NewChannelModerationCaller(resol
 // 决策模型 + 决策模型渠道（见 requestaudit.fingerprint）；缓存的仍是概率不是结论，阈值判定
 // 在 finishOutcome 里按当前规则套用。业务渠道 ID 只决定「要不要审」，不进键。
 var requestAuditor = requestaudit.NewAuditor(requestAuditCaller, requestAuditModerationCaller)
-
 
 // 拦截响应的固定标识（不含任何上游身份/内容）。
 const (
@@ -328,8 +327,12 @@ func resolveAuditChannel(ctx context.Context, channelID int, estInputTokens int6
 // 旧行视为 decisions）。同步插入（本地库）；失败只记日志不影响放行/拦截结论。
 // OpenAI 行费用精确 0（moderations 不计费口径）；decisions 行沿用平台自担 tokens 记账。
 func recordAuditRecord(apiKeyID, channelID int, model string, body []byte, outcome requestaudit.Outcome, dur time.Duration) {
-	store := db.GetDB()
-	if store == nil {
+	recorder := snapshot.CurrentAuditRecorder()
+	if recorder == nil {
+		return
+	}
+	insert := recorder.Begin()
+	if insert == nil {
 		return
 	}
 	sample := ""
@@ -345,12 +348,12 @@ func recordAuditRecord(apiKeyID, channelID int, model string, body []byte, outco
 	if len(methods) == 0 {
 		// 兼容空明细（理论上新实现总会填；防御一次插入崩溃）：按旧口径落一行 decisions。
 		methods = []requestaudit.MethodOutcome{{
-			Method:   requestaudit.MethodDecisions,
-			Audited:  outcome.Audited,
-			Called:   !outcome.CacheHit && outcome.Audited,
-			Blocked:  outcome.Blocked,
-			Model:    model,
-			Reason:   outcome.Reason,
+			Method:     requestaudit.MethodDecisions,
+			Audited:    outcome.Audited,
+			Called:     !outcome.CacheHit && outcome.Audited,
+			Blocked:    outcome.Blocked,
+			Model:      model,
+			Reason:     outcome.Reason,
 			DurationMs: dur.Milliseconds(),
 		}}
 	}
@@ -430,7 +433,7 @@ func recordAuditRecord(apiKeyID, channelID int, model string, body []byte, outco
 		if method.Blocked {
 			rec.SampleText = sample
 		}
-		if err := store.Create(&rec).Error; err != nil {
+		if err := insert(&rec); err != nil {
 			log.Warnf("request audit record insert failed: %v", err)
 		}
 	}

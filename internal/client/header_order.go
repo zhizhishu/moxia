@@ -4,7 +4,7 @@ import (
 	"strings"
 
 	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
+	"github.com/zhizhishu/octopus/internal/snapshot"
 )
 
 // chromePseudoHeaderOrder is the HTTP/2 pseudo-header order presented on the uTLS
@@ -229,7 +229,7 @@ func http1RequestHeaderOrder(method, requestTarget string) []string {
 // existing database that never stored the key still gets the captured order. Set the
 // key to false to fall back to Go's own header order.
 func upstreamHTTP1HeaderOrderEnabled() bool {
-	enabled, err := op.SettingGetBool(model.SettingKeyUpstreamHTTP1HeaderOrder)
+	enabled, err := snapshot.SettingGetBool(model.SettingKeyUpstreamHTTP1HeaderOrder)
 	if err != nil {
 		return true
 	}

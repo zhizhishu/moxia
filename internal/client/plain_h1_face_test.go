@@ -5,7 +5,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"path/filepath"
 	"reflect"
 	"strconv"
 	"strings"
@@ -13,9 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/db"
 	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
+	"github.com/zhizhishu/octopus/internal/snapshot"
 )
 
 // 明文 HTTP/1.1 的头序必须跟 face 走，不能只看路径。
@@ -155,23 +153,16 @@ func TestPlaintextHeaderOrderSettingOff(t *testing.T) {
 
 func setUpstreamHTTP1HeaderOrder(t *testing.T, value string) {
 	t.Helper()
-	if err := db.InitDB("sqlite", filepath.Join(t.TempDir(), "octopus.db"), false); err != nil {
-		t.Fatalf("init db: %v", err)
-	}
+	key := model.SettingKeyUpstreamHTTP1HeaderOrder
+	previous, exists := snapshot.Settings.Get(key)
 	t.Cleanup(func() {
-		// 本包其余测试把「读不到设置」当成默认开。测完把开关拨回开，
-		// 避免 ReplaceAll 之后的缓存把它们打成关。
-		_ = op.SettingSetString(model.SettingKeyUpstreamHTTP1HeaderOrder, "true")
-		if err := db.Close(); err != nil {
-			t.Errorf("close db: %v", err)
+		if exists {
+			snapshot.Settings.Set(key, previous)
+		} else {
+			snapshot.Settings.Del(key)
 		}
 	})
-	if err := op.InitCache(); err != nil {
-		t.Fatalf("init cache: %v", err)
-	}
-	if err := op.SettingSetString(model.SettingKeyUpstreamHTTP1HeaderOrder, value); err != nil {
-		t.Fatalf("set %s: %v", model.SettingKeyUpstreamHTTP1HeaderOrder, err)
-	}
+	snapshot.Settings.Set(key, value)
 }
 
 // TestPlaintextFaceKeyedRoundTripIsolatesFaces 走生产的 RoundTrip：face 从请求

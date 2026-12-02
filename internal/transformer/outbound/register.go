@@ -1,13 +1,14 @@
 package outbound
 
 import (
+	"github.com/zhizhishu/octopus/internal/snapshot/channeltype"
 	"github.com/zhizhishu/octopus/internal/transformer/model"
 	"github.com/zhizhishu/octopus/internal/transformer/outbound/authropic"
 	"github.com/zhizhishu/octopus/internal/transformer/outbound/gemini"
 	"github.com/zhizhishu/octopus/internal/transformer/outbound/openai"
 )
 
-type OutboundType int
+type OutboundType = channeltype.ChannelType
 
 // 🔴 OutboundType 是 iota 下标编号，前端的 ChannelType 与库里的 channels.type
 // 都按这个下标存。4 号位是退役的 Volcengine 渠道类型（整条线已砍掉），编号

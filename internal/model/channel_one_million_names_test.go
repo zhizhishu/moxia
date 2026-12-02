@@ -1,10 +1,6 @@
 package model
 
-import (
-	"testing"
-
-	"github.com/zhizhishu/octopus/internal/transformer/outbound"
-)
+import "testing"
 
 // 渠道模型名与请求共用同一条 [1m] 规则（见 internal/model/channel_toggles.md）。
 func TestChannelModelNamesShareOneMillionRule(t *testing.T) {
@@ -43,17 +39,17 @@ func TestChannelModelNamesShareOneMillionRule(t *testing.T) {
 // 能力位 = 类型默认 OR 勾选。
 func TestSupportsCapabilityTypeDefaultOrListed(t *testing.T) {
 	cases := []struct {
-		typ  outbound.OutboundType
+		typ  ChannelType
 		caps []string
 		want bool
 	}{
-		{outbound.OutboundTypeOpenAIEmbedding, nil, true},
-		{outbound.OutboundTypeOpenAIEmbedding, []string{"rerank"}, true},
-		{outbound.OutboundTypeOpenAIEmbedding, []string{CapabilityEmbeddings}, true},
-		{outbound.OutboundTypeOpenAIChat, nil, false},
-		{outbound.OutboundTypeOpenAIChat, []string{"rerank"}, false},
-		{outbound.OutboundTypeOpenAIChat, []string{CapabilityEmbeddings}, true},
-		{outbound.OutboundTypeAnthropic, []string{CapabilityEmbeddings}, true},
+		{ChannelTypeOpenAIEmbedding, nil, true},
+		{ChannelTypeOpenAIEmbedding, []string{"rerank"}, true},
+		{ChannelTypeOpenAIEmbedding, []string{CapabilityEmbeddings}, true},
+		{ChannelTypeOpenAIChat, nil, false},
+		{ChannelTypeOpenAIChat, []string{"rerank"}, false},
+		{ChannelTypeOpenAIChat, []string{CapabilityEmbeddings}, true},
+		{ChannelTypeAnthropic, []string{CapabilityEmbeddings}, true},
 	}
 	for _, c := range cases {
 		ch := &Channel{Type: c.typ, Capabilities: c.caps}

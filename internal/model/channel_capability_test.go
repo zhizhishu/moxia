@@ -3,24 +3,23 @@ package model
 import (
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/transformer/outbound"
 	"github.com/zhizhishu/octopus/internal/utils/xurl"
 )
 
 // 能力位的核心契约：**没填 Capabilities 的渠道行为必须与改动前完全一致**。
 // 这一组用例就是那条安全带——它们红了意味着存量渠道的嵌入准入被改动了。
 func TestSupportsCapabilityEmptyCapabilitiesFallsBackToChannelType(t *testing.T) {
-	embeddingChannel := &Channel{Type: outbound.OutboundTypeOpenAIEmbedding}
+	embeddingChannel := &Channel{Type: ChannelTypeOpenAIEmbedding}
 	if !embeddingChannel.SupportsCapability(CapabilityEmbeddings) {
 		t.Fatalf("存量嵌入渠道(type 5)必须继续承接 embeddings")
 	}
 
-	for _, channelType := range []outbound.OutboundType{
-		outbound.OutboundTypeOpenAIChat,
-		outbound.OutboundTypeOpenAIResponse,
-		outbound.OutboundTypeAnthropic,
-		outbound.OutboundTypeGemini,
-		outbound.OutboundTypeCustomOpenAIChat,
+	for _, channelType := range []ChannelType{
+		ChannelTypeOpenAIChat,
+		ChannelTypeOpenAIResponse,
+		ChannelTypeAnthropic,
+		ChannelTypeGemini,
+		ChannelTypeCustomOpenAIChat,
 	} {
 		channel := &Channel{Type: channelType}
 		if channel.SupportsCapability(CapabilityEmbeddings) {
@@ -31,10 +30,10 @@ func TestSupportsCapabilityEmptyCapabilitiesFallsBackToChannelType(t *testing.T)
 
 // nil 与 []string{} 必须同义：都走「按渠道类型判定」的存量分支。
 func TestSupportsCapabilityNilAndEmptySliceAgree(t *testing.T) {
-	cases := []outbound.OutboundType{
-		outbound.OutboundTypeOpenAIEmbedding,
-		outbound.OutboundTypeOpenAIChat,
-		outbound.OutboundTypeCustomOpenAIChat,
+	cases := []ChannelType{
+		ChannelTypeOpenAIEmbedding,
+		ChannelTypeOpenAIChat,
+		ChannelTypeCustomOpenAIChat,
 	}
 	for _, channelType := range cases {
 		nilCaps := &Channel{Type: channelType}
@@ -47,7 +46,7 @@ func TestSupportsCapabilityNilAndEmptySliceAgree(t *testing.T) {
 
 func TestSupportsCapabilityDeclaredCapabilityWinsOverChannelType(t *testing.T) {
 	responseChannel := &Channel{
-		Type:         outbound.OutboundTypeOpenAIResponse,
+		Type:         ChannelTypeOpenAIResponse,
 		Capabilities: []string{CapabilityEmbeddings},
 	}
 	if !responseChannel.SupportsCapability(CapabilityEmbeddings) {
@@ -55,7 +54,7 @@ func TestSupportsCapabilityDeclaredCapabilityWinsOverChannelType(t *testing.T) {
 	}
 
 	chat := &Channel{
-		Type:         outbound.OutboundTypeOpenAIChat,
+		Type:         ChannelTypeOpenAIChat,
 		Capabilities: []string{CapabilityEmbeddings},
 	}
 	if !chat.SupportsCapability(CapabilityEmbeddings) {
@@ -65,7 +64,7 @@ func TestSupportsCapabilityDeclaredCapabilityWinsOverChannelType(t *testing.T) {
 	// 2026-10-31 改为「类型默认 OR 勾选」：嵌入渠道(type 5)另外勾了别的能力位，
 	// 本职的嵌入不能被悄悄顶掉。
 	explicitCapabilityEmbedding := &Channel{
-		Type:         outbound.OutboundTypeOpenAIEmbedding,
+		Type:         ChannelTypeOpenAIEmbedding,
 		Capabilities: []string{"images"},
 	}
 	if !explicitCapabilityEmbedding.SupportsCapability(CapabilityEmbeddings) {
@@ -78,9 +77,9 @@ func TestSupportsCapabilityDeclaredCapabilityWinsOverChannelType(t *testing.T) {
 
 func TestSupportsCapabilityUnknownCapabilityIsFalse(t *testing.T) {
 	for _, channel := range []*Channel{
-		{Type: outbound.OutboundTypeOpenAIChat},
-		{Type: outbound.OutboundTypeOpenAIEmbedding},
-		{Type: outbound.OutboundTypeOpenAIResponse, Capabilities: []string{CapabilityEmbeddings}},
+		{Type: ChannelTypeOpenAIChat},
+		{Type: ChannelTypeOpenAIEmbedding},
+		{Type: ChannelTypeOpenAIResponse, Capabilities: []string{CapabilityEmbeddings}},
 	} {
 		if channel.SupportsCapability("rerank") {
 			t.Fatalf("未知能力串不得被判为支持 (channel type %d)", channel.Type)
@@ -147,7 +146,7 @@ func TestEmbeddingsTargetUrlUnchangedForChannelsWithoutCustomPath(t *testing.T) 
 		"https://dashscope.aliyuncs.com/compatible-mode/v1",
 	}
 	for _, base := range bases {
-		channel := &Channel{Type: outbound.OutboundTypeOpenAIEmbedding, BaseUrls: []BaseUrl{{URL: base}}}
+		channel := &Channel{Type: ChannelTypeOpenAIEmbedding, BaseUrls: []BaseUrl{{URL: base}}}
 		if got, want := channel.GetOpenAIEmbeddingsBaseUrl(), base; got != want {
 			t.Fatalf("base url 必须原样透传(自定义路径为空): got %q, want %q", got, want)
 		}
@@ -179,7 +178,7 @@ func TestEmbeddingsCustomPathProducesVendorEndpoint(t *testing.T) {
 	}
 	for _, tt := range cases {
 		channel := &Channel{
-			Type:                 outbound.OutboundTypeOpenAIEmbedding,
+			Type:                 ChannelTypeOpenAIEmbedding,
 			BaseUrls:             []BaseUrl{{URL: tt.base}},
 			OpenAIEmbeddingsPath: tt.path,
 		}

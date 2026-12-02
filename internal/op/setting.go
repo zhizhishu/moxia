@@ -10,10 +10,10 @@ import (
 	"github.com/zhizhishu/octopus/internal/db"
 	"github.com/zhizhishu/octopus/internal/model"
 	"github.com/zhizhishu/octopus/internal/relay/requestaudit"
-	"github.com/zhizhishu/octopus/internal/utils/cache"
+	"github.com/zhizhishu/octopus/internal/snapshot"
 )
 
-var settingCache = cache.New[model.SettingKey, string](16)
+var settingCache = snapshot.Settings
 
 // settingWriteMu serializes every settings write against the settings-snapshot
 // refresh. Without it, a refresh that read the pre-import snapshot can write its

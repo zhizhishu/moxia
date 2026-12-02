@@ -11,13 +11,13 @@ import (
 
 	"github.com/zhizhishu/octopus/internal/db"
 	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/utils/cache"
+	"github.com/zhizhishu/octopus/internal/snapshot"
 )
 
 // fingerprintProfileCache mirrors channelCache: an in-memory copy refreshed at
 // boot and kept in sync on writes, so the hot relay path resolves a channel's
 // profile without a DB hit.
-var fingerprintProfileCache = cache.New[int, model.FingerprintProfile](16)
+var fingerprintProfileCache = snapshot.FingerprintProfiles
 
 // FingerprintProfileGet returns the profile for an id. id <= 0 (a channel that
 // did not select a profile) and any unknown/dangling id resolve to a zero-value

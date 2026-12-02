@@ -8,7 +8,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/transformer/outbound"
 	"github.com/zhizhishu/octopus/internal/utils/xurl"
 )
 
@@ -34,17 +33,17 @@ const (
 const CapabilityEmbeddings = "embeddings"
 
 type Channel struct {
-	ID                int                   `json:"id" gorm:"primaryKey"`
-	Name              string                `json:"name" gorm:"unique;not null"`
-	Type              outbound.OutboundType `json:"type"`
-	Enabled           bool                  `json:"enabled" gorm:"default:true"`
-	Priority          int                   `json:"priority" gorm:"default:0"`
-	MaxConcurrent     int                   `json:"max_concurrent" gorm:"default:0"`      // 单渠道并发上限(在途+预约请求数), 0=不限. 达到上限后该渠道在选路中降档(让请求铺到其它渠道), 但不硬拉黑(无更优时仍可用)
-	RPMLimit          int                   `json:"rpm_limit" gorm:"default:0"`           // 每分钟发往上游的尝试数上限(含失败、救援、竞速、探测, 滑动60秒, 发送前原子预占), 0=不限.  feat/rpm-tpm 起是硬闸门: 占不到名额就跳下一渠道, 全满排队后 429
-	TPMLimit          int                   `json:"tpm_limit" gorm:"default:0"`           // 每分钟发往上游的 token 上限(滑动60秒, 估算输入+观测输出混合口径, 第一档), 0=不限. 与 RPM 同一闸门/同一拦截语义
-	QueueSize         int                   `json:"queue_size" gorm:"default:0"`          // 硬限流闸门占不到位时最多让几个请求排队(按渠道整体算, 跨key/模型), 0=不排队. 照 axonhub ChannelRateLimit.QueueSize 搬过来
-	QueueTimeoutMs    int                   `json:"queue_timeout_ms" gorm:"default:0"`    // 排队最多等多少毫秒, 0=默认3000. 只在 QueueSize>0 时生效, 而 QueueSize>0 要求 MaxConcurrent>0
-	KeySelectStrategy KeySelectStrategy     `json:"key_select_strategy" gorm:"default:0"` // key 选取策略: 0=成本均衡(默认,按TotalCost升序) 1=同key优先(粘住最小ID的健康key,只在它冷却时让位、恢复即切回,最大化按key的prompt缓存命中)
+	ID                int               `json:"id" gorm:"primaryKey"`
+	Name              string            `json:"name" gorm:"unique;not null"`
+	Type              ChannelType       `json:"type"`
+	Enabled           bool              `json:"enabled" gorm:"default:true"`
+	Priority          int               `json:"priority" gorm:"default:0"`
+	MaxConcurrent     int               `json:"max_concurrent" gorm:"default:0"`      // 单渠道并发上限(在途+预约请求数), 0=不限. 达到上限后该渠道在选路中降档(让请求铺到其它渠道), 但不硬拉黑(无更优时仍可用)
+	RPMLimit          int               `json:"rpm_limit" gorm:"default:0"`           // 每分钟发往上游的尝试数上限(含失败、救援、竞速、探测, 滑动60秒, 发送前原子预占), 0=不限.  feat/rpm-tpm 起是硬闸门: 占不到名额就跳下一渠道, 全满排队后 429
+	TPMLimit          int               `json:"tpm_limit" gorm:"default:0"`           // 每分钟发往上游的 token 上限(滑动60秒, 估算输入+观测输出混合口径, 第一档), 0=不限. 与 RPM 同一闸门/同一拦截语义
+	QueueSize         int               `json:"queue_size" gorm:"default:0"`          // 硬限流闸门占不到位时最多让几个请求排队(按渠道整体算, 跨key/模型), 0=不排队. 照 axonhub ChannelRateLimit.QueueSize 搬过来
+	QueueTimeoutMs    int               `json:"queue_timeout_ms" gorm:"default:0"`    // 排队最多等多少毫秒, 0=默认3000. 只在 QueueSize>0 时生效, 而 QueueSize>0 要求 MaxConcurrent>0
+	KeySelectStrategy KeySelectStrategy `json:"key_select_strategy" gorm:"default:0"` // key 选取策略: 0=成本均衡(默认,按TotalCost升序) 1=同key优先(粘住最小ID的健康key,只在它冷却时让位、恢复即切回,最大化按key的prompt缓存命中)
 	// DisableCircuitBreaker turns this channel into a "no circuit breaker" pass-through:
 	// it forwards EVERY request to the upstream like a direct client — never
 	// short-circuited by the per-(channel,key,model) breaker, never benched by key
@@ -277,49 +276,49 @@ type ChannelKey struct {
 
 // ChannelUpdateRequest 渠道更新请求 - 仅包含变更的数据
 type ChannelUpdateRequest struct {
-	ID                    int                    `json:"id" binding:"required"`
-	Name                  *string                `json:"name,omitempty"`
-	Type                  *outbound.OutboundType `json:"type,omitempty"`
-	Enabled               *bool                  `json:"enabled,omitempty"`
-	Priority              *int                   `json:"priority,omitempty"`
-	MaxConcurrent         *int                   `json:"max_concurrent,omitempty"`
-	RPMLimit              *int                   `json:"rpm_limit,omitempty"`
-	TPMLimit              *int                   `json:"tpm_limit,omitempty"`
-	QueueSize             *int                   `json:"queue_size,omitempty"`
-	QueueTimeoutMs        *int                   `json:"queue_timeout_ms,omitempty"`
-	KeySelectStrategy     *KeySelectStrategy     `json:"key_select_strategy,omitempty"`
-	DisableCircuitBreaker *bool                  `json:"disable_circuit_breaker,omitempty"`
-	RaceMode              *bool                  `json:"race_mode,omitempty"`
-	RaceKeyConcurrency    *int                   `json:"race_key_concurrency,omitempty"`
-	RaceDelayMs           *int                   `json:"race_delay_ms,omitempty"`
-	BaseUrls              *[]BaseUrl             `json:"base_urls,omitempty"`
-	Model                 *string                `json:"model,omitempty"`
-	CustomModel           *string                `json:"custom_model,omitempty"`
-	DiscoveredModels      *[]string              `json:"discovered_models,omitempty"`
-	SelectedModels        *[]string              `json:"selected_models,omitempty"`
-	AnthropicContext1M    *bool                  `json:"anthropic_context_1m,omitempty"`
-	RedactEnabled         *bool                  `json:"redact_enabled,omitempty"`
-	RedactFlags           *string                `json:"redact_flags,omitempty"`
-	ThinkingToContent     *bool                  `json:"thinking_to_content,omitempty"`
-	Capabilities          *[]string              `json:"capabilities,omitempty"`
-	Proxy                 *bool                  `json:"proxy,omitempty"`
-	AutoSync              *bool                  `json:"auto_sync,omitempty"`
-	CustomHeader          *[]CustomHeader        `json:"custom_header,omitempty"`
-	Cloak                 *ChannelCloak          `json:"cloak,omitempty"`
-	ChannelProxy          *string                `json:"channel_proxy,omitempty"`
-	ParamOverride         *string                `json:"param_override,omitempty"`
-	SystemPromptOverride  *string                `json:"system_prompt_override,omitempty"`
-	PromptOverrideMode    *PromptOverrideMode    `json:"prompt_override_mode,omitempty"`
-	PromptOverrideEnabled *bool                  `json:"prompt_override_enabled,omitempty"`
-	PromptAudience        *PromptAudience        `json:"prompt_audience,omitempty"`
-	MatchRegex            *string                `json:"match_regex,omitempty"`
-	ModelMapping          *map[string]string     `json:"model_mapping,omitempty"`
-	OpenAIChatPath        *string                `json:"openai_chat_path,omitempty"`
-	OpenAIModelsPath      *string                `json:"openai_models_path,omitempty"`
-	OpenAIEmbeddingsPath  *string                `json:"openai_embeddings_path,omitempty"`
-	OpenAIImagesPath      *string                `json:"openai_images_path,omitempty"`
-	OpenAIVideosPath      *string                `json:"openai_videos_path,omitempty"`
-	OpenAITasksPath       *string                `json:"openai_tasks_path,omitempty"`
+	ID                    int                 `json:"id" binding:"required"`
+	Name                  *string             `json:"name,omitempty"`
+	Type                  *ChannelType        `json:"type,omitempty"`
+	Enabled               *bool               `json:"enabled,omitempty"`
+	Priority              *int                `json:"priority,omitempty"`
+	MaxConcurrent         *int                `json:"max_concurrent,omitempty"`
+	RPMLimit              *int                `json:"rpm_limit,omitempty"`
+	TPMLimit              *int                `json:"tpm_limit,omitempty"`
+	QueueSize             *int                `json:"queue_size,omitempty"`
+	QueueTimeoutMs        *int                `json:"queue_timeout_ms,omitempty"`
+	KeySelectStrategy     *KeySelectStrategy  `json:"key_select_strategy,omitempty"`
+	DisableCircuitBreaker *bool               `json:"disable_circuit_breaker,omitempty"`
+	RaceMode              *bool               `json:"race_mode,omitempty"`
+	RaceKeyConcurrency    *int                `json:"race_key_concurrency,omitempty"`
+	RaceDelayMs           *int                `json:"race_delay_ms,omitempty"`
+	BaseUrls              *[]BaseUrl          `json:"base_urls,omitempty"`
+	Model                 *string             `json:"model,omitempty"`
+	CustomModel           *string             `json:"custom_model,omitempty"`
+	DiscoveredModels      *[]string           `json:"discovered_models,omitempty"`
+	SelectedModels        *[]string           `json:"selected_models,omitempty"`
+	AnthropicContext1M    *bool               `json:"anthropic_context_1m,omitempty"`
+	RedactEnabled         *bool               `json:"redact_enabled,omitempty"`
+	RedactFlags           *string             `json:"redact_flags,omitempty"`
+	ThinkingToContent     *bool               `json:"thinking_to_content,omitempty"`
+	Capabilities          *[]string           `json:"capabilities,omitempty"`
+	Proxy                 *bool               `json:"proxy,omitempty"`
+	AutoSync              *bool               `json:"auto_sync,omitempty"`
+	CustomHeader          *[]CustomHeader     `json:"custom_header,omitempty"`
+	Cloak                 *ChannelCloak       `json:"cloak,omitempty"`
+	ChannelProxy          *string             `json:"channel_proxy,omitempty"`
+	ParamOverride         *string             `json:"param_override,omitempty"`
+	SystemPromptOverride  *string             `json:"system_prompt_override,omitempty"`
+	PromptOverrideMode    *PromptOverrideMode `json:"prompt_override_mode,omitempty"`
+	PromptOverrideEnabled *bool               `json:"prompt_override_enabled,omitempty"`
+	PromptAudience        *PromptAudience     `json:"prompt_audience,omitempty"`
+	MatchRegex            *string             `json:"match_regex,omitempty"`
+	ModelMapping          *map[string]string  `json:"model_mapping,omitempty"`
+	OpenAIChatPath        *string             `json:"openai_chat_path,omitempty"`
+	OpenAIModelsPath      *string             `json:"openai_models_path,omitempty"`
+	OpenAIEmbeddingsPath  *string             `json:"openai_embeddings_path,omitempty"`
+	OpenAIImagesPath      *string             `json:"openai_images_path,omitempty"`
+	OpenAIVideosPath      *string             `json:"openai_videos_path,omitempty"`
+	OpenAITasksPath       *string             `json:"openai_tasks_path,omitempty"`
 	// ProbeEnabled 用指针：显式 false 必须能真的把开关关掉，而整体省略（nil）表示
 	// 本次没提这个字段，库里的值不动。
 	ProbeEnabled *bool `json:"probe_enabled,omitempty"`
@@ -373,10 +372,10 @@ type ChannelCSVImportResult struct {
 
 // ChannelFetchModelRequest is used by /channel/fetch-model (not persisted).
 type ChannelFetchModelRequest struct {
-	Type    outbound.OutboundType `json:"type" binding:"required"`
-	BaseURL string                `json:"base_url" binding:"required"`
-	Key     string                `json:"key" binding:"required"`
-	Proxy   bool                  `json:"proxy"`
+	Type    ChannelType `json:"type" binding:"required"`
+	BaseURL string      `json:"base_url" binding:"required"`
+	Key     string      `json:"key" binding:"required"`
+	Proxy   bool        `json:"proxy"`
 }
 
 // ValidateChannelRaceSettings validates race parameters for a channel or request.
@@ -509,7 +508,7 @@ func (c *Channel) SupportsCapability(capability string) bool {
 	}
 	switch capability {
 	case CapabilityEmbeddings:
-		if outbound.IsEmbeddingChannelType(c.Type) {
+		if c.Type == ChannelTypeOpenAIEmbedding {
 			return true
 		}
 	}
