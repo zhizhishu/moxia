@@ -3,8 +3,6 @@ package model
 import (
 	"strings"
 
-	transformermodel "github.com/zhizhishu/octopus/internal/transformer/model"
-
 	"github.com/zhizhishu/octopus/internal/utils/xstrings"
 )
 
@@ -21,12 +19,16 @@ func CleanOneMillionCapabilityModelName(modelName string) string {
 	if trimmed == "" {
 		return ""
 	}
-	base, hadSuffix := transformermodel.StripOneMillionSuffix(trimmed)
+	base, hadSuffix := stripChannelOneMillionSuffix(trimmed)
 	if !hadSuffix {
 		return trimmed
 	}
-	if normalized := transformermodel.NormalizeAnthropicModelAlias(trimmed); normalized != trimmed {
-		return normalized
+	lower := strings.ToLower(base)
+	switch lower {
+	case "opus", "claude-opus", "claude-opus-4-7", "claude-opus-4.7", "claude-opus-4-8", "claude-opus-4.8":
+		return "claude-opus-4-8"
+	case "fable":
+		return "claude-fable-5"
 	}
 	return base
 }
@@ -35,7 +37,25 @@ func CleanOneMillionCapabilityModelName(modelName string) string {
 // (transformermodel.AnthropicModelWantsOneMillionBeta) so a channel model list
 // entry and a request model agree on what "wants 1M" means. Haiku never does.
 func ModelNameWantsAnthropicContext1M(modelName string) bool {
-	return transformermodel.AnthropicModelWantsOneMillionBeta(modelName)
+	base, hadSuffix := stripChannelOneMillionSuffix(modelName)
+	lower := strings.ToLower(base)
+	claude := strings.Contains(lower, "claude") || lower == "opus" || lower == "sonnet" || lower == "fable"
+	return hadSuffix && claude && !strings.Contains(lower, "haiku")
+}
+
+// Mirror the request suffix contract without depending on the transformer layer.
+func stripChannelOneMillionSuffix(modelName string) (string, bool) {
+	trimmed := strings.TrimSpace(modelName)
+	base := trimmed
+	stripped := false
+	for len(base) > len("[1m]") && strings.EqualFold(base[len(base)-len("[1m]"):], "[1m]") {
+		base = strings.TrimSpace(base[:len(base)-len("[1m]")])
+		stripped = true
+	}
+	if base == "" {
+		return trimmed, false
+	}
+	return base, stripped
 }
 
 func ModelNamesWantAnthropicContext1M(modelNames []string) bool {

@@ -7,7 +7,7 @@ import (
 	"github.com/gin-gonic/gin"
 	dbmodel "github.com/zhizhishu/octopus/internal/model"
 	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/server/middleware"
+	"github.com/zhizhishu/octopus/internal/requestctx"
 	"github.com/zhizhishu/octopus/internal/transformer/inbound"
 	transformermodel "github.com/zhizhishu/octopus/internal/transformer/model"
 )
@@ -152,7 +152,7 @@ func accessPlanHeader(c *gin.Context) string {
 // 原样自己解析：与改造前逐字一致，不依赖中间件一定跑过。解析用**严格**口径
 // （op.AccessPlanSelectStrict）：请求的档不可用时回 403，不用站点默认档顶替。
 func resolveRequestAccessPlan(c *gin.Context, apiKeyID int) (*dbmodel.AccessPlan, error) {
-	if resolution, ok := middleware.AccessPlanResolutionOf(c); ok && resolution.APIKeyID == apiKeyID {
+	if resolution, ok := requestctx.AccessPlanResolutionOf(c); ok && resolution.APIKeyID == apiKeyID {
 		return resolution.Plan, resolution.Err
 	}
 	return op.AccessPlanSelectStrict(apiKeyID, accessPlanHeader(c), c.Request.Context())

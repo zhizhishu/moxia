@@ -1,0 +1,118 @@
+import { useRef, useState } from 'react';
+import { useFetchModel } from '@/api/endpoints/channel';
+import { toast } from '@/components/common/Toast';
+import { cleanOneMillionModelName, expandOneMillionModelAliases } from '@/lib/model-aliases';
+import { normalizeBaseUrlForChannelType } from './helpers';
+import type { ChipFilter } from '../audit/types';
+import type { FormContext } from './types';
+
+export function useModelSelection({ formData, onFormDataChange, t }: FormContext) {
+    const legacySelectedModels = `${formData.model || ''},${formData.custom_model || ''}`
+        .split(',').map(cleanOneMillionModelName).filter(Boolean);
+    const selectedModels = (formData.selected_models?.length ? formData.selected_models : legacySelectedModels)
+        .map(cleanOneMillionModelName).filter(Boolean);
+    const autoModels = selectedModels;
+    const [inputValue, setInputValue] = useState('');
+    const [fetchedModels, setFetchedModels] = useState<string[]>(() => expandOneMillionModelAliases(formData.discovered_models ?? []));
+    const inputRef = useRef<HTMLInputElement>(null);
+    const [modelFilter, setModelFilter] = useState('');
+    const [auditChipQuery, setAuditChipQuery] = useState('');
+    const [auditChipFilter, setAuditChipFilter] = useState<ChipFilter>('all');
+    const [auditChipsExpanded, setAuditChipsExpanded] = useState(false);
+    const [mappingRows, setMappingRows] = useState<Array<{ client: string; upstream: string }>>(() =>
+        Object.entries(formData.model_mapping ?? {}).map(([client, upstream]) => ({ client, upstream }))
+    );
+    const fetchModel = useFetchModel();
+    const effectiveKey = formData.keys.find((k) => k.enabled && k.channel_key.trim())?.channel_key.trim() || '';
+    const updateModels = (nextModels: string[]) => {
+        const selected_models = nextModels.map(cleanOneMillionModelName).filter(Boolean);
+        const model = selected_models.join(',');
+        const custom_model = '';
+        if (formData.model === model && formData.custom_model === custom_model && JSON.stringify(formData.selected_models ?? []) === JSON.stringify(selected_models)) return;
+        onFormDataChange({ ...formData, model, custom_model, selected_models });
+    };
+    const handleRefreshModels = async () => {
+        if (!formData.base_urls?.[0]?.url || !effectiveKey) return;
+        fetchModel.mutate(
+            {
+                type: formData.type,
+                base_urls: formData.base_urls.map((item) => ({
+                    ...item,
+                    url: normalizeBaseUrlForChannelType(formData.type, item.url),
+                })),
+                keys: formData.keys.filter((k) => k.channel_key.trim())
+                    .map((k) => ({ enabled: k.enabled, channel_key: k.channel_key.trim() })),
+                proxy: formData.proxy,
+                channel_proxy: formData.channel_proxy?.trim() || null,
+                match_regex: formData.match_regex.trim() || null,
+                custom_header: formData.custom_header?.filter((h) => h.header_key.trim()) || [],
+                openai_chat_path: formData.openai_chat_path.trim(),
+                openai_models_path: formData.openai_models_path.trim(),
+            },
+            {
+                onSuccess: (data) => {
+                    if (data && data.length > 0) {
+                        const nextFetched = expandOneMillionModelAliases(data.map((m) => m.trim()).filter(Boolean));
+                        setFetchedModels(nextFetched);
+                        // Merge into the latest state so pending requests never erase concurrent edits.
+                        onFormDataChange((prev) => ({ ...prev, discovered_models: nextFetched }));
+                        toast.success(t('modelRefreshSuccess'));
+                    } else {
+                        setFetchedModels([]);
+                        onFormDataChange((prev) => ({ ...prev, discovered_models: [] }));
+                        toast.warning(t('modelRefreshEmpty'));
+                    }
+                },
+                onError: (error) => {
+                    const errorMessage = error instanceof Error ? error.message : String(error);
+                    toast.error(t('modelRefreshFailed'), { description: errorMessage });
+                },
+            }
+        );
+    };
+    const handleAddModel = (model: string) => {
+        const trimmedModel = cleanOneMillionModelName(model);
+        if (trimmedModel && !autoModels.includes(trimmedModel)) updateModels([...autoModels, trimmedModel]);
+        setInputValue('');
+    };
+    const selectedModelSet = new Set(autoModels);
+    const visibleFetchedModels = modelFilter.trim()
+        ? fetchedModels.filter((m) => m.toLowerCase().includes(modelFilter.trim().toLowerCase()))
+        : fetchedModels;
+    const visibleUnselectedFetchedModels = visibleFetchedModels.filter((m) => !selectedModelSet.has(m));
+    const handleSelectFetchedModel = (model: string) => {
+        if (selectedModelSet.has(model)) return;
+        updateModels([...autoModels, model]);
+    };
+    const handleSelectAllFetchedModels = () => {
+        if (visibleUnselectedFetchedModels.length === 0) return;
+        updateModels([...autoModels, ...visibleUnselectedFetchedModels]);
+    };
+    const handleRemoveAutoModel = (model: string) => updateModels(autoModels.filter(m => m !== model));
+    const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            if (inputValue.trim()) handleAddModel(inputValue);
+        }
+    };
+    const updateMappingRows = (rows: Array<{ client: string; upstream: string }>) => {
+        setMappingRows(rows);
+        const mapping: Record<string, string> = {};
+        for (const { client, upstream } of rows) {
+            const k = client.trim();
+            if (k) mapping[k] = upstream;
+        }
+        onFormDataChange({ ...formData, model_mapping: Object.keys(mapping).length > 0 ? mapping : undefined });
+    };
+    return {
+        autoModels, inputValue, setInputValue, inputRef, fetchedModels, setFetchedModels,
+        modelFilter, setModelFilter, auditChipQuery, setAuditChipQuery,
+        auditChipFilter, setAuditChipFilter, auditChipsExpanded, setAuditChipsExpanded,
+        mappingRows, updateMappingRows, fetchModel, effectiveKey, updateModels,
+        handleRefreshModels, handleAddModel, selectedModelSet, visibleFetchedModels,
+        visibleUnselectedFetchedModels, handleSelectFetchedModel, handleSelectAllFetchedModels,
+        handleRemoveAutoModel, handleInputKeyDown,
+    };
+}
+
+export type ModelSelection = ReturnType<typeof useModelSelection>;

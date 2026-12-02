@@ -1,0 +1,321 @@
+import { Loader2, Play, Plus, RefreshCw, X } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion';
+import { isImageTestEndpoint, modelTestEndpointsForChannel, channelTestUpstreamPath, sanitizeChannelTestError, type ModelTestEndpoint } from '@/lib/channel-test';
+import { isCustomOpenAIChat, modelRefreshDisabled } from './helpers';
+import type { ModelAuditComponents } from './ModelAudit';
+import type { FormContext } from './types';
+import type { ModelSelection } from './useModelSelection';
+import type { ChannelTestState } from './useChannelTest';
+
+export function renderModelsSection({ formData, t, idPrefix, channelId }: FormContext, models: ModelSelection, testing: ChannelTestState, audit: ModelAuditComponents) {
+    const { EnabledModelsToolbar, EnabledModelsWithAudit } = audit;
+    const { autoModels, inputValue, setInputValue, inputRef, fetchedModels, setFetchedModels,
+        modelFilter, setModelFilter, auditChipQuery, setAuditChipQuery, auditChipFilter, setAuditChipFilter,
+        auditChipsExpanded, setAuditChipsExpanded, mappingRows, updateMappingRows, fetchModel,
+        effectiveKey, updateModels, handleRefreshModels, handleAddModel, selectedModelSet, visibleFetchedModels,
+        visibleUnselectedFetchedModels, handleSelectFetchedModel, handleSelectAllFetchedModels,
+        handleRemoveAutoModel, handleInputKeyDown } = models;
+    const { channelTest, channelTestResult, setChannelTestResult, testEndpoint, setTestEndpoint,
+        testImageSize, setTestImageSize, testImageQuality, setTestImageQuality,
+        testModel, handleTestCurrentChannel } = testing;
+    const modelsCore = (
+        <fieldset disabled={channelTest.isPending} className="min-w-0 space-y-2">
+            <div className="flex items-center justify-between">
+                <label className="text-sm font-medium text-card-foreground">{t('model')}</label>
+                <div className="flex items-center gap-1">
+                    <span title={!channelId || channelId <= 0 ? '先保存再测试' : undefined} className="inline-flex">
+                        <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={handleTestCurrentChannel}
+                            disabled={!channelId || channelId <= 0 || !formData.base_urls?.[0]?.url || !effectiveKey || !testModel || channelTest.isPending}
+                            className="h-6 px-2 text-xs text-muted-foreground/60 hover:text-muted-foreground hover:bg-transparent"
+                        >
+                            {channelTest.isPending ? <Loader2 className="h-3 w-3 mr-1 animate-spin" /> : <Play className="h-3 w-3 mr-1" />}
+                            {t('modelTest')}
+                        </Button>
+                    </span>
+                    <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={handleRefreshModels}
+                        disabled={modelRefreshDisabled(formData.type) || !formData.base_urls?.[0]?.url || !effectiveKey || fetchModel.isPending}
+                        title={modelRefreshDisabled(formData.type) ? t('typeSystemOneHint') : undefined}
+                        className="h-6 px-2 text-xs text-muted-foreground/50 hover:text-muted-foreground hover:bg-transparent"
+                    >
+                        <RefreshCw className={`h-3 w-3 mr-1 ${fetchModel.isPending ? 'animate-spin' : ''}`} />
+                        {t('modelRefresh')}
+                    </Button>
+                </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+                <label htmlFor={`${idPrefix}-test-endpoint`} className="text-xs text-muted-foreground">测试接口</label>
+                <Select value={testEndpoint} disabled={channelTest.isPending} onValueChange={(value) => {
+                    setTestEndpoint(value as ModelTestEndpoint);
+                    setChannelTestResult(null);
+                }}>
+                    <SelectTrigger id={`${idPrefix}-test-endpoint`} className="h-8 w-48 rounded-xl text-xs">
+                        <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                        {modelTestEndpointsForChannel(formData.type).map((endpoint) => (
+                            <SelectItem key={endpoint.value} value={endpoint.value}>{endpoint.label}</SelectItem>
+                        ))}
+                    </SelectContent>
+                </Select>
+            </div>
+            <p className="text-xs text-muted-foreground">选择这次要访问的上游接口，不会修改渠道配置。</p>
+            {isImageTestEndpoint(testEndpoint) && (
+                <div className="space-y-2">
+                    <p className="text-xs text-amber-700 dark:text-amber-400">会真实生成1张图片并消耗额度；当前只测生成，不测图片编辑。</p>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        <div className="space-y-1">
+                            <label htmlFor={`${idPrefix}-test-image-size`} className="text-xs text-muted-foreground">图片尺寸</label>
+                            <Select value={testImageSize} onValueChange={setTestImageSize} disabled={channelTest.isPending}>
+                                <SelectTrigger id={`${idPrefix}-test-image-size`} className="h-8 rounded-xl text-xs"><SelectValue /></SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="default">默认（1024 × 1024）</SelectItem>
+                                    {['1024x1024', '1536x1024', '1024x1536', '1792x1024', '1024x1792'].map((value) => (
+                                        <SelectItem key={value} value={value}>{value}</SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
+                        </div>
+                        <div className="space-y-1">
+                            <label htmlFor={`${idPrefix}-test-image-quality`} className="text-xs text-muted-foreground">分辨率 / 质量</label>
+                            <Select value={testImageQuality} onValueChange={setTestImageQuality} disabled={channelTest.isPending}>
+                                <SelectTrigger id={`${idPrefix}-test-image-quality`} className="h-8 rounded-xl text-xs"><SelectValue /></SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="default">上游默认（不指定）</SelectItem>
+                                    {['1K', '2K', '4K', 'low', 'medium', 'high', 'standard', 'hd'].map((value) => (
+                                        <SelectItem key={value} value={value}>{value}</SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
+                        </div>
+                    </div>
+                    <p className="text-xs text-muted-foreground">仅用于本次图片测试；不同模型支持的尺寸和质量可能不同。</p>
+                </div>
+            )}
+            {isCustomOpenAIChat(formData.type) && (
+                <p className="text-xs text-muted-foreground">
+                    Custom 用配置里的完整网址原样发送；选其它接口时走同源标准路径，不会改动渠道配置。
+                    {isImageTestEndpoint(testEndpoint) && '图片测试使用同源 /v1/images/generations。'}
+                </p>
+            )}
+            <input type="hidden" value={formData.model} required />
+            <div className="relative">
+                <Input
+                    ref={inputRef}
+                    id={`${idPrefix}-model-custom`}
+                    type="text"
+                    value={inputValue}
+                    onChange={(e) => setInputValue(e.target.value)}
+                    onKeyDown={handleInputKeyDown}
+                    placeholder={t('modelInputPlaceholder')}
+                    className="pr-10 rounded-xl"
+                />
+                {inputValue.trim() && !autoModels.includes(inputValue.trim()) && (
+                    <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => handleAddModel(inputValue)}
+                        className="absolute rounded-lg right-1 top-1/2 -translate-y-1/2 h-7 w-7 p-0 text-muted-foreground hover:bg-accent hover:text-accent-foreground transition-colors"
+                        title={t('modelAdd')}
+                    >
+                        <Plus className="size-4" />
+                    </Button>
+                )}
+            </div>
+            {fetchedModels.length > 0 && (
+                <div className="rounded-xl border border-border bg-muted/20 p-2.5">
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                        <label className="text-xs font-medium text-card-foreground">
+                            {t('modelFetchedCandidates', { count: fetchedModels.length })}
+                        </label>
+                        <div className="flex items-center gap-1">
+                            <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                onClick={handleSelectAllFetchedModels}
+                                disabled={visibleUnselectedFetchedModels.length === 0}
+                                className="h-6 px-2 text-xs text-muted-foreground/60 hover:text-muted-foreground hover:bg-transparent disabled:opacity-40"
+                            >
+                                {t('modelSelectAll')}
+                            </Button>
+                            <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => setFetchedModels([])}
+                                className="h-6 px-2 text-xs text-muted-foreground/50 hover:text-muted-foreground hover:bg-transparent"
+                            >
+                                {t('modelClearFetched')}
+                            </Button>
+                        </div>
+                    </div>
+                    <Input
+                        type="text"
+                        value={modelFilter}
+                        onChange={(e) => setModelFilter(e.target.value)}
+                        placeholder={t('modelFilterPlaceholder')}
+                        className="mb-2 h-7 rounded-lg px-2.5 text-xs"
+                    />
+                    <div className="flex max-h-36 min-w-0 flex-wrap gap-1.5 overflow-y-auto pr-1">
+                        {visibleFetchedModels.map((model) => {
+                            const selected = selectedModelSet.has(model);
+                            return (
+                                <button
+                                    key={model}
+                                    type="button"
+                                    onClick={() => handleSelectFetchedModel(model)}
+                                    disabled={selected}
+                                    className={`flex max-w-full min-w-0 items-center rounded-full border px-2.5 py-1 text-xs transition-colors ${selected
+                                        ? 'border-border bg-background text-muted-foreground opacity-70'
+                                        : 'border-border/70 bg-background text-foreground hover:border-primary/50 hover:bg-accent hover:text-accent-foreground'
+                                        }`}
+                                    title={selected ? t('modelAlreadySelected') : t('modelAdd')}
+                                >
+                                    <span className="min-w-0 truncate">{model}</span>
+                                    {selected && <span className="ml-1 shrink-0 text-[10px]">{t('modelAlreadySelected')}</span>}
+                                </button>
+                            );
+                        })}
+                    </div>
+                </div>
+            )}
+            <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                    <label className="text-xs font-medium text-card-foreground">
+                        {t('modelEnabledList')} {autoModels.length > 0 && `(${autoModels.length})`}
+                    </label>
+                    {autoModels.length > 0 && (
+                        <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => { updateModels([]); }}
+                            className="h-6 px-2 text-xs text-muted-foreground/50 hover:text-muted-foreground hover:bg-transparent"
+                        >
+                            {t('modelClearAll')}
+                        </Button>
+                    )}
+                </div>
+                <EnabledModelsToolbar
+                    channelId={channelId}
+                    models={autoModels}
+                    query={auditChipQuery}
+                    setQuery={setAuditChipQuery}
+                    filter={auditChipFilter}
+                    setFilter={setAuditChipFilter}
+                />
+                <div className="min-h-12 max-h-40 overflow-y-auto rounded-xl border border-border bg-muted/30 p-2.5">
+                    {autoModels.length > 0 ? (
+                        <EnabledModelsWithAudit
+                            channelId={channelId}
+                            models={autoModels}
+                            query={auditChipQuery}
+                            filter={auditChipFilter}
+                            expanded={auditChipsExpanded}
+                            onToggleExpand={() => setAuditChipsExpanded((v) => !v)}
+                            onRemove={handleRemoveAutoModel}
+                        />
+                    ) : (
+                        <div className="flex h-8 items-center justify-center text-xs text-muted-foreground">{t('modelNoSelected')}</div>
+                    )}
+                </div>
+            </div>
+            <Accordion type="single" collapsible className="w-full rounded-xl border border-border/60 bg-muted/20">
+                <AccordionItem value="mapping" className="border-none">
+                    <AccordionTrigger className="rounded-xl px-3 py-2.5 text-xs font-medium text-card-foreground transition-colors hover:bg-muted/30 hover:no-underline">
+                        <span className="flex items-center gap-1.5">
+                            {t('modelMapping')}
+                            {Object.keys(formData.model_mapping ?? {}).length > 0 && (
+                                <span className="rounded-full bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary">{Object.keys(formData.model_mapping ?? {}).length}</span>
+                            )}
+                        </span>
+                    </AccordionTrigger>
+                    <AccordionContent className="border-t border-border/60 px-3 pb-3 pt-3">
+                        <p className="mb-3 text-xs text-muted-foreground">{t('modelMappingHint')}</p>
+                        <div className="space-y-2">
+                            {mappingRows.map((row, idx) => (
+                                <div key={idx} className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_auto] items-center gap-2">
+                                    <Input
+                                        type="text"
+                                        value={row.client}
+                                        onChange={(e) => {
+                                            const next = [...mappingRows];
+                                            next[idx] = { ...next[idx], client: e.target.value };
+                                            updateMappingRows(next);
+                                        }}
+                                        placeholder={t('modelMappingClientName')}
+                                        className="h-7 rounded-lg px-2.5 text-xs"
+                                    />
+                                    <span className="shrink-0 text-xs text-muted-foreground">→</span>
+                                    <Input
+                                        type="text"
+                                        value={row.upstream}
+                                        onChange={(e) => {
+                                            const next = [...mappingRows];
+                                            next[idx] = { ...next[idx], upstream: e.target.value };
+                                            updateMappingRows(next);
+                                        }}
+                                        placeholder={t('modelMappingUpstreamName')}
+                                        className="h-7 rounded-lg px-2.5 text-xs"
+                                    />
+                                    <Button
+                                        type="button"
+                                        variant="ghost"
+                                        size="sm"
+                                        onClick={() => updateMappingRows(mappingRows.filter((_, i) => i !== idx))}
+                                        className="h-7 w-7 p-0 rounded-lg text-muted-foreground hover:text-destructive hover:bg-transparent"
+                                        title="Remove"
+                                    >
+                                        <X className="h-3.5 w-3.5" />
+                                    </Button>
+                                </div>
+                            ))}
+                            {mappingRows.length === 0 && <div className="py-1 text-xs text-muted-foreground">{t('modelMappingEmpty')}</div>}
+                        </div>
+                        <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => updateMappingRows([...mappingRows, { client: '', upstream: '' }])}
+                            className="mt-2 h-7 px-2 text-xs text-muted-foreground/70 hover:text-muted-foreground hover:bg-transparent"
+                        >
+                            <Plus className="h-3 w-3 mr-1" />
+                            {t('modelMappingAdd')}
+                        </Button>
+                    </AccordionContent>
+                </AccordionItem>
+            </Accordion>
+        </fieldset>
+    );
+    const testResultBlock = (
+        <>
+            {channelTestResult && (
+                <div className={`rounded-xl border p-2.5 text-xs ${channelTestResult.success ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' : 'border-destructive/30 bg-destructive/10 text-destructive'}`}>
+                    <span className="font-medium">{channelTestResult.success ? t('testOk') : t('testFail')}</span>
+                    {channelTestUpstreamPath(channelTestResult.upstream_path) && (
+                        <p className="mt-1 break-all font-mono">实际路径：{channelTestUpstreamPath(channelTestResult.upstream_path)}</p>
+                    )}
+                    {channelTestResult.success && isImageTestEndpoint(testEndpoint) && channelTestResult.response_preview && (
+                        <p className="mt-1 break-words">{sanitizeChannelTestError(channelTestResult.response_preview)}</p>
+                    )}
+                    {!channelTestResult.success && (
+                        <p className="mt-1 break-words">{sanitizeChannelTestError(channelTestResult.error || t('testNoResult'))}</p>
+                    )}
+                </div>
+            )}
+        </>
+    );
+    return { modelsCore, testResultBlock };
+}

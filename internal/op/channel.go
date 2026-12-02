@@ -10,6 +10,7 @@ import (
 
 	"github.com/zhizhishu/octopus/internal/db"
 	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/octopus/internal/snapshot"
 	"github.com/zhizhishu/octopus/internal/transformer/outbound"
 	"github.com/zhizhishu/octopus/internal/utils/cache"
 	"github.com/zhizhishu/octopus/internal/utils/log"
@@ -17,7 +18,7 @@ import (
 	"gorm.io/gorm"
 )
 
-var channelCache = cache.New[int, model.Channel](16)
+var channelCache = snapshot.Channels
 var channelKeyCache = cache.New[int, model.ChannelKey](16)
 var channelKeyCacheNeedUpdate = make(map[int]struct{})
 var channelKeyCacheNeedUpdateLock sync.Mutex

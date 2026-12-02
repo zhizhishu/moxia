@@ -4,9 +4,32 @@ import (
 	"context"
 	"fmt"
 	"time"
+
+	"github.com/zhizhishu/octopus/internal/db"
+	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/octopus/internal/snapshot"
 )
 
 const cacheOperationTimeout = 60 * time.Second
+
+// Register without waiting for InitCache: tests and internal handlers may use
+// audit persistence and fingerprint identity before the server boot path runs.
+func init() {
+	snapshot.RegisterInstanceSeed(FingerprintInstanceID)
+	snapshot.RegisterAuditRecorder(requestAuditDBRecorder{})
+}
+
+type requestAuditDBRecorder struct{}
+
+func (requestAuditDBRecorder) Begin() func(*model.RequestAuditRecord) error {
+	store := db.GetDB()
+	if store == nil {
+		return nil
+	}
+	return func(rec *model.RequestAuditRecord) error {
+		return store.Create(rec).Error
+	}
+}
 
 func InitCache() error {
 	ctx, cancel := context.WithTimeout(context.Background(), cacheOperationTimeout)

@@ -1,0 +1,67 @@
+import { useState, type ReactNode } from 'react';
+import { ChevronDown, HelpCircle } from 'lucide-react';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/animate-ui/components/animate/tooltip';
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion';
+import { cn } from '@/lib/utils';
+
+/** Collapsing only hides fields; it never unmounts their state. */
+export function MobileSection({ title, summary, children }: { title: string; summary?: string; children: ReactNode }) {
+    const [open, setOpen] = useState(false);
+    return (
+        <section className="rounded-2xl border border-border bg-card">
+            <button
+                type="button"
+                aria-expanded={open}
+                onClick={() => setOpen((v) => !v)}
+                className="flex min-h-12 w-full items-center justify-between gap-3 rounded-2xl px-4 py-3 text-left"
+            >
+                <span className="min-w-0">
+                    <span className="block text-sm font-medium text-card-foreground">{title}</span>
+                    {summary && <span className="mt-0.5 block truncate text-xs text-muted-foreground">{summary}</span>}
+                </span>
+                <ChevronDown className={cn('size-4 shrink-0 text-muted-foreground transition-transform', open && 'rotate-180')} />
+            </button>
+            <div hidden={!open} className="space-y-4 border-t border-border/60 px-4 pb-4 pt-4">
+                {children}
+            </div>
+        </section>
+    );
+}
+
+export function HelpTip({ text, label }: { text: string; label: string }) {
+    return (
+        <TooltipProvider>
+            <Tooltip>
+                <TooltipTrigger asChild>
+                    <button type="button" aria-label={label} className="inline-flex size-6 shrink-0 items-center justify-center rounded-full align-middle text-muted-foreground hover:text-foreground">
+                        <HelpCircle className="size-3.5" />
+                    </button>
+                </TooltipTrigger>
+                <TooltipContent className="max-w-72">{text}</TooltipContent>
+            </Tooltip>
+        </TooltipProvider>
+    );
+}
+
+export function AdvancedSettingsShell({ panel, title, children }: { panel: boolean; title: string; children: ReactNode }) {
+    if (panel) {
+        return (
+            <aside className="absolute right-0 top-0 z-10 w-full max-w-[min(26rem,100%)] rounded-xl border bg-card max-h-[72vh] overflow-y-auto shadow-lg animate-in fade-in slide-in-from-right-3">
+                <div className="space-y-4 p-4">
+                    <div className="border-b pb-3 text-sm font-medium text-card-foreground">{title}</div>
+                    {children}
+                </div>
+            </aside>
+        );
+    }
+    return (
+        <Accordion type="single" collapsible className="w-full rounded-xl border bg-card">
+            <AccordionItem value="advanced" className="border-none">
+                <AccordionTrigger className="rounded-xl px-4 py-3 text-sm font-medium text-card-foreground transition-colors hover:bg-muted/30 hover:no-underline">
+                    {title}
+                </AccordionTrigger>
+                <AccordionContent className="space-y-4 border-t px-4 pb-4 pt-4">{children}</AccordionContent>
+            </AccordionItem>
+        </Accordion>
+    );
+}

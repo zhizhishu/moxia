@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
+	"github.com/zhizhishu/octopus/internal/snapshot"
 	"golang.org/x/net/proxy"
 )
 
@@ -138,7 +138,7 @@ func GetHTTPClientUTLSForProxy(proxyURL *url.URL) (*http.Client, error) {
 // - useProxy=true: use proxy settings from system/app settings (setting key: proxy_url)
 func GetHTTPClientSystemProxy(useProxy bool) (*http.Client, error) {
 	if useProxy {
-		currentProxyURL, err := op.SettingGetString(model.SettingKeyProxyURL)
+		currentProxyURL, err := snapshot.SettingGetString(model.SettingKeyProxyURL)
 		if err != nil {
 			return nil, err
 		}

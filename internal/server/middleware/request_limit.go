@@ -15,6 +15,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/zhizhishu/octopus/internal/model"
 	"github.com/zhizhishu/octopus/internal/op"
+	"github.com/zhizhishu/octopus/internal/requestctx"
 	"github.com/zhizhishu/octopus/internal/server/resp"
 	"github.com/zhizhishu/octopus/internal/utils/log"
 )
@@ -266,33 +267,16 @@ func resolveRequestLimit(c *gin.Context, owner model.User, plan *model.AccessPla
 // 由 admitRequestLimit 在 APIKeyAuth 出口写一次（只在选档路由上写），relay.selectRouteGroup
 // 只读（见 middleware.AccessPlanResolutionOf），不自己再解一遍——两边解两次就可能解出两个
 // 不同的方案（缓存/绑定在两次调用之间变了），限速和实际选路于是各按一套方案走。
-const requestLimitAccessPlanContextKey = "request_limit_access_plan"
+const requestLimitAccessPlanContextKey = requestctx.AccessPlanResolutionContextKey
 
 // AccessPlanResolution 是一次方案解析的结果：Plan 与 Err 只会有一个有意义。
 // ok = false（AccessPlanResolutionOf）表示这次请求**没有走鉴权出口的方案解析**
 // （无方案语义的端点，或请求在鉴权前就被拒了），调用方按原样自己解析。
-type AccessPlanResolution struct {
-	// APIKeyID 是解析时用的 Key：拿到别人的解析结果就重新解析（防串用）。
-	APIKeyID int
-	// OwnerID 是**实际主人**（访客 Key 也是它真正的主人），计数桶的身份就用它。
-	OwnerID int
-	// PlanID 是稳定方案 ID（0 = 无方案桶）：切档换的就是这个数字，改名 / 换别名不换桶。
-	PlanID int
-	Plan   *model.AccessPlan
-	Err    error
-}
+type AccessPlanResolution = requestctx.AccessPlanResolution
 
 // AccessPlanResolutionOf 只读地取 APIKeyAuth 出口那次方案解析的结果（报告 H3）。
 func AccessPlanResolutionOf(c *gin.Context) (AccessPlanResolution, bool) {
-	if c == nil {
-		return AccessPlanResolution{}, false
-	}
-	value, ok := c.Get(requestLimitAccessPlanContextKey)
-	if !ok {
-		return AccessPlanResolution{}, false
-	}
-	resolution, ok := value.(AccessPlanResolution)
-	return resolution, ok
+	return requestctx.AccessPlanResolutionOf(c)
 }
 
 // requestLimitResolvePlanForRoute 按路由语义解析方案：只有选档路由才读方案头、调

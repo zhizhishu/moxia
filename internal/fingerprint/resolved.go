@@ -5,7 +5,7 @@ import (
 	"sync"
 
 	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
+	"github.com/zhizhishu/octopus/internal/snapshot"
 	"github.com/zhizhishu/octopus/internal/utils/log"
 )
 
@@ -38,7 +38,7 @@ func Resolve(channel *dbmodel.Channel) Resolved {
 		return Resolved{}
 	}
 
-	profile, exists := op.FingerprintProfileGet(channel.Cloak.ProfileID)
+	profile, exists := snapshot.FingerprintProfileGet(channel.Cloak.ProfileID)
 	if !exists {
 		return Resolved{}
 	}
@@ -69,16 +69,16 @@ func (resolved Resolved) ProfileName() string {
 
 func (resolved Resolved) ClaudeDeviceID() string {
 	if !resolved.hasProfile {
-		return op.ClaudeFingerprintDeviceID()
+		return snapshot.ClaudeFingerprintDeviceID()
 	}
-	return op.ClaudeFingerprintDeviceIDForSeed(resolved.profile.Seed)
+	return snapshot.ClaudeFingerprintDeviceIDForSeed(resolved.profile.Seed)
 }
 
 func (resolved Resolved) CodexInstallationID() string {
 	if !resolved.hasProfile {
-		return op.CodexInstallationID()
+		return snapshot.CodexInstallationID()
 	}
-	return op.CodexInstallationIDForSeed(resolved.profile.Seed)
+	return snapshot.CodexInstallationIDForSeed(resolved.profile.Seed)
 }
 
 func (resolved Resolved) ClaudeUserAgent() string {
@@ -244,7 +244,7 @@ func (resolved Resolved) profileValue(
 }
 
 func settingString(settingKey dbmodel.SettingKey, fallback string) string {
-	value, err := op.SettingGetString(settingKey)
+	value, err := snapshot.SettingGetString(settingKey)
 	if err != nil {
 		return fallback
 	}
@@ -257,7 +257,7 @@ func settingString(settingKey dbmodel.SettingKey, fallback string) string {
 }
 
 func settingBool(settingKey dbmodel.SettingKey, fallback bool) bool {
-	value, err := op.SettingGetBool(settingKey)
+	value, err := snapshot.SettingGetBool(settingKey)
 	if err != nil {
 		return fallback
 	}
