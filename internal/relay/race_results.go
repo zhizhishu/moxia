@@ -1,0 +1,135 @@
+package relay
+
+import (
+	"net/http"
+	"strings"
+	"time"
+
+	dbmodel "github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/octopus/internal/op"
+	"github.com/zhizhishu/octopus/internal/relay/balancer"
+	"github.com/zhizhishu/octopus/internal/transformer/model"
+)
+
+// maxLoserRetryAfter returns the largest Retry-After among real (non-cancel) loser errors.
+func maxLoserRetryAfter(results []racerResult) time.Duration {
+	var max time.Duration
+	for _, res := range results {
+		if res.err == nil || res.canceled {
+			continue
+		}
+		if d, ok := retryAfterFromError(res.err); ok && d > max {
+			max = d
+		}
+	}
+	return max
+}
+
+// recordLoserRPMSuccess 给「上游已成功返回、只是被竞速取消」的 2xx 输家补计渠道 RPM。
+//
+// 请求已经真实打到上游并拿到 2xx，上游看到的是一次成功请求，不补计的话竞速渠道的
+// RPM 计数会比上游真实看到的低。只有真正拿到 2xx 响应对象（res.response != nil 且
+// 状态码 2xx）的输家才计；赢家从不进 loserResults，不会重复计。
+func recordLoserRPMSuccess(results []racerResult) {
+	for _, res := range results {
+		if res.channel == nil || res.response == nil {
+			continue
+		}
+		if res.statusCode < http.StatusOK || res.statusCode >= http.StatusMultipleChoices {
+			continue
+		}
+	}
+}
+
+// End appends to the iterator on its owning goroutine. Use the measured
+// duration rather than the time spent recording the race result.
+func endRaceAttempt(iter *balancer.Iterator, span *balancer.AttemptSpan, status dbmodel.AttemptStatus, statusCode int, msg string, duration time.Duration) {
+	span.End(status, statusCode, msg)
+	attempts := iter.Attempts()
+	attempts[len(attempts)-1].Duration = int(duration.Milliseconds())
+}
+
+func recordLoserResults(
+	parentReq *relayRequest,
+	endpoint string,
+	results []racerResult,
+	bestFailStatus *int,
+) error {
+	var lastErr error
+	for _, res := range results {
+		if res.channel == nil {
+			continue
+		}
+		span := parentReq.iter.StartAttempt(res.channel.ID, res.key.ID, res.channel.Name)
+		span.SetModelName(res.runtimeModel)
+		span.SetRouteScope(endpoint, res.capabilityKey)
+		recordAttemptProxy(span, res.channel)
+		if len(res.upstreamPaths) > 0 {
+			span.SetUpstreamPath(strings.Join(res.upstreamPaths, " -> "))
+		}
+
+		usedAt := time.Now().Unix()
+
+		// A canceled loser (another racer already won) is NOT a real upstream failure: no
+		// key use, no breaker, no stats — only the raced_out audit span, which is also
+		// excluded from total_attempts (see retryAttemptCount: a race loss is not a retry).
+		if res.canceled {
+			span.End(dbmodel.AttemptFailed, res.statusCode, dbmodel.AttemptMsgRacedOut)
+			continue
+		}
+
+		// 渠道级硬限流闸门拒了：一个字节都没发出去，所以同样不是上游失败 —— 不记 key
+		// 使用、不碰熔断器/健康分、不计渠道失败统计，也不设 lastErr（否则一整波都被
+		// 闸门挡住会被当成“上游全挂”去救）。只留一条 skipped 审计，把维度说清。
+		if res.gateSkipped {
+			span.End(dbmodel.AttemptSkipped, 0, res.gateReason)
+			continue
+		}
+
+		// Real failure for loser/failed racer
+		recStatus := attemptStatusCode(res.statusCode, res.err)
+		if bestFailStatus != nil {
+			// Prioritize 429 over other 4xx/5xx for retry/next-key decisions
+			if recStatus == http.StatusTooManyRequests {
+				*bestFailStatus = http.StatusTooManyRequests
+			} else if *bestFailStatus != http.StatusTooManyRequests && recStatus > 0 {
+				*bestFailStatus = recStatus
+			}
+		}
+		op.ChannelKeyRecordUse(res.key, recStatus, usedAt, 0)
+		endRaceAttempt(parentReq.iter, span, dbmodel.AttemptFailed, recStatus, auditErrorMessage(res.err), res.duration)
+
+		breakerCounted := shouldRecordBreakerFailure(recStatus, res.err)
+		if breakerCounted && !res.channel.DisableCircuitBreaker {
+			retryAfter, _ := retryAfterFromError(res.err)
+			balancer.RecordRuntimeFailure(res.channel.ID, res.key.ID, res.runtimeModel, recStatus, res.duration, retryAfter)
+			balancer.RecordFailureWithStatusScoped(res.channel.ID, res.key.ID, res.runtimeModel, endpoint, res.capabilityKey, recStatus)
+			applyCircuitErrorRulesScoped(res.channel.ID, res.key.ID, res.runtimeModel, recStatus, res.err, endpoint, res.capabilityKey)
+		}
+		if res.err != nil {
+			lastErr = res.err
+		}
+	}
+	return lastErr
+}
+
+func (ra *relayAttempt) executeWinnerResponse(response *http.Response, outAdapter model.Outbound) error {
+	defer response.Body.Close()
+	ctx := ra.c.Request.Context()
+
+	forceNonStreamUpstream := ra.shouldPreferAnthropicNonStreamUpstream()
+	forceResponsesStreamUpstream := ra.shouldForceOpenAIResponsesStreamUpstream(outAdapter) && !forceNonStreamUpstream
+	forceAnthropicStreamUpstream := ra.shouldForceAnthropicStreamUpstream() && !forceNonStreamUpstream
+
+	if forceNonStreamUpstream {
+		return ra.handleNonStreamResponseAsStream(ctx, response, outAdapter)
+	}
+	originalStream := ra.internalRequest.Stream
+	if (forceResponsesStreamUpstream || forceAnthropicStreamUpstream) && (originalStream == nil || !*originalStream) {
+		return ra.handleStreamResponseAsNonStream(ctx, response, outAdapter, 0)
+	}
+	if forceResponsesStreamUpstream || forceAnthropicStreamUpstream || (ra.internalRequest.Stream != nil && *ra.internalRequest.Stream) {
+		return ra.handleStreamResponse(ctx, response, outAdapter)
+	}
+	return ra.handleResponse(ctx, response, outAdapter)
+}

@@ -1,0 +1,172 @@
+package relay
+
+import (
+	"strings"
+
+	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/octopus/internal/price"
+	transformerModel "github.com/zhizhishu/octopus/internal/transformer/model"
+)
+
+func (m *RelayMetrics) currentBillingSnapshot(actualModel string) model.AccessPlanBillingSnapshot {
+	if m.BillingSnapshot.BillingModelName != "" || m.BillingSnapshot.AccessPlanID != 0 {
+		return m.BillingSnapshot
+	}
+	return m.buildBillingSnapshot(actualModel, nil)
+}
+
+func (m *RelayMetrics) buildBillingSnapshot(actualModel string, usage *transformerModel.Usage) model.AccessPlanBillingSnapshot {
+	upstreamModel := strings.TrimSpace(actualModel)
+	if upstreamModel == "" {
+		upstreamModel = m.RequestModel
+	}
+
+	snapshot := model.AccessPlanBillingSnapshot{
+		DefaultMultiplier: 1,
+		ModelMultiplier:   1,
+		FinalMultiplier:   1,
+	}
+
+	billingSource := model.AccessBillingModelSourceRequest
+	if m.AccessPlan != nil {
+		snapshot.AccessPlanID = m.AccessPlan.ID
+		snapshot.AccessPlanSlug = m.AccessPlan.Slug
+		snapshot.AccessPlanName = m.AccessPlan.DisplayName
+		if m.AccessPlan.RouteProfile != nil {
+			snapshot.RouteProfileID = m.AccessPlan.RouteProfile.ID
+			snapshot.RouteProfileName = m.AccessPlan.RouteProfile.Name
+		}
+		if m.AccessPlan.BillingProfile != nil {
+			snapshot.BillingProfileID = m.AccessPlan.BillingProfile.ID
+			snapshot.BillingProfileName = m.AccessPlan.BillingProfile.Name
+			snapshot.DefaultMultiplier = positiveMultiplier(m.AccessPlan.BillingProfile.DefaultMultiplier)
+		}
+	}
+	if m.AccessRouteRule != nil {
+		if m.AccessRouteRule.BillingModelSource != "" {
+			billingSource = m.AccessRouteRule.BillingModelSource
+		}
+	}
+
+	switch billingSource {
+	case model.AccessBillingModelSourceRequest:
+		snapshot.BillingModelName = m.RequestModel
+	case model.AccessBillingModelSourceOverride:
+		if m.AccessRouteRule != nil && strings.TrimSpace(m.AccessRouteRule.BillingModelOverride) != "" {
+			snapshot.BillingModelName = strings.TrimSpace(m.AccessRouteRule.BillingModelOverride)
+		} else {
+			snapshot.BillingModelName = upstreamModel
+		}
+	default:
+		snapshot.BillingModelName = upstreamModel
+	}
+	if snapshot.BillingModelName == "" {
+		snapshot.BillingModelName = m.RequestModel
+	}
+	snapshot.BillingModelSource = billingSource
+
+	if m.AccessPlan != nil && m.AccessPlan.BillingProfile != nil {
+		snapshot.ModelMultiplier = billingModelMultiplier(m.AccessPlan.BillingProfile.ModelRules, snapshot.BillingModelName)
+	}
+	snapshot.FinalMultiplier = snapshot.DefaultMultiplier * snapshot.ModelMultiplier
+
+	modelPrice := price.GetLLMPrice(snapshot.BillingModelName)
+	if modelPrice == nil {
+		return snapshot
+	}
+	snapshot.BaseInputPrice = modelPrice.Input
+	snapshot.BaseOutputPrice = modelPrice.Output
+	snapshot.BaseCacheReadPrice = modelPrice.CacheRead
+	snapshot.BaseCacheWritePrice = modelPrice.CacheWrite
+
+	if usage == nil {
+		return snapshot
+	}
+	if usage.PromptTokensDetails == nil {
+		usage.PromptTokensDetails = &transformerModel.PromptTokensDetails{}
+	}
+
+	inputTokens := usage.PromptTokens
+	cacheReadTokens := usage.PromptTokensDetails.CachedTokens
+	cacheWriteTokens := usage.CacheCreationInputTokens
+	if !usage.AnthropicUsage && !usage.SeparateCacheInputTokens {
+		inputTokens -= cacheReadTokens + cacheWriteTokens
+		if inputTokens < 0 {
+			inputTokens = 0
+		}
+	}
+
+	snapshot.FinalInputCost = float64(inputTokens) * snapshot.BaseInputPrice * snapshot.FinalMultiplier * 1e-6
+	snapshot.FinalOutputCost = float64(usage.CompletionTokens) * snapshot.BaseOutputPrice * snapshot.FinalMultiplier * 1e-6
+	snapshot.FinalCacheReadCost = float64(cacheReadTokens) * snapshot.BaseCacheReadPrice * snapshot.FinalMultiplier * 1e-6
+	snapshot.FinalCacheWriteCost = float64(cacheWriteTokens) * snapshot.BaseCacheWritePrice * snapshot.FinalMultiplier * 1e-6
+	return snapshot
+}
+
+func billingModelMultiplier(rules []model.AccessBillingModelRule, billingModel string) float64 {
+	for _, rule := range rules {
+		if !rule.Enabled {
+			continue
+		}
+		if strings.EqualFold(strings.TrimSpace(rule.ModelName), strings.TrimSpace(billingModel)) {
+			return positiveMultiplier(rule.Multiplier)
+		}
+	}
+	return 1
+}
+
+func positiveMultiplier(value float64) float64 {
+	if value <= 0 {
+		return 1
+	}
+	return value
+}
+
+func applyBillingSnapshotToRelayLog(relayLog *model.RelayLog, snapshot model.AccessPlanBillingSnapshot) {
+	if relayLog == nil {
+		return
+	}
+	relayLog.AccessPlanID = snapshot.AccessPlanID
+	relayLog.AccessPlanSlug = snapshot.AccessPlanSlug
+	relayLog.AccessPlanName = snapshot.AccessPlanName
+	relayLog.RouteProfileID = snapshot.RouteProfileID
+	relayLog.RouteProfileName = snapshot.RouteProfileName
+	relayLog.BillingProfileID = snapshot.BillingProfileID
+	relayLog.BillingProfileName = snapshot.BillingProfileName
+	relayLog.BillingModel = snapshot.BillingModelName
+	relayLog.BaseInputPrice = snapshot.BaseInputPrice
+	relayLog.BaseOutputPrice = snapshot.BaseOutputPrice
+	relayLog.BaseCacheReadPrice = snapshot.BaseCacheReadPrice
+	relayLog.BaseCacheWritePrice = snapshot.BaseCacheWritePrice
+	relayLog.DefaultMultiplier = snapshot.DefaultMultiplier
+	relayLog.ModelMultiplier = snapshot.ModelMultiplier
+	relayLog.FinalMultiplier = snapshot.FinalMultiplier
+	relayLog.FinalInputCost = snapshot.FinalInputCost
+	relayLog.FinalOutputCost = snapshot.FinalOutputCost
+	relayLog.FinalCacheReadCost = snapshot.FinalCacheReadCost
+	relayLog.FinalCacheWriteCost = snapshot.FinalCacheWriteCost
+}
+
+// shouldBillUser 是用户计费闸门的唯一判据。
+//
+// 抽成独立函数不是为了好看，是为了能被两侧同时钉住：只测"该扣的扣了"会漏掉
+// "不该扣的扣了"——后者同样严重（无效请求能烧光用户余额）。
+//
+//	success=true                     → 扣（正常的成功路径，行为不变）
+//	success=false, delivered, cost>0 → 扣（已交付内容后中断：上游成本已产生）
+//	success=false, 未交付            → 不扣（选路失败/上游 4xx/首字节前取消）
+//	success=false, delivered, cost=0 → 不扣（没有可计费的金额）
+func shouldBillUser(success, delivered bool, totalCost float64) bool {
+	if success {
+		return true
+	}
+	return delivered && totalCost > 0
+}
+
+// MarkUsageDelivered 标记「本次请求已经向下游交付了实质内容」, 即使最终终态是失败。
+//
+// 必须与 attemptResult.Written == true 严格成对调用: 只有那两个出口, 客户端拿到的
+// 字节才真的回不去(不能再故障转移), 也就才存在"已经消耗了上游成本"的事实。
+func (m *RelayMetrics) MarkUsageDelivered() {
+	m.usageDelivered = true
+}
