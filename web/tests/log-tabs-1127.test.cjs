@@ -160,7 +160,7 @@ test('live panel fullPage: no collapse header at all, rows virtualized', () => {
     assert.match(panel, /const collapsed = fullPage \? false : collapsedStateValue/);
 });
 
-test('log page: three tabs in order, requests tab strips live insertion', () => {
+test('log page: three tabs in order, requests tab keeps its live toggle', () => {
     const page = readFileSync(path.join(__dirname, '..', 'src', 'components', 'modules', 'log', 'index.tsx'), 'utf8');
     const liveIdx = page.indexOf("id: 'live'");
     const reqIdx = page.indexOf("id: 'requests'");
@@ -169,8 +169,8 @@ test('log page: three tabs in order, requests tab strips live insertion', () => 
     assert.ok(liveIdx < reqIdx && reqIdx < taskIdx, 'order: live, requests, tasks');
     assert.match(page, /<MediaTaskPanel \/>/);
     assert.doesNotMatch(page, /<VideoTaskPanel/);
-    assert.doesNotMatch(page, /<AutoRefreshControl/);
-    assert.doesNotMatch(page, /<PendingLogsPill/);
+    assert.match(page, /<AutoRefreshControl/);
+    assert.match(page, /<PendingLogsPill/);
 });
 
 test('media task panel: unified status buckets, fail-reason gating, copy size, user filter', () => {
