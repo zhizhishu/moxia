@@ -676,8 +676,8 @@ func routeContractAuth(t *testing.T, entry routeContractEntry) {
 	// These four are public bootstrap endpoints, NOT all of /api/v1/user.
 	public := map[string]string{
 		"GET /api/v1/user/registration-options":    "registrationOptions",
-		"POST /api/v1/user/login":                 "login",
-		"POST /api/v1/user/register":              "register",
+		"POST /api/v1/user/login":                  "login",
+		"POST /api/v1/user/register":               "register",
 		"POST /api/v1/user/send-verification-code": "sendVerificationCode",
 	}
 	streams := map[string]string{

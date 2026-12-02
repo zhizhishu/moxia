@@ -93,7 +93,7 @@ func checkImports(edges, exceptions []importEdge) []string {
 }
 
 type sizeCap struct {
-	file string
+	file  string
 	lines int
 }
 
