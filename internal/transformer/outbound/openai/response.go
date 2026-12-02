@@ -54,6 +54,7 @@ type ResponseOutbound struct {
 	streamModel string
 	initialized bool
 
+	toolCallSlotByOutputIndex        map[int]int
 	toolCallIDByOutputIndex          map[int]string
 	toolCallNameByOutputIndex        map[int]string
 	toolCallNameEmittedByOutputIndex map[int]bool
@@ -245,7 +246,7 @@ func (o *ResponseOutbound) TransformStream(ctx context.Context, eventData []byte
 					Role: "assistant",
 					ToolCalls: []model.ToolCall{
 						{
-							Index: streamEvent.OutputIndex,
+							Index: o.toolCallIndex(streamEvent.OutputIndex),
 							ID:    callID,
 							Type:  "function",
 							Function: model.FunctionCall{
@@ -286,7 +287,7 @@ func (o *ResponseOutbound) TransformStream(ctx context.Context, eventData []byte
 					Role: "assistant",
 					ToolCalls: []model.ToolCall{
 						{
-							Index: streamEvent.OutputIndex,
+							Index: o.toolCallIndex(streamEvent.OutputIndex),
 							ID:    callID,
 							Type:  model.ToolCallTypeCustom,
 							Function: model.FunctionCall{
@@ -334,7 +335,7 @@ func (o *ResponseOutbound) TransformStream(ctx context.Context, eventData []byte
 					Role: "assistant",
 					ToolCalls: []model.ToolCall{
 						{
-							Index: streamEvent.OutputIndex,
+							Index: o.toolCallIndex(streamEvent.OutputIndex),
 							ID:    callID,
 							Type:  model.ToolCallTypeCustom,
 							Function: model.FunctionCall{
@@ -388,7 +389,7 @@ func (o *ResponseOutbound) TransformStream(ctx context.Context, eventData []byte
 						Role: "assistant",
 						ToolCalls: []model.ToolCall{
 							{
-								Index: streamEvent.OutputIndex,
+								Index: o.toolCallIndex(streamEvent.OutputIndex),
 								ID:    callID,
 								Type:  o.toolCallType(streamEvent.OutputIndex),
 								Function: model.FunctionCall{
@@ -610,7 +611,7 @@ func (o *ResponseOutbound) terminalToolCallDeltas(outputItems []ResponsesItem) [
 		o.toolCallNameByOutputIndex[outputIndex] = name
 		o.toolCallArgsByOutputIndex[outputIndex] = fullArguments
 		toolCalls = append(toolCalls, model.ToolCall{
-			Index: outputIndex,
+			Index: o.toolCallIndex(outputIndex),
 			ID:    callID,
 			Type:  o.toolCallType(outputIndex),
 			Function: model.FunctionCall{
@@ -643,7 +644,20 @@ func terminalOutputMessageIsEmpty(message *model.Message) bool {
 		len(message.ToolCalls) == 0
 }
 
+// Responses numbers every output item; Chat numbers only tool calls.
+func (o *ResponseOutbound) toolCallIndex(raw int) int {
+	if slot, ok := o.toolCallSlotByOutputIndex[raw]; ok {
+		return slot
+	}
+	slot := len(o.toolCallSlotByOutputIndex)
+	o.toolCallSlotByOutputIndex[raw] = slot
+	return slot
+}
+
 func (o *ResponseOutbound) ensureToolCallState() {
+	if o.toolCallSlotByOutputIndex == nil {
+		o.toolCallSlotByOutputIndex = make(map[int]int)
+	}
 	if o.toolCallIDByOutputIndex == nil {
 		o.toolCallIDByOutputIndex = make(map[int]string)
 	}
@@ -1265,7 +1279,10 @@ func ConvertToResponsesRequest(req *model.InternalLLMRequest) *ResponsesRequest 
 
 	// Convert tools
 	if len(req.Tools) > 0 {
-		result.Tools = convertToolsToResponses(req.Tools)
+		// Preserve Chat's non-strict default across the protocol boundary. Native
+		// Responses tools (including raw overrides) retain the caller's choice.
+		defaultNonStrict := req.RawAPIFormat == model.APIFormatOpenAIChatCompletion && len(req.ResponsesToolsRaw) == 0
+		result.Tools = convertToolsToResponses(req.Tools, defaultNonStrict)
 	}
 
 	// Convert tool choice
@@ -1623,7 +1640,7 @@ func convertToolMessageToResponses(msg model.Message) ResponsesItem {
 	}
 }
 
-func convertToolsToResponses(tools []model.Tool) []ResponsesTool {
+func convertToolsToResponses(tools []model.Tool, defaultNonStrict bool) []ResponsesTool {
 	result := make([]ResponsesTool, 0, len(tools))
 	for _, tool := range tools {
 		switch tool.Type {
@@ -1633,6 +1650,9 @@ func convertToolsToResponses(tools []model.Tool) []ResponsesTool {
 				Name:        tool.Function.Name,
 				Description: tool.Function.Description,
 				Strict:      tool.Function.Strict,
+			}
+			if rt.Strict == nil && defaultNonStrict {
+				rt.Strict = lo.ToPtr(false)
 			}
 			if len(tool.Function.Parameters) > 0 {
 				var params map[string]any
