@@ -162,7 +162,7 @@ func ImagesHandler(endpoint string, c *gin.Context) {
 	var (
 		lastErr          error
 		allAttempts      []model.ChannelAttempt
-		attemptSecrets     []string // 实际用过渠道的 key/base URL 原文，供回下游报错精确打码
+		attemptSecrets   []string // 实际用过渠道的 key/base URL 原文，供回下游报错精确打码
 		triedReturnGroup bool
 		// 渠道级硬限流闸门（见 balancer/channel_gate.go）整轮排队状态：gateSkippedCount/
 		// gateSkipReason 汇总被拒事实，gateSkippedChannels 收集被拒渠道（含上限配置）供
@@ -179,7 +179,7 @@ func ImagesHandler(endpoint string, c *gin.Context) {
 		//   - firstTokenRetried：只能补一次，绝不因为慢上游把请求拖成无限重试。
 		firstTokenRetryItem    model.GroupItem
 		firstTokenRetryPending bool
-		firstTokenRetried     bool
+		firstTokenRetried      bool
 	)
 
 runIterator:

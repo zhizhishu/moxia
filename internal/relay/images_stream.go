@@ -139,7 +139,7 @@ func proxySSEWithOptions(ctx context.Context, c *gin.Context, respUp *http.Respo
 		stopAfterBoundary bool
 		// failedTerminalPayload 记上游 response.failed 终态帧原文：流正常收尾后按失败记账。
 		failedTerminalPayload []byte
-		lastWriteAt       = time.Now()
+		lastWriteAt           = time.Now()
 		// pendingShell 是扣在本地、尚未写下游的行组：event: 外壳，加上它后面还没被
 		// data 行确认的注释行/空行（见下面的 HoldEventShell 说明）。换候选时直接丢掉：
 		// 没写出去就没有「半个 opener」；这个候选活下来（后面来了 data）时，它按原顺序

@@ -12,10 +12,10 @@ import (
 	dbmodel "github.com/zhizhishu/octopus/internal/model"
 	"github.com/zhizhishu/octopus/internal/op"
 	"github.com/zhizhishu/octopus/internal/relay/balancer"
+	"github.com/zhizhishu/octopus/internal/relay/requestaudit"
 	"github.com/zhizhishu/octopus/internal/transformer/outbound"
 	"github.com/zhizhishu/octopus/internal/utils/log"
 	"github.com/zhizhishu/octopus/internal/utils/safe"
-	"github.com/zhizhishu/octopus/internal/relay/requestaudit"
 )
 
 // runRaceContenders races ONE wave of contenders (≤ raceWaveGlobalCap) that may span

@@ -22,7 +22,6 @@ var channelCache = snapshot.Channels
 var channelKeyCache = cache.New[int, model.ChannelKey](16)
 var channelKeyCacheNeedUpdate = make(map[int]struct{})
 var channelKeyCacheNeedUpdateLock sync.Mutex
-
 // ErrChannelQueueSettings：渠道排队旋钮本身不合法（负数，或 QueueSize>0 但合并没有并发上限）。
 // 这是请求参数错，handler 据 errors.Is 回 400，而不是当成服务端故障。
 var ErrChannelQueueSettings = errors.New("channel queue settings are invalid")

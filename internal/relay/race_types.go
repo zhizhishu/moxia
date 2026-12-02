@@ -7,8 +7,8 @@ import (
 	"time"
 
 	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/transformer/model"
 	"github.com/zhizhishu/octopus/internal/redact"
+	"github.com/zhizhishu/octopus/internal/transformer/model"
 )
 
 // raceWaveGlobalCap is the maximum contenders launched in one race wave.

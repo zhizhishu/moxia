@@ -10,7 +10,6 @@ import (
 	"time"
 
 	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/server/resp"
 	"github.com/zhizhishu/octopus/internal/transformer/inbound"
 	"github.com/zhizhishu/octopus/internal/transformer/model"
 	openaiOutbound "github.com/zhizhishu/octopus/internal/transformer/outbound/openai"

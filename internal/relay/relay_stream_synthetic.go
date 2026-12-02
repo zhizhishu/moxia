@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/server/resp"
 	"github.com/zhizhishu/octopus/internal/transformer/model"
 	"github.com/zhizhishu/octopus/internal/utils/log"
 )
