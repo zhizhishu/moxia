@@ -2,6 +2,7 @@ package op
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -211,5 +212,179 @@ func TestReclaimRunsWhenSwitchEnabled(t *testing.T) {
 	// 只验证这条路径能正常跑通不报错；是否真的回收取决于空闲页是否过阈值。
 	if err := RelayLogReclaimDeadSpace(ctx); err != nil {
 		t.Fatalf("开启时不应报错: %v", err)
+	}
+}
+
+// A single deleted overflow blob creates genuine free pages without a slow row loop.
+func seedIncrementalVacuum(t *testing.T, pages int64) (context.Context, int64) {
+	t.Helper()
+	last, short := relayLogLastReclaimUnix.Load(), relayLogReclaimShortCooldown.Load()
+	auto, manual, chunk, pause, cooldown := incrementalVacuumAutoMaxPages, incrementalVacuumManualMaxPages, incrementalVacuumChunkPages, incrementalVacuumBatchPause, relayLogReclaimPartialCooldown
+	t.Cleanup(func() {
+		relayLogLastReclaimUnix.Store(last)
+		relayLogReclaimShortCooldown.Store(short)
+		incrementalVacuumAutoMaxPages, incrementalVacuumManualMaxPages, incrementalVacuumChunkPages, incrementalVacuumBatchPause, relayLogReclaimPartialCooldown = auto, manual, chunk, pause, cooldown
+	})
+	ctx := setupRelayLogTest(t)
+	relayLogLastReclaimUnix.Store(0)
+	relayLogReclaimShortCooldown.Store(false)
+	pool, err := db.GetDB().DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := pool.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	for _, q := range []string{"PRAGMA auto_vacuum=INCREMENTAL", "VACUUM", "CREATE TABLE reclaim_fixture (payload BLOB)"} {
+		if _, err := conn.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var size, free int64
+	if err := conn.QueryRowContext(ctx, "PRAGMA page_size").Scan(&size); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.ExecContext(ctx, "INSERT INTO reclaim_fixture VALUES (zeroblob(?))", pages*size); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.ExecContext(ctx, "DELETE FROM reclaim_fixture"); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.QueryRowContext(ctx, "PRAGMA freelist_count").Scan(&free); err != nil || free < pages-1 {
+		t.Fatalf("fixture: free=%d err=%v", free, err)
+	}
+	return ctx, free
+}
+
+func TestIncrementalVacuumBatchedDrainsInChunks(t *testing.T) {
+	ctx, free := seedIncrementalVacuum(t, 400)
+	r, err := relayLogIncrementalVacuumBatched(ctx, incrementalVacuumOptions{ChunkPages: 64, CheckpointEveryPages: 128})
+	if err != nil || r.NeedsFull || r.Batches < 4 || r.InitialFree != free || r.RemainingFree != 0 || r.ReclaimedPages != free || r.HitBudget {
+		t.Fatalf("result=%+v err=%v", r, err)
+	}
+}
+
+func TestIncrementalVacuumBatchedRespectsPageBudget(t *testing.T) {
+	ctx, free := seedIncrementalVacuum(t, 400)
+	r, err := relayLogIncrementalVacuumBatched(ctx, incrementalVacuumOptions{ChunkPages: 64, MaxPages: 150})
+	if err != nil || !r.HitBudget || r.ReclaimedPages != 150 || r.RemainingFree != free-150 {
+		t.Fatalf("first: %+v err=%v", r, err)
+	}
+	next, err := relayLogIncrementalVacuumBatched(ctx, incrementalVacuumOptions{ChunkPages: 64})
+	if err != nil || next.HitBudget || next.InitialFree != r.RemainingFree || next.ReclaimedPages != next.InitialFree || next.RemainingFree != 0 {
+		t.Fatalf("second: %+v err=%v", next, err)
+	}
+}
+
+func TestIncrementalVacuumBatchedStopsOnContextCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	r, err := relayLogIncrementalVacuumBatched(ctx, incrementalVacuumOptions{})
+	if !errors.Is(err, context.Canceled) || !r.StoppedCancel || r.ReclaimedPages != 0 {
+		t.Fatalf("result=%+v err=%v", r, err)
+	}
+}
+
+func TestReclaimDeadSpacePartialUsesShortCooldownThenRestoresFullCooldown(t *testing.T) {
+	ctx, free := seedIncrementalVacuum(t, 2200)
+	if err := SettingSetString(model.SettingKeyRelayLogReclaimEnabled, "true"); err != nil {
+		t.Fatal(err)
+	}
+	incrementalVacuumAutoMaxPages, incrementalVacuumChunkPages, incrementalVacuumBatchPause = 256, 64, 0
+	relayLogReclaimPartialCooldown = 2 * time.Second
+	if err := RelayLogReclaimDeadSpace(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var remaining int64
+	if err := db.GetDB().Raw("PRAGMA freelist_count").Row().Scan(&remaining); err != nil || remaining <= 0 || remaining >= free || !relayLogReclaimShortCooldown.Load() {
+		t.Fatalf("first: remaining=%d free=%d short=%t err=%v", remaining, free, relayLogReclaimShortCooldown.Load(), err)
+	}
+	when := time.Unix(relayLogLastReclaimUnix.Load(), 0)
+	if due, _, _, why := relayLogReclaimDue(ctx, when.Add(time.Second)); due || !strings.Contains(why, "冷却期") {
+		t.Fatalf("before short cooldown: %s", why)
+	}
+	if due, _, _, why := relayLogReclaimDue(ctx, when.Add(3*time.Second)); !due {
+		t.Fatalf("after short cooldown: %s", why)
+	}
+	relayLogLastReclaimUnix.Store(time.Now().Add(-3 * time.Second).Unix())
+	incrementalVacuumAutoMaxPages = free * 2
+	if err := RelayLogReclaimDeadSpace(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.GetDB().Raw("PRAGMA freelist_count").Row().Scan(&remaining); err != nil || remaining != 0 || relayLogReclaimShortCooldown.Load() {
+		t.Fatalf("second: remaining=%d short=%t err=%v", remaining, relayLogReclaimShortCooldown.Load(), err)
+	}
+	if due, _, _, why := relayLogReclaimDue(ctx, time.Now().Add(time.Hour)); due || !strings.Contains(why, "冷却期") {
+		t.Fatalf("full cooldown not restored: %s", why)
+	}
+}
+
+func TestDBCompactNowIncrementalBatchedReportsPartialAndComplete(t *testing.T) {
+	ctx, free := seedIncrementalVacuum(t, 640)
+	incrementalVacuumManualMaxPages, incrementalVacuumChunkPages, incrementalVacuumBatchPause = 128, 64, 0
+	first, err := DBCompactNow(ctx)
+	if err != nil || first.Mode != "incremental" || !first.StatsValid || !first.Partial || first.ReclaimedPages != 128 || first.RemainingFreeBytes <= 0 || !relayLogReclaimShortCooldown.Load() {
+		t.Fatalf("first=%+v err=%v", first, err)
+	}
+	incrementalVacuumManualMaxPages = free
+	second, err := DBCompactNow(ctx)
+	after := DBCompactInfoGet(ctx)
+	if err != nil || second.Mode != "incremental" || !second.StatsValid || second.Partial || second.ReclaimedPages != free-128 || second.RemainingFreeBytes != 0 || !after.StatsValid || after.FreeBytes != 0 || relayLogReclaimShortCooldown.Load() {
+		t.Fatalf("second=%+v after=%+v err=%v", second, after, err)
+	}
+}
+
+func TestIncrementalVacuumBatchedDurationBoundsSetup(t *testing.T) {
+	ctx, _ := seedIncrementalVacuum(t, 16)
+	pool, err := db.GetDB().DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldMax := pool.Stats().MaxOpenConnections
+	pool.SetMaxOpenConns(1)
+	defer pool.SetMaxOpenConns(oldMax)
+	conn, err := pool.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	// Without a maintenance deadline even the first mode probe blocks until the caller expires.
+	caller, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	mode, r, err := sqliteVacuumLockedWithOpts(caller, incrementalVacuumOptions{MaxDuration: 20 * time.Millisecond})
+	if caller.Err() != nil || err != nil || mode != "incremental" || !r.partial() || !r.HitBudget || r.StoppedCancel || r.NeedsFull || r.Batches != 0 {
+		t.Fatalf("mode=%s result=%+v err=%v caller=%v", mode, r, err, caller.Err())
+	}
+}
+
+func TestReclaimCleanupNowReportsPartialInBothPaths(t *testing.T) {
+	for _, deleted := range []bool{false, true} {
+		name := "existing_free_pages"
+		if deleted {
+			name = "deleted_logs"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx, _ := seedIncrementalVacuum(t, 2048)
+			if err := SettingSetString(model.SettingKeyRelayLogReclaimEnabled, "true"); err != nil {
+				t.Fatal(err)
+			}
+			if deleted {
+				if err := SettingSetString(model.SettingKeyRelayLogMaxStorageGB, "0.000001"); err != nil {
+					t.Fatal(err)
+				}
+				for i := int64(1); i <= 3; i++ {
+					if err := db.GetDB().Create(&model.RelayLog{ID: i, Time: i, RequestContent: strings.Repeat("z", 8192)}).Error; err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			incrementalVacuumAutoMaxPages = 32
+			r, err := RelayLogCleanupNow(ctx)
+			if err != nil || (r.FreedBytes > 0) != deleted || !r.Partial || !r.Vacuumed || !strings.Contains(r.Note, "尚未完成") || !relayLogReclaimShortCooldown.Load() || relayLogLastReclaimUnix.Load() == 0 {
+				t.Fatalf("result=%+v err=%v", r, err)
+			}
+		})
 	}
 }

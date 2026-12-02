@@ -286,9 +286,8 @@ export function Log() {
     // 每个键入仍会改 queryKey 立即发请求）。参考 clearTimeout+setTimeout 模式。
     const debouncedSearch = useDebouncedValue(searchKeyword.trim(), 300);
     const deferredSearch = debouncedSearch;
-    // fix-ui1127a：请求日志是纯历史，实时能力整体挪到「实时」标签——这里不再自动插入
-    // 新记录、没有实时按钮。isLiveMode 恒 false，下面的 live 参数随之全关。
-    const isLiveMode = false;
+    // 此开关只刷新已完成请求的日志；在途请求由独立「实时」标签订阅。
+    const isLiveMode = autoRefresh.enabled;
     // 分页状态：当前页（从 1 开始）+ 跳页输入框草稿值。
     const [currentPage, setCurrentPage] = useState(1);
     const [pageJumpInput, setPageJumpInput] = useState('');
@@ -303,7 +302,7 @@ export function Log() {
     // 不给进度和取消就等于让用户对着转圈干等、还没法停。
     const [exportBytes, setExportBytes] = useState<number | null>(null);
     const exportAbortRef = useRef<AbortController | null>(null);
-    const { states: requestStates, isConnected: requestStateConnected } = useRequestStateStream(isLiveMode);
+    const { states: requestStates, isConnected: requestStateConnected } = useRequestStateStream(false);
     // 历史日志持久化状态：关闭时后端只留最近 ~100 条内存记录、重启即失，按日期查历史必然是空的。
     // 日志页过去对此零提示（静默显示内存缓存），用户会误以为“日志功能坏了”。这里显式暴露 + 一键开启。
     const { data: settings } = useSettingList({ enabled: isAdmin });
@@ -397,7 +396,7 @@ export function Log() {
         search: deferredSearch || undefined,
         upstreamModelMismatch: mismatchParam,
         // 自动刷新只在第 1 页（最新）生效；翻到历史页自然暂停，回第 1 页恢复。
-        live: isLiveMode && currentPage === 1,
+        live: logPanel === 'requests' && isLiveMode && currentPage === 1,
         liveFlushMs: autoRefreshFlushMs ?? 0,
         livePaused: autoRefresh.pauseReason !== null,
         livePollFallbackMs: autoRefreshPollMs ?? undefined,
@@ -1116,7 +1115,16 @@ export function Log() {
                                 </span>
                             )}
                         </Button>
-
+                        <AutoRefreshControl
+                            mode={autoRefresh.mode}
+                            onChange={(next) => {
+                                autoRefresh.setMode(next);
+                                setCurrentPage(1);
+                            }}
+                            connected={isConnected}
+                            errored={!!streamError}
+                            paused={autoRefresh.pauseReason !== null}
+                        />
                     </div>
                 </div>
 
@@ -1181,6 +1189,13 @@ export function Log() {
                     />
                 )}
                 {/* 暂停（往下翻/选字）或详情冻结闩还在 → 都要能看到「N 条新日志」这个恢复入口。 */}
+                <PendingLogsPill
+                    count={pendingLogCount}
+                    overflowed={pendingOverflow}
+                    busy={isResumingLive}
+                    visible={isLiveMode && currentPage === 1 && (autoRefresh.pauseReason === 'scrolled' || autoRefresh.pauseReason === 'selecting' || isLiveFrozen)}
+                    onClick={showPendingLogs}
+                />
                 <TooltipProvider>
                 <VirtualizedGrid
                     scrollerRef={listScrollerRef}

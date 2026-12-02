@@ -87,12 +87,13 @@ test('auto refresh: all three locales carry the labels', () => {
     }
 });
 
-test('auto refresh: page wiring — requests tab is pure history, live activity moved to the live tab', () => {
+test('auto refresh: requests stream completed logs independently of the in-flight tab', () => {
     const page = readFileSync(path.join(__dirname, '..', 'src', 'components', 'modules', 'log', 'index.tsx'), 'utf8');
-    // fix-ui1127a：请求日志是纯历史——不自动插入新记录、没有实时按钮、没有「实时插入中」。
-    assert.doesNotMatch(page, /<AutoRefreshControl/);
-    assert.doesNotMatch(page, /<PendingLogsPill/);
-    assert.match(page, /const isLiveMode = false/);
+    assert.match(page, /<AutoRefreshControl/);
+    assert.match(page, /<PendingLogsPill/);
+    assert.match(page, /const isLiveMode = autoRefresh\.enabled;/);
+    assert.match(page, /live:\s*logPanel === 'requests' && isLiveMode && currentPage === 1/);
+    assert.match(page, /useRequestStateStream\(false\)/);
     // 在途动态面板不再内联在请求日志页（它搬到「实时」标签，全页形态）。
     assert.doesNotMatch(page, /<LiveActivityPanel/);
     // 三个标签的切换器：live/requests/tasks。
