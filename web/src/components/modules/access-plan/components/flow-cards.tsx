@@ -1,0 +1,264 @@
+'use client';
+
+import { memo } from 'react';
+import { Handle, Position, type NodeProps, type NodeTypes } from '@xyflow/react';
+import { PencilLine, Repeat } from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
+import { PLAN_W, PLAN_H, REQ_W, REQ_H, TGT_W, TGT_H } from '../flow-layout';
+import type { PlanFlowNode, RequestFlowNode, TargetFlowNode, FamilyBandFlowNode, MapFromFlowNode, MapToFlowNode, ChannelMapBandFlowNode } from '../flow-types';
+import { clampRoutePriority, isSpreadMode } from '../helpers';
+import { FAMILY_STYLES } from '../model-family';
+import { accessPlanText } from '../text';
+
+const PlanFlowCard = memo(function PlanFlowCard({ data }: NodeProps<PlanFlowNode>) {
+    return (
+        <div className="rounded-2xl border border-primary/25 bg-primary/10 p-3" style={{ width: PLAN_W, height: PLAN_H }}>
+            <div className="text-[10px] font-bold uppercase tracking-[0.2em] text-primary">{data.slug}</div>
+            <div className="mt-1 truncate text-sm font-black text-foreground">{data.name}</div>
+            <div className="mt-2 text-xs text-muted-foreground">{accessPlanText('routes.planDefaultMultiplier', { multiplier: data.multiplier })}</div>
+            <Handle type="source" position={Position.Right} className="!size-2 !border-2 !border-background !bg-primary" />
+        </div>
+    );
+});
+
+const RequestFlowCard = memo(function RequestFlowCard({ data }: NodeProps<RequestFlowNode>) {
+    const modeKey = data.mode !== undefined
+        ? (isSpreadMode(data.mode) ? 'routes.modeSpread' : 'routes.modeFillFirst')
+        : null;
+    const modeLabel = modeKey ? accessPlanText(modeKey) : null;
+    const modeHint = modeKey ? accessPlanText(`${modeKey}Hint`) : undefined;
+    return (
+        <div className="rounded-2xl border border-amber-500/25 bg-amber-500/10 px-3 py-2.5" style={{ width: REQ_W, height: REQ_H }}>
+            <Handle type="target" position={Position.Left} className="!size-2 !border-2 !border-background !bg-amber-500" />
+            <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.16em] text-amber-600 dark:text-amber-300">
+                    <span className="size-1.5 rounded-full bg-amber-500" />
+                    <span title={accessPlanText('routes.requestModelHint')}>{accessPlanText('routes.requestModel')}</span>
+                    {modeLabel !== null && (
+                        <span title={modeHint} className="ml-0.5 cursor-help rounded-full bg-muted/60 px-1.5 py-px font-normal normal-case tracking-normal text-muted-foreground">
+                            {modeLabel}
+                        </span>
+                    )}
+                </span>
+                <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="nodrag nopan pointer-events-auto hidden h-6 gap-1 rounded-lg border-amber-500/30 bg-transparent px-2 text-[11px] text-amber-700 hover:bg-amber-500/15 dark:text-amber-200 sm:inline-flex"
+                    onClick={() => data.onEditRequest(data.editTarget)}
+                    onPointerDown={(event) => event.stopPropagation()}
+                >
+                    <PencilLine className="size-3" />{accessPlanText('routes.quickEdit')}
+                </Button>
+            </div>
+            <div className="mt-1.5 break-all font-mono text-[13px] font-black leading-snug text-foreground line-clamp-2">{data.requestModel}</div>
+            <Handle type="source" position={Position.Right} className="!size-2 !border-2 !border-background !bg-amber-500" />
+        </div>
+    );
+});
+
+const TargetFlowCard = memo(function TargetFlowCard({ data }: NodeProps<TargetFlowNode>) {
+    const priority = clampRoutePriority(data.priority);
+    const bumpPriority = (delta: number) => {
+        if (!data.targetId || !data.onPriorityChange) return;
+        const next = clampRoutePriority(priority + delta);
+        if (next === priority) return;
+        data.onPriorityChange(data.targetId, next);
+    };
+    const priorityTitle = data.fillFirst
+        ? accessPlanText('routes.orderFillFirstHint', { order: data.orderIndex })
+        : data.rotatePeers
+            ? accessPlanText('routes.orderTieredPeersHint', { tier: priority, peers: data.rotatePeers })
+            : accessPlanText('routes.orderTieredHint', { tier: priority });
+    return (
+        <div
+            className={cn('grid grid-cols-[minmax(84px,1.1fr)_minmax(96px,1.4fr)_auto] items-center gap-3 rounded-2xl border bg-card/90 px-3 py-2', data.enabled ? 'border-emerald-500/25' : 'border-border opacity-65')}
+            style={{ width: TGT_W, height: TGT_H }}
+        >
+            <Handle type="target" position={Position.Left} className="!size-2 !border-2 !border-background !bg-emerald-500" />
+            <div className="min-w-0">
+                <div className="flex min-w-0 items-center gap-1.5">
+                    <span className={cn('size-2 shrink-0 rounded-full', data.enabled ? 'bg-emerald-500' : 'bg-muted-foreground')} />
+                    <span className="truncate text-sm font-bold text-foreground">{data.channelName}</span>
+                </div>
+                <div className="mt-0.5 flex min-w-0 items-center gap-1 text-[10px] text-muted-foreground" title={priorityTitle}>
+                    <span className="shrink-0">#{data.channelId}</span>
+                    <span className="shrink-0">·</span>
+                    {data.fillFirst ? (
+                        <>
+                            <span className="shrink-0 font-medium text-foreground/80">{accessPlanText('routes.orderLabel', { order: data.orderIndex })}</span>
+                            <div
+                                className="nodrag nopan pointer-events-auto ml-0.5 hidden shrink-0 items-center gap-0.5 sm:inline-flex"
+                                onPointerDown={(event) => event.stopPropagation()}
+                                onPointerEnter={(event) => { if (event.pointerType === 'mouse') data.onPriorityHover?.(true); }}
+                                onPointerLeave={() => data.onPriorityHover?.(false)}
+                            >
+                                <button
+                                    type="button"
+                                    className="flex size-4 items-center justify-center rounded border border-border/70 bg-background leading-none text-foreground hover:bg-muted disabled:opacity-40"
+                                    disabled={!data.targetId || priority >= Number.MAX_SAFE_INTEGER}
+                                    aria-label={accessPlanText('routes.moveDown')}
+                                    title={accessPlanText('routes.moveDown')}
+                                    onClick={(event) => {
+                                        event.stopPropagation();
+                                        bumpPriority(1);
+                                    }}
+                                >
+                                    −
+                                </button>
+                                <button
+                                    type="button"
+                                    className="flex size-4 items-center justify-center rounded border border-border/70 bg-background leading-none text-foreground hover:bg-muted disabled:opacity-40"
+                                    disabled={!data.targetId || priority <= 1}
+                                    aria-label={accessPlanText('routes.moveUp')}
+                                    title={accessPlanText('routes.moveUp')}
+                                    onClick={(event) => {
+                                        event.stopPropagation();
+                                        bumpPriority(-1);
+                                    }}
+                                >
+                                    +
+                                </button>
+                            </div>
+                        </>
+                    ) : data.spreadFamily ? (
+                        // 轮询：数字就是优先级，越大越先被尝试；数字一样的轮流。
+                        // 这里 + 是「抬数字」= 更优先，与上面「优先」的顺位语义相反（顺位越小越先）。
+                        <>
+                            <span className="shrink-0 font-medium text-foreground/80">{accessPlanText('routes.priorityLabel')}</span>
+                            <div
+                                className="nodrag nopan pointer-events-auto ml-0.5 hidden shrink-0 items-center gap-0.5 sm:inline-flex"
+                                onPointerDown={(event) => event.stopPropagation()}
+                                onPointerEnter={(event) => { if (event.pointerType === 'mouse') data.onPriorityHover?.(true); }}
+                                onPointerLeave={() => data.onPriorityHover?.(false)}
+                            >
+                                <button
+                                    type="button"
+                                    className="flex size-4 items-center justify-center rounded border border-border/70 bg-background leading-none text-foreground hover:bg-muted disabled:opacity-40"
+                                    disabled={!data.targetId || priority <= 1}
+                                    aria-label={accessPlanText('routes.tierDown')}
+                                    title={accessPlanText('routes.tierDown')}
+                                    onClick={(event) => {
+                                        event.stopPropagation();
+                                        bumpPriority(-1);
+                                    }}
+                                >
+                                    −
+                                </button>
+                                <span className="min-w-3.5 text-center font-semibold text-foreground">{priority}</span>
+                                <button
+                                    type="button"
+                                    className="flex size-4 items-center justify-center rounded border border-border/70 bg-background leading-none text-foreground hover:bg-muted disabled:opacity-40"
+                                    disabled={!data.targetId || priority >= Number.MAX_SAFE_INTEGER}
+                                    aria-label={accessPlanText('routes.tierUp')}
+                                    title={accessPlanText('routes.tierUp')}
+                                    onClick={(event) => {
+                                        event.stopPropagation();
+                                        bumpPriority(1);
+                                    }}
+                                >
+                                    +
+                                </button>
+                            </div>
+                            {data.rotatePeers ? (
+                                <span className="inline-flex shrink-0 items-center gap-0.5 font-medium text-emerald-600 dark:text-emerald-400">
+                                    <Repeat className="size-2.5" />{accessPlanText('routes.tryOrderRotate')}
+                                </span>
+                            ) : null}
+                        </>
+                    ) : (
+                        // 兜底：spreadFamily = !fillFirst，正常构造下走不到这里。留着只是为了
+                        // 万一有别的构造点忘了传 spreadFamily 时不至于整行空白。
+                        <span className="shrink-0 font-medium text-foreground/80">{accessPlanText('routes.modeSpread')}</span>
+                    )}
+                </div>
+            </div>
+            <div className="min-w-0">
+                <div className="text-[9px] font-bold uppercase tracking-[0.14em] text-muted-foreground" title={accessPlanText('routes.upstreamModelHint')}>{accessPlanText('routes.upstreamModel')}</div>
+                <div className="mt-0.5 truncate font-mono text-xs font-semibold text-foreground">
+                    {data.upstreamModel}
+                </div>
+            </div>
+            <div className="text-xs text-muted-foreground">
+                <div className="font-bold text-foreground">{data.multiplier}x</div>
+                <div className="truncate text-[10px]" title={data.billingSource}>{data.billingSource}</div>
+                <div className="truncate text-[10px]" title={data.fallbackHint}>{data.fallback}</div>
+            </div>
+        </div>
+    );
+});
+
+const FamilyBandCard = memo(function FamilyBandCard({ data }: NodeProps<FamilyBandFlowNode>) {
+    const s = FAMILY_STYLES[data.family];
+    return (
+        <div className={cn('rounded-2xl border', s.ring, s.soft)} style={{ width: data.width, height: data.height }}>
+            <div className="flex items-center gap-2.5 px-4 py-2.5">
+                <span className={cn('size-2.5 shrink-0 rounded-full', s.dot)} />
+                <span className={cn('text-sm font-black', s.text)}>{data.label}</span>
+                <Badge variant="secondary" className="rounded-full">{accessPlanText('routes.familyModels', { count: data.modelCount })}</Badge>
+                <Badge variant="outline" className="rounded-full">{accessPlanText('routes.familyTargets', { count: data.targetCount })}</Badge>
+            </div>
+        </div>
+    );
+});
+
+// 渠道映射：左卡（客户端请求名，复用琥珀请求卡风格，只读无编辑按钮）
+const MapFromCard = memo(function MapFromCard({ data }: NodeProps<MapFromFlowNode>) {
+    return (
+        <div className="rounded-2xl border border-amber-500/25 bg-amber-500/10 px-3 py-2.5" style={{ width: REQ_W, height: REQ_H }}>
+            <div className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.16em] text-amber-600 dark:text-amber-300">
+                <span className="size-1.5 rounded-full bg-amber-500" />
+                {accessPlanText('routes.redirectFrom')}
+            </div>
+            <div className="mt-1.5 break-all font-mono text-[13px] font-black leading-snug text-foreground line-clamp-2">{data.fromModel}</div>
+            <Handle type="source" position={Position.Right} className="!size-2 !border-2 !border-background !bg-amber-500" />
+        </div>
+    );
+});
+
+// 渠道映射：右卡（#渠道 · 上游名，复用目标卡风格）
+const MapToCard = memo(function MapToCard({ data }: NodeProps<MapToFlowNode>) {
+    return (
+        <div className="grid grid-cols-[minmax(84px,1.1fr)_minmax(96px,1.6fr)] items-center gap-3 rounded-2xl border border-emerald-500/25 bg-card/90 px-3 py-2" style={{ width: TGT_W, height: TGT_H }}>
+            <Handle type="target" position={Position.Left} className="!size-2 !border-2 !border-background !bg-emerald-500" />
+            <div className="min-w-0">
+                <div className="flex min-w-0 items-center gap-1.5">
+                    <span className="size-2 shrink-0 rounded-full bg-emerald-500" />
+                    <span className="truncate text-sm font-bold text-foreground">{data.channelName}</span>
+                </div>
+                <div className="mt-0.5 text-[10px] text-muted-foreground">#{data.channelId}</div>
+            </div>
+            <div className="min-w-0">
+                <div className="text-[9px] font-bold uppercase tracking-[0.14em] text-muted-foreground">{accessPlanText('routes.redirectTo')}</div>
+                <div className="mt-0.5 truncate font-mono text-xs font-semibold text-foreground">{data.toModel}</div>
+            </div>
+        </div>
+    );
+});
+
+// 渠道映射家族带（独立于方案路由带，青色区分）
+const ChannelMapBandCard = memo(function ChannelMapBandCard({ data }: NodeProps<ChannelMapBandFlowNode>) {
+    return (
+        <div className="rounded-2xl border border-cyan-500/30 bg-cyan-500/[0.07]" style={{ width: data.width, height: data.height }}>
+            <div className="flex items-center gap-2.5 px-4 py-2.5">
+                <span className="size-2.5 shrink-0 rounded-full bg-cyan-500" />
+                <span className="text-sm font-black text-cyan-600 dark:text-cyan-300">{data.label}</span>
+                <Badge variant="secondary" className="rounded-full">{accessPlanText('routes.redirectCount', { count: data.count })}</Badge>
+            </div>
+        </div>
+    );
+});
+
+// Stable identity is required: React Flow re-renders visible nodes on pan/zoom.
+// If nodeTypes is recreated each render, every custom node remounts and the canvas stutters.
+export const flowNodeTypes: NodeTypes = {
+    plan: PlanFlowCard,
+    request: RequestFlowCard,
+    target: TargetFlowCard,
+    familyBand: FamilyBandCard,
+    mapFrom: MapFromCard,
+    mapTo: MapToCard,
+    channelMapBand: ChannelMapBandCard,
+};
