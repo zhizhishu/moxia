@@ -1,3 +1,4 @@
+const { readSplitSource } = require('./read-split-source.cjs');
 // Run from web/: node --test tests/log-severity-count.test.cjs
 //
 // 锁两件事：
@@ -5,7 +6,7 @@
 //      不退回「只剥空格」的 SQL TRIM。
 //   2. 空列表的全时段计数不轮询；平时的徽章计数放宽到 60 秒。
 const assert = require('node:assert/strict');
-const { readFileSync } = require('node:fs');
+const readFileSync = readSplitSource;
 const path = require('node:path');
 const { test } = require('node:test');
 const { load } = require('./load-typescript.cjs');

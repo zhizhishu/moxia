@@ -1,3 +1,4 @@
+const { readSplitSource } = require('./read-split-source.cjs');
 // Run from web/: node --test tests/log-auto-refresh.test.cjs
 // 日志页「实时」开关（点一下开、再点一下关）：
 //   - 选项解析 + 本地记忆的 key
@@ -7,7 +8,7 @@
 /* eslint-disable @typescript-eslint/no-require-imports -- CommonJS test harness, same as the other tests/*.test.cjs */
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { readFileSync } = require('node:fs');
+const readFileSync = readSplitSource;
 const path = require('node:path');
 const { load } = require('./load-typescript.cjs');
 

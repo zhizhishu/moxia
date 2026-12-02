@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	adminlogs "github.com/zhizhishu/octopus/internal/admin/logs"
 	"github.com/zhizhishu/octopus/internal/model"
 	"github.com/zhizhishu/octopus/internal/op"
 	"github.com/zhizhishu/octopus/internal/server/middleware"
@@ -85,89 +86,6 @@ func init() {
 		)
 }
 
-// severityFromQuery reads the optional ?severity= filter and validates it against
-// the three known buckets; anything else (incl. empty) means "all severities".
-func severityFromQuery(c *gin.Context) string {
-	switch s := strings.ToLower(strings.TrimSpace(c.Query("severity"))); s {
-	case "success", "warn", "error":
-		return s
-	default:
-		return ""
-	}
-}
-
-// retriedFromQuery reads the optional ?retried= flag ("1"/"true") that narrows to
-// requests which took more than one channel attempt (a retry / failover happened).
-func retriedFromQuery(c *gin.Context) bool {
-	switch strings.ToLower(strings.TrimSpace(c.Query("retried"))) {
-	case "1", "true", "yes", "on":
-		return true
-	default:
-		return false
-	}
-}
-
-// hideModelTestFromQuery reads the optional ?hide_model_test= flag ("1"/"true")
-// that excludes channel-test probe rows (endpoint "model_test*") from the list,
-// so repeat/capacity test bursts don't drown out real traffic.
-func hideModelTestFromQuery(c *gin.Context) bool {
-	switch strings.ToLower(strings.TrimSpace(c.Query("hide_model_test"))) {
-	case "1", "true", "yes", "on":
-		return true
-	default:
-		return false
-	}
-}
-
-// upstreamModelMismatchFromQuery reads the optional ?upstream_model_mismatch= filter
-// ("1"/"true" → only rows where the upstream declared a different model name than the
-// one we sent; "0"/"false" → only rows where the declared name matched).
-//
-// Absent or unrecognized means no filter. Rows where the upstream declared nothing are
-// deliberately excluded from BOTH buckets — that third state is "cannot judge", not a
-// match and not a mismatch.
-func upstreamModelMismatchFromQuery(c *gin.Context) *bool {
-	switch strings.ToLower(strings.TrimSpace(c.Query("upstream_model_mismatch"))) {
-	case "1", "true", "yes", "on":
-		v := true
-		return &v
-	case "0", "false", "no", "off":
-		v := false
-		return &v
-	default:
-		return nil
-	}
-}
-
-// providerFromQuery reads and normalizes ?provider=; unknown providers return "" (or rejection).
-func providerFromQuery(c *gin.Context) string {
-	p := strings.ToLower(strings.TrimSpace(c.Query("provider")))
-	if p == "" {
-		return ""
-	}
-	if !op.IsKnownProvider(p) {
-		return ""
-	}
-	return p
-}
-
-func parseLogFilterParams(c *gin.Context, scope model.RelayLogScope) model.RelayLogScope {
-	if endpoint := strings.TrimSpace(c.Query("endpoint")); endpoint != "" {
-		scope.Endpoint = endpoint
-	}
-	if rawProv := strings.TrimSpace(c.Query("provider")); rawProv != "" {
-		if prov := providerFromQuery(c); prov != "" {
-			scope.Provider = prov
-		} else {
-			scope.Provider = "__unknown_rejected__"
-		}
-	}
-	if modelParam := strings.TrimSpace(c.Query("model")); modelParam != "" {
-		scope.Model = modelParam
-	}
-	return scope
-}
-
 func listLog(c *gin.Context) {
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	pageSize, _ := strconv.Atoi(c.DefaultQuery("page_size", "20"))
@@ -206,21 +124,11 @@ func listLog(c *gin.Context) {
 	scope.UpstreamModelMismatch = upstreamModelMismatchFromQuery(c)
 	scope.Search = strings.TrimSpace(c.Query("search"))
 
-	logs, err := op.RelayLogList(c.Request.Context(), startTime, endTime, page, pageSize, &scope)
+	logs, err := adminlogs.List(c.Request.Context(), startTime, endTime, page, pageSize, scope, middleware.CurrentUserIsAdmin(c))
 	if err != nil {
 		resp.Error(c, http.StatusInternalServerError, err.Error())
 		return
 	}
-
-	if !middleware.CurrentUserIsAdmin(c) {
-		summaries := make([]model.RelayLogUserSummary, 0, len(logs))
-		for _, log := range logs {
-			summaries = append(summaries, op.RelayLogUserSummary(log))
-		}
-		resp.Success(c, summaries)
-		return
-	}
-
 	resp.Success(c, logs)
 }
 
@@ -249,7 +157,7 @@ func countLog(c *gin.Context) {
 	scope.UpstreamModelMismatch = upstreamModelMismatchFromQuery(c)
 	scope.Search = strings.TrimSpace(c.Query("search"))
 
-	counts, err := op.RelayLogSeverityCounts(c.Request.Context(), startTime, endTime, &scope)
+	counts, err := adminlogs.Count(c.Request.Context(), startTime, endTime, &scope)
 	if err != nil {
 		resp.Error(c, http.StatusInternalServerError, err.Error())
 		return
@@ -258,126 +166,12 @@ func countLog(c *gin.Context) {
 	resp.Success(c, counts)
 }
 
-func exportLog(c *gin.Context) {
-	pageSize, _ := strconv.Atoi(c.DefaultQuery("page_size", "5000"))
-	if pageSize < 1 || pageSize > 20000 {
-		pageSize = 5000
-	}
-
-	startTime, endTime, err := parseLogTimeRange(c)
-	if err != nil {
-		resp.Error(c, http.StatusBadRequest, err.Error())
-		return
-	}
-
-	scope := logScopeFromContext(c)
-	scope = parseLogFilterParams(c, scope)
-	isAdmin := middleware.CurrentUserIsAdmin(c)
-	if isAdmin {
-		var err error
-		scope, err = logScopeFromAdminQuery(c, scope)
-		if err != nil {
-			resp.Error(c, http.StatusBadRequest, resp.ErrInvalidParam)
-			return
-		}
-	} else {
-		scope.Redact = true
-	}
-	scope.Severity = severityFromQuery(c)
-	scope.RetriedOnly = retriedFromQuery(c)
-	scope.HideModelTest = hideModelTestFromQuery(c)
-	scope.UpstreamModelMismatch = upstreamModelMismatchFromQuery(c)
-	scope.Search = strings.TrimSpace(c.Query("search"))
-
-	// Opt-in portable NDJSON/JSONL mode. The default (json array) behavior is
-	// unchanged. NDJSON is line-delimited so each record parses independently,
-	// which makes exports easy to back up, append to, and move across devices /
-	// redeploys. For admins it additionally carries the FULL request/response
-	// content; non-admins always get the redacted summary regardless of format.
-	switch strings.ToLower(strings.TrimSpace(c.Query("format"))) {
-	case "ndjson", "jsonl":
-		// Admins may opt into full request/response content via include_content=1
-		// (default keeps the lighter summary to match the existing array export).
-		userSummary := true
-		if isAdmin {
-			switch strings.ToLower(strings.TrimSpace(c.Query("include_content"))) {
-			case "1", "true", "yes", "full":
-				userSummary = false
-			}
-		}
-		filename := fmt.Sprintf("octopus-logs-%s.ndjson", time.Now().Format("20060102-150405"))
-		c.Header("Content-Type", "application/x-ndjson; charset=utf-8")
-		// An admin export can carry full request/response bodies; never let a browser
-		// or intermediate proxy keep a copy.
-		c.Header("Cache-Control", "no-store")
-		c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
-		c.Header("X-Accel-Buffering", "no")
-		c.Status(http.StatusOK)
-		if err := op.RelayLogStreamExportNDJSON(c.Request.Context(), c.Writer, startTime, endTime, pageSize, &scope, userSummary); err != nil {
-			// Headers may already be sent; a partial chunked download cannot be
-			// turned back into a JSON API error envelope.
-			_, _ = c.Writer.Write([]byte("\n"))
-			return
-		}
-		return
-	}
-
-	filename := fmt.Sprintf("octopus-logs-%s.json", time.Now().Format("20060102-150405"))
-	c.Header("Content-Type", "application/json; charset=utf-8")
-	c.Header("Cache-Control", "no-store")
-	c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
-	c.Header("X-Accel-Buffering", "no")
-	c.Status(http.StatusOK)
-
-	if err := streamRelayLogExport(c, startTime, endTime, pageSize, &scope, true); err != nil {
-		// Headers may already be sent. Log-side export errors cannot be turned into
-		// a normal JSON API envelope once chunked download has started.
-		_, _ = c.Writer.Write([]byte("\n"))
-		return
-	}
-}
-
-func streamRelayLogExport(c *gin.Context, startTime, endTime *int, pageSize int, scope *model.RelayLogScope, userSummary bool) error {
-	_, _ = c.Writer.Write([]byte("["))
-	first := true
-	encoder := json.NewEncoder(c.Writer)
-	for page := 1; ; page++ {
-		logs, err := op.RelayLogList(c.Request.Context(), startTime, endTime, page, pageSize, scope)
-		if err != nil {
-			return err
-		}
-		if len(logs) == 0 {
-			break
-		}
-		for _, relayLog := range logs {
-			if !first {
-				_, _ = c.Writer.Write([]byte(","))
-			}
-			first = false
-			if userSummary {
-				if err := encoder.Encode(op.RelayLogExportSummary(relayLog, scope != nil && scope.UserProjection)); err != nil {
-					return err
-				}
-			} else if err := encoder.Encode(relayLog); err != nil {
-				return err
-			}
-		}
-		c.Writer.Flush()
-		if len(logs) < pageSize {
-			break
-		}
-	}
-	_, _ = c.Writer.Write([]byte("]"))
-	c.Writer.Flush()
-	return nil
-}
-
 func clearLog(c *gin.Context) {
 	scope := logScopeFromContext(c)
 	if middleware.CurrentUserIsAdmin(c) {
 		scope = model.RelayLogScope{}
 	}
-	if err := op.RelayLogClear(c.Request.Context(), &scope); err != nil {
+	if err := adminlogs.Clear(c.Request.Context(), &scope); err != nil {
 		resp.Error(c, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -401,7 +195,7 @@ func getLog(c *gin.Context) {
 	} else {
 		scope.Redact = true
 	}
-	item, err := op.RelayLogGetByID(c.Request.Context(), id, &scope)
+	item, err := adminlogs.Detail(c.Request.Context(), id, &scope, middleware.CurrentUserIsAdmin(c))
 	if err != nil {
 		if err == gorm.ErrRecordNotFound || errors.Is(err, gorm.ErrRecordNotFound) {
 			resp.Error(c, http.StatusNotFound, "log not found")
@@ -410,10 +204,7 @@ func getLog(c *gin.Context) {
 		resp.Error(c, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if !middleware.CurrentUserIsAdmin(c) {
-		resp.Success(c, op.RelayLogUserSummary(*item))
-		return
-	}
+
 	resp.Success(c, item)
 }
 
@@ -422,7 +213,7 @@ func getLogStorage(c *gin.Context) {
 	if middleware.CurrentUserIsAdmin(c) {
 		scope = model.RelayLogScope{}
 	}
-	storage, err := op.RelayLogStorageInfo(c.Request.Context(), &scope)
+	storage, err := adminlogs.Storage(c.Request.Context(), &scope)
 	if err != nil {
 		resp.Error(c, http.StatusInternalServerError, err.Error())
 		return
@@ -435,7 +226,7 @@ func getLogStorage(c *gin.Context) {
 // 返回 before/after 而不是只回 "ok"，是因为用户真正关心的是"到底释放了多少"。
 // 单飞由 op 层的锁保证(见 op.RelayLogCleanupNow)，重复点不会并发跑两份。
 func runLogCleanup(c *gin.Context) {
-	result, err := op.RelayLogCleanupNow(c.Request.Context())
+	result, err := adminlogs.Cleanup(c.Request.Context())
 	if err != nil {
 		resp.Error(c, http.StatusInternalServerError, err.Error())
 		return
@@ -447,7 +238,7 @@ func runLogCleanup(c *gin.Context) {
 // 目的是把“日志里查不到这条”与“请求根本没发生”区分开: 落库跟不上时列表看着一样完整。
 // 只读内存计数, 不查 DB、不触发落库, 因此可以随管理页轮询。
 func getLogQueueHealth(c *gin.Context) {
-	health, err := op.RelayLogQueueHealthGet()
+	health, err := adminlogs.QueueHealth()
 	if err != nil {
 		resp.Error(c, http.StatusInternalServerError, err.Error())
 		return
@@ -501,7 +292,7 @@ func getLogDiagnostics(c *gin.Context) {
 		*f.dst = n
 	}
 	opts.Limit = min(opts.Limit, op.RelayLogDiagnosticsMaxLimit)
-	report, err := op.RelayLogDiagnostics(c.Request.Context(), opts)
+	report, err := adminlogs.Diagnostics(c.Request.Context(), opts)
 	if err != nil {
 		resp.Error(c, http.StatusInternalServerError, "log diagnostics unavailable")
 		return
@@ -619,26 +410,6 @@ func streamLog(c *gin.Context) {
 	}
 }
 
-func parseLogTimeRange(c *gin.Context) (*int, *int, error) {
-	startTimeStr := strings.TrimSpace(c.Query("start_time"))
-	endTimeStr := strings.TrimSpace(c.Query("end_time"))
-	if startTimeStr == "" && endTimeStr == "" {
-		return nil, nil, nil
-	}
-	if startTimeStr == "" || endTimeStr == "" {
-		return nil, nil, fmt.Errorf("start_time and end_time must be provided together")
-	}
-	startTime, err := strconv.Atoi(startTimeStr)
-	if err != nil {
-		return nil, nil, err
-	}
-	endTime, err := strconv.Atoi(endTimeStr)
-	if err != nil {
-		return nil, nil, err
-	}
-	return &startTime, &endTime, nil
-}
-
 func writeScopedLogStreamData(c *gin.Context, log model.RelayLog, redact bool) bool {
 	var payload any = log
 	if redact {
@@ -668,34 +439,6 @@ func writeLogStreamData(c *gin.Context, data []byte) bool {
 	}
 	c.Writer.Flush()
 	return true
-}
-
-func logScopeFromContext(c *gin.Context) model.RelayLogScope {
-	if middleware.CurrentUserIsAdmin(c) {
-		return model.RelayLogScope{}
-	}
-	return model.RelayLogScope{UserID: middleware.CurrentUserID(c), Redact: true, UserProjection: true}
-}
-
-func logScopeFromAdminQuery(c *gin.Context, scope model.RelayLogScope) (model.RelayLogScope, error) {
-	if userIDStr := c.Query("user_id"); userIDStr != "" {
-		userID, err := strconv.Atoi(userIDStr)
-		if err != nil {
-			return scope, err
-		}
-		scope.UserID = userID
-	}
-	if apiKeyIDStr := c.Query("api_key_id"); apiKeyIDStr != "" {
-		apiKeyID, err := strconv.Atoi(apiKeyIDStr)
-		if err != nil {
-			return scope, err
-		}
-		scope.APIKeyID = apiKeyID
-	}
-	if endpoint := strings.TrimSpace(c.Query("endpoint")); endpoint != "" {
-		scope.Endpoint = endpoint
-	}
-	return scope, nil
 }
 
 func relayLogMatchesScope(log model.RelayLog, scope *model.RelayLogScope) bool {

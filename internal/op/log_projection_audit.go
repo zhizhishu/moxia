@@ -1,0 +1,191 @@
+package op
+
+import (
+	"context"
+
+	"github.com/zhizhishu/octopus/internal/db"
+	"github.com/zhizhishu/octopus/internal/model"
+	"gorm.io/gorm"
+)
+
+func RelayLogRedact(relayLog model.RelayLog) model.RelayLog {
+	relayLog.RequestContent = ""
+	relayLog.ResponseContent = ""
+	// UpstreamRequestBody 是完整出站请求体（含 system/messages/tools），
+	// 与 RequestContent 同一敏感级别——受限 key / 非管理员读取时必须一起清掉。
+	relayLog.UpstreamRequestBody = ""
+	// 调试详情含请求头、上游地址、错误原文：同样只给管理员。
+	relayLog.DebugInfo = nil
+	relayLog.RequestIP = ""
+	// 先算再清: Attempts 一旦置空就再也算不出输出完整性, 而非管理员只看得到摘要。
+	relayLog.OutputIncomplete = relayLog.OutputIncomplete || model.RelayLogOutputIncomplete(relayLog.Attempts)
+	relayLog.Attempts = nil
+	if relayLog.Error != "" {
+		relayLog.Error = "[redacted]"
+	}
+	return relayLog
+}
+
+// RelayLogOmitContent clears bulky request/response bodies for list/stream
+// payloads. Interactive pages only need metadata; full bodies load via
+// RelayLogGetByID when an admin opens a detail dialog.
+func RelayLogOmitContent(relayLog model.RelayLog) model.RelayLog {
+	relayLog.RequestContent = ""
+	relayLog.ResponseContent = ""
+	// 真实出站请求体与 RequestContent 同级体量（上限 128KB）：列表/实时流只给
+	// 元数据，正文留给详情弹窗，否则列表每行最多多背 128KB、导出可达 GB 级。
+	relayLog.UpstreamRequestBody = ""
+	// 调试详情（最多 48KB）同理：只在详情弹窗里取。
+	relayLog.DebugInfo = nil
+	return relayLog
+}
+
+// RelayLogGetByID loads one relay log by id for the admin detail dialog.
+//
+// 报告在返回前过一道退役清洗（见 withSanitizedAuditReport）：历史行里可能还带着已退役
+// 探针的结论行，旧版本把整份报告直接下发了。
+func RelayLogGetByID(ctx context.Context, id int64, scope *model.RelayLogScope) (*model.RelayLog, error) {
+	if id == 0 {
+		return nil, gorm.ErrRecordNotFound
+	}
+	relayLogCacheLock.Lock()
+	for i := range relayLogCache {
+		if relayLogCache[i].ID == id {
+			item := relayLogCache[i]
+			relayLogCacheLock.Unlock()
+			if !relayLogMatchScope(item, scope) {
+				return nil, gorm.ErrRecordNotFound
+			}
+			if scope != nil && scope.Redact {
+				item = RelayLogRedact(item)
+			}
+			return withSanitizedAuditReport(&item), nil
+		}
+	}
+	relayLogCacheLock.Unlock()
+	var item model.RelayLog
+	query := db.GetDB().WithContext(ctx).Where("id = ?", id)
+	query = relayLogApplyScope(query, scope)
+	if err := query.First(&item).Error; err != nil {
+		return nil, err
+	}
+	if scope != nil && scope.Redact {
+		item = RelayLogRedact(item)
+	}
+	return withSanitizedAuditReport(&item), nil
+}
+
+// withSanitizedAuditReport 把一条要下发的日志行上的检测报告过一道退役清洗。
+//
+// 只改传出去的这一份：DB 行不 UPDATE、缓存里的原副本也不动（两个调用点拿到的都是
+// 值拷贝，上面一个从 relayLogCache 拷、一个从 GORM 拷），所以：
+//   - 不清库、不重新评分，也没必要——下次读到的还是同一份原文；
+//   - 写回（RelayLogMarkAudited）、降级清洗、导出等其他路径的行为一字不变。
+//
+// 清洗沿用检测任务详情的 SanitizeAuditReportJSON：去掉行为审计的退役探针条目，
+// 保留 verdict/score/plain 与仍在使用的条目；hlwy_compare 和带 baseline_comparison
+// 的报告不处理。空报告直接跳过。
+func withSanitizedAuditReport(relayLog *model.RelayLog) *model.RelayLog {
+	if relayLog == nil || relayLog.ModelAuditReport == "" {
+		return relayLog
+	}
+	relayLog.ModelAuditReport = SanitizeAuditReportJSON(relayLog.ModelAuditReport)
+	return relayLog
+}
+
+// RelayLogMarkAudited 把一次行为审计的结论钉回触发它的那一条日志行(先到先得)。
+// 实现为单条 UPDATE, WHERE 限制 verdict 仍为空(NULL/" = 未检测): 被影响行数为 0 说明
+// 已有更早的结论占了位(或行不存在), 视为"已有结论，不覆盖"，返回 nil 而不是报错。
+// 语义与 behavior.Verdict 对齐: none/unknown/low/medium/high; reportJSON 是 behavior.ViewReport 的 JSON。
+func RelayLogMarkAudited(ctx context.Context, logID int64, verdict string, score, findingN int, trigger, reportJSON string) error {
+	if logID <= 0 {
+		return nil
+	}
+	result := db.GetDB().WithContext(ctx).Model(&model.RelayLog{}).
+		Where("id = ? AND (model_audit_verdict IS NULL OR model_audit_verdict = '')", logID).
+		Updates(map[string]any{
+			"model_audit_verdict":   verdict,
+			"model_audit_score":     score,
+			"model_audit_finding_n": findingN,
+			"model_audit_trigger":   trigger,
+			"model_audit_report":    reportJSON,
+		})
+	if result.Error != nil {
+		return result.Error
+	}
+	// 库里改了，内存缓存里的同一行也必须跟着改 —— 否则详情接口会返回"没检测过"。
+	//
+	// 🔴 为什么这不是可有可无的优化：RelayLogGetByID **先扫 relayLogCache，命中就
+	// 直接返回**（那条路径根本不碰数据库）。一段检测流程的实际顺序是
+	// 「日志刚产生 → 进缓存 → 检测 → MarkAudited 写库」，此时这行**必然**还在缓存里，
+	// 于是详情接口拿到的是没有 verdict、没有 report 的旧结构。
+	// 用户看到的就是：点了检测，转圈结束，弹窗里徽标和明细还是空的；
+	// 要等这行被挤出缓存（默认上限内可能几小时）或进程重启才会出现。
+	//
+	// 这里只在 RowsAffected>0 时同步：0 表示"库里已有更早的结论占位"，此时以库里
+	// 的旧结论为准，缓存不能拿新值去覆盖它 —— 那会破坏"先到先得"语义。
+	if result.RowsAffected > 0 {
+		relayLogApplyAuditToCache(logID, verdict, score, findingN, trigger, reportJSON)
+	}
+	return nil
+}
+
+// relayLogApplyAuditToCache 把一次检测结论同步到内存缓存里的对应行。
+//
+// 只动缓存里那一份副本，不碰数据库（调用方已经写过了）。找不到就什么都不做：
+// 说明这行不在缓存里，下次读取自然会走数据库拿到新值。
+func relayLogApplyAuditToCache(logID int64, verdict string, score, findingN int, trigger, reportJSON string) {
+	relayLogCacheLock.Lock()
+	defer relayLogCacheLock.Unlock()
+	for i := range relayLogCache {
+		if relayLogCache[i].ID != logID {
+			continue
+		}
+		relayLogCache[i].ModelAuditVerdict = verdict
+		relayLogCache[i].ModelAuditScore = score
+		relayLogCache[i].ModelAuditFindingN = findingN
+		relayLogCache[i].ModelAuditTrigger = trigger
+		relayLogCache[i].ModelAuditReport = reportJSON
+		return
+	}
+}
+
+func RelayLogUserSummary(relayLog model.RelayLog) model.RelayLogUserSummary {
+	return model.RelayLogUserSummary{
+		ID:                relayLog.ID,
+		UserID:            relayLog.UserID,
+		APIKeyID:          relayLog.APIKeyID,
+		Time:              relayLog.Time,
+		RequestEndpoint:   relayLog.RequestEndpoint,
+		RequestPath:       relayLog.RequestPath,
+		RequestModelName:  relayLog.RequestModelName,
+		RequestUserAgent:  relayLog.RequestUserAgent,
+		RequestAPIKeyName: relayLog.RequestAPIKeyName,
+		// Compatibility identity fields use the requested name, including empty historical names.
+		ActualModelName:    relayLog.RequestModelName,
+		InputTokens:        relayLog.InputTokens,
+		OutputTokens:       relayLog.OutputTokens,
+		CacheHitTokens:     relayLog.CacheHitTokens,
+		CacheWriteTokens:   relayLog.CacheWriteTokens,
+		CacheInputTokens:   relayLog.CacheInputTokens,
+		CacheHitRate:       relayLog.CacheHitRate,
+		Ftut:               relayLog.Ftut,
+		UseTime:            relayLog.UseTime,
+		Cost:               relayLog.Cost,
+		ErrorCode:          relayLog.ErrorCode,
+		ErrorStatus:        relayLog.ErrorStatus,
+		TotalAttempts:      relayLog.TotalAttempts,
+		SessionKey:         relayLog.SessionKey,
+		SessionSource:      relayLog.SessionSource,
+		RouteStickyHit:     relayLog.RouteStickyHit,
+		OutputIncomplete:   relayLog.OutputIncomplete,
+		IsStream:           relayLog.IsStream,
+		UsageSource:        relayLog.UsageSource,
+		UsageMissingReason: relayLog.UsageMissingReason,
+		AccessPlanSlug:     relayLog.AccessPlanSlug,
+		AccessPlanName:     relayLog.AccessPlanName,
+		BillingModel:       relayLog.RequestModelName,
+		BaseInputPrice:     relayLog.BaseInputPrice,
+		BaseOutputPrice:    relayLog.BaseOutputPrice,
+	}
+}

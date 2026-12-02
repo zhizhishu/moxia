@@ -1,10 +1,12 @@
 'use strict';
 
+const { readSplitSource } = require('./read-split-source.cjs');
+
 // Run from web: node --test tests/model-audit-v6.test.cjs
 
 const test = require('node:test');
 const assert = require('node:assert');
-const { readFileSync } = require('node:fs');
+const readFileSync = readSplitSource;
 const path = require('node:path');
 const { setImmediate } = require('node:timers/promises');
 const { load } = require('./load-typescript.cjs');

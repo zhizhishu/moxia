@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	adminaudit "github.com/zhizhishu/octopus/internal/admin/audit"
 	"github.com/zhizhishu/octopus/internal/model"
 	"github.com/zhizhishu/octopus/internal/modeltest"
 	"github.com/zhizhishu/octopus/internal/modelverify/behavior"
@@ -21,12 +22,11 @@ import (
 	"github.com/zhizhishu/octopus/internal/server/resp"
 	"github.com/zhizhishu/octopus/internal/server/router"
 	"github.com/zhizhishu/octopus/internal/transformer/outbound"
-	"github.com/zhizhishu/octopus/internal/utils/log"
 )
 
 const (
-	auditDefaultTimeoutSeconds = 180
-	auditMaxTimeoutSeconds     = 300
+	auditDefaultTimeoutSeconds = adminaudit.DefaultTimeoutSeconds
+	auditMaxTimeoutSeconds     = adminaudit.MaxTimeoutSeconds
 )
 
 func init() {
@@ -147,28 +147,12 @@ func enqueueModelAudit(c *gin.Context) {
 		resp.Error(c, http.StatusBadRequest, "hlwy 参数需要 kind=hlwy_compare")
 		return
 	}
-	// 探针 ID 与 /run 同一套校验（parseAuditProbes：退役/未知一律报错、去重、规范化）。
-	// 入队是花钱动作：显式退役/未知必须 400，混入现役也不能默默发付费请求；
-	// 空 probes 保持原语义（不写 CSV，worker 侧按默认集合跑、预设显示标准）。
-	probes := req.Probes
-	if len(probes) > 0 {
-		parsed, parseErr := parseAuditProbes(req.Probes)
-		if parseErr != nil {
-			resp.Error(c, http.StatusBadRequest, parseErr.Error())
-			return
-		}
-		probes = make([]string, 0, len(parsed))
-		for _, id := range parsed {
-			probes = append(probes, string(id))
-		}
-	}
-	jobID, err := op.ModelAuditEnqueue(c.Request.Context(), op.ModelAuditEnqueueInput{
+	jobID, err := adminaudit.Enqueue(c.Request.Context(), op.ModelAuditEnqueueInput{
 		ChannelID:      req.ChannelID,
 		Models:         req.Models,
-		Probes:         probes,
+		Probes:         req.Probes,
 		TimeoutSeconds: req.TimeoutSeconds,
 		LogID:          req.LogID,
-		Trigger:        "manual",
 	})
 	if err != nil {
 		// 已经在队列里不算错误：用户想要的结果（这些模型会被检测）已经成立。
@@ -253,26 +237,7 @@ func getModelAuditPlan(c *gin.Context) {
 	}
 	channelID, _ := strconv.Atoi(c.Query("channel_id"))
 	modelName := strings.TrimSpace(c.Query("model"))
-	protocol := "openai-chat"
-	if channelID > 0 {
-		if ch, err := op.ChannelGet(channelID, c.Request.Context()); err == nil {
-			protocol = probeProtocolName(ch.Type)
-		}
-	}
-	plan := behavior.PlanFor(protocol, modelName)
-	resp.Success(c, gin.H{
-		"protocol": protocol,
-		"model":    modelName,
-		"probes":   plan,
-		"quick": gin.H{
-			"ids":      behavior.QuickProbeIDs(),
-			"requests": behavior.SumPlannedRequests(plan, behavior.QuickProbeIDs()),
-		},
-		"full": gin.H{
-			"ids":      behavior.FullProbeIDs(),
-			"requests": behavior.SumPlannedRequests(plan, behavior.FullProbeIDs()),
-		},
-	})
+	resp.Success(c, adminaudit.ProbePlan(c.Request.Context(), channelID, modelName))
 }
 
 // probeProtocolName 与任务页进度用的是同一张表（op.AuditProbeProtocol），两边不各写一份。
@@ -291,55 +256,7 @@ func getChannelLatestAudits(c *gin.Context) {
 		resp.Error(c, http.StatusInternalServerError, err.Error())
 		return
 	}
-	// 附带芯片档位 + 人话，前端不用再猜。
-	type item struct {
-		model.ModelAuditResult
-		Chip      string   `json:"chip"`
-		ChipLabel string   `json:"chip_label"`
-		Headline  string   `json:"headline,omitempty"`
-		Summary   string   `json:"summary,omitempty"`
-		Points    []string `json:"points,omitempty"`
-	}
-	out := make([]item, 0, len(rows))
-	for _, r := range rows {
-		chip := behavior.ChipForResult(r.Status, r.Verdict)
-		it := item{
-			ModelAuditResult: r,
-			Chip:             string(chip),
-			ChipLabel:        behavior.ChipLabel(chip),
-		}
-		if r.Report != "" {
-			var view behavior.ViewReport
-			if json.Unmarshal([]byte(r.Report), &view) == nil {
-				// 数据源 op.ModelAuditLatestByChannel 已做过退役清洗；这里对解析结果
-				// 再过一遍是防御性的（同函数幂等）。
-				view = behavior.SanitizeLegacyViewReport(view)
-				it.Headline = view.Plain.Headline
-				it.Summary = view.Plain.Summary
-				for _, f := range view.Findings {
-					if f.Score <= 0 {
-						continue // 0 分提示（如未标定的用量差分）不上 tip 的待复核点
-					}
-					line := f.Title
-					if f.PlainEvidence != "" {
-						line = f.PlainEvidence
-					}
-					it.Points = append(it.Points, line)
-					if len(it.Points) >= 3 {
-						break
-					}
-				}
-			}
-		}
-		if it.Headline == "" && r.Status == model.AuditResultFailed {
-			it.Headline = "检测失败"
-			if r.ErrorMsg != "" {
-				it.Points = []string{r.ErrorMsg}
-			}
-		}
-		out = append(out, it)
-	}
-	resp.Success(c, out)
+	resp.Success(c, adminaudit.PresentLatest(rows))
 }
 
 func getModelAuditJob(c *gin.Context) {
@@ -387,14 +304,7 @@ type modelAuditRequest struct {
 	LogID int64 `json:"log_id"`
 }
 
-type modelAuditResponse struct {
-	ChannelID     int                 `json:"channel_id"`
-	ChannelName   string              `json:"channel_name"`
-	UpstreamModel string              `json:"upstream_model"`
-	Endpoint      string              `json:"endpoint"`
-	DurationMs    int                 `json:"duration_ms"`
-	Report        behavior.ViewReport `json:"report"`
-}
+type modelAuditResponse = adminaudit.RunResponse
 
 func getLogAnomalies(c *gin.Context) {
 	report, err := op.LogAnomalyScanGet(c.Request.Context())
@@ -461,88 +371,24 @@ func runModelAudit(c *gin.Context) {
 		return
 	}
 
-	timeout := req.TimeoutSeconds
-	if timeout <= 0 {
-		timeout = auditDefaultTimeoutSeconds
-	}
-	if timeout > auditMaxTimeoutSeconds {
-		timeout = auditMaxTimeoutSeconds
-	}
-	// 与队列同口径：现役探针无按请求量加成，超时保持原 base/上限口径
-	// （AuditTimeoutFor 现在直接透传 base）。
-	probeNames := make([]string, len(ids))
-	for i, id := range ids {
-		probeNames[i] = string(id)
-	}
-	timeout = op.AuditTimeoutFor(probeNames, timeout)
+	timeout := adminaudit.TimeoutFor(ids, req.TimeoutSeconds)
 	ctx, cancel := context.WithTimeout(c.Request.Context(), time.Duration(timeout)*time.Second)
 	defer cancel()
 
-	started := time.Now()
-	ctx = withAuditFingerprintPromptMode(ctx)
-	// 家族判定统一用宣称型号（映射前），与下面 BuildReport 的 modelName 同源。
-	ctx = behavior.WithClaimedModel(ctx, modelName)
-	results := behavior.Run(ctx, ids, sender, upstreamModel)
-	report := behavior.ToView(behavior.BuildReport(results, modelName))
-
-	// 结论落库: 仅当请求显式带 log_id 时才写回那行(trigger=manual, 先到先得)。
-	if req.LogID > 0 {
-		if reportJSON, err := json.Marshal(report); err == nil {
-			if err := op.RelayLogMarkAudited(c.Request.Context(), req.LogID, string(report.Verdict), report.Score, behavior.CountScoredViewFindings(report.Findings), "manual", string(reportJSON)); err != nil {
-				log.Warnf("manual model audit persist for log %d failed: %v", req.LogID, err)
-			}
-		}
-	}
-
-	resp.Success(c, modelAuditResponse{
-		ChannelID:     channel.ID,
-		ChannelName:   channel.Name,
-		UpstreamModel: upstreamModel,
-		Endpoint:      endpoint,
-		DurationMs:    int(time.Since(started).Milliseconds()),
-		Report:        report,
-	})
+	resp.Success(c, adminaudit.RunPrepared(ctx, c.Request.Context(), channel, modelName, upstreamModel, endpoint, ids, sender, req.LogID))
 }
 
 func parseAuditProbes(raw []string) ([]behavior.ProbeID, error) {
-	if len(raw) == 0 {
-		return behavior.DefaultProbes(), nil
-	}
-	out := make([]behavior.ProbeID, 0, len(raw))
-	seen := map[behavior.ProbeID]struct{}{}
-	for _, item := range raw {
-		id := behavior.ProbeID(strings.TrimSpace(item))
-		if id == "" {
-			continue
-		}
-		if _, ok := seen[id]; ok {
-			continue
-		}
-		if !knownAuditProbe(id) {
-			return nil, fmt.Errorf("unknown probe %q", id)
-		}
-		seen[id] = struct{}{}
-		out = append(out, id)
-	}
-	if len(out) == 0 {
-		return nil, fmt.Errorf("probes is empty")
-	}
-	return out, nil
+	return adminaudit.ParseProbes(raw)
 }
 
 func knownAuditProbe(id behavior.ProbeID) bool {
-	// 用“注册表里有没有”判存在，而不是拿 DefaultProbes 当白名单：
-	// 指纹探针刻意默认关闭（开销高），但手动勾选时必须能跑。
-	return behavior.IsKnownProbe(id)
+	return adminaudit.KnownProbe(id)
 }
 
 // withAuditFingerprintPromptMode 按设置决定指纹探针的出题方式（默认随机出题）。
 //
 // 只决定题目文字；出站仍走渠道检测的同一条 shape 链路。设置读不到时按默认（随机）。
 func withAuditFingerprintPromptMode(ctx context.Context) context.Context {
-	mode := behavior.FingerprintPromptRandom
-	if random, err := op.SettingGetBool(model.SettingKeyModelAuditFingerprintRandomPrompts); err == nil && !random {
-		mode = behavior.FingerprintPromptFixed
-	}
-	return behavior.WithFingerprintPromptMode(ctx, mode)
+	return adminaudit.WithFingerprintPromptMode(ctx)
 }

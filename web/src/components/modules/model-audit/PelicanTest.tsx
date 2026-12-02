@@ -1,30 +1,19 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Code2, Download, Loader2, Maximize2, Sparkles, Star, Trash2 } from 'lucide-react';
+import { Download, Loader2, Sparkles } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle,
+} from '@/components/ui/dialog';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { toast } from '@/components/common/Toast';
 import { cn } from '@/lib/utils';
 import type { Channel } from '@/api/endpoints/channel';
-import {
-    fetchCreativePNG,
-    uploadCreativePNG,
-    useAuditBudget,
-    useClearUnpinnedCreatives,
-    useCreateCreativeRound,
-    useCreativeRound,
-    useCreativeRounds,
-    useDeleteCreative,
-    usePinCreative,
-    type CreativeItem,
-    type CreativeKind,
-    type CreativeReasoningEffort,
+import { fetchCreativePNG, uploadCreativePNG, useAuditBudget, useClearUnpinnedCreatives, useCreateCreativeRound, useCreativeRound, useCreativeRounds, useDeleteCreative, usePinCreative, type CreativeItem, type CreativeKind, type CreativeReasoningEffort,
 } from '@/api/endpoints/model-audit';
 import { getSelectedChannelModels } from '@/components/modules/channel/channel-utils';
 import { MultiPicker, type MultiPickerOption } from './MultiPicker';
-import { CREATIVE_EFFORT_OPTIONS, creativeEffortLabel, PELICAN_PROMPT, creativeFailureText, creativeHasPNG, creativeMeta, creativePNGCandidate, creativePNGFileName, creativeSrcDoc } from './v6';
+import { CREATIVE_EFFORT_OPTIONS, creativeEffortLabel, PELICAN_PROMPT, creativeHasPNG, creativeMeta, creativePNGCandidate, creativePNGFileName } from './v6';
 import { rasterizeCreativeSVG } from './creative-png';
 
 /**
@@ -41,7 +30,6 @@ import { rasterizeCreativeSVG } from './creative-png';
 
 const MAX_MODELS = 12;
 const PROMPT_LIMIT = 4000;
-
 const PRESETS: { kind: CreativeKind; label: string; prompt: string }[] = [
     { kind: 'pelican', label: '鹈鹕骑车', prompt: PELICAN_PROMPT },
     {
@@ -70,134 +58,7 @@ function roundLabel(createdAt: string, total: number): string {
     return `${day} ${time} 这一轮 · ${total} 个模型`;
 }
 
-function CreativeFrame({ item, className }: { item: CreativeItem; className?: string }) {
-    return (
-        <iframe
-            title={`${item.channel_name} · ${item.model}`}
-            // 只给 allow-scripts：动画能动，但没有同源权限，碰不到本站的登录态和接口。
-            sandbox="allow-scripts"
-            srcDoc={creativeSrcDoc(item)}
-            loading="lazy"
-            referrerPolicy="no-referrer"
-            className={cn('block h-full w-full border-0 bg-white', className)}
-        />
-    );
-}
-
-function CreativeCard({
-    item,
-    onZoom,
-    onSource,
-    onPin,
-    onDelete,
-    onDownloadPNG,
-    busy,
-}: {
-    item: CreativeItem;
-    onZoom: () => void;
-    onSource: () => void;
-    onPin: () => void;
-    onDelete: () => void;
-    onDownloadPNG: () => void;
-    busy: boolean;
-}) {
-    const [confirming, setConfirming] = useState(false);
-    const ok = item.status === 'done' && item.content !== '';
-    const active = item.status === 'pending' || item.status === 'running';
-    return (
-        <article className="flex min-w-0 flex-col overflow-hidden rounded-3xl border border-border bg-card">
-            <div className="relative aspect-[4/3] w-full bg-muted/30">
-                {ok ? (
-                    <>
-                        <CreativeFrame item={item} />
-                        {/* 透明遮罩接住点击：框里的脚本收不到这次点击，点哪都是放大。 */}
-                        <button
-                            type="button"
-                            onClick={onZoom}
-                            aria-label="放大看"
-                            className="absolute inset-0 cursor-zoom-in bg-transparent"
-                        />
-                    </>
-                ) : (
-                    <div className="flex h-full flex-col items-center justify-center gap-1 px-4 text-center text-sm text-muted-foreground">
-                        {active && <Loader2 className="mb-1 size-5 animate-spin text-primary" />}
-                        <p>{creativeFailureText(item)}</p>
-                        {!active && item.raw && (
-                            <button type="button" onClick={onSource} className="text-xs font-medium text-primary hover:underline">
-                                看原文 ›
-                            </button>
-                        )}
-                    </div>
-                )}
-            </div>
-            <div className="flex flex-1 flex-col gap-1 border-t border-border px-4 py-3">
-                <p className="min-w-0 text-sm font-semibold [overflow-wrap:anywhere]">
-                    {item.channel_name} · {item.model}
-                </p>
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-                    <span className="tabular-nums">{creativeMeta(item) || (active ? '' : '—')}</span>
-                    <span className="ml-auto flex items-center gap-1">
-                        {ok && (
-                            <>
-                                <button type="button" onClick={onZoom} title="放大看" className="rounded-lg p-1 hover:bg-muted">
-                                    <Maximize2 className="size-3.5" />
-                                </button>
-                                <button type="button" onClick={onSource} title="看源码" className="rounded-lg p-1 hover:bg-muted">
-                                    <Code2 className="size-3.5" />
-                                </button>
-                                {creativeHasPNG(item) && (
-                                    <button
-                                        type="button"
-                                        onClick={onDownloadPNG}
-                                        title="下载自动存的 PNG"
-                                        aria-label="下载 PNG"
-                                        className="rounded-lg p-1 hover:bg-muted"
-                                    >
-                                        <Download className="size-3.5" />
-                                    </button>
-                                )}
-                            </>
-                        )}
-                        {!active && (
-                            <button
-                                type="button"
-                                onClick={onPin}
-                                disabled={busy}
-                                className={cn('flex items-center gap-0.5 rounded-lg px-1.5 py-1 font-medium hover:bg-muted', item.pinned ? 'text-primary' : 'text-primary/80')}
-                            >
-                                <Star className={cn('size-3.5', item.pinned && 'fill-current')} />
-                                {item.pinned ? '已收藏' : '收藏'}
-                            </button>
-                        )}
-                        {item.status !== 'running' && (
-                            <button
-                                type="button"
-                                onClick={() => setConfirming(true)}
-                                disabled={busy}
-                                title="删掉这张"
-                                aria-label="删掉这张"
-                                className="rounded-lg p-1 hover:bg-destructive/10 hover:text-destructive"
-                            >
-                                <Trash2 className="size-3.5" />
-                            </button>
-                        )}
-                    </span>
-                </div>
-                {confirming && (
-                    <div role="alertdialog" className="mt-1 flex flex-wrap items-center gap-2 rounded-xl bg-destructive/10 px-2 py-1.5 text-xs text-destructive">
-                        <span className="min-w-0 flex-1">{item.pinned ? '这张已收藏，确定删掉？' : '删掉这张？'}</span>
-                        <Button size="sm" variant="destructive" className="h-6 rounded-lg px-2 text-[11px]" onClick={() => { setConfirming(false); onDelete(); }}>
-                            删除
-                        </Button>
-                        <Button size="sm" variant="ghost" className="h-6 rounded-lg px-2 text-[11px]" onClick={() => setConfirming(false)}>
-                            算了
-                        </Button>
-                    </div>
-                )}
-            </div>
-        </article>
-    );
-}
+import { CreativeCard, CreativeFrame } from './CreativeCard';
 
 export function PelicanTest({ channels }: { channels: Channel[] }) {
     const [kind, setKind] = useState<CreativeKind>('pelican');
@@ -208,7 +69,6 @@ export function PelicanTest({ channels }: { channels: Channel[] }) {
     const [zoom, setZoom] = useState<CreativeItem | null>(null);
     const [source, setSource] = useState<CreativeItem | null>(null);
     const [confirmClear, setConfirmClear] = useState(false);
-
     const { data: rounds, isError: roundsError, refetch: refetchRounds } = useCreativeRounds(30);
     const { data: budget } = useAuditBudget();
     const createRound = useCreateCreativeRound();
@@ -280,7 +140,6 @@ export function PelicanTest({ channels }: { channels: Channel[] }) {
             toast.error('PNG 没取到', { description: error instanceof Error ? error.message : String(error) });
         }
     };
-
     const options = useMemo<MultiPickerOption[]>(
         () =>
             channels
@@ -299,7 +158,6 @@ export function PelicanTest({ channels }: { channels: Channel[] }) {
         const valid = new Set(options.map((option) => option.value));
         return targets.filter((target) => valid.has(target));
     }, [options, targets]);
-
     const preset = PRESETS.find((item) => item.kind === kind) ?? PRESETS[0];
     const prompt = kind === 'custom' ? customPrompt : preset.prompt;
     const count = validTargets.length;
@@ -338,7 +196,6 @@ export function PelicanTest({ channels }: { channels: Channel[] }) {
             },
         );
     };
-
     const togglePin = (item: CreativeItem) =>
         pin.mutate(
             { id: item.id, pinned: !item.pinned },
@@ -348,7 +205,7 @@ export function PelicanTest({ channels }: { channels: Channel[] }) {
         remove.mutate(item.id, {
             onSuccess: () => toast.success('已删掉这张'),
             onError: (error) => toast.error('没删掉', { description: error instanceof Error ? error.message : String(error) }),
-        });
+            });
     const runClear = () => {
         setConfirmClear(false);
         clearUnpinned.mutate(undefined, {
@@ -357,9 +214,8 @@ export function PelicanTest({ channels }: { channels: Channel[] }) {
                 setRoundId('');
             },
             onError: (error) => toast.error('没清成', { description: error instanceof Error ? error.message : String(error) }),
-        });
+            });
     };
-
     const busy = pin.isPending || remove.isPending || clearUnpinned.isPending;
 
     return (
@@ -367,7 +223,7 @@ export function PelicanTest({ channels }: { channels: Channel[] }) {
             <section className="rounded-3xl border border-border bg-card p-4 sm:p-5">
                 <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
                     <div className="min-w-0 flex-1 space-y-2">
-                        <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
                             <span className="text-xs text-muted-foreground">题目</span>
                             {PRESETS.map((item) => (
                                 <button
@@ -442,7 +298,6 @@ export function PelicanTest({ channels }: { channels: Channel[] }) {
                     {budget && <> · 今天检测额度还剩 {budget.remaining} / {budget.limit} 次</>}
                 </p>
             </section>
-
             <div className="flex flex-wrap items-center gap-2 px-1">
                 <h3 className="min-w-0 flex-1 text-base font-semibold">
                     {round ? roundLabel(round.created_at, round.total) : readFailed ? '读取失败' : '还没有出过图'}
@@ -512,7 +367,6 @@ export function PelicanTest({ channels }: { channels: Channel[] }) {
                     ))}
                 </div>
             )}
-
             <Dialog open={!!zoom} onOpenChange={(open) => { if (!open) setZoom(null); }}>
                 <DialogContent className="flex h-[90vh] w-[95vw] max-w-[95vw] flex-col sm:max-w-[95vw]">
                     <DialogHeader>
@@ -541,7 +395,6 @@ export function PelicanTest({ channels }: { channels: Channel[] }) {
                     </div>
                 </DialogContent>
             </Dialog>
-
             <Dialog open={!!source} onOpenChange={(open) => { if (!open) setSource(null); }}>
                 <DialogContent className="flex max-h-[90vh] w-[95vw] max-w-3xl flex-col">
                     <DialogHeader>

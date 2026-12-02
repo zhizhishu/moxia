@@ -14,6 +14,7 @@ import (
 	"github.com/zhizhishu/octopus/internal/transformer/model"
 	openaiOutbound "github.com/zhizhishu/octopus/internal/transformer/outbound/openai"
 	"github.com/zhizhishu/octopus/internal/utils/log"
+	"github.com/zhizhishu/octopus/internal/utils/xsse"
 )
 
 // toolCallCompletionGracePeriod preserves the compatibility fallback for providers
@@ -65,14 +66,7 @@ func prioritizeAvailableChannelKey(keys []dbmodel.ChannelKey, preferredID int) [
 // "go-sse: unexpected end of input"）。这类算正常结束而非协议错误，应按流结束收尾，
 // 而不是当失败刷 error 日志、触发换渠道。
 func isBenignUpstreamStreamEnd(err error) bool {
-	if err == nil {
-		return false
-	}
-	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-		return true
-	}
-	normalized := strings.ToLower(err.Error())
-	return strings.Contains(normalized, "unexpected end of input") || strings.Contains(normalized, "eof")
+	return xsse.IsBenignUpstreamStreamEnd(err)
 }
 
 // isMidFrameStreamTruncation 判定「帧中断流」：上游在一个 SSE 事件写到一半时断开

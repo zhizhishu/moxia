@@ -1,6 +1,7 @@
+const { readSplitSource } = require('./read-split-source.cjs');
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { readFileSync } = require('node:fs');
+const readFileSync = readSplitSource;
 const path = require('node:path');
 
 const itemPath = path.join(__dirname, '../src/components/modules/log/Item.tsx');

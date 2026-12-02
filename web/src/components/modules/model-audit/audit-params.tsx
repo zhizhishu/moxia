@@ -1,0 +1,276 @@
+'use client';
+
+import { Loader2, Play } from 'lucide-react';
+import { type AuditProbeId } from '@/api/endpoints/model-audit';
+import { SearchableSelect } from '@/components/ui/searchable-select';
+import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
+import { HlwyModePanel } from './HlwyModePanel';
+import { MultiPicker } from './MultiPicker';
+import { type AuditPreset,
+} from './v6';
+import { hlwyBaselineOptionLabel } from './hlwy';
+
+
+import type { useAuditPageState } from './use-audit-page-state';
+import type { useAuditReportView } from './use-audit-report-view';
+type ViewState = ReturnType<typeof useAuditPageState> & ReturnType<typeof useAuditReportView>;
+import type { useAuditPageActions } from './use-audit-page-actions';
+export type AuditPageContext = ViewState & ReturnType<typeof useAuditPageActions>;
+import { FingerprintPromptToggle } from './PageSideCards';
+export function renderAuditParams(state: AuditPageContext) {
+    const { enqueueAudit, budget, channelFilter, setChannelFilter, channels, enabledChannels, visibleChannels, setTab, setModelNames, preset, selected, hlwyChecked, setHlwyChecked, hlwyBaselineId, setHlwyBaselineId, hlwySamples, setHlwySamples, hlwyPanelOpen, setHlwyPanelOpen, background, setBackground, submitting, channel, models, targetModels, quickReq, fullReq, quickCount, fullCount, rowReq, hlwyOn, catalogEntries, autoBaseline, effectiveBaselineId, hlwyPlanQuery, hlwyPlan, hlwyPlanError, hlwySelectedEntry, customReq, totalReq, startDisabled, startReason, chooseChannel, choosePreset, toggleProbes, submitAll } = state;
+    /** 自定义里的一行勾选。ids 是这一行代表的检查（「自报身份/系统提示/怪词」是三项合一）。 */
+    const renderCheckRow = (key: string, label: string, ids: readonly AuditProbeId[], options: { disabled?: boolean; reqText?: string; title?: string } = {}) => {
+        const disabled = options.disabled === true;
+        const checked = !disabled && ids.every((id) => selected.includes(id));
+        return (
+            <label key={key} title={options.title} className={cn('flex items-center gap-2 rounded-xl px-1 py-1.5 text-sm', disabled && 'opacity-40')}>
+                <input
+                    type="checkbox"
+                    checked={checked}
+                    disabled={disabled}
+                    onChange={(event) => toggleProbes(ids, event.target.checked)}
+                />
+                <span className="min-w-0 flex-1 truncate">{label}</span>
+                <span className="text-[11px] tabular-nums text-muted-foreground">{options.reqText ?? (disabled ? '—' : rowReq(ids))}</span>
+            </label>
+        );
+    };
+    const groupTitle = (index: string, title: string, tag: string) => (
+        <p className="flex items-center gap-1.5 px-1 pt-1 text-xs font-semibold">
+            {index} {title}
+            <span className="rounded-full bg-sky-500/10 px-1.5 py-px text-[10px] font-medium text-sky-700 dark:text-sky-300">{tag}</span>
+        </p>
+    );
+    const presetCard = (id: AuditPreset, title: string, meta: string, desc: string, badge?: string) => (
+        <button
+            type="button"
+            onClick={() => choosePreset(id)}
+            aria-pressed={preset === id}
+            className={cn(
+                'rounded-2xl border px-4 py-3.5 text-left transition-colors',
+                preset === id ? 'border-2 border-primary bg-primary/5 -m-px' : 'border-border',
+            )}
+        >
+                <div className="flex items-center gap-2">
+                <span className={cn('flex size-4 shrink-0 items-center justify-center rounded-full', preset === id ? 'bg-primary' : 'border-2 border-border')}>
+                    {preset === id && <span className="size-1.5 rounded-full bg-white" />}
+                </span>
+                <span className="text-sm font-semibold">{title}</span>
+                {badge && <span className="rounded-full bg-primary/15 px-1.5 py-px text-[10px] font-medium text-primary">{badge}</span>}
+                <span className="ml-auto text-right text-xs text-muted-foreground">{meta}</span>
+            </div>
+            <p className="mt-1.5 pl-6 text-xs leading-5 text-muted-foreground">{desc}</p>
+        </button>
+    );
+    const modelsSuffix = targetModels.length > 1 ? `（${targetModels.length} 个模型合计）` : '';
+
+    const renderParams = () => (
+        <aside className="flex min-h-0 w-full flex-col gap-5 rounded-3xl border border-border bg-card p-5">
+            <section>
+                <div className="grid gap-4 sm:grid-cols-2 md:grid-cols-1 lg:grid-cols-2">
+                    <div className="min-w-0">
+                        <label className="mb-1 block text-xs text-muted-foreground">渠道</label>
+                        <SearchableSelect
+                            value={channel ? String(channel.id) : ''}
+                            onValueChange={(value) => chooseChannel(Number(value))}
+                            options={visibleChannels.map((item) => ({
+                                value: String(item.id),
+                                label: item.enabled ? item.name : `${item.name}（未启用）`,
+                                keywords: `#${item.id} ${item.enabled ? '启用' : '未启用'} ${(item.selected_models ?? []).join(' ')}`,
+                            }))}
+                            placeholder={channels.length === 0 ? '暂无渠道' : '选择渠道'}
+                            searchPlaceholder="搜渠道名 / 编号 / 模型…"
+                            emptyText="没有匹配的渠道"
+                            className="h-10 w-full"
+                            disabled={visibleChannels.length === 0}
+                        />
+                    </div>
+                    <div className="min-w-0">
+                        <div className="mb-1 flex items-center justify-between gap-2">
+                            <label className="block text-xs text-muted-foreground">模型（可多选）</label>
+                            {models.length > 1 && (
+                                <button
+                                    type="button"
+                                    className="text-[11px] text-primary hover:underline"
+                                    onClick={() => setModelNames(targetModels.length === models.length ? [] : [...models])}
+                                >
+                                    {targetModels.length === models.length ? '只测第一个' : `全选 ${models.length} 个`}
+                                </button>
+                            )}
+                        </div>
+                        <MultiPicker
+                            value={targetModels}
+                            onChange={setModelNames}
+                            options={models.map((item) => ({ value: item, label: item }))}
+                            placeholder={models.length === 0 ? '该渠道没有可选模型' : '选择模型'}
+                            searchPlaceholder="搜模型名…"
+                            emptyText="没有匹配的模型"
+                            className="w-full"
+                            disabled={models.length === 0}
+                            ariaLabel="选择要检测的模型"
+                        />
+                    </div>
+                </div>
+                <div className="mt-2 flex items-center gap-1 rounded-xl border border-border bg-muted/40 p-0.5 text-xs">
+                    {([
+                        ['all', `全部 ${channels.length}`],
+                        ['enabled', `已启用 ${enabledChannels.length}`],
+                        ['disabled', `未启用 ${channels.length - enabledChannels.length}`],
+                    ] as const).map(([key, label]) => (
+                        <button
+                            key={key}
+                            type="button"
+                            onClick={() => setChannelFilter(key)}
+                            className={cn(
+                                'flex-1 rounded-lg px-2 py-1 transition-colors',
+                                channelFilter === key ? 'bg-background font-medium text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground',
+                            )}
+                        >
+                            {label}
+                        </button>
+                    ))}
+                </div>
+            </section>
+
+            <section>
+                <p className="mb-3 text-xs font-medium text-muted-foreground">查多细</p>
+                <div className="grid gap-3">
+                    {presetCard('quick', '快速', `${quickCount} 项 · 约 ${quickReq} 次${modelsSuffix}`, '通不通、上游报的用量和实际对不对得上。')}
+                    {presetCard(
+                        'full',
+                        '全面',
+                        `${fullCount} 项 · 约 ${fullReq} 次${modelsSuffix}`,
+                        '上面两项再加取数指纹（按取值习惯比对参考库）。不含数字习惯。',
+                        '推荐',
+                    )}
+                    {presetCard('custom', '自定义', `约 ${customReq} 次${modelsSuffix}`, '自己在这三项里勾；数字习惯是独立模式，单独入队。')}
+                </div>
+
+                {preset === 'custom' && (
+                    <div className="mt-3 space-y-2 rounded-2xl border border-border bg-muted/20 px-2 py-2">
+                        {groupTitle('①', '指纹', '主动')}
+                        <div className="grid gap-0.5">
+                            {renderCheckRow('fingerprint', '取数指纹', ['fingerprint'])}
+                            {selected.includes('fingerprint') && <FingerprintPromptToggle />}
+                        </div>
+                        <div className="border-t border-border/60" />
+                        {groupTitle('②', '数字习惯（独立模式）', '独立')}
+                        <div className="grid gap-0.5">
+                            <label className="flex items-center gap-2 rounded-xl px-1 py-1.5 text-sm">
+                                <input
+                                    type="checkbox"
+                                    checked={hlwyChecked}
+                                    onChange={(event) => setHlwyChecked(event.target.checked)}
+                                    aria-label="数字习惯"
+                                />
+                                <span className="min-w-0 flex-1 truncate">数字习惯</span>
+                                <span className="inline-flex rounded-lg border border-border bg-background p-0.5" role="group" aria-label="数字习惯采样次数">
+                                    {([100, 200] as const).map((n) => (
+                                        <button
+                                            key={n}
+                                            type="button"
+                                            aria-pressed={hlwySamples === n}
+                                            onClick={(event) => { event.preventDefault(); setHlwySamples(n); }}
+                                            className={cn('rounded-md px-1.5 py-px text-[11px] tabular-nums', hlwySamples === n ? 'bg-primary text-primary-foreground' : 'text-muted-foreground')}
+                                        >
+                                            {n} 次
+                                        </button>
+                                    ))}
+                                </span>
+                            </label>
+                            {hlwyChecked && (
+                                <div className="ml-6 space-y-2 rounded-xl bg-muted/50 px-3 py-2 text-xs leading-5">
+                                    <p>
+                                        对比基准：
+                                        {hlwyBaselineId ? (
+                                            <span className="font-medium">{hlwySelectedEntry ? hlwyBaselineOptionLabel(hlwySelectedEntry) : hlwyBaselineId}</span>
+                                        ) : (
+                                            <>
+                                                <span className="font-medium">自动</span>
+                                                <span className="text-muted-foreground">（同模型优先自己录的，没有用 hlwy 内置）</span>
+                                                {autoBaseline && <span className="block text-muted-foreground">这次会用：{hlwyBaselineOptionLabel(autoBaseline)}</span>}
+                                                {!autoBaseline && catalogEntries.length > 0 && <span className="block text-amber-700">没有能用的基准，点「换」导入一份</span>}
+                                            </>
+                                        )}
+                                    </p>
+                                    <div className="flex flex-wrap gap-3">
+                                        <button type="button" className="font-medium text-primary hover:underline" onClick={() => setHlwyPanelOpen((v) => !v)}>
+                                            {hlwyPanelOpen ? '收起' : '换 ▾'}
+                                        </button>
+                                        {hlwyBaselineId && (
+                                            <button type="button" className="text-primary hover:underline" onClick={() => setHlwyBaselineId('')}>
+                                                改回自动
+                                            </button>
+                                        )}
+                                    </div>
+                                    {hlwyPanelOpen && (
+                                        <HlwyModePanel
+                                            baselineId={effectiveBaselineId}
+                                            onBaselineChange={setHlwyBaselineId}
+                                            samples={hlwySamples}
+                                            onSamplesChange={setHlwySamples}
+                                            plan={hlwyPlan}
+                                            planLoading={hlwyPlanQuery.isLoading === true}
+                                            planError={hlwyPlanError}
+                                        />
+                                    )}
+                                </div>
+                            )}
+                        </div>
+                        <div className="border-t border-border/60" />
+                        {groupTitle('③', 'Token', '主动')}
+                        <div className="grid gap-0.5">
+                            {renderCheckRow('token_delta', '一短一长两条对比', ['token_delta'])}
+                        </div>
+                        <p className="px-1 text-[11px] leading-5 text-muted-foreground">连通检查会自动带上（1 次），先确认渠道通了再查别的。</p>
+                    </div>
+                )}
+            </section>
+            <section className="border-t border-border pt-4">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-sm">
+                    <label className="flex items-center gap-2" title="检测本来就在服务器上排队跑，关掉页面也不会停。不勾的话，提交后直接跳到「任务」看着它跑。">
+                        <input type="checkbox" checked={background} onChange={(event) => setBackground(event.target.checked)} />
+                        放到后台跑，关掉页面也继续
+                    </label>
+                    <button type="button" className="text-xs text-muted-foreground hover:text-foreground" onClick={() => setTab('tasks')}>
+                        去「任务」看进度
+                    </button>
+                </div>
+                {/* 全页只有一个提交动作：查多细决定它提交什么。 */}
+                <Button
+                    type="button"
+                    className="h-12 w-full rounded-xl text-base font-semibold"
+                    disabled={startDisabled}
+                    onClick={() => void submitAll()}
+                    title={startReason || undefined}
+                >
+                    {submitting || enqueueAudit.isPending ? <Loader2 className="size-4 animate-spin" /> : <Play className="size-4 fill-current" />}
+                                                    <span className="min-w-0 truncate">
+                        {submitting || enqueueAudit.isPending
+                            ? '提交中…'
+                            : `开始检测 · ${targetModels.length} 个模型 · 约 ${totalReq} 次`}
+                    </span>
+                </Button>
+                {startReason && !submitting && (
+                    <p className="mt-2 text-center text-xs leading-5 text-amber-700">{startReason}</p>
+                )}
+                <p className="mt-2.5 flex flex-wrap items-center justify-center gap-1 text-center text-xs text-muted-foreground">
+                    {!hlwyOn
+                        ? '会真的调用上游，按正常价格计费。'
+                        : hlwyPlan
+                          ? `会真的调用上游，按正常价格计费；数字习惯每个模型最多调用${hlwyPlan.max_calls ?? hlwySamples}次，会消耗渠道额度。`
+                          : '会真的调用上游，按正常价格计费；数字习惯的调用上限要等计划读出来才知道。'}
+                    <span className="cursor-help text-muted-foreground/80" title="次数是估算：个别检查会多轮或重试，实际以记录为准。超时跟随渠道检测设置。">ⓘ</span>
+                </p>
+                {budget && (
+                    <p className="mt-1 text-center text-xs tabular-nums text-muted-foreground">
+                        今天检测额度还剩 {budget.remaining} / {budget.limit} 次（定时体检和鹈鹕测试从这里扣）
+                    </p>
+                )}
+            </section>
+        </aside>
+    );
+    return renderParams();
+}

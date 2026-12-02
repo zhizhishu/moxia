@@ -4,12 +4,11 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/gin-gonic/gin"
+	adminaudit "github.com/zhizhishu/octopus/internal/admin/audit"
 	"github.com/zhizhishu/octopus/internal/model"
 	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/relay/requestaudit"
 	"github.com/zhizhishu/octopus/internal/server/middleware"
 	"github.com/zhizhishu/octopus/internal/server/resp"
 	"github.com/zhizhishu/octopus/internal/server/router"
@@ -83,15 +82,10 @@ func listRequestAuditRecords(c *gin.Context) {
 		filter.APIKeyID = apiKeyID
 	}
 
-	records, total, err := op.RequestAuditRecordList(c.Request.Context(), filter)
+	items, total, err := adminaudit.RequestAuditRecords(c.Request.Context(), filter)
 	if err != nil {
 		resp.Error(c, http.StatusInternalServerError, err.Error())
 		return
-	}
-	items := records
-	if items == nil {
-		// 空页返回 []，不返回 null：前端 Array 语义一致，不用到处判空。
-		items = make([]model.RequestAuditRecord, 0)
 	}
 	resp.Success(c, requestAuditRecordListResponse{Items: items, Total: total})
 }
@@ -112,28 +106,12 @@ func releaseRequestAuditPolicyBlock(c *gin.Context) {
 		resp.Error(c, http.StatusBadRequest, resp.ErrInvalidParam)
 		return
 	}
-	receipt, released := requestaudit.PolicyReplay.Release(blockID)
-	adminID := middleware.CurrentUserID(c)
-	if released {
-		expires := receipt.ExpiresAt
-		record := model.RequestAuditRecord{
-			UserID:          receipt.UserID,
-			APIKeyID:        receipt.APIKeyID,
-			Verdict:         "released",
-			CostState:       "platform",
-			Reason:          "policy block released by administrator user " + strconv.Itoa(adminID),
-			PolicyEvent:     model.PolicyEventAdminRelease,
-			PolicyBlockID:   receipt.BlockID,
-			PolicyExpiresAt: &expires,
-			PolicyCategory:  receipt.Category,
-			CreatedAt:       time.Now(),
-		}
-		if err := op.RequestAuditRecordCreate(c.Request.Context(), record); err != nil {
-			// 解除已经生效（进程内那一代已经删掉），但留痕写不进去必须如实报错：
-			// 管理员不该以为「点了解除且记了账」。不静默成功。
-			resp.Error(c, http.StatusInternalServerError, err.Error())
-			return
-		}
+	released, err := adminaudit.ReleaseRequestAuditPolicyBlock(c.Request.Context(), blockID, func() int {
+		return middleware.CurrentUserID(c)
+	})
+	if err != nil {
+		resp.Error(c, http.StatusInternalServerError, err.Error())
+		return
 	}
 	resp.Success(c, gin.H{
 		"policy_block_id": blockID,
@@ -149,30 +127,10 @@ func requestAuditCost(c *gin.Context) {
 	if days < 1 {
 		days = 7
 	}
-	rows, err := op.RequestAuditCostByDay(c.Request.Context(), days)
+	rows, cards, err := adminaudit.RequestAuditCost(c.Request.Context(), days)
 	if err != nil {
 		resp.Error(c, http.StatusInternalServerError, err.Error())
 		return
-	}
-	if rows == nil {
-		rows = make([]op.RequestAuditCostDay, 0)
-	}
-	// cards 由同一组 rows 汇总（Fusion 18:01 合成口径：保留 legacy 的 cards 字段）。
-	cards := struct {
-		Calls        int64 `json:"calls"`
-		InputTokens  int64 `json:"input_tokens"`
-		OutputTokens int64 `json:"output_tokens"`
-		Cost         int64 `json:"cost"`
-		Blocked      int64 `json:"blocked"`
-		Warned       int64 `json:"warned"`
-	}{}
-	for _, row := range rows {
-		cards.Calls += row.Calls
-		cards.InputTokens += row.InputTokens
-		cards.OutputTokens += row.OutputTokens
-		cards.Cost += row.Cost
-		cards.Blocked += row.Blocked
-		cards.Warned += row.Warned
 	}
 	resp.Success(c, gin.H{"rows": rows, "cards": cards})
 }

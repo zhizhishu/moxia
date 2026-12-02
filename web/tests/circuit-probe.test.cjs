@@ -1,3 +1,4 @@
+const { readSplitSource } = require('./read-split-source.cjs');
 // Run from web/: node --test tests/circuit-probe.test.cjs
 //
 // P3 主动探测（circuit probe）的前端验收。同一个 harness（tests/load-typescript.cjs +
@@ -14,7 +15,7 @@
 //   H 三种语言都带全部新词条
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { readFileSync } = require('node:fs');
+const readFileSync = readSplitSource;
 const path = require('node:path');
 const { load } = require('./load-typescript.cjs');
 

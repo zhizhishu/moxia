@@ -1,3 +1,4 @@
+const { readSplitSource } = require('./read-split-source.cjs');
 // Run from web/: node --test tests/audit-highlights.test.cjs
 // 检测结果页第二期：结论下方的要点行 + 「渠道来源」卡。
 //   - 百分比只透传后端给的 percent，前端绝不自己算
@@ -8,7 +9,7 @@
 /* eslint-disable @typescript-eslint/no-require-imports -- CommonJS test harness, same as the other tests/*.test.cjs */
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { readFileSync } = require('node:fs');
+const readFileSync = readSplitSource;
 const path = require('node:path');
 const { load } = require('./load-typescript.cjs');
 
