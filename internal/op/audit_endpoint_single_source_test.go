@@ -54,7 +54,7 @@ func TestAuditEndpointBothEntriesShareOneSource(t *testing.T) {
 	entryCalls := 0
 	for _, rel := range []string{
 		filepath.Join("internal", "server", "handlers", "model_audit.go"),
-		filepath.Join("internal", "server", "handlers", "model_audit_worker.go"),
+		filepath.Join("internal", "jobs", "model_audit", "result.go"),
 		filepath.Join("internal", "task", "audit.go"),
 	} {
 		entryCalls += assertFilePathUsesSharedEndpoint(t, filepath.Join(root, rel))
@@ -66,6 +66,7 @@ func TestAuditEndpointBothEntriesShareOneSource(t *testing.T) {
 	// 两个包的非测试代码里都不许再出现端点字面量：出现就说明又写了一份映射。
 	for _, dir := range []string{
 		filepath.Join(root, "internal", "server", "handlers"),
+		filepath.Join(root, "internal", "jobs", "model_audit"),
 		filepath.Join(root, "internal", "task"),
 	} {
 		assertNoEndpointLiteralsInPackage(t, dir)

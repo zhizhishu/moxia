@@ -1,13 +1,18 @@
 package cmd
 
 import (
+	"context"
+
 	"github.com/spf13/cobra"
 	"github.com/zhizhishu/octopus/internal/conf"
 	"github.com/zhizhishu/octopus/internal/db"
+	"github.com/zhizhishu/octopus/internal/jobs"
+	"github.com/zhizhishu/octopus/internal/jobs/circuit_probe"
+	"github.com/zhizhishu/octopus/internal/jobs/creative_audit"
+	"github.com/zhizhishu/octopus/internal/jobs/model_audit"
 	"github.com/zhizhishu/octopus/internal/op"
 	"github.com/zhizhishu/octopus/internal/relay/balancer"
 	"github.com/zhizhishu/octopus/internal/server"
-	"github.com/zhizhishu/octopus/internal/server/handlers"
 	"github.com/zhizhishu/octopus/internal/task"
 	"github.com/zhizhishu/octopus/internal/utils/log"
 	"github.com/zhizhishu/octopus/internal/utils/shutdown"
@@ -73,6 +78,26 @@ var startCmd = &cobra.Command{
 		op.LogModeApply()
 		op.LogModeStartWatcher()
 
+		// Bind the HTTP probe enqueue path and the background lane to the same
+		// service before accepting requests. Audit priority is a narrow callback;
+		// the circuit worker never queries audit tables itself.
+		probeJobs := circuit_probe.DefaultService()
+		probeJobs.SetAuditPending(model_audit.Pending)
+		creativeJobs := creative_audit.New(model_audit.AcquireSlot)
+		backgroundJobs := jobs.New(
+			jobs.Job{Name: "model-audit-queue", Run: model_audit.Run},
+			jobs.Job{Name: "model-audit-creative", Run: func(ctx context.Context) {
+				if err := creativeJobs.Run(ctx); err != nil {
+					log.Errorf("creative audit worker stopped: %v", err)
+				}
+			}},
+			jobs.Job{Name: "circuit-probe-worker", Run: func(ctx context.Context) {
+				if err := probeJobs.Run(ctx); err != nil {
+					log.Errorf("circuit probe worker stopped: %v", err)
+				}
+			}},
+		)
+
 		if err := server.Start(); err != nil {
 			fatal("server start error", err)
 		}
@@ -81,16 +106,14 @@ var startCmd = &cobra.Command{
 		task.Init()
 		go task.RUN()
 
-		// 模型检测队列 worker：检测是花钱动作，改为入队后台串行跑。
-		// 放在 server.Start 之后启动，确保任何入队请求到达时 worker 已在轮询。
-		handlers.StartModelAuditQueueWorker()
-
-		// 鹈鹕测试（创作题并排看）的执行车道：每个模型 1 次请求，入队时已扣每日检测额度。
-		handlers.StartModelAuditCreativeWorker()
-
-		// 熔断探测 worker：独立、串行、全局只有一条车道。它自己会读口径并在有到期的
-		// 审计探测时让出车道；总开关出厂关（circuit_probe_enabled=false）。
-		handlers.StartCircuitProbeWorker()
+		// One explicit owner replaces handler-hidden Background goroutines.
+		// Shutdown callbacks are LIFO: cancel/join workers before closing the
+		// server, saving caches/checkpoints, and finally closing the database.
+		backgroundJobs.Start(cmd.Context())
+		shutdown.Register(func() error {
+			backgroundJobs.Stop()
+			return nil
+		})
 
 		// 全部初始化成功，现在才进入阻塞等待退出信号。
 		shutdown.Listen()

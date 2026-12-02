@@ -1,48 +1,23 @@
 package handlers
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
-	"runtime/debug"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/modeltest"
-	"github.com/zhizhishu/octopus/internal/modelverify"
 	"github.com/zhizhishu/octopus/internal/op"
 	"github.com/zhizhishu/octopus/internal/server/middleware"
 	"github.com/zhizhishu/octopus/internal/server/resp"
 	"github.com/zhizhishu/octopus/internal/server/router"
-	"github.com/zhizhishu/octopus/internal/utils/log"
-	"github.com/zhizhishu/octopus/internal/utils/safe"
 	"gorm.io/gorm"
 )
 
-// 鹈鹕测试（创作题并排看）的接口与执行体。全部仅管理员。
-//
-// 执行体和检测队列一样放在 handlers 层：发请求要用 modeltest（它引用 client），
-// 放进 op 会成环。它有自己的一条串行车道，不排在长检测后面；但和检测共用
-// (渠道, 上游模型) 单飞闸门，同一个模型不会被两边同时打。
-
-const (
-	creativePollInterval = 3 * time.Second
-	// creativeRunTimeout 单张图最多等多久。画 SVG 的回答可能很长，给足 3 分钟。
-	creativeRunTimeout = 180 * time.Second
-	// creativeSlotWait 同一模型有检测在跑时最多等多久再放弃。
-	creativeSlotWait = 10 * time.Minute
-	// creativeLaneRestartBackoff 车道意外退出后重拉的起步间隔。
-	creativeLaneRestartBackoff = 5 * time.Second
-	// creativeLaneRestartMaxBackoff 重拉间隔的上限。
-	creativeLaneRestartMaxBackoff = 5 * time.Minute
-	// creativeLaneHealthyAfter 车道活过这么久才算「健康」，重拉间隔从头算。
-	creativeLaneHealthyAfter = time.Minute
-)
+// 鹈鹕测试的管理员 HTTP 接口；串行执行体由 jobs/creative_audit 管理。
 
 func init() {
 	router.NewGroupRouter("/api/v1/model-audit/creative").
@@ -224,163 +199,4 @@ func downloadCreativeItemPNG(c *gin.Context) {
 	h.Set("Cache-Control", "private, max-age=300")
 	h.Set("X-Content-Type-Options", "nosniff")
 	c.Data(http.StatusOK, "image/png", data)
-}
-
-var creativeWorkerStarted bool
-
-// StartModelAuditCreativeWorker 拉起鹈鹕测试的执行车道。可重复调用。
-//
-// 车道不能死：车道 goroutine 万一退出（循环里 panic 被兜住、或者车道自己返回），
-// 就退避几秒后重新拉起；活过 creativeLaneHealthyAfter 才算健康，重拉间隔从头算。
-func StartModelAuditCreativeWorker() {
-	if creativeWorkerStarted {
-		return
-	}
-	creativeWorkerStarted = true
-	safe.SafeGo("model-audit-creative", func() {
-		ctx := context.Background()
-		// 上次没出完的先收尾：可能已经花过钱，不重发。
-		if n, err := op.ModelAuditCreativeReclaim(ctx, time.Now()); err != nil {
-			log.Warnf("creative reclaim failed: %v", err)
-		} else if n > 0 {
-			log.Warnf("creative reclaimed %d interrupted item(s)", n)
-		}
-		backoff := creativeLaneRestartBackoff
-		for {
-			started := time.Now()
-			panicked := runCreativeLane(ctx)
-			// 活过一阵子再死说明不是持续性故障，退避从头算；短命退出就翻倍往后拖。
-			if time.Since(started) >= creativeLaneHealthyAfter {
-				backoff = creativeLaneRestartBackoff
-			}
-			log.Warnf("creative lane stopped (panic=%v), restarting in %s", panicked, backoff)
-			time.Sleep(backoff)
-			backoff *= 2
-			if backoff > creativeLaneRestartMaxBackoff {
-				backoff = creativeLaneRestartMaxBackoff
-			}
-		}
-	})
-}
-
-// runCreativeLane 串行出图的主循环：一直转到进程退出。
-// 返回 true 表示是 panic 退出的（已经在这里兜住并记了栈，不让整个 goroutine 死掉）。
-func runCreativeLane(ctx context.Context) (panicked bool) {
-	defer func() {
-		if r := recover(); r != nil {
-			panicked = true
-			log.Errorf("creative lane panicked: %v\n%s", r, debug.Stack())
-		}
-	}()
-	ticker := time.NewTicker(creativePollInterval)
-	defer ticker.Stop()
-	for range ticker.C {
-		for {
-			row, err := op.ModelAuditCreativeClaimNext(ctx)
-			if err != nil || row == nil {
-				break
-			}
-			runOneCreative(ctx, row)
-		}
-	}
-	return false
-}
-
-// creativePanicSummary 把 panic 值压成一句短话：错误文案要能直接显示在卡片上。
-func creativePanicSummary(v any) string {
-	s := strings.TrimSpace(fmt.Sprint(v))
-	if s == "" {
-		s = "unknown"
-	}
-	if r := []rune(s); len(r) > 200 {
-		s = string(r[:200]) + "…"
-	}
-	return s
-}
-
-// runOneCreative 出一张图：1 次请求，走渠道检测的出站链路。绝不 panic 外泄。
-func runOneCreative(ctx context.Context, row *model.ModelAuditCreative) {
-	started := time.Now()
-	finish := func(out op.CreativeOutcome) {
-		out.DurationMs = time.Since(started).Milliseconds()
-		if err := op.ModelAuditCreativeFinish(ctx, row.ID, out, time.Now()); err != nil {
-			log.Warnf("creative %d finish failed: %v", row.ID, err)
-		}
-	}
-	// 单张出图 panic 只把这张落成 failed，车道继续跑下一张（defer 包着，不动下面的发送代码）。
-	defer func() {
-		if r := recover(); r != nil {
-			log.Errorf("creative %d panicked: %v\n%s", row.ID, r, debug.Stack())
-			finish(op.CreativeOutcome{Status: model.CreativeFailed, Error: "出图时崩了：" + creativePanicSummary(r)})
-		}
-	}()
-
-	channel, err := op.ChannelGet(row.ChannelID, ctx)
-	if err != nil || channel == nil {
-		finish(op.CreativeOutcome{Status: model.CreativeFailed, Error: "渠道已不存在"})
-		return
-	}
-	upstreamModel := row.Model
-	if mapped, ok := channel.ModelMapping[upstreamModel]; ok && mapped != "" {
-		upstreamModel = mapped
-	}
-	sender, err := modeltest.NewRelaySender(*channel, upstreamModel, op.AuditEndpointForChannel(*channel))
-	if err != nil {
-		finish(op.CreativeOutcome{Status: model.CreativeFailed, Error: err.Error()})
-		return
-	}
-	// Upgraded pending rows predate the selector; keep the same default as new rounds.
-	effort := string(row.ReasoningEffort)
-	if effort == "" {
-		effort = "high"
-	}
-	sender.SetCreativeThinkingEffort(effort)
-
-	// 同一 (渠道, 上游模型) 有检测在跑时等它一会儿，等不到就放弃（不发请求）。
-	deadline := time.Now().Add(creativeSlotWait)
-	release, ok := acquireModelAuditSlot(channel.ID, upstreamModel)
-	for !ok && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Second)
-		release, ok = acquireModelAuditSlot(channel.ID, upstreamModel)
-	}
-	if !ok {
-		finish(op.CreativeOutcome{Status: model.CreativeFailed, Error: "同一模型一直有检测在跑，等了 10 分钟没轮到，这张没发"})
-		return
-	}
-	defer release()
-
-	runCtx, cancel := context.WithTimeout(ctx, creativeRunTimeout)
-	defer cancel()
-	res, err := sender.Ask(runCtx, modelverify.Ask{Prompt: row.Prompt})
-	out := op.CreativeOutcome{EffectiveReasoningEffort: sender.LastCreativeEffectiveEffort()}
-	if err != nil {
-		out.Status = model.CreativeFailed
-		out.Error = strings.TrimSpace(err.Error())
-		if errors.Is(runCtx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) {
-			out.Status = model.CreativeTimeout
-			out.Error = "超时（" + strconv.Itoa(int(creativeRunTimeout.Seconds())) + " 秒没出完）"
-		}
-		finish(out)
-		return
-	}
-	out.Raw = res.Content
-	out.InputTokens = res.Usage.Input
-	if out.InputTokens == 0 {
-		out.InputTokens = res.Usage.Prompt
-	}
-	out.OutputTokens = res.Usage.Completion
-	if res.Usage.ReasoningReported {
-		out.ReasoningTokens = &res.Usage.Reasoning
-	}
-	format, content, okExtract, reason := op.ExtractCreative(res.Content)
-	if !okExtract {
-		out.Status = model.CreativeInvalid
-		out.Error = reason
-		finish(out)
-		return
-	}
-	out.Status = model.CreativeDone
-	out.Format = format
-	out.Content = content
-	finish(out)
 }
