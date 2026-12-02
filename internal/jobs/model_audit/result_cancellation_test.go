@@ -23,12 +23,16 @@ func TestOrdinaryCancellationPersistsPaidEvidence(t *testing.T) {
 			ctx, cancel := context.WithCancel(baseCtx)
 			defer cancel()
 			var calls atomic.Int32
+			serverStop := make(chan struct{})
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				calls.Add(1)
 				switch mode {
 				case "send_canceled":
 					cancel() // The upstream has received this paid request; never auto-buy another.
-					<-r.Context().Done()
+					select {
+					case <-r.Context().Done():
+					case <-serverStop:
+					}
 				case "normal_retry", "retry_cancel_at_write":
 					w.WriteHeader(http.StatusServiceUnavailable)
 				default:
@@ -36,7 +40,11 @@ func TestOrdinaryCancellationPersistsPaidEvidence(t *testing.T) {
 					_, _ = w.Write([]byte(`{"id":"audit","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":1,"total_tokens":11}}`))
 				}
 			}))
-			t.Cleanup(upstream.Close)
+			t.Cleanup(func() {
+				close(serverStop)
+				upstream.CloseClientConnections()
+				upstream.Close()
+			})
 			channel := model.Channel{
 				Name: mode, Enabled: true, Type: outbound.OutboundTypeOpenAIChat, Model: "gpt-4o",
 				BaseUrls: []model.BaseUrl{{URL: upstream.URL}}, Keys: []model.ChannelKey{{Enabled: true, ChannelKey: "k"}},
