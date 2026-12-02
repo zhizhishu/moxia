@@ -93,9 +93,9 @@ func TestNilInternalRequestKeepsChannelFace(t *testing.T) {
 // 而这次的缺陷恰恰是"函数对、调用点漏了" —— 必须钉住调用点。
 func TestSendRequestDecidesFaceThroughOutboundTLSFace(t *testing.T) {
 	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, "relay.go", nil, 0)
+	file, err := parser.ParseFile(fset, "relay_send.go", nil, 0)
 	if err != nil {
-		t.Fatalf("parse relay.go: %v", err)
+		t.Fatalf("parse relay_send.go: %v", err)
 	}
 
 	var sendRequest *ast.FuncDecl
@@ -109,7 +109,7 @@ func TestSendRequestDecidesFaceThroughOutboundTLSFace(t *testing.T) {
 		}
 	}
 	if sendRequest == nil {
-		t.Fatal("relay.go 里找不到 (*relayAttempt).sendRequest")
+		t.Fatal("relay_send.go 里找不到 (*relayAttempt).sendRequest")
 	}
 
 	usesOutboundFace := false

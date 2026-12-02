@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -709,28 +710,44 @@ func TestPromptRulesStoreErrorForwardsWithoutRules(t *testing.T) {
 // 接线静态断言（模型检测静态断言风格）：生产 relay.go / race_group.go 必须走
 // applyPromptRulesForAudience + 请求级规则快照，不得再调用旧入口；oracle 文件必须自包含。
 func TestPromptRulesWiringStatic(t *testing.T) {
-	relaySrc, err := os.ReadFile("relay.go")
+	relayFiles, err := filepath.Glob("relay*.go")
 	if err != nil {
-		t.Fatalf("read relay.go: %v", err)
+		t.Fatalf("glob relay*.go: %v", err)
+	}
+	var relayBuf strings.Builder
+	for _, name := range relayFiles {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		data, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatalf("read %s: %v", name, err)
+		}
+		relayBuf.Write(data)
+		relayBuf.WriteByte('\n')
+	}
+	relaySrc := relayBuf.String()
+	if relaySrc == "" {
+		t.Fatal("glob relay*.go returned no non-test files")
 	}
 	raceSrc, err := os.ReadFile("race_group.go")
 	if err != nil {
 		t.Fatalf("read race_group.go: %v", err)
 	}
-	if !strings.Contains(string(relaySrc), "applyPromptRulesForAudience(internalRequest, promptRules") {
-		t.Fatal("relay.go 串行候选必须调用 applyPromptRulesForAudience ")
+	if !strings.Contains(relaySrc, "applyPromptRulesForAudience(h.internalRequest, h.promptRules") {
+		t.Fatal("relay 入口串行候选必须调用 applyPromptRulesForAudience ")
 	}
 	// 每请求只读一次：Handler 入口读一次，并把这份快照递给竞速候选。
-	if !strings.Contains(string(relaySrc), "loadPromptRulesOrNone(") {
-		t.Fatal("relay.go 必须在 Handler 入口读一次规则表（loadPromptRulesOrNone）")
+	if !strings.Contains(relaySrc, "loadPromptRulesOrNone(") {
+		t.Fatal("relay 入口必须在 Handler 入口读一次规则表（loadPromptRulesOrNone）")
 	}
-	if !strings.Contains(string(relaySrc), "requestEndpoint, promptRules)") {
-		t.Fatal("relay.go 必须把请求级快照传给 buildGroupRaceContenders，禁止竞速路径逐候选回表")
+	if !strings.Contains(relaySrc, "h.requestEndpoint, h.promptRules)") {
+		t.Fatal("relay 入口必须把请求级快照传给 buildGroupRaceContenders，禁止竞速路径逐候选回表")
 	}
 	// 读失败 = 无规则继续：旧 fail-closed 的 500 通道必须消失。
 	for _, banned := range []string{"prompt_rules_unavailable", "prompt rule store unavailable"} {
-		if strings.Contains(string(relaySrc), banned) {
-			t.Fatalf("relay.go 不得再把规则表读取失败变成客户端错误（出现 %q）", banned)
+		if strings.Contains(relaySrc, banned) {
+			t.Fatalf("relay 入口不得再把规则表读取失败变成客户端错误（出现 %q）", banned)
 		}
 	}
 	if !strings.Contains(string(raceSrc), "applyPromptRulesForAudience(template, promptRules") {
@@ -739,7 +756,7 @@ func TestPromptRulesWiringStatic(t *testing.T) {
 	if strings.Contains(string(raceSrc), "promptRuleListFn(") {
 		t.Fatal("race_group.go 不得逐候选读规则表（只允许 loadPromptRulesOrNone 的兜底读取）")
 	}
-	for name, src := range map[string]string{"relay.go": string(relaySrc), "race_group.go": string(raceSrc)} {
+	for name, src := range map[string]string{"relay*.go": relaySrc, "race_group.go": string(raceSrc)} {
 		if strings.Contains(src, "applyPromptOverridesForAudience(") {
 			t.Fatalf("%s 生产路径仍引用旧 oracle 函数", name)
 		}

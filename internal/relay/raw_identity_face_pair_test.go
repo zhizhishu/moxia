@@ -163,9 +163,9 @@ func TestRawCompactEndpointStillSendsCodexIdentity(t *testing.T) {
 // 面容完全正确。错的是它被放在了一个与"发不发身份头"互不相干的 if 里。
 // 只测那个函数永远抓不到。
 func TestRawProtocolFaceBoundToCodexLeg(t *testing.T) {
-	src, err := os.ReadFile("raw_protocol.go")
+	src, err := os.ReadFile("raw_protocol_attempt.go")
 	if err != nil {
-		t.Fatalf("read raw_protocol.go: %v", err)
+		t.Fatalf("read raw_protocol_attempt.go: %v", err)
 	}
 	text := string(src)
 

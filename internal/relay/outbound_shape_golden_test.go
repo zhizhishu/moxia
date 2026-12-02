@@ -402,14 +402,14 @@ func outboundGoldenTLSFace(t *testing.T) {
 func TestOutboundShapeGoldenGenericUACallSites(t *testing.T) {
 	for _, tc := range []struct{ file, function, callee string }{
 		{"header_defaults.go", "applyGenericHeaderDefaultsForChannel", "genericUAForChannel"},
-		{"images.go", "copyHeadersToUpstream", "genericUAForChannel"},
+		{"images_request.go", "copyHeadersToUpstream", "genericUAForChannel"},
 		{"images_async.go", "ImageTaskRunUpstream", "genericUAForChannel"},
 		{"videos.go", "VideoTaskPollStatus", "genericUAForChannel"},
 		{"midjourney.go", "midjourneyForward", "genericUAForChannel"},
-		{"grok_realtime.go", "dialGrokRealtimeUpstream", "genericUAForChannel"},
+		{"grok_realtime_dial.go", "dialGrokRealtimeUpstream", "genericUAForChannel"},
 		{"gemini_images_bridge.go", "geminiImagesAttempt", "genericUAForChannel"},
 		{"image_generation_bridge.go", "forwardGeminiImageGenerationViaImages", "genericUAForChannel"},
-		{"raw_protocol.go", "rawProtocolAttemptWithGate", "copyHeadersToUpstream"},
+		{"raw_protocol_attempt.go", "rawProtocolAttemptWithGate", "copyHeadersToUpstream"},
 	} {
 		t.Run(tc.file, func(t *testing.T) {
 			file, err := parser.ParseFile(token.NewFileSet(), tc.file, nil, 0)
