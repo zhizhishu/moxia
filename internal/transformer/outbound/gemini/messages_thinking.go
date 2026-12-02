@@ -8,7 +8,6 @@ import (
 	"github.com/zhizhishu/octopus/internal/utils/mime"
 )
 
-
 // Helper functions
 
 // reasoningToThinkingBudget maps reasoning effort levels to thinking budget in tokens

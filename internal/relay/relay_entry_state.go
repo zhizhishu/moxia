@@ -16,39 +16,39 @@ import (
 // relayHandlerPhases owns the mutable locals shared by the handler phases.
 // The handler frame retains every lifecycle defer; phase methods never own cleanup.
 type relayHandlerPhases struct {
-	c *gin.Context
-	inboundType inbound.InboundType
-	internalRequest *model.InternalLLMRequest
+	c                   *gin.Context
+	inboundType         inbound.InboundType
+	internalRequest     *model.InternalLLMRequest
 	internalTestChannel *dbmodel.Channel
-	requestModel string
-	apiKeyID int
-	userID int
-	anthropicAliases []string
-	clientSession clientSessionInfo
-	clientSessionKey string
+	requestModel        string
+	apiKeyID            int
+	userID              int
+	anthropicAliases    []string
+	clientSession       clientSessionInfo
+	clientSessionKey    string
 	preferStreamRouting bool
-	routeResult routeGroupResult
-	group dbmodel.Group
-	iter *balancer.Iterator
-	metrics *RelayMetrics
-	originalRequest *http.Request
-	requestState *RequestState
-	base attemptBase
-	rescueLease *rescueEpisodeLease
-	req *relayRequest
-	requestEndpoint string
-	requestAudit *requestAuditPlan
-	policyReplay *policyReplayPlan
-	promptRules []dbmodel.PromptRule
-	lastErr            error
-	retryAfterFloor    time.Duration // 距上次「已按上游 Retry-After 等待」以来见到的最大 Retry-After（0 = 上游没给）
-	allAttempts        []dbmodel.ChannelAttempt
-	attemptSecrets     []string // 本轮实际用过渠道的 key/base URL 原文，供回下游报错精确打码
-	triedReturnGroup   bool
-	interventionRounds int
-	fatalClientErr     error // 确定性客户端错误(上下文超长/请求体非法): 停止遍历与救援, 原样透传真实 4xx
-	requestSucceeded   bool  // 重试前的 lastErr 可能仍非 nil，终态需按真实成功结果判断
-	machineRescueRan   bool  // startRecovery 首次 pin 成功即置真: 预算耗尽/机器终止都据此压制同名消息
+	routeResult         routeGroupResult
+	group               dbmodel.Group
+	iter                *balancer.Iterator
+	metrics             *RelayMetrics
+	originalRequest     *http.Request
+	requestState        *RequestState
+	base                attemptBase
+	rescueLease         *rescueEpisodeLease
+	req                 *relayRequest
+	requestEndpoint     string
+	requestAudit        *requestAuditPlan
+	policyReplay        *policyReplayPlan
+	promptRules         []dbmodel.PromptRule
+	lastErr             error
+	retryAfterFloor     time.Duration // 距上次「已按上游 Retry-After 等待」以来见到的最大 Retry-After（0 = 上游没给）
+	allAttempts         []dbmodel.ChannelAttempt
+	attemptSecrets      []string // 本轮实际用过渠道的 key/base URL 原文，供回下游报错精确打码
+	triedReturnGroup    bool
+	interventionRounds  int
+	fatalClientErr      error // 确定性客户端错误(上下文超长/请求体非法): 停止遍历与救援, 原样透传真实 4xx
+	requestSucceeded    bool  // 重试前的 lastErr 可能仍非 nil，终态需按真实成功结果判断
+	machineRescueRan    bool  // startRecovery 首次 pin 成功即置真: 预算耗尽/机器终止都据此压制同名消息
 
 	// 渠道级硬限流闸门（见 balancer.AdmitChannelGate）的汇总：整轮候选全被闸门拒、
 	// 一次真实发送都没有时，终态要回 429 channel_rate_limited（渠道此刻满），而不是
@@ -77,12 +77,12 @@ type relayHandlerPhases struct {
 	// tightened, never reset. rescueFired marks the cancel as a deadline (rescue_timeout)
 	// rather than an operator abort (rescue_stopped). rescueExpired records that the window
 	// elapsed mid-sweep, so the original-group fallback is skipped and no new attempt starts.
-	recoveryStartedAt time.Time
-	rescueFired       *atomic.Bool
-	rescueExpired     bool
+	recoveryStartedAt      time.Time
+	rescueFired            *atomic.Bool
+	rescueExpired          bool
 	beginControlledAttempt func() func()
-	paceRetryWait func(context.Context) bool
-	startRecovery func(time.Time, error) time.Time
+	paceRetryWait          func(context.Context) bool
+	startRecovery          func(time.Time, error) time.Time
 }
 
 func newHandlerRelayPhases(
@@ -143,31 +143,31 @@ func newHandlerRelayPhases(
 	}
 
 	h := &relayHandlerPhases{
-		c: c,
-		inboundType: inboundType,
-		internalRequest: internalRequest,
+		c:                   c,
+		inboundType:         inboundType,
+		internalRequest:     internalRequest,
 		internalTestChannel: internalTestChannel,
-		requestModel: requestModel,
-		apiKeyID: apiKeyID,
-		userID: userID,
-		anthropicAliases: anthropicAliases,
-		clientSession: clientSession,
-		clientSessionKey: clientSessionKey,
+		requestModel:        requestModel,
+		apiKeyID:            apiKeyID,
+		userID:              userID,
+		anthropicAliases:    anthropicAliases,
+		clientSession:       clientSession,
+		clientSessionKey:    clientSessionKey,
 		preferStreamRouting: preferStreamRouting,
-		routeResult: routeResult,
-		group: group,
-		iter: iter,
-		metrics: metrics,
-		originalRequest: originalRequest,
-		requestState: requestState,
-		base: base,
-		rescueLease: rescueLease,
-		req: req,
-		requestEndpoint: requestEndpoint,
-		requestAudit: requestAudit,
-		policyReplay: policyReplay,
-		promptRules: promptRules,
-		rescueFired: &atomic.Bool{},
+		routeResult:         routeResult,
+		group:               group,
+		iter:                iter,
+		metrics:             metrics,
+		originalRequest:     originalRequest,
+		requestState:        requestState,
+		base:                base,
+		rescueLease:         rescueLease,
+		req:                 req,
+		requestEndpoint:     requestEndpoint,
+		requestAudit:        requestAudit,
+		policyReplay:        policyReplay,
+		promptRules:         promptRules,
+		rescueFired:         &atomic.Bool{},
 	}
 	return h
 }
