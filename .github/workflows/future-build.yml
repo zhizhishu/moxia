@@ -28,12 +28,49 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       upstream_version: ${{ steps.upstream_version.outputs.version }}
+      build_image: ${{ steps.image_scope.outputs.build_image }}
     steps:
       - name: Checkout
         uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
 
       - name: Check project map
         run: python3 -B scripts/gen_project_map.py --check
+
+      - name: Detect image build scope
+        id: image_scope
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${{ github.event_name }}" == 'workflow_dispatch' ]]; then
+            echo "build_image=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ "${{ github.event_name }}" == 'pull_request' || "${{ github.ref }}" != 'refs/heads/future' ]]; then
+            echo "build_image=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          BEFORE="${{ github.event.before }}"
+          if [[ -z "$BEFORE" || "$BEFORE" =~ ^0+$ ]] || ! git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
+            echo "build_image=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git diff --no-renames --name-only -z "$BEFORE" "$GITHUB_SHA" | {
+            has_changes=false
+            build_image=false
+            while IFS= read -r -d '' file; do
+              has_changes=true
+              case "$file" in
+                *.md|docs/*|LICENSE|NOTICE|.gitignore|.gitattributes) ;;
+                *) build_image=true ;;
+              esac
+            done
+            if [[ "$has_changes" == false ]]; then
+              build_image=true
+            fi
+            echo "build_image=$build_image" >> "$GITHUB_OUTPUT"
+          }
 
       - name: Resolve version
         id: upstream_version
@@ -90,6 +127,9 @@ jobs:
           rm -rf static/out
           mv web/out static/out
 
+      - name: Run go vet
+        run: go vet ./...
+
       - name: Run Go tests
         run: go test -count=1 ./...
 
@@ -105,12 +145,13 @@ jobs:
         with:
           name: octopus-future-linux-amd64
           path: build/octopus-future
+          retention-days: 7
 
   image:
     name: Build and push future images
     needs: validate
     # 只在 future 分支上发布镜像；PR 与非 future 的手动触发都不写注册表
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/future'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/future' && needs.validate.outputs.build_image == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -146,7 +187,7 @@ jobs:
           GIT_VERSION="${{ needs.validate.outputs.upstream_version }}" \
           GIT_AUTHOR="zhizhishu" \
           GIT_REPO="${FUTURE_REPO}" \
-          bash scripts/build.sh release
+          bash scripts/build.sh docker-binaries
 
       - name: Docker meta (Debian)
         id: meta-debian
@@ -185,7 +226,9 @@ jobs:
           context: .
           file: ./scripts/dockerfiles/Dockerfile.alpine
           push: true
-          platforms: linux/amd64,linux/386,linux/arm64,linux/arm/v7
+          platforms: linux/amd64,linux/arm64
+          cache-from: type=gha,scope=octopus-alpine
+          cache-to: type=gha,mode=max,scope=octopus-alpine
           tags: ${{ steps.meta-alpine.outputs.tags }}
           labels: ${{ steps.meta-alpine.outputs.labels }}
           build-args: |
@@ -198,7 +241,9 @@ jobs:
           context: .
           file: ./scripts/dockerfiles/Dockerfile.debian
           push: true
-          platforms: linux/amd64,linux/386,linux/arm64,linux/arm/v7
+          platforms: linux/amd64,linux/arm64
+          cache-from: type=gha,scope=octopus-debian
+          cache-to: type=gha,mode=max,scope=octopus-debian
           tags: ${{ steps.meta-debian.outputs.tags }}
           labels: ${{ steps.meta-debian.outputs.labels }}
           build-args: |

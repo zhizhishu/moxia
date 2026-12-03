@@ -1,8 +1,11 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -26,10 +29,15 @@ type workflow struct {
 		Cancel bool   `yaml:"cancel-in-progress"`
 	} `yaml:"concurrency"`
 	Jobs map[string]struct {
-		If    string `yaml:"if"`
-		Steps []struct {
-			Run  string         `yaml:"run"`
-			With map[string]any `yaml:"with"`
+		If      string            `yaml:"if"`
+		Outputs map[string]string `yaml:"outputs"`
+		Steps   []struct {
+			Name  string         `yaml:"name"`
+			ID    string         `yaml:"id"`
+			Uses  string         `yaml:"uses"`
+			Shell string         `yaml:"shell"`
+			Run   string         `yaml:"run"`
+			With  map[string]any `yaml:"with"`
 		} `yaml:"steps"`
 	} `yaml:"jobs"`
 }
@@ -55,6 +63,16 @@ func loadFutureBuild(t *testing.T) (workflow, string) {
 	return w, ""
 }
 
+func requireWorkflowBash(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("workflow Bash 行为测试在 Linux CI 运行，避免 Windows/WSL 路径与环境差异")
+	}
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Fatalf("workflow 行为测试需要 bash: %v", err)
+	}
+}
+
 // 结构契约：PR/非 future 触发不发布；共享标签不在构建阶段推送；发布只认 digest。
 func TestFutureBuildPublishingContract(t *testing.T) {
 	w, _ := loadFutureBuild(t)
@@ -70,6 +88,160 @@ func TestFutureBuildPublishingContract(t *testing.T) {
 			(!strings.Contains(tags, "type=sha") || strings.Contains(tags, "type=raw")) {
 			t.Fatalf("构建阶段只允许 per-commit 的 sha 标签: %q", tags)
 		}
+	}
+}
+
+func TestFutureBuildValidationAndImageScopeContract(t *testing.T) {
+	w, _ := loadFutureBuild(t)
+	validate := w.Jobs["validate"]
+	if validate.Outputs["build_image"] != "${{ steps.image_scope.outputs.build_image }}" ||
+		validate.Outputs["upstream_version"] != "${{ steps.upstream_version.outputs.version }}" {
+		t.Fatalf("validate 输出契约不符: %v", validate.Outputs)
+	}
+	found := map[string]bool{}
+	positions := map[string]int{}
+	for i, step := range validate.Steps {
+		positions[step.Name] = i
+		switch step.Name {
+		case "Checkout":
+			found[step.Name] = step.Uses == "actions/checkout@v5" && fmt.Sprint(step.With["fetch-depth"]) == "0"
+		case "Check project map":
+			found[step.Name] = strings.TrimSpace(step.Run) == "python3 -B scripts/gen_project_map.py --check"
+		case "Run go vet":
+			found[step.Name] = strings.TrimSpace(step.Run) == "go vet ./..."
+		case "Upload artifact":
+			found[step.Name] = step.Uses == "actions/upload-artifact@v7" && fmt.Sprint(step.With["retention-days"]) == "7"
+		case "Detect image build scope":
+			found[step.Name] = step.ID == "image_scope" && step.Shell == "bash" && step.Run != ""
+		}
+	}
+	for _, name := range []string{"Checkout", "Check project map", "Run go vet", "Upload artifact", "Detect image build scope"} {
+		if !found[name] {
+			t.Errorf("validate 缺少或配置错误: %s", name)
+		}
+	}
+	embed, hasEmbed := positions["Embed frontend output"]
+	vet, hasVet := positions["Run go vet"]
+	tests, hasTests := positions["Run Go tests"]
+	if !hasEmbed || !hasVet || !hasTests || !(embed < vet && vet < tests) {
+		t.Error("go vet 必须在嵌入前端后、Go 测试前执行")
+	}
+	image := w.Jobs["image"]
+	if !strings.Contains(image.If, "needs.validate.outputs.build_image == 'true'") {
+		t.Fatalf("image 缺少 build_image 守卫: %s", image.If)
+	}
+	for _, step := range image.Steps {
+		switch step.Name {
+		case "Build release artifacts":
+			found[step.Name] = strings.Contains(step.Run, "bash scripts/build.sh docker-binaries") &&
+				!strings.Contains(step.Run, "bash scripts/build.sh release")
+		case "Build and push (Alpine)", "Build and push (Debian)":
+			found[step.Name] = true
+			platforms := fmt.Sprint(step.With["platforms"])
+			if platforms != "linux/amd64,linux/arm64" || strings.Contains(platforms, "linux/386") || strings.Contains(platforms, "linux/arm/v7") {
+				t.Errorf("%s 平台不符: %s", step.Name, platforms)
+			}
+			scope := "octopus-debian"
+			if step.Name == "Build and push (Alpine)" {
+				scope = "octopus-alpine"
+			}
+			if step.With["cache-from"] != "type=gha,scope="+scope || step.With["cache-to"] != "type=gha,mode=max,scope="+scope {
+				t.Errorf("%s 缓存配置不符: %v", step.Name, step.With)
+			}
+		}
+	}
+	for _, name := range []string{"Build release artifacts", "Build and push (Alpine)", "Build and push (Debian)"} {
+		if !found[name] {
+			t.Errorf("image 缺少或配置错误: %s", name)
+		}
+	}
+}
+
+// git stub 输出 NUL 分隔文件名，并校验真实脚本传入的 diff 范围。
+const imageScopeStubs = `
+git() {
+	case "$1" in
+		cat-file) [[ "$2" == -e && "$3" == "${STUB_BEFORE}^{commit}" && -z "${STUB_INVALID:-}" ]] ;;
+		diff)
+			[[ "$2" == --no-renames && "$3" == --name-only && "$4" == -z && "$5" == "$STUB_BEFORE" && "$6" == "$GITHUB_SHA" ]] || return 2
+			if [[ -n "${STUB_DIFF_FAIL:-}" ]]; then return 1; fi
+			if (( ${#scope_files[@]} > 0 )); then printf '%s\0' "${scope_files[@]}"; fi ;;
+		*) return 2 ;;
+	esac
+}
+`
+
+func TestFutureBuildImageScopeScript(t *testing.T) {
+	requireWorkflowBash(t)
+	w, _ := loadFutureBuild(t)
+	var script string
+	for _, step := range w.Jobs["validate"].Steps {
+		if step.ID == "image_scope" {
+			script = step.Run
+		}
+	}
+	if script == "" {
+		t.Fatal("缺少 image_scope 脚本")
+	}
+	for _, tc := range []struct {
+		name, event, ref, before string
+		files                   []string
+		invalid, diffFail        bool
+		want                    string
+	}{
+		{"manual", "workflow_dispatch", "refs/heads/future", "", nil, false, false, "true"},
+		{"manual other ref", "workflow_dispatch", "refs/heads/other", "", nil, false, false, "true"},
+		{"PR", "pull_request", "refs/heads/future", "", nil, false, false, "false"},
+		{"other ref", "push", "refs/heads/other", "", nil, false, false, "false"},
+		{"docs only", "push", "refs/heads/future", otherSHA, []string{"README.md", "docs/development.md", ".gitignore"}, false, false, "false"},
+		{"metadata only", "push", "refs/heads/future", otherSHA, []string{"LICENSE", "NOTICE", ".gitattributes"}, false, false, "false"},
+		{"Go", "push", "refs/heads/future", otherSHA, []string{"README.md", "main.go"}, false, false, "true"},
+		{"workflow", "push", "refs/heads/future", otherSHA, []string{".github/workflows/future-build.yml"}, false, false, "true"},
+		{"build script", "push", "refs/heads/future", otherSHA, []string{"scripts/build.sh"}, false, false, "true"},
+		{"zero SHA", "push", "refs/heads/future", strings.Repeat("0", 40), nil, false, false, "true"},
+		{"invalid SHA", "push", "refs/heads/future", "invalid", nil, true, false, "true"},
+		{"empty before", "push", "refs/heads/future", "", nil, false, false, "true"},
+		{"empty diff", "push", "refs/heads/future", otherSHA, nil, false, false, "true"},
+		{"doc filename whitespace", "push", "refs/heads/future", otherSHA, []string{"docs/a b\ncode.go", "read me.md"}, false, false, "false"},
+		{"code filename newline", "push", "refs/heads/future", otherSHA, []string{"README.md\nmain.go"}, false, false, "true"},
+		{"product moved into docs", "push", "refs/heads/future", otherSHA, []string{"web/public/logo.svg", "docs/logo.svg"}, false, false, "true"},
+		{"product renamed to markdown", "push", "refs/heads/future", otherSHA, []string{"main.go", "main.md"}, false, false, "true"},
+		{"document moved", "push", "refs/heads/future", otherSHA, []string{"README.md", "docs/README.md"}, false, false, "false"},
+		{"diff failure", "push", "refs/heads/future", otherSHA, nil, false, true, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			rendered := strings.NewReplacer("${{ github.event_name }}", tc.event,
+				"${{ github.ref }}", tc.ref, "${{ github.event.before }}", tc.before).Replace(script)
+			if strings.Contains(rendered, "${{") {
+				t.Fatal("存在未替换的 GitHub 表达式")
+			}
+			// Bash 将每个参数作为一个文件名输出，避免环境变量无法携带 NUL。
+			cmd := exec.Command("bash", append([]string{"-c", "scope_files=(\"$@\")\n" + imageScopeStubs + rendered, "image-scope"}, tc.files)...)
+			cmd.Dir = dir
+			cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "GITHUB_OUTPUT=result", "GITHUB_SHA=" + runSHA,
+				"STUB_BEFORE=" + tc.before}
+			if tc.invalid {
+				cmd.Env = append(cmd.Env, "STUB_INVALID=1")
+			}
+			if tc.diffFail {
+				cmd.Env = append(cmd.Env, "STUB_DIFF_FAIL=1")
+			}
+			out, err := cmd.CombinedOutput()
+			if tc.diffFail {
+				if err == nil {
+					t.Fatal("git diff 失败必须使步骤失败")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("scope 脚本失败: %v\n%s", err, out)
+			}
+			got, err := os.ReadFile(filepath.Join(dir, "result"))
+			if err != nil || string(got) != "build_image="+tc.want+"\n" {
+				t.Fatalf("输出=%q err=%v，期望 build_image=%s", got, err, tc.want)
+			}
+		})
 	}
 }
 

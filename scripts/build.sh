@@ -462,6 +462,7 @@ show_usage() {
     echo ""
     echo "Commands:"
     echo "  release              Build all platforms and create distribution packages"
+    echo "  docker-binaries      Build and stage Linux amd64/arm64 binaries for Docker"
     echo "  build <os> <arch>    Build for specific OS and architecture"
     echo "  help                 Show this help message"
     echo ""
@@ -476,6 +477,7 @@ show_usage() {
     echo "  $0 build linux x86_64"
     echo "  $0 build android arm64"
     echo "  $0 release"
+    echo "  $0 docker-binaries"
 }
 
 validate_os_arch() {
@@ -554,6 +556,30 @@ main() {
 
         log_step "Build completed"
         log_success "Binary ready: ${OUTPUT_DIR}/bin/${APP_NAME}-${os}-${arch}"
+        ;;
+    "docker-binaries")
+        # Keep setup calls outside conditionals so set -e also catches failures inside them.
+        prepare_environment
+        build_frontend
+        update_price
+        build_standard linux x86_64 || exit 1
+        build_standard linux arm64 || exit 1
+
+        local platform arch platform_dir binary
+        for platform in "x86_64:amd64" "arm64:arm64"; do
+            arch="${platform%%:*}"
+            binary="${OUTPUT_DIR}/bin/${APP_NAME}-linux-${arch}"
+            platform_dir="${OUTPUT_DIR}/docker/linux/${platform#*:}"
+            if [ ! -f "${binary}" ]; then
+                log_error "Docker binary not found: ${binary}"
+                exit 1
+            fi
+            if ! mkdir -p "${platform_dir}" || ! cp "${binary}" "${platform_dir}/${APP_NAME}"; then
+                log_error "Failed to stage Docker binary: ${binary}"
+                exit 1
+            fi
+        done
+        log_success "Docker binaries ready for linux/amd64 and linux/arm64"
         ;;
     "release")
         log_step "Starting release build"
