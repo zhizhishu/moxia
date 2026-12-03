@@ -32,6 +32,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v5
 
+      - name: Check project map
+        run: python3 -B scripts/gen_project_map.py --check
+
       - name: Resolve version
         id: upstream_version
         shell: bash
