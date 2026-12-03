@@ -33,7 +33,7 @@ func TestRegistryMatchesTrimTarget(t *testing.T) {
 //
 // 这里直接读前端源文件比对，不做"维护两份常量"的约定——约定会漂，比对不会。
 func TestFrontendAuditProbeIDsMatchRegistry(t *testing.T) {
-	const fePath = "../../../web/src/api/endpoints/model-audit.ts"
+	const fePath = "../../../web/src/api/endpoints/model-audit/hooks/reports.ts"
 	raw, err := os.ReadFile(fePath)
 	if err != nil {
 		t.Fatalf("read frontend probe list: %v", err)
