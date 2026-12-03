@@ -1,81 +1,197 @@
-# 架构概览（Architecture Overview）
+# 架构概览（P0–P7 模块化单体）
 
-本文只描述本仓库**公开源码**中的职责划分与主要入口，供改代码的人建立方位感。具体调用链、路由清单与文件数量以源码为准，本文不复制它们。
+本文描述公开源码的职责与边界，不把目录拆分等同于微服务化，也不承诺历史耦合已经清零。
+动态结构索引见 [PROJECT_MAP.md](../PROJECT_MAP.md)；地图是静态源码索引，不是运行期调用图或权限审计。
 
-## 定位
+## 定位与演进范围
 
-Octopus 是一个面向个人使用的多渠道 LLM API 聚合与负载均衡网关：
+Octopus 是多渠道 LLM API 聚合与负载均衡网关，Go 后端与嵌入的静态前端交付为单个二进制。
+入站支持 OpenAI、Anthropic、Gemini 等协议；管理端负责渠道、用户、访问方案、审计、日志与统计。
+技术栈以 [go.mod](../go.mod)、[web/package.json](../web/package.json) 为准。
 
-- **对外**：用一套端点接收 OpenAI Chat / OpenAI Responses / Anthropic Messages / Gemini 原生请求，按分组与路由策略选择上游渠道。
-- **对内**：协议转换（inbound → 统一内部请求 → outbound）、渠道/键/分组管理、请求日志与用量统计、多用户与访问方案。
-- **交付形态**：Go 后端 + 前端静态产物，编译进**单个二进制**；运行期数据落在本地数据目录（见 [development.md](development.md)）。
+P0–P7 重构在现有单体内逐步建立“显式装配、管理纵切片、共享核心、架构护栏、可再生地图”：
 
-技术栈以 `go.mod` 与 `web/package.json` 为准：Go（Gin、cobra、viper、GORM + SQLite/MySQL/PostgreSQL）、Next.js App Router（`output: "export"` 静态导出）+ React + TypeScript + Tailwind。
+- HTTP 入口仍在 `internal/server/handlers`；新增管理用例逐步收敛到 `internal/admin/<domain>`。
+- `op` 保留权威持久化、事务和缓存，不因抽取用例而复制第二套状态；数据面不反向依赖 admin。
+- 后台审计/探测由 `jobs` 承接明确的生命周期；周期性任务仍在 `task`，两者并存。
+- 协议、转发与传输是受保护数据面；P7 地图/文档工作不改变端点、鉴权、计费或出站行为。
+- 这是阶段累积后的职责图，不是每个历史提交的逐阶段功能清单，也不是“所有旧 handler 均已迁空”。
 
-## 主要入口
+证据：[admin/account/access_plans.go](../internal/admin/account/access_plans.go#L1)、
+[admin/promptrule/service.go](../internal/admin/promptrule/service.go#L1)、
+[jobs/manager.go](../internal/jobs/manager.go#L1)、[archguard 基线说明](../internal/archguard/baselines_test.go#L3)。
 
+## 入口与生命周期
+
+`main.go → cmd.Execute() → cmd/start.go`，启动职责如下：
+
+1. `PreRun` 加载配置并设置日志级别；`conf.Load` 返回错误未在该调用处检查。
+2. `db.InitDB → op.UserInit → op.InitCache`；这些失败会非零退出。
+3. 恢复熔断 checkpoint，装配日志 watcher、探测与审计 worker、窄回调及 `jobs.Manager`。
+4. `server.Start` 成功后，启动 `task` 循环和 `backgroundJobs.Start`。
+5. 等待关闭信号；LIFO 清理先取消并等待 jobs，再关闭服务、保存缓存/checkpoint、关闭数据库。
+
+`jobs.Manager.Stop` 负责 cancel/join；并非声称所有历史 goroutine 都已归它管理。
+来源：[cmd/start.go](../cmd/start.go#L26)、[jobs/manager.go](../internal/jobs/manager.go#L19)。
+
+## HTTP 显式装配，不再依赖 handler init 自注册
+
+[server.Start](../internal/server/server.go#L60) 的关键顺序：
+
+```go
+handlers.RegisterRoutes()
+if err := router.RegisterAll(r); err != nil {
+    return fmt.Errorf("register routes: %w", err)
+}
 ```
-main.go                     // 薄壳，仅调用 cmd.Execute()
-└─ cmd/                     // cobra 命令；start 子命令是服务入口
-   ├─ root.go               // 命令注册
-   └─ start.go              // 初始化顺序（见下）
+
+- [handlers/routes.go](../internal/server/handlers/routes.go#L5) 用 `sync.Once` 协调按文件名排序的 `register*Routes`。
+- helper 显式调用 `router.NewGroupRouter / NewRoute`，登记路径、方法、中间件与 handler 描述。
+- [router.RegisterAll](../internal/server/router/router.go#L113) 先验证整个描述表，再装配 Gin engine。
+- 描述表不是一次性队列，注册后不清空；同进程两个 engine 可复用完整描述。
+  同一 engine 重复注册相同 method/path 仍由 Gin 处理，不是任意重复注册都安全。
+- 服务同步获取监听器，绑定失败返回错误；入站 telemetry 是观测面，不应混入出站传输。
+
+[route_contract_test.go](../internal/server/route_contract_test.go#L353) 固定路由集合并检查双 engine 注册；
+其源码检查覆盖 helper、协调器、鉴权附件及装配顺序。本文未在 Windows 执行这些 Go 测试。
+`server.Start` 另以 Gin `Any` 直接装配 `/mcp`、`/mcp/sse`，不属于协调器的 284 条集合；地图单列它们。
+
+## 管理纵切片与共享权威状态
+
+HTTP adapter 负责 Gin 绑定、身份/权限附件、状态码与流生命周期；admin 负责用例编排与投影。
+这不是强制每个 handler 都只能调用 admin：未迁移操作与共享核心调用仍然存在。
+
+| 切片 | 责任 | 主要 HTTP adapter 证据 |
+|---|---|---|
+| `admin/migration` | NewAPI 迁移 job 管理；执行仍在 `migration/newapi` | [migration.go](../internal/server/handlers/migration.go#L16) |
+| `admin/promptrule` | 规则 CRUD/预览、手动红队 v1/v2 编排 | [prompt_rule.go](../internal/server/handlers/prompt_rule.go#L17)、[redteam_lab_v2.go](../internal/server/handlers/redteam_lab_v2.go#L18) |
+| `admin/report` | 统计访问范围、报表投影与导出准备 | [stats.go](../internal/server/handlers/stats.go#L28)、[usage_report.go](../internal/server/handlers/usage_report.go#L17) |
+| `admin/account` | 用户、会话、配额、访问方案管理 | [user.go](../internal/server/handlers/user.go#L22)、[access_plan.go](../internal/server/handlers/access_plan.go#L18) |
+| `admin/setting` | 站点设置、备份导入、指纹配置 | [setting.go](../internal/server/handlers/setting.go#L50)、[fingerprint_profile.go](../internal/server/handlers/fingerprint_profile.go#L17) |
+| `admin/audit` | 模型/请求审计用例、入队和结果展示，不拥有后台 worker | [model_audit.go](../internal/server/handlers/model_audit.go#L33)、[request_audit.go](../internal/server/handlers/request_audit.go#L30) |
+| `admin/channel` | 渠道管理、测试、导入、同步编排 | [channel.go](../internal/server/handlers/channel.go#L27) |
+| `admin/logs` | 带范围的日志查询/导出、图像查询 | [log.go](../internal/server/handlers/log.go#L26)、[log_image.go](../internal/server/handlers/log_image.go#L18) |
+
+`op` 继续拥有数据库写入、事务与缓存；`db/model` 提供存储初始化和数据契约。
+例如 [account 注释](../internal/admin/account/access_plans.go#L1)、
+[setting 导入](../internal/admin/setting/backup.go#L12) 保留提交后刷新失败的区别，不能把它当可随意重试的失败。
+切片之间应通过公开契约协作，不伸入另一个切片的私有实现；当前目录并不意味着每个切片已存在 `internal/` 子目录。
+
+## 受保护数据面
+
+```text
+HTTP relay adapters → relay → transformer inbound / unified model / outbound
+                           → client (transport)
+                           → shared prompt / redact / fingerprint helpers
+                           → op / snapshot / requestctx contracts as needed
 ```
 
-`start` 的初始化顺序（`cmd/start.go`）：
+这是职责示意，不是每个请求必经、顺序固定的完整调用链。
 
-1. `conf.Load` 读配置（默认 `./data/config.json`，首次启动自动生成）
-2. `db.InitDB` 打开数据库
-3. `op.UserInit` 初始化用户/管理员
-4. `op.InitCache` 加载运行期缓存（退出时 `op.SaveCache` 落盘）
-5. `server.Start` 装配 HTTP
-6. `task.Init` + 后台任务循环
-7. `shutdown.Listen` 阻塞等待信号
+- [relay.go](../internal/server/handlers/relay.go#L13) 将 Chat/Responses/Messages/Embeddings 分派给 `relay.Handler`；
+  [gemini.go](../internal/server/handlers/gemini.go#L19) 提供 Gemini 原生入口。
+- 图像、视频、实时与 raw 协议有独立 adapter/转发路径；不能统称都经过统一转换。
+  例如 [raw_protocol.go](../internal/server/handlers/raw_protocol.go#L13)。
+- `relay` 拥有渠道选择、重试、熔断、流式处理；`transformer` 拥有协议转换；`client` 拥有出站连接与传输。
+- [prompt](../internal/prompt/prompt.go#L1) 为预览和真实注入共用 Evaluate/Apply，不自行读 DB 或请求上游。
+  `redact`、`fingerprint` 是共享核心，不应复制到 admin 内产生另一套规则。
+- 出站“身份/形态”是请求构造机制，不等于与某真实客户端逐字节一致，也不保证上游行为。
+  管理重构不得顺手更改此层的协议、重试、header/TLS 或计费语义。
 
-数据库、用户、缓存初始化及 HTTP 服务启动返回错误时，`start` 会记录日志并非零退出；配置加载的返回错误当前未在调用处检查，因此这里不承诺全部初始化失败都会退出。
+## 解耦契约：snapshot / requestctx / channeltype
 
-## HTTP 装配
-
-`internal/server/server.go`：
-
-- `gin.New()` + 中间件（CORS、嵌入式前端静态资源），debug 模式额外挂 logger
-- `router.RegisterAll(r)` 注册所有路由
-- 入站观测：`telemetry` 包装 handler 与连接上下文，旁路记录入站请求头原始顺序（只观察，不改写出站）
-- `net.Listen` **同步**取监听器，绑定失败立即返回错误
-
-路由采用**自注册**：各 handler 包在 `init()` 里调用 `router.NewGroupRouter(...)` 把路由描述登记进全局表（`internal/server/router/router.go`），`RegisterAll` 再把描述表注册到 gin 引擎。登记表是**描述**而非一次性队列，注册后不清空——同一进程内多个引擎（测试、子引擎）都能拿到完整路由。
-
-## 分层职责
-
-| 位置 | 职责 |
+| 共享契约 | 解决的问题与源码 |
 |---|---|
-| `internal/transformer/` | 协议转换。`inbound/{anthropic,openai,gemini}` 解析客户端请求为统一内部请求，`outbound/*` 再序列化成目标协议 |
-| `internal/relay/` | 转发编排：通道/键选择、上游请求构造与发送、流式转发、重试与救援、图像/视频等特殊通道 |
-| `internal/relay/balancer/` | 选路阶段的负载均衡与熔断等决策（具体策略以源码为准） |
-| `internal/relay/bodycache/` | 请求体缓存与超大请求体暂存 |
-| `internal/client/` | 出站 HTTP 传输，承载与协议/身份相关的传输约束；改动需做兼容性验证 |
-| `internal/server/` | 装配、路由、中间件、`handlers/` 按域拆分的 HTTP 入口 |
-| `internal/op/` | 运营层：各域 CRUD、缓存、统计与排名（有状态，注意并发） |
-| `internal/db/` + `internal/model/` | 存储层与数据结构 |
-| `internal/task/` | 后台任务（渠道/模型同步、审计落盘等） |
-| `internal/conf/` | 配置结构、加载、版本元信息 |
-| `static/` | 前端产物嵌入（`//go:embed all:out`） |
-| `web/` | 前端：`app/` 外壳、`api/`（客户端与类型）、`components/modules/` 业务模块、`stores/`、`hooks/`、`lib/` |
+| `snapshot` | 复用原 op cache 发布通道/设置/指纹快照，避免第二份状态滞后；含窄 seed provider 与 AuditRecorder 注册口。见 [runtime.go](../internal/snapshot/runtime.go#L16) |
+| `requestctx` | 认证/限流与 relay 共用一次访问方案解析结果；不是无依赖基础库，仍依赖 Gin 和 model。见 [access_plan.go](../internal/requestctx/access_plan.go#L1) |
+| `snapshot/channeltype` | 持久化协议枚举的叶子包；storage 与 outbound 共用，不反向引入 transformer。槽位 4 永久退役。见 [type.go](../internal/snapshot/channeltype/type.go#L1) |
 
-## 两类接口面
+具体边：
 
-- **转发面**（无前端）：转换类端点（Chat / Responses / Messages / Embedding）在 `internal/server/handlers/relay.go` 进入 `relay.Handler`；Gemini 原生端点由 `internal/server/handlers/gemini.go` 进入同一个 `relay.Handler`。图像、视频与透传类端点由各自的 handler 处理，不经过这条统一分派。
-- **管理面**：`/api/v1/...`，按域分布在 `internal/server/handlers/`，前端 `web/src/api/endpoints/` 与之同域对应。
+- [client/http.go](../internal/client/http.go#L13) 读取 `snapshot`，不直接导入 `op`。
+- [op/cache.go](../internal/op/cache.go#L15) 注册 seed/audit port；这是现存 `init`，不是新引入的全局初始化模式。
+- [middleware/request_limit.go](../internal/server/middleware/request_limit.go#L270) 别名共享访问方案契约；
+  [relay/access_plan.go](../internal/relay/access_plan.go#L155) 消费同一解析结果，不为此导入 server。
+- [model/llm.go](../internal/model/llm.go#L3) 以别名保留既有枚举 API；`snapshot` 父包依赖 model，
+  而 `snapshot/channeltype` 子包不依赖父包，因此这不是 model ↔ snapshot 的包级环。
 
-## 边界说明
+## Import DAG 纪律与实际护栏
 
-- **前端与后端是两条构建链**：`web` 先构建出静态目录，再由 `static/` 嵌入。未构建前端时，`go build` / `go test` 会因为嵌入目录缺失而失败——构建次序见 [development.md](development.md)。
-- **配置与数据属于部署环境**：默认 `data/config.json` 与默认 SQLite 数据库文件都在数据目录，不入库、不随代码分发。
-- **"身份/形态"是请求构造的实现机制**：出站请求会按目标上游的协议形态重建头部与请求体，目的是让上游正常处理请求；这不等于保证与任何真实客户端逐字节一致，也不承诺上游行为。
-- **`docs/` 根层的 md 默认不入库**：`.gitignore` 上有 `docs/*.md` 匹配规则，仅个别公开文档（含本文与 `development.md`）以精确例外放行；该规则只针对 `docs/` 根层文件，不影响其他目录。新增文档若要公开，需要在 `.gitignore` 里单独放行。
+**纪律**：新增依赖前检查方向，保持 Go 包导入无环；共享契约放到能承受两侧依赖的窄包，
+不能把“挪进 utils”当作解除所有语义耦合。这里没有宣称存在全仓通用 DAG/cycle 自动检查器。
 
-## 延伸阅读
+实际 [archguard/checkers.go](../internal/archguard/checkers.go#L29) 限定的禁止导入边如下（均按完整子树匹配）：
 
-- [development.md](development.md) — 工具链、构建次序、测试与产物隔离
-- [../README.md](../README.md) / [../README_zh.md](../README_zh.md) — 安装、配置与客户端接入
-- [../README_FUTURE.md](../README_FUTURE.md) — 版本亮点叙述
-- [../CONTRIBUTING.md](../CONTRIBUTING.md) — 提交范围与审查要求
+- `admin/<A>/... → admin/<B>/internal[/...]`，A≠B；只针对该位置的私有目录，不是任意内部 segment。
+- `admin → relay/internal[/...]`；`relay → admin`。
+- `model → relay` 或 `transformer`。
+- `client → op`；`relay → server`。
+- `telemetry ↔ client/relay/transformer` 双向隔离。
+
+边界不等于所有违规已消失：精确历史例外按“来源文件 + 完整 import path”记录，
+新违规及失效例外都报错；别名和行号不属于例外身份。
+来源：[checkImports](../internal/archguard/checkers.go#L67)、[baselines_test.go](../internal/archguard/baselines_test.go#L3)。
+
+[scan.go](../internal/archguard/scan.go#L138) 的实际扫描范围：
+
+- `internal/**/*.go`（含测试）解析完整 Go 源码，不按 build tag 排除；只有 internal imports 送入边界检查。
+- `cmd` 只统计非 `_test.go` 的 Go 文件大小。
+- `web/src/components/modules`、`web/src/api/endpoints` 的生产 `.ts/.tsx` 统计物理行；
+  排除 `__tests__`、`.test`、`.spec`，不是整个 web 目录。
+- **≤500 物理行**是上述新生产文件的默认上限；历史超限文件有单独上限且不允许增长。
+  历史 size cap 允许缩小/删除后继续保留，不等于必须同步删基线。
+- `internal/db/migrate` 的 Go 文件集合冻结，含嵌套与测试文件；新增/缺失都报错。
+- 扫描目录/语法错误不应被当空集合放过；脚本和 Markdown 不在现有 Go size scanner 范围内，P7 另做静态行数验收。
+
+### 不新增 init：评审政策与局部自动检查要分清
+
+- 总体“不新增 `init`、优先显式装配”是架构/评审政策，**没有全仓 no-new-init 基线或 checker**。
+- 局部自动检查确实存在：[route_contract_test.go:409–433](../internal/server/route_contract_test.go#L409)
+  枚举 `handlers/*.go`，跳过 `_test.go` 和 `routes.go`，拒绝生产 handler 中 AST 函数名为 `init` 的声明。
+  它不是递归扫描所有 internal 包，也不覆盖 `routes.go` 的 init 检测分支。
+- 现有 [op/cache.go](../internal/op/cache.go#L17) 与 [cmd/start.go](../cmd/start.go#L136) 的 init 仍在；
+  不因文档政策宣称它们不存在，也不在 P7 增加 init checker 或扩充/刷新基线。
+
+## 导航与地图的读法
+
+真实导航来自 [route/config.tsx](../web/src/route/config.tsx#L36)，
+[navbar.tsx](../web/src/components/modules/navbar/navbar.tsx#L23) 依角色取路由与管理员分组。
+普通用户顺序是 `home → usage → key → log → mcp`；管理员按配置的五组呈现。
+`audit` 实际加载 `model-audit`，`usage` 是单文件 `usage.tsx`，不能按 ID 拼接目录猜测。
+
+地图关联分层展示，避免虚假的一对一对应：
+
+1. nav ID → 配置中的组件导入、角色、管理员组。
+2. UI 模块子树 → 直接 endpoint import（含类型引用；不追踪共享 UI 间接调用）。
+3. endpoint bucket → 顶层 facade/同名子树中的 URL 字符串示例、与字面量完整后端路径相同的 handler。
+4. HTTP 注册组 → 全部相对路径/方法与组级 middleware；route 级 middleware/handler 需点源码确认。
+5. handler → 直接导入的 admin slice；共享核心另列。
+
+限制：这是针对当前声明形态的静态提取，不做 TS 类型/别名语义分析、Go 编译或运行期鉴权判断。
+动态模板用 `{expr}` 表示；base URL 拼接与间接依赖未还原；同路径匹配不证明 HTTP method 相同。
+没有组级 Auth 也不代表公开，例如日志 stream 可能在 handler 内校验 token，必须读实现。
+
+## Python 地图检查
+
+仓库根目录执行（仅 Python 标准库，不写 pycache/临时文件）：
+
+```sh
+python -B scripts/gen_project_map.py --write
+python -B scripts/gen_project_map.py --check
+```
+
+无参数默认 write，只写根目录 `PROJECT_MAP.md`。
+`--check` 不改文件：现有 bytes 经 CRLF→LF 规范化后与预期 UTF-8 bytes 相同返回 0；
+缺失或漂移返回 1 并给出有界 diff；解析/读取错误返回 2。
+输出按路径和清单排序，配置中的角色/分组展示保留语义顺序；不写时间戳、绝对路径或环境信息。
+LF、单个末尾换行、无尾部空白行；三个 P7 文件均应 ≤500 行。
+
+本机 Windows 禁跑 Go/前端工具链的约束不等于这些测试通过；Go 架构与路由契约需交由获授权 runner 执行。
+不得为得到绿色结果放宽测试或自动刷新历史 baseline。
+
+## 构建、部署边界与阅读入口
+
+- 前后端构建链分离：先生成前端静态产物，再供 [static](../static) 嵌入；未备齐产物不能假设后端构建可用。
+- 配置与数据库属于部署环境，不应进源码地图或公开文档；地图仅扫描指定源码根。
+- 开发构建次序见 [development.md](development.md)，提交约束见 [CONTRIBUTING.md](../CONTRIBUTING.md)。
+- 安装与接入见 [README.md](../README.md)、[README_zh.md](../README_zh.md)。
