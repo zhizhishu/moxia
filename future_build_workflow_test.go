@@ -185,9 +185,9 @@ func TestFutureBuildImageScopeScript(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name, event, ref, before string
-		files                   []string
+		files                    []string
 		invalid, diffFail        bool
-		want                    string
+		want                     string
 	}{
 		{"manual", "workflow_dispatch", "refs/heads/future", "", nil, false, false, "true"},
 		{"manual other ref", "workflow_dispatch", "refs/heads/other", "", nil, false, false, "true"},
@@ -217,7 +217,7 @@ func TestFutureBuildImageScopeScript(t *testing.T) {
 				t.Fatal("存在未替换的 GitHub 表达式")
 			}
 			// Bash 将每个参数作为一个文件名输出，避免环境变量无法携带 NUL。
-			cmd := exec.Command("bash", append([]string{"-c", "scope_files=(\"$@\")\n" + imageScopeStubs + rendered, "image-scope"}, tc.files)...)
+			cmd := exec.Command("bash", append([]string{"-c", "scope_files=(\"$@\")\n" + imageScopeStubs + rendered, "image-scope"}, tc.files...)...)
 			cmd.Dir = dir
 			cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "GITHUB_OUTPUT=result", "GITHUB_SHA=" + runSHA,
 				"STUB_BEFORE=" + tc.before}
