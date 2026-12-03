@@ -20,7 +20,7 @@ permissions:
 
 env:
   IMAGE_NAME: ghcr.io/${{ github.repository }}
-  FUTURE_REPO: https://github.com/zhizhishu/octopus
+  FUTURE_REPO: https://github.com/zhizhishu/moxia
 
 jobs:
   validate:

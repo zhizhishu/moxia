@@ -40,7 +40,7 @@ export function SettingInfo() {
     const latestDisplayVersion = isFutureBuild
         ? (futureLatest?.commit_short ? `future:${futureLatest.commit_short}` : '')
         : officialLatestVersion;
-    const currentImage = buildInfo?.image || (isFutureBuild ? 'ghcr.io/zhizhishu/octopus:future' : '');
+    const currentImage = buildInfo?.image || (isFutureBuild ? 'ghcr.io/zhizhishu/moxia:future' : '');
     const updateUrl = futureLatest?.html_url || latestInfo?.update_url || latestInfo?.update_repo || GITHUB_REPO;
     const currentBuildTime = formatDateTime(buildInfo?.build_time);
     const latestBuildTime = formatDateTime(futureLatest?.updated_at || latestInfo?.published_at);

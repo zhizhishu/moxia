@@ -1,5 +1,6 @@
 'use client';
 
+import { useId } from 'react';
 import { motion } from 'motion/react';
 
 interface LogoProps {
@@ -7,95 +8,70 @@ interface LogoProps {
     animate?: boolean;
 }
 
-const LOGO_DRAW_DURATION_S = 0.8;
-const LOGO_STAGGER_S = 0.15;
-const LOGO_FADE_DURATION_S = 0.6;
+export const LOGO_DRAW_END_MS = 900;
 
-const paths = [
-    "M50 15 C70 15 85 30 85 50 C85 65 75 75 70 80 M50 15 C30 15 15 30 15 50 C15 65 25 75 30 80",
-    "M30 80 Q30 90 20 90",
-    "M43 77 Q43 90 38 90",
-    "M57 77 Q57 90 62 90",
-    "M70 80 Q70 90 80 90",
-];
-
-export const LOGO_DRAW_END_MS = Math.round(
-    ((paths.length - 1) * LOGO_STAGGER_S + LOGO_DRAW_DURATION_S) * 1000
-);
+const SEAL_MAIN = '21,80 21,20 30,20 50,40 70,20 79,20 79,62 70,62 70,32.7 50,52.7 30,32.7 30,80';
+const SEAL_BRANCH = '38,80 38,50 44.5,43.5 51.5,48.5 47,53.7 47,80';
+const SEAL_PORTAL = '53,94 53,59 62,50 62,94';
 
 export default function Logo({ size = 48, animate = false }: LogoProps) {
+    const maskId = `moxia-seal-${useId().replace(/:/g, '')}`;
     const sizeValue = size === '100%' ? '100%' : size;
 
     if (animate) {
-        const drawDuration = LOGO_DRAW_DURATION_S;
-        const stagger = LOGO_STAGGER_S;
-        const fadeDuration = LOGO_FADE_DURATION_S;
-
-        const drawEndTime = (paths.length - 1) * stagger + drawDuration;
-        const cycleDuration = drawEndTime + fadeDuration;
-
         return (
             <motion.svg
                 viewBox="0 0 100 100"
                 xmlns="http://www.w3.org/2000/svg"
                 width={sizeValue}
                 height={sizeValue}
-                className="text-primary"
+                className="text-[#181A18] dark:text-[#EAE9E3]"
+                aria-label="Moxia Logo"
             >
+                <defs>
+                    <mask id={maskId}>
+                        <rect x="8" y="8" width="84" height="84" rx="16" fill="#FFFFFF" />
+                        <polygon points={SEAL_MAIN} fill="#000000" />
+                        <polygon points={SEAL_BRANCH} fill="#000000" />
+                        <polygon points={SEAL_PORTAL} fill="#000000" />
+                    </mask>
+                </defs>
                 <motion.g
-                    initial={{ opacity: 1 }}
-                    animate={{ opacity: [1, 1, 0] }}
+                    style={{ transformOrigin: '50px 50px' }}
+                    initial={{ opacity: 0.25, scale: 0.94 }}
+                    animate={{ opacity: [0.25, 1, 1, 0.25], scale: [0.94, 1, 1, 0.94] }}
                     transition={{
-                        duration: cycleDuration,
-                        times: [0, drawEndTime / cycleDuration, 1],
-                        ease: "easeInOut",
+                        duration: 1.8,
+                        times: [0, 0.45, 0.8, 1],
+                        ease: 'easeInOut',
                         repeat: Infinity,
                     }}
                 >
-                    {paths.map((d, index) => {
-                        const startTime = index * stagger;
-                        const endTime = startTime + drawDuration;
-
-                        return (
-                            <motion.path
-                                key={index}
-                                d={d}
-                                fill="none"
-                                stroke="currentColor"
-                                strokeWidth="6"
-                                strokeLinecap="round"
-                                initial={{ pathLength: 0, opacity: 0 }}
-                                animate={{
-                                    pathLength: [0, 0, 1, 1],
-                                    opacity: [0, 0, 1, 1],
-                                }}
-                                transition={{
-                                    pathLength: {
-                                        duration: cycleDuration,
-                                        times: [
-                                            0,
-                                            startTime / cycleDuration,
-                                            endTime / cycleDuration,
-                                            1,
-                                        ],
-                                        ease: "easeInOut",
-                                        repeat: Infinity,
-                                    },
-                                    opacity: {
-                                        duration: cycleDuration,
-                                        times: [
-                                            0,
-                                            startTime / cycleDuration,
-                                            endTime / cycleDuration,
-                                            1,
-                                        ],
-                                        ease: "linear",
-                                        repeat: Infinity,
-                                    },
-                                }}
-                            />
-                        );
-                    })}
+                    <rect
+                        x="8"
+                        y="8"
+                        width="84"
+                        height="84"
+                        rx="16"
+                        fill="currentColor"
+                        mask={`url(#${maskId})`}
+                    />
+                    <motion.rect
+                        x="70"
+                        y="70"
+                        width="9"
+                        height="10"
+                        fill="#C84B31"
+                        initial={{ opacity: 0.4, scale: 0.7 }}
+                        animate={{ opacity: [0.4, 1, 1, 0.4], scale: [0.7, 1, 1, 0.7] }}
+                        style={{ transformOrigin: '74.5px 75px' }}
+                        transition={{
+                            duration: 1.8,
+                            times: [0.1, 0.5, 0.8, 1],
+                            ease: 'easeInOut',
+                            repeat: Infinity,
+                        }}
+                    />
                 </motion.g>
             </motion.svg>
         );
@@ -107,18 +83,27 @@ export default function Logo({ size = 48, animate = false }: LogoProps) {
             xmlns="http://www.w3.org/2000/svg"
             width={sizeValue}
             height={sizeValue}
-            className="text-primary"
+            className="text-[#181A18] dark:text-[#EAE9E3]"
+            aria-label="Moxia Logo"
         >
-            {paths.map((d, index) => (
-                <path
-                    key={index}
-                    d={d}
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="6"
-                    strokeLinecap="round"
-                />
-            ))}
+            <defs>
+                <mask id={maskId}>
+                    <rect x="8" y="8" width="84" height="84" rx="16" fill="#FFFFFF" />
+                    <polygon points={SEAL_MAIN} fill="#000000" />
+                    <polygon points={SEAL_BRANCH} fill="#000000" />
+                    <polygon points={SEAL_PORTAL} fill="#000000" />
+                </mask>
+            </defs>
+            <rect
+                x="8"
+                y="8"
+                width="84"
+                height="84"
+                rx="16"
+                fill="currentColor"
+                mask={`url(#${maskId})`}
+            />
+            <rect x="70" y="70" width="9" height="10" fill="#C84B31" />
         </motion.svg>
     );
 }

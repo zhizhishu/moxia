@@ -510,7 +510,7 @@
     },
     "firstByteKeepalive": {
       "label": "First-byte keepalive delay",
-      "hint": "When a streaming request waits longer than this many seconds for the upstream first byte, octopus injects a keepalive comment downstream to prevent idle-connection cuts by a front-end reverse proxy. Only enable when you cannot adjust the reverse proxy's idle timeout.",
+      "hint": "When a streaming request waits longer than this many seconds for the upstream first byte, Moxia injects a keepalive comment downstream to prevent idle-connection cuts by a front-end reverse proxy. Only enable when you cannot adjust the reverse proxy's idle timeout.",
       "description": "Injects downstream keepalive while waiting for the upstream first byte, preventing front reverse proxies from closing the apparently idle connection.",
       "disabledHint": "0 = off (default)",
       "placeholder": "0",
@@ -604,7 +604,7 @@
       "from": "Sender address",
       "fromPlaceholder": "e.g. no-reply@example.com",
       "fromName": "Sender name",
-      "fromNamePlaceholder": "Octopus",
+      "fromNamePlaceholder": "Moxia",
       "ssl": "Implicit TLS (SSL)",
       "sslHint": "Enable for implicit TLS on port 465. Leave off for STARTTLS (e.g. port 587).",
       "provider": "Mail provider",
@@ -641,7 +641,7 @@
       "publicCodePlaceholder": "Code shown to users, e.g. service_busy",
       "redacted": "Redacted upstream",
       "custom": "Custom message",
-      "standard": "Octopus standard",
+      "standard": "Moxia standard",
       "customPlaceholder": "Message shown to users when custom mode is selected"
     },
     "corsAllowOrigins": {
@@ -870,7 +870,7 @@
       "forceRefresh": "Force Refresh",
       "newVersionAvailable": "New version available",
       "newVersionAvailableHint": "Please backup your data first, then update the system",
-      "futureUpdateHint": "Future builds keep the official version number, while updates come from zhizhishu/octopus images and packages.",
+      "futureUpdateHint": "Future builds keep the official version number, while updates come from zhizhishu/moxia images and packages.",
       "openFutureUpdate": "Open Future Update",
       "updateNow": "Update Now",
       "updating": "Updating...",
@@ -2457,7 +2457,7 @@
       "lastSeen": "Used {when}",
       "ua": "User-Agent",
       "http": "HTTP version",
-      "httpProxyTip": "Behind a reverse proxy this is the proxy-to-Octopus hop; if the proxy sends X-HTTP-Version, the client's version is shown.",
+      "httpProxyTip": "Behind a reverse proxy this is the proxy-to-Moxia hop; if the proxy sends X-HTTP-Version, the client's version is shown.",
       "viaProxy": "Via proxy",
       "order": "Header order",
       "orderTip": "Original order and casing as sent. Behind a proxy it is the order after the proxy.",
@@ -2472,7 +2472,7 @@
       "seenRange": "First {first} · last {last}",
       "allKeys": "All keys",
       "empty": "No client fingerprints yet",
-      "noTLS": "Octopus does not terminate HTTPS itself, so it cannot see the TLS fingerprint (JA3/JA4). Have the reverse proxy pass it in X-JA3 / X-JA4 headers (the proxy must be a trusted proxy) and it will show here.",
+      "noTLS": "Moxia does not terminate HTTPS itself, so it cannot see the TLS fingerprint (JA3/JA4). Have the reverse proxy pass it in X-JA3 / X-JA4 headers (the proxy must be a trusted proxy) and it will show here.",
       "note": "Recorded from incoming requests; the same fingerprint from a new IP is not a new entry. Key and cookie values are never stored. Entries unseen for {days} days are removed; up to 100 per key.",
       "more": "{n} more",
       "less": "Show less"

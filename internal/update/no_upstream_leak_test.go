@@ -25,7 +25,7 @@ func TestFutureBuildNeverExposesUpstreamRepo(t *testing.T) {
 	})
 
 	conf.Version = "future"
-	conf.Repo = "https://github.com/zhizhishu/octopus"
+	conf.Repo = "https://github.com/zhizhishu/moxia"
 
 	if !IsFutureBuild() {
 		t.Fatalf("前置条件不成立：future 构建未被识别")
@@ -50,7 +50,7 @@ func TestFutureBuildNeverExposesUpstreamRepo(t *testing.T) {
 	for name, value := range fields {
 		// 正面断言：凡是带 github.com 的字段，必须是本项目自己的仓库。
 		// 这样不必在代码里写下别人的名字，也能保证任何外部仓库都进不来。
-		if strings.Contains(value, "github.com/") && !strings.Contains(value, "zhizhishu/octopus") {
+		if strings.Contains(value, "github.com/") && !strings.Contains(value, "zhizhishu/moxia") {
 			t.Fatalf("future 构建的 %s 指向了外部仓库: %q", name, value)
 		}
 	}
@@ -69,13 +69,13 @@ func TestBuildInfoRepoComesFromConf(t *testing.T) {
 	origRepo := conf.Repo
 	t.Cleanup(func() { conf.Repo = origRepo })
 
-	conf.Repo = "https://github.com/zhizhishu/octopus"
+	conf.Repo = "https://github.com/zhizhishu/moxia"
 	info := GetBuildInfo()
 
 	if info.Repo != conf.Repo {
 		t.Fatalf("BuildInfo.Repo 应取自 conf.Repo，得到 %q", info.Repo)
 	}
-	if info.Repo != "https://github.com/zhizhishu/octopus" {
+	if info.Repo != "https://github.com/zhizhishu/moxia" {
 		t.Fatalf("BuildInfo.Repo 必须指向本项目: %q", info.Repo)
 	}
 }
@@ -96,11 +96,12 @@ func TestIsFutureBuildDetection(t *testing.T) {
 		repo    string
 		want    bool
 	}{
-		{"future", "https://github.com/zhizhishu/octopus", true},
-		{"future-debf5b9", "https://github.com/zhizhishu/octopus", true},
+		{"future", "https://github.com/zhizhishu/moxia", true},
+		{"future-debf5b9", "https://github.com/zhizhishu/moxia", true},
+		{"v1.2.3", "https://github.com/zhizhishu/moxia", true},
 		{"v1.2.3", "https://github.com/zhizhishu/octopus", true},
-		{"future", "https://github.com/other/octopus", true},
-		{"v1.2.3", "https://github.com/other/octopus", false},
+		{"future", "https://github.com/other/moxia", true},
+		{"v1.2.3", "https://github.com/other/moxia", false},
 	}
 	for _, c := range cases {
 		conf.Version = c.version
@@ -125,9 +126,9 @@ func TestUpdateCoreAlwaysRefuses(t *testing.T) {
 	})
 
 	for _, tc := range []struct{ version, repo string }{
-		{"future", "https://github.com/zhizhishu/octopus"},
-		{"v1.0.0", "https://github.com/zhizhishu/octopus"},
-		{"v1.0.0", "https://github.com/other/octopus"},
+		{"future", "https://github.com/zhizhishu/moxia"},
+		{"v1.0.0", "https://github.com/zhizhishu/moxia"},
+		{"v1.0.0", "https://github.com/other/moxia"},
 	} {
 		conf.Version = tc.version
 		conf.Repo = tc.repo

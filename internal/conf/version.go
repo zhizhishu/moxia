@@ -5,5 +5,5 @@ var (
 	Commit    = "unknown"
 	BuildTime = "unknown"
 	Author    = "zhizhishu"
-	Repo      = "https://github.com/zhizhishu/octopus"
+	Repo      = "https://github.com/zhizhishu/moxia"
 )

@@ -17,17 +17,17 @@ export default function RootLayout({
     <html suppressHydrationWarning>
       <head>
         <meta name="theme-color" content="#eae9e3" />
-        <meta name="application-name" content="Octopus" />
+        <meta name="application-name" content="Moxia" />
         <meta name="apple-mobile-web-app-capable" content="yes" />
         <meta name="apple-mobile-web-app-status-bar-style" content="black" />
-        <meta name="apple-mobile-web-app-title" content="Octopus" />
+        <meta name="apple-mobile-web-app-title" content="Moxia" />
         <meta name="mobile-web-app-capable" content="yes" />
         <meta name="mobile-web-app-status-bar-style" content="black" />
-        <meta name="mobile-web-app-title" content="Octopus" />
+        <meta name="mobile-web-app-title" content="Moxia" />
         <link rel="manifest" href="./manifest.json" />
         <link rel="icon" href="./favicon.ico" sizes="any" />
         <link rel="apple-touch-icon" href="./apple-icon.png" />
-        <title>Octopus</title>
+        <title>Moxia</title>
         <style
           dangerouslySetInnerHTML={{
             __html: `
@@ -39,8 +39,16 @@ export default function RootLayout({
                 align-items: center;
                 justify-content: center;
                 background: hsl(var(--background));
-                color: hsl(var(--primary));
+                color: #181A18;
                 transition: opacity 200ms ease;
+              }
+              .dark #initial-loader {
+                color: #EAE9E3;
+              }
+              @media (prefers-color-scheme: dark) {
+                :root:not(.light) #initial-loader {
+                  color: #EAE9E3;
+                }
               }
               #initial-loader.octo-hide {
                 opacity: 0;
@@ -50,43 +58,22 @@ export default function RootLayout({
                 width: 120px;
                 height: 120px;
               }
-              #initial-loader .octo-group {
-                animation: octoFade 2s ease-in-out infinite;
+              #initial-loader .moxia-seal-group {
+                transform-origin: 50px 50px;
+                animation: moxiaPulse 1.8s ease-in-out infinite;
               }
-              #initial-loader path {
-                fill: none;
-                stroke: currentColor;
-                stroke-width: 6;
-                stroke-linecap: round;
-                stroke-dasharray: 1;
-                stroke-dashoffset: 1;
-                opacity: 0;
-                animation: octoDraw 2s ease-in-out infinite both;
-              }
-              #initial-loader path:nth-child(1) { animation-delay: 0s; }
-              #initial-loader path:nth-child(2) { animation-delay: 0.15s; }
-              #initial-loader path:nth-child(3) { animation-delay: 0.30s; }
-              #initial-loader path:nth-child(4) { animation-delay: 0.45s; }
-              #initial-loader path:nth-child(5) { animation-delay: 0.60s; }
 
-              @keyframes octoDraw {
-                0%   { stroke-dashoffset: 1; opacity: 0; }
-                5%   { opacity: 1; }
-                40%  { stroke-dashoffset: 0; opacity: 1; }
-                100% { stroke-dashoffset: 0; opacity: 1; }
-              }
-              @keyframes octoFade {
-                0%   { opacity: 1; }
-                70%  { opacity: 1; }
-                100% { opacity: 0; }
+              @keyframes moxiaPulse {
+                0%   { opacity: 0.35; transform: scale(0.95); }
+                50%  { opacity: 1; transform: scale(1); }
+                100% { opacity: 0.35; transform: scale(0.95); }
               }
 
               @media (prefers-reduced-motion: reduce) {
-                #initial-loader .octo-group,
-                #initial-loader path {
+                #initial-loader .moxia-seal-group {
                   animation: none !important;
                   opacity: 1 !important;
-                  stroke-dashoffset: 0 !important;
+                  transform: none !important;
                 }
               }
             `,
@@ -96,12 +83,17 @@ export default function RootLayout({
       <body className="antialiased">
         <div id="initial-loader" role="status" aria-label="Loading">
           <svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">
-            <g className="octo-group">
-              <path pathLength="1" d="M50 15 C70 15 85 30 85 50 C85 65 75 75 70 80 M50 15 C30 15 15 30 15 50 C15 65 25 75 30 80" />
-              <path pathLength="1" d="M30 80 Q30 90 20 90" />
-              <path pathLength="1" d="M43 77 Q43 90 38 90" />
-              <path pathLength="1" d="M57 77 Q57 90 62 90" />
-              <path pathLength="1" d="M70 80 Q70 90 80 90" />
+            <defs>
+              <mask id="moxia-loader-mask">
+                <rect x="8" y="8" width="84" height="84" rx="16" fill="#FFFFFF" />
+                <polygon points="21,80 21,20 30,20 50,40 70,20 79,20 79,62 70,62 70,32.7 50,52.7 30,32.7 30,80" fill="#000000" />
+                <polygon points="38,80 38,50 44.5,43.5 51.5,48.5 47,53.7 47,80" fill="#000000" />
+                <polygon points="53,94 53,59 62,50 62,94" fill="#000000" />
+              </mask>
+            </defs>
+            <g className="moxia-seal-group">
+              <rect x="8" y="8" width="84" height="84" rx="16" fill="currentColor" mask="url(#moxia-loader-mask)" />
+              <rect x="70" y="70" width="9" height="10" fill="#C84B31" />
             </g>
           </svg>
         </div>

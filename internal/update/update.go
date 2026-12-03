@@ -24,11 +24,11 @@ const (
 	// 更新只认自己的构建流水线，版本号只认自己的提交。
 	//
 	// 保留这些常量名只是为了让历史调用点编译通过，它们的值现在都指向本项目。
-	futureRepo           = "https://github.com/zhizhishu/octopus"
-	futurePackageURL     = "https://github.com/zhizhishu/octopus/pkgs/container/octopus"
-	futureImage          = "ghcr.io/zhizhishu/octopus:future"
-	futureLatestApiUrl   = "https://api.github.com/repos/zhizhishu/octopus/actions/workflows/future-build.yml/runs?branch=future&status=success&per_page=1"
-	futureUpdateBodyHint = "版本由本项目自己的构建流水线发布，更新请拉取 ghcr.io/zhizhishu/octopus:future。"
+	futureRepo           = "https://github.com/zhizhishu/moxia"
+	futurePackageURL     = "https://github.com/zhizhishu/moxia/pkgs/container/moxia"
+	futureImage          = "ghcr.io/zhizhishu/moxia:future"
+	futureLatestApiUrl   = "https://api.github.com/repos/zhizhishu/moxia/actions/workflows/future-build.yml/runs?branch=future&status=success&per_page=1"
+	futureUpdateBodyHint = "版本由本项目自己的构建流水线发布，更新请拉取 ghcr.io/zhizhishu/moxia:future。"
 )
 
 type LatestInfo struct {
@@ -91,7 +91,7 @@ type futureWorkflowRunsResponse struct {
 var github_pat = os.Getenv(strings.ToUpper(conf.APP_NAME) + "_GITHUB_PAT")
 
 func IsFutureBuild() bool {
-	return strings.HasPrefix(conf.Version, "future") || strings.Contains(conf.Repo, "zhizhishu/octopus")
+	return strings.HasPrefix(conf.Version, "future") || strings.Contains(conf.Repo, "zhizhishu/moxia") || strings.Contains(conf.Repo, "zhizhishu/octopus")
 }
 
 func shortCommit(commit string) string {

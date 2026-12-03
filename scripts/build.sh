@@ -19,7 +19,7 @@ readonly OUTPUT_DIR="build"
 readonly BUILD_TIME="$(TZ='Asia/Shanghai' date +'%F %T %z')"
 readonly COMMIT_ID="$(git rev-parse --short HEAD 2>/dev/null || echo 'unknown')"
 readonly GIT_AUTHOR="${GIT_AUTHOR:-zhizhishu}"
-readonly GIT_REPO="${GIT_REPO:-https://github.com/zhizhishu/octopus}"
+readonly GIT_REPO="${GIT_REPO:-https://github.com/zhizhishu/moxia}"
 readonly GIT_VERSION="${GIT_VERSION:-future-${COMMIT_ID}}"
 
 # Build flags

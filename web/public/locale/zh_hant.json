@@ -604,7 +604,7 @@
       "from": "寄件者地址",
       "fromPlaceholder": "例如 no-reply@example.com",
       "fromName": "寄件者名稱",
-      "fromNamePlaceholder": "Octopus",
+      "fromNamePlaceholder": "Moxia",
       "ssl": "隱式 TLS（SSL）",
       "sslHint": "連接埠 465 使用隱式 TLS 時開啟；STARTTLS（如 587 連接埠）請關閉。",
       "provider": "寄件方式",
@@ -641,7 +641,7 @@
       "publicCodePlaceholder": "給使用者看的錯誤碼，例如 service_busy",
       "redacted": "脫敏上游錯誤",
       "custom": "自訂提示",
-      "standard": "Octopus 標準提示",
+      "standard": "Moxia 標準提示",
       "customPlaceholder": "選擇自訂模式時展示給使用者的提示"
     },
     "corsAllowOrigins": {
@@ -870,7 +870,7 @@
       "forceRefresh": "強制重新整理",
       "newVersionAvailable": "發現新版本可用",
       "newVersionAvailableHint": "請先備份數據，然後更新系統",
-      "futureUpdateHint": "future 建構保留官方版本號，更新入口使用 zhizhishu/octopus 的映像與套件。",
+      "futureUpdateHint": "future 建構保留官方版本號，更新入口使用 zhizhishu/moxia 的映像與套件。",
       "openFutureUpdate": "開啟 future 更新",
       "updateNow": "立即更新",
       "updating": "更新中...",

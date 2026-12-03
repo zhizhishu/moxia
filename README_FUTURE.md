@@ -1,8 +1,8 @@
-# Octopus
+# Moxia（墨匣）
 
-`zhizhishu/octopus` 是一个为个人打造的 LLM API 聚合与负载均衡服务，把缓存稳定性、多用户管理、日志审核、自动模型分组、模型测试、独立 API Key、提示词管理、协议互转、API Key 用法引导和 GHCR 镜像发布做成长期维护版本。
+`zhizhishu/moxia`（原 `zhizhishu/octopus`）是一个为个人打造的 LLM API 聚合与负载均衡服务，把缓存稳定性、多用户管理、日志审核、自动模型分组、模型测试、独立 API Key、提示词管理、协议互转、API Key 用法引导和 GHCR 镜像发布做成长期维护版本。
 
-[![build](https://github.com/zhizhishu/octopus/actions/workflows/future-build.yml/badge.svg?branch=future)](https://github.com/zhizhishu/octopus/actions/workflows/future-build.yml)
+[![build](https://github.com/zhizhishu/moxia/actions/workflows/future-build.yml/badge.svg?branch=future)](https://github.com/zhizhishu/moxia/actions/workflows/future-build.yml)
 
 ## CLIProxyAPI / Provider Base URL
 
@@ -32,7 +32,7 @@ Claude/Anthropic 渠道按协议自动处理 URL 后缀。渠道 Base URL 建议
 - **IDE 工具兼容**：`POST /v1/messages/count_tokens`、Gemini `GET /v1beta/models` 列模型、Anthropic 内置工具（computer-use / bash / text_editor）透传、raw/SSE 长会话空闲闸 + keepalive —— Cursor / Cline / Continue / Claude Code 等 IDE 内编程工具开箱即用。
 - **缓存稳定性修复**：缓存是本项目核心资产，ReplaceAll 快照替换、原子读改写、增量记账等改造保住命中率与一致性（详见下文第 1/2 节）。
 - **运维与多用户**：控制台清晰（API Key / 价格独立成页）、四层提示词管理、友好错误码、模型单测 / 并发测试、每日签到、流式保活与静默超时可视化、New API 活跃用户迁移（离线命令 + 后台异步 Job 迁移页）。
-- **个人部署友好**：镜像发布到 `ghcr.io/zhizhishu/octopus:future`（**公开，无需登录即可拉取**），推荐宿主机 `5050` 映射容器内 `8080`。
+- **个人部署友好**：镜像发布到 `ghcr.io/zhizhishu/moxia:future`，推荐宿主机 `5050` 映射容器内 `8080`。
 
 ## 截图预览
 
@@ -264,13 +264,13 @@ Future 分支会参考 sub2api 的实用引导方式，但不搬入它的支付�
 新服务器建议把宿主机 `5050` 映射到容器内 `8080`，避免占用常见的 `8080`：
 
 ```bash
-mkdir -p /root/octopus
-cd /root/octopus
+mkdir -p /root/moxia
+cd /root/moxia
 cat > docker-compose.yml <<'EOF'
 services:
-  octopus:
-    image: ghcr.io/zhizhishu/octopus:future
-    container_name: octopus
+  moxia:
+    image: ghcr.io/zhizhishu/moxia:future
+    container_name: moxia
     restart: unless-stopped
     ports:
       - "5050:8080"
@@ -322,6 +322,6 @@ docker compose restart
 
 ## 版本与更新入口
 
-- GitHub 仓库入口指向 `zhizhishu/octopus`。
-- 镜像发布到 `ghcr.io/zhizhishu/octopus:future`。
+- GitHub 仓库入口指向 `zhizhishu/moxia`。
+- 镜像发布到 `ghcr.io/zhizhishu/moxia:future`。
 - 构建禁用应用内二进制替换更新；服务器更新应使用 GHCR 镜像。

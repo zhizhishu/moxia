@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="web/public/logo.svg" alt="Octopus Logo" width="120" height="120">
+<img src="web/public/logo.svg" alt="Moxia Logo" width="120" height="120">
 
-### Octopus
+### Moxia（墨匣）
 
 **A Simple, Beautiful, and Elegant LLM API Aggregation & Load Balancing Service for Individuals**
 
@@ -11,7 +11,7 @@
 </div>
 
 > [!NOTE]
-> **Octopus**：由 `zhizhishu/octopus` 维护的个人向 LLM 网关。主打 **claude-code / Codex CLI 形态保真**（出站请求重建成真实 CLI 形态，部署即生效）、**容量感知调度**（健康分层 + 容量评分 + 三态熔断）、**全 provider 互转**（OpenAI / Anthropic / Gemini / DeepSeek / GLM 智谱）、**多模态贯通**（图片 / 文档·PDF / 音频 / 图像生成）、**推理思考透传**（claude `max` 档 + 预算钳制 / Gemini thinkingBudget / DeepSeek `reasoning_content` / GLM `thinking`）、**IDE 工具兼容**（`count_tokens` / computer-use 内置工具 / Cursor·Cline·Continue·Claude Code）；并保留缓存稳定性修复、自动模型分组、真实多用户管理、月卡/兑换码、New API 活跃用户迁移、方案组模型映射、四层提示词管理、独立 API Key、模型单测/并发、`models.dev` 价格库入口和 GHCR 公开镜像发布。完整说明和截图见 [README_FUTURE.md](README_FUTURE.md)。
+> **Moxia（墨匣）**：由 `zhizhishu/moxia` 维护的个人向 LLM 网关。主打 **claude-code / Codex CLI 形态保真**（出站请求重建成真实 CLI 形态，部署即生效）、**容量感知调度**（健康分层 + 容量评分 + 三态熔断）、**全 provider 互转**（OpenAI / Anthropic / Gemini / DeepSeek / GLM 智谱）、**多模态贯通**（图片 / 文档·PDF / 音频 / 图像生成）、**推理思考透传**（claude `max` 档 + 预算钳制 / Gemini thinkingBudget / DeepSeek `reasoning_content` / GLM `thinking`）、**IDE 工具兼容**（`count_tokens` / computer-use 内置工具 / Cursor·Cline·Continue·Claude Code）；并保留缓存稳定性修复、自动模型分组、真实多用户管理、月卡/兑换码、New API 活跃用户迁移、方案组模型映射、四层提示词管理、独立 API Key、模型单测/并发、`models.dev` 价格库入口和 GHCR 公开镜像发布。完整说明和截图见 [README_FUTURE.md](README_FUTURE.md)。
 >
 > <img src="docs/screenshots/future/octopus-multiuser-admin-users.png" alt="Octopus Future multi-user management preview" width="720">
 
@@ -35,16 +35,16 @@
 
 ### 🐳 Docker
 
-For the image maintained at `zhizhishu/octopus`, use GHCR and map host port `5050` to the app's internal `8080`:
+For the image maintained at `zhizhishu/moxia`, use GHCR and map host port `5050` to the app's internal `8080`:
 
 ```bash
-mkdir -p /root/octopus
-cd /root/octopus
+mkdir -p /root/moxia
+cd /root/moxia
 cat > docker-compose.yml <<'EOF'
 services:
-  octopus:
-    image: ghcr.io/zhizhishu/octopus:future
-    container_name: octopus
+  moxia:
+    image: ghcr.io/zhizhishu/moxia:future
+    container_name: moxia
     restart: unless-stopped
     ports:
       - "5050:8080"
@@ -60,20 +60,20 @@ Open `http://SERVER_IP:5050`.
 Run directly:
 
 ```bash
-docker run -d --name octopus -v /path/to/data:/app/data -p 8080:8080 ghcr.io/zhizhishu/octopus:future
+docker run -d --name moxia -v /path/to/data:/app/data -p 8080:8080 ghcr.io/zhizhishu/moxia:future
 ```
 
 Or use docker compose:
 
 ```bash
-wget https://raw.githubusercontent.com/zhizhishu/octopus/refs/heads/future/docker-compose.yml
+wget https://raw.githubusercontent.com/zhizhishu/moxia/refs/heads/future/docker-compose.yml
 docker compose up -d
 ```
 
 
 ### 📦 Download from Release
 
-Download the binary for your platform from [Releases](https://github.com/zhizhishu/octopus/releases), then run:
+Download the binary for your platform from [Releases](https://github.com/zhizhishu/moxia/releases), then run:
 
 ```bash
 ./octopus start
