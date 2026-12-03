@@ -14,7 +14,7 @@ import (
 	"github.com/zhizhishu/octopus/internal/server/router"
 )
 
-func init() {
+func registerRedteamLabRoutes() {
 	router.NewGroupRouter("/api/v1/redteam-lab").
 		Use(middleware.Auth()).
 		Use(middleware.AdminOnly()).

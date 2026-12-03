@@ -19,7 +19,7 @@ import (
 	"github.com/zhizhishu/octopus/internal/server/router"
 )
 
-func init() {
+func registerModelRoutes() {
 	router.NewGroupRouter("/api/v1/model").
 		Use(middleware.Auth()).
 		Use(middleware.AdminOnly()).

@@ -13,7 +13,7 @@ import (
 
 var promptRuleService = promptrule.New()
 
-func init() {
+func registerPromptRuleRoutes() {
 	router.NewGroupRouter("/api/v1/prompt-rule").
 		Use(middleware.Auth()).
 		Use(middleware.AdminOnly()).

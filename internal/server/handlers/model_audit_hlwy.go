@@ -33,7 +33,7 @@ const (
 	hlwyRequestBodyLimit = 1 << 20
 )
 
-func init() {
+func registerModelAuditHlwyRoutes() {
 	router.NewGroupRouter("/api/v1/model-audit").
 		Use(middleware.Auth()).
 		Use(middleware.AdminOnly()).

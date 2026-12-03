@@ -46,7 +46,7 @@ func requireAdminLogin(c *gin.Context) bool {
 	return false
 }
 
-func init() {
+func registerSettingRoutes() {
 	router.NewGroupRouter("/api/v1/setting").
 		Use(middleware.Auth()).
 		Use(middleware.AdminOnly()).

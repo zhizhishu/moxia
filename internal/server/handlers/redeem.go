@@ -4,15 +4,15 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/gin-gonic/gin"
 	"github.com/zhizhishu/octopus/internal/model"
 	"github.com/zhizhishu/octopus/internal/op"
 	"github.com/zhizhishu/octopus/internal/server/middleware"
 	"github.com/zhizhishu/octopus/internal/server/resp"
 	"github.com/zhizhishu/octopus/internal/server/router"
-	"github.com/gin-gonic/gin"
 )
 
-func init() {
+func registerRedeemRoutes() {
 	router.NewGroupRouter("/api/v1/redeem").
 		Use(middleware.Auth()).
 		Use(middleware.RequireJSON()).

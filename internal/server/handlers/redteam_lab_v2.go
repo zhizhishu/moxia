@@ -14,7 +14,7 @@ import (
 
 // V2 deliberately exposes no arbitrary HTTP target or remote attacker provider.
 // The only target sender remains the existing (CLI shape preserving) ProbeSender.
-func init() {
+func registerRedteamLabV2Routes() {
 	router.NewGroupRouter("/api/v1/redteam-lab/v2").
 		Use(middleware.Auth()).
 		Use(middleware.AdminOnly()).

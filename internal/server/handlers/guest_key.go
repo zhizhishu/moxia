@@ -18,7 +18,7 @@ import (
 //   - AdminOnly() 挡掉普通用户的登录态（403）。
 //
 // op 层每个函数再判一次管理员，不靠路由一层。
-func init() {
+func registerGuestKeyRoutes() {
 	router.NewGroupRouter("/api/v1/guestkey").
 		Use(middleware.Auth()).
 		Use(middleware.AdminOnly()).

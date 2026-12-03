@@ -13,7 +13,7 @@ import (
 	"github.com/zhizhishu/octopus/internal/server/router"
 )
 
-func init() {
+func registerUsageReportRoutes() {
 	router.NewGroupRouter("/api/v1/stats").Use(middleware.Auth()).AddRoute(router.NewRoute("/usage-report", http.MethodGet).Handle(getUsageReport)).AddRoute(router.NewRoute("/usage-report.csv", http.MethodGet).Handle(getUsageReport))
 }
 

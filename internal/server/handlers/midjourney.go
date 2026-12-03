@@ -18,7 +18,7 @@ import (
 //   - POST /mj/notify：new-api 自己也注释掉了（relay-router.go:238）。
 //   - /:mode/mj/*（relay-router.go:182 的 relay/fast|relax|turbo 前缀）：只是把同一组
 //     路由再挂一遍、按前缀改上游速度模式，依赖 new-api 的渠道级模式开关，octopus 没有对应设置。
-func init() {
+func registerMidjourneyRoutes() {
 	submit := func(mode string) gin.HandlerFunc {
 		return func(c *gin.Context) { relay.MidjourneySubmitHandler(c, mode) }
 	}

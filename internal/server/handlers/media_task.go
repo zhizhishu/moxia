@@ -24,7 +24,7 @@ import (
 // 为什么不分开两个接口让前端拼：混合类型下两边各自分页，合并后的页码永远对不上；
 // 合并必须发生在 SQL 层（见 op/media_task.go）。
 
-func init() {
+func registerMediaTaskRoutes() {
 	router.NewGroupRouter("/api/v1/media-task").
 		Use(middleware.Auth()).
 		AddRoute(

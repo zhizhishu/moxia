@@ -32,6 +32,7 @@ func TestVideosRoutesBlockChatOnlyKey(t *testing.T) {
 	})
 
 	engine := gin.New()
+	RegisterRoutes()
 	if err := router.RegisterAll(engine); err != nil {
 		t.Fatalf("register routes: %v", err)
 	}

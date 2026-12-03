@@ -19,7 +19,7 @@ import (
 
 // 鹈鹕测试的管理员 HTTP 接口；串行执行体由 jobs/creative_audit 管理。
 
-func init() {
+func registerModelAuditCreativeRoutes() {
 	router.NewGroupRouter("/api/v1/model-audit/creative").
 		Use(middleware.Auth()).
 		Use(middleware.AdminOnly()).

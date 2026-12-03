@@ -16,12 +16,12 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/zhizhishu/octopus/internal/db"
-	"github.com/zhizhishu/octopus/internal/modeltest"
-	"github.com/zhizhishu/octopus/internal/relay/balancer"
 	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/octopus/internal/modeltest"
 	"github.com/zhizhishu/octopus/internal/modelverify"
 	"github.com/zhizhishu/octopus/internal/modelverify/numberdist"
 	"github.com/zhizhishu/octopus/internal/op"
+	"github.com/zhizhishu/octopus/internal/relay/balancer"
 	"github.com/zhizhishu/octopus/internal/server/router"
 )
 
@@ -123,6 +123,7 @@ func TestHlwyRoutesRequireAuth(t *testing.T) {
 	}
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
+	RegisterRoutes()
 	if err := router.RegisterAll(engine); err != nil {
 		t.Fatalf("register routes: %v", err)
 	}
@@ -178,7 +179,6 @@ func TestHlwyRoutesRequireAuth(t *testing.T) {
 func TestHlwyEnqueueStrictDTO(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	r := hlwyRoutes()
-
 	cases := []struct {
 		name string
 		body any

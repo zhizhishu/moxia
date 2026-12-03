@@ -30,6 +30,7 @@ func TestPolicyReplayAdminRelease(t *testing.T) {
 	key := createGeminiModelsAPIKey(t, ctx, user)
 	adminJWT, userJWT := dashJWT(t, admin), dashJWT(t, user)
 	engine := gin.New()
+	RegisterRoutes()
 	if err := router.RegisterAll(engine); err != nil {
 		t.Fatalf("register routes: %v", err)
 	}

@@ -25,6 +25,7 @@ func TestStatsRoutesRequireAuth(t *testing.T) {
 	// 第二个 engine 拿到 0 条路由、所有路径 404 —— 同包 codex_routes_test.go
 	// 也调它，谁先跑谁拿到路由，后跑的测试断言什么都与真实行为无关。
 	// 该副作用已修（路由描述表不该被消费掉），这里直接建 engine。
+	RegisterRoutes()
 	if err := router.RegisterAll(engine); err != nil {
 		t.Fatalf("register routes: %v", err)
 	}

@@ -19,6 +19,7 @@ import (
 func TestBatchImageRoutesAreRegisteredExactly(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
+	RegisterRoutes()
 	if err := router.RegisterAll(engine); err != nil {
 		t.Fatalf("register routes: %v", err)
 	}
@@ -110,6 +111,7 @@ func TestBatchImageModelsIsNotSwallowedByIDParam(t *testing.T) {
 func TestBatchImageRoutesRequireAPIKey(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
+	RegisterRoutes()
 	if err := router.RegisterAll(engine); err != nil {
 		t.Fatalf("register routes: %v", err)
 	}

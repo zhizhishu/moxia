@@ -13,7 +13,7 @@ import (
 	"github.com/zhizhishu/octopus/internal/server/router"
 )
 
-func init() {
+func registerFingerprintProfileRoutes() {
 	router.NewGroupRouter("/api/v1/fingerprint-profile").
 		Use(middleware.Auth()).
 		Use(middleware.AdminOnly()).

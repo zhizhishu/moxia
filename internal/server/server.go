@@ -9,7 +9,7 @@ import (
 	"github.com/zhizhishu/octopus/internal/conf"
 	"github.com/zhizhishu/octopus/internal/mcpserver"
 	"github.com/zhizhishu/octopus/internal/relay/bodycache"
-	_ "github.com/zhizhishu/octopus/internal/server/handlers"
+	"github.com/zhizhishu/octopus/internal/server/handlers"
 	"github.com/zhizhishu/octopus/internal/server/middleware"
 	"github.com/zhizhishu/octopus/internal/server/resp"
 	"github.com/zhizhishu/octopus/internal/server/router"
@@ -57,7 +57,10 @@ func Start() error {
 	r.Use(middleware.Cors())
 	r.Use(middleware.StaticEmbed("/", static.StaticFS))
 
-	router.RegisterAll(r)
+	handlers.RegisterRoutes()
+	if err := router.RegisterAll(r); err != nil {
+		return fmt.Errorf("register routes: %w", err)
+	}
 	mcpHandler := gin.WrapH(mcpserver.NewHandler(r))
 	r.Any("/mcp", mcpHandler)
 	r.Any("/mcp/sse", mcpHandler)

@@ -52,6 +52,7 @@ func TestAPIKeyBatchUsageModelsRoutes(t *testing.T) {
 	kb := mkKey(bob, "b")
 
 	engine := gin.New()
+	RegisterRoutes()
 	if err := router.RegisterAll(engine); err != nil {
 		t.Fatalf("register: %v", err)
 	}

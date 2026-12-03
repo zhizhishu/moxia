@@ -20,7 +20,7 @@ const (
 	videoTaskMaxPageSize     = 100
 )
 
-func init() {
+func registerVideoTaskRoutes() {
 	// 只读接口，挂在用户鉴权（JWT / 管理 token）之下。
 	// 为什么不是 APIKeyAuth：这是给浏览器里的日志页用的列表，
 	// 前端带的是登录态 JWT，没有 sk- key；而任务的归属用户与发起它的 key

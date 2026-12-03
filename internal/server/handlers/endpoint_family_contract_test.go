@@ -30,6 +30,7 @@ import (
 func TestEveryRegisteredRelayRouteHasAnEndpointFamily(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
+	RegisterRoutes()
 	if err := router.RegisterAll(engine); err != nil {
 		t.Fatalf("RegisterAll: %v", err)
 	}

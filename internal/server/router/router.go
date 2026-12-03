@@ -71,6 +71,14 @@ func (r *Route) Use(middlewares ...gin.HandlerFunc) *Route {
 
 // Validate checks if the route is valid
 func (r *Route) Validate() error {
+	if r == nil {
+		return fmt.Errorf("route must not be nil")
+	}
+	switch r.Method {
+	case http.MethodGet, http.MethodPost, http.MethodPut, http.MethodDelete, http.MethodHead, http.MethodOptions, http.MethodPatch:
+	default:
+		return fmt.Errorf("unsupported route method %q", r.Method)
+	}
 	if len(r.Handlers) == 0 {
 		return fmt.Errorf("route must have at least one handler")
 	}
@@ -86,16 +94,27 @@ func GetRouterCount() int {
 	return count
 }
 
-// RegisterAll registers all globally registered route groups to the Gin engine
-func RegisterAll(engine *gin.Engine) error {
+// Validate checks the entire registry without modifying any Gin engine.
+func Validate() error {
 	for _, router := range registeredRouters {
-		// Validate all routes in the group first
+		if router == nil {
+			return fmt.Errorf("route group must not be nil")
+		}
 		for _, route := range router.Routes {
 			if err := route.Validate(); err != nil {
 				return fmt.Errorf("invalid route in group %s: %w", router.Path, err)
 			}
 		}
+	}
+	return nil
+}
 
+// RegisterAll registers all globally registered route groups to the Gin engine.
+func RegisterAll(engine *gin.Engine) error {
+	if err := Validate(); err != nil {
+		return err
+	}
+	for _, router := range registeredRouters {
 		// Create the route group
 		group := engine.Group(router.Path, router.Middlewares...)
 
@@ -115,7 +134,7 @@ func RegisterAll(engine *gin.Engine) error {
 	//   - 同进程第二个 engine 拿到 0 条路由，所有路径 404；
 	//   - 单元测试里谁先跑谁拿到路由，后跑的测试无论断言什么都与真实行为无关
 	//     （404 既不是 200 也不是 401，会让鉴权测试"假绿"或"假红"）。
-	// 重复注册到**同一个** engine 由 gin 自己处理（同 path+method 覆盖），
+	// 重复注册到**同一个** engine 由 gin 自己处理（同 path+method 会 panic），
 	// 不需要在这里擦状态。
 	return nil
 }
@@ -132,22 +151,6 @@ func registerRoute(group *gin.RouterGroup, method string, path string, handlers 
 		}
 	}
 
-	switch method {
-	case http.MethodGet:
-		group.GET(path, handlers...)
-	case http.MethodPost:
-		group.POST(path, handlers...)
-	case http.MethodPut:
-		group.PUT(path, handlers...)
-	case http.MethodDelete:
-		group.DELETE(path, handlers...)
-	case http.MethodHead:
-		group.HEAD(path, handlers...)
-	case http.MethodOptions:
-		group.OPTIONS(path, handlers...)
-	case http.MethodPatch:
-		group.PATCH(path, handlers...)
-	default:
-		group.GET(path, handlers...)
-	}
+	// RegisterAll has already validated the exact supported method set.
+	group.Handle(method, path, handlers...)
 }

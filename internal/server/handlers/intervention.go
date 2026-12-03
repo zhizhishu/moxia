@@ -5,15 +5,15 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/gin-gonic/gin"
 	"github.com/zhizhishu/octopus/internal/op"
 	"github.com/zhizhishu/octopus/internal/relay/intervention"
 	"github.com/zhizhishu/octopus/internal/server/middleware"
 	"github.com/zhizhishu/octopus/internal/server/resp"
 	"github.com/zhizhishu/octopus/internal/server/router"
-	"github.com/gin-gonic/gin"
 )
 
-func init() {
+func registerInterventionRoutes() {
 	router.NewGroupRouter("/api/v1/intervention").
 		Use(middleware.Auth()).
 		Use(middleware.AdminOnly()).

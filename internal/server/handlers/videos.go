@@ -19,7 +19,7 @@ import (
 // `:param` 会在路由树里抢同一个位置 —— 轻则某条路径永远匹配不上，重则启动时
 // panic。这里不做"能不能跑起来"的猜测，handlers 包里有一条真起 engine 的测试
 // （videos_media_kind_route_test.go）盯着这张表。
-func init() {
+func registerVideosRoutes() {
 	router.NewGroupRouter("/v1").
 		Use(middleware.APIKeyAuth()).
 		AddRoute(

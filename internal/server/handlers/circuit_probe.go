@@ -15,7 +15,7 @@ import (
 // Production HTTP and manager share the jobs-owned default instance.
 var circuitProbeService = circuit_probe.DefaultService()
 
-func init() {
+func registerCircuitProbeRoutes() {
 	router.NewGroupRouter("/api/v1/channel").
 		Use(middleware.Auth()).
 		Use(middleware.AdminOnly()).
