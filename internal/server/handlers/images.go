@@ -18,7 +18,7 @@ import (
 //	永远匹配不上的经典来源（videos 那边就栽过，见 videos.go 的同段注释）。
 //	所以这里把更长的字面量路径排在前面，并由 handlers 包里真起 engine 的
 //	images_async_route_test.go 盯着这张表。
-func init() {
+func registerImagesRoutes() {
 	router.NewGroupRouter("/v1/images").
 		Use(middleware.APIKeyAuth()).
 		// 异步：字面量更长的先注册。

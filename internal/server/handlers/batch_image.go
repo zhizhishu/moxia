@@ -72,7 +72,7 @@ func batchImageSettings(ctx context.Context) batchimage.Settings {
 //
 // 这个顺序由 batch_image_routes_test.go 用一个真 gin 引擎盯着——顺序错了那条测试
 // 会以"models 被当成批号"的形式失败，而不是等线上 404。
-func init() {
+func registerBatchImageRoutes() {
 	router.NewGroupRouter("/v1").
 		Use(middleware.APIKeyAuth()).
 		AddRoute(

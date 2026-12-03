@@ -43,6 +43,7 @@ func setupUserAdminEnv(t *testing.T) userAdminEnv {
 	}
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
+	RegisterRoutes()
 	if err := router.RegisterAll(engine); err != nil {
 		t.Fatal(err)
 	}

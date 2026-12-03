@@ -13,7 +13,7 @@ import (
 // router/relay-router.go 的 wsRouter.GET("/realtime")；实现见 relay.GrokRealtimeHandler。
 // 鉴权仍是 APIKeyAuth：Authorization 头，或浏览器写法的 WebSocket 子协议
 // openai-insecure-api-key.<key> / xai-client-secret.<key>（见 middleware.realtimeSubprotocolKey）。
-func init() {
+func registerRealtimeRoutes() {
 	router.NewGroupRouter("/v1").
 		Use(middleware.APIKeyAuth()).
 		AddRoute(

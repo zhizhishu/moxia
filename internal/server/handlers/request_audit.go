@@ -26,7 +26,7 @@ import (
 // 普通用户不该看到别人的正文，所以不给非管理员开任何口子——连"只看自己的"
 // 都不开：key 归属的正文由日志页那条经过脱敏投影的路走。
 
-func init() {
+func registerRequestAuditRoutes() {
 	router.NewGroupRouter("/api/v1/request-audit").
 		Use(middleware.Auth()).
 		Use(middleware.AdminOnly()).

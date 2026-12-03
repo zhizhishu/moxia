@@ -4,13 +4,14 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/server/router"
 	"github.com/gin-gonic/gin"
+	"github.com/zhizhishu/octopus/internal/server/router"
 )
 
 func TestCodexResponsesAliasRoutesRegistered(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
+	RegisterRoutes()
 	if err := router.RegisterAll(engine); err != nil {
 		t.Fatalf("register routes: %v", err)
 	}

@@ -3,15 +3,15 @@ package handlers
 import (
 	"net/http"
 
+	"github.com/gin-gonic/gin"
 	"github.com/zhizhishu/octopus/internal/conf"
 	"github.com/zhizhishu/octopus/internal/server/middleware"
 	"github.com/zhizhishu/octopus/internal/server/resp"
 	"github.com/zhizhishu/octopus/internal/server/router"
 	"github.com/zhizhishu/octopus/internal/update"
-	"github.com/gin-gonic/gin"
 )
 
-func init() {
+func registerUpdateRoutes() {
 	router.NewGroupRouter("/api/v1/update").
 		Use(middleware.Auth()).
 		Use(middleware.AdminOnly()).

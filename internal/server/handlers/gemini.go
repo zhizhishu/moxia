@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/gin-gonic/gin"
+	"github.com/samber/lo"
 	"github.com/zhizhishu/octopus/internal/op"
 	"github.com/zhizhishu/octopus/internal/relay"
 	"github.com/zhizhishu/octopus/internal/server/middleware"
@@ -11,11 +13,9 @@ import (
 	"github.com/zhizhishu/octopus/internal/server/router"
 	"github.com/zhizhishu/octopus/internal/transformer/inbound"
 	geminiInbound "github.com/zhizhishu/octopus/internal/transformer/inbound/gemini"
-	"github.com/gin-gonic/gin"
-	"github.com/samber/lo"
 )
 
-func init() {
+func registerGeminiRoutes() {
 	router.NewGroupRouter("/v1beta").
 		Use(middleware.APIKeyAuth()).
 		Use(middleware.RequireJSON()).

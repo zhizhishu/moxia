@@ -23,7 +23,7 @@ import (
 	"github.com/zhizhishu/octopus/internal/utils/safe"
 )
 
-func init() {
+func registerChannelRoutes() {
 	router.NewGroupRouter("/api/v1/channel").
 		Use(middleware.Auth()).
 		Use(middleware.AdminOnly()).

@@ -9,7 +9,7 @@ import (
 	"github.com/zhizhishu/octopus/internal/server/router"
 )
 
-func init() {
+func registerRawProtocolRoutes() {
 	router.NewGroupRouter("/v1").
 		Use(middleware.APIKeyAuth()).
 		AddRoute(

@@ -14,7 +14,7 @@ import (
 
 // 「真实出站请求体」里另存的原图。可见范围与那一栏正文一致：只给管理员
 // （非管理员连正文都拿不到，见 op.RelayLogRedact）。
-func init() {
+func registerLogImageRoutes() {
 	router.NewGroupRouter("/api/v1/log").
 		Use(middleware.Auth()).
 		Use(middleware.AdminOnly()).

@@ -15,7 +15,7 @@ import (
 	"github.com/zhizhishu/octopus/internal/server/router"
 )
 
-func init() {
+func registerApikeyRoutes() {
 	router.NewGroupRouter("/api/v1/apikey").
 		Use(middleware.Auth()).
 		Use(middleware.RequireJSON()).

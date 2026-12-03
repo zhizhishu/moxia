@@ -24,6 +24,7 @@ import (
 func promptRuleRouter() *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
+	RegisterRoutes()
 	if err := router.RegisterAll(engine); err != nil {
 		engine.POST("/__register_failed", func(c *gin.Context) {})
 	}

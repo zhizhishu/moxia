@@ -123,6 +123,7 @@ func setupDashFixture(t *testing.T) dashFixture {
 	}
 
 	f.engine = gin.New()
+	RegisterRoutes()
 	if err := router.RegisterAll(f.engine); err != nil {
 		t.Fatalf("register routes: %v", err)
 	}

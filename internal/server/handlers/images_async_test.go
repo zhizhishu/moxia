@@ -73,8 +73,8 @@ func setupImageAsyncEnv(t *testing.T, enabled bool) *imageAsyncEnv {
 	t.Cleanup(func() {
 		_ = op.SettingSetString(model.SettingKeyAsyncImageEnabled, "false")
 	})
-
 	engine := gin.New()
+	RegisterRoutes()
 	if err := router.RegisterAll(engine); err != nil {
 		t.Fatalf("register routes: %v", err)
 	}
@@ -457,10 +457,10 @@ func mustHandlerUser(t *testing.T, userID int) model.User {
 func TestImageAsyncRoutesRegistered(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
+	RegisterRoutes()
 	if err := router.RegisterAll(engine); err != nil {
 		t.Fatalf("register routes: %v", err)
 	}
-
 	registered := make(map[string]string, len(engine.Routes()))
 	for _, route := range engine.Routes() {
 		registered[route.Method+" "+route.Path] = route.Handler

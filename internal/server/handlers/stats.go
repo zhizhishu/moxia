@@ -13,7 +13,7 @@ import (
 	"github.com/zhizhishu/octopus/internal/server/router"
 )
 
-func init() {
+func registerStatsRoutes() {
 	// 🔴 这一组必须挂 Auth()。
 	//
 	// 同文件下面的 /apikey 挂了 Auth，/user-rank、/cache-diagnostics 更挂了

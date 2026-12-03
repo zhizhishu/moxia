@@ -3,12 +3,12 @@ package handlers
 import (
 	"net/http"
 
+	"github.com/gin-gonic/gin"
 	"github.com/zhizhishu/octopus/internal/model"
 	"github.com/zhizhishu/octopus/internal/redact"
 	"github.com/zhizhishu/octopus/internal/server/middleware"
 	"github.com/zhizhishu/octopus/internal/server/resp"
 	"github.com/zhizhishu/octopus/internal/server/router"
-	"github.com/gin-gonic/gin"
 )
 
 // Credential-redaction admin endpoints. The test endpoint lets the operator
@@ -26,7 +26,7 @@ type redactTestResponse struct {
 	Count    int    `json:"count"`
 }
 
-func init() {
+func registerRedactRoutes() {
 	router.NewGroupRouter("/api/v1/redact").
 		Use(middleware.Auth()).
 		Use(middleware.AdminOnly()).

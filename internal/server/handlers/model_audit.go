@@ -29,7 +29,7 @@ const (
 	auditMaxTimeoutSeconds     = adminaudit.MaxTimeoutSeconds
 )
 
-func init() {
+func registerModelAuditRoutes() {
 	router.NewGroupRouter("/api/v1/model-audit").
 		Use(middleware.Auth()).
 		Use(middleware.AdminOnly()).

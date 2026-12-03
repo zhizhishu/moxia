@@ -18,7 +18,7 @@ import (
 	"github.com/zhizhishu/octopus/internal/server/router"
 )
 
-func init() {
+func registerUserRoutes() {
 	router.NewGroupRouter("/api/v1/user").
 		AddRoute(
 			router.NewRoute("/registration-options", http.MethodGet).

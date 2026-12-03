@@ -14,7 +14,7 @@ import (
 	"github.com/zhizhishu/octopus/internal/server/router"
 )
 
-func init() {
+func registerUserQuotaRoutes() {
 	router.NewGroupRouter("/api/v1/user-limits").
 		Use(middleware.Auth()).
 		AddRoute(router.NewRoute("/current", http.MethodGet).Handle(currentUserLimits))

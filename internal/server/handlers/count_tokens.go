@@ -3,15 +3,15 @@ package handlers
 import (
 	"net/http"
 
+	"github.com/gin-gonic/gin"
 	"github.com/zhizhishu/octopus/internal/server/middleware"
 	"github.com/zhizhishu/octopus/internal/server/resp"
 	"github.com/zhizhishu/octopus/internal/server/router"
 	anthropic "github.com/zhizhishu/octopus/internal/transformer/inbound/anthropic"
 	"github.com/zhizhishu/octopus/internal/utils/tokenizer"
-	"github.com/gin-gonic/gin"
 )
 
-func init() {
+func registerCountTokensRoutes() {
 	router.NewGroupRouter("/v1").
 		Use(middleware.APIKeyAuth()).
 		Use(middleware.RequireJSON()).

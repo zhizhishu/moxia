@@ -117,6 +117,7 @@ func TestSystemoneEndpointIsReachableThroughRealMiddleware(t *testing.T) {
 func TestSystemoneRouteSurvivesFullRegistration(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
+	RegisterRoutes()
 	if err := router.RegisterAll(engine); err != nil {
 		t.Fatalf("register routes: %v", err)
 	}

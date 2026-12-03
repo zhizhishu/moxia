@@ -17,7 +17,7 @@ import (
 //	GET  /v1/video/generations/:task_id new-api 视频查询（{"code":"success","data":…}）
 //
 // 提交委托给原生处理器，计费、日志、路由、重试都在那条路径上；见 relay/tasks.go。
-func init() {
+func registerTasksRoutes() {
 	router.NewGroupRouter("/v1").
 		Use(middleware.APIKeyAuth()).
 		AddRoute(router.NewRoute("/tasks", http.MethodGet).Handle(relay.TaskListHandler)).

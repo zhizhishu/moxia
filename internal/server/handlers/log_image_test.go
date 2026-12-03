@@ -23,6 +23,7 @@ func newLogImageEngine(t *testing.T) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
 	// 走真实注册的路由与中间件链（Auth + AdminOnly），不绕过鉴权。
+	RegisterRoutes()
 	if err := router.RegisterAll(engine); err != nil {
 		t.Fatalf("register routes: %v", err)
 	}

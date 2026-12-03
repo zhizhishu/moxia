@@ -12,7 +12,7 @@ import (
 
 var newAPIMigrationJobs = migration.New()
 
-func init() {
+func registerMigrationRoutes() {
 	router.NewGroupRouter("/api/v1/migration/newapi").
 		Use(middleware.Auth()).
 		Use(middleware.AdminOnly()).

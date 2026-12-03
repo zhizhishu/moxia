@@ -22,6 +22,7 @@ func TestVideoMediaKindRoutesRegistered(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
 	// 注册阶段就 panic 的路由树会直接把这条用例炸掉——这正是它要守的东西。
+	RegisterRoutes()
 	if err := router.RegisterAll(engine); err != nil {
 		t.Fatalf("register routes: %v", err)
 	}
@@ -30,7 +31,6 @@ func TestVideoMediaKindRoutesRegistered(t *testing.T) {
 	for _, route := range engine.Routes() {
 		registered[route.Method+" "+route.Path] = route.Handler
 	}
-
 
 	// kind 子路径的创建入口必须是「带 kind 的那一层」，不能退回裸 createVideo：
 	// 后者会把 kind 记成空串，轮询于是回到 /v1/videos/{id}，上游 404。
@@ -79,6 +79,7 @@ func TestVideoMediaKindRoutesMatch(t *testing.T) {
 	videoKey := createVideosFamilyAPIKey(t, ctx, user, "video family", "sk-octopus-video-media-kind", nil)
 
 	engine := gin.New()
+	RegisterRoutes()
 	if err := router.RegisterAll(engine); err != nil {
 		t.Fatalf("register routes: %v", err)
 	}

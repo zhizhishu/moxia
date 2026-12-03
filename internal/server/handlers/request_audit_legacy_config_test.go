@@ -86,6 +86,7 @@ func TestRequestAuditLegacyConfigUpgrade(t *testing.T) {
 	}
 
 	engine := gin.New()
+	RegisterRoutes()
 	if err := router.RegisterAll(engine); err != nil {
 		t.Fatal(err)
 	}

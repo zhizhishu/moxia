@@ -14,7 +14,7 @@ import (
 	"github.com/zhizhishu/octopus/internal/server/router"
 )
 
-func init() {
+func registerAccessPlanRoutes() {
 	router.NewGroupRouter("/api/v1/access-plan").
 		Use(middleware.Auth()).
 		Use(middleware.AdminOnly()).

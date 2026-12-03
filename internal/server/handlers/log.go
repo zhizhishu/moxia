@@ -22,7 +22,7 @@ import (
 const relayLogStreamHeartbeatInterval = 15 * time.Second
 const relayLogStreamReplayLimit = 200
 
-func init() {
+func registerLogRoutes() {
 	router.NewGroupRouter("/api/v1/log").
 		Use(middleware.Auth()).
 		AddRoute(

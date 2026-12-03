@@ -18,7 +18,7 @@ import (
 //
 // 删除只删已经停下的任务：排队中/在跑的、以及已取消但还有一行在收尾的，
 // 一律跳过并告诉前端是哪几条（见 op.ModelAuditJobsDelete）。
-func init() {
+func registerModelAuditRecordsRoutes() {
 	router.NewGroupRouter("/api/v1/model-audit").
 		Use(middleware.Auth()).
 		Use(middleware.AdminOnly()).

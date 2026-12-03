@@ -22,7 +22,7 @@ import (
 	"github.com/zhizhishu/octopus/internal/op"
 	"github.com/zhizhishu/octopus/internal/price"
 	"github.com/zhizhishu/octopus/internal/server/auth"
-	_ "github.com/zhizhishu/octopus/internal/server/handlers"
+	"github.com/zhizhishu/octopus/internal/server/handlers"
 	"github.com/zhizhishu/octopus/internal/server/middleware"
 	"github.com/zhizhishu/octopus/internal/server/router"
 	"github.com/zhizhishu/octopus/internal/transformer/outbound"
@@ -111,6 +111,7 @@ func setup(t *testing.T) *environment {
 	}
 	e.engine = gin.New()
 	e.engine.Use(middleware.Cors(), middleware.StaticEmbed("/", fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("fake static homepage")}, "mcp": &fstest.MapFile{Data: []byte("must not serve this file")}}))
+	handlers.RegisterRoutes()
 	if err := router.RegisterAll(e.engine); err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +122,6 @@ func setup(t *testing.T) *environment {
 	t.Cleanup(e.server.Close)
 	return e
 }
-
 func set(t *testing.T, key model.SettingKey, value string) {
 	t.Helper()
 	if err := op.SettingSetString(key, value); err != nil {
