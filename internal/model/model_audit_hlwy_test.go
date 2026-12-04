@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/modelverify/numberdist"
+	"github.com/zhizhishu/moxia/internal/modelverify/numberdist"
 )
 
 // hlwyTestNumbers 生成确定性的伪随机数字序列（避免用例之间漂移）。

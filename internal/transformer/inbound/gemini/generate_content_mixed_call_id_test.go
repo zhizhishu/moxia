@@ -3,7 +3,7 @@ package gemini
 import (
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/transformer/model"
 )
 
 // Parallel Gemini functions may have the same name. A mixed old/new client

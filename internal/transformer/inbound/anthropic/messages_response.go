@@ -7,8 +7,8 @@ import (
 	"strings"
 
 	"github.com/samber/lo"
-	"github.com/zhizhishu/octopus/internal/transformer/model"
-	"github.com/zhizhishu/octopus/internal/utils/xurl"
+	"github.com/zhizhishu/moxia/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/utils/xurl"
 )
 
 func (i *MessagesInbound) TransformResponse(ctx context.Context, response *model.InternalLLMResponse) ([]byte, error) {

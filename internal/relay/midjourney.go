@@ -15,15 +15,15 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/zhizhishu/octopus/internal/helper"
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/relay/balancer"
-	"github.com/zhizhishu/octopus/internal/relay/bodycache"
-	"github.com/zhizhishu/octopus/internal/server/middleware"
-	"github.com/zhizhishu/octopus/internal/transformer/outbound"
-	"github.com/zhizhishu/octopus/internal/utils/log"
-	"github.com/zhizhishu/octopus/internal/utils/xurl"
+	"github.com/zhizhishu/moxia/internal/helper"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/relay/balancer"
+	"github.com/zhizhishu/moxia/internal/relay/bodycache"
+	"github.com/zhizhishu/moxia/internal/server/middleware"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound"
+	"github.com/zhizhishu/moxia/internal/utils/log"
+	"github.com/zhizhishu/moxia/internal/utils/xurl"
 )
 
 // Midjourney（midjourney-proxy 协议）中转。

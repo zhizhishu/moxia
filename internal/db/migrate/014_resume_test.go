@@ -3,7 +3,7 @@ package migrate
 import (
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/moxia/internal/model"
 )
 
 // 回填必须能断点续跑, 而且已经走过的前缀不再重扫。

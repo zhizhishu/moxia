@@ -6,9 +6,9 @@ import (
 	"net/http"
 	"strings"
 
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/transformer/inbound"
-	"github.com/zhizhishu/octopus/internal/transformer/model"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/transformer/inbound"
+	"github.com/zhizhishu/moxia/internal/transformer/model"
 )
 
 // ProbeOutboundShape 是检测侧唯一能影响出站形状的输入，只装探针本来就有的东西：自带

@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/transformer/inbound"
-	"github.com/zhizhishu/octopus/internal/transformer/outbound"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/transformer/inbound"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound"
 	"github.com/gin-gonic/gin"
 )
 
@@ -271,8 +271,8 @@ func TestAnthropicStreamFallsBackToNonStreamUpstream(t *testing.T) {
 	if calls != 2 {
 		t.Fatalf("expected stream request plus non-stream fallback, got %d calls", calls)
 	}
-	if rec.Header().Get("X-Octopus-Stream-Fallback") != "non-stream-upstream" {
-		t.Fatalf("expected fallback header, got %q", rec.Header().Get("X-Octopus-Stream-Fallback"))
+	if rec.Header().Get("X-Moxia-Stream-Fallback") != "non-stream-upstream" {
+		t.Fatalf("expected fallback header, got %q", rec.Header().Get("X-Moxia-Stream-Fallback"))
 	}
 	body := rec.Body.String()
 	for _, want := range []string{"message_start", `"text":"OK"`, "message_stop"} {
@@ -485,7 +485,7 @@ data: {"type":"message_stop"}
 	if calls != 1 {
 		t.Fatalf("expected one stream upstream call, got %d", calls)
 	}
-	if got := rec.Header().Get("X-Octopus-Stream-Fallback"); got != "" {
+	if got := rec.Header().Get("X-Moxia-Stream-Fallback"); got != "" {
 		t.Fatalf("did not expect fallback header, got %q", got)
 	}
 	if body := rec.Body.String(); !strings.Contains(body, `"text":"OK"`) || strings.Contains(body, "Service Unavailable") {
@@ -1346,7 +1346,7 @@ data: {"type":"message_start","message":{"id":"msg_timeout","type":"message","ro
 	if rec.Code != http.StatusGatewayTimeout {
 		t.Fatalf("expected 504 gateway timeout for silent-after-opener upstream, got %d body %s", rec.Code, rec.Body.String())
 	}
-	if !strings.Contains(rec.Body.String(), "octopus_upstream_stream_timeout") {
+	if !strings.Contains(rec.Body.String(), "moxia_upstream_stream_timeout") {
 		t.Fatalf("expected stream-timeout error code, got %s", rec.Body.String())
 	}
 	if strings.Contains(rec.Body.String(), "message_start") {

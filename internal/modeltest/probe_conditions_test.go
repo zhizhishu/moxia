@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/modelverify/numberdist"
+	"github.com/zhizhishu/moxia/internal/modelverify/numberdist"
 )
 
 func newProbeReq(t *testing.T, body string) *http.Request {

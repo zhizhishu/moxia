@@ -20,9 +20,9 @@ import (
 	"sync"
 	"time"
 
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/relay/balancer"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/relay/balancer"
 )
 
 // debugRecorder 在一次请求内共享（竞速的每个 racer 拿到的是 metrics 副本，

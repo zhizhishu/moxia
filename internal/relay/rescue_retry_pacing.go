@@ -4,7 +4,7 @@ import (
 	"errors"
 	"time"
 
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
 )
 
 // Pacing for the automatic-rescue rounds.

@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	"github.com/zhizhishu/octopus/internal/server/router"
+	"github.com/zhizhishu/moxia/internal/server/router"
 )
 
 // 这六个统计接口曾经**没有任何鉴权中间件**：server.go 里没有全局鉴权，

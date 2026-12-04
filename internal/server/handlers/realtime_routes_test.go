@@ -9,10 +9,10 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/server/middleware"
-	"github.com/zhizhishu/octopus/internal/server/router"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/server/middleware"
+	"github.com/zhizhishu/moxia/internal/server/router"
 )
 
 // /v1/realtime 走真实注册的路由 + 真实 APIKeyAuth：

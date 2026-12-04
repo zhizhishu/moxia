@@ -4,8 +4,8 @@ import (
 	"context"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/db"
-	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/moxia/internal/db"
+	"github.com/zhizhishu/moxia/internal/model"
 )
 
 // 拦截记录的分层保留（next-1129b 第 4 件，方案 A，用户 11-29 拍板）。

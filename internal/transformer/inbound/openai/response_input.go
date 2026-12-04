@@ -7,7 +7,7 @@ import (
 
 	"github.com/samber/lo"
 
-	"github.com/zhizhishu/octopus/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/transformer/model"
 )
 
 func convertItemToMessage(item *ResponsesItem) (*model.Message, error) {

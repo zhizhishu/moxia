@@ -7,8 +7,8 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
 )
 
 // 访客 Key 过了 APIKeyAuth 之后：计费 / 日志口径不变（user_id = 管理员、api_key_id = 访客 Key、

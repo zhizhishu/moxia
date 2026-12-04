@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	"github.com/zhizhishu/octopus/internal/modelverify/behavior"
+	"github.com/zhizhishu/moxia/internal/modelverify/behavior"
 )
 
 func setupModelAuditRouter() *gin.Engine {

@@ -13,9 +13,9 @@ import (
 	"context"
 	"sync"
 
-	"github.com/zhizhishu/octopus/internal/db"
-	"github.com/zhizhishu/octopus/internal/db/migrate"
-	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/moxia/internal/db"
+	"github.com/zhizhishu/moxia/internal/db/migrate"
+	"github.com/zhizhishu/moxia/internal/model"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )

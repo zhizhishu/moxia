@@ -10,8 +10,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/snapshot"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/snapshot"
 	"golang.org/x/net/proxy"
 )
 

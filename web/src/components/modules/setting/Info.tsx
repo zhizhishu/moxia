@@ -7,7 +7,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useBuildInfo, useFutureLatestInfo, useLatestInfo, useNowVersion, useUpdateCore } from '@/api/endpoints/update';
 import { Button } from '@/components/ui/button';
 import { toast } from '@/components/common/Toast';
-import { isOctopusCacheName, isFontCacheName, SW_MESSAGE_TYPE } from '@/lib/sw';
+import { cachesToDeleteOnClear, ownedServiceWorkerRegistrations, SW_MESSAGE_TYPE } from '@/lib/sw';
 
 function compactValue(value?: string) {
     if (!value || value === 'unknown') return '';
@@ -58,19 +58,15 @@ export function SettingInfo() {
         if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
             navigator.serviceWorker.controller.postMessage({ type: SW_MESSAGE_TYPE.CLEAR_CACHE });
         }
-        // 同时也从主线程清理（双保险），但保留字体缓存
+        // 同时也从主线程清理（双保险）：只清自己的缓存，新旧字体缓存都保留。
         if ('caches' in window) {
             const names = await caches.keys();
-            await Promise.all(
-                names
-                    .filter((name) => isOctopusCacheName(name) && !isFontCacheName(name))
-                    .map((name) => caches.delete(name))
-            );
+            await Promise.all(cachesToDeleteOnClear(names).map((name) => caches.delete(name)));
         }
-        // 注销当前 SW，下次加载会重新注册
+        // 只注销我们自己的 SW（/sw.js），同源其它应用的注册一律不碰；下次加载会重新注册。
         if ('serviceWorker' in navigator) {
             const registrations = await navigator.serviceWorker.getRegistrations();
-            await Promise.all(registrations.map((reg) => reg.unregister()));
+            await Promise.all(ownedServiceWorkerRegistrations(registrations, window.location.origin).map((reg) => reg.unregister()));
         }
         // 强制刷新（跳过缓存）
         window.location.reload();

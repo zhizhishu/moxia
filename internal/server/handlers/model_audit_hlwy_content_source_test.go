@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/modelverify"
-	"github.com/zhizhishu/octopus/internal/op"
+	"github.com/zhizhishu/moxia/internal/modelverify"
+	"github.com/zhizhishu/moxia/internal/op"
 )
 
 // hlwy 问的是「1..355 取第一个整数」，参考项目（hlwy-ai-checker）只读正文。

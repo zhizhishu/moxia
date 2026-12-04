@@ -5,9 +5,9 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/transformer/outbound"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound"
 )
 
 // fix/channel-success-count：渠道 request_success 每次成功只能 +1。

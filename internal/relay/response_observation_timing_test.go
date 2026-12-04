@@ -10,10 +10,10 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/zhizhishu/octopus/internal/transformer/inbound"
-	openaiInbound "github.com/zhizhishu/octopus/internal/transformer/inbound/openai"
-	m "github.com/zhizhishu/octopus/internal/transformer/model"
-	chatOut "github.com/zhizhishu/octopus/internal/transformer/outbound/openai"
+	"github.com/zhizhishu/moxia/internal/transformer/inbound"
+	openaiInbound "github.com/zhizhishu/moxia/internal/transformer/inbound/openai"
+	m "github.com/zhizhishu/moxia/internal/transformer/model"
+	chatOut "github.com/zhizhishu/moxia/internal/transformer/outbound/openai"
 )
 
 // 首字时间（FirstTokenTime）的归属回归：它是「这一份回复」的观测，而存储是请求级的

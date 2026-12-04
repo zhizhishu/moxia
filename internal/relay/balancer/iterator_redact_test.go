@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/moxia/internal/model"
 )
 
 // TestIteratorSkipAndEndRedactMsgPinnedMode pins that attempt messages written

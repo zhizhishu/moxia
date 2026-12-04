@@ -20,9 +20,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/db"
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/utils/log"
+	"github.com/zhizhishu/moxia/internal/db"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/utils/log"
 )
 
 const emailCodeTTL = 10 * time.Minute
@@ -481,12 +481,12 @@ func sendMail(cfg smtpConfig, to, subject, htmlBody string) error {
 	}
 	fromName := cfg.fromName
 	if fromName == "" {
-		fromName = "Octopus"
+		fromName = model.BrandDisplayName
 	}
 
 	msgIDHost := cfg.host
 	if msgIDHost == "" {
-		msgIDHost = "octopus.local"
+		msgIDHost = "moxia.local"
 	}
 
 	var b strings.Builder
@@ -627,7 +627,7 @@ func SendEmailVerificationCode(email, ip string, isAdmin bool) error {
 	code := generateEmailCode()
 	storeEmailCode(email, code)
 
-	fromName := "Octopus"
+	fromName := model.BrandDisplayName
 	if provider != "http" {
 		if name := strings.TrimSpace(smtpCfg.fromName); name != "" {
 			fromName = name

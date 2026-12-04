@@ -11,9 +11,9 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/zhizhishu/octopus/internal/db"
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
+	"github.com/zhizhishu/moxia/internal/db"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
 )
 
 // 非法的排队配置是调用方的参数错：更新的跨字段校验（QueueSize>0 需要 MaxConcurrent>0）

@@ -11,10 +11,10 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/price"
-	"github.com/zhizhishu/octopus/internal/transformer/outbound"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/price"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound"
 )
 
 // 统一任务接口走真实处理器 + httptest 假上游（视频 / mj-proxy），不碰任何真实上游。

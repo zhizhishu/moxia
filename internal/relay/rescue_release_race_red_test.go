@@ -10,7 +10,7 @@ import (
 // automatic-recovery deadline (R18): once releaseRescueDeadline has run (real
 // content committed to the client), a rescue timer that has already fired must
 // NOT mark rescueFired — otherwise a fully delivered body is later labeled
-// octopus_rescue_timeout by the terminal rescueStopError override (relay.go).
+// moxia_rescue_timeout by the terminal rescueStopError override (relay.go).
 //
 // The callback below mirrors relay.go's hold-block time.AfterFunc callback. The
 // 50ms sleep is a FIXED red-test injection emulating the production callback's
@@ -36,7 +36,7 @@ func TestRescueDeadlineReleaseBeatsLateFire(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 		stood := req.beginRescueFire(rescueFired)
 		if stood {
-			t.Error("beginRescueFire stood after releaseRescueDeadline: a committed body would be labeled octopus_rescue_timeout")
+			t.Error("beginRescueFire stood after releaseRescueDeadline: a committed body would be labeled moxia_rescue_timeout")
 		}
 		close(done)
 	})
@@ -52,6 +52,6 @@ func TestRescueDeadlineReleaseBeatsLateFire(t *testing.T) {
 		t.Fatal("deadline callback did not complete")
 	}
 	if rescueFired.Load() {
-		t.Fatal("late fire marked rescueFired after releaseRescueDeadline: a committed body would be labeled octopus_rescue_timeout")
+		t.Fatal("late fire marked rescueFired after releaseRescueDeadline: a committed body would be labeled moxia_rescue_timeout")
 	}
 }

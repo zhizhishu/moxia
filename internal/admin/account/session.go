@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/utils/log"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/utils/log"
 )
 
 // IssueToken is the session-signing capability, not an HTTP adapter.

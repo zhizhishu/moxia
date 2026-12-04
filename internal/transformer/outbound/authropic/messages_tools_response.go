@@ -6,9 +6,9 @@ import (
 
 	"github.com/samber/lo"
 
-	anthropicModel "github.com/zhizhishu/octopus/internal/transformer/inbound/anthropic"
-	"github.com/zhizhishu/octopus/internal/transformer/model"
-	"github.com/zhizhishu/octopus/internal/utils/log"
+	anthropicModel "github.com/zhizhishu/moxia/internal/transformer/inbound/anthropic"
+	"github.com/zhizhishu/moxia/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/utils/log"
 )
 
 // convertAudioToPlaceholderBlock turns an OpenAI-style input_audio part into a

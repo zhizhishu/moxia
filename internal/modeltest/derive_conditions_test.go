@@ -11,11 +11,11 @@ import (
 	"strings"
 	"testing"
 
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/modelverify"
-	"github.com/zhizhishu/octopus/internal/modelverify/numberdist"
-	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/transformer/outbound"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/modelverify"
+	"github.com/zhizhishu/moxia/internal/modelverify/numberdist"
+	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound"
 )
 
 // fix-1127 第 3 项验收（Hark）：配置推算出的条件必须与真实出站一致。

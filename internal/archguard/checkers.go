@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-const expectedModule = "github.com/zhizhishu/octopus"
+const expectedModule = "github.com/zhizhishu/moxia"
 const sizeLimit = 500
 
 // importEdge identity is the slash-normalized repository-relative source file

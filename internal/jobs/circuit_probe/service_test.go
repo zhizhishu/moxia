@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/relay/balancer"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/relay/balancer"
 )
 
 func TestWakeCoalesces(t *testing.T) {

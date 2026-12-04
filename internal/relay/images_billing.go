@@ -9,10 +9,10 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/price"
-	"github.com/zhizhishu/octopus/internal/relay/bodycache"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/price"
+	"github.com/zhizhishu/moxia/internal/relay/bodycache"
 )
 
 // 生图计费口径（同步 /v1/images/* 与异步 /v1/images/*/async 共用这一份）。

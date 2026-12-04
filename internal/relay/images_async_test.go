@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/transformer/outbound"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound"
 )
 
 // 任务行上的 Endpoint 必须能换算回正确的上游子路径。

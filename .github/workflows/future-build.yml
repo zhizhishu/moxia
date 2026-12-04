@@ -137,7 +137,7 @@ jobs:
         run: |
           mkdir -p build
           go build \
-            -ldflags="-X 'github.com/zhizhishu/octopus/internal/conf.Version=${{ steps.upstream_version.outputs.version }}' -X 'github.com/zhizhishu/octopus/internal/conf.Author=zhizhishu' -X 'github.com/zhizhishu/octopus/internal/conf.Commit=${GITHUB_SHA::7}' -X 'github.com/zhizhishu/octopus/internal/conf.Repo=${FUTURE_REPO}'" \
+            -ldflags="-X 'github.com/zhizhishu/moxia/internal/conf.Version=${{ steps.upstream_version.outputs.version }}' -X 'github.com/zhizhishu/moxia/internal/conf.Author=zhizhishu' -X 'github.com/zhizhishu/moxia/internal/conf.Commit=${GITHUB_SHA::7}' -X 'github.com/zhizhishu/moxia/internal/conf.Repo=${FUTURE_REPO}'" \
             -o build/moxia-future .
 
       - name: Upload artifact

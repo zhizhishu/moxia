@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/zhizhishu/octopus/internal/relay"
-	transformermodel "github.com/zhizhishu/octopus/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/relay"
+	transformermodel "github.com/zhizhishu/moxia/internal/transformer/model"
 )
 
 // ── next-1129 第 10 件：流式出图检测 ──────────────────────────────────────────

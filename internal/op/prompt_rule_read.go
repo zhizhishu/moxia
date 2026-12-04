@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 
-	"github.com/zhizhishu/octopus/internal/db"
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/moxia/internal/db"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
 )
 
 // ErrPromptRuleStoreUnavailable 表示 DB 尚未就绪时读规则表的失败：由 relay 侧

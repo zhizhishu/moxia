@@ -7,13 +7,13 @@ import (
 	"encoding/hex"
 	"encoding/json"
 
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/modelverify"
-	"github.com/zhizhishu/octopus/internal/modelverify/numberdist"
-	"github.com/zhizhishu/octopus/internal/relay"
-	"github.com/zhizhishu/octopus/internal/transformer/inbound"
-	geminiInbound "github.com/zhizhishu/octopus/internal/transformer/inbound/gemini"
-	"github.com/zhizhishu/octopus/internal/transformer/outbound"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/modelverify"
+	"github.com/zhizhishu/moxia/internal/modelverify/numberdist"
+	"github.com/zhizhishu/moxia/internal/relay"
+	"github.com/zhizhishu/moxia/internal/transformer/inbound"
+	geminiInbound "github.com/zhizhishu/moxia/internal/transformer/inbound/gemini"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound"
 )
 
 // fix-1127 第 3 项（Hark 定的中间路线）：hlwy 报告里的「条件」不再靠逐格观测

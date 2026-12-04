@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/utils/xurl"
+	"github.com/zhizhishu/moxia/internal/utils/xurl"
 )
 
 // KeySelectStrategy controls the order in which a channel's available keys are tried.

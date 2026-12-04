@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/modelverify/numberdist"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/modelverify/numberdist"
 )
 
 // HlwyRecompare 用**已保存的原始数字**和指定基准离线重算一次对照。

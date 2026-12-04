@@ -7,8 +7,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/db"
-	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/moxia/internal/db"
+	"github.com/zhizhishu/moxia/internal/model"
 )
 
 // 用户-方案写入的进程内串行化回归（userPlanWriteMu）。

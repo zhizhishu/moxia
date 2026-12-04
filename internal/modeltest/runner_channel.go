@@ -8,11 +8,11 @@ import (
 	"strings"
 	"time"
 
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/modelverify"
-	"github.com/zhizhishu/octopus/internal/relay"
-	"github.com/zhizhishu/octopus/internal/transformer/outbound"
-	"github.com/zhizhishu/octopus/internal/utils/xurl"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/modelverify"
+	"github.com/zhizhishu/moxia/internal/relay"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound"
+	"github.com/zhizhishu/moxia/internal/utils/xurl"
 )
 
 func (r *modelRunner) tryChannel(ctx context.Context, channel *dbmodel.Channel, upstreamModel string, respectEnabled bool) bool {

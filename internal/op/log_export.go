@@ -4,14 +4,33 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"strings"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/moxia/internal/model"
 )
 
 // relayLogExportFormatVersion 标记可移植 NDJSON 导出文件的结构版本。
 // 跨设备/重新部署导入时可据此判断兼容性。
 const relayLogExportFormatVersion = 1
+
+const (
+	// RelayLogExportSchemaMoxia 是现行导出文件首行的 _export 标识。
+	RelayLogExportSchemaMoxia = "moxia.relay_log"
+	// RelayLogExportSchemaLegacyOctopus 是改名前的同一标识。改名不改变文件结构，
+	// 所以旧文件仍然可以导入——读侧一律用 IsRelayLogExportSchema 判。
+	RelayLogExportSchemaLegacyOctopus = "octopus.relay_log"
+)
+
+// IsRelayLogExportSchema 判断一个导出文件首行的 _export 是不是我们能读的日志导出：
+// 现行标识与改名前的旧标识都算。只认新标识等于让改名前的备份导不回来。
+func IsRelayLogExportSchema(schema string) bool {
+	switch strings.TrimSpace(schema) {
+	case RelayLogExportSchemaMoxia, RelayLogExportSchemaLegacyOctopus:
+		return true
+	}
+	return false
+}
 
 // RelayLogExportHeader 是 NDJSON 导出文件的首行元数据，使导出自描述、便于备份与迁移。
 type RelayLogExportHeader struct {
@@ -33,7 +52,7 @@ func RelayLogStreamExportNDJSON(ctx context.Context, w io.Writer, startTime, end
 	}
 	encoder := json.NewEncoder(w)
 	header := RelayLogExportHeader{
-		Type:          "octopus.relay_log",
+		Type:          RelayLogExportSchemaMoxia,
 		FormatVersion: relayLogExportFormatVersion,
 		GeneratedAt:   time.Now().Unix(),
 		Redacted:      userSummary,

@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/zhizhishu/octopus/internal/requestsource"
+	"github.com/zhizhishu/moxia/internal/requestsource"
 )
 
 const unitPNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aOq0AAAAASUVORK5CYII="

@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/modelverify/behavior"
-	"github.com/zhizhishu/octopus/internal/op"
+	"github.com/zhizhishu/moxia/internal/modelverify/behavior"
+	"github.com/zhizhishu/moxia/internal/op"
 )
 
 // worker 对任务行存的超时只按同口径封顶：分词器退役后没有放大加成，

@@ -3,7 +3,7 @@ package helper
 import (
 	"net/url"
 
-	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/moxia/internal/model"
 )
 
 // ChannelProxyURL 返回渠道出站应走的代理（nil = 直连），与 ChannelHttpClientContext

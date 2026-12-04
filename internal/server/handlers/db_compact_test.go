@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	"github.com/zhizhishu/octopus/internal/db"
+	"github.com/zhizhishu/moxia/internal/db"
 )
 
 func TestDBCompactHandlersOnSQLite(t *testing.T) {

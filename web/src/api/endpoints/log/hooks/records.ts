@@ -41,8 +41,8 @@ function exportFilename(startTime?: number, endTime?: number) {
     };
     const start = fmt(startTime);
     const end = fmt(endTime);
-    if (start && end) return `octopus-log-summary-${start}-${end}.json`;
-    return `octopus-log-summary-${fmt(Math.floor(Date.now() / 1000))}.json`;
+    if (start && end) return `moxia-log-summary-${start}-${end}.json`;
+    return `moxia-log-summary-${fmt(Math.floor(Date.now() / 1000))}.json`;
 }
 
 export function useExportLogs() {

@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/modelverify"
-	"github.com/zhizhishu/octopus/internal/transformer/inbound"
+	"github.com/zhizhishu/moxia/internal/modelverify"
+	"github.com/zhizhishu/moxia/internal/transformer/inbound"
 )
 
 // deepseek-detect-1201：DeepSeek 官方 v4 系默认开思考（effort=high），探针不带

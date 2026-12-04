@@ -17,8 +17,8 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	"github.com/zhizhishu/octopus/internal/server/handlers"
-	"github.com/zhizhishu/octopus/internal/server/router"
+	"github.com/zhizhishu/moxia/internal/server/handlers"
+	"github.com/zhizhishu/moxia/internal/server/router"
 )
 
 // Frozen independently: 41 files, 62 groups, 284 unique METHOD FullPath pairs.
@@ -471,8 +471,8 @@ func TestRouteContractAllRegistrationSourcesAndAuthAttachment(t *testing.T) {
 		if fileGroups == 0 {
 			continue
 		}
-		routeContractImport(t, file, "router", "github.com/zhizhishu/octopus/internal/server/router")
-		routeContractImport(t, file, "middleware", "github.com/zhizhishu/octopus/internal/server/middleware")
+		routeContractImport(t, file, "router", "github.com/zhizhishu/moxia/internal/server/router")
+		routeContractImport(t, file, "middleware", "github.com/zhizhishu/moxia/internal/server/middleware")
 		routeContractImport(t, file, "http", "net/http")
 		helpers = append(helpers, helper+"()")
 		manifest = append(manifest, filepath.Base(filename)+" "+strconv.Itoa(fileGroups)+" "+strconv.Itoa(len(entries)))
@@ -725,9 +725,9 @@ func routeContractAuth(t *testing.T, entry routeContractEntry) {
 func TestRouteContractMCPStartAndBearerWiring(t *testing.T) {
 	_, file := routeContractParse(t, "server.go")
 	routeContractImport(t, file, "gin", "github.com/gin-gonic/gin")
-	routeContractImport(t, file, "router", "github.com/zhizhishu/octopus/internal/server/router")
-	routeContractImport(t, file, "mcpserver", "github.com/zhizhishu/octopus/internal/mcpserver")
-	routeContractImport(t, file, "handlers", "github.com/zhizhishu/octopus/internal/server/handlers")
+	routeContractImport(t, file, "router", "github.com/zhizhishu/moxia/internal/server/router")
+	routeContractImport(t, file, "mcpserver", "github.com/zhizhishu/moxia/internal/mcpserver")
+	routeContractImport(t, file, "handlers", "github.com/zhizhishu/moxia/internal/server/handlers")
 	start := routeContractFunction(t, file, "Start")
 	routeContractContainsStatements(t, start.Body.List, `r := gin.New()`)
 	routeContractContainsStatements(t, start.Body.List, `handlers.RegisterRoutes()
@@ -739,8 +739,8 @@ func TestRouteContractMCPStartAndBearerWiring(t *testing.T) {
  r.Any("/mcp/sse", mcpHandler)`)
 	_, mcpFile := routeContractParse(t, filepath.Join("..", "mcpserver", "server.go"))
 	routeContractImport(t, mcpFile, "auth", "github.com/modelcontextprotocol/go-sdk/auth")
-	routeContractImport(t, mcpFile, "middleware", "github.com/zhizhishu/octopus/internal/server/middleware")
-	routeContractImport(t, mcpFile, "model", "github.com/zhizhishu/octopus/internal/model")
+	routeContractImport(t, mcpFile, "middleware", "github.com/zhizhishu/moxia/internal/server/middleware")
+	routeContractImport(t, mcpFile, "model", "github.com/zhizhishu/moxia/internal/model")
 	newHandler := routeContractFunction(t, mcpFile, "NewHandler")
 	routeContractContainsStatements(t, newHandler.Body.List, `verified := auth.RequireBearerToken(func(ctx context.Context, token string, r *http.Request) (*auth.TokenInfo, error) {
  key, _, err := middleware.ValidateAPIKey(ctx, token)

@@ -50,7 +50,20 @@ export function keyStatus(key: Pick<FilterableKey, 'enabled' | 'expire_at' | 'ma
     return 'ok';
 }
 
-/** sk-octopus-UbS2…Hm4q → sk-…Hm4q。只用于显示，复制按钮复制完整 Key。 */
+/** 当前签发的 Key 前缀 */
+export const CURRENT_KEY_PREFIX = 'sk-moxia-';
+/** 旧品牌签发过的前缀：只加标注，绝不改名、复制或生成别名。 */
+export const LEGACY_KEY_PREFIX = 'sk-octopus-';
+
+/**
+ * 这把 Key 是不是旧前缀签发的。
+ * 只用于显示一个「旧版」徽标：值本身照原样保存、照原样可用，新名字不代表能认证。
+ */
+export function isLegacyProviderKey(key: string | undefined | null): boolean {
+    return String(key ?? '').trim().toLowerCase().startsWith(LEGACY_KEY_PREFIX);
+}
+
+/** sk-octopus-UbS2…Hm4q → sk-…Hm4q。只用于显示，复制按钮复制完整 Key（旧前缀也一样原样复制）。 */
 export function maskKey(key: string | undefined | null): string {
     const k = String(key ?? '');
     if (k.length <= 8) return k ? `${k.slice(0, 2)}…` : '';

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/transformer/model"
 )
 
 // anthropicSemanticUsage mirrors what outbound/authropic/messages.go convertAnthropicUsage

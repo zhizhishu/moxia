@@ -11,6 +11,14 @@ import { ACTIVE_PROBE_IDS, autoBaselineFor, groupModelsByProbes, isActiveJob, re
 import { hlwyStartState } from './hlwy';
 import { settingBool } from '@/lib/audit-budget';
 import { useSettingList } from '@/api/endpoints/setting';
+import {
+    AUDIT_OPEN_JOB_STORAGE_KEY,
+    AUDIT_OPEN_RESULT_STORAGE_KEY,
+    LEGACY_AUDIT_OPEN_JOB_STORAGE_KEY,
+    LEGACY_AUDIT_OPEN_RESULT_STORAGE_KEY,
+    readMigratedValue,
+    removeMigratedValue,
+} from '../../../lib/storage-migration';
 
 import { QUICK_IDS, FULL_IDS, type DisplayRow, type PageState } from './page-model';
 
@@ -87,14 +95,13 @@ export function useAuditPageState() {
         if (!channel) return;
         if (channelId !== channel.id) setChannelId(channel.id);
     }, [channel, channelId]);
-    // 从渠道页芯片点过来：自动打开任务页。
+    // 从渠道页芯片点过来：自动打开任务页。旧 octopus.audit.* 只在新键为空时兜底（读即迁移）。
     useEffect(() => {
         try {
-            const store = typeof window !== 'undefined' ? window.sessionStorage : null;
-            const job = store?.getItem('octopus.audit.openJob');
+            const job = readMigratedValue('session', AUDIT_OPEN_JOB_STORAGE_KEY, LEGACY_AUDIT_OPEN_JOB_STORAGE_KEY);
             if (!job) return;
-            store?.removeItem('octopus.audit.openJob');
-            store?.removeItem('octopus.audit.openResult');
+            removeMigratedValue('session', AUDIT_OPEN_JOB_STORAGE_KEY, LEGACY_AUDIT_OPEN_JOB_STORAGE_KEY);
+            removeMigratedValue('session', AUDIT_OPEN_RESULT_STORAGE_KEY, LEGACY_AUDIT_OPEN_RESULT_STORAGE_KEY);
             const id = Number(job);
             if (Number.isInteger(id) && id > 0) setFocusJobId(id);
             setTab('tasks');

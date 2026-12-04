@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/db"
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
+	"github.com/zhizhishu/moxia/internal/db"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
 )
 
 func setupConfigTest(t *testing.T) {

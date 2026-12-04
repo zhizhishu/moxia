@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/zhizhishu/octopus/internal/db"
+	"github.com/zhizhishu/moxia/internal/db"
 	"gorm.io/gorm"
 )
 

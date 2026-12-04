@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/transformer/outbound"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound"
 )
 
 // 竞速模式下「一个赢、其余被取消」是正常成功路径: 输家仍留在 attempts 里做审计,

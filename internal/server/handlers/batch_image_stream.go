@@ -13,11 +13,11 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/zhizhishu/octopus/internal/batchimage"
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/server/resp"
-	"github.com/zhizhishu/octopus/internal/utils/log"
+	"github.com/zhizhishu/moxia/internal/batchimage"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/server/resp"
+	"github.com/zhizhishu/moxia/internal/utils/log"
 )
 
 // handler 与 batchimage 包之间的粘合：真正写字节的那几个函数在这里，

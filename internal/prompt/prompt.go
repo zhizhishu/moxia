@@ -7,8 +7,8 @@ import (
 	"sort"
 	"strings"
 
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	transformerModel "github.com/zhizhishu/octopus/internal/transformer/model"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	transformerModel "github.com/zhizhishu/moxia/internal/transformer/model"
 )
 
 // Scope 是一次请求要匹配的作用域：key 命中的单个方案、原始请求模型、实际候选

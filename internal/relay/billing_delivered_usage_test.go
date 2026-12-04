@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
 )
 
 // 这组测试盯的是「按实际用量结算」这个闸门的两侧，缺一不可：

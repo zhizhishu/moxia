@@ -10,8 +10,8 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/zhizhishu/octopus/internal/modelverify/numberdist"
-	transformermodel "github.com/zhizhishu/octopus/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/modelverify/numberdist"
+	transformermodel "github.com/zhizhishu/moxia/internal/transformer/model"
 )
 
 // probeConditionsMaxBytes 是观察器读取出站请求体的上限（1 MiB）。

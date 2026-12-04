@@ -11,9 +11,9 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
-	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/price"
-	"github.com/zhizhishu/octopus/internal/utils/log"
+	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/price"
+	"github.com/zhizhishu/moxia/internal/utils/log"
 )
 
 // /v1/realtime 会话中途结算与"用完断开"。
@@ -94,7 +94,7 @@ func newGrokRealtimeKeyCapCutoff(detail string) *grokRealtimeCutoff {
 func grokRealtimeErrorEvent(cut *grokRealtimeCutoff) []byte {
 	b, _ := json.Marshal(map[string]any{
 		"type":     "error",
-		"event_id": fmt.Sprintf("evt_octopus_%d", time.Now().UnixNano()),
+		"event_id": fmt.Sprintf("evt_moxia_%d", time.Now().UnixNano()),
 		"error": map[string]any{
 			"type":    grokRealtimeCutoffCodeBalance,
 			"code":    cut.Code,

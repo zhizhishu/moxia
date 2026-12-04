@@ -1,6 +1,6 @@
 package model
 
-import "github.com/zhizhishu/octopus/internal/snapshot/channeltype"
+import "github.com/zhizhishu/moxia/internal/snapshot/channeltype"
 
 // ChannelType is the persisted protocol identifier shared with outbound adapters.
 type ChannelType = channeltype.ChannelType

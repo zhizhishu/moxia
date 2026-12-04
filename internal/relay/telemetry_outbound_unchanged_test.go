@@ -14,7 +14,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/zhizhishu/octopus/internal/telemetry"
+	"github.com/zhizhishu/moxia/internal/telemetry"
 )
 
 // 入站客户端指纹（internal/telemetry）只许观察入站，出站（cloak.shape）一个字节都不许变。

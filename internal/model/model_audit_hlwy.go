@@ -9,7 +9,7 @@ import (
 	"io"
 	"strings"
 
-	"github.com/zhizhishu/octopus/internal/modelverify/numberdist"
+	"github.com/zhizhishu/moxia/internal/modelverify/numberdist"
 )
 
 // hlwy「1–355 单数字」基准对照（kind=hlwy_compare）的持久化契约。

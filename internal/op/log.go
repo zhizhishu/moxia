@@ -5,9 +5,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/utils/safe"
-	"github.com/zhizhishu/octopus/internal/utils/snowflake"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/utils/safe"
+	"github.com/zhizhishu/moxia/internal/utils/snowflake"
 )
 
 const relayLogMaxSize = 20

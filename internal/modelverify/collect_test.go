@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/modelverify/suite"
+	"github.com/zhizhishu/moxia/internal/modelverify/suite"
 )
 
 const testSuiteYAML = `suite_version: v1

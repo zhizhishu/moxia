@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	transformerModel "github.com/zhizhishu/octopus/internal/transformer/model"
+	transformerModel "github.com/zhizhishu/moxia/internal/transformer/model"
 )
 
 const injectedClearThinking = `{"edits":[{"type":"clear_thinking_20251015","keep":"all"}]}`

@@ -7,10 +7,10 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/transformer/inbound"
-	transformermodel "github.com/zhizhishu/octopus/internal/transformer/model"
-	"github.com/zhizhishu/octopus/internal/transformer/outbound"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/transformer/inbound"
+	transformermodel "github.com/zhizhishu/moxia/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound"
 )
 
 func oneMillionHeaderFor(t *testing.T, model string, cloak dbmodel.ChannelCloak) string {

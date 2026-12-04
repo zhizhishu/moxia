@@ -8,13 +8,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/helper"
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/relay/balancer"
-	"github.com/zhizhishu/octopus/internal/relay/errorjudge"
-	"github.com/zhizhishu/octopus/internal/transformer/model"
-	"github.com/zhizhishu/octopus/internal/utils/log"
+	"github.com/zhizhishu/moxia/internal/helper"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/relay/balancer"
+	"github.com/zhizhishu/moxia/internal/relay/errorjudge"
+	"github.com/zhizhishu/moxia/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/utils/log"
 )
 
 // recordAttemptProxy annotates a forwarding attempt with the egress route it used

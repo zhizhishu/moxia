@@ -6,9 +6,9 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	appmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/server/middleware"
-	"github.com/zhizhishu/octopus/internal/server/router"
+	appmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/server/middleware"
+	"github.com/zhizhishu/moxia/internal/server/router"
 )
 
 // 这条契约测试守的是一类**只会在上线后爆**的缺陷：

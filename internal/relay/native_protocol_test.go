@@ -3,8 +3,8 @@ package relay
 import (
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/transformer/inbound"
-	"github.com/zhizhishu/octopus/internal/transformer/outbound"
+	"github.com/zhizhishu/moxia/internal/transformer/inbound"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound"
 )
 
 func TestNativeOutboundTypesPreferMatchingProtocol(t *testing.T) {

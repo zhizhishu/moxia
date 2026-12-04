@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/db"
+	"github.com/zhizhishu/moxia/internal/db"
 )
 
 func TestLogStorageMaintenanceSharesCancelableScanGate(t *testing.T) {

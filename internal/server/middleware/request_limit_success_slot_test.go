@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/moxia/internal/model"
 )
 
 // 「用户 × 方案 成功数」的**原子预留**（next-1130 第 1 笔 M1）在中间件这一侧的行为截图：

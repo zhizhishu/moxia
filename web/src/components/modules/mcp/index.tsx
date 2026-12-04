@@ -18,7 +18,7 @@ const card = 'rounded-3xl border border-border bg-card p-6 space-y-5';
 const subscribeOrigin = () => () => {};
 const getOrigin = () => window.location.origin;
 const getServerOrigin = () => '';
-const PLACEHOLDER_KEY = 'sk-octopus-xxxxxxxx';
+const PLACEHOLDER_KEY = 'sk-moxia-xxxxxxxx';
 
 const money = (value: number) => `$${value.toFixed(value >= 100 ? 2 : 4)}`;
 const maskKey = (key: string) => (key.length > 12 ? `${key.slice(0, 7)}…${key.slice(-4)}` : key);
@@ -109,7 +109,7 @@ export function MCP() {
     const [copied, setCopied] = useState<'' | 'url' | 'config' | 'error'>('');
     const apiKey = (isAPIKeyAuth ? token : picked) || PLACEHOLDER_KEY;
     const url = `${origin}/mcp`;
-    const config = (key: string) => JSON.stringify({ mcpServers: { octopus: { url, headers: { Authorization: `Bearer ${key}` } } } }, null, 2);
+    const config = (key: string) => JSON.stringify({ mcpServers: { moxia: { url, headers: { Authorization: `Bearer ${key}` } } } }, null, 2);
 
     async function copy(kind: 'url' | 'config') {
         try { await navigator.clipboard.writeText(kind === 'url' ? url : config(apiKey)); setCopied(kind); }

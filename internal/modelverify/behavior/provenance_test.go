@@ -7,7 +7,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/modelverify"
+	"github.com/zhizhishu/moxia/internal/modelverify"
 )
 
 // 规则表逐条命中：每条用例只放一个信号源，断言产出的 Hints 与期望完全相同

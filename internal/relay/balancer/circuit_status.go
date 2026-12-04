@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/moxia/internal/model"
 )
 
 func circuitKeyChannelID(key string) (int, bool) {

@@ -9,11 +9,11 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/db"
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/transformer/outbound"
 	"github.com/gin-gonic/gin"
+	"github.com/zhizhishu/moxia/internal/db"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound"
 )
 
 // TestModelRouteDispatch wires the same route shapes used in init() with stub
@@ -79,8 +79,8 @@ func TestGetModelReturnsObjectForSupportedModel(t *testing.T) {
 	if out.Object != "model" {
 		t.Fatalf("object: got %q want model", out.Object)
 	}
-	if out.OwnedBy != "octopus" {
-		t.Fatalf("owned_by: got %q want octopus", out.OwnedBy)
+	if out.OwnedBy != "moxia" {
+		t.Fatalf("owned_by: got %q want moxia", out.OwnedBy)
 	}
 }
 

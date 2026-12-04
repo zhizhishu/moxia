@@ -5,7 +5,7 @@ import (
 	"os"
 	"runtime"
 
-	"github.com/zhizhishu/octopus/internal/conf"
+	"github.com/zhizhishu/moxia/internal/conf"
 
 	"github.com/spf13/cobra"
 )

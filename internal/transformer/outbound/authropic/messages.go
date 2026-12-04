@@ -10,9 +10,9 @@ import (
 	"net/url"
 	"strings"
 
-	anthropicModel "github.com/zhizhishu/octopus/internal/transformer/inbound/anthropic"
-	"github.com/zhizhishu/octopus/internal/transformer/model"
-	"github.com/zhizhishu/octopus/internal/utils/xurl"
+	anthropicModel "github.com/zhizhishu/moxia/internal/transformer/inbound/anthropic"
+	"github.com/zhizhishu/moxia/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/utils/xurl"
 )
 
 type MessageOutbound struct {

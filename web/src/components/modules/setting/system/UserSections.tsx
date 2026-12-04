@@ -2,6 +2,7 @@ import { AlertTriangle, Gift } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { SettingKey } from '@/api/endpoints/setting';
+import { normalizeUpstreamErrorBodyMode } from '../../../../lib/upstream-error-mode';
 import { SystemCard } from './SectionPrimitives';
 import type { SystemContext } from './useSystemActions';
 
@@ -112,7 +113,8 @@ export function renderUserSections(context: SystemContext) {
                     <select
                         value={upstreamErrorBodyMode}
                         onChange={(event) => {
-                            const value = event.target.value;
+                            // 旧 octopus_standard 一律写回新值 moxia_standard（后端两种都认）。
+                            const value = normalizeUpstreamErrorBodyMode(event.target.value);
                             setUpstreamErrorBodyMode(value);
                             handleSave(SettingKey.UpstreamErrorBodyMode, value, initialUpstreamErrorBodyMode.current);
                         }}
@@ -121,7 +123,7 @@ export function renderUserSections(context: SystemContext) {
                     >
                         <option value="redacted_upstream">{t('upstreamError.redacted')}</option>
                         <option value="custom_message">{t('upstreamError.custom')}</option>
-                        <option value="octopus_standard">{t('upstreamError.standard')}</option>
+                        <option value="moxia_standard">{t('upstreamError.standard')}</option>
                     </select>
                     <Input
                         value={upstreamErrorCustomMessage}

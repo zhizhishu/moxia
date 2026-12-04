@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/transformer/model"
 )
 
 // assertResponsesStreamItemLifecycle replays decoded Responses stream events and

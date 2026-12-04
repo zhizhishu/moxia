@@ -1,6 +1,6 @@
 package anthropic
 
-import "github.com/zhizhishu/octopus/internal/transformer/model"
+import "github.com/zhizhishu/moxia/internal/transformer/model"
 
 // thinkingBudgetToReasoningEffort converts thinking budget tokens to a reasoning
 // effort string, using the shared effort ladder in transformer/model.

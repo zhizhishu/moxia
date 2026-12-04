@@ -10,13 +10,14 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/samber/lo"
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/modeltest"
-	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/price"
-	"github.com/zhizhishu/octopus/internal/server/middleware"
-	"github.com/zhizhishu/octopus/internal/server/resp"
-	"github.com/zhizhishu/octopus/internal/server/router"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/modeltest"
+	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/price"
+	"github.com/zhizhishu/moxia/internal/requestctx"
+	"github.com/zhizhishu/moxia/internal/server/middleware"
+	"github.com/zhizhishu/moxia/internal/server/resp"
+	"github.com/zhizhishu/moxia/internal/server/router"
 )
 
 func registerModelRoutes() {
@@ -159,7 +160,7 @@ func getModelList(c *gin.Context) {
 				ID:      m,
 				Object:  "model",
 				Created: 1763395200,
-				OwnedBy: "octopus",
+				OwnedBy: "moxia",
 			})
 		}
 		c.JSON(200, gin.H{
@@ -192,7 +193,7 @@ func getModel(c *gin.Context) {
 				ID:      m,
 				Object:  "model",
 				Created: 1763395200,
-				OwnedBy: "octopus",
+				OwnedBy: "moxia",
 			})
 			return
 		}
@@ -201,10 +202,7 @@ func getModel(c *gin.Context) {
 }
 
 func modelListAccessPlanHeader(c *gin.Context) string {
-	if value := strings.TrimSpace(c.GetHeader("X-Octopus-Plan")); value != "" {
-		return value
-	}
-	return strings.TrimSpace(c.GetHeader("X-Octopus-Group"))
+	return requestctx.PlanHeader(c)
 }
 
 // llmListItem is a price row plus the library price the catalog has for it, so the

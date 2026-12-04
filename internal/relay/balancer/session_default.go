@@ -1,8 +1,8 @@
 package balancer
 
 import (
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
 )
 
 // sessionKeepTimeDefault returns the global fallback sticky window (seconds) applied

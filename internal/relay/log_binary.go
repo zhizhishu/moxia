@@ -7,8 +7,8 @@ import (
 	"maps"
 	"strings"
 
-	"github.com/zhizhishu/octopus/internal/logimage"
-	transformerModel "github.com/zhizhishu/octopus/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/logimage"
+	transformerModel "github.com/zhizhishu/moxia/internal/transformer/model"
 )
 
 // errJSONSyntax means the log body is not a JSON value we can walk. Callers

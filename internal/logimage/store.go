@@ -20,8 +20,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/utils/diskspace"
-	"github.com/zhizhishu/octopus/internal/utils/log"
+	"github.com/zhizhishu/moxia/internal/conf"
+	"github.com/zhizhishu/moxia/internal/utils/diskspace"
+	"github.com/zhizhishu/moxia/internal/utils/log"
 )
 
 const (
@@ -33,9 +34,10 @@ const (
 	// DefaultMaxTotalBytes 是整个图片目录的容量上限，可用环境变量覆盖。
 	DefaultMaxTotalBytes int64 = 2 << 30
 
-	envDir      = "OCTOPUS_LOG_IMAGE_DIR"
-	envMaxBytes = "OCTOPUS_LOG_IMAGE_MAX_BYTES"
-	defaultDir  = "data/log_images"
+	// 环境变量后缀：MOXIA_<SUFFIX> 主名，旧名 OCTOPUS_<SUFFIX> 兼容（口径见 conf.Env）。
+	envDirSuffix      = "LOG_IMAGE_DIR"
+	envMaxBytesSuffix = "LOG_IMAGE_MAX_BYTES"
+	defaultDir        = "data/log_images"
 
 	// 后台写盘队列：按张数和字节双重封顶。满了就放弃这张（调用方退回 omitted
 	// 占位），绝不阻塞转发。
@@ -89,7 +91,7 @@ func Dir() string {
 	if d != "" {
 		return d
 	}
-	if v := strings.TrimSpace(os.Getenv(envDir)); v != "" {
+	if v := strings.TrimSpace(conf.Env(envDirSuffix)); v != "" {
 		return v
 	}
 	return defaultDir
@@ -108,9 +110,10 @@ func SetDir(dir string) func() {
 	}
 }
 
-// MaxTotalBytes 是目录总容量上限；OCTOPUS_LOG_IMAGE_MAX_BYTES 可覆盖（正整数字节）。
+// MaxTotalBytes 是目录总容量上限；MOXIA_LOG_IMAGE_MAX_BYTES（旧名 OCTOPUS_ 兼容）
+// 可覆盖（正整数字节）。
 func MaxTotalBytes() int64 {
-	if v := strings.TrimSpace(os.Getenv(envMaxBytes)); v != "" {
+	if v := strings.TrimSpace(conf.Env(envMaxBytesSuffix)); v != "" {
 		if n, err := strconv.ParseInt(v, 10, 64); err == nil && n > 0 {
 			return n
 		}

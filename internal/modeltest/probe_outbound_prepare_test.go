@@ -10,8 +10,8 @@ import (
 	"context"
 	"testing"
 
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/relay"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/relay"
 )
 
 // prepareProbeOutboundForTest 按检测链路的同一口径组一份出站准备：内部请求仍由

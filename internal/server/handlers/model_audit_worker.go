@@ -4,9 +4,9 @@ import (
 	"context"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/jobs/model_audit"
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/modelverify/behavior"
+	"github.com/zhizhishu/moxia/internal/jobs/model_audit"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/modelverify/behavior"
 )
 
 // Compatibility delegates for existing package-local worker tests. Production

@@ -8,9 +8,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/zhizhishu/octopus/internal/logimage"
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
+	"github.com/zhizhishu/moxia/internal/logimage"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
 )
 
 // 「真实出站请求体」里的内联图片单独存档（2026-10-30，用户决定）。

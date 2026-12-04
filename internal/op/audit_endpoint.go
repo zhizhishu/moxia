@@ -3,8 +3,8 @@ package op
 import (
 	"strings"
 
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/transformer/outbound"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound"
 )
 
 // AuditEndpointForChannel 返回该渠道做模型检测时该探的端点名。

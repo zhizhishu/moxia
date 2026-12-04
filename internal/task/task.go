@@ -4,8 +4,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/utils/log"
-	"github.com/zhizhishu/octopus/internal/utils/safe"
+	"github.com/zhizhishu/moxia/internal/utils/log"
+	"github.com/zhizhishu/moxia/internal/utils/safe"
 )
 
 type taskEntry struct {

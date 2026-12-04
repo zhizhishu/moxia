@@ -7,12 +7,12 @@ import (
 	"net/http"
 	"slices"
 
-	"github.com/zhizhishu/octopus/internal/client"
-	"github.com/zhizhishu/octopus/internal/helper"
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/transformer/model"
-	"github.com/zhizhishu/octopus/internal/transformer/outbound"
-	"github.com/zhizhishu/octopus/internal/utils/log"
+	"github.com/zhizhishu/moxia/internal/client"
+	"github.com/zhizhishu/moxia/internal/helper"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound"
+	"github.com/zhizhishu/moxia/internal/utils/log"
 )
 
 // channelOutboundBaseURL 决定这次尝试打向哪个 base URL。规则与重构前

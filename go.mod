@@ -1,4 +1,4 @@
-module github.com/zhizhishu/octopus
+module github.com/zhizhishu/moxia
 
 go 1.26.10
 

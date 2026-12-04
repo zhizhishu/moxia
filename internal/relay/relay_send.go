@@ -8,10 +8,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/helper"
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/relay/balancer"
-	"github.com/zhizhishu/octopus/internal/utils/log"
+	"github.com/zhizhishu/moxia/internal/helper"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/relay/balancer"
+	"github.com/zhizhishu/moxia/internal/utils/log"
 )
 
 // copyHeaders 复制请求头，过滤 hop-by-hop 头
@@ -243,7 +243,7 @@ func (ra *relayAttempt) sendRequest(req *http.Request) (*http.Response, error) {
 		log.Warnf("upstream header timeout (%s), switching channel", budget)
 		return nil, &localRelayError{
 			status:   http.StatusGatewayTimeout,
-			code:     "octopus_upstream_header_timeout",
+			code:     "moxia_upstream_header_timeout",
 			strategy: "upstream_header_timeout;upstream_forwarded=true",
 			message:  fmt.Sprintf("upstream did not send response headers within %s", budget),
 		}

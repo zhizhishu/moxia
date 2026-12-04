@@ -3,8 +3,8 @@ package op
 import (
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/transformer/outbound"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound"
 )
 
 // 「同一个渠道做检测时该探哪个端点」这件事只有一份判据：op.AuditEndpointForChannel。

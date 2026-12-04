@@ -6,10 +6,10 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
-	"github.com/zhizhishu/octopus/internal/jobs/circuit_probe"
-	"github.com/zhizhishu/octopus/internal/server/middleware"
-	"github.com/zhizhishu/octopus/internal/server/resp"
-	"github.com/zhizhishu/octopus/internal/server/router"
+	"github.com/zhizhishu/moxia/internal/jobs/circuit_probe"
+	"github.com/zhizhishu/moxia/internal/server/middleware"
+	"github.com/zhizhishu/moxia/internal/server/resp"
+	"github.com/zhizhishu/moxia/internal/server/router"
 )
 
 // Production HTTP and manager share the jobs-owned default instance.

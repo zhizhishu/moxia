@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/zhizhishu/octopus/internal/server/resp"
+	"github.com/zhizhishu/moxia/internal/server/resp"
 	"github.com/gin-gonic/gin"
 )
 

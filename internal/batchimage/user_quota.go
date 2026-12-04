@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
 )
 
 // Configured users create the batch, children, receipt and precharge in one

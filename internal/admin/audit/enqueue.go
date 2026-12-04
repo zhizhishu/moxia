@@ -3,7 +3,7 @@ package audit
 import (
 	"context"
 
-	"github.com/zhizhishu/octopus/internal/op"
+	"github.com/zhizhishu/moxia/internal/op"
 )
 
 func Enqueue(ctx context.Context, in op.ModelAuditEnqueueInput) (int64, error) {

@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/db"
-	"github.com/zhizhishu/octopus/internal/logimage"
-	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/moxia/internal/db"
+	"github.com/zhizhishu/moxia/internal/logimage"
+	"github.com/zhizhishu/moxia/internal/model"
 )
 
 // 本包测试的图片一律写临时目录，绝不落进源码树的 data/log_images。

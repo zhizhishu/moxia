@@ -3,7 +3,7 @@ package gemini
 import (
 	"testing"
 
-	transformerModel "github.com/zhizhishu/octopus/internal/transformer/model"
+	transformerModel "github.com/zhizhishu/moxia/internal/transformer/model"
 )
 
 // P2: Gemini outbound used to disguise an upstream "blocked" as "the model

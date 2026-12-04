@@ -22,9 +22,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/zhizhishu/octopus/internal/db"
-	"github.com/zhizhishu/octopus/internal/utils/diskspace"
-	"github.com/zhizhishu/octopus/internal/utils/log"
+	"github.com/zhizhishu/moxia/internal/db"
+	"github.com/zhizhishu/moxia/internal/utils/diskspace"
+	"github.com/zhizhishu/moxia/internal/utils/log"
 	"gorm.io/gorm"
 )
 

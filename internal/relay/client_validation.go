@@ -8,11 +8,11 @@ import (
 	"strings"
 	"time"
 
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/transformer/inbound"
-	transformerModel "github.com/zhizhishu/octopus/internal/transformer/model"
-	"github.com/zhizhishu/octopus/internal/utils/log"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/transformer/inbound"
+	transformerModel "github.com/zhizhishu/moxia/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/utils/log"
 	"github.com/gin-gonic/gin"
 )
 
@@ -260,14 +260,14 @@ func writeCursorEmptyProbeResponse(c *gin.Context, req *transformerModel.Interna
 	if stream {
 		c.Header("Content-Type", "text/event-stream")
 		c.Header("Cache-Control", "no-cache")
-		c.Header("X-Octopus-Local-Validation", cursorEmptyProbeCode)
+		c.Header("X-Moxia-Local-Validation", cursorEmptyProbeCode)
 		c.String(http.StatusOK, cursorEmptyProbeStream(modelName))
 		return
 	}
 
-	c.Header("X-Octopus-Local-Validation", cursorEmptyProbeCode)
+	c.Header("X-Moxia-Local-Validation", cursorEmptyProbeCode)
 	c.JSON(http.StatusOK, map[string]any{
-		"id":            "msg_octopus_cursor_empty_probe",
+		"id":            "msg_moxia_cursor_empty_probe",
 		"type":          "message",
 		"role":          "assistant",
 		"model":         modelName,
@@ -283,7 +283,7 @@ func writeCursorEmptyProbeResponse(c *gin.Context, req *transformerModel.Interna
 
 func cursorEmptyProbeStream(modelName string) string {
 	message := map[string]any{
-		"id":      "msg_octopus_cursor_empty_probe",
+		"id":      "msg_moxia_cursor_empty_probe",
 		"type":    "message",
 		"role":    "assistant",
 		"content": []any{},

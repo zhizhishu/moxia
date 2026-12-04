@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/transformer/model"
 )
 
 // 这条 chat 路径是国产模型的主干道：DeepSeek / Qwen / Kimi / MiniMax /

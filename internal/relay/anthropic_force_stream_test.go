@@ -3,8 +3,8 @@ package relay
 import (
 	"testing"
 
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/transformer/outbound"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound"
 )
 
 // TestShouldForceAnthropicStreamUpstream pins the gate that makes octopus stream to

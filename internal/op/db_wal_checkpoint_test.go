@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/db"
-	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/moxia/internal/db"
+	"github.com/zhizhishu/moxia/internal/model"
 )
 
 // walTestSetup 起一个临时 SQLite 库，并把 TRUNCATE 阈值调到 1 字节，让测试里几 MB 的 WAL 也算"大"。

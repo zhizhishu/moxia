@@ -4,7 +4,7 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/zhizhishu/octopus/internal/relay/balancer"
+	"github.com/zhizhishu/moxia/internal/relay/balancer"
 )
 
 const circuitRuleEvidenceLimit = 8 << 10

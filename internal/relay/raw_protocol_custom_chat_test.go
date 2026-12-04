@@ -3,7 +3,7 @@ package relay
 import (
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/transformer/outbound"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound"
 )
 
 // 火山（OutboundTypeVolcengine，4 号位）整条线已砍掉：它不再是 OpenAI wire

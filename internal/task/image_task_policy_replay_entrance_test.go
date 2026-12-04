@@ -11,11 +11,11 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/price"
-	"github.com/zhizhishu/octopus/internal/relay"
-	"github.com/zhizhishu/octopus/internal/transformer/outbound"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/price"
+	"github.com/zhizhishu/moxia/internal/relay"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound"
 )
 
 func TestPolicyReplayEntranceAsyncImageExecutor(t *testing.T) {

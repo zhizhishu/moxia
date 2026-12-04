@@ -89,7 +89,7 @@ test('接入说明：各客户端的片段', () => {
     const claude = g.buildGuide('claude', { ...base, plan: 'svip' });
     assert.match(claude[0].code, /export ANTHROPIC_BASE_URL="https:\/\/octo\.example"/);
     assert.match(claude[0].code, /export ANTHROPIC_AUTH_TOKEN="sk-FULL"/);
-    assert.match(claude[0].code, /ANTHROPIC_CUSTOM_HEADERS="X-Octopus-Plan: svip"/);
+    assert.match(claude[0].code, /ANTHROPIC_CUSTOM_HEADERS="X-Moxia-Plan: svip"/);
     assert.equal(JSON.parse(claude[1].code).env.ANTHROPIC_AUTH_TOKEN, 'sk-FULL');
     const ps = g.buildGuide('gemini', { ...base, shell: 'powershell' });
     assert.match(ps[0].code, /^\$env:GOOGLE_GEMINI_BASE_URL="https:\/\/octo\.example"$/m);
@@ -98,7 +98,7 @@ test('接入说明：各客户端的片段', () => {
     assert.match(codex[0].code, /base_url = "https:\/\/octo\.example\/v1"/);
     assert.match(codex[0].code, /wire_api = "responses"/);
     assert.match(codex[0].code, /model = "gpt-5.1-codex"/, '限定模型时挑名字对得上的');
-    assert.match(codex[1].code, /OCTOPUS_API_KEY="sk-FULL"/);
+    assert.match(codex[1].code, /MOXIA_API_KEY="sk-FULL"/);
     assert.doesNotMatch(codex[0].code, /sk-FULL/, 'Key 不写进 config.toml，走环境变量');
     const video = g.buildGuide('video', base);
     assert.equal(video.length, 2);

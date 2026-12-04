@@ -11,10 +11,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/client"
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/utils/log"
+	"github.com/zhizhishu/moxia/internal/client"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/utils/log"
 )
 
 // ModelsDevURL is the price library. A var only so tests can point it at a fake server;

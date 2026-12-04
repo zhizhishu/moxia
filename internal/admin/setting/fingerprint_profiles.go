@@ -3,8 +3,8 @@ package setting
 import (
 	"context"
 
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
 )
 
 // CreateFingerprintProfile returns the post-create profile, including defaults

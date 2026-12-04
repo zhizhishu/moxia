@@ -7,14 +7,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/db"
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/relay/balancer"
-	"github.com/zhizhishu/octopus/internal/transformer/inbound"
-	transformerModel "github.com/zhizhishu/octopus/internal/transformer/model"
-	"github.com/zhizhishu/octopus/internal/transformer/outbound"
-	openaiOutbound "github.com/zhizhishu/octopus/internal/transformer/outbound/openai"
+	"github.com/zhizhishu/moxia/internal/db"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/relay/balancer"
+	"github.com/zhizhishu/moxia/internal/transformer/inbound"
+	transformerModel "github.com/zhizhishu/moxia/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound"
+	openaiOutbound "github.com/zhizhishu/moxia/internal/transformer/outbound/openai"
 )
 
 func TestPrepareResponsesSessionCursorKeepsKnownOwner(t *testing.T) {

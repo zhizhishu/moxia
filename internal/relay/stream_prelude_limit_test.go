@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/transformer/inbound"
-	openaiInbound "github.com/zhizhishu/octopus/internal/transformer/inbound/openai"
-	openaiOutbound "github.com/zhizhishu/octopus/internal/transformer/outbound/openai"
+	"github.com/zhizhishu/moxia/internal/transformer/inbound"
+	openaiInbound "github.com/zhizhishu/moxia/internal/transformer/inbound/openai"
+	openaiOutbound "github.com/zhizhishu/moxia/internal/transformer/outbound/openai"
 	"github.com/gin-gonic/gin"
 )
 

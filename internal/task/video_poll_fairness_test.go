@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
 )
 
 // 队头阻塞：上游永报非终态的老行不许把新任务挤出批次窗口。

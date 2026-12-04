@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/relay/balancer"
+	"github.com/zhizhishu/moxia/internal/relay/balancer"
 )
 
 // TestRescueRetriesConsumeRPMSlots（验收「救援重试占 RPM 名额」）：

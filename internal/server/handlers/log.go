@@ -10,12 +10,12 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	adminlogs "github.com/zhizhishu/octopus/internal/admin/logs"
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/server/middleware"
-	"github.com/zhizhishu/octopus/internal/server/resp"
-	"github.com/zhizhishu/octopus/internal/server/router"
+	adminlogs "github.com/zhizhishu/moxia/internal/admin/logs"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/server/middleware"
+	"github.com/zhizhishu/moxia/internal/server/resp"
+	"github.com/zhizhishu/moxia/internal/server/router"
 	"gorm.io/gorm"
 )
 

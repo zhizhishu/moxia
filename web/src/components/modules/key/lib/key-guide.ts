@@ -36,7 +36,7 @@ export function pickModel(limited: string[], kind: keyof typeof MODEL_HINTS): st
 export interface GuideInput {
     baseUrl: string;
     apiKey: string;
-    /** 要走的方案（X-Octopus-Plan）；不填 = 用 Key 的默认方案，不加这个头。 */
+    /** 要走的方案（X-Moxia-Plan）；不填 = 用 Key 的默认方案，不加这个头。 */
     plan?: string;
     /** Key 限定的模型；空 = 不限。 */
     models: string[];
@@ -61,7 +61,7 @@ function envLines(vars: Array<[string, string]>, shell: GuideShell): string {
 
 export function buildCurl(family: CurlFamily | 'video', input: GuideInput): string {
     const base = trimBase(input.baseUrl);
-    const plan = input.plan ? `  -H "X-Octopus-Plan: ${input.plan}" \\\n` : '';
+    const plan = input.plan ? `  -H "X-Moxia-Plan: ${input.plan}" \\\n` : '';
     switch (family) {
         case 'gemini':
             return `curl "${base}/v1beta/models/${pickModel(input.models, 'gemini')}:generateContent" \\
@@ -99,7 +99,7 @@ export function buildGuide(client: GuideClient, input: GuideInput, curlFamily: C
                 ['ANTHROPIC_AUTH_TOKEN', input.apiKey],
                 ['CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC', '1'],
             ];
-            if (input.plan) vars.push(['ANTHROPIC_CUSTOM_HEADERS', `X-Octopus-Plan: ${input.plan}`]);
+            if (input.plan) vars.push(['ANTHROPIC_CUSTOM_HEADERS', `X-Moxia-Plan: ${input.plan}`]);
             if (input.models.length > 0) vars.push(['ANTHROPIC_MODEL', pickModel(input.models, 'claude')]);
             const settings = JSON.stringify({ env: Object.fromEntries(vars) }, null, 2);
             return [
@@ -108,18 +108,18 @@ export function buildGuide(client: GuideClient, input: GuideInput, curlFamily: C
             ];
         }
         case 'codex': {
-            const headers = input.plan ? `\nhttp_headers = { "X-Octopus-Plan" = "${input.plan}" }` : '';
-            const config = `model_provider = "octopus"
+            const headers = input.plan ? `\nhttp_headers = { "X-Moxia-Plan" = "${input.plan}" }` : '';
+            const config = `model_provider = "moxia"
 model = "${pickModel(input.models, 'codex')}"
 
-[model_providers.octopus]
-name = "Octopus"
+[model_providers.moxia]
+name = "Moxia"
 base_url = "${base}/v1"
 wire_api = "responses"
-env_key = "OCTOPUS_API_KEY"${headers}`;
+env_key = "MOXIA_API_KEY"${headers}`;
             return [
                 { id: 'config', file: input.shell === 'powershell' ? '%USERPROFILE%\\.codex\\config.toml' : '~/.codex/config.toml', code: config },
-                { id: 'env', code: `${envLines([['OCTOPUS_API_KEY', input.apiKey]], input.shell)}\ncodex` },
+                { id: 'env', code: `${envLines([['MOXIA_API_KEY', input.apiKey]], input.shell)}\ncodex` },
             ];
         }
         case 'gemini': {

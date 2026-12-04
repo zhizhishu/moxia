@@ -3,7 +3,7 @@ package outbound
 import (
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/transformer/outbound/openai"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound/openai"
 )
 
 // 🔴 编号铁律：OutboundType 是 iota 下标编号，前端的 ChannelType 逐位对应，

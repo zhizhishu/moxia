@@ -9,10 +9,10 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/transformer/inbound"
-	"github.com/zhizhishu/octopus/internal/transformer/inbound/gemini"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/transformer/inbound"
+	"github.com/zhizhishu/moxia/internal/transformer/inbound/gemini"
 )
 
 // The per-protocol in-band failure frames the truncated branch reuses
@@ -23,8 +23,8 @@ import (
 // anthropic frame is a plain api_error event that carries the neutral message but no
 // octopus code at all.
 var (
-	chatTruncationFrame      = []string{"octopus_upstream_stream_truncated", `"error"`}
-	responsesTruncationFrame = []string{"event: response.failed", "octopus_upstream_stream_truncated"}
+	chatTruncationFrame      = []string{"moxia_upstream_stream_truncated", `"error"`}
+	responsesTruncationFrame = []string{"event: response.failed", "moxia_upstream_stream_truncated"}
 	anthropicTruncationFrame = []string{"event: error", "upstream stream ended before a terminal event"}
 )
 
@@ -247,7 +247,7 @@ func TestGeminiTruncatedStreamIsNotMarked(t *testing.T) {
 	t.Logf("gemini truncation wire=%q", body)
 	// Gemini is excluded from the detector, so it has no in-band failure frame and
 	// must keep its old clean-EOF [DONE] synthesis.
-	if strings.Contains(body, "octopus_upstream_stream_truncated") || strings.Contains(body, "event: error") {
+	if strings.Contains(body, "moxia_upstream_stream_truncated") || strings.Contains(body, "event: error") {
 		t.Fatalf("gemini has no in-band failure frame; behaviour must not change, got %q", body)
 	}
 

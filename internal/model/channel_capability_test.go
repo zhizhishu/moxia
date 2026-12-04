@@ -3,7 +3,7 @@ package model
 import (
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/utils/xurl"
+	"github.com/zhizhishu/moxia/internal/utils/xurl"
 )
 
 // 能力位的核心契约：**没填 Capabilities 的渠道行为必须与改动前完全一致**。

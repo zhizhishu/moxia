@@ -6,13 +6,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/db"
-	dbmigrate "github.com/zhizhishu/octopus/internal/db/migrate"
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/prompt"
-	"github.com/zhizhishu/octopus/internal/transformer/inbound"
-	"github.com/zhizhishu/octopus/internal/transformer/outbound"
+	"github.com/zhizhishu/moxia/internal/db"
+	dbmigrate "github.com/zhizhishu/moxia/internal/db/migrate"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/prompt"
+	"github.com/zhizhishu/moxia/internal/transformer/inbound"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound"
 )
 
 // 迁移 golden：样本必须从真实迁移产物得来——先埋旧四层数据（含 legacy 模式与关闭值）、

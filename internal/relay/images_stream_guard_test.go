@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
 	"github.com/gin-gonic/gin"
 )
 
@@ -27,7 +27,7 @@ func (f *fakeFirstTokenMetrics) SetFirstTokenTime(t time.Time) {
 
 // TestProxySSEIdleDataTimeoutCutsSilentUpstream 验证 raw/SSE 透传路径
 // proxySSEWithOptions 在上游吐了首 token 后中途卡死时，会按上游空闲超时断流，
-// 而不是无限挂起；并返回与主路径一致的 octopus_upstream_stream_timeout 语义错误。
+// 而不是无限挂起；并返回与主路径一致的 moxia_upstream_stream_timeout 语义错误。
 func TestProxySSEIdleDataTimeoutCutsSilentUpstream(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	setupRelayErrorDB(t)
@@ -67,8 +67,8 @@ func TestProxySSEIdleDataTimeoutCutsSilentUpstream(t *testing.T) {
 		t.Fatalf("expected idle-timeout error for silent upstream, got nil")
 	}
 	var relayErr *localRelayError
-	if !errors.As(err, &relayErr) || relayErr.code != "octopus_upstream_stream_timeout" {
-		t.Fatalf("expected octopus_upstream_stream_timeout, got %v", err)
+	if !errors.As(err, &relayErr) || relayErr.code != "moxia_upstream_stream_timeout" {
+		t.Fatalf("expected moxia_upstream_stream_timeout, got %v", err)
 	}
 	// 首事件应已透传到下游，证明这是“首 token 后卡死”而非首 token 超时。
 	if !written {

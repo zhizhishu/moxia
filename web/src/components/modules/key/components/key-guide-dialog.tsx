@@ -15,12 +15,12 @@ import { CLIENT_FAMILY, CURL_FAMILIES, GUIDE_CLIENTS, buildGuide, type CurlFamil
 import { inputCls, useFamilyLabel } from './bits';
 
 export function getBrowserBaseUrl(): string {
-    if (typeof window === 'undefined') return 'https://your-octopus.example';
+    if (typeof window === 'undefined') return 'https://your-moxia.example';
     return window.location.origin;
 }
 
 export function useBaseUrl() {
-    return useSyncExternalStore(() => () => undefined, getBrowserBaseUrl, () => 'https://your-octopus.example');
+    return useSyncExternalStore(() => () => undefined, getBrowserBaseUrl, () => 'https://your-moxia.example');
 }
 
 // 接入说明（照 sub2api 的 UseKeyModal）：选客户端 → 复制那一段。

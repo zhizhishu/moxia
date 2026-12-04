@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/moxia/internal/model"
 )
 
 // TestGlobalSessionKeepTimeDefaultEnablesSticky pins that a group with its own

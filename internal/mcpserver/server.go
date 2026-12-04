@@ -10,9 +10,9 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/server/middleware"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/server/middleware"
 )
 
 const maxBodyBytes = 192 << 20
@@ -95,7 +95,7 @@ func NewHandler(loopback http.Handler) http.Handler {
 }
 
 func newServer(loopback http.Handler, initial *http.Request) *mcp.Server {
-	s := mcp.NewServer(&mcp.Implementation{Name: "octopus-image", Version: "1.0.0"}, nil)
+	s := mcp.NewServer(&mcp.Implementation{Name: "moxia-image", Version: "1.0.0"}, nil)
 	tools := []*mcp.Tool{imageTool(false), imageTool(true)}
 	for i, tool := range tools {
 		edit := i == 1

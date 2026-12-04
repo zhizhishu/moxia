@@ -12,12 +12,12 @@ import (
 	"testing"
 	"time"
 
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/transformer/inbound"
-	openaiInbound "github.com/zhizhishu/octopus/internal/transformer/inbound/openai"
-	transformermodel "github.com/zhizhishu/octopus/internal/transformer/model"
-	openaiOutbound "github.com/zhizhishu/octopus/internal/transformer/outbound/openai"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/transformer/inbound"
+	openaiInbound "github.com/zhizhishu/moxia/internal/transformer/inbound/openai"
+	transformermodel "github.com/zhizhishu/moxia/internal/transformer/model"
+	openaiOutbound "github.com/zhizhishu/moxia/internal/transformer/outbound/openai"
 	"github.com/gin-gonic/gin"
 )
 
@@ -390,8 +390,8 @@ func TestForcedResponsesNonStreamStopsSilentUpstream(t *testing.T) {
 		t.Fatalf("expected idle-timeout error for silent upstream, got nil")
 	}
 	var relayErr *localRelayError
-	if !errors.As(err, &relayErr) || relayErr.code != "octopus_upstream_stream_timeout" {
-		t.Fatalf("expected octopus_upstream_stream_timeout, got %v", err)
+	if !errors.As(err, &relayErr) || relayErr.code != "moxia_upstream_stream_timeout" {
+		t.Fatalf("expected moxia_upstream_stream_timeout, got %v", err)
 	}
 	if body := rec.Body.String(); body != "" {
 		t.Fatalf("forced non-stream aggregation should not write downstream data, got %q", body)

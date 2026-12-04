@@ -13,10 +13,10 @@ import (
 	"sync/atomic"
 	"testing"
 
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/modelverify"
-	"github.com/zhizhishu/octopus/internal/modelverify/numberdist"
-	"github.com/zhizhishu/octopus/internal/transformer/outbound"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/modelverify"
+	"github.com/zhizhishu/moxia/internal/modelverify/numberdist"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound"
 )
 
 func TestU3DirectRunnerAndFixedProbeKeepTheirKeyPolicy(t *testing.T) {

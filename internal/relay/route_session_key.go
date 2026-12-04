@@ -8,7 +8,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/zhizhishu/octopus/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/transformer/model"
 )
 
 type routeSessionCandidate struct {
@@ -20,6 +20,19 @@ type clientSessionInfo struct {
 	Key    string
 	Source string
 }
+
+const (
+	// routeSessionKeyHashScope 是托管会话（请求指纹）**哈希命名空间**。改名前后都必须
+	// 逐字节是 "octopus-request"：这个哈希决定渠道粘性，换一个命名空间等于升级当天
+	// 把每个裸客户端的粘性键全部轮换掉。
+	routeSessionKeyHashScope = "octopus-request"
+	// routeSessionSourceRequestFingerprint 是那个键对外**报告**的来源标签（只进日志与
+	// 粘性策略），所以用现行产品名。
+	routeSessionSourceRequestFingerprint = "moxia:request_fingerprint"
+	// routeSessionSourceRequestFingerprintLegacy 是改名前的同一个标签。历史日志与
+	// 历史会话行里仍然只有它，读侧（计分/信任判定）必须两边同样对待。
+	routeSessionSourceRequestFingerprintLegacy = "octopus:request_fingerprint"
+)
 
 var routeHeaderSessionCandidates = []routeSessionCandidate{
 	{scope: "thread", keys: []string{"AH-Thread-Id", "X-Amp-Thread-Id"}},
@@ -122,10 +135,14 @@ func deriveOctopusManagedClientSessionInfo(req *model.InternalLLMRequest) client
 // The api-key + model namespace is layered on downstream by balancer.sessionKey, so it is
 // intentionally not repeated inside this hash.
 //
-// NOTE: the scope ("octopus-request") and Source ("octopus:request_fingerprint") strings
-// are kept for log/metrics continuity, but the hashed input is now this stable
-// prompt-prefix anchor — NOT a hash of the full RawRequest, which grew every turn and so
-// changed the sticky key on every turn (breaking cross-turn stickiness for bare clients).
+// NOTE: the hash SCOPE stays "octopus-request" (byte-for-byte, see hashRouteSessionKey
+// callers) so already-sticky sessions keep the same key across the rename; only the
+// reported Source moved to "moxia:request_fingerprint". Readers must accept both
+// spellings — see isCorrectnessCriticalSessionSource / canTrustSessionSourceForUnknownResponsesCursor.
+//
+// The hashed input is this stable prompt-prefix anchor — NOT a hash of the full RawRequest,
+// which grew every turn and so changed the sticky key on every turn (breaking cross-turn
+// stickiness for bare clients).
 func deriveOctopusManagedPromptAnchorSessionInfo(req *model.InternalLLMRequest) clientSessionInfo {
 	if req == nil {
 		return clientSessionInfo{}
@@ -138,8 +155,8 @@ func deriveOctopusManagedPromptAnchorSessionInfo(req *model.InternalLLMRequest) 
 		return clientSessionInfo{}
 	}
 	return clientSessionInfo{
-		Key:    hashRouteSessionKey("octopus-request", strings.Join(parts, "|")),
-		Source: "octopus:request_fingerprint",
+		Key:    hashRouteSessionKey(routeSessionKeyHashScope, strings.Join(parts, "|")),
+		Source: routeSessionSourceRequestFingerprint,
 	}
 }
 

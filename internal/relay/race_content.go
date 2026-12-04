@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/tmaxmax/go-sse"
-	"github.com/zhizhishu/octopus/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/transformer/model"
 )
 
 const (

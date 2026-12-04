@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/moxia/internal/model"
 )
 
 // 探针汇总的测试重点在**分母**: 只给命中数会让人以为全部日志都出问题,

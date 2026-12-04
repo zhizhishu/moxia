@@ -31,14 +31,14 @@ import (
 	"io"
 	"mime"
 	"mime/multipart"
-	"os"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/utils/log"
+	"github.com/zhizhishu/moxia/internal/conf"
+	"github.com/zhizhishu/moxia/internal/utils/log"
 )
 
 // PolicyReplayTTL 是一条拦截的存活时长：首次明确拒绝起算 10 分钟，本地命中不续期。
@@ -424,10 +424,9 @@ type PolicyReplayStore struct {
 	now          func() time.Time
 }
 
-// NewPolicyReplayStore uses OCTOPUS_POLICY_REPLAY_MAX_ENTRIES when it is a
-// positive integer; otherwise it uses the default limit of 65536.
+// NewPolicyReplayStore 的容量读 MOXIA_POLICY_REPLAY_MAX_ENTRIES（旧名 OCTOPUS_ 兼容），正整数才生效，否则 65536。
 func NewPolicyReplayStore() *PolicyReplayStore {
-	maxEntries, err := strconv.Atoi(strings.TrimSpace(os.Getenv("OCTOPUS_POLICY_REPLAY_MAX_ENTRIES")))
+	maxEntries, err := strconv.Atoi(strings.TrimSpace(conf.Env("POLICY_REPLAY_MAX_ENTRIES")))
 	if err != nil || maxEntries <= 0 {
 		maxEntries = policyReplayDefaultMaxEntries
 	}

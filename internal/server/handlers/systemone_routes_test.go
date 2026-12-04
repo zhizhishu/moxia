@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	"github.com/zhizhishu/octopus/internal/server/router"
+	"github.com/zhizhishu/moxia/internal/server/router"
 )
 
 // TestSystemoneRouteIsRegistered 钉住决策类端点 /v1/systemone 的注册事实。

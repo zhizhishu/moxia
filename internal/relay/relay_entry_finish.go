@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"strconv"
 
-	"github.com/zhizhishu/octopus/internal/transformer/inbound"
+	"github.com/zhizhishu/moxia/internal/transformer/inbound"
 )
 
 func (h *relayHandlerPhases) finishRelayRequest() {
@@ -29,7 +29,7 @@ func (h *relayHandlerPhases) finishRelayRequest() {
 			}
 		}
 		// 救援超时标签只许覆盖"没有真实上游错误可报"的情况。每一次尝试都回了 429/5xx 时, 调用方
-		// 必须看到那个真实状态码 —— 用 504 octopus_rescue_timeout 盖掉它, 等于把"上游在限流"
+		// 必须看到那个真实状态码 —— 用 504 moxia_rescue_timeout 盖掉它, 等于把"上游在限流"
 		// 这件事藏成一个笼统的网关超时。
 		finalErr = stopErr
 	}

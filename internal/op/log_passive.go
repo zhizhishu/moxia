@@ -6,7 +6,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/moxia/internal/model"
 )
 
 // 本文件是在 RelayLogAdd 收到的“已脱敏日志副本”上做有界纯本地被动观察的实现。
@@ -118,8 +118,10 @@ func computePassiveSummary(relayLog model.RelayLog) *model.RelayLogPassiveSummar
 		return na(model.PassiveStatusNotApplicable, model.PassiveReasonOutOfRange)
 	}
 
-	// 取消先于 generic error 判。
-	if strings.EqualFold(strings.TrimSpace(relayLog.ErrorCode), "octopus_client_canceled") ||
+	// 取消先于 generic error 判。历史行的 octopus_client_canceled 与现行 moxia_client_canceled
+	// 是同一件事，两边都要归到 canceled。
+	if model.IsLocalErrorCode(strings.ToLower(strings.TrimSpace(relayLog.ErrorCode)),
+		model.RelayLogErrorCodeClientCanceled, model.RelayLogErrorCodeClientCanceledLegacy) ||
 		relayLog.UsageMissingReason == model.RelayLogUsageMissingReasonClientAborted {
 		return na(model.PassiveStatusNotApplicable, model.PassiveReasonCanceled)
 	}

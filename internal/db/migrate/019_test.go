@@ -3,7 +3,7 @@ package migrate
 import (
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/moxia/internal/model"
 )
 
 // 019 加三列：图片/视频/任务查询的路径逃生口。

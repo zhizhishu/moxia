@@ -15,9 +15,9 @@ import (
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/requestsource"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/requestsource"
 )
 
 type imageInput struct {
@@ -39,9 +39,9 @@ func imageTool(edit bool) *mcp.Tool {
 	}
 	properties["n"] = map[string]any{"type": "integer", "minimum": 1, "maximum": 4}
 	required := []string{"prompt"}
-	name, description := "generate_image", "Generate images from a prompt. Billed to your Octopus API key."
+	name, description := "generate_image", "Generate images from a prompt. Billed to your Moxia API key."
 	if edit {
-		name, description = "edit_image", "Edit 1–16 images supplied as base64 or data URLs. Billed to your Octopus API key."
+		name, description = "edit_image", "Edit 1–16 images supplied as base64 or data URLs. Billed to your Moxia API key."
 		properties["images"] = map[string]any{"type": "array", "minItems": 1, "maxItems": 16, "items": map[string]any{"type": "string"}}
 		properties["mask"] = map[string]any{"type": "string"}
 		required = append(required, "images")
@@ -214,6 +214,6 @@ func callImage(ctx context.Context, loopback http.Handler, caller *http.Request,
 			return toolError(502, "image response contained an invalid image URL")
 		}
 	}
-	result.Content = append(result.Content, &mcp.TextContent{Text: fmt.Sprintf("Returned %d image(s) using %s. Billed to your Octopus API key.", len(response.Data), input.Model)})
+	result.Content = append(result.Content, &mcp.TextContent{Text: fmt.Sprintf("Returned %d image(s) using %s. Billed to your Moxia API key.", len(response.Data), input.Model)})
 	return result
 }

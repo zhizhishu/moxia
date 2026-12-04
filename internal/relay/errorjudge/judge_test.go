@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/moxia/internal/model"
 )
 
 func TestContentPolicyTerminalNoRescueNoBreaker(t *testing.T) {

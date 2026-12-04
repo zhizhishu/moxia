@@ -11,7 +11,7 @@ import (
 	"sync/atomic"
 
 	"github.com/google/uuid"
-	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/moxia/internal/model"
 )
 
 // The op caches themselves publish snapshots: no second store can lag a write,

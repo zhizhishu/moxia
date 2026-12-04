@@ -3,8 +3,8 @@ package report
 import (
 	"context"
 
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
 )
 
 // UserRank retains the account/key aggregate's existing whole-site ranking.

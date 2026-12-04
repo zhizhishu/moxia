@@ -3,7 +3,7 @@ package balancer
 import (
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/moxia/internal/model"
 )
 
 // pack-1128 D：救援轮/重排队会换掉迭代器。接力迭代器 SeedCount 之后，尝试序号必须

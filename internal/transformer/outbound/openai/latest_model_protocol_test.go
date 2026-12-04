@@ -3,7 +3,7 @@ package openai
 import (
 	"context"
 	"encoding/json"
-	"github.com/zhizhishu/octopus/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/transformer/model"
 	"io"
 	"strings"
 	"testing"

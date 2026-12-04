@@ -25,12 +25,12 @@ import (
 	"strings"
 	"sync"
 
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/redact"
-	"github.com/zhizhishu/octopus/internal/transformer/inbound"
-	"github.com/zhizhishu/octopus/internal/transformer/model"
-	"github.com/zhizhishu/octopus/internal/utils/log"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/redact"
+	"github.com/zhizhishu/moxia/internal/transformer/inbound"
+	"github.com/zhizhishu/moxia/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/utils/log"
 )
 
 const (
@@ -44,7 +44,7 @@ const (
 	redactMaxScanBytes = 4 << 20
 	// redactBodyTooLargeCode is the client-facing code for that guard. An operator or
 	// an agent CLI can act on it without reading prose.
-	redactBodyTooLargeCode = "octopus_redact_body_too_large"
+	redactBodyTooLargeCode = "moxia_redact_body_too_large"
 )
 
 var (

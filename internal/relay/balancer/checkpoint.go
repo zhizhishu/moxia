@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/utils/log"
+	"github.com/zhizhishu/moxia/internal/utils/log"
 )
 
 // Breaker and hold state lives in memory; without a checkpoint a restart forgets which

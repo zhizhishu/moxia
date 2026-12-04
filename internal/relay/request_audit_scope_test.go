@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/relay/requestaudit"
+	"github.com/zhizhishu/moxia/internal/relay/requestaudit"
 )
 
 func scopeCfg(scope string, ids []int) *requestaudit.Config {

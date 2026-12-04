@@ -5,12 +5,12 @@ import (
 	"strconv"
 
 	"github.com/gin-gonic/gin"
-	adminsetting "github.com/zhizhishu/octopus/internal/admin/setting"
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/server/middleware"
-	"github.com/zhizhishu/octopus/internal/server/resp"
-	"github.com/zhizhishu/octopus/internal/server/router"
+	adminsetting "github.com/zhizhishu/moxia/internal/admin/setting"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/server/middleware"
+	"github.com/zhizhishu/moxia/internal/server/resp"
+	"github.com/zhizhishu/moxia/internal/server/router"
 )
 
 func registerFingerprintProfileRoutes() {

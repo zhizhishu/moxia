@@ -3,11 +3,11 @@ package channel
 import (
 	"context"
 
-	"github.com/zhizhishu/octopus/internal/helper"
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/utils/log"
-	"github.com/zhizhishu/octopus/internal/utils/xstrings"
+	"github.com/zhizhishu/moxia/internal/helper"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/utils/log"
+	"github.com/zhizhishu/moxia/internal/utils/xstrings"
 )
 
 func ImportCSV(ctx context.Context, content []byte, options model.ChannelCSVImportOptions) (model.ChannelCSVImportResult, []model.Channel, error) {

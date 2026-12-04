@@ -12,9 +12,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/zhizhishu/octopus/internal/relay/bodycache"
-	transformerModel "github.com/zhizhishu/octopus/internal/transformer/model"
-	"github.com/zhizhishu/octopus/internal/utils/xurl"
+	"github.com/zhizhishu/moxia/internal/relay/bodycache"
+	transformerModel "github.com/zhizhishu/moxia/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/utils/xurl"
 )
 
 // geminiImageEditInputs converts the existing OpenAI Images edits input surface into

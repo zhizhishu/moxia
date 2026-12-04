@@ -9,13 +9,13 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	adminsetting "github.com/zhizhishu/octopus/internal/admin/setting"
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/server/middleware"
-	"github.com/zhizhishu/octopus/internal/server/resp"
-	"github.com/zhizhishu/octopus/internal/server/router"
-	"github.com/zhizhishu/octopus/internal/task"
+	adminsetting "github.com/zhizhishu/moxia/internal/admin/setting"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/server/middleware"
+	"github.com/zhizhishu/moxia/internal/server/resp"
+	"github.com/zhizhishu/moxia/internal/server/router"
+	"github.com/zhizhishu/moxia/internal/task"
 )
 
 // authMethodJWT is the marker middleware.Auth writes into the gin context when the
@@ -120,7 +120,8 @@ func getSettingList(c *gin.Context) {
 //   - only a real logged-in admin session may read it: requireAdminLogin refuses
 //     everyone else with 403 (an automation credential must never be able to read
 //     back the credential it is using), whitelist + fail-closed;
-//   - a token supplied by the <APP>_ADMIN_TOKEN env var is NOT exported (source
+//   - a token supplied by the <APP>_ADMIN_TOKEN env var (MOXIA_ADMIN_TOKEN, with
+//     OCTOPUS_ADMIN_TOKEN as the legacy fallback) is NOT exported (source
 //     "env" with an empty value); the page only tells the operator to manage it in
 //     the deployment config;
 //   - Cache-Control: no-store so the plaintext never lands in a browser/proxy cache;
@@ -194,7 +195,7 @@ func exportDB(c *gin.Context) {
 	// The backup carries every plaintext secret of the site (admin token, SMTP
 	// password, channel keys); no-store keeps it out of a browser or proxy cache.
 	c.Header("Cache-Control", "no-store")
-	c.Header("Content-Disposition", "attachment; filename=\"octopus-export-"+time.Now().Format("20060102150405")+".json\"")
+	c.Header("Content-Disposition", "attachment; filename=\"moxia-export-"+time.Now().Format("20060102150405")+".json\"")
 	c.JSON(http.StatusOK, dump)
 }
 

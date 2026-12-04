@@ -9,10 +9,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/db"
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/telemetry"
-	"github.com/zhizhishu/octopus/internal/utils/log"
+	"github.com/zhizhishu/moxia/internal/db"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/telemetry"
+	"github.com/zhizhishu/moxia/internal/utils/log"
 )
 
 // 用户页「客户端指纹」：每个通过 API Key 鉴权的入站请求，按 (用户, Key, 指纹) 聚合进

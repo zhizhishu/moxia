@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/transformer/model"
 )
 
 // attemptBase 的核心承诺：客户端说「别思考」，重试到下一个渠道时**仍然**是「别思考」。

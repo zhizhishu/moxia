@@ -4,9 +4,9 @@ import (
 	"strings"
 	"sync"
 
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/snapshot"
-	"github.com/zhizhishu/octopus/internal/utils/log"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/snapshot"
+	"github.com/zhizhishu/moxia/internal/utils/log"
 )
 
 // warnCodexOriginatorMismatchOnce logs the first time a saved profile's explicit

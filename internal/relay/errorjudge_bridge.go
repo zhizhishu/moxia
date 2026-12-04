@@ -7,13 +7,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/relay/balancer"
-	"github.com/zhizhishu/octopus/internal/relay/errorjudge"
-	transformmodel "github.com/zhizhishu/octopus/internal/transformer/model"
-	"github.com/zhizhishu/octopus/internal/transformer/outbound/openai"
-	"github.com/zhizhishu/octopus/internal/utils/log"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/relay/balancer"
+	"github.com/zhizhishu/moxia/internal/relay/errorjudge"
+	transformmodel "github.com/zhizhishu/moxia/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound/openai"
+	"github.com/zhizhishu/moxia/internal/utils/log"
 )
 
 // judgeFailureEvidence is the relay-side adapter into the unified failure
@@ -116,11 +116,13 @@ func failureEvidenceFromError(err error, statusCode int, upstreamAnswered bool, 
 	var localErr *localRelayError
 	if errors.As(err, &localErr) && localErr != nil {
 		ev.ErrorText = firstNonEmpty(ev.ErrorText, localErr.Error())
-		switch localErr.code {
-		case "octopus_channel_circuit_open":
+		switch {
+		// 本地错误码：现行 moxia_* 与改名前的 octopus_* 指的是同一种本地失败，两边都要认
+		// （改名不应该让熔断/无候选的判定静默失效）。
+		case model.IsLocalErrorCode(localErr.code, model.RelayLogErrorCodeChannelCircuitOpen, model.RelayLogErrorCodeChannelCircuitOpenLegacy):
 			ev.LocalRoute = true
 			ev.CircuitOpen = true
-		case "octopus_no_available_channel":
+		case model.IsLocalErrorCode(localErr.code, model.RelayLogErrorCodeNoAvailableChannel, model.RelayLogErrorCodeNoAvailableChannelLegacy):
 			ev.LocalRoute = true
 			ev.NoCandidates = true
 		}

@@ -11,11 +11,11 @@ import (
 	"time"
 
 	"github.com/tmaxmax/go-sse"
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/transformer/inbound"
-	"github.com/zhizhishu/octopus/internal/transformer/model"
-	"github.com/zhizhishu/octopus/internal/utils/log"
-	"github.com/zhizhishu/octopus/internal/utils/safe"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/transformer/inbound"
+	"github.com/zhizhishu/moxia/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/utils/log"
+	"github.com/zhizhishu/moxia/internal/utils/safe"
 )
 
 // firstTokenHandoffFloor is the minimum first-token budget handed to the
@@ -236,7 +236,7 @@ readLoop:
 			_ = response.Body.Close()
 			return &localRelayError{
 				status:   http.StatusGatewayTimeout,
-				code:     "octopus_upstream_stream_timeout",
+				code:     "moxia_upstream_stream_timeout",
 				strategy: "stream_data_interval_timeout;upstream_forwarded=true",
 				message:  fmt.Sprintf("upstream stream timed out waiting for SSE event (%s)", dataIntervalTimeout),
 			}
@@ -344,7 +344,7 @@ readLoop:
 			ra.outputIncompleteReason = dbmodel.RelayLogOutputIncompleteUpstreamMissingTerminal
 			return &localRelayError{
 				status:   http.StatusBadGateway,
-				code:     "octopus_upstream_stream_truncated",
+				code:     "moxia_upstream_stream_truncated",
 				strategy: "stream_missing_terminal;upstream_forwarded=true",
 				message:  "upstream stream ended before a terminal event",
 			}

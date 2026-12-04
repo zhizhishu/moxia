@@ -278,21 +278,28 @@ base_url = "http://127.0.0.1:5050/v1"
 | **Configuration File** | Auto-generated on first boot at `data/config.json`; any field can be overridden via environment variables |
 
 > [!NOTE]
-> **Zero-Migration Drop-In Compatibility**: To guarantee seamless upgrades for existing deployments, scripts, and downstream clients, Moxia intentionally preserves the `OCTOPUS_*` environment variable prefix, `sk-octopus-` API key prefix, and `X-Octopus-Plan` / `X-Octopus-Group` routing headers.
+> **Automatic migration and legacy inputs**: Moxia uses `MOXIA_*`, `sk-moxia-`, and `X-Moxia-Plan` / `X-Moxia-Group` as its primary names. Existing credentials are not rewritten.
+>
+> - Environment variables fall back to `OCTOPUS_*` only when the corresponding `MOXIA_*` variable is absent. An explicitly empty new variable takes precedence. Fallback warnings contain names, never values.
+> - Plan headers resolve in this order: `X-Moxia-Plan`, `X-Moxia-Group`, `X-Octopus-Plan`, `X-Octopus-Group`. Existing authorization checks still apply.
+> - New keys use `sk-moxia-`; existing stored `sk-octopus-` keys remain usable while `legacy_octopus_key_compat` is enabled (default on). Rotate client keys before disabling it. The server cannot rewrite external client configuration.
+> - Startup migration 035 normalizes known brand defaults and generated prompt delimiters. Browser storage migrates known settings to `moxia-*`; the service worker retires owned legacy caches. Custom content and historical audit bodies are not globally rewritten.
+>
+> Back up before upgrading. A rollback requires the old image plus a compatible pre-upgrade database/configuration backup: old releases may not understand newly issued keys or settings. This migration is not a promise of zero downtime.
 
 | Environment Variable | Default / Example | Description |
 | --- | --- | --- |
-| `OCTOPUS_SERVER_PORT` | `8080` | HTTP server port |
-| `OCTOPUS_SERVER_HOST` | `0.0.0.0` | HTTP bind host |
-| `OCTOPUS_DATABASE_TYPE` | `sqlite` | Database backend (`sqlite`, `mysql`, `postgres`) |
-| `OCTOPUS_DATABASE_PATH` | `data/data.db` | SQLite path or MySQL / PostgreSQL DSN |
-| `OCTOPUS_LOG_LEVEL` | `info` | Runtime log verbosity |
-| `OCTOPUS_GITHUB_PAT` | Optional | GitHub token to avoid rate limits during version checks |
-| `OCTOPUS_RELAY_MAX_SSE_EVENT_SIZE` | Optional | Custom maximum SSE event buffer size |
-| `OCTOPUS_IMAGES_BODY_MEMORY_THRESHOLD_MB` | `16` | In-memory threshold before image bodies spool to disk |
-| `OCTOPUS_IMAGES_BODY_MAX_MB` | `256` | Maximum accepted image request body size |
-| `OCTOPUS_IMAGES_BODY_TMP_DIR` | `./cache` | Temporary spool directory for large image payloads |
-| `OCTOPUS_IMAGES_BODY_TMP_CLEANUP_HOURS` | `24` | Age threshold for startup temp file cleanup |
+| `MOXIA_SERVER_PORT` | `8080` | HTTP server port |
+| `MOXIA_SERVER_HOST` | `0.0.0.0` | HTTP bind host |
+| `MOXIA_DATABASE_TYPE` | `sqlite` | Database backend (`sqlite`, `mysql`, `postgres`) |
+| `MOXIA_DATABASE_PATH` | `data/data.db` | SQLite path or MySQL / PostgreSQL DSN |
+| `MOXIA_LOG_LEVEL` | `info` | Runtime log verbosity |
+| `MOXIA_GITHUB_PAT` | Optional | GitHub token to avoid rate limits during version checks |
+| `MOXIA_RELAY_MAX_SSE_EVENT_SIZE` | Optional | Custom maximum SSE event buffer size |
+| `MOXIA_IMAGES_BODY_MEMORY_THRESHOLD_MB` | `16` | In-memory threshold before image bodies spool to disk |
+| `MOXIA_IMAGES_BODY_MAX_MB` | `256` | Maximum accepted image request body size |
+| `MOXIA_IMAGES_BODY_TMP_DIR` | `./cache` | Temporary spool directory for large image payloads |
+| `MOXIA_IMAGES_BODY_TMP_CLEANUP_HOURS` | `24` | Age threshold for startup temp file cleanup |
 
 ### Graceful Shutdown & Upgrades
 

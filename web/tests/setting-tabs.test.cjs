@@ -174,7 +174,7 @@ test('page: clicking a tab switches the cards and writes the hash', () => {
     assert.equal(page.activeTab(), 'relay');
     assert.equal(page.browser.location.hash, '#relay');
     const types = page.cards().map((n) => n.props.section ? `${n.type}:${n.props.section}` : n.type);
-    assert.deepEqual(types, ['SettingCircuitBreaker', 'SettingLog:rescue', 'SettingSystem:stream', 'SettingRequestLimit', 'SettingSystem:upstreamError']);
+    assert.deepEqual(types, ['SettingCircuitBreaker', 'SettingLog:rescue', 'SettingSystem:stream', 'SettingRequestLimit', 'SettingSystem:upstreamError', 'SettingSystem:compat']);
     assert.ok(collect(page.tree, (n) => n.type?.name === 'SettingRouteModeMoved').length === 1, 'route-mode hint card lives in 转发与容错');
 
     page.tabButtons().find((b) => b.key === 'logs').props.onClick();
@@ -225,12 +225,15 @@ function renderOnce(componentPath, exportName, props, extraMocks, settings = [])
             '@tanstack/react-query': {}, '../client': { apiClient: {}, API_BASE_URL: '.' },
             '@/lib/logger': { logger: {} }, '@/components/common/Toast': { toast: {} }, './user': { useAuthStore: {} },
         }).SettingKey,
-        SECRET_MASK: '__OCTOPUS_SECRET_KEPT__',
+        SECRET_MASK: '__MOXIA_SECRET_KEPT__',
+        LEGACY_SECRET_MASK: '__OCTOPUS_SECRET_KEPT__',
+        isSecretKept: (value) => value === '__MOXIA_SECRET_KEPT__' || value === '__OCTOPUS_SECRET_KEPT__',
     };
     const Component = load(componentPath, {
         react,
         'next-intl': { useTranslations: () => (key) => key },
         '@/api/endpoints/setting': settingModule,
+        '@/lib/upstream-error-mode': load('src/lib/upstream-error-mode.ts'),
         '@/components/common/Toast': { toast: { success() {}, error() {} } },
         'lucide-react': lucide,
         ...extraMocks,
@@ -287,6 +290,7 @@ test('system sections: each card carries only its own settings; header dialog ri
         registration: { has: ['sections.registration', 'userRegistration.label', 'emailVerification.enabled', 'emailVerification.provider'], not: ['checkIn.enabled'] },
         checkIn: { has: ['checkIn.title', 'checkIn.enabled', 'checkIn.rewardMode', 'checkIn.amountPlaceholder', 'checkIn.minPlaceholder', 'checkIn.maxPlaceholder'], not: ['userRegistration.label'] },
         upstreamError: { has: ['upstreamError.title', 'upstreamError.statusPassthrough', 'upstreamError.publicCode', 'upstreamError.bodyMode', 'upstreamError.customPlaceholder'], not: ['corsAllowOrigins.label'] },
+        compat: { has: ['legacyKeyCompat.title', 'legacyKeyCompat.enabled', 'legacyKeyCompat.hint', 'legacyKeyCompat.disabledNote'], not: ['upstreamError.statusPassthrough', 'checkIn.enabled'] },
     };
     for (const [section, { has, not }] of Object.entries(expectations)) {
         const keys = keysIn(render(section));

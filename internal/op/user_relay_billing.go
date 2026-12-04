@@ -4,8 +4,8 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/zhizhishu/octopus/internal/db"
-	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/moxia/internal/db"
+	"github.com/zhizhishu/moxia/internal/model"
 )
 
 // UserCanRelay 是中继请求唯一的一道额度闸，现在是「检查 + 预留」的原子步骤。

@@ -7,12 +7,12 @@ import (
 	"strings"
 	"testing"
 
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/transformer/inbound"
-	transformermodel "github.com/zhizhishu/octopus/internal/transformer/model"
-	"github.com/zhizhishu/octopus/internal/transformer/outbound"
-	"github.com/zhizhishu/octopus/internal/transformer/outbound/authropic"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/transformer/inbound"
+	transformermodel "github.com/zhizhishu/moxia/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound/authropic"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 )
@@ -185,7 +185,7 @@ func TestShouldForwardClientHeaderFiltersTimeoutHeaders(t *testing.T) {
 // hop-by-hop and never forwarded upstream. x-goog-api-key (Gemini) was missing
 // from the block-list, leaking the client's Octopus key to the upstream and
 // overriding the channel key on header-preferring providers -> 401
-// octopus_upstream_auth_failed, while chat (authorization) and anthropic
+// moxia_upstream_auth_failed, while chat (authorization) and anthropic
 // (x-api-key) were already blocked.
 func TestShouldForwardClientHeaderBlocksDownstreamAuthHeaders(t *testing.T) {
 	for _, key := range []string{

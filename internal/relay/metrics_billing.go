@@ -3,9 +3,9 @@ package relay
 import (
 	"strings"
 
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/price"
-	transformerModel "github.com/zhizhishu/octopus/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/price"
+	transformerModel "github.com/zhizhishu/moxia/internal/transformer/model"
 )
 
 func (m *RelayMetrics) currentBillingSnapshot(actualModel string) model.AccessPlanBillingSnapshot {

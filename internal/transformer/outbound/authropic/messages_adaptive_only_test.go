@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/transformer/model"
 )
 
 // Adaptive-only Claude models (opus-5-5 & co.) reject {"type":"enabled","budget_tokens":N}

@@ -6,13 +6,12 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"strings"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/client"
-	"github.com/zhizhishu/octopus/internal/conf"
-	"github.com/zhizhishu/octopus/internal/utils/log"
+	"github.com/zhizhishu/moxia/internal/client"
+	"github.com/zhizhishu/moxia/internal/conf"
+	"github.com/zhizhishu/moxia/internal/utils/log"
 )
 
 const (
@@ -88,7 +87,10 @@ type futureWorkflowRunsResponse struct {
 	} `json:"workflow_runs"`
 }
 
-var github_pat = os.Getenv(strings.ToUpper(conf.APP_NAME) + "_GITHUB_PAT")
+// github_pat 是 GitHub 只读 token（可选）：读 MOXIA_GITHUB_PAT，旧名 OCTOPUS_GITHUB_PAT
+// 仍兼容（口径见 conf.Env）。走 conf.Env 也让「MOXIA_GITHUB_PAT 显式设成空」真正等于
+// 不要 token——不会再把旧名下的令牌活回来。
+var github_pat = conf.Env("GITHUB_PAT")
 
 func IsFutureBuild() bool {
 	return strings.HasPrefix(conf.Version, "future") || strings.Contains(conf.Repo, "zhizhishu/moxia") || strings.Contains(conf.Repo, "zhizhishu/octopus")

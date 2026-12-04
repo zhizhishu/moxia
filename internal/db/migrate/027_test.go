@@ -3,7 +3,7 @@ package migrate
 import (
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/moxia/internal/model"
 )
 
 // 旧库（没有 probe_enabled 列、或者加了但留着空值）→ 027：存量行一律收敛成 false；

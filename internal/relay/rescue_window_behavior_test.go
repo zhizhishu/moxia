@@ -10,12 +10,12 @@ import (
 	"testing"
 	"time"
 
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/relay/balancer"
-	"github.com/zhizhishu/octopus/internal/relay/intervention"
-	"github.com/zhizhishu/octopus/internal/transformer/inbound"
-	"github.com/zhizhishu/octopus/internal/transformer/outbound"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/relay/balancer"
+	"github.com/zhizhishu/moxia/internal/relay/intervention"
+	"github.com/zhizhishu/moxia/internal/transformer/inbound"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound"
 )
 
 // withAutoRescueCap shortens the automatic-recovery cap for one test so the 300s ceiling
@@ -49,7 +49,7 @@ func newPlainChannel(t *testing.T, upstream string) {
 
 // TestAutoRescueCapAppliesToPlainChannel proves a plain-channel automatic rescue is capped
 // at autoRescueCap from the first rescuable failure and does NOT borrow the 1800s operator
-// hold timeout: the relay stops cleanly with octopus_rescue_timeout after ~cap.
+// hold timeout: the relay stops cleanly with moxia_rescue_timeout after ~cap.
 func TestAutoRescueCapAppliesToPlainChannel(t *testing.T) {
 	setupRescueDeadlineDB(t)
 	withAutoRescueCap(t, 3*time.Second)
@@ -94,7 +94,7 @@ func TestAutoRescueCapAppliesToPlainChannel(t *testing.T) {
 		if res.code == http.StatusOK {
 			t.Fatalf("the caller got HTTP 200 for a request that never got content: body %q", res.body)
 		}
-		if !strings.Contains(res.body, "service_busy") && !strings.Contains(res.body, "octopus_rescue_timeout") {
+		if !strings.Contains(res.body, "service_busy") && !strings.Contains(res.body, "moxia_rescue_timeout") {
 			t.Fatalf("expected the upstream's own error (or a rescue-timeout terminal) to reach the caller, got status %d body %q", res.code, res.body)
 		}
 	case <-time.After(10 * time.Second):
@@ -165,7 +165,7 @@ func TestRecoveredBodySurvivesRescueDeadline(t *testing.T) {
 		if !strings.Contains(res.body, "[DONE]") {
 			t.Fatalf("recovered body must complete with [DONE], got %q", res.body)
 		}
-		if strings.Contains(res.body, "octopus_rescue_timeout") || strings.Contains(res.body, "automatic rescue timed out") {
+		if strings.Contains(res.body, "moxia_rescue_timeout") || strings.Contains(res.body, "automatic rescue timed out") {
 			t.Fatalf("the rescue deadline cut a recovered body: %q", res.body)
 		}
 		for i := 1; i <= 5; i++ {

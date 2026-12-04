@@ -3,8 +3,8 @@ package fingerprint
 import (
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/snapshot"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/snapshot"
 )
 
 // This package deliberately does not import op: both an empty store and direct

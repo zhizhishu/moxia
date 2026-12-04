@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/moxia/internal/model"
 )
 
 // Iterator 统一的负载均衡迭代器

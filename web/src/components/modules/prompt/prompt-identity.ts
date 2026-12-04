@@ -41,18 +41,28 @@ export function appendIdentityPreset(existing: string, preset: string): string {
 
 // One-click brand drafts can be reapplied without accumulating contradictory identities.
 // Only our explicitly marked section is replaced; all other administrator text survives.
-const identityStart = '【Octopus 助手身份预设开始】';
-const identityEnd = '【Octopus 助手身份预设结束】';
+// 新版用 Moxia 标记；旧版【Octopus 助手身份预设开始/结束】仍然认（升级后第一次替换会把它
+// 换成新标记，不会叠出第二段，也不碰标记之外的文字）。两段都缺结束边界时拒绝保存。
+const identityMarkers = [
+    { start: '【Moxia 助手身份预设开始】', end: '【Moxia 助手身份预设结束】' },
+    { start: '【Octopus 助手身份预设开始】', end: '【Octopus 助手身份预设结束】' },
+] as const;
+const identityStart = identityMarkers[0].start;
+const identityEnd = identityMarkers[0].end;
 
 export function upsertIdentityPreset(existing: string, preset: string): string {
     const content = preset.trim();
     if (!content) return existing;
     const bounded = `${identityStart}\n${content}\n${identityEnd}`;
-    const start = existing.indexOf(identityStart);
-    if (start === -1) return appendIdentityPreset(existing, bounded);
-    const end = existing.indexOf(identityEnd, start + identityStart.length);
-    if (end === -1) {
-        throw new Error('原有品牌预设边界不完整，请手动检查后保存');
+    for (const marker of identityMarkers) {
+        const start = existing.indexOf(marker.start);
+        if (start === -1) continue;
+        const end = existing.indexOf(marker.end, start + marker.start.length);
+        // 边界不完整：保守拒绝改写，绝不猜着改。
+        if (end === -1) {
+            throw new Error('原有品牌预设边界不完整，请手动检查后保存');
+        }
+        return existing.slice(0, start) + bounded + existing.slice(end + marker.end.length);
     }
-    return existing.slice(0, start) + bounded + existing.slice(end + identityEnd.length);
+    return appendIdentityPreset(existing, bounded);
 }

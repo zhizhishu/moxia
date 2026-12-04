@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/relay/requestaudit"
+	"github.com/zhizhishu/moxia/internal/relay/requestaudit"
 )
 
 // hook 拼装层的判官逻辑：caller 注入 mock，绝不发真实请求（工单红线）。

@@ -3,8 +3,8 @@ package behavior
 import (
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/modelverify"
-	"github.com/zhizhishu/octopus/internal/modelverify/fingerprint"
+	"github.com/zhizhishu/moxia/internal/modelverify"
+	"github.com/zhizhishu/moxia/internal/modelverify/fingerprint"
 )
 
 // 指纹探针只能读正文（与参考项目 lm-detector 同口径）：答案若来自

@@ -57,7 +57,9 @@ test('MCP settings hooks stay in admin-only components', () => {
 test('MCP config auto-fills the caller key but only shows it masked', () => {
     const source = read('src/components/modules/mcp/index.tsx');
     const user = source.split('export function MCP()')[1];
-    assert.match(source, /const PLACEHOLDER_KEY = 'sk-octopus-xxxxxxxx'/);
+    assert.match(source, /const PLACEHOLDER_KEY = 'sk-moxia-xxxxxxxx'/);
+    // 配置里的服务名跟着品牌走；贴进客户端的是 mcpServers.moxia。
+    assert.match(source, /mcpServers: \{ moxia: \{ url, headers/);
     // API Key 登录直接用当前 token；网页账号登录才挂 KeyPicker（不对 API Key 会话调用列表接口）。
     assert.match(user, /\(isAPIKeyAuth \? token : picked\) \|\| PLACEHOLDER_KEY/);
     assert.match(user, /!isAPIKeyAuth && user && <KeyPicker/);

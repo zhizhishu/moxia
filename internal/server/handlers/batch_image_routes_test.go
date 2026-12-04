@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	"github.com/zhizhishu/octopus/internal/server/router"
+	"github.com/zhizhishu/moxia/internal/server/router"
 )
 
 // 这张表是**契约**：10 条路由、方法、路径都要逐字对上。

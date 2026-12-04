@@ -13,11 +13,11 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/requestctx"
-	"github.com/zhizhishu/octopus/internal/server/resp"
-	"github.com/zhizhishu/octopus/internal/utils/log"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/requestctx"
+	"github.com/zhizhishu/moxia/internal/server/resp"
+	"github.com/zhizhishu/moxia/internal/utils/log"
 )
 
 // 「用户 × 方案 请求次数限制」的唯一闸门（next-1129b 第 2/3 件）。
@@ -281,7 +281,8 @@ func AccessPlanResolutionOf(c *gin.Context) (AccessPlanResolution, bool) {
 
 // requestLimitResolvePlanForRoute 按路由语义解析方案：只有选档路由才读方案头、调
 // op.AccessPlanSelectStrict（与 relay.selectRouteGroup 同源：Key 绑定的主档 +
-// X-Octopus-Plan / 旧 X-Octopus-Group 头点名）。无方案语义的路由返回 (nil, nil)：
+// requestctx.PlanHeader 点名的 X-Moxia-Plan / X-Moxia-Group / 旧 X-Octopus-Plan /
+// X-Octopus-Group）。无方案语义的路由返回 (nil, nil)：
 // 固定落「无方案」桶，方案头在那些路由上没有语义，也不能拿它造桶（报告 R8/H3）。
 //
 // 这里用**严格**选档而不是 op.AccessPlanSelect：请求的档不可用时（档被停用、主档待配置）
@@ -322,12 +323,10 @@ func requestLimitResolvePlanForRoute(c *gin.Context, apiKeyID, ownerID int) (*mo
 	return plan, nil
 }
 
-// requestLimitHeaderPlan 与 relay.accessPlanHeader 同口径（同一组头名的同一个优先级）。
+// requestLimitHeaderPlan 与 relay/handlers 同源（requestctx.PlanHeader：X-Moxia-Plan >
+// X-Moxia-Group > X-Octopus-Plan > X-Octopus-Group）；计桶与选路必须用同一个解析器。
 func requestLimitHeaderPlan(c *gin.Context) string {
-	if value := strings.TrimSpace(c.GetHeader("X-Octopus-Plan")); value != "" {
-		return value
-	}
-	return strings.TrimSpace(c.GetHeader("X-Octopus-Group"))
+	return requestctx.PlanHeader(c)
 }
 
 // ---- MJ 绑定原任务的后续动作（报告 H3 返工） ----

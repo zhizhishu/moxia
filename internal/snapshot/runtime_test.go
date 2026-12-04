@@ -7,14 +7,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/db"
-	"github.com/zhizhishu/octopus/internal/fingerprint"
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/relay/requestaudit"
-	"github.com/zhizhishu/octopus/internal/snapshot"
-	transformermodel "github.com/zhizhishu/octopus/internal/transformer/model"
-	"github.com/zhizhishu/octopus/internal/transformer/outbound"
+	"github.com/zhizhishu/moxia/internal/db"
+	"github.com/zhizhishu/moxia/internal/fingerprint"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/relay/requestaudit"
+	"github.com/zhizhishu/moxia/internal/snapshot"
+	transformermodel "github.com/zhizhishu/moxia/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound"
 )
 
 func TestNoInitCacheFallbackAndIdentityProvider(t *testing.T) {

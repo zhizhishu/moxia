@@ -10,12 +10,12 @@ import (
 	"strings"
 	"testing"
 
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/transformer/inbound"
-	geminiInbound "github.com/zhizhishu/octopus/internal/transformer/inbound/gemini"
-	transformerModel "github.com/zhizhishu/octopus/internal/transformer/model"
-	"github.com/zhizhishu/octopus/internal/transformer/outbound"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/transformer/inbound"
+	geminiInbound "github.com/zhizhishu/moxia/internal/transformer/inbound/gemini"
+	transformerModel "github.com/zhizhishu/moxia/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound"
 )
 
 // ---------- 旧四层算法 oracle（a7fd2e93 原封搬入；仅测试用，自包含） ----------

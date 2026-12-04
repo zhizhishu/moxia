@@ -6,7 +6,7 @@ import (
 	"reflect"
 	"strings"
 
-	"github.com/zhizhishu/octopus/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/transformer/model"
 )
 
 func cleanGeminiSchema(schema map[string]any) {

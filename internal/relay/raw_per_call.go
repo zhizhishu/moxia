@@ -1,8 +1,8 @@
 package relay
 
 import (
-	"github.com/zhizhishu/octopus/internal/price"
-	"github.com/zhizhishu/octopus/internal/utils/log"
+	"github.com/zhizhishu/moxia/internal/price"
+	"github.com/zhizhishu/moxia/internal/utils/log"
 )
 
 // applyRawProtocolPerCallCost 给一次成功、但上游响应里没有 token 用量的 raw 调用

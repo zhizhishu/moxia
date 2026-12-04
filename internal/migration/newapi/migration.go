@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/moxia/internal/model"
 	"github.com/glebarez/sqlite"
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/driver/mysql"
@@ -26,7 +26,7 @@ import (
 const (
 	DefaultQuotaPerUnit = 500_000
 	defaultBatchSize    = 500
-	defaultAPIKeyPrefix = "sk-octopus-newapi-"
+	defaultAPIKeyPrefix = "sk-moxia-newapi-"
 
 	newAPILogTypeConsume = 2
 	newAPILogTypeError   = 5
@@ -394,8 +394,8 @@ func Run(ctx context.Context, cfg Config) (*Summary, error) {
 }
 
 func appendSummaryOnlyWarnings(summary *Summary, requestedLogs bool, requestedAPIKeys bool) {
-	summary.Warnings = append(summary.Warnings, "summary-only migration: imported users keep balance and usage summary notes; detailed New API logs are not copied into Octopus relay logs")
-	summary.Warnings = append(summary.Warnings, "summary-only migration: New API tokens/API keys are not imported; migrated users must create fresh Octopus API keys")
+	summary.Warnings = append(summary.Warnings, "summary-only migration: imported users keep balance and usage summary notes; detailed New API logs are not copied into Moxia relay logs")
+	summary.Warnings = append(summary.Warnings, "summary-only migration: New API tokens/API keys are not imported; migrated users must create fresh Moxia API keys")
 	if requestedLogs {
 		summary.Warnings = append(summary.Warnings, "include_logs was requested but ignored by the summary-only migration policy")
 	}
@@ -1101,7 +1101,7 @@ func importedAPIKeyValue(sourceKey, prefix string) string {
 	if key == "" {
 		return ""
 	}
-	if strings.HasPrefix(key, "sk-octopus-") {
+	if strings.HasPrefix(key, "sk-moxia-") || strings.HasPrefix(key, "sk-octopus-") {
 		return key
 	}
 	key = strings.TrimPrefix(key, "sk-")

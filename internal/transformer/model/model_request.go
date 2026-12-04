@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/zhizhishu/octopus/internal/modelcatalog"
+	"github.com/zhizhishu/moxia/internal/modelcatalog"
 )
 
 func (r *InternalLLMRequest) Validate() error {
@@ -83,10 +83,10 @@ func (r *InternalLLMRequest) fillMissingToolCallIDs() {
 				continue
 			}
 
-			candidate := fmt.Sprintf("call_octopus_%d_%d", messageIndex, toolCallIndex)
+			candidate := fmt.Sprintf("call_moxia_%d_%d", messageIndex, toolCallIndex)
 			if _, exists := usedIDs[candidate]; exists {
 				for {
-					candidate = fmt.Sprintf("call_octopus_%d", sequence)
+					candidate = fmt.Sprintf("call_moxia_%d", sequence)
 					sequence++
 					if _, conflict := usedIDs[candidate]; !conflict {
 						break

@@ -3,8 +3,8 @@ package op
 import (
 	"strings"
 
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/modelverify/numberdist"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/modelverify/numberdist"
 )
 
 // hlwyRefreshReport 从 raw_numbers 重算全部派生字段。

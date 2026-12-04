@@ -7,7 +7,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/utils/diskspace"
+	"github.com/zhizhishu/moxia/internal/utils/diskspace"
 )
 
 func TestImageDiskPressureRejectsWithoutQueueingAndRecovers(t *testing.T) {

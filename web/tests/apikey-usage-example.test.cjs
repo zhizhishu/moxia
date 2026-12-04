@@ -14,8 +14,8 @@ for (const family of ['openai-compatible', 'anthropic', 'gemini', 'video']) {
             for (const line of lines.slice(0, -1)) assert.match(line, / \\$/, `行尾应是 " \\"：${line}`);
             assert.doesNotMatch(lines.at(-1), /\\$/);
             assert.match(lines[0], /^curl "https:\/\/octo\.example\/v1/, '去掉末尾的 /');
-            if (plan) assert.ok(lines.some((l) => l.includes('X-Octopus-Plan: svip')));
-            else assert.ok(!lines.some((l) => l.includes('X-Octopus-Plan')));
+            if (plan) assert.ok(lines.some((l) => l.includes('X-Moxia-Plan: svip')));
+            else assert.ok(!lines.some((l) => l.includes('X-Moxia-Plan')));
         }
     });
 }

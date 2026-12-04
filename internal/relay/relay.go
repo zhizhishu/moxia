@@ -11,11 +11,11 @@ import (
 	"time"
 
 	"github.com/tmaxmax/go-sse"
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/transformer/inbound"
-	"github.com/zhizhishu/octopus/internal/transformer/model"
-	"github.com/zhizhishu/octopus/internal/utils/log"
-	"github.com/zhizhishu/octopus/internal/utils/safe"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/transformer/inbound"
+	"github.com/zhizhishu/moxia/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/utils/log"
+	"github.com/zhizhishu/moxia/internal/utils/safe"
 )
 
 // handleStreamResponse 处理流式响应
@@ -274,7 +274,7 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 				log.Errorf("redact: client-format synthesized-stream restore failed: %v", rerr)
 				return &localRelayError{
 					status:   http.StatusBadGateway,
-					code:     "octopus_upstream_stream_error",
+					code:     "moxia_upstream_stream_error",
 					strategy: "stream_restore_error;upstream_forwarded=true",
 					message:  fmt.Sprintf("failed to restore synthesized stream terminal event: %v", rerr),
 				}
@@ -312,7 +312,7 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 			_ = response.Body.Close()
 			return &localRelayError{
 				status:   http.StatusBadGateway,
-				code:     "octopus_upstream_stream_error",
+				code:     "moxia_upstream_stream_error",
 				strategy: "stream_prelude_over_limit;upstream_forwarded=false",
 				message:  fmt.Sprintf("upstream stream opener exceeded %d bytes without any content", maxPendingPreludeBytes),
 			}
@@ -348,7 +348,7 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 			log.Errorf("redact: flush restored stream tail failed: %v", err)
 			return &localRelayError{
 				status:   http.StatusBadGateway,
-				code:     "octopus_upstream_stream_error",
+				code:     "moxia_upstream_stream_error",
 				strategy: "stream_restore_error;upstream_forwarded=true",
 				message:  fmt.Sprintf("failed to restore stream event: %v", err),
 			}
@@ -399,7 +399,7 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 			_ = response.Body.Close()
 			return &localRelayError{
 				status:   http.StatusGatewayTimeout,
-				code:     "octopus_upstream_stream_timeout",
+				code:     "moxia_upstream_stream_timeout",
 				strategy: "stream_data_interval_timeout;upstream_forwarded=true",
 				message:  fmt.Sprintf("upstream stream timed out waiting for SSE event (%s)", dataIntervalTimeout),
 			}
@@ -594,7 +594,7 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 				}
 				return &localRelayError{
 					status:   http.StatusBadGateway,
-					code:     "octopus_upstream_stream_error",
+					code:     "moxia_upstream_stream_error",
 					strategy: "stream_transform_error;upstream_forwarded=true",
 					message:  fmt.Sprintf("failed to transform stream event: %v", err),
 					cause:    err,
@@ -608,7 +608,7 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 					log.Errorf("redact: client-format stream restore failed: %v", rerr)
 					return &localRelayError{
 						status:   http.StatusBadGateway,
-						code:     "octopus_upstream_stream_error",
+						code:     "moxia_upstream_stream_error",
 						strategy: "stream_restore_error;upstream_forwarded=true",
 						message:  fmt.Sprintf("failed to restore stream event: %v", rerr),
 					}

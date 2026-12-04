@@ -14,10 +14,10 @@ import (
 	"testing"
 	"time"
 
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/relay/balancer"
-	"github.com/zhizhishu/octopus/internal/transformer/outbound"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/relay/balancer"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound"
 	"github.com/gin-gonic/gin"
 )
 
@@ -393,7 +393,7 @@ func TestDeriveRawProtocolClientSessionInfoUsesCodexClientMetadata(t *testing.T)
 func TestDeriveRawProtocolClientSessionInfoFingerprintFallback(t *testing.T) {
 	payload := map[string]any{"model": "gpt-5.5", "input": "no session metadata here"}
 	info := deriveRawProtocolClientSessionInfo(payload)
-	if info.Key == "" || info.Source != "octopus:request_fingerprint" {
+	if info.Key == "" || info.Source != "moxia:request_fingerprint" {
 		t.Fatalf("expected request-fingerprint fallback, got %+v", info)
 	}
 	// Stable for the same payload (so a request's retries stay on one channel)...
@@ -418,7 +418,7 @@ func TestDeriveRawProtocolClientSessionInfoPromptAnchorStableAcrossTurns(t *test
 			map[string]any{"role": "user", "content": "kick off the conversation"},
 		},
 	})
-	if turn1.Key == "" || turn1.Source != "octopus:request_fingerprint" {
+	if turn1.Key == "" || turn1.Source != "moxia:request_fingerprint" {
 		t.Fatalf("expected prompt-anchor fingerprint, got %+v", turn1)
 	}
 	// Later turn: same instructions + same first user, but the input array has grown with
@@ -486,7 +486,7 @@ func TestDeriveRawProtocolClientSessionInfoPromptAnchorIsolatesConversations(t *
 			map[string]any{"role": "user", "content": "conversation A"},
 		},
 	})
-	if chat.Key == "" || chat.Source != "octopus:request_fingerprint" {
+	if chat.Key == "" || chat.Source != "moxia:request_fingerprint" {
 		t.Fatalf("expected chat-schema prompt anchor, got %+v", chat)
 	}
 }
@@ -499,7 +499,7 @@ func TestDeriveRawProtocolClientSessionInfoWholePayloadFallbackWhenNoAnchor(t *t
 		"query":     "hello",
 		"documents": []any{"world"},
 	})
-	if info.Key == "" || info.Source != "octopus:request_fingerprint" {
+	if info.Key == "" || info.Source != "moxia:request_fingerprint" {
 		t.Fatalf("expected whole-payload fingerprint fallback, got %+v", info)
 	}
 	same := deriveRawProtocolClientSessionInfo(map[string]any{

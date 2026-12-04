@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/db"
-	"github.com/zhizhishu/octopus/internal/model"
-	transformerModel "github.com/zhizhishu/octopus/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/db"
+	"github.com/zhizhishu/moxia/internal/model"
+	transformerModel "github.com/zhizhishu/moxia/internal/transformer/model"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )

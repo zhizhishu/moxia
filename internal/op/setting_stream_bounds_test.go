@@ -3,8 +3,8 @@ package op
 import (
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/db"
-	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/moxia/internal/db"
+	"github.com/zhizhishu/moxia/internal/model"
 )
 
 // Shipping a new default is not enough: a settings row written by the previous seed

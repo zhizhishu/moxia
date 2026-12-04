@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/modelverify"
+	"github.com/zhizhishu/moxia/internal/modelverify"
 )
 
 // ---------------------------------------------------------------- xai 家族边界

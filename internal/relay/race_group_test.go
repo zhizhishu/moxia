@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/relay/balancer"
-	transformerModel "github.com/zhizhishu/octopus/internal/transformer/model"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/relay/balancer"
+	transformerModel "github.com/zhizhishu/moxia/internal/transformer/model"
 	"github.com/gin-gonic/gin"
 )
 

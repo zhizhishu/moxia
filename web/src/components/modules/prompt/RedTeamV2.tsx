@@ -318,7 +318,7 @@ export function RedTeamV2({ enabled, dirtyConfig, onToggleEnabled, toggling }: {
                             <div className="space-y-2 rounded-xl border border-border p-3">
                                 <textarea aria-label="导入案例 JSON" className={area} value={importText}
                                     onChange={(event) => setImportText(event.target.value)}
-                                    placeholder='[{"schema":"octopus.redteam.case.v1", ...}]' />
+                                    placeholder='[{"schema":"moxia.redteam.case.v1", ...}]' />
                                 <label className="flex items-start gap-2 text-xs leading-5">
                                     <input type="checkbox" className="mt-1 size-4" checked={licenseConfirmed}
                                         onChange={(event) => setLicenseConfirmed(event.target.checked)} />

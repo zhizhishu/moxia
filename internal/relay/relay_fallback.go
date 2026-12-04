@@ -5,10 +5,10 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/zhizhishu/octopus/internal/transformer/inbound"
-	"github.com/zhizhishu/octopus/internal/transformer/model"
-	"github.com/zhizhishu/octopus/internal/transformer/outbound"
-	openaiOutbound "github.com/zhizhishu/octopus/internal/transformer/outbound/openai"
+	"github.com/zhizhishu/moxia/internal/transformer/inbound"
+	"github.com/zhizhishu/moxia/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound"
+	openaiOutbound "github.com/zhizhishu/moxia/internal/transformer/outbound/openai"
 )
 
 func (ra *relayAttempt) shouldFallbackAnthropicStreamToNonStream(statusCode int) bool {

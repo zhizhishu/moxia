@@ -3,9 +3,9 @@ package helper
 import (
 	"context"
 
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/price"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/price"
 )
 
 func LLMPriceAddToDB(modelNames []string, ctx context.Context) error {

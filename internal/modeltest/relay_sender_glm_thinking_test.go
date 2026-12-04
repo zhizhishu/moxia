@@ -4,10 +4,10 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/transformer/inbound"
+	"github.com/zhizhishu/moxia/internal/transformer/inbound"
 
-	"github.com/zhizhishu/octopus/internal/modelverify"
-	transformermodel "github.com/zhizhishu/octopus/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/modelverify"
+	transformermodel "github.com/zhizhishu/moxia/internal/transformer/model"
 )
 
 // zhipu-detect-1129：智谱官方 GLM 默认开思考，探针不显式压灭时 content 采空。

@@ -4,8 +4,8 @@ import (
 	"reflect"
 	"testing"
 
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	transformerModel "github.com/zhizhishu/octopus/internal/transformer/model"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	transformerModel "github.com/zhizhishu/moxia/internal/transformer/model"
 )
 
 // promptRuleTestReq 构造与 relay chatReq 同构的内部请求（OpenAI chat 语义）。

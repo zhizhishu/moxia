@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/db"
-	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/moxia/internal/db"
+	"github.com/zhizhishu/moxia/internal/model"
 )
 
 func mustStopBody(content string) string {
@@ -106,14 +106,17 @@ func TestComputePassiveSummaryErrorAndCanceled(t *testing.T) {
 	if s.Reason != model.PassiveReasonError {
 		t.Fatalf("want error, got %#v", s)
 	}
-	// 取消先于 generic error 判。
-	s = computePassiveSummary(model.RelayLog{
-		ErrorCode:       "octopus_client_canceled",
-		ErrorStatus:     499,
-		ResponseContent: mustStopBody("x"),
-	})
-	if s.Reason != model.PassiveReasonCanceled {
-		t.Fatalf("want canceled before generic error, got %#v", s)
+	// 取消先于 generic error 判。历史行的旧写法与现行的 moxia_* 都归到 canceled：
+	// 改名只换了字符串，该行表达的事实没变。
+	for _, code := range []string{model.RelayLogErrorCodeClientCanceledLegacy, model.RelayLogErrorCodeClientCanceled} {
+		s = computePassiveSummary(model.RelayLog{
+			ErrorCode:       code,
+			ErrorStatus:     499,
+			ResponseContent: mustStopBody("x"),
+		})
+		if s.Reason != model.PassiveReasonCanceled {
+			t.Fatalf("want canceled before generic error for %q, got %#v", code, s)
+		}
 	}
 }
 

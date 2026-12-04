@@ -3,7 +3,7 @@ package migrate
 import (
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/moxia/internal/model"
 )
 
 // 旧库（没有 queue_size / queue_timeout_ms 两列，或加了但留着 NULL）→ 029：

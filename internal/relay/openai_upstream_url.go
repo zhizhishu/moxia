@@ -3,9 +3,9 @@ package relay
 import (
 	"errors"
 
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/transformer/outbound"
-	"github.com/zhizhishu/octopus/internal/utils/xurl"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound"
+	"github.com/zhizhishu/moxia/internal/utils/xurl"
 )
 
 // CustomChannelNoFullURLReason is why a type-6 channel is skipped for a

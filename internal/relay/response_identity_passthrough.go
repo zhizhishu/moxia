@@ -11,7 +11,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
-	"github.com/zhizhishu/octopus/internal/relay/bodycache"
+	"github.com/zhizhishu/moxia/internal/relay/bodycache"
 )
 
 type passthroughIdentityError struct{ cause error }

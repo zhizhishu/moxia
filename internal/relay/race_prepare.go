@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/transformer/model"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/transformer/model"
 )
 
 // canChannelRace reports whether the channel and request qualify for multi-key racing.

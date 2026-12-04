@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/relay/errorjudge"
+	"github.com/zhizhishu/moxia/internal/relay/errorjudge"
 )
 
 func TestJudgeBridgeCyberPolicyIsTerminal(t *testing.T) {

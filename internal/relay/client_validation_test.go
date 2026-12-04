@@ -7,12 +7,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/db"
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/transformer/inbound"
-	geminiInbound "github.com/zhizhishu/octopus/internal/transformer/inbound/gemini"
-	transformerModel "github.com/zhizhishu/octopus/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/db"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/transformer/inbound"
+	geminiInbound "github.com/zhizhishu/moxia/internal/transformer/inbound/gemini"
+	transformerModel "github.com/zhizhishu/moxia/internal/transformer/model"
 	"github.com/gin-gonic/gin"
 )
 
@@ -231,7 +231,7 @@ func TestHandlerSatisfiesCursorAnthropicEmptyProbeLocally(t *testing.T) {
 	gotBody := rec.Body.String()
 	if !strings.Contains(gotBody, "event: message_start") ||
 		!strings.Contains(gotBody, "event: message_stop") ||
-		!strings.Contains(gotBody, "msg_octopus_cursor_empty_probe") {
+		!strings.Contains(gotBody, "msg_moxia_cursor_empty_probe") {
 		t.Fatalf("expected anthropic stream probe response, got %s", gotBody)
 	}
 
@@ -293,14 +293,14 @@ func TestHandlerSatisfiesCursorOpenAIEmptyProbeLocally(t *testing.T) {
 			inboundType: inbound.InboundTypeOpenAIChat,
 			path:        "/v1/chat/completions",
 			body:        `{"model":"gpt-5.5","messages":[],"max_tokens":128000,"stream":true,"tools":[]}`,
-			wantSignal:  "chatcmpl-octopus_cursor_empty_probe",
+			wantSignal:  "chatcmpl-moxia_cursor_empty_probe",
 		},
 		{
 			name:        "responses",
 			inboundType: inbound.InboundTypeOpenAIResponse,
 			path:        "/v1/responses",
 			body:        `{"model":"gpt-5.5","max_output_tokens":128000,"stream":true,"tools":[]}`,
-			wantSignal:  "resp_octopus_cursor_empty_probe",
+			wantSignal:  "resp_moxia_cursor_empty_probe",
 		},
 	}
 
@@ -437,7 +437,7 @@ func TestCursorAnthropicBlankMessageProbeIsLocal(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected cursor blank-message probe to stay local, got %d body %s", rec.Code, rec.Body.String())
 	}
-	if gotBody := rec.Body.String(); !strings.Contains(gotBody, "msg_octopus_cursor_empty_probe") {
+	if gotBody := rec.Body.String(); !strings.Contains(gotBody, "msg_moxia_cursor_empty_probe") {
 		t.Fatalf("expected cursor local probe response, got %s", gotBody)
 	}
 	logs, err := op.RelayLogList(ctx, nil, nil, 1, 10, nil)

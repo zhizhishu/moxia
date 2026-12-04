@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
 )
 
 const channelProxyProbeTimeout = 10 * time.Second
@@ -107,7 +107,7 @@ func CheckChannelProxyConnectivity(ctx context.Context, channel *model.Channel) 
 	if err != nil {
 		return info, 0, err
 	}
-	req.Header.Set("User-Agent", "Octopus-Proxy-Check/1.0")
+	req.Header.Set("User-Agent", "Moxia-Proxy-Check/1.0")
 	info.Description = fmt.Sprintf("%s -> %s", info.Description, redactedURLForDisplay(probeURL))
 
 	resp, err := client.Do(req)

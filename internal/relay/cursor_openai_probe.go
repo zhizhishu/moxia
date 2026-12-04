@@ -6,8 +6,8 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/zhizhishu/octopus/internal/transformer/inbound"
-	transformerModel "github.com/zhizhishu/octopus/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/transformer/inbound"
+	transformerModel "github.com/zhizhishu/moxia/internal/transformer/model"
 	"github.com/gin-gonic/gin"
 )
 
@@ -68,7 +68,7 @@ func writeCursorEmptyOpenAIProbeResponse(c *gin.Context, req *transformerModel.I
 	if modelName == "" {
 		modelName = "gpt-4o"
 	}
-	c.Header("X-Octopus-Local-Validation", cursorEmptyProbeCode)
+	c.Header("X-Moxia-Local-Validation", cursorEmptyProbeCode)
 
 	if inboundType == inbound.InboundTypeOpenAIResponse {
 		if stream {
@@ -92,7 +92,7 @@ func writeCursorEmptyOpenAIProbeResponse(c *gin.Context, req *transformerModel.I
 
 func cursorEmptyProbeOpenAIChatJSON(modelName string) map[string]any {
 	return map[string]any{
-		"id":      "chatcmpl-octopus_cursor_empty_probe",
+		"id":      "chatcmpl-moxia_cursor_empty_probe",
 		"object":  "chat.completion",
 		"created": 0,
 		"model":   modelName,
@@ -114,7 +114,7 @@ func cursorEmptyProbeOpenAIChatJSON(modelName string) map[string]any {
 
 func cursorEmptyProbeOpenAIChatStream(modelName string) string {
 	chunk := map[string]any{
-		"id":      "chatcmpl-octopus_cursor_empty_probe",
+		"id":      "chatcmpl-moxia_cursor_empty_probe",
 		"object":  "chat.completion.chunk",
 		"created": 0,
 		"model":   modelName,
@@ -128,7 +128,7 @@ func cursorEmptyProbeOpenAIChatStream(modelName string) string {
 		}},
 	}
 	doneChunk := map[string]any{
-		"id":      "chatcmpl-octopus_cursor_empty_probe",
+		"id":      "chatcmpl-moxia_cursor_empty_probe",
 		"object":  "chat.completion.chunk",
 		"created": 0,
 		"model":   modelName,
@@ -144,7 +144,7 @@ func cursorEmptyProbeOpenAIChatStream(modelName string) string {
 
 func cursorEmptyProbeOpenAIResponsesJSON(modelName string) map[string]any {
 	return map[string]any{
-		"id":     "resp_octopus_cursor_empty_probe",
+		"id":     "resp_moxia_cursor_empty_probe",
 		"object": "response",
 		"model":  modelName,
 		"status": "completed",
@@ -157,7 +157,7 @@ func cursorEmptyProbeOpenAIResponsesStream(modelName string) string {
 	created := map[string]any{
 		"type": "response.created",
 		"response": map[string]any{
-			"id":     "resp_octopus_cursor_empty_probe",
+			"id":     "resp_moxia_cursor_empty_probe",
 			"object": "response",
 			"model":  modelName,
 			"status": "in_progress",
@@ -167,7 +167,7 @@ func cursorEmptyProbeOpenAIResponsesStream(modelName string) string {
 	completed := map[string]any{
 		"type": "response.completed",
 		"response": map[string]any{
-			"id":     "resp_octopus_cursor_empty_probe",
+			"id":     "resp_moxia_cursor_empty_probe",
 			"object": "response",
 			"model":  modelName,
 			"status": "completed",

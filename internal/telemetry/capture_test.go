@@ -225,3 +225,42 @@ func TestCaptureStripsQueryFromURLHeaders(t *testing.T) {
 		t.Fatal("capture must not modify the request")
 	}
 }
+
+// 方案头（档位点名）四名——X-Moxia-Plan / X-Moxia-Group / X-Octopus-Plan /
+// X-Octopus-Group——是「本服务自己用」的头：四个都要被 telemetry 认成可留值的非秘密头
+// （与旧名同一档），一个都不能落进秘密判定，否则同一条请求在不同写法下指纹不一致。
+// 出站那一侧的剥离由 internal/relay 的 hopByHopHeaders 负责（那边有测试钉四名）。
+func TestCaptureTreatsPlanHeaderFamilyAsNotableNotSecret(t *testing.T) {
+	names := []string{"x-moxia-plan", "x-moxia-group", "x-octopus-plan", "x-octopus-group"}
+	for _, name := range names {
+		if isSecretHeader(name) {
+			t.Fatalf("plan header %q must not be classified as a secret", name)
+		}
+		keep, stable := notableHeader(name)
+		if !keep || !stable {
+			t.Fatalf("plan header %q: got keep=%v stable=%v, want (true,true) like the legacy names", name, keep, stable)
+		}
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(`{"model":"m"}`))
+	req.Header.Set("User-Agent", "claude-cli/2.0.14 (external, cli)")
+	req.Header.Set("X-Moxia-Plan", "moxia-plan")
+	req.Header.Set("X-Moxia-Group", "moxia-group")
+	req.Header.Set("X-Octopus-Plan", "legacy-plan")
+	req.Header.Set("X-Octopus-Group", "legacy-group")
+	req.Header.Set("Authorization", "Bearer sk-must-not-leak")
+
+	snap := Capture(req, false)
+	for _, name := range names {
+		key := name
+		if got, ok := snap.Notable[key]; !ok || got == "" {
+			t.Fatalf("plan header %q must keep its value in Notable, got %q (present=%v)", key, got, ok)
+		}
+	}
+	if snap.Notable["x-moxia-plan"] != "moxia-plan" || snap.Notable["x-octopus-group"] != "legacy-group" {
+		t.Fatalf("plan header values: %#v", snap.Notable)
+	}
+	if snap.Notable["authorization"] != "" {
+		t.Fatalf("authorization value must never be kept: %#v", snap.Notable)
+	}
+}

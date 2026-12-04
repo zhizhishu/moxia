@@ -94,7 +94,7 @@ func TestValidateForwardedHeaderBreaksOnMalformed(t *testing.T) {
 // TestStaticTrustedProxiesDefault verifies the safe default: with no env set the
 // static base is exactly the Cloudflare ranges (trust is never widened implicitly).
 func TestStaticTrustedProxiesDefault(t *testing.T) {
-	t.Setenv(trustedProxiesEnv, "")
+	t.Setenv("MOXIA_"+trustedProxiesEnvSuffix, "")
 	// initStaticProxies is sync.Once; reset so this test observes the empty env.
 	staticProxyOnce = sync.Once{}
 	got := StaticTrustedProxies()
@@ -106,7 +106,7 @@ func TestStaticTrustedProxiesDefault(t *testing.T) {
 // TestStaticTrustedProxiesAppendsEnv verifies valid env entries are appended and
 // malformed ones dropped.
 func TestStaticTrustedProxiesAppendsEnv(t *testing.T) {
-	t.Setenv(trustedProxiesEnv, "172.16.0.0/12, 10.0.0.1 , , not-an-ip")
+	t.Setenv("MOXIA_"+trustedProxiesEnvSuffix, "172.16.0.0/12, 10.0.0.1 , , not-an-ip")
 	staticProxyOnce = sync.Once{}
 	got := StaticTrustedProxies()
 	want := len(cloudflareTrustedProxies) + 2 // two valid; "" and "not-an-ip" dropped

@@ -6,10 +6,10 @@ import (
 	"io"
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/transformer/inbound/gemini"
-	"github.com/zhizhishu/octopus/internal/transformer/inbound/openai"
-	"github.com/zhizhishu/octopus/internal/transformer/model"
-	"github.com/zhizhishu/octopus/internal/transformer/outbound/authropic"
+	"github.com/zhizhishu/moxia/internal/transformer/inbound/gemini"
+	"github.com/zhizhishu/moxia/internal/transformer/inbound/openai"
+	"github.com/zhizhishu/moxia/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound/authropic"
 )
 
 // End-to-end: a real inbound adapter decodes the client body, the Anthropic outbound encodes

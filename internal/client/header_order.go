@@ -3,8 +3,8 @@ package client
 import (
 	"strings"
 
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/snapshot"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/snapshot"
 )
 
 // chromePseudoHeaderOrder is the HTTP/2 pseudo-header order presented on the uTLS

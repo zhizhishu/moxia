@@ -6,8 +6,8 @@ import (
 	"sort"
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/db"
-	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/moxia/internal/db"
+	"github.com/zhizhishu/moxia/internal/model"
 )
 
 // 方案页（画布、路由编辑、方案设置）只管方案和路由；系统提示词只在提示词页改。

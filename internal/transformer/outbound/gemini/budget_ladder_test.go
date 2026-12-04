@@ -3,7 +3,7 @@ package gemini
 import (
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/transformer/model"
 )
 
 // Gemini 的量级与共享表不同，合并时最容易犯的错是"直接把共享表的数字搬过来"。

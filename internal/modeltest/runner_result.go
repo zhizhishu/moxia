@@ -6,9 +6,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/helper"
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	transformermodel "github.com/zhizhishu/octopus/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/helper"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	transformermodel "github.com/zhizhishu/moxia/internal/transformer/model"
 )
 
 func (r *modelRunner) succeed(channel *dbmodel.Channel, key dbmodel.ChannelKey, upstreamModel string, status int, duration int, response *transformermodel.InternalLLMResponse) {

@@ -6,7 +6,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/moxia/internal/model"
 )
 
 func AccessPlanSelect(apiKeyID int, headerPlan string, ctx context.Context) (*model.AccessPlan, error) {

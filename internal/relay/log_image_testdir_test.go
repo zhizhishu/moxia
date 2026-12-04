@@ -3,7 +3,7 @@ package relay
 import (
 	"os"
 
-	"github.com/zhizhishu/octopus/internal/logimage"
+	"github.com/zhizhishu/moxia/internal/logimage"
 )
 
 // 本包的测试绝不能把图片写进源码目录下的 data/log_images：统一指到临时目录。

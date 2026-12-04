@@ -14,11 +14,11 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/telemetry"
-	"github.com/zhizhishu/octopus/internal/transformer/inbound"
-	transformermodel "github.com/zhizhishu/octopus/internal/transformer/model"
-	"github.com/zhizhishu/octopus/internal/transformer/outbound"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/telemetry"
+	"github.com/zhizhishu/moxia/internal/transformer/inbound"
+	transformermodel "github.com/zhizhishu/moxia/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound"
 )
 
 // 反代给入站请求加的头（转交的 JA3 / JA4 / HTTP 版本 / 国家、Via）只给本服务的指纹看，

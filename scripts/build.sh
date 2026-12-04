@@ -23,11 +23,11 @@ readonly GIT_REPO="${GIT_REPO:-https://github.com/zhizhishu/moxia}"
 readonly GIT_VERSION="${GIT_VERSION:-future-${COMMIT_ID}}"
 
 # Build flags
-readonly LDFLAGS="-X 'github.com/zhizhishu/octopus/internal/conf.Version=${GIT_VERSION}' \
-                  -X 'github.com/zhizhishu/octopus/internal/conf.BuildTime=${BUILD_TIME}' \
-                  -X 'github.com/zhizhishu/octopus/internal/conf.Author=${GIT_AUTHOR}' \
-                  -X 'github.com/zhizhishu/octopus/internal/conf.Commit=${COMMIT_ID}' \
-                  -X 'github.com/zhizhishu/octopus/internal/conf.Repo=${GIT_REPO}' \
+readonly LDFLAGS="-X 'github.com/zhizhishu/moxia/internal/conf.Version=${GIT_VERSION}' \
+                  -X 'github.com/zhizhishu/moxia/internal/conf.BuildTime=${BUILD_TIME}' \
+                  -X 'github.com/zhizhishu/moxia/internal/conf.Author=${GIT_AUTHOR}' \
+                  -X 'github.com/zhizhishu/moxia/internal/conf.Commit=${COMMIT_ID}' \
+                  -X 'github.com/zhizhishu/moxia/internal/conf.Repo=${GIT_REPO}' \
                   -s -w"
 
 # =============================================================================

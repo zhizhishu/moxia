@@ -4,7 +4,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/moxia/internal/model"
 )
 
 // 并发准入：上限只剩 2 个量子时，100 个并发请求最多放进 2 个，其余在落账前就被挡住。

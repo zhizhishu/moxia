@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/db"
-	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/moxia/internal/db"
+	"github.com/zhizhishu/moxia/internal/model"
 )
 
 func UserCreate(req model.UserCreateRequest, ctx context.Context) (model.User, error) {

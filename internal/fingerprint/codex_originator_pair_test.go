@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
 )
 
 // Originator 必须与 User-Agent 同家族、同首 token。

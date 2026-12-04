@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
-	transformerModel "github.com/zhizhishu/octopus/internal/transformer/model"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
+	transformerModel "github.com/zhizhishu/moxia/internal/transformer/model"
 )
 
 func setInterventionEnabledForTest(t *testing.T, enabled bool) {

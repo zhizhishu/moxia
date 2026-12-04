@@ -1,7 +1,7 @@
 package task
 
 import (
-	"github.com/zhizhishu/octopus/internal/batchimage"
+	"github.com/zhizhishu/moxia/internal/batchimage"
 )
 
 // 图片批处理的推进器接线。

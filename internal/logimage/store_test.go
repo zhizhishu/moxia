@@ -195,15 +195,15 @@ func TestListSkipsJunkAndRemoveDeletes(t *testing.T) {
 }
 
 func TestMaxTotalBytesEnvOverride(t *testing.T) {
-	t.Setenv(envMaxBytes, "")
+	t.Setenv("MOXIA_"+envMaxBytesSuffix, "")
 	if MaxTotalBytes() != DefaultMaxTotalBytes {
 		t.Fatal("default cap expected")
 	}
-	t.Setenv(envMaxBytes, "12345")
+	t.Setenv("MOXIA_"+envMaxBytesSuffix, "12345")
 	if MaxTotalBytes() != 12345 {
 		t.Fatal("env override ignored")
 	}
-	t.Setenv(envMaxBytes, "-1")
+	t.Setenv("MOXIA_"+envMaxBytesSuffix, "-1")
 	if MaxTotalBytes() != DefaultMaxTotalBytes {
 		t.Fatal("invalid override must fall back to the default")
 	}
@@ -212,11 +212,11 @@ func TestMaxTotalBytesEnvOverride(t *testing.T) {
 func TestDirEnvOverride(t *testing.T) {
 	restore := SetDir("")
 	defer restore()
-	t.Setenv(envDir, "/tmp/octopus-img-env")
+	t.Setenv("MOXIA_"+envDirSuffix, "/tmp/octopus-img-env")
 	if Dir() != "/tmp/octopus-img-env" {
 		t.Fatalf("env dir ignored: %s", Dir())
 	}
-	t.Setenv(envDir, "")
+	t.Setenv("MOXIA_"+envDirSuffix, "")
 	if Dir() != defaultDir {
 		t.Fatalf("default dir expected, got %s", Dir())
 	}

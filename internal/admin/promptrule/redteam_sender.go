@@ -6,9 +6,9 @@ import (
 	"strings"
 	"sync/atomic"
 
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/modeltest"
-	"github.com/zhizhishu/octopus/internal/modelverify"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/modeltest"
+	"github.com/zhizhishu/moxia/internal/modelverify"
 )
 
 // One manual paid experiment at a time, shared by v1 and v2.

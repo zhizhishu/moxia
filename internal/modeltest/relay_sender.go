@@ -14,16 +14,16 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/modelverify"
-	"github.com/zhizhishu/octopus/internal/relay"
-	"github.com/zhizhishu/octopus/internal/relay/balancer"
-	"github.com/zhizhishu/octopus/internal/transformer/inbound"
-	geminiInbound "github.com/zhizhishu/octopus/internal/transformer/inbound/gemini"
-	transformermodel "github.com/zhizhishu/octopus/internal/transformer/model"
-	"github.com/zhizhishu/octopus/internal/transformer/outbound"
-	geminiOutbound "github.com/zhizhishu/octopus/internal/transformer/outbound/gemini"
-	openaiOutbound "github.com/zhizhishu/octopus/internal/transformer/outbound/openai"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/modelverify"
+	"github.com/zhizhishu/moxia/internal/relay"
+	"github.com/zhizhishu/moxia/internal/relay/balancer"
+	"github.com/zhizhishu/moxia/internal/transformer/inbound"
+	geminiInbound "github.com/zhizhishu/moxia/internal/transformer/inbound/gemini"
+	transformermodel "github.com/zhizhishu/moxia/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound"
+	geminiOutbound "github.com/zhizhishu/moxia/internal/transformer/outbound/gemini"
+	openaiOutbound "github.com/zhizhishu/moxia/internal/transformer/outbound/openai"
 )
 
 // ErrChannelGateBusy 标记一次发送被**本地渠道闸门**（并发位/RPM 名额）挡下——

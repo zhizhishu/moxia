@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	"github.com/zhizhishu/octopus/internal/server/router"
+	"github.com/zhizhishu/moxia/internal/server/router"
 )
 
 func TestCodexResponsesAliasRoutesRegistered(t *testing.T) {

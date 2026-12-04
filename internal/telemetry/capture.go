@@ -98,6 +98,8 @@ var notableHeaders = map[string]bool{
 	"x-stainless-timeout":       false,
 	"x-stainless-read-timeout":  false,
 	"x-stainless-helper-method": false,
+	"x-moxia-plan":              true,
+	"x-moxia-group":             true,
 	"x-octopus-plan":            true,
 	"x-octopus-group":           true,
 	"cf-ipcountry":              true,

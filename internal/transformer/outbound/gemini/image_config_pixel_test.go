@@ -3,7 +3,7 @@ package gemini
 import (
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/transformer/model"
 )
 
 // image_generation 工具只给像素 size（quality=auto）时，按长边推 2K/4K，比例按最近标准值。

@@ -13,16 +13,16 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/transformer/inbound"
-	"github.com/zhizhishu/octopus/internal/transformer/outbound"
-	openaiOutbound "github.com/zhizhishu/octopus/internal/transformer/outbound/openai"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/transformer/inbound"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound"
+	openaiOutbound "github.com/zhizhishu/moxia/internal/transformer/outbound/openai"
 )
 
 // Half-streams that stop producing bytes without closing the connection are the
 // production complaint this file pins: the relay sat until the CALLER gave up
-// (measured: 369s and 529s, logged as octopus_client_canceled) instead of ending the
+// (measured: 369s and 529s, logged as moxia_client_canceled) instead of ending the
 // attempt itself. Two clocks exist for that and both are event/byte driven on the
 // UPSTREAM side:
 //

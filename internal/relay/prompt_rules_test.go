@@ -15,13 +15,13 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/prompt"
-	"github.com/zhizhishu/octopus/internal/transformer/inbound"
-	geminiInbound "github.com/zhizhishu/octopus/internal/transformer/inbound/gemini"
-	transformerModel "github.com/zhizhishu/octopus/internal/transformer/model"
-	"github.com/zhizhishu/octopus/internal/transformer/outbound"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/prompt"
+	"github.com/zhizhishu/moxia/internal/transformer/inbound"
+	geminiInbound "github.com/zhizhishu/moxia/internal/transformer/inbound/gemini"
+	transformerModel "github.com/zhizhishu/moxia/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound"
 )
 
 // promptRulesWire 用真实入站/出站转换跑新规则管道：仿照 promptWire（oracle 版），
@@ -782,7 +782,7 @@ func TestPromptRulesWiringStatic(t *testing.T) {
 		t.Fatalf("read prompt_override_test.go: %v", err)
 	}
 	for _, banned := range []string{
-		`"github.com/zhizhishu/octopus/internal/prompt"`,
+		`"github.com/zhizhishu/moxia/internal/prompt"`,
 		"prompt.Evaluate(", "prompt.Apply(", "prompt.ApplyText(", "prompt.SlotFor(", "prompt.InsertSystemMessage(", "prompt.Preview(",
 		"dbmodel.PromptOverrideActive(", "dbmodel.NormalizePromptOverrideMode(", "dbmodel.PromptAudienceAllows(",
 	} {

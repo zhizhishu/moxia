@@ -7,9 +7,9 @@ import (
 	"os"
 	"strings"
 
-	"github.com/zhizhishu/octopus/internal/db"
-	"github.com/zhizhishu/octopus/internal/migration/newapi"
-	"github.com/zhizhishu/octopus/internal/op"
+	"github.com/zhizhishu/moxia/internal/db"
+	"github.com/zhizhishu/moxia/internal/migration/newapi"
+	"github.com/zhizhishu/moxia/internal/op"
 	"github.com/spf13/cobra"
 	"gorm.io/gorm"
 )
@@ -36,16 +36,16 @@ var migrateNewAPIFlags struct {
 
 var migrateNewAPICmd = &cobra.Command{
 	Use:   "migrate-newapi",
-	Short: "Migrate active New API users into Octopus",
+	Short: "Migrate active New API users into Moxia",
 	Long: strings.TrimSpace(`
-Migrate users from a New API database into Octopus.
+Migrate users from a New API database into Moxia.
 
 The active-user filter is intentionally strict for migration cleanup:
 only users with at least one New API consume log (logs.type=2) are imported.
 Zero-usage registration spam is skipped. The current migration policy imports
 users, remaining balance, and usage-summary notes only. Historical detailed logs
-and old New API token secrets are intentionally not copied, so Octopus stays fast
-and users create fresh Octopus API keys after migration.
+and old New API token secrets are intentionally not copied, so Moxia stays fast
+and users create fresh Moxia API keys after migration.
 `),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runMigrateNewAPI(cmd.Context())
@@ -57,15 +57,15 @@ func init() {
 	migrateNewAPICmd.Flags().StringVar(&migrateNewAPIFlags.sourceDSN, "source-dsn", "", "New API main database path or DSN")
 	migrateNewAPICmd.Flags().StringVar(&migrateNewAPIFlags.sourceLogType, "source-log-type", "", "New API log database type; defaults to --source-type")
 	migrateNewAPICmd.Flags().StringVar(&migrateNewAPIFlags.sourceLogDSN, "source-log-dsn", "", "New API log database path or DSN; defaults to --source-dsn")
-	migrateNewAPICmd.Flags().StringVar(&migrateNewAPIFlags.targetType, "target-type", "sqlite", "Octopus target database type: sqlite, mysql, postgres")
-	migrateNewAPICmd.Flags().StringVar(&migrateNewAPIFlags.targetDSN, "target-dsn", "data/octopus.db", "Octopus target database path or DSN")
-	migrateNewAPICmd.Flags().BoolVar(&migrateNewAPIFlags.apply, "apply", false, "actually write to the Octopus target database; without this flag the command is a dry-run")
+	migrateNewAPICmd.Flags().StringVar(&migrateNewAPIFlags.targetType, "target-type", "sqlite", "Moxia target database type: sqlite, mysql, postgres")
+	migrateNewAPICmd.Flags().StringVar(&migrateNewAPIFlags.targetDSN, "target-dsn", "data/octopus.db", "Moxia target database path or DSN")
+	migrateNewAPICmd.Flags().BoolVar(&migrateNewAPIFlags.apply, "apply", false, "actually write to the Moxia target database; without this flag the command is a dry-run")
 	migrateNewAPICmd.Flags().BoolVar(&migrateNewAPIFlags.includeLogs, "include-logs", false, "deprecated and ignored: detailed New API logs are not imported in summary-only mode")
 	migrateNewAPICmd.Flags().BoolVar(&migrateNewAPIFlags.includeAPIKeys, "include-api-keys", false, "deprecated and ignored: New API tokens are not imported in summary-only mode")
 	migrateNewAPICmd.Flags().Float64Var(&migrateNewAPIFlags.quotaPerUnit, "quota-per-unit", 0, "New API quota unit; 0 reads options.QuotaPerUnit or falls back to 500000")
 	migrateNewAPICmd.Flags().StringVar(&migrateNewAPIFlags.conflictStrategy, "conflict", "skip", "username conflict handling: skip, merge, rename")
 	migrateNewAPICmd.Flags().StringVar(&migrateNewAPIFlags.passwordMode, "password-mode", "preserve", "password handling: preserve bcrypt hash, random reset hash, or disabled")
-	migrateNewAPICmd.Flags().StringVar(&migrateNewAPIFlags.apiKeyPrefix, "api-key-prefix", "sk-octopus-newapi-", "deprecated and ignored in summary-only mode")
+	migrateNewAPICmd.Flags().StringVar(&migrateNewAPIFlags.apiKeyPrefix, "api-key-prefix", "sk-moxia-newapi-", "deprecated and ignored in summary-only mode")
 	migrateNewAPICmd.Flags().BoolVar(&migrateNewAPIFlags.preserveAdminRole, "preserve-admin-role", false, "preserve New API admin/root roles; off by default so migrated accounts become normal users")
 	migrateNewAPICmd.Flags().IntVar(&migrateNewAPIFlags.batchSize, "batch-size", 500, "database batch size")
 	migrateNewAPICmd.Flags().BoolVar(&migrateNewAPIFlags.jsonOutput, "json", false, "print machine-readable JSON summary")
@@ -138,11 +138,11 @@ func runMigrateNewAPI(ctx context.Context) error {
 func openMigrateTarget(ctx context.Context) (*gorm.DB, func() error, error) {
 	if migrateNewAPIFlags.apply {
 		if err := db.InitDB(migrateNewAPIFlags.targetType, migrateNewAPIFlags.targetDSN, migrateNewAPIFlags.debugSQL); err != nil {
-			return nil, nil, fmt.Errorf("init Octopus target database: %w", err)
+			return nil, nil, fmt.Errorf("init Moxia target database: %w", err)
 		}
 		if err := op.UserInit(); err != nil {
 			_ = db.Close()
-			return nil, nil, fmt.Errorf("init Octopus users: %w", err)
+			return nil, nil, fmt.Errorf("init Moxia users: %w", err)
 		}
 		return db.GetDB(), db.Close, nil
 	}
@@ -154,13 +154,13 @@ func openMigrateTarget(ctx context.Context) (*gorm.DB, func() error, error) {
 				if os.IsNotExist(err) {
 					return nil, nil, nil
 				}
-				return nil, nil, fmt.Errorf("stat Octopus target database: %w", err)
+				return nil, nil, fmt.Errorf("stat Moxia target database: %w", err)
 			}
 		}
 	}
 	targetDB, closeTarget, err := newapi.OpenDatabase(migrateNewAPIFlags.targetType, migrateNewAPIFlags.targetDSN, migrateNewAPIFlags.debugSQL)
 	if err != nil {
-		return nil, nil, fmt.Errorf("open Octopus target database for dry-run: %w", err)
+		return nil, nil, fmt.Errorf("open Moxia target database for dry-run: %w", err)
 	}
 	_ = ctx
 	return targetDB, closeTarget, nil
@@ -171,7 +171,7 @@ func printMigrateNewAPISummary(summary *newapi.Summary) {
 	if !summary.DryRun {
 		mode = "APPLIED"
 	}
-	fmt.Printf("New API -> Octopus migration %s\n", mode)
+	fmt.Printf("New API -> Moxia migration %s\n", mode)
 	fmt.Printf("quota_per_unit: %.0f (%s)\n", summary.QuotaPerUnit, summary.SourceReference)
 	fmt.Printf("users: source=%d active=%d skipped_inactive=%d created=%d merged=%d renamed=%d conflict_skipped=%d invalid_skipped=%d\n",
 		summary.SourceUsers,

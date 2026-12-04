@@ -5,7 +5,7 @@ import (
 	// time.LoadLocation(如统计时区 stats_timezone)也能解析。
 	_ "time/tzdata"
 
-	"github.com/zhizhishu/octopus/cmd"
+	"github.com/zhizhishu/moxia/cmd"
 )
 
 func main() {

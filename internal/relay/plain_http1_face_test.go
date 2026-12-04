@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/client"
-	"github.com/zhizhishu/octopus/internal/helper"
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/transformer/outbound"
+	"github.com/zhizhishu/moxia/internal/client"
+	"github.com/zhizhishu/moxia/internal/helper"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound"
 )
 
 // 明文 chat 出站的头序必须跟渠道 cloak 走，且走的是生产客户端，不是测试里手搓的拨号。

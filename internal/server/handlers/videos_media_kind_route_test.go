@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	"github.com/zhizhishu/octopus/internal/server/router"
+	"github.com/zhizhishu/moxia/internal/server/router"
 )
 
 // 【路由真起】这条测试不做任何功能断言，只回答两个问题：
@@ -114,7 +114,7 @@ func TestVideoMediaKindRoutesMatch(t *testing.T) {
 // TrimPrefix 朴素比较时，**本机依然绿**，只有云端会红 —— 又变成一条"本地绿云端红"的坑。
 // 所以把两种真实形态都写成显式用例。
 func TestHandlerNameMatchesCoversBothBuildShapes(t *testing.T) {
-	const pkg = "github.com/zhizhishu/octopus/internal/server/handlers."
+	const pkg = "github.com/zhizhishu/moxia/internal/server/handlers."
 	cases := []struct {
 		name string
 		full string

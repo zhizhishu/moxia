@@ -3,7 +3,7 @@ package requestctx
 
 import (
 	"github.com/gin-gonic/gin"
-	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/moxia/internal/model"
 )
 
 const AccessPlanResolutionContextKey = "request_limit_access_plan"

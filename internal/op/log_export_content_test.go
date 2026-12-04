@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/db"
-	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/moxia/internal/db"
+	"github.com/zhizhishu/moxia/internal/model"
 )
 
 // include_content=1 是管理员排障的主力功能：导出**完整**请求/响应正文。
@@ -93,5 +93,27 @@ func TestRelayLogListStillOmitsContentByDefault(t *testing.T) {
 	if got[0].RequestContent != "" || got[0].ResponseContent != "" {
 		t.Fatalf("列表默认把正文带出来了（req=%q resp=%q）：几千行 × 几十 KB 会吃光内存",
 			got[0].RequestContent, got[0].ResponseContent)
+	}
+}
+
+// NDJSON 导出文件首行的 _export 标识改名成 moxia.relay_log，但**文件结构没变**：
+// 旧文件仍然是同一份可解析的日志导出，所以读侧必须两边都认。只认新标识等于让
+// 改名前的备份导不回来；只认旧标识等于新的导出没人认。
+func TestRelayLogExportSchemaAcceptsBothSpellings(t *testing.T) {
+	if RelayLogExportSchemaMoxia != "moxia.relay_log" {
+		t.Fatalf("current export schema literal changed: %q", RelayLogExportSchemaMoxia)
+	}
+	if RelayLogExportSchemaLegacyOctopus != "octopus.relay_log" {
+		t.Fatalf("legacy export schema literal changed: %q", RelayLogExportSchemaLegacyOctopus)
+	}
+	for _, schema := range []string{RelayLogExportSchemaMoxia, RelayLogExportSchemaLegacyOctopus, " moxia.relay_log "} {
+		if !IsRelayLogExportSchema(schema) {
+			t.Fatalf("IsRelayLogExportSchema(%q) = false, want true", schema)
+		}
+	}
+	for _, schema := range []string{"", "relay_log", "moxia.relay_logs", "octopus.relay"} {
+		if IsRelayLogExportSchema(schema) {
+			t.Fatalf("IsRelayLogExportSchema(%q) = true, want false", schema)
+		}
 	}
 }

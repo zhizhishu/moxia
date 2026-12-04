@@ -6,7 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/transformer/inbound"
+	"github.com/zhizhishu/moxia/internal/transformer/inbound"
 	"github.com/gin-gonic/gin"
 )
 

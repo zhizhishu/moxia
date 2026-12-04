@@ -3,8 +3,8 @@ package op
 import (
 	"strings"
 
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/modelverify/behavior"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/modelverify/behavior"
 )
 
 // 纯被动后端判别：只看已经拿到的日志字段，零额外请求、零 token。

@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/zhizhishu/octopus/internal/db"
+	"github.com/zhizhishu/moxia/internal/db"
 )
 
 // media_task.go 是「图片/视频任务」合并列表的查询侧（fix-ui1127a）。

@@ -12,21 +12,22 @@ package op
 
 import (
 	"context"
-	"os"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/db"
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/utils/log"
+	"github.com/zhizhishu/moxia/internal/conf"
+	"github.com/zhizhishu/moxia/internal/db"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/utils/log"
 	"gorm.io/gorm"
 )
 
-// logModeEnvLevel 是部署时显式指定的运行日志级别。设了它，普通模式就用它；
+// logModeEnvLevelSuffix 是部署时显式指定的运行日志级别开关后缀：读 MOXIA_LOG_LEVEL，
+// 旧名 OCTOPUS_LOG_LEVEL 仍兼容（口径见 conf.LookupEnv）。设了它，普通模式就用它；
 // 没设才用 warn。调试模式一律 debug。
-const logModeEnvLevel = "OCTOPUS_LOG_LEVEL"
+const logModeEnvLevelSuffix = "LOG_LEVEL"
 
 const logModeWatchInterval = 30 * time.Second
 
@@ -69,9 +70,10 @@ func settingGetInt64(key model.SettingKey) (int64, error) {
 	return strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
 }
 
-// LogModeNormalLevel 是普通模式下的运行日志级别：显式设了 OCTOPUS_LOG_LEVEL 用它，否则 warn。
+// LogModeNormalLevel 是普通模式下的运行日志级别：显式设了 MOXIA_LOG_LEVEL（旧名
+// OCTOPUS_LOG_LEVEL 兼容）就用它，否则 warn。
 func LogModeNormalLevel() string {
-	if raw, ok := os.LookupEnv(logModeEnvLevel); ok {
+	if raw, ok := conf.LookupEnv(logModeEnvLevelSuffix); ok {
 		level := strings.ToLower(strings.TrimSpace(raw))
 		switch level {
 		case "debug", "info", "warn", "error", "dpanic", "panic", "fatal":

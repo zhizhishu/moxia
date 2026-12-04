@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"strings"
 
-	anthropicModel "github.com/zhizhishu/octopus/internal/transformer/inbound/anthropic"
-	"github.com/zhizhishu/octopus/internal/transformer/model"
+	anthropicModel "github.com/zhizhishu/moxia/internal/transformer/inbound/anthropic"
+	"github.com/zhizhishu/moxia/internal/transformer/model"
 )
 
 // convertToAnthropicRequest converts internal LLM request to Anthropic format

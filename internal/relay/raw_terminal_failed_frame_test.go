@@ -6,9 +6,9 @@ import (
 	"sync/atomic"
 	"testing"
 
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/relay/balancer"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/relay/balancer"
 )
 
 // Fusion 四轮高危 1：response.failed 内嵌的上游原文 message 必须经 clientSafeUpstreamMessage

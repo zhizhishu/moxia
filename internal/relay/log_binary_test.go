@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	transformerModel "github.com/zhizhishu/octopus/internal/transformer/model"
-	openaiOutbound "github.com/zhizhishu/octopus/internal/transformer/outbound/openai"
+	transformerModel "github.com/zhizhishu/moxia/internal/transformer/model"
+	openaiOutbound "github.com/zhizhishu/moxia/internal/transformer/outbound/openai"
 )
 
 const logCanaryKey = "sk-CANARYKEY00000000000000000000000000000000"

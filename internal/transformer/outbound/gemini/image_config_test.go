@@ -3,7 +3,7 @@ package gemini
 import (
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/transformer/model"
 )
 
 // 客户端显式写的 image_config 必须压过 OpenAI image_generation 工具参数：这是

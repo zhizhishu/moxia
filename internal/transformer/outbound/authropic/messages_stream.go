@@ -9,8 +9,8 @@ import (
 
 	"github.com/samber/lo"
 
-	anthropicModel "github.com/zhizhishu/octopus/internal/transformer/inbound/anthropic"
-	"github.com/zhizhishu/octopus/internal/transformer/model"
+	anthropicModel "github.com/zhizhishu/moxia/internal/transformer/inbound/anthropic"
+	"github.com/zhizhishu/moxia/internal/transformer/model"
 )
 
 func (o *MessageOutbound) TransformStream(ctx context.Context, eventData []byte) (*model.InternalLLMResponse, error) {

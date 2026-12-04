@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/modelverify/numberdist"
+	"github.com/zhizhishu/moxia/internal/modelverify/numberdist"
 )
 
 // ModelAuditHlwyBaseline 是本地保存的 hlwy 基准（管理员导入 / 从检测结果自采）。

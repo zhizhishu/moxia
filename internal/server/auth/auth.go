@@ -6,15 +6,30 @@ import (
 	"crypto/subtle"
 	"fmt"
 	"math/big"
-	"os"
 	"strings"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/conf"
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
+	"github.com/zhizhishu/moxia/internal/conf"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
 	"github.com/golang-jwt/jwt/v5"
 )
+
+// APIKeySecretPrefix 是本次构建签发/接受 API Key 的前缀（sk-moxia-）。
+// LegacyAPIKeySecretPrefix 是旧构建签发的旧名前缀（sk-octopus-）：**只读兼容**，
+// 新 Key 一律用新前缀，旧前缀仅在该 Key 仍逐字存在于库里、且兼容开关打开时可用
+// （见 middleware.ValidateAPIKey）。前缀本身认证不了任何东西。
+const (
+	APIKeySecretPrefix       = "sk-" + conf.APP_NAME + "-"
+	LegacyAPIKeySecretPrefix = "sk-" + conf.LEGACY_APP_NAME + "-"
+)
+
+// JWTIssuer 是登录 JWT 的 iss。
+//
+// 改名只影响**新签发**的令牌：校验端从不检查 iss（见 VerifyJWTToken，只验签名、
+// exp 必需、sub/user_id 一致），所以改名不会被旧会话当成无效令牌——这里刻意不新增
+// issuer 检查，那会把改名变成一次全体掉线，也会收紧既有校验口径。
+const JWTIssuer = conf.APP_NAME
 
 type Claims struct {
 	UserID   int            `json:"user_id"`
@@ -55,7 +70,7 @@ func GenerateJWTToken(user model.User, expiresMin int) (string, string, error) {
 			IssuedAt:  jwt.NewNumericDate(now),
 			NotBefore: jwt.NewNumericDate(now),
 			ExpiresAt: jwt.NewNumericDate(now.Add(ttl)),
-			Issuer:    conf.APP_NAME,
+			Issuer:    JWTIssuer,
 			Subject:   fmt.Sprintf("%d", user.ID),
 		},
 	}
@@ -122,7 +137,7 @@ func VerifyAdminAccessToken(token string) (model.User, bool) {
 	}
 	configured = strings.TrimSpace(configured)
 	if configured == "" {
-		configured = strings.TrimSpace(os.Getenv(strings.ToUpper(conf.APP_NAME) + "_ADMIN_TOKEN"))
+		configured = strings.TrimSpace(conf.Env("ADMIN_TOKEN"))
 	}
 	if len(configured) < adminAccessTokenMinLen {
 		return model.User{}, false
@@ -148,5 +163,5 @@ func GenerateAPIKey() string {
 		}
 		b[i] = keyChars[n.Int64()]
 	}
-	return "sk-" + conf.APP_NAME + "-" + string(b)
+	return APIKeySecretPrefix + string(b)
 }

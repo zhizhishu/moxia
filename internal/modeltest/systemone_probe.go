@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/helper"
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/utils/xurl"
+	"github.com/zhizhishu/moxia/internal/helper"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/utils/xurl"
 )
 
 func isSystemOneTestEndpoint(endpoint string) bool {

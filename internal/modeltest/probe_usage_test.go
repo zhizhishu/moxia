@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/transformer/model"
-	"github.com/zhizhishu/octopus/internal/transformer/outbound/gemini"
-	"github.com/zhizhishu/octopus/internal/transformer/outbound/openai"
+	"github.com/zhizhishu/moxia/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound/gemini"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound/openai"
 )
 
 func TestProbeWireReasoningUsage(t *testing.T) {

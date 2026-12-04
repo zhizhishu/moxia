@@ -5,9 +5,9 @@ import (
 	"sort"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/db"
-	"github.com/zhizhishu/octopus/internal/relay/requestaudit"
-	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/moxia/internal/db"
+	"github.com/zhizhishu/moxia/internal/relay/requestaudit"
+	"github.com/zhizhishu/moxia/internal/model"
 	"gorm.io/gorm"
 )
 

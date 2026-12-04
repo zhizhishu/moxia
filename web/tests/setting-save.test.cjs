@@ -125,6 +125,7 @@ function makeHarness(componentPath, exportName, settings, extraMocks) {
         react,
         'next-intl': { useTranslations: () => (key) => key },
         '@/api/endpoints/setting': settingModule,
+        '@/lib/upstream-error-mode': load('src/lib/upstream-error-mode.ts'),
         '@/components/common/Toast': { toast: {
             success: (m) => notes.push(['success', m]),
             error: (m) => notes.push(['error', m]),
@@ -673,7 +674,7 @@ test('U12: every System string key keeps its failed draft against a same-value p
     const selectSeeds = [
         ['claude_cli_reasoning_effort', 'high', 'claudeCLIReasoningEffort.label', 'medium'],
         ['email_provider', 'smtp', 'emailVerification.provider', 'http'],
-        ['upstream_error_body_mode', 'custom_message', 'upstreamError.bodyMode', 'octopus_standard'],
+        ['upstream_error_body_mode', 'custom_message', 'upstreamError.bodyMode', 'moxia_standard'],
         ['checkin_reward_mode', 'random', 'checkIn.rewardMode', 'fixed'],
     ];
     const httpPairs = [

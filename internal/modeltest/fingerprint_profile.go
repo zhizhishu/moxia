@@ -1,8 +1,8 @@
 package modeltest
 
 import (
-	"github.com/zhizhishu/octopus/internal/fingerprint"
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/moxia/internal/fingerprint"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
 )
 
 type resolvedFingerprint = fingerprint.Resolved

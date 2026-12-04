@@ -12,10 +12,10 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/transformer/inbound"
-	"github.com/zhizhishu/octopus/internal/transformer/outbound"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/transformer/inbound"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound"
 )
 
 func TestResponsesImageGenerationToolBridgesToImagesEndpoint(t *testing.T) {
@@ -77,8 +77,8 @@ func TestResponsesImageGenerationToolBridgesToImagesEndpoint(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected responses image bridge to succeed, got %d body %s", rec.Code, rec.Body.String())
 	}
-	if rec.Header().Get("X-Octopus-Image-Bridge") != "images-generations" {
-		t.Fatalf("expected bridge header, got %q", rec.Header().Get("X-Octopus-Image-Bridge"))
+	if rec.Header().Get("X-Moxia-Image-Bridge") != "images-generations" {
+		t.Fatalf("expected bridge header, got %q", rec.Header().Get("X-Moxia-Image-Bridge"))
 	}
 	bodyText := rec.Body.String()
 	if !strings.Contains(bodyText, `"object":"response"`) ||

@@ -4,7 +4,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/zhizhishu/octopus/internal/modelverify/behavior"
+	"github.com/zhizhishu/moxia/internal/modelverify/behavior"
 )
 
 // UpstreamMismatchCodeAliasVariant 标记「同族别名疑似」: 名字剥掉日期后缀后同族前缀一致,

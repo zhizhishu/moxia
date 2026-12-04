@@ -7,10 +7,10 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/zhizhishu/octopus/internal/client"
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/utils/log"
+	"github.com/zhizhishu/moxia/internal/client"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/utils/log"
 )
 
 // ChannelHttpClient returns the HTTP client for one channel, with no per-request

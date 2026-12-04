@@ -10,7 +10,7 @@
     "copied": "已複製",
     "copyFailed": "複製失敗",
     "keyFilledHint": "已自動填入所選 Key，複製時是完整 Key，頁面上只顯示首尾。",
-    "keyMissingHint": "沒有選到 Key，複製後請把 sk-octopus-xxxxxxxx 換成你自己的 Key。",
+    "keyMissingHint": "沒有選到 Key，複製後請把 sk-moxia-xxxxxxxx 換成你自己的 Key。",
     "sseHint": "舊客戶端只支援 SSE 的，用：",
     "globalEnabled": "啟用 MCP",
     "globalOnHint": "已開啟，使用者可以用自己的 Key 連線",
@@ -96,7 +96,7 @@
     "password": "密碼",
     "passwordPlaceholder": "請輸入密碼",
     "apikey": "API 金鑰",
-    "apikeyPlaceholder": "請輸入 API 金鑰 (sk-octopus-...)",
+    "apikeyPlaceholder": "請輸入 API 金鑰 (sk-moxia-...)",
     "inviteCode": "邀請碼",
     "inviteCodeRequiredPlaceholder": "請輸入邀請碼 / 兌換碼",
     "inviteCodeOptionalPlaceholder": "選填：輸入邀請碼取得額度",
@@ -643,6 +643,12 @@
       "custom": "自訂提示",
       "standard": "Moxia 標準提示",
       "customPlaceholder": "選擇自訂模式時展示給使用者的提示"
+    },
+    "legacyKeyCompat": {
+      "title": "舊版 API Key 相容",
+      "hint": "預設開啟：relay 繼續接受舊 sk-octopus- 前綴簽發的 API Key。已存的 Key 值原樣使用，不改名、不重新簽發、不複製。",
+      "enabled": "接受舊版 sk-octopus- Key",
+      "disabledNote": "關閉後只有目前前綴的 Key 能用；已存的 Key 不會被刪除或修改。"
     },
     "corsAllowOrigins": {
       "label": "CORS 跨網域白名單",
@@ -2542,12 +2548,14 @@
       "nModels": "{n} 個模型",
       "allProtocols": "全部協議",
       "plans": "方案",
-      "plansHelp": "這把 Key 走哪些方案。實心的是預設，請求頭 X-Octopus-Plan 可以換成別的。",
+      "plansHelp": "這把 Key 走哪些方案。實心的是預設，請求頭 X-Moxia-Plan 可以換成別的。",
       "lastUsed": "最近使用",
       "neverUsed": "沒用過",
       "actions": "操作",
       "edit": "編輯",
-      "maskedTip": "只顯示末 4 位；點旁邊的按鈕複製完整 Key"
+      "maskedTip": "只顯示末 4 位；點旁邊的按鈕複製完整 Key",
+      "legacyKeyBadge": "舊版",
+      "legacyKeyBadgeTip": "這把 Key 是舊 sk-octopus- 前綴簽發的：照原樣儲存、照原樣可用，值不會改名或複製；徽標只是標註，不是新 Key。"
     },
     "expiry": {
       "forever": "永久",
@@ -2664,7 +2672,7 @@
         "video": "/v1/videos"
       },
       "plans": "方案",
-      "plansTip": "這把 Key 能走哪些方案，平時走「預設」那個；請求頭 X-Octopus-Plan 可以換到別的已選方案。",
+      "plansTip": "這把 Key 能走哪些方案，平時走「預設」那個；請求頭 X-Moxia-Plan 可以換到別的已選方案。",
       "plansTipUser": "管理員給這把 Key 配的方案，實心的是預設。",
       "plansHint": "可多選，預設在下面選",
       "plansAuto": "跟帳號的預設方案",

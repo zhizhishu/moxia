@@ -3,7 +3,7 @@ package op
 import (
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/moxia/internal/model"
 )
 
 // 方案页「使用」开关关掉的线路、计费里关掉的单独倍率，整表保存后必须仍是关着的

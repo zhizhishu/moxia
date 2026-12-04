@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/transformer/model"
 )
 
 func TestDeriveClientSessionKeyPrefersStableSessionHeaders(t *testing.T) {
@@ -275,7 +275,7 @@ func TestDeriveManagedClientSessionInfoPromptAnchorStableAcrossTurns(t *testing.
 	if got1.Key != got2.Key {
 		t.Fatalf("prompt anchor must stay stable across turns, got %q and %q", got1.Key, got2.Key)
 	}
-	if got1.Source != "octopus:request_fingerprint" {
+	if got1.Source != "moxia:request_fingerprint" {
 		t.Fatalf("unexpected source %q", got1.Source)
 	}
 }

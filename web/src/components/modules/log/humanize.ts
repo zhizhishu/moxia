@@ -20,32 +20,33 @@ import type { RelayLog } from '@/api/endpoints/log';
 /** 错误码 -> 人话 */
 const ERROR_CODE_LABELS: Record<string, string> = {
     // ---- 上游（你接的那个渠道/供应商）相关 ----
-    octopus_upstream_unavailable: '上游服务不可用',
-    octopus_upstream_rate_limited: '上游限流（请求太频繁被挡）',
-    octopus_upstream_auth_failed: '上游拒绝认证（渠道密钥失效或没权限）',
-    octopus_upstream_bad_request: '上游说请求有问题',
-    octopus_upstream_non_2xx: '上游返回了异常状态',
-    octopus_upstream_stream_timeout: '上游响应中途卡住超时',
-    octopus_upstream_stream_error: '上游响应中途出错',
+    // 新码是 moxia_*；历史行里的 octopus_* 由 canonicalBrandedCode() 归到同一支，不重写历史。
+    moxia_upstream_unavailable: '上游服务不可用',
+    moxia_upstream_rate_limited: '上游限流（请求太频繁被挡）',
+    moxia_upstream_auth_failed: '上游拒绝认证（渠道密钥失效或没权限）',
+    moxia_upstream_bad_request: '上游说请求有问题',
+    moxia_upstream_non_2xx: '上游返回了异常状态',
+    moxia_upstream_stream_timeout: '上游响应中途卡住超时',
+    moxia_upstream_stream_error: '上游响应中途出错',
     // public_code 默认值（对外脱敏后的码，仍属上游繁忙类）
     service_busy: '服务繁忙（上游暂时没空）',
 
     // ---- 本网关侧（你的配置/调度）相关 ----
-    octopus_no_available_channel: '没有可用渠道',
-    octopus_route_unresolved: '没有可用渠道（请求没发出去）',
-    octopus_channel_circuit_open: '渠道被熔断（连续失败被暂时停用）',
-    octopus_all_channels_failed: '所有渠道都失败了',
+    moxia_no_available_channel: '没有可用渠道',
+    moxia_route_unresolved: '没有可用渠道（请求没发出去）',
+    moxia_channel_circuit_open: '渠道被熔断（连续失败被暂时停用）',
+    moxia_all_channels_failed: '所有渠道都失败了',
 
     // ---- 客户端（发请求那一方）相关 ----
-    octopus_client_timeout: '客户端等太久超时了',
-    octopus_client_canceled: '客户端自己取消了请求',
+    moxia_client_timeout: '客户端等太久超时了',
+    moxia_client_canceled: '客户端自己取消了请求',
 
     // ---- 本地预校验（请求还没真正发出去）----
     client_empty_request: '客户端发来了空请求',
     cursor_empty_probe: 'Cursor 的空探测请求（正常现象）',
     // 路由前置拒绝（上游未被触达）：网关侧给出的两个新码
-    octopus_request_unparsable: '请求体读不出来（超体积上限或格式不对）',
-    octopus_model_not_supported: '模型不在该 API Key 的允许清单里',
+    moxia_request_unparsable: '请求体读不出来（超体积上限或格式不对）',
+    moxia_model_not_supported: '模型不在该 API Key 的允许清单里',
     // 用户×方案请求次数限制（next-1129b）：本地拦下、上游一次没打。
     // 这条必须能认出来，否则下面的 status===429 会把自家限流说成「被上游限流」（报告 R24）。
     request_limited: '触发用户请求次数限制（本地拦下，没打上游）',
@@ -85,8 +86,9 @@ const USAGE_REASON_LABELS: Record<string, string> = {
     opaque_response: '响应无法解析用量',
 };
 
-/** session_source -> 人话（会话粘连是怎么定的） */
+/** session_source -> 人话（会话粘连是怎么定的）；新旧来源都认，历史内容不重写。 */
 const SESSION_SOURCE_LABELS: Record<string, string> = {
+    'moxia:request_fingerprint': '按请求指纹自动识别',
     'octopus:request_fingerprint': '按请求指纹自动识别',
 };
 
@@ -113,6 +115,20 @@ function lookup(map: Record<string, string>, raw: string | undefined): string | 
     const key = raw?.trim();
     if (!key) return undefined;
     return map[key];
+}
+
+/**
+ * 新错误码是 moxia_*；历史日志行里还是 octopus_*。两者在展示层归到同一支：
+ * 查字典、判类别都用它，但绝不回写任何一行历史内容。
+ */
+const BRANDED_CODE_PREFIXES = ['moxia_', 'octopus_'] as const;
+
+export function canonicalBrandedCode(code: string | undefined): string {
+    const key = code?.trim() ?? '';
+    for (const prefix of BRANDED_CODE_PREFIXES) {
+        if (key.startsWith(prefix)) return `moxia_${key.slice(prefix.length)}`;
+    }
+    return key;
 }
 
 /**
@@ -180,7 +196,7 @@ export function humanizeEndpoint(endpoint: string | undefined): string | undefin
 export function humanizeErrorCode(code: string | undefined): string | undefined {
     const key = code?.trim();
     if (!key) return undefined;
-    return ERROR_CODE_LABELS[key] ?? prettifyRawCode(key);
+    return ERROR_CODE_LABELS[key] ?? ERROR_CODE_LABELS[canonicalBrandedCode(key)] ?? prettifyRawCode(key);
 }
 
 export function humanizeUsageSource(source: string | undefined): string | undefined {
@@ -337,14 +353,14 @@ export function getLogVerdict(
             text: '❌ 连通性测试失败：这个渠道 + 模型当前打不通，检查渠道密钥、模型名或上游是否正常。',
         };
     }
-    const code = log.error_code?.trim() ?? '';
+    const code = canonicalBrandedCode(log.error_code);
     const status = log.error_status ?? 0;
 
     // 2. 客户端侧
-    if (code === 'octopus_client_canceled') {
+    if (code === 'moxia_client_canceled') {
         return { kind: 'client', text: '❌ 失败：请求方（客户端）自己取消了，不是网关或上游的问题。' };
     }
-    if (code === 'octopus_client_timeout') {
+    if (code === 'moxia_client_timeout') {
         return { kind: 'client', text: '❌ 失败：请求方（客户端）等待超时主动断开了。可能是上游太慢，也可能是客户端超时设得太短。' };
     }
     if (code === 'client_empty_request') {
@@ -352,7 +368,7 @@ export function getLogVerdict(
     }
 
     // 3. 本网关配置 / 调度侧
-    if (code === 'octopus_route_unresolved') {
+    if (code === 'moxia_route_unresolved') {
         const reason = strategyReason(log.error_strategy);
         if (reason === 'no_candidates') {
             return {
@@ -371,13 +387,13 @@ export function getLogVerdict(
             text: '❌ 失败：没有可用渠道，请求根本没发出去。这属于配置问题，等着不会自己好。',
         };
     }
-    if (code === 'octopus_model_not_supported') {
+    if (code === 'moxia_model_not_supported') {
         return {
             kind: 'config',
             text: '❌ 失败：这个模型不在当前 API Key 的允许清单里，请求根本没发出去。去「API Key」把模型加进 supported_models，或换个 key。',
         };
     }
-    if (code === 'octopus_request_unparsable') {
+    if (code === 'moxia_request_unparsable') {
         return {
             kind: 'client',
             text: '❌ 失败：网关没能读出客户端请求体（超过体积上限或格式不对），请求根本没发出去。',
@@ -391,37 +407,37 @@ export function getLogVerdict(
             text: '❌ 失败：这个用户在「当前方案」的周期内请求次数到上限，网关本地直接回了 429 —— 上游一次都没打，也没消耗额度，不是渠道故障。等 Retry-After，或到「设置→转发与容错 / 方案 / 用户」把请求次数上限调高。',
         };
     }
-    if (code === 'octopus_no_available_channel') {
+    if (code === 'moxia_no_available_channel') {
         return { kind: 'config', text: '❌ 失败：没有可用渠道。请检查这个模型是否绑定了「已启用」的渠道。这通常是你的配置问题。' };
     }
-    if (code === 'octopus_channel_circuit_open') {
+    if (code === 'moxia_channel_circuit_open') {
         return { kind: 'config', text: '❌ 失败：渠道因连续出错被自动熔断（暂时停用）了。等它冷却恢复，或检查这个渠道的密钥/上游是否有问题。' };
     }
-    if (code === 'octopus_all_channels_failed') {
+    if (code === 'moxia_all_channels_failed') {
         return { kind: 'config', text: '❌ 失败：能试的渠道全都失败了。多半是上游集体出问题，或这些渠道的密钥/配置都不对，点开下面看每个渠道的失败原因。' };
     }
 
     // 4. 上游侧
-    if (code === 'octopus_upstream_auth_failed' || status === 401 || status === 403) {
+    if (code === 'moxia_upstream_auth_failed' || status === 401 || status === 403) {
         return { kind: 'upstream', text: '❌ 失败：上游拒绝了认证。多半是这个渠道的密钥过期/被封/没权限，需要换或修这个渠道的密钥。' };
     }
-    if (code === 'octopus_upstream_rate_limited' || status === 429) {
+    if (code === 'moxia_upstream_rate_limited' || status === 429) {
         return { kind: 'upstream', text: '❌ 失败：被上游限流了（短时间请求太多）。这是上游那边的限制，过一会儿再试或加渠道分流。' };
     }
-    if (code === 'octopus_upstream_stream_timeout' || code === 'octopus_upstream_stream_error') {
+    if (code === 'moxia_upstream_stream_timeout' || code === 'moxia_upstream_stream_error') {
         return { kind: 'upstream', text: '❌ 失败：上游回复到一半卡住或出错了。这通常是上游不稳，不是你的配置错。' };
     }
     if (
-        code === 'octopus_upstream_unavailable' ||
+        code === 'moxia_upstream_unavailable' ||
         code === 'service_busy' ||
-        code === 'octopus_upstream_non_2xx' ||
+        code === 'moxia_upstream_non_2xx' ||
         status >= 500
     ) {
         return { kind: 'upstream', text: '❌ 失败：上游渠道繁忙或暂时没有可用账号。这通常是上游的问题，不是你的配置错，过一会儿再试。' };
     }
 
     // 5. 上游说请求本身有问题
-    if (code === 'octopus_upstream_bad_request' || status === 400) {
+    if (code === 'moxia_upstream_bad_request' || status === 400) {
         return { kind: 'request', text: '❌ 失败：上游认为这条请求本身有问题（比如参数/模型名不对）。检查一下发请求方传的参数。' };
     }
 

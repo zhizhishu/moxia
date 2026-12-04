@@ -4,7 +4,7 @@ import (
 	"errors"
 	"sync"
 
-	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/moxia/internal/model"
 )
 
 // API Key 花费上限（MaxCost）的「检查 + 在途预留」，照 UserCanRelay 的做法。

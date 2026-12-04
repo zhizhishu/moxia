@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/transformer/outbound"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound"
 )
 
 // 竞速赢家收尾在截断分支时也要带上标记, 而且只能落在赢家自己那条 attempt 上:
@@ -78,7 +78,7 @@ func TestRaceWinnerMarksTruncatedStreamWithoutLoserContamination(t *testing.T) {
 	// finish_reason 收尾。
 	body := recorder.Body.String()
 	t.Logf("race truncation wire=%q", body)
-	if !strings.Contains(body, "octopus_upstream_stream_truncated") || !strings.Contains(body, `"error"`) {
+	if !strings.Contains(body, "moxia_upstream_stream_truncated") || !strings.Contains(body, `"error"`) {
 		t.Fatalf("race truncation must keep the chat in-band error frame, got %q", body)
 	}
 	if strings.Contains(body, `"finish_reason":"stop"`) {

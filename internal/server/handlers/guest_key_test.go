@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/db"
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
+	"github.com/zhizhishu/moxia/internal/db"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
 )
 
 // 访客 Key 权限审计：全部走真实路由表 + 真实中间件 + 真实 handler（setupUserAdminEnv）。
@@ -46,7 +46,7 @@ func setupGuestKeyEnv(t *testing.T) guestKeyEnv {
 	if err := json.Unmarshal(data, &guest); err != nil {
 		t.Fatal(err)
 	}
-	if !guest.Guest || guest.UserID != env.admin.ID || guest.SupportedModels != "gpt-allowed" || !strings.HasPrefix(guest.APIKey, "sk-octopus-") {
+	if !guest.Guest || guest.UserID != env.admin.ID || guest.SupportedModels != "gpt-allowed" || !strings.HasPrefix(guest.APIKey, "sk-moxia-") {
 		t.Fatalf("bad guest key %#v", guest)
 	}
 	return guestKeyEnv{userAdminEnv: env, plain: plain, plainJWT: jwtBearer(t, plain), plainKey: plainKey, guest: guest, guestToken: guest.APIKey}

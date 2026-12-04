@@ -14,13 +14,13 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/zhizhishu/octopus/internal/helper"
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/relay/balancer"
-	"github.com/zhizhishu/octopus/internal/relay/bodycache"
-	transformerModel "github.com/zhizhishu/octopus/internal/transformer/model"
-	"github.com/zhizhishu/octopus/internal/utils/imageprobe"
-	"github.com/zhizhishu/octopus/internal/utils/xurl"
+	"github.com/zhizhishu/moxia/internal/helper"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/relay/balancer"
+	"github.com/zhizhishu/moxia/internal/relay/bodycache"
+	transformerModel "github.com/zhizhishu/moxia/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/utils/imageprobe"
+	"github.com/zhizhishu/moxia/internal/utils/xurl"
 )
 
 type geminiImagePredictRequest struct {
@@ -158,7 +158,7 @@ func geminiImagesAttempt(
 		metrics.SetFirstTokenTime(time.Now())
 	}
 	c.Header("Content-Type", "application/json")
-	c.Header("X-Octopus-Image-Bridge", "gemini-images")
+	c.Header("X-Moxia-Image-Bridge", "gemini-images")
 	c.Status(http.StatusOK)
 	if err := json.NewEncoder(c.Writer).Encode(imageResp); err != nil {
 		return respUp.StatusCode, c.Writer.Written(), usage, upstreamCT, err

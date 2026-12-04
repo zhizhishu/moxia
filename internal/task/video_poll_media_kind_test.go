@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/moxia/internal/model"
 )
 
 // 【走真实调用路径·后台轮询】行上的 media_kind 必须一路传到发往上游的那条 URL 上。

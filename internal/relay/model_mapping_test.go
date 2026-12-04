@@ -3,9 +3,9 @@ package relay
 import (
 	"testing"
 
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/relay/balancer"
-	transformerModel "github.com/zhizhishu/octopus/internal/transformer/model"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/relay/balancer"
+	transformerModel "github.com/zhizhishu/moxia/internal/transformer/model"
 )
 
 // TestApplyModelMapping verifies that applyModelMapping remaps internalRequest.Model

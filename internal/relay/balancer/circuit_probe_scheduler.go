@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/utils/log"
+	"github.com/zhizhishu/moxia/internal/utils/log"
 )
 
 // ── 熔断探测 · 调度 ───────────────────────────────────────────────────────

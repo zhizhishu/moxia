@@ -1,6 +1,6 @@
 package model
 
-import "github.com/zhizhishu/octopus/internal/snapshot/auditconfig"
+import "github.com/zhizhishu/moxia/internal/snapshot/auditconfig"
 
 var ErrInvalidRequestAuditConfig = auditconfig.ErrInvalidConfig
 

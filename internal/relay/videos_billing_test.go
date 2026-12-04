@@ -3,8 +3,8 @@ package relay
 import (
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/price"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/price"
 )
 
 // 视频生成必须能算出非零成本，否则它是最贵的端点却完全免费。

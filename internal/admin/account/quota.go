@@ -3,8 +3,8 @@ package account
 import (
 	"context"
 
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
 )
 
 // SaveLimits publishes a policy before reading its current status. Read failures

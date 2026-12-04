@@ -3,7 +3,7 @@ package modeltest
 import (
 	"strings"
 
-	transformermodel "github.com/zhizhishu/octopus/internal/transformer/model"
+	transformermodel "github.com/zhizhishu/moxia/internal/transformer/model"
 )
 
 // parsedHasReasoningContent returns true when any choice in the response

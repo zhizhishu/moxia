@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/db"
-	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/moxia/internal/db"
+	"github.com/zhizhishu/moxia/internal/model"
 )
 
 const (
@@ -291,7 +291,7 @@ func cacheDiagnosticIssues(scope string, buckets []model.CacheDiagnosticBucket) 
 				Key:            bucket.Key,
 				RequestCount:   bucket.RequestCount,
 				AffectedCount:  bucket.MissingPromptCacheKeyRequestCount,
-				Recommendation: "Keep explicit prompt_cache_key from clients, or rely on Octopus auto prompt-cache-key for stable OpenAI Chat/Responses requests.",
+				Recommendation: "Keep explicit prompt_cache_key from clients, or rely on Moxia auto prompt-cache-key for stable OpenAI Chat/Responses requests.",
 			})
 		}
 		if bucket.CacheableRequestCount >= cacheDiagnosticMinBucketRequests && bucket.CacheHitToken == 0 {

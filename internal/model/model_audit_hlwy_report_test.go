@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/modelverify/numberdist"
+	"github.com/zhizhishu/moxia/internal/modelverify/numberdist"
 )
 
 // hlwyTestReport 组一份自洽的对照报告（计数/分布/统计都由数字推出）。

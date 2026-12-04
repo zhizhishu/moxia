@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	transformerModel "github.com/zhizhishu/octopus/internal/transformer/model"
+	transformerModel "github.com/zhizhishu/moxia/internal/transformer/model"
 )
 
 // Outbound transformer path: the channel 1M switch adds context-1m for opus but

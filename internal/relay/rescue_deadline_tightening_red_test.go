@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/relay/balancer"
-	"github.com/zhizhishu/octopus/internal/transformer/inbound"
-	"github.com/zhizhishu/octopus/internal/transformer/outbound"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/relay/balancer"
+	"github.com/zhizhishu/moxia/internal/transformer/inbound"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound"
 )
 
 // TestRescueDeadlineTightensOnHoldReentry proves the ONE automatic-recovery window is
@@ -27,7 +27,7 @@ import (
 // initially 10s. First hold arms the deadline at T0+10s. The test then tightens the
 // budget to 1s while the first 1s machine-rescue backoff is running. At the re-entry
 // (~T0+1.1s) the recomputed deadline is T0+1s — already elapsed — so the relay must
-// finish with octopus_rescue_timeout ~1s after the first failure. Without the fix the
+// finish with moxia_rescue_timeout ~1s after the first failure. Without the fix the
 // stale T0+10s timer keeps the relay retrying until ~T0+10s.
 func TestRescueDeadlineTightensOnHoldReentry(t *testing.T) {
 	setupRescueDeadlineDB(t)
@@ -95,7 +95,7 @@ func TestRescueDeadlineTightensOnHoldReentry(t *testing.T) {
 		if out.code == http.StatusOK {
 			t.Fatalf("the caller got HTTP 200 for a request that never got content: body %q", out.body)
 		}
-		if !strings.Contains(out.body, "service_busy") && !strings.Contains(out.body, "octopus_rescue_timeout") {
+		if !strings.Contains(out.body, "service_busy") && !strings.Contains(out.body, "moxia_rescue_timeout") {
 			t.Fatalf("expected the upstream's own error (or a rescue-timeout terminal) to reach the caller, got status %d body %q", out.code, out.body)
 		}
 		if elapsed > 5*time.Second {

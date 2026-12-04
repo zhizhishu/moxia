@@ -3,7 +3,7 @@ package op
 import (
 	"strings"
 
-	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/moxia/internal/model"
 )
 
 // ProviderTaxonomyPrefixes maps unified provider IDs to their canonical model name prefix/substring markers.

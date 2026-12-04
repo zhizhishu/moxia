@@ -3,7 +3,7 @@ package balancer
 import (
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/moxia/internal/model"
 )
 
 // 标记必须落在 End 追加的那条 attempt 上: relay 的成功出口就在 End 之前调用它。

@@ -3,8 +3,8 @@ package relay
 import (
 	"testing"
 
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
 )
 
 // TestRouteStickyEnabled 锁定「分组模式 + 会话来源」→ 是否 sticky 的分级矩阵。
@@ -22,12 +22,14 @@ func TestRouteStickyEnabled(t *testing.T) {
 		// 填充优先(FillFirst=Failover)：任何来源都 sticky（cache 命中优先，语义不变）。
 		{"fillfirst_promptcache", dbmodel.GroupModeFillFirst, "body:prompt_cache_key", true},
 		{"fillfirst_fingerprint", dbmodel.GroupModeFillFirst, "octopus:request_fingerprint", true},
+		{"fillfirst_fingerprint_moxia", dbmodel.GroupModeFillFirst, "moxia:request_fingerprint", true},
 		{"fillfirst_prev", dbmodel.GroupModeFillFirst, "body:previous_response_id", true},
 		{"fillfirst_empty", dbmodel.GroupModeFillFirst, "", true},
 
 		// 轮询(RoundRobin=Spread)：纯优化型来源放开(不 sticky)，让请求真正在同优先级渠道轮转。
 		{"rr_promptcache", dbmodel.GroupModeRoundRobin, "body:prompt_cache_key", false},
 		{"rr_fingerprint", dbmodel.GroupModeRoundRobin, "octopus:request_fingerprint", false},
+		{"rr_fingerprint_moxia", dbmodel.GroupModeRoundRobin, "moxia:request_fingerprint", false},
 		{"rr_user", dbmodel.GroupModeRoundRobin, "body:user", false},
 		{"rr_safety", dbmodel.GroupModeRoundRobin, "body:safety_identifier", false},
 		{"rr_empty", dbmodel.GroupModeRoundRobin, "", false},
@@ -57,7 +59,9 @@ func TestIsCorrectnessCriticalSessionSource(t *testing.T) {
 		"body:prompt_cache_key",
 		"body:user",
 		"body:safety_identifier",
+		// 托管请求指纹：旧标签与现行标签都是纯优化型（改名只换了标签，哈希命名空间没换）。
 		"octopus:request_fingerprint",
+		"moxia:request_fingerprint",
 	}
 	for _, s := range optimizationOnly {
 		if isCorrectnessCriticalSessionSource(s) {
@@ -129,6 +133,7 @@ func TestRouteStickyEnabledCacheFirstSwitch(t *testing.T) {
 		// ---- 开关关(默认)：与开关引入前完全一致 ----
 		{"off_rr_promptcache", dbmodel.GroupModeRoundRobin, "body:prompt_cache_key", false, false},
 		{"off_rr_fingerprint", dbmodel.GroupModeRoundRobin, "octopus:request_fingerprint", false, false},
+		{"off_rr_fingerprint_moxia", dbmodel.GroupModeRoundRobin, "moxia:request_fingerprint", false, false},
 		{"off_rr_user", dbmodel.GroupModeRoundRobin, "body:user", false, false},
 		{"off_rr_safety", dbmodel.GroupModeRoundRobin, "body:safety_identifier", false, false},
 		{"off_rr_empty", dbmodel.GroupModeRoundRobin, "", false, false},
@@ -143,6 +148,7 @@ func TestRouteStickyEnabledCacheFirstSwitch(t *testing.T) {
 		// ---- 开关开：轮询类模式下非空的纯优化型来源改为保留 sticky ----
 		{"on_rr_promptcache", dbmodel.GroupModeRoundRobin, "body:prompt_cache_key", true, true},
 		{"on_rr_fingerprint", dbmodel.GroupModeRoundRobin, "octopus:request_fingerprint", true, true},
+		{"on_rr_fingerprint_moxia", dbmodel.GroupModeRoundRobin, "moxia:request_fingerprint", true, true},
 		{"on_rr_user", dbmodel.GroupModeRoundRobin, "body:user", true, true},
 		{"on_rr_safety", dbmodel.GroupModeRoundRobin, "body:safety_identifier", true, true},
 		// 空来源=拿不到任何会话键，粘性桶会被互不相干的请求共用，开关开也不粘。

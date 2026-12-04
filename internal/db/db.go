@@ -6,9 +6,9 @@ import (
 	"time"
 
 	"github.com/glebarez/sqlite"
-	"github.com/zhizhishu/octopus/internal/db/migrate"
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/utils/log"
+	"github.com/zhizhishu/moxia/internal/db/migrate"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/utils/log"
 	"gorm.io/driver/mysql"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"

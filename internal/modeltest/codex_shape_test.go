@@ -4,9 +4,9 @@ import (
 	"reflect"
 	"testing"
 
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	transformermodel "github.com/zhizhishu/octopus/internal/transformer/model"
-	"github.com/zhizhishu/octopus/internal/transformer/outbound"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	transformermodel "github.com/zhizhishu/moxia/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound"
 )
 
 // resolvedFingerprint with no profile returns the global setting value for every getter,

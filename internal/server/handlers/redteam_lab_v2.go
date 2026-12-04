@@ -5,11 +5,11 @@ import (
 	"strconv"
 
 	"github.com/gin-gonic/gin"
-	"github.com/zhizhishu/octopus/internal/admin/promptrule"
-	"github.com/zhizhishu/octopus/internal/redteamlab"
-	"github.com/zhizhishu/octopus/internal/server/middleware"
-	"github.com/zhizhishu/octopus/internal/server/resp"
-	"github.com/zhizhishu/octopus/internal/server/router"
+	"github.com/zhizhishu/moxia/internal/admin/promptrule"
+	"github.com/zhizhishu/moxia/internal/redteamlab"
+	"github.com/zhizhishu/moxia/internal/server/middleware"
+	"github.com/zhizhishu/moxia/internal/server/resp"
+	"github.com/zhizhishu/moxia/internal/server/router"
 )
 
 // V2 deliberately exposes no arbitrary HTTP target or remote attacker provider.

@@ -3,7 +3,7 @@ package circuit_probe
 import (
 	"context"
 
-	"github.com/zhizhishu/octopus/internal/relay/balancer"
+	"github.com/zhizhishu/moxia/internal/relay/balancer"
 )
 
 // CircuitView embeds the unchanged legacy wire fields at the same JSON level.

@@ -278,7 +278,7 @@ def generate():
               "Imports below are direct handler → admin package edges, not exclusive ownership of an HTTP group.", ""]
     handler_files = [p for p in files(HANDLERS, {".go"}) if production(p)]
     for key, members in buckets(files("internal/admin", {".go"}), "internal/admin").items():
-        target = f"github.com/zhizhishu/octopus/internal/admin/{key}"
+        target = f"github.com/zhizhishu/moxia/internal/admin/{key}"
         adapters = sorted(Path(p).stem for p in handler_files if f'"{target}"' in comments(read(p)))
         lines.append(f"- {source('internal/admin/' + key, label=key)}: " +
                      ", ".join(f"`{Path(p).name}`" for p in members))

@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/tiktoken-go/tokenizer/codec"
-	"github.com/zhizhishu/octopus/internal/modelverify"
+	"github.com/zhizhishu/moxia/internal/modelverify"
 )
 
 // stubSender 用闭包应答，避免为每个探针各写一个假结构体。

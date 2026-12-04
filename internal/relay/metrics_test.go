@@ -8,11 +8,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/db"
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/price"
-	transformerModel "github.com/zhizhishu/octopus/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/db"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/price"
+	transformerModel "github.com/zhizhishu/moxia/internal/transformer/model"
 )
 
 func TestUsageCacheStatsOpenAIStyle(t *testing.T) {
@@ -434,7 +434,7 @@ func TestRelayMetricsClientAbortDoesNotCountProviderFailure(t *testing.T) {
 	if len(logs) != 1 {
 		t.Fatalf("expected one relay log, got %d", len(logs))
 	}
-	if logs[0].ErrorCode != "octopus_client_canceled" || logs[0].ErrorStatus != statusClientClosedRequest {
+	if logs[0].ErrorCode != "moxia_client_canceled" || logs[0].ErrorStatus != statusClientClosedRequest {
 		t.Fatalf("expected client abort audit fields, got status=%d code=%q", logs[0].ErrorStatus, logs[0].ErrorCode)
 	}
 	if !strings.Contains(logs[0].ErrorStrategy, "breaker_counted=false") {

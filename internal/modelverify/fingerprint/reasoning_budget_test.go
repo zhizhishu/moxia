@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/modelverify"
-	"github.com/zhizhishu/octopus/internal/modelverify/behavior"
-	"github.com/zhizhishu/octopus/internal/modelverify/fingerprint"
+	"github.com/zhizhishu/moxia/internal/modelverify"
+	"github.com/zhizhishu/moxia/internal/modelverify/behavior"
+	"github.com/zhizhishu/moxia/internal/modelverify/fingerprint"
 )
 
 // 指纹探针「输出额度被思考吃光」的判定。

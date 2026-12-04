@@ -4,8 +4,8 @@ import (
 	"bytes"
 	"context"
 
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
 )
 
 // Usage prepares either the report or its CSV after the same ownership checks.

@@ -28,40 +28,6 @@ const AttemptMsgRacedOut = "raced_out"
 const RelayLogOutputIncompleteUpstreamMissingTerminal = "upstream_missing_terminal"
 
 const (
-	RelayLogErrorCodeClientEmptyRequest      = "client_empty_request"
-	RelayLogErrorCodeCursorEmptyProbe        = "cursor_empty_probe"
-	RelayLogErrorStrategyLocalValidation     = "local_validation;upstream_forwarded=false;billable=false;stats_counted=false"
-	RelayLogErrorStrategyLocalCursorProbe    = "local_validation;cursor_empty_probe=true;upstream_forwarded=false;billable=false;stats_counted=false"
-	RelayLogErrorStrategyLocalValidationPart = "local_validation"
-	// RelayLogErrorCodeRouteUnresolved marks a request that died BEFORE any channel was
-	// attempted (the model mapped to no usable route group, or the group held no channels).
-	// Nothing was forwarded upstream, so an audit log is the only record an operator gets.
-	RelayLogErrorCodeRouteUnresolved = "octopus_route_unresolved"
-	// RelayLogErrorStrategyRouteSelectionPart is the marker op.relayLogExcludedFromModelTelemetry
-	// already matches on, keeping these pre-attempt rows out of model health telemetry.
-	RelayLogErrorStrategyRouteSelectionPart = "local_route_selection"
-	// RelayLogErrorCodeRequestUnparsable marks a request whose body could not be read or
-	// parsed at all (over the size cap, or malformed). Nothing was forwarded and not even a
-	// model name was recoverable, so the audit row is the operator's only trace.
-	RelayLogErrorCodeRequestUnparsable = "octopus_request_unparsable"
-	// RelayLogErrorCodeModelNotSupported marks a request the calling API key's
-	// supported_models allow-list refused. Same posture as the route-selection rows: the
-	// request never reached an upstream, so an audit log is the only clue an operator gets.
-	RelayLogErrorCodeModelNotSupported = "octopus_model_not_supported"
-	// RelayLogErrorCodeRequestLimited marks a request refused by the user×plan
-	// 「请求次数限制」(N minutes at most M times, next-1129b). Nothing was forwarded, no
-	// quota was spent, and the row carries no usage: it is the operator's only trace that
-	// somebody is hitting their own limit (面向前端的字样就是 request_limited)。
-	RelayLogErrorCodeRequestLimited = "request_limited"
-	// RelayLogErrorStrategyLocalRequestLimit is the strategy string of that row:
-	// local_request_limit + reason=request_limited + the same "上游未被触达 / 不计费 /
-	// 不进统计" 标记。op.relayLogExcludedFromModelTelemetry 认这个前缀，因此它不会
-	// 污染模型健康 / 排名的统计口径。
-	RelayLogErrorStrategyLocalRequestLimit     = "local_request_limit;reason=request_limited;upstream_forwarded=false;billable=false;stats_counted=false"
-	RelayLogErrorStrategyLocalRequestLimitPart = "local_request_limit"
-)
-
-const (
 	RelayLogUsageSourceUpstream        = "upstream_usage"
 	RelayLogUsageSourceNoUsage         = "no_usage"
 	RelayLogUsageSourceLocalValidation = "local_validation"

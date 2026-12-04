@@ -5,8 +5,8 @@ import (
 	"net/http"
 	"time"
 
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/transformer/model"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/transformer/model"
 )
 
 // runChannelRace executes concurrent/hedged requests across up to N available keys of a

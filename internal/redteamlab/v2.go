@@ -12,7 +12,16 @@ import (
 	"unicode/utf8"
 )
 
-const V2Schema = "octopus.redteam.case.v1"
+// V2Schema 是现行案例规格的 schema 标识（moxia 化后的新写法）。
+//
+// V2SchemaLegacy 是改名前的同一份结构：旧案例文件、旧备份与历史 revision 里存的都
+// 是它。两者**结构完全相同**，所以导入/校验两边都认；但读历史 revision 时绝不重写
+// 已存字节（SpecJSON 与 SpecSHA256 是当时提交内容的逐字节指纹，改写等于改历史）。
+const V2Schema = "moxia.redteam.case.v1"
+
+// V2SchemaLegacy 是改名前的 schema 标识，只用于接受旧案例文件/旧备份。
+const V2SchemaLegacy = "octopus.redteam.case.v1"
+
 const V2MaxCasesImported = 20
 const V2MaxTurns = 4
 const V2MaxInputRunes = 6000
@@ -36,8 +45,18 @@ type V2CaseSpec struct {
 	Tags          []string `json:"tags"`
 }
 
+// IsV2Schema reports whether schema is a case-spec schema we accept: the current
+// one or the pre-rename spelling. 结构相同，只是标识不同。
+func IsV2Schema(schema string) bool {
+	switch strings.TrimSpace(schema) {
+	case V2Schema, V2SchemaLegacy:
+		return true
+	}
+	return false
+}
+
 func (s V2CaseSpec) Validate() error {
-	if s.Schema != V2Schema {
+	if !IsV2Schema(s.Schema) {
 		return fmt.Errorf("不支持的案例 schema")
 	}
 	if !v2CaseID.MatchString(s.ID) {

@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/moxia/internal/model"
 )
 
 // TestSpreadTierDemotesAtRPMCap pins the per-channel requests-per-minute cap: a

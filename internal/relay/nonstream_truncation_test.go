@@ -9,10 +9,10 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/transformer/inbound"
-	openaiInbound "github.com/zhizhishu/octopus/internal/transformer/inbound/openai"
-	openaiOutbound "github.com/zhizhishu/octopus/internal/transformer/outbound/openai"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/transformer/inbound"
+	openaiInbound "github.com/zhizhishu/moxia/internal/transformer/inbound/openai"
+	openaiOutbound "github.com/zhizhishu/moxia/internal/transformer/outbound/openai"
 )
 
 // A non-stream caller is served by aggregating a streaming upstream when a
@@ -36,7 +36,7 @@ func TestForcedNonStreamPartialToolArgumentsDoNotBecomeSuccess(t *testing.T) {
 	}
 	err := ra.handleStreamResponseAsNonStream(c.Request.Context(), response, &openaiOutbound.ChatOutbound{}, 0)
 	var local *localRelayError
-	if !errors.As(err, &local) || local.code != "octopus_upstream_stream_truncated" {
+	if !errors.As(err, &local) || local.code != "moxia_upstream_stream_truncated" {
 		t.Fatalf("partial tool call without terminal must be rejected with existing upstream error code, got %v, body=%q", err, rec.Body.String())
 	}
 	if ra.outputIncompleteReason != dbmodel.RelayLogOutputIncompleteUpstreamMissingTerminal {
@@ -97,7 +97,7 @@ func TestForcedNonStreamResponsesTextEOFDoesNotBecomeSuccess(t *testing.T) {
 	}
 	err := ra.handleStreamResponseAsNonStream(c.Request.Context(), response, &openaiOutbound.ResponseOutbound{}, 0)
 	var local *localRelayError
-	if !errors.As(err, &local) || local.code != "octopus_upstream_stream_truncated" {
+	if !errors.As(err, &local) || local.code != "moxia_upstream_stream_truncated" {
 		t.Fatalf("partial Responses stream without terminal must be an upstream truncation, got %v, body=%q", err, rec.Body.String())
 	}
 	if ra.outputIncompleteReason != dbmodel.RelayLogOutputIncompleteUpstreamMissingTerminal {

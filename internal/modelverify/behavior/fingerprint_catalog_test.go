@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/modelverify/fingerprint"
+	"github.com/zhizhishu/moxia/internal/modelverify/fingerprint"
 )
 
 // The bank uses claude/gpt/gemini; the audit classifier uses vendor names.

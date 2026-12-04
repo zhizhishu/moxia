@@ -1,6 +1,6 @@
 package handlers
 
-import "github.com/zhizhishu/octopus/internal/jobs/model_audit"
+import "github.com/zhizhishu/moxia/internal/jobs/model_audit"
 
 // Manual HTTP and legacy creative callers use the same jobs-owned gate as queue
 // execution; never create a handler-local map or gate instance here.

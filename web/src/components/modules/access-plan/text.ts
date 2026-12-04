@@ -152,7 +152,7 @@ const ACCESS_PLAN_TEXT = {
         defaultModeUnavailable: '默认分配方式暂时读不到',
         defaultModeHint: '新出现的模型路由、以及没配路由的模型，用哪种方式挑渠道；已经单独设过的路由不受影响',
         displayNameHint: '名称：给人看的，可以写中文',
-        slugHint: '调用时用这个代号选方案（请求头 X-Octopus-Plan）；建议英文、数字、-、_。',
+        slugHint: '调用时用这个代号选方案（请求头 X-Moxia-Plan）；建议英文、数字、-、_。',
     },
     actions: {
         save: '保存',

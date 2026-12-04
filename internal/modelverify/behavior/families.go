@@ -4,7 +4,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/zhizhishu/octopus/internal/modelcatalog"
+	"github.com/zhizhishu/moxia/internal/modelcatalog"
 )
 
 // isAlnumByte 判断小写化文本里的字节是否为字母或数字。

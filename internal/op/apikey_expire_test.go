@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/db"
-	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/moxia/internal/db"
+	"github.com/zhizhishu/moxia/internal/model"
 )
 
 // 过期时间存的是绝对时刻（Unix 秒），前端按本地时区换算；后端原样存、原样读，不做任何时区偏移。

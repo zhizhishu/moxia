@@ -4,8 +4,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/transformer/outbound"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound"
 )
 
 // 渠道「排队可调」在 op 层的两条口径：部分更新必须真的落库（包括显式 0），

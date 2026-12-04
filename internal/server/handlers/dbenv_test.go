@@ -3,7 +3,7 @@ package handlers
 import (
 	"os"
 
-	"github.com/zhizhishu/octopus/internal/db"
+	"github.com/zhizhishu/moxia/internal/db"
 )
 
 // initTestDB uses SQLite unless OCT_TEST_DB_TYPE / OCT_TEST_DB_DSN point the tests at an

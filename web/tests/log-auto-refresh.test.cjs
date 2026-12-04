@@ -21,8 +21,11 @@ test('auto refresh: one on/off toggle, legacy interval values stay on', () => {
     // 旧下拉存过的按秒档位：升级后仍是「开着」，不悄悄关掉。
     for (const v of ['5s', '10s', '30s', ' 10s ']) assert.equal(ar.parseLogAutoRefresh(v), 'live', v);
     for (const v of [null, undefined, '', '3s', 'LIVE', 'true', 5]) assert.equal(ar.parseLogAutoRefresh(v), 'off', String(v));
-    assert.equal(ar.LOG_AUTO_REFRESH_STORAGE_KEY, 'octopus.log.autoRefresh');
-    assert.equal(ar.LIVE_ACTIVITY_COLLAPSED_STORAGE_KEY, 'octopus.log.liveActivityCollapsed');
+    assert.equal(ar.LOG_AUTO_REFRESH_STORAGE_KEY, 'moxia.log.autoRefresh');
+    assert.equal(ar.LIVE_ACTIVITY_COLLAPSED_STORAGE_KEY, 'moxia.log.liveActivityCollapsed');
+    // 旧键名只作为迁移来源保留：老用户的选择会被搬到新键，不会被丢掉。
+    assert.equal(ar.LEGACY_LOG_AUTO_REFRESH_STORAGE_KEY, 'octopus.log.autoRefresh');
+    assert.equal(ar.LEGACY_LIVE_ACTIVITY_COLLAPSED_STORAGE_KEY, 'octopus.log.liveActivityCollapsed');
 });
 
 test('auto refresh: flush cadence and polling fallback', () => {

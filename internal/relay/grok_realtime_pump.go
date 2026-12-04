@@ -11,8 +11,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
-	"github.com/zhizhishu/octopus/internal/relay/errorjudge"
-	"github.com/zhizhishu/octopus/internal/utils/log"
+	"github.com/zhizhishu/moxia/internal/relay/errorjudge"
+	"github.com/zhizhishu/moxia/internal/utils/log"
 )
 
 // runGrokRealtimeSession 双向转发直到任一端关闭，原样保留消息类型（文本/二进制）。

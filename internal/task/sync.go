@@ -5,12 +5,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/helper"
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/utils/diff"
-	"github.com/zhizhishu/octopus/internal/utils/log"
-	"github.com/zhizhishu/octopus/internal/utils/xstrings"
+	"github.com/zhizhishu/moxia/internal/helper"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/utils/diff"
+	"github.com/zhizhishu/moxia/internal/utils/log"
+	"github.com/zhizhishu/moxia/internal/utils/xstrings"
 )
 
 var lastSyncModelsTime = time.Now()

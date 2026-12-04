@@ -3,9 +3,9 @@ package handlers
 import (
 	"net/http"
 
-	"github.com/zhizhishu/octopus/internal/relay"
-	"github.com/zhizhishu/octopus/internal/server/middleware"
-	"github.com/zhizhishu/octopus/internal/server/router"
+	"github.com/zhizhishu/moxia/internal/relay"
+	"github.com/zhizhishu/moxia/internal/server/middleware"
+	"github.com/zhizhishu/moxia/internal/server/router"
 )
 
 // 统一异步任务接口，路由照 new-api 最新版 router/task-router.go 与 router/video-router.go：

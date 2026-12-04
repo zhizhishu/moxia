@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/utils/log"
+	"github.com/zhizhishu/moxia/internal/utils/log"
 )
 
 // The THIRD clock: an absolute ceiling on one whole request.
@@ -26,7 +26,7 @@ import (
 // Production shape that motivated this (2026-10 d03, callers on a 1M-token tier): one
 // turn took 154s and emitted 17209 output tokens, and the next one was still generating
 // after six minutes — no silence to catch, no first-content gap to catch, and the client
-// only ended it by cancelling (499 octopus_client_canceled). The same reference
+// only ended it by cancelling (499 moxia_client_canceled). The same reference
 // implementation this fleet already borrows from (axonhub) carries exactly this knob
 // (`server.llm_request_timeout: 600s`), which is where the default comes from.
 //
@@ -170,7 +170,7 @@ func (ra *relayAttempt) totalTimeoutError() error {
 	log.Warnf("relay request total timeout (%s, cut #%d), %s", budget, ordinal, ra.totalBudgetDisposition())
 	return &localRelayError{
 		status:   http.StatusGatewayTimeout,
-		code:     "octopus_upstream_total_timeout",
+		code:     "moxia_upstream_total_timeout",
 		strategy: "request_total_timeout;upstream_forwarded=true",
 		message:  fmt.Sprintf("relay request total timeout (%s) before any content was delivered", budget),
 	}

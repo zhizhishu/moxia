@@ -9,10 +9,10 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	adminlogs "github.com/zhizhishu/octopus/internal/admin/logs"
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/server/middleware"
-	"github.com/zhizhishu/octopus/internal/server/resp"
+	adminlogs "github.com/zhizhishu/moxia/internal/admin/logs"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/server/middleware"
+	"github.com/zhizhishu/moxia/internal/server/resp"
 )
 
 func exportLog(c *gin.Context) {
@@ -62,7 +62,7 @@ func exportLog(c *gin.Context) {
 				userSummary = false
 			}
 		}
-		filename := fmt.Sprintf("octopus-logs-%s.ndjson", time.Now().Format("20060102-150405"))
+		filename := fmt.Sprintf("moxia-logs-%s.ndjson", time.Now().Format("20060102-150405"))
 		c.Header("Content-Type", "application/x-ndjson; charset=utf-8")
 		// An admin export can carry full request/response bodies; never let a browser
 		// or intermediate proxy keep a copy.
@@ -79,7 +79,7 @@ func exportLog(c *gin.Context) {
 		return
 	}
 
-	filename := fmt.Sprintf("octopus-logs-%s.json", time.Now().Format("20060102-150405"))
+	filename := fmt.Sprintf("moxia-logs-%s.json", time.Now().Format("20060102-150405"))
 	c.Header("Content-Type", "application/json; charset=utf-8")
 	c.Header("Cache-Control", "no-store")
 	c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))

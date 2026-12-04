@@ -7,7 +7,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/moxia/internal/model"
 	"github.com/google/uuid"
 )
 

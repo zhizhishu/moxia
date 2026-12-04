@@ -22,8 +22,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/db"
-	"github.com/zhizhishu/octopus/internal/utils/log"
+	"github.com/zhizhishu/moxia/internal/db"
+	"github.com/zhizhishu/moxia/internal/utils/log"
 )
 
 // dbVacuumMu 串行化所有会重排 SQLite 文件的动作（手动压缩、日志清理后的回收、

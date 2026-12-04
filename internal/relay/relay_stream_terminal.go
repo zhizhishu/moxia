@@ -9,12 +9,12 @@ import (
 	"strings"
 	"time"
 
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/transformer/inbound"
-	"github.com/zhizhishu/octopus/internal/transformer/model"
-	openaiOutbound "github.com/zhizhishu/octopus/internal/transformer/outbound/openai"
-	"github.com/zhizhishu/octopus/internal/utils/log"
-	"github.com/zhizhishu/octopus/internal/utils/xsse"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/transformer/inbound"
+	"github.com/zhizhishu/moxia/internal/transformer/model"
+	openaiOutbound "github.com/zhizhishu/moxia/internal/transformer/outbound/openai"
+	"github.com/zhizhishu/moxia/internal/utils/log"
+	"github.com/zhizhishu/moxia/internal/utils/xsse"
 )
 
 // toolCallCompletionGracePeriod preserves the compatibility fallback for providers
@@ -137,7 +137,7 @@ func (ra *relayAttempt) synthesizeStreamDone(ctx context.Context) ([]byte, error
 // protocol-level fact — the upstream ended before a terminal event — and names no
 // host, account, channel or URL.
 const (
-	upstreamStreamTruncatedCode    = "octopus_upstream_stream_truncated"
+	upstreamStreamTruncatedCode    = "moxia_upstream_stream_truncated"
 	upstreamStreamTruncatedMessage = "upstream stream ended before a terminal event"
 )
 

@@ -4,7 +4,7 @@ import (
 	"errors"
 	"os"
 
-	"github.com/zhizhishu/octopus/internal/logimage"
+	"github.com/zhizhishu/moxia/internal/logimage"
 )
 
 var ErrInvalidImageHash = errors.New("invalid image hash")

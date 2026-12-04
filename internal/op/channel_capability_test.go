@@ -3,8 +3,8 @@ package op
 import (
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/transformer/outbound"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound"
 )
 
 // 契约第一节：渠道创建/更新的 handler 必须真的把能力位与嵌入自定义路径写进

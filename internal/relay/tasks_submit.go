@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/moxia/internal/model"
 )
 
 // taskSubmitTarget 是 POST /v1/tasks/:key 的一个提交目标：任务类型 + 原生处理器。

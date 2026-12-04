@@ -2,7 +2,7 @@ package relay
 
 import (
 	"github.com/gin-gonic/gin"
-	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/moxia/internal/model"
 )
 
 // 访客 Key 在转发路径上只多两条规矩，都只管「入站这一侧」——不碰选路、不碰出站请求

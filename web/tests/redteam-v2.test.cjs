@@ -33,6 +33,8 @@ test('V2 execution is explicit and billed only after confirmation with an idempo
 });
 
 test('V2 case contract has immutable revisions and license-confirmed import', () => {
+    // 新案例写 moxia schema；旧库里的 octopus schema 仍原样可读（两者都是常量）。
+    assert.match(api, /moxia\.redteam\.case\.v1/);
     assert.match(api, /octopus\.redteam\.case\.v1/);
     assert.match(api, /revision: number/);
     assert.match(api, /confirmed_license: true/);

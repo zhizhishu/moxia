@@ -6,9 +6,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/db"
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/utils/log"
+	"github.com/zhizhishu/moxia/internal/db"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/utils/log"
 )
 
 // apiKeyCacheLock 串起对同一份缓存 APIKey 的「读-改-写」：记最近使用、批量启停、编辑保存。

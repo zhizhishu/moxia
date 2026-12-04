@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/db"
-	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/moxia/internal/db"
+	"github.com/zhizhishu/moxia/internal/model"
 )
 
 // 新建时显式传 enabled:false 必须真的停用：返回值、数据库、重新读库（等同重启）三处都要是 false。

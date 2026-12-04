@@ -4,8 +4,8 @@ import (
 	"fmt"
 
 	"github.com/samber/lo"
-	"github.com/zhizhishu/octopus/internal/transformer/model"
-	"github.com/zhizhishu/octopus/internal/utils/tokenizer"
+	"github.com/zhizhishu/moxia/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/utils/tokenizer"
 )
 
 func convertToolResultContent(content *MessageContent, modelName string, inputToken *int64) model.MessageContent {

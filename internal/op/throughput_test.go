@@ -3,7 +3,7 @@ package op
 import (
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/moxia/internal/model"
 )
 
 // TPS 有效性闸门的用例（2026-10-27，astra 裁决落地）。

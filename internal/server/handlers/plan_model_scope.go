@@ -2,13 +2,13 @@ package handlers
 
 import (
 	"net/http"
-	"strings"
 
 	"github.com/gin-gonic/gin"
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/server/middleware"
-	"github.com/zhizhishu/octopus/internal/server/resp"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/requestctx"
+	"github.com/zhizhishu/moxia/internal/server/middleware"
+	"github.com/zhizhishu/moxia/internal/server/resp"
 )
 
 // 「Key 显式持有档」的模型边界：档内没有这个模型就是 404，档内有模型但没有可用成员渠道是
@@ -64,10 +64,7 @@ func heldRequestAccessPlan(c *gin.Context, apiKeyID int) *model.AccessPlan {
 		}
 		return resolution.Plan
 	}
-	header := strings.TrimSpace(c.GetHeader("X-Octopus-Plan"))
-	if header == "" {
-		header = strings.TrimSpace(c.GetHeader("X-Octopus-Group"))
-	}
+	header := requestctx.PlanHeader(c)
 	plan, err := op.AccessPlanSelectStrict(apiKeyID, header, c.Request.Context())
 	if err != nil {
 		return nil

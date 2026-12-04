@@ -11,6 +11,13 @@ import { useChannelLatestAudits } from '@/api/endpoints/model-audit';
 import { useNavStore } from '@/components/modules/navbar/nav-store';
 import { cn } from '@/lib/utils';
 import { chipBadgeClass, formatChipTime } from '@/lib/model-audit-verdict';
+import {
+    AUDIT_OPEN_JOB_STORAGE_KEY,
+    AUDIT_OPEN_RESULT_STORAGE_KEY,
+    LEGACY_AUDIT_OPEN_JOB_STORAGE_KEY,
+    LEGACY_AUDIT_OPEN_RESULT_STORAGE_KEY,
+    writeMigratedValue,
+} from '../../../../lib/storage-migration';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/animate-ui/components/animate/tooltip';
 import { AuditTip, ChipDot } from './AuditTip';
 import { countChips, mergeModelsWithLatest, type ChipFilter, type ModelAuditChip } from './types';
@@ -47,8 +54,9 @@ export function ModelAuditList({
         // 跳到检测页；具体任务由检测页历史自行展示。带 query 不便跨页，先切过去。
         setActiveItem('audit');
         if (typeof window !== 'undefined' && item.jobId) {
-            window.sessionStorage.setItem('octopus.audit.openJob', String(item.jobId));
-            if (item.resultId) window.sessionStorage.setItem('octopus.audit.openResult', String(item.resultId));
+            // 写新键并清旧键；检测页读的时候新旧都认，跨标签点选不会丢。
+            writeMigratedValue('session', AUDIT_OPEN_JOB_STORAGE_KEY, LEGACY_AUDIT_OPEN_JOB_STORAGE_KEY, String(item.jobId));
+            if (item.resultId) writeMigratedValue('session', AUDIT_OPEN_RESULT_STORAGE_KEY, LEGACY_AUDIT_OPEN_RESULT_STORAGE_KEY, String(item.resultId));
         }
     };
 

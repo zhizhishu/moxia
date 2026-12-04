@@ -2,8 +2,8 @@
 package migration
 
 import (
-	"github.com/zhizhishu/octopus/internal/db"
-	"github.com/zhizhishu/octopus/internal/migration/newapi"
+	"github.com/zhizhishu/moxia/internal/db"
+	"github.com/zhizhishu/moxia/internal/migration/newapi"
 )
 
 // Aliases preserve the shared core's request and snapshot contracts.

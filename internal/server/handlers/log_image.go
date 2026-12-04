@@ -5,11 +5,11 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
-	adminlogs "github.com/zhizhishu/octopus/internal/admin/logs"
-	"github.com/zhizhishu/octopus/internal/logimage"
-	"github.com/zhizhishu/octopus/internal/server/middleware"
-	"github.com/zhizhishu/octopus/internal/server/resp"
-	"github.com/zhizhishu/octopus/internal/server/router"
+	adminlogs "github.com/zhizhishu/moxia/internal/admin/logs"
+	"github.com/zhizhishu/moxia/internal/logimage"
+	"github.com/zhizhishu/moxia/internal/server/middleware"
+	"github.com/zhizhishu/moxia/internal/server/resp"
+	"github.com/zhizhishu/moxia/internal/server/router"
 )
 
 // 「真实出站请求体」里另存的原图。可见范围与那一栏正文一致：只给管理员

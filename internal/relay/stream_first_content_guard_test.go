@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	openaiOutbound "github.com/zhizhishu/octopus/internal/transformer/outbound/openai"
+	openaiOutbound "github.com/zhizhishu/moxia/internal/transformer/outbound/openai"
 )
 
 // chatContentEvent is a real content chunk: this is what disarms the guard.

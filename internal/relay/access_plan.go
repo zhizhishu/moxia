@@ -5,11 +5,11 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/requestctx"
-	"github.com/zhizhishu/octopus/internal/transformer/inbound"
-	transformermodel "github.com/zhizhishu/octopus/internal/transformer/model"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/requestctx"
+	"github.com/zhizhishu/moxia/internal/transformer/inbound"
+	transformermodel "github.com/zhizhishu/moxia/internal/transformer/model"
 )
 
 type routeGroupResult struct {
@@ -134,11 +134,13 @@ func routeModelCandidates(requestModel string, aliases ...string) []string {
 	return candidates
 }
 
+// accessPlanHeader 返回这次请求点名的方案头（没有就是空串）。
+//
+// 解析只有一份：requestctx.PlanHeader（X-Moxia-Plan > X-Moxia-Group > X-Octopus-Plan >
+// X-Octopus-Group）。限速计桶（middleware）、模型清单与档内范围（handlers）走的是同一个
+// 函数——同一条请求若在两处解析出不同的档，就会按 A 档计桶、按 B 档放行。
 func accessPlanHeader(c *gin.Context) string {
-	if value := strings.TrimSpace(c.GetHeader("X-Octopus-Plan")); value != "" {
-		return value
-	}
-	return strings.TrimSpace(c.GetHeader("X-Octopus-Group"))
+	return requestctx.PlanHeader(c)
 }
 
 // resolveRequestAccessPlan 取这次请求的方案，**优先用限速闸门已经在 APIKeyAuth 出口

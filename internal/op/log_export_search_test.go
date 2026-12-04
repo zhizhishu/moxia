@@ -3,8 +3,8 @@ package op
 import (
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/db"
-	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/moxia/internal/db"
+	"github.com/zhizhishu/moxia/internal/model"
 )
 
 // 导出 / 深翻页（dbLimit 超过两段式上限）必须**照样带着搜索条件**。

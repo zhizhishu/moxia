@@ -10,10 +10,10 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	"github.com/zhizhishu/octopus/internal/transformer/inbound"
-	openaiInbound "github.com/zhizhishu/octopus/internal/transformer/inbound/openai"
-	"github.com/zhizhishu/octopus/internal/transformer/model"
-	geminiOutbound "github.com/zhizhishu/octopus/internal/transformer/outbound/gemini"
+	"github.com/zhizhishu/moxia/internal/transformer/inbound"
+	openaiInbound "github.com/zhizhishu/moxia/internal/transformer/inbound/openai"
+	"github.com/zhizhishu/moxia/internal/transformer/model"
+	geminiOutbound "github.com/zhizhishu/moxia/internal/transformer/outbound/gemini"
 )
 
 // declaredModelOutbound 模拟一个上游: 它在响应体里自报 model 名字。

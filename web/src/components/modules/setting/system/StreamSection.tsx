@@ -36,7 +36,7 @@ export function renderStreamSection(context: SystemContext) {
                             </div>
                             <p className="text-xs leading-5 text-muted-foreground">{t('streamKeepalive.description')}</p>
                             <p className="break-all text-[11px] leading-5 text-muted-foreground">
-                                <span className="font-mono">OCTOPUS_RELAY_STREAM_KEEPALIVE_INTERVAL_SECONDS</span>
+                                <span className="font-mono">MOXIA_RELAY_STREAM_KEEPALIVE_INTERVAL_SECONDS</span>
                                 {' '}
                                 {t('streamKeepalive.envHint')}
                             </p>
@@ -107,7 +107,7 @@ export function renderStreamSection(context: SystemContext) {
                             </div>
                             <p className="text-xs leading-5 text-muted-foreground">{t('streamDataTimeout.description')}</p>
                             <p className="break-all text-[11px] leading-5 text-muted-foreground">
-                                <span className="font-mono">OCTOPUS_RELAY_STREAM_DATA_INTERVAL_TIMEOUT_SECONDS</span>
+                                <span className="font-mono">MOXIA_RELAY_STREAM_DATA_INTERVAL_TIMEOUT_SECONDS</span>
                                 {' '}
                                 {t('streamDataTimeout.envHint')}
                             </p>
@@ -207,7 +207,7 @@ export function renderStreamSection(context: SystemContext) {
                             </div>
                             <p className="text-xs leading-5 text-muted-foreground">{t('upstreamHeaderTimeout.description')}</p>
                             <p className="break-all text-[11px] leading-5 text-muted-foreground">
-                                <span className="font-mono">OCTOPUS_UPSTREAM_HEADER_TIMEOUT_SECONDS</span>
+                                <span className="font-mono">MOXIA_UPSTREAM_HEADER_TIMEOUT_SECONDS</span>
                                 {' '}
                                 {t('upstreamHeaderTimeout.envHint')}
                             </p>

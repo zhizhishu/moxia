@@ -3,7 +3,7 @@ package op
 import (
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/modelverify/behavior"
+	"github.com/zhizhishu/moxia/internal/modelverify/behavior"
 )
 
 // 任务页小方块：跟着事件走，跑完就丢，不留旧进度。

@@ -165,7 +165,7 @@ Future 分支吸收了 sub2api 的缓存思路，但没有照搬 Redis、支付�
 - 管理员可继续扩展 `A/B/C/D` 等自定义方案组，用于不同用户或 API Key 的模型能力分层。
 - 用户管理页可限制每个用户可使用的方案组；该用户创建或持有的 API Key 只能继承并切换这些被授权的方案组。
 - 方案页面提供模型映射矩阵，按请求模型展示当前方案的渠道、上游模型、权重、fallback、计费模型来源和倍率；多方案存在时支持跨方案对比。
-- 每个 API Key 可以绑定允许使用的方案组和默认方案，请求头 `X-Octopus-Plan` / `X-Octopus-Group` 只能在授权范围内切换。
+- 每个 API Key 可以绑定允许使用的方案组和默认方案，请求头 `X-Moxia-Plan` / `X-Moxia-Group` 只能在授权范围内切换。
 - 每个 API Key 还可以限制协议端点家族：OpenAI-compatible、Anthropic/Claude、Gemini；不允许的协议会返回 `endpoint_not_allowed`。
 - 每个方案组可配置请求模型到指定渠道/上游模型的定向路由；未配置时继续回落到原有同名模型分组。
 - 计费支持方案默认倍率和单模型倍率，日志会记录当次方案组、路由、计费模型、基础价格、倍率和最终费用快照。
@@ -221,7 +221,7 @@ Future 分支会参考 sub2api 的实用引导方式，但不搬入它的支付�
 - 管理员首次配置应有短清单：修改默认密码、创建渠道、同步模型、检查自动分组、设置方案组、设置注册模式、设置日志保留和 GB 容量上限。
 - API Key 创建或编辑时，会按该 key 的真实权限显示端点家族和用法示例，只展示已允许的端点家族。
 - OpenAI 兼容示例使用 `Authorization: Bearer <Moxia Key>`，Anthropic 使用 `x-api-key: <Moxia Key>`，Gemini 使用 `x-goog-api-key` 或 `?key=`。
-- 当 key 允许多个方案组时，引导里要提示 `X-Octopus-Plan` / `X-Octopus-Group`，且只能在授权范围内切换。
+- 当 key 允许多个方案组时，引导里要提示 `X-Moxia-Plan` / `X-Moxia-Group`，且只能在授权范围内切换。
 - 普通用户只需要首页、API Key、提示词说明、日志四个入口的使用说明；管理员才看到提示词管理、全局设置、全用户筛选和完整日志详情。
 - 额度、月卡、兑换码、缓存率、首字延迟、吞吐和错误状态都要用人话解释，不把 Unix 秒、内部字段或上游密钥暴露给普通用户。
 
@@ -327,3 +327,7 @@ docker compose restart
 - GitHub 仓库入口指向 `zhizhishu/moxia`。
 - 镜像发布到 `ghcr.io/zhizhishu/moxia:future`。
 - 构建禁用应用内二进制替换更新；服务器更新应使用 GHCR 镜像。
+
+## Moxia 自动迁移
+
+主模块已改为 `github.com/zhizhishu/moxia`。新配置与接口使用 `MOXIA_*`、`sk-moxia-`、`X-Moxia-Plan`；旧输入通过明确的兼容层接入，旧密钥不批量换值。启动迁移 035、浏览器存储和缓存迁移，以及备份回退边界见 [迁移说明](./README_zh.md#deployment)。

@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/db"
-	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/moxia/internal/db"
+	"github.com/zhizhishu/moxia/internal/model"
 )
 
 // 抽检预算的运行时证据：跨天归零、超额拒绝且不扣、并发不超发、上限读不到时按 200。

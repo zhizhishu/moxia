@@ -1,7 +1,7 @@
 package op
 
 import (
-	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/moxia/internal/model"
 )
 
 // HlwyJobSummary 是 hlwy 对照任务在列表页上的汇总，全部来自那份唯一的报告。

@@ -12,7 +12,7 @@ import (
 	"sort"
 	"strings"
 
-	transformerModel "github.com/zhizhishu/octopus/internal/transformer/model"
+	transformerModel "github.com/zhizhishu/moxia/internal/transformer/model"
 )
 
 // Only the image-generation bridge reads these inputs. Ordinary chat and

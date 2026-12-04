@@ -3,9 +3,9 @@ package handlers
 import (
 	"context"
 
-	"github.com/zhizhishu/octopus/internal/jobs/circuit_probe"
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/relay/balancer"
+	"github.com/zhizhishu/moxia/internal/jobs/circuit_probe"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/relay/balancer"
 )
 
 // Moved-symbol compatibility only: preserve existing assertions and fixtures.

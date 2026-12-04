@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/conf"
+	"github.com/zhizhishu/moxia/internal/conf"
 )
 
 // TestFutureBuildNeverExposesUpstreamRepo 守住一条用户明确要求的边界：

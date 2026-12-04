@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	llmmodel "github.com/zhizhishu/octopus/internal/transformer/model"
-	"github.com/zhizhishu/octopus/internal/transformer/outbound"
+	llmmodel "github.com/zhizhishu/moxia/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound"
 )
 
 func TestApplyOpenAIAutoPromptCacheKeyStableAcrossLaterTurns(t *testing.T) {

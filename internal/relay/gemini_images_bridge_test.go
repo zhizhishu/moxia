@@ -15,9 +15,9 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/transformer/outbound"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound"
 )
 
 func TestImagesHandlerGeminiImagenPredictBridge(t *testing.T) {
@@ -69,8 +69,8 @@ func TestImagesHandlerGeminiImagenPredictBridge(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected gemini imagen bridge to succeed, got %d body %s", rec.Code, rec.Body.String())
 	}
-	if rec.Header().Get("X-Octopus-Image-Bridge") != "gemini-images" {
-		t.Fatalf("expected gemini bridge header, got %q", rec.Header().Get("X-Octopus-Image-Bridge"))
+	if rec.Header().Get("X-Moxia-Image-Bridge") != "gemini-images" {
+		t.Fatalf("expected gemini bridge header, got %q", rec.Header().Get("X-Moxia-Image-Bridge"))
 	}
 	if !strings.Contains(rec.Body.String(), `"b64_json":"aW1hZ2VuLWltZw=="`) {
 		t.Fatalf("expected OpenAI images response with b64_json, got %s", rec.Body.String())

@@ -6,8 +6,8 @@ package prompt
 import (
 	"strings"
 
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	transformerModel "github.com/zhizhishu/octopus/internal/transformer/model"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	transformerModel "github.com/zhizhishu/moxia/internal/transformer/model"
 )
 type Slot struct {
 	// index of the message holding the system prompt, -1 when the request has none.

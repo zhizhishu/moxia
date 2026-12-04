@@ -3,7 +3,7 @@ package relay
 import (
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/transformer/model"
 )
 
 // TestMessageToSyntheticDeltasPreservesSignature pins the fix for the non-stream

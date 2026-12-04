@@ -3,8 +3,8 @@ package op
 import (
 	"strings"
 
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/modelverify/numberdist"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/modelverify/numberdist"
 )
 
 // hlwy 采样过程中的停止原因。名字会进报告并随库保存，因此是稳定的对外字符串。

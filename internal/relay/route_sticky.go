@@ -1,6 +1,6 @@
 package relay
 
-import dbmodel "github.com/zhizhishu/octopus/internal/model"
+import dbmodel "github.com/zhizhishu/moxia/internal/model"
 
 // routeStickyEnabled 决定某次请求是否参与「会话粘性」(sticky route)。
 //
@@ -50,13 +50,18 @@ func routeStickyCacheFirstEnabled() bool {
 // isCorrectnessCriticalSessionSource 报告某个会话来源是否「换渠道会破坏正确性」。
 // 返回 false 的来源都是纯优化型：换渠道最多丢一次 prompt-cache 命中，不会让请求出错。
 // 来源字符串由 route_session_key.go 的 clientSessionInfo.Source 产出。
+//
+// 托管请求指纹的**新旧两个标签都是纯优化型**：改名只换了标签，哈希命名空间没换
+// （routeSessionKeyHashScope），所以历史日志里的旧标签与新标签必须同档。
 func isCorrectnessCriticalSessionSource(sessionSource string) bool {
 	switch sessionSource {
 	case "",
 		"body:prompt_cache_key",
 		"body:user",
 		"body:safety_identifier",
-		"octopus:request_fingerprint":
+		routeSessionSourceRequestFingerprint:
+		return false
+	case routeSessionSourceRequestFingerprintLegacy:
 		return false
 	default:
 		// header:* / metadata:* / client_metadata:* / body:previous_response_id 等：

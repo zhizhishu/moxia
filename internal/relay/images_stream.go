@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/zhizhishu/octopus/internal/utils/log"
-	"github.com/zhizhishu/octopus/internal/utils/safe"
+	"github.com/zhizhishu/moxia/internal/utils/log"
+	"github.com/zhizhishu/moxia/internal/utils/safe"
 )
 
 func proxySSEWithOptions(ctx context.Context, c *gin.Context, respUp *http.Response, firstTokenTimeOutSec int, metrics firstTokenMetrics, options proxySSEOptions) (*imagesUsage, bool, string, error) {
@@ -109,7 +109,7 @@ func proxySSEWithOptions(ctx context.Context, c *gin.Context, respUp *http.Respo
 		defer keepaliveTicker.Stop()
 	}
 	// 上游空闲超时：每收到一行 SSE 就 reset；相邻 event 间隔过久则断上游并返回
-	// 带 octopus_upstream_stream_timeout 语义的错误（与主路径一致）。
+	// 带 moxia_upstream_stream_timeout 语义的错误（与主路径一致）。
 	var dataTimeoutC <-chan time.Time
 	var dataTimeoutTimer *time.Timer
 	dataIntervalTimeout := currentStreamDataIntervalTimeout()
@@ -304,7 +304,7 @@ func proxySSEWithOptions(ctx context.Context, c *gin.Context, respUp *http.Respo
 			_ = respUp.Body.Close()
 			return completedScanner.Usage(), c.Writer.Written(), idScanner.ID(), &localRelayError{
 				status:   http.StatusGatewayTimeout,
-				code:     "octopus_upstream_stream_timeout",
+				code:     "moxia_upstream_stream_timeout",
 				strategy: "stream_data_interval_timeout;upstream_forwarded=true",
 				message:  fmt.Sprintf("upstream stream timed out waiting for SSE event (%s)", dataIntervalTimeout),
 			}

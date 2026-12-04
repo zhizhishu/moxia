@@ -3,8 +3,8 @@ package op
 import (
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/transformer/outbound"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound"
 )
 
 // 契约第三节：三个路径逃生口（图片 / 视频 / 任务查询）必须真的写进 channels 表。

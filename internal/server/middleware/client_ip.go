@@ -2,14 +2,14 @@ package middleware
 
 import (
 	"net"
-	"os"
 	"strings"
 	"sync"
 
 	"github.com/gin-gonic/gin"
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/utils/log"
+	"github.com/zhizhishu/moxia/internal/conf"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/utils/log"
 )
 
 // cloudflareTrustedProxies is Cloudflare's published edge IP ranges
@@ -26,7 +26,10 @@ var cloudflareTrustedProxies = []string{
 	"2405:8100::/32", "2a06:98c0::/29", "2c0f:f248::/32",
 }
 
-// trustedProxiesEnv adds trusted proxy IPs/CIDRs at deploy time (comma-separated).
+// trustedProxiesEnvSuffix adds trusted proxy IPs/CIDRs at deploy time (comma-separated).
+// The full variable name is MOXIA_TRUSTED_PROXIES; the legacy OCTOPUS_TRUSTED_PROXIES is
+// still accepted (see conf.Env).
+//
 // The runtime `trusted_proxies` setting (SettingKeyTrustedProxies) layers on top of
 // this without a restart. Both exist because the built-in list only covers
 // Cloudflare: behind a LOCAL reverse proxy (nginx/caddy in Docker, or the Docker
@@ -34,7 +37,7 @@ var cloudflareTrustedProxies = []string{
 // X-Forwarded-For is ignored and the resolved client IP collapses to the
 // proxy/gateway IP (e.g. 172.24.0.1) — losing the real client IP for both audit
 // logs and per-IP rate limiting.
-const trustedProxiesEnv = "OCTOPUS_TRUSTED_PROXIES"
+const trustedProxiesEnvSuffix = "TRUSTED_PROXIES"
 
 // remoteIPHeaders mirrors the order set on the gin engine in server.Start.
 var remoteIPHeaders = []string{"CF-Connecting-IP", "X-Forwarded-For"}
@@ -49,13 +52,13 @@ var (
 func initStaticProxies() {
 	staticProxyOnce.Do(func() {
 		strs := append([]string(nil), cloudflareTrustedProxies...)
-		raw := strings.TrimSpace(os.Getenv(trustedProxiesEnv))
+		raw := strings.TrimSpace(conf.Env(trustedProxiesEnvSuffix))
 		if raw != "" {
 			for _, entry := range splitTrimmed(raw) {
 				if isIPOrCIDR(entry) {
 					strs = append(strs, entry)
 				} else {
-					log.Warnf("ignoring invalid %s entry %q (want an IP or CIDR)", trustedProxiesEnv, entry)
+					log.Warnf("ignoring invalid %s entry %q (want an IP or CIDR)", strings.ToUpper(conf.APP_NAME)+"_"+trustedProxiesEnvSuffix, entry)
 				}
 			}
 		}
@@ -114,7 +117,7 @@ func trustedProxyNets() []*net.IPNet {
 }
 
 // ResolveClientIP returns the real downstream client IP. When the immediate peer is
-// a trusted proxy (Cloudflare + OCTOPUS_TRUSTED_PROXIES + the trusted_proxies
+// a trusted proxy (Cloudflare + MOXIA_TRUSTED_PROXIES + the trusted_proxies
 // setting), the client is read from CF-Connecting-IP / X-Forwarded-For using the
 // same right-to-left trusted-walk gin uses; otherwise the forwarding headers are
 // client-forgeable and the direct peer is returned. The setting is read per call

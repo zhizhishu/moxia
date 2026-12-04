@@ -77,7 +77,7 @@ func TestIsContextWindowError(t *testing.T) {
 // client as a clean 400 with the context_length_exceeded code — NOT masked as the
 // gateway 502; plain upstream 4xx statuses are preserved as well.
 func TestRelayErrorResponseContextWindow(t *testing.T) {
-	ctxErr := &upstreamError{statusCode: http.StatusBadRequest, code: "octopus_upstream_bad_request",
+	ctxErr := &upstreamError{statusCode: http.StatusBadRequest, code: "moxia_upstream_bad_request",
 		body: `{"error":{"code":"context_length_exceeded"}}`}
 	status, code, _ := relayErrorResponse(ctxErr)
 	if status != http.StatusBadRequest {
@@ -88,7 +88,7 @@ func TestRelayErrorResponseContextWindow(t *testing.T) {
 	}
 
 	// Body redaction must not turn an ordinary upstream 400 into a gateway error.
-	plain := &upstreamError{statusCode: http.StatusBadRequest, code: "octopus_upstream_bad_request",
+	plain := &upstreamError{statusCode: http.StatusBadRequest, code: "moxia_upstream_bad_request",
 		body: `{"error":{"message":"model not found"}}`}
 	if status, _, _ := relayErrorResponse(plain); status != http.StatusBadRequest {
 		t.Fatalf("plain upstream 400 must remain 400, got %d", status)

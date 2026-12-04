@@ -4,8 +4,8 @@ import (
 	"math"
 	"strings"
 
-	"github.com/zhizhishu/octopus/internal/price"
-	"github.com/zhizhishu/octopus/internal/utils/log"
+	"github.com/zhizhishu/moxia/internal/price"
+	"github.com/zhizhishu/moxia/internal/utils/log"
 )
 
 // grokRealtimeUsage 是 OpenAI Realtime response.done 的 usage 形态（xAI 兼容）。

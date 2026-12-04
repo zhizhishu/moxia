@@ -30,7 +30,7 @@ export function PromptIdentityBuilder({
     // 默认折叠成一行，不把下面的规则区挤到首屏之外；展开才显示完整设置。
     const [open, setOpen] = useState(false);
     // 折叠行摘要：style 优先，其次 displayName，都空给缺省名。
-    const summary = style.trim() || displayName.trim() || 'Octopus 助手';
+    const summary = style.trim() || displayName.trim() || 'Moxia 助手';
 
     if (!open) {
         return (
@@ -125,7 +125,7 @@ export function PromptIdentityBuilder({
                             maxLength={80}
                             disabled={mode === 'neutral'}
                             onChange={(event) => onDisplayNameChange(event.target.value)}
-                            placeholder="Octopus 助手"
+                            placeholder="Moxia 助手"
                             aria-label="助手显示名称"
                             className="h-10 w-full rounded-xl border border-input bg-background px-3 text-sm text-foreground outline-none disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-ring"
                         />

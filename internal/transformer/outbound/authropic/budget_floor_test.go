@@ -3,7 +3,7 @@ package authropic
 import (
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/transformer/model"
 )
 
 // budget_tokens 有两条官方约束，缺一不可：

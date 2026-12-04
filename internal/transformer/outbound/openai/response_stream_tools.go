@@ -3,7 +3,7 @@ package openai
 import (
 	"strings"
 
-	"github.com/zhizhishu/octopus/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/transformer/model"
 )
 
 func (o *ResponseOutbound) terminalOutputChoice(response *ResponsesResponse) *model.Choice {

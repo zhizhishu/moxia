@@ -22,7 +22,7 @@ import "strings"
 // 所以只取「最后一个非 funcN 段」当函数名比：funcN 是闭包层，init.N 是注册序号，
 // 两者都不是被测语义。
 func handlerNameMatches(full, want string) bool {
-	const pkgPrefix = "github.com/zhizhishu/octopus/internal/server/handlers."
+	const pkgPrefix = "github.com/zhizhishu/moxia/internal/server/handlers."
 	name := strings.TrimPrefix(full, pkgPrefix)
 	parts := strings.Split(name, ".")
 	for i := len(parts) - 1; i >= 0; i-- {

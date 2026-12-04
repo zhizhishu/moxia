@@ -8,11 +8,11 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/transformer/outbound"
-	"github.com/zhizhishu/octopus/internal/utils/log"
-	"github.com/zhizhishu/octopus/internal/price"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound"
+	"github.com/zhizhishu/moxia/internal/utils/log"
+	"github.com/zhizhishu/moxia/internal/price"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 	"go.uber.org/zap/zaptest/observer"
@@ -190,7 +190,7 @@ func TestImagesCommittedFailureEndsWithSafeFrame(t *testing.T) {
 		t.Fatalf("the terminal frame must carry the fixed safe message, got %q", body)
 	}
 	// 内部错误码不回客户端（那是日志口径）。
-	if strings.Contains(body, "octopus_upstream_stream_timeout") {
+	if strings.Contains(body, "moxia_upstream_stream_timeout") {
 		t.Fatalf("the internal error code must stay internal, got %q", body)
 	}
 	if got := atomic.LoadInt32(stalledHits); got != 1 {

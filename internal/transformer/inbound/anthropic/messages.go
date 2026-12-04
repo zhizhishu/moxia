@@ -1,7 +1,7 @@
 package anthropic
 
 import (
-	"github.com/zhizhishu/octopus/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/transformer/model"
 )
 
 // The redacted_thinking marker helpers moved to

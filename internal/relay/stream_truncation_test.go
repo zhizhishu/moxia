@@ -8,11 +8,11 @@ import (
 	"strings"
 	"testing"
 
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/relay/balancer"
-	"github.com/zhizhishu/octopus/internal/transformer/inbound"
-	"github.com/zhizhishu/octopus/internal/transformer/outbound"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/relay/balancer"
+	"github.com/zhizhishu/moxia/internal/transformer/inbound"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound"
 	"github.com/gin-gonic/gin"
 )
 
@@ -153,7 +153,7 @@ func TestChatTruncatedUpstreamEmitsFailureFrame(t *testing.T) {
 	body := driveTruncationRequest(t, inbound.InboundTypeOpenAIChat)
 	t.Logf("chat truncation wire=%q", body)
 
-	if !strings.Contains(body, "octopus_upstream_stream_truncated") {
+	if !strings.Contains(body, "moxia_upstream_stream_truncated") {
 		t.Fatalf("chat truncation must end with the failure frame code, got %q", body)
 	}
 	if !strings.Contains(body, `"error"`) {
@@ -184,7 +184,7 @@ func TestResponsesTruncatedUpstreamEmitsFailureFrame(t *testing.T) {
 	if !strings.Contains(body, "event: response.failed") {
 		t.Fatalf("responses truncation must end with event: response.failed, got %q", body)
 	}
-	if !strings.Contains(body, "octopus_upstream_stream_truncated") {
+	if !strings.Contains(body, "moxia_upstream_stream_truncated") {
 		t.Fatalf("responses truncation frame must carry the failure code, got %q", body)
 	}
 	if strings.Contains(body, "response.completed") {
@@ -241,12 +241,12 @@ func TestNormalCompletionIsNotReportedAsTruncated(t *testing.T) {
 		absentWhenFailure string
 		deltaMarker       string
 	}{
-		{"chat", inbound.InboundTypeOpenAIChat, writeCompleteChatBody, "data: [DONE]", "octopus_upstream_stream_truncated", `"content":"A-1"`},
+		{"chat", inbound.InboundTypeOpenAIChat, writeCompleteChatBody, "data: [DONE]", "moxia_upstream_stream_truncated", `"content":"A-1"`},
 		{"responses", inbound.InboundTypeOpenAIResponse, writeCompleteChatBody, "response.completed", "response.failed", `"delta":"A-1"`},
 		{"anthropic", inbound.InboundTypeAnthropic, writeCompleteChatBody, "message_stop", "event: error", `"text":"A-1"`},
 		// The finish_reason-then-EOF shape (no [DONE]) is a completed chat turn: the
 		// new detector must not misfire on it.
-		{"chat-finish-then-eof", inbound.InboundTypeOpenAIChat, writeFinishThenEOFChatBody, "data: [DONE]", "octopus_upstream_stream_truncated", `"content":"A-1"`},
+		{"chat-finish-then-eof", inbound.InboundTypeOpenAIChat, writeFinishThenEOFChatBody, "data: [DONE]", "moxia_upstream_stream_truncated", `"content":"A-1"`},
 		{"responses-finish-then-eof", inbound.InboundTypeOpenAIResponse, writeFinishThenEOFChatBody, "response.completed", "response.failed", `"delta":"A-1"`},
 		{"anthropic-finish-then-eof", inbound.InboundTypeAnthropic, writeFinishThenEOFChatBody, "message_stop", "event: error", `"text":"A-1"`},
 	}

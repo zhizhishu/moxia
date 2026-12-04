@@ -6,8 +6,8 @@ import (
 	"go/token"
 	"testing"
 
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	transformermodel "github.com/zhizhishu/octopus/internal/transformer/model"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	transformermodel "github.com/zhizhishu/moxia/internal/transformer/model"
 )
 
 // 嵌入流量不许套任何 CLI 身份 —— header 和 TLS 握手**两条路都要隔离**。

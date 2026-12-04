@@ -6,8 +6,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/db"
-	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/moxia/internal/db"
+	"github.com/zhizhishu/moxia/internal/model"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -158,7 +158,7 @@ func DBImportIncremental(ctx context.Context, dump *model.DBDump) (*model.DBImpo
 		} else {
 			res.RowsAffected["users"] = n
 		}
-		if n, err := createDoNothing(tx, dump.Channels); err != nil {
+		if n, err := createDoNothing(tx, prepareImportedChannels(dump.Channels)); err != nil {
 			return fmt.Errorf("import channels: %w", err)
 		} else {
 			res.RowsAffected["channels"] = n
@@ -241,6 +241,20 @@ func DBImportIncremental(ctx context.Context, dump *model.DBDump) (*model.DBImpo
 	return res, nil
 }
 
+func prepareImportedChannels(rows []model.Channel) []model.Channel {
+	if len(rows) == 0 {
+		return rows
+	}
+	prepared := make([]model.Channel, len(rows))
+	copy(prepared, rows)
+	for i := range prepared {
+		// 与迁移 035 同一份纯函数：只改我们自己生成并标记的提示词块，
+		// 其它正文一个字不动。复制一份再改，不回写调用方的 dump。
+		prepared[i].SystemPromptOverride = model.RewriteBrandPromptMarker(prepared[i].SystemPromptOverride)
+	}
+	return prepared
+}
+
 func createDoNothing[T any](tx *gorm.DB, rows []T) (int64, error) {
 	if len(rows) == 0 {
 		return 0, nil
@@ -264,9 +278,62 @@ func createUpsertSettings(tx *gorm.DB, rows []model.Setting) (int64, error) {
 	if len(rows) == 0 {
 		return 0, nil
 	}
+	prepared, err := prepareImportedSettings(tx, rows)
+	if err != nil {
+		return 0, err
+	}
+	if len(prepared) == 0 {
+		return 0, nil
+	}
 	result := tx.Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "key"}},
 		DoUpdates: clause.AssignmentColumns([]string{"value"}),
-	}).Create(&rows)
+	}).Create(&prepared)
 	return result.RowsAffected, result.Error
+}
+
+// prepareImportedSettings 是一个备份/导入包里的设置行在落库前必须过的三道闸。
+//
+// 原始的盲 upsert 能直接把一个秘密覆盖成占位符，也能把改名前的旧写法写回库里：
+//
+//  1. 秘密类设置只要值是**保留哨兵**（现行 __MOXIA_SECRET_KEPT__ 或改名前的
+//     __OCTOPUS_SECRET_KEPT__）就整行丢弃——那不是一个真值，是前端/备份里“保持
+//     原值”的意思。导入不是保存，没有“原值”可保，所以只能保留库里的真秘密，
+//     绝不能把哨兵本身写成秘密。
+//  2. proxy_url 的密码位是显示用的 ***，导入时用库里已有密码合回去（与设置页
+//     同一份 MergeProxyURLPassword）；库里没有密码就按原样（去掉占位）写。
+//  3. 其余值过 model.NormalizeBrandSettingValueOnImport：旧备份里的 octopus_standard /
+//     旧默认 FromName / 生成型提示词块统一收敛成现行写法。迁移 035 早就在启动时
+//     记过账也不会让这条路失效——它每次导入都跑。
+func prepareImportedSettings(tx *gorm.DB, rows []model.Setting) ([]model.Setting, error) {
+	prepared := make([]model.Setting, 0, len(rows))
+	for _, row := range rows {
+		if row.Key == "" {
+			continue
+		}
+		if model.IsSecretSettingKey(row.Key) && model.IsSecretMaskValue(row.Value) {
+			continue
+		}
+		value := row.Value
+		if row.Key == model.SettingKeyProxyURL {
+			stored, err := storedSettingValueForImport(tx, row.Key)
+			if err != nil {
+				return nil, err
+			}
+			value = model.MergeProxyURLPassword(value, stored)
+		}
+		value = model.NormalizeBrandSettingValueOnImport(row.Key, value)
+		prepared = append(prepared, model.Setting{Key: row.Key, Value: value})
+	}
+	return prepared, nil
+}
+
+// storedSettingValueForImport 在导入事务里读现有值（用在需要与库内真值合并的
+// 设置项上，目前只有 proxy_url）。没有该行不算错：空串就是“库里没密码”。
+func storedSettingValueForImport(tx *gorm.DB, key model.SettingKey) (string, error) {
+	var stored model.Setting
+	if err := tx.Where(model.SettingKeyIs(key)).Limit(1).Find(&stored).Error; err != nil {
+		return "", fmt.Errorf("read stored %s: %w", key, err)
+	}
+	return stored.Value, nil
 }

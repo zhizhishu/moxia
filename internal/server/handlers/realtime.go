@@ -3,9 +3,9 @@ package handlers
 import (
 	"net/http"
 
-	"github.com/zhizhishu/octopus/internal/relay"
-	"github.com/zhizhishu/octopus/internal/server/middleware"
-	"github.com/zhizhishu/octopus/internal/server/router"
+	"github.com/zhizhishu/moxia/internal/relay"
+	"github.com/zhizhishu/moxia/internal/server/middleware"
+	"github.com/zhizhishu/moxia/internal/server/router"
 )
 
 // xAI（Grok）实时语音 WebSocket：GET /v1/realtime?model=grok-voice-latest。

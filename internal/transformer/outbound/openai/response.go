@@ -8,8 +8,8 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/zhizhishu/octopus/internal/transformer/model"
-	"github.com/zhizhishu/octopus/internal/utils/xurl"
+	"github.com/zhizhishu/moxia/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/utils/xurl"
 )
 
 // applyGPT62ResponsesCompat updates only the genuine OpenAI Responses wire

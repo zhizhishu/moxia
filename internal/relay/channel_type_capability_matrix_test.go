@@ -3,7 +3,7 @@ package relay
 import (
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/transformer/outbound"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound"
 )
 
 // 这条矩阵用例把「每种渠道类型 × {图片, 视频}」的可用性逐格钉死。

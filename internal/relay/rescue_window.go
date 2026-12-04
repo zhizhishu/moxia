@@ -118,7 +118,7 @@ func (r *relayRequest) releaseRescueDeadline() {
 // (R18) and the single decision point used by the rescue deadline timer callback: when
 // the deadline was already released (content committed), a callback that already
 // started running (Timer.Stop cannot stop it) is stale and must not mark rescueFired —
-// otherwise a fully delivered body gets relabeled octopus_rescue_timeout by the
+// otherwise a fully delivered body gets relabeled moxia_rescue_timeout by the
 // terminal override. Returns true when the fire stands.
 func (r *relayRequest) beginRescueFire(rescueFired *atomic.Bool) bool {
 	clock := r.rescueClockState()

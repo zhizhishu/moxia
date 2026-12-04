@@ -6,11 +6,11 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/relay/balancer"
-	"github.com/zhizhishu/octopus/internal/relay/intervention"
-	"github.com/zhizhishu/octopus/internal/transformer/inbound"
-	"github.com/zhizhishu/octopus/internal/utils/log"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/relay/balancer"
+	"github.com/zhizhishu/moxia/internal/relay/intervention"
+	"github.com/zhizhishu/moxia/internal/transformer/inbound"
+	"github.com/zhizhishu/moxia/internal/utils/log"
 )
 
 // Machine rescue keeps retrying until the request's total timeout or an explicit
@@ -398,7 +398,7 @@ runIterator:
 			// capped at autoRescueCap. The legacy operator hold timeout is IGNORED here — it can
 			// neither tighten nor extend the shared automatic window. A deadline already in the
 			// past opens an immediately-expired window so the loop terminates cleanly with
-			// octopus_rescue_timeout.
+			// moxia_rescue_timeout.
 			start := h.recoveryStartedAt
 			if start.IsZero() {
 				start = time.Now()

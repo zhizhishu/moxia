@@ -3,7 +3,7 @@ package op
 import (
 	"sort"
 
-	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/moxia/internal/model"
 )
 
 // 单请求「生成速度 tok/s」的有效性闸门（2026-10-27 astra 裁决，库内实测驱动）。

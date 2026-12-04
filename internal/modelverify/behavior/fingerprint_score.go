@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/zhizhishu/octopus/internal/modelcatalog"
-	"github.com/zhizhishu/octopus/internal/modelverify/fingerprint"
+	"github.com/zhizhishu/moxia/internal/modelcatalog"
+	"github.com/zhizhishu/moxia/internal/modelverify/fingerprint"
 )
 
 // 指纹探针的判定。

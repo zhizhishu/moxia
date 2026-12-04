@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/utils/tokenizer"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/utils/tokenizer"
 )
 
 // 被动探针的测试重点不是"能不能报出问题"，而是**该报的报、不该报的不报**。

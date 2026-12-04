@@ -4,8 +4,8 @@ package logs
 import (
 	"context"
 
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
 )
 
 func List(ctx context.Context, startTime, endTime *int, page, pageSize int, scope model.RelayLogScope, isAdmin bool) (any, error) {

@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/db"
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/utils/log"
+	"github.com/zhizhishu/moxia/internal/db"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/utils/log"
 )
 
 func withLogModeClock(t *testing.T, now time.Time) *time.Time {
@@ -36,7 +36,7 @@ func setLogModeSetting(t *testing.T, key model.SettingKey, value string) {
 
 func TestLogModeDefaultsToNormalWarn(t *testing.T) {
 	setupRelayLogTest(t)
-	t.Setenv(logModeEnvLevel, "")
+	t.Setenv("MOXIA_"+logModeEnvLevelSuffix, "")
 	withLogModeClock(t, time.Unix(1_800_000_000, 0))
 	if mode, _ := SettingGetString(model.SettingKeyLogMode); mode != model.LogModeNormal {
 		t.Fatalf("default log mode = %q, want normal", mode)
@@ -57,12 +57,12 @@ func TestLogModeDefaultsToNormalWarn(t *testing.T) {
 func TestLogModeExplicitEnvLevelWinsInNormalMode(t *testing.T) {
 	setupRelayLogTest(t)
 	withLogModeClock(t, time.Unix(1_800_000_000, 0))
-	t.Setenv(logModeEnvLevel, "info")
+	t.Setenv("MOXIA_"+logModeEnvLevelSuffix, "info")
 	LogModeApply()
 	if got := log.GetLevel(); got != "info" {
-		t.Fatalf("explicit OCTOPUS_LOG_LEVEL must be honoured in normal mode, got %s", got)
+		t.Fatalf("explicit MOXIA_LOG_LEVEL must be honoured in normal mode, got %s", got)
 	}
-	t.Setenv(logModeEnvLevel, "nonsense")
+	t.Setenv("MOXIA_"+logModeEnvLevelSuffix, "nonsense")
 	LogModeApply()
 	if got := log.GetLevel(); got != "warn" {
 		t.Fatalf("invalid env level must fall back to warn, got %s", got)
@@ -71,7 +71,7 @@ func TestLogModeExplicitEnvLevelWinsInNormalMode(t *testing.T) {
 
 func TestLogModeSwitchesLiveAndAutoTurnsOff(t *testing.T) {
 	setupRelayLogTest(t)
-	t.Setenv(logModeEnvLevel, "")
+	t.Setenv("MOXIA_"+logModeEnvLevelSuffix, "")
 	start := time.Unix(1_800_000_000, 0)
 	clock := withLogModeClock(t, start)
 

@@ -10,7 +10,7 @@
     "copied": "Copied",
     "copyFailed": "Copy failed",
     "keyFilledHint": "Your selected key is filled in. The copy contains the full key; the page shows only its ends.",
-    "keyMissingHint": "No key selected. Replace sk-octopus-xxxxxxxx with your own key after copying.",
+    "keyMissingHint": "No key selected. Replace sk-moxia-xxxxxxxx with your own key after copying.",
     "sseHint": "For older SSE-only clients use:",
     "globalEnabled": "Enable MCP",
     "globalOnHint": "On: users can connect with their own keys",
@@ -96,7 +96,7 @@
     "password": "Password",
     "passwordPlaceholder": "Enter your password",
     "apikey": "API Key",
-    "apikeyPlaceholder": "Enter your API Key (sk-octopus-...)",
+    "apikeyPlaceholder": "Enter your API Key (sk-moxia-...)",
     "inviteCode": "Invite code",
     "inviteCodeRequiredPlaceholder": "Enter invite/redeem code",
     "inviteCodeOptionalPlaceholder": "Optional: enter a code for quota",
@@ -643,6 +643,12 @@
       "custom": "Custom message",
       "standard": "Moxia standard",
       "customPlaceholder": "Message shown to users when custom mode is selected"
+    },
+    "legacyKeyCompat": {
+      "title": "Legacy API key compatibility",
+      "hint": "On (default): the relay keeps accepting API keys issued with the previous sk-octopus- prefix. Stored key values are used exactly as they are — nothing is renamed, re-issued or copied.",
+      "enabled": "Accept legacy sk-octopus- keys",
+      "disabledNote": "Off: only the current key prefix works. Existing keys are not deleted or modified."
     },
     "corsAllowOrigins": {
       "label": "CORS Allowed Origins",
@@ -2542,12 +2548,14 @@
       "nModels": "{n} models",
       "allProtocols": "All protocols",
       "plans": "Plans",
-      "plansHelp": "Plans this key can use. The filled one is the default; the X-Octopus-Plan header can pick another.",
+      "plansHelp": "Plans this key can use. The filled one is the default; the X-Moxia-Plan header can pick another.",
       "lastUsed": "Last used",
       "neverUsed": "Never",
       "actions": "Actions",
       "edit": "Edit",
-      "maskedTip": "Only the last 4 characters are shown; use the button next to it to copy the full key"
+      "maskedTip": "Only the last 4 characters are shown; use the button next to it to copy the full key",
+      "legacyKeyBadge": "Legacy",
+      "legacyKeyBadgeTip": "This key was issued with the previous sk-octopus- prefix. It keeps working exactly as stored and is shown unchanged; the badge is only a label, not a new key."
     },
     "expiry": {
       "forever": "Never",
@@ -2664,7 +2672,7 @@
         "video": "/v1/videos"
       },
       "plans": "Plans",
-      "plansTip": "Plans this key can use. Requests use the default one; the X-Octopus-Plan header can switch to another selected plan.",
+      "plansTip": "Plans this key can use. Requests use the default one; the X-Moxia-Plan header can switch to another selected plan.",
       "plansTipUser": "Plans an admin set for this key. The filled one is the default.",
       "plansHint": "Pick one or more; choose the default below",
       "plansAuto": "Your account's default plan",

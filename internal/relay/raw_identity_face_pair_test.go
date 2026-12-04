@@ -10,7 +10,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
 )
 
 // 「戴 CLI 面容」与「发 CLI 身份头」必须同生同死。

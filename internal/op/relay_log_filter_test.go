@@ -3,7 +3,7 @@ package op
 import (
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/moxia/internal/model"
 )
 
 // 选路失败留下的审计行绝不能进模型健康统计/排行榜：那是一次配置问题，
@@ -27,5 +27,36 @@ func TestNormalRelayLogStillCountsTowardModelTelemetry(t *testing.T) {
 	entry := model.RelayLog{}
 	if relayLogExcludedFromModelTelemetry(entry) {
 		t.Fatal("a plain successful log must still count toward model telemetry")
+	}
+}
+
+// 本地（非上游）错误：现行 moxia_* 与历史 octopus_* 行必须同样被排除。
+// 改名只换了写法，语义没变；只认一边等于把一半历史/新行漏进模型健康统计。
+func TestLocalErrorCodesExcludedFromTelemetryInBothSpellings(t *testing.T) {
+	pairs := [][2]string{
+		{model.RelayLogErrorCodeClientCanceled, model.RelayLogErrorCodeClientCanceledLegacy},
+		{model.RelayLogErrorCodeClientTimeout, model.RelayLogErrorCodeClientTimeoutLegacy},
+		{model.RelayLogErrorCodeChannelCircuitOpen, model.RelayLogErrorCodeChannelCircuitOpenLegacy},
+	}
+	for _, pair := range pairs {
+		for _, code := range pair {
+			entry := model.RelayLog{ErrorCode: code}
+			if !relayLogExcludedFromModelTelemetry(entry) {
+				t.Fatalf("local error code %q must stay out of model telemetry", code)
+			}
+		}
+	}
+}
+
+// 三个「上游一次都没打」的内部错误码：历史写法也要能被读侧认得。
+func TestPreRoutingErrorCodeDualRead(t *testing.T) {
+	if !model.RelayLogErrorCodeIsRequestUnparsable(model.RelayLogErrorCodeRequestUnparsableLegacy) {
+		t.Fatal("historical request-unparsable rows must stay readable")
+	}
+	if !model.RelayLogErrorCodeIsModelNotSupported(model.RelayLogErrorCodeModelNotSupportedLegacy) {
+		t.Fatal("historical model-not-supported rows must stay readable")
+	}
+	if !model.RelayLogErrorCodeIsRouteUnresolved(model.RelayLogErrorCodeRouteUnresolvedLegacy) {
+		t.Fatal("historical route-unresolved rows must stay readable")
 	}
 }

@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/zhizhishu/moxia/internal/conf"
 )
 
 const (
@@ -23,16 +25,20 @@ const (
 	// 默认启动清理阈值：24小时
 	DefaultTmpCleanupHours = 24
 
-	// 临时文件名前缀：用于清理
-	TmpFilePrefix = "octopus-images-"
+	// 临时文件名前缀：用于清理（本次构建写出的名字）。
+	TmpFilePrefix = "moxia-images-"
+	// LegacyTmpFilePrefix 是旧构建写出的临时文件名前缀。只用于启动清理：本进程绝不会
+	// 用旧前缀新建文件，只把上一版遗留的同名前缀文件按年龄带走（见 CleanupOldTmpFiles）。
+	LegacyTmpFilePrefix = "octopus-images-"
 )
 
+// 环境变量后缀：MOXIA_<SUFFIX> 主名，旧名 OCTOPUS_<SUFFIX> 兼容（口径见 conf.Env）。
 const (
-	envBodyMaxMB               = "OCTOPUS_IMAGES_BODY_MAX_MB"
-	envMemoryThresholdMB       = "OCTOPUS_IMAGES_BODY_MEMORY_THRESHOLD_MB"
-	envTmpDir                  = "OCTOPUS_IMAGES_BODY_TMP_DIR"
-	envTmpCleanupHours         = "OCTOPUS_IMAGES_BODY_TMP_CLEANUP_HOURS"
-	bytesPerMB           int64 = 1024 * 1024
+	envBodyMaxMBSuffix               = "IMAGES_BODY_MAX_MB"
+	envMemoryThresholdMBSuffix       = "IMAGES_BODY_MEMORY_THRESHOLD_MB"
+	envTmpDirSuffix                  = "IMAGES_BODY_TMP_DIR"
+	envTmpCleanupHoursSuffix         = "IMAGES_BODY_TMP_CLEANUP_HOURS"
+	bytesPerMB                 int64 = 1024 * 1024
 )
 
 // BodyTooLargeError 表示读取请求体时超过最大限制。
@@ -62,9 +68,10 @@ type BodyCache struct {
 }
 
 // New 从 r 读取完整 body 并缓存（内存或临时文件）。
-// - 最大限制默认 256MB，可由环境变量 OCTOPUS_IMAGES_BODY_MAX_MB 覆盖
-// - 内存阈值默认 16MB，可由环境变量 OCTOPUS_IMAGES_BODY_MEMORY_THRESHOLD_MB 覆盖
-// - 临时目录默认 ./cache，可由环境变量 OCTOPUS_IMAGES_BODY_TMP_DIR 覆盖
+// - 最大限制默认 256MB，可由 MOXIA_IMAGES_BODY_MAX_MB 覆盖
+// - 内存阈值默认 16MB，可由 MOXIA_IMAGES_BODY_MEMORY_THRESHOLD_MB 覆盖
+// - 临时目录默认 ./cache，可由 MOXIA_IMAGES_BODY_TMP_DIR 覆盖
+// （三个旧名 OCTOPUS_ 版本仍兼容，见 conf.Env）
 func New(r io.ReadCloser) (*BodyCache, error) {
 	if r == nil {
 		return nil, errors.New("nil body reader")
@@ -179,12 +186,21 @@ func (b *BodyCache) Close() error {
 }
 
 // CleanupOldTmpFiles 删除 dir 目录下：文件名匹配 prefix 且 mtime 早于 olderThan 的文件。
+//
+// 只认**名字完全以 prefix 开头**的普通文件（不做通配、不递归）。当 prefix 就是本次
+// 构建的 TmpFilePrefix 时，旧构建的 LegacyTmpFilePrefix（octopus-images-）也一并按
+// 同样年龄阀带走：那是本程序自己曾经写出的临时文件，不清理会永远留在 cache 目录里。
+// 这是唯一一个被允许一起认的旧前缀，硬编码且很窄，其他前缀一概不碰。
 func CleanupOldTmpFiles(dir string, prefix string, olderThan time.Duration) error {
 	if strings.TrimSpace(dir) == "" {
 		return errors.New("empty dir")
 	}
 	if olderThan <= 0 {
 		return errors.New("olderThan must be positive")
+	}
+	prefixes := []string{prefix}
+	if prefix == TmpFilePrefix {
+		prefixes = append(prefixes, LegacyTmpFilePrefix)
 	}
 
 	entries, err := os.ReadDir(dir)
@@ -202,7 +218,7 @@ func CleanupOldTmpFiles(dir string, prefix string, olderThan time.Duration) erro
 			continue
 		}
 		name := e.Name()
-		if !strings.HasPrefix(name, prefix) {
+		if !hasAnyPrefix(name, prefixes) {
 			continue
 		}
 		info, err := e.Info()
@@ -219,7 +235,7 @@ func CleanupOldTmpFiles(dir string, prefix string, olderThan time.Duration) erro
 
 // BodyMaxBytesFromEnv 返回最大请求体大小（字节）。
 func BodyMaxBytesFromEnv() int64 {
-	mb := envInt(envBodyMaxMB, DefaultBodyMaxMB)
+	mb := envInt(envBodyMaxMBSuffix, DefaultBodyMaxMB)
 	if mb <= 0 {
 		mb = DefaultBodyMaxMB
 	}
@@ -228,7 +244,7 @@ func BodyMaxBytesFromEnv() int64 {
 
 // MemoryThresholdBytesFromEnv 返回内存阈值（字节）。
 func MemoryThresholdBytesFromEnv() int64 {
-	mb := envInt(envMemoryThresholdMB, DefaultMemoryThresholdMB)
+	mb := envInt(envMemoryThresholdMBSuffix, DefaultMemoryThresholdMB)
 	if mb <= 0 {
 		mb = DefaultMemoryThresholdMB
 	}
@@ -237,7 +253,7 @@ func MemoryThresholdBytesFromEnv() int64 {
 
 // TmpDirFromEnv 返回临时目录路径。
 func TmpDirFromEnv() string {
-	if v := strings.TrimSpace(os.Getenv(envTmpDir)); v != "" {
+	if v := strings.TrimSpace(conf.Env(envTmpDirSuffix)); v != "" {
 		return v
 	}
 	return DefaultTmpDir
@@ -245,15 +261,25 @@ func TmpDirFromEnv() string {
 
 // TmpCleanupOlderThanFromEnv 返回启动清理阈值时长。
 func TmpCleanupOlderThanFromEnv() time.Duration {
-	h := envInt(envTmpCleanupHours, DefaultTmpCleanupHours)
+	h := envInt(envTmpCleanupHoursSuffix, DefaultTmpCleanupHours)
 	if h <= 0 {
 		h = DefaultTmpCleanupHours
 	}
 	return time.Duration(h) * time.Hour
 }
 
-func envInt(name string, def int) int {
-	raw := strings.TrimSpace(os.Getenv(name))
+func hasAnyPrefix(name string, prefixes []string) bool {
+	for _, prefix := range prefixes {
+		if prefix != "" && strings.HasPrefix(name, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// envInt 读 MOXIA_<suffix>（旧名 OCTOPUS_ 兼容）并解成正数；没设/不是整数就用默认值。
+func envInt(suffix string, def int) int {
+	raw := strings.TrimSpace(conf.Env(suffix))
 	if raw == "" {
 		return def
 	}

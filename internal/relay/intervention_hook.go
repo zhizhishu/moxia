@@ -7,8 +7,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/relay/intervention"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/relay/intervention"
 )
 
 // isEligibleForInterventionRescue evaluates whether a final error is eligible for machine-first
@@ -113,9 +113,9 @@ func rescueStopError(rescueCtx, clientCtx context.Context, rescueFired *atomic.B
 		return nil
 	}
 	if rescueFired != nil && rescueFired.Load() {
-		return &localRelayError{status: http.StatusServiceUnavailable, code: "octopus_rescue_timeout", strategy: "rescue_timeout", message: "automatic rescue timed out"}
+		return &localRelayError{status: http.StatusServiceUnavailable, code: "moxia_rescue_timeout", strategy: "rescue_timeout", message: "automatic rescue timed out"}
 	}
-	return &localRelayError{status: http.StatusServiceUnavailable, code: "octopus_rescue_stopped", strategy: "rescue_stopped", message: "automatic rescue stopped"}
+	return &localRelayError{status: http.StatusServiceUnavailable, code: "moxia_rescue_stopped", strategy: "rescue_stopped", message: "automatic rescue stopped"}
 }
 
 // singleChannelGroup packages an operator-selected channel and model into a single-item Group.

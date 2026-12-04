@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/conf"
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
+	"github.com/zhizhishu/moxia/internal/conf"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
 	"github.com/gin-gonic/gin"
 )
 

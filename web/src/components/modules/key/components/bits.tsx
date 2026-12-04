@@ -7,7 +7,7 @@ import { cn } from '@/lib/utils';
 import { formatUSD } from '@/components/modules/user/lib/balance-preview';
 import { useRelTime } from '@/components/modules/user/components/shared';
 import { Bar, Pill, Tip } from '@/components/modules/user/components/ui-bits';
-import { expiryState, formatSpendPct, isAllFamilies, keyFamilies, keyModels, maskKey, spendState, type KeyFamily, type KeyStatus } from '../lib/key-filters';
+import { expiryState, formatSpendPct, isAllFamilies, isLegacyProviderKey, keyFamilies, keyModels, maskKey, spendState, type KeyFamily, type KeyStatus } from '../lib/key-filters';
 
 export const inputCls = 'flex h-9 w-full rounded-xl border border-input bg-background px-3 text-sm outline-none focus:border-ring disabled:opacity-60';
 
@@ -22,12 +22,17 @@ export function KeyStatusPill({ status }: { status: KeyStatus }) {
     return <Tip content={t(`${status}Tip`)}><Pill tone={tone}>{t(status)}</Pill></Tip>;
 }
 
-/** sk-…Hm4q + 复制（复制的是完整 Key）。 */
+/** sk-…Hm4q + 复制（复制的是完整 Key）。旧前缀只多一个「旧版」徽标，值不改。 */
 export function MaskedKey({ value, className }: { value: string; className?: string }) {
     const t = useTranslations('keys.table');
     return (
         <span className={cn('inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap', className)}>
             <span className="font-mono text-xs text-muted-foreground" title={t('maskedTip')}>{maskKey(value)}</span>
+            {isLegacyProviderKey(value) && (
+                <Tip content={t('legacyKeyBadgeTip')}>
+                    <Pill tone="warn" className="text-[10px] leading-4">{t('legacyKeyBadge')}</Pill>
+                </Tip>
+            )}
             <CopyIconButton
                 text={value}
                 className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"

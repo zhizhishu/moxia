@@ -4,11 +4,10 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"os"
 	"strconv"
 	"strings"
 
-	"github.com/zhizhishu/octopus/internal/conf"
+	"github.com/zhizhishu/moxia/internal/conf"
 )
 
 const defaultUpstreamResponseReadMaxBytes int64 = 128 * 1024 * 1024
@@ -35,7 +34,7 @@ func limitUpstreamResponseBody(response *http.Response) {
 }
 
 func currentUpstreamResponseReadMaxBytes() int64 {
-	raw := strings.TrimSpace(os.Getenv(strings.ToUpper(conf.APP_NAME) + "_RELAY_UPSTREAM_RESPONSE_READ_MAX_BYTES"))
+	raw := strings.TrimSpace(conf.Env("RELAY_UPSTREAM_RESPONSE_READ_MAX_BYTES"))
 	if raw == "" {
 		return defaultUpstreamResponseReadMaxBytes
 	}

@@ -4,16 +4,17 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/zhizhishu/octopus/internal/conf"
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/server/auth"
-	"github.com/zhizhishu/octopus/internal/server/resp"
-	"github.com/zhizhishu/octopus/internal/telemetry"
+	"github.com/zhizhishu/moxia/internal/db"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/server/auth"
+	"github.com/zhizhishu/moxia/internal/server/resp"
+	"github.com/zhizhishu/moxia/internal/telemetry"
 )
 
 func Auth() gin.HandlerFunc {
@@ -205,7 +206,7 @@ func APIKeyAuth() gin.HandlerFunc {
 func ValidateAPIKey(ctx context.Context, secret string) (model.APIKey, model.User, error) {
 	var key model.APIKey
 	var owner model.User
-	if !strings.HasPrefix(secret, "sk-"+conf.APP_NAME+"-") {
+	if !apiKeySecretPrefixAccepted(ctx, secret) {
 		return key, owner, fmt.Errorf("%s", resp.ErrUnauthorized)
 	}
 	key, err := op.APIKeyGetByAPIKey(secret, ctx)
@@ -229,6 +230,61 @@ func ValidateAPIKey(ctx context.Context, secret string) (model.APIKey, model.Use
 		return key, owner, fmt.Errorf("guest key is not usable: %w", err)
 	}
 	return key, owner, nil
+}
+
+// apiKeySecretPrefixAccepted 是前缀门：sk-moxia- 永远接受；sk-octopus- 只有
+// legacy_octopus_key_compat 打开时接受（false / 读不到 / 写坏都 401）。前缀本身不认证
+// 任何东西：过门后仍按完整 key 值查库，命中哪一行就按那一行判 enabled/过期/吊销/归属。
+func apiKeySecretPrefixAccepted(ctx context.Context, secret string) bool {
+	if strings.HasPrefix(secret, auth.APIKeySecretPrefix) {
+		return true
+	}
+	return strings.HasPrefix(secret, auth.LegacyAPIKeySecretPrefix) && legacyAPIKeyCompatEnabled(ctx)
+}
+
+// compatSettingDBTimeout 是「缓存缺行时」那一次核实查询的上界：鉴权不能被慢库 / 卡死的库拖住。
+const compatSettingDBTimeout = 2 * time.Second
+
+// legacyAPIKeyCompatEnabled 解析 legacy_octopus_key_compat。热路径只读设置缓存（一次
+// map 查找 + 严格布尔）；缓存**缺这一行**时才按主键做一次有界单行查库（见
+// compatSettingFromDB）：库里也无此行 = 预迁移老库 → 出厂 true；库里有值 → 以库为准
+// （false 就是 false，写坏也是关闭）；库读不到（句柄空 / 查询失败 / 超时）→ 关闭。
+func legacyAPIKeyCompatEnabled(ctx context.Context) bool {
+	if raw, err := op.SettingGetString(model.SettingKeyLegacyOctopusKeyCompat); err == nil {
+		return compatSettingBool(raw)
+	}
+	value, absent := compatSettingFromDB(ctx)
+	return absent || compatSettingBool(value)
+}
+
+// compatSettingFromDB：按主键查一行 value（有界超时；不写缓存不写库）。absent 仅在
+// 「查询成功且一行都没有」时为真；句柄空 / 查询失败 / 超时一律 false。
+func compatSettingFromDB(ctx context.Context) (value string, absent bool) {
+	handle := db.GetDB()
+	if handle == nil {
+		return "", false
+	}
+	queryCtx, cancel := context.WithTimeout(ctx, compatSettingDBTimeout)
+	defer cancel()
+	var row model.Setting
+	result := handle.WithContext(queryCtx).Model(&model.Setting{}).
+		Select("value").
+		Where(model.SettingKeyIs(model.SettingKeyLegacyOctopusKeyCompat)).
+		Limit(1).
+		Find(&row)
+	if result.Error != nil {
+		return "", false
+	}
+	if result.RowsAffected == 0 {
+		return "", true
+	}
+	return row.Value, false
+}
+
+// compatSettingBool 只认严格的 true/false；空串、乱写、大小写花样都算不可用（关闭）。
+func compatSettingBool(raw string) bool {
+	enabled, err := strconv.ParseBool(strings.TrimSpace(raw))
+	return err == nil && enabled
 }
 
 // GuestKeyRole 是访客 Key 请求在上下文里的角色（不是可分配的用户角色，库里没有这个值）。

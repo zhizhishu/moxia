@@ -11,13 +11,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/utils/xredact"
+	"github.com/zhizhishu/moxia/internal/utils/xredact"
 	"unicode"
 
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/relay/balancer"
-	"github.com/zhizhishu/octopus/internal/relay/errorjudge"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/relay/balancer"
+	"github.com/zhizhishu/moxia/internal/relay/errorjudge"
 )
 
 const upstreamErrorBodyLimit = 16 * 1024
@@ -217,17 +217,17 @@ func clientAbortErrorDetails(err error) (status int, code string, strategy strin
 		return 0, "", "", false
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
-		return http.StatusGatewayTimeout, "octopus_client_timeout", "client_timeout;upstream_forwarded=true;breaker_counted=false", true
+		return http.StatusGatewayTimeout, "moxia_client_timeout", "client_timeout;upstream_forwarded=true;breaker_counted=false", true
 	}
 	if errors.Is(err, context.Canceled) {
-		return statusClientClosedRequest, "octopus_client_canceled", "client_canceled;upstream_forwarded=true;breaker_counted=false", true
+		return statusClientClosedRequest, "moxia_client_canceled", "client_canceled;upstream_forwarded=true;breaker_counted=false", true
 	}
 	msg := strings.ToLower(err.Error())
 	if strings.Contains(msg, "client disconnected") || strings.Contains(msg, "context canceled") {
-		return statusClientClosedRequest, "octopus_client_canceled", "client_canceled;upstream_forwarded=true;breaker_counted=false", true
+		return statusClientClosedRequest, "moxia_client_canceled", "client_canceled;upstream_forwarded=true;breaker_counted=false", true
 	}
 	if strings.Contains(msg, "context deadline exceeded") {
-		return http.StatusGatewayTimeout, "octopus_client_timeout", "client_timeout;upstream_forwarded=true;breaker_counted=false", true
+		return http.StatusGatewayTimeout, "moxia_client_timeout", "client_timeout;upstream_forwarded=true;breaker_counted=false", true
 	}
 	return 0, "", "", false
 }
@@ -278,8 +278,8 @@ func relayErrorResponseShaped(err error) (status int, code string, message strin
 		// the gateway's: every channel refuses the same payload, so the relay stops
 		// retrying (see isDeterministicClientRejection) and hands the upstream's own
 		// status, code and reason back instead of hiding them behind the generic
-		// octopus_* code. Secret redaction and the length cap still apply, and an
-		// explicit admin public-code / custom-message / octopus-standard setting wins.
+		// moxia_* code. Secret redaction and the length cap still apply, and an
+		// explicit admin public-code / custom-message / moxia-standard setting wins.
 		if isRequestInvalidUpstreamError(err) {
 			return status, requestInvalidPublicCode(err), requestInvalidUserMessage(err)
 		}
@@ -304,12 +304,12 @@ func relayErrorResponseShaped(err error) (status int, code string, message strin
 		// cooldown state) in their underlying message — never surface that to the caller.
 		// Return a clean, unified public message (the admin custom message when set, so
 		// upstream + local errors read the same); the full detail stays in the audit log
-		// + channel attempts. The safe local code (e.g. octopus_channel_circuit_open) is
+		// + channel attempts. The safe local code (e.g. moxia_channel_circuit_open) is
 		// kept for client-side diagnosis.
 		return status, code, localErrorPublicMessage("service temporarily unavailable, please retry")
 	}
 	if status, code, _, ok := clientAbortErrorDetails(err); ok && status >= 400 && status < 600 {
-		if code == "octopus_client_timeout" {
+		if code == "moxia_client_timeout" {
 			return status, code, "request timed out before upstream response"
 		}
 		return status, code, "request canceled by client"
@@ -322,9 +322,9 @@ func relayErrorResponseShaped(err error) (status int, code string, message strin
 	// instead of the opaque generic so the client knows to shorten the request rather
 	// than blindly retry the same oversized payload.
 	if isRetryableUpstreamStreamError(err) {
-		return http.StatusBadGateway, "octopus_upstream_empty_response", localErrorPublicMessage("all upstream providers returned an empty response — the request may be too large for this model's providers, or they are overloaded; try a shorter request or a different model")
+		return http.StatusBadGateway, "moxia_upstream_empty_response", localErrorPublicMessage("all upstream providers returned an empty response — the request may be too large for this model's providers, or they are overloaded; try a shorter request or a different model")
 	}
-	return http.StatusBadGateway, "octopus_all_channels_failed", localErrorPublicMessage("service temporarily unavailable, please retry")
+	return http.StatusBadGateway, "moxia_all_channels_failed", localErrorPublicMessage("service temporarily unavailable, please retry")
 }
 
 // localErrorPublicMessage returns the user-facing message for an octopus-internal
@@ -346,7 +346,7 @@ func routeSelectionErrorFromAttempts(attempts []dbmodel.ChannelAttempt) error {
 	if len(attempts) == 0 {
 		return &localRelayError{
 			status:   http.StatusServiceUnavailable,
-			code:     "octopus_no_available_channel",
+			code:     "moxia_no_available_channel",
 			strategy: "local_route_selection;reason=no_candidates;upstream_forwarded=false",
 			message:  "no available channel",
 		}
@@ -359,10 +359,10 @@ func routeSelectionErrorFromAttempts(attempts []dbmodel.ChannelAttempt) error {
 		}
 	}
 	reason := "no_available_channel"
-	code := "octopus_no_available_channel"
+	code := "moxia_no_available_channel"
 	if last.Status == dbmodel.AttemptCircuitBreak {
 		reason = "circuit_break"
-		code = "octopus_channel_circuit_open"
+		code = "moxia_channel_circuit_open"
 	} else if last.Status == dbmodel.AttemptSkipped {
 		reason = "skipped"
 	}
@@ -409,7 +409,7 @@ func upstreamErrorUserMessage(err error) string {
 			return message
 		}
 		return "upstream request failed"
-	case "octopus_standard":
+	case dbmodel.UpstreamErrorBodyModeMoxiaStandard:
 		return "upstream request failed"
 	default:
 		if !upstreamErrorStatusPassthrough() {
@@ -435,17 +435,16 @@ func upstreamErrorStatusPassthrough() bool {
 	return enabled
 }
 
+// upstreamErrorBodyMode 收敛上游错误体档位（旧值 octopus_standard 与现行值是同一档）。
 func upstreamErrorBodyMode() string {
 	value, err := op.SettingGetString(dbmodel.SettingKeyUpstreamErrorBodyMode)
 	if err != nil {
 		return "redacted_upstream"
 	}
-	switch strings.TrimSpace(value) {
-	case "custom_message", "octopus_standard":
-		return strings.TrimSpace(value)
-	default:
-		return "redacted_upstream"
+	if value = strings.TrimSpace(value); value == "custom_message" || dbmodel.IsMoxiaStandardErrorBodyMode(value) {
+		return dbmodel.NormalizeUpstreamErrorBodyMode(value)
 	}
+	return "redacted_upstream"
 }
 
 func upstreamErrorCustomMessage() string {
@@ -669,15 +668,15 @@ func normalizeErrorCode(code string) string {
 func upstreamErrorCode(statusCode int) string {
 	switch {
 	case statusCode == http.StatusTooManyRequests:
-		return "octopus_upstream_rate_limited"
+		return "moxia_upstream_rate_limited"
 	case statusCode == http.StatusUnauthorized || statusCode == http.StatusForbidden:
-		return "octopus_upstream_auth_failed"
+		return "moxia_upstream_auth_failed"
 	case statusCode == http.StatusBadRequest:
-		return "octopus_upstream_bad_request"
+		return "moxia_upstream_bad_request"
 	case statusCode >= 500:
-		return "octopus_upstream_unavailable"
+		return "moxia_upstream_unavailable"
 	default:
-		return "octopus_upstream_non_2xx"
+		return "moxia_upstream_non_2xx"
 	}
 }
 
@@ -931,8 +930,8 @@ func requestInvalidPublicCode(err error) string {
 
 // requestInvalidUserMessage is the client-facing message for a deterministic
 // request-shape rejection. The admin body-mode setting is honoured the same way as for
-// every other upstream error: "custom_message" keeps the operator's wording and
-// "octopus_standard" keeps the generic one; the default "redacted_upstream" passes the
+// every other upstream error: "custom_message" keeps the operator's wording and the
+// moxia-standard mode keeps the generic one; the default "redacted_upstream" passes the
 // upstream's own reason through (secrets redacted, whitespace collapsed, length capped by
 // upstreamBodySummary) because that reason is exactly what the caller must act on.
 func requestInvalidUserMessage(err error) string {
@@ -942,7 +941,7 @@ func requestInvalidUserMessage(err error) string {
 			return message
 		}
 		return "upstream request failed"
-	case "octopus_standard":
+	case dbmodel.UpstreamErrorBodyModeMoxiaStandard:
 		return "upstream request failed"
 	}
 	if upErr := upstreamErrorOf(err); upErr != nil {
@@ -1028,7 +1027,7 @@ func upstreamRetryAfter(err error) time.Duration {
 // terminalContentPolicyResponse preserves a terminal upstream request-fault
 // rejection for the caller. Stream-in-band policy errors are not upstreamError
 // instances, so without this branch they used to collapse into the generic 502
-// octopus_all_channels_failed — a status many clients retry. A payload fault is
+// moxia_all_channels_failed — a status many clients retry. A payload fault is
 // deterministic: surface a 4xx (default 400 when the stream carried no HTTP
 // status), the upstream type/code, and its redacted message.
 func terminalContentPolicyResponse(err error) (status int, typ string, code string, message string, ok bool) {

@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/moxia/internal/model"
 )
 
 // 这一组测试守的是「待落库队列的 payload 预算」（relayLogPendingByteBudget）。

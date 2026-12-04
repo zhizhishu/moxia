@@ -9,6 +9,13 @@ import { Search } from 'lucide-react';
 import { useChannelLatestAudits } from '@/api/endpoints/model-audit';
 import { useNavStore } from '@/components/modules/navbar/nav-store';
 import { cn } from '@/lib/utils';
+import {
+    AUDIT_OPEN_JOB_STORAGE_KEY,
+    AUDIT_OPEN_RESULT_STORAGE_KEY,
+    LEGACY_AUDIT_OPEN_JOB_STORAGE_KEY,
+    LEGACY_AUDIT_OPEN_RESULT_STORAGE_KEY,
+    writeMigratedValue,
+} from '../../../../lib/storage-migration';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/animate-ui/components/animate/tooltip';
 import { AuditTip, ChipDot } from './AuditTip';
 import { countChips, mergeModelsWithLatest, type ChipFilter, type ModelAuditChip } from './types';
@@ -107,8 +114,9 @@ export function ModelAuditChipDot({
                         e.stopPropagation();
                         setActiveItem('audit');
                         if (item.jobId) {
-                            window.sessionStorage.setItem('octopus.audit.openJob', String(item.jobId));
-                            if (item.resultId) window.sessionStorage.setItem('octopus.audit.openResult', String(item.resultId));
+                            // 写新键并清旧键（检测页新旧都认），值原文不动。
+                            writeMigratedValue('session', AUDIT_OPEN_JOB_STORAGE_KEY, LEGACY_AUDIT_OPEN_JOB_STORAGE_KEY, String(item.jobId));
+                            if (item.resultId) writeMigratedValue('session', AUDIT_OPEN_RESULT_STORAGE_KEY, LEGACY_AUDIT_OPEN_RESULT_STORAGE_KEY, String(item.resultId));
                         }
                     }}
                 >

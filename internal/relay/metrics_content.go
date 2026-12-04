@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"strings"
 
-	transformerModel "github.com/zhizhishu/octopus/internal/transformer/model"
-	"github.com/zhizhishu/octopus/internal/utils/tokenizer"
+	transformerModel "github.com/zhizhishu/moxia/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/utils/tokenizer"
 )
 
 func (m *RelayMetrics) SetClientSession(info clientSessionInfo) {

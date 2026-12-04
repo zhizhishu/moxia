@@ -11,8 +11,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/transformer/inbound"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/transformer/inbound"
 )
 
 // The third clock pins the shape the other two cannot see: an upstream that never goes
@@ -274,7 +274,7 @@ func TestCeilingSpentBudgetStopsInsteadOfHammering(t *testing.T) {
 	if elapsed > 10*time.Second {
 		t.Fatalf("an exhausted budget must end the request promptly, took %s", elapsed)
 	}
-	if body := rec.Body.String(); !strings.Contains(body, "octopus_upstream_total_timeout") {
+	if body := rec.Body.String(); !strings.Contains(body, "moxia_upstream_total_timeout") {
 		t.Fatalf("the caller must be told the request ceiling was reached, got %q", body)
 	}
 }
@@ -441,7 +441,7 @@ func TestClientCancelIsNotRelabelledAsTheCeiling(t *testing.T) {
 	if relabelled == nil || !strings.Contains(relabelled.Error(), "relay request total timeout") {
 		t.Fatalf("a live request past its ceiling must be reported as such, got %v", relabelled)
 	}
-	if _, code, strategy, ok := localRelayErrorDetails(relabelled); !ok || code != "octopus_upstream_total_timeout" {
+	if _, code, strategy, ok := localRelayErrorDetails(relabelled); !ok || code != "moxia_upstream_total_timeout" {
 		t.Fatalf("expected the named ceiling failure, got code=%q strategy=%q ok=%v", code, strategy, ok)
 	}
 }

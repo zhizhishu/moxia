@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
 )
 
 func resolveRequestIdentity(ctx context.Context, req *dbmodel.ModelTestRequest) (requestIdentity, error) {

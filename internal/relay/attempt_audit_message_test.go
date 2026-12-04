@@ -55,7 +55,7 @@ func TestAttemptAuditMessageMarksExecutedUpstream(t *testing.T) {
 // refused this request: nothing was executed there. The note must say so and must
 // never claim "executed upstream".
 func TestAttemptAuditMessageDeterministicRejection(t *testing.T) {
-	err := errors.New("Upstream request failed (status 400, code octopus_upstream_bad_request).")
+	err := errors.New("Upstream request failed (status 400, code moxia_upstream_bad_request).")
 	for _, status := range []int{http.StatusBadRequest, http.StatusUnprocessableEntity, http.StatusNotFound} {
 		got := attemptAuditMessage(true, status, err)
 		if containsExecutedUpstreamClaim(got) {

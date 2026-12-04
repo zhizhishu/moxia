@@ -2,7 +2,12 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import {
+    LEGACY_LOG_AUTO_REFRESH_STORAGE_KEY,
     LOG_AUTO_REFRESH_STORAGE_KEY,
+    readMigratedValue,
+    writeMigratedValue,
+} from '../../../lib/storage-migration';
+import {
     logAutoRefreshPauseReason,
     parseLogAutoRefresh,
     type LogAutoRefresh,
@@ -12,7 +17,10 @@ import {
 function readStoredMode(): LogAutoRefresh {
     if (typeof window === 'undefined') return 'off';
     try {
-        return parseLogAutoRefresh(window.localStorage.getItem(LOG_AUTO_REFRESH_STORAGE_KEY));
+        // 当前键优先；旧 octopus.log.autoRefresh 只在没有新值时兜底并顺手迁移。
+        return parseLogAutoRefresh(
+            readMigratedValue('local', LOG_AUTO_REFRESH_STORAGE_KEY, LEGACY_LOG_AUTO_REFRESH_STORAGE_KEY),
+        );
     } catch {
         return 'off';
     }
@@ -44,11 +52,8 @@ export function useLogAutoRefresh(options: {
     const [mode, setModeState] = useState<LogAutoRefresh>(readStoredMode);
     const setMode = useCallback((next: LogAutoRefresh) => {
         setModeState(next);
-        try {
-            window.localStorage.setItem(LOG_AUTO_REFRESH_STORAGE_KEY, next);
-        } catch {
-            // 隐私模式等写不进去：本次会话仍按所选节奏生效。
-        }
+        // 写新键成功后才清旧键；写不进去（隐私模式等）只在本次会话生效。
+        writeMigratedValue('local', LOG_AUTO_REFRESH_STORAGE_KEY, LEGACY_LOG_AUTO_REFRESH_STORAGE_KEY, next);
     }, []);
 
     const [signals, setSignals] = useState({ hidden: false, dialogOpen: false, selecting: false, scrollTop: 0 });

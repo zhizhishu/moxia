@@ -4,8 +4,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/modelverify/behavior"
-	"github.com/zhizhishu/octopus/internal/transformer/outbound"
+	"github.com/zhizhishu/moxia/internal/modelverify/behavior"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound"
 )
 
 // 任务页「每一项一个小方块」的进度，只活在内存里。

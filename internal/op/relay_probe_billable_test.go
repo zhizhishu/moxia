@@ -9,11 +9,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/model"
-	transformerModel "github.com/zhizhishu/octopus/internal/transformer/model"
-	"github.com/zhizhishu/octopus/internal/transformer/outbound"
-	openaiOutbound "github.com/zhizhishu/octopus/internal/transformer/outbound/openai"
-	"github.com/zhizhishu/octopus/internal/utils/tokenizer"
+	"github.com/zhizhishu/moxia/internal/model"
+	transformerModel "github.com/zhizhishu/moxia/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound"
+	openaiOutbound "github.com/zhizhishu/moxia/internal/transformer/outbound/openai"
+	"github.com/zhizhishu/moxia/internal/utils/tokenizer"
 )
 
 // 本文件的测试钉死 2026-10-27 生产误报修复（工具调用/推理/媒体/折叠分母）。

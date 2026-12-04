@@ -5,12 +5,11 @@ import (
 	"math"
 	"net"
 	"net/url"
-	"os"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/redteamlab"
+	"github.com/zhizhishu/moxia/internal/redteamlab"
 	"gorm.io/gorm/clause"
 )
 
@@ -94,17 +93,17 @@ const (
 	// (claude_cli_auto_compact used to sit next to it; removed by migration 023.)
 	SettingKeyClaudeCLIReasoningEffort SettingKey = "claude_cli_reasoning_effort"
 	// SettingKeyClaudeBetaStripFlags is an OPT-IN escape hatch (default empty = OFF).
-	// When empty, octopus faithfully forwards the downstream claude-cli's anthropic-beta
+	// When empty, Moxia faithfully forwards the downstream claude-cli's anthropic-beta
 	// verbatim (unchanged behaviour). When set to a comma-separated list of beta flags,
 	// those flags are stripped from the outbound anthropic-beta — used to drop a flag that
 	// trips an upstream (e.g. the relay's intermittent 520 on prompt-caching-scope-2026-01-05)
 	// without disturbing the rest of the genuine beta shape.
 	SettingKeyClaudeBetaStripFlags SettingKey = "claude_beta_strip_flags"
 	// SettingKeyFingerprintInstanceID is a per-deployment random seed (generated once,
-	// persisted) from which octopus derives a SINGLE upstream device fingerprint
+	// persisted) from which Moxia derives a SINGLE upstream device fingerprint
 	// (claude device_id / codex installation id) for ALL relayed traffic — uniform
 	// across users/api-keys/upstreams so an upstream never sees multiple devices just
-	// because requests pass through octopus.
+	// because requests pass through Moxia.
 	SettingKeyFingerprintInstanceID   SettingKey = "fingerprint_instance_id"
 	SettingKeyCodexHeaderUserAgent    SettingKey = "codex_header_defaults_user_agent"
 	SettingKeyCodexHeaderBetaFeatures SettingKey = "codex_header_defaults_beta_features"
@@ -195,7 +194,7 @@ const (
 	// older fast-fail rollout: with it on, Decision.Cooldown carries that earliest
 	// recovery wait to the rescue loop, which sleeps until then instead of polling the
 	// same closed breaker every second. Setting it to false is what fast-fails
-	// (immediate 503 octopus_channel_circuit_open / octopus_no_available_channel).
+	// (immediate 503 moxia_channel_circuit_open / moxia_no_available_channel).
 	SettingKeyRelayCircuitRescueWait SettingKey = "relay_circuit_rescue_wait"
 	// SettingKeyRelayFirstTokenTimeoutSwitchChannel defaults to "true" (「首字超时后立即
 	// 换渠道」, user rule 2026-11-29 02:56). When on, an attempt that got upstream
@@ -382,7 +381,12 @@ type Setting struct {
 
 // SettingSecretMaskValue is returned by the settings API in place of stored
 // secrets (e.g. SMTP password) and is treated as "keep existing" on write.
-const SettingSecretMaskValue = "__OCTOPUS_SECRET_KEPT__"
+//
+// The legacy spelling (__OCTOPUS_SECRET_KEPT__, see LegacySettingSecretMaskValue)
+// is still accepted by IsSecretMaskValue: old frontends, old backups and cached
+// responses still send it, and treating it as a literal value would overwrite a
+// real secret with the sentinel itself.
+const SettingSecretMaskValue = "__MOXIA_SECRET_KEPT__"
 
 const DefaultRouteModeOverride = "fill_first"
 
@@ -447,7 +451,7 @@ const (
 	// reached the client (so failover is impossible and the only honest outcome is a
 	// terminal error frame). 900 used to be the value, but a client that gives up
 	// first (measured: 369s / 529s) always beat it, so the operator saw
-	// "octopus_client_canceled" instead of our own ending. 300 is the largest value
+	// "moxia_client_canceled" instead of our own ending. 300 is the largest value
 	// that still fires before the shortest client patience we have measured.
 	DefaultRelayStreamDataIntervalTimeoutSeconds       = "300"
 	LegacyDefaultRelayStreamDataIntervalTimeoutSeconds = "180"
@@ -687,7 +691,7 @@ func DefaultSettings() []Setting {
 		// 这一档兜底：相邻两道钟都盖不住它(首内容钟被首个真内容解除, 事件间隔钟被每个上游事件重置)。
 		// 到点且未交付内容 = 一次普通尝试失败(照常换家/自动救援)；已交付内容 = 诚实收尾(保留已送内容 +
 		// 明确错误 + 终结帧)。取消合法长回答是有代价的(见 DefaultRelayRequestTotalTimeoutSeconds), 因此
-		// 取值刻意宽裕, 且可随时改回 0。初值可被 OCTOPUS_RELAY_REQUEST_TOTAL_TIMEOUT_SECONDS 影响。
+		// 取值刻意宽裕, 且可随时改回 0。初值可被 MOXIA_RELAY_REQUEST_TOTAL_TIMEOUT_SECONDS 影响。
 		{Key: SettingKeyRelayRequestTotalTimeoutSec, Value: defaultRelayRequestTotalTimeoutSeconds()},
 		{Key: SettingKeyUpstreamRequestBodyLog, Value: "0"},
 		{Key: SettingKeyLogMode, Value: LogModeNormal},                            // 默认普通：运行日志 warn 级
@@ -695,7 +699,7 @@ func DefaultSettings() []Setting {
 		{Key: SettingKeyLogDebugSince, Value: "0"},
 		// 0 = 不启用（默认，保持旧行为）：只给"等上游响应头"加时限，SSE 正文不受影响。
 		// 启用后每次尝试按预算切断，失败照常换家/进自动救援，因此可随时回退为 0。
-		// 初始值可被 OCTOPUS_UPSTREAM_HEADER_TIMEOUT_SECONDS 影响（与相邻超时设置同规矩）；
+		// 初始值可被 MOXIA_UPSTREAM_HEADER_TIMEOUT_SECONDS 影响（与相邻超时设置同规矩）；
 		// 一旦本机已有该行（含默认写入的 0），设置页/数据库的值优先，环境变量只作初始化默认。
 		{Key: SettingKeyUpstreamHeaderTimeoutSec, Value: defaultUpstreamHeaderTimeoutSeconds()},
 		{Key: SettingKeyResponsesSessionTTL, Value: "3600"},
@@ -791,7 +795,7 @@ func DefaultSettings() []Setting {
 		{Key: SettingKeyEmailSMTPUser, Value: ""},
 		{Key: SettingKeyEmailSMTPPassword, Value: ""},
 		{Key: SettingKeyEmailSMTPFrom, Value: ""},
-		{Key: SettingKeyEmailSMTPFromName, Value: "Octopus"},
+		{Key: SettingKeyEmailSMTPFromName, Value: BrandDisplayName},
 		{Key: SettingKeyEmailSMTPSSL, Value: "false"},
 		{Key: SettingKeyEmailProvider, Value: "smtp"},
 		{Key: SettingKeyEmailHTTPBaseURL, Value: ""},
@@ -799,6 +803,8 @@ func DefaultSettings() []Setting {
 		{Key: SettingKeyEmailHTTPAdminAuth, Value: ""},
 		{Key: SettingKeyEmailHTTPSiteAuth, Value: ""},
 		{Key: SettingKeyAdminToken, Value: ""},
+		// 改名兼容默认开：升级当天不打断已在用的旧前缀 key。
+		{Key: SettingKeyLegacyOctopusKeyCompat, Value: "true"},
 		// 用户页 IP / 客户端异常提示：默认「标准」；后五个只在「自定义」时生效，默认值同「标准」。
 		{Key: SettingKeyUserAccessAlertLevel, Value: UserAccessAlertLevelStandard},
 		{Key: SettingKeyUserAccessAlertWindowMin, Value: "60"},
@@ -994,7 +1000,7 @@ func (s *Setting) Validate() error {
 		SettingKeyPriceAutoSyncEnabled, SettingKeyPriceSyncHoldBigChange,
 		SettingKeyCircuitProbeEnabled, SettingKeyCircuitProbeEmbeddingsEnabled,
 		SettingKeyUserAccessAlertNewIP, SettingKeyUserAccessAlertNewClient,
-		SettingKeyRelayFirstTokenTimeoutSwitchChannel:
+		SettingKeyRelayFirstTokenTimeoutSwitchChannel, SettingKeyLegacyOctopusKeyCompat:
 		if s.Value != "true" && s.Value != "false" {
 			return fmt.Errorf("%s must be true or false", s.Key)
 		}
@@ -1118,8 +1124,11 @@ func (s *Setting) Validate() error {
 			return fmt.Errorf("%s must be none, low, medium, high, xhigh, or max", s.Key)
 		}
 	case SettingKeyUpstreamErrorBodyMode:
-		switch s.Value {
-		case "", "redacted_upstream", "custom_message", "octopus_standard":
+		// 旧写法 octopus_standard 一直是合法的库内值（历史配置/备份/旧前端都会送来），
+		// 所以写入校验两边都认；归一成 moxia_standard 是保存/导入/迁移那一侧的事。
+		switch {
+		case strings.TrimSpace(s.Value) == "", strings.TrimSpace(s.Value) == "redacted_upstream",
+			strings.TrimSpace(s.Value) == "custom_message", IsMoxiaStandardErrorBodyMode(s.Value):
 			return nil
 		default:
 			return fmt.Errorf("invalid upstream error body mode")
@@ -1271,86 +1280,6 @@ const MaxRelayRequestTotalTimeoutSeconds = 86400
 // it is also the hard ceiling on the unified automatic-recovery window: 300s measured
 // from the first rescuable failure, whatever branch the request takes.
 const MaxRelayNoBreakerRetryBudgetSeconds = 300
-
-func defaultUpstreamHeaderTimeoutSeconds() string {
-	raw := strings.TrimSpace(os.Getenv("OCTOPUS_UPSTREAM_HEADER_TIMEOUT_SECONDS"))
-	if raw == "" {
-		return "0"
-	}
-	value, err := strconv.Atoi(raw)
-	if err != nil {
-		return "0"
-	}
-	if value < 0 {
-		return "0"
-	}
-	if value > MaxUpstreamHeaderTimeoutSeconds {
-		return strconv.Itoa(MaxUpstreamHeaderTimeoutSeconds)
-	}
-	return strconv.Itoa(value)
-}
-
-// defaultRelayRequestTotalTimeoutSeconds mirrors defaultUpstreamHeaderTimeoutSeconds:
-// the environment may only seed the initial value, the stored row wins afterwards.
-func defaultRelayRequestTotalTimeoutSeconds() string {
-	raw := strings.TrimSpace(os.Getenv("OCTOPUS_RELAY_REQUEST_TOTAL_TIMEOUT_SECONDS"))
-	if raw == "" {
-		return DefaultRelayRequestTotalTimeoutSeconds
-	}
-	value, err := strconv.Atoi(raw)
-	if err != nil || value < 0 {
-		return DefaultRelayRequestTotalTimeoutSeconds
-	}
-	if value > MaxRelayRequestTotalTimeoutSeconds {
-		value = MaxRelayRequestTotalTimeoutSeconds
-	}
-	return strconv.Itoa(value)
-}
-
-func defaultRelayStreamKeepaliveIntervalSeconds() string {
-	raw := strings.TrimSpace(os.Getenv("OCTOPUS_RELAY_STREAM_KEEPALIVE_INTERVAL_SECONDS"))
-	if raw == "" {
-		return "15"
-	}
-	value, err := strconv.Atoi(raw)
-	if err != nil {
-		return "15"
-	}
-	if value < 0 {
-		return "0"
-	}
-	return strconv.Itoa(value)
-}
-
-func defaultFirstByteKeepaliveDelaySeconds() string {
-	raw := strings.TrimSpace(os.Getenv("OCTOPUS_RELAY_FIRST_BYTE_KEEPALIVE_DELAY_SECONDS"))
-	if raw == "" {
-		return "20"
-	}
-	value, err := strconv.Atoi(raw)
-	if err != nil {
-		return "20"
-	}
-	if value < 0 {
-		return "20"
-	}
-	return strconv.Itoa(value)
-}
-
-func defaultRelayStreamDataIntervalTimeoutSeconds() string {
-	raw := strings.TrimSpace(os.Getenv("OCTOPUS_RELAY_STREAM_DATA_INTERVAL_TIMEOUT_SECONDS"))
-	if raw == "" {
-		return DefaultRelayStreamDataIntervalTimeoutSeconds
-	}
-	value, err := strconv.Atoi(raw)
-	if err != nil {
-		return DefaultRelayStreamDataIntervalTimeoutSeconds
-	}
-	if value < 0 {
-		return "0"
-	}
-	return strconv.Itoa(value)
-}
 
 func isSafePublicErrorCode(value string) bool {
 	value = strings.TrimSpace(value)

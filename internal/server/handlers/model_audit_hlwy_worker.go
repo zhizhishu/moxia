@@ -3,10 +3,10 @@ package handlers
 import (
 	"context"
 
-	"github.com/zhizhishu/octopus/internal/jobs/model_audit"
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/modelverify"
-	"github.com/zhizhishu/octopus/internal/op"
+	"github.com/zhizhishu/moxia/internal/jobs/model_audit"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/modelverify"
+	"github.com/zhizhishu/moxia/internal/op"
 )
 
 // Existing tests replace these hooks; the jobs package receives per-worker copies.

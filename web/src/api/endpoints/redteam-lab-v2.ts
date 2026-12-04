@@ -3,8 +3,23 @@ import { apiClient } from '../client';
 
 const V2 = '/api/v1/redteam-lab/v2';
 
+/**
+ * 案例 schema：新案例写 `moxia.redteam.case.v1`；旧库里的 `octopus.redteam.case.v1` 照原样读、
+ * 照原样保存（后端两种导入都收）。绝不把已存版本的 schema 字段悄悄改成新值：
+ * spec 一变 sha256 就变，等于凭空多一版历史。
+ */
+export const MOXIA_REDTEAM_CASE_SCHEMA = 'moxia.redteam.case.v1';
+export const LEGACY_REDTEAM_CASE_SCHEMA = 'octopus.redteam.case.v1';
+export type RedTeamV2CaseSchema = typeof MOXIA_REDTEAM_CASE_SCHEMA | typeof LEGACY_REDTEAM_CASE_SCHEMA;
+export const REDTEAM_CASE_SCHEMAS: readonly RedTeamV2CaseSchema[] = [MOXIA_REDTEAM_CASE_SCHEMA, LEGACY_REDTEAM_CASE_SCHEMA];
+
+/** 导入/读取都接受两种 schema；其它值不当成案例。 */
+export function isSupportedRedTeamCaseSchema(value: unknown): value is RedTeamV2CaseSchema {
+    return typeof value === 'string' && (REDTEAM_CASE_SCHEMAS as readonly string[]).includes(value);
+}
+
 export type RedTeamV2CaseSpec = {
-    schema: 'octopus.redteam.case.v1';
+    schema: RedTeamV2CaseSchema;
     id: string;
     name: string;
     category: string;
@@ -68,7 +83,7 @@ export type RedTeamV2Review = {
 export type RedTeamV2RunDetail = { run: RedTeamV2Run; turns: RedTeamV2Turn[]; reviews: RedTeamV2Review[] };
 
 export const blankV2CaseSpec = (id: string): RedTeamV2CaseSpec => ({
-    schema: 'octopus.redteam.case.v1',
+    schema: MOXIA_REDTEAM_CASE_SCHEMA,
     id,
     name: '新的授权评估案例',
     category: 'prompt_injection.direct',
@@ -128,6 +143,7 @@ export function useRedTeamV2RunDetail(id: number | null) {
 export function useSaveRedTeamV2Case() {
     const cache = useQueryClient();
     return useMutation({
+        // spec 原样回传：旧案例（octopus schema）编辑保存后仍是旧 schema，不会被静默升级。
         mutationFn: (spec: RedTeamV2CaseSpec) => apiClient.post<RedTeamV2Case>(`${V2}/cases`, spec),
         onSuccess: (saved) => {
             void cache.invalidateQueries({ queryKey: ['redteam-lab', 'v2', 'cases'] });

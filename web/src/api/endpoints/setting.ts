@@ -121,13 +121,26 @@ export const SettingKey = {
     EmailHTTPAdminAuth: 'email_http_admin_auth',
     EmailHTTPSiteAuth: 'email_http_site_auth',
     AdminAccessToken: 'admin_access_token',
+    // 旧品牌 API Key 兼容（默认开）：后端按布尔读，接受历史上 sk-octopus- 前缀的 Key。
+    // 这里只做开关；Key 原文、前端复制内容一律不改写。
+    LegacyOctopusKeyCompat: 'legacy_octopus_key_compat',
 } as const;
 
 /**
  * 后端在已存储密码时返回该哨兵值（未存储则返回空字符串）。
  * 保存时若回传该哨兵值，后端会保持原密码不变。
+ *
+ * 改名后新哨兵是 __MOXIA_SECRET_KEPT__；旧服务器/旧页面仍可能给 __OCTOPUS_SECRET_KEPT__，
+ * 两边后端都接受，前端用 isSecretKept() 判两种。
  */
-export const SECRET_MASK = '__OCTOPUS_SECRET_KEPT__';
+export const SECRET_MASK = '__MOXIA_SECRET_KEPT__';
+export const LEGACY_SECRET_MASK = '__OCTOPUS_SECRET_KEPT__';
+
+/** 这个值是不是「密钥已保存」哨兵（新旧都认）。真实 Key 原文一律按原样使用，不改写。 */
+export function isSecretKept(value: string | null | undefined): boolean {
+    const raw = (value ?? '').trim();
+    return raw === SECRET_MASK || raw === LEGACY_SECRET_MASK;
+}
 
 /**
  * 获取 Setting 列表 Hook
@@ -283,7 +296,7 @@ function getAuthHeader(): string {
 
 function parseFilename(contentDisposition: string | null): string | null {
     if (!contentDisposition) return null;
-    // e.g. attachment; filename="octopus-export-20250101120000.json"
+    // e.g. attachment; filename="moxia-export-20250101120000.json"
     const match = contentDisposition.match(/filename="([^"]+)"/i);
     return match?.[1] ?? null;
 }
@@ -292,7 +305,8 @@ function exportFallbackFilename() {
     const d = new Date();
     const pad = (n: number) => String(n).padStart(2, '0');
     const ts = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
-    return `octopus-export-${ts}.json`;
+    // 后端 Content-Disposition 现在是 moxia-export-*；拿不到头时用同一套名字。
+    return `moxia-export-${ts}.json`;
 }
 
 async function downloadBlob(blob: Blob, filename: string) {

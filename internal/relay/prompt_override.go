@@ -3,12 +3,12 @@ package relay
 import (
 	"context"
 
-	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/prompt"
-	"github.com/zhizhishu/octopus/internal/utils/log"
+	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/prompt"
+	"github.com/zhizhishu/moxia/internal/utils/log"
 
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	transformerModel "github.com/zhizhishu/octopus/internal/transformer/model"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	transformerModel "github.com/zhizhishu/moxia/internal/transformer/model"
 )
 
 // promptOverrideSnapshot 是 metrics 消费的注入结果投影：动了哪些位置、哪些规则贡献

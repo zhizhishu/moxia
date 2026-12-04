@@ -7,8 +7,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/server/middleware"
-	anthropic "github.com/zhizhishu/octopus/internal/transformer/inbound/anthropic"
+	"github.com/zhizhishu/moxia/internal/server/middleware"
+	anthropic "github.com/zhizhishu/moxia/internal/transformer/inbound/anthropic"
 	"github.com/gin-gonic/gin"
 )
 

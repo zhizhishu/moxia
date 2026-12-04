@@ -43,8 +43,18 @@ test('快捷品牌草稿可重复替换自己标记的身份段，不动原有�
     assert.match(again, /原有工具规则/);
     assert.doesNotMatch(again, /Brand A/);
     assert.match(again, /Brand B/);
-    assert.equal((again.match(/【Octopus 助手身份预设开始】/g) ?? []).length, 1);
+    assert.equal((again.match(/【Moxia 助手身份预设开始】/g) ?? []).length, 1);
     assert.equal(upsertIdentityPreset(again, ''), again);
+    // 旧版（改名前）的标记也认：第一次替换就换成新标记，不叠第二段，标记外内容原样保留。
+    const legacy = upsertIdentityPreset(
+        '上层规则\n【Octopus 助手身份预设开始】\n旧内容\n【Octopus 助手身份预设结束】\n下层规则',
+        buildIdentityPreset({ mode: 'brand', displayName: 'Brand C', style: '简洁' }),
+    );
+    assert.doesNotMatch(legacy, /Octopus 助手身份预设/);
+    assert.doesNotMatch(legacy, /旧内容/);
+    assert.match(legacy, /上层规则/);
+    assert.match(legacy, /下层规则/);
+    assert.equal((legacy.match(/【Moxia 助手身份预设开始】/g) ?? []).length, 1);
 });
 
 test('UI插入仍走已有每层保存按钮且只在管理员视图', () => {

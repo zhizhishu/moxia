@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/moxia/internal/model"
 )
 
 // Spread (round-robin) must keep equally healthy same-priority channels rotating

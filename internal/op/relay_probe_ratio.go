@@ -5,7 +5,7 @@ import (
 	"math"
 	"strings"
 
-	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/moxia/internal/model"
 )
 
 // 日志被动探针：在**已有业务日志**上做零上游请求的硬事实校验。

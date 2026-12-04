@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/moxia/internal/model"
 )
 
 // /v1/videos 曾经不在 apiKeyEndpointFamilyForPath 的分类表里：返回 "" 后中间件

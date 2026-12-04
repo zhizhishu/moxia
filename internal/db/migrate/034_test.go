@@ -3,7 +3,7 @@ package migrate
 import (
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/moxia/internal/model"
 )
 
 func Test034UsageCoverIndexIdempotent(t *testing.T) {

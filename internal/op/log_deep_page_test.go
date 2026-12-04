@@ -5,8 +5,8 @@ import (
 	"sort"
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/db"
-	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/moxia/internal/db"
+	"github.com/zhizhishu/moxia/internal/model"
 )
 
 // 深翻页 / 导出(dbLimit 超过两段式上限)改成"先只取 (id, time) 定位窗口, 再取这一页整行"之后,

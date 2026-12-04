@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
 )
 
 // compact + StopOnResponsesTerminal 同开时，三种错误帧形（Fusion 三轮高危 2 与 15:55 复现②）：

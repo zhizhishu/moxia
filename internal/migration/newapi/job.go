@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/utils/safe"
+	"github.com/zhizhishu/moxia/internal/utils/safe"
 	"gorm.io/gorm"
 )
 

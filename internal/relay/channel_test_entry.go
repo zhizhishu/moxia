@@ -2,8 +2,8 @@ package relay
 
 import (
 	"github.com/gin-gonic/gin"
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	transformerModel "github.com/zhizhishu/octopus/internal/transformer/model"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	transformerModel "github.com/zhizhishu/moxia/internal/transformer/model"
 )
 
 // 渠道测试/模型检测的内部入口（用户 2026-11-26 拍板，学 new-api

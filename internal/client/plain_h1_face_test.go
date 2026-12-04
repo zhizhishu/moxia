@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/snapshot"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/snapshot"
 )
 
 // 明文 HTTP/1.1 的头序必须跟 face 走，不能只看路径。

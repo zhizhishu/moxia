@@ -5,7 +5,7 @@ package safe
 import (
 	"runtime/debug"
 
-	"github.com/zhizhishu/octopus/internal/utils/log"
+	"github.com/zhizhishu/moxia/internal/utils/log"
 )
 
 // SafeGo runs fn in a new goroutine with a panic guard. gin.CustomRecovery only

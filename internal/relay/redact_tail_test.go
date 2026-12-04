@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/transformer/inbound"
-	openaiInbound "github.com/zhizhishu/octopus/internal/transformer/inbound/openai"
-	openaiOutbound "github.com/zhizhishu/octopus/internal/transformer/outbound/openai"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/transformer/inbound"
+	openaiInbound "github.com/zhizhishu/moxia/internal/transformer/inbound/openai"
+	openaiOutbound "github.com/zhizhishu/moxia/internal/transformer/outbound/openai"
 	"github.com/gin-gonic/gin"
 )
 
@@ -128,7 +128,7 @@ func TestRelayRedactRestoreFailureTailEmitsValidJSONError(t *testing.T) {
 	// the terminal error to a public code/message and appends an in-band JSON error body
 	// instead of splicing an SSE frame into the application/json stream. ---
 	_, code, message := relayErrorResponse(attemptErr)
-	if code != "octopus_all_channels_failed" {
+	if code != "moxia_all_channels_failed" {
 		t.Fatalf("a restore failure must map to the generic all-channels-failed code, got %q", code)
 	}
 	writeNonStreamJSONError(c, code, message)

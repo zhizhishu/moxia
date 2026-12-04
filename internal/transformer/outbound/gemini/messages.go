@@ -10,8 +10,8 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/zhizhishu/octopus/internal/transformer/model"
-	"github.com/zhizhishu/octopus/internal/utils/xurl"
+	"github.com/zhizhishu/moxia/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/utils/xurl"
 )
 
 type MessagesOutbound struct{}

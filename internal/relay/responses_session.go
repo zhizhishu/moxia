@@ -9,14 +9,14 @@ import (
 	"sync"
 	"time"
 
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/relay/balancer"
-	"github.com/zhizhishu/octopus/internal/transformer/inbound"
-	transformerModel "github.com/zhizhishu/octopus/internal/transformer/model"
-	"github.com/zhizhishu/octopus/internal/transformer/outbound"
-	openaiOutbound "github.com/zhizhishu/octopus/internal/transformer/outbound/openai"
-	"github.com/zhizhishu/octopus/internal/utils/log"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/relay/balancer"
+	"github.com/zhizhishu/moxia/internal/transformer/inbound"
+	transformerModel "github.com/zhizhishu/moxia/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound"
+	openaiOutbound "github.com/zhizhishu/moxia/internal/transformer/outbound/openai"
+	"github.com/zhizhishu/moxia/internal/utils/log"
 )
 
 const defaultResponsesSessionTTL = time.Hour
@@ -646,12 +646,11 @@ func (ra *relayAttempt) canTrustStickyForUnknownResponsesCursor() bool {
 	return ra.iter.IsStickyChannelKey(ra.channel.ID, ra.usedKey.ID)
 }
 
+// canTrustSessionSourceForUnknownResponsesCursor：只有真实客户端/协议级会话 ID 能授权
+// “把未知 previous_response_id 重放到粘性渠道”；托管指纹新旧两个标签都是弱来源。
 func canTrustSessionSourceForUnknownResponsesCursor(source string) bool {
 	source = strings.ToLower(strings.TrimSpace(source))
-	if source == "" {
-		return false
-	}
-	if strings.HasPrefix(source, "octopus:") {
+	if source == "" || strings.HasPrefix(source, "moxia:") || strings.HasPrefix(source, "octopus:") {
 		return false
 	}
 	return source != "body:previous_response_id"

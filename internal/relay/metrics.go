@@ -4,8 +4,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/model"
-	transformerModel "github.com/zhizhishu/octopus/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/model"
+	transformerModel "github.com/zhizhishu/moxia/internal/transformer/model"
 )
 
 // 落库正文的脱敏边界（2026-12 用户决定）：侧边栏「凭据脱敏」只管 octopus 发给

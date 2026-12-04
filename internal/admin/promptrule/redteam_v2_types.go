@@ -3,8 +3,8 @@ package promptrule
 import (
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/redteamlab"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/redteamlab"
 )
 
 type V2CaseView struct {

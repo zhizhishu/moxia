@@ -12,12 +12,12 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	"github.com/zhizhishu/octopus/internal/db"
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/relay/requestaudit"
-	"github.com/zhizhishu/octopus/internal/transformer/inbound"
-	"github.com/zhizhishu/octopus/internal/transformer/outbound"
+	"github.com/zhizhishu/moxia/internal/db"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/relay/requestaudit"
+	"github.com/zhizhishu/moxia/internal/transformer/inbound"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound"
 )
 
 func TestHandlerPassesThroughUpstreamStatusWithSanitizedError(t *testing.T) {
@@ -74,7 +74,7 @@ func TestHandlerPassesThroughUpstreamStatusWithSanitizedError(t *testing.T) {
 		t.Fatalf("expected upstream status 401, got %d body %s", rec.Code, rec.Body.String())
 	}
 	body := rec.Body.String()
-	if !strings.Contains(body, `"error_code":"octopus_upstream_auth_failed"`) {
+	if !strings.Contains(body, `"error_code":"moxia_upstream_auth_failed"`) {
 		t.Fatalf("expected standard error code in body, got %s", body)
 	}
 	if strings.Contains(body, "sk-live-sensitive") || strings.Contains(body, "leaked by provider") {
@@ -91,7 +91,7 @@ func TestHandlerPassesThroughUpstreamStatusWithSanitizedError(t *testing.T) {
 	if logs[0].ErrorStatus != http.StatusUnauthorized {
 		t.Fatalf("expected relay log error status 401, got %d", logs[0].ErrorStatus)
 	}
-	if logs[0].ErrorCode != "octopus_upstream_auth_failed" {
+	if logs[0].ErrorCode != "moxia_upstream_auth_failed" {
 		t.Fatalf("expected relay log standard error code, got %q", logs[0].ErrorCode)
 	}
 	if !strings.Contains(logs[0].ErrorStrategy, "preserve_status_sanitize_body_provider_code_observed") ||
@@ -247,7 +247,7 @@ func TestHandlerUsesCustomUpstreamErrorMessage(t *testing.T) {
 	if len(logs) == 0 {
 		t.Fatalf("expected relay log")
 	}
-	if logs[0].ErrorStatus != http.StatusInternalServerError || logs[0].ErrorCode != "octopus_upstream_unavailable" {
+	if logs[0].ErrorStatus != http.StatusInternalServerError || logs[0].ErrorCode != "moxia_upstream_unavailable" {
 		t.Fatalf("expected admin log to keep upstream audit details, got status=%d code=%q", logs[0].ErrorStatus, logs[0].ErrorCode)
 	}
 }
@@ -314,7 +314,7 @@ func TestRelayErrorDetailsClassifiesLocalRouteSelection(t *testing.T) {
 	}})
 
 	status, code, strategy, ok := relayErrorDetails(err)
-	if !ok || status != http.StatusServiceUnavailable || code != "octopus_channel_circuit_open" {
+	if !ok || status != http.StatusServiceUnavailable || code != "moxia_channel_circuit_open" {
 		t.Fatalf("unexpected local route details: ok=%t status=%d code=%q", ok, status, code)
 	}
 	if !strings.Contains(strategy, "local_route_selection") || !strings.Contains(strategy, "circuit_break") {
@@ -322,7 +322,7 @@ func TestRelayErrorDetailsClassifiesLocalRouteSelection(t *testing.T) {
 	}
 
 	respStatus, respCode, message := relayErrorResponse(err)
-	if respStatus != http.StatusServiceUnavailable || respCode != "octopus_channel_circuit_open" {
+	if respStatus != http.StatusServiceUnavailable || respCode != "moxia_channel_circuit_open" {
 		t.Fatalf("unexpected local route response: status=%d code=%q message=%q", respStatus, respCode, message)
 	}
 	// The user-facing message must NOT leak the channel name or circuit/cooldown state;
@@ -335,7 +335,7 @@ func TestRelayErrorDetailsClassifiesLocalRouteSelection(t *testing.T) {
 func TestRelayErrorDetailsClassifiesClientAbort(t *testing.T) {
 	err := fmt.Errorf("channel Claude-CPA failed: %w", context.Canceled)
 	status, code, strategy, ok := relayErrorDetails(err)
-	if !ok || status != statusClientClosedRequest || code != "octopus_client_canceled" {
+	if !ok || status != statusClientClosedRequest || code != "moxia_client_canceled" {
 		t.Fatalf("unexpected client abort details: ok=%t status=%d code=%q", ok, status, code)
 	}
 	if !strings.Contains(strategy, "breaker_counted=false") {
@@ -360,10 +360,10 @@ func TestRelayErrorResponseClassifiesEmptyUpstreamStream(t *testing.T) {
 		if status != http.StatusBadGateway {
 			t.Fatalf("empty-stream status = %d, want 502 (err=%v)", status, err)
 		}
-		if code != "octopus_upstream_empty_response" {
-			t.Fatalf("empty-stream code = %q, want octopus_upstream_empty_response (err=%v)", code, err)
+		if code != "moxia_upstream_empty_response" {
+			t.Fatalf("empty-stream code = %q, want moxia_upstream_empty_response (err=%v)", code, err)
 		}
-		if code == "octopus_all_channels_failed" || strings.Contains(message, "service temporarily unavailable") {
+		if code == "moxia_all_channels_failed" || strings.Contains(message, "service temporarily unavailable") {
 			t.Fatalf("empty-stream response must not fall back to the opaque generic (err=%v): code=%q msg=%q", err, code, message)
 		}
 		if !strings.Contains(message, "empty response") {
@@ -503,13 +503,13 @@ func TestRelayErrorResponseRedactsLocalRouteDetail(t *testing.T) {
 	// circuit/cooldown detail (the audit-log form). The user-facing response must not.
 	leaky := &localRelayError{
 		status:   http.StatusServiceUnavailable,
-		code:     "octopus_channel_circuit_open",
+		code:     "moxia_channel_circuit_open",
 		strategy: "local_route_selection;reason=circuit_break;upstream_forwarded=false",
 		message:  "no available channel: tmp-relay-claude-no1m (circuit breaker tripped, remaining cooldown: 30s)",
 	}
 
 	status, code, message := relayErrorResponse(leaky)
-	if status != http.StatusServiceUnavailable || code != "octopus_channel_circuit_open" {
+	if status != http.StatusServiceUnavailable || code != "moxia_channel_circuit_open" {
 		t.Fatalf("status/code must be preserved: %d %q", status, code)
 	}
 	for _, leak := range []string{"tmp-relay", "circuit", "cooldown", "no available channel"} {
@@ -539,7 +539,7 @@ func TestUpstreamErrorDetailedMessageSurfacesRealReason(t *testing.T) {
 	if !strings.Contains(detailed, "only allows Claude Code clients") {
 		t.Fatalf("admin detail must surface upstream reason, got %q", detailed)
 	}
-	if !strings.Contains(detailed, "octopus_upstream_unavailable") {
+	if !strings.Contains(detailed, "moxia_upstream_unavailable") {
 		t.Fatalf("admin detail must keep the octopus wrapper, got %q", detailed)
 	}
 

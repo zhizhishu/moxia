@@ -278,21 +278,28 @@ base_url = "http://127.0.0.1:5050/v1"
 | **配置文件** | 首次启动自动生成于 `data/config.json`，支持通过环境变量覆盖 |
 
 > [!NOTE]
-> **零迁移平滑兼容说明**：为保障存量实例、自动化脚本与下游客户端零停机升级，Moxia 故意保留 `OCTOPUS_*` 环境变量前缀、`sk-octopus-` 密钥前缀以及 `X-Octopus-Plan` / `X-Octopus-Group` 方案切换请求头不变。
+> **自动迁移与旧输入兼容**：主命名统一为 `MOXIA_*`、`sk-moxia-`、`X-Moxia-Plan` / `X-Moxia-Group`，存量密钥原值不改写。
+>
+> - 只有新环境变量未设置时才读取 `OCTOPUS_*`；显式空值也以新变量为准。弃用提示只记录变量名，不记录值。
+> - 方案头优先级为 `X-Moxia-Plan` → `X-Moxia-Group` → `X-Octopus-Plan` → `X-Octopus-Group`，授权检查保持不变。
+> - 新签密钥使用 `sk-moxia-`；存量 `sk-octopus-` 受系统设置 `legacy_octopus_key_compat` 控制（默认开启）。先更新客户端再关闭兼容，服务端无法自动改写外部客户端配置。
+> - 启动迁移 035 规范化已知品牌默认值与生成的提示词标记；浏览器迁移已知设置键到 `moxia-*`，Service Worker 清理自身旧缓存。不批量改写自定义内容和历史审计正文。
+>
+> 升级前备份。回退需要旧镜像与兼容的升级前数据库/配置备份，旧版本不一定识别新签密钥或新设置；不承诺零停机。
 
 | 环境变量 | 默认值 / 示例 | 作用 |
 | --- | --- | --- |
-| `OCTOPUS_SERVER_PORT` | `8080` | 服务监听端口 |
-| `OCTOPUS_SERVER_HOST` | `0.0.0.0` | 服务监听地址 |
-| `OCTOPUS_DATABASE_TYPE` | `sqlite` | 数据库后端（`sqlite` / `mysql` / `postgres`） |
-| `OCTOPUS_DATABASE_PATH` | `data/data.db` | SQLite 文件路径或 MySQL / PostgreSQL DSN |
-| `OCTOPUS_LOG_LEVEL` | `info` | 运行日志级别 |
-| `OCTOPUS_GITHUB_PAT` | 可选 | 缓解获取版本信息时的 GitHub API 速率限制 |
-| `OCTOPUS_RELAY_MAX_SSE_EVENT_SIZE` | 可选 | 自定义 SSE 单事件最大缓冲区 |
-| `OCTOPUS_IMAGES_BODY_MEMORY_THRESHOLD_MB` | `16` | Images 请求体内存缓存阈值，超出自动落盘缓存 |
-| `OCTOPUS_IMAGES_BODY_MAX_MB` | `256` | Images 请求体允许的最大体积 |
-| `OCTOPUS_IMAGES_BODY_TMP_DIR` | `./cache` | Images 临时缓存目录 |
-| `OCTOPUS_IMAGES_BODY_TMP_CLEANUP_HOURS` | `24` | 启动时清理过期缓存文件的阈值小时数 |
+| `MOXIA_SERVER_PORT` | `8080` | 服务监听端口 |
+| `MOXIA_SERVER_HOST` | `0.0.0.0` | 服务监听地址 |
+| `MOXIA_DATABASE_TYPE` | `sqlite` | 数据库后端（`sqlite` / `mysql` / `postgres`） |
+| `MOXIA_DATABASE_PATH` | `data/data.db` | SQLite 文件路径或 MySQL / PostgreSQL DSN |
+| `MOXIA_LOG_LEVEL` | `info` | 运行日志级别 |
+| `MOXIA_GITHUB_PAT` | 可选 | 缓解获取版本信息时的 GitHub API 速率限制 |
+| `MOXIA_RELAY_MAX_SSE_EVENT_SIZE` | 可选 | 自定义 SSE 单事件最大缓冲区 |
+| `MOXIA_IMAGES_BODY_MEMORY_THRESHOLD_MB` | `16` | Images 请求体内存缓存阈值，超出自动落盘缓存 |
+| `MOXIA_IMAGES_BODY_MAX_MB` | `256` | Images 请求体允许的最大体积 |
+| `MOXIA_IMAGES_BODY_TMP_DIR` | `./cache` | Images 临时缓存目录 |
+| `MOXIA_IMAGES_BODY_TMP_CLEANUP_HOURS` | `24` | 启动时清理过期缓存文件的阈值小时数 |
 
 ### 优雅停机与升级建议
 

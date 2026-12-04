@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/transformer/inbound"
-	"github.com/zhizhishu/octopus/internal/transformer/outbound"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/transformer/inbound"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound"
 	"github.com/gin-gonic/gin"
 )
 
@@ -94,7 +94,7 @@ func TestUpstreamHeaderTimeoutCutsSilentUpstream(t *testing.T) {
 	if rec.Code != http.StatusGatewayTimeout {
 		t.Fatalf("expected 504 for a silent upstream, got %d body %s", rec.Code, rec.Body.String())
 	}
-	if !strings.Contains(rec.Body.String(), "octopus_upstream_header_timeout") {
+	if !strings.Contains(rec.Body.String(), "moxia_upstream_header_timeout") {
 		t.Fatalf("expected the header-timeout error code, got %s", rec.Body.String())
 	}
 }
@@ -199,7 +199,7 @@ func TestUpstreamHeaderTimeoutKeepsClientCancelAttribution(t *testing.T) {
 	if sendErr == nil {
 		t.Fatalf("a cancelled client must not produce a success")
 	}
-	if _, code, _, ok := localRelayErrorDetails(sendErr); ok && code == "octopus_upstream_header_timeout" {
+	if _, code, _, ok := localRelayErrorDetails(sendErr); ok && code == "moxia_upstream_header_timeout" {
 		t.Fatalf("client cancellation was misattributed to the upstream header budget: %v", sendErr)
 	}
 	if !isClientAbortError(sendErr) {

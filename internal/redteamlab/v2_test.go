@@ -13,6 +13,36 @@ func validV2Case() V2CaseSpec {
 	}
 }
 
+// 旧 schema 的案例文件/旧备份必须照旧能导入：结构一模一样，只是标识变了。
+// 导入不重写 schema 字段，所以 SpecJSON/SpecSHA256 仍然是提交内容的逐字节指纹。
+func TestV2CaseLegacySchemaAcceptedWithoutRewritingSpec(t *testing.T) {
+	legacy := validV2Case()
+	legacy.Schema = V2SchemaLegacy
+	if err := legacy.Validate(); err != nil {
+		t.Fatalf("legacy schema must stay importable: %v", err)
+	}
+	raw, hash, err := legacy.Canonical()
+	if err != nil {
+		t.Fatalf("canonical legacy: %v", err)
+	}
+	// 存的就是提交的内容：schema 字段没被规范化，哈希可重算且稳定。
+	if !strings.Contains(raw, V2SchemaLegacy) || strings.Contains(raw, V2Schema+"\"") {
+		t.Fatalf("legacy spec bytes were rewritten: %s", raw)
+	}
+	rawAgain, hashAgain, err := legacy.Canonical()
+	if err != nil || rawAgain != raw || hashAgain != hash {
+		t.Fatalf("legacy spec digest is not stable: %v %s/%s", err, hash, hashAgain)
+	}
+	// 现行 schema 也认，并且两个标识指的是同一份结构。
+	current := validV2Case()
+	if err := current.Validate(); err != nil {
+		t.Fatalf("current schema: %v", err)
+	}
+	if !IsV2Schema(V2Schema) || !IsV2Schema(V2SchemaLegacy) || IsV2Schema("unknown") || IsV2Schema("") {
+		t.Fatal("IsV2Schema must accept exactly the two known spellings")
+	}
+}
+
 func TestV2CaseSchemaValidationAndDigest(t *testing.T) {
 	item := validV2Case()
 	if err := item.Validate(); err != nil {

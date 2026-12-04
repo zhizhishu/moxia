@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
 )
 
 // TestApplyCodexHeaderDefaultsUserAgentPassthrough locks the codex UA passthrough: a

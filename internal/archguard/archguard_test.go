@@ -2,6 +2,7 @@ package archguard
 
 import (
 	"reflect"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -19,13 +20,17 @@ func TestRepositoryArchitecture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Explicitly approved additions; keep the historical P1 snapshot frozen.
+	currentMigrations := append([]string(nil), legacyMigrationFiles...)
+	currentMigrations = append(currentMigrations, "035.go", "035_test.go")
+	sort.Strings(currentMigrations)
 	for _, check := range []struct {
 		name string
 		run  func() []string
 	}{
 		{"imports", func() []string { return checkImports(edges, legacyImportExceptions) }},
 		{"sizes", func() []string { return checkSizes(sizes, legacySizeCaps) }},
-		{"migrations", func() []string { return checkMigrations(migrations, legacyMigrationFiles) }},
+		{"migrations", func() []string { return checkMigrations(migrations, currentMigrations) }},
 	} {
 		t.Run(check.name, func(t *testing.T) {
 			for _, issue := range check.run() {

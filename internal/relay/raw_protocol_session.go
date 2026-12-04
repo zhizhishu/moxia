@@ -7,8 +7,8 @@ import (
 	"encoding/json"
 	"strings"
 
-	"github.com/zhizhishu/octopus/internal/relay/balancer"
-	openaiOutbound "github.com/zhizhishu/octopus/internal/transformer/outbound/openai"
+	"github.com/zhizhishu/moxia/internal/relay/balancer"
+	openaiOutbound "github.com/zhizhishu/moxia/internal/transformer/outbound/openai"
 )
 
 func normalizeRawProtocolOptions(options RawProtocolOptions) RawProtocolOptions {
@@ -71,8 +71,8 @@ func deriveRawProtocolClientSessionInfo(payload map[string]any) clientSessionInf
 	if raw, err := json.Marshal(payload); err == nil && len(raw) > 0 {
 		sum := sha256.Sum256(raw)
 		return clientSessionInfo{
-			Key:    hashRouteSessionKey("octopus-request", hex.EncodeToString(sum[:16])),
-			Source: "octopus:request_fingerprint",
+			Key:    hashRouteSessionKey(routeSessionKeyHashScope, hex.EncodeToString(sum[:16])),
+			Source: routeSessionSourceRequestFingerprint,
 		}
 	}
 	return clientSessionInfo{}
@@ -101,8 +101,8 @@ func deriveRawProtocolPromptAnchorSessionInfo(payload map[string]any) clientSess
 		return clientSessionInfo{}
 	}
 	return clientSessionInfo{
-		Key:    hashRouteSessionKey("octopus-request", strings.Join(parts, "|")),
-		Source: "octopus:request_fingerprint",
+		Key:    hashRouteSessionKey(routeSessionKeyHashScope, strings.Join(parts, "|")),
+		Source: routeSessionSourceRequestFingerprint,
 	}
 }
 

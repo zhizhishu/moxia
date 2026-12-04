@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	transformermodel "github.com/zhizhishu/octopus/internal/transformer/model"
+	transformermodel "github.com/zhizhishu/moxia/internal/transformer/model"
 )
 
 func TestProbeBilledInputTokensFromCacheAliases(t *testing.T) {

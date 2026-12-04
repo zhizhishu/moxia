@@ -273,7 +273,7 @@ function AdminRulesView({
     const channels = useMemo(() => sortChannelsStable(channelItems.map((item) => item.raw)), [channelItems]);
 
     const [identityMode, setIdentityMode] = useState<IdentityPresetMode>('brand');
-    const [identityName, setIdentityName] = useState('Octopus 助手');
+    const [identityName, setIdentityName] = useState('Moxia 助手');
     const [identityStyle, setIdentityStyle] = useState('专业、清晰、简洁');
     const identityPreset = useMemo(
         () => buildIdentityPreset({ mode: identityMode, displayName: identityName, style: identityStyle }),

@@ -3,8 +3,8 @@ package authropic
 import (
 	"testing"
 
-	anthropicModel "github.com/zhizhishu/octopus/internal/transformer/inbound/anthropic"
-	"github.com/zhizhishu/octopus/internal/transformer/model"
+	anthropicModel "github.com/zhizhishu/moxia/internal/transformer/inbound/anthropic"
+	"github.com/zhizhishu/moxia/internal/transformer/model"
 )
 
 // contentBlockTypes flattens a converted Anthropic message into its content block

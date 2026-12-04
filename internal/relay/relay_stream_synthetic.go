@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/transformer/model"
-	"github.com/zhizhishu/octopus/internal/utils/log"
+	"github.com/zhizhishu/moxia/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/utils/log"
 )
 
 func (ra *relayAttempt) handleNonStreamResponseAsStream(ctx context.Context, response *http.Response, outAdapter model.Outbound) error {
@@ -45,7 +45,7 @@ func (ra *relayAttempt) handleNonStreamResponseAsStream(ctx context.Context, res
 	ra.c.Header("Cache-Control", "no-cache")
 	ra.c.Header("Connection", "keep-alive")
 	ra.c.Header("X-Accel-Buffering", "no")
-	ra.c.Header("X-Octopus-Stream-Fallback", "non-stream-upstream")
+	ra.c.Header("X-Moxia-Stream-Fallback", "non-stream-upstream")
 
 	if err := ra.requestState.commitBusiness(); err != nil {
 		return err

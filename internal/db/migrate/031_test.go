@@ -8,7 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/glebarez/sqlite"
-	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/moxia/internal/model"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )

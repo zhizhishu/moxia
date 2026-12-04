@@ -7,7 +7,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/zhizhishu/octopus/internal/modelverify"
+	"github.com/zhizhishu/moxia/internal/modelverify"
 )
 
 // ProbeID 是一个行为探针的标识。

@@ -9,12 +9,12 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/zhizhishu/octopus/internal/db"
-	dbmodel "github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/op"
-	"github.com/zhizhishu/octopus/internal/relay/balancer"
-	"github.com/zhizhishu/octopus/internal/transformer/inbound"
-	"github.com/zhizhishu/octopus/internal/transformer/outbound"
+	"github.com/zhizhishu/moxia/internal/db"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/relay/balancer"
+	"github.com/zhizhishu/moxia/internal/transformer/inbound"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound"
 	"github.com/gin-gonic/gin"
 )
 
@@ -24,7 +24,7 @@ import (
 // upstream that always fails (500), with the trip threshold lowered to 1:
 //
 //   - default (flag=false): request 1 forwards and its failure trips the breaker, so
-//     request 2 is short-circuited locally (503 octopus_channel_circuit_open) WITHOUT
+//     request 2 is short-circuited locally (503 moxia_channel_circuit_open) WITHOUT
 //     touching the upstream — the existing behaviour, unchanged.
 //   - flag=true: request 1's failure records no breaker state, so request 2 is forwarded
 //     to the upstream again instead of being short-circuited.
@@ -116,7 +116,7 @@ func TestHandlerDisableCircuitBreakerBypassesShortCircuit(t *testing.T) {
 		if code != http.StatusServiceUnavailable {
 			t.Fatalf("default: expected request 2 short-circuited with 503, got %d body %s", code, body)
 		}
-		if !strings.Contains(body, "octopus_channel_circuit_open") {
+		if !strings.Contains(body, "moxia_channel_circuit_open") {
 			t.Fatalf("default: expected circuit-open error code on request 2, got %s", body)
 		}
 	})
@@ -126,7 +126,7 @@ func TestHandlerDisableCircuitBreakerBypassesShortCircuit(t *testing.T) {
 		if hits != 2 {
 			t.Fatalf("disable_circuit_breaker: expected BOTH requests forwarded to upstream, got %d hits", hits)
 		}
-		if strings.Contains(body, "octopus_channel_circuit_open") {
+		if strings.Contains(body, "moxia_channel_circuit_open") {
 			t.Fatalf("disable_circuit_breaker: request 2 must NOT be short-circuited as circuit_open, got %s", body)
 		}
 	})

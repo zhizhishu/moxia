@@ -7,8 +7,8 @@ import (
 	"io"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/model"
-	"github.com/zhizhishu/octopus/internal/relay/balancer"
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/relay/balancer"
 )
 
 // Provider 是"一个能跑离线批处理生图的上游"的全部能力。

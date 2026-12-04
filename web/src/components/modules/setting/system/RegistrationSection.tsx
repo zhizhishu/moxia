@@ -2,7 +2,7 @@ import { HelpCircle, Mail, UserPlus } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/animate-ui/components/animate/tooltip';
-import { SettingKey, SECRET_MASK } from '@/api/endpoints/setting';
+import { SettingKey, isSecretKept } from '@/api/endpoints/setting';
 import { SystemCard } from './SectionPrimitives';
 import type { SystemContext } from './useSystemActions';
 
@@ -142,7 +142,7 @@ export function renderRegistrationSection(context: SystemContext) {
                             emailSMTPPassword,
                             initialEmailSMTPPassword.current
                         )}
-                        placeholder={initialEmailSMTPPassword.current === SECRET_MASK ? t('emailVerification.passwordKeptPlaceholder') : t('emailVerification.passwordPlaceholder')}
+                        placeholder={isSecretKept(initialEmailSMTPPassword.current) ? t('emailVerification.passwordKeptPlaceholder') : t('emailVerification.passwordPlaceholder')}
                         aria-label={t('emailVerification.password')}
                         autoComplete="new-password"
                         className="rounded-xl"
@@ -231,7 +231,7 @@ export function renderRegistrationSection(context: SystemContext) {
                             emailHTTPAdminAuth,
                             initialEmailHTTPAdminAuth.current
                         )}
-                        placeholder={initialEmailHTTPAdminAuth.current === SECRET_MASK ? t('emailVerification.passwordKeptPlaceholder') : t('emailVerification.httpAdminAuthPlaceholder')}
+                        placeholder={isSecretKept(initialEmailHTTPAdminAuth.current) ? t('emailVerification.passwordKeptPlaceholder') : t('emailVerification.httpAdminAuthPlaceholder')}
                         aria-label={t('emailVerification.httpAdminAuth')}
                         autoComplete="new-password"
                         className="rounded-xl"
@@ -245,7 +245,7 @@ export function renderRegistrationSection(context: SystemContext) {
                             emailHTTPSiteAuth,
                             initialEmailHTTPSiteAuth.current
                         )}
-                        placeholder={initialEmailHTTPSiteAuth.current === SECRET_MASK ? t('emailVerification.passwordKeptPlaceholder') : t('emailVerification.httpSiteAuthPlaceholder')}
+                        placeholder={isSecretKept(initialEmailHTTPSiteAuth.current) ? t('emailVerification.passwordKeptPlaceholder') : t('emailVerification.httpSiteAuthPlaceholder')}
                         aria-label={t('emailVerification.httpSiteAuth')}
                         autoComplete="new-password"
                         className="rounded-xl"

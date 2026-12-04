@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/db"
-	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/moxia/internal/db"
+	"github.com/zhizhishu/moxia/internal/model"
 )
 
 // 三库语法 smoke：派生表别名/top-N 下推/COUNT 分表在 SQLite 之外的 MySQL、Postgres 也必须成立。

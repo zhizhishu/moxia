@@ -72,7 +72,7 @@ Endpoint names below are relative to `web/src/api/endpoints/` (extension omitted
   `redteam-lab-v2`, `user`
 - [redact](web/src/components/modules/redact/index.tsx) (1 files): `channel`, `setting`
 - [risk-audit](web/src/components/modules/risk-audit/index.tsx) (10 files): `apikey`, `channel`, `request-audit`, `setting`
-- [setting](web/src/components/modules/setting/index.tsx) (35 files): `channel`, `fingerprint-profile`, `log`, `setting`, `update`, `user`
+- [setting](web/src/components/modules/setting/index.tsx) (36 files): `channel`, `fingerprint-profile`, `log`, `setting`, `update`, `user`
 - [toolbar](web/src/components/modules/toolbar/index.tsx) (3 files): no direct endpoint imports
 - [usage](web/src/components/modules/usage.tsx) (1 files): `usage-report`, `user`
 - [user](web/src/components/modules/user/index.tsx) (25 files): `access-plan`, `apikey`, `redeem`, `stats`, `user`, `user-limits`
@@ -207,11 +207,11 @@ Group middleware order is preserved. `public` means no group middleware, not an 
   `POST /submit/video`; `POST /task/list-by-condition`
 - [migration](internal/server/handlers/migration.go#L16) `/api/v1/migration/newapi` [Auth, AdminOnly, RequireJSON]
   `GET /jobs`; `GET /jobs/:id`; `POST /jobs`; `POST /jobs/:id/cancel`
-- [model](internal/server/handlers/model.go#L23) `/api/v1/model` [Auth, AdminOnly, RequireJSON]
+- [model](internal/server/handlers/model.go#L24) `/api/v1/model` [Auth, AdminOnly, RequireJSON]
   `GET /channel`; `GET /last-update-time`; `GET /list`; `GET /price-sync/status`; `GET /test-identity`; `POST /create`
   `POST /delete`; `POST /price-sync/apply`; `POST /price-sync/preview`; `POST /restore-price`; `POST /test`
   `POST /update`; `POST /update-price`
-- [model](internal/server/handlers/model.go#L79) `/v1` [APIKeyAuth]
+- [model](internal/server/handlers/model.go#L80) `/v1` [APIKeyAuth]
   `GET /models`; `GET /models/:id`
 - [model_audit](internal/server/handlers/model_audit.go#L33) `/api/v1/model-audit` [Auth, AdminOnly, RequireJSON]
   `POST /run`
@@ -329,18 +329,18 @@ Imports below are direct handler → admin package edges, not exclusive ownershi
 - [internal/archguard](internal/archguard) (4 Go files, including tests): selected import/physical-size/migration checks, not a general DAG
   checker.
 - [internal/client](internal/client) (17 Go files, including tests): outbound transport; snapshot reads instead of op imports.
-- [internal/db](internal/db) (68 Go files, including tests): database setup and frozen migration set.
+- [internal/db](internal/db) (70 Go files, including tests): database setup and frozen migration set.
   Subtrees: `migrate/`
 - [internal/fingerprint](internal/fingerprint) (3 Go files, including tests): shared fingerprint helpers.
 - [internal/jobs](internal/jobs) (26 Go files, including tests): explicit lifecycle owner plus audit/probe background workers.
   Subtrees: `circuit_probe/`, `creative_audit/`, `model_audit/`
-- [internal/model](internal/model) (74 Go files, including tests): persisted/domain structures and contracts.
-- [internal/op](internal/op) (244 Go files, including tests): authoritative persistence/cache operations; shared by slices and data plane.
+- [internal/model](internal/model) (78 Go files, including tests): persisted/domain structures and contracts.
+- [internal/op](internal/op) (247 Go files, including tests): authoritative persistence/cache operations; shared by slices and data plane.
 - [internal/prompt](internal/prompt) (3 Go files, including tests): shared prompt resolution.
 - [internal/redact](internal/redact) (9 Go files, including tests): shared redaction policy/engine.
-- [internal/relay](internal/relay) (406 Go files, including tests): protected forwarding orchestration, balancing, retries and streaming.
+- [internal/relay](internal/relay) (411 Go files, including tests): protected forwarding orchestration, balancing, retries and streaming.
   Subtrees: `balancer/`, `bodycache/`, `errorjudge/`, `intervention/`, `requestaudit/`, `retryafter/`
-- [internal/requestctx](internal/requestctx) (2 Go files, including tests): shared authorization/routing access-plan resolution.
+- [internal/requestctx](internal/requestctx) (4 Go files, including tests): shared authorization/routing access-plan resolution.
 - [internal/snapshot](internal/snapshot) (7 Go files, including tests): shared cache snapshots and narrow runtime ports.
   Subtrees: `auditconfig/`, `channeltype/`
 - [internal/transformer](internal/transformer) (212 Go files, including tests): inbound/unified model/outbound protocol conversion.

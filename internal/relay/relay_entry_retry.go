@@ -3,9 +3,9 @@ package relay
 import (
 	"time"
 
-	"github.com/zhizhishu/octopus/internal/relay/balancer"
-	"github.com/zhizhishu/octopus/internal/relay/intervention"
-	"github.com/zhizhishu/octopus/internal/utils/log"
+	"github.com/zhizhishu/moxia/internal/relay/balancer"
+	"github.com/zhizhishu/moxia/internal/relay/intervention"
+	"github.com/zhizhishu/moxia/internal/utils/log"
 )
 
 // runRescueRetry returns true for an original runIterator jump.

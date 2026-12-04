@@ -3,7 +3,7 @@ package op
 import (
 	"strings"
 
-	"github.com/zhizhishu/octopus/internal/model"
+	"github.com/zhizhishu/moxia/internal/model"
 )
 
 func relayLogClientEmptyRequest(relayLog model.RelayLog) bool {
@@ -28,5 +28,8 @@ func relayLogExcludedFromModelTelemetry(relayLog model.RelayLog) bool {
 	if strings.Contains(strategy, "local_request_limit") {
 		return true
 	}
-	return code == "octopus_client_canceled" || code == "octopus_client_timeout" || code == "octopus_channel_circuit_open"
+	// 本地错误码：现行 moxia_* 与历史 octopus_* 指的是同一件事，两边都要排掉。
+	return model.IsLocalErrorCode(code, model.RelayLogErrorCodeClientCanceled, model.RelayLogErrorCodeClientCanceledLegacy) ||
+		model.IsLocalErrorCode(code, model.RelayLogErrorCodeClientTimeout, model.RelayLogErrorCodeClientTimeoutLegacy) ||
+		model.IsLocalErrorCode(code, model.RelayLogErrorCodeChannelCircuitOpen, model.RelayLogErrorCodeChannelCircuitOpenLegacy)
 }

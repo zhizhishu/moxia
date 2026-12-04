@@ -6,7 +6,7 @@ import (
 	"context"
 	"sync"
 
-	"github.com/zhizhishu/octopus/internal/utils/safe"
+	"github.com/zhizhishu/moxia/internal/utils/safe"
 )
 
 // Job is a blocking worker. Run must observe cancellation and join its own
