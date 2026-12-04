@@ -1,7 +1,7 @@
 {
   "name": "Moxia",
   "short_name": "Moxia",
-  "description": "为个人打造的简单、美观、优雅的 LLM API 聚合与负载均衡服务",
+  "description": "面向个人与小团队的 LLM 协议路由与内容审计网关 — 对外隐形保真，对内全量可审",
   "id": "./",
   "start_url": "./",
   "scope": "./",
@@ -39,28 +39,28 @@
   "screenshots": [
     {
       "src": "./screenshot/desktop-home.png",
-      "sizes": "1437x918",
+      "sizes": "1440x900",
       "type": "image/png",
       "form_factor": "wide",
       "label": "首页仪表盘"
     },
     {
       "src": "./screenshot/desktop-channel.png",
-      "sizes": "1437x918",
+      "sizes": "1440x900",
       "type": "image/png",
       "form_factor": "wide",
       "label": "渠道管理"
     },
     {
       "src": "./screenshot/mobile-home.png",
-      "sizes": "1290x2796",
+      "sizes": "390x844",
       "type": "image/png",
       "form_factor": "narrow",
       "label": "移动端首页"
     },
     {
       "src": "./screenshot/mobile-channel.png",
-      "sizes": "1290x2796",
+      "sizes": "390x844",
       "type": "image/png",
       "form_factor": "narrow",
       "label": "移动端渠道"

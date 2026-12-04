@@ -138,13 +138,13 @@ jobs:
           mkdir -p build
           go build \
             -ldflags="-X 'github.com/zhizhishu/octopus/internal/conf.Version=${{ steps.upstream_version.outputs.version }}' -X 'github.com/zhizhishu/octopus/internal/conf.Author=zhizhishu' -X 'github.com/zhizhishu/octopus/internal/conf.Commit=${GITHUB_SHA::7}' -X 'github.com/zhizhishu/octopus/internal/conf.Repo=${FUTURE_REPO}'" \
-            -o build/octopus-future .
+            -o build/moxia-future .
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
-          name: octopus-future-linux-amd64
-          path: build/octopus-future
+          name: moxia-future-linux-amd64
+          path: build/moxia-future
           retention-days: 7
 
   image:
@@ -227,8 +227,8 @@ jobs:
           file: ./scripts/dockerfiles/Dockerfile.alpine
           push: true
           platforms: linux/amd64,linux/arm64
-          cache-from: type=gha,scope=octopus-alpine
-          cache-to: type=gha,mode=max,scope=octopus-alpine
+          cache-from: type=gha,scope=moxia-alpine
+          cache-to: type=gha,mode=max,scope=moxia-alpine
           tags: ${{ steps.meta-alpine.outputs.tags }}
           labels: ${{ steps.meta-alpine.outputs.labels }}
           build-args: |
@@ -242,8 +242,8 @@ jobs:
           file: ./scripts/dockerfiles/Dockerfile.debian
           push: true
           platforms: linux/amd64,linux/arm64
-          cache-from: type=gha,scope=octopus-debian
-          cache-to: type=gha,mode=max,scope=octopus-debian
+          cache-from: type=gha,scope=moxia-debian
+          cache-to: type=gha,mode=max,scope=moxia-debian
           tags: ${{ steps.meta-debian.outputs.tags }}
           labels: ${{ steps.meta-debian.outputs.labels }}
           build-args: |

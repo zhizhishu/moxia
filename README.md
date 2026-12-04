@@ -1,45 +1,177 @@
 <div align="center">
 
-<img src="web/public/logo.svg" alt="Moxia Logo" width="120" height="120">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="web/public/logo-dark.svg">
+  <img src="web/public/logo.svg" alt="Moxia Logo" width="120" height="120">
+</picture>
 
-### Moxia（墨匣）
+# Moxia
 
-**A Simple, Beautiful, and Elegant LLM API Aggregation & Load Balancing Service for Individuals**
+**A Personal & Small-Team LLM Protocol Router & Audit Gateway — Invisible Outbound Fidelity, Full Internal Auditability**
 
- English | [简体中文](README_zh.md)
+<p align="center">
+  <strong>English</strong> |
+  <a href="./README_zh.md">简体中文</a> |
+  <a href="./README_FUTURE.md">Architecture & Technical Notes</a>
+</p>
+
+<p align="center">
+  <a href="./LICENSE">
+    <img src="https://img.shields.io/github/license/zhizhishu/moxia?color=brightgreen" alt="License">
+  </a><!--
+  --><a href="https://github.com/zhizhishu/moxia/actions/workflows/future-build.yml">
+    <img src="https://github.com/zhizhishu/moxia/actions/workflows/future-build.yml/badge.svg?branch=future" alt="CI Build">
+  </a><!--
+  --><a href="https://github.com/zhizhishu/moxia/pkgs/container/moxia">
+    <img src="https://img.shields.io/badge/GHCR-ghcr.io%2Fzhizhishu%2Fmoxia-blue?logo=docker" alt="GHCR Image">
+  </a><!--
+  --><img src="https://img.shields.io/badge/platform-linux%2Famd64%20%7C%20linux%2Farm64-lightgrey" alt="Platforms"><!--
+  --><img src="https://img.shields.io/badge/stack-Go%20%2B%20Next.js-181A18" alt="Stack">
+</p>
+
+<p align="center">
+  <a href="#demos">Interactive Demos</a> •
+  <a href="#screenshots">Screenshots</a> •
+  <a href="#capabilities">Capabilities</a> •
+  <a href="#quick-start">Quick Start</a> •
+  <a href="#deployment">Deployment</a> •
+  <a href="#development">Development</a>
+</p>
 
 </div>
 
-> [!NOTE]
-> **Moxia（墨匣）**：由 `zhizhishu/moxia` 维护的个人向 LLM 网关。主打 **claude-code / Codex CLI 形态保真**（出站请求重建成真实 CLI 形态，部署即生效）、**容量感知调度**（健康分层 + 容量评分 + 三态熔断）、**全 provider 互转**（OpenAI / Anthropic / Gemini / DeepSeek / GLM 智谱）、**多模态贯通**（图片 / 文档·PDF / 音频 / 图像生成）、**推理思考透传**（claude `max` 档 + 预算钳制 / Gemini thinkingBudget / DeepSeek `reasoning_content` / GLM `thinking`）、**IDE 工具兼容**（`count_tokens` / computer-use 内置工具 / Cursor·Cline·Continue·Claude Code）；并保留缓存稳定性修复、自动模型分组、真实多用户管理、月卡/兑换码、New API 活跃用户迁移、方案组模型映射、四层提示词管理、独立 API Key、模型单测/并发、`models.dev` 价格库入口和 GHCR 公开镜像发布。完整说明和截图见 [README_FUTURE.md](README_FUTURE.md)。
->
-> <img src="docs/screenshots/future/octopus-multiuser-admin-users.png" alt="Octopus Future multi-user management preview" width="720">
+---
 
+## 📝 Project Description
 
-## ✨ Features
+**Moxia（墨匣）** is a self-hosted LLM protocol routing and audit gateway tailored for individual developers and small teams. Downstream clients connect through four native protocol surfaces — OpenAI Chat, OpenAI Responses, Anthropic Messages, and Gemini `generateContent` — without rewriting existing SDKs, IDEs, or CLI workflows.
 
-- 🔀 **Multi-Channel Aggregation** - Connect multiple LLM provider channels with unified management
-- 🔑 **Multi-Key Support** - Support multiple API keys for a single channel
-- ⚡ **Smart Selection** - Multiple endpoints per channel, smart selection of the endpoint with the shortest delay
-- ⚖️ **Load Balancing** - Automatic request distribution for stable and efficient service
-- 🔄 **Protocol Conversion** - Seamless conversion between OpenAI Chat / OpenAI Responses / Anthropic Messages / Gemini generateContent formats
-- 💰 **Price Sync** - Automatic model pricing updates
-- 🔃 **Model Sync** - Automatic synchronization of available model lists with channels
-- 📊 **Analytics** - Comprehensive request statistics, token consumption, and cost tracking
-- 🎨 **Elegant UI** - Clean and beautiful web management panel
-- 🗄️ **Multi-Database Support** - Support for SQLite, MySQL, PostgreSQL
-- 🧭 **Enhanced Management** - Standalone API-key and prompt-management pages, copyable API-key usage guidance, endpoint-family permissions, New API active-user migration with an async admin Job page, request-model routing/billing, Route/Group setup guidance, CPA-compatible Responses-to-Chat fallback, cache-rate analytics, Responses streaming tool-call hardening, and shared UI overflow guardrails
+On the upstream boundary, Moxia embodies an **"Invisible Outbound, Auditable Within"** design: **outbound requests** are reconstructed with authentic Claude CLI / Codex CLI morphology and optionally scrubbed of sensitive credentials (API keys, emails, phone numbers, high-entropy tokens) before leaving your server, then transparently restored in responses; **internally**, operators retain full unredacted request/response audit logs, exact outbound sanitized wire bodies, token & cache-hit telemetry, and multi-user access-plan governance.
 
+> [!IMPORTANT]
+> - Released under the [MIT License](./LICENSE), Moxia is intended solely for authorized API aggregation, personal or internal team access control, usage accounting, observability, and private self-hosted deployments.
+> - Operators must obtain all upstream API keys, accounts, and model entitlements legitimately and comply with upstream Terms of Service and applicable laws.
+
+<!-- -->
+
+> [!WARNING]
+> Before exposing your instance beyond localhost, change the default `admin` password immediately, secure administrative credentials, and configure access plans and log retention policies matching your compliance requirements.
+
+---
+
+<a id="demos"></a>
+
+## 🎬 Interactive Demos
+
+Recorded inside an isolated local Docker loopback environment showing the full console workflow and outbound redaction + internal audit loop.
+
+<div align="center">
+<table>
+  <tr>
+    <td align="center" width="50%"><b>Console Tour (Dark & Light Themes)</b></td>
+    <td align="center" width="50%"><b>Outbound Redaction & Audit Log Loop</b></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/moxia/moxia-tour-zh.gif" alt="Moxia Console Tour" width="480"></td>
+    <td><img src="docs/screenshots/moxia/moxia-redact-log-zh.gif" alt="Moxia Redaction and Audit Log Loop" width="480"></td>
+  </tr>
+</table>
+</div>
+
+---
+
+<a id="screenshots"></a>
+
+## 📸 Screenshots
+
+All accounts, channels, usage metrics, model prices, and logs below use simulated/loopback demo data. Click any screenshot to view the full-resolution image.
+
+| Dashboard (Light) | Dashboard (Dark) |
+| --- | --- |
+| [![Dashboard Light: requests, spend, cache hit rate and top spenders](docs/screenshots/moxia/dashboard-en.jpg)](docs/screenshots/moxia/dashboard-en.jpg) | [![Dashboard Dark: dark mode palette and adaptive Moxia seal](docs/screenshots/moxia/dashboard-dark-zh.jpg)](docs/screenshots/moxia/dashboard-dark-zh.jpg) |
+| **Channel Management** | **Access Plans & Route Matrix** |
+| [![Channel Management: multi-provider aggregation and per-channel stats](docs/screenshots/moxia/channels-en.jpg)](docs/screenshots/moxia/channels-en.jpg) | [![Access Plans: visual model routing graph and failover targets](docs/screenshots/moxia/access-plan-zh.jpg)](docs/screenshots/moxia/access-plan-zh.jpg) |
+| **Credential Redaction Workbench** | **Audit Log Inspector** |
+| [![Credential Redaction: live outbound masking and response restoration](docs/screenshots/moxia/redact-en.jpg)](docs/screenshots/moxia/redact-en.jpg) | [![Audit Logs: protocol badges, TTFT, TPS and cache-hit tracking](docs/screenshots/moxia/logs-en.jpg)](docs/screenshots/moxia/logs-en.jpg) |
+| **Model Pricing** | **Multi-User & Monthly Quotas** |
+| [![Model Pricing: models.dev sync with manual override priority](docs/screenshots/moxia/models-en.jpg)](docs/screenshots/moxia/models-en.jpg) | [![Multi-User Management: monthly limits, default plans and client IPs](docs/screenshots/moxia/users-zh.jpg)](docs/screenshots/moxia/users-zh.jpg) |
+
+<details>
+<summary>📱 Mobile Responsive Console (6 PWA Views)</summary>
+
+<div align="center">
+<table>
+  <tr>
+    <td align="center"><b>Dashboard</b></td>
+    <td align="center"><b>Channels</b></td>
+    <td align="center"><b>Plans</b></td>
+    <td align="center"><b>Pricing</b></td>
+    <td align="center"><b>Logs</b></td>
+    <td align="center"><b>Settings</b></td>
+  </tr>
+  <tr>
+    <td><img src="web/public/screenshot/mobile-home.png" alt="Mobile Dashboard" width="140"></td>
+    <td><img src="web/public/screenshot/mobile-channel.png" alt="Mobile Channels" width="140"></td>
+    <td><img src="web/public/screenshot/mobile-group.png" alt="Mobile Access Plans" width="140"></td>
+    <td><img src="web/public/screenshot/mobile-price.png" alt="Mobile Pricing" width="140"></td>
+    <td><img src="web/public/screenshot/mobile-log.png" alt="Mobile Logs" width="140"></td>
+    <td><img src="web/public/screenshot/mobile-setting.png" alt="Mobile Settings" width="140"></td>
+  </tr>
+</table>
+</div>
+
+</details>
+
+---
+
+<a id="capabilities"></a>
+
+## ✨ Capabilities
+
+| Area | What Moxia Delivers |
+| --- | --- |
+| **CLI Outbound Fidelity** | Reconstructs Claude CLI & Codex CLI outbound request morphology (`User-Agent`, canonical `anthropic-beta` ordering, metadata, tools) out of the box; toggle per channel via `cloak.mode` |
+| **Cross-Protocol & Multimodal** | Converts cleanly across OpenAI Chat, Responses, Anthropic Messages, and Gemini; supports images, PDFs/documents, audio, thinking budgets (`reasoning_content` / `thinkingBudget`), and image generation |
+| **Invisible Outbound, Auditable Within** | Scrubs sensitive tokens/PII on outbound text & tool calls before forwarding and restores them cleanly on return, while recording full internal request/response/outbound bodies under strict role separation |
+| **Capacity-Aware Scheduling** | Health-tiered + capacity-scored routing with round-robin baseline, 3-state circuit breaker, multi-key hedging race mode, automatic backoff rescue, and Responses-to-Chat compatibility fallback |
+| **Cache Stability Engine** | Atomic snapshot swaps (`ReplaceAll`), sharded stats updates, deterministic `octo_pc_*` prompt cache keys, multi-vendor cache-hit accounting, and `/api/v1/stats/cache-diagnostics` |
+| **Plans & Multi-User Governance** | Real multi-user accounts, monthly card quotas, redemption/invite codes, access-plan route matrices & multipliers, 4-layer prompt overrides, and New API active-user migration |
+
+### Protocols & Inbound Endpoints
+
+| Protocol Family | Supported Inbound Routes |
+| --- | --- |
+| **OpenAI Chat / Responses** | `POST /v1/chat/completions`, `POST /v1/responses`, `POST /v1/responses/compact` |
+| **Anthropic Messages** | `POST /v1/messages`, `POST /v1/messages/count_tokens` |
+| **Gemini Native** | `POST /v1beta/models/{model}:generateContent`, `POST /v1beta/models/{model}:streamGenerateContent`, `GET /v1beta/models` |
+| **Images** | `POST /v1/images/generations`, `/v1/images/edits`, `/v1/images/variations` |
+| **Audio, Embeddings & Rerank** | `/v1/audio/speech`, `/v1/audio/transcriptions`, `/v1/audio/translations`, `POST /v1/embeddings`, `POST /v1/rerank` |
+| **Model Discovery** | `GET /v1/models` |
+
+> For deep-dive notes on protocol normalization, Codex compatibility paths, and prompt/cache behavior, see [README_FUTURE.md](./README_FUTURE.md).
+
+---
+
+<a id="quick-start"></a>
 
 ## 🚀 Quick Start
 
-### 🐳 Docker
+### 🐳 Run with Docker / Docker Compose
 
-For the image maintained at `zhizhishu/moxia`, use GHCR and map host port `5050` to the app's internal `8080`:
+Pull the official multi-arch image `ghcr.io/zhizhishu/moxia:future` (`linux/amd64`, `linux/arm64`) and map host port `5050` to container port `8080`:
 
 ```bash
-mkdir -p /root/moxia
-cd /root/moxia
+docker run -d --name moxia --restart unless-stopped \
+  -p 5050:8080 \
+  -e TZ=Asia/Shanghai \
+  -v "$(pwd)/data:/app/data" \
+  ghcr.io/zhizhishu/moxia:future
+```
+
+Or deploy via Docker Compose:
+
+```bash
+mkdir -p /root/moxia && cd /root/moxia
 cat > docker-compose.yml <<'EOF'
 services:
   moxia:
@@ -51,363 +183,160 @@ services:
     volumes:
       - ./data:/app/data
 EOF
-docker compose pull
-docker compose up -d
+docker compose pull && docker compose up -d
 ```
 
-Open `http://SERVER_IP:5050`.
-
-Run directly:
-
-```bash
-docker run -d --name moxia -v /path/to/data:/app/data -p 8080:8080 ghcr.io/zhizhishu/moxia:future
-```
-
-Or use docker compose:
-
-```bash
-wget https://raw.githubusercontent.com/zhizhishu/moxia/refs/heads/future/docker-compose.yml
-docker compose up -d
-```
-
-
-### 📦 Download from Release
-
-Download the binary for your platform from [Releases](https://github.com/zhizhishu/moxia/releases), then run:
-
-```bash
-./octopus start
-```
-
-### 🛠️ Build from Source
-
-Toolchain versions, the frontend/backend build order, tests and generated-artifact rules live in **[docs/development.md](docs/development.md)**.
-
-In short:
-
-- Two build chains: the Next.js app in `web/` exports static assets, and the Go binary embeds them from `static/out`. Build the frontend first — `go build` / `go test` fail if the embedded directory has no content yet.
-- The Go version follows `go.mod`; the Node.js version follows CI (24); pnpm dependencies are pinned by `web/pnpm-lock.yaml`.
-- Start the service with `go run main.go start` (default `http://localhost:8080`). For frontend work, run the dev server in `web/` against a locally running backend.
-
-### 🔐 Default Credentials
-
-After first launch, visit http://localhost:8080 and log in to the management panel with:
+Open `http://SERVER_IP:5050` and sign in with the default administrator credentials — **change the password immediately after your first login**:
 
 - **Username**: `admin`
 - **Password**: `admin`
 
-> ⚠️ **Security Notice**: Please change the default password immediately after first login.
+### ⚡ Send Your First Request
 
-### 📝 Configuration File
+After creating an upstream **Channel** and issuing a key under **API Keys**, verify access over any supported protocol:
 
-The configuration file is located at `data/config.json` by default and is automatically generated on first startup.
+```bash
+# 1. List models permitted for this API key
+curl --fail-with-body http://127.0.0.1:5050/v1/models \
+  -H "Authorization: Bearer ${MOXIA_API_KEY}"
 
-**Complete Configuration Example:**
-
-```json
-{
-  "server": {
-    "host": "0.0.0.0",
-    "port": 8080
-  },
-  "database": {
-    "type": "sqlite",
-    "path": "data/data.db"
-  },
-  "log": {
-    "level": "info"
-  }
-}
+# 2. Call the OpenAI Responses endpoint
+curl --fail-with-body http://127.0.0.1:5050/v1/responses \
+  -H "Authorization: Bearer ${MOXIA_API_KEY}" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"gpt-5.4","input":"Hello from Moxia!"}'
 ```
 
-**Configuration Options:**
+<details>
+<summary>🔌 Client Integration Snippets (OpenAI Python SDK / Claude Code / Codex CLI)</summary>
 
-| Option | Description | Default |
-|--------|-------------|---------|
-| `server.host` | Listen address | `0.0.0.0` |
-| `server.port` | Server port | `8080` |
-| `database.type` | Database type | `sqlite` |
-| `database.path` | Database connection string | `data/data.db` |
-| `log.level` | Log level | `info` |
-
-**Database Configuration:**
-
-Three database types are supported:
-
-| Type | `database.type` | `database.path` Format |
-|------|-----------------|-----------------------|
-| SQLite | `sqlite` | `data/data.db` |
-| MySQL | `mysql` | `user:password@tcp(host:port)/dbname` |
-| PostgreSQL | `postgres` | `postgresql://user:password@host:port/dbname?sslmode=disable` |
-
-**MySQL Configuration Example:**
-
-```json
-{
-  "database": {
-    "type": "mysql",
-    "path": "root:password@tcp(127.0.0.1:3306)/octopus"
-  }
-}
-```
-
-**PostgreSQL Configuration Example:**
-
-```json
-{
-  "database": {
-    "type": "postgres",
-    "path": "postgresql://user:password@localhost:5432/octopus?sslmode=disable"
-  }
-}
-```
-
-> 💡 **Tip**: MySQL and PostgreSQL require manual database creation. The application will automatically create the table structure.
-
-### 🌐 Environment Variables
-
-All configuration options can be overridden via environment variables using the format `OCTOPUS_` + configuration path (joined with `_`):
-
-| Environment Variable | Configuration Option |
-|---------------------|---------------------|
-| `OCTOPUS_SERVER_PORT` | `server.port` |
-| `OCTOPUS_SERVER_HOST` | `server.host` |
-| `OCTOPUS_DATABASE_TYPE` | `database.type` |
-| `OCTOPUS_DATABASE_PATH` | `database.path` |
-| `OCTOPUS_LOG_LEVEL` | `log.level` |
-| `OCTOPUS_GITHUB_PAT` | For rate limiting when getting the latest version (optional) |
-| `OCTOPUS_RELAY_MAX_SSE_EVENT_SIZE` | Maximum SSE event size (optional) |
-| `OCTOPUS_IMAGES_BODY_MEMORY_THRESHOLD_MB` | Images request body in-memory threshold. If exceeded, it will be spooled to a temporary file (optional, default 16) |
-| `OCTOPUS_IMAGES_BODY_MAX_MB` | Images request body maximum size. Requests above this limit are rejected (optional, default 256) |
-| `OCTOPUS_IMAGES_BODY_TMP_DIR` | Images request body temporary directory (optional, default `./cache`) |
-| `OCTOPUS_IMAGES_BODY_TMP_CLEANUP_HOURS` | Startup cleanup threshold for temporary files (optional, default 24) |
-
-## 📸 Screenshots
-
-### 🖥️ Desktop
-
-<div align="center">
-<table>
-<tr>
-<td align="center"><b>Dashboard</b></td>
-<td align="center"><b>Channel Management</b></td>
-<td align="center"><b>Group Management</b></td>
-</tr>
-<tr>
-<td><img src="web/public/screenshot/desktop-home.png" alt="Dashboard" width="400"></td>
-<td><img src="web/public/screenshot/desktop-channel.png" alt="Channel" width="400"></td>
-<td><img src="web/public/screenshot/desktop-group.png" alt="Group" width="400"></td>
-</tr>
-<tr>
-<td align="center"><b>Price Management</b></td>
-<td align="center"><b>Logs</b></td>
-<td align="center"><b>Settings</b></td>
-</tr>
-<tr>
-<td><img src="web/public/screenshot/desktop-price.png" alt="Price Management" width="400"></td>
-<td><img src="web/public/screenshot/desktop-log.png" alt="Logs" width="400"></td>
-<td><img src="web/public/screenshot/desktop-setting.png" alt="Settings" width="400"></td>
-</tr>
-</table>
-</div>
-
-### 📱 Mobile
-
-<div align="center">
-<table>
-<tr>
-<td align="center"><b>Home</b></td>
-<td align="center"><b>Channel</b></td>
-<td align="center"><b>Group</b></td>
-<td align="center"><b>Price</b></td>
-<td align="center"><b>Logs</b></td>
-<td align="center"><b>Settings</b></td>
-</tr>
-<tr>
-<td><img src="web/public/screenshot/mobile-home.png" alt="Mobile Home" width="140"></td>
-<td><img src="web/public/screenshot/mobile-channel.png" alt="Mobile Channel" width="140"></td>
-<td><img src="web/public/screenshot/mobile-group.png" alt="Mobile Group" width="140"></td>
-<td><img src="web/public/screenshot/mobile-price.png" alt="Mobile Price" width="140"></td>
-<td><img src="web/public/screenshot/mobile-log.png" alt="Mobile Logs" width="140"></td>
-<td><img src="web/public/screenshot/mobile-setting.png" alt="Mobile Settings" width="140"></td>
-</tr>
-</table>
-</div>
-
-
-## 📖 Documentation
-
-- [Architecture overview](docs/architecture-overview.md) — responsibilities, main entry points, boundaries
-- [Development](docs/development.md) — toolchain, build order, tests, generated artifacts
-
-### 📡 Channel Management
-
-Channels are the basic configuration units for connecting to LLM providers.
-
-**Base URL Guide:**
-
-The program automatically appends API paths based on channel type. You only need to provide the base URL:
-
-| Channel Type | Auto-appended Path | Base URL | Full Request URL Example |
-|--------------|-------------------|----------|--------------------------|
-| OpenAI Chat | `/chat/completions` | `https://api.openai.com/v1` | `https://api.openai.com/v1/chat/completions` |
-| OpenAI Responses | `/responses` | `https://api.openai.com/v1` | `https://api.openai.com/v1/responses` |
-| OpenAI Images | `/images/generations`, `/images/edits`, `/images/variations` | `https://api.openai.com/v1` | `https://api.openai.com/v1/images/generations` |
-| OpenAI Raw Compatible | `/completions`, `/edits`, `/responses/compact`, `/audio/*`, `/moderations`, `/rerank` | `https://api.openai.com/v1` | `https://api.openai.com/v1/audio/speech` |
-| Anthropic | `/messages` | `https://api.anthropic.com/v1` | `https://api.anthropic.com/v1/messages` |
-| Gemini | `/models/:model:generateContent` | `https://generativelanguage.googleapis.com/v1beta` | `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent` |
-
-> 💡 **Tip**: No need to include specific API endpoint paths in the Base URL - the program handles this automatically.
-
-**Channel Operations & Advanced Routing:**
-
-- **Quick Actions & Local Search**: Card and dialog top bars provide quick edit, clone, and delete actions; supports local fuzzy search on channel list (for security reasons, Key secrets are not searched).
-- **Multi-Key Concurrent Racing**:
-  - Disabled by default. When enabled, octopus races 2 to 5 enabled keys concurrently or with hedged delay within the same channel.
-  - Supports configurable hedge delay; the first valid response wins and is returned downstream immediately, while trailing/failed requests are cancelled automatically.
-  - Image/video generations do not participate in racing; racing may generate small amounts of extra upstream token/request consumption.
-  - **Note**: Multi-key racing and "disable circuit breaker & cooldown" are two independent features.
-- **Log Interceptions & Automatic Rescue**:
-  - When upstream temporary failures cause a request to be suspended/intercepted, the machine automatically performs multi-round backoff rescue following the access plan (round-robin / fill-first), automatically reloading latest channel & key configs, exponential backoff, and keeping downstream connections alive.
-  - Manual intervention on the dashboard ("Retry with selected channel") acts as an immediate override rather than a mandatory manual step.
-
----
-
-### 📁 Group Management
-
-Groups aggregate multiple channels into a unified external model name.
-
-**Core Concepts:**
-
-- **Group name** is the model name exposed by the program
-- When calling the API, set the `model` parameter to the group name
-
-**Load Balancing Modes:**
-
-| Mode | Description |
-|------|-------------|
-| 🔀 **Spread** | Capacity-aware load-balancing across same-priority channels (priority stays a hard boundary) |
-| 🛡️ **Fill First** | Concentrates traffic on the top healthy channel for best upstream prompt-cache hits; sinks to the next only on trip / cooldown / rate-limit |
-
-> 💡 **Example**: Create a group named `gpt-4o`, add multiple providers' GPT-4o channels to it, then access all channels via a unified `model: gpt-4o`.
-
----
-
-### 💰 Price Management
-
-Manage model pricing information in the system.
-
-**Data Sources:**
-
-- The system periodically syncs model pricing data from [models.dev](https://github.com/sst/models.dev)
-- When creating a channel, if the channel contains models not in models.dev, the system automatically creates pricing information for those models on this page, so this page displays models that haven't had their prices fetched from upstream, allowing users to set prices manually
-- Manual creation of models that exist in models.dev is also supported for custom pricing
-
-**Price Priority:**
-
-| Priority | Source | Description |
-|:--------:|--------|-------------|
-| 🥇 High | This Page | Prices set by user in price management page |
-| 🥈 Low | models.dev | Auto-synced default prices |
-
-> 💡 **Tip**: To override a model's default price, simply set a custom price for it in the price management page.
-
----
-
-### 📋 Request Logs
-
-The system provides comprehensive request auditing and debugging capabilities:
-
-- **Fuzzy Search**: Multi-field search across usernames, API Key names, requested models, actual upstream models, channel names, endpoint names, request paths, session keys, error messages, and error status codes; purely numeric input additionally performs exact match on log ID or channel ID.
-- **Multi-Dimensional Filters**: Filter requests by inbound endpoint protocol (Chat / Responses / Messages / Gemini, etc.), provider family (OpenAI / Anthropic / Gemini / DeepSeek, etc.), and specific model names.
-- **Rescue State & Detail Audit**:
-  - For requests suspended due to temporary upstream failures, the log interface indicates machine auto-rescue progress (round count, backoff countdown) and allows administrators to click "Retry with selected channel" to immediately override the rescue strategy.
-  - Administrators can inspect full request/response bodies, channel attempt hops, token metrics, billing cost snapshots, and latency metrics.
-
----
-
-### ⚙️ Settings
-
-Global system configuration.
-
-**Statistics Save Interval (minutes):**
-
-Since the program handles numerous statistics, writing to the database on every request would impact read/write performance. The program uses this strategy:
-
-- Statistics are first stored in **memory**
-- Periodically **batch-written** to the database at the configured interval
-
-> ⚠️ **Important**: When exiting the program, use proper shutdown methods (like `Ctrl+C` or sending `SIGTERM` signal) to ensure in-memory statistics are correctly written to the database. **Do NOT use `kill -9` or other forced termination methods**, as this may result in statistics data loss.
-
----
-
-## 🔌 Client Integration
-
-### OpenAI SDK
+#### OpenAI Python SDK
 
 ```python
-from openai import OpenAI
 import os
+from openai import OpenAI
 
-client = OpenAI(   
-    base_url="http://127.0.0.1:8080/v1",   
-    api_key="<secret>", 
+client = OpenAI(
+    base_url="http://127.0.0.1:5050/v1",
+    api_key=os.environ["MOXIA_API_KEY"],
 )
-completion = client.chat.completions.create(
-    model="octopus-openai",  # Use the correct group name
-    messages = [
-        {"role": "user", "content": "Hello"},
-    ],
+
+resp = client.chat.completions.create(
+    model="gpt-5.4",
+    messages=[{"role": "user", "content": "Hello from Moxia!"}],
 )
-print(completion.choices[0].message.content)
+print(resp.choices[0].message.content)
 ```
 
-### Claude Code
-
-Edit `~/.claude/settings.json`
+#### Claude Code (`~/.claude/settings.json`)
 
 ```json
 {
   "env": {
-    "ANTHROPIC_BASE_URL": "http://127.0.0.1:8080",
-    "ANTHROPIC_AUTH_TOKEN": "<secret>",
+    "ANTHROPIC_BASE_URL": "http://127.0.0.1:5050",
+    "ANTHROPIC_AUTH_TOKEN": "<YOUR_MOXIA_API_KEY>",
     "API_TIMEOUT_MS": "3000000",
     "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
-    "ANTHROPIC_MODEL": "octopus-sonnet-4-5",
-    "ANTHROPIC_SMALL_FAST_MODEL": "octopus-haiku-4-5",
-    "ANTHROPIC_DEFAULT_SONNET_MODEL": "octopus-sonnet-4-5",
-    "ANTHROPIC_DEFAULT_OPUS_MODEL": "octopus-sonnet-4-5",
-    "ANTHROPIC_DEFAULT_HAIKU_MODEL": "octopus-haiku-4-5"
+    "ANTHROPIC_MODEL": "claude-sonnet-4-6",
+    "ANTHROPIC_SMALL_FAST_MODEL": "claude-haiku-4-5"
   }
 }
 ```
 
-### Codex
-
-Edit `~/.codex/config.toml`
+#### Codex CLI (`~/.codex/config.toml` & `~/.codex/auth.json`)
 
 ```toml
-model = "octopus-codex" # Use the correct group name
+model = "gpt-5.4"
+model_provider = "moxia"
 
-model_provider = "octopus"
-
-[model_providers.octopus]
-name = "octopus"
-base_url = "http://127.0.0.1:8080/v1"
+[model_providers.moxia]
+name = "moxia"
+base_url = "http://127.0.0.1:5050/v1"
 ```
-
-Edit `~/.codex/auth.json`
 
 ```json
 {
-  "OPENAI_API_KEY": "<secret>"
+  "OPENAI_API_KEY": "<YOUR_MOXIA_API_KEY>"
 }
 ```
 
+</details>
+
 ---
 
-## 🤝 Acknowledgments
+<a id="deployment"></a>
 
-- 🙏 [looplj/axonhub](https://github.com/looplj/axonhub) - The LLM API adaptation module in this project is directly derived from this repository
-- 📊 [sst/models.dev](https://github.com/sst/models.dev) - AI model database providing model pricing data
+## 🛠️ Deployment & Operations
 
+### Storage, Containers & Configuration
+
+| Aspect | Supported Options |
+| --- | --- |
+| **Container Tags** | `ghcr.io/zhizhishu/moxia:future` (Debian, recommended), `ghcr.io/zhizhishu/moxia:future-alpine` (minimal) |
+| **Architectures** | `linux/amd64`, `linux/arm64` |
+| **Database Backends** | SQLite (default `data/data.db`), MySQL (`user:password@tcp(host:port)/dbname`), PostgreSQL (`postgresql://user:password@host:port/dbname?sslmode=disable`) |
+| **Configuration File** | Auto-generated on first boot at `data/config.json`; any field can be overridden via environment variables |
+
+> [!NOTE]
+> **Zero-Migration Drop-In Compatibility**: To guarantee seamless upgrades for existing deployments, scripts, and downstream clients, Moxia intentionally preserves the `OCTOPUS_*` environment variable prefix, `sk-octopus-` API key prefix, and `X-Octopus-Plan` / `X-Octopus-Group` routing headers.
+
+| Environment Variable | Default / Example | Description |
+| --- | --- | --- |
+| `OCTOPUS_SERVER_PORT` | `8080` | HTTP server port |
+| `OCTOPUS_SERVER_HOST` | `0.0.0.0` | HTTP bind host |
+| `OCTOPUS_DATABASE_TYPE` | `sqlite` | Database backend (`sqlite`, `mysql`, `postgres`) |
+| `OCTOPUS_DATABASE_PATH` | `data/data.db` | SQLite path or MySQL / PostgreSQL DSN |
+| `OCTOPUS_LOG_LEVEL` | `info` | Runtime log verbosity |
+| `OCTOPUS_GITHUB_PAT` | Optional | GitHub token to avoid rate limits during version checks |
+| `OCTOPUS_RELAY_MAX_SSE_EVENT_SIZE` | Optional | Custom maximum SSE event buffer size |
+| `OCTOPUS_IMAGES_BODY_MEMORY_THRESHOLD_MB` | `16` | In-memory threshold before image bodies spool to disk |
+| `OCTOPUS_IMAGES_BODY_MAX_MB` | `256` | Maximum accepted image request body size |
+| `OCTOPUS_IMAGES_BODY_TMP_DIR` | `./cache` | Temporary spool directory for large image payloads |
+| `OCTOPUS_IMAGES_BODY_TMP_CLEANUP_HOURS` | `24` | Age threshold for startup temp file cleanup |
+
+### Graceful Shutdown & Upgrades
+
+- Runtime counters and circuit-breaker checkpoints are buffered in memory and flushed periodically. Always stop Moxia gracefully (`docker compose restart`, `Ctrl+C`, or `SIGTERM`) — **never `kill -9`** — so buffered metrics flush cleanly to disk.
+- Back up your mounted `data/` directory before pulling a new `:future` image. For MySQL/PostgreSQL, create the empty target database first; schema migrations run automatically on startup.
+
+---
+
+<a id="development"></a>
+
+## 💻 Development & Documentation
+
+Moxia builds as a single Go binary embedding exported static assets from `web/` into `static/out`.
+
+| Path / Doc | Responsibility |
+| --- | --- |
+| `cmd/` | CLI entrypoint, startup wiring, and LIFO graceful shutdown |
+| `internal/server/` | HTTP router registration, auth/rate-limit middleware, and admin handlers |
+| `internal/relay/`, `internal/transformer/` | Protected data plane: protocol conversion, CLI morphology, scheduling, streaming |
+| `internal/admin/`, `internal/op/` | Admin use cases, database transactions, and sharded cache |
+| `web/` | Next.js + Tailwind CSS management console source (exports to `static/out`) |
+| [Architecture Overview](./docs/architecture-overview.md) | Modular monolith boundaries and dependency rules |
+| [Development Guide](./docs/development.md) | Toolchain versions, build order, test suites, and generated artifacts |
+| [Project Map](./PROJECT_MAP.md) | Generated static entrypoint & route index |
+| [Technical Deep-Dive](./README_FUTURE.md) | Detailed notes on CLI fidelity, caching, access plans, and migrations |
+
+---
+
+## 🙏 Acknowledgements & License
+
+- 🙏 [looplj/axonhub](https://github.com/looplj/axonhub) — Core LLM API adaptation modules originated from this repository
+- 📊 [sst/models.dev](https://github.com/sst/models.dev) — Open model catalog and baseline pricing feed
+- 🎨 [Cosy](https://github.com/bestruirui/Cosy) — Inspired early personal-gateway UI ergonomics
+
+Licensed under the [MIT License](./LICENSE).
+
+---
+
+<div align="center">
+
+### 🖋️ Moxia（墨匣）
+
+**Invisible Outbound Fidelity. Full Internal Auditability.**
+
+[Releases](https://github.com/zhizhishu/moxia/releases) • [Issues](https://github.com/zhizhishu/moxia/issues) • [GHCR Registry](https://github.com/zhizhishu/moxia/pkgs/container/moxia)
+
+</div>

@@ -12,7 +12,7 @@ import (
 
 var versionCmd = &cobra.Command{
 	Use:   "version",
-	Short: "Show current version of " + conf.APP_NAME,
+	Short: "Show current version of " + conf.BRAND_NAME,
 	Run: func(cmd *cobra.Command, args []string) {
 		goVersion := fmt.Sprintf("%s %s/%s", runtime.Version(), runtime.GOOS, runtime.GOARCH)
 		// Identity only: version / commit / build time / platform. The build's author and

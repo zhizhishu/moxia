@@ -1,6 +1,6 @@
 services:
-  octopus:
-    image: ghcr.io/zhizhishu/octopus:future
+  moxia:
+    image: ghcr.io/zhizhishu/moxia:future
     # `:future` is a moving tag; without this, `docker compose up -d` reuses the
     # locally cached image and silently runs stale code even after a new image is
     # pushed to GHCR. `always` forces a pull on every up so a redeploy is the latest.
@@ -9,5 +9,5 @@ services:
       - '5050:8080'
     volumes:
       - './data:/app/data'
-    container_name: octopus
+    container_name: moxia
     restart: unless-stopped

@@ -11,7 +11,7 @@ trap 'handle_error $? $LINENO' ERR
 # =============================================================================
 
 # Project configuration
-readonly APP_NAME="octopus"
+readonly APP_NAME="moxia"
 readonly MAIN_DIR="./"
 readonly OUTPUT_DIR="build"
 

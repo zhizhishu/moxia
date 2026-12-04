@@ -9,7 +9,7 @@ RUN apt-get update && apt-get install -y ca-certificates tzdata gosu && \
     rm -rf /var/cache/apt/*  && \
     mkdir -p /app
 
-COPY build/docker/${TARGETPLATFORM}/octopus /app/octopus
+COPY build/docker/${TARGETPLATFORM}/moxia /app/moxia
 COPY scripts/dockerfiles/entrypoint.sh /entrypoint.sh
 
 RUN sed -i 's/\r$//' /entrypoint.sh && chmod +x /entrypoint.sh

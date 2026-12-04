@@ -26,7 +26,7 @@ var cfgFile string
 
 var startCmd = &cobra.Command{
 	Use:   "start",
-	Short: "Start " + conf.APP_NAME,
+	Short: "Start " + conf.BRAND_NAME,
 	PreRun: func(cmd *cobra.Command, args []string) {
 		conf.PrintBanner()
 		conf.Load(cfgFile)

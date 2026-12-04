@@ -1,42 +1,177 @@
 <div align="center">
 
-<img src="web/public/logo.svg" alt="Moxia Logo" width="120" height="120">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="web/public/logo-dark.svg">
+  <img src="web/public/logo.svg" alt="Moxia Logo" width="120" height="120">
+</picture>
 
-### Moxia（墨匣）
+# Moxia（墨匣）
 
-**为个人打造的简单、美观、优雅的 LLM API 聚合与负载均衡服务**
+**面向个人与小团队的 LLM 协议路由与内容审计网关 — 对外隐形保真，对内全量可审**
 
-简体中文 | [English](README.md)
+<p align="center">
+  <strong>简体中文</strong> |
+  <a href="./README.md">English</a> |
+  <a href="./README_FUTURE.md">演进与技术细节</a>
+</p>
+
+<p align="center">
+  <a href="./LICENSE">
+    <img src="https://img.shields.io/github/license/zhizhishu/moxia?color=brightgreen" alt="License">
+  </a><!--
+  --><a href="https://github.com/zhizhishu/moxia/actions/workflows/future-build.yml">
+    <img src="https://github.com/zhizhishu/moxia/actions/workflows/future-build.yml/badge.svg?branch=future" alt="CI Build">
+  </a><!--
+  --><a href="https://github.com/zhizhishu/moxia/pkgs/container/moxia">
+    <img src="https://img.shields.io/badge/GHCR-ghcr.io%2Fzhizhishu%2Fmoxia-blue?logo=docker" alt="GHCR Image">
+  </a><!--
+  --><img src="https://img.shields.io/badge/platform-linux%2Famd64%20%7C%20linux%2Farm64-lightgrey" alt="Platforms"><!--
+  --><img src="https://img.shields.io/badge/stack-Go%20%2B%20Next.js-181A18" alt="Stack">
+</p>
+
+<p align="center">
+  <a href="#demos">演示动图</a> •
+  <a href="#screenshots">界面截图</a> •
+  <a href="#capabilities">核心能力</a> •
+  <a href="#quick-start">快速开始</a> •
+  <a href="#deployment">部署运维</a> •
+  <a href="#development">开发与文档</a>
+</p>
 
 </div>
 
-> 说明：`zhizhishu/moxia`（**Moxia / 墨匣**）是个人向 LLM 网关。主打 **claude-code / Codex CLI 形态保真**（出站请求重建成真实 CLI 形态，部署即生效）、**容量感知调度**（健康分层 + 容量评分 + 三态熔断）、**全 provider 互转**（OpenAI / Anthropic / Gemini / DeepSeek / GLM 智谱）、**多模态贯通**（图片 / 文档·PDF / 音频 / 图像生成）、**推理思考透传**（claude `max` 档 / Gemini thinkingBudget / DeepSeek `reasoning_content` / GLM `thinking`）、**IDE 工具兼容**（`count_tokens` / computer-use 内置工具 / Cursor·Cline·Continue·Claude Code）；并保留缓存稳定性修复、自动模型分组、真实多用户管理、月卡/兑换码、New API 活跃用户迁移、方案组模型映射、四层提示词管理、独立 API Key、模型单测/并发和 GHCR 公开镜像发布。详见 [README_FUTURE.md](README_FUTURE.md)。
+---
 
+## 📝 项目说明
 
-## ✨ 特性
+**Moxia（墨匣）** 是面向个人开发者与小范围团队的自托管 LLM 协议路由与内容审计网关。对下游客户端，它暴露 OpenAI Chat、OpenAI Responses、Anthropic Messages 与 Gemini 四套标准原生入口，让 IDE、CLI 与各类 SDK 无需修改代码即可统一接入、按方案组隔离权限并精确计费。
 
-- 🔀 **多渠道聚合** - 支持接入多个 LLM 供应商渠道，统一管理
-- 🔑 **多Key支持** - 单渠道支持配置多 Key
-- ⚡ **智能优选** - 单渠道多端点，智能选择延迟最小的端点请求
-- ⚖️ **负载均衡** - 自动分配请求，确保服务稳定高效
-- 🔄 **协议互转** - 支持 OpenAI Chat / OpenAI Responses / Anthropic Messages / Gemini generateContent API 格式互相转换
-- 💰 **价格同步** - 自动更新模型价格
-- 🔃 **模型同步** - 自动与渠道同步可用模型列表，省心省力
-- 📊 **数据统计** - 全面的请求统计、Token 消耗、费用追踪
-- 🎨 **优雅界面** - 简洁美观的 Web 管理面板
-- 🗄️ **多数据库支持** - 支持 SQLite、MySQL、PostgreSQL
-- 🧭 **增强管理** - 提供独立 API Key 和提示词管理页面、API Key 用法引导、端点权限、New API 活跃用户迁移与异步 Job 迁移页、请求模型路由/计费、缓存率统计
+对上游供应商，Moxia 践行 **「外隐内审」** 架构设计：**对外隐形保真**——自动将出站请求重建为可信的 Claude CLI / Codex CLI 形态，并在转发前按规则将敏感凭据（高熵密钥、手机号、邮箱、身份证等）置换成可控占位符、收到回复后透明还原；**对内全量可审**——网关本地保留完整的请求/响应原文、真实出站脱敏请求体、Token 与缓存命中明细以及多用户调用轨迹，兼顾安全合规与问题排障。
 
+> [!IMPORTANT]
+> - 本项目采用 [MIT 许可证](./LICENSE)，仅面向合法授权的 AI API 网关汇聚、个人及内部团队鉴权、多模型调度、用量核算、日志审计与私有化部署场景。
+> - 部署者须确保所使用的上游 API Key、账号与模型接入权限均来自合法授权渠道，并严格遵守各上游服务条款。
+
+<!-- -->
+
+> [!WARNING]
+> 若将本网关部署于多人协作或对外服务环境，请妥善保管管理员凭据与上游密钥，并在上线前修改默认 `admin` 密码，结合合规要求配置访问控制与日志留存策略。
+
+---
+
+<a id="demos"></a>
+
+## 🎬 演示动图
+
+以下动图录制于本地 Docker 回环演示环境，直观展示控制台全貌与「外隐内审」闭环流程。
+
+<div align="center">
+<table>
+  <tr>
+    <td align="center" width="50%"><b>控制台全景巡览</b></td>
+    <td align="center" width="50%"><b>外隐内审：凭据脱敏与审计日志闭环</b></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/moxia/moxia-tour-zh.gif" alt="Moxia 控制台全景巡览" width="480"></td>
+    <td><img src="docs/screenshots/moxia/moxia-redact-log-zh.gif" alt="Moxia 凭据脱敏与日志审计闭环" width="480"></td>
+  </tr>
+</table>
+</div>
+
+---
+
+<a id="screenshots"></a>
+
+## 📸 界面截图
+
+以下账号、渠道、用量、价格和日志均为演示环境本地回环与模拟数据。点击图片可查看原图。
+
+| 仪表盘（浅色） | 仪表盘（暗色） |
+| --- | --- |
+| [![仪表盘浅色：请求量、费用、缓存命中率与用户排行](docs/screenshots/moxia/dashboard-zh.jpg)](docs/screenshots/moxia/dashboard-zh.jpg) | [![仪表盘暗色：深色主题与自适应墨匣标识](docs/screenshots/moxia/dashboard-dark-zh.jpg)](docs/screenshots/moxia/dashboard-dark-zh.jpg) |
+| **渠道管理** | **方案与路由矩阵** |
+| [![渠道管理：多供应商聚合、并发与成本统计](docs/screenshots/moxia/channels-zh.jpg)](docs/screenshots/moxia/channels-zh.jpg) | [![方案与路由矩阵：可视化模型映射与故障转移路由](docs/screenshots/moxia/access-plan-zh.jpg)](docs/screenshots/moxia/access-plan-zh.jpg) |
+| **凭据脱敏测试台** | **审计日志中心** |
+| [![凭据脱敏：出站占位符替换与回包还原实测](docs/screenshots/moxia/redact-zh.jpg)](docs/screenshots/moxia/redact-zh.jpg) | [![审计日志：多协议标注、首字延迟、TPS 与缓存命中追踪](docs/screenshots/moxia/logs-zh.jpg)](docs/screenshots/moxia/logs-zh.jpg) |
+| **模型价格** | **多用户与月卡** |
+| [![模型价格：models.dev 价库与手动单价优先级](docs/screenshots/moxia/models-zh.jpg)](docs/screenshots/moxia/models-zh.jpg) | [![多用户与月卡：配额进度、主档方案与审计 IP](docs/screenshots/moxia/users-zh.jpg)](docs/screenshots/moxia/users-zh.jpg) |
+
+<details>
+<summary>📱 移动端响应式界面（点击展开 6 张 PWA 窄屏截图）</summary>
+
+<div align="center">
+<table>
+  <tr>
+    <td align="center"><b>仪表盘</b></td>
+    <td align="center"><b>渠道</b></td>
+    <td align="center"><b>方案</b></td>
+    <td align="center"><b>价格</b></td>
+    <td align="center"><b>日志</b></td>
+    <td align="center"><b>设置</b></td>
+  </tr>
+  <tr>
+    <td><img src="web/public/screenshot/mobile-home.png" alt="移动端仪表盘" width="140"></td>
+    <td><img src="web/public/screenshot/mobile-channel.png" alt="移动端渠道" width="140"></td>
+    <td><img src="web/public/screenshot/mobile-group.png" alt="移动端方案" width="140"></td>
+    <td><img src="web/public/screenshot/mobile-price.png" alt="移动端价格" width="140"></td>
+    <td><img src="web/public/screenshot/mobile-log.png" alt="移动端日志" width="140"></td>
+    <td><img src="web/public/screenshot/mobile-setting.png" alt="移动端设置" width="140"></td>
+  </tr>
+</table>
+</div>
+
+</details>
+
+---
+
+<a id="capabilities"></a>
+
+## ✨ 核心能力
+
+| 方向 | Moxia 能为你做什么 |
+| --- | --- |
+| **出站形态保真** | 内置 Claude CLI / Codex CLI 请求形态重构与规范 `anthropic-beta` / metadata 装配，部署即生效；支持按渠道 `cloak.mode` 控制 |
+| **四协议互转与多模态** | 统一互转 OpenAI Chat、Responses、Anthropic Messages 与 Gemini；贯通图片、PDF/文档、音频、思考预算（`reasoning_content` / `thinkingBudget`）与生图端点 |
+| **外隐内审安全闭环** | 出站支持 7 类敏感凭据正则占位替换并在响应流还原；对内日志完整记录请求原文、响应正文与真实出站脱敏请求体，并严格区分管理员与普通用户可见范围 |
+| **容量感知调度与自愈** | 同优先级按健康分层 + 容量评分 + 轮转调度，配套三态熔断、多 Key 并发竞速、挂起请求自动退避救援，以及 CPA/CLIProxyAPI Responses-to-Chat 兼容回退 |
+| **缓存稳定性资产** | `ReplaceAll` 快照与原子读改写、分片统计增量落盘、`octo_pc_*` 稳定缓存键生成、多口径缓存命中统计与 `/api/v1/stats/cache-diagnostics` 诊断 |
+| **方案组与多用户治理** | 独立多用户体系、月卡每日限额与兑换码/邀请码、多方案路由矩阵与单模型倍率计费、四层提示词注入，以及 New API 活跃用户在线/离线迁移 |
+
+### 协议与接口
+
+| 接口家族 | 常用入口端点 |
+| --- | --- |
+| **OpenAI Chat / Responses** | `POST /v1/chat/completions`、`POST /v1/responses`、`POST /v1/responses/compact` |
+| **Anthropic Messages** | `POST /v1/messages`、`POST /v1/messages/count_tokens` |
+| **Gemini 原生** | `POST /v1beta/models/{model}:generateContent`、`POST /v1beta/models/{model}:streamGenerateContent`、`GET /v1beta/models` |
+| **图像与多模态任务** | `POST /v1/images/generations`、`/v1/images/edits`、`/v1/images/variations` |
+| **音频、向量与重排** | `/v1/audio/speech`、`/v1/audio/transcriptions`、`/v1/audio/translations`、`POST /v1/embeddings`、`POST /v1/rerank` |
+| **模型列表** | `GET /v1/models` |
+
+> 各端点的参数转换边界、Codex 兼容路径以及推理/缓存增强细则，可进一步参阅 [README_FUTURE.md](./README_FUTURE.md)。
+
+---
+
+<a id="quick-start"></a>
 
 ## 🚀 快速开始
 
-### 🐳 Docker 运行
+### 🐳 Docker 单行启动 / Compose 部署
 
-镜像建议使用 GHCR，并把宿主机 `5050` 映射到应用内部 `8080`：
+推荐拉取公开镜像 `ghcr.io/zhizhishu/moxia:future`（多架构支持 `linux/amd64` 与 `linux/arm64`），并将宿主机 `5050` 端口映射到容器内 `8080`：
 
 ```bash
-mkdir -p /root/moxia
-cd /root/moxia
+docker run -d --name moxia --restart unless-stopped \
+  -p 5050:8080 \
+  -e TZ=Asia/Shanghai \
+  -v "$(pwd)/data:/app/data" \
+  ghcr.io/zhizhishu/moxia:future
+```
+
+或使用 Docker Compose：
+
+```bash
+mkdir -p /root/moxia && cd /root/moxia
 cat > docker-compose.yml <<'EOF'
 services:
   moxia:
@@ -48,367 +183,160 @@ services:
     volumes:
       - ./data:/app/data
 EOF
-docker compose pull
-docker compose up -d
+docker compose pull && docker compose up -d
 ```
 
-访问 `http://服务器IP:5050`。
-
-直接运行
-
-```bash
-docker run -d --name moxia -v /path/to/data:/app/data -p 8080:8080 ghcr.io/zhizhishu/moxia:future
-```
-
-或者使用 docker compose 运行
-
-```bash
-wget https://raw.githubusercontent.com/zhizhishu/moxia/refs/heads/future/docker-compose.yml
-docker compose up -d
-```
-
-
-### 📦 从 Release 下载
-
-从 [Releases](https://github.com/zhizhishu/moxia/releases) 下载对应平台的二进制文件，然后运行：
-
-```bash
-./octopus start
-```
-
-### 🛠️ 源码运行
-
-工具链版本、前后端构建次序、测试与产物规则见 **[docs/development.md](docs/development.md)**。
-
-要点：
-
-- 两条构建链：`web/` 的 Next.js 前端导出静态产物，Go 二进制从 `static/out` 嵌入。必须先构建前端——嵌入目录还没有内容时 `go build` / `go test` 会失败。
-- Go 版本以 `go.mod` 为准，Node.js 版本按 CI（24）；pnpm 依赖由 `web/pnpm-lock.yaml` 锁定。
-- 启动服务：`go run main.go start`（默认 `http://localhost:8080`）。前端开发时在 `web/` 起 dev server，连本地后端即可。
-
-### 🔐 默认账户
-
-首次启动后，访问 http://localhost:8080 使用以下默认账户登录管理面板：
+打开浏览器访问 `http://服务器IP:5050`，使用默认初始管理员账号登录并在**首次登录后立即修改密码**：
 
 - **用户名**：`admin`
 - **密码**：`admin`
 
-> ⚠️ **安全提示**：请在首次登录后立即修改默认密码。
+### ⚡ 发起第一次请求与客户端接入
 
-### 📝 配置文件
+在控制台创建上游 **渠道** 并于 **API Key** 页面签发密钥后，即可按入口协议直连（以下示例使用真实模型名并沿用统一的 `${MOXIA_API_KEY}`）：
 
-配置文件默认位于 `data/config.json`，首次启动时自动生成。
+```bash
+# 1. 查询当前 Key 可访问的模型列表
+curl --fail-with-body http://127.0.0.1:5050/v1/models \
+  -H "Authorization: Bearer ${MOXIA_API_KEY}"
 
-**完整配置示例：**
-
-```json
-{
-  "server": {
-    "host": "0.0.0.0",
-    "port": 8080
-  },
-  "database": {
-    "type": "sqlite",
-    "path": "data/data.db"
-  },
-  "log": {
-    "level": "info"
-  }
-}
+# 2. 通过 OpenAI Responses 入口发起请求
+curl --fail-with-body http://127.0.0.1:5050/v1/responses \
+  -H "Authorization: Bearer ${MOXIA_API_KEY}" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"gpt-5.4","input":"你好，请用一句话介绍 Moxia（墨匣）。"}'
 ```
 
-**配置项说明：**
+<details>
+<summary>🔌 常用客户端配置示例（OpenAI Python SDK / Claude Code / Codex CLI）</summary>
 
-| 配置项 | 说明 | 默认值 |
-|--------|------|--------|
-| `server.host` | 监听地址 | `0.0.0.0` |
-| `server.port` | 服务端口 | `8080` |
-| `database.type` | 数据库类型 | `sqlite` |
-| `database.path` | 数据库连接地址 | `data/data.db` |
-| `log.level` | 日志级别 | `info` |
-
-**数据库配置：**
-
-支持三种数据库：
-
-| 类型 | `database.type` | `database.path` 格式 |
-|------|-----------------|---------------------|
-| SQLite | `sqlite` | `data/data.db` |
-| MySQL | `mysql` | `user:password@tcp(host:port)/dbname` |
-| PostgreSQL | `postgres` | `postgresql://user:password@host:port/dbname?sslmode=disable` |
-
-**MySQL 配置示例：**
-
-```json
-{
-  "database": {
-    "type": "mysql",
-    "path": "root:password@tcp(127.0.0.1:3306)/octopus"
-  }
-}
-```
-
-**PostgreSQL 配置示例：**
-
-```json
-{
-  "database": {
-    "type": "postgres",
-    "path": "postgresql://user:password@localhost:5432/octopus?sslmode=disable"
-  }
-}
-```
-
-> 💡 **提示**：MySQL 和 PostgreSQL 需要先手动创建数据库，程序会自动创建表结构。
-
-**环境变量：**
-
-所有配置项均可通过环境变量覆盖，格式为 `OCTOPUS_` + 配置路径（用 `_` 连接）：
-
-| 环境变量 | 对应配置项 |
-|----------|-----------|
-| `OCTOPUS_SERVER_PORT` | `server.port` |
-| `OCTOPUS_SERVER_HOST` | `server.host` |
-| `OCTOPUS_DATABASE_TYPE` | `database.type` |
-| `OCTOPUS_DATABASE_PATH` | `database.path` |
-| `OCTOPUS_LOG_LEVEL` | `log.level` |
-| `OCTOPUS_GITHUB_PAT` | 用于获取最新版本时的速率限制(可选) |
-| `OCTOPUS_RELAY_MAX_SSE_EVENT_SIZE` | 最大 SSE 事件大小(可选) |
-| `OCTOPUS_IMAGES_BODY_MEMORY_THRESHOLD_MB` | Images 请求体内存缓存阈值，超过阈值会落盘临时文件(可选，默认 16) |
-| `OCTOPUS_IMAGES_BODY_MAX_MB` | Images 请求体最大大小限制，超过限制将拒绝请求(可选，默认 256) |
-| `OCTOPUS_IMAGES_BODY_TMP_DIR` | Images 请求体临时文件目录(可选，默认 `./cache`) |
-| `OCTOPUS_IMAGES_BODY_TMP_CLEANUP_HOURS` | 启动时清理临时文件的时间阈值(可选，默认 24) |
-
-
-## 📸 界面预览
-
-### 🖥️ 桌面端
-
-<div align="center">
-<table>
-<tr>
-<td align="center"><b>首页</b></td>
-<td align="center"><b>渠道</b></td>
-<td align="center"><b>分组</b></td>
-</tr>
-<tr>
-<td><img src="web/public/screenshot/desktop-home.png" alt="首页" width="400"></td>
-<td><img src="web/public/screenshot/desktop-channel.png" alt="渠道" width="400"></td>
-<td><img src="web/public/screenshot/desktop-group.png" alt="分组" width="400"></td>
-</tr>
-<tr>
-<td align="center"><b>价格</b></td>
-<td align="center"><b>日志</b></td>
-<td align="center"><b>设置</b></td>
-</tr>
-<tr>
-<td><img src="web/public/screenshot/desktop-price.png" alt="价格" width="400"></td>
-<td><img src="web/public/screenshot/desktop-log.png" alt="日志" width="400"></td>
-<td><img src="web/public/screenshot/desktop-setting.png" alt="设置" width="400"></td>
-</tr>
-</table>
-</div>
-
-### 📱 移动端
-
-<div align="center">
-<table>
-<tr>
-<td align="center"><b>首页</b></td>
-<td align="center"><b>渠道</b></td>
-<td align="center"><b>分组</b></td>
-<td align="center"><b>价格</b></td>
-<td align="center"><b>日志</b></td>
-<td align="center"><b>设置</b></td>
-</tr>
-<tr>
-<td><img src="web/public/screenshot/mobile-home.png" alt="移动端首页" width="140"></td>
-<td><img src="web/public/screenshot/mobile-channel.png" alt="移动端渠道" width="140"></td>
-<td><img src="web/public/screenshot/mobile-group.png" alt="移动端分组" width="140"></td>
-<td><img src="web/public/screenshot/mobile-price.png" alt="移动端价格" width="140"></td>
-<td><img src="web/public/screenshot/mobile-log.png" alt="移动端日志" width="140"></td>
-<td><img src="web/public/screenshot/mobile-setting.png" alt="移动端设置" width="140"></td>
-</tr>
-</table>
-</div>
-
-
-## 📖 功能说明
-
-- [架构概览](docs/architecture-overview.md) — 能力、分层职责、主要入口与边界
-- [开发与测试](docs/development.md) — 工具链、构建次序、测试、生成产物
-
-### 📡 渠道管理
-
-渠道是连接 LLM 供应商的基础配置单元。
-
-**Base URL 说明：**
-
-程序会根据渠道类型自动补全 API 路径，您只需填写基础 URL 即可：
-
-| 渠道类型 | 自动补全路径 | 填写 URL | 完整请求地址示例 |
-|----------|-------------|----------|-----------------|
-| OpenAI Chat | `/chat/completions` | `https://api.openai.com/v1` | `https://api.openai.com/v1/chat/completions` |
-| OpenAI Responses | `/responses` | `https://api.openai.com/v1` | `https://api.openai.com/v1/responses` |
-| OpenAI Images | `/images/generations`、`/images/edits`、`/images/variations` | `https://api.openai.com/v1` | `https://api.openai.com/v1/images/generations` |
-| OpenAI 原样兼容 | `/completions`、`/edits`、`/responses/compact`、`/audio/*`、`/moderations`、`/rerank` | `https://api.openai.com/v1` | `https://api.openai.com/v1/audio/speech` |
-| Anthropic | `/messages` | `https://api.anthropic.com/v1` | `https://api.anthropic.com/v1/messages` |
-| Gemini | `/models/:model:generateContent` | `https://generativelanguage.googleapis.com/v1beta` | `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent` |
-
-> 💡 **提示**：填写 Base URL 时无需包含具体的 API 端点路径，程序会自动处理。
-
-**渠道操作与高级调度：**
-
-- **便捷操作与本地搜索**：渠道列表卡片与编辑弹窗顶部提供编辑、克隆与删除快捷操作；支持在渠道列表进行本地模糊搜索（基于安全考量，不搜索 Key 明文）。
-- **多 Key 并发竞速**：
-  - 默认**关闭**。开启后，在同渠道内选择 2 至 5 个可用 Key 并发或错峰对冲发起请求。
-  - 支持配置对冲延迟（Hedge Delay）；首个有效响应胜出并立即返回下游，其余落后/失败请求自动取消。
-  - 图像与视频生成请求不参与竞速；竞速可能产生少量额外的上游 Token/调用消耗。
-  - **说明**：多 Key 并发竞速与渠道的「关闭熔断与冷却」为两个独立功能，互不影响。
-- **日志拦截与挂起请求自动救援**：
-  - 当上游临时失败被网关拦截挂起时，系统默认由机器按访问计划（轮询/优先填充）自动执行多轮退避救援（自动重读最新渠道与 Key 配置、指数退避、下游连接保持）。
-  - 控制台的「立即指定重试 / 人工选择」属于立即覆盖操作，并非必需的手工步骤。
-
----
-
-### 📁 分组管理
-
-分组用于将多个渠道聚合为一个统一的对外模型名称。
-
-**核心概念：**
-
-- **分组名称** 即程序对外暴露的模型名称
-- 调用 API 时，将请求中的 `model` 参数设置为分组名称即可
-
-**负载均衡模式：**
-
-| 模式 | 说明 |
-|------|------|
-| 🔄 **轮询** | 每次请求依次切换到下一个渠道 |
-| 🎲 **随机** | 每次请求随机选择一个可用渠道 |
-| 🛡️ **故障转移** | 优先使用高优先级渠道，仅当其故障时才切换到低优先级渠道 |
-| ⚖️ **加权分配** | 根据渠道设置的权重比例分配请求 |
-
-> 💡 **示例**：创建分组名称为 `gpt-4o`，将多个供应商的 GPT-4o 渠道加入该分组，即可通过统一的 `model: gpt-4o` 访问所有渠道。
-
----
-
-### 💰 价格管理
-
-管理系统中的模型价格信息。
-
-**数据来源：**
-
-- 系统会定期从 [models.dev](https://github.com/sst/models.dev) 同步更新模型价格数据
-- 当创建渠道时，若渠道包含的模型不在 models.dev 中，系统会自动在此页面创建该模型的价格信息,所以此页面显示的是没有从上游获取到价格的模型，用户可以手动设置价格
-- 也支持手动创建 models.dev 中已存在的模型，用于自定义价格
-
-**价格优先级：**
-
-| 优先级 | 来源 | 说明 |
-|:------:|------|------|
-| 🥇 高 | 本页面 | 用户在价格管理页面设置的价格 |
-| 🥈 低 | models.dev | 自动同步的默认价格 |
-
-> 💡 **提示**：如需覆盖某个模型的默认价格，只需在价格管理页面为其设置自定义价格即可。
-
----
-
-### 📋 请求日志
-
-系统提供完整的请求审计与调试支持：
-
-- **模糊搜索**：支持按用户名、API Key 名称、请求模型、实际上游模型、渠道名称、端点名称、请求路径、会话 Key、错误信息及错误状态码进行跨字段模糊搜索；纯数字输入额外精准匹配日志 ID 或渠道 ID。
-- **多维筛选**：支持按入口端点协议（Chat / Responses / Messages / Gemini 等）、厂商系列（OpenAI / Anthropic / Gemini / DeepSeek 等）、以及具体模型名称精确筛选。
-- **救援与详情审计**：
-  - 上游故障请求进入挂起状态时，日志界面展示自动救援状态（轮询轮次、退避倒计时），并支持管理员随时点击「立即指定重试」覆盖救援策略。
-  - 管理员可查看完整请求/响应详情、渠道尝试链、Token 统计、费用快照及耗时。
-
----
-
-### ⚙️ 设置
-
-系统全局配置项。
-
-**统计保存周期（分钟）：**
-
-由于程序涉及大量统计项目，若每次请求都直接写入数据库会影响读写性能。因此程序采用以下策略：
-
-- 统计数据先保存在 **内存** 中
-- 按设定的周期 **定期批量写入** 数据库
-
-> ⚠️ **重要提示**：退出程序时，请使用正常的关闭方式（如 `Ctrl+C` 或发送 `SIGTERM` 信号），以确保内存中的统计数据能正确写入数据库。**请勿使用 `kill -9` 等强制终止方式**，否则可能导致统计数据丢失。
-
-
-
-
-## 🔌 客户端接入
-
-### OpenAI SDK
+#### OpenAI Python SDK
 
 ```python
-from openai import OpenAI
 import os
+from openai import OpenAI
 
-client = OpenAI(   
-    base_url="http://127.0.0.1:8080/v1",   
-    api_key="<secret>", 
+client = OpenAI(
+    base_url="http://127.0.0.1:5050/v1",
+    api_key=os.environ["MOXIA_API_KEY"],
 )
-completion = client.chat.completions.create(
-    model="octopus-openai",  // 填写正确的分组名称
-    messages = [
-        {"role": "user", "content": "Hello"},
-    ],
+
+resp = client.chat.completions.create(
+    model="gpt-5.4",
+    messages=[{"role": "user", "content": "Hello from Moxia!"}],
 )
-print(completion.choices[0].message.content)
+print(resp.choices[0].message.content)
 ```
 
-### Claude Code
-
-编辑 `~/.claude/settings.json`
+#### Claude Code（`~/.claude/settings.json`）
 
 ```json
 {
   "env": {
-    "ANTHROPIC_BASE_URL": "http://127.0.0.1:8080",
-    "ANTHROPIC_AUTH_TOKEN": "<secret>",
+    "ANTHROPIC_BASE_URL": "http://127.0.0.1:5050",
+    "ANTHROPIC_AUTH_TOKEN": "<你的 MOXIA_API_KEY>",
     "API_TIMEOUT_MS": "3000000",
     "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
-    "ANTHROPIC_MODEL": "octopus-sonnet-4-5",
-    "ANTHROPIC_SMALL_FAST_MODEL": "octopus-haiku-4-5",
-    "ANTHROPIC_DEFAULT_SONNET_MODEL": "octopus-sonnet-4-5",
-    "ANTHROPIC_DEFAULT_OPUS_MODEL": "octopus-sonnet-4-5",
-    "ANTHROPIC_DEFAULT_HAIKU_MODEL": "octopus-haiku-4-5"
+    "ANTHROPIC_MODEL": "claude-sonnet-4-6",
+    "ANTHROPIC_SMALL_FAST_MODEL": "claude-haiku-4-5"
   }
 }
 ```
 
-### Codex
-
-编辑 `~/.codex/config.toml`
+#### Codex CLI（`~/.codex/config.toml` & `~/.codex/auth.json`）
 
 ```toml
-model = "octopus-codex" # 填写正确的分组名称
+model = "gpt-5.4"
+model_provider = "moxia"
 
-model_provider = "octopus"
-
-[model_providers.octopus]
-name = "octopus"
-base_url = "http://127.0.0.1:8080/v1"
+[model_providers.moxia]
+name = "moxia"
+base_url = "http://127.0.0.1:5050/v1"
 ```
-编辑 `~/.codex/auth.json`
 
 ```json
 {
-  "OPENAI_API_KEY": "<secret>"
+  "OPENAI_API_KEY": "<你的 MOXIA_API_KEY>"
 }
 ```
 
+</details>
 
 ---
 
-## 🤝 致谢
+<a id="deployment"></a>
 
-- 🙏 [looplj/axonhub](https://github.com/looplj/axonhub) - 本项目的 LLM API 适配模块直接源自该仓库的实现
-- 📊 [sst/models.dev](https://github.com/sst/models.dev) - AI 模型数据库，提供模型价格数据
+## 🛠️ 部署与运维
 
+### 存储、镜像与配置
+
+| 维度 | 说明与可选项 |
+| --- | --- |
+| **容器镜像** | `ghcr.io/zhizhishu/moxia:future`（Debian 默认推荐）、`ghcr.io/zhizhishu/moxia:future-alpine`（轻量版） |
+| **CPU 架构** | `linux/amd64`、`linux/arm64` |
+| **主数据库** | SQLite（默认 `data/data.db`）、MySQL（`user:password@tcp(host:port)/dbname`）、PostgreSQL（`postgresql://user:password@host:port/dbname?sslmode=disable`） |
+| **配置文件** | 首次启动自动生成于 `data/config.json`，支持通过环境变量覆盖 |
+
+> [!NOTE]
+> **零迁移平滑兼容说明**：为保障存量实例、自动化脚本与下游客户端零停机升级，Moxia 故意保留 `OCTOPUS_*` 环境变量前缀、`sk-octopus-` 密钥前缀以及 `X-Octopus-Plan` / `X-Octopus-Group` 方案切换请求头不变。
+
+| 环境变量 | 默认值 / 示例 | 作用 |
+| --- | --- | --- |
+| `OCTOPUS_SERVER_PORT` | `8080` | 服务监听端口 |
+| `OCTOPUS_SERVER_HOST` | `0.0.0.0` | 服务监听地址 |
+| `OCTOPUS_DATABASE_TYPE` | `sqlite` | 数据库后端（`sqlite` / `mysql` / `postgres`） |
+| `OCTOPUS_DATABASE_PATH` | `data/data.db` | SQLite 文件路径或 MySQL / PostgreSQL DSN |
+| `OCTOPUS_LOG_LEVEL` | `info` | 运行日志级别 |
+| `OCTOPUS_GITHUB_PAT` | 可选 | 缓解获取版本信息时的 GitHub API 速率限制 |
+| `OCTOPUS_RELAY_MAX_SSE_EVENT_SIZE` | 可选 | 自定义 SSE 单事件最大缓冲区 |
+| `OCTOPUS_IMAGES_BODY_MEMORY_THRESHOLD_MB` | `16` | Images 请求体内存缓存阈值，超出自动落盘缓存 |
+| `OCTOPUS_IMAGES_BODY_MAX_MB` | `256` | Images 请求体允许的最大体积 |
+| `OCTOPUS_IMAGES_BODY_TMP_DIR` | `./cache` | Images 临时缓存目录 |
+| `OCTOPUS_IMAGES_BODY_TMP_CLEANUP_HOURS` | `24` | 启动时清理过期缓存文件的阈值小时数 |
+
+### 优雅停机与升级建议
+
+- 统计指标与熔断状态采用内存分片暂存并按周期批量持久化，停止或重启服务时请使用 `docker compose restart`、`Ctrl+C` 或发送 `SIGTERM`，**切勿使用 `kill -9`**，以免丢失尚未落盘的统计增量。
+- 升级 `ghcr.io/zhizhishu/moxia:future` 前建议先备份挂载的 `data/` 目录（含 `data.db` 与 `config.json`）。MySQL 与 PostgreSQL 实例需提前手动创建空库，启动时将自动完成表结构迁移。
+
+---
+
+<a id="development"></a>
+
+## 💻 开发与文档
+
+Moxia 采用 **Go 后端 + Next.js 静态前端内嵌（`static/out`）** 的单体架构，前后端构建次序、Go 工具链约束及测试规范均记录在项目文档中：
+
+| 目录 / 文档 | 职责说明 |
+| --- | --- |
+| `cmd/` | CLI 入口、生命周期装配与优雅停机 |
+| `internal/server/` | HTTP 路由装配、鉴权限流中间件与管理 API Handler |
+| `internal/relay/`、`internal/transformer/` | 受保护数据面：协议互转、出站形态重建、容量调度与流式传输 |
+| `internal/admin/`、`internal/op/` | 管理用例编排、事务持久化与分片缓存 |
+| `web/` | Next.js + Tailwind CSS 管理控制台源码（打包产物输出至 `static/out`） |
+| [架构概览](./docs/architecture-overview.md) | 模块化单体职责分层、数据面与控制面边界说明 |
+| [开发与测试指南](./docs/development.md) | 完整工具链版本、前后端构建次序、测试矩阵与产物生成规则 |
+| [项目结构地图](./PROJECT_MAP.md) | 自动生成的源码入口与路由索引 |
+| [演进与技术细节](./README_FUTURE.md) | 协议保真、缓存增强、方案组路由与多用户能力深潜说明 |
+
+---
+
+## 🙏 致谢与许可证
+
+- 🙏 [looplj/axonhub](https://github.com/looplj/axonhub) — 本项目的 LLM API 协议适配模块参考并源自该仓库实现
+- 📊 [sst/models.dev](https://github.com/sst/models.dev) — 提供开源模型数据库与基准单价同步来源
+- 🎨 [Cosy](https://github.com/bestruirui/Cosy) — 启发了初期轻量个人控制台的界面思路
+
+本项目基于 [MIT License](./LICENSE) 开源。
+
+---
+
+<div align="center">
+
+### 🖋️ Moxia（墨匣）
+
+**外隐于形，内审于心。**
+
+[Releases](https://github.com/zhizhishu/moxia/releases) • [问题反馈](https://github.com/zhizhishu/moxia/issues) • [GHCR 镜像](https://github.com/zhizhishu/moxia/pkgs/container/moxia)
+
+</div>

@@ -141,9 +141,9 @@ func TestFutureBuildValidationAndImageScopeContract(t *testing.T) {
 			if platforms != "linux/amd64,linux/arm64" || strings.Contains(platforms, "linux/386") || strings.Contains(platforms, "linux/arm/v7") {
 				t.Errorf("%s 平台不符: %s", step.Name, platforms)
 			}
-			scope := "octopus-debian"
+			scope := "moxia-debian"
 			if step.Name == "Build and push (Alpine)" {
-				scope = "octopus-alpine"
+				scope = "moxia-alpine"
 			}
 			if step.With["cache-from"] != "type=gha,scope="+scope || step.With["cache-to"] != "type=gha,mode=max,scope="+scope {
 				t.Errorf("%s 缓存配置不符: %v", step.Name, step.With)
@@ -266,8 +266,8 @@ docker() {
 func runPromote(t *testing.T, script string, stubEnv ...string) (string, bool) {
 	t.Helper()
 	cmd := exec.Command("bash", "-c", promoteStubs+script)
-	cmd.Env = append([]string{"PATH=" + os.Getenv("PATH"), "IMAGE_NAME=ghcr.io/example/octopus",
-		"GITHUB_REPOSITORY=example/octopus", "GITHUB_SHA=" + runSHA}, stubEnv...)
+	cmd.Env = append([]string{"PATH=" + os.Getenv("PATH"), "IMAGE_NAME=ghcr.io/example/moxia",
+		"GITHUB_REPOSITORY=example/moxia", "GITHUB_SHA=" + runSHA}, stubEnv...)
 	out, err := cmd.CombinedOutput()
 	return string(out), err != nil
 }

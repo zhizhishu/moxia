@@ -9,7 +9,7 @@ RUN apk add --no-cache alpine-conf ca-certificates su-exec && \
     rm -rf /var/cache/apk/* && \
     mkdir -p /app
 
-COPY build/docker/${TARGETPLATFORM}/octopus /app/octopus
+COPY build/docker/${TARGETPLATFORM}/moxia /app/moxia
 COPY scripts/dockerfiles/entrypoint.sh /entrypoint.sh
 
 RUN sed -i 's/\r$//' /entrypoint.sh && chmod +x /entrypoint.sh
