@@ -148,7 +148,11 @@ func TestJoinDecisionsURL(t *testing.T) {
 		"https://api.openai.com/":   "https://api.openai.com/v1/decisions",
 		"https://api.openai.com/v1": "https://api.openai.com/v1/decisions",
 	} {
-		if got := joinDecisionsURL(in); got != want {
+		got, err := joinDecisionsURL(in)
+		if err != nil {
+			t.Fatalf("%s: %v", in, err)
+		}
+		if got != want {
 			t.Fatalf("%s -> %s want %s", in, got, want)
 		}
 	}

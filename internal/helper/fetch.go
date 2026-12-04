@@ -125,20 +125,32 @@ func fetchOpenAIModels(client *http.Client, ctx context.Context, request model.C
 	return models, nil
 }
 
-// errModelSyncDisabled is returned when a channel has no separate models URL.
-// Type 7 only speaks /v1/systemone. Type 6 (custom) does not come through here:
-// it derives a same-origin /models URL from its own full request URL, see
-// fetchCustomChannelModels.
-var errModelSyncDisabled = fmt.Errorf("this channel does not auto-sync a model list; enter model names by hand")
-
+// joinOpenAIModelsURL is the OpenAI-style model-list URL: the channel's models
+// path override when set, otherwise <base>/v1/models.
+//
+// This used to reject type-7 (systemone) channels with errModelSyncDisabled.
+// Manual "refresh models" now tries the list for them too: the operator asked,
+// so a 404/405 with a clear HTTP error is the honest answer instead of message
+// text pretending the feature does not exist. Automatic/background/post-save
+// sync must still skip type 7 — see ChannelSupportsAutoModelSync, which is what
+// task.SyncModelsTask and admin channel PostProcess consult.
 func joinOpenAIModelsURL(request model.Channel) (string, error) {
-	if request.Type == outbound.OutboundTypeSystemOne {
-		return "", errModelSyncDisabled
-	}
 	if strings.TrimSpace(request.OpenAIModelsPath) != "" {
 		return xurl.JoinCustomOpenAIModelsOverride(request.GetBaseUrl(), request.OpenAIModelsPath)
 	}
 	return xurl.JoinOpenAIPath(request.GetBaseUrl(), "/v1/models")
+}
+
+// ChannelSupportsAutoModelSync reports whether the automatic model-list sync may
+// call this channel's upstream for a model list.
+//
+// Type 7 (systemone / decisions) speaks only /v1/systemone; it has no model-list
+// endpoint. A manual refresh is still allowed to try (and reports the upstream's
+// HTTP status when it is unsupported), but background sync — startup, the timer,
+// and the post-save hook — must never turn a saved auto_sync=true into a stream of
+// 404 log lines, nor let a failed fetch wipe the selected/discovered model lists.
+func ChannelSupportsAutoModelSync(channel model.Channel) bool {
+	return channel.Type != outbound.OutboundTypeSystemOne
 }
 
 // customModelsCandidate is one bounded attempt at a custom channel's model list.

@@ -4,7 +4,7 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion';
 import { isImageTestEndpoint, modelTestEndpointsForChannel, channelTestUpstreamPath, sanitizeChannelTestError, type ModelTestEndpoint } from '@/lib/channel-test';
-import { isCustomOpenAIChat, modelRefreshDisabled } from './helpers';
+import { isCustomOpenAIChat, isSystemOneChannel, modelRefreshDisabled } from './helpers';
 import type { ModelAuditComponents } from './ModelAudit';
 import type { FormContext } from './types';
 import type { ModelSelection } from './useModelSelection';
@@ -53,6 +53,9 @@ export function renderModelsSection({ formData, t, idPrefix, channelId }: FormCo
                     </Button>
                 </div>
             </div>
+            {isSystemOneChannel(formData.type) && (
+                <p className="text-xs text-muted-foreground">{t('typeSystemOneRefreshHint')}</p>
+            )}
             <div className="flex flex-wrap items-center gap-2">
                 <label htmlFor={`${idPrefix}-test-endpoint`} className="text-xs text-muted-foreground">测试接口</label>
                 <Select value={testEndpoint} disabled={channelTest.isPending} onValueChange={(value) => {

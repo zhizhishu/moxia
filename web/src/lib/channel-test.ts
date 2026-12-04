@@ -21,7 +21,13 @@ export const MODEL_TEST_ENDPOINTS = [
     // 判定口径不同（SSE 帧累积判图 vs 整份 JSON 的 data[]），后端也把它当成另一个
     // 端点在跑（internal/modeltest/image_stream_channel.go）。
     { value: 'openai_images_generations_stream', label: 'Streaming Image Generation' },
-    { value: 'systemone', label: 'Decision' },
+    // OpenAI 原生决策 / 审查两个端点：都是 OpenAI 协议里**独立于 chat** 的端点
+    // （/v1/decisions、/v1/moderations），与 SystemOne 是两条不同的上游协议。
+    // label 用端点全名，避免和 SystemOne 混成同一个词。
+    { value: 'openai_decisions', label: 'OpenAI Decisions' },
+    { value: 'openai_moderations', label: 'OpenAI Moderation' },
+    // SystemOne 是 Jev 的决策协议（/v1/systemone），不是 OpenAI 的 /v1/decisions。
+    { value: 'systemone', label: 'SystemOne' },
 ] as const;
 
 export type ModelTestEndpoint = (typeof MODEL_TEST_ENDPOINTS)[number]['value'];
@@ -35,7 +41,9 @@ export const MODEL_TEST_ENDPOINT_LABELS: Record<ModelTestEndpoint, string> = {
     openai_embeddings: 'Embeddings',
     openai_images_generations: 'Image Generation',
     openai_images_generations_stream: 'Streaming Image Generation',
-    systemone: 'Decision',
+    openai_decisions: 'OpenAI Decisions',
+    openai_moderations: 'OpenAI Moderation',
+    systemone: 'SystemOne',
 };
 
 /**
@@ -78,6 +86,17 @@ const STREAM_IMAGE_TEST_ENDPOINT_NAMES = new Set([
     'openai_images_stream',
 ]);
 
+/** 审计端点名（含后端 normalizeEndpoint 接受的别名，SystemOne + OpenAI Decisions/Moderations）。 */
+const AUDIT_TEST_ENDPOINT_NAMES = new Set([
+    'openai_decisions',
+    'decisions',
+    'openai_moderations',
+    'moderations',
+    'moderation',
+    'systemone',
+    'system_one',
+]);
+
 /**
  * 本次测试是不是走图片端点（/v1/images/generations，直通 relay.ImagesHandler）。
  *
@@ -100,6 +119,15 @@ export function isImageTestEndpoint(endpoint?: string): boolean {
 export function isStreamImageTestEndpoint(endpoint?: string): boolean {
     const name = (endpoint ?? '').toLowerCase().trim().replace(/[-/]/g, '_');
     return STREAM_IMAGE_TEST_ENDPOINT_NAMES.has(name);
+}
+
+/**
+ * 该端点是不是专有审计/决策探针（SystemOne / OpenAI Decisions / OpenAI Moderations，含别名）。
+ * 与图片端点同理，后端恒以非流式 + DefaultGenericUA 直出，绝不锁流式或套 CLI 指纹。
+ */
+export function isAuditTestEndpoint(endpoint?: string): boolean {
+    const name = (endpoint ?? '').toLowerCase().trim().replace(/[-/]/g, '_');
+    return AUDIT_TEST_ENDPOINT_NAMES.has(name);
 }
 
 export const DEFAULT_MODEL_TEST_TIMEOUT_SECONDS = 180;
@@ -187,6 +215,10 @@ export function channelTypeForTestEndpoint(type: ChannelType, endpoint: ModelTes
             case 'gemini_generate_content': return ChannelType.Gemini;
             case 'openai_embeddings': return ChannelType.OpenAIEmbedding;
             case 'systemone': return ChannelType.SystemOne;
+            // OpenAI 决策 / 审查在 type 6 上也走同源标准路径（/v1/decisions、
+            // /v1/moderations），和图片一样用同源 chat 形状的出站，所以按 OpenAIChat 算。
+            case 'openai_decisions': return ChannelType.OpenAIChat;
+            case 'openai_moderations': return ChannelType.OpenAIChat;
             // 图片走 relay 的同源标准路径（不经渠道自定义地址），按 chat 形状算。
             // 图片端点本身固定非流式 + 通用 UA，两个判据都不看渠道类型，这里只是让
             // 「同源标准路径」这个口径在身份/流式判据里保持一致。
@@ -202,6 +234,10 @@ export function channelTypeForTestEndpoint(type: ChannelType, endpoint: ModelTes
         case 'openai_responses': return ChannelType.OpenAIResponse;
         case 'anthropic_messages': return ChannelType.Anthropic;
         case 'gemini_generate_content': return ChannelType.Gemini;
+        // 普通渠道上的嵌入 / 图片 / SystemOne / OpenAI 决策 / OpenAI 审查**一律保留
+        // 存储的类型**（后端 channel_endpoint.go 的 baseline 同口径）：这些端点没有
+        // 「按端点换协议」的语义，能不能测由后端各自的闸门判定；推导同源地址是
+        // 自定义渠道(type 6)才有的特权。
         default: return type;
     }
 }
@@ -290,7 +326,7 @@ export function shouldForceChannelTestStream(args: {
     // 是写死的、**不读 request.Stream**（Images 的流式响应没有统一判定口径，宁可
     // 少测一种模式，也不许把好渠道报成"上游没给图片数据"的假红）。请求里就算带了
     // stream=true，图片分支也不看。所以界面对图片端点宣称"强制流式"是纯撒谎。
-    if (isImageTestEndpoint(args.endpoint)) return false;
+    if (isImageTestEndpoint(args.endpoint) || isAuditTestEndpoint(args.endpoint)) return false;
     if (args.channelType === ChannelType.OpenAIResponse) return true;
     if (args.channelType === ChannelType.Anthropic && channelCloakApplies(args.cloakMode)) return true;
     // 渠道类型未知（老调用方）：沿用旧行为，避免行为突变。
@@ -335,7 +371,7 @@ export function channelTestIdentityFor(
     // 分支（images.go 全文只有一处提到 "codex"，且是 :1011 那句注释，说明
     // /responses/compact 子路径之后会覆盖 UA，不是图片路径分支）。所以一条 Responses 渠道测图片
     // 端点，实际发的是通用 UA：界面显示 codex CLI 是撒谎。这条同样排在渠道类型判据之前。
-    if (isImageTestEndpoint(endpoint)) return 'generic';
+    if (isImageTestEndpoint(endpoint) || isAuditTestEndpoint(endpoint)) return 'generic';
 
     // 1. cloak 关掉：后端明确强制通用身份，优先于一切。
     if (cloak && !channelCloakApplies(cloak.mode)) return 'generic';

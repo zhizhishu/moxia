@@ -175,6 +175,14 @@ func customDerivedEmbeddingFixture(string) string {
 
 func customDerivedDecisionFixture(string) string { return `{"state":"pong"}` }
 
+func customDerivedDecisionsFixture(string) string {
+	return `{"id":"dec_1","model":"m","answers":[{"id":"ping","type":"predicate","probability":0.99}]}`
+}
+
+func customDerivedModerationFixture(string) string {
+	return `{"id":"modr_1","model":"m","results":[{"flagged":false}]}`
+}
+
 // 定制渠道（type 6）存的是一条完整请求 URL。只有显式端点 "custom" 原样使用它；
 // 其余选择都是“显式协议探测”，一律派生成同源的**标准**路径。旧契约
 // （自定义渠道永远不能被问另一个协议）按需求反转；不受影响的那半仍然钉死：
@@ -341,6 +349,18 @@ func TestChannelTestCustomChannelDerivesSameOriginStandardEndpoints(t *testing.T
 			contentType: "application/json", reply: customDerivedDecisionFixture,
 			wantPath: "/v1/systemone", wantBody: []string{"state", "model"}, absentBody: []string{"messages"},
 		},
+		{
+			// 审计端点（decisions/moderations）与 systemone 同属“显式端点”阵营：
+			// type 6 必须从同源根派生标准路径，报文是审计形状而不是 chat。
+			name: "decisions", endpoint: decisionsTestEndpointName, stream: &noStream,
+			contentType: "application/json", reply: customDerivedDecisionsFixture,
+			wantPath: "/v1/decisions", wantBody: []string{"input", "questions", "model"}, absentBody: []string{"messages", "state"},
+		},
+		{
+			name: "moderations", endpoint: moderationTestEndpointName, stream: &noStream,
+			contentType: "application/json", reply: customDerivedModerationFixture,
+			wantPath: "/v1/moderations", wantBody: []string{"input", "model"}, absentBody: []string{"messages", "questions", "state"},
+		},
 	}
 
 	for _, tc := range cases {
@@ -454,7 +474,7 @@ func TestOrdinaryChannelEndpointSwitchKeepsBaseline(t *testing.T) {
 	} {
 		t.Run(fmt.Sprintf("type-%d", channelType), func(t *testing.T) {
 			// 非 chat 协议端点：必须原样返回同一个渠道（指针不变、类型不变）。
-			for _, endpoint := range []string{embeddingTestEndpointName, "systemone", imageGenerationTestEndpointName} {
+			for _, endpoint := range []string{embeddingTestEndpointName, "systemone", imageGenerationTestEndpointName, decisionsTestEndpointName, moderationTestEndpointName} {
 				original := &dbmodel.Channel{Type: channelType, BaseUrls: []dbmodel.BaseUrl{{URL: "https://upstream.example/v1"}}}
 				selected, err := channelForTestEndpoint(original, endpoint)
 				if err != nil {
@@ -522,6 +542,10 @@ func TestCustomChannelDerivedEndpointCopyShape(t *testing.T) {
 		"gemini_generate_content": outbound.OutboundTypeGemini,
 		embeddingTestEndpointName: outbound.OutboundTypeOpenAIEmbedding,
 		"systemone":               outbound.OutboundTypeSystemOne,
+		// 审计端点由专用探针出站，副本仍用 OpenAI chat 类型（只为了与真正的
+		// OpenAI 渠道同形），base 必须是同源根且路径覆盖全部清空。
+		decisionsTestEndpointName:  outbound.OutboundTypeOpenAIChat,
+		moderationTestEndpointName: outbound.OutboundTypeOpenAIChat,
 	}
 	for name, wantType := range protocolTypes {
 		original := makeChannel()

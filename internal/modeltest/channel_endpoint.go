@@ -39,9 +39,10 @@ func channelForTestEndpoint(channel *dbmodel.Channel, value string) (*dbmodel.Ch
 	}
 
 	// Baseline behaviour for every ordinary channel: only the four chat protocols
-	// remap the channel type. Embeddings / images / decision keep the stored type
-	// and are judged by their own gates in the runner — deriving them is a
-	// custom-channel (type 6) privilege, because only there is the full URL known.
+	// remap the channel type. Embeddings / images / decision / audit endpoints keep
+	// the stored type and are judged by their own gates in the runner — deriving them
+	// is a custom-channel (type 6) privilege, because only there is the full URL known.
+	// (The audit endpoints are explicit probes, not chat: see audit_endpoint_probe.go.)
 	channelType, chatProtocol := testEndpointChannelType(endpoint.name)
 	if !chatProtocol {
 		return channel, nil
@@ -115,6 +116,13 @@ func customChannelTestEndpoint(channel *dbmodel.Channel, endpointName string) (*
 	copy.OpenAIImagesPath = ""
 
 	switch endpointName {
+	case decisionsTestEndpointName, moderationTestEndpointName:
+		// 审计端点（/v1/decisions、/v1/moderations）说的是 OpenAI 形状，但渠道
+		// 测试里它们由 audit_endpoint_probe.go 的专用探针出站，不经过 chat
+		// 适配器。副本用 OpenAIChat 类型，是为了让探针看到的渠道与一个真正的
+		// OpenAI 渠道一致（探针只看 base url 与准入类型）：派生好的同源根
+		// （带原 query）就在 BaseUrls 里，路径覆盖已清空，存储渠道一字未改。
+		copy.Type = outbound.OutboundTypeOpenAIChat
 	case embeddingTestEndpointName:
 		// An embedding channel type inherently supports embeddings
 		// (model.Channel.SupportsCapability), so the copy needs no capability edit;

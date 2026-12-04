@@ -122,8 +122,8 @@ type Config struct {
 	// 「要不要审」，所以它不进指纹缓存键（见 fingerprint 的说明）。
 	ChannelIDs []int `json:"channel_ids,omitempty"`
 	ChannelID  int   `json:"channel_id"` // 审查走的上游渠道（决策模型渠道，如生产 68）；0=未配置
-	// Model 决策模型（next-1129 第 5 件）：可选，不校验必填；空=由 relay 层用默认值
-	// （gpt-6-luna，见 relay/request_audit_hook.go）。只影响 decisions 请求体的 model。
+	// Model 决策模型（next-1129 第 5 件）：必选，无默认兜底；空=未选齐，
+	// relay 层报错并按「未审查」处理（见 upstream.go）。只影响 decisions 请求体的 model。
 	Model string `json:"model,omitempty"`
 	// TextRetentionDays / RowRetentionDays 拦截记录保留策略（next-1129b 第 4 件，方案 A）：
 	// 原文留多少天、整行留多少天。可选、不强制校验——0/缺省 = 默认 30/180（负值同样按

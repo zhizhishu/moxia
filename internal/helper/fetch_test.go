@@ -330,6 +330,116 @@ func TestFetchModelsCustomChannelDoesNotMutateConfiguration(t *testing.T) {
 	}
 }
 
+// 类型 7（systemone）手动刷新模型：不再在准入处拒绝，而是真的 GET 一次
+// /v1/models（base 尾巴是 /v1/systemone 时由 JoinOpenAIPath 剥掉）。
+// 自动同步是否跳过它是另一条规则，见 ChannelSupportsAutoModelSync。
+func TestFetchModelsSystemOneManualFetchAttemptsOpenAIModelsPath(t *testing.T) {
+	ctx := setupFetchTestDB(t)
+	server, hits := recordingModelsUpstream(t, func(string) (int, string) {
+		return http.StatusOK, modelsListJSON
+	})
+
+	channel := model.Channel{
+		Name:         "systemone-manual",
+		Type:         outbound.OutboundTypeSystemOne,
+		BaseUrls:     []model.BaseUrl{{URL: server.URL + "/v1/systemone"}},
+		Keys:         []model.ChannelKey{{Enabled: true, ChannelKey: "sk-fetch-test"}},
+		CustomHeader: []model.CustomHeader{{HeaderKey: "X-Org", HeaderValue: "octopus"}},
+	}
+	models, err := FetchModels(ctx, channel)
+	if err != nil {
+		t.Fatalf("a manual fetch on a type-7 channel must be attempted, got: %v", err)
+	}
+	if len(models) != 2 || models[0] != "model-a" || models[1] != "model-b" {
+		t.Fatalf("models = %v", models)
+	}
+	got := hits()
+	if len(got) != 1 {
+		t.Fatalf("upstream requests = %d, want 1", len(got))
+	}
+	if got[0].path != "/v1/models" {
+		t.Fatalf("upstream path = %q, want /v1/models (the /v1/systemone tail must be trimmed)", got[0].path)
+	}
+	if got[0].authorization != "Bearer sk-fetch-test" {
+		t.Fatalf("authorization = %q", got[0].authorization)
+	}
+	if got[0].org != "octopus" {
+		t.Fatalf("custom header lost: %#v", got[0])
+	}
+	if channel.Type != outbound.OutboundTypeSystemOne || len(channel.BaseUrls) != 1 {
+		t.Fatalf("channel mutated: %#v", channel)
+	}
+}
+
+// OpenAIModelsPath 覆盖对类型 7 同样优先：操作者已经说了模型清单在哪。
+func TestFetchModelsSystemOneManualFetchHonorsModelsPathOverride(t *testing.T) {
+	ctx := setupFetchTestDB(t)
+	server, hits := recordingModelsUpstream(t, func(string) (int, string) {
+		return http.StatusOK, modelsListJSON
+	})
+	channel := model.Channel{
+		Name:            "systemone-override",
+		Type:            outbound.OutboundTypeSystemOne,
+		BaseUrls:        []model.BaseUrl{{URL: server.URL + "/v1/systemone"}},
+		Keys:            []model.ChannelKey{{Enabled: true, ChannelKey: "sk-fetch-test"}},
+		OpenAIModelsPath: server.URL + "/explicit/models?team=octopus",
+	}
+	if _, err := FetchModels(ctx, channel); err != nil {
+		t.Fatalf("FetchModels: %v", err)
+	}
+	got := hits()
+	if len(got) != 1 || got[0].path != "/explicit/models" || got[0].query != "team=octopus" {
+		t.Fatalf("requests = %#v, want only the explicit models URL", got)
+	}
+}
+
+// 上游不支持模型清单时，错误要说清 HTTP 状态（而不是假装这个功能不存在）。
+func TestFetchModelsSystemOneUnsupportedUpstreamReportsHTTPError(t *testing.T) {
+	ctx := setupFetchTestDB(t)
+	server, hits := recordingModelsUpstream(t, func(string) (int, string) {
+		return http.StatusNotFound, `{"error":"no such route"}`
+	})
+	channel := model.Channel{
+		Name:     "systemone-404",
+		Type:     outbound.OutboundTypeSystemOne,
+		BaseUrls: []model.BaseUrl{{URL: server.URL + "/v1/systemone"}},
+		Keys:     []model.ChannelKey{{Enabled: true, ChannelKey: "sk-fetch-test"}},
+	}
+	models, err := FetchModels(ctx, channel)
+	if err == nil {
+		t.Fatalf("expected an error, got models %v", models)
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "HTTP 404") {
+		t.Fatalf("error = %q, want the upstream HTTP status", msg)
+	}
+	if strings.Contains(msg, "does not auto-sync") {
+		t.Fatalf("error = %q, manual fetch must not pretend the feature is disabled", msg)
+	}
+	if got := hits(); len(got) != 1 || got[0].path != "/v1/models" {
+		t.Fatalf("requests = %#v, want exactly one attempt", got)
+	}
+}
+
+// 自动同步的准入只排除类型 7：其余类型一律照旧。
+func TestChannelSupportsAutoModelSyncSkipsSystemOne(t *testing.T) {
+	if ChannelSupportsAutoModelSync(model.Channel{Type: outbound.OutboundTypeSystemOne}) {
+		t.Fatal("automatic sync must skip type 7 (systemone) channels")
+	}
+	for _, channelType := range []outbound.OutboundType{
+		outbound.OutboundTypeOpenAIChat,
+		outbound.OutboundTypeOpenAIResponse,
+		outbound.OutboundTypeAnthropic,
+		outbound.OutboundTypeGemini,
+		outbound.OutboundTypeOpenAIEmbedding,
+		outbound.OutboundTypeCustomOpenAIChat,
+	} {
+		if !ChannelSupportsAutoModelSync(model.Channel{Type: channelType}) {
+			t.Fatalf("automatic sync must keep working for channel type %d", channelType)
+		}
+	}
+}
+
 // 非自定义渠道的行为一个字节没变：标准 /v1/models 拼接，空清单仍返回空列表。
 func TestFetchModelsStandardChannelKeepsLegacyBehavior(t *testing.T) {
 	ctx := setupFetchTestDB(t)

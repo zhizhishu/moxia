@@ -183,6 +183,10 @@ export function renderRiskMethods(state: RiskAuditState) {
                                                 step={0.05}
                                                 ariaLabel={`${t('openai.categories')} ${category}`}
                                                 onCommit={(next) => {
+                                                    // 口径（与 requestaudit.evaluateModeration 一致）：
+                                                    // 留空/0 = 不设阈值，用上游 categories.xxx 布尔标记；
+                                                    // 只有 (0,1] 的数字才改成 score >= 阈值的覆盖判定。
+                                                    // 空白绝不能被说成「不检查该类别」。
                                                     const thresholds = { ...(draft.openai?.category_thresholds ?? {}) };
                                                     if (next > 0) thresholds[category] = next;
                                                     else delete thresholds[category];

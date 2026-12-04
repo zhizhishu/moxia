@@ -5,7 +5,7 @@
 // Run from web/: node --test tests/channel-custom-endpoint.test.cjs
 //
 // 钉住「自定义渠道(6) 的测试接口」这条改动的四条硬约束：
-//   1. 接口选项的 label 一律英文（Custom (full URL) / Chat / … / Decision），
+//   1. 接口选项的 label 一律英文（Custom (full URL) / Chat / … / SystemOne），
 //      中文只留在选项之外的说明文字里；
 //   2. type 6 默认落到 'custom'（配置里那个完整网址），其它类型的默认值不变；
 //   3. 'Custom (full URL)' 只在 type 6 渲染——别的渠道选到它就是一条走不通的端点；
@@ -200,7 +200,10 @@ test('endpoint option labels are English-only and cover the agreed set', () => {
         openai_images_generations: 'Image Generation',
         // next-1129 第 10 件：流式出图是独立的检测端点。
         openai_images_generations_stream: 'Streaming Image Generation',
-        systemone: 'Decision',
+        // OpenAI 原生决策 / 审查端点与 SystemOne 是两条不同的协议，label 不能混用。
+        openai_decisions: 'OpenAI Decisions',
+        openai_moderations: 'OpenAI Moderation',
+        systemone: 'SystemOne',
     };
     assert.deepEqual(Object.fromEntries(MODEL_TEST_ENDPOINTS.map((endpoint) => [endpoint.value, endpoint.label])), want);
     assert.deepEqual({ ...MODEL_TEST_ENDPOINT_LABELS }, want);
@@ -234,7 +237,7 @@ test('custom endpoint option is offered to type 6 only, every other endpoint sta
         assert.ok(!values.includes('custom'), `channel type ${type} 不该出现 custom`);
         // 其它端点仍然全部可用。
         assert.equal(values.length, MODEL_TEST_ENDPOINTS.length - 1, `channel type ${type} 少了端点`);
-        for (const endpoint of ['openai_chat', 'openai_responses', 'anthropic_messages', 'gemini_generate_content', 'openai_embeddings', 'openai_images_generations', 'openai_images_generations_stream', 'systemone']) {
+        for (const endpoint of ['openai_chat', 'openai_responses', 'anthropic_messages', 'gemini_generate_content', 'openai_embeddings', 'openai_images_generations', 'openai_images_generations_stream', 'openai_decisions', 'openai_moderations', 'systemone']) {
             assert.ok(values.includes(endpoint), `channel type ${type} 少了 ${endpoint}`);
         }
     }
@@ -249,6 +252,9 @@ test('type 6 keeps its own type for custom and mirrors the protocol for the rest
     assert.equal(channelTypeForTestEndpoint(ChannelType.CustomOpenAIChat, 'gemini_generate_content'), ChannelType.Gemini);
     assert.equal(channelTypeForTestEndpoint(ChannelType.CustomOpenAIChat, 'openai_embeddings'), ChannelType.OpenAIEmbedding);
     assert.equal(channelTypeForTestEndpoint(ChannelType.CustomOpenAIChat, 'systemone'), ChannelType.SystemOne);
+    // OpenAI 决策 / 审查在 type 6 上走同源标准路径，按 chat 形状算（两个都是）。
+    assert.equal(channelTypeForTestEndpoint(ChannelType.CustomOpenAIChat, 'openai_decisions'), ChannelType.OpenAIChat);
+    assert.equal(channelTypeForTestEndpoint(ChannelType.CustomOpenAIChat, 'openai_moderations'), ChannelType.OpenAIChat);
     // 图片走 relay 的同源标准路径，按 chat 形状算。
     assert.equal(channelTypeForTestEndpoint(ChannelType.CustomOpenAIChat, 'openai_images_generations'), ChannelType.OpenAIChat);
 });
@@ -265,7 +271,7 @@ test('edit form defaults a custom channel to Custom (full URL) and hides it else
     assert.equal(chat.selector().props.value, 'openai_chat');
     assert.ok(!chat.options().includes('Custom (full URL)'));
     // 其它端点照旧可选（英文标签）。
-    for (const label of ['Chat', 'Responses', 'Claude Messages', 'Gemini', 'Embeddings', 'Image Generation', 'Decision']) {
+    for (const label of ['Chat', 'Responses', 'Claude Messages', 'Gemini', 'Embeddings', 'Image Generation', 'OpenAI Decisions', 'OpenAI Moderation', 'SystemOne']) {
         assert.ok(chat.options().includes(label), `缺少选项 ${label}`);
     }
 });
@@ -285,8 +291,23 @@ test('edit form keeps an explicit choice across rerenders and resets on type cha
     assert.equal(h.selector().props.value, 'openai_responses');
 });
 
-/** 手动刷新：type 6 可点，自动同步仍关着；type 7 仍然整块禁用。 */
-test('manual refresh is enabled for custom channels while auto-sync stays off', () => {
+const formHelpers = load('src/components/modules/channel/form/helpers.ts', { '@/api/endpoints/channel': { ChannelType } });
+
+/** 直接钉住两个 helpers 的口径：手动刷新对所有类型开，自动同步只对 6/7 关。 */
+test('modelRefreshDisabled is false for every type while modelListSyncDisabled stays true for 6/7', () => {
+    for (const type of [0, 1, 2, 3, 4, 5, 6, 7]) {
+        assert.equal(formHelpers.modelRefreshDisabled(type), false, `type ${type} 手动刷新不该被类型禁用`);
+    }
+    for (const type of [6, 7]) {
+        assert.equal(formHelpers.modelListSyncDisabled(type), true, `type ${type} 自动同步仍关闭`);
+    }
+    for (const type of [0, 1, 2, 3, 5]) {
+        assert.equal(formHelpers.modelListSyncDisabled(type), false, `type ${type} 自动同步不被类型禁用`);
+    }
+});
+
+/** 手动刷新：type 6 与 type 7 都可点（手动是显式动作），自动同步仍关着。 */
+test('manual refresh is enabled for custom and SystemOne channels while auto-sync stays off', () => {
     const custom = formHarness(draft({ type: 6 }));
     custom.render();
     assert.equal(custom.refresh().props.disabled, false, 'type 6 手动刷新必须可点');
@@ -299,10 +320,13 @@ test('manual refresh is enabled for custom channels while auto-sync stays off', 
     assert.equal(chat.refresh().props.disabled, false);
     assert.match(text(chat.tree()), /autoSyncHint/);
 
+    // type 7 现在也允许手动刷新（只拉候选模型，不是端点授权）；自动同步仍然关着。
     const decision = formHarness(draft({ type: 7 }));
     decision.render();
-    assert.equal(decision.refresh().props.disabled, true, 'type 7 没有模型列表地址，刷新仍禁用');
+    assert.equal(decision.refresh().props.disabled, false, 'type 7 手动刷新必须可点');
     assert.doesNotMatch(text(decision.tree()), /autoSyncHint/);
+    assert.match(text(decision.tree()), /typeSystemOneHint/);
+    assert.match(text(decision.tree()), /typeSystemOneRefreshHint/);
 });
 
 /**
@@ -333,6 +357,29 @@ test('custom refresh sends the full URL plus path fields and surfaces the backen
     assert.deepEqual(payload.keys, [{ enabled: true, channel_key: 'fixture-key' }]);
 
     // 后端拒绝（例如没配标准模型地址）时，原文走既有 toast.error，界面不吞错。
+    callbacks.onError(new Error('this channel does not auto-sync a model list; enter model names by hand'));
+    assert.equal(h.toastCalls.length, 1);
+    assert.equal(h.toastCalls[0].message, 'modelRefreshFailed');
+    assert.match(h.toastCalls[0].options.description, /does not auto-sync a model list/);
+});
+
+/**
+ * type 7 的手动刷新是真发请求的路径：整块现在不再被前端拦死，点下去就把 type 7
+ * 与根地址/Key 交给后端拉候选模型；后端拒绝时错误原文照旧从 toast 露出。
+ */
+test('SystemOne refresh sends type 7 with the root URL and surfaces the backend error', async () => {
+    const h = formHarness(draft({ type: 7, base_urls: [{ url: 'https://upstream.example', delay: 0 }] }));
+    h.render();
+    assert.equal(h.refresh().props.disabled, false);
+    await h.refresh().props.onClick();
+
+    assert.equal(h.fetchCalls.length, 1, '点一次刷新只发一次请求');
+    const { payload, callbacks } = h.fetchCalls[0];
+    assert.equal(payload.type, 7);
+    assert.equal(payload.base_urls[0].url, 'https://upstream.example');
+    assert.deepEqual(payload.keys, [{ enabled: true, channel_key: 'fixture-key' }]);
+
+    // 后端说没有 models 接口 / 拒绝时，错误原样弹出，不吞错。
     callbacks.onError(new Error('this channel does not auto-sync a model list; enter model names by hand'));
     assert.equal(h.toastCalls.length, 1);
     assert.equal(h.toastCalls[0].message, 'modelRefreshFailed');

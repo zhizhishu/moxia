@@ -10,10 +10,15 @@ import { useSettingList } from './setting';
 //
 // 注意（口径差，落地时别假装已经生效）：
 //   - model 已接线（next-1129 第 5 件）：Config 有 model 字段，relay 用它打 decisions；
-//     留空 = 默认 gpt-6-luna（旧行为）；
+//     留空 = 未选齐，relay 直接按「未审查」处理（无默认兜底，见 requestaudit/upstream.go）。
+//     gpt-6-luna 只是历史生产里用过的模型名（示例），不是默认值；
 //   - 没有「默认阈值」（阈值只存在每条规则上）和「每天上限」字段。
 // threshold（预填用途）写进同一个 JSON。多出来的键后端 Unmarshal 时忽略、
 // 设置值本身原样保存，所以不会报错也不会生效——等后端加字段就能直接用，页面上一句话说明这个状态。
+//
+// 保留策略（text_retention_days / row_retention_days）是唯一一类「前端不渲染输入框、
+// 但必须原样带回」的字段：后端 Config 已声明且按天清理，页面保存时若把它丢了，
+// 管理员写在设置里的保留策略就被一次 UI 保存静默抹掉。见 parse/serialize。
 
 /** 设置键：与 internal/model/setting.go 的 SettingKeyRequestAudit 一致。 */
 export const REQUEST_AUDIT_SETTING_KEY = 'request_audit';
@@ -21,8 +26,18 @@ export const REQUEST_AUDIT_SETTING_KEY = 'request_audit';
 /** 规则阈值默认值：与 requestaudit.Rule.UnmarshalJSON 的默认 0.8 一致。 */
 export const DEFAULT_REQUEST_AUDIT_THRESHOLD = 0.8;
 
-/** 决策模型的默认值：设置里 model 留空时 relay 用的就是它（旧行为）。 */
+/**
+ * 历史上生产用过的决策模型名，仅作示例（文档/演示用）。它**不是**默认兜底：
+ * 设置里 model 留空 = 未选齐，relay 直接报错并按「未审查」处理
+ * （internal/relay/requestaudit/upstream.go）。
+ */
 export const REQUEST_AUDIT_FIXED_MODEL = 'gpt-6-luna';
+
+/** 拦截记录原文（sample_text）默认保留天数：与后端 requestaudit.DefaultTextRetentionDays 一致。 */
+export const DEFAULT_TEXT_RETENTION_DAYS = 30;
+
+/** 拦截记录整行默认保留天数：与后端 requestaudit.DefaultRowRetentionDays 一致。 */
+export const DEFAULT_ROW_RETENTION_DAYS = 180;
 
 export type RequestAuditAction = 'block' | 'warn';
 
@@ -74,6 +89,16 @@ export type RequestAuditConfig = {
     channel_ids: number[];
     /** OpenAI 审查方法块：null/缺省 = 此方法关闭。 */
     openai: RequestAuditOpenAI | null;
+    /**
+     * 拦截记录原文保留天数（可缺省）：对应后端 Config.TextRetentionDays。
+     * 0/缺省/非法值 = 用默认 30 天（后端 clamp 口径）；页面没有输入框，但要原样带回。
+     */
+    text_retention_days?: number;
+    /**
+     * 拦截记录整行保留天数（可缺省）：对应后端 Config.RowRetentionDays。
+     * 0/缺省/非法值 = 用默认 180 天；同样只做原样带回，不在前端改写。
+     */
+    row_retention_days?: number;
 };
 
 export function blankRequestAuditRule(index = 1, prefillThreshold = DEFAULT_REQUEST_AUDIT_THRESHOLD): RequestAuditRule {
@@ -95,6 +120,15 @@ export function blankRequestAuditConfig(): RequestAuditConfig {
 function finiteOr(value: unknown, fallback: number): number {
     const n = typeof value === 'number' ? value : Number(value);
     return Number.isFinite(n) ? n : fallback;
+}
+
+/**
+ * 保留天数只接受「正整数」：其它值（0、负数、小数、字符串、null、布尔）都当成缺省。
+ * 不做上限 clamp：后端保留原始填写值、只在生效时卡到 MaxRetentionDays，前端多此一举
+ * 改写只会让管理员看不出自己填的是多少。
+ */
+function positiveIntegerOrUndefined(value: unknown): number | undefined {
+    return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : undefined;
 }
 
 /** 规则里 action 只认 block / warn，其它值按后端默认（block）读，避免脏数据让整页崩。 */
@@ -158,17 +192,35 @@ export function parseRequestAuditConfig(raw: string): { config: RequestAuditConf
             scope: record.scope === 'global' || record.scope === 'channels' ? record.scope : 'off',
             channel_ids: Array.isArray(record.channel_ids) ? record.channel_ids.filter((id): id is number => typeof id === 'number' && id > 0) : [],
             openai,
+            // 保留策略只做「原样带回」：正整数才留，0/负/小数/非数字一律当成缺省
+            // （不写回，也不编一个值），和后端「0/缺省 = 默认天数」的口径一致。
+            text_retention_days: positiveIntegerOrUndefined(record.text_retention_days),
+            row_retention_days: positiveIntegerOrUndefined(record.row_retention_days),
         },
         error: null,
     };
 }
 
+/** 生效的保留天数：缺省/非法值按后端默认 30/180 天（与 requestaudit.Config 两个取值方法同口径）。 */
+export function effectiveRetentionDays(config: Pick<RequestAuditConfig, 'text_retention_days' | 'row_retention_days'>): { text: number; row: number } {
+    return {
+        text: positiveIntegerOrUndefined(config.text_retention_days) ?? DEFAULT_TEXT_RETENTION_DAYS,
+        row: positiveIntegerOrUndefined(config.row_retention_days) ?? DEFAULT_ROW_RETENTION_DAYS,
+    };
+}
+
 /** 存回设置里：只写约定的键，顺序固定，方便人肉看 diff。 */
 export function serializeRequestAuditConfig(config: RequestAuditConfig): string {
+    // 保留策略只在「有正整数」时才写：页面上没有这两个输入框，原样带回即可；
+    // 不写 undefined/0，否则后端 JSON 会多出显式 0（虽然后端按缺省读，但没必要）。
+    const textRetentionDays = positiveIntegerOrUndefined(config.text_retention_days);
+    const rowRetentionDays = positiveIntegerOrUndefined(config.row_retention_days);
     return JSON.stringify({
         enabled: config.enabled,
         channel_id: config.channel_id,
         model: config.model,
+        ...(textRetentionDays !== undefined ? { text_retention_days: textRetentionDays } : {}),
+        ...(rowRetentionDays !== undefined ? { row_retention_days: rowRetentionDays } : {}),
         threshold: config.threshold,
         scope: config.scope,
         channel_ids: config.channel_ids,
@@ -208,6 +260,56 @@ export function requestAuditRuleProblem(rule: RequestAuditRule, others: RequestA
     if (!rule.instructions.trim() && !(rule.literals && rule.literals.some((x) => x.trim()))) return 'needInstructionsOrLiterals';
     if (!(rule.threshold > 0 && rule.threshold <= 1)) return 'badThreshold';
     return null;
+}
+
+/**
+ * 一条规则是否带「能用的本地字面词条」：启用 + 至少一条去掉首尾空白后非空。
+ *
+ * 只空白（`['   ']`）不算：后端 ParseConfig 会逐条 TrimSpace 并丢掉空串，全空就变成
+ * 「没有字面词条」——前端若把 `length > 0` 当成可用，就会出现「保存成功但一种审查方法
+ * 都没跑」的假启用。
+ */
+export function ruleHasUsableLiterals(rule: RequestAuditRule): boolean {
+    return rule.enabled && (rule.literals ?? []).some((literal) => literal.trim() !== '');
+}
+
+type RequestAuditMethodReadiness = {
+    /** 决策模型：渠道 + 模型都填齐。 */
+    decisions: boolean;
+    /** OpenAI 审查：渠道 + 模型都选齐（块存在才算）。 */
+    openai: boolean;
+    /** 本地规则：至少一条启用规则带可用字面词条（不依赖决策模型）。 */
+    local: boolean;
+};
+
+/** 三种审查方法各自的「可用」判定；启用总开关前至少要有一种为 true。 */
+export function requestAuditMethods(config: RequestAuditConfig): RequestAuditMethodReadiness {
+    return {
+        decisions: config.channel_id > 0 && config.model.trim() !== '',
+        openai: Boolean(config.openai && config.openai.channel_id > 0 && (config.openai.model ?? '').trim() !== ''),
+        local: config.rules.some(ruleHasUsableLiterals),
+    };
+}
+
+/**
+ * 前端保存前拦截码（与 lane B 的保存契约同一套语义）：
+ *   - decisionsIncomplete：决策模型只填了渠道/只填了模型（半填）；
+ *   - openaiIncomplete：OpenAI 块开了但渠道或模型缺一；
+ *   - noMethod：总开关要启用，却一种完整的审查方法都没有。
+ * 返回 null = 可以交给后端保存校验。
+ */
+export type RequestAuditSaveIssue = 'decisionsIncomplete' | 'openaiIncomplete' | 'noMethod' | null;
+
+export function requestAuditSaveIssue(config: RequestAuditConfig): RequestAuditSaveIssue {
+    // 总开关关着的时候什么配置都能存（先配后开是正常顺序）。
+    if (!config.enabled) return null;
+    const hasChannel = config.channel_id > 0;
+    const hasModel = config.model.trim() !== '';
+    // 半填是坏配置：只有渠道或只有模型都不算「决策方法可用」，也不允许静默保存。
+    if (hasChannel !== hasModel) return 'decisionsIncomplete';
+    if (config.openai && (config.openai.channel_id <= 0 || (config.openai.model ?? '').trim() === '')) return 'openaiIncomplete';
+    const methods = requestAuditMethods(config);
+    return methods.decisions || methods.openai || methods.local ? null : 'noMethod';
 }
 
 /** 读 request_audit 设置：整份配置 + 解析错误 + 加载态。 */

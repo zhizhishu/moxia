@@ -310,7 +310,7 @@ Imports below are direct handler → admin package edges, not exclusive ownershi
   HTTP adapters: access_plan, user, user_quota
 - [audit](internal/admin/audit): `enqueue.go`, `hlwy.go`, `presentation.go`, `request_audit.go`, `run.go`
   HTTP adapters: model_audit, model_audit_hlwy, request_audit
-- [channel](internal/admin/channel): `orchestration.go`, `service.go`
+- [channel](internal/admin/channel): `orchestration.go`, `orchestration_systemone_test.go`, `service.go`
   HTTP adapters: channel
 - [logs](internal/admin/logs): `export.go`, `image.go`, `service.go`
   HTTP adapters: log, log_export, log_image
@@ -338,7 +338,7 @@ Imports below are direct handler → admin package edges, not exclusive ownershi
 - [internal/op](internal/op) (247 Go files, including tests): authoritative persistence/cache operations; shared by slices and data plane.
 - [internal/prompt](internal/prompt) (3 Go files, including tests): shared prompt resolution.
 - [internal/redact](internal/redact) (9 Go files, including tests): shared redaction policy/engine.
-- [internal/relay](internal/relay) (411 Go files, including tests): protected forwarding orchestration, balancing, retries and streaming.
+- [internal/relay](internal/relay) (413 Go files, including tests): protected forwarding orchestration, balancing, retries and streaming.
   Subtrees: `balancer/`, `bodycache/`, `errorjudge/`, `intervention/`, `requestaudit/`, `retryafter/`
 - [internal/requestctx](internal/requestctx) (4 Go files, including tests): shared authorization/routing access-plan resolution.
 - [internal/snapshot](internal/snapshot) (7 Go files, including tests): shared cache snapshots and narrow runtime ports.

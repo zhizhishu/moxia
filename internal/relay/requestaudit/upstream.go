@@ -85,8 +85,11 @@ func NewChannelDecisionsCaller(resolve ChannelResolver) DecisionsCaller {
 			// 裸奔——下游断开/上游慢都能正确取消。
 			reqCtx, cancel := context.WithTimeout(ctx, AuditTimeout)
 			defer cancel()
-			url := joinDecisionsURL(baseURL)
-			req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, url, bytes.NewReader(raw))
+			targetURL, err := joinDecisionsURL(baseURL)
+			if err != nil {
+				return 0, err
+			}
+			req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, targetURL, bytes.NewReader(raw))
 			if err != nil {
 				return 0, err
 			}
@@ -143,16 +146,10 @@ func estInputTokens(bytesLen int) int64 {
 	return n
 }
 
-func joinDecisionsURL(baseURL string) string {
-	// 简化拼法：base_url 尾斜杠裁掉后接 /v1/decisions；渠道 base_url 已含 /v1 的
-	// 情况由 relay 层 resolver 负责规整（与 raw_protocol 的 JoinOpenAIPath 同语义，
-	// 那里对 systemone/decisions 的拼接规则见 raw_protocol.go:836-862）。
-	base := baseURL
-	for len(base) > 0 && base[len(base)-1] == '/' {
-		base = base[:len(base)-1]
-	}
-	if len(base) >= 3 && base[len(base)-3:] == "/v1" {
-		return base + "/decisions"
-	}
-	return base + "/v1/decisions"
+// joinDecisionsURL 把 decisions 端点接到渠道 base_url 上：根、/v1、尾斜杠、完整端点
+// （chat / responses / systemone / decisions / moderations）都由 auditEndpointURL 用
+// xurl 的既有助手规整，不再自己按尾巴字符串拼（旧写法会把 /v1/decisions 叠两遍、把
+// query 拼进路径）。错误是固定文案，不回显可能带凭据的 base_url。
+func joinDecisionsURL(baseURL string) (string, error) {
+	return auditEndpointURL(baseURL, "/v1/decisions")
 }

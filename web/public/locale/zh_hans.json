@@ -1794,8 +1794,9 @@
       "typeGemini": "Gemini",
       "typeCustomOpenAIChat": "Custom",
       "typeCustomOpenAIChatHint": "填聊天接口的完整地址，原样发送。要走嵌入、图片、视频的话，在对应路径里填完整地址。可手动刷新模型列表（自动同步仍关闭）；刷新失败时再手填模型名。",
-      "typeSystemOne": "Decision (SystemOne / Jev)",
-      "typeSystemOneHint": "填根地址即可，自动拼 /v1/systemone。不会自动拉取模型列表，模型请手填。",
+      "typeSystemOne": "SystemOne (Jev)",
+      "typeSystemOneHint": "填根地址即可，自动拼 /v1/systemone（不是 OpenAI 的 /v1/decisions）。不会自动同步模型列表；可以手动刷新拉取候选模型（只是候选，不代表这些模型在代理路径上已被授权），上游没有 models 接口时也可以直接手填模型名。",
+      "typeSystemOneRefreshHint": "手动刷新只拉候选模型，不代表这些模型一定可调用；上游没有 models 接口时请手填模型名。",
       "openaiChatPath": "Chat 端点路径",
       "openaiModelsPath": "Models 端点路径",
       "autoSync": "自动同步",
@@ -2963,7 +2964,7 @@
       "masterOn": "风控审查已开启",
       "masterOff": "风控审查已关闭",
       "channel": "审查渠道",
-      "channelTip": "审查请求走这个渠道的 Key，和正常转发共用同一套渠道闸门（并发 / RPM / TPM）。渠道停用或没有可用 Key 时审查失败，按「未审查」放行。",
+      "channelTip": "审查请求走这个渠道的 Key，和正常转发共用同一套渠道闸门（并发 / RPM / TPM）。复用已启用的 OpenAI 兼容根地址或 /v1 渠道即可，不需要专门配 SystemOne 渠道。渠道停用或没有可用 Key 时审查失败，按「未审查」放行。",
       "channels": "审查渠道",
       "model": "审查模型",
       "modelTip": "模型下拉跟着渠道变，和「渠道测试」「ProbeModel」用的是同一套可选模型。",
@@ -3085,7 +3086,8 @@
       "policyBlockID": "拦截代 {id}",
       "policyExpiresAt": "至 {time}",
       "verdictConfigIncomplete": "配置不完整·未审",
-      "verdictPartiallyUncovered": "部分未覆盖"
+      "verdictPartiallyUncovered": "部分未覆盖",
+      "retention": "保留期：原文 {text} 天、记录 {row} 天（在 request_audit 设置里改）"
     },
     "cost": {
       "title": "审查费用",
@@ -3177,8 +3179,8 @@
       "modelRequired": "必选：请选择模型",
       "pickModel": "选择模型",
       "categories": "按类别阈值",
-      "categoriesTip": "类别评分达到阈值即拦截。留空表示该类别不检查。",
-      "categoriesHint": "留空 = 不检查。上游未回分数的类别记「未覆盖」，绝不记为通过。",
+      "categoriesTip": "留空的类别用上游返回的类别布尔标记判定；填了数字阈值（0,1] 的类别改为 score ≥ 阈值（覆盖上游标记）。",
+      "categoriesHint": "留空或填 0 = 不设阈值，用上游 categories 布尔标记；只有填 (0,1] 的数字才按 score ≥ 阈值判定。上游没回分数的类别记「未覆盖」，绝不记为通过。",
       "footer": "顺序：本地规则 → OpenAI → 决策模型。超时/429 记「此方法未审」继续。费用精确为 0，调用数单列。",
       "offHint": "OpenAI 审查当前关闭。开启后，请求先过平台审查，再到决策模型。",
       "incompleteRequired": "OpenAI 审查的渠道和模型必须都选齐才能保存。",
@@ -3201,6 +3203,7 @@
       }
     },
     "incompleteBanner": "审查模型未选，当前未审查",
-    "incompleteBannerDecisions": "决策模型未选，决策方法未审"
+    "incompleteBannerDecisions": "决策模型未选，决策方法未审",
+    "noMethodRequired": "启用审查前至少选齐一种审查方法：决策模型的渠道+模型、OpenAI 审查的渠道+模型，或一条带可用字面词条的启用规则（只有空白不算）。"
   }
 }

@@ -5,7 +5,7 @@ import { useTranslations } from 'next-intl';
 import { useAPIKeyList } from '@/api/endpoints/apikey';
 import { useChannelList } from '@/api/endpoints/channel';
 import { useSetSetting } from '@/api/endpoints/setting';
-import { REQUEST_AUDIT_RECORD_PAGE_SIZE, REQUEST_AUDIT_SETTING_KEY, serializeRequestAuditConfig, useReleaseRequestAuditPolicyBlock, useRequestAuditCost, useRequestAuditRecords, useRequestAuditSetting, type RequestAuditConfig, type RequestAuditRecord, type RequestAuditRule,
+import { REQUEST_AUDIT_RECORD_PAGE_SIZE, REQUEST_AUDIT_SETTING_KEY, effectiveRetentionDays, requestAuditSaveIssue, ruleHasUsableLiterals, serializeRequestAuditConfig, useReleaseRequestAuditPolicyBlock, useRequestAuditCost, useRequestAuditRecords, useRequestAuditSetting, type RequestAuditConfig, type RequestAuditRecord, type RequestAuditRule,
 } from '@/api/endpoints/request-audit';
 import { toast } from '@/components/common/Toast';
 import { type SearchableSelectOption } from '@/components/ui/searchable-select';
@@ -132,24 +132,26 @@ export function useRiskAuditPage() {
         saveConfig({ ...draft, openai: null }, t('openai.off'));
     };
 
-    // 未选齐（渠道/模型缺一）不能启用也不能保存启用态（用户 11-28 14:21）：前端挡 + 后端 ParseConfig 拒。
-    // 决策模型半填、OpenAI 开了但渠道/模型缺一同样拒（Fusion 15:52 中-3：必选闭环）。
-    const saveConfig = (next: RequestAuditConfig, successMessage?: string) => {
-        if (next.enabled) {
-            const decisionsHalf = (next.channel_id > 0) !== (next.model.trim() !== '');
-            if (decisionsHalf || (next.channel_id <= 0 && !next.model.trim() && !next.openai && !next.rules.some((rule) => rule.enabled && rule.literals && rule.literals.length > 0))) {
-                // 全无审查手段时启用总开关没意义；半填是坏配置。任一方法齐整即可启用。
-                if (decisionsHalf) {
-                    toast.error(t('decision.incompleteRequired'));
-                    return;
-                }
-            }
-            if (next.openai && (next.openai.channel_id <= 0 || !next.openai.model.trim())) {
-                toast.error(t('openai.incompleteRequired'));
-                return;
-            }
+    // 未选齐（渠道/模型缺一）不能启用也不能保存启用态（用户 11-28 14:21）：前端挡 + 后端保存校验拒。
+    // 一套口径集中在 requestAuditSaveIssue（与 lane B 同一套语义），这里只负责 toast/return：
+    //   - 决策模型半填 → 拒；OpenAI 块半填 → 拒；启用却一种完整方法都没有 → 拒（不是静默保存）；
+    //   - 本地方法只看「启用规则 + 至少一条去空白后非空的字面词条」（只有空白不算）；
+    //   - 总开关关着时什么都能存。
+    const saveConfig = (next: RequestAuditConfig, successMessage?: string): boolean => {
+        const issue = requestAuditSaveIssue(next);
+        if (issue) {
+            toast.error(
+                issue === 'openaiIncomplete'
+                    ? t('openai.incompleteRequired')
+                    : issue === 'noMethod'
+                        ? t('noMethodRequired')
+                        : t('decision.incompleteRequired'),
+            );
+            // false = 没存：调用方（如规则弹窗）据此不关窗，不能让人以为已保存。
+            return false;
         }
         saveConfigRaw(next, successMessage);
+        return true;
     };
     const upsertRule = (next: RequestAuditRule) => {
         // 换 id 也算改同一条：按打开弹窗时那条的原 id 定位，不能按新 id 找（否则会多出一条）。
@@ -157,11 +159,11 @@ export function useRiskAuditPage() {
         const rules = originalId
             ? draft.rules.map((rule) => (rule.id === originalId ? next : rule))
             : [...draft.rules, next];
-        saveConfig({ ...draft, rules }, t('rules.saved', { name: next.name || next.id }));
-        setEditing(null);
+        // 保存被闸门拦住时保留弹窗（不然输入白丢）。
+        if (saveConfig({ ...draft, rules }, t('rules.saved', { name: next.name || next.id }))) setEditing(null);
     };
     const removeRule = (id: string) => {
-        saveConfig({ ...draft, rules: draft.rules.filter((rule) => rule.id !== id) }, t('rules.deleted'));
+        if (!saveConfig({ ...draft, rules: draft.rules.filter((rule) => rule.id !== id) }, t('rules.deleted'))) return;
         setEditing(null);
     };
     const toggleRule = (rule: RequestAuditRule, enabled: boolean) => {
@@ -211,7 +213,9 @@ export function useRiskAuditPage() {
     // 此时决策方法逐笔记「配置不完整·未审」，其余方法照常执行。
     const decisionsIncomplete = draft.enabled && (draft.channel_id <= 0 || !draft.model.trim());
     const otherMethodsActive = Boolean(draft.openai && draft.openai.channel_id > 0 && (draft.openai.model ?? '').trim())
-        || draft.rules.some((rule) => rule.enabled && (rule.literals?.length ?? 0) > 0);
+        || draft.rules.some(ruleHasUsableLiterals);
+    // 保留策略提示（页面只展示、不编辑）：缺省/非法值按后端默认 30/180 天。
+    const retention = effectiveRetentionDays(draft);
 
-    return { t, raw, config, error, isLoading, setSetting, channelItems, keys, keysLoading, draft, setDraft, syncedRaw, setSyncedRaw, editing, setEditing, recordsPage, setRecordsPage, expandedRecords, setExpandedRecords, recordsQuery, records, recordsTotal, recordsTotalPages, releasePolicyBlock, releasingBlockID, setReleasingBlockID, handleReleasePolicyBlock, toggleRecord, costQuery, costRows, costTotals, channels, openaiChannel, openaiModels, currentChannel, channelModels, saveConfigRaw, pickChannel, mutateOpenAI, pickOpenAIChannel, toggleOpenAI, saveConfig, upsertRule, removeRule, toggleRule, enabledRules, recordKeyLabel, partiallyUncovered, recordVerdictTone, recordVerdictLabel, recordPolicyEventLabel, channelOptions, modelOptions, openaiModelOptions, decisionsIncomplete, otherMethodsActive };
+    return { t, raw, config, error, isLoading, setSetting, channelItems, keys, keysLoading, draft, setDraft, syncedRaw, setSyncedRaw, editing, setEditing, recordsPage, setRecordsPage, expandedRecords, setExpandedRecords, recordsQuery, records, recordsTotal, recordsTotalPages, releasePolicyBlock, releasingBlockID, setReleasingBlockID, handleReleasePolicyBlock, toggleRecord, costQuery, costRows, costTotals, channels, openaiChannel, openaiModels, currentChannel, channelModels, saveConfigRaw, pickChannel, mutateOpenAI, pickOpenAIChannel, toggleOpenAI, saveConfig, upsertRule, removeRule, toggleRule, enabledRules, recordKeyLabel, partiallyUncovered, recordVerdictTone, recordVerdictLabel, recordPolicyEventLabel, channelOptions, modelOptions, openaiModelOptions, decisionsIncomplete, otherMethodsActive, retention };
 }

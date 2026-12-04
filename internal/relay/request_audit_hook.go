@@ -292,6 +292,8 @@ func resolveAuditChannel(ctx context.Context, channelID int, estInputTokens int6
 	if key == "" {
 		return fmt.Errorf("audit channel %d has no usable key", channelID)
 	}
+	// type 6 自定义渠道存的是最终请求地址：审查端点从同源根派生（失败由拼装层拒绝）。
+	baseURL := requestaudit.NormalizeAuditBaseURL(channel.GetBaseUrl(), channel.Type == dbmodel.ChannelTypeCustomOpenAIChat)
 	// 客户端先构造再进闸门（Fusion 16:20 中-5）：构造失败时一次都没发，
 	// 绝不能白占渠道 RPM/TPM 额度。
 	httpClient, err := helper.ChannelHttpClientContext(ctx, channel)
@@ -318,7 +320,7 @@ func resolveAuditChannel(ctx context.Context, channelID int, estInputTokens int6
 		}
 		return admission.Release, nil
 	}
-	_, callErr := fn(channel.GetBaseUrl(), key, httpClient, admit)
+	_, callErr := fn(baseURL, key, httpClient, admit)
 	return callErr
 }
 

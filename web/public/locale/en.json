@@ -1794,8 +1794,9 @@
       "typeGemini": "Gemini",
       "typeCustomOpenAIChat": "Custom",
       "typeCustomOpenAIChatHint": "Enter the full chat URL. It is sent exactly as written. For embeddings, images, or video, put a full URL in that path field. Manual Refresh works (auto-sync stays off); if it fails, type model names yourself.",
-      "typeSystemOne": "Decision (SystemOne / Jev)",
-      "typeSystemOneHint": "Enter the root URL. /v1/systemone is added automatically. Model lists are not fetched; type the model names yourself.",
+      "typeSystemOne": "SystemOne (Jev)",
+      "typeSystemOneHint": "Enter the root URL; /v1/systemone is added automatically (NOT OpenAI's /v1/decisions). Auto-sync stays off on purpose. Manual Refresh pulls candidate models only — candidates are not an endpoint authorization guarantee — and you can type model names by hand when the upstream has no models endpoint.",
+      "typeSystemOneRefreshHint": "Manual Refresh only pulls candidate models; it does not prove these models are callable. If the upstream has no models endpoint, type the names by hand.",
       "openaiChatPath": "Chat endpoint path",
       "openaiModelsPath": "Models endpoint path",
       "autoSync": "Auto Sync",
@@ -2963,7 +2964,7 @@
       "masterOn": "Request auditing enabled",
       "masterOff": "Request auditing disabled",
       "channel": "Audit channel",
-      "channelTip": "The audit call uses this channel's key and shares the same channel gate (concurrency / RPM / TPM) as normal traffic. A disabled channel, or one without a usable key, makes the audit fail open as \",unaudited\".",
+      "channelTip": "The audit call uses this channel's key and shares the same channel gate (concurrency / RPM / TPM) as normal traffic. Reuse an enabled OpenAI-compatible root or /v1 channel — no dedicated SystemOne channel is needed. A disabled channel, or one without a usable key, makes the audit fail open as \"unaudited\".",
       "model": "Audit model",
       "modelTip": "The model list follows the channel - same picker as Channel test / ProbeModel.",
       "pickChannel": "Pick a channel",
@@ -3085,7 +3086,8 @@
       "policyBlockID": "block {id}",
       "policyExpiresAt": "until {time}",
       "verdictConfigIncomplete": "incomplete config · unaudited",
-      "verdictPartiallyUncovered": "Partially uncovered"
+      "verdictPartiallyUncovered": "Partially uncovered",
+      "retention": "Retention: sample text {text} days, records {row} days (change in the request_audit setting)"
     },
     "cost": {
       "title": "Audit cost",
@@ -3177,8 +3179,8 @@
       "modelRequired": "Required: pick a model",
       "pickModel": "Pick a model",
       "categories": "Category thresholds",
-      "categoriesTip": "Block when the category score reaches the threshold. Empty means the category is not checked.",
-      "categoriesHint": "Empty = not checked. A category the upstream does not score is recorded as uncovered, never as a pass.",
+      "categoriesTip": "Leave a category blank to use the upstream's category boolean flag. A numeric threshold in (0,1] overrides that flag with score >= threshold.",
+      "categoriesHint": "Blank or 0 means no threshold: the upstream categories boolean flag decides. Only a number in (0,1] switches that category to score >= threshold. A category the upstream does not score is recorded as uncovered, never as a pass.",
       "footer": "Order: local rules → OpenAI → decision model. Timeout/429 records \"this method did not audit\" and the chain continues. Cost is exactly 0; calls are counted separately.",
       "offHint": "OpenAI moderation is off. Turn it on to add a platform moderation pass before the decision model.",
       "incompleteRequired": "OpenAI moderation needs both a channel and a model before saving.",
@@ -3201,6 +3203,7 @@
       }
     },
     "incompleteBanner": "Audit model not selected — traffic is currently not audited",
-    "incompleteBannerDecisions": "Decisions model not selected — the decisions method is not auditing"
+    "incompleteBannerDecisions": "Decisions model not selected — the decisions method is not auditing",
+    "noMethodRequired": "Enable at least one audit method before turning audit on: decisions channel + model, OpenAI channel + model, or an enabled rule with at least one usable literal (whitespace only does not count)."
   }
 }

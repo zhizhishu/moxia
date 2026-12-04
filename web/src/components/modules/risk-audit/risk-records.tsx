@@ -10,7 +10,7 @@ import type { useRiskAuditPage } from './use-risk-audit-page';
 type RiskAuditState = ReturnType<typeof useRiskAuditPage>;
 
 export function renderRiskRecords(state: RiskAuditState) {
-    const { t, error, isLoading, recordsPage, setRecordsPage, expandedRecords, recordsQuery, records, recordsTotal, recordsTotalPages, releasingBlockID, handleReleasePolicyBlock, toggleRecord, recordKeyLabel, recordVerdictTone, recordVerdictLabel, recordPolicyEventLabel } = state;
+    const { t, error, isLoading, recordsPage, setRecordsPage, expandedRecords, recordsQuery, records, recordsTotal, recordsTotalPages, releasingBlockID, handleReleasePolicyBlock, toggleRecord, recordKeyLabel, recordVerdictTone, recordVerdictLabel, recordPolicyEventLabel, retention } = state;
     return (<>
             {/* ⑤ 拦截记录：GET /api/v1/request-audit/records（next-1129 第 5 件补完） */}
             <Card
@@ -19,6 +19,8 @@ export function renderRiskRecords(state: RiskAuditState) {
                 footer={(
                     <>
                         <span>{t('records.total', { n: recordsTotal })}</span>
+                        {/* 保留期只读提示：设置在 request_audit JSON 里（页面不改），缺省按后端默认 30/180 天。 */}
+                        <span className="text-muted-foreground/80">{t('records.retention', { text: retention.text, row: retention.row })}</span>
                         {recordsTotalPages > 1 ? (
                             <span className="ml-auto flex items-center gap-2">
                                 <button

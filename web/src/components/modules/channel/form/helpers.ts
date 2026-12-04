@@ -14,12 +14,28 @@ export function isCustomOpenAIChat(type: ChannelType) {
 export function isSystemOneChannel(type: ChannelType) {
     return type === ChannelType.SystemOne;
 }
+/**
+ * 自动同步模型列表一直关着的渠道：自定义(6) 和 SystemOne(7)。
+ *
+ * 自动同步是后台定期拉模型列表，而这两个类型都没有「稳定的 model 列表地址」这层
+ * 语义：SystemOne 只对 /v1/systemone 负责（不是 OpenAI /v1/models），自定义渠道的
+ * 地址是用户自己写的一条完整请求网址。所以自动同步是有意不做的，不是漏了。
+ */
 export function modelListSyncDisabled(type: ChannelType) {
     return isCustomOpenAIChat(type) || isSystemOneChannel(type);
 }
-// Custom channels allow manual refresh, but still cannot auto-sync.
+
+/**
+ * 手动刷新**没有任何类型需要禁用**（含 SystemOne / type 7）：手动刷新是管理员的一次
+ * 显式动作，后端只用它拉「候选模型」——候选不是网关授权，也不代表这些模型在代理路径
+ * 上能用；上游没有 models 接口时照样可以手填模型名。
+ *
+ * 保留函数形态（而不是写成常量）让调用方继续按渠道类型询问；将来真有类型连候选都
+ * 拉不了，只需在这里把它加回集合。
+ */
+const MANUAL_MODEL_REFRESH_BLOCKED_TYPES = new Set<ChannelType>();
 export function modelRefreshDisabled(type: ChannelType) {
-    return isSystemOneChannel(type);
+    return MANUAL_MODEL_REFRESH_BLOCKED_TYPES.has(type);
 }
 export function isChatShapeChannel(type: ChannelType) {
     return type === ChannelType.OpenAIChat || type === ChannelType.CustomOpenAIChat;

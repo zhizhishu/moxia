@@ -85,6 +85,25 @@ func normalizeEndpoint(value string) (testEndpoint, error) {
 			inbound:   inbound.InboundTypeOpenAIChat,
 			path:      func(string) string { return "/v1/systemone" },
 		}, nil
+	case decisionsTestEndpointName, "decisions":
+		// 显式审计端点：Decisions 不是聊天形状（{model,input,questions} ->
+		// {answers}），出站由 audit_endpoint_probe.go 的专用探针负责；这里
+		// 只登记端点名/路径，好让 result.request_endpoint 与转发日志记的是
+		// 操作者真正选的那一个，而不是回落成 chat。
+		return testEndpoint{
+			name:      decisionsTestEndpointName,
+			apiFormat: transformermodel.APIFormatOpenAIChatCompletion,
+			inbound:   inbound.InboundTypeOpenAIChat,
+			path:      func(string) string { return "/v1/decisions" },
+		}, nil
+	case moderationTestEndpointName, "moderations", "moderation":
+		// 同上：Moderations 的协议是 {model,input} -> {results}。
+		return testEndpoint{
+			name:      moderationTestEndpointName,
+			apiFormat: transformermodel.APIFormatOpenAIChatCompletion,
+			inbound:   inbound.InboundTypeOpenAIChat,
+			path:      func(string) string { return "/v1/moderations" },
+		}, nil
 	case "gemini_generate_content", "gemini":
 		return testEndpoint{
 			name:      "gemini_generate_content",

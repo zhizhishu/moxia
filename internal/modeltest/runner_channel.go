@@ -62,11 +62,17 @@ func (r *modelRunner) tryChannel(ctx context.Context, channel *dbmodel.Channel, 
 			r.recordAttempt(channel.ID, 0, channelName, upstreamModel, "", dbmodel.AttemptSkipped, 0, 0, "channel does not declare the embeddings capability")
 			return false
 		}
+	} else if isDecisionsTestEndpoint(r.request.Endpoint) {
+		// 显式选中的审计端点必须排在类型 7 的 systemone 兜底**前面**：在一个
+		// 决策渠道上选 decisions，要探的是 /v1/decisions，不是回落到 /v1/systemone。
+		return r.tryDecisionsChannel(ctx, channel, upstreamModel)
+	} else if isModerationTestEndpoint(r.request.Endpoint) {
+		return r.tryModerationChannel(ctx, channel, upstreamModel)
 	} else if channel.Type == outbound.OutboundTypeSystemOne {
 		// 决策渠道测不通聊天报文。这里发一封最小的 systemone 探针。
 		return r.trySystemOneChannel(ctx, channel, upstreamModel)
 	} else if isSystemOneTestEndpoint(r.request.Endpoint) {
-		reason := "only a systemone channel can be tested with the decision probe"
+		reason := "only a systemone channel can be tested with the systemone probe"
 		if channel.Type == outbound.OutboundTypeCustomOpenAIChat {
 			reason = relay.CustomChannelNoFullURLReason
 		}

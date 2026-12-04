@@ -17,7 +17,7 @@ const ChannelType = {
     SystemOne: 7,
 };
 
-const { defaultModelTestEndpointForChannel, shouldForceChannelTestStream, channelTestIdentityFor, makeModelTestPrompt, channelTypeForTestEndpoint, channelTestUpstreamPath, isImageTestEndpoint, isStreamImageTestEndpoint, MODEL_TEST_ENDPOINTS } =
+const { defaultModelTestEndpointForChannel, shouldForceChannelTestStream, channelTestIdentityFor, makeModelTestPrompt, channelTypeForTestEndpoint, channelTestUpstreamPath, isImageTestEndpoint, isStreamImageTestEndpoint, isAuditTestEndpoint, MODEL_TEST_ENDPOINTS } =
     load('src/lib/channel-test.ts', {
         '@/api/endpoints/channel': { ChannelType },
         // 用真实语义的迷你替身：gpt-5.5 / [1m] / context-1m 命中。
@@ -229,14 +229,21 @@ test('streaming image endpoint is an image endpoint but its own endpoint', () =>
     assert.equal(shouldForceChannelTestStream({ endpoint: 'openai_images_generations_stream', channelType: 1 }), false);
 });
 
-test('explicit upstream tests remap only ordinary chat protocol types', () => {    const targets = { openai_chat: 0, openai_responses: 1, anthropic_messages: 2, gemini_generate_content: 3 };
+test('explicit upstream tests remap only ordinary chat protocol types', () => {
+    const targets = { openai_chat: 0, openai_responses: 1, anthropic_messages: 2, gemini_generate_content: 3 };
     for (const source of [0, 1, 2, 3]) {
         for (const [endpoint, target] of Object.entries(targets)) assert.equal(channelTypeForTestEndpoint(source, endpoint), target);
-        for (const endpoint of ['openai_embeddings', 'openai_images_generations', 'systemone']) assert.equal(channelTypeForTestEndpoint(source, endpoint), source);
+        // 嵌入 / 图片 / SystemOne / OpenAI 决策 / OpenAI 审查：普通渠道一律保留存储类型。
+        for (const endpoint of ['openai_embeddings', 'openai_images_generations', 'openai_images_generations_stream', 'openai_decisions', 'openai_moderations', 'systemone']) {
+            assert.equal(channelTypeForTestEndpoint(source, endpoint), source, `${source} -> ${endpoint}`);
+        }
     }
     // 嵌入(5) / 决策(7) 渠道换接口不改协议：它们只有那一条路。
     for (const source of [5, 7]) {
         for (const endpoint of Object.keys(targets)) assert.equal(channelTypeForTestEndpoint(source, endpoint), source);
+        for (const endpoint of ['openai_decisions', 'openai_moderations', 'openai_embeddings', 'systemone']) {
+            assert.equal(channelTypeForTestEndpoint(source, endpoint), source, `${source} -> ${endpoint}`);
+        }
     }
 });
 
@@ -255,6 +262,9 @@ test('custom channel keeps its own type for custom, maps protocol endpoints', ()
     assert.equal(channelTypeForTestEndpoint(6, 'gemini_generate_content'), 3);
     assert.equal(channelTypeForTestEndpoint(6, 'openai_embeddings'), 5);
     assert.equal(channelTypeForTestEndpoint(6, 'systemone'), 7);
+    // OpenAI 决策 / 审查：type 6 两个都按 chat 形状算（同源标准路径）。
+    assert.equal(channelTypeForTestEndpoint(6, 'openai_decisions'), 0);
+    assert.equal(channelTypeForTestEndpoint(6, 'openai_moderations'), 0);
     assert.equal(channelTypeForTestEndpoint(6, 'openai_images_generations'), 0);
 });
 
@@ -309,5 +319,27 @@ test('同一 Responses 渠道：responses 端点仍恒流式 + codex，图片端
     for (const endpoint of IMAGE_ENDPOINTS) {
         assert.equal(shouldForceChannelTestStream({ ...channel, endpoint }), false, `${endpoint} 混测时不该被整批锁`);
         assert.equal(channelTestIdentityFor(endpoint, channel.channelType), 'generic');
+    }
+});
+
+test('isAuditTestEndpoint 识别 Decisions / Moderations / SystemOne 及其别名并排除聊天端点', () => {
+    for (const endpoint of ['openai_decisions', 'decisions', 'OpenAI-Decisions', 'openai_moderations', 'moderations', 'moderation', 'systemone', 'system-one']) {
+        assert.equal(isAuditTestEndpoint(endpoint), true, endpoint);
+    }
+    for (const endpoint of ['openai_chat', 'openai_responses', 'custom', '']) {
+        assert.equal(isAuditTestEndpoint(endpoint), false, endpoint || '<empty>');
+    }
+});
+
+test('审计端点（含别名）与图片同样豁免强制流式与 CLI 身份欺骗', () => {
+    for (const endpoint of ['openai_decisions', 'decisions', 'openai_moderations', 'moderations', 'moderation', 'systemone']) {
+        assert.equal(shouldForceChannelTestStream({ endpoint, channelType: ChannelType.OpenAIResponse }), false, `${endpoint} @ Responses`);
+        assert.equal(shouldForceChannelTestStream({ endpoint, channelType: ChannelType.Anthropic, cloakMode: 'auto' }), false, `${endpoint} @ Anthropic`);
+        assert.equal(shouldForceChannelTestStream({ endpoint }), false, `${endpoint} @ unknown`);
+
+        assert.equal(channelTestIdentityFor(endpoint, ChannelType.OpenAIResponse), 'generic', `${endpoint} id @ Responses`);
+        assert.equal(channelTestIdentityFor(endpoint, ChannelType.Anthropic), 'generic', `${endpoint} id @ Anthropic`);
+        assert.equal(channelTestIdentityFor(endpoint, ChannelType.OpenAIChat, { mode: 'auto', shape: 'codex' }), 'generic', `${endpoint} id @ Chat+codex`);
+        assert.equal(channelTestIdentityFor(endpoint, ChannelType.CustomOpenAIChat, { mode: 'auto', shape: 'codex' }), 'generic', `${endpoint} id @ Custom+codex`);
     }
 });

@@ -48,7 +48,12 @@ func SyncModelsTask() {
 		totalNewModels = append(totalNewModels, m)
 	}
 	for _, channel := range channels {
-		if !channel.AutoSync {
+		// Type 7 (systemone) speaks only /v1/systemone: there is no model list to
+		// sync, so a stored auto_sync=true must not turn startup/timer sync into a
+		// stream of 404s — and must not let a failed fetch wipe the selected and
+		// discovered model lists. Manual "refresh models" is a different path and
+		// is still allowed to try (helper.FetchModels).
+		if !channel.AutoSync || !helper.ChannelSupportsAutoModelSync(channel) {
 			// Not synced from upstream, but its models are in use: give them a
 			// placeholder price row like every other channel model.
 			for _, m := range model.ChannelSelectedModelNames(channel) {

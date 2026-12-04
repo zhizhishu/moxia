@@ -313,12 +313,12 @@ func NewRelaySender(channel dbmodel.Channel, requestModel, endpoint string) (*Re
 	if channel.ID <= 0 {
 		return nil, errors.New("渠道未保存，请先保存再测试")
 	}
-	if channel.Type == outbound.OutboundTypeSystemOne {
-		return nil, fmt.Errorf("决策模型渠道不走 relay 检测，请用渠道里的「测试」")
-	}
 	endpointName := strings.TrimSpace(endpoint)
 	if endpointName == "" {
 		endpointName = defaultProbeEndpoint
+	}
+	if err := relaySenderAuditRefusal(endpointName, channel.Type); err != nil {
+		return nil, err
 	}
 	if isEmbeddingTestEndpoint(endpointName) {
 		if !channel.SupportsCapability(dbmodel.CapabilityEmbeddings) {

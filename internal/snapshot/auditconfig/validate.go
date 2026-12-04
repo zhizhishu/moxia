@@ -61,7 +61,11 @@ func validCategory(category string) bool {
 }
 
 // Validate preserves runtime parsing validation, then requires enabled saves to
-// select decisions or OpenAI completely. Runtime legacy tolerance is unchanged.
+// select at least one complete method: decisions (channel_id + model), the OpenAI
+// block, or a usable local literal on an enabled rule. A half Decisions pair is
+// rejected even when another method is configured. Runtime legacy tolerance is
+// unchanged: ParseConfig still accepts old enabled-but-incomplete settings and the
+// relay records them as unaudited/config_incomplete.
 func Validate(raw string) error {
 	cfg := &Config{}
 	if strings.TrimSpace(raw) == "" {
@@ -129,8 +133,44 @@ func Validate(raw string) error {
 			return fmt.Errorf("%w: rule %q threshold must be in (0,1]", ErrInvalidConfig, r.ID)
 		}
 	}
-	if cfg.Enabled && !(cfg.ChannelID > 0 && cfg.Model != "") && cfg.OpenAI == nil {
-		return ErrInvalidConfig
+	if cfg.Enabled {
+		decisionsChannel := cfg.ChannelID > 0
+		decisionsModel := cfg.Model != ""
+		decisionsReady := decisionsChannel && decisionsModel
+		switch {
+		case decisionsChannel != decisionsModel:
+			// 半选决策模型（只填渠道或只填模型）不是「旧配置没选齐」，是坏配置，
+			// 配了 OpenAI 块也不能放过。OpenAI 缺省时保持哨兵原样，好让保存/解析
+			// 对比测试逐字节一致：运行时 ParseConfig 照旧容忍这种旧配置并逐笔记
+			// config_incomplete，保存侧不允许再写进来。
+			if cfg.OpenAI == nil {
+				return ErrInvalidConfig
+			}
+			return fmt.Errorf("%w: decisions audit needs both channel_id and model", ErrInvalidConfig)
+		case !decisionsReady && cfg.OpenAI == nil && !hasUsableEnabledLiteral(cfg.Rules):
+			// 启用但一种方法都没选齐：决策模型（渠道+模型）、OpenAI 块、本地字面
+			// 词条，至少其一。只有 instructions 的规则要送去决策模型，不算独立方法；
+			// 停用规则里的词条也不生效（本地阶段只跑启用规则）。
+			return ErrInvalidConfig
+		}
 	}
 	return nil
+}
+
+// hasUsableEnabledLiteral reports whether at least one enabled rule carries a
+// literal that survives trimming. Rule literals were already cleaned in the loop
+// above, so whitespace-only entries cannot reach here; the trim is repeated so the
+// check stays correct if that cleaning block ever moves.
+func hasUsableEnabledLiteral(rules []Rule) bool {
+	for _, r := range rules {
+		if !r.Enabled {
+			continue
+		}
+		for _, literal := range r.Literals {
+			if strings.TrimSpace(literal) != "" {
+				return true
+			}
+		}
+	}
+	return false
 }

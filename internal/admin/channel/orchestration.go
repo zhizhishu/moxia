@@ -29,7 +29,11 @@ func FetchModels(ctx context.Context, channel model.Channel) ([]string, error) {
 // PostProcess handles one changed channel; the handler owns scheduling, iteration
 // and the final serialized access-plan reconciliation.
 func PostProcess(ctx context.Context, channel *model.Channel) {
-	if channel.AutoSync {
+	// Same rule as task.SyncModelsTask: automatic/post-save sync never asks a
+	// type-7 channel (systemone) for a model list — it only speaks /v1/systemone.
+	// The save itself must therefore leave its selected/discovered lists untouched;
+	// a manual "refresh models" still tries and reports the upstream's HTTP error.
+	if channel.AutoSync && helper.ChannelSupportsAutoModelSync(*channel) {
 		fetchedModels, err := helper.FetchModels(ctx, *channel)
 		if err != nil {
 			log.Warnf("failed to auto-sync channel %s models after change: %v", channel.Name, err)
