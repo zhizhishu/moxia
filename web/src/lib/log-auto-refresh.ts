@@ -4,13 +4,9 @@
 // 传输层复用已有的日志 SSE（/api/v1/log/stream）：新日志先进缓冲，按所选节奏、且在「没被
 // 打扰」时才插进列表顶部。SSE 断开时才退回按同一节奏轮询第 1 页。
 
-// 本地记忆键已经改名到 moxia；旧键名只作为迁移来源保留（见 lib/storage-migration.ts）。
-export {
-    LEGACY_LIVE_ACTIVITY_COLLAPSED_STORAGE_KEY,
-    LEGACY_LOG_AUTO_REFRESH_STORAGE_KEY,
-    LIVE_ACTIVITY_COLLAPSED_STORAGE_KEY,
-    LOG_AUTO_REFRESH_STORAGE_KEY,
-} from './storage-migration';
+// 本地记忆的键：只认当前品牌键，单一出处（其它模块从这里引用）。
+export const LOG_AUTO_REFRESH_STORAGE_KEY = 'moxia.log.autoRefresh';
+export const LIVE_ACTIVITY_COLLAPSED_STORAGE_KEY = 'moxia.log.liveActivityCollapsed';
 
 /** off=不自动刷新；live=来一条插一条。只有一个开关：点一下开，再点一下关。 */
 export const LOG_AUTO_REFRESH_CHOICES = ['off', 'live'] as const;

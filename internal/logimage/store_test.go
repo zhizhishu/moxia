@@ -212,8 +212,8 @@ func TestMaxTotalBytesEnvOverride(t *testing.T) {
 func TestDirEnvOverride(t *testing.T) {
 	restore := SetDir("")
 	defer restore()
-	t.Setenv("MOXIA_"+envDirSuffix, "/tmp/octopus-img-env")
-	if Dir() != "/tmp/octopus-img-env" {
+	t.Setenv("MOXIA_"+envDirSuffix, "/tmp/moxia-img-env")
+	if Dir() != "/tmp/moxia-img-env" {
 		t.Fatalf("env dir ignored: %s", Dir())
 	}
 	t.Setenv("MOXIA_"+envDirSuffix, "")

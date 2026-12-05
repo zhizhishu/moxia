@@ -51,7 +51,7 @@ func performRequestLimitRouteRequest(t *testing.T, router *gin.Engine, method, p
 	}
 	req.Header.Set("Authorization", "Bearer "+secret)
 	if plan != "" {
-		req.Header.Set("X-Octopus-Plan", plan)
+		req.Header.Set("X-Moxia-Plan", plan)
 	}
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
@@ -134,7 +134,7 @@ func TestRequestLimitBatchSubmitAndTaskQueryUseTheNoPlanBucket(t *testing.T) {
 	t.Cleanup(ResetRequestLimits)
 
 	user := createMiddlewareAuthUser(t, ctx)
-	key := createMiddlewareAuthAPIKey(t, ctx, user, "rl-h3-noplan", "sk-octopus-rl-h3-noplan", nil)
+	key := createMiddlewareAuthAPIKey(t, ctx, user, "rl-h3-noplan", "sk-moxia-rl-h3-noplan", nil)
 	// 无方案桶（全站默认）只有 1 个名额；方案桶 5 个。
 	setRequestLimitSetting(t, model.RequestLimitConfig{Enabled: true, WindowMinutes: 1, MaxRequests: 1})
 	plan := model.AccessPlan{Slug: "h3-plan", DisplayName: "H3", Enabled: true, IsDefault: true, RequestLimitRequests: 5}
@@ -192,7 +192,7 @@ func TestRequestLimitPlanEndpointsShareOneResolutionWithTheHandler(t *testing.T)
 	t.Cleanup(ResetRequestLimits)
 
 	user := createMiddlewareAuthUser(t, ctx)
-	key := createMiddlewareAuthAPIKey(t, ctx, user, "rl-h3-shared", "sk-octopus-rl-h3-shared", nil)
+	key := createMiddlewareAuthAPIKey(t, ctx, user, "rl-h3-shared", "sk-moxia-rl-h3-shared", nil)
 	setRequestLimitSetting(t, model.RequestLimitConfig{Enabled: true, WindowMinutes: 1, MaxRequests: 10})
 	plan := model.AccessPlan{Slug: "h3-shared", DisplayName: "Shared", Enabled: true, IsDefault: true}
 	if err := op.AccessPlanCreate(&plan, ctx); err != nil {
@@ -311,7 +311,7 @@ func TestRequestLimitMidjourneyBoundSubmitUsesTheNoPlanBucket(t *testing.T) {
 	t.Cleanup(ResetRequestLimits)
 
 	user := createMiddlewareAuthUser(t, ctx)
-	key := createMiddlewareAuthAPIKey(t, ctx, user, "rl-h3-mj-bound", "sk-octopus-rl-h3-mj-bound", nil)
+	key := createMiddlewareAuthAPIKey(t, ctx, user, "rl-h3-mj-bound", "sk-moxia-rl-h3-mj-bound", nil)
 	// 无方案桶 1 个名额；方案桶 5 个。
 	setRequestLimitSetting(t, model.RequestLimitConfig{Enabled: true, WindowMinutes: 1, MaxRequests: 1})
 	plan := model.AccessPlan{Slug: "h3-mj-bound", DisplayName: "MJ bound", Enabled: true, IsDefault: true, RequestLimitRequests: 5}

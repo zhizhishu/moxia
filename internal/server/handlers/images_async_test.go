@@ -139,7 +139,7 @@ func submitImageAsync(t *testing.T, env *imageAsyncEnv, apiKey, path string) (*h
 // 并且任务行落库（归属 / 渠道 / 子路径 / 请求体都在）。
 func TestImageAsyncSubmitFullChainReturns202WithPollURL(t *testing.T) {
 	env := setupImageAsyncEnv(t, true)
-	_, key := createImageAsyncUserKey(t, env.ctx, "async-submit-user", "sk-octopus-async-submit", true, 0)
+	_, key := createImageAsyncUserKey(t, env.ctx, "async-submit-user", "sk-moxia-async-submit", true, 0)
 
 	rec, payload := submitImageAsync(t, env, key.APIKey, "/v1/images/generations/async")
 	if rec.Code != http.StatusAccepted {
@@ -229,7 +229,7 @@ func TestImageAsyncSubmitFullChainReturns202WithPollURL(t *testing.T) {
 // 契约第二节：完成态必须带 image_url 与上游原始返回（result）。
 func TestImageAsyncTaskPollReturnsCompletedResult(t *testing.T) {
 	env := setupImageAsyncEnv(t, true)
-	_, key := createImageAsyncUserKey(t, env.ctx, "async-completed-user", "sk-octopus-async-completed", true, 0)
+	_, key := createImageAsyncUserKey(t, env.ctx, "async-completed-user", "sk-moxia-async-completed", true, 0)
 
 	rec, payload := submitImageAsync(t, env, key.APIKey, "/v1/images/generations/async")
 	if rec.Code != http.StatusAccepted {
@@ -281,10 +281,10 @@ func TestImageAsyncTaskPollReturnsCompletedResult(t *testing.T) {
 // 用户 B 用同一个 TaskID 查 → 404。**必须测"查不到"这个方向**。
 func TestImageAsyncTaskPollIsOwnerScoped(t *testing.T) {
 	env := setupImageAsyncEnv(t, true)
-	userA, keyA := createImageAsyncUserKey(t, env.ctx, "async-owner-a", "sk-octopus-async-owner-a", true, 0)
-	userB, keyB := createImageAsyncUserKey(t, env.ctx, "async-owner-b", "sk-octopus-async-owner-b", true, 0)
+	userA, keyA := createImageAsyncUserKey(t, env.ctx, "async-owner-a", "sk-moxia-async-owner-a", true, 0)
+	userB, keyB := createImageAsyncUserKey(t, env.ctx, "async-owner-b", "sk-moxia-async-owner-b", true, 0)
 	// 同一个用户 A 的**第二把 key**：证明归属是 token+user 两段，不是只按用户。
-	secondKeyOfSameUser := createVideosFamilyAPIKey(t, env.ctx, userA, "async-owner-a-second", "sk-octopus-async-owner-a-second", nil)
+	secondKeyOfSameUser := createVideosFamilyAPIKey(t, env.ctx, userA, "async-owner-a-second", "sk-moxia-async-owner-a-second", nil)
 
 	rec, payload := submitImageAsync(t, env, keyA.APIKey, "/v1/images/generations/async")
 	if rec.Code != http.StatusAccepted {
@@ -336,7 +336,7 @@ func TestImageAsyncTaskPollIsOwnerScoped(t *testing.T) {
 // 契约第四节第 3 条（查询侧）：expires_at 已过的任务查 → 404。
 func TestImageAsyncTaskPollExpiredReturns404(t *testing.T) {
 	env := setupImageAsyncEnv(t, true)
-	_, key := createImageAsyncUserKey(t, env.ctx, "async-expired-user", "sk-octopus-async-expired", true, 0)
+	_, key := createImageAsyncUserKey(t, env.ctx, "async-expired-user", "sk-moxia-async-expired", true, 0)
 
 	rec, payload := submitImageAsync(t, env, key.APIKey, "/v1/images/generations/async")
 	if rec.Code != http.StatusAccepted {
@@ -364,7 +364,7 @@ func TestImageAsyncTaskPollExpiredReturns404(t *testing.T) {
 // 功能对外不存在）。
 func TestImageAsyncEndpointsAre404WhenDisabled(t *testing.T) {
 	env := setupImageAsyncEnv(t, false)
-	_, key := createImageAsyncUserKey(t, env.ctx, "async-disabled-user", "sk-octopus-async-disabled", true, 0)
+	_, key := createImageAsyncUserKey(t, env.ctx, "async-disabled-user", "sk-moxia-async-disabled", true, 0)
 
 	rec, _ := submitImageAsync(t, env, key.APIKey, "/v1/images/generations/async")
 	if rec.Code != http.StatusNotFound {
@@ -396,7 +396,7 @@ func TestImageAsyncSubmitChargesOnceAndCompletionDoesNotChargeAgain(t *testing.T
 	price.SetLLMPrice(imageAsyncTestModel, model.LLMPrice{PerCall: 0.5})
 	t.Cleanup(func() { price.SetLLMPrice(imageAsyncTestModel, model.LLMPrice{}) })
 
-	user, key := createImageAsyncUserKey(t, env.ctx, "async-billing-user", "sk-octopus-async-billing", false, 5.0)
+	user, key := createImageAsyncUserKey(t, env.ctx, "async-billing-user", "sk-moxia-async-billing", false, 5.0)
 	if got := mustHandlerUser(t, user.ID).Balance; got != 5.0 {
 		t.Fatalf("balance before submit = %v, want 5", got)
 	}
@@ -496,7 +496,7 @@ func TestImageAsyncRoutesRegistered(t *testing.T) {
 // 字面量更长的那条一旦被短的那条吃掉，客户端拿到的是"请求被当成了同步生成"。
 func TestImageAsyncRoutesMatchAndAreNotSwallowedByTheSyncRoute(t *testing.T) {
 	env := setupImageAsyncEnv(t, false) // 关着：handler 回 404，正好用来区分"没匹配上"
-	_, key := createImageAsyncUserKey(t, env.ctx, "async-route-match", "sk-octopus-async-route-match", true, 0)
+	_, key := createImageAsyncUserKey(t, env.ctx, "async-route-match", "sk-moxia-async-route-match", true, 0)
 
 	for _, tc := range []struct {
 		method string

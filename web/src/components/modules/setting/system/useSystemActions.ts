@@ -118,7 +118,6 @@ export function createSystemActions(state: SystemState, setSetting: SettingMutat
         handleEmailVerificationEnabledChange: flagChange(SettingKey.EmailVerificationEnabled, state.setEmailVerificationEnabled, state.initialEmailVerificationEnabled),
         handleEmailSMTPSSLChange: flagChange(SettingKey.EmailSMTPSSL, state.setEmailSMTPSSL, state.initialEmailSMTPSSL),
         handleUpstreamErrorStatusPassthroughChange: flagChange(SettingKey.UpstreamErrorStatusPassthrough, state.setUpstreamErrorStatusPassthrough, state.initialUpstreamErrorStatusPassthrough),
-        handleLegacyOctopusKeyCompatChange: flagChange(SettingKey.LegacyOctopusKeyCompat, state.setLegacyOctopusKeyCompat, state.initialLegacyOctopusKeyCompat),
         handleCheckInEnabledChange: flagChange(SettingKey.CheckInEnabled, state.setCheckInEnabled, state.initialCheckInEnabled),
     };
 }

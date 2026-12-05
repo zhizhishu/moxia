@@ -1099,11 +1099,11 @@ func importedAPIKeyValue(sourceKey, prefix string) string {
 	if key == "" {
 		return ""
 	}
-	if strings.HasPrefix(key, "sk-moxia-") || strings.HasPrefix(key, "sk-octopus-") {
+	// Route B：只有已经是 sk-moxia- 的源 Key 原样保留；旧 sk-octopus- 已不能认证，不再原样保留。
+	if strings.HasPrefix(key, "sk-moxia-") {
 		return key
 	}
-	key = strings.TrimPrefix(key, "sk-")
-	key = strings.TrimSpace(key)
+	key = strings.TrimSpace(strings.TrimPrefix(key, "sk-"))
 	if key == "" {
 		return ""
 	}

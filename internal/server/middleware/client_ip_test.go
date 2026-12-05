@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"net"
+	"os"
 	"sync"
 	"testing"
 )
@@ -112,5 +113,27 @@ func TestStaticTrustedProxiesAppendsEnv(t *testing.T) {
 	want := len(cloudflareTrustedProxies) + 2 // two valid; "" and "not-an-ip" dropped
 	if len(got) != want {
 		t.Fatalf("expected %d entries, got %d: %v", want, len(got), got)
+	}
+}
+
+// TestStaticTrustedProxiesIgnoresLegacyEnv pins the pure-blood env contract: the
+// pre-rename OCTOPUS_TRUSTED_PROXIES is no longer read, so a leftover export in a
+// deployment must not widen the trusted set behind the operator's back.
+func TestStaticTrustedProxiesIgnoresLegacyEnv(t *testing.T) {
+	clearKey := func(key string) {
+		if value, ok := os.LookupEnv(key); ok {
+			t.Cleanup(func() { _ = os.Setenv(key, value) })
+		}
+		if err := os.Unsetenv(key); err != nil {
+			t.Fatalf("unset %s: %v", key, err)
+		}
+	}
+	clearKey("MOXIA_" + trustedProxiesEnvSuffix)
+	clearKey("OCTOPUS_" + trustedProxiesEnvSuffix)
+	t.Setenv("OCTOPUS_"+trustedProxiesEnvSuffix, "172.16.0.0/12, 10.0.0.1")
+	staticProxyOnce = sync.Once{}
+	got := StaticTrustedProxies()
+	if len(got) != len(cloudflareTrustedProxies) {
+		t.Fatalf("legacy env must be ignored, got %d entries want %d: %v", len(got), len(cloudflareTrustedProxies), got)
 	}
 }

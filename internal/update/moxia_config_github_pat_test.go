@@ -12,9 +12,8 @@ import (
 // 改环境变量看不到差别，所以用子进程观察：
 //
 //   - MOXIA_GITHUB_PAT 生效；
-//   - 旧名 OCTOPUS_GITHUB_PAT 仍兼容；
-//   - MOXIA_GITHUB_PAT 显式设成空串时就是「没有 token」，旧名下的令牌不会被复活
-//     （秘密类开关，这一条最要紧）；
+//   - 改名前的 OCTOPUS_GITHUB_PAT 已不再读取，只设它等于没有 token；
+//   - MOXIA_GITHUB_PAT 显式设成空串时就是「没有 token」（秘密类开关，这一条最要紧）；
 //   - 都没设就是空串（匿名读公开接口）。
 
 const patInitHelperEnv = "MOXIA_TEST_PAT_INIT_HELPER"
@@ -26,7 +25,9 @@ func TestGitHubPATInitHelper(t *testing.T) {
 	fmt.Printf("PAT=%q\n", github_pat)
 }
 
-func runPatInitChild(t *testing.T, moxia, octopus *string) string {
+// runPatInitChild 在子进程里跑一次包初始化并取回 github_pat。legacyPAT 只用来模拟
+// 「运维还留着旧变量」的部署：它必须被无视。
+func runPatInitChild(t *testing.T, moxia *string, legacyPAT *string) string {
 	t.Helper()
 	cmd := exec.Command(os.Args[0], "-test.run=^TestGitHubPATInitHelper$")
 	env := make([]string, 0, len(os.Environ())+3)
@@ -43,8 +44,8 @@ func runPatInitChild(t *testing.T, moxia, octopus *string) string {
 	if moxia != nil {
 		env = append(env, "MOXIA_GITHUB_PAT="+*moxia)
 	}
-	if octopus != nil {
-		env = append(env, "OCTOPUS_GITHUB_PAT="+*octopus)
+	if legacyPAT != nil {
+		env = append(env, "OCTOPUS_GITHUB_PAT="+*legacyPAT)
 	}
 	cmd.Env = env
 	out, err := cmd.Output()
@@ -61,23 +62,23 @@ func runPatInitChild(t *testing.T, moxia, octopus *string) string {
 	return ""
 }
 
-func TestGitHubPATInitEnvPrimaryLegacyAndExplicitEmpty(t *testing.T) {
+func TestGitHubPATInitEnvPrimaryOnlyAndExplicitEmpty(t *testing.T) {
 	strPtr := func(value string) *string { return &value }
 
 	cases := []struct {
-		name    string
-		moxia   *string
-		octopus *string
-		want    string
+		name      string
+		moxia     *string
+		legacyPAT *string
+		want      string
 	}{
 		{name: "neither set", want: ""},
-		{name: "primary wins", moxia: strPtr("moxia-token"), octopus: strPtr("legacy-token"), want: "moxia-token"},
-		{name: "legacy still honoured", octopus: strPtr("legacy-token"), want: "legacy-token"},
-		{name: "explicit empty primary never revives the legacy token", moxia: strPtr(""), octopus: strPtr("legacy-token"), want: ""},
+		{name: "primary wins", moxia: strPtr("moxia-token"), legacyPAT: strPtr("legacy-token"), want: "moxia-token"},
+		{name: "legacy name is ignored", legacyPAT: strPtr("legacy-token"), want: ""},
+		{name: "explicit empty primary stays empty", moxia: strPtr(""), legacyPAT: strPtr("legacy-token"), want: ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := runPatInitChild(t, tc.moxia, tc.octopus); got != tc.want {
+			if got := runPatInitChild(t, tc.moxia, tc.legacyPAT); got != tc.want {
 				t.Fatalf("github_pat at package init: got %q want %q", got, tc.want)
 			}
 		})

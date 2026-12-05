@@ -31,7 +31,7 @@ func TestAPIKeyAuthVideosBlocksChatOnlyKey(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	ctx := setupMiddlewareAuthDB(t)
 	user := createMiddlewareAuthUser(t, ctx)
-	chatKey := createMiddlewareAuthAPIKey(t, ctx, user, "chat only", "sk-octopus-video-chat-only-test", []model.APIKeyEndpointFamily{
+	chatKey := createMiddlewareAuthAPIKey(t, ctx, user, "chat only", "sk-moxia-video-chat-only-test", []model.APIKeyEndpointFamily{
 		model.APIKeyEndpointFamilyOpenAICompatible,
 	})
 	router := newVideoEndpointFamilyAuthRouter(t)
@@ -55,10 +55,10 @@ func TestAPIKeyAuthVideosAllowsVideoFamilyAndLegacyKey(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	ctx := setupMiddlewareAuthDB(t)
 	user := createMiddlewareAuthUser(t, ctx)
-	videoKey := createMiddlewareAuthAPIKey(t, ctx, user, "video only", "sk-octopus-video-only-test", []model.APIKeyEndpointFamily{
+	videoKey := createMiddlewareAuthAPIKey(t, ctx, user, "video only", "sk-moxia-video-only-test", []model.APIKeyEndpointFamily{
 		model.APIKeyEndpointFamilyVideo,
 	})
-	legacyKey := createMiddlewareAuthAPIKey(t, ctx, user, "legacy", "sk-octopus-video-legacy-test", nil)
+	legacyKey := createMiddlewareAuthAPIKey(t, ctx, user, "legacy", "sk-moxia-video-legacy-test", nil)
 	router := newVideoEndpointFamilyAuthRouter(t)
 
 	for _, key := range []model.APIKey{videoKey, legacyKey} {
@@ -95,10 +95,10 @@ func TestAPIKeyAuthUnclassifiedPathFailsClosed(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	ctx := setupMiddlewareAuthDB(t)
 	user := createMiddlewareAuthUser(t, ctx)
-	chatKey := createMiddlewareAuthAPIKey(t, ctx, user, "chat only", "sk-octopus-unclassified-test", []model.APIKeyEndpointFamily{
+	chatKey := createMiddlewareAuthAPIKey(t, ctx, user, "chat only", "sk-moxia-unclassified-test", []model.APIKeyEndpointFamily{
 		model.APIKeyEndpointFamilyOpenAICompatible,
 	})
-	legacyKey := createMiddlewareAuthAPIKey(t, ctx, user, "legacy", "sk-octopus-unclassified-legacy-test", nil)
+	legacyKey := createMiddlewareAuthAPIKey(t, ctx, user, "legacy", "sk-moxia-unclassified-legacy-test", nil)
 
 	router := gin.New()
 	handler := func(c *gin.Context) { c.Status(http.StatusNoContent) }

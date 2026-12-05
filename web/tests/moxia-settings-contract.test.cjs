@@ -1,9 +1,8 @@
 // Run from web/: node --test tests/moxia-settings-contract.test.cjs
 // 设置面（设置页 + API 契约）的 Moxia 迁移：
 //   - 哨兵值 __MOXIA_SECRET_KEPT__ 新、__OCTOPUS_SECRET_KEPT__ 旧，两边都认；真实 Key 原样
-//   - legacy_octopus_key_compat 默认开，缺行按开、显式 false 才关
-//   - upstream_error_body_mode 旧 octopus_standard 读写都归一成 moxia_standard
-//   - 兼容卡片只放在「转发与容错」，标签角标跟着 +1；三种语言都有文案
+//   - upstream_error_body_mode 只认现行三种取值，空串 / 未知值落到默认档
+//   - 三种语言都有 upstream error 文案
 /* eslint-disable @typescript-eslint/no-require-imports -- CommonJS test harness, same as the other tests/*.test.cjs */
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
@@ -26,31 +25,21 @@ test('secret sentinel: new value is authoritative, the old one is still recognis
     assert.equal(settingApi.isSecretKept('__MOXIA_SECRET_KEPT__'), true);
     assert.equal(settingApi.isSecretKept('__OCTOPUS_SECRET_KEPT__'), true, 'stale payload from an old server still means "kept"');
     assert.equal(settingApi.isSecretKept('  __OCTOPUS_SECRET_KEPT__  '), true);
-    for (const value of ['', null, undefined, 'sk-moxia-real-key', 'sk-octopus-real-key', '__MOXIA_SECRET_KEPT']) {
+    for (const value of ['', null, undefined, 'sk-moxia-real-key', '__MOXIA_SECRET_KEPT']) {
         assert.equal(settingApi.isSecretKept(value), false, `${String(value)} is a real value, not a sentinel`);
     }
 });
 
-test('setting key: legacy key compat is the agreed contract name', () => {
-    assert.equal(settingApi.SettingKey.LegacyOctopusKeyCompat, 'legacy_octopus_key_compat');
-});
-
-test('upstream error body mode: octopus_standard normalises to moxia_standard on read and write, unknown falls back', () => {
+test('upstream error body mode: the three current values round-trip, anything else falls back', () => {
     const mode = load('src/lib/upstream-error-mode.ts');
     assert.deepEqual([...mode.UPSTREAM_ERROR_BODY_MODES], ['redacted_upstream', 'custom_message', 'moxia_standard']);
-    // 纯归一函数（对应后端 NormalizeUpstreamErrorBodyMode）：只换旧写法，其它原样。
-    assert.equal(mode.normalizeLegacyUpstreamErrorBodyMode('octopus_standard'), 'moxia_standard');
-    assert.equal(mode.normalizeLegacyUpstreamErrorBodyMode(' octopus_standard '), 'moxia_standard');
-    assert.equal(mode.normalizeLegacyUpstreamErrorBodyMode('moxia_standard'), 'moxia_standard');
-    assert.equal(mode.normalizeLegacyUpstreamErrorBodyMode('something_else'), 'something_else');
-    assert.equal(mode.normalizeLegacyUpstreamErrorBodyMode(''), '');
-    // 读侧（对应后端 upstreamErrorBodyMode switch）：白名单外落到默认档。
+    assert.equal(mode.DEFAULT_UPSTREAM_ERROR_BODY_MODE, 'redacted_upstream');
+    // 读侧：白名单内原样（两侧空白忽略），白名单外落到默认档。
     assert.equal(mode.normalizeUpstreamErrorBodyMode('moxia_standard'), 'moxia_standard');
-    assert.equal(mode.normalizeUpstreamErrorBodyMode('octopus_standard'), 'moxia_standard');
-    assert.equal(mode.normalizeUpstreamErrorBodyMode(' octopus_standard '), 'moxia_standard');
+    assert.equal(mode.normalizeUpstreamErrorBodyMode(' moxia_standard '), 'moxia_standard');
     assert.equal(mode.normalizeUpstreamErrorBodyMode('custom_message'), 'custom_message');
     assert.equal(mode.normalizeUpstreamErrorBodyMode('redacted_upstream'), 'redacted_upstream');
-    for (const junk of ['', null, undefined, 'octopus-standard', 'standard', 'MOXIA_STANDARD']) {
+    for (const junk of ['', null, undefined, 'standard', 'MOXIA_STANDARD']) {
         assert.equal(mode.normalizeUpstreamErrorBodyMode(junk), 'redacted_upstream', String(junk));
     }
 });
@@ -66,10 +55,8 @@ function loadSystemSettings() {
 }
 
 function makeState() {
-    const calls = { compat: [], upstreamMode: [], smtpFromName: [] };
+    const calls = { upstreamMode: [], smtpFromName: [] };
     const base = {
-        initialLegacyOctopusKeyCompat: { current: true },
-        setLegacyOctopusKeyCompat: (value) => calls.compat.push(value),
         initialUpstreamErrorBodyMode: { current: 'redacted_upstream' },
         setUpstreamErrorBodyMode: (value) => calls.upstreamMode.push(value),
         initialEmailSMTPFromName: { current: 'Moxia' },
@@ -88,28 +75,10 @@ function makeState() {
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-test('legacy key compat: missing row keeps the default on, explicit false turns it off', async () => {
-    const { useSystemSettingsSync } = loadSystemSettings();
-    for (const [settings, expected] of [
-        [[], []],
-        [[{ key: 'legacy_octopus_key_compat', value: 'true' }], [true]],
-        [[{ key: 'legacy_octopus_key_compat', value: 'false' }], [false]],
-        // 其它值按「不是明确的 false 就是开」处理，和页面上 switch 缺省一致。
-        [[{ key: 'legacy_octopus_key_compat', value: '' }], [true]],
-    ]) {
-        const { state, calls } = makeState();
-        useSystemSettingsSync(settings, state);
-        await flush();
-        assert.deepEqual(calls.compat, expected, JSON.stringify(settings));
-        if (expected.length > 0) assert.equal(state.initialLegacyOctopusKeyCompat.current, expected[0]);
-    }
-});
-
-test('upstream error mode row: the legacy value is normalised before it reaches the select', async () => {
+test('upstream error mode row: current values reach the select, unknown rows stay on the default', async () => {
     const { useSystemSettingsSync } = loadSystemSettings();
     // text() 只在「归一后的值和当前显示值不同」时才写回，所以默认档本身不会再触发一次 set。
     for (const [stored, expected] of [
-        ['octopus_standard', ['moxia_standard']],
         ['moxia_standard', ['moxia_standard']],
         ['custom_message', ['custom_message']],
         ['', []],
@@ -138,61 +107,16 @@ test('SMTP sender name default is Moxia, not the old brand', async () => {
     assert.deepEqual(second.calls.smtpFromName, []);
 });
 
-// ---- compat card + placement --------------------------------------------------
-
-const widgets = (names) => Object.fromEntries(names.split(' ').map((name) => [name, name]));
-const lucide = new Proxy({}, { get: (_, key) => key });
-
-function walk(node, visit) {
-    if (Array.isArray(node)) return node.forEach((child) => walk(child, visit));
-    if (!node || typeof node !== 'object') return;
-    visit(node);
-    walk(node.props?.children, visit);
-}
-
-test('compat card: dedicated switch, default on, writing true/false through the shared save path', () => {
-    const { renderCompatSection } = load('src/components/modules/setting/system/CompatSection.tsx', {
-        'lucide-react': lucide,
-        '@/components/ui/switch': widgets('Switch'),
-        './SectionPrimitives': widgets('SystemCard'),
-    });
-    const toggles = [];
-    const { compatCard } = renderCompatSection({
-        t: (key) => key,
-        className: '',
-        legacyOctopusKeyCompat: true,
-        handleLegacyOctopusKeyCompatChange: (value) => toggles.push(value),
-    });
-    assert.equal(compatCard.props.title, 'legacyKeyCompat.title');
-    const switches = [];
-    walk(compatCard, (node) => { if (node.type === 'Switch') switches.push(node); });
-    assert.equal(switches.length, 1, 'exactly one switch on the compat card');
-    assert.equal(switches[0].props.checked, true);
-    assert.equal(switches[0].props['aria-label'], 'legacyKeyCompat.enabled');
-    switches[0].props.onCheckedChange(false);
-    assert.deepEqual(toggles, [false]);
-});
-
-test('compat card is wired into the existing system surface and the relay tab badge follows', () => {
-    const system = readFileSync(path.join(__dirname, '..', 'src/components/modules/setting/System.tsx'), 'utf8');
-    const page = readFileSync(path.join(__dirname, '..', 'src/components/modules/setting/index.tsx'), 'utf8');
-    const tabs = load('src/components/modules/setting/tabs.ts');
-    assert.match(system, /renderCompatSection/);
-    assert.match(system, /case 'compat': return compatCard;/);
-    assert.match(page, /<SettingSystem key="compat" section="compat" \/>/);
-    assert.equal(tabs.SETTING_TAB_CARD_COUNTS.relay, 7);
-    assert.equal(tabs.SETTING_TAB_CARD_COUNTS.system, 3, 'compat lands in relay, not the system tab');
-});
-
-test('locales: compat card and legacy-key badge exist in all three languages', () => {
+test('locales: upstream error wording exists in all three languages, retired compat copy is gone', () => {
     for (const lang of ['zh_hans', 'zh_hant', 'en']) {
         const data = JSON.parse(readFileSync(path.join(__dirname, '..', 'public', 'locale', `${lang}.json`), 'utf8'));
-        const compat = data.setting.legacyKeyCompat;
-        assert.ok(compat?.title && compat?.hint && compat?.enabled && compat?.disabledNote, `${lang}: setting.legacyKeyCompat`);
-        assert.ok(data.keys.table.legacyKeyBadge && data.keys.table.legacyKeyBadgeTip, `${lang}: keys.table legacy badge`);
+        assert.ok(data.setting.upstreamError.title && data.setting.upstreamError.bodyMode, `${lang}: setting.upstreamError`);
         assert.ok(data.setting.upstreamError.standard, `${lang}: upstreamError.standard`);
+        // 已退休的兼容文案不能留成孤儿键。
+        assert.equal(data.setting.legacyKeyCompat, undefined, `${lang}: retired compat card copy`);
+        assert.equal(data.keys.table.legacyKeyBadge, undefined, `${lang}: retired legacy badge`);
+        assert.equal(data.keys.table.legacyKeyBadgeTip, undefined, `${lang}: retired legacy badge tip`);
     }
     const en = JSON.parse(readFileSync(path.join(__dirname, '..', 'public', 'locale', 'en.json'), 'utf8'));
     assert.equal(en.setting.upstreamError.standard, 'Moxia standard');
-    assert.match(en.setting.legacyKeyCompat.hint, /sk-octopus-/);
 });

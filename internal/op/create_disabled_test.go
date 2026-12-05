@@ -35,11 +35,11 @@ func dbEnabled(t *testing.T, table any, id int) bool {
 
 func TestAPIKeyCreateKeepsDisabled(t *testing.T) {
 	ctx, owner := setupCreateDisabledTest(t)
-	off := model.APIKey{UserID: owner.ID, Name: "off", APIKey: "sk-octopus-test-off", Enabled: false}
+	off := model.APIKey{UserID: owner.ID, Name: "off", APIKey: "sk-moxia-test-off", Enabled: false}
 	if err := APIKeyCreate(&off, ctx); err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	on := model.APIKey{UserID: owner.ID, Name: "on", APIKey: "sk-octopus-test-on", Enabled: true}
+	on := model.APIKey{UserID: owner.ID, Name: "on", APIKey: "sk-moxia-test-on", Enabled: true}
 	if err := APIKeyCreate(&on, ctx); err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -49,16 +49,16 @@ func TestAPIKeyCreateKeepsDisabled(t *testing.T) {
 	if dbEnabled(t, &model.APIKey{}, off.ID) || !dbEnabled(t, &model.APIKey{}, on.ID) {
 		t.Fatalf("db enabled wrong")
 	}
-	if got, _ := APIKeyGetByAPIKey("sk-octopus-test-off", ctx); got.Enabled {
+	if got, _ := APIKeyGetByAPIKey("sk-moxia-test-off", ctx); got.Enabled {
 		t.Fatalf("cache: off key enabled")
 	}
 	if err := apiKeyRefreshCache(ctx); err != nil {
 		t.Fatalf("reload: %v", err)
 	}
-	if got, _ := APIKeyGetByAPIKey("sk-octopus-test-off", ctx); got.Enabled {
+	if got, _ := APIKeyGetByAPIKey("sk-moxia-test-off", ctx); got.Enabled {
 		t.Fatalf("after reload: off key enabled")
 	}
-	if got, _ := APIKeyGetByAPIKey("sk-octopus-test-on", ctx); !got.Enabled {
+	if got, _ := APIKeyGetByAPIKey("sk-moxia-test-on", ctx); !got.Enabled {
 		t.Fatalf("after reload: on key disabled")
 	}
 }

@@ -76,11 +76,11 @@ func TestRequestInvalidUserMessageHonoursBodyMode(t *testing.T) {
 	err := newUpstreamError(http.StatusBadRequest,
 		[]byte(`{"error":{"type":"invalid_request_error","message":"bad param"}}`))
 
-	if err := op.SettingSetString(dbmodel.SettingKeyUpstreamErrorBodyMode, "octopus_standard"); err != nil {
+	if err := op.SettingSetString(dbmodel.SettingKeyUpstreamErrorBodyMode, "moxia_standard"); err != nil {
 		t.Fatalf("set body mode: %v", err)
 	}
 	if msg := requestInvalidUserMessage(err); strings.Contains(msg, "bad param") {
-		t.Errorf("octopus_standard must not reveal the upstream reason, got %q", msg)
+		t.Errorf("moxia_standard must not reveal the upstream reason, got %q", msg)
 	}
 
 	if err := op.SettingSetString(dbmodel.SettingKeyUpstreamErrorBodyMode, "custom_message"); err != nil {

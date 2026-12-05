@@ -644,12 +644,6 @@
       "standard": "Moxia standard",
       "customPlaceholder": "Message shown to users when custom mode is selected"
     },
-    "legacyKeyCompat": {
-      "title": "Legacy API key compatibility",
-      "hint": "On (default): the relay keeps accepting API keys issued with the previous sk-octopus- prefix. Stored key values are used exactly as they are — nothing is renamed, re-issued or copied.",
-      "enabled": "Accept legacy sk-octopus- keys",
-      "disabledNote": "Off: only the current key prefix works. Existing keys are not deleted or modified."
-    },
     "corsAllowOrigins": {
       "label": "CORS Allowed Origins",
       "hint": "Empty = deny all, * = allow all",
@@ -2554,9 +2548,7 @@
       "neverUsed": "Never",
       "actions": "Actions",
       "edit": "Edit",
-      "maskedTip": "Only the last 4 characters are shown; use the button next to it to copy the full key",
-      "legacyKeyBadge": "Legacy",
-      "legacyKeyBadgeTip": "This key was issued with the previous sk-octopus- prefix. It keeps working exactly as stored and is shown unchanged; the badge is only a label, not a new key."
+      "maskedTip": "Only the last 4 characters are shown; use the button next to it to copy the full key"
     },
     "expiry": {
       "forever": "Never",

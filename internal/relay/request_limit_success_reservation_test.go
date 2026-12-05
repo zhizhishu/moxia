@@ -29,8 +29,8 @@ func TestRequestLimitSuccessSlotConcurrentAdmission(t *testing.T) {
 	t.Cleanup(middleware.ResetRequestLimits)
 	user := seedRequestLimitUser(t, ctx)
 	keys := []dbmodel.APIKey{
-		seedRequestLimitKey(t, ctx, user.ID, "sk-octopus-reservation-one"),
-		seedRequestLimitKey(t, ctx, user.ID, "sk-octopus-reservation-two"),
+		seedRequestLimitKey(t, ctx, user.ID, "sk-moxia-reservation-one"),
+		seedRequestLimitKey(t, ctx, user.ID, "sk-moxia-reservation-two"),
 	}
 	const limit, clients = 2, 8
 	setReservationLimit(t, 1)
@@ -145,7 +145,7 @@ func TestRequestLimitSuccessSlotReturnsAfterRelayFailure(t *testing.T) {
 			middleware.ResetRequestLimits()
 			t.Cleanup(middleware.ResetRequestLimits)
 			user := seedRequestLimitUser(t, ctx)
-			key := seedRequestLimitKey(t, ctx, user.ID, "sk-octopus-reservation-return")
+			key := seedRequestLimitKey(t, ctx, user.ID, "sk-moxia-reservation-return")
 			setReservationLimit(t, 1)
 			const path = "/v1/messages"
 			const model = "claude-reservation-fixture"
@@ -239,7 +239,7 @@ func TestRequestLimitSuccessSlotReturnsAfterPanic(t *testing.T) {
 	middleware.ResetRequestLimits()
 	t.Cleanup(middleware.ResetRequestLimits)
 	user := seedRequestLimitUser(t, ctx)
-	key := seedRequestLimitKey(t, ctx, user.ID, "sk-octopus-reservation-panic")
+	key := seedRequestLimitKey(t, ctx, user.ID, "sk-moxia-reservation-panic")
 	setReservationLimit(t, 1)
 	upstream, hits := newFirstTokenUpstream(t, func(w http.ResponseWriter, _ *http.Request, _ int32) {
 		writeReservationChatSuccess(w)
@@ -291,7 +291,7 @@ func runReservationRequest(router *gin.Engine, ctx context.Context, path, key, p
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+key)
 	if plan != "" {
-		req.Header.Set("X-Octopus-Plan", plan)
+		req.Header.Set("X-Moxia-Plan", plan)
 	}
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)

@@ -21,7 +21,7 @@ func TestAPIKeyExpireStoredAsIsAndPastRejected(t *testing.T) {
 	}
 	future := time.Now().AddDate(1, 0, 0)
 	localMidnight := time.Date(future.Year(), 11, 1, 0, 0, 0, 0, la)
-	key := model.APIKey{UserID: owner.ID, Name: "exp", APIKey: "sk-octopus-exp", Enabled: true, ExpireAt: localMidnight.Unix()}
+	key := model.APIKey{UserID: owner.ID, Name: "exp", APIKey: "sk-moxia-exp", Enabled: true, ExpireAt: localMidnight.Unix()}
 	if err := APIKeyCreate(&key, ctx); err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -38,12 +38,12 @@ func TestAPIKeyExpireStoredAsIsAndPastRejected(t *testing.T) {
 	if err := apiKeyRefreshCache(ctx); err != nil {
 		t.Fatalf("reload: %v", err)
 	}
-	if got, _ := APIKeyGetByAPIKey("sk-octopus-exp", ctx); got.ExpireAt != localMidnight.Unix() {
+	if got, _ := APIKeyGetByAPIKey("sk-moxia-exp", ctx); got.ExpireAt != localMidnight.Unix() {
 		t.Fatalf("after reload expire=%d", got.ExpireAt)
 	}
 
 	past := time.Now().Add(-time.Hour).Unix()
-	bad := model.APIKey{UserID: owner.ID, Name: "past", APIKey: "sk-octopus-past", Enabled: true, ExpireAt: past}
+	bad := model.APIKey{UserID: owner.ID, Name: "past", APIKey: "sk-moxia-past", Enabled: true, ExpireAt: past}
 	if err := APIKeyCreate(&bad, ctx); !errors.Is(err, errAPIKeyExpirePast) {
 		t.Fatalf("create with past expiry err=%v, want errAPIKeyExpirePast", err)
 	}
@@ -61,7 +61,7 @@ func TestAPIKeyExpireStoredAsIsAndPastRejected(t *testing.T) {
 	if err := apiKeyRefreshCache(ctx); err != nil {
 		t.Fatalf("reload: %v", err)
 	}
-	rename, _ := APIKeyGetByAPIKey("sk-octopus-exp", ctx)
+	rename, _ := APIKeyGetByAPIKey("sk-moxia-exp", ctx)
 	rename.Name = "renamed"
 	if err := APIKeyUpdate(&rename, owner, ctx); err != nil {
 		t.Fatalf("rename expired key: %v", err)

@@ -22,7 +22,7 @@ func TestAPIKeyAuthAcceptsGeminiQueryKeyAndStripsIt(t *testing.T) {
 	ctx := setupMiddlewareAuthDB(t)
 
 	user := createMiddlewareAuthUser(t, ctx)
-	key := createMiddlewareAuthAPIKey(t, ctx, user, "gemini", "sk-octopus-gemini-test", []model.APIKeyEndpointFamily{
+	key := createMiddlewareAuthAPIKey(t, ctx, user, "gemini", "sk-moxia-gemini-test", []model.APIKeyEndpointFamily{
 		model.APIKeyEndpointFamilyGemini,
 	})
 
@@ -56,7 +56,7 @@ func TestAPIKeyAuthLegacyKeyAllowsAllEndpointFamilies(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	ctx := setupMiddlewareAuthDB(t)
 	user := createMiddlewareAuthUser(t, ctx)
-	key := createMiddlewareAuthAPIKey(t, ctx, user, "legacy", "sk-octopus-legacy-test", nil)
+	key := createMiddlewareAuthAPIKey(t, ctx, user, "legacy", "sk-moxia-legacy-test", nil)
 	router := newEndpointFamilyAuthRouter()
 
 	tests := []struct {
@@ -103,7 +103,7 @@ func TestAPIKeyAuthScopedKeyAllowsEnabledFamilyAndBlocksDisabledFamily(t *testin
 	gin.SetMode(gin.TestMode)
 	ctx := setupMiddlewareAuthDB(t)
 	user := createMiddlewareAuthUser(t, ctx)
-	key := createMiddlewareAuthAPIKey(t, ctx, user, "openai only", "sk-octopus-openai-only-test", []model.APIKeyEndpointFamily{
+	key := createMiddlewareAuthAPIKey(t, ctx, user, "openai only", "sk-moxia-openai-only-test", []model.APIKeyEndpointFamily{
 		model.APIKeyEndpointFamilyOpenAICompatible,
 	})
 	router := newEndpointFamilyAuthRouter()
@@ -183,7 +183,7 @@ func TestAPIKeyAuthCountTokensRespectsAnthropicFamily(t *testing.T) {
 	router.POST("/v1/messages/count_tokens", APIKeyAuth(), handler)
 
 	// An anthropic-scoped key is allowed to call count_tokens.
-	anthropicKey := createMiddlewareAuthAPIKey(t, ctx, user, "anthropic only", "sk-octopus-anthropic-ct-test", []model.APIKeyEndpointFamily{
+	anthropicKey := createMiddlewareAuthAPIKey(t, ctx, user, "anthropic only", "sk-moxia-anthropic-ct-test", []model.APIKeyEndpointFamily{
 		model.APIKeyEndpointFamilyAnthropic,
 	})
 	rec := performAuthRequest(router, http.MethodPost, "/v1/messages/count_tokens", "x-api-key", anthropicKey.APIKey)
@@ -192,7 +192,7 @@ func TestAPIKeyAuthCountTokensRespectsAnthropicFamily(t *testing.T) {
 	}
 
 	// An openai-only key must be forbidden from count_tokens (anthropic family).
-	openaiKey := createMiddlewareAuthAPIKey(t, ctx, user, "openai only", "sk-octopus-openai-ct-test", []model.APIKeyEndpointFamily{
+	openaiKey := createMiddlewareAuthAPIKey(t, ctx, user, "openai only", "sk-moxia-openai-ct-test", []model.APIKeyEndpointFamily{
 		model.APIKeyEndpointFamilyOpenAICompatible,
 	})
 	rec = performAuthRequest(router, http.MethodPost, "/v1/messages/count_tokens", "x-api-key", openaiKey.APIKey)
@@ -206,7 +206,7 @@ func TestAPIKeyEndpointFamiliesCreateUpdateListGetPreserveField(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	ctx := setupMiddlewareAuthDB(t)
 	user := createMiddlewareAuthUser(t, ctx)
-	key := createMiddlewareAuthAPIKey(t, ctx, user, "anthropic only", "sk-octopus-anthropic-only-test", []model.APIKeyEndpointFamily{
+	key := createMiddlewareAuthAPIKey(t, ctx, user, "anthropic only", "sk-moxia-anthropic-only-test", []model.APIKeyEndpointFamily{
 		model.APIKeyEndpointFamilyAnthropic,
 	})
 

@@ -8,6 +8,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/zhizhishu/moxia/internal/requestctx"
 )
 
 func claudeCodeReq(session string) *http.Request {
@@ -226,41 +228,109 @@ func TestCaptureStripsQueryFromURLHeaders(t *testing.T) {
 	}
 }
 
-// 方案头（档位点名）四名——X-Moxia-Plan / X-Moxia-Group / X-Octopus-Plan /
-// X-Octopus-Group——是「本服务自己用」的头：四个都要被 telemetry 认成可留值的非秘密头
-// （与旧名同一档），一个都不能落进秘密判定，否则同一条请求在不同写法下指纹不一致。
-// 出站那一侧的剥离由 internal/relay 的 hopByHopHeaders 负责（那边有测试钉四名）。
-func TestCaptureTreatsPlanHeaderFamilyAsNotableNotSecret(t *testing.T) {
-	names := []string{"x-moxia-plan", "x-moxia-group", "x-octopus-plan", "x-octopus-group"}
-	for _, name := range names {
-		if isSecretHeader(name) {
-			t.Fatalf("plan header %q must not be classified as a secret", name)
+// 方案头（新名 X-Moxia-Plan / X-Moxia-Group + 旧名 X-Octopus-Plan / X-Octopus-Group）
+// 在遥测里必须「遮蔽」：
+//
+//   - 值一个字节都不留（走秘密头通道，不进 Notable）；
+//   - 不进客户端指纹哈希（选哪一档是本地内部信息，不是客户端特征）；
+//   - 头名本身仍在 HeaderNames 里：只记「带了这个头」，不记值。
+//
+// 出站那一侧的剥离由 internal/relay 的 hopByHopHeaders 负责（那边用 requestctx 的
+// StrippedPlanHeaderNames，另有测试钉四名）。
+func TestCaptureMasksPlanHeaderFamily(t *testing.T) {
+	for _, name := range StrippedPlanHeaderNames {
+		if !isSecretHeader(name) {
+			t.Fatalf("plan header %q must be masked by isSecretHeader", name)
 		}
-		keep, stable := notableHeader(name)
-		if !keep || !stable {
-			t.Fatalf("plan header %q: got keep=%v stable=%v, want (true,true) like the legacy names", name, keep, stable)
+		if keep, stable := notableHeader(name); keep || stable {
+			t.Fatalf("plan header %q: got keep=%v stable=%v, want (false,false)", name, keep, stable)
+		}
+		if _, ok := notableHeaders[name]; ok {
+			t.Fatalf("plan header %q must not be registered in notableHeaders any more", name)
 		}
 	}
 
 	req := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(`{"model":"m"}`))
 	req.Header.Set("User-Agent", "claude-cli/2.0.14 (external, cli)")
-	req.Header.Set("X-Moxia-Plan", "moxia-plan")
-	req.Header.Set("X-Moxia-Group", "moxia-group")
-	req.Header.Set("X-Octopus-Plan", "legacy-plan")
-	req.Header.Set("X-Octopus-Group", "legacy-group")
 	req.Header.Set("Authorization", "Bearer sk-must-not-leak")
+	req.Header.Set("X-Moxia-Plan", "moxia-plan-value")
+	req.Header.Set("X-Moxia-Group", "moxia-group-value")
+	req.Header.Set("X-Octopus-Plan", "legacy-plan-value")
+	req.Header.Set("X-Octopus-Group", "legacy-group-value")
 
 	snap := Capture(req, false)
-	for _, name := range names {
-		key := name
-		if got, ok := snap.Notable[key]; !ok || got == "" {
-			t.Fatalf("plan header %q must keep its value in Notable, got %q (present=%v)", key, got, ok)
+	// 头名照旧记录（只记「带了这个头」）。
+	for _, name := range StrippedPlanHeaderNames {
+		listed := false
+		for _, got := range snap.HeaderNames {
+			if strings.EqualFold(got, name) {
+				listed = true
+			}
+		}
+		if !listed {
+			t.Fatalf("plan header name %q should still be listed: %v", name, snap.HeaderNames)
+		}
+		if value, ok := snap.Notable[name]; ok {
+			t.Fatalf("plan header %q must not keep its value, got %q", name, value)
 		}
 	}
-	if snap.Notable["x-moxia-plan"] != "moxia-plan" || snap.Notable["x-octopus-group"] != "legacy-group" {
-		t.Fatalf("plan header values: %#v", snap.Notable)
+
+	// 整个快照的任何一个值都不得带上这四个值（或那把 Authorization）。
+	dump := strings.Join(snap.HeaderNames, ",") + "|" + snap.UserAgent + "|" + snap.JA4H +
+		"|" + snap.ClientName + "|" + snap.ClientVersion + "|" + snap.Path
+	for key, value := range snap.Notable {
+		dump += "|" + key + "=" + value
 	}
-	if snap.Notable["authorization"] != "" {
-		t.Fatalf("authorization value must never be kept: %#v", snap.Notable)
+	for _, leaked := range []string{
+		"moxia-plan-value", "moxia-group-value", "legacy-plan-value", "legacy-group-value", "sk-must-not-leak",
+	} {
+		if strings.Contains(dump, leaked) {
+			t.Fatalf("%q leaked into the snapshot: %s", leaked, dump)
+		}
+	}
+}
+
+// 同一条请求只改方案头的值：指纹必须一模一样（方案头的值不进哈希）。
+func TestPlanHeaderValuesDoNotAffectFingerprint(t *testing.T) {
+	build := func(plan, group string) *http.Request {
+		req := claudeCodeReq("s1")
+		req.Header.Set("X-Moxia-Plan", plan)
+		req.Header.Set("X-Octopus-Group", group)
+		return req
+	}
+	a := Capture(build("plan-a", "legacy-a"), false)
+	b := Capture(build("plan-b", "legacy-b"), false)
+	if a.Hash != b.Hash {
+		t.Fatalf("plan header values must not change the fingerprint: %q != %q", a.Hash, b.Hash)
+	}
+}
+
+// telemetry 只许 import 标准库，所以方案头名单在 capture.go 里是 requestctx 的镜像：
+// 本用例把两份名单逐字比死（任何一侧漂移即红），代价是不需要在生产代码里加边。
+func TestStrippedPlanHeaderNamesMirrorRequestctx(t *testing.T) {
+	want := requestctx.StrippedPlanHeaderNames
+	if len(want) != 4 {
+		t.Fatalf("requestctx.StrippedPlanHeaderNames: got %d names, want 4: %v", len(want), want)
+	}
+	if len(StrippedPlanHeaderNames) != len(want) {
+		t.Fatalf("telemetry.StrippedPlanHeaderNames: got %d names %v, want %d %v",
+			len(StrippedPlanHeaderNames), StrippedPlanHeaderNames, len(want), want)
+	}
+	for i := range want {
+		if StrippedPlanHeaderNames[i] != want[i] {
+			t.Fatalf("StrippedPlanHeaderNames[%d]: telemetry %q != requestctx %q", i, StrippedPlanHeaderNames[i], want[i])
+		}
+	}
+	// 两边都必须是「新名 + 旧名」四条，且一个不多一个不少。
+	for _, name := range []string{"x-moxia-plan", "x-moxia-group", "x-octopus-plan", "x-octopus-group"} {
+		found := false
+		for _, got := range StrippedPlanHeaderNames {
+			if got == name {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("plan header %q missing from telemetry.StrippedPlanHeaderNames: %v", name, StrippedPlanHeaderNames)
+		}
 	}
 }

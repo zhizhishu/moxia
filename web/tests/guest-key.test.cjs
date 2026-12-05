@@ -8,7 +8,7 @@ const g = load('src/components/modules/key/lib/guest-key.ts');
 const NOW = 1_800_000_000;
 const H = 3600;
 const D = 86400;
-const key = (over) => ({ id: 1, name: '客人', api_key: 'sk-octopus-AbCdHm4q', enabled: true, expire_at: NOW + D, supported_models: 'gpt-4o', ...over });
+const key = (over) => ({ id: 1, name: '客人', api_key: 'sk-moxia-AbCdHm4q', enabled: true, expire_at: NOW + D, supported_models: 'gpt-4o', ...over });
 
 test('状态顺序和后端鉴权一样：作废 > 停用 > 过期 > 没设上限 > 用完 > 能用', () => {
     assert.equal(g.guestStatus(key({ revoked_at: NOW - 1, enabled: false, expire_at: NOW - 1 }), 0, NOW), 'revoked');
@@ -54,7 +54,7 @@ test('保存前检查和后端同口径：必须有名称、模型、未来且�
 });
 
 test('搜索：名称 / 备注 / 模型 / Key 末 4 位', () => {
-    const keys = [key({ id: 1, name: '张三', note: '展会' }), key({ id: 2, name: 'B', supported_models: 'claude-x,gemini-y', api_key: 'sk-octopus-zzzzWXYZ' })];
+    const keys = [key({ id: 1, name: '张三', note: '展会' }), key({ id: 2, name: 'B', supported_models: 'claude-x,gemini-y', api_key: 'sk-moxia-zzzzWXYZ' })];
     assert.deepEqual(g.guestSearch(keys, '展会').map((k) => k.id), [1]);
     assert.deepEqual(g.guestSearch(keys, 'gemini').map((k) => k.id), [2]);
     assert.deepEqual(g.guestSearch(keys, 'wxyz').map((k) => k.id), [2]);

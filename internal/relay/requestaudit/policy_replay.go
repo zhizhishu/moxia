@@ -424,7 +424,7 @@ type PolicyReplayStore struct {
 	now          func() time.Time
 }
 
-// NewPolicyReplayStore 的容量读 MOXIA_POLICY_REPLAY_MAX_ENTRIES（旧名 OCTOPUS_ 兼容），正整数才生效，否则 65536。
+// NewPolicyReplayStore 的容量读 MOXIA_POLICY_REPLAY_MAX_ENTRIES（唯一口径，旧名已退役），正整数才生效，否则 65536。
 func NewPolicyReplayStore() *PolicyReplayStore {
 	maxEntries, err := strconv.Atoi(strings.TrimSpace(conf.Env("POLICY_REPLAY_MAX_ENTRIES")))
 	if err != nil || maxEntries <= 0 {

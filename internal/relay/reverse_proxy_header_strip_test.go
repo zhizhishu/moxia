@@ -223,7 +223,7 @@ func sendRawInboundWithProxy(t *testing.T, base, path, body string, withProxy bo
 		"user-agent: codex_cli_rs/0.50.0 (Mac OS 15.1.0; arm64) iTerm.app/3.5\r\n" +
 		"originator: codex_exec\r\n" +
 		proxy +
-		"authorization: Bearer sk-octopus-inbound\r\n" +
+		"authorization: Bearer sk-moxia-inbound\r\n" +
 		"session_id: 0199-session\r\n" +
 		"x-region: eu\r\n" +
 		"accept: text/event-stream\r\n" +

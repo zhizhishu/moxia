@@ -273,7 +273,7 @@ func TestUpstreamHeaderTimeoutDefaultSeededFromEnvironment(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("OCTOPUS_UPSTREAM_HEADER_TIMEOUT_SECONDS", tc.env)
+			t.Setenv("MOXIA_UPSTREAM_HEADER_TIMEOUT_SECONDS", tc.env)
 			if got := defaultUpstreamHeaderTimeoutSeconds(); got != tc.want {
 				t.Fatalf("seeded default = %q, want %q", got, tc.want)
 			}

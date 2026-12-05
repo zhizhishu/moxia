@@ -34,9 +34,9 @@ var AppConfig Config
 
 // Load 的层次是固定的：默认值 → 配置文件 → 环境变量。
 //
-// 环境变量这一层**不再交给 viper 的 SetEnvPrefix/AutomaticEnv**：那套只认一个前缀，
-// 而本项目要同时认 MOXIA_（主名）和 OCTOPUS_（旧名）并且区分「显式空值」，只能走
-// conf.LookupEnv 的统一口径。viper 在这里只负责默认值与配置文件，语义不变。
+// 环境变量这一层**不再交给 viper 的 SetEnvPrefix/AutomaticEnv**：那套只认一个前缀
+// 且区分不了「显式空值」，而本项目要求「MOXIA_<SUFFIX> 出现即生效、空串也算设置了」，
+// 只能走 conf.LookupEnv 的统一口径。viper 在这里只负责默认值与配置文件，语义不变。
 func Load(path string) error {
 	if path != "" {
 		viper.SetConfigFile(path)
@@ -88,11 +88,11 @@ func applyResolvedConfig() {
 	applyEnvConfigOverrides()
 }
 
-// applyEnvConfigOverrides 是「配置文件之上」的环境变量层：MOXIA_<SUFFIX> 主名，
-// OCTOPUS_<SUFFIX> 旧名兜底（见 env.go 的三条规矩）。
+// applyEnvConfigOverrides 是「配置文件之上」的环境变量层：只读 MOXIA_<SUFFIX>
+// （口径见 env.go；OCTOPUS_* 旧前缀已不再读取，也不再有任何回落）。
 //
 // 空值语义与改造前逐字一致：变量存在但值是空串时等同于没设置，继续沿用配置文件 /
-// 默认值。只有「MOXIA_ 出现（含空串）就不再看旧名」这一条是新增的、刻意的行为。
+// 默认值。
 func applyEnvConfigOverrides() {
 	if value, ok := LookupEnv("SERVER_HOST"); ok && strings.TrimSpace(value) != "" {
 		AppConfig.Server.Host = value

@@ -24,7 +24,7 @@ func tierRelayFixture(t *testing.T) (context.Context, model.User, model.APIKey, 
 	gin.SetMode(gin.TestMode)
 	ctx := setupRelayErrorDB(t)
 	user := seedRequestLimitUser(t, ctx)
-	key := seedRequestLimitKey(t, ctx, user.ID, "sk-octopus-tier-relay-fixture")
+	key := seedRequestLimitKey(t, ctx, user.ID, "sk-moxia-tier-relay-fixture")
 	plans, err := op.AccessPlanList(ctx)
 	if err != nil {
 		t.Fatal(err)

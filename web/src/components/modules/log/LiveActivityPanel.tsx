@@ -15,12 +15,27 @@ import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
 import { toast } from '@/components/common/Toast';
 import { ChevronDown, ChevronRight, Loader2, RotateCw, WifiOff, X } from 'lucide-react';
-import {
-    LEGACY_LIVE_ACTIVITY_COLLAPSED_STORAGE_KEY,
-    LIVE_ACTIVITY_COLLAPSED_STORAGE_KEY,
-    readMigratedValue,
-    writeMigratedValue,
-} from '../../../lib/storage-migration';
+import { LIVE_ACTIVITY_COLLAPSED_STORAGE_KEY } from '@/lib/log-auto-refresh';
+
+/** 读面板折叠状态的本地记忆：没有 window（SSR）/ 隐私模式都不抛错，默认展开。 */
+function readCollapsedStored(): boolean {
+    if (typeof window === 'undefined') return false;
+    try {
+        return window.localStorage.getItem(LIVE_ACTIVITY_COLLAPSED_STORAGE_KEY) === '1';
+    } catch {
+        return false;
+    }
+}
+
+/** 写面板折叠状态：写不进（配额满 / 只读 / 隐私模式）就只在本次会话生效。 */
+function writeCollapsedStored(collapsed: boolean): void {
+    if (typeof window === 'undefined') return;
+    try {
+        window.localStorage.setItem(LIVE_ACTIVITY_COLLAPSED_STORAGE_KEY, collapsed ? '1' : '0');
+    } catch {
+        // 忽略：收起/展开本身照常生效。
+    }
+}
 
 type InterventionDraft = {
     channelID: string;
@@ -58,22 +73,13 @@ export function LiveActivityPanel({
     const [abortingIDs, setAbortingIDs] = useState<Set<number>>(() => new Set());
     const [drafts, setDrafts] = useState<Record<string, InterventionDraft>>({});
     // 可折叠，本地记住：手机上三五条实时请求就能占掉三分之一屏，收起后只留一行计数。
-    const [collapsedStateValue, setCollapsedState] = useState<boolean>(() => {
-        if (typeof window === 'undefined') return false;
-        try {
-            // 旧 octopus.log.liveActivityCollapsed 只在新键为空时兜底，并顺手迁移。
-            return readMigratedValue('local', LIVE_ACTIVITY_COLLAPSED_STORAGE_KEY, LEGACY_LIVE_ACTIVITY_COLLAPSED_STORAGE_KEY) === '1';
-        } catch {
-            return false;
-        }
-    });
+    const [collapsedStateValue, setCollapsedState] = useState<boolean>(readCollapsedStored);
     const collapsed = fullPage ? false : collapsedStateValue;
     const toggleCollapsed = () => {
         if (fullPage) return;
         setCollapsedState((previous) => {
             const next = !previous;
-            // 写新键成功才清旧键；写不进只在本次会话生效。
-            writeMigratedValue('local', LIVE_ACTIVITY_COLLAPSED_STORAGE_KEY, LEGACY_LIVE_ACTIVITY_COLLAPSED_STORAGE_KEY, next ? '1' : '0');
+            writeCollapsedStored(next);
             return next;
         });
     };

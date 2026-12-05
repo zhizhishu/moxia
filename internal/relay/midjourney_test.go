@@ -91,7 +91,7 @@ func newMJContext(method, path, body string, apiKeyID, userID int) (*gin.Context
 		req.Header.Set("Content-Type", "application/json")
 	}
 	// 客户端用 mj-api-secret 带 octopus key 进来：它绝不能被送到上游。
-	req.Header.Set("mj-api-secret", "sk-octopus-client-key")
+	req.Header.Set("mj-api-secret", "sk-moxia-client-key")
 	c.Request = req
 	c.Set("api_key_id", apiKeyID)
 	c.Set("user_id", userID)

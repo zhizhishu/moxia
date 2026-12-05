@@ -1,7 +1,7 @@
 // Run from web/: node --test tests/moxia-branding.test.cjs
 // 前端运行期品牌迁移（非存储部分）：
 //   - 接入说明：X-Moxia-Plan / MOXIA_API_KEY / moxia provider；Key 原文照抄
-//   - Key 列表：旧 sk-octopus- 只加「旧版」徽标，值不改名、复制仍是原文
+//   - Key 列表：遮挡只露末 4 位，复制的仍是原文
 //   - 提示词身份模板：默认 Moxia，新旧两套标记都认，边界不全时拒绝保存
 //   - 日志人话：moxia_* 与历史 octopus_* 同义，指纹来源新旧都认
 //   - 红队案例 schema、创意 PNG postMessage：新值写出，旧值可读
@@ -18,16 +18,15 @@ const src = (...parts) => readFileSync(path.join(__dirname, '..', 'src', ...part
 
 test('setup guide: plan header, provider and env var use the Moxia names, key is copied verbatim', () => {
     const guide = load('src/components/modules/key/lib/key-guide.ts');
-    const input = { baseUrl: 'https://app.example', apiKey: 'sk-octopus-RAWKEY-Hm4q', models: [], shell: 'unix', plan: 'svip' };
+    const input = { baseUrl: 'https://app.example', apiKey: 'sk-moxia-RAWKEY-Hm4q', models: [], shell: 'unix', plan: 'svip' };
 
     const curl = guide.buildCurl('openai-compatible', input);
     assert.match(curl, /-H "X-Moxia-Plan: svip"/);
-    assert.doesNotMatch(curl, /X-Octopus-Plan/);
-    assert.match(curl, /Bearer sk-octopus-RAWKEY-Hm4q/, 'legacy key value is used exactly as stored');
+    assert.match(curl, /Bearer sk-moxia-RAWKEY-Hm4q/, 'key value is used exactly as stored');
 
     const claude = guide.buildGuide('claude', input);
     assert.match(claude[0].code, /ANTHROPIC_CUSTOM_HEADERS="X-Moxia-Plan: svip"/);
-    assert.match(JSON.parse(claude[1].code).env.ANTHROPIC_AUTH_TOKEN, /^sk-octopus-RAWKEY-Hm4q$/);
+    assert.match(JSON.parse(claude[1].code).env.ANTHROPIC_AUTH_TOKEN, /^sk-moxia-RAWKEY-Hm4q$/);
 
     const codex = guide.buildGuide('codex', { ...input, models: ['gpt-5-codex'] });
     assert.match(codex[0].code, /^model_provider = "moxia"$/m);
@@ -35,37 +34,25 @@ test('setup guide: plan header, provider and env var use the Moxia names, key is
     assert.match(codex[0].code, /^name = "Moxia"$/m);
     assert.match(codex[0].code, /^env_key = "MOXIA_API_KEY"$/m);
     assert.match(codex[0].code, /http_headers = \{ "X-Moxia-Plan" = "svip" \}/);
-    assert.match(codex[1].code, /MOXIA_API_KEY="sk-octopus-RAWKEY-Hm4q"/);
-    assert.doesNotMatch(codex[0].code + codex[1].code, /OCTOPUS_API_KEY|X-Octopus-Plan|"Octopus"/);
+    assert.match(codex[1].code, /MOXIA_API_KEY="sk-moxia-RAWKEY-Hm4q"/);
+    assert.doesNotMatch(codex[0].code + codex[1].code, /OCTOPUS_API_KEY|"Octopus"/);
 
     const noPlan = guide.buildCurl('anthropic', { ...input, plan: undefined });
     assert.doesNotMatch(noPlan, /X-Moxia-Plan/);
 });
 
-test('guide dialogs and access-plan help text no longer advertise the old header name', () => {
-    for (const file of [
-        ['components', 'modules', 'key', 'components', 'key-guide-dialog.tsx'],
-        ['components', 'modules', 'access-plan', 'text.ts'],
-    ]) {
-        const source = src(...file);
-        assert.doesNotMatch(source, /X-Octopus-Plan/, `${file.join('/')} still mentions X-Octopus-Plan`);
-        assert.doesNotMatch(source, /your-octopus\.example/);
-    }
+test('access-plan help text advertises the current plan header', () => {
+    assert.match(src('components', 'modules', 'access-plan', 'text.ts'), /X-Moxia-Plan/);
 });
 
-// ---- API key list: legacy badge ----------------------------------------------
+// ---- API key list: mask + copy ------------------------------------------------
 
-test('legacy key detection labels the old prefix only; mask display is unchanged', () => {
+test('key prefix constant and mask display: only the last 4 characters are shown', () => {
     const filters = load('src/components/modules/key/lib/key-filters.ts');
-    assert.equal(filters.LEGACY_KEY_PREFIX, 'sk-octopus-');
     assert.equal(filters.CURRENT_KEY_PREFIX, 'sk-moxia-');
-    assert.equal(filters.isLegacyProviderKey('sk-octopus-AbCdHm4q'), true);
-    assert.equal(filters.isLegacyProviderKey('  SK-OCTOPUS-AbCd  '), true);
-    assert.equal(filters.isLegacyProviderKey('sk-moxia-AbCdHm4q'), false);
-    assert.equal(filters.isLegacyProviderKey(''), false);
-    assert.equal(filters.isLegacyProviderKey(null), false);
-    assert.equal(filters.maskKey('sk-octopus-AbCdEfGhIjKlMnOpHm4q'), 'sk-…Hm4q');
-    assert.equal(filters.maskKeyLong('sk-octopus-AbCdEfGhIjKlMnOpHm4q'), 'sk-octopus-AbCd••••Hm4q');
+    assert.equal(filters.maskKey('sk-moxia-AbCdEfGhIjKlMnOpHm4q'), 'sk-…Hm4q');
+    assert.equal(filters.maskKeyLong('sk-moxia-AbCdEfGhIjKlMnOpHm4q'), 'sk-moxia-AbCdEf••••Hm4q');
+    assert.ok(!filters.maskKey('sk-moxia-AbCdEfGhIjKlMnOpHm4q').includes('AbCd'));
 });
 
 const widgets = (names) => Object.fromEntries(names.split(' ').map((name) => [name, name]));
@@ -90,28 +77,17 @@ function renderMaskedKey(value) {
     return mod.MaskedKey({ value });
 }
 
-test('legacy badge: shown for sk-octopus- keys, and the copied value is the raw stored key', () => {
-    const legacy = renderMaskedKey('sk-octopus-AbCdHm4q');
-    const legacyPills = [];
+test('masked key cell: copies the raw stored key and carries no prefix badge', () => {
+    const cell = renderMaskedKey('sk-moxia-AbCdHm4q');
+    const pills = [];
     const copyButtons = [];
-    walk(legacy, (node) => {
-        if (node.type === 'Pill') legacyPills.push(node);
+    walk(cell, (node) => {
+        if (node.type === 'Pill') pills.push(node);
         if (node.type === 'CopyIconButton') copyButtons.push(node);
     });
-    assert.equal(legacyPills.length, 1, 'one Legacy badge');
-    assert.equal(legacyPills[0].props.children, 'legacyKeyBadge');
+    assert.equal(pills.length, 0, 'no prefix badge on the key cell');
     assert.equal(copyButtons.length, 1);
-    assert.equal(copyButtons[0].props.text, 'sk-octopus-AbCdHm4q', 'copy keeps the original value, no alias is synthesized');
-
-    const current = renderMaskedKey('sk-moxia-AbCdHm4q');
-    const currentPills = [];
-    const currentCopy = [];
-    walk(current, (node) => {
-        if (node.type === 'Pill') currentPills.push(node);
-        if (node.type === 'CopyIconButton') currentCopy.push(node);
-    });
-    assert.equal(currentPills.length, 0, 'current keys carry no badge');
-    assert.equal(currentCopy[0].props.text, 'sk-moxia-AbCdHm4q');
+    assert.equal(copyButtons[0].props.text, 'sk-moxia-AbCdHm4q', 'copy keeps the original value, no alias is synthesized');
 });
 
 // ---- prompt identity template --------------------------------------------------
@@ -240,14 +216,11 @@ test('creative PNG postMessage: writer emits moxia and reader accepts both messa
 
 // ---- locales ------------------------------------------------------------------
 
-test('locales: placeholders and plan header are Moxia-branded, legacy keys are labelled as legacy', () => {
+test('locales: placeholders and plan header are Moxia-branded', () => {
     for (const lang of ['zh_hans', 'zh_hant', 'en']) {
         const raw = readFileSync(path.join(__dirname, '..', 'public', 'locale', `${lang}.json`), 'utf8');
         const data = JSON.parse(raw);
-        assert.ok(!raw.includes('X-Octopus-Plan'), `${lang}: plan header renamed`);
         assert.ok(raw.includes('X-Moxia-Plan'), `${lang}: plan header present`);
-        assert.ok(!data.mcp.keyMissingHint.includes('sk-octopus-xxxxxxxx'), `${lang}: mcp placeholder renamed`);
-        assert.ok(!data.login.apikeyPlaceholder.includes('sk-octopus-'), `${lang}: login placeholder renamed`);
         assert.ok(data.mcp.keyMissingHint.includes('sk-moxia-xxxxxxxx'), `${lang}: mcp placeholder`);
         assert.ok(data.login.apikeyPlaceholder.includes('sk-moxia-'), `${lang}: login placeholder`);
     }

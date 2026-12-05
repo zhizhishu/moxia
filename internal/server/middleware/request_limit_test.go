@@ -29,7 +29,7 @@ import (
 // 自动受管，不需要逐路径接线（图片 / raw 透传的端到端覆盖见
 // internal/relay/request_limit_gate_relay_test.go）。
 
-const requestLimitTestKey = "sk-octopus-request-limit-test"
+const requestLimitTestKey = "sk-moxia-request-limit-test"
 
 func setRequestLimitSetting(t *testing.T, cfg model.RequestLimitConfig) {
 	t.Helper()
@@ -165,7 +165,7 @@ func TestRequestLimitPriorityUserBeatsPlanBeatsSiteDefault(t *testing.T) {
 	t.Cleanup(ResetRequestLimits)
 
 	user := createMiddlewareAuthUser(t, ctx)
-	key := createMiddlewareAuthAPIKey(t, ctx, user, "request-limit-priority", "sk-octopus-request-limit-priority", nil)
+	key := createMiddlewareAuthAPIKey(t, ctx, user, "request-limit-priority", "sk-moxia-request-limit-priority", nil)
 	// 全站默认 10 次：方案覆盖 2 次要能盖住它。
 	setRequestLimitSetting(t, model.RequestLimitConfig{Enabled: true, WindowMinutes: 1, MaxRequests: 10})
 
@@ -226,7 +226,7 @@ func TestRequestLimitSuccessWindowCountsOnlySuccessfulRequests(t *testing.T) {
 	t.Cleanup(ResetRequestLimits)
 
 	user := createMiddlewareAuthUser(t, ctx)
-	key := createMiddlewareAuthAPIKey(t, ctx, user, "request-limit-success", "sk-octopus-request-limit-success", nil)
+	key := createMiddlewareAuthAPIKey(t, ctx, user, "request-limit-success", "sk-moxia-request-limit-success", nil)
 	// 请求数不限（0），只留 2 个「成功」名额。
 	setRequestLimitSetting(t, model.RequestLimitConfig{Enabled: true, WindowMinutes: 1, MaxRequests: 0, MaxSuccess: 2})
 
@@ -273,7 +273,7 @@ func TestRequestLimitModelMetadataAndConsoleUseTheNoPlanBucket(t *testing.T) {
 	t.Cleanup(ResetRequestLimits)
 
 	user := createMiddlewareAuthUser(t, ctx)
-	key := createMiddlewareAuthAPIKey(t, ctx, user, "request-limit-noplan", "sk-octopus-request-limit-noplan", nil)
+	key := createMiddlewareAuthAPIKey(t, ctx, user, "request-limit-noplan", "sk-moxia-request-limit-noplan", nil)
 	// 全站默认 1 = 「无方案」桶的名额；方案覆盖 5 = 方案桶的名额。
 	setRequestLimitSetting(t, model.RequestLimitConfig{Enabled: true, WindowMinutes: 1, MaxRequests: 1})
 	plan := model.AccessPlan{Slug: "metadata", DisplayName: "Metadata", Enabled: true, IsDefault: true, RequestLimitRequests: 5}
@@ -321,14 +321,14 @@ func TestRequestLimitModelMetadataAndConsoleUseTheNoPlanBucket(t *testing.T) {
 }
 
 // performRequestLimitRequestWithPlan 与 performRequestLimitRequest 同形，只多一个
-// X-Octopus-Plan 头（点名方案时用；空串 = 不带头）。
+// X-Moxia-Plan 头（点名方案时用；空串 = 不带头）。
 func performRequestLimitRequestWithPlan(t *testing.T, router *gin.Engine, path, secret, plan string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"model":"m"}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+secret)
 	if plan != "" {
-		req.Header.Set("X-Octopus-Plan", plan)
+		req.Header.Set("X-Moxia-Plan", plan)
 	}
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
@@ -344,8 +344,8 @@ func TestRequestLimitSameUserTwoKeysShareOnePlanWindow(t *testing.T) {
 	t.Cleanup(ResetRequestLimits)
 
 	user := createMiddlewareAuthUser(t, ctx)
-	keyA := createMiddlewareAuthAPIKey(t, ctx, user, "rl-two-keys-a", "sk-octopus-rl-two-keys-a", nil)
-	keyB := createMiddlewareAuthAPIKey(t, ctx, user, "rl-two-keys-b", "sk-octopus-rl-two-keys-b", nil)
+	keyA := createMiddlewareAuthAPIKey(t, ctx, user, "rl-two-keys-a", "sk-moxia-rl-two-keys-a", nil)
+	keyB := createMiddlewareAuthAPIKey(t, ctx, user, "rl-two-keys-b", "sk-moxia-rl-two-keys-b", nil)
 	setRequestLimitSetting(t, model.RequestLimitConfig{Enabled: true, WindowMinutes: 1, MaxRequests: 2})
 
 	plan := model.AccessPlan{Slug: "shared-window", DisplayName: "Shared", Enabled: true, IsDefault: true}
@@ -381,7 +381,7 @@ func TestRequestLimitUserExceptionAppliesToEveryPlanBucket(t *testing.T) {
 	t.Cleanup(ResetRequestLimits)
 
 	user := createMiddlewareAuthUser(t, ctx)
-	key := createMiddlewareAuthAPIKey(t, ctx, user, "rl-plan-buckets", "sk-octopus-rl-plan-buckets", nil)
+	key := createMiddlewareAuthAPIKey(t, ctx, user, "rl-plan-buckets", "sk-moxia-rl-plan-buckets", nil)
 	// 全站默认给得很宽（10），让上限只可能来自用户例外。
 	setRequestLimitSetting(t, model.RequestLimitConfig{Enabled: true, WindowMinutes: 1, MaxRequests: 10})
 
@@ -441,7 +441,7 @@ func TestRequestLimitInvalidPlanHeaderDefersToTheEndpointSemantics(t *testing.T)
 	t.Cleanup(ResetRequestLimits)
 
 	user := createMiddlewareAuthUser(t, ctx)
-	key := createMiddlewareAuthAPIKey(t, ctx, user, "rl-bad-header", "sk-octopus-rl-bad-header", nil)
+	key := createMiddlewareAuthAPIKey(t, ctx, user, "rl-bad-header", "sk-moxia-rl-bad-header", nil)
 	// 无方案桶（全站默认）只有 1 个名额；方案桶有 5 个。
 	setRequestLimitSetting(t, model.RequestLimitConfig{Enabled: true, WindowMinutes: 1, MaxRequests: 1})
 	plan := model.AccessPlan{Slug: "real-plan", DisplayName: "Real", Enabled: true, IsDefault: true, RequestLimitRequests: 5}
@@ -502,7 +502,7 @@ func TestRequestLimitRuleChangeKeepsTheSameWindow(t *testing.T) {
 	t.Cleanup(ResetRequestLimits)
 
 	user := createMiddlewareAuthUser(t, ctx)
-	key := createMiddlewareAuthAPIKey(t, ctx, user, "rl-rule-change", "sk-octopus-rl-rule-change", nil)
+	key := createMiddlewareAuthAPIKey(t, ctx, user, "rl-rule-change", "sk-moxia-rl-rule-change", nil)
 	setRequestLimitSetting(t, model.RequestLimitConfig{Enabled: true, WindowMinutes: 1, MaxRequests: 2})
 
 	plan := model.AccessPlan{Slug: "rule-change", DisplayName: "Rule", Enabled: true, IsDefault: true}
@@ -549,7 +549,7 @@ func TestRequestLimitIsChargedOncePerRequest(t *testing.T) {
 	t.Cleanup(ResetRequestLimits)
 
 	user := createMiddlewareAuthUser(t, ctx)
-	key := createMiddlewareAuthAPIKey(t, ctx, user, "rl-once", "sk-octopus-rl-once", nil)
+	key := createMiddlewareAuthAPIKey(t, ctx, user, "rl-once", "sk-moxia-rl-once", nil)
 	setRequestLimitSetting(t, model.RequestLimitConfig{Enabled: true, WindowMinutes: 1, MaxRequests: 1})
 
 	calls := 0
@@ -582,7 +582,7 @@ func TestRequestLimitConcurrentRequestsStopExactlyAtTheLimit(t *testing.T) {
 	t.Cleanup(ResetRequestLimits)
 
 	user := createMiddlewareAuthUser(t, ctx)
-	key := createMiddlewareAuthAPIKey(t, ctx, user, "rl-concurrent", "sk-octopus-rl-concurrent", nil)
+	key := createMiddlewareAuthAPIKey(t, ctx, user, "rl-concurrent", "sk-moxia-rl-concurrent", nil)
 	setRequestLimitSetting(t, model.RequestLimitConfig{Enabled: true, WindowMinutes: 1, MaxRequests: 3})
 
 	router := gin.New()
@@ -632,7 +632,7 @@ func TestRequestLimitRetryAfterWaitsForALoweredLimit(t *testing.T) {
 	t.Cleanup(func() { requestLimitNow = previousNow })
 
 	user := createMiddlewareAuthUser(t, ctx)
-	key := createMiddlewareAuthAPIKey(t, ctx, user, "rl-retry-after", "sk-octopus-rl-retry-after", nil)
+	key := createMiddlewareAuthAPIKey(t, ctx, user, "rl-retry-after", "sk-moxia-rl-retry-after", nil)
 	setRequestLimitSetting(t, model.RequestLimitConfig{Enabled: true, WindowMinutes: 1, MaxRequests: 10})
 
 	downstream := 0
@@ -672,7 +672,7 @@ func TestRequestLimitWindowsClearedOnRestart(t *testing.T) {
 	t.Cleanup(ResetRequestLimits)
 
 	user := createMiddlewareAuthUser(t, ctx)
-	key := createMiddlewareAuthAPIKey(t, ctx, user, "rl-restart", "sk-octopus-rl-restart", nil)
+	key := createMiddlewareAuthAPIKey(t, ctx, user, "rl-restart", "sk-moxia-rl-restart", nil)
 	setRequestLimitSetting(t, model.RequestLimitConfig{Enabled: true, WindowMinutes: 1, MaxRequests: 1})
 
 	downstream := 0
@@ -716,11 +716,11 @@ func TestRequestLimitGuestKeySharesTheOwnerWindow(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	guest, err := op.GuestKeyCreate(model.GuestKeyRequest{Name: "g", Models: []string{"m1"}, ExpireAt: time.Now().Add(time.Hour).Unix(), MaxCost: 1}, "sk-octopus-guest-rl-test", admin, ctx)
+	guest, err := op.GuestKeyCreate(model.GuestKeyRequest{Name: "g", Models: []string{"m1"}, ExpireAt: time.Now().Add(time.Hour).Unix(), MaxCost: 1}, "sk-moxia-guest-rl-test", admin, ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	plain := createMiddlewareAuthAPIKey(t, ctx, admin, "plain-rl", "sk-octopus-plain-rl-test", nil)
+	plain := createMiddlewareAuthAPIKey(t, ctx, admin, "plain-rl", "sk-moxia-plain-rl-test", nil)
 	setRequestLimitSetting(t, model.RequestLimitConfig{Enabled: true, WindowMinutes: 1, MaxRequests: 2})
 
 	downstream := 0

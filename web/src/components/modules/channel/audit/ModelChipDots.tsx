@@ -9,16 +9,23 @@ import { Search } from 'lucide-react';
 import { useChannelLatestAudits } from '@/api/endpoints/model-audit';
 import { useNavStore } from '@/components/modules/navbar/nav-store';
 import { cn } from '@/lib/utils';
-import {
-    AUDIT_OPEN_JOB_STORAGE_KEY,
-    AUDIT_OPEN_RESULT_STORAGE_KEY,
-    LEGACY_AUDIT_OPEN_JOB_STORAGE_KEY,
-    LEGACY_AUDIT_OPEN_RESULT_STORAGE_KEY,
-    writeMigratedValue,
-} from '../../../../lib/storage-migration';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/animate-ui/components/animate/tooltip';
 import { AuditTip, ChipDot } from './AuditTip';
 import { countChips, mergeModelsWithLatest, type ChipFilter, type ModelAuditChip } from './types';
+
+// 渠道页芯片 → 检测页的一次性跳转信号：键名是两个页面之间的约定，检测页读完就清。
+const AUDIT_OPEN_JOB_STORAGE_KEY = 'moxia.audit.openJob';
+const AUDIT_OPEN_RESULT_STORAGE_KEY = 'moxia.audit.openResult';
+
+/** 写 sessionStorage：隐私模式 / 配额满写不进就跳过，跳转本身不依赖它。 */
+function writeSessionValue(key: string, value: string): void {
+    if (typeof window === 'undefined') return;
+    try {
+        window.sessionStorage.setItem(key, value);
+    } catch {
+        // 忽略：仍会跳过去，只是不带具体任务。
+    }
+}
 
 /** 兜底：大约两行芯片的数量估计；真实折叠按两行高度裁切。 */
 const COLLAPSE_COUNT = 12;
@@ -114,9 +121,9 @@ export function ModelAuditChipDot({
                         e.stopPropagation();
                         setActiveItem('audit');
                         if (item.jobId) {
-                            // 写新键并清旧键（检测页新旧都认），值原文不动。
-                            writeMigratedValue('session', AUDIT_OPEN_JOB_STORAGE_KEY, LEGACY_AUDIT_OPEN_JOB_STORAGE_KEY, String(item.jobId));
-                            if (item.resultId) writeMigratedValue('session', AUDIT_OPEN_RESULT_STORAGE_KEY, LEGACY_AUDIT_OPEN_RESULT_STORAGE_KEY, String(item.resultId));
+                            // 记下要看哪个任务；检测页读到就清掉。
+                            writeSessionValue(AUDIT_OPEN_JOB_STORAGE_KEY, String(item.jobId));
+                            if (item.resultId) writeSessionValue(AUDIT_OPEN_RESULT_STORAGE_KEY, String(item.resultId));
                         }
                     }}
                 >

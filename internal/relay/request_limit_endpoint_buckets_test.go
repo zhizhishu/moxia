@@ -94,7 +94,7 @@ func doRequestLimitEndpoint(t *testing.T, router *gin.Engine, method, path, secr
 	}
 	req.Header.Set("Authorization", "Bearer "+secret)
 	if plan != "" {
-		req.Header.Set("X-Octopus-Plan", plan)
+		req.Header.Set("X-Moxia-Plan", plan)
 	}
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
@@ -109,7 +109,7 @@ func TestRequestLimitBadPlanHeaderKeepsTheRelayRejection(t *testing.T) {
 	t.Cleanup(middleware.ResetRequestLimits)
 
 	user := seedRequestLimitUser(t, ctx)
-	key := seedRequestLimitKey(t, ctx, user.ID, "sk-octopus-rl-h3-bad-plan")
+	key := seedRequestLimitKey(t, ctx, user.ID, "sk-moxia-rl-h3-bad-plan")
 	// 无方案桶（全站默认）1 个名额；方案桶 5 个。
 	setRequestLimitGate(t, 1)
 	plan := seedRequestLimitPlan(t, ctx, user.ID, key.ID, "rl-h3-bad-plan-plan", 5)
@@ -166,7 +166,7 @@ func TestRequestLimitUnifiedTaskQueryUsesTheNoPlanBucket(t *testing.T) {
 	t.Cleanup(middleware.ResetRequestLimits)
 
 	user := seedRequestLimitUser(t, ctx)
-	key := seedRequestLimitKey(t, ctx, user.ID, "sk-octopus-rl-h3-task-query")
+	key := seedRequestLimitKey(t, ctx, user.ID, "sk-moxia-rl-h3-task-query")
 	setRequestLimitGate(t, 1) // 无方案桶 1 个名额
 	plan := seedRequestLimitPlan(t, ctx, user.ID, key.ID, "rl-h3-task-query-plan", 5)
 
@@ -221,7 +221,7 @@ func TestRequestLimitMidjourneyBoundSubmitUsesTheNoPlanBucket(t *testing.T) {
 	t.Cleanup(middleware.ResetRequestLimits)
 
 	user := seedRequestLimitUser(t, ctx)
-	key := seedRequestLimitKey(t, ctx, user.ID, "sk-octopus-rl-h3-mj-bound")
+	key := seedRequestLimitKey(t, ctx, user.ID, "sk-moxia-rl-h3-mj-bound")
 	// 无方案桶 1 个名额（全站默认）；方案桶 5 个。
 	setRequestLimitGate(t, 1)
 	plan := seedRequestLimitPlan(t, ctx, user.ID, key.ID, "rl-h3-mj-bound-plan", 5)

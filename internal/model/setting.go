@@ -803,8 +803,6 @@ func DefaultSettings() []Setting {
 		{Key: SettingKeyEmailHTTPAdminAuth, Value: ""},
 		{Key: SettingKeyEmailHTTPSiteAuth, Value: ""},
 		{Key: SettingKeyAdminToken, Value: ""},
-		// 改名兼容默认开：升级当天不打断已在用的旧前缀 key。
-		{Key: SettingKeyLegacyOctopusKeyCompat, Value: "true"},
 		// 用户页 IP / 客户端异常提示：默认「标准」；后五个只在「自定义」时生效，默认值同「标准」。
 		{Key: SettingKeyUserAccessAlertLevel, Value: UserAccessAlertLevelStandard},
 		{Key: SettingKeyUserAccessAlertWindowMin, Value: "60"},
@@ -1000,7 +998,7 @@ func (s *Setting) Validate() error {
 		SettingKeyPriceAutoSyncEnabled, SettingKeyPriceSyncHoldBigChange,
 		SettingKeyCircuitProbeEnabled, SettingKeyCircuitProbeEmbeddingsEnabled,
 		SettingKeyUserAccessAlertNewIP, SettingKeyUserAccessAlertNewClient,
-		SettingKeyRelayFirstTokenTimeoutSwitchChannel, SettingKeyLegacyOctopusKeyCompat:
+		SettingKeyRelayFirstTokenTimeoutSwitchChannel:
 		if s.Value != "true" && s.Value != "false" {
 			return fmt.Errorf("%s must be true or false", s.Key)
 		}
@@ -1124,8 +1122,7 @@ func (s *Setting) Validate() error {
 			return fmt.Errorf("%s must be none, low, medium, high, xhigh, or max", s.Key)
 		}
 	case SettingKeyUpstreamErrorBodyMode:
-		// 旧写法 octopus_standard 一直是合法的库内值（历史配置/备份/旧前端都会送来），
-		// 所以写入校验两边都认；归一成 moxia_standard 是保存/导入/迁移那一侧的事。
+		// 在线保存只接受现行档位；旧值归一仅在迁移/导入边界执行。
 		switch {
 		case strings.TrimSpace(s.Value) == "", strings.TrimSpace(s.Value) == "redacted_upstream",
 			strings.TrimSpace(s.Value) == "custom_message", IsMoxiaStandardErrorBodyMode(s.Value):

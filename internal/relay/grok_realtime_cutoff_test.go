@@ -431,7 +431,7 @@ func TestGrokRealtimeCutsOffAtAPIKeySpendCap(t *testing.T) {
 	t.Cleanup(func() { price.SetLLMPrice(rtCutModel, dbmodel.LLMPrice{}) })
 
 	user := createRealtimeUser(t, ctx, "rt-keycap", dbmodel.UserRoleUser, 10)
-	key := &dbmodel.APIKey{UserID: user.ID, Name: "capped", APIKey: fmt.Sprintf("sk-octopus-rtcap-%d", time.Now().UnixNano()), Enabled: true, MaxCost: 1.5 * rtCutPerResponse}
+	key := &dbmodel.APIKey{UserID: user.ID, Name: "capped", APIKey: fmt.Sprintf("sk-moxia-rtcap-%d", time.Now().UnixNano()), Enabled: true, MaxCost: 1.5 * rtCutPerResponse}
 	if err := op.APIKeyCreate(key, ctx); err != nil {
 		t.Fatalf("create key: %v", err)
 	}

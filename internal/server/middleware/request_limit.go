@@ -281,8 +281,8 @@ func AccessPlanResolutionOf(c *gin.Context) (AccessPlanResolution, bool) {
 
 // requestLimitResolvePlanForRoute 按路由语义解析方案：只有选档路由才读方案头、调
 // op.AccessPlanSelectStrict（与 relay.selectRouteGroup 同源：Key 绑定的主档 +
-// requestctx.PlanHeader 点名的 X-Moxia-Plan / X-Moxia-Group / 旧 X-Octopus-Plan /
-// X-Octopus-Group）。无方案语义的路由返回 (nil, nil)：
+// requestctx.PlanHeader 点名的 X-Moxia-Plan / X-Moxia-Group；旧名 X-Octopus-Plan /
+// X-Octopus-Group 只剥离不选路）。无方案语义的路由返回 (nil, nil)：
 // 固定落「无方案」桶，方案头在那些路由上没有语义，也不能拿它造桶（报告 R8/H3）。
 //
 // 这里用**严格**选档而不是 op.AccessPlanSelect：请求的档不可用时（档被停用、主档待配置）
@@ -324,7 +324,7 @@ func requestLimitResolvePlanForRoute(c *gin.Context, apiKeyID, ownerID int) (*mo
 }
 
 // requestLimitHeaderPlan 与 relay/handlers 同源（requestctx.PlanHeader：X-Moxia-Plan >
-// X-Moxia-Group > X-Octopus-Plan > X-Octopus-Group）；计桶与选路必须用同一个解析器。
+// X-Moxia-Group，旧名不参与）；计桶与选路必须用同一个解析器。
 func requestLimitHeaderPlan(c *gin.Context) string {
 	return requestctx.PlanHeader(c)
 }

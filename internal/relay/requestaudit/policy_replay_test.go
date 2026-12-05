@@ -241,11 +241,11 @@ func TestPolicyReplayStoreDeferredObservation(t *testing.T) {
 }
 
 func TestPolicyReplayStoreCapacity(t *testing.T) {
-	t.Setenv("OCTOPUS_POLICY_REPLAY_MAX_ENTRIES", "invalid")
+	t.Setenv("MOXIA_POLICY_REPLAY_MAX_ENTRIES", "invalid")
 	if cap := NewPolicyReplayStore().maxEntries; cap != 65536 {
 		t.Fatalf("default capacity = %d, want 65536", cap)
 	}
-	t.Setenv("OCTOPUS_POLICY_REPLAY_MAX_ENTRIES", "2")
+	t.Setenv("MOXIA_POLICY_REPLAY_MAX_ENTRIES", "2")
 	store := NewPolicyReplayStore()
 	base := time.Date(2026, 11, 30, 16, 15, 0, 123, time.UTC)
 	now := base

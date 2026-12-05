@@ -2,7 +2,7 @@ package relay
 
 import "testing"
 
-// Fusion 终审中危：整帧上限必须跟随 OCTOPUS_RELAY_MAX_SSE_EVENT_SIZE 的生效值，
+// Fusion 终审中危：整帧上限必须跟随 MOXIA_RELAY_MAX_SSE_EVENT_SIZE 的生效值，
 // 而不是 init 前拍下的默认副本。
 func TestImagesSSEFrameFlushBytesFollowsRuntimeOverride(t *testing.T) {
 	original := maxSSEEventSize

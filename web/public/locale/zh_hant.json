@@ -644,12 +644,6 @@
       "standard": "Moxia 標準提示",
       "customPlaceholder": "選擇自訂模式時展示給使用者的提示"
     },
-    "legacyKeyCompat": {
-      "title": "舊版 API Key 相容",
-      "hint": "預設開啟：relay 繼續接受舊 sk-octopus- 前綴簽發的 API Key。已存的 Key 值原樣使用，不改名、不重新簽發、不複製。",
-      "enabled": "接受舊版 sk-octopus- Key",
-      "disabledNote": "關閉後只有目前前綴的 Key 能用；已存的 Key 不會被刪除或修改。"
-    },
     "corsAllowOrigins": {
       "label": "CORS 跨網域白名單",
       "hint": "為空禁止跨網域，* 允許所有",
@@ -2554,9 +2548,7 @@
       "neverUsed": "沒用過",
       "actions": "操作",
       "edit": "編輯",
-      "maskedTip": "只顯示末 4 位；點旁邊的按鈕複製完整 Key",
-      "legacyKeyBadge": "舊版",
-      "legacyKeyBadgeTip": "這把 Key 是舊 sk-octopus- 前綴簽發的：照原樣儲存、照原樣可用，值不會改名或複製；徽標只是標註，不是新 Key。"
+      "maskedTip": "只顯示末 4 位；點旁邊的按鈕複製完整 Key"
     },
     "expiry": {
       "forever": "永久",

@@ -47,7 +47,7 @@ func TestStartInterventionKeepaliveFiresShortDelay(t *testing.T) {
 // TestStartInterventionKeepaliveNoOpWhenDelayZero verifies intervention delay=0
 // disables the hold heartbeats entirely (byte-identical to before).
 func TestStartInterventionKeepaliveNoOpWhenDelayZero(t *testing.T) {
-	t.Setenv("OCTOPUS_RELAY_INTERVENTION_KEEPALIVE_DELAY_SECONDS", "0")
+	t.Setenv("MOXIA_RELAY_INTERVENTION_KEEPALIVE_DELAY_SECONDS", "0")
 
 	gin.SetMode(gin.TestMode)
 	rec := httptest.NewRecorder()

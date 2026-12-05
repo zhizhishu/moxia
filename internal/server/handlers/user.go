@@ -178,7 +178,7 @@ func sendVerificationCode(c *gin.Context) {
 	}
 
 	// Rate-limit IP key: middleware.ResolveClientIP resolves the real client IP via
-	// the trusted-proxy set (Cloudflare ranges + OCTOPUS_TRUSTED_PROXIES + the
+	// the trusted-proxy set (Cloudflare ranges + MOXIA_TRUSTED_PROXIES + the
 	// trusted_proxies setting) and CF-Connecting-IP / X-Forwarded-For, so it is
 	// accurate behind a trusted proxy and NOT spoofable from an untrusted peer. Do
 	// not read the raw CF-Connecting-IP header here — that would bypass the trust

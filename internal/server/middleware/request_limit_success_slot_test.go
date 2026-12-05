@@ -105,7 +105,7 @@ func TestRequestLimitSuccessSlotConcurrentAdmission(t *testing.T) {
 	t.Cleanup(ResetRequestLimits)
 
 	user := createMiddlewareAuthUser(t, ctx)
-	key := seedRequestLimitSlot(t, ctx, user, "rl-slot-concurrent", "sk-octopus-rl-slot-concurrent",
+	key := seedRequestLimitSlot(t, ctx, user, "rl-slot-concurrent", "sk-moxia-rl-slot-concurrent",
 		model.RequestLimitConfig{Enabled: true, WindowMinutes: 1, MaxRequests: 0, MaxSuccess: 1})
 
 	var upstreamCalls atomic.Int64
@@ -177,7 +177,7 @@ func TestRequestLimitSuccessSlotCompleteOnce(t *testing.T) {
 
 	t.Run("普通 2xx 记一笔成功", func(t *testing.T) {
 		ResetRequestLimits()
-		key := seedRequestLimitSlot(t, ctx, user, "rl-once-ok", "sk-octopus-rl-once-ok",
+		key := seedRequestLimitSlot(t, ctx, user, "rl-once-ok", "sk-moxia-rl-once-ok",
 			model.RequestLimitConfig{Enabled: true, WindowMinutes: 1, MaxRequests: 0, MaxSuccess: 2})
 		var planID requestLimitSlotPlanID
 		router := newRequestLimitSlotRouter(&planID, func(c *gin.Context) { c.Status(http.StatusOK) })
@@ -201,7 +201,7 @@ func TestRequestLimitSuccessSlotCompleteOnce(t *testing.T) {
 
 	t.Run("失败只归还在途位", func(t *testing.T) {
 		ResetRequestLimits()
-		key := seedRequestLimitSlot(t, ctx, user, "rl-once-fail", "sk-octopus-rl-once-fail",
+		key := seedRequestLimitSlot(t, ctx, user, "rl-once-fail", "sk-moxia-rl-once-fail",
 			model.RequestLimitConfig{Enabled: true, WindowMinutes: 1, MaxRequests: 0, MaxSuccess: 1})
 		var planID requestLimitSlotPlanID
 		router := newRequestLimitSlotRouter(&planID, func(c *gin.Context) { c.Status(http.StatusInternalServerError) })
@@ -220,7 +220,7 @@ func TestRequestLimitSuccessSlotCompleteOnce(t *testing.T) {
 
 	t.Run("在途取消按未完成归还", func(t *testing.T) {
 		ResetRequestLimits()
-		key := seedRequestLimitSlot(t, ctx, user, "rl-once-cancel", "sk-octopus-rl-once-cancel",
+		key := seedRequestLimitSlot(t, ctx, user, "rl-once-cancel", "sk-moxia-rl-once-cancel",
 			model.RequestLimitConfig{Enabled: true, WindowMinutes: 1, MaxRequests: 0, MaxSuccess: 1})
 		var planID requestLimitSlotPlanID
 		// 头已经写成 200（流式响应的常态），但 relay 报的明确终态是失败/取消：
@@ -239,7 +239,7 @@ func TestRequestLimitSuccessSlotCompleteOnce(t *testing.T) {
 
 	t.Run("兜底口径：写了 200 后客户端取消不记成功", func(t *testing.T) {
 		ResetRequestLimits()
-		key := seedRequestLimitSlot(t, ctx, user, "rl-auto-cancel", "sk-octopus-rl-auto-cancel",
+		key := seedRequestLimitSlot(t, ctx, user, "rl-auto-cancel", "sk-moxia-rl-auto-cancel",
 			model.RequestLimitConfig{Enabled: true, WindowMinutes: 1, MaxRequests: 0, MaxSuccess: 1})
 		var planID requestLimitSlotPlanID
 		// 这条 handler 只走**兜底**结算（不调 RequestLimitSettleTerminalOf，也不写失败状态码）：
@@ -274,7 +274,7 @@ func TestRequestLimitSuccessSlotCompleteOnce(t *testing.T) {
 
 	t.Run("兜底口径：断开且一个字没写（默认 200）不记成功", func(t *testing.T) {
 		ResetRequestLimits()
-		key := seedRequestLimitSlot(t, ctx, user, "rl-auto-cancel-default", "sk-octopus-rl-auto-cancel-default",
+		key := seedRequestLimitSlot(t, ctx, user, "rl-auto-cancel-default", "sk-moxia-rl-auto-cancel-default",
 			model.RequestLimitConfig{Enabled: true, WindowMinutes: 1, MaxRequests: 0, MaxSuccess: 1})
 		var planID requestLimitSlotPlanID
 		// 断得更早：一个字节都没写就返回。gin 的 ResponseWriter 初值就是 200，
@@ -300,7 +300,7 @@ func TestRequestLimitSuccessSlotCompleteOnce(t *testing.T) {
 
 	t.Run("panic 归还在途位且不记成功", func(t *testing.T) {
 		ResetRequestLimits()
-		key := seedRequestLimitSlot(t, ctx, user, "rl-once-panic", "sk-octopus-rl-once-panic",
+		key := seedRequestLimitSlot(t, ctx, user, "rl-once-panic", "sk-moxia-rl-once-panic",
 			model.RequestLimitConfig{Enabled: true, WindowMinutes: 1, MaxRequests: 0, MaxSuccess: 1})
 		var planID requestLimitSlotPlanID
 		// recovery 挂在 APIKeyAuth 外层：panic 先穿过本中间件的 defer（归还在途位），
@@ -337,7 +337,7 @@ func TestRequestLimitSuccessSlotCompleteOnce(t *testing.T) {
 
 	t.Run("重复结算幂等", func(t *testing.T) {
 		ResetRequestLimits()
-		key := seedRequestLimitSlot(t, ctx, user, "rl-once-twice", "sk-octopus-rl-once-twice",
+		key := seedRequestLimitSlot(t, ctx, user, "rl-once-twice", "sk-moxia-rl-once-twice",
 			model.RequestLimitConfig{Enabled: true, WindowMinutes: 1, MaxRequests: 0, MaxSuccess: 2})
 		var planID requestLimitSlotPlanID
 		router := newRequestLimitSlotRouter(&planID, func(c *gin.Context) {
@@ -359,7 +359,7 @@ func TestRequestLimitSuccessSlotCompleteOnce(t *testing.T) {
 		base := time.Now()
 		now := base
 		setRequestLimitClock(t, func() time.Time { return now })
-		key := seedRequestLimitSlot(t, ctx, user, "rl-once-window", "sk-octopus-rl-once-window",
+		key := seedRequestLimitSlot(t, ctx, user, "rl-once-window", "sk-moxia-rl-once-window",
 			model.RequestLimitConfig{Enabled: true, WindowMinutes: 1, MaxRequests: 0, MaxSuccess: 1})
 		var planID requestLimitSlotPlanID
 		entered := make(chan struct{}, 1)
@@ -389,7 +389,7 @@ func TestRequestLimitSuccessSlotCompleteOnce(t *testing.T) {
 
 	t.Run("总量闸拒绝不留成功预留", func(t *testing.T) {
 		ResetRequestLimits()
-		key := seedRequestLimitSlot(t, ctx, user, "rl-once-total", "sk-octopus-rl-once-total",
+		key := seedRequestLimitSlot(t, ctx, user, "rl-once-total", "sk-moxia-rl-once-total",
 			model.RequestLimitConfig{Enabled: true, WindowMinutes: 1, MaxRequests: 1, MaxSuccess: 5})
 		var planID requestLimitSlotPlanID
 		router := newRequestLimitSlotRouter(&planID, func(c *gin.Context) { c.Status(http.StatusOK) })
@@ -425,7 +425,7 @@ func TestRequestLimitSuccessSlotSurvivesPurge(t *testing.T) {
 		base := time.Now()
 		now := base
 		setRequestLimitClock(t, func() time.Time { return now })
-		key := seedRequestLimitSlot(t, ctx, user, "rl-purge-pending", "sk-octopus-rl-purge-pending",
+		key := seedRequestLimitSlot(t, ctx, user, "rl-purge-pending", "sk-moxia-rl-purge-pending",
 			model.RequestLimitConfig{Enabled: true, WindowMinutes: 1, MaxRequests: 0, MaxSuccess: 1})
 		var planID requestLimitSlotPlanID
 		entered := make(chan struct{}, 1)
@@ -466,7 +466,7 @@ func TestRequestLimitSuccessSlotSurvivesPurge(t *testing.T) {
 		base := time.Now()
 		now := base
 		setRequestLimitClock(t, func() time.Time { return now })
-		key := seedRequestLimitSlot(t, ctx, user, "rl-purge-retry", "sk-octopus-rl-purge-retry",
+		key := seedRequestLimitSlot(t, ctx, user, "rl-purge-retry", "sk-moxia-rl-purge-retry",
 			model.RequestLimitConfig{Enabled: true, WindowMinutes: 1, MaxRequests: 0, MaxSuccess: 2})
 		var planID requestLimitSlotPlanID
 		entered := make(chan struct{}, 1)

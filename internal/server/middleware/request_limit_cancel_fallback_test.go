@@ -26,7 +26,7 @@ func TestRequestLimitFallbackReturnsSlotOnClientCancellation(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ResetRequestLimits()
 			t.Cleanup(ResetRequestLimits)
-			key := seedRequestLimitSlot(t, ctx, user, "cancel-fallback-"+tc.name, "sk-octopus-cancel-fallback-"+tc.name,
+			key := seedRequestLimitSlot(t, ctx, user, "cancel-fallback-"+tc.name, "sk-moxia-cancel-fallback-"+tc.name,
 				model.RequestLimitConfig{Enabled: true, WindowMinutes: 1, MaxSuccess: 1})
 			requestCtx, cancel := context.WithCancel(ctx)
 			defer cancel()

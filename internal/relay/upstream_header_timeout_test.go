@@ -278,7 +278,7 @@ func TestUpstreamHeaderTimeoutEnvFallbackClampsOverflow(t *testing.T) {
 	want := time.Duration(dbmodel.MaxUpstreamHeaderTimeoutSeconds) * time.Second
 	for _, raw := range []string{"9223372036", "9223372037", strconv.Itoa(math.MaxInt)} {
 		t.Run(raw, func(t *testing.T) {
-			t.Setenv("OCTOPUS_UPSTREAM_HEADER_TIMEOUT_SECONDS", raw)
+			t.Setenv("MOXIA_UPSTREAM_HEADER_TIMEOUT_SECONDS", raw)
 			got := defaultUpstreamHeaderTimeout()
 			if got < 0 {
 				t.Fatalf("env %q overflowed to a negative duration %s (reads as disabled)", raw, got)

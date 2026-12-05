@@ -174,7 +174,7 @@ test('page: clicking a tab switches the cards and writes the hash', () => {
     assert.equal(page.activeTab(), 'relay');
     assert.equal(page.browser.location.hash, '#relay');
     const types = page.cards().map((n) => n.props.section ? `${n.type}:${n.props.section}` : n.type);
-    assert.deepEqual(types, ['SettingCircuitBreaker', 'SettingLog:rescue', 'SettingSystem:stream', 'SettingRequestLimit', 'SettingSystem:upstreamError', 'SettingSystem:compat']);
+    assert.deepEqual(types, ['SettingCircuitBreaker', 'SettingLog:rescue', 'SettingSystem:stream', 'SettingRequestLimit', 'SettingSystem:upstreamError']);
     assert.ok(collect(page.tree, (n) => n.type?.name === 'SettingRouteModeMoved').length === 1, 'route-mode hint card lives in 转发与容错');
 
     page.tabButtons().find((b) => b.key === 'logs').props.onClick();
@@ -290,7 +290,6 @@ test('system sections: each card carries only its own settings; header dialog ri
         registration: { has: ['sections.registration', 'userRegistration.label', 'emailVerification.enabled', 'emailVerification.provider'], not: ['checkIn.enabled'] },
         checkIn: { has: ['checkIn.title', 'checkIn.enabled', 'checkIn.rewardMode', 'checkIn.amountPlaceholder', 'checkIn.minPlaceholder', 'checkIn.maxPlaceholder'], not: ['userRegistration.label'] },
         upstreamError: { has: ['upstreamError.title', 'upstreamError.statusPassthrough', 'upstreamError.publicCode', 'upstreamError.bodyMode', 'upstreamError.customPlaceholder'], not: ['corsAllowOrigins.label'] },
-        compat: { has: ['legacyKeyCompat.title', 'legacyKeyCompat.enabled', 'legacyKeyCompat.hint', 'legacyKeyCompat.disabledNote'], not: ['upstreamError.statusPassthrough', 'checkIn.enabled'] },
     };
     for (const [section, { has, not }] of Object.entries(expectations)) {
         const keys = keysIn(render(section));

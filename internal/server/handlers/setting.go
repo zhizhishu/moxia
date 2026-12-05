@@ -120,10 +120,10 @@ func getSettingList(c *gin.Context) {
 //   - only a real logged-in admin session may read it: requireAdminLogin refuses
 //     everyone else with 403 (an automation credential must never be able to read
 //     back the credential it is using), whitelist + fail-closed;
-//   - a token supplied by the <APP>_ADMIN_TOKEN env var (MOXIA_ADMIN_TOKEN, with
-//     OCTOPUS_ADMIN_TOKEN as the legacy fallback) is NOT exported (source
+//   - a token supplied by the MOXIA_ADMIN_TOKEN env var is NOT exported (source
 //     "env" with an empty value); the page only tells the operator to manage it in
-//     the deployment config;
+//     the deployment config. The pre-rename OCTOPUS_ADMIN_TOKEN is no longer read at
+//     all (conf.Env only ever reads MOXIA_<SUFFIX>), so it cannot be a fallback here;
 //   - Cache-Control: no-store so the plaintext never lands in a browser/proxy cache;
 //   - the value is never logged, never put in an error string, never fmt-printed.
 func getSettingSecret(c *gin.Context) {

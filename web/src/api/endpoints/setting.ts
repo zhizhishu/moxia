@@ -121,9 +121,6 @@ export const SettingKey = {
     EmailHTTPAdminAuth: 'email_http_admin_auth',
     EmailHTTPSiteAuth: 'email_http_site_auth',
     AdminAccessToken: 'admin_access_token',
-    // 旧品牌 API Key 兼容（默认开）：后端按布尔读，接受历史上 sk-octopus- 前缀的 Key。
-    // 这里只做开关；Key 原文、前端复制内容一律不改写。
-    LegacyOctopusKeyCompat: 'legacy_octopus_key_compat',
 } as const;
 
 /**

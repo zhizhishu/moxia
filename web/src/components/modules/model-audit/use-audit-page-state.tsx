@@ -11,16 +11,32 @@ import { ACTIVE_PROBE_IDS, autoBaselineFor, groupModelsByProbes, isActiveJob, re
 import { hlwyStartState } from './hlwy';
 import { settingBool } from '@/lib/audit-budget';
 import { useSettingList } from '@/api/endpoints/setting';
-import {
-    AUDIT_OPEN_JOB_STORAGE_KEY,
-    AUDIT_OPEN_RESULT_STORAGE_KEY,
-    LEGACY_AUDIT_OPEN_JOB_STORAGE_KEY,
-    LEGACY_AUDIT_OPEN_RESULT_STORAGE_KEY,
-    readMigratedValue,
-    removeMigratedValue,
-} from '../../../lib/storage-migration';
 
 import { QUICK_IDS, FULL_IDS, type DisplayRow, type PageState } from './page-model';
+
+// 渠道页芯片 → 检测页的一次性跳转信号：键名是两个页面之间的约定，写完就地清。
+const AUDIT_OPEN_JOB_STORAGE_KEY = 'moxia.audit.openJob';
+const AUDIT_OPEN_RESULT_STORAGE_KEY = 'moxia.audit.openResult';
+
+/** 读 sessionStorage：没有 window（SSR）/ 隐私模式 / 存储被禁用都当「没有」，不抛错。 */
+function readSessionValue(key: string): string | null {
+    if (typeof window === 'undefined') return null;
+    try {
+        return window.sessionStorage.getItem(key);
+    } catch {
+        return null;
+    }
+}
+
+/** 删掉用完的一次性信号：删不掉也无害（下次进页面再读一次）。 */
+function removeSessionValues(keys: readonly string[]): void {
+    if (typeof window === 'undefined') return;
+    try {
+        for (const key of keys) window.sessionStorage.removeItem(key);
+    } catch {
+        // 忽略。
+    }
+}
 
 export function useAuditPageState() {
     const t = useTranslations('modelAudit');
@@ -95,20 +111,15 @@ export function useAuditPageState() {
         if (!channel) return;
         if (channelId !== channel.id) setChannelId(channel.id);
     }, [channel, channelId]);
-    // 从渠道页芯片点过来：自动打开任务页。旧 octopus.audit.* 只在新键为空时兜底（读即迁移）。
+    // 从渠道页芯片点过来：自动打开任务页。
     useEffect(() => {
-        try {
-            const job = readMigratedValue('session', AUDIT_OPEN_JOB_STORAGE_KEY, LEGACY_AUDIT_OPEN_JOB_STORAGE_KEY);
-            if (!job) return;
-            removeMigratedValue('session', AUDIT_OPEN_JOB_STORAGE_KEY, LEGACY_AUDIT_OPEN_JOB_STORAGE_KEY);
-            removeMigratedValue('session', AUDIT_OPEN_RESULT_STORAGE_KEY, LEGACY_AUDIT_OPEN_RESULT_STORAGE_KEY);
-            const id = Number(job);
-            if (Number.isInteger(id) && id > 0) setFocusJobId(id);
-            setTab('tasks');
-            setPageState('idle');
-        } catch {
-            // 测试环境可能没有 sessionStorage。
-        }
+        const job = readSessionValue(AUDIT_OPEN_JOB_STORAGE_KEY);
+        if (!job) return;
+        removeSessionValues([AUDIT_OPEN_JOB_STORAGE_KEY, AUDIT_OPEN_RESULT_STORAGE_KEY]);
+        const id = Number(job);
+        if (Number.isInteger(id) && id > 0) setFocusJobId(id);
+        setTab('tasks');
+        setPageState('idle');
     }, []);
 
     // 每个模型各自的计划（零请求）：多选时「约 N 次」按各自的计划加起来。

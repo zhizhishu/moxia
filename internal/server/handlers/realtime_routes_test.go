@@ -28,10 +28,10 @@ func TestRealtimeRouteAuthAndFamily(t *testing.T) {
 
 	ctx := setupGeminiModelsDB(t)
 	user := createGeminiModelsUser(t, ctx)
-	anthropicKey := createVideosFamilyAPIKey(t, ctx, user, "anthropic only", "sk-octopus-realtime-anthropic", []model.APIKeyEndpointFamily{
+	anthropicKey := createVideosFamilyAPIKey(t, ctx, user, "anthropic only", "sk-moxia-realtime-anthropic", []model.APIKeyEndpointFamily{
 		model.APIKeyEndpointFamilyAnthropic,
 	})
-	openaiKey := createVideosFamilyAPIKey(t, ctx, user, "openai only", "sk-octopus-realtime-openai", []model.APIKeyEndpointFamily{
+	openaiKey := createVideosFamilyAPIKey(t, ctx, user, "openai only", "sk-moxia-realtime-openai", []model.APIKeyEndpointFamily{
 		model.APIKeyEndpointFamilyOpenAICompatible,
 	})
 
@@ -65,7 +65,7 @@ func TestRealtimeRouteAuthAndFamily(t *testing.T) {
 	if got := dial(nil); got != http.StatusUnauthorized {
 		t.Fatalf("no key: %d, want 401", got)
 	}
-	if got := dial(nil, "realtime", "openai-insecure-api-key.sk-octopus-nope"); got != http.StatusUnauthorized {
+	if got := dial(nil, "realtime", "openai-insecure-api-key.sk-moxia-nope"); got != http.StatusUnauthorized {
 		t.Fatalf("unknown subprotocol key: %d, want 401", got)
 	}
 	if got := dial(bearer(anthropicKey.APIKey)); got != http.StatusForbidden {
@@ -111,7 +111,7 @@ func TestRealtimeRouteRejectsZeroBalanceUser(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create user: %v", err)
 	}
-	key := createVideosFamilyAPIKey(t, ctx, broke, "broke", "sk-octopus-realtime-broke", []model.APIKeyEndpointFamily{
+	key := createVideosFamilyAPIKey(t, ctx, broke, "broke", "sk-moxia-realtime-broke", []model.APIKeyEndpointFamily{
 		model.APIKeyEndpointFamilyOpenAICompatible,
 	})
 	engine := gin.New()

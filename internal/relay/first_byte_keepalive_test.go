@@ -18,7 +18,7 @@ import (
 // and the DB has no override, currentFirstByteKeepaliveDelay() falls back to the
 // built-in default of 20s (pre-first-byte heartbeats ON for slow upstreams).
 func TestCurrentFirstByteKeepaliveDelayDefault(t *testing.T) {
-	t.Setenv("OCTOPUS_RELAY_FIRST_BYTE_KEEPALIVE_DELAY_SECONDS", "")
+	t.Setenv("MOXIA_RELAY_FIRST_BYTE_KEEPALIVE_DELAY_SECONDS", "")
 	// No DB: op.SettingGetInt will error, falling back to env (empty → built-in default).
 	got := currentFirstByteKeepaliveDelay()
 	if got != 20*time.Second {
@@ -31,7 +31,7 @@ func TestCurrentFirstByteKeepaliveDelayDefault(t *testing.T) {
 // seeds this key), so env only applies via the fallback when the DB row is absent;
 // we exercise that fallback directly to stay independent of DB seeding/test order.
 func TestCurrentFirstByteKeepaliveDelayEnvOverride(t *testing.T) {
-	t.Setenv("OCTOPUS_RELAY_FIRST_BYTE_KEEPALIVE_DELAY_SECONDS", "7")
+	t.Setenv("MOXIA_RELAY_FIRST_BYTE_KEEPALIVE_DELAY_SECONDS", "7")
 	if got := defaultFirstByteKeepaliveDelay(); got != 7*time.Second {
 		t.Fatalf("expected env-override first-byte keepalive delay 7s, got %s", got)
 	}
@@ -40,7 +40,7 @@ func TestCurrentFirstByteKeepaliveDelayEnvOverride(t *testing.T) {
 // TestCurrentFirstByteKeepaliveDelaySettingOverride verifies that the DB setting
 // is respected when available.
 func TestCurrentFirstByteKeepaliveDelaySettingOverride(t *testing.T) {
-	t.Setenv("OCTOPUS_RELAY_FIRST_BYTE_KEEPALIVE_DELAY_SECONDS", "")
+	t.Setenv("MOXIA_RELAY_FIRST_BYTE_KEEPALIVE_DELAY_SECONDS", "")
 	setupRelayErrorDB(t)
 
 	if err := op.SettingSetString(dbmodel.SettingKeyFirstByteKeepaliveDelaySeconds, "0"); err != nil {
@@ -74,8 +74,8 @@ func newMinimalRelayAttempt(c *gin.Context, itype inbound.InboundType) *relayAtt
 // 0 (default), startFirstByteKeepalive returns immediately without writing any
 // bytes to the downstream writer.
 func TestStartFirstByteKeepaliveNoOpWhenDelayZero(t *testing.T) {
-	t.Setenv("OCTOPUS_RELAY_FIRST_BYTE_KEEPALIVE_DELAY_SECONDS", "0")
-	t.Setenv("OCTOPUS_RELAY_STREAM_KEEPALIVE_INTERVAL_SECONDS", "1")
+	t.Setenv("MOXIA_RELAY_FIRST_BYTE_KEEPALIVE_DELAY_SECONDS", "0")
+	t.Setenv("MOXIA_RELAY_STREAM_KEEPALIVE_INTERVAL_SECONDS", "1")
 
 	gin.SetMode(gin.TestMode)
 	rec := httptest.NewRecorder()
@@ -100,8 +100,8 @@ func TestStartFirstByteKeepaliveNoOpWhenDelayZero(t *testing.T) {
 // that stop() prevents further writes.
 func TestStartFirstByteKeepaliveWritesAfterDelay(t *testing.T) {
 	// Use a very short delay so the test is fast.
-	t.Setenv("OCTOPUS_RELAY_FIRST_BYTE_KEEPALIVE_DELAY_SECONDS", "")
-	t.Setenv("OCTOPUS_RELAY_STREAM_KEEPALIVE_INTERVAL_SECONDS", "")
+	t.Setenv("MOXIA_RELAY_FIRST_BYTE_KEEPALIVE_DELAY_SECONDS", "")
+	t.Setenv("MOXIA_RELAY_STREAM_KEEPALIVE_INTERVAL_SECONDS", "")
 
 	gin.SetMode(gin.TestMode)
 	rec := httptest.NewRecorder()
@@ -206,7 +206,7 @@ func TestStartDownstreamFirstByteKeepaliveWritesCommentAndHeaders(t *testing.T) 
 // TestStartDownstreamFirstByteKeepaliveNoOpWhenDelayZero verifies delay=0 disables it
 // (byte-identical to before) — nothing is written and no headers are committed.
 func TestStartDownstreamFirstByteKeepaliveNoOpWhenDelayZero(t *testing.T) {
-	t.Setenv("OCTOPUS_RELAY_FIRST_BYTE_KEEPALIVE_DELAY_SECONDS", "0")
+	t.Setenv("MOXIA_RELAY_FIRST_BYTE_KEEPALIVE_DELAY_SECONDS", "0")
 
 	gin.SetMode(gin.TestMode)
 	rec := httptest.NewRecorder()

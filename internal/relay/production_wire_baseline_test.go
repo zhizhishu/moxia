@@ -78,7 +78,7 @@ import (
 const (
 	// prodWireClientCredential 是下游客户端带给 octopus 的那把 key（假 key）。
 	// ho-by-hop 过滤必须把它挡在上游之外：它出现在任何上游头/路径/body 里都算泄漏。
-	prodWireClientCredential = "sk-octopus-client-downstream-not-a-real-key"
+	prodWireClientCredential = "sk-moxia-client-downstream-not-a-real-key"
 	// prodWireChannelKeyA 是渠道自己的假 key：只允许出现在该协议的认证位置。
 	prodWireChannelKeyA = "sk-wire-channel-key-a-not-real"
 )

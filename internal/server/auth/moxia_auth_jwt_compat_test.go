@@ -109,7 +109,7 @@ func TestGenerateAPIKeyUsesMoxiaPrefixWithUnchangedEntropy(t *testing.T) {
 		if !strings.HasPrefix(key, "sk-moxia-") {
 			t.Fatalf("new keys must use sk-moxia-, got %q", key)
 		}
-		if strings.HasPrefix(key, LegacyAPIKeySecretPrefix) {
+		if strings.HasPrefix(key, legacyPrefixLiteral) {
 			t.Fatalf("new keys must never use the legacy prefix, got %q", key)
 		}
 		body := strings.TrimPrefix(key, APIKeySecretPrefix)
@@ -131,14 +131,16 @@ func TestGenerateAPIKeyUsesMoxiaPrefixWithUnchangedEntropy(t *testing.T) {
 	}
 }
 
-func TestAPIKeyPrefixesAreDistinct(t *testing.T) {
-	if APIKeySecretPrefix == LegacyAPIKeySecretPrefix {
-		t.Fatal("new and legacy prefixes must stay distinct")
+// legacyPrefixLiteral 是改名前的旧前缀。生产代码里已经没有这个常量了（Route B 把
+// sk-octopus- 整条鉴权分支连根拔掉，连常量都不留），所以这里写死字面量：它存在的唯一
+// 目的就是让「新签 Key 绝不用旧前缀」这条断言还能咬住人。
+const legacyPrefixLiteral = "sk-octopus-"
+
+func TestAPIKeyPrefixIsMoxiaOnly(t *testing.T) {
+	if !strings.HasPrefix(APIKeySecretPrefix, "sk-moxia-") {
+		t.Fatalf("the one accepted prefix must be sk-moxia-, got %q", APIKeySecretPrefix)
 	}
-	if !strings.HasPrefix(LegacyAPIKeySecretPrefix, "sk-octopus-") {
-		t.Fatalf("legacy prefix literal changed: %q", LegacyAPIKeySecretPrefix)
-	}
-	if strings.HasPrefix(APIKeySecretPrefix, LegacyAPIKeySecretPrefix) {
-		t.Fatal("legacy prefix must not shadow the new one")
+	if strings.HasPrefix(APIKeySecretPrefix, legacyPrefixLiteral) {
+		t.Fatalf("the accepted prefix must not be the legacy one: %q", APIKeySecretPrefix)
 	}
 }

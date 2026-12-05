@@ -34,7 +34,7 @@ const (
 	// DefaultMaxTotalBytes 是整个图片目录的容量上限，可用环境变量覆盖。
 	DefaultMaxTotalBytes int64 = 2 << 30
 
-	// 环境变量后缀：MOXIA_<SUFFIX> 主名，旧名 OCTOPUS_<SUFFIX> 兼容（口径见 conf.Env）。
+	// 环境变量后缀：只读 MOXIA_<SUFFIX>（口径见 conf.Env；旧前缀 OCTOPUS_ 已不再读取）。
 	envDirSuffix      = "LOG_IMAGE_DIR"
 	envMaxBytesSuffix = "LOG_IMAGE_MAX_BYTES"
 	defaultDir        = "data/log_images"
@@ -110,8 +110,7 @@ func SetDir(dir string) func() {
 	}
 }
 
-// MaxTotalBytes 是目录总容量上限；MOXIA_LOG_IMAGE_MAX_BYTES（旧名 OCTOPUS_ 兼容）
-// 可覆盖（正整数字节）。
+// MaxTotalBytes 是目录总容量上限；MOXIA_LOG_IMAGE_MAX_BYTES 可覆盖（正整数字节）。
 func MaxTotalBytes() int64 {
 	if v := strings.TrimSpace(conf.Env(envMaxBytesSuffix)); v != "" {
 		if n, err := strconv.ParseInt(v, 10, 64); err == nil && n > 0 {

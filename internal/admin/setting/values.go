@@ -29,10 +29,6 @@ func List(ctx context.Context) ([]model.Setting, error) {
 		return nil, err
 	}
 	for i := range settings {
-		// Read-side brand normalization: a row written by an older build (or carried in
-		// by an old backup) shows the current spelling, so the page never has to know
-		// both. Pure and idempotent — see model.NormalizeBrandSettingValueOnStartup.
-		settings[i].Value = model.NormalizeBrandSettingValueOnStartup(settings[i].Key, settings[i].Value)
 		if model.IsSecretSettingKey(settings[i].Key) && settings[i].Value != "" {
 			settings[i].Value = model.SettingSecretMaskValue
 		}
@@ -56,9 +52,7 @@ func AdminToken() (value, source string, err error) {
 	case value != "":
 		source = "setting"
 	case strings.TrimSpace(conf.Env("ADMIN_TOKEN")) != "":
-		// conf.Env is the one env reader: MOXIA_ADMIN_TOKEN first, OCTOPUS_ADMIN_TOKEN
-		// only as the legacy fallback, and an explicitly empty MOXIA_ADMIN_TOKEN
-		// disables the env token instead of reviving the old one.
+		// conf.Env reads only MOXIA_ADMIN_TOKEN; an explicit empty value disables it.
 		source = "env"
 		value = ""
 	}
@@ -78,10 +72,6 @@ func Save(ctx context.Context, setting model.Setting, updateInterval func(string
 		stored, _ := op.SettingGetString(model.SettingKeyProxyURL)
 		setting.Value = model.MergeProxyURLPassword(setting.Value, stored)
 	}
-	// Write-side brand normalization runs before Validate: a legacy spelling that is
-	// still accepted on write must be stored in its current form, so the DB never
-	// holds two spellings of the same setting.
-	setting.Value = model.NormalizeBrandSettingValueOnWrite(setting.Key, setting.Value)
 	if err := setting.Validate(); err != nil {
 		return setting, &Invalid{Cause: err}
 	}

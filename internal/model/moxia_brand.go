@@ -2,11 +2,8 @@ package model
 
 import "strings"
 
-// Moxia 化的纯函数层（方案 B 车道 B）。
-//
-// 这里只放**纯**字符串判定与替换：没有 DB、没有 IO、不看环境变量、不打日志。
-// 迁移 035、备份导入、启动修复、设置页保存与 relay 读侧全都调这一份，
-// 于是「旧值还能读、新值写出去、导入不越权」只有一处定义。
+// 品牌值与历史数据导入的纯函数层：没有 DB、IO、环境变量或日志。
+// 旧值归一仅用于迁移 035 与备份导入，不挂在在线设置保存/读取路径。
 
 const (
 	// BrandDisplayName 是产品对外展示名：写给人类看的位置（邮件 FromName 等）。
@@ -20,8 +17,7 @@ const (
 const (
 	// UpstreamErrorBodyModeMoxiaStandard 是「上游错误体 = 标准」的现行取值。
 	UpstreamErrorBodyModeMoxiaStandard = "moxia_standard"
-	// LegacyUpstreamErrorBodyModeOctopusStandard 是改名前的同一档取值。历史配置、
-	// 历史备份与旧版前端仍然会送来它，所以读、写、导入三路都必须认。
+	// LegacyUpstreamErrorBodyModeOctopusStandard 仅供迁移与备份导入识别旧值。
 	LegacyUpstreamErrorBodyModeOctopusStandard = "octopus_standard"
 )
 
@@ -35,25 +31,10 @@ func NormalizeUpstreamErrorBodyMode(value string) string {
 	return value
 }
 
-// IsMoxiaStandardErrorBodyMode reports whether value selects the「标准」错误体。
-// 读侧用它而不是直接比较常量：旧写法在历史行与备份里会长期存在，
-// 比较口径必须两边都认，否则一次改名等于把老配置的语义换掉。
+// IsMoxiaStandardErrorBodyMode reports whether value selects the current standard mode.
 func IsMoxiaStandardErrorBodyMode(value string) bool {
-	switch strings.TrimSpace(value) {
-	case UpstreamErrorBodyModeMoxiaStandard, LegacyUpstreamErrorBodyModeOctopusStandard:
-		return true
-	}
-	return false
+	return strings.TrimSpace(value) == UpstreamErrorBodyModeMoxiaStandard
 }
-
-// SettingKeyLegacyOctopusKeyCompat 控制改名前的 sk-octopus-* API key 是否继续被接受。
-//
-// 【默认 true】改名不该让线上正在用的 key 一夜失效：默认仍然认旧前缀，运维确认所有
-// 调用方都换成 sk-moxia-* 之后可以关，关掉即只认新前缀。认证侧（A 车道）读这个开关；
-// 这里只负责出厂值、布尔校验与迁移/导入归位。
-//
-// 定义在这个新文件而不是 setting.go：那个文件有冻结的行数上限，不因为改名再加一行。
-const SettingKeyLegacyOctopusKeyCompat SettingKey = "legacy_octopus_key_compat"
 
 // LegacySettingSecretMaskValue 是改名前的「保持原值」保存哨兵。
 //
@@ -116,37 +97,18 @@ func RewriteBrandPromptMarker(text string) string {
 	return text[:begin] + MoxiaPromptBlockBegin + text[bodyStart:end] + MoxiaPromptBlockEnd + text[end+len(LegacyMoxiaPromptBlockEnd):]
 }
 
-// NormalizeBrandSettingValueOnWrite 是设置**保存**路径的归一（只有相对值语义安全的那一项）。
-//
-// 只归一 upstream_error_body_mode：新旧写法指的是同一个配置项，写进去就是现行写法。
-// 不碰 email_smtp_from_name 这类“值本身就是管理员内容”的设置——保存必须原样落库，
-// 否则管理员每次保存都可能被我们改成别的字。
-func NormalizeBrandSettingValueOnWrite(key SettingKey, value string) string {
-	if key == SettingKeyUpstreamErrorBodyMode {
-		return NormalizeUpstreamErrorBodyMode(value)
-	}
-	return value
-}
-
-// NormalizeBrandSettingValueOnStartup 是启动修复路径的归一：写入安全子集 + 生成块分隔符。
-// 它不碰 email_smtp_from_name（同上：那不是我们的值）。
-func NormalizeBrandSettingValueOnStartup(key SettingKey, value string) string {
-	value = NormalizeBrandSettingValueOnWrite(key, value)
-	if key == SettingKeyPromptOverrideSystem {
-		return RewriteBrandPromptMarker(value)
-	}
-	return value
-}
-
-// NormalizeBrandSettingValueOnImport 是**一次性边界**（迁移 035 与备份导入）的归一：
-// 在启动子集之上，额外把「精确等于改名前出厂默认值」的 email_smtp_from_name 收敛成新名。
-//
-// 只在迁移/导入这种一次性节点用，绝不挂在每次保存上：管理员真的把 FromName 再填回
-// "Octopus" 是他人为的选择，保存路径必须尊重它。
+// NormalizeBrandSettingValueOnImport 只在迁移 035 与备份导入边界归一历史默认值。
+// 在线保存不调用它：管理员内容（包括 FromName）必须原样保留。
 func NormalizeBrandSettingValueOnImport(key SettingKey, value string) string {
-	value = NormalizeBrandSettingValueOnStartup(key, value)
-	if key == SettingKeyEmailSMTPFromName && value == LegacyBrandDisplayName {
-		return BrandDisplayName
+	switch key {
+	case SettingKeyUpstreamErrorBodyMode:
+		return NormalizeUpstreamErrorBodyMode(value)
+	case SettingKeyPromptOverrideSystem:
+		return RewriteBrandPromptMarker(value)
+	case SettingKeyEmailSMTPFromName:
+		if value == LegacyBrandDisplayName {
+			return BrandDisplayName
+		}
 	}
 	return value
 }

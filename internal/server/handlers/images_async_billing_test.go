@@ -36,7 +36,7 @@ func TestImageAsyncSubmitRejectsUnpricedModelForUsers(t *testing.T) {
 	env := setupImageAsyncEnv(t, true)
 	price.SetLLMPrice(imageAsyncTestModel, model.LLMPrice{})
 
-	user, key := createImageAsyncUserKey(t, env.ctx, "async-unpriced-user", "sk-octopus-async-unpriced", false, 5.0)
+	user, key := createImageAsyncUserKey(t, env.ctx, "async-unpriced-user", "sk-moxia-async-unpriced", false, 5.0)
 	before := imageAsyncTaskCount(t)
 	code, _, body := submitImageAsyncBody(env, key.APIKey, `{"model":"`+imageAsyncTestModel+`","prompt":"x"}`)
 	if code != http.StatusBadRequest {
@@ -61,7 +61,7 @@ func TestImageAsyncSubmitAllowsUnpricedModelForAdmin(t *testing.T) {
 	env := setupImageAsyncEnv(t, true)
 	price.SetLLMPrice(imageAsyncTestModel, model.LLMPrice{})
 
-	_, key := createImageAsyncUserKey(t, env.ctx, "async-unpriced-admin", "sk-octopus-async-unpriced-admin", true, 0)
+	_, key := createImageAsyncUserKey(t, env.ctx, "async-unpriced-admin", "sk-moxia-async-unpriced-admin", true, 0)
 	code, _, body := submitImageAsyncBody(env, key.APIKey, `{"model":"`+imageAsyncTestModel+`","prompt":"x"}`)
 	if code != http.StatusAccepted {
 		t.Fatalf("admin submit = %d %s, want 202", code, body)
@@ -74,7 +74,7 @@ func TestImageAsyncSubmitPerImagePrechargesUnitTimesCount(t *testing.T) {
 	price.SetLLMPrice(imageAsyncTestModel, model.LLMPrice{PerCall: 0.5, Output: 40})
 	t.Cleanup(func() { price.SetLLMPrice(imageAsyncTestModel, model.LLMPrice{}) })
 
-	user, key := createImageAsyncUserKey(t, env.ctx, "async-perimage-user", "sk-octopus-async-perimage", false, 5.0)
+	user, key := createImageAsyncUserKey(t, env.ctx, "async-perimage-user", "sk-moxia-async-perimage", false, 5.0)
 	code, payload, body := submitImageAsyncBody(env, key.APIKey, `{"model":"`+imageAsyncTestModel+`","prompt":"x","n":3}`)
 	if code != http.StatusAccepted {
 		t.Fatalf("submit = %d %s", code, body)
@@ -98,7 +98,7 @@ func TestImageAsyncSubmitTokenPricedFreezesPriceWithoutPrecharge(t *testing.T) {
 	price.SetLLMPrice(imageAsyncTestModel, model.LLMPrice{Input: 5, Output: 40})
 	t.Cleanup(func() { price.SetLLMPrice(imageAsyncTestModel, model.LLMPrice{}) })
 
-	user, key := createImageAsyncUserKey(t, env.ctx, "async-token-user", "sk-octopus-async-token", false, 5.0)
+	user, key := createImageAsyncUserKey(t, env.ctx, "async-token-user", "sk-moxia-async-token", false, 5.0)
 	code, payload, body := submitImageAsyncBody(env, key.APIKey, `{"model":"`+imageAsyncTestModel+`","prompt":"x"}`)
 	if code != http.StatusAccepted {
 		t.Fatalf("submit = %d %s", code, body)

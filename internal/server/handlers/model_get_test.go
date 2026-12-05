@@ -233,7 +233,7 @@ func createModelGetAPIKey(t *testing.T, ctx context.Context, user model.User) mo
 	key := model.APIKey{
 		UserID:  user.ID,
 		Name:    "model get",
-		APIKey:  "sk-octopus-model-get-test",
+		APIKey:  "sk-moxia-model-get-test",
 		Enabled: true,
 	}
 	if err := op.APIKeyCreate(&key, ctx); err != nil {

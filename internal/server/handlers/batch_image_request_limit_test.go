@@ -80,7 +80,7 @@ func TestBatchImageSubmitUsesTheNoPlanBucket(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create user: %v", err)
 	}
-	key := model.APIKey{UserID: user.ID, Name: "batch-image-limit", APIKey: "sk-octopus-batch-image-limit", Enabled: true}
+	key := model.APIKey{UserID: user.ID, Name: "batch-image-limit", APIKey: "sk-moxia-batch-image-limit", Enabled: true}
 	if err := op.APIKeyCreate(&key, ctx); err != nil {
 		t.Fatalf("create api key: %v", err)
 	}
@@ -149,7 +149,7 @@ func TestBatchImageSubmitUsesTheNoPlanBucket(t *testing.T) {
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Authorization", "Bearer "+key.APIKey)
 		if planHeader != "" {
-			req.Header.Set("X-Octopus-Plan", planHeader)
+			req.Header.Set("X-Moxia-Plan", planHeader)
 		}
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)

@@ -15,14 +15,12 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 )
 
-// APIKeySecretPrefix 是本次构建签发/接受 API Key 的前缀（sk-moxia-）。
-// LegacyAPIKeySecretPrefix 是旧构建签发的旧名前缀（sk-octopus-）：**只读兼容**，
-// 新 Key 一律用新前缀，旧前缀仅在该 Key 仍逐字存在于库里、且兼容开关打开时可用
-// （见 middleware.ValidateAPIKey）。前缀本身认证不了任何东西。
-const (
-	APIKeySecretPrefix       = "sk-" + conf.APP_NAME + "-"
-	LegacyAPIKeySecretPrefix = "sk-" + conf.LEGACY_APP_NAME + "-"
-)
+// APIKeySecretPrefix 是本次构建签发/**唯一接受**的 API Key 前缀（sk-moxia-）。
+//
+// Route B「纯血 Moxia」：旧构建签发的 sk-octopus- 前缀不再被鉴权路径接受（也不再
+// 存在任何兼容开关，见 middleware.ValidateAPIKey），所以这里不再导出旧前缀常量——
+// 留着它只会诱使下一处代码把旧名前缀接回认证。前缀本身认证不了任何东西。
+const APIKeySecretPrefix = "sk-" + conf.APP_NAME + "-"
 
 // JWTIssuer 是登录 JWT 的 iss。
 //

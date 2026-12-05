@@ -9,19 +9,16 @@ import (
 	"time"
 )
 
-// 临时文件前缀与清理的改名口径（方案 B 车道 A）：
+// 临时文件前缀与清理的改名口径（Route B 纯血 Moxia）：
 //
 //   - 本次构建只写 moxia-images- 前缀的文件；
-//   - 启动清理在「前缀就是本次构建的 TmpFilePrefix」时，额外认一个**写死的**旧前缀
-//     octopus-images-（那是本程序上一版自己写的），不认任何其他前缀、不做通配；
-//   - 环境变量走 MOXIA_IMAGES_BODY_* 主名 + OCTOPUS_ 旧名兼容。
+//   - 启动清理**只认**传进来的那一个 prefix（不做通配、不递归）：上一版 octopus-images-
+//     前缀的清理分支已删，旧前缀文件不再有特殊待遇（它就是「别人的文件」）；
+//   - 环境变量只有 MOXIA_IMAGES_BODY_* 一套（conf.Env 不再回落到 OCTOPUS_ 旧名）。
 
 func TestTmpFilePrefixes(t *testing.T) {
 	if TmpFilePrefix != "moxia-images-" {
 		t.Fatalf("new temp prefix: got %q want moxia-images-", TmpFilePrefix)
-	}
-	if LegacyTmpFilePrefix != "octopus-images-" {
-		t.Fatalf("legacy temp prefix: got %q want octopus-images-", LegacyTmpFilePrefix)
 	}
 }
 
@@ -46,12 +43,11 @@ func TestSpillFileUsesMoxiaPrefix(t *testing.T) {
 	if !strings.HasPrefix(base, TmpFilePrefix) {
 		t.Fatalf("spill file must use the new prefix, got %q", base)
 	}
-	if strings.HasPrefix(base, LegacyTmpFilePrefix) {
-		t.Fatalf("new spill files must never use the legacy prefix, got %q", base)
-	}
 }
 
-func TestCleanupOldTmpFilesRecognisesNarrowOwnedLegacyPrefix(t *testing.T) {
+// TestCleanupOldTmpFilesOnlySweepsItsOwnPrefix 钉住「窄」：只删名字完全以传进来的 prefix
+// 开头的过期文件，其他前缀——包括上一版的 octopus-images-——一概不碰。
+func TestCleanupOldTmpFilesOnlySweepsItsOwnPrefix(t *testing.T) {
 	dir := t.TempDir()
 	old := time.Now().Add(-48 * time.Hour)
 
@@ -68,57 +64,42 @@ func TestCleanupOldTmpFilesRecognisesNarrowOwnedLegacyPrefix(t *testing.T) {
 	}
 
 	oldNew := write(TmpFilePrefix+"old-new", old)
-	oldLegacy := write(LegacyTmpFilePrefix+"old-legacy", old)
 	freshNew := write(TmpFilePrefix+"fresh", time.Now())
 	unrelated := write("someone-else-cache", old)
-	// 名字只是「像」旧前缀：没有那条横线就不算本程序的产物，必须留着。
+	// 上一版自己的前缀现在也只是「别人的文件」：没有清理分支，必须留着。
+	retiredLegacy := write("octopus-images-old-legacy", old)
+	// 名字只是「像」旧前缀（没有那条横线）同样不算本进程的产物。
 	lookalike := write("octopus-imagesX-legacy-lookalike", old)
 
 	if err := CleanupOldTmpFiles(dir, TmpFilePrefix, 24*time.Hour); err != nil {
 		t.Fatalf("cleanup: %v", err)
 	}
 
-	for _, gone := range []string{oldNew, oldLegacy} {
-		if _, err := os.Stat(gone); !os.IsNotExist(err) {
-			t.Fatalf("%s should have been cleaned up", gone)
-		}
+	if _, err := os.Stat(oldNew); !os.IsNotExist(err) {
+		t.Fatalf("%s should have been cleaned up", oldNew)
 	}
-	for _, kept := range []string{freshNew, unrelated, lookalike} {
+	for _, kept := range []string{freshNew, unrelated, retiredLegacy, lookalike} {
 		if _, err := os.Stat(kept); err != nil {
 			t.Fatalf("%s must be kept: %v", kept, err)
 		}
 	}
 }
 
-// TestCleanupOldTmpFilesIgnoresLegacyPrefixForForeignCaller 钉住「窄」：只有传进来的
-// 前缀就是本次构建的前缀时才认旧前缀；换成别的前缀，旧前缀文件不许被顺手删掉。
-func TestCleanupOldTmpFilesIgnoresLegacyPrefixForForeignCaller(t *testing.T) {
+// TestCleanupOldTmpFilesRejectsEmptyPrefix 锁住「不猜」：空 prefix 等于「匹配所有文件」，
+// 那种清理一次就能把整个 cache 目录清空，必须直接报错。
+func TestCleanupOldTmpFilesRejectsEmptyPrefix(t *testing.T) {
 	dir := t.TempDir()
-	legacy := filepath.Join(dir, LegacyTmpFilePrefix+"stale")
-	if err := os.WriteFile(legacy, []byte("x"), 0644); err != nil {
-		t.Fatalf("write: %v", err)
-	}
-	oldTime := time.Now().Add(-48 * time.Hour)
-	if err := os.Chtimes(legacy, oldTime, oldTime); err != nil {
-		t.Fatalf("chtimes: %v", err)
-	}
-
-	if err := CleanupOldTmpFiles(dir, "custom-prefix-", 24*time.Hour); err != nil {
-		t.Fatalf("cleanup: %v", err)
-	}
-	if _, err := os.Stat(legacy); err != nil {
-		t.Fatalf("a foreign prefix must not sweep the owned legacy prefix: %v", err)
+	if err := CleanupOldTmpFiles(dir, "  ", time.Hour); err == nil {
+		t.Fatal("an empty prefix must be rejected, not treated as a wildcard")
 	}
 }
 
-func TestBodyCacheEnvPrimaryLegacyAndExplicitEmpty(t *testing.T) {
+func TestBodyCacheEnvDefaultsAndPrimary(t *testing.T) {
 	clear := func(t *testing.T) {
 		t.Helper()
 		for _, suffix := range []string{envBodyMaxMBSuffix, envMemoryThresholdMBSuffix, envTmpDirSuffix, envTmpCleanupHoursSuffix} {
 			t.Setenv("MOXIA_"+suffix, "")
-			t.Setenv("OCTOPUS_"+suffix, "")
 			_ = os.Unsetenv("MOXIA_" + suffix)
-			_ = os.Unsetenv("OCTOPUS_" + suffix)
 		}
 	}
 
@@ -138,16 +119,15 @@ func TestBodyCacheEnvPrimaryLegacyAndExplicitEmpty(t *testing.T) {
 		}
 	})
 
-	t.Run("primary wins and legacy still works", func(t *testing.T) {
+	t.Run("moxia names win", func(t *testing.T) {
 		clear(t)
-		t.Setenv("OCTOPUS_"+envBodyMaxMBSuffix, "8")
 		t.Setenv("MOXIA_"+envBodyMaxMBSuffix, "4")
 		if got := BodyMaxBytesFromEnv(); got != 4*bytesPerMB {
 			t.Fatalf("primary body max must win, got %d", got)
 		}
-		t.Setenv("OCTOPUS_"+envTmpDirSuffix, "/tmp/legacy-cache")
-		if got := TmpDirFromEnv(); got != "/tmp/legacy-cache" {
-			t.Fatalf("legacy tmp dir must still be honoured, got %q", got)
+		t.Setenv("MOXIA_"+envTmpDirSuffix, "/tmp/moxia-cache")
+		if got := TmpDirFromEnv(); got != "/tmp/moxia-cache" {
+			t.Fatalf("tmp dir from env, got %q", got)
 		}
 		t.Setenv("MOXIA_"+envTmpCleanupHoursSuffix, "6")
 		if got := TmpCleanupOlderThanFromEnv(); got != 6*time.Hour {
@@ -155,12 +135,11 @@ func TestBodyCacheEnvPrimaryLegacyAndExplicitEmpty(t *testing.T) {
 		}
 	})
 
-	t.Run("explicit empty primary keeps the default", func(t *testing.T) {
+	t.Run("explicit empty falls back to the default", func(t *testing.T) {
 		clear(t)
-		t.Setenv("OCTOPUS_"+envBodyMaxMBSuffix, "8")
 		t.Setenv("MOXIA_"+envBodyMaxMBSuffix, "")
 		if got := BodyMaxBytesFromEnv(); got != DefaultBodyMaxMB*bytesPerMB {
-			t.Fatalf("explicit-empty primary must not revive the legacy cap, got %d", got)
+			t.Fatalf("explicit-empty env must mean the built-in default, got %d", got)
 		}
 	})
 }

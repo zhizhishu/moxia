@@ -142,7 +142,7 @@ func createGeminiModelsAPIKey(t *testing.T, ctx context.Context, user model.User
 	key := model.APIKey{
 		UserID:  user.ID,
 		Name:    "gemini models test",
-		APIKey:  "sk-octopus-gemini-models-test",
+		APIKey:  "sk-moxia-gemini-models-test",
 		Enabled: true,
 	}
 	if err := op.APIKeyCreate(&key, ctx); err != nil {

@@ -69,7 +69,7 @@ func TestSystemoneEndpointIsReachableThroughRealMiddleware(t *testing.T) {
 	key := appmodel.APIKey{
 		UserID:  user.ID,
 		Name:    "chat-only",
-		APIKey:  "sk-" + "octopus" + "-systemone-reach-test",
+		APIKey:  "sk-moxia-systemone-reach-test",
 		Enabled: true,
 		EndpointFamilies: []appmodel.APIKeyEndpointFamily{
 			appmodel.APIKeyEndpointFamilyOpenAICompatible,

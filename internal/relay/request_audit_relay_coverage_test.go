@@ -274,8 +274,8 @@ func TestRequestAuditRelayRecordsCoverageSeparatelyFromVerdict(t *testing.T) {
 }
 
 func TestRequestAuditBodyCacheReadsOnlyOversizeSample(t *testing.T) {
-	t.Setenv("OCTOPUS_IMAGES_BODY_MAX_MB", "64")
-	t.Setenv("OCTOPUS_IMAGES_BODY_TMP_DIR", t.TempDir())
+	t.Setenv("MOXIA_IMAGES_BODY_MAX_MB", "64")
+	t.Setenv("MOXIA_IMAGES_BODY_TMP_DIR", t.TempDir())
 	body := `{"prompt":"` + strings.Repeat("x", auditBodyCacheCap) + `"}`
 	bc, err := bodycache.New(io.NopCloser(strings.NewReader(body)))
 	if err != nil {
@@ -298,8 +298,8 @@ func TestRequestAuditBodyCacheReadsOnlyOversizeSample(t *testing.T) {
 }
 
 func TestRequestAuditImagesOversizeStillRunsSampleMethods(t *testing.T) {
-	t.Setenv("OCTOPUS_IMAGES_BODY_MAX_MB", "64")
-	t.Setenv("OCTOPUS_IMAGES_BODY_TMP_DIR", t.TempDir())
+	t.Setenv("MOXIA_IMAGES_BODY_MAX_MB", "64")
+	t.Setenv("MOXIA_IMAGES_BODY_TMP_DIR", t.TempDir())
 	const marker = "oversize-prompt-marker"
 	const ruleID = "oversize-sample-rule"
 	f := newAuditRelayFixture(t, auditRelayModerationReply(auditRelayBlock), 0.95)

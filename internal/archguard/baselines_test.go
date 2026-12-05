@@ -40,7 +40,7 @@ var legacySizeCaps = []sizeCap{
 	{"internal/migration/newapi/migration.go", 1225},
 	{"internal/model/channel.go", 852},
 	{"internal/model/model_audit_hlwy_report.go", 891},
-	{"internal/model/setting.go", 1299},
+	{"internal/model/setting.go", 1296},
 	{"internal/modeltest/circuit_probe.go", 865},
 	{"internal/modeltest/probe_conditions.go", 789},
 	{"internal/modeltest/relay_sender.go", 955},

@@ -13,8 +13,7 @@ export type SettingSystemSection =
     | 'stream'
     | 'registration'
     | 'checkIn'
-    | 'upstreamError'
-    | 'compat';
+    | 'upstreamError';
 
 export const DEFAULT_EFFORT_VALUES = ['none', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
 
@@ -87,8 +86,6 @@ export function useSystemSettingsSync(settings: Setting[] | undefined, state: Sy
         flag(SettingKey.CodexFastMode, state.initialCodexFastMode, state.setCodexFastMode, true);
         flag(SettingKey.UserRegistrationEnabled, state.initialUserRegistrationEnabled, state.setUserRegistrationEnabled);
         flag(SettingKey.UpstreamErrorStatusPassthrough, state.initialUpstreamErrorStatusPassthrough, state.setUpstreamErrorStatusPassthrough);
-        // 旧品牌 Key 兼容：后端默认开，缺行时按开处理（和 relay 的默认一致）。
-        flag(SettingKey.LegacyOctopusKeyCompat, state.initialLegacyOctopusKeyCompat, state.setLegacyOctopusKeyCompat, true);
         text(SettingKey.UpstreamErrorBodyMode, state.initialUpstreamErrorBodyMode, state.setUpstreamErrorBodyMode, value => normalizeUpstreamErrorBodyMode(value));
         text(SettingKey.UpstreamErrorCustomMessage, state.initialUpstreamErrorCustomMessage, state.setUpstreamErrorCustomMessage);
         text(SettingKey.UpstreamErrorPublicCode, state.initialUpstreamErrorPublicCode, state.setUpstreamErrorPublicCode);

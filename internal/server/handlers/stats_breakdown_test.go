@@ -96,7 +96,7 @@ func setupDashFixture(t *testing.T) dashFixture {
 	f.carol = mkUser("carol", model.UserRoleUser)
 
 	mkKey := func(owner model.User, name string) model.APIKey {
-		k := model.APIKey{UserID: owner.ID, Name: name, APIKey: "sk-octopus-test-" + name, Enabled: true}
+		k := model.APIKey{UserID: owner.ID, Name: name, APIKey: "sk-moxia-test-" + name, Enabled: true}
 		if err := op.APIKeyCreate(&k, ctx); err != nil {
 			t.Fatalf("create key %s: %v", name, err)
 		}

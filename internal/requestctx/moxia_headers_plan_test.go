@@ -9,42 +9,36 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// 方案头只有一个解析器，优先级是硬契约：
+// Route B（纯血 Moxia）的方案头契约：
 //
-//	X-Moxia-Plan > X-Moxia-Group > X-Octopus-Plan > X-Octopus-Group
+//	选路：    X-Moxia-Plan > X-Moxia-Group        （PlanHeaderNames，只此两名）
+//	绝不选路：X-Octopus-Plan / X-Octopus-Group     （LegacyPlanHeaderNames）
+//	剥离+脱敏：上面四名                              （StrippedPlanHeaderNames）
 //
-// 取第一个 trim 空白后非空的值。这几个用例同时钉住「全四个头互相冲突时是谁赢」，
-// 因为选路、计桶、模型清单都靠它保持一致。
+// 前两组是「解析器能看谁」，第三组是「谁必须被彻底剥掉/遮蔽」，三者不许混用：
+// 旧名进选路名单 = 退回路由双口径；旧名掉出剥离名单 = 本地方案选择泄漏给上游。
 
 func headerLookup(header http.Header) func(string) string {
 	return func(name string) string { return header.Get(name) }
 }
 
-func TestPlanHeaderPriorityAcrossBothFamilies(t *testing.T) {
+func TestPlanHeaderPriorityWithinMoxiaFamily(t *testing.T) {
 	cases := []struct {
 		name   string
 		header map[string]string
 		want   string
 	}{
-		{"all four set", map[string]string{
+		{"both moxia names set", map[string]string{
 			"X-Moxia-Plan": "moxia-plan", "X-Moxia-Group": "moxia-group",
-			"X-Octopus-Plan": "legacy-plan", "X-Octopus-Group": "legacy-group",
 		}, "moxia-plan"},
-		{"moxia plan empty falls to moxia group", map[string]string{
-			"X-Moxia-Plan": "  ", "X-Moxia-Group": "moxia-group", "X-Octopus-Plan": "legacy-plan",
+		{"moxia plan blank falls through", map[string]string{
+			"X-Moxia-Plan": "  ", "X-Moxia-Group": "moxia-group",
 		}, "moxia-group"},
-		{"moxia family beats legacy plan", map[string]string{
-			"X-Moxia-Group": "moxia-group", "X-Octopus-Plan": "legacy-plan",
-		}, "moxia-group"},
-		{"legacy plan before legacy group", map[string]string{
-			"X-Octopus-Plan": "legacy-plan", "X-Octopus-Group": "legacy-group",
-		}, "legacy-plan"},
-		{"legacy group is the last resort", map[string]string{
-			"X-Octopus-Group": "legacy-group",
-		}, "legacy-group"},
+		{"moxia group only", map[string]string{"X-Moxia-Group": "moxia-group"}, "moxia-group"},
+		{"moxia plan only", map[string]string{"X-Moxia-Plan": "moxia-plan"}, "moxia-plan"},
 		{"nothing set", nil, ""},
 		{"only blank values", map[string]string{
-			"X-Moxia-Plan": " ", "X-Moxia-Group": "\t", "X-Octopus-Plan": "", "X-Octopus-Group": "  ",
+			"X-Moxia-Plan": " ", "X-Moxia-Group": "\t",
 		}, ""},
 	}
 	for _, tc := range cases {
@@ -60,8 +54,47 @@ func TestPlanHeaderPriorityAcrossBothFamilies(t *testing.T) {
 	}
 }
 
+// 旧名一律不被选中：旧名单独出现 = 没点名；旧名与新名冲突 = 新名赢；两个旧名同时出现
+// 也不能拼出一个档来。这条是「旧方案头不再参与选路」的正面断言。
+func TestLegacyPlanHeadersAreNeverSelected(t *testing.T) {
+	cases := []struct {
+		name   string
+		header map[string]string
+		want   string
+	}{
+		{"legacy plan only", map[string]string{"X-Octopus-Plan": "legacy-plan"}, ""},
+		{"legacy group only", map[string]string{"X-Octopus-Group": "legacy-group"}, ""},
+		{"both legacy names", map[string]string{
+			"X-Octopus-Plan": "legacy-plan", "X-Octopus-Group": "legacy-group",
+		}, ""},
+		{"legacy names lose to moxia plan", map[string]string{
+			"X-Moxia-Plan": "moxia-plan",
+			"X-Octopus-Plan": "legacy-plan", "X-Octopus-Group": "legacy-group",
+		}, "moxia-plan"},
+		{"legacy names lose to moxia group", map[string]string{
+			"X-Moxia-Group":  "moxia-group",
+			"X-Octopus-Plan": "legacy-plan", "X-Octopus-Group": "legacy-group",
+		}, "moxia-group"},
+		{"blank moxia names do not fall back to legacy", map[string]string{
+			"X-Moxia-Plan": " ", "X-Moxia-Group": "\t",
+			"X-Octopus-Plan": "legacy-plan", "X-Octopus-Group": "legacy-group",
+		}, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			header := http.Header{}
+			for key, value := range tc.header {
+				header.Set(key, value)
+			}
+			if got := PlanHeaderFrom(headerLookup(header)); got != tc.want {
+				t.Fatalf("legacy plan headers must never be selected: got %q want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestPlanHeaderTrimsWhitespaceLikeBefore(t *testing.T) {
-	header := http.Header{"X-Octopus-Plan": {"  vip-tier\t"}}
+	header := http.Header{"X-Moxia-Plan": {"  vip-tier\t"}}
 	if got := PlanHeaderFrom(headerLookup(header)); got != "vip-tier" {
 		t.Fatalf("whitespace must be trimmed exactly like the old implementation, got %q", got)
 	}
@@ -85,21 +118,69 @@ func TestPlanHeaderFromGinContext(t *testing.T) {
 	if got := PlanHeaderFrom(nil); got != "" {
 		t.Fatalf("nil lookup must resolve to empty, got %q", got)
 	}
+
+	// 只有旧名：解析结果必须是空串（旧头不选路）。
+	legacyOnly, _ := gin.CreateTestContext(httptest.NewRecorder())
+	legacyOnly.Request = &http.Request{Header: http.Header{
+		"X-Octopus-Plan":  {"legacy-plan"},
+		"X-Octopus-Group": {"legacy-group"},
+	}}
+	if got := PlanHeader(legacyOnly); got != "" {
+		t.Fatalf("legacy-only context must resolve to empty, got %q", got)
+	}
 }
 
-func TestPlanHeaderNamesOrderAndLowercase(t *testing.T) {
-	want := []string{"x-moxia-plan", "x-moxia-group", "x-octopus-plan", "x-octopus-group"}
-	if len(PlanHeaderNames) != len(want) {
-		t.Fatalf("PlanHeaderNames: got %d names, want %d", len(PlanHeaderNames), len(want))
+func assertLowercaseList(t *testing.T, label string, got, want []string) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("%s: got %d names %v, want %d %v", label, len(got), got, len(want), want)
 	}
 	for i, name := range want {
-		if PlanHeaderNames[i] != name {
-			t.Fatalf("PlanHeaderNames[%d]: got %q want %q", i, PlanHeaderNames[i], name)
+		if got[i] != name {
+			t.Fatalf("%s[%d]: got %q want %q", label, i, got[i], name)
 		}
-		// Lowercase on purpose: relay's outbound strip map is keyed by lowercase
-		// names, and header lookup is case-insensitive anyway.
-		if PlanHeaderNames[i] != strings.ToLower(PlanHeaderNames[i]) {
-			t.Fatalf("plan header names must stay lowercase for the strip map: %q", PlanHeaderNames[i])
+		// Lowercase on purpose: relay's outbound strip map and the telemetry mask set
+		// are keyed by lowercase names.
+		if got[i] != strings.ToLower(got[i]) {
+			t.Fatalf("%s must stay lowercase: %q", label, got[i])
+		}
+	}
+}
+
+func TestPlanHeaderNamesAreMoxiaOnlyAndLowercase(t *testing.T) {
+	assertLowercaseList(t, "PlanHeaderNames", PlanHeaderNames, []string{"x-moxia-plan", "x-moxia-group"})
+}
+
+func TestLegacyPlanHeaderNamesAreOctopusOnlyAndLowercase(t *testing.T) {
+	assertLowercaseList(t, "LegacyPlanHeaderNames", LegacyPlanHeaderNames, []string{"x-octopus-plan", "x-octopus-group"})
+}
+
+// StrippedPlanHeaderNames 是剥离/脱敏的唯一口径：必须正好是新名 + 旧名四条，
+// 且必须**包含**旧名（旧名掉出这份名单 = 出站泄漏 + 遥测泄漏）。
+func TestStrippedPlanHeaderNamesCoversNewAndLegacy(t *testing.T) {
+	assertLowercaseList(t, "StrippedPlanHeaderNames", StrippedPlanHeaderNames,
+		[]string{"x-moxia-plan", "x-moxia-group", "x-octopus-plan", "x-octopus-group"})
+
+	// 结构不变式：Stripped = PlanHeaderNames ++ LegacyPlanHeaderNames（顺序固定）。
+	want := append(append([]string{}, PlanHeaderNames...), LegacyPlanHeaderNames...)
+	assertLowercaseList(t, "Stripped == Plan ++ Legacy", StrippedPlanHeaderNames, want)
+
+	// 旧名一个都不能出现在选路名单里。
+	for _, legacy := range LegacyPlanHeaderNames {
+		for _, selectable := range PlanHeaderNames {
+			if legacy == selectable {
+				t.Fatalf("legacy plan header %q must not be selectable", legacy)
+			}
+		}
+		// 旧名仍然必须能被剥离/遮蔽。
+		found := false
+		for _, stripped := range StrippedPlanHeaderNames {
+			if stripped == legacy {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("legacy plan header %q must stay in StrippedPlanHeaderNames", legacy)
 		}
 	}
 }

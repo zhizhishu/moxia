@@ -23,7 +23,7 @@ func TestRequestLimitMidjourneyBoundVideoWithTrailingJSONUsesTheNoPlanBucket(t *
 	t.Cleanup(middleware.ResetRequestLimits)
 
 	user := seedRequestLimitUser(t, ctx)
-	key := seedRequestLimitKey(t, ctx, user.ID, "sk-octopus-rl-h3-mj-trail")
+	key := seedRequestLimitKey(t, ctx, user.ID, "sk-moxia-rl-h3-mj-trail")
 	setRequestLimitGate(t, 1) // 无方案桶 1 个名额
 	plan := seedRequestLimitPlan(t, ctx, user.ID, key.ID, "rl-h3-mj-trail-plan", 5)
 

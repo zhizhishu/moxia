@@ -18,7 +18,7 @@ func TestAPIKeyAuthRecordsClientFingerprintWithoutSecrets(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	ctx := setupMiddlewareAuthDB(t)
 	admin := createMiddlewareAuthUser(t, ctx)
-	key := createMiddlewareAuthAPIKey(t, ctx, admin, "guest", "sk-octopus-guest-secret-123", nil)
+	key := createMiddlewareAuthAPIKey(t, ctx, admin, "guest", "sk-moxia-guest-secret-123", nil)
 	router := newEndpointFamilyAuthRouter()
 
 	req := httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
@@ -46,7 +46,7 @@ func TestAPIKeyAuthRecordsClientFingerprintWithoutSecrets(t *testing.T) {
 		t.Fatalf("bad fingerprint %#v", fp)
 	}
 	raw, _ := json.Marshal(fp)
-	for _, secret := range []string{"sk-octopus-guest-secret-123", "cookie-secret"} {
+	for _, secret := range []string{"sk-moxia-guest-secret-123", "cookie-secret"} {
 		if strings.Contains(string(raw), secret) {
 			t.Fatalf("secret %q stored: %s", secret, raw)
 		}

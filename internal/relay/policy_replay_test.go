@@ -78,7 +78,7 @@ func createPolicyReplayKey(t *testing.T, user dbmodel.User, name string) dbmodel
 	key := dbmodel.APIKey{
 		UserID:  user.ID,
 		Name:    name,
-		APIKey:  "sk-octopus-" + name,
+		APIKey:  "sk-moxia-" + name,
 		Enabled: true,
 	}
 	if err := op.APIKeyCreate(&key, context.Background()); err != nil {

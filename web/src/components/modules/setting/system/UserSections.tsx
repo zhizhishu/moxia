@@ -113,7 +113,7 @@ export function renderUserSections(context: SystemContext) {
                     <select
                         value={upstreamErrorBodyMode}
                         onChange={(event) => {
-                            // 旧 octopus_standard 一律写回新值 moxia_standard（后端两种都认）。
+                            // 仅保存现行错误正文模式。
                             const value = normalizeUpstreamErrorBodyMode(event.target.value);
                             setUpstreamErrorBodyMode(value);
                             handleSave(SettingKey.UpstreamErrorBodyMode, value, initialUpstreamErrorBodyMode.current);

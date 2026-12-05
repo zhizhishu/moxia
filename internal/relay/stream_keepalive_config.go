@@ -93,9 +93,8 @@ func defaultStreamDataIntervalTimeout() time.Duration {
 func defaultUpstreamHeaderTimeout() time.Duration {
 	// Default 0 = disabled: unchanged behaviour until an operator opts in, because a
 	// too-short budget would cut slow-but-healthy channels. Override with
-	// MOXIA_UPSTREAM_HEADER_TIMEOUT_SECONDS (legacy OCTOPUS_ name still honoured) or the
-	// runtime setting. The seconds value is clamped before the multiply so an oversized
-	// env var cannot overflow into "disabled".
+	// MOXIA_UPSTREAM_HEADER_TIMEOUT_SECONDS or the runtime setting. The seconds value is
+	// clamped before the multiply so an oversized env var cannot overflow into "disabled".
 	raw := strings.TrimSpace(conf.Env("UPSTREAM_HEADER_TIMEOUT_SECONDS"))
 	if raw == "" {
 		return 0
@@ -135,7 +134,7 @@ func defaultFirstByteKeepaliveDelay() time.Duration {
 	// (<20s to first byte) are completely unaffected — the heartbeat goroutine never
 	// fires. Downstream-only and ignorable: it never touches the codex/claude/gemini
 	// upstream fingerprint. Override via MOXIA_RELAY_FIRST_BYTE_KEEPALIVE_DELAY_SECONDS
-	// (legacy OCTOPUS_ name still honoured) or the runtime setting (set to 0 to disable).
+	// or the runtime setting (set to 0 to disable).
 	return envStreamSecondsDuration("RELAY_FIRST_BYTE_KEEPALIVE_DELAY_SECONDS", 20)
 }
 
@@ -143,7 +142,7 @@ func defaultInterventionKeepaliveDelay() time.Duration {
 	// Default ON at 2s: short enough to fire inside one hold round (backoff caps at
 	// ~15s), so a held client sees "working" heartbeats instead of byte-silence until
 	// the rescue budget dies. Override via MOXIA_RELAY_INTERVENTION_KEEPALIVE_DELAY_SECONDS
-	// (legacy OCTOPUS_ name still honoured) or the runtime setting (set to 0 to disable).
+	// or the runtime setting (set to 0 to disable).
 	return envStreamSecondsDuration("RELAY_INTERVENTION_KEEPALIVE_DELAY_SECONDS", 2)
 }
 

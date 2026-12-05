@@ -148,3 +148,47 @@ func TestImportKeepsSentinelLookingValueOnNonSecretSetting(t *testing.T) {
 		t.Fatalf("non-secret setting lost its literal value: %q", value)
 	}
 }
+
+func TestIncrementalImportCannotSetFingerprintInstanceID(t *testing.T) {
+	for _, existing := range []bool{false, true} {
+		name := "absent"
+		if existing {
+			name = "existing"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx := setupSettingTest(t)
+			seedDefaultAdmin(t, ctx)
+			key := model.SettingKeyFingerprintInstanceID
+			if existing {
+				if err := db.GetDB().Create(&model.Setting{Key: key, Value: "local-instance"}).Error; err != nil {
+					t.Fatalf("seed instance ID: %v", err)
+				}
+			}
+			dump := &model.DBDump{Version: 2, Settings: []model.Setting{
+				{Key: key, Value: "foreign-instance"},
+				{Key: model.SettingKeyUpstreamErrorCustom, Value: "imported message"},
+			}}
+			if _, err := DBImportIncremental(ctx, dump); err != nil {
+				t.Fatalf("incremental import: %v", err)
+			}
+			var rows []model.Setting
+			if err := db.GetDB().Where(model.SettingKeyIs(key)).Find(&rows).Error; err != nil {
+				t.Fatalf("read instance ID: %v", err)
+			}
+			if existing {
+				if len(rows) != 1 || rows[0].Value != "local-instance" {
+					t.Fatalf("import changed local instance ID: %+v", rows)
+				}
+			} else if len(rows) != 0 {
+				t.Fatalf("import planted instance ID: %+v", rows)
+			}
+			var custom model.Setting
+			if err := db.GetDB().Where(model.SettingKeyIs(model.SettingKeyUpstreamErrorCustom)).First(&custom).Error; err != nil {
+				t.Fatalf("read ordinary imported setting: %v", err)
+			}
+			if custom.Value != "imported message" {
+				t.Fatalf("ordinary setting was not imported: %q", custom.Value)
+			}
+		})
+	}
+}

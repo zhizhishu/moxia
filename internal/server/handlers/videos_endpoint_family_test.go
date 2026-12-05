@@ -24,10 +24,10 @@ func TestVideosRoutesBlockChatOnlyKey(t *testing.T) {
 	ctx := setupGeminiModelsDB(t)
 	user := createGeminiModelsUser(t, ctx)
 
-	chatKey := createVideosFamilyAPIKey(t, ctx, user, "chat only", "sk-octopus-videos-chat-only", []model.APIKeyEndpointFamily{
+	chatKey := createVideosFamilyAPIKey(t, ctx, user, "chat only", "sk-moxia-videos-chat-only", []model.APIKeyEndpointFamily{
 		model.APIKeyEndpointFamilyOpenAICompatible,
 	})
-	videoKey := createVideosFamilyAPIKey(t, ctx, user, "video only", "sk-octopus-videos-only", []model.APIKeyEndpointFamily{
+	videoKey := createVideosFamilyAPIKey(t, ctx, user, "video only", "sk-moxia-videos-only", []model.APIKeyEndpointFamily{
 		model.APIKeyEndpointFamilyVideo,
 	})
 

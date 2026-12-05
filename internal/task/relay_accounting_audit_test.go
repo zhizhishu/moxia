@@ -61,7 +61,7 @@ func TestRelayAccountingAudit(t *testing.T) {
 			auditMust(t, op.SettingSetString(model.SettingKeyUserRequestLimit, `{"enabled":true,"window_minutes":1,"max_requests":0,"max_success":1}`))
 
 			user := createImageTaskPollTestUser(t, ctx, 10)
-			key := model.APIKey{UserID: user.ID, Name: "accounting-audit", APIKey: "sk-octopus-accounting-audit-fixture", Enabled: true}
+			key := model.APIKey{UserID: user.ID, Name: "accounting-audit", APIKey: "sk-moxia-accounting-audit-fixture", Enabled: true}
 			auditMust(t, op.APIKeyCreate(&key, ctx))
 			plan := model.AccessPlan{Slug: "accounting-audit", DisplayName: "Accounting audit", Enabled: true}
 			auditMust(t, op.AccessPlanCreate(&plan, ctx))

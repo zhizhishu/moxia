@@ -42,7 +42,7 @@ func TestAPIKeyBatchUsageModelsRoutes(t *testing.T) {
 	alice := mkUser("alice", model.UserRoleUser)
 	bob := mkUser("bob", model.UserRoleUser)
 	mkKey := func(owner model.User, name string) model.APIKey {
-		k := model.APIKey{UserID: owner.ID, Name: name, APIKey: "sk-octopus-routes-" + name, Enabled: true}
+		k := model.APIKey{UserID: owner.ID, Name: name, APIKey: "sk-moxia-routes-" + name, Enabled: true}
 		if err := op.APIKeyCreate(&k, ctx); err != nil {
 			t.Fatalf("create key: %v", err)
 		}
@@ -114,7 +114,7 @@ func TestAPIKeyBatchUsageModelsRoutes(t *testing.T) {
 
 	// 列表响应仍是完整 Key（其他客户端依赖），并多了 last_used_at。
 	code, data = do(http.MethodGet, "/api/v1/apikey/list", aliceJWT, nil)
-	if code != http.StatusOK || !strings.Contains(string(data), `"api_key":"sk-octopus-routes-a"`) || !strings.Contains(string(data), `"last_used_at":0`) {
+	if code != http.StatusOK || !strings.Contains(string(data), `"api_key":"sk-moxia-routes-a"`) || !strings.Contains(string(data), `"last_used_at":0`) {
 		t.Fatalf("list code=%d data=%s", code, data)
 	}
 }

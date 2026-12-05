@@ -89,9 +89,8 @@ func (e *ImportCacheRefreshError) Unwrap() error { return e.Err }
 
 // importMu serializes whole imports. It is deliberately NOT settingWriteMu: the runtime
 // cache reload seeds the built-in fingerprint presets, whose seeds are derived from the
-// instance seed, and the first use of that seed persists itself through SettingSetString
-// — which takes settingWriteMu. Holding the settings lock across the runtime reload would
-// therefore self-deadlock.
+// internally managed instance seed. Keep runtime reload outside the settings lock so
+// internal identity initialization never becomes part of ordinary settings writes.
 //
 // Without this lock two concurrent imports interleave that preset seeding and one of them
 // fails with a UNIQUE constraint on the preset name, which surfaced as a spurious
@@ -292,7 +291,7 @@ func createUpsertSettings(tx *gorm.DB, rows []model.Setting) (int64, error) {
 	return result.RowsAffected, result.Error
 }
 
-// prepareImportedSettings 是一个备份/导入包里的设置行在落库前必须过的三道闸。
+// prepareImportedSettings 在落库前保护实例身份、秘密与历史配置边界。
 //
 // 原始的盲 upsert 能直接把一个秘密覆盖成占位符，也能把改名前的旧写法写回库里：
 //
@@ -308,7 +307,8 @@ func createUpsertSettings(tx *gorm.DB, rows []model.Setting) (int64, error) {
 func prepareImportedSettings(tx *gorm.DB, rows []model.Setting) ([]model.Setting, error) {
 	prepared := make([]model.Setting, 0, len(rows))
 	for _, row := range rows {
-		if row.Key == "" {
+		// 实例身份只能由内部初始化，增量导入既不能覆盖也不能预先植入。
+		if row.Key == "" || row.Key == model.SettingKeyFingerprintInstanceID {
 			continue
 		}
 		if model.IsSecretSettingKey(row.Key) && model.IsSecretMaskValue(row.Value) {

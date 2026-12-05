@@ -46,10 +46,47 @@ var secretHeaderNames = map[string]bool{
 	"sec-websocket-protocol": true, "sec-websocket-key": true, "x-auth-token": true,
 }
 
+// StrippedPlanHeaderNames 是「点名方案（access plan）」的头全名单：新名 + 旧名，
+// 与 internal/requestctx.StrippedPlanHeaderNames **逐字相同**。
+//
+// 为什么是镜像而不是 import：本包有一条硬边界——生产文件**只许 import 标准库**
+// （boundary_test.go 钉死；requestctx 又依赖 gin + model），入站观测不许长出对上层包的
+// 依赖。所以这里留一份同值列表，并让本地测试把这四名与 requestctx 逐字比死
+// （capture_test.go）：任何一侧漂移即红，不需要在生产代码里加边。
+//
+// 语义：这四个头只用于**本服务自己选路**，不是客户端特征——
+//   - 遥测不留值（下面 isStrippedPlanHeader 让它们直接走「秘密头」通道）；
+//   - 也不进客户端指纹哈希（否则谁带了个旧名就会裂成一个新指纹）；
+//   - 头名本身仍记在 Snapshot.HeaderNames 里（只记「带了这个头」，不记值）。
+//
+// 出站那一侧的剥离由 relay 的 hopByHopHeaders 负责，那边用 requestctx 的那一份。
+var StrippedPlanHeaderNames = []string{
+	"x-moxia-plan",
+	"x-moxia-group",
+	"x-octopus-plan",
+	"x-octopus-group",
+}
+
+// strippedPlanHeaderSet 是上面名单的小写查表集合（热路径一次 map 查找）。
+var strippedPlanHeaderSet = func() map[string]bool {
+	set := make(map[string]bool, len(StrippedPlanHeaderNames))
+	for _, name := range StrippedPlanHeaderNames {
+		set[name] = true
+	}
+	return set
+}()
+
+// isStrippedPlanHeader：这个头是不是方案头。方案头的值是本地选路的内部信息，
+// 与秘密同等待遇：只记头名，值一个字节都不留。
+func isStrippedPlanHeader(lower string) bool {
+	return strippedPlanHeaderSet[lower]
+}
+
 var secretNameHints = []string{"auth", "token", "secret", "key", "password", "passwd", "signature", "checksum", "credential", "cookie", "session-token"}
 
 func isSecretHeader(lower string) bool {
-	if secretHeaderNames[lower] {
+	// 方案头（四个）走同一道门：不记值、不进指纹——选路用的内部信息不是客户端特征。
+	if secretHeaderNames[lower] || isStrippedPlanHeader(lower) {
 		return true
 	}
 	for _, h := range secretNameHints {
@@ -98,10 +135,6 @@ var notableHeaders = map[string]bool{
 	"x-stainless-timeout":       false,
 	"x-stainless-read-timeout":  false,
 	"x-stainless-helper-method": false,
-	"x-moxia-plan":              true,
-	"x-moxia-group":             true,
-	"x-octopus-plan":            true,
-	"x-octopus-group":           true,
 	"cf-ipcountry":              true,
 	"x-forwarded-proto":         true,
 	"via":                       true,

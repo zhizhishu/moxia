@@ -1234,7 +1234,7 @@ func TestStreamKeepaliveEventDetection(t *testing.T) {
 }
 
 func TestCurrentStreamKeepaliveIntervalUsesSetting(t *testing.T) {
-	t.Setenv("OCTOPUS_RELAY_STREAM_KEEPALIVE_INTERVAL_SECONDS", "")
+	t.Setenv("MOXIA_RELAY_STREAM_KEEPALIVE_INTERVAL_SECONDS", "")
 	setupRelayErrorDB(t)
 
 	if got := currentStreamKeepaliveInterval(); got != 15*time.Second {
@@ -1255,7 +1255,7 @@ func TestCurrentStreamKeepaliveIntervalUsesSetting(t *testing.T) {
 }
 
 func TestCurrentStreamDataIntervalTimeoutUsesSetting(t *testing.T) {
-	t.Setenv("OCTOPUS_RELAY_STREAM_DATA_INTERVAL_TIMEOUT_SECONDS", "")
+	t.Setenv("MOXIA_RELAY_STREAM_DATA_INTERVAL_TIMEOUT_SECONDS", "")
 	setupRelayErrorDB(t)
 
 	if got := currentStreamDataIntervalTimeout(); got != defaultStreamDataIntervalTimeout() {

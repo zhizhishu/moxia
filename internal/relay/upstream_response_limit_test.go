@@ -50,7 +50,7 @@ func (responseLimitInbound) GetInternalResponse(context.Context) (*model.Interna
 }
 
 func TestLimitUpstreamResponseBodyAllowsExactLimit(t *testing.T) {
-	t.Setenv("OCTOPUS_RELAY_UPSTREAM_RESPONSE_READ_MAX_BYTES", "3")
+	t.Setenv("MOXIA_RELAY_UPSTREAM_RESPONSE_READ_MAX_BYTES", "3")
 
 	response := &http.Response{Body: io.NopCloser(strings.NewReader("abc"))}
 	limitUpstreamResponseBody(response)
@@ -65,7 +65,7 @@ func TestLimitUpstreamResponseBodyAllowsExactLimit(t *testing.T) {
 }
 
 func TestLimitUpstreamResponseBodyRejectsOverLimit(t *testing.T) {
-	t.Setenv("OCTOPUS_RELAY_UPSTREAM_RESPONSE_READ_MAX_BYTES", "3")
+	t.Setenv("MOXIA_RELAY_UPSTREAM_RESPONSE_READ_MAX_BYTES", "3")
 
 	response := &http.Response{Body: io.NopCloser(strings.NewReader("abcd"))}
 	limitUpstreamResponseBody(response)
@@ -77,7 +77,7 @@ func TestLimitUpstreamResponseBodyRejectsOverLimit(t *testing.T) {
 }
 
 func TestHandleResponseAppliesUpstreamBodyLimit(t *testing.T) {
-	t.Setenv("OCTOPUS_RELAY_UPSTREAM_RESPONSE_READ_MAX_BYTES", "3")
+	t.Setenv("MOXIA_RELAY_UPSTREAM_RESPONSE_READ_MAX_BYTES", "3")
 
 	gin.SetMode(gin.TestMode)
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())

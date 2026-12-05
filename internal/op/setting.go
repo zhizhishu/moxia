@@ -107,6 +107,14 @@ func SettingSetString(key model.SettingKey, value string) error {
 
 // settingSetStringLocked assumes settingWriteMu is held.
 func settingSetStringLocked(key model.SettingKey, value string) error {
+	if key == model.SettingKeyFingerprintInstanceID {
+		return fmt.Errorf("fingerprint instance ID is managed internally")
+	}
+	if key == model.SettingKeyUpstreamErrorBodyMode {
+		if err := (&model.Setting{Key: key, Value: value}).Validate(); err != nil {
+			return err
+		}
+	}
 	if key == model.SettingKeyRouteModeOverride {
 		if err := (&model.Setting{Key: key, Value: value}).Validate(); err != nil {
 			return err
@@ -128,9 +136,6 @@ func settingSetStringLocked(key model.SettingKey, value string) error {
 			return err
 		}
 	}
-	// 品牌归一（保存路径）：只收敛“新旧写法是同一个配置项”的 upstream_error_body_mode。
-	// FromName 这类“值就是管理员内容”的设置保存时必须原样落库。
-	value = model.NormalizeBrandSettingValueOnWrite(key, value)
 	if _, ok := settingCache.Get(key); !ok {
 		return fmt.Errorf("setting not found")
 	}
@@ -181,6 +186,9 @@ func SettingSetInt(key model.SettingKey, value int) error {
 
 // settingSetIntLocked assumes settingWriteMu is held.
 func settingSetIntLocked(key model.SettingKey, value int) error {
+	if key == model.SettingKeyFingerprintInstanceID {
+		return fmt.Errorf("fingerprint instance ID is managed internally")
+	}
 	valueCache, ok := settingCache.Get(key)
 	if !ok {
 		return fmt.Errorf("setting not found")
@@ -247,15 +255,6 @@ func settingRefreshCacheLocked(ctx context.Context) error {
 	}
 
 	for i := range settings {
-		// 启动修复（旧写法：octopus_standard / 生成型提示词块的旧分隔符）在每次启动与每次
-		// 导入后的刷新里收敛一次。用启动档而不是导入档：email_smtp_from_name 这类“值就是
-		// 管理员内容”的设置不在这里改。纯函数、幂等，值没变就不写库。
-		if nextValue := model.NormalizeBrandSettingValueOnStartup(settings[i].Key, settings[i].Value); nextValue != settings[i].Value {
-			if err := db.Model(&model.Setting{Key: settings[i].Key}).Update("Value", nextValue).Error; err != nil {
-				return fmt.Errorf("failed to normalize brand setting %s: %w", settings[i].Key, err)
-			}
-			settings[i].Value = nextValue
-		}
 		if settings[i].Key == model.SettingKeyRouteModeOverride {
 			nextValue := model.NormalizeRouteModeOverride(settings[i].Value)
 			if nextValue != settings[i].Value {

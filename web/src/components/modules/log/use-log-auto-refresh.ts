@@ -2,27 +2,30 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import {
-    LEGACY_LOG_AUTO_REFRESH_STORAGE_KEY,
     LOG_AUTO_REFRESH_STORAGE_KEY,
-    readMigratedValue,
-    writeMigratedValue,
-} from '../../../lib/storage-migration';
-import {
     logAutoRefreshPauseReason,
     parseLogAutoRefresh,
     type LogAutoRefresh,
     type LogAutoRefreshPauseReason,
 } from '@/lib/log-auto-refresh';
 
+/** 读本地记忆：没有 window（SSR）/ 存储被禁用 / 隐私模式都不抛错，一律当默认（关着）。 */
 function readStoredMode(): LogAutoRefresh {
     if (typeof window === 'undefined') return 'off';
     try {
-        // 当前键优先；旧 octopus.log.autoRefresh 只在没有新值时兜底并顺手迁移。
-        return parseLogAutoRefresh(
-            readMigratedValue('local', LOG_AUTO_REFRESH_STORAGE_KEY, LEGACY_LOG_AUTO_REFRESH_STORAGE_KEY),
-        );
+        return parseLogAutoRefresh(window.localStorage.getItem(LOG_AUTO_REFRESH_STORAGE_KEY));
     } catch {
         return 'off';
+    }
+}
+
+/** 写本地记忆：写不进（配额满 / 只读 / 隐私模式）就只在本次会话生效。 */
+function writeStoredMode(mode: LogAutoRefresh): void {
+    if (typeof window === 'undefined') return;
+    try {
+        window.localStorage.setItem(LOG_AUTO_REFRESH_STORAGE_KEY, mode);
+    } catch {
+        // 忽略：开关本身照常生效。
     }
 }
 
@@ -52,8 +55,7 @@ export function useLogAutoRefresh(options: {
     const [mode, setModeState] = useState<LogAutoRefresh>(readStoredMode);
     const setMode = useCallback((next: LogAutoRefresh) => {
         setModeState(next);
-        // 写新键成功后才清旧键；写不进去（隐私模式等）只在本次会话生效。
-        writeMigratedValue('local', LOG_AUTO_REFRESH_STORAGE_KEY, LEGACY_LOG_AUTO_REFRESH_STORAGE_KEY, next);
+        writeStoredMode(next);
     }, []);
 
     const [signals, setSignals] = useState({ hidden: false, dialogOpen: false, selecting: false, scrollTop: 0 });

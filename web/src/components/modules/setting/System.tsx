@@ -13,7 +13,6 @@ import { renderCacheSections } from './system/CacheSections';
 import { renderStreamSection } from './system/StreamSection';
 import { renderRegistrationSection } from './system/RegistrationSection';
 import { renderUserSections } from './system/UserSections';
-import { renderCompatSection } from './system/CompatSection';
 
 export type { SettingSystemSection } from './system/settings';
 export { normalizeDefaultEffort } from './system/settings';
@@ -35,7 +34,6 @@ export function SettingSystem({ section, className = '' }: { section?: SettingSy
     const streamCard = renderStreamSection(context);
     const registrationCard = renderRegistrationSection(context);
     const { checkInCard, upstreamErrorCard } = renderUserSections(context);
-    const { compatCard } = renderCompatSection(context);
 
     switch (section) {
         case 'network': return networkCard;
@@ -48,7 +46,6 @@ export function SettingSystem({ section, className = '' }: { section?: SettingSy
         case 'registration': return registrationCard;
         case 'checkIn': return checkInCard;
         case 'upstreamError': return upstreamErrorCard;
-        case 'compat': return compatCard;
         default:
             return (
                 <>
@@ -63,7 +60,6 @@ export function SettingSystem({ section, className = '' }: { section?: SettingSy
                     {registrationCard}
                     {checkInCard}
                     {upstreamErrorCard}
-                    {compatCard}
                 </>
             );
     }

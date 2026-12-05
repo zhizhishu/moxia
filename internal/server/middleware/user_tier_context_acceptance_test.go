@@ -21,7 +21,7 @@ func TestTierOneResolutionForRoutesAndLimits(t *testing.T) {
 	if err := op.UserAccessPlanSet(user.ID, []int{plan.ID}, plan.ID, ctx); err != nil {
 		t.Fatal(err)
 	}
-	key := createMiddlewareAuthAPIKey(t, ctx, user, "tier-context-fixture", "sk-octopus-tier-context-fixture", nil)
+	key := createMiddlewareAuthAPIKey(t, ctx, user, "tier-context-fixture", "sk-moxia-tier-context-fixture", nil)
 	bindRequestLimitPlan(t, ctx, user, []model.APIKey{key}, []int{plan.ID}, plan.ID)
 	const path = "/v1/chat/completions"
 	for _, mode := range []struct {
@@ -50,8 +50,8 @@ func TestTierOneResolutionForRoutesAndLimits(t *testing.T) {
 			})
 			req := httptest.NewRequest(http.MethodPost, path, nil)
 			req.Header.Set("Authorization", "Bearer "+key.APIKey)
-			req.Header.Set("X-Octopus-Plan", plan.Slug)
-			req.Header.Set("X-Octopus-Group", "unknown-legacy-group")
+			req.Header.Set("X-Moxia-Plan", plan.Slug)
+			req.Header.Set("X-Moxia-Group", "unknown-group")
 			rec := httptest.NewRecorder()
 			router.ServeHTTP(rec, req)
 			if rec.Code != http.StatusNoContent {

@@ -4,7 +4,7 @@ const { load } = require('./load-typescript.cjs');
 
 // curl 示例每行续行都要是「空格 + \ + 换行」，否则贴进终端会挤成一行（视频示例以前漏过）。
 const g = load('src/components/modules/key/lib/key-guide.ts');
-const input = { baseUrl: 'https://octo.example/', apiKey: 'sk-octopus-TESTKEY1234', models: [], shell: 'unix' };
+const input = { baseUrl: 'https://octo.example/', apiKey: 'sk-moxia-TESTKEY1234', models: [], shell: 'unix' };
 
 for (const family of ['openai-compatible', 'anthropic', 'gemini', 'video']) {
     test(`curl 示例续行完整：${family}`, () => {

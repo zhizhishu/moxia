@@ -136,9 +136,11 @@ func routeModelCandidates(requestModel string, aliases ...string) []string {
 
 // accessPlanHeader 返回这次请求点名的方案头（没有就是空串）。
 //
-// 解析只有一份：requestctx.PlanHeader（X-Moxia-Plan > X-Moxia-Group > X-Octopus-Plan >
-// X-Octopus-Group）。限速计桶（middleware）、模型清单与档内范围（handlers）走的是同一个
-// 函数——同一条请求若在两处解析出不同的档，就会按 A 档计桶、按 B 档放行。
+// 解析只有一份：requestctx.PlanHeader，选路只认 Moxia 新名（X-Moxia-Plan > X-Moxia-Group）。
+// 退役的 X-Octopus-Plan / X-Octopus-Group 解析不出任何档（它们只在剥离名单
+// requestctx.StrippedPlanHeaderNames 里，保证一个字节都不出站）。限速计桶（middleware）、
+// 模型清单与档内范围（handlers）走的是同一个函数——同一条请求若在两处解析出不同的档，
+// 就会按 A 档计桶、按 B 档放行。
 func accessPlanHeader(c *gin.Context) string {
 	return requestctx.PlanHeader(c)
 }

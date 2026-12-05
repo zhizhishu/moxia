@@ -249,9 +249,9 @@ func TestPassthroughIdentityInvalidResponseDoesNotReroute(t *testing.T) {
 }
 
 func TestPassthroughIdentityBodyLimit(t *testing.T) {
-	t.Setenv("OCTOPUS_IMAGES_BODY_MAX_MB", "1")
-	t.Setenv("OCTOPUS_IMAGES_BODY_MEMORY_THRESHOLD_MB", "1")
-	t.Setenv("OCTOPUS_IMAGES_BODY_TMP_DIR", t.TempDir())
+	t.Setenv("MOXIA_IMAGES_BODY_MAX_MB", "1")
+	t.Setenv("MOXIA_IMAGES_BODY_MEMORY_THRESHOLD_MB", "1")
+	t.Setenv("MOXIA_IMAGES_BODY_TMP_DIR", t.TempDir())
 	c, w := passthroughTestContext("/v1/images/generations")
 	bindPassthroughIdentity(c, "A", nil)
 	body := io.NopCloser(io.MultiReader(strings.NewReader(`{"model":"C","data":[{"b64_json":"`), strings.NewReader(strings.Repeat("A", 2<<20)), strings.NewReader(`"}]}`)))

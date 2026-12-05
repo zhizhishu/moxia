@@ -30,7 +30,7 @@ func setupGuestKeyEnv(t *testing.T) guestKeyEnv {
 	t.Helper()
 	env := setupUserAdminEnv(t)
 	plain := env.newUser(t, "plain", 5)
-	plainKey := model.APIKey{UserID: plain.ID, Name: "plain-key", APIKey: "sk-octopus-plainkey0000000000", Enabled: true}
+	plainKey := model.APIKey{UserID: plain.ID, Name: "plain-key", APIKey: "sk-moxia-plainkey0000000000", Enabled: true}
 	if err := op.APIKeyCreate(&plainKey, env.ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -346,7 +346,7 @@ func TestGuestKeyExpiredRevokedDisabledRefused(t *testing.T) {
 
 	// 过期（直接改库 + 刷缓存，模拟时间走过了过期点）。
 	expired := model.GuestKeyRequest{Name: "过期", Models: []string{"gpt-allowed"}, ExpireAt: time.Now().Add(time.Hour).Unix(), MaxCost: 2}
-	ek, err := op.GuestKeyCreate(expired, "sk-octopus-expiredguest000000", env.admin, env.ctx)
+	ek, err := op.GuestKeyCreate(expired, "sk-moxia-expiredguest000000", env.admin, env.ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -395,7 +395,7 @@ func TestGuestKeyOwnerDemotedRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	k, err := op.GuestKeyCreate(model.GuestKeyRequest{Name: "g2", Models: []string{"gpt-allowed"}, ExpireAt: time.Now().Add(time.Hour).Unix(), MaxCost: 2}, "sk-octopus-demotedguest000000", other, env.ctx)
+	k, err := op.GuestKeyCreate(model.GuestKeyRequest{Name: "g2", Models: []string{"gpt-allowed"}, ExpireAt: time.Now().Add(time.Hour).Unix(), MaxCost: 2}, "sk-moxia-demotedguest000000", other, env.ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -489,7 +489,7 @@ func TestGuestKeyModelsMustBeAvailable(t *testing.T) {
 // 在管理员的用户抽屉「指纹」页里也单独成一个 Key，并标成访客；普通 Key 的指纹不会混进来。
 func TestGuestKeyShowsInClientTelemetryPerKey(t *testing.T) {
 	env := setupGuestKeyEnv(t)
-	adminKey := model.APIKey{UserID: env.admin.ID, Name: "admin-own", APIKey: "sk-octopus-adminown000000000000", Enabled: true}
+	adminKey := model.APIKey{UserID: env.admin.ID, Name: "admin-own", APIKey: "sk-moxia-adminown000000000000", Enabled: true}
 	if err := op.APIKeyCreate(&adminKey, env.ctx); err != nil {
 		t.Fatal(err)
 	}

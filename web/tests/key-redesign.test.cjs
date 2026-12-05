@@ -7,7 +7,7 @@ const g = load('src/components/modules/key/lib/key-guide.ts');
 const NOW = 1_800_000_000;
 const DAY = 86400;
 
-const key = (over) => ({ id: 1, name: 'k', api_key: 'sk-octopus-AbCdEfGhIjKlMnOpHm4q', user_id: 2, enabled: true, ...over });
+const key = (over) => ({ id: 1, name: 'k', api_key: 'sk-moxia-AbCdEfGhIjKlMnOpHm4q', user_id: 2, enabled: true, ...over });
 
 test('状态和后端鉴权一样：停用 > 过期 > 用完 > 能用', () => {
     assert.equal(f.keyStatus(key({ enabled: false, expire_at: NOW - 1, max_cost: 1 }), 5, NOW), 'off');
@@ -19,9 +19,9 @@ test('状态和后端鉴权一样：停用 > 过期 > 用完 > 能用', () => {
 });
 
 test('遮住 Key：列表只露末 4 位，代码块露前缀；都不是完整 Key', () => {
-    const k = 'sk-octopus-AbCdEfGhIjKlMnOpHm4q';
+    const k = 'sk-moxia-AbCdEfGhIjKlMnOpHm4q';
     assert.equal(f.maskKey(k), 'sk-…Hm4q');
-    assert.equal(f.maskKeyLong(k), 'sk-octopus-AbCd••••Hm4q');
+    assert.equal(f.maskKeyLong(k), 'sk-moxia-AbCdEf••••Hm4q');
     assert.ok(!f.maskKey(k).includes('AbCd'));
     assert.equal(f.maskKey(''), '');
 });

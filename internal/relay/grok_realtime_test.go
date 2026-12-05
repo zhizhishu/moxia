@@ -171,7 +171,7 @@ func TestGrokRealtimeRelaysBothDirectionsAndLogsUsage(t *testing.T) {
 	t.Cleanup(func() { price.SetLLMPrice("grok-voice-latest", dbmodel.LLMPrice{}) })
 
 	gw := newRealtimeGateway(t, 0)
-	dialer := websocket.Dialer{Subprotocols: []string{"realtime", "openai-insecure-api-key.sk-octopus-should-not-leak"}}
+	dialer := websocket.Dialer{Subprotocols: []string{"realtime", "openai-insecure-api-key.sk-moxia-should-not-leak"}}
 	client, resp, err := dialer.Dial(realtimeWSURL(gw, "?conversation_id=conv-9"), nil)
 	if err != nil {
 		t.Fatalf("dial gateway: %v (resp=%v)", err, resp)
@@ -271,7 +271,7 @@ func TestGrokRealtimeRelaysBothDirectionsAndLogsUsage(t *testing.T) {
 	if strings.Contains(detail.ResponseContent, "AAAA") || !strings.Contains(detail.ResponseContent, `"audio_observed":true`) {
 		t.Fatalf("response log should be a session summary without audio: %s", detail.ResponseContent)
 	}
-	if strings.Contains(detail.RequestContent, "sk-octopus") {
+	if strings.Contains(detail.RequestContent, "sk-moxia") {
 		t.Fatalf("request log leaked the key: %s", detail.RequestContent)
 	}
 }

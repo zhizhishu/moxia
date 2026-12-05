@@ -315,7 +315,7 @@ func TestRequestLimitUsesRelayTerminalState(t *testing.T) {
 			// 失败用例要有个确定的上限：自动救援窗口压到 2 秒，测试不会挂几分钟。
 			setIdleSetting(t, dbmodel.SettingKeyRelayNoBreakerRetryBudgetSec, "2")
 			user := seedRequestLimitUser(t, ctx)
-			key := seedRequestLimitKey(t, ctx, user.ID, "sk-octopus-terminal-"+tc.name)
+			key := seedRequestLimitKey(t, ctx, user.ID, "sk-moxia-terminal-"+tc.name)
 			setReservationLimit(t, 1)
 
 			tc.run(t, ctx, key)

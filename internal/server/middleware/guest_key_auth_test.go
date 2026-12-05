@@ -32,11 +32,11 @@ func TestAPIKeyAuthGuestKeyContextIsNotAdmin(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	guest, err := op.GuestKeyCreate(model.GuestKeyRequest{Name: "g", Models: []string{"m1"}, ExpireAt: time.Now().Add(time.Hour).Unix(), MaxCost: 1}, "sk-octopus-guest-ctx-test", admin, ctx)
+	guest, err := op.GuestKeyCreate(model.GuestKeyRequest{Name: "g", Models: []string{"m1"}, ExpireAt: time.Now().Add(time.Hour).Unix(), MaxCost: 1}, "sk-moxia-guest-ctx-test", admin, ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	plain := createMiddlewareAuthAPIKey(t, ctx, admin, "plain", "sk-octopus-plain-ctx-test", nil)
+	plain := createMiddlewareAuthAPIKey(t, ctx, admin, "plain", "sk-moxia-plain-ctx-test", nil)
 
 	router := gin.New()
 	var sawAdmin, sawGuest bool

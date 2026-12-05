@@ -76,7 +76,7 @@ func TestVideoMediaKindRoutesMatch(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	ctx := setupGeminiModelsDB(t)
 	user := createGeminiModelsUser(t, ctx)
-	videoKey := createVideosFamilyAPIKey(t, ctx, user, "video family", "sk-octopus-video-media-kind", nil)
+	videoKey := createVideosFamilyAPIKey(t, ctx, user, "video family", "sk-moxia-video-media-kind", nil)
 
 	engine := gin.New()
 	RegisterRoutes()

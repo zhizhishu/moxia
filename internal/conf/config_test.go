@@ -31,9 +31,9 @@ func TestLoadEnvironmentOverridesConfigFile(t *testing.T) {
 		t.Fatalf("write config: %v", err)
 	}
 
-	t.Setenv("OCTOPUS_SERVER_PORT", "5050")
-	t.Setenv("OCTOPUS_DATABASE_PATH", "build/runtime-check-data/data.db")
-	t.Setenv("OCTOPUS_LOG_LEVEL", "debug")
+	t.Setenv("MOXIA_SERVER_PORT", "5050")
+	t.Setenv("MOXIA_DATABASE_PATH", "build/runtime-check-data/data.db")
+	t.Setenv("MOXIA_LOG_LEVEL", "debug")
 
 	if err := Load(configPath); err != nil {
 		t.Fatalf("load config: %v", err)

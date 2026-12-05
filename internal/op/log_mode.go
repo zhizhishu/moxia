@@ -24,9 +24,9 @@ import (
 	"gorm.io/gorm"
 )
 
-// logModeEnvLevelSuffix 是部署时显式指定的运行日志级别开关后缀：读 MOXIA_LOG_LEVEL，
-// 旧名 OCTOPUS_LOG_LEVEL 仍兼容（口径见 conf.LookupEnv）。设了它，普通模式就用它；
-// 没设才用 warn。调试模式一律 debug。
+// logModeEnvLevelSuffix 是部署时显式指定的运行日志级别开关后缀：读 MOXIA_LOG_LEVEL
+// （口径见 conf.LookupEnv；旧前缀 OCTOPUS_LOG_LEVEL 已不再读取）。设了它，普通模式
+// 就用它；没设才用 warn。调试模式一律 debug。
 const logModeEnvLevelSuffix = "LOG_LEVEL"
 
 const logModeWatchInterval = 30 * time.Second
@@ -70,8 +70,8 @@ func settingGetInt64(key model.SettingKey) (int64, error) {
 	return strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
 }
 
-// LogModeNormalLevel 是普通模式下的运行日志级别：显式设了 MOXIA_LOG_LEVEL（旧名
-// OCTOPUS_LOG_LEVEL 兼容）就用它，否则 warn。
+// LogModeNormalLevel 是普通模式下的运行日志级别：显式设了 MOXIA_LOG_LEVEL 就用它，
+// 否则 warn。
 func LogModeNormalLevel() string {
 	if raw, ok := conf.LookupEnv(logModeEnvLevelSuffix); ok {
 		level := strings.ToLower(strings.TrimSpace(raw))

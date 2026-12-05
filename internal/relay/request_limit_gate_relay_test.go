@@ -144,7 +144,7 @@ func TestRequestLimitGateCoversImageEndpoint(t *testing.T) {
 	t.Cleanup(middleware.ResetRequestLimits)
 
 	user := seedRequestLimitUser(t, ctx)
-	key := seedRequestLimitKey(t, ctx, user.ID, "sk-octopus-rl-image")
+	key := seedRequestLimitKey(t, ctx, user.ID, "sk-moxia-rl-image")
 	setRequestLimitGate(t, 1)
 
 	chatUpstream := newGateUpstream(t, http.StatusOK, 0)
@@ -174,7 +174,7 @@ func TestRequestLimitGateCoversRawProtocolEndpoint(t *testing.T) {
 	t.Cleanup(middleware.ResetRequestLimits)
 
 	user := seedRequestLimitUser(t, ctx)
-	key := seedRequestLimitKey(t, ctx, user.ID, "sk-octopus-rl-raw")
+	key := seedRequestLimitKey(t, ctx, user.ID, "sk-moxia-rl-raw")
 	setRequestLimitGate(t, 1)
 
 	chatUpstream := newGateUpstream(t, http.StatusOK, 0)

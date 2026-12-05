@@ -34,7 +34,7 @@ func TestRequestLimitRealtimeReturnsSlotWithoutSuccessfulResponse(t *testing.T) 
 			middleware.ResetRequestLimits()
 			t.Cleanup(middleware.ResetRequestLimits)
 			user := seedRequestLimitUser(t, ctx)
-			key := seedRequestLimitKey(t, ctx, user.ID, "sk-octopus-rt-release-"+tc.name)
+			key := seedRequestLimitKey(t, ctx, user.ID, "sk-moxia-rt-release-"+tc.name)
 			setReservationLimit(t, 1)
 
 			var rounds atomic.Int32

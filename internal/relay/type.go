@@ -14,12 +14,13 @@ import (
 	dbmodel "github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/relay/balancer"
 	"github.com/zhizhishu/moxia/internal/relay/errorjudge"
+	"github.com/zhizhishu/moxia/internal/requestctx"
 	"github.com/zhizhishu/moxia/internal/transformer/inbound"
 	"github.com/zhizhishu/moxia/internal/transformer/model"
 )
 
 // maxSSEEventSize 定义 SSE 事件的最大大小（图像模型的 base64 图像可能远超 10MB）。
-// 默认 32MB，可用 MOXIA_RELAY_MAX_SSE_EVENT_SIZE（旧名 OCTOPUS_ 仍兼容）覆盖。
+// 默认 32MB，可用 MOXIA_RELAY_MAX_SSE_EVENT_SIZE 覆盖（旧名已退役，不再回落）。
 var maxSSEEventSize = 32 * 1024 * 1024
 
 func init() {
@@ -28,9 +29,12 @@ func init() {
 			maxSSEEventSize = v
 		}
 	}
+	for _, name := range requestctx.StrippedPlanHeaderNames { // 方案头四名，一个都不许出站
+		hopByHopHeaders[name] = true
+	}
 }
 
-// hopByHopHeaders 定义不应转发的 HTTP 头（含方案头四名，见 requestctx.PlanHeaderNames）
+// hopByHopHeaders 定义不应转发的 HTTP 头。方案头四名不写字面量：唯一口径是 requestctx.StrippedPlanHeaderNames（见 init）。
 var hopByHopHeaders = map[string]bool{
 	"authorization": true,
 	"x-api-key":     true,
@@ -41,10 +45,6 @@ var hopByHopHeaders = map[string]bool{
 	// Octopus key to the upstream AND overrides the channel key on providers that
 	// prefer the header — which returned 401 moxia_upstream_auth_failed.
 	"x-goog-api-key":      true,
-	"x-moxia-plan":        true,
-	"x-moxia-group":       true,
-	"x-octopus-plan":      true,
-	"x-octopus-group":     true,
 	"connection":          true,
 	"keep-alive":          true,
 	"proxy-authenticate":  true,

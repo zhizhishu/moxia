@@ -59,8 +59,6 @@ export function useSystemState() {
     const [upstreamErrorBodyMode, setUpstreamErrorBodyMode] = useState('redacted_upstream');
     const [upstreamErrorCustomMessage, setUpstreamErrorCustomMessage] = useState('');
     const [upstreamErrorPublicCode, setUpstreamErrorPublicCode] = useState('service_busy');
-    // 旧品牌 Key 兼容：后端默认开；缺行时页面也按开显示。
-    const [legacyOctopusKeyCompat, setLegacyOctopusKeyCompat] = useState(true);
     const [checkInEnabled, setCheckInEnabled] = useState(false);
     const [checkInRewardMode, setCheckInRewardMode] = useState('fixed');
     const [checkInRewardAmount, setCheckInRewardAmount] = useState('100');
@@ -108,7 +106,6 @@ export function useSystemState() {
     const initialUpstreamErrorBodyMode = useRef('redacted_upstream');
     const initialUpstreamErrorCustomMessage = useRef('');
     const initialUpstreamErrorPublicCode = useRef('service_busy');
-    const initialLegacyOctopusKeyCompat = useRef(true);
     const initialCheckInEnabled = useRef(false);
     const initialCheckInRewardMode = useRef('fixed');
     const initialCheckInRewardAmount = useRef('100');
@@ -159,7 +156,6 @@ export function useSystemState() {
         upstreamErrorBodyMode, setUpstreamErrorBodyMode, initialUpstreamErrorBodyMode,
         upstreamErrorCustomMessage, setUpstreamErrorCustomMessage, initialUpstreamErrorCustomMessage,
         upstreamErrorPublicCode, setUpstreamErrorPublicCode, initialUpstreamErrorPublicCode,
-        legacyOctopusKeyCompat, setLegacyOctopusKeyCompat, initialLegacyOctopusKeyCompat,
         checkInEnabled, setCheckInEnabled, initialCheckInEnabled,
         checkInRewardMode, setCheckInRewardMode, initialCheckInRewardMode,
         checkInRewardAmount, setCheckInRewardAmount, initialCheckInRewardAmount,

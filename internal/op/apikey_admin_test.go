@@ -26,7 +26,7 @@ func setupAPIKeyAdminTest(t *testing.T) (context.Context, model.User, model.User
 
 func newTestKey(t *testing.T, ctx context.Context, owner model.User, name string) model.APIKey {
 	t.Helper()
-	key := model.APIKey{UserID: owner.ID, Name: name, APIKey: "sk-octopus-" + name, Enabled: true}
+	key := model.APIKey{UserID: owner.ID, Name: name, APIKey: "sk-moxia-" + name, Enabled: true}
 	if err := APIKeyCreate(&key, ctx); err != nil {
 		t.Fatalf("create key %s: %v", name, err)
 	}

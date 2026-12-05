@@ -42,8 +42,8 @@ func TestUnifiedTaskRoutesFamiliesAndScoping(t *testing.T) {
 
 	ctx := setupGeminiModelsDB(t)
 	user := createGeminiModelsUser(t, ctx)
-	videoKey := createVideosFamilyAPIKey(t, ctx, user, "video only", "sk-octopus-tasks-video", []model.APIKeyEndpointFamily{model.APIKeyEndpointFamilyVideo})
-	openaiKey := createVideosFamilyAPIKey(t, ctx, user, "openai only", "sk-octopus-tasks-openai", []model.APIKeyEndpointFamily{model.APIKeyEndpointFamilyOpenAICompatible})
+	videoKey := createVideosFamilyAPIKey(t, ctx, user, "video only", "sk-moxia-tasks-video", []model.APIKeyEndpointFamily{model.APIKeyEndpointFamilyVideo})
+	openaiKey := createVideosFamilyAPIKey(t, ctx, user, "openai only", "sk-moxia-tasks-openai", []model.APIKeyEndpointFamily{model.APIKeyEndpointFamilyOpenAICompatible})
 
 	row := model.VideoTask{UpstreamTaskID: "vid-route-1", OwnerTokenID: videoKey.ID, OwnerUserID: user.ID, Status: model.VideoTaskQueued, CreatedAt: 100}
 	if err := op.VideoTaskCreate(ctx, &row); err != nil {
@@ -115,7 +115,7 @@ func TestUnifiedTaskRoutesFamiliesAndScoping(t *testing.T) {
 	if code, ids := list(openaiKey.APIKey); code != http.StatusOK || len(ids) != 0 {
 		t.Fatalf("openai key list: %d %v", code, ids)
 	}
-	if rec := do(http.MethodGet, "/v1/tasks", "sk-octopus-nope", ""); rec.Code != http.StatusUnauthorized {
+	if rec := do(http.MethodGet, "/v1/tasks", "sk-moxia-nope", ""); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("bad key: %d", rec.Code)
 	}
 }

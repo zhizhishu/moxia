@@ -27,8 +27,8 @@ var cloudflareTrustedProxies = []string{
 }
 
 // trustedProxiesEnvSuffix adds trusted proxy IPs/CIDRs at deploy time (comma-separated).
-// The full variable name is MOXIA_TRUSTED_PROXIES; the legacy OCTOPUS_TRUSTED_PROXIES is
-// still accepted (see conf.Env).
+// The full variable name is MOXIA_TRUSTED_PROXIES; the pre-rename OCTOPUS_TRUSTED_PROXIES
+// is no longer read (see conf.Env).
 //
 // The runtime `trusted_proxies` setting (SettingKeyTrustedProxies) layers on top of
 // this without a restart. Both exist because the built-in list only covers

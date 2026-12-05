@@ -89,9 +89,6 @@ function renderTabRows(tab: SettingTabId): ReactNode[] {
                     <SettingSystem section="upstreamError" />
                     <SettingRouteModeMoved />
                 </div>,
-                // 旧品牌 API Key 兼容：只管 relay 还接不接受历史 sk-octopus- 前缀的 Key，
-                // 和上游错误正文同一层（都影响客户端拿到什么），单独一张卡片。
-                <SettingSystem key="compat" section="compat" />,
             ];
         case 'identity':
             return [

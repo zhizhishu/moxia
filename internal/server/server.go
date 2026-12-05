@@ -37,7 +37,8 @@ func Start() error {
 
 	r := gin.New()
 	// Baseline for gin's own c.ClientIP(): trust Cloudflare edge IPs + any deploy-time
-	// OCTOPUS_TRUSTED_PROXIES entries, and read the real client IP from
+	// MOXIA_TRUSTED_PROXIES entries (the pre-rename OCTOPUS_TRUSTED_PROXIES is no longer
+	// read), and read the real client IP from
 	// CF-Connecting-IP (then X-Forwarded-For). gin's default trusts ALL proxies, which
 	// makes X-Forwarded-For client-forgeable; this replaces that. The app resolves the
 	// client IP through middleware.ResolveClientIP, which additionally layers the

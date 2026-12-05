@@ -218,7 +218,7 @@ func TestRelayLogImageCleanupOnStorageCap(t *testing.T) {
 
 func TestRelayLogImageTotalCapEvictsUnreferencedFirst(t *testing.T) {
 	ctx := setupLogImageTest(t)
-	t.Setenv("OCTOPUS_LOG_IMAGE_MAX_BYTES", "2500")
+	t.Setenv("MOXIA_LOG_IMAGE_MAX_BYTES", "2500")
 	if err := db.GetDB().Create(&model.RelayLog{ID: 9001, Time: time.Now().Unix()}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -263,7 +263,7 @@ func TestRelayLogImageSweepEmptyDirIsNoop(t *testing.T) {
 
 func TestRelayLogImageTotalCapSparesJustWrittenUnreferenced(t *testing.T) {
 	ctx := setupLogImageTest(t)
-	t.Setenv("OCTOPUS_LOG_IMAGE_MAX_BYTES", "2500")
+	t.Setenv("MOXIA_LOG_IMAGE_MAX_BYTES", "2500")
 	if err := db.GetDB().Create(&model.RelayLog{ID: 9101, Time: time.Now().Unix()}).Error; err != nil {
 		t.Fatal(err)
 	}

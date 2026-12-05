@@ -690,7 +690,7 @@ func TestRelayCopyHeadersForwardsClientTimeoutHeadersButAllowsAdminCustomHeader(
 	c.Request.Header.Set("X-Stainless-Lang", "go")
 	c.Request.Header.Set("User-Agent", "claude-cli/test")
 	c.Request.Header.Set("Authorization", "Bearer client")
-	c.Request.Header.Set("X-Octopus-Plan", "vip")
+	c.Request.Header.Set("X-Moxia-Plan", "vip")
 
 	upstreamReq := httptest.NewRequest(http.MethodPost, "https://upstream.example/messages", nil)
 	ra := &relayAttempt{
@@ -726,8 +726,8 @@ func TestRelayCopyHeadersForwardsClientTimeoutHeadersButAllowsAdminCustomHeader(
 	if got := upstreamReq.Header.Get("Authorization"); got != "" {
 		t.Fatalf("expected client authorization to remain filtered, got %q", got)
 	}
-	if got := upstreamReq.Header.Get("X-Octopus-Plan"); got != "" {
-		t.Fatalf("expected octopus routing header to remain filtered, got %q", got)
+	if got := upstreamReq.Header.Get("X-Moxia-Plan"); got != "" {
+		t.Fatalf("expected the plan header to remain filtered, got %q", got)
 	}
 }
 

@@ -40,10 +40,10 @@ func TestMidjourneyRoutesAuthAndFamily(t *testing.T) {
 
 	ctx := setupGeminiModelsDB(t)
 	user := createGeminiModelsUser(t, ctx)
-	anthropicKey := createVideosFamilyAPIKey(t, ctx, user, "anthropic only", "sk-octopus-mj-anthropic", []model.APIKeyEndpointFamily{
+	anthropicKey := createVideosFamilyAPIKey(t, ctx, user, "anthropic only", "sk-moxia-mj-anthropic", []model.APIKeyEndpointFamily{
 		model.APIKeyEndpointFamilyAnthropic,
 	})
-	openaiKey := createVideosFamilyAPIKey(t, ctx, user, "openai only", "sk-octopus-mj-openai", []model.APIKeyEndpointFamily{
+	openaiKey := createVideosFamilyAPIKey(t, ctx, user, "openai only", "sk-moxia-mj-openai", []model.APIKeyEndpointFamily{
 		model.APIKeyEndpointFamilyOpenAICompatible,
 	})
 
@@ -95,7 +95,7 @@ func TestMidjourneyRoutesAuthAndFamily(t *testing.T) {
 		if rec := do(r.method, path, nil); rec.Code != http.StatusUnauthorized {
 			t.Fatalf("%s without key: got %d, want 401", path, rec.Code)
 		}
-		if rec := do(r.method, path, map[string]string{"mj-api-secret": "sk-octopus-not-a-real-key"}); rec.Code != http.StatusUnauthorized {
+		if rec := do(r.method, path, map[string]string{"mj-api-secret": "sk-moxia-not-a-real-key"}); rec.Code != http.StatusUnauthorized {
 			t.Fatalf("%s with unknown mj-api-secret: got %d, want 401", path, rec.Code)
 		}
 		rec := do(r.method, path, map[string]string{"mj-api-secret": anthropicKey.APIKey})
@@ -119,7 +119,7 @@ func TestMidjourneyRoutesAuthAndFamily(t *testing.T) {
 			}
 		}
 		// Authorization 带着一个错 key：不能退回 mj-api-secret 放行。
-		if rec := do(r.method, path, map[string]string{"Authorization": "Bearer sk-octopus-wrong", "mj-api-secret": openaiKey.APIKey}); rec.Code != http.StatusUnauthorized {
+		if rec := do(r.method, path, map[string]string{"Authorization": "Bearer sk-moxia-wrong", "mj-api-secret": openaiKey.APIKey}); rec.Code != http.StatusUnauthorized {
 			t.Fatalf("%s: a wrong Authorization key must not fall back to mj-api-secret, got %d", path, rec.Code)
 		}
 	}

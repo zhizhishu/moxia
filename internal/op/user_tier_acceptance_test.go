@@ -53,7 +53,7 @@ func TestTierSelectionDoesNotCreateKeyBindings(t *testing.T) {
 	ctx, vip, _ := tierFixture(t)
 	user := tierUser(t, ctx, vip.ID)
 	// Represent an empty legacy binding after a manual import. The selector is a read path.
-	key := model.APIKey{Name: "tier fixture", APIKey: "sk-octopus-tier-empty", Enabled: true, UserID: user.ID}
+	key := model.APIKey{Name: "tier fixture", APIKey: "sk-moxia-tier-empty", Enabled: true, UserID: user.ID}
 	if err := db.GetDB().WithContext(ctx).Create(&key).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +73,7 @@ func TestTierSelectionDoesNotCreateKeyBindings(t *testing.T) {
 func TestTierDefaultKeyFollowsUserDowngrade(t *testing.T) {
 	ctx, vip, svip := tierFixture(t)
 	user := tierUser(t, ctx, svip.ID)
-	key := model.APIKey{UserID: user.ID, Name: "tier fixture", APIKey: "sk-octopus-tier-follow", Enabled: true}
+	key := model.APIKey{UserID: user.ID, Name: "tier fixture", APIKey: "sk-moxia-tier-follow", Enabled: true}
 	if err := APIKeyCreate(&key, ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +142,7 @@ func TestTierCreateWithoutPlanStaysUnassigned(t *testing.T) {
 	if userRows != 0 || user.DefaultAccessPlanID != 0 {
 		t.Errorf("admin-created user without plan input received %d plan bindings and default %d, want none", userRows, user.DefaultAccessPlanID)
 	}
-	key := model.APIKey{UserID: user.ID, Name: "tier unassigned key", APIKey: "sk-octopus-tier-unassigned-create", Enabled: true}
+	key := model.APIKey{UserID: user.ID, Name: "tier unassigned key", APIKey: "sk-moxia-tier-unassigned-create", Enabled: true}
 	if err := APIKeyCreate(&key, ctx); err != nil {
 		t.Fatalf("create key: %v", err)
 	}
@@ -199,7 +199,7 @@ func testTierInvalidPlanLeavesUserUnchanged(t *testing.T) {
 func testTierKeyBindingWriteFailureRollsBackDowngrade(t *testing.T) {
 	ctx, vip, svip := tierFixture(t)
 	user := tierUser(t, ctx, svip.ID)
-	key := model.APIKey{UserID: user.ID, Name: "tier fixture", APIKey: "sk-octopus-tier-atomic", Enabled: true}
+	key := model.APIKey{UserID: user.ID, Name: "tier fixture", APIKey: "sk-moxia-tier-atomic", Enabled: true}
 	if err := APIKeyCreate(&key, ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -241,7 +241,7 @@ func testTierKeyBindingWriteFailureRollsBackDowngrade(t *testing.T) {
 }
 
 func TestTierMigrationMarksAmbiguousUsers(t *testing.T) {
-	const upgradeDBEnv = "OCTOPUS_TIER_TEST_UPGRADE_DB"
+	const upgradeDBEnv = "MOXIA_TIER_TEST_UPGRADE_DB"
 	if path := os.Getenv(upgradeDBEnv); path != "" {
 		if err := db.InitDB("sqlite", path, false); err != nil {
 			t.Fatal(err)

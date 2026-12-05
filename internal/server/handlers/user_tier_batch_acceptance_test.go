@@ -29,7 +29,7 @@ func TestTierBatchSubmitRejectsModelOutsidePlan(t *testing.T) {
 	if err := op.UserAccessPlanSet(user.ID, []int{plan.ID}, plan.ID, ctx); err != nil {
 		t.Fatal(err)
 	}
-	key := model.APIKey{UserID: user.ID, Name: "tier batch fixture", APIKey: "sk-octopus-tier-batch-fixture", Enabled: true}
+	key := model.APIKey{UserID: user.ID, Name: "tier batch fixture", APIKey: "sk-moxia-tier-batch-fixture", Enabled: true}
 	if err := op.APIKeyCreate(&key, ctx); err != nil {
 		t.Fatal(err)
 	}

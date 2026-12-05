@@ -11,7 +11,7 @@ import (
 //
 // 规则与改名前一致：环境变量只种子 DefaultSettings 的初始值，一旦该行落库，
 // 设置页/数据库里的值优先，环境变量不再影响运行。读法统一走 conf.Env(suffix)：
-// MOXIA_<SUFFIX> 优先，旧名 OCTOPUS_<SUFFIX> 兜底，显式空值以空串为准。
+// 只认 MOXIA_<SUFFIX>（旧前缀 OCTOPUS_ 已不再读取），显式空值以空串为准。
 //
 // 移到这里是为了不给 model/setting.go 的既有行数上限加码：这些函数一个字没改，
 // 仍然属于 settings 默认值口径，只是换个文件放。

@@ -14,8 +14,8 @@ import (
 // 默认跳过；只有显式提供 DSN 才连 Docker 库跑，避免普通单测依赖本机服务。
 func TestMediaTaskListMySQLPostgresSyntax(t *testing.T) {
 	cases := []struct{ name, typ, env string }{
-		{"mysql", "mysql", "OCTOPUS_TEST_MYSQL_DSN"},
-		{"postgres", "postgres", "OCTOPUS_TEST_POSTGRES_DSN"},
+		{"mysql", "mysql", "MOXIA_TEST_MYSQL_DSN"},
+		{"postgres", "postgres", "MOXIA_TEST_POSTGRES_DSN"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

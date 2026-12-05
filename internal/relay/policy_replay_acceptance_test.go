@@ -28,9 +28,9 @@ func TestPolicyReplayBlocksBeforeAnyUpstream(t *testing.T) {
 			ctx := setupRelayErrorDB(t)
 			user := seedRequestLimitUser(t, ctx)
 			other := seedRequestLimitUser(t, ctx)
-			key := seedRequestLimitKey(t, ctx, user.ID, "sk-octopus-policy-primary")
-			second := seedRequestLimitKey(t, ctx, user.ID, "sk-octopus-policy-second")
-			otherKey := seedRequestLimitKey(t, ctx, other.ID, "sk-octopus-policy-other-user")
+			key := seedRequestLimitKey(t, ctx, user.ID, "sk-moxia-policy-primary")
+			second := seedRequestLimitKey(t, ctx, user.ID, "sk-moxia-policy-second")
+			otherKey := seedRequestLimitKey(t, ctx, other.ID, "sk-moxia-policy-other-user")
 			const content = `{"role":"user","content":"A postcard from a public park."}`
 			router, hits := newPolicyReplayFixture(t, ctx, code, http.StatusBadRequest)
 
@@ -73,7 +73,7 @@ func TestPolicyReplayExactOrderedContent(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	ctx := setupRelayErrorDB(t)
 	user := seedRequestLimitUser(t, ctx)
-	key := seedRequestLimitKey(t, ctx, user.ID, "sk-octopus-policy-full-content")
+	key := seedRequestLimitKey(t, ctx, user.ID, "sk-moxia-policy-full-content")
 	router, hits := newPolicyReplayFixture(t, ctx, "cyber_policy", http.StatusBadRequest)
 	firstMessage := `{"role":"user","content":"First postcard."}`
 	commonPrefix := strings.Repeat("park ", 5100)
@@ -108,7 +108,7 @@ func TestPolicyReplayIgnoresUnstructuredRefusal(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	ctx := setupRelayErrorDB(t)
 	user := seedRequestLimitUser(t, ctx)
-	key := seedRequestLimitKey(t, ctx, user.ID, "sk-octopus-policy-generic-error")
+	key := seedRequestLimitKey(t, ctx, user.ID, "sk-moxia-policy-generic-error")
 	router, hits := newPolicyReplayFixture(t, ctx, "invalid_request_error", http.StatusForbidden)
 	body := policyReplayChatBody(`{"role":"user","content":"A postcard from a public park."}`)
 	first := runReservationRequest(router, ctx, "/v1/chat/completions", key.APIKey, "", body)
@@ -125,7 +125,7 @@ func TestPolicyReplayExpiresFromFirstRefusal(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	ctx := setupRelayErrorDB(t)
 	user := seedRequestLimitUser(t, ctx)
-	key := seedRequestLimitKey(t, ctx, user.ID, "sk-octopus-policy-expiry")
+	key := seedRequestLimitKey(t, ctx, user.ID, "sk-moxia-policy-expiry")
 	// Use a fixture-specific HTTP client and an in-memory transport so the
 	// relay can run under synctest's clock without real socket I/O.
 	proxyURL := "http://policy-replay-expiry.example"

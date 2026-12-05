@@ -87,9 +87,9 @@ type futureWorkflowRunsResponse struct {
 	} `json:"workflow_runs"`
 }
 
-// github_pat 是 GitHub 只读 token（可选）：读 MOXIA_GITHUB_PAT，旧名 OCTOPUS_GITHUB_PAT
-// 仍兼容（口径见 conf.Env）。走 conf.Env 也让「MOXIA_GITHUB_PAT 显式设成空」真正等于
-// 不要 token——不会再把旧名下的令牌活回来。
+// github_pat 是 GitHub 只读 token（可选）：只读 MOXIA_GITHUB_PAT（口径见 conf.Env；
+// 旧前缀 OCTOPUS_GITHUB_PAT 已不再读取）。走 conf.Env 让「MOXIA_GITHUB_PAT 显式设成
+// 空」真正等于不要 token，也不会因为环境里残留旧变量而把一把旧令牌活回来。
 var github_pat = conf.Env("GITHUB_PAT")
 
 func IsFutureBuild() bool {

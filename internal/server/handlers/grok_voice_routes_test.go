@@ -28,10 +28,10 @@ func TestGrokVoiceRoutesAuthAndFamily(t *testing.T) {
 
 	ctx := setupGeminiModelsDB(t)
 	user := createGeminiModelsUser(t, ctx)
-	anthropicKey := createVideosFamilyAPIKey(t, ctx, user, "anthropic only", "sk-octopus-grok-voice-anthropic", []model.APIKeyEndpointFamily{
+	anthropicKey := createVideosFamilyAPIKey(t, ctx, user, "anthropic only", "sk-moxia-grok-voice-anthropic", []model.APIKeyEndpointFamily{
 		model.APIKeyEndpointFamilyAnthropic,
 	})
-	openaiKey := createVideosFamilyAPIKey(t, ctx, user, "openai only", "sk-octopus-grok-voice-openai", []model.APIKeyEndpointFamily{
+	openaiKey := createVideosFamilyAPIKey(t, ctx, user, "openai only", "sk-moxia-grok-voice-openai", []model.APIKeyEndpointFamily{
 		model.APIKeyEndpointFamilyOpenAICompatible,
 	})
 
@@ -56,7 +56,7 @@ func TestGrokVoiceRoutesAuthAndFamily(t *testing.T) {
 		if rec := do(path, ""); rec.Code != http.StatusUnauthorized {
 			t.Fatalf("%s without key: got %d, want 401", path, rec.Code)
 		}
-		if rec := do(path, "sk-octopus-not-a-real-key"); rec.Code != http.StatusUnauthorized {
+		if rec := do(path, "sk-moxia-not-a-real-key"); rec.Code != http.StatusUnauthorized {
 			t.Fatalf("%s with unknown key: got %d, want 401", path, rec.Code)
 		}
 
