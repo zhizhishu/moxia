@@ -9,7 +9,7 @@ package relay
 //   #6  collectResponse must restore the internal response text before it is
 //       recorded as assistant history.
 //
-// Each case inverts one diagnostic sample from _artifacts/redact-audit-review_test.go
+// Each case inverts one diagnostic sample from the archived redaction lifecycle audit
 // (those asserted the BUGGY behavior; these assert the fixed behavior). Reuses the
 // existing helpers from redact_test.go / codex_shape_test.go / protocol_conversion_test.go.
 

@@ -37,12 +37,12 @@ NEXT_PUBLIC_API_BASE_URL="http://127.0.0.1:8080" pnpm run dev   # http://localho
 
 前端产物通过 `//go:embed all:out` 编译进二进制，所以**前端必须先出物，且后端命令要在仓库根执行**。
 
-干净 Linux 检出上的最短完整序列（仅适用于干净检出；把 `/path/to/octopus` 换成自己的检出路径，不要用它覆盖已有的 `data/`）：
+干净 Linux 检出上的最短完整序列（仅适用于干净检出；把 `/path/to/moxia` 换成自己的检出路径，不要用它覆盖已有的 `data/`）：
 
 ```bash
 set -e
 # ① 仓库根（含 go.mod 的目录）
-cd /path/to/octopus
+cd /path/to/moxia
 cd web && pnpm install --frozen-lockfile && pnpm run build   # 产物: web/out
 
 # ② 回到仓库根
@@ -56,7 +56,7 @@ mv web/out static/out
 # ④ 仍在仓库根：先测试再构建
 mkdir -p build
 go test -count=1 ./...
-go build -o build/octopus .
+go build -o build/moxia .
 ```
 
 若 `static/out` 已经存在（之前构建过），上面的 `test ! -e static/out` 会直接报错停下；此时改用 CI 的受控替换流程（见该 workflow 的 Embed 步骤，先移除旧产物再放入新产物），不要在本机手工删除目录。
@@ -96,7 +96,7 @@ CI 的顺序是：装依赖 → 前端回归 → 前端构建 → 产物就位 �
 ## 用户自用配置的隔离
 
 - 运行配置默认 `./data/config.json`，首次启动自动生成；**默认 SQLite** 数据库文件也在这个目录。改用外部 MySQL / PostgreSQL 时，数据库不在该目录（连接串在配置里）。这些都属**部署环境**，不要提交。
-- 可覆盖项走环境变量（`OCTOPUS_` 前缀 + 配置路径），密钥/令牌请放在未入库的位置，不要写进示例配置或文档。
+- 可覆盖项走环境变量（`MOXIA_` 前缀 + 配置路径为主，`OCTOPUS_` 旧前缀仅在主名未设置时兼容兜底；主名显式设为空也不回落），密钥/令牌请放在未入库的位置，不要写进示例配置或文档。
 - 本文与示例里的地址一律用 `localhost` / 占位域名，不要贴真实主机、IP、账号或令牌。
 
 ## 验证环境
@@ -108,7 +108,7 @@ CI 的顺序是：装依赖 → 前端回归 → 前端构建 → 产物就位 �
 
 1. Linux 环境（CI 或 Linux 主机/容器）里前端回归与 Go 测试通过。
 2. 改动主题单一，AI 参与内容已人工审查（见 [../CONTRIBUTING.md](../CONTRIBUTING.md)）。
-3. 新增文档若要公开，确认 `.gitignore` 已精确放行；`docs/` 根层的 md 默认不入库。
+3. `docs/` 仅存放公开文档；新增文档前确认内容适合公开，不含本地路径、账号或令牌。
 4. 架构方位见 [architecture-overview.md](architecture-overview.md)。
 
 

@@ -1,0 +1,12 @@
+# Allowlist for prebuilt-binary Dockerfiles (scripts/dockerfiles/Dockerfile.{debian,alpine}).
+# IMPORTANT: If a Dockerfile adds any new COPY source, whitelist its parent directories and path here.
+**
+!build/
+!build/docker/
+!build/docker/**
+!scripts/
+!scripts/dockerfiles/
+!scripts/dockerfiles/entrypoint.sh
+!scripts/dockerfiles/Dockerfile.debian
+!scripts/dockerfiles/Dockerfile.alpine
+!.dockerignore

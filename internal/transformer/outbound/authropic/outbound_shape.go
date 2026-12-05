@@ -9,8 +9,8 @@ package authropic
 // (max_tokens, messages, model, ...). Replaying that leaks a non-CLI byte shape upstream and
 // breaks the "outbound must be byte-identical to the real CLI" shape contract.
 //
-// Derived from archived golden captures; see
-// `_artifacts/golden/_archive/samples/2026-10-10-*-golden-direct-v1_messages-beta-true-001.json`.
+// Derived from captured golden wire baselines of direct CLI requests on 2026-10-10:
+// POST /v1/messages with beta=true.
 // Keep in sync with the CLI, not with any client.
 var canonicalAnthropicRequestKeyOrder = []string{
 	"model",

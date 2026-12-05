@@ -22,7 +22,7 @@ import (
 //
 // A real CLI always sends them, so a non-CLI caller (pi / DSH / a plain SDK) produced a body
 // that was missing keys the upstream expects from a CLI-shaped client. The values below are the
-// measured ones, not invented: see _artifacts/golden/_archive/samples/2026-10-10-*-golden-direct-*.
+// measured ones, not invented: captured golden wire baselines from 2026-10-10 direct CLI requests.
 //
 // thinking / output_config are NOT a fixed value: they follow the "默认思考强度" setting
 // (claude_cli_reasoning_effort) through applyClaudeDefaultEffort, so the switch never forces

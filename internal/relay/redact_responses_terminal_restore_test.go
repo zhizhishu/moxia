@@ -28,7 +28,7 @@ import (
 // frame while the sibling copies of the same text were restored.
 //
 // Captured frame order this test pins (real capture, 51 frames / 166 lines;
-// `_artifacts/runs/d02-gapline/run-033a2a/raw/S03-responses-stream-split-ph.txt`,
+// archived run 033a2a, case S03: split-placeholder Responses stream;
 // delta count differs only because the upstream chunk size differs):
 //
 //	response.created -> response.in_progress -> response.output_item.added ->

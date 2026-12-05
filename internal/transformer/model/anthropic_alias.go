@@ -59,7 +59,7 @@ var anthropicClaudeCodeOneMillionBetas = []string{
 
 // Haiku (and any model the real 2.1.198 CLI sends a reduced anthropic-beta set for)
 // carries a DIFFERENT set than the flagship models, captured on the wire from a genuine
-// `claude -p` haiku agentic request (2026-07-02 wire A/B, _artifacts/wire-capture): it
+// `claude -p` haiku agentic request (archived 2026-07-02 wire A/B capture): it
 // drops mid-conversation-system/effort, KEEPS advisor-tool-2026-03-01, and moves
 // claude-code-20250219 toward the end. A fixed flagship 7-set on a haiku request was
 // rejected by the relay's per-model shape check, so the synthesis fallback for a haiku

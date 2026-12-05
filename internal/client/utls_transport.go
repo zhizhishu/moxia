@@ -34,10 +34,10 @@ import (
 // Plain http:// requests are delegated to `fallback` (the standard transport).
 //
 // This is opt-in and default-off: presenting CLI/browser JA3 + fixed header
-// order changes how EVERY upstream sees octopus, so it MUST be verified against
-// the real the relay passthrough (a genuine claude/codex CLI routed through
-// octopus) before being enabled in production — see
-// docs/upstream-shape-test-sop.md.
+// order changes how EVERY upstream sees octopus, so it MUST be verified with
+// genuine Claude/Codex CLIs routed through the relay before production use:
+// compare ClientHello, ALPN, HTTP header order and request body shape against
+// direct CLI captures, including HTTP/1.1 fallback when h2 is declined.
 type utlsRoundTripper struct {
 	// dialContext dials the raw TCP connection (honouring any configured proxy).
 	dialContext func(ctx context.Context, network, addr string) (net.Conn, error)

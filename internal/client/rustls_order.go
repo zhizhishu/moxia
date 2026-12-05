@@ -51,8 +51,8 @@ import (
 //
 // License/provenance: ported from rustls 0.23.45
 // (https://github.com/rustls/rustls), SPDX "Apache-2.0 OR ISC OR MIT"
-// (rustls-0.23.45/Cargo.toml:34). The local crate snapshot under
-// _artifacts/rs-source-0163/rustls-0.23.45/ ships no LICENSE files, so the
+// (rustls-0.23.45/Cargo.toml:34). The archived rustls 0.23.45 source snapshot
+// used for this port contained no LICENSE files, so the
 // verbatim upstream license/copyright text is intentionally NOT reproduced here:
 // it must be attached from the released crate before any public distribution
 // (pending — not fabricated), per the repo third-party NOTICE policy (see
