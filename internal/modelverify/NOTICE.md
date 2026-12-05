@@ -1,6 +1,6 @@
 # modelverify — 来源与许可 / Provenance & License
 
-下表区分当前检测来源和仍随仓库分发的历史组件。
+下文区分当前检测来源、仍随仓库分发的历史组件与已从活跃源码退役的组件。
 
 ## 现行检测来源
 
@@ -19,9 +19,8 @@
 | 路径 | 来源 | 许可 |
 |---|---|---|
 | `stats/` `probe/` `suite/` `suites/v1.example.yaml` | Token-Verifier（当前检测链路不使用） | MIT（正文见下文） |
-| `tokenbank/`（含 `data/tokenizer_bank.json`） | [Ikaleio/lm-detector](https://github.com/Ikaleio/lm-detector) | MIT（正文见文末） |
 
-分词器探针 `behavior/tokenizer_probe.go` 已从仓库删除；`tokenbank/`、`data/tokenizer_bank.json` 以及本机已录制过的分词器基线数据仍保留来源与许可，但分词器差分（`tokenizer_id`）与「录自己的分词器基线」（`tokenizer_baseline`）入口都已退役，不再进入检测预设、不再发题。
+分词器探针 `behavior/tokenizer_probe.go` 已从仓库删除；`tokenbank/` 包（含 `data/tokenizer_bank.json` 与 golden 夹具）也于本次清理从活跃源码删除，历史实现留存在 Git 提交 `33591251`，来源与 MIT 许可仍记于下文。分词器差分（`tokenizer_id`）与「录自己的分词器基线」（`tokenizer_baseline`）入口都已退役，不再进入检测预设、不再发题；已录制过的基线与历史报告不因此删除。活跃的 `fingerprint/` 与 `numberdist/` 不受此次退役影响。
 
 ---
 
@@ -96,7 +95,8 @@ The `stats/`, `probe/` and `suite/` packages in this directory, their tests, and
 
 ## 来源三：lm-detector（历史分词器库 `tokenbank/`）
 
-`tokenbank/` 是 lm-detector 分词器差分的 Go 移植；`data/tokenizer_bank.json` 逐字节复制。
+已删除的 `tokenbank/` 曾是 lm-detector 分词器差分的 Go 移植；`data/tokenizer_bank.json` 当时逐字节复制。
+包、数据与 golden 夹具的历史实现见 Git 提交 `33591251`；下表只记录该历史版本，不表示这些文件仍在活跃源码中。
 分词器差分探针（`tokenizer_id`）已退役：不再注册、不进 Quick/Full，也不再发题。
 
 - Source: <https://github.com/Ikaleio/lm-detector>
@@ -106,15 +106,15 @@ The `stats/`, `probe/` and `suite/` packages in this directory, their tests, and
 
 移植对应关系（上游 TS → 本目录 Go）：
 
-| 上游 | 本目录 |
+| 上游 | 历史移植位置（Git `33591251`） |
 |---|---|
 | `shared/tokenizer-bank.ts`（类型与校验） | `tokenbank/bank.go` |
 | `shared/tokenizer-posterior.ts`（`TOKENIZER_MODEL` 常量、后验、`nextProbes`、`tokenizerVerdict`） | `tokenbank/posterior.go` `plan.go` `verdict.go` |
 | `shared/tokenizer-probe.ts`（`probeTokenizer` 驱动） | `tokenbank/run.go` |
 | `shared/tokenizer-usage.ts`（输入 token 口径） | `modeltest/probe.go` `probeBilledInputTokens` |
 
-一致性：`tokenbank/testdata/reference_golden.json` 由上游 TS 源码打包后生成（93 个场景：62 个
-精确类、12 个噪声、6 个近亲、6 个库外、6 个声明核对、1 个基线漂移），Go 实现逐请求、逐后验
+历史一致性记录：`33591251` 中的 `tokenbank/testdata/reference_golden.json` 由上游 TS 源码打包后生成（93 个场景：62 个
+精确类、12 个噪声、6 个近亲、6 个库外、6 个声明核对、1 个基线漂移），当时 Go 实现逐请求、逐后验
 （容差 1e-9）对齐。
 
 分词器差分与「录自己的分词器基线」（`tokenizer_baseline` 探针、`tokenizer_baselines` 表）都已退出检测：

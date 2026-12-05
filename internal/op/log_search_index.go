@@ -92,23 +92,6 @@ var relayLogSearchIndexDeleteHook func() error
 // relayLogSearchIndexDeleteHookMu 保护上面的钩子，避免同包测试互相干扰。
 var relayLogSearchIndexDeleteHookMu sync.Mutex
 
-// relayLogSearchIndexDeleteWhere 按主表同款条件删投影行。
-// 用于"按时间/按存储上限/按 scope 清空"这类批量删除 —— 这些路径删掉的行可能很多,
-// 先查出 id 再按 id 删会撑爆内存, 所以直接把同一个 WHERE 套到投影表上。
-//
-// 投影表与主表共有 id/channel_id, 其余列名一一对应, 因此只有用到这些列的条件
-// 才能安全下推。调用方负责只传可下推的条件(见 relayLogSearchIndexMirroredColumns)。
-func relayLogSearchIndexDeleteWhere(tx *gorm.DB, apply func(*gorm.DB) *gorm.DB) {
-	if !relayLogSearchIndexReady(tx) {
-		return
-	}
-	_ = apply(tx.Table(relayLogSearchIndexTable)).Delete(&model.RelayLogSearchIndex{}).Error
-}
-
-// relayLogSearchIndexMirroredColumns 是投影表与主表同名的列。
-// 判断某个 WHERE 条件能否下推到投影表时对照它。
-func relayLogSearchIndexMirroredColumns() []string { return relayLogSearchIndexColumns() }
-
 func relayLogSearchIndexColumns() []string {
 	return []string{
 		"user_name", "request_api_key_name", "request_model_name", "actual_model_name",

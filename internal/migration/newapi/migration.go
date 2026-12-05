@@ -204,10 +204,8 @@ type importAccumulators struct {
 	daily     map[string]model.StatsMetrics
 	hourly    map[int]model.StatsMetrics
 	apiKey    map[int]model.StatsMetrics
-	today     string
-	logCost   float64
-	usedQuota float64
-	balance   float64
+	today   string
+	logCost float64
 }
 
 func OpenDatabase(dbType, dsn string, debug bool) (*gorm.DB, func() error, error) {

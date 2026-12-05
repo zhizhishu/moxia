@@ -295,15 +295,6 @@ func NewUserResponseAt(user User, now time.Time) UserResponse {
 	}
 }
 
-func NewUserResponses(users []User) []UserResponse {
-	responses := make([]UserResponse, 0, len(users))
-	now := time.Now()
-	for _, user := range users {
-		responses = append(responses, NewUserResponseAt(user, now))
-	}
-	return responses
-}
-
 // AdminUserResponse 是管理列表/详情的用户视图：在通用 UserResponse 之上补「最近一次成功
 // 网页登录的可信 IP / 时间」。
 //
@@ -314,10 +305,6 @@ type AdminUserResponse struct {
 	UserResponse
 	LastLoginIP string `json:"last_login_ip"`
 	LastLoginAt int64  `json:"last_login_at"`
-}
-
-func NewAdminUserResponse(user User) AdminUserResponse {
-	return NewAdminUserResponseAt(user, time.Now())
 }
 
 func NewAdminUserResponseAt(user User, now time.Time) AdminUserResponse {

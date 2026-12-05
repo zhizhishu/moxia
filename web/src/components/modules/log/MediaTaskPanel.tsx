@@ -29,7 +29,7 @@ import { useAuthStore, useUserList } from '@/api/endpoints/user';
 /**
  * 「图片/视频任务」合并视图（fix-ui1127a）：日志页的第三个标签。
  *
- * 形态照 VideoTaskPanel（本身照 new-api usage-logs 的 task 分类）：一条任务展示
+ * 沿用 new-api usage-logs 的 task 分类展示口径：一条任务展示
  * task_id、模型、状态、进度、失败原因、结果链接、时间，词表不新造。类型筛选
  * （全部/图片/视频）+ 状态 + 模型 + 时间都在后端 SQL 层过滤，分页对合并后的整列成立。
  */
@@ -279,7 +279,7 @@ export function MediaTaskPanel() {
     const total = query.data?.total ?? 0;
     const totalPages = Math.max(1, Math.ceil(total / MEDIA_TASK_PAGE_SIZE));
 
-    // 筛选/轮询让总条数缩到本页之外时，把页码收回最后一页（口径同 VideoTaskPanel）。
+    // 筛选/轮询让总条数缩到本页之外时，把页码收回最后一页。
     useEffect(() => {
         if (!query.data || query.isPlaceholderData) return;
         if (page > totalPages) setPage(totalPages);

@@ -13,14 +13,6 @@ import (
 	"github.com/zhizhishu/moxia/internal/utils/log"
 )
 
-// Machine rescue keeps retrying until the request's total timeout or an explicit
-// operator abort — there is no round cap. Capped exponential backoff (1s→2s→4s→8s→15s)
-// prevents hammering; the request's own context deadline provides the safety valve.
-// A Codex/Claude CLI that sits quietly waiting for a valid response will never see an
-// "awaiting operator" intervention prompt — the machine keeps trying every available
-// route group until one works or the clock runs out.
-const maxRelayInterventionRounds = 0 // 0 = unlimited; machine rescue never exhausts
-
 // Handler 处理入站请求并转发到上游服务
 func Handler(inboundType inbound.InboundType, c *gin.Context) {
 	handlerImpl(inboundType, c, nil)

@@ -1,11 +1,15 @@
 // Run from web/: node --test tests/video-task-user-scope.test.cjs
 //
-// 守的是一条跨用户的越权可见性。后端按会话身份过滤任务列表（前端连别人的 id 都
-// 传不了），但缓存是浏览器本地的、全站共用一套 QueryClient（src/provider/query.tsx，
-// staleTime 30s），登出也不清缓存。于是只要 queryKey 不区分「这是谁的列表」：
+// 守的是一条跨用户的越权可见性。后端按当前身份/权限过滤任务列表，但缓存是浏览器
+// 本地的、全站共用一套 QueryClient（src/provider/query.tsx，staleTime 30s），登出
+// 也不清缓存。于是只要 queryKey 不区分「这是谁的列表」：
 //   A 看过任务 → 登出 → B 在同一浏览器登录 → 30 秒内直接命中 A 的缓存（含结果
 //   视频地址），过期后也会先拿 A 的旧数据占位（keepPreviousData 是全局的）。
 // 这条测试用同一个 QueryClient 做 A→B 切换，钉住键里的归属维度和占位数据的边界。
+//
+// 跑的是真实的 src/api/endpoints/media-task.ts（图片/视频合并列表）：命名空间
+// media-tasks，归属维度在 queryKey 第 3 槽，也就是 placeholderData 比较的那一槽。
+// 文件名保留历史名称，测试合并媒体任务列表。
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { setImmediate } = require('node:timers/promises');
@@ -16,7 +20,11 @@ global.window = {};
 const realReactQuery = require('@tanstack/react-query');
 const { QueryClient, QueryObserver } = realReactQuery;
 
+// 一条 MediaTaskItem 形状的行：result_url 里带归属，好在「B 的任何一个渲染结果」
+// 里反查出 A 的地址有没有跟过来。
 const task = (owner, page) => ({
+    user_id: owner,
+    kind: 'video',
     task_id: `${owner}-page${page}`,
     model: 'video-model',
     status: 'success',
@@ -33,15 +41,16 @@ function harness() {
     // 身份来自 auth store：测试里随时切换/清空，模拟登出与换人。
     const auth = { user: { id: 1, username: 'alice' } };
     const requests = [];
-    const endpoint = load('src/api/endpoints/video-task.ts', {
+    const endpoint = load('src/api/endpoints/media-task.ts', {
         // useQuery 只吐选项：测试自己用真的 QueryObserver 观察缓存/占位行为。
         '@tanstack/react-query': { ...realReactQuery, useQuery: (options) => options },
         '../client': {
             apiClient: {
                 async get(url) {
+                    const parsed = new URL(url, 'http://x.invalid');
                     const owner = auth.user ? auth.user.id : 'anonymous';
-                    const page = Number(new URL(url, 'http://x.invalid').searchParams.get('page'));
-                    requests.push({ url, owner, page });
+                    const page = Number(parsed.searchParams.get('page'));
+                    requests.push({ url, path: parsed.pathname, owner, page });
                     return { items: [task(owner, page)], total: 40, page, page_size: 20 };
                 },
             },
@@ -52,10 +61,13 @@ function harness() {
         auth,
         requests,
         client: new QueryClient({ defaultOptions: { queries: { gcTime: Infinity, staleTime: 30 * 1000 } } }),
-        options: (options = {}) => endpoint.useVideoTaskList({ page: 1, pageSize: 20, ...options }),
+        options: (options = {}) => endpoint.useMediaTaskList({ page: 1, pageSize: 20, ...options }),
         keyOf: (options) => options.queryKey,
     };
 }
+
+// 指错端点也是缺陷：这条测试的行为断言只有在真的跑 media-task 列表时才算数。
+const MEDIA_TASK_PATH = '/api/v1/media-task/list';
 
 test('switching accounts never reuses the previous user task cache or its result urls', async (t) => {
     const h = harness();
@@ -66,7 +78,9 @@ test('switching accounts never reuses the previous user task cache or its result
 
     await setImmediate();
     assert.equal(observer.getCurrentResult().data.items[0].task_id, '1-page1', 'A sees A rows');
+    assert.equal(observer.getCurrentResult().data.items[0].user_id, 1, 'rows carry their owner');
     assert.equal(h.requests.length, 1);
+    assert.equal(h.requests[0].path, MEDIA_TASK_PATH, 'the merged media-task list is the one under test');
 
     // A 登出、B 在同一浏览器登录：同一个 QueryClient，缓存还在（30s staleTime 内）。
     const beforeSwitch = observed.length;
@@ -80,6 +94,7 @@ test('switching accounts never reuses the previous user task cache or its result
     await setImmediate();
     const after = observer.getCurrentResult();
     assert.equal(after.data.items[0].task_id, '2-page1', 'B sees B rows');
+    assert.equal(after.data.items[0].user_id, 2, 'B rows belong to B');
     assert.equal(h.requests.length, 2, 'B list is fetched, not read out of A cache');
     assert.equal(h.requests[1].owner, 2);
 
@@ -100,6 +115,8 @@ test('switching accounts never reuses the previous user task cache or its result
 test('no identity means no request: an unauthenticated list never hits the endpoint', async (t) => {
     const h = harness();
     h.auth.user = null;
+    // 未登录时端点自己就得关掉请求，不能指望调用方传 enabled。
+    assert.equal(h.options().enabled, false, 'no identity -> query disabled');
     const observer = new QueryObserver(h.client, h.options());
     const unsubscribe = observer.subscribe(() => {});
     t.after(() => { unsubscribe(); h.client.clear(); });
@@ -116,6 +133,7 @@ test('no identity means no request: an unauthenticated list never hits the endpo
     observer.setOptions(h.options());
     await setImmediate();
     assert.equal(h.requests.length, 1);
+    assert.equal(h.requests[0].path, MEDIA_TASK_PATH);
     assert.equal(h.requests[0].owner, 3);
     assert.equal(observer.getCurrentResult().data.items[0].task_id, '3-page1');
 });
@@ -130,6 +148,11 @@ test('same-user page change keeps the previous page visible (no flicker)', async
     await setImmediate();
     assert.equal(observer.getCurrentResult().data.items[0].task_id, '1-page1');
 
+    const page1Key = h.keyOf(h.options());
+    const page2Key = h.keyOf(h.options({ page: 2 }));
+    assert.notDeepEqual(page1Key, page2Key, 'page is part of the cache key');
+    assert.equal(page1Key[2], page2Key[2], 'the identity slot does not move when only the page changes');
+
     observer.setOptions(h.options({ page: 2 }));
     const during = observer.getCurrentResult();
     assert.equal(during.isPlaceholderData, true, 'same user keeps previous data as placeholder');
@@ -141,13 +164,20 @@ test('same-user page change keeps the previous page visible (no flicker)', async
 });
 
 // 归属维度必须在 queryKey 里：否则同一 QueryClient 下所有人共用一个缓存条目。
-test('the cache key carries the identity dimension', () => {
+test('the cache key carries the identity dimension in its own slot', () => {
     const h = harness();
     h.auth.user = { id: 7 };
     const alice = h.keyOf(h.options());
     h.auth.user = { id: 8 };
     const bob = h.keyOf(h.options());
-    assert.deepEqual(alice.slice(0, 2), ['video-tasks', 'list'], 'key keeps its existing namespace');
+    h.auth.user = null;
+    const anonymous = h.keyOf(h.options());
+
+    assert.deepEqual(alice.slice(0, 2), ['media-tasks', 'list'], 'the merged list keeps the media-tasks namespace');
     assert.notDeepEqual(alice, bob, 'different users must not share a cache entry');
-    assert.notEqual(alice[2], bob[2], 'the identity sits in its own slot');
+    assert.equal(alice[2], 'user:7', 'the identity sits in slot 3, the slot placeholderData compares');
+    assert.equal(bob[2], 'user:8');
+    assert.equal(anonymous[2], null, 'a list without identity is never keyed as somebody else');
+    // 只有归属不同、其余参数一致：键的差异必须整条来自身份。
+    assert.deepEqual(alice.slice(3), bob.slice(3), 'nothing but the identity differs between the two keys');
 });

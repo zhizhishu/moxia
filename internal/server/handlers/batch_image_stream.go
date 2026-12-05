@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -260,17 +259,6 @@ func decodeBase64Image(data string) ([]byte, error) {
 		return nil, fmt.Errorf("data_base64 decodes to zero bytes")
 	}
 	return decoded, nil
-}
-
-// batchImageErrorCodeFor 给 HTTP 层用的错误码（把内部错误翻成对外码）。
-func batchImageErrorCodeFor(err error) string {
-	code, _ := batchimage.PublicError(err)
-	return code
-}
-
-// urlPathEscape 是 url.PathEscape 的别名（便于在 gin.H 里读得短一些）。
-func urlPathEscape(value string) string {
-	return url.PathEscape(value)
 }
 
 // buildBatchImageManifest 生成 zip 里的清单。

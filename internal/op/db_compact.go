@@ -106,39 +106,6 @@ func sqliteMainPath(ctx context.Context) string {
 	return ""
 }
 
-// sqliteFileBytes 读磁盘上的真实占用。WAL 模式下 VACUUM 的内容先写进 -wal，
-// 只看主文件会漏掉这一块，所以三个文件一起算。读不到文件时退回页数 × 页大小。
-func sqliteFileBytes(ctx context.Context) int64 {
-	if path := sqliteMainPath(ctx); path != "" {
-		var total int64
-		found := false
-		for _, suffix := range []string{"", "-wal", "-shm"} {
-			if st, err := os.Stat(path + suffix); err == nil {
-				total += st.Size()
-				found = true
-			}
-		}
-		if found {
-			return total
-		}
-	}
-	var pageCount, pageSize int64
-	_ = db.GetDB().WithContext(ctx).Raw("PRAGMA page_count").Row().Scan(&pageCount)
-	_ = db.GetDB().WithContext(ctx).Raw("PRAGMA page_size").Row().Scan(&pageSize)
-	return pageCount * pageSize
-}
-
-func sqliteFreeBytes(ctx context.Context) int64 {
-	var free, pageSize int64
-	if err := db.GetDB().WithContext(ctx).Raw("PRAGMA freelist_count").Row().Scan(&free); err != nil {
-		return 0
-	}
-	if err := db.GetDB().WithContext(ctx).Raw("PRAGMA page_size").Row().Scan(&pageSize); err != nil {
-		return 0
-	}
-	return free * pageSize
-}
-
 // DBCompactInfoGet 返回当前库的大小与可回收量。非 SQLite 只回 dialect + supported=false。
 func DBCompactInfoGet(ctx context.Context) DBCompactInfo {
 	dialect := dbDialectName()

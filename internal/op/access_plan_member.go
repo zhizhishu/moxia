@@ -128,23 +128,6 @@ func addAccessPlanMemberForRouteRuleTx(tx *gorm.DB, routeRuleID, channelID int) 
 	return nil
 }
 
-// AccessPlanMemberChannels 读一个方案的显式成员渠道 ID（升序）。
-func AccessPlanMemberChannels(planID int, ctx context.Context) ([]int, error) {
-	if planID <= 0 {
-		return nil, fmt.Errorf("invalid access plan id")
-	}
-	members, err := accessPlanMemberChannelIDsTx(db.GetDB().WithContext(ctx), planID)
-	if err != nil {
-		return nil, err
-	}
-	ids := make([]int, 0, len(members))
-	for id := range members {
-		ids = append(ids, id)
-	}
-	sort.Ints(ids)
-	return ids, nil
-}
-
 // AccessPlanMemberChannelsSet 显式设置一个方案的成员渠道集合（管理员「逐档勾选成员」入口）。
 // 只动成员表，不动 route targets；两侧要一起改时用 AccessPlanUpdateRouteTargets（同一事务）。
 func AccessPlanMemberChannelsSet(planID int, channelIDs []int, ctx context.Context) error {

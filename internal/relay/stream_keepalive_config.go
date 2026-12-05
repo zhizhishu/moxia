@@ -19,9 +19,6 @@ const (
 	// window only bounds a mid-answer stall, and it must fire before the client's own
 	// patience (measured 369s/529s) does.
 	defaultStreamDataIntervalTimeoutSeconds = 300
-	// defaultRelayRequestTotalTimeoutSeconds is only the fallback used when the setting
-	// cannot be read. It tracks dbmodel.DefaultRelayRequestTotalTimeoutSeconds.
-	defaultRelayRequestTotalTimeoutSeconds = 600
 )
 
 func currentStreamKeepaliveInterval() time.Duration {
@@ -40,26 +37,6 @@ func currentStreamDataIntervalTimeout() time.Duration {
 	return defaultStreamDataIntervalTimeout()
 }
 
-// currentUpstreamHeaderTimeout bounds how long ONE attempt may wait for the upstream
-// to send response headers. 0 (the default) keeps the old behaviour: wait forever.
-//
-// This is the one gap the first-content guard cannot cover. That guard starts a timer
-// only once headers have arrived, so an upstream that accepts the request and never
-// answers headers used to be bounded by nothing at all — measured on an isolated
-// instance: the attempt sat for the full 60s client window with the guard armed at
-// 10s, because the guard had not started. Bounding the header wait turns that into an
-// ordinary attempt failure, so failover and automatic rescue continue as before.
-// currentRelayRequestTotalTimeout is the absolute ceiling on one whole request
-// (0 = disabled). It is read once per request, at request construction, and turned
-// into an absolute deadline there — nothing an upstream sends may move it.
-func currentRelayRequestTotalTimeout() time.Duration {
-	seconds, err := op.SettingGetInt(dbmodel.SettingKeyRelayRequestTotalTimeoutSec)
-	if err != nil {
-		return defaultRelayRequestTotalTimeout()
-	}
-	return requestTotalTimeoutDuration(seconds)
-}
-
 // requestTotalTimeoutDuration clamps the raw seconds BEFORE the multiply (same reason
 // as upstreamHeaderTimeoutDuration: an overflow would read as "disabled").
 func requestTotalTimeoutDuration(seconds int) time.Duration {
@@ -72,10 +49,15 @@ func requestTotalTimeoutDuration(seconds int) time.Duration {
 	return time.Duration(seconds) * time.Second
 }
 
-func defaultRelayRequestTotalTimeout() time.Duration {
-	return envStreamSecondsDuration("RELAY_REQUEST_TOTAL_TIMEOUT_SECONDS", defaultRelayRequestTotalTimeoutSeconds)
-}
-
+// currentUpstreamHeaderTimeout bounds how long ONE attempt may wait for the upstream
+// to send response headers. 0 (the default) keeps the old behaviour: wait forever.
+//
+// This is the one gap the first-content guard cannot cover. That guard starts a timer
+// only once headers have arrived, so an upstream that accepts the request and never
+// answers headers used to be bounded by nothing at all — measured on an isolated
+// instance: the attempt sat for the full 60s client window with the guard armed at
+// 10s, because the guard had not started. Bounding the header wait turns that into an
+// ordinary attempt failure, so failover and automatic rescue continue as before.
 func currentUpstreamHeaderTimeout() time.Duration {
 	seconds, err := op.SettingGetInt(dbmodel.SettingKeyUpstreamHeaderTimeoutSec)
 	if err != nil {

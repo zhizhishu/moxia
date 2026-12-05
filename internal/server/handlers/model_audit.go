@@ -21,12 +21,6 @@ import (
 	"github.com/zhizhishu/moxia/internal/server/middleware"
 	"github.com/zhizhishu/moxia/internal/server/resp"
 	"github.com/zhizhishu/moxia/internal/server/router"
-	"github.com/zhizhishu/moxia/internal/transformer/outbound"
-)
-
-const (
-	auditDefaultTimeoutSeconds = adminaudit.DefaultTimeoutSeconds
-	auditMaxTimeoutSeconds     = adminaudit.MaxTimeoutSeconds
 )
 
 func registerModelAuditRoutes() {
@@ -240,11 +234,6 @@ func getModelAuditPlan(c *gin.Context) {
 	resp.Success(c, adminaudit.ProbePlan(c.Request.Context(), channelID, modelName))
 }
 
-// probeProtocolName 与任务页进度用的是同一张表（op.AuditProbeProtocol），两边不各写一份。
-func probeProtocolName(t outbound.OutboundType) string {
-	return op.AuditProbeProtocol(t)
-}
-
 func getChannelLatestAudits(c *gin.Context) {
 	id, err := strconv.Atoi(c.Param("id"))
 	if err != nil || id <= 0 {
@@ -303,8 +292,6 @@ type modelAuditRequest struct {
 	// 用于从日志详情页对单条日志发起检测的场景。0/缺省 = 只跑检测不落库。
 	LogID int64 `json:"log_id"`
 }
-
-type modelAuditResponse = adminaudit.RunResponse
 
 func getLogAnomalies(c *gin.Context) {
 	report, err := op.LogAnomalyScanGet(c.Request.Context())
@@ -380,15 +367,4 @@ func runModelAudit(c *gin.Context) {
 
 func parseAuditProbes(raw []string) ([]behavior.ProbeID, error) {
 	return adminaudit.ParseProbes(raw)
-}
-
-func knownAuditProbe(id behavior.ProbeID) bool {
-	return adminaudit.KnownProbe(id)
-}
-
-// withAuditFingerprintPromptMode 按设置决定指纹探针的出题方式（默认随机出题）。
-//
-// 只决定题目文字；出站仍走渠道检测的同一条 shape 链路。设置读不到时按默认（随机）。
-func withAuditFingerprintPromptMode(ctx context.Context) context.Context {
-	return adminaudit.WithFingerprintPromptMode(ctx)
 }

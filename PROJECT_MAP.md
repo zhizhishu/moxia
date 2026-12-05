@@ -59,15 +59,15 @@ Endpoint names below are relative to `web/src/api/endpoints/` (extension omitted
 - [dashboard](web/src/components/modules/dashboard/index.tsx) (6 files): `dashboard`, `stats`, `user`
 - [home](web/src/components/modules/home/index.tsx) (8 files): `stats`, `user`
 - [key](web/src/components/modules/key/index.tsx) (20 files): `access-plan`, `apikey`, `guest-key`, `redeem`, `stats`, `user`
-- [log](web/src/components/modules/log/index.tsx) (42 files): `apikey`, `channel`, `intervention`, `log`, `log-severity`, `media-task`,
-  `model`, `setting`, `user`, `video-task`
+- [log](web/src/components/modules/log/index.tsx) (41 files): `apikey`, `channel`, `intervention`, `log`, `log-severity`, `media-task`,
+  `model`, `setting`, `user`
 - [login](web/src/components/modules/login/index.tsx) (1 files): `apikey`, `user`
 - [logo](web/src/components/modules/logo/index.tsx) (1 files): no direct endpoint imports
 - [mcp](web/src/components/modules/mcp/index.tsx) (1 files): `apikey`, `mcp`, `model`, `setting`, `user`
 - [migration](web/src/components/modules/migration/index.tsx) (1 files): `migration`
 - [model](web/src/components/modules/model/index.tsx) (10 files): `model`, `setting`
-- [model-audit](web/src/components/modules/model-audit/index.tsx) (34 files): `channel`, `model-audit`, `setting`
-- [navbar](web/src/components/modules/navbar/index.ts) (3 files): `user`
+- [model-audit](web/src/components/modules/model-audit/index.tsx) (33 files): `channel`, `model-audit`, `setting`
+- [navbar](web/src/components/modules/navbar/nav-store.ts) (2 files): `user`
 - [prompt](web/src/components/modules/prompt/index.tsx) (12 files): `access-plan`, `channel`, `prompt-rule`, `redteam-lab`,
   `redteam-lab-v2`, `user`
 - [redact](web/src/components/modules/redact/index.tsx) (1 files): `channel`, `setting`
@@ -139,8 +139,6 @@ Dynamic expressions, composed base URLs, and permission checks require source in
   Static path matches: apikey, user
 - [user-limits](web/src/api/endpoints/user-limits.ts): 1 files, 2 URL patterns; `/api/v1/user-limits/current`, `/api/v1/user-limits/{expr}`
   Static path matches: user_quota
-- [video-task](web/src/api/endpoints/video-task.ts): 1 files, 1 URL patterns; `/api/v1/video-task/list`
-  Static path matches: video_task
 
 ## HTTP declarations / 显式 HTTP 组
 
@@ -213,19 +211,19 @@ Group middleware order is preserved. `public` means no group middleware, not an 
   `POST /update`; `POST /update-price`
 - [model](internal/server/handlers/model.go#L80) `/v1` [APIKeyAuth]
   `GET /models`; `GET /models/:id`
-- [model_audit](internal/server/handlers/model_audit.go#L33) `/api/v1/model-audit` [Auth, AdminOnly, RequireJSON]
+- [model_audit](internal/server/handlers/model_audit.go#L27) `/api/v1/model-audit` [Auth, AdminOnly, RequireJSON]
   `POST /run`
-- [model_audit](internal/server/handlers/model_audit.go#L42) `/api/v1/model-audit` [Auth, AdminOnly]
+- [model_audit](internal/server/handlers/model_audit.go#L36) `/api/v1/model-audit` [Auth, AdminOnly]
   `GET /channels/:id/latest`; `GET /jobs`; `GET /jobs/:id`; `GET /log-anomalies`; `GET /plan`; `GET /scheduled`
-- [model_audit](internal/server/handlers/model_audit.go#L70) `/api/v1/model-audit` [Auth, AdminOnly, RequireJSON]
+- [model_audit](internal/server/handlers/model_audit.go#L64) `/api/v1/model-audit` [Auth, AdminOnly, RequireJSON]
   `POST /enqueue`; `POST /jobs/:id/cancel`
 - [model_audit_creative](internal/server/handlers/model_audit_creative.go#L23) `/api/v1/model-audit/creative` [Auth, AdminOnly]
   `DELETE /items/:id`; `GET /items/:id/png`; `GET /rounds`; `GET /rounds/:round`; `POST /items/:id/png`
 - [model_audit_creative](internal/server/handlers/model_audit_creative.go#L34) `/api/v1/model-audit/creative` [Auth, AdminOnly, RequireJSON]
   `POST /clear-unpinned`; `POST /items/:id/pin`; `POST /rounds`
-- [model_audit_hlwy](internal/server/handlers/model_audit_hlwy.go#L37) `/api/v1/model-audit` [Auth, AdminOnly]
+- [model_audit_hlwy](internal/server/handlers/model_audit_hlwy.go#L36) `/api/v1/model-audit` [Auth, AdminOnly]
   `GET /hlwy-baselines`
-- [model_audit_hlwy](internal/server/handlers/model_audit_hlwy.go#L45) `/api/v1/model-audit` [Auth, AdminOnly, RequireJSON]
+- [model_audit_hlwy](internal/server/handlers/model_audit_hlwy.go#L44) `/api/v1/model-audit` [Auth, AdminOnly, RequireJSON]
   `POST /hlwy-baselines/from-result`; `POST /hlwy-baselines/import`; `POST /hlwy-compare`
 - [model_audit_records](internal/server/handlers/model_audit_records.go#L22) `/api/v1/model-audit` [Auth, AdminOnly]
   `DELETE /jobs/:id`; `GET /budget`

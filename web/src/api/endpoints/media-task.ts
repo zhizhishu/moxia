@@ -3,8 +3,8 @@ import { apiClient } from '../client';
 import { useAuthStore } from './user';
 
 /**
- * 「图片/视频任务」合并列表（fix-ui1127a）。字段与 video-task.ts 逐字对齐
- * （后端 mediaTaskListItem 对齐 videoTaskListItem），多一个 kind 维度区分类型。
+ * 「图片/视频任务」合并列表（fix-ui1127a）。字段对齐后端 mediaTaskListItem，
+ * 用 kind 维度区分类型。
  * 词表不新造：图片任务的 processing/completed/failed 与视频的 not_start…failure
  * 都是上游/后端原文，unknown 表示「本地不存状态」（midjourney）。
  */

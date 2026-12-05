@@ -2,7 +2,6 @@ package fingerprint
 
 import (
 	"math"
-	"strings"
 	"unicode"
 )
 
@@ -281,9 +280,4 @@ func median(values []float64) float64 {
 		return sorted[mid]
 	}
 	return (sorted[mid-1] + sorted[mid]) / 2
-}
-
-// splitTrailingLetters 用于判断"分隔符里有没有字母"，保留给解析层做可读性辅助。
-func splitTrailingLetters(s string) string {
-	return strings.TrimSpace(s)
 }

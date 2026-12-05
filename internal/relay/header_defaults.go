@@ -14,7 +14,6 @@ import (
 const (
 	defaultClaudeUserAgent      = dbmodel.DefaultClaudeHeaderUserAgent
 	defaultClaudePackageVersion = dbmodel.DefaultClaudeHeaderPackageVersion
-	defaultClaudeRuntimeVersion = dbmodel.DefaultClaudeHeaderRuntimeVersion
 	defaultClaudeOS             = dbmodel.DefaultClaudeHeaderOS
 	defaultClaudeArch           = "x64"
 	defaultClaudeTimeout        = "600"
@@ -338,27 +337,6 @@ func LowercaseAnthropicCLIHeaderNames(h http.Header) {
 	lowercaseAnthropicCLIHeaderNames(h)
 }
 
-// chatChannelTLSFace maps a Chat channel's cloak shape to the TLS face family the
-// outbound should present. Empty string = no override (path-based default).
-// Retained for the Chat-specific callers and tests; channelTLSFace covers the
-// protocol-implied cases too.
-func chatChannelTLSFace(channel *dbmodel.Channel) string {
-	if channel == nil || channel.Type != outbound.OutboundTypeOpenAIChat && channel.Type != outbound.OutboundTypeCustomOpenAIChat {
-		return ""
-	}
-	if !shouldApplyChannelCloak(channel.Cloak) {
-		return ""
-	}
-	switch chatChannelShape(channel) {
-	case "claude":
-		return "claude"
-	case "codex":
-		return "codex"
-	default:
-		return ""
-	}
-}
-
 // codexIdentityActive reports whether this channel's outbound wears the codex CLI
 // identity: cloak on, and either the channel type is Responses or it is a Chat
 // channel (OpenAIChat / CustomOpenAIChat) whose cloak.shape is "codex".
@@ -396,15 +374,6 @@ func shouldUseCodexHeaderDefaults(channel *dbmodel.Channel, inboundType inbound.
 		return false
 	}
 	return channel.Type == outbound.OutboundTypeOpenAIResponse
-}
-
-// applyGenericHeaderDefaults sets a unified User-Agent on channels that have no
-// claude/codex fingerprint (Gemini / plain OpenAI-chat). The selected
-// profile's GenericUA wins; when it is empty we fall back to model.DefaultGenericUA
-// so these channels present a stable Linux desktop identity instead of leaking Go's
-// "Go-http-client/1.1". Never touches claude/codex channels (different switch arms).
-func (ra *relayAttempt) applyGenericHeaderDefaults(req *http.Request) {
-	applyGenericHeaderDefaultsForChannel(req, ra.channel)
 }
 
 func applyGenericHeaderDefaultsForChannel(req *http.Request, channel *dbmodel.Channel) {
@@ -474,14 +443,6 @@ func shouldApplyChannelCloak(cloak dbmodel.ChannelCloak) bool {
 // adapters such as modeltest without requiring them to duplicate its aliases.
 func ShouldApplyChannelCloak(cloak dbmodel.ChannelCloak) bool {
 	return shouldApplyChannelCloak(cloak)
-}
-
-func (ra *relayAttempt) applyClaudeHeaderDefaults(req *http.Request) {
-	// fp resolves the channel's selected fingerprint profile; with no profile every
-	// getter returns exactly the global setting value, so this is byte-for-byte the
-	// prior behaviour. A selected profile overrides only the fields it sets.
-	fp := ra.fingerprint()
-	applyClaudeHeaderDefaultsWithFingerprint(req, ra.internalRequest, fp, ra.claudeFingerprintSessionID())
 }
 
 func applyClaudeHeaderDefaultsWithFingerprint(req *http.Request, internalRequest *model.InternalLLMRequest, fp resolvedFingerprint, sessionID string) {
@@ -597,16 +558,9 @@ func addAnthropicBetaHeader(headers http.Header, beta string) {
 	headers.Set("Anthropic-Beta", strings.Join(values, ","))
 }
 
-func (ra *relayAttempt) applyCodexHeaderDefaults(req *http.Request, internalRequest *model.InternalLLMRequest) {
-	inboundUserAgent := ""
-	if ra != nil && ra.c != nil && ra.c.Request != nil {
-		inboundUserAgent = ra.c.Request.UserAgent()
-	}
-	applyCodexHeaderDefaultsWithFingerprint(req, internalRequest, ra.fingerprint(), inboundUserAgent)
-}
-
 // applyCodexHeaderDefaultsWithFingerprint is the shared codex header writer used by
-// both the relayAttempt method and the free raw-protocol path. fp resolves the
+// both the channel-wire header path (applyChannelWireHeaderDefaults) and the free
+// raw-protocol path. fp resolves the
 // channel's selected fingerprint profile; with no profile every getter returns the
 // global setting value, so this is byte-for-byte the prior behaviour. A selected
 // profile overrides only the codex fields it sets.

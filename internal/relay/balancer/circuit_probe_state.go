@@ -324,12 +324,6 @@ func noteCircuitProbeRealTraffic(channelID, keyID int, modelName string, at time
 	circuitProbeStreak.Delete(tuple)
 }
 
-// NoteCircuitProbeRealTraffic 是 noteCircuitProbeRealTraffic 的导出形态：真实转发已经在
-// BeginRuntimeAttempt 里自动记账，接线层只有在别的路径（比如自建 attempt）里需要时再调。
-func NoteCircuitProbeRealTraffic(channelID, keyID int, modelName string) {
-	noteCircuitProbeRealTraffic(channelID, keyID, modelName, time.Now())
-}
-
 // probeRealTrafficAt 取该 tuple 最近一次真实流量的时间。
 func probeRealTrafficAt(tuple string) (time.Time, bool) {
 	value, ok := circuitProbeTraffic.Load(tuple)

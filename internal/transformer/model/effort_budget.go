@@ -157,9 +157,6 @@ func normalizeEffortToKey(effort string) string {
 	return key
 }
 
-// normalizeEffortKey 是包内旧名，保留给同文件的历史调用点。
-func normalizeEffortKey(effort string) string { return NormalizeEffortKey(effort) }
-
 // IsKnownEffort 报告该写法是否能解析成映射表里的合法档位。
 //
 // 🔴 这是「这个档位我认识吗」的唯一入口。各处自己写 case 列表会漏掉大小写、

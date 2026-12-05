@@ -246,12 +246,7 @@ func cacheHitRate(hitTokens, inputTokens int64) float64 {
 	return float64(hitTokens) / float64(inputTokens)
 }
 
-// filterResponseForLog 创建响应的浅拷贝，过滤掉 images、MultipleContent 中的图片数据和 Audio.Data 以减少存储压力
-func (m *RelayMetrics) filterResponseForLog(resp *transformerModel.InternalLLMResponse) *transformerModel.InternalLLMResponse {
-	return filterResponseForLogWith(resp, nil)
-}
-
-// filterResponseForLogWith 与 filterResponseForLog 相同；c 非空时，MultipleContent
+// filterResponseForLogWith 生成落库用的响应浅拷贝；c 非空时，MultipleContent
 // 里 data:image/...;base64 的图片换成带 id 的占位符（原图另存，见
 // log_image_capture.go）。http(s) 图片链接原样保留（只记文字，不下载、不访问）。
 // 其余图片仍是 "[image data omitted for storage]"。

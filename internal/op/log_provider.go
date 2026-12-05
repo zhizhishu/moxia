@@ -112,12 +112,6 @@ func relayLogProviderMatches(relayLog model.RelayLog, provider string) bool {
 // gemini_generate_content / gemini_stream_generate_content, images →
 // images_generations, videos → videos_poll), so the log filter matches by
 // family rather than requiring the caller to know every stored variant.
-// RelayLogEndpointMatches reports whether a stored request_endpoint belongs to
-// the requested endpoint family: an exact match, or a "<family>_<variant>" form.
-func RelayLogEndpointMatches(stored, filter string) bool {
-	return relayLogEndpointMatches(stored, filter)
-}
-
 func relayLogEndpointMatches(stored, filter string) bool {
 	return stored == filter || strings.HasPrefix(stored, filter+"_")
 }

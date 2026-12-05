@@ -17,7 +17,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"os"
 	"sync"
 )
 
@@ -255,7 +254,7 @@ func toInt(v any) (int, bool) {
 	}
 }
 
-// readDetectorBlob 由 data_detector.go 的 go:embed 提供。
+// readDetectorBlob 由 data.go 的 go:embed 提供。
 var readDetectorBlob = func() ([]byte, error) {
 	return nil, fmt.Errorf("检测器数据未打包")
 }
@@ -266,9 +265,4 @@ func setDetectorBlobReader(fn func() ([]byte, error)) {
 	detectorOnce = sync.Once{}
 	detectorCached = nil
 	detectorErr = nil
-}
-
-// readFileIfExists 是给 data 加载用的小工具。
-func readFileIfExists(path string) ([]byte, error) {
-	return os.ReadFile(path)
 }

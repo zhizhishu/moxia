@@ -168,11 +168,3 @@ func MessageText(msg transformerModel.Message) string {
 	}
 	return ""
 }
-
-func ClearResponsesRawPromptShape(req *transformerModel.InternalLLMRequest) {
-	if req == nil {
-		return
-	}
-	req.ResponsesInstructions = nil
-	req.ResponsesInputRaw = nil
-}

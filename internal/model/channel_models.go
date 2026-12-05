@@ -104,10 +104,6 @@ func ChannelDiscoveredModelNames(channel Channel) []string {
 	return NormalizeChannelModelNames(channel.DiscoveredModels)
 }
 
-func ChannelSelectedModelCSV(channel Channel) string {
-	return strings.Join(ChannelSelectedModelNames(channel), ",")
-}
-
 func SplitChannelModelCSV(values ...string) []string {
 	return NormalizeChannelModelNames(xstrings.SplitTrimCompact(",", values...))
 }

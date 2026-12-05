@@ -143,10 +143,6 @@ func (m *rawProtocolRelayMetrics) saveLog(ctx context.Context, err error, durati
 	}
 }
 
-func buildRawProtocolRequestContent(isMultipart bool, bc *bodycache.BodyCache, jsonPayload map[string]any, protocol string) string {
-	return buildRawProtocolRequestContentWith(isMultipart, bc, jsonPayload, protocol, nil)
-}
-
 // buildRawProtocolRequestContentWith：剥内联图片在截断之前（理由同
 // buildImagesRequestContentForLogWith）。
 func buildRawProtocolRequestContentWith(isMultipart bool, bc *bodycache.BodyCache, jsonPayload map[string]any, protocol string, capture *imageCapture) string {

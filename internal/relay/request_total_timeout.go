@@ -102,13 +102,6 @@ func (ra *relayAttempt) meaningfulContentIdle() bool {
 	return time.Since(last) > totalTimeoutFlowGrace
 }
 
-func (r *relayRequest) totalClockState() *relayTotalClock {
-	if r == nil {
-		return nil
-	}
-	return r.totalClock
-}
-
 // totalBudgetActive reports whether this request has a ceiling at all.
 func (r *relayRequest) totalBudgetActive() bool {
 	return r != nil && !r.totalDeadline.IsZero()
@@ -134,17 +127,6 @@ func (r *relayRequest) totalBudgetRemainingClamped() (time.Duration, bool) {
 		remaining = 0
 	}
 	return remaining, true
-}
-
-// totalBudgetExhausted reports whether the ceiling has already fired for this request.
-func (r *relayRequest) totalBudgetExhausted() bool {
-	clock := r.totalClockState()
-	if clock == nil {
-		return false
-	}
-	clock.mu.Lock()
-	defer clock.mu.Unlock()
-	return clock.cuts > 0
 }
 
 // noteTotalBudgetCut records a fire and returns how many times the ceiling has now cut

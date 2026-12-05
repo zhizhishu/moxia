@@ -74,6 +74,15 @@ func lowercaseAnthropicCLIHeaderNames(h http.Header) {
 	}
 }
 
+// embeddingRequest 报告这次尝试是不是嵌入流量；nil 安全的版本。
+func (ra *relayAttempt) embeddingRequest() bool {
+	if ra == nil || ra.relayRequest == nil {
+		return false
+	}
+	req := ra.internalRequest
+	return req != nil && req.IsEmbeddingRequest()
+}
+
 // outboundTLSFace 返回这条出站请求该戴的 TLS 面容；空 = 走路径默认。
 //
 // 这是「本次出站戴什么握手身份」的**唯一判定点**。之所以抽成函数而不是在
@@ -86,32 +95,6 @@ func lowercaseAnthropicCLIHeaderNames(h http.Header) {
 // Anthropic/Responses 类渠道根本接不到嵌入请求（EmbeddingChannelTypes 只有
 // type 5），能力位放开后它们能接到了，这个例外才变得必须显式写出来。
 // 只隔离 header 等于没隔离 —— 上游识别客户端靠的是握手那一层。
-// reqCtx 返回这次尝试的请求级上下文；没有时返回一个空壳而不是 nil。
-//
-// 🔴 存在的理由：relayAttempt 嵌入的是 *relayRequest **指针**，于是
-// `ra.internalRequest` 在 relayRequest 为 nil 时不是"读到空值"，而是**先解引用
-// nil 指针再取字段** —— 进程级 panic，连 `ra.internalRequest == nil` 这种判空
-// 写法本身都会崩（实测确认）。
-//
-// 生产路径的三处构造都老老实实传了 relayRequest，所以这个坑平时看不见；但
-// 轻量探针（只填 channel 去问"该戴什么面容/要不要强制流式"）是合理用法，
-// 一碰就崩。把"取上下文"收成这一个入口，新代码照它写就不会再踩。
-func (ra *relayAttempt) reqCtx() *relayRequest {
-	if ra == nil || ra.relayRequest == nil {
-		return &relayRequest{}
-	}
-	return ra.relayRequest
-}
-
-// embeddingRequest 报告这次尝试是不是嵌入流量；nil 安全的版本。
-func (ra *relayAttempt) embeddingRequest() bool {
-	if ra == nil || ra.relayRequest == nil {
-		return false
-	}
-	req := ra.internalRequest
-	return req != nil && req.IsEmbeddingRequest()
-}
-
 func (ra *relayAttempt) outboundTLSFace() string {
 	if ra == nil {
 		return ""

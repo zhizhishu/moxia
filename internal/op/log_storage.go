@@ -28,10 +28,6 @@ import (
 	"gorm.io/gorm"
 )
 
-// relayLogRowStructOverhead 是 relayLogApproxBytes 里那个 +256 的结构性估算。
-// SQL 版本必须用同一个常量，否则两条口径会对不上。
-const relayLogRowStructOverhead = 256
-
 // The application uses one active database. Cache the capability for that root
 // handle only (not a GORM session/transaction), so reopening a DB probes again.
 var relayLogStorageDialect = struct {

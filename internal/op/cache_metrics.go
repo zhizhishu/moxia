@@ -15,7 +15,3 @@ func relayLogCacheRateBase(relayLog model.RelayLog) int64 {
 	}
 	return inputTokens
 }
-
-func relayLogEffectiveInputTokens(relayLog model.RelayLog) int64 {
-	return maxInt64(int64(relayLog.InputTokens), relayLogCacheRateBase(relayLog))
-}

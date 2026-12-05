@@ -9,8 +9,6 @@ import (
 	"github.com/zhizhishu/moxia/internal/transformer/model"
 )
 
-func strPtr(s string) *string { return &s }
-
 func TestThinkingToContentNonStreamFoldsEmptyContent(t *testing.T) {
 	reasoning := "I should say OK"
 	resp := &model.InternalLLMResponse{
@@ -157,5 +155,4 @@ func TestChatInboundTransformStreamThinkingToContent(t *testing.T) {
 	if !(strings.Contains(s2, "</think>") || strings.Contains(s2, `\u003c/think\u003e`)) || !strings.Contains(s2, "OK") {
 		t.Fatalf("content transition should close think and include OK, got %s", s2)
 	}
-	_ = strPtr
 }

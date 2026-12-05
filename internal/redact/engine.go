@@ -103,14 +103,5 @@ type Mapping struct {
 	TokenToRaw map[string]string `json:"token_to_raw"`
 }
 
-// NewMapping allocates a fresh per-request mapping with a random salt.
-func NewMapping() *Mapping {
-	b := make([]byte, 32)
-	if _, err := rand.Read(b); err != nil {
-		panic(fmt.Errorf("redact: salt: %w", err))
-	}
-	return &Mapping{Salt: hex.EncodeToString(b), RawToToken: map[string]string{}, TokenToRaw: map[string]string{}}
-}
-
 // Count reports how many distinct values were redacted under this mapping.
 func (m *Mapping) Count() int { return len(m.RawToToken) }

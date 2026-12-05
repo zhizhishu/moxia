@@ -35,41 +35,6 @@ func UserApplyBalance(userID int, amount float64, ctx context.Context) (model.Us
 	return user, nil
 }
 
-func UserApplyMonthly(userID int, monthlyLimit float64, days int, ctx context.Context) (model.User, error) {
-	if days <= 0 {
-		return model.User{}, fmt.Errorf("monthly days must be positive")
-	}
-	if monthlyLimit <= 0 {
-		return model.User{}, fmt.Errorf("monthly limit must be positive")
-	}
-	mu := lockUser(userID)
-	mu.Lock()
-	defer mu.Unlock()
-	user, err := UserGet(userID)
-	if err != nil {
-		return model.User{}, err
-	}
-	now := time.Now()
-	expireAt := now.Add(time.Duration(days) * 24 * time.Hour).Unix()
-	if user.MonthlyExpireAt > now.Unix() {
-		expireAt = time.Unix(user.MonthlyExpireAt, 0).Add(time.Duration(days) * 24 * time.Hour).Unix()
-	}
-	user.MonthlyLimit = maxFloat(monthlyLimit, 0)
-	user.MonthlyUsed = 0
-	user.MonthlyExpireAt = expireAt
-	user.MonthlyResetAt = nextMonthlyReset(now).Unix()
-	if err := db.GetDB().WithContext(ctx).Model(&model.User{}).Where("id = ?", user.ID).Updates(map[string]any{
-		"monthly_limit":     user.MonthlyLimit,
-		"monthly_used":      user.MonthlyUsed,
-		"monthly_expire_at": user.MonthlyExpireAt,
-		"monthly_reset_at":  user.MonthlyResetAt,
-	}).Error; err != nil {
-		return model.User{}, fmt.Errorf("failed to apply monthly card: %w", err)
-	}
-	userCache.Set(user.ID, user)
-	return user, nil
-}
-
 // userCacheMergeMoney 把库里刚写好的余额 / 月卡字段合进缓存里的最新用户对象。
 // 只覆盖这几列：缓存里还有没落库的审计字段（最近调用 IP / 时间），不能被库里的旧值盖掉。
 // 调用方必须持有 lockUser。

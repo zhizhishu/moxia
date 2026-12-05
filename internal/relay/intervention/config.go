@@ -52,10 +52,3 @@ func NoBreakerRetryBudget() time.Duration {
 	}
 	return time.Duration(seconds) * time.Second
 }
-
-// HasCapacity reports whether another request may be held.
-func HasCapacity() bool {
-	registry.RLock()
-	defer registry.RUnlock()
-	return len(registry.pending) < maxPending
-}

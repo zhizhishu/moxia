@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -182,17 +181,6 @@ func compareHlwyResult(c *gin.Context) {
 	}
 	resp.Success(c, gin.H{"report": report})
 }
-
-// hlwyAuditEnabled 读 hlwy 对照开关。
-//
-// 只用来挡「新建一次对照」。已存在的任务照旧跑完、已采到的数字照旧可读可重算：
-// 关掉开关的意思是「别再花钱开新的」，不是「把已有证据作废」。
-func hlwyAuditEnabled(ctx context.Context) bool {
-	return adminaudit.HlwyEnabled(ctx)
-}
-
-// hlwyPlanConditionsNote 是计划上固定的一句说明：实际请求体在开跑前无法确知。
-const hlwyPlanConditionsNote = adminaudit.HlwyPlanConditionsNote
 
 // hlwyPlan 回答 hlwy 对照的「这一单最多花多少次调用、多久」：零上游请求、零写入。
 //

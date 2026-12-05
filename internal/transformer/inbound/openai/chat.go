@@ -797,22 +797,6 @@ func (i *ChatInbound) syntheticDoneClosers() ([]byte, error) {
 	return []byte("data: " + string(body) + "\n\ndata: [DONE]\n\n"), nil
 }
 
-func messageHasVisibleText(msg *model.Message) bool {
-	if msg == nil {
-		return false
-	}
-	if msg.Content.Content != nil && strings.TrimSpace(*msg.Content.Content) != "" {
-		return true
-	}
-	for _, part := range msg.Content.MultipleContent {
-		if (part.Type == "text" || part.Type == "input_text" || part.Type == "output_text") &&
-			part.Text != nil && strings.TrimSpace(*part.Text) != "" {
-			return true
-		}
-	}
-	return false
-}
-
 // captureGeminiImageConfig 把客户端的生图档位（image_config.image_size /
 // image_config.aspect_ratio，兼容驼峰与顶层写法）记进 TransformerMetadata，键名与
 // gemini 出站生图约定一致。只在同时给了 aspect_ratio 或 image_size 时才写，避免给

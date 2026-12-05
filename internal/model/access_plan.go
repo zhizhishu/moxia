@@ -263,10 +263,6 @@ type AccessPlanChannel struct {
 	ChannelID int `json:"channel_id" gorm:"not null;index:idx_access_plan_channel,unique"`
 }
 
-func NormalizeAccessPlanSlug(slug string) string {
-	return strings.ToLower(strings.TrimSpace(slug))
-}
-
 // PromptOverridePatch is a partial write of one layer's system prompt (the 提示词 page).
 // Nil fields keep the stored value. It only ever touches the three prompt columns, so a
 // prompt save cannot change routing, and routing saves never carry it.

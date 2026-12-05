@@ -38,15 +38,8 @@ const (
 	anthropicProbeMaxTokens     = 64000
 	upstreamBodyLimit           = 32 * 1024
 	defaultClaudeUserAgent      = dbmodel.DefaultClaudeHeaderUserAgent
-	defaultClaudePackageVersion = dbmodel.DefaultClaudeHeaderPackageVersion
-	defaultClaudeRuntimeVersion = dbmodel.DefaultClaudeHeaderRuntimeVersion
-	defaultClaudeOS             = dbmodel.DefaultClaudeHeaderOS
-	defaultClaudeArch           = "x64"
-	defaultClaudeTimeout        = "600"
 	defaultClaudeOneMillionBeta = transformermodel.AnthropicOneMillionBeta
 	defaultCodexUserAgent       = dbmodel.DefaultCodexHeaderUserAgent
-	defaultCodexBetaFeatures    = dbmodel.DefaultCodexHeaderBetaFeatures
-	defaultCodexOriginator      = "codex_cli_rs"
 	defaultCodexInstructions    = "You are Codex, a coding agent based on GPT-5. You and the user share one workspace. Answer directly and do not call tools unless the user asks for workspace inspection or file changes."
 	// embeddingTestEndpointName 是嵌入探针的端点名（channel test 与模型校验探针共用）。
 	// 它不是一个 chat 形状：没有 messages/stream/思考，出站只有 model+input。

@@ -88,11 +88,6 @@ func applyPromptOverridesForAudience(req *transformerModel.InternalLLMRequest, p
 	return snapshot
 }
 
-// promptOverrideLayers returns only the layers that will add something (switch on, text set).
-func promptOverrideLayers(plan *dbmodel.AccessPlan, rule *dbmodel.AccessRouteRule, channel *dbmodel.Channel) []promptOverrideLayer {
-	return promptOverrideLayersForAudience(plan, rule, channel, false)
-}
-
 func promptOverrideLayersForAudience(plan *dbmodel.AccessPlan, rule *dbmodel.AccessRouteRule, channel *dbmodel.Channel, authenticatedAdmin bool) []promptOverrideLayer {
 	layers := make([]promptOverrideLayer, 0, 4)
 	if text, mode, enabled := globalPromptOverride(); oraclePromptOverrideActive(enabled, mode, text) && oraclePromptAudienceAllows(globalPromptAudience(), authenticatedAdmin) {

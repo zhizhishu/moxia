@@ -2,7 +2,6 @@ package modelverify
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 
 	"github.com/zhizhishu/moxia/internal/modelverify/probe"
@@ -194,12 +193,4 @@ func Judge(probeID string, pairs []probe.CellPair, threshold float64, minN int) 
 		return probe.Verdict{}, fmt.Errorf("未实现的探针 %q", probeID)
 	}
 	return p.Compare(pairs, threshold, minN), nil
-}
-
-// MarshalSample 序列化观测，供持久化。
-func MarshalSample(s Sample) json.RawMessage {
-	if len(s.Obs) == 0 {
-		return nil
-	}
-	return s.Obs
 }

@@ -35,7 +35,7 @@ type circuitEntry struct {
 	// 不够用：从 0 开始、重建后重新计数，旧 claim 的"第 3 版"很容易正好撞上重建后的
 	// "第 3 版"，于是把新一代当成自己那一条给清了。全局号不会重合。
 	//
-	// 它不影响任何真实判定（IsTripped/RecordFailure/RecordSuccess 的语义不变），
+	// 它不影响任何真实判定（IsTripped/RecordFailureWithStatus/RecordSuccess 的语义不变），
 	// 也不落检查点。
 	writeSeq uint64
 	mu       sync.Mutex
@@ -246,11 +246,6 @@ func RecordSuccessScoped(channelID, keyID int, modelName, endpoint, capability s
 	entry.ConsecutiveFailures = 0
 	entry.TripCount = 0
 	entry.writeSeq = nextCircuitRevision()
-}
-
-// RecordFailure 记录失败，可能触发熔断
-func RecordFailure(channelID, keyID int, modelName string) {
-	RecordFailureWithStatus(channelID, keyID, modelName, 0)
 }
 
 // RecordFailureWithStatus records upstream failures with a gentler policy for

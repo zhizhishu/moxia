@@ -226,29 +226,6 @@ func JoinCustomOpenAIEmbeddingsPath(baseURL string, endpoint string) (string, er
 	return parsed.String(), nil
 }
 
-func JoinCustomOpenAIModelsPath(baseURL string) (string, error) {
-	parsed, err := url.Parse(strings.TrimSpace(baseURL))
-	if err != nil {
-		return "", err
-	}
-
-	path := "/" + strings.Trim(parsed.Path, "/")
-	lowerPath := strings.ToLower(path)
-	for _, suffix := range []string{"/v1/chat/completions", "/chat/completions"} {
-		if lowerPath == suffix || strings.HasSuffix(lowerPath, suffix) {
-			nextPath := strings.TrimRight(path[:len(path)-len(suffix)], "/")
-			if nextPath == "" || nextPath == "/" {
-				nextPath = "/v1"
-			}
-			parsed.Path = nextPath + "/models"
-			parsed.RawPath = ""
-			return parsed.String(), nil
-		}
-	}
-
-	return JoinOpenAIPath(baseURL, "/v1/models")
-}
-
 func JoinCustomOpenAIModelsOverride(baseURL string, endpoint string) (string, error) {
 	if endpointURL, ok, err := ParseEndpointOverride(endpoint); ok || err != nil {
 		return endpointURL, err

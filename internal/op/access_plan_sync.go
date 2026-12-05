@@ -315,10 +315,6 @@ func AccessPlanSyncEnabledChannels(ctx context.Context) error {
 			}
 		}
 
-		type missingModelInfo struct {
-			key          string
-			requestModel string
-		}
 		missingModels := make(map[string]string)
 		for _, chID := range channelIDs {
 			if !members[chID] {

@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -553,20 +552,6 @@ func BatchImageDeleteRecord(ctx context.Context, id int64, batchID string) (bool
 		return nil
 	})
 	return deleted, err
-}
-
-// BatchImageMetadataJSON 把 metadata map 序列化成稳定字符串（用于幂等指纹）。
-func BatchImageMetadataJSON(metadata map[string]string) string {
-	if len(metadata) == 0 {
-		return ""
-	}
-	// 先按 key 排序再序列化：encoding/json 对 map 已经按 key 排序，
-	// 这里显式依赖那个保证（写出来是为了让读代码的人知道这是有意为之）。
-	raw, err := json.Marshal(metadata)
-	if err != nil {
-		return ""
-	}
-	return string(raw)
 }
 
 // BatchImageCursorFromString 解析客户端传回来的 cursor；非法值返回 0（= 第一页）。

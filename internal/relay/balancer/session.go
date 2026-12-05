@@ -24,12 +24,6 @@ func sessionKey(apiKeyID int, requestModel, clientSessionKey string) string {
 	return fmt.Sprintf("%d:%s", apiKeyID, requestModel)
 }
 
-// GetSticky 获取粘性通道（ttl 内有效）
-// ttl 由 Group.SessionKeepTime 决定，返回 nil 表示无有效会话
-func GetSticky(apiKeyID int, requestModel string, ttl time.Duration) *SessionEntry {
-	return GetStickyWithSessionKey(apiKeyID, requestModel, "", ttl)
-}
-
 // GetStickyWithSessionKey 获取客户端会话级粘性通道。clientSessionKey 为空时保持旧行为。
 func GetStickyWithSessionKey(apiKeyID int, requestModel, clientSessionKey string, ttl time.Duration) *SessionEntry {
 	key := sessionKey(apiKeyID, requestModel, clientSessionKey)
@@ -69,7 +63,7 @@ func ClearStickyWithSessionKey(apiKeyID int, requestModel, clientSessionKey stri
 }
 
 // SweepExpired removes sticky entries not refreshed within olderThan and returns how many
-// were dropped. GetSticky enforces the real per-call ttl on READ, but its lazy Delete only
+// were dropped. GetStickyWithSessionKey enforces the real per-call ttl on READ, but its lazy Delete only
 // fires for a key that is looked up again — a conversation that simply ends is never looked
 // up, so its entry lives in globalSession for the whole process lifetime. This periodic
 // sweep reclaims those. olderThan must be a GENEROUS upper bound on any configured

@@ -131,10 +131,9 @@ function logComponents() {
         '@/components/ui/calendar': widgets('Calendar'),
         '@/components/ui/button': widgets('Button'),
         '@/components/ui/switch': widgets('Switch'),
-        // 视频任务是日志页新增的第二个分类：默认停在请求日志视图，这个子组件
-        // 不会被渲染，所以这里只要模块能解析、形状对得上即可。
-        '@/api/endpoints/video-task': { VIDEO_TASK_STATUS_LABELS: {}, useVideoTaskList: () => ({}) },
-        '@/api/endpoints/media-task': { useMediaTaskList: () => ({ items: [], total: 0, loading: false, error: null, reload: () => {}, page: 1, totalPages: 1, goToPage: () => {} }) },
+        // 图片/视频任务位于日志页的任务标签：此测试只渲染请求日志，
+        // 因而合并任务面板仅需可解析的子依赖。
+        '@/api/endpoints/media-task': { useMediaTaskList: () => ({ data: { items: [], total: 0, page: 1, page_size: 20 }, isLoading: false, isFetching: false, isError: false, refetch: () => {} }) },
         '@/components/ui/progress': widgets('Progress'),
         '@/components/common/CopyButton': widgets('CopyIconButton'),
         '@/components/common/Toast': { toast: {} },

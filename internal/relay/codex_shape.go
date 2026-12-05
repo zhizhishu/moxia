@@ -178,34 +178,6 @@ func codexModelTakesReasoning(model string) bool {
 //
 // Mirrors sub2api's normalizeOpenAIReasoningEffortForModel spirit without its aggressive
 // "drop unknown efforts" behaviour.
-// ensureCodexReasoningSummary is NO LONGER CALLED in prepareCodexRequestShape as of
-// 2026-09-03. Capture evidence (forward.jsonl:31-32, real Codex CLI 0.145.0 direct to
-// the relay) shows the genuine CLI sends reasoning={context,effort} WITHOUT summary —
-// reasoning_keys=["context","effort"], reasoning_summary=null. The prior claim that "a
-// genuine codex CLI always sends summary=auto" was incorrect, and injecting it caused a
-// confirmed +477B body delta (42380→42857) vs direct CLI.
-//
-// The function is kept as dead code for reference. The trade-off is real: without
-// summary, the upstream does not emit response.reasoning_summary_text.delta events during
-// long reasoning turns, so a max-effort turn streams nothing until the final message.
-// Downstream clients that want interim progress should explicitly set reasoning.summary
-// rather than relying on Octopus to inject it.
-func ensureCodexReasoningSummary(req *transformerModel.InternalLLMRequest) {
-	if req == nil {
-		return
-	}
-	// Real codex always sends effort+summary together. Only default summary when an
-	// effort is present (runs after normalizeCodexReasoningEffort, which fills effort for
-	// the gpt-5.6 family) so we never materialize a summary-only reasoning object — a
-	// shape the real CLI never produces and that a non-reasoning model's upstream could
-	// 400 on.
-	if strings.TrimSpace(req.ReasoningEffort) == "" {
-		return
-	}
-	if strings.TrimSpace(req.ReasoningSummary) == "" {
-		req.ReasoningSummary = "auto"
-	}
-}
 
 // codexReasoningContextAllTurns is the only reasoning.context value the upstream accepts
 // alongside the X-OpenAI-Internal-Codex-Responses-Lite header oct always sends on codex.
@@ -223,7 +195,7 @@ const codexReasoningContextAllTurns = "all_turns"
 // (oct adds it itself; it is not forwarded from the client), so oct owns the paired body
 // field too — filling it here keeps header and body consistent instead of shipping a
 // self-contradictory request. That makes this a shape-SAFE change that moves the outbound
-// CLOSER to the real codex CLI, exactly like ensureCodexReasoningSummary above.
+// CLOSER to the real codex CLI.
 //
 // Deliberately NOT done in ConvertToResponsesRequest: that transformer also serves plain
 // (non-codex) Responses channels, which never get the Lite header and whose upstreams may
@@ -998,33 +970,11 @@ func codexShapeStringValue(value any) string {
 	}
 }
 
-// EnsureCodexReasoningContext is the exported wrapper around ensureCodexReasoningContext
-// for callers outside the relay package (notably internal/modeltest). The modeltest path
-// also synthesizes X-OpenAI-Internal-Codex-Responses-Lite via applyCodexHeaderDefaults,
-// so it MUST run the same context normalization the relay forward path runs, or the
-// upstream rejects its probe with the same
-// `requires reasoning.context to be all_turns` 400 the relay path used to 400 on.
-// See prepareCodexModelTestShape in internal/modeltest/runner.go.
-func EnsureCodexReasoningContext(req *transformerModel.InternalLLMRequest) {
-	ensureCodexReasoningContext(req)
-}
-
 // NormalizeCodexReasoningEffort is the exported wrapper around
 // normalizeCodexReasoningEffort for callers outside the relay package (notably
-// internal/modeltest). Same reasoning as EnsureCodexReasoningContext: the modeltest
-// path also injects the Lite header, so the upstream applies the same effort rule
-// and would 400 with `level "minimal" not supported` without this remap.
+// internal/modeltest). The modeltest path also sends the Lite header, so the upstream
+// applies the same effort rule and would 400 with `level "minimal" not supported`
+// without this remap.
 func NormalizeCodexReasoningEffort(req *transformerModel.InternalLLMRequest) {
 	normalizeCodexReasoningEffort(req)
-}
-
-// EnsureCodexParallelToolCalls is the exported wrapper around
-// ensureCodexParallelToolCalls for callers outside the relay package (notably
-// internal/modeltest). Same reasoning as EnsureCodexReasoningContext: the modeltest
-// path also injects the Lite header, so the upstream applies the same hard pairing
-// rule and would 400 the probe with the same
-// `requires parallel_tool_calls to be false` 400 the relay path used to 400 on.
-// See prepareCodexModelTestShape in internal/modeltest/runner.go.
-func EnsureCodexParallelToolCalls(req *transformerModel.InternalLLMRequest) {
-	ensureCodexParallelToolCalls(req)
 }

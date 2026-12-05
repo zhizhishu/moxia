@@ -49,12 +49,6 @@ func LLMList(ctx context.Context) ([]model.LLMInfo, error) {
 	return models, nil
 }
 
-func LLMUpdate(info model.LLMInfo, ctx context.Context) error {
-	llmWriteMu.Lock()
-	defer llmWriteMu.Unlock()
-	return llmUpdateLocked(info, ctx)
-}
-
 // LLMUpdateWith reads the stored row, lets fn build the new row from it, and saves the
 // result, all under the price write lock. updateLLM uses it so the manual-source marking
 // is decided against the row it actually overwrites.
@@ -103,21 +97,6 @@ func LLMDelete(modelName string, ctx context.Context) error {
 	}
 	llmModelCache.Del(modelName)
 	llmSourceCache.Del(modelName)
-	return nil
-}
-func LLMBatchDelete(modelNames []string, ctx context.Context) error {
-	if len(modelNames) == 0 {
-		return nil
-	}
-	modelNames = model.NormalizeChannelModelNames(modelNames)
-	for i := range modelNames {
-		modelNames[i] = strings.ToLower(modelNames[i])
-	}
-	if err := db.GetDB().WithContext(ctx).Where("name IN ?", modelNames).Delete(&model.LLMInfo{}).Error; err != nil {
-		return err
-	}
-	llmModelCache.Del(modelNames...)
-	llmSourceCache.Del(modelNames...)
 	return nil
 }
 func LLMCreate(info model.LLMInfo, ctx context.Context) error {
