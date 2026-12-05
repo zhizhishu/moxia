@@ -261,66 +261,10 @@ Future 分支会参考 sub2api 的实用引导方式，但不搬入它的支付�
 - Anthropic 内置工具 `computer_*` / `bash_*` / `text_editor_*` 原样透传，专有字段（如 `display_width_px`）不丢。
 - raw / SSE 透传路径（Codex / Cursor 非流式常走）补上「上游空闲超时 + 下游 keepalive」，长会话上游卡死不再无限挂。
 
-## Docker 部署
+## 部署与更新
 
-新服务器建议把宿主机 `5050` 映射到容器内 `8080`，避免占用常见的 `8080`：
-
-```bash
-mkdir -p /root/moxia
-cd /root/moxia
-cat > docker-compose.yml <<'EOF'
-services:
-  moxia:
-    image: ghcr.io/zhizhishu/moxia:future
-    container_name: moxia
-    restart: unless-stopped
-    ports:
-      - "5050:8080"
-    volumes:
-      - ./data:/app/data
-EOF
-docker compose pull
-docker compose up -d
-```
-
-访问：
-
-```text
-http://服务器IP:5050
-```
-
-默认账号：
-
-```text
-username: admin
-password: admin
-```
-
-首次登录后请立即修改默认密码。
-
-## 后续更新
-
-服务器上已经部署过 future 镜像时，更新命令是：
-
-```bash
-cd /root/moxia
-docker compose pull
-docker compose up -d
-```
-
-如果要看日志：
-
-```bash
-cd /root/moxia
-docker compose logs -f --tail=200
-```
-
-如果要重启：
-
-```bash
-cd /root/moxia
-docker compose restart
-```
+安装、接入和镜像更新请以 [English README](./README.md#quick-start) / [简体中文 README](./README_zh.md#quick-start) 为准；
+Compose 配置见仓库根的 [docker-compose.yml](./docker-compose.yml)，此处不再重复维护部署与运维命令。
 
 ## 版本与更新入口
 

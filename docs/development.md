@@ -2,6 +2,12 @@
 
 本文说明如何构建、运行测试，以及哪些东西是"生成产物"而不该进版本库。命令以 CI（`.github/workflows/future-build.yml`）为准；正式验证在 Linux 环境（CI 或 Linux 主机/容器）按同一顺序执行。
 
+## 文档导航
+
+- [架构概览](architecture-overview.md)：模块职责与边界。
+- [图片生成与档位选择](image-generation.md)：Images / Chat 生图参数与客户端接入。
+- [用户周期限额](user-limits.md)：迁移与回退边界。
+
 ## 工具链
 
 | 项 | 依据 | 说明 |

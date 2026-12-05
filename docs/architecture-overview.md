@@ -5,7 +5,7 @@
 
 ## 定位与演进范围
 
-Octopus 是多渠道 LLM API 聚合与负载均衡网关，Go 后端与嵌入的静态前端交付为单个二进制。
+Moxia 是多渠道 LLM API 聚合与负载均衡网关，Go 后端与嵌入的静态前端交付为单个二进制。
 入站支持 OpenAI、Anthropic、Gemini 等协议；管理端负责渠道、用户、访问方案、审计、日志与统计。
 技术栈以 [go.mod](../go.mod)、[web/package.json](../web/package.json) 为准。
 

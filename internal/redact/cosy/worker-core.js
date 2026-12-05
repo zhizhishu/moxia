@@ -1,6 +1,6 @@
 // Vendored from CassiopeiaCode/CosyRedactGateway worker.js @ 0e2be2e3ba7fcbe982942a941e3a2fd1b89e87f6
 // (Apache-2.0; upstream notice in NOTICE). Extracted 2026-10-04
-// by scripts/extract-cosy-core.py — do not hand-edit; re-run the extractor instead.
+// from upstream worker.js at the commit above; reproduce the documented adaptations below (no extraction script is included in this repository).
 // Changes vs upstream (logic-preserving, documented in the extractor):
 //   - HTTP proxy shell removed (routing/CORS/header-filter/fetch handler/ReadableStream
 //     restoreSseStream adapter); oct drives SseRestorer.ingest/finish directly.

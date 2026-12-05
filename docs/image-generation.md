@@ -1,8 +1,8 @@
 # 图片生成与档位选择
 
-Octopus 的图片接口是 `POST /v1/images/generations`。请求使用渠道已配置的模型名称；
+Moxia 的图片接口是 `POST /v1/images/generations`。请求使用渠道已配置的模型名称；
 渠道是否启用、模型是否被允许，仍由后台配置决定。本文中的
-`https://upstream.example` 是占位地址，请替换成自己的 Octopus 地址。
+`https://upstream.example` 是占位地址，请替换成自己的 Moxia 地址。
 
 ## Images 接口
 
@@ -32,7 +32,7 @@ curl https://upstream.example/v1/images/generations \
 
 `quality` 的取值随模型而异。上表是 Gemini 图像桥的档位；
 其他图片模型应使用其支持的质量值，例如 `low`、`medium`、`high`
-或 `standard`、`hd`。Octopus 不把一个模型的枚举强加给另一个模型。
+或 `standard`、`hd`。Moxia 不把一个模型的枚举强加给另一个模型。
 
 渠道测试和草稿渠道测试都可在选择图片接口后设置尺寸与质量。未选择时保持原有
 测试请求：`model`、`n: 1`、固定测试提示词和 `size: "1024x1024"`，
@@ -44,7 +44,7 @@ curl https://upstream.example/v1/images/generations \
 ## Chat 接口
 
 `/v1/chat/completions` 中只写“画一张图”不会为请求补入分辨率档位。
-没有有效的档位参数时，Octopus 保留上游默认行为，不强制注入 1K、2K 或 4K。
+没有有效的档位参数时，Moxia 保留上游默认行为，不强制注入 1K、2K 或 4K。
 已验证的 Gemini 3 图像上游在这种情况下返回默认档；不能把它理解为所有模型都保证
 同一像素尺寸。
 
@@ -84,7 +84,7 @@ Pi Agent Desktop 的生图模型可以独立于对话模型绑定：
    `/v1/images/generations`。
 
 该客户端的生图流程可能先尝试 Responses 内置的 `image_generation` 工具，
-在不支持该端点或工具时才回退到 Images。Octopus 本身有 `/v1/responses`
+在不支持该端点或工具时才回退到 Images。Moxia 本身有 `/v1/responses`
 路由，因此不能仅凭“配置了 Base URL”就认定这次调用已经走 Images。
 需要固定接口时，应在客户端选择对应的提供商类型或接口模式。
 
