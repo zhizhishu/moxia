@@ -46,6 +46,10 @@ Zero-usage registration spam is skipped. The current migration policy imports
 users, remaining balance, and usage-summary notes only. Historical detailed logs
 and old New API token secrets are intentionally not copied, so Moxia stays fast
 and users create fresh Moxia API keys after migration.
+
+This command does not load service configuration or environment variables.
+For custom configuration, environment-variable overrides, or MySQL/PostgreSQL
+deployments, explicitly pass both --target-type and --target-dsn.
 `),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runMigrateNewAPI(cmd.Context())
@@ -58,7 +62,7 @@ func init() {
 	migrateNewAPICmd.Flags().StringVar(&migrateNewAPIFlags.sourceLogType, "source-log-type", "", "New API log database type; defaults to --source-type")
 	migrateNewAPICmd.Flags().StringVar(&migrateNewAPIFlags.sourceLogDSN, "source-log-dsn", "", "New API log database path or DSN; defaults to --source-dsn")
 	migrateNewAPICmd.Flags().StringVar(&migrateNewAPIFlags.targetType, "target-type", "sqlite", "Moxia target database type: sqlite, mysql, postgres")
-	migrateNewAPICmd.Flags().StringVar(&migrateNewAPIFlags.targetDSN, "target-dsn", "data/octopus.db", "Moxia target database path or DSN")
+	migrateNewAPICmd.Flags().StringVar(&migrateNewAPIFlags.targetDSN, "target-dsn", "data/data.db", "Moxia target database path or DSN; this command does not load service configuration or environment variables; for custom configuration, environment-variable overrides, or MySQL/PostgreSQL deployments, explicitly pass both --target-type and --target-dsn")
 	migrateNewAPICmd.Flags().BoolVar(&migrateNewAPIFlags.apply, "apply", false, "actually write to the Moxia target database; without this flag the command is a dry-run")
 	migrateNewAPICmd.Flags().BoolVar(&migrateNewAPIFlags.includeLogs, "include-logs", false, "deprecated and ignored: detailed New API logs are not imported in summary-only mode")
 	migrateNewAPICmd.Flags().BoolVar(&migrateNewAPIFlags.includeAPIKeys, "include-api-keys", false, "deprecated and ignored: New API tokens are not imported in summary-only mode")

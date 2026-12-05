@@ -141,45 +141,8 @@ func Init() {
 		}
 	})
 
-	// 周期内存/DB 维护清扫: 把几处"只惰性清、静默期不清"的表定期收一遍——粘性会话(惰性删只在
-	// 命中时触发)、responses-session/transcript(仅 record 时剪)、日志流令牌(创建后未消费无 TTL),
-	// 以及 response-session 过期绑定的 DB 剪枝(原内联在请求路径且吞错误)。只删确实过期/够旧的项、
-	// 不动活数据。放在设置读取之前, 同样避免那处 early-return 把它跳过。
-	Register(TaskMaintenanceSweep, 5*time.Minute, false, func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		if err := op.ResponseSessionPruneExpired(ctx); err != nil {
-			log.Warnf("response session prune failed: %v", err)
-		}
-		balancer.SweepExpired(24 * time.Hour)
-		relay.PruneResponsesSessionsExpired()
-		op.RelayLogStreamTokenSweep(time.Hour)
-		// 检测记录 90 天到期清理：和手动删除同一套 busy 保护，排队/在跑/收尾中的一律不碰。
-		if err := op.ModelAuditResultPurge(ctx); err != nil {
-			log.Warnf("model audit result purge failed: %v", err)
-		}
-		// 鹈鹕测试的图：7 天前、没收藏、已出完的删掉（收藏的一直留着）。
-		if n, err := op.ModelAuditCreativePurge(ctx, time.Now()); err != nil {
-			log.Warnf("model audit creative purge failed: %v", err)
-		} else if n > 0 {
-			log.Infof("model audit creative purge removed %d item(s)", n)
-		}
-		// 风控审查拦截记录分层保留（方案 A，用户 11-29 批）：原文 30 天清空留行、
-		// 元数据 180 天删行；天数跟着 request_audit 设置走（text_retention_days /
-		// row_retention_days，0/缺省 = 30/180）。读配置失败就按默认天数照跑、清理本身
-		// 失败只 warn——5 分钟后下一轮还会再来，不必为此单开任务。
-		textDays, rowDays := requestAuditRetentionDays()
-		if n, err := op.RequestAuditRecordTextPurge(ctx, time.Now(), time.Duration(textDays)*24*time.Hour); err != nil {
-			log.Warnf("request audit record text purge failed: %v", err)
-		} else if n > 0 {
-			log.Infof("request audit record text purge cleared %d sample(s) older than %d day(s)", n, textDays)
-		}
-		if n, err := op.RequestAuditRecordPurge(ctx, time.Now(), time.Duration(rowDays)*24*time.Hour); err != nil {
-			log.Warnf("request audit record purge failed: %v", err)
-		} else if n > 0 {
-			log.Infof("request audit record purge removed %d record(s) older than %d day(s)", n, rowDays)
-		}
-	})
+	// 放在设置读取之前，避免坏设置跳过维护注册；独立注册便于测试执行真实回调。
+	registerMaintenanceSweep()
 
 	// SQLite WAL 检查点: 让被撑大过的 data.db-wal 自己缩回去(生产上停在 9.48GB 不动)。
 	// PASSIVE 不挡任何人; 只有 -wal 超过阈值且 PASSIVE 已全部搬完时才用 200ms 预算试 TRUNCATE,
@@ -219,6 +182,49 @@ func Init() {
 		defer cancel()
 		if err := op.RelayLogSaveDBTask(ctx); err != nil {
 			log.Warnf("relay log save db task failed: %v", err)
+		}
+	})
+}
+
+// 周期内存/DB 维护清扫: 把几处"只惰性清、静默期不清"的表定期收一遍——粘性会话(惰性删只在
+// 命中时触发)、responses-session/transcript(仅 record 时剪)、日志流令牌(创建后未消费无 TTL),
+// 以及 response-session 过期绑定的 DB 剪枝(原内联在请求路径且吞错误)。只删确实过期/够旧的项、
+// 不动活数据。
+func registerMaintenanceSweep() {
+	Register(TaskMaintenanceSweep, 5*time.Minute, false, func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if err := op.ResponseSessionPruneExpired(ctx); err != nil {
+			log.Warnf("response session prune failed: %v", err)
+		}
+		balancer.SweepExpired(24 * time.Hour)
+		relay.PruneResponsesSessionsExpired()
+		relay.PruneResponsesEncryptedRejectsExpired()
+		op.RelayLogStreamTokenSweep(time.Hour)
+		// 检测记录 90 天到期清理：和手动删除同一套 busy 保护，排队/在跑/收尾中的一律不碰。
+		if err := op.ModelAuditResultPurge(ctx); err != nil {
+			log.Warnf("model audit result purge failed: %v", err)
+		}
+		// 鹈鹕测试的图：7 天前、没收藏、已出完的删掉（收藏的一直留着）。
+		if n, err := op.ModelAuditCreativePurge(ctx, time.Now()); err != nil {
+			log.Warnf("model audit creative purge failed: %v", err)
+		} else if n > 0 {
+			log.Infof("model audit creative purge removed %d item(s)", n)
+		}
+		// 风控审查拦截记录分层保留（方案 A，用户 11-29 批）：原文 30 天清空留行、
+		// 元数据 180 天删行；天数跟着 request_audit 设置走（text_retention_days /
+		// row_retention_days，0/缺省 = 30/180）。读配置失败就按默认天数照跑、清理本身
+		// 失败只 warn——5 分钟后下一轮还会再来，不必为此单开任务。
+		textDays, rowDays := requestAuditRetentionDays()
+		if n, err := op.RequestAuditRecordTextPurge(ctx, time.Now(), time.Duration(textDays)*24*time.Hour); err != nil {
+			log.Warnf("request audit record text purge failed: %v", err)
+		} else if n > 0 {
+			log.Infof("request audit record text purge cleared %d sample(s) older than %d day(s)", n, textDays)
+		}
+		if n, err := op.RequestAuditRecordPurge(ctx, time.Now(), time.Duration(rowDays)*24*time.Hour); err != nil {
+			log.Warnf("request audit record purge failed: %v", err)
+		} else if n > 0 {
+			log.Infof("request audit record purge removed %d record(s) older than %d day(s)", n, rowDays)
 		}
 	})
 }

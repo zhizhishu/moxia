@@ -194,6 +194,43 @@ func TestKnownRejectedResponsesEncryptedDigestsDropsExpired(t *testing.T) {
 	}
 }
 
+func TestPruneResponsesEncryptedRejectsExpiredRemovesOnlyExpired(t *testing.T) {
+	resetResponsesEncryptedRejects()
+	t.Cleanup(resetResponsesEncryptedRejects)
+
+	expiredKey, liveKey := "prune-expired", "prune-live"
+	liveDigest := responsesEncryptedDigest("still-rejected")
+	markResponsesEncryptedRejected(expiredKey, []string{responsesEncryptedDigest("old")})
+	markResponsesEncryptedRejected(liveKey, []string{liveDigest})
+
+	now := time.Now()
+	responsesEncryptedRejectStore.Lock()
+	responsesEncryptedRejectStore.sessions[expiredKey].expiresAt = now.Add(-time.Hour)
+	liveExpiry := now.Add(time.Hour)
+	responsesEncryptedRejectStore.sessions[liveKey].expiresAt = liveExpiry
+	// An explicit maintenance sweep must not be suppressed by lazy-prune throttling.
+	responsesEncryptedRejectStore.lastPruneAt = now
+	responsesEncryptedRejectStore.Unlock()
+
+	PruneResponsesEncryptedRejectsExpired()
+
+	responsesEncryptedRejectStore.Lock()
+	_, expiredPresent := responsesEncryptedRejectStore.sessions[expiredKey]
+	live := responsesEncryptedRejectStore.sessions[liveKey]
+	count := len(responsesEncryptedRejectStore.sessions)
+	liveUnchanged := live != nil && live.expiresAt.Equal(liveExpiry)
+	responsesEncryptedRejectStore.Unlock()
+	if expiredPresent || count != 1 {
+		t.Fatalf("expired entry must be physically removed: present=%t count=%d", expiredPresent, count)
+	}
+	if !liveUnchanged {
+		t.Fatal("live entry and its expiry must be preserved")
+	}
+	if _, ok := knownRejectedResponsesEncryptedDigests(liveKey)[liveDigest]; !ok {
+		t.Fatal("active session's rejected digest must remain readable")
+	}
+}
+
 func TestMarkResponsesEncryptedRejectedCapsPerSession(t *testing.T) {
 	resetResponsesEncryptedRejects()
 	t.Cleanup(resetResponsesEncryptedRejects)
