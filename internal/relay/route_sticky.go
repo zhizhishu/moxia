@@ -14,7 +14,7 @@ import dbmodel "github.com/zhizhishu/moxia/internal/model"
 //   - 其余(轮询/随机/加权/智能)：只对「换渠道会破坏正确性」的会话来源保留 sticky——
 //     previous_response_id（codex 上一轮响应绑定该渠道）、线程/追踪/会话级 header/metadata
 //     （claude-code / codex 多轮）。对「换渠道只丢 prompt-cache、不影响正确性」的来源
-//     （prompt_cache_key、oct 自造 request_fingerprint、user、safety_identifier）放开，
+//     （prompt_cache_key、本服务自造 request_fingerprint、user、safety_identifier）放开，
 //     让请求真正在同优先级渠道间轮转分摊。
 //
 // 上面「放开纯优化型来源」是一次刻意的**分摊优先**权衡：宁可丢 prompt-cache 命中，也要让轮询
@@ -51,8 +51,10 @@ func routeStickyCacheFirstEnabled() bool {
 // 返回 false 的来源都是纯优化型：换渠道最多丢一次 prompt-cache 命中，不会让请求出错。
 // 来源字符串由 route_session_key.go 的 clientSessionInfo.Source 产出。
 //
-// 托管请求指纹的**新旧两个标签都是纯优化型**：改名只换了标签，哈希命名空间没换
-// （routeSessionKeyHashScope），所以历史日志里的旧标签与新标签必须同档。
+// 托管请求指纹只有**一个**标签（moxia:request_fingerprint），没有双口径：旧标签
+// octopus:request_fingerprint 的常量已随 Route B 删掉，留在这里的 default 分支就是
+// 「没列入名单的来源一律当正确性关键」——fail-closed，不会因为一个陌生标签就跌回
+// 「纯优化型」。
 func isCorrectnessCriticalSessionSource(sessionSource string) bool {
 	switch sessionSource {
 	case "",
@@ -60,8 +62,6 @@ func isCorrectnessCriticalSessionSource(sessionSource string) bool {
 		"body:user",
 		"body:safety_identifier",
 		routeSessionSourceRequestFingerprint:
-		return false
-	case routeSessionSourceRequestFingerprintLegacy:
 		return false
 	default:
 		// header:* / metadata:* / client_metadata:* / body:previous_response_id 等：

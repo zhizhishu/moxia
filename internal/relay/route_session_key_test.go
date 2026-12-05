@@ -179,7 +179,7 @@ func TestDeriveClientSessionInfoUsesCodexTurnMetadataBeforeInstallation(t *testi
 	}
 }
 
-func TestDeriveManagedClientSessionInfoAddsOctopusFallbacks(t *testing.T) {
+func TestDeriveManagedClientSessionInfoAddsMoxiaFallbacks(t *testing.T) {
 	promptCacheKey := "project-alpha"
 	previous := "resp_prev_alpha"
 	user := "user-alpha"

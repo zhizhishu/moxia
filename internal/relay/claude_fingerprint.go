@@ -66,7 +66,7 @@ func (ra *relayAttempt) claudeFingerprintSessionID() string {
 			}
 		}
 		if ra.apiKeyID > 0 || ra.userID > 0 {
-			return claudeSessionUUID(fmt.Sprintf("octopus:%d:%d", ra.userID, ra.apiKeyID))
+			return claudeSessionUUID(fmt.Sprintf("moxia:%d:%d", ra.userID, ra.apiKeyID))
 		}
 	}
 	return uuid.NewString()
@@ -74,6 +74,11 @@ func (ra *relayAttempt) claudeFingerprintSessionID() string {
 
 // claudeSessionUUID derives a stable RFC-4122 UUID from a seed so the synthesized
 // session id has the same shape a real Claude Code session id does.
+//
+// The salt is the Moxia one ("moxia:claude:session:"). Route B is pure-moxia: no
+// dual-salt branch and no fallback to the pre-rename "octopus:claude:session:" — a
+// stored/mixed deployment must never see two different session UUIDs for one seed.
+// The exact bytes are pinned by TestClaudeSessionUUIDGoldenBytes.
 func claudeSessionUUID(seed string) string {
-	return uuid.NewSHA1(uuid.NameSpaceOID, []byte("octopus:claude:session:"+seed)).String()
+	return uuid.NewSHA1(uuid.NameSpaceOID, []byte("moxia:claude:session:"+seed)).String()
 }

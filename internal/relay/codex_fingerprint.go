@@ -103,12 +103,17 @@ func (ra *relayAttempt) defaultCodexInstallationID() string {
 	return ra.fingerprint().CodexInstallationID()
 }
 
+// stableCodexUUID namespaces a codex session/installation seed into a stable UUID.
+//
+// The salt is the Moxia one, shaped "moxia:codex:<kind>:<seed>". Route B is pure-moxia:
+// there is exactly one salt, no dual-salt branch and no fallback to the pre-rename
+// "octopus:codex:" namespace. The exact bytes are pinned by TestStableCodexUUIDGoldenBytes.
 func stableCodexUUID(kind, seed string) string {
 	seed = strings.TrimSpace(seed)
 	if seed == "" {
 		return uuid.NewString()
 	}
-	return uuid.NewSHA1(uuid.NameSpaceOID, []byte("octopus:codex:"+strings.TrimSpace(kind)+":"+seed)).String()
+	return uuid.NewSHA1(uuid.NameSpaceOID, []byte("moxia:codex:"+strings.TrimSpace(kind)+":"+seed)).String()
 }
 
 func applyCodexSessionHeaders(headers http.Header, req *transformerModel.InternalLLMRequest, installationID string) {

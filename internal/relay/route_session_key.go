@@ -22,16 +22,20 @@ type clientSessionInfo struct {
 }
 
 const (
-	// routeSessionKeyHashScope 是托管会话（请求指纹）**哈希命名空间**。改名前后都必须
-	// 逐字节是 "octopus-request"：这个哈希决定渠道粘性，换一个命名空间等于升级当天
-	// 把每个裸客户端的粘性键全部轮换掉。
-	routeSessionKeyHashScope = "octopus-request"
+	// routeSessionKeyHashScope 是托管会话（请求指纹）的**哈希命名空间**。
+	//
+	// Route B「纯血 Moxia」：命名空间跟着品牌一起换成 "moxia-request"，而且只有这一个
+	// 命名空间——没有双命名空间分支，同一份提示词前缀不可能算出两个粘性键。代价是一次性
+	// 的：升级后裸客户端的粘性键与改名前的 "octopus-request" 不再相等，第一轮可能落到
+	// 另一个渠道再重新钉住。逐字节金值由 TestRouteSessionKeyGoldenBytes 钉死。
+	routeSessionKeyHashScope = "moxia-request"
 	// routeSessionSourceRequestFingerprint 是那个键对外**报告**的来源标签（只进日志与
 	// 粘性策略），所以用现行产品名。
+	//
+	// 旧标签 "octopus:request_fingerprint" 已删：它是**写出**侧的名字，没有任何读侧
+	// 消费者需要它（选路的 clientSessionSource 每次请求都从当前请求现算，从不读库里的历史行；
+	// 历史行只有日志展示层按字符串兜底，与本常量无关）。留一个别名就是留一个双口径入口。
 	routeSessionSourceRequestFingerprint = "moxia:request_fingerprint"
-	// routeSessionSourceRequestFingerprintLegacy 是改名前的同一个标签。历史日志与
-	// 历史会话行里仍然只有它，读侧（计分/信任判定）必须两边同样对待。
-	routeSessionSourceRequestFingerprintLegacy = "octopus:request_fingerprint"
 )
 
 var routeHeaderSessionCandidates = []routeSessionCandidate{
@@ -79,10 +83,12 @@ func deriveManagedClientSessionInfo(headers http.Header, req *model.InternalLLMR
 	if info := deriveClientSessionInfo(headers, req); info.Key != "" {
 		return info
 	}
-	return deriveOctopusManagedClientSessionInfo(req)
+	return deriveMoxiaManagedClientSessionInfo(req)
 }
 
-func deriveOctopusManagedClientSessionInfo(req *model.InternalLLMRequest) clientSessionInfo {
+// deriveMoxiaManagedClientSessionInfo 托管路径的兜底会话键：请求体里的 prompt_cache_key /
+// previous_response_id / user / safety_identifier，再退到稳定提示词前缀锚点。
+func deriveMoxiaManagedClientSessionInfo(req *model.InternalLLMRequest) clientSessionInfo {
 	if req == nil || (!req.IsChatRequest() && !req.IsImageGenerationRequest()) {
 		return clientSessionInfo{}
 	}
@@ -118,13 +124,13 @@ func deriveOctopusManagedClientSessionInfo(req *model.InternalLLMRequest) client
 			}
 		}
 	}
-	if info := deriveOctopusManagedPromptAnchorSessionInfo(req); info.Key != "" {
+	if info := deriveMoxiaManagedPromptAnchorSessionInfo(req); info.Key != "" {
 		return info
 	}
 	return clientSessionInfo{}
 }
 
-// deriveOctopusManagedPromptAnchorSessionInfo derives the managed sticky-session fallback
+// deriveMoxiaManagedPromptAnchorSessionInfo derives the managed sticky-session fallback
 // key for a bare client (no session header, no body.user / prompt_cache_key / previous
 // response / safety identifier) from the request's STABLE prompt prefix — model plus the
 // system/developer messages plus the first user message — reusing the same anchoring that
@@ -135,15 +141,14 @@ func deriveOctopusManagedClientSessionInfo(req *model.InternalLLMRequest) client
 // The api-key + model namespace is layered on downstream by balancer.sessionKey, so it is
 // intentionally not repeated inside this hash.
 //
-// NOTE: the hash SCOPE stays "octopus-request" (byte-for-byte, see hashRouteSessionKey
-// callers) so already-sticky sessions keep the same key across the rename; only the
-// reported Source moved to "moxia:request_fingerprint". Readers must accept both
-// spellings — see isCorrectnessCriticalSessionSource / canTrustSessionSourceForUnknownResponsesCursor.
+// NOTE: the hash SCOPE is routeSessionKeyHashScope — "moxia-request", one namespace only
+// (its exact bytes are pinned by TestRouteSessionKeyGoldenBytes). There is deliberately no
+// second "octopus-request" branch: a single prompt prefix must never hash to two sticky keys.
 //
 // The hashed input is this stable prompt-prefix anchor — NOT a hash of the full RawRequest,
 // which grew every turn and so changed the sticky key on every turn (breaking cross-turn
 // stickiness for bare clients).
-func deriveOctopusManagedPromptAnchorSessionInfo(req *model.InternalLLMRequest) clientSessionInfo {
+func deriveMoxiaManagedPromptAnchorSessionInfo(req *model.InternalLLMRequest) clientSessionInfo {
 	if req == nil {
 		return clientSessionInfo{}
 	}

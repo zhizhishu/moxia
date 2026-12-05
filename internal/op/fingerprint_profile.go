@@ -279,6 +279,9 @@ func findBuiltinPresetIndex(profiles []model.FingerprintProfile, canonicalName s
 }
 
 func fingerprintProfileRefreshCache(ctx context.Context) error {
+	if _, err := ensureFingerprintInstanceID(ctx); err != nil {
+		return fmt.Errorf("failed to initialize fingerprint profile instance seed: %w", err)
+	}
 	var profiles []model.FingerprintProfile
 	if err := db.GetDB().WithContext(ctx).Find(&profiles).Error; err != nil {
 		return fmt.Errorf("failed to load fingerprint profiles: %w", err)
@@ -460,6 +463,6 @@ func generateFingerprintSeed() string {
 // indices) — so preset profiles never share a device_id with the global default
 // or each other.
 func deriveProfileSeed(index int) string {
-	sum := sha256.Sum256([]byte("octopus:fp-profile:" + FingerprintInstanceID() + ":" + strconv.Itoa(index)))
+	sum := sha256.Sum256([]byte("moxia:fp-profile:" + FingerprintInstanceID() + ":" + strconv.Itoa(index)))
 	return hex.EncodeToString(sum[:])
 }

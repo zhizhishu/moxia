@@ -281,7 +281,7 @@ func rescueStableSession(headers http.Header, req *model.InternalLLMRequest) str
 			return hashRouteSessionKey("claude-session", value)
 		}
 	}
-	if info := deriveOctopusManagedPromptAnchorSessionInfo(req); info.Key != "" {
+	if info := deriveMoxiaManagedPromptAnchorSessionInfo(req); info.Key != "" {
 		return info.Key
 	}
 	return ""

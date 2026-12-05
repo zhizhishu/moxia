@@ -70,7 +70,7 @@ func instanceSeed() string {
 		}
 		buf := make([]byte, 32)
 		if _, err := rand.Read(buf); err != nil {
-			sum := sha256.Sum256([]byte("octopus:fingerprint:instance:fallback-seed"))
+			sum := sha256.Sum256([]byte("moxia:fingerprint:instance:fallback-seed"))
 			fallbackSeed = hex.EncodeToString(sum[:])
 		} else {
 			fallbackSeed = hex.EncodeToString(buf)
@@ -83,7 +83,7 @@ func ClaudeFingerprintDeviceIDForSeed(seed string) string {
 	if seed == "" {
 		seed = instanceSeed()
 	}
-	sum := sha256.Sum256([]byte("octopus:claude:device:" + seed))
+	sum := sha256.Sum256([]byte("moxia:claude:device:" + seed))
 	return hex.EncodeToString(sum[:])
 }
 func CodexInstallationIDForSeed(seed string) string {
@@ -91,7 +91,7 @@ func CodexInstallationIDForSeed(seed string) string {
 	if seed == "" {
 		seed = instanceSeed()
 	}
-	return uuid.NewSHA1(uuid.NameSpaceOID, []byte("octopus:codex:installation:"+seed)).String()
+	return uuid.NewSHA1(uuid.NameSpaceOID, []byte("moxia:codex:installation:"+seed)).String()
 }
 func ClaudeFingerprintDeviceID() string { return ClaudeFingerprintDeviceIDForSeed("") }
 func CodexInstallationID() string       { return CodexInstallationIDForSeed("") }

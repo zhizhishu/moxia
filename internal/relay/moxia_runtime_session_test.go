@@ -7,22 +7,20 @@ import (
 	transformermodel "github.com/zhizhishu/moxia/internal/transformer/model"
 )
 
-// 本次改名在会话/路由这一层的三条硬不变量：
+// Route B「纯血 Moxia」在会话/路由这一层的三条硬不变量：
 //
-//  1. 报告出去的 Source 变成 moxia:request_fingerprint（新的可见口径）；
-//  2. **哈希命名空间**逐字节还是 octopus-request —— 换掉它等于升级当天把所有裸客户端
-//     的粘性键重新洗一遍；
-//  3. 读侧两个标签同档：新旧都算「纯优化型会话」（route_sticky）且都算「弱来源、
-//     不足以信任未知 previous_response_id」（responses_session）。
-func TestRequestFingerprintSourceRenameKeepsHashNamespace(t *testing.T) {
-	if routeSessionKeyHashScope != "octopus-request" {
-		t.Fatalf("hash namespace rotated: %q, must stay octopus-request", routeSessionKeyHashScope)
+//  1. 报告出去的 Source 是 moxia:request_fingerprint，**只有这一个**：改名前的
+//     octopus:request_fingerprint 常量已删，不再有双口径别名；
+//  2. 哈希命名空间随品牌一起换成 moxia-request（**只有这一个**，没有双命名空间分支），
+//     逐字节金值钉在 moxia_session_golden_test.go；
+//  3. 读侧 fail-closed：来源串没列入「纯优化型」名单就一律当正确性关键，且任何
+//     moxia:/octopus: 前缀的弱来源都不能授权未知 previous_response_id。
+func TestRequestFingerprintSourceUsesMoxiaNamespace(t *testing.T) {
+	if routeSessionKeyHashScope != "moxia-request" {
+		t.Fatalf("hash namespace = %q, want moxia-request", routeSessionKeyHashScope)
 	}
 	if routeSessionSourceRequestFingerprint != "moxia:request_fingerprint" {
 		t.Fatalf("reported source = %q, want moxia:request_fingerprint", routeSessionSourceRequestFingerprint)
-	}
-	if routeSessionSourceRequestFingerprintLegacy != "octopus:request_fingerprint" {
-		t.Fatalf("legacy source = %q, want octopus:request_fingerprint", routeSessionSourceRequestFingerprintLegacy)
 	}
 
 	// 托管路径（有 InternalLLMRequest）与 raw 路径必须报同一个标签。
@@ -42,12 +40,11 @@ func TestRequestFingerprintSourceRenameKeepsHashNamespace(t *testing.T) {
 	}
 }
 
-// route_sticky：新旧标签都必须是「纯优化型」（换渠道只丢缓存命中，不破坏正确性）。
-func TestBothFingerprintSourcesAreOptimizationOnly(t *testing.T) {
-	for _, source := range []string{routeSessionSourceRequestFingerprint, routeSessionSourceRequestFingerprintLegacy} {
-		if isCorrectnessCriticalSessionSource(source) {
-			t.Fatalf("source %q must stay optimization-only", source)
-		}
+// route_sticky：托管指纹是「纯优化型」（换渠道只丢缓存命中，不破坏正确性）；本次改名前的
+// 旧标签字符串已经不再由任何代码写出，没列入名单的陌生来源一律 fail-closed 归为正确性关键。
+func TestRequestFingerprintSourceIsOptimizationOnly(t *testing.T) {
+	if isCorrectnessCriticalSessionSource(routeSessionSourceRequestFingerprint) {
+		t.Fatalf("source %q must stay optimization-only", routeSessionSourceRequestFingerprint)
 	}
 	// 真·正确性关键来源不受影响。
 	for _, source := range []string{"body:previous_response_id", "header:Session_id", "client_metadata:session_id"} {
@@ -55,11 +52,17 @@ func TestBothFingerprintSourcesAreOptimizationOnly(t *testing.T) {
 			t.Fatalf("source %q must stay correctness-critical", source)
 		}
 	}
+	// 改名前的旧标签已退出（常量删除）：它不再被任何代码产出，万一出现也只会走 default
+	// 分支 fail-closed（当正确性关键），而不是被静静归回「纯优化型」。
+	if !isCorrectnessCriticalSessionSource("octopus:request_fingerprint") {
+		t.Fatal("a retired source label must fail closed (correctness-critical), never unlock spreading")
+	}
 }
 
-// responses_session：新旧标签都是弱来源，都不足以让未知 previous_response_id 落到粘性渠道。
-func TestBothFingerprintSourcesAreUntrustedForUnknownCursor(t *testing.T) {
-	for _, source := range []string{routeSessionSourceRequestFingerprint, routeSessionSourceRequestFingerprintLegacy, "", "body:previous_response_id", "moxia:anything", "octopus:anything"} {
+// responses_session：托管指纹是弱来源，不足以让未知 previous_response_id 落到粘性渠道；
+// 任何 moxia:/octopus: 前缀的弱来源同样不被信任（前缀守卫按历史标签兜底，fail-closed）。
+func TestRequestFingerprintSourceIsUntrustedForUnknownCursor(t *testing.T) {
+	for _, source := range []string{routeSessionSourceRequestFingerprint, "", "body:previous_response_id", "moxia:anything", "octopus:anything"} {
 		if canTrustSessionSourceForUnknownResponsesCursor(source) {
 			t.Fatalf("source %q must not be trusted for an unknown cursor", source)
 		}

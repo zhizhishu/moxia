@@ -37,19 +37,20 @@ func InitCache() error {
 	return initCache(ctx)
 }
 
-// initCache loads settings first and under the settings write lock, then the caches
-// that do not read the settings cache. Callers that already hold settingWriteMu must
-// call refreshRuntimeCaches directly instead of this.
+// initCache publishes settings, ensures the deployment identity, then reloads the
+// remaining caches. It must not be called while holding settingWriteMu.
 func initCache(ctx context.Context) error {
 	if err := settingRefreshCache(ctx); err != nil {
 		return fmt.Errorf("setting refresh cache error: %v", err)
 	}
+	if _, err := EnsureFingerprintInstanceID(); err != nil {
+		return fmt.Errorf("fingerprint instance ID initialization error: %w", err)
+	}
 	return refreshRuntimeCaches(ctx)
 }
 
-// refreshRuntimeCaches reloads every cache except settings. None of these read the
-// settings cache, so they run OUTSIDE settingWriteMu and never extend the window in
-// which a concurrent settings save has to wait.
+// refreshRuntimeCaches reloads every cache except settings. Profile seeding may
+// initialize the instance identity, so callers must not hold settingWriteMu.
 func refreshRuntimeCaches(ctx context.Context) error {
 	if err := userRefreshCache(ctx); err != nil {
 		return fmt.Errorf("user refresh cache error: %v", err)

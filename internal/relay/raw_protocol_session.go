@@ -54,7 +54,7 @@ func deriveRawProtocolClientSessionInfo(payload map[string]any) clientSessionInf
 			Source: "body:prompt_cache_key",
 		}
 	}
-	// Stable prompt-anchor fallback (mirrors deriveOctopusManagedPromptAnchorSessionInfo):
+	// Stable prompt-anchor fallback (mirrors deriveMoxiaManagedPromptAnchorSessionInfo):
 	// a bare client with no session identifier still keeps every turn of one conversation
 	// on the same sticky slot because the anchor — model + system/instructions + the first
 	// user message — does not change as the conversation's history (chat messages, or the
@@ -62,7 +62,7 @@ func deriveRawProtocolClientSessionInfo(payload map[string]any) clientSessionInf
 	if info := deriveRawProtocolPromptAnchorSessionInfo(payload); info.Key != "" {
 		return info
 	}
-	// Raw-body fingerprint fallback (mirrors deriveOctopusManagedClientSessionInfo): with
+	// Raw-body fingerprint fallback (mirrors deriveMoxiaManagedClientSessionInfo): with
 	// no session identifier AND no prompt anchor (single-shot endpoints such as rerank /
 	// moderations that carry no conversation) the balancer would otherwise pool every
 	// request from the same api-key+model into one sticky slot. Hashing the whole payload
@@ -81,7 +81,7 @@ func deriveRawProtocolClientSessionInfo(payload map[string]any) clientSessionInf
 // deriveRawProtocolPromptAnchorSessionInfo derives the bare-client sticky-session fallback
 // from a raw-protocol payload's STABLE prompt prefix — model plus the system/developer or
 // responses `instructions` plus the first user message — the same anchoring the managed
-// path (deriveOctopusManagedPromptAnchorSessionInfo) and cache_hints apply. It works
+// path (deriveMoxiaManagedPromptAnchorSessionInfo) and cache_hints apply. It works
 // directly on the decoded map[string]any because the raw path never builds an
 // InternalLLMRequest, and it understands BOTH wire shapes: the chat schema (`messages`)
 // and the responses schema (`instructions` + `input`). Because the anchor does not grow

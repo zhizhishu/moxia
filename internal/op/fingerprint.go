@@ -1,91 +1,141 @@
 package op
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"fmt"
 	"strings"
 	"sync"
 
+	"github.com/zhizhishu/moxia/internal/db"
 	"github.com/zhizhishu/moxia/internal/model"
-	"github.com/google/uuid"
+	"github.com/zhizhishu/moxia/internal/snapshot"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
-// One uniform upstream device fingerprint per octopus instance.
-//
-// Requirement: an upstream must NOT see "many devices" just because requests pass
-// through octopus — every relayed request (and every channel/model test), no matter
-// which downstream user / api-key / client sent it, must present the SAME UA and the
-// SAME device identity. Session ids still vary per conversation (a single real
-// install legitimately has many sessions); only the DEVICE is unified here.
-//
-// The seed is a per-deployment random value generated once and persisted, so it is
-// stable within an instance but unique across deployments (not a global hard-coded
-// constant that would itself fingerprint "this is octopus").
-
+// One upstream device identity per Moxia deployment, shared by every downstream
+// user and API key unless a fingerprint profile explicitly selects another seed.
 var (
-	fingerprintInstanceOnce sync.Once
-	fingerprintInstanceID   string
+	fingerprintInstanceMu        sync.Mutex
+	fingerprintInstanceID        string
+	fingerprintInstancePersisted bool
 )
 
-// FingerprintInstanceID returns the stable per-deployment seed. Generated and
-// persisted on first use; cached for the process lifetime.
-func FingerprintInstanceID() string {
-	fingerprintInstanceOnce.Do(func() {
-		if v, err := SettingGetString(model.SettingKeyFingerprintInstanceID); err == nil {
-			if v = strings.TrimSpace(v); v != "" {
-				fingerprintInstanceID = v
-				return
-			}
+// EnsureFingerprintInstanceID creates the deployment seed once and publishes the
+// database winner. Do not use SettingSetString: this internal key may not exist.
+func EnsureFingerprintInstanceID() (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), cacheOperationTimeout)
+	defer cancel()
+	return ensureFingerprintInstanceID(ctx)
+}
+
+func ensureFingerprintInstanceID(ctx context.Context) (string, error) {
+	store := db.GetDB()
+	if store == nil {
+		return "", fmt.Errorf("fingerprint instance ID requires a database")
+	}
+	store = store.WithContext(ctx)
+	// Serialize publication with settings refresh/import, as other settings writers do.
+	settingWriteMu.Lock()
+	defer settingWriteMu.Unlock()
+	fingerprintInstanceMu.Lock()
+	defer fingerprintInstanceMu.Unlock()
+
+	publish := func(value string) (string, error) {
+		settingCache.Set(model.SettingKeyFingerprintInstanceID, value)
+		fingerprintInstanceID = value
+		fingerprintInstancePersisted = true
+		return value, nil
+	}
+	if value, ok := settingCache.Get(model.SettingKeyFingerprintInstanceID); ok && strings.TrimSpace(value) != "" {
+		return publish(value)
+	}
+
+	var row model.Setting
+	err := store.Where(model.SettingKeyIs(model.SettingKeyFingerprintInstanceID)).Take(&row).Error
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return "", fmt.Errorf("read fingerprint instance ID: %w", err)
+	}
+	if err == nil && strings.TrimSpace(row.Value) != "" {
+		return publish(row.Value)
+	}
+	// A blank historical row needs a conditional repair after the insert attempt.
+	hadBlankRow := err == nil
+	blankValue := row.Value
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		return "", fmt.Errorf("generate fingerprint instance ID: %w", err)
+	}
+	generated := hex.EncodeToString(buf)
+	if err := store.Clauses(clause.OnConflict{DoNothing: true}).Create(&model.Setting{
+		Key: model.SettingKeyFingerprintInstanceID, Value: generated,
+	}).Error; err != nil {
+		return "", fmt.Errorf("create fingerprint instance ID: %w", err)
+	}
+	if hadBlankRow {
+		if err := store.Model(&model.Setting{}).
+			Where(model.SettingKeyIs(model.SettingKeyFingerprintInstanceID)).
+			Where(clause.Eq{Column: clause.Column{Name: "value"}, Value: blankValue}).
+			Update("Value", generated).Error; err != nil {
+			return "", fmt.Errorf("repair blank fingerprint instance ID: %w", err)
 		}
+	}
+	// A different process may have inserted first. Never publish our losing seed.
+	if err := store.Where(model.SettingKeyIs(model.SettingKeyFingerprintInstanceID)).Take(&row).Error; err != nil {
+		return "", fmt.Errorf("reload fingerprint instance ID: %w", err)
+	}
+	if strings.TrimSpace(row.Value) == "" {
+		return "", fmt.Errorf("persisted fingerprint instance ID is empty")
+	}
+	return publish(row.Value)
+}
+
+// FingerprintInstanceID returns the persisted process seed. Callers without an
+// error return must fail visibly on database/random-source errors, never silently
+// switch identity. Only database-free tests may use an ephemeral seed.
+func FingerprintInstanceID() string {
+	fingerprintInstanceMu.Lock()
+	if fingerprintInstancePersisted {
+		value := fingerprintInstanceID
+		fingerprintInstanceMu.Unlock()
+		return value
+	}
+	fingerprintInstanceMu.Unlock()
+	if db.GetDB() != nil {
+		value, err := EnsureFingerprintInstanceID()
+		if err != nil {
+			panic(fmt.Errorf("initialize fingerprint instance ID: %w", err))
+		}
+		return value
+	}
+	fingerprintInstanceMu.Lock()
+	defer fingerprintInstanceMu.Unlock()
+	if fingerprintInstanceID == "" {
 		buf := make([]byte, 32)
 		if _, err := rand.Read(buf); err != nil {
-			sum := sha256.Sum256([]byte("octopus:fingerprint:instance:fallback-seed"))
+			sum := sha256.Sum256([]byte("moxia:fingerprint:instance:fallback-seed"))
 			fingerprintInstanceID = hex.EncodeToString(sum[:])
 		} else {
 			fingerprintInstanceID = hex.EncodeToString(buf)
 		}
-		_ = SettingSetString(model.SettingKeyFingerprintInstanceID, fingerprintInstanceID)
-	})
+	}
 	return fingerprintInstanceID
 }
 
-// ClaudeFingerprintDeviceID returns the 64-hex device id for the GLOBAL default
-// fingerprint — stable per octopus instance, uniform for ALL claude traffic that
-// does not select a profile. Equivalent to ClaudeFingerprintDeviceIDForSeed with
-// the per-instance seed, so the no-profile (ProfileID 0) path is byte-for-byte
-// unchanged from before profiles existed.
-func ClaudeFingerprintDeviceID() string {
-	return ClaudeFingerprintDeviceIDForSeed(FingerprintInstanceID())
-}
+func ClaudeFingerprintDeviceID() string { return snapshot.ClaudeFingerprintDeviceID() }
 
-// ClaudeFingerprintDeviceIDForSeed derives the 64-hex claude device id from an
-// arbitrary seed, so each fingerprint profile gets its own unrelated device id.
-// An empty seed falls back to the global per-instance seed (== global default).
+// ClaudeFingerprintDeviceIDForSeed delegates to the single derivation implementation.
 func ClaudeFingerprintDeviceIDForSeed(seed string) string {
-	seed = strings.TrimSpace(seed)
-	if seed == "" {
-		seed = FingerprintInstanceID()
-	}
-	sum := sha256.Sum256([]byte("octopus:claude:device:" + seed))
-	return hex.EncodeToString(sum[:])
+	return snapshot.ClaudeFingerprintDeviceIDForSeed(seed)
 }
 
-// CodexInstallationID returns the codex installation UUID for the GLOBAL default
-// fingerprint — stable per octopus instance, uniform for ALL codex traffic that
-// does not select a profile. Equivalent to CodexInstallationIDForSeed with the
-// per-instance seed, so the no-profile path is byte-for-byte unchanged.
-func CodexInstallationID() string {
-	return CodexInstallationIDForSeed(FingerprintInstanceID())
-}
+func CodexInstallationID() string { return snapshot.CodexInstallationID() }
 
-// CodexInstallationIDForSeed derives the codex installation UUID from an
-// arbitrary seed so each profile gets its own unrelated install id. An empty
-// seed falls back to the global per-instance seed (== global default).
+// CodexInstallationIDForSeed delegates to the single derivation implementation.
 func CodexInstallationIDForSeed(seed string) string {
-	seed = strings.TrimSpace(seed)
-	if seed == "" {
-		seed = FingerprintInstanceID()
-	}
-	return uuid.NewSHA1(uuid.NameSpaceOID, []byte("octopus:codex:installation:"+seed)).String()
+	return snapshot.CodexInstallationIDForSeed(seed)
 }

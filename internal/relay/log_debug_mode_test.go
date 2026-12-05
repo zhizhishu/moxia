@@ -16,6 +16,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/zhizhishu/moxia/internal/db"
 	dbmodel "github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/op"
 	"github.com/zhizhishu/moxia/internal/relay/balancer"
@@ -37,7 +38,7 @@ import (
 
 const (
 	debugTestChannelKey = "sk-debug-chan-secret-0123456789abcdef"
-	debugTestInboundKey = "sk-octopus-inbound-secret-abcdef0123456789"
+	debugTestInboundKey = "sk-moxia-inbound-secret-abcdef0123456789"
 	debugTestCookie     = "session=cookie-secret-value-42"
 	debugTestErrSecret  = "sk-live-upstream-echo-secret-9876543210"
 )
@@ -159,6 +160,17 @@ func runDebugScenario(t *testing.T, sc debugScenario, mode string) ([]debugShot,
 	prevLevel := log.GetLevel()
 	t.Cleanup(func() { log.SetLevel(prevLevel) })
 	ctx := setupRelayErrorDB(t)
+	// Each runDebugScenario opens a fresh temp SQLite DB; pin the persisted deployment
+	// fingerprint seed so normal-1, normal-2, and debug compare the same deployment identity.
+	res := db.GetDB().Model(&dbmodel.Setting{}).
+		Where(dbmodel.SettingKeyIs(dbmodel.SettingKeyFingerprintInstanceID)).
+		Update("Value", "log-debug-mode-test-instance-seed")
+	if res.Error != nil || res.RowsAffected != 1 {
+		t.Fatalf("pin fingerprint instance seed: rows=%d err=%v", res.RowsAffected, res.Error)
+	}
+	if err := op.InitCache(); err != nil {
+		t.Fatalf("reload cache with pinned fingerprint seed: %v", err)
+	}
 	_ = op.RelayLogClear(context.Background(), nil)
 	setLogModeForTest(t, mode)
 
