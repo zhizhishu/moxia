@@ -36,7 +36,7 @@ func TestImageLoopback(t *testing.T) {
 			called := false
 			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				called = true
-				if r.Method != "POST" || r.RemoteAddr != caller.RemoteAddr || r.Header.Get("Authorization") != caller.Header.Get("Authorization") || r.Header.Get("CF-Connecting-IP") != "198.51.100.7" || r.Header.Get("X-Forwarded-For") != "198.51.100.7" || r.UserAgent() != "octopus-mcp/1.0 fake-client" {
+				if r.Method != "POST" || r.RemoteAddr != caller.RemoteAddr || r.Header.Get("Authorization") != caller.Header.Get("Authorization") || r.Header.Get("CF-Connecting-IP") != "198.51.100.7" || r.Header.Get("X-Forwarded-For") != "198.51.100.7" || r.UserAgent() != "moxia-mcp/1.0 fake-client" {
 					t.Fatalf("metadata not preserved: %+v", r)
 				}
 				if source := requestsource.FromContext(r.Context()); source == nil || *source != "mcp" {

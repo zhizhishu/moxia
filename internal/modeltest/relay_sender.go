@@ -298,7 +298,7 @@ const relayAnthropicMaxTokens = 32000
 
 // relayInternalUserAgent 是内部合成请求的观测用 UA（只进 metrics 的客户端识别
 // 字段，出站 UA 由 relay 的 header 默认值统一覆盖，不影响上游形状）。
-const relayInternalUserAgent = "octopus-internal-test/1.0"
+const relayInternalUserAgent = "moxia-internal-test/1.0"
 
 // NewRelaySender 绑定被测渠道与模型，准备经 relay 链路发题。
 //

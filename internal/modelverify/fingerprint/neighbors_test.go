@@ -8,10 +8,10 @@ import (
 
 // TestRegenerateNeighbors 重算 data/neighbors.json。只在换参考库时手动跑：
 //
-//	OCTOPUS_REGEN_FP_NEIGHBORS=1 go test ./internal/modelverify/fingerprint -run TestRegenerateNeighbors
+//	MOXIA_REGEN_FP_NEIGHBORS=1 go test ./internal/modelverify/fingerprint -run TestRegenerateNeighbors
 func TestRegenerateNeighbors(t *testing.T) {
-	if os.Getenv("OCTOPUS_REGEN_FP_NEIGHBORS") != "1" {
-		t.Skip("设置 OCTOPUS_REGEN_FP_NEIGHBORS=1 才重算近邻表")
+	if os.Getenv("MOXIA_REGEN_FP_NEIGHBORS") != "1" {
+		t.Skip("设置 MOXIA_REGEN_FP_NEIGHBORS=1 才重算近邻表")
 	}
 	det, err := LoadDetector()
 	if err != nil {

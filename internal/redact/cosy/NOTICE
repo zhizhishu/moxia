@@ -10,8 +10,8 @@ Logic-preserving changes, all documented in the file header:
     ReadableStream restoreSseStream adapter) is removed; this process calls the
     SseRestorer class directly instead
   - crypto.subtle.digest("SHA-256", ...) is replaced by a synchronous injected
-    __octSha256Hex(str) implemented in Go (crypto/sha256)
-  - crypto.getRandomValues is replaced by an injected __octRandomHex(nBytes)
+    __moxiaSha256Hex(str) implemented in Go (crypto/sha256)
+  - crypto.getRandomValues is replaced by an injected __moxiaRandomHex(nBytes)
   - async/await is removed from RedactionContext.tokenFor / redactText / redactJson
     (the only asynchronous call was the SHA-256 digest; control flow is unchanged)
   - ESM exports are rewritten as a globalThis.__cosy export object for the goja runtime

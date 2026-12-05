@@ -44,7 +44,7 @@ func (e *Engine) newVM() (*goja.Runtime, error) {
 	shaFn := func(call goja.FunctionCall) goja.Value {
 		s, ok := call.Argument(0).Export().(string)
 		if !ok {
-			panic(vm.NewTypeError("__octSha256Hex expects a string"))
+			panic(vm.NewTypeError("__moxiaSha256Hex expects a string"))
 		}
 		sum := sha256.Sum256([]byte(s))
 		return vm.ToValue(hex.EncodeToString(sum[:]))
@@ -57,12 +57,12 @@ func (e *Engine) newVM() (*goja.Runtime, error) {
 		}
 		b := make([]byte, n)
 		if _, err := rand.Read(b); err != nil {
-			panic(vm.NewGoError(fmt.Errorf("__octRandomHex: %w", err)))
+			panic(vm.NewGoError(fmt.Errorf("__moxiaRandomHex: %w", err)))
 		}
 		return vm.ToValue(hex.EncodeToString(b))
 	}
-	vm.Set("__octSha256Hex", shaFn)
-	vm.Set("__octRandomHex", rndFn)
+	vm.Set("__moxiaSha256Hex", shaFn)
+	vm.Set("__moxiaRandomHex", rndFn)
 	if _, err := vm.RunString(cosyCoreJS); err != nil {
 		return nil, fmt.Errorf("redact: load cosy core: %w", err)
 	}

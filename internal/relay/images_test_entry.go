@@ -32,18 +32,18 @@ import (
 // false，后面的 selectRouteGroup / 迭代器 / metrics 保存全部按原样执行。
 
 // imagesChannelTestPinContextKey 是"本次 ImagesHandler 钉在哪个渠道上"的 context 键。
-const imagesChannelTestPinContextKey = "octopus_images_channel_test_pin"
+const imagesChannelTestPinContextKey = "moxia_images_channel_test_pin"
 
 // imagesChannelTestPinReportContextKey 存本次测试实际打到的东西（上游路径 / 用的 key），
 // 供测试报告读回，不进响应、不进日志。
 const (
-	imagesChannelTestUpstreamPathContextKey = "octopus_images_channel_test_upstream_path"
-	imagesChannelTestKeyIDContextKey        = "octopus_images_channel_test_key_id"
+	imagesChannelTestUpstreamPathContextKey = "moxia_images_channel_test_upstream_path"
+	imagesChannelTestKeyIDContextKey        = "moxia_images_channel_test_key_id"
 	// imagesChannelTestForwardErrContextKey 回传"上游读取已经失败、但响应头/正文已经提交给
 	// 下游"的那种错误。这类错误无法再改写下游响应，却必须让测试判红：
 	// 上游发完整合法 JSON 但声明更大的 Content-Length 后断开时，生产会记 unexpected EOF
 	// 失败，而探针只看录到的状态码和 JSON 就会报成功——那是一条假绿灯。
-	imagesChannelTestForwardErrContextKey = "octopus_images_channel_test_forward_err"
+	imagesChannelTestForwardErrContextKey = "moxia_images_channel_test_forward_err"
 )
 
 // imagesChannelTestPin 是锁定标记。故意用未导出结构体包一层而不是直接放

@@ -4,8 +4,8 @@
 // Changes vs upstream (logic-preserving, documented in the extractor):
 //   - HTTP proxy shell removed (routing/CORS/header-filter/fetch handler/ReadableStream
 //     restoreSseStream adapter); oct drives SseRestorer.ingest/finish directly.
-//   - crypto.subtle.digest(SHA-256) -> synchronous injected __octSha256Hex(str).
-//   - crypto.getRandomValues -> injected __octRandomHex(nBytes).
+//   - crypto.subtle.digest(SHA-256) -> synchronous injected __moxiaSha256Hex(str).
+//   - crypto.getRandomValues -> injected __moxiaRandomHex(nBytes).
 //   - async/await removed from tokenFor/redactText/redactJson (sole async source was
 //     the SHA-256 call; control flow is otherwise identical).
 //   - ESM exports rewritten to a globalThis.__cosy export object for the goja runtime.
@@ -79,7 +79,7 @@ const TOKEN_LENGTH = TOKEN_PREFIX.length + 64 + TOKEN_SUFFIX.length;
 const DEFAULT_MAX_BODY_BYTES = 16 * 1024 * 1024;
 const DEFAULT_MAX_REDACTIONS = 16384;
 function randomSalt() {
-  return __octRandomHex(32);
+  return __moxiaRandomHex(32);
 }
 let runtimeSalt = null;
 function getRuntimeSalt() {
@@ -527,7 +527,7 @@ class RedactionContext {
   tokenFor(raw) {
     if (this.rawToToken.has(raw)) return this.rawToToken.get(raw);
     if (this.rawToToken.size >= this.maxRedactions) throw new RedactionLimitError(`Redaction limit exceeded (${this.maxRedactions})`);
-    const hex = __octSha256Hex(raw + this.salt);
+    const hex = __moxiaSha256Hex(raw + this.salt);
     const token = TOKEN_PREFIX + hex + TOKEN_SUFFIX;
     const collision = this.tokenToRaw.get(token);
     if (collision !== undefined && collision !== raw) throw new Error("SHA-256 redaction token collision");

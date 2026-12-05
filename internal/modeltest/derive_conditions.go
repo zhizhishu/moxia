@@ -88,7 +88,7 @@ func deriveOutboundRequest(channel dbmodel.Channel, upstreamModel, endpoint stri
 	// ——生产 attempt 也走它（relay/outbound_shaping.go，applyTransformOptions 直接
 	// 委托同一函数），覆盖所有协议形状（Anthropic fallback tools/默认 effort/CLI 顶层
 	// 成员、Codex/Responses 指纹与形状、Gemini 等），不存在第二份拷贝。
-	// cliShaped=false：hlwy 合成请求 UA 是 octopus-internal-test，永远不是 CLI 形状，
+	// cliShaped=false：hlwy 合成请求 UA 是 moxia-internal-test，永远不是 CLI 形状，
 	// 与真实采样一致。
 	if err := relay.ApplyChannelOutboundShaping(internalReq, &channel, false, sender.inboundType); err != nil {
 		return nil, false

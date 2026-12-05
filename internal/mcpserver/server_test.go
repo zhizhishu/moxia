@@ -416,7 +416,7 @@ func TestMCPIntegration(t *testing.T) {
 		if x.UserID != y.UserID || x.APIKeyID != y.APIKeyID || x.RequestEndpoint != y.RequestEndpoint || x.RequestPath != y.RequestPath || x.RequestModelName != y.RequestModelName || x.ActualModelName != y.ActualModelName || x.ChannelId != y.ChannelId || x.InputTokens != y.InputTokens || x.OutputTokens != y.OutputTokens || x.ImageCount != y.ImageCount || x.BillingModel != y.BillingModel || x.FinalMultiplier != y.FinalMultiplier || x.FinalOutputCost != y.FinalOutputCost {
 			t.Fatalf("direct/MCP log mismatch: %+v vs %+v", x, y)
 		}
-		if !strings.HasPrefix(y.RequestUserAgent, "octopus-mcp/") {
+		if !strings.HasPrefix(y.RequestUserAgent, "moxia-mcp/") {
 			t.Fatal("missing MCP user agent prefix")
 		}
 		t.Logf("BILLING direct_balance_delta=%.2f mcp_balance_delta=%.2f direct_key_spent_delta=%.2f mcp_key_spent_delta=%.2f log_billing_fields_equal=true", directCost, mcpCost, spentDirect.InputCost+spentDirect.OutputCost-spentBefore.InputCost-spentBefore.OutputCost, spentMCP.InputCost+spentMCP.OutputCost-spentDirect.InputCost-spentDirect.OutputCost)

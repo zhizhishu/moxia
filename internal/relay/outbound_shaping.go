@@ -119,7 +119,7 @@ func (ra *relayAttempt) applyResolvedModelOutboundShaping(updateInboundSetter bo
 // 正是同一个函数（经 applyTransformOptions 委托），整形逻辑只有一份。
 //
 // cliShaped 表示调用方是否是 CLI 形状（决定 UA / anthropic-beta 那一组判定）；
-// hlwy/检测的合成请求 UA 是 octopus-internal-test，永远传 false。inboundType
+// hlwy/检测的合成请求 UA 是 moxia-internal-test，永远传 false。inboundType
 // 是请求进入 octopus 的协议族（影响 chat 渠道上 responses 入站的 codex 指纹判定）。
 func ApplyChannelOutboundShaping(req *model.InternalLLMRequest, channel *dbmodel.Channel, cliShaped bool, inboundType inbound.InboundType) error {
 	if req == nil || channel == nil {

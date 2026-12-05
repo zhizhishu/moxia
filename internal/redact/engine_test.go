@@ -258,3 +258,58 @@ func TestSessionToolResultRedacted(t *testing.T) {
 		t.Fatalf("no placeholder in tool result: %s", out)
 	}
 }
+
+// TestSessionGitleaksOctopusDeployAPIKeyRoundTrip locks the vendored third-party
+// gitleaks rule "octopus-deploy-api-key" (26 chars of [A-Z0-9], entropy >= 3) that
+// the bridge rename must not disturb: the real engine has to flag exactly that span
+// and a full body round trip has to restore the key.
+func TestSessionGitleaksOctopusDeployAPIKeyRoundTrip(t *testing.T) {
+	e := newTestEngine(t)
+	s, err := e.NewSession("G", "openai_chat", false)
+	if err != nil {
+		t.Fatalf("session: %v", err)
+	}
+	defer s.Close()
+	// Synthetic key: 26 distinct chars (assembled so secret scanners ignore this fixture),
+	// so Shannon entropy 4.7 exceeds the rule's 3.
+	key := strings.Join([]string{"API", "F7K2QZR9WX4TB6MP3JNHY8CV5D"}, "-")
+	prefix := "deploy with "
+	fn, _ := s.fn("findSensitiveSpans")
+	flags, _ := s.flagsValue()
+	v, err := fn(nil, s.vm.ToValue(prefix+key), flags)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hits := 0
+	for _, item := range v.Export().([]any) {
+		m := item.(map[string]any)
+		if m["type"] != "gitleaks" || m["ruleId"] != "octopus-deploy-api-key" {
+			continue
+		}
+		hits++
+		if int(m["start"].(int64)) != len(prefix) || int(m["end"].(int64)) != len(prefix)+len(key) {
+			t.Fatalf("octopus-deploy-api-key span = %v, want [%d,%d)", m, len(prefix), len(prefix)+len(key))
+		}
+	}
+	if hits != 1 {
+		t.Fatalf("octopus-deploy-api-key rule fired %d times, want 1; spans=%v", hits, v.Export())
+	}
+	body := []byte(`{"model":"gpt-test","messages":[{"role":"user","content":"` + prefix + key + `"}]}`)
+	out, err := s.RedactJSONBody(body)
+	if err != nil {
+		t.Fatalf("redact: %v", err)
+	}
+	if strings.Contains(string(out), key) {
+		t.Fatalf("octopus-deploy-api-key survived redaction: %s", out)
+	}
+	if !strings.Contains(string(out), "{{Redact:") {
+		t.Fatalf("no placeholder for octopus-deploy-api-key: %s", out)
+	}
+	restored, err := s.RestoreJSONBody(out)
+	if err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	if !strings.Contains(string(restored), key) {
+		t.Fatalf("octopus-deploy-api-key not restored: %s", restored)
+	}
+}

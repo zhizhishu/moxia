@@ -166,7 +166,7 @@ func callImage(ctx context.Context, loopback http.Handler, caller *http.Request,
 			inner.Header.Add(name, value)
 		}
 	}
-	inner.Header.Set("User-Agent", "octopus-mcp/1.0 "+caller.UserAgent())
+	inner.Header.Set("User-Agent", "moxia-mcp/1.0 "+caller.UserAgent())
 	inner.Header.Set("Content-Type", contentType)
 	recorder := httptest.NewRecorder()
 	loopback.ServeHTTP(recorder, inner)

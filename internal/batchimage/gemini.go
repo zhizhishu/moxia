@@ -591,7 +591,7 @@ func (p *geminiProvider) applyHeaders(req *http.Request, channel ChannelContext)
 // 固定值，不带版本号变量：带变量会让同一份代码在不同构建下指纹抖动，
 // 而稳定的 UA 对排查"到底是不是我们发的"更有用（见 AGENTS.md Shape 铁律：
 // gemini 系只要求稳定一致，不模拟 CLI）。
-const batchImageUserAgent = "octopus-batch-image/1.0"
+const batchImageUserAgent = "moxia-batch-image/1.0"
 
 // joinGeminiURL 拼上游地址，复用本仓的 Gemini 路径归一化。
 //

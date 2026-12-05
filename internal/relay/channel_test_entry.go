@@ -23,7 +23,7 @@ import (
 // suppressRelayLogContextKey 是 gin context 里「本条内部测试请求不写转发日志行」
 // 的键。只服务批量采样（hlwy）：一轮上百格，逐格落行会把日志页刷没；调用方在
 // 整轮结束时自己落一条汇总行。普通渠道测试/检测不压——单条日志正是运营要的观测。
-const suppressRelayLogContextKey = "octopus_internal_test_suppress_log"
+const suppressRelayLogContextKey = "moxia_internal_test_suppress_log"
 
 // MarkSuppressInternalTestRelayLog 标记本条内部测试请求不落转发日志行。
 func MarkSuppressInternalTestRelayLog(c *gin.Context) {
@@ -34,7 +34,7 @@ func MarkSuppressInternalTestRelayLog(c *gin.Context) {
 
 // internalResponseContextKey 是 gin context 里回写最终内部响应的键。
 // 只有测试入口的请求会写——它是进程内调用方取结果的回传通道，不是输入标记。
-const internalResponseContextKey = "octopus_internal_test_response"
+const internalResponseContextKey = "moxia_internal_test_response"
 
 // stashInternalResponse 把最终内部响应回写到 gin context（仅测试入口请求）。
 // handlerImpl 里以 defer 挂在收尾，metrics.Save 之后、返回之前执行，内部发送器
@@ -51,7 +51,7 @@ func stashInternalResponse(c *gin.Context, metrics *RelayMetrics) {
 // clientSafeUpstreamMessage 统一出口打码后的通用文案，管理员看不出上游为什么
 // 拒（如 "API budget exhausted"）。转发主链在收尾时把 auditErrorMessage 口径的
 // 管理端明细写进这个键，仅测试入口请求。客户端出口不受影响。
-const internalErrorContextKey = "octopus_internal_test_error"
+const internalErrorContextKey = "moxia_internal_test_error"
 
 // stashInternalTestError 把管理端失败明细回写到 gin context（仅测试入口请求）。
 // 优先取最后一条失败 attempt 的消息——它走 attemptAuditMessage/auditErrorMessage，

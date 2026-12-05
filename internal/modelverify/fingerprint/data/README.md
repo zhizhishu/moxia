@@ -52,7 +52,7 @@ SOFTWARE.
 ## 如何更新
 
 换参考库时必须三件一起换（`detector.bin`、`suite.json`、`models.json`），并重算 `neighbors.json`
-（`OCTOPUS_REGEN_FP_NEIGHBORS=1 go test ./internal/modelverify/fingerprint -run TestRegenerateNeighbors`）与
+（`MOXIA_REGEN_FP_NEIGHBORS=1 go test ./internal/modelverify/fingerprint -run TestRegenerateNeighbors`）与
 `../testdata/` 黄金数据（用上游 TS 源码重新导出），
 且 `models.json` 的 `built_at` 必须等于 `detector.bin` 里的 `bank_built_at`，
 否则 `Analyze` 会直接报"参考库与检测器不配套"并拒绝出结论——错配的库会让排名
@@ -69,7 +69,7 @@ SOFTWARE.
 
 ```sh
 node internal/modelverify/fingerprint/testdata/generate-reference.mjs /path/to/lm-detector /path/to/evidence /path/to/baseline-octopus
-OCTOPUS_REGEN_FP_NEIGHBORS=1 go test ./internal/modelverify/fingerprint -run TestRegenerateNeighbors
+MOXIA_REGEN_FP_NEIGHBORS=1 go test ./internal/modelverify/fingerprint -run TestRegenerateNeighbors
 go test ./internal/modelverify/fingerprint ./internal/modelverify/behavior
 ```
 

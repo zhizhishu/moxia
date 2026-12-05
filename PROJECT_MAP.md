@@ -72,7 +72,7 @@ Endpoint names below are relative to `web/src/api/endpoints/` (extension omitted
   `redteam-lab-v2`, `user`
 - [redact](web/src/components/modules/redact/index.tsx) (1 files): `channel`, `setting`
 - [risk-audit](web/src/components/modules/risk-audit/index.tsx) (10 files): `apikey`, `channel`, `request-audit`, `setting`
-- [setting](web/src/components/modules/setting/index.tsx) (36 files): `channel`, `fingerprint-profile`, `log`, `setting`, `update`, `user`
+- [setting](web/src/components/modules/setting/index.tsx) (35 files): `channel`, `fingerprint-profile`, `log`, `setting`, `update`, `user`
 - [toolbar](web/src/components/modules/toolbar/index.tsx) (3 files): no direct endpoint imports
 - [usage](web/src/components/modules/usage.tsx) (1 files): `usage-report`, `user`
 - [user](web/src/components/modules/user/index.tsx) (25 files): `access-plan`, `apikey`, `redeem`, `stats`, `user`, `user-limits`
@@ -319,7 +319,7 @@ Imports below are direct handler → admin package edges, not exclusive ownershi
   HTTP adapters: prompt_rule, redteam_lab, redteam_lab_v2
 - [report](internal/admin/report): `breakdown.go`, `overview.go`, `queries.go`, `usage.go`
   HTTP adapters: stats, usage_report
-- [setting](internal/admin/setting): `backup.go`, `fingerprint_profiles.go`, `values.go`
+- [setting](internal/admin/setting): `backup.go`, `fingerprint_profiles.go`, `values.go`, `values_test.go`
   HTTP adapters: fingerprint_profile, setting
 
 ## Shared core / 受保护数据面与基础设施
@@ -333,10 +333,10 @@ Imports below are direct handler → admin package edges, not exclusive ownershi
 - [internal/jobs](internal/jobs) (26 Go files, including tests): explicit lifecycle owner plus audit/probe background workers.
   Subtrees: `circuit_probe/`, `creative_audit/`, `model_audit/`
 - [internal/model](internal/model) (78 Go files, including tests): persisted/domain structures and contracts.
-- [internal/op](internal/op) (247 Go files, including tests): authoritative persistence/cache operations; shared by slices and data plane.
+- [internal/op](internal/op) (248 Go files, including tests): authoritative persistence/cache operations; shared by slices and data plane.
 - [internal/prompt](internal/prompt) (3 Go files, including tests): shared prompt resolution.
 - [internal/redact](internal/redact) (9 Go files, including tests): shared redaction policy/engine.
-- [internal/relay](internal/relay) (413 Go files, including tests): protected forwarding orchestration, balancing, retries and streaming.
+- [internal/relay](internal/relay) (414 Go files, including tests): protected forwarding orchestration, balancing, retries and streaming.
   Subtrees: `balancer/`, `bodycache/`, `errorjudge/`, `intervention/`, `requestaudit/`, `retryafter/`
 - [internal/requestctx](internal/requestctx) (4 Go files, including tests): shared authorization/routing access-plan resolution.
 - [internal/snapshot](internal/snapshot) (7 Go files, including tests): shared cache snapshots and narrow runtime ports.

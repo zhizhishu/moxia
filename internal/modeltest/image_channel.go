@@ -171,7 +171,7 @@ func (r *modelRunner) forwardImageTest(ctx context.Context, channel *dbmodel.Cha
 	c, _ := gin.CreateTestContext(downstream)
 	// URL 里的主机没有意义：ImagesHandler 用渠道的 base_url 拼上游地址，这里只是给
 	// 真链路一个形状正确的下游请求。路径必须与生产路由一致。
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://octopus.internal/v1/images/generations", bytes.NewReader(body))
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://moxia.internal/v1/images/generations", bytes.NewReader(body))
 	if err != nil {
 		return imageTestOutcome{stream: stream, err: fmt.Errorf("build images test request: %w", err)}
 	}
