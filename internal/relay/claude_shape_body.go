@@ -18,7 +18,7 @@ import (
 //	thinking           22/22
 //	context_management 22/22
 //	output_config      22/22
-//	safeguards         10/22 (45.5%) — deliberately NOT synthesised here
+//	safeguards         10/22 (45.5%) — conditional, so filled only when the caller sent none
 //
 // A real CLI always sends them, so a non-CLI caller (pi / DSH / a plain SDK) produced a body
 // that was missing keys the upstream expects from a CLI-shaped client. The values below are the
@@ -50,11 +50,12 @@ func claudeCLIShapeOutputConfig(effort string) json.RawMessage {
 // Never touches:
 //   - a CLI-shaped caller's body (it already sends these; pass-through stays pass-through),
 //   - a value the caller did send (only absent members are filled),
-//   - safeguards / tool_choice / temperature / top_p (the CLI sends the first in only 45.5% of
-//     captures and the others in 0%, so adding them would move away from the real shape, not
-//     toward it),
+//   - tool_choice / temperature / top_p (a real CLI sends those in 0% of captures, so adding them
+//     would move away from the real shape, not toward it),
 //   - any non-Anthropic channel or a channel whose cloak is off,
 //   - a thinking / effort choice the caller made (only the default-effort fill is mirrored).
+//
+// safeguards is filled when the caller sent none; its platform follows this channel's resolved OS.
 //
 // It must also run AFTER prepareClaudePlainClientShape: that path decides whether the caller is a
 // plain client by asking whether its body already carries the CLI members, so filling them earlier
@@ -109,14 +110,14 @@ func (ra *relayAttempt) ensureClaudeCLIShapeTopLevelKeys() {
 		req.TransformOptions.ClaudeContextManagementInjected = true
 	}
 
-	// safeguards: 值取自黄金样本, 只把 platform 换成我们对外宣称的平台; 其余字段(调用方的
-	// cwd/home/permission_mode/git_state 等)是样本默认值, 不是调用方的真实状态 —— 如实记在日志里。
+	// safeguards: 值取自黄金样本, 只有 platform 换成渠道解析后的 OS(与 X-Stainless-OS 同源, 按 Node
+	// process.platform 写法); 其余字段是样本默认值, 不是调用方的真实状态 —— 如实记在日志里。
 	safeguardsDefaulted := false
 	if req.AnthropicExtraTopLevel == nil {
 		req.AnthropicExtraTopLevel = make(map[string]json.RawMessage, 1)
 	}
 	if _, ok := req.AnthropicExtraTopLevel["safeguards"]; !ok {
-		req.AnthropicExtraTopLevel["safeguards"] = claudeCLIShapeSafeguards()
+		req.AnthropicExtraTopLevel["safeguards"] = claudeCLIShapeSafeguards(ra.fingerprint().ClaudeOS())
 		safeguardsDefaulted = true
 	}
 
@@ -158,15 +159,25 @@ func missingClaudeCLIShapeKeys(req *model.InternalLLMRequest) []string {
 // ⚠️ 语义: classifier_context 描述的是**调用方自己的机器与 CLI 配置**(live_cwd / home_dir /
 // permission_mode / git_state / rules ...), oct 拿不到, 所以保留黄金样本默认值。也就是说补出来的
 // 这一段等于替调用方宣称"permission_mode=auto, cwd=/, home=/root, 非 git 仓库"。唯一派生的是
-// platform: 取我们对外宣称的指纹平台(与 X-Stainless-OS 同源), 免得出现"头里说 Windows、
+// platform: 取这条渠道解析后的指纹 OS(与 X-Stainless-OS 同源), 免得出现"头里说 MacOS、
 // safeguards 里说 linux"这种自相矛盾的组合。哪些字段是默认值见补值时打的日志。
-const claudeCLIShapeSafeguardsTemplate = `[{"type":"dangerous_tool_use","classifier_context":{"v":1,"permission_mode":"auto","platform":"__PLATFORM__","live_cwd":"/","home_dir":"/root","rule_roots":{"userSettings":"/root/.claude","projectSettings":"/","localSettings":"/","flagSettings":"/","policySettings":"/","cliArg":"/","command":"/","session":"/","toolsNarrowing":"/","mcpServerPolicy":"/","hostCredential":"/"},"trusted_directories":{"primary":{"path":"/","resolved":["/"]},"additional":[],"network":[],"block_reads_outside_working_directories":false},"rules":{"allow":[],"deny":[],"ask":[]},"auto_mode":{"allow":[],"soft_deny":[],"hard_deny":[],"environment":[]},"artifact_consent_holdback":false,"case_insensitive_paths":false,"restricted":false,"is_remote_mode":false,"classify_all_shell":false,"user_identity":null,"git_state":{"cwd":"/","root":null,"branch":null,"default_branch":null,"status":null,"visibility":{"origin":null,"push_remote":null,"remotes":[],"visibility_cache":[]},"error":"not_a_repo"}}}]`
+const claudeCLIShapeSafeguardsTemplate = `[{"type":"dangerous_tool_use","classifier_context":{"v":1,"permission_mode":"auto","platform":"__PLATFORM__","live_cwd":"/","home_dir":"/root","rule_roots":{"userSettings":"/root/.claude","projectSettings":"/","localSettings":"/","flagSettings":"/","policySettings":"/","cliArg":"/","command":"/","session":"/","toolsNarrowing":"/","mcpServerPolicy":"/","hostCredential":"/"},"trusted_directories":{"primary":{"path":"/","resolved":["/"]},"additional":[],"network":[],"block_reads_outside_working_directories":false},"rules":{"allow":[],"deny":[],"ask":[]},"auto_mode":{"allow":[],"soft_deny":[],"hard_deny":[],"environment":[]},"artifact_consent_holdback":false,"case_insensitive_paths":false,"restricted":false,"is_remote_mode":false,"classify_all_shell":false,"user_identity":null,"git_state":{"cwd":"/","root":null,"branch":null,"default_branch":null,"status":null,"visibility":{"origin":null,"push_remote":null,"remotes":[],"visibility_cache":[]},"error":"not_a_repo"},"classifier_facts":{"bashPrescreenRetry":"true"},"refused_calls":[]}}]`
 
 // claudeCLIShapeSafeguards 返回补给出站的 safeguards: platform 派生, 其余为样本默认值。
-func claudeCLIShapeSafeguards() json.RawMessage {
-	platform := settingString(dbmodel.SettingKeyClaudeHeaderOS, dbmodel.DefaultClaudeHeaderOS)
+// resolvedOS 是渠道解析后的指纹 OS(与 X-Stainless-OS 同源), 按 Node process.platform 写法落进
+// body(MacOS -> darwin, Windows -> win32); 空值回落到实例默认 OS, 默认也空时取 linux。
+func claudeCLIShapeSafeguards(resolvedOS string) json.RawMessage {
+	platform := strings.ToLower(strings.TrimSpace(resolvedOS))
 	if platform == "" {
-		platform = dbmodel.DefaultClaudeHeaderOS
+		platform = strings.ToLower(strings.TrimSpace(dbmodel.DefaultClaudeHeaderOS))
 	}
-	return json.RawMessage(strings.ReplaceAll(claudeCLIShapeSafeguardsTemplate, "__PLATFORM__", strings.ToLower(platform)))
+	switch platform {
+	case "macos", "darwin":
+		platform = "darwin"
+	case "windows", "win32":
+		platform = "win32"
+	case "":
+		platform = "linux"
+	}
+	return json.RawMessage(strings.ReplaceAll(claudeCLIShapeSafeguardsTemplate, "__PLATFORM__", platform))
 }

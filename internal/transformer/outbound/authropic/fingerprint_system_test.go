@@ -157,9 +157,9 @@ func TestClaudeBillingHeaderUsesNamedConstants(t *testing.T) {
 
 // TestClaudeBillingHeaderCapturedSuffix pins the billing cc_version against a HARD-CODED
 // literal (not the two constants re-assembled) so a wrong suffix cannot self-certify: the
-// captured real claude 2.1.301 business request carries cc_version=2.1.301.e44.
+// current claude CLI billing header carries cc_version=2.1.337.ca8.
 func TestClaudeBillingHeaderCapturedSuffix(t *testing.T) {
-	const want = "cc_version=2.1.301.e44;"
+	const want = "cc_version=2.1.337.ca8;"
 	if got := claudeBillingHeaderText(); !strings.Contains(got, want) {
 		t.Fatalf("billing header %q must carry the captured suffix %q", got, want)
 	}

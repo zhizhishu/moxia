@@ -21,6 +21,11 @@ func rawProtocolCodexIdentity(payload map[string]any, clientSessionKey, actualMo
 	if sessionID == "" {
 		sessionID = strings.TrimSpace(clientSessionKey)
 	}
+	// Internal anchors are not client session ids: collapse them with the same
+	// stableCodexUUID("auto-prompt-cache", ...) convention the normal relay path uses.
+	if strings.HasPrefix(sessionID, autoPromptCacheKeyPrefix) || strings.HasPrefix(sessionID, routeSessionKeyHashScope+":") {
+		sessionID = stableCodexUUID("auto-prompt-cache", sessionID)
+	}
 	if sessionID != "" {
 		req.PromptCacheKey = &sessionID
 	}

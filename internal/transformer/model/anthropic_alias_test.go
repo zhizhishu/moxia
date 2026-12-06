@@ -53,19 +53,38 @@ func TestAnthropicRequestWantsOneMillionBetaSurvivesNormalizedModel(t *testing.T
 	}
 }
 
-func TestAnthropicClaudeCodeBetasMirrorCurrentCLIShape(t *testing.T) {
-	plain := AnthropicClaudeCodeBetas(false)
-	oneMillion := AnthropicClaudeCodeBetas(true)
-	for _, beta := range []string{"claude-code-20250219", "context-management-2025-06-27", "effort-2025-11-24"} {
-		if !containsString(plain, beta) || !containsString(oneMillion, beta) {
-			t.Fatalf("expected beta %q in both beta sets, plain=%#v oneMillion=%#v", beta, plain, oneMillion)
-		}
+// TestAnthropicClaudeCodeBetasExactOrder pins the Claude CLI 2.1.337 wire order token
+// by token, not just membership: a reordering is a different request shape. Twelve
+// betas, effort last. The 1M variant is the same list with context-1m-2025-08-07 inserted
+// immediately after context-management-2025-06-27.
+func TestAnthropicClaudeCodeBetasExactOrder(t *testing.T) {
+	wantBase := []string{
+		"claude-code-20250219",
+		"interleaved-thinking-2025-05-14",
+		"context-management-2025-06-27",
+		"thinking-token-count-2026-05-13",
+		"prompt-caching-scope-2026-01-05",
+		"mid-conversation-system-2026-04-07",
+		"per-turn-control-2026-07-01",
+		"mid-conversation-tool-changes-2026-07-01",
+		"inline-tools-2026-09-15",
+		"advisor-tool-2026-03-01",
+		"advanced-tool-use-2025-11-20",
+		"effort-2025-11-24",
 	}
-	if containsString(plain, AnthropicOneMillionBeta) {
-		t.Fatalf("plain beta set should not include %q: %#v", AnthropicOneMillionBeta, plain)
+	if got := AnthropicClaudeCodeBetas(false); !equalStrings(got, wantBase) {
+		t.Fatalf("base beta order mismatch:\n got=%v\nwant=%v", got, wantBase)
 	}
-	if !containsString(oneMillion, AnthropicOneMillionBeta) {
-		t.Fatalf("1m beta set should include %q: %#v", AnthropicOneMillionBeta, oneMillion)
+	wantOneMillion := make([]string, 0, len(wantBase)+1)
+	wantOneMillion = append(wantOneMillion, wantBase[:3]...)
+	wantOneMillion = append(wantOneMillion, AnthropicOneMillionBeta)
+	wantOneMillion = append(wantOneMillion, wantBase[3:]...)
+	got := AnthropicClaudeCodeBetas(true)
+	if !equalStrings(got, wantOneMillion) {
+		t.Fatalf("1M beta order mismatch:\n got=%v\nwant=%v", got, wantOneMillion)
+	}
+	if got[2] != "context-management-2025-06-27" || got[3] != AnthropicOneMillionBeta {
+		t.Fatalf("context-1m must sit immediately after context-management: %v", got)
 	}
 }
 

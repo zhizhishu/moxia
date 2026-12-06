@@ -7,14 +7,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	dbmodel "github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/op"
 	"github.com/zhizhishu/moxia/internal/transformer/inbound"
 	transformermodel "github.com/zhizhishu/moxia/internal/transformer/model"
 	"github.com/zhizhishu/moxia/internal/transformer/outbound"
 	"github.com/zhizhishu/moxia/internal/transformer/outbound/authropic"
-	"github.com/gin-gonic/gin"
-	"github.com/google/uuid"
 )
 
 // TestClaudeFingerprintVersionConsistency guards the single drift the two-place
@@ -675,6 +675,88 @@ func TestRelayCopyHeadersChatShapeGenericKeepsDefaultIdentity(t *testing.T) {
 			}
 			if got := upstreamReq.Header.Get("Originator"); got != "" {
 				t.Fatalf("shape %q must not add a codex Originator, got %q", tc.shape, got)
+			}
+		})
+	}
+}
+
+// TestCodexExcludeHeadersStrippedOffNonCodexCloakPaths covers the Codex 0.174 exclude hints
+// (X-Codex-Exclude / X-Codex-Exclude-Stream-Fields) that copyHeaders forwards: stripped on the
+// Responses->Anthropic, Responses->generic Chat and Responses cloak=never legs asserted here,
+// and carried verbatim on a cloaked Responses leg (the real codex wire).
+func TestCodexExcludeHeadersStrippedOffNonCodexCloakPaths(t *testing.T) {
+	const (
+		excludeValue       = "tools,usage.attribution"
+		excludeStreamValue = "delta.sequence_number,reasoning.added.encrypted_content"
+	)
+
+	cases := []struct {
+		name     string
+		channel  *dbmodel.Channel
+		upstream string
+		keep     bool
+	}{
+		{
+			name:     "responses inbound to anthropic outbound",
+			channel:  &dbmodel.Channel{Type: outbound.OutboundTypeAnthropic},
+			upstream: "https://upstream.example/v1/messages",
+			keep:     false,
+		},
+		{
+			name:     "responses inbound to generic chat outbound",
+			channel:  &dbmodel.Channel{Type: outbound.OutboundTypeOpenAIChat},
+			upstream: "https://upstream.example/v1/chat/completions",
+			keep:     false,
+		},
+		{
+			name:     "responses channel with cloak mode never",
+			channel:  &dbmodel.Channel{Type: outbound.OutboundTypeOpenAIResponse, Cloak: dbmodel.ChannelCloak{Mode: "never"}},
+			upstream: "https://upstream.example/v1/responses",
+			keep:     false,
+		},
+		{
+			name:     "cloaked responses channel keeps the client selection",
+			channel:  &dbmodel.Channel{Type: outbound.OutboundTypeOpenAIResponse},
+			upstream: "https://upstream.example/v1/responses",
+			keep:     true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			gin.SetMode(gin.TestMode)
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+			// The codex downstream's own exclude selection, forwarded by copyHeaders.
+			c.Request.Header.Set("X-Codex-Exclude", excludeValue)
+			c.Request.Header.Set("X-Codex-Exclude-Stream-Fields", excludeStreamValue)
+
+			upstreamReq := httptest.NewRequest(http.MethodPost, tc.upstream, nil)
+			ra := &relayAttempt{
+				relayRequest: &relayRequest{
+					c:               c,
+					inboundType:     inbound.InboundTypeOpenAIResponse,
+					internalRequest: &transformermodel.InternalLLMRequest{Model: "gpt-5.6-sol"},
+				},
+				channel: tc.channel,
+			}
+
+			ra.copyHeaders(upstreamReq)
+
+			if tc.keep {
+				if got := upstreamReq.Header.Get("X-Codex-Exclude"); got != excludeValue {
+					t.Fatalf("X-Codex-Exclude = %q, want %q", got, excludeValue)
+				}
+				if got := upstreamReq.Header.Get("X-Codex-Exclude-Stream-Fields"); got != excludeStreamValue {
+					t.Fatalf("X-Codex-Exclude-Stream-Fields = %q, want %q", got, excludeStreamValue)
+				}
+				return
+			}
+			// Absent, not present-with-an-empty-value: the canonical map key itself must be gone.
+			for _, name := range []string{"X-Codex-Exclude", "X-Codex-Exclude-Stream-Fields"} {
+				if _, ok := upstreamReq.Header[http.CanonicalHeaderKey(name)]; ok {
+					t.Fatalf("%s must be absent from the outbound, found %v", name, upstreamReq.Header.Values(name))
+				}
 			}
 		})
 	}

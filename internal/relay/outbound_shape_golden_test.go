@@ -30,7 +30,7 @@ const (
 	outboundGoldenClaudeUA   = "claude-cli/2.1.296 (external, cli)"
 	outboundGoldenCodexUA    = "codex_cli_rs/0.163.0 (Ubuntu 24.04; x86_64)"
 	outboundGoldenMetadata   = `{"x-codex-installation-id":"fixed-installation","x-codex-window-id":"11111111-2222-4333-8444-555555555555:0","x-codex-turn-metadata":"{\"turn_id\":\"fixed-turn\",\"session_id\":\"11111111-2222-4333-8444-555555555555\",\"timestamp\":1700000000000}"}`
-	outboundGoldenClaudeBeta = "claude-code-20250219,interleaved-thinking-2025-05-14,thinking-token-count-2026-05-13,context-management-2025-06-27,prompt-caching-scope-2026-01-05,mid-conversation-system-2026-04-07,per-turn-control-2026-07-01,mid-conversation-tool-changes-2026-07-01,inline-tools-2026-09-15,advisor-tool-2026-03-01,effort-2025-11-24"
+	outboundGoldenClaudeBeta = "claude-code-20250219,interleaved-thinking-2025-05-14,context-management-2025-06-27,thinking-token-count-2026-05-13,prompt-caching-scope-2026-01-05,mid-conversation-system-2026-04-07,per-turn-control-2026-07-01,mid-conversation-tool-changes-2026-07-01,inline-tools-2026-09-15,advisor-tool-2026-03-01,advanced-tool-use-2025-11-20,effort-2025-11-24"
 )
 
 // Serial by design: DB/settings/profile caches are process-wide. These fixtures

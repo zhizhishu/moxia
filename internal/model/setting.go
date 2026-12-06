@@ -400,45 +400,29 @@ func NormalizeRouteModeOverride(value string) string {
 }
 
 const (
-	// DefaultCodexHeaderUserAgent: a clean, self-consistent codex_cli_rs identity on a Linux
-	// box. Packet-verified 2026-07-10 against real codex 0.144.1 on /backend-api/codex/responses:
-	// a genuine codex_cli_rs client carries codex_cli_rs in BOTH the leading token and the
-	// trailing (codex_cli_rs; <ver>) — the asymmetric (codex_exec) trailing produced by forcing
-	// CODEX_INTERNAL_ORIGINATOR_OVERRIDE is a "ran exec + overrode originator" tell, not this.
-	// The version advanced 0.142.5 -> 0.144.1 -> 0.145.0 -> 0.156.1; the header set/order was
-	// otherwise unchanged. 0.156.1 matches the current codex CLI release (0.156.x, packet-verified
-	// 2026-09-24 on the relay: originator codex_cli_rs, UA codex_cli_rs/0.156.1) and stays within
-	// the codex_cli_rs family + above the sub2api-observed upstream floor 0.144.0.
-	// 2026-10-10 大领导实测对照(真 Codex CLI 抓包): 线上身份是 **codex_exec/0.161.0** —— 注意这与
-	// 上面那个提醒并不矛盾: 那次警告针对的是"改了尾串、留着头串"的**不对称**组合(exec+override),
-	// 而真抓包是 **对称的 codex_exec 家族**(头串与尾串都是 codex_exec, 版本都是 0.161.0), 与
-	// LegacyDefaultCodexHeaderUserAgent0133 同族、只是版本更新。版本 0.161.0 也在 sub2api 观测到的
-	// 上游下限 0.144.0 之上。
-	// ⚠️ 平台段(Ubuntu 24.04.1; x86_64)沿用改前的值: 抓包只给了 产品/版本 这两个 token, 平台段
-	// 没有实测依据 ⇒ 不臆造, 待抓到完整 UA 再对齐。
-	//
-	// 2026-10-17 (大领导定, 覆盖上面的 0.161.0): 默认身份回到 **codex_cli_rs 家族**, 版本 0.163.0。
-	// 理由: 绝大多数 sub2api / new-api 系上游**只认 rs**, 拒非配套 CLI (用户定, 2026-08-03);
-	// 出站 Originator 现在由 UA 首段派生 (见 relay codexIdentityPair), 所以这里的首段就是上游
-	// 与之配对的 token —— 写成 codex_exec 会把整套身份拉成 exec。改默认值必须同时补
-	// LegacyDefaultCodexHeaderUserAgentCliRs0156 收敛项, 否则已装实例永远停在旧值。
 	// DefaultCodexCLIVersion / DefaultCodexOriginator are the single source of the default codex
 	// identity; DefaultCodexHeaderUserAgent and the built-in fingerprint presets are composed from
 	// them, so a version bump cannot leave a preset on another family or version.
-	DefaultCodexCLIVersion = "0.163.0"
+	//
+	// 默认身份是 codex_cli_rs 家族, 版本 0.174.0: 绝大多数 sub2api / new-api 系上游只认 rs, 拒非配套
+	// CLI (用户定 2026-08-03); 真 CLI 的 UA 头串与尾串同时是 (codex_cli_rs; <ver>) —— 不对称的组合
+	// (exec 头 + rs 尾, 或 exec + CODEX_INTERNAL_ORIGINATOR_OVERRIDE) 本身就是"改过身份"的破绽,
+	// 出站 Originator 也由 UA 首段派生 (relay codexIdentityPair)。改版本必须同时在
+	// op.settingLegacyDefaultUpgrades 补一条 Legacy... 收敛项, 否则已装实例永远停在旧值。
+	// ⚠️ 平台段 (Ubuntu 24.04.1; x86_64) 沿用无实测依据的旧值: 抓包只给了产品/版本两个 token,
+	// 不臆造, 待抓到完整 UA 再对齐。
+	DefaultCodexCLIVersion = "0.174.0"
 	DefaultCodexOriginator = "codex_cli_rs"
 
 	// Byte-identical to the previous literal; composed so the pair can never drift.
 	DefaultCodexHeaderUserAgent = DefaultCodexOriginator + "/" + DefaultCodexCLIVersion + " (Ubuntu 24.04.1; x86_64) unknown (" + DefaultCodexOriginator + "; " + DefaultCodexCLIVersion + ")"
 
-	// DefaultClaudeCLIVersion is the named Claude Code CLI version used to build the
-	// user-agent below. The Anthropic outbound billing-header cc_version carries the
-	// same version (authropic.ClaudeCLIVersion); TestClaudeFingerprintVersionConsistency
-	// asserts the two never drift apart. 2.1.301 is the captured business (/v1/messages)
-	// handshake the claude TLS face (internal/client/tls_faces.go) is transcribed from,
-	// billing cc_version 2.1.301.e44; package 0.128.0 and runtime v26.3.0 unchanged.
-	// The 2.1.296 default converges via LegacyDefaultClaudeHeaderUserAgent21296.
-	DefaultClaudeCLIVersion = "2.1.301"
+	// DefaultClaudeCLIVersion is the named Claude Code CLI version used to build the user-agent
+	// below. The outbound billing cc_version names the same version (authropic.ClaudeCLIVersion,
+	// suffix ca8), and TestClaudeFingerprintVersionConsistency pins the two so a bump can never
+	// land in only one place. The Stainless package version is 0.128.0 and the node runtime
+	// v26.12.1; the 2.1.301 default converges via LegacyDefaultClaudeHeaderUserAgent21301.
+	DefaultClaudeCLIVersion = "2.1.337"
 
 	// DefaultClaudeHeaderUserAgent is the locally packet-verified Claude Code CLI
 	// user-agent (claude-cli/<DefaultClaudeCLIVersion>).
@@ -503,159 +487,114 @@ const (
 	// old unbounded behaviour set it to 0, or set a per-group TotalTimeOut.
 	DefaultRelayRequestTotalTimeoutSeconds = "600"
 
-	// LegacyDefaultCodexHeaderUserAgent0133 was briefly shipped as the Codex
-	// header default. Treat it as a product default, not as an administrator's
-	// custom value, so upgraded deployments converge to the locally verified
-	// Codex CLI fingerprint without requiring a manual settings edit.
+	// LegacyDefaultCodexHeaderUserAgent0133 was briefly shipped as the Codex header default;
+	// treat it as a product default so upgraded deployments converge to the current fingerprint.
 	LegacyDefaultCodexHeaderUserAgent0133 = "codex_exec/0.133.0 (Windows 10.0.26200; x86_64) unknown (codex_exec; 0.133.0)"
 
-	// LegacyDefaultClaudeHeaderUserAgent2168 was the previous Claude header default
-	// (claude-cli/2.1.168). Treat it as a product default, not an admin custom value,
-	// so upgraded deployments converge to the current fingerprint without a manual edit.
+	// LegacyDefaultClaudeHeaderUserAgent2168 (2.1.168) and 2126 (2.1.126, the claude-vscode
+	// agent-sdk build) were earlier Claude header defaults; both are product defaults, so
+	// upgraded deployments converge to the current UA via op.settingLegacyDefaultUpgrades.
 	LegacyDefaultClaudeHeaderUserAgent2168 = "claude-cli/2.1.168 (external, sdk-cli)"
-
-	// LegacyDefaultClaudeHeaderUserAgent2126 was an even older Claude header default
-	// (claude-cli/2.1.126, the claude-vscode agent-sdk build). Treat it as a product
-	// default so upgraded deployments converge to DefaultClaudeHeaderUserAgent via the DB
-	// legacy-upgrade map (single authority), not only via a read-time patch.
 	LegacyDefaultClaudeHeaderUserAgent2126 = "claude-cli/2.1.126 (external, claude-vscode, agent-sdk/0.2.126)"
 
-	// LegacyDefaultClaudeHeaderUserAgent2178 was the previous Claude header default
-	// (claude-cli/2.1.178). 2.1.198 superseded it (it dropped the billing cch field and
-	// the advisor-tool/structured-outputs betas); converge upgraded deployments to the
-	// current UA via the DB legacy-upgrade map.
-	LegacyDefaultClaudeHeaderUserAgent2178 = "claude-cli/2.1.178 (external, sdk-cli)"
-
-	// LegacyDefaultClaudeHeaderUserAgent2198 was the previous Claude header default
-	// (claude-cli/2.1.198). 2.1.212 superseded it; converge upgraded deployments to the
-	// current UA via op.settingLegacyDefaultUpgrades so the seeded value never lags.
-	LegacyDefaultClaudeHeaderUserAgent2198 = "claude-cli/2.1.198 (external, sdk-cli)"
-
-	// LegacyDefaultClaudeHeaderUserAgent21212 was the previous Claude header default
-	// (claude-cli/2.1.212). 2.1.281 superseded it (packet-verified 2026-09-24); converge
-	// upgraded deployments to the current UA via op.settingLegacyDefaultUpgrades.
+	// LegacyDefaultClaudeHeaderUserAgent2178 (2.1.178; 2.1.198 dropped its billing cch field and
+	// the advisor-tool/structured-outputs betas), 2198 (2.1.198) and 21212 (2.1.212) are earlier
+	// Claude header defaults, registered as product defaults so upgraded deployments converge.
+	LegacyDefaultClaudeHeaderUserAgent2178  = "claude-cli/2.1.178 (external, sdk-cli)"
+	LegacyDefaultClaudeHeaderUserAgent2198  = "claude-cli/2.1.198 (external, sdk-cli)"
 	LegacyDefaultClaudeHeaderUserAgent21212 = "claude-cli/2.1.212 (external, sdk-cli)"
 
-	// DefaultClaudeHeaderPackageVersion is the current X-Stainless-Package-Version
-	// default (the value seeded into SettingKeyClaudeHeaderPackage). 2.1.294 reports
-	// 0.128.0 on the wire (packet-verified 2026-10-10); 2.1.281 reported 0.112.1,
-	// and 2.1.198/2.1.212 reported 0.94.0. 2.1.296 still reports 0.128.0
-	// (packet-verified 2026-10-14), so the default stays.
+	// DefaultClaudeHeaderPackageVersion is the current X-Stainless-Package-Version default
+	// (seeded into SettingKeyClaudeHeaderPackage). 2.1.294/2.1.296 report 0.128.0 on the wire
+	// (packet-verified 2026-10-10/2026-10-14); 2.1.281 reported 0.112.1, 2.1.198/2.1.212 0.94.0.
+	// The 2.1.337 UA keeps the same package version.
 	DefaultClaudeHeaderPackageVersion = "0.128.0"
 
-	// LegacyDefaultClaudeHeaderUserAgent21281 was the previous Claude header default
-	// (claude-cli/2.1.281). 2.1.294 superseded it (packet-verified 2026-10-10);
-	// converge upgraded deployments to the current UA via op.settingLegacyDefaultUpgrades
-	// so existing installs do not keep emitting the stale 2.1.281 fingerprint.
+	// LegacyDefaultClaudeHeaderUserAgent21281 (2.1.281), 21294 (2.1.294) and 21296 (2.1.296) are
+	// earlier Claude header defaults; all are product defaults so upgraded deployments converge.
 	LegacyDefaultClaudeHeaderUserAgent21281 = "claude-cli/2.1.281 (external, sdk-cli)"
-
-	// LegacyDefaultClaudeHeaderUserAgent21294 was the previous Claude header default
-	// (claude-cli/2.1.294). 2.1.296 superseded it (packet-verified 2026-10-14);
-	// converge upgraded deployments to the current UA via op.settingLegacyDefaultUpgrades
-	// so existing installs do not keep emitting the stale 2.1.294 fingerprint.
 	LegacyDefaultClaudeHeaderUserAgent21294 = "claude-cli/2.1.294 (external, sdk-cli)"
-
-	// LegacyDefaultClaudeHeaderUserAgent21296 was the previous Claude header default
-	// (claude-cli/2.1.296). 2.1.301 superseded it; converge upgraded deployments to the
-	// current DefaultClaudeHeaderUserAgent via op.settingLegacyDefaultUpgrades so existing
-	// installs do not keep emitting the stale 2.1.296 fingerprint.
 	LegacyDefaultClaudeHeaderUserAgent21296 = "claude-cli/2.1.296 (external, sdk-cli)"
 
-	// LegacyDefaultClaudeHeaderPackage01121 was the X-Stainless-Package-Version paired
-	// with the 2.1.281 UA (0.112.1); migrate it to DefaultClaudeHeaderPackageVersion.
+	// LegacyDefaultClaudeHeaderUserAgent21301 was the previous Claude header default
+	// (claude-cli/2.1.301). 2.1.337 superseded it; the DB legacy-upgrade map rewrites an exact
+	// match only, so an admin-edited UA (even one built on this prefix) is preserved.
+	LegacyDefaultClaudeHeaderUserAgent21301 = "claude-cli/2.1.301 (external, sdk-cli)"
+
+	// LegacyDefaultClaudeHeaderPackage01121 (0.112.1), 0940 (0.94.0) and 0810 (0.81.0) were the
+	// X-Stainless-Package-Version paired with the 2.1.281 / 2.1.198·2.1.212 / 2.1.126 UAs above.
 	LegacyDefaultClaudeHeaderPackage01121 = "0.112.1"
+	LegacyDefaultClaudeHeaderPackage0940  = "0.94.0"
+	LegacyDefaultClaudeHeaderPackage0810  = "0.81.0"
 
-	// LegacyDefaultClaudeHeaderPackage0940 was the X-Stainless-Package-Version paired with
-	// the 2.1.198/2.1.212 UAs (0.94.0); migrate it to DefaultClaudeHeaderPackageVersion.
-	LegacyDefaultClaudeHeaderPackage0940 = "0.94.0"
+	// DefaultClaudeHeaderRuntimeVersion is the current X-Stainless-Runtime-Version default — the
+	// bundled node runtime the claude-cli 2.1.337 reports on the wire.
+	DefaultClaudeHeaderRuntimeVersion = "v26.12.1"
 
-	// DefaultClaudeHeaderRuntimeVersion is the current X-Stainless-Runtime-Version default
-	// — the bundled node runtime a genuine claude-cli/2.1.198 reports on the wire.
-	DefaultClaudeHeaderRuntimeVersion = "v26.3.0"
+	// LegacyDefaultClaudeHeaderRuntimeV2630 was the X-Stainless-Runtime-Version paired with the
+	// 2.1.198…2.1.301 UAs (node v26.3.0); migrate it to DefaultClaudeHeaderRuntimeVersion.
+	LegacyDefaultClaudeHeaderRuntimeV2630 = "v26.3.0"
 
-	// LegacyDefaultClaudeHeaderRuntimeV2430 was the X-Stainless-Runtime-Version paired with
-	// the 2.1.178 UA (node v24.3.0). 2.1.198 bundles node v26.3.0; converge upgraded
-	// deployments so the runtime version does not drift apart from the UA.
+	// LegacyDefaultClaudeHeaderRuntimeV2430 was the X-Stainless-Runtime-Version paired with the
+	// 2.1.178 UA (node v24.3.0); the runtime must not drift apart from the UA.
 	LegacyDefaultClaudeHeaderRuntimeV2430 = "v24.3.0"
 
-	// LegacyDefaultClaudeHeaderPackage0810 was the X-Stainless-Package-Version paired
-	// with the 2.1.126 UA above; migrate it to DefaultClaudeHeaderPackageVersion.
-	LegacyDefaultClaudeHeaderPackage0810 = "0.81.0"
-
-	// DefaultClaudeHeaderOS is the X-Stainless-OS default (seeded into
-	// SettingKeyClaudeHeaderOS). Flipped Windows->Linux so the global-default machine is a
-	// coherent Linux box — matching the codex default (codex_cli_rs on Ubuntu) and the two
-	// built-in Linux real-machine profiles, so a channel with no pinned profile no longer
-	// presents a lone Windows fingerprint. The X-Stainless-OS value is not part of the
-	// header set/order an upstream shape-checks, and Linux claude-cli is already proven on
-	// the relay via the Linux profiles.
+	// DefaultClaudeHeaderOS is the X-Stainless-OS default (seeded into SettingKeyClaudeHeaderOS).
+	// Flipped Windows->Linux so the global-default machine is a coherent Linux box matching the
+	// codex default (codex_cli_rs on Ubuntu) and the built-in Linux presets; X-Stainless-OS is not
+	// part of the header set/order an upstream shape-checks, and Linux claude-cli is already
+	// proven on the relay.
 	DefaultClaudeHeaderOS = "Linux"
 
-	// LegacyDefaultClaudeHeaderOSWindows was the previous X-Stainless-OS seed default.
-	// Deployments still holding the exact old seed value converge to DefaultClaudeHeaderOS
-	// via the DB at startup. Because "Windows" doubles as a value an admin could pick on
-	// purpose, this only auto-flips the untouched seed; any OTHER stored value (a custom
-	// edit) is preserved. If an admin re-selects Windows in the editor it will re-flip on
-	// next restart — remove this entry to make Windows sticky again.
+	// LegacyDefaultClaudeHeaderOSWindows was the previous X-Stainless-OS seed default. Only the
+	// EXACT old seed converges to DefaultClaudeHeaderOS at startup; because "Windows" doubles as
+	// a deliberate admin choice, any OTHER stored value is preserved (a value re-selected in the
+	// editor flips again on the next restart — remove this entry to make Windows sticky).
 	LegacyDefaultClaudeHeaderOSWindows = "Windows"
 
-	// LegacyDefaultCodexHeaderUserAgentCliRs0114 was an early Codex header default
-	// (codex_cli_rs/0.114.0 on macOS) shipped before the locally packet-verified
-	// codex_exec Windows fingerprint. Deployments seeded with it stayed pinned to the
-	// stale macOS UA across image updates because it was never on the upgrade list;
-	// treat it as a product default so it converges to DefaultCodexHeaderUserAgent.
+	// LegacyDefaultCodexHeaderUserAgentCliRs0114 was an early codex_cli_rs default (0.114.0 on
+	// macOS), shipped before the codex_exec Windows fingerprint; a product default like the rest.
 	LegacyDefaultCodexHeaderUserAgentCliRs0114 = "codex_cli_rs/0.114.0 (Mac OS 14.2.0; x86_64) vscode/1.111.0"
 
-	// LegacyDefaultCodexHeaderUserAgent0132 was the previous Codex header default
-	// (codex_exec/0.132.0 on Windows). 0.142.5 superseded it; converge upgraded deployments.
+	// LegacyDefaultCodexHeaderUserAgent0132 was the previous codex_exec default (0.132.0 on Windows).
 	LegacyDefaultCodexHeaderUserAgent0132 = "codex_exec/0.132.0 (Windows 10.0.26200; x86_64) unknown (codex_exec; 0.132.0)"
 
-	// LegacyDefaultCodexHeaderUserAgentExec0142Win was the Codex header default before the
-	// switch to the interactive codex_cli_rs identity (codex_exec/0.142.5 on Windows). Treat
-	// it as a product default so upgraded deployments converge to the current codex_cli_rs
-	// default instead of staying pinned to the headless codex_exec UA.
+	// LegacyDefaultCodexHeaderUserAgentExec0142Win was the codex_exec/0.142.5 default on Windows,
+	// the last one before the switch to the interactive codex_cli_rs identity.
 	LegacyDefaultCodexHeaderUserAgentExec0142Win = "codex_exec/0.142.5 (Windows 10.0.26200; x86_64) unknown (codex_exec; 0.142.5)"
 
-	// LegacyDefaultCodexHeaderUserAgentCliRs0144 was the previous codex_cli_rs default
-	// (0.144.1). 0.145.0 superseded it; converge upgraded deployments via the DB map.
+	// LegacyDefaultCodexHeaderUserAgentCliRs0144 (0.144.1) and 0145 (0.145.0) were earlier
+	// codex_cli_rs defaults.
 	LegacyDefaultCodexHeaderUserAgentCliRs0144 = "codex_cli_rs/0.144.1 (Ubuntu 24.04.1; x86_64) unknown (codex_cli_rs; 0.144.1)"
-
-	// LegacyDefaultCodexHeaderUserAgentCliRs0145 was the previous codex_cli_rs default
-	// (0.145.0). 0.156.1 superseded it (packet-verified 2026-09-24 on the relay); converge
-	// upgraded deployments via the DB map.
 	LegacyDefaultCodexHeaderUserAgentCliRs0145 = "codex_cli_rs/0.145.0 (Ubuntu 24.04.1; x86_64) unknown (codex_cli_rs; 0.145.0)"
 
-	// LegacyDefaultCodexHeaderUserAgentCliRs0156 was the codex_cli_rs default shipped by
-	// 8b1ec23 ("shape: match claude 2.1.281 / codex 0.156.1 golden wire shape") and then
-	// replaced by codex_exec/0.161.0 in f9ef88f — which added no convergence entry, so every
-	// deployment seeded in between stayed pinned to 0.156.1 forever. Restored here so those
-	// installs finally converge to the current default; the value must stay byte-identical to
-	// what was shipped or the lookup misses again.
+	// LegacyDefaultCodexHeaderUserAgentCliRs0156 (0.156.1, shipped by 8b1ec23) was replaced by
+	// codex_exec/0.161.0 in f9ef88f WITHOUT a convergence entry, which pinned every deployment
+	// seeded in between; the value must stay byte-identical to what was shipped or the lookup misses.
 	LegacyDefaultCodexHeaderUserAgentCliRs0156 = "codex_cli_rs/0.156.1 (Ubuntu 24.04.1; x86_64) unknown (codex_cli_rs; 0.156.1)"
 
-	// LegacyDefaultCodexHeaderUserAgentExec0161 was the interim codex_exec default
-	// (f9ef88f, 0.161.0) that superseded 0.156.1. It was briefly the product default, so
-	// deployments created or reset during that window carry it and must converge too —
-	// otherwise flipping the default back to the rs family would strand them on exec, which
-	// is exactly the split identity the current default exists to prevent.
+	// LegacyDefaultCodexHeaderUserAgentCliRs0163 was the previous codex_cli_rs default (0.163.0).
+	// 0.174.0 superseded it; converge upgraded deployments via op.settingLegacyDefaultUpgrades.
+	LegacyDefaultCodexHeaderUserAgentCliRs0163 = "codex_cli_rs/0.163.0 (Ubuntu 24.04.1; x86_64) unknown (codex_cli_rs; 0.163.0)"
+
+	// LegacyDefaultCodexHeaderUserAgentExec0161 was the interim codex_exec default (f9ef88f,
+	// 0.161.0) that superseded 0.156.1; deployments from that window must converge too instead of
+	// being stranded on the split exec identity the current default exists to prevent.
 	LegacyDefaultCodexHeaderUserAgentExec0161 = "codex_exec/0.161.0 (Ubuntu 24.04.1; x86_64) unknown (codex_exec; 0.161.0)"
 
-	// LegacyDefaultCodexHeaderUserAgentCliRs0142 was the codex_cli_rs default before the
-	// 0.144.1 version bump (2026-07-10). Kept so already-seeded deployments converge to the
-	// current default on restart via op.settingLegacyDefaultUpgrades.
+	// LegacyDefaultCodexHeaderUserAgentCliRs0142 was the codex_cli_rs default before the 0.144.1
+	// bump (2026-07-10); kept so already-seeded deployments converge on restart.
 	LegacyDefaultCodexHeaderUserAgentCliRs0142 = "codex_cli_rs/0.142.5 (Ubuntu 24.04.1; x86_64) unknown (codex_cli_rs; 0.142.5)"
 
-	// DefaultCodexHeaderBetaFeatures is the current Codex beta-feature header value
-	// (codex_exec 0.142.5, packet-verified on the wire).
+	// DefaultCodexHeaderBetaFeatures is the current Codex beta-feature header value.
 	DefaultCodexHeaderBetaFeatures = "remote_compaction_v2"
 
-	// LegacyDefaultCodexHeaderBetaFeaturesMultiAgent was the Codex beta-feature
-	// default paired with the early macOS UA above; migrate it to the current value.
+	// LegacyDefaultCodexHeaderBetaFeaturesMultiAgent was the beta default paired with the early
+	// macOS UA above.
 	LegacyDefaultCodexHeaderBetaFeaturesMultiAgent = "multi_agent"
 
-	// LegacyDefaultCodexHeaderBetaFeaturesTerminalResizeReflow was the Codex beta-feature
-	// default paired with the codex_exec 0.132.0 UA; 0.142.5 replaced it with
-	// remote_compaction_v2. Converge upgraded deployments to the current value.
+	// LegacyDefaultCodexHeaderBetaFeaturesTerminalResizeReflow was the beta default paired with
+	// the codex_exec 0.132.0 UA; 0.142.5 replaced it with remote_compaction_v2.
 	LegacyDefaultCodexHeaderBetaFeaturesTerminalResizeReflow = "terminal_resize_reflow"
 )
 
@@ -729,7 +668,7 @@ func DefaultSettings() []Setting {
 		{Key: SettingKeyInterventionKeepaliveDelaySeconds, Value: "2"},                                  // 默认2=hold期间2秒后即向下游注入SSE心跳: hold轮次寿命受backoff封顶15s约束,20s首字delay在轮内永远死胎; 0=关闭
 		{Key: SettingKeyRelayInterventionEnabled, Value: "true"},                                        // 默认开: 流式请求在普通渠道/回退用尽后自动救援; 关=普通渠道立刻回错(无熔断渠道仍可按预算自救)
 		{Key: SettingKeyRelayClaudeCLIShapeKeys, Value: "true"},                                         // 默认开: 非 CLI 调用方经 Anthropic 渠道出站补齐真 CLI 必发的 thinking/context_management/output_config(值取 22/22 黄金样本); 关=完全按调用方原样发
-		{Key: SettingKeyRelayCodexTextVerbosity, Value: "true"},                                         // 默认开: 走 Codex /v1/responses 形状且调用方没发顶层 text 时, 补黄金样本的 {"verbosity":"low"}; 关=不补                                          // 默认开: 非 CLI 调用方经 Anthropic 渠道出站补齐真 CLI 必发的 thinking/context_management/output_config(值取 22/22 黄金样本); 关=完全按调用方原样发
+		{Key: SettingKeyRelayCodexTextVerbosity, Value: "true"},                                         // 默认开: 走 Codex /v1/responses 形状且调用方没发顶层 text 时, 补黄金样本的 {"verbosity":"low"}; 关=不补
 		{Key: SettingKeyRelayInterventionTimeoutSec, Value: "1800"},                                     // 人工接管等待上限(秒); 自动救援总计已封顶300s, 此值仅可再收紧(<300), 超时后原错误照常返回客户端
 		{Key: SettingKeyRelayNoBreakerRetryBudgetSec, Value: "300"},                                     // 无熔断渠道自动猛打预算(秒): 按画布既定顺序反复重试; 最大300(自动救援总计上限), 0=关闭
 		{Key: SettingKeyRelayContentPolicyKeywords, Value: ""},                                          // 额外内容风控关键词(逗号分隔); 内置 cyber_policy/content_policy_violation/content_policy/safety_policy

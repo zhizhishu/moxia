@@ -170,12 +170,10 @@ func (ra *relayAttempt) applyHeaderDefaults(req *http.Request) {
 
 func applyChannelWireHeaderDefaults(req *http.Request, options ChannelWireHeaderOptions) {
 	channel := options.Channel
-	// Only on the codex (Responses inbound) -> claude (Anthropic outbound) path, strip the
-	// codex / OpenAI-Responses-specific client headers a codex downstream forwarded through
-	// copyHeaders. A genuine claude-cli never emits these, so carrying them upstream dresses
-	// one request as BOTH claude-cli and codex — a contradictory fingerprint. Gated on the
-	// codex inbound so a non-codex client's own header (notably the generic "Originator") is
-	// never removed from a chat->claude / claude->claude request.
+	// Codex (Responses) inbound -> Anthropic outbound: strip the codex client headers copyHeaders
+	// forwarded, so the request is not dressed as BOTH claude-cli and codex. Gated on the codex
+	// inbound, so a non-codex client's own header (notably the generic "Originator") survives on
+	// chat->claude / claude->claude.
 	if channel.Type == outbound.OutboundTypeAnthropic && options.InboundType == inbound.InboundTypeOpenAIResponse {
 		stripCodexClientHeaders(req.Header)
 	}
@@ -405,16 +403,16 @@ func genericUAForChannel(channel *dbmodel.Channel) string {
 	return dbmodel.DefaultGenericUA
 }
 
-// stripCodexClientHeaders removes the codex / OpenAI-Responses-specific request headers a
-// codex CLI downstream sends. They are not hop-by-hop, so copyHeaders forwards them; on an
-// Anthropic outbound they must be deleted because a genuine claude-cli never emits them.
-// Additive to shouldForwardClientHeader, which already drops the session/trace variants.
+// stripCodexClientHeaders removes the codex client headers a codex CLI downstream forwards
+// (incl. the Codex 0.174 X-Codex-Exclude* hints), so no non-codex / cloak-off outbound carries codex bytes.
 func stripCodexClientHeaders(header http.Header) {
 	header.Del("Originator")
 	header.Del("Thread-Id")
 	header.Del("X-Codex-Beta-Features")
 	header.Del("X-Codex-Turn-Metadata")
 	header.Del("X-Codex-Window-Id")
+	header.Del("X-Codex-Exclude")
+	header.Del("X-Codex-Exclude-Stream-Fields")
 	header.Del("X-Openai-Internal-Codex-Responses-Lite")
 }
 

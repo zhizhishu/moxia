@@ -53,15 +53,16 @@ func TestClientBetaPreservedRegardlessOfModel(t *testing.T) {
 }
 
 // A genuine claude-cli FLAGSHIP request (opus/fable) with 1M wanted must have
-// context-1m inserted into its preserved beta at slot 2 (immediately after
-// claude-code) so it clears the relay's 1M gate while matching a real 1M-enabled
-// CLI. Haiku (the reduced model) is left verbatim with no context-1m.
+// context-1m inserted into its preserved beta immediately after
+// context-management-2025-06-27 (the canonical slot) so it clears the relay's 1M gate
+// without moving any other client token. Haiku (the reduced model) is left verbatim
+// with no context-1m.
 func TestClientBetaFlagshipGetsOneMillionHaikuDoesNot(t *testing.T) {
 	opusClient := []string{
 		"claude-code-20250219",
 		"interleaved-thinking-2025-05-14",
-		"thinking-token-count-2026-05-13",
 		"context-management-2025-06-27",
+		"thinking-token-count-2026-05-13",
 		"prompt-caching-scope-2026-01-05",
 		"mid-conversation-system-2026-04-07",
 		"advisor-tool-2026-03-01",
@@ -69,10 +70,10 @@ func TestClientBetaFlagshipGetsOneMillionHaikuDoesNot(t *testing.T) {
 	}
 	wantOpus := []string{
 		"claude-code-20250219",
-		AnthropicOneMillionBeta,
 		"interleaved-thinking-2025-05-14",
-		"thinking-token-count-2026-05-13",
 		"context-management-2025-06-27",
+		AnthropicOneMillionBeta,
+		"thinking-token-count-2026-05-13",
 		"prompt-caching-scope-2026-01-05",
 		"mid-conversation-system-2026-04-07",
 		"advisor-tool-2026-03-01",
@@ -107,6 +108,71 @@ func TestSynthesizedHaikuNeverGetsOneMillion(t *testing.T) {
 			if !reflect.DeepEqual(got, anthropicClaudeCodeHaikuBetas) {
 				t.Fatalf("%s existing=%v: haiku synthesis must be the plain haiku set:\n got=%v\nwant=%v", model, existing, got, anthropicClaudeCodeHaikuBetas)
 			}
+		}
+	}
+}
+
+// A genuine downstream CLI beta must survive a 1M-enabled flagship request with its
+// token set and order intact: exactly ONE context-1m is inserted after
+// context-management-2025-06-27, every other token keeps its position (including the
+// OAuth token, which the captured request carries right after claude-code-20250219), and
+// nothing is dropped. An already-present context-1m keeps the client's own slot — no
+// duplicate, no move.
+func TestClientBetaOneMillionInsertedAfterContextManagementPreservesOrder(t *testing.T) {
+	client := []string{
+		"claude-code-20250219",
+		"oauth-2025-04-20",
+		"interleaved-thinking-2025-05-14",
+		"context-management-2025-06-27",
+		"thinking-token-count-2026-05-13",
+		"advanced-tool-use-2025-11-20",
+		"effort-2025-11-24",
+	}
+	want := []string{
+		"claude-code-20250219",
+		"oauth-2025-04-20",
+		"interleaved-thinking-2025-05-14",
+		"context-management-2025-06-27",
+		AnthropicOneMillionBeta,
+		"thinking-token-count-2026-05-13",
+		"advanced-tool-use-2025-11-20",
+		"effort-2025-11-24",
+	}
+	if got := BuildClaudeCodeBetaHeader("claude-opus-4-8", true, client, nil); !reflect.DeepEqual(got, want) {
+		t.Fatalf("1M insertion must keep the client's token set and order:\n got=%v\nwant=%v", got, want)
+	}
+
+	already := []string{"claude-code-20250219", AnthropicOneMillionBeta, "context-management-2025-06-27", "oauth-2025-04-20"}
+	if got := BuildClaudeCodeBetaHeader("claude-opus-4-8", true, already, nil); !reflect.DeepEqual(got, already) {
+		t.Fatalf("an existing context-1m must not move or duplicate:\n got=%v\nwant=%v", got, already)
+	}
+
+	wantWithExtra := append(append([]string(nil), want...), "custom-beta-2026-02-02")
+	if got := BuildClaudeCodeBetaHeader("claude-opus-4-8", true, client, []string{"custom-beta-2026-02-02"}); !reflect.DeepEqual(got, wantWithExtra) {
+		t.Fatalf("transform beta must append after the preserved client set:\n got=%v\nwant=%v", got, wantWithExtra)
+	}
+}
+
+// A downstream header that lacks context-management-2025-06-27 (a probe / reduced
+// shape) still gets 1M without ever leading with it: after claude-code-20250219 when
+// present, otherwise after the first entry, with every supplied token kept in order.
+func TestClientBetaOneMillionFallbackKeepsFirstToken(t *testing.T) {
+	withClaudeCode := []string{"claude-code-20250219", "oauth-2025-04-20"}
+	wantWithClaudeCode := []string{"claude-code-20250219", AnthropicOneMillionBeta, "oauth-2025-04-20"}
+	gotWithClaudeCode := BuildClaudeCodeBetaHeader("claude-opus-4-8", true, withClaudeCode, nil)
+	if !reflect.DeepEqual(gotWithClaudeCode, wantWithClaudeCode) {
+		t.Fatalf("fallback after claude-code mismatch:\n got=%v\nwant=%v", gotWithClaudeCode, wantWithClaudeCode)
+	}
+
+	noAnchor := []string{"oauth-2025-04-20", "prompt-caching-scope-2026-01-05"}
+	wantNoAnchor := []string{"oauth-2025-04-20", AnthropicOneMillionBeta, "prompt-caching-scope-2026-01-05"}
+	gotNoAnchor := BuildClaudeCodeBetaHeader("claude-opus-4-8", true, noAnchor, nil)
+	if !reflect.DeepEqual(gotNoAnchor, wantNoAnchor) {
+		t.Fatalf("fallback after the first entry mismatch:\n got=%v\nwant=%v", gotNoAnchor, wantNoAnchor)
+	}
+	for _, got := range [][]string{gotWithClaudeCode, gotNoAnchor} {
+		if len(got) == 0 || got[0] == AnthropicOneMillionBeta {
+			t.Fatalf("context-1m must never lead the header: %v", got)
 		}
 	}
 }

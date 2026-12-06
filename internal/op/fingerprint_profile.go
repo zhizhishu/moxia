@@ -175,9 +175,9 @@ var builtinPresetLegacyNames = map[string][]string{
 // builtinPresets returns the built-in presets in their CURRENT canonical
 // form. This is the SINGLE source of truth for EVERY field of each preset:
 // it seeds a fresh deployment AND force-converges an existing built-in row
-// (see fingerprintProfileRefreshCache). Bumping a captured CLI identity = editing
-// the strings here; every deployment picks it up on its next restart, with no
-// per-version migration bolted on.
+// (see fingerprintProfileRefreshCache). The version-bearing fields are composed from
+// model.Default* (never literals), so a CLI version bump moves all three presets on
+// their next restart, with no per-version migration bolted on.
 //
 // THREE presets = three distinct devices that all track the captured-latest versions.
 // Same claude/codex product families, DIFFERENT deterministic seeds (deriveProfileSeed
@@ -205,7 +205,7 @@ func builtinPresets() []*model.FingerprintProfile {
 			ClaudeStabilize:      stabilize(),
 			CodexUserAgent:       model.DefaultCodexOriginator + "/" + model.DefaultCodexCLIVersion + " (Debian 12.0.0; x86_64) unknown (" + model.DefaultCodexOriginator + "; " + model.DefaultCodexCLIVersion + ")",
 			CodexOriginator:      model.DefaultCodexOriginator,
-			CodexBetaFeatures:    "remote_compaction_v2",
+			CodexBetaFeatures:    model.DefaultCodexHeaderBetaFeatures,
 			GenericUA:            model.DefaultGenericUA,
 		},
 		{
@@ -220,7 +220,7 @@ func builtinPresets() []*model.FingerprintProfile {
 			ClaudeStabilize:      stabilize(),
 			CodexUserAgent:       model.DefaultCodexOriginator + "/" + model.DefaultCodexCLIVersion + " (Ubuntu 24.04.1; x86_64) unknown (" + model.DefaultCodexOriginator + "; " + model.DefaultCodexCLIVersion + ")",
 			CodexOriginator:      model.DefaultCodexOriginator,
-			CodexBetaFeatures:    "remote_compaction_v2",
+			CodexBetaFeatures:    model.DefaultCodexHeaderBetaFeatures,
 			GenericUA:            model.GenericUAUbuntu,
 		},
 		{
@@ -243,15 +243,15 @@ func builtinPresets() []*model.FingerprintProfile {
 			Name:                 builtinMacOSPresetName,
 			Seed:                 deriveProfileSeed(4),
 			ClaudeUserAgent:      model.DefaultClaudeHeaderUserAgent,
-			ClaudePackageVersion: "0.128.0",
-			ClaudeRuntimeVersion: "v26.3.0",
+			ClaudePackageVersion: model.DefaultClaudeHeaderPackageVersion,
+			ClaudeRuntimeVersion: model.DefaultClaudeHeaderRuntimeVersion,
 			ClaudeOS:             "MacOS",
 			ClaudeArch:           "arm64",
 			ClaudeTimeout:        "600",
 			ClaudeStabilize:      stabilize(),
 			CodexUserAgent:       model.DefaultCodexOriginator + "/" + model.DefaultCodexCLIVersion + " (Mac OS X 10_15_7; arm64) unknown (" + model.DefaultCodexOriginator + "; " + model.DefaultCodexCLIVersion + ")",
 			CodexOriginator:      model.DefaultCodexOriginator,
-			CodexBetaFeatures:    "remote_compaction_v2",
+			CodexBetaFeatures:    model.DefaultCodexHeaderBetaFeatures,
 			GenericUA:            model.GenericUAMacOS,
 		},
 	}

@@ -26,299 +26,158 @@ func setupSettingTest(t *testing.T) context.Context {
 	return context.Background()
 }
 
-func TestSettingRefreshCacheUpgradesLegacyCodexDefaultUserAgent(t *testing.T) {
-	ctx := setupSettingTest(t)
+// assertSettingConverges seeds ONE exact legacy value, refreshes the cache, and pins that both
+// the cache (what SettingList shows and the relay reads) and the DB row hold want — a DB-only
+// rewrite would re-surface on restart, a cache-only one would never persist.
+func assertSettingConverges(t *testing.T, ctx context.Context, key model.SettingKey, legacy, want string) {
+	t.Helper()
 
-	if err := db.GetDB().WithContext(ctx).Create(&model.Setting{
-		Key:   model.SettingKeyCodexHeaderUserAgent,
-		Value: model.LegacyDefaultCodexHeaderUserAgent0133,
-	}).Error; err != nil {
-		t.Fatalf("seed legacy setting: %v", err)
+	if err := db.GetDB().WithContext(ctx).Create(&model.Setting{Key: key, Value: legacy}).Error; err != nil {
+		t.Fatalf("seed %s = %q: %v", key, legacy, err)
 	}
-
 	if err := settingRefreshCache(ctx); err != nil {
 		t.Fatalf("refresh setting cache: %v", err)
 	}
-
-	cached, err := SettingGetString(model.SettingKeyCodexHeaderUserAgent)
+	cached, err := SettingGetString(key)
 	if err != nil {
-		t.Fatalf("get cached setting: %v", err)
+		t.Fatalf("get cached %s: %v", key, err)
 	}
-	if cached != model.DefaultCodexHeaderUserAgent {
-		t.Fatalf("expected cached Codex user-agent upgraded to %q, got %q", model.DefaultCodexHeaderUserAgent, cached)
+	if cached != want {
+		t.Fatalf("cached %s = %q, want %q", key, cached, want)
 	}
-
 	var persisted model.Setting
-	if err := db.GetDB().WithContext(ctx).First(&persisted, "key = ?", model.SettingKeyCodexHeaderUserAgent).Error; err != nil {
-		t.Fatalf("load persisted setting: %v", err)
+	if err := db.GetDB().WithContext(ctx).First(&persisted, "key = ?", key).Error; err != nil {
+		t.Fatalf("load persisted %s: %v", key, err)
 	}
-	if persisted.Value != model.DefaultCodexHeaderUserAgent {
-		t.Fatalf("expected persisted Codex user-agent upgraded to %q, got %q", model.DefaultCodexHeaderUserAgent, persisted.Value)
-	}
-}
-
-func TestSettingRefreshCacheKeepsCustomCodexUserAgent(t *testing.T) {
-	ctx := setupSettingTest(t)
-	const customUA = "codex_exec/0.133.0 custom-admin-value"
-
-	if err := db.GetDB().WithContext(ctx).Create(&model.Setting{
-		Key:   model.SettingKeyCodexHeaderUserAgent,
-		Value: customUA,
-	}).Error; err != nil {
-		t.Fatalf("seed custom setting: %v", err)
-	}
-
-	if err := settingRefreshCache(ctx); err != nil {
-		t.Fatalf("refresh setting cache: %v", err)
-	}
-
-	cached, err := SettingGetString(model.SettingKeyCodexHeaderUserAgent)
-	if err != nil {
-		t.Fatalf("get cached setting: %v", err)
-	}
-	if cached != customUA {
-		t.Fatalf("expected custom Codex user-agent to stay %q, got %q", customUA, cached)
+	if persisted.Value != want {
+		t.Fatalf("persisted %s = %q, want %q", key, persisted.Value, want)
 	}
 }
 
-func TestSettingRefreshCacheUpgradesLegacyMacCodexDefaults(t *testing.T) {
-	ctx := setupSettingTest(t)
-
-	seed := []model.Setting{
-		{Key: model.SettingKeyCodexHeaderUserAgent, Value: model.LegacyDefaultCodexHeaderUserAgentCliRs0114},
-		{Key: model.SettingKeyCodexHeaderBetaFeatures, Value: model.LegacyDefaultCodexHeaderBetaFeaturesMultiAgent},
+// TestSettingRefreshCacheUpgradesLegacyShippedDefaults walks EVERY Claude/Codex header default
+// that was ever shipped plus the timeout defaults: a product default replaced without a matching
+// entry in settingLegacyDefaultUpgrades leaves installed deployments pinned to it forever (which
+// is how codex 0.156.1 and claude 2.1.296 got stranded). Each row is one previously separate test.
+func TestSettingRefreshCacheUpgradesLegacyShippedDefaults(t *testing.T) {
+	cases := []struct {
+		name   string
+		key    model.SettingKey
+		legacy string
+		want   string
+	}{
+		{"claude UA 2.1.168", model.SettingKeyClaudeHeaderUserAgent, model.LegacyDefaultClaudeHeaderUserAgent2168, model.DefaultClaudeHeaderUserAgent},
+		{"claude UA 2.1.126", model.SettingKeyClaudeHeaderUserAgent, model.LegacyDefaultClaudeHeaderUserAgent2126, model.DefaultClaudeHeaderUserAgent},
+		{"claude UA 2.1.178", model.SettingKeyClaudeHeaderUserAgent, model.LegacyDefaultClaudeHeaderUserAgent2178, model.DefaultClaudeHeaderUserAgent},
+		{"claude UA 2.1.198", model.SettingKeyClaudeHeaderUserAgent, model.LegacyDefaultClaudeHeaderUserAgent2198, model.DefaultClaudeHeaderUserAgent},
+		{"claude UA 2.1.212", model.SettingKeyClaudeHeaderUserAgent, model.LegacyDefaultClaudeHeaderUserAgent21212, model.DefaultClaudeHeaderUserAgent},
+		{"claude UA 2.1.281", model.SettingKeyClaudeHeaderUserAgent, model.LegacyDefaultClaudeHeaderUserAgent21281, model.DefaultClaudeHeaderUserAgent},
+		{"claude UA 2.1.294", model.SettingKeyClaudeHeaderUserAgent, model.LegacyDefaultClaudeHeaderUserAgent21294, model.DefaultClaudeHeaderUserAgent},
+		{"claude UA 2.1.296", model.SettingKeyClaudeHeaderUserAgent, model.LegacyDefaultClaudeHeaderUserAgent21296, model.DefaultClaudeHeaderUserAgent},
+		{"claude UA 2.1.301", model.SettingKeyClaudeHeaderUserAgent, model.LegacyDefaultClaudeHeaderUserAgent21301, model.DefaultClaudeHeaderUserAgent},
+		{"claude package 0.81.0", model.SettingKeyClaudeHeaderPackage, model.LegacyDefaultClaudeHeaderPackage0810, model.DefaultClaudeHeaderPackageVersion},
+		{"claude package 0.94.0", model.SettingKeyClaudeHeaderPackage, model.LegacyDefaultClaudeHeaderPackage0940, model.DefaultClaudeHeaderPackageVersion},
+		{"claude package 0.112.1", model.SettingKeyClaudeHeaderPackage, model.LegacyDefaultClaudeHeaderPackage01121, model.DefaultClaudeHeaderPackageVersion},
+		{"claude runtime v24.3.0", model.SettingKeyClaudeHeaderRuntime, model.LegacyDefaultClaudeHeaderRuntimeV2430, model.DefaultClaudeHeaderRuntimeVersion},
+		{"claude runtime v26.3.0", model.SettingKeyClaudeHeaderRuntime, model.LegacyDefaultClaudeHeaderRuntimeV2630, model.DefaultClaudeHeaderRuntimeVersion},
+		{"claude OS Windows", model.SettingKeyClaudeHeaderOS, model.LegacyDefaultClaudeHeaderOSWindows, model.DefaultClaudeHeaderOS},
+		{"codex UA exec 0.133.0", model.SettingKeyCodexHeaderUserAgent, model.LegacyDefaultCodexHeaderUserAgent0133, model.DefaultCodexHeaderUserAgent},
+		{"codex UA cli_rs 0.114.0 macOS", model.SettingKeyCodexHeaderUserAgent, model.LegacyDefaultCodexHeaderUserAgentCliRs0114, model.DefaultCodexHeaderUserAgent},
+		{"codex UA exec 0.132.0", model.SettingKeyCodexHeaderUserAgent, model.LegacyDefaultCodexHeaderUserAgent0132, model.DefaultCodexHeaderUserAgent},
+		{"codex UA exec 0.142.5 windows", model.SettingKeyCodexHeaderUserAgent, model.LegacyDefaultCodexHeaderUserAgentExec0142Win, model.DefaultCodexHeaderUserAgent},
+		{"codex UA cli_rs 0.142.5", model.SettingKeyCodexHeaderUserAgent, model.LegacyDefaultCodexHeaderUserAgentCliRs0142, model.DefaultCodexHeaderUserAgent},
+		{"codex UA cli_rs 0.144.1", model.SettingKeyCodexHeaderUserAgent, model.LegacyDefaultCodexHeaderUserAgentCliRs0144, model.DefaultCodexHeaderUserAgent},
+		{"codex UA cli_rs 0.145.0", model.SettingKeyCodexHeaderUserAgent, model.LegacyDefaultCodexHeaderUserAgentCliRs0145, model.DefaultCodexHeaderUserAgent},
+		{"codex UA cli_rs 0.156.1", model.SettingKeyCodexHeaderUserAgent, model.LegacyDefaultCodexHeaderUserAgentCliRs0156, model.DefaultCodexHeaderUserAgent},
+		{"codex UA cli_rs 0.163.0", model.SettingKeyCodexHeaderUserAgent, model.LegacyDefaultCodexHeaderUserAgentCliRs0163, model.DefaultCodexHeaderUserAgent},
+		{"codex UA exec 0.161.0", model.SettingKeyCodexHeaderUserAgent, model.LegacyDefaultCodexHeaderUserAgentExec0161, model.DefaultCodexHeaderUserAgent},
+		{"codex beta multi_agent", model.SettingKeyCodexHeaderBetaFeatures, model.LegacyDefaultCodexHeaderBetaFeaturesMultiAgent, model.DefaultCodexHeaderBetaFeatures},
+		{"codex beta terminal_resize_reflow", model.SettingKeyCodexHeaderBetaFeatures, model.LegacyDefaultCodexHeaderBetaFeaturesTerminalResizeReflow, model.DefaultCodexHeaderBetaFeatures},
+		{"stream data timeout 180", model.SettingKeyRelayStreamDataTimeoutSec, model.LegacyDefaultRelayStreamDataIntervalTimeoutSeconds, model.DefaultRelayStreamDataIntervalTimeoutSeconds},
+		{"stream data timeout 900", model.SettingKeyRelayStreamDataTimeoutSec, model.LegacyDefaultRelayStreamDataIntervalTimeoutSeconds900, model.DefaultRelayStreamDataIntervalTimeoutSeconds},
+		{"first token timeout 0", model.SettingKeyFirstTokenTimeOutDefault, model.LegacyDefaultFirstTokenTimeOutSeconds, model.DefaultFirstTokenTimeOutSeconds},
 	}
-	for i := range seed {
-		if err := db.GetDB().WithContext(ctx).Create(&seed[i]).Error; err != nil {
-			t.Fatalf("seed %s: %v", seed[i].Key, err)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assertSettingConverges(t, setupSettingTest(t), tc.key, tc.legacy, tc.want)
+		})
+	}
+}
+
+// TestSettingLegacyUpgradeTableIsExact pins the three 2026-12 identity hops against LITERALS on
+// both ends: the legacy constant must be the exact string that shipped (a typo means the lookup
+// silently misses and every installed deployment keeps the stale fingerprint) and the map target
+// must be the literal new default (so a wrong model constant cannot self-certify).
+func TestSettingLegacyUpgradeTableIsExact(t *testing.T) {
+	const (
+		wantClaudeUA = "claude-cli/2.1.337 (external, sdk-cli)"
+		wantClaudeRT = "v26.12.1"
+		wantCodexUA  = "codex_cli_rs/0.174.0 (Ubuntu 24.04.1; x86_64) unknown (codex_cli_rs; 0.174.0)"
+	)
+	for _, tc := range []struct {
+		key    model.SettingKey
+		legacy string
+		old    string
+		want   string
+	}{
+		{model.SettingKeyClaudeHeaderUserAgent, model.LegacyDefaultClaudeHeaderUserAgent21301, "claude-cli/2.1.301 (external, sdk-cli)", wantClaudeUA},
+		{model.SettingKeyClaudeHeaderRuntime, model.LegacyDefaultClaudeHeaderRuntimeV2630, "v26.3.0", wantClaudeRT},
+		{model.SettingKeyCodexHeaderUserAgent, model.LegacyDefaultCodexHeaderUserAgentCliRs0163, "codex_cli_rs/0.163.0 (Ubuntu 24.04.1; x86_64) unknown (codex_cli_rs; 0.163.0)", wantCodexUA},
+	} {
+		if tc.legacy != tc.old {
+			t.Fatalf("%s legacy constant = %q, want the shipped literal %q", tc.key, tc.legacy, tc.old)
+		}
+		if got := settingLegacyDefaultUpgrades[tc.key][tc.old]; got != tc.want {
+			t.Fatalf("%s upgrade of %q = %q, want %q", tc.key, tc.old, got, tc.want)
 		}
 	}
-
-	if err := settingRefreshCache(ctx); err != nil {
-		t.Fatalf("refresh setting cache: %v", err)
+	// The composed defaults must equal those literals, and the parts the identity keeps must stay put.
+	if model.DefaultClaudeHeaderUserAgent != wantClaudeUA || model.DefaultClaudeHeaderRuntimeVersion != wantClaudeRT ||
+		model.DefaultCodexHeaderUserAgent != wantCodexUA {
+		t.Fatalf("built defaults = %q / %q / %q, want %q / %q / %q", model.DefaultClaudeHeaderUserAgent,
+			model.DefaultClaudeHeaderRuntimeVersion, model.DefaultCodexHeaderUserAgent, wantClaudeUA, wantClaudeRT, wantCodexUA)
 	}
-
-	ua, err := SettingGetString(model.SettingKeyCodexHeaderUserAgent)
-	if err != nil {
-		t.Fatalf("get codex ua: %v", err)
-	}
-	if ua != model.DefaultCodexHeaderUserAgent {
-		t.Fatalf("legacy macOS Codex UA must upgrade to %q, got %q", model.DefaultCodexHeaderUserAgent, ua)
-	}
-
-	beta, err := SettingGetString(model.SettingKeyCodexHeaderBetaFeatures)
-	if err != nil {
-		t.Fatalf("get codex beta: %v", err)
-	}
-	if beta != model.DefaultCodexHeaderBetaFeatures {
-		t.Fatalf("legacy Codex beta must upgrade to %q, got %q", model.DefaultCodexHeaderBetaFeatures, beta)
+	if model.DefaultClaudeHeaderPackageVersion != "0.128.0" || model.DefaultCodexOriginator != "codex_cli_rs" ||
+		model.DefaultCodexHeaderBetaFeatures != "remote_compaction_v2" {
+		t.Fatalf("package/originator/beta drifted: %q / %q / %q", model.DefaultClaudeHeaderPackageVersion,
+			model.DefaultCodexOriginator, model.DefaultCodexHeaderBetaFeatures)
 	}
 }
 
-// TestSettingRefreshCacheUpgradesLegacyClaudeUserAgentAndPackage pins F2: the legacy
-// claude UA 2.1.126 and package 0.81.0 now converge to the current default IN THE DB at
-// startup (single authority), not only via a relay read-time patch. This keeps the admin
-// settings display (SettingList / SettingGetString, which reads this cache) equal to what
-// is actually sent on the wire.
-func TestSettingRefreshCacheUpgradesLegacyClaudeUserAgentAndPackage(t *testing.T) {
-	ctx := setupSettingTest(t)
-
-	seed := []model.Setting{
-		{Key: model.SettingKeyClaudeHeaderUserAgent, Value: model.LegacyDefaultClaudeHeaderUserAgent2126},
-		{Key: model.SettingKeyClaudeHeaderPackage, Value: model.LegacyDefaultClaudeHeaderPackage0810},
+// TestSettingRefreshCacheKeepsCustomValues is the other half of the rule: the upgrade map rewrites
+// an EXACT known product default only, so an operator value — including one built as old default +
+// admin suffix, which a prefix/contains match would eat — survives a refresh in cache AND DB.
+func TestSettingRefreshCacheKeepsCustomValues(t *testing.T) {
+	cases := []struct {
+		name  string
+		key   model.SettingKey
+		value string
+	}{
+		{"claude UA", model.SettingKeyClaudeHeaderUserAgent, model.LegacyDefaultClaudeHeaderUserAgent21301 + " custom-admin-value"},
+		{"claude runtime", model.SettingKeyClaudeHeaderRuntime, model.LegacyDefaultClaudeHeaderRuntimeV2630 + "-custom"},
+		{"codex UA", model.SettingKeyCodexHeaderUserAgent, model.LegacyDefaultCodexHeaderUserAgentCliRs0163 + " custom-admin-value"},
+		{"stream data timeout", model.SettingKeyRelayStreamDataTimeoutSec, "240"},
 	}
-	for i := range seed {
-		if err := db.GetDB().WithContext(ctx).Create(&seed[i]).Error; err != nil {
-			t.Fatalf("seed %s: %v", seed[i].Key, err)
-		}
-	}
-
-	if err := settingRefreshCache(ctx); err != nil {
-		t.Fatalf("refresh setting cache: %v", err)
-	}
-
-	// Cache (== SettingList display == the value relay settingString reads) must show the
-	// converged current default.
-	ua, err := SettingGetString(model.SettingKeyClaudeHeaderUserAgent)
-	if err != nil {
-		t.Fatalf("get claude ua: %v", err)
-	}
-	if ua != model.DefaultClaudeHeaderUserAgent {
-		t.Fatalf("legacy claude UA must upgrade to %q, got %q", model.DefaultClaudeHeaderUserAgent, ua)
-	}
-	pkg, err := SettingGetString(model.SettingKeyClaudeHeaderPackage)
-	if err != nil {
-		t.Fatalf("get claude package: %v", err)
-	}
-	if pkg != model.DefaultClaudeHeaderPackageVersion {
-		t.Fatalf("legacy claude package must upgrade to %q, got %q", model.DefaultClaudeHeaderPackageVersion, pkg)
-	}
-
-	// The DB must be rewritten too (not just the cache), so a restart / SettingList never
-	// re-surfaces the legacy value.
-	var persistedUA, persistedPkg model.Setting
-	if err := db.GetDB().WithContext(ctx).First(&persistedUA, "key = ?", model.SettingKeyClaudeHeaderUserAgent).Error; err != nil {
-		t.Fatalf("load persisted claude ua: %v", err)
-	}
-	if persistedUA.Value != model.DefaultClaudeHeaderUserAgent {
-		t.Fatalf("persisted claude UA must be %q, got %q", model.DefaultClaudeHeaderUserAgent, persistedUA.Value)
-	}
-	if err := db.GetDB().WithContext(ctx).First(&persistedPkg, "key = ?", model.SettingKeyClaudeHeaderPackage).Error; err != nil {
-		t.Fatalf("load persisted claude package: %v", err)
-	}
-	if persistedPkg.Value != model.DefaultClaudeHeaderPackageVersion {
-		t.Fatalf("persisted claude package must be %q, got %q", model.DefaultClaudeHeaderPackageVersion, persistedPkg.Value)
-	}
-}
-
-// TestSettingRefreshCacheUpgradesLegacyClaudeUserAgent21296 pins that the previous product
-// default claude UA (2.1.296) converges to the current default IN BOTH the cache and the DB,
-// so a deployment seeded with it does not keep emitting the stale fingerprint.
-func TestSettingRefreshCacheUpgradesLegacyClaudeUserAgent21296(t *testing.T) {
-	ctx := setupSettingTest(t)
-
-	if err := db.GetDB().WithContext(ctx).Create(&model.Setting{
-		Key:   model.SettingKeyClaudeHeaderUserAgent,
-		Value: model.LegacyDefaultClaudeHeaderUserAgent21296,
-	}).Error; err != nil {
-		t.Fatalf("seed legacy setting: %v", err)
-	}
-
-	if err := settingRefreshCache(ctx); err != nil {
-		t.Fatalf("refresh setting cache: %v", err)
-	}
-
-	cached, err := SettingGetString(model.SettingKeyClaudeHeaderUserAgent)
-	if err != nil {
-		t.Fatalf("get cached setting: %v", err)
-	}
-	if cached != model.DefaultClaudeHeaderUserAgent {
-		t.Fatalf("cached claude UA = %q, want the current default %q", cached, model.DefaultClaudeHeaderUserAgent)
-	}
-
-	var persisted model.Setting
-	if err := db.GetDB().WithContext(ctx).First(&persisted, "key = ?", model.SettingKeyClaudeHeaderUserAgent).Error; err != nil {
-		t.Fatalf("load persisted setting: %v", err)
-	}
-	if persisted.Value != model.DefaultClaudeHeaderUserAgent {
-		t.Fatalf("persisted claude UA = %q, want the current default %q", persisted.Value, model.DefaultClaudeHeaderUserAgent)
-	}
-}
-
-// TestSettingRefreshCacheUpgradesLegacyCodexUserAgent0161 pins that the previous product
-// default codex UA (codex_exec/0.161.0) converges to the current codex_cli_rs default IN BOTH
-// the cache and the DB. Without this the stored codex_exec UA would pair with the now
-// codex_cli_rs originator — a detectable mismatch.
-func TestSettingRefreshCacheUpgradesLegacyCodexUserAgent0161(t *testing.T) {
-	ctx := setupSettingTest(t)
-
-	if err := db.GetDB().WithContext(ctx).Create(&model.Setting{
-		Key:   model.SettingKeyCodexHeaderUserAgent,
-		Value: model.LegacyDefaultCodexHeaderUserAgentExec0161,
-	}).Error; err != nil {
-		t.Fatalf("seed legacy setting: %v", err)
-	}
-
-	if err := settingRefreshCache(ctx); err != nil {
-		t.Fatalf("refresh setting cache: %v", err)
-	}
-
-	cached, err := SettingGetString(model.SettingKeyCodexHeaderUserAgent)
-	if err != nil {
-		t.Fatalf("get cached setting: %v", err)
-	}
-	if cached != model.DefaultCodexHeaderUserAgent {
-		t.Fatalf("cached codex UA = %q, want the current default %q", cached, model.DefaultCodexHeaderUserAgent)
-	}
-
-	var persisted model.Setting
-	if err := db.GetDB().WithContext(ctx).First(&persisted, "key = ?", model.SettingKeyCodexHeaderUserAgent).Error; err != nil {
-		t.Fatalf("load persisted setting: %v", err)
-	}
-	if persisted.Value != model.DefaultCodexHeaderUserAgent {
-		t.Fatalf("persisted codex UA = %q, want the current default %q", persisted.Value, model.DefaultCodexHeaderUserAgent)
-	}
-}
-
-// TestSettingRefreshCacheKeepsCustomClaudeUserAgent pins the other half of the rule: a
-// non-default (operator) claude UA MUST survive a refresh untouched, in BOTH the cache and the
-// DB — the legacy-upgrade map only rewrites an EXACT known product default.
-func TestSettingRefreshCacheKeepsCustomClaudeUserAgent(t *testing.T) {
-	ctx := setupSettingTest(t)
-	const customUA = "claude-cli/2.1.301 (external, sdk-cli) custom-admin-value"
-
-	if err := db.GetDB().WithContext(ctx).Create(&model.Setting{
-		Key:   model.SettingKeyClaudeHeaderUserAgent,
-		Value: customUA,
-	}).Error; err != nil {
-		t.Fatalf("seed custom setting: %v", err)
-	}
-
-	if err := settingRefreshCache(ctx); err != nil {
-		t.Fatalf("refresh setting cache: %v", err)
-	}
-
-	cached, err := SettingGetString(model.SettingKeyClaudeHeaderUserAgent)
-	if err != nil {
-		t.Fatalf("get cached setting: %v", err)
-	}
-	if cached != customUA {
-		t.Fatalf("custom claude UA must stay %q, got %q", customUA, cached)
-	}
-
-	var persisted model.Setting
-	if err := db.GetDB().WithContext(ctx).First(&persisted, "key = ?", model.SettingKeyClaudeHeaderUserAgent).Error; err != nil {
-		t.Fatalf("load persisted setting: %v", err)
-	}
-	if persisted.Value != customUA {
-		t.Fatalf("persisted custom claude UA must stay %q, got %q", customUA, persisted.Value)
-	}
-}
-
-func TestSettingRefreshCacheUpgradesLegacyStreamDataTimeoutDefault(t *testing.T) {
-	ctx := setupSettingTest(t)
-
-	if err := db.GetDB().WithContext(ctx).Create(&model.Setting{
-		Key:   model.SettingKeyRelayStreamDataTimeoutSec,
-		Value: model.LegacyDefaultRelayStreamDataIntervalTimeoutSeconds,
-	}).Error; err != nil {
-		t.Fatalf("seed legacy stream timeout setting: %v", err)
-	}
-
-	if err := settingRefreshCache(ctx); err != nil {
-		t.Fatalf("refresh setting cache: %v", err)
-	}
-
-	cached, err := SettingGetString(model.SettingKeyRelayStreamDataTimeoutSec)
-	if err != nil {
-		t.Fatalf("get cached setting: %v", err)
-	}
-	if cached != model.DefaultRelayStreamDataIntervalTimeoutSeconds {
-		t.Fatalf("expected stream data timeout upgraded to %q, got %q", model.DefaultRelayStreamDataIntervalTimeoutSeconds, cached)
-	}
-}
-
-func TestSettingRefreshCacheKeepsCustomStreamDataTimeout(t *testing.T) {
-	ctx := setupSettingTest(t)
-	const customTimeout = "240"
-
-	if err := db.GetDB().WithContext(ctx).Create(&model.Setting{
-		Key:   model.SettingKeyRelayStreamDataTimeoutSec,
-		Value: customTimeout,
-	}).Error; err != nil {
-		t.Fatalf("seed custom stream timeout setting: %v", err)
-	}
-
-	if err := settingRefreshCache(ctx); err != nil {
-		t.Fatalf("refresh setting cache: %v", err)
-	}
-
-	cached, err := SettingGetString(model.SettingKeyRelayStreamDataTimeoutSec)
-	if err != nil {
-		t.Fatalf("get cached setting: %v", err)
-	}
-	if cached != customTimeout {
-		t.Fatalf("expected custom stream data timeout to stay %q, got %q", customTimeout, cached)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := setupSettingTest(t)
+			if err := db.GetDB().WithContext(ctx).Create(&model.Setting{Key: tc.key, Value: tc.value}).Error; err != nil {
+				t.Fatalf("seed custom %s: %v", tc.key, err)
+			}
+			if err := settingRefreshCache(ctx); err != nil {
+				t.Fatalf("refresh setting cache: %v", err)
+			}
+			cached, err := SettingGetString(tc.key)
+			if err != nil || cached != tc.value {
+				t.Fatalf("cached %s = %q, %v; want the custom value %q", tc.key, cached, err, tc.value)
+			}
+			var persisted model.Setting
+			if err := db.GetDB().WithContext(ctx).First(&persisted, "key = ?", tc.key).Error; err != nil {
+				t.Fatalf("load persisted %s: %v", tc.key, err)
+			}
+			if persisted.Value != tc.value {
+				t.Fatalf("persisted %s = %q, want the custom value %q", tc.key, persisted.Value, tc.value)
+			}
+		})
 	}
 }
 
@@ -436,47 +295,6 @@ func TestSettingRouteModeWriteFailurePreservesCache(t *testing.T) {
 			t.Fatal(err)
 		}
 		assertRouteModeSetting(t, "legacy-invalid", "spread")
-	}
-}
-
-// TestCodexUserAgentConvergesShippedDefaultsToRustCLI locks the convergence of every Codex
-// header default that was ever shipped. A default that is replaced without a matching entry
-// in settingLegacyDefaultUpgrades leaves installed deployments pinned to it forever — which
-// is exactly what happened to 0.156.1 (shipped by 8b1ec23, replaced by f9ef88f) and would
-// leave production on an identity that no longer matches the code. The interim codex_exec
-// default from that window must converge too, or the flip back to the rust CLI family would
-// strand those deployments on exec.
-func TestCodexUserAgentConvergesShippedDefaultsToRustCLI(t *testing.T) {
-	ctx := setupSettingTest(t)
-
-	for _, legacy := range []string{
-		model.LegacyDefaultCodexHeaderUserAgentCliRs0156,
-		model.LegacyDefaultCodexHeaderUserAgentExec0161,
-	} {
-		if err := db.GetDB().Where("key = ?", model.SettingKeyCodexHeaderUserAgent).
-			Delete(&model.Setting{}).Error; err != nil {
-			t.Fatalf("reset setting row: %v", err)
-		}
-		if err := db.GetDB().Create(&model.Setting{
-			Key:   model.SettingKeyCodexHeaderUserAgent,
-			Value: legacy,
-		}).Error; err != nil {
-			t.Fatalf("seed legacy value: %v", err)
-		}
-
-		if err := settingRefreshCache(ctx); err != nil {
-			t.Fatalf("load settings: %v", err)
-		}
-
-		var stored model.Setting
-		if err := db.GetDB().Where("key = ?", model.SettingKeyCodexHeaderUserAgent).
-			First(&stored).Error; err != nil {
-			t.Fatalf("read back setting: %v", err)
-		}
-		if stored.Value != model.DefaultCodexHeaderUserAgent {
-			t.Fatalf("legacy default %q did not converge: stored %q, want %q",
-				legacy, stored.Value, model.DefaultCodexHeaderUserAgent)
-		}
 	}
 }
 

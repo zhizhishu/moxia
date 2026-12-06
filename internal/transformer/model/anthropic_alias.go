@@ -4,56 +4,51 @@ import "strings"
 
 const AnthropicOneMillionBeta = "context-1m-2025-08-07"
 
-// Beta sets mirror the real upstream Claude Code CLI (claude-cli/2.1.296)
-// anthropic-beta header captured on the wire from the genuine flagship request
-// (2026-10-14 packet capture, verified: UA claude-cli/2.1.296, package 0.128.0
-// unchanged, runtime v26.3.0 unchanged); the order matches the wire exactly so the
-// relay shape checks see an authentic Claude Code request. The flagship set is these
-// eleven, in wire order, and effort-2025-11-24 sits LAST. NOTE: the real 2.1.296 CLI
-// varies this set by model AND request type (haiku/older-sonnet send a reduced set
-// with claude-code-20250219 near the end; a title/structured-output probe drops
-// claude-code and carries structured-outputs). A 2026-07-02 wire A/B against the relay
-// DISPROVED the earlier assumption that its shape check is not per-model strict: a
-// fixed flagship set on a haiku request is rejected. So this canonical set is used
-// ONLY as the synthesis fallback for non-claude downstreams / the channel test; a
-// genuine claude-cli's own per-model beta is preserved verbatim — see
-// BuildClaudeCodeBetaHeader.
+// Beta sets mirror the genuine Claude Code CLI 2.1.337 anthropic-beta header. The
+// flagship set is twelve betas in wire order — the GrowthBook-gated flags included — with
+// context-management-2025-06-27 third, advanced-tool-use-2025-11-20 eleventh and
+// effort-2025-11-24 last. NOTE: the CLI varies the set by model AND request type
+// (haiku/older-sonnet send a reduced set with claude-code-20250219 near the end; a
+// title/structured-output probe drops claude-code and carries structured-outputs). A
+// 2026-07-02 wire A/B against the relay showed a fixed flagship set on a haiku request is
+// rejected, so this canonical set is used ONLY as the synthesis fallback for non-claude
+// downstreams / the channel test; a genuine claude-cli's own per-model beta is preserved
+// (token set and order) — see BuildClaudeCodeBetaHeader.
 //
 // Source of truth retired: the earlier 2026-10-10 golden-sample set (16 real-config CLI
 // direct captures) predated the 2.1.296 flagship wire set — it still carried
 // dangerous-tool-use-2026-09-03 / afk-mode-2026-01-31 and omitted
-// inline-tools-2026-09-15 / advisor-tool-2026-03-01, so it is no longer authoritative.
+// inline-tools-2026-09-15 / advisor-tool-2026-03-01.
 var anthropicClaudeCodeBaseBetas = []string{
 	"claude-code-20250219",
 	"interleaved-thinking-2025-05-14",
-	"thinking-token-count-2026-05-13",
 	"context-management-2025-06-27",
+	"thinking-token-count-2026-05-13",
 	"prompt-caching-scope-2026-01-05",
 	"mid-conversation-system-2026-04-07",
-	// 2.1.296 旗舰实包线上顺序(2026-10-14 抓包验证), 逐项按序补齐:
 	"per-turn-control-2026-07-01",
 	"mid-conversation-tool-changes-2026-07-01",
 	"inline-tools-2026-09-15",
 	"advisor-tool-2026-03-01",
+	"advanced-tool-use-2025-11-20",
 	"effort-2025-11-24",
 }
 
-// One-million variant inserts context-1m-2025-08-07 in the exact wire position the real
-// 2.1.296 CLI uses: position 2, immediately after claude-code-20250219 (captured from a
-// genuine claude-opus-4-8[1m] request), NOT after mid-conversation-system as 2.1.168 did.
+// One-million variant: context-1m-2025-08-07 sits immediately after
+// context-management-2025-06-27; every other beta keeps the base order.
 var anthropicClaudeCodeOneMillionBetas = []string{
 	"claude-code-20250219",
-	AnthropicOneMillionBeta,
 	"interleaved-thinking-2025-05-14",
-	"thinking-token-count-2026-05-13",
 	"context-management-2025-06-27",
+	AnthropicOneMillionBeta,
+	"thinking-token-count-2026-05-13",
 	"prompt-caching-scope-2026-01-05",
 	"mid-conversation-system-2026-04-07",
-	// 2.1.296 旗舰实包线上顺序(2026-10-14 抓包验证), 逐项按序补齐:
 	"per-turn-control-2026-07-01",
 	"mid-conversation-tool-changes-2026-07-01",
 	"inline-tools-2026-09-15",
 	"advisor-tool-2026-03-01",
+	"advanced-tool-use-2025-11-20",
 	"effort-2025-11-24",
 }
 
@@ -97,9 +92,9 @@ func isReducedBetaModel(modelName string) bool {
 // claudeCodeSynthesisBetas picks the canonical anthropic-beta base set to SYNTHESISE for
 // a downstream that did not send its own beta (a non-claude client under cloak, or the
 // channel/model test). Per-model: Haiku gets the reduced set, everything else the
-// flagship set. When 1M is wanted, context-1m-2025-08-07 is inserted in its real wire
-// slot (immediately after claude-code-20250219), never as a stray leading beta.
-// Haiku never gets context-1m (AnthropicModelSupportsOneMillion), matching real
+// flagship set. When 1M is wanted, context-1m-2025-08-07 is inserted in its canonical
+// wire slot (immediately after context-management-2025-06-27), never as a stray leading
+// beta. Haiku never gets context-1m (AnthropicModelSupportsOneMillion), matching real
 // Claude Code, even when the channel's 1M switch is on.
 func claudeCodeSynthesisBetas(modelName string, wantsOneMillion bool) []string {
 	if isReducedBetaModel(modelName) {
@@ -110,34 +105,38 @@ func claudeCodeSynthesisBetas(modelName string, wantsOneMillion bool) []string {
 	return AnthropicClaudeCodeBetas(wantsOneMillion)
 }
 
-// insertOneMillionAfterClaudeCode returns betas with context-1m-2025-08-07 inserted
-// immediately after claude-code-20250219 (its genuine wire slot). If claude-code is
-// absent it goes after the first entry, never at position 1. If context-1m is already
-// present the input is returned unchanged.
-func insertOneMillionAfterClaudeCode(betas []string) []string {
+// insertOneMillionAfterContextManagement returns betas with context-1m-2025-08-07
+// inserted immediately after context-management-2025-06-27, matching the 2.1.337 wire
+// order. A header without that token falls back to the slot after claude-code-20250219,
+// else after the first entry, so 1M is never emitted first. Supplied tokens keep their
+// relative order and nothing is dropped; when context-1m is already present the input is
+// returned unchanged, so a genuine claude-cli's own 1M slot survives.
+func insertOneMillionAfterContextManagement(betas []string) []string {
 	for _, b := range betas {
 		if strings.EqualFold(strings.TrimSpace(b), AnthropicOneMillionBeta) {
 			return betas
 		}
 	}
-	out := make([]string, 0, len(betas)+1)
-	inserted := false
-	for _, b := range betas {
-		out = append(out, b)
-		if !inserted && strings.EqualFold(strings.TrimSpace(b), "claude-code-20250219") {
-			out = append(out, AnthropicOneMillionBeta)
-			inserted = true
+	for _, anchor := range []string{"context-management-2025-06-27", "claude-code-20250219"} {
+		out := make([]string, 0, len(betas)+1)
+		inserted := false
+		for _, b := range betas {
+			out = append(out, b)
+			if !inserted && strings.EqualFold(strings.TrimSpace(b), anchor) {
+				out = append(out, AnthropicOneMillionBeta)
+				inserted = true
+			}
+		}
+		if inserted {
+			return out
 		}
 	}
-	if inserted {
-		return out
-	}
-	if len(out) == 0 {
+	if len(betas) == 0 {
 		return []string{AnthropicOneMillionBeta}
 	}
-	res := make([]string, 0, len(out)+1)
-	res = append(res, out[0], AnthropicOneMillionBeta)
-	res = append(res, out[1:]...)
+	res := make([]string, 0, len(betas)+1)
+	res = append(res, betas[0], AnthropicOneMillionBeta)
+	res = append(res, betas[1:]...)
 	return res
 }
 
@@ -190,12 +189,12 @@ func BuildClaudeCodeBetaOrder(modelName string, wantsOneMillion bool, existing [
 // passes.
 //
 // Rule: if `existing` carries any beta OTHER THAN the auto-inserted context-1m marker,
-// it came from a real claude-cli downstream — PRESERVE it verbatim (order intact),
-// appending only unseen transformBetas at the tail. Otherwise (a non-claude downstream
-// under cloak, or the synthetic channel/model test, which never carries a client beta)
-// fall back to the canonical synthesis via BuildClaudeCodeBetaOrder. Both the relay
-// forward path and the channel/model test path route through this one helper so they
-// stay byte-for-byte identical.
+// it came from a real claude-cli downstream — PRESERVE its token set and order,
+// appending only transformBetas it did not already carry at the tail. Otherwise (a
+// non-claude downstream under cloak, or the synthetic channel/model test, which never
+// carries a client beta) fall back to the canonical synthesis via
+// BuildClaudeCodeBetaOrder. Both the relay forward path and the channel/model test path
+// route through this one helper so they stay byte-for-byte identical.
 func BuildClaudeCodeBetaHeader(modelName string, wantsOneMillion bool, existing []string, transformBetas []string) []string {
 	hasClientBeta := false
 	for _, b := range existing {
@@ -228,14 +227,15 @@ func BuildClaudeCodeBetaHeader(modelName string, wantsOneMillion bool, existing 
 	add(existing)
 	add(transformBetas)
 	// the relay gates the flagship models (opus/fable/sonnet) behind context-1m and
-	// 400s a request that lacks it. A genuine claude-cli with 1M enabled carries
-	// context-1m in slot 2 (immediately after claude-code), so when 1M is wanted for a
-	// non-reduced model, insert it there: this both clears the relay's 1M gate and
-	// matches what a real 1M-enabled CLI sends on the wire. Haiku (the reduced model)
-	// works without 1M and its captured shape carries none, so it is left untouched.
-	// insertOneMillionAfterClaudeCode is idempotent when context-1m is already present.
+	// 400s a request that lacks it. The canonical 1M slot sits immediately after
+	// context-management-2025-06-27, so when 1M is wanted for a non-reduced model it goes
+	// there: that clears the relay's 1M gate without emitting the stray leading beta the
+	// shape check rejects. Haiku (the reduced model) works without 1M and its captured
+	// shape carries none, so it is left untouched.
+	// insertOneMillionAfterContextManagement is idempotent when context-1m is already
+	// present and never reorders the supplied tokens.
 	if wantsOneMillion && AnthropicModelSupportsOneMillion(modelName) {
-		result = insertOneMillionAfterClaudeCode(result)
+		result = insertOneMillionAfterContextManagement(result)
 	}
 	return result
 }

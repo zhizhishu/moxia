@@ -13,14 +13,13 @@ import (
 const claudeBillingHeaderPrefix = "x-anthropic-billing-header:"
 
 // Named Claude CLI fingerprint constants observed on a genuine claude-cli request.
-// ClaudeCLIVersion is the SINGLE source of the client version: internal/model declares
-// DefaultClaudeCLIVersion = authropic.ClaudeCLIVersion and builds the CLI user-agent from
-// it (this package is the source; internal/model already depends on it transitively, so
-// the reference introduces no import cycle). relay's TestClaudeFingerprintVersionConsistency
-// additionally pins the billing cc_version ↔ user-agent pair.
+// ClaudeCLIVersion is the version carried by the billing cc_version. internal/model keeps
+// a SEPARATE literal (DefaultClaudeCLIVersion) for the CLI user-agent, so the two are not
+// composed from one const; relay's TestClaudeFingerprintVersionConsistency pins that the
+// billing cc_version and the user-agent version never drift apart.
 const (
-	ClaudeCLIVersion       = "2.1.301"
-	ClaudeCLIVersionSuffix = "e44" // captured build suffix of a real claude-cli billing cc_version (2.1.301.e44)
+	ClaudeCLIVersion       = "2.1.337"
+	ClaudeCLIVersionSuffix = "ca8" // build suffix paired with the current CLI version (cc_version 2.1.337.ca8)
 )
 
 // claudeBillingHeaderText returns the Claude CLI billing-header system block.

@@ -16,7 +16,7 @@ import (
 //     h2+http/1.1, 10 extensions, X25519MLKEM768 + X25519 key shares. The API
 //     connection is the ALPN-carrying one; the CLI's no-ALPN network-probe
 //     connection is NOT mimicked (oct only makes API calls).
-//   - claude: Claude Code 2.1.301 (linux-x64, Node/OpenSSL) — 17 cipher suites,
+//   - claude: Claude Code 2.1.337 (linux-x64, Node 26.12.1/OpenSSL) — 17 cipher suites,
 //     ALPN http/1.1, 12 extensions, X25519MLKEM768 + X25519 key shares. This is
 //     the captured *business* (/v1/messages) ClientHello, not the no-ALPN
 //     network-probe leg.
@@ -97,7 +97,7 @@ func codexRustlsClientHelloSpec() *utls.ClientHelloSpec {
 
 // claudeCodeNodeClientHelloSpec reproduces the genuine Claude Code CLI's
 // Node/OpenSSL ClientHello for /messages traffic, transcribed from a captured
-// business (2.1.301, /v1/messages) handshake: 17 cipher suites, ALPN http/1.1,
+// business (2.1.337, /v1/messages) handshake: 17 cipher suites, ALPN http/1.1,
 // the extension order below, and supported versions TLS 1.3/1.2. The face still
 // rides the HTTP/1.1 path — its ALPN never negotiates h2.
 func claudeCodeNodeClientHelloSpec() *utls.ClientHelloSpec {
@@ -149,6 +149,10 @@ func claudeCodeNodeClientHelloSpec() *utls.ClientHelloSpec {
 				0x0501, // rsa_pkcs1_sha384
 				0x0806, // rsa_pss_rsae_sha512
 				0x0601, // rsa_pkcs1_sha512
+				// OpenSSL orders Ed25519 (0x0807) and ecdsa_secp521r1_sha512 (0x0603)
+				// ahead of rsa_pkcs1_sha1.
+				utls.Ed25519,
+				utls.ECDSAWithP521AndSHA512,
 				0x0201, // rsa_pkcs1_sha1
 			}}, // 13
 			&utls.SCTExtension{}, // 18

@@ -73,11 +73,15 @@ var claudeCanonicalHeaderOrder = []string{
 }
 
 // codexCanonicalHeaderOrder is the exact regular-header order a genuine codex
-// 0.144.1 emits on /backend-api/codex/responses, packet-verified on the wire
-// (2026-07-10). 0.144.x added x-openai-internal-codex-responses-lite at position
-// 4; the set/order is identical across the codex_exec / codex-tui / codex_cli_rs
-// identities (only the originator header + UA product token differ between them).
+// emits on /backend-api/codex/responses, packet-verified on the wire (2026-07-10).
+// The two exclusive-field filters open the block at positions 1-2, ahead of
+// x-codex-beta-features; x-openai-internal-codex-responses-lite keeps its slot
+// relative to the rest of the sequence (position 6). The set/order is identical
+// across the codex_exec / codex-tui / codex_cli_rs identities (only the originator
+// header + UA product token differ between them).
 var codexCanonicalHeaderOrder = []string{
+	"x-codex-exclude-stream-fields",
+	"x-codex-exclude",
 	"x-codex-beta-features",
 	"x-codex-window-id",
 	"x-codex-turn-metadata",
@@ -136,18 +140,23 @@ var claudeHTTP1WireHeaderOrder = []string{
 	"Content-Length",
 }
 
-// codexHTTP1WireHeaderOrder is the byte-exact header block a genuine Codex CLI (0.161.0)
+// codexHTTP1WireHeaderOrder is the byte-exact header block a genuine Codex CLI
 // emits on its PLAINTEXT HTTP/1.1 leg to /v1/responses, captured and compared on the wire
 // (2026-10-13 berobox leg capture; source request file `direct-00003.req`, where direct =
 // the real CLI straight to the upstream). The real CLI's HTTP stack is reqwest/hyper, which
 // writes EVERY header name in lowercase — so this list is lowercase and, because
 // ordered_conn.go's rewriter writes the table's spelling verbatim, that lowercase spelling
-// IS the on-wire byte. Exactly 14 items, `host` / `content-length` closing the block.
+// IS the on-wire byte. The two exclusive-field filters lead the block; exactly 16 items,
+// `host` / `content-length` closing it. A request carrying neither filter header is left
+// byte-for-byte untouched: the rewriter only reorders lines that are present.
 //
 // Consumed ONLY by the plaintext HTTP/1.1 path (ordered_conn.go). It is NOT
 // codexCanonicalHeaderOrder: that list is a DIFFERENT contract for a DIFFERENT layer and
-// drives fhttp's h2 HPACK field order (utls_transport.go), which must not change here.
+// drives fhttp's h2 HPACK field order (utls_transport.go), which must not change here; the
+// two lists happen to share the same head and the same relative slot for the lite header.
 var codexHTTP1WireHeaderOrder = []string{
+	"x-codex-exclude-stream-fields",
+	"x-codex-exclude",
 	"x-codex-beta-features",
 	"x-codex-window-id",
 	"x-codex-turn-metadata",
