@@ -32,6 +32,12 @@ type upstreamBodyLog struct {
 	// contentImageHashes 是请求内容 / 响应内容两列里另存的图片哈希（见
 	// contentWithImages）。和上面分开放：竞速时出站 body 跟着赢家换，这两列不换。
 	contentImageHashes []string
+	// cacheSummaryPending / cacheSummarySent 是出站缓存断点摘要的暂存（见
+	// outbound_cache_summary.go）：prepare 阶段只暂存，真发包那一刻才晋升为 sent，
+	// 尝试收尾时取走。一律整体换指针，绝不原地改结构。
+	cacheSummaryPending *model.OutboundCacheSummary
+	cacheSummarySent    *model.OutboundCacheSummary
+	cacheSummaryStaged  bool
 }
 
 // set 记录一份 JSON（或其它文本）出站请求体。

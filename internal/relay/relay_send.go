@@ -135,6 +135,10 @@ func (ra *relayAttempt) dispatchUpstream(httpClient *http.Client, req *http.Requ
 		sentAt := time.Now()
 		ra.metrics.RequestSentTime = sentAt
 		ra.metrics.markAttemptDispatch(sentAt)
+		// 真的要把包发出去了：缓冲的出站摘要此刻才成为「实际发送事实」。
+		if req.Context().Err() == nil {
+			ra.metrics.commitOutboundCacheSummary()
+		}
 	}
 	return helper.DoPreserveMethodRedirect(httpClient, req)
 }

@@ -77,6 +77,13 @@ type ChannelAttempt struct {
 	// 指针故意和 attempts 一起序列化: 不新增列/不迁移, 与 OutputIncompleteReason
 	// 同一个位置。纯解释标记, 不改状态/错误/计费/出站 byte。
 	ReasoningTokensSeparate *bool `json:"reasoning_tokens_separate,omitempty"`
+	// CacheSummary 是这次尝试**最后一次真实出站**请求体的缓存断点摘要（见
+	// log_cache_summary.go）。nil = 没采到（开关关闭 / 不是 Anthropic 形态 / 根本
+	// 没发出去）。纯观测：不改状态、消息、错误、计费或任何出站字节。
+	// 与 attempts 一起序列化，不新增列/不迁移；非管理员整条 attempts 都不下发
+	// （见 op.RelayLogRedact），列表页由 op.RelayLogOmitContent 逐条清掉，只有
+	// 管理员详情（op.RelayLogGetByID）看得到。
+	CacheSummary *OutboundCacheSummary `json:"cache_summary,omitempty"`
 	// RetryAfter is the remaining breaker cooldown of a circuit-break skip, kept in memory
 	// only (never logged) so an all-candidates-held 503 can tell the caller when to retry.
 	RetryAfter time.Duration `json:"-" gorm:"-"`

@@ -138,6 +138,8 @@ func copyRelayRequestForRacer(parent *relayRequest, racerInternalRequest *model.
 	if parent.metrics != nil {
 		metricsCopy := *parent.metrics
 		racer.metrics = &metricsCopy
+		// Each racer owns an isolated outbound cache summary lifecycle.
+		racer.metrics.clearOutboundCacheSummary()
 	}
 	return racer
 }

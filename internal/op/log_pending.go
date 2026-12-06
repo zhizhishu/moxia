@@ -125,6 +125,7 @@ func relayLogPendingBytesOf(relayLog model.RelayLog) int64 {
 		n += 128 + int64(len(a.ChannelName)+len(a.ModelName)+len(a.UpstreamPath)+len(a.Endpoint)+
 			len(a.Capability)+len(a.ProxySource)+len(a.ProxyScheme)+len(a.ProxyTarget)+
 			len(a.Msg)+len(a.OutputIncompleteReason))
+		n += relayLogPendingCacheSummaryBytes(a.CacheSummary)
 	}
 
 	// 调试详情：已有 48 KiB 序列化上界（model.RelayLogDebugMaxTotalBytes，见
@@ -163,6 +164,21 @@ func relayLogPendingBytesOf(relayLog model.RelayLog) int64 {
 		}
 	}
 
+	return n
+}
+
+// relayLogPendingCacheSummaryBytes 估算一条尝试上的断点摘要占用：结构头 + 每个槽的
+// 四个短字符串。紧凑口径（几十字节/槽）：BodyBytes 是出站字节数，不是这份摘要的长度，
+// 绝不能按它计内存，否则一个大请求就能把整条待落库预算吃掉。
+func relayLogPendingCacheSummaryBytes(summary *model.OutboundCacheSummary) int64 {
+	if summary == nil {
+		return 0
+	}
+	n := int64(80) + int64(len(summary.Status))
+	for i := range summary.Slots {
+		slot := &summary.Slots[i]
+		n += 32 + int64(len(slot.Path)+len(slot.BlockType)+len(slot.CacheType)+len(slot.TTL))
+	}
 	return n
 }
 

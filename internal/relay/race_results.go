@@ -63,6 +63,8 @@ func recordLoserResults(
 		span := parentReq.iter.StartAttempt(res.channel.ID, res.key.ID, res.channel.Name)
 		span.SetModelName(res.runtimeModel)
 		span.SetRouteScope(endpoint, res.capabilityKey)
+		// 输家的摘要只来自它自己的 metrics 副本，与赢家/兄弟互不可见。
+		span.SetCacheSummary(res.preparedAttempt.takeOutboundCacheSummary())
 		recordAttemptProxy(span, res.channel)
 		if len(res.upstreamPaths) > 0 {
 			span.SetUpstreamPath(strings.Join(res.upstreamPaths, " -> "))

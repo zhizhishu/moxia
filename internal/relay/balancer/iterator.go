@@ -439,12 +439,7 @@ type AttemptSpan struct {
 	ended     bool
 }
 
-// SetProxy records the egress route this forwarding attempt took: whether a proxy
-// was used and, if so, its source (channel-specific vs system), scheme (http/socks5)
-// and target host. The balancer stays free of settings/op imports, so the relay
-// layer — which holds the channel's proxy config — computes these and sets them
-// here. Only real forward attempts (StartAttempt) carry a route; skipped/circuit-
-// broken attempts never leave the box, so they keep an empty (direct) route.
+// SetProxy records the egress route of a real forwarding attempt.
 func (s *AttemptSpan) SetProxy(used bool, source, scheme, target string) {
 	if s == nil {
 		return
@@ -475,11 +470,7 @@ func (s *AttemptSpan) SetUpstreamPath(path string) {
 	s.attempt.UpstreamPath = path
 }
 
-// SetModelName rewrites the attempt's recorded model name. The relay race core uses it
-// so a cross-channel/generic-contender winner or loser is audited under the model it
-// actually attempted (the channel's mapped/runtime model) rather than the iterator's
-// current candidate model — preventing a race winner on another channel from being
-// mis-attributed in the audit log. No-op after the span has ended or for a nil span.
+// SetModelName records the racer's actual mapped/runtime model before End.
 func (s *AttemptSpan) SetModelName(modelName string) {
 	if s == nil || s.ended {
 		return
@@ -504,6 +495,14 @@ func (s *AttemptSpan) SetRouteScope(endpoint, capability string) {
 	}
 	s.attempt.Endpoint = endpoint
 	s.attempt.Capability = capability
+}
+
+// SetCacheSummary records the last dispatched request's summary before End.
+func (s *AttemptSpan) SetCacheSummary(summary *model.OutboundCacheSummary) {
+	if s == nil || s.ended {
+		return
+	}
+	s.attempt.CacheSummary = summary
 }
 
 // Duration 返回从开始到现在的耗时

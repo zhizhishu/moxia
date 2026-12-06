@@ -292,6 +292,7 @@ func runRaceContenders(
 					key:            contender.key,
 					statusCode:     0,
 					err:            sendErr,
+					preparedAttempt: ra,
 					upstreamPaths:  upstreamPaths,
 					startTime:      startTime,
 					duration:       duration,
@@ -305,11 +306,6 @@ func runRaceContenders(
 
 			// Check response status
 			if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-				// 2xx 才抄响应头类别（只看头名，不看值）：非 2xx 的头是网关/CDN 回的错误页。
-				// 竞速路径必须单独采：这一路自己发请求、自己拿 resp，不走 forward()。
-				// 采到的是 racer 自己的 attempt，赢家复用同一个 relayAttempt 对象
-				// （见下面 winnerRA := winner.preparedAttempt），所以值会跟着赢家走到
-				// collectResponse 的提交点。纯观测，不改任何字节。
 				ra.upstreamEnvelope.HeaderFamilies = dbmodel.ClassifyUpstreamHeaderFamilies(resp.Header)
 				forceNonStream := ra.shouldPreferAnthropicNonStreamUpstream()
 				forceStream := (ra.shouldForceOpenAIResponsesStreamUpstream(ra.outAdapter) || ra.shouldForceAnthropicStreamUpstream()) && !forceNonStream
@@ -326,6 +322,7 @@ func runRaceContenders(
 						key:            contender.key,
 						statusCode:     resp.StatusCode,
 						err:            fmt.Errorf("upstream returned non-SSE content-type %q for stream request: %s", resp.Header.Get("Content-Type"), string(body)),
+						preparedAttempt: ra,
 						upstreamPaths:  upstreamPaths,
 						startTime:      startTime,
 						duration:       time.Since(startTime),
@@ -369,6 +366,7 @@ func runRaceContenders(
 						response:       loserResponse,
 						statusCode:     resp.StatusCode,
 						err:            probeErr,
+						preparedAttempt: ra,
 						upstreamPaths:  upstreamPaths,
 						startTime:      startTime,
 						duration:       time.Since(startTime),
@@ -435,6 +433,7 @@ func runRaceContenders(
 					response:       resp,
 					statusCode:     resp.StatusCode,
 					err:            context.Canceled,
+					preparedAttempt: ra,
 					upstreamPaths:  upstreamPaths,
 					startTime:      startTime,
 					duration:       duration,
@@ -469,6 +468,7 @@ func runRaceContenders(
 				key:            contender.key,
 				statusCode:     resp.StatusCode,
 				err:            upErr,
+				preparedAttempt: ra,
 				upstreamPaths:  upstreamPaths,
 				startTime:      startTime,
 				duration:       time.Since(startTime),
@@ -547,12 +547,8 @@ func runRaceContenders(
 			parentReq.metrics.upstreamImageHashes = winner.preparedAttempt.metrics.upstreamImageHashes
 		}
 
-		// Reuse the racer's OWN relayAttempt instead of building a fresh winnerRA: the
-		// total-timeout clock the racer armed (boundUpstreamLifetime) captured this exact
-		// object, so swapping only relayRequest -> parentReq keeps that timer and the shared
-		// totalClock pointer valid. A brand-new object would re-arm against fresh state and
-		// could mis-fire mid-stream. Prepare-time fields (outAdapter/channel/usedKey/redact
-		// session) already live on this object.
+		// Reuse the racer's OWN relayAttempt: the total-timeout clock it armed captured this
+		// exact object, so swapping only relayRequest -> parentReq keeps that timer valid.
 		winnerRA := winner.preparedAttempt
 		if winnerRA == nil {
 			winnerRA = &relayAttempt{
@@ -561,6 +557,8 @@ func runRaceContenders(
 				usedKey:    winner.key,
 			}
 		}
+		// 必须在换 relayRequest 前取：摘要只在 racer 自己的 metrics 副本里。
+		winnerCacheSummary := winnerRA.takeOutboundCacheSummary()
 		winnerRA.relayRequest = parentReq
 		winnerRA.internalRequest = winner.preparedReq
 		winnerRA.firstTokenTimeOutSec = firstTokenTimeout
@@ -579,6 +577,7 @@ func runRaceContenders(
 		span := parentReq.iter.StartAttempt(winner.channel.ID, winner.key.ID, winner.channel.Name)
 		span.SetModelName(winner.runtimeModel)
 		span.SetRouteScope(endpoint, winner.capabilityKey)
+		span.SetCacheSummary(winnerCacheSummary)
 		recordAttemptProxy(span, winner.channel)
 		if len(winner.upstreamPaths) > 0 {
 			span.SetUpstreamPath(strings.Join(winner.upstreamPaths, " -> "))

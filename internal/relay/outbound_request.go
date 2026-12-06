@@ -222,11 +222,14 @@ func (ra *relayAttempt) prepareOutboundAttempt(
 	}
 	// Only the post-override bytes are the actual wire body. If reading consumes
 	// part of the body and fails, abort rather than sending a truncated request.
+	ra.metrics.stageOutboundCacheSummary(nil)
 	if upstreamRequestBodyLogEnabled() {
 		snapshot, err := snapshotOutboundRequestBody(outboundRequest)
 		if err != nil {
 			return prepared, err
 		}
+		// Summarize the full post-override copy before body-log truncation.
+		ra.metrics.stageOutboundCacheSummary(outboundCacheSummaryFor(snapshot, ra.channel))
 		if len(snapshot) > 0 {
 			ra.metrics.SetUpstreamRequestBody(snapshot)
 		}

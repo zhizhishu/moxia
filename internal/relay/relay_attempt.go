@@ -56,6 +56,8 @@ func (ra *relayAttempt) endAttemptSpan(span *balancer.AttemptSpan, status dbmode
 	if ra != nil && ra.iter != nil {
 		before = len(ra.iter.Attempts())
 	}
+	// 本次尝试自己「最后一次真的发出」的摘要，随 span.End 一起落到这条 attempt 上。
+	span.SetCacheSummary(ra.takeOutboundCacheSummary())
 	span.End(status, statusCode, msg)
 	if ra == nil || ra.iter == nil {
 		return
@@ -190,6 +192,8 @@ func (ra *relayAttempt) attempt() attemptResult {
 	// 每次 attempt 重新起算「真的发包」时刻：上一次尝试的时刻不能留到这一次
 	// （否则本地准备就失败的尝试会拿着上一次的时长记账）。
 	ra.metrics.resetAttemptDispatch()
+	// 摘要同理：上一次尝试的暂存/已发摘要绝不能飘到这一次的 attempt 上。
+	ra.metrics.clearOutboundCacheSummary()
 	finishRuntimeAttempt := balancer.BeginRuntimeAttempt(ra.channel.ID, ra.usedKey.ID, runtimeModel)
 	defer finishRuntimeAttempt()
 	// 凭据脱敏: 每次 attempt 自己的 session (占位符映射随 attempt 丢弃), attempt 返回即释放 VM。

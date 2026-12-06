@@ -19,6 +19,8 @@ func RelayLogRedact(relayLog model.RelayLog) model.RelayLog {
 	relayLog.RequestIP = ""
 	// 先算再清: Attempts 一旦置空就再也算不出输出完整性, 而非管理员只看得到摘要。
 	relayLog.OutputIncomplete = relayLog.OutputIncomplete || model.RelayLogOutputIncomplete(relayLog.Attempts)
+	// 尝试链整份下发给非管理员的路径就到这里断了: 挂在 ChannelAttempt 上的
+	// CacheSummary（出站断点位置）因此一并不可见，普通用户零泄漏。
 	relayLog.Attempts = nil
 	if relayLog.Error != "" {
 		relayLog.Error = "[redacted]"
@@ -37,7 +39,29 @@ func RelayLogOmitContent(relayLog model.RelayLog) model.RelayLog {
 	relayLog.UpstreamRequestBody = ""
 	// 调试详情（最多 48KB）同理：只在详情弹窗里取。
 	relayLog.DebugInfo = nil
+	// 出站缓存断点摘要（cache_summary）只在管理员详情里看：列表/实时流每行都带
+	// 8 个槽的位置字符串纯属浪费。🔴 attempts 切片可能与缓存/调用方共享，必须先
+	// 复制再逐条清；原地改就是拿读取副作用去污染别人的对象。
+	if relayLogAttemptsCarryCacheSummary(relayLog.Attempts) {
+		attempts := make([]model.ChannelAttempt, len(relayLog.Attempts))
+		copy(attempts, relayLog.Attempts)
+		for i := range attempts {
+			attempts[i].CacheSummary = nil
+		}
+		relayLog.Attempts = attempts
+	}
 	return relayLog
+}
+
+// relayLogAttemptsCarryCacheSummary 报告这行日志的 attempts 里是否真带了断点摘要。
+// 没有摘要时 OmitContent 完全不动切片（不拷贝、不分配）。
+func relayLogAttemptsCarryCacheSummary(attempts []model.ChannelAttempt) bool {
+	for i := range attempts {
+		if attempts[i].CacheSummary != nil {
+			return true
+		}
+	}
+	return false
 }
 
 // RelayLogGetByID loads one relay log by id for the admin detail dialog.
