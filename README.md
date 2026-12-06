@@ -12,7 +12,8 @@
 <p align="center">
   <strong>English</strong> |
   <a href="./README_zh.md">简体中文</a> |
-  <a href="./README_FUTURE.md">Architecture & Technical Notes</a>
+  <a href="./docs/README.md">Documentation Index</a> |
+  <a href="./docs/technical-notes.md">Architecture & Technical Notes</a>
 </p>
 
 <p align="center">
@@ -148,7 +149,7 @@ All accounts, channels, usage metrics, model prices, and logs below use simulate
 | **Audio, Embeddings & Rerank** | `/v1/audio/speech`, `/v1/audio/transcriptions`, `/v1/audio/translations`, `POST /v1/embeddings`, `POST /v1/rerank` |
 | **Model Discovery** | `GET /v1/models` |
 
-> For deep-dive notes on protocol normalization, Codex compatibility paths, and prompt/cache behavior, see [README_FUTURE.md](./README_FUTURE.md).
+> For deep-dive notes on protocol normalization, Codex compatibility paths, and prompt/cache behavior, see [docs/technical-notes.md](./docs/technical-notes.md).
 
 ---
 
@@ -278,14 +279,14 @@ base_url = "http://127.0.0.1:5050/v1"
 | **Configuration File** | Auto-generated on first boot at `data/config.json`; any field can be overridden via environment variables |
 
 > [!NOTE]
-> **Automatic migration and legacy inputs**: Moxia uses `MOXIA_*`, `sk-moxia-`, and `X-Moxia-Plan` / `X-Moxia-Group` as its primary names. Existing credentials are not rewritten.
+> **Naming and automatic migration**: For application configuration environment variables, Moxia recognizes only `MOXIA_*`; API keys use `sk-moxia-`, and routing headers use `X-Moxia-Plan` / `X-Moxia-Group`.
 >
-> - Environment variables fall back to `OCTOPUS_*` only when the corresponding `MOXIA_*` variable is absent. An explicitly empty new variable takes precedence. Fallback warnings contain names, never values.
-> - Plan headers resolve in this order: `X-Moxia-Plan`, `X-Moxia-Group`, `X-Octopus-Plan`, `X-Octopus-Group`. Existing authorization checks still apply.
-> - New keys use `sk-moxia-`; existing stored `sk-octopus-` keys remain usable while `legacy_octopus_key_compat` is enabled (default on). Rotate client keys before disabling it. The server cannot rewrite external client configuration.
-> - Startup migration 035 normalizes known brand defaults and generated prompt delimiters. Browser storage migrates known settings to `moxia-*`; the service worker retires owned legacy caches. Custom content and historical audit bodies are not globally rewritten.
+> - Only `MOXIA_*` environment variables are read as application configuration. Pre-rename `OCTOPUS_*` names are no longer used as a fallback.
+> - Plans are routed only by `X-Moxia-Plan`, then `X-Moxia-Group`. The retired `X-Octopus-Plan` / `X-Octopus-Group` headers are stripped and redacted before outbound forwarding and are never used for routing, so local plan metadata cannot leak upstream.
+> - Only `sk-moxia-` keys authenticate. Keys issued under the old `sk-octopus-` prefix are no longer accepted, so reissue keys and update client configuration.
+> - Startup migration 035 converges historical defaults once.
 >
-> Back up before upgrading. A rollback requires the old image plus a compatible pre-upgrade database/configuration backup: old releases may not understand newly issued keys or settings. This migration is not a promise of zero downtime.
+> Back up the database and configuration (`data/` for SQLite; external MySQL/PostgreSQL separately) before upgrading. A rollback requires the old image plus a compatible pre-upgrade backup: old releases may not understand newly issued keys or settings, and this migration is not a promise of zero downtime.
 
 | Environment Variable | Default / Example | Description |
 | --- | --- | --- |
@@ -321,10 +322,11 @@ Moxia builds as a single Go binary embedding exported static assets from `web/` 
 | `internal/relay/`, `internal/transformer/` | Protected data plane: protocol conversion, CLI morphology, scheduling, streaming |
 | `internal/admin/`, `internal/op/` | Admin use cases, database transactions, and sharded cache |
 | `web/` | Next.js + Tailwind CSS management console source (exports to `static/out`) |
+| [Documentation Index](./docs/README.md) | Public docs index: repo entry points plus architecture, development, technical notes, and topic guides |
 | [Architecture Overview](./docs/architecture-overview.md) | Modular monolith boundaries and dependency rules |
 | [Development Guide](./docs/development.md) | Toolchain versions, build order, test suites, and generated artifacts |
 | [Project Map](./PROJECT_MAP.md) | Generated static entrypoint & route index |
-| [Technical Deep-Dive](./README_FUTURE.md) | Detailed notes on CLI fidelity, caching, access plans, and migrations |
+| [Technical Notes](./docs/technical-notes.md) | Detailed notes on CLI fidelity, caching, access plans, and migrations |
 
 ---
 

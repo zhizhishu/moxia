@@ -4,7 +4,9 @@
 
 ## 文档导航
 
+- [文档索引](README.md)：本目录全部公开文档的入口。
 - [架构概览](architecture-overview.md)：模块职责与边界。
+- [技术说明](technical-notes.md)：协议与端点补全、缓存稳定性、方案组路由、多用户管理、CLI 形态保真与调度细节。
 - [图片生成与档位选择](image-generation.md)：Images / Chat 生图参数与客户端接入。
 - [用户周期限额](user-limits.md)：迁移与回退边界。
 
@@ -102,8 +104,14 @@ CI 的顺序是：装依赖 → 前端回归 → 前端构建 → 产物就位 �
 ## 用户自用配置的隔离
 
 - 运行配置默认 `./data/config.json`，首次启动自动生成；**默认 SQLite** 数据库文件也在这个目录。改用外部 MySQL / PostgreSQL 时，数据库不在该目录（连接串在配置里）。这些都属**部署环境**，不要提交。
-- 可覆盖项走环境变量（`MOXIA_` 前缀 + 配置路径为主，`OCTOPUS_` 旧前缀仅在主名未设置时兼容兜底；主名显式设为空也不回落），密钥/令牌请放在未入库的位置，不要写进示例配置或文档。
+- 可覆盖项走环境变量，且只认 `MOXIA_<SUFFIX>` 这一套名字（`MOXIA_` 前缀 + 配置路径）；改名前的旧前缀不再读取，也没有兜底回落——`MOXIA_<SUFFIX>` 只要出现（含显式空串）就以它为准。密钥/令牌请放在未入库的位置，不要写进示例配置或文档。
 - 本文与示例里的地址一律用 `localhost` / 占位域名，不要贴真实主机、IP、账号或令牌。
+
+## 命名与兼容现状（纯 Moxia）
+
+- 配置、密钥与方案头都只用 Moxia 一套名字：应用配置环境变量 `MOXIA_<SUFFIX>`，API Key `sk-moxia-` 前缀，方案/分组头 `X-Moxia-Plan` / `X-Moxia-Group`。
+- 方案/分组只认 `X-Moxia-Plan` / `X-Moxia-Group`；改名前的 `X-Octopus-Plan` / `X-Octopus-Group` 仅作出站前剥离与脱敏（不泄漏给上游），不参与选路。
+- 迁移 035 是一次性的历史默认值收敛，不改管理员自填内容；升级前先备份配置与数据库。
 
 ## 验证环境
 
@@ -115,7 +123,7 @@ CI 的顺序是：装依赖 → 前端回归 → 前端构建 → 产物就位 �
 1. Linux 环境（CI 或 Linux 主机/容器）里前端回归与 Go 测试通过。
 2. 改动主题单一，AI 参与内容已人工审查（见 [../CONTRIBUTING.md](../CONTRIBUTING.md)）。
 3. `docs/` 仅存放公开文档；新增文档前确认内容适合公开，不含本地路径、账号或令牌。
-4. 架构方位见 [architecture-overview.md](architecture-overview.md)。
+4. 架构方位见 [architecture-overview.md](architecture-overview.md)，文档入口见 [README.md](README.md)。
 
 
 ## 模型检测

@@ -435,14 +435,14 @@ func upstreamErrorStatusPassthrough() bool {
 	return enabled
 }
 
-// upstreamErrorBodyMode 收敛上游错误体档位（旧值 octopus_standard 与现行值是同一档）。
+// upstreamErrorBodyMode 收敛上游错误体档位：只认现行 custom_message / moxia_standard，其余取值（含旧品牌写法）一律 redacted_upstream。
 func upstreamErrorBodyMode() string {
 	value, err := op.SettingGetString(dbmodel.SettingKeyUpstreamErrorBodyMode)
 	if err != nil {
 		return "redacted_upstream"
 	}
 	if value = strings.TrimSpace(value); value == "custom_message" || dbmodel.IsMoxiaStandardErrorBodyMode(value) {
-		return dbmodel.NormalizeUpstreamErrorBodyMode(value)
+		return value
 	}
 	return "redacted_upstream"
 }

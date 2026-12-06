@@ -49,9 +49,6 @@ export function creativeSrcDoc(item: Pick<CreativeItem, 'format' | 'content'>): 
  * 但猜不到 128 位随机 token）。
  */
 export const CREATIVE_PNG_MESSAGE_TYPE = 'moxia-creative-png';
-/** 旧品牌消息类型：历史页面/旧标签页回传的消息仍然认（只读兼容，不回写）。 */
-export const LEGACY_CREATIVE_PNG_MESSAGE_TYPE = 'octopus-creative-png';
-const CREATIVE_PNG_MESSAGE_TYPES: readonly string[] = [CREATIVE_PNG_MESSAGE_TYPE, LEGACY_CREATIVE_PNG_MESSAGE_TYPE];
 
 export function creativeRasterSrcDoc(svgContent: string, token: string, width: number, height: number): string {
     const csp = `<meta http-equiv="Content-Security-Policy" content="${CREATIVE_FRAME_CSP}">`;
@@ -89,7 +86,7 @@ export function creativeRasterSrcDoc(svgContent: string, token: string, width: n
 export function creativePNGMessageParse(data: unknown, token: string): ArrayBuffer | null | undefined {
     if (!data || typeof data !== 'object') return undefined;
     const msg = data as { type?: unknown; token?: unknown; png?: unknown };
-    if (!CREATIVE_PNG_MESSAGE_TYPES.includes(msg.type as string)) return undefined;
+    if (msg.type !== CREATIVE_PNG_MESSAGE_TYPE) return undefined;
     if (typeof token !== 'string' || token.length < 16 || msg.token !== token) return undefined;
     if (msg.png === null) return null;
     if (msg.png instanceof ArrayBuffer && msg.png.byteLength > 0) return msg.png;

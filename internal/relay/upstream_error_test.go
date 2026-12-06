@@ -16,6 +16,7 @@ import (
 	dbmodel "github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/op"
 	"github.com/zhizhishu/moxia/internal/relay/requestaudit"
+	"github.com/zhizhishu/moxia/internal/snapshot"
 	"github.com/zhizhishu/moxia/internal/transformer/inbound"
 	"github.com/zhizhishu/moxia/internal/transformer/outbound"
 )
@@ -793,5 +794,27 @@ func TestHandlerForwardsUpstreamRetryAfterOn429(t *testing.T) {
 	}
 	if got := rec.Header().Get("Retry-After"); got != "42" {
 		t.Fatalf("expected the upstream Retry-After hint to reach the client, got %q", got)
+	}
+}
+
+// 旧品牌写法不再是「同一档」：库里遗留的 octopus_standard 必须回落 redacted_upstream，
+// 只有现行 moxia_standard / custom_message 才放行。旧值归一只留给迁移 035 与备份导入。
+func TestUpstreamErrorBodyModeRejectsLegacyBrandValue(t *testing.T) {
+	setupRelayErrorDB(t)
+
+	// 在线保存路径的 Validate 会拒旧值；直接写缓存模拟未归一的历史行，
+	// 验证运行时回落。
+	snapshot.Settings.Set(dbmodel.SettingKeyUpstreamErrorBodyMode, "octopus_standard")
+	if got := upstreamErrorBodyMode(); got != "redacted_upstream" {
+		t.Fatalf("legacy body mode must fall back to redacted_upstream, got %q", got)
+	}
+
+	for _, value := range []string{"moxia_standard", "custom_message"} {
+		if err := op.SettingSetString(dbmodel.SettingKeyUpstreamErrorBodyMode, value); err != nil {
+			t.Fatalf("set body mode %q: %v", value, err)
+		}
+		if got := upstreamErrorBodyMode(); got != value {
+			t.Fatalf("current body mode %q must be preserved, got %q", value, got)
+		}
 	}
 }

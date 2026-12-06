@@ -19,7 +19,7 @@ Gemini 图片渠道可通过 `quality` 选择 `1K`、`2K` 或 `4K`。
 
 ```sh
 curl https://upstream.example/v1/images/generations \
-  -H "Authorization: Bearer $OCTOPUS_API_KEY" \
+  -H "Authorization: Bearer $MOXIA_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
     "model": "gemini-3-pro-image",

@@ -4,7 +4,8 @@
 //   - Key 列表：遮挡只露末 4 位，复制的仍是原文
 //   - 提示词身份模板：默认 Moxia，新旧两套标记都认，边界不全时拒绝保存
 //   - 日志人话：moxia_* 与历史 octopus_* 同义，指纹来源新旧都认
-//   - 红队案例 schema、创意 PNG postMessage：新值写出，旧值可读
+//   - 红队案例 schema：新值写出，旧值可读
+//   - 创意 PNG postMessage：只写只认 moxia 消息类型，旧品牌消息类型按非本消息丢弃
 /* eslint-disable @typescript-eslint/no-require-imports -- CommonJS test harness, same as the other tests/*.test.cjs */
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
@@ -197,21 +198,25 @@ test('redteam case schema: new cases write moxia v1, legacy v1 stays readable an
     assert.doesNotMatch(ui, /schema:\s*'moxia\.redteam\.case\.v1'/);
 });
 
-test('creative PNG postMessage: writer emits moxia and reader accepts both message types', () => {
+test('creative PNG postMessage: writer and reader only accept the moxia message type', () => {
     const frame = load('src/components/modules/model-audit/creative-frame.ts');
     assert.equal(frame.CREATIVE_PNG_MESSAGE_TYPE, 'moxia-creative-png');
-    assert.equal(frame.LEGACY_CREATIVE_PNG_MESSAGE_TYPE, 'octopus-creative-png');
     const doc = frame.creativeRasterSrcDoc('<svg xmlns="http://www.w3.org/2000/svg"></svg>', 'a'.repeat(32), 10, 10);
     assert.match(doc, /"moxia-creative-png"/);
     assert.doesNotMatch(doc, /"octopus-creative-png"/);
 
+    // 生产源不保留旧别名常量、数组或字面量；测试中的旧值仅用作拒绝/缺席断言。
+    const source = src('components', 'modules', 'model-audit', 'creative-frame.ts');
+    assert.doesNotMatch(source, /LEGACY_CREATIVE_PNG_MESSAGE_TYPE|CREATIVE_PNG_MESSAGE_TYPES|octopus-creative-png/);
+
     const token = 'b'.repeat(32);
     const png = new ArrayBuffer(8);
     assert.equal(frame.creativePNGMessageParse({ type: 'moxia-creative-png', token, png }, token), png);
-    assert.equal(frame.creativePNGMessageParse({ type: 'octopus-creative-png', token, png }, token), png, 'old tab messages still work');
+    assert.equal(frame.creativePNGMessageParse({ type: 'moxia-creative-png', token, png: null }, token), null);
     assert.equal(frame.creativePNGMessageParse({ type: 'other', token, png }, token), undefined);
     assert.equal(frame.creativePNGMessageParse({ type: 'moxia-creative-png', token: 'wrong-token-wrong-token', png }, token), undefined);
-    assert.equal(frame.creativePNGMessageParse({ type: 'octopus-creative-png', token, png: null }, token), null);
+    assert.equal(frame.creativePNGMessageParse({ type: 'octopus-creative-png', token, png }, token), undefined, 'retired message type is not ours');
+    assert.equal(frame.creativePNGMessageParse({ type: 'octopus-creative-png', token, png: null }, token), undefined, 'retired message type never reaches the null path');
 });
 
 // ---- locales ------------------------------------------------------------------

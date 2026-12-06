@@ -1,6 +1,8 @@
 # Moxia（墨匣）— 演进与技术细节
 
-> [简体中文首页](./README_zh.md) | [English README](./README.md)
+> [简体中文首页](../README_zh.md) | [English README](../README.md)
+
+本文是 Moxia 的长篇技术说明：协议与端点补全、缓存稳定性、方案组路由、多用户管理、CLI 形态保真与调度细节。文档索引见 [docs/README](README.md)。
 
 `zhizhishu/moxia`（原 `zhizhishu/octopus`）是一个为个人与小范围团队打造的 LLM 协议路由与内容审计网关，践行 **「外隐内审」** 架构，把出站形态保真、凭据脱敏与内部审计、缓存稳定性、多用户管理、自动模型分组、模型测试、独立 API Key、提示词管理、四协议互转、API Key 用法引导和 GHCR 镜像发布做成长期维护版本。
 
@@ -16,7 +18,7 @@ For Codex-style `/v1/responses` clients behind an OpenAI-compatible CPA/CLIProxy
 
 For Claude/Anthropic clients behind CPA/CLIProxyAPI, Moxia keeps the client-facing `/v1/messages` streaming contract. CPA 1M aliases, for example `claude-opus-4-7[1m]`, are tried as real upstream streams first, because waiting for a slow non-stream response can hit common 60-second reverse-proxy idle limits and surface as `context canceled`. If an Anthropic upstream explicitly rejects stream with `502`, `503`, `504`, or `520`, Moxia can retry once as non-stream and re-emit the successful non-stream response as Anthropic SSE.
 
-Cursor/agent clients sometimes send empty probe requests such as `messages: []`, `content: ""`, or whitespace-only text blocks. Future handles those locally before route selection, records an audit log marked `local_validation`, and does not forward them to CPA/CLIProxyAPI, so a bad probe cannot push the upstream into cooldown or pollute model ranking/cache-health stats. Normal empty probes return `client_empty_request`; Cursor/Cursor++-style Anthropic `/v1/messages` probes with `stream: true`, very large `max_tokens`, `reasoning_effort`, empty `tools`, and no effective input get a local Anthropic-shaped 200 stream marked `cursor_empty_probe` so Cursor health checks do not break the real model path. Real Anthropic tool-use, tool-result, image, file, audio, and reasoning messages are still treated as valid input.
+Cursor/agent clients sometimes send empty probe requests such as `messages: []`, `content: ""`, or whitespace-only text blocks. Moxia handles those locally before route selection, records an audit log marked `local_validation`, and does not forward them to CPA/CLIProxyAPI, so a bad probe cannot push the upstream into cooldown or pollute model ranking/cache-health stats. Normal empty probes return `client_empty_request`; Cursor/Cursor++-style Anthropic `/v1/messages` probes with `stream: true`, very large `max_tokens`, `reasoning_effort`, empty `tools`, and no effective input get a local Anthropic-shaped 200 stream marked `cursor_empty_probe` so Cursor health checks do not break the real model path. Real Anthropic tool-use, tool-result, image, file, audio, and reasoning messages are still treated as valid input.
 
 Important route prerequisite: API Key permissions only decide which route/access plan a user may enter. A model call still needs either a same-name model group or an explicit route target for that request model. In the admin Route page, use "rebuild current route" after model sync, or click a model row's edit button in the mapping matrix to confirm channel, upstream model, billing model, and failure strategy.
 
@@ -41,36 +43,36 @@ Claude/Anthropic 渠道按协议自动处理 URL 后缀。渠道 Base URL 建议
 <table>
   <tr>
     <td width="50%">
-      <img src="docs/screenshots/moxia/dashboard-zh.jpg" alt="Moxia 仪表盘视图">
+      <img src="./screenshots/moxia/dashboard-zh.jpg" alt="Moxia 仪表盘视图">
       <br>
       <sub>仪表盘与运营指标：请求趋势、花费分布、缓存命中率、活跃用户与 Top 花费排行。</sub>
     </td>
     <td width="50%">
-      <img src="docs/screenshots/moxia/access-plan-zh.jpg" alt="Moxia 方案组与路由矩阵">
+      <img src="./screenshots/moxia/access-plan-zh.jpg" alt="Moxia 方案组与路由矩阵">
       <br>
       <sub>方案组模型路由矩阵：按方案隔离渠道、上游模型映射、权重与故障转移路径。</sub>
     </td>
   </tr>
   <tr>
     <td width="50%">
-      <img src="docs/screenshots/moxia/redact-zh.jpg" alt="Moxia 凭据脱敏测试台">
+      <img src="./screenshots/moxia/redact-zh.jpg" alt="Moxia 凭据脱敏测试台">
       <br>
       <sub>凭据脱敏测试台：出站将高熵密钥/邮箱/手机号等置换成占位符，回包自动透明还原。</sub>
     </td>
     <td width="50%">
-      <img src="docs/screenshots/moxia/logs-zh.jpg" alt="Moxia 审计日志列表">
+      <img src="./screenshots/moxia/logs-zh.jpg" alt="Moxia 审计日志列表">
       <br>
       <sub>审计日志中心：跨协议标注、首字延迟、TPS、缓存命中与真实出站请求体可审计；普通用户仅看本人脱敏记录。</sub>
     </td>
   </tr>
   <tr>
     <td width="50%">
-      <img src="docs/screenshots/moxia/users-zh.jpg" alt="Moxia 多用户管理">
+      <img src="./screenshots/moxia/users-zh.jpg" alt="Moxia 多用户管理">
       <br>
       <sub>多用户管理：真实账号、余额、月卡剩余有效期、主档方案与最近调用 IP 一目了然。</sub>
     </td>
     <td width="50%">
-      <img src="docs/screenshots/moxia/models-zh.jpg" alt="Moxia 模型价格管理">
+      <img src="./screenshots/moxia/models-zh.jpg" alt="Moxia 模型价格管理">
       <br>
       <sub>模型价格管理：自动同步 `models.dev` 价库，支持手动覆盖优先级与缓存读写单价。</sub>
     </td>
@@ -103,7 +105,7 @@ Claude/Anthropic 渠道按协议自动处理 URL 后缀。渠道 Base URL 建议
 
 > 缓存是本项目的核心能力，不是可选优化。重构 relay、统计、日志、协议转换、API Key、渠道计费、模型分组时，都要做缓存回归测试，避免破坏命中率与一致性。
 
-Future 分支吸收了 sub2api 的缓存思路，但没有照搬 Redis、支付、企业后台等重型体系，只保留适合 Moxia 单机部署的稳定改造：
+当前版本吸收了 sub2api 的缓存思路，但没有照搬 Redis、支付、企业后台等重型体系，只保留适合 Moxia 单机部署的稳定改造：
 
 - `ReplaceAll` 快照替换，避免刷新缓存时出现半旧半新的状态。
 - `Update` 原子读改写，减少并发请求覆盖统计的问题。
@@ -166,6 +168,7 @@ Future 分支吸收了 sub2api 的缓存思路，但没有照搬 Redis、支付�
 - 用户管理页可限制每个用户可使用的方案组；该用户创建或持有的 API Key 只能继承并切换这些被授权的方案组。
 - 方案页面提供模型映射矩阵，按请求模型展示当前方案的渠道、上游模型、权重、fallback、计费模型来源和倍率；多方案存在时支持跨方案对比。
 - 每个 API Key 可以绑定允许使用的方案组和默认方案，请求头 `X-Moxia-Plan` / `X-Moxia-Group` 只能在授权范围内切换。
+- 改名前的 `X-Octopus-Plan` / `X-Octopus-Group` 是退役方案头：它们不会选择任何方案或分组，只留在出站剥离与脱敏名单里，避免旧名继续泄漏给上游；`X-Moxia-Plan` / `X-Moxia-Group` 照常按授权范围选路。
 - 每个 API Key 还可以限制协议端点家族：OpenAI-compatible、Anthropic/Claude、Gemini；不允许的协议会返回 `endpoint_not_allowed`。
 - 每个方案组可配置请求模型到指定渠道/上游模型的定向路由；未配置时继续回落到原有同名模型分组。
 - 计费支持方案默认倍率和单模型倍率，日志会记录当次方案组、路由、计费模型、基础价格、倍率和最终费用快照。
@@ -175,7 +178,7 @@ Future 分支吸收了 sub2api 的缓存思路，但没有照搬 Redis、支付�
 
 ### 7. 模型路由计费、错误策略和提示词覆盖
 
-Future 分支继续保留“用户请求什么模型，默认就按什么模型计费”的口径。比如方案组把 `glm-5.1` 路由到 `claude-sonnet-4.5`，默认仍按 `glm-5.1` 扣费；只有管理员明确选择“按上游模型计费”或“按指定模型计费”时才改变。
+当前版本继续保留“用户请求什么模型，默认就按什么模型计费”的口径。比如方案组把 `glm-5.1` 路由到 `claude-sonnet-4.5`，默认仍按 `glm-5.1` 扣费；只有管理员明确选择“按上游模型计费”或“按指定模型计费”时才改变。
 
 管理端失败策略要说人话，不只显示 `fallback`：例如“失败后直接报错”“失败后尝试下一个路由目标”“失败后回到原模型分组”。错误处理需要保留管理员日志里的真实上游状态/错误码，同时支持给用户看的公开错误码、上游状态码透传开关、错误正文脱敏和管理员自定义用户提示。关闭状态码透传后，用户会看到统一网关错误和类似 `service_busy` 的公开错误码，而不是上游 429/430/530。
 
@@ -195,7 +198,7 @@ Future 分支继续保留“用户请求什么模型，默认就按什么模型�
 
 ### 9. 协议补全
 
-Future 分支在保留原有 Chat / Responses / Anthropic / Embeddings 转换链路的基础上，补齐了更常见的 OpenAI 兼容端点：
+当前版本在保留原有 Chat / Responses / Anthropic / Embeddings 转换链路的基础上，补齐了更常见的 OpenAI 兼容端点：
 
 - 协议互转：OpenAI Chat/Responses、Anthropic Messages、Gemini `generateContent` 都会先转成内部统一请求，再按方案路由到 OpenAI、Anthropic 或 Gemini 上游；客户端仍拿回自己入口协议的响应格式。
 - OpenAI Responses 入站会把缺省顶层输入角色当成 `user`，并把 `developer` 归一为内部 `system`，避免路由到 Claude/Gemini 时开发者指令丢失。
@@ -212,11 +215,9 @@ Future 分支在保留原有 Chat / Responses / Anthropic / Embeddings 转换链
 
 这些端点仍然走 Moxia 的 API Key、方案组路由、模型映射、失败重试、错误策略、计费快照和日志审计。音频等二进制响应会转发给客户端，但不会把大文件写进日志；multipart 上传只记录摘要，避免把文件内容落库。
 
-
-
 ### 10. 用户引导与 API Key 用法提示
 
-Future 分支会参考 sub2api 的实用引导方式，但不搬入它的支付、企业后台、Redis 或 Ent 体系。目标是让管理员和普通用户不读源码也能知道怎么用：
+当前版本参考 sub2api 的实用引导方式，但不搬入它的支付、企业后台、Redis 或 Ent 体系。目标是让管理员和普通用户不读源码也能知道怎么用：
 
 - 管理员首次配置应有短清单：修改默认密码、创建渠道、同步模型、检查自动分组、设置方案组、设置注册模式、设置日志保留和 GB 容量上限。
 - API Key 创建或编辑时，会按该 key 的真实权限显示端点家族和用法示例，只展示已允许的端点家族。
@@ -224,7 +225,6 @@ Future 分支会参考 sub2api 的实用引导方式，但不搬入它的支付�
 - 当 key 允许多个方案组时，引导里要提示 `X-Moxia-Plan` / `X-Moxia-Group`，且只能在授权范围内切换。
 - 普通用户只需要首页、API Key、提示词说明、日志四个入口的使用说明；管理员才看到提示词管理、全局设置、全用户筛选和完整日志详情。
 - 额度、月卡、兑换码、缓存率、首字延迟、吞吐和错误状态都要用人话解释，不把 Unix 秒、内部字段或上游密钥暴露给普通用户。
-
 
 ### 11. claude-code / Codex CLI 形态保真
 
@@ -263,15 +263,20 @@ Future 分支会参考 sub2api 的实用引导方式，但不搬入它的支付�
 
 ## 部署与更新
 
-安装、接入和镜像更新请以 [English README](./README.md#quick-start) / [简体中文 README](./README_zh.md#quick-start) 为准；
-Compose 配置见仓库根的 [docker-compose.yml](./docker-compose.yml)，此处不再重复维护部署与运维命令。
+安装、接入和镜像更新请以 [English README](../README.md#quick-start) / [简体中文 README](../README_zh.md#quick-start) 为准；Compose 配置见仓库根的 [docker-compose.yml](../docker-compose.yml)，此处不再重复维护部署与运维命令。
 
 ## 版本与更新入口
 
 - GitHub 仓库入口指向 `zhizhishu/moxia`。
-- 镜像发布到 `ghcr.io/zhizhishu/moxia:future`。
+- 镜像发布到 `ghcr.io/zhizhishu/moxia:future`。CI（[future-build.yml](../.github/workflows/future-build.yml)）按 `linux/amd64` 与 `linux/arm64` 双架构构建并推送到 GHCR；它不产出 GitHub Release，也不发布到 Docker Hub。
 - 构建禁用应用内二进制替换更新；服务器更新应使用 GHCR 镜像。
 
 ## Moxia 自动迁移
 
-主模块已改为 `github.com/zhizhishu/moxia`。新配置与接口使用 `MOXIA_*`、`sk-moxia-`、`X-Moxia-Plan`；旧输入通过明确的兼容层接入，旧密钥不批量换值。启动迁移 035、浏览器存储和缓存迁移，以及备份回退边界见 [迁移说明](./README_zh.md#deployment)。
+主模块已改为 `github.com/zhizhishu/moxia`。现行配置与接口只用纯 Moxia 一套名字：
+
+- 应用配置环境变量只读 `MOXIA_<SUFFIX>`；没有旧前缀兜底，出现即生效（含显式空串）。
+- API Key 只认 `sk-moxia-`；旧的 `sk-octopus-` 密钥不能通过认证。
+- 方案/分组只认 `X-Moxia-Plan` / `X-Moxia-Group`；退役的 `X-Octopus-Plan` / `X-Octopus-Group` 仅在出站前剥离与脱敏，不参与选路。
+- 迁移 035 是一次性的历史默认值收敛：只把改名前的出厂默认值归一到现行写法，不改管理员自填内容。
+- 升级前先备份配置与数据库；备份、迁移与回退边界见 [简体中文 README 的部署与运维](../README_zh.md#deployment)。

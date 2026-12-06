@@ -12,7 +12,8 @@
 <p align="center">
   <strong>简体中文</strong> |
   <a href="./README.md">English</a> |
-  <a href="./README_FUTURE.md">演进与技术细节</a>
+  <a href="./docs/README.md">文档索引</a> |
+  <a href="./docs/technical-notes.md">演进与技术细节</a>
 </p>
 
 <p align="center">
@@ -148,7 +149,7 @@
 | **音频、向量与重排** | `/v1/audio/speech`、`/v1/audio/transcriptions`、`/v1/audio/translations`、`POST /v1/embeddings`、`POST /v1/rerank` |
 | **模型列表** | `GET /v1/models` |
 
-> 各端点的参数转换边界、Codex 兼容路径以及推理/缓存增强细则，可进一步参阅 [README_FUTURE.md](./README_FUTURE.md)。
+> 各端点的参数转换边界、Codex 兼容路径以及推理/缓存增强细则，可进一步参阅 [docs/technical-notes.md](./docs/technical-notes.md)。
 
 ---
 
@@ -278,14 +279,14 @@ base_url = "http://127.0.0.1:5050/v1"
 | **配置文件** | 首次启动自动生成于 `data/config.json`，支持通过环境变量覆盖 |
 
 > [!NOTE]
-> **自动迁移与旧输入兼容**：主命名统一为 `MOXIA_*`、`sk-moxia-`、`X-Moxia-Plan` / `X-Moxia-Group`，存量密钥原值不改写。
+> **命名与自动迁移**：Moxia 的应用配置只读取 `MOXIA_*` 环境变量，API Key 只使用 `sk-moxia-`，选路请求头只用 `X-Moxia-Plan` / `X-Moxia-Group`。
 >
-> - 只有新环境变量未设置时才读取 `OCTOPUS_*`；显式空值也以新变量为准。弃用提示只记录变量名，不记录值。
-> - 方案头优先级为 `X-Moxia-Plan` → `X-Moxia-Group` → `X-Octopus-Plan` → `X-Octopus-Group`，授权检查保持不变。
-> - 新签密钥使用 `sk-moxia-`；存量 `sk-octopus-` 受系统设置 `legacy_octopus_key_compat` 控制（默认开启）。先更新客户端再关闭兼容，服务端无法自动改写外部客户端配置。
-> - 启动迁移 035 规范化已知品牌默认值与生成的提示词标记；浏览器迁移已知设置键到 `moxia-*`，Service Worker 清理自身旧缓存。不批量改写自定义内容和历史审计正文。
+> - 应用配置只读取 `MOXIA_*` 环境变量；改名前的 `OCTOPUS_*` 不再作为回落。
+> - 方案只按 `X-Moxia-Plan` → `X-Moxia-Group` 选路；退役的 `X-Octopus-Plan` / `X-Octopus-Group` 仅作出站前剥离与脱敏，不参与选路，避免把本地选档信息带给上游。
+> - 只有 `sk-moxia-` 前缀的密钥能通过鉴权；旧 `sk-octopus-` 前缀已不再接受，需重新签发密钥并更新客户端配置。
+> - 启动迁移 035 会一次性收敛历史默认值。
 >
-> 升级前备份。回退需要旧镜像与兼容的升级前数据库/配置备份，旧版本不一定识别新签密钥或新设置；不承诺零停机。
+> 升级前请备份数据库与配置（SQLite 为 `data/` 目录；MySQL/PostgreSQL 需单独备份）。回退需要旧镜像与兼容的升级前备份：旧版本不一定识别新签密钥或新设置，且迁移不承诺零停机。
 
 | 环境变量 | 默认值 / 示例 | 作用 |
 | --- | --- | --- |
@@ -321,10 +322,11 @@ Moxia 采用 **Go 后端 + Next.js 静态前端内嵌（`static/out`）** 的单
 | `internal/relay/`、`internal/transformer/` | 受保护数据面：协议互转、出站形态重建、容量调度与流式传输 |
 | `internal/admin/`、`internal/op/` | 管理用例编排、事务持久化与分片缓存 |
 | `web/` | Next.js + Tailwind CSS 管理控制台源码（打包产物输出至 `static/out`） |
+| [文档索引](./docs/README.md) | 公开文档索引：仓库入口、架构、开发、技术细节与主题指南 |
 | [架构概览](./docs/architecture-overview.md) | 模块化单体职责分层、数据面与控制面边界说明 |
 | [开发与测试指南](./docs/development.md) | 完整工具链版本、前后端构建次序、测试矩阵与产物生成规则 |
 | [项目结构地图](./PROJECT_MAP.md) | 自动生成的源码入口与路由索引 |
-| [演进与技术细节](./README_FUTURE.md) | 协议保真、缓存增强、方案组路由与多用户能力深潜说明 |
+| [技术细节](./docs/technical-notes.md) | 协议保真、缓存增强、方案组路由与多用户能力深潜说明 |
 
 ---
 
