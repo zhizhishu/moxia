@@ -42,11 +42,15 @@ const RequestFlowCard = memo(function RequestFlowCard({ data }: NodeProps<Reques
                         </span>
                     )}
                 </span>
+                {/* 手机上也要能直接编辑：这张卡右侧的编辑按钮始终显示，手机 h-7 比桌面 h-6 略高一档。
+                    data-compact 只绕过 globals.css 的 44px 热区；shared Button 自带的
+                    max-sm:min-h-11 / max-sm:min-w-11 还得本地归零，卡片几何才真的保持紧凑。 */}
                 <Button
                     type="button"
                     variant="outline"
                     size="sm"
-                    className="nodrag nopan pointer-events-auto hidden h-6 gap-1 rounded-lg border-amber-500/30 bg-transparent px-2 text-[11px] text-amber-700 hover:bg-amber-500/15 dark:text-amber-200 sm:inline-flex"
+                    data-compact="true"
+                    className="nodrag nopan pointer-events-auto inline-flex h-7 gap-1 rounded-lg border-amber-500/30 bg-transparent px-2 text-[11px] text-amber-700 hover:bg-amber-500/15 dark:text-amber-200 max-sm:min-h-0 max-sm:min-w-0 sm:h-6"
                     onClick={() => data.onEditRequest(data.editTarget)}
                     onPointerDown={(event) => event.stopPropagation()}
                 >
@@ -74,7 +78,12 @@ const TargetFlowCard = memo(function TargetFlowCard({ data }: NodeProps<TargetFl
             : accessPlanText('routes.orderTieredHint', { tier: priority });
     return (
         <div
-            className={cn('grid grid-cols-[minmax(84px,1.1fr)_minmax(96px,1.4fr)_auto] items-center gap-3 rounded-2xl border bg-card/90 px-3 py-2', data.enabled ? 'border-emerald-500/25' : 'border-border opacity-65')}
+            className={cn(
+                // 手机（<md）第一列要放下「#32 · 优先级 − 10 + ⇄轮流」：84px 起步会压到「实际模型」列，
+                // 手机把第一列抬到 180px；>=768px 保留原来的三列比例，桌面布局一个像素都不动。
+                'grid grid-cols-[minmax(84px,1.1fr)_minmax(96px,1.4fr)_auto] max-md:grid-cols-[minmax(180px,1.1fr)_minmax(96px,1.4fr)_auto] items-center gap-3 rounded-2xl border bg-card/90 px-3 py-2',
+                data.enabled ? 'border-emerald-500/25' : 'border-border opacity-65',
+            )}
             style={{ width: TGT_W, height: TGT_H }}
         >
             <Handle type="target" position={Position.Left} className="!size-2 !border-2 !border-background !bg-emerald-500" />
@@ -90,14 +99,15 @@ const TargetFlowCard = memo(function TargetFlowCard({ data }: NodeProps<TargetFl
                         <>
                             <span className="shrink-0 font-medium text-foreground/80">{accessPlanText('routes.orderLabel', { order: data.orderIndex })}</span>
                             <div
-                                className="nodrag nopan pointer-events-auto ml-0.5 hidden shrink-0 items-center gap-0.5 sm:inline-flex"
+                                className="nodrag nopan pointer-events-auto ml-0.5 inline-flex shrink-0 items-center gap-0.5"
                                 onPointerDown={(event) => event.stopPropagation()}
                                 onPointerEnter={(event) => { if (event.pointerType === 'mouse') data.onPriorityHover?.(true); }}
                                 onPointerLeave={() => data.onPriorityHover?.(false)}
                             >
                                 <button
                                     type="button"
-                                    className="flex size-4 items-center justify-center rounded border border-border/70 bg-background leading-none text-foreground hover:bg-muted disabled:opacity-40"
+                                    data-compact="true"
+                                    className="flex size-5 items-center justify-center rounded border border-border/70 bg-background text-xs leading-none text-foreground hover:bg-muted disabled:opacity-40 sm:size-4 sm:text-[10px]"
                                     disabled={!data.targetId || priority >= Number.MAX_SAFE_INTEGER}
                                     aria-label={accessPlanText('routes.moveDown')}
                                     title={accessPlanText('routes.moveDown')}
@@ -110,7 +120,8 @@ const TargetFlowCard = memo(function TargetFlowCard({ data }: NodeProps<TargetFl
                                 </button>
                                 <button
                                     type="button"
-                                    className="flex size-4 items-center justify-center rounded border border-border/70 bg-background leading-none text-foreground hover:bg-muted disabled:opacity-40"
+                                    data-compact="true"
+                                    className="flex size-5 items-center justify-center rounded border border-border/70 bg-background text-xs leading-none text-foreground hover:bg-muted disabled:opacity-40 sm:size-4 sm:text-[10px]"
                                     disabled={!data.targetId || priority <= 1}
                                     aria-label={accessPlanText('routes.moveUp')}
                                     title={accessPlanText('routes.moveUp')}
@@ -129,14 +140,15 @@ const TargetFlowCard = memo(function TargetFlowCard({ data }: NodeProps<TargetFl
                         <>
                             <span className="shrink-0 font-medium text-foreground/80">{accessPlanText('routes.priorityLabel')}</span>
                             <div
-                                className="nodrag nopan pointer-events-auto ml-0.5 hidden shrink-0 items-center gap-0.5 sm:inline-flex"
+                                className="nodrag nopan pointer-events-auto ml-0.5 inline-flex shrink-0 items-center gap-0.5"
                                 onPointerDown={(event) => event.stopPropagation()}
                                 onPointerEnter={(event) => { if (event.pointerType === 'mouse') data.onPriorityHover?.(true); }}
                                 onPointerLeave={() => data.onPriorityHover?.(false)}
                             >
                                 <button
                                     type="button"
-                                    className="flex size-4 items-center justify-center rounded border border-border/70 bg-background leading-none text-foreground hover:bg-muted disabled:opacity-40"
+                                    data-compact="true"
+                                    className="flex size-5 items-center justify-center rounded border border-border/70 bg-background text-xs leading-none text-foreground hover:bg-muted disabled:opacity-40 sm:size-4 sm:text-[10px]"
                                     disabled={!data.targetId || priority <= 1}
                                     aria-label={accessPlanText('routes.tierDown')}
                                     title={accessPlanText('routes.tierDown')}
@@ -150,7 +162,8 @@ const TargetFlowCard = memo(function TargetFlowCard({ data }: NodeProps<TargetFl
                                 <span className="min-w-3.5 text-center font-semibold text-foreground">{priority}</span>
                                 <button
                                     type="button"
-                                    className="flex size-4 items-center justify-center rounded border border-border/70 bg-background leading-none text-foreground hover:bg-muted disabled:opacity-40"
+                                    data-compact="true"
+                                    className="flex size-5 items-center justify-center rounded border border-border/70 bg-background text-xs leading-none text-foreground hover:bg-muted disabled:opacity-40 sm:size-4 sm:text-[10px]"
                                     disabled={!data.targetId || priority >= Number.MAX_SAFE_INTEGER}
                                     aria-label={accessPlanText('routes.tierUp')}
                                     title={accessPlanText('routes.tierUp')}

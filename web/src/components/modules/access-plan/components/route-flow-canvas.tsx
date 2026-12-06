@@ -373,8 +373,14 @@ function RouteFlowCanvasInner({
                         proOptions={{ hideAttribution: true }}
                     >
                         <Background variant={BackgroundVariant.Dots} gap={32} size={1} />
-                        <Controls showInteractive={false} showFitView={false}>
-                            <ControlButton
+                        <Controls
+                            showInteractive={false}
+                            showFitView={false}
+                            // 手机（md 以下）非全屏时抬到底部导航（约 62px）+ 16px 之上；! 压上游无 layer 的 bottom:0，
+                            // min-* 压 globals 的 44px 热区，!size-8 压上游 26px。md+ 与全屏一个类都不加，零改动。
+                            className={cn(!canvasFullscreen && 'max-md:!bottom-[calc(5rem+env(safe-area-inset-bottom))]', 'max-md:[&_button]:min-h-0 max-md:[&_button]:min-w-0 max-md:[&_button]:!size-8')}
+                        >
+                            <ControlButton data-compact="true"
                                 onClick={() => toggleFullscreen()}
                                 title={canvasFullscreen ? t('routes.exitFullscreen') : t('routes.fullscreen')}
                                 aria-label={canvasFullscreen ? t('routes.exitFullscreen') : t('routes.fullscreen')}
@@ -383,7 +389,7 @@ function RouteFlowCanvasInner({
                                     ? <Minimize2 style={{ width: 14, height: 14 }} />
                                     : <Maximize2 style={{ width: 14, height: 14 }} />}
                             </ControlButton>
-                            <ControlButton
+                            <ControlButton data-compact="true"
                                 onClick={() => setMinimapPref(!showMinimap)}
                                 title={showMinimap ? t('routes.minimapHide') : t('routes.minimapShow')}
                                 aria-label={showMinimap ? t('routes.minimapHide') : t('routes.minimapShow')}
@@ -409,16 +415,16 @@ function RouteFlowCanvasInner({
                         ) : null}
                         <Panel position="top-right" className="flex gap-1.5">
                             <button
-                                type="button"
+                                type="button" data-compact="true"
                                 onClick={showAll}
-                                className="rounded-full border border-border/70 bg-background/85 px-2.5 py-1 text-[11px] font-medium text-foreground shadow-sm backdrop-blur hover:bg-muted"
+                                className="rounded-full border border-border/70 bg-background/85 px-2.5 py-1 text-[11px] font-medium text-foreground shadow-sm backdrop-blur hover:bg-muted max-md:h-8"
                             >
                                 {t('routes.fitAll')}
                             </button>
                             <button
-                                type="button"
+                                type="button" data-compact="true"
                                 onClick={focusReadable}
-                                className="rounded-full border border-border/70 bg-background/85 px-2.5 py-1 text-[11px] font-medium text-foreground shadow-sm backdrop-blur hover:bg-muted"
+                                className="rounded-full border border-border/70 bg-background/85 px-2.5 py-1 text-[11px] font-medium text-foreground shadow-sm backdrop-blur hover:bg-muted max-md:h-8"
                             >
                                 {t('routes.zoomReadable')}
                             </button>
