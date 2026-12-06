@@ -13,7 +13,7 @@ import { toast } from '@/components/common/Toast';
 import { formatUSD } from '../lib/balance-preview';
 import { btnPrimary, label } from './ui-bits';
 
-const input = 'flex min-w-0 h-9 w-full rounded-xl border border-input bg-background px-3 text-sm outline-none focus:border-ring disabled:opacity-60 max-sm:min-h-11';
+const input = 'flex min-w-0 h-9 w-full rounded-xl border border-input bg-background px-3 text-base sm:text-sm outline-none focus:border-ring disabled:opacity-60 max-sm:min-h-11';
 const fields = [
     ['five_hour_cost', 'five_hour_requests', 'five_hour'],
     ['weekly_cost', 'weekly_requests', 'week'],
@@ -160,7 +160,7 @@ function LimitsEditor({ userID, initial, data }: { userID: number; initial: User
                 ))}
                 <label className="block">
                     <div className={label}>{t('models')}</div>
-                    <textarea className="min-h-20 w-full resize-y rounded-xl border border-input bg-background p-3 text-sm outline-none focus:border-ring max-sm:min-h-11" value={draft.allowed_models} maxLength={16384} disabled={save.isPending} onChange={(event) => setDraft((value) => ({ ...value, allowed_models: event.target.value }))} />
+                    <textarea className="min-h-20 w-full resize-y rounded-xl border border-input bg-background p-3 text-base sm:text-sm outline-none focus:border-ring max-sm:min-h-11 max-sm:h-24" value={draft.allowed_models} maxLength={16384} disabled={save.isPending} onChange={(event) => setDraft((value) => ({ ...value, allowed_models: event.target.value }))} />
                     <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{t('modelsNote')}</p>
                 </label>
                 <p className="text-xs leading-relaxed text-muted-foreground">{t('zeroNote')}</p>

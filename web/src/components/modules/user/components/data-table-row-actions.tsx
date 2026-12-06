@@ -27,11 +27,11 @@ export function DataTableRowActions({ user, handlers, className }: { user: User;
     return (
         <Popover open={open} onOpenChange={setOpen}>
             <PopoverTrigger asChild>
-                <button type="button" aria-label={t('more')} className={cn(iconBtn, open && 'bg-muted text-foreground', className)}>
+                <button type="button" aria-label={t('more')} onKeyDown={(e) => e.stopPropagation()} className={cn(iconBtn, open && 'bg-muted text-foreground', className)}>
                     <Ellipsis className="size-4" />
                 </button>
             </PopoverTrigger>
-            <PopoverContent align="end" className="w-44 p-1" onClick={(e) => e.stopPropagation()}>
+            <PopoverContent align="end" className="w-44 p-1" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
                 <button type="button" className={item} onClick={run(handlers.onToggleStatus)}>
                     {user.status === 'active' ? <Ban className="size-4" /> : <CircleCheck className="size-4" />}
                     {user.status === 'active' ? t('disable') : t('enable')}

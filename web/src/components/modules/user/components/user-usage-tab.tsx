@@ -45,24 +45,28 @@ export function UsageOverview({ usage, loading, range, costTip, wide }: { usage:
     const many = usage.daily.length > 10;
     const topModels = usage.top_models.slice(0, 3);
     const maxModel = Math.max(0, ...topModels.map((m) => m.cost));
+    // 卡片在窄屏是两列（第三张占整行），长文案用省略号 + title 保留全文。
+    const requestsSub = requests > 0 ? t('successRate', { rate: `${Number(successRate.toFixed(1))}%` }) : t('noRequests');
+    const costSub = requests > 0 ? t('perRequest', { cost: formatUSD(usage.total_cost / requests) }) : '—';
+    const tokensSub = t('tokensSplit', { input: formatTokens(usage.input_tokens), output: formatTokens(usage.output_tokens) });
 
     return (
         <div className="space-y-5">
-            <div className="grid grid-cols-3 gap-2">
-                <div className="rounded-2xl border border-border/70 bg-muted/20 px-3 py-2.5">
-                    <div className="text-xs text-muted-foreground">{t('requests')}</div>
-                    <div className="mt-1 text-lg font-semibold tabular-nums">{formatCount(requests)}</div>
-                    <div className="text-[11px] text-muted-foreground">{requests > 0 ? t('successRate', { rate: `${Number(successRate.toFixed(1))}%` }) : t('noRequests')}</div>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                <div className="min-w-0 rounded-2xl border border-border/70 bg-muted/20 px-3 py-2.5">
+                    <div className="truncate text-xs text-muted-foreground" title={t('requests')}>{t('requests')}</div>
+                    <div className="mt-1 truncate text-base font-semibold tabular-nums sm:text-lg" title={formatCount(requests)}>{formatCount(requests)}</div>
+                    <div className="truncate text-[11px] text-muted-foreground" title={requestsSub}>{requestsSub}</div>
                 </div>
-                <div className="rounded-2xl border border-border/70 bg-muted/20 px-3 py-2.5">
-                    <div className="flex items-center gap-1 text-xs text-muted-foreground">{t('cost')}<HelpTip content={costTip} /></div>
-                    <div className="mt-1 text-lg font-semibold tabular-nums">{formatUSD(usage.total_cost)}</div>
-                    <div className="text-[11px] text-muted-foreground">{requests > 0 ? t('perRequest', { cost: formatUSD(usage.total_cost / requests) }) : '—'}</div>
+                <div className="min-w-0 rounded-2xl border border-border/70 bg-muted/20 px-3 py-2.5">
+                    <div className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground"><span className="truncate" title={t('cost')}>{t('cost')}</span><HelpTip content={costTip} /></div>
+                    <div className="mt-1 truncate text-base font-semibold tabular-nums sm:text-lg" title={formatUSD(usage.total_cost)}>{formatUSD(usage.total_cost)}</div>
+                    <div className="truncate text-[11px] text-muted-foreground" title={costSub}>{costSub}</div>
                 </div>
-                <div className="rounded-2xl border border-border/70 bg-muted/20 px-3 py-2.5">
-                    <div className="text-xs text-muted-foreground">Tokens</div>
-                    <div className="mt-1 text-lg font-semibold tabular-nums">{formatTokens(usage.input_tokens + usage.output_tokens)}</div>
-                    <div className="truncate text-[11px] text-muted-foreground">{t('tokensSplit', { input: formatTokens(usage.input_tokens), output: formatTokens(usage.output_tokens) })}</div>
+                <div className="col-span-2 min-w-0 rounded-2xl border border-border/70 bg-muted/20 px-3 py-2.5 sm:col-span-1">
+                    <div className="truncate text-xs text-muted-foreground" title="Tokens">Tokens</div>
+                    <div className="mt-1 truncate text-base font-semibold tabular-nums sm:text-lg" title={formatTokens(usage.input_tokens + usage.output_tokens)}>{formatTokens(usage.input_tokens + usage.output_tokens)}</div>
+                    <div className="truncate text-[11px] text-muted-foreground" title={tokensSub}>{tokensSub}</div>
                 </div>
             </div>
 

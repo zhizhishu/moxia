@@ -47,12 +47,17 @@ export function UsersMobileList({ users, plans, access, nowSec, handlers }: {
                         role="button"
                         tabIndex={0}
                         onClick={() => handlers.onEdit(u)}
-                        onKeyDown={(e) => { if (e.key === 'Enter') handlers.onEdit(u); }}
+                        onKeyDown={(e) => {
+                            if (e.target !== e.currentTarget) return;
+                            if (e.key !== 'Enter' && e.key !== ' ') return;
+                            if (e.key === ' ') e.preventDefault();
+                            handlers.onEdit(u);
+                        }}
                         className={cn('rounded-3xl border border-border bg-card px-4 py-3 text-card-foreground', u.status !== 'active' && 'opacity-60')}
                     >
                         <div className="flex min-w-0 items-center gap-2">
                             <SafeText value={u.username} className="min-w-0 font-semibold" />
-                            {u.role === 'admin' && <Pill tone="pri">{t('role.admin')}</Pill>}
+                            {u.role === 'admin' && <Pill tone="pri" className="shrink-0">{t('role.admin')}</Pill>}
                             <span className="ml-auto shrink-0">
                                 {u.status === 'active' ? <Pill tone="ok">{t('status.active')}</Pill> : <Pill tone="off">{t('status.disabled')}</Pill>}
                             </span>

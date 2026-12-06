@@ -55,7 +55,7 @@ export function PlanPicker({ plans, value, defaultID, onChange, explicitMaster =
                                 title={p.slug}
                                 onClick={() => toggle(p.id)}
                                 className={cn(
-                                    'inline-flex max-w-[11rem] items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium',
+                                    'inline-flex max-w-[11rem] items-center justify-center gap-1 rounded-full border px-3.5 py-1 text-xs font-medium max-sm:min-h-11',
                                     on ? 'border-transparent bg-primary text-primary-foreground' : 'border-border text-muted-foreground hover:text-foreground'
                                 )}
                             >
@@ -84,7 +84,7 @@ export function PlanPicker({ plans, value, defaultID, onChange, explicitMaster =
                             aria-label={explicitMaster ? t('setMaster') : undefined}
                             onChange={(e) => onChange(value, Number(e.target.value) || undefined)}
                             className={cn(
-                                'h-9 w-full appearance-none rounded-xl border border-input bg-background px-3 pr-8 text-sm outline-none focus:border-ring',
+                                'h-9 w-full appearance-none rounded-xl border border-input bg-background px-3 pr-8 text-base sm:text-sm outline-none focus:border-ring',
                                 pendingMaster && 'text-muted-foreground'
                             )}
                         >

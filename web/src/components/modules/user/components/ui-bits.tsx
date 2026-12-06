@@ -22,7 +22,9 @@ export function Tip({ content, children, className, side = 'bottom', align = 'st
                 className={cn(
                     'pointer-events-none invisible absolute z-50 w-max max-w-64 rounded-md bg-muted px-3 py-1.5 text-left text-xs leading-5 font-normal whitespace-normal text-muted-foreground opacity-0 shadow-md ring-1 ring-border transition-opacity group-hover/tip:visible group-hover/tip:opacity-100 group-focus-within/tip:visible group-focus-within/tip:opacity-100',
                     side === 'bottom' ? 'top-full mt-2' : 'bottom-full mb-2',
-                    align === 'start' ? 'left-0' : align === 'end' ? 'right-0' : 'left-1/2 -translate-x-1/2'
+                    align === 'start' ? 'left-0' : align === 'end' ? 'right-0' : 'left-1/2 -translate-x-1/2',
+                    // 手机上贴屏幕底部固定一条，避免被窄列 / 卡片边缘裁掉；桌面类名保持不变。
+                    'max-sm:fixed max-sm:inset-x-3 max-sm:bottom-3 max-sm:top-auto max-sm:w-auto max-sm:max-w-none max-sm:translate-x-0 max-sm:mt-0'
                 )}
             >
                 {content}
@@ -94,7 +96,7 @@ export function Seg<T extends string>({ value, options, onChange, className, ite
 }) {
     return (
         // 手机上六个 tab 也要一行：容器自己横向滚动，不再让调用方用 flex-wrap 折成两行。
-        <div role="tablist" className={cn('inline-flex max-w-full flex-nowrap items-center overflow-x-auto rounded-lg bg-muted p-[3px] text-muted-foreground max-sm:h-13 max-sm:p-1', size === 'sm' ? 'h-8' : 'h-9', className)}>
+        <div role="tablist" className={cn('inline-flex max-w-full flex-nowrap items-center overflow-x-auto overscroll-x-contain rounded-lg bg-muted p-[3px] text-muted-foreground max-sm:h-13 max-sm:p-1', size === 'sm' ? 'h-8' : 'h-9', className)}>
             {options.map((o) => (
                 <button
                     key={o.value}

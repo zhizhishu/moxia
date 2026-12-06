@@ -112,10 +112,10 @@ function KeyChips({ keys, value, onChange, total }: { keys: UserClientKeyInfo[];
     const t = useTranslations('user.client');
     const keyName = useKeyName();
     return (
-        <div className="-mx-1 flex gap-1.5 overflow-x-auto px-1 pb-1 [scrollbar-width:none]">
-            <button type="button" className={cn(chip, value === 0 && chipOn)} onClick={() => onChange(0)}>{t('allKeys')} · {total}</button>
+        <div className="-mx-1 flex gap-1.5 overflow-x-auto overscroll-x-contain px-1 pb-1 [scrollbar-width:none]">
+            <button type="button" className={cn(chip, 'shrink-0', value === 0 && chipOn)} onClick={() => onChange(0)}>{t('allKeys')} · {total}</button>
             {keys.map((k) => (
-                <button key={k.api_key_id} type="button" className={cn(chip, 'max-w-[14rem]', value === k.api_key_id && chipOn)} onClick={() => onChange(k.api_key_id)}>
+                <button key={k.api_key_id} type="button" className={cn(chip, 'max-w-[14rem] shrink-0', value === k.api_key_id && chipOn)} onClick={() => onChange(k.api_key_id)}>
                     <KeyRound className="size-3 shrink-0" />
                     <span className="truncate">{keyName(k.api_key_id, k.api_key_name)}</span>
                     {k.guest && <span data-guest-key className="shrink-0 rounded-full bg-amber-500/15 px-1.5 text-[10px] text-amber-700 dark:text-amber-300">{t('guestKey')}</span>}
@@ -161,7 +161,7 @@ export function ClientTelemetryPanel({ userId, apiKeyId }: { userId?: number; ap
                 </div>
             )}
             {!apiKeyId && keys.length > 1 && <KeyChips keys={keys} value={keyFilter} onChange={setKeyFilter} total={all.length} />}
-            <ul className="divide-y divide-border/70 overflow-hidden rounded-2xl border border-border/70">
+            <ul className="divide-y divide-border/70 rounded-2xl border border-border/70">
                 {shown.map((fp, i) => (
                     <FpCard key={fp.fp_hash + ':' + fp.api_key_id} fp={fp} nowSec={nowSec} defaultOpen={i === 0}
                         keyName={names.get(fp.api_key_id) ?? keyName(fp.api_key_id)} />

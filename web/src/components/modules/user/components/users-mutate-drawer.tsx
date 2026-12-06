@@ -34,7 +34,7 @@ import { Bar, HelpTip, Pill, Seg, btn, btnDanger, btnPrimary, chip, iconBtn, lab
 
 export type DrawerTab = 'profile' | 'period' | 'usage' | 'access' | 'client' | 'limits';
 
-const input = 'flex h-9 w-full rounded-xl border border-input bg-background px-3 text-sm outline-none focus:border-ring disabled:opacity-60';
+const input = 'flex h-9 w-full rounded-xl border border-input bg-background px-3 text-base sm:text-sm outline-none focus:border-ring disabled:opacity-60';
 
 interface Draft {
     username: string;
@@ -105,7 +105,7 @@ export function UsersMutateDrawer({ open, onOpenChange, user, plans, tab, onTabC
                     showCloseButton={false}
                     aria-describedby={undefined}
                     data-user-dialog
-                    className="top-0 right-0 bottom-0 left-0 m-auto flex h-fit max-h-[calc(100dvh-1rem)] w-[calc(100vw-1rem)] max-w-full translate-none flex-col gap-0 overflow-hidden rounded-3xl border-border bg-card p-0 sm:max-h-[calc(100dvh-3rem)] sm:max-w-[860px]"
+                    className="top-0 right-0 bottom-0 left-0 m-auto flex h-fit max-h-[calc(100dvh-1rem)] w-[calc(100vw-1rem)] max-w-full translate-none flex-col gap-0 overflow-hidden rounded-3xl border-border bg-card p-0 sm:p-0 sm:max-h-[calc(100dvh-3rem)] sm:max-w-[860px]"
                 >
                     <DialogBody
                         key={user?.id ?? 'new'}

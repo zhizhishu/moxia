@@ -81,25 +81,29 @@ function AlertTipBody({ alerts }: { alerts: UserAccessAlert[] }) {
 }
 
 /** 列表里的警告徽章：悬停 / 聚焦看详情；点一下（手机上）打开抽屉的「IP 与客户端」。 */
-export function AccessAlertBadge({ alerts, onOpen, align = 'start', className }: {
+export function AccessAlertBadge({ alerts, onOpen, align = 'start', side, className }: {
     alerts: UserAccessAlert[] | undefined;
     onOpen?: () => void;
     align?: 'start' | 'end' | 'center';
+    side?: 'top' | 'bottom';
     className?: string;
 }) {
     const t = useTranslations('user.access.badge');
     const kind = accessBadge(alerts);
     if (!kind || !alerts) return null;
     return (
-        <Tip content={<AlertTipBody alerts={alerts} />} align={align} className={className}>
+        <Tip content={<AlertTipBody alerts={alerts} />} align={align} side={side} className={className}>
             <button
                 type="button"
                 data-access-alert={kind}
                 onClick={(e) => { e.stopPropagation(); onOpen?.(); }}
-                className="inline-flex h-5 shrink-0 items-center gap-1 rounded-full bg-amber-500/15 px-2 text-[11px] font-medium whitespace-nowrap text-amber-700 outline-none focus-visible:ring-2 focus-visible:ring-amber-500/40 dark:text-amber-400"
+                className="inline-flex h-5 shrink-0 items-center justify-center outline-none focus-visible:ring-2 focus-visible:ring-amber-500/40 max-sm:h-11 max-sm:min-w-11"
             >
-                <TriangleAlert className="size-3" />
-                {t(kind satisfies AccessBadgeKind)}
+                {/* 画出来的 20px 胶囊（非交互装饰）：手机上按钮本体扩到 44 高真实命中区，胶囊本身保持原尺寸，不把细小的 meta 行撞大。 */}
+                <span className="inline-flex h-5 shrink-0 items-center gap-1 rounded-full bg-amber-500/15 px-2 text-[11px] font-medium whitespace-nowrap text-amber-700 dark:text-amber-400">
+                    <TriangleAlert className="size-3" />
+                    {t(kind satisfies AccessBadgeKind)}
+                </span>
             </button>
         </Tip>
     );
@@ -116,7 +120,7 @@ export function AccessCell({ user, summary, nowSec, onOpen }: { user: User; summ
         <div className="min-w-0 max-w-[13rem]">
             <div className="flex items-center gap-1.5">
                 <span className="whitespace-nowrap">{rel(last.at, nowSec)}</span>
-                <AccessAlertBadge alerts={summary?.alerts} onOpen={onOpen} align="end" />
+                <AccessAlertBadge alerts={summary?.alerts} onOpen={onOpen} align="end" side="top" />
             </div>
             {last.ip && <MonoSafeText value={last.ip} className="mt-0.5 block text-[11px] text-muted-foreground" />}
             {last.userAgent !== undefined && (
@@ -135,7 +139,7 @@ export function AccessLine({ user, summary, onOpen }: { user: User; summary?: Us
         <div className="mt-1.5 flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
             <MonitorSmartphone className="size-3.5 shrink-0" />
             <span className="flex min-w-0 flex-1 items-center gap-1.5">
-                {last.ip && <span className="shrink-0 font-mono text-[11px]">{last.ip}</span>}
+                {last.ip && <MonoSafeText value={last.ip} className="max-w-[9rem] text-[11px]" />}
                 {last.ip && last.userAgent !== undefined && <span aria-hidden>·</span>}
                 {last.userAgent !== undefined && <SafeText value={client(last.userAgent)} title={last.userAgent} className="min-w-0" />}
             </span>
@@ -175,7 +179,7 @@ function GroupRow({ main, mono, sub, group, isNew, nowSec }: { main: string; mon
         <li className="px-3 py-2.5">
             <div className="flex min-w-0 items-center gap-2">
                 {mono ? <MonoSafeText value={main} className="min-w-0 text-sm" /> : <SafeText value={main} title={group.value} className="min-w-0 text-sm font-medium" />}
-                {isNew && <Pill tone="warn" className="px-1.5 py-0 text-[11px]" title={t('newPillTip')}>{t('newPill')}</Pill>}
+                {isNew && <Pill tone="warn" className="shrink-0 px-1.5 py-0 text-[11px]" title={t('newPillTip')}>{t('newPill')}</Pill>}
                 <span className="ml-auto shrink-0 text-xs tabular-nums text-muted-foreground">{t('times', { n: formatCount(group.requests) })}</span>
             </div>
             <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-muted-foreground">

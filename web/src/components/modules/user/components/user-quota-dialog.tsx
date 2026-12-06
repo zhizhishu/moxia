@@ -96,7 +96,7 @@ export function UserQuotaDialog({ user, open, onOpenChange }: { user: User | nul
                             maxLength={255}
                             onChange={(e) => setReason(e.target.value)}
                             placeholder={t('reasonPlaceholder')}
-                            className="flex h-9 w-full rounded-xl border border-input bg-background px-3 text-sm outline-none focus:border-ring"
+                            className="flex h-9 w-full rounded-xl border border-input bg-background px-3 text-base sm:text-sm outline-none focus:border-ring"
                         />
                     </div>
                 </div>

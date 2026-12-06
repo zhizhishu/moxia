@@ -67,17 +67,18 @@ export function DataTableBulkActions({ selected, users, plans, onClear }: {
                 description={t('addBalanceDesc')}
                 confirmLabel={t('confirm')}
                 pending={batch.isPending}
+                confirmDisabled={!amountPreview.ok}
                 onConfirm={() => amountPreview.ok && run('add_balance', { amount: amountPreview.amount, reason: reason.trim() || undefined })}
             >
                 <div className="space-y-3">
                     <div>
                         <div className={label}>{t('amount')}</div>
-                        <input autoFocus inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" className="flex h-9 w-full rounded-xl border border-input bg-background px-3 text-sm outline-none focus:border-ring" />
+                        <input autoFocus inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" className="flex h-9 w-full rounded-xl border border-input bg-background px-3 text-base outline-none focus:border-ring sm:text-sm" />
                         {amount !== '' && !amountPreview.ok && <div className="mt-1 text-xs text-destructive">{t('amountInvalid')}</div>}
                     </div>
                     <div>
                         <div className={label}>{t('reason')}</div>
-                        <input value={reason} maxLength={255} onChange={(e) => setReason(e.target.value)} placeholder={t('reasonPlaceholder')} className="flex h-9 w-full rounded-xl border border-input bg-background px-3 text-sm outline-none focus:border-ring" />
+                        <input value={reason} maxLength={255} onChange={(e) => setReason(e.target.value)} placeholder={t('reasonPlaceholder')} className="flex h-9 w-full rounded-xl border border-input bg-background px-3 text-base outline-none focus:border-ring sm:text-sm" />
                     </div>
                 </div>
             </ConfirmDialog>
@@ -89,6 +90,7 @@ export function DataTableBulkActions({ selected, users, plans, onClear }: {
                 description={t('setPlansDesc')}
                 confirmLabel={t('confirm')}
                 pending={batch.isPending}
+                confirmDisabled={planIDs.length === 0}
                 onConfirm={() => planIDs.length > 0 && run('set_plans', { access_plan_ids: planIDs, default_access_plan_id: defaultPlanID })}
             >
                 <PlanPicker plans={enabled} value={planIDs} defaultID={defaultPlanID} onChange={(ids, def) => { setPlanIDs(ids); setDefaultPlanID(def); }} />

@@ -105,7 +105,7 @@ export function UserManagement() {
             {/* 手机：搜索 + 新增，筛选胶囊横排 */}
             <div className="space-y-3 md:hidden">
                 <div className="flex items-center gap-2 px-1">
-                    <label className="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-xl border border-input bg-background px-3 text-sm">
+                    <label className="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-xl border border-input bg-background px-3 text-sm">
                         <Search className="size-4 shrink-0 text-muted-foreground" />
                         <input value={filters.search} onChange={(e) => setFilters({ ...filters, search: e.target.value })} placeholder={t('toolbar.searchShort')} className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground" />
                     </label>
@@ -123,7 +123,7 @@ export function UserManagement() {
                         {liveSelected.length > 0
                             ? <DataTableBulkActions selected={liveSelected} users={users} plans={accessPlans} onClear={() => setSelected(new Set())} />
                             : <UsersToolbar filters={filters} setFilters={setFilters} counts={counts} plans={accessPlans} />}
-                        <div className="w-full overflow-x-auto">
+                        <div className="relative w-full overflow-x-auto">
                             <UsersTable users={paged.items} plans={accessPlans} usage={usage} access={access} nowSec={nowSec} selected={selected} onSelect={toggleOne} onSelectPage={togglePage} handlers={handlers} />
                         </div>
                         {paged.total === 0 && <div className="py-12 text-center text-sm text-muted-foreground">{users.length === 0 ? t('page.empty') : t('page.noMatch')}</div>}
@@ -176,12 +176,13 @@ export function UserManagement() {
                 description={t('password.desc')}
                 confirmLabel={t('password.confirm')}
                 pending={resetPassword.isPending}
+                confirmDisabled={!newPassword.trim()}
                 onConfirm={() => passwordTarget && newPassword.trim() && resetPassword.mutate({ id: passwordTarget.id, password: newPassword }, {
                     onSuccess: () => { toast.success(t('toast.passwordReset', { name: passwordTarget.username })); setPasswordTarget(null); },
                     onError: fail(t('toast.failed')),
                 })}
             >
-                <input autoFocus type="password" autoComplete="new-password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder={t('password.placeholder')} className="flex h-9 w-full rounded-xl border border-input bg-background px-3 text-sm outline-none focus:border-ring" />
+                <input autoFocus type="password" autoComplete="new-password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder={t('password.placeholder')} className="flex h-9 w-full rounded-xl border border-input bg-background px-3 text-base outline-none focus:border-ring sm:text-sm" />
             </ConfirmDialog>
         </div>
     );
