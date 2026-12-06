@@ -253,7 +253,7 @@ export function FingerprintCard({
             {/* 2. 三条样本 + 像不像模型手写 */}
             {summary.samples.length > 0 && (
                 <div className="border-t border-border bg-muted/25 px-4 py-3">
-                    <div className="grid grid-cols-3 gap-2">
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                         {summary.samples.map((sample) => {
                             const ratio = sample.expected ? Math.min(100, (sample.parsed / sample.expected) * 100) : sample.accepted ? 100 : 30;
                             return (

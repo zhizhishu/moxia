@@ -17,21 +17,25 @@ export function renderRiskMethods(state: RiskAuditState) {
     const { t, draft, setDraft, channels, pickChannel, mutateOpenAI, pickOpenAIChannel, toggleOpenAI, saveConfig, channelOptions, modelOptions, openaiModelOptions } = state;
     return (<>
             {/* ② 决策模型 */}
+            {/* 卡片容器在调用点封口（共享 Card 在 risk-fields.tsx，不改）：min-w-0 max-w-full overflow-hidden。 */}
+            <div className="min-w-0 max-w-full overflow-x-clip">
             <Card
                 title={t('decision.title')}
                 desc={t('decision.desc')}
                 actions={(
-                    <div className="flex shrink-0 items-center gap-2">
+                    // 头部动作在 390px 下先让位：容器可缩可换行，按钮文字溢出就截断加省略号，
+                    // 不再 shrink-0 硬撑（长文案的 en 下会把卡片撑宽）。
+                    <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
                         <button
                             type="button"
-                            className={cn(btn, 'h-8')}
+                            className={cn(btn, 'h-8 min-w-0 max-w-full')}
                             disabled
                             title={t('decision.sampleTestUnavailable')}
                         >
-                            <Activity className="size-4" />
-                            {t('decision.sampleTest')}
+                            <Activity className="size-4 shrink-0" />
+                            <span className="min-w-0 truncate">{t('decision.sampleTest')}</span>
                         </button>
-                        <span className="text-xs text-muted-foreground">{t('decision.master')}</span>
+                        <span className="shrink-0 text-xs text-muted-foreground">{t('decision.master')}</span>
                         <Switch
                             checked={draft.enabled}
                             onCheckedChange={(enabled) => saveConfig({ ...draft, enabled }, enabled ? t('decision.masterOn') : t('decision.masterOff'))}
@@ -40,8 +44,8 @@ export function renderRiskMethods(state: RiskAuditState) {
                     </div>
                 )}
             >
-                <div className="px-4 py-4 sm:px-5">
-                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4 lg:items-start">
+                <div className="min-w-0 max-w-full px-4 py-4 sm:px-5">
+                    <div className="grid min-w-0 max-w-full grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4 lg:items-start">
                         {/* 审查范围三档（用户 11-28 12:10 / 12:51）：与下面渠道/模型/阈值同一样式同一行，
                             放不下随网格自然换行但列对齐。 */}
                         <Field label={t('decision.scope')} tip={t('decision.scopeTip')}>
@@ -102,9 +106,9 @@ export function renderRiskMethods(state: RiskAuditState) {
                             />
                         </Field>
                         <Field label={t('decision.threshold')} tip={t('decision.thresholdTip')}>
-                <div className="flex items-center gap-2">
+                            <div className="flex min-w-0 max-w-full items-center gap-2">
                                 <NumberField
-                                    className="w-full"
+                                    className="w-full min-w-0"
                                     value={draft.threshold}
                                     max={1}
                                     step={0.05}
@@ -114,17 +118,19 @@ export function renderRiskMethods(state: RiskAuditState) {
                             </div>
                         </Field>
                     </div>
-                    <p className="mt-3 text-[11px] leading-5 text-muted-foreground">{t('decision.note')}</p>
+                    <p className="mt-3 min-w-0 max-w-full break-words text-[11px] leading-5 text-muted-foreground">{t('decision.note')}</p>
                 </div>
             </Card>
+            </div>
             {/* ②-b OpenAI 审查（next-1130-3）：本地规则之后、决策模型之前的第二种方法。
                 无独立凭据——复用现有渠道的 key 调 /v1/moderations，渠道+模型必选无默认。 */}
+            <div className="min-w-0 max-w-full overflow-x-clip">
             <Card
                 title={t('openai.title')}
                 desc={t('openai.desc')}
                 actions={(
-                    <div className="flex shrink-0 items-center gap-2">
-                        <span className="text-xs text-muted-foreground">{t('openai.toggle')}</span>
+                    <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
+                        <span className="min-w-0 truncate text-xs text-muted-foreground">{t('openai.toggle')}</span>
                         <Switch
                             checked={draft.openai != null}
                             onCheckedChange={toggleOpenAI}
@@ -132,11 +138,11 @@ export function renderRiskMethods(state: RiskAuditState) {
                         />
                     </div>
                 )}
-                footer={<span>{t('openai.footer')} {t('openai.scopeShared')}</span>}
+                footer={<span className="min-w-0 max-w-full break-words">{t('openai.footer')} {t('openai.scopeShared')}</span>}
             >
                 {draft.openai ? (
-                <div className="px-4 py-4 sm:px-5">
-                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4 lg:items-start">
+                <div className="min-w-0 max-w-full px-4 py-4 sm:px-5">
+                    <div className="grid min-w-0 max-w-full grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4 lg:items-start">
                             <Field label={t('openai.channel')} tip={t('openai.channelTip')} hint={draft.openai.channel_id > 0 ? undefined : t('openai.channelRequired')}>
                                 <SearchableSelect
                                     value={draft.openai.channel_id > 0 ? String(draft.openai.channel_id) : ''}
@@ -161,23 +167,25 @@ export function renderRiskMethods(state: RiskAuditState) {
                                 />
                             </Field>
                         </div>
-                        <div className="mt-4">
-            <div className="mb-1.5 flex items-center gap-1 text-xs font-medium text-muted-foreground">
+                        <div className="mt-4 min-w-0 max-w-full">
+            <div className="mb-1.5 flex min-w-0 items-center gap-1 text-xs font-medium text-muted-foreground">
                                 {t('openai.categories')}
                                 <HelpTip content={t('openai.categoriesTip')} />
                             </div>
-                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                            <div className="grid min-w-0 max-w-full grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
                                 {OPENAI_MODERATION_CATEGORIES.map((category) => {
                                     const value = draft.openai?.category_thresholds?.[category] ?? 0;
                                     const imageCapable = OPENAI_IMAGE_CATEGORIES.includes(category);
                                     return (
-                                        <div key={category} className="flex items-center gap-2">
-                                            <span className="flex w-40 items-center gap-1 truncate text-xs text-muted-foreground" title={category}>
-                                                {t(`openai.cat.${category.replace(/\//g, '_')}`)}
+                                        <div key={category} className="flex min-w-0 max-w-full items-center gap-2">
+                                            {/* 类别标签手机上占剩余宽度（truncate 带 title），桌面才固定 w-40：
+                                                固定 160px + 数字框 96px 在 390px 容器里会把行/卡片顶宽。 */}
+                                            <span className="flex min-w-0 flex-1 items-center gap-1 text-xs text-muted-foreground sm:w-40 sm:flex-none" title={category}>
+                                                <span className="min-w-0 truncate">{t(`openai.cat.${category.replace(/\//g, '_')}`)}</span>
                                                 {imageCapable ? <span className="shrink-0 rounded bg-muted px-1 text-[10px] leading-4 text-muted-foreground">{t('openai.catImage')}</span> : null}
                                             </span>
                                             <NumberField
-                                                className="h-8 w-24"
+                                                className="h-8 w-24 shrink-0"
                                                 value={value}
                                                 max={1}
                                                 step={0.05}
@@ -197,12 +205,13 @@ export function renderRiskMethods(state: RiskAuditState) {
                                     );
                                 })}
                             </div>
-                            <p className="mt-2 text-[11px] leading-5 text-muted-foreground">{t('openai.categoriesHint')}</p>
+                            <p className="mt-2 min-w-0 max-w-full break-words text-[11px] leading-5 text-muted-foreground">{t('openai.categoriesHint')}</p>
                         </div>
                     </div>
                 ) : (
-                    <p className="px-4 py-6 text-sm text-muted-foreground sm:px-5">{t('openai.offHint')}</p>
+                    <p className="min-w-0 max-w-full break-words px-4 py-6 text-sm text-muted-foreground sm:px-5">{t('openai.offHint')}</p>
                 )}
             </Card>
+            </div>
     </>);
 }

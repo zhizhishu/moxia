@@ -13,43 +13,48 @@ export function renderRiskRecords(state: RiskAuditState) {
     const { t, error, isLoading, recordsPage, setRecordsPage, expandedRecords, recordsQuery, records, recordsTotal, recordsTotalPages, releasingBlockID, handleReleasePolicyBlock, toggleRecord, recordKeyLabel, recordVerdictTone, recordVerdictLabel, recordPolicyEventLabel, retention } = state;
     return (<>
             {/* ⑤ 拦截记录：GET /api/v1/request-audit/records（next-1129 第 5 件补完） */}
+            {/* 卡片容器在调用点封口（共享 Card 在 risk-fields.tsx，不改）：
+                min-w-0 max-w-full overflow-hidden —— 宽表格只能在自己的滚动区里宽，撑不宽卡片。 */}
+            <div className="min-w-0 max-w-full overflow-hidden">
             <Card
                 title={t('records.title')}
                 desc={t('records.desc')}
                 footer={(
                     <>
-                        <span>{t('records.total', { n: recordsTotal })}</span>
+                        <span className="min-w-0 max-w-full break-words">{t('records.total', { n: recordsTotal })}</span>
                         {/* 保留期只读提示：设置在 request_audit JSON 里（页面不改），缺省按后端默认 30/180 天。 */}
-                        <span className="text-muted-foreground/80">{t('records.retention', { text: retention.text, row: retention.row })}</span>
+                        <span className="min-w-0 max-w-full break-words text-muted-foreground/80">{t('records.retention', { text: retention.text, row: retention.row })}</span>
+                        {/* 翻页：390px 下独占整行并按需换行（不再用 ml-auto 硬顶一排），页脚不会被撑宽、也不会跑出卡片。 */}
                         {recordsTotalPages > 1 ? (
-                            <span className="ml-auto flex items-center gap-2">
+                            <span className="flex w-full min-w-0 max-w-full flex-wrap items-center gap-2 sm:ml-auto sm:w-auto">
                                 <button
                                     type="button"
-                                    className={cn(btn, 'h-8')}
+                                    className={cn(btn, 'h-8 min-w-0 max-w-full')}
                                     disabled={recordsPage <= 1 || recordsQuery.isFetching}
                                     onClick={() => setRecordsPage((value) => Math.max(1, value - 1))}
                                     aria-label={t('records.prev')}
                                 >
-                                    <ChevronLeft className="size-4" />
+                                    <ChevronLeft className="size-4 shrink-0" />
                                     {t('records.prev')}
                                 </button>
-                                <span className="tabular-nums">{t('records.pageOf', { current: recordsPage, total: recordsTotalPages })}</span>
+                                <span className="shrink-0 tabular-nums">{t('records.pageOf', { current: recordsPage, total: recordsTotalPages })}</span>
                                 <button
                                     type="button"
-                                    className={cn(btn, 'h-8')}
+                                    className={cn(btn, 'h-8 min-w-0 max-w-full')}
                                     disabled={recordsPage >= recordsTotalPages || recordsQuery.isFetching}
                                     onClick={() => setRecordsPage((value) => Math.min(recordsTotalPages, value + 1))}
                                     aria-label={t('records.next')}
                                 >
                                     {t('records.next')}
-                            <ChevronRight className="size-4" />
+                            <ChevronRight className="size-4 shrink-0" />
                                 </button>
                             </span>
                         ) : null}
                     </>
                 )}
             >
-                <div className="w-full overflow-x-auto">
+                {/* 表格外层：横向滑自己的（w-full max-w-full overflow-x-auto），列一个不删、宽度不外泄。 */}
+                <div className="w-full min-w-0 max-w-full overflow-x-auto">
                     <table className="w-full min-w-[44rem] text-sm">
                         <thead>
                             <tr className="border-b border-border/60 text-left text-xs text-muted-foreground">
@@ -162,5 +167,6 @@ export function renderRiskRecords(state: RiskAuditState) {
                     </table>
                 </div>
             </Card>
+            </div>
     </>);
 }

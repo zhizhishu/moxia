@@ -14,25 +14,28 @@ export function RiskAudit() {
     const { t, error, isLoading, setSetting, draft, editing, setEditing, upsertRule, removeRule, decisionsIncomplete, otherMethodsActive } = state;
     if (isLoading) {
         return (
-            <div className="flex h-full items-center justify-center text-muted-foreground">
+            <div className="flex h-full min-w-0 max-w-full items-center justify-center text-muted-foreground">
                 <Loader2 className="size-5 animate-spin" />
             </div>
         );
     }
 
     return (
-        <div className="h-full min-h-0 space-y-3 overflow-y-auto overscroll-contain rounded-t-3xl px-1 pb-24 md:pb-4">
+        // 390px 手机容器：横向封口（overflow-hidden + overflow-y-auto = x 隐藏 / y 滚动，
+        // 与 prompt 页同一套外壳），宽度三件套 min-w-0 max-w-full 保证任何卡片都撑不宽页面。
+        // 底部留白 = 固定底栏 6rem + 安全区，滚到底最后一张卡片不会被底栏压住。
+        <div className="h-full min-h-0 w-full min-w-0 max-w-full space-y-3 overflow-hidden overflow-y-auto overscroll-contain rounded-t-3xl px-1 pb-[calc(6rem+env(safe-area-inset-bottom))] md:pb-4">
             {/* ① 页顶一句话 */}
-            <p className="text-sm text-muted-foreground">{t('lead')}</p>
+            <p className="min-w-0 max-w-full break-words text-sm text-muted-foreground">{t('lead')}</p>
 
             {error ? (
-                <p role="alert" className="rounded-xl border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+                <p role="alert" className="min-w-0 max-w-full break-words rounded-xl border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
                     {t('invalidConfig', { error })}
                 </p>
             ) : null}
 
             {decisionsIncomplete ? (
-                <p role="alert" className="rounded-xl border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+                <p role="alert" className="min-w-0 max-w-full break-words rounded-xl border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
                     {otherMethodsActive ? t('incompleteBannerDecisions') : t('incompleteBanner')}
                 </p>
             ) : null}

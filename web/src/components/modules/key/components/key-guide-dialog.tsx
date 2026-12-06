@@ -63,7 +63,7 @@ export function KeyGuideDialog({ open, onOpenChange, keys, keyID, spentOf }: {
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
-            <DialogContent data-key-guide className="max-h-[92vh] overflow-y-auto sm:max-w-3xl">
+            <DialogContent data-key-guide className="max-h-[92dvh] overflow-y-auto sm:max-w-3xl">
                 <DialogHeader>
                     <DialogTitle>{apiKey ? t('titleFor', { name: apiKey.name }) : t('title')}</DialogTitle>
                     <DialogDescription>{t('desc')}</DialogDescription>

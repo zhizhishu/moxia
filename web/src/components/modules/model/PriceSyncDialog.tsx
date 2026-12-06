@@ -52,13 +52,19 @@ function CheckBox({ state, onClick, disabled, label }: { state: 'on' | 'off' | '
             aria-label={label}
             disabled={disabled}
             onClick={onClick}
-            className={cn(
-                'flex size-4 shrink-0 items-center justify-center rounded-[5px] border transition-colors disabled:cursor-not-allowed disabled:opacity-40',
-                state === 'off' ? 'border-border bg-background' : 'border-primary bg-primary text-primary-foreground',
-            )}
+            className="group/chk inline-flex size-4 shrink-0 items-center justify-center max-sm:size-11 disabled:cursor-not-allowed disabled:opacity-40"
         >
-            {state === 'on' && <Check className="size-3" strokeWidth={3} />}
-            {state === 'some' && <Minus className="size-3" strokeWidth={3} />}
+            {/* 画出来的 16px 小方框是非交互装饰：手机上按钮本体是真 44x44 命中区，图形保持 16px。 */}
+            <span
+                aria-hidden
+                className={cn(
+                    'inline-flex size-4 shrink-0 items-center justify-center rounded-[5px] border transition-colors group-hover/chk:border-primary/60',
+                    state === 'off' ? 'border-input bg-background' : 'border-primary bg-primary text-primary-foreground',
+                )}
+            >
+                {state === 'on' && <Check className="size-3" strokeWidth={3} />}
+                {state === 'some' && <Minus className="size-3" strokeWidth={3} />}
+            </span>
         </button>
     );
 }

@@ -125,14 +125,15 @@ export function ModelPriceCatalog() {
                     {t('compactTitle')}
                     <Hint content={t('descriptionTip')} />
                 </h2>
-                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                {/* 中间这段可收缩：手机上裁掉溢出而不是压到「更新价格」上面。 */}
+                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground max-sm:overflow-hidden">
                     <span className="inline-flex items-center gap-1 whitespace-nowrap max-sm:hidden">
-                        <Clock className="size-3.5" />
+                        <Clock className="size-3.5 shrink-0" />
                         {t('updatedAt', { time: lastUpdateLabel })}
                     </span>
-                    <span className="inline-flex items-center gap-1 whitespace-nowrap">
-                        <RefreshCw className="size-3.5" />
-                        {autoLabel}
+                    <span className="inline-flex min-w-0 items-center gap-1 whitespace-nowrap">
+                        <RefreshCw className="size-3.5 shrink-0" />
+                        <span className="min-w-0 truncate">{autoLabel}</span>
                     </span>
                     {!expanded && (
                         <div className="hidden items-center gap-1.5 xl:flex">
@@ -141,7 +142,7 @@ export function ModelPriceCatalog() {
                         </div>
                     )}
                 </div>
-                <div className="ml-auto flex shrink-0 items-center gap-2">
+                <div className="ml-auto flex shrink-0 items-center gap-2 max-sm:basis-full max-sm:justify-end">
                     <Button className="h-9 rounded-xl max-sm:h-11" onClick={() => openPreview('pending')}>
                         <CloudDownload className="size-4" />
                         {t('updateButton')}

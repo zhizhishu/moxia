@@ -2,7 +2,7 @@
 
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { useTranslations } from 'next-intl';
-import { ChevronDown, ChevronRight, Download, RefreshCw } from 'lucide-react';
+import { ArrowLeftRight, ChevronDown, ChevronRight, Download, RefreshCw } from 'lucide-react';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { PageWrapper } from '@/components/common/PageWrapper';
 import { Button } from '@/components/ui/button';
@@ -43,9 +43,9 @@ export function usageCostChart(daily: UsageReport['daily']) {
     return { series, chart };
 }
 
-function Filter({ label, value, options, onChange }: { label: string; value: string; options: [string, string][]; onChange: (value: string) => void }) {
+function Filter({ label, value, options, onChange, className = '' }: { label: string; value: string; options: [string, string][]; onChange: (value: string) => void; className?: string }) {
     return <Select value={value} onValueChange={onChange}>
-        <SelectTrigger className="max-w-52 rounded-xl" aria-label={label}><SelectValue /></SelectTrigger>
+        <SelectTrigger className={`${className} w-full rounded-xl sm:w-fit sm:max-w-52`} aria-label={label}><SelectValue /></SelectTrigger>
         <SelectContent>{options.map(([id, name]) => <SelectItem key={id} value={id}>{name}</SelectItem>)}</SelectContent>
     </Select>;
 }
@@ -108,16 +108,16 @@ function UsagePage({ admin }: { admin: boolean }) {
                 <RefreshCw className={`size-4 ${report.isFetching ? 'motion-safe:animate-spin' : ''}`} />{t('refresh')}
             </Button>
         </div>
-        <div className={`${card} flex flex-wrap items-center gap-2 p-3`}>
-            <Segmented size="sm" ariaLabel={t('period')} value={query.range} onChange={range => patch({ range })} options={(['today', '7d', '30d', 'custom'] as const).map(value => ({ value, label: t(value) }))} />
+        <div className={`${card} grid grid-cols-2 items-center gap-2 p-3 sm:flex sm:flex-wrap`}>
+            <Segmented size="sm" className="col-span-2 justify-self-start max-sm:flex-wrap" ariaLabel={t('period')} value={query.range} onChange={range => patch({ range })} options={(['today', '7d', '30d', 'custom'] as const).map(value => ({ value, label: t(value) }))} />
             {query.range === 'custom' && <>
-                <Input type="date" className="w-40 rounded-xl" aria-label={t('from')} value={query.start ?? ''} max={query.end || undefined} onChange={e => patch({ start: e.target.value })} />
-                <Input type="date" className="w-40 rounded-xl" aria-label={t('to')} value={query.end ?? ''} min={query.start || undefined} onChange={e => patch({ end: e.target.value })} />
+                <Input type="date" className="rounded-xl sm:w-40" aria-label={t('from')} value={query.start ?? ''} max={query.end || undefined} onChange={e => patch({ start: e.target.value })} />
+                <Input type="date" className="rounded-xl sm:w-40" aria-label={t('to')} value={query.end ?? ''} min={query.start || undefined} onChange={e => patch({ end: e.target.value })} />
             </>}
-            <Segmented size="sm" ariaLabel={t('groupBy')} value={query.group} onChange={group => patch({ group })} options={(['model', 'user', 'apikey', 'day'] as const).map(value => ({ value, label: t(value === 'apikey' ? 'key' : value) }))} />
+            <Segmented size="sm" className="col-span-2 justify-self-start max-sm:flex-wrap" ariaLabel={t('groupBy')} value={query.group} onChange={group => patch({ group })} options={(['model', 'user', 'apikey', 'day'] as const).map(value => ({ value, label: t(value === 'apikey' ? 'key' : value) }))} />
             {admin && <Filter label={t('user')} value={String(query.user_id ?? 'all')} onChange={v => patch({ user_id: v === 'all' ? undefined : Number(v), api_key_id: undefined })} options={[[ 'all', t('allUsers')], ...(users.data ?? []).map(u => [String(u.id), u.username] as [string, string])]} />}
-            <Filter label={t('key')} value={String(query.api_key_id ?? 'all')} onChange={v => patch({ api_key_id: v === 'all' ? undefined : Number(v) })} options={[[ 'all', t('allKeys')], ...availableKeys.map(k => [String(k.id), k.name] as [string, string])]} />
-            <Input className="w-44 rounded-xl" aria-label={t('model')} placeholder={t('modelFilter')} value={modelDraft} onChange={e => { setModelDraft(e.target.value); setExportError(false); }} />
+            <Filter label={t('key')} value={String(query.api_key_id ?? 'all')} onChange={v => patch({ api_key_id: v === 'all' ? undefined : Number(v) })} options={[[ 'all', t('allKeys')], ...availableKeys.map(k => [String(k.id), k.name] as [string, string])]} className={!admin ? 'col-span-2' : ''} />
+            <Input className="rounded-xl sm:w-44" aria-label={t('model')} placeholder={t('modelFilter')} value={modelDraft} onChange={e => { setModelDraft(e.target.value); setExportError(false); }} />
             <Button variant="outline" className="ml-auto rounded-xl" disabled={!canExport} onClick={exportCSV}><Download className="size-4" />{t(exporting ? 'exporting' : 'export')}</Button>
         </div>
         {(report.isError || exportError) && <div role="alert" className="flex items-center justify-between rounded-2xl border border-destructive/40 p-4 text-sm text-destructive">
@@ -143,15 +143,22 @@ function UsagePage({ admin }: { admin: boolean }) {
                 </BarChart></ResponsiveContainer></div>
                 <div className="mt-2 flex flex-wrap justify-center gap-x-5 gap-y-1 text-xs text-muted-foreground">{series.map(s => <span key={s.key}><span style={{ color: s.color }}>●</span> {s.model ?? t('others')}</span>)}</div>
             </Panel>
-            <section className={`${card} overflow-hidden`}><Table><TableHeader><TableRow>{headers.map(h => <TableHead key={h} className={h === 'name' ? 'text-left' : 'text-right'}>{t(h)}</TableHead>)}</TableRow></TableHeader><TableBody>{data.rows.map((row, index) => {
-                const expandable = data.group !== 'model' && row.models.length > 0;
-                const open = expandable && (expanded[row.id] ?? (data.rows.length <= 2 && index === 0));
-                const name = !row.name?.trim() || ((data.group === 'user' || data.group === 'apikey') && row.id === '0') ? t('unknownGroup') : row.name;
-                return <Fragment key={row.id}><TableRow><TableCell>{expandable ? <button type="button" disabled={updating} aria-expanded={open} className="flex items-center gap-2 font-medium" onClick={() => setExpanded(curr => ({ ...curr, [row.id]: !open }))}>{open ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}{name}</button> : <span className="font-medium">{name}</span>}</TableCell>
-                    <UsageCells usage={row.usage} total={data.summary.total_cost} /></TableRow>
-                    {open && row.models.map(m => <TableRow key={m.id} className="bg-muted/30 text-xs text-muted-foreground"><TableCell className="pl-8">↳ {m.name}</TableCell><UsageCells usage={m.usage} total={data.summary.total_cost} /></TableRow>)}
-                </Fragment>;
-            })}</TableBody></Table>{data.rows.length === 0 && <p className="p-10 text-center text-sm text-muted-foreground">{t('emptyUsage')}</p>}</section>
+            <section className={`${card} overflow-hidden`}>
+                <div className="relative">
+                    {/* 手机上 9 列可横向滑动：表头上方给左右箭头提示（桌面 sm+ 原样）。 */}
+                    <div aria-hidden="true" className="flex justify-end border-b border-border/50 px-3 py-1 text-muted-foreground/70 sm:hidden"><ArrowLeftRight className="size-4" /></div>
+                    <Table className="min-w-[44rem] sm:min-w-full"><TableHeader><TableRow>{headers.map(h => <TableHead key={h} className={h === 'name' ? 'text-left' : 'text-right'}>{t(h)}</TableHead>)}</TableRow></TableHeader><TableBody>{data.rows.map((row, index) => {
+                        const expandable = data.group !== 'model' && row.models.length > 0;
+                        const open = expandable && (expanded[row.id] ?? (data.rows.length <= 2 && index === 0));
+                        const name = !row.name?.trim() || ((data.group === 'user' || data.group === 'apikey') && row.id === '0') ? t('unknownGroup') : row.name;
+                        return <Fragment key={row.id}><TableRow><TableCell>{expandable ? <button type="button" disabled={updating} aria-expanded={open} className="flex items-center gap-2 font-medium" onClick={() => setExpanded(curr => ({ ...curr, [row.id]: !open }))}>{open ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}{name}</button> : <span className="font-medium">{name}</span>}</TableCell>
+                            <UsageCells usage={row.usage} total={data.summary.total_cost} /></TableRow>
+                            {open && row.models.map(m => <TableRow key={m.id} className="bg-muted/30 text-xs text-muted-foreground"><TableCell className="pl-8">↳ {m.name}</TableCell><UsageCells usage={m.usage} total={data.summary.total_cost} /></TableRow>)}
+                        </Fragment>;
+                    })}</TableBody></Table>
+                </div>
+                {data.rows.length === 0 && <p className="p-10 text-center text-sm text-muted-foreground">{t('emptyUsage')}</p>}
+            </section>
         </div>}
         <p className="text-xs text-muted-foreground">{t('snapshot')}</p>
     </PageWrapper>;

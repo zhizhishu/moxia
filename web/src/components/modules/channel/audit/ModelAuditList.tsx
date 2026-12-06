@@ -79,7 +79,7 @@ export function ModelAuditList({
 
             {(models.length > 6 || counts.warn + counts.fail + counts.none > 0) && (
                 <div className="flex flex-wrap items-center gap-2">
-                    <label className="flex h-7 min-w-[140px] max-w-[220px] flex-1 items-center gap-1.5 rounded-md border bg-background px-2.5 text-xs text-muted-foreground">
+                    <label className="flex min-h-7 min-w-[140px] max-w-[220px] flex-1 items-center gap-1.5 rounded-md border bg-background px-2.5 text-xs text-muted-foreground max-sm:min-h-11">
                         <Search className="size-3.5 shrink-0" />
                         <input
                             value={query}

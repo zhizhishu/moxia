@@ -178,7 +178,11 @@ export function FilterPill({ label, clearLabel, onClear }: { label: string; clea
                 type="button"
                 onClick={onClear}
                 aria-label={clearLabel}
-                className="grid size-4 place-items-center rounded-full text-primary/70 transition-colors hover:bg-primary/20 hover:text-primary"
+                // 药丸本身是紧凑芯片：移动端全局 44px 点击区会把这个 16px 的 × 撑成方块，
+                // 一排生效筛选因此变成好几行。data-compact="true" 是 globals.css 留的
+                // 紧凑出口，min-h-0 min-w-0 再显式压掉最小尺寸。
+                data-compact="true"
+                className="grid size-4 min-h-0 min-w-0 place-items-center rounded-full text-primary/70 transition-colors hover:bg-primary/20 hover:text-primary"
             >
                 <X className="size-3" />
             </button>

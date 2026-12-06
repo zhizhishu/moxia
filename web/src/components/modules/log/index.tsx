@@ -55,7 +55,9 @@ export function Log() {
     // 早返回放在所有 hook 之后：三种视图下 hook 顺序一致。
     if (logPanel === 'live') {
         return (
-            <PageWrapper className="box-border flex h-full min-h-0 flex-col gap-3 overflow-hidden rounded-t-3xl [&>*]:min-h-0 [&>*:last-child]:flex [&>*:last-child]:min-h-0 [&>*:last-child]:flex-1 [&>*:last-child]:flex-col">
+        // 与请求日志页同一套顶部/列表高度契约：PageWrapper 会为每个直属子项加一层真实
+        // motion.div，顶部块（分类标签）shrink-0 保住高度，面板拿剩余空间。
+            <PageWrapper className="box-border flex h-full min-h-0 flex-col gap-3 overflow-hidden rounded-t-3xl [&>*]:min-h-0 [&>*]:shrink-0 [&>*:last-child]:flex [&>*:last-child]:min-h-0 [&>*:last-child]:flex-1 [&>*:last-child]:flex-col">
                 {logPanelSwitcher}
                 <LiveTab />
             </PageWrapper>
@@ -63,7 +65,8 @@ export function Log() {
     }
     if (logPanel === 'tasks') {
         return (
-            <PageWrapper className="box-border flex h-full min-h-0 flex-col gap-3 overflow-hidden rounded-t-3xl [&>*]:min-h-0 [&>*:last-child]:flex [&>*:last-child]:min-h-0 [&>*:last-child]:flex-1 [&>*:last-child]:flex-col">
+        // 任务面板同理：标签条固定高度，面板吃掉剩余高度。
+            <PageWrapper className="box-border flex h-full min-h-0 flex-col gap-3 overflow-hidden rounded-t-3xl [&>*]:min-h-0 [&>*]:shrink-0 [&>*:last-child]:flex [&>*:last-child]:min-h-0 [&>*:last-child]:flex-1 [&>*:last-child]:flex-col">
                 {logPanelSwitcher}
                 <MediaTaskPanel />
             </PageWrapper>

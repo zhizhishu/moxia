@@ -90,7 +90,7 @@ function UserPromptView() {
     const setActiveItem = useNavStore((state) => state.setActiveItem);
 
     return (
-        <PageWrapper className="h-full min-h-0 overflow-y-auto overscroll-contain space-y-5 rounded-t-3xl pb-24 md:pb-4">
+        <PageWrapper className="h-full min-h-0 min-w-0 max-w-full overflow-hidden overflow-y-auto overscroll-contain space-y-5 rounded-t-3xl pb-24 md:pb-4">
             <section className="rounded-3xl border border-border bg-card p-6">
                 <div className="flex flex-wrap items-start justify-between gap-4">
                     <div className="max-w-2xl">
@@ -211,7 +211,7 @@ function AdminPromptWorkspace() {
     const dataLoading = plansLoading || channelsLoading || rulesLoading;
 
     return (
-        <div className="flex h-full min-h-0 flex-col">
+        <div className="flex h-full min-h-0 min-w-0 max-w-full flex-col overflow-hidden">
             {/* 三个面板常驻挂载：切面板、切条目都不丢未保存草稿。 */}
             <div className="min-h-0 flex-1" hidden={tab !== 'rules'}>
                 <AdminRulesView
@@ -227,13 +227,13 @@ function AdminPromptWorkspace() {
                 />
             </div>
             <div className="min-h-0 flex-1" hidden={tab !== 'preview'}>
-                <div className={cn('h-full min-h-0 space-y-4 overflow-y-auto overscroll-contain px-1', BOTTOM_PAD)}>
+                <div className={cn('h-full min-h-0 min-w-0 max-w-full space-y-4 overflow-hidden overflow-y-auto overscroll-contain px-1', BOTTOM_PAD)}>
                     <PanelBar title={tabLabel('preview')} hint="只在本地算：不发上游请求，也不会调用模型。" onBack={() => switchTab('rules')} />
                     <MergePreview plans={plans} channels={channels} loading={dataLoading} rulesVersion={rulesVersion} />
                 </div>
             </div>
             <div className="min-h-0 flex-1" hidden={tab !== 'redteam'}>
-                <div className={cn('h-full min-h-0 space-y-4 overflow-y-auto overscroll-contain px-1', BOTTOM_PAD)}>
+                <div className={cn('h-full min-h-0 min-w-0 max-w-full space-y-4 overflow-hidden overflow-y-auto overscroll-contain px-1', BOTTOM_PAD)}>
                     <PanelBar title={tabLabel('redteam')} hint="用自己的 Key 打一次真实请求，看管理员提示词有没有守住。" onBack={() => switchTab('rules')} />
                     <RedTeamLab />
                 </div>
@@ -425,7 +425,7 @@ function AdminRulesView({
     };
 
     return (
-        <PageWrapper className={cn('h-full min-h-0 space-y-3 overflow-y-auto overscroll-contain rounded-t-3xl px-1', BOTTOM_PAD)}>
+        <PageWrapper className={cn('h-full min-h-0 min-w-0 max-w-full space-y-3 overflow-hidden overflow-y-auto overscroll-contain rounded-t-3xl px-1', BOTTOM_PAD)}>
             {/* ① 一句话：这一页在干什么 + 现在有多少条 */}
             <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
                 <p className="min-w-0 flex-1 px-1 text-sm text-muted-foreground">

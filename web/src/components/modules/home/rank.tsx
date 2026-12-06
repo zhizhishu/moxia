@@ -55,7 +55,7 @@ export function Rank() {
         }
 
         return (
-            <div className="space-y-3 max-h-[300px] overflow-y-auto">
+            <div className="space-y-3 sm:max-h-[300px] sm:overflow-y-auto">
                 {models.map((model, index) => {
                     const rank = index + 1;
 

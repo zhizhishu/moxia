@@ -26,7 +26,10 @@ export function renderLogRequestPage(state: LogPageState, logPanelSwitcher: Reac
         // Bottom clearance for the fixed mobile nav lives inside VirtualizedGrid's
         // scroller (not here). Outer pb on an overflow-hidden flex shell only shrinks
         // the viewport or gets clipped — last log cards still sit under the nav pill.
-            <PageWrapper className="box-border flex h-full min-h-0 flex-col gap-3 overflow-hidden rounded-t-3xl [&>*]:min-h-0 [&>*:last-child]:flex [&>*:last-child]:min-h-0 [&>*:last-child]:flex-1 [&>*:last-child]:flex-col">
+            // PageWrapper 会把每个直属子项包进一个真实 motion.div：顶部块（分类标签/提示条/筛选卡/错误条）
+            // 一律 shrink-0 保住自己的高度，最后一块（列表壳）由 [&>*:last-child]:flex-1 吃掉剩余空间。
+            // 不加这条的话所有包裹层都能按 flex-shrink 一起被压缩，手机展开筛选后列表会被挤成 0 高。
+            <PageWrapper className="box-border flex h-full min-h-0 flex-col gap-3 overflow-hidden rounded-t-3xl [&>*]:min-h-0 [&>*]:shrink-0 [&>*:last-child]:flex [&>*:last-child]:min-h-0 [&>*:last-child]:flex-1 [&>*:last-child]:flex-col">
             {logPanelSwitcher}
             {persistenceOff && (
                 <div className="flex flex-none flex-col gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2.5 text-sm sm:flex-row sm:items-center sm:justify-between">
@@ -47,7 +50,10 @@ export function renderLogRequestPage(state: LogPageState, logPanelSwitcher: Reac
                     </Button>
                 </div>
             )}
-            <div className="flex flex-none flex-col gap-2.5 rounded-2xl border border-border bg-card p-3 sm:px-4 sm:py-3.5 shadow-sm">
+            {/* 手机展开筛选后这块会很长（搜索/下拉/日期/状态/分页都是 44px 触控高度）。
+                给它一个占屏上限并在卡片内部纵向滚动：高度封顶 → 列表永远拿得到剩余空间，
+                而不是被顶部吃光。桌面（>=640px）筛选项本来就一行，不加任何限制。 */}
+            <div className="flex flex-none shrink-0 flex-col gap-2.5 rounded-2xl border border-border bg-card p-3 max-sm:max-h-[42dvh] max-sm:overflow-y-auto max-sm:overscroll-contain sm:px-4 sm:py-3.5 shadow-sm">
                 {/* 第一块：搜索 + 端点/厂商/模型。桌面一行；手机默认只留搜索框，其余折叠。 */}
                 <div className={cn('flex flex-col gap-2 sm:grid sm:items-center sm:gap-2', isAdmin ? 'sm:grid-cols-[minmax(0,1fr)_8.5rem_8.5rem_8.5rem_8.5rem]' : 'sm:grid-cols-[minmax(0,1fr)_8.5rem_8.5rem_8.5rem]')}>
                     <div className="flex min-w-0 items-center gap-2">
@@ -401,7 +407,9 @@ export function renderLogRequestPage(state: LogPageState, logPanelSwitcher: Reac
                     </Button>
                 </div>
             )}
-            <div ref={listShellRef} tabIndex={-1} className="relative min-h-0 flex-1 outline-none" aria-busy={isFetching}>
+            {/* 手机端给列表一个下限：顶部已经封顶，正常竖屏下这条不生效；只在极矮视口
+                （横屏/小屏 + 提示条同时出现）时兜住，避免虚拟列表被压成 0 高。 */}
+            <div ref={listShellRef} tabIndex={-1} className="relative min-h-0 flex-1 outline-none max-sm:min-h-[9rem]" aria-busy={isFetching}>
                 {/* 页面级单例详情弹窗：内容由快照驱动，不跟随任何一行被虚拟回收/新日志重排而卸载。
                     它 portal 到 body。必须留在现有列表壳内：PageWrapper 会为每个直属子项
                         增加真实 motion.div；把弹窗放到外层会凭空插入 gap-3，导致列表下跳 12px。 */}

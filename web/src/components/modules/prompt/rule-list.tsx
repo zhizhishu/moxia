@@ -176,6 +176,118 @@ function RuleRow({ rule, selected, hasDraft, canMoveUp, canMoveDown, moveDisable
     );
 }
 
+// 手机卡片：名字 / 摘要、放在哪、作用范围、开关、点卡片编辑（上移下移也留在卡上，手机上没有表格可点）。
+// 开关和上下移都在自己的容器里 stopPropagation，点它们不会顺手把编辑弹窗打开。
+function RuleCard({ rule, selected, hasDraft, canMoveUp, canMoveDown, moveDisabled, onOpen, onToggle, onMove, togglePending, planNames, channelNames, nowSec }: {
+    rule: PromptRule;
+    selected: boolean;
+    hasDraft: boolean;
+    canMoveUp: boolean;
+    canMoveDown: boolean;
+    moveDisabled: boolean;
+    onOpen: () => void;
+    onToggle: (enabled: boolean) => void;
+    onMove: (direction: 'up' | 'down') => void;
+    togglePending: boolean;
+    planNames: Map<number, string>;
+    channelNames: Map<number, string>;
+    nowSec: number;
+}) {
+    const rel = useRelTime();
+    const tags = promptRuleScopeTags(rule, planNames, channelNames);
+    const preview = rule.text.trim();
+    const updated = promptRuleUpdatedUnix(rule);
+    const action = 'inline-flex size-11 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-30';
+    return (
+        <li
+            data-rule-card={rule.id}
+            tabIndex={0}
+            aria-label={`编辑规则 ${rule.name}`}
+            onClick={onOpen}
+            onKeyDown={(event) => {
+                // 键盘只在卡片自己被聚焦时生效：Enter/Space 落在开关或箭头按钮上时不能又开一次编辑弹窗。
+                if (event.target !== event.currentTarget) return;
+                if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    onOpen();
+                }
+            }}
+            className={cn(
+                'min-w-0 cursor-pointer border-b border-border/50 px-4 py-3 outline-none transition-colors last:border-b-0 active:bg-muted/40 focus-visible:bg-muted/40',
+                selected && 'bg-primary/5',
+            )}
+        >
+            <div className="flex min-w-0 items-start gap-2">
+                <div className="min-w-0 flex-1">
+                    <div className="flex min-w-0 items-center gap-1.5">
+                        <span title={rule.name} className={cn('min-w-0 truncate text-sm font-semibold', !rule.enabled && 'text-muted-foreground')}>{rule.name}</span>
+                        {hasDraft ? <Badge variant="outline" className="shrink-0 border-amber-500/50 px-1.5 py-0 text-[11px] text-amber-600">未保存</Badge> : null}
+                    </div>
+                    {preview ? (
+                        <div title={preview} className={cn('mt-0.5 line-clamp-2 break-words text-xs', rule.enabled ? 'text-muted-foreground' : 'text-muted-foreground/60 line-through decoration-muted-foreground/40')}>
+                            {preview}
+                        </div>
+                    ) : (
+                        <div className="mt-0.5 truncate text-xs text-muted-foreground/50">（还没写内容）</div>
+                    )}
+                </div>
+                <label className="flex shrink-0 cursor-pointer items-center" onClick={(event) => event.stopPropagation()} title={rule.enabled ? '已启用，点开关关闭后请求原样转发' : '已关闭，打开后按位置加进系统提示词'}>
+                    <Switch
+                        checked={rule.enabled}
+                        disabled={togglePending}
+                        onCheckedChange={onToggle}
+                        aria-label={`${rule.enabled ? '关闭' : '启用'}规则 ${rule.name}`}
+                    />
+                </label>
+            </div>
+            <div className="mt-2 flex min-w-0 flex-wrap items-center gap-1">
+                <span className="inline-flex shrink-0 items-center rounded-full border border-border px-2 py-0.5 text-[11px] whitespace-nowrap">
+                    {rule.position === 'after' ? '后面' : '前面'}
+                </span>
+                {tags.map((tag) => (
+                    <span key={`${tag.kind}-${tag.label}`} title={tag.title} className={cn('max-w-full min-w-0 truncate rounded-lg px-1.5 py-0.5 text-[11px] font-semibold', TAG_STYLES[tag.kind])}>
+                        {tag.label}
+                    </span>
+                ))}
+            </div>
+            <div className="mt-2 flex min-w-0 items-center gap-2">
+                <span className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground">{updated > 0 ? `${rel(updated, nowSec)}更新` : '点卡片编辑'}</span>
+                <div className="flex shrink-0 items-center gap-0.5" onClick={(event) => event.stopPropagation()}>
+                    <button
+                        type="button"
+                        onClick={() => onMove('up')}
+                        disabled={!canMoveUp || moveDisabled}
+                        aria-label={`把规则 ${rule.name} 往前挪`}
+                        title={!canMoveUp ? '上面没有同类规则了' : moveDisabled ? '清空搜索和筛选后才能调顺序' : '和上面同类规则换位置'}
+                        className={action}
+                    >
+                        <ArrowUp className="size-4" />
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => onMove('down')}
+                        disabled={!canMoveDown || moveDisabled}
+                        aria-label={`把规则 ${rule.name} 往后挪`}
+                        title={!canMoveDown ? '下面没有同类规则了' : moveDisabled ? '清空搜索和筛选后才能调顺序' : '和下面同类规则换位置'}
+                        className={action}
+                    >
+                        <ArrowDown className="size-4" />
+                    </button>
+                    <button
+                        type="button"
+                        onClick={onOpen}
+                        aria-label={`编辑规则 ${rule.name}`}
+                        title="打开编辑弹窗"
+                        className={action}
+                    >
+                        <ChevronRight className="size-4" />
+                    </button>
+                </div>
+            </div>
+        </li>
+    );
+}
+
 export function RuleList({
     rules,
     loading,
@@ -228,8 +340,8 @@ export function RuleList({
     const moveDisabled = query.trim() !== '' || status !== 'all' || reorderPending;
 
     return (
-        <section aria-label="规则列表" className="rounded-3xl border border-border bg-card">
-            <div className="flex flex-wrap items-center gap-2 border-b border-border/60 px-4 py-3 sm:px-5">
+        <section aria-label="规则列表" className="min-w-0 max-w-full overflow-hidden rounded-3xl border border-border bg-card">
+            <div className="flex min-w-0 flex-wrap items-center gap-2 border-b border-border/60 px-4 py-3 sm:px-5">
                 <SegTabs value={status} onChange={setStatus} counts={counts} />
                 <div className="min-w-0 flex-1" />
                 <label className="relative min-w-0 max-sm:w-full sm:w-56">
@@ -266,7 +378,52 @@ export function RuleList({
                 </Button>
             </div>
 
-            <div className="w-full overflow-x-auto">
+            {/* 手机（<640px）：一张卡一条规则，用同一份 visible 顺序；下面那张 52rem 的表格在窄屏会把页面撑宽，这里不渲染。 */}
+            <div className="min-w-0 sm:hidden">
+                {loading ? (
+                    <div className="flex justify-center py-12 text-muted-foreground">
+                        <Loader2 className="mx-auto size-5 animate-spin" />
+                    </div>
+                ) : visible.length === 0 ? (
+                    <div className="px-4 py-12 text-center text-sm text-muted-foreground">
+                        {rules.length === 0 ? (
+                            <span className="inline-flex flex-col items-center gap-3">
+                                <span>还没有规则。新建一条，写好内容，选好作用范围再保存。</span>
+                                <Button type="button" size="sm" className="rounded-xl" onClick={onNew}>
+                                    <Plus className="size-4" />
+                                    新建规则
+                                </Button>
+                            </span>
+                        ) : (
+                            '没有符合条件的规则'
+                        )}
+                    </div>
+                ) : (
+                    <ul aria-label="规则卡片列表" className="min-w-0">
+                        {visible.map((rule) => (
+                            <RuleCard
+                                key={rule.id}
+                                rule={rule}
+                                selected={selectedKey === String(rule.id)}
+                                hasDraft={dirtyKeys.has(String(rule.id))}
+                                canMoveUp={promptRuleCanMove(rules, rule.id, 'up')}
+                                canMoveDown={promptRuleCanMove(rules, rule.id, 'down')}
+                                moveDisabled={moveDisabled}
+                                onOpen={() => onSelect(String(rule.id))}
+                                onToggle={(enabled) => onToggle(rule, enabled)}
+                                onMove={(direction) => onMove(rule, direction)}
+                                togglePending={togglePendingId === rule.id}
+                                planNames={planNames}
+                                channelNames={channelNames}
+                                nowSec={nowSec}
+                            />
+                        ))}
+                    </ul>
+                )}
+            </div>
+
+            {/* 桌面（>=640px）：原表格完全不动，横向滚动留在卡里，不外溢到页面。 */}
+            <div className="hidden w-full max-w-full overflow-x-auto sm:block">
                 <table className="w-full min-w-[52rem] text-sm">
                     <thead>
                         <tr className="border-b border-border/60 text-left text-xs text-muted-foreground">
@@ -325,7 +482,7 @@ export function RuleList({
                 </table>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 border-t border-border/60 px-4 py-2.5 text-xs text-muted-foreground sm:px-5">
+            <div className="flex min-w-0 flex-wrap items-center gap-2 border-t border-border/60 px-4 py-2.5 text-xs text-muted-foreground sm:px-5">
                 <span>共 {rules.length} 条 · {counts.on} 条启用</span>
                 <span className="ml-auto flex min-w-0 items-center gap-1">
                     按叠加顺序排列，越靠下越靠外

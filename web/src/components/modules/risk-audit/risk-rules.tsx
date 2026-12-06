@@ -14,26 +14,31 @@ export function renderRiskRules(state: RiskAuditState) {
     const { t, draft, setEditing, toggleRule, enabledRules } = state;
     return (<>
             {/* ③ 规则表 */}
+            {/* 卡片容器在调用点封口（共享 Card 在 risk-fields.tsx，不改）。 */}
+            <div className="min-w-0 max-w-full overflow-x-clip">
             <Card
                 title={t('rules.title')}
                 desc={t('rules.desc')}
                 actions={(
-                    <button type="button" className={cn(btnPrimary, 'h-8')} onClick={() => setEditing({ mode: 'create', rule: blankRequestAuditRule(draft.rules.length + 1, draft.threshold) })}>
-                        <Plus className="size-4" />
-                        {t('rules.new')}
-                    </button>
+                    <div className="flex min-w-0 max-w-full items-center gap-2">
+                        <button type="button" className={cn(btnPrimary, 'h-8 min-w-0 max-w-full')} onClick={() => setEditing({ mode: 'create', rule: blankRequestAuditRule(draft.rules.length + 1, draft.threshold) })}>
+                            <Plus className="size-4 shrink-0" />
+                            <span className="min-w-0 truncate">{t('rules.new')}</span>
+                        </button>
+                    </div>
                 )}
                 footer={(
                     <>
-                        <span>{t('rules.footer', { n: draft.rules.length, on: enabledRules })}</span>
-                        <span className="ml-auto flex min-w-0 items-center gap-1">
-                            {t('rules.footerHint')}
+                        <span className="min-w-0 max-w-full break-words">{t('rules.footer', { n: draft.rules.length, on: enabledRules })}</span>
+                        <span className="ml-auto flex min-w-0 max-w-full items-center gap-1">
+                            <span className="min-w-0 break-words">{t('rules.footerHint')}</span>
                             <HelpTip content={t('rules.footerTip')} align="end" />
                         </span>
                     </>
                 )}
             >
-                <div className="w-full overflow-x-auto">
+                {/* 表格外层：横向滑自己的（w-full max-w-full overflow-x-auto），列一个不删、宽度不外泄。 */}
+                <div className="w-full min-w-0 max-w-full overflow-x-auto">
                     <table className="w-full min-w-[42rem] text-sm">
                         <thead>
                             <tr className="border-b border-border/60 text-left text-xs text-muted-foreground">
@@ -96,5 +101,6 @@ export function renderRiskRules(state: RiskAuditState) {
                     </table>
                 </div>
             </Card>
+            </div>
     </>);
 }

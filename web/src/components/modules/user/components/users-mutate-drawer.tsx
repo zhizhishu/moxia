@@ -260,7 +260,7 @@ function DialogBody({ user, plans, tab, onTabChange, onClose, onBalance, onDelet
             <DialogHead user={user} onClose={onClose} />
             {user && (
                 <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/60 px-6 py-3">
-                    <Seg value={tab} onChange={onTabChange} className="max-w-full flex-wrap" options={[
+                    <Seg value={tab} onChange={onTabChange} className="max-w-full" options={[
                         { value: 'profile', label: t('drawer.profile') },
                         // 请求次数限制的单用户例外（示意 mock3-user-dialog.html 的「周期限制」页）
                         { value: 'period', label: t('drawer.periodTab') },

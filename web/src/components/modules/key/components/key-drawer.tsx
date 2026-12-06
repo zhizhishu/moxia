@@ -212,14 +212,14 @@ function DialogBody({ apiKey, tab, onTabChange, users, plans, spentOf, onClose, 
         <>
             <DialogHead apiKey={apiKey} spent={spent} nowSec={nowSec} isAdmin={isAdmin} onClose={onClose} />
             {apiKey && (
-                <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/60 px-6 py-3">
+                <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/60 px-4 py-3 sm:px-6">
                     <Seg value={tab} onChange={onTabChange} options={[{ value: 'settings', label: t('settings') }, { value: 'usage', label: t('usage') }]} />
                     {tab === 'usage'
                         ? <UsageRangeSeg value={range} onChange={setRange} />
                         : <button type="button" className={cn(btn, 'h-8')} onClick={() => onGuide(apiKey)}><BookOpen className="size-4" />{t('guide')}</button>}
                 </div>
             )}
-            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 pt-5 pb-6">
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-5 pb-6 sm:px-6">
                 {apiKey && tab === 'usage' ? (
                     <KeyUsageTab apiKey={apiKey} range={range} spent={spent} nowSec={nowSec} onViewLogs={() => onViewLogs(apiKey)} />
                 ) : (
@@ -309,7 +309,7 @@ function DialogBody({ apiKey, tab, onTabChange, users, plans, spentOf, onClose, 
                 )}
             </div>
             {(!apiKey || tab === 'settings') && (
-                <div className="flex shrink-0 items-center gap-2 border-t border-border bg-card px-6 py-4">
+                <div className="flex shrink-0 items-center gap-2 border-t border-border bg-card px-4 py-4 sm:px-6">
                     {apiKey && <button type="button" className={btnDanger} onClick={() => onDelete(apiKey)}><Trash2 className="size-4" />{t('delete')}</button>}
                     <button type="button" className={cn(btn, 'ml-auto')} onClick={onClose}>{t('cancel')}</button>
                     <button type="button" className={btnPrimary} disabled={pending} onClick={save}>
@@ -326,7 +326,7 @@ function DialogHead({ apiKey, spent, nowSec, isAdmin, onClose }: { apiKey: APIKe
     const t = useTranslations('keys.drawer');
     const rel = useRelTime();
     return (
-        <div className="flex shrink-0 items-start justify-between gap-3 border-b border-border px-6 py-5">
+        <div className="flex shrink-0 items-start justify-between gap-3 border-b border-border px-4 py-5 sm:px-6">
             <div className="min-w-0">
                 <DialogTitle className="flex min-w-0 items-center gap-2">
                     <span className="truncate text-lg font-semibold">{apiKey ? apiKey.name : t('createTitle')}</span>
@@ -373,7 +373,7 @@ function CapField({ cap, capOk, capNum, spent, showSpent, onChange }: { cap: str
         <div>
             <div className={label}>{t('cap')}<HelpTip content={t('capTip')} /></div>
             <div className="flex items-center gap-2">
-                <label className={cn('flex h-9 min-w-0 flex-1 items-center gap-1 rounded-xl border border-input bg-background px-3 text-sm focus-within:border-ring', !capOk && 'border-destructive')}>
+                <label className={cn('flex h-9 min-w-0 flex-1 items-center gap-1 rounded-xl border border-input bg-background px-3 text-sm focus-within:border-ring max-sm:min-h-11', !capOk && 'border-destructive')}>
                     <span className="text-muted-foreground">$</span>
                     <input inputMode="decimal" className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground" value={cap} placeholder={t('capPlaceholder')} onChange={(e) => onChange(normalizeMoneyInput(e.target.value))} />
                 </label>
@@ -455,7 +455,7 @@ function ModelsField({ ownerID, mode, models, onMode, onModels }: {
             ) : (
                 <div>
                     <div className="flex items-center gap-2">
-                        <label className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg border border-input bg-background px-2.5 text-xs">
+                        <label className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg border border-input bg-background px-2.5 text-xs max-sm:min-h-11">
                             <Search className="size-3.5 shrink-0 text-muted-foreground" />
                             <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('modelsSearch')} className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground" />
                         </label>

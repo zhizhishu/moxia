@@ -127,6 +127,46 @@ function DetailAuditReport() {
     return <AuditReportPanel report={isLoading ? undefined : data?.model_audit_report} />;
 }
 
+/**
+ * 手机端紧凑徽标：客户端（Pi/CLI）与被动结论两个徽标由 item/badges.tsx
+ * （useHeaderBadges 的 clientSlot）与 item/passive.tsx（renderPassiveBadge）返回，
+ * 形状都是 <Popover><PopoverTrigger asChild><Badge role="button" …>…</Badge>
+ * </PopoverTrigger><PopoverContent/></Popover>。
+ *
+ * 移动端 globals.css 的 44px 点击区规则会把 role="button" 的徽标撑成方块，两行徽标
+ * 就把卡片头挤成一列豆腐块。这两个模块不在本次可改范围，所以在本文件里就地克隆
+ * “触发器里的那个 Badge”：补 data-compact="true"（globals.css 留的紧凑出口）与
+ * min-h-0 min-w-0，onClick / onKeyDown / title / children / 原有 className 全部透传。
+ * 绝不额外套 DOM 包裹层：PopoverTrigger 用 asChild 把事件挂到唯一元素子节点上，
+ * 多包一层会让点击与 Popover 触发器落到错误节点。
+ */
+type CompactBadgeProps = { children?: ReactNode; asChild?: boolean; className?: string; 'data-compact'?: string };
+type CompactBadgeElement = React.ReactElement<CompactBadgeProps>;
+
+function compactBadgeSlot(slot: ReactNode): ReactNode {
+    if (!React.isValidElement(slot)) return slot;
+    const popover = slot as CompactBadgeElement;
+    let compacted = false;
+    const compactChild = (child: ReactNode): ReactNode => {
+        if (!React.isValidElement(child)) return child;
+        const trigger = child as CompactBadgeElement;
+        // 只认 PopoverTrigger 的形状（asChild + 唯一元素子节点）；其它子元素原样返回。
+        if (trigger.props.asChild !== true || !React.isValidElement(trigger.props.children)) return child;
+        const badge = trigger.props.children as CompactBadgeElement;
+        compacted = true;
+        return React.cloneElement(trigger, {
+            children: React.cloneElement(badge, {
+                'data-compact': 'true',
+                className: cn(badge.props.className, 'min-h-0 min-w-0'),
+            }),
+        });
+    };
+    const children = Array.isArray(popover.props.children)
+        ? popover.props.children.map(compactChild)
+        : compactChild(popover.props.children);
+    return compacted ? React.cloneElement(popover, { children }) : slot;
+}
+
 type LogCardProps = {
     log: RelayLog;
     detailOpen?: boolean;
@@ -169,8 +209,12 @@ export const LogCard = React.memo(function LogCard({
     const { ModelAvatar } = p;
     const sensitiveVisible = useSensitiveStore((state) => state.sensitiveVisible);
     const passiveVerdictResult = useMemo(() => ((canViewDetails || log.passive_summary) ? passiveVerdict(log) : null), [log, canViewDetails]);
-    const passiveSlot = renderPassiveBadge(log, passiveVerdictResult, t);
-    const { autoRescueSlot, clientSlot, auditSlot, detailsSlot } = useHeaderBadges(log, p, canViewDetails, t);
+    // 客户端 / 被动结论徽标在手机端要紧凑（见 compactBadgeSlot）：只克隆触发器里的 Badge，
+    // 不碰 item/badges.tsx 与 item/passive.tsx。
+    const passiveSlot = compactBadgeSlot(renderPassiveBadge(log, passiveVerdictResult, t));
+    const { autoRescueSlot, clientSlot: rawClientSlot, auditSlot: rawAuditSlot, detailsSlot } = useHeaderBadges(log, p, canViewDetails, t);
+    const clientSlot = compactBadgeSlot(rawClientSlot);
+    const auditSlot = compactBadgeSlot(rawAuditSlot);
     const tpsSlot = useThroughputBadge(log, p.isModelTest, p.requestEndpoint, t);
     const [isDiagnosticExpanded, setIsDiagnosticExpanded] = useState(false);
     const [isTechExpanded, setIsTechExpanded] = useState(false);

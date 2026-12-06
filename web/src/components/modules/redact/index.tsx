@@ -70,7 +70,7 @@ function RedactGlobalCard() {
         );
 
     return (
-        <div className="rounded-3xl border border-border bg-card p-6">
+        <div className="rounded-3xl border border-border bg-card p-4 sm:p-6">
             <div className="flex items-center gap-3">
                 <ShieldCheck className="h-5 w-5 shrink-0 text-muted-foreground" />
                 <div className="min-w-0">
@@ -226,7 +226,7 @@ function RedactChannelCard() {
     const searching = query.trim() !== '';
 
     return (
-        <div className="rounded-3xl border border-border bg-card p-6">
+        <div className="rounded-3xl border border-border bg-card p-4 sm:p-6">
             <div className="flex items-center gap-3">
                 <EyeOff className="h-5 w-5 shrink-0 text-muted-foreground" />
                 <div className="min-w-0">
@@ -325,19 +325,19 @@ function RedactChannelCard() {
                                             key={raw.id}
                                             className="rounded-xl border border-border bg-background"
                                         >
-                            <div className="flex items-center justify-between gap-3 px-4 py-3">
+                            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-3 sm:flex-nowrap">
                                 <button
                                     type="button"
-                                    className="flex min-w-0 items-center gap-2 text-left"
+                                    className="flex w-full min-w-0 items-center gap-2 text-left sm:w-auto"
                                     onClick={() => setExpanded(expanded === raw.id ? null : raw.id)}
                                 >
                                     <span className={cn('h-2 w-2 shrink-0 rounded-full', dotCls)} />
-                                    <span className="min-w-0 truncate text-sm font-medium text-foreground">
+                                    <span className="min-w-0 truncate text-sm font-medium text-foreground" title={raw.name}>
                                         {raw.name}
                                     </span>
                                     <span className="shrink-0 text-xs text-muted-foreground">#{raw.id}</span>
                                 </button>
-                                <div className="flex shrink-0 items-center gap-2">
+                                <div className="ml-auto flex shrink-0 items-center gap-2">
                                     <span
                                         className={cn(
                                             'rounded-full px-2 py-0.5 text-[10px] font-medium',
@@ -464,7 +464,7 @@ function RedactTestCard() {
     };
 
     return (
-        <div className="rounded-3xl border border-border bg-card p-6">
+        <div className="rounded-3xl border border-border bg-card p-4 sm:p-6">
             <div className="flex items-center gap-3">
                 <FlaskConical className="h-5 w-5 shrink-0 text-muted-foreground" />
                 <div className="min-w-0">

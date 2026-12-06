@@ -84,7 +84,7 @@ export function GuestKeys() {
         <div className="space-y-4" data-guest-keys>
             <div className="flex flex-wrap items-center gap-2 px-1">
                 <p className="hidden min-w-0 flex-1 text-sm text-muted-foreground md:block">{t('lead')}</p>
-                <label className="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-xl border border-input bg-background px-3 text-sm md:h-9 md:w-72 md:flex-none">
+                <label className="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-xl border border-input bg-background px-3 text-sm max-sm:min-h-11 md:h-9 md:w-72 md:flex-none">
                     <Search className="size-4 shrink-0 text-muted-foreground" />
                     <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('search')} className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground" />
                 </label>

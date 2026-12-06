@@ -146,7 +146,7 @@ export function Key() {
             {/* 手机：搜索 + 新建，状态页签横排 */}
             <div className="space-y-3 md:hidden">
                 <div className="flex items-center gap-2 px-1">
-                    <label className="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-xl border border-input bg-background px-3 text-sm">
+                    <label className="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-xl border border-input bg-background px-3 text-sm max-sm:min-h-11">
                         <Search className="size-4 shrink-0 text-muted-foreground" />
                         <input value={filters.search} onChange={(e) => setFilters({ ...filters, search: e.target.value })} placeholder={t('toolbar.searchShort')} className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground" />
                     </label>

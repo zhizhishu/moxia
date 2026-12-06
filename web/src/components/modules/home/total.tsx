@@ -128,7 +128,7 @@ export function Total() {
             {cards.map((card, index) => (
                 <motion.section
                     key={index}
-                    className="rounded-3xl bg-card border-card-border border p-5 text-card-foreground flex flex-row items-center gap-4"
+                    className="rounded-3xl bg-card border-card-border border p-4 text-card-foreground flex flex-col gap-3 sm:p-5 sm:flex-row sm:items-center sm:gap-4"
                     initial={{ opacity: 0, y: 20, filter: 'blur(8px)' }}
                     animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
                     transition={{
@@ -137,16 +137,19 @@ export function Total() {
                         delay: index * 0.08,
                     }}
                 >
-                    <div className="flex flex-col items-center justify-center gap-3 border-r border-border/50 pr-4 py-1 self-stretch">
+                    <div className="flex items-center gap-2 border-border/50 sm:flex-col sm:items-center sm:justify-center sm:gap-3 sm:self-stretch sm:border-r sm:pr-4 sm:py-1">
                         <card.headerIcon className="w-4 h-4" />
-                        <h3 className="font-medium text-sm [writing-mode:vertical-lr]">{card.title}</h3>
+                        <h3 className="font-medium text-sm sm:[writing-mode:vertical-lr]">{card.title}</h3>
                     </div>
 
-                    <div className="flex flex-col gap-4 flex-1 min-w-0">
+                    <div className="grid grid-cols-2 gap-3 min-w-0 sm:flex sm:flex-col sm:gap-4 sm:flex-1">
                         {card.items.map((item, idx) => (
-                            <div key={idx} className="flex items-center gap-3">
-                                <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${item.bgColor} ${item.color}`}>
-                                    <item.icon className="w-5 h-5" />
+                            <div
+                                key={idx}
+                                className={`flex items-center gap-2 min-w-0 sm:gap-3${card.items.length === 3 && idx === 2 ? ' col-span-2' : ''}`}
+                            >
+                                <div className={`w-8 h-8 sm:w-10 sm:h-10 rounded-lg sm:rounded-xl flex items-center justify-center shrink-0 ${item.bgColor} ${item.color}`}>
+                                    <item.icon className="w-4 h-4 sm:w-5 sm:h-5" />
                                 </div>
                                 <div className="flex flex-col min-w-0">
                                     <span className="text-xs text-muted-foreground">{item.label}</span>

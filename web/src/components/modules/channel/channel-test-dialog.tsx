@@ -394,7 +394,7 @@ function AdvancedChannelTestDialog({
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
-            <DialogContent className="max-h-[90vh] w-[calc(100vw-1rem)] max-w-3xl overflow-hidden rounded-3xl p-0">
+            <DialogContent className="max-h-[90dvh] w-[calc(100vw-1rem)] max-w-3xl overflow-hidden rounded-3xl p-0">
                 <DialogHeader className="border-b border-border/70 px-5 py-4">
                     <DialogTitle className="flex min-w-0 items-center gap-2">
                         <span className="shrink-0">测试渠道</span>
@@ -402,7 +402,7 @@ function AdvancedChannelTestDialog({
                     </DialogTitle>
                 </DialogHeader>
 
-                <div className="max-h-[74vh] space-y-4 overflow-y-auto px-5 py-4">
+                <div className="max-h-[74dvh] space-y-4 overflow-y-auto px-5 py-4">
                     {/* 端点多选 */}
                     <div className="space-y-1.5">
                         <div className="text-xs font-bold tracking-[0.14em] text-muted-foreground">测试接口（多选）</div>
@@ -537,7 +537,7 @@ function AdvancedChannelTestDialog({
                             </Button>
                         </div>
                         <Input value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="过滤模型…" className="h-8 text-xs" />
-                        <div className="flex max-h-40 flex-wrap gap-1.5 overflow-y-auto rounded-xl border border-border/60 bg-muted/10 p-2">
+                        <div className="flex max-h-40 flex-wrap gap-1.5 overflow-y-auto rounded-xl border border-border/60 bg-muted/10 p-2 max-sm:max-h-56">
                             {filteredModels.length === 0 ? (
                                 <span className="p-2 text-xs text-muted-foreground">该渠道没有可测模型</span>
                             ) : (

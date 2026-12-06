@@ -218,8 +218,9 @@ function EnabledModelsWithAudit(props: EnabledModelsProps) {
                         )}
                         <button
                             type="button"
+                            data-compact="true"
                             onClick={() => onRemove(item.model)}
-                            className="ml-1 shrink-0 rounded-sm opacity-70 hover:opacity-100 focus:outline-none focus:ring-1 focus:ring-ring"
+                            className="ml-1 min-h-0 min-w-0 shrink-0 rounded-sm opacity-70 hover:opacity-100 focus:outline-none focus:ring-1 focus:ring-ring"
                         >
                             <X className="h-3 w-3" />
                         </button>

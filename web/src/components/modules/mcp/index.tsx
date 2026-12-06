@@ -74,8 +74,8 @@ function KeyPicker({ userId, value, onChange }: { userId?: number; value: string
     useEffect(() => { if (current && current.api_key !== value) onChange(current.api_key); }, [current, value, onChange]);
     if (keys.isLoading) return <span className="text-xs text-muted-foreground">{t('loading')}</span>;
     if (own.length === 0) return <span className="text-xs text-muted-foreground">{t('noKey')}</span>;
-    return <div className="flex items-center gap-2"><span className="text-xs text-muted-foreground">{t('useKey')}</span>
-        <Select value={current?.api_key ?? ''} onValueChange={onChange}><SelectTrigger aria-label={t('useKey')} className="w-64 rounded-xl text-xs"><SelectValue /></SelectTrigger>
+    return <div className="flex w-full min-w-0 flex-col gap-1.5 sm:w-auto sm:flex-row sm:items-center sm:gap-2"><span className="shrink-0 text-xs text-muted-foreground">{t('useKey')}</span>
+        <Select value={current?.api_key ?? ''} onValueChange={onChange}><SelectTrigger aria-label={t('useKey')} className="w-full min-w-0 max-w-64 rounded-xl text-xs sm:w-64"><SelectValue /></SelectTrigger>
             <SelectContent>{own.map((key) => <SelectItem key={key.id} value={key.api_key}>{key.name || `#${key.id}`} · {maskKey(key.api_key)}</SelectItem>)}</SelectContent></Select></div>;
 }
 
@@ -127,9 +127,11 @@ export function MCP() {
             </div>
             {isAdmin && <AdminSwitch />}
             <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-border bg-muted/25 px-4 py-2.5">
-                <code className="min-w-0 flex-1 break-all text-sm font-medium">{url}</code>
-                <Button size="sm" variant="secondary" disabled={!origin} onClick={() => copy('url')}>{copied === 'url' ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}{copyLabel('url')}</Button>
-                <Button size="sm" disabled={!origin} onClick={() => copy('config')}>{copied === 'config' ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}{copyLabel('config')}</Button>
+                <code className="w-full min-w-0 break-all text-sm font-medium sm:w-auto sm:flex-1">{url}</code>
+                <div className="flex w-full min-w-0 gap-2 sm:w-auto sm:shrink-0">
+                    <Button size="sm" variant="secondary" className="min-w-0 flex-1 sm:flex-none" disabled={!origin} onClick={() => copy('url')}>{copied === 'url' ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}{copyLabel('url')}</Button>
+                    <Button size="sm" className="min-w-0 flex-1 sm:flex-none" disabled={!origin} onClick={() => copy('config')}>{copied === 'config' ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}{copyLabel('config')}</Button>
+                </div>
             </div>
             <pre className="overflow-x-auto rounded-2xl border border-border bg-muted/25 p-4 text-xs leading-relaxed"><code>{config(apiKey === PLACEHOLDER_KEY ? PLACEHOLDER_KEY : maskKey(apiKey))}</code></pre>
             <p className="text-xs text-muted-foreground">{t(apiKey === PLACEHOLDER_KEY ? 'keyMissingHint' : 'keyFilledHint')} {t('sseHint')} <code>{origin}/mcp/sse</code></p>

@@ -171,7 +171,7 @@ export function renderModelsSection({ formData, t, idPrefix, channelId }: FormCo
                         placeholder={t('modelFilterPlaceholder')}
                         className="mb-2 h-7 rounded-lg px-2.5 text-xs"
                     />
-                    <div className="flex max-h-36 min-w-0 flex-wrap gap-1.5 overflow-y-auto pr-1">
+                    <div className="flex max-h-36 min-w-0 flex-wrap gap-1.5 overflow-y-auto pr-1 max-sm:max-h-56">
                         {visibleFetchedModels.map((model) => {
                             const selected = selectedModelSet.has(model);
                             return (
@@ -219,7 +219,7 @@ export function renderModelsSection({ formData, t, idPrefix, channelId }: FormCo
                     filter={auditChipFilter}
                     setFilter={setAuditChipFilter}
                 />
-                <div className="min-h-12 max-h-40 overflow-y-auto rounded-xl border border-border bg-muted/30 p-2.5">
+                <div className="min-h-12 max-h-40 overflow-y-auto rounded-xl border border-border bg-muted/30 p-2.5 max-sm:max-h-56">
                     {autoModels.length > 0 ? (
                         <EnabledModelsWithAudit
                             channelId={channelId}

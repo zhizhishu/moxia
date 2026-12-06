@@ -19,14 +19,20 @@ import { flowNodeTypes } from './flow-cards';
 
 // 宽屏（≥ sm）判定：小地图默认开关跟它走。服务端快照 = 窄屏（不画小地图），水合后按真实宽度。
 const WIDE_QUERY = '(min-width: 640px)';
-function subscribeWide(onChange: () => void) {
-    const mq = window.matchMedia(WIDE_QUERY);
+// 手机（< md）默认看可读列表，按需切到拓扑；服务端快照不算手机，桌面不会先闪一帧列表。
+const NARROW_QUERY = '(max-width: 767px)';
+
+const subscribeTo = (query: string) => (onChange: () => void) => {
+    const mq = window.matchMedia(query);
     mq.addEventListener('change', onChange);
     return () => mq.removeEventListener('change', onChange);
-}
-function useIsWideScreen(): boolean {
-    return useSyncExternalStore(subscribeWide, () => window.matchMedia(WIDE_QUERY).matches, () => false);
-}
+};
+const subscribeWide = subscribeTo(WIDE_QUERY);
+const subscribeNarrow = subscribeTo(NARROW_QUERY);
+const useMediaQuery = (query: string, subscribe: (onChange: () => void) => () => void): boolean =>
+    useSyncExternalStore(subscribe, () => window.matchMedia(query).matches, () => false);
+const useIsWideScreen = () => useMediaQuery(WIDE_QUERY, subscribeWide);
+const useIsNarrowScreen = () => useMediaQuery(NARROW_QUERY, subscribeNarrow);
 
 function RouteFlowCanvasInner({
     plan, rows, channels, channelMappings, modelNames, channelModels, channelModelsReady, onEditRequest, onPriorityChange, onPriorityHover, onOpenJson,
@@ -39,6 +45,9 @@ function RouteFlowCanvasInner({
     const [selectedChannelId, setSelectedChannelId] = useState<string>('');
     const [selectedMappingModel, setSelectedMappingModel] = useState<string>('');
     const [query, setQuery] = useState('');
+    // 手机（< md）默认看可读列表：整张拓扑缩到 390px 上看不清；桌面 md+ 照旧直接给整张图。
+    const isNarrow = useIsNarrowScreen();
+    const [mobilePane, setMobilePane] = useState<'list' | 'graph'>('list');
     const q = query.trim().toLowerCase();
 
     const mappingModelOptions = useMemo(() => {
@@ -99,18 +108,24 @@ function RouteFlowCanvasInner({
         });
     }, [channelMappings, q, viewMode, selectedChannelId, selectedMappingModel]);
 
+    // 只有手机上「有可读目标行且用户选了列表」才收起画布；其余情况（桌面、映射视图里只剩映射）都给画布。
+    const hasContent = filteredRows.length > 0 || filteredMappings.length > 0;
+    const showList = isNarrow && mobilePane === 'list' && filteredRows.length > 0;
+    const graphVisible = hasContent && !showList;
+
     const targetCount = rows.reduce((sum, row) => sum + row.targets.length, 0);
 
     // ── ReactFlow 无限画布 ──
     const { fitView, setCenter, setViewport, getViewport } = useReactFlow();
 
-    // 全屏/清屏切换后容器尺寸变了要重新自适应。ReactFlow 靠 ResizeObserver 异步拿新尺寸，
-    // 单个 rAF 会读到旧尺寸导致 fitView 对不齐，故用双 rAF 等布局与观察器都落定后再 fit（807e22b）。
-    const fitSoon = useCallback(() => {
-        requestAnimationFrame(() => requestAnimationFrame(() => {
-            fitView({ padding: 0.14, maxZoom: 1, duration: 220 });
-        }));
-    }, [fitView]);
+    // 全屏切换、画布重新露出后容器尺寸变了要重新自适应。ReactFlow 靠 ResizeObserver 异步拿新尺寸，
+    // 单个 rAF 会读到旧尺寸导致 fitView 对不齐，故用双 rAF 等布局与观察器都落定后再走（807e22b）。
+    const afterLayout = useCallback((run: () => void) => {
+        let inner = 0;
+        const outer = requestAnimationFrame(() => { inner = requestAnimationFrame(run); });
+        return () => { cancelAnimationFrame(outer); cancelAnimationFrame(inner); };
+    }, []);
+    const fitSoon = useCallback(() => { afterLayout(() => { fitView({ padding: 0.14, maxZoom: 1, duration: 220 }); }); }, [afterLayout, fitView]);
 
     // ── 全屏清屏切换（f0ba588 · 手机端拥挤优化）──
     const [canvasFullscreen, setCanvasFullscreen] = useState(false);
@@ -142,20 +157,30 @@ function RouteFlowCanvasInner({
     const viewSignature = canvasViewSignature(viewMode, selectedChannelId, selectedMappingModel, query);
     const flowEmpty = flow.nodes.length === 0;
     const lastViewKeyRef = useRef<CanvasViewKey | null>(null);
+    const hiddenViewRef = useRef<string | null>(null);
     // 同方案重挂载时直接以已存视口起步，避免先闪一帧默认视口再跳。
     const [initialViewport] = useState(() => savedCanvasViewport(plan.id) ?? undefined);
     useEffect(() => {
+        // 画布收起（手机看列表）时不摆节点、也不落视图键：容器是 0×0，此刻的视口不是用户的意图。
+        // 记住收起前的视图签名：若在列表态切过筛选，重新露出时强制重新 fit，不恢复过期缩放。
+        if (!graphVisible) {
+            if (lastViewKeyRef.current !== null) hiddenViewRef.current = lastViewKeyRef.current.view;
+            lastViewKeyRef.current = null;
+            return;
+        }
         setNodes(flow.nodes);
         setEdges(flow.edges);
         const nextKey: CanvasViewKey = { planId: plan.id, view: viewSignature, empty: flowEmpty };
+        const viewChangedWhileHidden = hiddenViewRef.current !== null && hiddenViewRef.current !== viewSignature;
+        hiddenViewRef.current = null;
         const saved = savedCanvasViewport(plan.id);
-        const action = decideCanvasViewport(lastViewKeyRef.current, nextKey, saved !== null);
+        const action = viewChangedWhileHidden ? 'fit' : decideCanvasViewport(lastViewKeyRef.current, nextKey, saved !== null);
         if (action === 'keep') {
             lastViewKeyRef.current = nextKey;
             return;
         }
         // 视图键在真正执行时才落账：被取消（StrictMode 双跑 / 紧接着又一次变化）时下次仍会重新判定。
-        const raf = requestAnimationFrame(() => {
+        return afterLayout(() => {
             lastViewKeyRef.current = nextKey;
             if (action === 'restore' && saved) {
                 void setViewport(saved);
@@ -163,17 +188,20 @@ function RouteFlowCanvasInner({
                 void fitView({ padding: 0.14, maxZoom: 1, duration: 220 });
             }
         });
-        return () => cancelAnimationFrame(raf);
-    }, [flow, flowEmpty, plan.id, viewSignature, setNodes, setEdges, fitView, setViewport]);
+    }, [graphVisible, flow, flowEmpty, plan.id, viewSignature, setNodes, setEdges, fitView, setViewport, afterLayout]);
 
     // 视口兜底：平移/缩放结束和卸载时记下当前方案的视口，同方案重挂载时原位恢复。
     const planIdRef = useRef(plan.id);
     planIdRef.current = plan.id;
+    const graphVisibleRef = useRef(graphVisible);
+    graphVisibleRef.current = graphVisible;
     const rememberViewport = useCallback((_event: unknown, viewport: { x: number; y: number; zoom: number }) => {
+        // 画布收起时不记账：0×0 容器里的平移/缩放是假的，记下会把用户的真实视口冲掉。
+        if (!graphVisibleRef.current) return;
         rememberCanvasViewport(planIdRef.current, viewport);
     }, []);
     useEffect(() => () => {
-        if (lastViewKeyRef.current && !lastViewKeyRef.current.empty) {
+        if (graphVisibleRef.current && lastViewKeyRef.current && !lastViewKeyRef.current.empty) {
             rememberCanvasViewport(lastViewKeyRef.current.planId, getViewport());
         }
     }, [getViewport]);
@@ -203,7 +231,7 @@ function RouteFlowCanvasInner({
         <section className="flex shrink-0 flex-col overflow-hidden rounded-2xl border border-border/70 bg-background/70 sm:min-h-0 sm:flex-1 sm:shrink">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/70 px-4 py-3">
                 <div className="min-w-0">
-                    <div className="flex items-center gap-2 text-sm font-black">
+                    <div className="flex flex-wrap items-center gap-2 text-sm font-black">
                         <GitBranch className="size-4 text-primary" />
                         <span>{t('routes.canvasTitle')}</span>
                         {onOpenJson ? (
@@ -218,15 +246,22 @@ function RouteFlowCanvasInner({
                                 JSON
                             </Button>
                         ) : null}
+                        {/* 手机默认看列表：一键换到拓扑画布，再一键回到列表。桌面 md+ 没这一层，直接给整张图。 */}
+                        {filteredRows.length > 0 && (
+                            <button type="button" onClick={() => setMobilePane(mobilePane === 'graph' ? 'list' : 'graph')} aria-pressed={mobilePane === 'graph'}
+                                className="h-7 shrink-0 whitespace-nowrap rounded-full border border-border/70 bg-background/60 px-2.5 text-xs font-medium text-foreground md:hidden">
+                                {mobilePane === 'graph' ? '返回列表' : '查看拓扑画布'}
+                            </button>
+                        )}
                     </div>
                     <p className="mt-1 hidden text-xs text-muted-foreground sm:block">{t('routes.canvasHint')}</p>
                 </div>
                 <div className="flex w-full flex-wrap items-center gap-2 text-[11px] text-muted-foreground sm:w-auto">
-                    <div className="inline-flex items-center rounded-full border border-border/70 bg-background/60 p-0.5 text-xs">
+                    <div className="inline-flex shrink-0 items-center rounded-full border border-border/70 bg-background/60 p-0.5 text-xs">
                         <button
                             type="button"
                             className={cn(
-                                'h-6 rounded-full px-2.5 text-xs font-medium transition-colors',
+                                'h-6 shrink-0 whitespace-nowrap rounded-full px-2.5 text-xs font-medium transition-colors',
                                 viewMode === 'all' ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
                             )}
                             onClick={() => setViewMode('all')}
@@ -236,7 +271,7 @@ function RouteFlowCanvasInner({
                         <button
                             type="button"
                             className={cn(
-                                'h-6 rounded-full px-2.5 text-xs font-medium transition-colors',
+                                'h-6 shrink-0 whitespace-nowrap rounded-full px-2.5 text-xs font-medium transition-colors',
                                 viewMode === 'channel' ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
                             )}
                             onClick={() => setViewMode('channel')}
@@ -246,7 +281,7 @@ function RouteFlowCanvasInner({
                         <button
                             type="button"
                             className={cn(
-                                'h-6 rounded-full px-2.5 text-xs font-medium transition-colors',
+                                'h-6 shrink-0 whitespace-nowrap rounded-full px-2.5 text-xs font-medium transition-colors',
                                 viewMode === 'mapping' ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
                             )}
                             onClick={() => setViewMode('mapping')}
@@ -260,7 +295,7 @@ function RouteFlowCanvasInner({
                             value={selectedChannelId}
                             onChange={(e) => setSelectedChannelId(e.target.value)}
                             aria-label={t('routes.filterChannel')}
-                            className="h-7 rounded-full border border-border/70 bg-background/60 px-2.5 text-xs text-foreground outline-none focus:border-primary/50 max-w-[160px]"
+                            className="h-7 shrink-0 rounded-full border border-border/70 bg-background/60 px-2.5 text-xs text-foreground outline-none focus:border-primary/50 max-w-[160px]"
                         >
                             <option value="">{t('routes.filterChannelAll')}</option>
                             {channels.map((ch) => (
@@ -276,7 +311,7 @@ function RouteFlowCanvasInner({
                             value={selectedMappingModel}
                             onChange={(e) => setSelectedMappingModel(e.target.value)}
                             aria-label={t('routes.filterModel')}
-                            className="h-7 rounded-full border border-border/70 bg-background/60 px-2.5 text-xs text-foreground outline-none focus:border-primary/50 max-w-[160px]"
+                            className="h-7 shrink-0 rounded-full border border-border/70 bg-background/60 px-2.5 text-xs text-foreground outline-none focus:border-primary/50 max-w-[160px]"
                         >
                             <option value="">{t('routes.filterModelAll')}</option>
                             {mappingModelOptions.map((model) => (
@@ -287,21 +322,21 @@ function RouteFlowCanvasInner({
                         </select>
                     )}
 
-                    <div className="relative min-w-0 flex-1 sm:flex-none">
+                    <div className="relative w-full min-w-0 sm:w-auto sm:flex-none">
                         <Search className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
                         <input
                             value={query}
                             onChange={(event) => setQuery(event.target.value)}
                             placeholder={t('routes.searchPlaceholder')}
-                            className="h-7 w-full rounded-full border border-border/70 bg-background/60 pl-7 pr-2 text-xs text-foreground outline-none focus:border-primary/50 sm:w-48"
+                            className="h-7 w-full min-w-[8rem] rounded-full border border-border/70 bg-background/60 pl-7 pr-2 text-xs text-foreground outline-none focus:border-primary/50 max-sm:w-full sm:w-44"
                         />
                     </div>
-                    <Badge variant="secondary" className="rounded-full">{planTitle(plan)}</Badge>
-                    <Badge variant="outline" className="rounded-full">{t('routes.targetCount', { count: targetCount })}</Badge>
+                    <Badge variant="secondary" className="max-w-full shrink-0 truncate rounded-full">{planTitle(plan)}</Badge>
+                    <Badge variant="outline" className="max-w-full shrink-0 truncate rounded-full">{t('routes.targetCount', { count: targetCount })}</Badge>
                 </div>
             </div>
 
-            {filteredRows.length === 0 && filteredMappings.length === 0 ? (
+            {!hasContent ? (
                 <div className="px-4 py-8 text-center text-sm text-muted-foreground">
                     {rows.length === 0 ? (
                         t('routes.canvasEmpty')
@@ -309,7 +344,8 @@ function RouteFlowCanvasInner({
                         t('routes.filterEmpty')
                     )}
                 </div>
-            ) : (
+            ) : null}
+            {graphVisible ? (
                 <div className={cn(
                     canvasFullscreen
                         ? 'fixed inset-0 z-50 h-[100dvh] w-screen bg-background p-2 sm:p-4'
@@ -389,11 +425,10 @@ function RouteFlowCanvasInner({
                         </Panel>
                     </ReactFlow>
                 </div>
-            )}
-            {/* The scaled React Flow graph is an overview on phones. Use full-sized,
-                unscaled actions in document flow for route priority and editing. */}
-            {filteredRows.length > 0 && (
-                <div className="space-y-3 border-t border-border/70 px-3 py-4 sm:hidden" aria-label={t('routes.canvasTitle')}>
+            ) : null}
+            {/* 手机默认看列表：全尺寸、不缩放的优先级和编辑都在这里；要看拓扑再一键切过去。 */}
+            {showList ? (
+                <div className="space-y-3 border-t border-border/70 px-3 py-4 md:hidden" aria-label={t('routes.canvasTitle')}>
                     {filteredRows.map((row) => (
                         <article key={row.requestKey || row.requestModel} className="space-y-2 rounded-xl border border-border/70 bg-card p-3">
                             <div className="flex items-start justify-between gap-2">
@@ -440,7 +475,7 @@ function RouteFlowCanvasInner({
                         </article>
                     ))}
                 </div>
-            )}
+            ) : null}
         </section>
     );
 }

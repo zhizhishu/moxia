@@ -133,7 +133,8 @@ export function ModelHealth() {
                                                             <button
                                                                 key={hour.hour}
                                                                 type="button"
-                                                                className="size-3.5 rounded-sm transition-all hover:scale-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                                                data-compact="true"
+                                                                className="size-3.5 min-h-0 min-w-0 rounded-sm transition-all sm:hover:scale-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                                                                 style={{ backgroundColor: getHourColor(hour) }}
                                                                 aria-label={`${model.model} ${hour.hour}:00`}
                                                                 onMouseEnter={(e) => {

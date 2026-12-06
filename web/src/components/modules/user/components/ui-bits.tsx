@@ -93,7 +93,8 @@ export function Seg<T extends string>({ value, options, onChange, className, ite
     size?: 'sm' | 'md';
 }) {
     return (
-        <div role="tablist" className={cn('inline-flex items-center rounded-lg bg-muted p-[3px] text-muted-foreground max-sm:h-13 max-sm:p-1', size === 'sm' ? 'h-8' : 'h-9', className)}>
+        // 手机上六个 tab 也要一行：容器自己横向滚动，不再让调用方用 flex-wrap 折成两行。
+        <div role="tablist" className={cn('inline-flex max-w-full flex-nowrap items-center overflow-x-auto rounded-lg bg-muted p-[3px] text-muted-foreground max-sm:h-13 max-sm:p-1', size === 'sm' ? 'h-8' : 'h-9', className)}>
             {options.map((o) => (
                 <button
                     key={o.value}
@@ -102,7 +103,7 @@ export function Seg<T extends string>({ value, options, onChange, className, ite
                     aria-selected={o.value === value}
                     onClick={() => onChange(o.value)}
                     className={cn(
-                        'inline-flex h-full items-center justify-center rounded-md px-3 font-medium whitespace-nowrap transition-colors',
+                        'inline-flex h-full shrink-0 items-center justify-center rounded-md px-3 font-medium whitespace-nowrap transition-colors',
                         size === 'sm' ? 'text-xs' : 'text-sm',
                         o.value === value ? 'bg-background text-foreground shadow-sm' : 'hover:text-foreground',
                         itemClassName

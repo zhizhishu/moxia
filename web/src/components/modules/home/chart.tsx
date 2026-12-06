@@ -138,7 +138,7 @@ export function StatsChart() {
     };
 
     return (
-        <div className="rounded-3xl bg-card border-card-border border pt-4 pb-0 text-card-foreground custom-shadow">
+        <div className="rounded-3xl bg-card border-card-border border pt-4 pb-3 text-card-foreground custom-shadow">
             <div className="px-4 pb-2 space-y-2">
                 <div className="flex justify-between items-center">
                     <h3 className="font-semibold text-base">{t('title')}</h3>
@@ -153,33 +153,33 @@ export function StatsChart() {
                 </div>
 
                 {/* 第二行：汇总统计 + 周期选择 */}
-                <div className="flex justify-between items-start">
-                    <div className="flex flex-wrap gap-2 text-sm">
-                        <div>
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+                    <div className="grid grid-cols-2 gap-3 text-sm sm:flex sm:flex-wrap sm:gap-2">
+                        <div className="min-w-0">
                             <div className="text-xs text-muted-foreground">{t('totalRequests')}</div>
                             <div className="text-xl font-semibold">
                                 <AnimatedNumber value={formatCount(totals.requests).formatted.value} />
                                 <span className="ml-0.5 text-sm text-muted-foreground">{formatCount(totals.requests).formatted.unit}</span>
                             </div>
                         </div>
-                        <div className="w-px bg-border self-stretch"></div>
-                        <div>
+                        <div className="hidden bg-border sm:block sm:w-px sm:self-stretch"></div>
+                        <div className="min-w-0">
                             <div className="text-xs text-muted-foreground">{t('totalCost')}</div>
                             <div className="text-xl font-semibold">
                                 <AnimatedNumber value={formatMoney(totals.cost).formatted.value} />
                                 <span className="ml-0.5 text-sm text-muted-foreground">{formatMoney(totals.cost).formatted.unit}</span>
                             </div>
                         </div>
-                        <div className="w-px bg-border self-stretch"></div>
-                        <div>
+                        <div className="hidden bg-border sm:block sm:w-px sm:self-stretch"></div>
+                        <div className="min-w-0">
                             <div className="text-xs text-muted-foreground">{t('totalTokens')}</div>
                             <div className="text-xl font-semibold">
                                 <AnimatedNumber value={formatCount(totals.tokens).formatted.value} />
                                 <span className="ml-0.5 text-sm text-muted-foreground">{formatCount(totals.tokens).formatted.unit}</span>
                             </div>
                         </div>
-                        <div className="w-px bg-border self-stretch"></div>
-                        <div>
+                        <div className="hidden bg-border sm:block sm:w-px sm:self-stretch"></div>
+                        <div className="min-w-0">
                             <div className="text-xs text-muted-foreground">{t('cacheHitRate')}</div>
                             <div className="text-xl font-semibold">
                                 <AnimatedNumber value={formatPercent(totals.cacheRate).formatted.value} />
@@ -191,9 +191,9 @@ export function StatsChart() {
                         className="flex gap-2 text-sm cursor-pointer hover:opacity-80 transition-opacity"
                         onClick={handlePeriodClick}
                     >
-                        <div>
-                            <div className="text-xs text-muted-foreground">{t('timePeriod')}</div>
-                            <div className="text-base font-semibold">{getPeriodLabel(period)}</div>
+                        <div className="shrink-0">
+                            <div className="whitespace-nowrap text-xs text-muted-foreground">{t('timePeriod')}</div>
+                            <div className="whitespace-nowrap text-base font-semibold">{getPeriodLabel(period)}</div>
                         </div>
                     </div>
                 </div>

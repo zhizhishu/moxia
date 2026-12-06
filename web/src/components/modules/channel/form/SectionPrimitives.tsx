@@ -33,7 +33,7 @@ export function HelpTip({ text, label }: { text: string; label: string }) {
         <TooltipProvider>
             <Tooltip>
                 <TooltipTrigger asChild>
-                    <button type="button" aria-label={label} className="inline-flex size-6 shrink-0 items-center justify-center rounded-full align-middle text-muted-foreground hover:text-foreground">
+                    <button type="button" data-compact="true" aria-label={label} className="inline-flex size-6 min-h-0 min-w-0 shrink-0 items-center justify-center rounded-full align-middle text-muted-foreground hover:text-foreground">
                         <HelpCircle className="size-3.5" />
                     </button>
                 </TooltipTrigger>
