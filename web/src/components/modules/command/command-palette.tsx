@@ -181,7 +181,7 @@ export function CommandPalette() {
                 <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0" />
                 <DialogPrimitive.Content
                     onOpenAutoFocus={(event) => event.preventDefault()}
-                    className="fixed left-1/2 top-[8vh] z-50 flex max-h-[85vh] w-[calc(100vw-1.5rem)] max-w-xl sm:top-[12vh] sm:max-h-[70vh] -translate-x-1/2 flex-col overflow-hidden rounded-2xl border border-border/60 bg-popover text-popover-foreground shadow-2xl data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95"
+                    className="fixed left-1/2 top-[8dvh] z-50 flex max-h-[85dvh] w-[calc(100vw-1.5rem)] max-w-xl sm:top-[12vh] sm:max-h-[70vh] -translate-x-1/2 flex-col overflow-hidden rounded-2xl border border-border/60 bg-popover text-popover-foreground shadow-2xl data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95"
                 >
                     <DialogPrimitive.Title className="sr-only">全局搜索</DialogPrimitive.Title>
                     <DialogPrimitive.Description className="sr-only">搜索并跳转到页面或渠道</DialogPrimitive.Description>

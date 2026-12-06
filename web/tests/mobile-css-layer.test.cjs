@@ -1,0 +1,322 @@
+// Run from web/: node --test tests/mobile-css-layer.test.cjs
+// (also picked up by `npm test` -> node --test tests/*.test.cjs)
+//
+// Pure source regression locks for the Team UI-1 mobile CSS contract. No TS
+// loader, no build, no browser, no network: fs/path + node:test only, so it is
+// safe to run on the Linux runner right after checkout.
+//
+//  (a) globals.css: the 44x44 hit-area @media block must live INSIDE @layer base
+//      (base loses to utilities, so an explicit min-h-*/min-w-* still wins) and
+//      every selector must carry the data-compact="true" opt-out without
+//      dropping the checkbox/radio/range/color/hidden exclusions.
+//  (b) Toolbar search slot + expanded shell: 44px tall on mobile, opaque/frosted
+//      paint, viewport-bounded width, real 44x44 close target, desktop untouched.
+//  (c) dialog.tsx: the built-in close button is a centered 44px mobile target and
+//      DialogHeader reserves mobile-only right clearance for it.
+//  (d) command-palette.tsx: dvh sizing on mobile, vh sizing on desktop, internal
+//      scrolling kept.
+const assert = require('node:assert/strict');
+const { test } = require('node:test');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const ROOT = path.resolve(__dirname, '..');
+const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
+
+const css = read('src/app/globals.css');
+const toolbar = read('src/components/modules/toolbar/index.tsx');
+const dialog = read('src/components/ui/dialog.tsx');
+const palette = read('src/components/modules/command/command-palette.tsx');
+
+// ------------------------------- source helpers ------------------------------
+// Balanced-brace scanner. `open` may point at an at-rule prelude; the first "{"
+// at/after it is the block opener. Braces inside comments and quoted strings are
+// ignored, so nesting is resolved structurally instead of by regex luck.
+function blockAt(source, open) {
+    const start = source.indexOf('{', open);
+    assert.notEqual(start, -1, `expected an opening brace after index ${open}`);
+    let depth = 0;
+    for (let i = start; i < source.length; i += 1) {
+        const ch = source[i];
+        if (ch === '/' && source[i + 1] === '*') {
+            const close = source.indexOf('*/', i + 2);
+            assert.notEqual(close, -1, 'unterminated CSS comment');
+            i = close + 1;
+            continue;
+        }
+        if (ch === '"' || ch === "'") {
+            let j = i + 1;
+            while (j < source.length && source[j] !== ch) j += source[j] === '\\' ? 2 : 1;
+            i = j;
+            continue;
+        }
+        if (ch === '{') depth += 1;
+        else if (ch === '}') {
+            depth -= 1;
+            if (depth === 0) return { start, end: i, body: source.slice(start + 1, i) };
+        }
+    }
+    throw new Error('unbalanced braces in CSS source');
+}
+
+// Every top-level occurrence of `atRule` with its balanced block.
+function blocksOf(source, atRule) {
+    const out = [];
+    let from = 0;
+    for (;;) {
+        const at = source.indexOf(atRule, from);
+        if (at === -1) return out;
+        const { start, end } = blockAt(source, at);
+        out.push({ at, start, end, body: source.slice(start + 1, end) });
+        from = end + 1;
+    }
+}
+
+// Split a selector list on commas that are not inside (), [] or a string.
+function splitSelectors(list) {
+    const out = [];
+    let depth = 0;
+    let current = '';
+    for (const ch of list) {
+        if (ch === '(' || ch === '[') depth += 1;
+        else if (ch === ')' || ch === ']') depth -= 1;
+        if (ch === ',' && depth === 0) {
+            out.push(current.trim());
+            current = '';
+            continue;
+        }
+        current += ch;
+    }
+    if (current.trim()) out.push(current.trim());
+    return out;
+}
+
+// The double-quoted string literal containing `marker`, plus its offset, so an
+// assertion can prove WHICH element carries a class.
+function dqLiteral(source, marker) {
+    const at = source.indexOf(marker);
+    assert.notEqual(at, -1, `source must contain "${marker}"`);
+    const open = source.lastIndexOf('"', at);
+    const close = source.indexOf('"', at + marker.length);
+    assert.ok(open !== -1 && close > at, `"${marker}" must sit inside a double-quoted literal`);
+    return { at, value: source.slice(open + 1, close) };
+}
+
+const hasToken = (cls, token) =>
+    new RegExp(`(^|\\s)${token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(\\s|$)`).test(cls);
+
+// ------------------- (a) globals.css mobile hit-area layer -------------------
+test('globals.css: the 639px 44px hit-area block is nested inside @layer base', () => {
+    const layers = blocksOf(css, '@layer base');
+    assert.ok(layers.length >= 1, 'globals.css must declare @layer base');
+
+    const owners = layers.filter((layer) => layer.body.includes('max-width: 639px'));
+    assert.equal(owners.length, 1, 'exactly one @layer base owns the 639px hit-area block');
+
+    const body = owners[0].body;
+    const mediaAt = body.indexOf('max-width: 639px');
+    const media = blockAt(body, body.lastIndexOf('@media', mediaAt));
+    assert.ok(media.end > mediaAt, 'the 639px prelude must open the enclosing @media block');
+    assert.match(media.body, /min-height:\s*44px/, 'min-height 44px kept');
+    assert.match(media.body, /min-width:\s*44px/, 'min-width 44px kept');
+    assert.doesNotMatch(media.body, /!important/, 'no !important escape hatch');
+    // Lands in the same layer as the existing mobile typography rule.
+    assert.match(body, /@media \(max-width: 640px\)/, 'mobile 16px typography block keeps its layer');
+
+    // No unlayered copy may survive: an unlayered rule would out-rank utilities
+    // and re-freeze every min-h-36/32/28/20 control at 44px.
+    let outside = css;
+    for (let i = layers.length - 1; i >= 0; i -= 1) {
+        outside = outside.slice(0, layers[i].at) + outside.slice(layers[i].end + 1);
+    }
+    assert.doesNotMatch(outside, /max-width:\s*639px/, 'the 44px defaults must not be an unlayered @media block');
+    assert.doesNotMatch(outside, /min-(?:height|width):\s*44px/, 'no stray unlayered 44px rule');
+});
+
+test('globals.css: each 44px selector keeps input exclusions plus a data-compact opt-out', () => {
+    const layers = blocksOf(css, '@layer base');
+    const owner = layers.find((layer) => layer.body.includes('max-width: 639px'));
+    assert.ok(owner, '639px hit-area block must live inside @layer base');
+
+    const mediaAt = owner.body.indexOf('max-width: 639px');
+    const media = blockAt(owner.body, owner.body.lastIndexOf('@media', mediaAt));
+    const ruleOpen = media.body.indexOf('{');
+    assert.notEqual(ruleOpen, -1, 'hit-area @media must contain a style rule');
+    const selectorList = media.body.slice(0, ruleOpen).trim();
+    const declarations = media.body.slice(ruleOpen + 1, media.body.indexOf('}', ruleOpen));
+    assert.match(declarations, /min-height:\s*44px/);
+    assert.match(declarations, /min-width:\s*44px/);
+
+    const selectors = splitSelectors(selectorList);
+    assert.equal(selectors.length, 9, 'the nine hit-area selectors are kept');
+
+    const bases = ['button', '[role="button"]', '[role="tab"]', '[role="switch"]', '[role="combobox"]', 'summary', 'select', 'textarea'];
+    for (const base of bases) {
+        const hits = selectors.filter((sel) => sel === base || sel.startsWith(`${base}:`));
+        assert.equal(hits.length, 1, `${base} must appear exactly once in the hit-area list`);
+        assert.ok(
+            hits[0].endsWith(':not([data-compact="true"])'),
+            `${base} must end with the :not([data-compact="true"]) opt-out, got "${hits[0]}"`
+        );
+    }
+
+    const inputSelector = selectors.find((sel) => sel.startsWith('input:'));
+    assert.ok(inputSelector, 'text input selector must still exist');
+    for (const excluded of ['hidden', 'checkbox', 'radio', 'range', 'color']) {
+        assert.match(
+            inputSelector,
+            new RegExp(`:not\\(\\[type="${excluded}"\\]\\)`),
+            `input selector must keep the ${excluded} exclusion`
+        );
+    }
+    assert.ok(
+        inputSelector.endsWith(':not([data-compact="true"])'),
+        'input selector must end with the data-compact opt-out after its type exclusions'
+    );
+});
+
+// --------------------- (b) Toolbar search slot and shell ---------------------
+test('Toolbar search slot: 44x44 on mobile with h-9 w-9 desktop geometry intact', () => {
+    const slot = dqLiteral(toolbar, 'relative h-9 w-9');
+    assert.ok(hasToken(slot.value, 'h-9'), 'desktop slot height h-9 kept');
+    assert.ok(hasToken(slot.value, 'w-9'), 'desktop slot width w-9 kept');
+    assert.ok(hasToken(slot.value, 'max-sm:h-11'), 'mobile slot must be 44px tall');
+    assert.ok(hasToken(slot.value, 'max-sm:w-11'), 'mobile slot must be 44px wide');
+});
+
+test('Toolbar expanded shell: mobile 44px height, frosted opaque paint, viewport-bound width', () => {
+    const shell = dqLiteral(toolbar, 'absolute right-0 top-0 flex items-center gap-2 h-9').value;
+
+    // >=640px geometry must stay exactly as before.
+    assert.ok(hasToken(shell, 'h-9'), 'desktop shell height h-9 kept');
+    assert.ok(hasToken(shell, 'px-3'), 'desktop shell padding kept');
+    assert.ok(hasToken(shell, 'rounded-xl'), 'desktop radius kept');
+    assert.ok(hasToken(shell, 'border'), 'desktop border kept');
+    assert.match(shell, /^absolute right-0 top-0 flex items-center gap-2 h-9 /, 'desktop shell class order/prefix kept');
+
+    // Mobile shell: 44px tall, opaque + frosted, above content, never wider than
+    // the viewport.
+    assert.match(shell, /max-sm:h-11/, 'mobile shell must be 44px tall');
+    assert.match(shell, /max-sm:bg-popover(?:\/\d{2,3})?(?=\s|$)/, 'mobile shell needs an opaque background paint');
+    assert.match(shell, /max-sm:backdrop-blur-(?:sm|md|lg|xl)/, 'mobile shell needs a frosted backdrop');
+    assert.match(shell, /max-sm:shadow-(?:sm|md|lg|xl)(?=\s|$)/, 'mobile shell needs separation from the content');
+    assert.match(shell, /max-sm:z-\d+(?=\s|$)/, 'mobile shell needs explicit stacking');
+    assert.match(
+        shell,
+        /max-sm:w-\[min\(calc\(100vw-2rem\),14rem\)\](?=\s|$)/,
+        'mobile shell width must be constrained to the viewport'
+    );
+
+    // Every added paint/stacking token is mobile scoped, so desktop is untouched.
+    for (const unprefixed of ['bg-', 'backdrop-blur-', 'shadow-', 'z-']) {
+        assert.ok(
+            !new RegExp(`(^|\\s)${unprefixed.replace(/[-]/g, '\\-')}`).test(shell),
+            `no unprefixed ${unprefixed}* may be added to the shell`
+        );
+    }
+});
+
+test('Toolbar search input: shrinks inside the narrow mobile shell, desktop sm sizing kept', () => {
+    const input = dqLiteral(toolbar, 'bg-transparent text-base outline-none placeholder:text-muted-foreground').value;
+    assert.match(input, /max-sm:min-w-0(?=\s|$)/, 'input must be allowed to shrink below its content width');
+    assert.match(input, /max-sm:flex-1(?=\s|$)/, 'mobile input must take the remaining shell width');
+    assert.match(input, /max-sm:w-0(?=\s|$)/, 'mobile base width must collapse instead of forcing overflow');
+    assert.ok(hasToken(input, 'sm:w-20'), 'desktop sm width kept');
+    assert.ok(hasToken(input, 'sm:text-sm'), 'desktop sm font size kept');
+    assert.ok(hasToken(input, 'text-base'), '16px mobile font kept (no iOS focus zoom)');
+});
+
+test('Toolbar search close: centered real 44px mobile target, reset behavior untouched', () => {
+    const resetAt = toolbar.indexOf("setExpandedSearchItem(null)");
+    assert.notEqual(resetAt, -1, 'close handler must still collapse the search shell');
+    const tagOpen = toolbar.lastIndexOf('<button', resetAt);
+    const tagEnd = toolbar.indexOf('</button>', resetAt);
+    const tag = toolbar.slice(tagOpen, tagEnd);
+
+    assert.match(tag, /setSearchTerm\(toolbarItem, ''\)/, 'close must still clear the search term');
+    assert.doesNotMatch(tag, /data-compact/, 'the close control must stay a real target, not opt out');
+
+    const cls = dqLiteral(tag, 'rounded shrink-0 text-muted-foreground').value;
+    assert.match(cls, /max-sm:inline-flex/, 'mobile close must center its icon in a box');
+    assert.match(cls, /max-sm:items-center/);
+    assert.match(cls, /max-sm:justify-center/);
+    assert.match(cls, /max-sm:size-11(?=\s|$)/, 'mobile close target must be 44x44 (size-11)');
+    assert.ok(hasToken(cls, 'p-0.5'), 'desktop close padding untouched');
+});
+
+// ------------------------ (c) Dialog close button ----------------------------
+test('dialog.tsx: built-in close is a centered 44px mobile target, desktop box unchanged', () => {
+    const guard = dialog.indexOf('showCloseButton && (');
+    assert.notEqual(guard, -1, 'built-in close button branch must exist');
+    const tagOpen = dialog.indexOf('<DialogPrimitive.Close', guard);
+    const tagEnd = dialog.indexOf('>', tagOpen);
+    assert.ok(tagOpen !== -1 && tagEnd > tagOpen, 'close element must be a single tag');
+    const tag = dialog.slice(tagOpen, tagEnd);
+    assert.match(tag, /data-slot="dialog-close"/, 'centering must be on the close button itself');
+
+    const cls = dqLiteral(tag, 'absolute top-4 right-4').value;
+    assert.match(cls, /max-sm:inline-flex/, 'mobile close must be a flex box');
+    assert.match(cls, /max-sm:items-center/);
+    assert.match(cls, /max-sm:justify-center/);
+    assert.match(cls, /max-sm:size-11(?=\s|$)/, 'mobile close target must be 44x44');
+
+    // >=640px placement and paint stay byte-identical.
+    assert.ok(hasToken(cls, 'absolute'), 'desktop positioning kept');
+    assert.ok(hasToken(cls, 'top-4') && hasToken(cls, 'right-4'), 'desktop corner offset kept');
+    assert.ok(hasToken(cls, 'rounded-xs') && hasToken(cls, 'opacity-70'), 'desktop paint kept');
+    assert.match(cls, /\[&_svg:not\(\[class\*='size-'\]\)\]:size-4/, 'desktop icon sizing rule kept');
+    assert.ok(!/(^|\s)size-\d+(\s|$)/.test(cls), 'no unprefixed size-* may be added to the desktop close box');
+    assert.ok(!/(^|\s)h-\d+(\s|$)/.test(cls), 'no unprefixed h-* may be added to the desktop close box');
+});
+
+test('dialog.tsx: DialogHeader reserves mobile-only right clearance for the close target', () => {
+    const headerAt = dialog.indexOf('function DialogHeader');
+    const footerAt = dialog.indexOf('function DialogFooter');
+    assert.ok(headerAt !== -1 && footerAt > headerAt, 'DialogHeader must exist before DialogFooter');
+    const headerSrc = dialog.slice(headerAt, footerAt);
+    const cls = dqLiteral(headerSrc, 'text-center sm:text-left').value;
+
+    assert.ok(hasToken(cls, 'text-center'), 'centered mobile heading kept');
+    assert.ok(hasToken(cls, 'sm:text-left'), 'desktop left alignment kept');
+
+    const clearance = cls.match(/max-sm:pr-(\d+(?:\.\d+)?)(?=\s|$)/);
+    assert.ok(clearance, 'DialogHeader needs a mobile-only right padding token');
+    // Tailwind spacing scale: n * 0.25rem = n * 4px.
+    assert.ok(
+        Number(clearance[1]) * 4 >= 44,
+        `${clearance[0]} (${Number(clearance[1]) * 4}px) must clear the 44px close button`
+    );
+    assert.ok(!/(^|\s)pr-\d/.test(cls), 'clearance must stay mobile-scoped so >=640px padding is unchanged');
+
+    // DialogContent padding (mobile p-4 / desktop sm:p-6) must not be touched.
+    const content = dqLiteral(dialog, 'bg-background data-[state=open]:animate-in').value;
+    assert.ok(hasToken(content, 'p-4'), 'mobile content padding kept');
+    assert.ok(hasToken(content, 'sm:p-6'), 'desktop content padding kept');
+});
+
+// ------------------------------ (d) Palette ---------------------------------
+test('command-palette: dvh sizing on mobile, vh desktop sizing and internal scrolling kept', () => {
+    const sized = dqLiteral(palette, 'fixed left-1/2 top-[');
+    const cls = sized.value;
+
+    assert.match(cls, /(^|\s)top-\[8dvh\](?=\s|$)/, 'mobile top offset must use dvh');
+    assert.match(cls, /(^|\s)max-h-\[85dvh\](?=\s|$)/, 'mobile max height must use dvh');
+    assert.ok(!/(^|\s)top-\[8vh\]/.test(cls), 'viewport-unit top offset must be gone');
+    assert.ok(!/(^|\s)max-h-\[85vh\]/.test(cls), 'viewport-unit max height must be gone');
+
+    // Desktop (>=640px) keeps its original vh values.
+    assert.match(cls, /sm:top-\[12vh\](?=\s|$)/, 'desktop top offset kept');
+    assert.match(cls, /sm:max-h-\[70vh\](?=\s|$)/, 'desktop max height kept');
+
+    // Structure + scrolling contract unchanged.
+    assert.ok(hasToken(cls, 'flex') && hasToken(cls, 'flex-col'), 'palette stays a flex column');
+    assert.ok(hasToken(cls, 'overflow-hidden'), 'outer overflow clipping kept');
+    assert.ok(hasToken(cls, 'w-[calc(100vw-1.5rem)]'), 'mobile width kept');
+    assert.match(cls, /-translate-x-1\/2/, 'centering kept');
+
+    const contentOpen = palette.lastIndexOf('<DialogPrimitive.Content', sized.at);
+    const previousClose = palette.lastIndexOf('</DialogPrimitive.Content>', sized.at);
+    assert.ok(contentOpen !== -1 && contentOpen > previousClose, 'sizing must live on the palette Content element');
+    assert.match(palette, /min-h-0 flex-1 overflow-y-auto/, 'list keeps the internal scroll viewport');
+    assert.match(palette, /overscroll-contain/, 'list keeps overscroll containment');
+});

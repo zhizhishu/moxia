@@ -230,23 +230,28 @@ html.dark,
       font-size: 16px;
     }
   }
-}
 
-/* Shared mobile hit-area contract also covers older native controls. Keep
-   desktop geometry and compact inner icons/rails unchanged. Checkbox/radio
-   paint is handled by its labelled component, not inflated globally. */
-@media (max-width: 639px) {
-  button,
-  [role="button"],
-  [role="tab"],
-  [role="switch"],
-  [role="combobox"],
-  summary,
-  select,
-  textarea,
-  input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]) {
-    min-height: 44px;
-    min-width: 44px;
+  /* Shared mobile hit-area contract also covers older native controls. Keep
+     desktop geometry and compact inner icons/rails unchanged. Checkbox/radio
+     paint is handled by its labelled component, not inflated globally.
+     Deliberately inside @layer base next to the typography rules: at base
+     cascade level an explicit min-h-11 / min-h-9 / min-h-8 utility still wins
+     over this 44px default, while plain native controls (no utility) keep a
+     comfortable tap target. Visually compact inner controls opt out with
+     data-compact="true". */
+  @media (max-width: 639px) {
+    button:not([data-compact="true"]),
+    [role="button"]:not([data-compact="true"]),
+    [role="tab"]:not([data-compact="true"]),
+    [role="switch"]:not([data-compact="true"]),
+    [role="combobox"]:not([data-compact="true"]),
+    summary:not([data-compact="true"]),
+    select:not([data-compact="true"]),
+    textarea:not([data-compact="true"]),
+    input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([data-compact="true"]) {
+      min-height: 44px;
+      min-width: 44px;
+    }
   }
 }
 
