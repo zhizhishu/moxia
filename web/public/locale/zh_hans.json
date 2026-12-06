@@ -1102,7 +1102,9 @@
     },
     "card": {
       "inputCache": "输入/缓存",
+      "inputCacheShort": "入/缓",
       "outputCache": "输出/缓存",
+      "outputCacheShort": "出/写",
       "edit": "编辑",
       "delete": "删除",
       "autoRescue": "自动救援",

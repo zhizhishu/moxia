@@ -28,9 +28,9 @@ export function RouteRequestDialog({ editor, channels, channelMappings }: {
     } = editor;
     return (
         <Dialog open={editingRequestModel !== null} onOpenChange={(open) => { if (!open) requestCloseEditor(); }}>
-            {/* 弹窗不用 translate 居中（inset-0 + m-auto + h-fit）：@hello-pangea/dnd 拖动时用 position:fixed，
+            {/* 弹窗不用 translate 居中（inset-0 + m-auto，手机定高、桌面 sm:h-fit）：@hello-pangea/dnd 拖动时用 position:fixed，
                 祖先有 transform 会让拖着的行偏到别处；也不用 renderClone —— 它会卸载原节点，触屏就拖不动了。 */}
-            <DialogContent className="top-0 right-0 bottom-0 left-0 m-auto flex h-fit max-h-[calc(100dvh-1rem)] w-[calc(100vw-1rem)] max-w-full translate-none flex-col gap-0 overflow-hidden rounded-3xl border-border bg-card p-0 sm:max-h-[calc(100dvh-3rem)] sm:max-w-[min(72rem,calc(100vw-3rem))]">
+            <DialogContent className="top-0 right-0 bottom-0 left-0 m-auto flex h-[calc(100dvh-2rem)] max-h-[calc(100dvh-2rem)] w-[calc(100vw-1rem)] max-w-full translate-none flex-col gap-0 overflow-hidden rounded-3xl border-border bg-card p-0 sm:p-0 sm:h-fit sm:max-h-[calc(100dvh-3rem)] sm:max-w-[min(72rem,calc(100vw-3rem))]">
                 <DialogHeader className="shrink-0 border-b border-border px-4 py-4 pr-12 sm:px-5">
                     <DialogTitle className="flex min-w-0 flex-wrap items-center gap-2">
                         {t('routes.quickEditTitle')}
@@ -46,7 +46,7 @@ export function RouteRequestDialog({ editor, channels, channelMappings }: {
                     </DialogTitle>
                     <DialogDescription>{t('routes.quickEditDescription')}</DialogDescription>
                 </DialogHeader>
-                <div className="grid min-h-0 flex-1 gap-4 overflow-y-auto px-4 py-3 sm:px-5 lg:grid-cols-[minmax(17rem,20rem)_minmax(0,1fr)]">
+                <div className="grid min-h-0 flex-auto gap-4 overflow-y-auto px-4 py-3 sm:px-5 lg:grid-cols-[minmax(17rem,20rem)_minmax(0,1fr)]">
                     <div className="grid min-w-0 content-start gap-3">
                         <div className="grid gap-1.5">
                             <div className="text-xs font-medium text-muted-foreground">{t('routes.modeLabel')}</div>

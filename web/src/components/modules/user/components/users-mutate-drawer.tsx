@@ -100,12 +100,12 @@ export function UsersMutateDrawer({ open, onOpenChange, user, plans, tab, onTabC
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
             {open && (
-                // 居中用 inset-0 + m-auto + h-fit（不用 translate），与方案页的整块编辑弹窗同一套外壳。
+                // 居中用 inset-0 + m-auto（不用 translate）：手机定高（dvh-2rem）、桌面 sm:h-fit，中间区用 flex-auto 拿固有高度。
                 <DialogContent
                     showCloseButton={false}
                     aria-describedby={undefined}
                     data-user-dialog
-                    className="top-0 right-0 bottom-0 left-0 m-auto flex h-fit max-h-[calc(100dvh-1rem)] w-[calc(100vw-1rem)] max-w-full translate-none flex-col gap-0 overflow-hidden rounded-3xl border-border bg-card p-0 sm:p-0 sm:max-h-[calc(100dvh-3rem)] sm:max-w-[860px]"
+                    className="top-0 right-0 bottom-0 left-0 m-auto flex h-[calc(100dvh-2rem)] max-h-[calc(100dvh-2rem)] w-[calc(100vw-1rem)] max-w-full translate-none flex-col gap-0 overflow-hidden rounded-3xl border-border bg-card p-0 sm:p-0 sm:h-fit sm:max-h-[calc(100dvh-3rem)] sm:max-w-[860px]"
                 >
                     <DialogBody
                         key={user?.id ?? 'new'}
@@ -272,7 +272,7 @@ function DialogBody({ user, plans, tab, onTabChange, onClose, onBalance, onDelet
                     {tab === 'usage' && <UsageRangeSeg value={range} onChange={setRange} />}
                 </div>
             )}
-            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 pt-5 pb-6">
+            <div className="min-h-0 flex-auto overflow-y-auto overscroll-contain px-6 pt-5 pb-6">
                 {user && tab === 'period' ? (
                     <PeriodLimitSection
                         draft={draft}

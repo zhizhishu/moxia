@@ -1102,7 +1102,9 @@
     },
     "card": {
       "inputCache": "Input/Cache",
+      "inputCacheShort": "In/C",
       "outputCache": "Output/Cache",
+      "outputCacheShort": "Out/W",
       "edit": "Edit",
       "delete": "Delete",
       "autoRescue": "Auto-rescued",

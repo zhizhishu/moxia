@@ -1102,7 +1102,9 @@
     },
     "card": {
       "inputCache": "輸入/快取",
+      "inputCacheShort": "入/快",
       "outputCache": "輸出/快取",
+      "outputCacheShort": "出/寫",
       "edit": "編輯",
       "delete": "刪除",
       "autoRescue": "自動救援",

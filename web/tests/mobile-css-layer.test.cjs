@@ -15,6 +15,10 @@
 //      DialogHeader reserves mobile-only right clearance for it.
 //  (d) command-palette.tsx: dvh sizing on mobile, vh sizing on desktop, internal
 //      scrolling kept.
+//  (f) Five large dialogs: definite mobile height + intrinsic flex-auto scroll
+//      bodies prevent WebKit collapse; desktop padding and transform-free DnD.
+//  (g) Model list prices: mobile short labels, both price pairs unclipped, and
+//      all three locales keep the compact and full label keys.
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const fs = require('node:fs');
@@ -357,4 +361,101 @@ test('morphing-dialog: mobile close is centered and the log desktop close stays 
     const desktopClose = item.match(/<MorphingDialogClose\s+className="([^"]*\bmax-md:hidden\b[^"]*)"\s*\/>/);
     assert.ok(desktopClose, 'log detail must retain its desktop-only close button');
     assert.ok(hasToken(desktopClose[1], 'max-sm:hidden'), 'caller must override max-sm:inline-flex to prevent a duplicate mobile close');
+});
+
+// --------------------- (f) WebKit large-dialog sizing ------------------------
+const largeDialogs = [
+    ['user/components/users-mutate-drawer.tsx', 564],
+    ['prompt/rule-editor.tsx', 509],
+    ['access-plan/components/route-request-dialog.tsx', 500],
+    ['key/components/key-drawer.tsx', 547],
+    ['risk-audit/rule-dialog.tsx', 500],
+];
+
+for (const [file, cap] of largeDialogs) {
+    test(`${file}: definite mobile shell and intrinsic scroll basis prevent WebKit collapse`, () => {
+        const source = read(`src/components/modules/${file}`);
+        const shell = source.match(/<DialogContent\b[^>]*\bclassName="([^"]+)"/);
+        assert.ok(shell, 'sizing must live on DialogContent itself');
+        for (const token of [
+            'top-0', 'right-0', 'bottom-0', 'left-0', 'm-auto', 'translate-none',
+            'flex', 'flex-col', 'overflow-hidden', 'p-0', 'sm:p-0',
+            'h-[calc(100dvh-2rem)]', 'max-h-[calc(100dvh-2rem)]',
+            'sm:h-fit', 'sm:max-h-[calc(100dvh-3rem)]',
+        ]) {
+            assert.ok(hasToken(shell[1], token), `DialogContent must keep ${token}`);
+        }
+        assert.ok(!hasToken(shell[1], 'h-fit'), 'mobile height must be definite, not fit-content');
+        assert.doesNotMatch(
+            shell[1], /(?:^|\s)(?:\S*:)?-?(?:translate-[xy]-\S+|transform(?:-\S+)?)(?=\s|$)/,
+            'centering must not introduce a transformed ancestor for fixed-position DnD'
+        );
+
+        const scrolls = [...source.matchAll(/className="([^"]*\boverflow-y-auto\b[^"]*)"/g)];
+        assert.ok(scrolls.length > 0, 'dialog must retain an internal scroll viewport');
+        const bodies = scrolls.filter((match) => hasToken(match[1], 'min-h-0'));
+        assert.ok(bodies.length > 0, 'at least one shrinking middle body must exist');
+        for (const scroll of scrolls) {
+            assert.ok(!hasToken(scroll[1], 'flex-1'), 'no scroll viewport may use zero-percent flex basis');
+        }
+        for (const body of bodies) {
+            assert.ok(hasToken(body[1], 'flex-auto'), 'middle body needs intrinsic flex-basis:auto on desktop Safari too');
+        }
+        if (file.includes('route-request-dialog')) {
+            assert.ok(bodies.some((body) => hasToken(body[1], 'grid')), 'route body remains a grid flex item');
+        }
+        const lines = source.split('\n').length - Number(source.endsWith('\n'));
+        assert.ok(lines <= cap, `${file} must stay within ${cap} lines`);
+    });
+}
+
+// ---------------------- (g) Mobile model price list --------------------------
+test('model list: mobile short labels and both price pairs remain readable without clipping', () => {
+    const source = read('src/components/modules/model/Item.tsx');
+    const start = source.indexOf(') : isListLayout ? (');
+    const end = source.indexOf(') : (', start + 1);
+    assert.ok(start !== -1 && end > start, 'list price branch must remain distinct from the grid');
+    const list = source.slice(start, end);
+    const classes = [...list.matchAll(/className="([^"]+)"/g)].map((match) => match[1]);
+    const block = classes[0];
+    for (const token of [
+        'flex', 'flex-col', 'gap-0.5', 'text-xs', 'text-muted-foreground',
+        'sm:flex-row', 'sm:flex-wrap', 'sm:items-center', 'sm:gap-2', 'sm:text-sm',
+    ]) {
+        assert.ok(hasToken(block, token), `list price block must keep ${token}`);
+    }
+    for (const cls of classes) {
+        for (const token of ['overflow-hidden', 'overflow-x-auto', 'whitespace-nowrap', 'truncate']) {
+            assert.ok(!hasToken(cls, token), `mobile prices must not use ${token}`);
+        }
+    }
+    for (const key of ['inputCache', 'outputCache']) {
+        const short = list.match(new RegExp(`<span\\s+className="([^"]+)"[^>]*>\\s*\\{t\\('card\\.${key}Short'\\)\\}`));
+        const full = list.match(new RegExp(`<span\\s+className="([^"]+)"[^>]*>\\s*\\{t\\('card\\.${key}'\\)\\}`));
+        assert.ok(short && hasToken(short[1], 'sm:hidden'), `${key} short label must render on mobile`);
+        assert.ok(full && hasToken(full[1], 'hidden') && hasToken(full[1], 'sm:inline'), `${key} full label must render on desktop`);
+    }
+    for (const field of ['input', 'cache_read', 'output', 'cache_write']) {
+        assert.ok(list.includes(`shown.${field}.toFixed(2)`), `${field} price must remain visible`);
+    }
+    assert.ok(list.includes("t('card.placeholder')"), 'library placeholder hint must remain available');
+    const lines = source.split('\n').length - Number(source.endsWith('\n'));
+    assert.ok(lines <= 500, 'model Item must stay within 500 lines');
+});
+
+test('model card: all locales provide mobile short labels without replacing desktop labels', () => {
+    const expected = {
+        zh_hans: ['入/缓', '出/写'],
+        zh_hant: ['入/快', '出/寫'],
+        en: ['In/C', 'Out/W'],
+    };
+    for (const [locale, [input, output]] of Object.entries(expected)) {
+        const card = JSON.parse(read(`public/locale/${locale}.json`)).model.card;
+        assert.equal(card.inputCacheShort, input, `${locale}: compact input/cache label`);
+        assert.equal(card.outputCacheShort, output, `${locale}: compact output/write label`);
+        for (const key of ['inputCache', 'outputCache']) {
+            assert.equal(typeof card[key], 'string', `${locale}: desktop ${key} remains`);
+            assert.ok(card[key].trim(), `${locale}: desktop ${key} is not empty`);
+        }
+    }
 });

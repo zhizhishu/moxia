@@ -82,7 +82,7 @@ export function RuleDialog({ mode, rule, others, saving, onSave, onDelete, onClo
             <DialogContent
                 showCloseButton={false}
                 aria-describedby={undefined}
-                className="top-0 right-0 bottom-0 left-0 m-auto flex h-fit max-h-[calc(100dvh-1rem)] w-[calc(100vw-1rem)] max-w-full translate-none flex-col gap-0 overflow-hidden rounded-3xl border-border bg-card p-0 sm:max-h-[calc(100dvh-3rem)] sm:max-w-[720px]"
+                className="top-0 right-0 bottom-0 left-0 m-auto flex h-[calc(100dvh-2rem)] max-h-[calc(100dvh-2rem)] w-[calc(100vw-1rem)] max-w-full translate-none flex-col gap-0 overflow-hidden rounded-3xl border-border bg-card p-0 sm:p-0 sm:h-fit sm:max-h-[calc(100dvh-3rem)] sm:max-w-[720px]"
             >
                 <div className="flex shrink-0 items-start justify-between gap-3 border-b border-border px-4 py-4 sm:px-5">
                     <div className="min-w-0">
@@ -110,7 +110,7 @@ export function RuleDialog({ mode, rule, others, saving, onSave, onDelete, onClo
                     </button>
                 </div>
 
-                <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:px-5">
+                <div className="min-h-0 flex-auto overflow-y-auto overscroll-contain px-4 py-4 sm:px-5">
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:items-start">
                         <Field label={td('name')}>
                             <input

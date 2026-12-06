@@ -109,14 +109,25 @@ export const ModelItem = memo(function ModelItem({ model, layout = 'grid' }: Mod
     return (
         <article
             className={cn(
-                'group relative rounded-3xl border border-border bg-card transition-all duration-300 flex items-center gap-3 p-4',
+                'group relative rounded-3xl border border-border bg-card transition-all duration-300 flex items-center',
+                // 列表模式手机端收紧内边距/间距，把省下的宽度让给模型名和两行价格；
+                // sm+ 回到原来的 p-4 gap-3，网格模式两种情况都保持原样。
+                isListLayout ? 'p-3 gap-2.5 sm:p-4 sm:gap-3' : 'gap-3 p-4',
                 (isEditOpen || confirmDelete) && 'z-50'
             )}
         >
         {/* Dialog Root 无 DOM 包裹：把整张卡片内容收进同一个 Radix context，
             编辑按钮用 DialogTrigger asChild，关闭后焦点自动回到触发按钮。 */}
         <Dialog open={isEditOpen} onOpenChange={handleEditOpenChange}>
-            <ModelAvatar size={52} />
+            {isListLayout ? (
+                // 手机端 40px、sm+ 52px：外层定尺寸 + 图标 100% 铺满（同日志卡片做法），
+                // 只缩放不裁切，桌面列表与网格仍是 52px 原样。
+                <div className="size-10 shrink-0 sm:size-[52px] [&_svg]:size-full">
+                    <ModelAvatar size={52} style={{ width: '100%', height: '100%' }} />
+                </div>
+            ) : (
+                <ModelAvatar size={52} />
+            )}
 
             <div className="flex-1 min-w-0 flex flex-col justify-center gap-2">
                 <div className="flex min-w-0 items-center gap-1.5">
@@ -142,7 +153,7 @@ export const ModelItem = memo(function ModelItem({ model, layout = 'grid' }: Mod
 
                 {source === 'none' ? (
                     <div className="min-w-0">
-                        <span className="inline-flex items-center rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground ring-1 ring-border">{t('card.noPrice')}</span>
+                        <span className="inline-flex max-w-full items-center rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground ring-1 ring-border">{t('card.noPrice')}</span>
                         {!isListLayout && <p className="truncate text-xs text-muted-foreground mt-1">{t('card.noPriceSub')}</p>}
                     </div>
                 ) : perCallOnly ? (
@@ -152,17 +163,21 @@ export const ModelItem = memo(function ModelItem({ model, layout = 'grid' }: Mod
                         <span className="tabular-nums">${perCall.toFixed(2)}{t('card.perCallUnit')}</span>
                     </p>
                 ) : isListLayout ? (
-                    <p className="flex items-center gap-2 overflow-hidden text-sm text-muted-foreground whitespace-nowrap">
-                        <span className="inline-flex items-center gap-1">
+                    // 手机端两行（入 / 出 各一行、短标签），sm+ 回到单行 flex 排列；
+                    // 不裁剪也不起横滚：条目自己换行，两个价格数字都不会再被裁掉。
+                    <p className="flex flex-col gap-0.5 text-xs text-muted-foreground sm:flex-row sm:flex-wrap sm:items-center sm:gap-2 sm:text-sm">
+                        <span className="inline-flex flex-wrap items-center gap-1">
                             <ArrowDownToLine className="size-3.5 shrink-0" style={{ color: brandColor }} />
-                            {t('card.inputCache')}
+                            <span className="sm:hidden">{t('card.inputCacheShort')}</span>
+                            <span className="hidden sm:inline">{t('card.inputCache')}</span>
                             <span className="tabular-nums">{shown.input.toFixed(2)}/{shown.cache_read.toFixed(2)}$</span>
                         </span>
-                        <span className="text-muted-foreground/60">|</span>
-                        <span className="inline-flex items-center gap-1 overflow-hidden">
+                        <span className="hidden text-muted-foreground/60 sm:inline">|</span>
+                        <span className="inline-flex flex-wrap items-center gap-1">
                             <ArrowUpFromLine className="size-3.5 shrink-0" style={{ color: brandColor }} />
-                            {t('card.outputCache')}
-                            <span className="tabular-nums truncate">{shown.output.toFixed(2)}/{shown.cache_write.toFixed(2)}$</span>
+                            <span className="sm:hidden">{t('card.outputCacheShort')}</span>
+                            <span className="hidden sm:inline">{t('card.outputCache')}</span>
+                            <span className="tabular-nums">{shown.output.toFixed(2)}/{shown.cache_write.toFixed(2)}$</span>
                         </span>
                         {placeholder && (
                             <Hint content={t('card.placeholderTip')}>
@@ -195,7 +210,8 @@ export const ModelItem = memo(function ModelItem({ model, layout = 'grid' }: Mod
             <div
                 className={cn(
                     isListLayout
-                        ? 'shrink-0 flex items-center gap-2 self-center'
+                        // 手机端编辑/删除竖排（每个按钮仍是 44x44 命中区），sm+ 恢复横排原样。
+                        ? 'shrink-0 flex flex-col items-center gap-1.5 self-center sm:flex-row sm:gap-2'
                         : 'shrink-0 flex flex-col justify-between self-stretch',
                     (isEditOpen || confirmDelete) && 'invisible pointer-events-none'
                 )}

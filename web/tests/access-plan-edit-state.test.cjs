@@ -175,7 +175,7 @@ test('route dialog source: two modes, drag order in 优先, numbers in 轮询, t
     assert.ok(src.includes("isDragDisabled={editingSimpleMode !== 'first'}"));
     assert.ok(src.includes('setRotatePriority(group, own, priority)'));
     assert.ok(src.includes('sm:max-w-[min(72rem,calc(100vw-3rem))]'), 'wide dialog on desktop');
-    assert.ok(src.includes('top-0 right-0 bottom-0 left-0 m-auto flex h-fit'), 'no translate centering (breaks dnd fixed positioning)');
+    assert.ok(src.includes('top-0 right-0 bottom-0 left-0 m-auto flex h-[calc(100dvh-2rem)]'), 'no translate centering (breaks dnd fixed positioning)');
     assert.ok(src.includes('translate-none'), 'CSS translate (even 0 0) makes the dialog the containing block for position:fixed');
     assert.ok(!src.includes('renderClone='), 'renderClone unmounts the source node and breaks touch drag');
     assert.ok(!src.includes('modeSpreadTiered'), 'only 优先 / 轮询 in the UI');

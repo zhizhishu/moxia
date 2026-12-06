@@ -105,12 +105,12 @@ export function KeyDrawer({ open, onOpenChange, apiKey, tab, onTabChange, users,
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
             {open && (
-                // 居中用 inset-0 + m-auto + h-fit（与用户弹窗、方案页整块编辑弹窗同一套外壳）。
+                // 居中用 inset-0 + m-auto（不用 translate）：手机定高（dvh-2rem）、桌面 sm:h-fit，中间区用 flex-auto 拿固有高度。
                 <DialogContent
                     showCloseButton={false}
                     aria-describedby={undefined}
                     data-key-dialog
-                    className="top-0 right-0 bottom-0 left-0 m-auto flex h-fit max-h-[calc(100dvh-1rem)] w-[calc(100vw-1rem)] max-w-full translate-none flex-col gap-0 overflow-hidden rounded-3xl border-border bg-card p-0 sm:max-h-[calc(100dvh-3rem)] sm:max-w-[min(1040px,calc(100vw-3rem))]"
+                    className="top-0 right-0 bottom-0 left-0 m-auto flex h-[calc(100dvh-2rem)] max-h-[calc(100dvh-2rem)] w-[calc(100vw-1rem)] max-w-full translate-none flex-col gap-0 overflow-hidden rounded-3xl border-border bg-card p-0 sm:p-0 sm:h-fit sm:max-h-[calc(100dvh-3rem)] sm:max-w-[min(1040px,calc(100vw-3rem))]"
                 >
                     <DialogBody
                         key={apiKey?.id ?? 'new'}
@@ -219,7 +219,7 @@ function DialogBody({ apiKey, tab, onTabChange, users, plans, spentOf, onClose, 
                         : <button type="button" className={cn(btn, 'h-8')} onClick={() => onGuide(apiKey)}><BookOpen className="size-4" />{t('guide')}</button>}
                 </div>
             )}
-            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-5 pb-6 sm:px-6">
+            <div className="min-h-0 flex-auto overflow-y-auto overscroll-contain px-4 pt-5 pb-6 sm:px-6">
                 {apiKey && tab === 'usage' ? (
                     <KeyUsageTab apiKey={apiKey} range={range} spent={spent} nowSec={nowSec} onViewLogs={() => onViewLogs(apiKey)} />
                 ) : (
