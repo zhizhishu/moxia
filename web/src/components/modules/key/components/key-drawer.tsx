@@ -499,7 +499,7 @@ function FamiliesField({ value, onChange }: { value: KeyFamily[]; onChange: (v: 
                 <h4 className="flex items-center gap-1 text-sm font-semibold">{t('families')}<HelpTip content={t('familiesTip')} /></h4>
                 <span className="text-xs text-muted-foreground">{isAllFamilies(value) ? t('familiesAll') : t('familiesSome', { n: value.length })}</span>
             </div>
-            <div className="flex flex-wrap gap-2">
+            <div className="grid grid-cols-2 gap-2">
                 {KEY_FAMILIES.map((f) => {
                     const on = value.includes(f);
                     return (

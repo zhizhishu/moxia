@@ -509,7 +509,7 @@ function MorphingDialogClose({
       type='button'
       aria-label='Close dialog'
       key={`dialog-close-${uniqueId}`}
-      className={cn('absolute top-6 right-6', className)}
+      className={cn('absolute top-6 right-6 max-sm:inline-flex max-sm:size-11 max-sm:items-center max-sm:justify-center', className)}
       initial='initial'
       animate='animate'
       exit='exit'

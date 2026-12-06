@@ -320,3 +320,41 @@ test('command-palette: dvh sizing on mobile, vh desktop sizing and internal scro
     assert.match(palette, /min-h-0 flex-1 overflow-y-auto/, 'list keeps the internal scroll viewport');
     assert.match(palette, /overscroll-contain/, 'list keeps overscroll containment');
 });
+
+// ------------------- (e) Remaining non-user mobile UI gaps -------------------
+test('risk-rules: the table scroll wrapper contains absolutely positioned sr-only content', () => {
+    const rules = read('src/components/modules/risk-audit/risk-rules.tsx');
+    const wrapper = rules.match(/<div className="([^"]+)">\s*<table\b/);
+    assert.ok(wrapper, 'rules table must have its own scroll wrapper');
+    assert.ok(hasToken(wrapper[1], 'relative'), 'sr-only content must be positioned inside the scroll wrapper');
+    assert.ok(hasToken(wrapper[1], 'overflow-x-auto'), 'table must keep its internal horizontal scrolling');
+});
+
+test('key-drawer: the protocol toggles use an equal-width two-column grid', () => {
+    const drawer = read('src/components/modules/key/components/key-drawer.tsx');
+    const wrapper = drawer.match(/<div className="([^"]+)">\s*\{KEY_FAMILIES\.map\(/);
+    assert.ok(wrapper, 'protocol toggles must have their own container');
+    for (const token of ['grid', 'grid-cols-2', 'gap-2']) {
+        assert.ok(hasToken(wrapper[1], token), `protocol container must keep ${token}`);
+    }
+    assert.ok(!hasToken(wrapper[1], 'flex') && !hasToken(wrapper[1], 'flex-wrap'), 'protocols must not fall back to uneven flex rows');
+});
+
+test('morphing-dialog: mobile close is centered and the log desktop close stays hidden', () => {
+    const morphing = read('src/components/ui/morphing-dialog.tsx');
+    const closeAt = morphing.indexOf('function MorphingDialogClose(');
+    assert.notEqual(closeAt, -1, 'shared close component must exist');
+    const close = morphing.slice(closeAt).match(/className=\{cn\('([^']+)', className\)\}/);
+    assert.ok(close, 'shared close defaults must be merged before caller classes');
+    for (const token of ['max-sm:inline-flex', 'max-sm:size-11', 'max-sm:items-center', 'max-sm:justify-center']) {
+        assert.ok(hasToken(close[1], token), `mobile close must keep ${token}`);
+    }
+    for (const token of ['absolute', 'top-6', 'right-6']) {
+        assert.ok(hasToken(close[1], token), `desktop close must keep ${token}`);
+    }
+
+    const item = read('src/components/modules/log/Item.tsx');
+    const desktopClose = item.match(/<MorphingDialogClose\s+className="([^"]*\bmax-md:hidden\b[^"]*)"\s*\/>/);
+    assert.ok(desktopClose, 'log detail must retain its desktop-only close button');
+    assert.ok(hasToken(desktopClose[1], 'max-sm:hidden'), 'caller must override max-sm:inline-flex to prevent a duplicate mobile close');
+});

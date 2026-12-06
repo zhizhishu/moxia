@@ -38,7 +38,7 @@ export function renderRiskRules(state: RiskAuditState) {
                 )}
             >
                 {/* 表格外层：横向滑自己的（w-full max-w-full overflow-x-auto），列一个不删、宽度不外泄。 */}
-                <div className="w-full min-w-0 max-w-full overflow-x-auto">
+                <div className="relative w-full min-w-0 max-w-full overflow-x-auto">
                     <table className="w-full min-w-[42rem] text-sm">
                         <thead>
                             <tr className="border-b border-border/60 text-left text-xs text-muted-foreground">

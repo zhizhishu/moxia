@@ -256,7 +256,7 @@ export const LogCard = React.memo(function LogCard({
                             <DetailNavigation onNavigate={onNavigate} canNavigatePrev={canNavigatePrev} canNavigateNext={canNavigateNext} mobile />
                             <MorphingDialogClose className="static grid size-11 place-items-center rounded-lg text-muted-foreground transition-colors hover:text-foreground" />
                         </div>
-                        <MorphingDialogClose className="top-4 right-5 text-muted-foreground hover:text-foreground transition-colors max-md:hidden" />
+                        <MorphingDialogClose className="top-4 right-5 text-muted-foreground hover:text-foreground transition-colors max-sm:hidden max-md:hidden" />
                         <MorphingDialogTitle className="mb-3 flex min-w-0 flex-wrap items-center gap-2 text-sm max-md:mt-2 md:pr-9">
                             <ModelAvatar size={28} />
                             <LogRouteHeader variant="detail" {...routeProps} passiveSlot={passiveSlot} />
