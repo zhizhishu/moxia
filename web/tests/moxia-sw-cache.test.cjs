@@ -1,8 +1,7 @@
 // Run from web/: node --test tests/moxia-sw-cache.test.cjs
-// Service Worker 缓存面（纯 moxia-*）：
-//   - 只清理自己的缓存；别的应用的缓存、其它 SW 注册都不动
-//   - 品牌改名前的旧缓存已经不归本 worker 管：既不读、也不删
-//   - 字体缓存跨版本保留；CLEAR_CACHE 只清应用/静态缓存，客户端仍收到 CACHE_CLEARED
+// Service Worker 退役面（纯 moxia-*）：sw.js 是长期 tombstone（不 precache / 不装 fetch，
+// 激活即清自己的缓存并注销）；只碰自己的缓存（字体、别的应用、其它 SW 注册都不动）；
+// 清缓存 / claim / 注销三步互不拖累；设置页强刷直走 CacheStorage，不碰 localStorage。
 /* eslint-disable @typescript-eslint/no-require-imports -- CommonJS test harness, same as the other tests/*.test.cjs */
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
@@ -27,32 +26,22 @@ test('cache ownership: only our exact moxia cache names are ours; similar-lookin
     // 同前缀但名字不对的缓存可能属于同源另一个应用；旧品牌缓存也已经不归本 worker 管。
     for (const name of ['workbox-precache-v2', 'some-other-app-v1', 'next-image-optimizer', 'moxia-other', 'moxia-static', 'moxia-static-vX', 'moxia-pages-v1', 'octopus-static-v1', 'octopus-app-v1', 'octopus-font', 'octopus-other', 'octopus-assets-v1']) {
         assert.ok(!swLib.isOwnedCacheName(name), `${name} is not ours`);
-        assert.ok(!swLib.isCurrentCacheName(name));
     }
     assert.ok(swLib.isFontCacheName('moxia-font'));
     assert.ok(!swLib.isFontCacheName('moxia-static-v1'));
     assert.ok(!swLib.isFontCacheName('octopus-font'), '旧字体缓存不再特殊对待');
 });
 
-test('old brand cache management is gone: no old cache names or helpers are exported', () => {
-    for (const key of ['LEGACY_CACHE_PREFIX', 'LEGACY_FONT_CACHE_NAME', 'RETAINED_LEGACY_CACHE_NAMES', 'isLegacyOwnedCacheName', 'isRetainedCacheName', 'isMoxiaCacheName']) {
+test('removed generations stay removed: no old-brand helpers, no activation-era version list', () => {
+    for (const key of ['LEGACY_CACHE_PREFIX', 'LEGACY_FONT_CACHE_NAME', 'RETAINED_LEGACY_CACHE_NAMES', 'isLegacyOwnedCacheName', 'isRetainedCacheName', 'isMoxiaCacheName', 'CURRENT_CACHE_NAMES', 'isCurrentCacheName', 'cachesToDeleteOnActivate']) {
         assert.equal(key in swLib, false, `${key} is removed`);
     }
-    // 源码层面也不能再出现旧品牌名 / 过渡缓存的概念。
-    assert.doesNotMatch(SW_SOURCE, /octopus/i);
-    assert.doesNotMatch(SW_SOURCE, /LEGACY/);
-});
-
-test('activation deletes only owned caches that are not the current version', () => {
-    const names = ['moxia-static-v1', 'moxia-app-v1', 'moxia-font', 'moxia-static-v0', 'octopus-static-v1', 'octopus-app-v1', 'octopus-font', 'octopus-static-v0', 'workbox-precache-xyz', 'another-app-cache', 'moxia-other', 'octopus-other'];
-    assert.deepEqual(swLib.cachesToDeleteOnActivate(names), ['moxia-static-v0']);
-    // 当前版本是显式名单：只有升到新版本号之后，上一份才进清理范围。
-    assert.deepEqual([...swLib.CURRENT_CACHE_NAMES], ['moxia-static-v1', 'moxia-app-v1', 'moxia-font']);
+    assert.doesNotMatch(SW_SOURCE, /octopus|LEGACY|CURRENT_CACHE_NAMES|isCurrentCacheName|cachesToDeleteOnActivate/i);
 });
 
 test('explicit cache clear drops owned app/static caches and keeps the font cache', () => {
-    const names = ['moxia-static-v1', 'moxia-app-v1', 'moxia-font', 'octopus-static-v1', 'octopus-app-v1', 'octopus-font', 'unrelated-cache', 'moxia-other', 'octopus-other'];
-    assert.deepEqual(swLib.cachesToDeleteOnClear(names), ['moxia-static-v1', 'moxia-app-v1']);
+    const names = ['moxia-static-v0', 'moxia-static-v1', 'moxia-app-v1', 'moxia-font', 'octopus-static-v1', 'octopus-app-v1', 'octopus-font', 'unrelated-cache', 'moxia-other', 'octopus-other'];
+    assert.deepEqual(swLib.cachesToDeleteOnClear(names), ['moxia-static-v0', 'moxia-static-v1', 'moxia-app-v1']);
 });
 
 test('unregister narrows to the exact /sw.js + / registration, not every same-origin registration', () => {
@@ -75,65 +64,92 @@ test('unregister narrows to the exact /sw.js + / registration, not every same-or
     assert.deepEqual(owned.map((r) => r.active?.scriptURL ?? r.waiting?.scriptURL), ['https://app.example/sw.js']);
 });
 
-// ---- public/sw.js behavior in a stub worker scope ------------------------------
+// ---- lib/sw.ts: 主线程直清（不依赖活的 SW） ------------------------------------
 
-const keyOf = (request) => (typeof request === 'string' ? request : request.url);
+const INFO_SOURCE = readFileSync(path.join(__dirname, '..', 'src', 'components', 'modules', 'setting', 'Info.tsx'), 'utf8');
 
-function makeCache(entries = {}) {
-    const map = new Map(Object.entries(entries));
+async function withGlobalCaches(value, fn, { getter = false } = {}) {
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'caches');
+    Object.defineProperty(globalThis, 'caches', getter ? { configurable: true, get() { throw new Error('denied'); } } : { configurable: true, writable: true, value });
+    try {
+        await fn();
+    } finally {
+        if (descriptor) Object.defineProperty(globalThis, 'caches', descriptor);
+        else delete globalThis.caches;
+    }
+}
+
+function fakeCacheStorage({ names = [], onDelete } = {}) {
+    const deleted = [];
     return {
-        map,
-        async match(request) { return map.get(keyOf(request)); },
-        async put(request, response) { map.set(keyOf(request), response); },
-        async keys() { return [...map.keys()].map((url) => ({ url })); },
-        async addAll() {},
+        deleted,
+        async keys() { return names; },
+        async delete(name) {
+            deleted.push(name);
+            if (onDelete) return onDelete(name);
+            return true;
+        },
     };
 }
+
+test('clearOwnedAppCaches: absent CacheStorage, throwing getter and throwing keys() never reject', async () => {
+    await withGlobalCaches(undefined, () => assert.doesNotReject(() => swLib.clearOwnedAppCaches()));
+    await withGlobalCaches(undefined, () => assert.doesNotReject(() => swLib.clearOwnedAppCaches()), { getter: true });
+    const denied = { async keys() { throw new Error('denied'); } };
+    await withGlobalCaches(denied, () => assert.doesNotReject(() => swLib.clearOwnedAppCaches()));
+});
+
+test('clearOwnedAppCaches: every owned version goes, font/foreign stay, one failing delete does not stop the rest', async () => {
+    const storage = fakeCacheStorage({ names: ['moxia-static-v1', 'moxia-app-v1', 'moxia-static-v0', 'moxia-font', 'moxia-other', 'octopus-static-v1'], onDelete: (name) => {
+        if (name === 'moxia-app-v1') throw new Error('delete failed');
+        return true;
+    } });
+    await withGlobalCaches(storage, () => swLib.clearOwnedAppCaches());
+    assert.deepEqual(storage.deleted.sort(), ['moxia-app-v1', 'moxia-static-v0', 'moxia-static-v1']);
+});
+
+test('settings cache clear is direct CacheStorage: no controller postMessage, no localStorage', () => {
+    assert.match(INFO_SOURCE, /await clearOwnedAppCaches\(\)/);
+    assert.doesNotMatch(INFO_SOURCE, /postMessage\(/);
+    assert.doesNotMatch(INFO_SOURCE, /localStorage/);
+    assert.doesNotMatch(INFO_SOURCE, /caches\.keys\(\)/);
+});
+
+// ---- public/sw.js tombstone in a stub worker scope -----------------------------
 
 function makeCaches(initial = {}) {
     const stores = new Map();
-    for (const [name, entries] of Object.entries(initial)) stores.set(name, makeCache(entries));
+    for (const [name, entries] of Object.entries(initial)) stores.set(name, { map: new Map(Object.entries(entries)) });
     return {
         stores,
-        async has(name) { return stores.has(name); },
+        opened: [],
+        deleted: [],
         async open(name) {
-            if (!stores.has(name)) stores.set(name, makeCache());
+            this.opened.push(name);
+            if (!stores.has(name)) stores.set(name, { map: new Map() });
             return stores.get(name);
         },
         async keys() { return [...stores.keys()]; },
-        async delete(name) { return stores.delete(name); },
+        async delete(name) {
+            this.deleted.push(name);
+            return stores.delete(name);
+        },
     };
 }
 
-function loadWorker(cachesImpl, { clients = [], fetchImpl } = {}) {
+function loadWorker(cachesImpl, { clients = [], registration } = {}) {
     const listeners = {};
-    const messages = [];
+    const calls = { skipWaiting: 0, claim: 0, unregister: 0 };
     const self = {
         addEventListener(type, fn) { listeners[type] = fn; },
-        async skipWaiting() {},
+        async skipWaiting() { calls.skipWaiting += 1; },
         clients: {
-            async claim() {},
+            async claim() { calls.claim += 1; },
             async matchAll() { return clients; },
         },
+        registration: registration ?? { async unregister() { calls.unregister += 1; } },
     };
-    class Response {
-        constructor(body, init = {}) {
-            this.body = body;
-            this.status = init.status ?? 200;
-            this.ok = this.status >= 200 && this.status < 400;
-        }
-        clone() { return this; }
-    }
-    const context = {
-        self,
-        caches: cachesImpl,
-        location: { origin: 'https://app.example' },
-        fetch: fetchImpl ?? (async () => new Response('network', { status: 200 })),
-        Response,
-        URL,
-        console,
-        messages,
-    };
+    const context = { self, caches: cachesImpl, calls, console };
     vm.runInNewContext(SW_SOURCE, context, { filename: 'sw.js' });
     context.listeners = listeners;
     return context;
@@ -141,115 +157,180 @@ function loadWorker(cachesImpl, { clients = [], fetchImpl } = {}) {
 
 async function run(listener, event = {}) {
     let pending;
-    listener({ ...event, waitUntil(promise) { pending = promise; } });
+    let waited = 0;
+    listener({ ...event, waitUntil(promise) { waited += 1; pending = promise; } });
+    assert.equal(waited, 1, 'handler must use event.waitUntil exactly once');
     await pending;
 }
 
-async function activate(context) {
+test('the shipped worker is a tombstone: install/activate/message only, no precache, no fetch', async () => {
+    const context = loadWorker(makeCaches());
+    assert.deepEqual(Object.keys(context.listeners).sort(), ['activate', 'install', 'message']);
+    assert.doesNotMatch(SW_SOURCE, /addEventListener\('fetch'/);
+    assert.doesNotMatch(SW_SOURCE, /addAll|PRECACHE_URLS|cacheFirst|networkFirst|staleWhileRevalidate/);
+    assert.match(SW_SOURCE, /\/\^moxia-\(\?:static\|app\)-v\\d\+\$\//);
+    assert.match(SW_SOURCE, /'moxia-font'/);
+    // install：waitUntil(skipWaiting)，一个缓存都不开。
+    await run(context.listeners.install);
+    assert.equal(context.calls.skipWaiting, 1);
+    assert.deepEqual(context.caches.opened, [], '不再 precache');
+});
+
+test('activate: every own app/static cache goes, font/foreign stay, claim + unregister run', async () => {
+    const cachesImpl = makeCaches({
+        'moxia-static-v1': {},
+        'moxia-app-v1': {},
+        'moxia-static-v0': {},
+        'moxia-font': {},
+        'moxia-other': {},
+        'octopus-static-v1': { 'https://app.example/_next/static/chunks/old.js': { body: 'old-chunk' } },
+        'octopus-font': { 'https://app.example/fonts/a.woff2': { body: 'font-a' } },
+        'other-app-v1': {},
+        'workbox-precache-abc': {},
+    });
+    const context = loadWorker(cachesImpl);
     await run(context.listeners.activate);
-}
+    assert.deepEqual([...cachesImpl.stores.keys()].sort(), ['moxia-font', 'moxia-other', 'octopus-font', 'octopus-static-v1', 'other-app-v1', 'workbox-precache-abc'].sort());
+    assert.equal(cachesImpl.stores.get('octopus-font').map.get('https://app.example/fonts/a.woff2').body, 'font-a', '不归本 worker 的缓存连内容都不动');
+    assert.equal(context.calls.claim, 1);
+    assert.equal(context.calls.unregister, 1);
+});
 
-async function respond(context, request) {
-    let response;
-    context.listeners.fetch({ request, respondWith(promise) { response = promise; } });
-    return response ? await response : undefined;
-}
+test('activate: cache-step failures are isolated (keys() throws, one delete throws)', async () => {
+    const noKeys = loadWorker(makeCaches());
+    noKeys.caches.keys = async () => { throw new Error('cache storage unavailable'); };
+    await assert.doesNotReject(() => run(noKeys.listeners.activate));
+    assert.equal(noKeys.calls.claim, 1, '清缓存失败也要 claim');
+    assert.equal(noKeys.calls.unregister, 1, '清缓存失败也要注销');
 
-test('activate: unrelated and old-brand caches survive, owned stale ones go, current ones are kept', async () => {
+    const cachesImpl = makeCaches({ 'moxia-static-v1': {}, 'moxia-app-v1': {} });
+    cachesImpl.delete = async (name) => {
+        cachesImpl.deleted.push(name);
+        if (name === 'moxia-static-v1') throw new Error('delete failed');
+        return cachesImpl.stores.delete(name);
+    };
+    const context = loadWorker(cachesImpl);
+    await assert.doesNotReject(() => run(context.listeners.activate));
+    assert.deepEqual([...cachesImpl.deleted].sort(), ['moxia-app-v1', 'moxia-static-v1']);
+    assert.equal(cachesImpl.stores.has('moxia-app-v1'), false, '另一份缓存照样删掉');
+    assert.equal(context.calls.claim, 1);
+    assert.equal(context.calls.unregister, 1);
+});
+
+test('activate: failing claim does not stop unregister; failing unregister does not reject', async () => {
+    const failingClaim = loadWorker(makeCaches());
+    failingClaim.self.clients.claim = async () => { throw new Error('claim failed'); };
+    await assert.doesNotReject(() => run(failingClaim.listeners.activate));
+    assert.equal(failingClaim.calls.unregister, 1);
+
+    const failingUnregister = loadWorker(makeCaches(), { registration: { async unregister() { throw new Error('unregister failed'); } } });
+    await assert.doesNotReject(() => run(failingUnregister.listeners.activate));
+    assert.equal(failingUnregister.calls.claim, 1);
+});
+
+test('CLEAR_CACHE: only own app/static caches are attempted, a failed delete keeps its cache, CACHE_CLEARED always sent', async () => {
+    const clients = [{ posted: [], postMessage(message) { this.posted.push(message); } }];
     const cachesImpl = makeCaches({
         'moxia-static-v1': {},
         'moxia-app-v1': {},
         'moxia-font': {},
-        'moxia-static-v0': {},
-        'octopus-static-v1': { '/_next/static/chunks/old.js': { body: 'old-chunk' } },
-        'octopus-app-v1': {},
-        'octopus-font': {},
-        'workbox-precache-abc': {},
-        'other-app-v1': {},
         'moxia-other': {},
-        'octopus-other': {},
-    });
-    const context = loadWorker(cachesImpl);
-    await activate(context);
-    assert.deepEqual([...cachesImpl.stores.keys()].sort(), [
-        'moxia-app-v1', 'moxia-font', 'moxia-other', 'moxia-static-v1', 'octopus-app-v1', 'octopus-font', 'octopus-other', 'octopus-static-v1', 'other-app-v1', 'workbox-precache-abc',
-    ].sort());
-});
-
-test('activate never copies or deletes caches of the old brand', async () => {
-    const cachesImpl = makeCaches({
-        'octopus-font': { 'https://app.example/fonts/a.woff2': { body: 'font-a' } },
-        'octopus-static-v1': { 'https://app.example/_next/static/chunks/old.js': { body: 'old-chunk' } },
-    });
-    const context = loadWorker(cachesImpl);
-    await assert.doesNotReject(() => activate(context));
-    assert.deepEqual([...cachesImpl.stores.keys()].sort(), ['octopus-font', 'octopus-static-v1'], '不归本 worker 的缓存原样留着');
-    assert.equal(cachesImpl.stores.get('octopus-font').map.get('https://app.example/fonts/a.woff2').body, 'font-a');
-});
-
-test('fonts: cache first from the moxia font cache, a miss goes to the network and is stored there', async () => {
-    let networkCalls = 0;
-    const cachesImpl = makeCaches({
-        'moxia-font': { 'https://app.example/fonts/a.woff2': { body: 'font-a' } },
-    });
-    const context = loadWorker(cachesImpl, {
-        fetchImpl: async () => { networkCalls += 1; return { body: 'network-font', ok: true, status: 200, clone() { return this; } }; },
-    });
-    const hit = await respond(context, { url: 'https://app.example/fonts/a.woff2', method: 'GET', mode: 'no-cors' });
-    assert.equal(hit.body, 'font-a');
-    assert.equal(networkCalls, 0, '已缓存的字体不走网络');
-
-    const miss = await respond(context, { url: 'https://app.example/fonts/b.woff2', method: 'GET', mode: 'no-cors' });
-    assert.equal(miss.body, 'network-font');
-    assert.equal(networkCalls, 1);
-    assert.equal(cachesImpl.stores.get('moxia-font').map.get('https://app.example/fonts/b.woff2').body, 'network-font');
-});
-
-test('hashed /_next/static chunks: cache first from the moxia static cache, a miss goes to the network', async () => {
-    let networkCalls = 0;
-    const cachesImpl = makeCaches({
-        'moxia-static-v1': { 'https://app.example/_next/static/chunks/a.js': { body: 'chunk-a' } },
-    });
-    const context = loadWorker(cachesImpl, {
-        fetchImpl: async () => { networkCalls += 1; return { body: 'network-chunk', ok: true, status: 200, clone() { return this; } }; },
-    });
-    const hit = await respond(context, { url: 'https://app.example/_next/static/chunks/a.js', method: 'GET', mode: 'cors' });
-    assert.equal(hit.body, 'chunk-a');
-    assert.equal(networkCalls, 0);
-    const miss = await respond(context, { url: 'https://app.example/_next/static/chunks/b.js', method: 'GET', mode: 'cors' });
-    assert.equal(miss.body, 'network-chunk');
-    assert.equal(networkCalls, 1);
-});
-
-test('navigation: offline falls back to the cached document, otherwise a 503', async () => {
-    const cachesImpl = makeCaches({ 'moxia-app-v1': { '/': { body: 'home' } } });
-    const context = loadWorker(cachesImpl, { fetchImpl: async () => { throw new Error('offline'); } });
-    const response = await respond(context, { url: 'https://app.example/logs', method: 'GET', mode: 'navigate' });
-    assert.equal(response.body, 'home');
-
-    const empty = loadWorker(makeCaches(), { fetchImpl: async () => { throw new Error('offline'); } });
-    const offline = await respond(empty, { url: 'https://app.example/logs', method: 'GET', mode: 'navigate' });
-    assert.equal(offline.status, 503);
-});
-
-test('CLEAR_CACHE message: only our own app/static caches are deleted, font and unrelated caches are kept', async () => {
-    const clients = [{ posted: [], postMessage(message) { this.posted.push(message); } }];
-    const cachesImpl = makeCaches({
-        'moxia-static-v1': { 'https://app.example/x.js': { body: 'x' } },
-        'moxia-app-v1': {},
-        'moxia-font': { 'https://app.example/fonts/a.woff2': { body: 'font-a' } },
         'octopus-static-v1': {},
-        'octopus-app-v1': {},
-        'octopus-font': { 'https://app.example/fonts/b.woff2': { body: 'font-b' } },
-        'workbox-precache-abc': {},
         'other-app-v1': {},
-        'moxia-other': {},
-        'octopus-other': {},
     });
+    cachesImpl.delete = async (name) => {
+        cachesImpl.deleted.push(name);
+        if (name === 'moxia-app-v1') throw new Error('delete failed');
+        return cachesImpl.stores.delete(name);
+    };
     const context = loadWorker(cachesImpl, { clients });
     await run(context.listeners.message, { data: { type: 'CLEAR_CACHE' } });
-    assert.deepEqual([...cachesImpl.stores.keys()].sort(), ['moxia-font', 'moxia-other', 'octopus-app-v1', 'octopus-font', 'octopus-other', 'octopus-static-v1', 'other-app-v1', 'workbox-precache-abc'].sort());
-    assert.equal(clients[0].posted.length, 1);
-    assert.deepEqual(Object.keys(clients[0].posted[0]), ['type']);
-    assert.equal(clients[0].posted[0].type, 'CACHE_CLEARED');
+    // 只尝试自己的两份；moxia-app-v1 在删除前就抛错，所以它必须还在，moxia-static-v1 已删。
+    assert.deepEqual([...cachesImpl.deleted].sort(), ['moxia-app-v1', 'moxia-static-v1']);
+    assert.deepEqual([...cachesImpl.stores.keys()].sort(), ['moxia-app-v1', 'moxia-font', 'moxia-other', 'octopus-static-v1', 'other-app-v1'].sort());
+    // vm 里 postMessage 的对象是另一个 realm 的，按消息类型比较，不比较原型。
+    assert.deepEqual(clients[0].posted.map((message) => message.type), ['CACHE_CLEARED'], '删失败也照样回 CACHE_CLEARED');
+
+    // SKIP_WAITING 同样走 waitUntil（run 里已断言）。
+    const skip = loadWorker(makeCaches());
+    await run(skip.listeners.message, { data: { type: 'SKIP_WAITING' } });
+    assert.equal(skip.calls.skipWaiting, 1);
+});
+
+// ---- sw-register: 只 update 自己的注册，不再注册 ---------------------------------
+
+const SW_REGISTER_SOURCE = readFileSync(path.join(__dirname, '..', 'src', 'components', 'sw-register.tsx'), 'utf8');
+
+async function withBrowserGlobals({ origin = 'https://app.example', navigator: navigatorStub = {} } = {}, fn) {
+    const savedWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+    const savedNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    const savedEnv = process.env.NODE_ENV;
+    const define = (key, value) => Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+    define('window', { location: { origin } });
+    define('navigator', navigatorStub);
+    process.env.NODE_ENV = 'production';
+    try {
+        await fn();
+    } finally {
+        if (savedWindow) Object.defineProperty(globalThis, 'window', savedWindow);
+        else delete globalThis.window;
+        if (savedNavigator) Object.defineProperty(globalThis, 'navigator', savedNavigator);
+        else delete globalThis.navigator;
+        if (savedEnv === undefined) delete process.env.NODE_ENV;
+        else process.env.NODE_ENV = savedEnv;
+    }
+}
+
+function renderSwRegister() {
+    const effects = [];
+    const component = load('src/components/sw-register.tsx', {
+        react: { useEffect(fn) { effects.push(fn); } },
+        '@/lib/sw': swLib,
+    });
+    const element = component.ServiceWorkerRegister();
+    effects.forEach((fn) => fn());
+    return element;
+}
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+test('sw-register: never registers; updates only our exact same-origin /sw.js registration', async () => {
+    const calls = [];
+    const container = {
+        async getRegistrations() {
+            calls.push('getRegistrations');
+            return [
+                { scope: 'https://app.example/', active: { scriptURL: 'https://app.example/sw.js' }, async update() { calls.push('owned-update'); } },
+                { scope: 'https://app.example/other/', active: { scriptURL: 'https://app.example/other/sw.js' }, async update() { calls.push('foreign-update'); } },
+                { scope: 'https://app.example/', active: { scriptURL: 'https://cdn.example/sw.js' }, async update() { calls.push('cross-origin-update'); } },
+            ];
+        },
+        register() { calls.push('register'); },
+    };
+    let element;
+    await withBrowserGlobals({ navigator: { serviceWorker: container } }, async () => {
+        element = renderSwRegister();
+        await tick();
+    });
+    assert.equal(element, null);
+    assert.deepEqual(calls, ['getRegistrations', 'owned-update'], '只 update 自己那份，且从不 register');
+    assert.doesNotMatch(SW_REGISTER_SOURCE, /\.register\(|addEventListener\('controllerchange'|\.reload\(/);
+});
+
+test('sw-register: async rejections and synchronous throws never escape the effect', async () => {
+    const owned = (update) => ({ scope: 'https://app.example/', active: { scriptURL: 'https://app.example/sw.js' }, update });
+    const cases = {
+        'getRegistrations rejects': { async getRegistrations() { throw new Error('denied'); } },
+        'update rejects': { async getRegistrations() { return [owned(() => Promise.reject(new Error('nope')))]; } },
+        'update throws synchronously': { async getRegistrations() { return [owned(() => { throw new Error('nope'); })]; } },
+        'getRegistrations throws synchronously': { getRegistrations() { throw new Error('nope'); } },
+        'navigator.serviceWorker getter throws': { get serviceWorker() { throw new Error('blocked'); } },
+    };
+    for (const [label, serviceWorker] of Object.entries(cases)) {
+        const navigatorStub = label === 'navigator.serviceWorker getter throws' ? serviceWorker : { serviceWorker };
+        await withBrowserGlobals({ navigator: navigatorStub }, async () => {
+            assert.doesNotThrow(() => renderSwRegister(), label);
+            await tick();
+        });
+    }
 });

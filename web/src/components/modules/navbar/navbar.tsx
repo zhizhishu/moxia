@@ -87,7 +87,7 @@ export function NavBar({ activeItem: controlledActiveItem, setActiveItem: contro
                                     key={route.id}
                                     type="button"
                                     onClick={() => handleRouteSelect(route.id as NavItem)}
-                                    onMouseEnter={() => preload(route.id)}
+                                    onMouseEnter={() => { void preload(route.id).catch(() => undefined) }}
                                     aria-label={label}
                                     aria-current={isActive ? 'page' : undefined}
                                     title={label}

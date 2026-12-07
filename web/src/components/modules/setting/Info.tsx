@@ -7,7 +7,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useBuildInfo, useFutureLatestInfo, useLatestInfo, useNowVersion, useUpdateCore } from '@/api/endpoints/update';
 import { Button } from '@/components/ui/button';
 import { toast } from '@/components/common/Toast';
-import { cachesToDeleteOnClear, ownedServiceWorkerRegistrations, SW_MESSAGE_TYPE } from '@/lib/sw';
+import { clearOwnedAppCaches, ownedServiceWorkerRegistrations } from '@/lib/sw';
 
 function compactValue(value?: string) {
     if (!value || value === 'unknown') return '';
@@ -54,21 +54,19 @@ export function SettingInfo() {
         : Boolean(officialLatestVersion && backendNowVersion && officialLatestVersion !== backendNowVersion);
 
     const clearCacheAndReload = async () => {
-        // 通知 Service Worker 清理缓存
-        if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
-            navigator.serviceWorker.controller.postMessage({ type: SW_MESSAGE_TYPE.CLEAR_CACHE });
+        // SW 已退役，页面可能没有活着的 controller：直接从主线程走 CacheStorage 清掉
+        // 自己的应用/静态缓存。字体、登录态与同源其它应用的缓存一律不动。
+        await clearOwnedAppCaches();
+        // 只注销我们自己的 SW（/sw.js + /），同源其它应用的注册一律不碰。
+        try {
+            if ('serviceWorker' in navigator) {
+                const registrations = await navigator.serviceWorker.getRegistrations();
+                await Promise.all(ownedServiceWorkerRegistrations(registrations, window.location.origin).map((reg) => reg.unregister()));
+            }
+        } catch {
+            // 注销失败不影响下面的刷新
         }
-        // 同时也从主线程清理（双保险）：只清自己的缓存，新旧字体缓存都保留。
-        if ('caches' in window) {
-            const names = await caches.keys();
-            await Promise.all(cachesToDeleteOnClear(names).map((name) => caches.delete(name)));
-        }
-        // 只注销我们自己的 SW（/sw.js），同源其它应用的注册一律不碰；下次加载会重新注册。
-        if ('serviceWorker' in navigator) {
-            const registrations = await navigator.serviceWorker.getRegistrations();
-            await Promise.all(ownedServiceWorkerRegistrations(registrations, window.location.origin).map((reg) => reg.unregister()));
-        }
-        // 强制刷新（跳过缓存）
+        // 先清自己的应用/静态缓存，再刷新页面。
         window.location.reload();
     };
 

@@ -1,22 +1,18 @@
-// Service Worker for Moxia PWA
-// Next.js: hashed assets under /_next/static/ are immutable (Cache First)
-
-/**
- * Cache naming
- * - Prefix MUST match `web/src/lib/sw.ts` (MOXIA_CACHE_PREFIX)
- * - Bump CACHE_VERSION when you change caching behavior in this file
- * - FONT cache is version-independent (fonts persist across updates)
- */
-const CACHE_PREFIX = 'moxia';
-const CACHE_VERSION = 'v1';
-const CACHE_NAMES = {
-    static: `${CACHE_PREFIX}-static-${CACHE_VERSION}`,
-    app: `${CACHE_PREFIX}-app-${CACHE_VERSION}`,
-    // Font cache is NOT versioned - persists across app updates
-    font: `${CACHE_PREFIX}-font`,
-};
-
-const CURRENT_CACHE_NAMES = [CACHE_NAMES.static, CACHE_NAMES.app, CACHE_NAMES.font];
+// Moxia Service Worker —— 退役 tombstone（长期保留在 /sw.js）
+//
+// 这个文件不再缓存任何东西，也不再注册新的 worker。它唯一的职责是：存量浏览器里已经
+// 装上的 Moxia SW 拿到这个脚本后，激活时清掉本应用自己的缓存、接管页面，然后把自己
+// 注销掉。只要还有存量安装，/sw.js 就必须继续存在并继续被提供：直接删文件会让老
+// worker 永远更新不到、永远留在那里。
+//
+// 约束：
+// - 不 precache、不注册 fetch 监听：页面请求一律直连网络。
+// - 只碰本应用的缓存名 moxia-static-v<N> / moxia-app-v<N>；字体缓存（moxia-font）与
+//   同源其它应用的缓存一律保留。
+// - 缓存名必须与 `web/src/lib/sw.ts`（OWNED_DATA_CACHE_PATTERN /
+//   MOXIA_FONT_CACHE_NAME）保持一致。
+const FONT_CACHE_NAME = 'moxia-font';
+const OWNED_DATA_CACHE_PATTERN = /^moxia-(?:static|app)-v\d+$/;
 
 const SW_MESSAGE_TYPE = {
     SKIP_WAITING: 'SKIP_WAITING',
@@ -24,146 +20,35 @@ const SW_MESSAGE_TYPE = {
     CACHE_CLEARED: 'CACHE_CLEARED',
 };
 
-// Precache (PWA essentials)
-const PRECACHE_URLS = ['/', '/manifest.json', '/web-app-manifest-192x192.png', '/web-app-manifest-512x512.png', '/logo-dark.svg'];
-
 // ============ 安装事件 ============
 self.addEventListener('install', (event) => {
-    event.waitUntil(
-        (async () => {
-            // Best-effort precache: if one asset fails, we still want the SW to install.
-            try {
-                const cache = await caches.open(CACHE_NAMES.app);
-                await cache.addAll(PRECACHE_URLS);
-            } catch {
-                // ignore
-            }
-            await self.skipWaiting();
-        })()
-    );
+    // 不再 precache：装上就直接跳过 waiting。
+    event.waitUntil(self.skipWaiting());
 });
 
 // ============ 激活事件 ============
 self.addEventListener('activate', (event) => {
     event.waitUntil(
         (async () => {
-            // Delete only our own caches that are not the current version.
-            await deleteStaleOwnedCaches();
-            await self.clients.claim();
+            // 三步彼此独立：任何一步失败都不能拖住另外两步（尤其是最后的注销）。
+            try {
+                await deleteOwnedAppCaches();
+            } catch {
+                // 清缓存失败也要继续
+            }
+            try {
+                await self.clients.claim();
+            } catch {
+                // claim 失败不影响注销
+            }
+            try {
+                await self.registration.unregister();
+            } catch {
+                // 注销失败：留着也无害，下次激活再试
+            }
         })()
     );
 });
-
-// ============ Fetch 事件 ============
-self.addEventListener('fetch', (event) => {
-    const { request } = event;
-    const url = new URL(request.url);
-
-    // 只处理同源 GET 请求
-    if (url.origin !== location.origin || request.method !== 'GET') {
-        return;
-    }
-
-    // 跳过 API 请求和开发环境 HMR
-    if (url.pathname.startsWith('/api/') || url.pathname.includes('webpack-hmr')) {
-        return;
-    }
-
-    // 字体资源：Cache First（永久缓存，跨版本持久化）
-    if (url.pathname.endsWith('.woff2') || url.pathname.endsWith('.woff') || url.pathname.endsWith('.ttf')) {
-        event.respondWith(cacheFirst(request, CACHE_NAMES.font));
-        return;
-    }
-
-    // /_next/static/ 资源：Cache First（带哈希，永不变）
-    if (url.pathname.startsWith('/_next/static/')) {
-        event.respondWith(cacheFirst(request, CACHE_NAMES.static));
-        return;
-    }
-
-    // /_next/data/ (预取数据)：Network First
-    if (url.pathname.startsWith('/_next/data/')) {
-        event.respondWith(networkFirst(request, CACHE_NAMES.app));
-        return;
-    }
-
-    // 页面导航：Network First，离线时返回缓存
-    if (request.mode === 'navigate') {
-        event.respondWith(networkFirst(request, CACHE_NAMES.app, { fallbackUrl: '/' }));
-        return;
-    }
-
-    // 其他静态资源（public 目录）：Stale While Revalidate
-    event.respondWith(staleWhileRevalidate(request, CACHE_NAMES.app));
-});
-
-// ============ 缓存策略 ============
-
-/**
- * Cache First：优先缓存，适用于带哈希的不变资源
- */
-async function cacheFirst(request, cacheName) {
-    const cache = await caches.open(cacheName);
-    const cached = await cache.match(request);
-    if (cached) {
-        return cached;
-    }
-
-    try {
-        const response = await fetch(request);
-        if (response.ok) {
-            cache.put(request, response.clone());
-        }
-        return response;
-    } catch {
-        // 离线且无缓存
-        return new Response('Offline', { status: 503 });
-    }
-}
-
-/**
- * Network First：优先网络，适用于需要最新内容的资源
- */
-async function networkFirst(request, cacheName, { fallbackUrl = null } = {}) {
-    const cache = await caches.open(cacheName);
-    try {
-        const response = await fetch(request);
-        if (response.ok) {
-            cache.put(request, response.clone());
-        }
-        return response;
-    } catch {
-        const cached = await cache.match(request);
-        if (cached) {
-            return cached;
-        }
-        // 如果有 fallback（通常是首页），返回 fallback
-        if (fallbackUrl) {
-            const fallback = await cache.match(fallbackUrl);
-            if (fallback) return fallback;
-        }
-        return new Response('Offline', { status: 503 });
-    }
-}
-
-/**
- * Stale While Revalidate：返回缓存同时后台更新
- */
-async function staleWhileRevalidate(request, cacheName) {
-    const cache = await caches.open(cacheName);
-    const cached = await cache.match(request);
-
-    const fetchPromise = fetch(request)
-        .then((response) => {
-            if (response.ok) {
-                cache.put(request, response.clone());
-            }
-            return response;
-        })
-        .catch(() => cached || new Response('Offline', { status: 503 }));
-
-    return cached || fetchPromise;
-}
 
 // ============ 消息事件 ============
 self.addEventListener('message', (event) => {
@@ -171,15 +56,20 @@ self.addEventListener('message', (event) => {
 
     switch (type) {
         case SW_MESSAGE_TYPE.SKIP_WAITING:
-            self.skipWaiting();
+            // 同样走 waitUntil：事件处理完再回，和 install/activate/CLEAR_CACHE 一致。
+            event.waitUntil(self.skipWaiting());
             break;
 
         case SW_MESSAGE_TYPE.CLEAR_CACHE:
-            // Only clear our own caches (never another app's same-origin caches).
-            // PRESERVE the font cache - fonts should persist across updates.
+            // 只清自己的应用/静态缓存，字体缓存保留；删失败也照回 CACHE_CLEARED，
+            // 否则设置页会一直等一个不会来的确认。
             event.waitUntil(
                 (async () => {
-                    await deleteOwnedAppCaches();
+                    try {
+                        await deleteOwnedAppCaches();
+                    } catch {
+                        // 清理失败也照样回消息
+                    }
                     const clients = await self.clients.matchAll();
                     clients.forEach((client) => client.postMessage({ type: SW_MESSAGE_TYPE.CACHE_CLEARED }));
                 })()
@@ -190,33 +80,15 @@ self.addEventListener('message', (event) => {
 
 // ========= Helpers =========
 
-/** 我们自己的缓存：字体缓存固定名，或 moxia-static-v<N> / moxia-app-v<N>。
- * 同源可能有别的应用的 `moxia-other` 缓存，一概不认。 */
-function isOwnedCacheName(name) {
-    return name === CACHE_NAMES.font || /^moxia-(?:static|app)-v\d+$/.test(name);
+/** 我们自己的应用/静态缓存（任意版本）；字体缓存与同源其它应用的缓存一律不认。 */
+function isOwnedDataCacheName(name) {
+    if (name === FONT_CACHE_NAME) return false;
+    return OWNED_DATA_CACHE_PATTERN.test(name);
 }
 
-/** 当前版本的缓存。 */
-function isCurrentCacheName(name) {
-    return CURRENT_CACHE_NAMES.includes(name);
-}
-
-/** activate 自动清理：只删自己的、且不是当前版本的缓存。 */
-async function deleteStaleOwnedCaches() {
-    const names = await caches.keys();
-    const deletions = names
-        .filter((name) => isOwnedCacheName(name))
-        .filter((name) => !isCurrentCacheName(name))
-        .map((name) => caches.delete(name));
-    await Promise.all(deletions);
-}
-
-/** 用户点「清缓存」：只清自己的应用/静态缓存；字体缓存保留。 */
+/** 删掉所有自己的应用/静态缓存（任意版本）；字体缓存保留。 */
 async function deleteOwnedAppCaches() {
     const names = await caches.keys();
-    const deletions = names
-        .filter((name) => isOwnedCacheName(name))
-        .filter((name) => name !== CACHE_NAMES.font)
-        .map((name) => caches.delete(name));
+    const deletions = names.filter((name) => isOwnedDataCacheName(name)).map((name) => caches.delete(name));
     await Promise.all(deletions);
 }

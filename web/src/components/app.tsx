@@ -19,6 +19,8 @@ import { CONTENT_MAP, routeIdsForRole } from '@/route';
 import { apiClient } from '@/api/client';
 import { logger } from '@/lib/logger';
 import { Button } from '@/components/ui/button';
+import { ErrorBoundary } from '@/components/common/ErrorBoundary';
+import { BOOT_EVENT_NAME, installGlobalChunkRecovery } from '@/lib/client-recovery';
 
 function timeout(ms: number) {
     return new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -45,6 +47,13 @@ export function AppContainer() {
         el.classList.add('octo-hide');
         const timer = setTimeout(() => el.remove(), 220);
         return () => clearTimeout(timer);
+    }, []);
+
+    // 启动守卫握手：全局 chunk 恢复只装一次；挂载成功才置位，再发事件让 layout 内联守卫立刻拆定时器/监听。
+    useEffect(() => {
+        installGlobalChunkRecovery();
+        window.__MOXIA_BOOTED__ = true;
+        window.dispatchEvent(new Event(BOOT_EVENT_NAME));
     }, []);
 
     useEffect(() => {
@@ -392,9 +401,11 @@ export function AppContainer() {
                     transition={{ duration: 0.25 }}
                     className="h-full min-h-0 flex-1"
                 >
-                    <Suspense fallback={<div className="flex h-full min-h-64 items-center justify-center text-sm text-muted-foreground">加载中...</div>}>
-                        <ContentLoader activeRoute={activeRoute} />
-                    </Suspense>
+                    <ErrorBoundary resetKey={activeRoute} routeId={activeRoute}>
+                        <Suspense fallback={<div className="flex h-full min-h-64 items-center justify-center text-sm text-muted-foreground">加载中...</div>}>
+                            <ContentLoader activeRoute={activeRoute} />
+                        </Suspense>
+                    </ErrorBoundary>
                 </motion.div>
             </main>
         </motion.div>

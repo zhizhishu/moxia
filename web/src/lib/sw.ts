@@ -7,15 +7,16 @@ export const SW_MESSAGE_TYPE = {
 export type SwMessageType = (typeof SW_MESSAGE_TYPE)[keyof typeof SW_MESSAGE_TYPE];
 
 // Keep in sync with `web/public/sw.js`
+// MOXIA_STATIC/APP_CACHE_NAME 只是「我们自己的缓存」命名样本：SW 退役后不再读写它们，
+// 存量安装留下的同名缓存由 cachesToDeleteOnClear / clearOwnedAppCaches 清掉。
 export const MOXIA_CACHE_PREFIX = 'moxia-';
 export const MOXIA_STATIC_CACHE_NAME = 'moxia-static-v1';
 export const MOXIA_APP_CACHE_NAME = 'moxia-app-v1';
 // Font cache is version-independent and should persist across updates
 export const MOXIA_FONT_CACHE_NAME = 'moxia-font';
 
-/** 当前 worker 使用的缓存。 */
-export const CURRENT_CACHE_NAMES: readonly string[] = [MOXIA_STATIC_CACHE_NAME, MOXIA_APP_CACHE_NAME, MOXIA_FONT_CACHE_NAME];
-
+// SW 已退役：没有「当前版本」名单了，任何版本的 moxia-static/app 缓存都由
+// clearOwnedAppCaches 清掉；下面这些名字只是「哪些缓存属于我们」的判定契约。
 // 只认我们自己命名的缓存：字体缓存固定名，加上 moxia-static-v<N> / moxia-app-v<N>。
 // 任意 moxia-* 可能是别的应用（同源部署两个前端很常见），不纳入清理范围。
 const OWNED_DATA_CACHE_PATTERN = /^moxia-(?:static|app)-v\d+$/;
@@ -25,17 +26,35 @@ export function isOwnedCacheName(name: string) {
     return name === MOXIA_FONT_CACHE_NAME || (name.startsWith(MOXIA_CACHE_PREFIX) && OWNED_DATA_CACHE_PATTERN.test(name));
 }
 
-export function isCurrentCacheName(name: string) {
-    return CURRENT_CACHE_NAMES.includes(name);
-}
-
 export function isFontCacheName(name: string) {
     return name === MOXIA_FONT_CACHE_NAME;
 }
 
-/** activate 自动清理的候选：自己的缓存里，不是当前版本的那些。 */
-export function cachesToDeleteOnActivate(names: readonly string[]): string[] {
-    return names.filter((name) => isOwnedCacheName(name) && !isCurrentCacheName(name));
+/**
+ * 直接从当前线程清掉自己的应用/静态缓存（设置页「强制刷新」用）。
+ *
+ * SW 已退役，页面可能根本没有活着的 worker，所以这里直接走 CacheStorage，不依赖
+ * controller/postMessage。任何一步不可用或失败都只算「没清成」，一律不往外抛：
+ * 没有 caches（SSR/老浏览器）、keys() 抛错、单个 delete 失败都不影响调用方刷新。
+ */
+export async function clearOwnedAppCaches(): Promise<void> {
+    let names: readonly string[] = [];
+    try {
+        // `caches` 可能是 getter（被策略拦住时连 typeof 都会抛），取用和 keys() 一起放进 try。
+        if (typeof caches === 'undefined') return;
+        names = await caches.keys();
+    } catch {
+        return;
+    }
+    await Promise.all(
+        cachesToDeleteOnClear(names).map(async (name) => {
+            try {
+                await caches.delete(name);
+            } catch {
+                // 单个缓存删不掉不影响其余；调用方只关心「尽力清」
+            }
+        }),
+    );
 }
 
 /** 用户点「清缓存」：自己的应用/静态缓存清掉，字体缓存保留。 */
@@ -43,7 +62,8 @@ export function cachesToDeleteOnClear(names: readonly string[]): string[] {
     return names.filter((name) => isOwnedCacheName(name) && !isFontCacheName(name));
 }
 
-// 我们只注册一个 Service Worker：sw-register.tsx 里 `register('/sw.js', { scope: '/' })`。
+// 只认一个 Service Worker 脚本：/sw.js（现在是退役 tombstone，不再注册；sw-register.tsx
+// 只把已有注册 update 一下，让它自己注销）。
 export const SERVICE_WORKER_SCRIPT_PATH = '/sw.js';
 export const SERVICE_WORKER_SCOPE_PATH = '/';
 
