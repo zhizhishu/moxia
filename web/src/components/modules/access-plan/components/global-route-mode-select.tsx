@@ -1,6 +1,7 @@
 'use client';
 
 import { ROUTE_MODE_OVERRIDE_VALUES, RouteModeOverrideValue, routeModeOverrideLabel, useRouteModeOverrideSetting } from '@/api/endpoints/setting';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
 import { accessPlanText } from '../text';
 
@@ -12,22 +13,23 @@ export function GlobalRouteModeSelect({ className }: { className?: string }) {
     }
 
     return (
-        <label className={cn('flex min-w-0 items-center gap-2 text-xs text-muted-foreground', className)}>
+        <div className={cn('flex min-w-0 items-center gap-2 text-xs text-muted-foreground', className)}>
             <span className="shrink-0 whitespace-nowrap" title={accessPlanText('routes.defaultModeHint')}>{accessPlanText('routes.defaultModeLabel')}</span>
-            <select
-                value={value}
-                onChange={(event) => update(event.target.value as RouteModeOverrideValue)}
-                disabled={isPending || !isReady}
-                aria-label={accessPlanText('routes.defaultModeLabel')}
-                title={accessPlanText('routes.defaultModeHint')}
-                className="h-8 min-w-0 rounded-full border border-border/70 bg-background/60 px-2 text-xs text-foreground outline-none focus:border-primary/50"
-            >
-                {ROUTE_MODE_OVERRIDE_VALUES.map((option) => (
-                    <option key={option} value={option}>
-                        {routeModeOverrideLabel(option)}
-                    </option>
-                ))}
-            </select>
-        </label>
+            <Select value={value} onValueChange={(next) => update(next as RouteModeOverrideValue)} disabled={isPending || !isReady}>
+                <SelectTrigger
+                    size="sm"
+                    aria-label={accessPlanText('routes.defaultModeLabel')}
+                    title={accessPlanText('routes.defaultModeHint')}
+                    className="rounded-full border-border/70 bg-background/60 px-2 text-xs text-foreground max-sm:min-h-11"
+                >
+                    <SelectValue />
+                </SelectTrigger>
+                <SelectContent align="end">
+                    {ROUTE_MODE_OVERRIDE_VALUES.map((option) => (
+                        <SelectItem key={option} value={option}>{routeModeOverrideLabel(option)}</SelectItem>
+                    ))}
+                </SelectContent>
+            </Select>
+        </div>
     );
 }

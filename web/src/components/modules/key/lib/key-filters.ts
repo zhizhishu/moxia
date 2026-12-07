@@ -68,18 +68,88 @@ export function maskKeyLong(key: string | undefined | null): string {
     return `${k.slice(0, 15)}••••${k.slice(-4)}`;
 }
 
-/** 允许的协议。没配或空 = 全部。旧字段名（endpoint_scopes 等）也认，openai 当成 openai-compatible。 */
+/** 协议名的写法归一：和后端 model.NormalizeAPIKeyEndpointFamily 同一套别名；认不出返回 null。 */
+function normalizeFamilyToken(raw: unknown): KeyFamily | null {
+    const v = String(raw ?? '').trim().toLowerCase();
+    if (v === 'openai-compatible' || v === 'openai' || v === 'openai_compatible') return 'openai-compatible';
+    if (v === 'anthropic' || v === 'claude' || v === 'anthropic/claude') return 'anthropic';
+    if (v === 'gemini') return 'gemini';
+    if (v === 'video' || v === 'videos') return 'video';
+    return null;
+}
+
+/**
+ * 存的原始值 → 条目。**先把「没配」和「有内容」分开**：
+ *  - 没配：缺省 / null / 空数组 / 空白字符串——后端存 nil = 不限制；
+ *  - 有内容：非空数组逐项取，非空字符串按逗号分，其余非空标量当成一个条目。
+ * 条目只 trim、不丢空项：`['']`、`['  ']`、`[null]` 都是「有内容但认不出」，后端会拒掉整把 Key，
+ * 前端不能把它们当成没配、更不能读成「不限制」。
+ */
+function familyTokens(raw: unknown): { configured: boolean; entries: string[] } {
+    if (Array.isArray(raw)) {
+        return raw.length === 0 ? { configured: false, entries: [] } : { configured: true, entries: raw.map((item) => String(item ?? '').trim()) };
+    }
+    if (typeof raw === 'string') {
+        return raw.trim() === '' ? { configured: false, entries: [] } : { configured: true, entries: raw.split(',').map((item) => item.trim()) };
+    }
+    if (raw == null) return { configured: false, entries: [] };
+    return { configured: true, entries: [String(raw).trim()] };
+}
+
+/** 老版本只写得出这三个：那时还没有 video，所以这种快照不自动补第四个。 */
+const LEGACY_FAMILY_SNAPSHOT: KeyFamily[] = ['openai-compatible', 'anthropic', 'gemini'];
+
+interface KeyFamilyConfig {
+    /** 认得出的协议，按 KEY_FAMILIES 顺序；invalid 时是空数组（绝不补齐成「全部」）。 */
+    families: KeyFamily[];
+    /** 认不出的原始写法（后端会因为它们拒掉整把 Key 的转发）。 */
+    unknown: string[];
+    /** 正好是老版本那三个（openai-compatible / anthropic / gemini，没有 video）：照原样显示，不扩成四个。 */
+    isLegacySnapshot: boolean;
+}
+
+/**
+ * 一把 Key 的协议配置状态：
+ *  - all       = 不限制：**真的没配**（缺省 / null / 空数组 / 空白字符串），全部协议，以后新加的也算；
+ *  - allowlist = 白名单：只放行 families（四个全列出来也还是白名单，不是「不限制」）；
+ *  - invalid   = 有内容但一条都认不出（包括 [''] / [null] / ['  ']）：不能当「不限制」放开，
+ *                families 故意是空数组，认不出的原始条目进 unknown。
+ */
+export type KeyFamilyConfigState =
+    | (KeyFamilyConfig & { mode: 'all' })
+    | (KeyFamilyConfig & { mode: 'allowlist' })
+    | (KeyFamilyConfig & { mode: 'invalid' });
+
+export function inspectKeyFamilies(key: Partial<FilterableKey> | undefined | null): KeyFamilyConfigState {
+    const { configured, entries } = familyTokens(key?.endpoint_families);
+    if (!configured) return { mode: 'all', families: [...KEY_FAMILIES], unknown: [], isLegacySnapshot: false };
+    const picked = new Set<KeyFamily>();
+    const unknown: string[] = [];
+    for (const token of entries) {
+        const family = normalizeFamilyToken(token);
+        if (family) picked.add(family);
+        else if (!unknown.some((seen) => seen.toLowerCase() === token.toLowerCase())) unknown.push(token);
+    }
+    const families = KEY_FAMILIES.filter((f) => picked.has(f));
+    if (families.length === 0) return { mode: 'invalid', families: [], unknown, isLegacySnapshot: false };
+    const isLegacySnapshot = unknown.length === 0
+        && families.length === LEGACY_FAMILY_SNAPSHOT.length
+        && LEGACY_FAMILY_SNAPSHOT.every((f) => families.includes(f));
+    return { mode: 'allowlist', families, unknown, isLegacySnapshot };
+}
+
+/**
+ * 允许的协议（筛选 / 只读展示共用）：真的没配 = 全部；一条都认不出 = 空数组——不能当「全部」放开。
+ * 现在的字段只要**有内容**就只认它（哪怕认不出），绝不退回旧字段或「全部」；
+ * 只有现在的字段没配时，才兼容旧字段名（endpoint_scopes 等）。
+ */
 export function keyFamilies(key: Partial<FilterableKey> | undefined | null): KeyFamily[] {
-    const candidates = [key?.endpoint_families, key?.endpoint_scopes, key?.allowed_endpoint_families, key?.endpoint_family_scopes];
-    const configured = candidates.find((v) => (Array.isArray(v) && v.length > 0) || (typeof v === 'string' && v.trim().length > 0));
-    if (configured === undefined) return [...KEY_FAMILIES];
-    const items = Array.isArray(configured) ? configured : String(configured).split(',');
-    const picked = new Set(items.map((i) => {
-        const v = String(i).trim().toLowerCase();
-        return v === 'openai' ? 'openai-compatible' : v;
-    }));
-    const out = KEY_FAMILIES.filter((f) => picked.has(f));
-    return out.length > 0 ? out : [...KEY_FAMILIES];
+    if (familyTokens(key?.endpoint_families).configured) {
+        return inspectKeyFamilies({ endpoint_families: key?.endpoint_families }).families;
+    }
+    const legacy = [key?.endpoint_scopes, key?.allowed_endpoint_families, key?.endpoint_family_scopes].find((v) => familyTokens(v).configured);
+    if (legacy === undefined) return [...KEY_FAMILIES];
+    return inspectKeyFamilies({ endpoint_families: legacy }).families;
 }
 
 export function isAllFamilies(families: readonly string[]) {

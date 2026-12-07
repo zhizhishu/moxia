@@ -6,6 +6,7 @@ import '@xyflow/react/dist/style.css';
 import { GitBranch, MapIcon, Maximize2, Minimize2, PencilLine, Search } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { SearchableSelect } from '@/components/ui/searchable-select';
 import { cn } from '@/lib/utils';
 import { buildRouteFlow } from '../build-route-flow';
 import { canvasViewSignature, decideCanvasViewport, rememberCanvasViewport, savedCanvasViewport, type CanvasViewKey } from '../canvas-viewport';
@@ -34,6 +35,9 @@ const useMediaQuery = (query: string, subscribe: (onChange: () => void) => () =>
 const useIsWideScreen = () => useMediaQuery(WIDE_QUERY, subscribeWide);
 const useIsNarrowScreen = () => useMediaQuery(NARROW_QUERY, subscribeNarrow);
 
+// 画布顶栏的筛选下拉：沿用旧的圆角胶囊几何（桌面 28px），手机仍是 44px 热区。
+const filterSelectClass = 'h-7 max-w-[160px] shrink-0 rounded-full border-border/70 bg-background/60 px-2 text-xs text-foreground max-sm:min-h-11';
+
 function RouteFlowCanvasInner({
     plan, rows, channels, channelMappings, modelNames, channelModels, channelModelsReady, onEditRequest, onPriorityChange, onPriorityHover, onOpenJson,
 }: RouteFlowCanvasProps) {
@@ -56,6 +60,16 @@ function RouteFlowCanvasInner({
         channelMappings.forEach((m) => set.add(m.fromModel));
         return Array.from(set).sort((a, b) => a.localeCompare(b));
     }, [rows, channelMappings]);
+
+    // 下拉选项带上「全部」空串项：SearchableSelect 允许空值，不需要 Radix 的哨兵值。
+    const channelFilterOptions = useMemo(() => [
+        { value: '', label: t('routes.filterChannelAll') },
+        ...channels.map((ch) => ({ value: String(ch.id), label: `#${ch.id} ${ch.name}`, keywords: ch.name })),
+    ], [channels]);
+    const modelFilterOptions = useMemo(() => [
+        { value: '', label: t('routes.filterModelAll') },
+        ...mappingModelOptions.map((model) => ({ value: model, label: model })),
+    ], [mappingModelOptions]);
 
     const filteredRows = useMemo(() => {
         const channelFilterId = viewMode === 'channel' && selectedChannelId ? Number(selectedChannelId) : null;
@@ -295,35 +309,15 @@ function RouteFlowCanvasInner({
                     </div>
 
                     {viewMode === 'channel' && (
-                        <select
-                            value={selectedChannelId}
-                            onChange={(e) => setSelectedChannelId(e.target.value)}
-                            aria-label={t('routes.filterChannel')}
-                            className="h-7 min-w-0 shrink-0 rounded-full border border-border/70 bg-background/60 px-2 text-xs text-foreground outline-none focus:border-primary/50 max-w-[160px]"
-                        >
-                            <option value="">{t('routes.filterChannelAll')}</option>
-                            {channels.map((ch) => (
-                                <option key={ch.id} value={String(ch.id)}>
-                                    #{ch.id} {ch.name}
-                                </option>
-                            ))}
-                        </select>
+                        <SearchableSelect value={selectedChannelId} onValueChange={setSelectedChannelId} ariaLabel={t('routes.filterChannel')}
+                            placeholder={t('routes.filterChannelAll')} searchPlaceholder={t('routes.filterChannel')}
+                            className={filterSelectClass} options={channelFilterOptions} />
                     )}
 
                     {viewMode === 'mapping' && (
-                        <select
-                            value={selectedMappingModel}
-                            onChange={(e) => setSelectedMappingModel(e.target.value)}
-                            aria-label={t('routes.filterModel')}
-                            className="h-7 min-w-0 shrink-0 rounded-full border border-border/70 bg-background/60 px-2 text-xs text-foreground outline-none focus:border-primary/50 max-w-[160px]"
-                        >
-                            <option value="">{t('routes.filterModelAll')}</option>
-                            {mappingModelOptions.map((model) => (
-                                <option key={model} value={model}>
-                                    {model}
-                                </option>
-                            ))}
-                        </select>
+                        <SearchableSelect value={selectedMappingModel} onValueChange={setSelectedMappingModel} ariaLabel={t('routes.filterModel')}
+                            placeholder={t('routes.filterModelAll')} searchPlaceholder={t('routes.filterModel')}
+                            className={filterSelectClass} options={modelFilterOptions} />
                     )}
 
                     <div className="relative w-full min-w-0 sm:w-auto sm:flex-none">

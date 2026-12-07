@@ -10,6 +10,8 @@ import { useMemo, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { useRequestStateStream } from '@/api/endpoints/log';
 import { useAuthStore } from '@/api/endpoints/user';
+import { SearchableSelect, type SearchableSelectOption } from '@/components/ui/searchable-select';
+import { endpointFilterFamily, endpointLabel, endpointFilters } from './log-page-model';
 import { LiveActivityPanel } from './LiveActivityPanel';
 import { cn } from '@/lib/utils';
 
@@ -24,6 +26,8 @@ function uniq(values: (string | number | undefined)[]): string[] {
 
 export function LiveTab() {
     const t = useTranslations('log.liveTab');
+    // 端点显示名复用请求日志页那一套（log.list.filters.endpointLabels.*）。
+    const tLog = useTranslations('log');
     const isAdmin = useAuthStore((state) => state.user?.role === 'admin');
     const { states: requestStates, isConnected: requestStateConnected } = useRequestStateStream(true);
 
@@ -43,7 +47,37 @@ export function LiveTab() {
     }, [isAdmin, running, t]);
     const channelOptions = useMemo(() => uniq(running.map((s) => s.target_channel)), [running]);
     const modelOptions = useMemo(() => uniq(running.flatMap((s) => [s.model, s.target_model])), [running]);
-    const endpointOptions = useMemo(() => uniq(running.map((s) => s.endpoint)), [running]);
+    // 端点选项：认识的族合并成一项（与后端 <family>_<variant> 口径一致），认不出的保留原始
+    // 端点本身——不能因为没登记就让人选不到在途请求。机器族名与在途的真实变体都进搜索池。
+    const endpointOptions = useMemo<SearchableSelectOption[]>(() => {
+        // 规范次序索引：endpointFilters 已经按 core → media → extended → internal 排好，且 internal 在最后。
+        const canonicalOrder = new Map(endpointFilters.map((item, index) => [item.value, index]));
+        const variants = new Map<string, Set<string>>();
+        for (const state of running) {
+            const raw = state.endpoint?.trim();
+            if (!raw) continue;
+            const key = endpointFilterFamily(raw) ?? raw;
+            const seen = variants.get(key) ?? new Set<string>();
+            seen.add(raw);
+            variants.set(key, seen);
+        }
+        return [...variants.entries()]
+            // 顺序跟随 endpointFilters 的规范次序（core → media → extended → internal），不按字母排：
+            // 字母序会把 media 排到 core 前、model_test 排到 extended 前。认不出的原始端点追加在后面。
+            .sort(([a], [b]) => (canonicalOrder.get(a) ?? Number.MAX_SAFE_INTEGER) - (canonicalOrder.get(b) ?? Number.MAX_SAFE_INTEGER)
+                || a.localeCompare(b, undefined, { numeric: true }))
+            .map(([key, raws]) => {
+                const entry = endpointFilters.find((item) => item.value === key);
+                return {
+                    value: key,
+                    label: endpointLabel(key, tLog),
+                    keywords: [...new Set([key, ...raws])].join(' '),
+                    // 分组名在 log.list.filters.endpointGroups.* 下，必须用 log 命名空间的 tLog。
+                    group: entry?.group ? tLog(`list.filters.endpointGroups.${entry.group}`) : undefined,
+                    muted: entry?.group === 'internal' ? true : undefined,
+                };
+            });
+    }, [running, tLog]);
 
     const filtered = useMemo(() => {
         return running.filter((state) => {
@@ -54,7 +88,9 @@ export function LiveTab() {
             }
             if (channelFilter && state.target_channel !== channelFilter) return false;
             if (modelFilter && state.model !== modelFilter && state.target_model !== modelFilter) return false;
-            if (endpointFilter && state.endpoint !== endpointFilter) return false;
+            // 端点按族筛选（与后端 <family>_<variant> 匹配口径一致）：同族变体合成一项，
+            // 认不出的族回落到原始端点，两边都用同一个 key。
+            if (endpointFilter && (endpointFilterFamily(state.endpoint) ?? state.endpoint?.trim()) !== endpointFilter) return false;
             return true;
         });
     }, [running, userKeyFilter, channelFilter, modelFilter, endpointFilter]);
@@ -68,29 +104,45 @@ export function LiveTab() {
         });
     }, [filtered]);
 
-    const selectClass = 'h-9 min-w-0 flex-1 rounded-lg border border-input bg-background px-2 text-xs text-foreground outline-none sm:flex-none sm:w-36';
+    const triggerClass = 'max-sm:min-h-11 min-w-0 flex-1 text-xs sm:flex-none sm:w-36';
 
     return (
         <div className="flex min-h-0 flex-1 flex-col gap-3">
             <div className="flex flex-none flex-wrap items-center gap-2 rounded-2xl border border-border bg-card p-3 shadow-sm sm:px-4">
                 {isAdmin && (
-                    <select value={userKeyFilter} onChange={(event) => setUserKeyFilter(event.target.value)} aria-label={t('filterUserKey')} className={selectClass}>
-                        <option value="">{t('filterUserKey')}</option>
-                        {userKeyOptions.map((opt) => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
-                    </select>
+                    <SearchableSelect
+                        ariaLabel={t('filterUserKey')}
+                        value={userKeyFilter}
+                        onValueChange={setUserKeyFilter}
+                        options={[{ value: '', label: t('filterUserKey') }, ...userKeyOptions]}
+                        placeholder={t('filterUserKey')}
+                        className={triggerClass}
+                    />
                 )}
-                <select value={channelFilter} onChange={(event) => setChannelFilter(event.target.value)} aria-label={t('filterChannel')} className={selectClass}>
-                    <option value="">{t('filterChannel')}</option>
-                    {channelOptions.map((v) => <option key={v} value={v}>{v}</option>)}
-                </select>
-                <select value={modelFilter} onChange={(event) => setModelFilter(event.target.value)} aria-label={t('filterModel')} className={selectClass}>
-                    <option value="">{t('filterModel')}</option>
-                    {modelOptions.map((v) => <option key={v} value={v}>{v}</option>)}
-                </select>
-                <select value={endpointFilter} onChange={(event) => setEndpointFilter(event.target.value)} aria-label={t('filterEndpoint')} className={selectClass}>
-                    <option value="">{t('filterEndpoint')}</option>
-                    {endpointOptions.map((v) => <option key={v} value={v}>{v}</option>)}
-                </select>
+                <SearchableSelect
+                    ariaLabel={t('filterChannel')}
+                    value={channelFilter}
+                    onValueChange={setChannelFilter}
+                    options={[{ value: '', label: t('filterChannel') }, ...channelOptions.map((value) => ({ value, label: value }))]}
+                    placeholder={t('filterChannel')}
+                    className={triggerClass}
+                />
+                <SearchableSelect
+                    ariaLabel={t('filterModel')}
+                    value={modelFilter}
+                    onValueChange={setModelFilter}
+                    options={[{ value: '', label: t('filterModel') }, ...modelOptions.map((value) => ({ value, label: value }))]}
+                    placeholder={t('filterModel')}
+                    className={triggerClass}
+                />
+                <SearchableSelect
+                    ariaLabel={t('filterEndpoint')}
+                    value={endpointFilter}
+                    onValueChange={setEndpointFilter}
+                    options={[{ value: '', label: t('filterEndpoint') }, ...endpointOptions]}
+                    placeholder={t('filterEndpoint')}
+                    className={triggerClass}
+                />
                 <span className={cn('text-xs tabular-nums text-muted-foreground')}>
                     {t('inFlight', { count: sorted.length })}
                 </span>

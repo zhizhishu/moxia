@@ -15,13 +15,15 @@ import { providerFilters, dateRangeShortcuts, DATE_RANGE_MAX_DAYS, localDateInpu
 
 import type { useLogPageState } from './use-log-page-state';
 export function useLogPageControls(state: ReturnType<typeof useLogPageState>) {
-    const { t, todayLabel, defaultRange, listScrollerRef, setDetailSnapshot, setDetailDialogOpen, listShellRef, freshLogIDs, logPanel, selectedUserID, setSelectedUserID, setSelectedAPIKeyID, selectedEndpoint, setSelectedEndpoint, selectedProvider, setSelectedProvider, selectedModel, setSelectedModel, startDate, setStartDate, endDate, setEndDate, severityFilter, setSeverityFilter, mismatchFilter, setMismatchFilter, searchKeyword, setSearchKeyword, deferredSearch, setCurrentPage, currentPage, totalPages, users, exportLogs, setExportBytes, exportAbortRef, selectedAPIKey, effectiveSelectedAPIKeyID, startTime, endTime, mismatchParam, severityCounts, countsError, refreshCounts, logs, hasMore, isLoading, isLoadingMore, isQueryError, loadMore, freezeLiveInsert, resumeLiveInsert, logsRef } = state;
+    const { t, todayLabel, defaultRange, listScrollerRef, setDetailSnapshot, setDetailDialogOpen, listShellRef, freshLogIDs, logPanel, selectedUserID, setSelectedUserID, setSelectedAPIKeyID, selectedEndpoint, setSelectedEndpoint, selectedProvider, setSelectedProvider, selectedModel, setSelectedModel, setModelPickerOpen, setModelSearchQuery, startDate, setStartDate, endDate, setEndDate, severityFilter, setSeverityFilter, mismatchFilter, setMismatchFilter, searchKeyword, setSearchKeyword, deferredSearch, setCurrentPage, currentPage, totalPages, users, exportLogs, setExportBytes, exportAbortRef, selectedAPIKey, effectiveSelectedAPIKeyID, startTime, endTime, mismatchParam, severityCounts, countsError, refreshCounts, logs, hasMore, isLoading, isLoadingMore, isQueryError, loadMore, freezeLiveInsert, resumeLiveInsert, logsRef } = state;
     const handleSelectEndpoint = (value: string) => {
         setSelectedEndpoint(value);
         setCurrentPage(1);
     };
     const handleSelectProvider = (value: string) => {
         setSelectedProvider(value);
+        // 换厂商不清 selectedModel：模型名是用户自己的选择，厂商只换统计口径。
+        // 当前候选里没有它时，下拉会把它排在「全部模型」后面继续显示（见 use-log-page-state 的合并）。
         setCurrentPage(1);
     };
     const handleSelectModel = (value: string) => {
@@ -42,6 +44,9 @@ export function useLogPageControls(state: ReturnType<typeof useLogPageState>) {
         setSelectedEndpoint('');
         setSelectedProvider('');
         setSelectedModel('');
+        // 重置是唯一该清模型下拉的地方：搜索词与展开状态一起收掉，下次打开不用带着上次的词。
+        setModelSearchQuery('');
+        setModelPickerOpen(false);
         setSeverityFilter('all');
         setMismatchFilter('all');
         setSearchKeyword('');

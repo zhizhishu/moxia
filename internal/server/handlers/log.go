@@ -54,6 +54,10 @@ func registerLogRoutes() {
 				Handle(LogSnapshotJSON),
 		).
 		AddRoute(
+			router.NewRoute("/model-facets", http.MethodGet).
+				Handle(listLogModelFacets),
+		).
+		AddRoute(
 			router.NewRoute("/:id", http.MethodGet).
 				Handle(getLog),
 		)

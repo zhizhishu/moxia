@@ -58,9 +58,9 @@ Endpoint names below are relative to `web/src/api/endpoints/` (extension omitted
 - [command](web/src/components/modules/command/command-palette.tsx) (2 files): `channel`, `user`
 - [dashboard](web/src/components/modules/dashboard/index.tsx) (6 files): `dashboard`, `stats`, `user`
 - [home](web/src/components/modules/home/index.tsx) (8 files): `stats`, `user`
-- [key](web/src/components/modules/key/index.tsx) (20 files): `access-plan`, `apikey`, `guest-key`, `redeem`, `stats`, `user`
-- [log](web/src/components/modules/log/index.tsx) (41 files): `apikey`, `channel`, `intervention`, `log`, `log-severity`, `media-task`,
-  `model`, `setting`, `user`
+- [key](web/src/components/modules/key/index.tsx) (21 files): `access-plan`, `apikey`, `guest-key`, `redeem`, `stats`, `user`
+- [log](web/src/components/modules/log/index.tsx) (42 files): `apikey`, `channel`, `intervention`, `log`, `log-severity`, `media-task`,
+  `setting`, `user`
 - [login](web/src/components/modules/login/index.tsx) (1 files): `apikey`, `user`
 - [logo](web/src/components/modules/logo/index.tsx) (1 files): no direct endpoint imports
 - [mcp](web/src/components/modules/mcp/index.tsx) (1 files): `apikey`, `mcp`, `model`, `setting`, `user`
@@ -101,7 +101,7 @@ Dynamic expressions, composed base URLs, and permission checks require source in
 - [intervention](web/src/api/endpoints/intervention.ts): 1 files, 5 URL patterns; `/api/v1/intervention/list`,
   `/api/v1/intervention/{expr}/abort`
   Static path matches: intervention
-- [log](web/src/api/endpoints/log.ts): 10 files, 11 URL patterns; `/api/v1/log/cleanup`, `/api/v1/log/clear`
+- [log](web/src/api/endpoints/log.ts): 11 files, 12 URL patterns; `/api/v1/log/cleanup`, `/api/v1/log/clear`
   Static path matches: log
 - [log-severity](web/src/api/endpoints/log-severity.ts): 1 files, 0 URL patterns; no URL literals found
 - [mcp](web/src/api/endpoints/mcp.ts): 1 files, 1 URL patterns; `/api/v1/mcp/stats`
@@ -144,7 +144,7 @@ Dynamic expressions, composed base URLs, and permission checks require source in
 
 Assembly: [internal/server/handlers/routes.go](internal/server/handlers/routes.go) → [internal/server/router/router.go](internal/server/router/router.go);
 caller: [internal/server/server.go](internal/server/server.go#L60) (RegisterRoutes before RegisterAll).
-62 groups / 284 route declarations; paths below are group-relative.
+62 groups / 285 route declarations; paths below are group-relative.
 Group middleware order is preserved. `public` means no group middleware, not an authorization conclusion.
 
 - [access_plan](internal/server/handlers/access_plan.go#L18) `/api/v1/access-plan` [Auth, AdminOnly, RequireJSON]
@@ -186,11 +186,11 @@ Group middleware order is preserved. `public` means no group middleware, not an 
 - [intervention](internal/server/handlers/intervention.go#L17) `/api/v1/intervention` [Auth, AdminOnly]
   `GET /:id`; `GET /list`; `POST /:id/abort`; `POST /:id/retry`
 - [log](internal/server/handlers/log.go#L26) `/api/v1/log` [Auth]
-  `DELETE /clear`; `GET /:id`; `GET /count`; `GET /export`; `GET /list`; `GET /state-snapshot`; `GET /storage`
-  `GET /stream-token`
-- [log](internal/server/handlers/log.go#L61) `/api/v1/log` [public]
+  `DELETE /clear`; `GET /:id`; `GET /count`; `GET /export`; `GET /list`; `GET /model-facets`; `GET /state-snapshot`
+  `GET /storage`; `GET /stream-token`
+- [log](internal/server/handlers/log.go#L65) `/api/v1/log` [public]
   `GET /stream`; `GET /stream-state`
-- [log](internal/server/handlers/log.go#L72) `/api/v1/log` [Auth, AdminOnly]
+- [log](internal/server/handlers/log.go#L76) `/api/v1/log` [Auth, AdminOnly]
   `GET /diagnostics`; `GET /health`; `POST /cleanup`
 - [log_image](internal/server/handlers/log_image.go#L18) `/api/v1/log` [Auth, AdminOnly]
   `GET /image/:hash`
@@ -311,7 +311,7 @@ Imports below are direct handler → admin package edges, not exclusive ownershi
 - [channel](internal/admin/channel): `orchestration.go`, `orchestration_systemone_test.go`, `service.go`
   HTTP adapters: channel
 - [logs](internal/admin/logs): `export.go`, `image.go`, `service.go`
-  HTTP adapters: log, log_export, log_image
+  HTTP adapters: log, log_export, log_facets, log_image
 - [migration](internal/admin/migration): `service.go`
   HTTP adapters: migration
 - [promptrule](internal/admin/promptrule): `redteam_config.go`, `redteam_run.go`, `redteam_sender.go`, `redteam_v2_cases.go`,
@@ -333,7 +333,7 @@ Imports below are direct handler → admin package edges, not exclusive ownershi
 - [internal/jobs](internal/jobs) (26 Go files, including tests): explicit lifecycle owner plus audit/probe background workers.
   Subtrees: `circuit_probe/`, `creative_audit/`, `model_audit/`
 - [internal/model](internal/model) (79 Go files, including tests): persisted/domain structures and contracts.
-- [internal/op](internal/op) (250 Go files, including tests): authoritative persistence/cache operations; shared by slices and data plane.
+- [internal/op](internal/op) (252 Go files, including tests): authoritative persistence/cache operations; shared by slices and data plane.
 - [internal/prompt](internal/prompt) (3 Go files, including tests): shared prompt resolution.
 - [internal/redact](internal/redact) (9 Go files, including tests): shared redaction policy/engine.
 - [internal/relay](internal/relay) (418 Go files, including tests): protected forwarding orchestration, balancing, retries and streaming.

@@ -30,6 +30,9 @@ const PROVIDER_TAXONOMY_PREFIXES: Record<string, string[]> = {
     microsoft: ['phi-', 'wizardlm'],
 };
 
+/** taxonomy 的厂商 id 列表（顺序即上表顺序）。只读导出，供「按厂商搜模型」这类派生用，不改变匹配行为。 */
+export const providerTaxonomyIds: readonly string[] = Object.keys(PROVIDER_TAXONOMY_PREFIXES);
+
 export function normalizeModelTaxonomy(name: string): { pathProvider: string; baseModel: string } {
     const lower = (name || '').trim().toLowerCase();
     if (!lower) return { pathProvider: '', baseModel: '' };

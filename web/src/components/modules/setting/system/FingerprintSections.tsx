@@ -1,5 +1,6 @@
 import { Fingerprint, Pencil, Zap } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { SettingKey } from '@/api/endpoints/setting';
 import { SettingText, SystemCard } from './SectionPrimitives';
@@ -20,16 +21,16 @@ export function renderFingerprintSections(context: SystemContext, headers: Heade
         label: string,
         optionPrefix: 'claudeCLIReasoningEffort' | 'codexDefaultReasoningEffort',
     ) => (
-        <select
-            value={value}
-            onChange={(event) => onChange(event.target.value)}
-            aria-label={label}
-            className="h-9 w-full min-w-0 rounded-xl border border-input bg-background px-3 text-sm text-foreground"
-        >
-            {DEFAULT_EFFORT_VALUES.map((level) => (
-                <option key={level} value={level}>{t(`${optionPrefix}.${level}`)}</option>
-            ))}
-        </select>
+        <Select value={value} onValueChange={onChange}>
+            <SelectTrigger aria-label={label} className="w-full min-w-0">
+                <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+                {DEFAULT_EFFORT_VALUES.map((level) => (
+                    <SelectItem key={level} value={level}>{t(`${optionPrefix}.${level}`)}</SelectItem>
+                ))}
+            </SelectContent>
+        </Select>
     );
     const headerRows = (rows: typeof claudeHeaderRows) => (
         <div className="grid gap-1.5">

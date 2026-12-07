@@ -17,6 +17,11 @@ const React = require('react');
 const { load } = require('./load-typescript.cjs');
 
 const PAGE_SIZE = 20;
+// 镜像 src/components/ui/select.tsx:9-11（Radix Select 不接受 value=""，空串一律换成哨兵值）。
+// 照抄而不 import，是因为真模块会拉进 Radix；文末有一条静态守卫钉住这份镜像没和真源漂开。
+const SELECT_ALL_SENTINEL = '__moxia_all__';
+const toSelectValue = (value) => (value ? value : SELECT_ALL_SENTINEL);
+const fromSelectValue = (value) => (value === SELECT_ALL_SENTINEL ? '' : value);
 // 组件里「排队中」桶 → 后端原始状态集合（逗号分隔，后端按 IN 过滤）。
 const QUEUED_STATUS_SET = 'not_start,submitted,queued';
 
@@ -72,21 +77,45 @@ function text(node) {
     if (typeof node !== 'object') return String(node);
     return text(node.props?.children);
 }
-function flatten(node, out = []) {
-    if (Array.isArray(node)) {
-        for (const child of node) flatten(child, out);
-        return out;
-    }
-    if (!node || typeof node === 'boolean') return out;
-    out.push(node);
-    return out;
-}
 const countCards = (tree) => findAll(tree, (node) => typeof node.type === 'function').length;
 const nextButton = (tree) => findElement(tree, (node) => node.type === 'Button' && text(node).includes(translate('nextPage')));
-const selects = (tree) => findAll(tree, (node) => node.type === 'select');
-// 页面上第一个 select 是「类型」筛选，状态筛选只能按 aria-label 定位，别盲取第一个。
-const selectByLabel = (tree, label) => findElement(selects(tree), (node) => node.props?.['aria-label'] === label);
-const optionsOf = (select) => flatten(select.props?.children).filter((node) => node?.type === 'option');
+
+// 筛选控件现在可能是原生 <select>、Radix <Select> 或共享 <SearchableSelect>：
+// 一律按「控件 + 选项值」识别，不看实现细节，行为断言才不会被换控件换掉。
+const CONTROL_TYPES = new Set(['select', 'Select', 'SearchableSelect']);
+const selects = (tree) => findAll(tree, (node) => CONTROL_TYPES.has(node.type));
+// 选项值回到组件自己的语义：哨兵值要换回空串，否则「全部」在断言里看起来是个别的值。
+const decodedSelectValue = (value) => (typeof value === 'string' ? fromSelectValue(value) : value);
+const optionsOf = (control) => {
+    if (control.type === 'SearchableSelect') {
+        return (control.props?.options ?? []).map((option) => ({
+            value: decodedSelectValue(option?.value),
+            label: option?.label ?? String(option?.value ?? ''),
+        }));
+    }
+    return findAll(control, (node) => node !== control && (node.type === 'option' || node.type === 'SelectItem'))
+        .map((node) => ({ value: decodedSelectValue(node.props?.value), label: text(node) || String(node.props?.children ?? '') }));
+};
+// aria-label 可能挂在控件本身，也可能挂在它的 trigger / value 上。
+const labelsOf = (control) => findAll(control, (node) => typeof node.props?.['aria-label'] === 'string')
+    .map((node) => node.props['aria-label']);
+// 页面上第一个控件是「类型」筛选，状态筛选只能按 aria-label 或选项值定位，别盲取第一个。
+const selectByLabel = (tree, label) => findElement(selects(tree), (node) => labelsOf(node).includes(label));
+const selectWithValues = (tree, values) => findElement(selects(tree), (node) => {
+    const got = optionsOf(node).map((option) => option.value);
+    return values.every((value) => got.includes(value));
+});
+// 选一个选项：原生走 onChange(event)；受控组件走 onValueChange(value)，Radix Select 还要把
+// 空串换回哨兵（组件内部再 fromSelectValue 还原成 ''）。
+const choose = (control, value) => {
+    if (typeof control.props?.onValueChange === 'function') {
+        control.props.onValueChange(control.type === 'Select' ? toSelectValue(value) : value);
+    } else if (typeof control.props?.onChange === 'function') {
+        control.props.onChange({ target: { value } });
+    } else {
+        throw new Error(`筛选控件 ${String(control.type)} 既没有 onValueChange 也没有 onChange`);
+    }
+};
 
 // 直接调用真实的 MediaTaskPanel（无 DOM）：只需能用的 useState/useEffect +
 // 真 media-task.ts + 一个假服务端，就能观察「页码会不会自己收回来」。
@@ -176,6 +205,13 @@ function panelHarness() {
         '@/components/ui/badge': widgets('Badge'),
         '@/components/ui/button': widgets('Button'),
         '@/components/ui/dialog': widgets('Dialog DialogContent DialogHeader DialogTitle'),
+        '@/components/ui/select': {
+            ...widgets('Select SelectContent SelectItem SelectTrigger SelectValue'),
+            SELECT_ALL_SENTINEL,
+            toSelectValue,
+            fromSelectValue,
+        },
+        '@/components/ui/searchable-select': widgets('SearchableSelect'),
         '@/components/ui/progress': widgets('Progress'),
         '@/components/common/CopyButton': widgets('CopyIconButton'),
         '@/lib/utils': { cn: (...parts) => parts.filter(Boolean).join(' ') },
@@ -207,21 +243,21 @@ test('MediaTaskPanel: a shrinking filtered total pulls the page back instead of 
     const h = panelHarness();
     h.server.rows = queuedTasks(21);
 
-    // 筛选控件先认清楚：第一个 select 是「类型」，状态筛选按 aria-label 拿。
+    // 筛选控件先认清楚：第一个控件是「类型」，状态筛选按 aria-label 或选项值拿。
     let tree = h.render();
-    const typeSelect = selectByLabel(tree, translate('typeFilter'));
-    const statusSelect = selectByLabel(tree, translate('statusFilter'));
+    const typeSelect = selectByLabel(tree, translate('typeFilter')) ?? selectWithValues(tree, ['image', 'video']);
+    const statusSelect = selectByLabel(tree, translate('statusFilter')) ?? selectWithValues(tree, [QUEUED_STATUS_SET]);
     assert.ok(typeSelect, '类型筛选在');
-    assert.ok(statusSelect, '状态筛选按 aria-label 定位得到');
-    assert.equal(selects(tree)[0], typeSelect, '第一个 select 是类型筛选');
-    assert.notEqual(selects(tree)[0], statusSelect, '状态筛选不是第一个 select，不能盲取');
-    assert.deepEqual(optionsOf(typeSelect).map((node) => node.props.value), ['', 'image', 'video'], '类型筛选的选项是 kind，不是状态集合');
+    assert.ok(statusSelect, '状态筛选按 aria-label / 选项值定位得到');
+    assert.equal(selects(tree)[0], typeSelect, '第一个控件是类型筛选');
+    assert.notEqual(selects(tree)[0], statusSelect, '状态筛选不是第一个控件，不能盲取');
+    assert.deepEqual(optionsOf(typeSelect).map((option) => option.value), ['', 'image', 'video'], '类型筛选的选项是 kind，不是状态集合');
 
     // 筛到「排队中」：共 21 条，两页。
-    const queuedOption = optionsOf(statusSelect).find((node) => text(node) === translate('statusQueued'));
+    const queuedOption = optionsOf(statusSelect).find((option) => option.label === translate('statusQueued'));
     assert.ok(queuedOption, '「排队中」选项在');
-    assert.equal(queuedOption.props.value, QUEUED_STATUS_SET, '状态筛选发的是逗号集合，不是单值');
-    statusSelect.props.onChange({ target: { value: queuedOption.props.value } });
+    assert.equal(queuedOption.value, QUEUED_STATUS_SET, '状态筛选发的是逗号集合，不是单值');
+    choose(statusSelect, queuedOption.value);
     tree = h.render();
     assert.equal(h.calls.at(-1).page, 1);
     assert.equal(h.calls.at(-1).status, QUEUED_STATUS_SET, '逗号集合原样到服务端');
@@ -300,4 +336,17 @@ test('MediaTaskPanel: placeholder data never resyncs the page — only a settled
     assert.deepEqual(h.calls.slice(-2).map((call) => call.page), [2, 1], '页码是从 2 被收回 1，不是本来就停在 1');
     assert.equal(h.calls.at(-1).page, 1, 'settled response pulls the page back');
     assert.equal(countCards(recovered), 20, '20 条任务重新可见');
+});
+
+test('select 哨兵镜像与真源一致（Radix Select 不接受 value=""）', () => {
+    const source = readFileSync(path.join(__dirname, '..', 'src', 'components', 'ui', 'select.tsx'), 'utf8');
+    assert.match(source, /export const SELECT_ALL_SENTINEL = '__moxia_all__';/);
+    assert.match(source, /export const toSelectValue = \(value: string \| undefined \| null\) => \(value \? value : SELECT_ALL_SENTINEL\);/);
+    assert.match(source, /export const fromSelectValue = \(value: string\) => \(value === SELECT_ALL_SENTINEL \? '' : value\);/);
+    // 行为也钉住：空串 ←→ 哨兵互转，非空值原样往返。
+    assert.equal(SELECT_ALL_SENTINEL, '__moxia_all__');
+    assert.equal(toSelectValue(''), SELECT_ALL_SENTINEL);
+    assert.equal(toSelectValue('video'), 'video');
+    assert.equal(fromSelectValue(SELECT_ALL_SENTINEL), '');
+    assert.equal(fromSelectValue('video'), 'video');
 });

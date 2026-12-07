@@ -11,6 +11,18 @@ const mod = load(require('node:path').join(__dirname, '../src/components/modules
     'lucide-react': new Proxy({}, { get: () => 'icon' }),
     '@/components/ui/button': { Button: 'button' },
     '@/components/ui/input': { Input: 'input' },
+    // 三个条件下拉改成 Radix Select 后必须在这里替身（本文件只验纯函数，不渲染）。
+    '@/components/ui/select': {
+        Select: 'Select',
+        SelectContent: 'SelectContent',
+        SelectItem: 'SelectItem',
+        SelectTrigger: 'SelectTrigger',
+        SelectValue: 'SelectValue',
+        // 与 ui/select.tsx:9-11 同一份空值互转契约：'' ⇄ '__moxia_all__'（Radix 禁 value=""）。
+        SELECT_ALL_SENTINEL: '__moxia_all__',
+        toSelectValue: (value) => (value ? value : '__moxia_all__'),
+        fromSelectValue: (value) => (value === '__moxia_all__' ? '' : value),
+    },
 });
 const { validateRule, rulesToJson, parseRulesJson } = mod;
 

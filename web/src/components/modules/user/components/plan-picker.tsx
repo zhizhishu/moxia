@@ -1,11 +1,12 @@
 'use client';
 
-import { Check, ChevronDown } from 'lucide-react';
+import { Check } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import type { AccessPlan } from '@/api/endpoints/access-plan';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SELECT_ALL_SENTINEL, fromSelectValue, toSelectValue } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
 import { planLabel } from './shared';
-import { HelpTip, input } from './ui-bits';
+import { HelpTip } from './ui-bits';
 
 // 空态（站点一档都没建）与「编辑态仍要显示主档行」共用同一份样式。
 const emptyClass = 'rounded-xl border border-dashed border-border px-3 py-4 text-center text-xs text-muted-foreground';
@@ -78,26 +79,24 @@ export function PlanPicker({ plans, value, defaultID, onChange, explicitMaster =
                     ) : (
                         <div className="text-xs text-muted-foreground">{t('default')}</div>
                     )}
-                    <div className="relative">
-                        <select
-                            value={effectiveDefault ?? ''}
-                            aria-label={explicitMaster ? t('setMaster') : undefined}
-                            onChange={(e) => onChange(value, Number(e.target.value) || undefined)}
-                            className={cn(
-                                input,
-                                'appearance-none pr-8',
-                                pendingMaster && 'text-muted-foreground'
-                            )}
+                    <div className="min-w-0">
+                        <Select
+                            value={toSelectValue(effectiveDefault == null ? '' : String(effectiveDefault))}
+                            onValueChange={(next) => onChange(value, Number(fromSelectValue(next)) || undefined)}
                         >
-                            {/* 编辑态始终给「待确认」空选项：选它 = 取消主档（不自动补选），已有主档时也能直接清掉。 */}
-                            {explicitMaster && <option value="">{ut('table.masterPending')}</option>}
-                            {/* 当前主档已停用/不在勾选里：照列表口径显示（正数 ID 就是主档），标成不可再选，不谎报待确认。 */}
-                            {masterNotSelectable && <option value={master} disabled>{`${currentMaster ? planLabel(currentMaster) : `#${master}`} · ${ut('table.master')}`}</option>}
-                            {masterChoices.map((p) => (
-                                <option key={p.id} value={p.id}>{planLabel(p)}{explicitMaster && p.id === master ? ` · ${ut('table.master')}` : ''}</option>
-                            ))}
-                        </select>
-                        <ChevronDown className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-muted-foreground" />
+                            <SelectTrigger aria-label={explicitMaster ? t('setMaster') : t('default')} className={cn('w-full', pendingMaster && 'text-muted-foreground')}>
+                                <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                                {/* 编辑态始终给「待确认」项：选它 = 取消主档（不自动补选），已有主档时也能直接清掉。 */}
+                                {explicitMaster && <SelectItem value={SELECT_ALL_SENTINEL}>{ut('table.masterPending')}</SelectItem>}
+                                {/* 当前主档已停用/不在勾选里：照列表口径显示（正数 ID 就是主档），标成不可再选，不谎报待确认。 */}
+                                {masterNotSelectable && <SelectItem value={String(master)} disabled>{`${currentMaster ? planLabel(currentMaster) : `#${master}`} · ${ut('table.master')}`}</SelectItem>}
+                                {masterChoices.map((p) => (
+                                    <SelectItem key={p.id} value={String(p.id)}>{planLabel(p)}{explicitMaster && p.id === master ? ` · ${ut('table.master')}` : ''}</SelectItem>
+                                ))}
+                            </SelectContent>
+                        </Select>
                     </div>
                 </div>
             )}

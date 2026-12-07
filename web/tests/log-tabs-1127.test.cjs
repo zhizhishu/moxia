@@ -139,9 +139,12 @@ test('live tab: dropdown filters from live set, count, elapsed-desc ordering, vi
     // 只放在途（running）请求；结束的从列表移走。
     assert.match(tab, /state\.status === 'running'/);
     // fix-ui1127a-r1 第 2 条：下拉框不是文本框，选项取当前在途集合里出现过的值。
+    // 2026-12 起筛选统一走可搜索选择器（SearchableSelect）：四个筛选控件照旧齐全，
+    // 原生 <select> 一个都不许剩（整模块冗余守卫见 log-filters.test.cjs）。
     assert.doesNotMatch(tab, /type="text"/);
-    const selectCount = (tab.match(/<select/g) || []).length;
-    assert.ok(selectCount >= 4, `expected >= 4 filter selects, got ${selectCount}`);
+    assert.doesNotMatch(tab, /<select\b/);
+    const searchableCount = (tab.match(/<SearchableSelect\b/g) || []).length;
+    assert.equal(searchableCount, 4, `expected exactly 4 SearchableSelect filter controls, got ${searchableCount}`);
     assert.match(tab, /uniq\(running\.map/);
     assert.match(tab, /userKeyOptions/);
     // 用户/Key 下拉仅管理员。

@@ -14,7 +14,7 @@ function readSplitSource(filename, encoding = 'utf8') {
         '/components/modules/model-audit/PelicanTest.tsx': ['PelicanTest.tsx', 'CreativeCard.tsx'],
         '/components/modules/log/index.tsx': [
             'index.tsx', 'log-page-model.tsx', 'use-log-page-state.tsx',
-            'use-log-page-controls.tsx', 'log-request-page.tsx',
+            'use-log-page-controls.tsx', 'log-request-page.tsx', 'log-filter-bar.tsx',
         ],
     };
     for (const [suffix, files] of Object.entries(groups)) {

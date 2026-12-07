@@ -1,5 +1,6 @@
 import { AlertTriangle, Gift } from 'lucide-react';
 import { Input } from '@/components/ui/input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { SettingKey } from '@/api/endpoints/setting';
 import { normalizeUpstreamErrorBodyMode } from '../../../../lib/upstream-error-mode';
@@ -30,19 +31,21 @@ export function renderUserSections(context: SystemContext) {
             <p className="-mt-3 text-xs leading-5 text-muted-foreground">{t('checkIn.hint')}</p>
             <div className="grid gap-1.5">
                 <span className="text-xs text-muted-foreground">{t('checkIn.rewardMode')}</span>
-                <select
+                <Select
                     value={checkInRewardMode}
-                    onChange={(event) => {
-                        const value = event.target.value;
+                    onValueChange={(value) => {
                         setCheckInRewardMode(value);
                         handleSave(SettingKey.CheckInRewardMode, value, initialCheckInRewardMode.current);
                     }}
-                    aria-label={t('checkIn.rewardMode')}
-                    className="h-9 w-full min-w-0 rounded-xl border border-input bg-background px-3 text-sm text-foreground"
                 >
-                    <option value="fixed">{t('checkIn.fixed')}</option>
-                    <option value="random">{t('checkIn.random')}</option>
-                </select>
+                    <SelectTrigger aria-label={t('checkIn.rewardMode')} className="w-full min-w-0">
+                        <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                        <SelectItem value="fixed">{t('checkIn.fixed')}</SelectItem>
+                        <SelectItem value="random">{t('checkIn.random')}</SelectItem>
+                    </SelectContent>
+                </Select>
             </div>
             <div className="grid gap-1.5">
                 <span className="text-xs text-muted-foreground">{t('checkIn.fixed')}</span>
@@ -110,21 +113,24 @@ export function renderUserSections(context: SystemContext) {
             <div className="grid gap-1.5">
                 <span className="text-xs text-muted-foreground">{t('upstreamError.bodyMode')}</span>
                 <div className="grid gap-2 sm:grid-cols-[180px_minmax(0,1fr)]">
-                    <select
+                    <Select
                         value={upstreamErrorBodyMode}
-                        onChange={(event) => {
+                        onValueChange={(next) => {
                             // 仅保存现行错误正文模式。
-                            const value = normalizeUpstreamErrorBodyMode(event.target.value);
+                            const value = normalizeUpstreamErrorBodyMode(next);
                             setUpstreamErrorBodyMode(value);
                             handleSave(SettingKey.UpstreamErrorBodyMode, value, initialUpstreamErrorBodyMode.current);
                         }}
-                        aria-label={t('upstreamError.bodyMode')}
-                        className="h-9 w-full min-w-0 rounded-xl border border-input bg-background px-3 text-sm text-foreground"
                     >
-                        <option value="redacted_upstream">{t('upstreamError.redacted')}</option>
-                        <option value="custom_message">{t('upstreamError.custom')}</option>
-                        <option value="moxia_standard">{t('upstreamError.standard')}</option>
-                    </select>
+                        <SelectTrigger aria-label={t('upstreamError.bodyMode')} className="w-full min-w-0">
+                            <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                            <SelectItem value="redacted_upstream">{t('upstreamError.redacted')}</SelectItem>
+                            <SelectItem value="custom_message">{t('upstreamError.custom')}</SelectItem>
+                            <SelectItem value="moxia_standard">{t('upstreamError.standard')}</SelectItem>
+                        </SelectContent>
+                    </Select>
                     <Input
                         value={upstreamErrorCustomMessage}
                         onChange={(event) => setUpstreamErrorCustomMessage(event.target.value)}

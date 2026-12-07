@@ -6,13 +6,15 @@ import { useTranslations } from 'next-intl';
 import { useCopyToClipboard } from '@uidotdev/usehooks';
 import type { APIKey } from '@/api/endpoints/apikey';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SELECT_ALL_SENTINEL, fromSelectValue, toSelectValue } from '@/components/ui/select';
+import { SearchableSelect } from '@/components/ui/searchable-select';
 import { CopyIconButton } from '@/components/common/CopyButton';
 import { toast } from '@/components/common/Toast';
 import { cn } from '@/lib/utils';
 import { Seg, btn } from '@/components/modules/user/components/ui-bits';
 import { keyFamilies, keyModels, keyStatus, maskKeyLong } from '../lib/key-filters';
 import { CLIENT_FAMILY, CURL_FAMILIES, GUIDE_CLIENTS, buildGuide, type CurlFamily, type GuideBlock, type GuideClient, type GuideShell } from '../lib/key-guide';
-import { inputCls, useFamilyLabel } from './bits';
+import { useFamilyLabel } from './bits';
 
 export function getBrowserBaseUrl(): string {
     if (typeof window === 'undefined') return 'https://your-moxia.example';
@@ -78,24 +80,33 @@ export function KeyGuideDialog({ open, onOpenChange, keys, keyID, spentOf }: {
                             <CopyIconButton data-compact="true" text={baseUrl} className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-background hover:text-foreground max-sm:min-h-0 max-sm:min-w-0" copyIconClassName="size-3.5" checkIconClassName="size-3.5" />
                             <div className="ml-auto flex flex-wrap items-center gap-2">
                                 {keys.length > 1 && (
-                                    <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                                        {t('key')}
-                                        <select className={cn(inputCls, 'h-8 w-40 text-xs')} value={apiKey.id} onChange={(e) => { setSelectedID(Number(e.target.value)); setPlanSlug(''); }}>
-                                            {keys.map((k) => <option key={k.id} value={k.id}>{k.name}</option>)}
-                                        </select>
-                                    </label>
+                                    <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+                                        <span className="shrink-0">{t('key')}</span>
+                                        <SearchableSelect
+                                            ariaLabel={t('key')}
+                                            className="h-8 w-40 text-xs"
+                                            value={String(apiKey.id)}
+                                            onValueChange={(value) => { setSelectedID(Number(value)); setPlanSlug(''); }}
+                                            options={keys.map((k) => ({ value: String(k.id), label: k.name }))}
+                                        />
+                                    </div>
                                 )}
                                 {plans.length > 1 && (
-                                    <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                                        {t('plan')}
-                                        <select className={cn(inputCls, 'h-8 w-36 text-xs')} value={planSlug} onChange={(e) => setPlanSlug(e.target.value)}>
-                                            {plans.map((p) => (
-                                                <option key={p.id} value={p.id === defaultPlanID ? '' : p.slug}>
-                                                    {(p.display_name?.trim() || p.slug) + (p.id === defaultPlanID ? t('planDefault') : '')}
-                                                </option>
-                                            ))}
-                                        </select>
-                                    </label>
+                                    <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+                                        <span className="shrink-0">{t('plan')}</span>
+                                        <Select value={toSelectValue(planSlug)} onValueChange={(value) => setPlanSlug(fromSelectValue(value))}>
+                                            <SelectTrigger size="sm" aria-label={t('plan')} className="w-36 text-xs">
+                                                <SelectValue />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                {plans.map((p) => (
+                                                    <SelectItem key={p.id} value={p.id === defaultPlanID ? SELECT_ALL_SENTINEL : toSelectValue(p.slug)}>
+                                                        {(p.display_name?.trim() || p.slug) + (p.id === defaultPlanID ? t('planDefault') : '')}
+                                                    </SelectItem>
+                                                ))}
+                                            </SelectContent>
+                                        </Select>
+                                    </div>
                                 )}
                             </div>
                         </div>

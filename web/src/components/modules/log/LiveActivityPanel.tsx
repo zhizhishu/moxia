@@ -12,6 +12,7 @@ import { useChannelList } from '@/api/endpoints/channel';
 import { useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { SearchableSelect, type SearchableSelectOption } from '@/components/ui/searchable-select';
 import { cn } from '@/lib/utils';
 import { toast } from '@/components/common/Toast';
 import { ChevronDown, ChevronRight, Loader2, RotateCw, WifiOff, X } from 'lucide-react';
@@ -296,6 +297,14 @@ export function LiveActivityPanel({
                     const draft = drafts[intervention.id] ?? { channelID: '', keyID: '', modelName: '' };
                     const selectedChannel = enabledChannels.find((channel) => channel.id === Number(draft.channelID));
                     const enabledKeys = selectedChannel?.keys?.filter((key) => key.enabled) ?? [];
+                    const channelSelectOptions: SearchableSelectOption[] = [
+                        { value: '', label: t('channel') },
+                        ...enabledChannels.map((channel) => ({ value: String(channel.id), label: channel.name })),
+                    ];
+                    const keySelectOptions: SearchableSelectOption[] = [
+                        { value: '', label: t('key') },
+                        ...enabledKeys.map((key) => ({ value: String(key.id), label: key.remark || `Key #${key.id}` })),
+                    ];
                     const stopping = abortIntervention.isPending && abortIntervention.variables === intervention.id;
 
                     return (
@@ -343,29 +352,23 @@ export function LiveActivityPanel({
                                             {t('override')}
                                         </summary>
                                         <div className="grid grid-cols-1 gap-2 pt-1 sm:grid-cols-2">
-                                            <select
-                                                aria-label={t('channel')}
+                                            <SearchableSelect
+                                                ariaLabel={t('channel')}
                                                 value={draft.channelID}
-                                                onChange={(event) => updateDraft(intervention.id, { channelID: event.target.value, keyID: '' })}
-                                                className="h-8 min-w-0 rounded-md border border-input bg-background px-2 text-xs"
-                                            >
-                                                <option value="">{t('channel')}</option>
-                                                {enabledChannels.map((channel) => (
-                                                    <option key={channel.id} value={channel.id}>{channel.name}</option>
-                                                ))}
-                                            </select>
-                                            <select
-                                                aria-label={t('key')}
+                                                onValueChange={(value) => updateDraft(intervention.id, { channelID: value, keyID: '' })}
+                                                options={channelSelectOptions}
+                                                placeholder={t('channel')}
+                                                className="h-8 max-sm:min-h-11 min-w-0"
+                                            />
+                                            <SearchableSelect
+                                                ariaLabel={t('key')}
                                                 value={draft.keyID}
-                                                onChange={(event) => updateDraft(intervention.id, { keyID: event.target.value })}
+                                                onValueChange={(value) => updateDraft(intervention.id, { keyID: value })}
+                                                options={keySelectOptions}
+                                                placeholder={t('key')}
                                                 disabled={!selectedChannel}
-                                                className="h-8 min-w-0 rounded-md border border-input bg-background px-2 text-xs"
-                                            >
-                                                <option value="">{t('key')}</option>
-                                                {enabledKeys.map((key) => (
-                                                    <option key={key.id} value={key.id}>{key.remark || `Key #${key.id}`}</option>
-                                                ))}
-                                            </select>
+                                                className="h-8 max-sm:min-h-11 min-w-0"
+                                            />
                                             <input
                                                 aria-label={t('model')}
                                                 value={draft.modelName}

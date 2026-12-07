@@ -165,7 +165,36 @@ function makeHarness(componentPath, exportName, settings, extraMocks) {
             return found;
         },
         inputByValue(value) { return this.inputs().find((n) => String(n.props?.value) === String(value)); },
-        selectByLabel(label) { return findElement(tree, (n) => n.type === 'select' && n.props?.['aria-label'] === label); },
+        // Radix Select 没有原生节点：值在 Root 上、aria-label 在 Trigger 上、选项是 SelectItem。
+        // 用 Trigger 的 aria-label 找回所属的 Root，再返回一个与原生 <select> 同形状的适配体，
+        // 下面所有 props.value / props.onChange({ target: { value } }) 断言因此逐字不变。
+        selectByLabel(label) {
+            const hasLabel = (node) => findElement(node, (n) => n.type === 'SelectTrigger' && n.props?.['aria-label'] === label);
+            const findRoot = (node) => {
+                if (Array.isArray(node)) {
+                    for (const child of node) {
+                        const hit = findRoot(child);
+                        if (hit) return hit;
+                    }
+                    return undefined;
+                }
+                if (!node || typeof node !== 'object') return undefined;
+                if (node.type === 'Select' && hasLabel(node.props?.children)) return node;
+                return findRoot(node.props?.children);
+            };
+            const root = findRoot(tree);
+            if (!root) return undefined;
+            return {
+                type: 'select',
+                props: {
+                    value: root.props?.value,
+                    disabled: root.props?.disabled,
+                    // Radix 的 onValueChange 收字符串，包成原生 event 形状再交给调用方。
+                    onChange: (event) => root.props?.onValueChange?.(event.target.value),
+                    children: root.props?.children,
+                },
+            };
+        },
         switchByLabel(label) { return findElement(tree, (n) => n.type === 'Switch' && n.props?.['aria-label'] === label); },
         // Log.tsx has no labelled inputs; the no-breaker budget is the last one.
         lastInput() {
@@ -183,10 +212,19 @@ function makeHarness(componentPath, exportName, settings, extraMocks) {
 }
 
 const lucide = new Proxy({}, { get: (_, key) => key });
+// Radix Select 替身（原生 <select> 已全部换掉）：控件仍是字符串挂件（只做结构渲染），
+// 但空值互转 helper 必须是真函数——ErrorRulesEditor 在渲染期就调 toSelectValue/fromSelectValue。
+const selectMocks = {
+    ...widgets('Select SelectContent SelectItem SelectTrigger SelectValue'),
+    SELECT_ALL_SENTINEL: '__moxia_all__',
+    toSelectValue: (value) => (value ? value : '__moxia_all__'),
+    fromSelectValue: (value) => (value === '__moxia_all__' ? '' : value),
+};
 const systemMocks = {
     '@/components/ui/input': widgets('Input'),
     '@/components/ui/switch': widgets('Switch'),
     '@/components/ui/button': widgets('Button'),
+    '@/components/ui/select': selectMocks,
     '@/components/ui/dialog': widgets('Dialog DialogContent DialogDescription DialogFooter DialogHeader DialogTitle'),
     '@/components/ui/popover': widgets('Popover PopoverContent PopoverTrigger'),
     '@/components/animate-ui/components/animate/tooltip': widgets('Tooltip TooltipContent TooltipProvider TooltipTrigger'),
@@ -245,6 +283,8 @@ const cbMocks = {
     '@/components/ui/input': widgets('Input'),
     '@/components/ui/button': widgets('Button'),
     '@/components/ui/switch': widgets('Switch'),
+    // 规则编辑器（ErrorRulesEditor）的三个条件下拉已是 Radix Select。
+    '@/components/ui/select': selectMocks,
     // 熔断卡里的「主动探测」块要读当日用量；这里只验熔断/探测设置本身的保存行为，
     // 统计返回 undefined（界面显示破折号，不编 0）。
     '@/api/endpoints/channel': { useProbeStats: () => ({ data: undefined }) },
@@ -895,12 +935,13 @@ test('upstream body log: greyed out while 启用历史日志 is off, live again 
 // -----------------------------------------------------------------------------
 
 const EFFORT_VALUES = ['none', 'low', 'medium', 'high', 'xhigh', 'max'];
+// 选项现在是 Radix 的 SelectItem（原生 select 是 <option>）：两种都收，取值顺序不变。
 const optionValues = (select) => {
     const out = [];
     const walk = (n) => {
         if (Array.isArray(n)) return n.forEach(walk);
         if (!n || typeof n !== 'object') return;
-        if (n.type === 'option') out.push(n.props.value);
+        if (n.type === 'option' || n.type === 'SelectItem') out.push(n.props.value);
         walk(n.props?.children);
     };
     walk(select.props.children);

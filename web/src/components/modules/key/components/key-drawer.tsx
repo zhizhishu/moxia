@@ -16,6 +16,7 @@ import { useAuthStore, type User, type UserUsageRange } from '@/api/endpoints/us
 import type { AccessPlan } from '@/api/endpoints/access-plan';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { Switch } from '@/components/ui/switch';
+import { SearchableSelect } from '@/components/ui/searchable-select';
 import { cn } from '@/lib/utils';
 import { formatUSD } from '@/components/modules/user/lib/balance-preview';
 import { userPlanIDs } from '@/components/modules/user/lib/user-filters';
@@ -26,11 +27,9 @@ import { Bar, CheckMark, HelpTip, Pill, Seg, btn, btnDanger, btnPrimary, chip, c
 import { isPastExpire } from '../lib/expire';
 import { keySaveBody } from '../lib/key-save';
 import {
-    KEY_FAMILIES,
     expiryState,
     expireAfterDays,
-    isAllFamilies,
-    keyFamilies,
+    inspectKeyFamilies,
     keyModels,
     keyPlanIDs,
     keyStatus,
@@ -42,7 +41,8 @@ import {
     unixToLocalInput,
     type KeyFamily,
 } from '../lib/key-filters';
-import { KeyStatusPill, inputCls, useFamilyLabel } from './bits';
+import { KeyFamilyPicker, type KeyFamilyMode } from './key-family-picker';
+import { KeyStatusPill, inputCls } from './bits';
 
 export type KeyDrawerTab = 'settings' | 'usage';
 const EXPIRE_PRESETS = [1, 30, 90];
@@ -55,13 +55,17 @@ interface Draft {
     cap: string;
     modelMode: 'all' | 'only';
     models: string[];
+    familyMode: KeyFamilyMode;
     families: KeyFamily[];
+    familyUnknown: string[];
+    familyLegacy: boolean;
     planIDs: number[];
     defaultPlanID?: number;
 }
 
 function draftFrom(key: APIKey | null, owner: User | undefined, plans: AccessPlan[], nowSec: number): Draft {
     const models = keyModels(key);
+    const family = inspectKeyFamilies(key);
     let planIDs: number[] = key ? keyPlanIDs(key) : owner ? userPlanIDs(owner) : [];
     if (planIDs.length === 0 && !key) {
         const enabled = plans.filter((p) => p.enabled);
@@ -77,19 +81,17 @@ function draftFrom(key: APIKey | null, owner: User | undefined, plans: AccessPla
         cap: key?.max_cost ? String(key.max_cost) : '',
         modelMode: models.length > 0 ? 'only' : 'all',
         models,
-        families: key ? keyFamilies(key) : [...KEY_FAMILIES],
+        // 协议：没配 = 不限制；认得出 = 白名单；一条都认不出也停在空白名单，不自动扩成全部。
+        familyMode: family.mode === 'all' ? 'all' : 'allowlist',
+        families: family.families,
+        familyUnknown: family.unknown,
+        familyLegacy: family.isLegacySnapshot,
         planIDs,
         defaultPlanID: key?.default_access_plan_id || (owner && !key ? owner.default_access_plan_id : undefined) || planIDs[0],
     };
 }
 
-// 编辑 / 新建 API Key（稿 02）：原来是右侧最宽 960px 的抽屉，现在是 1040px 居中弹窗：
-// 左栏这把 Key 本身（名称、归属、开关、Key、能用的协议），
-// 右栏它能用什么（模型、方案），花费上限 + 有效期沉到弹窗底部通栏一条，
-// 底部 删除 Key · 取消 · 保存。key=null 时是「新建 Key」。
-// 风控审查的旧字段 request_audit / request_audit_threshold 已退役（next-1129b）：弹窗里既不显示、
-// 也不从草稿取、更不按旧对象原值回传（见 lib/key-save.ts），审查范围只在风控审查页改。
-export function KeyDrawer({ open, onOpenChange, apiKey, tab, onTabChange, users, plans, spentOf, onDelete, onGuide, onViewLogs }: {
+interface KeyDrawerProps {
     open: boolean;
     onOpenChange: (open: boolean) => void;
     apiKey: APIKey | null;
@@ -101,15 +103,17 @@ export function KeyDrawer({ open, onOpenChange, apiKey, tab, onTabChange, users,
     onDelete: (key: APIKey) => void;
     onGuide: (key: APIKey) => void;
     onViewLogs: (key: APIKey) => void;
-}) {
+}
+type DialogFields = Omit<KeyDrawerProps, 'open' | 'onOpenChange'> & { onClose: () => void };
+
+// 编辑 / 新建 API Key：左栏这把 Key 本身，右栏它能用什么（模型、方案），钱和期限沉到底栏。key=null 是「新建」。
+// 风控审查的两个旧字段已退役（next-1129b）：不显示、不从草稿取、不按旧对象回传（见 lib/key-save.ts）。
+export function KeyDrawer({ open, onOpenChange, apiKey, tab, onTabChange, users, plans, spentOf, onDelete, onGuide, onViewLogs }: KeyDrawerProps) {
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
             {open && (
                 // 居中用 inset-0 + m-auto（不用 translate）：手机定高（dvh-2rem）、桌面 sm:h-fit，中间区用 flex-auto 拿固有高度。
-                <DialogContent
-                    showCloseButton={false}
-                    aria-describedby={undefined}
-                    data-key-dialog
+                <DialogContent showCloseButton={false} aria-describedby={undefined} data-key-dialog
                     className="top-0 right-0 bottom-0 left-0 m-auto flex h-[calc(100dvh-2rem)] max-h-[calc(100dvh-2rem)] w-[calc(100vw-1rem)] max-w-full translate-none flex-col gap-0 overflow-hidden rounded-3xl border-border bg-card p-0 sm:p-0 sm:h-fit sm:max-h-[calc(100dvh-3rem)] sm:max-w-[min(1040px,calc(100vw-3rem))]"
                 >
                     <DialogBody
@@ -131,28 +135,17 @@ export function KeyDrawer({ open, onOpenChange, apiKey, tab, onTabChange, users,
     );
 }
 
-function DialogBody({ apiKey, tab, onTabChange, users, plans, spentOf, onClose, onDelete, onGuide, onViewLogs }: {
-    apiKey: APIKey | null;
-    tab: KeyDrawerTab;
-    onTabChange: (tab: KeyDrawerTab) => void;
-    users: User[];
-    plans: AccessPlan[];
-    spentOf: (id: number) => number;
-    onClose: () => void;
-    onDelete: (key: APIKey) => void;
-    onGuide: (key: APIKey) => void;
-    onViewLogs: (key: APIKey) => void;
-}) {
+function DialogBody({ apiKey, tab, onTabChange, users, plans, spentOf, onClose, onDelete, onGuide, onViewLogs }: DialogFields) {
     const t = useTranslations('keys.drawer');
     const me = useAuthStore((s) => s.user);
     const isAdmin = me?.role === 'admin';
     const [nowSec] = useState(() => Math.floor(Date.now() / 1000));
     const [draft, setDraft] = useState<Draft>(() => draftFrom(apiKey, users.find((u) => u.id === me?.id) ?? (me as User | undefined), plans, nowSec));
     const [range, setRange] = useState<UserUsageRange>('7d');
-    // 管理员这次到底动没动过方案：从 false 起（只改名字 / 额度 / 开关不算），
-    // 换归属、勾方案、改默认项才算。跟随主人主档的 Key 没动过就不发方案字段，
-    // 免得一次改名被后端当成显式绑定（见 lib/key-save.ts）。
+    // 方案：只有真换过归属 / 勾过方案 / 改过默认项才发方案字段，免得一次改名把「跟随主档」钉成显式绑定。
     const [plansTouched, setPlansTouched] = useState(false);
+    // 协议这次动没动过：新建就是弹窗里的选择（true）；编辑从 false 起，只有真换模式 / 真勾选才算。
+    const [familiesTouched, setFamiliesTouched] = useState(!apiKey);
     const create = useCreateAPIKey();
     const update = useUpdateAPIKey();
     const pending = create.isPending || update.isPending;
@@ -170,29 +163,27 @@ function DialogBody({ apiKey, tab, onTabChange, users, plans, spentOf, onClose, 
         set({ userID: id, planIDs: ids.length > 0 ? ids : draft.planIDs, defaultPlanID: owner?.default_access_plan_id || ids[0] || draft.defaultPlanID, models: [], modelMode: 'all' });
     };
 
+    // 重新定过清单：库里认不出的写法和老快照提示都不再成立（保存时整格覆盖）。
+    const changeFamilies = (next: { mode: KeyFamilyMode; families: KeyFamily[] }) => {
+        setFamiliesTouched(true);
+        set({ familyMode: next.mode, families: next.families, familyUnknown: [], familyLegacy: false });
+    };
+
     const save = async () => {
         if (!draft.name.trim()) { toast.error(t('needName')); return; }
         if (!capOk) { toast.error(t('badCap')); return; }
         if (draft.modelMode === 'only' && draft.models.length === 0) { toast.error(t('needModel')); return; }
-        if (draft.families.length === 0) { toast.error(t('needFamily')); return; }
+        // 白名单至少留一个：只在真改过协议时拦。没动过就不发这一格，认不出的旧配置也能先改名字 / 额度。
+        if (draft.familyMode === 'allowlist' && familiesTouched && draft.families.length === 0) { toast.error(t('needFamily')); return; }
         const expireChanged = !apiKey || (apiKey.expire_at ?? 0) !== draft.expireAt;
         if (expireChanged && isPastExpire(draft.expireAt)) { toast.error(t('pastExpire')); return; }
-        // 审查字段 request_audit / request_audit_threshold 已退役：不读草稿、不回传旧值、不落库；
-        // body 的拼法见 lib/key-save.ts。
+        // 整行 body 的拼法（含哪些旧字段不回传）见 lib/key-save.ts。
         const body = keySaveBody({
-            existing: apiKey,
-            isAdmin,
-            name: draft.name,
-            userID: draft.userID,
-            enabled: draft.enabled,
-            expireAt: draft.expireAt,
-            maxCost: capNum,
-            modelMode: draft.modelMode,
-            models: draft.models,
-            families: draft.families,
-            planIDs: draft.planIDs,
-            defaultPlanID: draft.defaultPlanID,
-            plansTouched,
+            existing: apiKey, isAdmin, name: draft.name, userID: draft.userID,
+            enabled: draft.enabled, expireAt: draft.expireAt, maxCost: capNum,
+            modelMode: draft.modelMode, models: draft.models, families: draft.families,
+            familyMode: draft.familyMode, familiesTouched, planIDs: draft.planIDs,
+            defaultPlanID: draft.defaultPlanID, plansTouched,
         });
         try {
             if (apiKey) {
@@ -233,14 +224,20 @@ function DialogBody({ apiKey, tab, onTabChange, users, plans, spentOf, onClose, 
                                             <input className={cn(inputCls, 'min-w-0')} value={draft.name} maxLength={100} placeholder={t('namePlaceholder')} onChange={(e) => set({ name: e.target.value })} autoFocus={!apiKey} />
                                         </label>
                                         {isAdmin && (
-                                            <label className="col-span-4 block min-w-0 sm:col-span-2">
+                                            <div className="col-span-4 block min-w-0 sm:col-span-2">
                                                 <div className={label}>{t('owner')}<HelpTip content={t('ownerTip')} align="end" /></div>
-                                                <select className={cn(inputCls, 'min-w-0')} value={draft.userID ?? ''} onChange={(e) => changeOwner(Number(e.target.value))}>
-                                                    {users.map((u) => (
-                                                        <option key={u.id} value={u.id}>{u.username}{u.role === 'admin' ? `（${t('roleAdmin')}）` : ''}</option>
-                                                    ))}
-                                                </select>
-                                            </label>
+                                                {/* 用户多了原生 select 没法搜：换成能按用户名搜的下拉（值仍是 user id）。 */}
+                                                <SearchableSelect
+                                                    id="key-owner"
+                                                    ariaLabel={t('owner')}
+                                                    className="w-full min-w-0"
+                                                    value={draft.userID === undefined ? '' : String(draft.userID)}
+                                                    onValueChange={(value) => changeOwner(Number(value))}
+                                                    options={users.map((u) => ({ value: String(u.id), label: u.role === 'admin' ? `${u.username}（${t('roleAdmin')}）` : u.username, keywords: `${u.username} #${u.id}` }))}
+                                                    placeholder={t('owner')}
+                                                    searchPlaceholder={t('owner')}
+                                                />
+                                            </div>
                                         )}
                                     </div>
                                     <label className="flex items-center gap-3 rounded-2xl border border-border/70 bg-muted/20 px-4 py-3">
@@ -253,7 +250,7 @@ function DialogBody({ apiKey, tab, onTabChange, users, plans, spentOf, onClose, 
                                     {apiKey && <KeyLine value={apiKey.api_key} />}
                                 </section>
 
-                                <FamiliesField value={draft.families} onChange={(families) => set({ families })} />
+                                <KeyFamilyPicker mode={draft.familyMode} families={draft.families} unknown={draft.familyUnknown} legacySnapshot={draft.familyLegacy} onChange={changeFamilies} />
                             </div>
 
                             <div className="col-span-4 min-w-0 space-y-4">
@@ -285,8 +282,7 @@ function DialogBody({ apiKey, tab, onTabChange, users, plans, spentOf, onClose, 
                                                 ))}
                                         </div>
                                     )}
-                                    {/* 绑定模式：跟随主档 / 显式绑定。跟随模式是新建 Key 的默认，换主档时自动跟着换；
-                                        管理员一动手选方案就变成显式绑定，这里如实标出来，不再自称「跟随」。 */}
+                                    {/* 绑定模式：跟随主档 / 显式绑定。管理员一动手选方案就变显式，这里如实标出来。 */}
                                     <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground" data-key-plan-follows={apiKey?.access_plan_follows_user ? 'true' : 'false'}>
                                         {apiKey == null
                                             ? <><Pill tone="outline">{t('planFollows')}</Pill><span>{t('planFollowsNewHint')}</span></>
@@ -298,7 +294,6 @@ function DialogBody({ apiKey, tab, onTabChange, users, plans, spentOf, onClose, 
                             </div>
                         </div>
 
-                        {/* 通栏底栏：这把 Key 的钱和期限 */}
                         <section className="rounded-2xl border border-border/70 bg-muted/20 p-4">
                             <div className="grid grid-cols-4 gap-4">
                                 <CapField className="col-span-4 min-w-0 sm:col-span-2" cap={draft.cap} capOk={capOk} capNum={capNum} spent={spent} showSpent={!!apiKey} onChange={(cap) => set({ cap })} />
@@ -429,11 +424,7 @@ function ExpiryField({ expireAt, nowSec, onChange, className }: { expireAt: numb
 }
 
 function ModelsField({ ownerID, mode, models, onMode, onModels }: {
-    ownerID?: number;
-    mode: 'all' | 'only';
-    models: string[];
-    onMode: (m: 'all' | 'only') => void;
-    onModels: (m: string[]) => void;
+    ownerID?: number; mode: 'all' | 'only'; models: string[]; onMode: (m: 'all' | 'only') => void; onModels: (m: string[]) => void;
 }) {
     const t = useTranslations('keys.drawer');
     const { data: available = [], isLoading } = useAPIKeyModels(ownerID, { enabled: mode === 'only' });
@@ -482,34 +473,6 @@ function ModelsField({ ownerID, mode, models, onMode, onModels }: {
                     <div className="mt-1.5 text-xs text-muted-foreground">{t('modelsOnlyHint')}</div>
                 </div>
             )}
-        </section>
-    );
-}
-
-function FamiliesField({ value, onChange }: { value: KeyFamily[]; onChange: (v: KeyFamily[]) => void }) {
-    const t = useTranslations('keys.drawer');
-    const famLabel = useFamilyLabel();
-    const toggle = (f: KeyFamily) => {
-        const next = value.includes(f) ? value.filter((x) => x !== f) : [...value, f];
-        if (next.length > 0) onChange(KEY_FAMILIES.filter((x) => next.includes(x)));
-    };
-    return (
-        <section className="rounded-2xl border border-border/70 p-4">
-            <div className="mb-2 flex min-w-0 items-center justify-between gap-2">
-                <h4 className="flex min-w-0 items-center gap-1 text-sm font-semibold">{t('families')}<HelpTip content={t('familiesTip')} /></h4>
-                <span className="shrink-0 text-xs text-muted-foreground">{isAllFamilies(value) ? t('familiesAll') : t('familiesSome', { n: value.length })}</span>
-            </div>
-            <div className="grid grid-cols-4 gap-2">
-                {KEY_FAMILIES.map((f) => {
-                    const on = value.includes(f);
-                    return (
-                        <button key={f} type="button" data-compact="true" onClick={() => toggle(f)} disabled={on && value.length === 1} title={t(`familyPath.${f}`)} className={cn(chip, 'col-span-2 h-9 min-w-0 px-3', on && chipOn)}>
-                            {on && <Check className="size-3.5 shrink-0" />}<span className="min-w-0 truncate">{famLabel(f)}</span>
-                        </button>
-                    );
-                })}
-            </div>
-            <div className="mt-1.5 text-xs text-muted-foreground">{t('familiesHint')}</div>
         </section>
     );
 }

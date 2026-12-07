@@ -68,6 +68,8 @@ test('管理员编辑：旧对象带着审查字段，也不按原值回传', ()
     assert.equal(body.name, '笔记本');
     assertNoAuditFields(body);
     assert.equal(Object.hasOwn(body, 'api_key'), false, 'key 本身不随保存回传');
+    // 只改名 / 额度 / 开关：协议没动过，就不发这一格（库里原配置原样留着）。
+    assert.equal(Object.hasOwn(body, 'endpoint_families'), false);
 });
 
 test('普通用户新建：不发归属和方案绑定，其余照发', () => {
@@ -92,6 +94,7 @@ test('普通用户编辑：旧对象带审查字段也不回传，归属和方�
     assert.equal(body.supported_models, '');
     assert.equal(body.user_id, undefined);
     assert.equal(Object.hasOwn(body, 'access_plan_ids'), false);
+    assert.equal(Object.hasOwn(body, 'endpoint_families'), false, '没动过协议同样不发');
     assertNoAuditFields(body);
 });
 
@@ -148,4 +151,91 @@ test('普通用户：跟随与否都不发方案字段', () => {
     assert.equal(Object.hasOwn(body, 'access_plan_ids'), false);
     assert.equal(Object.hasOwn(body, 'default_access_plan_id'), false);
     assert.equal(body.user_id, undefined);
+});
+
+// ---- 协议：全部 vs 白名单（B2） -------------------------------------------
+// 后端把 endpoint_families 当整格覆盖：空数组 / nil = 不限制（全部协议），非空 = 白名单。
+// 所以「这次到底真动没动过协议」决定发不发这一格：没动过就整个不发，库里的原配置
+// （包括认不出的写法）原样留着；真动过才按模式发 [] 或勾选的清单。
+const FOUR = ['openai-compatible', 'anthropic', 'gemini', 'video'];
+const unknownKey = { ...legacyKey, endpoint_families: ['mystery-proto'] };
+
+test('新建：全协议发空数组（= 不限制），白名单发勾选的清单', () => {
+    const all = keySaveBody({ ...draft({ families: [...FOUR], familyMode: 'all', familiesTouched: true }), existing: null, isAdmin: true });
+    assert.deepEqual(all.endpoint_families, [], '全部协议 = 空数组，后端按不限制存');
+
+    const subset = keySaveBody({ ...draft({ families: ['anthropic'], familyMode: 'allowlist', familiesTouched: true }), existing: null, isAdmin: true });
+    assert.deepEqual(subset.endpoint_families, ['anthropic']);
+
+    // 新建时没传 familiesTouched 也按「这次就是要这么建」算，不会把白名单漏成不限制。
+    const untouchedCreate = keySaveBody({ ...draft({ families: ['gemini'], familyMode: 'allowlist' }), existing: null, isAdmin: true });
+    assert.deepEqual(untouchedCreate.endpoint_families, ['gemini']);
+});
+
+test('白名单把四个都勾上也还是白名单：发四个，不是空数组', () => {
+    const body = keySaveBody({ ...draft({ families: [...FOUR], familyMode: 'allowlist', familiesTouched: true }), existing: legacyKey, isAdmin: true });
+    assert.deepEqual(body.endpoint_families, [...FOUR], '显式白名单四个 ≠ 不限制');
+});
+
+test('编辑没动过协议：endpoint_families 整格不发，库里原配置保留', () => {
+    const body = keySaveBody({ ...draft({ name: '只改名', families: [...FOUR], familyMode: 'all' }), existing: legacyKey, isAdmin: true });
+    assert.equal(body.name, '只改名');
+    assert.equal(Object.hasOwn(body, 'endpoint_families'), false, '没动过协议就不发这一格');
+
+    const unchanged = keySaveBody({ ...draft({ families: ['anthropic'], familyMode: 'allowlist', familiesTouched: false }), existing: legacyKey, isAdmin: true });
+    assert.equal(Object.hasOwn(unchanged, 'endpoint_families'), false);
+});
+
+test('编辑认不出的配置：没动过就不发，真动了才改写', () => {
+    const untouched = keySaveBody({ ...draft({ name: '旧 Key', families: [], familyMode: 'allowlist' }), existing: unknownKey, isAdmin: true });
+    assert.equal(Object.hasOwn(untouched, 'endpoint_families'), false, '认不出的写法不能被空清单覆盖成不限制');
+
+    const fixed = keySaveBody({ ...draft({ families: ['anthropic'], familyMode: 'allowlist', familiesTouched: true }), existing: unknownKey, isAdmin: true });
+    assert.deepEqual(fixed.endpoint_families, ['anthropic'], '管理员重新选过就照选的发');
+});
+
+test('编辑真动过：全协议发空数组，白名单只发勾选的那些，空清单直接报错', () => {
+    const all = keySaveBody({ ...draft({ families: [...FOUR], familyMode: 'all', familiesTouched: true }), existing: legacyKey, isAdmin: true });
+    assert.deepEqual(all.endpoint_families, [], '改成不限制 = 空数组');
+
+    const subset = keySaveBody({ ...draft({ families: ['openai-compatible', 'video'], familyMode: 'allowlist', familiesTouched: true }), existing: legacyKey, isAdmin: true });
+    assert.deepEqual(subset.endpoint_families, ['openai-compatible', 'video']);
+
+    // 白名单一个都没选：不能默默变成「不限制」，也不能静默不写——直接报错，让调用方先拦住。
+    assert.throws(
+        () => keySaveBody({ ...draft({ families: [], familyMode: 'allowlist', familiesTouched: true }), existing: legacyKey, isAdmin: true }),
+        /allowlist needs at least one family/,
+    );
+});
+
+test('老调用方不传 familyMode：新建照发清单，编辑没声明动过就一律不发', () => {
+    const created = keySaveBody({ ...draft({ families: ['gemini'] }), existing: null, isAdmin: true });
+    assert.deepEqual(created.endpoint_families, ['gemini'], '新建保持老行为');
+
+    // 编辑不看 mode：只要没声明 familiesTouched，就不拿此刻看到的清单覆盖库里的配置。
+    const edited = keySaveBody({ ...draft({ families: ['anthropic'] }), existing: legacyKey, isAdmin: true });
+    assert.equal(Object.hasOwn(edited, 'endpoint_families'), false);
+
+    const touched = keySaveBody({ ...draft({ families: ['anthropic'] }), existing: legacyKey, isAdmin: true, familiesTouched: true });
+    assert.deepEqual(touched.endpoint_families, ['anthropic'], '显式声明动过才发');
+});
+
+test('显式白名单空清单：新建 / 动过的编辑直接报错，没动过的编辑仍不发，老调用方照旧', () => {
+    const bad = { families: [], familyMode: 'allowlist', familiesTouched: true };
+    assert.throws(() => keySaveBody({ ...draft(bad), existing: null, isAdmin: true }), /allowlist needs at least one family/, '新建时静默不发 → 后端会漏成不限制');
+    assert.throws(() => keySaveBody({ ...draft(bad), existing: legacyKey, isAdmin: true }), /allowlist needs at least one family/, '动过的编辑同理');
+
+    // 没动过的编辑仍然整格不发：库里认不出的旧配置不该因为一次改名被覆盖。
+    const untouched = keySaveBody({ ...draft({ ...bad, familiesTouched: false }), existing: legacyKey, isAdmin: true });
+    assert.equal(Object.hasOwn(untouched, 'endpoint_families'), false);
+
+    // 没传 familyMode 的老调用方：保持老形状（原样发，空数组也照发），helper 不替它猜意图。
+    const legacyCreate = keySaveBody({ ...draft({ families: [] }), existing: null, isAdmin: true });
+    assert.deepEqual(legacyCreate.endpoint_families, []);
+    const legacyTouched = keySaveBody({ ...draft({ families: [] }), existing: legacyKey, isAdmin: true, familiesTouched: true });
+    assert.deepEqual(legacyTouched.endpoint_families, []);
+
+    // 只有「全部协议」（且新建 / 真动过）才是合法的空数组。
+    const explicitAll = keySaveBody({ ...draft({ families: [], familyMode: 'all', familiesTouched: true }), existing: null, isAdmin: true });
+    assert.deepEqual(explicitAll.endpoint_families, []);
 });

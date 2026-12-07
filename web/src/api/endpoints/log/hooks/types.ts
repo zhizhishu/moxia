@@ -314,3 +314,43 @@ export interface RelayLogDebugInfo {
     truncated?: boolean;
     dropped_calls?: number;
 }
+
+/** /log/model-facets 的一个模型候选。value 是模型名原文（这里不做大小写归一）。 */
+export interface RelayLogModelFacetItem {
+    value: string;
+    /** 当前筛选口径下的真实条数（后端算；0 也是真值，前端不许补正）。 */
+    count: number;
+    /** 这个名字出现在哪些列：request=请求模型名，actual=实际模型名；缺省=后端未细分。 */
+    sources?: Array<'request' | 'actual'>;
+}
+
+/**
+ * 模型候选响应。has_more 表示按条数倒序截断到 limit 之后还有更多；
+ * as_of 是统计时间点（Unix 秒）；source=memory 说明后端手上只有进程内内存记录（未落库）。
+ */
+export interface RelayLogModelFacetsResponse {
+    items: RelayLogModelFacetItem[];
+    has_more: boolean;
+    as_of: number;
+    source: 'persisted' | 'memory';
+}
+
+/**
+ * 候选查询参数：与 /log/count 同一套筛选 + q（模型名模糊搜）+ limit。
+ * 故意没有 model：候选是「当前筛选口径下的统计」，带上 model 就只剩自己一条。
+ */
+export interface UseLogModelFacetsParams {
+    userID?: number;
+    apiKeyID?: number;
+    endpoint?: string;
+    provider?: string;
+    severity?: string;
+    startTime?: number;
+    endTime?: number;
+    retried?: boolean;
+    hideModelTest?: boolean;
+    upstreamModelMismatch?: boolean;
+    search?: string;
+    q?: string;
+    limit?: number;
+}

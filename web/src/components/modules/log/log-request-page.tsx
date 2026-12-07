@@ -1,10 +1,8 @@
 'use client';
 
-
 import { formatBytes } from '@/lib/log-export';
 import { AutoRefreshControl, AutoRefreshStatus, PendingLogsPill } from './AutoRefreshControl';
 import { LogCard } from './Item';
-// 详情快照的纯逻辑（同 id 不覆盖、关闭保留、换条才换），node 测试直接跑真模块。
 import { AlertTriangle, Calendar as CalendarIcon, ChevronLeft, ChevronRight, Download, Eye, EyeOff, Loader2, RefreshCw, RotateCcw, Search, SlidersHorizontal, X } from 'lucide-react';
 import { VirtualizedGrid } from '@/components/common/VirtualizedGrid';
 import { PageWrapper } from '@/components/common/PageWrapper';
@@ -15,7 +13,8 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
 import { TooltipProvider } from '@/components/animate-ui/components/animate/tooltip';
-import { formatBadgeCount, severityFilters, endpointFilters, providerFilters, dateRangeShortcuts, DATE_RANGE_MAX_DAYS, FilterPill } from './log-page-model';
+import { formatBadgeCount, severityFilters, dateRangeShortcuts, DATE_RANGE_MAX_DAYS, FilterPill } from './log-page-model';
+import { LogFilterBar } from './log-filter-bar';
 
 import type { useLogPageState } from './use-log-page-state';
 import type { useLogPageControls } from './use-log-page-controls';
@@ -24,7 +23,7 @@ type LogPageState = ReturnType<typeof useLogPageState> & ReturnType<typeof useLo
 /** 请求日志页：手机保留分类与搜索/筛选/实时两行，其余控件进弹层；桌面保持密排筛选卡。
  * 手机分页由 use-log-page-controls 的 footer 放在虚拟列表内、dock 占位之前。 */
 export function renderLogRequestPage(state: LogPageState, logPanelSwitcher: React.ReactNode) {
-    const { t, isAdmin, listScrollerRef, detailSnapshot, detailDialogOpen, listShellRef, autoRefresh, selectedEndpoint, selectedProvider, selectedModel, startDate, endDate, severityFilter, setSeverityFilter, mismatchFilter, setMismatchFilter, searchKeyword, setSearchKeyword, mobileFiltersOpen, setMobileFiltersOpen, isLiveMode, currentPage, setCurrentPage, pageJumpInput, setPageJumpInput, sensitiveVisible, setSensitiveVisible, exportLogs, exportBytes, exportAbortRef, setSetting, persistenceOff, handleEnablePersistence, countsError, activeTotal, totalPages, logs, isLoading, isFetching, isQueryError, isConnected, streamError, pendingLogCount, pendingOverflow, isLiveFrozen, isResumingLive, availableModelOptions, handleSelectEndpoint, handleSelectProvider, handleSelectModel, applyDateRangeShortcut, handleResetFilters, hasActiveFilter, activePills, activeDateShortcut, calendarSelected, todayDate, calendarEarliest, handleCalendarSelect, badgeCount, filteredLogs, canLoadMore, handleReachEnd, handleRefresh, handleExport, navigateDetail, detailCanPrev, detailCanNext, onDetailOpenChange, renderLogCard, getLogRowClassName, showPendingLogs, getLogRowKey, footer } = state;
+    const { t, isAdmin, listScrollerRef, detailSnapshot, detailDialogOpen, listShellRef, autoRefresh, startDate, endDate, severityFilter, setSeverityFilter, searchKeyword, setSearchKeyword, mobileFiltersOpen, setMobileFiltersOpen, isLiveMode, currentPage, setCurrentPage, pageJumpInput, setPageJumpInput, sensitiveVisible, setSensitiveVisible, exportLogs, exportBytes, exportAbortRef, setSetting, persistenceOff, handleEnablePersistence, countsError, activeTotal, totalPages, logs, isLoading, isFetching, isQueryError, isConnected, streamError, pendingLogCount, pendingOverflow, isLiveFrozen, isResumingLive, applyDateRangeShortcut, handleResetFilters, hasActiveFilter, activePills, activeDateShortcut, calendarSelected, todayDate, calendarEarliest, handleCalendarSelect, badgeCount, filteredLogs, canLoadMore, handleReachEnd, handleRefresh, handleExport, navigateDetail, detailCanPrev, detailCanNext, onDetailOpenChange, renderLogCard, getLogRowClassName, showPendingLogs, getLogRowKey, footer } = state;
 
     const hasPagination = currentPage > 1 || (totalPages !== undefined && totalPages > 1);
     // 导出中点一下 = 取消，而不是再发一次请求。
@@ -38,7 +37,6 @@ export function renderLogRequestPage(state: LogPageState, logPanelSwitcher: Reac
     const exportLabel = exportLogs.isPending ? '取消导出' : t('list.export');
     const filtersSheetTitle = t('list.filtersTitle');
     const sensitiveLabel = sensitiveVisible ? t('list.hideSensitive') : t('list.showSensitive');
-    const selectClass = 'h-12 min-w-0 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground outline-none md:h-9 md:w-[8.5rem] md:flex-none md:px-3 md:text-xs';
 
     // 手机 48px 搜索行与桌面筛选卡共用同一个搜索框（同一份受控状态）。
     const searchField = (
@@ -65,59 +63,9 @@ export function renderLogRequestPage(state: LogPageState, logPanelSwitcher: Reac
         </label>
     );
 
-    // 端点 / 厂商 / 模型 /（管理员）回显。手机弹层里是 2 列网格；桌面 md:contents 直接
-    // 落进筛选行那一排 flex 里（每个固定 8.5rem，不动搜索框的最小宽度）。
-    const filterSelects = (
-        <div className="grid min-w-0 grid-cols-2 gap-2 md:contents">
-            <select
-                aria-label={t('list.filters.endpoint')} value={selectedEndpoint}
-                onChange={(event) => handleSelectEndpoint(event.target.value)} className={selectClass}
-            >
-                {endpointFilters.map((endpoint) => (
-                    <option key={endpoint.value || 'all'} value={endpoint.value}>
-                        {endpoint.value ? endpoint.label : t('list.filters.allEndpoints')}
-                    </option>
-                ))}
-            </select>
-            <select
-                aria-label={t('list.filters.provider')} value={selectedProvider}
-                onChange={(event) => handleSelectProvider(event.target.value)} className={selectClass}
-            >
-                {providerFilters.map((provider) => (
-                    <option key={provider.value || 'all'} value={provider.value}>
-                        {provider.value ? provider.label : t('list.filters.allProviders')}
-                    </option>
-                ))}
-            </select>
-            <select
-                aria-label={t('list.filters.model')} value={selectedModel}
-                onChange={(event) => handleSelectModel(event.target.value)} className={selectClass}
-            >
-                <option value="">{t('list.filters.allModels')}</option>
-                {availableModelOptions.map((modelName) => (
-                    <option key={modelName} value={modelName}>
-                        {modelName}
-                    </option>
-                ))}
-            </select>
-            {isAdmin && (
-                <select
-                    aria-label={t('list.filters.echo')}
-                    value={mismatchFilter}
-                    onChange={(event) => {
-                        const next = event.target.value as 'all' | 'mismatch' | 'match';
-                        setMismatchFilter(next);
-                        setCurrentPage(1);
-                    }}
-                    className={selectClass}
-                >
-                    <option value="all">{t('list.filters.echoAll')}</option>
-                    <option value="mismatch">{t('list.filters.mismatch')}</option>
-                    <option value="match">{t('list.filters.match')}</option>
-                </select>
-            )}
-        </div>
-    );
+    // 端点 / 厂商 / 模型 /（管理员）回显：控件本体在 LogFilterBar（UI13 抽出）。
+    // 同一个元素两处摆放——手机筛选弹层（2 列网格）与桌面筛选卡（md:contents 落进筛选行）。
+    const filterSelects = <LogFilterBar state={state} />;
 
     // 日期快捷 + 日历 | 状态计数。
     // 同一个元素两处用：桌面筛选行（状态文字常显）与手机筛选弹层（状态文字也显）。
@@ -338,8 +286,7 @@ export function renderLogRequestPage(state: LogPageState, logPanelSwitcher: Reac
     );
 
     return (
-        // Bottom clearance and mobile pagination live inside VirtualizedGrid, before the dock spacer.
-        // PageWrapper wraps children in motion.div: top blocks shrink-0; the last list shell flex-1.
+        // Bottom clearance + mobile pagination live inside VirtualizedGrid; PageWrapper wraps every child in motion.div (top shrink-0, last shell flex-1).
             <PageWrapper className="box-border flex h-full min-h-0 flex-col gap-2 overflow-hidden rounded-t-3xl [&>*]:min-h-0 [&>*]:shrink-0 [&>*:last-child]:flex [&>*:last-child]:min-h-0 [&>*:last-child]:flex-1 [&>*:last-child]:flex-col">
             {logPanelSwitcher}
             {persistenceOff && (
@@ -361,9 +308,8 @@ export function renderLogRequestPage(state: LogPageState, logPanelSwitcher: Reac
                     </Button>
                 </div>
             )}
-            {/* 手机：单行 48px（搜索 + 筛选 + 实时）；桌面：原筛选卡。
-                两者放同一个父块里——PageWrapper 会给每个直属子项包 motion.div 并加 gap，
-                拆成两个子项时隐藏那一侧仍会占一份 gap，列表白丢 8px。 */}
+            {/* 手机：单行 48px（搜索 + 筛选 + 实时）；桌面：原筛选卡。两者放同一个父块里——
+                PageWrapper 给每个直属子项包 motion.div 并加 gap，拆成两个时隐藏那侧仍占一份 gap。 */}
             <div className="flex min-w-0 flex-none flex-col gap-2">
             <div className="flex min-w-0 items-center gap-2 md:hidden">
                 {searchField}
@@ -395,11 +341,9 @@ export function renderLogRequestPage(state: LogPageState, logPanelSwitcher: Reac
                     paused={autoRefresh.pauseReason !== null}
                 />
             </div>
-            {/* 桌面（md=768px 起，跟 shell 侧边栏同一个断点）筛选卡：结构与行为都不变，只是不再承担手机端的展开/收起。
-                <768 一律走上面那行 48px + 筛选弹层，否则侧边栏一出现搜索框就会被五列固定宽度挤成 0。 */}
+            {/* 桌面（md=768px 起，跟 shell 侧边栏同断点）筛选卡；<768 一律走上面那行 48px + 筛选弹层（否则侧边栏一出现搜索框就被五列固定宽度挤成 0）。 */}
             <div className="hidden flex-none shrink-0 flex-col gap-2 rounded-2xl border border-border bg-card p-4 shadow-sm md:flex">
-                {/* 第一块：搜索 + 端点/厂商/模型（+ 回显）。md 起是「可换行 flex」：搜索框 flex-1 且
-                    最小 10rem，下拉各自固定 8.5rem，放不下就整列换行，永不会把搜索框压成 0。 */}
+                {/* 第一块：搜索 + 端点/厂商/模型（+ 回显）。md 起是可换行 flex：搜索框 flex-1 最小 10rem，下拉各固定 8.5rem，放不下整列换行。 */}
                 <div className="flex min-w-0 flex-col gap-2 md:flex-row md:flex-wrap md:items-center">
                     <div className="flex min-w-0 md:min-w-40 md:flex-1">
                         {searchField}
@@ -428,12 +372,10 @@ export function renderLogRequestPage(state: LogPageState, logPanelSwitcher: Reac
                     </Button>
                 </div>
             )}
-            {/* 手机端给列表一个下限：顶部已经收成两行，正常竖屏下这条不生效；只在极矮视口
-                （横屏/小屏 + 提示条同时出现）时兜住，避免虚拟列表被压成 0 高。 */}
+            {/* 手机端给列表一个下限：正常竖屏不生效，只在极矮视口（横屏/小屏 + 提示条）时兜住，避免虚拟列表被压成 0 高。 */}
             <div ref={listShellRef} tabIndex={-1} className="relative min-h-0 flex-1 outline-none max-md:min-h-[9rem]" aria-busy={isFetching}>
-                {/* 页面级单例详情弹窗：内容由快照驱动，不跟随任何一行被虚拟回收/新日志重排而卸载。
-                    它 portal 到 body。必须留在现有列表壳内：PageWrapper 会为每个直属子项
-                        增加真实 motion.div；把弹窗放到外层会凭空插入 gap-2，导致列表下跳。 */}
+                {/* 页面级单例详情弹窗：内容由快照驱动，不跟随行被虚拟回收/新日志重排而卸载；portal 到 body。
+                    必须留在列表壳内，否则 PageWrapper 的 motion.div + gap-2 会让列表下跳。 */}
                 {detailSnapshot && (
                     <LogCard
                         log={detailSnapshot} detailOnly detailOpen={detailDialogOpen}
@@ -441,8 +383,7 @@ export function renderLogRequestPage(state: LogPageState, logPanelSwitcher: Reac
                         canNavigatePrev={detailCanPrev} canNavigateNext={detailCanNext}
                     />
                 )}
-                {/* 手机筛选弹层：门户到 body，放在列表壳里只为不额外撑出 PageWrapper 的间距。
-                    只收条件/导出/敏感开关/生效筛选/总数，不重复顶部搜索框和实时开关。 */}
+                {/* 手机筛选弹层：门户到 body，放在列表壳里只为不撑出 PageWrapper 间距；只收条件/导出/敏感开关/生效筛选/总数。 */}
                 <Dialog open={mobileFiltersOpen} onOpenChange={setMobileFiltersOpen}>
                     <DialogContent
                         className={cn(

@@ -245,6 +245,8 @@ const systemMocks = {
     '@/components/ui/input': widgets('Input'),
     '@/components/ui/switch': widgets('Switch'),
     '@/components/ui/button': widgets('Button'),
+    // 三个 System 分区（指纹/注册/用户）的下拉已是 Radix Select。
+    '@/components/ui/select': widgets('Select SelectContent SelectItem SelectTrigger SelectValue'),
     '@/components/ui/dialog': widgets('Dialog DialogContent DialogDescription DialogFooter DialogHeader DialogTitle'),
     '@/components/ui/popover': widgets('Popover PopoverContent PopoverTrigger'),
     '@/components/animate-ui/components/animate/tooltip': widgets('Tooltip TooltipContent TooltipProvider TooltipTrigger'),

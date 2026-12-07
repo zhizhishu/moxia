@@ -26,6 +26,17 @@ export interface KeySaveInput {
     modelMode: 'all' | 'only';
     models: string[];
     families: KeyFamily[];
+    /**
+     * 协议模式：'all' = 不限制（存库是空数组 endpoint_families）；'allowlist' = 只放行 families（至少一项，
+     * 空清单直接报错）。不传 = 老调用方：新建 / 真动过的编辑照发 families，其余同下面 familiesTouched 的规矩。
+     */
+    familyMode?: 'all' | 'allowlist';
+    /**
+     * 这次是否**真**改过协议（换模式 / 勾掉或勾上一个协议）。编辑时从 false 起：
+     * 没动过就不发 endpoint_families——后端 nil 会保留原值，库里认不出的 / 不限制的
+     * 配置不会被此刻看到的清单覆盖掉。
+     */
+    familiesTouched?: boolean;
     planIDs: number[];
     defaultPlanID?: number;
     /**
@@ -33,6 +44,24 @@ export interface KeySaveInput {
      * 只有真改了才置 true——「跟随主人主档」的 Key 没被碰过时不能带方案字段（见下）。
      */
     plansTouched?: boolean;
+}
+
+/**
+ * endpoint_families 这一格该发什么（undefined = 不发，后端 nil 保留原值）：
+ *  - 编辑且这次没真动过协议：一律不发（认不出的 / 不限制的原配置原样留着，不自动收窄也不自动放开）；
+ *    老调用方也一样，“没声明动过”就不能拿此刻看到的清单去覆盖已经存下的配置。
+ *  - “全部协议”（本次新建 / 真动过）：发空数组，这是唯一一种合法的 []。
+ *  - 白名单（本次新建 / 真动过）：至少一项；空清单直接报错——
+ *    既不能悄悄发成 []（那等于不限制），也不能干脆不发（新建时后端会漏成不限制）。
+ *  - 老调用方（没传 familyMode）：照旧把传进来的 families 发出去。
+ */
+function endpointFamiliesPatch(input: KeySaveInput): KeyFamily[] | undefined {
+    if (input.existing && input.familiesTouched !== true) return undefined;
+    if (input.familyMode === 'all') return [];
+    if (input.familyMode === 'allowlist' && input.families.length === 0) {
+        throw new Error('endpoint_families: allowlist needs at least one family');
+    }
+    return input.families;
 }
 
 export function keySaveBody(input: KeySaveInput): CreateAPIKeyRequest {
@@ -43,8 +72,9 @@ export function keySaveBody(input: KeySaveInput): CreateAPIKeyRequest {
         expire_at: input.expireAt,
         max_cost: input.maxCost,
         supported_models: input.modelMode === 'only' ? input.models.join(',') : '',
-        endpoint_families: input.families,
     };
+    const families = endpointFamiliesPatch(input);
+    if (families !== undefined) body.endpoint_families = families;
     // 方案字段的坑：后端 APIKeyUpdate 只要看到 access_plan_ids / default_access_plan_id，
     // 就会再走一次 APIKeyAccessPlanSet，把这把 Key 从「跟随主人主档」改成显式绑定
     // （内部会把 access_plan_follows_user 置 false）。所以「跟随主档」的 Key 只要管理员这

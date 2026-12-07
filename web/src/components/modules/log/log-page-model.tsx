@@ -36,30 +36,40 @@ export const severityFilters: Array<{ id: LogSeverityFilter; icon: typeof Circle
 // value = endpoint family prefix; backend matches by family (exact or
 // "<value>_<variant>"), so e.g. 'gemini' catches gemini_generate_content /
 // gemini_stream_generate_content, 'images' catches images_generations, etc.
-export const endpointFilters = [
-    { value: '', label: '全部端点' },
-    { value: 'chat', label: 'chat' },
-    { value: 'responses', label: 'responses' },
-    { value: 'messages', label: 'messages' },
-    { value: 'gemini', label: 'gemini' },
-    { value: 'embeddings', label: 'embeddings' },
-    { value: 'images', label: 'images' },
-    { value: 'audio', label: 'audio' },
-    { value: 'videos', label: 'videos' },
-    { value: 'completions', label: 'completions' },
-    { value: 'edits', label: 'edits' },
-    { value: 'moderations', label: 'moderations' },
-    { value: 'rerank', label: 'rerank' },
+// 显示名一律走 log.list.filters.endpointLabels.<value>；group 只负责把长清单分块，
+// internal（连通性测试）永远排在最后。value 是后端匹配口径，一个字都不能改。
+export type EndpointFilterGroup = 'core' | 'media' | 'extended' | 'internal';
+
+export type EndpointFilterEntry = {
+    value: string;
+    labelKey: string;
+    group?: EndpointFilterGroup;
+};
+
+export const endpointFilters: readonly EndpointFilterEntry[] = [
+    { value: '', labelKey: 'list.filters.allEndpoints' },
+    { value: 'chat', labelKey: 'list.filters.endpointLabels.chat', group: 'core' },
+    { value: 'responses', labelKey: 'list.filters.endpointLabels.responses', group: 'core' },
+    { value: 'messages', labelKey: 'list.filters.endpointLabels.messages', group: 'core' },
+    { value: 'gemini', labelKey: 'list.filters.endpointLabels.gemini', group: 'core' },
+    { value: 'embeddings', labelKey: 'list.filters.endpointLabels.embeddings', group: 'media' },
+    { value: 'images', labelKey: 'list.filters.endpointLabels.images', group: 'media' },
+    { value: 'audio', labelKey: 'list.filters.endpointLabels.audio', group: 'media' },
+    { value: 'videos', labelKey: 'list.filters.endpointLabels.videos', group: 'media' },
+    { value: 'completions', labelKey: 'list.filters.endpointLabels.completions', group: 'extended' },
+    { value: 'edits', labelKey: 'list.filters.endpointLabels.edits', group: 'extended' },
+    { value: 'moderations', labelKey: 'list.filters.endpointLabels.moderations', group: 'extended' },
+    { value: 'rerank', labelKey: 'list.filters.endpointLabels.rerank', group: 'extended' },
     // 决策类端点（systemone）。不加这一项的话日志页筛选器选不到，
     // 只能在搜索框里靠文本匹配摸到 —— 但 request_endpoint 已经落成
     // "systemone"，加一项就能像其它端点一样筛。
-    { value: 'systemone', label: 'systemone' },
-    { value: 'model_test_chat', label: 'model test chat' },
-    { value: 'model_test_responses', label: 'model test responses' },
-    { value: 'model_test_anthropic_messages', label: 'model test messages' },
-    { value: 'model_test_gemini', label: 'model test gemini' },
-    { value: 'model_test_embeddings', label: 'model test embeddings' },
-] as const;
+    { value: 'systemone', labelKey: 'list.filters.endpointLabels.systemone', group: 'extended' },
+    { value: 'model_test_chat', labelKey: 'list.filters.endpointLabels.model_test_chat', group: 'internal' },
+    { value: 'model_test_responses', labelKey: 'list.filters.endpointLabels.model_test_responses', group: 'internal' },
+    { value: 'model_test_anthropic_messages', labelKey: 'list.filters.endpointLabels.model_test_anthropic_messages', group: 'internal' },
+    { value: 'model_test_gemini', labelKey: 'list.filters.endpointLabels.model_test_gemini', group: 'internal' },
+    { value: 'model_test_embeddings', labelKey: 'list.filters.endpointLabels.model_test_embeddings', group: 'internal' },
+];
 
 // Unified provider taxonomy options
 export const providerFilters = [
@@ -69,16 +79,43 @@ export const providerFilters = [
     { value: 'google', label: 'Google (Gemini)' },
     { value: 'deepseek', label: 'DeepSeek' },
     { value: 'xai', label: 'xAI (Grok)' },
-    { value: 'alibaba', label: 'Alibaba (Qwen/通义)' },
-    { value: 'zhipuai', label: 'Zhipu (GLM/智谱)' },
-    { value: 'minimax', label: 'MiniMax (海螺)' },
+    { value: 'alibaba', label: 'Alibaba (Qwen)' },
+    { value: 'zhipuai', label: 'Zhipu (GLM)' },
+    { value: 'minimax', label: 'MiniMax' },
     { value: 'moonshotai', label: 'Moonshot (Kimi)' },
     { value: 'mistral', label: 'Mistral' },
     { value: 'meta', label: 'Meta (Llama)' },
-    { value: 'bytedance', label: 'ByteDance (豆包)' },
-    { value: 'baidu', label: 'Baidu (文心)' },
-    { value: 'tencent', label: 'Tencent (混元)' },
+    { value: 'bytedance', label: 'ByteDance (Doubao)' },
+    { value: 'baidu', label: 'Baidu (ERNIE)' },
+    { value: 'tencent', label: 'Tencent (Hunyuan)' },
+    // 与 internal/op/log_provider.go 的 ProviderTaxonomyPrefixes 对齐（只读口径）：
+    // 那里是 16 个厂商，末两个 cohere/microsoft 之前没进筛选器。
+    { value: 'cohere', label: 'Cohere (Command)' },
+    { value: 'microsoft', label: 'Microsoft (Phi/WizardLM)' },
 ] as const;
+
+/**
+ * 端点族清单，按长度倒序。族前缀是后端匹配口径，长的必须先试：
+ * 'model_test_anthropic_messages' 要先于任何更短的族命中，才不会被截错。
+ */
+const ENDPOINT_FAMILY_VALUES: readonly string[] = endpointFilters
+    .map((entry) => entry.value)
+    .filter((value) => value !== '')
+    .sort((a, b) => b.length - a.length);
+
+/** 把落库的 request_endpoint（可能是 "<family>_<variant>"）归到筛选器里的端点族。 */
+export function endpointFilterFamily(raw: string | undefined): string | undefined {
+    const key = raw?.trim().toLowerCase();
+    if (!key) return undefined;
+    return ENDPOINT_FAMILY_VALUES.find((value) => key === value || key.startsWith(`${value}_`));
+}
+
+/** 端点显示名：认识的族（含变体前缀）走 log.list.filters.endpointLabels.*，认不出的原样返回。 */
+export function endpointLabel(raw: string | undefined, t: (key: string) => string): string {
+    const family = endpointFilterFamily(raw);
+    const entry = family ? endpointFilters.find((item) => item.value === family) : undefined;
+    return entry ? t(entry.labelKey) : raw ?? '';
+}
 
 // 日期快捷标签的文案走 log.list.dateRanges.*（三个语言包同键），这里只留 id。
 export const dateRangeShortcuts: Array<{ id: LogDateRangeShortcut }> = [

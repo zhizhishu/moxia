@@ -343,7 +343,19 @@ test('Log page: 48px tabs and single mobile search/filter/live row; advanced act
     assert.match(page, /grid size-12 shrink-0/);
     assert.match(page, /md:hidden/);
     const dialog = page.slice(page.indexOf('<Dialog open={mobileFiltersOpen}'), page.indexOf('</Dialog>') + 9);
-    assert.match(dialog, /filterSelects/);
+    // 端点/厂商/模型控件抽出 <LogFilterBar/> 后，弹层里引用的是同一个 filterSelects 变量。
+    // 光看到变量名不算数：必须证明它的定义体就是 <LogFilterBar/>，否则可以拿别的元素冒名。
+    const barDefinition = /const\s+filterSelects\s*=\s*<LogFilterBar\b/.test(page);
+    // 弹层必须真的摆上筛选块：只看「整个文件里定义过 <LogFilterBar/>」是空条件——
+    // 弹层里什么都不放也能过。所以引用变量时必须同时拿到定义体，单独 barDefinition 不算数。
+    const usesSharedBar = dialog.includes('{filterSelects}');
+    if (usesSharedBar) {
+        assert.ok(barDefinition, 'filterSelects 的定义体必须是 <LogFilterBar .../>，不能换成别的元素');
+    }
+    const sharedFilterBlock = (usesSharedBar && barDefinition)
+        || /<LogFilterBar\b/.test(dialog)
+        || ['list.filters.endpoint', 'list.filters.provider', 'list.filters.model'].every((key) => dialog.includes(key));
+    assert.ok(sharedFilterBlock, 'phone sheet must reuse the shared endpoint/provider/model filter block');
     assert.match(dialog, /renderDateSeverityBlock\(\{ showSeverityLabels: true \}\)/, 'phone sheet reuses the same date+severity block with its labels visible');
     assert.match(dialog, /setSensitiveVisible/);
     assert.match(dialog, /toggleExport/);
@@ -381,7 +393,10 @@ test('CSS guards preserve the brand, all nine mobile target selectors and compat
 
 test('User drawer: six full mobile sections, aligned month inputs and Safari scroll contract', () => {
     const s = src('src/components/modules/user/components/users-mutate-drawer.tsx');
-    assert.match(s, /<select[\s\S]*?aria-label=\{t\('drawer.tabs'\)\}/);
+    // 手机六页签选择器已从原生 select 换成 Radix Select：同一份 aria-label 与 44px 单行
+    // 触发器契约必须还在，且这里不能再退回原生下拉。
+    assert.doesNotMatch(s, /<select\b/);
+    assert.match(s, /<SelectTrigger\b[^>]*aria-label=\{t\('drawer\.tabs'\)\}[^>]*min-h-11/);
     assert.match(s, /TAB_ORDER\.map/);
     assert.match(s, /bodyRef\.current\.scrollTop = 0/);
     assert.match(s, /min-h-0 flex-auto overflow-y-auto/);

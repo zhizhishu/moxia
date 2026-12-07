@@ -1,6 +1,10 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const { load } = require('./load-typescript.cjs');
+
+const readSrc = (rel) => fs.readFileSync(path.resolve(__dirname, '..', rel), 'utf8');
 
 const f = load('src/components/modules/key/lib/key-filters.ts');
 const g = load('src/components/modules/key/lib/key-guide.ts');
@@ -31,6 +35,290 @@ test('协议：空 = 全部，旧字段名和 openai 也认', () => {
     assert.deepEqual(f.keyFamilies(key({ endpoint_families: [] })), ['openai-compatible', 'anthropic', 'gemini', 'video']);
     assert.deepEqual(f.keyFamilies(key({ endpoint_scopes: 'openai,video' })), ['openai-compatible', 'video']);
     assert.equal(f.isAllFamilies(['video', 'gemini', 'anthropic', 'openai-compatible']), true);
+});
+
+// ---- 协议配置状态：不限制 vs 白名单 vs 认不出（B2） --------------------------
+// 后端把 endpoint_families 当整格：nil / 空数组 = 不限制，非空 = 白名单，认不出整把拒绝。
+// 前端因此不能把「空」与「都认不出」当成同一个「全部」，也不能把白名单四个当成不限制。
+const ALL4 = ['openai-compatible', 'anthropic', 'gemini', 'video'];
+
+test('协议状态：没配 / null / 空数组 = 不限制（全部协议）', () => {
+    for (const raw of [undefined, null, []]) {
+        const state = f.inspectKeyFamilies(key({ endpoint_families: raw }));
+        assert.equal(state.mode, 'all', `endpoint_families=${JSON.stringify(raw)} 是不限制`);
+        assert.deepEqual(state.families, ALL4, '不限制 = 完整四族');
+        assert.deepEqual(state.unknown, []);
+        assert.equal(state.isLegacySnapshot, false);
+    }
+    assert.equal(f.inspectKeyFamilies(undefined).mode, 'all');
+    assert.equal(f.inspectKeyFamilies(null).mode, 'all');
+});
+
+test('协议状态：白名单只算认得出的，四个全列也还是白名单', () => {
+    const one = f.inspectKeyFamilies(key({ endpoint_families: ['anthropic'] }));
+    assert.equal(one.mode, 'allowlist');
+    assert.deepEqual(one.families, ['anthropic']);
+
+    const four = f.inspectKeyFamilies(key({ endpoint_families: ['video', 'openai', 'gemini', 'anthropic'] }));
+    assert.equal(four.mode, 'allowlist', '显式列四个 ≠ 不限制');
+    assert.deepEqual(four.families, ALL4);
+    assert.equal(four.isLegacySnapshot, false, '有 video 就不是老快照');
+
+    const mixed = f.inspectKeyFamilies(key({ endpoint_families: ['gemini', 'mystery-proto'] }));
+    assert.equal(mixed.mode, 'allowlist');
+    assert.deepEqual(mixed.families, ['gemini']);
+    assert.deepEqual(mixed.unknown, ['mystery-proto'], '认不出的写法要能提示出来');
+});
+
+test('协议状态：一条都认不出 = invalid，绝不补齐成全部', () => {
+    const bad = f.inspectKeyFamilies(key({ endpoint_families: ['mystery-proto', 'nope'] }));
+    assert.equal(bad.mode, 'invalid');
+    assert.deepEqual(bad.families, [], 'invalid 不能返回完整四族（那样等于默默放开）');
+    assert.deepEqual(bad.unknown, ['mystery-proto', 'nope']);
+    assert.equal(bad.isLegacySnapshot, false);
+    assert.deepEqual(f.keyFamilies(key({ endpoint_families: ['mystery-proto'] })), [], '筛选也不能当全部');
+});
+
+test('协议状态：老版本那三个是快照，不自动补 video', () => {
+    const legacy = f.inspectKeyFamilies(key({ endpoint_families: ['openai-compatible', 'anthropic', 'gemini'] }));
+    assert.equal(legacy.mode, 'allowlist');
+    assert.equal(legacy.isLegacySnapshot, true);
+    assert.deepEqual(legacy.families, ['openai-compatible', 'anthropic', 'gemini'], '照原样三个，不扩成四个');
+
+    const twoOfThree = f.inspectKeyFamilies(key({ endpoint_families: ['anthropic', 'gemini'] }));
+    assert.equal(twoOfThree.isLegacySnapshot, false, '少一个就不是老快照');
+    const polluted = f.inspectKeyFamilies(key({ endpoint_families: ['openai-compatible', 'anthropic', 'gemini', 'mystery-proto'] }));
+    assert.equal(polluted.isLegacySnapshot, false, '带认不出的条目就不是老快照');
+});
+
+test('协议状态：有内容但条目是空的，不算「不限制」', () => {
+    // [''] / [null] / ['  '] 在库里都是「有内容」，后端归一化会报错：整把 Key 被拒。
+    // 前端如果当它们没配，就会把一把被拒的 Key 显示成「不限制」，还会在保存时洗成全部。
+    for (const raw of [[''], [null], ['  '], [undefined]]) {
+        const state = f.inspectKeyFamilies(key({ endpoint_families: raw }));
+        assert.equal(state.mode, 'invalid', `${JSON.stringify(raw)} 是「有内容但认不出」`);
+        assert.deepEqual(state.families, [], '一条都认不出 = 空清单，不补齐');
+        assert.equal(state.unknown.length, 1, '空条目原样留着当未知项');
+        assert.deepEqual(f.keyFamilies(key({ endpoint_families: raw })), [], '筛选也不能当全部');
+    }
+});
+
+test('协议状态：认得出 + 空条目 = 白名单 + 未知项（后端会整把拒绝）', () => {
+    const state = f.inspectKeyFamilies(key({ endpoint_families: ['anthropic', ''] }));
+    assert.equal(state.mode, 'allowlist');
+    assert.deepEqual(state.families, ['anthropic']);
+    assert.deepEqual(state.unknown, [''], '空条目不能被吞掉：它会让后端拒掉整把 Key');
+    assert.equal(state.isLegacySnapshot, false, '带未知项就不是老快照');
+});
+
+test('协议状态：非空标量也不当「不限制」，只有真空白才算没配', () => {
+    for (const raw of [0, 1, false, {}, ' , ', ',']) {
+        assert.equal(f.inspectKeyFamilies(key({ endpoint_families: raw })).mode, 'invalid', `${JSON.stringify(raw)} 不是空配置`);
+    }
+    for (const raw of ['', '   ']) {
+        assert.equal(f.inspectKeyFamilies(key({ endpoint_families: raw })).mode, 'all', `${JSON.stringify(raw)} 是真空白 = 没配`);
+    }
+});
+
+test('keyFamilies：现在的字段有内容就只认它，认不出也不退回旧字段 / 全部', () => {
+    assert.deepEqual(f.keyFamilies(key({ endpoint_families: [''], endpoint_scopes: 'video' })), [], '认不出的现代字段不能退回旧字段');
+    assert.deepEqual(f.keyFamilies(key({ endpoint_families: ['anthropic'], endpoint_scopes: 'video' })), ['anthropic'], '有内容就只认现代字段');
+    assert.deepEqual(f.keyFamilies(key({ endpoint_families: [], endpoint_scopes: 'video' })), ['video'], '空数组 = 没配，才回落旧字段');
+    assert.deepEqual(f.keyFamilies(key({ endpoint_scopes: [''] })), [], '旧字段认不出也不能当全部');
+    assert.deepEqual(f.keyFamilies(key({ allowed_endpoint_families: ['anthropic'] })), ['anthropic'], '旧字段名照旧兼容');
+    assert.deepEqual(f.keyFamilies(key({})), ALL4, '都没有 = 全部');
+});
+
+test('协议筛选：白名单只匹配勾了的族，认不出的不跟任何族筛选命中', () => {
+    const keys = [
+        key({ id: 1, endpoint_families: ['anthropic'] }),
+        key({ id: 2, endpoint_families: [] }),
+        key({ id: 3, endpoint_families: ['mystery-proto'] }),
+    ];
+    const f2 = { ...f.EMPTY_KEY_FILTERS, families: ['anthropic'] };
+    assert.deepEqual(f.filterKeys(keys, f2, () => 0, NOW, () => '').map((k) => k.id), [1, 2], '不限制的那把什么族都算能用');
+    const all = { ...f.EMPTY_KEY_FILTERS, families: ['video'] };
+    assert.deepEqual(f.filterKeys(keys, all, () => 0, NOW, () => '').map((k) => k.id), [2]);
+});
+
+// ---- 列表「能用」列：不限制 / 白名单 / 认不出 三种读法不能混成一堆 ------------
+const tipMocks = () => ({
+    'next-intl': { useTranslations: () => (key, values) => (values?.list ? `${key}:${values.list}` : key) },
+    '@/components/common/CopyButton': { CopyIconButton: 'CopyIconButton' },
+    '@/lib/utils': { cn: (...args) => args.filter(Boolean).join(' ') },
+    '@/components/modules/user/lib/balance-preview': { formatUSD: (value) => String(value) },
+    '@/components/modules/user/components/shared': { useRelTime: () => () => '' },
+    '@/components/modules/user/components/ui-bits': { Bar: 'Bar', Pill: 'Pill', Tip: 'Tip' },
+    '../lib/key-filters': load('src/components/modules/key/lib/key-filters.ts'),
+});
+
+function renderAccessCell(endpointFamilies) {
+    const bits = load('src/components/modules/key/components/bits.tsx', tipMocks());
+    return bits.AccessCell({ apiKey: key({ endpoint_families: endpointFamilies }) });
+}
+
+function walkAll(node, visit, out = []) {
+    if (Array.isArray(node)) { node.forEach((child) => walkAll(child, visit, out)); return out; }
+    if (node == null || typeof node !== 'object') return out;
+    visit(node, out);
+    walkAll(node.props?.children, visit, out);
+    return out;
+}
+
+/** 渲染树里所有可见文字（叶子字符串）。 */
+function textsOf(node) {
+    return walkAll(node, (n, out) => {
+        const kids = n.props?.children;
+        if (Array.isArray(kids)) kids.forEach((k) => { if (typeof k === 'string') out.push(k); });
+        else if (typeof kids === 'string') out.push(kids);
+    });
+}
+
+/** 所有 Tip 的 content 文字（字符串直取，元素形式的取它里面的文字）。 */
+function tipsOf(node) {
+    return walkAll(node, (n, out) => {
+        if (n.type !== 'Tip') return;
+        const content = n.props?.content;
+        if (typeof content === 'string') out.push(content);
+        else if (content) out.push(...textsOf(content));
+    });
+}
+
+test('能用列：不限制 = 一句话 + allProtocolsTip，不是四个徽章', () => {
+    const cell = renderAccessCell([]);
+    assert.ok(textsOf(cell).includes('allProtocols'), '不限制用「全部协议」');
+    assert.ok(tipsOf(cell).includes('allProtocolsTip'), '并解释以后新加的也算');
+    for (const family of ALL4) assert.ok(!textsOf(cell).includes(family), '不限制不逐族列出来');
+});
+
+test('能用列：白名单列具体徽章，四个全列也跟不限制分得开', () => {
+    const one = renderAccessCell(['anthropic']);
+    assert.ok(textsOf(one).includes('anthropic'));
+    assert.ok(!textsOf(one).includes('allProtocols'), '白名单不能写成「全部协议」');
+
+    const four = renderAccessCell(['openai-compatible', 'anthropic', 'gemini', 'video']);
+    for (const family of ALL4) assert.ok(textsOf(four).includes(family), `显式列出的 ${family} 要显示`);
+    assert.ok(!textsOf(four).includes('allProtocols'), '显式四个 ≠ 不限制');
+});
+
+test('能用列：老版本三个快照挂 legacyScopeTip，不自动补 video', () => {
+    const cell = renderAccessCell(['openai-compatible', 'anthropic', 'gemini']);
+    assert.ok(!textsOf(cell).includes('video'), '不自动扩成四个');
+    assert.ok(tipsOf(cell).includes('legacyScopeTip'), '带老快照说明');
+});
+
+test('能用列：认不出的只给告警徽章，绝不显示成全部协议', () => {
+    const bad = renderAccessCell(['mystery-proto']);
+    const tips = tipsOf(bad);
+    assert.ok(textsOf(bad).includes('unknownProtocols'), '挂「配置需检查」徽章');
+    assert.ok(tips.includes('mystery-proto'), '提示里列出认不出的写法');
+    assert.ok(!textsOf(bad).includes('allProtocols'), 'invalid 不能读成不限制');
+    assert.ok(!tips.includes('allProtocolsTip'));
+    for (const family of ALL4) assert.ok(!textsOf(bad).includes(family), 'invalid 不补任何族');
+});
+
+test('能用列：空条目也按「需检查」显示，不冒充不限制', () => {
+    // 后端会因为 '' / null / 空格 归一化失败而整把拒绝：列表不能把它读成「全部协议」。
+    for (const raw of [[''], [null], ['  ']]) {
+        const cell = renderAccessCell(raw);
+        assert.ok(textsOf(cell).includes('unknownProtocols'), `${JSON.stringify(raw)} 要告警`);
+        assert.ok(!textsOf(cell).includes('allProtocols'), '空条目不能被读成不限制');
+        for (const family of ALL4) assert.ok(!textsOf(cell).includes(family), '不补任何族');
+    }
+});
+
+test('能用列：认得出 + 空条目 = 正常徽章 + 需检查徽章', () => {
+    const cell = renderAccessCell(['anthropic', '']);
+    assert.ok(textsOf(cell).includes('anthropic'), '认得出的照常显示');
+    assert.ok(textsOf(cell).includes('unknownProtocols'), '空条目会让后端整把拒绝，必须同时告警');
+    assert.ok(!textsOf(cell).includes('allProtocols'));
+    assert.ok(tipsOf(cell).includes('—'), '空条目用中性占位显示');
+});
+
+// ---- 抽屉里的 KeyFamilyPicker：模式 + 四个胶囊 + 未知告警 --------------------
+// 原先这四个胶囊的栅格契约锁在 key-drawer.tsx 里；抽到 key-family-picker.tsx 后，
+// 同一语义在这里按「picker + drawer 分文件读」重新锁住，不降约束。
+test('KeyFamilyPicker：等宽两列胶囊 + 全部/白名单模式 + 至少留一个 + 未知告警', () => {
+    const picker = readSrc('src/components/modules/key/components/key-family-picker.tsx');
+    const drawer = readSrc('src/components/modules/key/components/key-drawer.tsx');
+    const grid = picker.match(/<div className="([^"]+)">\s*\{KEY_FAMILIES\.map\(/);
+    assert.ok(grid, '四个胶囊必须有自己的容器（picker 里）');
+    const tokens = grid[1].split(/\s+/);
+    assert.ok(tokens.includes('grid'), '胶囊容器保持 grid');
+    assert.ok(tokens.includes('gap-2'), '胶囊容器保持 8pt 沟槽 gap-2');
+    assert.ok(tokens.includes('grid-cols-2') || tokens.includes('grid-cols-4'), '保持等宽两列栅格');
+    assert.ok(!tokens.includes('flex') && !tokens.includes('flex-wrap'), '不能退回不均分的 flex');
+
+    for (const key of ['familyModeAll', 'familyModeAllowlist', 'familyModeAllHint', 'familyModeAllowlistHint', 'familyUnknownWarn']) {
+        assert.ok(picker.includes(`t('${key}'`), `picker 用冻结文案键 ${key}`);
+    }
+    assert.match(picker, /if \(next\.length === 0\) return;/, '白名单至少留一个');
+    assert.match(picker, /if \(next !== mode\) onChange/, '只真换模式才回调（没动过不写库）');
+    assert.match(picker, /cn\(chip, 'h-9 min-w-0 px-3 max-sm:min-h-11'/, '胶囊复用 chip 并明写手机 44px 高度');
+    assert.doesNotMatch(picker, /text-amber-\d+/, '提示条用语义色，不硬写 amber');
+    // 老三个快照的提示在抽屉里也要看得见（沿用列表的冻结文案，不新增键）。
+    assert.match(picker, /useTranslations\('keys\.table'\)/, 'picker 复用 keys.table 的冻结文案');
+    assert.match(picker, /tt\('legacyScopeTip'\)/, '老快照提示用 legacyScopeTip');
+
+    assert.match(drawer, /<KeyFamilyPicker [^>]*mode=\{draft\.familyMode\}/, '抽屉用 picker 渲染协议段');
+    assert.doesNotMatch(drawer, /function FamiliesField/, '旧的窄版勾选组件已摘除');
+    assert.match(drawer, /useState\(!apiKey\)/, '新建按弹窗选择建，编辑从「没动过」起');
+    assert.match(drawer, /familyMode: family\.mode === 'all' \? 'all' : 'allowlist'/, 'invalid 不自动扩成不限制');
+    assert.match(drawer, /familyLegacy: family\.isLegacySnapshot/, '老快照标记进了草稿');
+    assert.match(drawer, /legacySnapshot=\{draft\.familyLegacy\}/, '草稿把提示传给 picker');
+    assert.match(drawer, /familyLegacy: false/, '真改过清单后老快照提示收起来');
+    assert.match(drawer, /familyMode: draft\.familyMode,\s*familiesTouched,/, '保存时把模式与「动没动过」一起交上去');
+    assert.match(drawer, /max-sm:min-h-11/, '抽屉里的输入类保留手机 44px 高度');
+    // 抽出 picker 后抽屉必须真瘦身：冻结上限 547，本轮目标 ≤515。
+    assert.ok(drawer.split('\n').length - 1 <= 515, 'key-drawer 本轮瘦身到 515 行以内');
+    assert.ok(picker.split('\n').length - 1 <= 160, 'key-family-picker 不超 160 行');
+});
+
+test('KeyFamilyPicker 行为：全部协议不摆胶囊，白名单才四个；认不出的配置点一个就成 1 项', () => {
+    const { KeyFamilyPicker } = load('src/components/modules/key/components/key-family-picker.tsx', {
+        'lucide-react': { Check: 'Check' },
+        'next-intl': { useTranslations: () => (key) => key },
+        '@/lib/utils': { cn: (...args) => args.filter(Boolean).join(' ') },
+        '@/components/modules/user/components/ui-bits': { HelpTip: 'HelpTip', Seg: 'Seg', chip: 'chip', chipOn: 'chipOn' },
+        '../lib/key-filters': load('src/components/modules/key/lib/key-filters.ts'),
+        './bits': { useFamilyLabel: () => (family) => family },
+    });
+    const capsules = (tree) => walkAll(tree, (n, out) => { if (n.type === 'button') out.push(n); });
+
+    const allMode = KeyFamilyPicker({ mode: 'all', families: ALL4, unknown: [], onChange: () => { throw new Error('没改配置不该回调'); } });
+    assert.equal(capsules(allMode).length, 0, '全部协议只给一句话 + 提示，不摆四个用不了的胶囊');
+    assert.ok(textsOf(allMode).includes('familyModeAllHint'));
+
+    const calls = [];
+    const invalid = KeyFamilyPicker({ mode: 'allowlist', families: [], unknown: ['mystery-proto'], onChange: (next) => calls.push(next) });
+    const four = capsules(invalid);
+    assert.equal(four.length, 4, '白名单展开四个胶囊');
+    for (const button of four) assert.equal(button.props.disabled, false, '空清单时四个都能点');
+    assert.ok(textsOf(invalid).includes('familyUnknownWarn'), '认不出的配置给提示条');
+    assert.ok(textsOf(invalid).includes('mystery-proto'), '把认不出的写法原样列出来');
+    four[0].props.onClick();
+    assert.deepEqual(calls, [{ mode: 'allowlist', families: ['openai-compatible'] }], '第一次点击就给 1 项，父组件据此置 touched');
+
+    const one = KeyFamilyPicker({ mode: 'allowlist', families: ['anthropic'], unknown: [], onChange: (next) => calls.push(next) });
+    const last = capsules(one).find((button) => button.props.title === 'familyPath.anthropic');
+    assert.equal(last.props.disabled, true, '最后一个勾上的不能再点掉（至少留一个）');
+    last.props.onClick();
+    assert.equal(calls.length, 1, '点最后一个不回调');
+
+    // 老三个快照：抽屉里也要给一句说明（复用列表的冻结文案）。
+    const legacy = KeyFamilyPicker({ mode: 'allowlist', families: ['openai-compatible', 'anthropic', 'gemini'], unknown: [], legacySnapshot: true, onChange: () => {} });
+    assert.ok(textsOf(legacy).includes('legacyScopeTip'), '老快照在抽屉里也有提示');
+    const plain = KeyFamilyPicker({ mode: 'allowlist', families: ['anthropic'], unknown: [], onChange: () => {} });
+    assert.ok(!textsOf(plain).includes('legacyScopeTip'), '普通白名单不提示');
+});
+
+test('抽屉归属用可搜下拉（按用户名），不再用原生 select', () => {
+    const drawer = readSrc('src/components/modules/key/components/key-drawer.tsx');
+    assert.doesNotMatch(drawer, /<select/, '原生 select 已换掉');
+    assert.match(drawer, /<SearchableSelect[\s\S]*?ariaLabel=\{t\('owner'\)\}/, '下拉带无障碍名');
+    assert.match(drawer, /id="key-owner"/, '下拉带 id，方便外部关联');
+    assert.match(drawer, /keywords: `\$\{u\.username\} #\$\{u\.id\}`/, '能按用户名 / #id 搜');
+    assert.match(drawer, /onValueChange=\{\(value\) => changeOwner\(Number\(value\)\)\}/, '值仍是 user id');
 });
 
 test('模型：空 = 全部模型（不限），有值 = 只限这些', () => {

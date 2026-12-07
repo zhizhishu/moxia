@@ -27,6 +27,13 @@ func Count(ctx context.Context, startTime, endTime *int, scope *model.RelayLogSc
 	return op.RelayLogSeverityCounts(ctx, startTime, endTime, scope)
 }
 
+// ModelFacets is a pure forward: the handler owns scope construction, op owns the
+// aggregation. Keeping it a pass-through means the picker and the list can never
+// drift into two different interpretations of the same filter set.
+func ModelFacets(ctx context.Context, startTime, endTime *int, scope *model.RelayLogScope, q string, limit int, isAdmin bool) (op.RelayLogModelFacetsResult, error) {
+	return op.RelayLogModelFacets(ctx, startTime, endTime, scope, q, limit, isAdmin)
+}
+
 func Detail(ctx context.Context, id int64, scope *model.RelayLogScope, isAdmin bool) (any, error) {
 	item, err := op.RelayLogGetByID(ctx, id, scope)
 	if err != nil {

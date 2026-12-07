@@ -171,6 +171,13 @@ const settingMocks = (probeStats, state) => {
         '@/components/ui/input': widgets('Input'),
         '@/components/ui/switch': widgets('Switch'),
         '@/components/ui/button': widgets('Button'),
+        // 熔断卡里的规则编辑器已换成 Radix Select，空值互转 helper 在渲染期真的会被调用。
+        '@/components/ui/select': {
+            ...widgets('Select SelectContent SelectItem SelectTrigger SelectValue'),
+            SELECT_ALL_SENTINEL: '__moxia_all__',
+            toSelectValue: (value) => (value ? value : '__moxia_all__'),
+            fromSelectValue: (value) => (value === '__moxia_all__' ? '' : value),
+        },
         '@/components/animate-ui/components/animate/tooltip': widgets('Tooltip TooltipContent TooltipProvider TooltipTrigger'),
         '@/components/common/Toast': { toast: { success: (m) => state.notes.push(['success', m]), error: (m) => state.notes.push(['error', m]) } },
         'lucide-react': lucide,

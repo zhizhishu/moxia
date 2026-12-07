@@ -6,6 +6,10 @@ import { CheckIcon, ChevronDownIcon, ChevronUpIcon } from "lucide-react"
 
 import { cn } from "@/lib/utils"
 
+export const SELECT_ALL_SENTINEL = '__moxia_all__';
+export const toSelectValue = (value: string | undefined | null) => (value ? value : SELECT_ALL_SENTINEL);
+export const fromSelectValue = (value: string) => (value === SELECT_ALL_SENTINEL ? '' : value);
+
 function Select({
   ...props
 }: React.ComponentProps<typeof SelectPrimitive.Root>) {

@@ -12,6 +12,7 @@ import { useTranslations } from 'next-intl';
 import { Plus, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue, fromSelectValue, toSelectValue } from '@/components/ui/select';
 
 export type ErrorRule = {
     name: string;
@@ -101,7 +102,26 @@ export function ErrorRulesEditor({ value, onChange, disabled }: {
         update(rules.map((r, i) => (i === index ? { ...r, ...part } : r)));
     };
 
-    const selectClass = 'rounded-xl border border-border bg-background px-2 py-1 text-xs';
+    // 三个下拉统一走 Radix Select：Radix 不接受 SelectItem value=""（会抛），空串靠
+    // toSelectValue/fromSelectValue 与 SELECT_ALL_SENTINEL 互转，读写的仍是原来的 ''。
+    const ruleSelect = (
+        value: string,
+        onPick: (value: string) => void,
+        label: string,
+        options: readonly string[],
+        labelOf: (option: string) => string,
+    ) => (
+        <Select value={toSelectValue(value)} onValueChange={(next) => onPick(fromSelectValue(next))} disabled={disabled}>
+            <SelectTrigger size="sm" aria-label={label} className="text-xs">
+                <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+                {options.map((option) => (
+                    <SelectItem key={option || 'empty'} value={toSelectValue(option)}>{labelOf(option)}</SelectItem>
+                ))}
+            </SelectContent>
+        </Select>
+    );
 
     return (
         <div className="space-y-2" data-error-rules-editor>
@@ -147,33 +167,9 @@ export function ErrorRulesEditor({ value, onChange, disabled }: {
                             </Button>
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5">
-                            <select
-                                value={rule.retry ?? ''}
-                                onChange={(e) => patch(index, { retry: e.target.value || undefined })}
-                                className={selectClass}
-                                aria-label={t('circuitBreaker.rules.retryLabel')}
-                                disabled={disabled}
-                            >
-                                {RETRY_VALUES.map((v) => <option key={v || 'empty'} value={v}>{v === '' ? t('circuitBreaker.rules.retryDefault') : v}</option>)}
-                            </select>
-                            <select
-                                value={rule.effect ?? ''}
-                                onChange={(e) => patch(index, { effect: e.target.value || undefined })}
-                                className={selectClass}
-                                aria-label={t('circuitBreaker.rules.effectLabel')}
-                                disabled={disabled}
-                            >
-                                {EFFECT_VALUES.map((v) => <option key={v || 'empty'} value={v}>{v === '' ? t('circuitBreaker.rules.effectDefault') : v}</option>)}
-                            </select>
-                            <select
-                                value={rule.scope ?? ''}
-                                onChange={(e) => patch(index, { scope: e.target.value || undefined })}
-                                className={selectClass}
-                                aria-label={t('circuitBreaker.rules.scopeLabel')}
-                                disabled={disabled}
-                            >
-                                {SCOPE_VALUES.map((v) => <option key={v || 'empty'} value={v}>{v === '' ? t('circuitBreaker.rules.scopeNone') : v}</option>)}
-                            </select>
+                            {ruleSelect(rule.retry ?? '', (next) => patch(index, { retry: next || undefined }), t('circuitBreaker.rules.retryLabel'), RETRY_VALUES, (option) => (option === '' ? t('circuitBreaker.rules.retryDefault') : option))}
+                            {ruleSelect(rule.effect ?? '', (next) => patch(index, { effect: next || undefined }), t('circuitBreaker.rules.effectLabel'), EFFECT_VALUES, (option) => (option === '' ? t('circuitBreaker.rules.effectDefault') : option))}
+                            {ruleSelect(rule.scope ?? '', (next) => patch(index, { scope: next || undefined }), t('circuitBreaker.rules.scopeLabel'), SCOPE_VALUES, (option) => (option === '' ? t('circuitBreaker.rules.scopeNone') : option))}
                             <Input
                                 type="number" min={0}
                                 defaultValue={rule.cooldown_seconds ?? ''}

@@ -358,9 +358,14 @@ test('risk-rules: the table scroll wrapper contains absolutely positioned sr-onl
     assert.ok(hasToken(wrapper[1], 'overflow-x-auto'), 'table must keep its internal horizontal scrolling');
 });
 
-test('key-drawer: the protocol toggles use an equal-width two-column grid', () => {
+test('key-family-picker: the protocol toggles use an equal-width two-column grid', () => {
+    // B2 把「能用的协议」这一段从 key-drawer 抽成了 KeyFamilyPicker：几何契约跟着搬家，
+    // 抽屉这边只留接入断言（抽出去不等于可以从不界面上消失）。
+    const picker = read('src/components/modules/key/components/key-family-picker.tsx');
     const drawer = read('src/components/modules/key/components/key-drawer.tsx');
-    const wrapper = drawer.match(/<div className="([^"]+)">\s*\{KEY_FAMILIES\.map\(/);
+    assert.match(drawer, /import \{ KeyFamilyPicker[^}]*\} from '\.\/key-family-picker'/, 'drawer imports the extracted picker');
+    assert.match(drawer, /<KeyFamilyPicker\b[^>]*\bmode=\{draft\.familyMode\}[^>]*\bonChange=\{changeFamilies\}/, 'drawer still renders the picker bound to its draft');
+    const wrapper = picker.match(/<div className="([^"]+)">\s*\{KEY_FAMILIES\.map\(/);
     assert.ok(wrapper, 'protocol toggles must have their own container');
     assert.ok(hasToken(wrapper[1], 'grid'), 'protocol container must stay a grid');
     assert.ok(hasToken(wrapper[1], 'gap-2'), 'protocol container must keep gap-2');
@@ -370,7 +375,7 @@ test('key-drawer: the protocol toggles use an equal-width two-column grid', () =
     const fourUp = hasToken(wrapper[1], 'grid-cols-4');
     assert.ok(twoUp || fourUp, 'protocol container must keep an even column grid (grid-cols-2 or grid-cols-4)');
     if (fourUp) {
-        const families = drawer.slice(drawer.indexOf('{KEY_FAMILIES.map('));
+        const families = picker.slice(picker.indexOf('{KEY_FAMILIES.map('));
         const chips = [...families.matchAll(/className=\{cn\(chip, '([^']+)'/g)].map((match) => match[1]);
         assert.ok(chips.length > 0, 'protocol chips must live inside the family grid');
         for (const cls of chips) {
@@ -401,7 +406,8 @@ test('morphing-dialog: mobile close is centered and the log desktop close stays 
 
 // --------------------- (f) WebKit large-dialog sizing ------------------------
 const largeDialogs = [
-    ['user/components/users-mutate-drawer.tsx', 564],
+    // 用户弹窗已完成净瘦身：旧豁免 564 作废，按最终文件计 ≤500。
+    ['user/components/users-mutate-drawer.tsx', 500],
     ['prompt/rule-editor.tsx', 509],
     ['access-plan/components/route-request-dialog.tsx', 500],
     ['key/components/key-drawer.tsx', 547],

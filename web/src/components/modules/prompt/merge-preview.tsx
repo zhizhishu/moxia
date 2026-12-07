@@ -6,6 +6,8 @@ import type { AccessPlan } from '@/api/endpoints/access-plan';
 import type { Channel } from '@/api/endpoints/channel';
 import { normalizePromptRulePreview, usePreviewPromptRules } from '@/api/endpoints/prompt-rule';
 import type { ApiError } from '@/api/types';
+import { SearchableSelect } from '@/components/ui/searchable-select';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
 import {
     PROMPT_RULE_CLIENT_EMPTY_HINT,
@@ -73,6 +75,10 @@ export function MergePreview({
     const planNames = useMemo(() => new Map(plans.map((plan) => [plan.id, plan.display_name || plan.slug])), [plans]);
     const channelNames = useMemo(() => new Map(channels.map((channel) => [channel.id, channel.name])), [channels]);
     const modelOptions = useMemo(() => collectModelSuggestions(plans, channels), [plans, channels]);
+    const channelOptions = useMemo(() => (channels.length === 0
+        ? [{ value: '0', label: '（还没有渠道）' }]
+        : channels.map((channel) => ({ value: String(channel.id), label: `#${channel.id} ${channel.name}` }))
+    ), [channels]);
     const effectiveChannel = channelId ?? channels[0]?.id ?? 0;
     const scope = { plan_id: planId, request_model: model, channel_id: effectiveChannel, is_admin: isAdmin };
 
@@ -124,15 +130,21 @@ export function MergePreview({
         <div className="grid content-start gap-3">
             <section aria-label="预览条件" className="rounded-3xl border border-border bg-card p-4 sm:p-5">
                 <div className="flex flex-wrap items-end gap-3">
-                    <label className="grid min-w-0 gap-1 text-xs text-muted-foreground">
-                        方案
-                        <select value={planId} onChange={(event) => setPlanId(Number(event.target.value))} className={selectClass} aria-label="预览用的方案">
-                            <option value={0}>没选方案的 Key</option>
-                            {plans.map((plan) => (
-                                <option key={plan.id} value={plan.id}>{plan.display_name || plan.slug}</option>
-                            ))}
-                        </select>
-                    </label>
+                    <div className="grid min-w-0 gap-1 text-xs text-muted-foreground">
+                        <span>方案</span>
+                        {/* 方案 0 = 没选方案的 Key；Radix 不接受空串选项，用固定的 '0' 项当“未选方案”。 */}
+                        <Select value={String(planId)} onValueChange={(next) => setPlanId(Number(next))}>
+                            <SelectTrigger aria-label="预览用的方案" className="min-h-11 max-w-full rounded-xl border-input bg-background text-foreground">
+                                <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                                <SelectItem value="0">没选方案的 Key</SelectItem>
+                                {plans.map((plan) => (
+                                    <SelectItem key={plan.id} value={String(plan.id)}>{plan.display_name || plan.slug}</SelectItem>
+                                ))}
+                            </SelectContent>
+                        </Select>
+                    </div>
                     <label className="grid min-w-0 gap-1 text-xs text-muted-foreground">
                         模型
                         <input
@@ -147,15 +159,17 @@ export function MergePreview({
                             {modelOptions.slice(0, 100).map((name) => <option key={name} value={name} />)}
                         </datalist>
                     </label>
-                    <label className="grid min-w-0 gap-1 text-xs text-muted-foreground">
-                        最后走的渠道
-                        <select value={effectiveChannel} onChange={(event) => setChannelId(Number(event.target.value))} className={selectClass} aria-label="预览用的渠道">
-                            {channels.length === 0 ? <option value={0}>（还没有渠道）</option> : null}
-                            {channels.map((channel) => (
-                                <option key={channel.id} value={channel.id}>#{channel.id} {channel.name}</option>
-                            ))}
-                        </select>
-                    </label>
+                    <div className="grid min-w-0 gap-1 text-xs text-muted-foreground">
+                        <span>最后走的渠道</span>
+                        <SearchableSelect
+                            value={String(effectiveChannel)}
+                            onValueChange={(next) => setChannelId(Number(next))}
+                            ariaLabel="预览用的渠道"
+                            placeholder="（还没有渠道）"
+                            className="min-h-11 max-w-full rounded-xl"
+                            options={channelOptions}
+                        />
+                    </div>
                     <div className="grid gap-1 text-xs text-muted-foreground">
                         谁在调
                         <div role="radiogroup" aria-label="谁在调用" className="inline-flex min-h-11 items-center rounded-xl border border-input bg-muted/40 p-0.5 text-sm">

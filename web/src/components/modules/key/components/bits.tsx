@@ -7,7 +7,7 @@ import { cn } from '@/lib/utils';
 import { formatUSD } from '@/components/modules/user/lib/balance-preview';
 import { useRelTime } from '@/components/modules/user/components/shared';
 import { Bar, Pill, Tip } from '@/components/modules/user/components/ui-bits';
-import { expiryState, formatSpendPct, isAllFamilies, keyFamilies, keyModels, maskKey, spendState, type KeyFamily, type KeyStatus } from '../lib/key-filters';
+import { expiryState, formatSpendPct, inspectKeyFamilies, keyModels, maskKey, spendState, type KeyFamily, type KeyStatus } from '../lib/key-filters';
 
 export const inputCls = 'flex h-9 w-full rounded-xl border border-input bg-background px-3 text-sm outline-none focus:border-ring disabled:opacity-60';
 
@@ -88,13 +88,20 @@ export function ExpiryCell({ expireAt, nowSec }: { expireAt?: number; nowSec: nu
     );
 }
 
-/** 能用：模型（全部 / N 个）+ 协议（全部 / 列出来）。 */
+const familyBadge = 'rounded-md bg-muted px-1.5 text-[11px] leading-5 text-muted-foreground';
+
+/**
+ * 能用：模型（全部 / N 个）+ 协议。协议分三种，不能混成一堆：
+ *  - 不限制（没配）：「全部协议」+ 说明，不是「把四个都列出来」——以后新加的协议也自动能用；
+ *  - 白名单：只列出来的那几个（四个全列也是四个徽章，一眼看得出不是不限制）；
+ *    老版本只能写三个的那种快照额外挂 legacyScopeTip；
+ *  - 认不出：只给告警徽章（后端会拒掉整把 Key），绝不显示成「全部」放开。
+ */
 export function AccessCell({ apiKey }: { apiKey: APIKey }) {
     const t = useTranslations('keys.table');
     const famLabel = useFamilyLabel();
     const models = keyModels(apiKey);
-    const fams = keyFamilies(apiKey);
-    const all = isAllFamilies(fams);
+    const family = inspectKeyFamilies(apiKey);
     return (
         <div className="min-w-0">
             {models.length === 0 ? (
@@ -105,9 +112,20 @@ export function AccessCell({ apiKey }: { apiKey: APIKey }) {
                 </Tip>
             )}
             <div className="mt-0.5 flex flex-wrap gap-1">
-                {all ? <span className="text-[11px] text-muted-foreground">{t('allProtocols')}</span> : fams.map((f) => (
-                    <span key={f} className="rounded-md bg-muted px-1.5 text-[11px] leading-5 text-muted-foreground">{famLabel(f)}</span>
-                ))}
+                {family.mode === 'all' ? (
+                    <Tip content={t('allProtocolsTip')}><span tabIndex={0} className="text-[11px] text-muted-foreground outline-none">{t('allProtocols')}</span></Tip>
+                ) : family.isLegacySnapshot ? (
+                    <Tip content={t('legacyScopeTip')}>
+                        <span tabIndex={0} className="flex flex-wrap gap-1 outline-none">
+                            {family.families.map((f) => <span key={f} className={familyBadge}>{famLabel(f)}</span>)}
+                        </span>
+                    </Tip>
+                ) : family.families.map((f) => <span key={f} className={familyBadge}>{famLabel(f)}</span>)}
+                {family.unknown.length > 0 && (
+                    <Tip content={<span className="block max-h-24 overflow-hidden font-mono">{family.unknown.map((raw) => <span key={raw} className="block">{raw || '—'}</span>)}</span>}>
+                        <span tabIndex={0} className="rounded-md bg-destructive/10 px-1.5 text-[11px] leading-5 text-destructive outline-none">{t('unknownProtocols')}</span>
+                    </Tip>
+                )}
             </div>
         </div>
     );

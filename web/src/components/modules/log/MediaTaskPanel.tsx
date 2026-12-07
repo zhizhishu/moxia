@@ -17,6 +17,8 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Progress } from '@/components/ui/progress';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue, fromSelectValue, toSelectValue } from '@/components/ui/select';
+import { SearchableSelect } from '@/components/ui/searchable-select';
 import { CopyIconButton } from '@/components/common/CopyButton';
 import { cn } from '@/lib/utils';
 import {
@@ -290,53 +292,61 @@ export function MediaTaskPanel() {
     return (
         <div className="flex min-h-0 flex-1 flex-col gap-3">
             <div className="flex flex-none flex-wrap items-center gap-2 rounded-2xl border border-border bg-card p-3 shadow-sm sm:px-4">
-                <select
-                    aria-label={t('typeFilter')}
-                    value={kind}
-                    onChange={(event) => {
-                        setKind(event.target.value as MediaTaskKind | '');
+                <Select
+                    value={toSelectValue(kind)}
+                    onValueChange={(next) => {
+                        setKind(fromSelectValue(next) as MediaTaskKind | '');
                         resetPage();
                     }}
-                    className="h-8 min-w-0 rounded-lg border border-input bg-background px-2 text-xs text-foreground outline-none sm:px-3"
                 >
-                    <option value="">{t('typeAll')}</option>
-                    <option value="image">{t('typeImage')}</option>
-                    <option value="video">{t('typeVideo')}</option>
-                </select>
+                    <SelectTrigger size="sm" aria-label={t('typeFilter')} className="min-w-0 rounded-lg px-2 text-xs sm:px-3">
+                        <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                        <SelectItem value={toSelectValue('')}>{t('typeAll')}</SelectItem>
+                        <SelectItem value="image">{t('typeImage')}</SelectItem>
+                        <SelectItem value="video">{t('typeVideo')}</SelectItem>
+                    </SelectContent>
+                </Select>
                 {isAdmin && (
-                    <select
-                        aria-label={t('userFilter')}
-                        value={filterUserId}
-                        onChange={(event) => {
-                            setFilterUserId(Number(event.target.value));
+                    <SearchableSelect
+                        ariaLabel={t('userFilter')}
+                        value={filterUserId ? String(filterUserId) : ''}
+                        onValueChange={(next) => {
+                            setFilterUserId(Number(next));
                             resetPage();
                         }}
-                        className="h-8 min-w-0 rounded-lg border border-input bg-background px-2 text-xs text-foreground outline-none sm:px-3"
-                    >
-                        <option value={0}>{t('userAll')}</option>
-                        {userOptions.map((user) => (
-                            <option key={user.id} value={user.id}>
-                                {user.username ?? user.id}
-                            </option>
-                        ))}
-                    </select>
+                        options={[
+                            { value: '', label: t('userAll') },
+                            ...userOptions.map((user) => ({
+                                value: String(user.id),
+                                label: String(user.username ?? user.id),
+                                keywords: String(user.id),
+                            })),
+                        ]}
+                        placeholder={t('userAll')}
+                        className="min-w-0 text-xs"
+                    />
                 )}
-                <select
-                    aria-label={t('statusFilter')}
-                    value={status}
-                    onChange={(event) => {
-                        setStatus(event.target.value);
+                <Select
+                    value={toSelectValue(status)}
+                    onValueChange={(next) => {
+                        setStatus(fromSelectValue(next));
                         resetPage();
                     }}
-                    className="h-8 min-w-0 rounded-lg border border-input bg-background px-2 text-xs text-foreground outline-none sm:px-3"
                 >
-                    <option value="">{t('statusAll')}</option>
-                    {(['queued', 'in_progress', 'success', 'failed', 'unknown'] as const).map((bucket) => (
-                        <option key={bucket} value={BUCKET_FILTER_STATUSES[bucket]}>
-                            {t(BUCKET_LABEL_KEYS[bucket] as never)}
-                        </option>
-                    ))}
-                </select>
+                    <SelectTrigger size="sm" aria-label={t('statusFilter')} className="min-w-0 rounded-lg px-2 text-xs sm:px-3">
+                        <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                        <SelectItem value={toSelectValue('')}>{t('statusAll')}</SelectItem>
+                        {(['queued', 'in_progress', 'success', 'failed', 'unknown'] as const).map((bucket) => (
+                            <SelectItem key={bucket} value={BUCKET_FILTER_STATUSES[bucket]}>
+                                {t(BUCKET_LABEL_KEYS[bucket] as never)}
+                            </SelectItem>
+                        ))}
+                    </SelectContent>
+                </Select>
                 <input
                     type="text"
                     value={model}

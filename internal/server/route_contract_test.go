@@ -21,7 +21,7 @@ import (
 	"github.com/zhizhishu/moxia/internal/server/router"
 )
 
-// Frozen independently: 41 files, 62 groups, 284 unique METHOD FullPath pairs.
+// Frozen independently: 41 files, 62 groups, 285 unique METHOD FullPath pairs.
 // Never regenerate from the engine; MCP endpoints belong to Start, not this set.
 const routeContractBaseline = `DELETE /api/v1/access-plan/billing-model-rule/delete/:id
 DELETE /api/v1/access-plan/billing-profile/delete/:id
@@ -69,6 +69,7 @@ GET /api/v1/log/export
 GET /api/v1/log/health
 GET /api/v1/log/image/:hash
 GET /api/v1/log/list
+GET /api/v1/log/model-facets
 GET /api/v1/log/state-snapshot
 GET /api/v1/log/storage
 GET /api/v1/log/stream
@@ -319,7 +320,7 @@ gemini.go 1 3
 guest_key.go 1 8
 images.go 1 6
 intervention.go 1 4
-log.go 3 13
+log.go 3 14
 log_image.go 1 1
 mcp.go 1 1
 media_task.go 1 1
@@ -382,8 +383,8 @@ func TestRouteContractRegisterAllOnTwoEngines(t *testing.T) {
 func routeContractWant(t *testing.T) []string {
 	t.Helper()
 	want := strings.Split(routeContractBaseline, "\n")
-	if len(want) != 284 || !sort.StringsAreSorted(want) {
-		t.Fatal("frozen baseline must have 284 sorted entries")
+	if len(want) != 285 || !sort.StringsAreSorted(want) {
+		t.Fatal("frozen baseline must have 285 sorted entries")
 	}
 	for i := 1; i < len(want); i++ {
 		if want[i] == want[i-1] {

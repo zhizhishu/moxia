@@ -1,6 +1,8 @@
 package op
 
 import (
+	"encoding/json"
+	"slices"
 	"testing"
 
 	"github.com/zhizhishu/moxia/internal/db"
@@ -190,5 +192,182 @@ func TestIncrementalImportCannotSetFingerprintInstanceID(t *testing.T) {
 				t.Fatalf("ordinary setting was not imported: %q", custom.Value)
 			}
 		})
+	}
+}
+
+// 备份往返走真实链路：DBExportAll → JSON（前端下载 / 上传的就是它）→ ImportAndInitCache。
+// EndpointFamilies 的语义一个字都不许变宽：空 / 不限仍是「不限」，三项白名单仍是三项
+// （变成不限等于「只许聊天」的 Key 悄悄拿到按次计费的视频），脏值仍是「全拒」。
+func TestBackupRoundTripKeepsAPIKeyEndpointFamilies(t *testing.T) {
+	ctx := setupSettingTest(t)
+	seedDefaultAdmin(t, ctx)
+	if err := userRefreshCache(ctx); err != nil {
+		t.Fatalf("refresh users: %v", err)
+	}
+	if err := apiKeyRefreshCache(ctx); err != nil {
+		t.Fatalf("refresh keys: %v", err)
+	}
+	user, err := UserDefaultAdmin(ctx)
+	if err != nil {
+		t.Fatalf("default admin: %v", err)
+	}
+	three := []model.APIKeyEndpointFamily{
+		model.APIKeyEndpointFamilyOpenAICompatible,
+		model.APIKeyEndpointFamilyAnthropic,
+		model.APIKeyEndpointFamilyGemini,
+	}
+	newKey := func(name string, families []model.APIKeyEndpointFamily) model.APIKey {
+		key := model.APIKey{UserID: user.ID, Name: name, APIKey: "sk-moxia-backup-" + name, Enabled: true, EndpointFamilies: families}
+		if err := APIKeyCreate(&key, ctx); err != nil {
+			t.Fatalf("create key %q: %v", name, err)
+		}
+		return key
+	}
+	keys := map[string]model.APIKey{
+		"nil":   newKey("nil", nil),
+		"empty": newKey("empty", []model.APIKeyEndpointFamily{}),
+		"three": newKey("three", three),
+		"four":  newKey("four", model.AllAPIKeyEndpointFamilies()),
+		"junk":  newKey("junk", []model.APIKeyEndpointFamily{model.APIKeyEndpointFamilyOpenAICompatible}),
+	}
+	// 脏值只能在库里造：APIKeyCreate 会先把未知值拒掉。
+	if err := db.GetDB().Exec("UPDATE api_keys SET endpoint_families = ? WHERE id = ?",
+		`["openai-compatible","telegram"]`, keys["junk"].ID).Error; err != nil {
+		t.Fatalf("seed junk families: %v", err)
+	}
+	if err := apiKeyRefreshCache(ctx); err != nil {
+		t.Fatalf("refresh keys: %v", err)
+	}
+
+	dump, err := DBExportAll(ctx, false, false)
+	if err != nil {
+		t.Fatalf("export: %v", err)
+	}
+	if len(dump.APIKeys) != len(keys) {
+		t.Fatalf("exported api keys = %d, want %d", len(dump.APIKeys), len(keys))
+	}
+	raw, err := json.Marshal(dump)
+	if err != nil {
+		t.Fatalf("marshal dump: %v", err)
+	}
+	// 空 / 不限这一态在线上格式里逐把 Key 整段消失（omitempty），三项 / 四项 / 脏值必须在。
+	var wire struct {
+		APIKeys []map[string]json.RawMessage `json:"api_keys"`
+	}
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		t.Fatalf("decode wire dump: %v", err)
+	}
+	wireHasFamilies := map[string]bool{}
+	for _, row := range wire.APIKeys {
+		var name string
+		if err := json.Unmarshal(row["name"], &name); err != nil {
+			t.Fatalf("decode wire api key name: %v", err)
+		}
+		_, wireHasFamilies[name] = row["endpoint_families"]
+	}
+	var decoded model.DBDump
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatalf("unmarshal dump: %v", err)
+	}
+
+	// 先删再导：导入对 api_keys 是 DoNothing，只有真的没了才走插入路径。
+	if err := db.GetDB().Exec("DELETE FROM api_keys").Error; err != nil {
+		t.Fatalf("wipe api keys: %v", err)
+	}
+	res, err := ImportAndInitCache(ctx, &decoded)
+	if err != nil {
+		t.Fatalf("import: %v", err)
+	}
+	if got := res.RowsAffected["api_keys"]; got != int64(len(keys)) {
+		t.Fatalf("imported api keys = %d, want %d", got, len(keys))
+	}
+
+	want := map[string]struct {
+		stored []model.APIKeyEndpointFamily
+		chat   bool
+		video  bool
+		onWire bool
+	}{
+		"nil":   {nil, true, true, false},
+		"empty": {nil, true, true, false},
+		"three": {three, true, false, true},
+		"four":  {model.AllAPIKeyEndpointFamilies(), true, true, true},
+		"junk":  {[]model.APIKeyEndpointFamily{model.APIKeyEndpointFamilyOpenAICompatible, "telegram"}, false, false, true},
+	}
+	for name, key := range keys {
+		expect := want[name]
+		var row model.APIKey
+		if err := db.GetDB().WithContext(ctx).First(&row, key.ID).Error; err != nil {
+			t.Fatalf("%s: read imported row: %v", name, err)
+		}
+		cached, err := APIKeyGet(key.ID, ctx)
+		if err != nil {
+			t.Fatalf("%s: read imported cache: %v", name, err)
+		}
+		if cached.APIKey != key.APIKey {
+			t.Fatalf("%s: import lost the key secret: %q", name, cached.APIKey)
+		}
+		if wireHasFamilies[name] != expect.onWire {
+			t.Fatalf("%s: endpoint_families on the wire = %v, want %v (omitempty hides the unrestricted state)", name, wireHasFamilies[name], expect.onWire)
+		}
+		if !slices.Equal(row.EndpointFamilies, expect.stored) || !slices.Equal(cached.EndpointFamilies, expect.stored) {
+			t.Fatalf("%s: families after import db=%#v cache=%#v, want %#v", name, row.EndpointFamilies, cached.EndpointFamilies, expect.stored)
+		}
+		if got := cached.AllowsEndpointFamily(model.APIKeyEndpointFamilyOpenAICompatible); got != expect.chat {
+			t.Fatalf("%s: chat after import = %v, want %v", name, got, expect.chat)
+		}
+		if got := cached.AllowsEndpointFamily(model.APIKeyEndpointFamilyVideo); got != expect.video {
+			t.Fatalf("%s: video after import = %v, want %v (round-trip must not widen)", name, got, expect.video)
+		}
+	}
+}
+
+// 导入对 api_keys 是 DoNothing（见 op/backup.go 的 createDoNothing）：库里已经存在的 Key
+// 不许被备份里更宽的白名单覆盖 —— 「导进来一份旧备份」不该把本地收窄的 Key 放开。
+func TestImportDoesNotWidenExistingAPIKeyEndpointFamilies(t *testing.T) {
+	ctx := setupSettingTest(t)
+	seedDefaultAdmin(t, ctx)
+	if err := userRefreshCache(ctx); err != nil {
+		t.Fatalf("refresh users: %v", err)
+	}
+	if err := apiKeyRefreshCache(ctx); err != nil {
+		t.Fatalf("refresh keys: %v", err)
+	}
+	user, err := UserDefaultAdmin(ctx)
+	if err != nil {
+		t.Fatalf("default admin: %v", err)
+	}
+	key := model.APIKey{UserID: user.ID, Name: "local narrow", APIKey: "sk-moxia-import-local", Enabled: true,
+		EndpointFamilies: []model.APIKeyEndpointFamily{model.APIKeyEndpointFamilyOpenAICompatible}}
+	if err := APIKeyCreate(&key, ctx); err != nil {
+		t.Fatalf("create key: %v", err)
+	}
+	dump, err := DBExportAll(ctx, false, false)
+	if err != nil {
+		t.Fatalf("export: %v", err)
+	}
+	if len(dump.APIKeys) != 1 {
+		t.Fatalf("exported api keys = %d, want 1", len(dump.APIKeys))
+	}
+	dump.APIKeys[0].EndpointFamilies = nil // 备份里这把 Key 是「不限」
+	if _, err := ImportAndInitCache(ctx, dump); err != nil {
+		t.Fatalf("import: %v", err)
+	}
+	cached, err := APIKeyGet(key.ID, ctx)
+	if err != nil {
+		t.Fatalf("read cached key: %v", err)
+	}
+	if len(cached.EndpointFamilies) != 1 || cached.EndpointFamilies[0] != model.APIKeyEndpointFamilyOpenAICompatible {
+		t.Fatalf("import widened an existing key: %#v", cached.EndpointFamilies)
+	}
+	if cached.AllowsEndpointFamily(model.APIKeyEndpointFamilyVideo) {
+		t.Fatal("import let an existing chat-only key reach video")
+	}
+	var row model.APIKey
+	if err := db.GetDB().WithContext(ctx).First(&row, key.ID).Error; err != nil {
+		t.Fatalf("read stored row: %v", err)
+	}
+	if len(row.EndpointFamilies) != 1 || row.EndpointFamilies[0] != model.APIKeyEndpointFamilyOpenAICompatible {
+		t.Fatalf("import widened the stored row: %#v", row.EndpointFamilies)
 	}
 }

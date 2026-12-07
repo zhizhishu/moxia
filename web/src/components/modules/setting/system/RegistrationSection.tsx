@@ -1,5 +1,6 @@
 import { HelpCircle, Mail, UserPlus } from 'lucide-react';
 import { Input } from '@/components/ui/input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/animate-ui/components/animate/tooltip';
 import { SettingKey, isSecretKept } from '@/api/endpoints/setting';
@@ -79,19 +80,21 @@ export function renderRegistrationSection(context: SystemContext) {
                             </Tooltip>
                         </TooltipProvider>
                     </div>
-                    <select
+                    <Select
                         value={emailProvider}
-                        onChange={(event) => {
-                            const value = event.target.value;
+                        onValueChange={(value) => {
                             setEmailProvider(value);
                             handleSave(SettingKey.EmailProvider, value, initialEmailProvider.current);
                         }}
-                        aria-label={t('emailVerification.provider')}
-                        className="h-9 w-full min-w-0 rounded-xl border border-input bg-background px-3 text-sm text-foreground"
                     >
-                        <option value="smtp">{t('emailVerification.providerSMTP')}</option>
-                        <option value="http">{t('emailVerification.providerHTTP')}</option>
-                    </select>
+                        <SelectTrigger aria-label={t('emailVerification.provider')} className="w-full min-w-0">
+                            <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                            <SelectItem value="smtp">{t('emailVerification.providerSMTP')}</SelectItem>
+                            <SelectItem value="http">{t('emailVerification.providerHTTP')}</SelectItem>
+                        </SelectContent>
+                    </Select>
                 </div>
                 {emailProvider === 'smtp' && (
                 <div className="grid grid-cols-4 gap-2 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-4 [&>*]:min-w-0 [&>*]:md:col-span-4 [&>*]:lg:col-span-6">

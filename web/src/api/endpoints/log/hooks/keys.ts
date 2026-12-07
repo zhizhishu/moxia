@@ -39,5 +39,33 @@ export const logCountQueryKey = (
     search?: string,
     upstreamModelMismatch?: boolean
 ) => ['logs', 'count', userID ?? 0, apiKeyID ?? 0, endpoint ?? '', provider ?? '', model ?? '', startTime ?? 0, endTime ?? 0, retried ? 1 : 0, hideModelTest ? 1 : 0, search ?? '', upstreamModelMismatch === undefined ? '' : upstreamModelMismatch ? 1 : 0] as const;
+
+/**
+ * 模型候选查询的「作用域」部分（除搜索词之外的全部条件）：
+ * - 不含 model：候选不能因为「已选模型」而收缩，否则选完一次就只剩自己；
+ * - 登录身份（角色 + 认证用户 id）必须在内：管理员载荷带 request/actual 双列细分，
+ *   普通用户没有，两者绝不能共用缓存；token 等凭据绝不进 key；
+ * - 前缀沿用 'logs'：useClearLogs / useLogCleanupNow 的 ['logs'] 失效会连带清掉候选。
+ */
+export const logModelFacetsScopeQueryKey = (
+    role: 'admin' | 'user',
+    authUserID: number,
+    userID?: number,
+    apiKeyID?: number,
+    endpoint?: string,
+    provider?: string,
+    startTime?: number,
+    endTime?: number,
+    severity?: string,
+    retried?: boolean,
+    hideModelTest?: boolean,
+    search?: string,
+    upstreamModelMismatch?: boolean,
+    limit?: number
+) => ['logs', 'model-facets', role, authUserID, userID ?? 0, apiKeyID ?? 0, endpoint ?? '', provider ?? '', startTime ?? 0, endTime ?? 0, severity ?? '', retried ? 1 : 0, hideModelTest ? 1 : 0, search ?? '', upstreamModelMismatch === undefined ? '' : upstreamModelMismatch ? 1 : 0, limit ?? 0] as const;
+
+/** 完整 key = 作用域 + 已防抖搜索词。 */
+export const logModelFacetsQueryKey = (scope: readonly unknown[], q: string) => [...scope, q] as const;
+
 export const LOG_STREAM_RECONNECT_BASE_MS = 1000;
 export const LOG_STREAM_RECONNECT_MAX_MS = 15000;

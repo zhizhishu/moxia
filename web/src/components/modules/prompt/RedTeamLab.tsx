@@ -7,6 +7,7 @@ import { blankRedTeamConfig, useRedTeamConfig, useRedTeamHistory, useRunRedTeamC
 import { PageWrapper } from '@/components/common/PageWrapper';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { SearchableSelect } from '@/components/ui/searchable-select';
 import { Switch } from '@/components/ui/switch';
 import { toast } from '@/components/common/Toast';
 import { cn } from '@/lib/utils';
@@ -270,18 +271,32 @@ export function RedTeamLab() {
                         <h3 className="text-sm font-semibold">02 · 选择目标与手动执行</h3>
                         <p className="mt-1 text-xs leading-5 text-muted-foreground">沿用渠道原有协议、密钥与客户端身份发送；只选一个渠道和一个模型。</p>
                         <div className="mt-4 grid gap-3">
-                            <label className="grid gap-1 text-xs font-medium text-muted-foreground">目标渠道
-                                <select aria-label="目标渠道" className={input} value={channelID} onChange={(event) => { setChannelID(event.target.value); setModelName(''); setConfirmed(false); }}>
-                                    {channels.length === 0 ? <option value="">没有可测试渠道</option> : null}
-                                    {channels.map((item) => <option value={String(item.id)} key={item.id}>#{item.id} · {item.name}</option>)}
-                                </select>
-                            </label>
-                            <label className="grid gap-1 text-xs font-medium text-muted-foreground">目标模型
-                                <select aria-label="目标模型" className={input} value={modelName} onChange={(event) => { setModelName(event.target.value); setConfirmed(false); }}>
-                                    {!models.length ? <option value="">先选择可用渠道</option> : null}
-                                    {models.map((value) => <option key={value} value={value}>{value}</option>)}
-                                </select>
-                            </label>
+                            <div className="grid gap-1 text-xs font-medium text-muted-foreground">目标渠道
+                                <SearchableSelect
+                                    ariaLabel="目标渠道"
+                                    value={channelID}
+                                    onValueChange={(next) => { setChannelID(next); setModelName(''); setConfirmed(false); }}
+                                    placeholder="没有可测试渠道"
+                                    className="min-h-11 w-full rounded-xl"
+                                    options={[
+                                        ...(channels.length === 0 ? [{ value: '', label: '没有可测试渠道' }] : []),
+                                        ...channels.map((item) => ({ value: String(item.id), label: `#${item.id} · ${item.name}`, keywords: item.name })),
+                                    ]}
+                                />
+                            </div>
+                            <div className="grid gap-1 text-xs font-medium text-muted-foreground">目标模型
+                                <SearchableSelect
+                                    ariaLabel="目标模型"
+                                    value={modelName}
+                                    onValueChange={(next) => { setModelName(next); setConfirmed(false); }}
+                                    placeholder="先选择可用渠道"
+                                    className="min-h-11 w-full rounded-xl"
+                                    options={[
+                                        ...(models.length === 0 ? [{ value: '', label: '先选择可用渠道' }] : []),
+                                        ...models.map((value) => ({ value, label: value })),
+                                    ]}
+                                />
+                            </div>
                             <div className="rounded-xl border border-border bg-muted/25 px-3 py-3 text-xs leading-5 text-muted-foreground">
                                 <p className="flex items-center gap-1 font-medium text-foreground"><AlertTriangle className="size-4 text-amber-500" />实际发送提醒</p>
                                 <p className="mt-1">每次点击最多发出 1 条真实请求，可能产生上游费用。没有自动重试或后台巡检。Go 出站按渠道 shape，无法承诺一定遵从自定义 max_tokens。</p>

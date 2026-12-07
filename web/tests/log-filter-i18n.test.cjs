@@ -112,7 +112,9 @@ test('回显筛选的 all 仍是「全部回显」，且 all 仍然省略 mismat
     const src = read('src/components/modules/log/index.tsx');
     // all → undefined：请求里根本不带这个参数，而不是带一个 "all" 值。
     assert.match(src, /mismatchFilter !== 'all' \? mismatchFilter === 'mismatch' : undefined/);
-    assert.equal(src.match(/upstreamModelMismatch: mismatchParam/g)?.length, 3);
+    // 三处日志查询 + 新增的切面（facets）查询都要带同一个 mismatch 参数，缺一处计数就和列表
+    // 对不上；数量从 3 变 4，只增不减。
+    assert.equal(src.match(/upstreamModelMismatch: mismatchParam/g)?.length, 4);
 });
 
 test('log/index.tsx 的筛选/搜索/日期文案都走 log.list，不再写死中文', () => {
@@ -169,13 +171,14 @@ test('log/index.tsx 的筛选/搜索/日期文案都走 log.list，不再写死�
 test('选项值不动：端点/回显/日期快捷的 value 与 id 一个没改', () => {
     const src = read('src/components/modules/log/index.tsx');
 
-    // 端点族前缀是后端匹配口径，改字就等于改协议。
-    for (const value of ["value: ''", "value: 'chat'", "value: 'responses'", "value: 'messages'", "value: 'gemini'", "value: 'systemone'"]) {
-        assert.ok(src.includes(value), `端点选项少了 ${value}`);
+    // 端点族前缀是后端匹配口径，改字就等于改协议。控件从原生 <select> 换成可搜索选择器后
+    // 写法可能是 value: 'chat' 也可能是 value="chat"，所以这里只钉「值本身没变」。
+    for (const value of ['chat', 'responses', 'messages', 'gemini', 'systemone']) {
+        assert.match(src, new RegExp(`value[:=]\\s*['"]${value}['"]`), `端点选项少了 ${value}`);
     }
-    // 回显三档的值原样。
-    for (const value of ['<option value="all">', '<option value="mismatch">', '<option value="match">', '<option value="">']) {
-        assert.ok(src.includes(value), `选项值丢了 ${value}`);
+    // 回显三档的值原样（同样与写法无关：JSX option 或 options 数组都算）。
+    for (const value of ['all', 'mismatch', 'match']) {
+        assert.match(src, new RegExp(`value[:=]\\s*['"]${value}['"]`), `选项值丢了 ${value}`);
     }
     // 日期快捷只留 id，四个 id 与原来一致。
     assert.match(src, /const dateRangeShortcuts: Array<\{ id: LogDateRangeShortcut \}> = \[/);

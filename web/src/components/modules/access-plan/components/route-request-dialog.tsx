@@ -6,6 +6,8 @@ import type { AccessPlanRouteTarget } from '@/api/endpoints/access-plan';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { SearchableSelect } from '@/components/ui/searchable-select';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { cleanOneMillionModelName } from '@/lib/model-aliases';
 import { isSpreadMode, spreadModeValue } from '../helpers';
 import type { RouteTargetsEditorProps, RouteTargetsEditorState } from '../hooks/use-route-targets-editor';
@@ -63,19 +65,25 @@ export function RouteRequestDialog({ editor, channels, channelMappings }: {
                                     <span className="truncate text-xs font-normal text-muted-foreground">{t('routes.advancedHint')}</span>
                                 </summary>
                                 <div className="grid gap-2 border-t border-border/60 p-3">
-                                    <label className="grid min-w-0 gap-1 text-xs text-muted-foreground">
-                                        {t('routes.fallback')}
-                                        <select
+                                    <div className="grid min-w-0 gap-1 text-xs text-muted-foreground">
+                                        <span>{t('routes.fallback')}</span>
+                                        <Select
                                             value={editingRuleHead.fallback_mode === 'none' ? 'none' : 'return_group'}
-                                            onChange={(event) => setEditingRuleField({ fallback_mode: event.target.value as AccessPlanRouteTarget['fallback_mode'] })}
-                                            aria-label={t('routes.fallback')}
-                                            title={t(editingRuleHead.fallback_mode === 'none' ? 'routes.fallbackNoneHint' : 'routes.fallbackReturnGroupHint')}
-                                            className="h-9 w-full min-w-0 rounded-xl border border-input bg-background px-3 text-sm text-foreground"
+                                            onValueChange={(next) => setEditingRuleField({ fallback_mode: next as AccessPlanRouteTarget['fallback_mode'] })}
                                         >
-                                            <option value="return_group">{t('routes.fallbackReturnGroup')}</option>
-                                            <option value="none">{t('routes.fallbackNone')}</option>
-                                        </select>
-                                    </label>
+                                            <SelectTrigger
+                                                aria-label={t('routes.fallback')}
+                                                title={t(editingRuleHead.fallback_mode === 'none' ? 'routes.fallbackNoneHint' : 'routes.fallbackReturnGroupHint')}
+                                                className="w-full rounded-xl border-input bg-background text-foreground max-sm:min-h-11"
+                                            >
+                                                <SelectValue />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                <SelectItem value="return_group">{t('routes.fallbackReturnGroup')}</SelectItem>
+                                                <SelectItem value="none">{t('routes.fallbackNone')}</SelectItem>
+                                            </SelectContent>
+                                        </Select>
+                                    </div>
                                 </div>
                             </details>
                         ) : null}
@@ -123,47 +131,54 @@ export function RouteRequestDialog({ editor, channels, channelMappings }: {
                         });
 
                         if (availableChannelsWithUpstream.length === 0) return null;
+                        // 旧版是原生下拉；换成可搜索下拉后仍保留「不选空值就不加行」的语义：
+                        // 空串只用于显示占位文案，选中空串不产生任何变更。
+                        const addTarget = (value: string) => {
+                            const channelId = Number(value);
+                            if (!channelId) return;
+                            const match = availableChannelsWithUpstream.find((item) => item.channel.id === channelId);
+                            if (!match) return;
+                            const groupMode = editingMode;
+                            const maxPriority = editingTargets.reduce((max, t) => Math.max(max, t.priority ?? 0), 0);
+                            // 轮询家族新渠道进「最低层」（数字 1）：不抢现有分层；分层轮询保持 6，
+                            // 否则列表里加个渠道就把这条规则悄悄降级回纯轮询。
+                            const spreadRow = isSpreadMode(groupMode);
+                            const rowMode = spreadRow ? spreadModeValue(groupMode) : 3;
+                            setTargets((current) => [
+                                ...current,
+                                {
+                                    request_model: editingRequestModel,
+                                    channel_id: channelId,
+                                    upstream_model: match.upstreamModel,
+                                    priority: spreadRow ? 1 : Math.max(1, maxPriority + 1),
+                                    weight: 1,
+                                    enabled: true,
+                                    billing_model_source: 'request_model',
+                                    mode: rowMode,
+                                    priority_overridden: rowMode !== 1,
+                                    fallback_mode: 'return_group',
+                                },
+                            ]);
+                        };
                         return (
                             <div className="flex items-center gap-2 rounded-xl border border-dashed border-border/80 bg-muted/20 p-2 text-xs">
                                 <span className="shrink-0 text-muted-foreground">{t('routes.addChannel')}</span>
-                                <select
+                                <SearchableSelect
                                     value=""
-                                    onChange={(e) => {
-                                        const channelId = Number(e.target.value);
-                                        if (!channelId) return;
-                                        const match = availableChannelsWithUpstream.find((item) => item.channel.id === channelId);
-                                        if (!match) return;
-                                        const groupMode = editingMode;
-                                        const maxPriority = editingTargets.reduce((max, t) => Math.max(max, t.priority ?? 0), 0);
-                                        // 轮询家族新渠道进「最低层」（数字 1）：不抢现有分层；分层轮询保持 6，
-                                        // 否则列表里加个渠道就把这条规则悄悄降级回纯轮询。
-                                        const spreadRow = isSpreadMode(groupMode);
-                                        const rowMode = spreadRow ? spreadModeValue(groupMode) : 3;
-                                        setTargets((current) => [
-                                            ...current,
-                                            {
-                                                request_model: editingRequestModel,
-                                                channel_id: channelId,
-                                                upstream_model: match.upstreamModel,
-                                                priority: spreadRow ? 1 : Math.max(1, maxPriority + 1),
-                                                weight: 1,
-                                                enabled: true,
-                                                billing_model_source: 'request_model',
-                                                mode: rowMode,
-                                                priority_overridden: rowMode !== 1,
-                                                fallback_mode: 'return_group',
-                                            },
-                                        ]);
-                                    }}
-                                    className="h-7 min-w-36 rounded-lg border border-border/70 bg-background px-2 text-xs text-foreground outline-none focus:border-primary/50"
-                                >
-                                    <option value="">{t('routes.addChannelPlaceholder')}</option>
-                                    {availableChannelsWithUpstream.map(({ channel: ch }) => (
-                                        <option key={ch.id} value={ch.id}>
-                                            {ch.name} (#{ch.id})
-                                        </option>
-                                    ))}
-                                </select>
+                                    onValueChange={addTarget}
+                                    ariaLabel={t('routes.addChannel')}
+                                    placeholder={t('routes.addChannelPlaceholder')}
+                                    searchPlaceholder={t('routes.addChannelPlaceholder')}
+                                    className="h-7 min-w-36 rounded-lg border-border/70 bg-background px-2 text-xs text-foreground max-sm:min-h-11"
+                                    options={[
+                                        { value: '', label: t('routes.addChannelPlaceholder') },
+                                        ...availableChannelsWithUpstream.map(({ channel: ch }) => ({
+                                            value: String(ch.id),
+                                            label: `${ch.name} (#${ch.id})`,
+                                            keywords: `#${ch.id}`,
+                                        })),
+                                    ]}
+                                />
                             </div>
                         );
                     })()}
