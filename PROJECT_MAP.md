@@ -67,7 +67,7 @@ Endpoint names below are relative to `web/src/api/endpoints/` (extension omitted
 - [migration](web/src/components/modules/migration/index.tsx) (1 files): `migration`
 - [model](web/src/components/modules/model/index.tsx) (10 files): `model`, `setting`
 - [model-audit](web/src/components/modules/model-audit/index.tsx) (33 files): `channel`, `model-audit`, `setting`
-- [navbar](web/src/components/modules/navbar/nav-store.ts) (2 files): `user`
+- [navbar](web/src/components/modules/navbar/nav-more-drawer.tsx) (3 files): `user`
 - [prompt](web/src/components/modules/prompt/index.tsx) (12 files): `access-plan`, `channel`, `prompt-rule`, `redteam-lab`,
   `redteam-lab-v2`, `user`
 - [redact](web/src/components/modules/redact/index.tsx) (1 files): `channel`, `setting`

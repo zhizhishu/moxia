@@ -71,10 +71,11 @@ export function Channel() {
     const { data: rpmData } = useChannelRPMs(channelIds);
 
     return (
-        <div className="flex h-full min-h-0 flex-col gap-3">
-            <div className="shrink-0 overflow-x-auto pb-1">
-                <div className="flex w-max min-w-full items-center gap-1 rounded-lg border border-border bg-card px-1.5 py-1 shadow-xs">
-                    <span className="shrink-0 px-2 text-[11px] font-medium text-muted-foreground">{t('endpointFilter')}</span>
+        <div className="flex h-full min-h-0 w-full flex-col gap-3">
+            {/* 协议筛选条：窄屏改为换行，不再 overflow-x-auto + w-max 把最后几个 chip 硬截在右边。 */}
+            <div className="w-full min-w-0 shrink-0">
+                <div className="flex w-full min-w-0 flex-wrap items-center gap-1 rounded-lg border border-border bg-card px-2 py-1 shadow-xs">
+                    <span className="shrink-0 px-1 text-[11px] font-medium text-muted-foreground">{t('endpointFilter')}</span>
                     <EndpointFilterButton
                         label={t('all')}
                         count={endpointOptions.get('all') ?? 0}
@@ -94,7 +95,7 @@ export function Channel() {
                 </div>
             </div>
 
-            <div className="min-h-0 flex-1">
+            <div className="min-h-0 w-full min-w-0 flex-1">
                 {endpointFilteredChannels.length === 0 ? (
                     <div className="rounded-3xl border border-dashed border-border bg-card p-10 text-center">
                         <p className="text-sm font-semibold text-foreground">

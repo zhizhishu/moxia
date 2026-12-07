@@ -157,7 +157,7 @@ export function RecentAudits({ onOpenAll, onOpenJob }: { onOpenAll: () => void; 
                     const row = recentJobLabel(job);
                     const pct = job.total > 0 ? Math.min(100, Math.round((job.finished / job.total) * 100)) : 0;
                     return (
-                        <li key={job.id} className="flex items-center gap-2.5 rounded-xl px-2 py-2">
+                        <li key={job.id} className="flex items-center gap-2 rounded-xl px-2 py-2">
                             <span className={cn(
                                 'flex size-6 shrink-0 items-center justify-center rounded-full',
                                 row.tone === 'ok' && 'bg-primary/15 text-primary',

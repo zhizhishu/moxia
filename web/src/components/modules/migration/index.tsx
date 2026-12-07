@@ -47,12 +47,13 @@ function formatCost(value?: number) {
 function SummaryMetric({ label, value, tone = 'default' }: { label: string; value: string | number; tone?: 'default' | 'good' | 'warn' }) {
     return (
         <div className={cn(
-            'rounded-2xl border border-border bg-background px-4 py-3',
+            // 子项自带 4/8/12 轨数：手机占 2/4 轨（每行 2 个）、md 占 2/8、lg 占 3/12，三档都是 4 个一行，不靠固定 px 宽度。
+            'col-span-2 min-w-0 rounded-2xl border border-border bg-background px-3 py-2 md:col-span-2 md:px-4 md:py-3 lg:col-span-3',
             tone === 'good' && 'border-emerald-500/30 bg-emerald-500/5',
             tone === 'warn' && 'border-amber-500/30 bg-amber-500/5'
         )}>
             <div className="text-xs text-muted-foreground">{label}</div>
-            <div className="mt-1 text-xl font-semibold tabular-nums">{value}</div>
+            <div className="mt-1 break-words text-lg font-semibold tabular-nums md:text-xl">{value}</div>
         </div>
     );
 }
@@ -75,20 +76,21 @@ function StatusBadge({ job }: { job?: MigrationJob | null }) {
 function StageTimeline({ job }: { job?: MigrationJob | null }) {
     const currentIndex = Math.max(0, STAGES.findIndex((stage) => stage.id === job?.stage));
     return (
-        <div className="grid gap-3 sm:grid-cols-5">
+        // 4/8/12 轨：手机 2/4（每行 2 个）、md 4/8（每行 2 个）、lg 3/12（每行 4 个，五阶为 4+1，不为了凑 5 列而截断）。
+        <div className="grid grid-cols-4 gap-2 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-2 [&>*]:min-w-0 md:[&>*]:col-span-4 lg:[&>*]:col-span-3">
             {STAGES.map((stage, index) => {
                 const done = Boolean(job) && (job?.status === 'succeeded' || (isActive(job) && index < currentIndex));
                 const current = job?.stage === stage.id && isActive(job);
                 return (
                     <div key={stage.id} className="min-w-0">
                         <div className={cn(
-                            'flex h-10 items-center gap-2 rounded-2xl border px-3 text-sm',
+                            'flex min-h-10 items-center gap-2 rounded-2xl border px-3 py-2 text-sm',
                             done && 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
                             current && 'border-primary/40 bg-primary/10 text-primary',
                             !done && !current && 'border-border bg-background text-muted-foreground'
                         )}>
                             {done ? <CheckCircle2 className="size-4 shrink-0" /> : current ? <Loader2 className="size-4 shrink-0 animate-spin" /> : <Clock3 className="size-4 shrink-0" />}
-                            <span className="truncate">{stage.label}</span>
+                            <span className="min-w-0 break-words leading-tight">{stage.label}</span>
                         </div>
                     </div>
                 );
@@ -108,7 +110,7 @@ function ReportSummary({ summary }: { summary?: MigrationSummary }) {
 
     return (
         <div className="grid gap-4">
-            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <div className="grid grid-cols-4 gap-3 md:grid-cols-8 lg:grid-cols-12">
                 <SummaryMetric label="源用户" value={formatNumber(summary.source_users)} />
                 <SummaryMetric label="活跃用户" value={formatNumber(summary.active_users)} tone="good" />
                 <SummaryMetric label="跳过注册机" value={formatNumber(summary.inactive_users_skipped)} tone="warn" />
@@ -121,7 +123,7 @@ function ReportSummary({ summary }: { summary?: MigrationSummary }) {
                 <SummaryMetric label="详细日志导入" value={summary.included_logs ? formatNumber(summary.logs_created) : '关闭'} />
             </div>
 
-            <div className="grid gap-3 md:grid-cols-3">
+            <div className="grid grid-cols-4 gap-3 md:grid-cols-8 lg:grid-cols-12">
                 <SummaryMetric label="导入余额" value={formatCost(summary.imported_balance)} />
                 <SummaryMetric label="历史已用额度" value={formatCost(summary.imported_used_quota)} />
                 <SummaryMetric label="实时统计回灌" value={summary.stats_updated ? '已回灌' : '不回灌'} />
@@ -157,8 +159,8 @@ export function Migration() {
     };
 
     return (
-        <PageWrapper className="h-full min-h-0 overflow-y-auto overscroll-contain space-y-5 pb-24 md:pb-4 rounded-t-3xl">
-            <section className="flex min-w-0 flex-wrap items-start justify-between gap-3 rounded-3xl border border-border bg-card p-5">
+        <PageWrapper className="h-full min-h-0 overflow-y-auto overscroll-contain space-y-5 pb-[calc(var(--mobile-nav-height)+1rem)] md:pb-4 rounded-t-3xl">
+            <section className="flex min-w-0 flex-wrap items-start justify-between gap-3 rounded-3xl border border-border bg-card p-4 sm:p-5">
                 <div className="min-w-0 flex-1">
                     <h3 className="flex items-center gap-2 text-base font-semibold"><Database className="size-5 shrink-0" />迁移结果</h3>
                     <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
@@ -175,7 +177,7 @@ export function Migration() {
                     读取后台迁移结果失败。已加载的记录保留显示，可通过「刷新结果」重新读取；不会重新执行任务。
                 </div>
             )}
-            <section className="min-w-0 space-y-4 rounded-3xl border border-border bg-card p-5" aria-label="后台迁移任务状态">
+            <section className="min-w-0 space-y-4 rounded-3xl border border-border bg-card p-4 sm:p-5" aria-label="后台迁移任务状态">
                 <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
                     <div className="min-w-0">
                         <h3 className="text-base font-semibold">后台任务</h3>
@@ -197,7 +199,7 @@ export function Migration() {
                     </div>
                 )}
             </section>
-            <section className="min-w-0 space-y-4 rounded-3xl border border-border bg-card p-5">
+            <section className="min-w-0 space-y-4 rounded-3xl border border-border bg-card p-4 sm:p-5">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                     <h3 className="text-base font-semibold">迁移报告</h3>
                     {activeJob && (
@@ -210,7 +212,7 @@ export function Migration() {
                 </div>
                 <ReportSummary summary={activeJob?.summary} />
             </section>
-            <section className="min-w-0 space-y-3 rounded-3xl border border-border bg-card p-5" aria-label="最近迁移任务">
+            <section className="min-w-0 space-y-3 rounded-3xl border border-border bg-card p-4 sm:p-5" aria-label="最近迁移任务">
                 <h3 className="text-base font-semibold">最近任务</h3>
                 {(jobsQuery.data ?? []).length === 0 ? (
                     <p className="py-6 text-sm text-muted-foreground">{jobsQuery.isLoading ? '正在读取后台任务…' : '暂无迁移任务'}</p>

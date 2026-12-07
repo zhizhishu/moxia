@@ -71,14 +71,14 @@ export function UsersTable({ users, plans, usage, access, nowSec, selected, onSe
                                 <Checkbox checked={isSel} onChange={(on) => onSelect(u.id, on)} label={t('table.selectRow', { name: u.username })} />
                             </td>
                             <td className={cn(td, dim, 'max-w-[15rem]')}>
-                                <div className="flex min-w-0 items-center gap-1.5">
+                                <div className="flex min-w-0 items-center gap-2">
                                     <button type="button" onClick={() => handlers.onEdit(u)} className="min-w-0 truncate font-medium hover:underline">
                                         <SafeText value={u.username} />
                                     </button>
                                     {u.role === 'admin' && <Pill tone="pri" className="shrink-0">{t('role.admin')}</Pill>}
                                     {u.note?.trim() && <Pill className="max-w-[5rem] font-normal text-muted-foreground" title={u.note}><span className="truncate">{u.note}</span></Pill>}
                                 </div>
-                                <div className="mt-0.5 truncate text-xs text-muted-foreground">{u.email?.trim() || t('table.noEmail')}</div>
+                                <div className="mt-1 truncate text-xs text-muted-foreground">{u.email?.trim() || t('table.noEmail')}</div>
                             </td>
                             <td className={cn(td, dim)}>
                                 {u.status === 'active' ? <Pill tone="ok">{t('status.active')}</Pill> : <Pill tone="off">{t('status.disabled')}</Pill>}
@@ -109,13 +109,13 @@ export function UsersTable({ users, plans, usage, access, nowSec, selected, onSe
                             </td>
                             <td className={cn(td, dim, 'text-xs tabular-nums whitespace-nowrap')}>
                                 <div className="font-medium text-foreground">{formatUSD(used?.total_cost ?? 0)}</div>
-                                <div className="mt-0.5 text-muted-foreground">{t('table.times', { n: formatCount((used?.request_success ?? 0) + (used?.request_failed ?? 0)) })}</div>
+                                <div className="mt-1 text-muted-foreground">{t('table.times', { n: formatCount((used?.request_success ?? 0) + (used?.request_failed ?? 0)) })}</div>
                             </td>
                             <td className={cn(td, dim, 'text-xs')}>
                                 <AccessCell user={u} summary={access.get(u.id)} nowSec={nowSec} onOpen={() => handlers.onEdit(u, 'access')} />
                             </td>
                             <td className={cn(td, 'w-28 pl-0')}>
-                                <div className="flex items-center justify-end gap-0.5">
+                                <div className="flex items-center justify-end gap-1">
                                     <button type="button" className={iconBtn} aria-label={t('table.edit')} title={t('table.edit')} onClick={() => handlers.onEdit(u)}>
                                         <Pencil className="size-4" />
                                     </button>

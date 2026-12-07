@@ -23,7 +23,7 @@ export function DataTableRowActions({ user, handlers, className }: { user: User;
     const t = useTranslations('user.menu');
     const [open, setOpen] = useState(false);
     const run = (fn: (u: User) => void) => () => { setOpen(false); fn(user); };
-    const item = 'flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm hover:bg-muted';
+    const item = 'flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm hover:bg-muted';
     return (
         <Popover open={open} onOpenChange={setOpen}>
             <PopoverTrigger asChild>

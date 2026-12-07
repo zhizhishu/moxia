@@ -58,7 +58,7 @@ export function RouteRequestDialog({ editor, channels, channelMappings }: {
                                 className="rounded-2xl border border-border/70 bg-background/40"
                                 open={editingRuleHead.fallback_mode === 'none' ? true : undefined}
                             >
-                                <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2.5 text-sm font-medium [&::-webkit-details-marker]:hidden">
+                                <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-sm font-medium [&::-webkit-details-marker]:hidden">
                                     <span>{t('routes.advancedTitle')}</span>
                                     <span className="truncate text-xs font-normal text-muted-foreground">{t('routes.advancedHint')}</span>
                                 </summary>
@@ -208,30 +208,35 @@ export function RouteRequestDialog({ editor, channels, channelMappings }: {
                                                                 ) : (
                                                                     <span className="inline-flex shrink-0 items-center gap-1" title={t('routes.priorityInputHint')}>
                                                                         <span className="whitespace-nowrap text-xs font-medium text-muted-foreground">{t('routes.priorityLabel')}</span>
-                                                                        <button
-                                                                            type="button"
-                                                                            className="flex size-7 items-center justify-center rounded-lg border border-border/70 bg-background text-sm hover:bg-muted disabled:opacity-40"
-                                                                            disabled={shown <= 1}
-                                                                            aria-label={t('routes.tierDown')}
-                                                                            title={t('routes.tierDown')}
-                                                                            onClick={() => setEditingPriority(target, shown - 1)}
-                                                                        >−</button>
-                                                                        <Input
-                                                                            type="number"
-                                                                            inputMode="numeric"
-                                                                            min={1}
-                                                                            value={shown}
-                                                                            aria-label={t('routes.priorityLabel')}
-                                                                            onChange={(event) => setEditingPriority(target, Number(event.target.value))}
-                                                                            className="h-7 w-12 rounded-lg px-1 text-center text-sm font-semibold [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-                                                                        />
-                                                                        <button
-                                                                            type="button"
-                                                                            className="flex size-7 items-center justify-center rounded-lg border border-border/70 bg-background text-sm hover:bg-muted"
-                                                                            aria-label={t('routes.tierUp')}
-                                                                            title={t('routes.tierUp')}
-                                                                            onClick={() => setEditingPriority(target, shown + 1)}
-                                                                        >+</button>
+                                                                        {/* ± 步进做成一个紧凑的分段控件：24px 方框 + 24px 数字格，三块贴在一起，不再散着占三格高度。 */}
+                                                                        <span className="inline-flex shrink-0 items-center overflow-hidden rounded-lg border border-border/70 bg-background">
+                                                                            <button
+                                                                                type="button"
+                                                                                data-compact="true"
+                                                                                className="flex size-6 items-center justify-center text-sm leading-none text-foreground hover:bg-muted disabled:opacity-40"
+                                                                                disabled={shown <= 1}
+                                                                                aria-label={t('routes.tierDown')}
+                                                                                title={t('routes.tierDown')}
+                                                                                onClick={() => setEditingPriority(target, shown - 1)}
+                                                                            >−</button>
+                                                                            <Input
+                                                                                type="number"
+                                                                                inputMode="numeric"
+                                                                                min={1}
+                                                                                value={shown}
+                                                                                aria-label={t('routes.priorityLabel')}
+                                                                                onChange={(event) => setEditingPriority(target, Number(event.target.value))}
+                                                                                className="h-6 w-9 min-w-0 rounded-none border-0 px-0 text-center text-xs font-semibold tabular-nums shadow-none focus-visible:ring-0 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                                                                            />
+                                                                            <button
+                                                                                type="button"
+                                                                                data-compact="true"
+                                                                                className="flex size-6 items-center justify-center text-sm leading-none text-foreground hover:bg-muted"
+                                                                                aria-label={t('routes.tierUp')}
+                                                                                title={t('routes.tierUp')}
+                                                                                onClick={() => setEditingPriority(target, shown + 1)}
+                                                                            >+</button>
+                                                                        </span>
                                                                     </span>
                                                                 )}
                                                             />

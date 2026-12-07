@@ -56,7 +56,9 @@ const TAB_ICONS: Record<SettingTabId, LucideIcon> = {
     logs: ScrollText,
 };
 
-const TWO_COLUMNS = 'grid grid-cols-1 items-start gap-4 md:grid-cols-2';
+// 主标签页内容一律 4/8/12 栅格：手机 4 列（子项 span-4 单列）/ md 8 列（span-4 两列）/ lg 12 列（span-6 两列），
+// 子项统一 min-w-0，不再用 md:grid-cols-2 这种 2 列别名。
+const TWO_COLUMNS = 'grid grid-cols-4 items-start gap-4 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-4 [&>*]:min-w-0 [&>*]:md:col-span-4 [&>*]:lg:col-span-6';
 
 // 每个标签一组「行」：行内两列，窄屏自动单列；需要横跨整行的卡片单独占一行。
 // 卡片数要和 tabs.ts 的 SETTING_TAB_CARD_COUNTS 对得上（有单测核对）。
@@ -161,11 +163,11 @@ export function Setting() {
     return (
         <div className="flex h-full min-h-0 flex-col gap-3">
             <div className="shrink-0">
-                <div className="overflow-x-auto pb-1">
+                <div className="overflow-x-auto scroll-px-2 pb-1">
                     <div
                         role="tablist"
                         aria-label={t('tabs.ariaLabel')}
-                        className="flex w-max min-w-full items-center gap-1 rounded-lg border border-border bg-card px-1.5 py-1 shadow-xs"
+                        className="flex w-max min-w-full items-center gap-1 rounded-lg border border-border bg-card px-2 py-1 shadow-xs"
                     >
                         {SETTING_TAB_IDS.map((id) => {
                             const Icon = TAB_ICONS[id];
@@ -192,9 +194,10 @@ export function Setting() {
                 role="tabpanel"
                 id={`setting-panel-${tab}`}
                 aria-labelledby={`setting-tab-${tab}`}
-                className="min-h-0 flex-1 overflow-y-auto overscroll-contain rounded-t-3xl"
+                className="min-h-0 flex-1 overflow-y-auto overscroll-contain rounded-t-3xl pb-[calc(var(--mobile-nav-height)+1rem)] md:pb-4"
             >
-                <PageWrapper key={tab} className="space-y-4 pb-24 md:pb-4">
+                {/* 安全底距只放在真正滚动的这一层（外层 tabpanel）；子层不再重复叠加。 */}
+                <PageWrapper key={tab} className="space-y-4">
                     {renderTabRows(tab)}
                 </PageWrapper>
             </div>

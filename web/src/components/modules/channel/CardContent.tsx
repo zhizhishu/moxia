@@ -96,9 +96,7 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
         openai_models_path: channel.openai_models_path ?? '',
         openai_embeddings_path: channel.openai_embeddings_path ?? '',
         openai_images_path: channel.openai_images_path ?? '',
-        // Load the saved mapping into the edit form so reopening a channel SHOWS the
-        // mapping the user saved (previously omitted here, so the rows always rendered
-        // empty on open — "点了保存 点开看不到").
+        // Load the saved mapping so reopening a channel shows it rather than empty rows.
         model_mapping: channel.model_mapping,
     });
     const t = useTranslations('channel.detail');
@@ -313,7 +311,7 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
                                 这里不再嵌套 max-h-[60vh] 滚动区——旧版里外两条滚动条叠着滚，
                                 内层还会把底部的模型列表/操作按钮裁在看不见的地方。 */}
                             <div className="space-y-4 sm:space-y-5">
-                                <dl className="grid gap-3 grid-cols-1 sm:grid-cols-3">
+                                <dl className="grid grid-cols-4 gap-3 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-4 [&>*]:min-w-0">
                                     <div className="rounded-lg border border-border bg-muted/20 p-3 sm:p-4">
                                         <dt className="flex items-center gap-2 mb-2 text-xs font-medium text-muted-foreground">
                                             <Activity className="size-4 text-muted-foreground" />
@@ -354,7 +352,7 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
                                         <TrendingUp className="size-3.5" />
                                         {t('sections.requests')}
                                     </h4>
-                                    <dl className="grid gap-3 grid-cols-1 sm:grid-cols-2">
+                                    <dl className="grid grid-cols-4 gap-3 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-4 [&>*]:min-w-0 lg:[&>*]:col-span-6">
                                         <div className="rounded-2xl border bg-card p-3 sm:p-4 transition-colors hover:bg-accent/5">
                                             <dt className="flex items-center gap-2 mb-2 text-xs text-muted-foreground">
                                                 <CheckCircle2 className="size-4 text-accent" />
@@ -385,7 +383,7 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
                                         <FileText className="size-3.5" />
                                         {t('sections.tokens')}
                                     </h4>
-                                    <dl className="grid gap-3 grid-cols-1 sm:grid-cols-2">
+                                    <dl className="grid grid-cols-4 gap-3 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-4 [&>*]:min-w-0 lg:[&>*]:col-span-6">
                                         <div className="rounded-2xl border bg-card p-3 sm:p-4 transition-colors hover:bg-accent/5">
                                             <dt className="flex items-center gap-2 mb-2 text-xs text-muted-foreground">
                                                 <div className="size-2 rounded-full bg-chart-1" />
@@ -416,7 +414,7 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
                                         <DollarSign className="size-3.5" />
                                         {t('sections.costs')}
                                     </h4>
-                                    <dl className="grid gap-3 grid-cols-1 sm:grid-cols-2">
+                                    <dl className="grid grid-cols-4 gap-3 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-4 [&>*]:min-w-0 lg:[&>*]:col-span-6">
                                         <div className="rounded-2xl border bg-card p-3 sm:p-4 transition-colors hover:bg-accent/5">
                                             <dt className="flex items-center gap-2 mb-2 text-xs text-muted-foreground">
                                                 <div className="size-2 rounded-full bg-chart-2" />
@@ -567,7 +565,7 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
                             </div>
 
                             {/* 操作按钮 */}
-                            <div className="grid gap-3 sm:grid-cols-2 pt-2 max-md:pb-4">
+                            <div className="grid grid-cols-4 gap-3 pt-2 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-4 [&>*]:min-w-0 lg:[&>*]:col-span-6 max-md:pb-4">
                                 <Button
                                     onClick={() => {
                                         if (isConfirmingDelete) {
@@ -617,8 +615,9 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
                                     type="button"
                                     variant={advancedOpen ? 'default' : 'outline'}
                                     size="sm"
+                                    data-compact="true"
                                     onClick={() => setAdvancedOpen((open) => !open)}
-                                    className="h-8 rounded-lg"
+                                    className="h-8 rounded-lg max-sm:min-h-0 max-sm:min-w-0"
                                 >
                                     <SlidersHorizontal className="mr-1.5 size-3.5" />
                                     {t('actions.advanced')}

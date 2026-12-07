@@ -217,16 +217,16 @@ export function LiveActivityPanel({
                     aria-expanded={!collapsed}
                     aria-label={collapsed ? t('expand') : t('collapse')}
                     title={collapsed ? t('expand') : t('collapse')}
-                    className="-mx-1 flex min-h-9 min-w-0 flex-1 items-center gap-2 rounded-md px-1 text-left text-sm font-medium outline-none transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring max-sm:min-h-10"
+                    className="-mx-1 flex min-h-9 min-w-0 flex-1 items-center gap-2 rounded-md px-1 text-left text-sm font-medium outline-none transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-10"
                 >
                     <ChevronDown className={cn('size-4 shrink-0 text-muted-foreground transition-transform duration-200', collapsed && '-rotate-90')} aria-hidden />
                     <Loader2 className="size-4 shrink-0 animate-spin text-sky-500" aria-hidden />
                     <span className="shrink-0">{t('activeActivity')}</span>
-                    <Badge variant="secondary" className="shrink-0 tabular-nums px-1.5 py-0 text-xs">
+                    <Badge variant="secondary" className="shrink-0 tabular-nums px-2 py-0 text-xs">
                         {totalCount}
                     </Badge>
                     {collapsed && (rescueCount > 0 || retryingCount > 0) && (
-                        <span className="flex min-w-0 items-center gap-1.5 truncate text-xs font-normal text-amber-700 dark:text-amber-300">
+                        <span className="flex min-w-0 items-center gap-2 truncate text-xs font-normal text-amber-700 dark:text-amber-300">
                             {rescueCount > 0 && <span className="shrink-0">{t('collapsedRescue', { count: rescueCount })}</span>}
                             {retryingCount > 0 && <span className="shrink-0">{t('collapsedRetrying', { count: retryingCount })}</span>}
                         </span>
@@ -290,7 +290,7 @@ export function LiveActivityPanel({
                 }
             `}</style>
             {!collapsed && (
-            <div ref={scrollParentRef} className={fullPage ? "h-full space-y-1.5 overflow-y-auto overscroll-contain divide-y divide-border/60" : "max-h-60 space-y-1.5 overflow-y-auto overscroll-contain divide-y divide-border/60 sm:max-h-48"}>
+            <div ref={scrollParentRef} className={fullPage ? "h-full space-y-2 overflow-y-auto overscroll-contain divide-y divide-border/60 pb-[calc(var(--mobile-nav-height)+1rem)] md:pb-4" : "max-h-60 space-y-2 overflow-y-auto overscroll-contain divide-y divide-border/60 sm:max-h-48"}>
                 {/* 救援中请求 (仅管理员可见) */}
                 {activeInterventions.map((intervention) => {
                     const draft = drafts[intervention.id] ?? { channelID: '', keyID: '', modelName: '' };
@@ -299,10 +299,10 @@ export function LiveActivityPanel({
                     const stopping = abortIntervention.isPending && abortIntervention.variables === intervention.id;
 
                     return (
-                        <div key={intervention.id} className="flex items-start gap-2 pt-1.5 first:pt-0">
+                        <div key={intervention.id} className="flex items-start gap-2 pt-2 first:pt-0">
                             <details className="group min-w-0 flex-1">
-                                <summary className="grid min-h-10 min-w-0 cursor-pointer list-none grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 rounded-md px-2 py-1.5 transition-[background-color,box-shadow,transform] duration-200 hover:bg-muted/70 hover:shadow-sm active:scale-[0.99] outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-8 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:gap-x-3 sm:px-1.5 sm:py-1">
-                                    <span className="flex min-w-0 items-center gap-1.5">
+                                <summary className="grid min-h-10 min-w-0 cursor-pointer list-none grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 rounded-md px-2 py-2 transition-[background-color,box-shadow,transform] duration-200 hover:bg-muted/70 hover:shadow-sm active:scale-[0.99] outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-8 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:gap-x-3 sm:px-2 sm:py-1">
+                                    <span className="flex min-w-0 items-center gap-2">
                                         <ChevronRight className="size-3.5 shrink-0 text-muted-foreground transition-transform duration-200 ease-out group-open:rotate-90 group-hover:text-foreground" />
                                             <Badge variant="outline" className="shrink-0 border-amber-500/40 bg-amber-500/10 text-[10px] text-amber-700 dark:text-amber-300">
                                             {t('rescue')}

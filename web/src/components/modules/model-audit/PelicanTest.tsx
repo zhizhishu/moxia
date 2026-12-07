@@ -317,15 +317,15 @@ export function PelicanTest({ channels }: { channels: Channel[] }) {
                         className="h-8 w-56 text-xs"
                     />
                 )}
-                <Button variant="ghost" size="sm" className="h-8 rounded-lg text-xs text-muted-foreground hover:text-destructive" disabled={busy || (rounds?.length ?? 0) === 0} onClick={() => setConfirmClear(true)}>
+                <Button variant="ghost" size="sm" data-compact="true" className="h-8 rounded-lg text-xs text-muted-foreground hover:text-destructive max-sm:min-h-0 max-sm:min-w-0" disabled={busy || (rounds?.length ?? 0) === 0} onClick={() => setConfirmClear(true)}>
                     清空未收藏
                 </Button>
             </div>
             {confirmClear && (
                 <div role="alertdialog" className="flex flex-wrap items-center gap-2 rounded-xl bg-destructive/10 px-3 py-2 text-xs text-destructive">
                     <span className="min-w-0 flex-1">删掉所有没收藏的图（所有轮次）？收藏的和还在出的不动。</span>
-                    <Button size="sm" variant="destructive" className="h-7 rounded-lg text-[11px]" onClick={runClear}>确定清空</Button>
-                    <Button size="sm" variant="ghost" className="h-7 rounded-lg text-[11px]" onClick={() => setConfirmClear(false)}>算了</Button>
+                    <Button size="sm" variant="destructive" data-compact="true" className="h-7 rounded-lg text-[11px] max-sm:min-h-0 max-sm:min-w-0" onClick={runClear}>确定清空</Button>
+                    <Button size="sm" variant="ghost" data-compact="true" className="h-7 rounded-lg text-[11px] max-sm:min-h-0 max-sm:min-w-0" onClick={() => setConfirmClear(false)}>算了</Button>
                 </div>
             )}
 
@@ -337,7 +337,7 @@ export function PelicanTest({ channels }: { channels: Channel[] }) {
                 <div className="rounded-3xl border border-dashed border-destructive/40 bg-destructive/5 p-8 text-center text-sm">
                     <p className="font-medium text-destructive">读取失败</p>
                     <p className="mt-1 text-xs text-muted-foreground">没读到这一轮（网络或服务端出错），不是图被删了。</p>
-                    <Button type="button" variant="outline" size="sm" className="mt-3 h-8 rounded-lg text-xs" onClick={retryRead}>
+                    <Button type="button" variant="outline" size="sm" data-compact="true" className="mt-3 h-8 rounded-lg text-xs max-sm:min-h-0 max-sm:min-w-0" onClick={retryRead}>
                         重试
                     </Button>
                 </div>
@@ -352,7 +352,7 @@ export function PelicanTest({ channels }: { channels: Channel[] }) {
                     这一轮的图都删掉了。
                 </div>
             ) : (
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+                <div className="grid grid-cols-4 gap-4 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-4 [&>*]:min-w-0 [&>*]:lg:col-span-4">
                     {(items ?? []).map((item) => (
                         <CreativeCard
                             key={item.id}
@@ -368,7 +368,7 @@ export function PelicanTest({ channels }: { channels: Channel[] }) {
                 </div>
             )}
             <Dialog open={!!zoom} onOpenChange={(open) => { if (!open) setZoom(null); }}>
-                <DialogContent className="flex h-[90vh] w-[95vw] max-w-[95vw] flex-col sm:max-w-[95vw]">
+                <DialogContent className="flex h-[90dvh] w-[95vw] max-w-[95vw] flex-col sm:max-w-[95vw]">
                     <DialogHeader>
                         <DialogTitle>{zoom ? `${zoom.channel_name} · ${zoom.model}` : ''}</DialogTitle>
                         <DialogDescription>
@@ -382,7 +382,8 @@ export function PelicanTest({ channels }: { channels: Channel[] }) {
                                 type="button"
                                 size="sm"
                                 variant="outline"
-                                className="h-8 w-fit rounded-lg text-xs"
+                                data-compact="true"
+                                className="h-8 w-fit rounded-lg text-xs max-sm:min-h-0 max-sm:min-w-0"
                                 onClick={() => void downloadPNG(zoom)}
                             >
                                 <Download className="size-3.5" />
@@ -396,7 +397,7 @@ export function PelicanTest({ channels }: { channels: Channel[] }) {
                 </DialogContent>
             </Dialog>
             <Dialog open={!!source} onOpenChange={(open) => { if (!open) setSource(null); }}>
-                <DialogContent className="flex max-h-[90vh] w-[95vw] max-w-3xl flex-col">
+                <DialogContent className="flex max-h-[90dvh] w-[95vw] max-w-3xl flex-col">
                     <DialogHeader>
                         <DialogTitle>{source ? `${source.channel_name} · ${source.model}` : ''}</DialogTitle>
                         <DialogDescription>

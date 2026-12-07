@@ -112,7 +112,7 @@ function StatusBadge({ status }: { status: string }) {
     return (
         <Badge
             variant="outline"
-            className={cn('shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-medium', BUCKET_BADGE_CLASS[bucket])}
+            className={cn('shrink-0 rounded-md px-2 py-1 text-[11px] font-medium', BUCKET_BADGE_CLASS[bucket])}
         >
             {t(BUCKET_LABEL_KEYS[bucket] as never)}
         </Badge>
@@ -140,7 +140,7 @@ function ResultPreviewDialog({
                 </DialogHeader>
                 {failed ? (
                     <div className="flex flex-col items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm">
-                        <span className="flex items-center gap-1.5 text-destructive">
+                        <span className="flex items-center gap-2 text-destructive">
                             <AlertCircle className="size-4" /> {t('resultLoadFailed')}
                         </span>
                         <span className="text-xs text-muted-foreground">{t('resultLoadFailedHint')}</span>
@@ -190,7 +190,7 @@ function MediaTaskCard({ task }: { task: MediaTaskItem }) {
     return (
         <div className="flex flex-col gap-2 rounded-xl border border-border bg-card p-3 shadow-sm">
             <div className="flex min-w-0 flex-wrap items-start gap-x-2 gap-y-1">
-                <KindIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                <KindIcon className="mt-1 size-4 shrink-0 text-muted-foreground" />
                 <span className="min-w-0 flex-1 truncate font-mono text-xs text-foreground" title={task.task_id}>
                     {task.task_id || '—'}
                 </span>
@@ -217,7 +217,7 @@ function MediaTaskCard({ task }: { task: MediaTaskItem }) {
                 <div className="flex items-center gap-2">
                     {percent !== undefined ? (
                         <>
-                            <Progress value={percent} className="h-1.5 flex-1" />
+                            <Progress value={percent} className="h-2 flex-1" />
                             <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">{percent}%</span>
                         </>
                     ) : (
@@ -230,14 +230,14 @@ function MediaTaskCard({ task }: { task: MediaTaskItem }) {
 
             {/* 失败原因只在失败/未知态显示：成功行挂了错误文本只会误导（fix-ui1127a-r1 第 4 条）。 */}
             {task.fail_reason && (statusBucket(task.status) === 'failed' || statusBucket(task.status) === 'unknown') && (
-                <p className="flex items-start gap-1.5 rounded-md bg-destructive/5 px-2 py-1.5 text-xs text-destructive">
-                    <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
+                <p className="flex items-start gap-2 rounded-md bg-destructive/5 px-2 py-2 text-xs text-destructive">
+                    <AlertCircle className="mt-1 size-3.5 shrink-0" />
                     <span className="min-w-0 break-words whitespace-pre-wrap">{task.fail_reason}</span>
                 </p>
             )}
 
             {task.result_url && (
-                <div className="flex flex-wrap items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-2">
                     <Button
                         variant="outline"
                         size="sm"
@@ -362,7 +362,7 @@ export function MediaTaskPanel() {
                 <span role="status" aria-live="polite" className="min-w-0 text-xs text-muted-foreground">
                     {query.isLoading ? t('loading') : query.isFetching ? t('updating') : ''}
                 </span>
-                <div className="ml-auto flex shrink-0 items-center gap-1.5">
+                <div className="ml-auto flex shrink-0 items-center gap-2">
                     <Button
                         variant="ghost"
                         size="icon"
@@ -390,7 +390,7 @@ export function MediaTaskPanel() {
                 </div>
             )}
 
-            <div className="min-h-0 flex-1 overflow-y-auto pr-0.5" aria-busy={query.isFetching}>
+            <div className="min-h-0 flex-1 overflow-y-auto pr-1 pb-[calc(var(--mobile-nav-height)+1rem)] md:pb-4" aria-busy={query.isFetching}>
                 {query.isLoading ? (
                     <div className="flex flex-col gap-2" aria-label={t('loading')}>
                         {[0, 1, 2].map((row) => (

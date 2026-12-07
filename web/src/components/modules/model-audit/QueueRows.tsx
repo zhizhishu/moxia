@@ -165,10 +165,10 @@ export function JobRow({
             {confirmingDelete && (
                 <div role="alertdialog" className="mx-3 mb-2 flex flex-wrap items-center gap-2 rounded-xl bg-destructive/10 px-3 py-2 text-xs text-destructive">
                     <span className="min-w-0 flex-1">删掉这条记录？报告会一起删掉，找不回来。</span>
-                    <Button size="sm" variant="destructive" className="h-7 rounded-lg text-[11px]" onClick={onConfirmDelete}>
+                    <Button size="sm" variant="destructive" data-compact="true" className="h-7 rounded-lg text-[11px] max-sm:min-h-0 max-sm:min-w-0" onClick={onConfirmDelete}>
                         删除
                     </Button>
-                    <Button size="sm" variant="ghost" className="h-7 rounded-lg text-[11px]" onClick={onCancelDelete}>
+                    <Button size="sm" variant="ghost" data-compact="true" className="h-7 rounded-lg text-[11px] max-sm:min-h-0 max-sm:min-w-0" onClick={onCancelDelete}>
                         算了
                     </Button>
                 </div>
@@ -179,9 +179,10 @@ export function JobRow({
                     <Button
                         variant="ghost"
                         size="sm"
+                        data-compact="true"
                         onClick={onCancel}
                         disabled={canceling}
-                        className="h-7 rounded-lg text-[11px] text-muted-foreground hover:text-destructive"
+                        className="h-7 rounded-lg text-[11px] text-muted-foreground hover:text-destructive max-sm:min-h-0 max-sm:min-w-0"
                     >
                         <Square className="size-3" />
                         {t('queue.cancel')}
@@ -248,7 +249,7 @@ function ResultRow({
         // 好几分钟不动，只会以为卡死了，甚至重复提交一遍（等于再花一次钱）。
         const retrying = result.status === 'pending' && !!result.next_retry_at;
         return (
-            <div className="flex items-center gap-2 rounded-xl bg-background/50 px-2.5 py-2 text-xs text-muted-foreground">
+            <div className="flex items-center gap-2 rounded-xl bg-background/50 px-2 py-2 text-xs text-muted-foreground">
                 <Loader2 className="size-3 shrink-0 animate-spin" />
                 <span className="min-w-0 flex-1 truncate font-mono">{result.model}</span>
                 <span className="shrink-0">
@@ -271,7 +272,7 @@ function ResultRow({
         // 所以这里要留一个入口——只显示一句"失败"等于把排错线索扔掉。
         const hasReport = (result.report ?? '').trim() !== '';
         return (
-            <div className="rounded-xl bg-background/50 px-2.5 py-2 text-xs">
+            <div className="rounded-xl bg-background/50 px-2 py-2 text-xs">
                 <div className="flex items-center gap-2">
                     <XCircle className="size-3 shrink-0 text-muted-foreground" />
                 <span className="min-w-0 flex-1 truncate font-mono">{result.model}</span>
@@ -319,7 +320,7 @@ function ResultRow({
             : '';
         const scoreText = view && view.hasScore && view.chosen?.percent ? view.chosen.percent : '';
         return (
-            <div className="rounded-xl bg-background/50 px-2.5 py-2">
+            <div className="rounded-xl bg-background/50 px-2 py-2">
                 <div className="flex w-full items-center gap-2">
                     <button
                         type="button"
@@ -375,7 +376,7 @@ function ResultRow({
     const Icon = style.icon;
 
     return (
-            <div className="rounded-xl bg-background/50 px-2.5 py-2">
+            <div className="rounded-xl bg-background/50 px-2 py-2">
                 <div className="flex w-full items-center gap-2">
                 <button
                     type="button"

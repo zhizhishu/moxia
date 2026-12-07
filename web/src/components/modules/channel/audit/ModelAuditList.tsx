@@ -79,7 +79,7 @@ export function ModelAuditList({
 
             {(models.length > 6 || counts.warn + counts.fail + counts.none > 0) && (
                 <div className="flex flex-wrap items-center gap-2">
-                    <label className="flex min-h-7 min-w-[140px] max-w-[220px] flex-1 items-center gap-1.5 rounded-md border bg-background px-2.5 text-xs text-muted-foreground max-sm:min-h-11">
+                    <label className="flex min-h-7 min-w-[140px] max-w-[220px] flex-1 items-center gap-1.5 rounded-md border bg-background px-2 text-xs text-muted-foreground max-sm:min-h-11">
                         <Search className="size-3.5 shrink-0" />
                         <input
                             value={query}
@@ -132,7 +132,7 @@ export function ModelAuditList({
                             <button
                                 type="button"
                                 onClick={() => openRecord(item)}
-                                className="flex w-full cursor-pointer items-center gap-3 border-b px-3 py-2.5 text-left transition-colors last:border-0 hover:bg-accent/5 sm:px-4"
+                                className="flex w-full cursor-pointer items-center gap-3 border-b px-3 py-2 text-left transition-colors last:border-0 hover:bg-accent/5 sm:px-4"
                             >
                                 <span className="min-w-0 flex-1 truncate font-mono text-sm">{item.model}</span>
                                 <div className="flex shrink-0 items-center gap-2">

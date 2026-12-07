@@ -21,7 +21,7 @@ function useKeyName() {
 function Row({ label, children, tip }: { label: string; children: React.ReactNode; tip?: string }) {
     return (
         <>
-            <dt className="flex items-start gap-1 pt-0.5 text-xs text-muted-foreground">{label}{tip && <HelpTip content={tip} />}</dt>
+            <dt className="flex items-start gap-1 pt-1 text-xs text-muted-foreground">{label}{tip && <HelpTip content={tip} />}</dt>
             <dd className="mb-2 min-w-0 text-sm sm:mb-0">{children}</dd>
         </>
     );
@@ -46,13 +46,13 @@ function FpCard({ fp, keyName, nowSec, defaultOpen }: { fp: UserClientFingerprin
                 <span className="min-w-0 flex-1">
                     <span className="flex min-w-0 items-center gap-2">
                         <SafeText value={title} title={fp.user_agent} className="min-w-0 text-sm font-semibold" />
-                        <Pill className="shrink-0 px-1.5 py-0 font-mono text-[11px] font-normal text-muted-foreground" title={fp.fp_hash}>{shortHash(fp.fp_hash)}</Pill>
+                        <Pill className="shrink-0 px-2 py-0 font-mono text-[11px] font-normal text-muted-foreground" title={fp.fp_hash}>{shortHash(fp.fp_hash)}</Pill>
                         <span className="ml-auto shrink-0 text-xs tabular-nums text-muted-foreground">{t('times', { n: formatCount(fp.requests) })}</span>
                     </span>
-                    <span className="mt-1 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-muted-foreground">
+                    <span className="mt-1 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
                         <span className="shrink-0">{t('lastSeen', { when: rel(fp.last_seen, nowSec) })}</span>
                         {fp.last_ip && <span className="shrink-0 font-mono">{fp.last_ip}</span>}
-                        {fp.country && <span className="inline-flex shrink-0 items-center gap-0.5"><Globe className="size-3" />{fp.country}</span>}
+                        {fp.country && <span className="inline-flex shrink-0 items-center gap-1"><Globe className="size-3" />{fp.country}</span>}
                         <span className="inline-flex min-w-0 items-center gap-1"><KeyRound className="size-3 shrink-0" /><SafeText value={keyName} className="min-w-0" /></span>
                     </span>
                 </span>
@@ -63,13 +63,13 @@ function FpCard({ fp, keyName, nowSec, defaultOpen }: { fp: UserClientFingerprin
                     <Row label={t('ua')}>{fp.user_agent ? <SafeText value={fp.user_agent} mode="wrap" className="block font-mono text-xs" /> : <Dash />}</Row>
                     <Row label={t('http')} tip={fp.via_proxy ? t('httpProxyTip') : undefined}>
                         <span className="font-mono text-xs">{fp.http_version || '—'}</span>
-                        {fp.via_proxy && <Pill className="ml-2 px-1.5 py-0 text-[11px] font-normal">{t('viaProxy')}</Pill>}
+                        {fp.via_proxy && <Pill className="ml-2 px-2 py-0 text-[11px] font-normal">{t('viaProxy')}</Pill>}
                     </Row>
                     <Row label={t('order')} tip={fp.header_order ? t('orderTip') : t('orderUnknownTip')}>
                         {!fp.header_order && <span className="mb-1 block text-[11px] text-muted-foreground">{t('orderUnknown')}</span>}
                         <ol className="flex flex-wrap gap-1">
                             {names.map((n, i) => (
-                                <li key={`${i}-${n}`} className={cn('inline-flex max-w-full items-center gap-1 rounded-md border border-border/70 bg-background px-1.5 py-0.5 font-mono text-[11px]', isSecretHeader(n) && 'text-muted-foreground')} title={isSecretHeader(n) ? t('secretTip') : undefined}>
+                                <li key={`${i}-${n}`} className={cn('inline-flex max-w-full items-center gap-1 rounded-md border border-border/70 bg-background px-2 py-1 font-mono text-[11px]', isSecretHeader(n) && 'text-muted-foreground')} title={isSecretHeader(n) ? t('secretTip') : undefined}>
                                     {fp.header_order && <span className="text-muted-foreground/70">{i + 1}</span>}
                                     {isSecretHeader(n) && <Lock className="size-2.5 shrink-0" />}
                                     <span className="truncate">{n}</span>
@@ -112,13 +112,13 @@ function KeyChips({ keys, value, onChange, total }: { keys: UserClientKeyInfo[];
     const t = useTranslations('user.client');
     const keyName = useKeyName();
     return (
-        <div className="-mx-1 flex gap-1.5 overflow-x-auto overscroll-x-contain px-1 pb-1 [scrollbar-width:none]">
+        <div className="-mx-1 flex gap-2 overflow-x-auto overscroll-x-contain px-1 pb-1 [scrollbar-width:none]">
             <button type="button" className={cn(chip, 'shrink-0', value === 0 && chipOn)} onClick={() => onChange(0)}>{t('allKeys')} · {total}</button>
             {keys.map((k) => (
                 <button key={k.api_key_id} type="button" className={cn(chip, 'max-w-[14rem] shrink-0', value === k.api_key_id && chipOn)} onClick={() => onChange(k.api_key_id)}>
                     <KeyRound className="size-3 shrink-0" />
                     <span className="truncate">{keyName(k.api_key_id, k.api_key_name)}</span>
-                    {k.guest && <span data-guest-key className="shrink-0 rounded-full bg-amber-500/15 px-1.5 text-[10px] text-amber-700 dark:text-amber-300">{t('guestKey')}</span>}
+                    {k.guest && <span data-guest-key className="shrink-0 rounded-full bg-amber-500/15 px-2 text-[10px] text-amber-700 dark:text-amber-300">{t('guestKey')}</span>}
                     <span className="shrink-0 tabular-nums">· {k.fingerprints}</span>
                 </button>
             ))}
@@ -155,7 +155,7 @@ export function ClientTelemetryPanel({ userId, apiKeyId }: { userId?: number; ap
     return (
         <div className="space-y-4">
             {!hasTLSFingerprint(all) && (
-                <div data-client-no-tls className="flex gap-2 rounded-2xl border border-border/70 bg-muted/20 px-3 py-2.5 text-xs leading-5 text-muted-foreground">
+                <div data-client-no-tls className="flex gap-2 rounded-2xl border border-border/70 bg-muted/20 px-3 py-3 text-xs leading-5 text-muted-foreground">
                     <ShieldOff className="mt-0.5 size-3.5 shrink-0" />
                     <span>{t('noTLS')}</span>
                 </div>

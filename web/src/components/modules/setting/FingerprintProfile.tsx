@@ -58,7 +58,7 @@ function IdentityRow({
     usedBy: string;
 }) {
     return (
-        <div className="min-w-0 rounded-xl border border-border/50 bg-background/40 px-2.5 py-1.5">
+        <div className="min-w-0 rounded-xl border border-border/50 bg-background/40 px-2 py-1.5">
             <div className="flex min-w-0 items-center gap-1.5">
                 <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${badgeClass}`}>{badge}</span>
                 <span className="min-w-0 flex-1 truncate font-mono text-[10px] text-muted-foreground" title={primary}>
@@ -173,8 +173,9 @@ export function SettingFingerprintProfile() {
                     type="button"
                     variant="outline"
                     size="sm"
+                    data-compact="true"
                     onClick={openCreate}
-                    className="h-8 shrink-0 rounded-xl"
+                    className="h-8 shrink-0 rounded-xl max-sm:min-h-0 max-sm:min-w-0"
                 >
                     <Plus className="size-3.5" />
                     {t('fingerprintProfile.add')}
@@ -186,7 +187,7 @@ export function SettingFingerprintProfile() {
                     {t('fingerprintProfile.empty')}
                 </div>
             ) : (
-                <div className="grid gap-2.5">
+                <div className="grid gap-2">
                     {list.map((profile, index) => (
                         <div
                             key={profile.id}
@@ -239,8 +240,9 @@ export function SettingFingerprintProfile() {
                                     type="button"
                                     variant="outline"
                                     size="sm"
+                                    data-compact="true"
                                     onClick={() => openEdit(profile)}
-                                    className="h-8 rounded-xl"
+                                    className="h-8 rounded-xl max-sm:min-h-0 max-sm:min-w-0"
                                 >
                                     <Pencil className="size-3.5" />
                                     {t('fingerprintProfile.edit')}
@@ -249,10 +251,11 @@ export function SettingFingerprintProfile() {
                                     type="button"
                                     variant={confirmingDeleteID === profile.id ? 'destructive' : 'ghost'}
                                     size="sm"
+                                    data-compact="true"
                                     onClick={() => handleDelete(profile.id)}
                                     onMouseLeave={() => confirmingDeleteID === profile.id && setConfirmingDeleteID(null)}
                                     disabled={deleteProfile.isPending}
-                                    className="h-8 rounded-xl text-muted-foreground hover:text-destructive"
+                                    className="h-8 rounded-xl text-muted-foreground hover:text-destructive max-sm:min-h-0 max-sm:min-w-0"
                                 >
                                     <Trash2 className="size-3.5" />
                                     {confirmingDeleteID === profile.id ? t('fingerprintProfile.confirmDelete') : t('fingerprintProfile.delete')}
@@ -315,7 +318,7 @@ export function SettingFingerprintProfile() {
                                     className="rounded-xl font-mono text-xs"
                                 />
                             </div>
-                            <div className="grid gap-2 sm:grid-cols-2">
+                            <div className="grid grid-cols-4 gap-2 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-4 [&>*]:min-w-0 [&>*]:md:col-span-4 [&>*]:lg:col-span-6">
                                 <div className="grid gap-2">
                                     <label htmlFor="fp-claude-package" className="text-xs font-medium text-muted-foreground">
                                         {t('fingerprintProfile.fields.claudePackageVersion')}
@@ -411,7 +414,7 @@ export function SettingFingerprintProfile() {
                                     className="rounded-xl font-mono text-xs"
                                 />
                             </div>
-                            <div className="grid gap-2 sm:grid-cols-2">
+                            <div className="grid grid-cols-4 gap-2 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-4 [&>*]:min-w-0 [&>*]:md:col-span-4 [&>*]:lg:col-span-6">
                                 <div className="grid gap-2">
                                     <label htmlFor="fp-codex-originator" className="text-xs font-medium text-muted-foreground">
                                         {t('fingerprintProfile.fields.codexOriginator')}

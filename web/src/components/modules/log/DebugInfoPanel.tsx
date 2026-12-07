@@ -32,7 +32,7 @@ export function DebugInfoPanel({ info, defaultOpen = false }: { info?: RelayLogD
                 type="button"
                 onClick={() => setOpen(!open)}
                 aria-expanded={open}
-                className="flex w-full min-w-0 items-center gap-2 px-3 py-2.5 text-left transition-colors hover:bg-amber-500/10"
+                className="flex w-full min-w-0 items-center gap-2 px-4 py-3 text-left transition-colors hover:bg-amber-500/10"
             >
                 <Bug className="size-4 shrink-0 text-amber-600 dark:text-amber-400" />
                 <span className="text-sm font-medium text-foreground">调试详情</span>
@@ -44,12 +44,12 @@ export function DebugInfoPanel({ info, defaultOpen = false }: { info?: RelayLogD
                 </span>
             </button>
             {open && (
-                <div className="flex min-w-0 flex-col gap-4 border-t border-amber-500/20 p-2.5 md:p-3">
+                <div className="flex min-w-0 flex-col gap-4 border-t border-amber-500/20 p-3">
                     <section className="min-w-0">
                         <SectionTitle>耗时</SectionTitle>
-                        <div className="grid grid-cols-3 gap-1.5 md:grid-cols-6">
+                        <div className="grid grid-cols-3 gap-2 md:grid-cols-6">
                             {timing.map((row) => (
-                                <div key={row.key} className="min-w-0 rounded-md border border-border/60 bg-card/60 px-2 py-1.5">
+                                <div key={row.key} className="min-w-0 rounded-md border border-border/60 bg-card/60 px-2 py-2">
                                     <div className="truncate text-[10px] text-muted-foreground">{row.label}</div>
                                     <div className="truncate font-mono text-xs tabular-nums text-foreground">{row.value}</div>
                                 </div>
@@ -94,18 +94,18 @@ export function DebugInfoPanel({ info, defaultOpen = false }: { info?: RelayLogD
 }
 
 function SectionTitle({ children }: { children: ReactNode }) {
-    return <div className="mb-1.5 text-xs font-medium text-muted-foreground">{children}</div>;
+    return <div className="mb-2 text-xs font-medium text-muted-foreground">{children}</div>;
 }
 
 function RouteBlock({ route }: { route: NonNullable<RelayLogDebugInfo['routes']>[number] }) {
     const [showTrace, setShowTrace] = useState(false);
     const lines = splitRouteTrace(route.trace);
     return (
-        <div className="min-w-0 rounded-md border border-border/60 bg-card/60 px-2.5 py-2 text-xs">
+        <div className="min-w-0 rounded-md border border-border/60 bg-card/60 px-3 py-2 text-xs">
             <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                 <span className="font-medium text-foreground">{debugRouteStageLabel(route.stage)}</span>
                 {route.group_name && <span className="min-w-0 break-all text-muted-foreground">分组 {route.group_name}</span>}
-                <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary">{debugRouteModeLabel(route.mode)}</span>
+                <span className="rounded bg-primary/10 px-2 py-1 text-[11px] font-medium text-primary">{debugRouteModeLabel(route.mode)}</span>
                 <span className="text-muted-foreground">候选 {route.candidates} 个</span>
                 {route.sticky && <span className="text-muted-foreground">会话粘性</span>}
             </div>
@@ -114,12 +114,12 @@ function RouteBlock({ route }: { route: NonNullable<RelayLogDebugInfo['routes']>
                     <button
                         type="button"
                         onClick={() => setShowTrace(!showTrace)}
-                        className="mt-1.5 text-[11px] text-primary hover:underline max-sm:-ml-1 max-sm:inline-flex max-sm:h-9 max-sm:items-center max-sm:px-1"
+                        className="mt-2 text-[11px] text-primary hover:underline max-md:-ml-1 max-md:inline-flex max-md:h-11 max-md:items-center max-md:px-1"
                     >
                         {showTrace ? '收起排序原因' : '看排序原因'}
                     </button>
                     {showTrace && (
-                        <ul className="mt-1 space-y-0.5 font-mono text-[11px] leading-5 text-muted-foreground [overflow-wrap:anywhere]">
+                        <ul className="mt-1 space-y-1 font-mono text-[11px] leading-5 text-muted-foreground [overflow-wrap:anywhere]">
                             {lines.map((line, i) => (
                                 <li key={i}>{line}</li>
                             ))}
@@ -136,7 +136,7 @@ function CallCard({ call, index }: { call: RelayLogDebugCall; index: number }) {
     return (
         <li
             className={cn(
-                'min-w-0 rounded-md border px-2.5 py-2 text-xs',
+                'min-w-0 rounded-md border px-3 py-2 text-xs',
                 tone === 'ok' && 'border-primary/20 bg-primary/5',
                 tone === 'warn' && 'border-amber-500/30 bg-amber-500/5',
                 tone === 'error' && 'border-destructive/30 bg-destructive/5',
@@ -148,7 +148,7 @@ function CallCard({ call, index }: { call: RelayLogDebugCall; index: number }) {
                 {call.channel_key_id ? <span className="text-muted-foreground">Key #{call.channel_key_id}</span> : null}
                 <span
                     className={cn(
-                        'rounded px-1.5 py-0.5 font-mono text-[11px] font-medium',
+                        'rounded px-2 py-1 font-mono text-[11px] font-medium',
                         tone === 'ok' && 'bg-primary/10 text-primary',
                         tone === 'warn' && 'bg-amber-500/15 text-amber-700 dark:text-amber-300',
                         tone === 'error' && 'bg-destructive/10 text-destructive',
@@ -166,24 +166,24 @@ function CallCard({ call, index }: { call: RelayLogDebugCall; index: number }) {
                 </div>
             )}
             {call.error && (
-                <div className="mt-1.5 border-l-2 border-destructive/40 pl-2 text-[11px] text-destructive [overflow-wrap:anywhere]">{call.error}</div>
+                <div className="mt-2 border-l-2 border-destructive/40 pl-2 text-[11px] text-destructive [overflow-wrap:anywhere]">{call.error}</div>
             )}
             {call.error_body && (
-                <div className="mt-1.5">
+                <div className="mt-2">
                     <div className="text-[11px] text-muted-foreground">上游报错原文</div>
-                    <pre className="mt-0.5 max-h-40 overflow-auto whitespace-pre-wrap rounded bg-background/70 p-2 font-mono text-[11px] leading-5 text-foreground/90 [overflow-wrap:anywhere]">
+                    <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap rounded bg-background/70 p-2 font-mono text-[11px] leading-5 text-foreground/90 [overflow-wrap:anywhere]">
                         {call.error_body}
                     </pre>
                 </div>
             )}
             {(call.notes?.length ?? 0) > 0 && (
-                <ul className="mt-1.5 space-y-0.5 text-[11px] text-amber-700 dark:text-amber-300">
+                <ul className="mt-2 space-y-1 text-[11px] text-amber-700 dark:text-amber-300">
                     {call.notes!.map((note, i) => (
                         <li key={i}>→ {note}</li>
                     ))}
                 </ul>
             )}
-            <div className="mt-1.5 flex flex-wrap gap-2">
+            <div className="mt-2 flex flex-wrap gap-2">
                 {(call.request_headers?.length ?? 0) > 0 && <HeaderToggle label="发出的请求头" headers={call.request_headers!} compact />}
                 {(call.response_headers?.length ?? 0) > 0 && <HeaderToggle label="收到的响应头" headers={call.response_headers!} compact />}
             </div>
@@ -201,21 +201,21 @@ function HeaderToggle({ label, headers, compact = false }: { label: string; head
                 aria-expanded={open}
                 className={cn(
                     'inline-flex items-center gap-1 rounded-md border border-border/70 bg-background/60 px-2 text-[11px] text-muted-foreground transition-colors hover:text-foreground',
-                    // 手机上至少 36px 高，拇指好点。
-                    compact ? 'h-7 max-sm:h-9' : 'h-8 max-sm:h-9',
+                    // 手机上至少 44px 高，拇指好点。
+                    compact ? 'h-7 max-md:h-11' : 'h-8 max-md:h-11',
                 )}
             >
                 {label}（{headers.length}）
                 {open ? <ChevronUp className="size-3" /> : <ChevronDown className="size-3" />}
             </button>
             {open && (
-                <dl className="mt-1.5 grid min-w-0 grid-cols-1 gap-x-3 gap-y-1 rounded-md bg-background/70 p-2 font-mono text-[11px] leading-5 sm:grid-cols-[minmax(8rem,max-content)_1fr]">
+                <dl className="mt-2 grid min-w-0 grid-cols-1 gap-x-3 gap-y-1 rounded-md bg-background/70 p-2 font-mono text-[11px] leading-5 md:grid-cols-[minmax(8rem,max-content)_1fr]">
                     {headers.map((h, i) => (
                         <div key={`${h.name}-${i}`} className="contents">
                             <dt className="text-muted-foreground [overflow-wrap:anywhere]">{h.name}</dt>
                             <dd
                                 className={cn(
-                                    'mb-1 min-w-0 [overflow-wrap:anywhere] sm:mb-0',
+                                    'mb-1 min-w-0 [overflow-wrap:anywhere] md:mb-0',
                                     h.value === '[已隐藏]' ? 'italic text-muted-foreground' : 'text-foreground/90',
                                 )}
                             >

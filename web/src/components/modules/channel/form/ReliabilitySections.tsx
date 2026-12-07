@@ -11,7 +11,7 @@ export function renderReliabilitySections({ formData, onFormDataChange, t, idPre
                         <div className="text-xs font-semibold text-card-foreground">{t('disableCircuitBreaker')}</div>
                         <p className="text-xs leading-relaxed text-muted-foreground">{t('disableCircuitBreakerHint')}</p>
                     </div>
-                    <label className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-border bg-muted/30 px-2.5 py-1.5 text-xs text-muted-foreground">
+                    <label className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-border bg-muted/30 px-2 py-1.5 text-xs text-muted-foreground">
                         <Switch
                             checked={formData.disable_circuit_breaker}
                             onCheckedChange={(checked) => onFormDataChange({ ...formData, disable_circuit_breaker: checked })}
@@ -31,7 +31,7 @@ export function renderReliabilitySections({ formData, onFormDataChange, t, idPre
                         <div className="text-xs font-semibold text-card-foreground">{t('probeCardTitle')}</div>
                         <p className="text-xs leading-relaxed text-muted-foreground">{t('probeCardHint')}</p>
                     </div>
-                    <label className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-border bg-muted/30 px-2.5 py-1.5 text-xs text-muted-foreground">
+                    <label className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-border bg-muted/30 px-2 py-1.5 text-xs text-muted-foreground">
                         <Switch
                             checked={formData.probe_enabled}
                             onCheckedChange={(checked) => onFormDataChange({ ...formData, probe_enabled: checked })}
@@ -40,7 +40,7 @@ export function renderReliabilitySections({ formData, onFormDataChange, t, idPre
                         <span>{formData.probe_enabled ? t('probeEnabledOn') : t('probeEnabledOff')}</span>
                     </label>
                 </div>
-                <div className="mt-3 grid grid-cols-1 gap-4 md:grid-cols-2">
+                <div className="mt-3 grid grid-cols-4 gap-4 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-4 [&>*]:min-w-0 lg:[&>*]:col-span-6">
                     <div className="space-y-2">
                         <label htmlFor={`${idPrefix}-probe-daily-cap`} className="text-sm font-medium text-card-foreground">{t('probeDailyCap')}</label>
                         <Input
@@ -75,7 +75,7 @@ export function renderReliabilitySections({ formData, onFormDataChange, t, idPre
                         />
                         <p className="text-xs text-muted-foreground">{t('probeMaxFailuresHint')}</p>
                     </div>
-                    <div className="space-y-2 md:col-span-2">
+                    <div className="space-y-2 md:col-span-8 lg:col-span-12">
                         <label htmlFor={`${idPrefix}-probe-model`} className="text-sm font-medium text-card-foreground">{t('probeModel')}</label>
                         <Input
                             className="rounded-xl" id={`${idPrefix}-probe-model`} type="text"

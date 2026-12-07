@@ -28,7 +28,7 @@ export function useThroughputBadge(log: RelayLog, isModelTest: boolean, requestE
                     <button type="button" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}
                         title={tpsTitle} className="inline-flex min-w-0 shrink-0 cursor-pointer items-center rounded-full bg-transparent p-0 text-left outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">
                         <Badge variant="outline" className={cn(
-                            'min-w-0 gap-1 overflow-visible whitespace-normal border-border/60 bg-muted/30 px-1.5 py-0 text-xs text-muted-foreground',
+                            'min-w-0 gap-1 overflow-visible whitespace-normal border-border/60 bg-muted/30 px-2 py-0 text-xs text-muted-foreground',
                             tpsAssessment.available ? 'font-medium tabular-nums' : 'font-normal',
                         )}>
                             <Gauge className="size-3 shrink-0 opacity-70" />
@@ -38,7 +38,7 @@ export function useThroughputBadge(log: RelayLog, isModelTest: boolean, requestE
                         </Badge>
                     </button>
                 </PopoverTrigger>
-                <PopoverContent align="start" className="w-72 space-y-1.5 p-3 text-xs" onClick={(e) => e.stopPropagation()}>
+                <PopoverContent align="start" className="w-72 space-y-2 p-3 text-xs" onClick={(e) => e.stopPropagation()}>
                     <p className="font-medium text-foreground">{t('tps')}</p>
                     {tpsAssessment.available ? (
                         <>

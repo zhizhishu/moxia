@@ -20,7 +20,7 @@ export function GlobalRouteModeSelect({ className }: { className?: string }) {
                 disabled={isPending || !isReady}
                 aria-label={accessPlanText('routes.defaultModeLabel')}
                 title={accessPlanText('routes.defaultModeHint')}
-                className="h-8 min-w-0 rounded-full border border-border/70 bg-background/60 px-2.5 text-xs text-foreground outline-none focus:border-primary/50"
+                className="h-8 min-w-0 rounded-full border border-border/70 bg-background/60 px-2 text-xs text-foreground outline-none focus:border-primary/50"
             >
                 {ROUTE_MODE_OVERRIDE_VALUES.map((option) => (
                     <option key={option} value={option}>

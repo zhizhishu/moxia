@@ -112,7 +112,7 @@ export function CircuitList({ channelId, keyLabel }: { channelId: number; keyLab
                             return (
                                 <li
                                     key={`${entry.key_id}:${entry.model}:${entry.endpoint ?? ''}:${entry.capability ?? ''}`}
-                                    className="min-w-0 px-3 py-2.5 text-xs sm:flex sm:flex-wrap sm:items-center sm:gap-2"
+                                    className="min-w-0 px-3 py-2 text-xs sm:flex sm:flex-wrap sm:items-center sm:gap-2"
                                 >
                                     <div className="flex min-w-0 items-center justify-between gap-2 sm:min-w-0 sm:flex-1 sm:justify-start">
                                         <MonoSafeText

@@ -33,7 +33,8 @@ export function renderModelsSection({ formData, t, idPrefix, channelId }: FormCo
                             size="sm"
                             onClick={handleTestCurrentChannel}
                             disabled={!channelId || channelId <= 0 || !formData.base_urls?.[0]?.url || !effectiveKey || !testModel || channelTest.isPending}
-                            className="h-6 px-2 text-xs text-muted-foreground/60 hover:text-muted-foreground hover:bg-transparent"
+                            data-compact="true"
+                            className="h-6 px-2 text-xs text-muted-foreground/60 hover:text-muted-foreground hover:bg-transparent max-sm:min-h-0 max-sm:min-w-0"
                         >
                             {channelTest.isPending ? <Loader2 className="h-3 w-3 mr-1 animate-spin" /> : <Play className="h-3 w-3 mr-1" />}
                             {t('modelTest')}
@@ -46,7 +47,8 @@ export function renderModelsSection({ formData, t, idPrefix, channelId }: FormCo
                         onClick={handleRefreshModels}
                         disabled={modelRefreshDisabled(formData.type) || !formData.base_urls?.[0]?.url || !effectiveKey || fetchModel.isPending}
                         title={modelRefreshDisabled(formData.type) ? t('typeSystemOneHint') : undefined}
-                        className="h-6 px-2 text-xs text-muted-foreground/50 hover:text-muted-foreground hover:bg-transparent"
+                        data-compact="true"
+                        className="h-6 px-2 text-xs text-muted-foreground/50 hover:text-muted-foreground hover:bg-transparent max-sm:min-h-0 max-sm:min-w-0"
                     >
                         <RefreshCw className={`h-3 w-3 mr-1 ${fetchModel.isPending ? 'animate-spin' : ''}`} />
                         {t('modelRefresh')}
@@ -76,7 +78,7 @@ export function renderModelsSection({ formData, t, idPrefix, channelId }: FormCo
             {isImageTestEndpoint(testEndpoint) && (
                 <div className="space-y-2">
                     <p className="text-xs text-amber-700 dark:text-amber-400">会真实生成1张图片并消耗额度；当前只测生成，不测图片编辑。</p>
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <div className="grid grid-cols-4 gap-2 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-4 [&>*]:min-w-0">
                         <div className="space-y-1">
                             <label htmlFor={`${idPrefix}-test-image-size`} className="text-xs text-muted-foreground">图片尺寸</label>
                             <Select value={testImageSize} onValueChange={setTestImageSize} disabled={channelTest.isPending}>
@@ -129,7 +131,8 @@ export function renderModelsSection({ formData, t, idPrefix, channelId }: FormCo
                         variant="ghost"
                         size="sm"
                         onClick={() => handleAddModel(inputValue)}
-                        className="absolute rounded-lg right-1 top-1/2 -translate-y-1/2 h-7 w-7 p-0 text-muted-foreground hover:bg-accent hover:text-accent-foreground transition-colors"
+                        data-compact="true"
+                        className="absolute rounded-lg right-1 top-1/2 -translate-y-1/2 h-7 w-7 p-0 text-muted-foreground hover:bg-accent hover:text-accent-foreground transition-colors max-sm:min-h-0 max-sm:min-w-0"
                         title={t('modelAdd')}
                     >
                         <Plus className="size-4" />
@@ -137,7 +140,7 @@ export function renderModelsSection({ formData, t, idPrefix, channelId }: FormCo
                 )}
             </div>
             {fetchedModels.length > 0 && (
-                <div className="rounded-xl border border-border bg-muted/20 p-2.5">
+                <div className="rounded-xl border border-border bg-muted/20 p-2">
                     <div className="mb-2 flex items-center justify-between gap-2">
                         <label className="text-xs font-medium text-card-foreground">
                             {t('modelFetchedCandidates', { count: fetchedModels.length })}
@@ -149,7 +152,8 @@ export function renderModelsSection({ formData, t, idPrefix, channelId }: FormCo
                                 size="sm"
                                 onClick={handleSelectAllFetchedModels}
                                 disabled={visibleUnselectedFetchedModels.length === 0}
-                                className="h-6 px-2 text-xs text-muted-foreground/60 hover:text-muted-foreground hover:bg-transparent disabled:opacity-40"
+                                data-compact="true"
+                                className="h-6 px-2 text-xs text-muted-foreground/60 hover:text-muted-foreground hover:bg-transparent disabled:opacity-40 max-sm:min-h-0 max-sm:min-w-0"
                             >
                                 {t('modelSelectAll')}
                             </Button>
@@ -158,7 +162,8 @@ export function renderModelsSection({ formData, t, idPrefix, channelId }: FormCo
                                 variant="ghost"
                                 size="sm"
                                 onClick={() => setFetchedModels([])}
-                                className="h-6 px-2 text-xs text-muted-foreground/50 hover:text-muted-foreground hover:bg-transparent"
+                                data-compact="true"
+                                className="h-6 px-2 text-xs text-muted-foreground/50 hover:text-muted-foreground hover:bg-transparent max-sm:min-h-0 max-sm:min-w-0"
                             >
                                 {t('modelClearFetched')}
                             </Button>
@@ -169,7 +174,7 @@ export function renderModelsSection({ formData, t, idPrefix, channelId }: FormCo
                         value={modelFilter}
                         onChange={(e) => setModelFilter(e.target.value)}
                         placeholder={t('modelFilterPlaceholder')}
-                        className="mb-2 h-7 rounded-lg px-2.5 text-xs"
+                        className="mb-2 h-7 rounded-lg px-2 text-xs"
                     />
                     <div className="flex max-h-36 min-w-0 flex-wrap gap-1.5 overflow-y-auto pr-1 max-sm:max-h-56">
                         {visibleFetchedModels.map((model) => {
@@ -178,9 +183,10 @@ export function renderModelsSection({ formData, t, idPrefix, channelId }: FormCo
                                 <button
                                     key={model}
                                     type="button"
+                                    data-compact="true"
                                     onClick={() => handleSelectFetchedModel(model)}
                                     disabled={selected}
-                                    className={`flex max-w-full min-w-0 items-center rounded-full border px-2.5 py-1 text-xs transition-colors ${selected
+                                    className={`flex max-w-full min-w-0 items-center rounded-full border px-2 py-1 text-xs transition-colors ${selected
                                         ? 'border-border bg-background text-muted-foreground opacity-70'
                                         : 'border-border/70 bg-background text-foreground hover:border-primary/50 hover:bg-accent hover:text-accent-foreground'
                                         }`}
@@ -205,7 +211,8 @@ export function renderModelsSection({ formData, t, idPrefix, channelId }: FormCo
                             variant="ghost"
                             size="sm"
                             onClick={() => { updateModels([]); }}
-                            className="h-6 px-2 text-xs text-muted-foreground/50 hover:text-muted-foreground hover:bg-transparent"
+                            data-compact="true"
+                            className="h-6 px-2 text-xs text-muted-foreground/50 hover:text-muted-foreground hover:bg-transparent max-sm:min-h-0 max-sm:min-w-0"
                         >
                             {t('modelClearAll')}
                         </Button>
@@ -219,7 +226,7 @@ export function renderModelsSection({ formData, t, idPrefix, channelId }: FormCo
                     filter={auditChipFilter}
                     setFilter={setAuditChipFilter}
                 />
-                <div className="min-h-12 max-h-40 overflow-y-auto rounded-xl border border-border bg-muted/30 p-2.5 max-sm:max-h-56">
+                <div className="min-h-12 max-h-40 overflow-y-auto rounded-xl border border-border bg-muted/30 p-2 max-sm:max-h-56">
                     {autoModels.length > 0 ? (
                         <EnabledModelsWithAudit
                             channelId={channelId}
@@ -237,7 +244,7 @@ export function renderModelsSection({ formData, t, idPrefix, channelId }: FormCo
             </div>
             <Accordion type="single" collapsible className="w-full rounded-xl border border-border/60 bg-muted/20">
                 <AccordionItem value="mapping" className="border-none">
-                    <AccordionTrigger className="rounded-xl px-3 py-2.5 text-xs font-medium text-card-foreground transition-colors hover:bg-muted/30 hover:no-underline">
+                    <AccordionTrigger className="rounded-xl px-3 py-2 text-xs font-medium text-card-foreground transition-colors hover:bg-muted/30 hover:no-underline">
                         <span className="flex items-center gap-1.5">
                             {t('modelMapping')}
                             {Object.keys(formData.model_mapping ?? {}).length > 0 && (
@@ -249,7 +256,8 @@ export function renderModelsSection({ formData, t, idPrefix, channelId }: FormCo
                         <p className="mb-3 text-xs text-muted-foreground">{t('modelMappingHint')}</p>
                         <div className="space-y-2">
                             {mappingRows.map((row, idx) => (
-                                <div key={idx} className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_auto] items-center gap-2">
+                                /* 窄屏（<sm）两轨：客户端名占满一行，第二行上游名伸缩 + 删除；箭头只在 sm+ 显示。 */
+                                <div key={idx} className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_auto]">
                                     <Input
                                         type="text"
                                         value={row.client}
@@ -259,9 +267,9 @@ export function renderModelsSection({ formData, t, idPrefix, channelId }: FormCo
                                             updateMappingRows(next);
                                         }}
                                         placeholder={t('modelMappingClientName')}
-                                        className="h-7 rounded-lg px-2.5 text-xs"
+                                        className="col-span-2 h-8 min-w-0 rounded-lg px-2 text-xs sm:col-span-1 sm:h-7"
                                     />
-                                    <span className="shrink-0 text-xs text-muted-foreground">→</span>
+                                    <span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">→</span>
                                     <Input
                                         type="text"
                                         value={row.upstream}
@@ -271,14 +279,15 @@ export function renderModelsSection({ formData, t, idPrefix, channelId }: FormCo
                                             updateMappingRows(next);
                                         }}
                                         placeholder={t('modelMappingUpstreamName')}
-                                        className="h-7 rounded-lg px-2.5 text-xs"
+                                        className="h-8 min-w-0 rounded-lg px-2 text-xs sm:h-7"
                                     />
                                     <Button
                                         type="button"
                                         variant="ghost"
                                         size="sm"
+                                        data-compact="true"
                                         onClick={() => updateMappingRows(mappingRows.filter((_, i) => i !== idx))}
-                                        className="h-7 w-7 p-0 rounded-lg text-muted-foreground hover:text-destructive hover:bg-transparent"
+                                        className="h-8 w-8 shrink-0 p-0 rounded-lg text-muted-foreground hover:text-destructive hover:bg-transparent sm:h-7 sm:w-7 max-sm:min-h-0 max-sm:min-w-0"
                                         title="Remove"
                                     >
                                         <X className="h-3.5 w-3.5" />
@@ -292,7 +301,8 @@ export function renderModelsSection({ formData, t, idPrefix, channelId }: FormCo
                             variant="ghost"
                             size="sm"
                             onClick={() => updateMappingRows([...mappingRows, { client: '', upstream: '' }])}
-                            className="mt-2 h-7 px-2 text-xs text-muted-foreground/70 hover:text-muted-foreground hover:bg-transparent"
+                            data-compact="true"
+                            className="mt-2 h-7 px-2 text-xs text-muted-foreground/70 hover:text-muted-foreground hover:bg-transparent max-sm:min-h-0 max-sm:min-w-0"
                         >
                             <Plus className="h-3 w-3 mr-1" />
                             {t('modelMappingAdd')}
@@ -305,7 +315,7 @@ export function renderModelsSection({ formData, t, idPrefix, channelId }: FormCo
     const testResultBlock = (
         <>
             {channelTestResult && (
-                <div className={`rounded-xl border p-2.5 text-xs ${channelTestResult.success ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' : 'border-destructive/30 bg-destructive/10 text-destructive'}`}>
+                <div className={`rounded-xl border p-2 text-xs ${channelTestResult.success ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' : 'border-destructive/30 bg-destructive/10 text-destructive'}`}>
                     <span className="font-medium">{channelTestResult.success ? t('testOk') : t('testFail')}</span>
                     {channelTestUpstreamPath(channelTestResult.upstream_path) && (
                         <p className="mt-1 break-all font-mono">实际路径：{channelTestUpstreamPath(channelTestResult.upstream_path)}</p>

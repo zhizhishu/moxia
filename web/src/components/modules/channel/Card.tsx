@@ -136,8 +136,9 @@ export function Card({ channel, stats, layout = 'list', currentRpm = 0 }: { chan
                     </div>
 
                     <dl className={cn(
-                        'grid min-w-0 gap-2',
-                        isGridLayout ? 'grid-cols-2' : 'grid-cols-3 lg:grid-cols-6'
+                        'grid min-w-0 gap-2 grid-cols-4 [&>*]:col-span-2 [&>*]:min-w-0',
+                        // 4/8/12 轨：列表卡手机每行 2、md 可见 3 项（6/8 轨）、lg 6 项各占 2 轨一整行；网格卡固定宽度，始终保持每行 2。
+                        !isGridLayout && 'md:grid-cols-8 lg:grid-cols-12'
                     )}>
                         <div className="min-w-0">
                             <dt className="flex items-center gap-1 text-[11px] text-muted-foreground">

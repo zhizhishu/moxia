@@ -75,7 +75,7 @@ export function KeyGuideDialog({ open, onOpenChange, keys, keyID, spentOf }: {
                         <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-muted/40 px-3 py-2 text-sm">
                             <span className="text-muted-foreground">{t('endpoint')}</span>
                             <code className="min-w-0 truncate font-mono">{baseUrl}</code>
-                            <CopyIconButton text={baseUrl} className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-background hover:text-foreground" copyIconClassName="size-3.5" checkIconClassName="size-3.5" />
+                            <CopyIconButton data-compact="true" text={baseUrl} className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-background hover:text-foreground max-sm:min-h-0 max-sm:min-w-0" copyIconClassName="size-3.5" checkIconClassName="size-3.5" />
                             <div className="ml-auto flex flex-wrap items-center gap-2">
                                 {keys.length > 1 && (
                                     <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
@@ -148,7 +148,7 @@ function CodeBlock({ title, file, code, copyText }: { title: string; file?: stri
                 <div className="min-w-0 truncate text-xs text-muted-foreground">
                     {title}{file && <code className="ml-1.5 rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">{file}</code>}
                 </div>
-                <button type="button" className={cn(btn, 'h-7 shrink-0 rounded-lg px-2 text-xs')} onClick={async () => { await copy(copyText); toast.success(t('copied')); }}>
+                <button type="button" data-compact="true" className={cn(btn, 'h-7 shrink-0 rounded-lg px-2 text-xs')} onClick={async () => { await copy(copyText); toast.success(t('copied')); }}>
                     <Copy className="size-3.5" />{t('copy')}
                 </button>
             </div>

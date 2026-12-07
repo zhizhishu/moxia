@@ -34,7 +34,7 @@ export function renderFingerprintSections(context: SystemContext, headers: Heade
     const headerRows = (rows: typeof claudeHeaderRows) => (
         <div className="grid gap-1.5">
             {rows.map((header) => (
-                <div key={header.key} className="grid min-w-0 gap-1 rounded-xl border border-border/50 bg-background/45 px-2.5 py-2 text-xs sm:grid-cols-[minmax(7.5rem,0.8fr)_minmax(0,1.2fr)] sm:gap-2 sm:border-0 sm:bg-transparent sm:px-0 sm:py-0">
+                <div key={header.key} className="grid min-w-0 gap-1 rounded-xl border border-border/50 bg-background/45 px-2 py-2 text-xs sm:grid-cols-[minmax(7.5rem,0.8fr)_minmax(0,1.2fr)] sm:gap-2 sm:border-0 sm:bg-transparent sm:px-0 sm:py-0">
                     <span className="min-w-0 break-all font-mono text-muted-foreground sm:truncate">{header.label}</span>
                     <span className="min-w-0 break-all font-mono text-foreground sm:truncate">{header.value}</span>
                 </div>
@@ -50,8 +50,9 @@ export function renderFingerprintSections(context: SystemContext, headers: Heade
                     type="button"
                     variant="outline"
                     size="sm"
+                    data-compact="true"
                     onClick={() => openHeaderEditor('claude')}
-                    className="h-8 w-fit rounded-xl"
+                    className="h-8 w-fit rounded-xl max-sm:min-h-0 max-sm:min-w-0"
                 >
                     <Pencil className="size-3.5" />
                     {t('headerDefaults.edit')}
@@ -94,8 +95,9 @@ export function renderFingerprintSections(context: SystemContext, headers: Heade
                     type="button"
                     variant="outline"
                     size="sm"
+                    data-compact="true"
                     onClick={() => openHeaderEditor('codex')}
-                    className="h-8 w-fit rounded-xl"
+                    className="h-8 w-fit rounded-xl max-sm:min-h-0 max-sm:min-w-0"
                 >
                     <Pencil className="size-3.5" />
                     {t('headerDefaults.edit')}

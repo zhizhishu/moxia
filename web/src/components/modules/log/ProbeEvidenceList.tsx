@@ -39,14 +39,14 @@ export function ProbeEvidenceList({ probes }: { probes: RelayProbeFinding[] }) {
     const hidden = probes.length - visible.length;
 
     return (
-        <div className="min-w-0 rounded-xl border border-border bg-muted/20 px-3.5 py-2.5">
+        <div className="min-w-0 rounded-xl border border-border bg-muted/20 px-4 py-3">
             <div className="flex items-baseline justify-between gap-2">
                 <p className="text-sm font-medium text-foreground">硬事实校验</p>
                 <span className="shrink-0 text-[11px] text-muted-foreground">
                     共 {probes.length} 处
                 </span>
             </div>
-            <p className="mt-0.5 text-[11px] leading-5 text-muted-foreground">
+            <p className="mt-1 text-[11px] leading-5 text-muted-foreground">
                 全部只用这一条日志本身算出来，没有额外请求、没有消耗 token。
                 命中值得去查；没命中只说明这里没发现矛盾，不代表模型是真的。
             </p>
@@ -59,7 +59,7 @@ export function ProbeEvidenceList({ probes }: { probes: RelayProbeFinding[] }) {
                         <li
                             key={`${probe.code}-${index}`}
                             className={cn(
-                                'rounded-lg border px-2.5 py-2',
+                                'rounded-lg border px-3 py-2',
                                 highlight
                                     ? 'border-amber-500/40 bg-amber-500/5'
                                     : 'border-border bg-background/60'
@@ -70,11 +70,11 @@ export function ProbeEvidenceList({ probes }: { probes: RelayProbeFinding[] }) {
                                 置信度：{confidenceLabel(probe.confidence)}
                             </p>
                             {rows.length > 0 && (
-                                <div className="mt-1.5 space-y-0.5">
+                                <div className="mt-2 space-y-1">
                                     {rows.map((row) => (
                                         <div
                                             key={row.label}
-                                            className="flex flex-wrap items-baseline gap-x-1.5 text-[11px]"
+                                            className="flex flex-wrap items-baseline gap-x-2 text-[11px]"
                                         >
                                             <span className="shrink-0 text-muted-foreground">{row.label}</span>
                                             <span className="font-mono tabular-nums text-foreground">{row.value}</span>

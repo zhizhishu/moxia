@@ -17,14 +17,14 @@ export function renderRiskCost(state: RiskAuditState) {
                 <div className="min-w-0 max-w-full px-4 py-4 sm:px-5">
                     {/* 手机两列：数字可能很长（万级/亿级调用），格子 min-w-0 + 数字 truncate，
                         宁可省略号带 title，也不把格子/卡片撑宽。 */}
-                    <div className="grid min-w-0 max-w-full grid-cols-2 gap-2 lg:grid-cols-4">
+                    <div className="grid min-w-0 max-w-full grid-cols-4 gap-2 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-2 [&>*]:min-w-0 [&>*]:md:col-span-4 [&>*]:lg:col-span-3">
                         {[
                             { label: t('cost.openaiCalls'), value: String(costTotals.openai), sub: t('cost.openaiCallsSub') },
                             { label: t('cost.decisionsCalls'), value: String(costTotals.decisions), sub: t('cost.decisionsCallsSub') },
                             { label: t('cost.cost'), value: t('cost.unestimated'), sub: t('cost.costSub') },
                             { label: t('cost.blocked'), value: String(costTotals.blocked), sub: t('cost.blockedSub') },
                         ].map((item) => (
-                            <div key={item.label} className="min-w-0 max-w-full rounded-2xl border border-border/70 bg-muted/20 px-3.5 py-3">
+                            <div key={item.label} className="min-w-0 max-w-full rounded-2xl border border-border/70 bg-muted/20 px-3 py-3">
                                 <div className="min-w-0 break-words text-xs text-muted-foreground">{item.label}</div>
                                 <div className="mt-0.5 truncate text-xl font-semibold tabular-nums" title={costQuery.isLoading ? '—' : item.value}>{costQuery.isLoading ? '—' : item.value}</div>
                                 <div className="min-w-0 break-words text-[11px] text-muted-foreground">{item.sub}</div>
@@ -53,13 +53,13 @@ export function renderRiskCost(state: RiskAuditState) {
                                 </tr>
                             ) : costRows.map((row) => (
                                 <tr key={row.date} className="border-b border-border/50 last:border-b-0">
-                                    <td className="py-2.5 pl-4 pr-2 text-xs tabular-nums sm:pl-5">{row.date}</td>
-                                    <td className="px-2 py-2.5 text-right text-sm tabular-nums">{row.openai_calls}</td>
-                                    <td className="px-2 py-2.5 text-right text-sm tabular-nums">{row.decisions_calls}</td>
-                                    <td className="px-2 py-2.5 text-right text-sm tabular-nums">{row.local_runs}</td>
-                                    <td className="px-2 py-2.5 text-right text-sm tabular-nums">{row.config_incomplete}</td>
-                                    <td className="px-2 py-2.5 text-right text-sm tabular-nums">{row.blocked}</td>
-                                    <td className="py-2.5 pl-2 pr-4 text-right text-sm text-muted-foreground sm:pr-5" title={t('cost.costZeroTip')}>{t('cost.unestimated')}</td>
+                                    <td className="py-2 pl-4 pr-2 text-xs tabular-nums sm:pl-5">{row.date}</td>
+                                    <td className="px-2 py-2 text-right text-sm tabular-nums">{row.openai_calls}</td>
+                                    <td className="px-2 py-2 text-right text-sm tabular-nums">{row.decisions_calls}</td>
+                                    <td className="px-2 py-2 text-right text-sm tabular-nums">{row.local_runs}</td>
+                                    <td className="px-2 py-2 text-right text-sm tabular-nums">{row.config_incomplete}</td>
+                                    <td className="px-2 py-2 text-right text-sm tabular-nums">{row.blocked}</td>
+                                    <td className="py-2 pl-2 pr-4 text-right text-sm text-muted-foreground sm:pr-5" title={t('cost.costZeroTip')}>{t('cost.unestimated')}</td>
                                 </tr>
                             ))}
                         </tbody>

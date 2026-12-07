@@ -29,11 +29,11 @@ export function renderPassiveBadge(log: RelayLog, passiveVerdictResult: ReturnTy
     return passiveVerdictResult ? (
         <Popover>
             <PopoverTrigger asChild>
-                <Badge variant="outline" role="button" tabIndex={0} onClick={(e) => e.stopPropagation()}
+                <Badge variant="outline" role="button" tabIndex={0} data-compact="true" onClick={(e) => e.stopPropagation()}
                     onKeyDown={(e) => {
                         e.stopPropagation();
                         if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.currentTarget.click(); }
-                    }} className={cn('min-w-0 cursor-pointer overflow-visible whitespace-normal px-1.5 py-0 text-xs', passiveBadgeClass)}>
+                    }} className={cn('min-h-0 min-w-0 cursor-pointer overflow-visible whitespace-normal px-2 py-0 text-xs', passiveBadgeClass)}>
                     {passiveBadgeLabel}
                 </Badge>
             </PopoverTrigger>
@@ -97,13 +97,13 @@ export function renderPassiveBadge(log: RelayLog, passiveVerdictResult: ReturnTy
                         {(source.signals?.length ?? 0) > 0 && (
                             <div className="border-t border-border pt-2">
                                 <div className="text-muted-foreground">{t('passiveSourceSignals')}</div>
-                                <ul className="mt-1 space-y-0.5">{source.signals!.map((sig) => <li key={sig} className="break-all font-mono text-[11px]">{sig}</li>)}</ul>
+                                <ul className="mt-1 space-y-1">{source.signals!.map((sig) => <li key={sig} className="break-all font-mono text-[11px]">{sig}</li>)}</ul>
                             </div>
                         )}
                         {(source.counter_evidence?.length ?? 0) > 0 && (
                             <div className="border-t border-border pt-2">
                                 <div className="text-muted-foreground">{t('passiveSourceCounter')}</div>
-                                <ul className="mt-1 space-y-0.5">{source.counter_evidence!.map((item) => <li key={item} className="break-all font-mono text-[11px]">{item}</li>)}</ul>
+                                <ul className="mt-1 space-y-1">{source.counter_evidence!.map((item) => <li key={item} className="break-all font-mono text-[11px]">{item}</li>)}</ul>
                             </div>
                         )}
                     </>
@@ -119,15 +119,15 @@ export function renderPassiveBadge(log: RelayLog, passiveVerdictResult: ReturnTy
                             {probes.map((probe, index) => {
                                 const rows = describeProbeEvidence(probe.code, probe.evidence);
                                 return (
-                                    <li key={`${probe.code}-${index}`} className="rounded-lg border border-border px-2 py-1.5">
+                                    <li key={`${probe.code}-${index}`} className="rounded-lg border border-border px-3 py-2">
                                         <p className="leading-5">{probe.title}</p>
-                                        <p className="mt-0.5 text-[11px] text-muted-foreground">
+                                        <p className="mt-1 text-[11px] text-muted-foreground">
                                             置信度：{probe.confidence === 'high' ? '高' : probe.confidence === 'medium' ? '中' : probe.confidence === 'low' ? '低' : '未评估（旧数据）'}
                                         </p>
                                         {rows.length > 0 && (
-                                            <div className="mt-1.5 space-y-0.5 text-[11px] text-muted-foreground">
+                                            <div className="mt-2 space-y-1 text-[11px] text-muted-foreground">
                                                 {rows.map((row) => (
-                                                    <div key={row.label} className="flex flex-wrap items-baseline gap-x-1.5">
+                                                    <div key={row.label} className="flex flex-wrap items-baseline gap-x-2">
                                                         <span className="shrink-0">{row.label}</span><span className="font-mono tabular-nums text-foreground">{row.value}</span>
                                                         {row.formula && <span className="text-muted-foreground/70">（{row.formula}）</span>}
                                                     </div>

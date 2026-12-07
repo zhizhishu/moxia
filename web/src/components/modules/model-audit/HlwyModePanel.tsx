@@ -228,9 +228,10 @@ export function HlwyModePanel({
                                 key={option}
                                 type="button"
                                 aria-pressed={samples === option}
+                                data-compact="true"
                                 onClick={() => onSamplesChange(option)}
                                 className={cn(
-                                    'rounded-lg border px-2.5 py-1 text-xs transition-colors',
+                                    'rounded-lg border px-2 py-1 text-xs transition-colors',
                                     samples === option
                                         ? 'border-primary bg-primary/10 font-medium text-primary'
                                         : 'border-border bg-background text-muted-foreground hover:bg-muted/50'

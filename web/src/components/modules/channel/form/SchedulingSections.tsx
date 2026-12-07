@@ -19,9 +19,9 @@ export function useSchedulingSections({ formData, onFormDataChange, channelId, t
         ? t('gateSummaryQueue', { size: gateQueueSize, wait: gateQueueWaitSec > 0 ? gateQueueWaitSec : 3 })
         : t('gateSummaryReject');
     const gateCard = (
-        <div className="space-y-3 rounded-xl border border-border bg-card/60 p-3 sm:col-span-2">
+        <div className="space-y-3 rounded-xl border border-border bg-card/60 p-3 md:col-span-8 lg:col-span-12">
             <div className="text-sm font-medium text-card-foreground">{t('gateTitle')}</div>
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid grid-cols-4 gap-3 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-4 [&>*]:min-w-0 lg:[&>*]:col-span-6">
                 <div className="space-y-2">
                     <label htmlFor={`${idPrefix}-max-concurrent`} className="text-sm font-medium text-card-foreground">
                         {t('gateMaxConcurrent')}
@@ -103,7 +103,7 @@ export function useSchedulingSections({ formData, onFormDataChange, channelId, t
                         aria-checked={!gateQueuing}
                         onClick={() => onFormDataChange({ ...formData, queue_size: 0 })}
                         className={cn(
-                            'min-h-11 shrink-0 rounded-lg px-2.5 transition-colors',
+                            'min-h-11 shrink-0 rounded-lg px-2 transition-colors',
                             gateQueuing ? 'text-muted-foreground hover:text-foreground' : 'bg-background font-medium text-foreground shadow-sm',
                         )}
                     >
@@ -116,7 +116,7 @@ export function useSchedulingSections({ formData, onFormDataChange, channelId, t
                         disabled={gateMaxConcurrent <= 0}
                         onClick={() => onFormDataChange({ ...formData, queue_size: gateQueueSize > 0 ? gateQueueSize : 5 })}
                         className={cn(
-                            'min-h-11 shrink-0 rounded-lg px-2.5 transition-colors',
+                            'min-h-11 shrink-0 rounded-lg px-2 transition-colors',
                             gateQueuing ? 'bg-background font-medium text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground',
                             gateMaxConcurrent <= 0 && 'cursor-not-allowed opacity-50',
                         )}
@@ -130,7 +130,7 @@ export function useSchedulingSections({ formData, onFormDataChange, channelId, t
                 )}
             </div>
             {gateQueuing && (
-                <div className="grid gap-3 sm:grid-cols-2">
+                <div className="grid grid-cols-4 gap-3 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-4 [&>*]:min-w-0 lg:[&>*]:col-span-6">
                     <div className="space-y-2">
                         <label htmlFor={`${idPrefix}-queue-size`} className="text-sm font-medium text-card-foreground">
                             {t('gateQueueSize')}
@@ -179,8 +179,8 @@ export function useSchedulingSections({ formData, onFormDataChange, channelId, t
     );
     const raceField = (
         <>
-            <div className="space-y-2 sm:col-span-2">
-                <div className="flex items-center justify-between gap-3 rounded-xl border border-border/60 px-3 py-2.5">
+            <div className="space-y-2 md:col-span-8 lg:col-span-12">
+                <div className="flex items-center justify-between gap-3 rounded-xl border border-border/60 px-3 py-2">
                     <div className="min-w-0">
                         <label htmlFor={`${idPrefix}-race-mode`} className="text-sm font-medium text-card-foreground">
                             {t('raceMode')}
@@ -195,7 +195,7 @@ export function useSchedulingSections({ formData, onFormDataChange, channelId, t
                     />
                 </div>
                 {(formData.race_mode ?? false) && (
-                    <div className="grid gap-3 sm:grid-cols-2">
+                    <div className="grid grid-cols-4 gap-3 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-4 [&>*]:min-w-0 lg:[&>*]:col-span-6">
                         <div className="space-y-2">
                             <label htmlFor={`${idPrefix}-race-key-concurrency`} className="text-sm font-medium text-card-foreground">
                                 {t('raceKeyConcurrency')}

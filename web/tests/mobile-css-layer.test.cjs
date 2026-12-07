@@ -109,6 +109,18 @@ function dqLiteral(source, marker) {
 const hasToken = (cls, token) =>
     new RegExp(`(^|\\s)${token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(\\s|$)`).test(cls);
 
+// Every double-quoted class literal in a source, in file order.
+const dqLiterals = (source) => [...source.matchAll(/"([^"\n]*)"/g)].map((match) => match[1]);
+
+// The double-quoted class literal carrying EVERY identifying token. Class order is
+// a formatting detail, so extraction keys on the tokens that identify the element
+// instead of one exact ordered prefix; the caller still asserts the full contract.
+function classLiteralWith(source, tokens, label) {
+    const value = dqLiterals(source).find((cls) => tokens.every((token) => hasToken(cls, token)));
+    assert.ok(value, `source must contain the ${label} class literal (tokens: ${tokens.join(' ')})`);
+    return value;
+}
+
 // ------------------- (a) globals.css mobile hit-area layer -------------------
 test('globals.css: the <40rem 44px hit-area block is nested inside @layer base', () => {
     const layers = blocksOf(css, '@layer base');
@@ -187,29 +199,35 @@ test('globals.css: each 44px selector keeps input exclusions plus a data-compact
 
 // --------------------- (b) Toolbar search slot and shell ---------------------
 test('Toolbar search slot: 44x44 on mobile with h-9 w-9 desktop geometry intact', () => {
-    const slot = dqLiteral(toolbar, 'relative h-9 w-9');
-    assert.ok(hasToken(slot.value, 'h-9'), 'desktop slot height h-9 kept');
-    assert.ok(hasToken(slot.value, 'w-9'), 'desktop slot width w-9 kept');
-    assert.ok(hasToken(slot.value, 'max-sm:h-11'), 'mobile slot must be 44px tall');
-    assert.ok(hasToken(slot.value, 'max-sm:w-11'), 'mobile slot must be 44px wide');
+    // Keyed on the box tokens themselves, so a class reorder cannot shift the match.
+    const slot = classLiteralWith(toolbar, ['relative', 'h-9', 'w-9', 'max-sm:h-11', 'max-sm:w-11'], 'search slot');
+    assert.ok(hasToken(slot, 'h-9'), 'desktop slot height h-9 kept');
+    assert.ok(hasToken(slot, 'w-9'), 'desktop slot width w-9 kept');
+    assert.ok(hasToken(slot, 'max-sm:h-11'), 'mobile slot must be 44px tall');
+    assert.ok(hasToken(slot, 'max-sm:w-11'), 'mobile slot must be 44px wide');
 });
 
 test('Toolbar expanded shell: mobile 44px height, frosted opaque paint, viewport-bound width', () => {
-    const shell = dqLiteral(toolbar, 'absolute right-0 top-0 flex items-center gap-2 h-9').value;
+    // Identified by the placement + paint tokens unique to the expanded shell.
+    const shell = classLiteralWith(toolbar, ['absolute', 'right-0', 'top-0', 'gap-2', 'max-sm:bg-popover/95', 'max-sm:backdrop-blur-md', 'max-sm:z-10'], 'expanded search shell');
 
     // >=640px geometry must stay exactly as before.
     assert.ok(hasToken(shell, 'h-9'), 'desktop shell height h-9 kept');
     assert.ok(hasToken(shell, 'px-3'), 'desktop shell padding kept');
     assert.ok(hasToken(shell, 'rounded-xl'), 'desktop radius kept');
     assert.ok(hasToken(shell, 'border'), 'desktop border kept');
-    assert.match(shell, /^absolute right-0 top-0 flex items-center gap-2 h-9 /, 'desktop shell class order/prefix kept');
+    // Structure instead of one exact ordered prefix: the shell stays an absolutely
+    // positioned, top-right anchored flex row with a 8px gap.
+    for (const token of ['absolute', 'right-0', 'top-0', 'flex', 'items-center', 'gap-2']) {
+        assert.ok(hasToken(shell, token), `expanded shell must keep its ${token} placement/structure`);
+    }
 
     // Mobile shell: 44px tall, opaque + frosted, above content, never wider than
     // the viewport.
     assert.match(shell, /max-sm:h-11/, 'mobile shell must be 44px tall');
     assert.match(shell, /max-sm:bg-popover(?:\/\d{2,3})?(?=\s|$)/, 'mobile shell needs an opaque background paint');
     assert.match(shell, /max-sm:backdrop-blur-(?:sm|md|lg|xl)/, 'mobile shell needs a frosted backdrop');
-    assert.match(shell, /max-sm:shadow-(?:sm|md|lg|xl)(?=\s|$)/, 'mobile shell needs separation from the content');
+    assert.ok(hasToken(shell, 'max-sm:shadow-sm'), 'mobile shell must keep the 8pt shadow-sm separation');
     assert.match(shell, /max-sm:z-\d+(?=\s|$)/, 'mobile shell needs explicit stacking');
     assert.match(
         shell,
@@ -246,12 +264,12 @@ test('Toolbar search close: centered real 44px mobile target, reset behavior unt
     assert.match(tag, /setSearchTerm\(toolbarItem, ''\)/, 'close must still clear the search term');
     assert.doesNotMatch(tag, /data-compact/, 'the close control must stay a real target, not opt out');
 
-    const cls = dqLiteral(tag, 'rounded shrink-0 text-muted-foreground').value;
+    const cls = classLiteralWith(tag, ['rounded', 'shrink-0', 'text-muted-foreground', 'max-sm:size-11'], 'search close button');
     assert.match(cls, /max-sm:inline-flex/, 'mobile close must center its icon in a box');
     assert.match(cls, /max-sm:items-center/);
     assert.match(cls, /max-sm:justify-center/);
     assert.match(cls, /max-sm:size-11(?=\s|$)/, 'mobile close target must be 44x44 (size-11)');
-    assert.ok(hasToken(cls, 'p-0.5'), 'desktop close padding untouched');
+    assert.ok(hasToken(cls, 'p-1'), 'desktop close padding p-1 (4px) kept');
 });
 
 // ------------------------ (c) Dialog close button ----------------------------
@@ -344,8 +362,20 @@ test('key-drawer: the protocol toggles use an equal-width two-column grid', () =
     const drawer = read('src/components/modules/key/components/key-drawer.tsx');
     const wrapper = drawer.match(/<div className="([^"]+)">\s*\{KEY_FAMILIES\.map\(/);
     assert.ok(wrapper, 'protocol toggles must have their own container');
-    for (const token of ['grid', 'grid-cols-2', 'gap-2']) {
-        assert.ok(hasToken(wrapper[1], token), `protocol container must keep ${token}`);
+    assert.ok(hasToken(wrapper[1], 'grid'), 'protocol container must stay a grid');
+    assert.ok(hasToken(wrapper[1], 'gap-2'), 'protocol container must keep gap-2');
+    // Two columns of full-width chips, or a four-column grid whose chips span two:
+    // both render an even two-up layout, so either structure satisfies the contract.
+    const twoUp = hasToken(wrapper[1], 'grid-cols-2');
+    const fourUp = hasToken(wrapper[1], 'grid-cols-4');
+    assert.ok(twoUp || fourUp, 'protocol container must keep an even column grid (grid-cols-2 or grid-cols-4)');
+    if (fourUp) {
+        const families = drawer.slice(drawer.indexOf('{KEY_FAMILIES.map('));
+        const chips = [...families.matchAll(/className=\{cn\(chip, '([^']+)'/g)].map((match) => match[1]);
+        assert.ok(chips.length > 0, 'protocol chips must live inside the family grid');
+        for (const cls of chips) {
+            assert.ok(hasToken(cls, 'col-span-2'), `grid-cols-4 protocol chips must span two columns, got "${cls}"`);
+        }
     }
     assert.ok(!hasToken(wrapper[1], 'flex') && !hasToken(wrapper[1], 'flex-wrap'), 'protocols must not fall back to uneven flex rows');
 });

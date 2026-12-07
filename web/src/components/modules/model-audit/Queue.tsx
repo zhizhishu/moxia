@@ -120,7 +120,7 @@ export function ModelAuditQueue({
                         value={query}
                         onChange={(e) => setQuery(e.target.value)}
                         placeholder="搜模型或渠道"
-                        className="h-8 min-w-[140px] flex-1 rounded-lg border border-border bg-background px-2.5 text-xs sm:ml-auto sm:flex-none"
+                        className="h-8 min-w-[140px] flex-1 rounded-lg border border-border bg-background px-2 text-xs sm:ml-auto sm:flex-none"
                     />
                 </div>
                 <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
@@ -137,7 +137,8 @@ export function ModelAuditQueue({
                     <Button
                         variant="ghost"
                         size="sm"
-                        className="h-7 rounded-lg text-[11px]"
+                        data-compact="true"
+                        className="h-7 rounded-lg text-[11px] max-sm:min-h-0 max-sm:min-w-0"
                         disabled={checkedVisible.length === 0 || busy}
                         onClick={() => setConfirm('batch')}
                     >
@@ -147,7 +148,8 @@ export function ModelAuditQueue({
                     <Button
                         variant="ghost"
                         size="sm"
-                        className="ml-auto h-7 rounded-lg text-[11px] text-muted-foreground hover:text-destructive"
+                        data-compact="true"
+                        className="ml-auto h-7 rounded-lg text-[11px] text-muted-foreground hover:text-destructive max-sm:min-h-0 max-sm:min-w-0"
                         disabled={busy || all.every((job) => jobIsActive(job))}
                         onClick={() => setConfirm('clear')}
                     >
@@ -161,10 +163,10 @@ export function ModelAuditQueue({
                                 ? `确定删掉选中的 ${checkedVisible.length} 条记录？报告会一起删掉，找不回来。`
                                 : '确定清空所有已完成的检测记录？报告会一起删掉，找不回来；进行中、排队中的不受影响。'}
                         </span>
-                        <Button size="sm" variant="destructive" className="h-7 rounded-lg text-[11px]" onClick={confirm === 'batch' ? runBatchDelete : runClear}>
+                        <Button size="sm" variant="destructive" data-compact="true" className="h-7 rounded-lg text-[11px] max-sm:min-h-0 max-sm:min-w-0" onClick={confirm === 'batch' ? runBatchDelete : runClear}>
                             {confirm === 'batch' ? '确定删除' : '确定清空'}
                         </Button>
-                        <Button size="sm" variant="ghost" className="h-7 rounded-lg text-[11px]" onClick={() => setConfirm(null)}>
+                        <Button size="sm" variant="ghost" data-compact="true" className="h-7 rounded-lg text-[11px] max-sm:min-h-0 max-sm:min-w-0" onClick={() => setConfirm(null)}>
                             算了
                         </Button>
                     </div>

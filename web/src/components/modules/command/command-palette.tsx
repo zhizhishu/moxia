@@ -19,25 +19,47 @@ type CommandEntry = {
     label: string;
     keywords: string;
     icon?: React.ReactNode;
+    /** Page entries carry their route id so the palette row is addressable/testable by route. */
+    routeId?: string;
     onSelect: () => void;
 };
 
-/** Magnifier button for the top bar; opens the global command palette. */
-export function CommandSearchButton() {
+/** Magnifier button for the top bar; opens the global command palette.
+ *  All three props are additive and optional so every existing caller stays byte-identical
+ *  (icon-only, no callback):
+ *  - label: renders a visible label so the button can act as a full-width row (mobile drawer);
+ *  - onOpen: fires *before* the palette opens, so the drawer can start its close + focus handoff;
+ *  - className: lets a caller restyle the shell without touching the base behaviour. */
+export function CommandSearchButton({
+    className,
+    label,
+    onOpen,
+}: {
+    className?: string;
+    label?: string;
+    onOpen?: () => void;
+} = {}) {
     const setOpen = useCommandStore((s) => s.setOpen);
     return (
         <button
             type="button"
-            aria-label="快速跳转"
+            aria-label={label ?? '快速跳转'}
             title="快速跳转到页面或渠道（Ctrl/⌘ + K）"
-            onClick={() => setOpen(true)}
+            onClick={() => {
+                onOpen?.();
+                setOpen(true);
+            }}
             className={buttonVariants({
                 variant: 'ghost',
                 size: 'icon',
-                className: 'rounded-xl transition-none hover:bg-transparent text-muted-foreground hover:text-foreground',
+                className: cn(
+                    'rounded-xl transition-none hover:bg-transparent text-muted-foreground hover:text-foreground',
+                    className
+                ),
             })}
         >
-            <Compass className="size-4 transition-colors duration-300" />
+            <Compass className="size-4 shrink-0 transition-colors duration-300" />
+            {label ? <span className="min-w-0 truncate text-left">{label}</span> : null}
         </button>
     );
 }
@@ -105,6 +127,7 @@ export function CommandPalette() {
                 label: t(route.id),
                 keywords: `${route.id} ${route.label} ${t(route.id)} ${routeAliases.join(' ')}`,
                 icon: <Icon className="size-4" />,
+                routeId: route.id,
                 onSelect: () => goPage(route.id as NavItem),
             };
         });
@@ -178,10 +201,10 @@ export function CommandPalette() {
     return (
         <DialogPrimitive.Root open={open} onOpenChange={setOpen}>
             <DialogPrimitive.Portal>
-                <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0" />
+                <DialogPrimitive.Overlay className="fixed inset-0 z-[var(--z-dialog)] bg-black/40 backdrop-blur-sm data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0" />
                 <DialogPrimitive.Content
                     onOpenAutoFocus={(event) => event.preventDefault()}
-                    className="fixed left-1/2 top-[8dvh] z-50 flex max-h-[85dvh] w-[calc(100vw-1.5rem)] max-w-xl sm:top-[12vh] sm:max-h-[70vh] -translate-x-1/2 flex-col overflow-hidden rounded-2xl border border-border/60 bg-popover text-popover-foreground shadow-2xl data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95"
+                    className="fixed left-1/2 top-[8dvh] z-[var(--z-dialog)] flex max-h-[85dvh] w-[calc(100vw-1.5rem)] max-w-xl sm:top-[12vh] sm:max-h-[70vh] -translate-x-1/2 flex-col overflow-hidden rounded-2xl border border-border/60 bg-popover text-popover-foreground shadow-2xl data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95"
                 >
                     <DialogPrimitive.Title className="sr-only">全局搜索</DialogPrimitive.Title>
                     <DialogPrimitive.Description className="sr-only">搜索并跳转到页面或渠道</DialogPrimitive.Description>
@@ -218,10 +241,11 @@ export function CommandPalette() {
                                         <button
                                             type="button"
                                             data-index={index}
+                                            data-route-id={entry.routeId}
                                             onMouseMove={() => setHighlight(index)}
                                             onClick={() => entry.onSelect()}
                                             className={cn(
-                                                'flex w-full min-w-0 items-center gap-2.5 rounded-xl px-3 py-3 text-left text-sm transition-colors sm:py-2.5',
+                                                'flex w-full min-w-0 items-center gap-2 rounded-xl px-3 py-3 text-left text-sm transition-colors',
                                                 isActive ? 'bg-accent text-accent-foreground' : 'text-foreground'
                                             )}
                                         >

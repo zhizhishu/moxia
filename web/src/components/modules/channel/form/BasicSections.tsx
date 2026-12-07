@@ -110,7 +110,7 @@ export function renderBasicSections({ formData, onFormDataChange, t, idPrefix }:
                     <label className="text-sm font-medium text-card-foreground">
                         {t('baseUrls')} {formData.base_urls.length > 0 ? `(${formData.base_urls.length})` : ''}
                     </label>
-                    <Button type="button" variant="ghost" size="sm" onClick={handleAddBaseUrl} className="h-6 px-2 text-xs text-muted-foreground/70 hover:text-muted-foreground hover:bg-transparent">
+                    <Button type="button" variant="ghost" size="sm" data-compact="true" onClick={handleAddBaseUrl} className="h-6 px-2 text-xs text-muted-foreground/70 hover:text-muted-foreground hover:bg-transparent max-sm:min-h-0 max-sm:min-w-0">
                         <Plus className="h-3 w-3 mr-1" />
                         {t('add')}
                     </Button>
@@ -134,7 +134,8 @@ export function renderBasicSections({ formData, onFormDataChange, t, idPrefix }:
                             <Button
                                 type="button" variant="ghost" size="sm" onClick={() => handleRemoveBaseUrl(idx)}
                                 disabled={(formData.base_urls ?? []).length <= 1}
-                                className="h-8 w-8 p-0 rounded-xl text-muted-foreground hover:text-destructive disabled:opacity-40 hover:bg-transparent"
+                                data-compact="true"
+                                className="h-8 w-8 p-0 rounded-xl text-muted-foreground hover:text-destructive disabled:opacity-40 hover:bg-transparent max-sm:min-h-0 max-sm:min-w-0"
                                 title="Remove"
                             >
                                 <X className="h-4 w-4" />

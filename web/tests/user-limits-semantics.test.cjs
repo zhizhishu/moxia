@@ -81,6 +81,17 @@ function harness({ tag = 'en', data = status(), user = { id: 9, role: 'user' }, 
     const slots = [];
     let cursor = 0;
     const jsx = (type, props) => (typeof type === 'function' ? type(props) : { type, props });
+    // The button / input / label className contracts live in production source
+    // (ui-bits.tsx: `input` carries the max-md:min-h-11 44px rule). Load the real
+    // module instead of hand-copying the strings — a stub without `input` leaves
+    // <input className={undefined}> and makes the 44px assertion fail on the stub.
+    const uiBits = load('src/components/modules/user/components/ui-bits.tsx', {
+        'react/jsx-runtime': { jsx, jsxs: jsx },
+        'next-intl': { useTranslations: () => (key) => key },
+        'lucide-react': { Check: 'Check', CircleHelp: 'CircleHelp', Minus: 'Minus' },
+        '@/components/ui/popover': { Popover: 'Popover', PopoverTrigger: 'PopoverTrigger', PopoverContent: 'PopoverContent' },
+        '@/lib/utils': { cn: (...parts) => parts.flat().filter(Boolean).join(' ') },
+    });
     const mod = load('src/components/modules/user/components/user-limits.tsx', {
         react: {
             useState(initial) {
@@ -114,9 +125,9 @@ function harness({ tag = 'en', data = status(), user = { id: 9, role: 'user' }, 
             },
         },
         '../lib/balance-preview': { formatUSD: rawUSD },
-        './ui-bits': { btnPrimary: 'btn-primary', label: 'label' },
+        './ui-bits': uiBits,
     });
-    const h = { notes, writes, mod };
+    const h = { notes, writes, mod, uiBits };
     // Admin editor path (exported UserLimitsPanel).
     h.admin = () => { cursor = 0; return mod.UserLimitsPanel({ userID: policy.user_id }); };
     // Ordinary user card (exported CurrentUserLimits).
@@ -163,14 +174,22 @@ test('admin cost-limit heading appears exactly once and mobile targets are 44px'
     const headings = find(tree, (n) => text(n) === 'A cost limit is an admission threshold, not a hard cap');
     assert.equal(headings.length, 1, 'the disclaimer heading is not duplicated in the editor');
     const summary = find(tree, (n) => n.type === 'summary')[0];
-    assert.match(summary.props.className, /max-sm:min-h-11/);
-    assert.match(summary.props.className, /max-sm:min-w-11/);
-    assert.match(h.input(1).props.className, /max-sm:min-h-11/);
+    // 44px 移动端热区：断点从 max-sm 升到 max-md（<md 都算手机/竖屏平板），
+    // 断言跟着放宽断点、但仍是 min-h-11 / min-w-11 这个 44px 下限，不放水。
+    const MOBILE_H = /max-(?:sm|md):min-h-11/;
+    const MOBILE_W = /max-(?:sm|md):min-w-11/;
+    // Guard: the harness must wire the real ui-bits export, not a partial stub —
+    // a missing `input` class used to make the next assertion pass on `undefined`.
+    assert.equal(typeof h.uiBits.input, 'string', 'harness must load the real ui-bits input class name');
+    assert.match(h.uiBits.input, MOBILE_H, 'ui-bits input owns the 44px mobile rule');
+    assert.match(summary.props.className, MOBILE_H);
+    assert.match(summary.props.className, MOBILE_W);
+    assert.match(h.input(1).props.className, MOBILE_H);
     const textarea = find(tree, (n) => n.type === 'textarea')[0];
-    assert.match(textarea.props.className, /max-sm:min-h-11/);
+    assert.match(textarea.props.className, MOBILE_H);
     const saveButton = find(tree, (n) => n.type === 'button' && text(n).includes('Save period limits'))[0];
-    assert.match(saveButton.props.className, /max-sm:min-h-11/);
-    assert.match(saveButton.props.className, /max-sm:min-w-11/);
+    assert.match(saveButton.props.className, MOBILE_H);
+    assert.match(saveButton.props.className, MOBILE_W);
 });
 
 test('disabled policy tells the truth: saved, not enforced, usage kept', () => {

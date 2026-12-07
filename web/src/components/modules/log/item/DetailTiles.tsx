@@ -11,7 +11,7 @@ import type { CardTranslations, LogPresentation } from './presentation';
 function DetailTile({ icon, label, children }: { icon: ReactNode; label: ReactNode; children: ReactNode }) {
     return (
         <div className="min-w-0 rounded-xl border border-border/70 bg-muted/30 px-3 py-2">
-            <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">{icon}{label}</div>
+            <div className="flex items-center gap-2 text-[11px] text-muted-foreground">{icon}{label}</div>
             <div className="mt-1 min-w-0">{children}</div>
         </div>
     );
@@ -58,7 +58,7 @@ export function DetailTiles({ log, p, sensitiveVisible, t }: { log: RelayLog; p:
             )}
             {log.request_ip && (
                 <DetailTile icon={<MapPin className="size-3.5" />} label={t('requestIP')}>
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-2">
                         <MonoSafeText mode="wrap" value={log.request_ip} className="block text-xs text-foreground" />
                         <Badge variant="outline" className="shrink-0 border-border/60 px-1 py-0 text-[10px] text-muted-foreground">{ipFamilyLabel(log.request_ip)}</Badge>
                     </div>

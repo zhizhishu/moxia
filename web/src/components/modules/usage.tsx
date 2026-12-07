@@ -2,7 +2,7 @@
 
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { useTranslations } from 'next-intl';
-import { ArrowLeftRight, ChevronDown, ChevronRight, Download, RefreshCw } from 'lucide-react';
+import { ArrowLeftRight, ChevronDown, ChevronRight, Download, RefreshCw, SlidersHorizontal } from 'lucide-react';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { PageWrapper } from '@/components/common/PageWrapper';
 import { Button } from '@/components/ui/button';
@@ -14,7 +14,7 @@ import { downloadUsageReport, useUsageReport, useUsageReportKeys, type UsageRepo
 import { cacheRateBase, fromLog, type LogUsage } from '@/components/modules/dashboard/model';
 import { CostBar, OTHERS_COLOR, Panel, Segmented, SLICE_COLORS } from '@/components/modules/dashboard/parts';
 
-const card = 'min-w-0 rounded-3xl border border-card-border bg-card text-card-foreground custom-shadow';
+const card = 'min-w-0 rounded-3xl border border-border bg-card text-card-foreground shadow-sm';
 const numberFormat = new Intl.NumberFormat('en', { maximumFractionDigits: 2 });
 const compactFormat = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 2 });
 // 后端字段缺失 / null / NaN / 数字字符串时不能写 0 或 "NaN"：格式化入口统一显式 “—”。
@@ -62,19 +62,20 @@ export function usageCostChart(daily: UsageReport['daily']) {
 
 function Filter({ label, value, options, onChange, className = '' }: { label: string; value: string; options: [string, string][]; onChange: (value: string) => void; className?: string }) {
     return <Select value={value} onValueChange={onChange}>
-        <SelectTrigger className={`${className} w-full rounded-xl sm:w-fit sm:max-w-52`} aria-label={label}><SelectValue /></SelectTrigger>
+        <SelectTrigger className={`${className} w-full min-w-0 rounded-xl`} aria-label={label}><SelectValue /></SelectTrigger>
         <SelectContent>{options.map(([id, name]) => <SelectItem key={id} value={id}>{name}</SelectItem>)}</SelectContent>
     </Select>;
 }
 
-function UsageCells({ usage, total }: { usage?: LogUsage | null; total: unknown }) {
+function UsageCells({ usage, total, compact }: { usage?: LogUsage | null; total: unknown; compact?: boolean }) {
     // 行数据可能缺 usage：整列显示 “—”，不要因为一行脏数据把表格抛崩。
     const u = usage ?? ({} as LogUsage);
     // 占比需要分母和分子都是真数字：任何一边不合法就是 “—”，不能写成 0.0%。
     const share = finite(total) && total > 0 && finite(u.total_cost) ? u.total_cost / total : null;
+    const cell = `text-right tabular-nums${compact ? ' py-1' : ''}`;
     return <>
-        {[requestCount(u.request_success, u.request_failed), number(u.input_token), number(u.output_token), number(u.cache_hit_token), number(u.cache_write_token), usageCacheRate(u), money(u.total_cost)].map((value, i) => <TableCell key={i} className="text-right tabular-nums">{value}</TableCell>)}
-        <TableCell className="w-24 text-right tabular-nums">{share === null ? '—' : `${(share * 100).toFixed(1)}%`}<CostBar ratio={share ?? 0} /></TableCell>
+        {[requestCount(u.request_success, u.request_failed), number(u.input_token), number(u.output_token), number(u.cache_hit_token), number(u.cache_write_token), usageCacheRate(u), money(u.total_cost)].map((value, i) => <TableCell key={i} className={cell}>{value}</TableCell>)}
+        <TableCell className={`w-24 ${cell}`}>{share === null ? '—' : `${(share * 100).toFixed(1)}%`}<CostBar ratio={share ?? 0} /></TableCell>
     </>;
 }
 
@@ -90,6 +91,8 @@ function UsagePage({ admin }: { admin: boolean }) {
     const [query, setQuery] = useState<UsageReportQuery>({ range: '7d', group: 'model' });
     const [modelDraft, setModelDraft] = useState('');
     const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+    // 手机：次级筛选（用户 / Key / 模型 / 导出）默认收起，md+ 由 CSS 直接展开。
+    const [moreOpen, setMoreOpen] = useState(false);
     const [exporting, setExporting] = useState(false);
     const [exportError, setExportError] = useState(false);
     const report = useUsageReport(query);
@@ -124,41 +127,57 @@ function UsagePage({ admin }: { admin: boolean }) {
     };
     const truncated = data && data.oldest_log_time > 0 && data.oldest_log_date && data.start < data.oldest_log_date;
     const headers = ['name', 'requests', 'input', 'output', 'cacheHit', 'cacheWrite', 'hitRate', 'cost', 'costShare'];
-    return <PageWrapper className="h-full min-h-0 overflow-y-auto overscroll-contain space-y-3 pb-24 md:space-y-4 md:pb-4 rounded-t-3xl">
-        <div className="flex items-center justify-between gap-2 px-1 text-sm text-muted-foreground">
-            <p>{t('subtitle')}</p>
-            <Button size="sm" variant="ghost" disabled={incomplete || updating || report.isFetching} onClick={() => void report.refetch()}>
+    return <PageWrapper className="h-full min-h-0 overflow-y-auto overscroll-contain space-y-3 pb-[calc(var(--mobile-nav-height)+1rem)] md:space-y-4 md:pb-4 rounded-t-3xl">
+        <div className="flex min-w-0 items-center justify-between gap-2 px-1 text-xs text-muted-foreground sm:text-sm">
+            <p className="hidden min-w-0 truncate sm:block">{t('subtitle')}</p>
+            <Button size="sm" variant="ghost" data-compact="true" className="ml-auto shrink-0 max-sm:min-h-0 max-sm:min-w-0" disabled={incomplete || updating || report.isFetching} onClick={() => void report.refetch()}>
                 <RefreshCw className={`size-4 ${report.isFetching ? 'motion-safe:animate-spin' : ''}`} />{t('refresh')}
             </Button>
         </div>
-        <div className={`${card} grid grid-cols-2 items-center gap-2 p-3 sm:flex sm:flex-wrap`}>
-            <Segmented size="sm" className="col-span-2 justify-self-start max-sm:flex-wrap" ariaLabel={t('period')} value={query.range} onChange={range => patch({ range })} options={(['today', '7d', '30d', 'custom'] as const).map(value => ({ value, label: t(value) }))} />
+        {/* 手机：时间 / 维度各占满 4 格、单行横向滚动不折行；次级筛选默认收起，md+ 始终展开。 */}
+        <div className={`${card} grid grid-cols-4 items-center gap-2 p-2 md:grid-cols-8 md:p-3 lg:grid-cols-12`}>
+            <Segmented size="sm" className="col-span-4 max-w-full justify-self-start overflow-x-auto md:col-span-4 lg:col-span-3" ariaLabel={t('period')} value={query.range} onChange={range => patch({ range })} options={(['today', '7d', '30d', 'custom'] as const).map(value => ({ value, label: t(value) }))} />
             {query.range === 'custom' && <>
-                <Input type="date" className="rounded-xl sm:w-40" aria-label={t('from')} value={query.start ?? ''} max={query.end || undefined} onChange={e => patch({ start: e.target.value })} />
-                <Input type="date" className="rounded-xl sm:w-40" aria-label={t('to')} value={query.end ?? ''} min={query.start || undefined} onChange={e => patch({ end: e.target.value })} />
+                <Input type="date" className="col-span-2 min-w-0 rounded-xl md:col-span-2 lg:col-span-2" aria-label={t('from')} value={query.start ?? ''} max={query.end || undefined} onChange={e => patch({ start: e.target.value })} />
+                <Input type="date" className="col-span-2 min-w-0 rounded-xl md:col-span-2 lg:col-span-2" aria-label={t('to')} value={query.end ?? ''} min={query.start || undefined} onChange={e => patch({ end: e.target.value })} />
             </>}
-            <Segmented size="sm" className="col-span-2 justify-self-start max-sm:flex-wrap" ariaLabel={t('groupBy')} value={query.group} onChange={group => patch({ group })} options={(['model', 'user', 'apikey', 'day'] as const).map(value => ({ value, label: t(value === 'apikey' ? 'key' : value) }))} />
-            {admin && <Filter label={t('user')} value={String(query.user_id ?? 'all')} onChange={v => patch({ user_id: v === 'all' ? undefined : Number(v), api_key_id: undefined })} options={[[ 'all', t('allUsers')], ...(users.data ?? []).map(u => [String(u.id), u.username] as [string, string])]} />}
-            <Filter label={t('key')} value={String(query.api_key_id ?? 'all')} onChange={v => patch({ api_key_id: v === 'all' ? undefined : Number(v) })} options={[[ 'all', t('allKeys')], ...availableKeys.map(k => [String(k.id), k.name] as [string, string])]} className={!admin ? 'col-span-2' : ''} />
-            <Input className="rounded-xl sm:w-44" aria-label={t('model')} placeholder={t('modelFilter')} value={modelDraft} onChange={e => { setModelDraft(e.target.value); setExportError(false); }} />
-            <Button variant="outline" className="ml-auto rounded-xl" disabled={!canExport} onClick={exportCSV}><Download className="size-4" />{t(exporting ? 'exporting' : 'export')}</Button>
+            <Segmented size="sm" className="col-span-4 max-w-full justify-self-start overflow-x-auto md:col-span-4 lg:col-span-3" ariaLabel={t('groupBy')} value={query.group} onChange={group => patch({ group })} options={(['model', 'user', 'apikey', 'day'] as const).map(value => ({ value, label: t(value === 'apikey' ? 'key' : value) }))} />
+            {/* 手机折叠头：图标 + 现有文案（不新增 locale），md+ 隐掉，桌面筛选项始终全部展开。 */}
+            <button
+                type="button"
+                data-compact="true"
+                aria-expanded={moreOpen}
+                aria-controls="usage-more-filters"
+                onClick={() => setMoreOpen((v) => !v)}
+                className="col-span-4 inline-flex min-h-8 items-center justify-center gap-1 rounded-xl border border-border bg-muted/40 px-2 text-xs text-muted-foreground md:hidden"
+            >
+                <SlidersHorizontal className="size-3.5" />{t('modelFilter')}
+                <ChevronDown className={`size-3.5 transition-transform ${moreOpen ? 'rotate-180' : ''}`} />
+            </button>
+            <div id="usage-more-filters" className={`${moreOpen ? 'grid' : 'hidden'} col-span-4 min-w-0 grid-cols-4 items-center gap-2 md:col-span-8 md:grid md:grid-cols-8 lg:col-span-6 lg:grid-cols-12 [&>*]:min-w-0`}>
+                {admin && <Filter className="col-span-2 lg:col-span-3" label={t('user')} value={String(query.user_id ?? 'all')} onChange={v => patch({ user_id: v === 'all' ? undefined : Number(v), api_key_id: undefined })} options={[[ 'all', t('allUsers')], ...(users.data ?? []).map(u => [String(u.id), u.username] as [string, string])]} />}
+                <Filter label={t('key')} value={String(query.api_key_id ?? 'all')} onChange={v => patch({ api_key_id: v === 'all' ? undefined : Number(v) })} options={[[ 'all', t('allKeys')], ...availableKeys.map(k => [String(k.id), k.name] as [string, string])]} className={admin ? 'col-span-2 lg:col-span-3' : 'col-span-4 lg:col-span-6'} />
+                <Input className="col-span-2 min-w-0 rounded-xl lg:col-span-3" aria-label={t('model')} placeholder={t('modelFilter')} value={modelDraft} onChange={e => { setModelDraft(e.target.value); setExportError(false); }} />
+                <Button variant="outline" className="col-span-2 min-w-0 rounded-xl lg:col-span-3" disabled={!canExport} onClick={exportCSV}><Download className="size-4" />{t(exporting ? 'exporting' : 'export')}</Button>
+            </div>
         </div>
-        {(report.isError || exportError) && <div role="alert" className="flex items-center justify-between rounded-2xl border border-destructive/40 p-4 text-sm text-destructive">
-            {t(exportError ? 'exportError' : 'loadError')}<Button variant="outline" size="sm" disabled={exportError && !canExport} onClick={exportError ? exportCSV : () => void report.refetch()}>{t('retry')}</Button>
+        {(report.isError || exportError) && <div role="alert" className="flex items-center justify-between gap-2 rounded-2xl border border-destructive/40 p-3 text-sm text-destructive sm:p-4">
+            {t(exportError ? 'exportError' : 'loadError')}<Button variant="outline" size="sm" data-compact="true" className="max-sm:min-h-0 max-sm:min-w-0" disabled={exportError && !canExport} onClick={exportError ? exportCSV : () => void report.refetch()}>{t('retry')}</Button>
         </div>}
-        {incomplete && <p className="text-sm text-muted-foreground">{t('chooseDates')}</p>}
+        {incomplete && <p className="px-1 text-xs text-muted-foreground sm:text-sm">{t('chooseDates')}</p>}
         {report.isLoading && !data && <div role="status" className="space-y-3"><span className="sr-only">{t('loading')}</span>
-            <div aria-hidden="true" className="grid grid-cols-2 gap-3 lg:grid-cols-6">{headers.slice(0, 6).map(k => <div key={k} className={`${card} h-24 motion-safe:animate-pulse bg-muted`} />)}</div>
+            <div aria-hidden="true" className="grid grid-cols-2 gap-2 md:grid-cols-3 md:gap-3 lg:grid-cols-6">{headers.slice(0, 6).map(k => <div key={k} className={`${card} h-24 motion-safe:animate-pulse bg-muted`} />)}</div>
         </div>}
-        {updating && data && <p role="status" className="text-xs text-muted-foreground">{t('updating')}</p>}
+        {updating && data && <p role="status" className="px-1 text-xs text-muted-foreground">{t('updating')}</p>}
         {data && !incomplete && <div aria-busy={updating} className={`space-y-4 transition-opacity ${updating ? 'opacity-60' : ''}`}>
-            {truncated && <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm font-medium text-amber-800 dark:text-amber-300">{t('retainedFrom', { date: data.oldest_log_date! })}</p>}
-            <div className="grid grid-cols-2 gap-3 lg:grid-cols-6">{[
+            {truncated && <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs font-medium text-amber-800 sm:text-sm dark:text-amber-300">{t('retainedFrom', { date: data.oldest_log_date! })}</p>}
+            {/* 例外：KPI 卡手机 2 列 / 平板 3 列 / 桌面 6 列；手机只留数字，副标题 sm+ 才出现。 */}
+            <div className="grid min-w-0 grid-cols-2 gap-2 md:grid-cols-3 md:gap-3 lg:grid-cols-6">{[
                 ['requests', requestCount(summary?.request_success, summary?.request_failed), t('successFailedCount', { success: number(summary?.request_success), failed: number(summary?.request_failed) })],
                 ['input', number(summary?.input_token), t('tokens')], ['output', number(summary?.output_token), t('tokens')],
                 ['cacheHit', number(summary?.cache_hit_token), t('tokens')], ['hitRate', summary ? usageCacheRate(summary) : '—', t('cacheNote')], ['cost', money(summary?.total_cost, 2), 'USD'],
-            ].map(([label, value, sub]) => <div key={label} className={`${card} p-4`}><p className="text-xs text-muted-foreground">{t(label)}</p><p className="my-2 text-2xl font-semibold tabular-nums">{value}</p><p className="text-xs text-muted-foreground">{sub}</p></div>)}</div>
-            <Panel title={t('dailyCost')} right={<span className="text-xs text-muted-foreground">{data.start} — {data.end} · USD</span>}>
+            ].map(([label, value, sub]) => <div key={label} className={`${card} p-2 sm:p-4`}><p className="text-xs text-muted-foreground">{t(label)}</p><p className="my-1 text-lg font-semibold tabular-nums sm:my-2 sm:text-2xl">{value}</p><p className="hidden text-xs text-muted-foreground sm:block">{sub}</p></div>)}</div>
+            <Panel title={t('dailyCost')} right={<span className="min-w-0 truncate text-right text-xs text-muted-foreground" title={`${data.start} — ${data.end} · USD`}>{data.start} — {data.end} · USD</span>}>
                 <div className="h-44"><ResponsiveContainer width="100%" height="100%"><BarChart data={chart} maxBarSize={22}>
                     <CartesianGrid vertical={false} stroke="var(--border)" /><XAxis dataKey="date" axisLine={false} tickLine={false} tick={{ fontSize: 11 }} />
                     <YAxis axisLine={false} tickLine={false} tick={{ fontSize: 11 }} tickFormatter={v => money(v)} /><Tooltip formatter={v => money(v)} />
@@ -176,9 +195,9 @@ function UsagePage({ admin }: { admin: boolean }) {
                         const open = expandable && (expanded[row.id] ?? (rows.length <= 2 && index === 0));
                         // name 可能是 null / 数字 / 手改字符串：不是非空字符串就不拿它去 trim 或渲染。
                         const name = typeof row.name !== 'string' || !row.name.trim() || ((data.group === 'user' || data.group === 'apikey') && row.id === '0') ? t('unknownGroup') : row.name;
-                        return <Fragment key={row.id}><TableRow><TableCell>{expandable ? <button type="button" disabled={updating} aria-expanded={open} className="flex items-center gap-2 font-medium" onClick={() => setExpanded(curr => ({ ...curr, [row.id]: !open }))}>{open ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}{name}</button> : <span className="font-medium">{name}</span>}</TableCell>
+                        return <Fragment key={row.id}><TableRow><TableCell>{expandable ? <button type="button" data-compact="true" disabled={updating} aria-expanded={open} className="flex items-center gap-2 font-medium" onClick={() => setExpanded(curr => ({ ...curr, [row.id]: !open }))}>{open ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}{name}</button> : <span className="font-medium">{name}</span>}</TableCell>
                             <UsageCells usage={row.usage} total={summary?.total_cost} /></TableRow>
-                            {open && models.map(m => <TableRow key={m.id} className="bg-muted/30 text-xs text-muted-foreground"><TableCell className="pl-8">↳ {textOf(m.name)}</TableCell><UsageCells usage={m.usage} total={summary?.total_cost} /></TableRow>)}
+                            {open && models.map(m => <TableRow key={m.id} className="bg-muted/30 text-xs text-muted-foreground"><TableCell className="py-1 pl-8">↳ {textOf(m.name)}</TableCell><UsageCells usage={m.usage} total={summary?.total_cost} compact /></TableRow>)}
                         </Fragment>;
                     })}</TableBody></Table>
                 </div>

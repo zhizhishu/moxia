@@ -7,7 +7,7 @@ import { useLogDetailNavigation } from './use-log-detail-navigation';
 import { LogCard } from './Item';
 // 详情快照的纯逻辑（同 id 不覆盖、关闭保留、换条才换），node 测试直接跑真模块。
 import { nextDetailSnapshot } from '@/lib/log-live-buffer';
-import { Loader2, RotateCcw, ScrollText } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Loader2, RotateCcw, ScrollText } from 'lucide-react';
 import type { DateRange } from 'react-day-picker';
 import { Button } from '@/components/ui/button';
 import { toast } from '@/components/common/Toast';
@@ -15,7 +15,7 @@ import { providerFilters, dateRangeShortcuts, DATE_RANGE_MAX_DAYS, localDateInpu
 
 import type { useLogPageState } from './use-log-page-state';
 export function useLogPageControls(state: ReturnType<typeof useLogPageState>) {
-    const { t, todayLabel, defaultRange, listScrollerRef, setDetailSnapshot, setDetailDialogOpen, listShellRef, freshLogIDs, logPanel, selectedUserID, setSelectedUserID, setSelectedAPIKeyID, selectedEndpoint, setSelectedEndpoint, selectedProvider, setSelectedProvider, selectedModel, setSelectedModel, startDate, setStartDate, endDate, setEndDate, severityFilter, setSeverityFilter, mismatchFilter, setMismatchFilter, searchKeyword, setSearchKeyword, deferredSearch, setCurrentPage, users, exportLogs, setExportBytes, exportAbortRef, selectedAPIKey, effectiveSelectedAPIKeyID, startTime, endTime, mismatchParam, severityCounts, countsError, refreshCounts, logs, hasMore, isLoading, isLoadingMore, isQueryError, loadMore, freezeLiveInsert, resumeLiveInsert, logsRef } = state;
+    const { t, todayLabel, defaultRange, listScrollerRef, setDetailSnapshot, setDetailDialogOpen, listShellRef, freshLogIDs, logPanel, selectedUserID, setSelectedUserID, setSelectedAPIKeyID, selectedEndpoint, setSelectedEndpoint, selectedProvider, setSelectedProvider, selectedModel, setSelectedModel, startDate, setStartDate, endDate, setEndDate, severityFilter, setSeverityFilter, mismatchFilter, setMismatchFilter, searchKeyword, setSearchKeyword, deferredSearch, setCurrentPage, currentPage, totalPages, users, exportLogs, setExportBytes, exportAbortRef, selectedAPIKey, effectiveSelectedAPIKeyID, startTime, endTime, mismatchParam, severityCounts, countsError, refreshCounts, logs, hasMore, isLoading, isLoadingMore, isQueryError, loadMore, freezeLiveInsert, resumeLiveInsert, logsRef } = state;
     const handleSelectEndpoint = (value: string) => {
         setSelectedEndpoint(value);
         setCurrentPage(1);
@@ -256,57 +256,92 @@ export function useLogPageControls(state: ReturnType<typeof useLogPageState>) {
     const getLogRowKey = useCallback((log: RelayLog) => log.id, []);
 
     const footer = useMemo(() => {
+        // 手机端分页：作为虚拟列表的页脚渲染——位于滚动容器内、排在 dock 占位（spacer）之前。
+        // 这里不加任何底部留白：底部让位统一由 VirtualizedGrid 的 spacer 负责，避免双份 padding。
+        // 放在 memo 内构建，footer 的引用才不会因为页面级重渲染（实时刷新等）每次都变。
+        const mobilePagination = (currentPage > 1 || (totalPages !== undefined && totalPages > 1)) ? (
+            <div data-log-pagination="" className="flex items-center gap-2 pt-2 md:hidden">
+                <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                    disabled={currentPage <= 1 || isLoading}
+                    className="h-11 flex-1 gap-2 rounded-lg"
+                >
+                    <ChevronLeft className="size-4" />
+                    <span>上一页</span>
+                </Button>
+                <span className="shrink-0 text-xs tabular-nums text-muted-foreground">第 {currentPage} / {totalPages ?? '—'} 页</span>
+                <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => totalPages !== undefined && setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                    disabled={totalPages === undefined || currentPage >= totalPages || isLoading}
+                    className="h-11 flex-1 gap-2 rounded-lg"
+                >
+                    <span>下一页</span>
+                    <ChevronRight className="size-4" />
+                </Button>
+            </div>
+        ) : null;
+
         if (isLoading || isLoadingMore) {
             return (
-                <div className="flex justify-center py-4">
-                    <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-                </div>
+                <>
+                    <div className="flex justify-center py-4">
+                        <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+                    </div>
+                    {mobilePagination}
+                </>
             );
         }
-        if (isQueryError) return null;
+        if (isQueryError) return mobilePagination;
         if (filteredLogs.length === 0) {
             const historyTotal = allTimeCountsError ? undefined : allTimeCounts?.total;
             // 当前范围空、但不限日期时其实有货 → 说破「被日期/筛选挡住了」并给一键放开。
             const hiddenByFilter = historyTotal !== undefined && historyTotal > 0;
             return (
-                <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-border bg-card/50 px-4 py-10 text-center">
-                    <ScrollText className="size-8 text-muted-foreground/40" />
-                    <div className="space-y-1">
-                        <p className="text-sm font-medium text-foreground">
-                            当前筛选条件下暂无日志
-                        </p>
-                        <p className="text-xs text-muted-foreground">
-                            {hiddenByFilter
-                                ? `共有 ${historyTotal.toLocaleString()} 条记录，不在当前筛选范围。`
-                                : historyTotal === undefined
-                                    ? '历史总数尚未取得，可重试或调整筛选。'
-                                    : '当前筛选条件下没有匹配记录，可调整筛选。'}
-                        </p>
-                    </div>
-                    {hiddenByFilter && (
-                        <div className="flex flex-wrap items-center justify-center gap-2">
-                            <Button variant="default" size="sm" className="rounded-lg" onClick={() => { setStartDate(''); setEndDate(''); setCurrentPage(1); }}>
-                                查看全部
-                            </Button>
-                            {hasActiveFilter && (
-                                <Button variant="outline" size="sm" className="rounded-lg" onClick={handleResetFilters}>
-                                    <RotateCcw className="size-4" />
-                                    重置筛选
-                                </Button>
-                            )}
+                <>
+                    <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-border bg-card/50 px-4 py-10 text-center">
+                        <ScrollText className="size-8 text-muted-foreground/40" />
+                        <div className="space-y-1">
+                            <p className="text-sm font-medium text-foreground">
+                                当前筛选条件下暂无日志
+                            </p>
+                            <p className="text-xs text-muted-foreground">
+                                {hiddenByFilter
+                                    ? `共有 ${historyTotal.toLocaleString()} 条记录，不在当前筛选范围。`
+                                    : historyTotal === undefined
+                                        ? '历史总数尚未取得，可重试或调整筛选。'
+                                        : '当前筛选条件下没有匹配记录，可调整筛选。'}
+                            </p>
                         </div>
-                    )}
-                    {hasMore && (
-                        <Button variant="ghost" size="sm" onClick={() => void loadMore()}>
-                            {t('list.loadMoreForFilter')}
-                        </Button>
-                    )}
-                </div>
+                        {hiddenByFilter && (
+                            <div className="flex flex-wrap items-center justify-center gap-2">
+                                <Button variant="default" size="sm" className="rounded-lg" onClick={() => { setStartDate(''); setEndDate(''); setCurrentPage(1); }}>
+                                    查看全部
+                                </Button>
+                                {hasActiveFilter && (
+                                    <Button variant="outline" size="sm" className="rounded-lg" onClick={handleResetFilters}>
+                                        <RotateCcw className="size-4" />
+                                        重置筛选
+                                    </Button>
+                                )}
+                            </div>
+                        )}
+                        {hasMore && (
+                            <Button variant="ghost" size="sm" onClick={() => void loadMore()}>
+                                {t('list.loadMoreForFilter')}
+                            </Button>
+                        )}
+                    </div>
+                    {mobilePagination}
+                </>
             );
         }
-        // 始终分页：导航交给分页控件；实时模式下也不显示"已全部加载"（还有新日志会来）。
-        return null;
-    }, [allTimeCounts?.total, allTimeCountsError, filteredLogs.length, hasActiveFilter, hasMore, handleResetFilters, isLoading, isLoadingMore, isQueryError, loadMore, t]);
+        // 始终分页：导航交给分页控件（手机在页脚、桌面在筛选卡）；实时模式下也不显示"已全部加载"（还有新日志会来）。
+        return mobilePagination;
+    }, [allTimeCounts?.total, allTimeCountsError, currentPage, filteredLogs.length, hasActiveFilter, hasMore, handleResetFilters, isLoading, isLoadingMore, isQueryError, loadMore, t, totalPages]);
 
     return { handleSelectEndpoint, handleSelectProvider, handleSelectModel, applyDateRangeShortcut, handleResetFilters, isDefaultRange, hasActiveFilter, activePills, activeDateShortcut, calendarSelected, todayDate, calendarEarliest, handleCalendarSelect, badgeCount, filteredLogs, historyLogIDs, listIsEmpty, allTimeCounts, allTimeCountsError, refreshAllTimeCounts, canLoadMore, handleReachEnd, handleRefresh, handleExport, detailActiveId, openDetail, closeDetail, navigateDetail, detailCanPrev, detailCanNext, focusLogRow, onDetailOpenChange, renderLogCard, getLogRowClassName, showPendingLogs, getLogRowKey, footer };
 }

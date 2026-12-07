@@ -8,7 +8,7 @@ import { toast } from '@/components/common/Toast';
 import { useAdjustUserBalance, type User } from '@/api/endpoints/user';
 import { cn } from '@/lib/utils';
 import { computeBalancePreview, formatUSD, type BalanceMode } from '../lib/balance-preview';
-import { HelpTip, Seg, btn, btnPrimary, chip, label } from './ui-bits';
+import { HelpTip, Seg, btn, btnPrimary, chip, input, label } from './ui-bits';
 
 const QUICK = [5, 10, 50, 100];
 
@@ -78,7 +78,7 @@ export function UserQuotaDialog({ user, open, onOpenChange }: { user: User | nul
                             onChange={(e) => setAmount(e.target.value)}
                             onKeyDown={(e) => { if (e.key === 'Enter') submit(); }}
                             placeholder="0.00"
-                            className="flex h-9 w-full rounded-xl border border-input bg-background px-3 text-base outline-none focus:border-ring"
+                            className={input}
                         />
                         {mode !== 'set' && (
                             <div className="mt-2 flex gap-2">
@@ -88,7 +88,7 @@ export function UserQuotaDialog({ user, open, onOpenChange }: { user: User | nul
                             </div>
                         )}
                     </div>
-                    <div data-balance-preview className={cn('rounded-xl bg-muted/50 px-3 py-2.5 text-sm')}>{previewLine}</div>
+                    <div data-balance-preview className={cn('rounded-xl bg-muted/50 px-3 py-3 text-sm')}>{previewLine}</div>
                     <div>
                         <div className={label}>{t('reason')}<HelpTip content={t('reasonTip')} /></div>
                         <input
@@ -96,7 +96,7 @@ export function UserQuotaDialog({ user, open, onOpenChange }: { user: User | nul
                             maxLength={255}
                             onChange={(e) => setReason(e.target.value)}
                             placeholder={t('reasonPlaceholder')}
-                            className="flex h-9 w-full rounded-xl border border-input bg-background px-3 text-base sm:text-sm outline-none focus:border-ring"
+                            className={input}
                         />
                     </div>
                 </div>

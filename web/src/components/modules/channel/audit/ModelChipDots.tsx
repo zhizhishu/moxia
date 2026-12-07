@@ -58,7 +58,7 @@ export function ModelAuditChipToolbar({
     }).length;
     return (
         <div className="mb-2 flex flex-wrap items-center gap-2">
-            <label className="flex min-h-7 min-w-[140px] max-w-[220px] flex-1 items-center gap-1.5 rounded-md border bg-background px-2.5 text-xs text-muted-foreground max-sm:min-h-11">
+            <label className="flex min-h-7 min-w-[140px] max-w-[220px] flex-1 items-center gap-1.5 rounded-md border bg-background px-2 text-xs text-muted-foreground max-sm:min-h-11">
                 <Search className="size-3.5 shrink-0" />
                 <input
                     value={query}

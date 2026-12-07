@@ -64,7 +64,7 @@ export function DeferredJsonContent({ content, fallbackText, imagePlaceholders =
     }, [isOpen]);
     if (!isOpen) return null;
     if (!content) {
-        return <pre className="max-w-full min-w-0 whitespace-pre-wrap break-words [overflow-wrap:anywhere] p-3 text-xs leading-relaxed text-muted-foreground sm:p-4">{fallbackText}</pre>;
+        return <pre className="max-w-full min-w-0 whitespace-pre-wrap break-words [overflow-wrap:anywhere] p-3 text-xs leading-relaxed text-muted-foreground md:p-4">{fallbackText}</pre>;
     }
     return (
         <AnimatePresence>
@@ -75,7 +75,7 @@ export function DeferredJsonContent({ content, fallbackText, imagePlaceholders =
                 </motion.div>
             ) : showTree ? (
                 <motion.div key="json" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-                    transition={{ duration: 0.2 }} className="max-w-full min-w-0 overflow-x-auto p-3 sm:p-4 [&_*]:max-w-full">
+                    transition={{ duration: 0.2 }} className="max-w-full min-w-0 overflow-x-auto p-3 md:p-4 [&_*]:max-w-full">
                     <JsonView value={parsed.data as object}
                         style={{
                             ...(resolvedTheme === 'dark' ? githubDarkTheme : githubLightTheme),
@@ -92,7 +92,7 @@ export function DeferredJsonContent({ content, fallbackText, imagePlaceholders =
                 <motion.div key="text" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
                     transition={{ duration: 0.2 }} className="min-w-0">
                     {isTruncated || showingTail ? (
-                        <div className="sticky top-0 z-10 flex flex-wrap items-center gap-2 border-b border-border bg-muted/60 px-3 py-1.5 text-[11px] text-muted-foreground backdrop-blur sm:px-4">
+                        <div className="sticky top-0 z-10 flex flex-wrap items-center gap-2 border-b border-border bg-muted/60 px-3 py-2 text-[11px] text-muted-foreground backdrop-blur md:px-4">
                             <span>
                                 {showingTail ? '显示最后' : '先显示前'} {(DETAIL_PREVIEW_CHARS / 1024).toLocaleString()} KB
                                 （共 {totalChars.toLocaleString()} 字符）
@@ -100,24 +100,24 @@ export function DeferredJsonContent({ content, fallbackText, imagePlaceholders =
                             {isTruncated ? (
                                 <>
                                     <button type="button" onClick={() => { setShowingTail(true); setExpandAll(false); }}
-                                        className="rounded border border-border px-1.5 py-0.5 text-foreground hover:bg-muted">
+                                        className="rounded border border-border px-2 py-1 text-foreground hover:bg-muted">
                                         看最后 {(DETAIL_PREVIEW_CHARS / 1024).toLocaleString()} KB
                                     </button>
                                     <button type="button" onClick={() => { setShowingTail(false); setExpandAll(true); }}
-                                        className="rounded border border-border px-1.5 py-0.5 text-foreground hover:bg-muted">
+                                        className="rounded border border-border px-2 py-1 text-foreground hover:bg-muted">
                                         加载全部（较慢）
                                     </button>
                                 </>
                             ) : (
                                 <button type="button" onClick={() => { setShowingTail(false); setExpandAll(false); }}
-                                    className="rounded border border-border px-1.5 py-0.5 text-foreground hover:bg-muted">
+                                    className="rounded border border-border px-2 py-1 text-foreground hover:bg-muted">
                                     回到开头
                                 </button>
                             )}
                         </div>
                     ) : null}
                     <pre className={cn(
-                        'max-w-full min-w-0 p-3 font-mono text-xs leading-relaxed text-muted-foreground sm:p-4',
+                        'max-w-full min-w-0 p-3 font-mono text-xs leading-relaxed text-muted-foreground md:p-4',
                         isTruncated || totalChars <= DETAIL_PREVIEW_CHARS ? 'whitespace-pre-wrap break-words [overflow-wrap:anywhere]' : 'whitespace-pre'
                     )}>
                         {imagePlaceholders && shownContent && containsSavedImagePlaceholder(shownContent)

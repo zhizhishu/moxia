@@ -71,7 +71,8 @@ export function CreateDialogContent() {
                                 className="rounded-xl"
                             />
                         </Field>
-                        <div className="grid grid-cols-2 gap-4">
+                        {/* 手机双列价格输入：4/8/12 轨 + 子项 span 2/4/6，三档都是 2 个一行；隐藏数字 spinner，四格左右对齐。 */}
+                        <div className="grid grid-cols-4 md:grid-cols-8 lg:grid-cols-12 gap-x-3 gap-y-3 [&>*]:col-span-2 md:[&>*]:col-span-4 lg:[&>*]:col-span-6 [&>*]:min-w-0">
                             <Field>
                                 <FieldLabel htmlFor="model-input">{t('input')}</FieldLabel>
                                 <Input
@@ -80,7 +81,7 @@ export function CreateDialogContent() {
                                     step="any"
                                     value={formData.input}
                                     onChange={(e) => setFormData({ ...formData, input: e.target.value })}
-                                    className="rounded-xl"
+                                    className="w-full min-w-0 rounded-xl [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                                 />
                             </Field>
                             <Field>
@@ -91,7 +92,7 @@ export function CreateDialogContent() {
                                     step="any"
                                     value={formData.output}
                                     onChange={(e) => setFormData({ ...formData, output: e.target.value })}
-                                    className="rounded-xl"
+                                    className="w-full min-w-0 rounded-xl [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                                 />
                             </Field>
                             <Field>
@@ -102,7 +103,7 @@ export function CreateDialogContent() {
                                     step="any"
                                     value={formData.cache_read}
                                     onChange={(e) => setFormData({ ...formData, cache_read: e.target.value })}
-                                    className="rounded-xl"
+                                    className="w-full min-w-0 rounded-xl [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                                 />
                             </Field>
                             <Field>
@@ -113,7 +114,7 @@ export function CreateDialogContent() {
                                     step="any"
                                     value={formData.cache_write}
                                     onChange={(e) => setFormData({ ...formData, cache_write: e.target.value })}
-                                    className="rounded-xl"
+                                    className="w-full min-w-0 rounded-xl [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                                 />
                             </Field>
                         </div>

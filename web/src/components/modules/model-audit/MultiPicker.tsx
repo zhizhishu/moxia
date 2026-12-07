@@ -101,7 +101,7 @@ export function MultiPicker({
                 <div className="flex items-center justify-between gap-2 border-b border-border/60 px-3 py-1.5 text-[11px] text-muted-foreground">
                     <span>已选 {value.length}{typeof max === 'number' ? ` / 最多 ${max}` : ''}</span>
                     {value.length > 0 && (
-                        <button type="button" className="text-primary hover:underline" onClick={() => onChange([])}>
+                        <button type="button" data-compact="true" className="text-primary hover:underline" onClick={() => onChange([])}>
                             全不选
                         </button>
                     )}
@@ -122,7 +122,7 @@ export function MultiPicker({
                                     disabled={blocked}
                                     onClick={() => toggle(option)}
                                     className={cn(
-                                        'flex w-full min-w-0 items-center gap-2 rounded-lg px-2.5 py-2.5 text-left text-sm hover:bg-accent sm:py-2',
+                                        'flex w-full min-w-0 items-center gap-2 rounded-lg px-2 py-2 text-left text-sm hover:bg-accent',
                                         blocked && 'opacity-40',
                                     )}
                                 >

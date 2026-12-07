@@ -160,23 +160,24 @@ export function SharePanel({ data, dim, onDim, periodLabel, onOpen }: {
                                 <span className="text-[11px] text-muted-foreground">{t('center', { period: periodLabel })}</span>
                             </div>
                         </div>
-                        <ul className="mt-3 grid min-w-0 flex-1 grid-cols-2 gap-x-4 gap-y-1 md:mt-0 md:grid-cols-1">
+                        <ul className="mt-3 grid min-w-0 flex-1 grid-cols-4 gap-x-3 gap-y-0.5 md:mt-0 md:grid-cols-4">
                             {slices.map((s, i) => {
                                 const canOpen = !s.isOthers && clickable(s.key);
                                 const name = s.isOthers ? t('others', { count: s.othersCount ?? 0 }) : s.name;
                                 return (
-                                    <li key={s.key} className="min-w-0">
+                                    <li key={s.key} className="col-span-2 min-w-0 md:col-span-4">
                                         <button
                                             type="button"
+                                            data-compact="true"
                                             disabled={!canOpen}
                                             onClick={() => {
                                                 const item = itemsByKey.get(s.key);
                                                 if (item) onOpen(item);
                                             }}
                                             title={dim === 'plan' && !s.isOthers ? t('planNoLink') : name}
-                                            className={cn('flex w-full min-w-0 items-center gap-1.5 rounded-lg px-1 py-1 text-left text-xs', canOpen ? 'hover:bg-muted/60' : 'cursor-default')}
+                                            className={cn('flex w-full min-w-0 items-center gap-1.5 rounded-lg px-1 py-0.5 text-left text-xs', canOpen ? 'hover:bg-muted/60' : 'cursor-default')}
                                         >
-                                            <span className="size-2.5 shrink-0 rounded-full" style={{ background: color(i, s.isOthers) }} />
+                                            <span className="size-2 shrink-0 rounded-full" style={{ background: color(i, s.isOthers) }} />
                                             <span className="min-w-0 flex-1 truncate">{name}</span>
                                             <span className="w-8 shrink-0 text-right tabular-nums text-muted-foreground">{formatPercentText(s.share, 0)}</span>
                                             <span className="hidden w-14 shrink-0 text-right tabular-nums md:inline">{formatMoneyText(s.cost)}</span>

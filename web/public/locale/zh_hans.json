@@ -153,6 +153,18 @@
     "supportedModels": "支持的模型"
   },
   "navbar": {
+    "more": "更多",
+    "commandSearch": "快捷搜索",
+    "close": "关闭导航",
+    "short": {
+      "home": "主页",
+      "user": "用户",
+      "channel": "渠道",
+      "log": "日志",
+      "usage": "用量",
+      "key": "密钥",
+      "mcp": "MCP"
+    },
     "mcp": "MCP",
     "usage": "用量",
     "home": "主页",
@@ -1316,6 +1328,7 @@
       "clearFilterAria": "清除该筛选",
       "filtersToggleOff": "筛选",
       "filtersToggleOn": "收起",
+      "filtersTitle": "筛选条件",
       "filtersToggleAriaOff": "展开筛选",
       "filtersToggleAriaOn": "收起筛选",
       "dateRangeAria": "选择日期范围",
@@ -2086,6 +2099,7 @@
     "modeQueue": "批量排队检测"
   },
   "user": {
+    "helpLabel": "帮助说明",
     "page": {
       "lead": "谁能用、能用多少，都在这里改。",
       "redeem": "兑换码",
@@ -2139,6 +2153,7 @@
       "disabled": "停用",
       "searchPlaceholder": "搜用户名、邮箱或备注",
       "searchShort": "搜用户",
+      "filters": "筛选",
       "role": "角色",
       "plan": "方案",
       "card": "月卡",
@@ -2272,6 +2287,7 @@
       "failed": "没改成"
     },
     "drawer": {
+      "tabs": "栏目",
       "profile": "资料",
       "usage": "用量",
       "createTitle": "添加用户",

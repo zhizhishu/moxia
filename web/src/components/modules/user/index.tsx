@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { Loader2, Search, Ticket, UserPlus } from 'lucide-react';
+import { ChevronDown, Loader2, Search, Ticket, UserPlus } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { toast } from '@/components/common/Toast';
 import { useDeleteUser, usePatchUser, useResetUserPassword, useUserAccessList, useUserList, type User } from '@/api/endpoints/user';
@@ -23,7 +23,7 @@ import { UsersMutateDrawer, type DrawerTab } from './components/users-mutate-dra
 import { UsersTable } from './components/users-table';
 import { UsersToolbar } from './components/users-toolbar';
 import { Pager } from './components/pager';
-import { btn, btnPrimary } from './components/ui-bits';
+import { btn, btnPrimary, input } from './components/ui-bits';
 
 const PAGE_SIZE = 20;
 
@@ -41,6 +41,8 @@ export function UserManagement() {
 
     const [filters, setFiltersState] = useState<UserFilters>(EMPTY_FILTERS);
     const [page, setPage] = useState(1);
+    // 手机：筛选项默认收起，由搜索行里的开关展开（兑换码也放进面板里，不占搜索行）。
+    const [filtersOpen, setFiltersOpen] = useState(false);
     const [selected, setSelected] = useState<Set<number>>(new Set());
     // 从仪表盘点用户名跳过来：直接打开他的抽屉（用户列表加载完就能显示）；读一次就清掉。
     const [drawer, setDrawer] = useState<{ open: boolean; userID: number | null; tab: DrawerTab }>(() => {
@@ -62,6 +64,8 @@ export function UserManagement() {
     const counts = useMemo(() => statusCounts(users, filters, nowSec), [users, filters, nowSec]);
     const paged = paginate(filtered, page, PAGE_SIZE);
     const usage = useMemo(() => new Map(rank.map((r) => [r.user_id, r])), [rank]);
+    // 收起的筛选项上要能看到「我到底选了啥」：状态 + 角色 + 方案 + 月卡四类各算一项。
+    const activeFilterCount = (filters.status !== 'all' ? 1 : 0) + (filters.roles.length > 0 ? 1 : 0) + (filters.planIDs.length > 0 ? 1 : 0) + (filters.cards.length > 0 ? 1 : 0);
     const access = useMemo(() => new Map(accessList.map((a) => [a.user_id, a])), [accessList]);
     const liveSelected = [...selected].filter((id) => users.some((u) => u.id === id));
     const drawerUser = drawer.userID ? users.find((u) => u.id === drawer.userID) ?? null : null;
@@ -92,7 +96,7 @@ export function UserManagement() {
     const togglePage = (on: boolean) => setSelected((s) => { const n = new Set(s); for (const u of paged.items) { if (on) n.add(u.id); else n.delete(u.id); } return n; });
 
     return (
-        <div className="h-full min-h-0 space-y-4 overflow-y-auto overscroll-contain rounded-t-3xl pb-24 md:pb-4">
+        <div className="h-full min-h-0 space-y-4 overflow-y-auto overscroll-contain rounded-t-3xl pb-[calc(var(--mobile-nav-height)+1rem)] md:pb-4">
             {/* 桌面：一句话 + 兑换码 / 添加用户 */}
             <div className="hidden flex-wrap items-center justify-between gap-3 px-1 md:flex">
                 <p className="text-sm text-muted-foreground">{t('page.lead')}</p>
@@ -102,17 +106,28 @@ export function UserManagement() {
                 </div>
             </div>
 
-            {/* 手机：搜索 + 新增，筛选胶囊横排 */}
+            {/* 手机：一行搜索 + 筛选开关 + 新增；筛选项（含兑换码）收进下面的面板。 */}
             <div className="space-y-3 md:hidden">
                 <div className="flex items-center gap-2 px-1">
                     <label className="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-xl border border-input bg-background px-3 text-sm">
                         <Search className="size-4 shrink-0 text-muted-foreground" />
                         <input value={filters.search} onChange={(e) => setFilters({ ...filters, search: e.target.value })} placeholder={t('toolbar.searchShort')} className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground" />
                     </label>
-                    <button type="button" aria-label={t('page.redeem')} className={cn(btn, 'size-10 justify-center px-0')} onClick={() => setRedeemOpen(true)}><Ticket className="size-4" /></button>
-                    <button type="button" aria-label={t('page.add')} className={cn(btnPrimary, 'size-10 justify-center px-0')} onClick={() => setDrawer({ open: true, userID: null, tab: 'profile' })}><UserPlus className="size-4" /></button>
+                    <button
+                        type="button"
+                        aria-label={t('toolbar.filters')}
+                        aria-expanded={filtersOpen}
+                        onClick={() => setFiltersOpen((v) => !v)}
+                        className={cn(btn, 'relative h-11 w-11 shrink-0 justify-center px-0', filtersOpen && 'bg-muted', activeFilterCount > 0 && 'border-primary/40 text-primary')}
+                    >
+                        <ChevronDown className={cn('size-4 transition-transform', filtersOpen && 'rotate-180')} />
+                        {activeFilterCount > 0 && (
+                            <span className="absolute -top-1 -right-1 inline-flex size-5 items-center justify-center rounded-full bg-primary text-xs font-semibold tabular-nums text-primary-foreground">{activeFilterCount}</span>
+                        )}
+                    </button>
+                    <button type="button" aria-label={t('page.add')} className={cn(btnPrimary, 'h-11 w-11 shrink-0 justify-center px-0')} onClick={() => setDrawer({ open: true, userID: null, tab: 'profile' })}><UserPlus className="size-4" /></button>
                 </div>
-                <UsersToolbar mobile filters={filters} setFilters={setFilters} counts={counts} plans={accessPlans} />
+                <UsersToolbar mobile open={filtersOpen} onRedeem={() => setRedeemOpen(true)} filters={filters} setFilters={setFilters} counts={counts} plans={accessPlans} />
             </div>
 
             {isLoading ? (
@@ -182,7 +197,7 @@ export function UserManagement() {
                     onError: fail(t('toast.failed')),
                 })}
             >
-                <input autoFocus type="password" autoComplete="new-password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder={t('password.placeholder')} className="flex h-9 w-full rounded-xl border border-input bg-background px-3 text-base outline-none focus:border-ring sm:text-sm" />
+                <input autoFocus type="password" autoComplete="new-password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder={t('password.placeholder')} className={input} />
             </ConfirmDialog>
         </div>
     );

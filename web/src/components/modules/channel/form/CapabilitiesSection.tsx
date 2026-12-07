@@ -34,7 +34,7 @@ export function renderCapabilitiesSection({ formData, onFormDataChange, t, idPre
                             <div className="text-xs font-semibold text-card-foreground">{t('context1m')}<HelpTip text={t('context1mTip')} label={t('context1m')} /></div>
                             <p className="text-xs leading-relaxed text-muted-foreground">{t('context1mHint')}</p>
                         </div>
-                        <label className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-border bg-muted/30 px-2.5 py-1.5 text-xs text-muted-foreground">
+                        <label className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-border bg-muted/30 px-2 py-1.5 text-xs text-muted-foreground">
                             <Switch
                                 checked={formData.anthropic_context_1m}
                                 onCheckedChange={(checked) => onFormDataChange({ ...formData, anthropic_context_1m: checked })}
@@ -52,7 +52,7 @@ export function renderCapabilitiesSection({ formData, onFormDataChange, t, idPre
                             <div className="text-xs font-semibold text-card-foreground">{t('thinkingToContent')}<HelpTip text={t('thinkingToContentTip')} label={t('thinkingToContent')} /></div>
                             <p className="text-xs leading-relaxed text-muted-foreground">{t('thinkingToContentHint')}</p>
                         </div>
-                        <label className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-border bg-muted/30 px-2.5 py-1.5 text-xs text-muted-foreground">
+                        <label className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-border bg-muted/30 px-2 py-1.5 text-xs text-muted-foreground">
                             <Switch
                                 checked={formData.thinking_to_content}
                                 onCheckedChange={(checked) => onFormDataChange({ ...formData, thinking_to_content: checked })}
@@ -73,7 +73,7 @@ export function renderCapabilitiesSection({ formData, onFormDataChange, t, idPre
                                 <p className="text-xs leading-relaxed text-amber-700 dark:text-amber-400">{t('embeddingsCapabilityAnthropicNote')}</p>
                             )}
                         </div>
-                        <label className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-border bg-muted/30 px-2.5 py-1.5 text-xs text-muted-foreground">
+                        <label className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-border bg-muted/30 px-2 py-1.5 text-xs text-muted-foreground">
                             <Switch
                                 checked={embeddingsCapabilityEnabled}
                                 onCheckedChange={(checked) => onFormDataChange({ ...formData, capabilities: setChannelCapability(formData.capabilities, CAPABILITY_EMBEDDINGS, checked) })}

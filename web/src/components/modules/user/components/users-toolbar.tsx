@@ -1,14 +1,14 @@
 'use client';
 
 import type { ReactNode } from 'react';
-import { Search } from 'lucide-react';
+import { Search, Ticket } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import type { AccessPlan } from '@/api/endpoints/access-plan';
 import { cn } from '@/lib/utils';
 import type { CardState, StatusFilter, UserFilters, UserRoleValue } from '../lib/user-filters';
 import { FacetFilter } from './facet-filter';
 import { planLabel } from './shared';
-import { Seg, chip, chipOn } from './ui-bits';
+import { Seg, btn, chip, chipOn } from './ui-bits';
 
 const CARD_STATES: CardState[] = ['active', 'soon', 'exhausted', 'expired', 'none'];
 
@@ -18,12 +18,17 @@ export function useCardOptions() {
 }
 
 // 工具条：全部/启用/停用（带人数）· 搜索 · 角色 / 方案 / 月卡 筛选。
-export function UsersToolbar({ filters, setFilters, counts, plans, mobile }: {
+// 手机：筛选项默认收起，开关在页面搜索行里；展开后是两行胶囊 + 兑换码（不再横向滚一排）。
+export function UsersToolbar({ filters, setFilters, counts, plans, mobile, open = false, onRedeem }: {
     filters: UserFilters;
     setFilters: (f: UserFilters) => void;
     counts: { all: number; active: number; disabled: number };
     plans: AccessPlan[];
     mobile?: boolean;
+    /** 手机筛选面板是否展开。 */
+    open?: boolean;
+    /** 手机筛选面板里的兑换码入口。 */
+    onRedeem?: () => void;
 }) {
     const t = useTranslations('user');
     const cardOptions = useCardOptions();
@@ -38,16 +43,28 @@ export function UsersToolbar({ filters, setFilters, counts, plans, mobile }: {
     }));
 
     if (mobile) {
+        if (!open) return null;
+        // 手机上每个可点胶囊 44px 高；一行放不下就自然换行，不靠横向滚动夹住内容。
+        const chipCls = 'h-11 shrink-0 px-3 text-[13px]';
         return (
-            <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1 [scrollbar-width:none]">
-                {(['all', 'active', 'disabled'] as const).map((v) => (
-                    <button key={v} type="button" onClick={() => setFilters({ ...filters, status: v })} className={cn(chip, 'h-8 shrink-0 rounded-xl px-2.5 text-[13px]', filters.status === v && chipOn)}>
-                        {t(`toolbar.${v}`)} {counts[v]}
+            <div className="space-y-3 rounded-2xl border border-border/70 bg-muted/20 p-3">
+                <div className="flex flex-wrap gap-2">
+                    {(['all', 'active', 'disabled'] as const).map((v) => (
+                        <button key={v} type="button" onClick={() => setFilters({ ...filters, status: v })} className={cn(chip, chipCls, filters.status === v && chipOn)}>
+                            {t(`toolbar.${v}`)} <span className="tabular-nums">{counts[v]}</span>
+                        </button>
+                    ))}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                    <FacetFilter title={t('toolbar.role')} options={roleOptions} selected={filters.roles} onChange={(roles) => setFilters({ ...filters, roles })} className={chipCls} />
+                    <FacetFilter title={t('toolbar.plan')} options={planOptions} selected={filters.planIDs} onChange={(planIDs) => setFilters({ ...filters, planIDs })} className={chipCls} />
+                    <FacetFilter title={t('toolbar.card')} options={cardOptions} selected={filters.cards} onChange={(cards) => setFilters({ ...filters, cards })} className={chipCls} />
+                </div>
+                {onRedeem && (
+                    <button type="button" className={cn(btn, 'h-11 w-full justify-center')} onClick={onRedeem}>
+                        <Ticket className="size-4" />{t('page.redeem')}
                     </button>
-                ))}
-                <FacetFilter title={t('toolbar.plan')} options={planOptions} selected={filters.planIDs} onChange={(planIDs) => setFilters({ ...filters, planIDs })} className="h-8 shrink-0 rounded-xl px-2.5 text-[13px]" />
-                <FacetFilter title={t('toolbar.card')} options={cardOptions} selected={filters.cards} onChange={(cards) => setFilters({ ...filters, cards })} className="h-8 shrink-0 rounded-xl px-2.5 text-[13px]" />
-                <FacetFilter title={t('toolbar.role')} options={roleOptions} selected={filters.roles} onChange={(roles) => setFilters({ ...filters, roles })} className="h-8 shrink-0 rounded-xl px-2.5 text-[13px]" />
+                )}
             </div>
         );
     }

@@ -217,8 +217,8 @@ test('canvas Controls: lifted above the mobile nav only when not fullscreen', ()
     const controls = sliceBetween(canvas, '<Controls', '<ControlButton', 'Controls block');
     assert.match(controls, /className=\{cn\(/, 'Controls needs layout classes');
 
-    const lift = "!canvasFullscreen && 'max-md:!bottom-[calc(5rem+env(safe-area-inset-bottom))]'";
-    assert.ok(controls.includes(lift), 'mobile lift is guarded by the fullscreen state');
+    const lift = /!canvasFullscreen\s*&&\s*'max-md:!bottom-\[calc\(var\(--mobile-nav-height\)\+1rem\)\]'/;
+    assert.match(controls, lift, 'mobile lift uses the shared dock token and remains fullscreen-guarded');
     assert.equal(occurrences(canvas, 'max-md:!bottom-['), 1, 'a single mobile bottom override');
 
     // Only a mobile-scoped, important bottom may be added: the upstream
@@ -227,18 +227,17 @@ test('canvas Controls: lifted above the mobile nav only when not fullscreen', ()
     assert.doesNotMatch(canvas, /(^|["'\s])bottom-\[/m, 'no unprefixed bottom-[…] may exist');
     assert.match(canvas, /\? 'fixed inset-0 z-50 h-\[100dvh\] w-screen bg-background p-2 sm:p-4'/, 'fullscreen branch untouched');
 
-    // Derive the clearance instead of comparing constants with themselves: the
-    // Controls lift rem and the navbar bottom rem come from their calc() strings,
-    // the dock box from the navbar's own h-11 / p-2 tokens (Tailwind n = n * 4px).
+    // Dock is flush to the viewport edge. Its 56px content and safe area are
+    // represented once by the shared token; Controls reserve an extra 16px.
+    const css = read('src/app/globals.css');
     const nav = read(NAVBAR);
-    const navDock = nav.slice(nav.indexOf('aria-label="Main Navigation"'), nav.indexOf('</motion.nav'));
-    const navCls = navDock.match(/"([^"]*p-\d[^"]*)"/)?.[1];
-    const dockBtn = nav.match(/"relative z-20 flex ([^"]+)"/)?.[1];
-    const dockH = Number(dockBtn?.match(/(?:^|\s)h-(\d+)(?=\s|$)/)?.[1]) * 4;
-    const dockPad = Number(navCls?.match(/(?:^|\s)p-(\d+)(?=\s|$)/)?.[1]) * 4;
-    const liftPx = Number(controls.match(/!bottom-\[calc\(([\d.]+)rem\+env/)?.[1]) * 16;
-    const navPx = Number(navCls?.match(/bottom-\[calc\(([\d.]+)rem\+env/)?.[1]) * 16;
-    assert.ok(liftPx >= navPx + dockH + 2 * dockPad + 2, `nav dock ${navPx}px + ${dockH}px + 2x${dockPad}px + borders must fit under the ${liftPx}px Controls lift (NaN = a token/class went missing)`);
+    assert.match(css, /--mobile-nav-height:\s*calc\(3\.5rem\s*\+\s*env\(safe-area-inset-bottom,\s*0px\)\)/);
+    const navDock = nav.slice(nav.indexOf('aria-label="Mobile Navigation"'));
+    assert.match(navDock, /fixed inset-x-0 bottom-0/);
+    assert.match(navDock, /grid grid-cols-5 gap-0/);
+    assert.match(navDock, /h-14 min-w-0/);
+    assert.match(navDock, /pb-\[env\(safe-area-inset-bottom,0px\)\]/);
+    assert.doesNotMatch(navDock, /bottom-\[calc\(1rem/);
 });
 
 test('canvas Controls: built-in +/- and custom buttons are compact on phones, untouched on desktop', () => {
@@ -254,7 +253,7 @@ test('canvas Controls: built-in +/- and custom buttons are compact on phones, un
     for (const btn of custom) assert.match(btn[0], /data-compact="true"/, 'each custom control button opts out of the 44px hit area');
 });
 
-test('canvas top-right pills: fitAll / zoomReadable opt out and are h-8 on phones only', () => {
+test('canvas top-right pills: fitAll / zoomReadable opt out and retain bounded mobile targets', () => {
     const pill = (marker) => {
         const at = canvas.indexOf(marker);
         assert.notEqual(at, -1, `missing ${marker}`);
@@ -268,9 +267,11 @@ test('canvas top-right pills: fitAll / zoomReadable opt out and are h-8 on phone
         const block = pill(marker);
         const cls = classNameOf(block, marker);
         assert.match(block, /data-compact="true"/, `${marker} must opt out of the 44px mobile minimum`);
-        for (const token of ['rounded-full', 'px-2.5', 'py-1', 'text-[11px]', 'hover:bg-muted', 'max-md:h-8']) {
+        for (const token of ['rounded-full', 'py-1', 'text-[11px]', 'hover:bg-muted']) {
             assert.ok(hasToken(cls, token), `${marker} keeps ${token}`);
         }
+        assert.ok(hasToken(cls, 'max-md:h-7'), 'compact canvas pills match the 28px quick-edit control');
+        assert.ok(hasToken(cls, 'px-2') || hasToken(cls, 'px-3') || hasToken(cls, 'px-4'), 'pill padding uses a whole spacing step, not legacy px-2.5');
         assert.ok(!/(^|\s)h-\d/.test(cls), `${marker} must not pin a desktop height (padding-driven py-1)`);
     }
 });

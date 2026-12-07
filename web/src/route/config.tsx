@@ -59,6 +59,14 @@ export const CONTENT_MAP = ROUTES.reduce((acc, route) => {
 export const ADMIN_ROUTE_IDS = ['home', 'dashboard', 'usage', 'user', 'key', 'access-plan', 'model', 'channel', 'redact', 'migration', 'mcp', 'prompt', 'audit', 'risk-audit', 'log', 'setting'] as const;
 export const USER_ROUTE_IDS = ['home', 'usage', 'key', 'log', 'mcp'] as const;
 
+// 手机底栏只有 5 个槽位（grid-cols-5）：管理员放 4 条高频路由 + 第 5 个「更多」抽屉，
+// 普通用户的 USER_ROUTE_IDS 正好也是 5 条（home/usage/key/log/mcp），第 5 个不是「更多」。
+export const MOBILE_DOCK_SLOTS = 5;
+export const ADMIN_MOBILE_PRIMARY_IDS = ['home', 'user', 'channel', 'log'] as const;
+export function mobilePrimaryIdsForRole(role?: string | null): readonly string[] {
+    return role === 'admin' ? ADMIN_MOBILE_PRIMARY_IDS : USER_ROUTE_IDS;
+}
+
 export function routeIdsForRole(role?: string | null) {
     return role === 'admin' ? ADMIN_ROUTE_IDS : USER_ROUTE_IDS;
 }

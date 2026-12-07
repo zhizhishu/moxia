@@ -93,7 +93,7 @@ export function ChannelAuditSummary({
                 </div>
             </TooltipTrigger>
             <TooltipContent className="border-0 bg-transparent p-0 shadow-none">
-                <div className="w-[260px] rounded-xl border border-border bg-popover px-3 py-2.5 text-xs text-popover-foreground shadow-lg">
+                <div className="w-[260px] rounded-xl border border-border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-lg">
                     <div className="font-medium">
                         模型检测
                         {latestTime && (

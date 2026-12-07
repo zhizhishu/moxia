@@ -57,7 +57,7 @@ export function GuestKeyDetail({ open, onOpenChange, apiKey, spent, nowSec, onLo
                             {tab === 'usage' ? <UsagePane apiKey={apiKey} spent={spent} range={range} /> : tab === 'access' ? <AccessPane apiKey={apiKey} nowSec={nowSec} /> : <ClientTelemetryPanel apiKeyId={apiKey.id} />}
                         </div>
                         <div className="border-t border-border/70 px-5 py-3 max-sm:pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6">
-                            <button type="button" onClick={() => onLogs(apiKey)} className="flex w-full items-center justify-between rounded-2xl bg-muted/40 px-3 py-2.5 text-sm hover:bg-muted/70">
+                            <button type="button" onClick={() => onLogs(apiKey)} className="flex w-full items-center justify-between rounded-2xl bg-muted/40 px-3 py-2 text-sm hover:bg-muted/70">
                                 <span className="flex items-center gap-2"><Logs className="size-4" />{t('logs')}</span>
                                 <ArrowRight className="size-4 text-muted-foreground" />
                             </button>
@@ -123,9 +123,9 @@ function AccessPane({ apiKey, nowSec }: { apiKey: GuestKey; nowSec: number }) {
                     </dd>
                 </dl>
             </div>
-            <div className="grid gap-4 md:grid-cols-2">
-                <GroupList title={ta('ips')} count={data.ips.length} groups={data.ips} mono sub={(g) => (g.values?.length ? ta('clientsOnIP', { list: joinShort(g.values.map(client), ta) }) : '')} nowSec={nowSec} />
-                <GroupList title={ta('clients')} count={data.clients.length} groups={data.clients} label={client} sub={(g) => (g.values?.length ? ta('ipsOnClient', { list: joinShort(g.values, ta) }) : '')} nowSec={nowSec} />
+            <div className="grid grid-cols-4 gap-4 md:grid-cols-8">
+                <GroupList className="col-span-4 min-w-0 md:col-span-4" title={ta('ips')} count={data.ips.length} groups={data.ips} mono sub={(g) => (g.values?.length ? ta('clientsOnIP', { list: joinShort(g.values.map(client), ta) }) : '')} nowSec={nowSec} />
+                <GroupList className="col-span-4 min-w-0 md:col-span-4" title={ta('clients')} count={data.clients.length} groups={data.clients} label={client} sub={(g) => (g.values?.length ? ta('ipsOnClient', { list: joinShort(g.values, ta) }) : '')} nowSec={nowSec} />
             </div>
             <p className="text-xs text-muted-foreground">{ta('note', { days: data.keep_days })}</p>
         </div>
@@ -137,7 +137,7 @@ function joinShort(values: string[], ta: ReturnType<typeof useTranslations>) {
     return rest > 0 ? ta('alert.more', { list: shown.join('、'), n: rest }) : shown.join('、');
 }
 
-function GroupList({ title, count, groups, mono, label, sub, nowSec }: {
+function GroupList({ title, count, groups, mono, label, sub, nowSec, className }: {
     title: string;
     count: number;
     groups: UserAccessGroup[];
@@ -145,18 +145,19 @@ function GroupList({ title, count, groups, mono, label, sub, nowSec }: {
     label?: (v: string) => string;
     sub: (g: UserAccessGroup) => string;
     nowSec: number;
+    className?: string;
 }) {
     const ta = useTranslations('user.access');
     const rel = useRelTime();
     return (
-        <section className="min-w-0 rounded-2xl border border-border/70">
+        <section className={cn('min-w-0 rounded-2xl border border-border/70', className)}>
             <div className="flex items-center justify-between border-b border-border/70 px-3 py-2 text-sm font-semibold">
                 <span>{title}</span>
                 <span className="text-xs font-normal text-muted-foreground">{ta('count', { n: count })}</span>
             </div>
             <ul className="max-h-80 divide-y divide-border/60 overflow-y-auto">
                 {groups.map((g) => (
-                    <li key={g.value} className="px-3 py-2.5">
+                    <li key={g.value} className="px-3 py-2">
                         <div className="flex min-w-0 items-center gap-2">
                             {mono ? <MonoSafeText value={g.value} className="min-w-0 text-sm" /> : <SafeText value={label ? label(g.value) : g.value} title={g.value} className="min-w-0 text-sm font-medium" />}
                             <span className="ml-auto shrink-0 text-xs tabular-nums text-muted-foreground">{ta('times', { n: formatCount(g.requests) })}</span>

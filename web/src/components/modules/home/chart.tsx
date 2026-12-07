@@ -138,9 +138,9 @@ export function StatsChart() {
     };
 
     return (
-        <div className="rounded-3xl bg-card border-card-border border pt-4 pb-3 text-card-foreground custom-shadow">
+        <div className="rounded-3xl bg-card border border-border pt-4 pb-3 text-card-foreground shadow-sm">
             <div className="px-4 pb-2 space-y-2">
-                <div className="flex justify-between items-center">
+                <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
                     <h3 className="font-semibold text-base">{t('title')}</h3>
                     <Tabs value={chartMetricType} onValueChange={(value) => setChartMetricType(value as ChartMetricType)}>
                         <TabsList>

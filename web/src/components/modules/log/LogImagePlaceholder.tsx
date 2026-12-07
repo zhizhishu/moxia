@@ -16,7 +16,7 @@ export function LogMediaOmittedBadge({ placeholder }: { placeholder: OmittedMedi
     return (
         <span
             title={placeholder.raw}
-            className="inline-flex items-center gap-1.5 rounded-md border border-dashed border-border bg-muted/60 px-2 py-0.5 align-middle font-sans text-[11px] text-muted-foreground"
+            className="inline-flex items-center gap-2 rounded-md border border-dashed border-border bg-muted/60 px-2 py-1 align-middle font-sans text-[11px] text-muted-foreground"
         >
             <Ban className="size-3 shrink-0" />
             <span>{what}</span>

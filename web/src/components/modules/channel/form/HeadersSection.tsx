@@ -84,14 +84,15 @@ export function useHeadersSection({ formData, onFormDataChange, t }: FormContext
                     <div className="flex flex-wrap items-center gap-1.5">
                         <Button
                             type="button" variant="ghost" size="sm" onClick={handleAddHeader}
-                            className="h-7 px-2 text-xs text-muted-foreground/70 hover:text-muted-foreground hover:bg-transparent"
+                            data-compact="true"
+                            className="h-7 px-2 text-xs text-muted-foreground/70 hover:text-muted-foreground hover:bg-transparent max-sm:min-h-0 max-sm:min-w-0"
                         >
                             <Plus className="h-3 w-3 mr-1" />
                             {t('customHeaderAdd')}
                         </Button>
                     </div>
                 </div>
-                <div className="grid gap-2 rounded-xl border border-border/70 bg-muted/20 p-2.5">
+                <div className="grid gap-2 rounded-xl border border-border/70 bg-muted/20 p-2">
                     <textarea
                         value={bulkHeaderText}
                         onChange={(event) => setBulkHeaderText(event.target.value)}
@@ -101,7 +102,8 @@ export function useHeadersSection({ formData, onFormDataChange, t }: FormContext
                     <div className="flex justify-end">
                         <Button
                             type="button" variant="outline" size="sm" onClick={handleImportHeaders}
-                            disabled={bulkHeaderText.trim().length === 0} className="h-8 rounded-xl px-3 text-xs"
+                            data-compact="true"
+                            disabled={bulkHeaderText.trim().length === 0} className="h-8 rounded-xl px-3 text-xs max-sm:min-h-0 max-sm:min-w-0"
                         >
                             {t('customHeaderBulkImport')}
                         </Button>
@@ -123,7 +125,8 @@ export function useHeadersSection({ formData, onFormDataChange, t }: FormContext
                             <Button
                                 type="button" variant="ghost" size="sm" onClick={() => handleRemoveHeader(idx)}
                                 disabled={(formData.custom_header ?? []).length <= 1}
-                                className="col-start-2 row-start-1 h-8 w-8 p-0 rounded-xl text-muted-foreground hover:text-destructive hover:bg-transparent disabled:opacity-40 sm:col-start-auto sm:row-start-auto"
+                                data-compact="true"
+                                className="col-start-2 row-start-1 h-8 w-8 p-0 rounded-xl text-muted-foreground hover:text-destructive hover:bg-transparent disabled:opacity-40 sm:col-start-auto sm:row-start-auto max-sm:min-h-0 max-sm:min-w-0"
                                 title="Remove"
                             >
                                 <X className="h-4 w-4" />

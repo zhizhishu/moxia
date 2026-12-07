@@ -65,12 +65,15 @@ export function AccessPlan() {
 
     return (
         <PageWrapper className="h-full min-h-0 rounded-t-3xl [&>*]:h-full [&>*]:min-h-0">
-            {/* 手机上整页一起滚（画布才能拿到接近一屏的高度）；宽屏照旧固定、编辑区内部滚。 */}
-            <div className="flex h-full min-h-0 flex-col gap-3 overflow-y-auto overscroll-contain sm:overflow-hidden">
+            {/* 手机上整页一起滚（画布才能拿到接近一屏的高度）；宽屏照旧固定、编辑区内部滚。
+                底部安全距只在实际滚动的那个容器上给一次：<sm 是本容器滚（用 --mobile-nav-height），
+                sm+ 换成 RouteTargetsEditor 内部滚，本容器让回 sm:pb-0，不叠两层底距。 */}
+            <div className="flex h-full min-h-0 flex-col gap-2 overflow-y-auto overscroll-contain pb-[calc(var(--mobile-nav-height)+1rem)] sm:overflow-hidden sm:pb-0">
+                {/* 顶栏两段：第一段＝方案切换（含状态），第二段＝默认分配方式 + 新建 + 设置。手机各占一行，不再堆成一大块。 */}
                 <div className="shrink-0 rounded-2xl border border-border/70 bg-card/70 p-2 shadow-sm">
                     <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
-                        <div className="flex min-w-0 flex-1 flex-col gap-2 sm:flex-row sm:items-center">
-                            <span className="shrink-0 px-1 text-xs font-medium text-muted-foreground">{t('routes.planLabel')}</span>
+                        <div className="flex min-w-0 flex-1 items-center gap-2">
+                            <span className="hidden shrink-0 px-1 text-xs font-medium text-muted-foreground sm:inline">{t('routes.planLabel')}</span>
                             <SearchableSelect
                                 value={activeSelectedId != null ? String(activeSelectedId) : ''}
                                 onValueChange={(value) => setSelectedId(Number(value))}
@@ -86,7 +89,7 @@ export function AccessPlan() {
                                 className="h-9 min-w-0 max-w-full flex-1 sm:max-w-[22rem]"
                             />
                             {selectedPlan ? (
-                                <div className="hidden min-w-0 flex-wrap gap-1.5 sm:flex">
+                                <div className="hidden min-w-0 flex-wrap gap-1.5 md:flex">
                                     {selectedPlan.is_default && <Badge className="rounded-full">{t('status.default')}</Badge>}
                                     <Badge variant={selectedPlan.enabled ? 'secondary' : 'outline'} className="rounded-full">
                                         {selectedPlan.enabled ? t('status.enabled') : t('status.disabled')}
@@ -98,8 +101,9 @@ export function AccessPlan() {
                             ) : null}
                         </div>
 
+                        {/* 第二段：默认分配方式 + 新建 + 设置，紧凑一行（窄屏自动折行、不挤压方案选择）。 */}
                         <div className="flex min-w-0 flex-wrap items-center gap-2 lg:justify-end">
-                            <GlobalRouteModeSelect />
+                            <GlobalRouteModeSelect className="min-w-0" />
                             <CreatePlanPanel plans={orderedPlans} onCreated={setSelectedId} />
                             {selectedPlan ? (
                                 <PlanSettingsDialog

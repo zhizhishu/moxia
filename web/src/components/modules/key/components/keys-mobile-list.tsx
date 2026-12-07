@@ -21,7 +21,7 @@ export function KeysMobileList({ keys, spentOf, unpricedOf, ownerOf, nowSec, han
     handlers: KeyRowHandlers;
 }) {
     const t = useTranslations('keys.table');
-    const cell = 'min-w-0';
+    const cell = 'col-span-2 min-w-0';
     const cap = 'mb-1 text-[11px] text-muted-foreground';
     return (
         <div className="space-y-3">
@@ -44,12 +44,12 @@ export function KeysMobileList({ keys, spentOf, unpricedOf, ownerOf, nowSec, han
                             {ownerOf && <><span className="truncate">{ownerOf(k)}</span><span>·</span></>}
                             <MaskedKey value={k.api_key} />
                         </div>
-                        <div className="mt-3 grid grid-cols-2 gap-x-4 gap-y-3">
+                        <div className="mt-3 grid grid-cols-4 gap-x-4 gap-y-3">
                             <div className={cell}><div className={cap}>{t('spend')}</div><SpendCell spent={spent} cap={k.max_cost} unpriced={unpricedOf?.(k.id)} className="w-full" /></div>
                             <div className={cell}><div className={cap}>{t('expiry')}</div><ExpiryCell expireAt={k.expire_at} nowSec={nowSec} /></div>
                             <div className={cell}><div className={cap}>{t('access')}</div><AccessCell apiKey={k} /></div>
                             <div className={cell}><div className={cap}>{t('lastUsed')}</div><LastUsedCell apiKey={k} nowSec={nowSec} /></div>
-                            {(k.access_plans?.length ?? 0) > 0 && <div className={cn(cell, 'col-span-2')}><div className={cap}>{t('plans')}</div><PlanCell apiKey={k} /></div>}
+                            {(k.access_plans?.length ?? 0) > 0 && <div className={cn(cell, 'col-span-4')}><div className={cap}>{t('plans')}</div><PlanCell apiKey={k} /></div>}
                         </div>
                     </div>
                 );

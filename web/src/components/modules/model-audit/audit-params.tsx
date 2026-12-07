@@ -49,7 +49,7 @@ export function renderAuditParams(state: AuditPageContext) {
             onClick={() => choosePreset(id)}
             aria-pressed={preset === id}
             className={cn(
-                'rounded-2xl border px-4 py-3.5 text-left transition-colors',
+                'rounded-2xl border px-3 py-3 text-left transition-colors',
                 preset === id ? 'border-2 border-primary bg-primary/5 -m-px' : 'border-border',
             )}
         >
@@ -67,10 +67,11 @@ export function renderAuditParams(state: AuditPageContext) {
     const modelsSuffix = targetModels.length > 1 ? `（${targetModels.length} 个模型合计）` : '';
 
     const renderParams = () => (
-        <aside className="flex min-h-0 w-full flex-col gap-5 rounded-3xl border border-border bg-card p-5">
+        <aside className="flex min-h-0 w-full flex-col gap-4 rounded-3xl border border-border bg-card p-4 sm:p-5">
             <section>
-                <div className="grid gap-4 sm:grid-cols-2 md:grid-cols-1 lg:grid-cols-2">
-                    <div className="min-w-0">
+                {/* 始终单列：4/8/12 栅格下两个子 field 各占满行（不用 sm 两列：md 起 aside 只有 440px，两列会挤）。 */}
+                <div className="grid grid-cols-4 gap-3 md:grid-cols-8 lg:grid-cols-12">
+                    <div className="col-span-4 min-w-0 md:col-span-8 lg:col-span-12">
                         <label className="mb-1 block text-xs text-muted-foreground">渠道</label>
                         <SearchableSelect
                             value={channel ? String(channel.id) : ''}
@@ -87,12 +88,13 @@ export function renderAuditParams(state: AuditPageContext) {
                             disabled={visibleChannels.length === 0}
                         />
                     </div>
-                    <div className="min-w-0">
+                    <div className="col-span-4 min-w-0 md:col-span-8 lg:col-span-12">
                         <div className="mb-1 flex items-center justify-between gap-2">
                             <label className="block text-xs text-muted-foreground">模型（可多选）</label>
                             {models.length > 1 && (
                                 <button
                                     type="button"
+                                    data-compact="true"
                                     className="text-[11px] text-primary hover:underline"
                                     onClick={() => setModelNames(targetModels.length === models.length ? [] : [...models])}
                                 >
@@ -113,7 +115,7 @@ export function renderAuditParams(state: AuditPageContext) {
                         />
                     </div>
                 </div>
-                <div className="mt-2 flex items-center gap-1 rounded-xl border border-border bg-muted/40 p-0.5 text-xs">
+                <div data-compact="true" className="mt-2 flex items-center gap-1 rounded-xl border border-border bg-muted/40 p-0.5 text-xs">
                     {([
                         ['all', `全部 ${channels.length}`],
                         ['enabled', `已启用 ${enabledChannels.length}`],
@@ -122,6 +124,7 @@ export function renderAuditParams(state: AuditPageContext) {
                         <button
                             key={key}
                             type="button"
+                            data-compact="true"
                             onClick={() => setChannelFilter(key)}
                             className={cn(
                                 'flex-1 rounded-lg px-2 py-1 transition-colors',
@@ -135,8 +138,8 @@ export function renderAuditParams(state: AuditPageContext) {
             </section>
 
             <section>
-                <p className="mb-3 text-xs font-medium text-muted-foreground">查多细</p>
-                <div className="grid gap-3">
+                <p className="mb-2 text-xs font-medium text-muted-foreground">查多细</p>
+                <div className="grid gap-2">
                     {presetCard('quick', '快速', `${quickCount} 项 · 约 ${quickReq} 次${modelsSuffix}`, '通不通、上游报的用量和实际对不对得上。')}
                     {presetCard(
                         'full',
@@ -166,12 +169,13 @@ export function renderAuditParams(state: AuditPageContext) {
                                     aria-label="数字习惯"
                                 />
                                 <span className="min-w-0 flex-1 truncate">数字习惯</span>
-                                <span className="inline-flex rounded-lg border border-border bg-background p-0.5" role="group" aria-label="数字习惯采样次数">
+                                <span data-compact="true" className="inline-flex rounded-lg border border-border bg-background p-0.5" role="group" aria-label="数字习惯采样次数">
                                     {([100, 200] as const).map((n) => (
                                         <button
                                             key={n}
                                             type="button"
                                             aria-pressed={hlwySamples === n}
+                                            data-compact="true"
                                             onClick={(event) => { event.preventDefault(); setHlwySamples(n); }}
                                             className={cn('rounded-md px-1.5 py-px text-[11px] tabular-nums', hlwySamples === n ? 'bg-primary text-primary-foreground' : 'text-muted-foreground')}
                                         >
@@ -229,7 +233,7 @@ export function renderAuditParams(state: AuditPageContext) {
                 )}
             </section>
             <section className="border-t border-border pt-4">
-                <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-sm">
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-sm">
                     <label className="flex items-center gap-2" title="检测本来就在服务器上排队跑，关掉页面也不会停。不勾的话，提交后直接跳到「任务」看着它跑。">
                         <input type="checkbox" checked={background} onChange={(event) => setBackground(event.target.checked)} />
                         放到后台跑，关掉页面也继续
@@ -256,7 +260,7 @@ export function renderAuditParams(state: AuditPageContext) {
                 {startReason && !submitting && (
                     <p className="mt-2 text-center text-xs leading-5 text-amber-700">{startReason}</p>
                 )}
-                <p className="mt-2.5 flex flex-wrap items-center justify-center gap-1 text-center text-xs text-muted-foreground">
+                <p className="mt-2 flex flex-wrap items-center justify-center gap-1 text-center text-xs text-muted-foreground">
                     {!hlwyOn
                         ? '会真的调用上游，按正常价格计费。'
                         : hlwyPlan

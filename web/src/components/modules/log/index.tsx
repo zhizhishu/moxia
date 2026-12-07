@@ -18,11 +18,13 @@ export function Log() {
     const state = { ...page, ...controls };
     const { t, logPanel, setLogPanel } = state;
     // 分类切换器。两个视图共用同一个元素，避免两份定义各自漂移。
+    // 手机：三等分、每个 tab 48px（占满一行，块高正好 48px，p-0 不再额外加高）；
+    // 桌面（md=768px 起，跟 shell 侧边栏同一个断点）：退回紧凑分段控件（p-1 + h-8）。
     const logPanelSwitcher = (
         <div
             role="tablist"
             aria-label="日志分类"
-            className="flex flex-none shrink-0 items-center gap-1 self-start rounded-lg bg-muted/60 p-1"
+            className="grid w-full auto-cols-fr grid-cols-3 flex-none shrink-0 items-center gap-1 self-start rounded-lg bg-muted/60 p-0 md:inline-flex md:w-auto md:p-1"
         >
             {([
                 { id: 'live' as const, label: t('tabs.live'), Icon: RotateCw },
@@ -36,7 +38,7 @@ export function Log() {
                     aria-selected={logPanel === id}
                     onClick={() => setLogPanel(id)}
                     className={cn(
-                        'inline-flex h-11 items-center justify-center gap-1.5 rounded-lg px-2.5 text-xs font-medium whitespace-nowrap transition-colors sm:h-8',
+                        'inline-flex h-12 min-w-0 items-center justify-center gap-2 rounded-lg px-2 text-xs font-medium whitespace-nowrap transition-colors md:h-8 md:gap-2 md:px-3',
                         logPanel === id
                             ? 'bg-background text-foreground shadow-sm'
                             : 'text-muted-foreground hover:bg-background/60 hover:text-foreground'

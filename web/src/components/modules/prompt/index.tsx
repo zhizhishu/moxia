@@ -6,15 +6,8 @@ import type { LucideIcon } from 'lucide-react';
 import type { ApiError } from '@/api/types';
 import { useAccessPlanList } from '@/api/endpoints/access-plan';
 import { useChannelList } from '@/api/endpoints/channel';
-import {
-    useCreatePromptRule,
-    useDeletePromptRule,
-    usePromptRuleList,
-    useReorderPromptRules,
-    useTogglePromptRule,
-    useUpdatePromptRule,
-    type PromptRule,
-} from '@/api/endpoints/prompt-rule';
+import { useCreatePromptRule, useDeletePromptRule, usePromptRuleList, useReorderPromptRules,
+    useTogglePromptRule, useUpdatePromptRule, type PromptRule } from '@/api/endpoints/prompt-rule';
 import { useAuthStore } from '@/api/endpoints/user';
 import { PageWrapper } from '@/components/common/PageWrapper';
 import { toast } from '@/components/common/Toast';
@@ -44,11 +37,8 @@ import {
     promptRuleValuesEqual,
 } from './rule-model';
 
-// 提示词页：管理员按「一条规则 = 一段文字 + 管哪些方案/渠道/模型 + 放在前面还是后面」
-// 管理；普通用户只看到由管理员统一管理的说明。命中与合并效果都以后端结果为准。
-//
-// 排版（稿 03）：① 页顶一句话（标题由应用壳提供）② 一张白卡 ③ 卡顶一行（分段 tabs｜搜索｜
-// outline 小按钮 + 新建）④ 规则表格通栏，行点击弹居中弹窗（稿 04）编辑；快速模板收进「新建」弹窗。
+// 管理员按规则管理文字、方案/渠道/模型与插入位置；普通用户只看说明，命中与合并以后端为准。
+// 排版：壳标题、白卡、tabs/搜索/新建、通栏规则表；行点击弹窗编辑，快速模板收进新建弹窗。
 
 function apiErrorMessage(error: unknown): string | undefined {
     return (error as ApiError | undefined)?.message;
@@ -59,14 +49,17 @@ function LayerCard({
     title,
     description,
     enabled,
+    className,
 }: {
     icon: LucideIcon;
     title: string;
     description: string;
     enabled: boolean;
+    /** 网格占位（4/8/12 栅格）：由调用点给出 col-span-*，子项一律 min-w-0。 */
+    className?: string;
 }) {
     return (
-        <div className="rounded-3xl border border-border bg-card p-4">
+        <div className={cn('min-w-0 rounded-3xl border border-border bg-card p-4', className)}>
             <div className="flex items-start gap-3">
                 <div className={cn(
                     'flex size-10 items-center justify-center rounded-2xl border',
@@ -90,7 +83,7 @@ function UserPromptView() {
     const setActiveItem = useNavStore((state) => state.setActiveItem);
 
     return (
-        <PageWrapper className="h-full min-h-0 min-w-0 max-w-full overflow-hidden overflow-y-auto overscroll-contain space-y-5 rounded-t-3xl pb-24 md:pb-4">
+        <PageWrapper className="h-full min-h-0 min-w-0 max-w-full overflow-hidden overflow-y-auto overscroll-contain space-y-5 rounded-t-3xl pb-[calc(var(--mobile-nav-height)+1rem)] md:pb-4">
             <section className="rounded-3xl border border-border bg-card p-6">
                 <div className="flex flex-wrap items-start justify-between gap-4">
                     <div className="max-w-2xl">
@@ -110,20 +103,24 @@ function UserPromptView() {
                 </div>
             </section>
 
-            <div className="grid gap-4 md:grid-cols-3">
+            {/* 4/8/12 栅格：手机 4 列（每卡 span-4 单列）/ md 8 列 2 列 / lg 12 列 3 列，子项均 min-w-0。 */}
+            <div className="grid grid-cols-4 gap-4 md:grid-cols-8 lg:grid-cols-12">
                 <LayerCard
+                    className="col-span-4 md:col-span-4 lg:col-span-4"
                     icon={KeyRound}
                     title="管理员策略"
                     description="管理员按方案、渠道、模型配置规则，命中请求会按位置加系统提示词，不会删掉你自带的。"
                     enabled
                 />
                 <LayerCard
+                    className="col-span-4 md:col-span-4 lg:col-span-4"
                     icon={GitBranch}
                     title="模型路由"
                     description="如果你的 API Key 绑定了不同方案，同一个请求模型可能应用不同的提示词策略。"
                     enabled
                 />
                 <LayerCard
+                    className="col-span-4 md:col-span-4 lg:col-span-4"
                     icon={Radio}
                     title="渠道约束"
                     description="最终转发到不同上游渠道时，渠道级规则排在最外面。"
@@ -134,7 +131,8 @@ function UserPromptView() {
     );
 }
 
-const BOTTOM_PAD = 'pb-[calc(7rem+env(safe-area-inset-bottom))] md:pb-4';
+// 全页唯一纵向滚动容器的安全底距：底栏高度（Track A 维护的变量）+ 16px，桌面 md:pb-4。
+const BOTTOM_PAD = 'pb-[calc(var(--mobile-nav-height)+1rem)] md:pb-4';
 
 type WorkspaceTab = 'rules' | 'preview' | 'redteam';
 
@@ -142,7 +140,7 @@ type WorkspaceTab = 'rules' | 'preview' | 'redteam';
 function PanelBar({ title, hint, onBack }: { title: string; hint: string; onBack: () => void }) {
     return (
         <div className="flex flex-wrap items-center gap-2 px-1">
-            <Button type="button" variant="outline" size="sm" className="h-9 rounded-xl px-2.5" onClick={onBack}>
+            <Button type="button" variant="outline" size="sm" className="h-9 shrink-0 rounded-xl px-2 max-sm:min-h-0 max-sm:min-w-0" onClick={onBack}>
                 <ChevronLeft className="size-4" />
                 返回规则
             </Button>

@@ -28,6 +28,7 @@ export function renderRiskMethods(state: RiskAuditState) {
                     <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
                         <button
                             type="button"
+                            data-compact="true"
                             className={cn(btn, 'h-8 min-w-0 max-w-full')}
                             disabled
                             title={t('decision.sampleTestUnavailable')}
@@ -45,7 +46,7 @@ export function renderRiskMethods(state: RiskAuditState) {
                 )}
             >
                 <div className="min-w-0 max-w-full px-4 py-4 sm:px-5">
-                    <div className="grid min-w-0 max-w-full grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4 lg:items-start">
+                    <div className="grid min-w-0 max-w-full grid-cols-4 gap-4 md:grid-cols-8 lg:grid-cols-12 lg:items-start [&>*]:col-span-4 [&>*]:min-w-0 [&>*]:md:col-span-4 [&>*]:lg:col-span-3">
                         {/* 审查范围三档（用户 11-28 12:10 / 12:51）：与下面渠道/模型/阈值同一样式同一行，
                             放不下随网格自然换行但列对齐。 */}
                         <Field label={t('decision.scope')} tip={t('decision.scopeTip')}>
@@ -142,7 +143,7 @@ export function renderRiskMethods(state: RiskAuditState) {
             >
                 {draft.openai ? (
                 <div className="min-w-0 max-w-full px-4 py-4 sm:px-5">
-                    <div className="grid min-w-0 max-w-full grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4 lg:items-start">
+                    <div className="grid min-w-0 max-w-full grid-cols-4 gap-4 md:grid-cols-8 lg:grid-cols-12 lg:items-start [&>*]:col-span-4 [&>*]:min-w-0 [&>*]:md:col-span-4 [&>*]:lg:col-span-3">
                             <Field label={t('openai.channel')} tip={t('openai.channelTip')} hint={draft.openai.channel_id > 0 ? undefined : t('openai.channelRequired')}>
                                 <SearchableSelect
                                     value={draft.openai.channel_id > 0 ? String(draft.openai.channel_id) : ''}
@@ -168,11 +169,11 @@ export function renderRiskMethods(state: RiskAuditState) {
                             </Field>
                         </div>
                         <div className="mt-4 min-w-0 max-w-full">
-            <div className="mb-1.5 flex min-w-0 items-center gap-1 text-xs font-medium text-muted-foreground">
+            <div className="mb-1.5 flex h-5 min-w-0 items-center gap-1 text-xs font-medium leading-5 text-muted-foreground">
                                 {t('openai.categories')}
                                 <HelpTip content={t('openai.categoriesTip')} />
                             </div>
-                            <div className="grid min-w-0 max-w-full grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                            <div className="grid min-w-0 max-w-full grid-cols-4 gap-2 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-4 [&>*]:min-w-0 [&>*]:md:col-span-4 [&>*]:lg:col-span-4">
                                 {OPENAI_MODERATION_CATEGORIES.map((category) => {
                                     const value = draft.openai?.category_thresholds?.[category] ?? 0;
                                     const imageCapable = OPENAI_IMAGE_CATEGORIES.includes(category);
@@ -180,7 +181,7 @@ export function renderRiskMethods(state: RiskAuditState) {
                                         <div key={category} className="flex min-w-0 max-w-full items-center gap-2">
                                             {/* 类别标签手机上占剩余宽度（truncate 带 title），桌面才固定 w-40：
                                                 固定 160px + 数字框 96px 在 390px 容器里会把行/卡片顶宽。 */}
-                                            <span className="flex min-w-0 flex-1 items-center gap-1 text-xs text-muted-foreground sm:w-40 sm:flex-none" title={category}>
+                                            <span className="flex min-w-0 flex-1 items-center gap-1 text-xs leading-5 text-muted-foreground sm:w-40 sm:flex-none" title={category}>
                                                 <span className="min-w-0 truncate">{t(`openai.cat.${category.replace(/\//g, '_')}`)}</span>
                                                 {imageCapable ? <span className="shrink-0 rounded bg-muted px-1 text-[10px] leading-4 text-muted-foreground">{t('openai.catImage')}</span> : null}
                                             </span>

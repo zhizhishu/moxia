@@ -42,16 +42,17 @@ function SegTabs({ value, onChange, counts }: {
         { value: 'off', label: '已关闭', count: counts.off },
     ];
     return (
-        <div role="tablist" aria-label="按状态筛选规则" className="inline-flex items-center rounded-lg bg-muted p-[3px] text-muted-foreground max-sm:min-h-11 max-sm:p-1">
+        <div role="tablist" aria-label="按状态筛选规则" className="inline-flex items-center rounded-lg bg-muted p-1 text-muted-foreground max-sm:w-full">
             {options.map((option) => (
                 <button
                     key={option.value}
                     type="button"
                     role="tab"
                     aria-selected={value === option.value}
+                    data-compact="true"
                     onClick={() => onChange(option.value)}
                     className={cn(
-                        'inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-sm font-medium whitespace-nowrap transition-colors',
+                        'inline-flex h-8 min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2 text-sm font-medium transition-colors max-sm:flex-1',
                         value === option.value ? 'bg-background text-foreground shadow-sm' : 'hover:text-foreground',
                     )}
                 >
@@ -357,6 +358,7 @@ export function RuleList({
                         <button
                             type="button"
                             aria-label="清空搜索"
+                            data-compact="true"
                             onClick={() => setQuery('')}
                             className="absolute right-1 top-1/2 inline-flex size-7 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground hover:text-foreground max-sm:size-11"
                         >
@@ -482,7 +484,7 @@ export function RuleList({
                 </table>
             </div>
 
-            <div className="flex min-w-0 flex-wrap items-center gap-2 border-t border-border/60 px-4 py-2.5 text-xs text-muted-foreground sm:px-5">
+            <div className="flex min-w-0 flex-wrap items-center gap-2 border-t border-border/60 px-4 py-2 text-xs text-muted-foreground sm:px-5">
                 <span>共 {rules.length} 条 · {counts.on} 条启用</span>
                 <span className="ml-auto flex min-w-0 items-center gap-1">
                     按叠加顺序排列，越靠下越靠外

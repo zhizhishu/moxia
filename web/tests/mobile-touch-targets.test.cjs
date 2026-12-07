@@ -8,7 +8,7 @@
 // the entire store/API/stream mock graph, which is out of scope here.
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { readSplitSource } = require('./read-split-source.cjs');
+const { readFileSync } = require('node:fs');
 const path = require('node:path');
 const { load } = require('./load-typescript.cjs');
 
@@ -27,7 +27,7 @@ function find(node, pred, out = []) {
 }
 
 const reactStubs = (extra = {}) => ({
-    useState: extra.useState,
+    useState: extra.useState ?? ((initial) => [typeof initial === 'function' ? initial() : initial, () => {}]),
     useEffect: () => {},
     useRef: () => ({ current: null }),
     useMemo: extra.useMemo,
@@ -36,7 +36,7 @@ const reactStubs = (extra = {}) => ({
     ...extra.direct,
 });
 
-const src = (rel) => readSplitSource(path.resolve(__dirname, '..', rel), 'utf8');
+const src = (rel) => readFileSync(path.resolve(__dirname, '..', rel), 'utf8');
 
 // ------------------------------ shared Button -------------------------------
 test('Button base: mobile min 44x44, desktop sizes intact', () => {
@@ -146,6 +146,8 @@ test('Switch: Root is a real 44x44 mobile target; painted rail stays 32x18; no n
 // -------------------------- ui-bits: Checkbox / Seg / HelpTip ----------------
 test('Checkbox: real mobile button 44, 16px painted box, mixed + stopPropagation + onChange', () => {
     const { Checkbox } = load('src/components/modules/user/components/ui-bits.tsx', {
+        'next-intl': { useTranslations: () => (key) => key },
+        '@/components/ui/popover': { Popover: 'Popover', PopoverTrigger: 'PopoverTrigger', PopoverContent: 'PopoverContent' },
         'react/jsx-runtime': JSX_RUNTIME,
         'lucide-react': { Check: 'Check', CircleHelp: 'CircleHelp', Minus: 'Minus' },
         '@/lib/utils': { cn: cnMock },
@@ -156,7 +158,7 @@ test('Checkbox: real mobile button 44, 16px painted box, mixed + stopPropagation
     assert.equal(el.props.role, 'checkbox');
     assert.equal(el.props['aria-checked'], 'mixed');
     assert.equal(el.props['aria-label'], 'select row');
-    assert.match(el.props.className, /max-sm:size-11/);
+    assert.match(el.props.className, /max-md:size-11/);
 
     // The painted 16px box is a noninteractive decoration inside the button.
     const box = find(el, (n) => n.props?.className?.includes('rounded-[4px] border'))[0];
@@ -178,25 +180,36 @@ test('Checkbox: real mobile button 44, 16px painted box, mixed + stopPropagation
 test('CheckMark stays purely decorative (16px, not inflated)', () => {
     const s = src('src/components/modules/user/components/ui-bits.tsx');
     assert.match(s, /export function CheckMark[\s\S]*?size-4[\s\S]*?rounded-\[4px\] border/);
-    assert.doesNotMatch(s, /export function CheckMark[\s\S]*?max-sm:size-11/);
+    const checkMark = s.slice(s.indexOf('export function CheckMark'), s.indexOf('export function Seg'));
+    assert.doesNotMatch(checkMark, /max-(?:sm|md):size-11/);
 });
 
-test('HelpTip: focusable target 44 on mobile, 14px graphic kept', () => {
+test('HelpTip: compact inline button and portaled popover do not inflate form labels', () => {
     const { HelpTip } = load('src/components/modules/user/components/ui-bits.tsx', {
         'react/jsx-runtime': JSX_RUNTIME,
         'lucide-react': { Check: 'Check', CircleHelp: 'CircleHelp', Minus: 'Minus' },
         '@/lib/utils': { cn: cnMock },
+        '@/components/ui/popover': { Popover: 'Popover', PopoverTrigger: 'PopoverTrigger', PopoverContent: 'PopoverContent' },
+        'next-intl': { useTranslations: () => (key) => key },
     });
-    const tip = HelpTip({ content: 'why' });
-    const target = find(tip, (n) => n.props?.tabIndex === 0)[0];
-    assert.ok(target, 'focusable target must exist');
+    const tip = HelpTip({ content: 'why', align: 'end' });
+    const target = find(tip, (n) => n.type === 'button')[0];
+    assert.ok(target, 'native focusable button must exist');
     assert.equal(target.props['aria-label'], 'why');
-    assert.match(target.props.className, /size-3\.5/);
-    assert.match(target.props.className, /max-sm:size-11/);
+    assert.equal(target.props['data-compact'], 'true');
+    assert.match(target.props.className, /size-4/);
+    assert.doesNotMatch(target.props.className, /max-sm:size-11/);
+    const content = find(tip, (n) => n.type === 'PopoverContent')[0];
+    assert.equal(content.props.align, 'end');
+    assert.equal(content.props.children, 'why');
+    const drawer = src('src/components/modules/user/components/users-mutate-drawer.tsx');
+    assert.match(drawer, /\[&>button\]:size-11/, 'standalone heading action enlarges the actual trigger');
 });
 
-test('Seg: tab targets 44 on mobile (container 52 - p-1), desktop h-8/h-9 + p-[3px] kept', () => {
+test('Seg: mobile auto-height contains real 44px buttons, desktop stays compact', () => {
     const { Seg } = load('src/components/modules/user/components/ui-bits.tsx', {
+        'next-intl': { useTranslations: () => (key) => key },
+        '@/components/ui/popover': { Popover: 'Popover', PopoverTrigger: 'PopoverTrigger', PopoverContent: 'PopoverContent' },
         'react/jsx-runtime': JSX_RUNTIME,
         'lucide-react': { Check: 'Check', CircleHelp: 'CircleHelp', Minus: 'Minus' },
         '@/lib/utils': { cn: cnMock },
@@ -210,87 +223,178 @@ test('Seg: tab targets 44 on mobile (container 52 - p-1), desktop h-8/h-9 + p-[3
     });
     assert.equal(list.type, 'div');
     assert.equal(list.props.role, 'tablist');
-    assert.match(list.props.className, /max-sm:h-13/);
-    assert.match(list.props.className, /max-sm:p-1/);
-    assert.match(list.props.className, /h-9/);
+    assert.match(list.props.className, /h-auto/);
+    assert.match(list.props.className, /p-1/);
+    assert.match(list.props.className, /md:h-9/);
+    assert.doesNotMatch(list.props.className, /p-\[3px\]/);
     const tabs = find(list, (n) => n.props?.role === 'tab');
     assert.equal(tabs.length, 2);
     assert.equal(tabs[0].props['aria-selected'], true);
-    for (const tab of tabs) assert.match(tab.props.className, /h-full/);
+    for (const tab of tabs) assert.match(tab.props.className, /min-h-11/);
     tabs[1].props.onClick();
     assert.deepEqual(picked, ['b']);
 });
 
 // ---------------------------------- Navbar ----------------------------------
-test('NavBar: dock buttons are real 44x44 on mobile, desktop md sizing widened, select handler intact', async () => {
-    let picked = null;
-    const setActiveItem = (item) => { picked = item; };
+function routeConfig() {
+    return load('src/route/config.tsx', {
+        './lazy-with-preload': { lazyWithPreload: () => ({}) },
+        'lucide-react': new Proxy({}, { get: (_, name) => String(name) }),
+    });
+}
+
+function renderNav(role, activeItem, setActiveItem = () => {}) {
     const { NavBar } = load('src/components/modules/navbar/navbar.tsx', {
-        react: reactStubs(),
+        react: { ...reactStubs(), Fragment: 'Fragment' },
         'react/jsx-runtime': JSX_RUNTIME,
         '@/lib/utils': { cn: cnMock },
+        'lucide-react': { Menu: 'Menu' },
         'motion/react': { motion: new Proxy({}, { get: (_, k) => (props) => ({ type: `motion.${String(k)}`, props }) }) },
-        './nav-store': { useNavStore: () => ({ activeItem: 'dashboard', setActiveItem: () => {} }) },
-        '@/route/config': { routesForRole: () => [{ id: 'dashboard', icon: 'Icon' }, { id: 'logs', icon: 'Icon' }], navGroupsForRole: () => null },
+        './nav-store': { useNavStore: () => ({ activeItem, setActiveItem }) },
+        './nav-more-drawer': { NavMoreDrawer: 'NavMoreDrawer' },
+        '@/route/config': routeConfig(),
         '@/route/use-preload': { usePreload: () => ({ preload: () => Promise.resolve() }) },
         '@/lib/animations/fluid-transitions': { ENTRANCE_VARIANTS: { navbar: {} } },
-        '@/api/endpoints/user': { useAuthStore: (sel) => sel({ user: { role: 'admin' } }) },
+        '@/api/endpoints/user': { useAuthStore: (sel) => sel({ user: { role } }) },
         'next-intl': { useTranslations: () => (key) => key },
     });
-    const nav = NavBar({ activeItem: 'dashboard', setActiveItem });
-    const buttons = find(nav, (n) => n.type === 'motion.button');
-    assert.equal(buttons.length, 2);
-    for (const btn of buttons) {
-        // Mobile dock item: the actual <button> footprint is 44x44 (was h-10 w-10).
-        assert.match(btn.props.className, /h-11 w-11/);
-        // Desktop sidebar item: md:w-32→md:w-36 so long labels (凭据脱敏/API Key) fit without truncation.
-        assert.match(btn.props.className, /md:h-auto md:w-36/);
+    return NavBar({ activeItem, setActiveItem });
+}
+
+test('NavBar: admin dock is fixed full-width five slots; sidebar and dock routes are addressable', async () => {
+    let picked;
+    const nav = renderNav('admin', 'dashboard', (id) => { picked = id; });
+    const dock = find(nav, (n) => n.props?.['aria-label'] === 'Mobile Navigation')[0];
+    for (const token of ['fixed', 'inset-x-0', 'bottom-0', 'grid-cols-5', 'gap-0', 'bg-background', 'border-t', 'md:hidden']) {
+        assert.ok(dock.props.className.split(' ').includes(token), token);
     }
-    const active = buttons.find((b) => b.props['aria-current'] === 'page');
-    assert.ok(active, 'active item must be marked');
-    assert.equal(active.props['aria-label'], 'dashboard');
-    assert.equal(typeof active.props.onClick, 'function');
-    active.props.onClick();
-    await new Promise((r) => setImmediate(r));
-    await new Promise((r) => setImmediate(r));
-    assert.equal(picked, 'dashboard');
-    // Dock still scrolls internally (no document overflow by construction).
-    const s = src('src/components/modules/navbar/navbar.tsx');
-    assert.match(s, /overflow-x-auto/);
-    assert.match(s, /max-w-\[calc\(100vw-1rem\)\]/);
-    assert.match(s, /aria-current="page"/);
+    assert.match(dock.props.className, /z-\[var\(--z-dock\)\]/);
+    assert.match(dock.props.className, /pb-\[env\(safe-area-inset-bottom,0px\)\]/);
+    assert.doesNotMatch(dock.props.className, /overflow-x-auto|translate-x|backdrop-blur/);
+    const buttons = find(dock, (n) => n.type === 'button');
+    assert.equal(buttons.length, 5);
+    assert.deepEqual(buttons.slice(0, 4).map((n) => n.props['data-route-id']), ['home', 'user', 'channel', 'log']);
+    for (const button of buttons) {
+        assert.match(button.props.className, /h-14 min-w-0/);
+        assert.ok(button.props['aria-label']);
+    }
+    assert.equal(buttons[4].props['data-nav-more'], 'true');
+    assert.equal(buttons[4].props['data-active'], 'true', 'overflow route highlights More');
+    const desktop = find(nav, (n) => n.type === 'motion.button');
+    assert.equal(desktop.length, 16);
+    assert.deepEqual(new Set(desktop.map((n) => n.props['data-route-id'])), new Set(routeConfig().ADMIN_ROUTE_IDS));
+    buttons[1].props.onClick();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(picked, 'user', 'preload still leads to route selection');
+    const primary = renderNav('admin', 'home');
+    assert.equal(find(primary, (n) => n.props?.['data-nav-more'] === 'true')[0].props['data-active'], undefined);
+});
+
+test('NavBar: normal-user dock follows USER_ROUTE_IDS exactly, without More or overflow', () => {
+    const nav = renderNav('user', 'key');
+    const dock = find(nav, (n) => n.props?.['aria-label'] === 'Mobile Navigation')[0];
+    const buttons = find(dock, (n) => n.type === 'button');
+    assert.deepEqual(buttons.map((n) => n.props['data-route-id']), ['home', 'usage', 'key', 'log', 'mcp']);
+    assert.equal(find(dock, (n) => n.props?.['data-nav-more']).length, 0);
+    assert.equal(buttons[2].props['aria-current'], 'page');
+});
+
+test('More drawer: all 16 routes in five groups, four columns, complete labels and close-on-select', () => {
+    const config = routeConfig();
+    const events = [];
+    const { NavMoreDrawer } = load('src/components/modules/navbar/nav-more-drawer.tsx', {
+        react: reactStubs(),
+        'react/jsx-runtime': JSX_RUNTIME,
+        'lucide-react': { Compass: 'Compass', X: 'X' },
+        'next-intl': { useTranslations: () => (key) => key === 'redact' ? '凭据脱敏' : key },
+        '@/lib/utils': { cn: cnMock },
+        '@/route/config': config,
+        '@/components/ui/dialog': Object.fromEntries(['Dialog', 'DialogContent', 'DialogDescription', 'DialogHeader', 'DialogTitle'].map((name) => [name, name])),
+        '@/components/modules/command/command-palette': { CommandSearchButton: 'CommandSearchButton' },
+    });
+    const drawer = NavMoreDrawer({ open: true, activeItem: 'redact', routes: config.routesForRole('admin'), onSelect: (id) => events.push(id), onOpenChange: (open) => events.push(open) });
+    assert.equal(find(drawer, (n) => n.type === 'section').length, 5);
+    const routes = find(drawer, (n) => n.type === 'button' && n.props['data-route-id']);
+    assert.equal(routes.length, 16);
+    assert.deepEqual(new Set(routes.map((n) => n.props['data-route-id'])), new Set(config.ADMIN_ROUTE_IDS));
+    for (const route of routes) {
+        assert.match(route.props.className, /min-h-16 min-w-0/);
+        const label = find(route, (n) => n.type === 'span')[0];
+        assert.match(label.props.className, /whitespace-normal/);
+        assert.doesNotMatch(label.props.className, /truncate|line-clamp/);
+    }
+    const redact = routes.find((n) => n.props['data-route-id'] === 'redact');
+    assert.equal(redact.props['aria-label'], '凭据脱敏');
+    redact.props.onClick();
+    assert.deepEqual(events, ['redact', false]);
+    assert.equal(find(drawer, (n) => n.type === 'CommandSearchButton').length, 1);
+    assert.match(src('src/components/modules/navbar/nav-more-drawer.tsx'), /grid grid-cols-4 gap-2/);
 });
 
 // ------------------------ Log page (source-level locks) ----------------------
 // Whole-component load would need the full log store/API/stream mock graph; the
 // responsive primitives and their exact call sites are locked at source level.
-test('Log page: listed controls >=44 on mobile, desktop classes preserved', () => {
-    const s = src('src/components/modules/log/index.tsx');
-    // Category tabs (desktop 32px preserved via sm:h-8).
-    assert.ok(s.includes("'inline-flex h-11 items-center justify-center gap-1.5 rounded-lg px-2.5 text-xs font-medium whitespace-nowrap transition-colors sm:h-8'"));
-    // Search input + clear button: 44 button inside a 44 input, text cleared via pr-11.
-    assert.match(s, /className="h-11 w-full rounded-lg border border-input bg-background pl-8 pr-11[^"]*sm:h-9 sm:pr-7"/);
-    assert.match(s, /className="absolute right-0 top-1\/2 grid size-11 -translate-y-1\/2[^"]*sm:right-1\.5 sm:size-5"/);
-    // Mobile filter toggle.
-    assert.ok(s.includes("'inline-flex h-11 shrink-0 items-center gap-1 rounded-lg border px-3 text-xs transition-colors sm:hidden'"));
-    // Native selects (endpoint/provider/model/mismatch): 4 sites.
-    assert.equal((s.match(/className="h-11 sm:h-9 min-w-0 w-full rounded-lg border border-input bg-background px-2 text-xs text-foreground outline-none sm:px-3"/g) || []).length, 4);
-    // Date shortcuts.
-    assert.ok(s.includes("'inline-flex h-11 flex-1 items-center justify-center rounded-lg px-2 text-xs font-medium whitespace-nowrap transition-colors sm:h-8 sm:flex-none sm:px-2.5'"));
-    // Calendar trigger.
-    assert.ok(s.includes("'h-11 w-11 shrink-0 rounded-lg sm:h-8 sm:w-8'"));
-    // Severity filter pills.
-    assert.ok(s.includes("'inline-flex h-11 min-w-0 flex-1 items-center justify-center gap-1 rounded-lg px-1.5 text-xs font-medium whitespace-nowrap transition-colors sm:h-8 sm:flex-none sm:gap-1.5 sm:px-2'"));
-    // Eye + export buttons.
-    assert.equal((s.match(/max-sm:h-11 max-sm:w-11/g) || []).length, 2);
-    // Mobile pagination buttons.
-    assert.equal((s.match(/className="h-11 flex-1 rounded-lg"/g) || []).length, 2);
+test('Log page: 48px tabs and single mobile search/filter/live row; advanced actions live in Dialog', () => {
+    const tabs = src('src/components/modules/log/index.tsx');
+    const page = src('src/components/modules/log/log-request-page.tsx');
+    assert.match(tabs, /grid-cols-3/);
+    assert.match(tabs, /h-12/);
+    assert.match(page, /h-12 w-full/);
+    assert.match(page, /grid size-12 shrink-0/);
+    assert.match(page, /md:hidden/);
+    const dialog = page.slice(page.indexOf('<Dialog open={mobileFiltersOpen}'), page.indexOf('</Dialog>') + 9);
+    assert.match(dialog, /filterSelects/);
+    assert.match(dialog, /renderDateSeverityBlock\(\{ showSeverityLabels: true \}\)/, 'phone sheet reuses the same date+severity block with its labels visible');
+    assert.match(dialog, /setSensitiveVisible/);
+    assert.match(dialog, /toggleExport/);
+    const controls = src('src/components/modules/log/use-log-page-controls.tsx');
+    assert.match(controls, /data-log-pagination/);
+    assert.match(page, /footer=\{footer\}/, 'pagination uses the virtual list footer, not an outside toolbar');
+    const grid = src('src/components/common/VirtualizedGrid.tsx');
+    assert.equal((grid.match(/h-\[calc\(var\(--mobile-nav-height\)\+1rem\)\] shrink-0 md:h-4/g) || []).length, 2);
+    assert.ok(grid.indexOf('{footer}') < grid.indexOf('h-[calc(var(--mobile-nav-height)+1rem)]'));
 });
 
-test('AutoRefreshControl: live toggle + pending pill 44 on mobile', () => {
+test('AutoRefreshControl: live toggle 48 and pending pill 44; frozen status footprint stays stable', () => {
     const s = src('src/components/modules/log/AutoRefreshControl.tsx');
-    assert.equal((s.match(/max-sm:h-11/g) || []).length, 2);
-    // Stable status slot and pause labels untouched (freeze behavior lives here).
+    assert.match(s, /max-md:h-12/);
+    assert.match(s, /max-md:h-11/);
     assert.match(s, /stableSlot = 'inline-flex h-4 w-36/);
-    assert.match(s, /max-sm:h-11 max-sm:px-3/);
+    assert.match(s, /pauseReason \|\| frozen/);
+});
+
+test('CSS guards preserve the brand, all nine mobile target selectors and compatibility utilities', () => {
+    const css = src('src/app/globals.css');
+    assert.match(css, /@layer base\s*\{/);
+    for (const selector of ['button:not', '[role="button"]:not', '[role="tab"]:not', '[role="switch"]:not', '[role="combobox"]:not', 'summary:not', 'select:not', 'textarea:not', 'input:not([type="hidden"])']) {
+        assert.ok(css.includes(selector), selector);
+    }
+    assert.match(css, /min-height: 44px;/);
+    assert.match(css, /min-width: 44px;/);
+    assert.match(css, /--background: oklch\(0\.9331 0\.0081 98\.8844\)/);
+    assert.match(css, /--primary: oklch\(0\.6205 0\.1199 144\.8607\)/);
+    assert.match(css, /\.custom-shadow\s*\{/);
+    assert.match(css, /--color-card-border: var\(--card-border\)/);
+    assert.match(css, /--mobile-nav-height: calc\(3\.5rem \+ env\(safe-area-inset-bottom, 0px\)\)/);
+    assert.match(css, /--z-lightbox: 90/);
+});
+
+test('User drawer: six full mobile sections, aligned month inputs and Safari scroll contract', () => {
+    const s = src('src/components/modules/user/components/users-mutate-drawer.tsx');
+    assert.match(s, /<select[\s\S]*?aria-label=\{t\('drawer.tabs'\)\}/);
+    assert.match(s, /TAB_ORDER\.map/);
+    assert.match(s, /bodyRef\.current\.scrollTop = 0/);
+    assert.match(s, /min-h-0 flex-auto overflow-y-auto/);
+    assert.match(s, /h-\[calc\(100dvh-2rem\)\]/);
+    assert.match(s, /grid grid-cols-3 gap-2/);
+    assert.match(s, /grid grid-cols-2/);
+    assert.match(s, /<p[^>]+>[\s\S]*?drawer.applyOnSave/);
+});
+
+test('Animated tabs reserve padding around real 44px mobile triggers', () => {
+    const s = src('src/components/animate-ui/components/animate/tabs.tsx');
+    assert.match(s, /max-md:h-auto/);
+    assert.match(s, /max-md:min-h-\[3\.25rem\]/);
+    assert.match(s, /max-md:min-h-11/);
+    assert.doesNotMatch(s, /p-\[3px\]|max-sm:h-11/);
 });

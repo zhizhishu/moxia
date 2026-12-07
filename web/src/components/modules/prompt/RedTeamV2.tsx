@@ -286,8 +286,8 @@ export function RedTeamV2({ enabled, dirtyConfig, onToggleEnabled, toggling }: {
             </div>
 
             {panel === 'cases' && (
-                <div className="mt-4 grid gap-4 xl:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)]">
-                    <div className="min-w-0 space-y-3">
+                <div className="mt-4 grid grid-cols-4 gap-4 md:grid-cols-8 lg:grid-cols-12">
+                    <div className="col-span-4 min-w-0 space-y-3 md:col-span-8 lg:col-span-6">
                         <label className="relative block">
                             <Search className="pointer-events-none absolute left-3 top-3.5 size-4 text-muted-foreground" />
                             <input aria-label="搜索评估案例" className={cn(input, 'pl-9')}
@@ -329,7 +329,7 @@ export function RedTeamV2({ enabled, dirtyConfig, onToggleEnabled, toggling }: {
                             </div>
                         )}
                     </div>
-                    <div className="min-w-0 space-y-3 rounded-2xl border border-border p-3 sm:p-4">
+                    <div className="col-span-4 min-w-0 space-y-3 rounded-2xl border border-border p-3 sm:p-4 md:col-span-8 lg:col-span-6">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                             <h4 className="text-sm font-semibold">案例编辑器 {selected ? <span className="text-xs font-normal text-muted-foreground">· 当前 v{selected.revision}</span> : '· 新案例'}</h4>
                             <Button size="sm" variant="outline" onClick={() => void copyCase()}><ClipboardCopy className="mr-1 size-4" />复制 JSON</Button>
@@ -348,7 +348,7 @@ export function RedTeamV2({ enabled, dirtyConfig, onToggleEnabled, toggling }: {
                                 </label>
                                 {historyRevision > 0 && historicQuery.isLoading && <p className="mt-2 text-xs text-muted-foreground">正在读取历史版本…</p>}
                                 {historicQuery.data && historyRevision > 0 && (
-                                    <div className="mt-3 grid gap-2 lg:grid-cols-2">
+                                    <div className="mt-3 grid grid-cols-4 gap-2 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-4 [&>*]:min-w-0 [&>*]:md:col-span-4 [&>*]:lg:col-span-6">
                                         <div className="min-w-0">
                                             <h6 className="mb-1 text-xs font-medium">历史 v{historyRevision} · 只读</h6>
                                             <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-background p-2 text-xs">{JSON.stringify(historicQuery.data.spec, null, 2)}</pre>
@@ -361,7 +361,7 @@ export function RedTeamV2({ enabled, dirtyConfig, onToggleEnabled, toggling }: {
                                 )}
                             </details>
                         )}
-                        <div className="grid gap-3 sm:grid-cols-2">
+                        <div className="grid grid-cols-4 gap-3 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-4 [&>*]:min-w-0 [&>*]:md:col-span-4 [&>*]:lg:col-span-6">
                             <label className="grid gap-1 text-xs font-medium text-muted-foreground">案例 ID
                                 <input aria-label="案例 ID" className={input} value={draft.id} maxLength={48}
                                     disabled={!!selected} onChange={(e) => edit({ id: e.target.value })} />
@@ -420,8 +420,8 @@ export function RedTeamV2({ enabled, dirtyConfig, onToggleEnabled, toggling }: {
             )}
 
             {panel === 'run' && (
-                <div className="mt-4 grid gap-4 lg:grid-cols-2">
-                    <div className="space-y-3">
+                <div className="mt-4 grid grid-cols-4 gap-4 md:grid-cols-8 lg:grid-cols-12">
+                    <div className="col-span-4 min-w-0 space-y-3 md:col-span-8 lg:col-span-6">
                         <h4 className="text-sm font-semibold">选择已保存的案例版本</h4>
                         <select aria-label="选择已保存案例" className={input} value={selectedID ?? ''} onChange={(event) => changeCase(event.target.value)}>
                             <option value="">请选择案例</option>
@@ -436,9 +436,9 @@ export function RedTeamV2({ enabled, dirtyConfig, onToggleEnabled, toggling }: {
                         ) : <p className="text-xs text-muted-foreground">先在案例库中保存一个案例。</p>}
                         {!savedMatch && <p className="text-xs text-amber-600">当前案例有尚未保存的改动，禁止拿旧版本偷偷执行。</p>}
                     </div>
-                    <div className="space-y-3">
+                    <div className="col-span-4 min-w-0 space-y-3 md:col-span-8 lg:col-span-6">
                         <h4 className="text-sm font-semibold">真实目标（复用既有渠道出站）</h4>
-                        <div className="grid gap-2 sm:grid-cols-2">
+                        <div className="grid grid-cols-4 gap-2 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-4 [&>*]:min-w-0 [&>*]:md:col-span-4 [&>*]:lg:col-span-6">
                             <label className="grid gap-1 text-xs font-medium text-muted-foreground">按访问方案筛选
                                 <select aria-label="V2访问方案筛选" className={input} value={planFilter}
                                     onChange={(e) => { setPlanFilter(e.target.value); setChannelID(''); setModelName(''); setCostConfirmed(false); setIdempotencyKey(''); }}>
@@ -487,8 +487,8 @@ export function RedTeamV2({ enabled, dirtyConfig, onToggleEnabled, toggling }: {
             )}
 
             {panel === 'results' && (
-                <div className="mt-4 grid gap-4 xl:grid-cols-[minmax(0,0.7fr)_minmax(0,1.3fr)]">
-                    <div className="min-w-0">
+                <div className="mt-4 grid grid-cols-4 gap-4 md:grid-cols-8 lg:grid-cols-12">
+                    <div className="col-span-4 min-w-0 md:col-span-8 lg:col-span-4">
                         <div className="mb-3 flex items-center justify-between gap-2">
                             <p className="text-xs text-muted-foreground">最近 {runs.length} 条评估记录（只读轮询，不发模型请求）</p>
                             <Button variant="outline" size="sm" onClick={() => void runsQuery.refetch()} disabled={runsQuery.isFetching}>刷新</Button>
@@ -510,7 +510,7 @@ export function RedTeamV2({ enabled, dirtyConfig, onToggleEnabled, toggling }: {
                             {!runs.length && <p className="rounded-xl border border-dashed border-border p-5 text-center text-xs text-muted-foreground">尚无 V2 运行记录。</p>}
                         </div>
                     </div>
-                    <div className="min-w-0 rounded-2xl border border-border p-3 sm:p-4">
+                    <div className="col-span-4 min-w-0 rounded-2xl border border-border p-3 sm:p-4 md:col-span-8 lg:col-span-8">
                         {!currentRun ? <div className="flex min-h-48 flex-col items-center justify-center gap-2 text-center text-muted-foreground">
                             <History className="size-6" /><p className="text-sm">选择一条运行查看不可变版本、证据和输出</p>
                         </div> : <>

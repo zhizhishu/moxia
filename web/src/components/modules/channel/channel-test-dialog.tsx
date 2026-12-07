@@ -66,7 +66,7 @@ function classifyError(err?: string): 'capacity' | 'timeout' | 'other' {
 
 const pillClass = (selected: boolean) =>
     cn(
-        'nodrag rounded-full border px-2.5 py-1 text-xs font-medium transition-colors',
+        'nodrag rounded-full border px-2 py-1 text-xs font-medium transition-colors',
         selected
             ? 'border-primary/50 bg-primary/15 text-primary'
             : 'border-border/70 bg-background/60 text-muted-foreground hover:bg-muted',
@@ -410,7 +410,7 @@ function AdvancedChannelTestDialog({
                         <p className="text-xs text-muted-foreground">当前渠道类型：{MODEL_TEST_ENDPOINT_LABELS[defaultEndpoint]}</p>
                         <div className="flex flex-wrap gap-2">
                             {modelTestEndpointsForChannel(channel.type).map((e) => (
-                                <button key={e.value} type="button" className={pillClass(endpoints.has(e.value))} aria-pressed={endpoints.has(e.value)} disabled={testing} onClick={() => toggleEndpoint(e.value)}>
+                                <button key={e.value} type="button" data-compact="true" className={pillClass(endpoints.has(e.value))} aria-pressed={endpoints.has(e.value)} disabled={testing} onClick={() => toggleEndpoint(e.value)}>
                                     {e.label}
                                 </button>
                             ))}
@@ -435,7 +435,7 @@ function AdvancedChannelTestDialog({
                                     <Lock className="size-2.5" />渠道真实 profile · 不可覆盖
                                 </span>
                             </div>
-                            <div className="space-y-1 rounded-xl border border-border/60 bg-muted/10 p-2.5">
+                            <div className="space-y-1 rounded-xl border border-border/60 bg-muted/10 p-2">
                                 {identityQuery.isLoading ? (
                                     <span className="text-xs text-muted-foreground">解析身份中…</span>
                                 ) : identity ? (
@@ -466,7 +466,7 @@ function AdvancedChannelTestDialog({
 
                     {streamLock.includesImage && (
                         <div className="space-y-2">
-                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                            <div className="grid grid-cols-4 gap-2 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-4 [&>*]:min-w-0">
                             <div className="space-y-1">
                                 <label htmlFor={`channel-test-size-${channel.id}`} className="text-xs text-muted-foreground">图片尺寸</label>
                                 <Select value={imageSize} onValueChange={setImageSize} disabled={testing}>
@@ -532,7 +532,7 @@ function AdvancedChannelTestDialog({
                     <div className="space-y-1.5">
                         <div className="flex items-center justify-between gap-2">
                             <span className="text-xs font-bold tracking-[0.14em] text-muted-foreground">模型（{models.size}/{allModels.length}）</span>
-                            <Button type="button" variant="outline" size="sm" className="h-6 rounded-lg px-2 text-xs" onClick={toggleAllModels} disabled={testing || filteredModels.length === 0}>
+                            <Button type="button" variant="outline" size="sm" data-compact="true" className="h-6 rounded-lg px-2 text-xs max-sm:min-h-0 max-sm:min-w-0" onClick={toggleAllModels} disabled={testing || filteredModels.length === 0}>
                                 {allFilteredSelected ? '全不选' : '全选'}
                             </Button>
                         </div>
@@ -542,7 +542,7 @@ function AdvancedChannelTestDialog({
                                 <span className="p-2 text-xs text-muted-foreground">该渠道没有可测模型</span>
                             ) : (
                                 filteredModels.map((m) => (
-                                    <button key={m} type="button" className={pillClass(models.has(m))} aria-pressed={models.has(m)} disabled={testing} onClick={() => toggleModel(m)}>
+                                    <button key={m} type="button" data-compact="true" className={pillClass(models.has(m))} aria-pressed={models.has(m)} disabled={testing} onClick={() => toggleModel(m)}>
                                         {cleanOneMillionModelName(m)}
                                     </button>
                                 ))
@@ -577,7 +577,7 @@ function AdvancedChannelTestDialog({
 
                     {/* 汇总结果（重复次数 > 1） */}
                     {summaryRows.length > 0 && (
-                        <div className="overflow-hidden rounded-xl border border-border/60 [&_thead]:max-sm:hidden [&_tbody]:max-sm:block [&_tr]:max-sm:grid [&_tr]:max-sm:grid-cols-2 [&_td]:max-sm:block [&_td]:max-sm:min-w-0 [&_td:last-child]:max-sm:col-span-2">
+                        <div className="overflow-hidden rounded-xl border border-border/60 [&_thead]:max-sm:hidden [&_tbody]:max-sm:block [&_tr]:max-sm:grid [&_tr]:max-sm:grid-cols-2 [&_td]:max-sm:block [&_td]:max-sm:min-w-0 [&_td:nth-child(3)]:max-sm:col-span-2 [&_td:last-child]:max-sm:col-span-2">
                             <Table>
                                 <TableHeader>
                                     <TableRow>
@@ -655,7 +655,7 @@ function AdvancedChannelTestDialog({
 
                     {/* 结果 */}
                     {resultRows.length > 0 && (
-                        <div className="overflow-hidden rounded-xl border border-border/60 [&_thead]:max-sm:hidden [&_tbody]:max-sm:block [&_tr]:max-sm:grid [&_tr]:max-sm:grid-cols-2 [&_td]:max-sm:block [&_td]:max-sm:min-w-0 [&_td:last-child]:max-sm:col-span-2">
+                        <div className="overflow-hidden rounded-xl border border-border/60 [&_thead]:max-sm:hidden [&_tbody]:max-sm:block [&_tr]:max-sm:grid [&_tr]:max-sm:grid-cols-2 [&_td]:max-sm:block [&_td]:max-sm:min-w-0 [&_td:nth-child(3)]:max-sm:col-span-2 [&_td:last-child]:max-sm:col-span-2">
                             <Table>
                                 <TableHeader>
                                     <TableRow>

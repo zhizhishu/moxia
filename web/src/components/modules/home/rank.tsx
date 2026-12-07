@@ -133,9 +133,9 @@ export function Rank() {
     };
 
     return (
-        <div className="rounded-3xl bg-card text-card-foreground border-card-border border p-4">
+        <div className="rounded-3xl bg-card text-card-foreground border border-border p-4 shadow-sm">
             <Tabs value={rankSortMode} onValueChange={(value) => setRankSortMode(value as RankSortMode)}>
-                <div className="flex items-center justify-between">
+                <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
                     <h3 className="font-semibold text-base">{t('title')}</h3>
                     <TabsList>
                         <TabsTrigger value="cost">{t('sortByCost')}</TabsTrigger>

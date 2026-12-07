@@ -169,7 +169,7 @@ export function SettingRequestLimit() {
                 </label>
             </div>
 
-            <div className="grid gap-4 sm:grid-cols-3">
+            <div className="grid grid-cols-4 gap-4 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-4 [&>*]:min-w-0 [&>*]:md:col-span-4 [&>*]:lg:col-span-4">
                 {field('windowMinutes', t('windowMinutes'), t('windowMinutesHint'))}
                 {field('maxRequests', t('maxRequests'), t('maxRequestsHint'))}
                 {field('maxSuccess', t('maxSuccess'), t('maxSuccessHint'))}

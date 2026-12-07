@@ -32,10 +32,11 @@ function Field({ label, tip, hint, right, children }: {
 }) {
     return (
         <div className="min-w-0">
-            <div className="mb-1.5 flex items-center gap-1 text-xs font-medium text-muted-foreground">
-                {label}
+            {/* 标签行固定 20px 行盒：带/不带 HelpTip 的字段高度一致，同一行里的输入框基线对齐。 */}
+            <div className="mb-1.5 flex h-5 min-w-0 items-center gap-1 text-xs font-medium leading-5 text-muted-foreground">
+                <span className="min-w-0 truncate" title={label}>{label}</span>
                 {tip ? <HelpTip content={tip} /> : null}
-                {right ? <span className="ml-auto font-normal">{right}</span> : null}
+                {right ? <span className="ml-auto shrink-0 font-normal">{right}</span> : null}
             </div>
             {children}
             {hint ? <div className="mt-1.5 text-[11px] leading-5 text-muted-foreground">{hint}</div> : null}
@@ -105,13 +106,13 @@ export function RuleDialog({ mode, rule, others, saving, onSave, onDelete, onClo
                             {mode === 'edit' ? `#${rule.id}` : td('createHint')}
                         </div>
                     </div>
-                    <button type="button" aria-label={td('close')} onClick={onClose} className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground">
+                    <button type="button" aria-label={td('close')} data-compact="true" onClick={onClose} className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground">
                         <X className="size-4" />
                     </button>
                 </div>
 
                 <div className="min-h-0 flex-auto overflow-y-auto overscroll-contain px-4 py-4 sm:px-5">
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:items-start">
+                    <div className="grid grid-cols-4 gap-3 md:grid-cols-8 md:items-start lg:grid-cols-12 [&>*]:col-span-4 [&>*]:min-w-0 [&>*]:md:col-span-4 [&>*]:lg:col-span-6">
                         <Field label={td('name')}>
                             <input
                                 className={inputCls}
@@ -146,7 +147,7 @@ export function RuleDialog({ mode, rule, others, saving, onSave, onDelete, onClo
                                 onChange={(event) => set({ instructions: event.target.value })}
                                 placeholder={td('instructionsPh')}
                                 aria-label={td('instructions')}
-                                className="min-h-32 w-full rounded-xl border border-border bg-background px-3 py-2.5 text-sm leading-6 text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                className="min-h-32 w-full rounded-xl border border-border bg-background px-3 py-2 text-sm leading-6 text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
                             />
                         </Field>
                     </div>
@@ -165,12 +166,12 @@ export function RuleDialog({ mode, rule, others, saving, onSave, onDelete, onClo
                                 onChange={(event) => set({ literals: event.target.value.split('\n').map((line) => line.trim()).filter(Boolean) })}
                                 placeholder={td('literalsPh')}
                                 aria-label={td('literals')}
-                                className="min-h-20 w-full rounded-xl border border-border bg-background px-3 py-2.5 font-mono text-sm leading-6 text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                className="min-h-20 w-full rounded-xl border border-border bg-background px-3 py-2 font-mono text-sm leading-6 text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
                             />
                         </Field>
                     </div>
 
-                    <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 sm:items-start">
+                    <div className="mt-4 grid grid-cols-4 gap-4 md:grid-cols-8 md:items-start lg:grid-cols-12 [&>*]:col-span-4 [&>*]:min-w-0 [&>*]:md:col-span-4 [&>*]:lg:col-span-6">
                         <Field label={td('action')} hint={td('actionHint')}>
                             <Seg
                                 value={value.action}
@@ -204,15 +205,17 @@ export function RuleDialog({ mode, rule, others, saving, onSave, onDelete, onClo
                                         type="button"
                                         onClick={() => setThresholdText(String(preset))}
                                         aria-pressed={value.threshold === preset}
-                                        className={cn(chip, 'h-7 tabular-nums', value.threshold === preset && chipOn)}
+                                        data-compact="true"
+                                        className={cn(chip, 'h-7 px-2 text-[11px] tabular-nums', value.threshold === preset && chipOn)}
                                     >
                                         {preset.toFixed(2)}
                                     </button>
                                 ))}
                                 <button
                                     type="button"
+                                    data-compact="true"
                                     onClick={() => setThresholdText(String(DEFAULT_REQUEST_AUDIT_THRESHOLD))}
-                                    className={cn(chip, 'h-7', value.threshold === DEFAULT_REQUEST_AUDIT_THRESHOLD && chipOn)}
+                                    className={cn(chip, 'h-7 px-2 text-[11px]', value.threshold === DEFAULT_REQUEST_AUDIT_THRESHOLD && chipOn)}
                                 >
                                     {td('thresholdDefault')}
                                 </button>

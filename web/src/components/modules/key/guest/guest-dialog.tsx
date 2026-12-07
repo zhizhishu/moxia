@@ -93,25 +93,25 @@ function Body({ apiKey, nowSec, onClose }: { apiKey: GuestKey | null; nowSec: nu
                 <DialogDescription>{t('desc')}</DialogDescription>
             </DialogHeader>
             <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 sm:px-6">
-                <div className="grid gap-5 md:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
-                    <div className="space-y-4">
-                        <div>
-                            <div className={label}>{t('name')}</div>
+                <div className="grid grid-cols-4 items-start gap-5 md:grid-cols-12">
+                    <div className="col-span-4 min-w-0 space-y-4 md:col-span-6">
+                        <div className="min-w-0">
+                            <div className={cn(label, 'flex min-w-0 items-center')}>{t('name')}</div>
                             <input data-guest-name value={draft.name} maxLength={100} onChange={(e) => set({ name: e.target.value })} placeholder={t('namePh')} className={inputCls} />
                         </div>
-                        <div>
-                            <div className={label}>{t('note')}</div>
+                        <div className="min-w-0">
+                            <div className={cn(label, 'flex min-w-0 items-center')}>{t('note')}</div>
                             <textarea value={draft.note} maxLength={500} rows={2} onChange={(e) => set({ note: e.target.value })} placeholder={t('notePh')} className={cn(inputCls, 'h-auto min-h-16 py-2')} />
                         </div>
-                        <div>
-                            <div className={label}>{t('expire')}<HelpTip content={t('expireTip')} /></div>
-                            <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-6">
+                        <div className="min-w-0">
+                            <div className={cn(label, 'flex min-w-0 items-center')}>{t('expire')}<HelpTip content={t('expireTip')} /></div>
+                            <div className="grid grid-cols-12 gap-1.5">
                                 {[...GUEST_EXPIRE_PRESETS.map((p) => p.id), 'custom' as const].map((id) => (
-                                    <button key={id} type="button" onClick={() => {
+                                    <button key={id} type="button" data-compact="true" onClick={() => {
                                         setPreset(id);
                                         if (id !== 'custom') set({ expireAt: presetExpireAt(id, Math.floor(Date.now() / 1000)) ?? 0 });
-                                    }} className={cn(chip, 'h-9 justify-center px-2', preset === id && chipOn)}>
-                                        {preset === id && <Check className="size-3.5" />}{t(`presets.${id}`)}
+                                    }} className={cn(chip, 'col-span-4 h-9 min-w-0 justify-center px-2 sm:col-span-2', preset === id && chipOn)}>
+                                        {preset === id && <Check className="size-3.5 shrink-0" />}<span className="min-w-0 truncate">{t(`presets.${id}`)}</span>
                                     </button>
                                 ))}
                             </div>
@@ -122,8 +122,8 @@ function Body({ apiKey, nowSec, onClose }: { apiKey: GuestKey | null; nowSec: nu
                                 {draft.expireAt ? t('expireHint', { at: new Date(draft.expireAt * 1000).toLocaleString([], { year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) }) : t('needExpire')}
                             </div>
                         </div>
-                        <div>
-                            <div className={label}>{t('cap')}<HelpTip content={t('capTip')} /></div>
+                        <div className="min-w-0">
+                            <div className={cn(label, 'flex min-w-0 items-center')}>{t('cap')}<HelpTip content={t('capTip')} /></div>
                             <div className="relative">
                                 <span className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-sm text-muted-foreground">$</span>
                                 <input data-guest-cap inputMode="decimal" required aria-required value={draft.cap} onChange={(e) => set({ cap: normalizeMoneyInput(e.target.value) })} placeholder={t('capPh')} className={cn(inputCls, 'pl-6')} />
@@ -135,7 +135,7 @@ function Body({ apiKey, nowSec, onClose }: { apiKey: GuestKey | null; nowSec: nu
                             <Switch checked={draft.enabled} onCheckedChange={(v) => set({ enabled: v })} />
                         </label>
                     </div>
-                    <ModelPicker models={draft.models} onChange={(models) => set({ models })} />
+                    <ModelPicker className="col-span-4 min-w-0 md:col-span-6" models={draft.models} onChange={(models) => set({ models })} />
                 </div>
             </div>
             <div className="flex items-center justify-end gap-2 border-t border-border/70 px-5 py-3 max-sm:pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6">
@@ -149,7 +149,7 @@ function Body({ apiKey, nowSec, onClose }: { apiKey: GuestKey | null; nowSec: nu
     );
 }
 
-function ModelPicker({ models, onChange }: { models: string[]; onChange: (m: string[]) => void }) {
+function ModelPicker({ models, onChange, className }: { models: string[]; onChange: (m: string[]) => void; className?: string }) {
     const t = useTranslations('keys.guest.dialog');
     const { data: available = [], isLoading } = useGuestKeyModels();
     const [q, setQ] = useState('');
@@ -160,12 +160,12 @@ function ModelPicker({ models, onChange }: { models: string[]; onChange: (m: str
     }, [available, models, q]);
     const toggle = (m: string) => onChange(models.includes(m) ? models.filter((x) => x !== m) : [...models, m]);
     return (
-        <section className="flex min-h-0 flex-col rounded-2xl border border-border/70 p-4">
-            <div className="mb-2 flex items-center justify-between gap-2">
-                <h4 className="flex items-center gap-1 text-sm font-semibold">{t('models')}<HelpTip content={t('modelsTip')} align="end" /></h4>
-                <span className="text-xs text-muted-foreground">{t('modelsPicked', { n: models.length })}</span>
+        <section className={cn('flex min-h-0 min-w-0 flex-col rounded-2xl border border-border/70 p-4', className)}>
+            <div className="mb-2 flex min-w-0 items-center justify-between gap-2">
+                <h4 className="flex min-w-0 items-center gap-1 text-sm font-semibold">{t('models')}<HelpTip content={t('modelsTip')} align="end" /></h4>
+                <span className="shrink-0 text-xs text-muted-foreground">{t('modelsPicked', { n: models.length })}</span>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex min-w-0 items-center gap-2">
                 <label className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-xl border border-input bg-background px-3 text-sm">
                     <Search className="size-4 shrink-0 text-muted-foreground" />
                     <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('modelsSearch')} className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground" />
@@ -181,7 +181,7 @@ function ModelPicker({ models, onChange }: { models: string[]; onChange: (m: str
                     const on = models.includes(m);
                     const gone = !available.includes(m);
                     return (
-                        <button key={m} type="button" onClick={() => toggle(m)} className={cn('flex w-full items-center gap-2 border-b border-border/50 px-3 py-2 text-left text-sm last:border-b-0 hover:bg-muted/50', on && 'bg-primary/5')}>
+                        <button key={m} type="button" data-compact="true" onClick={() => toggle(m)} className={cn('flex w-full items-center gap-2 border-b border-border/50 px-3 py-2 text-left text-sm last:border-b-0 hover:bg-muted/50', on && 'bg-primary/5')}>
                             <CheckMark checked={on} />
                             <span className="min-w-0 flex-1 truncate font-mono text-xs">{m}</span>
                             {gone && <span className="shrink-0 text-[11px] text-amber-700 dark:text-amber-400">{t('modelGone')}</span>}
@@ -204,7 +204,7 @@ function Created({ apiKey, onClose }: { apiKey: GuestKey; onClose: () => void })
             <div className={label}>{name}</div>
             <div className="flex items-center gap-2 rounded-xl border border-border bg-muted/30 px-3 py-2">
                 <code className="min-w-0 flex-1 font-mono text-[13px] break-all">{value}</code>
-                <button type="button" className={cn(btn, 'h-8 shrink-0 px-2.5')} onClick={async () => { await copy(value); toast.success(t('copied')); }}><Copy className="size-3.5" />{t('copy')}</button>
+                <button type="button" data-compact="true" className={cn(btn, 'h-8 shrink-0 px-2')} onClick={async () => { await copy(value); toast.success(t('copied')); }}><Copy className="size-3.5" />{t('copy')}</button>
             </div>
         </div>
     );

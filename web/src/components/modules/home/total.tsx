@@ -124,11 +124,11 @@ export function Total() {
     ];
 
     return (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-2 gap-4 md:grid-cols-12">
             {cards.map((card, index) => (
                 <motion.section
                     key={index}
-                    className="rounded-3xl bg-card border-card-border border p-4 text-card-foreground flex flex-col gap-3 sm:p-5 sm:flex-row sm:items-center sm:gap-4"
+                    className="col-span-1 flex min-w-0 flex-col gap-2 rounded-3xl bg-card border border-border p-3 text-card-foreground shadow-sm md:col-span-3 md:flex-row md:items-center md:gap-4 md:p-5"
                     initial={{ opacity: 0, y: 20, filter: 'blur(8px)' }}
                     animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
                     transition={{
@@ -137,28 +137,28 @@ export function Total() {
                         delay: index * 0.08,
                     }}
                 >
-                    <div className="flex items-center gap-2 border-border/50 sm:flex-col sm:items-center sm:justify-center sm:gap-3 sm:self-stretch sm:border-r sm:pr-4 sm:py-1">
-                        <card.headerIcon className="w-4 h-4" />
-                        <h3 className="font-medium text-sm sm:[writing-mode:vertical-lr]">{card.title}</h3>
+                    <div className="flex min-w-0 items-center gap-2 border-border/50 md:flex-col md:items-center md:justify-center md:gap-3 md:self-stretch md:border-r md:py-2 md:pr-4">
+                        <card.headerIcon className="size-4 shrink-0" />
+                        <h3 className="min-w-0 text-xs font-medium leading-tight md:text-sm md:[writing-mode:vertical-lr]">{card.title}</h3>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-3 min-w-0 sm:flex sm:flex-col sm:gap-4 sm:flex-1">
+                    <div className="grid min-w-0 gap-2 md:flex md:flex-1 md:flex-col md:gap-4">
                         {card.items.map((item, idx) => (
                             <div
                                 key={idx}
-                                className={`flex items-center gap-2 min-w-0 sm:gap-3${card.items.length === 3 && idx === 2 ? ' col-span-2' : ''}`}
+                                className="flex min-w-0 items-center gap-2 md:gap-3"
                             >
-                                <div className={`w-8 h-8 sm:w-10 sm:h-10 rounded-lg sm:rounded-xl flex items-center justify-center shrink-0 ${item.bgColor} ${item.color}`}>
-                                    <item.icon className="w-4 h-4 sm:w-5 sm:h-5" />
+                                <div className={`flex size-6 shrink-0 items-center justify-center rounded-lg md:size-10 md:rounded-xl ${item.bgColor} ${item.color}`}>
+                                    <item.icon className="size-4 md:size-5" />
                                 </div>
-                                <div className="flex flex-col min-w-0">
+                                <div className="flex min-w-0 flex-col">
                                     <span className="text-xs text-muted-foreground">{item.label}</span>
                                     <div className="flex items-baseline gap-1">
-                                        <span className="text-xl">
+                                        <span className="text-base md:text-xl">
                                             <AnimatedNumber value={item.value} />
                                         </span>
                                         {item.unit && (
-                                            <span className="text-sm text-muted-foreground">{item.unit}</span>
+                                            <span className="text-xs text-muted-foreground md:text-sm">{item.unit}</span>
                                         )}
                                     </div>
                                 </div>

@@ -21,10 +21,10 @@ const stopping = abortingIDs.has(state.id);
                     const retries = Math.max(0, totalAttempts - 1);
 
                     return (
-                        <div key={state.id} className="flex items-start gap-2 py-1.5 first:pt-0">
+                        <div key={state.id} className="flex items-start gap-2 py-2 first:pt-0">
                             <details className="group min-w-0 flex-1">
-                                <summary className="grid min-h-10 min-w-0 cursor-pointer list-none grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 rounded-md px-2 py-1.5 transition-[background-color,box-shadow,transform] duration-200 hover:bg-muted/70 hover:shadow-sm active:scale-[0.99] outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-8 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:px-1.5 sm:py-1">
-                                    <span className="flex min-w-0 items-center gap-1.5">
+                                <summary className="grid min-h-10 min-w-0 cursor-pointer list-none grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 rounded-md px-2 py-2 transition-[background-color,box-shadow,transform] duration-200 hover:bg-muted/70 hover:shadow-sm active:scale-[0.99] outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-8 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:px-2 sm:py-1">
+                                    <span className="flex min-w-0 items-center gap-2">
                                         <ChevronRight className="size-3.5 shrink-0 text-muted-foreground transition-transform duration-200 ease-out group-open:rotate-90 group-hover:text-foreground" />
                                         {isRescue ? (
                                             <Badge variant="outline" className="shrink-0 border-amber-500/40 bg-amber-500/10 text-[10px] text-amber-700 dark:text-amber-300">

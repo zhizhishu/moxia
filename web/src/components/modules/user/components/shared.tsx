@@ -64,7 +64,7 @@ export function CardCell({ user, nowSec, compact }: { user: User; nowSec: number
         <Tip content={tip}>
             <div tabIndex={0} className={cn('outline-none', compact ? 'w-full' : 'w-[8.5rem]')}>
                 <div className="text-xs font-medium tabular-nums text-foreground">{formatUSD(used)} / {formatUSD(limit)}</div>
-                <Bar value={limit > 0 ? (used / limit) * 100 : 0} tone={state === 'exhausted' ? 'danger' : 'primary'} className="mt-1.5" />
+                <Bar value={limit > 0 ? (used / limit) * 100 : 0} tone={state === 'exhausted' ? 'danger' : 'primary'} className="mt-2" />
                 <div className={cn('mt-1 text-[11px]', state === 'exhausted' ? 'text-destructive' : state === 'soon' ? 'text-amber-700 dark:text-amber-400' : 'text-muted-foreground')}>
                     {state === 'exhausted' ? t('exhausted') : t('daysLeft', { n: days })}
                 </div>

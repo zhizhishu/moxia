@@ -229,7 +229,7 @@ function RouteFlowCanvasInner({
 
     return (
         <section className="flex shrink-0 flex-col overflow-hidden rounded-2xl border border-border/70 bg-background/70 sm:min-h-0 sm:flex-1 sm:shrink">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/70 px-4 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 px-3 py-2 sm:gap-3 sm:px-4 sm:py-3">
                 <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2 text-sm font-black">
                         <GitBranch className="size-4 text-primary" />
@@ -239,7 +239,8 @@ function RouteFlowCanvasInner({
                                 type="button"
                                 variant="outline"
                                 size="sm"
-                                className="h-6 rounded-full px-2.5 text-xs font-medium"
+                                data-compact="true"
+                                className="h-6 rounded-full px-2 text-xs font-medium max-sm:min-h-0 max-sm:min-w-0"
                                 onClick={onOpenJson}
                                 title={t('routes.batchButtonHint')}
                             >
@@ -248,8 +249,8 @@ function RouteFlowCanvasInner({
                         ) : null}
                         {/* 手机默认看列表：一键换到拓扑画布，再一键回到列表。桌面 md+ 没这一层，直接给整张图。 */}
                         {filteredRows.length > 0 && (
-                            <button type="button" onClick={() => setMobilePane(mobilePane === 'graph' ? 'list' : 'graph')} aria-pressed={mobilePane === 'graph'}
-                                className="h-7 shrink-0 whitespace-nowrap rounded-full border border-border/70 bg-background/60 px-2.5 text-xs font-medium text-foreground md:hidden">
+                            <button type="button" data-compact="true" onClick={() => setMobilePane(mobilePane === 'graph' ? 'list' : 'graph')} aria-pressed={mobilePane === 'graph'}
+                                className="h-6 shrink-0 whitespace-nowrap rounded-full border border-border/70 bg-background/60 px-2 text-xs font-medium text-foreground md:hidden">
                                 {mobilePane === 'graph' ? '返回列表' : '查看拓扑画布'}
                             </button>
                         )}
@@ -260,8 +261,9 @@ function RouteFlowCanvasInner({
                     <div className="inline-flex shrink-0 items-center rounded-full border border-border/70 bg-background/60 p-0.5 text-xs">
                         <button
                             type="button"
+                            data-compact="true"
                             className={cn(
-                                'h-6 shrink-0 whitespace-nowrap rounded-full px-2.5 text-xs font-medium transition-colors',
+                                'h-6 shrink-0 whitespace-nowrap rounded-full px-2 text-xs font-medium transition-colors',
                                 viewMode === 'all' ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
                             )}
                             onClick={() => setViewMode('all')}
@@ -270,8 +272,9 @@ function RouteFlowCanvasInner({
                         </button>
                         <button
                             type="button"
+                            data-compact="true"
                             className={cn(
-                                'h-6 shrink-0 whitespace-nowrap rounded-full px-2.5 text-xs font-medium transition-colors',
+                                'h-6 shrink-0 whitespace-nowrap rounded-full px-2 text-xs font-medium transition-colors',
                                 viewMode === 'channel' ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
                             )}
                             onClick={() => setViewMode('channel')}
@@ -280,8 +283,9 @@ function RouteFlowCanvasInner({
                         </button>
                         <button
                             type="button"
+                            data-compact="true"
                             className={cn(
-                                'h-6 shrink-0 whitespace-nowrap rounded-full px-2.5 text-xs font-medium transition-colors',
+                                'h-6 shrink-0 whitespace-nowrap rounded-full px-2 text-xs font-medium transition-colors',
                                 viewMode === 'mapping' ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
                             )}
                             onClick={() => setViewMode('mapping')}
@@ -295,7 +299,7 @@ function RouteFlowCanvasInner({
                             value={selectedChannelId}
                             onChange={(e) => setSelectedChannelId(e.target.value)}
                             aria-label={t('routes.filterChannel')}
-                            className="h-7 shrink-0 rounded-full border border-border/70 bg-background/60 px-2.5 text-xs text-foreground outline-none focus:border-primary/50 max-w-[160px]"
+                            className="h-7 min-w-0 shrink-0 rounded-full border border-border/70 bg-background/60 px-2 text-xs text-foreground outline-none focus:border-primary/50 max-w-[160px]"
                         >
                             <option value="">{t('routes.filterChannelAll')}</option>
                             {channels.map((ch) => (
@@ -311,7 +315,7 @@ function RouteFlowCanvasInner({
                             value={selectedMappingModel}
                             onChange={(e) => setSelectedMappingModel(e.target.value)}
                             aria-label={t('routes.filterModel')}
-                            className="h-7 shrink-0 rounded-full border border-border/70 bg-background/60 px-2.5 text-xs text-foreground outline-none focus:border-primary/50 max-w-[160px]"
+                            className="h-7 min-w-0 shrink-0 rounded-full border border-border/70 bg-background/60 px-2 text-xs text-foreground outline-none focus:border-primary/50 max-w-[160px]"
                         >
                             <option value="">{t('routes.filterModelAll')}</option>
                             {mappingModelOptions.map((model) => (
@@ -376,9 +380,9 @@ function RouteFlowCanvasInner({
                         <Controls
                             showInteractive={false}
                             showFitView={false}
-                            // 手机（md 以下）非全屏时抬到底部导航（约 62px）+ 16px 之上；! 压上游无 layer 的 bottom:0，
+                            // 手机（md 以下）非全屏时抬到底部导航（--mobile-nav-height）+ 16px 之上；! 压上游无 layer 的 bottom:0，
                             // min-* 压 globals 的 44px 热区，!size-8 压上游 26px。md+ 与全屏一个类都不加，零改动。
-                            className={cn(!canvasFullscreen && 'max-md:!bottom-[calc(5rem+env(safe-area-inset-bottom))]', 'max-md:[&_button]:min-h-0 max-md:[&_button]:min-w-0 max-md:[&_button]:!size-8')}
+                            className={cn(!canvasFullscreen && 'max-md:!bottom-[calc(var(--mobile-nav-height)+1rem)]', 'max-md:[&_button]:min-h-0 max-md:[&_button]:min-w-0 max-md:[&_button]:!size-8')}
                         >
                             <ControlButton data-compact="true"
                                 onClick={() => toggleFullscreen()}
@@ -417,14 +421,14 @@ function RouteFlowCanvasInner({
                             <button
                                 type="button" data-compact="true"
                                 onClick={showAll}
-                                className="rounded-full border border-border/70 bg-background/85 px-2.5 py-1 text-[11px] font-medium text-foreground shadow-sm backdrop-blur hover:bg-muted max-md:h-8"
+                                className="rounded-full border border-border/70 bg-background/85 px-2 py-1 text-[11px] font-medium text-foreground shadow-sm backdrop-blur hover:bg-muted max-md:h-7"
                             >
                                 {t('routes.fitAll')}
                             </button>
                             <button
                                 type="button" data-compact="true"
                                 onClick={focusReadable}
-                                className="rounded-full border border-border/70 bg-background/85 px-2.5 py-1 text-[11px] font-medium text-foreground shadow-sm backdrop-blur hover:bg-muted max-md:h-8"
+                                className="rounded-full border border-border/70 bg-background/85 px-2 py-1 text-[11px] font-medium text-foreground shadow-sm backdrop-blur hover:bg-muted max-md:h-7"
                             >
                                 {t('routes.zoomReadable')}
                             </button>

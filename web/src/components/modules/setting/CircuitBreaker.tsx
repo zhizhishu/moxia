@@ -148,10 +148,11 @@ export function SettingCircuitBreaker() {
             <div className="rounded-2xl border border-border bg-muted/20">
                 <button
                     type="button"
+                    data-compact="true"
                     onClick={() => setProbeOpen((open) => !open)}
                     aria-expanded={probeOpen}
                     aria-label={t('circuitBreaker.probe.title')}
-                    className="flex w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-2xl px-3 py-2.5 text-left transition-colors hover:bg-muted/40 max-sm:min-h-11"
+                    className="flex w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-2xl px-3 py-2 text-left transition-colors hover:bg-muted/40 max-sm:min-h-11"
                 >
                     <Radar className="size-4 shrink-0 text-muted-foreground" />
                     <span className="min-w-0 text-sm font-medium">{t('circuitBreaker.probe.title')}</span>

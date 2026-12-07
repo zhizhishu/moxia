@@ -129,30 +129,33 @@ export function LoginForm({ onLoginSuccess }: { onLoginSuccess?: () => void }) {
         </header>
 
         <Tabs value={mode} onValueChange={handleModeChange}>
-          <TabsList className="flex p-1 bg-muted rounded-2xl">
+          <TabsList className="flex h-auto p-1 bg-muted rounded-2xl">
             <TabsHighlight className="rounded-xl bg-background shadow-sm">
-              <TabsHighlightItem value="user" className="flex-1">
+              <TabsHighlightItem value="user" className="flex-1 min-w-0">
                 <TabsTrigger
                   value="user"
-                  className="w-full flex items-center justify-center gap-1.5 whitespace-nowrap py-2.5 px-2 sm:gap-2 sm:px-4 rounded-xl text-sm font-medium transition-colors data-[state=active]:text-foreground data-[state=inactive]:text-muted-foreground data-[state=inactive]:hover:text-foreground"
+                  data-compact="true"
+                  className="w-full min-w-0 h-9 flex items-center justify-center gap-1.5 whitespace-nowrap px-1 sm:gap-2 sm:px-4 rounded-xl text-sm font-medium transition-colors max-sm:min-h-0 max-sm:min-w-0 data-[state=active]:text-foreground data-[state=inactive]:text-muted-foreground data-[state=inactive]:hover:text-foreground"
                 >
                   <User className="w-4 h-4" />
                   {t('mode.user')}
                 </TabsTrigger>
               </TabsHighlightItem>
-              <TabsHighlightItem value="register" className="flex-1">
+              <TabsHighlightItem value="register" className="flex-1 min-w-0">
                 <TabsTrigger
                   value="register"
-                  className="w-full flex items-center justify-center gap-1.5 whitespace-nowrap py-2.5 px-2 sm:gap-2 sm:px-4 rounded-xl text-sm font-medium transition-colors data-[state=active]:text-foreground data-[state=inactive]:text-muted-foreground data-[state=inactive]:hover:text-foreground"
+                  data-compact="true"
+                  className="w-full min-w-0 h-9 flex items-center justify-center gap-1.5 whitespace-nowrap px-1 sm:gap-2 sm:px-4 rounded-xl text-sm font-medium transition-colors max-sm:min-h-0 max-sm:min-w-0 data-[state=active]:text-foreground data-[state=inactive]:text-muted-foreground data-[state=inactive]:hover:text-foreground"
                 >
                   <UserPlus className="w-4 h-4" />
                   {t('mode.register')}
                 </TabsTrigger>
               </TabsHighlightItem>
-              <TabsHighlightItem value="apikey" className="flex-1">
+              <TabsHighlightItem value="apikey" className="flex-1 min-w-0">
                 <TabsTrigger
                   value="apikey"
-                  className="w-full flex items-center justify-center gap-1.5 whitespace-nowrap py-2.5 px-2 sm:gap-2 sm:px-4 rounded-xl text-sm font-medium transition-colors data-[state=active]:text-foreground data-[state=inactive]:text-muted-foreground data-[state=inactive]:hover:text-foreground"
+                  data-compact="true"
+                  className="w-full min-w-0 h-9 flex items-center justify-center gap-1.5 whitespace-nowrap px-1 sm:gap-2 sm:px-4 rounded-xl text-sm font-medium transition-colors max-sm:min-h-0 max-sm:min-w-0 data-[state=active]:text-foreground data-[state=inactive]:text-muted-foreground data-[state=inactive]:hover:text-foreground"
                 >
                   <KeyRound className="w-4 h-4" />
                   {t('mode.apikey')}

@@ -62,7 +62,7 @@ export function LogImageChip({ placeholder }: { placeholder: SavedImagePlacehold
             <span
                 ref={chipRef}
                 className={cn(
-                    'my-0.5 inline-flex max-w-full items-center gap-2 rounded-lg border border-border bg-card py-[3px] pl-[3px] pr-1 align-middle font-sans shadow-xs',
+                    'my-1 inline-flex max-w-full items-center gap-2 rounded-lg border border-border bg-card py-1 pl-1 pr-2 align-middle font-sans shadow-xs',
                     url ? 'cursor-pointer hover:border-primary' : '',
                 )}
                 onClick={url ? () => setOpen(true) : undefined}
@@ -90,7 +90,7 @@ export function LogImageChip({ placeholder }: { placeholder: SavedImagePlacehold
                     <button
                         type="button"
                         onClick={(e) => { e.stopPropagation(); setOpen(true); }}
-                        className="ml-1 inline-flex shrink-0 items-center gap-1 rounded-md bg-primary px-2 py-[3px] text-[11px] font-medium text-primary-foreground hover:bg-primary/90"
+                        className="ml-1 inline-flex shrink-0 items-center gap-1 rounded-md bg-primary px-2 py-1 text-[11px] font-medium text-primary-foreground hover:bg-primary/90"
                     >
                         <Search className="size-3" />
                         {t('viewOriginal')}
@@ -156,7 +156,7 @@ function LogImageLightbox({ placeholder, url, onClose }: {
             role="dialog"
             aria-modal="true"
             aria-label={t('lightboxTitle')}
-            className="fixed inset-0 z-[200] flex flex-col items-center justify-center bg-black/80 p-4 backdrop-blur-[2px]"
+            className="fixed inset-0 z-[var(--z-lightbox)] flex flex-col items-center justify-center bg-black/80 p-4 backdrop-blur-[2px]"
             onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
         >
             <div className="absolute left-5 top-5 text-[13px] text-white/80">{t('lightboxTitle')} · {t('escHint')}</div>
@@ -164,7 +164,7 @@ function LogImageLightbox({ placeholder, url, onClose }: {
                 type="button"
                 onClick={onClose}
                 aria-label={t('close')}
-                className="absolute right-5 top-4 grid size-9 place-items-center rounded-full bg-white/15 text-white hover:bg-white/25"
+                className="absolute right-5 top-4 grid size-11 place-items-center rounded-full bg-white/15 text-white hover:bg-white/25"
             >
                 <X className="size-4" />
             </button>
@@ -183,7 +183,7 @@ function LogImageLightbox({ placeholder, url, onClose }: {
                 <button
                     type="button"
                     onClick={copyId}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-white/25 bg-white/10 px-3 py-1.5 text-white hover:bg-white/20"
+                    className="inline-flex items-center gap-2 rounded-lg border border-white/25 bg-white/10 px-3 py-2 text-white hover:bg-white/20"
                 >
                     <Copy className="size-3.5" />
                     {t('copyId')}
@@ -191,7 +191,7 @@ function LogImageLightbox({ placeholder, url, onClose }: {
                 <a
                     href={url}
                     download={logImageFileName(placeholder)}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-primary-foreground hover:bg-primary/90"
+                    className="inline-flex items-center gap-2 rounded-lg bg-primary px-3 py-2 text-primary-foreground hover:bg-primary/90"
                 >
                     <Download className="size-3.5" />
                     {t('download')}

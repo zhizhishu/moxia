@@ -24,7 +24,7 @@ export function FacetFilter<T extends string | number>({ title, options, selecte
                     <CirclePlus className="size-3.5" />
                     {title}
                     {chosen.length > 0 && (
-                        <span className="ml-0.5 max-w-[8rem] truncate border-l border-current/30 pl-1.5">
+                        <span className="ml-1 max-w-[8rem] truncate border-l border-current/30 pl-2">
                             {chosen.length > 2 ? t('selectedN', { n: chosen.length }) : chosen.map((o) => o.label).join('、')}
                         </span>
                     )}
@@ -39,7 +39,7 @@ export function FacetFilter<T extends string | number>({ title, options, selecte
                             onClick={() => toggle(o.value)}
                             role="menuitemcheckbox"
                             aria-checked={selected.includes(o.value)}
-                            className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm hover:bg-muted"
+                            className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm hover:bg-muted"
                         >
                             <CheckMark checked={selected.includes(o.value)} />
                             <span className="min-w-0 flex-1 truncate">{o.label}</span>
@@ -51,7 +51,7 @@ export function FacetFilter<T extends string | number>({ title, options, selecte
                 {selected.length > 0 && (
                     <>
                         <div className="my-1 h-px bg-border" />
-                        <button type="button" onClick={() => onChange([])} className="flex w-full items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-xs text-muted-foreground hover:bg-muted">
+                        <button type="button" onClick={() => onChange([])} className="flex w-full items-center justify-center gap-1 rounded-lg px-2 py-2 text-xs text-muted-foreground hover:bg-muted">
                             <X className="size-3.5" />
                             {t('clear')}
                         </button>

@@ -1,15 +1,8 @@
 'use client';
 
 /**
- * 凭据脱敏管理页 (CosyRedactGateway 接入)。
- *
- * 三块:
- * 1. 全局设置卡 — 总闸 (redact_enabled)、默认检测器 (redact_default_flags)、
- *    脱敏提示注入 (redact_notice_enabled)。
- * 2. 渠道卡 — 每渠道开关脱敏 (redact_enabled) + 检测器定制 (redact_flags,
- *    留空走全局默认)。指纹安全: 脱敏只改应用层 body 文本, TLS/header 指纹零改动,
- *    claude/codex CLI shape 与普通渠道 UA 全部保持原样。
- * 3. 测试卡 — 合成样本跑一遍 脱敏→还原 往返, 上线前先看效果。
+ * 凭据脱敏管理页 (CosyRedactGateway)：全局设置、渠道定制、合成样本往返测试。
+ * 脱敏只改应用层 body 文本，TLS/header 指纹、claude/codex CLI shape 与普通渠道 UA 保持原样。
  */
 
 import { useMemo, useState } from 'react';
@@ -79,7 +72,7 @@ function RedactGlobalCard() {
                 </div>
             </div>
 
-            <div className="mt-4 rounded-xl border border-border bg-muted/40 p-3.5">
+            <div className="mt-4 rounded-xl border border-border bg-muted/40 p-3">
                 <p className="text-xs font-semibold text-foreground">{t('global.scopeTitle')}</p>
                 <ul className="mt-2 space-y-1 text-xs text-muted-foreground">
                     <li>{t('global.scopeProtected')}</li>
@@ -132,6 +125,7 @@ function RedactGlobalCard() {
                                 <button
                                     key={d.letter}
                                     type="button"
+                                    data-compact="true"
                                     title={`${d.name} — ${d.hint}`}
                                     onClick={() => {
                                         const next = active
@@ -140,7 +134,7 @@ function RedactGlobalCard() {
                                         update(SettingKey.RedactDefaultFlags, next);
                                     }}
                                     className={cn(
-                                        'h-7 rounded-md border px-2.5 text-xs font-medium transition-colors',
+                                        'h-7 rounded-md border px-2 text-xs font-medium transition-colors',
                                         active
                                             ? 'border-primary bg-primary text-primary-foreground'
                                             : 'border-border text-muted-foreground hover:bg-muted/70'
@@ -325,10 +319,11 @@ function RedactChannelCard() {
                                             key={raw.id}
                                             className="rounded-xl border border-border bg-background"
                                         >
-                            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-3 sm:flex-nowrap">
+                            {/* 手机：名称 + 三态征章 + 开关排在同一条水平线上（名称 truncate、征章封顶宽度），不再上下两行错位。 */}
+                            <div className="flex min-w-0 items-center gap-2 px-4 py-3">
                                 <button
                                     type="button"
-                                    className="flex w-full min-w-0 items-center gap-2 text-left sm:w-auto"
+                                    className="flex min-w-0 flex-1 items-center gap-2 text-left"
                                     onClick={() => setExpanded(expanded === raw.id ? null : raw.id)}
                                 >
                                     <span className={cn('h-2 w-2 shrink-0 rounded-full', dotCls)} />
@@ -337,10 +332,10 @@ function RedactChannelCard() {
                                     </span>
                                     <span className="shrink-0 text-xs text-muted-foreground">#{raw.id}</span>
                                 </button>
-                                <div className="ml-auto flex shrink-0 items-center gap-2">
+                                <div className="flex shrink-0 items-center gap-2">
                                     <span
                                         className={cn(
-                                            'rounded-full px-2 py-0.5 text-[10px] font-medium',
+                                            'max-w-28 shrink-0 truncate rounded-full px-2 py-0.5 text-[10px] font-medium sm:max-w-none',
                                             badge.cls
                                         )}
                                     >
@@ -366,6 +361,7 @@ function RedactChannelCard() {
                                                 <button
                                                     key={d.letter}
                                                     type="button"
+                                                    data-compact="true"
                                                     title={`${d.name} — ${d.hint}`}
                                                     onClick={() => {
                                                         // 基于实际生效组合计算下一组合并写回渠道值;
@@ -381,7 +377,7 @@ function RedactChannelCard() {
                                                         patchChannel({ id: raw.id, redact_flags: next });
                                                     }}
                                                     className={cn(
-                                                        'h-7 rounded-md border px-2.5 text-xs font-medium transition-colors',
+                                                        'h-7 rounded-md border px-2 text-xs font-medium transition-colors',
                                                         active
                                                             ? 'border-primary bg-primary text-primary-foreground'
                                                             : 'border-border text-muted-foreground hover:bg-muted/70',
@@ -408,11 +404,12 @@ function RedactChannelCard() {
                                             </p>
                                             <button
                                                 type="button"
+                                                data-compact="true"
                                                 onClick={() =>
                                                     patchChannel({ id: raw.id, redact_flags: '' })
                                                 }
                                                 disabled={updateChannel.isPending}
-                                                className="h-7 rounded-md border border-dashed border-border px-2.5 text-xs text-muted-foreground hover:bg-muted/70"
+                                                className="h-7 rounded-md border border-dashed border-border px-2 text-xs text-muted-foreground hover:bg-muted/70"
                                             >
                                                 {t('channel.restoreInherit')}
                                             </button>
@@ -525,8 +522,8 @@ function RedactTestCard() {
 export function Redact() {
     return (
         <div className="h-full min-h-0 overflow-y-auto overscroll-contain rounded-t-3xl">
-            <div className="space-y-4 pb-24 md:pb-4">
-                <PageWrapper className="grid grid-cols-1 items-start gap-4 md:grid-cols-2">
+            <div className="space-y-4 pb-[calc(var(--mobile-nav-height)+1rem)] md:pb-4">
+                <PageWrapper className="grid grid-cols-4 items-start gap-4 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-4 [&>*]:min-w-0 lg:[&>*]:col-span-6">
                     <RedactGlobalCard />
                     <RedactTestCard />
                 </PageWrapper>

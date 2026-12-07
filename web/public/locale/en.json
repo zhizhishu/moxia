@@ -153,6 +153,18 @@
     "supportedModels": "Supported Models"
   },
   "navbar": {
+    "more": "More",
+    "commandSearch": "Quick search",
+    "close": "Close navigation",
+    "short": {
+      "home": "Home",
+      "user": "Users",
+      "channel": "Channels",
+      "log": "Logs",
+      "usage": "Usage",
+      "key": "Keys",
+      "mcp": "MCP"
+    },
     "mcp": "MCP",
     "usage": "Usage",
     "home": "Home",
@@ -1316,6 +1328,7 @@
       "clearFilterAria": "Clear this filter",
       "filtersToggleOff": "Filters",
       "filtersToggleOn": "Hide",
+      "filtersTitle": "Filters",
       "filtersToggleAriaOff": "Show filters",
       "filtersToggleAriaOn": "Hide filters",
       "dateRangeAria": "Select date range",
@@ -2086,6 +2099,7 @@
     "modeQueue": "Batch queue"
   },
   "user": {
+    "helpLabel": "Help",
     "page": {
       "lead": "Who can use it and how much — change it all here.",
       "redeem": "Redeem codes",
@@ -2139,6 +2153,7 @@
       "disabled": "Disabled",
       "searchPlaceholder": "Search name, email or note",
       "searchShort": "Search users",
+      "filters": "Filters",
       "role": "Role",
       "plan": "Plan",
       "card": "Card",
@@ -2272,6 +2287,7 @@
       "failed": "Didn't work"
     },
     "drawer": {
+      "tabs": "Sections",
       "profile": "Profile",
       "usage": "Usage",
       "createTitle": "Add user",

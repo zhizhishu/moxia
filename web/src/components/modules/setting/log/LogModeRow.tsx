@@ -104,7 +104,7 @@ export function LogModeRow() {
     return (
         <div
             className={cn(
-                'space-y-3 rounded-2xl border p-3.5 transition-colors sm:p-4',
+                'space-y-3 rounded-2xl border p-4 transition-colors',
                 debugOn ? 'border-amber-500/40 bg-amber-500/[0.06]' : 'border-border bg-muted/20'
             )}
         >
@@ -132,10 +132,11 @@ export function LogModeRow() {
                                 type="button"
                                 role="radio"
                                 aria-checked={active}
+                                data-compact="true"
                                 onClick={() => saveMode(option)}
                                 disabled={setSetting.isPending}
                                 className={cn(
-                                    'h-9 rounded-lg text-sm font-medium transition-colors disabled:opacity-60',
+                                    'h-8 rounded-lg text-sm font-medium transition-colors disabled:opacity-60',
                                     active
                                         ? option === 'debug'
                                             ? 'bg-amber-500 text-white shadow-sm'
@@ -163,6 +164,7 @@ export function LogModeRow() {
                                         type="button"
                                         role="radio"
                                         aria-checked={active}
+                                        data-compact="true"
                                         onClick={() => saveHours(choice)}
                                         disabled={setSetting.isPending}
                                         className={cn(

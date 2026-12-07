@@ -49,7 +49,7 @@ export function useProxySection({ formData, onFormDataChange, t, idPrefix }: For
                         type="button" variant="ghost" size="sm" onClick={handleTestProxy}
                         disabled={!formData.proxy || !formData.channel_proxy?.trim() || testChannelProxy.isPending}
                         title={!formData.channel_proxy?.trim() ? t('proxyTestDisabled') : t('proxyTest')}
-                        className="h-9 shrink-0 px-2.5 rounded-xl text-muted-foreground hover:text-foreground disabled:opacity-40 hover:bg-transparent"
+                        className="h-9 shrink-0 px-2 rounded-xl text-muted-foreground hover:text-foreground disabled:opacity-40 hover:bg-transparent"
                     >
                         {testChannelProxy.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Timer className="h-3.5 w-3.5" />}
                         <span className="ml-1.5 text-xs">{t('proxyTest')}</span>

@@ -87,7 +87,8 @@ function RunningCard({
                 <Button
                     variant="outline"
                     size="sm"
-                    className="h-7 rounded-lg text-xs"
+                    data-compact="true"
+                    className="h-7 rounded-lg text-xs max-sm:min-h-0 max-sm:min-w-0"
                     onClick={onCancel}
                     disabled={canceling}
                 >
@@ -99,7 +100,7 @@ function RunningCard({
                 <div className="h-full rounded-full bg-primary transition-all" style={{ width: `${pct}%` }} />
             </div>
             {blocks.length > 0 && (
-                <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
+                <div className="mt-3 grid grid-cols-4 gap-2 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-2 [&>*]:min-w-0 [&>*]:md:col-span-2 [&>*]:lg:col-span-3">
                     {blocks.map((block) => (
                         <div key={block.id} className={cn('rounded-xl px-3 py-2', BLOCK_STYLE[block.state])}>
                             <p className="truncate text-xs font-semibold">{block.label}</p>

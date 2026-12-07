@@ -26,11 +26,12 @@ export function KeyStatusPill({ status }: { status: KeyStatus }) {
 export function MaskedKey({ value, className }: { value: string; className?: string }) {
     const t = useTranslations('keys.table');
     return (
-        <span className={cn('inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap', className)}>
-            <span className="font-mono text-xs text-muted-foreground" title={t('maskedTip')}>{maskKey(value)}</span>
+        <span className={cn('inline-flex min-w-0 shrink-0 items-center gap-0.5 whitespace-nowrap', className)}>
+            <span className="min-w-0 truncate font-mono text-xs text-muted-foreground" title={t('maskedTip')}>{maskKey(value)}</span>
             <CopyIconButton
+                data-compact="true"
                 text={value}
-                className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+                className="inline-flex size-5 shrink-0 items-center justify-center rounded-md leading-none text-muted-foreground hover:bg-muted hover:text-foreground max-sm:min-h-0 max-sm:min-w-0"
                 copyIconClassName="size-3"
                 checkIconClassName="size-3"
             />

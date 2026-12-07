@@ -28,6 +28,7 @@ export function RetryBadgeWithPopover({ channelName, brandColor, attempts }: Ret
                     variant="secondary"
                     role="button"
                     tabIndex={0}
+                    data-compact="true"
                     onClick={(e) => e.stopPropagation()}
                     onKeyDown={(e) => {
                         // Activate locally without opening the card's detail dialog.
@@ -37,7 +38,7 @@ export function RetryBadgeWithPopover({ channelName, brandColor, attempts }: Ret
                             e.currentTarget.click();
                         }
                     }}
-                    className="min-w-0 max-w-[min(12rem,100%)] cursor-pointer px-1.5 py-0 text-xs"
+                    className="min-h-0 min-w-0 max-w-[min(12rem,100%)] cursor-pointer px-2 py-0 text-xs"
                     style={{ backgroundColor: `${brandColor}15`, color: brandColor }}
                 >
                     <RotateCw className="size-3 mr-1 opacity-80" />
@@ -48,7 +49,7 @@ export function RetryBadgeWithPopover({ channelName, brandColor, attempts }: Ret
                 align="start"
                 className="flex max-h-[min(24rem,calc(100dvh-2rem))] w-[min(20rem,calc(100vw-1rem))] max-w-[calc(100vw-1rem)] flex-col gap-1 overflow-y-auto rounded-lg border bg-card p-2 shadow-sm"
             >
-                <p className="px-1.5 pt-0.5 text-xs font-medium text-foreground">{t('retryDetails')}</p>
+                <p className="px-2 pt-1 text-xs font-medium text-foreground">{t('retryDetails')}</p>
                 {(() => {
                     // The final attempt is the last success, otherwise the last attempt.
                     let finalIdx = attempts.length - 1;
@@ -61,12 +62,12 @@ export function RetryBadgeWithPopover({ channelName, brandColor, attempts }: Ret
                     return attempts.map((attempt, idx) => (
                         <div key={idx} className="flex flex-col w-full">
                             <div className={cn(
-                                "flex items-center gap-2 rounded-md px-2 py-1.5 transition-colors",
+                                "flex items-center gap-2 rounded-md px-3 py-2 transition-colors",
                                 idx === finalIdx ? "bg-muted/60 ring-1 ring-primary/40" : "hover:bg-muted/50"
                             )}>
                                 <span className="shrink-0 font-mono text-[10px] text-muted-foreground/70">#{idx + 1}</span>
                                 <Badge className={cn(
-                                    "h-5 shrink-0 px-1.5 text-[10px] font-bold uppercase shadow-none border-0",
+                                    "h-5 shrink-0 px-2 text-[10px] font-bold uppercase shadow-none border-0",
                                     attemptStatusBadgeClass(attempt.status)
                                 )}>
                                     {formatAttemptStatus(attempt.status, t)}
@@ -94,13 +95,13 @@ export function RetryBadgeWithPopover({ channelName, brandColor, attempts }: Ret
                                     {attempt.upstream_path && <MonoSafeText mode="wrap" value={attempt.upstream_path} className="text-[10px] text-muted-foreground" />}
                                     {attempt.proxy_used && <MonoSafeText mode="wrap" value={attemptRouteLabel(attempt)} className="text-[10px] text-amber-600 dark:text-amber-400" />}
                                     {attemptShowsOutputIncomplete(attempts, idx) && (
-                                        <Badge variant="outline" data-output-incomplete="" className="h-5 w-fit shrink-0 border-0 bg-muted px-1.5 text-[10px] font-normal text-muted-foreground">
+                                        <Badge variant="outline" data-output-incomplete="" className="h-5 w-fit shrink-0 border-0 bg-muted px-2 text-[10px] font-normal text-muted-foreground">
                                             {t('outputIncomplete')}
                                         </Badge>
                                     )}
                                 </div>
                             </div>
-                            {idx < attempts.length - 1 && <div className="flex justify-center py-0.5"><ArrowDown className="size-3 text-muted-foreground/30" /></div>}
+                            {idx < attempts.length - 1 && <div className="flex justify-center py-1"><ArrowDown className="size-3 text-muted-foreground/30" /></div>}
                         </div>
                     ));
                 })()}

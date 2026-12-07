@@ -14,7 +14,7 @@ export function renderCacheSections(context: SystemContext) {
         <SystemCard key="cache" icon={Coins} title={t('sections.cache')} className={className}>
             <div className="grid min-w-0 gap-3">
                 <p className="text-xs leading-5 text-muted-foreground">{t('cacheCard.description')}</p>
-                <div className="grid gap-3 md:grid-cols-2">
+                <div className="grid grid-cols-4 gap-3 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-4 [&>*]:min-w-0 [&>*]:md:col-span-4 [&>*]:lg:col-span-6">
                     <div className="flex items-start justify-between gap-3 rounded-2xl border border-border/70 bg-muted/20 p-3">
                         <SettingText
                             strong

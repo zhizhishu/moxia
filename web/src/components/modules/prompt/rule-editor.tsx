@@ -50,6 +50,7 @@ function SegControl<T extends string>({
         <div
             role="radiogroup"
             aria-label={label}
+            data-compact="true"
             className={cn('flex min-h-9 w-full max-w-full items-center overflow-x-auto rounded-xl border border-input bg-muted/40 p-0.5 text-xs', disabled && 'opacity-50')}
         >
             {options.map((option) => (
@@ -59,10 +60,11 @@ function SegControl<T extends string>({
                     role="radio"
                     aria-checked={value === option.value}
                     disabled={disabled}
+                    data-compact="true"
                     onClick={() => onChange(option.value)}
                     title={option.label}
                     className={cn(
-                        'min-h-8 flex-1 shrink-0 rounded-lg px-2.5 transition-colors',
+                        'min-h-8 flex-1 shrink-0 rounded-lg px-2 transition-colors',
                         value === option.value ? 'bg-background font-medium text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground',
                         disabled && 'cursor-not-allowed',
                     )}
@@ -221,11 +223,8 @@ export function RuleEditor({
 
     return (
         <Dialog open onOpenChange={(next) => { if (!next) onClose(); }}>
-            <DialogContent
-                showCloseButton={false}
-                aria-describedby={undefined}
-                className="top-0 right-0 bottom-0 left-0 m-auto flex h-[calc(100dvh-2rem)] max-h-[calc(100dvh-2rem)] w-[calc(100vw-1rem)] max-w-full translate-none flex-col gap-0 overflow-hidden rounded-3xl border-border bg-card p-0 sm:p-0 sm:h-fit sm:max-h-[calc(100dvh-3rem)] sm:max-w-[860px]"
-            >
+            <DialogContent showCloseButton={false} aria-describedby={undefined}
+                className="top-0 right-0 bottom-0 left-0 m-auto flex h-[calc(100dvh-2rem)] max-h-[calc(100dvh-2rem)] w-[calc(100vw-1rem)] max-w-full translate-none flex-col gap-0 overflow-hidden rounded-3xl border-border bg-card p-0 sm:p-0 sm:h-fit sm:max-h-[calc(100dvh-3rem)] sm:max-w-[860px]">
                 <div className="flex shrink-0 items-start justify-between gap-3 border-b border-border px-4 py-4 pr-4 sm:px-5">
                     <div className="min-w-0">
                         <DialogTitle className="flex min-w-0 flex-wrap items-center gap-2">
@@ -242,7 +241,7 @@ export function RuleEditor({
                             {promptRuleOneLineSummary(value, planNames, channelNames)}
                         </div>
                     </div>
-                    <button type="button" aria-label="关闭" onClick={onClose} className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground">
+                    <button type="button" aria-label="关闭" data-compact="true" onClick={onClose} className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground">
                         <X className="size-4" />
                     </button>
                 </div>
@@ -250,28 +249,17 @@ export function RuleEditor({
                 <div className="min-h-0 flex-auto overflow-y-auto overscroll-contain px-4 py-4 sm:px-5">
                     {identitySlot}
 
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)] sm:items-start">
-                        <label className="block min-w-0">
+                    <div className="grid grid-cols-4 gap-3 md:grid-cols-8 md:items-start lg:grid-cols-12">
+                        <label className="col-span-4 block min-w-0 md:col-span-5 lg:col-span-8">
                             <div className="mb-1.5 text-xs font-medium text-muted-foreground">规则名字</div>
-                            <input
-                                value={value.name}
-                                maxLength={191}
-                                disabled={saving}
+                            <input value={value.name} maxLength={191} disabled={saving} placeholder="规则名字，比如：品牌身份" aria-label="规则名字"
                                 onChange={(event) => onChange((current) => ({ ...current, name: event.target.value }))}
-                                placeholder="规则名字，比如：品牌身份"
-                                aria-label="规则名字"
-                                className="h-9 w-full min-w-0 rounded-xl border border-input bg-background px-3 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                            />
+                                className="h-9 w-full min-w-0 rounded-xl border border-input bg-background px-3 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring" />
                         </label>
-                        <div className="min-w-0">
+                        <div className="col-span-4 min-w-0 md:col-span-3 lg:col-span-4">
                             <div className="mb-1.5 text-xs font-medium text-muted-foreground">放哪里</div>
-                            <SegControl
-                                label="放哪里"
-                                disabled={saving}
-                                value={value.position}
-                                options={SEGMENT_POSITION_OPTIONS}
-                                onChange={(position) => onChange((current) => ({ ...current, position: position as PromptRulePosition }))}
-                            />
+                            <SegControl label="放哪里" disabled={saving} value={value.position} options={SEGMENT_POSITION_OPTIONS}
+                                onChange={(position) => onChange((current) => ({ ...current, position: position as PromptRulePosition }))} />
                         </div>
                     </div>
 
@@ -281,20 +269,16 @@ export function RuleEditor({
                             <InfoTip label="内容说明">请求自带的 system / developer 提示词保留，这段只是按「放哪里」拼进去。</InfoTip>
                             <span className="ml-auto font-normal tabular-nums">{value.text.length} 字</span>
                         </div>
-                        <textarea
-                            id="prompt-rule-text"
-                            value={value.text}
+                        <textarea id="prompt-rule-text" value={value.text} aria-label={saved ? `${saved.name} 内容` : '新规则内容'} placeholder="写一段系统提示词；请求命中时按「放哪里」加进去。"
                             onChange={(event) => onChange((current) => ({ ...current, text: event.target.value }))}
-                            placeholder="写一段系统提示词；请求命中时按「放哪里」加进去。"
-                            aria-label={saved ? `${saved.name} 内容` : '新规则内容'}
-                            className="min-h-36 w-full rounded-xl border border-border bg-background px-3 py-2.5 text-sm leading-6 text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                        />
+                            className="min-h-36 w-full rounded-xl border border-border bg-background px-3 py-2 text-sm leading-6 text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring" />
                         <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                             <Button
                                 type="button"
                                 size="sm"
                                 variant="outline"
-                                className="h-8 shrink-0 rounded-xl px-2.5"
+                                data-compact="true"
+                                className="h-8 shrink-0 rounded-xl px-2 max-sm:min-h-0 max-sm:min-w-0"
                                 disabled={saving || !identityPreset}
                                 onClick={() => onChange((current) => ({ ...current, text: appendIdentityPreset(current.text, identityPreset) }))}
                                 title="只把模板填进这条草稿，不自动保存、启用或删除原内容"
@@ -313,8 +297,8 @@ export function RuleEditor({
                             <span className="ml-auto text-[11px] text-muted-foreground">都不选 = 全局规则，任何请求都命中</span>
                         </div>
 
-                        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:items-start">
-                            <div className="space-y-4">
+                        <div className="grid grid-cols-4 gap-4 md:grid-cols-8 md:items-start lg:grid-cols-12">
+                            <div className="col-span-4 min-w-0 space-y-4 md:col-span-4 lg:col-span-6">
                                 <ScopeField
                                     label="管哪些方案"
                                     tip="用户调用时用的方案代号，比如 vip、svip；「没选方案的 Key」管住没绑定方案的 API key。"
@@ -388,7 +372,7 @@ export function RuleEditor({
                                 </ScopeField>
                             </div>
 
-                            <div className="space-y-4">
+                            <div className="col-span-4 min-w-0 space-y-4 md:col-span-4 lg:col-span-6">
                                 <ScopeField
                                     label="哪些模型"
                                     tip="精确名或 claude-* 尾星通配，一行一个。"
@@ -433,7 +417,7 @@ export function RuleEditor({
                         {dirty && saveProblem ? <span role="alert" className="mt-2 inline-block text-xs font-medium text-destructive">{saveProblem}</span> : null}
                         {dirty && !saveProblem ? <span className="mt-2 inline-block text-xs font-medium text-amber-600">有未保存草稿</span> : null}
 
-                        <div className="mt-3 rounded-2xl bg-primary/5 px-3 py-2.5 text-sm leading-6">
+                        <div className="mt-3 rounded-2xl bg-primary/5 px-3 py-2 text-sm leading-6">
                             <b>一句话：</b>
                             {promptRuleOneLineSummary(value, planNames, channelNames)}
                             <button
@@ -463,45 +447,53 @@ export function RuleEditor({
                     </div>
                 </div>
 
-                <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border bg-card px-4 py-3 sm:px-5">
-                    <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        className="h-9 shrink-0 rounded-xl px-2.5 text-destructive"
-                        disabled={deleting || !saved}
-                        onClick={confirmDelete ? () => { setConfirmDelete(false); onDelete(); } : () => setConfirmDelete(true)}
-                        aria-label={confirmDelete ? '确认删除这条规则' : '删除这条规则'}
-                        title={!saved ? '这条还没保存过，不用删' : confirmDelete ? '再点一次就删掉' : '删除这条规则需要两次确认'}
-                    >
-                        {deleting ? <Loader2 className="size-4 animate-spin" /> : <Trash2 className="size-4" />}
-                        {confirmDelete ? '确认删除' : '删除'}
-                    </Button>
-                    <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        className="h-9 shrink-0 rounded-xl px-2.5"
-                        disabled={saving || copying || !saved}
-                        onClick={onCopy}
-                        title={!saved ? '先保存这条，才能复制' : '按保存过的内容复制一条新规则'}
-                    >
-                        {copying ? <Loader2 className="size-4 animate-spin" /> : <Copy className="size-4" />}
-                        复制为副本
-                    </Button>
-                    <Button type="button" variant="outline" className="ml-auto h-9 rounded-xl px-3" onClick={onClose}>取消</Button>
-                    <Button
-                        type="button"
-                        size="sm"
-                        variant={dirty && !saveProblem ? 'default' : 'outline'}
-                        className="h-9 shrink-0 rounded-xl px-3"
-                        disabled={saving || !dirty || Boolean(saveProblem)}
-                        onClick={onSave}
-                        title={dirty ? (saveProblem ?? (saved ? '保存这条的改动' : '保存新规则')) : '没有改动'}
-                    >
-                        {saving ? <Loader2 className="size-4 animate-spin" /> : dirty && !saveProblem ? <Check className="size-4" /> : <Save className="size-4" />}
-                        保存
-                    </Button>
+                {/* 手机两行两组：删除/复制 与 取消/保存，不靠 flex-wrap 随机折行；桌面仍是一行。 */}
+                <div className="flex shrink-0 flex-col gap-2 border-t border-border bg-card px-4 py-3 sm:flex-row sm:items-center sm:px-5">
+                    <div className="flex min-w-0 flex-wrap items-center gap-2">
+                        <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            data-compact="true"
+                            className="h-9 shrink-0 rounded-xl px-2 text-destructive max-sm:min-h-0 max-sm:min-w-0"
+                            disabled={deleting || !saved}
+                            onClick={confirmDelete ? () => { setConfirmDelete(false); onDelete(); } : () => setConfirmDelete(true)}
+                            aria-label={confirmDelete ? '确认删除这条规则' : '删除这条规则'}
+                            title={!saved ? '这条还没保存过，不用删' : confirmDelete ? '再点一次就删掉' : '删除这条规则需要两次确认'}
+                        >
+                            {deleting ? <Loader2 className="size-4 animate-spin" /> : <Trash2 className="size-4" />}
+                            {confirmDelete ? '确认删除' : '删除'}
+                        </Button>
+                        <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            data-compact="true"
+                            className="h-9 shrink-0 rounded-xl px-2 max-sm:min-h-0 max-sm:min-w-0"
+                            disabled={saving || copying || !saved}
+                            onClick={onCopy}
+                            title={!saved ? '先保存这条，才能复制' : '按保存过的内容复制一条新规则'}
+                        >
+                            {copying ? <Loader2 className="size-4 animate-spin" /> : <Copy className="size-4" />}
+                            复制为副本
+                        </Button>
+                    </div>
+                    <div className="flex min-w-0 items-center gap-2 sm:ml-auto">
+                        <Button type="button" variant="outline" data-compact="true" className="h-9 flex-1 rounded-xl px-3 sm:flex-none max-sm:min-h-0 max-sm:min-w-0" onClick={onClose}>取消</Button>
+                        <Button
+                            type="button"
+                            size="sm"
+                            variant={dirty && !saveProblem ? 'default' : 'outline'}
+                            data-compact="true"
+                            className="h-9 flex-1 rounded-xl px-3 sm:flex-none max-sm:min-h-0 max-sm:min-w-0"
+                            disabled={saving || !dirty || Boolean(saveProblem)}
+                            onClick={onSave}
+                            title={dirty ? (saveProblem ?? (saved ? '保存这条的改动' : '保存新规则')) : '没有改动'}
+                        >
+                            {saving ? <Loader2 className="size-4 animate-spin" /> : dirty && !saveProblem ? <Check className="size-4" /> : <Save className="size-4" />}
+                            保存
+                        </Button>
+                    </div>
                 </div>
             </DialogContent>
         </Dialog>

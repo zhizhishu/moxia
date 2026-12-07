@@ -30,7 +30,7 @@ const RequestFlowCard = memo(function RequestFlowCard({ data }: NodeProps<Reques
     const modeLabel = modeKey ? accessPlanText(modeKey) : null;
     const modeHint = modeKey ? accessPlanText(`${modeKey}Hint`) : undefined;
     return (
-        <div className="rounded-2xl border border-amber-500/25 bg-amber-500/10 px-3 py-2.5" style={{ width: REQ_W, height: REQ_H }}>
+        <div className="rounded-2xl border border-amber-500/25 bg-amber-500/10 px-3 py-2" style={{ width: REQ_W, height: REQ_H }}>
             <Handle type="target" position={Position.Left} className="!size-2 !border-2 !border-background !bg-amber-500" />
             <div className="flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.16em] text-amber-600 dark:text-amber-300">
@@ -207,7 +207,7 @@ const FamilyBandCard = memo(function FamilyBandCard({ data }: NodeProps<FamilyBa
     const s = FAMILY_STYLES[data.family];
     return (
         <div className={cn('rounded-2xl border', s.ring, s.soft)} style={{ width: data.width, height: data.height }}>
-            <div className="flex items-center gap-2.5 px-4 py-2.5">
+            <div className="flex items-center gap-2 px-4 py-2">
                 <span className={cn('size-2.5 shrink-0 rounded-full', s.dot)} />
                 <span className={cn('text-sm font-black', s.text)}>{data.label}</span>
                 <Badge variant="secondary" className="rounded-full">{accessPlanText('routes.familyModels', { count: data.modelCount })}</Badge>
@@ -220,7 +220,7 @@ const FamilyBandCard = memo(function FamilyBandCard({ data }: NodeProps<FamilyBa
 // 渠道映射：左卡（客户端请求名，复用琥珀请求卡风格，只读无编辑按钮）
 const MapFromCard = memo(function MapFromCard({ data }: NodeProps<MapFromFlowNode>) {
     return (
-        <div className="rounded-2xl border border-amber-500/25 bg-amber-500/10 px-3 py-2.5" style={{ width: REQ_W, height: REQ_H }}>
+        <div className="rounded-2xl border border-amber-500/25 bg-amber-500/10 px-3 py-2" style={{ width: REQ_W, height: REQ_H }}>
             <div className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.16em] text-amber-600 dark:text-amber-300">
                 <span className="size-1.5 rounded-full bg-amber-500" />
                 {accessPlanText('routes.redirectFrom')}
@@ -255,7 +255,7 @@ const MapToCard = memo(function MapToCard({ data }: NodeProps<MapToFlowNode>) {
 const ChannelMapBandCard = memo(function ChannelMapBandCard({ data }: NodeProps<ChannelMapBandFlowNode>) {
     return (
         <div className="rounded-2xl border border-cyan-500/30 bg-cyan-500/[0.07]" style={{ width: data.width, height: data.height }}>
-            <div className="flex items-center gap-2.5 px-4 py-2.5">
+            <div className="flex items-center gap-2 px-4 py-2">
                 <span className="size-2.5 shrink-0 rounded-full bg-cyan-500" />
                 <span className="text-sm font-black text-cyan-600 dark:text-cyan-300">{data.label}</span>
                 <Badge variant="secondary" className="rounded-full">{accessPlanText('routes.redirectCount', { count: data.count })}</Badge>

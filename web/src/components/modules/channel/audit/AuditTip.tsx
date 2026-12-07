@@ -17,7 +17,7 @@ export function AuditTip({
     return (
         <div
             className={cn(
-                'z-50 w-64 rounded-xl border border-border bg-popover px-3 py-2.5 text-xs text-popover-foreground shadow-lg',
+                'z-50 w-64 rounded-xl border border-border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-lg',
                 className,
             )}
         >

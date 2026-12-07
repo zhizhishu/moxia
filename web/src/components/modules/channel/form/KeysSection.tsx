@@ -126,14 +126,16 @@ export function useKeysSection({ formData, onFormDataChange, t }: FormContext) {
                     <div className="flex items-center gap-1">
                         <Button
                             type="button" variant="ghost" size="sm"
+                            data-compact="true"
                             onClick={() => setShowBulkKey((v) => !v)}
-                            className="h-6 px-2 text-xs text-muted-foreground/70 hover:text-muted-foreground hover:bg-transparent"
+                            className="h-6 px-2 text-xs text-muted-foreground/70 hover:text-muted-foreground hover:bg-transparent max-sm:min-h-0 max-sm:min-w-0"
                         >
                             {t('bulkAddKey')}
                         </Button>
                         <Button
                             type="button" variant="ghost" size="sm" onClick={handleAddKey}
-                            className="h-6 px-2 text-xs text-muted-foreground/70 hover:text-muted-foreground hover:bg-transparent"
+                            data-compact="true"
+                            className="h-6 px-2 text-xs text-muted-foreground/70 hover:text-muted-foreground hover:bg-transparent max-sm:min-h-0 max-sm:min-w-0"
                         >
                             <Plus className="h-3 w-3 mr-1" />
                             {t('add')}
@@ -150,7 +152,8 @@ export function useKeysSection({ formData, onFormDataChange, t }: FormContext) {
                         <div className="flex justify-end">
                             <Button
                                 type="button" variant="secondary" size="sm" onClick={handleBulkAddKeys}
-                                disabled={!bulkKeyText.trim()} className="h-7 rounded-xl px-3 text-xs"
+                                data-compact="true"
+                                disabled={!bulkKeyText.trim()} className="h-7 rounded-xl px-3 text-xs max-sm:min-h-0 max-sm:min-w-0"
                             >
                                 {t('bulkAddKeySubmit')}
                             </Button>
@@ -158,31 +161,36 @@ export function useKeysSection({ formData, onFormDataChange, t }: FormContext) {
                     </div>
                 )}
                 <div className="space-y-2">
+                    {/* 窄屏（<sm）改竖排：Key 独占一行，第二行 remark 伸缩 + 开关 + 删除；sm+ 回到四轨网格。 */}
                     {(formData.keys ?? []).map((k, idx) => (
-                        <div key={k.id ?? `new-${idx}`} className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(7rem,10rem)_auto_auto]">
+                        <div key={k.id ?? `new-${idx}`} className="flex min-w-0 flex-col gap-2 sm:grid sm:grid-cols-[minmax(0,1fr)_minmax(8rem,1fr)_auto_auto] sm:items-center">
                             <Input
                                 type="text" value={k.channel_key}
                                 onChange={(e) => handleUpdateKey(idx, { channel_key: e.target.value })}
                                 onPaste={(e) => handleKeyPaste(idx, e)} placeholder={t('apiKey')}
-                                required={idx === 0} className="col-span-3 min-w-0 rounded-xl sm:col-span-1"
+                                required={idx === 0} className="w-full min-w-0 rounded-xl"
                             />
-                            <Input
-                                type="text" value={k.remark ?? ''}
-                                onChange={(e) => handleUpdateKey(idx, { remark: e.target.value })}
-                                placeholder={t('remark')} className="min-w-0 rounded-xl"
-                            />
-                            <Switch
-                                checked={k.enabled} onCheckedChange={(checked) => handleUpdateKey(idx, { enabled: checked })}
-                                aria-label={t('enabled')}
-                            />
-                            <Button
-                                type="button" variant="ghost" size="sm" onClick={() => handleRemoveKey(idx)}
-                                disabled={(formData.keys ?? []).length <= 1}
-                                className="h-8 w-8 p-0 rounded-xl text-muted-foreground hover:text-destructive hover:bg-transparent disabled:opacity-40"
-                                title="Remove"
-                            >
-                                <X className="h-4 w-4" />
-                            </Button>
+                            {/* sm:contents 把 remark / 开关 / 删除提升为四轨网格的直接子项，remark 落在第 2 轨（minmax(8rem,1fr)），不再被挤成一窄条。 */}
+                            <div className="flex min-w-0 items-center gap-2 sm:contents">
+                                <Input
+                                    type="text" value={k.remark ?? ''}
+                                    onChange={(e) => handleUpdateKey(idx, { remark: e.target.value })}
+                                    placeholder={t('remark')} className="min-w-0 flex-1 rounded-xl sm:w-full"
+                                />
+                                <Switch
+                                    checked={k.enabled} onCheckedChange={(checked) => handleUpdateKey(idx, { enabled: checked })}
+                                    aria-label={t('enabled')}
+                                />
+                                <Button
+                                    type="button" variant="ghost" size="sm" onClick={() => handleRemoveKey(idx)}
+                                    data-compact="true"
+                                    disabled={(formData.keys ?? []).length <= 1}
+                                    className="h-8 w-8 shrink-0 p-0 rounded-xl text-muted-foreground hover:text-destructive hover:bg-transparent disabled:opacity-40 max-sm:min-h-0 max-sm:min-w-0"
+                                    title="Remove"
+                                >
+                                    <X className="h-4 w-4" />
+                                </Button>
+                            </div>
                         </div>
                     ))}
                 </div>

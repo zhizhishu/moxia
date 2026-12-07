@@ -73,7 +73,7 @@ export function CreatePlanPanel({
                     <DialogDescription>{t('list.selectOrCreate')}</DialogDescription>
                 </DialogHeader>
                 <div className="grid gap-4 px-5 py-4">
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="grid grid-cols-4 gap-2 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-2 [&>*]:min-w-0 md:[&>*]:col-span-4 lg:[&>*]:col-span-6">
                         {DEFAULT_PLAN_TEMPLATES.map((template) => {
                             const exists = existingSlugs.has(template.slug);
                             return (

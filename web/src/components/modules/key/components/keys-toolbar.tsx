@@ -31,7 +31,8 @@ export function KeysToolbar({ filters, setFilters, counts, owners, plans, mobile
 
     if (mobile) {
         return (
-            <div className="-mx-1 overflow-x-auto px-1">
+            // 横向可滑：左右留白防止药丸贴边，py-1 给焦点外框留呼吸位，不被 overflow 硬裁。
+            <div className="-mx-2 overflow-x-auto py-1 pl-2 pr-3">
                 <Seg value={filters.status} onChange={(status) => setFilters({ ...filters, status })} options={statusOptions} />
             </div>
         );
@@ -56,7 +57,7 @@ export function KeysToolbar({ filters, setFilters, counts, owners, plans, mobile
                 onChange={(v) => setFilters({ ...filters, families: v })}
             />
             {dirty && (
-                <button type="button" onClick={() => setFilters({ ...EMPTY_KEY_FILTERS, status: filters.status })} className={cn('inline-flex h-8 items-center gap-1 rounded-lg px-2 text-xs text-muted-foreground hover:bg-muted hover:text-foreground')}>
+                <button type="button" data-compact="true" onClick={() => setFilters({ ...EMPTY_KEY_FILTERS, status: filters.status })} className={cn('inline-flex h-8 items-center gap-1 rounded-lg px-2 text-xs text-muted-foreground hover:bg-muted hover:text-foreground')}>
                     <X className="size-3.5" />{t('reset')}
                 </button>
             )}

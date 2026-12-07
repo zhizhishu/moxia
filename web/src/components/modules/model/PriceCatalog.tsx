@@ -109,7 +109,7 @@ export function ModelPriceCatalog() {
                 </a>
             </div>
             <div>
-                <Button variant="outline" className="h-8 rounded-xl px-3 text-xs" onClick={() => setAutoOpen(true)}>
+                <Button variant="outline" data-compact="true" className="h-8 rounded-xl px-3 text-xs max-sm:min-h-0 max-sm:min-w-0" onClick={() => setAutoOpen(true)}>
                     <Settings2 className="size-3.5" />
                     {t('autoButton')}
                 </Button>
@@ -118,15 +118,15 @@ export function ModelPriceCatalog() {
     );
 
     return (
-        <section className="shrink-0 rounded-3xl border border-border bg-card p-3 sm:px-4 sm:py-3">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+        <section className="w-full min-w-0 shrink-0 rounded-3xl border border-border bg-card p-3 sm:px-4 sm:py-3">
+            <div className="flex w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
                 <h2 className="inline-flex shrink-0 items-center gap-2 text-base font-bold text-card-foreground">
                     <BadgeDollarSign className="size-5 shrink-0" />
                     {t('compactTitle')}
                     <Hint content={t('descriptionTip')} />
                 </h2>
-                {/* 中间这段可收缩：手机上裁掉溢出而不是压到「更新价格」上面。 */}
-                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground max-sm:overflow-hidden">
+                {/* 中间这段可收缩：内部自己 truncate，不再用 max-sm:overflow-hidden 直接剪掉（剪掉就会在右侧留白边）。 */}
+                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
                     <span className="inline-flex items-center gap-1 whitespace-nowrap max-sm:hidden">
                         <Clock className="size-3.5 shrink-0" />
                         {t('updatedAt', { time: lastUpdateLabel })}
@@ -142,7 +142,7 @@ export function ModelPriceCatalog() {
                         </div>
                     )}
                 </div>
-                <div className="ml-auto flex shrink-0 items-center gap-2 max-sm:basis-full max-sm:justify-end">
+                <div className="ml-auto flex min-w-0 shrink-0 items-center gap-2 max-sm:w-full max-sm:basis-full max-sm:justify-end">
                     <Button className="h-9 rounded-xl max-sm:h-11" onClick={() => openPreview('pending')}>
                         <CloudDownload className="size-4" />
                         {t('updateButton')}
@@ -169,7 +169,7 @@ export function ModelPriceCatalog() {
                     <Hint content={t('bannerTip', { models: held.join(', ') })}>
                         <span className="min-w-0 flex-1">{t('banner', { n: held.length })}</span>
                     </Hint>
-                    <button type="button" className="ml-auto text-sm font-medium text-primary hover:underline" onClick={() => openPreview('changed')}>
+                    <button type="button" data-compact="true" className="ml-auto text-sm font-medium text-primary hover:underline" onClick={() => openPreview('changed')}>
                         {t('bannerAction')}
                     </button>
                 </div>

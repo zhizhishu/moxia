@@ -23,7 +23,7 @@ export function UsersMobileList({ users, plans, access, nowSec, handlers }: {
     const t = useTranslations('user');
     const rel = useRelTime();
     return (
-        <div className="space-y-2.5">
+        <div className="space-y-3">
             {users.map((u) => {
                 const state = cardState(u, nowSec);
                 const summary = access.get(u.id);
@@ -65,7 +65,7 @@ export function UsersMobileList({ users, plans, access, nowSec, handlers }: {
                                 <DataTableRowActions user={u} handlers={handlers} />
                             </span>
                         </div>
-                        <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
                             <span>{t('mobile.balance')} <b className="font-medium text-foreground">{u.role === 'admin' ? '—' : formatUSD(u.balance)}</b></span>
                             <span>{cardLine}</span>
                         </div>

@@ -116,7 +116,7 @@ export function SearchableSelect({
                     type="button"
                     disabled={disabled}
                     className={cn(
-                        'flex h-9 min-w-0 items-center justify-between gap-2 rounded-xl border border-input bg-background px-3 text-sm text-foreground outline-none transition-[color,box-shadow] focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50',
+                        'flex h-9 max-sm:h-11 min-w-0 items-center justify-between gap-2 rounded-xl border border-input bg-background px-3 text-sm text-foreground outline-none transition-[color,box-shadow] focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50',
                         className
                     )}
                 >
@@ -161,7 +161,7 @@ export function SearchableSelect({
                                     onMouseMove={() => setHighlight(index)}
                                     onClick={() => commit(option)}
                                     className={cn(
-                                        'flex w-full min-w-0 items-center gap-2 rounded-lg px-2.5 py-2.5 text-left text-sm transition-colors sm:py-2',
+                                        'flex w-full min-w-0 items-center gap-2 rounded-lg px-2 py-2 text-left text-sm transition-colors',
                                         isActive ? 'bg-accent text-accent-foreground' : 'text-foreground',
                                         isSelected && 'font-medium',
                                         option.disabled && 'pointer-events-none opacity-50'

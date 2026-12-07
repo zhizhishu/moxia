@@ -96,8 +96,8 @@ export function PromptIdentityBuilder({
                     <ChevronUp className="size-4" />
                 </Button>
             </div>
-            <div id="prompt-identity-body" className="mt-4 grid gap-4 lg:grid-cols-2">
-                <div className="grid content-start gap-3">
+            <div id="prompt-identity-body" className="mt-4 grid grid-cols-4 gap-4 md:grid-cols-8 lg:grid-cols-12">
+                <div className="col-span-4 grid min-w-0 content-start gap-3 md:col-span-4 lg:col-span-6">
                     <div className="flex flex-wrap gap-1 rounded-xl border border-input bg-muted/40 p-1" role="radiogroup" aria-label="助手模板类型">
                         {([
                             { value: 'brand' as const, label: '品牌助手' },
@@ -142,9 +142,9 @@ export function PromptIdentityBuilder({
                         />
                     </label>
                 </div>
-                <div className="min-w-0">
+                <div className="col-span-4 min-w-0 md:col-span-4 lg:col-span-6">
                     <p className="mb-2 text-xs font-medium text-muted-foreground">模板草稿预览</p>
-                    <div aria-label="助手模板预览" className="whitespace-pre-wrap break-words rounded-xl border border-border bg-muted/30 px-3 py-2.5 text-sm leading-6">
+                    <div aria-label="助手模板预览" className="whitespace-pre-wrap break-words rounded-xl border border-border bg-muted/30 px-3 py-2 text-sm leading-6">
                         {preview || '填写助手名称后会显示可插入的文字模板。'}
                     </div>
                     <p className="mt-2 text-xs leading-5 text-muted-foreground">

@@ -7,7 +7,7 @@ export function renderRewriteSections({ formData, onFormDataChange, t, idPrefix 
     const pathsBlock = (
         <>
             {isCustomOpenAIChat(formData.type) && (
-                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <div className="grid grid-cols-4 gap-4 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-4 [&>*]:min-w-0 lg:[&>*]:col-span-6">
                     <div className="space-y-2">
                         <label htmlFor={`${idPrefix}-openai-chat-path`} className="text-sm font-medium text-card-foreground">{t('openaiChatPath')}</label>
                         <Input
@@ -24,7 +24,7 @@ export function renderRewriteSections({ formData, onFormDataChange, t, idPrefix 
                             placeholder="/models" className="rounded-xl"
                         />
                     </div>
-                    <div className="space-y-2 md:col-span-2">
+                    <div className="space-y-2 md:col-span-8 lg:col-span-12">
                         <label htmlFor={`${idPrefix}-openai-images-path`} className="text-sm font-medium text-card-foreground">图片接口前缀</label>
                         <Input
                             id={`${idPrefix}-openai-images-path`} type="text" value={formData.openai_images_path}

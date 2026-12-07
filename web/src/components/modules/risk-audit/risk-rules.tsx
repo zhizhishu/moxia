@@ -70,13 +70,13 @@ export function renderRiskRules(state: RiskAuditState) {
                                     className="cursor-pointer border-b border-border/50 align-top transition-colors last:border-b-0 hover:bg-muted/40 focus-visible:bg-muted/40 focus-visible:outline-none"
                                 >
                                     <td className="max-w-0 py-3 pl-4 pr-2 sm:pl-5">
-                                        <div className="truncate text-sm font-semibold">{rule.name || rule.id}</div>
-                                        <div className="truncate text-xs text-muted-foreground">{rule.instructions}</div>
+                                        <div className="truncate text-sm font-semibold leading-5">{rule.name || rule.id}</div>
+                                        <div className="truncate text-xs leading-5 text-muted-foreground">{rule.instructions}</div>
                                     </td>
                                     <td className="px-2 py-3">
                                         <Pill tone={rule.action === 'warn' ? 'warn' : 'bad'}>{rule.action === 'warn' ? t('rules.warn') : t('rules.block')}</Pill>
                                     </td>
-                                    <td className="px-2 py-3 text-sm tabular-nums">{rule.threshold.toFixed(2)}</td>
+                                    <td className="px-2 py-3 text-sm leading-5 tabular-nums">{rule.threshold.toFixed(2)}</td>
                                     <td className="px-2 py-3" onClick={(event) => event.stopPropagation()}>
                                         <Switch
                                             checked={rule.enabled}
@@ -90,6 +90,7 @@ export function renderRiskRules(state: RiskAuditState) {
                                             type="button"
                                     onClick={() => setEditing({ mode: 'edit', rule })}
                                     aria-label={t('rules.editRule', { name: rule.name || rule.id })}
+                                            data-compact="true"
                                             className="inline-flex size-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground max-sm:size-11"
                                         >
                             <ChevronRight className="size-4" />

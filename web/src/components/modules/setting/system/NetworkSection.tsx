@@ -124,12 +124,13 @@ export function useNetworkSection(context: SystemContext) {
                         />
                         <div className="max-h-48 space-y-1 overflow-y-auto">
                             {corsAllowOriginsList.length > 0 && corsAllowOriginsList.map((origin) => (
-                                <div key={origin} className="flex min-w-0 items-center justify-between gap-2 rounded-xl border border-border/60 px-2 py-1">
+                                <div key={origin} className="flex min-w-0 items-center justify-between gap-2 rounded-xl border border-border/60 px-3 py-2">
                                     <span className="min-w-0 break-all text-xs leading-5">{origin}</span>
                                     <button
                                         type="button"
+                                        data-compact="true"
                                         onClick={() => handleRemoveCorsOrigin(origin)}
-                                        className="text-muted-foreground transition-colors hover:text-destructive"
+                                        className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-destructive"
                                         aria-label={`remove ${origin}`}
                                     >
                                         <X className="size-4" />

@@ -10,9 +10,7 @@ import { MonoSafeText } from '@/components/common/SafeText';
 import { toast } from '@/components/common/Toast';
 import { useDeleteRedeemCode, useGenerateRedeemCode, useRedeemCodeList, useUpdateRedeemCode, type RedeemCodeType } from '@/api/endpoints/redeem';
 import { formatUSD } from '../lib/balance-preview';
-import { Pill, Seg, btnPrimary, label } from './ui-bits';
-
-const input = 'flex h-9 w-full rounded-xl border border-input bg-background px-3 text-base sm:text-sm outline-none focus:border-ring disabled:opacity-50';
+import { Pill, Seg, btnPrimary, input, label } from './ui-bits';
 
 // 兑换码：原来在页面底部的面板，收进顶部按钮打开的弹窗，接口不变（/api/v1/redeem/*）。
 export function RedeemDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {

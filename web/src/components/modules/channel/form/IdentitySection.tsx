@@ -41,7 +41,7 @@ export function useIdentitySection({ formData, onFormDataChange, t, idPrefix }: 
                         <p className="text-xs leading-relaxed text-muted-foreground">{t('cloakModeHint')}</p>
                         <div className="space-y-1.5">
                             <label htmlFor={`${idPrefix}-cloak-mode`} className="text-xs font-medium text-muted-foreground">{t('cloakModeField')}</label>
-                            <label className="flex h-10 w-full cursor-pointer items-center gap-2.5 rounded-xl border border-border bg-background px-4 text-sm text-foreground">
+                            <label className="flex h-10 w-full cursor-pointer items-center gap-2 rounded-xl border border-border bg-background px-4 text-sm text-foreground">
                                 <Switch
                                     id={`${idPrefix}-cloak-mode`}
                                     checked={(formData.cloak_mode || 'auto') !== 'never'}

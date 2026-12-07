@@ -207,8 +207,8 @@ export function MergePreview({
                     正在按这些条件算…
                 </section>
             ) : (
-                <div className={cn('grid items-start gap-3 transition-opacity lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]', stale && 'opacity-60')}>
-                    <section aria-label="命中结论" className="min-w-0 rounded-3xl border border-border bg-card p-4 sm:p-5">
+                <div className={cn('grid grid-cols-4 items-start gap-3 transition-opacity md:grid-cols-8 lg:grid-cols-12', stale && 'opacity-60')}>
+                    <section aria-label="命中结论" className="col-span-4 min-w-0 rounded-3xl border border-border bg-card p-4 sm:p-5 md:col-span-8 lg:col-span-5">
                         <div className="flex items-center justify-between gap-2">
                             <h3 className="text-sm font-semibold">这次会加哪几条</h3>
                             {stale ? <span className="text-xs text-muted-foreground">正在重算…</span> : null}
@@ -240,7 +240,7 @@ export function MergePreview({
                         </ul>
                     </section>
 
-                    <section aria-label="最终系统提示词" className="min-w-0 rounded-3xl border border-border bg-card p-4 sm:p-5">
+                    <section aria-label="最终系统提示词" className="col-span-4 min-w-0 rounded-3xl border border-border bg-card p-4 sm:p-5 md:col-span-8 lg:col-span-7">
                         <h3 className="text-sm font-semibold">模型最后看到的系统提示词</h3>
                         <div className="mt-3 grid content-start gap-2">
                             {view.segments.map((seg, index) => {

@@ -14,14 +14,15 @@ export function InfoTip({ children, className, label = '?' }: { children: ReactN
     return (
         <Popover open={open} onOpenChange={setOpen}>
             <PopoverTrigger
+                data-compact="true"
                 aria-label={label}
-                className={cn('inline-flex size-5 shrink-0 items-center justify-center rounded-full text-muted-foreground/70 transition-colors hover:text-foreground', className)}
+                className={cn('inline-flex size-5 shrink-0 items-center justify-center rounded-full align-middle leading-none text-muted-foreground/70 transition-colors hover:text-foreground', className)}
                 onPointerEnter={(e) => { if (e.pointerType === 'mouse') setOpen(true); }}
                 onPointerLeave={(e) => { if (e.pointerType === 'mouse') setOpen(false); }}
             >
                 <CircleHelp className="size-3.5" />
             </PopoverTrigger>
-            <PopoverContent side="top" className="w-72 rounded-xl p-3 text-xs leading-relaxed text-muted-foreground" onOpenAutoFocus={(e) => e.preventDefault()}>
+            <PopoverContent side="top" className="w-72 max-w-[calc(100vw-2rem)] rounded-xl p-3 text-xs leading-relaxed text-muted-foreground" onOpenAutoFocus={(e) => e.preventDefault()}>
                 {children}
             </PopoverContent>
         </Popover>
@@ -30,7 +31,7 @@ export function InfoTip({ children, className, label = '?' }: { children: ReactN
 
 export function Panel({ title, tip, right, children, className }: { title: ReactNode; tip?: ReactNode; right?: ReactNode; children: ReactNode; className?: string }) {
     return (
-        <section className={cn('min-w-0 rounded-3xl border border-card-border bg-card p-4 text-card-foreground custom-shadow md:p-5', className)}>
+        <section className={cn('min-w-0 rounded-3xl border border-border bg-card p-4 text-card-foreground shadow-sm md:p-5', className)}>
             <div className="mb-3 flex min-w-0 items-center justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-1">
                     <h3 className="truncate text-base font-semibold">{title}</h3>
@@ -60,7 +61,7 @@ export function Segmented<T extends string>({ value, options, onChange, classNam
     ariaLabel?: string;
 }) {
     return (
-        <div role="tablist" aria-label={ariaLabel} className={cn('inline-flex min-w-0 items-center gap-0.5 rounded-xl bg-muted p-0.5', className)}>
+        <div role="tablist" aria-label={ariaLabel} className={cn('inline-flex max-w-full min-w-0 flex-nowrap items-center gap-0.5 rounded-xl bg-muted p-0.5', className)}>
             {options.map((option) => {
                 const active = option.value === value;
                 return (
@@ -68,12 +69,14 @@ export function Segmented<T extends string>({ value, options, onChange, classNam
                         key={option.value}
                         type="button"
                         role="tab"
+                        data-compact="true"
                         aria-selected={active}
                         disabled={option.disabled}
                         onClick={() => onChange(option.value)}
                         className={cn(
                             'shrink-0 whitespace-nowrap rounded-[10px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40',
-                            size === 'sm' ? 'px-2.5 py-1 text-xs' : 'px-3 py-1.5 text-sm',
+                            // 手机高度统一到 8pt 节奏（28 / 32），桌面维持原样；whitespace-nowrap 保证不折行。
+                            size === 'sm' ? 'px-2 py-1 text-xs max-sm:min-h-7' : 'px-3 py-1.5 text-sm max-sm:min-h-8',
                             active ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground',
                             option.className,
                         )}

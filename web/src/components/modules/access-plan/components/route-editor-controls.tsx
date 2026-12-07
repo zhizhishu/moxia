@@ -54,7 +54,7 @@ export function RouteTargetEditorCard({
 
     return (
         <div className={cn(
-            'grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 rounded-xl border border-border/80 bg-muted/15 p-2.5 sm:grid-cols-[auto_minmax(0,1fr)_auto]',
+            'grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 rounded-xl border border-border/80 bg-muted/15 p-2 sm:grid-cols-[auto_minmax(0,1fr)_auto]',
             !target.enabled && 'opacity-70',
             dragging && 'border-primary/50 bg-card shadow-lg',
         )}>
@@ -74,7 +74,8 @@ export function RouteTargetEditorCard({
                     type="button"
                     variant="outline"
                     size="sm"
-                    className="h-8 shrink-0 gap-1 rounded-xl px-2 text-xs"
+                    data-compact="true"
+                    className="h-8 shrink-0 gap-1 rounded-xl px-2 text-xs max-sm:min-h-0 max-sm:min-w-0"
                     disabled={moveToTopDisabled}
                     onClick={() => moveTargetToTop?.(index)}
                     title={moveToTopTitle}
@@ -102,7 +103,7 @@ export function RouteModeCards({ value, onChange }: { value: SimpleRouteMode; on
         { key: 'rotate' as const, icon: Repeat, title: t('routes.modeSpread'), short: t('routes.modeSpreadShort'), hint: t('routes.modeSpreadHint') },
     ];
     return (
-        <div role="radiogroup" aria-label={t('routes.modeLabel')} className="grid grid-cols-2 gap-2">
+        <div role="radiogroup" aria-label={t('routes.modeLabel')} className="grid grid-cols-4 gap-2 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-2 [&>*]:min-w-0 md:[&>*]:col-span-4 lg:[&>*]:col-span-6">
             {options.map((option) => {
                 const active = value === option.key;
                 const Icon = option.icon;
@@ -115,7 +116,7 @@ export function RouteModeCards({ value, onChange }: { value: SimpleRouteMode; on
                         title={option.hint}
                         onClick={() => onChange(option.key)}
                         className={cn(
-                            'flex min-w-0 flex-col items-start gap-1 rounded-2xl border px-3 py-2.5 text-left transition-colors',
+                            'flex min-w-0 flex-col items-start gap-1 rounded-2xl border px-3 py-2 text-left transition-colors',
                             active
                                 ? 'border-primary/60 bg-primary/10 text-foreground ring-1 ring-primary/30'
                                 : 'border-border/80 bg-background/60 text-foreground hover:bg-muted/40',
@@ -140,7 +141,7 @@ export function RouteModeCards({ value, onChange }: { value: SimpleRouteMode; on
 export function TryOrderSummary({ levels, nameOf }: { levels: AccessPlanRouteTarget[][]; nameOf: (channelId: number) => string }) {
     const t = accessPlanText;
     return (
-        <div className="rounded-2xl border border-border/70 bg-background/40 px-3 py-2.5">
+        <div className="rounded-2xl border border-border/70 bg-background/40 px-3 py-2">
             <div className="text-xs font-medium text-muted-foreground">{t('routes.tryOrder')}</div>
             {levels.length === 0 ? (
                 <div className="mt-1 text-sm text-muted-foreground">{t('routes.tryOrderNone')}</div>

@@ -53,17 +53,17 @@ export function UsageOverview({ usage, loading, range, costTip, wide }: { usage:
     return (
         <div className="space-y-5">
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                <div className="min-w-0 rounded-2xl border border-border/70 bg-muted/20 px-3 py-2.5">
+                <div className="min-w-0 rounded-2xl border border-border/70 bg-muted/20 px-3 py-3">
                     <div className="truncate text-xs text-muted-foreground" title={t('requests')}>{t('requests')}</div>
                     <div className="mt-1 truncate text-base font-semibold tabular-nums sm:text-lg" title={formatCount(requests)}>{formatCount(requests)}</div>
                     <div className="truncate text-[11px] text-muted-foreground" title={requestsSub}>{requestsSub}</div>
                 </div>
-                <div className="min-w-0 rounded-2xl border border-border/70 bg-muted/20 px-3 py-2.5">
+                <div className="min-w-0 rounded-2xl border border-border/70 bg-muted/20 px-3 py-3">
                     <div className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground"><span className="truncate" title={t('cost')}>{t('cost')}</span><HelpTip content={costTip} /></div>
                     <div className="mt-1 truncate text-base font-semibold tabular-nums sm:text-lg" title={formatUSD(usage.total_cost)}>{formatUSD(usage.total_cost)}</div>
                     <div className="truncate text-[11px] text-muted-foreground" title={costSub}>{costSub}</div>
                 </div>
-                <div className="col-span-2 min-w-0 rounded-2xl border border-border/70 bg-muted/20 px-3 py-2.5 sm:col-span-1">
+                <div className="col-span-2 min-w-0 rounded-2xl border border-border/70 bg-muted/20 px-3 py-3 sm:col-span-1">
                     <div className="truncate text-xs text-muted-foreground" title="Tokens">Tokens</div>
                     <div className="mt-1 truncate text-base font-semibold tabular-nums sm:text-lg" title={formatTokens(usage.input_tokens + usage.output_tokens)}>{formatTokens(usage.input_tokens + usage.output_tokens)}</div>
                     <div className="truncate text-[11px] text-muted-foreground" title={tokensSub}>{tokensSub}</div>
@@ -76,7 +76,7 @@ export function UsageOverview({ usage, loading, range, costTip, wide }: { usage:
                         {range === 'all' ? t('dailyAll') : t('daily')}
                         <HelpTip content={range === 'all' ? t('dailyAllTip') : t('dailyTip')} />
                     </h4>
-                    <div className={cn('flex h-32 items-end', many ? 'gap-[3px]' : 'gap-2')} onMouseLeave={() => setHoverDay(null)}>
+                    <div className={cn('flex h-32 items-end', many ? 'gap-1' : 'gap-2')} onMouseLeave={() => setHoverDay(null)}>
                         {usage.daily.map((d, i) => {
                             const isToday = i === usage.daily.length - 1;
                             const h = maxDay > 0 ? Math.max(d.cost > 0 ? 3 : 0, (d.cost / maxDay) * 80) : 0;
@@ -85,7 +85,7 @@ export function UsageOverview({ usage, loading, range, costTip, wide }: { usage:
                                 <div key={d.date} className="relative flex min-w-0 flex-1 flex-col items-center gap-1" onMouseEnter={() => setHoverDay(i)} title={`${d.date} · ${formatUSD(d.cost)} · ${t('times', { n: d.requests })}`}>
                                     {!many && <span className="text-[10px] tabular-nums text-muted-foreground">{d.cost > 0 ? d.cost.toFixed(d.cost < 10 ? 2 : 1) : '0'}</span>}
                                     {many && hoverDay === i && (
-                                        <span className="absolute -top-5 z-10 rounded bg-muted px-1.5 text-[10px] whitespace-nowrap text-foreground shadow ring-1 ring-border">{formatUSD(d.cost)}</span>
+                                        <span className="absolute -top-5 z-10 rounded bg-muted px-2 text-[10px] whitespace-nowrap text-foreground shadow ring-1 ring-border">{formatUSD(d.cost)}</span>
                                     )}
                                     <div className={cn('w-full rounded-t-md', isToday ? 'bg-primary' : 'bg-primary/40', d.cost === 0 && 'bg-muted')} style={{ height: d.cost === 0 ? 2 : h }} />
                                     <span className={cn('text-[10px] whitespace-nowrap text-muted-foreground', !showLabel && 'invisible')}>{dayLabel(d.date, isToday, t('today'))}</span>
@@ -149,7 +149,7 @@ export function UserUsageTab({ user, range, onViewLogs }: { user: User; range: U
                 )}
             </section>
 
-            <button type="button" onClick={onViewLogs} className="flex w-full items-center justify-between rounded-2xl bg-muted/40 px-3 py-2.5 text-sm hover:bg-muted/70">
+            <button type="button" onClick={onViewLogs} className="flex w-full items-center justify-between rounded-2xl bg-muted/40 px-3 py-3 text-sm hover:bg-muted/70">
                 <span className="flex items-center gap-2"><Logs className="size-4" />{t('viewLogs')}</span>
                 <ArrowRight className="size-4 text-muted-foreground" />
             </button>

@@ -91,7 +91,7 @@ export function ModelEditOverlay({
     return (
         <DialogContent
             showCloseButton={false}
-            className="gap-0 rounded-3xl border-border bg-card custom-shadow p-5 sm:max-w-sm"
+            className="gap-0 rounded-3xl border-border bg-card shadow-sm p-5 sm:max-w-sm"
             onEscapeKeyDown={(event) => {
                 // pending 时阻止 ESC 直接关闭，与 onOpenChange 的受控拦截双保险。
                 if (isPending) event.preventDefault();
@@ -107,48 +107,50 @@ export function ModelEditOverlay({
                 {t('manualHint')}
             </DialogDescription>
 
-            <div className="grid grid-cols-2 gap-2">
-                <label className="grid gap-1 text-xs text-muted-foreground">
+            {/* 手机双列价格输入：两列等宽、标签不折行、隐藏数字 spinner（spinner 会吃宽度，让左右两列数字对不齐）。 */}
+            <div className="grid grid-cols-4 gap-x-2 gap-y-3 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-2 md:[&>*]:col-span-4 lg:[&>*]:col-span-6 [&>*]:min-w-0">
+                <label className="grid min-w-0 gap-1 text-xs text-muted-foreground">
                     {t('input')}
                     <Input
                         type="number"
                         step="any"
                         value={editValues.input}
                         onChange={(e) => onChange({ ...editValues, input: e.target.value })}
-                        className="h-9 text-sm rounded-xl"
+                        className="h-9 w-full min-w-0 text-sm rounded-xl [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                     />
                 </label>
-                <label className="grid gap-1 text-xs text-muted-foreground">
+                <label className="grid min-w-0 gap-1 text-xs text-muted-foreground">
                     {t('output')}
                     <Input
                         type="number"
                         step="any"
                         value={editValues.output}
                         onChange={(e) => onChange({ ...editValues, output: e.target.value })}
-                        className="h-9 text-sm rounded-xl"
+                        className="h-9 w-full min-w-0 text-sm rounded-xl [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                     />
                 </label>
-                <label className="grid gap-1 text-xs text-muted-foreground">
+                <label className="grid min-w-0 gap-1 text-xs text-muted-foreground">
                     {t('cacheRead')}
                     <Input
                         type="number"
                         step="any"
                         value={editValues.cache_read}
                         onChange={(e) => onChange({ ...editValues, cache_read: e.target.value })}
-                        className="h-9 text-sm rounded-xl"
+                        className="h-9 w-full min-w-0 text-sm rounded-xl [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                     />
                 </label>
-                <label className="grid gap-1 text-xs text-muted-foreground">
+                <label className="grid min-w-0 gap-1 text-xs text-muted-foreground">
                     {t('cacheWrite')}
                     <Input
                         type="number"
                         step="any"
                         value={editValues.cache_write}
                         onChange={(e) => onChange({ ...editValues, cache_write: e.target.value })}
-                        className="h-9 text-sm rounded-xl"
+                        className="h-9 w-full min-w-0 text-sm rounded-xl [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                     />
                 </label>
-                <label className="grid gap-1 text-xs text-muted-foreground">
+                {/* per_call 单独占满两列：五格不再落成 2+2+1 的半个空位，双列节奏齐平。 */}
+                <label className="col-span-4 grid min-w-0 gap-1 text-xs text-muted-foreground md:col-span-8 lg:col-span-12">
                     {t('perCall')}
                     <Input
                         type="number"
@@ -156,10 +158,10 @@ export function ModelEditOverlay({
                         min="0"
                         value={editValues.per_call}
                         onChange={(e) => onChange({ ...editValues, per_call: e.target.value })}
-                        className="h-9 text-sm rounded-xl"
+                        className="h-9 w-full min-w-0 text-sm rounded-xl [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                     />
                 </label>
-                <p className="col-span-2 text-[11px] leading-4 text-muted-foreground">{t('perCallTip')}</p>
+                <p className="col-span-4 text-[11px] leading-4 text-muted-foreground md:col-span-8 lg:col-span-12">{t('perCallTip')}</p>
             </div>
 
             {isManual && onRestore && (
@@ -170,6 +172,7 @@ export function ModelEditOverlay({
                 >
                     <button
                         type="button"
+                        data-compact="true"
                         onClick={library ? onRestore : undefined}
                         disabled={isPending || !library}
                         className="mt-3 flex h-9 items-center justify-center gap-1.5 rounded-xl border border-border text-sm font-medium text-muted-foreground transition-all hover:bg-muted active:scale-[0.98] disabled:opacity-50"
@@ -183,6 +186,7 @@ export function ModelEditOverlay({
             <div className="flex gap-2 pt-2 mt-3">
                 <button
                     type="button"
+                    data-compact="true"
                     onClick={onCancel}
                     disabled={isPending}
                     className="flex-1 h-9 flex items-center justify-center gap-1.5 rounded-xl bg-muted text-muted-foreground text-sm font-medium transition-all hover:bg-muted/80 active:scale-[0.98] disabled:opacity-50"

@@ -94,7 +94,7 @@ export function renderRegistrationSection(context: SystemContext) {
                     </select>
                 </div>
                 {emailProvider === 'smtp' && (
-                <div className="grid gap-2 sm:grid-cols-2">
+                <div className="grid grid-cols-4 gap-2 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-4 [&>*]:min-w-0 [&>*]:md:col-span-4 [&>*]:lg:col-span-6">
                     <Input
                         value={emailSMTPHost}
                         onChange={(event) => setEmailSMTPHost(event.target.value)}
@@ -197,7 +197,7 @@ export function renderRegistrationSection(context: SystemContext) {
                 </div>
                 )}
                 {emailProvider === 'http' && (
-                <div className="grid gap-2 sm:grid-cols-2">
+                <div className="grid grid-cols-4 gap-2 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-4 [&>*]:min-w-0 [&>*]:md:col-span-4 [&>*]:lg:col-span-6">
                     <Input
                         value={emailHTTPBaseURL}
                         onChange={(event) => setEmailHTTPBaseURL(event.target.value)}

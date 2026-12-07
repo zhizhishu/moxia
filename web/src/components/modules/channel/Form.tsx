@@ -100,7 +100,7 @@ export function ChannelForm({
                     isAdvancedPanel && advancedOpen ? "relative space-y-4 md:pr-[28rem]" : "space-y-4"
                 )}
             >
-                <div className={cn("grid grid-cols-1 md:grid-cols-2 gap-4")}>
+                <div className={cn("grid grid-cols-4 md:grid-cols-8 lg:grid-cols-12 gap-4 [&>*]:col-span-4 [&>*]:min-w-0 lg:[&>*]:col-span-6")}>
                     {nameField}
                     {typeField}
                     {priorityField}

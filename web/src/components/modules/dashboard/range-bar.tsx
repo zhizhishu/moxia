@@ -53,29 +53,29 @@ function CustomRangePanel({ today, initial, onApply }: { today: string; initial:
 
     return (
         <div className="space-y-3">
-            <div className="grid grid-cols-2 gap-2">
-                <label className="space-y-1 text-xs text-muted-foreground">
+            <div className="grid min-w-0 grid-cols-4 gap-2 [&>*]:col-span-2">
+                <label className="min-w-0 space-y-1 text-xs text-muted-foreground">
                     <span>{t('from')}</span>
                     <input
                         type="date"
                         value={draft.from}
                         max={today}
                         onChange={(e) => setDraft((d) => ({ ...d, from: e.target.value }))}
-                        className="h-9 w-full rounded-xl border border-input bg-muted/40 px-2.5 text-sm text-foreground"
+                        className="h-9 w-full min-w-0 rounded-xl border border-input bg-muted/40 px-2 text-sm text-foreground"
                     />
                 </label>
-                <label className="space-y-1 text-xs text-muted-foreground">
+                <label className="min-w-0 space-y-1 text-xs text-muted-foreground">
                     <span>{t('to')}</span>
                     <input
                         type="date"
                         value={draft.to}
                         max={today}
                         onChange={(e) => setDraft((d) => ({ ...d, to: e.target.value }))}
-                        className="h-9 w-full rounded-xl border border-input bg-muted/40 px-2.5 text-sm text-foreground"
+                        className="h-9 w-full min-w-0 rounded-xl border border-input bg-muted/40 px-2 text-sm text-foreground"
                     />
                 </label>
             </div>
-            <div className="flex flex-wrap gap-1.5">
+            <div className="flex flex-wrap gap-2">
                 {quickOptions.map((option) => {
                     const r = quick[option.key];
                     const active = r.from === draft.from && r.to === draft.to;
@@ -83,9 +83,10 @@ function CustomRangePanel({ today, initial, onApply }: { today: string; initial:
                         <button
                             key={option.key}
                             type="button"
+                            data-compact="true"
                             onClick={() => setDraft(r)}
                             className={cn(
-                                'rounded-lg border px-2.5 py-1 text-xs transition-colors',
+                                'rounded-lg border px-2 py-1 text-xs transition-colors',
                                 active ? 'border-primary/40 bg-primary/10 text-primary' : 'border-border bg-muted/40 text-muted-foreground hover:text-foreground',
                             )}
                         >
@@ -146,23 +147,27 @@ export function RangeBar({
     onRefresh: () => void;
 }) {
     const t = useTranslations('dashboard');
+    // 时间段这排没有 dashboard 专属的「周期」文案：复用 usageReport.period，别再写成「自定义」。
+    const tp = useTranslations('usageReport');
     const [customOpen, setCustomOpen] = useState(false);
     const oneDay = isSingleDay(range);
 
     return (
-        <div className="flex min-w-0 items-center gap-2 rounded-3xl border border-card-border bg-card p-2 text-card-foreground custom-shadow md:p-3">
+        <div className="flex min-w-0 items-center gap-2 rounded-3xl border border-border bg-card p-2 text-card-foreground shadow-sm md:p-3">
             <Segmented
-                ariaLabel={t('range.custom')}
+                size="sm"
+                ariaLabel={tp('period')}
                 value={preset === 'custom' ? null : preset}
                 onChange={(value) => onPreset(value)}
-                className="min-w-0 overflow-x-auto"
+                className="min-w-0 flex-1 justify-start overflow-x-auto"
                 options={RANGE_PRESETS.map((p) => ({ value: p, label: t(`range.${p}`) }))}
             />
             <Popover open={customOpen} onOpenChange={setCustomOpen}>
                 <PopoverTrigger
                     aria-label={t('range.custom')}
+                    data-compact="true"
                     className={cn(
-                        'inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border px-2.5 text-sm font-medium transition-colors md:px-3',
+                        'inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border px-2 text-sm font-medium transition-colors md:px-3',
                         preset === 'custom' ? 'border-primary/40 bg-primary/10 text-primary' : 'border-transparent bg-muted text-muted-foreground hover:text-foreground',
                     )}
                 >
@@ -193,16 +198,18 @@ export function RangeBar({
                     ]}
                 />
                 {!oneDay ? <InfoTip>{t('granularity.hourOnlyOneDay')}</InfoTip> : null}
-                <button
-                    type="button"
-                    onClick={onRefresh}
-                    aria-label={t('refresh')}
-                    title={t('refresh')}
-                    className="inline-flex size-9 items-center justify-center rounded-xl border border-border bg-muted/40 text-muted-foreground transition-colors hover:text-foreground"
-                >
-                    <RefreshCw className={cn('size-4', refreshing && 'animate-spin')} />
-                </button>
             </div>
+            {/* 刷新按钮移出粒度容器：手机上也能刷。 */}
+            <button
+                type="button"
+                data-compact="true"
+                onClick={onRefresh}
+                aria-label={t('refresh')}
+                title={t('refresh')}
+                className="inline-flex size-9 shrink-0 items-center justify-center rounded-xl border border-border bg-muted/40 text-muted-foreground transition-colors hover:text-foreground"
+            >
+                <RefreshCw className={cn('size-4', refreshing && 'animate-spin')} />
+            </button>
         </div>
     );
 }

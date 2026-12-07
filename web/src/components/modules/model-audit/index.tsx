@@ -41,8 +41,9 @@ export function ModelAudit() {
             type="button"
             onClick={() => setTab(id)}
             aria-pressed={tab === id}
+            data-compact="true"
             className={cn(
-                'flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-sm transition-colors',
+                'flex items-center gap-1.5 rounded-xl px-2 py-1 text-sm transition-colors',
                 tab === id ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-muted',
             )}
         >
@@ -56,9 +57,9 @@ export function ModelAudit() {
     );
 
     return (
-        <PageWrapper className="h-full min-h-0 space-y-4 overflow-y-auto overscroll-contain rounded-t-3xl pb-24 md:pb-4">
+        <PageWrapper className="h-full min-h-0 space-y-3 overflow-y-auto overscroll-contain rounded-t-3xl pb-[calc(var(--mobile-nav-height)+1rem)] md:space-y-4 md:pb-4">
             {/* 顶栏已有「检测」标题，这里只留副标题 + 三栏切换。 */}
-            <div className="flex flex-wrap items-center justify-between gap-3 px-1">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-1">
                 <p className="min-w-0 flex-1 text-sm text-muted-foreground">
                     看看渠道给你的模型，是不是它说的那个。
                 </p>

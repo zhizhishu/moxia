@@ -56,11 +56,17 @@
   --elevation-2xl: 0 1px 3px 0px hsl(0 0% 0% / 0.25);
   --tracking-normal: 0em;
   --spacing: 0.25rem;
+  /* 手机底栏高度：3.5rem（h-14）内容高 + 全面屏底部安全区。
+     底栏本身用 pb-[env(safe-area-inset-bottom,0px)] 撑出安全区，
+     滚动容器用 calc(var(--mobile-nav-height) + 1rem) 留出让最后一行能滚出来的余量，
+     两者相加正好等于底栏实际占位，不会多留也不会盖住内容。 */
+  --mobile-nav-height: calc(3.5rem + env(safe-area-inset-bottom, 0px));
   --z-sticky: 20;
   --z-dock: 40;
   --z-overlay: 50;
   --z-dialog: 60;
   --z-toast: 80;
+  --z-lightbox: 90;
 }
 
 html.dark,

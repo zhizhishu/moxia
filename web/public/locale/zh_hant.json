@@ -153,6 +153,18 @@
     "supportedModels": "支援的模型"
   },
   "navbar": {
+    "more": "更多",
+    "commandSearch": "快捷搜尋",
+    "close": "關閉導覽",
+    "short": {
+      "home": "主頁",
+      "user": "使用者",
+      "channel": "渠道",
+      "log": "日誌",
+      "usage": "用量",
+      "key": "金鑰",
+      "mcp": "MCP"
+    },
     "mcp": "MCP",
     "usage": "用量",
     "home": "主頁",
@@ -1316,6 +1328,7 @@
       "clearFilterAria": "清除該篩選",
       "filtersToggleOff": "篩選",
       "filtersToggleOn": "收合",
+      "filtersTitle": "篩選條件",
       "filtersToggleAriaOff": "展開篩選",
       "filtersToggleAriaOn": "收合篩選",
       "dateRangeAria": "選擇日期範圍",
@@ -2086,6 +2099,7 @@
     "modeQueue": "批次排隊檢測"
   },
   "user": {
+    "helpLabel": "說明",
     "page": {
       "lead": "誰能用、能用多少，都在這裡改。",
       "redeem": "兌換碼",
@@ -2139,6 +2153,7 @@
       "disabled": "停用",
       "searchPlaceholder": "搜使用者名稱、郵箱或備註",
       "searchShort": "搜使用者",
+      "filters": "篩選",
       "role": "角色",
       "plan": "方案",
       "card": "月卡",
@@ -2272,6 +2287,7 @@
       "failed": "沒改成"
     },
     "drawer": {
+      "tabs": "欄目",
       "profile": "資料",
       "usage": "用量",
       "createTitle": "新增使用者",

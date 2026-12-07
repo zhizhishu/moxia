@@ -356,8 +356,16 @@ export function AppContainer() {
             {isAuthenticated && <NavBar activeItem={activeItem} setActiveItem={setActiveItem} />}
             {isAuthenticated && <CommandPalette />}
             <main className="flex min-h-0 w-full min-w-0 flex-1 flex-col">
-                <header className="my-4 flex flex-none items-center gap-x-2 px-1 sm:px-2 md:my-6">
-                    <Logo size={48} />
+                <header className="flex h-14 flex-none items-center gap-2 px-1 sm:px-2 md:my-6 md:h-auto">
+                    {/* 手机上 logo 用原生 32px 实例，桌面另挂一个 48px 实例：两个尺寸都交给 Logo 自己的
+                        size 决定，不再用外层容器缩放 / 裁切（不致于把 viewBox 裁坏）。两个实例都不传 animate，
+                        不会额外触发绘制动画。 */}
+                    <div className="shrink-0 md:hidden">
+                        <Logo size={32} />
+                    </div>
+                    <div className="hidden shrink-0 md:block">
+                        <Logo size={48} />
+                    </div>
                     <div className="flex-1 overflow-hidden">
                         <motion.div
                             key={activeRoute}
@@ -377,13 +385,16 @@ export function AppContainer() {
                             transition={{ duration: 0.3 }}
                             className="flex min-w-0 items-center"
                         >
-                            <span className="mt-1 truncate text-2xl font-bold md:text-3xl">{activeRouteTitle}</span>
+                            <span className="truncate text-xl font-bold md:mt-1 md:text-3xl">{activeRouteTitle}</span>
                         </motion.div>
                     </div>
-                    <div className="ml-auto flex shrink-0 items-center gap-1">
+                    <div className="ml-auto flex h-11 shrink-0 items-center gap-1">
                         {isAuthenticated ? (
                             <>
-                                <CommandSearchButton />
+                                {/* 手机上不占顶栏：全局搜索入口收进底栏「更多」抽屉顶部。 */}
+                                <div className="hidden md:flex">
+                                    <CommandSearchButton />
+                                </div>
                                 <Toolbar />
                             </>
                         ) : (

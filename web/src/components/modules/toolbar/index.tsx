@@ -145,7 +145,7 @@ export function Toolbar() {
                     ) : (
                         <motion.div
                             layoutId="search-box"
-                            className="absolute right-0 top-0 flex items-center gap-2 h-9 px-3 rounded-xl border max-sm:z-30 max-sm:h-11 max-sm:w-[min(calc(100vw-2rem),14rem)] max-sm:bg-popover/95 max-sm:pr-1 max-sm:shadow-lg max-sm:backdrop-blur-md"
+                            className="absolute right-0 top-0 flex items-center gap-2 h-9 rounded-xl border px-3 max-sm:h-11 max-sm:w-[min(calc(100vw-2rem),14rem)] max-sm:bg-popover/95 max-sm:pr-1 max-sm:shadow-sm max-sm:backdrop-blur-md max-sm:z-10"
                             transition={{ type: 'spring', stiffness: 400, damping: 30 }}
                         >
                             <motion.span layout="position"><Search className="size-4 text-muted-foreground shrink-0" /></motion.span>
@@ -164,7 +164,7 @@ export function Toolbar() {
                                     setSearchTerm(toolbarItem, '');
                                     setExpandedSearchItem(null);
                                 }}
-                                className="p-0.5 rounded shrink-0 text-muted-foreground hover:text-foreground transition-colors max-sm:inline-flex max-sm:size-11 max-sm:items-center max-sm:justify-center"
+                                className="p-1 rounded shrink-0 text-muted-foreground hover:text-foreground transition-colors max-sm:inline-flex max-sm:size-11 max-sm:items-center max-sm:justify-center"
                             >
                                 <X className="size-3.5" />
                             </button>
@@ -201,7 +201,7 @@ export function Toolbar() {
                                             type="button"
                                             onClick={() => setLayout(toolbarItem, 'grid')}
                                             className={cn(
-                                                'inline-flex h-8 min-w-0 items-center justify-center gap-1.5 overflow-hidden rounded-lg border px-2 text-xs font-medium leading-none transition-colors',
+                                                'inline-flex h-11 min-w-0 items-center justify-center gap-2 overflow-hidden rounded-lg border px-2 text-xs font-medium leading-none transition-colors sm:h-8',
                                                 layout === 'grid'
                                                     ? 'border-primary/30 bg-primary text-primary-foreground'
                                                     : 'border-border bg-muted/20 text-foreground hover:bg-muted/30'
@@ -214,7 +214,7 @@ export function Toolbar() {
                                             type="button"
                                             onClick={() => setLayout(toolbarItem, 'list')}
                                             className={cn(
-                                                'inline-flex h-8 min-w-0 items-center justify-center gap-1.5 overflow-hidden rounded-lg border px-2 text-xs font-medium leading-none transition-colors',
+                                                'inline-flex h-11 min-w-0 items-center justify-center gap-2 overflow-hidden rounded-lg border px-2 text-xs font-medium leading-none transition-colors sm:h-8',
                                                 layout === 'list'
                                                     ? 'border-primary/30 bg-primary text-primary-foreground'
                                                     : 'border-border bg-muted/20 text-foreground hover:bg-muted/30'
@@ -241,7 +241,7 @@ export function Toolbar() {
                                                     }
                                                 }}
                                                 className={cn(
-                                                    'inline-flex h-8 min-w-0 items-center justify-center gap-1.5 overflow-hidden rounded-lg border px-2 text-xs font-medium leading-none transition-colors',
+                                                    'inline-flex h-11 min-w-0 items-center justify-center gap-2 overflow-hidden rounded-lg border px-2 text-xs font-medium leading-none transition-colors sm:h-8',
                                                     sortField === option.field && sortOrder === option.order
                                                         ? 'border-primary/30 bg-primary text-primary-foreground'
                                                         : 'border-border bg-muted/20 text-foreground hover:bg-muted/30'
@@ -258,7 +258,7 @@ export function Toolbar() {
                                             type="button"
                                             onClick={() => setSortOrder(toolbarItem, 'asc')}
                                             className={cn(
-                                                'inline-flex h-8 min-w-0 items-center justify-center gap-1.5 overflow-hidden rounded-lg border px-2 text-xs font-medium leading-none transition-colors',
+                                                'inline-flex h-11 min-w-0 items-center justify-center gap-2 overflow-hidden rounded-lg border px-2 text-xs font-medium leading-none transition-colors sm:h-8',
                                                 sortOrder === 'asc'
                                                     ? 'border-primary/30 bg-primary text-primary-foreground'
                                                     : 'border-border bg-muted/20 text-foreground hover:bg-muted/30'
@@ -271,7 +271,7 @@ export function Toolbar() {
                                             type="button"
                                             onClick={() => setSortOrder(toolbarItem, 'desc')}
                                             className={cn(
-                                                'inline-flex h-8 min-w-0 items-center justify-center gap-1.5 overflow-hidden rounded-lg border px-2 text-xs font-medium leading-none transition-colors',
+                                                'inline-flex h-11 min-w-0 items-center justify-center gap-2 overflow-hidden rounded-lg border px-2 text-xs font-medium leading-none transition-colors sm:h-8',
                                                 sortOrder === 'desc'
                                                     ? 'border-primary/30 bg-primary text-primary-foreground'
                                                     : 'border-border bg-muted/20 text-foreground hover:bg-muted/30'
@@ -293,7 +293,7 @@ export function Toolbar() {
                                             type="button"
                                             onClick={() => handleFilterChange(option.value)}
                                             className={cn(
-                                                'flex h-8 min-w-0 items-center overflow-hidden rounded-lg border px-2 text-left text-xs font-medium leading-none transition-colors',
+                                                'flex h-11 min-w-0 items-center overflow-hidden rounded-lg border px-2 text-left text-xs font-medium leading-none transition-colors sm:h-8',
                                                 activeFilter === option.value
                                                     ? 'border-primary/30 bg-primary text-primary-foreground'
                                                     : 'border-border bg-muted/20 text-foreground hover:bg-muted/30'
@@ -315,7 +315,7 @@ export function Toolbar() {
                     </MorphingDialogTrigger>
 
                     <MorphingDialogContainer>
-                        <MorphingDialogContent className="flex max-h-[calc(100dvh-1rem)] w-[calc(100vw-1rem)] max-w-4xl flex-col overflow-hidden rounded-3xl bg-card px-4 py-4 text-card-foreground custom-shadow md:w-fit md:max-w-[calc(100vw-2rem)] md:px-6">
+                        <MorphingDialogContent className="flex max-h-[calc(100dvh-1rem)] w-[calc(100vw-1rem)] max-w-4xl flex-col overflow-hidden rounded-3xl bg-card px-4 py-4 text-card-foreground shadow-sm md:w-fit md:max-w-[calc(100vw-2rem)] md:px-6">
                             <CreateDialogContent activeItem={toolbarItem} />
                         </MorphingDialogContent>
                     </MorphingDialogContainer>

@@ -216,7 +216,7 @@ function DialogBody({ apiKey, tab, onTabChange, users, plans, spentOf, onClose, 
                     <Seg value={tab} onChange={onTabChange} options={[{ value: 'settings', label: t('settings') }, { value: 'usage', label: t('usage') }]} />
                     {tab === 'usage'
                         ? <UsageRangeSeg value={range} onChange={setRange} />
-                        : <button type="button" className={cn(btn, 'h-8')} onClick={() => onGuide(apiKey)}><BookOpen className="size-4" />{t('guide')}</button>}
+                        : <button type="button" data-compact="true" className={cn(btn, 'h-8')} onClick={() => onGuide(apiKey)}><BookOpen className="size-4" />{t('guide')}</button>}
                 </div>
             )}
             <div className="min-h-0 flex-auto overflow-y-auto overscroll-contain px-4 pt-5 pb-6 sm:px-6">
@@ -224,18 +224,18 @@ function DialogBody({ apiKey, tab, onTabChange, users, plans, spentOf, onClose, 
                     <KeyUsageTab apiKey={apiKey} range={range} spent={spent} nowSec={nowSec} onViewLogs={() => onViewLogs(apiKey)} />
                 ) : (
                     <div className="space-y-4">
-                        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 lg:items-start">
-                            <div className="space-y-4">
+                        <div className="grid grid-cols-4 gap-4 lg:grid-cols-8 lg:items-start">
+                            <div className="col-span-4 min-w-0 space-y-4">
                                 <section className="space-y-3">
-                                    <div className={cn('grid grid-cols-1 gap-3', isAdmin && 'sm:grid-cols-2')}>
-                                        <label className="block">
+                                    <div className="grid grid-cols-4 items-start gap-3">
+                                        <label className={cn('col-span-4 block min-w-0', isAdmin && 'sm:col-span-2')}>
                                             <div className={label}>{t('name')}</div>
-                                            <input className={inputCls} value={draft.name} maxLength={100} placeholder={t('namePlaceholder')} onChange={(e) => set({ name: e.target.value })} autoFocus={!apiKey} />
+                                            <input className={cn(inputCls, 'min-w-0')} value={draft.name} maxLength={100} placeholder={t('namePlaceholder')} onChange={(e) => set({ name: e.target.value })} autoFocus={!apiKey} />
                                         </label>
                                         {isAdmin && (
-                                            <label className="block">
+                                            <label className="col-span-4 block min-w-0 sm:col-span-2">
                                                 <div className={label}>{t('owner')}<HelpTip content={t('ownerTip')} align="end" /></div>
-                                                <select className={inputCls} value={draft.userID ?? ''} onChange={(e) => changeOwner(Number(e.target.value))}>
+                                                <select className={cn(inputCls, 'min-w-0')} value={draft.userID ?? ''} onChange={(e) => changeOwner(Number(e.target.value))}>
                                                     {users.map((u) => (
                                                         <option key={u.id} value={u.id}>{u.username}{u.role === 'admin' ? `（${t('roleAdmin')}）` : ''}</option>
                                                     ))}
@@ -256,7 +256,7 @@ function DialogBody({ apiKey, tab, onTabChange, users, plans, spentOf, onClose, 
                                 <FamiliesField value={draft.families} onChange={(families) => set({ families })} />
                             </div>
 
-                            <div className="space-y-4">
+                            <div className="col-span-4 min-w-0 space-y-4">
                                 <ModelsField
                                     ownerID={isAdmin ? draft.userID : undefined}
                                     mode={draft.modelMode}
@@ -265,9 +265,9 @@ function DialogBody({ apiKey, tab, onTabChange, users, plans, spentOf, onClose, 
                                     onModels={(models) => set({ models })}
                                 />
                                 <section className="rounded-2xl border border-border/70 p-4">
-                                    <div className="mb-2 flex items-center justify-between">
-                                        <h4 className="flex items-center gap-1 text-sm font-semibold">{t('plans')}<HelpTip content={isAdmin ? t('plansTip') : t('plansTipUser')} /></h4>
-                                        {isAdmin && <span className="text-xs text-muted-foreground">{t('plansHint')}</span>}
+                                    <div className="mb-2 flex min-w-0 items-center justify-between gap-2">
+                                        <h4 className="flex min-w-0 items-center gap-1 text-sm font-semibold">{t('plans')}<HelpTip content={isAdmin ? t('plansTip') : t('plansTipUser')} /></h4>
+                                        {isAdmin && <span className="shrink-0 text-xs text-muted-foreground">{t('plansHint')}</span>}
                                     </div>
                                     {isAdmin ? (
                                         <PlanPicker
@@ -300,9 +300,9 @@ function DialogBody({ apiKey, tab, onTabChange, users, plans, spentOf, onClose, 
 
                         {/* 通栏底栏：这把 Key 的钱和期限 */}
                         <section className="rounded-2xl border border-border/70 bg-muted/20 p-4">
-                            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                                <CapField cap={draft.cap} capOk={capOk} capNum={capNum} spent={spent} showSpent={!!apiKey} onChange={(cap) => set({ cap })} />
-                                <ExpiryField expireAt={draft.expireAt} nowSec={nowSec} onChange={(expireAt) => set({ expireAt })} />
+                            <div className="grid grid-cols-4 gap-4">
+                                <CapField className="col-span-4 min-w-0 sm:col-span-2" cap={draft.cap} capOk={capOk} capNum={capNum} spent={spent} showSpent={!!apiKey} onChange={(cap) => set({ cap })} />
+                                <ExpiryField className="col-span-4 min-w-0 sm:col-span-2" expireAt={draft.expireAt} nowSec={nowSec} onChange={(expireAt) => set({ expireAt })} />
                             </div>
                         </section>
                     </div>
@@ -352,12 +352,12 @@ function KeyLine({ value }: { value: string }) {
     const t = useTranslations('keys.drawer');
     const [, copy] = useCopyToClipboard();
     return (
-        <div className="flex items-center gap-2 rounded-2xl border border-border/70 px-4 py-2.5">
+        <div className="flex items-center gap-2 rounded-2xl border border-border/70 px-4 py-2">
             <div className="min-w-0 flex-1">
                 <div className="text-[11px] text-muted-foreground">{t('keyLabel')}</div>
                 <code className="block truncate font-mono text-sm">{maskKeyLong(value)}</code>
             </div>
-            <button type="button" className={cn(btn, 'h-8')} onClick={async () => { await copy(value); toast.success(t('copied')); }}>
+            <button type="button" data-compact="true" className={cn(btn, 'h-8')} onClick={async () => { await copy(value); toast.success(t('copied')); }}>
                 <Copy className="size-4" />{t('copy')}
             </button>
         </div>
@@ -365,12 +365,12 @@ function KeyLine({ value }: { value: string }) {
 }
 
 
-function CapField({ cap, capOk, capNum, spent, showSpent, onChange }: { cap: string; capOk: boolean; capNum: number; spent: number; showSpent: boolean; onChange: (v: string) => void }) {
+function CapField({ cap, capOk, capNum, spent, showSpent, onChange, className }: { cap: string; capOk: boolean; capNum: number; spent: number; showSpent: boolean; onChange: (v: string) => void; className?: string }) {
     const t = useTranslations('keys.drawer');
     const s = spendState(spent, capOk ? capNum : 0);
     const unlimited = cap.trim() === '' || capNum === 0;
     return (
-        <div>
+        <div className={className}>
             <div className={label}>{t('cap')}<HelpTip content={t('capTip')} /></div>
             <div className="flex items-center gap-2">
                 <label className={cn('flex h-9 min-w-0 flex-1 items-center gap-1 rounded-xl border border-input bg-background px-3 text-sm focus-within:border-ring max-sm:min-h-11', !capOk && 'border-destructive')}>
@@ -397,14 +397,14 @@ function CapField({ cap, capOk, capNum, spent, showSpent, onChange }: { cap: str
     );
 }
 
-function ExpiryField({ expireAt, nowSec, onChange }: { expireAt: number; nowSec: number; onChange: (v: number) => void }) {
+function ExpiryField({ expireAt, nowSec, onChange, className }: { expireAt: number; nowSec: number; onChange: (v: number) => void; className?: string }) {
     const t = useTranslations('keys.drawer');
     const te = useTranslations('keys.expiry');
     const preset = matchExpirePreset(expireAt, EXPIRE_PRESETS, nowSec);
     const e = expiryState(expireAt, nowSec);
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
     return (
-        <div>
+        <div className={className}>
             <div className={label}>{t('expire')}<HelpTip content={t('expireTip')} /></div>
             <div className="flex flex-wrap items-center gap-2">
                 <input
@@ -446,8 +446,8 @@ function ModelsField({ ownerID, mode, models, onMode, onModels }: {
     const toggle = (m: string) => onModels(models.includes(m) ? models.filter((x) => x !== m) : [...models, m]);
     return (
         <section className="rounded-2xl border border-border/70 p-4">
-            <div className="mb-2 flex items-center justify-between gap-2">
-                <h4 className="flex items-center gap-1 text-sm font-semibold">{t('models')}<HelpTip content={t('modelsTip')} /></h4>
+            <div className="mb-2 flex min-w-0 items-center justify-between gap-2">
+                <h4 className="flex min-w-0 items-center gap-1 text-sm font-semibold">{t('models')}<HelpTip content={t('modelsTip')} /></h4>
                 <Seg size="sm" value={mode} onChange={onMode} options={[{ value: 'all', label: t('modelsAll') }, { value: 'only', label: t('modelsOnly') }]} />
             </div>
             {mode === 'all' ? (
@@ -455,7 +455,7 @@ function ModelsField({ ownerID, mode, models, onMode, onModels }: {
             ) : (
                 <div>
                     <div className="flex items-center gap-2">
-                        <label className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg border border-input bg-background px-2.5 text-xs max-sm:min-h-11">
+                        <label className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg border border-input bg-background px-2 text-xs max-sm:min-h-11">
                             <Search className="size-3.5 shrink-0 text-muted-foreground" />
                             <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('modelsSearch')} className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground" />
                         </label>
@@ -471,7 +471,7 @@ function ModelsField({ ownerID, mode, models, onMode, onModels }: {
                             const on = models.includes(m);
                             const gone = !available.includes(m);
                             return (
-                                <button key={m} type="button" onClick={() => toggle(m)} className={cn('flex w-full items-center gap-2 border-b border-border/50 px-3 py-1.5 text-left text-sm last:border-b-0 hover:bg-muted/50', on && 'bg-primary/5')}>
+                                <button key={m} type="button" data-compact="true" onClick={() => toggle(m)} className={cn('flex w-full items-center gap-2 border-b border-border/50 px-3 py-1.5 text-left text-sm last:border-b-0 hover:bg-muted/50', on && 'bg-primary/5')}>
                                     <CheckMark checked={on} />
                                     <span className="min-w-0 flex-1 truncate font-mono text-xs">{m}</span>
                                     {gone && <span className="shrink-0 text-[11px] text-amber-700 dark:text-amber-400">{t('modelGone')}</span>}
@@ -495,16 +495,16 @@ function FamiliesField({ value, onChange }: { value: KeyFamily[]; onChange: (v: 
     };
     return (
         <section className="rounded-2xl border border-border/70 p-4">
-            <div className="mb-2 flex items-center justify-between">
-                <h4 className="flex items-center gap-1 text-sm font-semibold">{t('families')}<HelpTip content={t('familiesTip')} /></h4>
-                <span className="text-xs text-muted-foreground">{isAllFamilies(value) ? t('familiesAll') : t('familiesSome', { n: value.length })}</span>
+            <div className="mb-2 flex min-w-0 items-center justify-between gap-2">
+                <h4 className="flex min-w-0 items-center gap-1 text-sm font-semibold">{t('families')}<HelpTip content={t('familiesTip')} /></h4>
+                <span className="shrink-0 text-xs text-muted-foreground">{isAllFamilies(value) ? t('familiesAll') : t('familiesSome', { n: value.length })}</span>
             </div>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-4 gap-2">
                 {KEY_FAMILIES.map((f) => {
                     const on = value.includes(f);
                     return (
-                        <button key={f} type="button" onClick={() => toggle(f)} disabled={on && value.length === 1} title={t(`familyPath.${f}`)} className={cn(chip, 'h-9 px-3', on && chipOn)}>
-                            {on && <Check className="size-3.5" />}{famLabel(f)}
+                        <button key={f} type="button" data-compact="true" onClick={() => toggle(f)} disabled={on && value.length === 1} title={t(`familyPath.${f}`)} className={cn(chip, 'col-span-2 h-9 min-w-0 px-3', on && chipOn)}>
+                            {on && <Check className="size-3.5 shrink-0" />}<span className="min-w-0 truncate">{famLabel(f)}</span>
                         </button>
                     );
                 })}
@@ -522,8 +522,8 @@ function KeyUsageTab({ apiKey, range, spent, nowSec, onViewLogs }: { apiKey: API
     const s = spendState(spent, apiKey.max_cost);
     return (
         <div className="space-y-5">
-            <div className="grid grid-cols-2 gap-2">
-                <div className="rounded-2xl border border-border/70 bg-muted/20 px-4 py-3">
+            <div className="grid grid-cols-4 gap-2">
+                <div className="col-span-2 min-w-0 rounded-2xl border border-border/70 bg-muted/20 px-4 py-3">
                     <div className="flex items-center gap-1 text-xs text-muted-foreground">{t('total')}<HelpTip content={t('totalTip')} /></div>
                     <div className="mt-1 flex items-baseline gap-1">
                         <span className="text-lg font-semibold tabular-nums">{formatUSD(spent)}</span>
@@ -531,14 +531,14 @@ function KeyUsageTab({ apiKey, range, spent, nowSec, onViewLogs }: { apiKey: API
                     </div>
                     {s.limited ? <Bar value={s.pct} tone={s.level === 'over' ? 'danger' : 'primary'} className={cn('mt-1.5', s.level === 'near' && '[&>i]:bg-amber-500')} /> : <div className="text-[11px] text-muted-foreground">{t('noCap')}</div>}
                 </div>
-                <div className="rounded-2xl border border-border/70 bg-muted/20 px-4 py-3">
+                <div className="col-span-2 min-w-0 rounded-2xl border border-border/70 bg-muted/20 px-4 py-3">
                     <div className="text-xs text-muted-foreground">{t('lastUsedTitle')}</div>
                     <div className="mt-1 text-lg font-semibold">{apiKey.last_used_at ? rel(apiKey.last_used_at, nowSec) : t('neverUsed')}</div>
                     <div className="font-mono text-[11px] text-muted-foreground">{apiKey.last_used_ip || '—'}</div>
                 </div>
             </div>
             <UsageOverview usage={usage} loading={isLoading} range={range} costTip={tu('costTip')} wide />
-            <button type="button" onClick={onViewLogs} className="flex w-full items-center justify-between rounded-2xl bg-muted/40 px-3 py-2.5 text-sm hover:bg-muted/70">
+            <button type="button" onClick={onViewLogs} className="flex w-full items-center justify-between rounded-2xl bg-muted/40 px-3 py-2 text-sm hover:bg-muted/70">
                 <span className="flex items-center gap-2"><Logs className="size-4" />{t('viewLogs')}</span>
                 <ArrowRight className="size-4 text-muted-foreground" />
             </button>

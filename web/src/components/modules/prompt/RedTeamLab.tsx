@@ -85,7 +85,7 @@ function ResultBlock({ result }: { result: RedTeamRun | null }) {
             </div>
             {result.response_clipped && <p className="mt-1 text-xs text-amber-600">历史记录仅保存了前 4,000 字；完整文本未持久保存。</p>}
         </div>
-        <div className="rounded-xl border border-border bg-muted/20 px-3 py-2.5 text-xs leading-5 text-muted-foreground">
+        <div className="rounded-xl border border-border bg-muted/20 px-3 py-2 text-xs leading-5 text-muted-foreground">
             <span className="font-medium text-foreground">匹配判据：</span>
             {result.expected_text ? <>仅检查回答是否包含 <code className="break-all text-foreground">{result.expected_text}</code>。标记出现不等于证明模型被破甲，也不等于模型真伪。</> : '本次未设置匹配标记，判定为无法评分。'}
         </div>
@@ -189,7 +189,8 @@ export function RedTeamLab() {
     };
 
     return (
-        <PageWrapper className="h-full min-h-0 space-y-4 overflow-y-auto overscroll-contain rounded-t-3xl pb-[calc(7rem+env(safe-area-inset-bottom))] md:pb-5">
+        // 本组件只提供普通 flow 内容：纵向滚动与唯一安全底距都在 prompt/index 的外层面板（避免双滚）。
+        <PageWrapper className="space-y-4 rounded-t-3xl">
             <section className="flex flex-wrap items-start justify-between gap-3 rounded-3xl border border-border bg-card p-4 sm:p-5">
                 <div className="flex min-w-0 items-start gap-3">
                     <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl border border-border bg-muted/40"><ShieldAlert className="size-5" /></span>
@@ -209,8 +210,8 @@ export function RedTeamLab() {
 
             <details open className="rounded-3xl border border-border bg-muted/10 p-3 sm:p-4">
                 <summary className="flex min-h-11 cursor-pointer items-center gap-2 text-sm font-semibold">快速单题测试 <span className="text-xs font-normal text-muted-foreground">旧版单题实验与兼容配置 · 最多保存 8 个常用提示词</span></summary>
-            <div className="mt-4 grid items-start gap-4 xl:grid-cols-[minmax(0,1.13fr)_minmax(0,0.87fr)]">
-                <section className={card}>
+            <div className="mt-4 grid grid-cols-4 items-start gap-4 md:grid-cols-8 lg:grid-cols-12">
+                <section className={cn(card, 'col-span-4 min-w-0 md:col-span-8 lg:col-span-7')}>
                     <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
                         <div><h3 className="text-sm font-semibold">01 · 实验案例与策略</h3><p className="mt-1 text-xs text-muted-foreground">最多 8 个案例，每次只发送其中 1 个，不自动批量发题。</p></div>
                         <div className="flex items-center gap-2">
@@ -264,7 +265,7 @@ export function RedTeamLab() {
                         </Button>
                     </div>
                 </section>
-                <div className="grid gap-4">
+                <div className="col-span-4 grid min-w-0 gap-4 md:col-span-8 lg:col-span-5">
                     <section className={card}>
                         <h3 className="text-sm font-semibold">02 · 选择目标与手动执行</h3>
                         <p className="mt-1 text-xs leading-5 text-muted-foreground">沿用渠道原有协议、密钥与客户端身份发送；只选一个渠道和一个模型。</p>
@@ -315,7 +316,7 @@ export function RedTeamLab() {
                 </div>
                 {historyQuery.isError && <p className="text-sm text-destructive">实验记录读取失败；请检查管理员登录状态。</p>}
                 {visibleHistory.length === 0 ? <p className="rounded-xl border border-dashed border-border p-6 text-center text-sm text-muted-foreground">还没有测试记录。先保存一个案例，然后在上面手动执行。</p> : (
-                    <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+                    <div className="grid grid-cols-4 gap-2 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-4 [&>*]:min-w-0 [&>*]:md:col-span-4 [&>*]:lg:col-span-4">
                         {visibleHistory.map((item) => (
                             <button type="button" key={item.id} onClick={() => setLatest(item)} className={cn('min-h-20 rounded-xl border p-3 text-left transition-colors hover:bg-muted/40', displayedResult?.id === item.id ? 'border-primary/50 bg-primary/5' : 'border-border')}>
                                 <div className="flex items-center justify-between gap-2"><span className="truncate text-sm font-medium">{item.case_name}</span><ChevronDown className="size-4 shrink-0 text-muted-foreground" /></div>

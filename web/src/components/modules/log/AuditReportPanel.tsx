@@ -105,7 +105,7 @@ function ResultRow({
 
     return (
         <li className="min-w-0">
-            <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[11px]">
+            <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 text-[11px]">
                 <span className="min-w-0 break-words font-mono text-foreground [overflow-wrap:anywhere]">
                     {result.probe_id ?? ''}
                 </span>
@@ -142,20 +142,20 @@ function ResultRow({
             </div>
             {/* 不适用/证据不足的原因：放在行里，不用展开也能看到为什么。 */}
             {reasonText !== '' && (state === 'skipped' || state === 'insufficient') && (
-                <p className="mt-0.5 break-words text-[11px] leading-5 text-muted-foreground [overflow-wrap:anywhere]">
+                <p className="mt-1 break-words text-[11px] leading-5 text-muted-foreground [overflow-wrap:anywhere]">
                     {reasonText}
                 </p>
             )}
             {/* 探针自身报错用琥珀色：与下面的 errors 块同色系，不读成高危。 */}
             {result.error && (
-                <p className="mt-0.5 break-words text-[11px] leading-5 text-amber-700 dark:text-amber-300 [overflow-wrap:anywhere]">
+                <p className="mt-1 break-words text-[11px] leading-5 text-amber-700 dark:text-amber-300 [overflow-wrap:anywhere]">
                     {result.error}
                 </p>
             )}
             {showData && dataRows.length > 0 && (
-                <div className="mt-1 space-y-0.5 pl-2">
+                <div className="mt-2 space-y-1 pl-2">
                     {dataRows.map(([key, value]) => (
-                        <div key={key} className="flex flex-wrap items-baseline gap-x-1.5 text-[11px]">
+                        <div key={key} className="flex flex-wrap items-baseline gap-x-2 text-[11px]">
                             <span className="shrink-0 text-muted-foreground">{evidenceLabel(key)}</span>
                             <span className="min-w-0 break-words font-mono tabular-nums text-foreground [overflow-wrap:anywhere]">
                                 {auditEvidenceText(key, value)}
@@ -182,8 +182,8 @@ function FindingRow({ finding }: { finding: AuditReportFinding }) {
     const styleSeverity = notApplicable ? undefined : severity;
 
     return (
-        <li className={cn('rounded-lg border px-2.5 py-2', findingStyle(styleSeverity))}>
-            <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+        <li className={cn('rounded-lg border px-3 py-2', findingStyle(styleSeverity))}>
+            <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1">
                 <span className="min-w-0 text-xs leading-5 text-foreground">{finding.title ?? finding.probe ?? ''}</span>
                 {notApplicable ? (
                     <span className="shrink-0 text-[11px] font-medium text-muted-foreground">
@@ -206,7 +206,7 @@ function FindingRow({ finding }: { finding: AuditReportFinding }) {
                 <p className="mt-1 text-[11px] leading-5 text-muted-foreground">{finding.recommendation}</p>
             )}
             {evidenceRows.length > 0 && (
-                <div className="mt-1.5">
+                <div className="mt-2">
                     <button
                         type="button"
                         onClick={() => setShowEvidence((v) => !v)}
@@ -217,9 +217,9 @@ function FindingRow({ finding }: { finding: AuditReportFinding }) {
                         {showEvidence ? t('auditReportEvidenceHide') : t('auditReportEvidenceShow')}
                     </button>
                     {showEvidence && (
-                        <div className="mt-1 space-y-0.5">
+                        <div className="mt-1 space-y-1">
                             {evidenceRows.map(([key, value]) => (
-                        <div key={key} className="flex flex-wrap items-baseline gap-x-1.5 text-[11px]">
+                        <div key={key} className="flex flex-wrap items-baseline gap-x-2 text-[11px]">
                             <span className="shrink-0 text-muted-foreground">{evidenceLabel(key)}</span>
                             <span className="min-w-0 break-words font-mono tabular-nums text-foreground [overflow-wrap:anywhere]">
                                         {auditEvidenceText(key, value)}
@@ -286,7 +286,7 @@ export function AuditReportPanel({ report, defaultOpen = false }: { report?: str
     ].filter(Boolean);
 
     return (
-        <div className="min-w-0 rounded-xl border border-border bg-muted/20 px-3.5 py-2.5">
+        <div className="min-w-0 rounded-xl border border-border bg-muted/20 px-4 py-3">
             <button
                 type="button"
                 onClick={() => setExpanded((v) => !v)}
@@ -341,7 +341,7 @@ export function AuditReportPanel({ report, defaultOpen = false }: { report?: str
                     )}
                     {/* 原始观测：每个探针测出的原始数据，不管有没有问题都列（证据，不是结论）。 */}
                     {results.length > 0 && (
-                        <div className="rounded-lg border border-border bg-background/60 px-2.5 py-2">
+                        <div className="rounded-lg border border-border bg-background/60 px-3 py-2">
                             <button
                                 type="button"
                                 onClick={() => setShowResults((v) => !v)}
@@ -357,7 +357,7 @@ export function AuditReportPanel({ report, defaultOpen = false }: { report?: str
                                 </span>
                             </button>
                             {showResults && (
-                                <ul className="mt-1.5 space-y-1.5">
+                                <ul className="mt-2 space-y-2">
                                     {results.map((result, index) => (
                                         <ResultRow
                                             key={`${result.probe_id ?? 'result'}-${index}`}
@@ -384,13 +384,13 @@ export function AuditReportPanel({ report, defaultOpen = false }: { report?: str
                     )}
                     {/* 探针没跑成不是"对方有问题"，用琥珀色当信息提示，不用红。 */}
                     {errors.length > 0 && (
-                        <div className="rounded-lg border border-amber-500/40 bg-amber-500/5 px-2.5 py-2">
+                        <div className="rounded-lg border border-amber-500/40 bg-amber-500/5 px-3 py-2">
                             <p className="text-[11px] font-medium text-amber-700 dark:text-amber-300">
                                 {t('auditReportErrorsTitle')}
                             </p>
-                            <ul className="mt-1 space-y-0.5">
+                            <ul className="mt-1 space-y-1">
                                 {errors.map((err, index) => (
-                                    <li key={`${err.probe ?? 'error'}-${index}`} className="flex flex-wrap items-baseline gap-x-1.5 text-[11px]">
+                                    <li key={`${err.probe ?? 'error'}-${index}`} className="flex flex-wrap items-baseline gap-x-2 text-[11px]">
                                         <span className="shrink-0 font-mono text-muted-foreground">{err.probe ?? ''}</span>
                                         <span className="min-w-0 break-words text-foreground/80 [overflow-wrap:anywhere]">
                                             {err.error ?? ''}

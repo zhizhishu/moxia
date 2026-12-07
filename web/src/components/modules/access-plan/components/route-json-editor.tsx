@@ -34,7 +34,7 @@ export function RouteJsonEditor({ editor }: { editor: RouteTargetsEditorState })
                     />
                 </div>
 
-                <div className="rounded-xl border border-border/70 bg-muted/15 px-3 py-2.5 text-xs leading-relaxed text-muted-foreground">
+                <div className="rounded-xl border border-border/70 bg-muted/15 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
                     <div className="font-medium text-foreground">{t('routes.setupTitle')}</div>
                     <p className="mt-1 break-words">{t('routes.setupHint')}</p>
                     <p className="mt-1 break-words">{t('routes.groupRouteHint')}</p>

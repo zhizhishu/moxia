@@ -1,7 +1,7 @@
 'use client';
 
 import type { ReactNode } from 'react';
-import { ArrowDown, ArrowRight, Pin, type LucideIcon } from 'lucide-react';
+import { ArrowRight, Pin, type LucideIcon } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import type { RelayLog, ChannelAttempt } from '@/api/endpoints/log';
 import { marketModelName } from '@/lib/model-aliases';
@@ -29,6 +29,7 @@ interface LogRouteHeaderProps {
     upstreamPaths: string[];
     upstreamPathTitle: string;
     autoRescueSlot?: ReactNode;
+    identitySlot?: ReactNode;
     clientSlot?: ReactNode;
     auditSlot?: ReactNode;
     passiveSlot?: ReactNode;
@@ -39,7 +40,7 @@ interface LogRouteHeaderProps {
 export function LogRouteHeader({
     variant, log, attempts, brandColor, hasMultipleAttempts, StatusIcon, statusLabel,
     statusToneClass, outputIncomplete, requestEndpointLabel, endpointTitle,
-    upstreamPaths, upstreamPathTitle, autoRescueSlot, clientSlot, auditSlot, passiveSlot, detailsSlot,
+    upstreamPaths, upstreamPathTitle, autoRescueSlot, identitySlot, clientSlot, auditSlot, passiveSlot, detailsSlot,
 }: LogRouteHeaderProps) {
     const t = useTranslations('log.card');
     const isCard = variant === 'card';
@@ -50,15 +51,15 @@ export function LogRouteHeader({
     const upstreamEchoDisplayName = upstreamEchoName ? (marketModelName(upstreamEchoName) || upstreamEchoName) : '';
     const statusBadge = (
         <Badge variant="secondary" className={cn(
-            "gap-1 border-0 text-xs", isCard ? "shrink-0 px-1.5 py-0" : "px-2 py-0.5", statusToneClass
+            "gap-1 border-0 text-xs", isCard ? "shrink-0 px-2 py-0" : "px-2 py-1", statusToneClass
         )}>
-            <StatusIcon className={isCard ? "size-3" : "size-3.5"} />
+            <StatusIcon className={isCard ? "size-4" : "size-3.5"} />
             {statusLabel}
         </Badge>
     );
     const outputIncompleteBadge = outputIncomplete ? (
         <Badge variant="outline" data-output-incomplete="" title={t('outputIncompleteExplain')} className={cn(
-            "shrink-0 whitespace-nowrap text-xs", OUTPUT_INCOMPLETE_BADGE_CLASS, isCard ? "px-1.5 py-0" : "px-2 py-0.5"
+            "shrink-0 whitespace-nowrap text-xs", OUTPUT_INCOMPLETE_BADGE_CLASS, isCard ? "px-2 py-0" : "px-2 py-1"
         )}>
             {t('outputIncomplete')}
         </Badge>
@@ -66,7 +67,7 @@ export function LogRouteHeader({
     const endpointBadge = requestEndpointLabel ? (
         <Badge variant="outline" className={cn(
             "min-w-0 shrink text-xs font-mono",
-            isCard ? "max-w-[14rem] border-border/70 bg-muted/40 px-1.5 py-0" : "max-w-[16rem] border-border/70 bg-muted/40 px-2 py-0.5"
+            isCard ? "max-w-[14rem] border-border/70 bg-muted/40 px-2 py-0" : "max-w-[16rem] border-border/70 bg-muted/40 px-2 py-1"
         )} title={endpointTitle}>
             <MonoSafeText value={requestEndpointLabel} className="text-xs" />
         </Badge>
@@ -74,25 +75,25 @@ export function LogRouteHeader({
     const upstreamPathBadge = upstreamPaths.length > 0 ? (
         <Badge variant="outline" className={cn(
             "min-w-0 shrink text-xs font-mono",
-            isCard ? "max-w-[14rem] border-border/70 bg-muted/40 px-1.5 py-0" : "max-w-[16rem] border-border/70 bg-muted/40 px-2 py-0.5"
+            isCard ? "max-w-[14rem] border-border/70 bg-muted/40 px-2 py-0" : "max-w-[16rem] border-border/70 bg-muted/40 px-2 py-1"
         )} title={upstreamPathTitle}>
             <MonoSafeText value={upstreamPaths[0]} className="text-xs" />
         </Badge>
     ) : null;
     const requestModelText = (
-        <ExpandableValue label={t('requestModelLabel')} value={log.request_model_name} className="font-semibold text-card-foreground">
+        <ExpandableValue label={t('requestModelLabel')} value={log.request_model_name} className="min-w-0 font-semibold text-card-foreground">
             <SafeText mode={textMode} value={requestModelDisplayName}
                 title={requestModelDisplayName === log.request_model_name ? undefined : log.request_model_name}
                 className="font-semibold text-card-foreground" />
         </ExpandableValue>
     );
     // Channel identity is absent from normal-user summaries; never synthesize it.
-    const channelArrow = log.channel_name ? <ArrowRight className="size-3.5 shrink-0 text-muted-foreground/50" /> : null;
+    const channelArrow = log.channel_name ? <ArrowRight className="size-4 shrink-0 text-muted-foreground/50" /> : null;
     const channelBadge = log.channel_name ? (
         hasMultipleAttempts ? (
             <RetryBadgeWithPopover channelName={log.channel_name} brandColor={brandColor} attempts={attempts} />
         ) : (
-            <Badge variant="secondary" className="min-w-0 max-w-[min(12rem,100%)] px-1.5 py-0 text-xs"
+            <Badge variant="secondary" className="min-w-0 max-w-[min(12rem,100%)] px-2 py-0 text-xs"
                 style={{ backgroundColor: `${brandColor}15`, color: brandColor }}>
                 <SafeText value={log.channel_name} className="text-xs" />
             </Badge>
@@ -100,7 +101,7 @@ export function LogRouteHeader({
     ) : null;
     const channelGroup = log.channel_name ? (<>{channelArrow}{channelBadge}</>) : null;
     const actualModelText = (
-        <ExpandableValue label={t('actualModelLabel')} value={log.actual_model_name} className="text-muted-foreground">
+        <ExpandableValue label={t('actualModelLabel')} value={log.actual_model_name} className="min-w-0 text-muted-foreground">
             <SafeText mode={textMode} value={actualModelDisplayName}
                 title={actualModelDisplayName === log.actual_model_name ? undefined : log.actual_model_name}
                 className="text-muted-foreground" />
@@ -138,7 +139,7 @@ export function LogRouteHeader({
                     {echoComparison}
                     <Badge variant="outline" className={cn(
                         "overflow-visible whitespace-normal break-words border-red-500/40 bg-red-500/10 text-xs text-red-600 dark:text-red-300",
-                        isCard ? "px-1.5 py-0" : "px-2 py-0.5"
+                        isCard ? "px-2 py-0" : "px-2 py-1"
                     )} title={t('familyReplacedHint', { requested: echo.fromRaw, echo: echo.toRaw })}>
                         {t('familyReplaced')}
                     </Badge>
@@ -148,7 +149,7 @@ export function LogRouteHeader({
                     {echoComparison}
                     <Badge variant="outline" className={cn(
                         "overflow-visible whitespace-normal break-words border-border/60 bg-muted/30 text-xs font-normal text-muted-foreground",
-                        isCard ? "px-1.5 py-0" : "px-2 py-0.5"
+                        isCard ? "px-2 py-0" : "px-2 py-1"
                     )} title={t('echoAliasVariantHint', { model: echo.toRaw })}>
                         {t('echoAliasVariant')}
                     </Badge>
@@ -158,7 +159,7 @@ export function LogRouteHeader({
                     {!familyVerdict && mappedByUs && (
                         <Badge variant="outline" className={cn(
                             "border-border/60 bg-muted/30 text-xs font-normal text-muted-foreground",
-                            isCard ? "px-1.5 py-0" : "px-2 py-0.5"
+                            isCard ? "px-2 py-0" : "px-2 py-1"
                         )} title={t('mappedByUs')}>
                             {t('mappedByUs')}
                         </Badge>
@@ -167,6 +168,7 @@ export function LogRouteHeader({
                     <Popover>
                         <PopoverTrigger asChild>
                             <Badge variant="outline" role="button" tabIndex={0}
+                                data-compact="true"
                                 onClick={(e) => e.stopPropagation()}
                                 onKeyDown={(e) => {
                                     e.stopPropagation();
@@ -176,8 +178,8 @@ export function LogRouteHeader({
                                     }
                                 }}
                                 className={cn(
-                                    "cursor-pointer overflow-visible whitespace-normal break-words border-amber-500/40 bg-amber-500/10 text-xs text-amber-800 dark:text-amber-200",
-                                    isCard ? "px-1.5 py-0" : "px-2 py-0.5"
+                                    "min-h-0 min-w-0 cursor-pointer overflow-visible whitespace-normal break-words border-amber-500/40 bg-amber-500/10 text-xs text-amber-800 dark:text-amber-200",
+                                    isCard ? "px-2 py-0" : "px-2 py-1"
                                 )}>
                                 {t('echoMismatch')}
                             </Badge>
@@ -206,64 +208,64 @@ export function LogRouteHeader({
         </span>
     ) : null;
     const streamBadge = log.is_stream !== undefined ? (
-        <Badge variant="outline" className="shrink-0 text-xs border-border/60 bg-muted/30 px-1.5 py-0">
+        <Badge variant="outline" className="shrink-0 text-xs border-border/60 bg-muted/30 px-2 py-0">
             {log.is_stream ? t('stream') : t('nonStream')}
         </Badge>
     ) : null;
     const fastBadge = shouldShowFastServiceTier(log.request_service_tier) ? (
-        <Badge variant="outline" className="shrink-0 text-xs border-border/60 bg-muted/30 px-1.5 py-0"
+        <Badge variant="outline" className="shrink-0 text-xs border-border/60 bg-muted/30 px-2 py-0"
             title={t('fastBadgeTitle', { tier: log.request_service_tier ?? '', upstream: log.upstream_service_tier || t('fastUpstreamMissing') })}>
             {t('fastBadge')}
         </Badge>
     ) : null;
-    const stickyPin = log.attempts?.some(a => a.sticky) ? <Pin className="size-3.5 shrink-0 text-amber-500" /> : null;
+    const stickyPin = log.attempts?.some(a => a.sticky) ? <Pin className="size-4 shrink-0 text-amber-500" /> : null;
     if (isCard) {
         const hasEchoEvidence = Boolean(echoGroup || auditSlot || passiveSlot);
+        // 卡片 = 四条语义带（见 item/card-summary.tsx 顶部注释）。这里出第 1、2 条；
+        // 3/4 由 renderCardSummary 出。四条带都是 flex-wrap 横排：同类信息在同一行换行，
+        // 不会出现“一个徽标占一行”的六格堆叠；桌面（md+）内容照旧排得很密（余量更多，几乎不换行）。
+        // 带内一律不 nowrap/overflow-hidden：长模型名/长端点宁可换行，也不能被裁掉。
         return (
-            <div data-log-header className="grid min-w-0 gap-x-4 gap-y-1 text-sm md:grid-cols-[auto_minmax(0,1fr)_auto] md:items-center">
-                <div data-log-row="1" data-log-cell="1" className="flex min-w-0 flex-wrap items-center gap-2">
+            <div data-log-header className="flex min-w-0 flex-col gap-2">
+                {/* 第 1 条带：状态 · 端点 · 请求模型 → 渠道 → 实际模型 */}
+                <div data-log-band="1" className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm">
                     <span className="inline-flex shrink-0 items-center">{statusBadge}</span>
                     {outputIncompleteBadge}
                     {autoRescueSlot}
                     {endpointBadge}
                     {upstreamPathBadge}
-                </div>
-                <div data-log-row="1" data-log-cell="2" className="flex min-w-0 flex-wrap items-center gap-x-2 max-md:[&>*]:max-w-full md:flex-nowrap md:overflow-hidden">
                     {requestModelText}
                     {channelGroup}
                     {actualModelText}
-                </div>
-                <div data-log-row="1" data-log-cell="3" className="flex min-w-0 flex-nowrap items-center gap-2 md:justify-self-end">
-                    {fastBadge}
-                    {streamBadge}
                     {stickyPin}
                 </div>
-                <div data-log-row="2" data-log-cell="1" className="flex min-w-0 flex-wrap items-center gap-2">
+                {/* 第 2 条带：API Key · 用户 · 客户端 · Stream/Fast · 审计/回显/被动 */}
+                <div data-log-band="2" className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                    {identitySlot}
                     {clientSlot ?? (
-                        <Badge variant="outline" className="min-w-0 border-border/60 bg-muted/30 px-1.5 py-0 text-xs font-normal text-muted-foreground">
+                        <Badge variant="outline" className="min-w-0 border-border/60 bg-muted/30 px-2 py-0 text-xs font-normal text-muted-foreground">
                             {t('clientUnknown')}
                         </Badge>
                     )}
-                </div>
-                <div data-log-row="2" data-log-cell="2" className="flex min-w-0 flex-nowrap items-start gap-x-1.5">
-                    {hasEchoEvidence ? <ArrowDown className="size-3.5 shrink-0 text-muted-foreground/40" /> : null}
+                    {streamBadge}
+                    {fastBadge}
                     {hasEchoEvidence ? (
-                        <span className="flex min-w-0 flex-1 flex-wrap items-start gap-x-1.5 gap-y-1">
+                        <span className="inline-flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                             {echoGroup}
                             {auditSlot ? <span className="min-w-0">{auditSlot}</span> : null}
                             {passiveSlot ? <span className="min-w-0">{passiveSlot}</span> : null}
                         </span>
                     ) : null}
-                </div>
-                <div data-log-row="2" data-log-cell="3" className="hidden min-w-0 flex-nowrap items-center gap-1 text-xs text-muted-foreground md:flex md:justify-self-end">
-                    {detailsSlot}
+                    {detailsSlot ? (
+                        <span className="hidden min-w-0 items-center gap-2 whitespace-nowrap text-xs text-muted-foreground md:ml-auto md:inline-flex">{detailsSlot}</span>
+                    ) : null}
                 </div>
             </div>
         );
     }
     return (
         <>
-            <span className="inline-flex shrink-0 items-center gap-1.5 order-first">{statusBadge}{outputIncompleteBadge}</span>
+            <span className="inline-flex shrink-0 items-center gap-2 order-first">{statusBadge}{outputIncompleteBadge}{autoRescueSlot}</span>
             {endpointBadge}
             {upstreamPathBadge}
             {requestModelText}

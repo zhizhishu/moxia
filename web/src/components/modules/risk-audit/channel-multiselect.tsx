@@ -102,7 +102,7 @@ export function ChannelMultiSelect({
                 </button>
             </PopoverTrigger>
             <PopoverContent align="start" className="w-[min(20rem,calc(100vw-2rem))] p-0">
-                <div className="flex items-center gap-1.5 border-b border-border/70 px-2.5 py-2">
+                <div className="flex items-center gap-1.5 border-b border-border/70 px-2 py-2">
                     <SearchIcon className="size-3.5 shrink-0 text-muted-foreground" />
                     <input
                         value={query}
@@ -137,7 +137,7 @@ export function ChannelMultiSelect({
                         ))
                     )}
                 </div>
-                <div className="flex items-center justify-between gap-2 border-t border-border/70 px-2.5 py-1.5 text-[11px] text-muted-foreground">
+                <div className="flex items-center justify-between gap-2 border-t border-border/70 px-2 py-1.5 text-[11px] text-muted-foreground">
                     <span className="truncate">{summary(value.length)}</span>
                     <button
                         type="button"

@@ -85,7 +85,7 @@ export function ModelHealth() {
     const hasModels = providers.some((provider) => provider.models.length > 0);
 
     return (
-        <div className="rounded-3xl bg-card border-card-border border p-4 text-card-foreground custom-shadow">
+        <div className="rounded-3xl bg-card border border-border p-4 text-card-foreground shadow-sm">
             <h3 className="font-semibold text-base mb-3">{t('title')}</h3>
             {isPending ? (
                 <p className="text-sm text-muted-foreground">{t('loading')}</p>
@@ -105,7 +105,7 @@ export function ModelHealth() {
                             <button
                                 type="button"
                                 onClick={() => setExpanded(prev => ({ ...prev, [provider.provider]: !isExpanded }))}
-                                className="flex w-full items-center justify-between gap-3 px-3 py-2 text-left"
+                                className="flex w-full items-center justify-between gap-3 px-2 py-2 text-left"
                             >
                                 <div className="flex items-center gap-2">
                                     <ChevronDown className={cn('size-4 text-muted-foreground transition-transform', !isExpanded && '-rotate-90')} />
@@ -115,7 +115,7 @@ export function ModelHealth() {
                             </button>
 
                             {isExpanded && (
-                                <div className="space-y-3 border-t border-border/50 px-3 py-3">
+                                <div className="space-y-3 border-t border-border/50 px-2 py-3">
                                     {provider.models.length === 0 ? (
                                         <p className="text-sm text-muted-foreground">{t('noData')}</p>
                                     ) : (
@@ -126,15 +126,13 @@ export function ModelHealth() {
                                                     {model.model}
                                                 </div>
                                                 <div className="min-w-0">
-                                                    <div className="grid gap-1 overflow-x-auto pb-1"
-                                                        style={{ gridTemplateColumns: 'repeat(24, 0.875rem)' }}
-                                                    >
+                                                    <div className="grid w-full grid-cols-[repeat(24,minmax(0,1fr))] gap-1">
                                                         {model.hours.map((hour) => (
                                                             <button
                                                                 key={hour.hour}
                                                                 type="button"
                                                                 data-compact="true"
-                                                                className="size-3.5 min-h-0 min-w-0 rounded-sm transition-all sm:hover:scale-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                                                className="aspect-square w-full min-h-0 min-w-0 rounded-sm transition-all sm:hover:scale-125 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                                                                 style={{ backgroundColor: getHourColor(hour) }}
                                                                 aria-label={`${model.model} ${hour.hour}:00`}
                                                                 onMouseEnter={(e) => {

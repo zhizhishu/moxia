@@ -118,15 +118,15 @@ export function MCP() {
     const rangeLabel: Record<MCPRange, string> = { 1: t('range1'), 7: t('range7'), 30: t('range30') };
     const copyLabel = (kind: 'url' | 'config') => copied === kind ? t('copied') : copied === 'error' ? t('copyFailed') : t(kind === 'url' ? 'copyUrl' : 'copyConfig');
 
-    return <div className="h-full overflow-y-auto overscroll-contain pb-24 md:pb-6"><PageWrapper className="space-y-5">
+    return <div className="h-full overflow-y-auto overscroll-contain pb-[calc(var(--mobile-nav-height)+1rem)] md:pb-4"><PageWrapper className="space-y-5">
         <p className="px-1 text-sm text-muted-foreground">{t('subtitle')}</p>
         <section className={card}>
             <div className="flex flex-wrap items-center justify-between gap-4">
-                <div className="flex items-center gap-3"><div className="rounded-xl bg-muted p-2.5"><Plug className="size-5" /></div><div><h2 className="text-lg font-bold">{t('endpoint')}</h2><p className="text-xs text-muted-foreground">{t('billingNote')}</p></div></div>
+                <div className="flex items-center gap-3"><div className="rounded-xl bg-muted p-2"><Plug className="size-5" /></div><div><h2 className="text-lg font-bold">{t('endpoint')}</h2><p className="text-xs text-muted-foreground">{t('billingNote')}</p></div></div>
                 {!isAPIKeyAuth && user && <KeyPicker userId={user.id} value={picked} onChange={setPicked} />}
             </div>
             {isAdmin && <AdminSwitch />}
-            <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-border bg-muted/25 px-4 py-2.5">
+            <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-border bg-muted/25 px-4 py-2">
                 <code className="w-full min-w-0 break-all text-sm font-medium sm:w-auto sm:flex-1">{url}</code>
                 <div className="flex w-full min-w-0 gap-2 sm:w-auto sm:shrink-0">
                     <Button size="sm" variant="secondary" className="min-w-0 flex-1 sm:flex-none" disabled={!origin} onClick={() => copy('url')}>{copied === 'url' ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}{copyLabel('url')}</Button>
@@ -138,11 +138,11 @@ export function MCP() {
         </section>
         <section className={card}>
             <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-3"><div className="rounded-xl bg-muted p-2.5"><ChartColumn className="size-5" /></div><div><h2 className="text-lg font-bold">{t(isAdmin ? 'usage' : 'ownUsage')}</h2><p className="text-xs text-muted-foreground">{t('usageDelay')}</p></div></div>
-                <div className="flex gap-1 rounded-xl bg-muted p-1" role="tablist">{MCP_RANGES.map((range) => <button key={range} type="button" role="tab" aria-selected={days === range} onClick={() => setDays(range)} className={`rounded-lg px-3 py-1 text-xs font-medium ${days === range ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground'}`}>{rangeLabel[range]}</button>)}</div>
+                <div className="flex items-center gap-3"><div className="rounded-xl bg-muted p-2"><ChartColumn className="size-5" /></div><div><h2 className="text-lg font-bold">{t(isAdmin ? 'usage' : 'ownUsage')}</h2><p className="text-xs text-muted-foreground">{t('usageDelay')}</p></div></div>
+                <div className="flex shrink-0 gap-1 rounded-xl bg-muted p-1" role="tablist">{MCP_RANGES.map((range) => <button key={range} type="button" data-compact="true" role="tab" aria-selected={days === range} onClick={() => setDays(range)} className={`whitespace-nowrap rounded-lg px-2 py-1 text-xs font-medium ${days === range ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground'}`}>{rangeLabel[range]}</button>)}</div>
             </div>
             {stats.isLoading ? <p className="text-sm text-muted-foreground">{t('loading')}</p> : stats.isError ? <p role="alert" className="text-sm text-destructive">{t('usageError')}</p> : stats.data &&
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">{(['calls', 'images', 'cost', 'failed'] as const).map((label) => <div key={label} className="rounded-2xl bg-muted/40 p-4"><div className="text-xs text-muted-foreground">{t(label)}</div><div className="mt-2 text-2xl font-semibold tracking-tight tabular-nums">{label === 'cost' ? money(stats.data.totals.cost) : stats.data.totals[label]}</div></div>)}</div>}
+                <div className="grid grid-cols-2 gap-3 md:grid-cols-4">{(['calls', 'images', 'cost', 'failed'] as const).map((label) => <div key={label} className="rounded-2xl bg-muted/40 p-4"><div className="text-xs text-muted-foreground">{t(label)}</div><div className="mt-2 text-2xl font-semibold tracking-tight tabular-nums">{label === 'cost' ? money(stats.data.totals.cost) : stats.data.totals[label]}</div></div>)}</div>}
         </section>
         {isAdmin && stats.data && <div className="grid gap-5 xl:grid-cols-2">
             <Breakdown title={t('byChannel')} label={t('channel')} empty={t('empty')} rows={(stats.data.top_channels ?? []).map((row) => ({ ...row, id: row.channel_id }))} />

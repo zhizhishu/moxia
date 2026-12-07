@@ -46,8 +46,9 @@ function RetestButton({ onRetest, retesting, prominent, label }: { onRetest?: ()
             type="button"
             onClick={onRetest}
             disabled={retesting}
+            data-compact="true"
             className={cn(
-                'inline-flex shrink-0 items-center gap-1 self-start rounded-full sm:self-auto px-2.5 py-1 text-[11px] font-medium transition-colors disabled:opacity-60',
+                'inline-flex shrink-0 items-center gap-1 self-start rounded-full sm:self-auto px-2 py-1 text-[11px] font-medium transition-colors disabled:opacity-60',
                 prominent
                     ? 'bg-amber-600 text-white hover:bg-amber-700 dark:bg-amber-500 dark:text-amber-950'
                     : 'border border-border text-foreground hover:bg-muted',
@@ -188,7 +189,7 @@ export function FingerprintCard({
                                     <ArrowRight className="size-3.5" />
                                     <span>实测最像</span>
                                 </div>
-                                <div className="mt-1.5 flex items-center gap-2.5">
+                                <div className="mt-1.5 flex items-center gap-2">
                                     <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-muted/60">
                                         <Avatar size={22} style={{ color }} />
                                     </span>
@@ -207,7 +208,7 @@ export function FingerprintCard({
                                     )}
                                 </div>
                             ) : (
-                                <div className="shrink-0 rounded-xl bg-muted/50 px-2.5 py-1.5 text-right text-[11px] text-muted-foreground">
+                                <div className="shrink-0 rounded-xl bg-muted/50 px-2 py-1.5 text-right text-[11px] text-muted-foreground">
                                     只给排名
                                     <br />
                                     不给置信度
@@ -233,7 +234,7 @@ export function FingerprintCard({
                         </div>
                     </>
                 ) : (
-                    <div className="mt-3 flex items-start gap-2.5">
+                    <div className="mt-3 flex items-start gap-2">
                         <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-amber-500/12 text-amber-700 dark:text-amber-300">
                             <CircleAlert className="size-5" />
                         </span>
@@ -253,14 +254,14 @@ export function FingerprintCard({
             {/* 2. 三条样本 + 像不像模型手写 */}
             {summary.samples.length > 0 && (
                 <div className="border-t border-border bg-muted/25 px-4 py-3">
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                    <div className="grid grid-cols-4 gap-2 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-4 [&>*]:min-w-0 [&>*]:md:col-span-4 [&>*]:lg:col-span-4">
                         {summary.samples.map((sample) => {
                             const ratio = sample.expected ? Math.min(100, (sample.parsed / sample.expected) * 100) : sample.accepted ? 100 : 30;
                             return (
                                 <div
                                     key={sample.index}
                                     className={cn(
-                                        'min-w-0 rounded-xl border bg-card px-2.5 py-2',
+                                        'min-w-0 rounded-xl border bg-card px-2 py-2',
                                         !sample.accepted ? 'border-amber-500/40' : sample.anomalous ? 'border-amber-500/30' : 'border-border',
                                     )}
                                 >
@@ -327,7 +328,7 @@ export function FingerprintCard({
 
             {/* 3. 需要再测一轮的提示（思考吃光额度 / 低置信度 / 取值异常 / 证据不足） */}
             {needsRetest && (
-                <div className="flex flex-col gap-2 border-t border-amber-500/25 bg-amber-500/8 px-4 py-2.5 text-xs text-amber-900 sm:flex-row sm:items-center dark:text-amber-200">
+                <div className="flex flex-col gap-2 border-t border-amber-500/25 bg-amber-500/8 px-4 py-2 text-xs text-amber-900 sm:flex-row sm:items-center dark:text-amber-200">
                     <div className="flex min-w-0 flex-1 gap-2">
                         <CircleAlert className="mt-0.5 size-3.5 shrink-0" />
                         <div className="min-w-0 space-y-0.5">
@@ -411,7 +412,7 @@ export function FingerprintCard({
             )}
 
             {/* 6. 怎么理解 + 这轮怎么测的 */}
-            <details className="group border-t border-border px-4 py-2.5 text-[11px] leading-5 text-muted-foreground">
+            <details className="group border-t border-border px-4 py-2 text-[11px] leading-5 text-muted-foreground">
                 <summary className="flex cursor-pointer list-none items-center gap-1.5">
                     <Info className="size-3.5 shrink-0" />
                     <span className="min-w-0 flex-1">怎么理解：这是参考库内的相对排名，只能证伪、不能认证</span>

@@ -153,7 +153,7 @@ export function SettingUserAccessAlert() {
             <div className="space-y-2">
                 <div className="text-sm font-medium">{t('level')}</div>
                 <TooltipProvider>
-                    <div role="radiogroup" aria-label={t('level')} className="grid gap-2 sm:grid-cols-5">
+                    <div role="radiogroup" aria-label={t('level')} className="grid grid-cols-4 gap-2 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-2 [&>*]:min-w-0 [&>*]:md:col-span-4 [&>*]:lg:col-span-3">
                         {USER_ACCESS_ALERT_LEVELS.map((l) => {
                             const active = l === level;
                             const lines = ruleLines(levelConfig(l));
@@ -168,7 +168,7 @@ export function SettingUserAccessAlert() {
                                             data-level={l}
                                             onClick={() => pickLevel(l)}
                                             className={cn(
-                                                'flex min-w-0 items-center justify-between gap-2 rounded-2xl border px-3 py-2.5 text-left transition-colors sm:flex-col sm:items-start sm:justify-start sm:gap-0.5',
+                                                'flex min-w-0 items-center justify-between gap-2 rounded-2xl border px-3 py-2 text-left transition-colors sm:flex-col sm:items-start sm:justify-start sm:gap-0.5',
                                                 active
                                                     ? 'border-primary bg-primary/10 text-foreground ring-1 ring-primary/40'
                                                     : 'border-border bg-background hover:bg-muted/60',
@@ -201,7 +201,7 @@ export function SettingUserAccessAlert() {
             </div>
 
             {level === 'custom' && (
-                <div data-access-custom className="grid gap-3 border-t border-border/60 pt-4 sm:grid-cols-2">
+                <div data-access-custom className="grid grid-cols-4 gap-3 border-t border-border/60 pt-4 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-4 [&>*]:min-w-0 [&>*]:md:col-span-4 [&>*]:lg:col-span-6">
                     <label className="flex items-center justify-between gap-3">
                         <span className="min-w-0">
                             <span className="block text-sm font-medium">{t('custom.window')}</span>

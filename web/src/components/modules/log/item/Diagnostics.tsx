@@ -25,7 +25,7 @@ export function Diagnostics({ log, p, t, isDiagnosticExpanded, setIsDiagnosticEx
             hasError ? "bg-destructive/5 border-destructive/20" : hasPartialFailure ? "bg-amber-500/5 border-amber-500/20" : "bg-secondary/30 border-border/50"
         )}>
             <div className={cn(
-                "flex items-center gap-2 px-3 py-2.5 shrink-0 cursor-pointer select-none hover:bg-muted/50 transition-colors",
+                "flex items-center gap-2 px-4 py-3 shrink-0 cursor-pointer select-none hover:bg-muted/50 transition-colors",
                 hasError && "hover:bg-destructive/10", hasPartialFailure && "hover:bg-amber-500/10"
             )} onClick={() => setIsDiagnosticExpanded(!isDiagnosticExpanded)}>
                 {hasError ? <AlertCircle className="size-4 text-destructive" /> : hasPartialFailure ? <AlertCircle className="size-4 text-amber-600 dark:text-amber-300" /> : <RotateCw className="size-4 text-muted-foreground" />}
@@ -45,7 +45,7 @@ export function Diagnostics({ log, p, t, isDiagnosticExpanded, setIsDiagnosticEx
                 {isDiagnosticExpanded && (
                     <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }}
                         transition={{ duration: 0.2, ease: "easeInOut" }} className="overflow-hidden flex flex-col min-h-0">
-                        <div className="flex-1 overflow-auto p-2.5 md:p-3 flex flex-col gap-4">
+                        <div className="flex-1 overflow-auto p-3 flex flex-col gap-4">
                             {hasError && (
                                 <div className="relative min-w-0 pl-1">
                                     <div className="absolute right-0 top-0"><CopyIconButton text={log.error ?? ''}
@@ -58,16 +58,16 @@ export function Diagnostics({ log, p, t, isDiagnosticExpanded, setIsDiagnosticEx
                                 <div className="flex min-w-0 flex-col gap-2">
                                     {attempts.map((attempt, idx) => (
                                         <div key={idx} className={cn(
-                                            "text-xs p-2.5 rounded-xl border transition-colors flex min-w-0 flex-col gap-2",
+                                            "text-xs p-3 rounded-xl border transition-colors flex min-w-0 flex-col gap-2",
                                             attempt.status === 'success' ? "bg-primary/5 border-primary/20 hover:bg-primary/10" : "bg-destructive/5 border-destructive/20 hover:bg-destructive/10"
                                         )}>
-                                            <div className="flex min-w-0 flex-col gap-1 sm:flex-row sm:items-start sm:gap-2">
-                                                <Badge className={cn("h-5 w-fit shrink-0 px-1.5 text-[10px] font-bold uppercase shadow-none border-0", attemptStatusBadgeClass(attempt.status))}>
+                                            <div className="flex min-w-0 flex-col gap-1 md:flex-row md:items-start md:gap-2">
+                                                <Badge className={cn("h-5 w-fit shrink-0 px-2 text-[10px] font-bold uppercase shadow-none border-0", attemptStatusBadgeClass(attempt.status))}>
                                                     {formatAttemptStatus(attempt.status, t)}
                                                 </Badge>
-                                                {attemptShowsOutputIncomplete(attempts, idx) && <Badge variant="outline" data-output-incomplete="" className="h-5 w-fit shrink-0 border-0 bg-muted px-1.5 text-[10px] font-normal text-muted-foreground">{t('outputIncomplete')}</Badge>}
-                                                <SafeText mode="wrap" value={attempt.channel_name} className="min-w-0 text-xs font-semibold text-foreground sm:flex-1" />
-                                                <div className="flex min-w-0 items-center gap-1 sm:flex-1">
+                                                {attemptShowsOutputIncomplete(attempts, idx) && <Badge variant="outline" data-output-incomplete="" className="h-5 w-fit shrink-0 border-0 bg-muted px-2 text-[10px] font-normal text-muted-foreground">{t('outputIncomplete')}</Badge>}
+                                                <SafeText mode="wrap" value={attempt.channel_name} className="min-w-0 text-xs font-semibold text-foreground md:flex-1" />
+                                                <div className="flex min-w-0 items-center gap-1 md:flex-1">
                                                     {(() => {
                                                         const modelName = attempt.model_name || log.actual_model_name || log.request_model_name || '';
                                                         const { Avatar: AttemptAvatar } = getModelIcon(modelName);
@@ -75,7 +75,7 @@ export function Diagnostics({ log, p, t, isDiagnosticExpanded, setIsDiagnosticEx
                                                     })()}
                                                     <MonoSafeText mode="wrap" value={marketModelName(attempt.model_name)} className="min-w-0 text-[11px] text-muted-foreground" />
                                                 </div>
-                                                {attempt.upstream_path && <MonoSafeText mode="wrap" value={attempt.upstream_path} className="min-w-0 text-[11px] text-muted-foreground sm:flex-1" />}
+                                                {attempt.upstream_path && <MonoSafeText mode="wrap" value={attempt.upstream_path} className="min-w-0 text-[11px] text-muted-foreground md:flex-1" />}
                                                 <MonoSafeText value={`#${attempt.attempt_num || idx + 1} - ${formatDuration(attempt.duration)}`} className="shrink-0 text-[11px] text-muted-foreground" />
                                             </div>
                                             {attempt.msg && <ErrorSafeText value={attempt.msg} className="block min-w-0 border-l-2 border-destructive/30 pl-2 text-[11px] text-destructive/90" />}
@@ -97,7 +97,7 @@ export function TechnicalDetails({ items, isTechExpanded, setIsTechExpanded }: {
     if (items.length === 0) return null;
     return (
         <div className="shrink-0 rounded-lg border border-border/50 bg-muted/20 overflow-hidden">
-            <div className="flex cursor-pointer select-none items-center gap-2 px-3 py-2.5 transition-colors hover:bg-muted/50" onClick={() => setIsTechExpanded(!isTechExpanded)}>
+            <div className="flex cursor-pointer select-none items-center gap-2 px-4 py-3 transition-colors hover:bg-muted/50" onClick={() => setIsTechExpanded(!isTechExpanded)}>
                 <AlertCircle className="size-4 text-muted-foreground" /><span className="text-sm font-medium text-muted-foreground">技术详情（给技术同学排查用）</span>
                 <div className="ml-auto">{isTechExpanded ? <ChevronUp className="size-4 text-muted-foreground" /> : <ChevronDown className="size-4 text-muted-foreground" />}</div>
             </div>
@@ -105,11 +105,11 @@ export function TechnicalDetails({ items, isTechExpanded, setIsTechExpanded }: {
                 {isTechExpanded && (
                     <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }}
                         transition={{ duration: 0.2, ease: "easeInOut" }} className="overflow-hidden">
-                        <div className="grid grid-cols-1 gap-2 p-2.5 sm:grid-cols-2">
+                        <div className="grid grid-cols-1 gap-2 p-3 md:grid-cols-2">
                             {items.map((item) => (
-                                <div key={item.label} className="min-w-0 rounded-lg border border-border/60 bg-card/50 px-2.5 py-1.5">
+                                <div key={item.label} className="min-w-0 rounded-lg border border-border/60 bg-card/50 px-3 py-2">
                                     <div className="text-[10px] uppercase tracking-wide text-muted-foreground">{item.label}</div>
-                                    <MonoSafeText mode="wrap" value={item.value} className="mt-0.5 block text-[11px] text-foreground/80" />
+                                    <MonoSafeText mode="wrap" value={item.value} className="mt-1 block text-[11px] text-foreground/80" />
                                 </div>
                             ))}
                         </div>

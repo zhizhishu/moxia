@@ -41,11 +41,13 @@ export function Model() {
     }, [sortedModels, searchTerm, filter]);
 
     return (
-        <div className="flex h-full min-h-0 flex-col gap-4 overflow-hidden">
-            <div className="shrink-0">
+        // 手机卡片铺满整行：两个子块都显式 min-w-0 w-full，不靠子元素自身宽度满开；
+        // 底部安全距/滚动由共享 VirtualizedGrid 负责，这里不加根 pb。
+        <div className="flex h-full min-h-0 w-full flex-col gap-3 overflow-hidden">
+            <div className="w-full min-w-0 shrink-0">
                 <ModelPriceCatalog />
             </div>
-            <div className="min-h-0 flex-1">
+            <div className="min-h-0 w-full min-w-0 flex-1">
                 <VirtualizedGrid
                     items={visibleModels}
                     layout={layout}

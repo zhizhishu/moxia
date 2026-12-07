@@ -92,7 +92,8 @@ export function APIKeyDashboard() {
             key={model}
             variant="secondary"
             size="sm"
-            className="h-8 rounded-lg px-3 text-sm transition-colors hover:bg-primary hover:text-primary-foreground"
+            data-compact="true"
+            className="h-8 rounded-lg px-3 text-sm transition-colors hover:bg-primary hover:text-primary-foreground max-sm:min-h-0 max-sm:min-w-0"
             onClick={() => void copyWithToast(model, model)}
         >
             {model}
@@ -113,15 +114,15 @@ export function APIKeyDashboard() {
                 <Logo size={48} />
                 <h1 className="ml-2 flex-1 truncate text-2xl font-bold tracking-tight">Moxia</h1>
                 <div className="flex items-center gap-2">
-                    <Button variant="ghost" size="icon" onClick={toggleTheme} className="rounded-xl hover:bg-accent">
+                    <Button variant="ghost" size="icon" data-compact="true" onClick={toggleTheme} className="rounded-xl hover:bg-accent max-sm:min-h-0 max-sm:min-w-0">
                         <Sun className="size-4 rotate-0 scale-100 transition-all dark:-rotate-90 dark:scale-0" />
                         <Moon className="absolute size-4 rotate-90 scale-0 transition-all dark:rotate-0 dark:scale-100" />
                     </Button>
-                    <Button variant="ghost" size="icon" onClick={toggleLanguage} className="rounded-xl hover:bg-accent">
+                    <Button variant="ghost" size="icon" data-compact="true" onClick={toggleLanguage} className="rounded-xl hover:bg-accent max-sm:min-h-0 max-sm:min-w-0">
                         <Languages className="size-4" />
                     </Button>
                     <div className="w-px h-6 bg-border mx-1" />
-                    <Button variant="ghost" size="icon" onClick={logout} className="rounded-xl hover:bg-destructive/10 hover:text-destructive">
+                    <Button variant="ghost" size="icon" data-compact="true" onClick={logout} className="rounded-xl hover:bg-destructive/10 hover:text-destructive max-sm:min-h-0 max-sm:min-w-0">
                         <LogOut className="size-4" />
                     </Button>
                 </div>
@@ -131,20 +132,21 @@ export function APIKeyDashboard() {
                 <PageWrapper className="space-y-6">
                     {/* Hero: Identity + Limits */}
                     <div className="overflow-hidden rounded-3xl border bg-card">
-                        <div className="grid grid-cols-1 md:grid-cols-2">
+                        <div className="grid grid-cols-4 md:grid-cols-8 [&>*]:col-span-4 [&>*]:min-w-0">
                             {/* Left: Key Info */}
                             <div className="p-6 md:p-8 flex flex-col relative">
                                 <KeyRound aria-hidden="true" className="pointer-events-none absolute top-6 right-6 h-27 w-27 text-muted-foreground/10" />
                                 <h2 className="text-2xl font-bold truncate pr-16">{info.name}</h2>
-                                <div className="mt-4 flex items-center gap-2 rounded-xl border border-border/50 bg-muted/50 p-3">
-                                    <code className="flex-1 font-mono text-sm truncate">
+                                <div className="mt-4 flex min-w-0 items-center gap-2 rounded-xl border border-border/50 bg-muted/50 p-3">
+                                    <code className="min-w-0 flex-1 truncate font-mono text-sm">
                                         {info.api_key.slice(0, 11)}********{info.api_key.slice(-4)}
                                     </code>
                                     <CopyIconButton
+                                        data-compact="true"
                                         text={info.api_key}
-                                        className="flex size-8 items-center justify-center rounded-lg bg-primary/10 text-primary transition-all hover:bg-primary hover:text-primary-foreground active:scale-95"
-                                        copyIconClassName="size-4"
-                                        checkIconClassName="size-4"
+                                        className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-primary/10 leading-none text-primary transition-all hover:bg-primary hover:text-primary-foreground active:scale-95 max-sm:min-h-0 max-sm:min-w-0"
+                                        copyIconClassName="size-3.5"
+                                        checkIconClassName="size-3.5"
                                     />
                                 </div>
                                 {/* Expiry & Quota inline */}
@@ -185,7 +187,7 @@ export function APIKeyDashboard() {
                     </div>
 
                     {/* Row 2: Request Health */}
-                    <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
+                    <div className="grid grid-cols-4 gap-4 md:grid-cols-8 [&>*]:col-span-2 [&>*]:min-w-0">
                         <div className="rounded-2xl border bg-card p-5">
                             <div className="mb-3 flex items-center gap-2 text-xs text-muted-foreground">
                                 <CheckCircle className="size-4 text-chart-2" />
@@ -232,7 +234,7 @@ export function APIKeyDashboard() {
                     </div>
 
                     {/* Row 3: Token & Cost breakdown */}
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div className="grid grid-cols-4 gap-4 md:grid-cols-8 [&>*]:col-span-4 [&>*]:min-w-0">
                         {/* Token breakdown */}
                         <div className="rounded-2xl border bg-card p-6">
                             <div className="flex items-center gap-2 mb-4">
@@ -240,7 +242,7 @@ export function APIKeyDashboard() {
                                 <span className="font-semibold">{t('totalToken')}</span>
                                 <span className="ml-auto text-2xl font-bold"><AnimatedNumber value={stats.total_token.formatted.value} /><span className="text-sm font-normal text-muted-foreground ml-1">{stats.total_token.formatted.unit}</span></span>
                             </div>
-                            <div className="grid grid-cols-2 gap-4 pt-4 border-t border-border/50">
+                            <div className="grid grid-cols-4 gap-4 pt-4 border-t border-border/50 [&>*]:col-span-2 [&>*]:min-w-0">
                                 <div>
                                     <div className="flex items-center gap-1.5 text-xs text-muted-foreground mb-1"><ArrowDownToLine className="w-3.5 h-3.5" />{t('inputTokens')}</div>
                                     <div className="text-lg font-semibold"><AnimatedNumber value={stats.input_token.formatted.value} /><span className="text-xs font-normal text-muted-foreground ml-1">{stats.input_token.formatted.unit}</span></div>
@@ -258,7 +260,7 @@ export function APIKeyDashboard() {
                                 <span className="font-semibold">{t('totalCost')}</span>
                                 <span className="ml-auto text-2xl font-bold"><AnimatedNumber value={stats.total_cost.formatted.value} /><span className="text-sm font-normal text-muted-foreground ml-1">{stats.total_cost.formatted.unit}</span></span>
                             </div>
-                            <div className="grid grid-cols-2 gap-4 pt-4 border-t border-border/50">
+                            <div className="grid grid-cols-4 gap-4 pt-4 border-t border-border/50 [&>*]:col-span-2 [&>*]:min-w-0">
                                 <div>
                                     <div className="flex items-center gap-1.5 text-xs text-muted-foreground mb-1"><ArrowDownToLine className="w-3.5 h-3.5" />{t('inputCost')}</div>
                                     <div className="text-lg font-semibold"><AnimatedNumber value={stats.input_cost.formatted.value} /><span className="text-xs font-normal text-muted-foreground ml-1">{stats.input_cost.formatted.unit}</span></div>

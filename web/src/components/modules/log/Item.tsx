@@ -27,7 +27,7 @@ import { useLogPresentation } from './item/presentation';
 import { useHeaderBadges } from './item/badges';
 import { renderPassiveBadge } from './item/passive';
 import { useThroughputBadge } from './item/throughput';
-import { renderCardSummary } from './item/card-summary';
+import { renderCardIdentity, renderCardSummary } from './item/card-summary';
 import { DetailTiles } from './item/DetailTiles';
 import { Diagnostics, TechnicalDetails } from './item/Diagnostics';
 import { DetailNavigation, renderDetailFooter } from './item/detail-chrome';
@@ -81,7 +81,7 @@ function LazyLogBodies({ fallbackRequest, fallbackResponse, fallbackUpstreamRequ
     return (
         <div className="grid grid-cols-1 gap-4 pb-2 md:h-full md:min-h-0 md:grid-cols-2 md:pb-0">
             <div className="flex min-h-[18rem] min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-muted/30 max-md:max-h-[70dvh] md:min-h-0">
-                <div className="flex min-w-0 items-center gap-2 px-3 md:px-4 py-2.5 md:py-3 border-b border-border bg-muted/50 shrink-0">
+                <div className="flex min-w-0 items-center gap-2 px-4 py-3 border-b border-border bg-muted/50 shrink-0">
                     <Send className="size-4 shrink-0 text-muted-foreground" />
                     <span className="truncate text-sm font-medium text-card-foreground">{requestLabel}</span>
                     {!isModelTest && <Badge variant="secondary" className="ml-auto max-w-[55%] whitespace-normal text-left text-xs">{inputTokens.toLocaleString()} {tokensLabel} · {cacheHitLabel} {cacheHitTokens.toLocaleString()}</Badge>}
@@ -93,7 +93,7 @@ function LazyLogBodies({ fallbackRequest, fallbackResponse, fallbackUpstreamRequ
                 </div>
             </div>
             <div className="flex min-h-[18rem] min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-muted/30 max-md:max-h-[70dvh] md:min-h-0">
-                <div className="flex min-w-0 items-center gap-2 px-3 md:px-4 py-2.5 md:py-3 border-b border-border bg-muted/50 shrink-0">
+                <div className="flex min-w-0 items-center gap-2 px-4 py-3 border-b border-border bg-muted/50 shrink-0">
                     <MessageSquare className="size-4 shrink-0 text-muted-foreground" />
                     <span className="truncate text-sm font-medium text-card-foreground">{responseLabel}</span>
                     {!isModelTest && <Badge variant="secondary" className="ml-auto max-w-[55%] whitespace-normal text-left text-xs">{outputTokens.toLocaleString()} {tokensLabel}</Badge>}
@@ -106,10 +106,10 @@ function LazyLogBodies({ fallbackRequest, fallbackResponse, fallbackUpstreamRequ
             </div>
             {upstreamRequestBody ? (
                 <div className="flex min-h-[14rem] min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-muted/30 max-md:max-h-[70dvh] md:col-span-2 md:min-h-0">
-                    <div className="flex min-w-0 items-center gap-2 px-3 md:px-4 py-2.5 md:py-3 border-b border-border bg-muted/50 shrink-0">
+                    <div className="flex min-w-0 items-center gap-2 px-4 py-3 border-b border-border bg-muted/50 shrink-0">
                         <ArrowUpFromLine className="size-4 shrink-0 text-muted-foreground" />
                         <span className="truncate text-sm font-medium text-card-foreground">{upstreamRequestLabel}</span>
-                        <span className="ml-auto hidden shrink-0 text-[11px] text-muted-foreground sm:block">{upstreamRequestHint}</span>
+                        <span className="ml-auto hidden shrink-0 text-[11px] text-muted-foreground md:block">{upstreamRequestHint}</span>
                     </div>
                     <div className="flex-1 overflow-auto min-h-0"><DeferredJsonContent content={upstreamRequestBody} fallbackText={noRequestText} imagePlaceholders /></div>
                 </div>
@@ -216,6 +216,8 @@ export const LogCard = React.memo(function LogCard({
     const clientSlot = compactBadgeSlot(rawClientSlot);
     const auditSlot = compactBadgeSlot(rawAuditSlot);
     const tpsSlot = useThroughputBadge(log, p.isModelTest, p.requestEndpoint, t);
+    // 第 2 条带的前半段（API Key + 用户）由 card-summary 出，和客户端/审计/回显同带。
+    const identitySlot = renderCardIdentity(log, p, canViewDetails, sensitiveVisible, t);
     const [isDiagnosticExpanded, setIsDiagnosticExpanded] = useState(false);
     const [isTechExpanded, setIsTechExpanded] = useState(false);
     const handleDetailOpenChange = useCallback((open: boolean) => {
@@ -233,10 +235,12 @@ export const LogCard = React.memo(function LogCard({
             p.hasError ? "border-destructive/40" : p.hasPartialFailure ? "border-amber-500/40" : "border-border",
         )}>
             <span aria-hidden className={cn("absolute inset-y-0 left-0 w-1", p.hasError ? "bg-destructive" : p.hasPartialFailure ? "bg-amber-500" : "bg-emerald-500/50")} />
-            <div data-log-id={log.id} className="p-3 md:p-4 grid grid-cols-[auto_1fr] gap-2.5 md:gap-3.5 items-start">
-                <div title={p.modelNameToDisplay} className="shrink-0 size-7 md:size-9 [&_svg]:size-full"><ModelAvatar size={36} style={{ width: '100%', height: '100%' }} /></div>
-                <div className="min-w-0 flex flex-col gap-2.5 md:gap-3">
-                    <LogRouteHeader variant="card" {...routeProps} autoRescueSlot={autoRescueSlot} clientSlot={clientSlot} auditSlot={auditSlot} passiveSlot={passiveSlot} detailsSlot={detailsSlot} />
+            {/* 手机：不再有「28px 头像 + 10px 间距」的左侧留白，直接是四条信息带（p-4 + gap-2，等于 space-y-2）；
+                桌面（md+）：头像回到左侧，信息区仍是密排行。 */}
+            <div data-log-id={log.id} className="p-4 md:grid md:grid-cols-[auto_minmax(0,1fr)] md:items-start md:gap-x-4">
+                <div title={p.modelNameToDisplay} className="hidden shrink-0 md:block md:size-9 [&_svg]:size-full"><ModelAvatar size={36} style={{ width: '100%', height: '100%' }} /></div>
+                <div data-log-body className="flex min-w-0 flex-col gap-2 md:gap-3">
+                    <LogRouteHeader variant="card" {...routeProps} autoRescueSlot={autoRescueSlot} identitySlot={identitySlot} clientSlot={clientSlot} auditSlot={auditSlot} passiveSlot={passiveSlot} detailsSlot={detailsSlot} />
                     {renderCardSummary(log, p, canViewDetails, sensitiveVisible, tpsSlot, t)}
                 </div>
             </div>
@@ -251,7 +255,7 @@ export const LogCard = React.memo(function LogCard({
             <MorphingDialogContainer>
                 <LogDetailQuery logId={log.id}>
                     <MorphingDialogContent className="relative flex h-[calc(100dvh-1rem)] w-[calc(100vw-1rem)] max-w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-3xl bg-card px-4 py-4 text-card-foreground max-md:overflow-y-auto max-md:overscroll-contain max-md:pt-0 md:w-[80vw] md:max-w-6xl md:px-6">
-                        <div className="sticky top-0 z-20 -mx-4 mb-1 flex items-center gap-1 border-b border-border/60 bg-card/95 px-3 py-1.5 backdrop-blur md:hidden">
+                        <div className="sticky top-0 z-20 -mx-4 mb-2 flex items-center gap-1 border-b border-border/60 bg-card/95 px-4 py-2 backdrop-blur md:hidden">
                             <span className="min-w-0 flex-1 truncate pl-1 font-mono text-xs text-muted-foreground">#{log.id}</span>
                             <DetailNavigation onNavigate={onNavigate} canNavigatePrev={canNavigatePrev} canNavigateNext={canNavigateNext} mobile />
                             <MorphingDialogClose className="static grid size-11 place-items-center rounded-lg text-muted-foreground transition-colors hover:text-foreground" />
@@ -265,7 +269,7 @@ export const LogCard = React.memo(function LogCard({
                         <MorphingDialogDescription className="flex-1 min-h-0 overflow-y-auto max-md:flex-none max-md:overflow-visible">
                             <div className="flex flex-col gap-4 md:min-h-full">
                                 <div className={cn(
-                                    "shrink-0 rounded-xl border px-3.5 py-2.5 text-sm font-medium",
+                                    "shrink-0 rounded-xl border px-4 py-3 text-sm font-medium",
                                     p.verdict.kind === 'success' ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
                                         : p.verdict.kind === 'warn' ? "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300" : "border-destructive/30 bg-destructive/10 text-destructive",
                                 )}>
@@ -287,7 +291,7 @@ export const LogCard = React.memo(function LogCard({
                                 </div>
                             </div>
                         </MorphingDialogDescription>
-                        <div data-log-id={log.id} className="mt-auto flex min-w-0 shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 pt-4 pb-[env(safe-area-inset-bottom,0px)] text-xs text-muted-foreground md:gap-4 md:pb-0">
+                        <div data-log-id={log.id} className="mt-auto flex min-w-0 shrink-0 flex-wrap items-center gap-x-3 gap-y-2 pt-4 pb-[env(safe-area-inset-bottom,0px)] text-xs text-muted-foreground md:gap-4 md:pb-0">
                             {renderDetailFooter(log, p, sensitiveVisible, t)}
                         </div>
                     </MorphingDialogContent>

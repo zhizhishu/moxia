@@ -1,7 +1,7 @@
 'use client';
 
-import { useState } from 'react';
-import { CalendarDays, Check, Loader2, Trash2, Wallet, X } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { CalendarDays, Check, ChevronDown, Loader2, Trash2, Wallet, X } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { toast } from '@/components/common/Toast';
 import {
@@ -30,11 +30,26 @@ import { UserUsageTab, UsageRangeSeg } from './user-usage-tab';
 import { UserAccessTab } from './user-access';
 import { UserLimitsPanel } from './user-limits';
 import { ClientTelemetryPanel } from './user-client';
-import { Bar, HelpTip, Pill, Seg, btn, btnDanger, btnPrimary, chip, iconBtn, label } from './ui-bits';
+import { Bar, HelpTip, Pill, Seg, btn, btnDanger, btnPrimary, chip, iconBtn, input, label } from './ui-bits';
 
 export type DrawerTab = 'profile' | 'period' | 'usage' | 'access' | 'client' | 'limits';
 
-const input = 'flex h-9 w-full rounded-xl border border-input bg-background px-3 text-base sm:text-sm outline-none focus:border-ring disabled:opacity-60';
+/** 六个页签的顺序：手机原生 select 与桌面 Seg 共用同一份，避免两处顺序漂移。 */
+const TAB_ORDER = ['profile', 'period', 'usage', 'limits', 'access', 'client'] as const;
+
+/**
+ * 分区：桌面仍是浅色卡片；手机不再套第二层卡片（弹窗本身已经是圆角大卡），
+ * 改为「标题 + 父级分隔线」分区。
+ */
+const panel = 'md:rounded-2xl md:border md:border-border/70 md:bg-muted/20 md:px-4 md:py-3';
+/** 分区标题右侧的动作位：手机 44x44 独立命中区（真实触发器一起放大）；桌面 32x32。 */
+const actionSlot = 'inline-flex size-11 shrink-0 items-center justify-center [&>button]:size-11 [&>button]:rounded-xl md:size-8 md:[&>button]:size-8';
+/** 手机竖向堆叠：6×4px=24px 间距 + 分隔线，替代层层内嵌卡片。 */
+const stack = 'space-y-6 max-md:divide-y max-md:divide-border/70';
+/** 月卡三个快捷动作：一行三等分，文案允许换行，不截断。 */
+const actionChip = 'h-auto min-h-9 w-full justify-center px-2 py-2 text-center whitespace-normal leading-4 max-md:min-h-11';
+/** 月卡两列的标签：纯文本、固定行高，两列标签同高，控件顶边对齐；手机和平板竖屏都是 44px。 */
+const fieldLabel = `${label} min-h-4 leading-4`;
 
 interface Draft {
     username: string;
@@ -85,40 +100,18 @@ function sameIDs(a: number[], b: number[]) {
 // 左「人」（基本信息 + 能用的方案）右「钱」（余额 + 月卡）两列，底部 删除用户 · 取消 · 保存。
 // 字段、校验、提交逻辑与抽屉时代一致；user=null 时是「添加用户」。
 export function UsersMutateDrawer({ open, onOpenChange, user, plans, tab, onTabChange, onBalance, onDelete, onViewLogs, alertCount = 0 }: {
-    open: boolean;
-    onOpenChange: (open: boolean) => void;
-    user: User | null;
-    plans: AccessPlan[];
-    tab: DrawerTab;
-    onTabChange: (tab: DrawerTab) => void;
-    onBalance: (user: User) => void;
-    onDelete: (user: User) => void;
-    onViewLogs: (user: User) => void;
-    /** 这个人当前有几条 IP / 客户端异常提示（页签上点个小点）。 */
-    alertCount?: number;
+    open: boolean; onOpenChange: (open: boolean) => void; user: User | null; plans: AccessPlan[]; tab: DrawerTab; onTabChange: (tab: DrawerTab) => void;
+    onBalance: (user: User) => void; onDelete: (user: User) => void; onViewLogs: (user: User) => void;
+    /** 这个人当前有几条 IP / 客户端异常提示（页签上点个小点）。 */ alertCount?: number;
 }) {
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
             {open && (
                 // 居中用 inset-0 + m-auto（不用 translate）：手机定高（dvh-2rem）、桌面 sm:h-fit，中间区用 flex-auto 拿固有高度。
-                <DialogContent
-                    showCloseButton={false}
-                    aria-describedby={undefined}
-                    data-user-dialog
-                    className="top-0 right-0 bottom-0 left-0 m-auto flex h-[calc(100dvh-2rem)] max-h-[calc(100dvh-2rem)] w-[calc(100vw-1rem)] max-w-full translate-none flex-col gap-0 overflow-hidden rounded-3xl border-border bg-card p-0 sm:p-0 sm:h-fit sm:max-h-[calc(100dvh-3rem)] sm:max-w-[860px]"
-                >
-                    <DialogBody
-                        key={user?.id ?? 'new'}
-                        user={user}
-                        plans={plans}
-                        tab={user ? tab : 'profile'}
-                        onTabChange={onTabChange}
-                        onClose={() => onOpenChange(false)}
-                        onBalance={onBalance}
-                        onDelete={onDelete}
-                        onViewLogs={onViewLogs}
-                        alertCount={alertCount}
-                    />
+                <DialogContent showCloseButton={false} aria-describedby={undefined} data-user-dialog
+                    className="top-0 right-0 bottom-0 left-0 m-auto flex h-[calc(100dvh-2rem)] max-h-[calc(100dvh-2rem)] w-[calc(100vw-1rem)] max-w-full translate-none flex-col gap-0 overflow-hidden rounded-3xl border-border bg-card p-0 sm:p-0 sm:h-fit sm:max-h-[calc(100dvh-3rem)] sm:max-w-[860px]">
+                    <DialogBody key={user?.id ?? 'new'} user={user} plans={plans} tab={user ? tab : 'profile'} onTabChange={onTabChange}
+                        onClose={() => onOpenChange(false)} onBalance={onBalance} onDelete={onDelete} onViewLogs={onViewLogs} alertCount={alertCount} />
                 </DialogContent>
             )}
         </Dialog>
@@ -126,15 +119,8 @@ export function UsersMutateDrawer({ open, onOpenChange, user, plans, tab, onTabC
 }
 
 function DialogBody({ user, plans, tab, onTabChange, onClose, onBalance, onDelete, onViewLogs, alertCount }: {
-    user: User | null;
-    plans: AccessPlan[];
-    tab: DrawerTab;
-    onTabChange: (tab: DrawerTab) => void;
-    onClose: () => void;
-    onBalance: (user: User) => void;
-    onDelete: (user: User) => void;
-    onViewLogs: (user: User) => void;
-    alertCount: number;
+    user: User | null; plans: AccessPlan[]; tab: DrawerTab; onTabChange: (tab: DrawerTab) => void; onClose: () => void;
+    onBalance: (user: User) => void; onDelete: (user: User) => void; onViewLogs: (user: User) => void; alertCount: number;
 }) {
     const t = useTranslations('user');
     const limitsT = useTranslations('userLimits');
@@ -151,6 +137,24 @@ function DialogBody({ user, plans, tab, onTabChange, onClose, onBalance, onDelet
     const disabledGranted = enabledPlans.filter((p) => !p.enabled);
     const pending = patch.isPending || create.isPending || resetPassword.isPending;
     const set = (p: Partial<Draft>) => setDraft((d) => ({ ...d, ...p }));
+    // 切页签后内容整块换掉：滚动位置回到顶部，不要停在上一页的滚动位置。
+    const bodyRef = useRef<HTMLDivElement>(null);
+    const changeTab = (next: DrawerTab) => {
+        onTabChange(next);
+        if (bodyRef.current) bodyRef.current.scrollTop = 0;
+    };
+    // 六页签的全名：手机 select 与桌面 Seg 同源，不写两套文案。
+    const tabLabel = (value: DrawerTab) => (value === 'profile' ? t('drawer.profile')
+        : value === 'period' ? t('drawer.periodTab')
+            : value === 'usage' ? t('drawer.usage')
+                : value === 'limits' ? limitsT('tabLabel')
+                    : value === 'access' ? t('access.tab')
+                        : t('client.tab'));
+    const tabOptions = TAB_ORDER.map((value) => ({
+        value,
+        // 手机 select 画不了小圆点，用文本把这个人的异常提示带出来（桌面 Seg 仍是圆点）。
+        label: value === 'access' && alertCount > 0 ? `${tabLabel(value)} •` : tabLabel(value),
+    }));
 
     const limitNum = draft.dailyLimit.trim() === '' ? 0 : Number(draft.dailyLimit);
     const limitOk = Number.isFinite(limitNum) && limitNum >= 0;
@@ -259,28 +263,30 @@ function DialogBody({ user, plans, tab, onTabChange, onClose, onBalance, onDelet
         <>
             <DialogHead user={user} onClose={onClose} />
             {user && (
-                <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/60 px-6 py-3">
-                    <Seg value={tab} onChange={onTabChange} className="max-w-full" options={[
-                        { value: 'profile', label: t('drawer.profile') },
+                // 手机：原生 select，六项全名、44px 高，永远不可能被横向裁掉；桌面：六段 Seg。
+                <div className="flex shrink-0 flex-col gap-2 border-b border-border/60 px-4 py-2 md:flex-row md:flex-wrap md:items-center md:justify-between md:px-6 md:py-3">
+                    <div className="relative w-full min-w-0 md:hidden">
+                        <select value={tab} aria-label={t('drawer.tabs')} onChange={(e) => changeTab(e.target.value as DrawerTab)} className={cn(input, 'h-11 appearance-none pr-9 font-medium')}>
+                            {tabOptions.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                        </select>
+                        <ChevronDown className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-muted-foreground" />
+                    </div>
+                    <Seg value={tab} onChange={changeTab} className="hidden max-w-full md:inline-flex" options={[
+                        { value: 'profile', label: tabLabel('profile') },
                         // 请求次数限制的单用户例外（示意 mock3-user-dialog.html 的「周期限制」页）
-                        { value: 'period', label: t('drawer.periodTab') },
-                        { value: 'usage', label: t('drawer.usage') },
-                        { value: 'limits', label: limitsT('tabLabel') },
-                        { value: 'access', label: <span className="inline-flex items-center gap-1">{t('access.tab')}{alertCount > 0 && <span aria-label={t('access.alertTitle')} className="size-1.5 rounded-full bg-amber-500" />}</span> },
-                        { value: 'client', label: t('client.tab') },
+                        { value: 'period', label: tabLabel('period') },
+                        { value: 'usage', label: tabLabel('usage') },
+                        { value: 'limits', label: tabLabel('limits') },
+                        { value: 'access', label: <span className="inline-flex items-center gap-1">{tabLabel('access')}{alertCount > 0 && <span aria-label={t('access.alertTitle')} className="size-1.5 rounded-full bg-amber-500" />}</span> },
+                        { value: 'client', label: tabLabel('client') },
                     ]} />
                     {tab === 'usage' && <UsageRangeSeg value={range} onChange={setRange} />}
                 </div>
             )}
-            <div className="min-h-0 flex-auto overflow-y-auto overscroll-contain px-6 pt-5 pb-6">
+            <div ref={bodyRef} className="min-h-0 flex-auto overflow-y-auto overscroll-contain px-4 pt-4 pb-6 md:px-6">
                 {user && tab === 'period' ? (
-                    <PeriodLimitSection
-                        draft={draft}
-                        windowOk={limitWindowOk}
-                        requestsOk={limitRequestsOk}
-                        successOk={limitSuccessOk}
-                        onChange={(patch) => set(patch)}
-                    />
+                    <PeriodLimitSection draft={draft} windowOk={limitWindowOk} requestsOk={limitRequestsOk} successOk={limitSuccessOk}
+                        onChange={(patch) => set(patch)} />
                 ) : user && tab === 'limits' ? (
                     <UserLimitsPanel userID={user.id} />
                 ) : user && tab === 'client' ? (
@@ -291,8 +297,8 @@ function DialogBody({ user, plans, tab, onTabChange, onClose, onBalance, onDelet
                     <UserUsageTab user={user} range={range} onViewLogs={() => onViewLogs(user)} />
                 ) : (
                     // 左「人」右「钱」：字段一个没少，只是不再单列纵向排到屏幕外。
-                    <div className="grid grid-cols-1 gap-5 lg:grid-cols-2 lg:items-start">
-                        <div className="space-y-5">
+                    <div className="grid grid-cols-1 gap-4 max-lg:divide-y max-lg:divide-border/70 lg:grid-cols-2 lg:items-start lg:gap-6">
+                        <div className={stack}>
                             <section>
                                 <h4 className="mb-3 text-sm font-semibold">{t('drawer.basic')}</h4>
                                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -304,7 +310,7 @@ function DialogBody({ user, plans, tab, onTabChange, onClose, onBalance, onDelet
                                     </div>
                                     <div>
                                         <div className={label}>{t('drawer.canUse')}<HelpTip content={t('drawer.canUseTip')} /></div>
-                                        <label className="flex h-9 items-center gap-2 text-sm">
+                                        <label className="flex h-9 items-center gap-2 text-sm max-md:min-h-11">
                                             <Switch checked={draft.status === 'active'} onCheckedChange={(on) => set({ status: on ? 'active' : 'disabled' })} />
                                             {draft.status === 'active' ? t('status.active') : t('status.disabled')}
                                         </label>
@@ -317,10 +323,10 @@ function DialogBody({ user, plans, tab, onTabChange, onClose, onBalance, onDelet
                             </section>
 
                             <section>
-                                <div className="mb-2 flex items-center justify-between">
+                                <div className="mb-2 flex items-center justify-between gap-2">
                                     {/* 编辑已有用户：旧「新建 Key 先用默认」的提示不成立，主档说明只留选择器那一处。 */}
-                                    <h4 className="flex items-center gap-1 text-sm font-semibold">{t('plans.title')}{!user && <HelpTip content={t('plans.tip')} />}</h4>
-                                    {!user && <span className="text-xs text-muted-foreground">{t('plans.hint')}</span>}
+                                    <h4 className="flex min-w-0 items-center gap-1 text-sm font-semibold">{t('plans.title')}{!user && <HelpTip content={t('plans.tip')} />}</h4>
+                                    {!user && <span className="shrink-0 text-xs text-muted-foreground">{t('plans.hint')}</span>}
                                 </div>
                                 <PlanPicker plans={enabledPlans} value={draft.planIDs} defaultID={draft.defaultPlanID} explicitMaster={!!user} onChange={(planIDs, defaultPlanID) => set({ planIDs, defaultPlanID })} />
                                 {user && disabledGranted.length > 0 && (
@@ -331,22 +337,29 @@ function DialogBody({ user, plans, tab, onTabChange, onClose, onBalance, onDelet
                             </section>
                         </div>
 
-                        <div className="space-y-5">
+                        <div className={stack}>
                             {user ? <BalanceSection user={user} onBalance={() => onBalance(user)} /> : (
-                                <section className="rounded-2xl border border-border/70 bg-muted/20 px-4 py-3">
+                                <section className={panel}>
                                     <div className={label}>{t('drawer.initialBalance')}<HelpTip content={t('drawer.initialBalanceTip')} /></div>
                                     <input className={input} inputMode="decimal" placeholder="0.00" value={draft.initialBalance} onChange={(e) => set({ initialBalance: e.target.value })} />
                                 </section>
                             )}
 
-                            <section className="rounded-2xl border border-border/70 bg-muted/20 p-4">
-                                <div className="flex items-center justify-between gap-2">
-                                    <h4 className="flex items-center gap-1 text-sm font-semibold">{t('drawer.card')}<HelpTip content={t('drawer.cardTip')} /></h4>
-                                    <CardStatusPill limit={limitNum} expireAt={draft.expireAt} used={user?.monthly_used ?? 0} role={draft.role} now={now} />
+                            <section className={panel}>
+                                {/* 月卡分区标题行：左边标题，右边「状态胶囊 + 44px 动作位里的说明」。 */}
+                                <div className="flex items-center gap-2">
+                                    <h4 className="min-w-0 text-sm font-semibold">{t('drawer.card')}</h4>
+                                    <div className="ml-auto flex shrink-0 items-center gap-2">
+                                        <CardStatusPill limit={limitNum} expireAt={draft.expireAt} used={user?.monthly_used ?? 0} role={draft.role} now={now} />
+                                        <div className={actionSlot}>
+                                            <HelpTip content={t('drawer.cardTip')} align="end" />
+                                        </div>
+                                    </div>
                                 </div>
-                                <div className="mt-3 grid grid-cols-2 gap-3">
-                                    <label className="block">
-                                        <div className={label}>{t('drawer.dailyLimit')}</div>
+                                {/* 两列始终对齐（390px 手机也不堆）：标签是纯文本且同高，控件高度一致、顶边对齐。 */}
+                                <div className="mt-3 grid grid-cols-2 items-start gap-2">
+                                    <label className="block min-w-0">
+                                        <div className={fieldLabel}>{t('drawer.dailyLimit')}</div>
                                         <input className={cn(input, !limitOk && 'border-destructive')} inputMode="decimal" placeholder="0" value={draft.dailyLimit} onChange={(e) => set({ dailyLimit: e.target.value })} />
                                     </label>
                                     <ExpireDateField value={draft.expireAt} onChange={(expireAt) => set({ expireAt })} />
@@ -357,28 +370,37 @@ function DialogBody({ user, plans, tab, onTabChange, onClose, onBalance, onDelet
                                             <span>{t('drawer.usedToday', { used: formatUSD(user.monthly_used), limit: formatUSD(user.monthly_limit) })}</span>
                                             <HelpClear onClick={clearToday} disabled={patch.isPending || user.monthly_used <= 0} />
                                         </div>
-                                        <Bar value={user.monthly_limit > 0 ? (user.monthly_used / user.monthly_limit) * 100 : 0} tone={user.monthly_used >= user.monthly_limit && user.monthly_limit > 0 ? 'danger' : 'primary'} className="mt-1.5" />
+                                        <Bar value={user.monthly_limit > 0 ? (user.monthly_used / user.monthly_limit) * 100 : 0} tone={user.monthly_used >= user.monthly_limit && user.monthly_limit > 0 ? 'danger' : 'primary'} className="mt-2" />
                                     </>
                                 )}
-                                <div className="mt-3 flex flex-wrap items-center gap-2">
-                                    <button type="button" className={chip} onClick={() => set({ expireAt: extendExpire(draft.expireAt, 7, now) })}>{t('drawer.plus7')}</button>
-                                    <button type="button" className={chip} onClick={() => set({ expireAt: extendExpire(draft.expireAt, 30, now) })}>{t('drawer.plus30')}</button>
-                                    <button type="button" className={chip} onClick={() => set({ expireAt: 0, dailyLimit: '' })}>{t('drawer.stopCard')}</button>
-                                    <span className="text-[11px] text-muted-foreground">{t('drawer.applyOnSave')}</span>
+                                {/* 三个快捷动作：一行三等分；文案允许换行，不截断。 */}
+                                <div className="mt-3 grid grid-cols-3 gap-2">
+                                    <button type="button" className={cn(chip, actionChip)} onClick={() => set({ expireAt: extendExpire(draft.expireAt, 7, now) })}>{t('drawer.plus7')}</button>
+                                    <button type="button" className={cn(chip, actionChip)} onClick={() => set({ expireAt: extendExpire(draft.expireAt, 30, now) })}>{t('drawer.plus30')}</button>
+                                    <button type="button" className={cn(chip, actionChip)} onClick={() => set({ expireAt: 0, dailyLimit: '' })}>{t('drawer.stopCard')}</button>
                                 </div>
+                                {/* 保存才生效的提示单独一行，不挤在按钮里。 */}
+                                <p className="mt-2 text-[11px] leading-5 text-muted-foreground">{t('drawer.applyOnSave')}</p>
                             </section>
                         </div>
                     </div>
                 )}
             </div>
             {showFoot && (
-                <div className="flex shrink-0 items-center gap-2 border-t border-border bg-card px-6 py-4">
-                    {user && <button type="button" className={btnDanger} onClick={() => onDelete(user)}><Trash2 className="size-4" />{t('drawer.delete')}</button>}
-                    <button type="button" className={cn(btn, 'ml-auto')} onClick={onClose}>{t('common.cancel')}</button>
-                    <button type="button" className={btnPrimary} disabled={pending} onClick={save}>
-                        {pending ? <Loader2 className="size-4 animate-spin" /> : <Check className="size-4" />}
-                        {user ? t('common.save') : t('drawer.create')}
-                    </button>
+                // 三个动作视觉上必须能一眼分开：删除（危险色，靠左）/ 取消（描边）/ 保存（实心主色）。
+                <div className="flex shrink-0 items-center gap-2 border-t border-border bg-card px-4 py-3 md:px-6 md:py-4">
+                    {user && (
+                        <button type="button" className={btnDanger} onClick={() => onDelete(user)}>
+                            <Trash2 className="size-4" />{t('drawer.delete')}
+                        </button>
+                    )}
+                    <div className="ml-auto flex shrink-0 items-center gap-2">
+                        <button type="button" className={btn} onClick={onClose}>{t('common.cancel')}</button>
+                        <button type="button" className={btnPrimary} disabled={pending} onClick={save}>
+                            {pending ? <Loader2 className="size-4 animate-spin" /> : <Check className="size-4" />}
+                            {user ? t('common.save') : t('drawer.create')}
+                        </button>
+                    </div>
                 </div>
             )}
         </>
@@ -390,60 +412,34 @@ function DialogBody({ user, plans, tab, onTabChange, onClose, onBalance, onDelet
  *  三层配置里这一层优先级最高：开关打开就无视方案与全站默认，只按这里的 N 分钟最多 M 次。
  *  保存走与「基本」页同一个增量 patch（footer 在这一页也显示），只发改了的字段。 */
 function PeriodLimitSection({ draft, windowOk, requestsOk, successOk, onChange }: {
-    draft: Draft;
-    windowOk: boolean;
-    requestsOk: boolean;
-    successOk: boolean;
-    onChange: (patch: Partial<Draft>) => void;
+    draft: Draft; windowOk: boolean; requestsOk: boolean; successOk: boolean; onChange: (patch: Partial<Draft>) => void;
 }) {
     const t = useTranslations('user.drawer');
     const digits = (value: string) => value.replace(/[^\d]/g, '');
     return (
         <section className="space-y-4">
-            <div className="flex items-start justify-between gap-3 rounded-2xl border border-border/70 bg-muted/20 px-4 py-3">
+            <div className="flex items-start justify-between gap-3 md:rounded-2xl md:border md:border-border/70 md:bg-muted/20 md:px-4 md:py-3">
                 <div className="min-w-0">
                     <div className="text-sm font-medium">{t('periodTitle')}</div>
-                    <p className="mt-0.5 text-xs text-muted-foreground">{t('periodHint')}</p>
+                    <p className="mt-1 text-xs text-muted-foreground">{t('periodHint')}</p>
                 </div>
-                <Switch
-                    checked={draft.requestLimitEnabled}
-                    onCheckedChange={(requestLimitEnabled) => onChange({ requestLimitEnabled })}
-                    aria-label={t('periodTitle')}
-                />
+                <Switch checked={draft.requestLimitEnabled} aria-label={t('periodTitle')} onCheckedChange={(requestLimitEnabled) => onChange({ requestLimitEnabled })} />
             </div>
             <div className={cn('grid grid-cols-1 gap-3 sm:grid-cols-3', !draft.requestLimitEnabled && 'opacity-60')}>
                 <label className="block">
                     <div className={label}>{t('periodWindow')}</div>
-                    <input
-                        className={cn(input, !windowOk && 'border-destructive')}
-                        type="number" min={1} max={1440} step={1} inputMode="numeric"
-                        placeholder="1"
-                        value={draft.requestLimitWindow}
-                        aria-label={t('periodWindow')}
-                        onChange={(e) => onChange({ requestLimitWindow: digits(e.target.value) })}
-                    />
+                    <input className={cn(input, !windowOk && 'border-destructive')} type="number" min={1} max={1440} step={1} inputMode="numeric" placeholder="1" value={draft.requestLimitWindow}
+                        aria-label={t('periodWindow')} onChange={(e) => onChange({ requestLimitWindow: digits(e.target.value) })} />
                 </label>
                 <label className="block">
                     <div className={label}>{t('periodRequests')}</div>
-                    <input
-                        className={cn(input, !requestsOk && 'border-destructive')}
-                        type="number" min={0} step={1} inputMode="numeric"
-                        placeholder="0"
-                        value={draft.requestLimitRequests}
-                        aria-label={t('periodRequests')}
-                        onChange={(e) => onChange({ requestLimitRequests: digits(e.target.value) })}
-                    />
+                    <input className={cn(input, !requestsOk && 'border-destructive')} type="number" min={0} step={1} inputMode="numeric" placeholder="0" value={draft.requestLimitRequests}
+                        aria-label={t('periodRequests')} onChange={(e) => onChange({ requestLimitRequests: digits(e.target.value) })} />
                 </label>
                 <label className="block">
                     <div className={label}>{t('periodSuccess')}</div>
-                    <input
-                        className={cn(input, !successOk && 'border-destructive')}
-                        type="number" min={0} step={1} inputMode="numeric"
-                        placeholder="0"
-                        value={draft.requestLimitSuccess}
-                        aria-label={t('periodSuccess')}
-                        onChange={(e) => onChange({ requestLimitSuccess: digits(e.target.value) })}
-                    />
+                    <input className={cn(input, !successOk && 'border-destructive')} type="number" min={0} step={1} inputMode="numeric" placeholder="0" value={draft.requestLimitSuccess}
+                        aria-label={t('periodSuccess')} onChange={(e) => onChange({ requestLimitSuccess: digits(e.target.value) })} />
                 </label>
             </div>
             <p className="text-xs leading-5 text-muted-foreground">{t('periodFootnote')}</p>
@@ -456,8 +452,9 @@ function ExpireDateField({ value, onChange }: { value: number; onChange: (ts: nu
     const t = useTranslations('user.drawer');
     const selected = value > 0 ? new Date(value * 1000) : undefined;
     return (
-        <div className="block">
-            <div className={label}>{t('expire')}<HelpTip content={t('expireTip')} align="end" /></div>
+        <div className="block min-w-0">
+            {/* 到期日标签是纯文本：说明放在日历弹层底部（与日号一起看），不再贴在标签上把行高顶开。 */}
+            <div className={fieldLabel}>{t('expire')}</div>
             <Popover>
                 <PopoverTrigger asChild>
                     <button type="button" aria-label={t('expire')} className={cn(input, 'items-center justify-between gap-2 text-left')}>
@@ -468,13 +465,8 @@ function ExpireDateField({ value, onChange }: { value: number; onChange: (ts: nu
                     </button>
                 </PopoverTrigger>
                 <PopoverContent align="end" className="w-auto p-0">
-                    <Calendar
-                        mode="single"
-                        numberOfMonths={1}
-                        selected={selected}
-                        onSelect={(date: Date | undefined) => onChange(date ? dateToEndOfDayUnix(date) : 0)}
-                        defaultMonth={selected}
-                    />
+                    <Calendar mode="single" numberOfMonths={1} selected={selected} defaultMonth={selected}
+                        onSelect={(date: Date | undefined) => onChange(date ? dateToEndOfDayUnix(date) : 0)} />
                     <div className="flex items-center justify-between gap-3 border-t border-border px-3 py-2 text-xs text-muted-foreground">
                         <span>{t('expireTip')}</span>
                         {value > 0 && (
@@ -510,7 +502,7 @@ function CardStatusPill({ limit, expireAt, used, role, now }: { limit: number; e
 function DialogHead({ user, onClose }: { user: User | null; onClose: () => void }) {
     const t = useTranslations('user.drawer');
     return (
-        <div className="flex shrink-0 items-start justify-between gap-3 border-b border-border px-6 py-5">
+        <div className="flex shrink-0 items-start justify-between gap-3 border-b border-border px-4 py-4 md:px-6 md:py-5">
             <div className="min-w-0">
                 <DialogTitle className="flex min-w-0 items-center gap-2">
                     <span className="truncate text-lg font-semibold">{user ? user.username : t('createTitle')}</span>
@@ -537,14 +529,18 @@ function BalanceSection({ user, onBalance }: { user: User; onBalance: () => void
     const { data: logs = [] } = useUserBalanceLog(user.id, 5);
     const now = nowUnix();
     return (
-        <section className="rounded-2xl border border-border/70 bg-muted/20 px-4 py-3">
-            <div className="flex items-center gap-3">
-                <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1 text-xs text-muted-foreground">{t('balance')}<HelpTip content={user.role === 'admin' ? t('balanceTipAdmin') : t('balanceTip')} /></div>
-                    <div className="text-xl font-semibold tabular-nums">{formatUSD(user.balance)}</div>
+        <section className={panel}>
+            {/* 标题行：分区名在左，调整余额 + 44px 动作位里的说明在右。 */}
+            <div className="flex items-center gap-2">
+                <h4 className="min-w-0 text-sm font-semibold">{t('balance')}</h4>
+                <div className="ml-auto flex shrink-0 items-center gap-2">
+                    <button type="button" className={cn(btn, 'h-8')} onClick={onBalance}><Wallet className="size-4" />{t('adjustBalance')}</button>
+                    <div className={actionSlot}>
+                        <HelpTip content={user.role === 'admin' ? t('balanceTipAdmin') : t('balanceTip')} align="end" />
+                    </div>
                 </div>
-                <button type="button" className={cn(btn, 'h-8')} onClick={onBalance}><Wallet className="size-4" />{t('adjustBalance')}</button>
             </div>
+            <div className="mt-2 text-xl font-semibold tabular-nums">{formatUSD(user.balance)}</div>
             {logs.length > 0 && (
                 <div className="mt-3 border-t border-border/70 pt-2">
                     <div className="mb-1 text-[11px] text-muted-foreground">{t('history')}</div>

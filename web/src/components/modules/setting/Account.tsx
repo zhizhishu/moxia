@@ -124,8 +124,9 @@ export function SettingAccount() {
                         />
                         <button
                             type="button"
+                            data-compact="true"
                             onClick={() => setShowOldPassword(!showOldPassword)}
-                            className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
+                            className="absolute right-1.5 top-1/2 inline-flex size-7 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
                         >
                             {showOldPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
                         </button>
@@ -140,8 +141,9 @@ export function SettingAccount() {
                         />
                         <button
                             type="button"
+                            data-compact="true"
                             onClick={() => setShowNewPassword(!showNewPassword)}
-                            className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
+                            className="absolute right-1.5 top-1/2 inline-flex size-7 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
                         >
                             {showNewPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
                         </button>
@@ -156,8 +158,9 @@ export function SettingAccount() {
                         />
                         <button
                             type="button"
+                            data-compact="true"
                             onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                            className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
+                            className="absolute right-1.5 top-1/2 inline-flex size-7 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
                         >
                             {showConfirmPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
                         </button>

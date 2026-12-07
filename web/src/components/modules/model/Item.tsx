@@ -109,27 +109,23 @@ export const ModelItem = memo(function ModelItem({ model, layout = 'grid' }: Mod
     return (
         <article
             className={cn(
-                'group relative rounded-3xl border border-border bg-card transition-all duration-300 flex items-center',
-                // 列表模式手机端收紧内边距/间距，把省下的宽度让给模型名和两行价格；
-                // sm+ 回到原来的 p-4 gap-3，网格模式两种情况都保持原样。
-                isListLayout ? 'p-3 gap-2.5 sm:p-4 sm:gap-3' : 'gap-3 p-4',
+                'group relative w-full min-w-0 rounded-3xl border border-border bg-card transition-all duration-300 flex items-center',
+                // 手机收紧内边距/间距，把省下的宽度全给模型名和两行价格；sm+ 回到 p-4 gap-3。
+                'p-3 gap-2 sm:p-4 sm:gap-3',
                 (isEditOpen || confirmDelete) && 'z-50'
             )}
         >
         {/* Dialog Root 无 DOM 包裹：把整张卡片内容收进同一个 Radix context，
             编辑按钮用 DialogTrigger asChild，关闭后焦点自动回到触发按钮。 */}
         <Dialog open={isEditOpen} onOpenChange={handleEditOpenChange}>
-            {isListLayout ? (
-                // 手机端 40px、sm+ 52px：外层定尺寸 + 图标 100% 铺满（同日志卡片做法），
-                // 只缩放不裁切，桌面列表与网格仍是 52px 原样。
-                <div className="size-10 shrink-0 sm:size-[52px] [&_svg]:size-full">
-                    <ModelAvatar size={52} style={{ width: '100%', height: '100%' }} />
-                </div>
-            ) : (
-                <ModelAvatar size={52} />
-            )}
+            {/* 手机 40px、sm+ 52px：外层定尺寸 + 图标 100% 铺满（同日志卡片做法）。
+                列表与网格两种模式共用这一个容器：52px 头像在 390 宽的网格卡上把名字/价格挤成一条缝，
+                手机统一收到 40px，紧凑但不裁切。 */}
+            <div className="size-10 shrink-0 sm:size-[52px] [&_svg]:size-full">
+                <ModelAvatar size={52} style={{ width: '100%', height: '100%' }} />
+            </div>
 
-            <div className="flex-1 min-w-0 flex flex-col justify-center gap-2">
+            <div className="flex-1 min-w-0 flex flex-col justify-center gap-1.5">
                 <div className="flex min-w-0 items-center gap-1.5">
                     {source === 'manual' && (
                         <Hint content={t('card.sourceManualTip')}>
@@ -142,7 +138,7 @@ export const ModelItem = memo(function ModelItem({ model, layout = 'grid' }: Mod
                         </Hint>
                     )}
                     <Tooltip side="top" sideOffset={10} align="start">
-                        <TooltipTrigger className='min-w-0 text-base font-semibold text-card-foreground leading-tight'>
+                        <TooltipTrigger className='min-w-0 flex-1 text-base font-semibold text-card-foreground leading-tight'>
                             <SafeText value={model.name} className="block" />
                         </TooltipTrigger>
                         <TooltipContent key={model.name}>
@@ -210,15 +206,16 @@ export const ModelItem = memo(function ModelItem({ model, layout = 'grid' }: Mod
             <div
                 className={cn(
                     isListLayout
-                        // 手机端编辑/删除竖排（每个按钮仍是 44x44 命中区），sm+ 恢复横排原样。
+                        // 手机端编辑/删除竖排（每个按钮仍是 36x36 命中区），sm+ 恢复横排原样。
                         ? 'shrink-0 flex flex-col items-center gap-1.5 self-center sm:flex-row sm:gap-2'
-                        : 'shrink-0 flex flex-col justify-between self-stretch',
+                        : 'shrink-0 flex flex-col items-center justify-between gap-1.5 self-stretch',
                     (isEditOpen || confirmDelete) && 'invisible pointer-events-none'
                 )}
             >
                 <DialogTrigger asChild>
                     <button
                         type="button"
+                        data-compact="true"
                         onClick={handleEditClick}
                         disabled={isEditOpen || confirmDelete}
                         className="h-9 w-9 flex items-center justify-center rounded-lg bg-muted/60 text-muted-foreground transition-colors hover:bg-muted disabled:opacity-50"
@@ -231,6 +228,7 @@ export const ModelItem = memo(function ModelItem({ model, layout = 'grid' }: Mod
                 <motion.button
                     layoutId={deleteLayoutId}
                     type="button"
+                    data-compact="true"
                     onClick={handleDeleteClick}
                     disabled={isEditOpen || confirmDelete}
                     className="h-9 w-9 flex items-center justify-center rounded-lg bg-destructive/10 text-destructive transition-colors hover:bg-destructive hover:text-destructive-foreground disabled:opacity-50"

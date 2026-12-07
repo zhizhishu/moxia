@@ -29,6 +29,7 @@ export function renderRiskRecords(state: RiskAuditState) {
                             <span className="flex w-full min-w-0 max-w-full flex-wrap items-center gap-2 sm:ml-auto sm:w-auto">
                                 <button
                                     type="button"
+                                    data-compact="true"
                                     className={cn(btn, 'h-8 min-w-0 max-w-full')}
                                     disabled={recordsPage <= 1 || recordsQuery.isFetching}
                                     onClick={() => setRecordsPage((value) => Math.max(1, value - 1))}
@@ -40,6 +41,7 @@ export function renderRiskRecords(state: RiskAuditState) {
                                 <span className="shrink-0 tabular-nums">{t('records.pageOf', { current: recordsPage, total: recordsTotalPages })}</span>
                                 <button
                                     type="button"
+                                    data-compact="true"
                                     className={cn(btn, 'h-8 min-w-0 max-w-full')}
                                     disabled={recordsPage >= recordsTotalPages || recordsQuery.isFetching}
                                     onClick={() => setRecordsPage((value) => Math.min(recordsTotalPages, value + 1))}
@@ -120,6 +122,7 @@ export function renderRiskRecords(state: RiskAuditState) {
                                                 {sample ? (
                                                     <button
                                                         type="button"
+                                                        data-compact="true"
                                                         className={cn(btn, 'h-7 px-2 text-xs')}
                                                         aria-expanded={expanded}
                                                         aria-label={expanded ? t('records.collapse') : t('records.expand')}
@@ -135,6 +138,7 @@ export function renderRiskRecords(state: RiskAuditState) {
                                                 {record.policy_block_id && record.policy_event !== 'admin_release' ? (
                                                     <button
                                                         type="button"
+                                                        data-compact="true"
                                                         className={cn(btn, 'h-7 px-2 text-xs')}
                                                         disabled={releasingBlockID === record.policy_block_id}
                                                         aria-label={t('records.release')}

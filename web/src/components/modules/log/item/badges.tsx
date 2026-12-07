@@ -59,19 +59,19 @@ export function useHeaderBadges(log: RelayLog, p: LogPresentation, canViewDetail
     }, [log.upstream_response_model]);
     const auditBadge = useMemo(() => auditBadgeForLog(log, t), [log, t]);
     const autoRescueSlot = (p.hasMultipleAttempts && p.hasPartialFailure) ? (
-        <Badge variant="secondary" className="shrink-0 gap-1 border-0 bg-amber-500/15 px-1.5 py-0 text-xs text-amber-700 dark:text-amber-300">
+        <Badge variant="secondary" className="shrink-0 gap-1 border-0 bg-amber-500/15 px-2 py-0 text-xs text-amber-700 dark:text-amber-300">
             <RotateCw className="size-3 opacity-80" />{t('autoRescue')}
         </Badge>
     ) : null;
     const clientSlot = p.clientLabel ? (
         <Popover>
             <PopoverTrigger asChild>
-                <Badge variant="outline" role="button" tabIndex={0} onClick={(e) => e.stopPropagation()}
+                <Badge variant="outline" role="button" tabIndex={0} data-compact="true" onClick={(e) => e.stopPropagation()}
                     onKeyDown={(e) => {
                         e.stopPropagation();
                         if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.currentTarget.click(); }
                     }} title={p.clientLabel}
-                    className="min-w-0 max-w-full cursor-pointer overflow-visible whitespace-normal break-all border-violet-500/30 bg-violet-500/10 px-1.5 py-0 text-xs text-violet-600 dark:text-violet-300">
+                    className="min-h-0 min-w-0 max-w-full cursor-pointer overflow-visible whitespace-normal break-all border-violet-500/30 bg-violet-500/10 px-2 py-0 text-xs text-violet-600 dark:text-violet-300">
                     {p.clientLabel}
                 </Badge>
             </PopoverTrigger>
@@ -84,11 +84,11 @@ export function useHeaderBadges(log: RelayLog, p: LogPresentation, canViewDetail
     const auditSlot = auditBadge ? (
         <Popover>
             <PopoverTrigger asChild>
-                <Badge variant="outline" role="button" tabIndex={0} onClick={(e) => e.stopPropagation()}
+                <Badge variant="outline" role="button" tabIndex={0} data-compact="true" onClick={(e) => e.stopPropagation()}
                     onKeyDown={(e) => {
                         e.stopPropagation();
                         if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.currentTarget.click(); }
-                    }} className={cn('min-w-0 cursor-pointer overflow-visible whitespace-normal px-1.5 py-0 text-xs', auditBadge.className)}>
+                    }} className={cn('min-h-0 min-w-0 cursor-pointer overflow-visible whitespace-normal px-2 py-0 text-xs', auditBadge.className)}>
                     {auditBadge.label}
                 </Badge>
             </PopoverTrigger>

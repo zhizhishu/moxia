@@ -118,7 +118,7 @@ export function BackgroundAuditPanel() {
 
                 {/* 3. 抽检开着才显示的花钱参数与今天用量 */}
                 {auditEnabled && (
-                    <div className="mt-3 space-y-3 rounded-xl bg-muted/40 px-3 py-2.5">
+                    <div className="mt-3 space-y-3 rounded-xl bg-muted/40 px-3 py-2">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                             <span className="text-xs text-muted-foreground">每个渠道每天轮数</span>
                             <div
@@ -133,9 +133,10 @@ export function BackgroundAuditPanel() {
                                         role="radio"
                                         aria-checked={rounds === option}
                                         disabled={setSetting.isPending}
+                                        data-compact="true"
                                         onClick={() => chooseRounds(option)}
                                         className={cn(
-                                            'rounded-md px-2.5 py-0.5 text-xs font-medium tabular-nums transition-colors disabled:opacity-60',
+                                            'rounded-md px-2 py-0.5 text-xs font-medium tabular-nums transition-colors disabled:opacity-60',
                                             rounds === option
                                                 ? 'bg-primary text-primary-foreground'
                                                 : 'text-muted-foreground hover:text-foreground',

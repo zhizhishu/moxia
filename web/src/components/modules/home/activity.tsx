@@ -60,18 +60,18 @@ export function Activity() {
     }, [days]);
 
     return (
-        <div className="rounded-3xl bg-card border-card-border border text-card-foreground custom-shadow">
+        <div className="rounded-3xl bg-card border border-border text-card-foreground shadow-sm">
             <div className="p-4">
-                <div className="flex w-full flex-col gap-1.5">
+                <div className="flex w-full flex-col gap-2">
                     {dayRows.map((row, rowIndex) => (
-                        <div key={rowIndex} className="grid w-full grid-cols-[repeat(15,minmax(0,1fr))] gap-1.5">
+                        <div key={rowIndex} className="grid w-full grid-cols-[repeat(15,minmax(0,1fr))] gap-2">
                             {row.map((day) => {
                                 const level = getActivityLevel(day.formatted?.request_count.raw ?? 0);
 
                                 return (
                                     <div
                                         key={day.dateStr}
-                                        className="h-3.5 rounded-sm transition-all cursor-pointer hover:scale-[1.03] hover:shadow-sm md:h-4"
+                                        className="h-4 rounded-sm transition-all cursor-pointer hover:scale-[1.03] hover:shadow-sm"
                                         onMouseEnter={(e) => {
                                             const rect = e.currentTarget.getBoundingClientRect();
                                             setTooltip({ day, x: rect.left + rect.width / 2, y: rect.top, visible: true });

@@ -269,7 +269,7 @@ export function BaselineComparisonCard({
                         最多 {view.counts.planned_calls} 次调用 · 已发起 {view.counts.started_slots} · 有效 {view.counts.valid} · 无效 {view.counts.invalid} · 失败 {view.counts.failed} · 未确认 {view.counts.unresolved}
                     </p>
                 )}
-                <dl className="mt-1.5 grid grid-cols-1 gap-x-3 gap-y-1 text-[11px] sm:grid-cols-2">
+                <dl className="mt-1.5 grid grid-cols-4 gap-x-3 gap-y-1 text-[11px] md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-4 [&>*]:min-w-0 [&>*]:md:col-span-4 [&>*]:lg:col-span-6">
                     {view.hasScore && view.chosen ? (
                         <>
                             <div className="flex gap-1.5">
@@ -347,7 +347,7 @@ export function BaselineComparisonCard({
                         <p className="mt-1 text-[11px] leading-5 text-muted-foreground">
                             基准快照里没有记采样条件，没法逐项对照。下面是本次这一轮的条件。
                         </p>
-                        <dl className="mt-1 grid grid-cols-1 gap-x-3 gap-y-1 text-[11px] sm:grid-cols-2">
+                        <dl className="mt-1 grid grid-cols-4 gap-x-3 gap-y-1 text-[11px] md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-4 [&>*]:min-w-0 [&>*]:md:col-span-4 [&>*]:lg:col-span-6">
                             {conditionRows.map((row) => (
                                 <div key={row.label} className="flex gap-1.5">
                                     <dt className="shrink-0 text-muted-foreground">{row.label}</dt>

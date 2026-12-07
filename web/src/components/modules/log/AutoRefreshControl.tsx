@@ -39,7 +39,7 @@ export function AutoRefreshControl({
             title={t('hint')}
             onClick={() => onChange(on ? 'off' : 'live')}
             className={cn(
-                'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-sm:h-11 max-sm:px-3',
+                'inline-flex h-8 shrink-0 items-center gap-2 rounded-lg border px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-12 max-md:px-3',
                 on
                     ? 'border-emerald-500/40 bg-emerald-500/[0.08] text-emerald-700 hover:bg-emerald-500/[0.14] dark:text-emerald-300'
                     : 'border-border bg-background text-muted-foreground hover:text-foreground dark:bg-card'
@@ -90,14 +90,13 @@ export function AutoRefreshStatus({
     // details open, shifting the frozen list by 12-50px despite zero inserts.
     // Reserve the same footprint for every live state and truncate only its
     // presentation; title retains the full pause reason on narrow screens.
-    const stableSlot = 'inline-flex h-4 w-36 max-w-[38vw] shrink-0 items-center overflow-hidden whitespace-nowrap text-xs';
-    // 这里仅展示单行、定高的状态，不能再放重复的未读按钮：缓冲
+    const stableSlot = 'inline-flex h-4 w-36 max-w-[38vw] shrink-0 items-center overflow-hidden whitespace-nowrap text-xs';    // 这里仅展示单行、定高的状态，不能再放重复的未读按钮：缓冲
     // 200 条后会把工具栏挤成两行，详情关闭时整个日志列表下跳。
     // 明确的 GET 恢复入口由不占文档流的 PendingLogsPill 提供。
     if (pauseReason || frozen) {
         const label = `${t('paused')}${pauseReason ? ` · ${t(PAUSE_LABEL_KEY[pauseReason])}` : ''}`;
         return (
-            <span className={`${stableSlot} gap-1.5 text-amber-700 dark:text-amber-300`} title={label}>
+            <span className={`${stableSlot} gap-2 text-amber-700 dark:text-amber-300`} title={label}>
                 <PauseCircle className="size-3.5 shrink-0" aria-hidden />
                 <span className="min-w-0 truncate">{label}</span>
             </span>
@@ -121,11 +120,11 @@ export function PendingLogsPill({ count, visible, overflowed = false, busy = fal
                 onClick={onClick}
                 disabled={busy}
                 aria-busy={busy}
-                className="pointer-events-auto inline-flex h-9 items-center gap-1.5 rounded-full border border-primary/30 bg-background/95 px-3.5 text-xs font-medium text-primary shadow-md backdrop-blur transition-colors hover:bg-primary/10 disabled:opacity-60 max-sm:h-11"
+                className="pointer-events-auto inline-flex h-9 items-center gap-2 rounded-full border border-primary/30 bg-background/95 px-4 text-xs font-medium text-primary shadow-md backdrop-blur transition-colors hover:bg-primary/10 disabled:opacity-60 max-md:h-11"
             >
                 <ArrowUp className="size-3.5" aria-hidden />
                 {t('newCount', { count: pendingUnreadLabel(count, overflowed) })}
-                {overflowed && <span className="ml-0.5">{t('overflowReload')}</span>}
+                {overflowed && <span className="ml-1">{t('overflowReload')}</span>}
             </button>
         </div>
     );

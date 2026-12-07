@@ -21,8 +21,8 @@ import { GuestRowActions, type GuestRowHandlers } from './guest-actions';
 import { GuestKeyDialog } from './guest-dialog';
 import { GuestKeyDetail } from './guest-detail';
 
-const th = 'h-10 px-2.5 text-left align-middle text-xs font-medium whitespace-nowrap text-muted-foreground';
-const td = 'px-2.5 py-3 align-middle';
+const th = 'h-10 px-3 text-left align-middle text-xs font-medium whitespace-nowrap text-muted-foreground';
+const td = 'px-3 py-3 align-middle';
 
 // 「访客」页签：管理员临时发给客人的 Key。只有管理员能看到这个页签（接口也是 AdminOnly）。
 // 一张表（手机是卡片），新建 / 编辑走宽对话框，用量和 IP 走另一个对话框。
@@ -162,11 +162,11 @@ export function GuestKeys() {
                                         <GuestRowActions apiKey={k} handlers={handlers} />
                                     </div>
                                     <div className="mt-1 text-xs text-muted-foreground">{status === 'revoked' ? t('revokedKey') : <MaskedKey value={k.api_key} />}</div>
-                                    <div className="mt-3 grid grid-cols-2 gap-x-4 gap-y-3">
-                                        <div className="min-w-0"><div className={cap}>{t('col.models')}</div><GuestModels apiKey={k} /></div>
-                                        <div className="min-w-0"><div className={cap}>{t('col.expiry')}</div><GuestExpiry expireAt={k.expire_at} nowSec={nowSec} /></div>
-                                        <div className="min-w-0"><div className={cap}>{t('col.spend')}</div><SpendCell spent={spentOf(k.id)} cap={k.max_cost} unpriced={unpricedOf(k.id)} className="w-full" /></div>
-                                        <div className="min-w-0"><div className={cap}>{t('col.lastUsed')}</div><LastUsedCell apiKey={k} nowSec={nowSec} /></div>
+                                    <div className="mt-3 grid grid-cols-4 gap-x-4 gap-y-3">
+                                        <div className="col-span-2 min-w-0"><div className={cap}>{t('col.models')}</div><GuestModels apiKey={k} /></div>
+                                        <div className="col-span-2 min-w-0"><div className={cap}>{t('col.expiry')}</div><GuestExpiry expireAt={k.expire_at} nowSec={nowSec} /></div>
+                                        <div className="col-span-2 min-w-0"><div className={cap}>{t('col.spend')}</div><SpendCell spent={spentOf(k.id)} cap={k.max_cost} unpriced={unpricedOf(k.id)} className="w-full" /></div>
+                                        <div className="col-span-2 min-w-0"><div className={cap}>{t('col.lastUsed')}</div><LastUsedCell apiKey={k} nowSec={nowSec} /></div>
                                     </div>
                                 </div>
                             );

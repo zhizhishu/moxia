@@ -20,8 +20,10 @@ export function RouteTargetsEditor(props: RouteTargetsEditorProps) {
         confirmCloseOpen, setConfirmCloseOpen, discardRequestEditor, requestModelListId,
     } = editor;
     return (
-        <div className="flex flex-none flex-col gap-3 pr-1 pb-24 sm:min-h-0 sm:flex-1 sm:overflow-y-auto md:pb-4">
-            <div className="flex shrink-0 flex-col gap-2 rounded-2xl border border-border/70 bg-card/70 p-2 sm:flex-row sm:items-center sm:justify-between">
+        // 手机：页面级容器自己滚时已带 --mobile-nav-height 安全底距，这里不再叠 pb-24；
+        // sm+ 本容器才是真正的滚动容器，安全底距落到这里一次（<md 走 --mobile-nav-height，md+ 收回 1rem）。
+        <div className="flex flex-none flex-col gap-3 pr-1 sm:min-h-0 sm:flex-1 sm:overflow-y-auto sm:pb-[calc(var(--mobile-nav-height)+1rem)] md:pb-4">
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-2xl border border-border/70 bg-card/70 p-2">
                 <div className="hidden min-w-0 items-center gap-2 px-1 text-xs text-muted-foreground sm:flex">
                     <GitBranch className="size-4 shrink-0 text-primary" />
                     <span className="min-w-0 truncate">{t('routes.canvasTitle')}</span>
@@ -32,7 +34,10 @@ export function RouteTargetsEditor(props: RouteTargetsEditorProps) {
                         </Badge>
                     ) : null}
                 </div>
-                <div className="flex min-w-0 flex-wrap items-center gap-2 sm:justify-end">
+                <div className="ml-auto flex min-w-0 items-center gap-2">
+                    <Badge variant="outline" className="rounded-full sm:hidden">
+                        {t('routes.targetCount', { count: editableTargets.length })}
+                    </Badge>
                     <Button
                         type="button"
                         className="rounded-xl"

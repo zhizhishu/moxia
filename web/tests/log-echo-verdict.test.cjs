@@ -1,7 +1,7 @@
 // Run from web/: node --test tests/log-echo-verdict.test.cjs
 //
 // 覆盖日志卡片「回显判定」收敛（humanize.describeEchoComparison）、卡片头部的
-// 可读性契约（自然三分区两排 grid / 不做断点式 max-w 挤压 / 回显格箭头阅读序）
+// 可读性契约（四条紧凑语义带 / 不做断点式 max-w 挤压 / 回显对照完整保留）
 // 与交互徽标的键盘激活（Enter/Space 就地开 Popover，不误开整卡）。
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
@@ -264,37 +264,28 @@ const routedLog = (overrides = {}) => sampleLog({
     ...overrides,
 });
 
-test('card header is a natural 3-zone grid, not per-breakpoint max-w squeezing', () => {
+test('card header groups route and identity/evidence into two wrapping semantic bands', () => {
     const { LogCard } = loadCard();
     const grid = renderCardHeader(LogCard, sampleLog());
     assert.notEqual(grid.props['data-log-header'], undefined, 'header root carries data-log-header');
 
     const cls = String(grid.props.className);
-    assert.match(cls, /md:grid-cols-\[auto_minmax\(0,1fr\)_auto\]/, 'desktop keeps status and model on the same row');
+    assert.match(cls, /min-w-0/, 'header can shrink without a separate mobile avatar gutter');
     assert.doesNotMatch(cls, /grid-cols-\[minmax\(0,1fr\)_auto\]/, 'mobile no longer gives the model its own full row');
     assert.doesNotMatch(cls, /grid-rows-\[/, 'no forced equal-height row track rem');
     assert.doesNotMatch(cls, /fit-content/, 'no fit-content squeeze column');
 
-    const cells = collect(grid.props.children, (node) => node.props && node.props['data-log-row'] !== undefined).map((node) => node.props);
-    const has = (row, cell) => cells.some((p) => p['data-log-row'] === row && p['data-log-cell'] === cell);
-    assert.ok(has('1', '1'), 'row1 col1 (status · rescue · endpoint · path)');
-    assert.ok(has('1', '2'), 'row1 col2 (request → channel → sent name)');
-    assert.ok(has('1', '3'), 'row1 col3 (stream · pin)');
-    assert.ok(has('2', '1'), 'row2 col1 (client)');
-    assert.ok(has('2', '2'), 'row2 col2 (echo evidence · audit)');
-    assert.ok(has('2', '3'), 'row2 col3 (details)');
-    assert.equal(cells.length, 6, 'exactly three zones × two rows, no synthetic spacer cells');
-    for (const p of cells) {
-        assert.doesNotMatch(String(p.className), /row-start-/, 'cells follow the production row order instead of manual row placement');
+    const bands = collect(grid, (node) => node.props?.['data-log-band'] !== undefined);
+    assert.deepEqual(bands.map((node) => node.props['data-log-band']), ['1', '2']);
+    for (const band of bands) {
+        assert.match(String(band.props.className), /flex-wrap/);
+        assert.match(String(band.props.className), /min-w-0/);
+        assert.doesNotMatch(String(band.props.className), /flex-col|grid-cols-/);
     }
-
-    for (const p of cells) {
-        assert.match(String(p.className), /\bflex\b/, 'every zone group is a flex row');
-        assert.match(String(p.className), /flex-(wrap|nowrap)/, 'and states its wrapping policy explicitly');
-    }
-    const echoCell = cells.find((p) => p['data-log-row'] === '2' && p['data-log-cell'] === '2');
-    assert.match(String(echoCell.className), /flex-nowrap/, 'echo cell keeps the arrow pinned (outer row never wraps)');
-    assert.doesNotMatch(String(echoCell.className), /flex-wrap/, 'no flex-wrap on the echo cell outer row');
+    assert.ok(findElement(bands[0], (node) => node.props?.value === 'deepseek-v4.1-flash'), 'requested model remains in route band');
+    assert.ok(findElement(bands[0], (node) => node.props?.value === 'cn:deepseek-v4.1-flash'), 'actual model remains in route band');
+    assert.ok(findElement(bands[1], (node) => node.props?.['data-echo-state'] !== undefined), 'echo evidence shares identity band');
+    assert.ok(findElement(bands[1], (node) => node.props?.children === 'stream'), 'stream remains in identity band');
 
     // 重试渠道徽标是一个独立元素（不是把 Fragment 当一个 grid 子节点撑破列）。
     const retry = findElement(grid, (node) => typeof node.type === 'function' && node.type.name === 'RetryBadgeWithPopover');
@@ -316,19 +307,18 @@ test('endpoint / upstream-path badges use a single fixed max-w (no breakpoint la
     }
 });
 
-test('echo evidence cell pins the down arrow and wraps the echo group on an inner row', () => {
+test('echo evidence wraps inline in band two and preserves both comparison names', () => {
     const { LogCard } = loadCard();
     const grid = renderCardHeader(LogCard, mismatchLog());
-    const cell = findElement(grid, (node) => node.props?.['data-log-cell'] === '2' && node.props?.['data-log-row'] === '2');
-    assert.ok(cell, 'row2 col2 evidence cell exists');
-    const children = cell.props.children;
-    assert.equal(children[0]?.type, 'ArrowDown', 'down arrow is the first, fixed child (never follows the echo group)');
-
-    const inner = children[1];
-    assert.ok(inner, 'an inner container holds the echo evidence');
-    assert.match(String(inner.props.className), /flex-wrap/, 'inner container wraps long echo text');
-    assert.match(String(inner.props.className), /\bmin-w-0\b/, 'inner container can shrink inside the pinned row');
-    assert.ok(findElement(inner, (node) => node.props?.children === 'echoMismatch'), 'echo group lives inside the inner container');
+    const band = findElement(grid, (node) => node.props?.['data-log-band'] === '2');
+    assert.ok(band, 'identity/evidence band exists');
+    const inner = findElement(band, (node) => node.props?.['data-echo-state'] !== undefined);
+    assert.match(String(inner.props.className), /flex-wrap/);
+    assert.match(String(inner.props.className), /\bmin-w-0\b/);
+    assert.ok(findElement(inner, (node) => node.props?.value === 'gpt-example'));
+    assert.ok(findElement(inner, (node) => node.props?.value === 'claude-example'));
+    assert.ok(findElement(inner, (node) => node.type === 'ArrowRight'), 'source → echo reading order retained');
+    assert.ok(findElement(inner, (node) => node.props?.children === 'echoMismatch'));
 });
 
 test('row without any passive data shows no passive chip (old rows / passive off stay quiet)', () => {
@@ -338,8 +328,8 @@ test('row without any passive data shows no passive chip (old rows / passive off
         channel_name: '', upstream_response_model: '', upstream_model_mismatch: undefined,
         upstream_mismatch_code: '', model_family_verdict: '',
     }));
-    const cell = findElement(grid, (node) => node.props?.['data-log-cell'] === '2' && node.props?.['data-log-row'] === '2');
-    assert.ok(cell, 'row2 col2 cell still exists as a layout slot');
+    const cell = findElement(grid, (node) => node.props?.['data-log-band'] === '2');
+    assert.ok(cell, 'identity/evidence band still exists');
     for (const key of ['passiveBadgeMissing', 'passiveVerdictClean', 'passiveVerdictSuspicious']) {
         assert.equal(findElement(grid, (node) => node.props?.children === key), undefined, `nil passive -> no ${key} chip`);
     }
@@ -432,7 +422,7 @@ test('client badge shows fully: no ellipsis, wraps long words, badge overflow un
     assert.doesNotMatch(cls, /truncate/, 'never degrades to ellipsis');
 });
 
-test('card model names truncate so the header stays two rows', () => {
+test('card model names use compact disclosures without changing raw names', () => {
     const { LogCard } = loadCard();
     const grid = renderCardHeader(LogCard, sampleLog());
     const modelTexts = collect(grid.props.children, (node) => node.props && node.props.mode === 'truncate');
@@ -442,7 +432,7 @@ test('card model names truncate so the header stays two rows', () => {
 test('summary band no longer forces both rows onto one line', () => {
     const { LogCard } = loadCard();
     const tree = LogCard.type({ log: sampleLog({ id: 3 }) });
-    const rows = collect(tree, (node) => node.props && (node.props['data-log-row'] === '3' || node.props['data-log-row'] === '4')).map((node) => node.props);
+    const rows = collect(tree, (node) => node.props && (node.props['data-log-band'] === '3' || node.props['data-log-band'] === '4')).map((node) => node.props);
     assert.equal(rows.length, 2, 'both summary rows present');
     for (const p of rows) {
         assert.match(String(p.className), /flex-wrap/, 'summary rows wrap instead of clipping');
@@ -498,10 +488,10 @@ test('interactive badges activate on Enter/Space in place, and ignore other keys
     }
 });
 
-test('summary band exposes data-log-row 3 and 4', () => {
+test('summary exposes metadata and performance/cost bands 3 and 4', () => {
     const { LogCard } = loadCard();
     const tree = LogCard.type({ log: sampleLog({ id: 2, channel_name: 'c', upstream_response_model: '', upstream_model_mismatch: undefined, model_family_verdict: '', attempts: [] }) });
-    const rows = collect(tree, (node) => node.props && (node.props['data-log-row'] === '3' || node.props['data-log-row'] === '4')).map((node) => node.props['data-log-row']);
+    const rows = collect(tree, (node) => node.props && (node.props['data-log-band'] === '3' || node.props['data-log-band'] === '4')).map((node) => node.props['data-log-band']);
     assert.ok(rows.includes('3'), 'summary row 3 present');
     assert.ok(rows.includes('4'), 'summary row 4 present');
 });

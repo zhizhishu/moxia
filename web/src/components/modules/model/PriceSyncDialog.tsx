@@ -275,15 +275,17 @@ export function PriceSyncDialog({
                     </div>
                 ) : (
                     <>
-                        <div className="flex flex-wrap items-center justify-between gap-3 px-4 pt-4 sm:px-6">
-                            <div className="inline-flex max-w-full gap-1 overflow-x-auto rounded-2xl bg-muted/50 p-1">
+                        <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-3 sm:px-6 sm:pt-4">
+                            {/* Tab 条：min-w-0 + 自身只能横向滚，不再把搜索框/标题挤到换行而吃屏高。 */}
+                            <div className="inline-flex min-w-0 max-w-full shrink items-center gap-1 overflow-x-auto rounded-2xl bg-muted/50 p-1">
                                 {TABS.map((key) => (
                                     <button
                                         key={key}
                                         type="button"
+                                        data-compact="true"
                                         onClick={() => setTab(key)}
                                         className={cn(
-                                            'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-1.5 text-sm text-muted-foreground transition-colors',
+                                            'inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl px-2 py-1 text-sm text-muted-foreground transition-colors',
                                             tab === key && 'bg-background text-foreground shadow-sm',
                                             key === 'same' && 'max-sm:hidden',
                                         )}
@@ -299,7 +301,7 @@ export function PriceSyncDialog({
                                     </button>
                                 ))}
                             </div>
-                            <div className="relative w-56 max-sm:hidden">
+                            <div className="relative w-52 shrink-0 max-sm:hidden">
                                 <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
                                 <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder={t('search')} className="h-9 rounded-xl pl-9" />
                             </div>
@@ -315,12 +317,12 @@ export function PriceSyncDialog({
                                         <table className="w-full table-fixed">
                                             <thead className="bg-muted/40">
                                                 <tr>
-                                                    <th className="w-10 px-3 py-2.5 text-left">
+                                                    <th className="w-10 px-3 py-2 text-left">
                                                         <CheckBox state={pageState} onClick={togglePage} disabled={selectable.length === 0} label={t('selectAll')} />
                                                     </th>
-                                                    <th className="w-[34%] px-3 py-2.5 text-left text-xs font-medium text-muted-foreground">{t('colModel')}</th>
+                                                    <th className="w-[34%] px-3 py-2 text-left text-xs font-medium text-muted-foreground">{t('colModel')}</th>
                                                     {PRICE_FIELDS.map((f) => (
-                                                        <th key={f} className="px-3 py-2.5 text-left text-xs font-medium text-muted-foreground">{t(FIELD_LABEL[f])}</th>
+                                                        <th key={f} className="px-3 py-2 text-left text-xs font-medium text-muted-foreground">{t(FIELD_LABEL[f])}</th>
                                                     ))}
                                                 </tr>
                                             </thead>
@@ -329,7 +331,7 @@ export function PriceSyncDialog({
                                                     const dim = it.kind === 'manual' || it.big;
                                                     return (
                                                         <tr key={it.name} className={cn('border-t border-border/60', dim && 'bg-muted/25')}>
-                                                            <td className="px-3 py-2.5 align-middle">
+                                                            <td className="px-3 py-2 align-middle">
                                                                 <CheckBox
                                                                     state={selected.has(it.name) ? 'on' : 'off'}
                                                                     onClick={() => toggle(it.name)}
@@ -337,14 +339,14 @@ export function PriceSyncDialog({
                                                                     label={it.name}
                                                                 />
                                                             </td>
-                                                            <td className="px-3 py-2.5 align-middle text-sm">
-                                                                <div className="flex min-w-0 items-center gap-2.5">
+                                                            <td className="px-3 py-2 align-middle text-sm">
+                                                                <div className="flex min-w-0 items-center gap-2">
                                                                     <ModelLogo name={it.name} size={28} />
                                                                     <ItemBadges item={it} />
                                                                 </div>
                                                             </td>
                                                             {PRICE_FIELDS.map((f) => (
-                                                                <td key={f} className="px-3 py-2.5 align-middle text-sm">
+                                                                <td key={f} className="px-3 py-2 align-middle text-sm">
                                                                     <PriceDelta item={it} field={f} />
                                                                 </td>
                                                             ))}
@@ -360,9 +362,9 @@ export function PriceSyncDialog({
                                         {visible.map((it) => (
                                             <div
                                                 key={it.name}
-                                                className={cn('rounded-2xl border border-border p-4', (it.kind === 'manual' || it.big) && 'bg-muted/25')}
+                                                className={cn('rounded-2xl border border-border p-3', (it.kind === 'manual' || it.big) && 'bg-muted/25')}
                                             >
-                                                <div className="flex min-w-0 items-start gap-2.5">
+                                                <div className="flex min-w-0 items-start gap-2">
                                                     <div className="pt-1.5">
                                                         <CheckBox
                                                             state={selected.has(it.name) ? 'on' : 'off'}
@@ -374,7 +376,7 @@ export function PriceSyncDialog({
                                                     <ModelLogo name={it.name} size={28} />
                                                     <div className="min-w-0 flex-1 pt-0.5 text-[15px]"><ItemBadges item={it} /></div>
                                                 </div>
-                                                <div className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
+                                                <div className="mt-2 grid grid-cols-4 gap-x-3 gap-y-2 text-sm [&>*]:col-span-2 [&>*]:min-w-0">
                                                     {PRICE_FIELDS.map((f) => (
                                                         <div key={f} className="flex min-w-0 items-center justify-between gap-2">
                                                             <span className="text-muted-foreground">{t(FIELD_LABEL[f])}</span>

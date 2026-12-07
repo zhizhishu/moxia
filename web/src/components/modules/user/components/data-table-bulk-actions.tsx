@@ -9,7 +9,7 @@ import type { AccessPlan } from '@/api/endpoints/access-plan';
 import { computeBalancePreview } from '../lib/balance-preview';
 import { ConfirmDialog } from './confirm-dialog';
 import { PlanPicker } from './plan-picker';
-import { Checkbox, btn, btnDanger, label } from './ui-bits';
+import { Checkbox, btn, btnDanger, input, label } from './ui-bits';
 
 // 勾选后的批量条（new-api 只有空壳，这里补上）：启用 / 停用 / 加余额 / 改方案 / 删除。
 // 全部走 POST /user/batch：后端逐个执行，单人的规矩照样生效（最后一个管理员、不能停用自己、有 Key 不能删），
@@ -73,12 +73,12 @@ export function DataTableBulkActions({ selected, users, plans, onClear }: {
                 <div className="space-y-3">
                     <div>
                         <div className={label}>{t('amount')}</div>
-                        <input autoFocus inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" className="flex h-9 w-full rounded-xl border border-input bg-background px-3 text-base outline-none focus:border-ring sm:text-sm" />
+                        <input autoFocus inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" className={input} />
                         {amount !== '' && !amountPreview.ok && <div className="mt-1 text-xs text-destructive">{t('amountInvalid')}</div>}
                     </div>
                     <div>
                         <div className={label}>{t('reason')}</div>
-                        <input value={reason} maxLength={255} onChange={(e) => setReason(e.target.value)} placeholder={t('reasonPlaceholder')} className="flex h-9 w-full rounded-xl border border-input bg-background px-3 text-base outline-none focus:border-ring sm:text-sm" />
+                        <input value={reason} maxLength={255} onChange={(e) => setReason(e.target.value)} placeholder={t('reasonPlaceholder')} className={input} />
                     </div>
                 </div>
             </ConfirmDialog>

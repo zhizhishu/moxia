@@ -13,13 +13,13 @@ export function Card({ title, desc, actions, footer, children }: {
     return (
         <section className="rounded-3xl border border-border bg-card">
             <div className="flex flex-wrap items-center gap-2 border-b border-border/60 px-4 py-3 sm:px-5">
-                <h3 className="text-sm font-semibold">{title}</h3>
-                {desc ? <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{desc}</span> : <span className="min-w-0 flex-1" />}
+                <h3 className="shrink-0 text-sm font-semibold leading-5">{title}</h3>
+                {desc ? <span className="min-w-0 flex-1 truncate text-xs leading-5 text-muted-foreground">{desc}</span> : <span className="min-w-0 flex-1" />}
                 {actions}
             </div>
             {children}
             {footer ? (
-                <div className="flex flex-wrap items-center gap-2 border-t border-border/60 px-4 py-2.5 text-xs text-muted-foreground sm:px-5">{footer}</div>
+                <div className="flex flex-wrap items-center gap-2 border-t border-border/60 px-4 py-2 text-xs leading-5 text-muted-foreground sm:px-5">{footer}</div>
             ) : null}
         </section>
     );
@@ -28,8 +28,9 @@ export function Card({ title, desc, actions, footer, children }: {
 export function Field({ label, tip, hint, children }: { label: string; tip?: string; hint?: string; children: ReactNode }) {
     return (
         <div className="min-w-0">
-            <div className="mb-1.5 flex items-center gap-1 text-xs font-medium text-muted-foreground">
-                {label}
+            {/* 标签行固定 20px 行盒：带/不带 HelpTip 的字段高度一致，同一行里的输入框基线对齐。 */}
+            <div className="mb-1.5 flex h-5 min-w-0 items-center gap-1 text-xs font-medium leading-5 text-muted-foreground">
+                <span className="min-w-0 truncate" title={label}>{label}</span>
                 {tip ? <HelpTip content={tip} /> : null}
             </div>
             {children}

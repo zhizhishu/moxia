@@ -213,12 +213,15 @@ export function VirtualizedGrid<T>({
                     {/*
                       Mobile bottom nav is position:fixed and does not reserve flow space.
                       Padding must live *inside* this scrollport so the last rows can scroll
-                      clear of the pill nav + home-indicator safe area. Outer PageWrapper
+                      clear of the dock + home-indicator safe area. Outer PageWrapper
                       padding is clipped by overflow-hidden and never helps the scroller.
+                      Height comes from --mobile-nav-height (3.5rem + safe-area) so the dock
+                      and this spacer can never drift apart; the spacer is the *only* mobile
+                      clearance here — do not add page padding on top of it.
                     */}
                     <div
                         aria-hidden
-                        className="pointer-events-none h-[calc(5.75rem+env(safe-area-inset-bottom,0px))] shrink-0 md:h-4"
+                        className="pointer-events-none h-[calc(var(--mobile-nav-height)+1rem)] shrink-0 md:h-4"
                     />
                 </div>
             </div>
@@ -292,10 +295,10 @@ export function VirtualizedGrid<T>({
                         })}
                     </div>
                 )}
-                {/* Same mobile-nav clearance as the non-virtual path (see comment there). */}
+                {/* Same mobile-dock clearance as the non-virtual path (see comment there). */}
                 <div
                     aria-hidden
-                    className="pointer-events-none h-[calc(5.75rem+env(safe-area-inset-bottom,0px))] shrink-0 md:h-4"
+                    className="pointer-events-none h-[calc(var(--mobile-nav-height)+1rem)] shrink-0 md:h-4"
                 />
             </div>
         </div>

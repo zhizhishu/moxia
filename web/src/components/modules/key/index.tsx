@@ -120,7 +120,7 @@ export function Key() {
     const summary = t('page.pager', { total: paged.total, size: PAGE_SIZE });
 
     return (
-        <div className="h-full min-h-0 space-y-4 overflow-y-auto overscroll-contain rounded-t-3xl pb-24 md:pb-4">
+        <div className="h-full min-h-0 space-y-4 overflow-y-auto overscroll-contain rounded-t-3xl pb-[calc(var(--mobile-nav-height)+1rem)] md:pb-4">
             {/* 管理员多一个「访客」页签：临时发给客人的 Key，和普通 Key 分开管。普通用户看不到。 */}
             {isAdmin && (
                 <div className="px-1" data-key-sections>
@@ -243,7 +243,7 @@ function UserStrip({ onGuide, onRedeem }: { onGuide: () => void; onRedeem: () =>
             <div className="flex min-w-0 items-center gap-1.5">
                 <span className="shrink-0 text-muted-foreground">{t('endpoint')}</span>
                 <code className="min-w-0 truncate font-mono text-[13px]">{baseUrl}</code>
-                <CopyIconButton text={baseUrl} className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground" copyIconClassName="size-3.5" checkIconClassName="size-3.5" />
+                <CopyIconButton data-compact="true" text={baseUrl} className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground max-sm:min-h-0 max-sm:min-w-0" copyIconClassName="size-3.5" checkIconClassName="size-3.5" />
                 <button type="button" onClick={onGuide} className="inline-flex shrink-0 items-center gap-1 text-primary hover:underline"><BookOpen className="size-4" />{t('guide')}</button>
             </div>
             {user && (
