@@ -23,7 +23,6 @@ import { cn } from '@/lib/utils';
 const input = 'min-h-11 w-full min-w-0 rounded-xl border border-input bg-background px-3 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring';
 const area = 'min-h-28 w-full min-w-0 resize-y rounded-xl border border-input bg-background p-3 text-sm leading-6 text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring';
 const card = 'rounded-3xl border border-border bg-card p-4 shadow-sm sm:p-5';
-
 const runStatus: Record<RedTeamV2Run['status'], string> = {
     queued: '排队中', running: '执行中', completed: '已完成',
     cancelled: '已取消', timeout: '超时', transport_error: '请求异常',
@@ -43,7 +42,11 @@ const cloneSpec = (item: RedTeamV2CaseSpec): RedTeamV2CaseSpec => ({
 });
 const messageOf = (error: unknown) =>
     (error as { message?: string } | null)?.message ?? '操作失败，请检查授权和服务端日志';
-
+const secureRandomKey = (): string => {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID().replaceAll('-', '');
+    if (typeof crypto === 'undefined' || typeof crypto.getRandomValues !== 'function') throw new Error('当前环境不提供安全随机数（crypto），无法生成幂等键；未提交评估');
+    return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
+};
 type Panel = 'cases' | 'run' | 'results';
 
 export function RedTeamV2({ enabled, dirtyConfig, onToggleEnabled, toggling }: {
@@ -65,8 +68,7 @@ export function RedTeamV2({ enabled, dirtyConfig, onToggleEnabled, toggling }: {
     const cases = casesQuery.data ?? [];
     const [panel, setPanel] = useState<Panel>('cases');
     const [search, setSearch] = useState('');
-    // '' means awaiting the first fetch; null means an intentional NEW draft.
-    // Keeping these distinct prevents the auto-select effect from erasing a new case.
+    // '' = awaiting the first fetch; null = intentional NEW draft (the auto-select effect must not erase it).
     const [selectedID, setSelectedID] = useState<string | null>('');
     const [historyRevision, setHistoryRevision] = useState(0);
     const [draft, setDraft] = useState<RedTeamV2CaseSpec>(() => blankV2CaseSpec('case_manual'));
@@ -197,9 +199,9 @@ export function RedTeamV2({ enabled, dirtyConfig, onToggleEnabled, toggling }: {
     };
     const startRun = async () => {
         if (!enabled || dirtyConfig || !savedMatch || !selected || !channel || !modelName || !costConfirmed) return;
-        const key = idempotencyKey || crypto.randomUUID().replaceAll('-', '');
-        setIdempotencyKey(key);
         try {
+            const key = idempotencyKey || secureRandomKey();
+            setIdempotencyKey(key);
             const result = await start.mutateAsync({
                 case_id: selected.spec.id,
                 revision: selected.revision,
@@ -210,9 +212,7 @@ export function RedTeamV2({ enabled, dirtyConfig, onToggleEnabled, toggling }: {
             });
             setSelectedRunID(result.id);
             setPanel('results');
-            // A confirmed round-trip consumes this click's idempotency key.
-            // Keep it only on unknown network errors, when a retry must not
-            // accidentally create another billable attempt.
+            // On success the key is consumed: keep it only for unknown network errors that must not bill twice on retry.
             setIdempotencyKey('');
             setCostConfirmed(false);
             toast.success('评估已登记；执行结果在任务记录中更新');

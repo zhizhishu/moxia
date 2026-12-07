@@ -19,6 +19,8 @@ const fields = [
     ['weekly_cost', 'weekly_requests', 'week'],
     ['monthly_cost', 'monthly_requests', 'month'],
 ] as const;
+// 只渲染后端认识的三个周期；未知 / 缺失周期的窗口直接丢弃，不猜单位。
+const PERIODS = ['five_hour', 'week', 'month'] as const;
 type NumericField = typeof fields[number][0 | 1];
 
 function blankPolicy(userID: number): UserLimitPolicy {
@@ -36,6 +38,25 @@ function numericDraft(policy: UserLimitPolicy): Record<NumericField, string> {
         monthly_cost: String(policy.monthly_cost), five_hour_requests: String(policy.five_hour_requests),
         weekly_requests: String(policy.weekly_requests), monthly_requests: String(policy.monthly_requests),
     };
+}
+
+const isNum = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
+// formatUSD 会把非有限值写成 $0.00；这里宁可显示“—”，也不拿 0 冒充账单。
+const usd = (value: unknown): string => (isNum(value) ? formatUSD(value) : '—');
+// 时区和时间戳都可能被后端或手改数据弄坏：无效时区退回 UTC，无效时间戳给“—”，绝不把页面抛挂。
+function stamp(locale: string, timeZone: string, unix: unknown): string {
+    if (!isNum(unix)) return '—';
+    const date = new Date(unix * 1000);
+    if (Number.isNaN(date.valueOf())) return '—';
+    const format = (zone: string) => new Intl.DateTimeFormat(locale, {
+        dateStyle: 'medium', timeStyle: 'short', timeZone: zone,
+    }).format(date);
+    try {
+        return format(timeZone);
+    } catch {
+        // 无效时区（含空串）退回 UTC；连 UTC 都构造不出来时返回 “—”，绝不上抛。
+        try { return format('UTC'); } catch { return '—'; }
+    }
 }
 
 // Admission-threshold wording, not a billing cap. Rendered for both the ordinary
@@ -71,9 +92,9 @@ function LimitsUsage({ data }: { data: UserLimitStatus }) {
     const locale = useLocale();
     const policy = data.policy;
     if (!policy) return <p className="text-sm text-muted-foreground">{t('notConfigured')}</p>;
-    const date = (unix: number) => new Intl.DateTimeFormat(locale, {
-        dateStyle: 'medium', timeStyle: 'short', timeZone: policy.timezone,
-    }).format(new Date(unix * 1000));
+    // windows 可能是 null / 非数组 / 夹着脏条目或未知周期：只渲染三个已知周期的真对象行。
+    const windows = Array.isArray(data.windows) ? data.windows.filter((item) => item !== null && typeof item === 'object' && PERIODS.includes(item.period)) : [];
+    const date = (unix: unknown) => stamp(locale, policy.timezone, unix);
     return (
         <section className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
@@ -81,7 +102,7 @@ function LimitsUsage({ data }: { data: UserLimitStatus }) {
                 <span className="break-all text-xs text-muted-foreground">{policy.timezone}</span>
             </div>
             {!policy.enabled && <p className="rounded-xl bg-muted p-3 text-xs leading-relaxed">{t('disabledNote')}</p>}
-            {data.windows.map((window) => (
+            {windows.map((window) => (
                 <div key={window.period} className="space-y-2 rounded-2xl border border-border/70 bg-muted/20 p-4">
                     <div className="flex flex-wrap items-baseline justify-between gap-2">
                         <h4 className="text-sm font-semibold">{t(window.period)}</h4>
@@ -90,13 +111,13 @@ function LimitsUsage({ data }: { data: UserLimitStatus }) {
                     <div className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
                         <div>
                             <div className="text-xs text-muted-foreground">{t('costUsage')}</div>
-                            <div className="break-words font-medium">{formatUSD(window.cost_used + window.cost_reserved)} / {window.cost_limit > 0 ? formatUSD(window.cost_limit) : t('unlimited')}</div>
-                            <div className="text-xs text-muted-foreground">{t('reserved', { amount: formatUSD(window.cost_reserved) })}</div>
+                            <div className="break-words font-medium">{usd(window.cost_used + window.cost_reserved)} / {isNum(window.cost_limit) && window.cost_limit > 0 ? usd(window.cost_limit) : t('unlimited')}</div>
+                            <div className="text-xs text-muted-foreground">{t('reserved', { amount: usd(window.cost_reserved) })}</div>
                         </div>
                         <div>
                             <div className="text-xs text-muted-foreground">{t('accepted')}</div>
-                            <div className="font-medium">{window.accepted} / {window.request_limit > 0 ? window.request_limit : t('unlimited')}</div>
-                            <div className="text-xs text-muted-foreground">{t('failedAccepted', { count: window.failed_accepted })}</div>
+                            <div className="font-medium">{isNum(window.accepted) ? window.accepted : '—'} / {isNum(window.request_limit) && window.request_limit > 0 ? window.request_limit : t('unlimited')}</div>
+                            <div className="text-xs text-muted-foreground">{t('failedAccepted', { count: isNum(window.failed_accepted) ? window.failed_accepted : '—' })}</div>
                         </div>
                     </div>
                 </div>
@@ -147,7 +168,7 @@ function LimitsEditor({ userID, initial, data }: { userID: number; initial: User
                 <p className="text-xs leading-relaxed text-muted-foreground">{t('preserveNote')}</p>
                 <label className="block">
                     <div className={label}>{t('timezone')}</div>
-                    <input className={input} value={draft.timezone} placeholder={t('timezoneDefault')} disabled={save.isPending || data.windows.some((window) => window.accepted > 0)} onChange={(event) => setDraft((value) => ({ ...value, timezone: event.target.value }))} />
+                    <input className={input} value={draft.timezone} placeholder={t('timezoneDefault')} disabled={save.isPending || (Array.isArray(data.windows) && data.windows.some((window) => (window?.accepted ?? 0) > 0))} onChange={(event) => setDraft((value) => ({ ...value, timezone: event.target.value }))} />
                 </label>
                 {fields.map(([cost, count, period]) => (
                     <div key={period} className="space-y-2">

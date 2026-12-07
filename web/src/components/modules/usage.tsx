@@ -17,28 +17,45 @@ import { CostBar, OTHERS_COLOR, Panel, Segmented, SLICE_COLORS } from '@/compone
 const card = 'min-w-0 rounded-3xl border border-card-border bg-card text-card-foreground custom-shadow';
 const numberFormat = new Intl.NumberFormat('en', { maximumFractionDigits: 2 });
 const compactFormat = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 2 });
-const number = (v: number) => (v >= 100000 ? compactFormat : numberFormat).format(v);
-const money = (v: number, digits = 4) => `$${v.toFixed(digits)}`;
+// 后端字段缺失 / null / NaN / 数字字符串时不能写 0 或 "NaN"：格式化入口统一显式 “—”。
+const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+const number = (v: unknown) => (finite(v) ? (v >= 100000 ? compactFormat : numberFormat).format(v) : '—');
+const money = (v: unknown, digits = 4) => (finite(v) ? `$${v.toFixed(digits)}` : '—');
+// 两个计数都得是真数字才求和：null + null 不能变成 0 笔请求。
+const requestCount = (success: unknown, failed: unknown) => (finite(success) && finite(failed) ? number(success + failed) : '—');
+const textOf = (v: unknown) => (typeof v === 'string' && v.trim() ? v : '—');
 export function usageCacheRate(u: LogUsage): string {
     const base = cacheRateBase(fromLog(u));
-    return base > 0 ? `${(u.cache_hit_token / base * 100).toFixed(1)}%` : '—';
+    return finite(u.cache_hit_token) && Number.isFinite(base) && base > 0 ? `${(u.cache_hit_token / base * 100).toFixed(1)}%` : '—';
 }
 
 /** Rank across the whole range so series and colors stay consistent from day to day. */
 export function usageCostChart(daily: UsageReport['daily']) {
+    const days = Array.isArray(daily) ? daily.filter((day) => day !== null && typeof day === 'object') : [];
     const totals = new Map<string, number>();
-    for (const day of daily) {
-        for (const [model, cost] of Object.entries(day.models)) totals.set(model, (totals.get(model) ?? 0) + cost);
+    for (const day of days) {
+        // 成本不是真数字的条目直接不参榜：宁可少一个模型，也不给它记 0 美元。
+        for (const [model, cost] of Object.entries(day.models ?? {})) {
+            if (finite(cost)) totals.set(model, (totals.get(model) ?? 0) + cost);
+        }
     }
     const ranked = [...totals.keys()].sort((a, b) => totals.get(b)! - totals.get(a)! || (a < b ? -1 : a > b ? 1 : 0));
     const top = ranked.slice(0, 5);
     const indices = new Map(top.map((model, i) => [model, `m${i}`]));
     const series: { key: string; model: string | null; color: string }[] = top.map((model, i) => ({ key: `m${i}`, model, color: SLICE_COLORS[i] }));
     if (ranked.length > top.length) series.push({ key: 'rest', model: null, color: OTHERS_COLOR });
-    const chart = daily.map(day => {
-        const values: Record<string, number> = Object.fromEntries(series.map(s => [s.key, 0]));
-        for (const [model, cost] of Object.entries(day.models)) values[indices.get(model) ?? 'rest'] += cost;
-        return { date: day.date.slice(5), ...values };
+    const chart = days.map(day => {
+        const values: Record<string, number | null> = Object.fromEntries(series.map(s => [s.key, 0]));
+        const invalid = new Set<string>();
+        for (const [model, cost] of Object.entries(day.models ?? {})) {
+            const key = indices.get(model) ?? 'rest';
+            if (!(key in values)) continue;
+            // 本日缺这个模型 = 真实 0；本日自己那条成本不合法 = null（未结算，不是 0 美元）。
+            if (finite(cost)) values[key] = (values[key] ?? 0) + cost;
+            else invalid.add(key);
+        }
+        invalid.forEach((key) => { values[key] = null; });
+        return { date: typeof day.date === 'string' ? day.date.slice(5) : '—', ...values };
     });
     return { series, chart };
 }
@@ -50,11 +67,14 @@ function Filter({ label, value, options, onChange, className = '' }: { label: st
     </Select>;
 }
 
-function UsageCells({ usage: u, total }: { usage: LogUsage; total: number }) {
-    const share = total > 0 ? u.total_cost / total : 0;
+function UsageCells({ usage, total }: { usage?: LogUsage | null; total: unknown }) {
+    // 行数据可能缺 usage：整列显示 “—”，不要因为一行脏数据把表格抛崩。
+    const u = usage ?? ({} as LogUsage);
+    // 占比需要分母和分子都是真数字：任何一边不合法就是 “—”，不能写成 0.0%。
+    const share = finite(total) && total > 0 && finite(u.total_cost) ? u.total_cost / total : null;
     return <>
-        {[number(u.request_success + u.request_failed), number(u.input_token), number(u.output_token), number(u.cache_hit_token), number(u.cache_write_token), usageCacheRate(u), money(u.total_cost)].map((value, i) => <TableCell key={i} className="text-right tabular-nums">{value}</TableCell>)}
-        <TableCell className="w-24 text-right tabular-nums">{total > 0 ? `${(share * 100).toFixed(1)}%` : '—'}<CostBar ratio={share} /></TableCell>
+        {[requestCount(u.request_success, u.request_failed), number(u.input_token), number(u.output_token), number(u.cache_hit_token), number(u.cache_write_token), usageCacheRate(u), money(u.total_cost)].map((value, i) => <TableCell key={i} className="text-right tabular-nums">{value}</TableCell>)}
+        <TableCell className="w-24 text-right tabular-nums">{share === null ? '—' : `${(share * 100).toFixed(1)}%`}<CostBar ratio={share ?? 0} /></TableCell>
     </>;
 }
 
@@ -74,6 +94,9 @@ function UsagePage({ admin }: { admin: boolean }) {
     const [exportError, setExportError] = useState(false);
     const report = useUsageReport(query);
     const data = report.data;
+    // summary / rows 都可能是半截响应：缺失时显式 “—”，不写 0 冒充账单。
+    const summary = data?.summary;
+    const rows = Array.isArray(data?.rows) ? data.rows.filter((row) => row !== null && typeof row === 'object') : [];
     const model = modelDraft.trim();
     const editing = model !== (query.model ?? '');
     useEffect(() => {
@@ -131,14 +154,14 @@ function UsagePage({ admin }: { admin: boolean }) {
         {data && !incomplete && <div aria-busy={updating} className={`space-y-4 transition-opacity ${updating ? 'opacity-60' : ''}`}>
             {truncated && <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm font-medium text-amber-800 dark:text-amber-300">{t('retainedFrom', { date: data.oldest_log_date! })}</p>}
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-6">{[
-                ['requests', number(data.summary.request_success + data.summary.request_failed), t('successFailedCount', { success: number(data.summary.request_success), failed: number(data.summary.request_failed) })],
-                ['input', number(data.summary.input_token), t('tokens')], ['output', number(data.summary.output_token), t('tokens')],
-                ['cacheHit', number(data.summary.cache_hit_token), t('tokens')], ['hitRate', usageCacheRate(data.summary), t('cacheNote')], ['cost', money(data.summary.total_cost, 2), 'USD'],
+                ['requests', requestCount(summary?.request_success, summary?.request_failed), t('successFailedCount', { success: number(summary?.request_success), failed: number(summary?.request_failed) })],
+                ['input', number(summary?.input_token), t('tokens')], ['output', number(summary?.output_token), t('tokens')],
+                ['cacheHit', number(summary?.cache_hit_token), t('tokens')], ['hitRate', summary ? usageCacheRate(summary) : '—', t('cacheNote')], ['cost', money(summary?.total_cost, 2), 'USD'],
             ].map(([label, value, sub]) => <div key={label} className={`${card} p-4`}><p className="text-xs text-muted-foreground">{t(label)}</p><p className="my-2 text-2xl font-semibold tabular-nums">{value}</p><p className="text-xs text-muted-foreground">{sub}</p></div>)}</div>
             <Panel title={t('dailyCost')} right={<span className="text-xs text-muted-foreground">{data.start} — {data.end} · USD</span>}>
                 <div className="h-44"><ResponsiveContainer width="100%" height="100%"><BarChart data={chart} maxBarSize={22}>
                     <CartesianGrid vertical={false} stroke="var(--border)" /><XAxis dataKey="date" axisLine={false} tickLine={false} tick={{ fontSize: 11 }} />
-                    <YAxis axisLine={false} tickLine={false} tick={{ fontSize: 11 }} tickFormatter={v => `$${v}`} /><Tooltip formatter={v => money(Number(v))} />
+                    <YAxis axisLine={false} tickLine={false} tick={{ fontSize: 11 }} tickFormatter={v => money(v)} /><Tooltip formatter={v => money(v)} />
                     {series.map(s => <Bar key={s.key} dataKey={s.key} name={s.model ?? t('others')} stackId="cost" fill={s.color} isAnimationActive={false} />)}
                 </BarChart></ResponsiveContainer></div>
                 <div className="mt-2 flex flex-wrap justify-center gap-x-5 gap-y-1 text-xs text-muted-foreground">{series.map(s => <span key={s.key}><span style={{ color: s.color }}>●</span> {s.model ?? t('others')}</span>)}</div>
@@ -147,17 +170,19 @@ function UsagePage({ admin }: { admin: boolean }) {
                 <div className="relative">
                     {/* 手机上 9 列可横向滑动：表头上方给左右箭头提示（桌面 sm+ 原样）。 */}
                     <div aria-hidden="true" className="flex justify-end border-b border-border/50 px-3 py-1 text-muted-foreground/70 sm:hidden"><ArrowLeftRight className="size-4" /></div>
-                    <Table className="min-w-[44rem] sm:min-w-full"><TableHeader><TableRow>{headers.map(h => <TableHead key={h} className={h === 'name' ? 'text-left' : 'text-right'}>{t(h)}</TableHead>)}</TableRow></TableHeader><TableBody>{data.rows.map((row, index) => {
-                        const expandable = data.group !== 'model' && row.models.length > 0;
-                        const open = expandable && (expanded[row.id] ?? (data.rows.length <= 2 && index === 0));
-                        const name = !row.name?.trim() || ((data.group === 'user' || data.group === 'apikey') && row.id === '0') ? t('unknownGroup') : row.name;
+                    <Table className="min-w-[44rem] sm:min-w-full"><TableHeader><TableRow>{headers.map(h => <TableHead key={h} className={h === 'name' ? 'text-left' : 'text-right'}>{t(h)}</TableHead>)}</TableRow></TableHeader><TableBody>{rows.map((row, index) => {
+                        const models = Array.isArray(row.models) ? row.models.filter((item) => item !== null && typeof item === 'object') : [];
+                        const expandable = data.group !== 'model' && models.length > 0;
+                        const open = expandable && (expanded[row.id] ?? (rows.length <= 2 && index === 0));
+                        // name 可能是 null / 数字 / 手改字符串：不是非空字符串就不拿它去 trim 或渲染。
+                        const name = typeof row.name !== 'string' || !row.name.trim() || ((data.group === 'user' || data.group === 'apikey') && row.id === '0') ? t('unknownGroup') : row.name;
                         return <Fragment key={row.id}><TableRow><TableCell>{expandable ? <button type="button" disabled={updating} aria-expanded={open} className="flex items-center gap-2 font-medium" onClick={() => setExpanded(curr => ({ ...curr, [row.id]: !open }))}>{open ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}{name}</button> : <span className="font-medium">{name}</span>}</TableCell>
-                            <UsageCells usage={row.usage} total={data.summary.total_cost} /></TableRow>
-                            {open && row.models.map(m => <TableRow key={m.id} className="bg-muted/30 text-xs text-muted-foreground"><TableCell className="pl-8">↳ {m.name}</TableCell><UsageCells usage={m.usage} total={data.summary.total_cost} /></TableRow>)}
+                            <UsageCells usage={row.usage} total={summary?.total_cost} /></TableRow>
+                            {open && models.map(m => <TableRow key={m.id} className="bg-muted/30 text-xs text-muted-foreground"><TableCell className="pl-8">↳ {textOf(m.name)}</TableCell><UsageCells usage={m.usage} total={summary?.total_cost} /></TableRow>)}
                         </Fragment>;
                     })}</TableBody></Table>
                 </div>
-                {data.rows.length === 0 && <p className="p-10 text-center text-sm text-muted-foreground">{t('emptyUsage')}</p>}
+                {rows.length === 0 && <p className="p-10 text-center text-sm text-muted-foreground">{t('emptyUsage')}</p>}
             </section>
         </div>}
         <p className="text-xs text-muted-foreground">{t('snapshot')}</p>

@@ -2,6 +2,7 @@
 
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
+import { createSafeStorage } from '@/lib/safe-storage';
 
 export type RankSortMode = 'cost' | 'count' | 'tokens';
 export type ChartMetricType = 'cost' | 'count' | 'tokens' | 'cache';
@@ -16,6 +17,8 @@ interface HomeViewState {
     setChartPeriod: (value: ChartPeriod) => void;
 }
 
+type PersistedHomeView = Pick<HomeViewState, 'rankSortMode' | 'chartMetricType' | 'chartPeriod'>;
+
 export const useHomeViewStore = create<HomeViewState>()(
     persist(
         (set) => ({
@@ -28,7 +31,7 @@ export const useHomeViewStore = create<HomeViewState>()(
         }),
         {
             name: 'home-view-options-storage',
-            storage: createJSONStorage(() => localStorage),
+            storage: createJSONStorage<PersistedHomeView>(createSafeStorage),
             partialize: (state) => ({
                 rankSortMode: state.rankSortMode,
                 chartMetricType: state.chartMetricType,

@@ -1,5 +1,6 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { createJSONStorage, persist } from 'zustand/middleware';
+import { createSafeStorage } from '@/lib/safe-storage';
 import { apiClient, setAuthStoreGetter } from '../../client';
 import { logger } from '@/lib/logger';
 import type { User } from './types';
@@ -21,6 +22,9 @@ interface AuthState {
     checkAuth: () => Promise<void>;
     logout: () => void;
 }
+
+// 持久化只写这四个字段；存储层统一走 createSafeStorage()（每个 store 一个实例，隐私模式/配额满也不抛）。
+type PersistedAuth = Pick<AuthState, 'token' | 'expireAt' | 'isAPIKeyAuth' | 'user'>;
 
 /**
  * 认证状态管理 Store（使用 zustand + persist）
@@ -97,6 +101,7 @@ export const useAuthStore = create<AuthState>()(
         }),
         {
             name: 'auth-storage',
+            storage: createJSONStorage<PersistedAuth>(createSafeStorage),
             partialize: (state) => ({
                 token: state.token,
                 expireAt: state.expireAt,

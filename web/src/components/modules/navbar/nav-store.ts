@@ -1,5 +1,6 @@
 import { create } from 'zustand'
-import { persist } from 'zustand/middleware'
+import { createJSONStorage, persist } from 'zustand/middleware'
+import { createSafeStorage } from '@/lib/safe-storage'
 
 export type NavItem = 'home' | 'dashboard' | 'usage' | 'user' | 'key' | 'channel' | 'redact' | 'access-plan' | 'model' | 'model-test' | 'migration' | 'prompt' | 'audit' | 'risk-audit' | 'log' | 'mcp' | 'setting'
 
@@ -33,6 +34,7 @@ export const useNavStore = create<NavState>()(
         }),
         {
             name: 'nav-storage',
+            storage: createJSONStorage<NavState>(createSafeStorage),
         }
     )
 )

@@ -30,7 +30,7 @@ const subscribeTo = (query: string) => (onChange: () => void) => {
 const subscribeWide = subscribeTo(WIDE_QUERY);
 const subscribeNarrow = subscribeTo(NARROW_QUERY);
 const useMediaQuery = (query: string, subscribe: (onChange: () => void) => () => void): boolean =>
-    useSyncExternalStore(subscribe, () => window.matchMedia(query).matches, () => false);
+    useSyncExternalStore(subscribe, () => (typeof window === 'undefined' || !window.matchMedia ? false : window.matchMedia(query).matches), () => false);
 const useIsWideScreen = () => useMediaQuery(WIDE_QUERY, subscribeWide);
 const useIsNarrowScreen = () => useMediaQuery(NARROW_QUERY, subscribeNarrow);
 
