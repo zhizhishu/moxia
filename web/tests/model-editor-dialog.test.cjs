@@ -73,6 +73,10 @@ function harness({ pendingSave = false, pendingRestore = false } = {}) {
                 isPending: pendingRestore,
             }),
         },
+        '@/components/modules/access-plan/helpers': {
+            computePlanModelPricing: (row) => ({ ...row, priced: !!row.priced, finalMultiplier: 1 }),
+            formatMultiplier: String,
+        },
         '@/lib/model-icons': { getModelIcon: () => ({ Avatar: 'ModelAvatar', color: '#abc123' }) },
         '@/components/common/Toast': {
             toast: {

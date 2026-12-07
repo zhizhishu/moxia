@@ -42,6 +42,13 @@ const ACCESS_PLAN_TEXT = {
         empty: '还没有单独设倍率的模型',
         defaultSource: '默认倍率',
         modelRuleSource: '单独倍率',
+        formula: '实际倍率 = 方案默认倍率 × 单模型单独倍率',
+        invalidMultiplier: '倍率必须是大于 0 的有限正数，最多保留 4 位小数。',
+        invalidModelName: '请为每条单独倍率填写模型名。',
+        sharedHint: '当前计费档案与 {names} 共享，保存会同步生效。',
+        quickTitle: '快捷修改默认倍率',
+        quickHint: '只修改默认倍率，保留全部模型单独倍率。',
+        quickButton: '默认倍率 {multiplier}×',
     },
     routes: {
         title: '模型路由',

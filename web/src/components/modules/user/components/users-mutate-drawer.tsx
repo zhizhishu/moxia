@@ -1,7 +1,7 @@
 'use client';
 
 import { useRef, useState } from 'react';
-import { CalendarDays, Check, Loader2, Trash2, Wallet, X } from 'lucide-react';
+import { CalendarDays, Check, Loader2, Trash2, Wallet } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { toast } from '@/components/common/Toast';
 import {
@@ -9,7 +9,7 @@ import {
     type PatchUserRequest, type User, type UserRole, type UserStatus, type UserUsageRange,
 } from '@/api/endpoints/user';
 import type { AccessPlan } from '@/api/endpoints/access-plan';
-import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Calendar } from '@/components/ui/calendar';
 import { Switch } from '@/components/ui/switch';
@@ -19,17 +19,19 @@ import { computeBalancePreview, formatUSD } from '../lib/balance-preview';
 import { dateToEndOfDayUnix, daysLeft, extendExpire, nowUnix, unixToDateInput } from '../lib/format';
 import { cardState, userPlanIDs } from '../lib/user-filters';
 import { PlanPicker } from './plan-picker';
-import { formatDateShort, planLabel, useRelTime } from './shared';
+import { planLabel, useRelTime } from './shared';
+import { UserAPIKeys } from './user-api-keys';
+import { UserDrawerHead } from './user-drawer-head';
 import { UserUsageTab, UsageRangeSeg } from './user-usage-tab';
 import { UserAccessTab } from './user-access';
 import { UserLimitsPanel } from './user-limits';
 import { ClientTelemetryPanel } from './user-client';
-import { Bar, HelpTip, Pill, Seg, btn, btnDanger, btnPrimary, chip, iconBtn, input, label } from './ui-bits';
+import { Bar, HelpTip, Pill, Seg, btn, btnDanger, btnPrimary, chip, input, label } from './ui-bits';
 
-export type DrawerTab = 'profile' | 'period' | 'usage' | 'access' | 'client' | 'limits';
+export type DrawerTab = 'profile' | 'keys' | 'period' | 'usage' | 'access' | 'client' | 'limits';
 
-/** 六个页签的顺序：手机 Select 与桌面 Seg 共用同一份，避免两处顺序漂移。 */
-const TAB_ORDER = ['profile', 'period', 'usage', 'limits', 'access', 'client'] as const;
+/** 七个页签的顺序：手机 Select 与桌面 Seg 共用同一份，避免两处顺序漂移。 */
+const TAB_ORDER = ['profile', 'keys', 'period', 'usage', 'limits', 'access', 'client'] as const;
 
 /** 分区：桌面是浅色卡片；手机不套第二层卡片（弹窗本身已是圆角大卡），改为「标题 + 父级分隔线」分区。 */
 const panel = 'md:rounded-2xl md:border md:border-border/70 md:bg-muted/20 md:px-4 md:py-3';
@@ -120,8 +122,8 @@ function DialogBody({ user, plans, tab, onTabChange, onClose, onBalance, onDelet
         onTabChange(next);
         if (bodyRef.current) bodyRef.current.scrollTop = 0;
     };
-    // 六页签的全名：手机 Select 与桌面 Seg 同源，不写两套文案。
-    const tabLabel = (value: DrawerTab) => (value === 'profile' ? t('drawer.profile') : value === 'period' ? t('drawer.periodTab')
+    // 七个页签的全名：手机 Select 与桌面 Seg 同源同序（TAB_ORDER），不写两套文案。
+    const tabLabel = (value: DrawerTab) => (value === 'profile' ? t('drawer.profile') : value === 'keys' ? t('drawer.tabKeys') : value === 'period' ? t('drawer.periodTab')
         : value === 'usage' ? t('drawer.usage') : value === 'limits' ? limitsT('tabLabel')
             : value === 'access' ? t('access.tab') : t('client.tab'));
     // 手机 Select 画不了小圆点，用文本把这个人的异常提示带出来（桌面 Seg 仍是圆点）。
@@ -222,27 +224,29 @@ function DialogBody({ user, plans, tab, onTabChange, onClose, onBalance, onDelet
     const showFoot = !user || tab === 'profile' || tab === 'period';
     return (
         <>
-            <DialogHead user={user} onClose={onClose} />
+            <UserDrawerHead user={user} onClose={onClose} />
             {user && (
-                // 手机：Radix Select，六项全名、44px 高，永远不可能被横向裁掉；桌面：六段 Seg。
+                // 手机：Radix Select，七项全名、44px 高，永远不可能被横向裁掉；桌面：七段 Seg，紧凑间距单行、放不下就横滚。
                 <div className="flex shrink-0 flex-col gap-2 border-b border-border/60 px-4 py-2 md:flex-row md:flex-wrap md:items-center md:justify-between md:px-6 md:py-3">
                     <div className="w-full min-w-0 md:hidden">
                         <Select value={tab} onValueChange={(next) => changeTab(next as DrawerTab)}>
                             <SelectTrigger aria-label={t('drawer.tabs')} className={cn(input, 'min-h-11 w-full font-medium')}><SelectValue /></SelectTrigger>
-                            <SelectContent>{tabOptions.map((o) => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}</SelectContent>
+                            <SelectContent>{tabOptions.map((o) => <SelectItem key={o.value} value={o.value} className="min-h-11">{o.label}</SelectItem>)}</SelectContent>
                         </Select>
                     </div>
-                    <Seg value={tab} onChange={changeTab} className="hidden max-w-full md:inline-flex" options={[
-                        { value: 'profile', label: tabLabel('profile') }, { value: 'period', label: tabLabel('period') },
-                        { value: 'usage', label: tabLabel('usage') }, { value: 'limits', label: tabLabel('limits') },
-                        { value: 'access', label: <span className="inline-flex items-center gap-1">{tabLabel('access')}{alertCount > 0 && <span aria-label={t('access.alertTitle')} className="size-1.5 rounded-full bg-amber-500" />}</span> },
-                        { value: 'client', label: tabLabel('client') },
-                    ]} />
+                    <Seg value={tab} onChange={changeTab} className="hidden max-w-full overflow-x-auto md:inline-flex" itemClassName="md:px-2" options={TAB_ORDER.map((value) => ({
+                        value,
+                        label: value === 'access'
+                            ? <span className="inline-flex items-center gap-1">{tabLabel(value)}{alertCount > 0 && <span aria-label={t('access.alertTitle')} className="size-1.5 rounded-full bg-amber-500" />}</span>
+                            : tabLabel(value),
+                    }))} />
                     {tab === 'usage' && <UsageRangeSeg value={range} onChange={setRange} />}
                 </div>
             )}
             <div ref={bodyRef} className="min-h-0 flex-auto overflow-y-auto overscroll-contain px-4 pt-4 pb-6 md:px-6">
-                {user && tab === 'period' ? (
+                {user && tab === 'keys' ? (
+                    <UserAPIKeys user={user} onClose={onClose} />
+                ) : user && tab === 'period' ? (
                     <PeriodLimitSection draft={draft} windowOk={limitWindowOk} requestsOk={limitRequestsOk} successOk={limitSuccessOk}
                         onChange={(patch) => set(patch)} />
                 ) : user && tab === 'limits' ? (
@@ -252,7 +256,7 @@ function DialogBody({ user, plans, tab, onTabChange, onClose, onBalance, onDelet
                 ) : user && tab === 'access' ? (
                     <UserAccessTab user={user} />
                 ) : user && tab === 'usage' ? (
-                    <UserUsageTab user={user} range={range} onViewLogs={() => onViewLogs(user)} />
+                    <UserUsageTab user={user} range={range} onViewLogs={() => onViewLogs(user)} onManageKeys={() => changeTab('keys')} />
                 ) : (
                     <div className="grid grid-cols-1 gap-4 max-lg:divide-y max-lg:divide-border/70 lg:grid-cols-2 lg:items-start lg:gap-6">
                         <div className={stack}>
@@ -439,26 +443,6 @@ function CardStatusPill({ limit, expireAt, used, role, now }: { limit: number; e
     if (state === 'expired') return <Pill tone="off">{t('expired')}</Pill>;
     if (state === 'exhausted') return <Pill tone="bad">{t('exhaustedPill', { n: daysLeft(expireAt, now) })}</Pill>;
     return <Pill tone={state === 'soon' ? 'warn' : 'ok'}>{t('activePill', { n: daysLeft(expireAt, now) })}</Pill>;
-}
-
-function DialogHead({ user, onClose }: { user: User | null; onClose: () => void }) {
-    const t = useTranslations('user.drawer');
-    return (
-        <div className="flex shrink-0 items-start justify-between gap-3 border-b border-border px-4 py-4 md:px-6 md:py-5">
-            <div className="min-w-0">
-                <DialogTitle className="flex min-w-0 items-center gap-2">
-                    <span className="truncate text-lg font-semibold">{user ? user.username : t('createTitle')}</span>
-                    {user && (user.status === 'active' ? <Pill tone="ok">{t('active')}</Pill> : <Pill tone="off">{t('disabled')}</Pill>)}
-                    {user?.role === 'admin' && <Pill tone="pri">{t('admin')}</Pill>}
-                    {user?.note?.trim() && <Pill className="max-w-[8rem] font-normal text-muted-foreground"><span className="truncate">{user.note}</span></Pill>}
-                </DialogTitle>
-                {user && (
-                    <div className="mt-1 truncate text-xs text-muted-foreground" title={user.register_ip ? t('registerIP', { ip: user.register_ip }) : undefined}>#{user.id}{user.email ? ` · ${user.email}${user.email_verified ? t('verified') : ''}` : ''}{user.created_at ? ` · ${t('registered', { date: formatDateShort(user.created_at) })}` : ''}</div>
-                )}
-            </div>
-            <button type="button" className={iconBtn} aria-label={t('close')} onClick={onClose}><X className="size-4" /></button>
-        </div>
-    );
 }
 
 function BalanceSection({ user, onBalance }: { user: User; onBalance: () => void }) {

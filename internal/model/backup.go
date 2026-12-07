@@ -18,6 +18,19 @@ type DBDump struct {
 	RedeemCodes []RedeemCode `json:"redeem_codes,omitempty"`
 	Settings    []Setting    `json:"settings,omitempty"`
 
+	// 方案 / 路由 / 计费 / 绑定（dbDumpVersion 3 起）。只加数组、不改旧字段，所以 v1、v2
+	// 备份照常导入：导入端按「版本 < 3 或这九个键一个都没有 = 这几张表一行都不动」处理，
+	// 存量方案与 vip/svip/ssvip 默认种子一律保留。
+	AccessRouteProfiles     []AccessRouteProfile     `json:"access_route_profiles,omitempty"`
+	AccessRouteRules        []AccessRouteRule        `json:"access_route_rules,omitempty"`
+	AccessRouteTargets      []AccessRouteTarget      `json:"access_route_targets,omitempty"`
+	AccessBillingProfiles   []AccessBillingProfile   `json:"access_billing_profiles,omitempty"`
+	AccessBillingModelRules []AccessBillingModelRule `json:"access_billing_model_rules,omitempty"`
+	AccessPlans             []AccessPlan             `json:"access_plans,omitempty"`
+	AccessPlanChannels      []AccessPlanChannel      `json:"access_plan_channels,omitempty"`
+	UserAccessPlans         []UserAccessPlan         `json:"user_access_plans,omitempty"`
+	APIKeyAccessPlans       []APIKeyAccessPlan       `json:"api_key_access_plans,omitempty"`
+
 	StatsTotal   []StatsTotal   `json:"stats_total,omitempty"`
 	StatsDaily   []StatsDaily   `json:"stats_daily,omitempty"`
 	StatsHourly  []StatsHourly  `json:"stats_hourly,omitempty"`

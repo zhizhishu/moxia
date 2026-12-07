@@ -5,6 +5,9 @@ import { Pencil, Trash2, ArrowDownToLine, ArrowUpFromLine, Lock, Timer } from 'l
 import { AnimatePresence, motion } from 'motion/react';
 import { useTranslations } from 'next-intl';
 import { useUpdateModel, useDeleteModel, useRestoreModelPrice, type LLMInfo } from '@/api/endpoints/model';
+import type { AccessPlan } from '@/api/endpoints/access-plan';
+// 方案倍率口径只有一份，由 access-plan 的纯函数算，模型页不复制公式。
+import { computePlanModelPricing, formatMultiplier } from '@/components/modules/access-plan/helpers';
 import { getModelIcon } from '@/lib/model-icons';
 import { toast } from '@/components/common/Toast';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/animate-ui/components/animate/tooltip';
@@ -19,9 +22,16 @@ import { Hint } from './price-sync-ui';
 interface ModelItemProps {
     model: LLMInfo;
     layout?: 'grid' | 'list';
+    /** 方案价预览：只读，null/不传 = 按原价显示。 */
+    plan?: AccessPlan | null;
 }
 
-export const ModelItem = memo(function ModelItem({ model, layout = 'grid' }: ModelItemProps) {
+// 原价与生效价（列表/网格四处价格对共用）：原价划线、生效价高亮，口径必须一致。
+const BASE_PRICE_CLASS = 'tabular-nums';
+const BASE_PRICE_STRIKE_CLASS = 'tabular-nums line-through decoration-muted-foreground/50';
+const EFFECTIVE_PRICE_CLASS = 'tabular-nums font-semibold text-primary';
+
+export const ModelItem = memo(function ModelItem({ model, layout = 'grid', plan = null }: ModelItemProps) {
     const t = useTranslations('model');
     const isListLayout = layout === 'list';
     const [isEditOpen, setIsEditOpen] = useState(false);
@@ -38,6 +48,22 @@ export const ModelItem = memo(function ModelItem({ model, layout = 'grid' }: Mod
     const shown = placeholder ?? model;
     const perCall = model.per_call ?? 0;
     const perCallOnly = perCall > 0 && isZeroPrice(model);
+
+    // 方案价预览：纯函数 + 只读，不改 model 也不发请求。
+    // - 占位行显示的是价库价（后端确实按价库计费），所以倍率套在「正在显示的那份价」上：
+    //   直接乘 model 的全 0 token 价会画出「划线 3.00 → 生效 0.00」这种假折扣。
+    // - priced=false（计费口径未定价）由纯函数把价格字段原样返回，勾不出任何折扣。
+    const pricingBase = placeholder ? { ...model, ...placeholder } : model;
+    const preview = computePlanModelPricing(pricingBase, plan);
+    const planActive = preview.priced && plan != null && preview.finalMultiplier !== 1;
+    // 只在真出预览时取文案：没选方案 / 倍率就是 1.0 的常态渲染不去碰 pricing.* 词条。
+    const formulaTip = planActive
+        ? t('pricing.formulaTip', {
+            default: formatMultiplier(preview.defaultMultiplier),
+            model: formatMultiplier(preview.modelMultiplier),
+            final: formatMultiplier(preview.finalMultiplier),
+        })
+        : null;
 
     const { Avatar: ModelAvatar, color: brandColor } = useMemo(() => getModelIcon(model.name), [model.name]);
 
@@ -145,6 +171,16 @@ export const ModelItem = memo(function ModelItem({ model, layout = 'grid' }: Mod
                             <SafeText value={model.name} mode="wrap" className="max-w-72" />
                         </TooltipContent>
                     </Tooltip>
+                    {planActive && (
+                        <Hint content={formulaTip}>
+                            <span
+                                tabIndex={0}
+                                className="inline-flex shrink-0 items-center rounded-full bg-primary/12 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-primary ring-1 ring-primary/25"
+                            >
+                                {t('pricing.multiplierBadge', { multiplier: formatMultiplier(preview.finalMultiplier) })}
+                            </span>
+                        </Hint>
+                    )}
                 </div>
 
                 {source === 'none' ? (
@@ -153,10 +189,11 @@ export const ModelItem = memo(function ModelItem({ model, layout = 'grid' }: Mod
                         {!isListLayout && <p className="truncate text-xs text-muted-foreground mt-1">{t('card.noPriceSub')}</p>}
                     </div>
                 ) : perCallOnly ? (
-                    <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
+                    <p className="flex flex-wrap items-center gap-1.5 text-sm text-muted-foreground">
                         <Timer className="size-3.5" style={{ color: brandColor }} />
                         {t('card.perCall')}
-                        <span className="tabular-nums">${perCall.toFixed(2)}{t('card.perCallUnit')}</span>
+                        <span className={planActive ? BASE_PRICE_STRIKE_CLASS : BASE_PRICE_CLASS}>${perCall.toFixed(2)}{t('card.perCallUnit')}</span>
+                        {planActive && <span className={EFFECTIVE_PRICE_CLASS}>${(preview.per_call ?? 0).toFixed(2)}{t('card.perCallUnit')}</span>}
                     </p>
                 ) : isListLayout ? (
                     // 手机端两行（入 / 出 各一行、短标签），sm+ 回到单行 flex 排列；
@@ -166,14 +203,16 @@ export const ModelItem = memo(function ModelItem({ model, layout = 'grid' }: Mod
                             <ArrowDownToLine className="size-3.5 shrink-0" style={{ color: brandColor }} />
                             <span className="sm:hidden">{t('card.inputCacheShort')}</span>
                             <span className="hidden sm:inline">{t('card.inputCache')}</span>
-                            <span className="tabular-nums">{shown.input.toFixed(2)}/{shown.cache_read.toFixed(2)}$</span>
+                            <span className={planActive ? BASE_PRICE_STRIKE_CLASS : BASE_PRICE_CLASS}>{shown.input.toFixed(2)}/{shown.cache_read.toFixed(2)}$</span>
+                            {planActive && <span className={EFFECTIVE_PRICE_CLASS}>{preview.input.toFixed(2)}/{preview.cache_read.toFixed(2)}$</span>}
                         </span>
                         <span className="hidden text-muted-foreground/60 sm:inline">|</span>
                         <span className="inline-flex flex-wrap items-center gap-1">
                             <ArrowUpFromLine className="size-3.5 shrink-0" style={{ color: brandColor }} />
                             <span className="sm:hidden">{t('card.outputCacheShort')}</span>
                             <span className="hidden sm:inline">{t('card.outputCache')}</span>
-                            <span className="tabular-nums">{shown.output.toFixed(2)}/{shown.cache_write.toFixed(2)}$</span>
+                            <span className={planActive ? BASE_PRICE_STRIKE_CLASS : BASE_PRICE_CLASS}>{shown.output.toFixed(2)}/{shown.cache_write.toFixed(2)}$</span>
+                            {planActive && <span className={EFFECTIVE_PRICE_CLASS}>{preview.output.toFixed(2)}/{preview.cache_write.toFixed(2)}$</span>}
                         </span>
                         {placeholder && (
                             <Hint content={t('card.placeholderTip')}>
@@ -183,16 +222,18 @@ export const ModelItem = memo(function ModelItem({ model, layout = 'grid' }: Mod
                     </p>
                 ) : (
                     <>
-                        <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
+                        <p className="flex flex-wrap items-center gap-1.5 text-sm text-muted-foreground">
                             <ArrowDownToLine className="size-3.5" style={{ color: brandColor }} />
                             {t('card.inputCache')}
-                            <span className="tabular-nums">{shown.input.toFixed(2)}/{shown.cache_read.toFixed(2)}$</span>
+                            <span className={planActive ? BASE_PRICE_STRIKE_CLASS : BASE_PRICE_CLASS}>{shown.input.toFixed(2)}/{shown.cache_read.toFixed(2)}$</span>
+                            {planActive && <span className={EFFECTIVE_PRICE_CLASS}>{preview.input.toFixed(2)}/{preview.cache_read.toFixed(2)}$</span>}
                         </p>
 
-                        <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
+                        <p className="flex flex-wrap items-center gap-1.5 text-sm text-muted-foreground">
                             <ArrowUpFromLine className="size-3.5" style={{ color: brandColor }} />
                             {t('card.outputCache')}
-                            <span className="tabular-nums">{shown.output.toFixed(2)}/{shown.cache_write.toFixed(2)}$</span>
+                            <span className={planActive ? BASE_PRICE_STRIKE_CLASS : BASE_PRICE_CLASS}>{shown.output.toFixed(2)}/{shown.cache_write.toFixed(2)}$</span>
+                            {planActive && <span className={EFFECTIVE_PRICE_CLASS}>{preview.output.toFixed(2)}/{preview.cache_write.toFixed(2)}$</span>}
                             {placeholder && (
                                 <Hint content={t('card.placeholderTip')}>
                                     <span className="ml-1 text-xs text-muted-foreground/80 underline decoration-dotted">{t('card.placeholder')}</span>

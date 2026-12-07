@@ -1,4 +1,5 @@
 import type { ApiError } from '@/api/types';
+import type { LLMInfo } from '@/api/endpoints/model';
 import type { AccessPlan, AccessPlanRouteTarget } from '@/api/endpoints/access-plan';
 import { cleanOneMillionModelName } from '@/lib/model-aliases';
 import { displayPriority, renumberFirst, setRotatePriority, simpleModeOf, sortByTryOrder } from './route-mode';
@@ -109,14 +110,56 @@ export function billingModelName(target: AccessPlanRouteTarget) {
     return cleanOneMillionModelName(target.upstream_model);
 }
 
+export function isValidMultiplier(value: number): boolean {
+    return Number.isFinite(value) && value > 0
+        && Math.abs(Math.round(value * 10000) - value * 10000) <= 1e-6;
+}
+
+export function formatMultiplier(value: number): string {
+    return String(Number(value.toFixed(8)));
+}
+
+export function sharedBillingPlanNames(plans: AccessPlan[], current: AccessPlan): string[] {
+    if (!(current.billing_profile_id && current.billing_profile_id > 0)) return [];
+    return plans.filter((plan) => (
+        plan.id !== current.id && plan.billing_profile_id === current.billing_profile_id
+    )).map(planTitle);
+}
+
 export function effectiveMultiplier(plan: AccessPlan, billingModel: string) {
     const rule = plan.billing_rules.find((item) => (
         item.enabled !== false && item.model_name.trim() === billingModel
     ));
+    const defaultMultiplier = plan.default_multiplier ?? 1;
+    const modelMultiplier = rule?.multiplier ?? 1;
 
     return {
-        multiplier: rule?.multiplier ?? plan.default_multiplier ?? 1,
+        multiplier: defaultMultiplier * modelMultiplier,
+        defaultMultiplier,
+        modelMultiplier,
+        hasRule: !!rule,
         source: rule ? accessPlanText('billing.modelRuleSource') : accessPlanText('billing.defaultSource'),
+    };
+}
+
+/** 只读价格预览：未定价由后端 priced 真值决定，不把价库占位价格变成收费价格。 */
+export function computePlanModelPricing(model: LLMInfo, plan: AccessPlan | null) {
+    const base = { defaultMultiplier: 1, modelMultiplier: 1, finalMultiplier: 1, hasRule: false };
+    if (!model.priced) return { ...model, priced: false, ...base };
+    const effective = plan ? effectiveMultiplier(plan, cleanOneMillionModelName(model.name)) : null;
+    const finalMultiplier = effective?.multiplier ?? 1;
+    return {
+        ...model,
+        priced: true,
+        input: model.input * finalMultiplier,
+        output: model.output * finalMultiplier,
+        cache_read: model.cache_read * finalMultiplier,
+        cache_write: model.cache_write * finalMultiplier,
+        per_call: (model.per_call ?? 0) * finalMultiplier,
+        defaultMultiplier: effective?.defaultMultiplier ?? 1,
+        modelMultiplier: effective?.modelMultiplier ?? 1,
+        finalMultiplier,
+        hasRule: effective?.hasRule ?? false,
     };
 }
 

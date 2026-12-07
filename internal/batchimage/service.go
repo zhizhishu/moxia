@@ -129,6 +129,10 @@ type SubmitInput struct {
 	Metadata         map[string]string
 	// Provider 只用于校验（必须是已知值）；选哪个渠道由 ResolveChannel 决定。
 	Provider string
+	// AccessPlan 是这次请求解析出的档（handler 用 heldRequestAccessPlan 传入：中间件
+	// 在鉴权出口解析过的那一份，或按严格口径现解）。计价按它的计费档缩放单价；为 nil
+	// 时才自己按 Key 主档解析（见 pricing.go）。
+	AccessPlan *model.AccessPlan
 }
 
 // Submit 落一条待执行的任务。
@@ -205,7 +209,12 @@ func (s *Service) Submit(ctx context.Context, input SubmitInput) (*model.BatchIm
 			ErrTooManyActiveJobs, active, settings.MaxConcurrentJobsPerOwner)
 	}
 
-	if quotaJob, handled, quotaErr := s.submitWithUserQuota(ctx, input, settings, selection); handled || quotaErr != nil {
+	// 计价：设置页单价 × 请求绑定档位的倍率，**只算这一次**，随后冻结到任务行上
+	// （见 pricing.go）。两支提交（配额 / 普通）与结算共用这一份冻结值。
+	priced := settings
+	priced.UnitPrice = batchImageUnitPrice(ctx, input.AccessPlan, input.OwnerTokenID, input.Model, settings.UnitPrice)
+
+	if quotaJob, handled, quotaErr := s.submitWithUserQuota(ctx, input, priced, selection); handled || quotaErr != nil {
 		return quotaJob, quotaErr
 	}
 
@@ -213,7 +222,7 @@ func (s *Service) Submit(ctx context.Context, input SubmitInput) (*model.BatchIm
 	//
 	// 按上限扣而不是按预估扣，是因为预估不出来（一条 prompt 出几张图只有上游知道）。
 	// 按上限扣的代价是提交时手上得有这笔钱；换来的是永远不会超支。
-	holdAmount := settings.UnitPrice * float64(countOutputs(input.Items))
+	holdAmount := priced.UnitPrice * float64(countOutputs(input.Items))
 	if holdAmount > 0 {
 		// 🔴 这里**不能**用 op.UserCanRelay 的返回值当余额。
 		//
@@ -289,7 +298,7 @@ func (s *Service) Submit(ctx context.Context, input SubmitInput) (*model.BatchIm
 		ImageSize:         input.ImageSize,
 		RequestJSON:       string(requestJSON),
 		HoldAmount:        holdAmount,
-		UnitPriceSnapshot: settings.UnitPrice,
+		UnitPriceSnapshot: priced.UnitPrice,
 		ExpiresAt:         now.Add(time.Duration(settings.RetentionHours) * time.Hour).Unix(),
 		Metadata:          input.Metadata,
 	}
@@ -444,19 +453,6 @@ func redactItemsForStorage(items []SubmitItem) []map[string]any {
 	return out
 }
 
-// countOutputs 数这一批最多会出多少张图（用于预扣）。
-func countOutputs(items []SubmitItem) int {
-	total := 0
-	for _, item := range items {
-		if item.OutputCount > 0 {
-			total += item.OutputCount
-			continue
-		}
-		total++
-	}
-	return total
-}
-
 // previewOf 取 prompt 的前若干字符做预览。
 func previewOf(prompt string) string {
 	const previewRunes = 80
@@ -549,15 +545,11 @@ func (s *Service) Settle(ctx context.Context, job *model.BatchImageJob) (bool, e
 		return false, err
 	}
 
-	// 🔴 用**提交那一刻**的单价快照，不重新读配置。
+	// 🔴 只用**提交那一刻**冻结的单价（已含访问计划倍率），不是重新读配置/现价。
 	//
-	// 下单到结束可能隔几小时，中间调价用新价结算等于事后改价：
-	// 涨价会少退甚至不退失败条目的钱，跌价会凭空多退。快照为 0（历史行/未记账）
-	// 时退回当前配置值——那种行本来就没预扣过钱，怎么算都不该多收。
+	// 下单到结束可能隔几小时，中间调价用新价结算等于事后改价（涨价少退、跌价多退）。
+	// 快照为 0（不计费，或加列前的存量行）就按 0 收、预扣全退，绝不拿现价补一个金额。
 	unitPrice := job.UnitPriceSnapshot
-	if unitPrice <= 0 {
-		unitPrice = s.settings(ctx).UnitPrice
-	}
 	// 退单不计费：失败与取消的条目都不该收钱。
 	charged := unitPrice * float64(success)
 	// 差额退给用户。holdAmount 是提交时实扣的金额。

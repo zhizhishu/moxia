@@ -2,7 +2,9 @@ package op
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 
@@ -102,12 +104,13 @@ func AccessBillingModelRuleDelete(id int, ctx context.Context) error {
 }
 
 func AccessPlanUpdateBillingRules(accessPlanID int, defaultMultiplier float64, rules []model.AccessBillingModelRule, ctx context.Context) (model.AccessPlan, error) {
+	// 倍率先整体校验再碰库：任何一条非法就整体拒绝，不能「先删旧规则再报错」留下部分写入。
+	if err := validateAccessPlanBillingWrite(defaultMultiplier, rules); err != nil {
+		return model.AccessPlan{}, err
+	}
 	plan, err := accessPlanLoadForWrite(accessPlanID, ctx)
 	if err != nil {
 		return model.AccessPlan{}, err
-	}
-	if defaultMultiplier <= 0 {
-		defaultMultiplier = 1
 	}
 
 	tx := db.GetDB().WithContext(ctx).Begin()
@@ -173,14 +176,13 @@ func accessBillingProfileGetOrCreate(name string, ctx context.Context) (model.Ac
 	return profile, nil
 }
 
+// normalizeAccessBillingProfile 只做规范化。倍率不在这里改写：0 / 负数以前会被静默
+// 改成 1（等于悄悄改账单），现在由 validateAccessBillingProfile 直接拒绝。
 func normalizeAccessBillingProfile(profile *model.AccessBillingProfile) {
 	if profile == nil {
 		return
 	}
 	profile.Name = strings.TrimSpace(profile.Name)
-	if profile.DefaultMultiplier <= 0 {
-		profile.DefaultMultiplier = 1
-	}
 }
 
 func validateAccessBillingProfile(profile *model.AccessBillingProfile) error {
@@ -190,17 +192,18 @@ func validateAccessBillingProfile(profile *model.AccessBillingProfile) error {
 	if profile.Name == "" {
 		return fmt.Errorf("billing profile name is required")
 	}
+	if err := ValidateBillingMultiplier(profile.DefaultMultiplier); err != nil {
+		return err
+	}
 	return nil
 }
 
+// normalizeAccessBillingModelRule 同理：只规范化模型名，倍率不进这里。
 func normalizeAccessBillingModelRule(rule *model.AccessBillingModelRule) {
 	if rule == nil {
 		return
 	}
 	rule.ModelName = model.CleanOneMillionCapabilityModelName(rule.ModelName)
-	if rule.Multiplier <= 0 {
-		rule.Multiplier = 1
-	}
 }
 
 func validateAccessBillingModelRule(rule *model.AccessBillingModelRule) error {
@@ -212,6 +215,60 @@ func validateAccessBillingModelRule(rule *model.AccessBillingModelRule) error {
 	}
 	if rule.ModelName == "" {
 		return fmt.Errorf("model name is required")
+	}
+	if err := ValidateBillingMultiplier(rule.Multiplier); err != nil {
+		return err
+	}
+	return nil
+}
+
+// ErrInvalidAccessPlanMultiplier 是计费倍率写入口的统一拒绝错误：handler 用 errors.Is
+// 把它映射成 400。倍率填错是请求问题，不能当成服务器故障回 500。
+var ErrInvalidAccessPlanMultiplier = errors.New("invalid billing multiplier")
+
+const (
+	// 倍率统一口径：有限、> 0、至多 4 位小数（abs(round(v*10000)-v*10000) <= 1e-6）。
+	billingMultiplierScale   = 10000
+	billingMultiplierEpsilon = 1e-6
+)
+
+// ValidateBillingMultiplier 是所有倍率写入口的唯一校验来源。以前 0 / 负数一律被静默
+// 改成 1，等于把「填错了」变成「按 1 倍计费」而账单上看不出任何异常 —— 现在一律拒绝。
+//
+// 小数位一律写成 !(abs(...) <= eps)，且先判 scaled 是否有限：value 极大时
+// value*10000 会溢出成 +Inf，round(Inf)-Inf = NaN，而 `NaN > eps` 恒为 false ——
+// 用 `> eps` 当拒绝条件会让溢出值直接绕过校验。
+func ValidateBillingMultiplier(value float64) error {
+	if math.IsNaN(value) || math.IsInf(value, 0) {
+		return fmt.Errorf("%w: %v is not a finite number", ErrInvalidAccessPlanMultiplier, value)
+	}
+	if value <= 0 {
+		return fmt.Errorf("%w: %v must be greater than 0", ErrInvalidAccessPlanMultiplier, value)
+	}
+	scaled := value * billingMultiplierScale
+	if math.IsNaN(scaled) || math.IsInf(scaled, 0) {
+		return fmt.Errorf("%w: %v is outside the supported range", ErrInvalidAccessPlanMultiplier, value)
+	}
+	if !(math.Abs(math.Round(scaled)-scaled) <= billingMultiplierEpsilon) {
+		return fmt.Errorf("%w: %v has more than 4 decimal places", ErrInvalidAccessPlanMultiplier, value)
+	}
+	return nil
+}
+
+// validateAccessPlanBillingWrite 校验整表保存的默认倍率和每一条会落库的规则倍率。
+// 模型名为空的行本来就会被丢弃，不参与校验（与落库循环同一判据）。
+func validateAccessPlanBillingWrite(defaultMultiplier float64, rules []model.AccessBillingModelRule) error {
+	if err := ValidateBillingMultiplier(defaultMultiplier); err != nil {
+		return err
+	}
+	for _, rule := range rules {
+		modelName := model.CleanOneMillionCapabilityModelName(rule.ModelName)
+		if modelName == "" {
+			continue
+		}
+		if err := ValidateBillingMultiplier(rule.Multiplier); err != nil {
+			return fmt.Errorf("model %q: %w", modelName, err)
+		}
 	}
 	return nil
 }

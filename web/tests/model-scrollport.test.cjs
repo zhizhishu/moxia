@@ -86,6 +86,8 @@ test('model page: outer keeps overflow-hidden but drops rounded-t-3xl; price bar
     const { Model } = load('src/components/modules/model/index.tsx', {
         react: reactHarness(effects),
         '@/api/endpoints/model': { useModelList: () => ({ data: [model] }) },
+        '@/api/endpoints/access-plan': { useAccessPlanList: () => ({ data: [] }) },
+        './plan-pricing-bar': { PlanPricingBar: 'PlanPricingBar' },
         './Item': { ModelItem: (props) => ({ type: 'ModelItem', props }) },
         './PriceCatalog': { ModelPriceCatalog: 'ModelPriceCatalog' },
         '@/components/modules/toolbar': {

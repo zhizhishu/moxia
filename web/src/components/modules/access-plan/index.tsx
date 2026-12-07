@@ -16,6 +16,7 @@ import type { ChannelModelMapping } from './types';
 import { CreatePlanPanel } from './components/create-plan-panel';
 import { GlobalRouteModeSelect } from './components/global-route-mode-select';
 import { PlanSettingsDialog } from './components/plan-settings-dialog';
+import { PlanMultiplierPopover } from './components/plan-multiplier-popover';
 import { RouteTargetsEditor } from './components/route-targets-editor';
 
 export function AccessPlan() {
@@ -88,6 +89,7 @@ export function AccessPlan() {
                                 disabled={orderedPlans.length === 0}
                                 className="h-9 min-w-0 max-w-full flex-1 sm:max-w-[22rem]"
                             />
+                            {selectedPlan && <PlanMultiplierPopover key={selectedPlan.id} plan={selectedPlan} plans={orderedPlans} />}
                             {selectedPlan ? (
                                 <div className="hidden min-w-0 flex-wrap gap-1.5 md:flex">
                                     {selectedPlan.is_default && <Badge className="rounded-full">{t('status.default')}</Badge>}
@@ -109,6 +111,7 @@ export function AccessPlan() {
                                 <PlanSettingsDialog
                                     key={`settings-${selectedPlan.id}`}
                                     plan={selectedPlan}
+                                    plans={orderedPlans}
                                     modelNames={modelNames}
                                 />
                             ) : null}

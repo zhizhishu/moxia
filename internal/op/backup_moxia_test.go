@@ -371,3 +371,128 @@ func TestImportDoesNotWidenExistingAPIKeyEndpointFamilies(t *testing.T) {
 		t.Fatalf("import widened the stored row: %#v", row.EndpointFamilies)
 	}
 }
+
+// 备份 v3 往返：VIP/SVIP 的默认倍率、模型倍率（含停用位）与用户 / Key 绑定都要被导入
+// 还原；导入同时是增量的 —— 本地独有方案、本地改过的行一律留着，不是整表替换。
+func TestBackupV3RoundTripKeepsAccessPlanBillingAndBindings(t *testing.T) {
+	ctx := setupSettingTest(t)
+	seedDefaultAdmin(t, ctx)
+	if err := userRefreshCache(ctx); err != nil {
+		t.Fatalf("refresh users: %v", err)
+	}
+	if err := apiKeyRefreshCache(ctx); err != nil {
+		t.Fatalf("refresh keys: %v", err)
+	}
+	admin, err := UserDefaultAdmin(ctx)
+	if err != nil {
+		t.Fatalf("default admin: %v", err)
+	}
+	plansBySlug := func() map[string]model.AccessPlan {
+		listed, listErr := AccessPlanList(ctx)
+		if listErr != nil {
+			t.Fatalf("list plans: %v", listErr)
+		}
+		out := make(map[string]model.AccessPlan, len(listed))
+		for _, plan := range listed {
+			out[plan.Slug] = plan
+		}
+		return out
+	}
+	seeded := plansBySlug()
+	vip, svip := seeded["vip"], seeded["svip"]
+	if _, err := AccessPlanUpdateBillingRules(vip.ID, 1.5, []model.AccessBillingModelRule{
+		{ModelName: "gpt-backup", Multiplier: 2, Enabled: true},
+		{ModelName: "claude-backup", Multiplier: 0.5, Enabled: false},
+	}, ctx); err != nil {
+		t.Fatalf("vip billing: %v", err)
+	}
+	if _, err := AccessPlanUpdateBillingRules(svip.ID, 3, []model.AccessBillingModelRule{
+		{ModelName: "gpt-backup", Multiplier: 4, Enabled: true},
+	}, ctx); err != nil {
+		t.Fatalf("svip billing: %v", err)
+	}
+	if err := UserAccessPlanSet(admin.ID, []int{vip.ID, svip.ID}, vip.ID, ctx); err != nil {
+		t.Fatalf("user plans: %v", err)
+	}
+	key := model.APIKey{UserID: admin.ID, Name: "plan-backup", APIKey: "sk-moxia-plan-backup", Enabled: true}
+	if err := APIKeyCreate(&key, ctx); err != nil {
+		t.Fatalf("create key: %v", err)
+	}
+
+	dump, err := DBExportAll(ctx, false, false)
+	if err != nil {
+		t.Fatalf("export: %v", err)
+	}
+	if dump.Version != dbDumpVersion {
+		t.Fatalf("dump version = %d, want %d", dump.Version, dbDumpVersion)
+	}
+	raw, err := json.Marshal(dump)
+	if err != nil {
+		t.Fatalf("marshal dump: %v", err)
+	}
+	var decoded model.DBDump
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatalf("decode dump: %v", err)
+	}
+	// 本地改动 + 本地独有方案：增量 upsert 必须把它们留着。
+	if _, err := AccessPlanUpdateBillingRules(vip.ID, 9, nil, ctx); err != nil {
+		t.Fatalf("damage vip billing: %v", err)
+	}
+	if err := AccessPlanCreate(&model.AccessPlan{Slug: "local-only", DisplayName: "local only", Enabled: true}, ctx); err != nil {
+		t.Fatalf("create local plan: %v", err)
+	}
+	if _, err := ImportAndInitCache(ctx, &decoded); err != nil {
+		t.Fatalf("import: %v", err)
+	}
+
+	after := plansBySlug()
+	if _, ok := after["local-only"]; !ok {
+		t.Fatal("incremental import dropped a local-only plan")
+	}
+	modelRule := func(plan model.AccessPlan, name string) model.AccessBillingModelRule {
+		for _, rule := range plan.BillingRules {
+			if rule.ModelName == name {
+				return rule
+			}
+		}
+		return model.AccessBillingModelRule{}
+	}
+	if got := after["vip"]; got.DefaultMultiplier != 1.5 || len(got.BillingRules) != 2 {
+		t.Fatalf("vip billing after import: default=%v rules=%+v", got.DefaultMultiplier, got.BillingRules)
+	}
+	if rule := modelRule(after["vip"], "gpt-backup"); rule.Multiplier != 2 || !rule.Enabled {
+		t.Fatalf("vip gpt-backup rule after import: %+v", rule)
+	}
+	if rule := modelRule(after["vip"], "claude-backup"); rule.Multiplier != 0.5 || rule.Enabled {
+		t.Fatalf("vip claude-backup rule after import: %+v", rule)
+	}
+	if got := after["svip"]; got.DefaultMultiplier != 3 || len(got.BillingRules) != 1 || got.BillingRules[0].Multiplier != 4 {
+		t.Fatalf("svip billing after import: default=%v rules=%+v", got.DefaultMultiplier, got.BillingRules)
+	}
+	if master, ok := userMasterPlanID(admin.ID); !ok || master != vip.ID {
+		t.Fatalf("user master plan after import = %d (ok=%v), want %d", master, ok, vip.ID)
+	}
+	if got := userDefaultAccessPlanID(t, admin.ID); got != int64(vip.ID) {
+		t.Fatalf("users.default_access_plan_id after import = %d, want %d", got, vip.ID)
+	}
+	cached, err := APIKeyGet(key.ID, ctx)
+	if err != nil {
+		t.Fatalf("read imported key: %v", err)
+	}
+	if cached.DefaultAccessPlanID != vip.ID {
+		t.Fatalf("key default plan after import = %d, want %d", cached.DefaultAccessPlanID, vip.ID)
+	}
+
+	// v2 备份（哪怕手写时意外带上新键）方案段一行都不能动，默认种子照旧在。
+	v2 := &model.DBDump{Version: 2, AccessPlans: []model.AccessPlan{{ID: 4242, Slug: "must-not-import"}}}
+	if _, err := ImportAndInitCache(ctx, v2); err != nil {
+		t.Fatalf("v2 import: %v", err)
+	}
+	afterV2 := plansBySlug()
+	if got, ok := afterV2["svip"]; !ok || got.ID != svip.ID || len(afterV2) != len(after) {
+		t.Fatalf("v2 import disturbed the plans: %d -> %d", len(after), len(afterV2))
+	}
+	if _, ok := afterV2["must-not-import"]; ok {
+		t.Fatal("a v2 dump must not import the access-plan section")
+	}
+}

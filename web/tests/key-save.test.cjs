@@ -1,5 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const path = require('node:path');
 const { load } = require('./load-typescript.cjs');
 
 // Key 弹窗（新建 / 编辑）保存时的整行 body：后端 model.APIKey 整行 Save，
@@ -42,8 +44,8 @@ function assertNoAuditFields(body) {
     }
 }
 
-test('管理员新建：常用字段照发，退役的审查字段不出现', () => {
-    const body = keySaveBody({ ...draft({}), existing: null, isAdmin: true });
+test('管理员新建且真勾过方案：常用字段照发，退役的审查字段不出现', () => {
+    const body = keySaveBody({ ...draft({}), existing: null, isAdmin: true, plansTouched: true });
     assert.equal(body.name, '笔记本', '首尾空格去掉');
     assert.equal(body.user_id, 7, '管理员能定归属');
     assert.equal(body.enabled, true);
@@ -103,6 +105,7 @@ test('默认方案不在绑定列表里时退回第一个；没绑方案时不�
         ...draft({ planIDs: [3, 4], defaultPlanID: 9 }),
         existing: null,
         isAdmin: true,
+        plansTouched: true,
     });
     assert.deepEqual(body.access_plan_ids, [3, 4]);
     assert.equal(body.default_access_plan_id, 3, '默认项失效时退回列表第一个');
@@ -132,7 +135,7 @@ test('管理员只改名：跟随主档的 Key 一个方案字段都不带', () 
     assert.equal(Object.hasOwn(implicit, 'default_access_plan_id'), false);
 });
 
-test('管理员真动过方案 / 显式绑定的 Key / 新建：方案字段照发', () => {
+test('管理员真动过方案 / 显式绑定的 Key / 新建真勾过方案：方案字段照发', () => {
     const touched = keySaveBody({ ...draft({ planIDs: [3], defaultPlanID: 3 }), existing: followsKey, isAdmin: true, plansTouched: true });
     assert.deepEqual(touched.access_plan_ids, [3], '动过方案就是管理员的显式意图');
     assert.equal(touched.default_access_plan_id, 3);
@@ -141,9 +144,59 @@ test('管理员真动过方案 / 显式绑定的 Key / 新建：方案字段照�
     assert.deepEqual(explicit.access_plan_ids, [3, 4], '本来就是显式绑定的 Key 不会掉绑定');
     assert.equal(explicit.default_access_plan_id, 4);
 
-    const created = keySaveBody({ ...draft({}), existing: null, isAdmin: true });
-    assert.deepEqual(created.access_plan_ids, [3, 4], '新建不受影响');
+    const created = keySaveBody({ ...draft({}), existing: null, isAdmin: true, plansTouched: true });
+    assert.deepEqual(created.access_plan_ids, [3, 4], '新建真勾过方案就是显式绑定');
     assert.equal(created.default_access_plan_id, 4);
+});
+
+// ---- 新建默认继承主人主档（方案 1B） ----------------------------------------
+// 后端 createAPIKey 只有看到 access_plan_ids / default_access_plan_id 才走 APIKeyAccessPlanSet。
+// 弹窗里「打开就带上主人主档的方案」只是展示初值，不是管理员的选择：没真勾过方案就一个方案字段
+// 都不发，新建出来的 Key 才真是「跟随主人主档」；否则一落地就被钉成显式绑定（本次要修的回归）。
+test('管理员新建没碰过方案：access_plan_ids / default_access_plan_id 都不发（后端继承主人主档）', () => {
+    for (const plansTouched of [undefined, false]) {
+        const body = keySaveBody({ ...draft({}), existing: null, isAdmin: true, plansTouched });
+        assert.equal(body.user_id, 7, '归属照发（锁定的归属也靠这个字段落库）');
+        assert.equal(Object.hasOwn(body, 'access_plan_ids'), false, `plansTouched=${plansTouched} 不该发方案清单`);
+        assert.equal(Object.hasOwn(body, 'default_access_plan_id'), false);
+        assert.equal(body.name, '笔记本');
+        assert.deepEqual(body.endpoint_families, ['openai-compatible', 'anthropic'], '其余字段照旧');
+        assertNoAuditFields(body);
+    }
+});
+
+test('管理员新建真勾过方案：只发他勾的那份（显式绑定）', () => {
+    const body = keySaveBody({ ...draft({ planIDs: [5], defaultPlanID: 5 }), existing: null, isAdmin: true, plansTouched: true });
+    assert.deepEqual(body.access_plan_ids, [5]);
+    assert.equal(body.default_access_plan_id, 5);
+});
+
+test('编辑的老规矩没变：显式绑定 / 老数据照发，跟随主档的没动过就不发', () => {
+    const legacy = keySaveBody({ ...draft({}), existing: legacyKey, isAdmin: true });
+    assert.deepEqual(legacy.access_plan_ids, [3, 4], '老 Key 没有 follows 标记，编辑照旧发方案');
+    assert.equal(legacy.default_access_plan_id, 4);
+
+    const follows = keySaveBody({ ...draft({}), existing: followsKey, isAdmin: true });
+    assert.equal(Object.hasOwn(follows, 'access_plan_ids'), false, '跟随主档 + 没动过 = 不发');
+
+    const followsTouched = keySaveBody({ ...draft({ planIDs: [3], defaultPlanID: 3 }), existing: followsKey, isAdmin: true, plansTouched: true });
+    assert.deepEqual(followsTouched.access_plan_ids, [3], '真勾过就变显式');
+});
+
+// 弹窗里换归属：编辑是归属迁移（旧行为：换成新主人的方案并显式写入），新建则只换人，
+// 不算一次「显式方案选择」（顺手清掉给旧主人勾过的方案），否则新建出来的 Key 会被钉成显式绑定。
+// 无条件置 true 只能来自真勾方案 / 改默认项那一处。
+test('抽屉里换归属：编辑照旧迁移方案（显式），新建不钉显式（只清旧选择）', () => {
+    const src = readFileSync(path.resolve(__dirname, '../src/components/modules/key/components/key-drawer.tsx'), 'utf8');
+    const start = src.indexOf('const changeOwner');
+    assert.notEqual(start, -1, 'key-drawer 里应有 changeOwner');
+    const end = src.indexOf('\n    };', start);
+    assert.ok(end > start, 'changeOwner 的结尾应能定位');
+    const block = src.slice(start, end);
+    assert.doesNotMatch(block, /setPlansTouched\(true\)/, '换归属不能无条件把继承钉成显式绑定');
+    assert.match(block, /setPlansTouched\(!!apiKey\)/, '编辑（有 apiKey）= 归属迁移照旧显式；新建 = 回到继承');
+    assert.match(block, /set\(\{ userID: id/, '归属仍然立刻写进草稿');
+    assert.equal([...src.matchAll(/setPlansTouched\(true\)/g)].length, 1, '整个弹窗只有「真勾方案」那一处置 true');
 });
 
 test('普通用户：跟随与否都不发方案字段', () => {

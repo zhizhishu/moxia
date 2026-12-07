@@ -103,12 +103,69 @@ func listAPIKey(c *gin.Context) {
 		resp.Error(c, http.StatusUnauthorized, resp.ErrUnauthorized)
 		return
 	}
+	scope, userID, ok := apiKeyListFilter(c, actor)
+	if !ok {
+		return
+	}
 	apiKeys, err := op.APIKeyList(c.Request.Context(), actor)
 	if err != nil {
 		resp.Error(c, http.StatusInternalServerError, err.Error())
 		return
 	}
+	// scope=mine 钉在 actor 自己；只给 user_id 时（仅管理员能活到这里）筛那个用户。
+	// 两个都不带就不过滤 —— 无参行为与以前逐字一致（管理员全站非访客 / 普通用户本人）。
+	if scope == apiKeyScopeMine || userID > 0 {
+		owner := userID
+		if owner <= 0 {
+			owner = actor.ID
+		}
+		own := make([]model.APIKey, 0, len(apiKeys))
+		for _, apiKey := range apiKeys {
+			if apiKey.UserID == owner {
+				own = append(own, apiKey)
+			}
+		}
+		apiKeys = own
+	}
 	respondAPIKeyList(c, actor, apiKeys)
+}
+
+const (
+	apiKeyScopeMine = "mine"
+	apiKeyScopeAll  = "all"
+)
+
+// apiKeyListFilter 解析 scope / user_id。两个都不带 = 原有行为（管理员看全站非访客、
+// 普通用户只看自己）。判定顺序：scope 语法(400) → user_id 语法(400) → mine+user_id
+// 冲突(400) → all 越权(403) → user_id 越权(403)。
+func apiKeyListFilter(c *gin.Context, actor model.User) (string, int, bool) {
+	scope := strings.TrimSpace(c.Query("scope"))
+	if scope != "" && scope != apiKeyScopeMine && scope != apiKeyScopeAll {
+		resp.Error(c, http.StatusBadRequest, resp.ErrInvalidParam)
+		return "", 0, false
+	}
+	userID := 0
+	if raw := strings.TrimSpace(c.Query("user_id")); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed <= 0 {
+			resp.Error(c, http.StatusBadRequest, resp.ErrInvalidParam)
+			return "", 0, false
+		}
+		userID = parsed
+	}
+	if scope == apiKeyScopeMine && userID > 0 {
+		resp.Error(c, http.StatusBadRequest, resp.ErrInvalidParam)
+		return "", 0, false
+	}
+	if scope == apiKeyScopeAll && !actor.IsAdmin() {
+		resp.Error(c, http.StatusForbidden, "admin permission required")
+		return "", 0, false
+	}
+	if userID > 0 && !actor.IsAdmin() && userID != actor.ID {
+		resp.Error(c, http.StatusForbidden, "admin permission required")
+		return "", 0, false
+	}
+	return scope, userID, true
 }
 
 func updateAPIKey(c *gin.Context) {

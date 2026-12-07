@@ -49,6 +49,7 @@ export interface AccessPlan {
     is_default: boolean;
     auto_sync_channels?: boolean;
     default_multiplier: number;
+    billing_profile_id?: number;
     system_prompt_override?: string;
     prompt_override_mode?: PromptOverrideMode;
     prompt_override_enabled?: boolean;

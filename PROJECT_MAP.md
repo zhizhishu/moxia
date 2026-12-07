@@ -52,20 +52,20 @@ Administrator sections are grouped; other roles use the flat user sequence. Unkn
 Root: `web/src/components/modules/`; production TS/TSX only; counts include nested files.
 Endpoint names below are relative to `web/src/api/endpoints/` (extension omitted).
 
-- [access-plan](web/src/components/modules/access-plan/index.tsx) (24 files): `access-plan`, `channel`, `model`, `setting`, `user`
+- [access-plan](web/src/components/modules/access-plan/index.tsx) (25 files): `access-plan`, `channel`, `model`, `setting`, `user`
 - [apikey-dashboard](web/src/components/modules/apikey-dashboard/index.tsx) (1 files): `apikey`, `user`
 - [channel](web/src/components/modules/channel/index.tsx) (33 files): `channel`, `fingerprint-profile`, `model`, `model-audit`, `stats`
 - [command](web/src/components/modules/command/command-palette.tsx) (2 files): `channel`, `user`
 - [dashboard](web/src/components/modules/dashboard/index.tsx) (6 files): `dashboard`, `stats`, `user`
 - [home](web/src/components/modules/home/index.tsx) (8 files): `stats`, `user`
-- [key](web/src/components/modules/key/index.tsx) (21 files): `access-plan`, `apikey`, `guest-key`, `redeem`, `stats`, `user`
+- [key](web/src/components/modules/key/index.tsx) (24 files): `access-plan`, `apikey`, `guest-key`, `redeem`, `stats`, `user`
 - [log](web/src/components/modules/log/index.tsx) (42 files): `apikey`, `channel`, `intervention`, `log`, `log-severity`, `media-task`,
   `setting`, `user`
 - [login](web/src/components/modules/login/index.tsx) (1 files): `apikey`, `user`
 - [logo](web/src/components/modules/logo/index.tsx) (1 files): no direct endpoint imports
 - [mcp](web/src/components/modules/mcp/index.tsx) (1 files): `apikey`, `mcp`, `model`, `setting`, `user`
 - [migration](web/src/components/modules/migration/index.tsx) (1 files): `migration`
-- [model](web/src/components/modules/model/index.tsx) (10 files): `model`, `setting`
+- [model](web/src/components/modules/model/index.tsx) (11 files): `access-plan`, `model`, `setting`
 - [model-audit](web/src/components/modules/model-audit/index.tsx) (33 files): `channel`, `model-audit`, `setting`
 - [navbar](web/src/components/modules/navbar/nav-more-drawer.tsx) (3 files): `user`
 - [prompt](web/src/components/modules/prompt/index.tsx) (12 files): `access-plan`, `channel`, `prompt-rule`, `redteam-lab`,
@@ -75,7 +75,7 @@ Endpoint names below are relative to `web/src/api/endpoints/` (extension omitted
 - [setting](web/src/components/modules/setting/index.tsx) (35 files): `channel`, `fingerprint-profile`, `log`, `setting`, `update`, `user`
 - [toolbar](web/src/components/modules/toolbar/index.tsx) (3 files): no direct endpoint imports
 - [usage](web/src/components/modules/usage.tsx) (1 files): `usage-report`, `user`
-- [user](web/src/components/modules/user/index.tsx) (25 files): `access-plan`, `apikey`, `redeem`, `stats`, `user`, `user-limits`
+- [user](web/src/components/modules/user/index.tsx) (27 files): `access-plan`, `apikey`, `redeem`, `stats`, `user`, `user-limits`
 
 ## Endpoint buckets / 前端 API
 
@@ -147,7 +147,7 @@ caller: [internal/server/server.go](internal/server/server.go#L60) (RegisterRout
 62 groups / 285 route declarations; paths below are group-relative.
 Group middleware order is preserved. `public` means no group middleware, not an authorization conclusion.
 
-- [access_plan](internal/server/handlers/access_plan.go#L18) `/api/v1/access-plan` [Auth, AdminOnly, RequireJSON]
+- [access_plan](internal/server/handlers/access_plan.go#L19) `/api/v1/access-plan` [Auth, AdminOnly, RequireJSON]
   `DELETE /billing-model-rule/delete/:id`; `DELETE /billing-profile/delete/:id`; `DELETE /delete/:id`
   `DELETE /route-profile/delete/:id`; `DELETE /route-rule/delete/:id`; `DELETE /route-target/delete/:id`
   `GET /billing-profile/list`; `GET /list`; `GET /route-profile/list`; `POST /apikey/:id/bind`
@@ -333,7 +333,7 @@ Imports below are direct handler → admin package edges, not exclusive ownershi
 - [internal/jobs](internal/jobs) (26 Go files, including tests): explicit lifecycle owner plus audit/probe background workers.
   Subtrees: `circuit_probe/`, `creative_audit/`, `model_audit/`
 - [internal/model](internal/model) (79 Go files, including tests): persisted/domain structures and contracts.
-- [internal/op](internal/op) (252 Go files, including tests): authoritative persistence/cache operations; shared by slices and data plane.
+- [internal/op](internal/op) (254 Go files, including tests): authoritative persistence/cache operations; shared by slices and data plane.
 - [internal/prompt](internal/prompt) (3 Go files, including tests): shared prompt resolution.
 - [internal/redact](internal/redact) (9 Go files, including tests): shared redaction policy/engine.
 - [internal/relay](internal/relay) (418 Go files, including tests): protected forwarding orchestration, balancing, retries and streaming.

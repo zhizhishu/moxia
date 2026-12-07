@@ -13,6 +13,55 @@ const DAY = 86400;
 
 const key = (over) => ({ id: 1, name: 'k', api_key: 'sk-moxia-AbCdEfGhIjKlMnOpHm4q', user_id: 2, enabled: true, ...over });
 
+// Hook 行为直接读生产代码：旧调用的缓存键不动，新范围仍共享失效前缀。
+test('Key 列表范围：旧缓存兼容、mine/all/userID URL 与 enabled 独立生效', async () => {
+    const urls = [];
+    const { useAPIKeyList } = load('src/api/endpoints/apikey.ts', {
+        '@tanstack/react-query': { useQuery: (options) => options },
+        '../client': { apiClient: { get: async (url) => { urls.push(url); return []; } } },
+        '@/lib/logger': { logger: {} },
+        './user': { useAuthStore: () => ({}) },
+        './stats': { formatStatsAPIKeyUsage: (value) => value },
+    });
+    const cases = [
+        [undefined, ['apikeys', 'list'], '/api/v1/apikey/list', true],
+        [{}, ['apikeys', 'list'], '/api/v1/apikey/list', true],
+        [{ enabled: false }, ['apikeys', 'list'], '/api/v1/apikey/list', false],
+        [{ scope: 'mine' }, ['apikeys', 'list', { scope: 'mine', userID: null }], '/api/v1/apikey/list?scope=mine', true],
+        [{ scope: 'all' }, ['apikeys', 'list', { scope: 'all', userID: null }], '/api/v1/apikey/list?scope=all', true],
+        [{ userID: 7 }, ['apikeys', 'list', { scope: null, userID: 7 }], '/api/v1/apikey/list?user_id=7', true],
+        [{ scope: 'all', userID: 7, enabled: false }, ['apikeys', 'list', { scope: 'all', userID: 7 }], '/api/v1/apikey/list?scope=all&user_id=7', false],
+    ];
+    for (const [options, queryKey, url, enabled] of cases) {
+        const query = useAPIKeyList(options);
+        assert.deepEqual(query.queryKey, queryKey);
+        assert.deepEqual(query.queryKey.slice(0, 2), ['apikeys', 'list']);
+        assert.equal(query.enabled, enabled);
+        assert.equal(query.refetchInterval, 30000);
+        await query.queryFn();
+        assert.equal(urls.at(-1), url);
+    }
+});
+
+test('方案 1B：本人页与预取一致，风控仍保留无参全量缓存', () => {
+    const page = readSrc('src/components/modules/key/index.tsx');
+    const app = readSrc('src/components/app.tsx');
+    assert.match(page, /useAPIKeyList\(\{ scope: 'mine' \}\)/);
+    assert.match(page, /lockedUser=\{lockedUser\}/);
+    for (const key of ['page.leadAdminMine', 'page.otherUsersHint', 'page.goUsers']) {
+        assert.ok(page.includes(`t('${key}')`), `本人页使用冻结键 ${key}`);
+    }
+    assert.match(page, /onClick=\{\(\) => setActiveItem\('user'\)\}/);
+    const mine = app.slice(app.indexOf("case 'key':"), app.indexOf("case 'prompt':"));
+    assert.match(mine, /queryKey: \['apikeys', 'list', \{ scope: 'mine', userID: null \}\]/);
+    assert.match(mine, /apiClient\.get\('\/api\/v1\/apikey\/list\?scope=mine'\)/);
+    const riskStart = app.indexOf("case 'risk-audit':");
+    assert.notEqual(riskStart, -1);
+    const risk = app.slice(riskStart, app.indexOf('break;', riskStart));
+    assert.match(risk, /queryKey: \['apikeys', 'list'\]/);
+    assert.match(risk, /apiClient\.get\('\/api\/v1\/apikey\/list'\)/);
+});
+
 test('状态和后端鉴权一样：停用 > 过期 > 用完 > 能用', () => {
     assert.equal(f.keyStatus(key({ enabled: false, expire_at: NOW - 1, max_cost: 1 }), 5, NOW), 'off');
     assert.equal(f.keyStatus(key({ expire_at: NOW - 1, max_cost: 1 }), 5, NOW), 'expired');
@@ -269,8 +318,9 @@ test('KeyFamilyPicker：等宽两列胶囊 + 全部/白名单模式 + 至少留�
     assert.match(drawer, /familyLegacy: false/, '真改过清单后老快照提示收起来');
     assert.match(drawer, /familyMode: draft\.familyMode,\s*familiesTouched,/, '保存时把模式与「动没动过」一起交上去');
     assert.match(drawer, /max-sm:min-h-11/, '抽屉里的输入类保留手机 44px 高度');
-    // 抽出 picker 后抽屉必须真瘦身：冻结上限 547，本轮目标 ≤515。
-    assert.ok(drawer.split('\n').length - 1 <= 515, 'key-drawer 本轮瘦身到 515 行以内');
+    // 方案 1B 再抽出模型字段，旧 547 行豁免不再需要。
+    const lines = drawer.split('\n').length - Number(drawer.endsWith('\n'));
+    assert.ok(lines <= 500, 'key-drawer 必须保持 500 行以内');
     assert.ok(picker.split('\n').length - 1 <= 160, 'key-family-picker 不超 160 行');
 });
 
@@ -319,6 +369,55 @@ test('抽屉归属用可搜下拉（按用户名），不再用原生 select', (
     assert.match(drawer, /id="key-owner"/, '下拉带 id，方便外部关联');
     assert.match(drawer, /keywords: `\$\{u\.username\} #\$\{u\.id\}`/, '能按用户名 / #id 搜');
     assert.match(drawer, /onValueChange=\{\(value\) => changeOwner\(Number\(value\)\)\}/, '值仍是 user id');
+});
+
+test('KeyDrawer 锁定归属、模型字段抽离与一次性创建回显契约', () => {
+    const drawer = readSrc('src/components/modules/key/components/key-drawer.tsx');
+    const models = readSrc('src/components/modules/key/components/key-models-field.tsx');
+    const panel = readSrc('src/components/modules/key/components/key-created-panel.tsx');
+    assert.match(drawer, /lockedUser\?:/);
+    assert.match(drawer, /onCreated\?: \(created: APIKey\) => void/);
+    assert.match(drawer, /userID: lockedUser \? lockedUser\.id : draft\.userID/);
+    assert.match(drawer, /ownerID=\{lockedUser \? lockedUser\.id : isAdmin \? draft\.userID : undefined\}/);
+    assert.match(drawer, /lockedUser \? \([\s\S]*?data-key-owner-locked[\s\S]*?\) : isAdmin && \([\s\S]*?<SearchableSelect/);
+    assert.ok(drawer.includes("t('ownerLocked')"));
+    assert.match(drawer, /import \{ ModelsField \} from '\.\/key-models-field'/);
+    assert.doesNotMatch(drawer, /function ModelsField/);
+    assert.match(models, /useAPIKeyModels\(ownerID, \{ enabled: mode === 'only' \}\)/);
+    assert.match(drawer, /setCreated\(made\)/);
+    assert.match(drawer, /if \(created\) return <KeyCreatedPanel created=\{created\} onDone=\{finish\}/);
+    assert.match(drawer, /setCreated\(null\)/);
+    assert.match(drawer, /dropCreateData\(\)/);
+    for (const key of ['createdTitle', 'createdHint', 'createdBaseUrl', 'createdKey', 'createdCopyBoth', 'createdDone']) {
+        assert.ok(panel.includes(`t('${key}'`), `创建回显使用冻结 keys.drawer.${key}`);
+    }
+    for (const source of [drawer, models, panel]) assert.doesNotMatch(source, /<select\b/);
+});
+
+test('创建回显：地址 / 完整 Key 分别复制、复制两者，只有完成关闭', async () => {
+    const copied = [];
+    let closed = 0;
+    const { KeyCreatedPanel } = load('src/components/modules/key/components/key-created-panel.tsx', {
+        'lucide-react': { Check: 'Check', Copy: 'Copy' },
+        'next-intl': { useTranslations: () => (key) => key },
+        '@uidotdev/usehooks': { useCopyToClipboard: () => [null, async (value) => { copied.push(value); }] },
+        '@/components/ui/dialog': { DialogDescription: 'DialogDescription', DialogHeader: 'DialogHeader', DialogTitle: 'DialogTitle' },
+        '@/components/common/Toast': { toast: { success: () => {} } },
+        '@/lib/utils': { cn: (...args) => args.filter(Boolean).join(' ') },
+        '@/components/modules/user/components/ui-bits': { btn: 'btn', btnPrimary: 'btnPrimary', label: 'label' },
+        './key-guide-dialog': { useBaseUrl: () => 'https://gateway.example' },
+    });
+    const created = key({ name: 'fixture', api_key: 'fixture-key-not-a-secret' });
+    const tree = KeyCreatedPanel({ created, onDone: () => { closed += 1; } });
+    const buttons = walkAll(tree, (node, out) => { if (node.type === 'button') out.push(node); });
+    assert.equal(buttons.length, 4);
+    for (const button of buttons) assert.match(button.props.className, /max-sm:min-h-11/, '每个回显操作手机至少 44px');
+    assert.ok(textsOf(tree).includes(created.api_key), '成功区显示完整 Key，不是遮罩');
+    for (const button of buttons.slice(0, 3)) await button.props.onClick();
+    assert.deepEqual(copied, ['https://gateway.example', created.api_key, `createdBaseUrl: https://gateway.example\ncreatedKey: ${created.api_key}`]);
+    assert.equal(closed, 0, '复制不会关闭或丢失明文');
+    buttons[3].props.onClick();
+    assert.equal(closed, 1);
 });
 
 test('模型：空 = 全部模型（不限），有值 = 只限这些', () => {

@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 
@@ -73,14 +74,42 @@ func listAccessBillingProfiles(c *gin.Context) {
 	resp.Success(c, profiles)
 }
 
+// billingMultiplierPatch 只认请求体里显式出现的倍率字段：指针 nil = 这次没发。
+// 创建入口没发就不写这一列（新 profile 本来就是 1，共享 profile 保持原值）；更新入口没发是
+// 400 —— 整行 Save 把没发的字段写成 1 等于悄悄改账单。显式值一律过 op.ValidateBillingMultiplier。
+type billingMultiplierPatch struct {
+	DefaultMultiplier *float64 `json:"default_multiplier"`
+	Multiplier        *float64 `json:"multiplier"`
+}
+
+// billingErrorStatus 把「倍率校验失败」映射成 400；其它持久化错误仍是 500。
+func billingErrorStatus(err error) int {
+	if errors.Is(err, op.ErrInvalidAccessPlanMultiplier) {
+		return http.StatusBadRequest
+	}
+	return http.StatusInternalServerError
+}
+
 func createAccessPlan(c *gin.Context) {
 	var plan model.AccessPlan
-	if err := c.ShouldBindJSON(&plan); err != nil {
+	if err := c.ShouldBindBodyWith(&plan, binding.JSON); err != nil {
 		resp.Error(c, http.StatusBadRequest, err.Error())
 		return
 	}
+	// 倍率只认指针：JSON 省略就不写库（op 侧 0 = 没发，共享 profile 的现有值不动，
+	// 生效倍率由 op 回填进响应）；显式值先在这里过统一校验 —— 直接 op 调用把 0 当「没发」，
+	// 显式 0 不能漏成 200，非法一律 400。
+	var patch billingMultiplierPatch
+	_ = c.ShouldBindBodyWith(&patch, binding.JSON)
+	if patch.DefaultMultiplier != nil {
+		if err := op.ValidateBillingMultiplier(*patch.DefaultMultiplier); err != nil {
+			resp.Error(c, billingErrorStatus(err), err.Error())
+			return
+		}
+		plan.DefaultMultiplier = *patch.DefaultMultiplier
+	}
 	if err := op.AccessPlanCreate(&plan, c.Request.Context()); err != nil {
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.Error(c, billingErrorStatus(err), err.Error())
 		return
 	}
 	scheduleAccessPlanChannelSync()
@@ -103,9 +132,19 @@ func updateAccessPlan(c *gin.Context) {
 		RequestLimitSuccess  *int `json:"request_limit_success"`
 	}
 	_ = c.ShouldBindBodyWith(&limitPatch, binding.JSON)
+	// 倍率也只认指针：显式值（含 0）在写库前先过统一校验 —— SavePlan 会先写 limits 再写方案，
+	// 不能等它失败留下半截。JSON 没发就不管（方案保存本身不写计费列）。
+	var multiplierPatch billingMultiplierPatch
+	_ = c.ShouldBindBodyWith(&multiplierPatch, binding.JSON)
+	if multiplierPatch.DefaultMultiplier != nil {
+		if err := op.ValidateBillingMultiplier(*multiplierPatch.DefaultMultiplier); err != nil {
+			resp.Error(c, billingErrorStatus(err), err.Error())
+			return
+		}
+	}
 	if err := account.SavePlan(c.Request.Context(), &plan, patch, limitPatch.RequestLimitRequests, limitPatch.RequestLimitSuccess); err != nil {
 		status := http.StatusInternalServerError
-		if account.IsInvalid(err) {
+		if account.IsInvalid(err) || errors.Is(err, op.ErrInvalidAccessPlanMultiplier) {
 			status = http.StatusBadRequest
 		}
 		resp.Error(c, status, err.Error())
@@ -304,12 +343,19 @@ func deleteAccessRouteTarget(c *gin.Context) {
 
 func createAccessBillingProfile(c *gin.Context) {
 	var profile model.AccessBillingProfile
-	if err := c.ShouldBindJSON(&profile); err != nil {
+	if err := c.ShouldBindBodyWith(&profile, binding.JSON); err != nil {
 		resp.Error(c, http.StatusBadRequest, err.Error())
 		return
 	}
+	// 省略 = 默认 1；显式值（含 0）交给 op 校验，非法一律 400。
+	var patch billingMultiplierPatch
+	_ = c.ShouldBindBodyWith(&patch, binding.JSON)
+	profile.DefaultMultiplier = 1
+	if patch.DefaultMultiplier != nil {
+		profile.DefaultMultiplier = *patch.DefaultMultiplier
+	}
 	if err := op.AccessBillingProfileCreate(&profile, c.Request.Context()); err != nil {
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.Error(c, billingErrorStatus(err), err.Error())
 		return
 	}
 	resp.Success(c, profile)
@@ -317,12 +363,20 @@ func createAccessBillingProfile(c *gin.Context) {
 
 func updateAccessBillingProfile(c *gin.Context) {
 	var profile model.AccessBillingProfile
-	if err := c.ShouldBindJSON(&profile); err != nil {
+	if err := c.ShouldBindBodyWith(&profile, binding.JSON); err != nil {
 		resp.Error(c, http.StatusBadRequest, err.Error())
 		return
 	}
+	// 更新是整行 Save：没发倍率就报错，不再猜一个 1（以前会静默改成 1）。
+	var patch billingMultiplierPatch
+	_ = c.ShouldBindBodyWith(&patch, binding.JSON)
+	if patch.DefaultMultiplier == nil {
+		resp.Error(c, http.StatusBadRequest, "default_multiplier is required")
+		return
+	}
+	profile.DefaultMultiplier = *patch.DefaultMultiplier
 	if err := op.AccessBillingProfileUpdate(&profile, c.Request.Context()); err != nil {
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.Error(c, billingErrorStatus(err), err.Error())
 		return
 	}
 	resp.Success(c, profile)
@@ -344,16 +398,21 @@ func deleteAccessBillingProfile(c *gin.Context) {
 func updateAccessBillingRules(c *gin.Context) {
 	var req struct {
 		AccessPlanID      int                            `json:"access_plan_id" binding:"required"`
-		DefaultMultiplier float64                        `json:"default_multiplier"`
+		DefaultMultiplier *float64                       `json:"default_multiplier"`
 		Rules             []model.AccessBillingModelRule `json:"rules"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		resp.Error(c, http.StatusBadRequest, err.Error())
 		return
 	}
-	plan, err := op.AccessPlanUpdateBillingRules(req.AccessPlanID, req.DefaultMultiplier, req.Rules, c.Request.Context())
+	// 整表保存的默认倍率必填：没发就 400（以前当 0，静默写成 1）。
+	if req.DefaultMultiplier == nil {
+		resp.Error(c, http.StatusBadRequest, "default_multiplier is required")
+		return
+	}
+	plan, err := op.AccessPlanUpdateBillingRules(req.AccessPlanID, *req.DefaultMultiplier, req.Rules, c.Request.Context())
 	if err != nil {
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.Error(c, billingErrorStatus(err), err.Error())
 		return
 	}
 	resp.Success(c, plan)
@@ -361,12 +420,18 @@ func updateAccessBillingRules(c *gin.Context) {
 
 func createAccessBillingModelRule(c *gin.Context) {
 	var rule model.AccessBillingModelRule
-	if err := c.ShouldBindJSON(&rule); err != nil {
+	if err := c.ShouldBindBodyWith(&rule, binding.JSON); err != nil {
 		resp.Error(c, http.StatusBadRequest, err.Error())
 		return
 	}
+	var patch billingMultiplierPatch
+	_ = c.ShouldBindBodyWith(&patch, binding.JSON)
+	rule.Multiplier = 1
+	if patch.Multiplier != nil {
+		rule.Multiplier = *patch.Multiplier
+	}
 	if err := op.AccessBillingModelRuleCreate(&rule, c.Request.Context()); err != nil {
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.Error(c, billingErrorStatus(err), err.Error())
 		return
 	}
 	resp.Success(c, rule)
@@ -374,12 +439,19 @@ func createAccessBillingModelRule(c *gin.Context) {
 
 func updateAccessBillingModelRule(c *gin.Context) {
 	var rule model.AccessBillingModelRule
-	if err := c.ShouldBindJSON(&rule); err != nil {
+	if err := c.ShouldBindBodyWith(&rule, binding.JSON); err != nil {
 		resp.Error(c, http.StatusBadRequest, err.Error())
 		return
 	}
+	var patch billingMultiplierPatch
+	_ = c.ShouldBindBodyWith(&patch, binding.JSON)
+	if patch.Multiplier == nil {
+		resp.Error(c, http.StatusBadRequest, "multiplier is required")
+		return
+	}
+	rule.Multiplier = *patch.Multiplier
 	if err := op.AccessBillingModelRuleUpdate(&rule, c.Request.Context()); err != nil {
-		resp.Error(c, http.StatusInternalServerError, err.Error())
+		resp.Error(c, billingErrorStatus(err), err.Error())
 		return
 	}
 	resp.Success(c, rule)

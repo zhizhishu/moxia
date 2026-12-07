@@ -89,13 +89,11 @@ var legacySizeCaps = []sizeCap{
 	{"internal/transformer/outbound/openai/chat.go", 1205},
 	{"web/src/components/modules/channel/CardContent.tsx", 677},
 	{"web/src/components/modules/channel/channel-test-dialog.tsx", 713},
-	{"web/src/components/modules/key/components/key-drawer.tsx", 547},
 	{"web/src/components/modules/prompt/RedTeamV2.tsx", 599},
 	{"web/src/components/modules/prompt/index.tsx", 515},
 	{"web/src/components/modules/prompt/rule-editor.tsx", 509},
 	{"web/src/components/modules/prompt/rule-model.ts", 503},
 	{"web/src/components/modules/redact/index.tsx", 539},
-	{"web/src/components/modules/user/components/users-mutate-drawer.tsx", 564},
 }
 
 var legacyMigrationFiles = []string{

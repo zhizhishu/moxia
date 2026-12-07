@@ -7,6 +7,8 @@
 //     所以既不从草稿取、也不按原值回传——旧对象（比如升级前缓存在页面里的 Key）就算
 //     还带着这两个键，也不会被拼进 body，更不会落库。
 //   - 归属 user_id 与方案绑定只有管理员能改（普通用户传了后端也不认，这里干脆不发）。
+//     方案绑定还多两条：新建没真勾过方案就不发（后端让 Key 跟随主人主档）；编辑时
+//     「跟随主档」的 Key 没真动过方案也不发（否则一次改名就把它钉成显式绑定）。
 //   - api_key / user_name / access_plans / last_used_* 是服务端派生或转发路径写的字段，
 //     控制台保存不回传（发了也会被后端 Omit / 忽略）。
 import type { APIKey, CreateAPIKeyRequest } from '@/api/endpoints/apikey';
@@ -40,8 +42,10 @@ export interface KeySaveInput {
     planIDs: number[];
     defaultPlanID?: number;
     /**
-     * 管理员这次是否**真**动过方案（换归属 / 勾方案 / 改默认项）。弹窗里从 false 起，
-     * 只有真改了才置 true——「跟随主人主档」的 Key 没被碰过时不能带方案字段（见下）。
+     * 管理员这次是否**真**要做一次显式方案写入（弹窗里勾方案 / 改默认项；编辑时换归属也算，
+     * 因为那是「把这把 Key 迁到他的方案上」；新建时换归属不算，只是换人）。
+     *  - 新建时不传 / false：一个方案字段都不发，后端按「跟随主人主档」落地；
+     *  - 编辑时不传 / false：跟随主档的 Key 不发方案字段，显式绑定 / 老数据照发（见下）。
      */
     plansTouched?: boolean;
 }
@@ -75,14 +79,19 @@ export function keySaveBody(input: KeySaveInput): CreateAPIKeyRequest {
     };
     const families = endpointFamiliesPatch(input);
     if (families !== undefined) body.endpoint_families = families;
-    // 方案字段的坑：后端 APIKeyUpdate 只要看到 access_plan_ids / default_access_plan_id，
+    // 方案字段的坑（编辑）：后端 APIKeyUpdate 只要看到 access_plan_ids / default_access_plan_id，
     // 就会再走一次 APIKeyAccessPlanSet，把这把 Key 从「跟随主人主档」改成显式绑定
     // （内部会把 access_plan_follows_user 置 false）。所以「跟随主档」的 Key 只要管理员这
     // 一次没真动过方案（只改名 / 改额度 / 动开关），这两个字段就不能发；否则一次改名就把
     // 跟随关系钉死成此刻的子集，主人以后换主档这把 Key 也不会跟。
     // 真动过（plansTouched）才发——那时管理员的意图就是显式绑定。
+    //
+    // 新建同理，而且更简单：弹窗里「打开就带上的主人方案」只是给他看的初值，不是选择。
+    // 没碰过方案（plansTouched !== true）就一个方案字段都不发，后端 APIKeyCreate 不碰方案，
+    // 这把 Key 就是「跟随主人主档」；否则新建出来的 Key 一落地就被钉成显式绑定。
+    const createFollowsOwnerPlan = !input.existing && input.plansTouched !== true;
     const followsOwnerPlanUntouched = input.existing?.access_plan_follows_user === true && input.plansTouched !== true;
-    if (input.isAdmin && !followsOwnerPlanUntouched && input.planIDs.length > 0) {
+    if (input.isAdmin && !createFollowsOwnerPlan && !followsOwnerPlanUntouched && input.planIDs.length > 0) {
         body.access_plan_ids = input.planIDs;
         body.default_access_plan_id = input.defaultPlanID && input.planIDs.includes(input.defaultPlanID)
             ? input.defaultPlanID

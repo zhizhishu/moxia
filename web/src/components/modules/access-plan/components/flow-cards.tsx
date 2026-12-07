@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { PLAN_W, PLAN_H, REQ_W, REQ_H, TGT_W, TGT_H } from '../flow-layout';
 import type { PlanFlowNode, RequestFlowNode, TargetFlowNode, FamilyBandFlowNode, MapFromFlowNode, MapToFlowNode, ChannelMapBandFlowNode } from '../flow-types';
-import { clampRoutePriority, isSpreadMode } from '../helpers';
+import { clampRoutePriority, formatMultiplier, isSpreadMode } from '../helpers';
 import { FAMILY_STYLES } from '../model-family';
 import { accessPlanText } from '../text';
 
@@ -17,7 +17,7 @@ const PlanFlowCard = memo(function PlanFlowCard({ data }: NodeProps<PlanFlowNode
         <div className="rounded-2xl border border-primary/25 bg-primary/10 p-3" style={{ width: PLAN_W, height: PLAN_H }}>
             <div className="text-[10px] font-bold uppercase tracking-[0.2em] text-primary">{data.slug}</div>
             <div className="mt-1 truncate text-sm font-black text-foreground">{data.name}</div>
-            <div className="mt-2 text-xs text-muted-foreground">{accessPlanText('routes.planDefaultMultiplier', { multiplier: data.multiplier })}</div>
+            <div className="mt-2 text-xs text-muted-foreground">{accessPlanText('routes.planDefaultMultiplier', { multiplier: formatMultiplier(data.multiplier) })}</div>
             <Handle type="source" position={Position.Right} className="!size-2 !border-2 !border-background !bg-primary" />
         </div>
     );
@@ -195,7 +195,7 @@ const TargetFlowCard = memo(function TargetFlowCard({ data }: NodeProps<TargetFl
                 </div>
             </div>
             <div className="text-xs text-muted-foreground">
-                <div className="font-bold text-foreground">{data.multiplier}x</div>
+                <div className="font-bold text-foreground">{formatMultiplier(data.multiplier)}×</div>
                 <div className="truncate text-[10px]" title={data.billingSource}>{data.billingSource}</div>
                 <div className="truncate text-[10px]" title={data.fallbackHint}>{data.fallback}</div>
             </div>

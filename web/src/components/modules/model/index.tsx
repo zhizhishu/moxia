@@ -1,8 +1,10 @@
 'use client';
 
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useModelList } from '@/api/endpoints/model';
+import { useAccessPlanList } from '@/api/endpoints/access-plan';
 import { ModelItem } from './Item';
+import { PlanPricingBar } from './plan-pricing-bar';
 import { ModelPriceCatalog } from './PriceCatalog';
 import { useSearchStore, useToolbarViewOptionsStore } from '@/components/modules/toolbar';
 import { VirtualizedGrid } from '@/components/common/VirtualizedGrid';
@@ -14,6 +16,15 @@ export function Model() {
     const layout = useToolbarViewOptionsStore((s) => s.getLayout(pageKey));
     const sortOrder = useToolbarViewOptionsStore((s) => s.getSortOrder(pageKey));
     const filter = useToolbarViewOptionsStore((s) => s.modelFilter);
+
+    // 方案价预览：选中哪一档只活在本页（默认 null = 原价），不落库、不影响任何价格。
+    const [selectedPlanId, setSelectedPlanId] = useState<number | null>(null);
+    const { data: plans = [] } = useAccessPlanList();
+    // 只认「仍然启用」的那一档：方案被停用/删掉后自动回落到原价，不留一个不参与计费的假预览。
+    const selectedPlan = useMemo(
+        () => (selectedPlanId == null ? null : plans.find((plan) => plan.id === selectedPlanId && plan.enabled) ?? null),
+        [plans, selectedPlanId],
+    );
 
     const sortedModels = useMemo(() => {
         if (!models) return [];
@@ -47,6 +58,8 @@ export function Model() {
             <div className="w-full min-w-0 shrink-0">
                 <ModelPriceCatalog />
             </div>
+            {/* 方案条自己整条不渲染（一档启用方案都没有时）：不包一层空 div，免得白占一个 gap 位。 */}
+            <PlanPricingBar selectedPlanId={selectedPlanId} onSelectPlan={setSelectedPlanId} />
             <div className="min-h-0 w-full min-w-0 flex-1">
                 <VirtualizedGrid
                     items={visibleModels}
@@ -55,7 +68,7 @@ export function Model() {
                     estimateItemHeight={112}
                     getItemKey={(model) => `model-${model.name}`}
                     scrollClassName="rounded-none"
-                    renderItem={(model) => <ModelItem model={model} layout={layout} />}
+                    renderItem={(model) => <ModelItem model={model} layout={layout} plan={selectedPlan} />}
                 />
             </div>
         </div>

@@ -43,6 +43,23 @@ func AccessPlanCreate(plan *model.AccessPlan, ctx context.Context) error {
 		tx.Rollback()
 		return err
 	}
+	if plan.DefaultMultiplier > 0 {
+		// 显式倍率以前被静默忽略（profile 恒为 1），现在与方案建档同一条事务落库：
+		// 失败一起回滚，不会因后续步骤失败而改掉共享 profile 的旧值。
+		if err := tx.Model(&model.AccessBillingProfile{}).
+			Where("id = ?", plan.BillingProfileID).
+			Update("default_multiplier", plan.DefaultMultiplier).Error; err != nil {
+			tx.Rollback()
+			return err
+		}
+	} else {
+		// 没发（0）就一个字节都不写，只把生效倍率回填给响应：
+		// 新建 profile 是 1，同名共享 profile 保持对方现有的倍率，不被「没发」改回 1。
+		var profile model.AccessBillingProfile
+		if err := tx.First(&profile, plan.BillingProfileID).Error; err == nil {
+			plan.DefaultMultiplier = profile.DefaultMultiplier
+		}
+	}
 	if !wantEnabled {
 		if err := persistDisabledAfterCreate(tx, &model.AccessPlan{}, []int{plan.ID}); err != nil {
 			tx.Rollback()
@@ -182,6 +199,13 @@ func normalizeAccessPlan(plan *model.AccessPlan) error {
 	// 请求次数限制（方案层覆盖）：0 = 跟随全站默认，负数一律拒绝。
 	if err := model.ValidateRequestLimitCounts(plan.RequestLimitRequests, plan.RequestLimitSuccess); err != nil {
 		return err
+	}
+	// 计费倍率：0 = 本次没发（创建时落默认 1，兼容既有零值调用）；非零值一律按统一口径
+	// 校验，非法直接拒绝，绝不在这里改写成 1。真正落库只发生在 AccessPlanCreate 的建档事务里。
+	if plan.DefaultMultiplier != 0 {
+		if err := ValidateBillingMultiplier(plan.DefaultMultiplier); err != nil {
+			return err
+		}
 	}
 	return nil
 }

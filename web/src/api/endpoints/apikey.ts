@@ -115,21 +115,49 @@ export type UpdateAPIKeyRequest = Pick<APIKey, 'id'> & CreateAPIKeyRequest;
 
 /**
  * 获取 API Key 列表 Hook
- * 
+ *
+ * 末尾什么都不传 = 老行为（不带任何 query）：管理员拿到全站、普通用户拿到本人。
+ * 日志、风控审查、报表、用量这些老页面继续这么用，别改。
+ *
+ * - `scope: 'mine'` → `?scope=mine`：只列当前登录用户自己的（Key 页用这个）。
+ * - `scope: 'all'`  → `?scope=all`：全站（只有管理员真拿到全站，普通用户后端仍只给本人）。
+ * - `userID`        → `?user_id=<id>`：按归属人取。
+ * - `enabled: false`：先不拉（等角色/依赖就绪再开）。
+ *
+ * queryKey 兼容：不带 scope / userID 时仍然是 `['apikeys', 'list']`（老日志、风控、报表、
+ * 既有预取和测试都按这个键读）；带范围时才是
+ * `['apikeys', 'list', { scope, userID }]`，前缀不变，所以
+ * `invalidateQueries({ queryKey: ['apikeys', 'list'] })` 连同当前页的「我的」缓存一起刷到。
+ *
  * @example
- * const { data: apiKeys, isLoading, error } = useAPIKeyList();
- * 
+ * const { data: apiKeys, isLoading, error } = useAPIKeyList({ scope: 'mine' });
+ *
  * if (isLoading) return <Loading />;
  * if (error) return <Error message={error.message} />;
- * 
+ *
  * apiKeys?.forEach(key => console.log(key.name));
  */
-export function useAPIKeyList() {
+export function useAPIKeyList(options?: {
+    scope?: 'mine' | 'all';
+    userID?: number;
+    enabled?: boolean;
+}) {
+    const scope = options?.scope;
+    const userID = options?.userID;
+    // 只有真带了范围才换 key / 拼 query，没带就跟改造前一模一样。
+    const queryKey = scope !== undefined || userID !== undefined
+        ? ['apikeys', 'list', { scope: scope ?? null, userID: userID ?? null }]
+        : ['apikeys', 'list'];
+    const query = [
+        scope ? `scope=${scope}` : '',
+        userID !== undefined ? `user_id=${userID}` : '',
+    ].filter(Boolean).join('&');
     return useQuery({
-        queryKey: ['apikeys', 'list'],
+        queryKey,
         queryFn: async () => {
-            return apiClient.get<APIKey[]>('/api/v1/apikey/list');
+            return apiClient.get<APIKey[]>(`/api/v1/apikey/list${query ? `?${query}` : ''}`);
         },
+        enabled: options?.enabled ?? true,
         refetchInterval: 30000,
     });
 }
@@ -152,7 +180,7 @@ export function useCreateAPIKey() {
             return apiClient.post<APIKey>('/api/v1/apikey/create', data);
         },
         onSuccess: (data) => {
-            logger.log('API Key 创建成功:', data);
+            logger.log('API Key 创建成功:', data.id);
             queryClient.invalidateQueries({ queryKey: ['apikeys', 'list'] });
         },
         onError: (error) => {
@@ -181,7 +209,7 @@ export function useUpdateAPIKey() {
             return apiClient.post<APIKey>('/api/v1/apikey/update', data);
         },
         onSuccess: (data) => {
-            logger.log('API Key 更新成功:', data);
+            logger.log('API Key 更新成功:', data.id);
             queryClient.invalidateQueries({ queryKey: ['apikeys', 'list'] });
         },
         onError: (error) => {

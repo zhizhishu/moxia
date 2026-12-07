@@ -1,13 +1,12 @@
 'use client';
 
-import { useMemo, useState } from 'react';
-import { ArrowRight, BookOpen, Check, Copy, Loader2, Logs, Search, Trash2, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { BookOpen, Check, Copy, Loader2, Trash2, X } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { useCopyToClipboard } from '@uidotdev/usehooks';
 import { toast } from '@/components/common/Toast';
+import { logger } from '@/lib/logger';
 import {
-    useAPIKeyModels,
-    useAPIKeyUsage,
     useCreateAPIKey,
     useUpdateAPIKey,
     type APIKey,
@@ -22,8 +21,8 @@ import { formatUSD } from '@/components/modules/user/lib/balance-preview';
 import { userPlanIDs } from '@/components/modules/user/lib/user-filters';
 import { PlanPicker } from '@/components/modules/user/components/plan-picker';
 import { useRelTime } from '@/components/modules/user/components/shared';
-import { UsageOverview, UsageRangeSeg } from '@/components/modules/user/components/user-usage-tab';
-import { Bar, CheckMark, HelpTip, Pill, Seg, btn, btnDanger, btnPrimary, chip, chipOn, iconBtn, label } from '@/components/modules/user/components/ui-bits';
+import { UsageRangeSeg } from '@/components/modules/user/components/user-usage-tab';
+import { Bar, HelpTip, Pill, Seg, btn, btnDanger, btnPrimary, chip, chipOn, iconBtn, label } from '@/components/modules/user/components/ui-bits';
 import { isPastExpire } from '../lib/expire';
 import { keySaveBody } from '../lib/key-save';
 import {
@@ -42,10 +41,26 @@ import {
     type KeyFamily,
 } from '../lib/key-filters';
 import { KeyFamilyPicker, type KeyFamilyMode } from './key-family-picker';
+import { KeyCreatedPanel } from './key-created-panel';
+import { ModelsField } from './key-models-field';
+import { KeyUsageTab } from './key-usage-tab';
 import { KeyStatusPill, inputCls } from './bits';
 
 export type KeyDrawerTab = 'settings' | 'usage';
 const EXPIRE_PRESETS = [1, 30, 90];
+
+/**
+ * 锁定的归属（用户详情页给某个人新建 Key 时传）：只要求这三格，所以整条 User、
+ * 当前登录用户（useAuthStore 的 user）都能直接传进来，不需要调用方先去裁字段。
+ */
+export interface KeyDrawerOwner {
+    id: number;
+    username: string;
+    access_plans?: User['access_plans'];
+}
+
+/** 草稿里的归属：锁定的精简形状（+ 整条 User 会带来的方案 / 主档字段），planIDs 另算。 */
+type DraftOwner = KeyDrawerOwner & { access_plan_ids?: number[]; default_access_plan_id?: number };
 
 interface Draft {
     name: string;
@@ -63,10 +78,10 @@ interface Draft {
     defaultPlanID?: number;
 }
 
-function draftFrom(key: APIKey | null, owner: User | undefined, plans: AccessPlan[], nowSec: number): Draft {
+function draftFrom(key: APIKey | null, owner: DraftOwner | undefined, ownerPlanIDs: number[], plans: AccessPlan[], nowSec: number): Draft {
     const models = keyModels(key);
     const family = inspectKeyFamilies(key);
-    let planIDs: number[] = key ? keyPlanIDs(key) : owner ? userPlanIDs(owner) : [];
+    let planIDs: number[] = key ? keyPlanIDs(key) : ownerPlanIDs;
     if (planIDs.length === 0 && !key) {
         const enabled = plans.filter((p) => p.enabled);
         const fallback = enabled.find((p) => p.is_default) ?? enabled[0];
@@ -100,6 +115,13 @@ interface KeyDrawerProps {
     users: User[];
     plans: AccessPlan[];
     spentOf: (id: number) => number;
+    /**
+     * 传了就锁定归属（用户详情页给这个人新建 Key）：只读显示用户名、不渲全站用户下拉，
+     * 可选模型按这个人的 id 拉，保存也一定发这个 id。不传 = 现有行为（管理员可选人）。
+     */
+    lockedUser?: KeyDrawerOwner;
+    /** 新建成功回调（父页面用来刷新 / 选中）；它不影响弹窗里的一次性创建成功区。 */
+    onCreated?: (created: APIKey) => void;
     onDelete: (key: APIKey) => void;
     onGuide: (key: APIKey) => void;
     onViewLogs: (key: APIKey) => void;
@@ -108,7 +130,7 @@ type DialogFields = Omit<KeyDrawerProps, 'open' | 'onOpenChange'> & { onClose: (
 
 // 编辑 / 新建 API Key：左栏这把 Key 本身，右栏它能用什么（模型、方案），钱和期限沉到底栏。key=null 是「新建」。
 // 风控审查的两个旧字段已退役（next-1129b）：不显示、不从草稿取、不按旧对象回传（见 lib/key-save.ts）。
-export function KeyDrawer({ open, onOpenChange, apiKey, tab, onTabChange, users, plans, spentOf, onDelete, onGuide, onViewLogs }: KeyDrawerProps) {
+export function KeyDrawer({ open, onOpenChange, apiKey, tab, onTabChange, users, plans, spentOf, lockedUser, onCreated, onDelete, onGuide, onViewLogs }: KeyDrawerProps) {
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
             {open && (
@@ -124,6 +146,8 @@ export function KeyDrawer({ open, onOpenChange, apiKey, tab, onTabChange, users,
                         users={users}
                         plans={plans}
                         spentOf={spentOf}
+                        lockedUser={lockedUser}
+                        onCreated={onCreated}
                         onClose={() => onOpenChange(false)}
                         onDelete={onDelete}
                         onGuide={onGuide}
@@ -135,20 +159,30 @@ export function KeyDrawer({ open, onOpenChange, apiKey, tab, onTabChange, users,
     );
 }
 
-function DialogBody({ apiKey, tab, onTabChange, users, plans, spentOf, onClose, onDelete, onGuide, onViewLogs }: DialogFields) {
+function DialogBody({ apiKey, tab, onTabChange, users, plans, spentOf, lockedUser, onCreated, onClose, onDelete, onGuide, onViewLogs }: DialogFields) {
     const t = useTranslations('keys.drawer');
     const me = useAuthStore((s) => s.user);
     const isAdmin = me?.role === 'admin';
     const [nowSec] = useState(() => Math.floor(Date.now() / 1000));
-    const [draft, setDraft] = useState<Draft>(() => draftFrom(apiKey, users.find((u) => u.id === me?.id) ?? (me as User | undefined), plans, nowSec));
+    // 归属：锁定就一定是锁定的那个人（连 user_id 也从这里发）；否则自己那条记录。
+    const selfUser = users.find((u) => u.id === me?.id) ?? me ?? undefined;
+    const draftOwner: DraftOwner | undefined = lockedUser ?? selfUser;
+    // 方案 id 跟 user/lib 同一口径（userPlanIDs）；锁定的精简归属只能看到自己绑定的方案。
+    const draftPlanIDs = lockedUser ? lockedUser.access_plans?.map((p) => p.id) ?? [] : selfUser ? userPlanIDs(selfUser) : [];
+    const [draft, setDraft] = useState<Draft>(() => draftFrom(apiKey, draftOwner, draftPlanIDs, plans, nowSec));
     const [range, setRange] = useState<UserUsageRange>('7d');
-    // 方案：只有真换过归属 / 勾过方案 / 改过默认项才发方案字段，免得一次改名把「跟随主档」钉成显式绑定。
+    // 方案：只有真勾过方案 / 改过默认项才是「显式选择」。新建不出手就不发方案字段（后端让 Key 跟随主人主档）。
     const [plansTouched, setPlansTouched] = useState(false);
+    // 新建成功后的一次性回显：完整 Key 只存这一次（不落存储），点完成 / 关窗就清。
+    const [created, setCreated] = useState<APIKey | null>(null);
     // 协议这次动没动过：新建就是弹窗里的选择（true）；编辑从 false 起，只有真换模式 / 真勾选才算。
     const [familiesTouched, setFamiliesTouched] = useState(!apiKey);
     const create = useCreateAPIKey();
     const update = useUpdateAPIKey();
     const pending = create.isPending || update.isPending;
+    // 明文 Key 只活一次：mutation 里那份（create.data）拿走后 / 组件卸载时都 reset 掉，不写任何存储。
+    const dropCreateData = create.reset;
+    useEffect(() => () => { dropCreateData(); }, [dropCreateData]);
     const set = (p: Partial<Draft>) => setDraft((d) => ({ ...d, ...p }));
     const spent = apiKey ? spentOf(apiKey.id) : 0;
 
@@ -159,7 +193,9 @@ function DialogBody({ apiKey, tab, onTabChange, users, plans, spentOf, onClose, 
         const owner = users.find((u) => u.id === id);
         const ids = owner ? userPlanIDs(owner) : [];
         // 换了人：方案跟着换成他自己的（他用不了的方案配上也没用）；限定的模型也清掉，因为能选的模型跟着人变。
-        setPlansTouched(true);
+        // 编辑：归属迁移照旧算一次显式方案写入（旧行为，换成他的方案）。
+        // 新建：换归属只是换人，不算显式选择——顺手清掉给旧主人勾过的方案，仍然让 Key 继承新主人主档。
+        setPlansTouched(!!apiKey);
         set({ userID: id, planIDs: ids.length > 0 ? ids : draft.planIDs, defaultPlanID: owner?.default_access_plan_id || ids[0] || draft.defaultPlanID, models: [], modelMode: 'all' });
     };
 
@@ -177,9 +213,9 @@ function DialogBody({ apiKey, tab, onTabChange, users, plans, spentOf, onClose, 
         if (draft.familyMode === 'allowlist' && familiesTouched && draft.families.length === 0) { toast.error(t('needFamily')); return; }
         const expireChanged = !apiKey || (apiKey.expire_at ?? 0) !== draft.expireAt;
         if (expireChanged && isPastExpire(draft.expireAt)) { toast.error(t('pastExpire')); return; }
-        // 整行 body 的拼法（含哪些旧字段不回传）见 lib/key-save.ts。
+        // 整行 body 的拼法（含哪些旧字段不回传）见 lib/key-save.ts。锁定归属时归属一律用锁定的那个 id。
         const body = keySaveBody({
-            existing: apiKey, isAdmin, name: draft.name, userID: draft.userID,
+            existing: apiKey, isAdmin, name: draft.name, userID: lockedUser ? lockedUser.id : draft.userID,
             enabled: draft.enabled, expireAt: draft.expireAt, maxCost: capNum,
             modelMode: draft.modelMode, models: draft.models, families: draft.families,
             familyMode: draft.familyMode, familiesTouched, planIDs: draft.planIDs,
@@ -189,15 +225,25 @@ function DialogBody({ apiKey, tab, onTabChange, users, plans, spentOf, onClose, 
             if (apiKey) {
                 await update.mutateAsync({ ...body, id: apiKey.id });
                 toast.success(t('saved', { name: body.name }));
+                onClose();
             } else {
-                await create.mutateAsync(body);
-                toast.success(t('created', { name: body.name }), { description: t('createdHint') });
+                // 新建成功不关窗：把完整 Key 一次性回显出来（关掉就清）。
+                const made = await create.mutateAsync(body);
+                toast.success(t('created', { name: body.name }));
+                // 先把明文落进成功区并清掉 mutation 副本，最后才回调父页面：
+                // 回调是别人的代码，抛错也不能把这份 Key 弄丢（明文只在这里出现一次）。
+                setCreated(made);
+                dropCreateData();
+                try { onCreated?.(made); } catch (err) { logger.error('onCreated callback failed (key already created):', err); }
             }
-            onClose();
         } catch (error) {
             toast.error(t('saveFailed'), { description: (error as { message?: string } | null)?.message });
         }
     };
+
+    // 一次性创建成功区：点「完成」先清掉手里这份完整 Key（state + mutation 副本），再关窗。
+    const finish = () => { setCreated(null); dropCreateData(); onClose(); };
+    if (created) return <KeyCreatedPanel created={created} onDone={finish} />;
 
     return (
         <>
@@ -219,11 +265,20 @@ function DialogBody({ apiKey, tab, onTabChange, users, plans, spentOf, onClose, 
                             <div className="col-span-4 min-w-0 space-y-4">
                                 <section className="space-y-3">
                                     <div className="grid grid-cols-4 items-start gap-3">
-                                        <label className={cn('col-span-4 block min-w-0', isAdmin && 'sm:col-span-2')}>
+                                        <label className={cn('col-span-4 block min-w-0', (isAdmin || lockedUser) && 'sm:col-span-2')}>
                                             <div className={label}>{t('name')}</div>
                                             <input className={cn(inputCls, 'min-w-0')} value={draft.name} maxLength={100} placeholder={t('namePlaceholder')} onChange={(e) => set({ name: e.target.value })} autoFocus={!apiKey} />
                                         </label>
-                                        {isAdmin && (
+                                        {lockedUser ? (
+                                            <div className="col-span-4 block min-w-0 sm:col-span-2">
+                                                <div className={label}>{t('owner')}<HelpTip content={t('ownerTip')} align="end" /></div>
+                                                {/* 锁定的归属：只读显示这个人，不摆全站用户下拉；保存时发的也是这个 id。 */}
+                                                <div data-key-owner-locked className="flex h-9 min-w-0 items-center gap-2 rounded-xl border border-input bg-muted/40 px-3 text-sm max-sm:min-h-11">
+                                                    <span className="min-w-0 flex-1 truncate">{lockedUser.username}</span>
+                                                    <span className="shrink-0 text-xs text-muted-foreground">{t('ownerLocked')}</span>
+                                                </div>
+                                            </div>
+                                        ) : isAdmin && (
                                             <div className="col-span-4 block min-w-0 sm:col-span-2">
                                                 <div className={label}>{t('owner')}<HelpTip content={t('ownerTip')} align="end" /></div>
                                                 {/* 用户多了原生 select 没法搜：换成能按用户名搜的下拉（值仍是 user id）。 */}
@@ -255,7 +310,7 @@ function DialogBody({ apiKey, tab, onTabChange, users, plans, spentOf, onClose, 
 
                             <div className="col-span-4 min-w-0 space-y-4">
                                 <ModelsField
-                                    ownerID={isAdmin ? draft.userID : undefined}
+                                    ownerID={lockedUser ? lockedUser.id : isAdmin ? draft.userID : undefined}
                                     mode={draft.modelMode}
                                     models={draft.models}
                                     onMode={(modelMode) => set({ modelMode })}
@@ -419,92 +474,6 @@ function ExpiryField({ expireAt, nowSec, onChange, className }: { expireAt: numb
             <div className={cn('mt-1.5 text-xs', e.kind === 'past' ? 'text-destructive' : 'text-muted-foreground')}>
                 {e.kind === 'forever' ? t('foreverHint') : e.kind === 'past' ? t('pastHint') : t('expireHint', { tz, n: e.days })}
             </div>
-        </div>
-    );
-}
-
-function ModelsField({ ownerID, mode, models, onMode, onModels }: {
-    ownerID?: number; mode: 'all' | 'only'; models: string[]; onMode: (m: 'all' | 'only') => void; onModels: (m: string[]) => void;
-}) {
-    const t = useTranslations('keys.drawer');
-    const { data: available = [], isLoading } = useAPIKeyModels(ownerID, { enabled: mode === 'only' });
-    const [q, setQ] = useState('');
-    const list = useMemo(() => {
-        // 已选但现在列表里没有的（下线了 / 换了人）也列出来，方便取消。
-        const extra = models.filter((m) => !available.includes(m));
-        return [...extra, ...available].filter((m) => !q.trim() || m.toLowerCase().includes(q.trim().toLowerCase()));
-    }, [available, models, q]);
-    const toggle = (m: string) => onModels(models.includes(m) ? models.filter((x) => x !== m) : [...models, m]);
-    return (
-        <section className="rounded-2xl border border-border/70 p-4">
-            <div className="mb-2 flex min-w-0 items-center justify-between gap-2">
-                <h4 className="flex min-w-0 items-center gap-1 text-sm font-semibold">{t('models')}<HelpTip content={t('modelsTip')} /></h4>
-                <Seg size="sm" value={mode} onChange={onMode} options={[{ value: 'all', label: t('modelsAll') }, { value: 'only', label: t('modelsOnly') }]} />
-            </div>
-            {mode === 'all' ? (
-                <div className="text-xs text-muted-foreground">{t('modelsAllHint')}</div>
-            ) : (
-                <div>
-                    <div className="flex items-center gap-2">
-                        <label className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg border border-input bg-background px-2 text-xs max-sm:min-h-11">
-                            <Search className="size-3.5 shrink-0 text-muted-foreground" />
-                            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('modelsSearch')} className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground" />
-                        </label>
-                        <span className="shrink-0 text-xs text-muted-foreground">{t('modelsPicked', { n: models.length })}</span>
-                        {models.length > 0 && <button type="button" className="shrink-0 text-xs text-primary hover:underline" onClick={() => onModels([])}>{t('modelsClear')}</button>}
-                    </div>
-                    <div className="mt-2 max-h-64 overflow-y-auto rounded-xl border border-border/70">
-                        {isLoading ? (
-                            <div className="flex justify-center py-6 text-muted-foreground"><Loader2 className="size-4 animate-spin" /></div>
-                        ) : list.length === 0 ? (
-                            <div className="px-3 py-6 text-center text-xs text-muted-foreground">{available.length === 0 ? t('modelsNone') : t('modelsNoMatch')}</div>
-                        ) : list.map((m) => {
-                            const on = models.includes(m);
-                            const gone = !available.includes(m);
-                            return (
-                                <button key={m} type="button" data-compact="true" onClick={() => toggle(m)} className={cn('flex w-full items-center gap-2 border-b border-border/50 px-3 py-1.5 text-left text-sm last:border-b-0 hover:bg-muted/50', on && 'bg-primary/5')}>
-                                    <CheckMark checked={on} />
-                                    <span className="min-w-0 flex-1 truncate font-mono text-xs">{m}</span>
-                                    {gone && <span className="shrink-0 text-[11px] text-amber-700 dark:text-amber-400">{t('modelGone')}</span>}
-                                </button>
-                            );
-                        })}
-                    </div>
-                    <div className="mt-1.5 text-xs text-muted-foreground">{t('modelsOnlyHint')}</div>
-                </div>
-            )}
-        </section>
-    );
-}
-
-function KeyUsageTab({ apiKey, range, spent, nowSec, onViewLogs }: { apiKey: APIKey; range: UserUsageRange; spent: number; nowSec: number; onViewLogs: () => void }) {
-    const t = useTranslations('keys.drawer');
-    const tu = useTranslations('user.usage');
-    const rel = useRelTime();
-    const { data: usage, isLoading } = useAPIKeyUsage(apiKey.id, range);
-    const s = spendState(spent, apiKey.max_cost);
-    return (
-        <div className="space-y-5">
-            <div className="grid grid-cols-4 gap-2">
-                <div className="col-span-2 min-w-0 rounded-2xl border border-border/70 bg-muted/20 px-4 py-3">
-                    <div className="flex items-center gap-1 text-xs text-muted-foreground">{t('total')}<HelpTip content={t('totalTip')} /></div>
-                    <div className="mt-1 flex items-baseline gap-1">
-                        <span className="text-lg font-semibold tabular-nums">{formatUSD(spent)}</span>
-                        {s.limited && <span className="text-xs text-muted-foreground">/ {formatUSD(apiKey.max_cost ?? 0)}</span>}
-                    </div>
-                    {s.limited ? <Bar value={s.pct} tone={s.level === 'over' ? 'danger' : 'primary'} className={cn('mt-1.5', s.level === 'near' && '[&>i]:bg-amber-500')} /> : <div className="text-[11px] text-muted-foreground">{t('noCap')}</div>}
-                </div>
-                <div className="col-span-2 min-w-0 rounded-2xl border border-border/70 bg-muted/20 px-4 py-3">
-                    <div className="text-xs text-muted-foreground">{t('lastUsedTitle')}</div>
-                    <div className="mt-1 text-lg font-semibold">{apiKey.last_used_at ? rel(apiKey.last_used_at, nowSec) : t('neverUsed')}</div>
-                    <div className="font-mono text-[11px] text-muted-foreground">{apiKey.last_used_ip || '—'}</div>
-                </div>
-            </div>
-            <UsageOverview usage={usage} loading={isLoading} range={range} costTip={tu('costTip')} wide />
-            <button type="button" onClick={onViewLogs} className="flex w-full items-center justify-between rounded-2xl bg-muted/40 px-3 py-2 text-sm hover:bg-muted/70">
-                <span className="flex items-center gap-2"><Logs className="size-4" />{t('viewLogs')}</span>
-                <ArrowRight className="size-4 text-muted-foreground" />
-            </button>
         </div>
     );
 }

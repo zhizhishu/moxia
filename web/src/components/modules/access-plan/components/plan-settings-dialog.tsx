@@ -13,9 +13,11 @@ import { UnsavedChangesConfirm } from './unsaved-changes-confirm';
 
 export function PlanSettingsDialog({
     plan,
+    plans,
     modelNames,
 }: {
     plan: AccessPlan;
+    plans?: AccessPlan[];
     modelNames: string[];
 }) {
     const t = accessPlanText;
@@ -65,6 +67,7 @@ export function PlanSettingsDialog({
                     <BillingRulesEditor
                         key={`billing-${plan.id}`}
                         plan={plan}
+                        plans={plans}
                         modelNames={modelNames}
                         onDirtyChange={setBillingDirty}
                     />

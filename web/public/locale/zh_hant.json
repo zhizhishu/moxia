@@ -1265,6 +1265,13 @@
         "saveFailed": "儲存失敗",
         "intervalInvalid": "請填大於 0 的整數"
       }
+    },
+    "pricing": {
+      "planLabel": "按方案預覽價格",
+      "basePrice": "原價",
+      "multiplierBadge": "{multiplier}×",
+      "planHint": "唯讀預覽：實際扣費 = 基礎價 × 方案預設倍率 × 模型單獨倍率（未定價模型不計費）",
+      "formulaTip": "預設 {default}× × 模型 {model}× = {final}×"
     }
   },
   "log": {
@@ -2326,6 +2333,7 @@
       "tabs": "欄目",
       "profile": "資料",
       "usage": "用量",
+      "tabKeys": "API Key",
       "createTitle": "新增使用者",
       "close": "關閉",
       "active": "啟用",
@@ -2447,6 +2455,25 @@
       "keyOff": "停用",
       "viewLogs": "看他最近的請求"
     },
+    "keys": {
+      "title": "{name} 的 API Key",
+      "count": "共 {n} 把",
+      "add": "新建 Key",
+      "empty": "該用戶還沒有普通 API Key",
+      "edit": "編輯",
+      "copy": "複製",
+      "copied": "已複製 {name}",
+      "enable": "啟用",
+      "disable": "停用",
+      "delete": "刪除",
+      "deleteTitle": "刪除 API Key",
+      "deleteDesc": "確定刪除「{name}」嗎？刪除後該金鑰將立即失效。",
+      "deleted": "已刪除 {name}",
+      "toggled": "已更新狀態",
+      "failed": "操作失敗",
+      "viewLogs": "看日誌",
+      "manageKeys": "管理他的 Key"
+    },
     "access": {
       "tab": "IP 與用戶端",
       "alertTitle": "IP / 用戶端異常切換",
@@ -2544,6 +2571,9 @@
   "keys": {
     "page": {
       "leadAdmin": "每把 Key 能用什麼、用了多少，都在這裡。",
+      "leadAdminMine": "僅管理你自己名下的普通 API Key；其他用戶的 Key 請在「用戶」板塊查看與增刪。",
+      "otherUsersHint": "管理其他用戶的 Key 請前往「用戶」板塊",
+      "goUsers": "前往用戶管理",
       "leadUser": "複製 Key，填進客戶端就能用。",
       "guide": "接入說明",
       "redeem": "兌換碼",
@@ -2677,6 +2707,7 @@
       "namePlaceholder": "比如：筆記本、伺服器",
       "owner": "歸屬使用者",
       "ownerTip": "Key 算誰的：花費扣他的餘額 / 月卡，方案和能選的模型也跟著他。",
+      "ownerLocked": "已鎖定歸屬用戶",
       "roleAdmin": "管理員",
       "enabledOn": "能用",
       "enabledOff": "已停用",
@@ -2745,7 +2776,12 @@
       "pastExpire": "有效期不能是已經過去的時間",
       "saved": "已儲存 {name}",
       "created": "已建立 {name}",
-      "createdHint": "在列表裡點 Key 旁邊的按鈕複製。",
+      "createdTitle": "API Key 已建立",
+      "createdHint": "請複製保存下方金鑰與接入位址，關閉後仍可在列表查看。",
+      "createdBaseUrl": "接入位址",
+      "createdKey": "金鑰",
+      "createdCopyBoth": "複製位址與金鑰",
+      "createdDone": "完成",
       "saveFailed": "儲存失敗",
       "total": "累計花費",
       "totalTip": "從建立到現在，不隨上面的時間段變。上限按這個數算。",

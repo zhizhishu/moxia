@@ -353,10 +353,10 @@ func HandleBatchImageSubmit(c *gin.Context) {
 			ReferenceImages: refs,
 		})
 	}
-
 	job, err := batchImageService.Submit(c.Request.Context(), batchimage.SubmitInput{
 		OwnerUserID:      userID,
 		OwnerTokenID:     tokenID,
+		AccessPlan:       heldRequestAccessPlan(c, tokenID),
 		Model:            strings.TrimSpace(request.Model),
 		Provider:         strings.TrimSpace(request.Provider),
 		Items:            items,

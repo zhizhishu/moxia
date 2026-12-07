@@ -117,10 +117,12 @@ export function UsageOverview({ usage, loading, range, costTip, wide }: { usage:
 }
 
 // 抽屉「用量」页：请求(成功率)、花费、Tokens；每天花费柱状图；常用模型前 3；他的 API Key；看他最近的请求。
-export function UserUsageTab({ user, range, onViewLogs }: { user: User; range: UserUsageRange; onViewLogs: () => void }) {
+// 「他的 API Key」只拉这个人自己的（useAPIKeyList 带 userID，不拉全站）；标题边的小按钮切到第 7 个页签去管。
+export function UserUsageTab({ user, range, onViewLogs, onManageKeys }: { user: User; range: UserUsageRange; onViewLogs: () => void; onManageKeys?: () => void }) {
     const t = useTranslations('user.usage');
+    const tk = useTranslations('user');
     const { data: usage, isLoading } = useUserUsage(user.id, range);
-    const { data: keys = [] } = useAPIKeyList();
+    const { data: keys = [] } = useAPIKeyList({ userID: user.id });
     const { data: keyStats = [] } = useStatsAPIKey();
     const userKeys = keys.filter((k) => k.user_id === user.id);
     const costOf = (id: number) => keyStats.find((s) => s.api_key_id === id)?.total_cost.raw ?? 0;
@@ -130,9 +132,17 @@ export function UserUsageTab({ user, range, onViewLogs }: { user: User; range: U
             <UsageOverview usage={usage} loading={isLoading} range={range} costTip={user.role === 'admin' ? t('costTipAdmin') : t('costTip')} />
 
             <section>
-                <div className="mb-2 flex items-center justify-between">
-                    <h4 className="flex items-center gap-1 text-sm font-semibold">{t('keys')}<HelpTip content={t('keysTip')} /></h4>
-                    <span className="text-xs text-muted-foreground">{t('keysCount', { n: userKeys.length })}</span>
+                <div className="mb-2 flex items-center justify-between gap-2">
+                    <h4 className="flex min-w-0 items-center gap-1 text-sm font-semibold">{t('keys')}<HelpTip content={t('keysTip')} /></h4>
+                    <div className="flex shrink-0 items-center gap-2">
+                        <span className="text-xs tabular-nums text-muted-foreground">{t('keysCount', { n: userKeys.length })}</span>
+                        {onManageKeys && (
+                            <button type="button" onClick={onManageKeys}
+                                className="inline-flex h-8 items-center gap-1 rounded-lg px-2 text-xs font-medium text-primary hover:bg-primary/10 max-sm:min-h-11">
+                                {tk('keys.manageKeys')}<ArrowRight className="size-3.5" />
+                            </button>
+                        )}
+                    </div>
                 </div>
                 {userKeys.length === 0 ? (
                     <div className="rounded-2xl border border-dashed border-border/70 px-3 py-4 text-center text-xs text-muted-foreground">{t('noKeys')}</div>

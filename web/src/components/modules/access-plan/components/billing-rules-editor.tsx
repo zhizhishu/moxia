@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { BadgeDollarSign, Loader2, Plus, Save, Trash2 } from 'lucide-react';
+import { AlertTriangle, BadgeDollarSign, Loader2, Plus, Save, Trash2 } from 'lucide-react';
 import { type AccessPlan, type AccessPlanBillingRule, useUpdateAccessPlanBillingRules } from '@/api/endpoints/access-plan';
 import { toast } from '@/components/common/Toast';
 import { Button } from '@/components/ui/button';
@@ -9,7 +9,7 @@ import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { marketModelName } from '@/lib/model-aliases';
 import { sameDraft, shouldResyncDraft } from '../edit-state';
-import { apiErrorMessage, asNumber } from '../helpers';
+import { apiErrorMessage, isValidMultiplier, sharedBillingPlanNames } from '../helpers';
 import { accessPlanText } from '../text';
 
 function billingServerVersion(plan: Pick<AccessPlan, 'id' | 'default_multiplier' | 'billing_rules'>): string {
@@ -18,10 +18,12 @@ function billingServerVersion(plan: Pick<AccessPlan, 'id' | 'default_multiplier'
 
 export function BillingRulesEditor({
     plan,
+    plans = [],
     modelNames,
     onDirtyChange,
 }: {
     plan: AccessPlan;
+    plans?: AccessPlan[];
     modelNames: string[];
     onDirtyChange?: (dirty: boolean) => void;
 }) {
@@ -61,9 +63,15 @@ export function BillingRulesEditor({
         setRules((current) => current.filter((_, currentIndex) => currentIndex !== index));
     };
 
-    const invalid = rules.some((rule) => rule.model_name.trim().length === 0 || !Number.isFinite(rule.multiplier));
+    const invalidMultiplier = !isValidMultiplier(defaultMultiplier)
+        || rules.some((rule) => !isValidMultiplier(rule.multiplier));
+    const invalidModelName = rules.some((rule) => rule.model_name.trim().length === 0);
+    const invalid = invalidMultiplier || invalidModelName;
+    const sharedNames = sharedBillingPlanNames(plans, plan);
+    const errorId = `access-plan-billing-error-${plan.id}`;
 
     const save = () => {
+        if (invalid || updateBilling.isPending) return;
         updateBilling.mutate(
             {
                 access_plan_id: plan.id,
@@ -115,12 +123,16 @@ export function BillingRulesEditor({
                 : Number(parsed.default_multiplier ?? defaultMultiplier);
             const rawRules = Array.isArray(parsed) ? parsed : parsed.rules;
             if (!Array.isArray(rawRules)) throw new Error('rules must be an array');
-            setDefaultMultiplier(Number.isFinite(nextDefault) ? nextDefault : defaultMultiplier);
-            setRules(rawRules.map((rule) => ({
+            const nextRules = rawRules.map((rule) => ({
                 model_name: String(rule.model_name ?? '').trim(),
-                multiplier: Number.isFinite(Number(rule.multiplier)) ? Number(rule.multiplier) : 1,
+                multiplier: Number(rule.multiplier),
                 enabled: rule.enabled ?? true,
-            })));
+            }));
+            if (!isValidMultiplier(nextDefault) || nextRules.some((rule) => !isValidMultiplier(rule.multiplier))) {
+                throw new Error(t('billing.invalidMultiplier'));
+            }
+            setDefaultMultiplier(nextDefault);
+            setRules(nextRules);
             toast.success(t('toast.jsonApplied'));
         } catch (error) {
             toast.error(t('toast.jsonInvalid'), { description: error instanceof Error ? error.message : String(error) });
@@ -128,7 +140,7 @@ export function BillingRulesEditor({
     };
 
     return (
-        <div className="rounded-3xl border border-border bg-card p-5">
+        <div className="rounded-3xl border border-border bg-card p-4">
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
                 <h3 className="flex items-center gap-2 text-base font-semibold">
                     <BadgeDollarSign className="size-5" />
@@ -151,14 +163,28 @@ export function BillingRulesEditor({
                 </div>
             </div>
 
+            <p className="mb-4 text-xs text-muted-foreground">{t('billing.formula')}</p>
+            {sharedNames.length > 0 && (
+                <div role="note" className="mb-4 flex items-start gap-2 rounded-xl border border-primary/30 bg-primary/10 p-4 text-sm text-foreground">
+                    <AlertTriangle className="mt-1 size-4 shrink-0 text-primary" />
+                    <span>{t('billing.sharedHint', { names: sharedNames.join('、') })}</span>
+                </div>
+            )}
+            {invalid && (
+                <p id={errorId} role="alert" className="mb-4 text-sm text-destructive">
+                    {t(invalidMultiplier ? 'billing.invalidMultiplier' : 'billing.invalidModelName')}
+                </p>
+            )}
             <label className="mb-4 grid gap-1 text-xs text-muted-foreground md:max-w-xs">
                 {t('billing.defaultMultiplier')}
                 <Input
                     type="number"
-                    step="0.01"
-                    min={0}
-                    value={defaultMultiplier}
-                    onChange={(event) => setDefaultMultiplier(asNumber(event.target.value, 1))}
+                    step="any"
+                    min="0.0001"
+                    value={Number.isFinite(defaultMultiplier) ? defaultMultiplier : ''}
+                    onChange={(event) => setDefaultMultiplier(event.target.valueAsNumber)}
+                    aria-invalid={!isValidMultiplier(defaultMultiplier)}
+                    aria-describedby={invalidMultiplier ? errorId : undefined}
                     className="rounded-xl"
                 />
             </label>
@@ -214,10 +240,12 @@ export function BillingRulesEditor({
                         </div>
                         <Input
                             type="number"
-                            step="0.01"
-                            min={0}
-                            value={rule.multiplier}
-                            onChange={(event) => updateRule(index, { multiplier: asNumber(event.target.value, 1) })}
+                            step="any"
+                            min="0.0001"
+                            value={Number.isFinite(rule.multiplier) ? rule.multiplier : ''}
+                            onChange={(event) => updateRule(index, { multiplier: event.target.valueAsNumber })}
+                            aria-invalid={!isValidMultiplier(rule.multiplier)}
+                            aria-describedby={invalidMultiplier ? errorId : undefined}
                             aria-label={t('billing.multiplier')}
                             placeholder={t('billing.multiplier')}
                             className="rounded-xl"

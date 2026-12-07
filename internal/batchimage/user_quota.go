@@ -96,10 +96,9 @@ func (s *Service) settleWithUserQuota(ctx context.Context, job *model.BatchImage
 	if err != nil {
 		return true, false, err
 	}
+	// 只用提交那一刻冻结的单价（已含档位倍率），绝不回读配置现价：冻结 0
+	//（不计费 / 存量行）就按 0 收、预扣全退，不拿现价补一个金额出来。
 	unitPrice := job.UnitPriceSnapshot
-	if unitPrice <= 0 {
-		unitPrice = s.settings(ctx).UnitPrice
-	}
 	charged := unitPrice * float64(success)
 	if charged > job.HoldAmount {
 		charged = job.HoldAmount

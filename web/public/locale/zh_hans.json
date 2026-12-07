@@ -1265,6 +1265,13 @@
         "saveFailed": "保存失败",
         "intervalInvalid": "请填大于 0 的整数"
       }
+    },
+    "pricing": {
+      "planLabel": "按方案预览价格",
+      "basePrice": "原价",
+      "multiplierBadge": "{multiplier}×",
+      "planHint": "只读预览：实际扣费 = 基础价 × 方案默认倍率 × 模型单独倍率（未定价模型不计费）",
+      "formulaTip": "默认 {default}× × 模型 {model}× = {final}×"
     }
   },
   "log": {
@@ -2326,6 +2333,7 @@
       "tabs": "栏目",
       "profile": "资料",
       "usage": "用量",
+      "tabKeys": "API Key",
       "createTitle": "添加用户",
       "close": "关闭",
       "active": "启用",
@@ -2447,6 +2455,25 @@
       "keyOff": "停用",
       "viewLogs": "看他最近的请求"
     },
+    "keys": {
+      "title": "{name} 的 API Key",
+      "count": "共 {n} 把",
+      "add": "新建 Key",
+      "empty": "该用户还没有普通 API Key",
+      "edit": "编辑",
+      "copy": "复制",
+      "copied": "已复制 {name}",
+      "enable": "启用",
+      "disable": "停用",
+      "delete": "删除",
+      "deleteTitle": "删除 API Key",
+      "deleteDesc": "确定删除「{name}」吗？删除后该密钥将立即失效。",
+      "deleted": "已删除 {name}",
+      "toggled": "已更新状态",
+      "failed": "操作失败",
+      "viewLogs": "看日志",
+      "manageKeys": "管理他的 Key"
+    },
     "access": {
       "tab": "IP 与客户端",
       "alertTitle": "IP / 客户端异常切换",
@@ -2544,6 +2571,9 @@
   "keys": {
     "page": {
       "leadAdmin": "每把 Key 能用什么、用了多少，都在这里。",
+      "leadAdminMine": "仅管理你自己名下的普通 API Key；其他用户的 Key 请在「用户」板块查看与增删。",
+      "otherUsersHint": "管理其他用户的 Key 请前往「用户」板块",
+      "goUsers": "前往用户管理",
       "leadUser": "复制 Key，填进客户端就能用。",
       "guide": "接入说明",
       "redeem": "兑换码",
@@ -2677,6 +2707,7 @@
       "namePlaceholder": "比如：笔记本、服务器",
       "owner": "归属用户",
       "ownerTip": "Key 算谁的：花费扣他的余额 / 月卡，方案和能选的模型也跟着他。",
+      "ownerLocked": "已锁定归属用户",
       "roleAdmin": "管理员",
       "enabledOn": "能用",
       "enabledOff": "已停用",
@@ -2745,7 +2776,12 @@
       "pastExpire": "有效期不能是已经过去的时间",
       "saved": "已保存 {name}",
       "created": "已创建 {name}",
-      "createdHint": "在列表里点 Key 旁边的按钮复制。",
+      "createdTitle": "API Key 已创建",
+      "createdHint": "请复制保存下方密钥与接入地址，关闭后仍可在列表查看。",
+      "createdBaseUrl": "接入地址",
+      "createdKey": "密钥",
+      "createdCopyBoth": "复制地址和密钥",
+      "createdDone": "完成",
       "saveFailed": "保存失败",
       "total": "累计花费",
       "totalTip": "从创建到现在，不随上面的时间段变。上限按这个数算。",

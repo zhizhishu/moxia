@@ -29,7 +29,7 @@ export type TargetNodeData = {
     enabled: boolean;
     fallback: string;
     fallbackHint: string;
-    multiplier: number | string;
+    multiplier: number;
     billingSource: string;
     onPriorityChange?: (targetId: number, priority: number) => void;
     /** 鼠标停在 +/− 上：冻结的排序先不放开（触屏没有悬停，松手即算离开）。 */

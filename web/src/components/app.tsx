@@ -148,10 +148,13 @@ export function AppContainer() {
                             break;
                         }
                         case 'key': {
+                            // Key 页只列「我的」：这里的 queryKey 与 URL 必须和 useAPIKeyList({ scope: 'mine' })
+                            // 算出来的完全一致（['apikeys','list',{scope:'mine',userID:null}] / ?scope=mine），
+                            // 否则预取白跑、还会多打一次全量。别人的 Key 在「用户」页里管。
                             prefetches.push(
                                 queryClient.prefetchQuery({
-                                    queryKey: ['apikeys', 'list'],
-                                    queryFn: async () => apiClient.get('/api/v1/apikey/list'),
+                                    queryKey: ['apikeys', 'list', { scope: 'mine', userID: null }],
+                                    queryFn: async () => apiClient.get('/api/v1/apikey/list?scope=mine'),
                                 })
                             );
                             break;

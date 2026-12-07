@@ -406,11 +406,11 @@ test('morphing-dialog: mobile close is centered and the log desktop close stays 
 
 // --------------------- (f) WebKit large-dialog sizing ------------------------
 const largeDialogs = [
-    // 用户弹窗已完成净瘦身：旧豁免 564 作废，按最终文件计 ≤500。
-    ['user/components/users-mutate-drawer.tsx', 500],
+    // 方案 1B 抽出用户头部，新增第七页签仍须留在 485 行以内。
+    ['user/components/users-mutate-drawer.tsx', 485],
     ['prompt/rule-editor.tsx', 509],
     ['access-plan/components/route-request-dialog.tsx', 500],
-    ['key/components/key-drawer.tsx', 547],
+    ['key/components/key-drawer.tsx', 500],
     ['risk-audit/rule-dialog.tsx', 500],
 ];
 
@@ -450,6 +450,18 @@ for (const [file, cap] of largeDialogs) {
         assert.ok(lines <= cap, `${file} must stay within ${cap} lines`);
     });
 }
+
+test('user drawer: seven full mobile sections and compact single-line desktop tabs', () => {
+    const source = read('src/components/modules/user/components/users-mutate-drawer.tsx');
+    const order = source.match(/const TAB_ORDER = \[([^\]]+)\] as const/);
+    assert.ok(order, 'mobile and desktop must share the same tab order');
+    assert.deepEqual([...order[1].matchAll(/'([^']+)'/g)].map((match) => match[1]),
+        ['profile', 'keys', 'period', 'usage', 'limits', 'access', 'client']);
+    assert.match(source, /<SelectTrigger\b[^>]*aria-label=\{t\('drawer\.tabs'\)\}[^>]*min-h-11/);
+    assert.match(source, /<SelectItem\b[^>]*className="min-h-11"/);
+    assert.match(source, /<Seg\b[^>]*overflow-x-auto[^>]*itemClassName="md:px-2"/);
+    assert.doesNotMatch(source, /<select\b/);
+});
 
 // ---------------------- (g) Mobile model price list --------------------------
 test('model list: mobile short labels and both price pairs remain readable without clipping', () => {

@@ -1,13 +1,13 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { BookOpen, Loader2, Plus, Search, Ticket, UserRound } from 'lucide-react';
+import { BookOpen, Loader2, Plus, Search, Ticket, UserRound, Users } from 'lucide-react';
 import { useTranslations } from 'next-intl';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCopyToClipboard } from '@uidotdev/usehooks';
 import { apiClient } from '@/api/client';
 import { useAPIKeyList, useBatchAPIKeys, useDeleteAPIKey, type APIKey } from '@/api/endpoints/apikey';
-import { useAuthStore, useUserList, type User } from '@/api/endpoints/user';
+import { useAuthStore, type User } from '@/api/endpoints/user';
 import { useAccessPlanList } from '@/api/endpoints/access-plan';
 import { useStatsAPIKey } from '@/api/endpoints/stats';
 import { CopyIconButton } from '@/components/common/CopyButton';
@@ -35,19 +35,31 @@ import { GuestKeys } from './guest';
 const PAGE_SIZE = 20;
 
 // API Key 页，照用户页的结构：一句话 + 右上按钮，一张表（手机是卡片），编辑走右侧宽抽屉。
-// 管理员看所有人的 Key；普通用户只看自己的，上面多一条「接入地址 + 余额」。
+// 这里只列当前登录用户自己的普通 Key（管理员也一样，顶部给一条去「用户」页的跳转）；
+// 普通用户上面多一条「接入地址 + 余额」。别人的 Key 在「用户」页里管，本页不混入。
 export function Key() {
     const t = useTranslations('keys');
     const me = useAuthStore((s) => s.user);
     const isAdmin = me?.role === 'admin';
-    const { data: keys = [], isLoading } = useAPIKeyList();
+    // 只拉「我的」：scope=mine 让后端按当前登录用户过滤，管理员也不再倒全站。
+    const { data: list = [], isLoading } = useAPIKeyList({ scope: 'mine' });
+    // 归属再兜底一次，旧服务端尚未识别 scope 时也不把其他人的 Key 混进本人页面。
+    const keys = useMemo(() => me ? list.filter((key) => key.user_id === me.id) : [], [list, me]);
     const { data: keyStats = [] } = useStatsAPIKey();
-    const { data: users = [] } = useUserList({ enabled: isAdmin });
+    const users = useMemo(() => me ? [me] : [], [me]);
     const { data: accessPlans = [] } = useAccessPlanList({ enabled: isAdmin });
     const batch = useBatchAPIKeys();
     const deleteKey = useDeleteAPIKey();
     const setActiveItem = useNavStore((s) => s.setActiveItem);
     const [, copy] = useCopyToClipboard();
+    const queryClient = useQueryClient();
+    // 新建 / 编辑都锁在当前登录用户名下：抽屉拿到 lockedUser 就不给改归属，免得 Key 建到别人名下。
+    const lockedUser = me ?? undefined;
+    // 新建成功后抽屉保留一次性明文回显；这里只刷新列表和用量，不关闭抽屉。
+    const onCreated = () => {
+        void queryClient.invalidateQueries({ queryKey: ['apikeys', 'list'] });
+        void queryClient.invalidateQueries({ queryKey: ['stats', 'apikey'] });
+    };
 
     const [filters, setFiltersState] = useState<KeyFilters>(EMPTY_KEY_FILTERS);
     const [page, setPage] = useState(1);
@@ -133,8 +145,12 @@ export function Key() {
             {isAdmin && section === 'guest' ? <GuestKeys /> : (<>
             {/* 桌面：一句话 + 接入说明 / 兑换码 / 新建 */}
             <div className="hidden flex-wrap items-center justify-between gap-3 px-1 md:flex">
-                <p className="text-sm text-muted-foreground">{isAdmin ? t('page.leadAdmin') : t('page.leadUser')}</p>
+                <div className="min-w-0">
+                    <p className="text-sm text-muted-foreground">{isAdmin ? t('page.leadAdminMine') : t('page.leadUser')}</p>
+                    {isAdmin && <p className="mt-2 text-xs text-muted-foreground">{t('page.otherUsersHint')}</p>}
+                </div>
                 <div className="flex items-center gap-2">
+                    {isAdmin && <button type="button" className={btn} onClick={() => setActiveItem('user')}><Users className="size-4" />{t('page.goUsers')}</button>}
                     {isAdmin && <button type="button" className={btn} onClick={() => openGuide(null)}><BookOpen className="size-4" />{t('page.guide')}</button>}
                     {!isAdmin && <button type="button" className={btn} onClick={() => setRedeemOpen(true)}><Ticket className="size-4" />{t('page.redeem')}</button>}
                     <button type="button" className={btnPrimary} onClick={openCreate}><Plus className="size-4" />{t('page.add')}</button>
@@ -143,8 +159,17 @@ export function Key() {
 
             {!isAdmin && <UserStrip onGuide={() => openGuide(null)} onRedeem={() => setRedeemOpen(true)} />}
 
-            {/* 手机：搜索 + 新建，状态页签横排 */}
+            {/* 手机：管理员提示 + 搜索 + 新建，状态页签横排 */}
             <div className="space-y-3 md:hidden">
+                {isAdmin && (
+                    <div data-key-admin-mine className="rounded-3xl border border-border bg-muted/40 px-4 py-3">
+                        <p className="text-sm text-muted-foreground">{t('page.leadAdminMine')}</p>
+                        <p className="mt-2 text-xs text-muted-foreground">{t('page.otherUsersHint')}</p>
+                        <button type="button" className={cn(btn, 'mt-3 w-full justify-center max-sm:min-h-11')} onClick={() => setActiveItem('user')}>
+                            <Users className="size-4" />{t('page.goUsers')}
+                        </button>
+                    </div>
+                )}
                 <div className="flex items-center gap-2 px-1">
                     <label className="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-xl border border-input bg-background px-3 text-sm max-sm:min-h-11">
                         <Search className="size-4 shrink-0 text-muted-foreground" />
@@ -188,10 +213,12 @@ export function Key() {
                 onTabChange={(tab) => setDrawer((d) => ({ ...d, tab }))}
                 users={users}
                 plans={accessPlans}
+                lockedUser={lockedUser}
                 spentOf={spentOf}
                 onDelete={handlers.onDelete}
                 onGuide={handlers.onGuide}
                 onViewLogs={handlers.onViewLogs}
+                onCreated={onCreated}
             />
             <KeyGuideDialog
                 key={`${guide.keyID ?? 'none'}-${guide.n}`}

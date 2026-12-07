@@ -69,7 +69,12 @@ func (m *imagesRelayMetrics) saveLog(ctx context.Context, err error, duration ti
 		relayLog.CacheWriteTokens = int(m.Stats.CacheWriteToken)
 		relayLog.CacheInputTokens = int(m.Stats.CacheInputToken)
 		relayLog.CacheHitRate = cacheHitRate(m.Stats.CacheHitToken, m.Stats.CacheInputToken)
-		relayLog.Cost = m.Stats.InputCost + m.Stats.OutputCost
+	}
+	// 费用与 token 数解耦：按张计费的上游常常一个 token 都不回，费用照样得落库
+	// （包在 token 闸门里，按张出图的报表就会永远记成 0）。有 token 但没定价
+	// （价目行缺失）时合计是 0，这里不写，未定价行为不变。
+	if cost := m.Stats.InputCost + m.Stats.OutputCost; cost > 0 {
+		relayLog.Cost = cost
 	}
 
 	if err != nil {
