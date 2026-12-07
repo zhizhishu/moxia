@@ -110,22 +110,27 @@ const hasToken = (cls, token) =>
     new RegExp(`(^|\\s)${token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(\\s|$)`).test(cls);
 
 // ------------------- (a) globals.css mobile hit-area layer -------------------
-test('globals.css: the 639px 44px hit-area block is nested inside @layer base', () => {
+test('globals.css: the <40rem 44px hit-area block is nested inside @layer base', () => {
     const layers = blocksOf(css, '@layer base');
     assert.ok(layers.length >= 1, 'globals.css must declare @layer base');
 
-    const owners = layers.filter((layer) => layer.body.includes('max-width: 639px'));
-    assert.equal(owners.length, 1, 'exactly one @layer base owns the 639px hit-area block');
+    const owners = layers.filter((layer) => blocksOf(layer.body, '@media (width < 40rem)')
+        .some((media) => /min-height:\s*44px/.test(media.body)));
+    assert.equal(owners.length, 1, 'exactly one @layer base owns the <40rem hit-area block');
 
     const body = owners[0].body;
-    const mediaAt = body.indexOf('max-width: 639px');
-    const media = blockAt(body, body.lastIndexOf('@media', mediaAt));
-    assert.ok(media.end > mediaAt, 'the 639px prelude must open the enclosing @media block');
+    const hits = blocksOf(body, '@media (width < 40rem)')
+        .filter((media) => /min-height:\s*44px/.test(media.body));
+    assert.equal(hits.length, 1, 'exactly one continuous <40rem hit-area @media block');
+    const media = hits[0];
     assert.match(media.body, /min-height:\s*44px/, 'min-height 44px kept');
     assert.match(media.body, /min-width:\s*44px/, 'min-width 44px kept');
     assert.doesNotMatch(media.body, /!important/, 'no !important escape hatch');
     // Lands in the same layer as the existing mobile typography rule.
-    assert.match(body, /@media \(max-width: 640px\)/, 'mobile 16px typography block keeps its layer');
+    const typography = blocksOf(body, '@media (width < 40rem)')
+        .find((block) => /font-size:\s*16px/.test(block.body));
+    assert.ok(typography, 'mobile 16px typography block keeps its layer and continuous breakpoint');
+    assert.doesNotMatch(css, /max-width:\s*(?:639|640)px/, 'no legacy breakpoint gap');
 
     // No unlayered copy may survive: an unlayered rule would out-rank utilities
     // and re-freeze every min-h-36/32/28/20 control at 44px.
@@ -133,17 +138,18 @@ test('globals.css: the 639px 44px hit-area block is nested inside @layer base', 
     for (let i = layers.length - 1; i >= 0; i -= 1) {
         outside = outside.slice(0, layers[i].at) + outside.slice(layers[i].end + 1);
     }
-    assert.doesNotMatch(outside, /max-width:\s*639px/, 'the 44px defaults must not be an unlayered @media block');
+    assert.doesNotMatch(outside, /@media\s*\(width\s*<\s*40rem\)/, 'the mobile defaults must not be an unlayered @media block');
     assert.doesNotMatch(outside, /min-(?:height|width):\s*44px/, 'no stray unlayered 44px rule');
 });
 
 test('globals.css: each 44px selector keeps input exclusions plus a data-compact opt-out', () => {
     const layers = blocksOf(css, '@layer base');
-    const owner = layers.find((layer) => layer.body.includes('max-width: 639px'));
-    assert.ok(owner, '639px hit-area block must live inside @layer base');
+    const owner = layers.find((layer) => blocksOf(layer.body, '@media (width < 40rem)')
+        .some((media) => /min-height:\s*44px/.test(media.body)));
+    assert.ok(owner, '<40rem hit-area block must live inside @layer base');
 
-    const mediaAt = owner.body.indexOf('max-width: 639px');
-    const media = blockAt(owner.body, owner.body.lastIndexOf('@media', mediaAt));
+    const media = blocksOf(owner.body, '@media (width < 40rem)')
+        .find((block) => /min-height:\s*44px/.test(block.body));
     const ruleOpen = media.body.indexOf('{');
     assert.notEqual(ruleOpen, -1, 'hit-area @media must contain a style rule');
     const selectorList = media.body.slice(0, ruleOpen).trim();
