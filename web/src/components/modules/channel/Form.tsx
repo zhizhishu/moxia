@@ -11,6 +11,7 @@ import { useModelChipCollapse, type ModelToolbarProps, type EnabledModelsProps }
 import { AdvancedSettingsShell, MobileSection } from './form/SectionPrimitives';
 import { renderActions, renderBasicSections } from './form/BasicSections';
 import { useSchedulingSections } from './form/SchedulingSections';
+import { useAccessPlansField } from './form/AccessPlansField';
 import { useKeysSection } from './form/KeysSection';
 import { useModelSelection } from './form/useModelSelection';
 import { useChannelTest } from './form/useChannelTest';
@@ -66,6 +67,7 @@ export function ChannelForm({
     const keysBlock = useKeysSection(context);
     const proxyBlock = useProxySection(context);
     const { gateCard, raceField } = useSchedulingSections(context);
+    const { accessPlansField } = useAccessPlansField(context);
     const cloakBlock = useIdentitySection(context);
     const testing = useChannelTest(context, models);
     const headersBlock = useHeadersSection(context);
@@ -103,7 +105,10 @@ export function ChannelForm({
                 <div className={cn("grid grid-cols-4 md:grid-cols-8 lg:grid-cols-12 gap-4 [&>*]:col-span-4 [&>*]:min-w-0 lg:[&>*]:col-span-6")}>
                     {nameField}
                     {typeField}
-                    {priorityField}
+                    <div className="space-y-4">
+                        {priorityField}
+                        {accessPlansField}
+                    </div>
                     {gateCard}
                     {raceField}
                     {keyStrategyField}
@@ -146,6 +151,7 @@ export function ChannelForm({
                 {nameField}
                 {typeField}
             </div>
+            {accessPlansField}
             {baseUrlsBlock}
             {keysBlock}
             <div className="space-y-2">

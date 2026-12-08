@@ -25,6 +25,18 @@ func ChannelUpdate(req *model.ChannelUpdateRequest, ctx context.Context) (*model
 	if req.PromptAudience != nil && (!model.ValidPromptAudience(*req.PromptAudience) || *req.PromptAudience == "") {
 		return nil, fmt.Errorf("invalid prompt audience")
 	}
+	// 方案绑定：指针非 nil 才动（nil = 本次没提这个字段，库里的绑定一行不动）。
+	// 校验放在这里、放在任何写之前：非法或不存在的方案 ID 必须让整次更新**零副作用**地失败，
+	// 而不是先把渠道其它字段（连 key 的增删）写进库、再在最后一步报错。
+	accessPlansRequested := req.AccessPlanIDs != nil
+	var wantPlanIDs []int
+	if accessPlansRequested {
+		validated, err := channelValidateAccessPlanIDs(db.GetDB().WithContext(ctx), *req.AccessPlanIDs)
+		if err != nil {
+			return nil, err
+		}
+		wantPlanIDs = validated
+	}
 	resetRuntimeStats := channelRuntimeIdentityChanged(oldChannel, req)
 
 	tx := db.GetDB().WithContext(ctx).Begin()
@@ -367,5 +379,26 @@ func ChannelUpdate(req *model.ChannelUpdateRequest, ctx context.Context) (*model
 	}
 
 	channel, _ := channelCache.Get(req.ID)
+	// 方案绑定放在渠道自身的写入与缓存刷新之后：绑定同步（AccessPlanSyncEnabledChannels）
+	// 靠 channelCache 判断这条渠道存不存在、启没启用、服务哪些模型，必须已经是最新值（刚把
+	// 渠道停用的那次 PATCH 不能拿旧快照的 enabled=true 去补目标行）。
+	if accessPlansRequested {
+		bound, err := ChannelUpdateAccessPlans(req.ID, wantPlanIDs, ctx)
+		if err != nil {
+			return nil, err
+		}
+		channel.AccessPlanIDs = bound
+	} else {
+		// 没提这个字段：读回库里现有的绑定。读失败按本函数既有的「提交后出错就回错」约定
+		// 处理（与上面绑定分支一致）——不能编一个 [] 冒充「这个渠道没有绑定」。
+		memberships, err := ChannelAccessPlanIDs(req.ID, ctx)
+		if err != nil {
+			return nil, err
+		}
+		channel.AccessPlanIDs = memberships
+	}
+	// 响应里的 access_plan_ids 已经按 SQL 真值填好；底层渠道行由上面的
+	// channelRefreshCacheByID 负责，这里不再回写缓存（渠道可能在开头那次忽略错误的
+	// cacheGet 与此刻之间被并发删掉，回写会把一条已删渠道的旧值重新发布成缓存条目）。
 	return &channel, nil
 }

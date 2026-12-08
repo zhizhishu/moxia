@@ -1,17 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import {
-    Trash2,
-    CheckCircle2,
-    XCircle,
-    FileText,
-    DollarSign,
-    Clock,
-    Activity,
-    TrendingUp,
-    Globe,
-    Key,
-    SlidersHorizontal
-} from 'lucide-react';
+import { Trash2, CheckCircle2, XCircle, FileText, DollarSign, Clock, Activity, TrendingUp, Globe, Key, SlidersHorizontal } from 'lucide-react';
 import { useUpdateChannel, useDeleteChannel, ChannelType, type Channel, type UpdateChannelRequest } from '@/api/endpoints/channel';
 import {
     MorphingDialogTitle,
@@ -26,15 +14,15 @@ import { useTranslations } from 'next-intl';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { Button } from '@/components/ui/button';
 import { ChannelForm, normalizeBaseUrlForChannelType, type ChannelFormData } from './Form';
-import { formatMoney } from '@/lib/utils';
+import { cn, formatMoney } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
 import { MonoSafeText, SafeText } from '@/components/common/SafeText';
-import { cn } from '@/lib/utils';
 import { ModelAuditList } from './audit/ModelAuditList';
 import { CircuitList } from './CircuitList';
 import { ChannelProbeToggle } from './ChannelProbeToggle';
 import { ProbeHistoryList } from './ProbeHistoryList';
 import { getSelectedChannelModels } from './channel-utils';
+import { normalizePlanIds, samePlanIds } from './channel-plan-utils';
 
 export function CardContent({ channel, stats }: { channel: Channel; stats: StatsMetricsFormatted }) {
     const { setIsOpen } = useMorphingDialog();
@@ -96,8 +84,8 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
         openai_models_path: channel.openai_models_path ?? '',
         openai_embeddings_path: channel.openai_embeddings_path ?? '',
         openai_images_path: channel.openai_images_path ?? '',
-        // Load the saved mapping so reopening a channel shows it rather than empty rows.
-        model_mapping: channel.model_mapping,
+        // Load the saved mapping/plan bindings so reopening a channel shows them rather than empty values.
+        model_mapping: channel.model_mapping, access_plan_ids: normalizePlanIds(channel.access_plan_ids),
     });
     const t = useTranslations('channel.detail');
     const isMobile = useIsMobile();
@@ -235,6 +223,9 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
         if (JSON.stringify(formData.model_mapping ?? {}) !== JSON.stringify(channel.model_mapping ?? {})) {
             req.model_mapping = formData.model_mapping ?? {};
         }
+
+        // 方案绑定是整集合替换：空数组也是有效意图（清空绑定），所以按列表比差异、有差异就整个发。
+        if (!samePlanIds(formData.access_plan_ids, channel.access_plan_ids)) req.access_plan_ids = normalizePlanIds(formData.access_plan_ids);
 
         const originalKeys = channel.keys;
         const originalByID = new Map(originalKeys.map((k) => [k.id, k]));
@@ -573,13 +564,12 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
                                             return;
                                         }
                                         // 视图页的 ChannelProbeToggle 会改 channel.probe_enabled，但 formData 是弹窗打开时的快照；
-                                        // 不同步的话，编辑页保存时会把视图页刚切的探测开关/覆写悄悄覆盖回快照值。
+                                        // 不同步的话，编辑页保存时会把视图页刚切的探测开关/覆写悄悄覆盖回快照值（方案绑定同理，列表轮询会换快照）。
                                         setFormData((prev) => ({
                                             ...prev,
-                                            probe_enabled: channel.probe_enabled ?? false,
-                                            probe_daily_cap: channel.probe_daily_cap ?? 0,
-                                            probe_max_failures: channel.probe_max_failures ?? 0,
-                                            probe_model: channel.probe_model ?? '',
+                                            probe_enabled: channel.probe_enabled ?? false, probe_daily_cap: channel.probe_daily_cap ?? 0,
+                                            probe_max_failures: channel.probe_max_failures ?? 0, probe_model: channel.probe_model ?? '',
+                                            access_plan_ids: normalizePlanIds(channel.access_plan_ids),
                                         }));
                                         setAdvancedOpen(false);
                                         setIsEditing(true);

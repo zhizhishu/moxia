@@ -395,13 +395,22 @@ func testChannelProxy(c *gin.Context) {
 // client-side conflict (409), and answering 500 instead tells the caller the server broke and
 // invites a retry against a call that cannot work — which is how a duplicate channel name became
 // a retry loop in the field. An invalid queue configuration is likewise the caller's parameter
-// error (400), not a server fault. Everything else keeps the existing 500.
+// error (400), not a server fault, and so is an access-plan binding that names a plan ID that
+// does not exist or is not positive (op.ErrInvalidChannelAccessPlans): the same body can never
+// succeed, so 400 is the only answer that stops the retry loop. Everything else keeps the
+// existing 500.
 func writeConflictOrInternal(c *gin.Context, err error) {
 	if isUniqueConstraintViolation(err) {
 		resp.Error(c, http.StatusConflict, err.Error())
 		return
 	}
 	if errors.Is(err, op.ErrChannelQueueSettings) {
+		resp.Error(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	// 渠道的方案绑定（access_plan_ids）里 ID <= 0 或方案不存在：参数错，回 400。
+	// 创建/更新两个入口都走这个分类器，所以一处在库里就同时覆盖了。
+	if errors.Is(err, op.ErrInvalidChannelAccessPlans) {
 		resp.Error(c, http.StatusBadRequest, err.Error())
 		return
 	}

@@ -11,6 +11,9 @@ const ChannelType = { OpenAIChat: 0, OpenAIResponse: 1, Anthropic: 2, Gemini: 3,
 const aliases = load('src/lib/model-aliases.ts');
 const helpers = load('src/lib/channel-test.ts', { '@/api/endpoints/channel': { ChannelType } });
 const capabilities = load('src/lib/channel-capabilities.ts');
+// 渠道表单现在内含「绑定方案」多选（AccessPlansField → @/api/endpoints/access-plan），
+// channel-plan-utils 又会转出 api 层的 normalizePlanIds：两个别名都要喂替身。
+const apiChannelTypes = load('src/api/endpoints/channel/hooks/types.ts');
 const widgets = (names) => Object.fromEntries(names.split(' ').map((name) => [name, name]));
 const noop = () => {};
 function find(node, predicate, found = []) {
@@ -77,6 +80,8 @@ const commonMocks = {
     '@/lib/channel-test': helpers,
     '@/lib/channel-capabilities': capabilities,
     '@/hooks/useIsMobile': { useIsMobile: () => false },
+    '@/api/endpoints/access-plan': { useAccessPlanList: () => ({ data: [] }) },
+    '@/api/endpoints/channel/hooks/types': apiChannelTypes,
 };
 function draft(overrides = {}) {
     return {
@@ -88,7 +93,7 @@ function draft(overrides = {}) {
         model: 'sample-model', custom_model: '', discovered_models: [], selected_models: ['sample-model'],
         anthropic_context_1m: false, thinking_to_content: false, capabilities: [], enabled: true,
         proxy: false, auto_sync: false, match_regex: '', openai_chat_path: '', openai_models_path: '',
-        openai_embeddings_path: '', openai_images_path: '', ...overrides,
+        openai_embeddings_path: '', openai_images_path: '', access_plan_ids: [], ...overrides,
     };
 }
 function formHarness(initial = draft()) {

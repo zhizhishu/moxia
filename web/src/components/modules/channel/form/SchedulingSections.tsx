@@ -19,7 +19,7 @@ export function useSchedulingSections({ formData, onFormDataChange, channelId, t
         ? t('gateSummaryQueue', { size: gateQueueSize, wait: gateQueueWaitSec > 0 ? gateQueueWaitSec : 3 })
         : t('gateSummaryReject');
     const gateCard = (
-        <div className="space-y-3 rounded-xl border border-border bg-card/60 p-3 md:col-span-8 lg:col-span-12">
+        <div className="space-y-3 rounded-xl border border-border bg-card/60 p-3">
             <div className="text-sm font-medium text-card-foreground">{t('gateTitle')}</div>
             <div className="grid grid-cols-4 gap-3 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-4 [&>*]:min-w-0 lg:[&>*]:col-span-6">
                 <div className="space-y-2">
@@ -114,6 +114,7 @@ export function useSchedulingSections({ formData, onFormDataChange, channelId, t
                         role="radio"
                         aria-checked={gateQueuing}
                         disabled={gateMaxConcurrent <= 0}
+                        title={gateMaxConcurrent <= 0 ? t('gateQueueNeedsLimit') : undefined}
                         onClick={() => onFormDataChange({ ...formData, queue_size: gateQueueSize > 0 ? gateQueueSize : 5 })}
                         className={cn(
                             'min-h-11 shrink-0 rounded-lg px-2 transition-colors',
@@ -124,10 +125,6 @@ export function useSchedulingSections({ formData, onFormDataChange, channelId, t
                         {t('gateFullQueue')}
                     </button>
                 </div>
-                <p className="text-xs text-muted-foreground">{t('gateNoQueueHint')}</p>
-                {gateMaxConcurrent <= 0 && (
-                    <p className="text-xs text-muted-foreground">{t('gateQueueNeedsLimit')}</p>
-                )}
             </div>
             {gateQueuing && (
                 <div className="grid grid-cols-4 gap-3 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-4 [&>*]:min-w-0 lg:[&>*]:col-span-6">
@@ -170,11 +167,11 @@ export function useSchedulingSections({ formData, onFormDataChange, channelId, t
                     </div>
                 </div>
             )}
-            <p className="text-xs text-muted-foreground">
-                {gateMaxConcurrent <= 0 && gateRpmLimit <= 0
-                    ? t('gateUnlimited')
-                    : t('gateSummaryLine', { max: gateMaxSummary, rpm: gateRpmSummary, full: gateWhenFullSummary })}
-            </p>
+            {(gateMaxConcurrent > 0 || gateRpmLimit > 0) && (
+                <p className="text-xs text-muted-foreground">
+                    {t('gateSummaryLine', { max: gateMaxSummary, rpm: gateRpmSummary, full: gateWhenFullSummary })}
+                </p>
+            )}
         </div>
     );
     const raceField = (

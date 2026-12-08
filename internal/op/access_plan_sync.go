@@ -18,9 +18,14 @@ import (
 //   - deduplicates same-rule/same-channel rows, keeping the lowest target ID
 //   - updates surviving UpstreamModel to the current served name
 //   - adds missing targets, but only for the plan's explicit member channels
-//   - spread: all desired priorities = 1 and PriorityOverridden = false
+//   - spread: all desired priorities = 1 and PriorityOverridden = false. A rule left with
+//     zero targets keeps its overridden flag: there is no number left to normalize, and that
+//     flag is the only "hand-tuned" marker the closing prune pass respects.
 //   - fill-first without override: priorities 1..N by ascending channel ID
 //   - fill-first with override: preserves survivor order and appends after max priority
+//   - once EVERY plan has been processed: deletes rules that are left with zero targets and
+//     carry no customization at all (bare dead shells — see access_plan_sync_prune.go).
+//     Any prompt / billing / fallback / hand-tuned-priority customization keeps the rule.
 //
 // 显式成员是这条同步的硬边界：没有 (plan_id, channel_id) 成员关系的渠道，同步**一行目标都不建**。
 // 「渠道启用了 + 模型对得上」不等于「这个方案要它」—— 按那个口径补行，等于把全站渠道默认塞进
@@ -38,9 +43,22 @@ func AccessPlanSyncEnabledChannels(ctx context.Context) error {
 	}
 
 	allChannels := channelCache.GetAll()
-	// Fail-safe: an empty channel cache almost certainly means it isn't loaded yet.
+	// Fail-safe: an empty channel cache almost certainly means it isn't loaded yet, and
+	// reconciling against "zero channels" would nuke every route target.
 	if len(allChannels) == 0 {
-		return nil
+		// ...but "the last channel was just deleted" also looks like an empty cache, and that
+		// case must still clean up after itself. Ask the database, the only authority on
+		// whether the empty cache is stale or the truth:
+		//   channels exist + empty cache → cache not loaded yet → keep the old no-op;
+		//   no channels in the DB        → the pool really is empty → run the pass so the dead
+		//                                  shells left behind by the delete get pruned.
+		var persistedChannels int64
+		if err := db.GetDB().WithContext(ctx).Model(&model.Channel{}).Count(&persistedChannels).Error; err != nil {
+			return err
+		}
+		if persistedChannels > 0 {
+			return nil
+		}
 	}
 
 	type servedModel struct {
@@ -131,14 +149,23 @@ func AccessPlanSyncEnabledChannels(ctx context.Context) error {
 		return plans[i].ID < plans[j].ID
 	})
 	for _, plan := range plans {
-		if plan.RouteProfile == nil {
+		if plan.RouteProfile == nil || plan.RouteProfileID <= 0 {
 			continue
 		}
 		// 这个档的成员集合。空集合 = 一个渠道都没勾选过：同步只能做清理，不能新建目标行。
 		members := membersByPlan[plan.ID]
 
-		rules := make([]model.AccessRouteRule, len(plan.RouteProfile.Rules))
-		copy(rules, plan.RouteProfile.Rules)
+		// 规则连同它的目标行必须从**本事务**里读（Preload Targets），不能照抄调用开始前的缓存
+		// 快照：同一个路由档案可能被多个方案共用，前一个档的 pass 刚建过规则/目标行时，兄弟档
+		// 拿着旧快照会以为「还没有」，于是重复插一条同 (route_profile_id, request_model) 的规则或
+		// 同 (route_rule_id, channel_id) 的目标行 —— 两者都撞唯一索引，整遍同步直接失败。
+		rules := make([]model.AccessRouteRule, 0, len(plan.RouteProfile.Rules))
+		if err := tx.Preload("Targets").
+			Where("route_profile_id = ?", plan.RouteProfileID).
+			Find(&rules).Error; err != nil {
+			tx.Rollback()
+			return err
+		}
 		sort.Slice(rules, func(i, j int) bool {
 			return rules[i].ID < rules[j].ID
 		})
@@ -184,7 +211,10 @@ func AccessPlanSyncEnabledChannels(ctx context.Context) error {
 			}
 
 			if rule.Mode == model.GroupModeSpread {
-				if rule.PriorityOverridden {
+				// 零目标规则不动 overridden 位：这条规则已经没有优先级数字要归一，清零只会抹掉
+				// 「管理员手调过」这唯一的信号 —— 收尾的 0 目标清理（access_plan_sync_prune.go）
+				// 正是靠它把手工规则和同步自动长出来的空壳区分开。有存活目标时行为不变。
+				if rule.PriorityOverridden && len(survivors) > 0 {
 					if err := tx.Model(&model.AccessRouteRule{}).Where("id = ?", rule.ID).Update("priority_overridden", false).Error; err != nil {
 						tx.Rollback()
 						return err
@@ -353,7 +383,7 @@ func AccessPlanSyncEnabledChannels(ctx context.Context) error {
 				continue
 			}
 			newRule := model.AccessRouteRule{
-				RouteProfileID:     plan.RouteProfile.ID,
+				RouteProfileID:     plan.RouteProfileID,
 				RequestModel:       reqModel,
 				Mode:               globalDefaultMode,
 				PriorityOverridden: false,
@@ -387,6 +417,15 @@ func AccessPlanSyncEnabledChannels(ctx context.Context) error {
 				}
 			}
 		}
+	}
+
+	// 0 目标空壳清理：必须放在**所有**方案都处理完之后（同一路由档案可能被多个方案共用，兄弟档
+	// 还要用的目标行/规则不能被前一个档的收尾误删），并且读事务内的写后状态而不是缓存快照。
+	if pruned, err := pruneBareEmptyAccessRouteRulesTx(tx, plans); err != nil {
+		tx.Rollback()
+		return err
+	} else if pruned {
+		changed = true
 	}
 
 	if err := tx.Commit().Error; err != nil {

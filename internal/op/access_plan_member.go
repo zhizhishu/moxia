@@ -163,7 +163,9 @@ var ErrInvalidAccessPlanMemberChannels = errors.New("invalid access plan member 
 // 对齐到新集合（管理员「逐档勾选成员」的主入口）：
 //   - 成员表整体换成去重升序后的 channelIDs（channel 必须全存在）；
 //   - 本次被移出成员集合、且同一路由档案下没有别的方案还保留的渠道，其 target 行一并删除；
-//   - 规则行一律保留（规则是档案级的：mode/fallback/计费/提示词都不动，删目标不等于删规则）；
+//   - 本入口自己不删规则行（规则是档案级的：mode/fallback/计费/提示词都不动，删目标不等于删规则）；
+//     但提交后跑的那次同步会在收尾遍里删掉「0 目标且没有任何定制」的空壳规则（见
+//     access_plan_sync_prune.go）—— 定制过的规则哪怕 0 目标也永远留着；
 //   - 提交后先重建方案缓存、再跑一次同步，最后从缓存读回最新方案返回。
 func AccessPlanUpdateMemberChannels(planID int, channelIDs []int, ctx context.Context) (*model.AccessPlan, error) {
 	if planID <= 0 {
@@ -299,7 +301,9 @@ func accessPlanProfileTargetChannelIDsTx(q *gorm.DB, routeProfileID int) (map[in
 //
 // 取消范围 =（原成员 ∪ 原档案已有 target 渠道）− 新成员集合：写入口一旦整体重设成员，就顺手把
 // 「有 target 但从不是成员」的存量行一起收敛。还要满足「同一档案下没有别的方案仍把它当成员」：
-// 档案级 target 行是多方案共用的，另一个档还勾着它时删掉就是替那个档改路由。规则行一律保留。
+// 档案级 target 行是多方案共用的，另一个档还勾着它时删掉就是替那个档改路由。
+// 本函数只删 target 行、不删规则：目标被清空的规则留给随后的同步收尾遍处理（它只删「0 目标且
+// 没有任何定制」的纯空壳，见 access_plan_sync_prune.go）。
 func deleteAccessPlanCancelledChannelTargetsTx(tx *gorm.DB, plan model.AccessPlan, want []int, prevMembers, prevTargetChs map[int]bool) error {
 	keep := make(map[int]bool, len(want))
 	for _, channelID := range want {

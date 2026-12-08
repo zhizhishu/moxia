@@ -1672,7 +1672,8 @@
       "disabledTooltip": "Off. Turn on to start sending requests here again.",
       "currentRpm": "This min {n}",
       "currentRpmOfLimit": "This min {n}/{limit}",
-      "currentRpmTip": "Successful requests forwarded in this whole minute. Only successes count — failures, timeouts and rate-limit rejects do not; the counter restarts at 0 each new minute."
+      "currentRpmTip": "Successful requests forwarded in this whole minute. Only successes count — failures, timeouts and rate-limit rejects do not; the counter restarts at 0 each new minute.",
+      "unboundPlan": "No plan"
     },
     "detail": {
       "title": {
@@ -1729,6 +1730,10 @@
       "type": "Channel Type",
       "priority": "Channel Priority",
       "priorityHint": "Lower number = used first; channels with the same priority take turns.",
+      "accessPlans": "Bound Plans",
+      "accessPlansEmpty": "No plans available",
+      "accessPlansUnbound": "Unbound",
+      "accessPlansCount": "{count} selected",
       "gateTitle": "Rate Limit",
       "gateMaxConcurrent": "Max concurrent requests",
       "gateRpm": "RPM (upstream attempts per minute, incl. failures & rescues)",

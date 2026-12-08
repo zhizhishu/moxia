@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { apiClient } from '../client';
 import { formatCount, formatMoney, formatTime } from '@/lib/utils';
 import type { StatsMetricsFormatted } from '../../stats';
-import type { Channel, ChannelServer } from './types';
+import { normalizePlanIds, type Channel, type ChannelServer } from './types';
 /**
  * 获取渠道列表 Hook
  * 
@@ -55,6 +55,8 @@ export function useChannelList(options?: { enabled?: boolean }) {
                 probe_daily_cap: item.probe_daily_cap ?? 0,
                 probe_max_failures: item.probe_max_failures ?? 0,
                 probe_model: item.probe_model ?? '',
+                // 方案绑定：后端可能给 null / 不给 / 乱序重复，列表层先归一成升序去重 []，卡片的徽章才算得干净。
+                access_plan_ids: normalizePlanIds(item.access_plan_ids),
             }) satisfies Channel,
             formatted: {
                 input_token: formatCount(item.stats.input_token),

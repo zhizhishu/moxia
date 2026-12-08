@@ -129,6 +129,11 @@ func TestAccessPlanUpdateMemberChannelsSyncsTargetsImmediately(t *testing.T) {
 
 // 同一路由档案可能被多个方案共用：一个档取消成员时，档案级 target 行只有「同档案下没有别的
 // 方案还勾着它」时才删（共享档案里的旧 target 不误删）；两个档都清空（[]）后删掉 target 行。
+//
+// 目标行清空之后，同步的收尾遍只清理「纯空壳」规则（见 access_plan_sync_prune.go），所以这条
+// 用例两个方向都要守：
+//   - 全默认值的规则（同步自动长出来的壳）随最后一个目标行一起删掉；
+//   - 带定制字段的规则（这里用提示词层）哪怕同样是 0 目标也必须留着 —— 删它就是替管理员改配置。
 func TestAccessPlanUpdateMemberChannelsKeepsTargetsSharedBySameProfile(t *testing.T) {
 	ctx := setupAccessPlanTest(t)
 	svip := planBySlug(t, ctx, "svip")
@@ -137,19 +142,31 @@ func TestAccessPlanUpdateMemberChannelsKeepsTargetsSharedBySameProfile(t *testin
 	if err := AccessPlanCreate(&sibling, ctx); err != nil {
 		t.Fatalf("create sibling plan on the same route profile: %v", err)
 	}
-	rule := model.AccessRouteRule{RouteProfileID: svip.RouteProfileID, RequestModel: "claude-opus-5.5"}
-	if err := AccessRouteRuleCreate(&rule, ctx); err != nil {
-		t.Fatalf("create route rule: %v", err)
+	// 空壳规则：全默认值 —— 0 目标时就是同步该清掉的那种壳。
+	bareRule := model.AccessRouteRule{RouteProfileID: svip.RouteProfileID, RequestModel: "claude-opus-5.5"}
+	// 定制规则：同档案、同样会被清成 0 目标，但带提示词层 —— 必须原样留着。
+	customRule := model.AccessRouteRule{
+		RouteProfileID: svip.RouteProfileID, RequestModel: "legacy-model",
+		SystemPromptOverride: "SYSTEM PROMPT KEEP", PromptOverrideEnabled: true,
+	}
+	for _, rule := range []*model.AccessRouteRule{&bareRule, &customRule} {
+		if err := AccessRouteRuleCreate(rule, ctx); err != nil {
+			t.Fatalf("create route rule %q: %v", rule.RequestModel, err)
+		}
 	}
 	for _, planID := range []int{svip.ID, sibling.ID} {
 		if _, err := AccessPlanUpdateMemberChannels(planID, []int{direct.ID, mapping.ID}, ctx); err != nil {
 			t.Fatalf("set plan %d members: %v", planID, err)
 		}
 	}
+	// 两个渠道都服务 claude-opus-5.5（mapping 走 model_mapping），legacy-model 只有直连渠道服务。
+	if got := len(accessPlanMemberTestRuleTargets(t, ctx, bareRule.ID)); got != 2 {
+		t.Fatalf("want 2 targets on the bare rule before anything is cancelled, got %d", got)
+	}
 	if _, err := AccessPlanUpdateMemberChannels(svip.ID, []int{direct.ID}, ctx); err != nil {
 		t.Fatalf("cancel mapping membership on svip: %v", err)
 	}
-	if got := len(accessPlanMemberTestRuleTargets(t, ctx, rule.ID)); got != 2 {
+	if got := len(accessPlanMemberTestRuleTargets(t, ctx, bareRule.ID)); got != 2 {
 		t.Fatalf("a target still shared with a sibling plan must survive, got %d", got)
 	}
 	for _, planID := range []int{svip.ID, sibling.ID} {
@@ -157,11 +174,21 @@ func TestAccessPlanUpdateMemberChannelsKeepsTargetsSharedBySameProfile(t *testin
 			t.Fatalf("clear plan %d members: %v", planID, err)
 		}
 	}
-	if targets := accessPlanMemberTestRuleTargets(t, ctx, rule.ID); len(targets) != 0 {
-		t.Fatalf("clearing every sibling membership must drop the targets, got %#v", targets)
+	for _, rule := range []*model.AccessRouteRule{&bareRule, &customRule} {
+		if targets := accessPlanMemberTestRuleTargets(t, ctx, rule.ID); len(targets) != 0 {
+			t.Fatalf("rule %q: clearing every sibling membership must drop the targets, got %#v", rule.RequestModel, targets)
+		}
 	}
-	if err := db.GetDB().WithContext(ctx).First(&model.AccessRouteRule{}, rule.ID).Error; err != nil {
-		t.Fatalf("the rule itself must survive target removal: %v", err)
+	// 两个档的成员都清空之后：空壳规则被收尾遍删掉，定制规则留着（0 目标也不许删）。
+	if err := db.GetDB().WithContext(ctx).First(&model.AccessRouteRule{}, bareRule.ID).Error; !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("the bare empty rule must be pruned once every sibling membership is gone, got err=%v", err)
+	}
+	var kept model.AccessRouteRule
+	if err := db.GetDB().WithContext(ctx).First(&kept, customRule.ID).Error; err != nil {
+		t.Fatalf("the customized rule must survive target removal: %v", err)
+	}
+	if kept.SystemPromptOverride != "SYSTEM PROMPT KEEP" || !kept.PromptOverrideEnabled {
+		t.Fatalf("the prune pass rewrote the customized rule: %#v", kept)
 	}
 }
 

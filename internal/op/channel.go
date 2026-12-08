@@ -28,8 +28,16 @@ var channelKeyCacheNeedUpdateLock sync.Mutex
 var ErrChannelQueueSettings = errors.New("channel queue settings are invalid")
 
 func ChannelList(ctx context.Context) ([]model.Channel, error) {
+	// 方案成员关系一次读完再逐个挂上：按渠道各查一次会让列表页多出 N 次查询。
+	// 读失败直接回错：列表页宁愿报错，也不能把「有成员」静默显示成「没有成员」。
+	// 成员表不存在的库（渠道单表测试库）拿到的是空 map，见 channelAccessPlanMembershipsQ。
+	memberships, err := ChannelAccessPlanIDsByChannel(ctx)
+	if err != nil {
+		return nil, err
+	}
 	channels := make([]model.Channel, 0, channelCache.Len())
 	for _, channel := range channelCache.GetAll() {
+		channel.AccessPlanIDs = channelAccessPlanIDsFrom(memberships, channel.ID)
 		channels = append(channels, channel)
 	}
 	return channels, nil
@@ -41,6 +49,12 @@ func ChannelCreate(channel *model.Channel, ctx context.Context) error {
 		return fmt.Errorf("invalid prompt override mode")
 	}
 	model.NormalizePromptOverride(&channel.PromptOverrideEnabled, &channel.PromptOverrideMode, channel.SystemPromptOverride)
+	// 方案绑定先校验再建行：非法 / 不存在的方案 ID 必须在 channels 表留下一行之前就拒掉，
+	// 否则一次失败的创建会留下一条挂不上任何方案的孤儿渠道（还要靠人工清理）。
+	wantPlanIDs, err := channelValidateAccessPlanIDs(db.GetDB().WithContext(ctx), channel.AccessPlanIDs)
+	if err != nil {
+		return err
+	}
 	wantEnabled := channel.Enabled
 	disabledKeys := make([]int, 0)
 	for i, k := range channel.Keys {
@@ -67,11 +81,30 @@ func ChannelCreate(channel *model.Channel, ctx context.Context) error {
 	}); err != nil {
 		return err
 	}
+	// 先放一个空占位（[]，不是 null）把渠道行提前发布到缓存：绑定要在这之后才写，而
+	// AccessPlanSyncEnabledChannels 靠 channelCache 判断渠道存不存在 / 启没启用，先同步
+	// 后 Set 会让这条新渠道在这一次同步里被当成不存在。这里刻意**不带**请求体里的原始
+	// ID（可能重复 / 未排序）——权威集合由绑定成功后的第二次 Set 放回去。
+	channel.AccessPlanIDs = make([]int, 0, len(wantPlanIDs))
 	channelCache.Set(channel.ID, *channel)
 	for _, k := range channel.Keys {
 		if k.ID != 0 {
 			channelKeyCache.Set(k.ID, k)
 		}
+	}
+	// 绑定写在这里：渠道行已经落库、channelCache 也已经是新行。顺序不能反——
+	// AccessPlanSyncEnabledChannels 靠 channelCache 判断渠道存不存在 / 启没启用，
+	// 先同步后 Set 缓存会让这条新渠道在这一次同步里被当成不存在。
+	if len(wantPlanIDs) > 0 {
+		bound, err := ChannelUpdateAccessPlans(channel.ID, wantPlanIDs, ctx)
+		if err != nil {
+			return err
+		}
+		channel.AccessPlanIDs = bound
+		// 绑定成功后再写一次缓存：上面那次 Set 放的是空占位（仅为让同步看见这条渠道），这里把
+		// 归一后的权威集合放回去，响应与后续读快照的 access_plan_ids 就都与库里一致。
+		// 只重写这一条，不重建整张缓存。
+		channelCache.Set(channel.ID, *channel)
 	}
 	return nil
 }
@@ -169,6 +202,16 @@ func ChannelDel(id int, ctx context.Context) error {
 		return fmt.Errorf("failed to delete channel stats: %w", err)
 	}
 
+	// 渠道删了，它的方案成员关系也必须在同一笔事务里清掉：留着只会让方案页显示一个
+	// 已经不存在的成员，同步也永远算不出它该不该有目标行。表不存在（渠道单表测试库）
+	// 时跳过——不能因为方案体系不存在就让一次正常的删渠道失败。
+	if tx.Migrator().HasTable(&model.AccessPlanChannel{}) {
+		if err := tx.Where("channel_id = ?", id).Delete(&model.AccessPlanChannel{}).Error; err != nil {
+			tx.Rollback()
+			return fmt.Errorf("failed to delete channel access plan memberships: %w", err)
+		}
+	}
+
 	// 删除渠道
 	if err := tx.Delete(&model.Channel{}, id).Error; err != nil {
 		tx.Rollback()
@@ -216,5 +259,14 @@ func ChannelGet(id int, ctx context.Context) (*model.Channel, error) {
 	if !ok {
 		return nil, fmt.Errorf("channel not found")
 	}
+	// 方案成员关系是随读的 SQL 真值（gorm:"-"，不存 channels 列）。读失败就回错：
+	// 编一个 [] 冒充「这个渠道不属于任何方案」等于把存储故障说成授权事实。
+	// 缺成员表的渠道单表库不需要在这里兜——channelAccessPlanMembershipsQ 已经给
+	// []int{} + nil，所以有表才查、没表就是干净的空集合。
+	planIDs, err := ChannelAccessPlanIDs(id, ctx)
+	if err != nil {
+		return nil, err
+	}
+	channel.AccessPlanIDs = planIDs
 	return &channel, nil
 }

@@ -45,6 +45,8 @@ export interface ChannelFormData {
     anthropic_context_1m: boolean;
     thinking_to_content: boolean;
     capabilities: string[];
+    // 渠道绑定的方案 ID（渠道 × 方案）：编辑页多选，保存时整集合替换；空数组 = 不绑任何方案。
+    access_plan_ids: number[];
     enabled: boolean;
     proxy: boolean;
     auto_sync: boolean;

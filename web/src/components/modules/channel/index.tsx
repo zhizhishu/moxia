@@ -3,6 +3,7 @@
 import { useMemo, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { useChannelList, useChannelRPMs, channelRPMOf } from '@/api/endpoints/channel';
+import { useAccessPlanList } from '@/api/endpoints/access-plan';
 import { Card } from './Card';
 import { useSearchStore, useToolbarViewOptionsStore } from '@/components/modules/toolbar';
 import { VirtualizedGrid } from '@/components/common/VirtualizedGrid';
@@ -17,6 +18,8 @@ import {
 export function Channel() {
     const t = useTranslations('channel.list');
     const { data: channelsData } = useChannelList();
+    // 方案列表整页只拉一次（与渠道列表同权限，都是管理员接口）：卡片靠它把方案 ID 翻成展示名。
+    const { data: accessPlans } = useAccessPlanList();
     const pageKey = 'channel' as const;
     const searchTerm = useSearchStore((s) => s.getSearchTerm(pageKey));
     const layout = useToolbarViewOptionsStore((s) => s.getLayout(pageKey));
@@ -120,6 +123,7 @@ export function Channel() {
                                 stats={item.formatted}
                                 layout={layout}
                                 currentRpm={channelRPMOf(rpmData, item.raw.id)}
+                                accessPlans={accessPlans}
                             />
                         )}
                     />

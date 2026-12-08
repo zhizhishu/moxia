@@ -29,6 +29,8 @@ export function useCreateChannel() {
             queryClient.invalidateQueries({ queryKey: ['channels', 'list'] });
             queryClient.invalidateQueries({ queryKey: ['models', 'list'] });
             queryClient.invalidateQueries({ queryKey: ['models', 'channel'] });
+            // 新渠道带着方案绑定建出来（或没绑），方案页的成员/目标视图得跟着刷。
+            queryClient.invalidateQueries({ queryKey: ['access-plans', 'list'] });
         },
         onError: (error) => {
             logger.error('渠道创建失败:', error);
@@ -125,6 +127,9 @@ export function useCopyChannel() {
                 prompt_override_enabled: source.prompt_override_enabled,
                 match_regex: source.match_regex,
                 model_mapping: source.model_mapping ? { ...source.model_mapping } : undefined,
+                // 复制出来的渠道故意不绑定任何方案（access_plan_ids 一个字段都不发）：
+                // 复制品默认停用；一复制就把源渠道的方案成员身份带过去，等于绕过
+                // 「管理员显式勾成员」这道硬关口（见 internal/op/access_plan_member.go）。
             };
             const server = await apiClient.post<ChannelServer>('/api/v1/channel/create', clone);
             return { server, newName };

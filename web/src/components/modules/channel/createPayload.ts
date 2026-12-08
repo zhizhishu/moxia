@@ -11,6 +11,7 @@ import { dedupeKeys, type PasteDraft } from './import-parser';
 import { isPlaceholder, stripBearer } from './import-parser-formats';
 import { normalizeBaseUrlForChannelType } from './form/helpers';
 import type { ChannelFormData } from './form/types';
+import { normalizePlanIds } from './channel-plan-utils';
 import { channelCapabilitiesPayload } from '@/lib/channel-capabilities';
 import { cleanOneMillionModelName } from '@/lib/model-aliases';
 
@@ -64,6 +65,7 @@ export function createInitialChannelFormData(debianProfileId = 0): ChannelFormDa
         keys: [{ enabled: true, channel_key: '', remark: '' }],
         model: '', custom_model: '', discovered_models: [], selected_models: [],
         anthropic_context_1m: false, thinking_to_content: false, capabilities: [],
+        access_plan_ids: [],
         auto_sync: false, enabled: true, proxy: false, match_regex: '',
         openai_chat_path: '', openai_models_path: '',
         openai_embeddings_path: '', openai_images_path: '',
@@ -79,6 +81,7 @@ export function buildCreateChannelPayload(formData: ChannelFormData): CreateChan
     const headers = (formData.custom_header ?? [])
         .map((h) => ({ header_key: (h?.header_key ?? '').trim(), header_value: h?.header_value ?? '' }))
         .filter((h) => h.header_key && h.header_value !== '');
+    const planIds = normalizePlanIds(formData.access_plan_ids);
     return {
         name: formData.name, type: formData.type,
         priority: formData.priority, max_concurrent: formData.max_concurrent,
@@ -104,6 +107,8 @@ export function buildCreateChannelPayload(formData: ChannelFormData): CreateChan
         openai_embeddings_path: (formData.openai_embeddings_path ?? '').trim(), openai_images_path: (formData.openai_images_path ?? '').trim(),
         param_override: (formData.param_override ?? '').trim(), match_regex: (formData.match_regex ?? '').trim(),
         model_mapping: formData.model_mapping,
+        // 只有真绑了方案才发这个键：空数组不发，现有「空表单载荷」的逐键断言保持不变。
+        ...(planIds.length > 0 ? { access_plan_ids: planIds } : {}),
     };
 }
 

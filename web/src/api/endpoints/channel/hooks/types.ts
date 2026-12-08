@@ -114,6 +114,10 @@ export type Channel = {
     openai_images_path?: string;
     match_regex?: string | null;
     model_mapping?: Record<string, string>;
+    // 渠道绑定的方案 ID：后端由 access_plan_channels 投影过来，升序去重；[] = 这个渠道没绑任何档。
+    // 列表 select 用 normalizePlanIds 归一，所以这里恒为数组：明确给的 [] / null 就是最终答案，
+    // 不再拿方案成员表去猜（那道反查只在整字段缺失时给纯函数兜底，见 channel-plan-utils）。
+    access_plan_ids: number[];
     stats: StatsChannel;
     circuit_tripped: boolean;
     circuit_remaining_seconds: number;
@@ -121,13 +125,15 @@ export type Channel = {
 };
 
 // Internal type: backend may return null for slice fields; normalize to [] in select()
-export type ChannelServer = Omit<Channel, 'base_urls' | 'custom_header' | 'keys' | 'cloak' | 'discovered_models' | 'selected_models'> & {
+export type ChannelServer = Omit<Channel, 'base_urls' | 'custom_header' | 'keys' | 'cloak' | 'discovered_models' | 'selected_models' | 'access_plan_ids'> & {
     base_urls: BaseUrl[] | null;
     custom_header: CustomHeader[] | null;
     cloak?: ChannelCloak | null;
     keys: ChannelKey[] | null;
     discovered_models?: string[] | null;
     selected_models?: string[] | null;
+    // 后端可能不给这个字段（undefined）或给 null：select() 一律归一成升序 []，于是「没这一列」也当没绑。
+    access_plan_ids?: number[] | null;
 };
 
 /**
@@ -179,6 +185,8 @@ export type CreateChannelRequest = {
     prompt_audience?: PromptAudience | null;
     match_regex?: string | null;
     model_mapping?: Record<string, string>;
+    // 方案绑定（可选）：不发 = 后端按「没绑任何档」建；发了就是整集合替换。
+    access_plan_ids?: number[];
 };
 
 /**
@@ -227,6 +235,8 @@ export type UpdateChannelRequest = {
     prompt_audience?: PromptAudience | null;
     match_regex?: string | null;
     model_mapping?: Record<string, string>;
+    // 方案绑定（可选）：不发 = 不动绑定；发了就是整集合替换（[] = 解绑全部）。
+    access_plan_ids?: number[];
     // 主动探测开关：显式 false 是有意义的（关掉探测），所以不能靠「缺省跳过」表达。
     probe_enabled?: boolean;
     probe_daily_cap?: number;
@@ -310,3 +320,21 @@ export type ChannelCSVImportResult = {
     failed: number;
     rows: ChannelCSVImportRowResult[];
 };
+
+/**
+ * 方案 ID 数组归一化：只留正整数、去重、升序。undefined / null / 非数组一律当「没绑」返回 []，
+ * 于是 Channel.access_plan_ids 在前端恒为数组（与后端 member_channel_ids「升序、非 nil」同口径）。
+ * 注意：列表 select() 就是用它兜底的，所以走 useChannelList 的渠道永远带着数组，
+ * 不会落到 channel-plan-utils 里「整字段缺失才按方案成员反查」的那条分支。
+ *
+ * 放在 types 层是因为列表 select() 先要用它，组件层的 channel-plan-utils 再转出同一个实现，
+ * 依赖方向始终是「组件 → api」，不会反过来。
+ */
+export function normalizePlanIds(ids: readonly number[] | null | undefined): number[] {
+    const seen = new Set<number>();
+    const list: readonly number[] = Array.isArray(ids) ? ids : [];
+    for (const value of list) {
+        if (Number.isInteger(value) && value > 0) seen.add(value);
+    }
+    return Array.from(seen).sort((a, b) => a - b);
+}

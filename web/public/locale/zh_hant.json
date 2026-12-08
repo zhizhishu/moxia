@@ -1672,7 +1672,8 @@
       "disabledTooltip": "已停用。開啟後恢復轉發請求。",
       "currentRpm": "本分鐘 {n}",
       "currentRpmOfLimit": "本分鐘 {n}/{limit}",
-      "currentRpmTip": "本分鐘（整分鐘計）已成功轉發的請求數。只數成功：失敗、逾時、被限流拒掉的都不算；每到整分鐘從 0 重新算。"
+      "currentRpmTip": "本分鐘（整分鐘計）已成功轉發的請求數。只數成功：失敗、逾時、被限流拒掉的都不算；每到整分鐘從 0 重新算。",
+      "unboundPlan": "未綁定方案"
     },
     "detail": {
       "title": {
@@ -1729,6 +1730,10 @@
       "type": "供應源類型",
       "priority": "供應源優先級",
       "priorityHint": "數字越小越優先；同一優先順序輪流使用。",
+      "accessPlans": "綁定方案",
+      "accessPlansEmpty": "暫無可選方案",
+      "accessPlansUnbound": "未綁定",
+      "accessPlansCount": "已選 {count} 個",
       "gateTitle": "限流",
       "gateMaxConcurrent": "同時最多幾個請求",
       "gateRpm": "RPM（每分鐘發往上游的嘗試數，含失敗、救援）",

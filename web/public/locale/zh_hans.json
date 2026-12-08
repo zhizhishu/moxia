@@ -1672,7 +1672,8 @@
       "disabledTooltip": "已停用。打开后恢复转发请求。",
       "currentRpm": "本分钟 {n}",
       "currentRpmOfLimit": "本分钟 {n}/{limit}",
-      "currentRpmTip": "本分钟（整分钟计）已成功转发的请求数。只数成功：失败、超时、被限流拒掉的都不算；每到整分钟从 0 重新算。"
+      "currentRpmTip": "本分钟（整分钟计）已成功转发的请求数。只数成功：失败、超时、被限流拒掉的都不算；每到整分钟从 0 重新算。",
+      "unboundPlan": "未绑定方案"
     },
     "detail": {
       "title": {
@@ -1729,6 +1730,10 @@
       "type": "渠道类型",
       "priority": "渠道优先级",
       "priorityHint": "数字越小越优先；同一优先级轮流使用。",
+      "accessPlans": "绑定方案",
+      "accessPlansEmpty": "暂无可选方案",
+      "accessPlansUnbound": "未绑定",
+      "accessPlansCount": "已选 {count} 个",
       "gateTitle": "限流",
       "gateMaxConcurrent": "同时最多几个请求",
       "gateRpm": "RPM（每分钟发往上游的尝试数，含失败、救援）",

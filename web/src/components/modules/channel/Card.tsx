@@ -4,7 +4,7 @@ import {
     MorphingDialogContainer,
     MorphingDialogContent,
 } from '@/components/ui/morphing-dialog';
-import { Activity, AlertTriangle, CheckCircle2, Copy, DollarSign, Key, Layers, Loader2, MessageSquare, Play, RotateCcw, XCircle, Server } from 'lucide-react';
+import { Activity, AlertTriangle, CheckCircle2, Copy, DollarSign, Key, Layers, MessageSquare, Play, RotateCcw, XCircle, Server } from 'lucide-react';
 import { type StatsMetricsFormatted } from '@/api/endpoints/stats';
 import { type Channel, useCopyChannel, useEnableChannel, useResetChannelCircuit } from '@/api/endpoints/channel';
 import { CardContent } from './CardContent';
@@ -21,8 +21,11 @@ import {
     getPrimaryChannelModel,
     getSelectedChannelModels,
 } from './channel-utils';
+import { ChannelPlanBadges } from './ChannelPlanBadges';
+import { resolveChannelBoundPlans } from './channel-plan-utils';
+import type { AccessPlan } from '@/api/endpoints/access-plan';
 
-export function Card({ channel, stats, layout = 'list', currentRpm = 0 }: { channel: Channel; stats: StatsMetricsFormatted; layout?: 'grid' | 'list'; currentRpm?: number }) {
+export function Card({ channel, stats, layout = 'list', currentRpm = 0, accessPlans }: { channel: Channel; stats: StatsMetricsFormatted; layout?: 'grid' | 'list'; currentRpm?: number; accessPlans?: readonly AccessPlan[] }) {
     const t = useTranslations('channel.card');
     const tMetrics = useTranslations('channel.detail.metrics');
     const enableChannel = useEnableChannel();
@@ -40,6 +43,9 @@ export function Card({ channel, stats, layout = 'list', currentRpm = 0 }: { chan
     const isGridLayout = layout === 'grid';
     const family = getChannelEndpointFamily(channel);
     const primaryModel = getPrimaryChannelModel(channel);
+    // 方案徽章：渠道自己的 access_plan_ids 解出展示名；方案列表拉到了才算「能断言没绑」。
+    const boundPlans = useMemo(() => resolveChannelBoundPlans(channel, accessPlans), [channel, accessPlans]);
+    const plansLoaded = Array.isArray(accessPlans) && accessPlans.length > 0;
     const handleEnableChange = (checked: boolean) => {
         enableChannel.mutate(
             { id: channel.id, enabled: checked },
@@ -98,7 +104,7 @@ export function Card({ channel, stats, layout = 'list', currentRpm = 0 }: { chan
                             <Server className="size-4" />
                         </span>
                         <div className="min-w-0">
-                            <div className="flex min-w-0 items-center gap-2">
+                            <div className={cn('flex min-w-0 items-center gap-2', !isGridLayout && 'flex-wrap')}>
                                 <span className={cn('h-2 w-2 shrink-0 rounded-full', channel.enabled ? 'bg-emerald-500' : 'bg-muted-foreground/50')} />
                                 <Tooltip side="top" sideOffset={10} align="center">
                                     <TooltipTrigger asChild>
@@ -106,12 +112,16 @@ export function Card({ channel, stats, layout = 'list', currentRpm = 0 }: { chan
                                     </TooltipTrigger>
                                     <TooltipContent key={channel.name}>{channel.name}</TooltipContent>
                                 </Tooltip>
+                                {/* 列表档：方案徽章贴着渠道名；名字先截断，徽章挤不下就整颗换行。 */}
+                                {!isGridLayout && <ChannelPlanBadges plans={boundPlans} plansLoaded={plansLoaded} />}
                             </div>
                             <div className="mt-1 flex min-w-0 flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
                                 <span>#{channel.id}</span>
                                 <span>P{channel.priority ?? 0}</span>
                                 <span>{family.shortLabel}</span>
                                 {primaryModel && <span className={cn('truncate', isGridLayout ? 'max-w-full' : 'max-w-[12rem]')}>{primaryModel}</span>}
+                                {/* 网格档：方案徽章排在 #id / 优先级 / 协议 / 主模型之后，窄屏自动换行。 */}
+                                {isGridLayout && <ChannelPlanBadges plans={boundPlans} plansLoaded={plansLoaded} />}
                                 {/* 本分钟实时 RPM（对齐 sub2api 账号页的 current_rpm）：整分钟桶、只数成功，
                                     由外层每 5 秒轮一次；有上限时直接给「n/上限」便于对账。 */}
                                 {(channel.rpm_limit > 0 || currentRpm > 0) && (

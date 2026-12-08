@@ -54,8 +54,8 @@ Endpoint names below are relative to `web/src/api/endpoints/` (extension omitted
 
 - [access-plan](web/src/components/modules/access-plan/index.tsx) (29 files): `access-plan`, `channel`, `model`, `setting`, `user`
 - [apikey-dashboard](web/src/components/modules/apikey-dashboard/index.tsx) (1 files): `apikey`, `user`
-- [channel](web/src/components/modules/channel/index.tsx) (38 files): `channel`, `channel/hooks/list`, `channel/hooks/testing`,
-  `channel/hooks/types`, `fingerprint-profile`, `model`, `model-audit`, `stats`
+- [channel](web/src/components/modules/channel/index.tsx) (41 files): `access-plan`, `channel`, `channel/hooks/list`,
+  `channel/hooks/testing`, `channel/hooks/types`, `fingerprint-profile`, `model`, `model-audit`, `stats`
 - [command](web/src/components/modules/command/command-palette.tsx) (2 files): `channel`, `user`
 - [dashboard](web/src/components/modules/dashboard/index.tsx) (6 files): `dashboard`, `stats`, `user`
 - [home](web/src/components/modules/home/index.tsx) (8 files): `stats`, `user`
@@ -334,8 +334,8 @@ Imports below are direct handler → admin package edges, not exclusive ownershi
 - [internal/fingerprint](internal/fingerprint) (3 Go files, including tests): shared fingerprint helpers.
 - [internal/jobs](internal/jobs) (26 Go files, including tests): explicit lifecycle owner plus audit/probe background workers.
   Subtrees: `circuit_probe/`, `creative_audit/`, `model_audit/`
-- [internal/model](internal/model) (79 Go files, including tests): persisted/domain structures and contracts.
-- [internal/op](internal/op) (255 Go files, including tests): authoritative persistence/cache operations; shared by slices and data plane.
+- [internal/model](internal/model) (84 Go files, including tests): persisted/domain structures and contracts.
+- [internal/op](internal/op) (261 Go files, including tests): authoritative persistence/cache operations; shared by slices and data plane.
 - [internal/prompt](internal/prompt) (3 Go files, including tests): shared prompt resolution.
 - [internal/redact](internal/redact) (9 Go files, including tests): shared redaction policy/engine.
 - [internal/relay](internal/relay) (419 Go files, including tests): protected forwarding orchestration, balancing, retries and streaming.
