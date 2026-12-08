@@ -175,7 +175,7 @@ test('page: clicking a tab switches the cards and writes the hash', () => {
     assert.equal(page.browser.location.hash, '#relay');
     const types = page.cards().map((n) => n.props.section ? `${n.type}:${n.props.section}` : n.type);
     assert.deepEqual(types, ['SettingCircuitBreaker', 'SettingLog:rescue', 'SettingSystem:stream', 'SettingRequestLimit', 'SettingSystem:upstreamError']);
-    assert.ok(collect(page.tree, (n) => n.type?.name === 'SettingRouteModeMoved').length === 1, 'route-mode hint card lives in 转发与容错');
+    assert.equal(collect(page.tree, (n) => n.type?.name === 'SettingRouteModeMoved').length, 0, 'moved route-mode card removed from 转发与容错');
 
     page.tabButtons().find((b) => b.key === 'logs').props.onClick();
     page.render();
@@ -197,14 +197,13 @@ test('page: an external hashchange switches the tab; leaving the page clears the
     assert.equal(page.browser.location.hash, '', 'settings hash cleared when the page goes away');
 });
 
-test('page: every tab renders exactly as many cards as its badge says (route hint counted)', () => {
+test('page: every tab renders exactly as many cards as its badge says', () => {
     const page = makePage('');
     for (const id of tabs.SETTING_TAB_IDS) {
         page.render();
         page.tabButtons().find((b) => b.key === id).props.onClick();
         page.render();
-        const hints = collect(page.tree, (n) => n.type?.name === 'SettingRouteModeMoved').length;
-        assert.equal(page.cards().length + hints, tabs.SETTING_TAB_CARD_COUNTS[id], `${id} badge matches cards`);
+        assert.equal(page.cards().length, tabs.SETTING_TAB_CARD_COUNTS[id], `${id} badge matches cards`);
     }
     page.unmount();
 });

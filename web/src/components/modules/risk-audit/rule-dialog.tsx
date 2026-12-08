@@ -123,7 +123,7 @@ export function RuleDialog({ mode, rule, others, saving, onSave, onDelete, onClo
                                 aria-label={td('name')}
                             />
                         </Field>
-                        <Field label={td('id')} tip={td('idTip')} hint={td('idHint')}>
+                        <Field label={td('id')} tip={td('idTip')}>
                             <input
                                 className={cn(inputCls, 'font-mono')}
                                 value={draft.id}

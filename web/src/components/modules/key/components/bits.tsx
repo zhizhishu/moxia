@@ -1,5 +1,6 @@
 'use client';
 
+import { createContext, useContext, type ReactNode } from 'react';
 import { useTranslations } from 'next-intl';
 import type { APIKey } from '@/api/endpoints/apikey';
 import { CopyIconButton } from '@/components/common/CopyButton';
@@ -10,6 +11,18 @@ import { Bar, Pill, Tip } from '@/components/modules/user/components/ui-bits';
 import { expiryState, formatSpendPct, inspectKeyFamilies, keyModels, maskKey, spendState, type KeyFamily, type KeyStatus } from '../lib/key-filters';
 
 export const inputCls = 'flex h-9 w-full rounded-xl border border-input bg-background px-3 text-sm outline-none focus:border-ring disabled:opacity-60';
+
+/**
+ * 「这把 Key 到底用过没有」的判定来源：统计里有请求 / token 用量就算用过，哪怕 Key 上的
+ * last_used_at 还没回写（老数据、调用没走完整链路）。列表页拿得到用量、渲染在 keys-table /
+ * keys-mobile-list 里，所以用这层最小 context 桥把判定传下去：不给 APIKey 塞隐形字段，
+ * 也不伪造时间戳和 IP。显式传 hasUsage 时以显式值为准。
+ */
+const KeyUsageContext = createContext<((id: number) => boolean) | undefined>(undefined);
+
+export function KeyUsageProvider({ hasUsageOf, children }: { hasUsageOf?: (id: number) => boolean; children: ReactNode }) {
+    return <KeyUsageContext.Provider value={hasUsageOf}>{children}</KeyUsageContext.Provider>;
+}
 
 export function useFamilyLabel() {
     const t = useTranslations('keys.family');
@@ -52,12 +65,17 @@ function formatSpentAmount(value: number): string {
 export function SpendCell({ spent, cap, unpriced, className }: { spent: number; cap?: number; unpriced?: boolean; className?: string }) {
     const t = useTranslations('keys.table');
     const s = spendState(spent, cap);
+    // 有 token 用量、累计费用却是 $0：徽章只敢说事实「0 元用量」（unpricedNote 已改成这个短标），
+    // 「已有 token 用量、累计费用 $0」放在悬停说明（unpricedTip）里，不再把它写成「未定价」这种推断。
+    const unpricedBadge = unpriced ? (
+        <span title={t('unpricedTip')} className="mt-0.5 inline-flex rounded-md bg-muted px-1.5 text-[11px] leading-5 text-muted-foreground">{t('unpricedNote')}</span>
+    ) : null;
     if (!s.limited) {
         return (
             <div className={className}>
                 <div className="text-sm font-medium tabular-nums">{formatSpentAmount(spent)}</div>
                 <div className="text-[11px] text-muted-foreground">{t('noCap')}</div>
-                {unpriced && <div className="mt-0.5 text-[11px] text-muted-foreground">{t('unpricedNote')}</div>}
+                {unpricedBadge}
             </div>
         );
     }
@@ -68,7 +86,7 @@ export function SpendCell({ spent, cap, unpriced, className }: { spent: number; 
             <div tabIndex={0} className={cn('w-[8.5rem] outline-none', className)}>
                 <div className="text-sm tabular-nums"><span className="font-medium">{formatSpentAmount(spent)}</span><span className="text-xs text-muted-foreground"> / {formatUSD(cap ?? 0)}</span><span className="text-xs text-muted-foreground"> · {formatSpendPct(s.pct)}</span></div>
                 <Bar value={barPct} tone={s.level === 'over' ? 'danger' : 'primary'} className={cn('mt-1.5', s.level === 'near' && '[&>i]:bg-amber-500')} />
-                {unpriced && <div className="mt-0.5 text-[11px] text-muted-foreground">{t('unpricedNote')}</div>}
+                {unpricedBadge}
             </div>
         </Tip>
     );
@@ -146,10 +164,16 @@ export function PlanCell({ apiKey }: { apiKey: APIKey }) {
     );
 }
 
-export function LastUsedCell({ apiKey, nowSec }: { apiKey: APIKey; nowSec: number }) {
+export function LastUsedCell({ apiKey, nowSec, hasUsage }: { apiKey: APIKey; nowSec: number; hasUsage?: boolean }) {
     const rel = useRelTime();
     const t = useTranslations('keys.table');
-    if (!apiKey.last_used_at) return <span className="text-sm text-muted-foreground">{t('neverUsed')}</span>;
+    const hasUsageOf = useContext(KeyUsageContext);
+    if (!apiKey.last_used_at) {
+        // 没有时间不等于没用过：统计里有请求 / token 用量就说明用过（只是时间没回写）。
+        // 显式传入优先，没传就按 context 里的用量表兜底；两样都没有才是「没用过」。
+        const used = hasUsage ?? hasUsageOf?.(apiKey.id) ?? false;
+        return <span className="text-sm text-muted-foreground">{used ? t('usedPreviously') : t('neverUsed')}</span>;
+    }
     return (
         <Tip content={new Date(apiKey.last_used_at * 1000).toLocaleString()} align="end">
             <div tabIndex={0} className="outline-none">

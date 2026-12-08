@@ -49,7 +49,7 @@ function AdminAdvanced() {
 
     return <section className="rounded-3xl border border-border bg-card px-6 py-4">
         <button type="button" className="flex w-full items-center justify-between gap-3 text-left" aria-expanded={open} onClick={() => setOpen(!open)}>
-            <span className="flex items-center gap-3"><Settings2 className="size-4 text-muted-foreground" /><span className="text-sm font-semibold">{t('advanced')}</span><span className="text-xs text-muted-foreground">{t('advancedHint')}</span></span>
+            <span className="flex items-center gap-3"><Settings2 className="size-4 text-muted-foreground" /><span className="text-sm font-semibold">{t('advanced')}</span></span>
             <ChevronDown className={`size-4 text-muted-foreground transition-transform ${open ? 'rotate-180' : ''}`} />
         </button>
         {open && <div className="mt-4 space-y-4">

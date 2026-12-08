@@ -1,14 +1,34 @@
 'use client';
 
 import { useId, useState } from 'react';
-import { AlertTriangle, Loader2, Save } from 'lucide-react';
+import { AlertTriangle, CircleHelp, Loader2, Save } from 'lucide-react';
 import { type AccessPlan, useUpdateAccessPlanBillingRules } from '@/api/endpoints/access-plan';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/animate-ui/components/animate/tooltip';
 import { toast } from '@/components/common/Toast';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { apiErrorMessage, formatMultiplier, isValidMultiplier, planTitle, sharedBillingPlanNames } from '../helpers';
 import { accessPlanText } from '../text';
+
+// 细节收进 ? 气泡（沿用渠道表单 HelpTip 的写法）：正文只留一句公式，点开才看「只改默认倍率」的说明。
+function HelpDot({ text, label }: { text: string; label: string }) {
+    return (
+        <Tooltip side="top" sideOffset={8}>
+            <TooltipTrigger asChild>
+                <button
+                    type="button"
+                    data-compact="true"
+                    aria-label={label}
+                    className="inline-flex size-6 min-h-0 min-w-0 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:text-foreground"
+                >
+                    <CircleHelp className="size-3.5" />
+                </button>
+            </TooltipTrigger>
+            <TooltipContent className="max-w-72">{text}</TooltipContent>
+        </Tooltip>
+    );
+}
 
 export function PlanMultiplierPopover({ plan, plans = [] }: { plan: AccessPlan; plans?: AccessPlan[] }) {
     const t = accessPlanText;
@@ -55,8 +75,10 @@ export function PlanMultiplierPopover({ plan, plans = [] }: { plan: AccessPlan; 
             <PopoverContent align="end" className="w-80 rounded-2xl border-border p-4">
                 <form onSubmit={(event) => { event.preventDefault(); save(); }} className="grid gap-4">
                     <div className="min-w-0 space-y-1">
-                        <h3 className="break-words text-sm font-semibold">{planTitle(plan)}</h3>
-                        <p className="text-xs text-muted-foreground">{t('billing.quickHint')}</p>
+                        <div className="flex min-w-0 items-center gap-1">
+                            <h3 className="min-w-0 break-words text-sm font-semibold">{planTitle(plan)}</h3>
+                            <HelpDot text={t('billing.quickHint')} label={t('billing.quickHelpLabel')} />
+                        </div>
                         <p className="text-xs text-muted-foreground">{t('billing.formula')}</p>
                     </div>
                     <div className="flex flex-wrap gap-2">

@@ -1,9 +1,7 @@
 'use client';
 
-/**
- * 凭据脱敏管理页 (CosyRedactGateway)：全局设置、渠道定制、合成样本往返测试。
- * 脱敏只改应用层 body 文本，TLS/header 指纹、claude/codex CLI shape 与普通渠道 UA 保持原样。
- */
+/** 凭据脱敏管理页 (CosyRedactGateway)：全局设置、渠道定制、合成样本往返测试。
+ *  脱敏只改应用层 body 文本，TLS/header 指纹、claude/codex CLI shape 与普通渠道 UA 保持原样。 */
 
 import { useMemo, useState } from 'react';
 import { useTranslations } from 'next-intl';
@@ -68,7 +66,6 @@ function RedactGlobalCard() {
                 <ShieldCheck className="h-5 w-5 shrink-0 text-muted-foreground" />
                 <div className="min-w-0">
                     <p className="text-sm font-semibold text-foreground">{t('global.title')}</p>
-                    <p className="mt-0.5 text-xs text-muted-foreground">{t('global.subtitle')}</p>
                 </div>
             </div>
 
@@ -163,8 +160,7 @@ function RedactChannelCard() {
     const { data: settings } = useSettingList();
     const updateChannel = useUpdateChannel();
     const [expanded, setExpanded] = useState<number | null>(null);
-    // 搜索与折叠: 渠道一多, 满屏开关根本找不到要改的那一个。
-    // 搜索按名字/id 过滤, 折叠按"是否已开启脱敏"分组, 默认收起已开启的那组。
+    // 搜索与折叠(按名字/id 过滤；按"是否已开启脱敏"分组，默认收起已开启组)：渠道一多，满屏开关找不到要改的那个。
     const [query, setQuery] = useState('');
     const [collapsed, setCollapsed] = useState<{ active: boolean; inactive: boolean }>({
         active: true,
@@ -196,8 +192,7 @@ function RedactChannelCard() {
         });
     }, [channels]);
 
-    // 搜索: 名字包含关键字, 或输入纯数字时按 id 精确匹配。
-    // 只做包含匹配, 不引入模糊打分——脱敏是安全开关, 搜出来什么必须可预期。
+    // 搜索: 名字包含关键字，或纯数字按 id 精确匹配；只做包含匹配、不引入模糊打分——脱敏是安全开关，搜出来什么必须可预期。
     const filtered = useMemo(() => {
         const q = query.trim().toLowerCase();
         if (!q) return sorted;
@@ -238,9 +233,7 @@ function RedactChannelCard() {
                     className="h-9 w-full rounded-lg border border-border bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
                 />
                 {searching && (
-                    <p className="mt-1.5 text-xs text-muted-foreground">
-                        {t('channel.searchResult', { count: filtered.length })}
-                    </p>
+                    <p className="mt-1.5 text-xs text-muted-foreground">{t('channel.searchResult', { count: filtered.length })}</p>
                 )}
             </div>
 
@@ -249,9 +242,7 @@ function RedactChannelCard() {
                     <p className="py-6 text-center text-sm text-muted-foreground">{t('channel.empty')}</p>
                 )}
                 {sorted.length > 0 && filtered.length === 0 && (
-                    <p className="py-6 text-center text-sm text-muted-foreground">
-                        {t('channel.searchEmpty')}
-                    </p>
+                    <p className="py-6 text-center text-sm text-muted-foreground">{t('channel.searchEmpty')}</p>
                 )}
                 {groups.map(({ key, items }) => {
                     if (items.length === 0) return null;
@@ -260,9 +251,7 @@ function RedactChannelCard() {
                         <div key={key} className="space-y-2">
                             <button
                                 type="button"
-                                onClick={() =>
-                                    setCollapsed((prev) => ({ ...prev, [key]: !prev[key] }))
-                                }
+                                onClick={() => setCollapsed((prev) => ({ ...prev, [key]: !prev[key] }))}
                                 disabled={searching}
                                 className="flex w-full items-center gap-2 rounded-lg px-1 py-1 text-left text-xs font-medium text-muted-foreground hover:text-foreground disabled:cursor-default"
                             >
@@ -283,42 +272,19 @@ function RedactChannelCard() {
                                     // 实际生效 = 渠道自定义值, 否则全局默认值
                                     const effectiveFlags = inherits ? globalDefaultFlags : channelFlags;
                                     // 空串继承链: 渠道空 -> 全局; 全局也空才是全部检测器。展示时把空串翻成"全部检测器"。
-                                    const effectiveLabel =
-                                        effectiveFlags === ''
-                                            ? t('channel.allDetectors')
-                                            : effectiveFlags;
+                                    const effectiveLabel = effectiveFlags === '' ? t('channel.allDetectors') : effectiveFlags;
                                     // 三态徽章 (+ 总闸态): 未启用 / 总闸关闭 / 继承默认 / 自定义
                                     const badge = !raw.redact_enabled
-                                        ? {
-                                              text: t('channel.statusDisabled'),
-                                              cls: 'bg-muted text-muted-foreground',
-                                          }
+                                        ? { text: t('channel.statusDisabled'), cls: 'bg-muted text-muted-foreground' }
                                         : !masterEnabled
-                                          ? {
-                                                text: t('channel.statusMasterDisabled'),
-                                                cls: 'bg-amber-500/10 text-amber-600 dark:text-amber-400',
-                                            }
+                                          ? { text: t('channel.statusMasterDisabled'), cls: 'bg-amber-500/10 text-amber-600 dark:text-amber-400' }
                                           : inherits
-                                            ? {
-                                                  text: t('channel.statusInherited', {
-                                                      flags: effectiveLabel,
-                                                  }),
-                                                  cls: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400',
-                                              }
-                                            : {
-                                                  text: t('channel.statusCustom'),
-                                                  cls: 'bg-sky-500/10 text-sky-600 dark:text-sky-400',
-                                              };
-                                    const dotCls = !raw.redact_enabled
-                                        ? 'bg-muted-foreground/30'
-                                        : !masterEnabled
-                                          ? 'bg-amber-500'
-                                          : 'bg-emerald-500';
+                                            ? { text: t('channel.statusInherited', { flags: effectiveLabel }),
+                                                  cls: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400' }
+                                            : { text: t('channel.statusCustom'), cls: 'bg-sky-500/10 text-sky-600 dark:text-sky-400' };
+                                    const dotCls = !raw.redact_enabled ? 'bg-muted-foreground/30' : !masterEnabled ? 'bg-amber-500' : 'bg-emerald-500';
                                     return (
-                                        <div
-                                            key={raw.id}
-                                            className="rounded-xl border border-border bg-background"
-                                        >
+                                        <div key={raw.id} className="rounded-xl border border-border bg-background">
                             {/* 手机：名称 + 三态征章 + 开关排在同一条水平线上（名称 truncate、征章封顶宽度），不再上下两行错位。 */}
                             <div className="flex min-w-0 items-center gap-2 px-4 py-3">
                                 <button
@@ -333,19 +299,15 @@ function RedactChannelCard() {
                                     <span className="shrink-0 text-xs text-muted-foreground">#{raw.id}</span>
                                 </button>
                                 <div className="flex shrink-0 items-center gap-2">
-                                    <span
-                                        className={cn(
-                                            'max-w-28 shrink-0 truncate rounded-full px-2 py-0.5 text-[10px] font-medium sm:max-w-none',
-                                            badge.cls
-                                        )}
-                                    >
+                                    <span className={cn(
+                                        'max-w-28 shrink-0 truncate rounded-full px-2 py-0.5 text-[10px] font-medium sm:max-w-none',
+                                        badge.cls
+                                    )}>
                                         {badge.text}
                                     </span>
                                     <Switch
                                         checked={raw.redact_enabled}
-                                        onCheckedChange={(v) =>
-                                            patchChannel({ id: raw.id, redact_enabled: v })
-                                        }
+                                        onCheckedChange={(v) => patchChannel({ id: raw.id, redact_enabled: v })}
                                         disabled={updateChannel.isPending}
                                     />
                                 </div>
@@ -364,8 +326,7 @@ function RedactChannelCard() {
                                                     data-compact="true"
                                                     title={`${d.name} — ${d.hint}`}
                                                     onClick={() => {
-                                                        // 基于实际生效组合计算下一组合并写回渠道值;
-                                                        // 取消全部字母得到空串 = 恢复继承全局默认 (后端语义)。
+                                                        // 基于实际生效组合算下一组并写回；取消到空串 = 恢复继承全局默认 (后端语义)。
                                                         const next = active
                                                             ? normalizeFlags(
                                                                   effectiveFlags

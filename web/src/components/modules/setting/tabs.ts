@@ -10,7 +10,7 @@ export const DEFAULT_SETTING_TAB: SettingTabId = 'general';
 // （tests/setting-tabs.test.cjs 会按渲染结果核对）。
 export const SETTING_TAB_CARD_COUNTS: Record<SettingTabId, number> = {
     general: 4,
-    relay: 6,
+    relay: 5,
     identity: 5,
     users: 3,
     system: 3,

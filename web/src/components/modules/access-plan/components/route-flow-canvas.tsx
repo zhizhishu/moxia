@@ -269,7 +269,6 @@ function RouteFlowCanvasInner({
                             </button>
                         )}
                     </div>
-                    <p className="mt-1 hidden text-xs text-muted-foreground sm:block">{t('routes.canvasHint')}</p>
                 </div>
                 <div className="flex w-full flex-wrap items-center gap-2 text-[11px] text-muted-foreground sm:w-auto">
                     <div className="inline-flex shrink-0 items-center rounded-full border border-border/70 bg-background/60 p-0.5 text-xs">

@@ -743,6 +743,7 @@
       },
       "audit": {
         "label": "上游前風控審查（決策模型）",
+        "summary": "預設關閉；Key 抽屜單獨開啟；失敗/逾時 2 秒按未審查放行。",
         "hint": "預設全關。enabled+channel_id=審查走的上游渠道；rules 為自然語言規則（id 唯一、instructions 非空、action block|warn、threshold 0~1 預設 0.8）。下游 key 需在 Key 抽屜裡單獨開啟。失敗/逾時 2 秒放行並記未審查日誌。"
       }
     },
@@ -1315,7 +1316,7 @@
       "showNew": "顯示",
       "overflowReload": "緩衝溢出 · 回查最新",
       "onlyFirstPage": "回到第 1 頁才會自動重新整理",
-      "hint": "點一下開即時，再點一下關。新日誌一來就插到頂部；看詳情、往下捲、選取文字或切到背景時自動暫停，不打亂正在看的位置。"
+      "hint": "新日誌置頂；查看或切走時暫停。"
     },
     "list": {
       "search": "搜尋",
@@ -1802,7 +1803,7 @@
       "cloakModeField": "模擬開關",
       "cloakModeOn": "開啟",
       "cloakModeOff": "關閉",
-      "cloakModeHint": "開啟時使用下面選中的 Claude/Codex 身份；關閉時使用同一套身份裡的通用 UA。選哪套用哪套。",
+      "cloakModeHint": "開啟用 CLI 身份，關閉用通用 UA。",
       "cloakShape": "出站身份",
       "cloakShapeGeneric": "通用",
       "cloakShapeClaude": "Claude CLI",
@@ -1820,7 +1821,7 @@
       "paramOverrideStateNotObject": "✗ 必須是一個 JSON 物件，不能是陣列或單一值",
       "paramOverrideStateInvalid": "✗ 不是合法的 JSON（{reason}）",
       "paramOverrideStateInvalidTip": "提示：只填花括號開頭的內容，別把左邊的「參數覆蓋」標題文字一起貼進來",
-      "promptMovedHint": "系統提示詞在「提示詞」頁統一設定",
+      "promptMovedHint": "提示詞設定 →",
       "promptMovedLink": "去設定 →",
       "model": "模型",
       "enabled": "啟用",
@@ -2712,8 +2713,8 @@
       "spendHelp": "從建立起這把 Key 累計花了多少。到上限後這把 Key 的請求會被拒絕，只管這把 Key，不動使用者餘額和月卡。",
       "spendTip": "已用 {spent}，上限 {cap}，還剩 {left}",
       "noCap": "不限",
-      "unpricedNote": "未定價，不計費",
-      "unpricedTip": "這把 Key 有請求和 token 用量，但所用模型沒有定價，費用記為 $0，不佔用額度",
+      "unpricedNote": "0 元用量",
+      "unpricedTip": "已有 token 用量，累計費用為 $0。",
       "expiry": "有效期",
       "access": "能用",
       "accessHelp": "能調哪些模型、走哪些協議。「全部模型」以後新加的模型也能用。",
@@ -2727,6 +2728,7 @@
       "plans": "方案",
       "plansHelp": "這把 Key 走哪些方案。實心的是預設，請求頭 X-Moxia-Plan 可以換成別的。",
       "lastUsed": "最近使用",
+      "usedPreviously": "歷史曾用",
       "neverUsed": "沒用過",
       "actions": "操作",
       "edit": "編輯",
@@ -3390,5 +3392,11 @@
     "incompleteBanner": "審查模型未選，當前未審查",
     "incompleteBannerDecisions": "決策模型未選，決策方法未審",
     "noMethodRequired": "啟用審查前至少選齊一種審查方法：決策模型的渠道+模型、OpenAI 審查的渠道+模型，或一條帶可用字面詞條的啟用規則（只有空白不算）。"
+  },
+  "prompt": {
+    "identityBuilder": {
+      "summary": "中性模式不刪原有 system/developer 指令；草稿需儲存生效。",
+      "isolationTip": "僅調整普通對話稱呼，不改變底層模型身份；模型檢測與獨立破甲實驗不使用品牌規則。只填入本地草稿，手動儲存後才生效。"
+    }
   }
 }

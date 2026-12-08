@@ -201,8 +201,7 @@ export function Dashboard() {
 
     return (
         <PageWrapper className="h-full min-h-0 overflow-y-auto overscroll-contain space-y-3 pb-[calc(var(--mobile-nav-height)+1rem)] md:space-y-4 md:pb-4 rounded-t-3xl">
-            <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 px-1 text-xs text-muted-foreground md:text-sm">
-                <span className="hidden min-w-0 truncate md:block">{t('subtitle')}</span>
+            <div className="flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-1 px-1 text-xs text-muted-foreground md:text-sm">
                 <span className="flex shrink-0 items-center gap-2">
                     {cleaned ? (
                         <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-500/10 px-2 py-0.5 text-amber-700 dark:text-amber-400">

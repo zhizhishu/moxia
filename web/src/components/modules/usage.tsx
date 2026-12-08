@@ -129,7 +129,6 @@ function UsagePage({ admin }: { admin: boolean }) {
     const headers = ['name', 'requests', 'input', 'output', 'cacheHit', 'cacheWrite', 'hitRate', 'cost', 'costShare'];
     return <PageWrapper className="h-full min-h-0 overflow-y-auto overscroll-contain space-y-3 pb-[calc(var(--mobile-nav-height)+1rem)] md:space-y-4 md:pb-4 rounded-t-3xl">
         <div className="flex min-w-0 items-center justify-between gap-2 px-1 text-xs text-muted-foreground sm:text-sm">
-            <p className="hidden min-w-0 truncate sm:block">{t('subtitle')}</p>
             <Button size="sm" variant="ghost" data-compact="true" className="ml-auto shrink-0 max-sm:min-h-0 max-sm:min-w-0" disabled={incomplete || updating || report.isFetching} onClick={() => void report.refetch()}>
                 <RefreshCw className={`size-4 ${report.isFetching ? 'motion-safe:animate-spin' : ''}`} />{t('refresh')}
             </Button>

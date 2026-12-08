@@ -125,15 +125,27 @@ export function SettingCircuitBreaker() {
                 </div>
             </div>
 
-            {/* 上游前风控审查（request_audit）：默认全关；审查渠道 id + 规则 JSON。 */}
+            {/* 上游前风控审查（request_audit）：默认全关；字段口径收进?tooltip，正文只留安全短句。 */}
             <div className="space-y-2">
                 <div className="flex items-center justify-between gap-4">
-                    <span className="text-sm font-medium">{t('circuitBreaker.audit.label')}</span>
+                    <span className="flex items-center gap-2 text-sm font-medium">
+                        {t('circuitBreaker.audit.label')}
+                        <TooltipProvider>
+                            <Tooltip>
+                                <TooltipTrigger asChild>
+                                    <HelpCircle className="size-4 text-muted-foreground cursor-help" />
+                                </TooltipTrigger>
+                                <TooltipContent>
+                                    {t('circuitBreaker.audit.hint')}
+                                </TooltipContent>
+                            </Tooltip>
+                        </TooltipProvider>
+                    </span>
                     <Button size="sm" variant="outline" className="rounded-xl" onClick={handleSaveAuditConfig} disabled={setSetting.isPending}>
                         {t('circuitBreaker.rules.save')}
                     </Button>
                 </div>
-                <p className="text-xs text-muted-foreground">{t('circuitBreaker.audit.hint')}</p>
+                <p className="text-xs text-muted-foreground">{t('circuitBreaker.audit.summary')}</p>
                 <textarea
                     value={auditConfig}
                     onChange={(e) => setAuditConfig(e.target.value)}

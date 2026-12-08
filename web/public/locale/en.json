@@ -743,6 +743,7 @@
       },
       "audit": {
         "label": "Pre-upstream audit (decisions model)",
+        "summary": "Off by default; enable per key in its drawer; failure or a 2-second timeout allows traffic as unaudited.",
         "hint": "Off by default. enabled+channel_id = upstream channel used for auditing; rules are natural-language (unique id, non-empty instructions, action block|warn, threshold 0~1 default 0.8). Each downstream key must opt in from its key drawer. 2s timeout/failure fails open and logs unaudited."
       }
     },
@@ -1315,7 +1316,7 @@
       "showNew": "Show",
       "overflowReload": "overflow · reload latest",
       "onlyFirstPage": "Auto refresh runs on page 1 only",
-      "hint": "Click to turn live updates on, click again to turn them off. New logs appear at the top as they arrive; updates pause while a detail is open, you scroll down, select text or the tab is hidden, so your place never jumps."
+      "hint": "New logs on top; pauses while viewing or away."
     },
     "list": {
       "search": "Search",
@@ -1802,7 +1803,7 @@
       "cloakModeField": "Simulation",
       "cloakModeOn": "On",
       "cloakModeOff": "Off",
-      "cloakModeHint": "On uses the selected Claude/Codex identity. Off uses that same profile's generic UA.",
+      "cloakModeHint": "On: CLI identity. Off: generic UA.",
       "cloakShape": "Outbound identity",
       "cloakShapeGeneric": "Generic",
       "cloakShapeClaude": "Claude CLI",
@@ -1820,7 +1821,7 @@
       "paramOverrideStateNotObject": "✗ Must be a JSON object, not an array or a single value",
       "paramOverrideStateInvalid": "✗ Not valid JSON ({reason})",
       "paramOverrideStateInvalidTip": "Tip: paste only the part starting with a brace — do not include the label text",
-      "promptMovedHint": "System prompts are set on the Prompt page",
+      "promptMovedHint": "Prompt settings →",
       "promptMovedLink": "Open →",
       "model": "Model",
       "enabled": "Enabled",
@@ -2712,8 +2713,8 @@
       "spendHelp": "Total spent by this key since it was created. Once it passes the cap, requests with this key are rejected. Only this key is affected, not the user's balance or card.",
       "spendTip": "Spent {spent} of {cap}, {left} left",
       "noCap": "No cap",
-      "unpricedNote": "Unpriced, not billed",
-      "unpricedTip": "This key has requests and token usage, but the models it used have no pricing: the cost is recorded as $0 and does not consume the cap",
+      "unpricedNote": "$0 usage",
+      "unpricedTip": "Has token usage; total cost is $0.",
       "expiry": "Expires",
       "access": "Access",
       "accessHelp": "Which models and protocols the key can use. \"All models\" includes models added later.",
@@ -2727,6 +2728,7 @@
       "plans": "Plans",
       "plansHelp": "Plans this key can use. The filled one is the default; the X-Moxia-Plan header can pick another.",
       "lastUsed": "Last used",
+      "usedPreviously": "Used previously",
       "neverUsed": "Never",
       "actions": "Actions",
       "edit": "Edit",
@@ -3390,5 +3392,11 @@
     "incompleteBanner": "Audit model not selected — traffic is currently not audited",
     "incompleteBannerDecisions": "Decisions model not selected — the decisions method is not auditing",
     "noMethodRequired": "Enable at least one audit method before turning audit on: decisions channel + model, OpenAI channel + model, or an enabled rule with at least one usable literal (whitespace only does not count)."
+  },
+  "prompt": {
+    "identityBuilder": {
+      "summary": "Neutral mode keeps existing system/developer instructions; save to apply the draft.",
+      "isolationTip": "Only changes names in regular chats, not the underlying model identity. Model detection and independent jailbreak experiments do not use brand rules. Only fills a local draft; changes take effect after an explicit save."
+    }
   }
 }

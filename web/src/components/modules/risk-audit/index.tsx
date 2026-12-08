@@ -25,9 +25,6 @@ export function RiskAudit() {
         // 与 prompt 页同一套外壳），宽度三件套 min-w-0 max-w-full 保证任何卡片都撑不宽页面。
         // 底部留白只在这一次给：底栏高度（Track A 维护的变量）+ 16px，桌面 md:pb-4。
         <div className="h-full min-h-0 w-full min-w-0 max-w-full space-y-3 overflow-hidden overflow-y-auto overscroll-contain rounded-t-3xl px-1 pb-[calc(var(--mobile-nav-height)+1rem)] md:pb-4">
-            {/* ① 页顶一句话 */}
-            <p className="min-w-0 max-w-full break-words text-sm text-muted-foreground">{t('lead')}</p>
-
             {error ? (
                 <p role="alert" className="min-w-0 max-w-full break-words rounded-xl border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
                     {t('invalidConfig', { error })}

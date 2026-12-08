@@ -97,9 +97,8 @@ export function UserManagement() {
 
     return (
         <div className="h-full min-h-0 space-y-4 overflow-y-auto overscroll-contain rounded-t-3xl pb-[calc(var(--mobile-nav-height)+1rem)] md:pb-4">
-            {/* 桌面：一句话 + 兑换码 / 添加用户 */}
-            <div className="hidden flex-wrap items-center justify-between gap-3 px-1 md:flex">
-                <p className="text-sm text-muted-foreground">{t('page.lead')}</p>
+            {/* 桌面：兑换码 / 添加用户（页顶不再放常驻说明句） */}
+            <div className="hidden flex-wrap items-center justify-end gap-3 px-1 md:flex">
                 <div className="flex items-center gap-2">
                     <button type="button" className={btn} onClick={() => setRedeemOpen(true)}><Ticket className="size-4" />{t('page.redeem')}</button>
                     <button type="button" className={btnPrimary} onClick={() => setDrawer({ open: true, userID: null, tab: 'profile' })}><UserPlus className="size-4" />{t('page.add')}</button>

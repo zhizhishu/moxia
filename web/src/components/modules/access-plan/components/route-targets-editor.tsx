@@ -64,7 +64,7 @@ export function RouteTargetsEditor(props: RouteTargetsEditorProps) {
                 onOpenJson={openJson}
             />
 
-            <RouteJsonEditor editor={editor} />
+            <RouteJsonEditor editor={editor} plan={plan} channels={channels} channelModels={channelModels} channelMappings={channelMappings} channelModelsReady={channelModelsReady} />
             <RouteRequestDialog editor={editor} channels={channels} channelMappings={channelMappings} />
 
             <UnsavedChangesConfirm

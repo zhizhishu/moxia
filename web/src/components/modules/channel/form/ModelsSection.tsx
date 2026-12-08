@@ -253,7 +253,6 @@ export function renderModelsSection({ formData, t, idPrefix, channelId }: FormCo
                         </span>
                     </AccordionTrigger>
                     <AccordionContent className="border-t border-border/60 px-3 pb-3 pt-3">
-                        <p className="mb-3 text-xs text-muted-foreground">{t('modelMappingHint')}</p>
                         <div className="space-y-2">
                             {mappingRows.map((row, idx) => (
                                 /* 窄屏（<sm）两轨：客户端名占满一行，第二行上游名伸缩 + 删除；箭头只在 sm+ 显示。 */

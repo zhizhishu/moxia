@@ -8,6 +8,7 @@ import { cleanOneMillionModelName } from '@/lib/model-aliases';
 import { routeTargetsServerVersion, shouldResyncRouteTargets } from '../canvas-viewport';
 import { applyFrozenOrder, captureOrder, createLatestSaveQueue, decideDialogClose, FROZEN_ORDER_IDLE_MS, sameDraft, shouldReleaseFrozenOrder, type FrozenOrder, type SaveOutcome } from '../edit-state';
 import { activeRouteTargets, apiErrorMessage, buildChannelModelIndex, clampRoutePriority, cleanRouteTargetModels, groupedRouteTargets, isSpreadMode, mapRule, moveRouteTargetToTop, normalizeRouteMode, SPREAD_TIERED_MODE, spreadModeValue, withoutPromptFields } from '../helpers';
+import { serializeRouteTargets } from '../json-editor-helpers';
 import { displayPriority, moveItem, renumberFirst, setRotatePriority, simpleModeOf, sortByTryOrder, switchToFirst, switchToRotate, type SimpleRouteMode } from '../route-mode';
 import { accessPlanText } from '../text';
 import type { AccessPlanRouteSaveResult, ChannelModelMapping, RouteChannelModel, RouteSaveJob } from '../types';
@@ -41,7 +42,18 @@ export function useRouteTargetsEditor({ plan, channels, channelModels, channelMo
         setTargets(fresh);
         setBaseline(fresh);
     }
-    const [jsonText, setJsonText] = useState('');
+    const [jsonText, setJsonText] = useState(() => serializeRouteTargets(targets));
+    const [jsonSource, setJsonSource] = useState(jsonText);
+    const jsonDirty = jsonText !== jsonSource;
+    // 未编辑的 JSON 跟随真实草稿；用户哪怕把框清空，也不能被自动回填覆盖。
+    useEffect(() => {
+        if (jsonText !== jsonSource) return;
+        const current = serializeRouteTargets(targets);
+        if (current !== jsonSource) {
+            setJsonText(current);
+            setJsonSource(current);
+        }
+    }, [targets, jsonText, jsonSource]);
     const [editingRequestModel, setEditingRequestModel] = useState<string | null>(null);
     // 弹窗打开那一刻的 targets：关窗时拿它判断改没改，选「不保存」时退回它。
     const [dialogSnapshot, setDialogSnapshot] = useState<AccessPlanRouteTarget[] | null>(null);
@@ -356,59 +368,43 @@ export function useRouteTargetsEditor({ plan, channels, channelModels, channelMo
         closeRequestEditor();
     };
 
-    // 分流模式只在「高级编辑」的分流模式下拉里改（updateTarget 会把同一条 request_model 的
-    // 所有 target 一起同步，因为 mode 是规则级字段）。旧的画布行内下拉是死代码，已删除。
     const fillJSON = () => {
-        setJsonText(JSON.stringify(targets.map((target) => ({
-            request_model: cleanOneMillionModelName(target.request_model),
-            channel_id: target.channel_id,
-            upstream_model: cleanOneMillionModelName(target.upstream_model),
-            priority: clampRoutePriority(target.priority ?? 1),
-            weight: 1,
-            enabled: target.enabled,
-            billing_model_source: target.billing_model_source ?? 'request_model',
-            billing_model_override: cleanOneMillionModelName(target.billing_model_override ?? ''),
-            mode: isSpreadMode(target.mode) ? spreadModeValue(target.mode) : 3,
-            fallback_mode: target.fallback_mode ?? 'return_group',
-        })), null, 2));
+        const current = serializeRouteTargets(targetsRef.current);
+        setJsonText(current);
+        setJsonSource(current);
     };
-
+    const ensureJSON = () => {
+        if (!jsonDirty) fillJSON();
+    };
     const advancedRef = useRef<HTMLDetailsElement>(null);
     const openJson = () => {
-        fillJSON();
+        ensureJSON();
         const node = advancedRef.current;
         if (node) {
             node.open = true;
             node.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
         }
     };
-
-    const applyJSON = () => {
-        try {
-            const parsed = JSON.parse(jsonText) as Array<Partial<AccessPlanRouteTarget>> | { targets?: Array<Partial<AccessPlanRouteTarget>> };
-            const rawTargets = Array.isArray(parsed) ? parsed : parsed.targets;
-            if (!Array.isArray(rawTargets)) throw new Error('targets must be an array');
-            const nextTargets = rawTargets.map((target, index) => ({
-                request_model: cleanOneMillionModelName(String(target.request_model ?? '')),
-                channel_id: Number(target.channel_id ?? 0),
-                upstream_model: cleanOneMillionModelName(String(target.upstream_model ?? '')),
-                priority: clampRoutePriority(Number(target.priority ?? index + 1)),
-                weight: 1,
-                enabled: target.enabled ?? true,
-                billing_model_source: target.billing_model_source ?? 'request_model',
-                billing_model_override: cleanOneMillionModelName(target.billing_model_override ?? '') || undefined,
-                mode: Number(target.mode) === 1 ? 1 : (Number(target.mode) === SPREAD_TIERED_MODE ? SPREAD_TIERED_MODE : 3),
-                fallback_mode: target.fallback_mode ?? 'return_group',
-            }));
-            setTargets(nextTargets);
-            toast.success(t('toast.jsonApplied'));
-        } catch (error) {
-            toast.error(t('toast.jsonInvalid'), { description: error instanceof Error ? error.message : String(error) });
-        }
+    // 这里只接收编辑器已经严格校验并确认预览的结果；仍须点「保存」才提交后端。
+    const applyJSON = (nextTargets: AccessPlanRouteTarget[]) => {
+        const keyOf = (target: AccessPlanRouteTarget) => JSON.stringify([
+            cleanOneMillionModelName(target.request_model).toLowerCase(), target.channel_id,
+            cleanOneMillionModelName(target.upstream_model).toLowerCase(),
+        ]);
+        const existing = new Map(targetsRef.current.map((target) => [keyOf(target), target]));
+        const next = nextTargets.map((target) => {
+            const old = existing.get(keyOf(target));
+            return old ? { ...target, id: old.id, access_plan_id: old.access_plan_id } : target;
+        });
+        setTargets(next);
+        const current = serializeRouteTargets(next);
+        setJsonText(current);
+        setJsonSource(current);
+        toast.success(t('toast.jsonApplied'));
     };
 
     return {
-        targets, setTargets, saveBusy, jsonText, setJsonText, editingRequestModel,
+        targets, setTargets, saveBusy, jsonText, setJsonText, jsonDirty, editingRequestModel,
         confirmCloseOpen, setConfirmCloseOpen, draggingLine, setDraggingLine,
         requestModelListId, editableTargets, canvasRows, setPriorityHover, staleTargetCount,
         editingTargets, modelsForChannel, openRequestEditor, updateTarget, invalid,
@@ -416,7 +412,7 @@ export function useRouteTargetsEditor({ plan, channels, channelModels, channelMo
         editingMode, editingSimpleMode, lineKey, editingLines, setEditingMode,
         setEditingPriority, onLineDragEnd, editingRuleHead, setEditingRuleField,
         channelNameOf, requestCloseEditor, discardRequestEditor, fillJSON,
-        advancedRef, openJson, applyJSON,
+        advancedRef, openJson, ensureJSON, applyJSON,
     };
 }
 

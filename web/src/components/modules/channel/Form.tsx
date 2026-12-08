@@ -77,15 +77,15 @@ export function ChannelForm({
     const isAdvancedPanel = advancedMode === 'panel';
     const showAdvanced = !isAdvancedPanel || advancedOpen;
     const setActiveNavItem = useNavStore((state) => state.setActiveItem);
+    // 去向说明不再拆「一句提示 + 一个链接」：单一短链接就是唯一入口（label 复用 promptMovedHint）。
     const promptBlock = (
-        <p className="flex flex-wrap items-center gap-x-1 text-xs leading-5 text-muted-foreground/80">
-            <span>{t('promptMovedHint')}</span>
+        <p className="text-xs leading-5">
             <button
                 type="button"
                 onClick={() => setActiveNavItem('prompt')}
                 className="rounded text-muted-foreground underline decoration-dotted underline-offset-2 transition-colors hover:text-foreground"
             >
-                {t('promptMovedLink')}
+                {t('promptMovedHint')}
             </button>
         </p>
     );

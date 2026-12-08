@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { PencilLine } from 'lucide-react';
 import type { AccessPlan } from '@/api/endpoints/access-plan';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { decideDialogClose } from '../edit-state';
 import { accessPlanText } from '../text';
 import { BillingRulesEditor } from './billing-rules-editor';
@@ -50,7 +50,7 @@ export function PlanSettingsDialog({
                     <span className="min-w-0 truncate">{t('routes.settingsButton')}</span>
                 </Button>
             </DialogTrigger>
-            <DialogContent className="w-[calc(100vw-1rem)] max-w-full overflow-hidden rounded-3xl border-border bg-card p-0 sm:max-w-5xl">
+            <DialogContent aria-describedby={undefined} className="w-[calc(100vw-1rem)] max-w-full overflow-hidden rounded-3xl border-border bg-card p-0 sm:max-w-5xl">
                 <DialogHeader className="border-b border-border px-4 py-4 pr-12 sm:px-5">
                     <DialogTitle className="flex min-w-0 flex-wrap items-center gap-2">
                         {t('routes.manageTitle')}
@@ -58,7 +58,6 @@ export function PlanSettingsDialog({
                             {plan.display_name || plan.slug}
                         </span>
                     </DialogTitle>
-                    <DialogDescription>{t('routes.manageHint')}</DialogDescription>
                 </DialogHeader>
                 <div className="grid max-h-[calc(100dvh-10rem)] gap-3 overflow-y-auto px-4 py-4 sm:px-5 lg:grid-cols-2">
                     {/* 只按方案 id 换实例：带 updated_at 的 key 会在保存/回刷时整块重挂载，正在改的草稿当场丢掉。

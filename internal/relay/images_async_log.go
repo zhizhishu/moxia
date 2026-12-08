@@ -318,6 +318,10 @@ func (l *ImageTaskLog) Finish(success bool, statusCode int, resultJSON string, f
 	if err := op.UserRecordRelayIP(m.UserID, m.RequestIP, m.StartTime.Unix(), ctx); err != nil {
 		log.Warnf("image task log: record user relay ip failed: %v", err)
 	}
+	// Same as the sync/raw paths (metrics_persist.go): record this Key's last use.
+	if m.APIKeyID > 0 {
+		op.APIKeyRecordUse(m.APIKeyID, m.RequestIP, m.StartTime.Unix())
+	}
 
 	if err := op.RelayLogAdd(ctx, relayLog); err != nil {
 		log.Warnf("image task log: save relay log for task %s failed: %v", l.task.TaskID, err)

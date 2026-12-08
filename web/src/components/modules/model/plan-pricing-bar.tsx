@@ -75,8 +75,6 @@ export function PlanPricingBar({ selectedPlanId, onSelectPlan }: PlanPricingBarP
                     })}
                 </div>
             </div>
-            {/* 一行浅色公式说明：倍率只影响显示，不动任何价格数据。 */}
-            <p className="mt-2 text-[11px] leading-4 text-muted-foreground">{t('planHint')}</p>
         </section>
     );
 }

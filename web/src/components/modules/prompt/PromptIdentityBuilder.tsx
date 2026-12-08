@@ -1,9 +1,11 @@
 'use client';
 
 import { useState } from 'react';
+import { useTranslations } from 'next-intl';
 import type { IdentityPresetMode } from './prompt-identity';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
+import { HelpTip } from '@/components/modules/user/components/ui-bits';
 import { ArrowDownToLine, ChevronDown, ChevronUp, Sparkles } from 'lucide-react';
 
 /** 品牌模板设置卡：默认收成一行，展开才是完整表单。仅生成本地文本草稿，管理员必须选择作用层并显式保存，绝不自动修改运行策略。 */
@@ -29,6 +31,7 @@ export function PromptIdentityBuilder({
 }) {
     // 默认折叠成一行，不把下面的规则区挤到首屏之外；展开才显示完整设置。
     const [open, setOpen] = useState(false);
+    const t = useTranslations('prompt');
     // 折叠行摘要：style 优先，其次 displayName，都空给缺省名。
     const summary = style.trim() || displayName.trim() || 'Moxia 助手';
 
@@ -78,9 +81,7 @@ export function PromptIdentityBuilder({
                     </span>
                     <span className="min-w-0">
                         <span className="block text-sm font-semibold">品牌助手设置</span>
-                        <span className="mt-1 block text-xs leading-5 text-muted-foreground">
-                            设置客户看到的助手名称和回答风格。可一键填入全局草稿，也能逐层应用到方案、路由或渠道。保存前绝不影响实际请求。
-                        </span>
+                        <span className="mt-1 block text-xs leading-5 text-muted-foreground">{t('identityBuilder.summary')}</span>
                     </span>
                 </button>
                 <Button
@@ -143,19 +144,17 @@ export function PromptIdentityBuilder({
                     </label>
                 </div>
                 <div className="col-span-4 min-w-0 md:col-span-4 lg:col-span-6">
-                    <p className="mb-2 text-xs font-medium text-muted-foreground">模板草稿预览</p>
+                    <p className="mb-2 flex items-center gap-1 text-xs font-medium text-muted-foreground">
+                        模板草稿预览
+                        {/* 安全红线：中性模式不会删除原有 system/developer 指令；隔离说明走 ?tooltip。 */}
+                        <HelpTip content={t('identityBuilder.isolationTip')} />
+                    </p>
                     <div aria-label="助手模板预览" className="whitespace-pre-wrap break-words rounded-xl border border-border bg-muted/30 px-3 py-2 text-sm leading-6">
                         {preview || '填写助手名称后会显示可插入的文字模板。'}
                     </div>
-                    <p className="mt-2 text-xs leading-5 text-muted-foreground">
-                        这里只控制普通对话的品牌称呼，不改变底层模型身份。模型检测与独立破甲实验不使用品牌规则；中性模式不会删除原有 system/developer 指令。
-                    </p>
                 </div>
             </div>
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-4">
-                <p className="min-w-0 flex-1 text-xs leading-5 text-muted-foreground">
-                    建议先在全局启用，再按需对 VIP/SVIP/渠道做差异化设置；应用后可继续编辑，必须手动保存才会生效。
-                </p>
+            <div className="mt-4 flex flex-wrap items-center justify-end gap-2 border-t border-border/70 pt-4">
                 <Button type="button" className="min-h-11 rounded-xl" disabled={!preview.trim()} onClick={onApplyGlobal} aria-label="填入全局品牌草稿">
                     <ArrowDownToLine className="mr-1.5 size-4" />
                     填入全局草稿

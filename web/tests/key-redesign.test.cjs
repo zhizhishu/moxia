@@ -48,8 +48,10 @@ test('方案 1B：本人页与预取一致，风控仍保留无参全量缓存',
     const app = readSrc('src/components/app.tsx');
     assert.match(page, /useAPIKeyList\(\{ scope: 'mine' \}\)/);
     assert.match(page, /lockedUser=\{lockedUser\}/);
-    for (const key of ['page.leadAdminMine', 'page.otherUsersHint', 'page.goUsers']) {
-        assert.ok(page.includes(`t('${key}')`), `本人页使用冻结键 ${key}`);
+    // 重复指路的 leadAdminMine / otherUsersHint 两句已删：页面上只留「用户管理」按钮这一条路。
+    assert.ok(page.includes("t('page.goUsers')"), '本人页保留用户管理按钮文案');
+    for (const gone of ['page.leadAdminMine', 'page.otherUsersHint']) {
+        assert.ok(!page.includes(`t('${gone}')`), `重复指路的 ${gone} 不再出现在本人页`);
     }
     assert.match(page, /onClick=\{\(\) => setActiveItem\('user'\)\}/);
     const mine = app.slice(app.indexOf("case 'key':"), app.indexOf("case 'prompt':"));

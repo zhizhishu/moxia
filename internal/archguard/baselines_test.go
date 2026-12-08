@@ -93,7 +93,6 @@ var legacySizeCaps = []sizeCap{
 	{"web/src/components/modules/prompt/index.tsx", 515},
 	{"web/src/components/modules/prompt/rule-editor.tsx", 509},
 	{"web/src/components/modules/prompt/rule-model.ts", 503},
-	{"web/src/components/modules/redact/index.tsx", 539},
 }
 
 var legacyMigrationFiles = []string{

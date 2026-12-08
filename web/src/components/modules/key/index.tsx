@@ -24,6 +24,7 @@ import { cardState, paginate } from '@/components/modules/user/lib/user-filters'
 import { EMPTY_KEY_FILTERS, filterKeys, keyPlanIDs, keyStatus, keyStatusCounts, type KeyFilters } from './lib/key-filters';
 import { KeyDrawer, type KeyDrawerTab } from './components/key-drawer';
 import { KeyGuideDialog, useBaseUrl } from './components/key-guide-dialog';
+import { KeyUsageProvider } from './components/bits';
 import type { KeyRowHandlers } from './components/key-row-actions';
 import { KeysBulkActions } from './components/keys-bulk-actions';
 import { KeysMobileList } from './components/keys-mobile-list';
@@ -74,9 +75,12 @@ export function Key() {
     const setFilters = (f: KeyFilters) => { setFiltersState(f); setPage(1); };
     const spent = useMemo(() => new Map(keyStats.map((s) => [s.api_key_id, s.total_cost.raw])), [keyStats]);
     const spentOf = (id: number) => spent.get(id) ?? 0;
-    // 有请求和 token 用量但费用为 0：所用模型没定价，花销读作 $0 不占额度（SpendCell 里给说明）。
+    // 有 token 用量且累计费用为 $0；不推断定价原因。
     const unpriced = useMemo(() => new Map(keyStats.map((s) => [s.api_key_id, (s.input_token.raw + s.output_token.raw) > 0 && s.total_cost.raw === 0])), [keyStats]);
     const unpricedOf = (id: number) => unpriced.get(id) ?? false;
+    // 有请求或 token 用量 = 真用过（哪怕 Key 上的 last_used_at 还没回写）；最近使用列先用它判。
+    const used = useMemo(() => new Map(keyStats.map((s) => [s.api_key_id, (s.input_token.raw + s.output_token.raw) > 0 || (s.request_success?.raw ?? 0) > 0])), [keyStats]);
+    const hasUsageOf = (id: number) => used.get(id) ?? false;
     const userByID = useMemo(() => new Map(users.map((u) => [u.id, u])), [users]);
     const ownerName = (id?: number) => (id ? userByID.get(id)?.username ?? keys.find((k) => k.user_id === id)?.user_name ?? `#${id}` : '');
     const ownerOf = isAdmin ? (k: APIKey) => ownerName(k.user_id) : undefined;
@@ -146,8 +150,7 @@ export function Key() {
             {/* 桌面：一句话 + 接入说明 / 兑换码 / 新建 */}
             <div className="hidden flex-wrap items-center justify-between gap-3 px-1 md:flex">
                 <div className="min-w-0">
-                    <p className="text-sm text-muted-foreground">{isAdmin ? t('page.leadAdminMine') : t('page.leadUser')}</p>
-                    {isAdmin && <p className="mt-2 text-xs text-muted-foreground">{t('page.otherUsersHint')}</p>}
+                    <p className="text-sm text-muted-foreground">{isAdmin ? t('page.leadAdmin') : t('page.leadUser')}</p>
                 </div>
                 <div className="flex items-center gap-2">
                     {isAdmin && <button type="button" className={btn} onClick={() => setActiveItem('user')}><Users className="size-4" />{t('page.goUsers')}</button>}
@@ -159,13 +162,11 @@ export function Key() {
 
             {!isAdmin && <UserStrip onGuide={() => openGuide(null)} onRedeem={() => setRedeemOpen(true)} />}
 
-            {/* 手机：管理员提示 + 搜索 + 新建，状态页签横排 */}
+            {/* 手机：管理员去用户管理的按钮 + 搜索 + 新建，状态页签横排 */}
             <div className="space-y-3 md:hidden">
                 {isAdmin && (
-                    <div data-key-admin-mine className="rounded-3xl border border-border bg-muted/40 px-4 py-3">
-                        <p className="text-sm text-muted-foreground">{t('page.leadAdminMine')}</p>
-                        <p className="mt-2 text-xs text-muted-foreground">{t('page.otherUsersHint')}</p>
-                        <button type="button" className={cn(btn, 'mt-3 w-full justify-center max-sm:min-h-11')} onClick={() => setActiveItem('user')}>
+                    <div data-key-admin-mine className="rounded-3xl border border-border bg-muted/40 p-2">
+                        <button type="button" className={cn(btn, 'w-full justify-center max-sm:min-h-11')} onClick={() => setActiveItem('user')}>
                             <Users className="size-4" />{t('page.goUsers')}
                         </button>
                     </div>
@@ -184,7 +185,7 @@ export function Key() {
             {isLoading ? (
                 <div className="flex justify-center py-16 text-muted-foreground"><Loader2 className="size-5 animate-spin" /></div>
             ) : (
-                <>
+                <KeyUsageProvider hasUsageOf={hasUsageOf}>
                     <div className="hidden rounded-3xl border border-border bg-card text-card-foreground md:block">
                         {liveSelected.length > 0
                             ? <KeysBulkActions selected={liveSelected} keys={keys} onClear={() => setSelected(new Set())} />
@@ -200,7 +201,7 @@ export function Key() {
                         {paged.total === 0 && empty}
                         {paged.pages > 1 && <Pager size={PAGE_SIZE} page={paged.page} pages={paged.pages} total={paged.total} onPage={setPage} summary={summary} />}
                     </div>
-                </>
+                </KeyUsageProvider>
             )}
 
             </>)}

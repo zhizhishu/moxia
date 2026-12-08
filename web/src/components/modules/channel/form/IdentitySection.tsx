@@ -88,7 +88,6 @@ export function useIdentitySection({ formData, onFormDataChange, t, idPrefix }: 
                         </SelectContent>
                     </Select>
                 </div>
-                <p className="text-xs leading-relaxed text-muted-foreground">{t('cloakProfileHint')}</p>
             </div>
         </>
     );

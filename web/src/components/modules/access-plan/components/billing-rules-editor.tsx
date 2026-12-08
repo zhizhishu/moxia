@@ -163,7 +163,6 @@ export function BillingRulesEditor({
                 </div>
             </div>
 
-            <p className="mb-4 text-xs text-muted-foreground">{t('billing.formula')}</p>
             {sharedNames.length > 0 && (
                 <div role="note" className="mb-4 flex items-start gap-2 rounded-xl border border-primary/30 bg-primary/10 p-4 text-sm text-foreground">
                     <AlertTriangle className="mt-1 size-4 shrink-0 text-primary" />

@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslations } from 'next-intl';
-import { Fingerprint, LifeBuoy, Monitor, ScrollText, User, UserPlus, Zap, type LucideIcon } from 'lucide-react';
+import { Fingerprint, LifeBuoy, Monitor, ScrollText, User, UserPlus, type LucideIcon } from 'lucide-react';
 import { PageWrapper } from '@/components/common/PageWrapper';
 import { PillTabButton } from '@/components/common/PillTabButton';
 import { SettingAppearance } from './Appearance';
@@ -26,26 +26,6 @@ import {
     writeSettingTabHash,
     type SettingTabId,
 } from './tabs';
-
-// 「路由默认模式」（setting route_mode_override）的编辑入口已收拢到「方案 → 无限画布」
-// 工具栏（用户 2026-09-30 定），这里不再放第二个可编辑副本：两个入口的说法不一致会误导，
-// 而且本页一加载就会把历史空值固化写回，等于「打开设置页就悄悄改了路由默认」。
-function SettingRouteModeMoved() {
-    const t = useTranslations('setting');
-
-    return (
-        <div className="rounded-3xl border border-border bg-card p-6">
-            <div className="flex items-start gap-3">
-                <Zap className="mt-0.5 h-5 w-5 shrink-0 text-muted-foreground" />
-                <div className="min-w-0">
-                    <div className="min-w-0 text-sm font-medium">{t('routeModeOverride.label')}</div>
-                    <p className="mt-1 text-xs leading-5 text-muted-foreground">{t('routeModeOverride.description')}</p>
-                    <p className="mt-1 text-xs leading-5 text-muted-foreground">{t('routeModeOverride.movedHint')}</p>
-                </div>
-            </div>
-        </div>
-    );
-}
 
 const TAB_ICONS: Record<SettingTabId, LucideIcon> = {
     general: User,
@@ -87,10 +67,7 @@ function renderTabRows(tab: SettingTabId): ReactNode[] {
                 // 用户 × 方案 请求次数限制（next-1129b 第 2 件）：与熔断/流式同一层「准入/拒绝(429)」，
                 // 放在转发与容错里最顺（示意 mock1-settings-card.html）。
                 <SettingRequestLimit key="requestLimit" />,
-                <div key="errors" className={TWO_COLUMNS}>
-                    <SettingSystem section="upstreamError" />
-                    <SettingRouteModeMoved />
-                </div>,
+                <SettingSystem key="upstreamError" section="upstreamError" />,
             ];
         case 'identity':
             return [

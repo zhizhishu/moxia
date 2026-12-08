@@ -1,8 +1,9 @@
 'use client';
 
 import { useState } from 'react';
-import { Loader2, PencilLine, Save, ShieldCheck, Trash2 } from 'lucide-react';
+import { CircleHelp, Loader2, PencilLine, Save, ShieldCheck, Trash2 } from 'lucide-react';
 import { type AccessPlan, useDeleteAccessPlan, useUpdateAccessPlan } from '@/api/endpoints/access-plan';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/animate-ui/components/animate/tooltip';
 import { toast } from '@/components/common/Toast';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -13,6 +14,25 @@ import { decideDialogClose, sameDraft } from '../edit-state';
 import { apiErrorMessage, normalizeSlug, planTitle } from '../helpers';
 import { accessPlanText } from '../text';
 import { UnsavedChangesConfirm } from './unsaved-changes-confirm';
+
+// 细节收进 ? 气泡（沿用渠道表单 HelpTip 的写法）：正文只留「0 / 留空」一句，优先级和 429 说明点开才看。
+function RequestLimitHelp({ text, label }: { text: string; label: string }) {
+    return (
+        <Tooltip side="top" sideOffset={8}>
+            <TooltipTrigger asChild>
+                <button
+                    type="button"
+                    data-compact="true"
+                    aria-label={label}
+                    className="inline-flex size-6 min-h-0 min-w-0 shrink-0 items-center justify-center rounded-full align-middle text-muted-foreground hover:text-foreground"
+                >
+                    <CircleHelp className="size-3.5" />
+                </button>
+            </TooltipTrigger>
+            <TooltipContent className="max-w-72">{text}</TooltipContent>
+        </Tooltip>
+    );
+}
 
 export function PlanBasicsEditor({ plan }: { plan: AccessPlan }) {
     const t = accessPlanText;
@@ -205,7 +225,10 @@ export function PlanBasicsEditor({ plan }: { plan: AccessPlan }) {
                             className="rounded-xl"
                         />
                     </label>
-                    <p className="text-xs leading-5 text-muted-foreground md:col-span-2">{t('basic.requestLimitHint')}</p>
+                    <p className="flex flex-wrap items-center gap-1 text-xs leading-5 text-muted-foreground md:col-span-2">
+                        {t('basic.requestLimitHint')}
+                        <RequestLimitHelp text={t('basic.requestLimitHelp')} label={t('basic.requestLimit')} />
+                    </p>
                 </div>
 
                 <DialogFooter className="flex-col gap-2 border-t border-border px-5 py-3 sm:flex-row">
