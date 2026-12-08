@@ -33,14 +33,14 @@ func ParseNumbers(text string) []int {
 	runes := []rune(text)
 	i := 0
 	for i < len(runes) {
-		if !unicode.IsDigit(runes[i]) {
+		if !isASCIIDigit(runes[i]) {
 			i++
 			continue
 		}
 		start := i
 		value := 0
 		overflow := false
-		for i < len(runes) && unicode.IsDigit(runes[i]) {
+		for i < len(runes) && isASCIIDigit(runes[i]) {
 			// 防溢出的同时保留"这是个数字"的事实：超长数字直接判为超范围。
 			if value > 1_000_000 {
 				overflow = true
@@ -80,6 +80,27 @@ func ParseNumbers(text string) []int {
 		}
 	}
 	return best
+}
+
+// isASCIIDigit 与上游的 /\d+/ 同口径：只认 ASCII 0-9。
+//
+// 不能用 unicode.IsDigit：它连带认全角数字（１）与阿拉伯-印度数字（٣），
+// 这些在参考实现里根本不是数字匹配，把它们当匹配会切错"字母分隔序列"的边界。
+func isASCIIDigit(r rune) bool { return r >= '0' && r <= '9' }
+
+// requestedNumbers 取一条回答里真正进入指纹的那一段：前 expected 个合法整数。
+//
+// 有些模型会一路写下去，超过题面要求的个数。建库与检测两端都按同一口径截断
+// （上游 shared/fingerprint-core.js 的 requestedNumbers，建库侧见 builder.ts 的
+// prepareReferenceRows），所以同一模型的一条参考回答与一条检测回答覆盖的是
+// 同一段序列——否则"排列像不像"会被后段的自纠污染。
+//
+// expected<=0 或没有超出时原样返回：只在真的超出时才截断，一个数都不许丢。
+func requestedNumbers(numbers []int, expected int) []int {
+	if expected > 0 && len(numbers) > expected {
+		return numbers[:expected]
+	}
+	return numbers
 }
 
 func containsLetter(runes []rune) bool {

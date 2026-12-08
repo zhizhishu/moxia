@@ -15,7 +15,7 @@ func isAlnumByte(b byte) bool {
 }
 
 // containsWithBoundary 带两侧字母数字边界的子串匹配。
-// 别名两侧必须是文本端点或非字母数字字符："xai" 不再命中 "taxation"
+// 别名两侧必须是文本端点或非字母数字字符："xai" 不再命中 "xaix"
 // 这类普通词，而 "xai/grok-4.7" 里的分隔符不挡命中。
 func containsWithBoundary(lower, alias string) bool {
 	for i := 0; i <= len(lower)-len(alias); {
@@ -49,10 +49,12 @@ func containsWithBoundary(lower, alias string) bool {
 // 但那会让 "gpt-5.5-turbo" 这类连字符型号漏掉，所以先保持与上游一致，把收紧留到
 // 有真实误报样本之后再定。
 //
-// 相对上游的**唯一增补**：中文品牌名（通义/千问、文心、豆包、智谱、月之暗面等）。
-// 上游只收英文与拼音别名，而国内渠道的模型自称常常是纯中文（"我是通义千问"），
-// 只认拼音会让 identity 探针在这些渠道上永远识别不出家族、永远保持沉默——
-// 沉默在这里等于白跑一趟。新增项都选了无歧义的品牌词，不引入通用词。
+// 相对上游的**增补**（均以真实型号为据，不引入通用词）：
+//
+//   - 中文品牌名（通义/千问、文心、豆包、智谱、月之暗面等）：上游只收英文与
+//     拼音别名，而国内渠道的模型自称常常是纯中文（"我是通义千问"），只认拼音会让
+//     探针在这些渠道上永远识别不出家族、永远保持沉默——沉默在这里等于白跑一趟。
+//   - 参考库里已有的两家 ergo（Amazon Ergo）与 step（阶跃星辰），见下。
 var familyAliases = map[string][]string{
 	"openai":    {"openai", "gpt", "o1", "o3", "o4", "chatgpt"},
 	"anthropic": {"anthropic", "claude", "sonnet", "opus", "haiku"},
@@ -67,10 +69,25 @@ var familyAliases = map[string][]string{
 	"baidu":     {"ernie", "wenxin", "文心"},
 	"meta":      {"llama"},
 	"mistral":   {"mistral", "mixtral"},
-	// xai 是唯一使用带字母数字边界匹配的家族："grok"/"xai"/"x-ai" 都是
-	// 容易撞普通词的短串（"taxation" 含 "xai"），裸子串会误命中；其它家族
-	// 保持既有裸子串语义不变（见 InferFamilies 注释）。
+	// ergo / step 是参考库里已有、但家族表此前不认的两家：Amazon Ergo（ergo-1.0）
+	// 与阶跃星辰 Step（step-5）。不认时指纹判定只能对这两个型号说"无法比较"。
+	// 两者都走边界匹配（见 boundaryAliasFamilies）：都是普通英文词。
+	"ergo": {"ergo"},
+	"step": {"step", "stepfun"},
+	// xai 的别名都是容易撞普通词的短串："xaix"、"myxaiword" 里的 "xai" 不算命中，
+	// 所以也走边界匹配；其它家族保持裸子串语义不变（见 InferFamilies 注释）。
 	"xai": {"grok", "xai", "x-ai"},
+}
+
+// boundaryAliasFamilies 是只用"两侧字母数字边界"匹配的家族。
+//
+// 它们的别名都是容易撞普通词的短串："xaix"/"myxaiword" 含 "xai"、"steps-1" /
+// "sidestep-2" 含 "step"、"ergonomic" 含 "ergo"。其余家族保持上游原样的裸子串
+// 语义——收紧范围以真实误报为准，不顺手改既有家族。
+var boundaryAliasFamilies = map[string]struct{}{
+	"ergo": {},
+	"step": {},
+	"xai":  {},
 }
 
 // familyNames 按字典序返回家族名。
@@ -105,9 +122,8 @@ func InferFamilies(text string) []string {
 		}
 		for _, alias := range familyAliases[name] {
 			hit := strings.Contains(lower, alias)
-			if name == "xai" {
-				// 只有 xai 走边界匹配；其它家族维持上游原样的裸子串语义，
-				// 收紧范围以本次批准的 xai 增补为限。
+			if _, bounded := boundaryAliasFamilies[name]; bounded {
+				// 只有登记过的家族走边界匹配；其它家族维持上游原样的裸子串语义。
 				hit = containsWithBoundary(lower, alias)
 			}
 			if hit {

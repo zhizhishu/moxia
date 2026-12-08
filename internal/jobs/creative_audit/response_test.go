@@ -54,7 +54,7 @@ func TestResponseEvidenceSurvivesCancellation(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			out := creativeResponseOutcome(modelverify.Response{Content: tc.content, Usage: tc.usage}, tc.err, "high", tc.callerErr, tc.runErr)
+			out := creativeResponseOutcome(modelverify.Response{Content: tc.content, Usage: tc.usage}, tc.err, "high", tc.callerErr, tc.runErr, creativeTimeoutForEffort("high"))
 			if out.Status != tc.wantStatus || out.Raw != tc.content || out.InputTokens != tc.wantInput || out.OutputTokens != tc.usage.Completion || out.EffectiveReasoningEffort != "high" {
 				t.Fatalf("lost response evidence: %+v", out)
 			}

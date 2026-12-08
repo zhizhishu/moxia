@@ -7,7 +7,7 @@ func TestPlannedRequestsAreReal(t *testing.T) {
 	cases := map[ProbeID]int{
 		ProbeLiveness:    1,
 		ProbeTokenDelta:  2,
-		ProbeFingerprint: 3,
+		ProbeFingerprint: 6,
 	}
 	for id, want := range cases {
 		if got := PlannedRequests(id); got != want {
@@ -41,7 +41,7 @@ func TestDefaultMatchesQuick(t *testing.T) {
 	}
 }
 
-// TestFullAddsFingerprint 全面方案在快速集合上加指纹：共 6 次请求。
+// TestFullAddsFingerprint 全面方案在快速集合上加指纹（1 + 2 + 6）：共 9 次请求。
 func TestFullAddsFingerprint(t *testing.T) {
 	full := FullProbeIDs()
 	want := []ProbeID{ProbeLiveness, ProbeTokenDelta, ProbeFingerprint}
@@ -54,8 +54,8 @@ func TestFullAddsFingerprint(t *testing.T) {
 		}
 	}
 	plan := PlanFor("anthropic-messages", "claude-opus-4")
-	if n := SumPlannedRequests(plan, full); n != 6 {
-		t.Fatalf("全面方案应共 6 次请求, 得到 %d", n)
+	if n := SumPlannedRequests(plan, full); n != 9 {
+		t.Fatalf("全面方案应共 9 次请求, 得到 %d", n)
 	}
 }
 

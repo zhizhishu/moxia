@@ -1,0 +1,110 @@
+package creative_audit
+
+import (
+	"context"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/modelverify"
+)
+
+// Creative（鹈鹕）的档位总超时（用户 11-29 拍板）：xhigh / max 360s，其余 240s。
+//
+// 三条都要钉住：
+//   - 档位映射本身（含空值、未知值与大小写/空白）；
+//   - 超时文案里的秒数取本次实际用的那个时长，而不是历史常量 180；
+//   - 出图的 context 始终有界：档位与调用方死线取更早者，调用方取消立刻跟随。
+//
+// 本文件静态编写，未在本机运行（环境约束禁止 go test）。
+
+func TestCreativeTimeoutForEffortTiers(t *testing.T) {
+	// 短档：没选档（= 缺省 high）、关思考、中低档、以及任何未知值。
+	for _, effort := range []string{"", "off", "low", "medium", "high", "turbo"} {
+		if got := creativeTimeoutForEffort(effort); got != 240*time.Second {
+			t.Fatalf("creativeTimeoutForEffort(%q) = %s, want 240s", effort, got)
+		}
+	}
+	// 长档：只有最高两档多要时间；大小写/空白不影响档位。
+	for _, effort := range []string{"xhigh", "max", " XHIGH ", "Max"} {
+		if got := creativeTimeoutForEffort(effort); got != 360*time.Second {
+			t.Fatalf("creativeTimeoutForEffort(%q) = %s, want 360s", effort, got)
+		}
+	}
+}
+
+// 超时文案必须报出本次实际用的秒数：240 档写 240，360 档写 360。
+// 用中文括号与「秒没出完」的原话——前端原样展示这一句。
+func TestCreativeTimeoutMessageUsesTheActualTier(t *testing.T) {
+	for effort, wantSecond := range map[string]int{"high": 240, "xhigh": 360} {
+		t.Run(effort, func(t *testing.T) {
+			timeout := creativeTimeoutForEffort(effort)
+			out := creativeResponseOutcome(
+				modelverify.Response{Content: "<svg>partial"},
+				context.DeadlineExceeded, "high", nil, context.DeadlineExceeded, timeout,
+			)
+			if out.Status != model.CreativeTimeout {
+				t.Fatalf("status = %q, want %q", out.Status, model.CreativeTimeout)
+			}
+			want := "超时（" + strconv.Itoa(wantSecond) + " 秒没出完）"
+			if out.Error != want {
+				t.Fatalf("error = %q, want %q（必须报本次实际档位，不是写死的旧常量）", out.Error, want)
+			}
+			if strings.Contains(out.Error, "180") {
+				t.Fatalf("error still mentions the retired 180s budget: %q", out.Error)
+			}
+			// 花钱的证据不许因为判定成超时就被丢掉。
+			if out.Raw != "<svg>partial" {
+				t.Fatalf("paid raw response lost on timeout: %q", out.Raw)
+			}
+		})
+	}
+}
+
+// assertCreativeRunBound 断言「出图的 context 上限 = 档位与父死线中更早的那个」。
+func assertCreativeRunBound(t *testing.T, parent context.Context, effort string, want time.Duration) {
+	t.Helper()
+	runCtx, cancel := creativeRunContext(parent, creativeTimeoutForEffort(effort))
+	deadline, ok := runCtx.Deadline()
+	cancel()
+	if !ok {
+		t.Fatalf("effort=%q: the creative send context must be bounded", effort)
+	}
+	if got := time.Until(deadline); got > want || got < want-5*time.Second {
+		t.Fatalf("effort=%q: bound = %s, want ≈%s（档位与父死线取更早者）", effort, got, want)
+	}
+}
+
+// 有界 context 不许丢：调用方只有 90s 时，240/360 的档位都必须按 90s 收。
+func TestCreativeRunContextTakesTheEarlierCallerDeadline(t *testing.T) {
+	parent, cancelParent := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancelParent()
+	for _, effort := range []string{"high", "xhigh"} {
+		assertCreativeRunBound(t, parent, effort, 90*time.Second)
+	}
+}
+
+// 调用方很有耐心时按档位收：240s / 360s，而不是无限等。
+func TestCreativeRunContextUsesTheTierWhenTheCallerIsPatient(t *testing.T) {
+	parent, cancelParent := context.WithTimeout(context.Background(), 20*time.Minute)
+	defer cancelParent()
+	for _, effort := range []string{"high", "xhigh"} {
+		assertCreativeRunBound(t, parent, effort, creativeTimeoutForEffort(effort))
+	}
+}
+
+// 调用方 context 已经取消时，档位 context 必须立刻结束：服务停机/上层取消之后，
+// 出图线程不许再等满 240s（也不许因此重发一次再收钱）。
+func TestCreativeRunContextFollowsCallerCancellation(t *testing.T) {
+	parent, cancelParent := context.WithCancel(context.Background())
+	runCtx, cancel := creativeRunContext(parent, creativeTimeoutForEffort("xhigh"))
+	defer cancel()
+	cancelParent()
+	select {
+	case <-runCtx.Done():
+	case <-time.After(2 * time.Second):
+		t.Fatal("creative send context did not follow the caller cancellation")
+	}
+}

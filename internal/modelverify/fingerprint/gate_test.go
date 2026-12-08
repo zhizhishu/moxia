@@ -43,8 +43,8 @@ func TestSequenceGatePassesRealModelReplies(t *testing.T) {
 	if len(a.AnomalousSamples) != 0 {
 		t.Fatalf("真模型回答不该被标异常: %v", a.AnomalousSamples)
 	}
-	if a.ModelCount != 78 {
-		t.Fatalf("参考库应有 78 个模型，得到 %d", a.ModelCount)
+	if a.ModelCount != reviewedModelCount {
+		t.Fatalf("参考库应有 %d 个模型，得到 %d", reviewedModelCount, a.ModelCount)
 	}
 }
 
@@ -74,7 +74,8 @@ func TestSequenceGateRejectsScriptAndSorted(t *testing.T) {
 		}
 	}
 
-	// 均匀伪随机：自相关约 0（不够负），小步占比约 11%（> 5%），两项同时越界。
+	// 均匀伪随机：自相关约 0（不够负），小步占比约 11%（> 5%），近邻对占比约 11%（> 7%），
+	// 三条形态线一致不过——注意形态门是"任意一条过线就算像"，所以三条都要不过才会红。
 	shape := sequenceShape([][]int{scripted(), scripted(), scripted()})
 	if shape.ModelLike {
 		t.Fatalf("脚本均匀随机数不该像模型手写: %+v", shape)

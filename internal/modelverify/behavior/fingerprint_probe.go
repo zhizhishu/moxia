@@ -2,7 +2,9 @@ package behavior
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/zhizhishu/moxia/internal/modelverify"
@@ -45,6 +47,18 @@ const (
 
 	// fingerprintNeighborCount 是结果页展示的"本来就难分开"的近邻个数。
 	fingerprintNeighborCount = 3
+
+	// fingerprintRefillBudget 是整轮最多补采几次。
+	//
+	// 与参考项 collect_samples 同一条边界（总尝试 ≤ 样本数的两倍，
+	// AI-Infra-Guard common.py）：3 道题最多补 3 次，整轮最坏 6 次请求。
+	// 计划量（plan.go）按这个上界报，不是按 3 报。
+	fingerprintRefillBudget = fingerprintChallenges
+
+	// fingerprintRefillPerChallenge 是单题最多补采几次。
+	//
+	// 再加一道单题上限，免得一道持续被拒的题把整轮额度吃光。
+	fingerprintRefillPerChallenge = 2
 )
 
 // 出题方式。
@@ -101,49 +115,38 @@ func runFingerprint(ctx context.Context, s modelverify.Sender, targetModel strin
 
 	outputs := make([]fingerprint.Output, 0, len(challenges))
 	challengeIDs := make([]string, 0, len(challenges))
+	// 整轮补采额度：只限"多要几次"，不参与判定。
+	refillBudget := fingerprintRefillBudget
 	for _, challenge := range challenges {
 		if err := ctx.Err(); err != nil {
 			res.Err = err
 			return res
 		}
 		// 逐题串行发送：与整套审计的节奏一致，避免同时抬高上游限流压力。
-		resp, askErr := s.Ask(ctx, modelverify.Ask{
-			Prompt:    challenge.PromptWithPrefix(),
-			MaxTokens: intPtr(fingerprintMaxTokens),
-		})
-		if askErr != nil {
-			// 任何一题失败都算采集失败——缺一条会让置信度失去校准前提。
-			// 宁可报"这次没测成"，也不拿两条样本硬凑一个概率出来。
-			res.Err = fmt.Errorf("第 %d 题请求失败: %w", len(outputs)+1, askErr)
+		answer := fingerprintAsk(ctx, s, challenge, &refillBudget)
+		if answer.err != nil {
+			// 任何一题失败都算采集失败（已含有限次补采）——缺一条会让置信度
+			// 失去校准前提。宁可报"这次没测成"，也不拿两条样本硬凑一个概率出来。
+			res.Err = fmt.Errorf("第 %d 题请求失败: %w", len(outputs)+1, answer.err)
 			return res
 		}
-		// 只认可见正文：Content 若是从 reasoning_content 回落的，正文其实是空
-		// ——思维链里挑的数不是「凭第一反应取值」的样本，不能进分布比对。交给
-		// 判定层当空回答：解析数为 0、不采信。
-		//
-		// 结束原因与思考用量一并带回：判定层要靠它们把「模型拒答」与「上游无视
-		// 关思考、推理把 4096 输出额度吃光」分开。后者只报一句「证据不足」时，
-		// 用户看不出原因，也就想不到去关思考。
-		text := resp.Content
-		if resp.ContentFromReasoning {
-			text = ""
-		}
-		outputs = append(outputs, fingerprint.Output{
-			Text:                 text,
-			ExpectedCount:        challenge.ExpectedCount,
-			FinishReason:         resp.FinishReason,
-			ContentFromReasoning: resp.ContentFromReasoning,
-			ReasoningTokens:      resp.Usage.Reasoning,
-		})
+		// 只认可见正文：从 reasoning_content 回落的不算一次「取值」（探针层已
+		// 清空 Text）；结束原因与思考用量一并交给判定层解释"为什么没用上"。
+		outputs = append(outputs, answer.out)
 		challengeIDs = append(challengeIDs, challenge.CHALLENGEID)
-		res.Data[fmt.Sprintf("challenge_%d", len(outputs))] = map[string]any{
+		card := map[string]any{
 			"id":             challenge.CHALLENGEID,
 			"condition":      challenge.Condition,
 			"expected_count": challenge.ExpectedCount,
 			"language":       challenge.Language,
-			"finish_reason":  resp.FinishReason,
-			"content_len":    len(text),
+			"finish_reason":  answer.out.FinishReason,
+			"content_len":    len(answer.out.Text),
 		}
+		if answer.attempts > 1 {
+			// 补采过的题留下次数：这是"这一轮为什么比计划量少/多"的凭据。
+			card["attempts"] = answer.attempts
+		}
+		res.Data[fmt.Sprintf("challenge_%d", len(outputs))] = card
 	}
 
 	res.OK = true
@@ -265,6 +268,91 @@ func runFingerprint(ctx context.Context, s modelverify.Sender, targetModel strin
 	}
 	res.Data["fingerprint_candidates"] = candidates
 	return res
+}
+
+// fingerprintAnswer 是一道题的采集结果（补采后以最后一次为准）。
+type fingerprintAnswer struct {
+	out      fingerprint.Output
+	attempts int
+	err      error
+}
+
+// fingerprintAsk 采集一道题：没答到采信线、或遇到看起来是暂时的失败时，在额度内补采。
+//
+// 每次 Ask 前都先查 ctx 与额度：取消/额度用尽后一次都不会多发。
+func fingerprintAsk(ctx context.Context, s modelverify.Sender, challenge fingerprint.Challenge, budget *int) fingerprintAnswer {
+	floor := fingerprintRefillFloor(challenge.ExpectedCount)
+	var answer fingerprintAnswer
+	for attempt := 1; attempt <= 1+fingerprintRefillPerChallenge; attempt++ {
+		if err := ctx.Err(); err != nil {
+			answer.err = err
+			return answer
+		}
+		if attempt > 1 {
+			if *budget <= 0 {
+				return answer
+			}
+			*budget--
+		}
+		resp, err := s.Ask(ctx, modelverify.Ask{
+			Prompt:    challenge.PromptWithPrefix(),
+			MaxTokens: intPtr(fingerprintMaxTokens),
+		})
+		if err != nil {
+			answer = fingerprintAnswer{attempts: attempt, err: err}
+			if !fingerprintRefillable(err) {
+				return answer
+			}
+			continue
+		}
+		text := resp.Content
+		if resp.ContentFromReasoning {
+			text = ""
+		}
+		answer = fingerprintAnswer{attempts: attempt, out: fingerprint.Output{
+			Text:                 text,
+			ExpectedCount:        challenge.ExpectedCount,
+			FinishReason:         resp.FinishReason,
+			ContentFromReasoning: resp.ContentFromReasoning,
+			ReasoningTokens:      resp.Usage.Reasoning,
+		}}
+		// 被输出预算截断的不补：同样的题、同样的预算再发一次只会再截断一次。
+		if isTruncated(resp.FinishReason) || len(fingerprint.ParseNumbers(text)) >= floor {
+			return answer
+		}
+	}
+	return answer
+}
+
+// fingerprintRefillable 只认可"看起来是暂时的"失败：没有拿到 HTTP 响应的错误
+// （Status 0，网络/传输层）、408/429 与 5xx。其余 4xx（400/403/404/422 …）是
+// 确定性拒绝，再发一次只会再被拒，不拿额度去试。
+func fingerprintRefillable(err error) bool {
+	if err == nil {
+		return false
+	}
+	var status *modelverify.UpstreamStatusError
+	if !errors.As(err, &status) {
+		return true
+	}
+	switch status.Status {
+	case 0, 408, 429:
+		// 0 = 请求发出去但没拿到响应，与超时、限流同属暂时失败。
+		return true
+	}
+	return status.Status >= 500
+}
+
+// fingerprintRefillFloor 是这道题"算答到数"的门槛：期望数量的 55%，不低于 80。
+//
+// 与判定层采信线是同一个公式（fingerprint/analyze.go 的 minimumAccepted 未导出，
+// 只能经 Analyze 的诊断看到）。采集层不为一根门槛去跑整轮分析，所以按同一表达式
+// 实现，并由 TestFingerprintRefillFloorMatchesAnalysis 对着 Analyze 逐值核一致。
+func fingerprintRefillFloor(expected int) int {
+	if floor := int(math.Ceil(float64(expected) * 0.55)); floor > 80 {
+		return floor
+	}
+	return 80
 }
 
 // fingerprintSamples 是每条回答的体检结果（给结果页的三张样本小卡用）。

@@ -130,15 +130,38 @@ func TestHlwyOptionsValidate(t *testing.T) {
 	})
 
 	t.Run("too_many_candidates", func(t *testing.T) {
+		// 上限 + 1（当前 12 份）必须拒绝：超一份就少一行排名，不能靠截断凑数。
 		opts := base
 		cands := []numberdist.Baseline{a}
 		for i := 0; i < HlwyMaxCandidates; i++ {
 			id := "hlwy:x" + strings.Repeat("e", i+1) + "@" + strings.Repeat("f", 12)
 			cands = append(cands, hlwyTestBaseline(t, id, "x", hlwyTestNumbers(100, 10+i)))
 		}
+		if len(cands) != HlwyMaxCandidates+1 {
+			t.Fatalf("构造份数 = %d, want %d", len(cands), HlwyMaxCandidates+1)
+		}
 		opts.Candidates = cands
 		if err := opts.Validate(); err == nil {
 			t.Fatalf("%d 份候选必须被拒绝（上限 %d）", len(cands), HlwyMaxCandidates)
+		}
+	})
+
+	// 边界：正好装满上限必须放行（只测「超了就拒」会漏掉正常一轮被拒的情形）。
+	t.Run("at_candidate_cap", func(t *testing.T) {
+		if HlwyMaxCandidates != 11 {
+			t.Fatalf("HlwyMaxCandidates = %d, want 11（10 份内置 + 1 份本地自采）", HlwyMaxCandidates)
+		}
+		opts := base
+		cands := make([]numberdist.Baseline, 0, HlwyMaxCandidates)
+		cands = append(cands, a) // 主对照
+		for i := 1; i < HlwyMaxCandidates; i++ {
+			id := "hlwy:y" + strings.Repeat("e", i) + "@" + strings.Repeat("f", 12)
+			cands = append(cands, hlwyTestBaseline(t, id, "y", hlwyTestNumbers(100, 20+i)))
+		}
+		opts.Candidates = cands
+		// Validate 末尾会真序列化一次，因此这同时卡掉「11 份装不进 HlwyMaxOptionsBytes」。
+		if err := opts.Validate(); err != nil {
+			t.Fatalf("%d 份（正好上限）应通过: %v", len(cands), err)
 		}
 	})
 }

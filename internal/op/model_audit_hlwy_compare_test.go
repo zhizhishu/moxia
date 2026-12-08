@@ -250,8 +250,8 @@ func TestHlwyRecompareRejects(t *testing.T) {
 	})
 
 	t.Run("candidate_cap", func(t *testing.T) {
-		// 冻结的内置类候选已满 8 份时，再显式指定一份不在其中的基准 → 报错而不是悄悄截断。
-		// 只有内置类快照会跨轮保留，所以这里造 8 份 builtin 来源的冻结快照。
+		// 冻结的内置类候选已满 model.HlwyMaxCandidates 份时，再显式指定一份不在其中的基准 → 报错而不是悄悄截断。
+		// 只有内置类快照会跨轮保留，所以这里按上限造满 builtin 来源的冻结快照。
 		cands := make([]numberdist.Baseline, 0, model.HlwyMaxCandidates)
 		for i := 0; i < model.HlwyMaxCandidates; i++ {
 			b := hlwyOpBaseline(t,

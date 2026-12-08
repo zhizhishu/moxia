@@ -91,6 +91,12 @@ type ModelAuditCreative struct {
 	// Error 没出成图的原因（超时、上游报错、没返回合法 SVG）。
 	Error string `json:"error" gorm:"type:text"`
 
+	// QueuePosition 这张图在整个 FIFO 队列里排第几（1 = 下一个就轮到它）：排队只认
+	// 「id 前面还有几行 running/pending」，与轮次无关（worker 取的是全库最早的一行
+	// pending）。只在读列表时给 pending 行算，running/终态一律是 0（json omitempty 也
+	// 就不带这个键）。gorm:"-"：不建列、不参与 AutoMigrate，所以这个字段不占迁移编号。
+	QueuePosition int `json:"queue_position,omitempty" gorm:"-"`
+
 	DurationMs   int64 `json:"duration_ms" gorm:"default:0"`
 	InputTokens  int   `json:"input_tokens" gorm:"default:0"`
 	OutputTokens int   `json:"output_tokens" gorm:"default:0"`

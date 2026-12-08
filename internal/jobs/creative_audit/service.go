@@ -15,7 +15,6 @@ import (
 
 const (
 	creativePollInterval          = 3 * time.Second
-	creativeRunTimeout            = 180 * time.Second
 	creativeSlotWait              = 10 * time.Minute
 	creativeLaneRestartBackoff    = 5 * time.Second
 	creativeLaneRestartMaxBackoff = 5 * time.Minute

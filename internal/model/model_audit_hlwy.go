@@ -34,8 +34,8 @@ const (
 	HlwyDefaultSamples = 100
 	HlwyMaxSamples     = 200
 
-	// HlwyMaxCandidates 是一轮固化的候选基准上限：7 份内置 + 1 份本地自采。
-	HlwyMaxCandidates = 8
+	// HlwyMaxCandidates 是一轮固化的候选基准上限：10 份内置 + 1 份本地自采。
+	HlwyMaxCandidates = 11
 
 	// HlwyMaxOptionsBytes 冻结选项（含候选快照）序列化后的上限。
 	HlwyMaxOptionsBytes = 2 << 20

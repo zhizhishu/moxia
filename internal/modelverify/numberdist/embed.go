@@ -17,21 +17,24 @@ const builtinDir = "data/hlwy"
 
 // builtinSHA256 是内嵌文件的固定摘要清单；加载时逐个校验，防止数据被静默改动。
 var builtinSHA256 = map[string]string{
-	"index.json":                    "f73ef6c3f5cfeaf7ba217c0a50aeaf49d90338d1b6a70c09fc4311db5e0c8afe",
-	"claude-fable-5-1.json":         "000f238d644c4316a6f7126ff396f9bc8f3a90d700186aecab77eb6ad799be41",
-	"claude-opus-5-5.json":          "15a405211dd3ea18b8090486f6929beee4f9443d87e8366ed27d45821b17bc42",
-	"claude-opus-5.json":            "8d7bc644412b0f282869930300afe9243d73185901ea03ebd7779b868e8914e6",
-	"deepseek-v4.1-flash-1017.json": "18713b9605ead32ee58eae43fd1408b4657a12b8ddf0f1f343f1cc4ad20bbd5d",
-	"deepseek-v4.1-flash.json":      "75662fa602b5e85e20915116379d345bf225762a22b4a01404642a7709a78aa9",
-	"gpt-5.6-sol.json":              "60fc9745bd141faff6a193ed062dd9d01ed5be579eb9e1530c5389eefb58ce3d",
-	"gpt-6-astra.json":              "db64ce89111b3e15c7a004dfcd5cf274019e450f2f06d11b4b4c4474f56167ab",
+	"index.json":                    "01a49fddbc20e6951073278cf1d0cba46a7129e610dbefac1e22b01aa66d5913",
+	"claude-fable-5-1.json":         "62446cc136c7fdcfd25634b277d79a09f311d7fe43f40d80227de2a98f12c125",
+	"claude-fable-5-2.json":         "bd78575099743d86eda047f7a014e3723e7bcb85d774a50477436bd8663f524d",
+	"claude-opus-5-5.json":          "c7aca3804ea73e47490fc5df751f813711ea907b98e2b7117eae2afb918e2388",
+	"claude-opus-5.json":            "ced94eeb10bd9e1a6b510e3be127b7bfc379e7dc556f8e656071b7bdd19ea6ec",
+	"claude-sonnet-5-5.json":        "7ac4733fcdf198c5b4ad00a91ca8d07830f84a811f0ae5838da35315290134e1",
+	"deepseek-v4.1-flash-1017.json": "8408bc560b9abe6daafe90dc42d3ff95b6e7d833cce3ef10c2cefd7ed70ec75d",
+	"deepseek-v4.1-flash.json":      "0fa7cac44edcc2a17188a2d0a5179b4d08b2ac966c2d63d9a28fc135f90de9be",
+	"gpt-6-astra.json":              "4d3ad135d4fcca8799f3b783353c55ff8a8df8d42c1137c8c55a01174c7ecb8c",
+	"gpt-6.2-astra.json":            "ddfa06451fe305b243ab09e636b1340ae502a24a9cec6fa74aa54ad4d9311398",
+	"gpt-6.2-sol.json":              "5ee4da1e7852d155b2cfcc9b05b6a402273f11077b9667de65d1fde3764362fb",
 }
 
 // builtinSource 是内置数据的固定来源声明（固定 commit，不随构建变化）。
 var builtinSource = Source{
 	Kind:   SourceBuiltin,
 	Repo:   "hlwy",
-	Commit: "7bddead107da09ddec459522df4b74eb0c7f8ac6",
+	Commit: "f68c349c85d8d6f0596a5728bc30ebfccd349edc",
 	Path:   builtinDir,
 }
 
@@ -46,9 +49,9 @@ var (
 	builtinErr  error
 )
 
-// LoadBuiltins 加载 7 份内嵌基准，返回相互独立的深拷贝（调用方可安全改动）。
+// LoadBuiltins 加载 10 份内嵌基准，返回相互独立的深拷贝（调用方可安全改动）。
 //
-// 校验：index.json 列出的每份文件 sha256 必须与清单一致；解析后必须恰好 7 份、
+// 校验：index.json 列出的每份文件 sha256 必须与清单一致；解析后必须恰好 10 份、
 // ID 互不相同、分布合法。任一失败返回错误，绝不返回半份数据。
 func LoadBuiltins() ([]Baseline, error) {
 	builtinOnce.Do(func() {
@@ -69,8 +72,8 @@ func loadBuiltins() ([]Baseline, error) {
 	if err := decodeJSON(indexRaw, &names); err != nil {
 		return nil, fmt.Errorf("解析内置清单失败: %w", err)
 	}
-	if len(names) != 7 {
-		return nil, fmt.Errorf("内置基准应为 7 份，实测 %d", len(names))
+	if len(names) != 10 {
+		return nil, fmt.Errorf("内置基准应为 10 份，实测 %d", len(names))
 	}
 
 	out := make([]Baseline, 0, len(names))
@@ -92,8 +95,8 @@ func loadBuiltins() ([]Baseline, error) {
 		seen[b.ID] = true
 		out = append(out, b)
 	}
-	if len(out) != 7 {
-		return nil, fmt.Errorf("内置基准应为 7 份，实测 %d", len(out))
+	if len(out) != 10 {
+		return nil, fmt.Errorf("内置基准应为 10 份，实测 %d", len(out))
 	}
 	return out, nil
 }

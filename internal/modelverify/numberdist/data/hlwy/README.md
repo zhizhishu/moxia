@@ -5,29 +5,39 @@
 
 ## 固定版本
 
-- 上游提交：`7bddead107da09ddec459522df4b74eb0c7f8ac6`
-- 复制范围：`baselines/index.json` 与 7 份基准 JSON 的**原始字节**（不重写、不压缩、不改字段）。
-- 取数日期：2026-11-06。
+- 上游提交：`f68c349c85d8d6f0596a5728bc30ebfccd349edc`
+- 复制范围：`baselines/index.json` 与 10 份基准 JSON 的**原始字节**（不重写、不压缩、不改字段）。
+- 预装方式：本目录 11 份 JSON 由主控（controller）按上述提交预装为上游 **LF 原始字节**；下方表的 sha256 是校验目标值，本 worker 未在本机重算。
+- 取数日期：2026-11-06（首版）；本轮按上述提交整体同步，新增/退役见下。
 - 本目录不 vendor 整个上游仓库，也不运行其代理服务或前端页面。
+
+## 本轮变更（相对上一版 `7bddead1`）
+
+- 新增 4 份：`claude-fable-5-2`、`claude-sonnet-5-5`、`gpt-6.2-astra`、`gpt-6.2-sol`。
+- 退役 1 份：`gpt-5.6-sol`（已从目录与内嵌清单移除，不再参与对照）。
+- 其余 6 份沿用原名，样本数（iterations）与上一版相同；旧字节已被整体替换，未逐项对比 355 桶分布。
 
 ## 许可
 
 上游为 **GNU Lesser General Public License v2.1**（LGPL-2.1），完整许可正文见本目录
-`LICENSE`。本项目按「保留上游数据与声明」的方式复用这 8 份 JSON；算法实现为本项目
+`LICENSE`。本项目按「保留上游数据与声明」的方式复用这 11 份 JSON；算法实现为本项目
 按上游公开公式独立重写（见 `../parse.go`、`../score.go`），不作为上游代码的再分发。
 
 ## 文件清单（逐文件 sha256，启动时由加载器校验）
 
 | 文件 | sha256 | 说明 |
 | --- | --- | --- |
-| `index.json` | `f73ef6c3f5cfeaf7ba217c0a50aeaf49d90338d1b6a70c09fc4311db5e0c8afe` | 基准顺序清单 |
-| `claude-fable-5-1.json` | `000f238d644c4316a6f7126ff396f9bc8f3a90d700186aecab77eb6ad799be41` | 200 次 |
-| `claude-opus-5-5.json` | `15a405211dd3ea18b8090486f6929beee4f9443d87e8366ed27d45821b17bc42` | 198 次 |
-| `claude-opus-5.json` | `8d7bc644412b0f282869930300afe9243d73185901ea03ebd7779b868e8914e6` | 100 次 |
-| `deepseek-v4.1-flash-1017.json` | `18713b9605ead32ee58eae43fd1408b4657a12b8ddf0f1f343f1cc4ad20bbd5d` | 200 次 |
-| `deepseek-v4.1-flash.json` | `75662fa602b5e85e20915116379d345bf225762a22b4a01404642a7709a78aa9` | 100 次 |
-| `gpt-5.6-sol.json` | `60fc9745bd141faff6a193ed062dd9d01ed5be579eb9e1530c5389eefb58ce3d` | 200 次 |
-| `gpt-6-astra.json` | `db64ce89111b3e15c7a004dfcd5cf274019e450f2f06d11b4b4c4474f56167ab` | 100 次 |
+| `index.json` | `01a49fddbc20e6951073278cf1d0cba46a7129e610dbefac1e22b01aa66d5913` | 基准顺序清单 |
+| `claude-fable-5-1.json` | `62446cc136c7fdcfd25634b277d79a09f311d7fe43f40d80227de2a98f12c125` | 200 次 |
+| `claude-fable-5-2.json` | `bd78575099743d86eda047f7a014e3723e7bcb85d774a50477436bd8663f524d` | 200 次 |
+| `claude-opus-5-5.json` | `c7aca3804ea73e47490fc5df751f813711ea907b98e2b7117eae2afb918e2388` | 198 次 |
+| `claude-opus-5.json` | `ced94eeb10bd9e1a6b510e3be127b7bfc379e7dc556f8e656071b7bdd19ea6ec` | 100 次 |
+| `claude-sonnet-5-5.json` | `7ac4733fcdf198c5b4ad00a91ca8d07830f84a811f0ae5838da35315290134e1` | 200 次 |
+| `deepseek-v4.1-flash-1017.json` | `8408bc560b9abe6daafe90dc42d3ff95b6e7d833cce3ef10c2cefd7ed70ec75d` | 200 次 |
+| `gpt-6-astra.json` | `4d3ad135d4fcca8799f3b783353c55ff8a8df8d42c1137c8c55a01174c7ecb8c` | 100 次 |
+| `gpt-6.2-sol.json` | `5ee4da1e7852d155b2cfcc9b05b6a402273f11077b9667de65d1fde3764362fb` | 200 次 |
+| `gpt-6.2-astra.json` | `ddfa06451fe305b243ab09e636b1340ae502a24a9cec6fa74aa54ad4d9311398` | 200 次 |
+| `deepseek-v4.1-flash.json` | `0fa7cac44edcc2a17188a2d0a5179b4d08b2ac966c2d63d9a28fc135f90de9be` | 100 次 |
 
 两份 DeepSeek 基准 `model` 字段相同（`deepseek-flash`），但日期、哈希、样本数不同，按
 文件/哈希分别保留，不按 model 覆盖。
@@ -42,5 +52,5 @@
 
 ## 如何更新
 
-换基准时必须整目录替换 7 份 JSON + `index.json`，同步更新本表 sha256 与固定提交，
+换基准时必须整目录替换 10 份 JSON + `index.json`，同步更新本表 sha256 与固定提交，
 并重新核对 `internal/modelverify/numberdist/testdata` 中由独立脚本产出的 pairwise 金标。

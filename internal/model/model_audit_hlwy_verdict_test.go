@@ -25,7 +25,7 @@ func hlwyOfficialBaseline(t *testing.T, stem string, numbers []int) numberdist.B
 	b.Source = numberdist.Source{
 		Kind:   numberdist.SourceBuiltin,
 		Repo:   "hlwy",
-		Commit: "7bddead107da09ddec459522df4b74eb0c7f8ac6",
+		Commit: "f68c349c85d8d6f0596a5728bc30ebfccd349edc",
 		Path:   "data/hlwy/" + stem + ".json",
 	}
 	if err := ValidateHlwyBaseline(b); err != nil {
@@ -220,8 +220,8 @@ func TestHlwyBuiltinStemAcceptsRealBuiltins(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadBuiltins: %v", err)
 	}
-	if len(builtins) != 7 {
-		t.Fatalf("内置基准 %d 份, want 7", len(builtins))
+	if len(builtins) != 10 {
+		t.Fatalf("内置基准 %d 份, want 10", len(builtins))
 	}
 	for _, b := range builtins {
 		stem, ok := hlwyBuiltinStem(b)

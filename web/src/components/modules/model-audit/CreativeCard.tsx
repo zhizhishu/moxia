@@ -57,6 +57,7 @@ export function CreativeCard({
                 ) : (
                     <div className="flex h-full flex-col items-center justify-center gap-1 px-4 text-center text-sm text-muted-foreground">
                         {active && <Loader2 className="mb-1 size-5 animate-spin text-primary" />}
+                        {/* 排队中那张卡的三种文案全出自 creativeFailureText → creativeQueueText（位置只认后端给的 queue_position），这里不自己编号。 */}
                         <p>{creativeFailureText(item)}</p>
                         {!active && item.raw && (
                             <button type="button" onClick={onSource} className="text-xs font-medium text-primary hover:underline">

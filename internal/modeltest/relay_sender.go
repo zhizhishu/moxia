@@ -93,35 +93,6 @@ func (s *RelaySender) SetSuppressRelayLog(v bool) {
 	s.suppressRelayLog = v
 }
 
-// SetCreativeThinkingDefaults is the compatibility switch for creative callers.
-func (s *RelaySender) SetCreativeThinkingDefaults(v bool) {
-	if v {
-		s.SetCreativeThinkingEffort("high")
-	} else {
-		s.creativeEffort = ""
-		s.lastCreativeEffective.Store("")
-	}
-}
-
-// SetCreativeThinkingEffort configures the sender before its first request.
-// An omitted selection uses high. Public request validation rejects invalid values.
-func (s *RelaySender) SetCreativeThinkingEffort(level string) {
-	switch level {
-	case "off", "low", "medium", "high", "xhigh", "max":
-		s.creativeEffort = level
-	default:
-		s.creativeEffort = "high"
-	}
-	s.lastCreativeEffective.Store("")
-}
-
-// LastCreativeEffectiveEffort describes the projected request, not a promise
-// that the model honored it. Ordinary probes leave this value empty.
-func (s *RelaySender) LastCreativeEffectiveEffort() string {
-	level, _ := s.lastCreativeEffective.Load().(string)
-	return level
-}
-
 // probeGLMThinkingModel 判定上游模型是不是智谱 GLM/z.ai 系（thinking 开关
 // 家族）。与 transformer/outbound/openai/chat.go 的 isGLMModel 同一口径，
 // 那边不导出，这里只在检测构造器里用。
@@ -798,6 +769,9 @@ func (s *RelaySender) sendWithRelayHandler(ctx context.Context, ask modelverify.
 		ginCtx.Set("user_role", string(dbmodel.UserRoleAdmin))
 		ginCtx.Set("request_ip", "127.0.0.1")
 		ginCtx.Set("supported_models", "")
+		// Creative 检测（鹈鹕出图）一张要画几分钟：给 relay 带上「不做首字超时判定」的标记，
+		// 整体只由调用方的有界 context 兜底。普通探针 creativeEffort 为空，绝不写标记。
+		s.markCreativeFirstTokenBypass(ginCtx)
 
 		parsed := handle(ginCtx)
 

@@ -51,8 +51,8 @@ func TestScore_PairwiseGoldens(t *testing.T) {
 	if err := json.Unmarshal(raw, &pf); err != nil {
 		t.Fatalf("parse goldens: %v", err)
 	}
-	if len(pf.Pairs) != 21 {
-		t.Fatalf("黄金对数量 = %d, want 21", len(pf.Pairs))
+	if len(pf.Pairs) != 15 {
+		t.Fatalf("黄金对数量 = %d, want 15", len(pf.Pairs))
 	}
 	builtins := mustBuiltins(t)
 

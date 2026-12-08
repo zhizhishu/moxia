@@ -25,6 +25,9 @@ export type CreativeItem = {
     raw: string;
     status: CreativeStatus;
     error: string;
+    // 排队位置：只对 pending 有值（1 = 下一个就轮到它），由后端每次读列表时算，
+    // 不落库；running/终态的行没有这个键（老后端也没有，前端按缺字段处理）。
+    queue_position?: number;
     duration_ms: number;
     input_tokens: number;
     output_tokens: number;

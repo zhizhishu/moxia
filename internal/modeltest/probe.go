@@ -300,6 +300,35 @@ func probeProtocolOf(t outbound.OutboundType) string {
 	}
 }
 
+// probeReplyText 取一条回复的可见正文。
+//
+// chat/completions 的 message.content 既可能是字符串，也可能是内容块数组，数组
+// 必须**按原序**拼接。块类型认三种："text"、"output_text"（Responses 风格块
+// 经兼容层转成 chat 回复时原样出现）与缺省空类型——上游把它当 text
+// （`block.get("type", "text")`）。对应 AI-Infra-Guard relay_audit.py 的
+// _message_content_text（#843）。
+//
+// 只服务探针自己的读取：同包的 messageText（渠道检测预览与流式文本聚合用）
+// 一个字节都没动。
+func probeReplyText(msg *transformermodel.Message) string {
+	if msg == nil {
+		return ""
+	}
+	if msg.Content.Content != nil {
+		return strings.TrimSpace(*msg.Content.Content)
+	}
+	var sb strings.Builder
+	for _, part := range msg.Content.MultipleContent {
+		switch part.Type {
+		case "", "text", "output_text":
+			if part.Text != nil {
+				sb.WriteString(*part.Text)
+			}
+		}
+	}
+	return strings.TrimSpace(sb.String())
+}
+
 // ProbeResponseFrom 把内部响应归一为探针可消费的观测输入。
 //
 // 流式与非流式的差异在这里抹平：流式响应落在 Delta、非流式落在 Message，
@@ -316,7 +345,7 @@ func ProbeResponseFrom(resp *transformermodel.InternalLLMResponse) modelverify.R
 			msg = choice.Delta
 		}
 		if msg != nil {
-			out.Content = messageText(msg)
+			out.Content = probeReplyText(msg)
 			if msg.ReasoningContent != nil {
 				out.ReasoningContent = *msg.ReasoningContent
 			}

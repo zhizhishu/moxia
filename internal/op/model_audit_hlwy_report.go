@@ -11,7 +11,7 @@ import (
 //
 // 每一次落库（初始、预留、落定、收尾、回收）都要走这里，理由很直接：库里任何
 // 一份报告都可能变成「最终的那一份」（进程随时可能消失），因此**每一次写入都
-// 必须自洽**，而不是等收尾时再补齐。代价是每格多算一次 355 桶分布与最多 7 份
+// 必须自洽**，而不是等收尾时再补齐。代价是每格多算一次 355 桶分布与最多 10 份
 // 分数，相对一次真实上游请求可以忽略。
 func hlwyRefreshReport(rep *model.HlwyAuditReport, opts model.HlwyOptions) {
 	bc := &rep.BaselineComparison

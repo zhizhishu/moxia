@@ -24,11 +24,16 @@ func hlwyQueueEnable(t *testing.T) {
 }
 
 // hlwyQueueBuiltinID 取一份内置基准的 id（内置件不入库，按 id 可解析）。
+// 顺带守住「内置件份数装得下一轮候选上限」（一轮候选 = 主对照 + 其余内置件）。
 func hlwyQueueBuiltinID(t *testing.T) string {
 	t.Helper()
 	builtins, err := numberdist.LoadBuiltins()
 	if err != nil || len(builtins) == 0 {
 		t.Fatalf("load builtins: %v (n=%d)", err, len(builtins))
+	}
+	if len(builtins) > model.HlwyMaxCandidates {
+		t.Fatalf("内置基准 %d 份装不下一轮候选上限 %d：需在 internal/model 提高 HlwyMaxCandidates",
+			len(builtins), model.HlwyMaxCandidates)
 	}
 	return builtins[0].ID
 }
@@ -908,7 +913,7 @@ func hlwyOpOfficialBaseline(t *testing.T, stem string, numbers []int) numberdist
 	b.Source = numberdist.Source{
 		Kind:   numberdist.SourceBuiltin,
 		Repo:   "hlwy",
-		Commit: "7bddead107da09ddec459522df4b74eb0c7f8ac6",
+		Commit: "f68c349c85d8d6f0596a5728bc30ebfccd349edc",
 		Path:   "data/hlwy/" + stem + ".json",
 	}
 	return b

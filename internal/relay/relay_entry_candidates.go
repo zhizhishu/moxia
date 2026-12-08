@@ -163,8 +163,13 @@ attemptChannels:
 		// Racing is opt-in and confined to contiguous peers in the current hard tier.
 		// Restore the untouched inbound template first; every channel applies its own
 		// prompt/model preparation on an independent copy, before goroutines start.
+		//
+		// 内部 Creative 检测（标记请求，首字死线已归零）不竞速：竞速赢家的内容探测用
+		// raceContentBudget，它在首字超时为 0 时会兜到出厂默认 120s——那等于把刚绕过的
+		// 全局首字死线从后门又装回来。被测渠道只有一个，串行就是生产内核那条路。
 		if channel.RaceMode && h.req.interventionKeyID == 0 && !isVideoRequest(h.req) &&
-			!h.internalRequest.IsEmbeddingRequest() && !h.internalRequest.IsImageGenerationRequest() {
+			!h.internalRequest.IsEmbeddingRequest() && !h.internalRequest.IsImageGenerationRequest() &&
+			!internalTestFirstTokenBypass(h.c, h.internalTestChannel) {
 			h.base.restore(h.internalRequest, item.ModelName)
 			h.req.internalRequest = h.internalRequest
 			contenders, peers := buildGroupRaceContenders(h.c.Request.Context(), h.req, item, channel, availableKeys, h.routeResult, h.requestEndpoint, h.promptRules)

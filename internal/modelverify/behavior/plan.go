@@ -15,8 +15,9 @@ type ProbePlan struct {
 //
 //	liveness = 1
 //	token_delta = 2（基准 + 加长）
-//	fingerprint = 3（三道题）
+//	fingerprint = 6（三道题 + 最多三次补采，即整轮上限）
 //
+// 数字必须是真实实现的上界：界面拿它当进度分母，预算也按它预扣。
 // 退役探针一律 0：不再注册，也就没有计划请求。
 func PlannedRequests(id ProbeID) int {
 	switch id {
@@ -25,7 +26,8 @@ func PlannedRequests(id ProbeID) int {
 	case ProbeTokenDelta:
 		return 2
 	case ProbeFingerprint:
-		return fingerprintChallenges
+		// 三道固定题 + 整轮补采额度（见 fingerprint_refill*, 坏样本才真花）。
+		return fingerprintChallenges + fingerprintRefillBudget
 	default:
 		return 0
 	}

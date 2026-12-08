@@ -130,11 +130,28 @@ export function creativeMeta(item: Pick<CreativeItem, 'duration_ms' | 'output_to
     return parts.join(' · ');
 }
 
+/**
+ * 排队中卡片上的那句话，只用后端给的全局队列位置（不自己编号）：
+ *
+ * - position > 1：前面还有 position-1 张（队列是全库一条，跨轮次跨用户）；
+ * - position === 1：下一个就轮到它；
+ * - 没有这个字段（老后端 / 刚刚入队还没读出来 / 并发被删）：退回原来那句「排队中…」。
+ */
+export function creativeQueueText(item: Pick<CreativeItem, 'status' | 'queue_position'>): string {
+    if (item.status !== 'pending') return '';
+    const raw = item.queue_position;
+    // 只认正整数：0/负数/小数/NaN 一律当「没读到」，宁可不说位置也不能说错。
+    const position = typeof raw === 'number' && Number.isInteger(raw) && raw > 0 ? raw : 0;
+    if (position > 1) return `排队中（前面还有 ${position - 1} 张）`;
+    if (position === 1) return '即将开始…';
+    return '排队中…';
+}
+
 /** 没出成图时卡片上那句话。失败原因优先用后端给的 item.error（真因），没给才回落通用文案。 */
-export function creativeFailureText(item: Pick<CreativeItem, 'status' | 'error' | 'kind'>): string {
+export function creativeFailureText(item: Pick<CreativeItem, 'status' | 'error' | 'kind' | 'queue_position'>): string {
     switch (item.status) {
         case 'pending':
-            return '排队中…';
+            return creativeQueueText(item);
         case 'running':
             return '正在出图…';
         case 'timeout':

@@ -118,7 +118,7 @@ func (ra *relayAttempt) handleStreamResponse(ctx context.Context, response *http
 	}
 	var dataTimeoutC <-chan time.Time
 	var dataTimeoutTimer *time.Timer
-	dataIntervalTimeout := currentStreamDataIntervalTimeout()
+	dataIntervalTimeout := internalTestExtraTimeoutBudget(relayAttemptGin(ra), ctx, currentStreamDataIntervalTimeout())
 	if dataIntervalTimeout > 0 {
 		dataTimeoutTimer = time.NewTimer(dataIntervalTimeout)
 		dataTimeoutC = dataTimeoutTimer.C

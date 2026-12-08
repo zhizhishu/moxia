@@ -147,6 +147,9 @@ func Analyze(outputs []Output) (*Analysis, error) {
 
 	parsed := make([]([]int), len(outputs))
 	diagnostics := make([]Diagnostic, len(outputs))
+	// usable 存的是被采信回答**截断后**的那一段（见 requestedNumbers），不是全量解析结果：
+	// 形态判断与排名只看这一段，与建库端看到的参考回答同口径。
+	// 全量解析数只进诊断，也只用它判"这条回答算不算数"。
 	usable := make([][]int, 0, len(outputs))
 	budgetHits := 0
 	for i, o := range outputs {
@@ -161,6 +164,8 @@ func Analyze(outputs []Output) (*Analysis, error) {
 			continue
 		}
 		nums := ParseNumbers(o.Text)
+		// 采信与否看**写出来的**个数（上游同口径：diagnostics 数原文），
+		// 但排名与形态只看前 ExpectedCount 个——两件事不能混。
 		accepted := len(nums) >= minimum
 		parsed[i] = nums
 		diagnostics[i] = Diagnostic{
@@ -170,7 +175,7 @@ func Analyze(outputs []Output) (*Analysis, error) {
 			Accepted:       accepted,
 		}
 		if accepted {
-			usable = append(usable, nums)
+			usable = append(usable, requestedNumbers(nums, o.ExpectedCount))
 		}
 		if len(nums) > 0 {
 			diagnostics[i].MinimumValue = minimumOf(nums)
@@ -205,7 +210,7 @@ func Analyze(outputs []Output) (*Analysis, error) {
 	}
 
 	// 排名之前先看形态：脚本凑出来的数字照样能排出一个"最像"的候选，
-	// 那种排名只会误导人。
+	// 那种排名只会误导人。形态与排名都用截断后的 usable（见 requestedNumbers）。
 	shape := sequenceShape(usable)
 	base.Sequence = &shape
 	if !shape.ModelLike {

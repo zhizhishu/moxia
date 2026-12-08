@@ -261,8 +261,9 @@ func (o *ResponseOutbound) TransformStream(ctx context.Context, eventData []byte
 			// OpenAI-sourced) so a subsequent turn (or bridge) can replay the encrypted
 			// blob; non-tool output_item.done used to return nil, dropping the signature.
 			// The item.summary text is deliberately NOT surfaced here: it was already
-			// streamed via response.reasoning_summary_text.delta, so lifting it again
-			// double-counts the summary in the aggregated reasoning content.
+			// streamed via response.reasoning_summary_text.delta (or via the raw
+			// response.reasoning_text.delta channel), so lifting it again double-counts
+			// the reasoning in the aggregated reasoning content.
 			delta := &model.Message{Role: "assistant"}
 			if streamEvent.Item.EncryptedContent != nil {
 				if sig := strings.TrimSpace(*streamEvent.Item.EncryptedContent); sig != "" {
@@ -303,7 +304,15 @@ func (o *ResponseOutbound) TransformStream(ctx context.Context, eventData []byte
 			return nil, nil
 		}
 
-	case "response.reasoning_summary_text.delta":
+	// Responses has two legitimate incremental reasoning channels and both map onto
+	// the single internal ReasoningContent stream: reasoning_summary_text.delta
+	// carries the curated summary text, reasoning_text.delta carries a raw reasoning
+	// content part (the upstream `content[]` entry, keyed by content_index). Handling
+	// them identically is what keeps a raw-reasoning-only upstream from streaming
+	// nothing until the final message: the delta passes through, the chunk counts as
+	// real stream progress, and hasReasoningStream stops the terminal snapshot from
+	// double-counting the same reasoning.
+	case "response.reasoning_summary_text.delta", "response.reasoning_text.delta":
 		if streamEvent.Delta != "" {
 			o.hasReasoningStream = true
 		}

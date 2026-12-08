@@ -371,7 +371,8 @@ func TestAuditFollowUpEnqueuesWithTrigger(t *testing.T) {
 
 // TestAuditProbePresetsAndScheduledPlan 锁死 2026-11-30 拍板的检测口径：
 // Default = Quick = 连通 + 一短一长用量差分（1 + 2 次请求）；Full = Quick + 取数指纹
-// （3 题），合计 6 次。hlwy 数字习惯走独立入口、被动检测只读日志，两者都不进这两套预设。
+// （3 题 + 最多 3 次补采 = 计划量 6），合计 9 次。hlwy 数字习惯走独立入口、被动检测只读日志，
+// 两者都不进这两套预设。
 func TestAuditProbePresetsAndScheduledPlan(t *testing.T) {
 	wantQuick := []behavior.ProbeID{behavior.ProbeLiveness, behavior.ProbeTokenDelta}
 	if got := behavior.DefaultProbes(); !slices.Equal(got, wantQuick) {
@@ -384,9 +385,10 @@ func TestAuditProbePresetsAndScheduledPlan(t *testing.T) {
 	if got := behavior.FullProbeIDs(); !slices.Equal(got, wantFull) {
 		t.Fatalf("FullProbeIDs = %v, want %v (Quick + fingerprint)", got, wantFull)
 	}
-	// Full 的计划量必须是 6：liveness 1 + token_delta 2 + fingerprint 3。预算按计划量扣。
-	if got := behavior.SumPlannedRequests(behavior.PlanFor("openai-chat", "claude-opus-4-8"), behavior.FullProbeIDs()); got != 6 {
-		t.Fatalf("Full planned requests = %d, want 6 (liveness 1 + token_delta 2 + fingerprint 3)", got)
+	// Full 的计划量必须是 9：liveness 1 + token_delta 2 + fingerprint 6（3 题 + 补采额度）。
+	// 预算按计划量扣，所以计划量必须是真实实现的上界而不是最小值。
+	if got := behavior.SumPlannedRequests(behavior.PlanFor("openai-chat", "claude-opus-4-8"), behavior.FullProbeIDs()); got != 9 {
+		t.Fatalf("Full planned requests = %d, want 9 (liveness 1 + token_delta 2 + fingerprint 6)", got)
 	}
 
 	// 定时抽检/日志跟查都按 Quick 出题；Anthropic 不再额外加题，两条协议分支必须同一份 Quick。

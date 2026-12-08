@@ -266,15 +266,13 @@ func ModelAuditCreativeRounds(ctx context.Context, limit int) ([]CreativeRound, 
 //
 // Omit(png_data)：PNG 字节不进列表（鹈鹕页 3 秒轮询一次，拖上 MB 级字节会白耗；
 // 前端靠 png_size 判断有没有 PNG），要字节走 ModelAuditCreativeGetPNG。
+// pending 行另外带 queue_position（全局 FIFO 队位，见 model_audit_creative_queue.go）。
 func ModelAuditCreativeList(ctx context.Context, roundID string) ([]model.ModelAuditCreative, error) {
 	roundID = strings.TrimSpace(roundID)
 	if roundID == "" {
 		return nil, errors.New("缺少轮次")
 	}
-	var items []model.ModelAuditCreative
-	err := db.GetDB().WithContext(ctx).Omit("png_data").
-		Where("round_id = ?", roundID).Order("id ASC").Find(&items).Error
-	return items, err
+	return creativeListRound(ctx, roundID)
 }
 
 // ModelAuditCreativePin 收藏 / 取消收藏。

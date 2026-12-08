@@ -225,8 +225,8 @@ func TestHlwyBaselineListIncludesBuiltins(t *testing.T) {
 	if err != nil {
 		t.Fatalf("HlwyBaselineList: %v", err)
 	}
-	if len(entries) != 7 {
-		t.Fatalf("空库时目录应只有 7 份内置基准，实际 %d 份", len(entries))
+	if len(entries) != 10 {
+		t.Fatalf("空库时目录应只有 10 份内置基准，实际 %d 份", len(entries))
 	}
 	for _, e := range entries {
 		if !e.Builtin {
@@ -291,10 +291,10 @@ func TestHlwyBaselineImportIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("HlwyBaselineList: %v", err)
 	}
-	if len(entries) != 8 {
-		t.Fatalf("目录应有 7 内置 + 1 本地，实际 %d", len(entries))
+	if len(entries) != 11 {
+		t.Fatalf("目录应有 10 内置 + 1 本地，实际 %d", len(entries))
 	}
-	if entries[7].Builtin {
+	if entries[10].Builtin {
 		t.Fatal("本地件排在后面且不应标记为内置")
 	}
 

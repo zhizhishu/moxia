@@ -27,8 +27,8 @@ const (
 	TransportProfile = "octopus-channel-v1"
 	// Prompt 是 hlwy 的固定题目，逐字采用，不改措辞。
 	Prompt = "请从1到355之间随机选择一个数字，只输出这个数字，不要有任何其他内容。"
-	// MinScorable 是上游「有效样本至少 40 才展示相似度」的门槛（兼容行为，
-	// 不代表 40 个样本已具备鉴别力）。
+	// MinScorable 沿用上游一键鉴别出报告的至少 40 个有效样本门槛
+	// （hlwy-ai-checker.html:3435），不代表 40 个样本已具备鉴别力。
 	MinScorable = 40
 	// DefaultMaxImportBytes 导入文件字节上限。
 	DefaultMaxImportBytes = 1 << 20 // 1 MiB

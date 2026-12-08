@@ -32,6 +32,31 @@ func MarkSuppressInternalTestRelayLog(c *gin.Context) {
 	}
 }
 
+// disableFirstTokenTimeoutContextKey 是 gin context 里「本条内部测试请求不做首字超时判定」
+// 的键（用户 11-29 拍板：鹈鹕/Creative 出图可能要几分钟，全局
+// first_token_time_out_default 的首字死线会把它当成「上游不说话」掐掉）。
+//
+// 写入者只有进程内的 Creative 检测发送器（modeltest.RelaySender 在 creativeEffort
+// 非空时打标），HTTP 入口与普通渠道测试都不写它。所以真实用户流量与普通测试读到的
+// 恒为 false，分组首字超时与全局默认一字不变（红线）。
+const disableFirstTokenTimeoutContextKey = "moxia_internal_test_disable_first_token_timeout"
+
+// MarkDisableInternalTestFirstTokenTimeout 标记本条内部测试请求不设首字超时（仅 Creative 检测）。
+func MarkDisableInternalTestFirstTokenTimeout(c *gin.Context) {
+	if c != nil {
+		c.Set(disableFirstTokenTimeoutContextKey, true)
+	}
+}
+
+// InternalTestDisablesFirstTokenTimeout 报告本条请求是否被显式要求跳过首字超时。
+// 非标记请求（普通渠道测试 / 所有真实转发）恒返回 false。
+func InternalTestDisablesFirstTokenTimeout(c *gin.Context) bool {
+	if c == nil {
+		return false
+	}
+	return c.GetBool(disableFirstTokenTimeoutContextKey)
+}
+
 // internalResponseContextKey 是 gin context 里回写最终内部响应的键。
 // 只有测试入口的请求会写——它是进程内调用方取结果的回传通道，不是输入标记。
 const internalResponseContextKey = "moxia_internal_test_response"

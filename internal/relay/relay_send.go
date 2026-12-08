@@ -203,7 +203,7 @@ func (ra *relayAttempt) sendRequest(req *http.Request) (*http.Response, error) {
 	// 这个预算掐断；计时器只在我们这一侧，出站字节一个不改。
 	// 预算触发就是一次普通的"这次尝试失败"：按 504 计入渠道健康、按既有规则换家并进入
 	// 自动救援，因此救援能力不被削弱。
-	if budget := currentUpstreamHeaderTimeout(); budget > 0 {
+	if budget := internalTestExtraTimeoutBudget(relayAttemptGin(ra), req.Context(), currentUpstreamHeaderTimeout()); budget > 0 {
 		ctx, cancel := context.WithCancel(req.Context())
 		timer := time.AfterFunc(budget, cancel)
 		response, err := ra.dispatchUpstream(httpClient, req.WithContext(ctx))

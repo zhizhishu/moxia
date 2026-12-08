@@ -1,6 +1,14 @@
 {
   "scope": "published baseline-to-baseline arithmetic only; no accuracy or endpoint verdict",
-  "source": "hlwy-ai-checker.html:2560-2598 at 7bddead107da09ddec459522df4b74eb0c7f8ac6",
+  "formula_source": "hlwy-ai-checker.html:2560-2598 at f68c349c85d8d6f0596a5728bc30ebfccd349edc（只比对公式位置）",
+  "golden_source": "上一版发布基线 7bddead107da09ddec459522df4b74eb0c7f8ac6 的历史金标，原样保留，未重算、未重新导出",
+  "uncovered_baselines": [
+    "claude-fable-5-2",
+    "claude-sonnet-5-5",
+    "gpt-6.2-astra",
+    "gpt-6.2-sol"
+  ],
+  "note": "已删除退役 gpt-5.6-sol 的 6 对，保留 15 对；未覆盖的 4 份新基准还没有金标对，历史值待 Colab 实跑复核。",
   "pairs": [
     {
       "a": "claude-opus-5",
@@ -39,18 +47,6 @@
       "same_mode": true
     },
     {
-      "a": "gpt-5.6-sol",
-      "b": "gpt-6-astra",
-      "score_pct": 72.35,
-      "same_mode": false
-    },
-    {
-      "a": "deepseek-v4.1-flash-1017",
-      "b": "gpt-5.6-sol",
-      "score_pct": 62.2,
-      "same_mode": false
-    },
-    {
       "a": "claude-opus-5",
       "b": "gpt-6-astra",
       "score_pct": 59.71,
@@ -75,24 +71,6 @@
       "same_mode": false
     },
     {
-      "a": "gpt-5.6-sol",
-      "b": "deepseek-v4.1-flash",
-      "score_pct": 48.68,
-      "same_mode": false
-    },
-    {
-      "a": "claude-opus-5",
-      "b": "gpt-5.6-sol",
-      "score_pct": 46.43,
-      "same_mode": false
-    },
-    {
-      "a": "claude-opus-5-5",
-      "b": "gpt-5.6-sol",
-      "score_pct": 40.6,
-      "same_mode": false
-    },
-    {
       "a": "claude-fable-5-1",
       "b": "deepseek-v4.1-flash-1017",
       "score_pct": 31.04,
@@ -114,12 +92,6 @@
       "a": "claude-fable-5-1",
       "b": "claude-opus-5",
       "score_pct": 26.73,
-      "same_mode": false
-    },
-    {
-      "a": "claude-fable-5-1",
-      "b": "gpt-5.6-sol",
-      "score_pct": 8.34,
       "same_mode": false
     },
     {

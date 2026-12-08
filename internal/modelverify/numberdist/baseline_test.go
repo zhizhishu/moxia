@@ -13,8 +13,14 @@ func TestLoadBuiltins(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadBuiltins: %v", err)
 	}
-	if len(bs) != 7 {
-		t.Fatalf("基准数量 = %d, want 7", len(bs))
+	if len(bs) != 10 {
+		t.Fatalf("基准数量 = %d, want 10", len(bs))
+	}
+	// 内嵌摘要清单必须与内置件同步：10 份基准 + index.json。少一条会让 LoadBuiltins
+	// 直接拒绝加载，多一条则意味着清单里还留着退役件。
+	if len(builtinSHA256) != len(bs)+1 {
+		t.Fatalf("sha256 清单 %d 条, want %d（基准 %d + index.json）",
+			len(builtinSHA256), len(bs)+1, len(bs))
 	}
 	seen := map[string]bool{}
 	for _, b := range bs {
@@ -31,7 +37,7 @@ func TestLoadBuiltins(t *testing.T) {
 		if b.Source.Kind != SourceBuiltin {
 			t.Errorf("%s Source.Kind = %q", b.ID, b.Source.Kind)
 		}
-		if b.Source.Commit != "7bddead107da09ddec459522df4b74eb0c7f8ac6" {
+		if b.Source.Commit != "f68c349c85d8d6f0596a5728bc30ebfccd349edc" {
 			t.Errorf("%s Commit = %q", b.ID, b.Source.Commit)
 		}
 		if len(b.RawNumbers) == 0 {

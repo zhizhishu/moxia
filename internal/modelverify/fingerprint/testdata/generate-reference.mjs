@@ -1,14 +1,25 @@
-// Regenerate only on the Linux validation host with Node 24+.
-// Usage: node generate-reference.mjs /path/to/lm-detector /path/to/evidence /path/to/old/octopus
+// Regenerate only on the Linux validation host with Node 22.23.4. That release provides registerHooks
+// (node:module API, available since 22.15) for the extensionless relative imports, and
+// --experimental-strip-types is needed only to load the upstream shared/*.ts modules:
+//   node --experimental-strip-types generate-reference.mjs /path/to/lm-detector /path/to/evidence /path/to/old/octopus
 // All expected values come from the pinned upstream TypeScript, never the Go port.
+// This verifies ../data and never rewrites it: the data files are reviewed bytes of their own commit.
 import { createHash } from 'node:crypto';
-import { readFile, writeFile, mkdir, copyFile } from 'node:fs/promises';
+import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { dirname, resolve, extname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const sourceCommit = '2033f1769ed57c1243b47fc65e60323dfe64dee8';
+const sourceCommit = 'aa45af3b51486be84e43c47a9c1dda806a1caf36';
+// Reviewed upstream snapshot (main @ sourceCommit): shared_detector.bin, unified_bank.json,
+// unified_reference.jsonl and enrollment-suite.json. A mismatch means the pin moved without review.
+const reviewed = {
+  detector: '46b98a0851359027e78ae621a21568a718e98ba5475140712630c48d85880b22',
+  bank: 'd0d5c8d4c16585c2806dff21b73db9172b8c7e1c1469bbe6bdff5f7d6563aaef',
+  reference: '0f9b48a4ededa115b093bbd46ee0c331fa2a831e0dd28f3d74f1335f048fddb3',
+  suite: '18ccae737392254cbe3bc274a01d5adc8f896a64e79d2bacac0d3ac1444f40c9'
+};
 const [referenceArg, evidenceArg, baselineArg] = process.argv.slice(2);
 if (!referenceArg || !evidenceArg || !baselineArg) throw new Error('reference, evidence and baseline directories are required');
 const reference = resolve(referenceArg);
@@ -37,23 +48,27 @@ const { analyzeSharedOutputs, calibrateRanking, supportsSharedDetector } = await
 const { parseReference } = await upstream('reference.ts');
 const detectorBytes = await readFile(resolve(reference, 'data/shared_detector.bin'));
 const bankBytes = await readFile(resolve(reference, 'data/unified_bank.json'));
-if (sha256(detectorBytes) !== '56186cb57b994d1a7d3a5f6413c8934498b5c98fe701d9f46a4ff4e92668f16c' ||
-    sha256(bankBytes) !== '9535c6205893ac996371b83b6586762cb7a4ddcf1e76a100d54bec3640ff0a82') {
+if (sha256(detectorBytes) !== reviewed.detector ||
+    sha256(bankBytes) !== reviewed.bank) {
   throw new Error('Reference data is not the reviewed snapshot; review and update the source pin first');
 }
 const suiteBytes = await readFile(resolve(reference, 'data/enrollment-suite.json'));
-if (sha256(suiteBytes) !== '18ccae737392254cbe3bc274a01d5adc8f896a64e79d2bacac0d3ac1444f40c9') throw new Error('Challenge suite is not the reviewed Git blob');
+if (sha256(suiteBytes) !== reviewed.suite) throw new Error('Challenge suite is not the reviewed Git blob');
 const bank = JSON.parse(bankBytes.toString('utf8'));
 const detector = decodeDetector(detectorBytes);
 const referenceBytes = await readFile(resolve(reference, 'data/unified_reference.jsonl'));
-if (sha256(referenceBytes) !== bank.reference_sha256 || !supportsSharedDetector(bank, detector)) throw new Error('Mismatched reference, bank or detector');
+if (sha256(referenceBytes) !== reviewed.reference || sha256(referenceBytes) !== bank.reference_sha256 ||
+    !supportsSharedDetector(bank, detector)) throw new Error('Mismatched reference, bank or detector');
 const batches = parseReference(referenceBytes.toString('utf8'));
 const oldData = resolve(baseline, 'internal/modelverify/fingerprint');
 const oldBank = await readJSON(resolve(oldData, 'data/models.json'));
 const oldDetector = decodeDetector(await readFile(resolve(oldData, 'data/detector.bin')));
 const existing = await readJSON(resolve(oldData, 'testdata/g_full.json'));
 const inputs = existing.map(({source,texts,expected_count}) => ({source,texts,expected_count}));
-const additional = ['gpt-5.5', 'gemini-3.1-pro-preview', 'gemini-4-argon', 'gemini-4-carbon', 'gemini-4-hydrogen'];
+// Models enrolled since the previous snapshot. Their reference answers exist in the new bank, so they join the
+// fixtures; the old bank cannot rank them, so they stay out of the before/after comparison further down.
+const additional = ['gpt-5.5', 'gemini-3.1-pro-preview', 'gemini-4-argon', 'gemini-4-carbon', 'gemini-4-hydrogen',
+  'step-5', 'ergo-1.0', 'minimax-m4', 'qwen4-35b-a3b'];
 for (const id of additional) {
   if (inputs.some(input => input.source === id)) continue;
   const samples = batches.filter(batch => batch.model.id === id).flatMap(batch => batch.samples);
@@ -69,7 +84,11 @@ const summary = analysis => ({
   top5:analysis.results.slice(0,5).map(({model,score}) => ({model,score}))
 });
 const golden = inputs.map(input => ({...input,...summary(analyze(input,bank,detector))}));
-if (golden.some(item => item.decision !== 'scorable')) throw new Error('A full golden fixture is not scorable');
+const notScorable = golden.filter(item => item.decision !== 'scorable');
+if (notScorable.length) {
+  throw new Error('A full golden fixture is not scorable: ' +
+    notScorable.map(item => item.source + '=' + item.decision).join(', '));
+}
 const parseInputs = (await readJSON(resolve(oldData,'testdata/g_parse.json'))).map(item => item.in);
 const parseGolden = parseInputs.map(input => {
   const numbers = core.parseNumbers(input);
@@ -90,9 +109,21 @@ const models = {
   models:bank.models.map(({id,display_name,family,family_name,response_count})=>({id,display_name,family,family_name,response_count}))
 };
 await mkdir(evidence,{recursive:true});
-await copyFile(resolve(reference,'data/shared_detector.bin'),resolve(data,'detector.bin'));
-await copyFile(resolve(reference,'data/enrollment-suite.json'),resolve(data,'suite.json'));
-await writeFile(resolve(data,'models.json'),JSON.stringify(models,null,1) + '\n');
+// ../data is preinstalled and reviewed: detector.bin and suite.json must stay byte-identical upstream copies and
+// models.json must still be exactly the table this pin trims from unified_bank.json. The generator only verifies
+// them and never rewrites them; refreshing ../data is a separate reviewed commit (see data/README.md).
+const canonical = value => JSON.stringify(value, (_, item) => item && typeof item === 'object' && !Array.isArray(item)
+  ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]])) : item);
+for (const [name, expected] of [['detector.bin', detectorBytes], ['suite.json', suiteBytes]]) {
+  const installed = await readFile(resolve(data, name));
+  if (!installed.equals(expected)) {
+    throw new Error(`../data/${name} is not the reviewed upstream file; refresh it in a separate reviewed commit`);
+  }
+}
+const installedModels = await readFile(resolve(data, 'models.json'), 'utf8');
+if (canonical(JSON.parse(installedModels)) !== canonical(models)) {
+  throw new Error('../data/models.json is stale or drifted; refresh it in a separate reviewed commit');
+}
 for (const [name,value] of Object.entries({'g_parse.json':parseGolden,'g_feat.json':featureGolden,'g_calib.json':calibration,'g_full.json':golden})) {
   const previous = await readFile(resolve(oldData,'testdata',name),'utf8');
   await writeFile(resolve(here,name),JSON.stringify(value) + (previous.endsWith('\n') ? '\n' : ''));
@@ -109,7 +140,8 @@ const manifest = {
 };
 await writeJSON(resolve(here,'reference_manifest.json'),manifest);
 await writeJSON(resolve(evidence,'catalog-reference-inputs.json'),inputs);
-const comparison = inputs.filter(input=>!input.source.startsWith('gemini-4-')).map(input=>({
+const oldSources = new Set(oldBank.models.map(model => model.id));
+const comparison = inputs.filter(input=>!input.source.startsWith('gemini-4-') && oldSources.has(input.source)).map(input=>({
   source:input.source,before:summary(analyze(input,oldBank,oldDetector)),after:summary(analyze(input,bank,detector))
 }));
 await writeJSON(resolve(evidence,'catalog-legacy-ranking-comparison.json'),comparison);

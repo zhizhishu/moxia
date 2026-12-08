@@ -113,6 +113,12 @@ func handlerImpl(inboundType inbound.InboundType, c *gin.Context, testChannel *d
 	}
 	preferStreamRouting := internalRequestPrefersStream(internalRequest)
 	group := enrichGroupForSmartRouting(c.Request.Context(), routeResult.Group, preferStreamRouting)
+	// 内部渠道测试里只有 Creative（带标记）会改写超时口径：首字死线归零、整次上限放宽到
+	// 不早于调用方死线。没有标记的请求（普通测试与真实用户流量）拿到的是原样分组；
+	// 判定还要求 internalTestChannel 非空，HTTP 入口永远进不来。
+	if internalTestFirstTokenBypass(c, internalTestChannel) {
+		group = internalTestGroupTimings(c, group)
+	}
 
 	// 创建迭代器（策略排序 + 粘性优先）。stickyEnabled 按「分组模式 + 会话来源」分级：
 	// 轮询/负载均衡模式下纯优化型会话(prompt_cache_key / oct 自造指纹)不 sticky、走真轮询，
