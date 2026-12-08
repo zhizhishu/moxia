@@ -79,6 +79,14 @@ export function Toolbar() {
     if (!toolbarItem) return null;
     const showLayoutOptions = true;
     const showCombinedSortOptions = toolbarItem === 'channel';
+    // The channel create dialog owns its own header/body padding (one WebKit scroll
+    // owner), so only that branch drops the shell padding and gets the definite mobile
+    // height. Every other module keeps the original geometry byte for byte, and
+    // MorphingDialogContent's cn()/tailwind-merge still resolves the max-height it puts
+    // on the shell itself.
+    const createDialogClassName = toolbarItem === 'channel'
+        ? 'flex h-[calc(100dvh-2rem)] max-h-[calc(100dvh-2rem)] sm:h-fit sm:max-h-[calc(100dvh-3rem)] p-0 sm:p-0 w-[calc(100vw-1rem)] max-w-4xl flex-col overflow-hidden rounded-3xl bg-card text-card-foreground shadow-sm md:w-fit md:max-w-[calc(100vw-2rem)]'
+        : 'flex max-h-[calc(100dvh-1rem)] w-[calc(100vw-1rem)] max-w-4xl flex-col overflow-hidden rounded-3xl bg-card px-4 py-4 text-card-foreground shadow-sm md:w-fit md:max-w-[calc(100vw-2rem)] md:px-6';
 
     const channelFilterLabelKeys: Record<ChannelFilter, string> = {
         all: 'popover.filter.channel.all',
@@ -315,7 +323,7 @@ export function Toolbar() {
                     </MorphingDialogTrigger>
 
                     <MorphingDialogContainer>
-                        <MorphingDialogContent className="flex max-h-[calc(100dvh-1rem)] w-[calc(100vw-1rem)] max-w-4xl flex-col overflow-hidden rounded-3xl bg-card px-4 py-4 text-card-foreground shadow-sm md:w-fit md:max-w-[calc(100vw-2rem)] md:px-6">
+                        <MorphingDialogContent className={createDialogClassName}>
                             <CreateDialogContent activeItem={toolbarItem} />
                         </MorphingDialogContent>
                     </MorphingDialogContainer>

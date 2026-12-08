@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useFetchModel } from '@/api/endpoints/channel';
 import { toast } from '@/components/common/Toast';
 import { cleanOneMillionModelName, expandOneMillionModelAliases } from '@/lib/model-aliases';
@@ -22,6 +22,18 @@ export function useModelSelection({ formData, onFormDataChange, t }: FormContext
     const [mappingRows, setMappingRows] = useState<Array<{ client: string; upstream: string }>>(() =>
         Object.entries(formData.model_mapping ?? {}).map(([client, upstream]) => ({ client, upstream }))
     );
+    // Pasted/imported prefill (or any other external writer) can replace the candidate
+    // list while the form stays mounted. Merge the expanded names in place: a pending
+    // refresh result is never thrown away, and the user's own input/draft state
+    // (inputValue, modelFilter) is untouched because nothing remounts.
+    useEffect(() => {
+        const incoming = expandOneMillionModelAliases(formData.discovered_models ?? []);
+        setFetchedModels((prev) => {
+            const known = new Set(prev);
+            const missing = incoming.filter((model) => !known.has(model));
+            return missing.length === 0 ? prev : [...prev, ...missing];
+        });
+    }, [formData.discovered_models]);
     const fetchModel = useFetchModel();
     const effectiveKey = formData.keys.find((k) => k.enabled && k.channel_key.trim())?.channel_key.trim() || '';
     const updateModels = (nextModels: string[]) => {

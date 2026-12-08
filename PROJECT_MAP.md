@@ -54,7 +54,8 @@ Endpoint names below are relative to `web/src/api/endpoints/` (extension omitted
 
 - [access-plan](web/src/components/modules/access-plan/index.tsx) (25 files): `access-plan`, `channel`, `model`, `setting`, `user`
 - [apikey-dashboard](web/src/components/modules/apikey-dashboard/index.tsx) (1 files): `apikey`, `user`
-- [channel](web/src/components/modules/channel/index.tsx) (33 files): `channel`, `fingerprint-profile`, `model`, `model-audit`, `stats`
+- [channel](web/src/components/modules/channel/index.tsx) (38 files): `channel`, `channel/hooks/list`, `channel/hooks/testing`,
+  `channel/hooks/types`, `fingerprint-profile`, `model`, `model-audit`, `stats`
 - [command](web/src/components/modules/command/command-palette.tsx) (2 files): `channel`, `user`
 - [dashboard](web/src/components/modules/dashboard/index.tsx) (6 files): `dashboard`, `stats`, `user`
 - [home](web/src/components/modules/home/index.tsx) (8 files): `stats`, `user`
