@@ -33,6 +33,10 @@ test('custom range validation mirrors the backend bounds', () => {
     assert.equal(m.validateRange({ from: '2026-10-30', to: '2026-10-29' }, today), 'order');
     assert.equal(m.validateRange({ from: '2026-02-30', to: today }, today), 'format');
     assert.equal(m.validateRange({ from: '', to: today }, today), 'format');
+    // 后端 ParseStatsRange 明确拒绝 <2000 的起始日期（stats_breakdown_range.go:83–87）。
+    const earlyToday = '2000-02-01';
+    assert.equal(m.validateRange({ from: '2000-01-01', to: earlyToday }, earlyToday), null, 'year 2000 itself is allowed');
+    assert.equal(m.validateRange({ from: '1999-12-31', to: earlyToday }, earlyToday), 'format', 'start before 2000 is rejected');
     const quick = m.quickRanges(today);
     assert.deepEqual(quick.lastMonth, { from: '2026-09-01', to: '2026-09-30' });
     assert.equal(m.rangeDays(quick.last90), 90);

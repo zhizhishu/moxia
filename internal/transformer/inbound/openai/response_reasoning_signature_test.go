@@ -50,8 +50,18 @@ func TestResponseInboundNonStreamCarriesEncryptedContent(t *testing.T) {
 	if reasoning == nil {
 		t.Fatalf("expected a reasoning output item, got %s", string(body))
 	}
-	if reasoning.EncryptedContent == nil || *reasoning.EncryptedContent != sig {
-		t.Fatalf("reasoning.encrypted_content = %#v, want %q (body: %s)", reasoning.EncryptedContent, sig, string(body))
+	// The wire value carries the Claude echo marker; the decoded payload must be the
+	// client's own thinking signature so the next-turn replay stays exact.
+	if reasoning.EncryptedContent == nil {
+		t.Fatalf("reasoning.encrypted_content missing (body: %s)", string(body))
+	}
+	decoded, marked := claudeEchoReasoningSignature(*reasoning.EncryptedContent)
+	if !marked {
+		t.Fatalf("reasoning.encrypted_content = %q, want the Claude echo marker around %q (body: %s)",
+			*reasoning.EncryptedContent, sig, string(body))
+	}
+	if decoded != sig {
+		t.Fatalf("decoded reasoning.encrypted_content = %q, want %q (body: %s)", decoded, sig, string(body))
 	}
 }
 
@@ -115,7 +125,17 @@ func TestResponseInboundStreamCarriesEncryptedContent(t *testing.T) {
 	if reasoningDone == nil {
 		t.Fatalf("expected a reasoning output_item.done event, got %s", string(raw))
 	}
-	if reasoningDone.EncryptedContent == nil || *reasoningDone.EncryptedContent != sig {
-		t.Fatalf("reasoning output_item.done encrypted_content = %#v, want %q (raw: %s)", reasoningDone.EncryptedContent, sig, string(raw))
+	// Same single-tag contract on the stream: marker on the wire, exact signature
+	// after decoding.
+	if reasoningDone.EncryptedContent == nil {
+		t.Fatalf("reasoning output_item.done encrypted_content missing (raw: %s)", string(raw))
+	}
+	decoded, marked := claudeEchoReasoningSignature(*reasoningDone.EncryptedContent)
+	if !marked {
+		t.Fatalf("reasoning output_item.done encrypted_content = %q, want the Claude echo marker around %q (raw: %s)",
+			*reasoningDone.EncryptedContent, sig, string(raw))
+	}
+	if decoded != sig {
+		t.Fatalf("decoded output_item.done encrypted_content = %q, want %q (raw: %s)", decoded, sig, string(raw))
 	}
 }

@@ -6,6 +6,7 @@ import {
     useMorphingDialog,
 } from '@/components/ui/morphing-dialog';
 import { useCreateChannel } from '@/api/endpoints/channel';
+import { getApiErrorMessage } from '@/api/error-message';
 import { useFingerprintProfileList } from '@/api/endpoints/fingerprint-profile';
 import { useTranslations } from 'next-intl';
 import { TriangleAlert } from 'lucide-react';
@@ -31,8 +32,12 @@ export function CreateDialogContent() {
     // preset isn't loaded/found yet, so we never point the form at a non-existent id.
     const debianProfileId = fingerprintProfiles?.find((p) => p.name === 'Linux · Debian')?.id ?? 0;
     const appliedDebianDefault = useRef(false);
+    // 用户在档案列表回来之前就显式选过（含选「全局」0）：那就不再套 Debian 默认。
+    const profileTouchedByUser = useRef(false);
     const [formData, setFormData] = useState<ChannelFormData>(() => createInitialChannelFormData());
     const [pendingDraft, setPendingDraft] = useState<PasteDraft | null>(null);
+    // 创建失败要把后端那句话留在表单里：`toast` 会被划过，弹窗还要开着给用户改。
+    const [createError, setCreateError] = useState<string | null>(null);
     const formTopRef = useRef<HTMLDivElement | null>(null);
     const t = useTranslations('channel.create');
     const tq = useTranslations('channel.quickImport');
@@ -45,6 +50,7 @@ export function CreateDialogContent() {
     useEffect(() => {
         if (appliedDebianDefault.current) return;
         if (debianProfileId === 0) return;
+        if (profileTouchedByUser.current) return;
         appliedDebianDefault.current = true;
         setFormData((prev) => (prev.cloak_profile_id === 0 ? { ...prev, cloak_profile_id: debianProfileId } : prev));
     }, [debianProfileId]);
@@ -70,8 +76,24 @@ export function CreateDialogContent() {
         setPendingDraft(draft);
     };
 
+    // 包一层：ChannelForm 的 onFormDataChange 既可能给下一份数据，也可能给函数式更新（如 useModelSelection）。
+    // 先按 React 的语义在 prev 上求出真正的新值，再判断“身份套件”是否真的被用户改过。
+    const handleFormDataChange = (
+        next: ChannelFormData | ((prev: ChannelFormData) => ChannelFormData)
+    ) => {
+        setFormData((prev) => {
+            const resolved = typeof next === 'function' ? next(prev) : next;
+            if ((resolved.cloak_profile_id ?? 0) !== (prev.cloak_profile_id ?? 0)) {
+                // 只写 ref（幂等），不在这里另开 state；不影响脏检查。
+                profileTouchedByUser.current = true;
+            }
+            return resolved;
+        });
+    };
+
     const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
         event.preventDefault();
+        setCreateError(null);
         createChannel.mutate(buildCreateChannelPayload(formData), {
             onSuccess: () => {
                 // Back to the factory state (one pristine row everywhere); the dialog
@@ -79,7 +101,8 @@ export function CreateDialogContent() {
                 setFormData(createInitialChannelFormData());
                 setPendingDraft(null);
                 setIsOpen(false);
-            }
+            },
+            onError: (error) => setCreateError(getApiErrorMessage(error)),
         });
     };
 
@@ -117,9 +140,14 @@ export function CreateDialogContent() {
                     </div>
                 )}
                 <div ref={formTopRef}>
+                    {createError && (
+                        <div role="alert" className="mb-4 rounded-2xl border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">
+                            {createError}
+                        </div>
+                    )}
                     <ChannelForm
                         formData={formData}
-                        onFormDataChange={setFormData}
+                        onFormDataChange={handleFormDataChange}
                         onSubmit={handleSubmit}
                         isPending={createChannel.isPending}
                         submitText={t('submit')}

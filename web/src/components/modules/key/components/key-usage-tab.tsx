@@ -8,18 +8,21 @@ import { cn } from '@/lib/utils';
 import { formatUSD } from '@/components/modules/user/lib/balance-preview';
 import { useRelTime } from '@/components/modules/user/components/shared';
 import { UsageOverview } from '@/components/modules/user/components/user-usage-tab';
+import { LoadFailure, LoadPending } from '@/components/modules/user/components/query-state';
 import { Bar, HelpTip } from '@/components/modules/user/components/ui-bits';
 import { spendState } from '../lib/key-filters';
 
 /** 抽屉的「用量」页签（从 key-drawer 原样抽出来，只为给抽屉瘦身；逻辑不改）。 */
 export function KeyUsageTab({ apiKey, range, spent, nowSec, onViewLogs }: { apiKey: APIKey; range: UserUsageRange; spent: number; nowSec: number; onViewLogs: () => void }) {
     const t = useTranslations('keys.drawer');
+    const tk = useTranslations('keys.toast');
     const tu = useTranslations('user.usage');
     const rel = useRelTime();
-    const { data: usage, isLoading } = useAPIKeyUsage(apiKey.id, range);
+    const { data: usage, isLoading, isError, error, isFetching, refetch } = useAPIKeyUsage(apiKey.id, range);
     const s = spendState(spent, apiKey.max_cost);
     return (
         <div className="space-y-5">
+            {isError && usage && <LoadFailure error={error} fallback={tk('failed')} onRetry={() => void refetch()} retrying={isFetching} />}
             <div className="grid grid-cols-4 gap-2">
                 <div className="col-span-2 min-w-0 rounded-2xl border border-border/70 bg-muted/20 px-4 py-3">
                     <div className="flex items-center gap-1 text-xs text-muted-foreground">{t('total')}<HelpTip content={t('totalTip')} /></div>
@@ -35,7 +38,13 @@ export function KeyUsageTab({ apiKey, range, spent, nowSec, onViewLogs }: { apiK
                     <div className="font-mono text-[11px] text-muted-foreground">{apiKey.last_used_ip || '—'}</div>
                 </div>
             </div>
-            <UsageOverview usage={usage} loading={isLoading} range={range} costTip={tu('costTip')} wide />
+            {isLoading ? (
+                <LoadPending />
+            ) : !usage ? (
+                <LoadFailure error={error} fallback={tk('failed')} onRetry={() => void refetch()} retrying={isFetching} />
+            ) : (
+                <UsageOverview usage={usage} loading={false} range={range} costTip={tu('costTip')} wide />
+            )}
             <button type="button" onClick={onViewLogs} className="flex w-full items-center justify-between rounded-2xl bg-muted/40 px-3 py-2 text-sm hover:bg-muted/70">
                 <span className="flex items-center gap-2"><Logs className="size-4" />{t('viewLogs')}</span>
                 <ArrowRight className="size-4 text-muted-foreground" />

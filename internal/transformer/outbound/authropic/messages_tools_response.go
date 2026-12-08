@@ -1,6 +1,7 @@
 package authropic
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -37,6 +38,19 @@ func convertAudioToPlaceholderBlock(part model.MessageContentPart) *anthropicMod
 	}
 }
 
+// defaultAnthropicInputSchema returns Claude's minimal object schema when a tool
+// declared no parameters at all: absent, empty/whitespace-only, or a literal JSON
+// null. A real schema is returned byte-for-byte, including a top-level oneOf/anyOf/
+// allOf, which Anthropic rejects; normalizing it here would hide the caller's
+// intent, and repairing invalid JSON would silently swallow the schema.
+func defaultAnthropicInputSchema(parameters json.RawMessage) json.RawMessage {
+	trimmed := strings.TrimSpace(string(parameters))
+	if trimmed == "" || trimmed == "null" {
+		return json.RawMessage(`{"type":"object","properties":{}}`)
+	}
+	return parameters
+}
+
 func convertTools(tools []model.Tool) []anthropicModel.Tool {
 	result := make([]anthropicModel.Tool, 0, len(tools))
 	for _, tool := range tools {
@@ -58,7 +72,7 @@ func convertTools(tools []model.Tool) []anthropicModel.Tool {
 		result = append(result, anthropicModel.Tool{
 			Name:         tool.Function.Name,
 			Description:  tool.Function.Description,
-			InputSchema:  tool.Function.Parameters,
+			InputSchema:  defaultAnthropicInputSchema(tool.Function.Parameters),
 			CacheControl: convertCacheControl(tool.CacheControl),
 		})
 	}

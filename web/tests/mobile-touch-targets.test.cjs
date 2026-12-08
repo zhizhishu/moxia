@@ -235,6 +235,32 @@ test('Seg: mobile auto-height contains real 44px buttons, desktop stays compact'
     assert.deepEqual(picked, ['b']);
 });
 
+// -------------------- Dashboard / usage segmented controls ------------------
+test('Dashboard/usage Segmented: every option is a real 44px mobile target, no data-compact opt-out', () => {
+    const { Segmented } = load('src/components/modules/dashboard/parts.tsx', {
+        react: reactStubs(),
+        'react/jsx-runtime': JSX_RUNTIME,
+        'lucide-react': { CircleHelp: 'CircleHelp' },
+        recharts: new Proxy({}, { get: () => 'Chart' }),
+        '@/components/ui/popover': { Popover: 'Popover', PopoverContent: 'PopoverContent', PopoverTrigger: 'PopoverTrigger' },
+        '@/lib/utils': { cn: cnMock },
+    });
+    const list = Segmented({
+        value: 'a',
+        options: [{ value: 'a', label: 'A' }, { value: 'b', label: 'B', disabled: true }],
+        onChange: () => {},
+        size: 'sm',
+    });
+    assert.equal(list.props.role, 'tablist');
+    const tabs = find(list, (n) => n.props?.role === 'tab');
+    assert.equal(tabs.length, 2);
+    for (const tab of tabs) {
+        assert.match(tab.props.className, /max-md:min-h-11/);
+        assert.doesNotMatch(tab.props.className, /max-(?:sm|md):min-h-(?:7|8)/);
+        assert.equal(tab.props['data-compact'], undefined, 'primary mobile filters must not opt out of the 44px floor');
+    }
+});
+
 // ---------------------------------- Navbar ----------------------------------
 function routeConfig() {
     return load('src/route/config.tsx', {

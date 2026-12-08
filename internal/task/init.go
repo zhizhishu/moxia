@@ -211,6 +211,14 @@ func registerMaintenanceSweep() {
 		} else if n > 0 {
 			log.Infof("model audit creative purge removed %d item(s)", n)
 		}
+		// 图片异步任务：可证已结算的过期终态行按保留期分批删（过期任务客户端已查不到，
+		// 再多留几天给运维按 task_id 复核）。processing、退款未落地、配额收据未结清、
+		// 以及无法证明已结算的历史行一律保留（见 op.ImageTaskPurgeSettledTerminal）。
+		if n, err := op.ImageTaskPurgeSettledTerminal(ctx, time.Now().Unix(), imageTaskRetention, imageTaskSettlementAtomicSince, imageTaskPurgeBatchLimit); err != nil {
+			log.Warnf("image task purge failed: %v", err)
+		} else if n > 0 {
+			log.Infof("image task purge removed %d settled task(s)", n)
+		}
 		// 风控审查拦截记录分层保留（方案 A，用户 11-29 批）：原文 30 天清空留行、
 		// 元数据 180 天删行；天数跟着 request_audit 设置走（text_retention_days /
 		// row_retention_days，0/缺省 = 30/180）。读配置失败就按默认天数照跑、清理本身

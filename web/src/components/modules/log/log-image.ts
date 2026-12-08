@@ -4,6 +4,8 @@
  * 后端（internal/relay/log_image_capture.go）把内联图片另存成文件，正文里只留：
  *   [image: image/png, 245KB, id=<64 位 sha256>]             ← 已保存，可看原图
  *   [image omitted: image/png, 12MB, too large]              ← 没存，后面是原因
+ *   [image omitted: image/png, 12MB, save queue full or disk pressure]
+ *                                                            ← 存盘队列忙 / 磁盘压力
  *   [image omitted: image/png, 12MB]                         ← 旧格式 / 不是可识别的图片
  * 这里只做纯解析，不碰 React，方便单测。
  */
@@ -37,15 +39,24 @@ const MIME = '[A-Za-z0-9.+/-]{1,64}';
 const SIZE = '\\d+(?:B|KB|MB|GB)';
 const HASH = '[0-9a-f]{64}';
 
-const SAVED_RE = new RegExp(`^\\[image: (${MIME}), (${SIZE}), id=(${HASH})\\]$`);
-const SAVED_GLOBAL_RE = new RegExp(`\\[image: (${MIME}), (${SIZE}), id=(${HASH})\\]`, 'g');
+const SAVED_IMAGE_PATTERN = `\\[image: (${MIME}), (${SIZE}), id=(${HASH})\\]`;
+const SAVED_RE = new RegExp(`^${SAVED_IMAGE_PATTERN}$`);
+// 只做「有没有」探测：非全局正则没有 lastIndex 状态，反复调用、与切分交替调用都不会串。
+const SAVED_PROBE_RE = new RegExp(SAVED_IMAGE_PATTERN);
+// 后端把「队列忙」和「磁盘压力」合成一个原因；前端的稳定词表只保留 save queue full。
+const OMIT_REASON_PATTERN = 'too large|too many images|request image limit reached|save queue full(?: or disk pressure)?';
 const OMITTED_RE = new RegExp(
-    `^\\[(image|audio|video|file) omitted: (${MIME}), (${SIZE})(?:, (too large|too many images|request image limit reached|save queue full))?\\]$`,
+    `^\\[(image|audio|video|file) omitted: (${MIME}), (${SIZE})(?:, (${OMIT_REASON_PATTERN}))?\\]$`,
 );
 const HASH_RE = new RegExp(`^${HASH}$`);
 
 export function isLogImageHash(value: unknown): value is string {
     return typeof value === 'string' && HASH_RE.test(value);
+}
+
+function normalizeOmitReason(raw: string | undefined): LogImageOmitReason | null {
+    if (raw === 'save queue full or disk pressure') return 'save queue full';
+    return (raw as LogImageOmitReason | undefined) ?? null;
 }
 
 /** 整个字符串恰好是一个占位符时才认；正文里顺带提到的同样文字不算（那是 JSON 树的一个值）。 */
@@ -62,7 +73,7 @@ export function parseLogMediaPlaceholder(value: unknown): LogMediaPlaceholder | 
             media: omitted[1] as OmittedMediaPlaceholder['media'],
             mime: omitted[2],
             size: omitted[3],
-            reason: (omitted[4] as LogImageOmitReason | undefined) ?? null,
+            reason: normalizeOmitReason(omitted[4]),
             raw: value,
         };
     }
@@ -81,7 +92,8 @@ export function splitSavedImagePlaceholders(text: string): LogTextSegment[] {
     if (!text || !text.includes('[image: ')) return text ? [{ type: 'text', text }] : [];
     const out: LogTextSegment[] = [];
     let last = 0;
-    for (const m of text.matchAll(SAVED_GLOBAL_RE)) {
+    // 每次现建 matcher：不共享任何可变的 lastIndex，先 contains 再 split 也从头开始。
+    for (const m of text.matchAll(new RegExp(SAVED_IMAGE_PATTERN, 'g'))) {
         const start = m.index ?? 0;
         if (start > last) out.push({ type: 'text', text: text.slice(last, start) });
         out.push({ type: 'image', placeholder: { kind: 'saved', mime: m[1], size: m[2], hash: m[3], raw: m[0] } });
@@ -93,8 +105,7 @@ export function splitSavedImagePlaceholders(text: string): LogTextSegment[] {
 
 export function containsSavedImagePlaceholder(text: string | undefined | null): boolean {
     if (!text || !text.includes('[image: ')) return false;
-    SAVED_GLOBAL_RE.lastIndex = 0;
-    return SAVED_GLOBAL_RE.test(text);
+    return SAVED_PROBE_RE.test(text);
 }
 
 /** 原因 → 文案 key（log.card.logImage.*）。 */

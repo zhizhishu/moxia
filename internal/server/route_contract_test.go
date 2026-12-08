@@ -761,11 +761,15 @@ func TestRouteContractMCPStartAndBearerWiring(t *testing.T) {
   return
  }
  fields := strings.Fields(r.Header.Get("Authorization"))
- if len(fields) != 2 || fields[0] != "Bearer" || r.URL.Query().Has("key") || r.URL.Query().Has("api_key") || r.URL.Query().Has("access_token") {
+ if len(fields) != 2 || !strings.EqualFold(fields[0], "Bearer") || r.URL.Query().Has("key") || r.URL.Query().Has("api_key") || r.URL.Query().Has("access_token") {
   http.Error(w, "Authorization: Bearer API key required", http.StatusUnauthorized)
   return
  }
- verified.ServeHTTP(w, r)
+ canonicalHeader := r.Header.Clone()
+ canonicalHeader.Set("Authorization", "Bearer "+fields[1])
+ forward := r.Clone(r.Context())
+ forward.Header = canonicalHeader
+ verified.ServeHTTP(w, forward)
  })`)
 }
 

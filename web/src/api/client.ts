@@ -1,7 +1,25 @@
+import type { QueryClient } from '@tanstack/react-query';
 import type { ApiError } from './types';
 import { HttpStatus } from './types';
 
 export const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || '.';
+
+/**
+ * 请求失败时抛出的错误对象：保留 HTTP 状态码和响应体细节，
+ * 方便调用方用 `instanceof ApiRequestError` / `error.code` 分支，
+ * 而不是去猜一个裸对象。
+ */
+export class ApiRequestError extends Error implements ApiError {
+    readonly code: number;
+    readonly details?: unknown;
+
+    constructor(code: number, message: string, details?: unknown) {
+        super(message);
+        this.name = 'ApiRequestError';
+        this.code = code;
+        this.details = details;
+    }
+}
 
 /**
  * 获取认证 Store（延迟导入以避免循环依赖）
@@ -13,17 +31,83 @@ export function setAuthStoreGetter(getter: () => { token: string | null; logout:
 }
 
 /**
- * 全局错误处理
+ * 全局 QueryClient 注册表：QueryProvider 挂载时登记，认证切换时用它
+ * 同步取消在途请求并清空所有用户缓存（见 auth-store 的会话切换）。
+ * 由 api 层持有可避免 auth-store -> provider -> React 的额外依赖。
  */
-const handleError = (error: ApiError) => {
-    console.error('API Error:', error);
+let sharedQueryClient: QueryClient | null = null;
+let resetPending = false;
 
-    // 401 未授权，调用 store 的 logout
-    if (error.code === HttpStatus.UNAUTHORIZED) {
-        if (getAuthStore) {
-            const store = getAuthStore();
-            store.logout();
-        }
+export function setSharedQueryClient(client: QueryClient | null) {
+    sharedQueryClient = client;
+    // 早于 Provider 登记发生的认证切换（如子组件首帧的 checkAuth）：
+    // 等 client 一登记就补一次清空，不能把旧会话缓存留给新身份。
+    if (client && resetPending) {
+        resetPending = false;
+        void client.cancelQueries();
+        client.clear();
+    }
+}
+
+export function getSharedQueryClient(): QueryClient | null {
+    return sharedQueryClient;
+}
+
+/**
+ * 会话身份 getter 注册表：auth-store 是唯一定义者，缓存键等纯模块通过这里读取，
+ * 免得 log keys -> auth-store -> 各类 alias 依赖把纯键函数拖进组件层。
+ * 未登记时只能是 anonymous（不可能是某位用户的身份）。
+ */
+let viewerScopeGetter: () => string = () => 'anonymous';
+
+export function setViewerScopeGetter(getter: () => string) {
+    viewerScopeGetter = getter;
+}
+
+export function getViewerScope(): string {
+    return viewerScopeGetter();
+}
+
+/**
+ * 同步取消所有在途查询，再清空查询/变更缓存。两件事必须按这个顺序做：
+ * 先取消，旧响应就没有机会在清空后重新写回缓存。
+ */
+export function resetUserCaches(client: QueryClient | null = sharedQueryClient): void {
+    if (!client) {
+        resetPending = true;
+        return;
+    }
+    resetPending = false;
+    void client.cancelQueries();
+    client.clear();
+}
+
+/** 一次请求发出时绑定的身份：token + 不透明会话 id 必须同时匹配。 */
+interface RequestIdentity {
+    token: string | null;
+    viewerScope: string;
+}
+
+function currentRequestIdentity(): RequestIdentity {
+    return {
+        token: currentAuthToken(),
+        viewerScope: getViewerScope(),
+    };
+}
+
+/**
+ * 全局错误处理。401 只登出「发起这次请求时的身份」：
+ * token 与会话 id 同时相等才算同一身份。只比 token 不够 —— 同一把 API Key
+ * 登出后再登录，token 相同但 sessionId 已换，旧请求的 401 不能踢掉新会话。
+ */
+const handleError = (error: ApiError, identity: RequestIdentity) => {
+    // 只打印状态码和文案：details 可能带响应体，不值得复制进控制台。
+    console.error('API Error:', error.code, error.message);
+
+    if (error.code !== HttpStatus.UNAUTHORIZED || !getAuthStore) return;
+    const store = getAuthStore();
+    if (store.token === identity.token && getViewerScope() === identity.viewerScope) {
+        store.logout();
     }
 };
 
@@ -49,7 +133,7 @@ function sanitizeErrorMessage(value: string): string {
 /**
  * 处理响应
  */
-async function handleResponse<T>(response: Response): Promise<T> {
+async function handleResponse<T>(response: Response, identity: RequestIdentity = currentRequestIdentity()): Promise<T> {
     const contentType = response.headers.get('content-type');
     const isJson = contentType?.includes('application/json');
 
@@ -61,14 +145,16 @@ async function handleResponse<T>(response: Response): Promise<T> {
     }
 
     if (!response.ok) {
-        const error: ApiError = {
-            code: response.status,
-            message: (data && typeof data === 'object' && 'message' in data && typeof data.message === 'string')
-                ? sanitizeErrorMessage(data.message)
+        const payload = data && typeof data === 'object' ? data as Record<string, unknown> : undefined;
+        const error = new ApiRequestError(
+            response.status,
+            (payload && typeof payload.message === 'string')
+                ? sanitizeErrorMessage(payload.message)
                 : (typeof data === 'string' ? sanitizeErrorMessage(data) : response.statusText),
-        };
+            payload && 'details' in payload ? payload.details : payload,
+        );
 
-        handleError(error);
+        handleError(error, identity);
         throw error;
     }
 
@@ -86,13 +172,17 @@ async function handleResponse<T>(response: Response): Promise<T> {
  */
 export function authHeaders(): Headers {
     const headers = new Headers();
-    if (typeof window !== 'undefined' && getAuthStore) {
-        const store = getAuthStore();
-        if (store.token) {
-            headers.set('Authorization', `Bearer ${store.token}`);
-        }
+    const token = currentAuthToken();
+    if (token) {
+        headers.set('Authorization', `Bearer ${token}`);
     }
     return headers;
+}
+
+/** 当前请求实际带出去的身份（只在内存里比较，不写日志/DOM）。 */
+function currentAuthToken(): string | null {
+    if (typeof window === 'undefined' || !getAuthStore) return null;
+    return getAuthStore().token;
 }
 
 /**
@@ -101,13 +191,14 @@ export function authHeaders(): Headers {
  * 出错时与 JSON 请求一样抛 ApiError（401 照样触发登出）。
  */
 async function requestBlob(path: string, options?: { signal?: AbortSignal }): Promise<Blob> {
+    const identity = currentRequestIdentity();
     const response = await fetch(`${API_BASE_URL}${path}`, {
         method: 'GET',
         headers: authHeaders(),
         signal: options?.signal,
     });
     if (!response.ok) {
-        return handleResponse<never>(response);
+        return handleResponse<never>(response, identity);
     }
     return response.blob();
 }
@@ -130,6 +221,7 @@ async function request<T>(
     const url = `${API_BASE_URL}${path}${searchParams ? `?${searchParams}` : ''}`;
 
     // 构建请求头
+    const identity = currentRequestIdentity();
     const headers = authHeaders();
 
     // 只在有 body 时设置 Content-Type
@@ -145,7 +237,7 @@ async function request<T>(
         signal: options?.signal,
     });
 
-    return handleResponse<T>(response);
+    return handleResponse<T>(response, identity);
 }
 
 /**

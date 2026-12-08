@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/csv"
+	"errors"
 	"fmt"
 	"io"
 	"net/url"
@@ -19,6 +20,11 @@ const (
 	channelCSVImportMaxRows = 1000
 	channelCSVImportKeyNote = "CSV import"
 )
+
+// channelCSVHeaderHint 是表头不匹配时的唯一报错文案：中文说明 + 六个必需列名的**原文**
+// （列名与顺序都是 CSV 规范的一部分，大小写不敏感）。导入页把错误原文弹给运营，所以不能
+// 只丢一句英文。
+const channelCSVHeaderHint = "CSV 表头必须为 type,name,baseURL,apiKey,supportedModels,defaultTestModel（共 6 列、顺序固定，列名不区分大小写）"
 
 type normalizedChannelCSVRow struct {
 	Row                int
@@ -196,12 +202,12 @@ func parseChannelCSV(content []byte) ([]normalizedChannelCSVRow, error) {
 func validateChannelCSVHeader(header []string) error {
 	want := []string{"type", "name", "baseurl", "apikey", "supportedmodels", "defaulttestmodel"}
 	if len(header) != len(want) {
-		return fmt.Errorf("CSV header must be type,name,baseURL,apiKey,supportedModels,defaultTestModel")
+		return errors.New(channelCSVHeaderHint)
 	}
 	for idx, value := range header {
 		normalized := strings.ToLower(strings.TrimSpace(value))
 		if normalized != want[idx] {
-			return fmt.Errorf("CSV header must be type,name,baseURL,apiKey,supportedModels,defaultTestModel")
+			return errors.New(channelCSVHeaderHint)
 		}
 	}
 	return nil
@@ -317,7 +323,7 @@ func normalizeCSVModels(supported, defaultModel string) ([]string, error) {
 		}
 	}
 	if !found {
-		return nil, fmt.Errorf("defaultTestModel must be included in supportedModels")
+		return nil, errors.New("默认测试模型必须包含在支持模型中")
 	}
 	ordered := []string{defaultModel}
 	for _, item := range deduped {

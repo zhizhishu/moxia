@@ -4,12 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/zhizhishu/moxia/internal/db"
 	"github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/utils/log"
+	"gorm.io/gorm"
 )
 
 // ImageTaskCreate 落一条新任务。执行器靠它在重启后重新接管，所以创建即入库。
@@ -320,4 +323,161 @@ func ImageTaskKeyReservationTake(taskID string, key model.APIKey, amount float64
 	imageTaskReservations[taskID] = held
 	imageTaskReservationsLock.Unlock()
 	return reservation, nil
+}
+
+// imageTaskTerminalFields 拼好终态列：status 与 cost 由这里定，updates 提供其余列。
+func imageTaskTerminalFields(updates map[string]any, status string, cost float64) map[string]any {
+	fields := make(map[string]any, len(updates)+2)
+	for key, value := range updates {
+		if key != "status" && key != "cost" {
+			fields[key] = value
+		}
+	}
+	fields["status"], fields["cost"] = status, cost
+	return fields
+}
+
+// imageTaskSettleTerminal 在**同一个事务**里把任务从 processing 推进到 to，并同时落实这一单
+// 的差额（delta > 0 补扣，< 0 退回，0 不动钱）。false 表示这一行已经不是 processing。
+//
+// 【为什么必须一个事务】旧写法是"CAS 成功后另起一次动钱"：进程在两步之间挂掉，任务已终态、
+// 差额却永远没落地；反过来"先动钱再 CAS"在 CAS 输掉时会重复结算。这里沿用
+// op.UserQuotaSettle 的既有口径（lockUser → 事务 → userQuotaApplyBillTx → 提交后刷
+// userCache），补的是"没有配额收据"那条路径（未启用用户配额策略的部署）。金额非法或
+// 用户读不出来时**整条回滚**：任务留在 processing、钱一分不动，下一轮重来。
+func imageTaskSettleTerminal(ctx context.Context, task model.ImageTask, updates map[string]any, to string, targetCost, delta float64) (advanced bool, err error) {
+	if task.ID <= 0 {
+		return false, fmt.Errorf("invalid image task id: %d", task.ID)
+	}
+	if !userQuotaValidCost(targetCost) || math.IsNaN(delta) || math.IsInf(delta, 0) {
+		return false, fmt.Errorf("invalid image task settlement: cost=%v delta=%v", targetCost, delta)
+	}
+	fields := imageTaskTerminalFields(updates, to, targetCost)
+	if delta == 0 || task.OwnerUserID <= 0 {
+		return ImageTaskStatusCAS(ctx, task.ID, model.ImageTaskStatusProcessing, to, fields)
+	}
+
+	mu := lockUser(task.OwnerUserID)
+	mu.Lock()
+	defer mu.Unlock()
+	user, err := UserGet(task.OwnerUserID)
+	if err != nil {
+		return false, err
+	}
+	var updatedUser *model.User
+	err = db.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		result := tx.Model(&model.ImageTask{}).
+			Where("id = ? AND status = ?", task.ID, model.ImageTaskStatusProcessing).
+			Updates(fields)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return nil
+		}
+		advanced = true
+		next, billErr := userQuotaApplyBillTx(tx, user, delta, userQuotaNow())
+		if billErr != nil {
+			return billErr
+		}
+		updatedUser = &next
+		return nil
+	})
+	if err != nil {
+		// 事务已经回滚：状态与钱都没变，advanced 跟着回到 false。
+		return false, err
+	}
+	if updatedUser != nil {
+		userCache.Set(updatedUser.ID, *updatedUser)
+	}
+	return advanced, nil
+}
+
+// ImageTaskCompleteSettled 把任务推进到 completed，并在同一个事务里落实完成结算的差额。
+func ImageTaskCompleteSettled(ctx context.Context, task model.ImageTask, updates map[string]any, targetCost, delta float64) (bool, error) {
+	return imageTaskSettleTerminal(ctx, task, updates, model.ImageTaskStatusCompleted, targetCost, delta)
+}
+
+// ImageTaskFailSettled 把任务推进到 failed，并在同一个事务里退回预扣（cost 清零 + 退钱）。
+//
+// 【幂等】CAS 的 from-state 就是唯一裁决：只有把它从 processing 改走的那一次会退钱
+// （旧写法里"抢退款权→退钱"两步之间挂掉，cost 已是 0，钱就永远退不回去了）。
+func ImageTaskFailSettled(ctx context.Context, task model.ImageTask, updates map[string]any, refund float64) (bool, error) {
+	if refund < 0 {
+		return false, fmt.Errorf("invalid image task refund: %v", refund)
+	}
+	return imageTaskSettleTerminal(ctx, task, updates, model.ImageTaskStatusFailed, 0, -refund)
+}
+
+// imageTaskPurgeBatchLimit 是维护清扫单轮最多删多少条终态任务（5 分钟一轮，积压时多轮追平）。
+const imageTaskPurgeBatchLimit = 200
+
+// imageTaskBillingModeToken 与 relay/images_billing.go 冻结到任务行上的取值同名（op 不能反向
+// import relay，所以在这里留一份字面量）。
+const imageTaskBillingModeToken = "token"
+
+// imageTaskPurgeScope 把"可以删"的全部判据写在一处（候选与删除共用同一份）：
+// 终态；已过期（客户端已看不到）；completed_at 在 (0, cutoff]；**结算可证**。
+//
+// 结算可证的三种（任一即可）：
+//   - 有**已结算**的配额收据（settled_at > 0）：收据本身就是"钱已落账"的凭据，与边界无关。
+//   - completed_at >= settledSince：本进程启动之后写下的，钱与终态在同一个事务里落地。
+//   - 更早的 per_image / 存量完成行：那时完成结算的差额**恒为 0**（按实际交付张数结算
+//     是本次之后才有的，预扣已在提交时扣完），没有第二笔钱可落地。
+//
+// 除此之外一律保留（启动前的失败行 / token 口径完成行可能还有未落地的退补）。
+//
+// 收据判据必须进 SQL（在 LIMIT 之前）：先在 Go 里取 limit 条再过滤，会让一堆未结算老行
+// 占满预算、后面的已结算行永远删不掉（队头饿死）。source_key 用 SUBSTR(source_key, 7) =
+// task_id 匹配：|| / CONCAT 三种方言不一致，SUBSTR 三家都有；paths 都走主键探测，不是扫描。
+func imageTaskPurgeScope(ctx context.Context, now, cutoff, settledSince int64) *gorm.DB {
+	q := db.GetDB().WithContext(ctx).Model(&model.ImageTask{}).
+		Where("status IN ?", []string{model.ImageTaskStatusCompleted, model.ImageTaskStatusFailed}).
+		Where("completed_at > 0 AND completed_at <= ?", cutoff).
+		Where("expires_at > 0 AND expires_at <= ?", now).
+		// failed 且 cost > 0 = 退款还没落地，是欠用户的账。
+		Where("NOT (status = ? AND cost > 0)", model.ImageTaskStatusFailed)
+	proof := "(completed_at >= ? OR (status = ? AND (billing_mode IS NULL OR billing_mode <> ?)))"
+	if db.GetDB().Migrator().HasTable(&model.UserQuotaReceipt{}) {
+		// 已结算收据 = 结算凭据；未结算收据 = 钱还没落账，任何情况下都不删。
+		proof += " OR EXISTS (SELECT 1 FROM user_quota_receipts s WHERE s.settled_at > 0" +
+			" AND s.source_key LIKE 'image:%' AND SUBSTR(s.source_key, 7) = image_tasks.task_id)"
+		q = q.Where("NOT EXISTS (SELECT 1 FROM user_quota_receipts u WHERE u.settled_at = 0" +
+			" AND u.source_key LIKE 'image:%' AND SUBSTR(u.source_key, 7) = image_tasks.task_id)")
+	}
+	return q.Where(proof, settledSince, model.ImageTaskStatusCompleted, imageTaskBillingModeToken)
+}
+
+// ImageTaskPurgeSettledTerminal 删除一批"可以证明已结算"的过期终态 image_tasks 行。
+//
+// 这张表每条任务一行、行里有 result_json（可能带 base64 图字节），以前从没人清过：
+// 任务 24 小时就过期（查询侧 404），行却一直堆在库里。判据全部在 imageTaskPurgeScope 里，
+// 分批（limit）而不是一次删光：单轮不占长事务，积压时多轮追平。
+func ImageTaskPurgeSettledTerminal(ctx context.Context, now int64, retention time.Duration, settledSince int64, limit int) (int64, error) {
+	if db.GetDB() == nil || retention <= 0 {
+		// 库没起来 / 非正保留期：一行都不删，宁可不清也不能误删。
+		return 0, nil
+	}
+	if limit <= 0 {
+		limit = imageTaskPurgeBatchLimit
+	}
+	cutoff := now - int64(retention/time.Second)
+	if cutoff <= 0 {
+		return 0, nil
+	}
+	var candidates []model.ImageTask
+	if err := imageTaskPurgeScope(ctx, now, cutoff, settledSince).
+		Select("id").Order("id").Limit(limit).Find(&candidates).Error; err != nil {
+		return 0, err
+	}
+	if len(candidates) == 0 {
+		return 0, nil
+	}
+	ids := make([]int64, 0, len(candidates))
+	for _, task := range candidates {
+		ids = append(ids, task.ID)
+	}
+	// 删除时用同一份判据再写一遍：候选与删除之间行可能被别的写者改过。
+	res := imageTaskPurgeScope(ctx, now, cutoff, settledSince).Where("id IN ?", ids).Delete(&model.ImageTask{})
+	return res.RowsAffected, res.Error
 }

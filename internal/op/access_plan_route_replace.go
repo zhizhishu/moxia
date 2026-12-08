@@ -168,11 +168,27 @@ func AccessPlanUpdateRouteTargets(accessPlanID int, targets []model.AccessRouteT
 			}
 		}
 	}
-	// 方案页整表保存：这次提交里出现的渠道就是这个档显式勾选的成员集合，成员表随同一个事务
-	// 整体换掉。少了这一步，刚保存完的档依旧没有成员关系，同步不会再给它建任何目标行。
-	memberChannels := make([]int, 0, len(targets))
-	for _, target := range targets {
-		memberChannels = append(memberChannels, target.ChannelID)
+	// 方案页整表保存对成员表只做「加法」：先读回这个档的**全部存量成员**，再把这次真正落成
+	// 目标行的渠道并进去。以前的写法是拿这次提交的渠道整表替换成员表，于是这次没出现在路由表
+	// 里的成员 —— 停用的、已绑定但当前没有目标的、只服务别的请求模型的 —— 全被静默删掉，
+	// 连带同步把它们的目标行一起清空。取消成员只属于成员选择入口（access_plan_member.go 的
+	// AccessPlanUpdateMemberChannels）；路由整表保存只负责把本次新勾上的渠道补进来，空路由表
+	// 保存因此也不再清空成员。
+	existingMembers, err := accessPlanMemberChannelIDsTx(tx, plan.ID)
+	if err != nil {
+		tx.Rollback()
+		return model.AccessPlan{}, err
+	}
+	memberChannels := make([]int, 0, len(existingMembers)+len(targets))
+	for channelID := range existingMembers {
+		memberChannels = append(memberChannels, channelID)
+	}
+	// 只并「合法」的新渠道：bucket.targets 已经是过滤/归一后的结果，被跳过的无效目标
+	// （channel_id<=0、上游模型为空）不得因此混进成员表。
+	for _, key := range order {
+		for _, target := range buckets[key].targets {
+			memberChannels = append(memberChannels, target.ChannelID)
+		}
 	}
 	if err := replaceAccessPlanMembersTx(tx, plan.ID, memberChannels); err != nil {
 		tx.Rollback()

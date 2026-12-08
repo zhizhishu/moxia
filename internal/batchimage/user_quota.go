@@ -62,7 +62,7 @@ func (s *Service) submitWithUserQuota(ctx context.Context, input SubmitInput, se
 			Status: model.BatchImageItemStatusPending, PromptPreview: previewOf(item.Prompt),
 			Prompt: item.Prompt, ReferenceImagesJSON: string(referenceJSON),
 			RequestHash: op.BatchImageRequestHash([]byte(item.Prompt)), SourceLineNumber: index + 1,
-			ProviderSourceObj: "", ImageCount: item.OutputCount,
+			ProviderSourceObj: "", ImageCount: batchImageOutputsPerItem,
 		})
 	}
 	handled, err := op.UserQuotaBatchCreate(ctx, job, items)

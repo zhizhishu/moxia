@@ -162,7 +162,7 @@ func TestResponseInboundInterleavedReasoningToolNeverOrphansItems(t *testing.T) 
 	// be silently empty (which would satisfy the lifecycle check for the wrong
 	// reason).
 	var reasoningDeltas, reasoningDones, toolDones int
-	var reasoningSigs []string
+	var reasoningSigs, reasoningWireSigs []string
 	for _, ev := range events {
 		switch ev.Type {
 		case "response.reasoning_summary_text.delta":
@@ -174,11 +174,18 @@ func TestResponseInboundInterleavedReasoningToolNeverOrphansItems(t *testing.T) 
 			switch ev.Item.Type {
 			case "reasoning":
 				reasoningDones++
-				sig := ""
+				// The wire value carries the Claude echo marker; only its decoded
+				// payload may be the client's own signature.
+				wire := ""
 				if ev.Item.EncryptedContent != nil {
-					sig = *ev.Item.EncryptedContent
+					wire = *ev.Item.EncryptedContent
 				}
-				reasoningSigs = append(reasoningSigs, sig)
+				bare, marked := claudeEchoReasoningSignature(wire)
+				if !marked {
+					t.Fatalf("reasoning item must mark the Claude signature on the wire, got %q", wire)
+				}
+				reasoningWireSigs = append(reasoningWireSigs, wire)
+				reasoningSigs = append(reasoningSigs, bare)
 			case "function_call":
 				toolDones++
 			}
@@ -193,9 +200,15 @@ func TestResponseInboundInterleavedReasoningToolNeverOrphansItems(t *testing.T) 
 	if toolDones != 2 {
 		t.Fatalf("expected 2 finalized function_call items, got %d", toolDones)
 	}
-	// Each reasoning item round-trips its OWN signature — not a shared/leaked one.
+	// Each reasoning item round-trips its OWN signature — not a shared/leaked one —
+	// and each wire value carries exactly one marker around it.
 	if len(reasoningSigs) != 2 || reasoningSigs[0] != "sig-alpha" || reasoningSigs[1] != "sig-beta" {
-		t.Fatalf("reasoning items must each carry their own encrypted_content, got %#v", reasoningSigs)
+		t.Fatalf("reasoning items must each carry their own encrypted_content, decoded %#v wire %#v", reasoningSigs, reasoningWireSigs)
+	}
+	for index, wire := range reasoningWireSigs {
+		if wire == reasoningSigs[index] {
+			t.Fatalf("wire signature %q must be marked, not bare", wire)
+		}
 	}
 }
 
@@ -613,8 +626,18 @@ func TestResponseInboundLateSignatureDoesNotLeakToNextReasoning(t *testing.T) {
 	for _, ev := range events {
 		if ev.Type == "response.output_item.done" && ev.Item != nil && ev.Item.Type == "reasoning" {
 			reasoningDones++
-			if ev.Item.EncryptedContent != nil && *ev.Item.EncryptedContent == "sig-for-block-one" {
-				t.Fatalf("reasoning item leaked a signature that arrived after its run closed: %q", *ev.Item.EncryptedContent)
+			if ev.Item.EncryptedContent == nil {
+				continue
+			}
+			// Decode the echo marker first: the wire value is marked, so comparing
+			// raw bytes with the bare signature would make this guard vacuous.
+			wire := *ev.Item.EncryptedContent
+			bare, marked := claudeEchoReasoningSignature(wire)
+			if !marked {
+				bare = wire
+			}
+			if bare == "sig-for-block-one" {
+				t.Fatalf("reasoning item leaked a signature that arrived after its run closed: %q", wire)
 			}
 		}
 	}

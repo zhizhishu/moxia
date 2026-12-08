@@ -1,6 +1,6 @@
 'use client';
 
-import { useStatsDaily, useStatsHourly, type StatsMetricsFormatted } from '@/api/endpoints/stats';
+import type { StatsMetricsFormatted } from '@/api/endpoints/stats';
 import { ChartContainer, ChartTooltip, ChartTooltipContent } from '@/components/ui/chart';
 import { useMemo } from 'react';
 import { Area, AreaChart, CartesianGrid, XAxis, YAxis } from 'recharts';
@@ -10,6 +10,7 @@ import dayjs from 'dayjs';
 import { AnimatedNumber } from '@/components/common/AnimatedNumber';
 import { Tabs, TabsList, TabsTrigger } from '@/components/animate-ui/components/animate/tabs';
 import { useHomeViewStore, type ChartMetricType, type ChartPeriod } from '@/components/modules/home/store';
+import { useHomeStatsDaily, useHomeStatsHourly } from './use-home-stats';
 
 const PERIODS: readonly ChartPeriod[] = ['1', '7', '30'];
 
@@ -35,8 +36,8 @@ function getAggregateCacheRate(stats: StatsMetricsFormatted[]) {
 }
 
 export function StatsChart() {
-    const { data: statsDaily } = useStatsDaily();
-    const { data: statsHourly } = useStatsHourly();
+    const { data: statsDaily } = useHomeStatsDaily();
+    const { data: statsHourly } = useHomeStatsHourly();
     const t = useTranslations('home.chart');
 
     const chartMetricType = useHomeViewStore((state) => state.chartMetricType);

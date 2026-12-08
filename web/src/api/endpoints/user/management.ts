@@ -1,6 +1,19 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { apiClient } from '../../client';
+import { getViewerScope, useAuthStore } from './auth-store';
 import type { User, UserRole, UserStatus } from './types';
+
+/**
+ * 只刷新当前会话的 users 缓存。queryKey 前缀保持原样（['users'] / ['users','list']），
+ * 既有调用点和 dashboard 的宽失效仍然命中；predicate 再把其它会话的缓存排除在外。
+ */
+function invalidateViewerQueries(queryClient: QueryClient, queryKey: readonly unknown[]) {
+    const viewer = getViewerScope();
+    void queryClient.invalidateQueries({
+        queryKey,
+        predicate: (query) => query.queryKey.includes(viewer),
+    });
+}
 
 export type CreateUserRequest = {
     username: string;
@@ -22,8 +35,9 @@ export type CreateUserRequest = {
 export type UpdateUserRequest = Omit<User, 'created_at' | 'updated_at'>;
 
 export function useUserList(options?: { enabled?: boolean }) {
+    const viewer = useAuthStore((state) => state.sessionId);
     return useQuery({
-        queryKey: ['users', 'list'],
+        queryKey: ['users', 'list', viewer],
         queryFn: () => apiClient.get<User[]>('/api/v1/user/list'),
         refetchInterval: 30000,
         enabled: options?.enabled ?? true,
@@ -35,7 +49,7 @@ export function useCreateUser() {
     return useMutation({
         mutationFn: (data: CreateUserRequest) => apiClient.post<User>('/api/v1/user/create', data),
         onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: ['users'] });
+            invalidateViewerQueries(queryClient, ['users']);
         },
     });
 }
@@ -45,7 +59,7 @@ export function useUpdateUser() {
     return useMutation({
         mutationFn: (data: UpdateUserRequest) => apiClient.post<User>('/api/v1/user/update', data),
         onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: ['users', 'list'] });
+            invalidateViewerQueries(queryClient, ['users', 'list']);
         },
     });
 }
@@ -61,7 +75,7 @@ export function useDeleteUser() {
     return useMutation({
         mutationFn: (id: number) => apiClient.delete<null>(`/api/v1/user/delete/${id}`),
         onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: ['users'] });
+            invalidateViewerQueries(queryClient, ['users']);
         },
     });
 }
@@ -92,7 +106,7 @@ export function usePatchUser() {
     return useMutation({
         mutationFn: (data: PatchUserRequest) => apiClient.post<User>('/api/v1/user/update', data),
         onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: ['users'] });
+            invalidateViewerQueries(queryClient, ['users']);
         },
     });
 }
@@ -118,14 +132,15 @@ export function useAdjustUserBalance() {
         mutationFn: (data: { id: number; mode: UserBalanceMode; amount: number; reason?: string }) =>
             apiClient.post<{ user: User; log: UserBalanceLog }>('/api/v1/user/balance', data),
         onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: ['users'] });
+            invalidateViewerQueries(queryClient, ['users']);
         },
     });
 }
 
 export function useUserBalanceLog(id: number | undefined, limit = 10) {
+    const viewer = useAuthStore((state) => state.sessionId);
     return useQuery({
-        queryKey: ['users', 'balance-log', id, limit],
+        queryKey: ['users', 'balance-log', viewer, id, limit],
         queryFn: () => apiClient.get<UserBalanceLog[]>(`/api/v1/user/balance-log?id=${id}&limit=${limit}`),
         enabled: !!id,
     });
@@ -148,8 +163,9 @@ export interface UserUsage {
 }
 
 export function useUserUsage(id: number | undefined, range: UserUsageRange) {
+    const viewer = useAuthStore((state) => state.sessionId);
     return useQuery({
-        queryKey: ['users', 'usage', id, range],
+        queryKey: ['users', 'usage', viewer, id, range],
         queryFn: () => apiClient.get<UserUsage>(`/api/v1/user/usage?id=${id}&range=${range}`),
         enabled: !!id,
     });
@@ -174,7 +190,7 @@ export function useBatchUsers() {
             default_access_plan_id?: number;
         }) => apiClient.post<UserBatchResult>('/api/v1/user/batch', data),
         onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: ['users'] });
+            invalidateViewerQueries(queryClient, ['users']);
         },
     });
 }

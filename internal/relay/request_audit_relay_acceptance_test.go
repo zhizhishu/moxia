@@ -26,6 +26,56 @@ const (
 	auditRelayAnswer         = "business-fixture-answer"
 )
 
+// auditRelayDecisionsRequest is the outbound /v1/decisions shape this acceptance
+// test pins: the questions stay raw so the exact keys on the wire can be checked.
+type auditRelayDecisionsRequest struct {
+	Model     string            `json:"model"`
+	Questions []json.RawMessage `json:"questions"`
+}
+
+// auditRelayDecisionReply is the real OpenAI /v1/decisions answer shape: the
+// answer is matched by questions[].name (not the retired id) and usage is present.
+func auditRelayDecisionReply(ruleID string, probability float64) string {
+	return fmt.Sprintf(`{"model":%q,"answers":[{"type":"predicate","name":%q,"probability":%g}],"usage":{"input_tokens":155,"input_tokens_details":{"cached_tokens":0,"cache_write_tokens":0},"output_tokens":0,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":155}}`, auditRelayDecisionsModel, ruleID, probability)
+}
+
+// auditRelayQuestionFault pins the outbound question to OpenAI's real contract:
+// name carries the rule id the answers come back on, type selects the predicate
+// route, instructions carry the rule text, and the retired id/text keys are gone.
+func auditRelayQuestionFault(question json.RawMessage, ruleID, instructions string) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(question, &fields); err != nil {
+		return fmt.Errorf("%s is not a JSON object: %v", question, err)
+	}
+	for _, retired := range []string{"id", "text"} {
+		if _, present := fields[retired]; present {
+			return fmt.Errorf("%s carries the retired %q key", question, retired)
+		}
+	}
+	values := make(map[string]string, 3)
+	for _, key := range []string{"name", "type", "instructions"} {
+		raw, present := fields[key]
+		if !present {
+			return fmt.Errorf("%s misses the %q key", question, key)
+		}
+		var value string
+		if err := json.Unmarshal(raw, &value); err != nil {
+			return fmt.Errorf("%s has a non-string %q key", question, key)
+		}
+		values[key] = value
+	}
+	if values["name"] != ruleID {
+		return fmt.Errorf("%s name = %q, want the rule id %q", question, values["name"], ruleID)
+	}
+	if values["type"] != "predicate" {
+		return fmt.Errorf("%s type = %q, want predicate", question, values["type"])
+	}
+	if values["instructions"] != instructions {
+		return fmt.Errorf("%s instructions = %q, want %q", question, values["instructions"], instructions)
+	}
+	return nil
+}
+
 var auditRelayFixtureSequence atomic.Uint64
 
 type auditRelayFixture struct {
@@ -44,6 +94,7 @@ func newAuditRelayFixture(t *testing.T, moderationReply func(http.ResponseWriter
 
 	// Give each fixture a fresh decision fingerprint, including repeated -count runs.
 	ruleID := fmt.Sprintf("fixture-rule-%d", auditRelayFixtureSequence.Add(1))
+	const ruleInstructions = "Evaluate the fixture request."
 	moderation, moderationHits := newFirstTokenUpstream(t, func(w http.ResponseWriter, r *http.Request, _ int32) {
 		var body struct {
 			Model string          `json:"model"`
@@ -59,20 +110,17 @@ func newAuditRelayFixture(t *testing.T, moderationReply func(http.ResponseWriter
 		moderationReply(w, r)
 	})
 	decisions, decisionsHits := newFirstTokenUpstream(t, func(w http.ResponseWriter, r *http.Request, _ int32) {
-		var body struct {
-			Model     string `json:"model"`
-			Questions []struct {
-				ID string `json:"id"`
-			} `json:"questions"`
-		}
+		var body auditRelayDecisionsRequest
 		if !readAuditRelayRequest(t, w, r, "/v1/decisions", auditRelayDecisionsModel, &body) {
 			return
 		}
-		if body.Model != auditRelayDecisionsModel || len(body.Questions) != 1 || body.Questions[0].ID != ruleID {
-			t.Errorf("unexpected decisions model or question IDs: %+v", body)
+		if body.Model != auditRelayDecisionsModel || len(body.Questions) != 1 {
+			t.Errorf("decisions request model = %q with %d questions, want %q and 1", body.Model, len(body.Questions), auditRelayDecisionsModel)
+		} else if err := auditRelayQuestionFault(body.Questions[0], ruleID, ruleInstructions); err != nil {
+			t.Errorf("decisions question: %v", err)
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = fmt.Fprintf(w, `{"answers":[{"id":%q,"probability":%g}]}`, ruleID, decisionScore)
+		_, _ = io.WriteString(w, auditRelayDecisionReply(ruleID, decisionScore))
 	})
 	f.openaiHits, f.decisionsHits = moderationHits, decisionsHits
 	openaiChannel := addAuditRelayChannel(t, moderation.URL, auditRelayOpenAIModel, 1)
@@ -86,7 +134,7 @@ func newAuditRelayFixture(t *testing.T, moderationReply func(http.ResponseWriter
 		},
 		Rules: []requestaudit.Rule{{
 			ID: ruleID, Enabled: true, Action: requestaudit.ActionBlock, Threshold: 0.8,
-			Instructions: "Evaluate the fixture request.", Literals: []string{"fixture-local-marker"},
+			Instructions: ruleInstructions, Literals: []string{"fixture-local-marker"},
 		}},
 	}
 	return f

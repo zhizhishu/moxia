@@ -160,7 +160,7 @@ export function useLogPageState() {
 
     // 全量严重程度计数（成功/警告/错误 + 总数）。与列表查询共享过滤参数，不含
     // page/page_size/severity，所以徽章数字与分页页数都是"全量"、不受当前页限制。
-    const { data: severityCounts, isError: countsError, refetch: refreshCounts } = useLogSeverityCounts({
+    const { data: severityCounts, isError: countsError, isPending: countsPending, refetch: refreshCounts } = useLogSeverityCounts({
         userID: selectedUserID,
         apiKeyID: effectiveSelectedAPIKeyID,
         endpoint: selectedEndpoint || undefined,
@@ -224,6 +224,13 @@ export function useLogPageState() {
         livePollFallbackMs: autoRefreshPollMs ?? undefined,
         onLiveInserted: handleLiveInserted,
     });
+
+    // 分页判据：总数可用时用精确总页数；总数请求失败或还没回来时不假装有 0 条，
+    // 退回「本页是否满页」：上一页看 currentPage>1，下一页只在当前页正好满 pageSize 时开。
+    const pageHasFullRows = logs.length === LOG_PAGE_SIZE;
+    const canGoPrevPage = currentPage > 1;
+    const canGoNextPage = totalPages !== undefined ? currentPage < totalPages : pageHasFullRows;
+    const hasPagination = currentPage > 1 || (totalPages !== undefined ? totalPages > 1 : logs.length > 0);
 
     // 点击行时用它拿快照：回调必须保持稳定引用（行卡片按引用比 memo），所以不把 logs 塞进 deps。
     const logsRef = useRef<RelayLog[]>(logs);
@@ -376,5 +383,5 @@ export function useLogPageState() {
         return parts.length > 0 ? parts.join(' · ') : undefined;
     }, [availableModelOptions, modelFacets.hasMore, modelFacets.isError, modelFacets.isFetching, modelFacets.source, modelPickerOpen, t]);
 
-    return { t, isAdmin, todayLabel, defaultRange, listScrollerRef, detailSnapshot, setDetailSnapshot, detailDialogOpen, setDetailDialogOpen, listShellRef, autoRefresh, autoRefreshFlushMs, autoRefreshPollMs, freshLogIDs, setFreshLogIDs, handleLiveInserted, logPanel, setLogPanel, entryPreset, selectedUserID, setSelectedUserID, selectedAPIKeyID, setSelectedAPIKeyID, selectedEndpoint, setSelectedEndpoint, selectedProvider, setSelectedProvider, selectedModel, setSelectedModel, startDate, setStartDate, endDate, setEndDate, severityFilter, setSeverityFilter, mismatchFilter, setMismatchFilter, searchKeyword, setSearchKeyword, mobileFiltersOpen, setMobileFiltersOpen, debouncedSearch, deferredSearch, isLiveMode, currentPage, setCurrentPage, pageJumpInput, setPageJumpInput, sensitiveVisible, setSensitiveVisible, users, apiKeys, exportLogs, exportBytes, setExportBytes, exportAbortRef, requestStates, requestStateConnected, settings, setSetting, persistenceOff, handleEnablePersistence, apiKeysForSelectedUser, selectedAPIKey, effectiveSelectedAPIKeyID, startTime, endTime, mismatchParam, severityCounts, countsError, refreshCounts, LOG_PAGE_SIZE, activeTotal, totalPages, logs, hasMore, isLoading, isLoadingMore, isRefreshing, isFetching, isQueryError, isConnected, streamError, loadMore, pendingLogCount, pendingOverflow, isLiveFrozen, isResumingLive, freezeLiveInsert, resumeLiveInsert, logsRef, availableModelOptions, modelPickerOpen, setModelPickerOpen, modelSearchQuery, setModelSearchQuery, modelFacetsLoading, modelFacetsFooterHint };
+    return { t, isAdmin, todayLabel, defaultRange, listScrollerRef, detailSnapshot, setDetailSnapshot, detailDialogOpen, setDetailDialogOpen, listShellRef, autoRefresh, autoRefreshFlushMs, autoRefreshPollMs, freshLogIDs, setFreshLogIDs, handleLiveInserted, logPanel, setLogPanel, entryPreset, selectedUserID, setSelectedUserID, selectedAPIKeyID, setSelectedAPIKeyID, selectedEndpoint, setSelectedEndpoint, selectedProvider, setSelectedProvider, selectedModel, setSelectedModel, startDate, setStartDate, endDate, setEndDate, severityFilter, setSeverityFilter, mismatchFilter, setMismatchFilter, searchKeyword, setSearchKeyword, mobileFiltersOpen, setMobileFiltersOpen, debouncedSearch, deferredSearch, isLiveMode, currentPage, setCurrentPage, pageJumpInput, setPageJumpInput, sensitiveVisible, setSensitiveVisible, users, apiKeys, exportLogs, exportBytes, setExportBytes, exportAbortRef, requestStates, requestStateConnected, settings, setSetting, persistenceOff, handleEnablePersistence, apiKeysForSelectedUser, selectedAPIKey, effectiveSelectedAPIKeyID, startTime, endTime, mismatchParam, severityCounts, countsError, countsPending, refreshCounts, LOG_PAGE_SIZE, activeTotal, totalPages, canGoPrevPage, canGoNextPage, hasPagination, logs, hasMore, isLoading, isLoadingMore, isRefreshing, isFetching, isQueryError, isConnected, streamError, loadMore, pendingLogCount, pendingOverflow, isLiveFrozen, isResumingLive, freezeLiveInsert, resumeLiveInsert, logsRef, availableModelOptions, modelPickerOpen, setModelPickerOpen, modelSearchQuery, setModelSearchQuery, modelFacetsLoading, modelFacetsFooterHint };
 }

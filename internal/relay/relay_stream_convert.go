@@ -309,7 +309,9 @@ readLoop:
 			if internalStreamHasFinish(internalStream) {
 				upstreamFinishSeen = true
 			}
-			if internalStream != nil && internalStream.Object != "[DONE]" && internalStreamHasMeaningfulResponse(internalStream) {
+			// Signature-only thinking (display:"omitted") is real content even though it
+			// has no visible text; count it before treating the stream as empty.
+			if internalStream != nil && internalStream.Object != "[DONE]" && internalStreamHasMeaningfulResponseOrSignature(internalStream) {
 				if !seenMeaningfulChunk {
 					seenMeaningfulChunk = true
 					if ra.metrics != nil && ra.metrics.FirstTokenTime.IsZero() {

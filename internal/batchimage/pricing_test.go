@@ -166,7 +166,11 @@ func TestSubmitFreezesScaledUnitPriceAndHold(t *testing.T) {
 		OwnerTokenID: fixture.key.ID,
 		Model:        batchPricingTestModel,
 		AccessPlan:   fixture.plan,
-		Items:        []SubmitItem{{CustomID: "a", Prompt: "pricing fixture prompt", OutputCount: 2}},
+		// 单位契约：一条子项一张图（多图在受理时就被拒），所以这里用**两条**凑出两单位。
+		Items: []SubmitItem{
+			{CustomID: "a", Prompt: "pricing fixture prompt", OutputCount: 1},
+			{CustomID: "b", Prompt: "pricing fixture prompt two", OutputCount: 1},
+		},
 	})
 	if err != nil {
 		t.Fatalf("submit: %v", err)
@@ -175,7 +179,7 @@ func TestSubmitFreezesScaledUnitPriceAndHold(t *testing.T) {
 		t.Fatalf("frozen unit price = %v, want 1.0 (0.5 × 2)", job.UnitPriceSnapshot)
 	}
 	if math.Abs(job.HoldAmount-2.0) > 1e-12 {
-		t.Fatalf("hold = %v, want 2.0 (1.0 × 2 images)", job.HoldAmount)
+		t.Fatalf("hold = %v, want 2.0 (1.0 × 2 items)", job.HoldAmount)
 	}
 	if balance := userBalance(t, ctx, fixture.ownerID); math.Abs(balance-98) > 1e-12 {
 		t.Fatalf("balance = %v, want 98 (100 - 2.0 hold)", balance)

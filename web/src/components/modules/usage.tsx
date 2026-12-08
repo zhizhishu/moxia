@@ -2,7 +2,7 @@
 
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { useTranslations } from 'next-intl';
-import { ArrowLeftRight, ChevronDown, ChevronRight, Download, RefreshCw, SlidersHorizontal } from 'lucide-react';
+import { ChevronDown, ChevronRight, Download, RefreshCw, SlidersHorizontal } from 'lucide-react';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { PageWrapper } from '@/components/common/PageWrapper';
 import { Button } from '@/components/ui/button';
@@ -12,7 +12,9 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { useAuthStore, useUserList } from '@/api/endpoints/user';
 import { downloadUsageReport, useUsageReport, useUsageReportKeys, type UsageReport, type UsageReportQuery } from '@/api/endpoints/usage-report';
 import { cacheRateBase, fromLog, type LogUsage } from '@/components/modules/dashboard/model';
+import { formatMoneyAxis } from './dashboard/format';
 import { CostBar, OTHERS_COLOR, Panel, Segmented, SLICE_COLORS } from '@/components/modules/dashboard/parts';
+import { UsageMobileCards, type UsageMobileCellValues, type UsageMobileRow } from './usage-mobile-cards';
 
 const card = 'min-w-0 rounded-3xl border border-border bg-card text-card-foreground shadow-sm';
 const numberFormat = new Intl.NumberFormat('en', { maximumFractionDigits: 2 });
@@ -67,15 +69,34 @@ function Filter({ label, value, options, onChange, className = '' }: { label: st
     </Select>;
 }
 
-function UsageCells({ usage, total, compact }: { usage?: LogUsage | null; total: unknown; compact?: boolean }) {
+/** 桌面表格的一行与手机卡片共用同一份格子值；share 的合法性判定只在这里写一次。 */
+function usageCellValues(usage: LogUsage | null | undefined, total: unknown): UsageMobileCellValues {
     // 行数据可能缺 usage：整列显示 “—”，不要因为一行脏数据把表格抛崩。
     const u = usage ?? ({} as LogUsage);
     // 占比需要分母和分子都是真数字：任何一边不合法就是 “—”，不能写成 0.0%。
     const share = finite(total) && total > 0 && finite(u.total_cost) ? u.total_cost / total : null;
+    return {
+        requests: requestCount(u.request_success, u.request_failed),
+        input: number(u.input_token),
+        output: number(u.output_token),
+        cacheHit: number(u.cache_hit_token),
+        cacheWrite: number(u.cache_write_token),
+        hitRate: usageCacheRate(u),
+        cost: money(u.total_cost),
+        share,
+    };
+}
+
+function shareText(share: number | null): string {
+    return share === null ? '—' : `${(share * 100).toFixed(1)}%`;
+}
+
+function UsageCells({ usage, total, compact }: { usage?: LogUsage | null; total: unknown; compact?: boolean }) {
+    const values = usageCellValues(usage, total);
     const cell = `text-right tabular-nums${compact ? ' py-1' : ''}`;
     return <>
-        {[requestCount(u.request_success, u.request_failed), number(u.input_token), number(u.output_token), number(u.cache_hit_token), number(u.cache_write_token), usageCacheRate(u), money(u.total_cost)].map((value, i) => <TableCell key={i} className={cell}>{value}</TableCell>)}
-        <TableCell className={`w-24 ${cell}`}>{share === null ? '—' : `${(share * 100).toFixed(1)}%`}<CostBar ratio={share ?? 0} /></TableCell>
+        {[values.requests, values.input, values.output, values.cacheHit, values.cacheWrite, values.hitRate, values.cost].map((value, i) => <TableCell key={i} className={cell}>{value}</TableCell>)}
+        <TableCell className={`w-24 ${cell}`}>{shareText(values.share)}<CostBar ratio={values.share ?? 0} /></TableCell>
     </>;
 }
 
@@ -127,28 +148,52 @@ function UsagePage({ admin }: { admin: boolean }) {
     };
     const truncated = data && data.oldest_log_time > 0 && data.oldest_log_date && data.start < data.oldest_log_date;
     const headers = ['name', 'requests', 'input', 'output', 'cacheHit', 'cacheWrite', 'hitRate', 'cost', 'costShare'];
+    // 桌面行与手机卡片共用同一份行视图：展开默认值、未知分组名、子模型过滤只算一次。
+    const rowViews = rows.map((row, index) => {
+        const models = Array.isArray(row.models) ? row.models.filter((item) => item !== null && typeof item === 'object') : [];
+        const expandable = data?.group !== 'model' && models.length > 0;
+        const open = expandable && (expanded[row.id] ?? (rows.length <= 2 && index === 0));
+        // name 可能是 null / 数字 / 手改字符串：不是非空字符串就不拿它去 trim 或渲染。
+        const name = typeof row.name !== 'string' || !row.name.trim() || ((data?.group === 'user' || data?.group === 'apikey') && row.id === '0') ? t('unknownGroup') : row.name;
+        return {
+            row, expandable, open, name,
+            models: models.map((model) => ({ id: model.id, name: textOf(model.name), usage: model.usage })),
+        };
+    });
+    const mobileRows: UsageMobileRow[] = rowViews.map(({ row, expandable, open, name, models }) => ({
+        id: row.id,
+        name,
+        expandable,
+        open,
+        cells: usageCellValues(row.usage, summary?.total_cost),
+        models: models.map((model) => ({ id: model.id, name: model.name, cells: usageCellValues(model.usage, summary?.total_cost) })),
+    }));
+    const mobileLabels = {
+        requests: t('requests'), input: t('input'), output: t('output'), cacheHit: t('cacheHit'),
+        cacheWrite: t('cacheWrite'), hitRate: t('hitRate'), cost: t('cost'), costShare: t('costShare'),
+    };
+    const toggleRow = (id: string, open: boolean) => setExpanded((curr) => ({ ...curr, [id]: !open }));
     return <PageWrapper className="h-full min-h-0 overflow-y-auto overscroll-contain space-y-3 pb-[calc(var(--mobile-nav-height)+1rem)] md:space-y-4 md:pb-4 rounded-t-3xl">
         <div className="flex min-w-0 items-center justify-between gap-2 px-1 text-xs text-muted-foreground sm:text-sm">
-            <Button size="sm" variant="ghost" data-compact="true" className="ml-auto shrink-0 max-sm:min-h-0 max-sm:min-w-0" disabled={incomplete || updating || report.isFetching} onClick={() => void report.refetch()}>
+            <Button size="sm" variant="ghost" className="ml-auto shrink-0" disabled={incomplete || updating || report.isFetching} onClick={() => void report.refetch()}>
                 <RefreshCw className={`size-4 ${report.isFetching ? 'motion-safe:animate-spin' : ''}`} />{t('refresh')}
             </Button>
         </div>
         {/* 手机：时间 / 维度各占满 4 格、单行横向滚动不折行；次级筛选默认收起，md+ 始终展开。 */}
         <div className={`${card} grid grid-cols-4 items-center gap-2 p-2 md:grid-cols-8 md:p-3 lg:grid-cols-12`}>
-            <Segmented size="sm" className="col-span-4 max-w-full justify-self-start overflow-x-auto md:col-span-4 lg:col-span-3" ariaLabel={t('period')} value={query.range} onChange={range => patch({ range })} options={(['today', '7d', '30d', 'custom'] as const).map(value => ({ value, label: t(value) }))} />
+            <Segmented size="sm" className="col-span-4 max-w-full scroll-px-1 justify-self-start overflow-x-auto md:col-span-4 lg:col-span-3" ariaLabel={t('period')} value={query.range} onChange={range => patch({ range })} options={(['today', '7d', '30d', 'custom'] as const).map(value => ({ value, label: t(value) }))} />
             {query.range === 'custom' && <>
-                <Input type="date" className="col-span-2 min-w-0 rounded-xl md:col-span-2 lg:col-span-2" aria-label={t('from')} value={query.start ?? ''} max={query.end || undefined} onChange={e => patch({ start: e.target.value })} />
-                <Input type="date" className="col-span-2 min-w-0 rounded-xl md:col-span-2 lg:col-span-2" aria-label={t('to')} value={query.end ?? ''} min={query.start || undefined} onChange={e => patch({ end: e.target.value })} />
+                <Input type="date" className="col-span-2 min-w-0 rounded-xl max-md:min-h-11 md:col-span-2 lg:col-span-2" aria-label={t('from')} value={query.start ?? ''} max={query.end || undefined} onChange={e => patch({ start: e.target.value })} />
+                <Input type="date" className="col-span-2 min-w-0 rounded-xl max-md:min-h-11 md:col-span-2 lg:col-span-2" aria-label={t('to')} value={query.end ?? ''} min={query.start || undefined} onChange={e => patch({ end: e.target.value })} />
             </>}
-            <Segmented size="sm" className="col-span-4 max-w-full justify-self-start overflow-x-auto md:col-span-4 lg:col-span-3" ariaLabel={t('groupBy')} value={query.group} onChange={group => patch({ group })} options={(['model', 'user', 'apikey', 'day'] as const).map(value => ({ value, label: t(value === 'apikey' ? 'key' : value) }))} />
+            <Segmented size="sm" className="col-span-4 max-w-full scroll-px-1 justify-self-start overflow-x-auto md:col-span-4 lg:col-span-3" ariaLabel={t('groupBy')} value={query.group} onChange={group => patch({ group })} options={(['model', 'user', 'apikey', 'day'] as const).map(value => ({ value, label: t(value === 'apikey' ? 'key' : value) }))} />
             {/* 手机折叠头：图标 + 现有文案（不新增 locale），md+ 隐掉，桌面筛选项始终全部展开。 */}
             <button
                 type="button"
-                data-compact="true"
                 aria-expanded={moreOpen}
                 aria-controls="usage-more-filters"
                 onClick={() => setMoreOpen((v) => !v)}
-                className="col-span-4 inline-flex min-h-8 items-center justify-center gap-1 rounded-xl border border-border bg-muted/40 px-2 text-xs text-muted-foreground md:hidden"
+                className="col-span-4 inline-flex min-h-11 items-center justify-center gap-1 rounded-xl border border-border bg-muted/40 px-2 text-xs text-muted-foreground md:hidden"
             >
                 <SlidersHorizontal className="size-3.5" />{t('modelFilter')}
                 <ChevronDown className={`size-3.5 transition-transform ${moreOpen ? 'rotate-180' : ''}`} />
@@ -161,7 +206,7 @@ function UsagePage({ admin }: { admin: boolean }) {
             </div>
         </div>
         {(report.isError || exportError) && <div role="alert" className="flex items-center justify-between gap-2 rounded-2xl border border-destructive/40 p-3 text-sm text-destructive sm:p-4">
-            {t(exportError ? 'exportError' : 'loadError')}<Button variant="outline" size="sm" data-compact="true" className="max-sm:min-h-0 max-sm:min-w-0" disabled={exportError && !canExport} onClick={exportError ? exportCSV : () => void report.refetch()}>{t('retry')}</Button>
+            {t(exportError ? 'exportError' : 'loadError')}<Button variant="outline" size="sm" className="shrink-0" disabled={exportError && !canExport} onClick={exportError ? exportCSV : () => void report.refetch()}>{t('retry')}</Button>
         </div>}
         {incomplete && <p className="px-1 text-xs text-muted-foreground sm:text-sm">{t('chooseDates')}</p>}
         {report.isLoading && !data && <div role="status" className="space-y-3"><span className="sr-only">{t('loading')}</span>
@@ -179,28 +224,24 @@ function UsagePage({ admin }: { admin: boolean }) {
             <Panel title={t('dailyCost')} right={<span className="min-w-0 truncate text-right text-xs text-muted-foreground" title={`${data.start} — ${data.end} · USD`}>{data.start} — {data.end} · USD</span>}>
                 <div className="h-44"><ResponsiveContainer width="100%" height="100%"><BarChart data={chart} maxBarSize={22}>
                     <CartesianGrid vertical={false} stroke="var(--border)" /><XAxis dataKey="date" axisLine={false} tickLine={false} tick={{ fontSize: 11 }} />
-                    <YAxis axisLine={false} tickLine={false} tick={{ fontSize: 11 }} tickFormatter={v => money(v)} /><Tooltip formatter={v => money(v)} />
+                    <YAxis axisLine={false} tickLine={false} tick={{ fontSize: 11 }} tickFormatter={v => formatMoneyAxis(v)} /><Tooltip formatter={v => money(v)} />
                     {series.map(s => <Bar key={s.key} dataKey={s.key} name={s.model ?? t('others')} stackId="cost" fill={s.color} isAnimationActive={false} />)}
                 </BarChart></ResponsiveContainer></div>
                 <div className="mt-2 flex flex-wrap justify-center gap-x-5 gap-y-1 text-xs text-muted-foreground">{series.map(s => <span key={s.key}><span style={{ color: s.color }}>●</span> {s.model ?? t('others')}</span>)}</div>
             </Panel>
             <section className={`${card} overflow-hidden`}>
-                <div className="relative">
-                    {/* 手机上 9 列可横向滑动：表头上方给左右箭头提示（桌面 sm+ 原样）。 */}
-                    <div aria-hidden="true" className="flex justify-end border-b border-border/50 px-3 py-1 text-muted-foreground/70 sm:hidden"><ArrowLeftRight className="size-4" /></div>
-                    <Table className="min-w-[44rem] sm:min-w-full"><TableHeader><TableRow>{headers.map(h => <TableHead key={h} className={h === 'name' ? 'text-left' : 'text-right'}>{t(h)}</TableHead>)}</TableRow></TableHeader><TableBody>{rows.map((row, index) => {
-                        const models = Array.isArray(row.models) ? row.models.filter((item) => item !== null && typeof item === 'object') : [];
-                        const expandable = data.group !== 'model' && models.length > 0;
-                        const open = expandable && (expanded[row.id] ?? (rows.length <= 2 && index === 0));
-                        // name 可能是 null / 数字 / 手改字符串：不是非空字符串就不拿它去 trim 或渲染。
-                        const name = typeof row.name !== 'string' || !row.name.trim() || ((data.group === 'user' || data.group === 'apikey') && row.id === '0') ? t('unknownGroup') : row.name;
-                        return <Fragment key={row.id}><TableRow><TableCell>{expandable ? <button type="button" data-compact="true" disabled={updating} aria-expanded={open} className="flex items-center gap-2 font-medium" onClick={() => setExpanded(curr => ({ ...curr, [row.id]: !open }))}>{open ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}{name}</button> : <span className="font-medium">{name}</span>}</TableCell>
+                {/* <md：一行一张卡，八个指标 + 占比条，展开子模型与桌面同一套状态。 */}
+                <UsageMobileCards rows={mobileRows} labels={mobileLabels} emptyText={t('emptyUsage')} onToggle={toggleRow} disabled={updating} />
+                {/* md+：保留完整九列桌面表（名称 + 8 个指标）；手机上不再渲染这张表。 */}
+                <div className="hidden md:block" data-usage-table="true">
+                    <Table className="min-w-full"><TableHeader><TableRow>{headers.map(h => <TableHead key={h} className={h === 'name' ? 'text-left' : 'text-right'}>{t(h)}</TableHead>)}</TableRow></TableHeader><TableBody>{rowViews.map(({ row, expandable, open, name, models }) => (
+                        <Fragment key={row.id}><TableRow><TableCell>{expandable ? <button type="button" data-compact="true" disabled={updating} aria-expanded={open} className="flex items-center gap-2 font-medium" onClick={() => toggleRow(row.id, open)}>{open ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}{name}</button> : <span className="font-medium">{name}</span>}</TableCell>
                             <UsageCells usage={row.usage} total={summary?.total_cost} /></TableRow>
-                            {open && models.map(m => <TableRow key={m.id} className="bg-muted/30 text-xs text-muted-foreground"><TableCell className="py-1 pl-8">↳ {textOf(m.name)}</TableCell><UsageCells usage={m.usage} total={summary?.total_cost} compact /></TableRow>)}
-                        </Fragment>;
-                    })}</TableBody></Table>
+                            {open && models.map(m => <TableRow key={m.id} className="bg-muted/30 text-xs text-muted-foreground"><TableCell className="py-1 pl-8">↳ {m.name}</TableCell><UsageCells usage={m.usage} total={summary?.total_cost} compact /></TableRow>)}
+                        </Fragment>
+                    ))}</TableBody></Table>
+                    {rows.length === 0 && <p className="p-10 text-center text-sm text-muted-foreground">{t('emptyUsage')}</p>}
                 </div>
-                {rows.length === 0 && <p className="p-10 text-center text-sm text-muted-foreground">{t('emptyUsage')}</p>}
             </section>
         </div>}
         <p className="text-xs text-muted-foreground">{t('snapshot')}</p>

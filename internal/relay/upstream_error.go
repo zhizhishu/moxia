@@ -902,7 +902,7 @@ func isDeterministicClientRejection(err error) bool {
 		// short-circuit to the real 413 instead.
 		return true
 	}
-	return isContextWindowError(err) || isRequestInvalidUpstreamError(err)
+	return isContextWindowError(err) || (isRequestInvalidUpstreamError(err) && !isCandidateRotationUpstreamError(upstreamErrorOf(err)))
 }
 
 func upstreamErrorOf(err error) *upstreamError {

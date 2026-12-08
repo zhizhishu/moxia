@@ -81,7 +81,11 @@ type auditProbeSpec struct {
 }
 
 // decisionsAuditProbe 是 Decisions 端点（POST /v1/decisions）的探针形状。
-// 一个 predicate 题（"Is this a ping?"）足够证明端点活着且真的在出答案。
+// 一个 predicate 题足够证明端点活着且真的在出答案。
+//
+// 题目按官方契约是 {name,type,instructions}（与 relay/requestaudit 的
+// decisionsQuestion 同一形状）：带 questions[].id 的请求被上游以 400
+// unknown_parameter 拒，缺 instructions 被以 400 missing_required_parameter 拒。
 func decisionsAuditProbe() auditProbeSpec {
 	return auditProbeSpec{
 		endpointName:  decisionsTestEndpointName,
@@ -93,9 +97,9 @@ func decisionsAuditProbe() auditProbeSpec {
 				"input": "ping",
 				"questions": []any{
 					map[string]any{
-						"id":   "ping",
-						"type": "predicate",
-						"text": "Is this a ping?",
+						"name":         "ping",
+						"type":         "predicate",
+						"instructions": "Is this a ping?",
 					},
 				},
 			}

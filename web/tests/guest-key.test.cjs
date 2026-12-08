@@ -78,3 +78,22 @@ test('访客页签只给管理员：普通用户的 Key 页不渲染它', () => 
     assert.match(src, /isAdmin && section === 'guest' \? <GuestKeys \/>/);
     assert.match(src, /\{isAdmin && \(\s*<div className="px-1" data-key-sections>/);
 });
+
+test('访客 Key 详情：用量和 IP 都显式分 pending / error+retry / empty，API 失败不会无限转圈', () => {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'components', 'modules', 'key', 'guest', 'guest-detail.tsx'), 'utf8');
+    assert.match(src, /const \{ data, isLoading, isError, error, isFetching, refetch \} = useGuestKeyUsage\(apiKey\.id, range\)/);
+    assert.match(src, /const \{ data, isLoading, isError, error, isFetching, refetch \} = useGuestKeyAccess\(apiKey\.id\)/);
+    assert.match(src, /<LoadPending \/>/);
+    assert.match(src, /<LoadFailure error=\{error\} fallback=\{tg\('failed'\)\} onRetry=\{\(\) => void refetch\(\)\} retrying=\{isFetching\} \/>/);
+    assert.match(src, /if \(!data\.last\)/);
+    assert.doesNotMatch(src, /isLoading \|\| !data/);
+    assert.doesNotMatch(src, /<Loader2 /);
+    // 文件预算 / 编码 / 设计系统底线（新改动不新增债）。
+    const lines = src.replace(/\r\n/g, '\n').replace(/\n$/, '').split('\n').length;
+    assert.ok(lines <= 500, `guest-detail.tsx: ${lines} lines`);
+    assert.ok(!src.startsWith('\uFEFF'));
+    assert.doesNotMatch(src, /[\t ]+\r?$/m);
+    assert.doesNotMatch(src, /<select\b/);
+    assert.doesNotMatch(src, /(?<![\w-])(?:(?:[a-z0-9-]+:)*)(?:p|px|py|gap|space-y)-(?:2\.5|3\.5)(?![\w-])/);
+    assert.doesNotMatch(src, /(?<![\w-])(?:custom-shadow|border-card-border)(?![\w-])|(?<![\w-])z-\[\d+\]/);
+});

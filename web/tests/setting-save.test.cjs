@@ -288,6 +288,20 @@ const cbMocks = {
     // 熔断卡里的「主动探测」块要读当日用量；这里只验熔断/探测设置本身的保存行为，
     // 统计返回 undefined（界面显示破折号，不编 0）。
     '@/api/endpoints/channel': { useProbeStats: () => ({ data: undefined }) },
+    // 审查配置只用于卡片里的摘要行，这里给一个空配置即可。
+    '@/api/endpoints/request-audit': {
+        REQUEST_AUDIT_SETTING_KEY: 'request_audit',
+        parseRequestAuditConfig: () => ({
+            config: {
+                enabled: false, scope: 'off', channel_ids: [], channel_id: 0, model: '', threshold: 0.8,
+                rules: [], openai: null, text_retention_days: 30, row_retention_days: 180,
+            },
+            error: null,
+        }),
+        requestAuditSaveIssue: () => null,
+        serializeRequestAuditConfig: () => '{}',
+    },
+    '@/components/modules/navbar/nav-store': { useNavStore: (selector) => selector({ setActiveItem: () => {} }) },
     '@/components/animate-ui/components/animate/tooltip': widgets('Tooltip TooltipContent TooltipProvider TooltipTrigger'),
     'lucide-react': lucide,
 };

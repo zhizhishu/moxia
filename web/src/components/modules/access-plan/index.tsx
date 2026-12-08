@@ -1,15 +1,17 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { Loader2 } from 'lucide-react';
+import { Loader2, RefreshCw } from 'lucide-react';
 import { useAccessPlanList } from '@/api/endpoints/access-plan';
 import { useChannelList } from '@/api/endpoints/channel';
 import { useModelChannelList, useModelList } from '@/api/endpoints/model';
 import { useAuthStore } from '@/api/endpoints/user';
 import { PageWrapper } from '@/components/common/PageWrapper';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { cleanOneMillionModelName } from '@/lib/model-aliases';
+import { isPlanListReady } from './create-plan-guard';
 import { apiErrorMessage, planTitle, sortedPlans } from './helpers';
 import { accessPlanText } from './text';
 import type { ChannelModelMapping } from './types';
@@ -23,7 +25,18 @@ import { RouteTargetsEditor } from './components/route-targets-editor';
 export function AccessPlan() {
     const t = accessPlanText;
     const isAdmin = useAuthStore((state) => state.user?.role === 'admin');
-    const { data: plans = [], isLoading, error } = useAccessPlanList();
+    const {
+        data: planData,
+        isLoading,
+        isFetching,
+        error,
+        isSuccess,
+        refetch,
+    } = useAccessPlanList();
+    const plans = planData ?? [];
+    // 列表未成功前，“0 个方案”只是 data 默认值，不是真的没有方案：
+    // 新建入口保持禁用，避免拿加载中 / 失败的空列表去抢默认方案。
+    const listReady = isPlanListReady({ isSuccess, hasData: planData !== undefined });
     const { data: channelData = [] } = useChannelList();
     const { data: modelData = [] } = useModelList();
     const {
@@ -93,7 +106,9 @@ export function AccessPlan() {
                                     label: planTitle(plan),
                                     keywords: `${plan.slug ?? ''} ${plan.display_name ?? ''}`,
                                 }))}
-                                placeholder={orderedPlans.length === 0 ? t('list.empty') : t('list.selectOrCreate')}
+                                placeholder={listReady
+                                    ? (orderedPlans.length === 0 ? t('list.empty') : t('list.selectOrCreate'))
+                                    : (isLoading ? t('list.title') : t('list.unavailable'))}
                                 searchPlaceholder={t('routes.planSearch')}
                                 emptyText={t('routes.planSearchEmpty')}
                                 disabled={orderedPlans.length === 0}
@@ -116,7 +131,7 @@ export function AccessPlan() {
                         {/* 第二段：默认分配方式 + 新建 + 设置，紧凑一行（窄屏自动折行、不挤压方案选择）。 */}
                         <div className="flex min-w-0 flex-wrap items-center gap-2 lg:justify-end">
                             <GlobalRouteModeSelect className="min-w-0" />
-                            <CreatePlanPanel plans={orderedPlans} onCreated={setSelectedId} />
+                            <CreatePlanPanel plans={orderedPlans} listReady={listReady} onCreated={setSelectedId} />
                             {selectedPlan ? (
                                 <PlanChannelsDialog
                                     key={`channels-${selectedPlan.id}`}
@@ -138,8 +153,19 @@ export function AccessPlan() {
                     </div>
 
                     {error ? (
-                        <div className="mt-2 rounded-xl border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-                            {t('list.loadFailed')}: {apiErrorMessage(error)}
+                        <div className="mt-2 flex min-w-0 flex-wrap items-center gap-2 rounded-xl border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                            <span className="min-w-0 break-words">{t('list.loadFailed')}: {apiErrorMessage(error)}</span>
+                            <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                className="rounded-xl"
+                                disabled={isFetching}
+                                onClick={() => void refetch()}
+                            >
+                                {isFetching ? <Loader2 className="size-4 animate-spin" /> : <RefreshCw className="size-4" />}
+                                <span className="min-w-0 truncate">{t('list.retry')}</span>
+                            </Button>
                         </div>
                     ) : null}
                     {isLoading ? (
@@ -164,7 +190,7 @@ export function AccessPlan() {
                     />
                 ) : (
                     <div className="flex min-h-0 flex-1 items-center justify-center rounded-3xl border border-dashed border-border bg-card p-8 text-center text-sm text-muted-foreground">
-                        {t('list.selectOrCreate')}
+                        {listReady ? t('list.selectOrCreate') : (isLoading ? t('list.title') : t('list.unavailable'))}
                     </div>
                 )}
             </div>

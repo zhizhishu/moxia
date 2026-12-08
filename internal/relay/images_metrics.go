@@ -41,6 +41,14 @@ type imagesRelayMetrics struct {
 	SessionSource   string
 	UsageSeen       bool
 
+	// deliveredImages 是本次请求真的落到下游的**可举证**完整图片张数（口径见
+	// images_sync_result_helper.go）：成功按它收费；上游交过至少一张完整图后断流时
+	// 按它结算实际交付。
+	deliveredImages int
+	// partialBillable 标记「已按实际交付结算的失败请求」：Save 照旧记失败，但把实际
+	// 交付的那笔钱结给用户。
+	partialBillable bool
+
 	// 真实出站请求体快照（与聊天主路径同一开关、同一套规则，见 upstream_body_log.go）。
 	upstreamBodyLog
 
@@ -118,6 +126,47 @@ func (m *imagesRelayMetrics) SetUsageFromImages(actualModel string, u imagesUsag
 	m.BillingSnapshot = m.buildBillingSnapshot(actualModel, &u)
 	m.Stats.InputCost = m.BillingSnapshot.FinalInputCost + m.BillingSnapshot.FinalCacheReadCost + m.BillingSnapshot.FinalCacheWriteCost
 	m.Stats.OutputCost = m.BillingSnapshot.FinalOutputCost
+}
+
+// SetDeliveredImages 记录本次尝试真的交付给客户端的可举证完整图片张数。每次尝试覆盖、
+// 不累加：能换家重试的尝试一定没有交付过完整图（交付即 committed，不再换家）。
+func (m *imagesRelayMetrics) SetDeliveredImages(count int) {
+	if m == nil {
+		return
+	}
+	if count < 0 {
+		count = 0
+	}
+	if count > imageRequestCountMax {
+		count = imageRequestCountMax
+	}
+	m.deliveredImages = count
+	m.partialBillable = false
+}
+
+// DeliveredImages 报告本次尝试实际交付的完整图片张数。
+func (m *imagesRelayMetrics) DeliveredImages() int {
+	if m == nil {
+		return 0
+	}
+	return m.deliveredImages
+}
+
+// BillDeliveredOnFailure 在「上游已经交付过至少一张完整图、随后断流/报错」时按实际
+// 交付结算（D-IMG-P1-5）：一张完整图都没到客户端就一分不收；到了就按实际张数（按张价）
+// 或已知用量（token 价）收费，失败事实仍由 Save 按失败单独记。
+// 返回 true 表示这次失败请求有可结算的交付。
+func (m *imagesRelayMetrics) BillDeliveredOnFailure(actualModel string, usage *imagesUsage) bool {
+	if m == nil || m.deliveredImages <= 0 {
+		return false
+	}
+	if usage != nil {
+		m.SetUsageFromImages(actualModel, *usage)
+	}
+	m.ApplyImagePricing(actualModel, func() int { return m.deliveredImages })
+	m.partialBillable = true
+	m.ImageCount = m.deliveredImages
+	return true
 }
 
 func (m *imagesRelayMetrics) currentBillingSnapshot(actualModel string) model.AccessPlanBillingSnapshot {
@@ -251,10 +300,13 @@ func (m *imagesRelayMetrics) Save(ctx context.Context, success bool, err error, 
 	}
 	op.APIKeyRecordUse(m.APIKeyID, m.RequestIP, m.StartTime.Unix())
 	quotaCost := 0.0
-	if success {
+	// 计费闸门：成功照旧；「上游先交付过完整图、随后断流」的失败请求按实际交付结算
+	// （D-IMG-P1-5）。失败事实仍单独记账：RequestFailed=1、日志 Error 非空。
+	billable := success || m.partialBillable
+	if billable {
 		quotaCost = globalStats.InputCost + globalStats.OutputCost
 	}
-	if !m.quota.finish(persistCtx, quotaCost, success) && success {
+	if !m.quota.finish(persistCtx, quotaCost, success) && billable {
 		if err := op.UserRecordUsage(m.UserID, globalStats.InputCost+globalStats.OutputCost, persistCtx); err != nil {
 			log.Warnf("failed to record user usage: %v", err)
 		}

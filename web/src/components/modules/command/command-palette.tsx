@@ -24,6 +24,12 @@ type CommandEntry = {
     onSelect: () => void;
 };
 
+/** Keep the highlight inside [0, items.length - 1]; an empty list pins it to 0. */
+export function clampCommandHighlight(index: number, length: number): number {
+    if (!Number.isFinite(index) || length <= 0) return 0;
+    return Math.max(0, Math.min(Math.trunc(index), length - 1));
+}
+
 /** Magnifier button for the top bar; opens the global command palette.
  *  All three props are additive and optional so every existing caller stays byte-identical
  *  (icon-only, no callback):
@@ -175,7 +181,7 @@ export function CommandPalette() {
     }, [open]);
 
     React.useEffect(() => {
-        setHighlight((current) => (filtered.length === 0 ? 0 : Math.min(current, filtered.length - 1)));
+        setHighlight((current) => clampCommandHighlight(current, filtered.length));
     }, [filtered.length]);
 
     React.useEffect(() => {
@@ -186,10 +192,10 @@ export function CommandPalette() {
     const onKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
         if (event.key === 'ArrowDown') {
             event.preventDefault();
-            setHighlight((c) => Math.min(c + 1, filtered.length - 1));
+            setHighlight((c) => clampCommandHighlight(c + 1, filtered.length));
         } else if (event.key === 'ArrowUp') {
             event.preventDefault();
-            setHighlight((c) => Math.max(c - 1, 0));
+            setHighlight((c) => clampCommandHighlight(c - 1, filtered.length));
         } else if (event.key === 'Enter') {
             event.preventDefault();
             filtered[highlight]?.onSelect();

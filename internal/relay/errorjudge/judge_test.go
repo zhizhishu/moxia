@@ -84,3 +84,59 @@ func TestRateLimitOrTransientCanRescue(t *testing.T) {
 		t.Fatalf("429 decision = %+v", d)
 	}
 }
+
+// Payment-required is authoritative even when the upstream pairs it with a generic
+// invalid_request_error envelope (CLIProxyAPI client_error.go:92-97): the credential is
+// out of balance, the payload is fine, so rotate candidates instead of ending the sweep.
+func TestPaymentRequiredRotatesCandidates(t *testing.T) {
+	d := Judge(Evidence{
+		StatusCode: http.StatusPaymentRequired,
+		Type:       "invalid_request_error",
+		Code:       "insufficient_balance",
+		Message:    "Insufficient account balance",
+	}, nil)
+	if d.Category != CategoryCandidateRotation || d.Retry != RetryNextKey || d.Rescue ||
+		!d.CountFailure || d.KeyEffect != EffectNone || d.ChannelEffect != EffectNone {
+		t.Fatalf("402 decision = %+v", d)
+	}
+}
+
+// model_not_found is a credential/model capability mismatch, not a request fault
+// (CLIProxyAPI client_error.go:519-529). The generic invalid_request_error type must not
+// let the content-policy term scan swallow it.
+func TestModelNotFoundRotatesCandidates(t *testing.T) {
+	d := Judge(Evidence{
+		StatusCode: http.StatusBadRequest,
+		Type:       "invalid_request_error",
+		Code:       "model_not_found",
+		Message:    "The model 'm' does not exist for this credential",
+	}, nil)
+	if d.Category != CategoryCandidateRotation || d.Retry != RetryNextKey || d.Rescue ||
+		!d.CountFailure || d.RuleID != "upstream.candidate_rotation" {
+		t.Fatalf("model_not_found decision = %+v", d)
+	}
+}
+
+// A 429 quota exhaustion with no retry window arrives as Evidence.CandidateRotation
+// from the relay bridge: rotate to another key/channel, but never wait in rescue.
+func TestQuotaExhaustedEvidenceRotatesWithoutRescue(t *testing.T) {
+	d := Judge(Evidence{StatusCode: http.StatusTooManyRequests, Code: "insufficient_quota", CandidateRotation: true}, nil)
+	if d.Category != CategoryCandidateRotation || d.Retry != RetryNextKey || d.Rescue || !d.CountFailure {
+		t.Fatalf("quota decision = %+v", d)
+	}
+}
+
+// Positive guard: genuine payload faults keep their terminal classification.
+func TestRequestFaultsStayTerminal(t *testing.T) {
+	cases := []Evidence{
+		{StatusCode: http.StatusBadRequest, Type: "invalid_request_error", Message: "Invalid schema for text.format"},
+		{StatusCode: http.StatusBadRequest, Code: "context_length_exceeded", Message: "maximum context length exceeded"},
+		{StatusCode: http.StatusBadRequest, Type: "invalid_request_error", Code: "cyber_policy", Message: "blocked by safety policy"},
+	}
+	for _, ev := range cases {
+		d := Judge(ev, nil)
+		if d.Category == CategoryCandidateRotation || d.Retry != RetryNone || d.Rescue || d.CountFailure {
+			t.Fatalf("%+v => terminal request fault expected, got %+v", ev, d)
+		}
+	}
+}

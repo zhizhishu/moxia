@@ -4,14 +4,9 @@ import { CheckCircle2, Gift, Sparkles } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/button';
 import { toast } from '@/components/common/Toast';
-import { useAuth, useCheckIn, useCheckInStatus } from '@/api/endpoints/user';
-
-function formatAmount(value?: number) {
-    if (typeof value !== 'number' || Number.isNaN(value)) return '0';
-    return new Intl.NumberFormat(undefined, {
-        maximumFractionDigits: 6,
-    }).format(value);
-}
+import { useAuth, useCheckIn } from '@/api/endpoints/user';
+import { formatCheckInAmount } from './check-in-format';
+import { useHomeCheckInStatus } from './use-home-stats';
 
 function errorMessage(error: unknown) {
     if (error && typeof error === 'object' && 'message' in error && typeof error.message === 'string') {
@@ -24,20 +19,22 @@ export function CheckInCard() {
     const t = useTranslations('home.checkIn');
     const { isAuthenticated, isAPIKeyAuth, user } = useAuth();
     const canQuery = isAuthenticated && !isAPIKeyAuth && !!user;
-    const { data: status } = useCheckInStatus({ enabled: canQuery });
+    const { data: status } = useHomeCheckInStatus({ enabled: canQuery });
     const checkIn = useCheckIn();
 
     if (!canQuery || !status?.enabled) return null;
 
+    // 奖励和余额都是 USD：locale 文案自带字面量 $（Track 8 的 `奖励 ${amount}` 等），
+    // 这里只传裸数字，绝不能自己再加 $、乘汇率或换算点数。
     const rewardText = status.reward_mode === 'random'
-        ? `${formatAmount(status.reward_min)}-${formatAmount(status.reward_max)}`
-        : formatAmount(status.reward_amount);
+        ? `${formatCheckInAmount(status.reward_min)}-${formatCheckInAmount(status.reward_max)}`
+        : formatCheckInAmount(status.reward_amount);
 
     const handleCheckIn = () => {
         checkIn.mutate(undefined, {
             onSuccess: (data) => {
                 toast.success(t('success'), {
-                    description: t('successDescription', { amount: formatAmount(data.reward) }),
+                    description: t('successDescription', { amount: formatCheckInAmount(data.reward) }),
                 });
             },
             onError: (error) => {
@@ -65,14 +62,14 @@ export function CheckInCard() {
                         </div>
                         <p className="text-sm text-muted-foreground">
                             {status.checked_today
-                                ? t('checked', { amount: formatAmount(status.last_amount) })
+                                ? t('checked', { amount: formatCheckInAmount(status.last_amount) })
                                 : t('available')}
                         </p>
                     </div>
                 </div>
                 <div className="flex items-center justify-between gap-3 sm:justify-end">
                     <span className="text-sm text-muted-foreground">
-                        {t('balance', { amount: formatAmount(status.balance) })}
+                        {t('balance', { amount: formatCheckInAmount(status.balance) })}
                     </span>
                     <Button
                         type="button"

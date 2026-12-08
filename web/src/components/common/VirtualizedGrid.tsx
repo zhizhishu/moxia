@@ -11,9 +11,14 @@ import {
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { cn } from '@/lib/utils';
 
+// 容器宽度断点（不是视口断点）：VirtualizedGrid 用 ResizeObserver 量自己的滚动容器，
+// 侧栏、页面边距、max-w 都会影响可用宽度。命名沿用 Tailwind 档位，但数值按内容卡片的
+// 真实落位校准：渠道/模型列表 1 列 <560、2 列 560–839、3 列 >=840。
+// 900–1020 容器时每张卡约 280–330px（gap 16），与桌面 1440 视口下的内容列一致。
 const BREAKPOINTS = {
+    xs: 560,
     sm: 640,
-    md: 768,
+    md: 840,
     lg: 960,
     xl: 1280,
     '2xl': 1536,
@@ -50,7 +55,7 @@ interface VirtualizedGridProps<T> {
     scrollClassName?: string;
 }
 
-function getColumnsForWidth(
+export function getColumnsForWidth(
     width: number,
     columns: ResponsiveColumns,
 ): number {
@@ -59,6 +64,7 @@ function getColumnsForWidth(
     if (width >= BREAKPOINTS.lg && columns.lg !== undefined) return columns.lg;
     if (width >= BREAKPOINTS.md && columns.md !== undefined) return columns.md;
     if (width >= BREAKPOINTS.sm && columns.sm !== undefined) return columns.sm;
+    if (width >= BREAKPOINTS.xs && columns.xs !== undefined) return columns.xs;
     return columns.default ?? 1;
 }
 
@@ -81,15 +87,22 @@ export function VirtualizedGrid<T>({
 }: VirtualizedGridProps<T>) {
     'use no memo';
 
-    const [containerWidth, setContainerWidth] = useState(() =>
-        typeof window === 'undefined' ? 1024 : window.innerWidth
-    );
+    // 初始宽度必须是确定值：SSR 与 hydration 首帧都按 default 列数渲染，绝不拿
+    // window.innerWidth 猜列数（否则 390 手机与 1024 预渲染会出现 hydration 列数不一致）。
+    // 真实容器宽度由下面的回调 ref 在提交阶段、绘制前测出，再由 ResizeObserver 持续跟踪。
+    const [containerWidth, setContainerWidth] = useState(0);
     const containerRef = useRef<HTMLDivElement | null>(null);
     const reachEndTriggeredRef = useRef(false);
     // 两种渲染路径共用一个回调 ref：同时喂给内部 containerRef 和调用方的 scrollerRef。
     const setContainerRef = useCallback((el: HTMLDivElement | null) => {
         containerRef.current = el;
         if (scrollerRef) scrollerRef.current = el;
+        // 回调 ref 在 commit 阶段执行（早于 paint）：先把真实 clientWidth 写进 state，
+        // 首帧就不再依赖视口宽度；宽度没变时返回 prev，避免重复渲染。
+        if (el) {
+            const nextWidth = el.clientWidth;
+            setContainerWidth((prev) => (prev === nextWidth ? prev : nextWidth));
+        }
     }, [scrollerRef]);
 
     useEffect(() => {

@@ -3,7 +3,9 @@ package handlers
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -247,9 +249,37 @@ func listLLMByChannel(c *gin.Context) {
 	resp.Success(c, channels)
 }
 
+// validateLLMPrice 是价格写入的唯一门槛：四个 token 单价 + 每次调用单价，只要有一个是负数、
+// NaN 或 ±Inf 就整单拒掉（handler 回 400 并把字段名带回去，前端据此定位输入框）。负数会把账单
+// 冲成负值，NaN/Inf 污染总额统计；三者都是不可能合法的单价，所以不静默箝位、也不落库。
+//
+// JSON 本身写不出 NaN/Inf（encoding/json 拒绝非有限数字），但 /model/update 是把请求合并在存量
+// 行上的，存量行里的脏值同样要挡住，所以三个条件一起查。
+func validateLLMPrice(p model.LLMPrice) error {
+	for _, field := range []struct {
+		name  string
+		value float64
+	}{
+		{"input", p.Input},
+		{"output", p.Output},
+		{"cache_read", p.CacheRead},
+		{"cache_write", p.CacheWrite},
+		{"per_call", p.PerCall},
+	} {
+		if math.IsNaN(field.value) || math.IsInf(field.value, 0) || field.value < 0 {
+			return fmt.Errorf("价格字段 %s 无效：必须是不小于 0 的有限数字", field.name)
+		}
+	}
+	return nil
+}
+
 func createLLM(c *gin.Context) {
 	var model model.LLMInfo
 	if err := c.ShouldBindJSON(&model); err != nil {
+		resp.Error(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := validateLLMPrice(model.LLMPrice); err != nil {
 		resp.Error(c, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -271,6 +301,8 @@ func createLLM(c *gin.Context) {
 // Changing a token rate marks the row manual (手动) so the library sync stops
 // rewriting it; "恢复上游价" (/model/restore-price) is the way back. Editing only
 // per_call keeps the source: the library has no per-call prices.
+//
+// 合并后的价格必须过 validateLLMPrice（负数 / NaN / ±Inf 回 400）：非法单价不落库。
 func updateLLM(c *gin.Context) {
 	body, err := io.ReadAll(c.Request.Body)
 	if err != nil {
@@ -287,6 +319,9 @@ func updateLLM(c *gin.Context) {
 	updated, err := op.LLMUpdateWith(ident.Name, c.Request.Context(), func(stored model.LLMInfo) (model.LLMInfo, error) {
 		next := model.LLMInfo{Name: stored.Name, LLMPrice: stored.LLMPrice}
 		if err := json.Unmarshal(body, &next); err != nil {
+			return model.LLMInfo{}, errBadUpdateBody{err}
+		}
+		if err := validateLLMPrice(next.LLMPrice); err != nil {
 			return model.LLMInfo{}, errBadUpdateBody{err}
 		}
 		next.Source = stored.Source

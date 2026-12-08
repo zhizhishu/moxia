@@ -1,11 +1,13 @@
 'use client';
 
-import { useModelHealth, type ModelHealthHour, type ModelHealthModel } from '@/api/endpoints/stats';
+import { type ModelHealthHour, type ModelHealthModel } from '@/api/endpoints/stats';
 import { cn, formatPercent } from '@/lib/utils';
 import { ChevronDown } from 'lucide-react';
 import { Fragment, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslations } from 'next-intl';
+import { modelHealthBrandGroups, type ModelBrandKey } from './model-brand';
+import { useHomeModelHealth } from './use-home-stats';
 
 const HOUR_LEVELS = [
     { min: 15, level: 4 },
@@ -64,12 +66,12 @@ function metricLine(model: ModelHealthModel, t: ReturnType<typeof useTranslation
 }
 
 export function ModelHealth() {
-    const { data, isPending, isError } = useModelHealth();
+    const { data, isPending, isError } = useHomeModelHealth();
     const t = useTranslations('home.modelHealth');
-    const [expanded, setExpanded] = useState<Record<string, boolean>>({
-        OpenAI: true,
-        Gemini: true,
-        Anthropic: true,
+    const [expanded, setExpanded] = useState<Partial<Record<ModelBrandKey, boolean>>>({
+        openai: true,
+        claude: true,
+        gemini: true,
     });
     const [modelsExpanded, setModelsExpanded] = useState<Record<string, boolean>>({});
     const [tooltip, setTooltip] = useState<{
@@ -81,8 +83,10 @@ export function ModelHealth() {
         visible: boolean;
     } | null>(null);
 
-    const providers = useMemo(() => data?.providers ?? [], [data]);
-    const hasModels = providers.some((provider) => provider.models.length > 0);
+    // 后端 providers 按渠道适配器类型分组；这里按模型品牌重分组，避免 DeepSeek 等
+    // 走 OpenAI 兼容渠道的模型被误归到 OpenAI 家族。
+    const groups = useMemo(() => modelHealthBrandGroups(data?.providers ?? []), [data]);
+    const hasModels = groups.length > 0;
 
     return (
         <div className="rounded-3xl bg-card border border-border p-4 text-card-foreground shadow-sm">
@@ -95,33 +99,33 @@ export function ModelHealth() {
                 <p className="text-sm text-muted-foreground">{t('noData')}</p>
             ) : (
             <div className="space-y-3">
-                {providers.map((provider) => {
-                    const isExpanded = expanded[provider.provider] ?? true;
-                    const hasMoreModels = provider.models.length > 2;
-                    const isModelListExpanded = modelsExpanded[provider.provider] ?? false;
-                    const visibleModels = hasMoreModels && !isModelListExpanded ? provider.models.slice(0, 2) : provider.models;
+                {groups.map((group) => {
+                    const isExpanded = expanded[group.key] ?? true;
+                    const hasMoreModels = group.models.length > 2;
+                    const isModelListExpanded = modelsExpanded[group.key] ?? false;
+                    const visibleModels = hasMoreModels && !isModelListExpanded ? group.models.slice(0, 2) : group.models;
                     return (
-                        <section key={provider.provider} className="rounded-2xl border border-border/50">
+                        <section key={group.key} className="rounded-2xl border border-border/50">
                             <button
                                 type="button"
-                                onClick={() => setExpanded(prev => ({ ...prev, [provider.provider]: !isExpanded }))}
+                                onClick={() => setExpanded(prev => ({ ...prev, [group.key]: !isExpanded }))}
                                 className="flex w-full items-center justify-between gap-3 px-2 py-2 text-left"
                             >
                                 <div className="flex items-center gap-2">
                                     <ChevronDown className={cn('size-4 text-muted-foreground transition-transform', !isExpanded && '-rotate-90')} />
-                                    <span className="font-medium">{provider.provider}</span>
+                                    <span className="font-medium">{group.label}</span>
                                 </div>
-                                <span className="text-xs text-muted-foreground">{provider.models.length} {t('models')}</span>
+                                <span className="text-xs text-muted-foreground">{group.models.length} {t('models')}</span>
                             </button>
 
                             {isExpanded && (
                                 <div className="space-y-3 border-t border-border/50 px-2 py-3">
-                                    {provider.models.length === 0 ? (
+                                    {group.models.length === 0 ? (
                                         <p className="text-sm text-muted-foreground">{t('noData')}</p>
                                     ) : (
                                         <>
                                             {visibleModels.map((model) => (
-                                            <div key={model.model} className="grid min-w-0 gap-2 md:grid-cols-[minmax(7rem,12rem)_1fr]">
+                                            <div key={`${group.key}:${model.sourceProvider}:${model.model}`} className="grid min-w-0 gap-2 md:grid-cols-[minmax(7rem,12rem)_1fr]">
                                                 <div className="min-w-0 text-sm font-medium truncate md:pt-0.5" title={model.model}>
                                                     {model.model}
                                                 </div>
@@ -138,7 +142,7 @@ export function ModelHealth() {
                                                                 onMouseEnter={(e) => {
                                                                     const rect = e.currentTarget.getBoundingClientRect();
                                                                     setTooltip({
-                                                                        provider: provider.provider,
+                                                                        provider: group.label,
                                                                         model: model.model,
                                                                         hour,
                                                                         x: rect.left + rect.width / 2,
@@ -149,7 +153,7 @@ export function ModelHealth() {
                                                                 onFocus={(e) => {
                                                                     const rect = e.currentTarget.getBoundingClientRect();
                                                                     setTooltip({
-                                                                        provider: provider.provider,
+                                                                        provider: group.label,
                                                                         model: model.model,
                                                                         hour,
                                                                         x: rect.left + rect.width / 2,
@@ -172,9 +176,9 @@ export function ModelHealth() {
                                                 <button
                                                     type="button"
                                                     className="text-xs font-medium text-primary hover:text-primary/80"
-                                                    onClick={() => setModelsExpanded(prev => ({ ...prev, [provider.provider]: !isModelListExpanded }))}
+                                                    onClick={() => setModelsExpanded(prev => ({ ...prev, [group.key]: !isModelListExpanded }))}
                                                 >
-                                                    {isModelListExpanded ? t('collapseModels') : t('expandModels', { count: provider.models.length - 2 })}
+                                                    {isModelListExpanded ? t('collapseModels') : t('expandModels', { count: group.models.length - 2 })}
                                                 </button>
                                             )}
                                         </>

@@ -319,23 +319,16 @@ runIterator:
 			usedAt := time.Now().Unix()
 
 			if fwdErr == nil {
-				if isMultipart {
-					metrics.ImageCount = multipartImageCount(bc, boundary)
-				} else {
-					metrics.ImageCount = imageRequestCount(jsonPayload)
-				}
+				// 日志张数跟随**实际可举证交付**（P2-6），不是请求 n。
+				metrics.ImageCount = metrics.DeliveredImages()
 				// ====== 成功 ======
 				metrics.ActualModel = item.ModelName
 				if usage != nil {
 					metrics.SetUsageFromImages(item.ModelName, *usage)
 				}
-				// 计费口径与异步生图同一份（见 images_billing.go）：配了按张价就按张收。
-				metrics.ApplyImagePricing(item.ModelName, func() int {
-					if isMultipart {
-						return multipartImageCount(bc, boundary)
-					}
-					return imageRequestCount(jsonPayload)
-				})
+				// 计费口径与异步生图同一份（见 images_billing.go）：配了按张价就按张收，
+				// 张数取可举证的实际交付数；一张也举证不了就零元，绝不退回请求 n（P2-6）。
+				metrics.ApplyDeliveredImagePricing(item.ModelName)
 				metrics.ResponseContent = buildImagesResponseContentForLog(stream, upstreamCT, usage)
 
 				costDelta := metrics.Stats.InputCost + metrics.Stats.OutputCost
@@ -399,6 +392,8 @@ runIterator:
 			}
 
 			if isPassthroughIdentityError(fwdErr) {
+				// D-IMG-P1-5：已交付的完整图照收，错误另记（与下面已提交分支同口径）。
+				metrics.BillDeliveredOnFailure(item.ModelName, usage)
 				metrics.Save(ctx, false, fwdErr, append(allAttempts, iter.Attempts()...))
 				if !c.Writer.Written() {
 					resp.Error(c, http.StatusBadGateway, "invalid upstream response")
@@ -411,6 +406,8 @@ runIterator:
 			}
 			// 已提交：真内容已经到客户端，换家会重复输出/重复计费 → 不换渠道。
 			if committed {
+				// D-IMG-P1-5：上游先交付过完整图再断流 → 按实际交付结算，错误另记。
+				metrics.BillDeliveredOnFailure(item.ModelName, usage)
 				metrics.Save(ctx, false, fwdErr, append(allAttempts, iter.Attempts()...))
 				// 内容撒不回、也不能换家，但流必须有终态：否则客户端只能等到超时。
 				// 与主链 writeCommittedStreamFailure 同一口径：固定安全文案、不带渠道/上游身份。

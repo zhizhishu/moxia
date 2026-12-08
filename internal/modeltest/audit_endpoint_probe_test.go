@@ -85,8 +85,10 @@ func recordingAuditUpstream(t *testing.T, reply func(hit auditHit) (int, string)
 	return server, recorder
 }
 
+// decisionsOKBody 是上游 /v1/decisions 的真实回包形状：答案按 answers[].name 对应题名，
+// probability 是浮点概率，usage 带 *_tokens_details。
 func decisionsOKBody() string {
-	return `{"id":"dec_1","model":"m","answers":[{"id":"ping","type":"predicate","probability":0.99}],"usage":{"input_tokens":3,"output_tokens":1}}`
+	return `{"model":"gpt-6-luna","answers":[{"type":"predicate","name":"ping","probability":1.0}],"usage":{"input_tokens":155,"input_tokens_details":{"cached_tokens":0,"cache_write_tokens":0},"output_tokens":0,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":155}}`
 }
 
 func moderationOKBody() string {
@@ -241,8 +243,104 @@ func TestRunChannelDecisionsProbeSendsAuditBody(t *testing.T) {
 		t.Fatalf("questions = %#v, want one question", hit.body["questions"])
 	}
 	question, _ := questions[0].(map[string]any)
-	if question["id"] != "ping" || question["type"] != "predicate" || question["text"] != "Is this a ping?" {
-		t.Fatalf("question = %#v", question)
+	if question["name"] != "ping" || question["type"] != "predicate" || question["instructions"] != "Is this a ping?" {
+		t.Fatalf("question = %#v, want name/type/instructions", question)
+	}
+	// 官方契约只收 name/type/instructions：带 id 的请求被上游以 400 unknown_parameter 拒。
+	for _, legacy := range []string{"id", "text"} {
+		if _, has := question[legacy]; has {
+			t.Fatalf("decisions question must not carry the legacy %q field: %#v", legacy, question)
+		}
+	}
+	if len(question) != 3 {
+		t.Fatalf("decisions question has extra fields: %#v", question)
+	}
+}
+
+// decisionsAuditProbe 的报文必须是官方契约的逐字快照：题目只有 name/type/instructions，
+// 不带 id/text（上游对 id 回 400 unknown_parameter），也没有 chat 的 messages 或 state。
+func TestDecisionsAuditProbeBodyContract(t *testing.T) {
+	spec := decisionsAuditProbe()
+	if spec.endpointName != decisionsTestEndpointName || spec.path != "/v1/decisions" || spec.responseField != "answers" {
+		t.Fatalf("spec = %#v, want the decisions endpoint keyed by answers", spec)
+	}
+	want := `{"input":"ping","model":"gpt-6-luna","questions":[{"instructions":"Is this a ping?","name":"ping","type":"predicate"}]}`
+	raw, err := json.Marshal(spec.body("gpt-6-luna"))
+	if err != nil {
+		t.Fatalf("marshal probe body: %v", err)
+	}
+	if string(raw) != want {
+		t.Fatalf("probe body = %s, want %s", raw, want)
+	}
+	questions, ok := spec.body("gpt-6-luna")["questions"].([]any)
+	if !ok || len(questions) != 1 {
+		t.Fatalf("questions = %#v, want exactly one question", spec.body("gpt-6-luna")["questions"])
+	}
+	question, ok := questions[0].(map[string]any)
+	if !ok {
+		t.Fatalf("question = %#v, want an object", questions[0])
+	}
+	if question["name"] != "ping" || question["type"] != "predicate" || question["instructions"] != "Is this a ping?" {
+		t.Fatalf("question = %#v, want name/type/instructions", question)
+	}
+	for _, legacy := range []string{"id", "text"} {
+		if _, has := question[legacy]; has {
+			t.Fatalf("decisions question must not carry the legacy %q field: %#v", legacy, question)
+		}
+	}
+	if len(question) != 3 {
+		t.Fatalf("decisions question has extra fields: %#v", question)
+	}
+}
+
+// 真实 OpenAI 200 回包（answers 里是 type/name/probability 1.0，usage 带 *_tokens_details）
+// 必须判成功；上游把题名回成 name:null 时同样算成功。validator 只要求 answers 里有一个非
+// null 元素，这条用例把「真报文能过」钉死，不需要为它改 validator。
+func TestAuditEndpointDecisionsAcceptsRealOpenAIAnswers(t *testing.T) {
+	ctx := setupModelTestDB(t)
+	for _, tc := range []struct {
+		name   string
+		answer string
+	}{
+		{"named-answer", `{"type":"predicate","name":"ping","probability":1.0}`},
+		{"null-name-answer", `{"type":"predicate","name":null,"probability":1.0}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			payload := `{"model":"gpt-6-luna","answers":[` + tc.answer + `],"usage":{"input_tokens":155,"input_tokens_details":{"cached_tokens":0,"cache_write_tokens":0},"output_tokens":0,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":155}}`
+			if err := validateAuditProbeResponse(decisionsAuditProbe(), []byte(payload)); err != nil {
+				t.Fatalf("validator must accept the real OpenAI answers payload: %v", err)
+			}
+			upstream, recorder := recordingAuditUpstream(t, func(auditHit) (int, string) {
+				return http.StatusOK, payload
+			})
+			channel := dbmodel.Channel{
+				Name:     "decisions-real-" + tc.name,
+				Type:     outbound.OutboundTypeOpenAIChat,
+				Enabled:  true,
+				BaseUrls: []dbmodel.BaseUrl{{URL: upstream.URL}},
+				Keys:     []dbmodel.ChannelKey{{Enabled: true, ChannelKey: "decisions-real-key"}},
+			}
+			if err := op.ChannelCreate(&channel, ctx); err != nil {
+				t.Fatalf("create channel: %v", err)
+			}
+			result, err := RunChannel(ctx, channel, dbmodel.ModelTestRequest{
+				Model:    "gpt-6-luna",
+				Endpoint: decisionsTestEndpointName,
+			})
+			if err != nil {
+				t.Fatalf("RunChannel: %v", err)
+			}
+			if len(result.Results) != 1 || !result.Results[0].Success {
+				t.Fatalf("a real OpenAI answers payload must succeed, got %#v", result.Results)
+			}
+			got := result.Results[0]
+			if got.StatusCode != http.StatusOK || !strings.Contains(got.ResponsePreview, "answers") {
+				t.Fatalf("status/preview = %d/%q, want 200 with the upstream body", got.StatusCode, got.ResponsePreview)
+			}
+			if hits := recorder.snapshot(); len(hits) != 1 || hits[0].path != "/v1/decisions" || hits[0].authorization != "Bearer decisions-real-key" {
+				t.Fatalf("hits = %#v, want exactly one probe on /v1/decisions", hits)
+			}
+		})
 	}
 }
 
@@ -622,7 +720,7 @@ func TestAuditEndpointWrongShapeResponsesFail(t *testing.T) {
 		{"html 200", `<html><body>gateway ok</body></html>`, `<html><body>gateway ok</body></html>`},
 		{"malformed json", `{"answers":`, `{"results":`},
 		{"null array", `{"answers":null}`, `{"results":null}`},
-		{"missing field", `{"results":[{"flagged":false}]}`, `{"answers":[{"id":"ping"}]}`},
+		{"missing field", `{"results":[{"flagged":false}]}`, `{"answers":[{"name":"ping"}]}`},
 		{"empty array", `{"answers":[]}`, `{"results":[]}`},
 		{"wrong field type", `{"answers":{"ping":{"probability":0.9}}}`, `{"results":{"flagged":false}}`},
 		{"null entries only", `{"answers":[null,null]}`, `{"results":[null]}`},

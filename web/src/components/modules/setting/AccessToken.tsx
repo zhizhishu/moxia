@@ -1,9 +1,18 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { useTranslations } from 'next-intl';
 import { Check, CircleAlert, Copy, Eye, EyeOff, Info, KeyRound, RefreshCw, Trash2 } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
+import {
+    Dialog,
+    DialogContent,
+    DialogDescription,
+    DialogFooter,
+    DialogHeader,
+    DialogTitle,
+} from '@/components/ui/dialog';
 import {
     useSettingList,
     useSetSetting,
@@ -11,6 +20,7 @@ import {
     SettingKey,
     type SettingSecret,
 } from '@/api/endpoints/setting';
+import { getApiErrorMessage } from '@/api/error-message';
 import { toast } from '@/components/common/Toast';
 
 const MIN_LEN = 24;
@@ -65,6 +75,7 @@ function sourceHint(secret: SettingSecret): string {
 // 版式：一行输入框 + 行内眼睛（默认遮罩，点开现读明文）/ 第二行生成·复制·清除 / 第三行状态。
 // 明文只存在本组件内存里：不写 localStorage / sessionStorage / URL / console，离开页面即丢。
 export function SettingAccessToken() {
+    const t = useTranslations('setting');
     // 复制被拦下时用它兜底选中令牌（Input 未透传 ref，所以从容器里取）。
     const fieldRef = useRef<HTMLDivElement | null>(null);
     const { data: settings, isError: listError } = useSettingList();
@@ -78,6 +89,7 @@ export function SettingAccessToken() {
     // 明文来源：null = 本页还没读过（不要凭空猜是 env 还是没设置）。
     const [source, setSource] = useState<SettingSecret['source'] | null>(null);
     const [readFailed, setReadFailed] = useState(false);
+    const [confirming, setConfirming] = useState<'regenerate' | 'clear' | null>(null);
     const saving = setSetting.isPending;
     // 「已启用」只认 setting/list 的非空回执（密钥类固定回遮罩串，非空即已存），
     // 直接由查询结果推导，绝不乐观置位。
@@ -113,7 +125,7 @@ export function SettingAccessToken() {
             return secret;
         } catch (e) {
             setReadFailed(true);
-            toast.error(e instanceof Error ? e.message : '读取令牌失败');
+            toast.error(getApiErrorMessage(e, '读取令牌失败'));
             return null;
         }
     };
@@ -137,6 +149,7 @@ export function SettingAccessToken() {
     };
 
     const handleGenerate = () => {
+        if (setSetting.isPending) return;
         const next = generateToken();
         setSetting.mutate(
             { key: SettingKey.AdminAccessToken, value: next },
@@ -147,9 +160,10 @@ export function SettingAccessToken() {
                     setPlain(next);
                     setReveal(true);
                     setSource('setting');
+                    setConfirming(null);
                     toast.success('已生成并启用，请立刻复制保存');
                 },
-                onError: (e) => toast.error(e instanceof Error ? e.message : String(e)),
+                onError: (e) => toast.error(getApiErrorMessage(e, '生成令牌失败')),
             }
         );
     };
@@ -172,7 +186,7 @@ export function SettingAccessToken() {
                     setSource('setting');
                     toast.success('已保存并启用');
                 },
-                onError: (e) => toast.error(e instanceof Error ? e.message : String(e)),
+                onError: (e) => toast.error(getApiErrorMessage(e, '保存令牌失败')),
             }
         );
     };
@@ -208,6 +222,7 @@ export function SettingAccessToken() {
     };
 
     const handleClear = () => {
+        if (setSetting.isPending) return;
         setSetting.mutate(
             { key: SettingKey.AdminAccessToken, value: '' },
             {
@@ -215,9 +230,10 @@ export function SettingAccessToken() {
                     setDraft(null);
                     forgetPlain();
                     setSource('none');
+                    setConfirming(null);
                     toast.success('已清除，令牌直连已禁用');
                 },
-                onError: (e) => toast.error(e instanceof Error ? e.message : String(e)),
+                onError: (e) => toast.error(getApiErrorMessage(e, '清除令牌失败')),
             }
         );
     };
@@ -266,7 +282,7 @@ export function SettingAccessToken() {
             {/* 第二行：操作按钮。生成 / 复制为主按钮，清除弱化，草稿才有保存。 */}
             <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
-                    <Button type="button" onClick={handleGenerate} disabled={saving} className="h-9 rounded-xl">
+                    <Button type="button" onClick={() => setConfirming('regenerate')} disabled={saving} className="h-9 rounded-xl">
                         <RefreshCw className="size-3.5" />
                         {stored ? '重新生成' : '生成'}
                     </Button>
@@ -293,7 +309,7 @@ export function SettingAccessToken() {
                     <Button
                         type="button"
                         variant="ghost"
-                        onClick={handleClear}
+                        onClick={() => setConfirming('clear')}
                         disabled={saving}
                         className="h-9 rounded-xl text-muted-foreground hover:text-destructive"
                     >
@@ -325,6 +341,48 @@ export function SettingAccessToken() {
                     未设置
                 </div>
             )}
+
+            <Dialog
+                open={confirming !== null}
+                onOpenChange={(open) => {
+                    if (!open && !saving) setConfirming(null);
+                }}
+            >
+                <DialogContent className="sm:max-w-md">
+                    <DialogHeader>
+                        <DialogTitle>
+                            {confirming === 'clear'
+                                ? t('accessToken.confirmClearTitle')
+                                : t('accessToken.confirmRegenerateTitle')}
+                        </DialogTitle>
+                        <DialogDescription>
+                            {confirming === 'clear'
+                                ? t('accessToken.confirmClearDesc')
+                                : t('accessToken.confirmRegenerateDesc')}
+                        </DialogDescription>
+                    </DialogHeader>
+                    <DialogFooter>
+                        <Button
+                            type="button"
+                            variant="outline"
+                            onClick={() => setConfirming(null)}
+                            disabled={saving}
+                            className="rounded-xl"
+                        >
+                            取消
+                        </Button>
+                        <Button
+                            type="button"
+                            variant={confirming === 'clear' ? 'destructive' : 'default'}
+                            onClick={confirming === 'clear' ? handleClear : handleGenerate}
+                            disabled={saving}
+                            className="rounded-xl"
+                        >
+                            {saving ? '处理中…' : confirming === 'clear' ? '确认清除' : '确认生成'}
+                        </Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
         </div>
     );
 }

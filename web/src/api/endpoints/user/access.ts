@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { apiClient } from '../../client';
+import { useAuthStore } from './auth-store';
 
 // ---- IP / 客户端（用户页，仅管理员）----
 
@@ -78,8 +79,9 @@ export interface UserAccessDetail {
 }
 
 export function useUserAccessList(options?: { enabled?: boolean }) {
+    const viewer = useAuthStore((state) => state.sessionId);
     return useQuery({
-        queryKey: ['users', 'access'],
+        queryKey: ['users', 'access', viewer],
         queryFn: () => apiClient.get<UserAccessSummary[]>('/api/v1/user/access'),
         enabled: options?.enabled ?? true,
         refetchInterval: 60_000,
@@ -87,8 +89,9 @@ export function useUserAccessList(options?: { enabled?: boolean }) {
 }
 
 export function useUserAccessDetail(id: number | undefined) {
+    const viewer = useAuthStore((state) => state.sessionId);
     return useQuery({
-        queryKey: ['users', 'access', 'detail', id],
+        queryKey: ['users', 'access', 'detail', viewer, id],
         queryFn: () => apiClient.get<UserAccessDetail>(`/api/v1/user/access/detail?id=${id}`),
         enabled: !!id,
         refetchInterval: 60_000,
@@ -144,12 +147,13 @@ export interface UserClientDetail {
 
 /** 客户端指纹：按用户看（userId），或只按 Key 看（apiKeyId，比如管理员名下发给别人用的 Key）。 */
 export function useUserClientTelemetry(params: { userId?: number; apiKeyId?: number }) {
+    const viewer = useAuthStore((state) => state.sessionId);
     const { userId, apiKeyId } = params;
     const qs = new URLSearchParams();
     if (userId) qs.set('id', String(userId));
     else if (apiKeyId) qs.set('key', String(apiKeyId));
     return useQuery({
-        queryKey: ['users', 'telemetry', userId ?? 0, userId ? 0 : apiKeyId ?? 0],
+        queryKey: ['users', 'telemetry', viewer, userId ?? 0, userId ? 0 : apiKeyId ?? 0],
         queryFn: () => apiClient.get<UserClientDetail>(`/api/v1/user/telemetry?${qs.toString()}`),
         enabled: !!(userId || apiKeyId),
         refetchInterval: 60_000,
@@ -158,8 +162,9 @@ export function useUserClientTelemetry(params: { userId?: number; apiKeyId?: num
 
 /** 风控等级的当前阈值和各预设阈值（设置页说明文字按这里的数拼，和后端判定同一份）。 */
 export function useUserAccessConfig(options?: { enabled?: boolean }) {
+    const viewer = useAuthStore((state) => state.sessionId);
     return useQuery({
-        queryKey: ['users', 'access', 'config'],
+        queryKey: ['users', 'access', 'config', viewer],
         queryFn: () => apiClient.get<UserAccessAlertSettings>('/api/v1/user/access/config'),
         enabled: options?.enabled ?? true,
     });

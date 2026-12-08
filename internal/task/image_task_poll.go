@@ -45,20 +45,52 @@ const (
 	// （下一轮会再打一次），客户端也永远拿不到图。终态落库是纯本地 DB 操作，
 	// 用一个脱离整轮预算的短时限把它做完，比"尊重大局预算"重要得多。
 	imageTaskPersistTimeout = 10 * time.Second
+
+	// imageTaskRetention 是"已结算终态"任务行的保留期（维护清扫按它分批删行）。
+	// 取 7 天：任务 24 小时后就查不到了（imageTaskTTL + 查询侧 404），再留一周给运维
+	// 按 task_id 复核一条失败记录，之后连同 result_json 一起清掉。
+	imageTaskRetention = 7 * 24 * time.Hour
+
+	// imageTaskPurgeBatchLimit 是维护清扫单轮最多删多少行（5 分钟一轮，积压时多轮追平）。
+	imageTaskPurgeBatchLimit = 200
 )
 
-// imageTaskRunRoundBudget 是一轮的整轮预算。超了就不再发起新的上游调用，
-// 已经发出去的由各自的单条超时收口 —— 一轮拖不死下一轮。
+// imageTaskSettlementAtomicSince 是"终态与钱在同一个事务里落地"这条修复的**进程启动边界**（unix 秒）。
+//
+// 为什么是自动的进程启动时刻而不是一个写死的发版日期：写死日期需要人工在发版时改一行，
+// 改晚了就等于把"旧代码写的、结算无法证明"的行当成已结算去删（正是要避免的事）。
+// 本进程启动之后写下的终态行一定出自本二进制：它的完成/退款事务把状态与钱一起落地，
+// 因此可证；+1 秒是给同一秒内的旧进程尾巴留的余量。
+//
+// 【仍不能证明的行一律保留，不删】启动前就已经终态、又没有已结算配额收据的行：
+// 失败行、token 口径的完成行都可能还有未落地的差额/退款（旧实现是 CAS 与动钱两笔），
+// 它们会被永久保留——这是"保留未结算记录"的保守代价（表会留着这些老行，不会误删）。
+// per_image / 存量口径的完成行是例外：那时完成结算的差额恒为 0（按交付张数结算是本批
+// 之后才有的，预扣在提交时已扣完），本来就没有第二笔钱可落地。判据在 op.imageTaskPurgeScope。
+var imageTaskSettlementAtomicSince = time.Now().Unix() + 1
+
+// imageTaskRunRoundBudget 是"还要不要发起新的派发"的整轮预算：到点就不再从这一批里
+// 挑下一条去发上游，剩下的留给下一轮。
+//
+// 【它不再是单条上游调用的上限】以前单条 ctx 直接挂在整轮 ctx 下面，两者取近：
+// 两分钟的整轮预算会把一条已经发出去、只差结果回来的任务提前砍掉，白花一次上游的钱。
+// 现在两条预算分开（见 executeOneImageTask 的 context.WithoutCancel）：整轮预算只管
+// "要不要开始新的"，已经开始的那一条有自己的 imageTaskRunTaskTimeout。
 //
 // 改成 var 是为了让测试把它压到毫秒级（生产路径从不写它）。
 var imageTaskRunRoundBudget = 2 * time.Minute
 
 // imageTaskRunTaskTimeout 是**单条**上游调用的独立时限。
 //
-// 它与整轮预算是嵌套关系（子 ctx 不会越过父 ctx）。单条必须有独立时限的理由和
-// videoTaskPollTaskTimeout 一样：一条"连得上、握手完、但对端一直不返回"的上游会
-// 吃光整轮预算，后面所有任务都被 `ctx.Err() != nil` 跳过，而下一轮 ImageTaskListExecutable
-// 仍按 id 升序从最老的那批开始 —— 同一个慢上游能持续饿死别人的任务。
+// 【与整轮预算脱钩】以前它嵌在整轮 ctx 下面（子 ctx 不会越过父 ctx），于是"两分钟的
+// 整轮预算"实际上也是单条的上限：一条已经发出去、只差结果回来的任务会被提前砍掉，
+// 白花一次上游的钱。现在单条 ctx 用 context.WithoutCancel 脱离整轮预算（见
+// executeOneImageTask），两分钟的预算只管"还要不要开始新的"。
+//
+// 单条必须有独立时限的理由和 videoTaskPollTaskTimeout 一样：一条"连得上、握手完、
+// 但对端一直不返回"的上游会吃光整轮预算，后面所有任务都被 `ctx.Err() != nil` 跳过，
+// 而下一轮 ImageTaskListExecutable 仍按 id 升序从最老的那批开始 —— 同一个慢上游能持续
+// 饿死别人的任务。
 //
 // 取 180 秒：图片生成正常 20–60 秒，3 分钟已经宽了三倍，足够兜住"慢但能出图"的上游；
 // 同时远小于 imageTaskTTL（24h），异常任务不会因此每次都被重跑。
@@ -167,10 +199,17 @@ func runImageTaskBatch(ctx context.Context, tasks []model.ImageTask) {
 // executeOneImageTask 把一条任务推到终态。
 //
 // 三条出口都必须做两件事（契约硬要求）：推进状态、释放该任务的在途预留。
-// 退款只在失败/过期时发生，且由 op.ImageTaskRefund 保证幂等。
+// 退款只在失败/过期时发生；没有配额收据时它与终态 CAS 在同一个事务里落地
+// （op.ImageTaskFailSettled），有收据时由 op.UserQuotaImageTaskFinish 一并结清。
 func executeOneImageTask(ctx context.Context, task model.ImageTask) {
 	// 单条独立时限（见 imageTaskRunTaskTimeout）。
-	taskCtx, cancel := context.WithTimeout(ctx, imageTaskRunTaskTimeout)
+	//
+	// 【WithoutCancel 是故意的】整轮预算是"还要不要再发新的"的闸，不是"已经发出去的
+	// 这一条还能跑多久"的闸。不脱钩的话，排在后面的一条任务只剩整轮预算的零头，
+	// 而它的上游明明还能在 180 秒内出图 —— 结果是白花一次上游调用、退款、让用户重发。
+	// 脱钩后：新派发仍受整轮预算约束（runImageTaskBatch 的 select），已在飞的那一条
+	// 只受自己的 180 秒约束。
+	taskCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), imageTaskRunTaskTimeout)
 	defer cancel()
 
 	// 历史日志：终态时由赢得 CAS 的那一方写恰好一行（见 relay/images_async_log.go）。
@@ -187,6 +226,17 @@ func executeOneImageTask(ctx context.Context, task model.ImageTask) {
 		return
 	}
 	taskLog.SetChannel(channel)
+	// 渠道在提交之后被停用/改型时，一律不许再往上打：停用的渠道要么是运维在排障、
+	// 要么已经在下线；改成原生 Gemini 之类异步重放不了的类型，会让这条 OpenAI 形状的
+	// 请求在上游必错。两者都是"不该发"，判失败并退款，而不是白花一次上游配额。
+	if !channel.Enabled {
+		failImageTask(task, fmt.Sprintf("image channel %d is disabled", channel.ID), taskLog, 0)
+		return
+	}
+	if !relay.ImageTaskChannelSupportsAsyncReplay(channel.Type) {
+		failImageTask(task, fmt.Sprintf("image channel %d type is not replayable by async image tasks", channel.ID), taskLog, 0)
+		return
+	}
 	channelKey, found, enabled := imageTaskChannelKey(channel, task.ChannelKeyID)
 	if !found {
 		failImageTask(task, fmt.Sprintf("image channel key %d no longer exists on channel %d", task.ChannelKeyID, channel.ID), taskLog, 0)
@@ -214,7 +264,9 @@ func executeOneImageTask(ctx context.Context, task model.ImageTask) {
 			// 否则按 id 先进先出的队头 20 条全卡在同一个满渠道上时，后面其他渠道
 			// 的任务永远进不了批（队头阻塞）。到点后它仍按 processing 被重新捞到，
 			// 走完整挑选+闸门；期间一次上游都没打，谈不上重复计费。
-			if derr := op.ImageTaskDeferAttempt(ctx, task.ID, time.Now().Add(imageTaskPollInterval).Unix()); derr != nil {
+			// 用 taskCtx（已脱离整轮预算）：这一次任务已经结束，把“下次再来”记下来
+			// 不该因为整轮预算恰好到点而写成取消。
+			if derr := op.ImageTaskDeferAttempt(taskCtx, task.ID, time.Now().Add(imageTaskPollInterval).Unix()); derr != nil {
 				log.Warnf("image task %d defer after busy gate failed: %v", task.ID, derr)
 			}
 			return
@@ -234,16 +286,21 @@ func executeOneImageTask(ctx context.Context, task model.ImageTask) {
 		return
 	}
 
-	resultJSON, imageURL := relay.ImageTaskResultPayload(body)
-	if resultJSON == "" && imageURL == "" {
-		// 上游 2xx 但回来的东西里既没有图也没有可用的结果形状：判失败而不是
-		// 记一个空的 completed —— 后者会让客户端拿到"成功但没有图"。
-		failImageTask(task, fmt.Sprintf("upstream returned status %d without an image result", statusCode), taskLog, statusCode)
+	// 结果准入（D-IMG-P1-2）：2xx 错误对象 / 空 data / 任何一项既没有可用 http(s) URL
+	// 又没有"真的是 base64 且非空"的 b64_json / 整个结果超过 result 列的容量，都**不**能
+	// 交付 —— 判 failed + 退款，绝不记一个空的 completed。
+	// b64 图像字节原样落库（不再换成 "(omitted: N bytes)" 占位符）。
+	resultJSON, imageURL, rejectReason := relay.ImageTaskResultPayloadChecked(body)
+	if rejectReason != "" || (resultJSON == "" && imageURL == "") {
+		if rejectReason == "" {
+			rejectReason = fmt.Sprintf("upstream returned status %d without a usable image result", statusCode)
+		}
+		failImageTask(task, imageTaskRedactFailure(rejectReason), taskLog, statusCode)
 		return
 	}
 
 	// 结算（纯计算）：按任务行上冻结的口径算出这一单最终收多少。最终价格跟着终态
-	// 一起写进 CAS（同一条 UPDATE），差额在赢得 CAS 之后才动钱——只有一个写者会动。
+	// 一起写进同一条 UPDATE，差额与终态在同一个事务里落地（见 op.ImageTaskCompleteSettled）。
 	settlement := relay.ImageTaskSettle(task, body)
 
 	now := time.Now().Unix()
@@ -265,43 +322,44 @@ func executeOneImageTask(ctx context.Context, task model.ImageTask) {
 		op.ImageTaskReservationRelease(task.TaskID)
 		if quotaChanged {
 			taskLog.SetSettlement(settlement)
-			taskLog.Finish(true, statusCode, resultJSON, "")
+			taskLog.Finish(true, statusCode, relay.ImageTaskResultLogPayload(resultJSON), "")
 		}
 		return
 	}
-	ok, err := op.ImageTaskStatusCAS(persistCtx, task.ID, model.ImageTaskStatusProcessing, model.ImageTaskStatusCompleted, updates)
-	if err != nil {
-		log.Warnf("image task poll: mark task %s completed failed: %v", task.TaskID, err)
-		// 状态没写进去 → 不释放预留、不退款：下一轮会重新执行它，
-		// 那时释放才是对的。这里释放会让"在跑"的任务失去额度保护。
+	// 没有配额收据（未启用用户配额策略的部署 = 绝大多数）：终态 CAS 与差额结算在**同
+	// 一个事务**里。不是"先 CAS 再动钱"（进程在两步之间挂掉，任务已 completed、差额永远
+	// 没落地），也不是"先动钱再 CAS"（CAS 输掉就重复结算）。
+	advanced, settleErr := op.ImageTaskCompleteSettled(persistCtx, task, updates, settlement.Cost, settlement.Delta)
+	if settleErr != nil {
+		// 事务整体回滚：状态还是 processing、钱一分没动，下一轮执行器会重来。
+		log.Errorf("image task poll: settle task %s (delta %.6f) failed: %v", task.TaskID, settlement.Delta, settleErr)
 		return
 	}
-	if !ok {
+	if !advanced {
 		// 别的写者（过期清扫）赢了，或者这一行已经不是 processing。
 		// 释放是幂等的，交出去不会有副作用。
 		op.ImageTaskReservationRelease(task.TaskID)
 		log.Warnf("image task poll: task %s was already advanced by another writer", task.TaskID)
 		return
 	}
-	// 成功：按结算补扣/退回差额（按张计费差额为 0，不动钱），再归还在途预留。
-	// 不走失败退款：预扣的就是这一单的钱。
-	if cerr := settlement.Charge(persistCtx, task.OwnerUserID); cerr != nil {
-		log.Errorf("image task poll: settle task %s (delta %.6f) failed: %v", task.TaskID, settlement.Delta, cerr)
-	}
+	// 成功：差额已在上面那个事务里落地（按张计费按**实际交付张数**算，也会是退回；
+	// 按 token 计费按上游用量算），这里只归还在途预留。
 	op.ImageTaskReservationRelease(task.TaskID)
 	taskLog.SetSettlement(settlement)
-	taskLog.Finish(true, statusCode, resultJSON, "")
+	// 日志只记形状（b64 换成字节数提示）：落库的 result_json 保留图字节，日志不复制。
+	taskLog.Finish(true, statusCode, relay.ImageTaskResultLogPayload(resultJSON), "")
 	log.Infof("image task poll: task %s completed (channel=%d, model=%s)", task.TaskID, task.ChannelID, task.Model)
 }
 
-// failImageTask 是失败路径的唯一入口：CAS 到 failed + 退款（幂等）+ 归还预留（幂等）。
+// failImageTask 是失败路径的唯一入口：CAS 到 failed + 退款 + 归还预留。
 //
 // 「退款」和「释放预留」是两笔独立的账，必须分开做：
 //   - 钱（Cost）是提交时真扣走的，失败要原路退回；
 //   - 在途预留（UserCanRelay 那一份）是"这笔余额正在被一条任务占着"，任何终态都要还。
 //
-// 顺序：先 CAS（只有一个写者能赢），赢了再退款/释放。CAS 没赢说明别的写者已经
-// 把它推进终态了，它会在自己那条路径上退款——我们这里直接返回，避免重复退。
+// 没有配额收据时，CAS 与退款在**同一个事务**里（op.ImageTaskFailSettled）：CAS 输掉
+// 那一方一个字节都不写，赢了钱一定跟着退。旧写法是"CAS → 抢退款权（cost→0）→
+// 再退钱"，抢到权之后挂掉就再也退不回去了（cost 已是 0，后头的重试抢不到权）。
 //
 // taskLog 为 nil（过期清扫没有执行上下文）时现建一条；statusCode 是上游状态码，没打上游为 0。
 // 日志只在 CAS 赢了之后写：输掉的一方说明别的写者已收尾，它会写自己那一行。
@@ -311,9 +369,10 @@ func failImageTask(task model.ImageTask, reason string, taskLog *relay.ImageTask
 	// "判死并退款"如果被预算取消掉，用户的钱就留在库里等下一次机会了。
 	persistCtx, persistCancel := context.WithTimeout(context.Background(), imageTaskPersistTimeout)
 	defer persistCancel()
-	quotaHandled, quotaChanged, quotaErr := op.UserQuotaImageTaskFinish(persistCtx, task, model.ImageTaskStatusFailed, map[string]any{
+	updates := map[string]any{
 		"completed_at": time.Now().Unix(), "error_message": reason,
-	}, 0)
+	}
+	quotaHandled, quotaChanged, quotaErr := op.UserQuotaImageTaskFinish(persistCtx, task, model.ImageTaskStatusFailed, updates, 0)
 	if quotaHandled || quotaErr != nil {
 		if quotaErr != nil {
 			log.Errorf("image task poll: quota refund for task %s failed: %v", task.TaskID, quotaErr)
@@ -328,20 +387,15 @@ func failImageTask(task model.ImageTask, reason string, taskLog *relay.ImageTask
 		}
 		return
 	}
-	ok, err := op.ImageTaskStatusCAS(persistCtx, task.ID, model.ImageTaskStatusProcessing, model.ImageTaskStatusFailed, map[string]any{
-		"completed_at":  time.Now().Unix(),
-		"error_message": reason,
-	})
-	if err != nil {
-		log.Warnf("image task poll: mark task %s failed: %v", task.TaskID, err)
+	advanced, settleErr := op.ImageTaskFailSettled(persistCtx, task, updates, task.Cost)
+	if settleErr != nil {
+		// 事务整体回滚：行还是 processing、钱一分未动，下一轮（或过期清扫）会重来。
+		log.Errorf("image task poll: terminal failure for task %s failed: %v", task.TaskID, settleErr)
 		return
 	}
-	if !ok {
+	if !advanced {
 		log.Debugf("image task poll: task %s was already advanced by another writer", task.TaskID)
 		return
-	}
-	if _, rerr := op.ImageTaskRefund(persistCtx, task); rerr != nil {
-		log.Errorf("image task poll: refund task %s failed: %v", task.TaskID, rerr)
 	}
 	op.ImageTaskReservationRelease(task.TaskID)
 	if taskLog == nil {

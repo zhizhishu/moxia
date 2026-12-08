@@ -3,12 +3,13 @@
 import { useMemo } from 'react';
 import { useTranslations } from 'next-intl';
 import { TrendingUp } from 'lucide-react';
-import { useStatsModelRank, type StatsModelRankFormatted } from '@/api/endpoints/stats';
+import type { StatsModelRankFormatted } from '@/api/endpoints/stats';
 import { Tabs, TabsList, TabsTrigger, TabsContents, TabsContent } from '@/components/animate-ui/components/animate/tabs';
 import { useHomeViewStore, type RankSortMode } from '@/components/modules/home/store';
+import { useHomeStatsModelRank } from './use-home-stats';
 
 export function Rank() {
-    const { data: modelRankData, isPending, isError } = useStatsModelRank();
+    const { data: modelRankData, isPending, isError } = useHomeStatsModelRank();
     const t = useTranslations('home.rank');
     // 吞吐中位数的文案键在 home.modelHealth（与模型健康卡同一份，不另造一个）。
     const tHealth = useTranslations('home.modelHealth');

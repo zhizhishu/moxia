@@ -4,7 +4,7 @@ import { Loader2, Square } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { useAuditJobs, useCancelAuditJob, type AuditJob, type AuditResult } from '@/api/endpoints/model-audit';
-import { ModelAuditQueue } from './Queue';
+import { ModelAuditQueue, cancelFailureOptions } from './Queue';
 import { isHlwyJob } from './hlwy';
 import { queueOrder, taskBlocks, type BlockState } from './v6';
 
@@ -139,7 +139,7 @@ export function TasksView({
                         key={job.id}
                         job={job}
                         position={position}
-                        onCancel={() => cancelJob.mutate(job.id)}
+                        onCancel={() => cancelJob.mutate(job.id, cancelFailureOptions())}
                         canceling={cancelJob.isPending && cancelJob.variables === job.id}
                     />
                 ))

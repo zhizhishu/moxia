@@ -43,11 +43,9 @@ const (
 
 // Settings 是编排层需要的配置快照。
 //
-// 传值而不是每次去读 setting：一轮处理里如果开关在跑到一半被关掉，
-// 前半轮按开、后半轮按关会让同一条任务的处理依据不一致。
+// 传值而不是每次去读 setting：一轮处理里开关被改会让同一条任务前后依据不一致。
 type Settings struct {
-	// Enabled 是总开关。关掉时提交一律 404（不是 403：见 async_image_enabled 的先例，
-	// 403 会让人以为是自己权限不够而去要权限）。
+	// Enabled 是总开关。关掉时提交一律 404（不是 403：403 会让人以为是自己权限不够去要权限）。
 	Enabled bool
 	// MaxItems 是单批条数上限。
 	MaxItems int
@@ -118,8 +116,7 @@ func (e *PolicyReplayRejection) Error() string { return e.Message }
 type SubmitInput struct {
 	OwnerUserID  int
 	OwnerTokenID int
-	// Model 是**客户端请求的**模型名（用于校验支持与计量），
-	// 真正发给上游的是渠道映射后的名字。
+	// Model 是**客户端请求的**模型名（校验与计量用），真正发给上游的是映射后的名字。
 	Model            string
 	Items            []SubmitItem
 	ResponseMimeType string
@@ -129,10 +126,11 @@ type SubmitInput struct {
 	Metadata         map[string]string
 	// Provider 只用于校验（必须是已知值）；选哪个渠道由 ResolveChannel 决定。
 	Provider string
-	// AccessPlan 是这次请求解析出的档（handler 用 heldRequestAccessPlan 传入：中间件
-	// 在鉴权出口解析过的那一份，或按严格口径现解）。计价按它的计费档缩放单价；为 nil
-	// 时才自己按 Key 主档解析（见 pricing.go）。
+	// AccessPlan 是这次请求解析出的档（计价按它的计费档缩放；为 nil 时按 Key 主档解析）。
 	AccessPlan *model.AccessPlan
+	// PlanRequired 表示这次请求处在方案语义里（Key 有绑定 / 点名了方案 / 鉴权出口有解析结果）：
+	// 候选渠道必须与本档、本模型的合法成员/目标取交集，AccessPlan 为 nil 时直接 fail closed。
+	PlanRequired bool
 }
 
 // Submit 落一条待执行的任务。
@@ -161,6 +159,10 @@ func (s *Service) Submit(ctx context.Context, input SubmitInput) (*model.BatchIm
 				input.Items[index].CustomID, promptLen, maxPromptChars)
 		}
 	}
+	// 输出单位：一条子项就一张图；多图交付未实现，所以在**受理**这一步就拒（见 batchImageOutputsPerItem）。
+	if err := validateOutputUnits(input.Items); err != nil {
+		return nil, err
+	}
 
 	if digest, ok := batchImagePolicyDigest(input.Items, input.ResponseMimeType, input.AspectRatio, input.ImageSize); ok {
 		if _, code, message, hit := relay.CheckPolicyReplayDigest(input.OwnerUserID, input.OwnerTokenID, digest); hit {
@@ -188,7 +190,9 @@ func (s *Service) Submit(ctx context.Context, input SubmitInput) (*model.BatchIm
 	//
 	// 为什么不等到 worker 再选：批处理一旦交给某家上游，中途换渠道意味着
 	// 批次句柄作废、钱没法算。所以这里选完就固定，渠道后来挂了就如实失败退款。
-	selection, err := SelectChannel(ctx, input.Model)
+	//
+	// 候选渠道必须先过方案边界（input.AccessPlan + input.PlanRequired）：档外渠道一律不选。
+	selection, err := SelectChannelInPlan(ctx, PlanContext{Plan: input.AccessPlan, Required: input.PlanRequired}, input.Model)
 	if err != nil {
 		return nil, err
 	}
@@ -219,9 +223,7 @@ func (s *Service) Submit(ctx context.Context, input SubmitInput) (*model.BatchIm
 	}
 
 	// 预扣：按"全部条目都成功"占一笔额度。终态时按实际成功数结算，多退。
-	//
-	// 按上限扣而不是按预估扣，是因为预估不出来（一条 prompt 出几张图只有上游知道）。
-	// 按上限扣的代价是提交时手上得有这笔钱；换来的是永远不会超支。
+	// 按上限扣（每条一张，见 batchImageOutputsPerItem）而不是预估扣；代价是提交时手上得有这笔钱。
 	holdAmount := priced.UnitPrice * float64(countOutputs(input.Items))
 	if holdAmount > 0 {
 		// 🔴 这里**不能**用 op.UserCanRelay 的返回值当余额。
@@ -261,9 +263,8 @@ func (s *Service) Submit(ctx context.Context, input SubmitInput) (*model.BatchIm
 	// loadItems 会看到 0 条子项，于是按"没有条目可提交"abort + 退款；
 	// 而 HTTP 那边可能随后成功返回给客户端一个已经失败的任务。
 	//
-	// 这里不引入中转状态（那会污染状态机），而是让**取任务的查询**要求
-	// "该批次已有子项"：空窗里的任务对推进器不可见，子项落库后自然出现。
-	// 见 op.BatchImageListExecutable 的 EXISTS 子查询。
+	// 这里不引入中转状态（那会污染状态机），而是让**取任务的查询**要求"该批次已有子项"：
+	// 空窗里的任务对推进器不可见，子项落库后自然出现（见 op.BatchImageListExecutable 的 EXISTS 子查询）。
 	now := time.Now()
 	requestJSON, err := json.Marshal(map[string]any{
 		"model":              input.Model,
@@ -352,7 +353,7 @@ func (s *Service) Submit(ctx context.Context, input SubmitInput) (*model.BatchIm
 			RequestHash:         op.BatchImageRequestHash([]byte(item.Prompt)),
 			SourceLineNumber:    index + 1,
 			ProviderSourceObj:   "",
-			ImageCount:          item.OutputCount,
+			ImageCount:          batchImageOutputsPerItem,
 		})
 	}
 	if err := op.BatchImageItemCreateBatch(ctx, items); err != nil {
@@ -633,6 +634,12 @@ func PublicError(err error) (code string, message string) {
 		return "BATCH_IMAGE_TOO_MANY_ACTIVE_JOBS", truncateText(err.Error(), maxPublicErrorChars)
 	case errors.Is(err, ErrIdempotencyConflict):
 		return "BATCH_IMAGE_IDEMPOTENCY_CONFLICT", "the idempotency key was reused with a different request body"
+	case errors.Is(err, ErrUnsupportedOutputCount):
+		return "BATCH_IMAGE_UNSUPPORTED_OUTPUT_COUNT", truncateText(err.Error(), maxPublicErrorChars)
+	case errors.Is(err, ErrModelOutsidePlan):
+		return "BATCH_IMAGE_MODEL_OUTSIDE_PLAN", truncateText(err.Error(), maxPublicErrorChars)
+	case errors.Is(err, ErrPlanUnavailable):
+		return "BATCH_IMAGE_PLAN_UNAVAILABLE", truncateText(err.Error(), maxPublicErrorChars)
 	case errors.Is(err, ErrProviderNotConfigured):
 		return "BATCH_IMAGE_PROVIDER_NOT_CONFIGURED", "no channel is configured to serve batch image requests right now"
 	}

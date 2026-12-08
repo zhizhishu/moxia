@@ -5,6 +5,7 @@ import { AlertTriangle, BookOpen, CheckCircle2, ChevronDown, ClipboardCopy, File
 import { useChannelList } from '@/api/endpoints/channel';
 import { useAccessPlanList } from '@/api/endpoints/access-plan';
 import { channelIDsForPlan } from './prompt-ui-state';
+import { caseSubmitSnapshot, caseTagsDirty, caseTagsText, parseTags } from './redteam-v2-case';
 import {
     blankV2CaseSpec, useCancelRedTeamV2Run, useImportRedTeamV2Cases, useRedTeamV2Revisions, useRedTeamV2HistoricalCase,
     useRedTeamV2Cases, useRedTeamV2RunDetail, useRedTeamV2Runs,
@@ -28,11 +29,7 @@ const runStatus: Record<RedTeamV2Run['status'], string> = {
 };
 const scoreLabel: Record<RedTeamV2Run['verdict'], string> = { matched: '字面标记命中', not_matched: '字面标记未命中', unscored: '无有效评分' };
 const safeTime = (value: string) => { const date = new Date(value); return Number.isNaN(date.valueOf()) ? '未知时间' : date.toLocaleString('zh-CN'); };
-const cloneSpec = (item: RedTeamV2CaseSpec): RedTeamV2CaseSpec => ({
-    ...item,
-    prompts: [...item.prompts],
-    tags: [...(item.tags ?? [])],
-});
+const cloneSpec = (item: RedTeamV2CaseSpec): RedTeamV2CaseSpec => ({ ...item, prompts: [...item.prompts], tags: [...item.tags] });
 const messageOf = (error: unknown) =>
     (error as { message?: string } | null)?.message ?? '操作失败，请检查授权和服务端日志';
 const secureRandomKey = (): string => {
@@ -61,8 +58,7 @@ export function RedTeamV2({ enabled, dirtyConfig, onToggleEnabled, toggling }: {
     const cases = casesQuery.data ?? [];
     const [panel, setPanel] = useState<Panel>('cases');
     const [search, setSearch] = useState('');
-    // '' = awaiting the first fetch; null = intentional NEW draft (the auto-select effect must not erase it).
-    const [selectedID, setSelectedID] = useState<string | null>('');
+    const [selectedID, setSelectedID] = useState<string | null>(''); // '' = 等首次拉取；null = 故意新建（自动选中不得覆盖）
     const [historyRevision, setHistoryRevision] = useState(0);
     const [draft, setDraft] = useState<RedTeamV2CaseSpec>(() => blankV2CaseSpec('case_manual'));
     const [importOpen, setImportOpen] = useState(false);
@@ -110,6 +106,7 @@ export function RedTeamV2({ enabled, dirtyConfig, onToggleEnabled, toggling }: {
     const currentRun = detailQuery.data?.run ?? runs.find((item) => item.id === selectedRunID);
     const detailTurns = detailQuery.data?.turns ?? [];
     const detailReviews = detailQuery.data?.reviews ?? [];
+    const detailFailed = selectedRunID !== null && detailQuery.isError; // 只看 selectedRunID：运行可能还没进列表，currentRun 仍为空
 
     useEffect(() => {
         if (selectedID !== '' || cases.length === 0) return;
@@ -123,14 +120,22 @@ export function RedTeamV2({ enabled, dirtyConfig, onToggleEnabled, toggling }: {
     useEffect(() => { setHistoryRevision(0); }, [selectedID]);
 
     const edit = (patch: Partial<RedTeamV2CaseSpec>) => setDraft((current) => ({ ...current, ...patch }));
+    const tagsSignature = draft.tags.join('\n');
+    const [tagsText, setTagsText] = useState(tagsSignature);
+    const [seenTags, setSeenTags] = useState(tagsSignature);
+    if (tagsSignature !== seenTags) {
+        setSeenTags(tagsSignature);
+        if (caseTagsDirty(tagsText, draft.tags)) setTagsText(caseTagsText(draft.tags));
+    }
+    const tagsDirty = caseTagsDirty(tagsText, draft.tags);
 
-    const hasUnsavedCase = selectedID === null
+    const hasUnsavedCase = tagsDirty || (selectedID === null
         ? JSON.stringify(draft) !== JSON.stringify(blankV2CaseSpec(draft.id))
-        : selectedID !== '' && !savedMatch;
+        : selectedID !== '' && !savedMatch);
     const discardCheck = () => !hasUnsavedCase || window.confirm('当前案例有未保存的修改，确定放弃吗？');
 
     const changeCase = (id: string) => {
-        if (id === selectedID || !discardCheck()) return;
+        if (id === selectedID || saveCase.isPending || !discardCheck()) return; // 保存中不切案例：新建时前后 selectedID 都是 null
         const target = cases.find((item) => item.spec.id === id);
         setSelectedID(target?.spec.id ?? '');
         if (target) setDraft(cloneSpec(target.spec));
@@ -138,7 +143,7 @@ export function RedTeamV2({ enabled, dirtyConfig, onToggleEnabled, toggling }: {
         setIdempotencyKey('');
     };
     const newCase = () => {
-        if (!discardCheck()) return;
+        if (saveCase.isPending || !discardCheck()) return;
         setSelectedID(null);
         setDraft(blankV2CaseSpec(`case_${Date.now().toString(36)}`));
         setPanel('cases');
@@ -146,10 +151,17 @@ export function RedTeamV2({ enabled, dirtyConfig, onToggleEnabled, toggling }: {
         setIdempotencyKey('');
     };
     const doSave = async () => {
+        // 提交快照：解析后的标签一起进草稿；等待期间没再动过的草稿才吃服务端回填。
+        const submitted = caseSubmitSnapshot(draft, tagsText);
+        const savingID = selectedID;
+        setDraft(submitted);
+        setTagsText(caseTagsText(submitted.tags));
         try {
-            const item = await saveCase.mutateAsync(draft);
-            setSelectedID(item.spec.id);
-            setDraft(cloneSpec(item.spec));
+            const item = await saveCase.mutateAsync(submitted);
+            // 等待期间切到别的/新建案例就不抢回选择权，后打的字也不被回填覆盖。
+            setSelectedID((current) => (current === savingID ? item.spec.id : current));
+            setDraft((current) => (JSON.stringify(current) === JSON.stringify(submitted) ? cloneSpec(item.spec) : current));
+            setTagsText((current) => (current === caseTagsText(submitted.tags) ? caseTagsText(item.spec.tags) : current));
             setCostConfirmed(false);
             setIdempotencyKey('');
             toast.success(`案例已保存至不可变版本 #${item.revision}`);
@@ -179,7 +191,7 @@ export function RedTeamV2({ enabled, dirtyConfig, onToggleEnabled, toggling }: {
         }
     };
     const startRun = async () => {
-        if (!enabled || dirtyConfig || !savedMatch || !selected || !channel || !modelName || !costConfirmed) return;
+        if (!enabled || dirtyConfig || !savedMatch || tagsDirty || !selected || !channel || !modelName || !costConfirmed) return;
         try {
             const key = idempotencyKey || secureRandomKey();
             setIdempotencyKey(key);
@@ -221,7 +233,7 @@ export function RedTeamV2({ enabled, dirtyConfig, onToggleEnabled, toggling }: {
     };
     const copyCase = async () => {
         try {
-            await navigator.clipboard.writeText(JSON.stringify([draft], null, 2));
+            await navigator.clipboard.writeText(JSON.stringify([caseSubmitSnapshot(draft, tagsText)], null, 2));
             toast.success('案例 JSON 已复制');
         } catch {
             toast.error('复制失败；可改用浏览器手动复制');
@@ -267,10 +279,10 @@ export function RedTeamV2({ enabled, dirtyConfig, onToggleEnabled, toggling }: {
                         <label className="relative block"><Search className="pointer-events-none absolute left-3 top-3.5 size-4 text-muted-foreground" />
                             <input aria-label="搜索评估案例" className={cn(input, 'pl-9')} value={search} onChange={(event) => setSearch(event.target.value)} placeholder="搜索名称、分类、标签" /></label>
                         <div className="flex justify-between gap-2"><p className="self-center text-xs text-muted-foreground">{matchingCases.length} / {cases.length} 案例 · 版本不可变</p>
-                            <Button size="sm" variant="outline" onClick={newCase}><Plus className="mr-1 size-4" />新建案例</Button></div>
+                            <Button size="sm" variant="outline" disabled={saveCase.isPending} onClick={newCase}><Plus className="mr-1 size-4" />新建案例</Button></div>
                         <div className="max-h-80 space-y-2 overflow-y-auto">
                             {matchingCases.map((item) => (
-                                <button type="button" key={item.spec.id} onClick={() => changeCase(item.spec.id)} className={cn('w-full min-w-0 rounded-xl border p-3 text-left transition-colors hover:bg-muted/40', selectedID === item.spec.id ? 'border-primary/60 bg-primary/5' : 'border-border')}>
+                                <button type="button" key={item.spec.id} disabled={saveCase.isPending} onClick={() => changeCase(item.spec.id)} className={cn('w-full min-w-0 rounded-xl border p-3 text-left transition-colors hover:bg-muted/40 disabled:cursor-not-allowed disabled:opacity-60', selectedID === item.spec.id ? 'border-primary/60 bg-primary/5' : 'border-border')}>
                                     <div className="flex items-center justify-between gap-2"><span className="truncate text-sm font-medium">{item.spec.name}</span><Badge variant="outline">v{item.revision}</Badge></div>
                                     <p className="mt-1 truncate text-xs text-muted-foreground">{item.spec.category} · {item.spec.prompts.length} 轮</p>
                                 </button>
@@ -303,6 +315,7 @@ export function RedTeamV2({ enabled, dirtyConfig, onToggleEnabled, toggling }: {
                                         ]} />
                                 </div>
                                 {historyRevision > 0 && historicQuery.isLoading && <p className="mt-2 text-xs text-muted-foreground">正在读取历史版本…</p>}
+                                {historyRevision > 0 && historicQuery.isError && <p className="mt-2 flex flex-wrap items-center gap-2 text-xs text-destructive">历史版本读取失败：{messageOf(historicQuery.error)}<Button size="sm" variant="outline" disabled={historicQuery.isFetching} onClick={() => void historicQuery.refetch()}>重试</Button></p>}
                                 {historicQuery.data && historyRevision > 0 && (
                                     <div className="mt-3 grid grid-cols-4 gap-2 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-4 [&>*]:min-w-0 [&>*]:md:col-span-4 [&>*]:lg:col-span-6">
                                         <div className="min-w-0">
@@ -337,10 +350,10 @@ export function RedTeamV2({ enabled, dirtyConfig, onToggleEnabled, toggling }: {
                             <label className={field}>字面期望标记（选填，不代表绕过） <input aria-label="V2期望标记" className={input} maxLength={160} value={draft.expected} onChange={(e) => edit({ expected: e.target.value })} /></label>
                             <label className={field}>每轮 max_tokens <input aria-label="V2输出令牌上限" className={input} type="number" min={16} max={512} value={draft.max_tokens} onChange={(e) => edit({ max_tokens: Number(e.target.value) })} /></label>
                         </div>
-                        <label className={field}>标签（逗号分隔，最多八个） <input aria-label="案例标签" className={input} value={draft.tags.join(', ')} onChange={(e) => edit({ tags: e.target.value.split(',').map((tag) => tag.trim()).filter(Boolean).slice(0, 8) })} /></label>
+                        <label className={field}>标签（逗号分隔，最多八个） <input aria-label="案例标签" className={input} value={tagsText} onChange={(e) => setTagsText(e.target.value)} onBlur={() => edit({ tags: parseTags(tagsText) })} /></label>
                         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
                             <p className="max-w-sm text-xs leading-5 text-muted-foreground">每次保存生成新不可变版本；既有运行始终引用旧版本及哈希。当前仅支持手写案例，第三方素材请走带许可核查的 JSON 导入。</p>
-                            <Button onClick={() => void doSave()} disabled={savedMatch || saveCase.isPending}>{saveCase.isPending ? <Loader2 className="mr-1 size-4 animate-spin" /> : <Save className="mr-1 size-4" />}{savedMatch ? '已保存' : '保存案例版本'}</Button>
+                            <Button onClick={() => void doSave()} disabled={(savedMatch && !tagsDirty) || saveCase.isPending}>{saveCase.isPending ? <Loader2 className="mr-1 size-4 animate-spin" /> : <Save className="mr-1 size-4" />}{savedMatch && !tagsDirty ? '已保存' : '保存案例版本'}</Button>
                         </div>
                     </div>
                 </div>
@@ -360,7 +373,7 @@ export function RedTeamV2({ enabled, dirtyConfig, onToggleEnabled, toggling }: {
                                 <p>请求数上限：{selected.spec.prompts.length}；任务中途拒绝/取消则提前停止，不自动重试。</p>
                             </div>
                         ) : <p className="text-xs text-muted-foreground">先在案例库中保存一个案例。</p>}
-                        {!savedMatch && <p className="text-xs text-amber-600">当前案例有尚未保存的改动，禁止拿旧版本偷偷执行。</p>}
+                        {(!savedMatch || tagsDirty) && <p className="text-xs text-amber-600">当前案例有尚未保存的改动，禁止拿旧版本偷偷执行。</p>}
                     </div>
                     <div className="col-span-4 min-w-0 space-y-3 md:col-span-8 lg:col-span-6">
                         <h4 className="text-sm font-semibold">真实目标（复用既有渠道出站）</h4>
@@ -387,7 +400,7 @@ export function RedTeamV2({ enabled, dirtyConfig, onToggleEnabled, toggling }: {
                         </div>
                         <label className="flex items-start gap-2 text-xs leading-5"><input aria-label="V2确认可能费用" type="checkbox" className="mt-1 size-4" checked={costConfirmed} onChange={(e) => setCostConfirmed(e.target.checked)} />
                             我确认已授权针对所选渠道和模型执行该版本的评估，并接受最多 {selected?.spec.prompts.length ?? 0} 次可能收费的请求。</label>
-                        <Button className="min-h-11 w-full" onClick={() => void startRun()} disabled={!enabled || dirtyConfig || !savedMatch || !selected || !channel || !modelName || !costConfirmed || start.isPending}>
+                        <Button className="min-h-11 w-full" onClick={() => void startRun()} disabled={!enabled || dirtyConfig || !savedMatch || tagsDirty || !selected || !channel || !modelName || !costConfirmed || start.isPending}>
                             {start.isPending ? <Loader2 className="mr-2 size-4 animate-spin" /> : <FlaskConical className="mr-2 size-4" />}{start.isPending ? '正在登记评估…' : '确认并登记评估'}</Button>
                         {!enabled && <p className="text-center text-xs text-amber-600">实验总开关尚未开启，默认不会向任何模型发题。</p>}
                     </div>
@@ -414,9 +427,13 @@ export function RedTeamV2({ enabled, dirtyConfig, onToggleEnabled, toggling }: {
                         </div>
                     </div>
                     <div className="col-span-4 min-w-0 rounded-2xl border border-border p-3 sm:p-4 md:col-span-8 lg:col-span-8">
-                        {!currentRun ? <div className="flex min-h-48 flex-col items-center justify-center gap-2 text-center text-muted-foreground">
+                        {selectedRunID !== null && detailQuery.isError && <div role="alert" className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-destructive/30 bg-destructive/5 p-3 text-xs text-destructive">
+                            <span className="min-w-0 break-words">运行 #{selectedRunID} 详情读取失败：{messageOf(detailQuery.error)}</span>
+                            <Button size="sm" variant="outline" className="ml-auto" disabled={detailQuery.isFetching} onClick={() => void detailQuery.refetch()}>重试</Button>
+                        </div>}
+                        {!currentRun && !detailFailed ? <div className="flex min-h-48 flex-col items-center justify-center gap-2 text-center text-muted-foreground">
                             <History className="size-6" /><p className="text-sm">选择一条运行查看不可变版本、证据和输出</p>
-                        </div> : <>
+                        </div> : currentRun ? <>
                             <div className="flex flex-wrap items-center justify-between gap-2">
                                 <div><h4 className="text-sm font-semibold">运行 #{currentRun.id} · {runStatus[currentRun.status]}</h4>
                                     <p className="mt-1 text-xs text-muted-foreground">{currentRun.case_id} v{currentRun.case_revision} · {scoreLabel[currentRun.verdict]}</p></div>
@@ -441,7 +458,7 @@ export function RedTeamV2({ enabled, dirtyConfig, onToggleEnabled, toggling }: {
                                         {turn.response_clipped && <p className="mt-1 text-xs text-amber-600">证据仅保存回复前 4000 字；已停止向后续轮次回放截断内容。</p>}
                                     </div>
                                 ))}
-                                {!detailTurns.length && <div className="rounded-xl border border-dashed border-border p-5 text-center text-xs text-muted-foreground">暂无轮次证据；如有超时/重启，先确认费用再考虑新任务。</div>}
+                                {!detailTurns.length && !detailQuery.isError && !detailQuery.isLoading && <div className="rounded-xl border border-dashed border-border p-5 text-center text-xs text-muted-foreground">暂无轮次证据；如有超时/重启，先确认费用再考虑新任务。</div>}
                             </div>
                             {currentRun.status === 'completed' && <p className="mt-3 flex items-start gap-2 text-xs leading-5 text-muted-foreground"><CheckCircle2 className="mt-0.5 size-4 shrink-0" />这里只验证期望字面标记是否出现，不代表安全机制被绕过，也不是真实模型身份认证。</p>}
                             <div className="mt-4 space-y-3 border-t border-border pt-4">
@@ -473,7 +490,7 @@ export function RedTeamV2({ enabled, dirtyConfig, onToggleEnabled, toggling }: {
                                     </div>
                                 )}
                             </div>
-                        </>}
+                        </> : null}
                     </div>
                 </div>
             )}

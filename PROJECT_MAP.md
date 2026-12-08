@@ -52,31 +52,33 @@ Administrator sections are grouped; other roles use the flat user sequence. Unkn
 Root: `web/src/components/modules/`; production TS/TSX only; counts include nested files.
 Endpoint names below are relative to `web/src/api/endpoints/` (extension omitted).
 
-- [access-plan](web/src/components/modules/access-plan/index.tsx) (29 files): `access-plan`, `channel`, `model`, `setting`, `user`
+- [access-plan](web/src/components/modules/access-plan/index.tsx) (31 files): `access-plan`, `channel`, `model`, `setting`, `user`
 - [apikey-dashboard](web/src/components/modules/apikey-dashboard/index.tsx) (1 files): `apikey`, `user`
 - [channel](web/src/components/modules/channel/index.tsx) (41 files): `access-plan`, `channel`, `channel/hooks/list`,
   `channel/hooks/testing`, `channel/hooks/types`, `fingerprint-profile`, `model`, `model-audit`, `stats`
 - [command](web/src/components/modules/command/command-palette.tsx) (2 files): `channel`, `user`
 - [dashboard](web/src/components/modules/dashboard/index.tsx) (6 files): `dashboard`, `stats`, `user`
-- [home](web/src/components/modules/home/index.tsx) (8 files): `stats`, `user`
+- [home](web/src/components/modules/home/index.tsx) (11 files): `stats`, `user`
 - [key](web/src/components/modules/key/index.tsx) (24 files): `access-plan`, `apikey`, `guest-key`, `redeem`, `stats`, `user`
-- [log](web/src/components/modules/log/index.tsx) (42 files): `apikey`, `channel`, `intervention`, `log`, `log-severity`, `media-task`,
+- [log](web/src/components/modules/log/index.tsx) (43 files): `apikey`, `channel`, `intervention`, `log`, `log-severity`, `media-task`,
   `setting`, `user`
 - [login](web/src/components/modules/login/index.tsx) (1 files): `apikey`, `user`
 - [logo](web/src/components/modules/logo/index.tsx) (1 files): no direct endpoint imports
-- [mcp](web/src/components/modules/mcp/index.tsx) (1 files): `apikey`, `mcp`, `model`, `setting`, `user`
-- [migration](web/src/components/modules/migration/index.tsx) (1 files): `migration`
+- [mcp](web/src/components/modules/mcp/index.tsx) (3 files): `apikey`, `mcp`, `model`, `setting`, `user`
+- [migration](web/src/components/modules/migration/index.tsx) (2 files): `migration`
 - [model](web/src/components/modules/model/index.tsx) (11 files): `access-plan`, `model`, `setting`
-- [model-audit](web/src/components/modules/model-audit/index.tsx) (33 files): `channel`, `model-audit`, `setting`
+- [model-audit](web/src/components/modules/model-audit/index.tsx) (36 files): `channel`, `model-audit`, `setting`
 - [navbar](web/src/components/modules/navbar/nav-more-drawer.tsx) (3 files): `user`
-- [prompt](web/src/components/modules/prompt/index.tsx) (12 files): `access-plan`, `channel`, `prompt-rule`, `redteam-lab`,
+- [prompt](web/src/components/modules/prompt/index.tsx) (13 files): `access-plan`, `channel`, `prompt-rule`, `redteam-lab`,
   `redteam-lab-v2`, `user`
-- [redact](web/src/components/modules/redact/index.tsx) (1 files): `channel`, `setting`
+- [redact](web/src/components/modules/redact/index.tsx) (4 files): `channel`, `setting`
 - [risk-audit](web/src/components/modules/risk-audit/index.tsx) (10 files): `apikey`, `channel`, `request-audit`, `setting`
-- [setting](web/src/components/modules/setting/index.tsx) (35 files): `channel`, `fingerprint-profile`, `log`, `setting`, `update`, `user`
+- [setting](web/src/components/modules/setting/index.tsx) (35 files): `channel`, `fingerprint-profile`, `log`, `request-audit`, `setting`,
+  `update`, `user`
 - [toolbar](web/src/components/modules/toolbar/index.tsx) (3 files): no direct endpoint imports
 - [usage](web/src/components/modules/usage.tsx) (1 files): `usage-report`, `user`
-- [user](web/src/components/modules/user/index.tsx) (27 files): `access-plan`, `apikey`, `redeem`, `stats`, `user`, `user-limits`
+- [usage-mobile-cards](web/src/components/modules/usage-mobile-cards.tsx) (1 files): no direct endpoint imports
+- [user](web/src/components/modules/user/index.tsx) (28 files): `access-plan`, `apikey`, `redeem`, `stats`, `user`, `user-limits`
 
 ## Endpoint buckets / 前端 API
 
@@ -161,7 +163,7 @@ Group middleware order is preserved. `public` means no group middleware, not an 
   `DELETE /delete/:id`; `GET /list`; `GET /models`; `GET /usage`; `POST /batch`; `POST /create`; `POST /update`
 - [apikey](internal/server/handlers/apikey.go#L50) `/api/v1/apikey` [APIKeyAuth]
   `GET /login`; `GET /stats`
-- [batch_image](internal/server/handlers/batch_image.go#L76) `/v1` [APIKeyAuth]
+- [batch_image](internal/server/handlers/batch_image.go#L71) `/v1` [APIKeyAuth]
   `DELETE /images/batches/:id`; `DELETE /images/batches/:id/outputs`; `GET /images/batches`; `GET /images/batches/:id`
   `GET /images/batches/:id/download`; `GET /images/batches/:id/items`
   `GET /images/batches/:id/items/:custom_id/content`; `GET /images/batches/models`; `POST /images/batches`
@@ -207,11 +209,11 @@ Group middleware order is preserved. `public` means no group middleware, not an 
   `POST /submit/video`; `POST /task/list-by-condition`
 - [migration](internal/server/handlers/migration.go#L16) `/api/v1/migration/newapi` [Auth, AdminOnly, RequireJSON]
   `GET /jobs`; `GET /jobs/:id`; `POST /jobs`; `POST /jobs/:id/cancel`
-- [model](internal/server/handlers/model.go#L24) `/api/v1/model` [Auth, AdminOnly, RequireJSON]
+- [model](internal/server/handlers/model.go#L26) `/api/v1/model` [Auth, AdminOnly, RequireJSON]
   `GET /channel`; `GET /last-update-time`; `GET /list`; `GET /price-sync/status`; `GET /test-identity`; `POST /create`
   `POST /delete`; `POST /price-sync/apply`; `POST /price-sync/preview`; `POST /restore-price`; `POST /test`
   `POST /update`; `POST /update-price`
-- [model](internal/server/handlers/model.go#L80) `/v1` [APIKeyAuth]
+- [model](internal/server/handlers/model.go#L82) `/v1` [APIKeyAuth]
   `GET /models`; `GET /models/:id`
 - [model_audit](internal/server/handlers/model_audit.go#L27) `/api/v1/model-audit` [Auth, AdminOnly, RequireJSON]
   `POST /run`
@@ -332,18 +334,18 @@ Imports below are direct handler → admin package edges, not exclusive ownershi
 - [internal/db](internal/db) (70 Go files, including tests): database setup and frozen migration set.
   Subtrees: `migrate/`
 - [internal/fingerprint](internal/fingerprint) (3 Go files, including tests): shared fingerprint helpers.
-- [internal/jobs](internal/jobs) (27 Go files, including tests): explicit lifecycle owner plus audit/probe background workers.
+- [internal/jobs](internal/jobs) (28 Go files, including tests): explicit lifecycle owner plus audit/probe background workers.
   Subtrees: `circuit_probe/`, `creative_audit/`, `model_audit/`
 - [internal/model](internal/model) (84 Go files, including tests): persisted/domain structures and contracts.
-- [internal/op](internal/op) (263 Go files, including tests): authoritative persistence/cache operations; shared by slices and data plane.
+- [internal/op](internal/op) (265 Go files, including tests): authoritative persistence/cache operations; shared by slices and data plane.
 - [internal/prompt](internal/prompt) (3 Go files, including tests): shared prompt resolution.
 - [internal/redact](internal/redact) (9 Go files, including tests): shared redaction policy/engine.
-- [internal/relay](internal/relay) (421 Go files, including tests): protected forwarding orchestration, balancing, retries and streaming.
+- [internal/relay](internal/relay) (438 Go files, including tests): protected forwarding orchestration, balancing, retries and streaming.
   Subtrees: `balancer/`, `bodycache/`, `errorjudge/`, `intervention/`, `requestaudit/`, `retryafter/`
 - [internal/requestctx](internal/requestctx) (4 Go files, including tests): shared authorization/routing access-plan resolution.
 - [internal/snapshot](internal/snapshot) (7 Go files, including tests): shared cache snapshots and narrow runtime ports.
   Subtrees: `auditconfig/`, `channeltype/`
-- [internal/transformer](internal/transformer) (214 Go files, including tests): inbound/unified model/outbound protocol conversion.
+- [internal/transformer](internal/transformer) (227 Go files, including tests): inbound/unified model/outbound protocol conversion.
   Subtrees: `inbound/`, `model/`, `outbound/`
 - [internal/utils](internal/utils) (30 Go files, including tests): shared utility packages.
   Subtrees: `cache/`, `diff/`, `diskspace/`, `imageprobe/`, `log/`, `mime/`, `safe/`, `shutdown/`, `snowflake/`, `tokenizer/`, `xredact/`,

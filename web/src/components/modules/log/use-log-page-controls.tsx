@@ -15,7 +15,7 @@ import { providerFilters, dateRangeShortcuts, DATE_RANGE_MAX_DAYS, localDateInpu
 
 import type { useLogPageState } from './use-log-page-state';
 export function useLogPageControls(state: ReturnType<typeof useLogPageState>) {
-    const { t, todayLabel, defaultRange, listScrollerRef, setDetailSnapshot, setDetailDialogOpen, listShellRef, freshLogIDs, logPanel, selectedUserID, setSelectedUserID, setSelectedAPIKeyID, selectedEndpoint, setSelectedEndpoint, selectedProvider, setSelectedProvider, selectedModel, setSelectedModel, setModelPickerOpen, setModelSearchQuery, startDate, setStartDate, endDate, setEndDate, severityFilter, setSeverityFilter, mismatchFilter, setMismatchFilter, searchKeyword, setSearchKeyword, deferredSearch, setCurrentPage, currentPage, totalPages, users, exportLogs, setExportBytes, exportAbortRef, selectedAPIKey, effectiveSelectedAPIKeyID, startTime, endTime, mismatchParam, severityCounts, countsError, refreshCounts, logs, hasMore, isLoading, isLoadingMore, isQueryError, loadMore, freezeLiveInsert, resumeLiveInsert, logsRef } = state;
+    const { t, todayLabel, defaultRange, listScrollerRef, setDetailSnapshot, setDetailDialogOpen, listShellRef, freshLogIDs, logPanel, selectedUserID, setSelectedUserID, setSelectedAPIKeyID, selectedEndpoint, setSelectedEndpoint, selectedProvider, setSelectedProvider, selectedModel, setSelectedModel, setModelPickerOpen, setModelSearchQuery, startDate, setStartDate, endDate, setEndDate, severityFilter, setSeverityFilter, mismatchFilter, setMismatchFilter, searchKeyword, setSearchKeyword, deferredSearch, setCurrentPage, currentPage, totalPages, users, exportLogs, setExportBytes, exportAbortRef, selectedAPIKey, effectiveSelectedAPIKeyID, startTime, endTime, mismatchParam, severityCounts, countsError, refreshCounts, logs, hasMore, isLoading, isLoadingMore, isQueryError, loadMore, freezeLiveInsert, resumeLiveInsert, logsRef, canGoPrevPage, canGoNextPage, hasPagination } = state;
     const handleSelectEndpoint = (value: string) => {
         setSelectedEndpoint(value);
         setCurrentPage(1);
@@ -264,24 +264,26 @@ export function useLogPageControls(state: ReturnType<typeof useLogPageState>) {
         // 手机端分页：作为虚拟列表的页脚渲染——位于滚动容器内、排在 dock 占位（spacer）之前。
         // 这里不加任何底部留白：底部让位统一由 VirtualizedGrid 的 spacer 负责，避免双份 padding。
         // 放在 memo 内构建，footer 的引用才不会因为页面级重渲染（实时刷新等）每次都变。
-        const mobilePagination = (currentPage > 1 || (totalPages !== undefined && totalPages > 1)) ? (
+        // 总数不可用时 hasPagination/canGoNextPage 已由 state 按「上一页状态 + 本页是否满页」兜底，
+        // 分页块不再因为 totalPages 缺失就整块消失。
+        const mobilePagination = hasPagination ? (
             <div data-log-pagination="" className="flex items-center gap-2 pt-2 md:hidden">
                 <Button
                     variant="outline"
                     size="sm"
                     onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                    disabled={currentPage <= 1 || isLoading}
+                    disabled={!canGoPrevPage || isLoading}
                     className="h-11 flex-1 gap-2 rounded-lg"
                 >
                     <ChevronLeft className="size-4" />
                     <span>上一页</span>
                 </Button>
-                <span className="shrink-0 text-xs tabular-nums text-muted-foreground">第 {currentPage} / {totalPages ?? '—'} 页</span>
+                <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{totalPages !== undefined ? `第 ${currentPage} / ${totalPages} 页` : `第 ${currentPage} 页`}</span>
                 <Button
                     variant="outline"
                     size="sm"
-                    onClick={() => totalPages !== undefined && setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                    disabled={totalPages === undefined || currentPage >= totalPages || isLoading}
+                    onClick={() => setCurrentPage((p) => totalPages !== undefined ? Math.min(totalPages, p + 1) : p + 1)}
+                    disabled={!canGoNextPage || isLoading}
                     className="h-11 flex-1 gap-2 rounded-lg"
                 >
                     <span>下一页</span>
@@ -346,7 +348,7 @@ export function useLogPageControls(state: ReturnType<typeof useLogPageState>) {
         }
         // 始终分页：导航交给分页控件（手机在页脚、桌面在筛选卡）；实时模式下也不显示"已全部加载"（还有新日志会来）。
         return mobilePagination;
-    }, [allTimeCounts?.total, allTimeCountsError, currentPage, filteredLogs.length, hasActiveFilter, hasMore, handleResetFilters, isLoading, isLoadingMore, isQueryError, loadMore, t, totalPages]);
+    }, [allTimeCounts?.total, allTimeCountsError, canGoNextPage, canGoPrevPage, currentPage, filteredLogs.length, hasActiveFilter, hasMore, handleResetFilters, hasPagination, isLoading, isLoadingMore, isQueryError, loadMore, t, totalPages]);
 
     return { handleSelectEndpoint, handleSelectProvider, handleSelectModel, applyDateRangeShortcut, handleResetFilters, isDefaultRange, hasActiveFilter, activePills, activeDateShortcut, calendarSelected, todayDate, calendarEarliest, handleCalendarSelect, badgeCount, filteredLogs, historyLogIDs, listIsEmpty, allTimeCounts, allTimeCountsError, refreshAllTimeCounts, canLoadMore, handleReachEnd, handleRefresh, handleExport, detailActiveId, openDetail, closeDetail, navigateDetail, detailCanPrev, detailCanNext, focusLogRow, onDetailOpenChange, renderLogCard, getLogRowClassName, showPendingLogs, getLogRowKey, footer };
 }

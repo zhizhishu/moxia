@@ -374,20 +374,22 @@ func convertAssistantMessageToResponses(msg model.Message) []ResponsesItem {
 	return items
 }
 
+// convertToolMessageToResponses rebuilds one internal tool message onto a
+// Responses `function_call_output` item.
+//
+// A string tool result keeps its prior shape: `output` is the plain string the
+// client/upstream sent (`content: "..."` on the internal model). Only an explicit
+// content-part array is expanded into `output: [{type:"input_text"|"input_image"|
+// "input_file"}]`, so a text-only array keeps byte-identical behaviour to the old
+// text-only loop while image/file tool results survive instead of being dropped
+// (see ConvertToolOutputContentItems).
 func convertToolMessageToResponses(msg model.Message) ResponsesItem {
 	var output ResponsesInput
 
 	if msg.Content.Content != nil {
 		output.Text = msg.Content.Content
-	} else if len(msg.Content.MultipleContent) > 0 {
-		for _, p := range msg.Content.MultipleContent {
-			if p.Type == "text" && p.Text != nil {
-				output.Items = append(output.Items, ResponsesItem{
-					Type: "input_text",
-					Text: p.Text,
-				})
-			}
-		}
+	} else if items := ConvertToolOutputContentItems(msg.Content.MultipleContent); len(items) > 0 {
+		output.Items = items
 	}
 
 	if output.Text == nil && len(output.Items) == 0 {

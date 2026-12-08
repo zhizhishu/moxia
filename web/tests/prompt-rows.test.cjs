@@ -1,5 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 
 const { load } = require('./load-typescript.cjs');
 
@@ -75,4 +77,69 @@ test('matchesPromptSearch：每个词都要命中某个字段，不分大小写'
     assert.equal(matchesPromptSearch('vip claude', 'vip', 'gpt-4o'), false);
     assert.equal(matchesPromptSearch('中文', null, undefined, '只用中文回答'), true);
     assert.equal(matchesPromptSearch('#3', 'Codex', '#3'), true);
+});
+
+// ---------------------------------------------------------------------------
+// Track 6 B: prompt draft preservation / pending lock / nested-control guards.
+// ---------------------------------------------------------------------------
+
+const promptModule = (file) => fs.readFileSync(path.join(__dirname, '..', 'src/components/modules/prompt', file), 'utf8');
+
+const draftValue = (overrides = {}) => ({ text: 'server text', mode: 'before', enabled: true, audience: 'all', ...overrides });
+
+test('草稿按规则 key 存在面板之上：行折叠 / 列表刷新都不会把改动丢掉', () => {
+    const state = load('src/components/modules/prompt/prompt-ui-state.ts');
+    // B is still reworking this helper's name: resolve by capability, not by spelling.
+    const acceptSave = state.acceptPromptSave ?? state.acceptRuleDraftSave ?? state.acceptRuleSave;
+    assert.equal(typeof acceptSave, 'function', '草稿接受保存的 helper 必须存在');
+    const saved = draftValue();
+    let map = {};
+    map = state.editPromptDraft(map, '7', saved, (value) => ({ ...value, text: 'typed' }));
+    // 同一 key 再改一次：基于草稿而不是重新从服务端快照起步
+    map = state.editPromptDraft(map, '7', saved, (value) => ({ ...value, text: `${value.text}!` }));
+    assert.equal(map['7'].value.text, 'typed!');
+    assert.equal(map['7'].baseline.text, 'server text');
+    assert.equal(map['7'].baseline, saved);
+
+    // 保存响应回来时，如果用户又改了（草稿 ≠ 提交内容），必须保留后改的草稿，只把 baseline 推到提交值。
+    const submitted = draftValue({ text: 'typed!' });
+    map = acceptSave(map, '7', submitted);
+    assert.equal(map['7'].value.text, 'typed!');
+    assert.equal(map['7'].baseline.text, 'typed!');
+    map = state.editPromptDraft(map, '7', map['7'].baseline, (value) => ({ ...value, text: 'typed again' }));
+    map = acceptSave(map, '7', submitted);
+    assert.equal(map['7'].value.text, 'typed again', 'late save must keep the newer draft');
+    assert.equal(map['7'].baseline, submitted, 'baseline still confirms what the server acked');
+});
+
+test('规则页把草稿表挂在面板上方，切页签只提示不销草稿', () => {
+    const source = promptModule('index.tsx');
+    assert.match(source, /const \[drafts, setDrafts\] = useState<PromptRuleDraftMap>\(\{\}\)/);
+    assert.match(source, /dirtyRuleDraftKeys\(drafts\)/);
+    assert.match(source, /const draft = selectedKey \? drafts\[selectedKey\] \?\? null : null;/);
+    assert.match(source, /acceptRuleDraftSave\(/);
+    const switchTab = source.slice(source.indexOf('const switchTab'), source.indexOf('const switchTab') + 600);
+    assert.match(switchTab, /dirtyCount > 0/);
+    assert.match(switchTab, /setTab\(next\)/);
+    assert.doesNotMatch(switchTab, /setDrafts\(\{\}\)/, '切页签不能清空草稿');
+});
+
+test('规则编辑器：保存中的 textarea 锁住，不会把刚打的字送给旧响应覆盖', () => {
+    const source = promptModule('rule-editor.tsx');
+    assert.match(source, /<textarea id="prompt-rule-text"[\s\S]{0,600}?disabled=\{saving\}/, '主内容 textarea 在保存中必须禁用');
+    assert.match(source, /onChange=\{\(event\) => onChange\(\(current\) => \(\{ \.\.\.current, text: event\.target\.value \}\)\)\}/);
+    // 保存按钮自身也不能在 pending 时重复提交。
+    assert.match(source, /disabled=\{saving \|\| !dirty \|\| Boolean\(saveProblem\)\}/);
+    // 名字、分段控件与模型模式的多行输入都被同一个 pending 开关锁住。
+    assert.ok((source.match(/disabled=\{saving\}/g) || []).length >= 4, 'saving 必须锁住不止一个输入');
+});
+
+test('规则列表：回车/空格只在卡片自己被聚焦时开弹窗，嵌套控件不重复触发', () => {
+    const source = promptModule('rule-list.tsx');
+    assert.ok((source.match(/if \(event\.target !== event\.currentTarget\) return;/g) || []).length >= 2,
+        '桌面行与手机卡都要先判嵌套目标');
+    assert.match(source, /event\.key === 'Enter' \|\| event\.key === ' '/);
+    assert.match(source, /key=\{rule\.id\}/);
+    assert.match(source, /dirtyKeys\.has\(String\(rule\.id\)\)/);
+    assert.doesNotMatch(source, /key=\{index\}/, '列表 key 不能用下标（嵌套重排会串行）');
 });

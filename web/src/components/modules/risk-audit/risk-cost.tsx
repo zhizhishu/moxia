@@ -1,6 +1,7 @@
 'use client';
 
 import { Card } from './risk-fields';
+import { Button } from '@/components/ui/button';
 
 import type { useRiskAuditPage } from './use-risk-audit-page';
 type RiskAuditState = ReturnType<typeof useRiskAuditPage>;
@@ -8,12 +9,18 @@ type RiskAuditState = ReturnType<typeof useRiskAuditPage>;
 export function renderRiskCost(state: RiskAuditState) {
     const { t, isLoading, costQuery, costRows, costTotals } = state;
     return (<>
-            {/* ⑥ 审查费用（next-1130-3 接线 GET /api/v1/request-audit/cost）：OpenAI 是
-                精确零费用（真 0），决策模型费用估算未实现——cost 列展示 0 但必须带口径说明，
-                不拿未估算冒充零。 */}
+            {/* ⑥ 审查费用（GET /api/v1/request-audit/cost）：OpenAI 是精确零费用（真 0）；
+                决策模型那一列没有可信估算就不填数字，展示「未估算」，不拿 0 冒充。
+                读不出来就直说加载失败 + 重试，不把零值或空表当成结论。 */}
             {/* 卡片容器在调用点封口（共享 Card 在 risk-fields.tsx，不改）。 */}
             <div className="min-w-0 max-w-full overflow-hidden">
             <Card title={t('cost.title')} desc={t('cost.desc')} footer={<span className="min-w-0 max-w-full break-words">{t('cost.hint')}</span>}>
+                {costQuery.isError ? (
+                    <div role="alert" className="flex min-w-0 max-w-full flex-wrap items-center gap-2 px-4 py-5 text-sm text-destructive sm:px-5">
+                        <span className="min-w-0 break-words">{t('cost.loadFailed')}</span>
+                        <Button type="button" size="sm" variant="outline" className="ml-auto" disabled={costQuery.isFetching} onClick={() => void costQuery.refetch()}>{t('cost.retry')}</Button>
+                    </div>
+                ) : (<>
                 <div className="min-w-0 max-w-full px-4 py-4 sm:px-5">
                     {/* 手机两列：数字可能很长（万级/亿级调用），格子 min-w-0 + 数字 truncate，
                         宁可省略号带 title，也不把格子/卡片撑宽。 */}
@@ -65,6 +72,7 @@ export function renderRiskCost(state: RiskAuditState) {
                         </tbody>
                     </table>
                 </div>
+                </>)}
             </Card>
             </div>
     </>);

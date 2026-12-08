@@ -13,8 +13,7 @@ import { matchesRuleSearch, promptRuleCanMove, promptRuleOrdered, promptRuleScop
 
 // 提示词规则表（稿 03）：整页只有这一张白卡——
 // 卡顶一行：左 灰色分段 tabs（全部 / 已启用 / 已关闭）· 搜索 · 右 outline 小按钮（合并预览 / 破甲实验）+ 主按钮（新建规则）；
-// 卡中通栏表格，行点击进居中弹窗编辑；卡底一行：条数 + 叠加顺序说明。
-// 全页只有这一个空态位（表里一行字），不再另开空态卡片。
+// 卡中通栏表格，行点击进居中弹窗编辑；卡底一行：条数 + 叠加顺序说明；空态就是表里那一行字。
 
 const TAG_STYLES: Record<string, string> = {
     plan: 'bg-primary/10 text-primary',
@@ -90,6 +89,8 @@ function RuleRow({ rule, selected, hasDraft, canMoveUp, canMoveDown, moveDisable
             aria-label={`编辑规则 ${rule.name}`}
             onClick={onOpen}
             onKeyDown={(event) => {
+                // 和手机卡片同一口径：Enter/Space 落在开关或上下移按钮上时不能再开一次编辑弹窗。
+                if (event.target !== event.currentTarget) return;
                 if (event.key === 'Enter' || event.key === ' ') {
                     event.preventDefault();
                     onOpen();

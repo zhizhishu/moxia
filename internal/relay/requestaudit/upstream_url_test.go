@@ -3,6 +3,7 @@ package requestaudit
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -128,12 +129,22 @@ func TestNormalizeAuditBaseURL(t *testing.T) {
 
 // 端到端形状：base 是完整 chat 端点 + query 时，decisions 实际打到 /v1/decisions 且
 // query 原样保留（而不是 /v1/chat/completions/v1/decisions 或把 query 拼进路径）。
+// 报文按线上契约走：题目是 {name,type,instructions}（**无 id/text**），回包按
+// answers[].name 认题。
 func TestDecisionsCallerJoinsFullEndpointBase(t *testing.T) {
 	var gotPath, gotQuery string
+	var gotBody map[string]any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotPath, gotQuery = r.URL.Path, r.URL.RawQuery
+		raw, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("read decisions request body: %v", err)
+		}
+		if err := json.Unmarshal(raw, &gotBody); err != nil {
+			t.Errorf("decisions request body is not JSON: %v (%s)", err, raw)
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"answers": []map[string]any{{"id": "r1", "probability": 0.9}},
+			"answers": []map[string]any{{"type": "predicate", "name": "r1", "probability": 0.9}},
 		})
 	}))
 	defer srv.Close()
@@ -151,6 +162,26 @@ func TestDecisionsCallerJoinsFullEndpointBase(t *testing.T) {
 	}
 	if gotPath != "/v1/decisions" || gotQuery != "api-version=1" {
 		t.Fatalf("upstream path=%q query=%q, want /v1/decisions?api-version=1", gotPath, gotQuery)
+	}
+	questions, ok := gotBody["questions"].([]any)
+	if !ok || len(questions) != 1 {
+		t.Fatalf("outbound questions = %#v, want one question", gotBody["questions"])
+	}
+	question, ok := questions[0].(map[string]any)
+	if !ok {
+		t.Fatalf("outbound question = %#v, want an object", questions[0])
+	}
+	if question["name"] != "r1" || question["type"] != "predicate" || question["instructions"] != "q" {
+		t.Fatalf("outbound question = %#v, want name/type/instructions", question)
+	}
+	if _, has := question["id"]; has {
+		t.Fatalf("outbound question still carries a legacy id: %#v", question)
+	}
+	if _, has := question["text"]; has {
+		t.Fatalf("outbound question still carries a legacy text: %#v", question)
+	}
+	if len(question) != 3 {
+		t.Fatalf("outbound question has extra fields: %#v", question)
 	}
 }
 

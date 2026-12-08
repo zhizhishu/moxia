@@ -20,6 +20,7 @@ import { Progress } from '@/components/ui/progress';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue, fromSelectValue, toSelectValue } from '@/components/ui/select';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { CopyIconButton } from '@/components/common/CopyButton';
+import { MediaTaskMobileFilter } from './MediaTaskMobileFilter';
 import { cn } from '@/lib/utils';
 import {
     useMediaTaskList,
@@ -271,6 +272,7 @@ export function MediaTaskPanel() {
     const [status, setStatus] = useState('');
     const [model, setModel] = useState('');
     const [date, setDate] = useState('');
+    const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
     const startTime = date ? Math.floor(new Date(`${date}T00:00:00`).getTime() / 1000) : 0;
     const endTime = date ? Math.floor(new Date(`${date}T23:59:59`).getTime() / 1000) : 0;
     const query = useMediaTaskList({ page, pageSize: MEDIA_TASK_PAGE_SIZE, kind, status, model, startTime, endTime, userId: isAdmin ? filterUserId : 0 });
@@ -288,6 +290,77 @@ export function MediaTaskPanel() {
     }, [page, totalPages, query.data, query.isPlaceholderData]);
 
     const resetPage = () => setPage(1);
+    // 手机首屏只留类型 + 刷新 + 更多筛选；状态/用户/模型/日期收进底部弹层（桌面 display:contents 原样平铺）。
+    const hasAdvancedFilter = Boolean(filterUserId || status || model || date);
+
+    const renderAdvancedFilters = (mobile: boolean) => (
+        <>
+            {isAdmin && (
+                <SearchableSelect
+                    ariaLabel={t('userFilter')}
+                    value={filterUserId ? String(filterUserId) : ''}
+                    onValueChange={(next) => {
+                        setFilterUserId(Number(next));
+                        resetPage();
+                    }}
+                    options={[
+                        { value: '', label: t('userAll') },
+                        ...userOptions.map((user) => ({
+                            value: String(user.id),
+                            label: String(user.username ?? user.id),
+                            keywords: String(user.id),
+                        })),
+                    ]}
+                    placeholder={t('userAll')}
+                    className={mobile ? 'min-h-11 w-full min-w-0 text-xs' : 'min-w-0 text-xs'}
+                />
+            )}
+            <Select
+                value={toSelectValue(status)}
+                onValueChange={(next) => {
+                    setStatus(fromSelectValue(next));
+                    resetPage();
+                }}
+            >
+                <SelectTrigger size="sm" aria-label={t('statusFilter')} className={cn('min-w-0 rounded-lg text-xs', mobile ? 'min-h-11 w-full px-3' : 'px-2 sm:px-3')}>
+                    <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                    <SelectItem value={toSelectValue('')}>{t('statusAll')}</SelectItem>
+                    {(['queued', 'in_progress', 'success', 'failed', 'unknown'] as const).map((bucket) => (
+                        <SelectItem key={bucket} value={BUCKET_FILTER_STATUSES[bucket]}>
+                            {t(BUCKET_LABEL_KEYS[bucket] as never)}
+                        </SelectItem>
+                    ))}
+                </SelectContent>
+            </Select>
+            <input
+                type="text"
+                value={model}
+                onChange={(event) => {
+                    setModel(event.target.value);
+                    resetPage();
+                }}
+                placeholder={t('modelFilter')}
+                aria-label={t('modelFilter')}
+                className={cn('min-w-0 rounded-lg border border-input bg-background px-2 text-xs text-foreground outline-none placeholder:text-muted-foreground', mobile ? 'h-11 w-full' : 'h-8 w-32')}
+            />
+            <input
+                type="date"
+                value={date}
+                onChange={(event) => {
+                    setDate(event.target.value);
+                    resetPage();
+                }}
+                aria-label={t('dateFilter')}
+                className={cn('min-w-0 rounded-lg border border-input bg-background px-2 text-xs text-foreground outline-none', mobile ? 'h-11 w-full' : 'h-8')}
+            />
+            <span className="text-xs text-muted-foreground">{t('total', { count: total })}</span>
+            <span role="status" aria-live="polite" className="min-w-0 text-xs text-muted-foreground">
+                {query.isLoading ? t('loading') : query.isFetching ? t('updating') : ''}
+            </span>
+        </>
+    );
 
     return (
         <div className="flex min-h-0 flex-1 flex-col gap-3">
@@ -299,7 +372,7 @@ export function MediaTaskPanel() {
                         resetPage();
                     }}
                 >
-                    <SelectTrigger size="sm" aria-label={t('typeFilter')} className="min-w-0 rounded-lg px-2 text-xs sm:px-3">
+                    <SelectTrigger size="sm" aria-label={t('typeFilter')} className="min-w-0 rounded-lg px-2 text-xs max-md:min-h-11 max-md:flex-1 sm:px-3">
                         <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -308,70 +381,9 @@ export function MediaTaskPanel() {
                         <SelectItem value="video">{t('typeVideo')}</SelectItem>
                     </SelectContent>
                 </Select>
-                {isAdmin && (
-                    <SearchableSelect
-                        ariaLabel={t('userFilter')}
-                        value={filterUserId ? String(filterUserId) : ''}
-                        onValueChange={(next) => {
-                            setFilterUserId(Number(next));
-                            resetPage();
-                        }}
-                        options={[
-                            { value: '', label: t('userAll') },
-                            ...userOptions.map((user) => ({
-                                value: String(user.id),
-                                label: String(user.username ?? user.id),
-                                keywords: String(user.id),
-                            })),
-                        ]}
-                        placeholder={t('userAll')}
-                        className="min-w-0 text-xs"
-                    />
-                )}
-                <Select
-                    value={toSelectValue(status)}
-                    onValueChange={(next) => {
-                        setStatus(fromSelectValue(next));
-                        resetPage();
-                    }}
-                >
-                    <SelectTrigger size="sm" aria-label={t('statusFilter')} className="min-w-0 rounded-lg px-2 text-xs sm:px-3">
-                        <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                        <SelectItem value={toSelectValue('')}>{t('statusAll')}</SelectItem>
-                        {(['queued', 'in_progress', 'success', 'failed', 'unknown'] as const).map((bucket) => (
-                            <SelectItem key={bucket} value={BUCKET_FILTER_STATUSES[bucket]}>
-                                {t(BUCKET_LABEL_KEYS[bucket] as never)}
-                            </SelectItem>
-                        ))}
-                    </SelectContent>
-                </Select>
-                <input
-                    type="text"
-                    value={model}
-                    onChange={(event) => {
-                        setModel(event.target.value);
-                        resetPage();
-                    }}
-                    placeholder={t('modelFilter')}
-                    aria-label={t('modelFilter')}
-                    className="h-8 w-32 min-w-0 rounded-lg border border-input bg-background px-2 text-xs text-foreground outline-none placeholder:text-muted-foreground"
-                />
-                <input
-                    type="date"
-                    value={date}
-                    onChange={(event) => {
-                        setDate(event.target.value);
-                        resetPage();
-                    }}
-                    aria-label={t('dateFilter')}
-                    className="h-8 min-w-0 rounded-lg border border-input bg-background px-2 text-xs text-foreground outline-none"
-                />
-                <span className="text-xs text-muted-foreground">{t('total', { count: total })}</span>
-                <span role="status" aria-live="polite" className="min-w-0 text-xs text-muted-foreground">
-                    {query.isLoading ? t('loading') : query.isFetching ? t('updating') : ''}
-                </span>
+                <div className="contents max-md:hidden">
+                    {renderAdvancedFilters(false)}
+                </div>
                 <div className="ml-auto flex shrink-0 items-center gap-2">
                     <Button
                         variant="ghost"
@@ -380,10 +392,17 @@ export function MediaTaskPanel() {
                         disabled={query.isFetching}
                         title={t('refresh')}
                         aria-label={t('refresh')}
-                        className="h-8 w-8 rounded-lg border border-border bg-background text-muted-foreground hover:text-foreground dark:bg-card"
+                        className="h-8 w-8 max-md:size-11 rounded-lg border border-border bg-background text-muted-foreground hover:text-foreground dark:bg-card"
                     >
                         <RefreshCw className={cn('size-4', query.isFetching && 'animate-spin')} />
                     </Button>
+                    <MediaTaskMobileFilter
+                        open={mobileFiltersOpen}
+                        onOpenChange={setMobileFiltersOpen}
+                        hasActiveFilter={hasAdvancedFilter}
+                    >
+                        {mobileFiltersOpen ? renderAdvancedFilters(true) : null}
+                    </MediaTaskMobileFilter>
                 </div>
             </div>
 

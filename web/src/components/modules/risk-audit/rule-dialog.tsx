@@ -15,9 +15,9 @@ import { HelpTip, Seg, btn, btnDanger, btnPrimary, chip, chipOn } from '@/compon
 import { cn } from '@/lib/utils';
 
 // 审查规则编辑（稿 06）：规则表行点击弹出的居中弹窗。
-// 字段严格对齐 internal/relay/requestaudit.Rule：id / name / enabled / instructions / action / threshold，
-// 结构化表单、不手写 JSON；校验口径同后端 ParseConfig（id 唯一非空、instructions 非空、
-// action ∈ {block,warn}、threshold ∈ (0,1]），服务端 Validate 仍是最终判官。
+// 字段：id / 规则名 / 启用 / 判断指令 / 动作 / 阈值 / 字面词条；结构化表单、不手写 JSON。
+// 校验口径同后端（id 唯一非空、指令或词条至少一种、action ∈ {block,warn}、threshold ∈ (0,1]），
+// 服务端仍是最终判官。
 
 const THRESHOLD_PRESETS = [0.7, 0.8, 0.85, 0.9];
 
@@ -61,21 +61,20 @@ export function RuleDialog({ mode, rule, others, saving, onSave, onDelete, onClo
     const [confirmDelete, setConfirmDelete] = useState(false);
     // 阈值单独存原文：直接钳位数字态会在敲 "0.8" 的中间态（"0."）误判成非法。
     const [thresholdText, setThresholdText] = useState(rule.threshold > 0 ? String(rule.threshold) : '');
+    // 字面词条也存原文：边打边拆分会把换行/逗号吞掉，回车就再也打不出第二条。
+    const [literalsText, setLiteralsText] = useState((rule.literals ?? []).join('\n'));
+    const literals = literalsText.split(/[\n,，]/).map((line) => line.trim()).filter(Boolean);
     const set = (patch: Partial<RequestAuditRule>) => setDraft((current) => ({ ...current, ...patch }));
     const parsedThreshold = Number.parseFloat(thresholdText);
-    const value: RequestAuditRule = { ...draft, threshold: Number.isFinite(parsedThreshold) ? parsedThreshold : 0 };
+    const value: RequestAuditRule = { ...draft, threshold: Number.isFinite(parsedThreshold) ? parsedThreshold : 0, literals };
     const problem = requestAuditRuleProblem(value, others);
+    // 后端把「指令或词条至少一种」单独报出来，但弹窗里现成的只有 needInstructions 这条文案，直接复用（不新增 locale key）。
+    const problemKey = problem === 'needInstructionsOrLiterals' ? 'needInstructions' : problem;
     const thresholdOk = value.threshold > 0 && value.threshold <= 1;
 
     const submit = () => {
         if (problem) return;
-        onSave({
-            ...value,
-            id: value.id.trim(),
-            name: value.name.trim(),
-            instructions: value.instructions,
-            literals: (value.literals ?? []).map((line) => line.trim()).filter(Boolean),
-        });
+        onSave({ ...value, id: value.id.trim(), name: value.name.trim(), instructions: value.instructions, literals });
     };
 
     return (
@@ -102,11 +101,9 @@ export function RuleDialog({ mode, rule, others, saving, onSave, onDelete, onClo
                                 {value.enabled ? td('enabledOn') : td('enabledOff')}
                             </span>
                         </DialogTitle>
-                        <div className="mt-1 truncate text-xs text-muted-foreground">
-                            {mode === 'edit' ? `#${rule.id}` : td('createHint')}
-                        </div>
+                        {mode === 'edit' ? <div className="mt-1 truncate text-xs text-muted-foreground">#{rule.id}</div> : null}
                     </div>
-                    <button type="button" aria-label={td('close')} data-compact="true" onClick={onClose} className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground">
+                    <button type="button" aria-label={td('close')} onClick={onClose} className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground max-sm:size-11">
                         <X className="size-4" />
                     </button>
                 </div>
@@ -162,8 +159,8 @@ export function RuleDialog({ mode, rule, others, saving, onSave, onDelete, onClo
                             hint={td('literalsHint')}
                         >
                             <textarea
-                                value={(draft.literals ?? []).join('\n')}
-                                onChange={(event) => set({ literals: event.target.value.split('\n').map((line) => line.trim()).filter(Boolean) })}
+                                value={literalsText}
+                                onChange={(event) => setLiteralsText(event.target.value)}
                                 placeholder={td('literalsPh')}
                                 aria-label={td('literals')}
                                 className="min-h-20 w-full rounded-xl border border-border bg-background px-3 py-2 font-mono text-sm leading-6 text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -231,7 +228,7 @@ export function RuleDialog({ mode, rule, others, saving, onSave, onDelete, onClo
                         <Switch checked={value.enabled} onCheckedChange={(enabled) => set({ enabled })} aria-label={td('enabled')} />
                     </label>
 
-                    {problem ? <span role="alert" className="mt-2 inline-block text-xs font-medium text-destructive">{td(`problem.${problem}`)}</span> : null}
+                    {problem ? <span role="alert" className="mt-2 inline-block text-xs font-medium text-destructive">{td(`problem.${problemKey}`)}</span> : null}
                 </div>
 
                 <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border bg-card px-4 py-3 sm:px-5">

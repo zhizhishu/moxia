@@ -191,8 +191,8 @@ test('redteam case schema: new cases write moxia v1, legacy v1 stays readable an
     // 已有案例（含历史 octopus schema）载入后编辑再保存：draft 是原 spec 的浅展开，
     // schema / 内容字段都不会被重写；未改动时按钮直接禁用，连新版本都不会建。
     assert.match(ui, /const cloneSpec = \(item: RedTeamV2CaseSpec\): RedTeamV2CaseSpec => \(\{\s*\.\.\.item,/);
-    assert.match(ui, /const item = await saveCase\.mutateAsync\(draft\);/);
-    assert.match(ui, /disabled=\{savedMatch \|\| saveCase\.isPending\}/);
+    assert.match(ui, /const item = await saveCase\.mutateAsync\(submitted\);/);
+    assert.match(ui, /disabled=\{\(savedMatch && !tagsDirty\) \|\| saveCase\.isPending\}/);
     assert.match(ui, /JSON\.stringify\(draft\) === JSON\.stringify\(cloneSpec\(selected\.spec\)\)/);
     // 组件里没有硬写新 schema 的地方：只有 blankV2CaseSpec（新案例）会带 moxia 取值。
     assert.doesNotMatch(ui, /schema:\s*'moxia\.redteam\.case\.v1'/);

@@ -110,7 +110,14 @@ func (m *RelayMetrics) SetInternalResponse(resp *transformerModel.InternalLLMRes
 	// used for logging; resp.Usage is left untouched so usageAuditFromInternalResponse
 	// still flags usage_missing_reason (the count is estimated, not upstream-authoritative).
 	if usage == nil || usage.CompletionTokens == 0 {
-		if est := estimateCompletionTokens(resp, actualModel); est > 0 {
+		// When the upstream reported an authoritative positive thought count as a
+		// parallel column (Gemini), the local estimate must cover the VISIBLE/tool text
+		// only: the thought text may be absent (includeThoughts=false) or a truncated
+		// summary, so estimating it would be wrong, and clearing the flag would lose the
+		// upstream's count entirely. Keeping the flag lets buildBillingSnapshot add that
+		// count exactly once. Every other shape keeps the whole-text estimate.
+		separateReasoning := usageHasSeparateReasoning(usage)
+		if est := estimateCompletionTokens(resp, actualModel, !separateReasoning); est > 0 {
 			estimated := &transformerModel.Usage{}
 			if usage != nil {
 				*estimated = *usage
@@ -144,15 +151,18 @@ func (m *RelayMetrics) SetInternalResponse(resp *transformerModel.InternalLLMRes
 
 // estimateCompletionTokens counts the tokens of a response's assistant output
 // (text + reasoning + tool-call arguments) via the local tokenizer, used only as a
-// fallback when the upstream did not report completion tokens.
-func estimateCompletionTokens(resp *transformerModel.InternalLLMResponse, model string) int {
+// fallback when the upstream did not report completion tokens. includeReasoning
+// must be false when the upstream already reported an authoritative separate
+// thought count (see usageHasSeparateReasoning), so the estimate covers only the
+// visible/tool text that count does not cover.
+func estimateCompletionTokens(resp *transformerModel.InternalLLMResponse, model string, includeReasoning bool) int {
 	if resp == nil {
 		return 0
 	}
 	var b strings.Builder
 	for _, ch := range resp.Choices {
 		if ch.Message != nil {
-			writeMessageTextForEstimate(&b, ch.Message)
+			writeMessageTextForEstimate(&b, ch.Message, includeReasoning)
 		}
 	}
 	if b.Len() == 0 {
@@ -170,7 +180,7 @@ func estimatePromptTokens(req *transformerModel.InternalLLMRequest, model string
 	}
 	var b strings.Builder
 	for i := range req.Messages {
-		writeMessageTextForEstimate(&b, &req.Messages[i])
+		writeMessageTextForEstimate(&b, &req.Messages[i], true)
 	}
 	if b.Len() == 0 {
 		return 0
@@ -178,7 +188,7 @@ func estimatePromptTokens(req *transformerModel.InternalLLMRequest, model string
 	return tokenizer.CountTokens(b.String(), model)
 }
 
-func writeMessageTextForEstimate(b *strings.Builder, msg *transformerModel.Message) {
+func writeMessageTextForEstimate(b *strings.Builder, msg *transformerModel.Message, includeReasoning bool) {
 	if msg == nil {
 		return
 	}
@@ -192,7 +202,7 @@ func writeMessageTextForEstimate(b *strings.Builder, msg *transformerModel.Messa
 			b.WriteByte('\n')
 		}
 	}
-	if rc := msg.GetReasoningContent(); rc != "" {
+	if rc := msg.GetReasoningContent(); includeReasoning && rc != "" {
 		b.WriteString(rc)
 		b.WriteByte('\n')
 	}

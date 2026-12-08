@@ -1,14 +1,16 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '../client';
 import { logger } from '@/lib/logger';
+import { toast } from '@/components/common/Toast';
+import { getApiErrorMessage } from '@/api/error-message';
 import { channelCapabilitiesPayload } from '@/lib/channel-capabilities';
 import type { Channel, ChannelServer, CreateChannelRequest, UpdateChannelRequest } from './types';
 /**
  * 创建渠道 Hook
- * 
+ *
  * @example
  * const createChannel = useCreateChannel();
- * 
+ *
  * createChannel.mutate({
  *   name: 'OpenAI',
  *   type: ChannelType.OpenAIChat,
@@ -34,6 +36,8 @@ export function useCreateChannel() {
         },
         onError: (error) => {
             logger.error('渠道创建失败:', error);
+            // 失败必须让人看见：钩子只负责把后端错误翻成一句话，调用点不再重复弹一次。
+            toast.error(getApiErrorMessage(error));
         },
     });
 }
@@ -149,10 +153,10 @@ export function useCopyChannel() {
 
 /**
  * 更新渠道 Hook
- * 
+ *
  * @example
  * const updateChannel = useUpdateChannel();
- * 
+ *
  * updateChannel.mutate({
  *   id: 1,
  *   name: 'OpenAI Updated',
@@ -182,16 +186,18 @@ export function useUpdateChannel() {
         },
         onError: (error) => {
             logger.error('渠道更新失败:', error);
+            // 保存失败不能只落日志：卡片/编辑弹窗里没有任何其它可见反馈。
+            toast.error(getApiErrorMessage(error));
         },
     });
 }
 
 /**
  * 删除渠道 Hook
- * 
+ *
  * @example
  * const deleteChannel = useDeleteChannel();
- * 
+ *
  * deleteChannel.mutate(1); // 删除 ID 为 1 的渠道
  */
 export function useDeleteChannel() {
@@ -212,16 +218,18 @@ export function useDeleteChannel() {
         },
         onError: (error) => {
             logger.error('渠道删除失败:', error);
+            // 删除失败时确认态由调用点保留，这里只负责把原因说出来。
+            toast.error(getApiErrorMessage(error));
         },
     });
 }
 
 /**
  * 启用/禁用渠道 Hook
- * 
+ *
  * @example
  * const enableChannel = useEnableChannel();
- * 
+ *
  * enableChannel.mutate({ id: 1, enabled: true }); // 启用 ID 为 1 的渠道
  * enableChannel.mutate({ id: 1, enabled: false }); // 禁用 ID 为 1 的渠道
  */

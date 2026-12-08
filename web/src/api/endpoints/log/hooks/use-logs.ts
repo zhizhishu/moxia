@@ -11,6 +11,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { RelayLog } from './types';
 import { appendOptionalParam, logMatchesTimeRange, logMatchesLiveFilters, compareRelayLogsDesc } from './filters';
 import { logsInfiniteQueryKey, logsFilterSignature, LOG_STREAM_RECONNECT_BASE_MS, LOG_STREAM_RECONNECT_MAX_MS } from './keys';
+import { useAuthStore } from './user';
 export function useLogs(options: {
     pageSize?: number; userID?: number; apiKeyID?: number; endpoint?: string; provider?: string; model?: string; startTime?: number; endTime?: number; live?: boolean; page?: number; severity?: string; search?: string; retried?: boolean; hideModelTest?: boolean; upstreamModelMismatch?: boolean;
     /**
@@ -53,9 +54,11 @@ export function useLogs(options: {
         onLiveInsertedRef.current = onLiveInserted;
     }, [liveFlushMs, livePaused, onLiveInserted]);
     const queryClient = useQueryClient();
+    // 会话身份：换登录人/登出后日志缓存必须换域，不能读出上一位用户的日志。
+    const viewerScope = useAuthStore((state) => state.sessionId);
     const queryKey = useMemo(
-        () => logsInfiniteQueryKey(pageSize, userID, apiKeyID, endpoint, provider, model, startTime, endTime, page, severity, retried, hideModelTest, search, upstreamModelMismatch),
-        [apiKeyID, endpoint, provider, model, endTime, hideModelTest, page, pageSize, retried, search, severity, startTime, upstreamModelMismatch, userID]
+        () => logsInfiniteQueryKey(pageSize, userID, apiKeyID, endpoint, provider, model, startTime, endTime, page, severity, retried, hideModelTest, search, upstreamModelMismatch, viewerScope),
+        [apiKeyID, endpoint, provider, model, endTime, hideModelTest, page, pageSize, retried, search, severity, startTime, upstreamModelMismatch, userID, viewerScope]
     );
     const pendingKey = useMemo(() => `${live ? 1 : 0}:${JSON.stringify(queryKey)}`, [live, queryKey]);
     const pendingCount = live && pendingState.key === pendingKey ? pendingState.count : 0;

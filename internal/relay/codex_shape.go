@@ -8,6 +8,7 @@ import (
 	"github.com/zhizhishu/moxia/internal/modelcatalog"
 	transformerModel "github.com/zhizhishu/moxia/internal/transformer/model"
 	"github.com/zhizhishu/moxia/internal/transformer/outbound"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound/openai"
 	"github.com/zhizhishu/moxia/internal/utils/log"
 )
 
@@ -891,34 +892,21 @@ func codexAssistantItems(msg transformerModel.Message) []map[string]any {
 	return items
 }
 
-func codexToolOutputItem(msg transformerModel.Message) map[string]any {
-	callID := ""
-	if msg.ToolCallID != nil {
-		callID = strings.TrimSpace(*msg.ToolCallID)
-	}
-	if callID == "" {
-		return nil
-	}
-	output := messageTextContent(msg.Content)
-	return map[string]any{
-		"type":    "function_call_output",
-		"call_id": callID,
-		"output":  output,
-	}
-}
-
-func codexInputContentItems(content transformerModel.MessageContent) []map[string]any {
+// codexInputContentItems builds a synthesized user message's content array. Text and
+// image parts keep their hand-built map shape; a document reuses the shared outbound
+// Responses converter, so a file part (e.g. a Gemini inlineData PDF) is not dropped.
+func codexInputContentItems(content transformerModel.MessageContent) []any {
 	if content.Content != nil {
 		text := *content.Content
 		if strings.TrimSpace(text) == "" {
 			return nil
 		}
-		return []map[string]any{{
+		return []any{map[string]any{
 			"type": "input_text",
 			"text": text,
 		}}
 	}
-	items := make([]map[string]any, 0, len(content.MultipleContent))
+	items := make([]any, 0, len(content.MultipleContent))
 	for _, part := range content.MultipleContent {
 		switch part.Type {
 		case "text":
@@ -937,6 +925,12 @@ func codexInputContentItems(content transformerModel.MessageContent) []map[strin
 				if part.ImageURL.Detail != nil && strings.TrimSpace(*part.ImageURL.Detail) != "" {
 					item["detail"] = *part.ImageURL.Detail
 				}
+				items = append(items, item)
+			}
+		case "file":
+			// Reuse the shared converter: it emits input_file only for a resolvable
+			// document (data url, url or file id) and drops a filename-only part.
+			for _, item := range openai.ConvertToolOutputContentItems([]transformerModel.MessageContentPart{part}) {
 				items = append(items, item)
 			}
 		}

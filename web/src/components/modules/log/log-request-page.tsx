@@ -23,9 +23,7 @@ type LogPageState = ReturnType<typeof useLogPageState> & ReturnType<typeof useLo
 /** 请求日志页：手机保留分类与搜索/筛选/实时两行，其余控件进弹层；桌面保持密排筛选卡。
  * 手机分页由 use-log-page-controls 的 footer 放在虚拟列表内、dock 占位之前。 */
 export function renderLogRequestPage(state: LogPageState, logPanelSwitcher: React.ReactNode) {
-    const { t, isAdmin, listScrollerRef, detailSnapshot, detailDialogOpen, listShellRef, autoRefresh, startDate, endDate, severityFilter, setSeverityFilter, searchKeyword, setSearchKeyword, mobileFiltersOpen, setMobileFiltersOpen, isLiveMode, currentPage, setCurrentPage, pageJumpInput, setPageJumpInput, sensitiveVisible, setSensitiveVisible, exportLogs, exportBytes, exportAbortRef, setSetting, persistenceOff, handleEnablePersistence, countsError, activeTotal, totalPages, logs, isLoading, isFetching, isQueryError, isConnected, streamError, pendingLogCount, pendingOverflow, isLiveFrozen, isResumingLive, applyDateRangeShortcut, handleResetFilters, hasActiveFilter, activePills, activeDateShortcut, calendarSelected, todayDate, calendarEarliest, handleCalendarSelect, badgeCount, filteredLogs, canLoadMore, handleReachEnd, handleRefresh, handleExport, navigateDetail, detailCanPrev, detailCanNext, onDetailOpenChange, renderLogCard, getLogRowClassName, showPendingLogs, getLogRowKey, footer } = state;
-
-    const hasPagination = currentPage > 1 || (totalPages !== undefined && totalPages > 1);
+    const { t, isAdmin, listScrollerRef, detailSnapshot, detailDialogOpen, listShellRef, autoRefresh, startDate, endDate, severityFilter, setSeverityFilter, searchKeyword, setSearchKeyword, mobileFiltersOpen, setMobileFiltersOpen, isLiveMode, currentPage, setCurrentPage, pageJumpInput, setPageJumpInput, sensitiveVisible, setSensitiveVisible, exportLogs, exportBytes, exportAbortRef, setSetting, persistenceOff, handleEnablePersistence, countsError, countsPending, activeTotal, totalPages, canGoPrevPage, canGoNextPage, hasPagination, logs, isLoading, isFetching, isQueryError, isConnected, streamError, pendingLogCount, pendingOverflow, isLiveFrozen, isResumingLive, applyDateRangeShortcut, handleResetFilters, hasActiveFilter, activePills, activeDateShortcut, calendarSelected, todayDate, calendarEarliest, handleCalendarSelect, badgeCount, filteredLogs, canLoadMore, handleReachEnd, handleRefresh, handleExport, navigateDetail, detailCanPrev, detailCanNext, onDetailOpenChange, renderLogCard, getLogRowClassName, showPendingLogs, getLogRowKey, footer } = state;
     // 导出中点一下 = 取消，而不是再发一次请求。
     const toggleExport = () => {
         if (exportLogs.isPending) {
@@ -165,7 +163,7 @@ export function renderLogRequestPage(state: LogPageState, logPanelSwitcher: Reac
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-2">
             {activeTotal !== undefined
                 ? <span className="text-xs text-muted-foreground">共 {activeTotal.toLocaleString()} 条{severityFilter !== 'all' ? `（${t(`list.filters.${severityFilter}`)}）` : ''}</span>
-                : <span className="text-xs text-muted-foreground">{countsError ? '总数统计暂不可用' : '总数计算中…'}</span>}
+                : <span className="text-xs text-muted-foreground">{countsError ? '总数统计暂不可用' : countsPending ? '总数计算中…' : '总数暂不可用'}</span>}
             <span role="status" aria-live="polite" className="min-w-0 text-xs text-muted-foreground">
                 {isLoading ? '加载中…' : isFetching ? '更新中…' : ''}
             </span>
@@ -197,24 +195,26 @@ export function renderLogRequestPage(state: LogPageState, logPanelSwitcher: Reac
     ) : null;
 
     // 桌面分页（手机分页在列表底部 footer 里，见 use-log-page-controls）。
+    // 总数不可用时 hasPagination/canGoNextPage 由「上一页状态 + 本页是否满页」兜底，
+    // 因此这里不再用 totalPages 决定分页块是否出现、下一页是否可点。
     const desktopPagination = hasPagination ? (
         <div className="flex items-center gap-1 text-xs text-muted-foreground">
             <Button
                 variant="ghost"
                 size="icon"
                 onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                disabled={currentPage <= 1 || isLoading}
+                disabled={!canGoPrevPage || isLoading}
                 className="h-6 w-6 rounded-md"
                 aria-label="上一页"
             >
                 <ChevronLeft className="size-3" />
             </Button>
-            <span className="tabular-nums">第 {currentPage} / {totalPages ?? '—'} 页</span>
+            <span className="tabular-nums">{totalPages !== undefined ? `第 ${currentPage} / ${totalPages} 页` : `第 ${currentPage} 页`}</span>
             <Button
                 variant="ghost"
                 size="icon"
-                onClick={() => totalPages !== undefined && setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                disabled={totalPages === undefined || currentPage >= totalPages || isLoading}
+                onClick={() => setCurrentPage((p) => totalPages !== undefined ? Math.min(totalPages, p + 1) : p + 1)}
+                disabled={!canGoNextPage || isLoading}
                 className="h-6 w-6 rounded-md"
                 aria-label="下一页"
             >

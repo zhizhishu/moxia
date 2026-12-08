@@ -50,10 +50,16 @@ const (
 	// 但超过 8MB 的响应一定不是我们想要的图，读下去只会打爆内存。
 	imageTaskUpstreamReadLimit = 8 << 20
 
-	// imageTaskResultLimit 是落库的 result_json 上限（64KB）。
-	// b64 图像数据在写入前就被剔除（见 imageTaskResultPayload），剩下的元数据很小；
-	// 这个上限是"上游回了别的大字段"的硬保险丝。
-	imageTaskResultLimit = 64 << 10
+	// imageTaskResultLimit 是落库的 result_json 上限（63KB）。
+	//
+	// 【b64 原样留下，不再剔除】只回 b64_json 的上游（Imagen 直连、部分聚合站）把整张图
+	// 塞在这一列里；以前把它换成长度提示，任务于是"completed 但没有图"。现在图字节
+	// 原样落库（见 images_async_result_helper.go），所以这个上限成了"能不能交付"的硬边界：
+	// 超过它的结果判 failed 并退款，而不是记一个空的成功。
+	//
+	// 取 63KB 而不是 64KB：MySQL 的 TEXT 列上限是 65535 字节，留一点余量免得一条
+	// 恰好 65536 字节的结果在 MySQL 上写不进去（那会变成"上游成功、我们反复重试直到过期"）。
+	imageTaskResultLimit = 63 << 10
 
 	// imageTaskPollRetryAfter 是提交响应里建议客户端的轮询间隔（秒）。
 	imageTaskPollRetryAfter = "3"
@@ -218,8 +224,15 @@ func ImagesAsyncSubmit(endpoint string, c *gin.Context) {
 		return
 	}
 
-	channel, channelKey, upstreamModel, ok := pickImageTaskChannel(iter, ctx)
+	channel, channelKey, upstreamModel, ok, unsupported := pickImageTaskChannel(iter, ctx)
 	if !ok {
+		if unsupported {
+			// 原生 Gemini 渠道：同步端点有专门适配，异步重放器没有（见
+			// ImageTaskChannelSupportsAsyncReplay）。在预留/预扣/落任务行之前明确拒绝，
+			// 而不是先回 202 再让一条注定失败的任务花掉一次上游配额。
+			resp.Error(c, http.StatusBadRequest, imageTaskNativeChannelUnsupportedMessage(requestModel))
+			return
+		}
 		resp.Error(c, http.StatusServiceUnavailable, "no available channel")
 		return
 	}
@@ -429,13 +442,19 @@ func imageTaskUserIsAdmin(userID int) bool {
 // 没有另写一套：`isImagesEndpointCompatibleChannelType`、`GetAvailableChannelKeys`、
 // `PrioritizeChannelKeysByHealth` 都是同步路径的原函数。
 //
-// 与同步循环的区别只有一处：**不转发**。异步提交只是把"该去哪个渠道问"记下来，
-// 真正的调用由后台执行器用同一组 ChannelID/ChannelKeyID 重放。
-func pickImageTaskChannel(iter *balancer.Iterator, ctx context.Context) (*model.Channel, model.ChannelKey, string, bool) {
+// 与同步循环的区别有两处：**不转发**（异步提交只是把"该去哪个渠道问"记下来，真正的
+// 调用由后台执行器用同一组 ChannelID/ChannelKeyID 重放），以及**跳过原生 Gemini 渠道**
+// （同步有 geminiImagesAttempt，异步重放器只发 OpenAI 兼容请求，见
+// ImageTaskChannelSupportsAsyncReplay）。
+//
+// unsupported 报告"见过一个本该能用、但异步重放不了的渠道"：调用方据此回一句能照做的
+// 说明，而不是把"渠道其实都在、只是不支持异步"报成 503 无可用渠道。
+func pickImageTaskChannel(iter *balancer.Iterator, ctx context.Context) (*model.Channel, model.ChannelKey, string, bool, bool) {
+	unsupported := false
 	for iter.Next() {
 		select {
 		case <-ctx.Done():
-			return nil, model.ChannelKey{}, "", false
+			return nil, model.ChannelKey{}, "", false, unsupported
 		default:
 		}
 
@@ -451,6 +470,11 @@ func pickImageTaskChannel(iter *balancer.Iterator, ctx context.Context) (*model.
 		}
 		if !isImagesEndpointCompatibleChannelType(channel.Type) {
 			iter.Skip(channel.ID, 0, channel.Name, fmt.Sprintf("unsupported channel type: %d", channel.Type))
+			continue
+		}
+		if !ImageTaskChannelSupportsAsyncReplay(channel.Type) {
+			unsupported = true
+			iter.Skip(channel.ID, 0, channel.Name, imageTaskNativeChannelSkipReason)
 			continue
 		}
 		if channel.Type == outbound.OutboundTypeCustomOpenAIChat {
@@ -478,10 +502,10 @@ func pickImageTaskChannel(iter *balancer.Iterator, ctx context.Context) (*model.
 			if iter.SkipCircuitBreak(channel.ID, usedKey.ID, channel.Name) {
 				continue
 			}
-			return channel, usedKey, upstreamModel, true
+			return channel, usedKey, upstreamModel, true, unsupported
 		}
 	}
-	return nil, model.ChannelKey{}, "", false
+	return nil, model.ChannelKey{}, "", false, unsupported
 }
 
 // ImagesAsyncGet 处理 GET /v1/images/tasks/:task_id。
@@ -559,78 +583,18 @@ func buildImageTaskResponse(task model.ImageTask) imageTaskResponse {
 	return out
 }
 
-// imageTaskImageURL 从落库的 result_json 里取出结果图片地址（没有就空串）。
-//
-// 取不到不算错：有的上游只回 b64_json，那种情况下 result 里仍有内容，
-// 只是没有可直接访问的 URL。客户端拿 result 自己处理。
-func imageTaskImageURL(resultJSON string) string {
-	if strings.TrimSpace(resultJSON) == "" {
-		return ""
-	}
-	var raw map[string]any
-	if err := json.Unmarshal([]byte(resultJSON), &raw); err != nil {
-		return ""
-	}
-	return imageTaskURLFromPayload(raw)
-}
-
-// imageTaskURLFromPayload 在常见的两种形状里找图片地址：
-// 顶层 url，或 data[0].url（OpenAI images 的标准形状）。
-func imageTaskURLFromPayload(raw map[string]any) string {
-	if url, ok := raw["url"].(string); ok && strings.TrimSpace(url) != "" {
-		return strings.TrimSpace(url)
-	}
-	items, ok := raw["data"].([]any)
-	if !ok || len(items) == 0 {
-		return ""
-	}
-	for _, item := range items {
-		entry, ok := item.(map[string]any)
-		if !ok {
-			continue
-		}
-		if url, ok := entry["url"].(string); ok && strings.TrimSpace(url) != "" {
-			return strings.TrimSpace(url)
-		}
-	}
-	return ""
-}
-
 // ImageTaskResultPayload 把上游响应体整理成要落库的 result_json，并返回图片地址。
 //
-// 【必须剔除 b64_json】有的上游把整张图 base64 塞在 data[i].b64_json 里（几 MB）。
-// 原样落库会让这一列无限膨胀、日志页每次读一行都拖几百 KB。这里把它换成长度提示，
-// 其余字段（created / revised_prompt / usage ...）原样保留，诊断价值不受影响。
+// 【不剔除 b64_json，也不再"降级成空成功"】具体准入规则见
+// ImageTaskResultPayloadChecked（图片字节原样落库；错误对象/空 data/占位符/超大结果
+// 一律判不可交付，由执行器判 failed + 退款）。
 //
-// 返回的 resultJSON 一定是**合法 JSON 或空串**：查询接口直接把它当 json.RawMessage
-// 编码，非法 JSON 会让整条响应编码失败。
+// 保留这个两返回值入口是因为它已经是包外可用的既有形状；需要知道"为什么不可交付"的
+// 调用方（执行器）用 ImageTaskResultPayloadChecked。返回的 resultJSON 一定是
+// **合法 JSON 或空串**：查询接口直接把它当 json.RawMessage 编码。
 func ImageTaskResultPayload(body []byte) (resultJSON string, imageURL string) {
-	var raw map[string]any
-	if err := json.Unmarshal(body, &raw); err != nil {
-		// 上游回了个读不懂的东西：不落原始字节（可能是 HTML 错误页/内网信息），
-		// 只留一句可读的说明，真正的状态码由调用方写进 ErrorMessage。
-		return "", ""
-	}
-	imageURL = imageTaskURLFromPayload(raw)
-	if items, ok := raw["data"].([]any); ok {
-		for _, item := range items {
-			entry, ok := item.(map[string]any)
-			if !ok {
-				continue
-			}
-			if b64, ok := entry["b64_json"].(string); ok {
-				entry["b64_json"] = fmt.Sprintf("(omitted: %d bytes of base64 image data)", len(b64))
-			}
-		}
-	}
-	marshaled, err := json.Marshal(raw)
-	if err != nil {
-		return "", imageURL
-	}
-	if len(marshaled) > imageTaskResultLimit {
-		return "", imageURL
-	}
-	return string(marshaled), imageURL
+	resultJSON, imageURL, _ = ImageTaskResultPayloadChecked(body)
+	return resultJSON, imageURL
 }
 
 // ImageTaskRunUpstream 重放一条异步图片任务到它的上游，返回状态码、响应体与
@@ -664,8 +628,19 @@ func ImageTaskRunUpstream(
 	}
 
 	var payload map[string]any
-	if uerr := json.Unmarshal(requestBody, &payload); uerr != nil {
+	// UseNumber（与 parseJSONModelAndStreamBytes / parseImagesRequest 同一口径）：
+	// seed 这类大整数解成 float64 会丢精度，重放出去已不是客户端发来的那个数。
+	decoder := json.NewDecoder(bytes.NewReader(requestBody))
+	decoder.UseNumber()
+	if uerr := decoder.Decode(&payload); uerr != nil {
 		return 0, nil, "", fmt.Errorf("stored request body is not valid json: %w", uerr)
+	}
+	if uerr := decoder.Decode(new(any)); !errors.Is(uerr, io.EOF) {
+		// 与 json.Unmarshal 同一严格度：尾随多余内容仍是非法 JSON。
+		return 0, nil, "", errors.New("stored request body is not valid json: trailing content")
+	}
+	if payload == nil {
+		return 0, nil, "", errors.New("stored request body is not a JSON object")
 	}
 	// 与同步路径一致：上游拿到的是**映射后**的模型名。
 	payload["model"] = modelName

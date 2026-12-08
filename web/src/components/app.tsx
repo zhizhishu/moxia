@@ -4,6 +4,7 @@
 import { Suspense, useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from "motion/react"
 import { useAuth } from '@/api/endpoints/user';
+import { getViewerScope } from '@/api/endpoints/user/auth-store';
 import { LoginForm } from '@/components/modules/login';
 import { APIKeyDashboard } from '@/components/modules/apikey-dashboard';
 import { ContentLoader } from '@/route/content-loader';
@@ -28,7 +29,7 @@ function timeout(ms: number) {
 
 export function AppContainer() {
     const { isAuthenticated, isAPIKeyAuth, isLoading: authLoading, user, isAdmin } = useAuth();
-    const { activeItem, direction, setActiveItem } = useNavStore();
+    const { activeItem, setActiveItem } = useNavStore();
     const t = useTranslations('navbar');
     const loginT = useTranslations('login.button');
     const queryClient = useQueryClient();
@@ -37,7 +38,9 @@ export function AppContainer() {
     // Logo 动画完成状态
     const [logoAnimationComplete, setLogoAnimationComplete] = useState(false);
     const [bootstrapComplete, setBootstrapComplete] = useState(false);
-    const bootstrapStartedRef = useRef(false);
+    // 记录「哪一轮」引导预取正在跑：角色纠正 activeItem 时旧一轮会被清理，
+    // 用布尔闩会把新一轮卡死（永远不再跑、也不置完成），导致 Logo 永远转。
+    const bootstrapRunRef = useRef<string | null>(null);
 
     // 首屏最早的 server-rendered loader：一旦客户端开始渲染，就淡出移除
     useEffect(() => {
@@ -72,14 +75,19 @@ export function AppContainer() {
     useEffect(() => {
         if (authLoading) return;
         if (!isAuthenticated) {
+            bootstrapRunRef.current = null;
             setBootstrapComplete(true);
             return;
         }
 
-        if (bootstrapStartedRef.current) return;
-        bootstrapStartedRef.current = true;
-
-        let cancelled = false;
+        const allowed = routeIdsForRole(user?.role);
+        const safeActiveItem = (allowed as readonly string[]).includes(activeItem) ? activeItem : 'home';
+        // 身份 + 当前路由组成一次预取任务：角色纠正到 home 不会产生「清理后又被闩住」的死局。
+        const runKey = isAPIKeyAuth ? 'apikey' : `${user?.role ?? 'guest'}:${safeActiveItem}`;
+        if (bootstrapRunRef.current === runKey) return;
+        bootstrapRunRef.current = runKey;
+        // 预取键必须和 home/user 页面的 viewer-scoped queryKey 完全一致，否则白跑一次还会绕过隔离。
+        const viewerScope = getViewerScope();
 
         (async () => {
             try {
@@ -89,14 +97,12 @@ export function AppContainer() {
                 if (isAPIKeyAuth) {
                     prefetches.push(
                         queryClient.prefetchQuery({
-                            queryKey: ['apikey', 'dashboard', 'stats'],
+                            queryKey: ['apikey', 'dashboard', 'stats', viewerScope],
                             queryFn: async () => apiClient.get('/api/v1/apikey/stats'),
                         })
                     );
                 } else {
-                    // 普通用户认证模式：预取对应页面数据
-                    const allowed = routeIdsForRole(user?.role);
-                    const safeActiveItem = (allowed as readonly string[]).includes(activeItem) ? activeItem : 'home';
+                    // 普通用户认证模式：预取对应页面数据（越权/未知路由已在上方纠正为 home）
                     const component = CONTENT_MAP[safeActiveItem];
                     if (component?.preload) {
                         prefetches.push(component.preload());
@@ -106,19 +112,19 @@ export function AppContainer() {
                         case 'home': {
                             prefetches.push(
                                 queryClient.prefetchQuery({
-                                    queryKey: ['stats', 'total'],
+                                    queryKey: ['stats', 'total', viewerScope],
                                     queryFn: async () => apiClient.get('/api/v1/stats/total'),
                                 })
                             );
                             prefetches.push(
                                 queryClient.prefetchQuery({
-                                    queryKey: ['stats', 'daily'],
+                                    queryKey: ['stats', 'daily', viewerScope],
                                     queryFn: async () => apiClient.get('/api/v1/stats/daily'),
                                 })
                             );
                             prefetches.push(
                                 queryClient.prefetchQuery({
-                                    queryKey: ['stats', 'hourly'],
+                                    queryKey: ['stats', 'hourly', viewerScope],
                                     queryFn: async () => apiClient.get('/api/v1/stats/hourly'),
                                 })
                             );
@@ -135,7 +141,7 @@ export function AppContainer() {
                         case 'user': {
                             prefetches.push(
                                 queryClient.prefetchQuery({
-                                    queryKey: ['users', 'list'],
+                                    queryKey: ['users', 'list', viewerScope],
                                     queryFn: async () => apiClient.get('/api/v1/user/list'),
                                 })
                             );
@@ -149,11 +155,11 @@ export function AppContainer() {
                         }
                         case 'key': {
                             // Key 页只列「我的」：这里的 queryKey 与 URL 必须和 useAPIKeyList({ scope: 'mine' })
-                            // 算出来的完全一致（['apikeys','list',{scope:'mine',userID:null}] / ?scope=mine），
+                            // 算出来的完全一致（['apikeys','list',{scope:'mine',userID:null},<sessionId>] / ?scope=mine），
                             // 否则预取白跑、还会多打一次全量。别人的 Key 在「用户」页里管。
                             prefetches.push(
                                 queryClient.prefetchQuery({
-                                    queryKey: ['apikeys', 'list', { scope: 'mine', userID: null }],
+                                    queryKey: ['apikeys', 'list', { scope: 'mine', userID: null }].concat(viewerScope ? [viewerScope] : []),
                                     queryFn: async () => apiClient.get('/api/v1/apikey/list?scope=mine'),
                                 })
                             );
@@ -254,7 +260,7 @@ export function AppContainer() {
                             );
                             prefetches.push(
                                 queryClient.prefetchQuery({
-                                    queryKey: ['apikeys', 'list'],
+                                    queryKey: ['apikeys', 'list'].concat(viewerScope ? [viewerScope] : []),
                                     queryFn: async () => apiClient.get('/api/v1/apikey/list'),
                                 })
                             );
@@ -299,15 +305,17 @@ export function AppContainer() {
             } catch (e) {
                 logger.warn('bootstrap prefetch failed:', e);
             } finally {
-                if (!cancelled) setBootstrapComplete(true);
+                // 完成标记是单调的：即使这一轮因路由纠正被清理，也不能把界面永久锁在 Logo。
+                setBootstrapComplete(true);
             }
         })();
 
         return () => {
-            cancelled = true;
+            // 只释放自己那轮，避免旧 effect 的清理把刚接手的新一轮锁掉。
+            if (bootstrapRunRef.current === runKey) bootstrapRunRef.current = null;
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [activeItem, authLoading, isAdmin, isAuthenticated, user?.role]);
+    }, [activeItem, authLoading, isAdmin, isAPIKeyAuth, isAuthenticated, setActiveItem, user?.role]);
 
     // 加载状态
     const isLoading =
@@ -354,7 +362,7 @@ export function AppContainer() {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             transition={{ duration: 0.3 }}
-            className={`mx-auto flex h-dvh w-full max-w-6xl min-w-0 flex-col overflow-hidden px-3 sm:px-4 md:px-6 ${isAuthenticated ? 'md:grid md:grid-cols-[auto_1fr] md:gap-6' : ''}`}
+            className={`mx-auto flex h-dvh w-full max-w-6xl min-w-0 flex-col overflow-hidden px-3 sm:px-4 md:px-6 xl:max-w-7xl ${isAuthenticated ? 'md:grid md:grid-cols-[auto_1fr] md:gap-6' : ''}`}
         >
             {isAuthenticated && <NavBar activeItem={activeItem} setActiveItem={setActiveItem} />}
             {isAuthenticated && <CommandPalette />}
@@ -369,19 +377,12 @@ export function AppContainer() {
                     <div className="hidden shrink-0 md:block">
                         <Logo size={48} />
                     </div>
-                    <div className="flex-1 overflow-hidden">
+                    <div className="min-w-0 flex-1">
                         <motion.div
                             key={activeRoute}
-                            custom={direction}
                             variants={{
-                                initial: (direction: number) => ({
-                                    y: 32 * direction,
-                                    opacity: 0
-                                }),
-                                animate: {
-                                    y: 0,
-                                    opacity: 1
-                                },
+                                initial: { opacity: 0 },
+                                animate: { opacity: 1 },
                             }}
                             initial="initial"
                             animate="animate"

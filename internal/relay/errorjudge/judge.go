@@ -47,6 +47,12 @@ const (
 	CategoryUpstreamError    Category = "upstream_error"
 	CategoryLocalUnavailable Category = "local_unavailable"
 	CategoryAmbiguous        Category = "ambiguous"
+
+	// CategoryCandidateRotation is a refusal about the selected credential or the
+	// model's availability on it (exhausted quota/balance, model not served by
+	// this credential), not about the request payload. It rotates keys/channels
+	// but never enters the delay-based rescue loop.
+	CategoryCandidateRotation Category = "candidate_rotation"
 )
 
 type Evidence struct {
@@ -75,6 +81,14 @@ type Evidence struct {
 	AllowCircuitRescue      bool
 	Now                     time.Time
 	ContentPolicyTerms      []string
+
+	// CandidateRotation marks a refusal that is about the selected credential or
+	// its model availability — an exhausted quota the upstream says cannot be
+	// waited out — rather than the request payload. It must rotate keys/channels,
+	// never rescue: waiting cannot refill a quota. (Payment-required and
+	// model-not-found evidence is recognised directly in baseDecision so it also
+	// covers streamed error envelopes.)
+	CandidateRotation bool
 }
 
 type Decision struct {
@@ -184,6 +198,19 @@ func baseDecision(ev Evidence) Decision {
 			return Decision{Category: CategoryLocalUnavailable, Retry: RetryNone, KeyEffect: EffectNone, ChannelEffect: EffectNone, Rescue: true, CountFailure: false, Cooldown: ev.RetryAfter, RuleID: "local.wait_for_recovery", Reason: "local route/circuit state may recover inside the rescue window"}
 		}
 		return Decision{Category: CategoryLocalUnavailable, Retry: RetryNone, KeyEffect: EffectNone, ChannelEffect: EffectNone, Rescue: false, CountFailure: false, Cooldown: ev.RetryAfter, RuleID: "local.fast_fail", Reason: "local route/circuit state cannot be fixed by immediate rescue"}
+	}
+
+	// Payment-required and model-not-found refusals are credential/model
+	// capability problems, not payload faults: the same bytes may succeed on
+	// another key or channel, so the sweep must rotate candidates instead of
+	// ending as a client error. Waiting cannot fix either, so they never rescue.
+	// A 429 quota exhaustion that the upstream says cannot be waited out arrives as
+	// Evidence.CandidateRotation from the relay bridge (which owns the Retry-After
+	// and "try again" heuristics). Order matters: this branch must run before the
+	// content-policy term scan, whose generic invalid_request_error term would
+	// otherwise swallow a model_not_found envelope that pairs the two.
+	if ev.StatusCode == http.StatusPaymentRequired || isModelNotFoundCode(code, typ) || ev.CandidateRotation {
+		return Decision{Category: CategoryCandidateRotation, Retry: RetryNextKey, KeyEffect: EffectNone, ChannelEffect: EffectNone, Rescue: false, CountFailure: true, RuleID: "upstream.candidate_rotation", Reason: "credential/model unavailable; rotate candidates instead of ending the request"}
 	}
 
 	terms := append([]string(nil), defaultContentPolicyTerms...)
@@ -315,6 +342,20 @@ func Judge(ev Evidence, rules []model.CircuitErrorRule) Decision {
 		}
 	}
 	return d
+}
+
+// isModelNotFoundCode reports the structured "this credential does not serve the
+// requested model" codes. Exact match only: a generic 404 ("resource not found")
+// stays a client error, and a prose "model not found" message without the
+// structured code keeps its old classification.
+func isModelNotFoundCode(code, typ string) bool {
+	for _, value := range []string{code, typ} {
+		switch strings.ToLower(strings.TrimSpace(value)) {
+		case "model_not_found", "model_not_found_error":
+			return true
+		}
+	}
+	return false
 }
 
 func applyEffect(d *Decision, effect Effect) {

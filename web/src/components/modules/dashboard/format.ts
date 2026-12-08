@@ -9,14 +9,28 @@ export function formatMoneyText(value: number | null | undefined): string {
     return `$${v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
-/** 坐标轴上用的短金额：$240 / $1.2K / $0.05。 */
+/**
+ * 坐标轴上用的短金额：>=1 保持简洁（$280 / $70，最多一位小数），<1 按量级给 2–4 位小数，
+ * 不让 $0.0025 被四舍五入成 $0.00；比 0.0001 还小的非零值显式写成 <$0.0001。
+ */
 export function formatMoneyAxis(value: number): string {
+    if (!Number.isFinite(value)) return '—';
     const abs = Math.abs(value);
     if (abs >= 1e6) return `$${(value / 1e6).toFixed(1)}M`;
-    if (abs >= 1e3) return `$${(value / 1e3).toFixed(1)}K`;
+    if (abs >= 1e3) {
+        const thousands = value / 1e3;
+        // 999999 这类值按 K 四舍五入会变成 1000.0K：先看保留一位小数后的千位值，
+        // 到 1000.0K 就直接进位成 1.0M，轴上不再出现 1000.0K。
+        if (Math.abs(Math.round(thousands * 10)) >= 10_000) return `$${(value / 1e6).toFixed(1)}M`;
+        return `$${thousands.toFixed(1)}K`;
+    }
     if (abs >= 10 || Number.isInteger(value)) return `$${Math.round(value)}`;
     if (abs >= 1) return `$${value.toFixed(1)}`;
-    return `$${value.toFixed(2)}`;
+    if (abs === 0) return '$0';
+    if (abs >= 0.01) return `$${value.toFixed(2)}`;
+    if (abs >= 0.001) return `$${value.toFixed(3)}`;
+    if (abs >= 0.0001) return `$${value.toFixed(4)}`;
+    return value < 0 ? '>-$0.0001' : '<$0.0001';
 }
 
 export function formatCountText(value: number | null | undefined): string {

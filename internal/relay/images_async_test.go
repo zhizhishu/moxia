@@ -40,9 +40,10 @@ func TestImageTaskAsyncEnabledDefaultsToFalse(t *testing.T) {
 	}
 }
 
-// b64_json 必须被剔除（几 MB 的 base64 会撑爆 text 列与日志页），其余字段保留，
-// 结果仍是合法 JSON —— 查询接口直接把它当 json.RawMessage 编码。
-func TestImageTaskResultPayloadStripsBase64(t *testing.T) {
+// 结果落库必须保真：**不许**再把 b64_json 换成 "(omitted: N bytes)" 占位符再判 completed
+// （D-IMG-P1-2）。不可交付的形状（错误对象 / 空 data / 占位符）一律给空结果，由执行器
+// 判 failed + 退款；具体判据见 images_async_result_helper_test.go。
+func TestImageTaskResultPayloadKeepsBase64ImageBytes(t *testing.T) {
 	big := strings.Repeat("A", 4096)
 	body := []byte(`{"created":1700000000,"data":[{"b64_json":"` + big + `","revised_prompt":"a fox"}]}`)
 
@@ -53,10 +54,13 @@ func TestImageTaskResultPayloadStripsBase64(t *testing.T) {
 	if !json.Valid([]byte(resultJSON)) {
 		t.Fatalf("result_json is not valid JSON: %q", resultJSON)
 	}
-	if strings.Contains(resultJSON, big) {
-		t.Fatalf("result_json still carries the base64 payload (%d bytes)", len(resultJSON))
+	if !strings.Contains(resultJSON, big) {
+		t.Fatalf("result_json dropped the base64 image bytes (%d bytes)", len(resultJSON))
 	}
-	if !strings.Contains(resultJSON, "omitted") || !strings.Contains(resultJSON, "a fox") {
+	if strings.Contains(resultJSON, "omitted") {
+		t.Fatalf("result_json still carries an omission placeholder: %q", resultJSON)
+	}
+	if !strings.Contains(resultJSON, "a fox") {
 		t.Fatalf("result_json lost its diagnostic value: %q", resultJSON)
 	}
 
@@ -70,9 +74,13 @@ func TestImageTaskResultPayloadStripsBase64(t *testing.T) {
 		t.Fatalf("result_json = %q, want the upstream payload", resultJSON)
 	}
 
-	// 读不懂的响应：不落原始字节，也不炸。
+	// 读不懂的响应 / 占位符回包：不落原始字节，也不炸。
 	if resultJSON, imageURL := ImageTaskResultPayload([]byte("<html>nope</html>")); resultJSON != "" || imageURL != "" {
 		t.Fatalf("unparseable body produced (%q, %q), want empty", resultJSON, imageURL)
+	}
+	placeholder := []byte(`{"data":[{"b64_json":"(omitted: 4096 bytes of base64 image data)"}]}`)
+	if resultJSON, imageURL := ImageTaskResultPayload(placeholder); resultJSON != "" || imageURL != "" {
+		t.Fatalf("a placeholder b64 was accepted as a result: (%q, %q)", resultJSON, imageURL)
 	}
 }
 
@@ -160,6 +168,46 @@ func TestImageTaskRunUpstreamReplaysToTheRecordedEndpoint(t *testing.T) {
 		}
 		if seen.prompt != "a fox in snow" {
 			t.Fatalf("prompt = %q; the stored request body must be replayed verbatim", seen.prompt)
+		}
+	default:
+		t.Fatal("the upstream was never called")
+	}
+}
+
+// 重放必须逐字节保住客户端发来的数字：seed 这类大整数解成 float64 会丢精度（
+// 9007199254740993 → 9007199254740992），出站 body 就不再是客户端要的那一单。
+// 与同步图片路径同一个口径（parseJSONModelAndStreamBytes 的 UseNumber）。
+func TestImageTaskRunUpstreamKeepsLargeNumbersExact(t *testing.T) {
+	seen := make(chan string, 1)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		seen <- string(body)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":[{"url":"https://images.upstream.example/z.png"}]}`))
+	}))
+	t.Cleanup(upstream.Close)
+
+	channel := &model.Channel{
+		ID:       12,
+		Name:     "image-async-unit-precision-channel",
+		Type:     outbound.OutboundTypeOpenAIChat,
+		Enabled:  true,
+		BaseUrls: []model.BaseUrl{{URL: upstream.URL}},
+	}
+	statusCode, _, failReason, err := ImageTaskRunUpstream(
+		context.Background(), channel, "unit-key", model.ImageTaskEndpointGenerations, "mapped-model",
+		[]byte(`{"model":"client-alias","prompt":"x","seed":9007199254740993,"n":1}`), nil,
+	)
+	if err != nil || failReason != "" || statusCode != http.StatusOK {
+		t.Fatalf("run upstream: status=%d fail=%q err=%v", statusCode, failReason, err)
+	}
+	select {
+	case body := <-seen:
+		if !strings.Contains(body, `"seed":9007199254740993`) {
+			t.Fatalf("the replayed body lost the exact seed: %s", body)
+		}
+		if strings.Contains(body, `"seed":9007199254740992`) {
+			t.Fatalf("the replayed body went through float64 and lost precision: %s", body)
 		}
 	default:
 		t.Fatal("the upstream was never called")

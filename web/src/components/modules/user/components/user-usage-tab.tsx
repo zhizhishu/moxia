@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { ArrowRight, Loader2, Logs } from 'lucide-react';
+import { ArrowRight, Logs } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { useUserUsage, type User, type UserUsage, type UserUsageRange } from '@/api/endpoints/user';
 import { useAPIKeyList } from '@/api/endpoints/apikey';
@@ -10,6 +10,7 @@ import { SafeText } from '@/components/common/SafeText';
 import { cn } from '@/lib/utils';
 import { formatUSD } from '../lib/balance-preview';
 import { formatCount, formatTokens } from '../lib/format';
+import { LoadFailure, LoadPending } from './query-state';
 import { Bar, HelpTip, Pill, Seg } from './ui-bits';
 
 const MODEL_TONES = ['primary', 'chart3', 'chart5'] as const;
@@ -33,11 +34,22 @@ function dayLabel(date: string, isToday: boolean, todayText: string) {
 }
 
 /** 用量概览：三张卡（请求 / 花费 / Tokens）+ 每天花费 + 常用模型前 3。用户抽屉和 API Key 抽屉共用。 */
-export function UsageOverview({ usage, loading, range, costTip, wide }: { usage: UserUsage | undefined; loading: boolean; range: UserUsageRange; costTip: string; wide?: boolean }) {
+export function UsageOverview({ usage, loading, error, onRetry, retrying, range, costTip, wide }: {
+    usage: UserUsage | undefined;
+    loading: boolean;
+    error?: unknown;
+    onRetry?: () => void;
+    retrying?: boolean;
+    range: UserUsageRange;
+    costTip: string;
+    wide?: boolean;
+}) {
     const t = useTranslations('user.usage');
+    const tu = useTranslations('user');
     const [hoverDay, setHoverDay] = useState<number | null>(null);
-    if (loading || !usage) {
-        return <div className="flex justify-center py-16 text-muted-foreground"><Loader2 className="size-5 animate-spin" /></div>;
+    if (loading) return <LoadPending />;
+    if (!usage) {
+        return <LoadFailure error={error} fallback={tu('toast.failed')} onRetry={onRetry ?? (() => {})} retrying={retrying} />;
     }
     const requests = usage.request_success + usage.request_failed;
     const successRate = requests > 0 ? (usage.request_success / requests) * 100 : 0;
@@ -52,6 +64,7 @@ export function UsageOverview({ usage, loading, range, costTip, wide }: { usage:
 
     return (
         <div className="space-y-5">
+            {Boolean(error) && <LoadFailure error={error} fallback={tu('toast.failed')} onRetry={onRetry ?? (() => {})} retrying={retrying} />}
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                 <div className="min-w-0 rounded-2xl border border-border/70 bg-muted/20 px-3 py-3">
                     <div className="truncate text-xs text-muted-foreground" title={t('requests')}>{t('requests')}</div>
@@ -121,15 +134,15 @@ export function UsageOverview({ usage, loading, range, costTip, wide }: { usage:
 export function UserUsageTab({ user, range, onViewLogs, onManageKeys }: { user: User; range: UserUsageRange; onViewLogs: () => void; onManageKeys?: () => void }) {
     const t = useTranslations('user.usage');
     const tk = useTranslations('user');
-    const { data: usage, isLoading } = useUserUsage(user.id, range);
-    const { data: keys = [] } = useAPIKeyList({ userID: user.id });
-    const { data: keyStats = [] } = useStatsAPIKey();
+    const { data: usage, isLoading, isError, error, isFetching, refetch } = useUserUsage(user.id, range);
+    const { data: keys = [], isLoading: keysLoading, isError: keysError, error: keysFetchError, isFetching: keysFetching, refetch: refetchKeys } = useAPIKeyList({ userID: user.id });
+    const { data: keyStats = [], isError: keyStatsError, error: keyStatsFetchError, isFetching: keyStatsFetching, refetch: refetchKeyStats } = useStatsAPIKey();
     const userKeys = keys.filter((k) => k.user_id === user.id);
     const costOf = (id: number) => keyStats.find((s) => s.api_key_id === id)?.total_cost.raw ?? 0;
 
     return (
         <div className="space-y-5">
-            <UsageOverview usage={usage} loading={isLoading} range={range} costTip={user.role === 'admin' ? t('costTipAdmin') : t('costTip')} />
+            <UsageOverview usage={usage} loading={isLoading} error={error} onRetry={() => void refetch()} retrying={isFetching} range={range} costTip={user.role === 'admin' ? t('costTipAdmin') : t('costTip')} />
 
             <section>
                 <div className="mb-2 flex items-center justify-between gap-2">
@@ -144,7 +157,12 @@ export function UserUsageTab({ user, range, onViewLogs, onManageKeys }: { user: 
                         )}
                     </div>
                 </div>
-                {userKeys.length === 0 ? (
+                {keyStatsError && <LoadFailure error={keyStatsFetchError} fallback={tk('toast.failed')} onRetry={() => void refetchKeyStats()} retrying={keyStatsFetching} />}
+                {keysLoading ? (
+                    <LoadPending />
+                ) : keysError ? (
+                    <LoadFailure error={keysFetchError} fallback={tk('toast.failed')} onRetry={() => void refetchKeys()} retrying={keysFetching} />
+                ) : userKeys.length === 0 ? (
                     <div className="rounded-2xl border border-dashed border-border/70 px-3 py-4 text-center text-xs text-muted-foreground">{t('noKeys')}</div>
                 ) : (
                     <div className="divide-y divide-border/70 rounded-2xl border border-border/70 text-sm">

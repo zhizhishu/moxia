@@ -489,7 +489,7 @@ func (w *Worker) indexOne(ctx context.Context, job *model.BatchImageJob, provide
 			fields["status"] = model.BatchImageItemStatusSuccess
 			fields["mime_type"] = result.Images[0].MimeType
 			fields["file_extension"] = ImageExtension(result.Images[0].MimeType)
-			fields["image_count"] = len(result.Images)
+			fields["image_count"] = batchImageOutputsPerItem
 			matched++
 		} else {
 			fields["status"] = model.BatchImageItemStatusFailed

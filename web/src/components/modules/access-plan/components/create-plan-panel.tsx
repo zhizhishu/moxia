@@ -7,6 +7,7 @@ import { toast } from '@/components/common/Toast';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { shouldCreateAsDefault } from '../create-plan-guard';
 import { apiErrorMessage, normalizeSlug } from '../helpers';
 import { accessPlanText } from '../text';
 
@@ -19,9 +20,11 @@ const DEFAULT_PLAN_TEMPLATES = [
 
 export function CreatePlanPanel({
     plans,
+    listReady,
     onCreated,
 }: {
     plans: AccessPlan[];
+    listReady: boolean;
     onCreated: (id: number) => void;
 }) {
     const t = accessPlanText;
@@ -32,11 +35,14 @@ export function CreatePlanPanel({
     const existingSlugs = useMemo(() => new Set(plans.map((plan) => plan.slug)), [plans]);
 
     const create = (payload: { slug: string; display_name: string }) => {
+        // 列表没成功加载之前绝不提交：此时 plans 只是空默认值，
+        // is_default 一旦按 0 个方案算，就会把服务端已有的默认方案抢掉。
+        if (!listReady) return;
         createPlan.mutate(
             {
                 ...payload,
                 enabled: true,
-                is_default: plans.length === 0,
+                is_default: shouldCreateAsDefault({ listReady, planCount: plans.length }),
                 default_multiplier: 1,
             },
             {
@@ -59,7 +65,13 @@ export function CreatePlanPanel({
     return (
         <Dialog open={open} onOpenChange={setOpen}>
             <DialogTrigger asChild>
-                <Button type="button" variant="outline" className="rounded-xl">
+                <Button
+                    type="button"
+                    variant="outline"
+                    className="rounded-xl"
+                    disabled={!listReady}
+                    title={!listReady ? t('create.listUnavailable') : undefined}
+                >
                     <Plus className="size-4" />
                     <span className="min-w-0 truncate">{t('create.title')}</span>
                 </Button>
@@ -73,6 +85,11 @@ export function CreatePlanPanel({
                     <DialogDescription>{t('list.selectOrCreate')}</DialogDescription>
                 </DialogHeader>
                 <div className="grid gap-4 px-5 py-4">
+                    {!listReady ? (
+                        <p className="break-words rounded-xl border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                            {t('create.listUnavailable')}
+                        </p>
+                    ) : null}
                     <div className="grid grid-cols-4 gap-2 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-2 [&>*]:min-w-0 md:[&>*]:col-span-4 lg:[&>*]:col-span-6">
                         {DEFAULT_PLAN_TEMPLATES.map((template) => {
                             const exists = existingSlugs.has(template.slug);
@@ -82,7 +99,7 @@ export function CreatePlanPanel({
                                     type="button"
                                     variant={exists ? 'secondary' : 'outline'}
                                     className="rounded-xl"
-                                    disabled={exists || createPlan.isPending}
+                                    disabled={!listReady || exists || createPlan.isPending}
                                     onClick={() => create(template)}
                                 >
                                     {exists ? <Check className="size-4" /> : <Plus className="size-4" />}
@@ -122,7 +139,7 @@ export function CreatePlanPanel({
                     <Button
                         type="button"
                         className="rounded-xl"
-                        disabled={!canCreateCustom || createPlan.isPending}
+                        disabled={!listReady || !canCreateCustom || createPlan.isPending}
                         onClick={() => create({ display_name: displayName.trim(), slug: normalizeSlug(slug) })}
                     >
                         {createPlan.isPending ? <Loader2 className="size-4 animate-spin" /> : <Plus className="size-4" />}

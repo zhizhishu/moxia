@@ -2,16 +2,17 @@ package mcpserver_test
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"math"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -26,17 +27,18 @@ import (
 	"github.com/zhizhishu/moxia/internal/server/middleware"
 	"github.com/zhizhishu/moxia/internal/server/router"
 	"github.com/zhizhishu/moxia/internal/transformer/outbound"
-	"testing/fstest"
 )
 
 const testModel = "gpt-image-mcp-test"
 const geminiModel = "gemini-3.1-flash-image"
+const plainModel = "plain-chat-mcp-test"
 const pngBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aOq0AAAAASUVORK5CYII="
 
 type environment struct {
 	ctx        context.Context
 	engine     *gin.Engine
 	server     *httptest.Server
+	upstream   string
 	users      [2]model.User
 	keys       [2]model.APIKey
 	mu         sync.Mutex
@@ -79,6 +81,7 @@ func setup(t *testing.T) *environment {
 		fmt.Fprintf(w, `{"created":1700000000,"data":[{"b64_json":%q}]}`, pngBase64)
 	}))
 	t.Cleanup(upstream.Close)
+	e.upstream = upstream.URL
 	for i, name := range []string{testModel, geminiModel} {
 		typ := outbound.OutboundTypeOpenAIChat
 		if i == 1 {
@@ -129,54 +132,6 @@ func set(t *testing.T, key model.SettingKey, value string) {
 	}
 }
 
-type bearerTransport struct{ token string }
-
-func (b bearerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
-	r = r.Clone(r.Context())
-	r.Header.Set("Authorization", "Bearer "+b.token)
-	r.Header.Set("User-Agent", "mcp-test-client")
-	return http.DefaultTransport.RoundTrip(r)
-}
-
-func connect(t *testing.T, e *environment, key model.APIKey, sse bool) *mcp.ClientSession {
-	t.Helper()
-	client := mcp.NewClient(&mcp.Implementation{Name: "fake-image-client", Version: "1"}, nil)
-	httpClient := &http.Client{Transport: bearerTransport{token: key.APIKey}}
-	var transport mcp.Transport = &mcp.StreamableClientTransport{Endpoint: e.server.URL + "/mcp", HTTPClient: httpClient}
-	if sse {
-		transport = &mcp.SSEClientTransport{Endpoint: e.server.URL + "/mcp/sse", HTTPClient: httpClient}
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	t.Cleanup(cancel)
-	session, err := client.Connect(ctx, transport, &mcp.ClientSessionOptions{ProtocolVersion: "2025-11-25"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = session.Close() })
-	return session
-}
-
-func call(session *mcp.ClientSession, args map[string]any, name string) (*mcp.CallToolResult, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	return session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
-}
-
-func mustGenerate(t *testing.T, session *mcp.ClientSession) {
-	t.Helper()
-	result, err := call(session, map[string]any{"prompt": "a fake octopus", "n": 1}, "generate_image")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.IsError || len(result.Content) != 2 {
-		t.Fatalf("generate result = %+v", result)
-	}
-	img, ok := result.Content[0].(*mcp.ImageContent)
-	if !ok || img.MIMEType != "image/png" || base64.StdEncoding.EncodeToString(img.Data) != pngBase64 {
-		t.Fatalf("image = %+v", result.Content[0])
-	}
-}
-
 func logs(t *testing.T) []model.RelayLog {
 	t.Helper()
 	if err := op.RelayLogSaveDBTask(context.Background()); err != nil {
@@ -219,8 +174,18 @@ func TestMCPIntegration(t *testing.T) {
 	b := connect(t, e, e.keys[1], false)
 	t.Run("initialize-list-and-isolation", func(t *testing.T) {
 		list, err := a.ListTools(e.ctx, nil)
-		if err != nil || len(list.Tools) != 2 {
+		if err != nil || len(list.Tools) != 3 {
 			t.Fatalf("list = %+v, %v", list, err)
+		}
+		if got := toolNames(list); !slices.Equal(got, []string{"generate_image", "edit_image", "list_image_models"}) {
+			t.Fatalf("tool names = %v", got)
+		}
+		initialized := a.InitializeResult()
+		if initialized == nil || initialized.Capabilities == nil || initialized.Capabilities.Tools == nil {
+			t.Fatalf("missing tools capability: %+v", initialized)
+		}
+		if initialized.Capabilities.Tools.ListChanged {
+			t.Fatal("tools.listChanged must be false: admin setting switches are not notified")
 		}
 		mustGenerate(t, a)
 		if got, _ := op.UserGet(e.users[1].ID); got.Balance != 100 || op.StatsAPIKeyGet(e.keys[1].ID).OutputCost != 0 {
@@ -319,8 +284,11 @@ func TestMCPIntegration(t *testing.T) {
 	t.Run("dynamic-tool-settings", func(t *testing.T) {
 		set(t, model.SettingKeyMCPGenerateEnabled, "false")
 		list, err := a.ListTools(e.ctx, nil)
-		if err != nil || len(list.Tools) != 1 || list.Tools[0].Name != "edit_image" {
+		if err != nil || len(list.Tools) != 2 {
 			t.Fatalf("filtered list = %+v %v", list, err)
+		}
+		if got := toolNames(list); !slices.Equal(got, []string{"edit_image", "list_image_models"}) {
+			t.Fatalf("filtered tool names = %v", got)
 		}
 		result, err := call(a, map[string]any{"prompt": "fake"}, "generate_image")
 		if err != nil || !result.IsError {
@@ -331,7 +299,21 @@ func TestMCPIntegration(t *testing.T) {
 		if err != nil || len(list.Tools) != 0 {
 			t.Fatalf("empty list = %+v %v", list, err)
 		}
+		result, err = call(a, nil, "list_image_models")
+		if err != nil || !result.IsError {
+			t.Fatalf("disabled discovery call = %+v %v", result, err)
+		}
+		if failure := parseToolFailure(t, result); failure.status != 403 {
+			t.Fatalf("disabled discovery status = %d, want 403", failure.status)
+		}
 		set(t, model.SettingKeyMCPGenerateEnabled, "true")
+		list, err = a.ListTools(e.ctx, nil)
+		if err != nil || len(list.Tools) != 2 {
+			t.Fatalf("generate-only list = %+v %v", list, err)
+		}
+		if got := toolNames(list); !slices.Equal(got, []string{"generate_image", "list_image_models"}) {
+			t.Fatalf("generate-only tool names = %v", got)
+		}
 		set(t, model.SettingKeyMCPEditEnabled, "true")
 		set(t, model.SettingKeyMCPEnabled, "false")
 		if got := request(e, "POST", "/mcp", e.keys[0].APIKey, ""); got.Code != 404 {
@@ -342,7 +324,7 @@ func TestMCPIntegration(t *testing.T) {
 	t.Run("SSE", func(t *testing.T) {
 		session := connect(t, e, e.keys[0], true)
 		list, err := session.ListTools(e.ctx, nil)
-		if err != nil || len(list.Tools) != 2 {
+		if err != nil || len(list.Tools) != 3 {
 			t.Fatalf("SSE list = %+v %v", list, err)
 		}
 		mustGenerate(t, session)
@@ -381,10 +363,16 @@ func TestMCPIntegration(t *testing.T) {
 			}
 		}
 	})
+	t.Run("bearer-case-insensitive", func(t *testing.T) { testBearerCaseInsensitive(t, e) })
+	t.Run("image-model-discovery", func(t *testing.T) { testImageModelDiscovery(t, e) })
 	t.Run("model-whitelist", func(t *testing.T) {
 		result, err := call(a, map[string]any{"prompt": "fake", "model": "not-in-key-whitelist"}, "generate_image")
-		if err != nil || !result.IsError || !strings.Contains(result.Content[0].(*mcp.TextContent).Text, "model not supported") {
+		if err != nil || !result.IsError {
 			t.Fatalf("model rejection = %+v %v", result, err)
+		}
+		failure := parseToolFailure(t, result)
+		if failure.status != 400 || !strings.Contains(failure.message, "model not supported") {
+			t.Fatalf("model rejection = %+v", failure)
 		}
 	})
 	t.Run("billing-equality", func(t *testing.T) {
@@ -438,15 +426,17 @@ func TestMCPIntegration(t *testing.T) {
 		if err != nil || !result.IsError {
 			t.Fatalf("Gemini mask = %+v %v", result, err)
 		}
-		text := result.Content[0].(*mcp.TextContent).Text
-		if text != "502: service temporarily unavailable, please retry" {
-			t.Fatalf("mask text = %s", text)
+		txt := result.Content[0].(*mcp.TextContent).Text
+		failure := parseToolFailure(t, result)
+		if failure.status != 502 || failure.message != "service temporarily unavailable, please retry" {
+			t.Fatalf("mask text = %s", txt)
 		}
 		after, _ := op.UserGet(e.users[0].ID)
 		if before.Balance != after.Balance || op.StatsAPIKeyGet(e.keys[0].ID).OutputCost != spent.OutputCost {
 			t.Fatal("failed Gemini mask was charged")
 		}
 	})
+	t.Run("progress-notifications", func(t *testing.T) { testProgressNotifications(t, e) })
 	t.Run("stats-scope-and-inputs", func(t *testing.T) {
 		rows := logs(t)
 		admin, err := op.UserCreate(model.UserCreateRequest{Username: "fake-mcp-admin", Password: "fake-password", Role: model.UserRoleAdmin, Status: model.UserStatusActive}, e.ctx)

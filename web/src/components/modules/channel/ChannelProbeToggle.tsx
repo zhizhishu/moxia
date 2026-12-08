@@ -15,7 +15,6 @@ import { Radar } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { Switch } from '@/components/ui/switch';
 import { useChannelProbes, useUpdateChannel, type Channel } from '@/api/endpoints/channel';
-import { toast } from '@/components/common/Toast';
 
 export function ChannelProbeToggle({ channel }: { channel: Channel }) {
     const t = useTranslations('channel.detail');
@@ -29,10 +28,8 @@ export function ChannelProbeToggle({ channel }: { channel: Channel }) {
     const globalCap = data && data.global_totals.cap > 0 ? String(data.global_totals.cap) : '';
 
     const toggle = (next: boolean) => {
-        // 显式 false 必须发出去；这里的对象字面量里 false 会正常序列化。
-        update.mutate({ id: channel.id, probe_enabled: next }, {
-            onError: (error) => toast.error(error?.message || t('probe.saveFailed')),
-        });
+        // 显式 false 必须发出去；失败提示由 useUpdateChannel 的统一 onError 处理。
+        update.mutate({ id: channel.id, probe_enabled: next });
     };
 
     return (

@@ -269,10 +269,11 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
             return;
         }
 
-        setIsOpen(false);
-        setTimeout(() => {
-            deleteChannel.mutate(channel.id);
-        }, 300);
+        // 只在真正删成功后才收起弹窗；失败时保留确认态，用户原地点一次就能重试。
+        deleteChannel.mutate(channel.id, {
+            onSuccess: () => setIsOpen(false),
+            onError: () => setIsConfirmingDelete(true),
+        });
     };
 
     return (

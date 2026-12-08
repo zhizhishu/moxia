@@ -1,14 +1,15 @@
 'use client';
 
 import { TriangleAlert, CircleHelp, Check, ChevronRight, Loader2 } from 'lucide-react';
-import { useLogAnomalies, useAuditJobs, type AuditJob } from '@/api/endpoints/model-audit';
+import { useLogAnomalies, useAuditJobs } from '@/api/endpoints/model-audit';
 import { toast } from '@/components/common/Toast';
-import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { Switch } from '@/components/ui/switch';
 import { useSettingList, useSetSetting, SettingKey } from '@/api/endpoints/setting';
 
-import { headline, windowDays } from './page-model';
+import { windowDays } from './page-model';
+import { recentJobLabel } from './recent-audit-label';
+import { anomalyFocus, anomalyFocusLabel } from './anomaly-summary';
 
 export function FingerprintPromptToggle() {
     const { data: settings } = useSettingList();
@@ -30,13 +31,15 @@ export function FingerprintPromptToggle() {
     );
 }
 
-export function PassiveProbeCard({ onOpenFindings }: { onOpenFindings?: () => void } = {}) {
+export function PassiveProbeCard({ onOpenFindings }: { onOpenFindings: (model: string, days: number) => void }) {
     const { data: settings } = useSettingList();
     const { data: logAnomalies } = useLogAnomalies();
     const setSetting = useSetSetting();
     const enabled = settings?.find((s) => s.key === SettingKey.LogPassiveProbeEnabled)?.value !== 'false';
-    const probeN = (logAnomalies?.probe_findings ?? []).length + (logAnomalies?.findings ?? []).length;
+    const focus = anomalyFocus(logAnomalies?.probe_findings, logAnomalies?.findings);
     const days = windowDays(logAnomalies?.window_hours);
+    const focusLabel = focus ? anomalyFocusLabel(focus, days) : '';
+    const focusModel = focus?.model ?? '';
     const disclaimer =
         logAnomalies?.disclaimer
         || '检查结果提供参考，不等同模型真实性证明。输出塌陷、延迟变形、回显不符都只是线索。';
@@ -79,60 +82,18 @@ export function PassiveProbeCard({ onOpenFindings }: { onOpenFindings?: () => vo
                     近 {days} 天调用太少，暂时看不出问题
                 </p>
             )}
-            {enabled && !logAnomalies?.too_few_samples && probeN > 0 && (
+            {enabled && !logAnomalies?.too_few_samples && focus && (
                 <button
                     type="button"
-                    onClick={onOpenFindings}
-                    className="mt-2 flex w-full items-center justify-between rounded-xl bg-amber-500/10 px-3 py-2 text-left text-xs text-amber-800 dark:text-amber-300"
+                    onClick={() => onOpenFindings(focusModel, days)}
+                    className="mt-2 flex w-full items-center justify-between gap-2 rounded-xl bg-amber-500/10 px-3 py-2 text-left text-xs text-amber-800 dark:text-amber-300"
                 >
-                    <span>⚠ 近 {days} 天发现 {probeN} 处用量对不上</span>
-                            <ChevronRight className="size-4" />
+                    <span className="min-w-0 break-words">{focusLabel}</span>
+                    <ChevronRight className="size-4 shrink-0" />
                 </button>
             )}
         </div>
     );
-}
-
-function recentJobLabel(job: AuditJob): { title: string; sub: string; status: string; tone: 'ok' | 'warn' | 'ref' | 'run' } {
-    const running = job.status === 'running' || job.status === 'queued';
-    if (running) {
-        return {
-            title: `${job.channel_name || '渠道'} · 全部 ${job.total} 个`,
-            sub: '',
-            status: `${job.finished}/${job.total}`,
-            tone: 'run',
-        };
-    }
-    const model = job.single_model || (job.total > 1 ? `${job.total} 个模型` : '检测');
-    const headline = job.plain_headline || '';
-    let tone: 'ok' | 'warn' | 'ref' = 'ok';
-    let status = headline || '已完成';
-    if (/可疑|复核/.test(headline) || job.single_verdict === 'medium' || job.single_verdict === 'high') {
-        tone = 'warn';
-        status = headline.includes('可疑') ? '有可疑点' : (headline || '有可疑点');
-    } else if (/不够|没测成|失败|没法判断/.test(headline) || job.single_status === 'failed' || job.single_verdict === 'unknown') {
-        tone = 'ref';
-        status = /不够|没法判断/.test(headline) ? '数据不够' : (headline || '没测成');
-    } else if (/没发现|正常/.test(headline) || job.single_verdict === 'none' || job.single_verdict === 'low') {
-        tone = 'ok';
-        status = '没发现问题';
-    }
-    const when = job.report_at || job.ended_at || job.created_at;
-    let whenLabel = '';
-    if (when) {
-        const d = new Date(when);
-        const now = new Date();
-        const sameDay = d.toDateString() === now.toDateString();
-        whenLabel = sameDay
-            ? d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
-            : '昨天';
-    }
-    return {
-        title: model,
-        sub: [job.channel_name, whenLabel].filter(Boolean).join(' · '),
-        status,
-        tone,
-    };
 }
 
 export function RecentAudits({ onOpenAll, onOpenJob }: { onOpenAll: () => void; onOpenJob?: (jobId: number) => void }) {

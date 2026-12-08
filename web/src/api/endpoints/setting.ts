@@ -141,13 +141,13 @@ export function isSecretKept(value: string | null | undefined): boolean {
 
 /**
  * 获取 Setting 列表 Hook
- * 
+ *
  * @example
  * const { data: settings, isLoading, error } = useSettingList();
- * 
+ *
  * if (isLoading) return <Loading />;
  * if (error) return <Error message={error.message} />;
- * 
+ *
  * settings?.forEach(setting => console.log(setting.key, setting.value));
  */
 export function useSettingList(options?: { enabled?: boolean }) {
@@ -357,6 +357,7 @@ export function useExportDB() {
  * 导入数据库（上传 JSON 文件，增量导入）
  */
 export function useImportDB() {
+    const queryClient = useQueryClient();
     return useMutation({
         mutationFn: async (file: File) => {
             const form = new FormData();
@@ -383,11 +384,59 @@ export function useImportDB() {
             const nested = getDataField<DBImportResult>(data);
             return nested ?? (data as DBImportResult);
         },
+        onSuccess: (data) => {
+            // 导入会 upsert 设置 / 模型价格 / 方案，并增量补齐用户、渠道与 Key。
+            // 按实际查询键逐项刷新；带参数后缀的键由 React Query 前缀匹配一起命中。
+            const invalidate = (queryKey: readonly string[]) => {
+                void queryClient.invalidateQueries({ queryKey });
+            };
+            for (const queryKey of DB_IMPORT_INVALIDATE_KEYS) invalidate(queryKey);
+
+            const touched = new Set(Object.keys(data?.rows_affected ?? {}));
+            if (touched.has('redeem_codes')) invalidate(['redeem', 'list']);
+            if (touched.has('relay_logs')) invalidate(['logs']);
+            if (Array.from(touched).some((table) => table.startsWith('stats_'))) invalidate(['stats']);
+        },
         onError: (error) => {
             logger.error('导入数据库失败:', error);
         },
     });
 }
+
+// 导入影响的数据族（与 src/api/endpoints 下的实际查询键逐字对齐；
+// 带参数后缀的键用前缀 invalidation 覆盖，例如 channels/circuits/:id、apikeys/usage/:id/:range）：
+// settings/list、models/{list,channel,last-update-time,price-sync-status}、
+// access-plans/list、channels/{list,circuits,probes,rpm,probe-stats,last-sync-time}、
+// users/{list,access,telemetry,usage}、user-limits/*（导入可能新增用户 ID）、
+// guestkeys/*（访客 Key 就是 api_keys 行）、apikeys/{list,usage,models}、apikey/{stats,dashboard/stats}。
+const DB_IMPORT_INVALIDATE_KEYS: readonly (readonly string[])[] = [
+    ['settings', 'list'],
+    ['settings', 'database'],
+    ['models', 'list'],
+    ['models', 'channel'],
+    ['models', 'last-update-time'],
+    ['models', 'price-sync-status'],
+    ['access-plans', 'list'],
+    ['channels', 'list'],
+    ['channels', 'circuits'],
+    ['channels', 'probes'],
+    ['channels', 'rpm'],
+    ['channels', 'probe-stats'],
+    ['channels', 'last-sync-time'],
+    ['users', 'list'],
+    ['users', 'access'],
+    ['users', 'telemetry'],
+    ['users', 'usage'],
+    ['user-limits'],
+    ['guestkeys'],
+    ['apikeys', 'list'],
+    ['apikeys', 'usage'],
+    ['apikeys', 'models'],
+    ['apikey', 'stats'],
+    ['apikey', 'dashboard', 'stats'],
+    ['usage-report'],
+    ['usage-report-keys'],
+];
 
 /** 数据库大小信息（压缩按钮用）。非 SQLite 时 supported=false，前端隐藏按钮。 */
 export interface DBCompactInfo {

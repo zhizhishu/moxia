@@ -9,6 +9,7 @@ import { routeTargetsServerVersion, shouldResyncRouteTargets } from '../canvas-v
 import { applyFrozenOrder, captureOrder, createLatestSaveQueue, decideDialogClose, FROZEN_ORDER_IDLE_MS, sameDraft, shouldReleaseFrozenOrder, type FrozenOrder, type SaveOutcome } from '../edit-state';
 import { activeRouteTargets, apiErrorMessage, buildChannelModelIndex, clampRoutePriority, cleanRouteTargetModels, groupedRouteTargets, isSpreadMode, mapRule, moveRouteTargetToTop, normalizeRouteMode, routeRuleDefaults, routeRuleHead, routeRuleLevelPatch, SPREAD_TIERED_MODE, spreadModeValue, withoutPromptFields } from '../helpers';
 import { serializeRouteTargets } from '../json-editor-helpers';
+import { disabledRouteTargetChannelIds, splitRouteTargetsByChannel } from '../route-members';
 import { displayPriority, moveItem, renumberFirst, setRotatePriority, simpleModeOf, sortByTryOrder, switchToFirst, switchToRotate, type SimpleRouteMode } from '../route-mode';
 import { accessPlanText } from '../text';
 import type { AccessPlanRouteSaveResult, ChannelModelMapping, RouteChannelModel, RouteSaveJob } from '../types';
@@ -143,10 +144,10 @@ export function useRouteTargetsEditor({ plan, channels, channelModels, channelMo
         });
     };
 
-    // save() submits the full `targets` array, so validation must cover the same
-    // set -- editableTargets already filters out stale targets, which would let a
-    // stale target with malformed fields (channel_id<=0 / empty request_model) slip
-    // past the frontend gate and fail with a backend 400.
+    // save() submits the complete draft (disabled-channel rows included raw), so validation
+    // must cover every outgoing row. editableTargets already filters out stale targets,
+    // which would let a stale target with malformed fields slip past the gate and fail
+    // with a backend 400.
     const invalid = targets.some((target) => (
         target.request_model.trim().length === 0 ||
         target.channel_id <= 0 ||
@@ -169,8 +170,16 @@ export function useRouteTargetsEditor({ plan, channels, channelModels, channelMo
         // 3. 分层轮询 (mode=6)：保留每个 target 的数字（≥1）并标 priority_overridden=true，
         //    数字越大越先尝试；保存时绝不清零，否则画布上的 +/− 就成了假按钮。
         // 4. fill_first (mode=3 优先填充)：这是人工排序保存，必须同 rule 所有 target 无条件 priority_overridden=true，按分配的 priority (1..N) 保存
+        //
+        // 停用渠道的草稿行必须原样随整表发出：后端保存会先删光规则/目标，再只按 submitted
+        // targets 重建；把它们排除会删掉「只有停用渠道」的 request_model 及其 mode / 计费 /
+        // fallback 配置。raw 行不做任何归一化，只经 withoutPromptFields 做既有字段过滤。
+        const { normalized: editableRows, raw: rawRows } = splitRouteTargetsByChannel(
+            nextTargets,
+            disabledRouteTargetChannelIds(nextTargets, channels),
+        );
         const groups = new Map<string, AccessPlanRouteTarget[]>();
-        nextTargets.forEach((target) => {
+        editableRows.forEach((target) => {
             const key = cleanOneMillionModelName(target.request_model).toLowerCase();
             const group = groups.get(key) ?? [];
             group.push(target);
@@ -213,19 +222,22 @@ export function useRouteTargetsEditor({ plan, channels, channelModels, channelMo
             restoreOnError,
             payload: {
                 access_plan_id: plan.id,
-                targets: normalizedTargets.map((target, index) => ({
-                    ...withoutPromptFields(target),
-                    request_model: cleanOneMillionModelName(target.request_model),
-                    upstream_model: cleanOneMillionModelName(target.upstream_model),
-                    priority: Number.isFinite(target.priority) ? clampRoutePriority(target.priority) : clampRoutePriority(index + 1),
-                    weight: 1,
-                    enabled: target.enabled,
-                    billing_model_source: target.billing_model_source ?? 'request_model',
-                    billing_model_override: cleanOneMillionModelName(target.billing_model_override ?? '') || undefined,
-                    mode: isSpreadMode(target.mode) ? spreadModeValue(target.mode) : 3,
-                    priority_overridden: target.priority_overridden,
-                    fallback_mode: target.fallback_mode ?? 'return_group',
-                })),
+                targets: [
+                    ...normalizedTargets.map((target, index) => ({
+                        ...withoutPromptFields(target),
+                        request_model: cleanOneMillionModelName(target.request_model),
+                        upstream_model: cleanOneMillionModelName(target.upstream_model),
+                        priority: Number.isFinite(target.priority) ? clampRoutePriority(target.priority) : clampRoutePriority(index + 1),
+                        weight: 1,
+                        enabled: target.enabled,
+                        billing_model_source: target.billing_model_source ?? 'request_model',
+                        billing_model_override: cleanOneMillionModelName(target.billing_model_override ?? '') || undefined,
+                        mode: isSpreadMode(target.mode) ? spreadModeValue(target.mode) : 3,
+                        priority_overridden: target.priority_overridden,
+                        fallback_mode: target.fallback_mode ?? 'return_group',
+                    })),
+                    ...rawRows.map((target) => withoutPromptFields(target)),
+                ],
             },
         });
     };
@@ -246,6 +258,7 @@ export function useRouteTargetsEditor({ plan, channels, channelModels, channelMo
         // 发出去之后本地又改了（比如保存在路上时打开弹窗改了东西）：只更新 baseline，不冲掉本地。
         const untouchedSince = sameDraft(targetsRef.current, job.sourceTargets);
         if (outcome.ok) {
+            // 成功回包就是服务端真相：不拿回包缺的行去补草稿（那会造出服务端已删的幽灵行）。
             const fresh = (outcome.value.route_targets ?? []).map(cleanRouteTargetModels);
             setBaseline(fresh);
             setSyncedServerVersion(routeTargetsServerVersion({ id: plan.id, route_targets: outcome.value.route_targets ?? [] }));

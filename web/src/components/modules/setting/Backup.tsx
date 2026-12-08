@@ -6,8 +6,17 @@ import { Database, Download, Upload } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
+import {
+    Dialog,
+    DialogContent,
+    DialogDescription,
+    DialogFooter,
+    DialogHeader,
+    DialogTitle,
+} from '@/components/ui/dialog';
 import { toast } from '@/components/common/Toast';
 import { useExportDB, useImportDB } from '@/api/endpoints/setting';
+import { getApiErrorMessage } from '@/api/error-message';
 
 export function SettingBackup() {
     const t = useTranslations('setting');
@@ -20,6 +29,7 @@ export function SettingBackup() {
 
     const [file, setFile] = useState<File | null>(null);
     const fileInputRef = useRef<HTMLInputElement | null>(null);
+    const [confirmOpen, setConfirmOpen] = useState(false);
 
     const rowsAffected = importDB.data?.rows_affected ?? null;
     const rowsAffectedList = useMemo(() => {
@@ -33,18 +43,24 @@ export function SettingBackup() {
         setFile(f);
     };
 
-    const onImport = async () => {
+    const onImportClick = () => {
         if (!file) {
             toast.error(t('backup.import.noFile'));
             return;
         }
+        setConfirmOpen(true);
+    };
+
+    const onConfirmImport = async () => {
+        if (!file) return;
         try {
             await importDB.mutateAsync(file);
             toast.success(t('backup.import.success'));
             if (fileInputRef.current) fileInputRef.current.value = '';
             setFile(null);
+            setConfirmOpen(false);
         } catch (e) {
-            toast.error(e instanceof Error ? e.message : t('backup.import.failed'));
+            toast.error(getApiErrorMessage(e, t('backup.import.failed')));
         }
     };
 
@@ -53,7 +69,7 @@ export function SettingBackup() {
             await exportDB.mutateAsync({ include_logs: includeLogs, include_stats: includeStats });
             toast.success(t('backup.export.success'));
         } catch (e) {
-            toast.error(e instanceof Error ? e.message : t('backup.export.failed'));
+            toast.error(getApiErrorMessage(e));
         }
     };
 
@@ -108,7 +124,7 @@ export function SettingBackup() {
                     type="button"
                     variant="destructive"
                     className="w-full rounded-xl"
-                    onClick={onImport}
+                    onClick={onImportClick}
                     disabled={importDB.isPending}
                 >
                     <Upload className="size-4" />
@@ -129,6 +145,36 @@ export function SettingBackup() {
                     </div>
                 )}
             </div>
+
+            <Dialog open={confirmOpen} onOpenChange={(open) => { if (!open && importDB.isPending) return; setConfirmOpen(open); }}>
+                <DialogContent className="sm:max-w-md">
+                    <DialogHeader>
+                        <DialogTitle>{t('backup.confirmImportTitle')}</DialogTitle>
+                        <DialogDescription>{t('backup.confirmImportDesc')}</DialogDescription>
+                    </DialogHeader>
+                    <DialogFooter>
+                        <Button
+                            type="button"
+                            variant="outline"
+                            onClick={() => setConfirmOpen(false)}
+                            disabled={importDB.isPending}
+                            className="rounded-xl"
+                        >
+                            {t('fingerprintProfile.cancel')}
+                        </Button>
+                        <Button
+                            type="button"
+                            variant="destructive"
+                            onClick={onConfirmImport}
+                            disabled={importDB.isPending}
+                            className="rounded-xl"
+                        >
+                            <Upload className="size-4" />
+                            {importDB.isPending ? t('backup.import.importing') : t('backup.import.button')}
+                        </Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
         </div>
     );
 }

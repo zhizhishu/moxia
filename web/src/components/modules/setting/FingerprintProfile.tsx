@@ -152,7 +152,7 @@ export function SettingFingerprintProfile() {
         }
         deleteProfile.mutate(id, {
             onSuccess: () => {
-                toast.success(t('saved'));
+                toast.success(t('fingerprintProfile.delete'));
                 setConfirmingDeleteID(null);
             },
             onError: (error) => toast.error(error instanceof Error ? error.message : String(error)),

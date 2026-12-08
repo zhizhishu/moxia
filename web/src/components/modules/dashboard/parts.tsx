@@ -69,14 +69,14 @@ export function Segmented<T extends string>({ value, options, onChange, classNam
                         key={option.value}
                         type="button"
                         role="tab"
-                        data-compact="true"
                         aria-selected={active}
                         disabled={option.disabled}
                         onClick={() => onChange(option.value)}
                         className={cn(
                             'shrink-0 whitespace-nowrap rounded-[10px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40',
-                            // 手机高度统一到 8pt 节奏（28 / 32），桌面维持原样；whitespace-nowrap 保证不折行。
-                            size === 'sm' ? 'px-2 py-1 text-xs max-sm:min-h-7' : 'px-3 py-1.5 text-sm max-sm:min-h-8',
+                            // 手机：真实 44px 触控热区（不再把主筛选压成 28/32px）；
+                            // 桌面保留原紧凑尺寸；whitespace-nowrap 保证不折行。
+                            size === 'sm' ? 'px-2 py-1 text-xs max-md:min-h-11 max-md:min-w-11 max-md:px-3' : 'px-3 py-1.5 text-sm max-md:min-h-11 max-md:min-w-11',
                             active ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground',
                             option.className,
                         )}

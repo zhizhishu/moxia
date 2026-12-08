@@ -140,11 +140,13 @@ export function Setting() {
     return (
         <div className="flex h-full min-h-0 flex-col gap-3">
             <div className="shrink-0">
-                <div className="overflow-x-auto scroll-px-2 pb-1">
+                {/* 手机 390：六个页签改两列换行排布，全部可见可点且每个都是 44px 热区；
+                    md+ 仍是一行横向胶囊列，保留原来的滚动兜底。 */}
+                <div className="overflow-x-auto scroll-px-2 pb-1 max-md:overflow-visible">
                     <div
                         role="tablist"
                         aria-label={t('tabs.ariaLabel')}
-                        className="flex w-max min-w-full items-center gap-1 rounded-lg border border-border bg-card px-2 py-1 shadow-xs"
+                        className="flex w-max min-w-full items-center gap-1 rounded-lg border border-border bg-card px-2 py-1 shadow-xs max-md:grid max-md:w-full max-md:grid-cols-2 max-md:[&>button]:w-full max-md:[&>button]:max-w-none max-md:[&>button]:min-h-11"
                     >
                         {SETTING_TAB_IDS.map((id) => {
                             const Icon = TAB_ICONS[id];

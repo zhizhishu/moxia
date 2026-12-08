@@ -15,9 +15,10 @@ export function useHeadersSection({ formData, onFormDataChange, t }: FormContext
         const next = (formData.custom_header ?? []).map((h, i) => (i === idx ? { ...h, ...patch } : h));
         onFormDataChange({ ...formData, custom_header: next });
     };
+    // 允许删到 0 行：空 header 表就是“没自定义 header”，后端按 patch 语义清空，
+    // 不能把最后一行钉死在界面上（否则用户永远删不掉最后一个自定义 Header）。
     const handleRemoveHeader = (idx: number) => {
         const curr = formData.custom_header ?? [];
-        if (curr.length <= 1) return;
         onFormDataChange({ ...formData, custom_header: curr.filter((_, i) => i !== idx) });
     };
     const parseBulkHeaders = (value: string): Channel['custom_header'] => {
@@ -124,7 +125,6 @@ export function useHeadersSection({ formData, onFormDataChange, t }: FormContext
                             />
                             <Button
                                 type="button" variant="ghost" size="sm" onClick={() => handleRemoveHeader(idx)}
-                                disabled={(formData.custom_header ?? []).length <= 1}
                                 data-compact="true"
                                 className="col-start-2 row-start-1 h-8 w-8 p-0 rounded-xl text-muted-foreground hover:text-destructive hover:bg-transparent disabled:opacity-40 sm:col-start-auto sm:row-start-auto max-sm:min-h-0 max-sm:min-w-0"
                                 title="Remove"

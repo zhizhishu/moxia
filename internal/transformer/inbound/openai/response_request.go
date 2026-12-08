@@ -243,8 +243,11 @@ func convertInputToMessages(input *ResponsesInput) ([]model.Message, error) {
 			if sb.Len() > 0 {
 				pendingReasoningText = sb.String()
 			}
-			if item.EncryptedContent != nil && *item.EncryptedContent != "" {
-				pendingReasoningSignature = *item.EncryptedContent
+			// Same single source-tagging as convertItemToMessage: an untagged OpenAI
+			// ciphertext gets the OpenAI tag here too, so a reasoning item that precedes
+			// tool calls reaches the outbound with the same provenance as a standalone one.
+			if signature := encryptedContentReasoningSignature(item.EncryptedContent); signature != "" {
+				pendingReasoningSignature = signature
 			}
 			// A reasoning item marks the start of a new assistant turn (it precedes
 			// the tool calls it produced), so it closes any open parallel-call run.

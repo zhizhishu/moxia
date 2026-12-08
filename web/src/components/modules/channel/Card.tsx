@@ -122,8 +122,8 @@ export function Card({ channel, stats, layout = 'list', currentRpm = 0, accessPl
                                 {primaryModel && <span className={cn('truncate', isGridLayout ? 'max-w-full' : 'max-w-[12rem]')}>{primaryModel}</span>}
                                 {/* 网格档：方案徽章排在 #id / 优先级 / 协议 / 主模型之后，窄屏自动换行。 */}
                                 {isGridLayout && <ChannelPlanBadges plans={boundPlans} plansLoaded={plansLoaded} />}
-                                {/* 本分钟实时 RPM（对齐 sub2api 账号页的 current_rpm）：整分钟桶、只数成功，
-                                    由外层每 5 秒轮一次；有上限时直接给「n/上限」便于对账。 */}
+                                {/* 近 60 秒实时 RPM：滚动 60 秒窗口，统计所有发往上游的尝试（含失败、重试、探测），
+                                    被限流拦下、未发出的请求不计；由外层每 5 秒轮一次，有上限时直接给「n/上限」便于对账。 */}
                                 {(channel.rpm_limit > 0 || currentRpm > 0) && (
                                     <Tooltip side="top" sideOffset={10} align="center">
                                         <TooltipTrigger asChild>

@@ -163,6 +163,10 @@ func geminiImagesAttempt(
 	if err := json.NewEncoder(c.Writer).Encode(imageResp); err != nil {
 		return respUp.StatusCode, c.Writer.Written(), usage, upstreamCT, err
 	}
+	if metrics != nil {
+		// 一张 data[] 项就是一张真的交付出去的图（P2-6 按实际交付计费）。
+		metrics.SetDeliveredImages(len(imageResp.Data))
+	}
 	return respUp.StatusCode, true, usage, upstreamCT, nil
 }
 
@@ -271,34 +275,32 @@ func openAIImagesResponseFromGemini(body io.Reader, modelName string, payload ma
 		// 不是交付物；把它也当成 data[] 的一项，只取 data[0] 的客户端就永远拿到那张 1K 的
 		// 思考图——4K 的钱白花。所以这里按 part 的语义位过滤：**跳过 thought part**。
 		//
+		// 同一 candidate 里**所有**非 thought 图都是交付物（P2-7）：只挑一张会让 n>1 的
+		// 客户端少拿图、按实际交付计费也少算；按 part 顺序全部保留，过滤位仍以 thought 为准。
+		//
 		// 回退是**按 candidate** 的：某个 candidate 里一张非 thought 图都没有（模型没交出
 		// 最终图）时，用该 candidate 内像素面积最大的 thought 图保底——宁可给一张降级的图，
 		// 也不让整个 candidate 被当成"上游没有图片数据"，其余 candidate 各走各的。
 		// 同档多张时按像素面积挑（与编码体积无关），面积相同再比数据量，结果确定。
-		var best, thoughtFallback *transformerModel.GeminiPart
-		bestArea, bestLen := 0, 0
+		before := len(data)
+		var thoughtFallback *transformerModel.GeminiPart
 		fbArea, fbLen := 0, 0
 		for _, part := range candidate.Content.Parts {
 			if part == nil || part.InlineData == nil || strings.TrimSpace(part.InlineData.Data) == "" {
 				continue
 			}
-			area := imageprobe.PixelAreaFromBase64(part.InlineData.Data)
-			size := len(part.InlineData.Data)
-			if part.Thought {
-				if thoughtFallback == nil || area > fbArea || (area == fbArea && size > fbLen) {
-					thoughtFallback, fbArea, fbLen = part, area, size
-				}
+			if !part.Thought {
+				data = append(data, geminiImageDatum(part.InlineData.MimeType, part.InlineData.Data, payload))
 				continue
 			}
-			if best == nil || area > bestArea || (area == bestArea && size > bestLen) {
-				best, bestArea, bestLen = part, area, size
+			area := imageprobe.PixelAreaFromBase64(part.InlineData.Data)
+			size := len(part.InlineData.Data)
+			if thoughtFallback == nil || area > fbArea || (area == fbArea && size > fbLen) {
+				thoughtFallback, fbArea, fbLen = part, area, size
 			}
 		}
-		if best == nil {
-			best = thoughtFallback
-		}
-		if best != nil {
-			data = append(data, geminiImageDatum(best.InlineData.MimeType, best.InlineData.Data, payload))
+		if len(data) == before && thoughtFallback != nil {
+			data = append(data, geminiImageDatum(thoughtFallback.InlineData.MimeType, thoughtFallback.InlineData.Data, payload))
 		}
 	}
 	if len(data) == 0 {
@@ -528,29 +530,6 @@ func positiveIntFromPayload(payload map[string]any, key string, fallback int) in
 		}
 	}
 	return fallback
-}
-
-func isGrokImagesModel(modelName string) bool {
-	modelName = strings.ToLower(strings.TrimSpace(modelName))
-	return strings.Contains(modelName, "grok-imagine-image") ||
-		strings.Contains(modelName, "grok-2-image")
-}
-
-// normalizeGrokImagesPayload trims the inbound Images payload down to the small
-// set of fields the xAI/Grok image endpoint accepts. Grok image generation has
-// no streaming variant, so the upstream "stream" field is intentionally dropped
-// here. Callers that track a separate local stream flag must force it to false
-// alongside this call (see imagesAttempt); otherwise a client request with
-// stream=true would route into the SSE path while the upstream replies with
-// application/json, failing with a non-SSE content-type error.
-func normalizeGrokImagesPayload(payload map[string]any) map[string]any {
-	normalized := make(map[string]any, 4)
-	for _, key := range []string{"model", "prompt", "n", "response_format"} {
-		if value, ok := payload[key]; ok {
-			normalized[key] = value
-		}
-	}
-	return normalized
 }
 
 // isAgnesImagesModel reports whether the model targets Agnes's image endpoint

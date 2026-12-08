@@ -113,6 +113,24 @@ test('usage renders real rows without a preview badge and reuses dashboard cache
     assert.equal(usageCacheRate({ ...usage, cache_hit_token: 0, cache_write_token: 0, cache_input_token: 0, input_token: 0 }), '—');
 });
 
+test('mobile usage cards replace the nine-column table below md and keep every metric', () => {
+    const usage = { request_success: 3, request_failed: 1, input_token: 100, output_token: 20, cache_hit_token: 30, cache_write_token: 10, cache_input_token: 100, total_cost: 1 };
+    const child = { id: 'm1', name: 'model-child', usage: { ...usage, total_cost: 0.5 }, models: [] };
+    const { html } = render({ data: { start: '2026-06-13', end: '2026-06-14', group: 'user', summary: { ...usage, total_cost: 2 }, daily: [], rows: [{ id: '10', name: 'alice-mobile', usage, models: [child] }] } });
+    assert.match(html, /data-usage-mobile="true"/);
+    assert.match(html, /class="[^"]*md:hidden[^"]*"[^>]*data-usage-mobile|data-usage-mobile="true" class="[^"]*md:hidden/);
+    assert.match(html, /data-usage-table="true"/);
+    assert.match(html, /class="[^"]*hidden md:block[^"]*"[^>]*data-usage-table/);
+    // 默认展开第一行（仅当不超过两行）：子模型在手机和桌面都能看到。
+    assert.match(html, /aria-expanded="true"/);
+    assert.match(html, /alice-mobile/);
+    assert.match(html, /model-child/);
+    assert.match(html, /50\.0%/);
+    assert.match(html, /\$0\.5000/);
+    assert.match(html, /min-h-11/);
+    assert.doesNotMatch(html, /min-w-\[44rem\]/);
+});
+
 test('empty usage and request failures are explicit, with CSV disabled on failures', () => {
     const summary = { request_success: 0, request_failed: 0, input_token: 0, output_token: 0, cache_hit_token: 0, cache_write_token: 0, cache_input_token: 0, total_cost: 0, wait_time: 0 };
     const { html } = render({ data: { start: '2026-06-13', end: '2026-06-14', summary, daily: [], rows: [] } }, true);

@@ -63,9 +63,10 @@ function StatCard({ icon: Icon, title, tip, value, suffix, sub, spark, className
                 <span className="truncate">{title}</span>
                 <InfoTip className="ml-auto">{tip}</InfoTip>
             </div>
-            <div className="mt-1.5 truncate text-xl font-semibold tabular-nums md:text-2xl">
-                {value}
-                {suffix ? <span className="ml-1 text-sm font-normal text-muted-foreground">{suffix}</span> : null}
+            {/* KPI 金额/计数不做硬截断：大数字在窄卡片里按可用宽度换行，字号随断点收敛。 */}
+            <div className="mt-1.5 flex min-w-0 flex-wrap items-baseline gap-x-1 text-lg font-semibold leading-tight tabular-nums sm:text-xl md:text-2xl">
+                <span className="min-w-0 [overflow-wrap:anywhere]">{value}</span>
+                {suffix ? <span className="text-sm font-normal text-muted-foreground">{suffix}</span> : null}
             </div>
             <div className="mt-0.5 truncate text-[11px] text-muted-foreground md:text-xs lg:text-[11px]">{sub}</div>
             {spark ? <Sparkline values={spark} className="mt-2 hidden md:block" /> : <div className="mt-2 hidden h-8 md:block" />}

@@ -2,6 +2,7 @@
 
 import { MessageSquareQuote } from 'lucide-react';
 import { PageWrapper } from '@/components/common/PageWrapper';
+import { toast } from '@/components/common/Toast';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
@@ -24,10 +25,17 @@ export function ModelAudit() {
     const state = { ...page, ...view, ...actions };
     const { isLoading, activeJobCount, channels, tab, setTab, pageState, openRow, setOpenRow, focusJobId, openStoredReport, openRecentReport } = state;
     const renderParams = () => renderAuditParams(state);
+    // 日常监测的「用量对不上」点进去要真的到对应日志：把模型 + 窗口天数交给日志页筛选。
+    // 日志页的筛选 store 只在点这一下时用得到，按需加载，不让检测页首屏背包。
+    const openFindings = (model: string, days: number) => {
+        void import('./anomaly-links')
+            .then((module) => module.openAnomalyLogs(model, days))
+            .catch(() => toast.warning('打开异常日志失败，请到「日志」页按模型筛选'));
+    };
     const sideCards = (
         <>
             <RecentAudits onOpenAll={() => setTab('tasks')} onOpenJob={openRecentReport} />
-            <PassiveProbeCard />
+            <PassiveProbeCard onOpenFindings={openFindings} />
         <section className="rounded-3xl border border-border bg-card p-5">
                 <h3 className="text-sm font-semibold">定时体检</h3>
                 <p className="mt-0.5 mb-3 text-xs leading-5 text-muted-foreground">后台按天抽查，花的是每日检测额度；关着时什么都不发。</p>
@@ -35,15 +43,15 @@ export function ModelAudit() {
             </section>
         </>
     );
+    // 顶部三段切换是手机上的主要操作：不再用 data-compact 跳过全局 44px 触控底线。
     const tabButton = (id: 'test' | 'tasks' | 'pelican', label: string, badge?: string) => (
         <button
             key={id}
             type="button"
             onClick={() => setTab(id)}
             aria-pressed={tab === id}
-            data-compact="true"
             className={cn(
-                'flex items-center gap-1.5 rounded-xl px-2 py-1 text-sm transition-colors',
+                'flex min-h-11 items-center gap-1.5 rounded-xl px-3 py-1 text-sm transition-colors md:min-h-9',
                 tab === id ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-muted',
             )}
         >

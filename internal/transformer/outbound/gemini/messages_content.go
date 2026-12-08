@@ -72,12 +72,13 @@ func geminiPartsFromMultipleContent(parts []model.MessageContentPart) []*model.G
 			}
 			dataurl := xurl.ParseDataURL(part.File.FileData)
 			if dataurl != nil && dataurl.IsBase64 {
-				mimeType := dataurl.MediaType
-				// Prefer the explicit File.MediaType when the data URL carries no
-				// real media type. ParseDataURL defaults a missing media type to
-				// "text/plain" (RFC 2397), which is rarely correct for documents.
-				if (mimeType == "" || mimeType == "text/plain") && part.File.MediaType != "" {
-					mimeType = part.File.MediaType
+				// File.MediaType is the document's ORIGINAL media type, so it wins over the
+				// data URL: ParseDataURL splits the header on ";", which drops media-type
+				// parameters ("text/plain;charset=utf-8" parses as "text/plain") and
+				// defaults a missing type to RFC 2397 "text/plain".
+				mimeType := strings.TrimSpace(part.File.MediaType)
+				if mimeType == "" {
+					mimeType = dataurl.MediaType
 				}
 				out = append(out, &model.GeminiPart{
 					InlineData: &model.GeminiBlob{

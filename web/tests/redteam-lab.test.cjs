@@ -59,3 +59,11 @@ test('明确区分字面匹配与真实安全判定', () => {
     assert.match(lab, /按渠道 shape/);
     assert.doesNotMatch(endpoint, /model-audit\/run/);
 });
+
+// Track 6 B: 开关/保存都要用“提交前快照”回填，不能拿旧 draft 判定或覆盖新输入。
+test('保存回填只接受未变更的提交快照，开关也用提交前的 form 副本', () => {
+    assert.match(lab, /const submitted = \{ \.\.\.form, enabled: !form\.enabled \};/);
+    assert.match(lab, /adoptSavedConfig\(submitted, updated\)/);
+    assert.match(lab, /current === null \|\| JSON\.stringify\(current\) === JSON\.stringify\(submitted\)/);
+    assert.match(lab, /const saveConfig = async \(\) => \{\s*const submitted = form;/);
+});

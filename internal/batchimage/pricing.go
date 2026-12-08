@@ -2,6 +2,8 @@ package batchimage
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/zhizhishu/moxia/internal/model"
@@ -74,14 +76,35 @@ func batchImageModelMultiplier(rules []model.AccessBillingModelRule, billingMode
 // countOutputs 数这一批最多会出多少张图（用于预扣）。
 //
 // 预扣张数与单价合成一笔钱，所以和计价放在同一个文件；service.go 因此守住 662 行。
+// 单位与 batchImageOutputsPerItem 一致：一条子项就是一张，所以预扣就是**条数**——
+// 以前按每条的 output_count 求和，用户选 3 张就被多冻两份钱却只拿到一张。
+// 历史任务行里可能还带着 >1 的旧值，这里同样按一条一项夹住，不再按旧值冻钱。
 func countOutputs(items []SubmitItem) int {
-	total := 0
+	return len(items) * batchImageOutputsPerItem
+}
+
+// batchImageOutputsPerItem 是一条子项交付的图片张数，**单位契约**。
+//
+// 交付（content.go 只发每项第一张）、索引（worker 只记这一项）与结算（按成功条数 ×
+// 冻结单价）必须用同一个单位，否则用户会被多冻钱或少拿图。多图交付（一项多张图）
+// 尚未实现，所以在受理时直接拒 output_count > 1，而不是假装支持。
+const batchImageOutputsPerItem = 1
+
+// ErrUnsupportedOutputCount 表示某条子项要求的出图张数超出单位契约（当前只支持一项一张）。
+//
+// 与 ErrTooManyItems 分开：那条是"一批太多条"，这条是"一条要多张"，客户端改的地方不同。
+var ErrUnsupportedOutputCount = errors.New("batch image delivers exactly one image per item")
+
+// validateOutputUnits 在**受理**这一步就按单位契约拒单。
+//
+// 允许 0：那是"不指定，由上游默认"的存量写法，预扣与结算都按一张算（与单位契约同口径），
+// 所以不把 0 当成多图。负数由构建器的校验报错，这里不重复。
+func validateOutputUnits(items []SubmitItem) error {
 	for _, item := range items {
-		if item.OutputCount > 0 {
-			total += item.OutputCount
-			continue
+		if item.OutputCount > batchImageOutputsPerItem {
+			return fmt.Errorf("%w: item %q asks for %d images per item, at most %d supported",
+				ErrUnsupportedOutputCount, item.CustomID, item.OutputCount, batchImageOutputsPerItem)
 		}
-		total++
 	}
-	return total
+	return nil
 }

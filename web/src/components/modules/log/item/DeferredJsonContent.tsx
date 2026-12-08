@@ -66,6 +66,8 @@ export function DeferredJsonContent({ content, fallbackText, imagePlaceholders =
     if (!content) {
         return <pre className="max-w-full min-w-0 whitespace-pre-wrap break-words [overflow-wrap:anywhere] p-3 text-xs leading-relaxed text-muted-foreground md:p-4">{fallbackText}</pre>;
     }
+    // 先探测再交给 ImageText 切分；log-image 的探测/切分都不共享 lastIndex，重复渲染也稳定。
+    const showImagePlaceholders = Boolean(imagePlaceholders && shownContent && containsSavedImagePlaceholder(shownContent));
     return (
         <AnimatePresence>
             {!shouldRender ? (
@@ -120,8 +122,8 @@ export function DeferredJsonContent({ content, fallbackText, imagePlaceholders =
                         'max-w-full min-w-0 p-3 font-mono text-xs leading-relaxed text-muted-foreground md:p-4',
                         isTruncated || totalChars <= DETAIL_PREVIEW_CHARS ? 'whitespace-pre-wrap break-words [overflow-wrap:anywhere]' : 'whitespace-pre'
                     )}>
-                        {imagePlaceholders && shownContent && containsSavedImagePlaceholder(shownContent)
-                            ? <ImageText text={shownContent} /> : shownContent}
+                        {showImagePlaceholders
+                            ? <ImageText text={shownContent ?? ''} /> : shownContent}
                     </pre>
                 </motion.div>
             )}

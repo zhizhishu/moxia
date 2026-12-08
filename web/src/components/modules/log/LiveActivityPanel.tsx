@@ -9,6 +9,8 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import { type RequestState } from '@/api/endpoints/log';
 import { useAbortIntervention, useAbortRunningRequest, useRescueRunningRequest, useInterventionList, useRetryIntervention, type InterventionSnapshot } from '@/api/endpoints/intervention';
 import { useChannelList } from '@/api/endpoints/channel';
+// 与 model-audit/Queue.tsx 同一写法：相对路径直达共享辅助，测试可原样加载真模块。
+import { getApiErrorMessage } from '../../../api/error-message';
 import { useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -152,14 +154,14 @@ export function LiveActivityPanel({
     },
             {
                 onSuccess: () => toast.success('已指定渠道立即重试'),
-                onError: (error) => toast.error('人工指定重试失败', { description: error instanceof Error ? error.message : String(error) }),
+                onError: (error) => toast.error('人工指定重试失败', { description: getApiErrorMessage(error) }),
             }
         );
     };
     const abortHeldRequest = (intervention: InterventionSnapshot) => {
         abortIntervention.mutate(intervention.id, {
             onSuccess: () => toast.success(t('stopSent')),
-            onError: (error) => toast.error(t('stopFailed'), { description: error instanceof Error ? error.message : String(error) }),
+            onError: (error) => toast.error(t('stopFailed'), { description: getApiErrorMessage(error) }),
         });
     };
     const abortRunning = async (state: RequestState) => {
@@ -172,9 +174,7 @@ export function LiveActivityPanel({
             });
             toast.success(t('stopSent'));
         } catch (error) {
-            toast.error(t('stopFailed'), {
-                description: error instanceof Error ? error.message : String(error),
-            });
+            toast.error(t('stopFailed'), { description: getApiErrorMessage(error) });
         } finally {
             setAbortingIDs((previous) => {
                 const next = new Set(previous);
@@ -190,7 +190,7 @@ export function LiveActivityPanel({
             await rescueRunningRequest.mutateAsync({ id: state.id, started_at: state.started_at });
             toast.success('已转入自动救援');
         } catch (error) {
-            toast.error('转入自动救援失败', { description: error instanceof Error ? error.message : String(error) });
+            toast.error('转入自动救援失败', { description: getApiErrorMessage(error) });
         } finally {
             setRescuingIDs(previous => {
                 const next = new Set(previous);

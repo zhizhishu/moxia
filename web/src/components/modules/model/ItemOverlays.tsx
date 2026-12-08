@@ -5,11 +5,15 @@ import { motion } from 'motion/react';
 import { useTranslations } from 'next-intl';
 import { DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import type { PriceEditValues } from './price-edit';
+import { toast } from '@/components/common/Toast';
+import { firstInvalidPriceField, type PriceEditValues, type PriceField } from './price-edit';
 import type { TokenPrice } from './price-sync';
 import { Hint } from './price-sync-ui';
 
 type EditValues = PriceEditValues;
+
+/** 价格非法时的唯一文案：讲清是“非负 + 有限”，不含糊。 */
+const PRICE_ERROR_TEXT = '价格必须是 ≥ 0 的有限数字（不能是负数、NaN 或 Infinity）';
 
 type ModelDeleteOverlayProps = {
     layoutId: string;
@@ -88,6 +92,22 @@ export function ModelEditOverlay({
     onSave,
 }: ModelEditOverlayProps) {
     const t = useTranslations('model.overlay');
+    // 五格共用同一道关：负数 / NaN / Infinity 一个都不许提交（<input min> 只是辅助，不能当校验）。
+    const invalidField = firstInvalidPriceField(editValues);
+    const fieldLabel: Record<PriceField, string> = {
+        input: t('input'),
+        output: t('output'),
+        cache_read: t('cacheRead'),
+        cache_write: t('cacheWrite'),
+        per_call: t('perCall'),
+    };
+    const save = () => {
+        if (invalidField) {
+            toast.error(`${fieldLabel[invalidField]} · ${PRICE_ERROR_TEXT}`);
+            return;
+        }
+        onSave();
+    };
     return (
         <DialogContent
             showCloseButton={false}
@@ -112,8 +132,9 @@ export function ModelEditOverlay({
                 <label className="grid min-w-0 gap-1 text-xs text-muted-foreground">
                     {t('input')}
                     <Input
-                        type="number"
-                        step="any"
+                        type="text"
+                        inputMode="decimal"
+                        aria-invalid={invalidField === 'input'}
                         value={editValues.input}
                         onChange={(e) => onChange({ ...editValues, input: e.target.value })}
                         className="h-9 w-full min-w-0 text-sm rounded-xl [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
@@ -122,8 +143,9 @@ export function ModelEditOverlay({
                 <label className="grid min-w-0 gap-1 text-xs text-muted-foreground">
                     {t('output')}
                     <Input
-                        type="number"
-                        step="any"
+                        type="text"
+                        inputMode="decimal"
+                        aria-invalid={invalidField === 'output'}
                         value={editValues.output}
                         onChange={(e) => onChange({ ...editValues, output: e.target.value })}
                         className="h-9 w-full min-w-0 text-sm rounded-xl [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
@@ -132,8 +154,9 @@ export function ModelEditOverlay({
                 <label className="grid min-w-0 gap-1 text-xs text-muted-foreground">
                     {t('cacheRead')}
                     <Input
-                        type="number"
-                        step="any"
+                        type="text"
+                        inputMode="decimal"
+                        aria-invalid={invalidField === 'cache_read'}
                         value={editValues.cache_read}
                         onChange={(e) => onChange({ ...editValues, cache_read: e.target.value })}
                         className="h-9 w-full min-w-0 text-sm rounded-xl [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
@@ -142,8 +165,9 @@ export function ModelEditOverlay({
                 <label className="grid min-w-0 gap-1 text-xs text-muted-foreground">
                     {t('cacheWrite')}
                     <Input
-                        type="number"
-                        step="any"
+                        type="text"
+                        inputMode="decimal"
+                        aria-invalid={invalidField === 'cache_write'}
                         value={editValues.cache_write}
                         onChange={(e) => onChange({ ...editValues, cache_write: e.target.value })}
                         className="h-9 w-full min-w-0 text-sm rounded-xl [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
@@ -153,15 +177,20 @@ export function ModelEditOverlay({
                 <label className="col-span-4 grid min-w-0 gap-1 text-xs text-muted-foreground md:col-span-8 lg:col-span-12">
                     {t('perCall')}
                     <Input
-                        type="number"
-                        step="any"
-                        min="0"
+                        type="text"
+                        inputMode="decimal"
+                        aria-invalid={invalidField === 'per_call'}
                         value={editValues.per_call}
                         onChange={(e) => onChange({ ...editValues, per_call: e.target.value })}
                         className="h-9 w-full min-w-0 text-sm rounded-xl [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                     />
                 </label>
                 <p className="col-span-4 text-[11px] leading-4 text-muted-foreground md:col-span-8 lg:col-span-12">{t('perCallTip')}</p>
+                {invalidField && (
+                    <p role="alert" className="col-span-4 text-[11px] leading-4 text-destructive md:col-span-8 lg:col-span-12">
+                        {`${fieldLabel[invalidField]} · ${PRICE_ERROR_TEXT}`}
+                    </p>
+                )}
             </div>
 
             {isManual && onRestore && (
@@ -196,7 +225,7 @@ export function ModelEditOverlay({
                 </button>
                 <button
                     type="button"
-                    onClick={onSave}
+                    onClick={save}
                     disabled={isPending}
                     className="flex-1 h-9 flex items-center justify-center gap-1.5 rounded-xl text-sm font-medium transition-all active:scale-[0.98] disabled:opacity-50"
                     style={{ backgroundColor: brandColor, color: '#fff' }}

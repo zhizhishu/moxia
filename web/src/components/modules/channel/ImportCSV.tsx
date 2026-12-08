@@ -6,6 +6,7 @@ import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { toast } from '@/components/common/Toast';
 import { cn } from '@/lib/utils';
+import { getApiErrorMessage } from '@/api/error-message';
 import { useImportChannelCSV, type ChannelCSVImportResult } from '@/api/endpoints/channel';
 import { getSelectedChannelModels } from './channel-utils';
 import { validateDraft, type PasteDraft } from './import-parser';
@@ -54,7 +55,8 @@ export function ChannelImportCSV({ onPrefillDraft, debianProfileId }: ChannelImp
             if (inputRef.current) inputRef.current.value = '';
             setFile(null);
         } catch (error) {
-            toast.error(error instanceof Error ? error.message : t('failed'));
+            // 后端/网络错误统一翻成一句人话；不再把原始 Error.message 直接摊给用户。
+            toast.error(getApiErrorMessage(error));
         }
     };
 

@@ -97,10 +97,33 @@ func (m *RelayMetrics) buildBillingSnapshot(actualModel string, usage *transform
 	}
 
 	snapshot.FinalInputCost = float64(inputTokens) * snapshot.BaseInputPrice * snapshot.FinalMultiplier * 1e-6
-	snapshot.FinalOutputCost = float64(usage.CompletionTokens) * snapshot.BaseOutputPrice * snapshot.FinalMultiplier * 1e-6
+	// Gemini reports thoughts as a parallel column: its converter keeps
+	// candidatesTokenCount in CompletionTokens and thoughtsTokenCount in
+	// CompletionTokensDetails.ReasoningTokens with SeparateReasoningTokens=true, so
+	// billing CompletionTokens alone would under-bill the visible output + thinking
+	// the request actually consumed. Charge both columns exactly once, mirroring
+	// new-api's canonicalGeminiUsage (candidates + thoughts). For inclusive
+	// upstreams (flag false) the reasoning count is already inside
+	// CompletionTokens; adding it again would double-bill. A nil details block or a
+	// zero count carries no separate reasoning to add.
+	outputTokens := usage.CompletionTokens
+	if usageHasSeparateReasoning(usage) {
+		outputTokens += usage.CompletionTokensDetails.ReasoningTokens
+	}
+	snapshot.FinalOutputCost = float64(outputTokens) * snapshot.BaseOutputPrice * snapshot.FinalMultiplier * 1e-6
 	snapshot.FinalCacheReadCost = float64(cacheReadTokens) * snapshot.BaseCacheReadPrice * snapshot.FinalMultiplier * 1e-6
 	snapshot.FinalCacheWriteCost = float64(cacheWriteTokens) * snapshot.BaseCacheWritePrice * snapshot.FinalMultiplier * 1e-6
 	return snapshot
+}
+
+// usageHasSeparateReasoning reports whether the upstream reported a positive thought
+// count as a column parallel to CompletionTokens (Gemini's candidatesTokenCount vs
+// thoughtsTokenCount). Only that shape may be added on top of CompletionTokens for
+// billing: inclusive upstreams already contain reasoning inside CompletionTokens, and
+// a nil/zero details block carries no separate count to add.
+func usageHasSeparateReasoning(usage *transformerModel.Usage) bool {
+	return usage != nil && usage.SeparateReasoningTokens &&
+		usage.CompletionTokensDetails != nil && usage.CompletionTokensDetails.ReasoningTokens > 0
 }
 
 func billingModelMultiplier(rules []model.AccessBillingModelRule, billingModel string) float64 {

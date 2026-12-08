@@ -4,6 +4,7 @@ import { useTranslations } from 'next-intl';
 import { useTheme } from 'next-themes';
 import { toast } from '@/components/common/Toast';
 import { useAPIKeyDashboardStats } from '@/api/endpoints/apikey';
+import { getApiErrorMessage } from '@/api/error-message';
 import { useAuthStore } from '@/api/endpoints/user';
 import { useSettingStore } from '@/stores/setting';
 import { AnimatedNumber } from '@/components/common/AnimatedNumber';
@@ -36,7 +37,8 @@ import dayjs from 'dayjs';
 
 export function APIKeyDashboard() {
     const t = useTranslations('apiKeyDashboard');
-    const { data, error } = useAPIKeyDashboardStats();
+    const tUsage = useTranslations('usageReport');
+    const { data, error, isPending, isError, refetch } = useAPIKeyDashboardStats();
     const { logout } = useAuthStore();
     const { theme, setTheme } = useTheme();
     const { locale, setLocale } = useSettingStore();
@@ -56,14 +58,29 @@ export function APIKeyDashboard() {
         [copyToClipboard, t]
     );
 
-    if (error || !data) {
+    // 首次加载/换会话后的重取：先显示加载，不要拿「还没数据」冒充错误。
+    if (isPending) {
         return (
-            <div className="min-h-screen flex items-center justify-center">
-                <div className="text-center space-y-4">
-                    <p className="text-destructive font-medium">{t('error')}</p>
-                    <Button onClick={logout} variant="outline" className="rounded-xl">
-                        {t('logout')}
-                    </Button>
+            <div className="min-h-screen flex items-center justify-center bg-background">
+                <Logo size={120} animate />
+            </div>
+        );
+    }
+
+    // 只有真的失败才给原因 + 退出/重试两个出口（错误原文按已知错误本地化）。
+    if (isError || !data) {
+        return (
+            <div className="min-h-screen flex items-center justify-center px-6">
+                <div className="w-full max-w-sm space-y-4 text-center">
+                    <p className="text-destructive font-medium">{getApiErrorMessage(error, t('error'))}</p>
+                    <div className="flex flex-col gap-2 sm:flex-row sm:justify-center">
+                        <Button onClick={() => void refetch()} className="rounded-xl">
+                            {tUsage('retry')}
+                        </Button>
+                        <Button onClick={logout} variant="outline" className="rounded-xl">
+                            {t('logout')}
+                        </Button>
+                    </div>
                 </div>
             </div>
         );
@@ -108,21 +125,21 @@ export function APIKeyDashboard() {
     };
 
     return (
-        <div className="mx-auto max-w-6xl px-3 md:px-6">
+        <div className="mx-auto max-w-6xl px-3 md:px-6 xl:max-w-7xl">
             {/* Header - Consistent with app.tsx */}
             <header className="my-6 flex items-center gap-2 px-2">
                 <Logo size={48} />
                 <h1 className="ml-2 flex-1 truncate text-2xl font-bold tracking-tight">Moxia</h1>
                 <div className="flex items-center gap-2">
-                    <Button variant="ghost" size="icon" data-compact="true" onClick={toggleTheme} className="rounded-xl hover:bg-accent max-sm:min-h-0 max-sm:min-w-0">
+                    <Button variant="ghost" size="icon" data-compact="true" onClick={toggleTheme} className="rounded-xl hover:bg-accent max-sm:min-h-11 max-sm:min-w-11">
                         <Sun className="size-4 rotate-0 scale-100 transition-all dark:-rotate-90 dark:scale-0" />
                         <Moon className="absolute size-4 rotate-90 scale-0 transition-all dark:rotate-0 dark:scale-100" />
                     </Button>
-                    <Button variant="ghost" size="icon" data-compact="true" onClick={toggleLanguage} className="rounded-xl hover:bg-accent max-sm:min-h-0 max-sm:min-w-0">
+                    <Button variant="ghost" size="icon" data-compact="true" onClick={toggleLanguage} className="rounded-xl hover:bg-accent max-sm:min-h-11 max-sm:min-w-11">
                         <Languages className="size-4" />
                     </Button>
                     <div className="w-px h-6 bg-border mx-1" />
-                    <Button variant="ghost" size="icon" data-compact="true" onClick={logout} className="rounded-xl hover:bg-destructive/10 hover:text-destructive max-sm:min-h-0 max-sm:min-w-0">
+                    <Button variant="ghost" size="icon" data-compact="true" onClick={logout} className="rounded-xl hover:bg-destructive/10 hover:text-destructive max-sm:min-h-11 max-sm:min-w-11">
                         <LogOut className="size-4" />
                     </Button>
                 </div>

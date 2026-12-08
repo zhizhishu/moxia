@@ -61,7 +61,12 @@ type u5GeminiFixture struct {
 func newU5GeminiFixture(t *testing.T, apiKey string) (*u5GeminiFixture, *httptest.Server) {
 	t.Helper()
 	fixture := &u5GeminiFixture{t: t, apiKey: apiKey}
-	server := httptest.NewServer(http.HandlerFunc(fixture.handle))
+	server := httptest.NewTLSServer(http.HandlerFunc(fixture.handle))
+	prevTransport := http.DefaultTransport
+	http.DefaultTransport = server.Client().Transport
+	t.Cleanup(func() {
+		http.DefaultTransport = prevTransport
+	})
 	t.Cleanup(server.Close)
 	return fixture, server
 }
@@ -99,7 +104,7 @@ func (f *u5GeminiFixture) handle(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, `{}`)
 	case r.Method == http.MethodGet && r.URL.Path == "/v1beta/"+u5GateResultRef:
 		f.record("meta")
-		_, _ = io.WriteString(w, `{"downloadUri":"http://`+r.Host+`/u5-gate-download"}`)
+		_, _ = io.WriteString(w, `{"downloadUri":"https://`+r.Host+`/u5-gate-download"}`)
 	case r.Method == http.MethodDelete && r.URL.Path == "/v1beta/files/u5-gate-input":
 		// 私有对象的清理走原来那条路径（任务书 §2：不占门票）。
 		f.record("cleanup")

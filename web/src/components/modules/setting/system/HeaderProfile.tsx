@@ -4,6 +4,13 @@ import { toast } from '@/components/common/Toast';
 import type { HeaderProfile } from './useSystemState';
 import type { SystemContext } from './useSystemActions';
 
+type HeaderUpdate = {
+    key: string;
+    value: string;
+    label: string;
+    apply: (savedValue: string) => void;
+};
+
 export function useHeaderProfile(context: SystemContext) {
     const {
         t, setSetting, editingHeaderProfile, setEditingHeaderProfile, headerDraft, setHeaderDraft,
@@ -62,112 +69,93 @@ export function useHeaderProfile(context: SystemContext) {
     };
     const handleSaveHeaderProfile = async () => {
         if (setSetting.isPending) return;
-        const updates: Array<{ key: string; value: string; apply: () => void }> = [];
+        const updates: HeaderUpdate[] = [];
+        const pushText = (
+            key: string,
+            value: string,
+            initial: { current: string },
+            set: (value: string) => void,
+            label: string,
+        ) => {
+            if (value === initial.current) return;
+            updates.push({
+                key,
+                value,
+                label,
+                apply: (savedValue) => {
+                    set(savedValue);
+                    initial.current = savedValue;
+                },
+            });
+        };
+        const pushFlag = (
+            key: string,
+            value: boolean,
+            initial: { current: boolean },
+            set: (value: boolean) => void,
+            label: string,
+        ) => {
+            if (value === initial.current) return;
+            updates.push({
+                key,
+                value: value ? 'true' : 'false',
+                label,
+                apply: (savedValue) => {
+                    const saved = savedValue === 'true';
+                    set(saved);
+                    initial.current = saved;
+                },
+            });
+        };
+
         if (editingHeaderProfile === 'claude') {
-            if (headerDraft.claudeUserAgent !== initialClaudeHeaderUserAgent.current) {
-                updates.push({
-                    key: SettingKey.ClaudeHeaderUserAgent,
-                    value: headerDraft.claudeUserAgent,
-                    apply: () => {
-                        setClaudeHeaderUserAgent(headerDraft.claudeUserAgent);
-                        initialClaudeHeaderUserAgent.current = headerDraft.claudeUserAgent;
-                    },
-                });
-            }
-            if (headerDraft.claudePackageVersion !== initialClaudeHeaderPackageVersion.current) {
-                updates.push({
-                    key: SettingKey.ClaudeHeaderPackageVersion,
-                    value: headerDraft.claudePackageVersion,
-                    apply: () => {
-                        setClaudeHeaderPackageVersion(headerDraft.claudePackageVersion);
-                        initialClaudeHeaderPackageVersion.current = headerDraft.claudePackageVersion;
-                    },
-                });
-            }
-            if (headerDraft.claudeRuntimeVersion !== initialClaudeHeaderRuntimeVersion.current) {
-                updates.push({
-                    key: SettingKey.ClaudeHeaderRuntimeVersion,
-                    value: headerDraft.claudeRuntimeVersion,
-                    apply: () => {
-                        setClaudeHeaderRuntimeVersion(headerDraft.claudeRuntimeVersion);
-                        initialClaudeHeaderRuntimeVersion.current = headerDraft.claudeRuntimeVersion;
-                    },
-                });
-            }
-            if (headerDraft.claudeOS !== initialClaudeHeaderOS.current) {
-                updates.push({
-                    key: SettingKey.ClaudeHeaderOS,
-                    value: headerDraft.claudeOS,
-                    apply: () => {
-                        setClaudeHeaderOS(headerDraft.claudeOS);
-                        initialClaudeHeaderOS.current = headerDraft.claudeOS;
-                    },
-                });
-            }
-            if (headerDraft.claudeArch !== initialClaudeHeaderArch.current) {
-                updates.push({
-                    key: SettingKey.ClaudeHeaderArch,
-                    value: headerDraft.claudeArch,
-                    apply: () => {
-                        setClaudeHeaderArch(headerDraft.claudeArch);
-                        initialClaudeHeaderArch.current = headerDraft.claudeArch;
-                    },
-                });
-            }
-            if (headerDraft.claudeTimeout !== initialClaudeHeaderTimeout.current) {
-                updates.push({
-                    key: SettingKey.ClaudeHeaderTimeout,
-                    value: headerDraft.claudeTimeout,
-                    apply: () => {
-                        setClaudeHeaderTimeout(headerDraft.claudeTimeout);
-                        initialClaudeHeaderTimeout.current = headerDraft.claudeTimeout;
-                    },
-                });
-            }
-            if (headerDraft.claudeStabilizeDeviceProfile !== initialClaudeHeaderStabilizeDeviceProfile.current) {
-                updates.push({
-                    key: SettingKey.ClaudeHeaderStabilizeDeviceProfile,
-                    value: headerDraft.claudeStabilizeDeviceProfile ? 'true' : 'false',
-                    apply: () => {
-                        setClaudeHeaderStabilizeDeviceProfile(headerDraft.claudeStabilizeDeviceProfile);
-                        initialClaudeHeaderStabilizeDeviceProfile.current = headerDraft.claudeStabilizeDeviceProfile;
-                    },
-                });
-            }
+            pushText(SettingKey.ClaudeHeaderUserAgent, headerDraft.claudeUserAgent, initialClaudeHeaderUserAgent, setClaudeHeaderUserAgent, 'User-Agent');
+            pushText(SettingKey.ClaudeHeaderPackageVersion, headerDraft.claudePackageVersion, initialClaudeHeaderPackageVersion, setClaudeHeaderPackageVersion, 'X-Stainless-Package-Version');
+            pushText(SettingKey.ClaudeHeaderRuntimeVersion, headerDraft.claudeRuntimeVersion, initialClaudeHeaderRuntimeVersion, setClaudeHeaderRuntimeVersion, 'X-Stainless-Runtime-Version');
+            pushText(SettingKey.ClaudeHeaderOS, headerDraft.claudeOS, initialClaudeHeaderOS, setClaudeHeaderOS, 'X-Stainless-OS');
+            pushText(SettingKey.ClaudeHeaderArch, headerDraft.claudeArch, initialClaudeHeaderArch, setClaudeHeaderArch, 'X-Stainless-Arch');
+            pushText(SettingKey.ClaudeHeaderTimeout, headerDraft.claudeTimeout, initialClaudeHeaderTimeout, setClaudeHeaderTimeout, 'X-Stainless-Timeout');
+            pushFlag(SettingKey.ClaudeHeaderStabilizeDeviceProfile, headerDraft.claudeStabilizeDeviceProfile, initialClaudeHeaderStabilizeDeviceProfile, setClaudeHeaderStabilizeDeviceProfile, t('headerDefaults.stabilizeDeviceProfile'));
         } else if (editingHeaderProfile === 'codex') {
-            if (headerDraft.codexUserAgent !== initialCodexHeaderUserAgent.current) {
-                updates.push({
-                    key: SettingKey.CodexHeaderUserAgent,
-                    value: headerDraft.codexUserAgent,
-                    apply: () => {
-                        setCodexHeaderUserAgent(headerDraft.codexUserAgent);
-                        initialCodexHeaderUserAgent.current = headerDraft.codexUserAgent;
-                    },
-                });
-            }
-            if (headerDraft.codexBetaFeatures !== initialCodexHeaderBetaFeatures.current) {
-                updates.push({
-                    key: SettingKey.CodexHeaderBetaFeatures,
-                    value: headerDraft.codexBetaFeatures,
-                    apply: () => {
-                        setCodexHeaderBetaFeatures(headerDraft.codexBetaFeatures);
-                        initialCodexHeaderBetaFeatures.current = headerDraft.codexBetaFeatures;
-                    },
-                });
-            }
+            pushText(SettingKey.CodexHeaderUserAgent, headerDraft.codexUserAgent, initialCodexHeaderUserAgent, setCodexHeaderUserAgent, 'User-Agent');
+            pushText(SettingKey.CodexHeaderBetaFeatures, headerDraft.codexBetaFeatures, initialCodexHeaderBetaFeatures, setCodexHeaderBetaFeatures, 'X-Codex-Beta-Features');
         }
         if (updates.length === 0) {
             setEditingHeaderProfile(null);
             return;
         }
-        try {
-            await Promise.all(updates.map((update) => setSetting.mutateAsync({ key: update.key, value: update.value })));
-            updates.forEach((update) => update.apply());
-            toast.success(t('saved'));
-            setEditingHeaderProfile(null);
-        } catch (error) {
-            toast.error(error instanceof Error ? error.message : String(error));
+
+        const results = await Promise.allSettled(
+            updates.map((update) => setSetting.mutateAsync({ key: update.key, value: update.value })),
+        );
+        const succeeded: HeaderUpdate[] = [];
+        const failed: Array<{ update: HeaderUpdate; reason: unknown }> = [];
+        results.forEach((result, index) => {
+            const update = updates[index];
+            if (result.status === 'fulfilled') {
+                // 用服务端回执（而不是只信草稿）更新已确认值与展示，成功项立刻反映实际保存结果。
+                update.apply(result.value?.value ?? update.value);
+                succeeded.push(update);
+            } else {
+                failed.push({ update, reason: result.reason });
+            }
+        });
+
+        // 成功的 setSetting 已经在 useSetSetting.onSuccess 里 invalidateQueries(['settings','list'])，
+        // useSystemSettingsSync 会把服务端值回灌给所有字段；失败项保留草稿供修正后重试，
+        // 不能用「整单失败」把已保存的改动覆盖回旧值。
+        if (succeeded.length > 0) {
+            toast.success(
+                failed.length === 0
+                    ? t('saved')
+                    : `${t('saved')}: ${succeeded.map((update) => update.label).join(', ')}`,
+            );
         }
+        for (const failure of failed) {
+            const message = failure.reason instanceof Error ? failure.reason.message : String(failure.reason);
+            toast.error(`${failure.update.label}: ${message || t('saveFailed')}`);
+        }
+        if (failed.length === 0) setEditingHeaderProfile(null);
     };
     return { claudeHeaderRows, codexHeaderRows, openHeaderEditor, handleSaveHeaderProfile };
 }

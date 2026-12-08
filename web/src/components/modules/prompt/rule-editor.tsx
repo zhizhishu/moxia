@@ -241,7 +241,7 @@ export function RuleEditor({
                             {promptRuleOneLineSummary(value, planNames, channelNames)}
                         </div>
                     </div>
-                    <button type="button" aria-label="关闭" data-compact="true" onClick={onClose} className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground">
+                    <button type="button" aria-label="关闭" onClick={onClose} className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground max-sm:size-11">
                         <X className="size-4" />
                     </button>
                 </div>
@@ -271,6 +271,7 @@ export function RuleEditor({
                         </div>
                         <textarea id="prompt-rule-text" value={value.text} aria-label={saved ? `${saved.name} 内容` : '新规则内容'} placeholder="写一段系统提示词；请求命中时按「放哪里」加进去。"
                             onChange={(event) => onChange((current) => ({ ...current, text: event.target.value }))}
+                            disabled={saving}
                             className="min-h-36 w-full rounded-xl border border-border bg-background px-3 py-2 text-sm leading-6 text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring" />
                         <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                             <Button
@@ -388,6 +389,7 @@ export function RuleEditor({
                                     {value.model_mode === 'selected' ? (
                                         <textarea
                                             value={patternsText}
+                                            disabled={saving}
                                             onChange={(event) => {
                                                 const raw = event.target.value;
                                                 // 显示原文，草稿里存解析后的值：占位、保存、脏判定都用后者。

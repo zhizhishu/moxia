@@ -363,12 +363,12 @@ func TestResponsesGrokImageGenerationBridgeSanitizesPayload(t *testing.T) {
 	if path != "/v1/images/generations" {
 		t.Fatalf("absolute images prefix must keep the generations suffix, got %q", path)
 	}
-	for _, forbidden := range []string{"background", "quality", "size", "style", "output_format", "watermark", "stream"} {
+	for _, forbidden := range []string{"background", "style", "output_format", "watermark", "stream"} {
 		if _, ok := body[forbidden]; ok {
 			t.Fatalf("expected Grok bridge payload to drop unsupported %q, got %#v", forbidden, body)
 		}
 	}
-	if body["model"] != "grok-imagine-image-pro" || body["prompt"] != "Draw a sanitized grok image" {
+	if body["model"] != "grok-imagine-image-pro" || body["prompt"] != "Draw a sanitized grok image" || body["size"] != "1024x1024" || body["quality"] != "high" {
 		t.Fatalf("unexpected Grok bridge payload: %#v", body)
 	}
 }

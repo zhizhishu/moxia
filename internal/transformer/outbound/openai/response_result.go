@@ -83,16 +83,27 @@ func convertToLLMResponseFromResponses(resp *ResponsesResponse) *model.InternalL
 				},
 			})
 		case "reasoning":
-			for _, summary := range outputItem.Summary {
-				reasoningContent.WriteString(summary.Text)
+			// Terminal reasoning snapshot: prefer the visible summary, and only fall
+			// back to content[].reasoning_text when the summary carries no text.
+			// Concatenating both would duplicate the same reasoning for an upstream
+			// that reports it in both places (see responsesReasoningItemText).
+			if text := responsesReasoningItemText(outputItem); text != "" {
+				reasoningContent.WriteString(text)
 			}
 			// Capture reasoning.encrypted_content (tagged as OpenAI-sourced) so a
 			// bridged next turn can replay the encrypted blob via
 			// Message.ReasoningSignature, and a cross-protocol replay never emits it as
-			// another provider's signature.
+			// another provider's signature. A value that already carries a provider tag
+			// is kept as-is: tagging it again would bury the inner tag and make the blob
+			// undecodable for every consumer (the inbound Responses writer hands our own
+			// tags back verbatim, so this is reachable).
 			if outputItem.EncryptedContent != nil {
 				if sig := strings.TrimSpace(*outputItem.EncryptedContent); sig != "" {
-					reasoningSignature = model.TagOpenAIEncryptedContent(sig)
+					if model.HasProviderReasoningTag(&sig) {
+						reasoningSignature = sig
+					} else {
+						reasoningSignature = model.TagOpenAIEncryptedContent(sig)
+					}
 				}
 			}
 		case "image_generation_call":
@@ -169,6 +180,36 @@ func convertToLLMResponseFromResponses(resp *ResponsesResponse) *model.InternalL
 	result.Usage = convertResponsesUsage(resp.Usage)
 
 	return result
+}
+
+// responsesReasoningItemText returns the reasoning text one Responses reasoning
+// output item carries: the accumulated summary first, and content[].reasoning_text
+// ONLY as a fallback when the summary carries no text at all.
+//
+// Priority mirrors sub2api internal/pkg/apicompat/responses_reasoning.go
+// (responsesReasoningText). Every summary part contributes its text — the previous
+// implementation concatenated all of item.Summary unconditionally, so an upstream
+// that omits summary[].type keeps its reasoning instead of losing it to a
+// type-filtered read. The fallback is skipped whenever the summary produced text,
+// so an upstream reporting the same reasoning in both places is not duplicated.
+func responsesReasoningItemText(item ResponsesItem) string {
+	var summary strings.Builder
+	for _, part := range item.Summary {
+		summary.WriteString(part.Text)
+	}
+	if summary.Len() > 0 {
+		return summary.String()
+	}
+	if item.Content == nil {
+		return ""
+	}
+	var raw strings.Builder
+	for _, part := range item.Content.Items {
+		if part.Type == "reasoning_text" && part.Text != nil {
+			raw.WriteString(*part.Text)
+		}
+	}
+	return raw.String()
 }
 
 func convertResponsesUsage(usage *ResponsesUsage) *model.Usage {

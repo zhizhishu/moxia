@@ -1,13 +1,14 @@
 'use client';
 
 import type { ReactNode } from 'react';
-import { KeyRound, Loader2, MonitorSmartphone, TriangleAlert } from 'lucide-react';
+import { KeyRound, MonitorSmartphone, TriangleAlert } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { useUserAccessDetail, type User, type UserAccessAlert, type UserAccessAlertConfig, type UserAccessGroup, type UserAccessSummary } from '@/api/endpoints/user';
 import { SafeText, MonoSafeText } from '@/components/common/SafeText';
 import { accessBadge, accessRuleParts, clientLabel, lastAccess, shortList, windowParts, type AccessBadgeKind } from '../lib/access';
 import { formatCount, nowUnix } from '../lib/format';
 import { formatDateShort, useRelTime } from './shared';
+import { LoadFailure, LoadPending } from './query-state';
 import { HelpTip, Pill, Tip } from './ui-bits';
 
 function useWindowText() {
@@ -195,7 +196,8 @@ function GroupRow({ main, mono, sub, group, isNew, nowSec }: { main: string; mon
 /** 抽屉「IP 与客户端」页。 */
 export function UserAccessTab({ user }: { user: User }) {
     const t = useTranslations('user.access');
-    const { data, isLoading } = useUserAccessDetail(user.id);
+    const tu = useTranslations('user');
+    const { data, isLoading, isError, error, isFetching, refetch } = useUserAccessDetail(user.id);
     const sentence = useAlertSentence();
     const ruleLines = useAccessRuleLines();
     const tLevel = useTranslations('user.access.level');
@@ -203,8 +205,9 @@ export function UserAccessTab({ user }: { user: User }) {
     const rel = useRelTime();
     const nowSec = nowUnix();
 
-    if (isLoading || !data) {
-        return <div className="flex justify-center py-16 text-muted-foreground"><Loader2 className="size-5 animate-spin" /></div>;
+    if (isLoading) return <LoadPending />;
+    if (!data) {
+        return <LoadFailure error={error} fallback={tu('toast.failed')} onRetry={() => void refetch()} retrying={isFetching} />;
     }
     const ruleTip = (
         <span className="block space-y-1">
@@ -217,9 +220,12 @@ export function UserAccessTab({ user }: { user: User }) {
     );
     if (!data.last) {
         return (
-            <div className="space-y-3 py-10 text-center text-sm text-muted-foreground">
-                <p>{t('empty')}</p>
-                <p className="text-xs">{t('note', { days: data.keep_days })}</p>
+            <div className="space-y-3">
+                {isError && <LoadFailure error={error} fallback={tu('toast.failed')} onRetry={() => void refetch()} retrying={isFetching} />}
+                <div className="py-10 text-center text-sm text-muted-foreground">
+                    <p>{t('empty')}</p>
+                    <p className="text-xs">{t('note', { days: data.keep_days })}</p>
+                </div>
             </div>
         );
     }
@@ -233,6 +239,8 @@ export function UserAccessTab({ user }: { user: User }) {
 
     return (
         <div className="space-y-5">
+            {isError && <LoadFailure error={error} fallback={tu('toast.failed')} onRetry={() => void refetch()} retrying={isFetching} />}
+
             {data.alerts.length > 0 && (
                 <div data-access-alerts className="rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm">
                     <div className="flex items-center gap-2 font-semibold text-amber-700 dark:text-amber-400">

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
 import { History, Loader, Lock } from 'lucide-react';
@@ -10,6 +10,7 @@ import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { toast } from '@/components/common/Toast';
 import { SettingKey, useSetSetting } from '@/api/endpoints/setting';
+import { getApiErrorMessage } from '@/api/error-message';
 import type { PriceSyncRun, PriceSyncStatus } from '@/api/endpoints/model';
 import { cn } from '@/lib/utils';
 import { parseServerTime } from './price-sync';
@@ -48,9 +49,20 @@ export function AutoSyncDialog({
     const [hold, setHold] = useState(true);
     const [interval, setIntervalValue] = useState('24');
     const [saving, setSaving] = useState(false);
+    const seeded = useRef(false);
+    // 服务端状态还没到时不许改也不许保存：否则会在“未知基线”上写设置，
+    // 而且一次输入就能被首个响应覆盖。
+    const ready = status !== undefined;
 
     useEffect(() => {
-        if (!open || !status) return;
+        // 只在“打开”那一次用服务端值播种：轮询/失效会不停地给新 status 对象，
+        // 每来一次就重新播种会把用户正在改的草稿（含部分失败后待重试的键）吞掉。
+        if (!open) {
+            seeded.current = false;
+            return;
+        }
+        if (seeded.current || !status) return;
+        seeded.current = true;
         queueMicrotask(() => {
             setEnabled(status.auto_enabled);
             setHold(status.hold_big_change);
@@ -59,25 +71,40 @@ export function AutoSyncDialog({
     }, [open, status]);
 
     const save = async () => {
+        if (!status) return;
         const hours = Number(interval);
         if (!Number.isInteger(hours) || hours <= 0) {
             toast.error(t('intervalInvalid'));
             return;
         }
-        const writes: { key: string; value: string }[] = [];
-        if (!status || status.auto_enabled !== enabled) writes.push({ key: SettingKey.PriceAutoSyncEnabled, value: String(enabled) });
-        if (!status || status.hold_big_change !== hold) writes.push({ key: SettingKey.PriceSyncHoldBigChange, value: String(hold) });
-        if (!status || status.interval_hours !== hours) writes.push({ key: SettingKey.ModelInfoUpdateInterval, value: String(hours) });
+        const writes: { key: string; value: string; label: string }[] = [];
+        if (!status || status.auto_enabled !== enabled) writes.push({ key: SettingKey.PriceAutoSyncEnabled, value: String(enabled), label: t('enabled') });
+        if (!status || status.hold_big_change !== hold) writes.push({ key: SettingKey.PriceSyncHoldBigChange, value: String(hold), label: t('hold') });
+        if (!status || status.interval_hours !== hours) writes.push({ key: SettingKey.ModelInfoUpdateInterval, value: String(hours), label: t('interval') });
+        if (writes.length === 0) {
+            onOpenChange(false);
+            return;
+        }
         setSaving(true);
         try {
-            for (const w of writes) {
-                await setSetting.mutateAsync(w);
-            }
+            // 三个设置项各自落库：一个失败不能把已经写成功的算成失败，更不能假装全成功。
+            const settled = await Promise.allSettled(writes.map((w) => setSetting.mutateAsync({ key: w.key, value: w.value })));
+            const failed = settled.flatMap((result, index) => (result.status === 'rejected'
+                ? [{ ...writes[index], error: result.reason as unknown }]
+                : []));
+            const savedCount = writes.length - failed.length;
+            // 无论成败都让对话框拿回服务端真实状态；失败时对话框不关，草稿留着重试。
             await queryClient.invalidateQueries({ queryKey: ['models', 'price-sync-status'] });
-            toast.success(t('saved'));
-            onOpenChange(false);
-        } catch (error) {
-            toast.error(t('saveFailed'), { description: (error as Error).message });
+            if (failed.length === 0) {
+                toast.success(t('saved'));
+                onOpenChange(false);
+                return;
+            }
+            // 逐项报告：哪几项写进去了、哪几项没写进去。
+            if (savedCount > 0) toast.success(`${t('saved')} · ${savedCount}/${writes.length}`);
+            for (const item of failed) {
+                toast.error(`${item.label} · ${t('saveFailed')}`, { description: getApiErrorMessage(item.error) });
+            }
         } finally {
             setSaving(false);
         }
@@ -101,7 +128,7 @@ export function AutoSyncDialog({
                             </div>
                             <div className="text-xs text-muted-foreground">{t('enabledSub')}</div>
                         </div>
-                        <Switch checked={enabled} onCheckedChange={setEnabled} />
+                        <Switch checked={enabled} onCheckedChange={setEnabled} disabled={!ready} />
                     </label>
                     <div className="flex items-center gap-3 px-4 py-3">
                         <div className="flex-1 text-sm font-medium">{t('interval')}</div>
@@ -111,6 +138,7 @@ export function AutoSyncDialog({
                             step={1}
                             value={interval}
                             onChange={(e) => setIntervalValue(e.target.value)}
+                            disabled={!ready}
                             className="h-9 w-24 rounded-xl tabular-nums"
                         />
                         <span className="text-sm text-muted-foreground">{t('hours')}</span>
@@ -133,7 +161,7 @@ export function AutoSyncDialog({
                             </div>
                             <div className="text-xs text-muted-foreground">{t('holdSub')}</div>
                         </div>
-                        <Switch checked={hold} onCheckedChange={setHold} />
+                        <Switch checked={hold} onCheckedChange={setHold} disabled={!ready} />
                     </label>
                 </div>
                 <div className="mx-4 rounded-2xl border border-border/70 p-4 sm:mx-6">
@@ -162,7 +190,7 @@ export function AutoSyncDialog({
                     <Button variant="outline" className="rounded-xl" onClick={() => onOpenChange(false)}>
                         {t('cancel')}
                     </Button>
-                    <Button className="rounded-xl" onClick={save} disabled={saving}>
+                    <Button className="rounded-xl" onClick={save} disabled={saving || !ready}>
                         {saving && <Loader className="size-4 animate-spin" />}
                         {t('save')}
                     </Button>

@@ -58,8 +58,15 @@ func failureEvidenceFromError(err error, statusCode int, upstreamAnswered bool, 
 		// case. Replay tightening below therefore keys on stream/committed state,
 		// not merely on having received a status line.
 		ev.UpstreamAnswered = upstreamAnswered && ev.StatusCode == 0
-		if isOpenAIResponsesEndpointUnsupportedError(upErr.StatusCode(), upErr.Body()) || isExhaustedQuotaWithoutRetryWindow(upErr) {
+		if isOpenAIResponsesEndpointUnsupportedError(upErr.StatusCode(), upErr.Body()) {
 			ev.NonRescuable = true
+		}
+		// A quota exhaustion that the upstream says cannot be waited out is still
+		// about THIS credential, not the payload: another key/channel may serve the
+		// request. Rotate candidates instead of fast-failing the whole request, but
+		// keep it out of the delay-based rescue loop (waiting cannot refill quota).
+		if isExhaustedQuotaWithoutRetryWindow(upErr) {
+			ev.CandidateRotation = true
 		}
 	}
 	var responsesErr *openai.ResponsesStreamFailure

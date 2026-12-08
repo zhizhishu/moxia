@@ -1,20 +1,26 @@
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 import { createSafeStorage } from '@/lib/safe-storage';
-import { apiClient, setAuthStoreGetter } from '../../client';
+import { apiClient, getSharedQueryClient, resetUserCaches, setAuthStoreGetter, setViewerScopeGetter } from '../../client';
 import { logger } from '@/lib/logger';
 import type { User } from './types';
 
 /**
  * 认证状态 Store
+ *
+ * `sessionId` 是当前浏览器会话的**不透明身份**：随机生成、与 token 无关，
+ * 只用来给 queryKey 分域（`useAuthStore(s => s.sessionId)`），绝不写进
+ * DOM / 日志 / 网络请求。每次认证切换（登录、API Key 登录、登出）都会换新，
+ * 常规状态检查（checkAuth）保持稳定；持久化后刷新页面也能恢复同一个身份。
  */
-interface AuthState {
+export interface AuthState {
     isAuthenticated: boolean;
     isLoading: boolean;
     isAPIKeyAuth: boolean;
     token: string | null;
     expireAt: string | null;
     user: User | null;
+    sessionId: string;
 
     // Actions
     setAuth: (token: string, expireAt: string, user: User) => void;
@@ -23,82 +29,151 @@ interface AuthState {
     logout: () => void;
 }
 
-// 持久化只写这四个字段；存储层统一走 createSafeStorage()（每个 store 一个实例，隐私模式/配额满也不抛）。
-type PersistedAuth = Pick<AuthState, 'token' | 'expireAt' | 'isAPIKeyAuth' | 'user'>;
+// 持久化只写这五个字段；存储层统一走 createSafeStorage()（每个 store 一个实例，隐私模式/配额满也不抛）。
+// sessionId 是随机 opaque 值，不是 token 派生标识；不能把 token/其哈希写进键或存储。
+type PersistedAuth = Pick<AuthState, 'token' | 'expireAt' | 'isAPIKeyAuth' | 'user' | 'sessionId'>;
+
+let fallbackCounter = 0;
+
+/** 生成不透明、不携带凭据信息的会话身份。 */
+function createSessionId(): string {
+    const cryptoApi = typeof globalThis !== 'undefined' ? globalThis.crypto : undefined;
+    if (cryptoApi && typeof cryptoApi.randomUUID === 'function') {
+        return `s_${cryptoApi.randomUUID()}`;
+    }
+    if (cryptoApi && typeof cryptoApi.getRandomValues === 'function') {
+        const bytes = new Uint8Array(16);
+        cryptoApi.getRandomValues(bytes);
+        return `s_${Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')}`;
+    }
+    fallbackCounter += 1;
+    return `s_${Date.now().toString(36)}${fallbackCounter.toString(36)}`;
+}
+
+function normalizeSessionId(value: unknown): string {
+    return typeof value === 'string' && value.length > 0 ? value : createSessionId();
+}
+
+let sessionTransitionDepth = 0;
+let checkAuthSequence = 0;
+
+/** 认证切换时同步取消在途请求并清空所有用户缓存（含 mutation 结果）。 */
+function isolateSessionCaches(): void {
+    try {
+        resetUserCaches();
+    } catch (error) {
+        logger.warn('会话缓存清理失败:', error);
+    }
+}
 
 /**
  * 认证状态管理 Store（使用 zustand + persist）
  */
 export const useAuthStore = create<AuthState>()(
     persist(
-        (set, get) => ({
-            isAuthenticated: false,
-            isLoading: true,
-            isAPIKeyAuth: false,
-            token: null,
-            expireAt: null,
-            user: null,
-
-            setAuth: (token: string, expireAt: string, user: User) => {
-                set({
-                    isAuthenticated: true,
-                    isAPIKeyAuth: false,
-                    token,
-                    expireAt,
-                    user,
-                    isLoading: false
-                });
-            },
-
-            setAPIKeyAuth: (apiKey: string) => {
-                set({
-                    isAuthenticated: true,
-                    isAPIKeyAuth: true,
-                    token: apiKey,
-                    expireAt: null,
-                    user: null,
-                    isLoading: false
-                });
-            },
-
-            checkAuth: async () => {
-                const { token, expireAt, isAPIKeyAuth } = get();
-
-                if (!token) {
-                    set({ isAuthenticated: false, isLoading: false });
-                    return;
+        (set, get) => {
+            const publishSession = (patch: Partial<AuthState>) => {
+                // 顺序契约：先 cancelQueries + clear，再发布新身份；
+                // 这样旧请求的响应不可能在清空后写回旧用户的缓存。
+                isolateSessionCaches();
+                sessionTransitionDepth += 1;
+                try {
+                    set(patch);
+                } finally {
+                    sessionTransitionDepth -= 1;
                 }
+            };
 
-                // API Key 不检查本地过期时间
-                if (!isAPIKeyAuth) {
-                    if (!expireAt || Date.now() >= new Date(expireAt).getTime()) {
-                        get().logout();
+            return {
+                isAuthenticated: false,
+                isLoading: true,
+                isAPIKeyAuth: false,
+                token: null,
+                expireAt: null,
+                user: null,
+                sessionId: createSessionId(),
+
+                setAuth: (token: string, expireAt: string, user: User) => {
+                    publishSession({
+                        isAuthenticated: true,
+                        isAPIKeyAuth: false,
+                        token,
+                        expireAt,
+                        user,
+                        sessionId: createSessionId(),
+                        isLoading: false
+                    });
+                },
+
+                setAPIKeyAuth: (apiKey: string) => {
+                    publishSession({
+                        isAuthenticated: true,
+                        isAPIKeyAuth: true,
+                        token: apiKey,
+                        expireAt: null,
+                        user: null,
+                        sessionId: createSessionId(),
+                        isLoading: false
+                    });
+                },
+
+                checkAuth: async () => {
+                    const { token, expireAt, isAPIKeyAuth, sessionId } = get();
+
+                    if (!token) {
+                        // token 被外部清掉也要走完整登出（换身份 + 清缓存）。
+                        if (get().isAuthenticated) {
+                            get().logout();
+                            return;
+                        }
+                        isolateSessionCaches();
+                        set({ isAuthenticated: false, isLoading: false });
                         return;
                     }
-                }
 
-                try {
-                    // API Key 模式只需校验 key 是否有效即可
-                    const endpoint = isAPIKeyAuth ? '/api/v1/apikey/login' : '/api/v1/user/status';
-                    const user = await apiClient.get<User | null>(endpoint);
-                    set({ isAuthenticated: true, isLoading: false, user: isAPIKeyAuth ? null : user });
-                } catch (error) {
-                    logger.error('认证验证失败:', error);
-                    get().logout();
-                }
-            },
+                    // API Key 不检查本地过期时间
+                    if (!isAPIKeyAuth) {
+                        if (!expireAt || Date.now() >= new Date(expireAt).getTime()) {
+                            get().logout();
+                            return;
+                        }
+                    }
 
-            logout: () => {
-                set({
-                    isAuthenticated: false,
-                    isAPIKeyAuth: false,
-                    token: null,
-                    expireAt: null,
-                    user: null,
-                    isLoading: false
-                });
-            }
-        }),
+                    const run = ++checkAuthSequence;
+                    try {
+                        // API Key 模式只需校验 key 是否有效即可
+                        const endpoint = isAPIKeyAuth ? '/api/v1/apikey/login' : '/api/v1/user/status';
+                        const user = await apiClient.get<User | null>(endpoint);
+                        // 在途期间登录/登出/换号（或有更新的一次状态检查）了：
+                        // 这份响应属于旧会话，直接丢弃，既不能覆盖新用户，也不能把新身份踢下线。
+                        const current = get();
+                        if (run !== checkAuthSequence || current.sessionId !== sessionId || current.token !== token || current.isAPIKeyAuth !== isAPIKeyAuth) {
+                            return;
+                        }
+                        set({ isAuthenticated: true, isLoading: false, user: isAPIKeyAuth ? null : user });
+                    } catch (error) {
+                        const current = get();
+                        if (run !== checkAuthSequence || current.sessionId !== sessionId || current.token !== token || current.isAPIKeyAuth !== isAPIKeyAuth) {
+                            return;
+                        }
+                        logger.error('认证验证失败:', error);
+                        current.logout();
+                    }
+                },
+
+                logout: () => {
+                    publishSession({
+                        isAuthenticated: false,
+                        isAPIKeyAuth: false,
+                        token: null,
+                        expireAt: null,
+                        user: null,
+                        sessionId: createSessionId(),
+                        isLoading: false
+                    });
+                }
+            };
+        },
         {
             name: 'auth-storage',
             storage: createJSONStorage<PersistedAuth>(createSafeStorage),
@@ -107,10 +182,62 @@ export const useAuthStore = create<AuthState>()(
                 expireAt: state.expireAt,
                 isAPIKeyAuth: state.isAPIKeyAuth,
                 user: state.user,
-            })
+                sessionId: state.sessionId,
+            }),
+            // 持久化恢复完成（含失败）同样清一次缓存：恢复出来的身份不能继承
+            // 上一轮内存缓存；启动时 client 还没登记也没关系，client 会在登记时补清。
+            onRehydrateStorage: () => () => {
+                // 启动时 Provider 还没登记（也没有缓存）就不必排队清空；
+                // 异步恢复发生在运行期时 client 已在，恢复出来的身份不能继承旧缓存。
+                if (getSharedQueryClient()) isolateSessionCaches();
+            },
+            merge: (persistedState, currentState): AuthState => {
+                const persisted: Partial<PersistedAuth> = persistedState && typeof persistedState === 'object'
+                    ? persistedState as Partial<PersistedAuth>
+                    : {};
+                return {
+                    ...currentState,
+                    ...persisted,
+                    // 旧版本持久化里没有 sessionId：补一个新的，别让键变成 undefined。
+                    sessionId: normalizeSessionId(persisted.sessionId),
+                };
+            },
         }
     )
 );
+
+/**
+ * 给非 Hook 的缓存键/工具函数用的当前会话身份。
+ * 直接返回 sessionId 本身：随机 opaque、不含 token，也不是 token 的弱哈希。
+ */
+export function getViewerScope(): string {
+    return useAuthStore.getState().sessionId;
+}
+
+// 让不依赖 React 的缓存键模块（如 log keys）也读到同一个身份：
+// 它们从 api/client 的注册表取，而不是 import 本文件（避免把 alias 依赖带进纯键模块）。
+setViewerScopeGetter(getViewerScope);
+
+// 手动 setState 改 token（或身份）也必须清缓存并换会话身份：认证切换函数之外的后门同样不能漏。
+// 认证切换函数内部已同步清过，这里用 depth 跳过，避免重复 clear / 无限自触发。
+useAuthStore.subscribe((state, previousState) => {
+    if (sessionTransitionDepth > 0) return;
+    const tokenChanged = state.token !== previousState.token;
+    const sessionChanged = state.sessionId !== previousState.sessionId;
+    if (!tokenChanged && !sessionChanged) return;
+
+    isolateSessionCaches();
+    if (!tokenChanged || sessionChanged) return;
+
+    // 只改 token 的后门：同步换掉 sessionId，让 token-only selector 也看到新作用域；
+    // depth 让这次嵌套 set 的订阅回调直接返回，不会形成循环。
+    sessionTransitionDepth += 1;
+    try {
+        useAuthStore.setState({ sessionId: createSessionId() });
+    } finally {
+        sessionTransitionDepth -= 1;
+    }
+});
 
 // 注册 auth store getter 到 apiClient
 if (typeof window !== 'undefined') {

@@ -256,9 +256,10 @@ export function Key() {
 function UserStrip({ onGuide, onRedeem }: { onGuide: () => void; onRedeem: () => void }) {
     const t = useTranslations('keys.strip');
     const baseUrl = useBaseUrl();
+    const viewer = useAuthStore((s) => s.sessionId);
     // 余额会随请求变，进页面拉一次最新的（登录时存的那份可能是旧的）。
     const { data: me } = useQuery({
-        queryKey: ['user', 'status'],
+        queryKey: ['user', 'status', viewer],
         queryFn: () => apiClient.get<User>('/api/v1/user/status'),
         refetchInterval: 60000,
     });

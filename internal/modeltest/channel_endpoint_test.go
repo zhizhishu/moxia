@@ -176,7 +176,7 @@ func customDerivedEmbeddingFixture(string) string {
 func customDerivedDecisionFixture(string) string { return `{"state":"pong"}` }
 
 func customDerivedDecisionsFixture(string) string {
-	return `{"id":"dec_1","model":"m","answers":[{"id":"ping","type":"predicate","probability":0.99}]}`
+	return `{"model":"gpt-6-luna","answers":[{"type":"predicate","name":"ping","probability":1.0}]}`
 }
 
 func customDerivedModerationFixture(string) string {
@@ -441,6 +441,26 @@ func TestChannelTestCustomChannelDerivesSameOriginStandardEndpoints(t *testing.T
 			for _, key := range tc.absentBody {
 				if _, ok := got.body[key]; ok {
 					t.Fatalf("body must not carry %q: %#v", key, got.body)
+				}
+			}
+			if tc.endpoint == decisionsTestEndpointName {
+				// 题目按官方契约是 {name,type,instructions}：带 id 的请求上游回 400
+				// unknown_parameter，缺 instructions 回 400 missing_required_parameter。
+				questions, _ := got.body["questions"].([]any)
+				if len(questions) != 1 {
+					t.Fatalf("decisions questions = %#v, want exactly one", got.body["questions"])
+				}
+				question, _ := questions[0].(map[string]any)
+				if question["name"] != "ping" || question["type"] != "predicate" || question["instructions"] != "Is this a ping?" {
+					t.Fatalf("decisions question = %#v, want name/type/instructions", question)
+				}
+				for _, legacy := range []string{"id", "text"} {
+					if _, has := question[legacy]; has {
+						t.Fatalf("decisions question must not carry the legacy %q field: %#v", legacy, question)
+					}
+				}
+				if len(question) != 3 {
+					t.Fatalf("decisions question has extra fields: %#v", question)
 				}
 			}
 

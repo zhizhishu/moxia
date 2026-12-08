@@ -60,15 +60,15 @@ function stamp(locale: string, timeZone: string, unix: unknown): string {
 
 // Admission-threshold wording, not a billing cap. Rendered for both the ordinary
 // user card and the admin editor so neither role reads the limit as a hard cap.
-function LimitsExplanation({ policy, data }: { policy: UserLimitPolicy; data: UserLimitStatus }) {
+function LimitsExplanation({ policy, pending }: { policy: UserLimitPolicy; pending: number }) {
     const t = useTranslations('userLimits');
     return (
         <div className="space-y-2">
             <p className="text-sm font-medium">{t('admissionTitle')}</p>
-            <p className="text-xs leading-relaxed">{t('summary')}</p>
             <p className="text-xs leading-relaxed text-muted-foreground">{t('admissionNote')}</p>
             <details className="rounded-xl bg-muted/40 p-3">
                 <summary className="cursor-pointer text-xs font-medium max-md:min-h-11 max-md:min-w-11">{t('detailTitle')}</summary>
+                <p className="mt-2 text-xs leading-relaxed">{t('summary')}</p>
                 <ul className="mt-2 list-disc space-y-1 pl-4 text-xs leading-relaxed text-muted-foreground">
                     <li>{t('costNote')}</li>
                     <li>{t('countNote')}</li>
@@ -81,6 +81,7 @@ function LimitsExplanation({ policy, data }: { policy: UserLimitPolicy; data: Us
                         {policy.allowed_models ? t('modelScope', { models: policy.allowed_models }) : t('modelScopeAll')}
                     </li>
                 </ul>
+                <p className="mt-2 text-xs leading-relaxed text-muted-foreground">{t('pending', { count: pending })}</p>
             </details>
         </div>
     );
@@ -121,9 +122,8 @@ function LimitsUsage({ data }: { data: UserLimitStatus }) {
                     </div>
                 </div>
             ))}
-            <p className="text-xs leading-relaxed text-muted-foreground">{t('pending', { count: data.pending_receipts })}</p>
             {!data.realtime_supported && <p className="rounded-xl bg-muted p-3 text-xs leading-relaxed">{t('realtimeNote')}</p>}
-            <LimitsExplanation policy={policy} data={data} />
+            <LimitsExplanation policy={policy} pending={data.pending_receipts} />
         </section>
     );
 }

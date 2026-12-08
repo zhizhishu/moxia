@@ -15,6 +15,9 @@ import {
     getChannelEndpointFamily,
 } from './channel-utils';
 
+// 容器宽度：<560 单列；560–839 两列；>=840 稳定三列（900–1020 容器时卡片约 280–330px）。
+const GRID_COLUMNS = { default: 1, xs: 2, md: 3 } as const;
+
 export function Channel() {
     const t = useTranslations('channel.list');
     const { data: channelsData } = useChannelList();
@@ -114,7 +117,7 @@ export function Channel() {
                     <VirtualizedGrid
                         items={endpointFilteredChannels}
                         layout={layout}
-                        columns={{ default: 1, md: 2, xl: 3 }}
+                        columns={GRID_COLUMNS}
                         estimateItemHeight={layout === 'list' ? 96 : 248}
                         getItemKey={(item) => `channel-${item.raw.id}`}
                         renderItem={(item) => (

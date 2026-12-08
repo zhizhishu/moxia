@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zhizhishu/moxia/internal/model"
 	"github.com/glebarez/sqlite"
+	"github.com/zhizhishu/moxia/internal/model"
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -272,4 +272,87 @@ func openTestDB(t *testing.T, name string) *gorm.DB {
 		}
 	})
 	return conn
+}
+
+// 进度文案与试运行说明是给人看的；阶段标识与百分比是契约。翻译文案时不许顺手
+// 改这两样，所以这里连顺序、百分比和阶段名一起钉死。
+func TestRunReportsChineseProgressAndDryRunExplanations(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 5, 18, 1, 30, 0, 0, time.Local)
+	source := setupNewAPISource(t, now)
+	target := setupOctopusTarget(t)
+
+	type phase struct {
+		stage   string
+		percent int
+		message string
+	}
+	same := func(got, want []phase) bool {
+		if len(got) != len(want) {
+			return false
+		}
+		for i := range got {
+			if got[i] != want[i] {
+				return false
+			}
+		}
+		return true
+	}
+	run := func(apply bool) (*Summary, []phase) {
+		t.Helper()
+		var phases []phase
+		summary, err := Run(ctx, Config{
+			SourceDB: source, TargetDB: target, Apply: apply, Now: now,
+			IncludeLogs: true, IncludeAPIKeys: true,
+			Progress: func(update ProgressUpdate) {
+				phases = append(phases, phase{update.Stage, update.Percent, update.Message})
+			},
+		})
+		if err != nil {
+			t.Fatalf("apply=%t: %v", apply, err)
+		}
+		return summary, phases
+	}
+
+	dryRun, dryPhases := run(false)
+	wantDryPhases := []phase{
+		{"scan_users", 8, "正在检查源站用户与额度"},
+		{"scan_logs", 24, "正在扫描源站用量日志"},
+		{"dry_run", 82, "正在生成试运行报告"},
+		{"complete", 100, "试运行报告已生成"},
+	}
+	if !same(dryPhases, wantDryPhases) {
+		t.Fatalf("试运行阶段 = %v, want %v", dryPhases, wantDryPhases)
+	}
+	if !dryRun.DryRun {
+		t.Fatal("这次应该是试运行")
+	}
+	wantWarnings := []string{
+		"本次是试运行，没有改动数据库",
+		"只导入用户、余额和用量汇总；旧 Key 与日志明细不导入",
+		"迁移后的用户需要新建本站 API Key 才能调用",
+		"日志明细不导入：只导汇总，include_logs 选项已忽略",
+		"旧 Key 不导入：只导汇总，include_api_keys 选项已忽略",
+	}
+	if strings.Join(dryRun.Warnings, "|") != strings.Join(wantWarnings, "|") {
+		t.Fatalf("试运行说明 = %v, want %v", dryRun.Warnings, wantWarnings)
+	}
+
+	applied, applyPhases := run(true)
+	wantApplyPhases := []phase{
+		{"scan_users", 8, "正在检查源站用户与额度"},
+		{"scan_logs", 24, "正在扫描源站用量日志"},
+		{"import", 70, "正在导入用户、余额和用量汇总"},
+		{"complete", 100, "迁移完成"},
+	}
+	if !same(applyPhases, wantApplyPhases) {
+		t.Fatalf("迁移阶段 = %v, want %v", applyPhases, wantApplyPhases)
+	}
+	if applied.DryRun {
+		t.Fatal("这次应该是真迁移")
+	}
+	// 真跑没有「本次是试运行」那一条，其余说明照旧。
+	if strings.Join(applied.Warnings, "|") != strings.Join(wantWarnings[1:], "|") {
+		t.Fatalf("迁移说明 = %v, want %v", applied.Warnings, wantWarnings[1:])
+	}
 }

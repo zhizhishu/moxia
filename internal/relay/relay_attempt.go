@@ -346,6 +346,15 @@ func shouldRecordBreakerFailure(_ int, err error) bool {
 	if isClientAbortError(err) {
 		return false
 	}
+	if isCandidateRotationUpstreamError(upstreamErrorOf(err)) {
+		// Quota/balance/model-availability refusals belong to this key+model, not to
+		// the request shape. RecordRuntimeFailure / RecordFailureWithStatusScoped are
+		// scoped to channel+key+model, so counting here only cools this credential's
+		// copy of the model and never the channel's sibling models. Without this
+		// bypass the model_not_found body's generic invalid_request_error marker would
+		// veto the record and the per-model circuit could never learn the mismatch.
+		return true
+	}
 	if isRetryableUpstreamStreamError(err) {
 		// Transient empty-stream failures are retried by the automatic rescue loop (paced and
 		// bounded per channel), not in place,

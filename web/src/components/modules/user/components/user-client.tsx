@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { ChevronDown, Fingerprint, Globe, KeyRound, Loader2, Lock, ShieldOff } from 'lucide-react';
+import { ChevronDown, Fingerprint, Globe, KeyRound, Lock, ShieldOff } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { useUserClientTelemetry, type UserClientFingerprint, type UserClientKeyInfo } from '@/api/endpoints/user';
 import { SafeText, MonoSafeText } from '@/components/common/SafeText';
@@ -9,6 +9,7 @@ import { cn } from '@/lib/utils';
 import { filterByKey, fpTitle, hasTLSFingerprint, headerNames, isSecretHeader, notableEntries, shortHash, tlsRows } from '../lib/client-fp';
 import { formatCount, nowUnix } from '../lib/format';
 import { formatDateShort, useRelTime } from './shared';
+import { LoadFailure, LoadPending } from './query-state';
 import { HelpTip, Pill, chip, chipOn } from './ui-bits';
 
 const NOTABLE_PREVIEW = 8;
@@ -132,20 +133,26 @@ function KeyChips({ keys, value, onChange, total }: { keys: UserClientKeyInfo[];
  */
 export function ClientTelemetryPanel({ userId, apiKeyId }: { userId?: number; apiKeyId?: number }) {
     const t = useTranslations('user.client');
+    const tu = useTranslations('user');
     const keyName = useKeyName();
-    const { data, isLoading } = useUserClientTelemetry({ userId, apiKeyId });
+    const { data, isLoading, isError, error, isFetching, refetch } = useUserClientTelemetry({ userId, apiKeyId });
     const [keyFilter, setKeyFilter] = useState(0);
     const nowSec = nowUnix();
+    const retry = () => { void refetch(); };
 
-    if (isLoading || !data) {
-        return <div className="flex justify-center py-16 text-muted-foreground"><Loader2 className="size-5 animate-spin" /></div>;
+    if (isLoading) return <LoadPending />;
+    if (!data) {
+        return <LoadFailure error={error} fallback={tu('toast.failed')} onRetry={retry} retrying={isFetching} />;
     }
     const all = data.fingerprints ?? [];
     if (all.length === 0) {
         return (
-            <div className="space-y-3 py-10 text-center text-sm text-muted-foreground">
-                <p>{t('empty')}</p>
-                <p className="text-xs">{t('note', { days: data.keep_days })}</p>
+            <div className="space-y-3">
+                {isError && <LoadFailure error={error} fallback={tu('toast.failed')} onRetry={retry} retrying={isFetching} />}
+                <div className="py-10 text-center text-sm text-muted-foreground">
+                    <p>{t('empty')}</p>
+                    <p className="text-xs">{t('note', { days: data.keep_days })}</p>
+                </div>
             </div>
         );
     }
@@ -154,6 +161,7 @@ export function ClientTelemetryPanel({ userId, apiKeyId }: { userId?: number; ap
     const names = new Map(keys.map((k) => [k.api_key_id, keyName(k.api_key_id, k.api_key_name)]));
     return (
         <div className="space-y-4">
+            {isError && <LoadFailure error={error} fallback={tu('toast.failed')} onRetry={retry} retrying={isFetching} />}
             {!hasTLSFingerprint(all) && (
                 <div data-client-no-tls className="flex gap-2 rounded-2xl border border-border/70 bg-muted/20 px-3 py-3 text-xs leading-5 text-muted-foreground">
                     <ShieldOff className="mt-0.5 size-3.5 shrink-0" />

@@ -37,7 +37,8 @@ const removed = {
     'mcp/index.tsx': ['advancedHint'],
 };
 const changed = [...Object.keys(removed), 'setting/CircuitBreaker.tsx', 'log/AutoRefreshControl.tsx',
-    'prompt/PromptIdentityBuilder.tsx', 'key/guest/index.tsx', 'key/components/bits.tsx'];
+    'prompt/PromptIdentityBuilder.tsx', 'key/guest/index.tsx', 'key/components/bits.tsx',
+    'migration/index.tsx', 'migration/localize.ts'];
 
 test('named filler is not rendered; compact links and contextual help remain', () => {
     for (const [file, keys] of Object.entries(removed)) {
@@ -51,6 +52,8 @@ test('named filler is not rendered; compact links and contextual help remain', (
     const circuit = source('setting/CircuitBreaker.tsx');
     assert.match(circuit, /<TooltipContent>\s*\{t\('circuitBreaker.audit.hint'\)\}\s*<\/TooltipContent>/);
     assert.doesNotMatch(circuit, /<p\b[^>]*>\s*\{t\('circuitBreaker.audit.hint'\)/);
+    assert.match(circuit, /t\('circuitBreaker\.audit\.openPage'\)/);
+    assert.doesNotMatch(circuit, /requestaudit\.Rule|enabled\+channel_id/);
     assert.match(source('prompt/PromptIdentityBuilder.tsx'), /<HelpTip content=\{t\('identityBuilder.isolationTip'\)\}/);
     assert.doesNotMatch(source('prompt/PromptIdentityBuilder.tsx'), /建议先在全局启用|这里只控制普通对话的品牌称呼/);
 });
@@ -64,7 +67,9 @@ test('billing, redaction, audit fail-open and explicit-save safeguards remain', 
         assert.match(at(dictionary, 'userLimits.admissionNote'), /12/);
         assert.equal(at(dictionary, 'redact.global.masterHint'), ['关闭后所有渠道都不做脱敏。', '關閉後所有渠道都不做脫敏。', 'When off, no channel is redacted.'][index]);
         assert.match(at(dictionary, 'setting.circuitBreaker.audit.summary'), /2/);
-        assert.match(at(dictionary, 'setting.circuitBreaker.audit.hint'), /instructions/);
+        assert.doesNotMatch(at(dictionary, 'setting.circuitBreaker.audit.hint'), /instructions|requestaudit|enabled\+channel_id/);
+        assert.match(at(dictionary, 'setting.circuitBreaker.audit.hint'), index === 2 ? /Risk Audit page/ : /风控审查|風控審查/);
+        assert.equal(at(dictionary, 'setting.circuitBreaker.audit.openPage'), ['前往风控审查配置', '前往風控審查設定', 'Open Risk Audit'][index]);
         assert.match(at(dictionary, 'setting.circuitBreaker.audit.summary'), index === 2 ? /unaudited/ : /未[审審]查放行/);
         assert.match(at(dictionary, 'prompt.identityBuilder.summary'), /system\/developer/);
         assert.match(at(dictionary, 'prompt.identityBuilder.isolationTip'), index === 2 ? /[Ss]av/ : /保存|儲存/);
@@ -128,7 +133,10 @@ test('three locales retain identical keys, placeholders, formatting and factual 
         assert.doesNotMatch(at(dictionary, 'keys.table.unpricedTip'), /未定[价價]|unpriced|not billed|不[计計][费費]|no pric/i);
         const name = ['zh_hans', 'zh_hant', 'en'][index];
         const text = read(`public/locale/${name}.json`);
-        assert.equal(text.replace(/\r\n/g, '\n'), `${JSON.stringify(dictionary, null, 2)}\n`);
+        assert.ok(text.endsWith('\n'));
+        assert.ok(!text.endsWith('\n\n'));
+        assert.ok(!text.includes('\r'));
+        assert.equal(text, `${JSON.stringify(dictionary, null, 2)}\n`);
         assert.ok(!text.startsWith('\uFEFF'));
         assert.doesNotMatch(text, /[\t ]+\r?$/m);
     }

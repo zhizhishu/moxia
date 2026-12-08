@@ -128,19 +128,18 @@ export function renderRiskMethods(state: RiskAuditState) {
             <div className="min-w-0 max-w-full overflow-x-clip">
             <Card
                 title={t('openai.title')}
-                desc={t('openai.desc')}
                 actions={(
-                    <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
-                        <span className="min-w-0 truncate text-xs text-muted-foreground">{t('openai.toggle')}</span>
-                        <Switch
-                            checked={draft.openai != null}
-                            onCheckedChange={toggleOpenAI}
-                            aria-label={t('openai.toggle')}
-                        />
-                    </div>
+                    <Switch
+                        checked={draft.openai != null}
+                        onCheckedChange={toggleOpenAI}
+                        aria-label={t('openai.toggle')}
+                    />
                 )}
                 footer={<span className="min-w-0 max-w-full break-words">{t('openai.footer')} {t('openai.scopeShared')}</span>}
             >
+                {/* 标题行只留标题 + 开关（同一个开关不再重复写一遍标签）；副标题落到正文里换行，
+                    390px 手机宽度下不会被 truncate 截断。 */}
+                <p className="min-w-0 max-w-full break-words px-4 pt-3 text-xs leading-5 text-muted-foreground sm:px-5">{t('openai.desc')}</p>
                 {draft.openai ? (
                 <div className="min-w-0 max-w-full px-4 py-4 sm:px-5">
                     <div className="grid min-w-0 max-w-full grid-cols-4 gap-4 md:grid-cols-8 lg:grid-cols-12 lg:items-start [&>*]:col-span-4 [&>*]:min-w-0 [&>*]:md:col-span-4 [&>*]:lg:col-span-3">

@@ -7,10 +7,24 @@ import { Button } from '@/components/ui/button';
 import { toast } from '@/components/common/Toast';
 import { cn } from '@/lib/utils';
 import { useAuditJobs, useCancelAuditJob, useClearFinishedAuditJobs, useDeleteAuditJob, useDeleteAuditJobs, type AuditResult } from '@/api/endpoints/model-audit';
+import { getApiErrorMessage } from '../../../api/error-message';
 import { JobRow } from './QueueRows';
-import { queueJobBucket, jobIsActive, jobHasProblem, errorText } from './queue-model';
+import { jobIsActive, jobHasProblem, errorText } from './queue-model';
 export { queueJobBucket } from './queue-model';
 export type { QueueJobBucket } from './queue-model';
+
+/**
+ * 取消失败时的单一提示入口。
+ *
+ * 任务没停下来就还在花钱，失败必须让人看见。Queue（记录页的行内取消）和
+ * TasksView（进行中卡片的取消）都用这一份 options，不各自再写一遍 toast，
+ * 也就不会出现一次失败弹两条的情况。
+ */
+export function cancelFailureOptions(): { onError: (error: unknown) => void } {
+    return {
+        onError: (error) => toast.error('取消失败，任务可能还在跑', { description: getApiErrorMessage(error) }),
+    };
+}
 
 export function ModelAuditQueue({
     onOpenReport,
@@ -184,7 +198,7 @@ export function ModelAuditQueue({
                                 job={job}
                                 open={openJobID === job.id}
                                 onToggle={() => setOpenJobID(openJobID === job.id ? null : job.id)}
-                                onCancel={() => cancelJob.mutate(job.id)}
+                                onCancel={() => cancelJob.mutate(job.id, cancelFailureOptions())}
                                 canceling={cancelJob.isPending && cancelJob.variables === job.id}
                                 onOpenReport={onOpenReport}
                                 checked={checked.includes(job.id)}

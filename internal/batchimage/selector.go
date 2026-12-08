@@ -77,26 +77,52 @@ type Selection struct {
 	UpstreamModel string
 }
 
-// SelectChannel 为一次提交挑渠道。
+// SelectChannel 为一次提交挑渠道，**不带任何方案上下文**（内部直调 / 回归测试用）。
 //
-// 规则（按顺序）：
-//  1. 渠道启用、且配置了 batch_image；
-//  2. 渠道声明承接这个模型（BatchImage.Models）；
-//  3. 渠道有可用的 key；
-//  4. 渠道类型与上游协议不矛盾（gemini_api 要 Gemini 型渠道）；
-//  5. 在合格的候选里，选 key 延迟最低的（与 GetBaseUrl 的口径一致：延迟低=更快）。
-//
-// 【为什么按延迟选而不是轮询】批处理是长时间占用，一次选错要错几十分钟。
-// 延迟在这里是个粗糙但真实的健康信号；轮询会把活派给正在恢复的渠道。
+// 面向用户的提交必须走 SelectChannelInPlan：没有方案上下文时不会收窄，被管理员钉在某一档上的
+// Key 就能把活派到档外渠道（见 plan_scope.go 的文件头）。
 func SelectChannel(ctx context.Context, modelName string) (*Selection, error) {
-	modelName = strings.TrimSpace(modelName)
-	if modelName == "" {
-		return nil, fmt.Errorf("batch image: empty model")
-	}
+	return SelectChannelInPlan(ctx, PlanContext{}, modelName)
+}
 
+// SelectChannelInPlan 与 SelectChannel 相同，但候选渠道必须先过方案边界。
+//
+// planCtx 是这次请求的方案上下文（handler 解析：Key 绑定 / 方案头 / 鉴权出口解析结果）。
+// 处在方案语义里（Required）时，候选只能落在这一档、这个模型的合法成员/目标交集内；档解析
+// 不出来回 ErrPlanUnavailable，收窄后没有候选回 ErrModelOutsidePlan，两者都**绝不**回落到
+// 全站渠道。真正无方案（Required=false）时才保持 SelectChannel 的存量全站口径。
+func SelectChannelInPlan(ctx context.Context, planCtx PlanContext, modelName string) (*Selection, error) {
+	gate, err := ResolvePlanGate(planCtx)
+	if err != nil {
+		return nil, err
+	}
 	channels, err := op.ChannelList(ctx)
 	if err != nil {
 		return nil, err
+	}
+	scope, err := gate.ScopeForModel(ctx, strings.TrimSpace(modelName))
+	if err != nil {
+		return nil, err
+	}
+	return selectChannel(channels, modelName, scope)
+}
+
+// selectChannel 是两条导出入口共用的实现。
+//
+// 规则（按顺序）：
+//  1. 渠道启用、且配置了 batch_image；
+//  2. 渠道类型与上游协议不矛盾（gemini_api 要 Gemini 型渠道）；
+//  3. 渠道声明承接这个模型（BatchImage.Models）；
+//  4. 渠道在方案边界内（PlanScope 收窄时）；
+//  5. 渠道有可用的 key；
+//  6. 在合格的候选里，选 key 延迟最低的（与 GetBaseUrl 的口径一致：延迟低=更快）。
+//
+// 【为什么按延迟选而不是轮询】批处理是长时间占用，一次选错要错几十分钟。
+// 延迟在这里是个粗糙但真实的健康信号；轮询会把活派给正在恢复的渠道。
+func selectChannel(channels []model.Channel, modelName string, scope PlanScope) (*Selection, error) {
+	modelName = strings.TrimSpace(modelName)
+	if modelName == "" {
+		return nil, fmt.Errorf("batch image: empty model")
 	}
 
 	type candidate struct {
@@ -106,29 +132,24 @@ func SelectChannel(ctx context.Context, modelName string) (*Selection, error) {
 	}
 	var candidates []candidate
 	var sawProviderChannel bool
+	// scoped 数「过了方案边界、也确实是这个模型的批处理渠道」的条数：
+	// 用它区分「档里根本没有合法候选」与「有候选但 key 全在冷却」。
+	var scoped int
 
 	for index := range channels {
-		channel := channels[index]
+		channel := &channels[index]
 		if !channel.Enabled || channel.BatchImage == nil {
 			continue
 		}
-		provider := channel.BatchImageProvider()
-		if !model.IsSupportedBatchImageProvider(provider) {
+		if !model.IsSupportedBatchImageProvider(channel.BatchImageProvider()) {
 			continue
 		}
 		sawProviderChannel = true
 
-		if !channel.BatchImageSupportsModel(modelName) {
+		if !batchImageChannelCandidate(channel, modelName, scope) {
 			continue
 		}
-		// gemini_api 要求渠道本身的类型也是 Gemini：批处理走的是 Gemini 的原生协议，
-		// 挂在一个 OpenAI 兼容渠道上等于用错误的 baseURL/密钥去谈 Gemini 协议。
-		if provider == model.BatchImageProviderGeminiAPI &&
-			channel.Type != outbound.OutboundTypeGemini {
-			continue
-		}
-		// Vertex 只要求有 key（服务账号 JSON）和桶，与渠道 type 无关：
-		// 它访问的是 aiplatform，不是 generativelanguage。
+		scoped++
 
 		keys := channel.GetAvailableChannelKeys()
 		if len(keys) == 0 {
@@ -142,10 +163,10 @@ func SelectChannel(ctx context.Context, modelName string) (*Selection, error) {
 		// 延迟取渠道 BaseURL 的健康延迟（与 GetBaseUrl 同一口径）。
 		// 这是选渠唯一的排序依据：批处理一次占用很久，把活派给正在恢复的渠道
 		// 会让用户等几十分钟才失败。
-		delay := channelBaseDelay(&channels[index])
+		delay := channelBaseDelay(channel)
 		for _, key := range keys {
 			candidates = append(candidates, candidate{
-				channel: &channels[index],
+				channel: channel,
 				key:     key,
 				delay:   delay,
 			})
@@ -153,6 +174,10 @@ func SelectChannel(ctx context.Context, modelName string) (*Selection, error) {
 	}
 
 	if len(candidates) == 0 {
+		if scope.Enforced() && scoped == 0 {
+			// 收窄后一个候选都不剩：如实说「档里没有」，不回落到档外渠道。
+			return nil, fmt.Errorf("%w: %s", ErrModelOutsidePlan, modelName)
+		}
 		if sawProviderChannel {
 			return nil, fmt.Errorf("%w: %s", ErrModelNotEnabled, modelName)
 		}
@@ -169,17 +194,51 @@ func SelectChannel(ctx context.Context, modelName string) (*Selection, error) {
 	})
 
 	best := candidates[0]
-	upstreamModel := modelName
-	if mapped, ok := best.channel.ModelMapping[modelName]; ok && strings.TrimSpace(mapped) != "" {
-		upstreamModel = strings.TrimSpace(mapped)
-	}
 	key := best.key
 	return &Selection{
 		Channel:       best.channel,
 		ChannelKey:    &key,
 		Provider:      best.channel.BatchImageProvider(),
-		UpstreamModel: upstreamModel,
+		UpstreamModel: upstreamModelFor(best.channel, modelName),
 	}, nil
+}
+
+// batchImageChannelCandidate 报告这个渠道能不能承接这个模型的批处理，且是否在方案边界内。
+//
+// 【为什么单独抽出来】选渠（selectChannel）与 /models 列表（AvailableModels）必须用
+// 同一套判据：两处各写一份，迟早一个说能用一个说不行。方案边界也在这里判，
+// 所以「列表里看得到」必然意味着「提交时选得中」。
+func batchImageChannelCandidate(channel *model.Channel, modelName string, scope PlanScope) bool {
+	if channel == nil || !channel.Enabled || channel.BatchImage == nil {
+		return false
+	}
+	provider := channel.BatchImageProvider()
+	if !model.IsSupportedBatchImageProvider(provider) {
+		return false
+	}
+	if !channel.BatchImageSupportsModel(modelName) {
+		return false
+	}
+	// gemini_api 要求渠道本身的类型也是 Gemini：批处理走的是 Gemini 的原生协议，
+	// 挂在一个 OpenAI 兼容渠道上等于用错误的 baseURL/密钥去谈 Gemini 协议。
+	if provider == model.BatchImageProviderGeminiAPI &&
+		channel.Type != outbound.OutboundTypeGemini {
+		return false
+	}
+	// Vertex 只要求有 key（服务账号 JSON）和桶，与渠道 type 无关：
+	// 它访问的是 aiplatform，不是 generativelanguage。
+	return scope.AllowsChannel(channel)
+}
+
+// upstreamModelFor 把客户端模型名过一遍渠道映射（选渠与索引共用同一口径）。
+func upstreamModelFor(channel *model.Channel, modelName string) string {
+	if channel == nil {
+		return modelName
+	}
+	if mapped, ok := channel.ModelMapping[modelName]; ok && strings.TrimSpace(mapped) != "" {
+		return strings.TrimSpace(mapped)
+	}
+	return modelName
 }
 
 // channelBaseDelay 返回渠道里最低的 BaseURL 延迟（没有配置时返回 0）。

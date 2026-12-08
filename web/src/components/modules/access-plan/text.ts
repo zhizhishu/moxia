@@ -2,6 +2,8 @@ const ACCESS_PLAN_TEXT = {
     list: {
         title: '正在加载方案…',
         loadFailed: '加载失败',
+        retry: '重试',
+        unavailable: '方案列表暂不可用',
         empty: '还没有方案',
         selectOrCreate: '选一个方案，或新建一个',
     },
@@ -10,6 +12,7 @@ const ACCESS_PLAN_TEXT = {
         displayName: '名称',
         slug: '调用代号（如 vip，调用时用它选方案）',
         submit: '创建',
+        listUnavailable: '方案列表还没加载成功，暂不能新建',
     },
     status: {
         default: '默认',

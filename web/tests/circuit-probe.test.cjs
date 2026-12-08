@@ -180,6 +180,13 @@ const settingMocks = (probeStats, state) => {
         },
         '@/components/animate-ui/components/animate/tooltip': widgets('Tooltip TooltipContent TooltipProvider TooltipTrigger'),
         '@/components/common/Toast': { toast: { success: (m) => state.notes.push(['success', m]), error: (m) => state.notes.push(['error', m]) } },
+        '@/components/modules/navbar/nav-store': { useNavStore: (sel) => sel({ setActiveItem() {} }) },
+        '@/api/endpoints/request-audit': {
+            REQUEST_AUDIT_SETTING_KEY: 'request_audit_config',
+            parseRequestAuditConfig: () => ({ config: { enabled: false, mode: 'off', rules: [] }, error: null }),
+            requestAuditSaveIssue: () => null,
+            serializeRequestAuditConfig: (v) => JSON.stringify(v),
+        },
         'lucide-react': lucide,
     };
 };

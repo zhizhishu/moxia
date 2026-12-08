@@ -123,25 +123,27 @@ func TestImageTaskBillingTokenPricedWithoutUsageIsFlagged(t *testing.T) {
 	}
 }
 
-// 按张计费的模型：提交时预扣「单价 × 张数 × 倍率」，完成不结算、不再扣（即使上游回了 usage）。
-func TestImageTaskBillingPerImageKeepsPrechargeAndChargesOnce(t *testing.T) {
+// 按张计费：提交时按「单价 × 张数 × 倍率」预扣，完成时按**实际交付张数**结算差额
+// （sync 计费修复后：2 张里只回 1 张 = 退回半价），且只结算一次。
+func TestImageTaskBillingPerImageRefundsUndeliveredCountOnce(t *testing.T) {
 	ctx := setupImgLogTest(t, false)
 	up := &imgLogUpstream{status: http.StatusOK, body: imgBillUsageBody}
-	// 0.5/张 × 2 张 × 倍率 1 = 1.0，提交时已从 3.0 扣成 2.0。
+	// 0.5/张 × 2 张 × 倍率 1 = 1.0，提交时已从 3.0 扣成 2.0；上游只回了 1 张图。
 	task, user := newImgBillTask(t, ctx, up.server(t).URL, "imgtask_bill_perimage", 3.0, 1.0, "per_image", 2, imgBillSnapshot(t, 5, 40, 1))
 
 	runImageTaskPollOnce()
+	// 第二轮不允许再结算/退一次（终态已定 + 预留已归还）。
 	runImageTaskPollOnce()
 
-	if stored := reloadImageTask(t, ctx, task.TaskID); stored.Status != model.ImageTaskStatusCompleted || stored.Cost != 1.0 {
-		t.Fatalf("task = %s cost %v, want completed 1.0", stored.Status, stored.Cost)
+	if stored := reloadImageTask(t, ctx, task.TaskID); stored.Status != model.ImageTaskStatusCompleted || stored.Cost != 0.5 {
+		t.Fatalf("task = %s cost %v, want completed 0.5（只交付 1 张 = 半价）", stored.Status, stored.Cost)
 	}
-	if got := reloadImageTaskUser(t, user.ID).Balance; got != 2.0 {
-		t.Fatalf("balance = %v, want 2.0 (pre-charge only, nothing more)", got)
+	if got := reloadImageTaskUser(t, user.ID).Balance; got != 2.5 {
+		t.Fatalf("balance = %v, want 2.5（3.0 - 预扣 1.0 + 退回 0.5，只退一次）", got)
 	}
 	rows := imgLogRows(t, ctx)
-	if len(rows) != 1 || rows[0].Cost != 1.0 || rows[0].FinalOutputCost != 1.0 || rows[0].OutputTokens != 4000 {
-		t.Fatalf("log = %+v, want one row with cost 1.0 (tokens shown only)", rows)
+	if len(rows) != 1 || rows[0].Cost != 0.5 || rows[0].FinalOutputCost != 0.5 || rows[0].OutputTokens != 4000 {
+		t.Fatalf("log = %+v, want one row with cost 0.5（最终价而不是预扣）", rows)
 	}
 }
 

@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zhizhishu/moxia/internal/model"
 	"github.com/glebarez/sqlite"
+	"github.com/zhizhishu/moxia/internal/model"
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/driver/mysql"
 	"gorm.io/driver/postgres"
@@ -200,10 +200,10 @@ type targetIndex struct {
 }
 
 type importAccumulators struct {
-	total     model.StatsMetrics
-	daily     map[string]model.StatsMetrics
-	hourly    map[int]model.StatsMetrics
-	apiKey    map[int]model.StatsMetrics
+	total   model.StatsMetrics
+	daily   map[string]model.StatsMetrics
+	hourly  map[int]model.StatsMetrics
+	apiKey  map[int]model.StatsMetrics
 	today   string
 	logCost float64
 }
@@ -266,7 +266,7 @@ func Run(ctx context.Context, cfg Config) (*Summary, error) {
 		return nil, err
 	}
 
-	reportProgress(cfg, "scan_users", 8, "checking source users and quota settings")
+	reportProgress(cfg, "scan_users", 8, "正在检查源站用户与额度")
 	quotaPerUnit, quotaSource, err := resolveQuotaPerUnit(ctx, cfg.SourceDB, cfg.QuotaPerUnit)
 	if err != nil {
 		return nil, err
@@ -292,7 +292,7 @@ func Run(ctx context.Context, cfg Config) (*Summary, error) {
 		return nil, fmt.Errorf("count source users: %w", err)
 	}
 
-	reportProgress(cfg, "scan_logs", 24, "scanning New API usage logs for active users")
+	reportProgress(cfg, "scan_logs", 24, "正在扫描源站用量日志")
 	activeUsage, err := collectActiveUsage(ctx, cfg.SourceLogDB, cfg.BatchSize)
 	if err != nil {
 		return nil, err
@@ -340,19 +340,19 @@ func Run(ctx context.Context, cfg Config) (*Summary, error) {
 	}
 
 	if !cfg.Apply {
-		reportProgress(cfg, "dry_run", 82, "building dry-run report")
+		reportProgress(cfg, "dry_run", 82, "正在生成试运行报告")
 		for _, plan := range plans {
 			if plan.action == "create" {
 				summary.UsersCreated++
 			}
 		}
-		summary.Warnings = append(summary.Warnings, "dry-run only; target database was not modified")
+		summary.Warnings = append(summary.Warnings, "本次是试运行，没有改动数据库")
 		appendSummaryOnlyWarnings(summary, requestedLogs, requestedAPIKeys)
-		reportProgress(cfg, "complete", 100, "dry-run report completed")
+		reportProgress(cfg, "complete", 100, "试运行报告已生成")
 		return summary, nil
 	}
 
-	reportProgress(cfg, "import", 70, "importing users, balances, and usage summaries")
+	reportProgress(cfg, "import", 70, "正在导入用户、余额和用量汇总")
 	err = cfg.TargetDB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		sourceToTargetUser, err := createUsers(ctx, tx, plans, cfg, summary)
 		if err != nil {
@@ -387,18 +387,18 @@ func Run(ctx context.Context, cfg Config) (*Summary, error) {
 	}
 
 	appendSummaryOnlyWarnings(summary, requestedLogs, requestedAPIKeys)
-	reportProgress(cfg, "complete", 100, "migration completed")
+	reportProgress(cfg, "complete", 100, "迁移完成")
 	return summary, nil
 }
 
 func appendSummaryOnlyWarnings(summary *Summary, requestedLogs bool, requestedAPIKeys bool) {
-	summary.Warnings = append(summary.Warnings, "summary-only migration: imported users keep balance and usage summary notes; detailed New API logs are not copied into Moxia relay logs")
-	summary.Warnings = append(summary.Warnings, "summary-only migration: New API tokens/API keys are not imported; migrated users must create fresh Moxia API keys")
+	summary.Warnings = append(summary.Warnings, "只导入用户、余额和用量汇总；旧 Key 与日志明细不导入")
+	summary.Warnings = append(summary.Warnings, "迁移后的用户需要新建本站 API Key 才能调用")
 	if requestedLogs {
-		summary.Warnings = append(summary.Warnings, "include_logs was requested but ignored by the summary-only migration policy")
+		summary.Warnings = append(summary.Warnings, "日志明细不导入：只导汇总，include_logs 选项已忽略")
 	}
 	if requestedAPIKeys {
-		summary.Warnings = append(summary.Warnings, "include_api_keys was requested but ignored by the summary-only migration policy")
+		summary.Warnings = append(summary.Warnings, "旧 Key 不导入：只导汇总，include_api_keys 选项已忽略")
 	}
 }
 

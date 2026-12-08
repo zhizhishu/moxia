@@ -199,12 +199,12 @@ func TestImagesHandlerCustomOpenAIGrokPayloadIsSanitized(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected custom OpenAI Grok image request to succeed, got %d body %s", rec.Code, rec.Body.String())
 	}
-	for _, forbidden := range []string{"size", "quality", "style", "user"} {
+	for _, forbidden := range []string{"style", "user"} {
 		if _, ok := gotBody[forbidden]; ok {
 			t.Fatalf("expected Grok image payload to drop unsupported %q, got %#v", forbidden, gotBody)
 		}
 	}
-	if gotBody["model"] != "grok-imagine-image-pro" || gotBody["prompt"] != "draw grok image" || gotBody["response_format"] != "url" {
+	if gotBody["model"] != "grok-imagine-image-pro" || gotBody["prompt"] != "draw grok image" || gotBody["response_format"] != "url" || gotBody["size"] != "1024x1024" || gotBody["quality"] != "high" {
 		t.Fatalf("unexpected Grok image payload: %#v", gotBody)
 	}
 }

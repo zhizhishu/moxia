@@ -59,9 +59,10 @@ function CustomRangePanel({ today, initial, onApply }: { today: string; initial:
                     <input
                         type="date"
                         value={draft.from}
+                        min="2000-01-01"
                         max={today}
                         onChange={(e) => setDraft((d) => ({ ...d, from: e.target.value }))}
-                        className="h-9 w-full min-w-0 rounded-xl border border-input bg-muted/40 px-2 text-sm text-foreground"
+                        className="h-9 w-full min-w-0 rounded-xl border border-input bg-muted/40 px-2 text-sm text-foreground max-md:min-h-11"
                     />
                 </label>
                 <label className="min-w-0 space-y-1 text-xs text-muted-foreground">
@@ -69,9 +70,10 @@ function CustomRangePanel({ today, initial, onApply }: { today: string; initial:
                     <input
                         type="date"
                         value={draft.to}
+                        min="2000-01-01"
                         max={today}
                         onChange={(e) => setDraft((d) => ({ ...d, to: e.target.value }))}
-                        className="h-9 w-full min-w-0 rounded-xl border border-input bg-muted/40 px-2 text-sm text-foreground"
+                        className="h-9 w-full min-w-0 rounded-xl border border-input bg-muted/40 px-2 text-sm text-foreground max-md:min-h-11"
                     />
                 </label>
             </div>
@@ -83,10 +85,9 @@ function CustomRangePanel({ today, initial, onApply }: { today: string; initial:
                         <button
                             key={option.key}
                             type="button"
-                            data-compact="true"
                             onClick={() => setDraft(r)}
                             className={cn(
-                                'rounded-lg border px-2 py-1 text-xs transition-colors',
+                                'rounded-lg border px-2 py-1 text-xs transition-colors max-md:min-h-11',
                                 active ? 'border-primary/40 bg-primary/10 text-primary' : 'border-border bg-muted/40 text-muted-foreground hover:text-foreground',
                             )}
                         >
@@ -116,7 +117,7 @@ function CustomRangePanel({ today, initial, onApply }: { today: string; initial:
                     type="button"
                     disabled={!!problem}
                     onClick={() => onApply(draft)}
-                    className="rounded-xl bg-primary px-4 py-1.5 text-sm font-medium text-primary-foreground disabled:opacity-40"
+                    className="rounded-xl bg-primary px-4 py-1.5 text-sm font-medium text-primary-foreground disabled:opacity-40 max-md:min-h-11"
                 >
                     {t('apply')}
                 </button>
@@ -152,64 +153,78 @@ export function RangeBar({
     const [customOpen, setCustomOpen] = useState(false);
     const oneDay = isSingleDay(range);
 
+    const granularityOptions: { value: Granularity; label: string; disabled: boolean }[] = [
+        { value: 'hour', label: t('granularity.hour'), disabled: !oneDay },
+        { value: 'day', label: t('granularity.day'), disabled: false },
+    ];
+
     return (
-        <div className="flex min-w-0 items-center gap-2 rounded-3xl border border-border bg-card p-2 text-card-foreground shadow-sm md:p-3">
-            <Segmented
-                size="sm"
-                ariaLabel={tp('period')}
-                value={preset === 'custom' ? null : preset}
-                onChange={(value) => onPreset(value)}
-                className="min-w-0 flex-1 justify-start overflow-x-auto"
-                options={RANGE_PRESETS.map((p) => ({ value: p, label: t(`range.${p}`) }))}
-            />
-            <Popover open={customOpen} onOpenChange={setCustomOpen}>
-                <PopoverTrigger
-                    aria-label={t('range.custom')}
-                    data-compact="true"
-                    className={cn(
-                        'inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border px-2 text-sm font-medium transition-colors md:px-3',
-                        preset === 'custom' ? 'border-primary/40 bg-primary/10 text-primary' : 'border-transparent bg-muted text-muted-foreground hover:text-foreground',
-                    )}
+        <div className="flex min-w-0 flex-col gap-2 rounded-3xl border border-border bg-card p-2 text-card-foreground shadow-sm md:flex-row md:items-center md:p-3">
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+                <Segmented
+                    size="sm"
+                    ariaLabel={tp('period')}
+                    value={preset === 'custom' ? null : preset}
+                    onChange={(value) => onPreset(value)}
+                    className="min-w-0 flex-1 scroll-px-1 justify-start overflow-x-auto"
+                    options={RANGE_PRESETS.map((p) => ({ value: p, label: t(`range.${p}`) }))}
+                />
+                <Popover open={customOpen} onOpenChange={setCustomOpen}>
+                    <PopoverTrigger
+                        aria-label={t('range.custom')}
+                        className={cn(
+                            'inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border px-2 text-sm font-medium transition-colors max-md:min-h-11 max-md:min-w-11 md:px-3',
+                            preset === 'custom' ? 'border-primary/40 bg-primary/10 text-primary' : 'border-transparent bg-muted text-muted-foreground hover:text-foreground',
+                        )}
+                    >
+                        <CalendarDays className="size-4" />
+                        <span className="hidden md:inline">{preset === 'custom' ? `${range.from} ~ ${range.to}` : t('range.custom')}</span>
+                    </PopoverTrigger>
+                    <PopoverContent align="start" className="w-[min(20rem,calc(100vw-1rem))] rounded-2xl p-3">
+                        <CustomRangePanel
+                            key={`${range.from}-${range.to}-${customOpen}`}
+                            today={today}
+                            initial={range}
+                            onApply={(r) => {
+                                onCustom(r);
+                                setCustomOpen(false);
+                            }}
+                        />
+                    </PopoverContent>
+                </Popover>
+                {/* 刷新按钮移出粒度容器：手机上也能刷。 */}
+                <button
+                    type="button"
+                    onClick={onRefresh}
+                    aria-label={t('refresh')}
+                    title={t('refresh')}
+                    className="inline-flex size-9 shrink-0 items-center justify-center rounded-xl border border-border bg-muted/40 text-muted-foreground transition-colors hover:text-foreground max-md:size-11"
                 >
-                    <CalendarDays className="size-4" />
-                    <span className="hidden md:inline">{preset === 'custom' ? `${range.from} ~ ${range.to}` : t('range.custom')}</span>
-                </PopoverTrigger>
-                <PopoverContent align="start" className="w-[min(20rem,calc(100vw-1rem))] rounded-2xl p-3">
-                    <CustomRangePanel
-                        key={`${range.from}-${range.to}-${customOpen}`}
-                        today={today}
-                        initial={range}
-                        onApply={(r) => {
-                            onCustom(r);
-                            setCustomOpen(false);
-                        }}
-                    />
-                </PopoverContent>
-            </Popover>
-            <div className="ml-auto hidden shrink-0 items-center gap-2 md:flex">
+                    <RefreshCw className={cn('size-4', refreshing && 'animate-spin')} />
+                </button>
+            </div>
+            <div className="hidden shrink-0 items-center gap-2 md:flex">
                 <span className="text-xs text-muted-foreground">{t('granularity.label')}</span>
                 <Segmented
                     size="sm"
                     value={granularity}
                     onChange={onGranularity}
-                    options={[
-                        { value: 'hour', label: t('granularity.hour'), disabled: !oneDay },
-                        { value: 'day', label: t('granularity.day') },
-                    ]}
+                    options={granularityOptions}
                 />
                 {!oneDay ? <InfoTip>{t('granularity.hourOnlyOneDay')}</InfoTip> : null}
             </div>
-            {/* 刷新按钮移出粒度容器：手机上也能刷。 */}
-            <button
-                type="button"
-                data-compact="true"
-                onClick={onRefresh}
-                aria-label={t('refresh')}
-                title={t('refresh')}
-                className="inline-flex size-9 shrink-0 items-center justify-center rounded-xl border border-border bg-muted/40 text-muted-foreground transition-colors hover:text-foreground"
-            >
-                <RefreshCw className={cn('size-4', refreshing && 'animate-spin')} />
-            </button>
+            {/* 手机：粒度单独一行，按钮仍是 44px 热区；md+ 用上面那排。 */}
+            <div className="flex min-w-0 items-center gap-2 md:hidden">
+                <span className="shrink-0 text-xs text-muted-foreground">{t('granularity.label')}</span>
+                <Segmented
+                    size="sm"
+                    value={granularity}
+                    onChange={onGranularity}
+                    className="min-w-0 flex-1 justify-start overflow-x-auto"
+                    options={granularityOptions}
+                />
+                {!oneDay ? <InfoTip>{t('granularity.hourOnlyOneDay')}</InfoTip> : null}
+            </div>
         </div>
     );
 }

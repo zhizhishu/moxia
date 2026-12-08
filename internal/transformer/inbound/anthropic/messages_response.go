@@ -37,20 +37,8 @@ func (i *MessagesInbound) TransformResponse(ctx context.Context, response *model
 		if message != nil {
 			var contentBlocks []MessageContentBlock
 
-			// Handle reasoning content (thinking) first if present
-			if message.ReasoningContent != nil && *message.ReasoningContent != "" {
-				thinkingBlock := MessageContentBlock{
-					Type:     "thinking",
-					Thinking: message.ReasoningContent,
-				}
-				if message.ReasoningSignature != nil && *message.ReasoningSignature != "" {
-					thinkingBlock.Signature = message.ReasoningSignature
-				} else {
-					thinkingBlock.Signature = lo.ToPtr("ANTHROPIC_MAGIC_STRING_TRIGGER_REDACTED_THINKING_46C9A13E193C177646C7398A98432ECCCE4C1253D5E2D82641AC0E52CC2876CB")
-				}
-
-				contentBlocks = append(contentBlocks, thinkingBlock)
-			}
+			// Handle reasoning content (thinking) first if present.
+			contentBlocks = appendThinkingBlock(contentBlocks, message)
 
 			// Handle regular content
 			if message.Content.Content != nil && *message.Content.Content != "" {
@@ -146,6 +134,57 @@ func (i *MessagesInbound) TransformResponse(ctx context.Context, response *model
 	}
 
 	return json.Marshal(resp)
+}
+
+// anthropicRedactedThinkingMagicSignature is the sentinel Anthropic accepts on a
+// thinking block whose text is present but whose signature was lost. It is the
+// pre-existing fallback for unsigned thinking text; a foreign signature is never
+// replaced by it (see appendThinkingBlock).
+const anthropicRedactedThinkingMagicSignature = "ANTHROPIC_MAGIC_STRING_TRIGGER_REDACTED_THINKING_46C9A13E193C177646C7398A98432ECCCE4C1253D5E2D82641AC0E52CC2876CB"
+
+// appendThinkingBlock appends the thinking block represented by message.
+//
+// A redacted-marked signature is decoded back into redacted_thinking data so the
+// opaque payload survives the internal model round-trip; the marker itself is never
+// emitted as a Claude thinking.signature. A signature-only thinking block
+// (display:"omitted" returns thinking:"" plus a signature) is preserved with an
+// explicit empty thinking field. Gemini/OpenAI-tagged signatures are another
+// provider's ciphertext: they are stripped together with their reasoning text
+// instead of being disguised as Claude. A bare signature is Claude's own echo and
+// is preserved.
+func appendThinkingBlock(blocks []MessageContentBlock, message *model.Message) []MessageContentBlock {
+	if message == nil {
+		return blocks
+	}
+	if model.IsRedactedThinkingSignature(message.ReasoningSignature) {
+		data, _ := model.DecodeRedactedThinkingSignature(*message.ReasoningSignature)
+		if data != "" {
+			blocks = append(blocks, MessageContentBlock{Type: "redacted_thinking", Data: data})
+		}
+		return blocks
+	}
+	if model.HasProviderReasoningTag(message.ReasoningSignature) {
+		return blocks
+	}
+
+	hasText := message.ReasoningContent != nil && *message.ReasoningContent != ""
+	hasSignature := message.ReasoningSignature != nil && *message.ReasoningSignature != ""
+	if !hasText && !hasSignature {
+		return blocks
+	}
+
+	thinkingBlock := MessageContentBlock{Type: "thinking"}
+	if message.ReasoningContent != nil {
+		thinkingBlock.Thinking = message.ReasoningContent
+	} else {
+		thinkingBlock.Thinking = lo.ToPtr("")
+	}
+	if hasSignature {
+		thinkingBlock.Signature = message.ReasoningSignature
+	} else {
+		thinkingBlock.Signature = lo.ToPtr(anthropicRedactedThinkingMagicSignature)
+	}
+	return append(blocks, thinkingBlock)
 }
 
 func (i *MessagesInbound) finalizeMessageEvents(usage *model.Usage) ([][]byte, error) {

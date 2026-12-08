@@ -46,8 +46,16 @@ func parseJSONModelAndStreamBytes(body []byte) (payload map[string]any, modelNam
 		return nil, "", false, errors.New("empty body")
 	}
 
+	// UseNumber（P2-8）：seed 这类大整数一旦解成 float64 就丢精度，再 marshal 回去
+	// 已不是客户端发来的那个数。保留字面量，原样转发给上游。
 	var m map[string]any
-	if err := json.Unmarshal(body, &m); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.UseNumber()
+	if err := decoder.Decode(&m); err != nil {
+		return nil, "", false, errors.New("invalid json")
+	}
+	// 与 json.Unmarshal 同一严格度：尾随多余内容仍是非法 JSON。
+	if err := decoder.Decode(new(any)); !errors.Is(err, io.EOF) {
 		return nil, "", false, errors.New("invalid json")
 	}
 
@@ -69,7 +77,16 @@ func parseJSONModelAndStreamBytes(body []byte) (payload map[string]any, modelNam
 			stream = strings.EqualFold(strings.TrimSpace(vv), "true")
 		case float64:
 			stream = vv != 0
+		case json.Number:
+			if parsed, err := vv.Int64(); err == nil {
+				stream = parsed != 0
+			}
 		}
+	}
+
+	// 出站 n 上限（P2-6）：非法/超上限在这里就 400，不走到选路与计费。
+	if err := validateImagesJSONCount(m); err != nil {
+		return nil, "", false, err
 	}
 
 	return m, strings.TrimSpace(modelStr), stream, nil
@@ -85,6 +102,7 @@ func parseMultipartModelAndStream(bc *bodycache.BodyCache, boundary string) (mod
 	mr := multipart.NewReader(r, boundary)
 
 	stream = false
+	nValue := ""
 	for {
 		part, err := mr.NextPart()
 		if err != nil {
@@ -108,6 +126,9 @@ func parseMultipartModelAndStream(bc *bodycache.BodyCache, boundary string) (mod
 		case "stream":
 			b, _ := io.ReadAll(io.LimitReader(part, 16))
 			stream = strings.EqualFold(strings.TrimSpace(string(b)), "true")
+		case "n":
+			b, _ := io.ReadAll(io.LimitReader(part, 32))
+			nValue = strings.TrimSpace(string(b))
 		default:
 			_, _ = io.Copy(io.Discard, part)
 		}
@@ -116,6 +137,10 @@ func parseMultipartModelAndStream(bc *bodycache.BodyCache, boundary string) (mod
 
 	if strings.TrimSpace(modelName) == "" {
 		return "", false, errors.New("model is required")
+	}
+	// 出站 n 上限（P2-6）：edits/variations 走 multipart，n 也在这里校验。
+	if err := validateImagesMultipartCount(nValue); err != nil {
+		return "", false, err
 	}
 	return modelName, stream, nil
 }
@@ -281,8 +306,16 @@ func imagesAttempt(
 			return respUp.StatusCode, false, nil, upstreamCT, upErr
 		}
 		commit := &imagesStreamCommit{metrics: metrics}
+		// 交付计量（D-IMG-P1-5）：只数真的写到下游的**完整**完成帧（心跳注释、
+		// partial 预览帧、非法/截断帧都不算）。计数挂在 writer 上，收尾无论成败都换回原 writer。
+		delivery := newImagesSSEDeliveryRecorder(c.Writer)
+		c.Writer = delivery
+		defer func() { c.Writer = delivery.ResponseWriter }()
 		// 带上本次尝试实际用到的敏感原文：上游错误事件回下游前要按这两项做精确替换。
 		u, _, err := proxySSE(ctx, c, respUp, firstTokenTimeOutSec, commit, false, attemptSecretValues(channel, channelKey)...)
+		if metrics != nil {
+			metrics.SetDeliveredImages(delivery.DeliveredImages())
+		}
 		return respUp.StatusCode, commit.committed, u, upstreamCT, err
 	}
 
@@ -295,7 +328,14 @@ func imagesAttempt(
 		return respUp.StatusCode, false, nil, upstreamCT, upErr
 	}
 
+	// 交付计量（P2-6）：整段合法 JSON 里的 data[] 逐项举证（截断/非法/空/错误体都是 0 张）。
+	delivery := newImagesJSONDeliveryRecorder(c.Writer)
+	c.Writer = delivery
+	defer func() { c.Writer = delivery.ResponseWriter }()
 	u, w, err := proxyNonStream(c, respUp)
+	if metrics != nil {
+		metrics.SetDeliveredImages(delivery.DeliveredImages())
+	}
 	// 非流式没有心跳：响应体真的写出字节（w = c.Writer.Written()）就是提交。
 	return respUp.StatusCode, w, u, upstreamCT, err
 }

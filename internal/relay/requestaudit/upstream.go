@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -17,6 +18,11 @@ const AuditTimeout = 2 * time.Second
 // decisionsRequest / decisionsResponse 是 OpenAI Decisions API 的最小形状
 // （照 decisions-api-1128.md §1：POST /v1/decisions，字段 input+questions+model，
 // predicate 题型返回答案概率）。只取需要的字段，其余原样忽略。
+//
+// 官方题目形状是 {name, type, instructions}：发 id/text 且缺 instructions 的题会被
+// 上游拒（HTTP 400 unknown questions[].id）。题目用规则 ID 当 name、管理员自然语言
+// 当 instructions；回包按 answers[].name 认题，也接受 legacy answers[].id，两者都
+// 空且条数与题目数完全相等时才按题目顺序兜底。
 type decisionsRequest struct {
 	Model     string              `json:"model"`
 	Input     string              `json:"input"`
@@ -24,13 +30,14 @@ type decisionsRequest struct {
 }
 
 type decisionsQuestion struct {
-	ID   string `json:"id"`
-	Type string `json:"type"` // "predicate"
-	Text string `json:"text"`
+	Name         string `json:"name"`
+	Type         string `json:"type"` // "predicate"
+	Instructions string `json:"instructions"`
 }
 
 type decisionsResponse struct {
 	Answers []struct {
+		Name        string  `json:"name"`
 		ID          string  `json:"id"`
 		Probability float64 `json:"probability"`
 	} `json:"answers"`
@@ -67,7 +74,7 @@ func NewChannelDecisionsCaller(resolve ChannelResolver) DecisionsCaller {
 			Questions: make([]decisionsQuestion, len(questions)),
 		}
 		for i, q := range questions {
-			payload.Questions[i] = decisionsQuestion{ID: q.RuleID, Type: "predicate", Text: q.Query}
+			payload.Questions[i] = decisionsQuestion{Name: q.RuleID, Type: "predicate", Instructions: q.Query}
 		}
 		// 无默认兜底（用户 11-28 14:21）：模型为空 = 配置未选齐，直接报错按未审查处理，
 		// 绝不回落隐藏默认（原 gpt-6-luna 兜底已按用户拍板删除）。
@@ -121,8 +128,22 @@ func NewChannelDecisionsCaller(resolve ChannelResolver) DecisionsCaller {
 				return resp.StatusCode, fmt.Errorf("decisions response parse: %w", err)
 			}
 			out = make(map[string]float64, len(parsed.Answers))
-			for _, a := range parsed.Answers {
-				out[a.ID] = a.Probability
+			for i, a := range parsed.Answers {
+				// 认题优先 name（= 规则 ID），老上游只回 id 时退到 id。真实报文允许
+				// name:null；此时只有答案条数与题目数完全相等才按顺序对齐，条数不等
+				// 就宁可丢弃这条，绝不把概率记到别的规则头上。空白键一律跳过。
+				key := strings.TrimSpace(a.Name)
+				if key == "" {
+					key = strings.TrimSpace(a.ID)
+				}
+				if key == "" && len(parsed.Answers) == len(questions) && strings.TrimSpace(questions[i].RuleID) != "" {
+					// 非空白 RuleID 原样使用（不 TrimSpace）：调用方按 rule.ID 精确查表。
+					key = questions[i].RuleID
+				}
+				if key == "" {
+					continue
+				}
+				out[key] = a.Probability
 			}
 			return resp.StatusCode, nil
 		}

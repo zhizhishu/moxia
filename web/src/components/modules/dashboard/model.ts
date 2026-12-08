@@ -117,9 +117,14 @@ export function quickRanges(today: string): Record<'last14' | 'lastMonth' | 'las
 
 export type RangeProblem = 'format' | 'order' | 'future' | 'tooLong';
 
-/** 自定义段的校验，和后端 ParseStatsRange 同一套规则。 */
+/**
+ * 自定义段的校验，和后端 ParseStatsRange 同一套规则。
+ * 后端明确拒绝 <2000 的起始日期（internal/op/stats_breakdown_range.go:83–87），
+ * 前端提前拦住，避免发一个必定 400 的请求；沿用现有 format 文案，不新增 locale 键。
+ */
 export function validateRange(range: DateRange, today: string): RangeProblem | null {
     if (!isISODate(range.from) || !isISODate(range.to)) return 'format';
+    if (Number(range.from.slice(0, 4)) < 2000) return 'format';
     if (range.to < range.from) return 'order';
     if (range.to > today) return 'future';
     if (rangeDays(range) > MAX_RANGE_DAYS) return 'tooLong';

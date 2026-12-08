@@ -258,6 +258,28 @@ test('simplified Chinese renders the same admission semantics', () => {
     assert.doesNotMatch(body, /admissionNote|modelScopeAll|zeroMeansUnlimited/, 'no raw key leaked into the UI');
 });
 
+test('primary limits drawer keeps the admission example visible and folds only the long explanation (all locales)', () => {
+    for (const tag of Object.keys(messages)) {
+        const dict = messages[tag].userLimits;
+        const h = harness({ tag });
+        const tree = h.card();
+        const body = text(tree);
+        // 必要计费规则留在主视图；使用当前 locale 的实际文案，不钉死某一版英文。
+        assert.ok(body.includes(dict.admissionNote), `${tag}: admissionNote must stay visible`);
+        const details = find(tree, (node) => node.type === 'details')[0];
+        assert.ok(details, `${tag}: a details accordion exists`);
+        const folded = text(details);
+        assert.ok(folded.includes(dict.summary), `${tag}: long summary must be folded`);
+        assert.ok(folded.includes(dict.costNote), `${tag}: cost rule must be folded`);
+        assert.ok(folded.includes(dict.countNote), `${tag}: batch/count rule must be folded`);
+        assert.ok(!folded.includes(dict.admissionNote), `${tag}: admission example must stay in the primary view`);
+    }
+    // copy guard: the admissionNote key stays wired in source and inside the component.
+    const source = readFileSync(path.join(__dirname, '..', 'src', 'components', 'modules', 'user', 'components', 'user-limits.tsx'), 'utf8');
+    assert.match(source, /t\('admissionNote'\)/);
+    assert.match(source, /<details[\s\S]*?t\('summary'\)/);
+});
+
 test('all three locales carry every key the component renders', () => {
     const source = readFileSync(path.join(__dirname, '..', 'src', 'components', 'modules', 'user', 'components', 'user-limits.tsx'), 'utf8');
     const used = new Set([...source.matchAll(/\bt\('([A-Za-z_][A-Za-z0-9_]*)'/g)].map((match) => match[1]));

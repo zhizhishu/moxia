@@ -437,7 +437,7 @@ test('tasks: running card shows request ledger and blocks, queued ones say where
             useAuditJobs: () => ({ data: jobs }),
             useCancelAuditJob: () => ({ isPending: false, variables: undefined, mutate: (id) => cancelled.push(id) }),
         },
-        './Queue': { ModelAuditQueue: (props) => ({ type: 'Records', props: { hideActive: props.hideActive, children: null } }) },
+        './Queue': { ModelAuditQueue: (props) => ({ type: 'Records', props: { hideActive: props.hideActive, children: null } }), cancelFailureOptions: () => ({ onError: () => {} }) },
     });
     const tree = runtime.render(TasksView, {});
     const body = squash(tree);
@@ -514,6 +514,15 @@ test('test tab: multi-model submit keeps one job per probe set, shows totals and
     let tree = runtime.render(ModelAudit, {});
     let body = squash(tree);
     assert.match(body, /任务2 个在跑/, 'the tasks tab carries the running count');
+    // 顶部三段切换是手机主操作：必须是 44px 热区，不能再用 data-compact 缩回 22px。
+    const topTabs = findAll(tree, (n) => n.type === 'button' && n.props['aria-pressed'] !== undefined
+        && /^(检测|任务|鹈鹕测试)/.test(squash(n)));
+    assert.equal(topTabs.length, 3, 'test / tasks / pelican tabs are all rendered');
+    for (const tab of topTabs) {
+        assert.equal(tab.props['data-compact'], undefined, 'compact opt-out removed');
+        assert.match(tab.props.className, /min-h-11/);
+        assert.match(tab.props.className, /md:min-h-9/);
+    }
     assert.match(body, /鹈鹕测试/);
     assert.match(body, /今天检测额度还剩 163 \/ 200 次/);
     assert.match(body, /放到后台跑，关掉页面也继续/);

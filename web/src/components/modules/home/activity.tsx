@@ -1,11 +1,12 @@
 'use client';
 
-import { useStatsDaily, type StatsDailyFormatted } from '@/api/endpoints/stats';
+import type { StatsDailyFormatted } from '@/api/endpoints/stats';
 import { useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslations } from 'next-intl';
 import { Fragment } from 'react';
 import dayjs from 'dayjs';
+import { useHomeStatsDaily } from './use-home-stats';
 
 interface StatsDailyData {
     dateStr: string;
@@ -28,7 +29,7 @@ function getActivityLevel(value: number): number {
 }
 
 export function Activity() {
-    const { data: statsDailyFormatted } = useStatsDaily();
+    const { data: statsDailyFormatted } = useHomeStatsDaily();
     const t = useTranslations('home.activity');
 
     const [tooltip, setTooltip] = useState<{ day: StatsDailyData; x: number; y: number; visible: boolean } | null>(null);

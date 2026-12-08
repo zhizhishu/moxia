@@ -577,8 +577,7 @@ func (p *geminiProvider) httpClient(channel ChannelContext) *http.Client {
 
 // applyHeaders 统一加认证与自定义头。
 func (p *geminiProvider) applyHeaders(req *http.Request, channel ChannelContext) {
-	// 密钥走 header 不走 query 里的 ?key=：query 会进上游访问日志、
-	// 也会出现在我们自己的错误串里。
+	// 密钥走 header 不走 query 里的 ?key=：query 会进上游访问日志、也会出现在错误串里。
 	req.Header.Set("x-goog-api-key", channel.APIKey)
 	req.Header.Set("User-Agent", batchImageUserAgent)
 	for key, value := range channel.Headers {
@@ -588,9 +587,8 @@ func (p *geminiProvider) applyHeaders(req *http.Request, channel ChannelContext)
 
 // batchImageUserAgent 是出站 UA。
 //
-// 固定值，不带版本号变量：带变量会让同一份代码在不同构建下指纹抖动，
-// 而稳定的 UA 对排查"到底是不是我们发的"更有用（见 AGENTS.md Shape 铁律：
-// gemini 系只要求稳定一致，不模拟 CLI）。
+// 【不模仿任何 CLI 指纹】按 AGENTS.md 的 Shape 铁律：Gemini 系只要求一个**稳定一致**
+// 的 UA（固定值、不带版本号变量，免得同一份代码在不同构建下指纹抖动），不泄漏下游身份。
 const batchImageUserAgent = "moxia-batch-image/1.0"
 
 // joinGeminiURL 拼上游地址，复用本仓的 Gemini 路径归一化。
@@ -610,18 +608,20 @@ func joinGeminiURL(baseURL, path string) (string, error) {
 	return joined, nil
 }
 
-// validateDownloadHost 校验下载地址与我们信任的上游同源。
+// validateDownloadHost 校验下载地址与我们信任的上游同源且**没有明文链路**。
 //
-// 【这是安全边界，不是洁癖】下载请求会带上渠道密钥。上游若能让我们去下
-// 任意主机，等于把密钥送出去。放行的只有两种：同一个 host，或 googleapis.com
-// 后缀（Google 的文件下载确实会指到内容 CDN）。
+// 【这是安全边界，不是洁癖】下载请求会带上渠道密钥 x-goog-api-key：上游若能让我们
+// 去下任意主机，等于把密钥送出去。只放行 https 的同 host 或 googleapis.com 后缀
+// （Google 的文件下载会指到内容 CDN）；初始地址同样不许是 http。
 func validateDownloadHost(rawURL, baseURL string) error {
 	parsed, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil {
 		return fmt.Errorf("batch image: result url is not parseable: %w", err)
 	}
-	if parsed.Scheme != "https" && parsed.Scheme != "http" {
-		return fmt.Errorf("batch image: result url has unsupported scheme %q", parsed.Scheme)
+	// 初始地址也必须 https：只在重定向里禁降级会漏掉上游直接给的 http downloadUri，
+	// 而那一跳是会带密钥的。明文 http 一律拒绝，宁可本地报错也不把密钥发出去。
+	if parsed.Scheme != "https" {
+		return fmt.Errorf("batch image: result url must use https, got %q", parsed.Scheme)
 	}
 	host := strings.ToLower(parsed.Hostname())
 	if host == "" {

@@ -17,13 +17,14 @@ export function RedeemCodeDialog({ open, onOpenChange }: { open: boolean; onOpen
     const [code, setCode] = useState('');
     const redeem = useRedeemCode();
     const queryClient = useQueryClient();
+    const viewer = useAuthStore((state) => state.sessionId);
     const submit = () => {
         const value = code.trim();
         if (!value) return;
         redeem.mutate(value, {
             onSuccess: (user) => {
                 useAuthStore.setState({ user });
-                queryClient.setQueryData(['user', 'status'], user);
+                queryClient.setQueryData(['user', 'status', viewer], user);
                 setCode('');
                 toast.success(t('done'));
                 onOpenChange(false);

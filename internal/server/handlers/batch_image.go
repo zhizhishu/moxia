@@ -13,6 +13,7 @@ import (
 	"github.com/zhizhishu/moxia/internal/batchimage"
 	"github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/requestctx"
 	"github.com/zhizhishu/moxia/internal/server/middleware"
 	"github.com/zhizhishu/moxia/internal/server/resp"
 	"github.com/zhizhishu/moxia/internal/server/router"
@@ -62,16 +63,10 @@ func batchImageSettings(ctx context.Context) batchimage.Settings {
 	return batchimage.SettingsFromStore(ctx).Normalize()
 }
 
-// 批处理路由的注册顺序是**契约的一部分**。
-//
-// 【为什么顺序重要】gin 的路由树里同层级的字面量段与参数段会抢同一个位置：
-//   - `/batches/models` 必须排在 `/batches/:id` 之前，否则 "models" 会被当成批号，
-//     models 列表会变成"查一个叫 models 的批次"→ 永远 404；
-//   - `/batches/:id/items/:custom_id/content`、`/batches/:id/download`、
-//     `/batches/:id/cancel`、`/batches/:id/outputs` 都必须排在裸 `/batches/:id` 之前。
-//
-// 这个顺序由 batch_image_routes_test.go 用一个真 gin 引擎盯着——顺序错了那条测试
-// 会以"models 被当成批号"的形式失败，而不是等线上 404。
+// 批处理路由的注册顺序是**契约的一部分**：gin 里同层级的字面量段与参数段抢同一个位置，
+// `/batches/models` 与各子路径（`/items` 、`/download`、`/cancel`、`/outputs`）必须排在
+// 裸 `/batches/:id` 之前，否则 "models" 会被当成批号、永远 404。这个顺序由
+// batch_image_routes_test.go 用真 gin 引擎盯着：排错了那条测试会直接红，而不是等线上 404。
 func registerBatchImageRoutes() {
 	router.NewGroupRouter("/v1").
 		Use(middleware.APIKeyAuth()).
@@ -122,8 +117,7 @@ func registerBatchImageRoutes() {
 
 // batchImageOwner 取调用者身份。
 //
-// 两个归属一起取：只按 user_id 过滤会让同一用户的两个 key 互相看到对方的批次，
-// 而"我这个 key 提交了什么"是用户真实会问的问题。
+// 两个归属一起取：只按 user_id 过滤会让同一用户的两个 key 互相看到对方的批次。
 func batchImageOwner(c *gin.Context) (userID int, tokenID int, ok bool) {
 	userIDValue, exists := c.Get("user_id")
 	if !exists {
@@ -171,9 +165,20 @@ func writeBatchImageError(c *gin.Context, err error) {
 		resp.OpenAIError(c, http.StatusNotFound, "invalid_request_error", "BATCH_IMAGE_DISABLED",
 			"batch image endpoints are not enabled on this deployment")
 		return
+	case errors.Is(err, batchimage.ErrModelOutsidePlan):
+		// 档里没有这个模型的合法候选：与聊天入口同一口径回 model_not_found（不确认档的存在）。
+		resp.OpenAIError(c, http.StatusNotFound, "invalid_request_error", "model_not_found",
+			"the requested model is not available in this plan")
+		return
+	case errors.Is(err, batchimage.ErrPlanUnavailable):
+		// 方案语义下拿不到档（方案头不存在 / 档被停用 / 主档待配置）：与聊天入口同口径拒绝。
+		resp.OpenAIError(c, http.StatusForbidden, "invalid_request_error", "access_plan_unavailable",
+			"the access plan of this api key is not available")
+		return
 	case errors.Is(err, batchimage.ErrTooManyItems),
 		errors.Is(err, batchimage.ErrTooManyActiveJobs),
 		errors.Is(err, batchimage.ErrIdempotencyConflict),
+		errors.Is(err, batchimage.ErrUnsupportedOutputCount),
 		errors.Is(err, batchimage.ErrModelNotEnabled),
 		errors.Is(err, batchimage.ErrNoChannelAvailable),
 		errors.Is(err, batchimage.ErrProviderNotConfigured):
@@ -247,6 +252,35 @@ func isRecordNotFound(err error) bool {
 	return strings.Contains(strings.ToLower(err.Error()), "record not found")
 }
 
+// batchImagePlanContext 收集这次请求的方案事实，判定交给 batchimage.DecidePlanContext。
+// 提交与 /models 列表共用它：任何「拿不到档」都 fail closed（403），不因一次解析失败、
+// 主人被撤权或绑定悬空退回全站渠道。
+func batchImagePlanContext(c *gin.Context, apiKeyID int) (batchimage.PlanContext, error) {
+	ctx := c.Request.Context()
+	facts := batchimage.PlanFacts{Named: strings.TrimSpace(requestctx.PlanHeader(c)) != ""}
+	facts.Plan = heldRequestAccessPlan(c, apiKeyID)
+	if resolution, ok := middleware.AccessPlanResolutionOf(c); ok && resolution.APIKeyID == apiKeyID {
+		facts.Resolved = true
+		facts.PlanErr = resolution.Err
+		if resolution.Err == nil {
+			facts.Plan = resolution.Plan
+		}
+	}
+	bound, err := batchimage.KeyHasPlanBindings(ctx, apiKeyID)
+	if err != nil {
+		return batchimage.PlanContext{}, err
+	}
+	facts.KeyBound = bound
+	if bound && facts.Plan != nil {
+		held, err := op.AccessPlanExplicitlyHeldByKey(apiKeyID, facts.Plan.ID, ctx)
+		if err != nil {
+			return batchimage.PlanContext{}, err
+		}
+		facts.Held = held
+	}
+	return batchimage.DecidePlanContext(facts)
+}
+
 // 提交请求体。
 //
 // 形状刻意贴近 OpenAI 的 batch 接口（input_file / requests），但用内联 items：
@@ -288,12 +322,9 @@ func HandleBatchImageSubmit(c *gin.Context) {
 		return
 	}
 
-	// 请求体先设硬上限再绑定。
-	//
-	// 【为什么必须在上限之内绑定】ShouldBindJSON 会把整个 body 解成字符串，
-	// 之后我们再逐张 base64 解码参考图。没有上限时，一个有效 key 交一份
-	// 几百 MB 的 items，JSON 字符串 + 解码字节 + 构建出的 JSONL 会同时在内存里，
-	// 光靠 items 条数上限挡不住（条数少但单条巨大同样能打爆）。
+	// 请求体先设硬上限再绑定：ShouldBindJSON 会把整个 body 解成字符串，之后我们再逐张 base64
+	// 解码参考图。没有上限时，一个有效 key 交一份几百 MB 的 items 就能把内存打爆（条数少但
+	// 单条巨大同样能打爆，光靠 items 条数上限挡不住）。
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, batchImageMaxRequestBytes)
 	var request batchImageSubmitRequest
 	if err := c.ShouldBindJSON(&request); err != nil {
@@ -321,6 +352,13 @@ func HandleBatchImageSubmit(c *gin.Context) {
 	// 档内模型边界：Key 显式持有档时，档内没有这个模型就不建任务、不出站（404），
 	// 档内有模型但没有可用成员渠道就 503——与聊天入口同一口径，绝不拿档外渠道顶上。
 	if !enforceHeldPlanModel(c, tokenID, strings.TrimSpace(request.Model)) {
+		return
+	}
+	// 方案上下文：Key 有绑定 / 点名了方案 / 鉴权出口有解析结果时，选渠必须与档取交集；
+	// 拿不到档就 fail closed（403），绝不当成「无方案」放回全站候选。
+	planCtx, err := batchImagePlanContext(c, tokenID)
+	if err != nil {
+		writeBatchImageError(c, err)
 		return
 	}
 	if len(request.Items) == 0 {
@@ -356,7 +394,8 @@ func HandleBatchImageSubmit(c *gin.Context) {
 	job, err := batchImageService.Submit(c.Request.Context(), batchimage.SubmitInput{
 		OwnerUserID:      userID,
 		OwnerTokenID:     tokenID,
-		AccessPlan:       heldRequestAccessPlan(c, tokenID),
+		AccessPlan:       planCtx.Plan,
+		PlanRequired:     planCtx.Required,
 		Model:            strings.TrimSpace(request.Model),
 		Provider:         strings.TrimSpace(request.Provider),
 		Items:            items,
@@ -442,10 +481,11 @@ func HandleBatchImageList(c *gin.Context) {
 
 // HandleBatchImageModels 处理 GET /v1/images/batches/models。
 //
-// 返回的是**当前渠道声明承接的**模型，不是"所有已知模型"。
-// 列一堆实际跑不了的模型，用户选了才发现没有渠道，是自己给自己造坑。
+// 返回**当前渠道声明承接、且调用者档内合法**的模型：枚举与过滤都交给 batchimage，
+// 与选渠共用同一套判据（档外渠道承接的模型不许被公开成候选）。
 func HandleBatchImageModels(c *gin.Context) {
-	if _, _, ok := batchImageOwner(c); !ok {
+	_, tokenID, ok := batchImageOwner(c)
+	if !ok {
 		return
 	}
 	settings := batchImageSettings(c.Request.Context())
@@ -453,47 +493,22 @@ func HandleBatchImageModels(c *gin.Context) {
 		writeBatchImageError(c, batchimage.ErrDisabled)
 		return
 	}
-
-	channels, err := op.ChannelList(c.Request.Context())
+	// 与提交路径同一个方案上下文：档解析失败的受限 Key 在这里也 fail closed（403），
+	// 不拿一张全站模型列表冒充「档内可用」的模型清单。
+	planCtx, err := batchImagePlanContext(c, tokenID)
 	if err != nil {
 		writeBatchImageError(c, err)
 		return
 	}
-	seen := make(map[string]batchImageModelEntry)
-	for index := range channels {
-		channel := channels[index]
-		if !channel.Enabled || channel.BatchImage == nil {
-			continue
-		}
-		provider := channel.BatchImageProvider()
-		if !model.IsSupportedBatchImageProvider(provider) {
-			continue
-		}
-		for _, modelName := range channel.BatchImage.Models {
-			name := strings.TrimSpace(modelName)
-			if name == "" {
-				continue
-			}
-			entry := seen[name]
-			if entry.ID == "" {
-				entry.ID = name
-				entry.Object = "image.batch.model"
-			}
-			if !containsString(entry.Providers, provider) {
-				entry.Providers = append(entry.Providers, provider)
-			}
-			seen[name] = entry
-		}
-	}
 
-	names := make([]string, 0, len(seen))
-	for name := range seen {
-		names = append(names, name)
+	offers, err := batchimage.AvailableModels(c.Request.Context(), planCtx)
+	if err != nil {
+		writeBatchImageError(c, err)
+		return
 	}
-	sortStrings(names)
-	data := make([]batchImageModelEntry, 0, len(names))
-	for _, name := range names {
-		data = append(data, seen[name])
+	data := make([]batchImageModelEntry, 0, len(offers))
+	for _, offer := range offers {
+		data = append(data, batchImageModelEntry{ID: offer.Model, Object: "image.batch.model", Providers: offer.Providers})
 	}
 	c.JSON(http.StatusOK, gin.H{
 		"object": "list",
@@ -803,30 +818,10 @@ func sanitizeFilename(name string) string {
 	return out
 }
 
-// containsString 判断切片里有没有这个值。
-func containsString(values []string, target string) bool {
-	for _, value := range values {
-		if value == target {
-			return true
-		}
-	}
-	return false
-}
-
-// sortStrings 简单插入排序（避免为一个字符串列表引入 sort 的闭包）。
-func sortStrings(values []string) {
-	for i := 1; i < len(values); i++ {
-		for j := i; j > 0 && values[j] < values[j-1]; j-- {
-			values[j], values[j-1] = values[j-1], values[j]
-		}
-	}
-}
-
 // batchImageMaxRequestBytes 是提交流程的请求体硬上限。
 //
-// 取值理由：单条 prompt 上限 8000 字符、单批上限 1000 条，纯文本远小于此；
-// 参考图按 base64 算，128MB 够放十几张 4K 图。给一个**确定存在**的上限，
-// 比"没有上限、只限制条数"安全：后者挡不住"条数很少但每条巨大"的请求。
+// 取值理由：单条 prompt 上限 8000 字符、单批上限 1000 条，纯文本远小于此；参考图按 base64
+// 算，128MB 够放十几张 4K 图。给一个**确定存在**的上限，才挡得住"条数很少但每条巨大"的请求。
 const batchImageMaxRequestBytes int64 = 128 << 20
 
 // isBodyTooLarge 识别 http.MaxBytesReader 的超限错误。

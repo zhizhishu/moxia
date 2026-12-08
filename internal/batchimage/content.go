@@ -158,6 +158,10 @@ func OpenItemImage(ctx context.Context, resolve ContentResolver, job *model.Batc
 	defer reader.Close()
 
 	// 边读边找，找到就停。图片字节落在一个有界的单行里（见 maxResultLineBytes）。
+	//
+	// 单位契约：一条子项只交付**一张**图（见 batchImageOutputsPerItem）。上游偶尔会
+	// 一次回多张，这里只取第一张；多张的请求在受理时就被 ErrUnsupportedOutputCount 拒掉，
+	// 所以索引、结算与交付是同一个单位，不会出现"扣了三张的钱只给一张"。
 	var (
 		image    ResultImage
 		mimeType string
@@ -295,6 +299,7 @@ func StreamAllImages(ctx context.Context, resolve ContentResolver, job *model.Ba
 			return nil
 		}
 		emitted[item.CustomID] = true
+		// 同上：打包下载也只取每项第一张（单位契约见 batchImageOutputsPerItem）。
 		mimeType := result.Images[0].MimeType
 		if mimeType == "" {
 			mimeType = "image/png"

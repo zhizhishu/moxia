@@ -150,10 +150,15 @@ export function RedTeamLab() {
         setSelectedID('');
         setConfirmed(false);
     };
+    // 保存期间又改了草稿（打字或新建案例）就保留新草稿：响应回填不能吞掉后改的内容。
+    const adoptSavedConfig = (submitted: RedTeamConfig, next: RedTeamConfig) => setDraft((current) => (
+        current === null || JSON.stringify(current) === JSON.stringify(submitted) ? { ...next, cases: [...next.cases] } : current
+    ));
     const saveConfig = async () => {
+        const submitted = form;
         try {
-            const next = await save.mutateAsync(form);
-            setDraft({ ...next, cases: [...next.cases] });
+            const next = await save.mutateAsync(submitted);
+            adoptSavedConfig(submitted, next);
             toast.success('专用实验配置已保存');
         } catch (error) {
             toast.error((error as { message?: string }).message ?? '保存失败，请检查输入内容');
@@ -161,12 +166,17 @@ export function RedTeamLab() {
     };
     const toggleV2Enabled = async () => {
         if (dirty) { toast.error('旧版案例有未保存的修改，请先保存后切换实验总开关'); return; }
+        const submitted = { ...form, enabled: !form.enabled };
+        // 先把开关落进草稿：等待期间再打字时草稿也带着新开关，之后保存不会把开关写回去。
+        setDraft(submitted);
         try {
-            const updated = await save.mutateAsync({ ...form, enabled: !form.enabled });
-            setDraft({ ...updated, cases: [...updated.cases] });
+            const updated = await save.mutateAsync(submitted);
+            adoptSavedConfig(submitted, updated);
             setConfirmed(false);
             toast.success(updated.enabled ? '授权评估已启用' : '授权评估已关闭');
         } catch (error) {
+            // 失败只在草稿没再动过时回滚到提交前；后打的字保留，开关留待重试。
+            setDraft((current) => (current && JSON.stringify(current) === JSON.stringify(submitted) ? form : current));
             toast.error((error as { message?: string }).message ?? '开关保存失败');
         }
     };

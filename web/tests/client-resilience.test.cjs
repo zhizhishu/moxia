@@ -304,6 +304,142 @@ test('native startup guard reveals on failure/timeout and cleans up even after l
     }
 });
 
+test('api error helper localizes known backend errors and keeps unknown raw text', () => {
+    const { localizeKnownApiError, getApiErrorMessage } = load('src/api/error-message.ts');
+    const known = [
+        ['channel_ids is required', '渠道列表没有提交成功，请刷新重试'],
+        ['record not found', '目标记录已不存在，请刷新页面'],
+        ['invalid access plan member channels', '勾选的渠道里有已被删除的，请重新选择'],
+        ['API key not found', '找不到这把 Key，可能已被删除'],
+        ['request control unavailable: state changed or response already started', '无法执行控制操作：请求状态已变化或已开始返回内容，请刷新列表确认'],
+        ['intervention not found', '这条救援已处理或已结束，请刷新列表'],
+        ['import was committed but cache refresh failed', '数据已导入，但未能刷新缓存。请先重启服务并确认结果，不要直接重试'],
+        ['Invalid parameter', '请求参数格式有误，请检查填写内容'],
+        ['Invalid JSON format', '请求参数格式有误，请检查填写内容'],
+    ];
+    for (const [raw, message] of known) assert.equal(localizeKnownApiError(raw), message, raw);
+    assert.equal(localizeKnownApiError('unexpected upstream failure'), 'unexpected upstream failure');
+    assert.equal(localizeKnownApiError(''), '');
+    assert.equal(getApiErrorMessage(new Error('record not found'), 'fallback'), '目标记录已不存在，请刷新页面');
+    assert.equal(getApiErrorMessage({ message: 'API key not found' }, 'fallback'), '找不到这把 Key，可能已被删除');
+    assert.equal(getApiErrorMessage('Invalid JSON format', 'fallback'), '请求参数格式有误，请检查填写内容');
+    assert.equal(getApiErrorMessage(new Error(''), '兜底文案'), '兜底文案');
+    assert.equal(getApiErrorMessage(null, '兜底文案'), '兜底文案');
+    assert.equal(getApiErrorMessage({}, '兜底文案'), '兜底文案');
+});
+
+test('failed responses reject with an ApiRequestError instance carrying status and details', async () => {
+    const { apiClient, ApiRequestError } = load('src/api/client.ts');
+    const originalFetch = global.fetch;
+    global.fetch = async () => ({
+        ok: false,
+        status: 409,
+        statusText: 'Conflict',
+        headers: { get: () => 'application/json' },
+        json: async () => ({ message: 'request control unavailable', details: { request_id: 9 } }),
+        text: async () => '',
+    });
+    try {
+        await assert.rejects(apiClient.get('/protected'), (error) => {
+            assert.ok(error instanceof ApiRequestError, 'callers can use instanceof instead of duck typing');
+            assert.ok(error instanceof Error);
+            assert.equal(error.name, 'ApiRequestError');
+            assert.equal(error.code, 409);
+            assert.equal(error.message, 'request control unavailable');
+            assert.deepEqual(error.details, { request_id: 9 });
+            return true;
+        });
+    } finally {
+        global.fetch = originalFetch;
+    }
+});
+
+test('a late 401 from the previous identity never logs out the new login', async () => {
+    const { apiClient, ApiRequestError, setAuthStoreGetter } = load('src/api/client.ts');
+    let token = 'token-a';
+    let logouts = 0;
+    setAuthStoreGetter(() => ({ token, logout: () => { logouts += 1; } }));
+
+    const originalFetch = global.fetch;
+    const originalWindow = global.window;
+    let resolveFetch;
+    global.window = {};
+    global.fetch = () => new Promise((resolve) => { resolveFetch = resolve; });
+    try {
+        const pending = apiClient.get('/protected');
+        assert.equal(typeof resolveFetch, 'function', 'fetch starts immediately with the captured identity');
+        token = 'token-b';
+        resolveFetch({
+            ok: false,
+            status: 401,
+            statusText: 'Unauthorized',
+            headers: { get: () => 'application/json' },
+            json: async () => ({ message: 'Unauthorized' }),
+            text: async () => '',
+        });
+        await assert.rejects(pending, (error) => error instanceof ApiRequestError);
+        assert.equal(logouts, 0, 'the stale request must not log out the current identity');
+
+        global.fetch = async () => ({
+            ok: false,
+            status: 401,
+            statusText: 'Unauthorized',
+            headers: { get: () => 'application/json' },
+            json: async () => ({ message: 'Unauthorized' }),
+            text: async () => '',
+        });
+        await assert.rejects(apiClient.get('/protected'));
+        assert.equal(logouts, 1, 'a 401 for the current identity still logs out');
+    } finally {
+        global.fetch = originalFetch;
+        if (originalWindow === undefined) delete global.window;
+        else global.window = originalWindow;
+    }
+});
+
+test('same API key after logout+relogin: stale 401 is ignored, current-session 401 still logs out', async () => {
+    const {
+        apiClient, ApiRequestError, setAuthStoreGetter, setViewerScopeGetter,
+    } = load('src/api/client.ts');
+    let token = 'sk-same-key';
+    let viewer = 's_session_a';
+    let logouts = 0;
+    setAuthStoreGetter(() => ({ token, logout: () => { logouts += 1; } }));
+    setViewerScopeGetter(() => viewer);
+
+    const unauthorized = () => ({
+        ok: false,
+        status: 401,
+        statusText: 'Unauthorized',
+        headers: { get: () => 'application/json' },
+        json: async () => ({ message: 'Unauthorized' }),
+        text: async () => '',
+    });
+
+    const originalFetch = global.fetch;
+    const originalWindow = global.window;
+    let resolveFetch;
+    global.window = {};
+    global.fetch = () => new Promise((resolve) => { resolveFetch = resolve; });
+    try {
+        const pending = apiClient.get('/protected');
+        // 登出后用同一把 Key 重新登录：token 相同，sessionId 已经换了。
+        viewer = 's_session_b';
+        resolveFetch(unauthorized());
+        await assert.rejects(pending, (error) => error instanceof ApiRequestError);
+        assert.equal(logouts, 0, 'token equal but session changed: the stale 401 must not log out');
+
+        // 当前会话自己发出的请求收到 401：仍要正常登出。
+        global.fetch = async () => unauthorized();
+        await assert.rejects(apiClient.get('/protected'));
+        assert.equal(logouts, 1, 'current token+session 401 still logs out');
+    } finally {
+        global.fetch = originalFetch;
+        if (originalWindow === undefined) delete global.window;
+        else global.window = originalWindow;
+    }
+});
+
 test('crypto fallback and SSR media guard stay explicit without insecure random IDs', () => {
     const redteam = source('src/components/modules/prompt/RedTeamV2.tsx');
     assert.match(redteam, /typeof crypto !== ['"]undefined['"]/);

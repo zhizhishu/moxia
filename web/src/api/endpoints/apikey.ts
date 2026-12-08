@@ -66,6 +66,19 @@ export interface APIKeyStatsResponseFormatted {
 }
 
 /**
+ * 当前会话的 opaque 身份。只在拿到真实 sessionId 时才加进键尾：
+ * 旧测试/旧调用点没有会话身份时仍得到原来的键形状（前缀不变，宽失效照旧命中）。
+ */
+function useViewerScope(): string | null {
+    const sessionId = useAuthStore((state) => state.sessionId);
+    return typeof sessionId === 'string' && sessionId.length > 0 ? sessionId : null;
+}
+
+function viewerScopedKey<T>(key: readonly T[], viewerScope: string | null): readonly (T | string)[] {
+    return viewerScope ? [...key, viewerScope] : key;
+}
+
+/**
  * API Key 登录 Hook（仅校验 key 是否有效）
  */
 export function useAPIKeyLogin() {
@@ -78,8 +91,10 @@ export function useAPIKeyLogin() {
             await apiClient.get<null>('/api/v1/apikey/login');
             return apiKey;
         },
-        onError: (error) => {
-            logout();
+        onError: (error, apiKey) => {
+            // 只撤销这次尝试自己的身份：另一个更晚的登录已经接管时，旧失败不能把人踢下线。
+            const state = useAuthStore.getState();
+            if (state.isAPIKeyAuth && state.token === apiKey) logout();
             logger.error('API Key 登录失败:', error);
         },
     });
@@ -90,9 +105,11 @@ export function useAPIKeyLogin() {
  */
 export function useAPIKeyDashboardStats() {
     const { isAPIKeyAuth, isAuthenticated } = useAuthStore();
+    // 访客（API Key）面板同样按会话分域：换 Key / 登出后绝不能命中上一位访客的统计缓存。
+    const viewerScope = useViewerScope() ?? 'anonymous';
 
     return useQuery({
-        queryKey: ['apikey', 'dashboard', 'stats'],
+        queryKey: ['apikey', 'dashboard', 'stats', viewerScope],
         queryFn: () => apiClient.get<APIKeyStatsResponse>('/api/v1/apikey/stats'),
         select: (data): APIKeyStatsResponseFormatted => ({
             stats: formatStatsAPIKeyUsage(data.stats),
@@ -124,9 +141,9 @@ export type UpdateAPIKeyRequest = Pick<APIKey, 'id'> & CreateAPIKeyRequest;
  * - `userID`        → `?user_id=<id>`：按归属人取。
  * - `enabled: false`：先不拉（等角色/依赖就绪再开）。
  *
- * queryKey 兼容：不带 scope / userID 时仍然是 `['apikeys', 'list']`（老日志、风控、报表、
- * 既有预取和测试都按这个键读）；带范围时才是
- * `['apikeys', 'list', { scope, userID }]`，前缀不变，所以
+ * queryKey 兼容：不带 scope / userID 时前缀仍然是 `['apikeys', 'list']`（老日志、风控、
+ * 报表、既有预取都按这个前缀读）；带范围时是 `['apikeys', 'list', { scope, userID }]`，
+ * 当前会话存在时还会在键尾追加 opaque sessionId，前缀不变，所以
  * `invalidateQueries({ queryKey: ['apikeys', 'list'] })` 连同当前页的「我的」缓存一起刷到。
  *
  * @example
@@ -144,10 +161,15 @@ export function useAPIKeyList(options?: {
 }) {
     const scope = options?.scope;
     const userID = options?.userID;
-    // 只有真带了范围才换 key / 拼 query，没带就跟改造前一模一样。
-    const queryKey = scope !== undefined || userID !== undefined
-        ? ['apikeys', 'list', { scope: scope ?? null, userID: userID ?? null }]
-        : ['apikeys', 'list'];
+    const viewerScope = useViewerScope();
+    // 只有真带了范围才换 key / 拼 query，没带就跟改造前一模一样；
+    // viewer scope 只追加在键尾，['apikeys','list'] 前缀和所有宽失效都不变。
+    const queryKey = viewerScopedKey(
+        scope !== undefined || userID !== undefined
+            ? ['apikeys', 'list', { scope: scope ?? null, userID: userID ?? null }]
+            : ['apikeys', 'list'],
+        viewerScope,
+    );
     const query = [
         scope ? `scope=${scope}` : '',
         userID !== undefined ? `user_id=${userID}` : '',
@@ -164,10 +186,10 @@ export function useAPIKeyList(options?: {
 
 /**
  * 创建 API Key Hook
- * 
+ *
  * @example
  * const createAPIKey = useCreateAPIKey();
- * 
+ *
  * createAPIKey.mutate({
  *   name: 'My API Key',
  * });
@@ -191,10 +213,10 @@ export function useCreateAPIKey() {
 
 /**
  * 更新 API Key Hook
- * 
+ *
  * @example
  * const updateAPIKey = useUpdateAPIKey();
- * 
+ *
  * updateAPIKey.mutate({
  *   id: 1,
  *   name: 'Updated API Key',
@@ -220,10 +242,10 @@ export function useUpdateAPIKey() {
 
 /**
  * 删除 API Key Hook
- * 
+ *
  * @example
  * const deleteAPIKey = useDeleteAPIKey();
- * 
+ *
  * deleteAPIKey.mutate(1); // 删除 ID 为 1 的 API Key
  */
 export function useDeleteAPIKey() {
@@ -245,15 +267,16 @@ export function useDeleteAPIKey() {
 
 /**
  * 获取当前 API Key 的统计数据 Hook
- * 
+ *
  * 此接口使用 API Key 认证，通过 API Key 获取对应的统计数据
- * 
+ *
  * @example
  * const { data: stats, isLoading } = useAPIKeyStats();
  */
 export function useAPIKeyStats() {
+    const viewerScope = useViewerScope() ?? 'anonymous';
     return useQuery({
-        queryKey: ['apikey', 'stats'],
+        queryKey: ['apikey', 'stats', viewerScope],
         queryFn: async () => {
             return apiClient.get<StatsAPIKeyUsage>('/api/v1/apikey/stats');
         },
@@ -282,8 +305,9 @@ export function useBatchAPIKeys() {
 export type APIKeyUsage = UserUsage & { api_key_id?: number };
 
 export function useAPIKeyUsage(id: number | undefined, range: UserUsageRange) {
+    const viewerScope = useViewerScope();
     return useQuery({
-        queryKey: ['apikeys', 'usage', id, range],
+        queryKey: viewerScopedKey(['apikeys', 'usage', id, range], viewerScope),
         queryFn: () => apiClient.get<APIKeyUsage>(`/api/v1/apikey/usage?id=${id}&range=${range}`),
         enabled: !!id,
     });
@@ -294,8 +318,9 @@ export function useAPIKeyUsage(id: number | undefined, range: UserUsageRange) {
  * 普通用户只能看自己的（userID 会被后端忽略）；管理员给别人建 Key 时带上那个人的 id。
  */
 export function useAPIKeyModels(userID: number | undefined, options?: { enabled?: boolean }) {
+    const viewerScope = useViewerScope();
     return useQuery({
-        queryKey: ['apikeys', 'models', userID ?? 0],
+        queryKey: viewerScopedKey(['apikeys', 'models', userID ?? 0], viewerScope),
         queryFn: () => apiClient.get<string[] | null>(`/api/v1/apikey/models${userID ? `?user_id=${userID}` : ''}`),
         select: (data) => data ?? [],
         enabled: options?.enabled ?? true,

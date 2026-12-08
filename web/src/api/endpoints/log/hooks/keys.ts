@@ -1,3 +1,10 @@
+import { getViewerScope } from '../../../client';
+
+/**
+ * 每个日志缓存键的最后都带当前会话身份（随机 opaque，不是 token）。
+ * 默认参数让既有调用点（records.ts / model-facets.ts）不用改签名也自动分域；
+ * use-logs.ts 会显式传响应式的 sessionId，换会话后立即换键。
+ */
 export const logsInfiniteQueryKey = (
     pageSize: number,
     userID?: number,
@@ -12,8 +19,9 @@ export const logsInfiniteQueryKey = (
     retried?: boolean,
     hideModelTest?: boolean,
     search?: string,
-    upstreamModelMismatch?: boolean
-) => ['logs', 'infinite', pageSize, userID ?? 0, apiKeyID ?? 0, endpoint ?? '', provider ?? '', model ?? '', startTime ?? 0, endTime ?? 0, page ?? -1, severity ?? '', retried ? 1 : 0, hideModelTest ? 1 : 0, search ?? '', upstreamModelMismatch === undefined ? '' : upstreamModelMismatch ? 1 : 0] as const;
+    upstreamModelMismatch?: boolean,
+    viewerScope: string = getViewerScope()
+) => ['logs', 'infinite', pageSize, userID ?? 0, apiKeyID ?? 0, endpoint ?? '', provider ?? '', model ?? '', startTime ?? 0, endTime ?? 0, page ?? -1, severity ?? '', retried ? 1 : 0, hideModelTest ? 1 : 0, search ?? '', upstreamModelMismatch === undefined ? '' : upstreamModelMismatch ? 1 : 0, viewerScope] as const;
 
 /** queryKey 里「页码」所在的下标（顺序见 logsInfiniteQueryKey 的元素表）。 */
 export const LOGS_KEY_PAGE_INDEX = 10;
@@ -37,8 +45,9 @@ export const logCountQueryKey = (
     retried?: boolean,
     hideModelTest?: boolean,
     search?: string,
-    upstreamModelMismatch?: boolean
-) => ['logs', 'count', userID ?? 0, apiKeyID ?? 0, endpoint ?? '', provider ?? '', model ?? '', startTime ?? 0, endTime ?? 0, retried ? 1 : 0, hideModelTest ? 1 : 0, search ?? '', upstreamModelMismatch === undefined ? '' : upstreamModelMismatch ? 1 : 0] as const;
+    upstreamModelMismatch?: boolean,
+    viewerScope: string = getViewerScope()
+) => ['logs', 'count', userID ?? 0, apiKeyID ?? 0, endpoint ?? '', provider ?? '', model ?? '', startTime ?? 0, endTime ?? 0, retried ? 1 : 0, hideModelTest ? 1 : 0, search ?? '', upstreamModelMismatch === undefined ? '' : upstreamModelMismatch ? 1 : 0, viewerScope] as const;
 
 /**
  * 模型候选查询的「作用域」部分（除搜索词之外的全部条件）：
@@ -61,8 +70,9 @@ export const logModelFacetsScopeQueryKey = (
     hideModelTest?: boolean,
     search?: string,
     upstreamModelMismatch?: boolean,
-    limit?: number
-) => ['logs', 'model-facets', role, authUserID, userID ?? 0, apiKeyID ?? 0, endpoint ?? '', provider ?? '', startTime ?? 0, endTime ?? 0, severity ?? '', retried ? 1 : 0, hideModelTest ? 1 : 0, search ?? '', upstreamModelMismatch === undefined ? '' : upstreamModelMismatch ? 1 : 0, limit ?? 0] as const;
+    limit?: number,
+    viewerScope: string = getViewerScope()
+) => ['logs', 'model-facets', role, authUserID, userID ?? 0, apiKeyID ?? 0, endpoint ?? '', provider ?? '', startTime ?? 0, endTime ?? 0, severity ?? '', retried ? 1 : 0, hideModelTest ? 1 : 0, search ?? '', upstreamModelMismatch === undefined ? '' : upstreamModelMismatch ? 1 : 0, limit ?? 0, viewerScope] as const;
 
 /** 完整 key = 作用域 + 已防抖搜索词。 */
 export const logModelFacetsQueryKey = (scope: readonly unknown[], q: string) => [...scope, q] as const;

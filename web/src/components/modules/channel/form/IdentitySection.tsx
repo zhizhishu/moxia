@@ -1,4 +1,3 @@
-import { useEffect, useRef } from 'react';
 import { ChannelType } from '@/api/endpoints/channel';
 import { useFingerprintProfileList } from '@/api/endpoints/fingerprint-profile';
 import { Fingerprint } from 'lucide-react';
@@ -7,24 +6,19 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { isChatShapeChannel } from './helpers';
 import type { FormContext } from './types';
 
+/** 引用了已经不在列表里的身份档案时的提示：id 留着，界面说清它去哪了。 */
+const MISSING_PROFILE_TEXT = '原档案已删除（当前回落全局默认）';
+
 export function useIdentitySection({ formData, onFormDataChange, t, idPrefix }: FormContext) {
     const { data: fingerprintProfiles } = useFingerprintProfileList();
     const sortedFingerprintProfiles = [...(fingerprintProfiles ?? [])].sort((a, b) => a.id - b.id);
-    const fallbackProfileId = sortedFingerprintProfiles[0]?.id ?? 0;
     const currentProfileId = formData.cloak_profile_id ?? 0;
-    const resolvedProfileId = sortedFingerprintProfiles.some((p) => p.id === currentProfileId) ? currentProfileId : fallbackProfileId;
-    // Once per mount, after profiles load. Never overwrite a valid in-progress choice.
-    const appliedProfileFallback = useRef(false);
-    useEffect(() => {
-        if (appliedProfileFallback.current) return;
-        if (sortedFingerprintProfiles.length === 0) return;
-        appliedProfileFallback.current = true;
-        const stored = formData.cloak_profile_id ?? 0;
-        const valid = sortedFingerprintProfiles.some((p) => p.id === stored);
-        if (!valid && fallbackProfileId > 0) {
-            onFormDataChange({ ...formData, cloak_profile_id: fallbackProfileId });
-        }
-    }, [sortedFingerprintProfiles, fallbackProfileId, formData, onFormDataChange]);
+    const knownProfile = sortedFingerprintProfiles.find((p) => p.id === currentProfileId);
+    // 悬空引用：存了 id，但档案列表里没有它。表单值必须原样保留那个 id（保存时照旧回写），
+    // 只在界面上标注它已经没了；绝不把选择悄悄改成「第一个档案」——那是替用户改配置。
+    // 列表查成功了但确实是空的（一个档案都没有），同样算“已确认档案不存在”，不能只看 length>0。
+    const missingProfile = currentProfileId > 0 && !knownProfile;
+    const missingProfileConfirmed = missingProfile && fingerprintProfiles !== undefined;
     return (
         <>
             <div className="space-y-3 rounded-xl border border-border bg-background/50 p-4">
@@ -75,18 +69,29 @@ export function useIdentitySection({ formData, onFormDataChange, t, idPrefix }: 
                 <div className="space-y-1.5">
                     <label htmlFor={`${idPrefix}-cloak-profile`} className="text-xs font-medium text-muted-foreground">{t('cloakProfile')}</label>
                     <Select
-                        value={String(resolvedProfileId)}
+                        value={String(currentProfileId)}
                         onValueChange={(value) => onFormDataChange({ ...formData, cloak_profile_id: Number(value) })}
                     >
                         <SelectTrigger id={`${idPrefix}-cloak-profile`} className="rounded-xl w-full border border-border px-4 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                             <SelectValue />
                         </SelectTrigger>
                         <SelectContent className="rounded-xl">
+                            <SelectItem className="rounded-xl" value="0">{t('cloakProfileGlobal')}</SelectItem>
+                            {missingProfile && (
+                                <SelectItem className="rounded-xl" value={String(currentProfileId)}>
+                                    {missingProfileConfirmed ? `#${currentProfileId} · ${MISSING_PROFILE_TEXT}` : `#${currentProfileId}`}
+                                </SelectItem>
+                            )}
                             {sortedFingerprintProfiles.map((profile) => (
                                 <SelectItem key={profile.id} className="rounded-xl" value={String(profile.id)}>{profile.name}</SelectItem>
                             ))}
                         </SelectContent>
                     </Select>
+                    {missingProfileConfirmed && (
+                        <p role="status" className="text-xs leading-relaxed text-amber-600 dark:text-amber-400">
+                            {`#${currentProfileId} · ${MISSING_PROFILE_TEXT}`}
+                        </p>
+                    )}
                 </div>
             </div>
         </>

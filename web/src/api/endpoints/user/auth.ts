@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '../../client';
 import { logger } from '@/lib/logger';
@@ -137,9 +137,15 @@ export function useCheckInStatus(options?: { enabled?: boolean }) {
 
 export function useCheckIn() {
     const queryClient = useQueryClient();
+    // 记下发起签到的会话：登出/换号后才落地的旧响应不允许把新用户资料写回 store。
+    const sessionAtStart = useRef<string | null>(null);
     return useMutation({
         mutationFn: () => apiClient.post<UserCheckInResponse>('/api/v1/user/check-in', {}),
+        onMutate: () => {
+            sessionAtStart.current = useAuthStore.getState().sessionId;
+        },
         onSuccess: (data) => {
+            if (sessionAtStart.current !== useAuthStore.getState().sessionId) return;
             useAuthStore.setState({ user: data.user });
             queryClient.invalidateQueries({ queryKey: ['user', 'check-in', 'status'] });
         },

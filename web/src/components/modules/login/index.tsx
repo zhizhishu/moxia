@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input"
 import { useLogin, useRegister, useRegistrationOptions, useSendVerificationCode } from "@/api/endpoints/user"
 import { useAPIKeyLogin } from "@/api/endpoints/apikey"
 import { toast } from "@/components/common/Toast"
+import { getApiErrorMessage } from "@/api/error-message"
 import Logo from "@/components/modules/logo"
 import { KeyRound, User, UserPlus } from "lucide-react"
 import {
@@ -70,8 +71,7 @@ export function LoginForm({ onLoginSuccess }: { onLoginSuccess?: () => void }) {
         })
       }, 1000)
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : t('email.sendFailed')
-      toast.error(message)
+      toast.error(getApiErrorMessage(err, t('email.sendFailed')))
     }
   }
 
@@ -101,8 +101,7 @@ export function LoginForm({ onLoginSuccess }: { onLoginSuccess?: () => void }) {
 
       onLoginSuccess?.()
     } catch (err: unknown) {
-      const errorMessage = err instanceof Error ? err.message : t('error.generic')
-      setError(errorMessage)
+      setError(getApiErrorMessage(err, t('error.generic')))
     }
   }
 
@@ -135,7 +134,7 @@ export function LoginForm({ onLoginSuccess }: { onLoginSuccess?: () => void }) {
                 <TabsTrigger
                   value="user"
                   data-compact="true"
-                  className="w-full min-w-0 h-9 flex items-center justify-center gap-1.5 whitespace-nowrap px-1 sm:gap-2 sm:px-4 rounded-xl text-sm font-medium transition-colors max-sm:min-h-0 max-sm:min-w-0 data-[state=active]:text-foreground data-[state=inactive]:text-muted-foreground data-[state=inactive]:hover:text-foreground"
+                  className="w-full min-w-0 min-h-11 sm:min-h-9 flex items-center justify-center gap-1.5 whitespace-nowrap px-1 sm:gap-2 sm:px-4 rounded-xl text-sm font-medium transition-colors data-[state=active]:text-foreground data-[state=inactive]:text-muted-foreground data-[state=inactive]:hover:text-foreground"
                 >
                   <User className="w-4 h-4" />
                   {t('mode.user')}
@@ -145,7 +144,7 @@ export function LoginForm({ onLoginSuccess }: { onLoginSuccess?: () => void }) {
                 <TabsTrigger
                   value="register"
                   data-compact="true"
-                  className="w-full min-w-0 h-9 flex items-center justify-center gap-1.5 whitespace-nowrap px-1 sm:gap-2 sm:px-4 rounded-xl text-sm font-medium transition-colors max-sm:min-h-0 max-sm:min-w-0 data-[state=active]:text-foreground data-[state=inactive]:text-muted-foreground data-[state=inactive]:hover:text-foreground"
+                  className="w-full min-w-0 min-h-11 sm:min-h-9 flex items-center justify-center gap-1.5 whitespace-nowrap px-1 sm:gap-2 sm:px-4 rounded-xl text-sm font-medium transition-colors data-[state=active]:text-foreground data-[state=inactive]:text-muted-foreground data-[state=inactive]:hover:text-foreground"
                 >
                   <UserPlus className="w-4 h-4" />
                   {t('mode.register')}
@@ -155,7 +154,7 @@ export function LoginForm({ onLoginSuccess }: { onLoginSuccess?: () => void }) {
                 <TabsTrigger
                   value="apikey"
                   data-compact="true"
-                  className="w-full min-w-0 h-9 flex items-center justify-center gap-1.5 whitespace-nowrap px-1 sm:gap-2 sm:px-4 rounded-xl text-sm font-medium transition-colors max-sm:min-h-0 max-sm:min-w-0 data-[state=active]:text-foreground data-[state=inactive]:text-muted-foreground data-[state=inactive]:hover:text-foreground"
+                  className="w-full min-w-0 min-h-11 sm:min-h-9 flex items-center justify-center gap-1.5 whitespace-nowrap px-1 sm:gap-2 sm:px-4 rounded-xl text-sm font-medium transition-colors data-[state=active]:text-foreground data-[state=inactive]:text-muted-foreground data-[state=inactive]:hover:text-foreground"
                 >
                   <KeyRound className="w-4 h-4" />
                   {t('mode.apikey')}

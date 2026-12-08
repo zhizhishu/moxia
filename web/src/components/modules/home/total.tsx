@@ -15,13 +15,13 @@ import {
     Percent
 } from 'lucide-react';
 import { useTranslations } from 'next-intl';
-import { useStatsTotal } from '@/api/endpoints/stats';
 import { AnimatedNumber } from '@/components/common/AnimatedNumber';
 import { EASING } from '@/lib/animations/fluid-transitions';
+import { useHomeStatsTotal } from './use-home-stats';
 
 
 export function Total() {
-    const { data: statsTotalFormatted } = useStatsTotal();
+    const { data: statsTotalFormatted } = useHomeStatsTotal();
     const t = useTranslations('home.total');
 
     const cards = [

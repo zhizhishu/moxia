@@ -1,5 +1,7 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
+const { readFileSync } = require('node:fs');
+const path = require('node:path');
 const { load } = require('./load-typescript.cjs');
 
 // Exercise the actual hook with controlled query/mutation state. Rendering and
@@ -122,4 +124,13 @@ test('empty and unknown are not writable UI modes', () => {
     h.render().update('');
     h.render().update('unknown');
     assert.equal(h.state.writes.length, 0);
+});
+
+test('app shell default route: role-forbidden items fall back to home for prefetch and render', () => {
+    const app = readFileSync(path.join(__dirname, '..', 'src/components/app.tsx'), 'utf8');
+    // 角色纠正不合法 activeItem：回到默认主页，不把越权路由当作预取/渲染目标。
+    assert.match(app, /if \(!\(allowed as readonly string\[\]\)\.includes\(activeItem\)\) \{\s*setActiveItem\('home'\);\s*\}/);
+    assert.match(app, /const safeActiveItem = \(allowed as readonly string\[\]\)\.includes\(activeItem\) \? activeItem : 'home';/);
+    assert.match(app, /const activeRoute = isAuthenticated/);
+    assert.match(app, /includes\(activeItem\) \? activeItem : 'home'\)\s*: 'home';/);
 });

@@ -509,25 +509,6 @@ func geminiToolCallID(name string, contentIndex, partIndex int) string {
 	return fmt.Sprintf("call_%s_%d_%d", name, contentIndex, partIndex)
 }
 
-func convertGeminiInlineData(blob *model.GeminiBlob) model.MessageContentPart {
-	dataURL := fmt.Sprintf("data:%s;base64,%s", blob.MimeType, blob.Data)
-	if strings.HasPrefix(blob.MimeType, "audio/") {
-		return model.MessageContentPart{
-			Type: "input_audio",
-			Audio: &model.Audio{
-				Format: strings.TrimPrefix(blob.MimeType, "audio/"),
-				Data:   blob.Data,
-			},
-		}
-	}
-	return model.MessageContentPart{
-		Type: "image_url",
-		ImageURL: &model.ImageURL{
-			URL: dataURL,
-		},
-	}
-}
-
 func applyGeminiGenerationConfig(req *model.InternalLLMRequest, cfg *model.GeminiGenerationConfig) {
 	if cfg == nil {
 		return

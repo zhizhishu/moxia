@@ -39,7 +39,7 @@ import (
 func TestBuildJSONLUsesKeyNotLineOrder(t *testing.T) {
 	jsonl, err := BuildJSONL(BuildRequest{
 		Items: []SubmitItem{
-			{CustomID: "a", Prompt: "画一只猫", OutputCount: 2},
+			{CustomID: "a", Prompt: "画一只猫", OutputCount: 1},
 			{CustomID: "b", Prompt: "画一条狗"},
 		},
 		AspectRatio: "1:1",
@@ -78,8 +78,9 @@ func TestBuildJSONLUsesKeyNotLineOrder(t *testing.T) {
 	if len(config.ResponseModalities) != 2 || config.ResponseModalities[1] != "IMAGE" {
 		t.Errorf("responseModalities = %v, want [TEXT IMAGE]", config.ResponseModalities)
 	}
-	if config.CandidateCount != 2 {
-		t.Errorf("candidateCount = %d, want 2", config.CandidateCount)
+	// 单位契约：一条子项固定只要 1 张，**总是**显式发出 candidateCount（见 batchImageOutputsPerItem）。
+	if config.CandidateCount != 1 {
+		t.Errorf("candidateCount = %d, want 1 (one image per item is the unit contract)", config.CandidateCount)
 	}
 	if config.ImageConfig == nil || config.ImageConfig.AspectRatio != "1:1" || config.ImageConfig.ImageSize != "2K" {
 		t.Errorf("imageConfig = %+v, want aspectRatio 1:1 and imageSize 2K", config.ImageConfig)
@@ -1159,7 +1160,7 @@ func TestLoadItemsRebuildsSubmittableJSONL(t *testing.T) {
 		Items: []SubmitItem{{
 			CustomID:    "first",
 			Prompt:      "a red bicycle leaning on a wall",
-			OutputCount: 2,
+			OutputCount: 1,
 			ReferenceImages: []ReferenceImage{{
 				MimeType: "image/png",
 				Data:     referenceBytes,
@@ -1182,8 +1183,8 @@ func TestLoadItemsRebuildsSubmittableJSONL(t *testing.T) {
 	if items[0].Prompt != "a red bicycle leaning on a wall" {
 		t.Fatalf("prompt was not persisted: got %q", items[0].Prompt)
 	}
-	if items[0].OutputCount != 2 {
-		t.Errorf("output count = %d, want 2", items[0].OutputCount)
+	if items[0].OutputCount != 1 {
+		t.Errorf("output count = %d, want 1 (one image per item is the unit contract)", items[0].OutputCount)
 	}
 	if len(items[0].ReferenceImages) != 1 || string(items[0].ReferenceImages[0].Data) != string(referenceBytes) {
 		t.Fatalf("reference images were not persisted: got %d", len(items[0].ReferenceImages))

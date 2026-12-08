@@ -55,6 +55,8 @@ test('复制渠道：克隆载荷不带 access_plan_ids（复制不等于复制�
     const { useCopyChannel } = load('src/api/endpoints/channel/hooks/mutations.ts', {
         '@tanstack/react-query': { useMutation: (options) => options, useQueryClient: () => client },
         '../client': { apiClient: { post: async (url, body) => { posted.push({ url, body }); return { id: 2 }; } } },
+        '@/api/error-message': { getApiErrorMessage: (e, fallback) => (e && typeof e === 'object' && 'message' in e ? String(e.message) : (fallback ?? 'error')) },
+        '@/components/common/Toast': { toast: { success() {}, error() {} } },
         '@/lib/logger': { logger: { log() {}, error() {} } },
         '@/lib/channel-capabilities': load('src/lib/channel-capabilities.ts'),
         './types': apiTypes,

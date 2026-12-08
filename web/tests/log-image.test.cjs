@@ -8,6 +8,7 @@ const { load } = require('./load-typescript.cjs');
 // 一旦对不上，详情页就只剩一串看不懂的方括号，而且不会报任何错。
 
 const HASH = 'a'.repeat(32) + '0123456789abcdef0123456789abcdef';
+const HASH2 = 'b'.repeat(32) + 'fedcba9876543210fedcba9876543210';
 
 function loadParser() {
     return load('src/components/modules/log/log-image.ts');
@@ -76,6 +77,59 @@ test('纯文本视图：把占位符切出来，其余文字原样', () => {
     assert.deepEqual(splitSavedImagePlaceholders(cut), [{ type: 'text', text: cut }]);
     assert.equal(containsSavedImagePlaceholder(cut), false);
     assert.deepEqual(splitSavedImagePlaceholders(''), []);
+});
+
+test('先 contains 再 split：第一张已保存图片不会被全局正则的 lastIndex 吃掉', () => {
+    const { containsSavedImagePlaceholder, splitSavedImagePlaceholders } = loadParser();
+    const first = `[image: image/png, 1KB, id=${HASH}]`;
+    const second = `[image: image/jpeg, 2KB, id=${HASH2}]`;
+    // 第一张就在纯文本开头：旧实现里 contains 把 lastIndex 推到它末尾，split 从那里开始，直接漏掉。
+    const text = `${first}中间文字${second}结尾`;
+    for (let i = 0; i < 3; i += 1) assert.equal(containsSavedImagePlaceholder(text), true);
+    const segs = splitSavedImagePlaceholders(text);
+    assert.equal(segs[0].type, 'image', '第一张占位符必须变成图片段');
+    assert.equal(segs[0].placeholder.raw, first);
+    assert.equal(segs[0].placeholder.hash, HASH);
+    assert.equal(segs[1].type, 'text');
+    assert.equal(segs[1].text, '中间文字');
+    assert.equal(segs[2].type, 'image');
+    assert.equal(segs[2].placeholder.raw, second);
+    assert.equal(segs[3].type, 'text');
+    assert.equal(segs[3].text, '结尾');
+    // 交错再调一轮：contains 不污染下一次 split，split 也不污染下一次 split。
+    assert.equal(containsSavedImagePlaceholder(text), true);
+    assert.deepEqual(splitSavedImagePlaceholders(text), segs);
+});
+
+test('containsSavedImagePlaceholder 反复调用结果稳定，真假交替也不串状态', () => {
+    const { containsSavedImagePlaceholder } = loadParser();
+    const text = `前 [image: image/gif, 7KB, id=${HASH}] 后`;
+    for (let i = 0; i < 5; i += 1) assert.equal(containsSavedImagePlaceholder(text), true);
+    for (let i = 0; i < 5; i += 1) assert.equal(containsSavedImagePlaceholder('纯文本，没有图片'), false);
+    assert.equal(containsSavedImagePlaceholder(text), true);
+    assert.equal(containsSavedImagePlaceholder(`[image: image/png, 1KB, id=${HASH.slice(0, 63)}]`), false);
+    assert.equal(containsSavedImagePlaceholder(text), true);
+});
+
+test('后端 save queue full or disk pressure 归一为 save queue full，前端映射 omitQueueFull', () => {
+    const { parseLogMediaPlaceholder, omitReasonKey } = loadParser();
+    const raw = '[image omitted: image/png, 12MB, save queue full or disk pressure]';
+    const parsed = parseLogMediaPlaceholder(raw);
+    assert.deepEqual(parsed, {
+        kind: 'omitted',
+        media: 'image',
+        mime: 'image/png',
+        size: '12MB',
+        reason: 'save queue full',
+        raw,
+    });
+    assert.equal(omitReasonKey(parsed.reason), 'omitQueueFull');
+    const { LogMediaOmittedBadge } = loadRender();
+    assert.match(JSON.stringify(LogMediaOmittedBadge({ placeholder: parsed })), /t:omitQueueFull/);
+    // 旧短原因仍然认，映射不变；多一个字、少一个字都不许冒充。
+    assert.equal(parseLogMediaPlaceholder('[image omitted: image/png, 12MB, save queue full]').reason, 'save queue full');
+    assert.equal(parseLogMediaPlaceholder('[image omitted: image/png, 12MB, save queue full or disk pressure!]'), null);
+    assert.equal(parseLogMediaPlaceholder('[image omitted: image/png, 12MB, disk pressure]'), null);
 });
 
 test('原因 → 文案 key，以及下载文件名', () => {

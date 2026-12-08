@@ -37,8 +37,7 @@ import {
     promptRuleValuesEqual,
 } from './rule-model';
 
-// 管理员按规则管理文字、方案/渠道/模型与插入位置；普通用户只看说明，命中与合并以后端为准。
-// 排版：壳标题、白卡、tabs/搜索/新建、通栏规则表；行点击弹窗编辑，快速模板收进新建弹窗。
+// 管理员按规则管文字、范围与插入位置，普通用户只看说明；版式是壳标题 + 白卡 + tabs/搜索/新建 + 通栏规则表。
 
 function apiErrorMessage(error: unknown): string | undefined {
     return (error as ApiError | undefined)?.message;
@@ -55,7 +54,6 @@ function LayerCard({
     title: string;
     description: string;
     enabled: boolean;
-    /** 网格占位（4/8/12 栅格）：由调用点给出 col-span-*，子项一律 min-w-0。 */
     className?: string;
 }) {
     return (
@@ -103,7 +101,6 @@ function UserPromptView() {
                 </div>
             </section>
 
-            {/* 4/8/12 栅格：手机 4 列（每卡 span-4 单列）/ md 8 列 2 列 / lg 12 列 3 列，子项均 min-w-0。 */}
             <div className="grid grid-cols-4 gap-4 md:grid-cols-8 lg:grid-cols-12">
                 <LayerCard
                     className="col-span-4 md:col-span-4 lg:col-span-4"
@@ -136,7 +133,6 @@ const BOTTOM_PAD = 'pb-[calc(var(--mobile-nav-height)+1rem)] md:pb-4';
 
 type WorkspaceTab = 'rules' | 'preview' | 'redteam';
 
-/** 预览 / 破甲实验面板顶上的一条：说清现在在哪，并能一键回规则表。 */
 function PanelBar({ title, hint, onBack }: { title: string; hint: string; onBack: () => void }) {
     return (
         <div className="flex flex-wrap items-center gap-2 px-1">
@@ -257,7 +253,7 @@ function AdminRulesView({
     drafts: PromptRuleDraftMap;
     setDrafts: Dispatch<SetStateAction<PromptRuleDraftMap>>;
     selectedKey: string | null;
-    setSelectedKey: (key: string | null) => void;
+    setSelectedKey: Dispatch<SetStateAction<string | null>>;
     onPreview: () => void;
     onRedteam: () => void;
 }) {
@@ -302,7 +298,6 @@ function AdminRulesView({
     const startNew = () => {
         if (selectedKey === NEW_RULE_KEY) return;
         setDrafts((map) => map[NEW_RULE_KEY] ? map : { ...map, [NEW_RULE_KEY]: { value: blankPromptRuleDraft(), baseline: blankPromptRuleDraft() } });
-        // 同样走 select 的脏草稿提醒，别让「新建」成了免提示的旁路。
         select(NEW_RULE_KEY);
     };
 
@@ -319,8 +314,14 @@ function AdminRulesView({
                 toast.success(`「${payload.name}」已保存`);
             } else {
                 const created = await create.mutateAsync(payload);
-                setDrafts((map) => dropRuleDraft(map, key));
-                setSelectedKey(created.id ? String(created.id) : null);
+                const createdKey = created.id ? String(created.id) : null;
+                // 新 id 的草稿一律种上（列表可能还没刷新）：有后改就沿用后改值，否则用这次提交值。
+                const saved = { ...payload, id: created.id };
+                setDrafts((map) => (map[key] && createdKey && !promptRuleValuesEqual(map[key].value, payload)
+                    ? { ...dropRuleDraft(map, key), [createdKey]: { value: { ...map[key].value, id: created.id }, baseline: saved } }
+                    : createdKey ? acceptRuleDraftSave(dropRuleDraft(map, key), createdKey, saved) : dropRuleDraft(map, key)));
+                // 期间关掉弹窗或切到别的条目就不抢回选择；只有还停在新建草稿上才跟到新 id。
+                setSelectedKey((current) => (current === key ? createdKey : current));
                 toast.success(`「${created.name || payload.name}」已创建`);
             }
         } catch (error) {

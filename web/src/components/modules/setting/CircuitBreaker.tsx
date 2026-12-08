@@ -1,10 +1,19 @@
 'use client';
 
+import { useMemo } from 'react';
 import { Zap, Hash, Timer, TimerOff, HelpCircle, ListFilter, Radar, ChevronDown, ChevronUp } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { SettingKey } from '@/api/endpoints/setting';
+import {
+    parseRequestAuditConfig,
+    requestAuditSaveIssue,
+    serializeRequestAuditConfig,
+    REQUEST_AUDIT_SETTING_KEY,
+} from '@/api/endpoints/request-audit';
+import { toast } from '@/components/common/Toast';
+import { useNavStore } from '@/components/modules/navbar/nav-store';
 import { ErrorRulesEditor } from './ErrorRulesEditor';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/animate-ui/components/animate/tooltip';
 import { useCircuitBreaker } from './circuit-breaker/useCircuitBreaker';
@@ -22,9 +31,40 @@ export function SettingCircuitBreaker() {
         probeMaxFailures, setProbeMaxFailures, initialProbeMaxFailures,
         probeEmbeddings, setProbeEmbeddings, initialProbeEmbeddings,
         handleSave, handleProbeSwitch, saveProbeNumber,
-        handleSaveAuditConfig, handleSaveRules, handleSavePolicyKeywords,
+        handleSaveRules, handleSavePolicyKeywords,
         probeTotals, probeUsageNumbers, probeUsageWidth, probeSummary,
     } = useCircuitBreaker();
+    const setActiveItem = useNavStore((state) => state.setActiveItem);
+    const audit = useMemo(() => parseRequestAuditConfig(auditConfig), [auditConfig]);
+
+    const handleAuditSwitch = (checked: boolean) => {
+        if (setSetting.isPending || checked === audit.config.enabled) return;
+        if (audit.error) {
+            toast.error(t('saveFailed'));
+            return;
+        }
+        const nextConfig = { ...audit.config, enabled: checked };
+        // 与 risk-audit 页同一个保存闸门：开总开关前必须至少有一种完整审查方法，
+        // 不能靠这里把半填配置静默写上去。
+        const issue = requestAuditSaveIssue(nextConfig);
+        if (issue) {
+            toast.error(t('saveFailed'));
+            return;
+        }
+        // parse -> serialize 会原样带回 text/row 保留天数等页面不渲染的字段，
+        // 移除 JSON 编辑器后仍不能把它们写丢。
+        const value = serializeRequestAuditConfig(nextConfig);
+        setSetting.mutate({ key: REQUEST_AUDIT_SETTING_KEY, value }, {
+            onSuccess: () => {
+                setAuditConfig(value);
+                toast.success(t('saved'));
+            },
+            onError: (error) => {
+                const message = error instanceof Error ? error.message : String(error);
+                toast.error(message || t('saveFailed'));
+            },
+        });
+    };
 
     return (
         <div className="rounded-3xl border border-border bg-card p-6 space-y-5">
@@ -125,9 +165,9 @@ export function SettingCircuitBreaker() {
                 </div>
             </div>
 
-            {/* 上游前风控审查（request_audit）：默认全关；字段口径收进?tooltip，正文只留安全短句。 */}
+            {/* 上游前风控审查（request_audit）：本页只留开关与入口，完整配置在 risk-audit 页。 */}
             <div className="space-y-2">
-                <div className="flex items-center justify-between gap-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="flex items-center gap-2 text-sm font-medium">
                         {t('circuitBreaker.audit.label')}
                         <TooltipProvider>
@@ -141,19 +181,24 @@ export function SettingCircuitBreaker() {
                             </Tooltip>
                         </TooltipProvider>
                     </span>
-                    <Button size="sm" variant="outline" className="rounded-xl" onClick={handleSaveAuditConfig} disabled={setSetting.isPending}>
-                        {t('circuitBreaker.rules.save')}
-                    </Button>
+                    <div className="flex shrink-0 items-center gap-2">
+                        <Switch
+                            checked={audit.config.enabled}
+                            onCheckedChange={handleAuditSwitch}
+                            disabled={setSetting.isPending}
+                            aria-label={t('circuitBreaker.audit.label')}
+                        />
+                        <Button
+                            size="sm"
+                            variant="outline"
+                            className="rounded-xl"
+                            onClick={() => setActiveItem('risk-audit')}
+                        >
+                            {t('circuitBreaker.audit.openPage')}
+                        </Button>
+                    </div>
                 </div>
                 <p className="text-xs text-muted-foreground">{t('circuitBreaker.audit.summary')}</p>
-                <textarea
-                    value={auditConfig}
-                    onChange={(e) => setAuditConfig(e.target.value)}
-                    placeholder='{"enabled":true,"channel_id":68,"rules":[{"id":"r1","name":"violence","instructions":"是否含违规内容","action":"block","threshold":0.8}]}'
-                    spellCheck={false}
-                    rows={5}
-                    className="w-full rounded-xl border border-border bg-background px-3 py-2 font-mono text-xs"
-                />
             </div>
 
             {/* 主动探测（P3）：整块可折叠，标题行就是摘要（开关状态 + 今日已用/上限）。 */}

@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { useLocale } from 'next-intl';
 import { AlertTriangle, Ban, CheckCircle2, Clock3, Database, Loader2, RefreshCw, XCircle } from 'lucide-react';
 import { type MigrationJob, type MigrationSummary, useMigrationJob, useMigrationJobs } from '@/api/endpoints/migration';
 import { PageWrapper } from '@/components/common/PageWrapper';
@@ -8,6 +9,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Progress } from '@/components/ui/progress';
 import { cn } from '@/lib/utils';
+import { localizeMigrationMessage, normalizeMigrationLocale, type MigrationLocale } from './localize';
 
 const STAGES = [
     { id: 'scan_users', label: '扫描用户' },
@@ -27,6 +29,12 @@ const statusLabels: Record<MigrationJob['status'], string> = {
 
 function isActive(job?: MigrationJob | null) {
     return job?.status === 'queued' || job?.status === 'running';
+}
+
+// 后台的 summary.dry_run 是“是否试运行”的权威事实；旧记录没有 summary 时才回退到请求里的 apply。
+function isDryRunJob(job: MigrationJob) {
+    const dryRun = job.summary?.dry_run;
+    return typeof dryRun === 'boolean' ? dryRun : !job.apply;
 }
 
 function formatDate(value?: string) {
@@ -99,7 +107,7 @@ function StageTimeline({ job }: { job?: MigrationJob | null }) {
     );
 }
 
-function ReportSummary({ summary }: { summary?: MigrationSummary }) {
+function ReportSummary({ summary, locale }: { summary?: MigrationSummary; locale: MigrationLocale }) {
     if (!summary) {
         return (
             <div className="rounded-2xl border border-dashed border-border px-4 py-10 text-center text-sm text-muted-foreground">
@@ -136,7 +144,7 @@ function ReportSummary({ summary }: { summary?: MigrationSummary }) {
                         迁移提示
                     </div>
                     <ul className="grid gap-1">
-                        {summary.warnings.map((warning) => <li key={warning}>- {warning}</li>)}
+                        {summary.warnings.map((warning) => <li key={warning}>- {localizeMigrationMessage(warning, locale)}</li>)}
                     </ul>
                 </div>
             ) : null}
@@ -145,6 +153,8 @@ function ReportSummary({ summary }: { summary?: MigrationSummary }) {
 }
 
 export function Migration() {
+    const localeTag = useLocale();
+    const locale = normalizeMigrationLocale(localeTag);
     const [activeJobID, setActiveJobID] = useState<string>();
     const jobsQuery = useMigrationJobs();
     const selectedID = activeJobID ?? jobsQuery.data?.[0]?.id;
@@ -182,14 +192,14 @@ export function Migration() {
                     <div className="min-w-0">
                         <h3 className="text-base font-semibold">后台任务</h3>
                         <p className="mt-1 break-all text-xs text-muted-foreground">
-                            {activeJob ? `${activeJob.id} · ${activeJob.apply ? '正式导入' : '试运行'}` : jobsQuery.isLoading ? '读取中…' : '暂无任务'}
+                            {activeJob ? `${activeJob.id} · ${isDryRunJob(activeJob) ? '试运行' : '正式导入'}` : jobsQuery.isLoading ? '读取中…' : '暂无任务'}
                         </p>
                     </div>
                     <StatusBadge job={activeJob} />
                 </div>
                 <Progress value={activeJob?.percent ?? 0} className="h-2.5" />
                 <div className="flex min-w-0 flex-wrap items-start justify-between gap-3 text-xs text-muted-foreground" aria-live="polite">
-                    <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">{activeJob?.message || '等待后台任务结果'}</span>
+                    <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">{activeJob?.message ? localizeMigrationMessage(activeJob.message, locale) : '等待后台任务结果'}</span>
                     <span className="shrink-0 tabular-nums">{activeJob?.percent ?? 0}%</span>
                 </div>
                 <StageTimeline job={activeJob} />
@@ -204,13 +214,13 @@ export function Migration() {
                     <h3 className="text-base font-semibold">迁移报告</h3>
                     {activeJob && (
                         <div className="flex min-w-0 flex-wrap gap-2">
-                            <Badge variant="outline">{activeJob.apply ? '执行结果' : '试运行结果'}</Badge>
+                            <Badge variant="outline">{isDryRunJob(activeJob) ? '试运行结果' : '执行结果'}</Badge>
                             <Badge variant="outline">{activeJob.request.include_logs ? '含日志' : '不含日志'}</Badge>
                             <Badge variant="outline">{activeJob.request.include_api_keys ? '含密钥' : '不含密钥'}</Badge>
                         </div>
                     )}
                 </div>
-                <ReportSummary summary={activeJob?.summary} />
+                <ReportSummary summary={activeJob?.summary} locale={locale} />
             </section>
             <section className="min-w-0 space-y-3 rounded-3xl border border-border bg-card p-4 sm:p-5" aria-label="最近迁移任务">
                 <h3 className="text-base font-semibold">最近任务</h3>
@@ -224,7 +234,7 @@ export function Migration() {
                                 className={cn('grid min-h-11 min-w-0 gap-2 rounded-2xl border border-border p-3 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:grid-cols-[minmax(0,1fr)_auto]',
                                     job.id === selectedID ? 'bg-primary/5 border-primary/30' : 'bg-background hover:bg-muted/60')}>
                                 <span className="min-w-0 break-all font-mono text-xs">{job.id}</span>
-                                <span className="min-w-0 break-words">{job.apply ? '正式导入' : '试运行'} · {statusLabels[job.status]}</span>
+                                <span className="min-w-0 break-words">{isDryRunJob(job) ? '试运行' : '正式导入'} · {statusLabels[job.status]}</span>
                                 <span className="min-w-0 break-words text-xs text-muted-foreground">活跃用户 {formatNumber(job.summary?.active_users)}</span>
                                 <span className="min-w-0 break-words text-xs text-muted-foreground">{formatDate(job.updated_at)}</span>
                             </button>

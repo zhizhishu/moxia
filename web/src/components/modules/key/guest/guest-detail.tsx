@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { ArrowRight, Loader2, Logs } from 'lucide-react';
+import { ArrowRight, Logs } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { useGuestKeyAccess, useGuestKeyUsage, type GuestKey } from '@/api/endpoints/guest-key';
 import type { UserAccessGroup, UserUsageRange } from '@/api/endpoints/user';
@@ -13,6 +13,7 @@ import { formatCount } from '@/components/modules/user/lib/format';
 import { clientLabel, shortList } from '@/components/modules/user/lib/access';
 import { formatDateShort, useRelTime } from '@/components/modules/user/components/shared';
 import { UsageOverview, UsageRangeSeg } from '@/components/modules/user/components/user-usage-tab';
+import { LoadFailure, LoadPending } from '@/components/modules/user/components/query-state';
 import { Bar, Seg } from '@/components/modules/user/components/ui-bits';
 import { spendState } from '../lib/key-filters';
 import { guestStatus } from '../lib/guest-key';
@@ -71,11 +72,13 @@ export function GuestKeyDetail({ open, onOpenChange, apiKey, spent, nowSec, onLo
 
 function UsagePane({ apiKey, spent, range }: { apiKey: GuestKey; spent: number; range: UserUsageRange }) {
     const t = useTranslations('keys.guest.detail');
+    const tg = useTranslations('keys.guest.toast');
     const tu = useTranslations('user.usage');
-    const { data, isLoading } = useGuestKeyUsage(apiKey.id, range);
+    const { data, isLoading, isError, error, isFetching, refetch } = useGuestKeyUsage(apiKey.id, range);
     const s = spendState(spent, apiKey.max_cost);
     return (
         <div className="space-y-4">
+            {isError && data && <LoadFailure error={error} fallback={tg('failed')} onRetry={() => void refetch()} retrying={isFetching} />}
             <div className="rounded-2xl border border-border/70 bg-muted/20 px-4 py-3">
                 <div className="text-xs text-muted-foreground">{t('total')}</div>
                 <div className="mt-1 flex items-baseline gap-1">
@@ -85,22 +88,35 @@ function UsagePane({ apiKey, spent, range }: { apiKey: GuestKey; spent: number; 
                 {s.limited && <Bar value={s.pct} tone={s.level === 'over' ? 'danger' : 'primary'} className="mt-1.5" />}
                 <div className="mt-1.5 text-[11px] text-muted-foreground">{t('billing')}</div>
             </div>
-            <UsageOverview usage={data} loading={isLoading} range={range} costTip={tu('costTip')} wide />
+            {isLoading ? (
+                <LoadPending />
+            ) : !data ? (
+                <LoadFailure error={error} fallback={tg('failed')} onRetry={() => void refetch()} retrying={isFetching} />
+            ) : (
+                <UsageOverview usage={data} loading={false} range={range} costTip={tu('costTip')} wide />
+            )}
         </div>
     );
 }
 
 function AccessPane({ apiKey, nowSec }: { apiKey: GuestKey; nowSec: number }) {
     const t = useTranslations('keys.guest.detail');
+    const tg = useTranslations('keys.guest.toast');
     const ta = useTranslations('user.access');
     const rel = useRelTime();
-    const { data, isLoading } = useGuestKeyAccess(apiKey.id);
-    if (isLoading || !data) return <div className="flex justify-center py-16 text-muted-foreground"><Loader2 className="size-5 animate-spin" /></div>;
+    const { data, isLoading, isError, error, isFetching, refetch } = useGuestKeyAccess(apiKey.id);
+    if (isLoading) return <LoadPending />;
+    if (!data) {
+        return <LoadFailure error={error} fallback={tg('failed')} onRetry={() => void refetch()} retrying={isFetching} />;
+    }
     if (!data.last) {
         return (
-            <div className="space-y-2 py-10 text-center text-sm text-muted-foreground">
-                <p>{ta('empty')}</p>
-                <p className="text-xs">{ta('note', { days: data.keep_days })}</p>
+            <div className="space-y-2">
+                {isError && <LoadFailure error={error} fallback={tg('failed')} onRetry={() => void refetch()} retrying={isFetching} />}
+                <div className="py-10 text-center text-sm text-muted-foreground">
+                    <p>{ta('empty')}</p>
+                    <p className="text-xs">{ta('note', { days: data.keep_days })}</p>
+                </div>
             </div>
         );
     }
@@ -108,6 +124,7 @@ function AccessPane({ apiKey, nowSec }: { apiKey: GuestKey; nowSec: number }) {
     const last = data.last;
     return (
         <div className="space-y-4">
+            {isError && <LoadFailure error={error} fallback={tg('failed')} onRetry={() => void refetch()} retrying={isFetching} />}
             <div className="rounded-2xl border border-border/70 bg-muted/20 px-4 py-3">
                 <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
                     <span>{ta('last')}</span>

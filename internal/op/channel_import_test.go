@@ -172,6 +172,73 @@ openai,Bad,https://api.openai.com/v1,sk-bad,gpt-4,gpt-missing
 	}
 }
 
+// 表头不匹配的报错必须是中文说明（导入页把错误原文弹给运营），同时六个必需列名的**原文**要一字
+// 不差地留在文案里：运营照着改表头，列名与顺序都是 CSV 规范的一部分。
+func TestChannelCSVHeaderMismatchErrorIsChineseAndKeepsRequiredColumns(t *testing.T) {
+	const wantColumns = "type,name,baseURL,apiKey,supportedModels,defaultTestModel"
+	for _, tc := range []struct {
+		name   string
+		header []string
+	}{
+		{"wrong column name", []string{"type", "name", "base_url", "apiKey", "supportedModels", "defaultTestModel"}},
+		{"too few columns", []string{"type", "name", "baseURL", "apiKey"}},
+		{"too many columns", []string{"type", "name", "baseURL", "apiKey", "supportedModels", "defaultTestModel", "extra"}},
+	} {
+		err := validateChannelCSVHeader(tc.header)
+		if err == nil {
+			t.Fatalf("%s: expected a header error", tc.name)
+		}
+		message := err.Error()
+		if !strings.Contains(message, wantColumns) {
+			t.Fatalf("%s: error must spell out the required columns %q, got %q", tc.name, wantColumns, message)
+		}
+		if !strings.Contains(message, "表头") {
+			t.Fatalf("%s: error must explain the problem in Chinese, got %q", tc.name, message)
+		}
+	}
+	// 规范不变：大小写/前后空格容错的同一个表头照旧通过。
+	if err := validateChannelCSVHeader([]string{" Type ", "NAME", "baseURL", "apiKey", "supportedModels", "defaultTestModel"}); err != nil {
+		t.Fatalf("case/space tolerant header must still pass: %v", err)
+	}
+	// 走真实导入入口：表头错误在写库之前原样回到调用方（导入页显示的就是这一句）。
+	_, _, err := ChannelImportCSV(context.Background(), []byte("type,name,base_url,apiKey,supportedModels,defaultTestModel\n"), model.ChannelCSVImportOptions{})
+	if err == nil || !strings.Contains(err.Error(), wantColumns) || !strings.Contains(err.Error(), "表头") {
+		t.Fatalf("import with a bad header = %v, want the Chinese header hint with the six columns", err)
+	}
+}
+
+// defaultTestModel 不在 supportedModels 里：报错必须是这句中文，且整条导入在主流程写库之前就失败。
+func TestChannelCSVImportDefaultTestModelMustBeSupported(t *testing.T) {
+	const want = "默认测试模型必须包含在支持模型中"
+	if _, err := normalizeCSVModels("gpt-4|gpt-4o", "gpt-missing"); err == nil || err.Error() != want {
+		t.Fatalf("normalizeCSVModels must reject an unsupported default test model with %q, got %v", want, err)
+	}
+	// 存在于支持列表（大小写不敏感）时照旧通过：规范化后默认模型排第一。
+	models, err := normalizeCSVModels("gpt-4|GPT-4o", "gpt-4o")
+	if err != nil {
+		t.Fatalf("supported default test model must pass: %v", err)
+	}
+	if len(models) != 2 || models[0] != "gpt-4o" || models[1] != "gpt-4" {
+		t.Fatalf("normalized models = %v, want [gpt-4o gpt-4]", models)
+	}
+
+	ctx := setupChannelImportTest(t)
+	csv := `type,name,baseURL,apiKey,supportedModels,defaultTestModel
+openai,Bad Default,https://api.openai.com/v1,sk-bad,gpt-4,gpt-missing
+`
+	_, _, err = ChannelImportCSV(ctx, []byte(csv), model.ChannelCSVImportOptions{})
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("import with an unsupported default test model = %v, want it to contain %q", err, want)
+	}
+	// 行号前缀仍是既有格式（第 2 行 = 第一条数据行），中文结论在后面。
+	if !strings.HasPrefix(err.Error(), "row 2: ") {
+		t.Fatalf("import error must keep the row prefix, got %q", err.Error())
+	}
+	if channels, listErr := ChannelList(ctx); listErr != nil || len(channels) != 0 {
+		t.Fatalf("a rejected import must not write channels: %v, %v", channels, listErr)
+	}
+}
+
 func assertChannelModels(t *testing.T, got []string, want []string) {
 	t.Helper()
 	if len(got) != len(want) {

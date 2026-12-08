@@ -139,8 +139,12 @@ func convertItemToMessage(item *ResponsesItem) (*model.Message, error) {
 			msg.ReasoningContent = lo.ToPtr(reasoningText.String())
 		}
 
-		if item.EncryptedContent != nil && *item.EncryptedContent != "" {
-			msg.ReasoningSignature = item.EncryptedContent
+		// Resolve the blob's provenance exactly once: our own echo marker decodes back to
+		// the bare Claude thinking.signature the Anthropic outbound replays, a known
+		// provider tag is kept byte-for-byte, and any other blob becomes an OpenAI
+		// ciphertext so it can never be replayed as another provider's signature.
+		if signature := encryptedContentReasoningSignature(item.EncryptedContent); signature != "" {
+			msg.ReasoningSignature = lo.ToPtr(signature)
 		}
 
 		return msg, nil

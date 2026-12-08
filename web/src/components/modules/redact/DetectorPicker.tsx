@@ -1,0 +1,78 @@
+'use client';
+
+/** 七个检测器的开关组：组内至少留一个，空串（= 全部检测器）绝不由“逐个取消”得到。 */
+
+import { useState } from 'react';
+import { cn } from '@/lib/utils';
+import { DETECTORS, normalizeFlags, resolveFlags } from './flags';
+
+/** 拦下“取消最后一个”时的说明：按作用域讲真话——渠道空串是“继承全局”，不是“全部检测器”。 */
+const KEEP_ONE_HINT: Record<'global' | 'channel', string> = {
+    global: '至少保留一个检测器：全局默认清空等于全部七个检测器。要停止脱敏，请关闭上方的总开关。',
+    channel: '至少保留一个检测器：这个渠道清空会退回「继承全局默认」（全局默认再空才是全部检测器）。要停止该渠道的脱敏，请关闭这个渠道的脱敏开关。',
+};
+
+export type DetectorPickerProps = {
+    /** 实际生效的检测器串；空串按后端语义 = 全部七个。 */
+    flags: string;
+    /** global = 全局默认列表（停用走总开关）；channel = 单渠道（停用走该渠道开关）。 */
+    scope: 'global' | 'channel';
+    /** 继承全局默认时用虚线边框区分。 */
+    inherited?: boolean;
+    disabled?: boolean;
+    onChange: (next: string) => void;
+};
+
+export function DetectorPicker({ flags, scope, inherited = false, disabled = false, onChange }: DetectorPickerProps) {
+    const [blocked, setBlocked] = useState(false);
+    const effective = resolveFlags(flags);
+
+    const toggle = (letter: string) => {
+        const active = effective.includes(letter);
+        const next = active
+            ? normalizeFlags(effective.split('').filter((c) => c !== letter).join(''))
+            : normalizeFlags(effective + letter);
+        // 空串在后端等于「全部检测器」：逐个取消到空 = 偷偷全开，这里直接拦下。
+        if (next === '') {
+            setBlocked(true);
+            return;
+        }
+        setBlocked(false);
+        onChange(next);
+    };
+
+    return (
+        <>
+            <div className="flex flex-wrap gap-1.5">
+                {DETECTORS.map((detector) => {
+                    const active = effective.includes(detector.letter);
+                    return (
+                        <button
+                            key={detector.letter}
+                            type="button"
+                            data-compact="true"
+                            title={`${detector.name} — ${detector.hint}`}
+                            aria-pressed={active}
+                            disabled={disabled}
+                            onClick={() => toggle(detector.letter)}
+                            className={cn(
+                                'h-7 rounded-md border px-2 text-xs font-medium transition-colors disabled:opacity-50',
+                                active
+                                    ? 'border-primary bg-primary text-primary-foreground'
+                                    : 'border-border text-muted-foreground hover:bg-muted/70',
+                                inherited && active && 'border-dashed'
+                            )}
+                        >
+                            {detector.letter}
+                        </button>
+                    );
+                })}
+            </div>
+            {blocked && (
+                <p role="alert" className="mt-2 text-xs leading-relaxed text-amber-600 dark:text-amber-400">
+                    {KEEP_ONE_HINT[scope]}
+                </p>
+            )}
+        </>
+    );
+}

@@ -176,12 +176,13 @@ func BuildJSONL(req BuildRequest) ([]byte, error) {
 		config := &jsonlGenerationConfig{
 			// 生图必须显式要 IMAGE，否则上游按纯文本回，回来一张图都没有。
 			ResponseModalities: []string{"TEXT", "IMAGE"},
+			// 单位契约（batchImageOutputsPerItem）：一条子项固定只要 1 张，**总是显式写出**。
+			// 不写出去等于让上游自己定：默认多张的模型会一次回好几张，而索引/交付/结算只认
+			// 一条一张（历史任务行里还带着 >1 的旧 output_count，同样在这里夹成 1）。
+			CandidateCount: batchImageOutputsPerItem,
 		}
 		if mime := strings.TrimSpace(req.ResponseMimeType); mime != "" {
 			config.ResponseMimeType = mime
-		}
-		if item.OutputCount > 0 {
-			config.CandidateCount = item.OutputCount
 		}
 		if strings.TrimSpace(req.AspectRatio) != "" || strings.TrimSpace(req.ImageSize) != "" {
 			config.ImageConfig = &jsonlImageConf{

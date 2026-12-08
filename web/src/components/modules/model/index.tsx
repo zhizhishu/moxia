@@ -9,6 +9,9 @@ import { ModelPriceCatalog } from './PriceCatalog';
 import { useSearchStore, useToolbarViewOptionsStore } from '@/components/modules/toolbar';
 import { VirtualizedGrid } from '@/components/common/VirtualizedGrid';
 
+// 容器宽度：<560 单列；560–839 两列；>=840 稳定三列（900–1020 容器时卡片约 280–330px）。
+const GRID_COLUMNS = { default: 1, xs: 2, md: 3 } as const;
+
 export function Model() {
     const { data: models } = useModelList();
     const pageKey = 'model' as const;
@@ -64,7 +67,7 @@ export function Model() {
                 <VirtualizedGrid
                     items={visibleModels}
                     layout={layout}
-                    columns={{ default: 1, md: 2, lg: 3 }}
+                    columns={GRID_COLUMNS}
                     estimateItemHeight={112}
                     getItemKey={(model) => `model-${model.name}`}
                     scrollClassName="rounded-none"
