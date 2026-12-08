@@ -91,7 +91,7 @@ test('resolveChannelBoundPlans: 只有 undefined 才回退成员反查，null �
     const catalog = [plan(1, { member_channel_ids: [7] }), plan(2, { member_channel_ids: [8] })];
     assert.deepEqual(ids(resolveChannelBoundPlans({ id: 7 }, catalog)), [1], '字段缺失 → 按 member_channel_ids 反查');
     assert.deepEqual(resolveChannelBoundPlans({ id: 7, access_plan_ids: null }, catalog), [], 'null 就是没绑');
-    assert.deepEqual(resolveChannelBoundPlans({ id: 8 }, catalog), [2]);
+    assert.deepEqual(ids(resolveChannelBoundPlans({ id: 8 }, catalog)), [2]);
     assert.deepEqual(resolveChannelBoundPlans({ id: 9 }, catalog), [], '谁都没勾它');
 });
 

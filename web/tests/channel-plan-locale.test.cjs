@@ -25,7 +25,7 @@ function leafKeys(object, prefix = '') {
         return value && typeof value === 'object' && !Array.isArray(value) ? leafKeys(value, dotted) : [dotted];
     }).sort();
 }
-const placeholders = (value) => [...new Set([...String(value).matchAll(/\{([A-Za-z][\w]*)\}/g)].map((match) => match[1]))].sort();
+const placeholders = (value) => [...new Set([...String(value).matchAll(/\{([A-Za-z][\w]*)\s*[,}]/g)].map((match) => match[1]))].sort();
 
 const NEW_KEYS = {
     'channel.card.unboundPlan': ['未绑定方案', '未綁定方案', 'No plan'],

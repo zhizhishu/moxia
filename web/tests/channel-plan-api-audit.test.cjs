@@ -100,7 +100,9 @@ test('新建渠道成功后要刷新方案列表（新建会带绑定，成员/�
         '新建可以带 access_plan_ids，后端会重建方案成员/路由，方案页必须失效重拉');
     // 对照：复制/更新/删除/启用早就都有这条；新建是后来补上的，这里连同它们一起钉死
     for (const fn of ['useCopyChannel', 'useUpdateChannel', 'useDeleteChannel', 'useEnableChannel']) {
-        const body = source.slice(source.indexOf(`export function ${fn}`));
-        assert.match(body.slice(0, 4000), /\['access-plans', 'list'\]/, `${fn} 必须失效方案列表`);
+        const start = source.indexOf(`export function ${fn}`);
+        const nextFn = source.indexOf('\nexport function ', start + 1);
+        const body = nextFn === -1 ? source.slice(start) : source.slice(start, nextFn);
+        assert.match(body, /\['access-plans', 'list'\]/, `${fn} 必须失效方案列表`);
     }
 });
