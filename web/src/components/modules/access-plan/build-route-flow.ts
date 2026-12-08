@@ -41,9 +41,12 @@ export function buildRouteFlow(
                 data: {
                     requestModel: cleanOneMillionModelName(row.requestModel),
                     family: modelFamilyKey(row.requestModel),
-                    mode: row.targets[0]?.mode,
+                    // 行级 mode 来自分组（同一条规则只有一份），空规则没有 targets 可看，一律用 row.mode。
+                    mode: row.mode,
+                    empty: nT === 0,
                     // Stable scalar + shared callback: avoid per-row arrow functions so memoized nodes skip re-render on pan/zoom.
-                    editTarget: row.requestKey ? row.requestModel : '',
+                    // 空规则也必须能编辑（点进去添渠道），所以照旧给 requestModel 当 editTarget。
+                    editTarget: nT === 0 || row.requestKey ? row.requestModel : '',
                     onEditRequest,
                 },
                 width: REQ_W,
@@ -164,7 +167,14 @@ export function buildRouteFlow(
                 zIndex: 1,
                 width: TGT_W,
                 height: TGT_H,
-                data: { channelName: mapping.channelName, channelId: mapping.channelId, toModel: mapping.toModel },
+                data: {
+                    channelName: mapping.channelName,
+                    channelId: mapping.channelId,
+                    toModel: mapping.toModel,
+                    // 停用渠道的映射不在这里静默丢掉（那会让它们彻底看不见）；交给 MapToCard 画成灰卡 + 「已停用」。
+                    // 字段缺失时按「启用」算：旧数据 / 旧调用点不该让整行变灰。
+                    enabled: mapping.channelEnabled !== false,
+                },
             });
             edges.push({
                 id: `edge:${fromId}:${toId}`,

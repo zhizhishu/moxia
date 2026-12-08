@@ -83,8 +83,9 @@ function RouteFlowCanvasInner({
                 let targets = row.targets;
                 if (channelFilterId !== null) {
                     targets = targets.filter((tgt) => tgt.channel_id === channelFilterId);
+                    // 按渠道筛：这条规则没挂该渠道就是没东西可看。没筛渠道时 0 条也要留着（空规则）。
+                    if (!targets.length) return null;
                 }
-                if (!targets.length) return null;
 
                 if (!q) {
                     return { ...row, targets };
@@ -93,6 +94,8 @@ function RouteFlowCanvasInner({
                 if (row.requestModel.toLowerCase().includes(q)) {
                     return { ...row, targets };
                 }
+                // 空规则没有渠道名 / 实际模型可搜：请求模型没命中就只剩空壳，不显示。
+                if (!targets.length) return null;
                 const matchedTargets = targets.filter((tgt) => {
                     const chName = (channelNameByID.get(tgt.channel_id) ?? '').toLowerCase();
                     return chName.includes(q) || (tgt.upstream_model ?? '').toLowerCase().includes(q);
@@ -437,13 +440,16 @@ function RouteFlowCanvasInner({
                             <div className="flex items-start justify-between gap-2">
                                 <div className="min-w-0 flex-1">
                                     <div className="break-all font-mono text-xs font-semibold">{row.requestModel}</div>
-                                    <div className="mt-1 text-xs text-muted-foreground">
+                                    <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
                                         {t(isSpreadMode(row.mode) ? 'routes.modeSpread' : 'routes.modeFillFirst')}
+                                        {row.targets.length === 0 ? (
+                                            <Badge variant="outline" title={t('routes.emptyRuleHint')} className="rounded-full border-amber-500/50 text-amber-700 dark:text-amber-300">{t('routes.noChannelsBound')}</Badge>
+                                        ) : null}
                                     </div>
                                 </div>
                                 <Button type="button" variant="outline" size="sm" className="h-11 shrink-0"
                                     onClick={() => onEditRequest(row.requestModel)}>
-                                    <PencilLine className="size-4" />{t('routes.quickEdit')}
+                                    <PencilLine className="size-4" />{t(row.targets.length === 0 ? 'routes.addOrEditChannel' : 'routes.quickEdit')}
                                 </Button>
                             </div>
                             {row.targets.map((target, index) => {

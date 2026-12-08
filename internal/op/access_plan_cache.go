@@ -22,8 +22,15 @@ func accessPlanRefreshCache(ctx context.Context) error {
 	}
 	byID := make(map[int]model.AccessPlan, len(plans))
 	bySlug := make(map[string]int, len(plans))
+	// 成员渠道快照：一次读完 access_plan_channels，按 plan ID 摊成升序 []int 挂到每个方案上
+	// （没有成员的方案是空切片而不是 nil，前端不必再判 nil）。
+	membersByPlan, err := accessPlanMemberChannelIDsByPlan(db.GetDB().WithContext(ctx))
+	if err != nil {
+		return err
+	}
 	for _, plan := range plans {
 		flattenAccessPlan(&plan)
+		plan.MemberChannelIDs = sortedAccessPlanMemberChannelIDs(membersByPlan[plan.ID])
 		byID[plan.ID] = plan
 		bySlug[plan.Slug] = plan.ID
 	}

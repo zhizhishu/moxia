@@ -262,7 +262,12 @@ func (ra *relayAttempt) applyModelMapping() {
 		return
 	}
 	upstreamModel, ok := ra.channel.ModelMapping[ra.internalRequest.Model]
-	if !ok || upstreamModel == "" {
+	if !ok {
+		return
+	}
+	// 历史行（规范化之前落库的值）可能带空白，读的时候 trim。
+	upstreamModel = strings.TrimSpace(upstreamModel)
+	if upstreamModel == "" {
 		return
 	}
 	ra.internalRequest.Model = upstreamModel

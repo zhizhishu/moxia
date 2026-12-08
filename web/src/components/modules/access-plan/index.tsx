@@ -15,6 +15,7 @@ import { accessPlanText } from './text';
 import type { ChannelModelMapping } from './types';
 import { CreatePlanPanel } from './components/create-plan-panel';
 import { GlobalRouteModeSelect } from './components/global-route-mode-select';
+import { PlanChannelsDialog } from './components/plan-channels-dialog';
 import { PlanSettingsDialog } from './components/plan-settings-dialog';
 import { PlanMultiplierPopover } from './components/plan-multiplier-popover';
 import { RouteTargetsEditor } from './components/route-targets-editor';
@@ -39,17 +40,26 @@ export function AccessPlan() {
     const channels = useMemo(() => (
         channelData.map((channel) => ({ id: channel.raw.id, name: channel.raw.name, enabled: channel.raw.enabled }))
     ), [channelData]);
-    // 从各渠道非空 model_mapping 合成"客户端名→上游名"的只读映射行（供画布底部映射带展示）
+    // 从各渠道非空 model_mapping 合成"客户端名→上游名"的只读映射行（供画布底部映射带展示）。
+    // 停用渠道不进这张表：它本来就不会被选路，画出来只会让人以为还能用。
     const channelMappings = useMemo<ChannelModelMapping[]>(() => {
         const out: ChannelModelMapping[] = [];
         for (const channel of channelData) {
+            const channelEnabled = channel.raw.enabled !== false;
+            if (!channelEnabled) continue;
             const mapping = channel.raw.model_mapping;
             if (!mapping || typeof mapping !== 'object' || Array.isArray(mapping)) continue;
             for (const [fromModel, toModel] of Object.entries(mapping)) {
                 const from = typeof fromModel === 'string' ? fromModel.trim() : '';
                 const to = typeof toModel === 'string' ? toModel.trim() : '';
                 if (!from || !to) continue;
-                out.push({ channelId: channel.raw.id, channelName: channel.raw.name, fromModel: from, toModel: to });
+                out.push({
+                    channelId: channel.raw.id,
+                    channelName: channel.raw.name,
+                    channelEnabled,
+                    fromModel: from,
+                    toModel: to,
+                });
             }
         }
         return out.sort((a, b) => {
@@ -107,6 +117,15 @@ export function AccessPlan() {
                         <div className="flex min-w-0 flex-wrap items-center gap-2 lg:justify-end">
                             <GlobalRouteModeSelect className="min-w-0" />
                             <CreatePlanPanel plans={orderedPlans} onCreated={setSelectedId} />
+                            {selectedPlan ? (
+                                <PlanChannelsDialog
+                                    key={`channels-${selectedPlan.id}`}
+                                    plan={selectedPlan}
+                                    channels={channels}
+                                    channelModels={channelModels}
+                                    channelMappings={channelMappings}
+                                />
+                            ) : null}
                             {selectedPlan ? (
                                 <PlanSettingsDialog
                                     key={`settings-${selectedPlan.id}`}

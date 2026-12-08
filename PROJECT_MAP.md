@@ -52,7 +52,7 @@ Administrator sections are grouped; other roles use the flat user sequence. Unkn
 Root: `web/src/components/modules/`; production TS/TSX only; counts include nested files.
 Endpoint names below are relative to `web/src/api/endpoints/` (extension omitted).
 
-- [access-plan](web/src/components/modules/access-plan/index.tsx) (27 files): `access-plan`, `channel`, `model`, `setting`, `user`
+- [access-plan](web/src/components/modules/access-plan/index.tsx) (29 files): `access-plan`, `channel`, `model`, `setting`, `user`
 - [apikey-dashboard](web/src/components/modules/apikey-dashboard/index.tsx) (1 files): `apikey`, `user`
 - [channel](web/src/components/modules/channel/index.tsx) (38 files): `channel`, `channel/hooks/list`, `channel/hooks/testing`,
   `channel/hooks/types`, `fingerprint-profile`, `model`, `model-audit`, `stats`
@@ -85,7 +85,7 @@ Each bucket combines a top-level facade and its same-name directory; examples ar
 Static URL → handler names match literal full paths only; HTTP methods are not inferred.
 Dynamic expressions, composed base URLs, and permission checks require source inspection.
 
-- [access-plan](web/src/api/endpoints/access-plan.ts): 1 files, 8 URL patterns; `/api/v1/access-plan/billing-rule/update`,
+- [access-plan](web/src/api/endpoints/access-plan.ts): 1 files, 9 URL patterns; `/api/v1/access-plan/billing-rule/update`,
   `/api/v1/access-plan/create`
   Static path matches: access_plan
 - [apikey](web/src/api/endpoints/apikey.ts): 1 files, 9 URL patterns; `/api/v1/apikey/batch`, `/api/v1/apikey/create`
@@ -145,7 +145,7 @@ Dynamic expressions, composed base URLs, and permission checks require source in
 
 Assembly: [internal/server/handlers/routes.go](internal/server/handlers/routes.go) → [internal/server/router/router.go](internal/server/router/router.go);
 caller: [internal/server/server.go](internal/server/server.go#L60) (RegisterRoutes before RegisterAll).
-62 groups / 285 route declarations; paths below are group-relative.
+62 groups / 286 route declarations; paths below are group-relative.
 Group middleware order is preserved. `public` means no group middleware, not an authorization conclusion.
 
 - [access_plan](internal/server/handlers/access_plan.go#L19) `/api/v1/access-plan` [Auth, AdminOnly, RequireJSON]
@@ -153,9 +153,10 @@ Group middleware order is preserved. `public` means no group middleware, not an 
   `DELETE /route-profile/delete/:id`; `DELETE /route-rule/delete/:id`; `DELETE /route-target/delete/:id`
   `GET /billing-profile/list`; `GET /list`; `GET /route-profile/list`; `POST /apikey/:id/bind`
   `POST /billing-model-rule/create`; `POST /billing-model-rule/update`; `POST /billing-profile/create`
-  `POST /billing-profile/update`; `POST /billing-rule/update`; `POST /create`; `POST /prompt/update`
-  `POST /route-profile/create`; `POST /route-profile/update`; `POST /route-prompt/update`; `POST /route-rule/create`
-  `POST /route-rule/update`; `POST /route-target/create`; `POST /route-target/update`; `POST /update`
+  `POST /billing-profile/update`; `POST /billing-rule/update`; `POST /create`; `POST /member-channels/update`
+  `POST /prompt/update`; `POST /route-profile/create`; `POST /route-profile/update`; `POST /route-prompt/update`
+  `POST /route-rule/create`; `POST /route-rule/update`; `POST /route-target/create`; `POST /route-target/update`
+  `POST /update`
 - [apikey](internal/server/handlers/apikey.go#L19) `/api/v1/apikey` [Auth, RequireJSON]
   `DELETE /delete/:id`; `GET /list`; `GET /models`; `GET /usage`; `POST /batch`; `POST /create`; `POST /update`
 - [apikey](internal/server/handlers/apikey.go#L50) `/api/v1/apikey` [APIKeyAuth]
@@ -334,7 +335,7 @@ Imports below are direct handler → admin package edges, not exclusive ownershi
 - [internal/jobs](internal/jobs) (26 Go files, including tests): explicit lifecycle owner plus audit/probe background workers.
   Subtrees: `circuit_probe/`, `creative_audit/`, `model_audit/`
 - [internal/model](internal/model) (79 Go files, including tests): persisted/domain structures and contracts.
-- [internal/op](internal/op) (254 Go files, including tests): authoritative persistence/cache operations; shared by slices and data plane.
+- [internal/op](internal/op) (255 Go files, including tests): authoritative persistence/cache operations; shared by slices and data plane.
 - [internal/prompt](internal/prompt) (3 Go files, including tests): shared prompt resolution.
 - [internal/redact](internal/redact) (9 Go files, including tests): shared redaction policy/engine.
 - [internal/relay](internal/relay) (419 Go files, including tests): protected forwarding orchestration, balancing, retries and streaming.

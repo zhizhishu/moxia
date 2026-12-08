@@ -111,8 +111,12 @@ export function useModelSelection({ formData, onFormDataChange, t }: FormContext
         setMappingRows(rows);
         const mapping: Record<string, string> = {};
         for (const { client, upstream } of rows) {
+            // 两边都去掉首尾空格；任一边为空就不落库：半行映射会让别名永远匹配不上
+            // （方案页的可用渠道靠 key 命中 from、value 命中渠道模型来认出别名）。
             const k = client.trim();
-            if (k) mapping[k] = upstream;
+            const v = upstream.trim();
+            if (!k || !v) continue;
+            mapping[k] = v;
         }
         onFormDataChange({ ...formData, model_mapping: Object.keys(mapping).length > 0 ? mapping : undefined });
     };

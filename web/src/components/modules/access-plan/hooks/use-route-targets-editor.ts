@@ -7,7 +7,7 @@ import { toast } from '@/components/common/Toast';
 import { cleanOneMillionModelName } from '@/lib/model-aliases';
 import { routeTargetsServerVersion, shouldResyncRouteTargets } from '../canvas-viewport';
 import { applyFrozenOrder, captureOrder, createLatestSaveQueue, decideDialogClose, FROZEN_ORDER_IDLE_MS, sameDraft, shouldReleaseFrozenOrder, type FrozenOrder, type SaveOutcome } from '../edit-state';
-import { activeRouteTargets, apiErrorMessage, buildChannelModelIndex, clampRoutePriority, cleanRouteTargetModels, groupedRouteTargets, isSpreadMode, mapRule, moveRouteTargetToTop, normalizeRouteMode, SPREAD_TIERED_MODE, spreadModeValue, withoutPromptFields } from '../helpers';
+import { activeRouteTargets, apiErrorMessage, buildChannelModelIndex, clampRoutePriority, cleanRouteTargetModels, groupedRouteTargets, isSpreadMode, mapRule, moveRouteTargetToTop, normalizeRouteMode, routeRuleDefaults, routeRuleHead, routeRuleLevelPatch, SPREAD_TIERED_MODE, spreadModeValue, withoutPromptFields } from '../helpers';
 import { serializeRouteTargets } from '../json-editor-helpers';
 import { displayPriority, moveItem, renumberFirst, setRotatePriority, simpleModeOf, sortByTryOrder, switchToFirst, switchToRotate, type SimpleRouteMode } from '../route-mode';
 import { accessPlanText } from '../text';
@@ -68,7 +68,11 @@ export function useRouteTargetsEditor({ plan, channels, channelModels, channelMo
     );
     const editableTargets = useMemo(() => activeRouteTargets(targets, channelModelIndex), [targets, channelModelIndex]);
     // 画布展示全部映射（含已失效的），失效项在渲染层打「已失效」标，不再静默隐藏。
-    const sortedCanvasRows = useMemo(() => groupedRouteTargets(targets), [targets]);
+    // 规则也一并传进去：一行目标都没有的规则同样要占一行（emptyRule），否则渠道退订后模型直接从画布消失。
+    const sortedCanvasRows = useMemo(
+        () => groupedRouteTargets(targets, plan.route_profile?.rules ?? [], editableTargets),
+        [targets, plan, editableTargets]
+    );
     // 点 +/− 期间卡片先不换位（见 edit-state.ts）：松手、停手一会儿、保存落定后再按新数字重排。
     const [frozenOrder, setFrozenOrder] = useState<FrozenOrder | null>(null);
     const [lastPriorityChangeAt, setLastPriorityChangeAt] = useState(0);
@@ -93,6 +97,15 @@ export function useRouteTargetsEditor({ plan, channels, channelModels, channelMo
             ? editableTargets.filter((target) => cleanOneMillionModelName(target.request_model).toLowerCase() === editingRequestKey)
             : []
     ), [editableTargets, editingRequestKey, editingRequestModel]);
+    // 已存规则的元数据（route_profile.rules）：一条规则可能一行目标都没有，口径只能从这里取。
+    const editingRule = useMemo(() => (
+        editingRequestKey
+            ? (plan.route_profile?.rules ?? []).find((rule) => cleanOneMillionModelName(rule.request_model).toLowerCase() === editingRequestKey)
+            : undefined
+    ), [plan, editingRequestKey]);
+    // 规则还没有目标行时先改的 mode / fallback 记在这里，等用户加进第一个渠道再一起落到新行上。
+    const [ruleSeed, setRuleSeed] = useState<Partial<AccessPlanRouteTarget> | null>(null);
+    const editingRuleHead = editingTargets[0] ?? routeRuleHead(editingRule, ruleSeed);
 
     const modelsForChannel = (channelId: number) => (
         channelModels
@@ -105,6 +118,7 @@ export function useRouteTargetsEditor({ plan, channels, channelModels, channelMo
     const openRequestEditor = useCallback((requestModel: string) => {
         setDialogSnapshot(targetsRef.current);
         setDialogOrder(null);
+        setRuleSeed(null);
         setEditingRequestModel(requestModel);
     }, []);
 
@@ -307,10 +321,12 @@ export function useRouteTargetsEditor({ plan, channels, channelModels, channelMo
         setDialogSnapshot(null);
         setDialogOrder(null);
         setDraggingLine(false);
+        setRuleSeed(null);
     };
 
     // ── 编辑弹窗：分配方式 / 顺序 / 数字 —— 都是规则级的，改的是整条规则 ──
-    const editingMode = normalizeRouteMode(editingTargets.find((target) => target.mode !== undefined)?.mode);
+    // 分配方式优先看草稿里的目标行；这条规则还没有目标行时退回规则元数据（含本次弹窗里先改过的 seed）。
+    const editingMode = normalizeRouteMode(editingTargets.find((target) => target.mode !== undefined)?.mode ?? editingRuleHead?.mode);
     const editingSimpleMode = simpleModeOf(editingMode);
     const lineKey = (target: AccessPlanRouteTarget) => (target.id !== undefined ? `id:${target.id}` : `ch:${target.channel_id}:${target.upstream_model}`);
     const editingLines = (() => {
@@ -328,6 +344,8 @@ export function useRouteTargetsEditor({ plan, channels, channelModels, channelMo
     const setEditingMode = (next: SimpleRouteMode) => {
         if (next === editingSimpleMode) return;
         setDialogOrder(null);
+        // 还没有目标行可改：把选择记进 seed，加第一个渠道时按它建行（和 switchToFirst/Rotate 同口径）。
+        if (editingTargets.length === 0) setRuleSeed((seed) => ({ ...seed, ...(next === 'first' ? { mode: 3, priority_overridden: true } : { mode: 1, priority_overridden: false }) }));
         updateEditingRule((group) => (next === 'first' ? switchToFirst(group) : switchToRotate(group)));
     };
     const setEditingPriority = (target: AccessPlanRouteTarget, priority: number) => {
@@ -351,8 +369,11 @@ export function useRouteTargetsEditor({ plan, channels, channelModels, channelMo
             return group.map((target) => next.get(lineKey(target)) ?? target);
         });
     };
-    const editingRuleHead = editingTargets[0];
-    const setEditingRuleField = (patch: Partial<AccessPlanRouteTarget>) => updateEditingRule((group) => group.map((target) => ({ ...target, ...patch })));
+    const setEditingRuleField = (patch: Partial<AccessPlanRouteTarget>) => {
+        // 规则级字段：有目标行就直接改这些行；一行都没有时先记 seed，等第一行建出来再带上。
+        if (editingTargets.length === 0) setRuleSeed((seed) => ({ ...seed, ...routeRuleLevelPatch(patch) }));
+        updateEditingRule((group) => group.map((target) => ({ ...target, ...patch })));
+    };
     const channelNameOf = (channelId: number) => channels.find((channel) => channel.id === channelId)?.name ?? t('routes.missingChannel', { id: channelId });
 
     const dialogDirty = editingRequestModel !== null && dialogSnapshot !== null && !sameDraft(targets, dialogSnapshot);
@@ -411,6 +432,7 @@ export function useRouteTargetsEditor({ plan, channels, channelModels, channelMo
         changeCanvasPriority, moveEditorTargetToTop, save, closeRequestEditor,
         editingMode, editingSimpleMode, lineKey, editingLines, setEditingMode,
         setEditingPriority, onLineDragEnd, editingRuleHead, setEditingRuleField,
+        newTargetDefaults: routeRuleDefaults(editingRuleHead),
         channelNameOf, requestCloseEditor, discardRequestEditor, fillJSON,
         advancedRef, openJson, ensureJSON, applyJSON,
     };

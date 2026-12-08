@@ -1,17 +1,26 @@
 import type { ApiError } from '@/api/types';
 import type { LLMInfo } from '@/api/endpoints/model';
-import type { AccessPlan, AccessPlanRouteTarget } from '@/api/endpoints/access-plan';
+import type { AccessPlan, AccessPlanRouteRule, AccessPlanRouteTarget } from '@/api/endpoints/access-plan';
 import { cleanOneMillionModelName } from '@/lib/model-aliases';
 import { displayPriority, renumberFirst, setRotatePriority, simpleModeOf, sortByTryOrder } from './route-mode';
 import { accessPlanText } from './text';
 import type { RouteChannelModel } from './types';
 
-/** 方案页只管路由：列表里每个目标带着所属规则的系统提示词（只读回显），保存时不发回去。
- *  后端整表保存也会沿用已有规则的提示词，提示词只在「提示词」页改。 */
+/**
+ * 路由整表保存只发这一组字段。白名单而不是黑名单：列表回显里凡是这里没列的东西
+ * （规则别的层读回来的只读字段、后端以后新加的字段）一律不发回去，保存永远只写路由。
+ */
+const ROUTE_SAVE_FIELDS: ReadonlySet<string> = new Set<string>([
+    'id', 'access_plan_id', 'request_model', 'channel_id', 'upstream_model', 'priority', 'weight',
+    'enabled', 'mode', 'priority_overridden', 'billing_model_source', 'billing_model_override', 'fallback_mode',
+]);
+
 export function withoutPromptFields(target: AccessPlanRouteTarget): AccessPlanRouteTarget {
-    const { system_prompt_override: _text, prompt_override_mode: _mode, prompt_override_enabled: _enabled, ...rest } = target;
-    void _text; void _mode; void _enabled;
-    return rest;
+    const kept: Partial<AccessPlanRouteTarget> = {};
+    for (const [field, value] of Object.entries(target)) {
+        if (value !== undefined && ROUTE_SAVE_FIELDS.has(field)) Object.assign(kept, { [field]: value });
+    }
+    return kept as AccessPlanRouteTarget;
 }
 
 export function apiErrorMessage(error: unknown): string | undefined {
@@ -163,33 +172,119 @@ export function computePlanModelPricing(model: LLMInfo, plan: AccessPlan | null)
     };
 }
 
-export function groupedRouteTargets(targets: AccessPlanRouteTarget[]) {
-    const grouped = new Map<string, AccessPlanRouteTarget[]>();
+/** 画布一行：同一 requestKey 的全部目标（含已失效的），外加「这条规则一行目标都没有」的标记。 */
+export type RouteTargetRow = {
+    requestKey: string;
+    requestModel: string;
+    mode: 1 | 3 | 6;
+    /** 冻结排序期间每张卡的真实顺位（见 edit-state.ts 的 applyFrozenOrder）；平时为空 = 按下标。 */
+    ranks: number[] | undefined;
+    targets: AccessPlanRouteTarget[];
+    /** 规则在库里还在，但一行目标都没留下（渠道退订 / 老数据）：画布仍要画出这个模型。 */
+    emptyRule?: boolean;
+};
 
-    targets.forEach((target) => {
-        const requestModel = cleanOneMillionModelName(target.request_model);
-        const requestKey = requestModel.toLowerCase();
-        const current = grouped.get(requestKey) ?? [];
+const requestKeyOf = (requestModel: string) => cleanOneMillionModelName(requestModel).toLowerCase();
+const modeOfGroup = (group?: AccessPlanRouteTarget[]) => group?.find((target) => target.mode !== undefined)?.mode;
+
+/**
+ * 画布分行：targets 里的每一行（含已失效的，失效项在渲染层打标，绝不在这里静默丢掉），
+ * 加上「规则存在但一行目标都没有」的模型 —— 后者 targets 为空、mode 沿用规则、emptyRule:true，
+ * 否则渠道退订后整条规则会从画布上消失。同一 requestKey 只出一行：按清洗后的小写比较，
+ * 大小写 / 空格的差别不会把一条规则劈成两个节点；已有目标行（哪怕是已失效的）的规则也不再补空行。
+ * editableTargets = 草稿里还能用的目标：它们的 mode 比已存目标的回显新，弹窗改完立刻生效。
+ */
+export function groupedRouteTargets(
+    targets: AccessPlanRouteTarget[],
+    rules: readonly AccessPlanRouteRule[] = [],
+    editableTargets: readonly AccessPlanRouteTarget[] = targets,
+): RouteTargetRow[] {
+    const bucket = (into: Map<string, AccessPlanRouteTarget[]>, target: AccessPlanRouteTarget) => {
+        const requestKey = requestKeyOf(target.request_model);
+        const current = into.get(requestKey) ?? [];
         current.push(target);
-        grouped.set(requestKey, current);
-    });
+        into.set(requestKey, current);
+    };
+    const grouped = new Map<string, AccessPlanRouteTarget[]>();
+    const editableByKey = new Map<string, AccessPlanRouteTarget[]>();
+    targets.forEach((target) => bucket(grouped, target));
+    editableTargets.forEach((target) => bucket(editableByKey, target));
 
-    return [...grouped.entries()]
-        .map(([requestKey, routeTargets]) => {
-            // 数字在两档里的含义相反：优先填充 = 顺位（越小越先），分层轮询 = 层级（越大越先）。
-            // 画布必须按「谁先被尝试」从上往下画，否则同一个 + 会让节点往下掉、看起来被贬到队尾，
-            // 而选路其实先打它 —— 这正是审查抓到的「画布和选路对穿」。
-            const rowMode = normalizeRouteMode(routeTargets.find((target) => target.mode !== undefined)?.mode);
-            return {
-                requestKey,
-                requestModel: cleanOneMillionModelName(routeTargets[0]?.request_model ?? '') || accessPlanText('routes.unset'),
-                mode: rowMode,
-                // 冻结排序期间每张卡的真实顺位（见 edit-state.ts 的 applyFrozenOrder）；平时为空 = 按下标。
-                ranks: undefined as number[] | undefined,
-                targets: sortByTryOrder(routeTargets, rowMode),
-            };
-        })
-        .sort((a, b) => a.requestModel.localeCompare(b.requestModel));
+    const ruleByKey = new Map<string, AccessPlanRouteRule>();
+    rules.forEach((rule) => {
+        const requestKey = requestKeyOf(rule.request_model);
+        if (requestKey && !ruleByKey.has(requestKey)) ruleByKey.set(requestKey, rule);
+    });
+    const keys = [...grouped.keys()];
+    ruleByKey.forEach((_rule, requestKey) => { if (!grouped.has(requestKey)) keys.push(requestKey); });
+
+    return keys.map((requestKey) => {
+        const routeTargets = grouped.get(requestKey) ?? [];
+        const rule = ruleByKey.get(requestKey);
+        // 数字在两档里的含义相反：优先填充 = 顺位（越小越先），分层轮询 = 层级（越大越先）。
+        // 画布必须按「谁先被尝试」从上往下画，否则同一个 + 会让节点往下掉、看起来被贬到队尾，
+        // 而选路其实先打它 —— 这正是审查抓到的「画布和选路对穿」。
+        const rowMode = normalizeRouteMode(modeOfGroup(editableByKey.get(requestKey)) ?? modeOfGroup(routeTargets) ?? rule?.mode);
+        const row: RouteTargetRow = {
+            requestKey,
+            requestModel: cleanOneMillionModelName(routeTargets[0]?.request_model ?? rule?.request_model ?? '') || accessPlanText('routes.unset'),
+            mode: rowMode,
+            ranks: undefined,
+            targets: sortByTryOrder(routeTargets, rowMode),
+            emptyRule: routeTargets.length === 0,
+        };
+        return row;
+    }).sort((a, b) => a.requestModel.localeCompare(b.requestModel));
+}
+
+/** 规则级字段：新加进这条规则的第一行目标要从这里继承，不能拿界面默认值把规则口径改掉。 */
+const RULE_LEVEL_FIELDS: ReadonlyArray<keyof AccessPlanRouteTarget> = [
+    'mode', 'fallback_mode', 'billing_model_source', 'billing_model_override', 'priority_overridden',
+];
+
+/** 只保留规则级字段，别的（目标行自己的列）一律不接。 */
+export function routeRuleLevelPatch(patch: Partial<AccessPlanRouteTarget>): Partial<AccessPlanRouteTarget> {
+    const kept: Partial<AccessPlanRouteTarget> = {};
+    for (const field of RULE_LEVEL_FIELDS) {
+        const value = patch[field];
+        if (value !== undefined) Object.assign(kept, { [field]: value });
+    }
+    return kept;
+}
+
+/**
+ * 新增目标的规则默认值：同一条规则的 mode 之外，fallback 与计费口径也照规则走。
+ * override 只在规则真的写了覆盖名时才带（否则新行过不了保存校验）。
+ */
+export function routeRuleDefaults(rule?: AccessPlanRouteRule | null) {
+    const override = cleanOneMillionModelName(rule?.billing_model_override ?? '');
+    const source = rule?.billing_model_source ?? 'request_model';
+    const billingModelSource = source === 'override_model' && !override ? 'request_model' : source;
+    return {
+        fallback_mode: rule?.fallback_mode ?? 'return_group',
+        billing_model_source: billingModelSource,
+        billing_model_override: billingModelSource === 'override_model' ? override : undefined,
+    };
+}
+
+/**
+ * 规则还没有目标行时，用规则元数据拼一个只读的「规则头」，弹窗照常显示分配方式与 fallback；
+ * seed = 这条规则在本次弹窗里先改过的规则级字段。
+ */
+export function routeRuleHead(rule?: AccessPlanRouteRule | null, seed?: Partial<AccessPlanRouteTarget> | null): AccessPlanRouteTarget | undefined {
+    if (!rule && !seed) return undefined;
+    const head: AccessPlanRouteTarget = {
+        request_model: cleanOneMillionModelName(rule?.request_model ?? ''),
+        channel_id: 0, upstream_model: '', priority: 1, weight: 1, enabled: true,
+        mode: rule?.mode,
+        ...routeRuleDefaults(rule),
+    };
+    const applied = routeRuleLevelPatch(seed ?? {});
+    for (const field of RULE_LEVEL_FIELDS) {
+        const value = applied[field];
+        if (value !== undefined) Object.assign(head, { [field]: value });
+    }
+    return head;
 }
 
 export function cleanRouteTargetModels(target: AccessPlanRouteTarget): AccessPlanRouteTarget {

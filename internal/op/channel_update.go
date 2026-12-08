@@ -228,7 +228,7 @@ func ChannelUpdate(req *model.ChannelUpdateRequest, ctx context.Context) (*model
 	}
 	if req.ModelMapping != nil {
 		selectFields = append(selectFields, "model_mapping")
-		updates.ModelMapping = *req.ModelMapping
+		updates.ModelMapping = model.NormalizeModelMapping(*req.ModelMapping)
 	}
 	if req.OpenAIChatPath != nil {
 		selectFields = append(selectFields, "open_ai_chat_path")

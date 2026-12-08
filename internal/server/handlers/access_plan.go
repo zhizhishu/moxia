@@ -25,6 +25,7 @@ func registerAccessPlanRoutes() {
 		AddRoute(router.NewRoute("/billing-profile/list", http.MethodGet).Handle(listAccessBillingProfiles)).
 		AddRoute(router.NewRoute("/create", http.MethodPost).Handle(createAccessPlan)).
 		AddRoute(router.NewRoute("/update", http.MethodPost).Handle(updateAccessPlan)).
+		AddRoute(router.NewRoute("/member-channels/update", http.MethodPost).Handle(updateAccessPlanMemberChannels)).
 		AddRoute(router.NewRoute("/prompt/update", http.MethodPost).Handle(updateAccessPlanPrompt)).
 		AddRoute(router.NewRoute("/route-prompt/update", http.MethodPost).Handle(updateAccessPlanRoutePrompt)).
 		AddRoute(router.NewRoute("/delete/:id", http.MethodDelete).Handle(deleteAccessPlan)).

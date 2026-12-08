@@ -143,6 +143,10 @@ type AccessPlan struct {
 	DefaultMultiplier float64                  `json:"default_multiplier" gorm:"-"`
 	BillingRules      []AccessBillingModelRule `json:"billing_rules,omitempty" gorm:"-"`
 	RouteTargets      []AccessRouteTarget      `json:"route_targets,omitempty" gorm:"-"`
+	// MemberChannelIDs 是这个方案显式勾选的成员渠道 ID，升序、永不为 nil（没有成员是空数组
+	// []，不是 null）。只读投影：真值在 access_plan_channels 表（见 op/access_plan_member.go），
+	// 由 op.accessPlanRefreshCache 每次重建缓存时按 plan ID 重新填，不落 access_plans 的任何列。
+	MemberChannelIDs []int `json:"member_channel_ids" gorm:"-"`
 }
 
 type AccessRouteProfile struct {

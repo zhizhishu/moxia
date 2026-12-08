@@ -2,7 +2,7 @@
 
 import { memo } from 'react';
 import { Handle, Position, type NodeProps, type NodeTypes } from '@xyflow/react';
-import { PencilLine, Repeat } from 'lucide-react';
+import { AlertTriangle, PencilLine, Repeat } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -29,8 +29,9 @@ const RequestFlowCard = memo(function RequestFlowCard({ data }: NodeProps<Reques
         : null;
     const modeLabel = modeKey ? accessPlanText(modeKey) : null;
     const modeHint = modeKey ? accessPlanText(`${modeKey}Hint`) : undefined;
+    const emptyHint = accessPlanText('routes.emptyRuleHint');
     return (
-        <div className="rounded-2xl border border-amber-500/25 bg-amber-500/10 px-3 py-2" style={{ width: REQ_W, height: REQ_H }}>
+        <div className={cn('rounded-2xl border px-3 py-2', data.empty ? 'border-dashed border-amber-500/50 bg-muted/30' : 'border-amber-500/25 bg-amber-500/10')} style={{ width: REQ_W, height: REQ_H }}>
             <Handle type="target" position={Position.Left} className="!size-2 !border-2 !border-background !bg-amber-500" />
             <div className="flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.16em] text-amber-600 dark:text-amber-300">
@@ -54,10 +55,16 @@ const RequestFlowCard = memo(function RequestFlowCard({ data }: NodeProps<Reques
                     onClick={() => data.onEditRequest(data.editTarget)}
                     onPointerDown={(event) => event.stopPropagation()}
                 >
-                    <PencilLine className="size-3" />{accessPlanText('routes.quickEdit')}
+                    <PencilLine className="size-3" />{accessPlanText(data.empty ? 'routes.addOrEditChannel' : 'routes.quickEdit')}
                 </Button>
             </div>
-            <div className="mt-1.5 break-all font-mono text-[13px] font-black leading-snug text-foreground line-clamp-2">{data.requestModel}</div>
+            <div className={cn('mt-1.5 break-all font-mono text-[13px] font-black leading-snug text-foreground', data.empty ? 'line-clamp-1' : 'line-clamp-2')}>{data.requestModel}</div>
+            {/* 空规则（这条请求模型还没绑定任何渠道）：必须看得见，不能从画布上消失。 */}
+            {data.empty ? (
+                <div title={emptyHint} className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-medium text-amber-700 dark:text-amber-300">
+                    <AlertTriangle className="size-2.5" />{accessPlanText('routes.unboundChannel')}
+                </div>
+            ) : null}
             <Handle type="source" position={Position.Right} className="!size-2 !border-2 !border-background !bg-amber-500" />
         </div>
     );
@@ -231,15 +238,24 @@ const MapFromCard = memo(function MapFromCard({ data }: NodeProps<MapFromFlowNod
     );
 });
 
-// 渠道映射：右卡（#渠道 · 上游名，复用目标卡风格）
+// 渠道映射：右卡（#渠道 · 上游名，复用目标卡风格）。停用渠道的映射照样画出来，但整卡灰掉 + 「已停用」，
+// 绝不亮绿点——否则看起来像这条重定向还在生效。
 const MapToCard = memo(function MapToCard({ data }: NodeProps<MapToFlowNode>) {
     return (
-        <div className="grid grid-cols-[minmax(84px,1.1fr)_minmax(96px,1.6fr)] items-center gap-3 rounded-2xl border border-emerald-500/25 bg-card/90 px-3 py-2" style={{ width: TGT_W, height: TGT_H }}>
-            <Handle type="target" position={Position.Left} className="!size-2 !border-2 !border-background !bg-emerald-500" />
+        <div className={cn(
+            'grid grid-cols-[minmax(84px,1.1fr)_minmax(96px,1.6fr)] items-center gap-3 rounded-2xl border bg-card/90 px-3 py-2',
+            data.enabled ? 'border-emerald-500/25' : 'border-border opacity-65',
+        )} style={{ width: TGT_W, height: TGT_H }}>
+            <Handle type="target" position={Position.Left} className={cn('!size-2 !border-2 !border-background', data.enabled ? '!bg-emerald-500' : '!bg-muted-foreground')} />
             <div className="min-w-0">
                 <div className="flex min-w-0 items-center gap-1.5">
-                    <span className="size-2 shrink-0 rounded-full bg-emerald-500" />
+                    <span className={cn('size-2 shrink-0 rounded-full', data.enabled ? 'bg-emerald-500' : 'bg-muted-foreground')} />
                     <span className="truncate text-sm font-bold text-foreground">{data.channelName}</span>
+                    {data.enabled ? null : (
+                        <Badge variant="outline" className="shrink-0 rounded-full border-muted-foreground/40 px-1.5 py-0 text-[10px] text-muted-foreground">
+                            {accessPlanText('routes.mappingDisabled')}
+                        </Badge>
+                    )}
                 </div>
                 <div className="mt-0.5 text-[10px] text-muted-foreground">#{data.channelId}</div>
             </div>

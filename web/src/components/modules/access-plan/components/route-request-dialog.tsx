@@ -26,7 +26,7 @@ export function RouteRequestDialog({ editor, channels, channelMappings }: {
         setEditingMode, editingTargets, editingMode, channelNameOf, editingRuleHead,
         setEditingRuleField, modelsForChannel, editingLines, setDraggingLine,
         onLineDragEnd, lineKey, updateTarget, moveEditorTargetToTop, setEditingPriority,
-        invalid, saveBusy, draggingLine, save, closeRequestEditor,
+        invalid, saveBusy, draggingLine, save, closeRequestEditor, newTargetDefaults,
     } = editor;
     return (
         <Dialog open={editingRequestModel !== null} onOpenChange={(open) => { if (!open) requestCloseEditor(); }}>
@@ -144,6 +144,8 @@ export function RouteRequestDialog({ editor, channels, channelMappings }: {
                             // 否则列表里加个渠道就把这条规则悄悄降级回纯轮询。
                             const spreadRow = isSpreadMode(groupMode);
                             const rowMode = spreadRow ? spreadModeValue(groupMode) : 3;
+                            // 第一行也跟规则的 fallback / 计费口径走（规则还没有目标行时从 route_profile.rules 继承），
+                            // 不能把规则已有的口径改成界面默认值。
                             setTargets((current) => [
                                 ...current,
                                 {
@@ -153,10 +155,11 @@ export function RouteRequestDialog({ editor, channels, channelMappings }: {
                                     priority: spreadRow ? 1 : Math.max(1, maxPriority + 1),
                                     weight: 1,
                                     enabled: true,
-                                    billing_model_source: 'request_model',
+                                    billing_model_source: newTargetDefaults.billing_model_source,
+                                    billing_model_override: newTargetDefaults.billing_model_override,
                                     mode: rowMode,
                                     priority_overridden: rowMode !== 1,
-                                    fallback_mode: 'return_group',
+                                    fallback_mode: newTargetDefaults.fallback_mode,
                                 },
                             ]);
                         };

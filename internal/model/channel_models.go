@@ -88,6 +88,28 @@ func NormalizeChannelModelNames(modelNames []string) []string {
 	return result
 }
 
+// ModelMapping is a channel's model_mapping: client-visible name -> upstream name.
+type ModelMapping = map[string]string
+
+// NormalizeModelMapping trims both sides of every model_mapping entry and drops the
+// entries left empty on either side. Nil in, nil out; a non-nil input always yields a
+// non-nil map. Nothing else is touched (no case folding, no second hop, no merging).
+func NormalizeModelMapping(raw ModelMapping) ModelMapping {
+	if raw == nil {
+		return nil
+	}
+	normalized := make(ModelMapping, len(raw))
+	for clientName, upstreamName := range raw {
+		client := strings.TrimSpace(clientName)
+		upstream := strings.TrimSpace(upstreamName)
+		if client == "" || upstream == "" {
+			continue
+		}
+		normalized[client] = upstream
+	}
+	return normalized
+}
+
 // ChannelSelectedModelNames returns the models explicitly enabled by an
 // administrator. The legacy Model/CustomModel CSV fields remain as the
 // compatibility view for old databases and older UI payloads.

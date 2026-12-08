@@ -2,6 +2,7 @@ package op
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 
@@ -51,6 +52,17 @@ func accessPlanMemberChannelIDsTx(q *gorm.DB, planID int) (map[int]bool, error) 
 		out[id] = true
 	}
 	return out, nil
+}
+
+// sortedAccessPlanMemberChannelIDs 把成员集合摊成升序切片；没有成员时返回空切片（非 nil），
+// 这样方案 JSON 里的 member_channel_ids 永远是数组而不是 null。
+func sortedAccessPlanMemberChannelIDs(members map[int]bool) []int {
+	ids := make([]int, 0, len(members))
+	for channelID := range members {
+		ids = append(ids, channelID)
+	}
+	sort.Ints(ids)
+	return ids
 }
 
 // replaceAccessPlanMembersTx 把一个方案的成员集合整体换成 channelIDs。调用方在自己的事务里调用，
@@ -141,4 +153,217 @@ func AccessPlanMemberChannelsSet(planID int, channelIDs []int, ctx context.Conte
 	return db.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		return replaceAccessPlanMembersTx(tx, planID, channelIDs)
 	})
+}
+
+// ErrInvalidAccessPlanMemberChannels 是成员渠道入参本身不合法（方案 ID 或某个渠道 ID <= 0、
+// 渠道不存在）。handler 据此回 400；方案不存在仍回 gorm.ErrRecordNotFound。
+var ErrInvalidAccessPlanMemberChannels = errors.New("invalid access plan member channels")
+
+// AccessPlanUpdateMemberChannels 显式重设一个方案的成员渠道集合，并立刻把该档的 route targets
+// 对齐到新集合（管理员「逐档勾选成员」的主入口）：
+//   - 成员表整体换成去重升序后的 channelIDs（channel 必须全存在）；
+//   - 本次被移出成员集合、且同一路由档案下没有别的方案还保留的渠道，其 target 行一并删除；
+//   - 规则行一律保留（规则是档案级的：mode/fallback/计费/提示词都不动，删目标不等于删规则）；
+//   - 提交后先重建方案缓存、再跑一次同步，最后从缓存读回最新方案返回。
+func AccessPlanUpdateMemberChannels(planID int, channelIDs []int, ctx context.Context) (*model.AccessPlan, error) {
+	if planID <= 0 {
+		return nil, ErrInvalidAccessPlanMemberChannels
+	}
+	want, err := normalizeAccessPlanMemberChannelIDs(channelIDs)
+	if err != nil {
+		return nil, err
+	}
+	q := db.GetDB().WithContext(ctx)
+	var plan model.AccessPlan
+	if err := q.First(&plan, planID).Error; err != nil {
+		return nil, err
+	}
+	if err := accessPlanEnsureMemberChannelsExist(q, want); err != nil {
+		return nil, err
+	}
+
+	tx := q.Begin()
+	if err := tx.Error; err != nil {
+		return nil, err
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			tx.Rollback()
+			panic(r)
+		}
+	}()
+
+	prevMembers, err := accessPlanMemberChannelIDsTx(tx, plan.ID)
+	if err != nil {
+		tx.Rollback()
+		return nil, err
+	}
+	prevTargetChs, err := accessPlanProfileTargetChannelIDsTx(tx, plan.RouteProfileID)
+	if err != nil {
+		tx.Rollback()
+		return nil, err
+	}
+	if err := replaceAccessPlanMembersTx(tx, plan.ID, want); err != nil {
+		tx.Rollback()
+		return nil, err
+	}
+	if err := deleteAccessPlanCancelledChannelTargetsTx(tx, plan, want, prevMembers, prevTargetChs); err != nil {
+		tx.Rollback()
+		return nil, err
+	}
+	if err := tx.Commit().Error; err != nil {
+		return nil, err
+	}
+	if err := accessPlanRefreshCache(ctx); err != nil {
+		return nil, err
+	}
+	if err := AccessPlanSyncEnabledChannels(ctx); err != nil {
+		return nil, err
+	}
+	latest, err := accessPlanGetCached(plan.ID, ctx)
+	if err != nil {
+		return nil, err
+	}
+	return copyAccessPlan(latest), nil
+}
+
+// normalizeAccessPlanMemberChannelIDs 去重升序；任何一个 ID <= 0 直接回哨兵错误。
+func normalizeAccessPlanMemberChannelIDs(channelIDs []int) ([]int, error) {
+	want := make([]int, 0, len(channelIDs))
+	seen := make(map[int]bool, len(channelIDs))
+	for _, channelID := range channelIDs {
+		if channelID <= 0 {
+			return nil, fmt.Errorf("%w: channel id %d", ErrInvalidAccessPlanMemberChannels, channelID)
+		}
+		if seen[channelID] {
+			continue
+		}
+		seen[channelID] = true
+		want = append(want, channelID)
+	}
+	sort.Ints(want)
+	return want, nil
+}
+
+// accessPlanEnsureMemberChannelsExist 确认 channelIDs 全都在 channels 表里：成员只能指向真渠道，
+// 否则同步会给一个已删渠道留下永远不生效的目标行。
+func accessPlanEnsureMemberChannelsExist(q *gorm.DB, channelIDs []int) error {
+	if len(channelIDs) == 0 {
+		return nil
+	}
+	found := make([]int, 0, len(channelIDs))
+	if err := q.Model(&model.Channel{}).Where("id IN ?", channelIDs).Pluck("id", &found).Error; err != nil {
+		return fmt.Errorf("load access plan member channels: %w", err)
+	}
+	if len(found) == len(channelIDs) {
+		return nil
+	}
+	have := make(map[int]bool, len(found))
+	for _, channelID := range found {
+		have[channelID] = true
+	}
+	for _, channelID := range channelIDs {
+		if !have[channelID] {
+			return fmt.Errorf("%w: channel %d not found", ErrInvalidAccessPlanMemberChannels, channelID)
+		}
+	}
+	return nil
+}
+
+// accessPlanProfileTargetChannelIDsTx 读一个路由档案下所有规则已经建出来的 target 渠道集合。
+func accessPlanProfileTargetChannelIDsTx(q *gorm.DB, routeProfileID int) (map[int]bool, error) {
+	out := make(map[int]bool)
+	if routeProfileID <= 0 {
+		return out, nil
+	}
+	ruleIDs := make([]int, 0)
+	if err := q.Model(&model.AccessRouteRule{}).Where("route_profile_id = ?", routeProfileID).Pluck("id", &ruleIDs).Error; err != nil {
+		return nil, fmt.Errorf("load route profile %d rules: %w", routeProfileID, err)
+	}
+	if len(ruleIDs) == 0 {
+		return out, nil
+	}
+	channelIDs := make([]int, 0)
+	if err := q.Model(&model.AccessRouteTarget{}).Where("route_rule_id IN ?", ruleIDs).Distinct().Pluck("channel_id", &channelIDs).Error; err != nil {
+		return nil, fmt.Errorf("load route profile %d target channels: %w", routeProfileID, err)
+	}
+	for _, channelID := range channelIDs {
+		if channelID > 0 {
+			out[channelID] = true
+		}
+	}
+	return out, nil
+}
+
+// deleteAccessPlanCancelledChannelTargetsTx 删除「这次明确取消的成员」在这个档案下留下的 target 行。
+//
+// 取消范围 =（原成员 ∪ 原档案已有 target 渠道）− 新成员集合：写入口一旦整体重设成员，就顺手把
+// 「有 target 但从不是成员」的存量行一起收敛。还要满足「同一档案下没有别的方案仍把它当成员」：
+// 档案级 target 行是多方案共用的，另一个档还勾着它时删掉就是替那个档改路由。规则行一律保留。
+func deleteAccessPlanCancelledChannelTargetsTx(tx *gorm.DB, plan model.AccessPlan, want []int, prevMembers, prevTargetChs map[int]bool) error {
+	keep := make(map[int]bool, len(want))
+	for _, channelID := range want {
+		keep[channelID] = true
+	}
+	cancelled := make([]int, 0, len(prevMembers)+len(prevTargetChs))
+	seen := make(map[int]bool, len(prevMembers)+len(prevTargetChs))
+	for _, set := range []map[int]bool{prevMembers, prevTargetChs} {
+		for channelID := range set {
+			if channelID <= 0 || keep[channelID] || seen[channelID] {
+				continue
+			}
+			seen[channelID] = true
+			cancelled = append(cancelled, channelID)
+		}
+	}
+	if len(cancelled) == 0 || plan.RouteProfileID <= 0 {
+		return nil
+	}
+	sort.Ints(cancelled)
+
+	siblingPlanIDs := make([]int, 0)
+	if err := tx.Model(&model.AccessPlan{}).
+		Where("route_profile_id = ? AND id <> ?", plan.RouteProfileID, plan.ID).
+		Pluck("id", &siblingPlanIDs).Error; err != nil {
+		return fmt.Errorf("load sibling plans for route profile %d: %w", plan.RouteProfileID, err)
+	}
+	if len(siblingPlanIDs) > 0 {
+		shared := make([]int, 0)
+		if err := tx.Model(&model.AccessPlanChannel{}).
+			Where("plan_id IN ? AND channel_id IN ?", siblingPlanIDs, cancelled).
+			Distinct().Pluck("channel_id", &shared).Error; err != nil {
+			return fmt.Errorf("load sibling plan members: %w", err)
+		}
+		if len(shared) > 0 {
+			sharedSet := make(map[int]bool, len(shared))
+			for _, channelID := range shared {
+				sharedSet[channelID] = true
+			}
+			remaining := make([]int, 0, len(cancelled))
+			for _, channelID := range cancelled {
+				if !sharedSet[channelID] {
+					remaining = append(remaining, channelID)
+				}
+			}
+			cancelled = remaining
+		}
+	}
+	if len(cancelled) == 0 {
+		return nil
+	}
+
+	ruleIDs := make([]int, 0)
+	if err := tx.Model(&model.AccessRouteRule{}).
+		Where("route_profile_id = ?", plan.RouteProfileID).
+		Pluck("id", &ruleIDs).Error; err != nil {
+		return fmt.Errorf("load route rules for route profile %d: %w", plan.RouteProfileID, err)
+	}
+	if len(ruleIDs) == 0 {
+		return nil
+	}
+	if err := tx.Where("route_rule_id IN ? AND channel_id IN ?", ruleIDs, cancelled).
+		Delete(&model.AccessRouteTarget{}).Error; err != nil {
+		return fmt.Errorf("delete cancelled plan %d targets: %w", plan.ID, err)
+	}
+	return nil
 }

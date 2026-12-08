@@ -41,6 +41,29 @@ export interface AccessPlanRouteTarget {
     prompt_audience?: PromptAudience;
 }
 
+/**
+ * 路由规则（request_model 级）的非敏感字段：分配方式、计费口径、fallback 与
+ * priority_overridden 锁定，外加这条规则下的目标行。方案页只读这层。
+ */
+export interface AccessPlanRouteRule {
+    id?: number;
+    request_model: string;
+    /** 3 = fill_first 优先（默认），1 / 6 = 纯轮询 / 分层轮询。 */
+    mode?: number;
+    billing_model_source?: BillingModelSource;
+    billing_model_override?: string;
+    fallback_mode?: RouteFallbackMode;
+    priority_overridden?: boolean;
+    targets?: AccessPlanRouteTarget[];
+}
+
+/** 方案所属的路由档案（共享同一份规则）。 */
+export interface AccessPlanRouteProfile {
+    id: number;
+    name?: string;
+    rules?: AccessPlanRouteRule[];
+}
+
 export interface AccessPlan {
     id: number;
     slug: string;
@@ -49,6 +72,10 @@ export interface AccessPlan {
     is_default: boolean;
     auto_sync_channels?: boolean;
     default_multiplier: number;
+    /** 显式成员渠道（access_plan_channels）。归一化后恒为数组；空数组 = 该档还没显式勾过成员。 */
+    member_channel_ids: number[];
+    /** 所属路由档案及其规则；列表接口给不给都能跑，缺省视为未知。 */
+    route_profile?: AccessPlanRouteProfile;
     billing_profile_id?: number;
     system_prompt_override?: string;
     prompt_override_mode?: PromptOverrideMode;
@@ -65,9 +92,11 @@ export interface AccessPlan {
     updated_at?: number;
 }
 
-type AccessPlanServer = Omit<AccessPlan, 'billing_rules' | 'route_targets'> & {
+type AccessPlanServer = Omit<AccessPlan, 'billing_rules' | 'route_targets' | 'member_channel_ids'> & {
     billing_rules?: AccessPlanBillingRule[] | null;
     route_targets?: AccessPlanRouteTarget[] | null;
+    // 旧库/旧接口可能给 null 或干脆不给：归一化时一律落到空数组（= 还没显式勾成员）。
+    member_channel_ids?: number[] | null;
 };
 
 export type CreateAccessPlanRequest = {
@@ -116,6 +145,12 @@ export type UpdateAccessPlanRouteTargetsRequest = {
     targets: AccessPlanRouteTarget[];
 };
 
+/** 逐档勾选成员渠道：整集合替换（后端按此表重建 access_plan_channels）。 */
+export type UpdateAccessPlanMemberChannelsRequest = {
+    access_plan_id: number;
+    channel_ids: number[];
+};
+
 const ACCESS_PLAN_LIST_KEY = ['access-plans', 'list'] as const;
 
 function normalizeAccessPlan(plan: AccessPlanServer): AccessPlan {
@@ -124,6 +159,7 @@ function normalizeAccessPlan(plan: AccessPlanServer): AccessPlan {
         default_multiplier: plan.default_multiplier ?? 1,
         billing_rules: plan.billing_rules ?? [],
         route_targets: plan.route_targets ?? [],
+        member_channel_ids: plan.member_channel_ids ?? [],
     };
 }
 
@@ -232,6 +268,23 @@ export function useUpdateAccessPlanBillingRules() {
         },
         onError: (error) => {
             logger.error('Access plan billing update failed:', error);
+        },
+    });
+}
+
+export function useUpdateAccessPlanMemberChannels() {
+    const queryClient = useQueryClient();
+
+    return useMutation({
+        mutationFn: (data: UpdateAccessPlanMemberChannelsRequest) => (
+            apiClient.post<AccessPlanServer>('/api/v1/access-plan/member-channels/update', data)
+        ),
+        onSuccess: (data) => {
+            logger.log('Access plan member channels updated:', data);
+            invalidateAccessPlans(queryClient);
+        },
+        onError: (error) => {
+            logger.error('Access plan member channels update failed:', error);
         },
     });
 }

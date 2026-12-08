@@ -82,6 +82,7 @@ func normalizeChannelCreateModels(channel *model.Channel) {
 	}
 	rawSelectedModels := append([]string(nil), channel.SelectedModels...)
 	rawLegacyModels := xstrings.SplitTrimCompact(",", channel.Model, channel.CustomModel)
+	channel.ModelMapping = model.NormalizeModelMapping(channel.ModelMapping)
 	channel.DiscoveredModels = model.NormalizeChannelModelNames(channel.DiscoveredModels)
 	if len(channel.SelectedModels) > 0 {
 		channel.SelectedModels = model.NormalizeChannelModelNames(channel.SelectedModels)

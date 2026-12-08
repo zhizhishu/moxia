@@ -8,6 +8,8 @@ export type RequestNodeData = {
     requestModel: string;
     family: ModelFamilyKey;
     mode?: number;
+    /** 这条规则还没有任何渠道（空规则）。卡上打「未绑定渠道」标，编辑按钮变「补渠道 / 编辑」。 */
+    empty: boolean;
     /** Stable edit target; shared callback avoids per-node closures that bust memo on pan/zoom. */
     editTarget: string;
     onEditRequest: (requestModel: string) => void;
@@ -37,7 +39,8 @@ export type TargetNodeData = {
 };
 export type FamilyBandData = { family: ModelFamilyKey; label: string; modelCount: number; targetCount: number; width: number; height: number };
 export type MapFromNodeData = { fromModel: string };
-export type MapToNodeData = { channelName: string; channelId: number; toModel: string };
+/** enabled = 这条映射所在渠道还开着；停用的映射照旧画出来，但整卡灰掉（见 MapToCard）。 */
+export type MapToNodeData = { channelName: string; channelId: number; toModel: string; enabled: boolean };
 export type ChannelMapBandData = { label: string; count: number; width: number; height: number };
 
 export type PlanFlowNode = Node<PlanNodeData, 'plan'>;
