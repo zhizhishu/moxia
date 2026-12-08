@@ -2,7 +2,9 @@ package modeltest
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -948,5 +950,146 @@ func TestAuditEndpointAcceptsLargeModerationResponseAndTruncatesUTF8Preview(t *t
 	}
 	if !utf8.ValidString(preview) {
 		t.Fatalf("preview contains invalid UTF-8 rune split: %q", preview)
+	}
+}
+
+// 渠道 base url 存成**完整审计端点**时（运维常见填法），两个端点都必须拼回标准路径。
+//
+// xurl.JoinOpenAIPath 的尾巴裁剪表里有 /v1/moderations 但没有 /v1/decisions，所以
+// 「base=…/v1/decisions + 问 moderations」曾拼成 …/v1/decisions/v1/moderations：
+// 一条好渠道拿到上游 404，被报成「上游坏了」。
+func TestAuditProbeURLTrimsStoredFullEndpointBases(t *testing.T) {
+	cases := []struct {
+		name string
+		base string
+		spec auditProbeSpec
+		want string
+	}{
+		{"decisions base, decisions", "https://upstream.example/v1/decisions", decisionsAuditProbe(), "https://upstream.example/v1/decisions"},
+		{"decisions base, moderations", "https://upstream.example/v1/decisions", moderationAuditProbe(), "https://upstream.example/v1/moderations"},
+		{"decisions base trailing slash, decisions", "https://upstream.example/v1/decisions/", decisionsAuditProbe(), "https://upstream.example/v1/decisions"},
+		{"decisions base with query, moderations", "https://upstream.example/v1/decisions?api-version=1", moderationAuditProbe(), "https://upstream.example/v1/moderations?api-version=1"},
+		{"leaf decisions base, moderations", "https://upstream.example/decisions", moderationAuditProbe(), "https://upstream.example/v1/moderations"},
+		{"vendor prefixed decisions base, moderations", "https://upstream.example/api/paas/v4/decisions", moderationAuditProbe(), "https://upstream.example/api/paas/v4/v1/moderations"},
+		{"moderations base, decisions", "https://upstream.example/v1/moderations", decisionsAuditProbe(), "https://upstream.example/v1/decisions"},
+		{"systemone base, decisions", "https://upstream.example/v1/systemone", decisionsAuditProbe(), "https://upstream.example/v1/decisions"},
+		{"root, moderations", "https://upstream.example", moderationAuditProbe(), "https://upstream.example/v1/moderations"},
+		{"v1 base, decisions", "https://upstream.example/v1", decisionsAuditProbe(), "https://upstream.example/v1/decisions"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := joinAuditProbeURL(tc.base, tc.spec)
+			if err != nil {
+				t.Fatalf("joinAuditProbeURL(%q): %v", tc.base, err)
+			}
+			if got != tc.want {
+				t.Fatalf("joinAuditProbeURL(%q, %s) = %q, want %q", tc.base, tc.spec.endpointName, got, tc.want)
+			}
+		})
+	}
+}
+
+// 端到端钉住同一个 bug：base 存成完整 /v1/decisions 端点时，moderations 探针必须真的
+// 打到 /v1/moderations（而不是 …/v1/decisions/v1/moderations 这种叠两遍的路径）。
+func TestAuditProbeFromFullEndpointBaseHitsStandardPath(t *testing.T) {
+	ctx := setupModelTestDB(t)
+	cases := []struct {
+		name        string
+		baseSuffix  string
+		endpoint    string
+		reply       string
+		wantPath    string
+		wantRequest string
+	}{
+		{"decisions-shaped base, moderations", "/v1/decisions", moderationTestEndpointName, moderationOKBody(), "/v1/moderations", "/v1/moderations"},
+		{"moderations-shaped base, decisions", "/v1/moderations", decisionsTestEndpointName, decisionsOKBody(), "/v1/decisions", "/v1/decisions"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			upstream, recorder := recordingAuditUpstream(t, func(auditHit) (int, string) {
+				return http.StatusOK, tc.reply
+			})
+			channel := dbmodel.Channel{
+				Name:     "audit-full-endpoint-base-" + tc.wantPath,
+				Type:     outbound.OutboundTypeOpenAIChat,
+				Enabled:  true,
+				BaseUrls: []dbmodel.BaseUrl{{URL: upstream.URL + tc.baseSuffix}},
+				Keys:     []dbmodel.ChannelKey{{Enabled: true, ChannelKey: "audit-key"}},
+			}
+			if err := op.ChannelCreate(&channel, ctx); err != nil {
+				t.Fatalf("create channel: %v", err)
+			}
+			result, err := RunChannel(ctx, channel, dbmodel.ModelTestRequest{
+				Model:    "probe-model",
+				Endpoint: tc.endpoint,
+			})
+			if err != nil {
+				t.Fatalf("RunChannel: %v", err)
+			}
+			if len(result.Results) != 1 || !result.Results[0].Success {
+				t.Fatalf("result = %#v, want one success", result.Results)
+			}
+			if got := result.Results[0].UpstreamPath; got != tc.wantPath {
+				t.Fatalf("upstream_path = %q, want %q", got, tc.wantPath)
+			}
+			if got := result.Results[0].RequestPath; got != tc.wantRequest {
+				t.Fatalf("request_path = %q, want %q", got, tc.wantRequest)
+			}
+			hits := recorder.snapshot()
+			if len(hits) != 1 {
+				t.Fatalf("upstream requests = %d, want 1", len(hits))
+			}
+			if hits[0].path != tc.wantPath {
+				t.Fatalf("upstream path = %q, want %q (the stored endpoint must not be joined twice)", hits[0].path, tc.wantPath)
+			}
+		})
+	}
+}
+
+// 「200 头到了、body 没读完」不是形状错：必须带真实状态码 + 读错误原因，不能被
+// validateAuditProbeResponse 误诊成「上游回了不可用的 answers」（旧实现就是这个误诊断）。
+// 测试上游声明比实际写入更长的 Content-Length 后正常 return（无 sleep / 无阻塞 /
+// 不改全局 Transport 或 client 缓存），客户端 body 必然读不满：io.ErrUnexpectedEOF。
+func TestAuditProbeBodyReadErrorIsNotAShapeFailure(t *testing.T) {
+	ctx := setupModelTestDB(t)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Content-Length", "256")
+		w.WriteHeader(http.StatusOK)
+		// 半截 answers 数组：读不完整时不是答案，也不该被归因为 JSON 形状问题。
+		_, _ = w.Write([]byte(`{"answers":[{"type":"predicate"`))
+	}))
+	t.Cleanup(upstream.Close)
+
+	channel := dbmodel.Channel{
+		Name:     "audit-read-error",
+		Type:     outbound.OutboundTypeOpenAIChat,
+		Enabled:  true,
+		BaseUrls: []dbmodel.BaseUrl{{URL: upstream.URL}},
+		Keys:     []dbmodel.ChannelKey{{Enabled: true, ChannelKey: "audit-key"}},
+	}
+	status, preview, probeErr := postAuditEndpointProbe(ctx, &channel, "audit-key", "probe-model", decisionsAuditProbe(), upstream.URL+"/v1/decisions")
+	if probeErr == nil {
+		t.Fatalf("a truncated body must fail (status=%d preview=%q)", status, preview)
+	}
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want the real upstream status 200", status)
+	}
+	if preview != "" {
+		t.Fatalf("preview = %q, want nothing from an incomplete body", preview)
+	}
+	if !errors.Is(probeErr, io.ErrUnexpectedEOF) {
+		t.Fatalf("read error must keep its cause io.ErrUnexpectedEOF, got %v", probeErr)
+	}
+	if !strings.Contains(probeErr.Error(), "read response body") {
+		t.Fatalf("error = %q, want it to name the body read", probeErr.Error())
+	}
+	if strings.Contains(probeErr.Error(), "without a usable") {
+		t.Fatalf("a body read error must not be reported as a shape failure: %q", probeErr.Error())
+	}
+	for _, banned := range []string{upstream.URL, "http://"} {
+		if strings.Contains(probeErr.Error(), banned) {
+			t.Fatalf("error echoes the request url: %q", probeErr.Error())
+		}
 	}
 }

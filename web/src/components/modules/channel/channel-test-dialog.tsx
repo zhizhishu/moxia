@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { CheckCircle2, Fingerprint, Loader2, Lock, Play, RotateCw, XCircle } from 'lucide-react';
+import { Fingerprint, Loader2, Lock, Play, RotateCw } from 'lucide-react';
 import { ChannelType, type Channel } from '@/api/endpoints/channel';
 import { useChannelTestIdentity, useModelTest, type EndpointIdentity } from '@/api/endpoints/model';
 import type { ApiError } from '@/api/types';
@@ -11,14 +11,6 @@ import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import {
-    Table,
-    TableBody,
-    TableCell,
-    TableHead,
-    TableHeader,
-    TableRow,
-} from '@/components/ui/table';
 import { cn } from '@/lib/utils';
 import { cleanOneMillionModelName } from '@/lib/model-aliases';
 import {
@@ -30,39 +22,29 @@ import {
     channelTypeForTestEndpoint,
     defaultModelTestEndpointForChannel,
     isImageTestEndpoint,
+    isNonStreamOnlyTestEndpoint,
     isStreamImageTestEndpoint,
     makeModelTestPrompt,
     modelTestEndpointsForChannel,
+    planChannelTestJobs,
     sanitizeChannelTestError,
     shouldForceChannelTestStream,
     type ModelTestEndpoint,
 } from '@/lib/channel-test';
 import { getSelectedChannelModels } from './channel-utils';
-
-type CellStatus = 'testing' | 'success' | 'error';
-type CellResult = { status: CellStatus; ms?: number; error?: string; upstream_path?: string; response_preview?: string };
-// 重复次数 > 1 时的逐格汇总（治日志刷屏：不逐条落库、对话框看统计）
-type CellSummary = { total: number; done: number; ok: number; capacity: number; timeout: number; other: number; msSum: number; capacityError?: string; timeoutError?: string; otherError?: string };
+import {
+    DEDICATED_ENDPOINT_PATHS,
+    SHAPE_CLASS,
+    SHAPE_LABEL,
+    classifyError,
+    renderChannelTestResultTable,
+    renderChannelTestSummaryTable,
+    streamNoticeNames,
+    type CellResult,
+    type CellSummary,
+} from './channel-test-results';
 
 const MAX_REPEAT = 500;
-
-// 测试沿用渠道 profile，身份族按本次测试的有效渠道类型显示。
-const SHAPE_LABEL: Record<'codex' | 'claude' | 'generic', string> = {
-    codex: 'codex CLI', claude: 'claude CLI', generic: '通用 UA',
-};
-const SHAPE_CLASS: Record<'codex' | 'claude' | 'generic', string> = {
-    codex: 'bg-primary/15 text-primary',
-    claude: 'bg-amber-500/15 text-amber-600 dark:text-amber-400',
-    generic: 'bg-muted text-muted-foreground',
-};
-
-// 失败归类，供汇总模式统计（容量满是上游坏窗口特征，单列出来）
-function classifyError(err?: string): 'capacity' | 'timeout' | 'other' {
-    const e = err || '';
-    if (/负载已(经)?达到?上限|已达上限|capacity|rate.?limit|429|529/i.test(e)) return 'capacity';
-    if (/超时|timed?\s?out|timeout|deadline/i.test(e)) return 'timeout';
-    return 'other';
-}
 
 const pillClass = (selected: boolean) =>
     cn(
@@ -71,6 +53,12 @@ const pillClass = (selected: boolean) =>
             ? 'border-primary/50 bg-primary/15 text-primary'
             : 'border-border/70 bg-background/60 text-muted-foreground hover:bg-muted',
     );
+
+// 模型胶囊里是**长单 token**（vendor/verylongprefix…/omni-moderation-latest）：flex-wrap
+// 只能把整颗按钮换行、断不了词，所以模型按钮单独补上宽度上限 + 可断词 + 左对齐，
+// 保证 390px 下不溢出也不裁字；端点胶囊是短英文标签，保持原样。
+const modelPillClass = (selected: boolean) =>
+    cn(pillClass(selected), 'min-w-0 max-w-full whitespace-normal break-all text-left');
 
 function apiErrorMessage(error: unknown): string | undefined {
     return (error as ApiError | undefined)?.message;
@@ -103,6 +91,33 @@ function AdvancedChannelTestDialog({
     const repeat = Math.max(1, Math.min(MAX_REPEAT, Math.floor(Number(repeatInput)) || 1));
     const [testing, setTesting] = useState(false);
     const identityQuery = useChannelTestIdentity(channel.id, open);
+
+    // 专用模型路由：审查模型（omni-moderation-* / text-moderation-* …）与向量模型
+    // （text-embedding-* / bge-* / *-embedding …）即使勾的是对话端点（responses / chat /
+    // claude / gemini），上游也只会在它自己的专用接口上跑；决策（Decisions / SystemOne）
+    // 名字里没有协议标记，仍必须由人显式选。计划在发送之前就算准这件事：四种对话端点
+    // 遇到这类模型换成专用端点（custom 与显式专用端点不改），最终 (端点, 模型) 去重——
+    // 所以重复模式与多选组合都不会多发一条请求。
+    // 运行按钮计数、结果表、流式开关、身份显示全部读这一份计划，界面和真实请求才对得上。
+    const plan = useMemo(
+        () => planChannelTestJobs([...endpoints], [...models], channel.type),
+        [endpoints, models, channel.type],
+    );
+
+    // 这次真会发请求的端点（plan.jobs 去重后的有效端点）：流式锁 / 图片控件 / 身份
+    // 都按它算，而不是按用户勾了什么。
+    const plannedEndpoints = useMemo(() => {
+        const fromJobs = new Set<ModelTestEndpoint>();
+        for (const job of plan.jobs) fromJobs.add(job.endpoint);
+        // 有 job 时只认 job：一个被完全替换掉的勾选端点（例如专用模型下被换走的
+        // Responses）绝不能混进来，否则纯 moderation 仍会错误显示「恒流式 / codex」。
+        if (fromJobs.size > 0) return [...fromJobs];
+        // 还没选模型（计划为空）时回退到勾选端点，让流式开关/说明仍能如实反映
+        // 「打算测什么」，而不是空手装作没有端点。
+        return [...endpoints];
+    }, [plan, endpoints]);
+
+    const plannedEndpointSet = useMemo(() => new Set(plannedEndpoints), [plannedEndpoints]);
 
     const modelsSignature = `${channel.id}:${allModels.join('\0')}`;
 
@@ -162,21 +177,22 @@ function AdvancedChannelTestDialog({
         });
     }, [open, modelsSignature]); // eslint-disable-line react-hooks/exhaustive-deps
 
-    // Shape / Stream lock: 对当前选中的 models + endpoints + 渠道配置调用 SSOT，
-    // 但必须**逐端点**算，不能整批套一个渠道级的值。
+    // 流式锁 / streamFor 的唯一来源：逐端点算，不整批套一个渠道级值。
     //
-    // 为什么：图片端点固定非流式（后端 image_channel.go:112 `stream := false` 写死，
-    // 不读 request.Stream；UA 走 relay/images.go:1012 的 genericUAForChannel），而
-    // responses / claude 端点恒流式。"多个端点混测"时两种结论并存——整批套一个值，
-    // 要么把图片那一格谎报成流式，要么把 responses 那一格真发成非流式。
+    // 为什么：图片端点后端写死非流式（image_channel.go:112 `stream := false`，不读
+    // request.Stream；UA 走 relay/images.go:1012 的 genericUAForChannel），嵌入 / 审查 /
+    // 决策端点同样只回一份完整响应，而 responses / claude 端点恒流式。"多个端点
+    // 混测"时几种结论并存，整批套一个值必然有一格在撒谎。
+    //
+    // 判据的主语是 plannedEndpoints（= 真会发请求的端点），不是勾选集合：自动匹配把
+    // Responses 换成 Moderation 之后，开关不能再拿 Responses 的"恒流式"说事。
     const streamLock = useMemo(() => {
-        const selectedModelList = Array.from(models);
         const perEndpoint = new Map<ModelTestEndpoint, boolean>();
-        for (const ep of endpoints) {
+        for (const ep of plannedEndpoints) {
+            // 不传 models：模型名从不锁流式（runner.go:911-914 显式 stream 优先）。
             perEndpoint.set(
                 ep,
                 shouldForceChannelTestStream({
-                    models: selectedModelList,
                     endpoint: ep,
                     anthropicContext1M: channel.anthropic_context_1m,
                     channelType: channelTypeForTestEndpoint(channel.type, ep),
@@ -184,34 +200,83 @@ function AdvancedChannelTestDialog({
                 }),
             );
         }
-        const selected = [...endpoints];
-        const locked = selected.filter((ep) => perEndpoint.get(ep) === true);
-        const images = selected.filter((ep) => isImageTestEndpoint(ep));
-        // next-1129 第 10 件：流式出图端点虽然也是图片端点（开关同样对它无效），
-        // 但后端会真的按 SSE 逐步推图，界面不能再说"一次返回"。
-        const streamImages = selected.filter((ep) => isStreamImageTestEndpoint(ep));
-        // 一个端点都没选时没有"逐端点"可算，开关外观沿用渠道级判据（此时按钮本来就禁用）。
+        const fixedStream: ModelTestEndpoint[] = [];
+        const fixedNonStream: ModelTestEndpoint[] = [];
+        const controllable: ModelTestEndpoint[] = [];
+        for (const ep of plannedEndpoints) {
+            // 流式出图是唯一"图片但真流式"的端点；其余专用非流接口（图片 / Embeddings /
+            // 审查 / 决策，含别名）后端只发完整响应，连 stream=true 都不看，更不能当流式。
+            if (isStreamImageTestEndpoint(ep)) fixedStream.push(ep);
+            else if (isNonStreamOnlyTestEndpoint(ep)) fixedNonStream.push(ep);
+            else if (perEndpoint.get(ep) === true) fixedStream.push(ep);
+            else controllable.push(ep);
+        }
+        // 一个端点都算不出来时没有"逐端点"可算，开关外观沿用渠道级判据
+        // （此时运行按钮本来就禁用）。
         const channelWideLock = shouldForceChannelTestStream({
             channelType: channel.type,
             cloakMode: channel.cloak?.mode,
             anthropicContext1M: channel.anthropic_context_1m,
         });
-        const allLocked = selected.length === 0 ? channelWideLock : locked.length === selected.length;
-        const imageOnly = selected.length > 0 && images.length === selected.length;
+        // 开关能不能动：只有真存在可控端点时才可动；全固定流 / 全固定非流 / 固定流+非流
+        // 混测（没有可控端点）都必须锁死。
+        const switchLocked = plannedEndpoints.length === 0 ? channelWideLock : controllable.length === 0;
+        // 锁死时 checked 必须诚实：至少有一个端点固定流式就显示开（混测里 responses /
+        // claude 确实在流），纯非流则显示关。混测的具体分工写在下面说明里。
+        const checkedWhenLocked = plannedEndpoints.length === 0 ? channelWideLock : fixedStream.length > 0;
+
+        const notice = (() => {
+            if (plannedEndpoints.length === 0) {
+                return channelWideLock
+                    ? '当前渠道出站恒流式，流式开关不可关闭'
+                    : '（chat / gemini 真开真关；关掉后思考模型可能因非流超时，日志会如实标注）';
+            }
+            if (switchLocked) {
+                if (fixedStream.length === 0) {
+                    // 纯非流：图片 / Embeddings / 审查 / 决策。这里绝不提 chat / gemini 真开真关。
+                    const hint = fixedNonStream.includes('openai_images_generations')
+                        ? '；想测逐步出图请改选「Streaming Image Generation」'
+                        : '';
+                    return `${streamNoticeNames(fixedNonStream)}接口仅支持非流式返回，已自动关闭流式${hint}`;
+                }
+                if (fixedNonStream.length === 0) {
+                    // 流式出图端点（单独选它时）：SSE 逐步出图，开关对它无效。
+                    if (fixedStream.every((ep) => isStreamImageTestEndpoint(ep))) {
+                        return '流式出图端点按 SSE 逐步出图，流式开关对它无效';
+                    }
+                    const hint = fixedStream.some((ep) => isStreamImageTestEndpoint(ep))
+                        ? '；流式出图端点按 SSE 逐步出图'
+                        : '';
+                    return `${streamNoticeNames(fixedStream)} 恒流式返回，不能关闭${hint}`;
+                }
+                // 固定流 + 非流混测：两件事都要说清（没有可控端点，开关对它俩都不生效）。
+                return `${streamNoticeNames(fixedStream)} 恒流式，专用非流接口（图片 / Embeddings / 审查 / 决策）自动非流式`;
+            }
+            const parts: string[] = [];
+            if (fixedStream.length > 0) parts.push(`${streamNoticeNames(fixedStream)} 恒流式（不可关）`);
+            if (fixedNonStream.length > 0) parts.push('专用非流接口（图片 / Embeddings / 审查 / 决策）自动非流式');
+            // 只有真存在可控端点时才说“按此开关真开真关”，而且点名是哪些：纯非流 /
+            // 锁死时说这句是假的，cloak=never 的 claude 也确实是可控的。
+            parts.push(`可控端点（${streamNoticeNames(controllable)}）按此开关真开真关`);
+            return `${parts.join('，')}；关掉后思考模型可能因非流超时，日志会如实标注`;
+        })();
+
         return {
-            // 这一端点实际该发的 stream 值：锁定端点恒 true；图片端点恒 false（后端只认
-            // 非流式，别让请求里带个 stream=true 好让人以为我们真发了流式）；其余听开关。
-            streamFor: (endpoint: ModelTestEndpoint, preferred: boolean) =>
-                perEndpoint.get(endpoint) === true ? true : isImageTestEndpoint(endpoint) ? false : preferred,
-            allLocked,
-            anyLocked: locked.length > 0,
-            imageOnly,
-            includesImage: images.length > 0,
-            includesStreamImage: streamImages.length > 0,
-            // 开关被锁：要么全部恒流式，要么全部固定非流式（图片）。
-            switchLocked: allLocked || imageOnly,
+            // 这一端点实际该发的 stream 值（顺序即语义）：
+            //   1. 流式出图，或 helper 判定强制流式 → true；
+            //   2. 只可能非流式的专用端点（嵌入 / 审查 / 决策 / 非流图片）→ false；
+            //   3. 其余听开关。
+            streamFor: (endpoint: ModelTestEndpoint, preferred: boolean): boolean => {
+                if (isStreamImageTestEndpoint(endpoint) || perEndpoint.get(endpoint) === true) return true;
+                if (isNonStreamOnlyTestEndpoint(endpoint)) return false;
+                return preferred;
+            },
+            switchLocked,
+            checkedWhenLocked,
+            notice,
+            includesImage: plannedEndpoints.some((ep) => isImageTestEndpoint(ep)),
         };
-    }, [channel.type, channel.cloak?.mode, channel.anthropic_context_1m, models, endpoints]);
+    }, [channel.type, channel.cloak?.mode, channel.anthropic_context_1m, plannedEndpoints]);
 
     const filteredModels = useMemo(() => {
         const q = filter.trim().toLowerCase();
@@ -242,9 +307,11 @@ function AdvancedChannelTestDialog({
         });
 
     const runTest = async () => {
-        const eps = [...endpoints];
-        const mods = [...models];
-        if (eps.length === 0 || mods.length === 0) {
+        // 请求清单 = plan.jobs：自动匹配后的真实端点 + 去重后的 (端点, 模型)。
+        // 勾选集合只用来「计划」，不用来「发什么」；否则纯 moderation 场景仍会往
+        // 已被替换掉的 responses 发一条注定报错的请求。
+        const plannedJobs = plan.jobs;
+        if (plannedJobs.length === 0) {
             toast.error('请至少选一个端点和一个模型');
             return;
         }
@@ -257,21 +324,21 @@ function AdvancedChannelTestDialog({
             setResults({});
             setSummaries(() => {
                 const next: Record<string, CellSummary> = {};
-                for (const e of eps) for (const m of mods)
-                    next[cellKey(e, m)] = { total: times, done: 0, ok: 0, capacity: 0, timeout: 0, other: 0, msSum: 0 };
+                for (const job of plannedJobs)
+                    next[cellKey(job.endpoint, job.model)] = { total: times, done: 0, ok: 0, capacity: 0, timeout: 0, other: 0, msSum: 0 };
                 return next;
             });
         } else {
             setSummaries({});
             setResults(() => {
                 const next: Record<string, CellResult> = {};
-                for (const e of eps) for (const m of mods) next[cellKey(e, m)] = { status: 'testing' };
+                for (const job of plannedJobs) next[cellKey(job.endpoint, job.model)] = { status: 'testing' };
                 return next;
             });
         }
 
         // 每个「端点 × 模型」各发一个独立单模型请求（重复模式下发 times 次），谁先测完谁先填
-        // 那一格；慢模型不卡快模型。后端逐模型 fan-out，故上游请求数 = E×M×times。
+        // 那一格；慢模型不卡快模型。后端逐模型 fan-out，故上游请求数 = plan.jobs.length × times。
         const bump = (endpoint: ModelTestEndpoint, model: string, ok: boolean, ms: number, err?: string) =>
             setSummaries((prev) => {
                 const cur = prev[cellKey(endpoint, model)];
@@ -293,48 +360,47 @@ function AdvancedChannelTestDialog({
             });
 
         const jobs: Array<() => Promise<void>> = [];
-        for (const endpoint of eps) {
+        // 只按计划发：自动匹配换过的端点直接进请求，勾选集合不再参与。
+        for (const { endpoint, model } of plannedJobs) {
             const prompt = makeModelTestPrompt(endpoint);
-            for (const model of mods) {
-                const runOnce = async () => {
-                    try {
-                        const data = await modelTest.mutateAsync({
-                            models: [model],
-                            channel_id: channel.id,
-                            test_upstream_endpoint: true,
-                            endpoint,
-                            prompt,
-                            ...(isImageTestEndpoint(endpoint) && imageSize !== 'default' ? { size: imageSize } : {}),
-                            ...(isImageTestEndpoint(endpoint) && imageQuality !== 'default' ? { quality: imageQuality } : {}),
-                            stream: streamLock.streamFor(endpoint, streamTest),
-                            timeout_seconds: DEFAULT_MODEL_TEST_TIMEOUT_SECONDS,
-                            audit_log: !summaryMode,
-                        });
-                        const r = data.results?.[0];
-                        if (summaryMode) {
-                            bump(endpoint, model, !!r?.success, r?.duration_ms || 0, r?.error);
-                        } else {
-                            setResults((prev) => ({
-                                ...prev,
-                                [cellKey(endpoint, model)]: r
-                                    ? {
-                                        status: r.success ? 'success' : 'error',
-                                        ms: r.duration_ms,
-                                        error: r.error ? sanitizeChannelTestError(r.error) : undefined,
-                                        upstream_path: channelTestUpstreamPath(r.upstream_path),
-                                        response_preview: r.success && isImageTestEndpoint(endpoint) && r.response_preview ? sanitizeChannelTestError(r.response_preview) : undefined,
-                                    }
-                                    : { status: 'error', error: '无结果' },
-                            }));
-                        }
-                    } catch (error: unknown) {
-                        const msg = sanitizeChannelTestError(apiErrorMessage(error) || '测试失败');
-                        if (summaryMode) bump(endpoint, model, false, 0, msg);
-                        else setResults((prev) => ({ ...prev, [cellKey(endpoint, model)]: { status: 'error', error: msg } }));
+            const runOnce = async () => {
+                try {
+                    const data = await modelTest.mutateAsync({
+                        models: [model],
+                        channel_id: channel.id,
+                        test_upstream_endpoint: true,
+                        endpoint,
+                        prompt,
+                        ...(isImageTestEndpoint(endpoint) && imageSize !== 'default' ? { size: imageSize } : {}),
+                        ...(isImageTestEndpoint(endpoint) && imageQuality !== 'default' ? { quality: imageQuality } : {}),
+                        stream: streamLock.streamFor(endpoint, streamTest),
+                        timeout_seconds: DEFAULT_MODEL_TEST_TIMEOUT_SECONDS,
+                        audit_log: !summaryMode,
+                    });
+                    const r = data.results?.[0];
+                    if (summaryMode) {
+                        bump(endpoint, model, !!r?.success, r?.duration_ms || 0, r?.error);
+                    } else {
+                        setResults((prev) => ({
+                            ...prev,
+                            [cellKey(endpoint, model)]: r
+                                ? {
+                                    status: r.success ? 'success' : 'error',
+                                    ms: r.duration_ms,
+                                    error: r.error ? sanitizeChannelTestError(r.error) : undefined,
+                                    upstream_path: channelTestUpstreamPath(r.upstream_path),
+                                    response_preview: r.success && isImageTestEndpoint(endpoint) && r.response_preview ? sanitizeChannelTestError(r.response_preview) : undefined,
+                                }
+                                : { status: 'error', error: '无结果' },
+                        }));
                     }
-                };
-                for (let i = 0; i < times; i++) jobs.push(runOnce);
-            }
+                } catch (error: unknown) {
+                    const msg = sanitizeChannelTestError(apiErrorMessage(error) || '测试失败');
+                    if (summaryMode) bump(endpoint, model, false, 0, msg);
+                    else setResults((prev) => ({ ...prev, [cellKey(endpoint, model)]: { status: 'error', error: msg } }));
+                }
+            };
+            for (let i = 0; i < times; i++) jobs.push(runOnce);
         }
 
         // 低并发 4 路 + 随机间隔：像真人一发一发挤进去，别像扫描器一次性把上游打爆。
@@ -359,38 +425,51 @@ function AdvancedChannelTestDialog({
         }
     };
 
+    // 结果/汇总表：按计划里的真实端点显示，而不是「用户此刻勾了什么」。
+    // 自动匹配会把 Responses 换成 Moderation/Embeddings，用户也可能在跑完后再取消
+    // 勾选——两种情况下旧判据 `endpoints.has(...)` 都会把真实结果吞掉（含重复模式
+    // 的汇总）。这里只要端点被计划过、被勾选、或确实有结果就照实显示；行内仍按选中
+    // 的模型过滤。
     const resultRows = useMemo(() => {
         const rows: Array<{ endpoint: ModelTestEndpoint; model: string; result: CellResult }> = [];
+        const selectedModels = [...models];
         for (const e of MODEL_TEST_ENDPOINTS) {
-            if (!endpoints.has(e.value)) continue;
-            for (const m of models) {
+            const shown = plannedEndpointSet.has(e.value) || endpoints.has(e.value)
+                || selectedModels.some((m) => !!results[cellKey(e.value, m)]);
+            if (!shown) continue;
+            for (const m of selectedModels) {
                 const result = results[cellKey(e.value, m)];
                 if (result) rows.push({ endpoint: e.value, model: m, result });
             }
         }
         return rows;
-    }, [endpoints, models, results]);
+    }, [endpoints, plannedEndpointSet, models, results]);
 
     const summaryRows = useMemo(() => {
         const rows: Array<{ endpoint: ModelTestEndpoint; model: string; s: CellSummary }> = [];
+        const selectedModels = [...models];
         for (const e of MODEL_TEST_ENDPOINTS) {
-            if (!endpoints.has(e.value)) continue;
-            for (const m of models) {
+            const shown = plannedEndpointSet.has(e.value) || endpoints.has(e.value)
+                || selectedModels.some((m) => !!summaries[cellKey(e.value, m)]);
+            if (!shown) continue;
+            for (const m of selectedModels) {
                 const s = summaries[cellKey(e.value, m)];
                 if (s) rows.push({ endpoint: e.value, model: m, s });
             }
         }
         return rows;
-    }, [endpoints, models, summaries]);
+    }, [endpoints, plannedEndpointSet, models, summaries]);
 
     const identity = identityQuery.data;
     const selectedShapes = useMemo(() => {
         const kinds = new Set<'codex' | 'claude' | 'generic'>();
-        for (const e of endpoints) kinds.add(channelTestIdentityFor(e, channelTypeForTestEndpoint(channel.type, e), channel.cloak));
-        return kinds;
+        // 身份只问 SSOT：channelTestIdentityFor 里已覆盖图片 / 审查 / 决策 / 嵌入（含别名）
+        // 的「通用 UA」结论，这里再手写一遍只会多一处会漂的副本。
         // 依赖必须含 channel.type 与 cloak：身份是按渠道配置算的，
-        // 只盯 endpoints 会在"同渠道换类型/换 shape"时沿用旧身份。
-    }, [endpoints, channel.type, channel.cloak]);
+        // 只盯端点会在"同渠道换类型/换 shape"时沿用旧身份。
+        for (const e of plannedEndpoints) kinds.add(channelTestIdentityFor(e, channelTypeForTestEndpoint(channel.type, e), channel.cloak));
+        return kinds;
+    }, [plannedEndpoints, channel.type, channel.cloak]);
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
@@ -424,10 +503,38 @@ function AdvancedChannelTestDialog({
                                 {streamLock.includesImage && '图片测试使用同源 /v1/images/generations。'}
                             </p>
                         )}
+                        {/* 专用模型自动路由：只有审查 / 向量模型能从模型名推断端点（决策仍显式）。
+                            界面把这次到底打哪个接口逐条标出来，否则「勾了 Responses 却测了 Moderation」没法解释。 */}
+                        {plan.autoMatches.length > 0 && (
+                            <div className="min-w-0 max-w-full space-y-1 rounded-xl border border-primary/25 bg-primary/5 p-2 text-[11px] leading-snug">
+                                <div className="font-semibold text-foreground">已为专用模型自动匹配接口：</div>
+                                <ul className="min-w-0 max-w-full space-y-0.5">
+                                    {plan.autoMatches.map((match) => (
+                                        <li key={`${match.model}|${match.endpoint}`} className="flex min-w-0 max-w-full flex-wrap items-baseline gap-x-1">
+                                            {/* 长厂商模型是单个 token：break-all 才真能断，不裁不藏。 */}
+                                            <span className="min-w-0 max-w-full break-all font-mono">{cleanOneMillionModelName(match.model)}</span>
+                                            <span aria-hidden="true">→</span>
+                                            <span className="font-medium">{MODEL_TEST_ENDPOINT_LABELS[match.endpoint]}</span>
+                                            {DEDICATED_ENDPOINT_PATHS[match.endpoint] && (
+                                                <span className="font-mono text-[10px] text-muted-foreground">（{DEDICATED_ENDPOINT_PATHS[match.endpoint]}）</span>
+                                            )}
+                                        </li>
+                                    ))}
+                                </ul>
+                                <p className="break-words text-[10.5px] text-muted-foreground">自动匹配会替掉原来的对话端点，不会再按原接口重复发请求。</p>
+                            </div>
+                        )}
+                        <p className="min-w-0 break-words text-xs leading-snug text-muted-foreground">
+                            提示：审查模型（omni-moderation-*）走 OpenAI Moderation（/v1/moderations），决策模型走 OpenAI Decisions（/v1/decisions），向量模型走 Embeddings（/v1/embeddings）；混选时会自动为专用模型切到对应接口。
+                        </p>
+                        {/* 原话保留，后面补一行短澄清：自动匹配只认审查 / 向量，决策仍要手选。 */}
+                        <p className="min-w-0 break-words text-[10.5px] leading-snug text-muted-foreground">
+                            自动匹配仅识别审查 / 向量模型；决策接口请手动勾选。
+                        </p>
                     </div>
 
-                    {/* 只读身份：使用渠道配置的 profile */}
-                    {endpoints.size > 0 && (
+                    {/* 只读身份：使用渠道配置的 profile（按实际会发请求的端点算） */}
+                    {plannedEndpoints.length > 0 && (
                         <div className="space-y-1.5">
                             <div className="flex flex-wrap items-center gap-2 text-xs font-bold tracking-[0.14em] text-muted-foreground">
                                 <Fingerprint className="size-3.5" />身份 / SHAPE
@@ -445,7 +552,7 @@ function AdvancedChannelTestDialog({
                                             .map((k) => {
                                                 const ep: EndpointIdentity = identity[k];
                                                 return (
-                                                    <div key={k} className="flex items-center gap-2">
+                                                    <div key={k} className="flex min-w-0 items-center gap-2">
                                                         <span className={cn('shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold', SHAPE_CLASS[k])}>{SHAPE_LABEL[k]}</span>
                                                         <span className="min-w-0 flex-1 truncate font-mono text-[10.5px] text-muted-foreground" title={ep.detail ? `${ep.user_agent}\n${ep.detail}` : ep.user_agent}>
                                                             {ep.user_agent || '(默认)'}
@@ -497,35 +604,18 @@ function AdvancedChannelTestDialog({
                     )}
 
                     {/* 流/非流 */}
-                    <label className={cn('flex items-center gap-2 text-sm', streamLock.switchLocked ? 'cursor-not-allowed' : 'cursor-pointer')}>
+                    <label className={cn('flex flex-wrap items-center gap-2 text-sm', streamLock.switchLocked ? 'cursor-not-allowed' : 'cursor-pointer')}>
                         <Switch
-                            checked={streamLock.switchLocked ? streamLock.allLocked : streamTest}
+                            checked={streamLock.switchLocked ? streamLock.checkedWhenLocked : streamTest}
                             onCheckedChange={setStreamTest}
                             disabled={testing || streamLock.switchLocked}
                             className="sm:scale-90"
                         />
                         <span className="shrink-0 whitespace-nowrap">流式优先</span>
-                        {streamLock.allLocked ? (
-                            <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-                                <Lock className="size-3" />所选接口使用流式返回，不能关闭
-                            </span>
-                        ) : streamLock.anyLocked ? (
-                            <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-                                <Lock className="size-3" />responses / claude 端点恒流式（不可关），其余端点按此开关
-                            </span>
-                        ) : (
-                            <span className="text-xs text-muted-foreground">
-                                {streamLock.imageOnly
-                                    ? streamLock.includesStreamImage
-                                        ? '流式出图端点按 SSE 逐步出图，结果里记张数/首图/总耗时；非流式图片端点仍一次返回。开关对图片端点无效。'
-                                        : '图片会一次返回，当前不测试逐步出图。选「Streaming Image Generation」才走 SSE。'
-                                    : streamLock.includesImage
-                                        ? streamLock.includesStreamImage
-                                            ? '流式出图端点走 SSE，非流式图片端点一次返回，其余端点按此开关（chat / gemini 真开真关）'
-                                            : '图片端点固定非流式，其余端点按此开关（chat / gemini 真开真关）'
-                                        : '（chat / gemini 真开真关；关掉后思考模型可能因非流超时，日志会如实标注）'}
-                            </span>
-                        )}
+                        <span className="flex min-w-0 flex-1 items-start gap-1 text-xs text-muted-foreground">
+                            {streamLock.switchLocked && <Lock className="mt-0.5 size-3 shrink-0" />}
+                            <span className="min-w-0 break-words leading-snug">{streamLock.notice}</span>
+                        </span>
                     </label>
 
                     {/* 模型多选 */}
@@ -542,7 +632,7 @@ function AdvancedChannelTestDialog({
                                 <span className="p-2 text-xs text-muted-foreground">该渠道没有可测模型</span>
                             ) : (
                                 filteredModels.map((m) => (
-                                    <button key={m} type="button" data-compact="true" className={pillClass(models.has(m))} aria-pressed={models.has(m)} disabled={testing} onClick={() => toggleModel(m)}>
+                                    <button key={m} type="button" data-compact="true" className={modelPillClass(models.has(m))} aria-pressed={models.has(m)} disabled={testing} onClick={() => toggleModel(m)}>
                                         {cleanOneMillionModelName(m)}
                                     </button>
                                 ))
@@ -565,131 +655,23 @@ function AdvancedChannelTestDialog({
                             className="h-8 w-20 text-center text-xs"
                         />
                         <span className="text-xs text-muted-foreground">
-                            {repeat > 1 ? `汇总模式：跑 ${repeat} 轮 · 不逐条写日志 · 看成功率` : `默认 1 次（照常写日志）· 填 99 做容量/稳定性压测`}
+                            {repeat > 1
+                                ? `汇总模式：跑 ${repeat} 轮 · 共 ${plan.jobs.length * repeat} 次请求 · 不逐条写日志 · 看成功率`
+                                : `默认 1 次（照常写日志）· 填 99 做容量/稳定性压测`}
                         </span>
                     </div>
 
                     {/* 运行 */}
-                    <Button type="button" className="w-full rounded-xl" onClick={runTest} disabled={testing || endpoints.size === 0 || models.size === 0}>
+                    <Button type="button" className="w-full rounded-xl" onClick={runTest} disabled={testing || plan.jobs.length === 0}>
                         {testing ? <Loader2 className="size-4 animate-spin" /> : <Play className="size-4" />}
-                        测试选中（{endpoints.size} 端点 × {models.size} 模型{repeat > 1 ? ` × ${repeat} 轮` : ''}）
+                        {/* 计数按真实计划（自动匹配 + 去重后的 plan.jobs），不按勾选个数；
+                            轮次仍单独标，×N 次请求的总数写在上面那行说明里（按钮不换行）。 */}
+                        测试选中（{plan.jobs.length} 组端点×模型{repeat > 1 ? ` × ${repeat} 轮` : ''}）
                     </Button>
 
-                    {/* 汇总结果（重复次数 > 1） */}
-                    {summaryRows.length > 0 && (
-                        <div className="overflow-hidden rounded-xl border border-border/60 [&_thead]:max-sm:hidden [&_tbody]:max-sm:block [&_tr]:max-sm:grid [&_tr]:max-sm:grid-cols-2 [&_td]:max-sm:block [&_td]:max-sm:min-w-0 [&_td:nth-child(3)]:max-sm:col-span-2 [&_td:last-child]:max-sm:col-span-2">
-                            <Table>
-                                <TableHeader>
-                                    <TableRow>
-                                        <TableHead className="w-24">端点</TableHead>
-                                        <TableHead>模型</TableHead>
-                                        <TableHead className="w-28">成功率</TableHead>
-                                        <TableHead>失败分类</TableHead>
-                                    </TableRow>
-                                </TableHeader>
-                                <TableBody>
-                                    {summaryRows.map(({ endpoint, model, s }) => {
-                                        const rate = s.total > 0 ? Math.round((s.ok / s.total) * 100) : 0;
-                                        const avg = s.ok > 0 ? (s.msSum / s.ok / 1000).toFixed(2) : null;
-                                        const rateColor = rate >= 90 ? 'text-emerald-600 dark:text-emerald-400' : rate >= 50 ? 'text-amber-600 dark:text-amber-400' : 'text-destructive';
-                                        const barColor = rate >= 90 ? 'bg-emerald-500' : rate >= 50 ? 'bg-amber-500' : 'bg-destructive';
-                                        return (
-                                            <TableRow key={`sum|${endpoint}|${model}`}>
-                                                <TableCell className="text-xs text-muted-foreground">{MODEL_TEST_ENDPOINT_LABELS[endpoint]}</TableCell>
-                                                <TableCell className="max-w-[15rem] break-all align-top font-mono text-xs max-sm:max-w-none max-sm:whitespace-normal">{cleanOneMillionModelName(model)}</TableCell>
-                                                <TableCell>
-                                                    <div className="flex items-center gap-1.5">
-                                                        <span className={cn('text-xs font-semibold', rateColor)}>{s.ok}/{s.total}</span>
-                                                        {avg && <span className="text-[10px] text-muted-foreground">·{avg}s</span>}
-                                                    </div>
-                                                    <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-muted">
-                                                        <div className={cn('h-full transition-all', barColor)} style={{ width: `${rate}%` }} />
-                                                    </div>
-                                                </TableCell>
-                                                <TableCell className="align-top text-xs text-muted-foreground">
-                                                    {s.done < s.total ? (
-                                                        <span className="inline-flex items-center gap-1"><Loader2 className="size-3 animate-spin" />{s.done}/{s.total}</span>
-                                                    ) : (s.capacity + s.timeout + s.other) === 0 ? (
-                                                        <span className="font-semibold text-emerald-600 dark:text-emerald-400">全通过</span>
-                                                    ) : (
-                                                        <div className="space-y-1.5">
-                                                            {s.capacity > 0 && (
-                                                                <div>
-                                                                    <span className="text-amber-600 dark:text-amber-400">容量满 {s.capacity}</span>
-                                                                    {s.capacityError && (
-                                                                        <div className="mt-0.5 whitespace-pre-wrap break-words text-[10.5px] leading-snug text-muted-foreground/80" title={s.capacityError}>{s.capacityError}</div>
-                                                                    )}
-                                                                </div>
-                                                            )}
-                                                            {s.timeout > 0 && (
-                                                                <div>
-                                                                    <span className="text-destructive">超时 {s.timeout}</span>
-                                                                    {s.timeoutError && (
-                                                                        <div className="mt-0.5 whitespace-pre-wrap break-words text-[10.5px] leading-snug text-muted-foreground/80" title={s.timeoutError}>{s.timeoutError}</div>
-                                                                    )}
-                                                                </div>
-                                                            )}
-                                                            {s.other > 0 && (
-                                                                <div>
-                                                                    <span>其它 {s.other}</span>
-                                                                    {s.otherError && (
-                                                                        <div className="mt-0.5 whitespace-pre-wrap break-words text-[10.5px] leading-snug text-muted-foreground/80" title={s.otherError}>{s.otherError}</div>
-                                                                    )}
-                                                                </div>
-                                                            )}
-                                                        </div>
-                                                    )}
-                                                </TableCell>
-                                            </TableRow>
-                                        );
-                                    })}
-                                </TableBody>
-                            </Table>
-                            {summaryRows.some((r) => r.s.capacity > 0) && (
-                                <div className="border-t border-border/50 px-3 py-2 text-[10.5px] leading-relaxed text-muted-foreground">
-                                    「容量满」= 上游满载拒绝（上游坏窗口）。<b className="text-foreground">这是真实的失败次数、非假数据、也不是渠道故障</b>，稍后重试即可。
-                                </div>
-                            )}
-                        </div>
-                    )}
-
-                    {/* 结果 */}
-                    {resultRows.length > 0 && (
-                        <div className="overflow-hidden rounded-xl border border-border/60 [&_thead]:max-sm:hidden [&_tbody]:max-sm:block [&_tr]:max-sm:grid [&_tr]:max-sm:grid-cols-2 [&_td]:max-sm:block [&_td]:max-sm:min-w-0 [&_td:nth-child(3)]:max-sm:col-span-2 [&_td:last-child]:max-sm:col-span-2">
-                            <Table>
-                                <TableHeader>
-                                    <TableRow>
-                                        <TableHead className="w-24">端点</TableHead>
-                                        <TableHead>模型</TableHead>
-                                        <TableHead className="w-20">状态</TableHead>
-                                        <TableHead>结果</TableHead>
-                                    </TableRow>
-                                </TableHeader>
-                                <TableBody>
-                                    {resultRows.map(({ endpoint, model, result }) => (
-                                        <TableRow key={`${endpoint}|${model}`}>
-                                            <TableCell className="text-xs text-muted-foreground">{MODEL_TEST_ENDPOINT_LABELS[endpoint]}</TableCell>
-                                            <TableCell className="max-w-[15rem] break-all align-top font-mono text-xs max-sm:max-w-none max-sm:whitespace-normal">{cleanOneMillionModelName(model)}</TableCell>
-                                            <TableCell>
-                                                {result.status === 'testing' ? (
-                                                    <span className="inline-flex items-center gap-1 text-xs text-muted-foreground"><Loader2 className="size-3 animate-spin" />测试中</span>
-                                                ) : result.status === 'success' ? (
-                                                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-600 dark:text-emerald-400"><CheckCircle2 className="size-3" />成功</span>
-                                                ) : (
-                                                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-destructive"><XCircle className="size-3" />失败</span>
-                                                )}
-                                            </TableCell>
-                                            <TableCell className="whitespace-pre-wrap break-words align-top text-xs text-muted-foreground" title={result.error}>
-                                                {result.status === 'success' ? (result.ms != null ? `${(result.ms / 1000).toFixed(2)}s` : '-') : (result.error || '-')}
-                                                {result.upstream_path && <div className="mt-1 break-all font-mono">实际路径：{result.upstream_path}</div>}
-                                                {result.response_preview && <div className="mt-1">{result.response_preview}</div>}
-                                            </TableCell>
-                                        </TableRow>
-                                    ))}
-                                </TableBody>
-                            </Table>
-                        </div>
-                    )}
+                    {/* 汇总结果（重复次数 > 1）与单次结果 */}
+                    {renderChannelTestSummaryTable(summaryRows)}
+                    {renderChannelTestResultTable(resultRows)}
                 </div>
             </DialogContent>
         </Dialog>

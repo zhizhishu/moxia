@@ -1,50 +1,56 @@
 'use client';
 
-import { memo, type ReactNode } from 'react';
-import { SlidersHorizontal } from 'lucide-react';
+import { memo } from 'react';
+import { RefreshCw, RotateCcw } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
 
-type MediaTaskMobileFilterProps = {
-    open: boolean;
-    onOpenChange: (open: boolean) => void;
-    hasActiveFilter: boolean;
-    children: ReactNode;
+type MediaTaskRailActionsProps = {
+    isFetching: boolean;
+    canReset: boolean;
+    refreshLabel: string;
+    onRefresh: () => void;
+    onReset: () => void;
 };
 
 /**
- * 手机端「更多筛选」入口 + 底部弹层。文案走 log.list 已有的筛选键；
- * memo 让任务轮询引起的父级重渲染不重复触发这个纯壳组件。
+ * 任务页筛选排右侧的「刷新 / 重置」动作壳（Track14：文件名沿用历史 MediaTaskMobileFilter）。
+ *
+ * 以前这里是手机「更多筛选」弹层入口；筛选控件现在全部内联在 MediaTaskPanel 的同一块栅格里，
+ * 弹层和重复控件一并删掉，只留下这排动作按钮。文案走 log.list 已有键（reset），
+ * 刷新文案由 Panel 以 mediaTasks.refresh 传入，不再新增语言包键。
+ *
+ * memo：这排按钮是纯展示壳，props 相等时跳过重渲染；父级传入的回调是内联的，
+ * 所以是否真的跳过取决于这次 props 比较的结果，不额外承诺。
  */
 export const MediaTaskMobileFilter = memo(function MediaTaskMobileFilter({
-    open,
-    onOpenChange,
-    hasActiveFilter,
-    children,
-}: MediaTaskMobileFilterProps) {
+    isFetching,
+    canReset,
+    refreshLabel,
+    onRefresh,
+    onReset,
+}: MediaTaskRailActionsProps) {
     const t = useTranslations('log.list');
     return (
-        <>
+        <div data-media-task-actions className="flex shrink-0 items-center gap-2">
             <Button
-                variant="outline"
+                variant="ghost"
                 size="icon"
-                onClick={() => onOpenChange(!open)}
-                aria-expanded={open}
-                aria-haspopup="dialog"
-                aria-label={open ? t('filtersToggleAriaOn') : t('filtersToggleAriaOff')}
-                title={open ? t('filtersToggleOn') : t('filtersToggleOff')}
-                className={cn('size-11 shrink-0 rounded-lg md:hidden', (open || hasActiveFilter) && 'border-primary/40 bg-primary/10 text-primary')}
+                onClick={onRefresh}
+                disabled={isFetching}
+                title={refreshLabel}
+                aria-label={refreshLabel}
+                className="h-9 w-9 rounded-lg border border-border bg-background text-muted-foreground hover:text-foreground dark:bg-card"
             >
-                <SlidersHorizontal className="size-4" />
+                <RefreshCw className={cn('size-4', isFetching && 'animate-spin')} />
             </Button>
-            <Dialog open={open} onOpenChange={onOpenChange}>
-                <DialogContent className="max-md:top-auto max-md:bottom-0 max-md:max-h-[85dvh] max-md:max-w-full max-md:translate-y-0 max-md:rounded-b-none max-md:rounded-t-2xl max-md:pb-[max(1rem,env(safe-area-inset-bottom))] [&_[data-slot=dialog-close]]:size-11">
-                    <DialogHeader className="max-md:pr-12"><DialogTitle className="text-sm">{t('filtersTitle')}</DialogTitle></DialogHeader>
-                    <div className="flex min-w-0 flex-col gap-3">{children}</div>
-                </DialogContent>
-            </Dialog>
-        </>
+            {canReset && (
+                <Button variant="outline" onClick={onReset} className="h-9 rounded-lg px-2 text-xs">
+                    <RotateCcw className="size-3.5" />
+                    {t('reset')}
+                </Button>
+            )}
+        </div>
     );
 });

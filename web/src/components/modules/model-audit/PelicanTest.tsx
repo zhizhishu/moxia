@@ -299,7 +299,7 @@ export function PelicanTest({ channels }: { channels: Channel[] }) {
                 </p>
             </section>
             <div className="flex flex-wrap items-center gap-2 px-1">
-                <h3 className="min-w-0 flex-1 text-base font-semibold">
+                <h3 className="min-w-0 flex-1 text-base font-semibold max-sm:basis-full">
                     {round ? roundLabel(round.created_at, round.total) : readFailed ? '读取失败' : '还没有出过图'}
                 </h3>
                 {(rounds?.length ?? 0) > 0 && (
@@ -314,7 +314,7 @@ export function PelicanTest({ channels }: { channels: Channel[] }) {
                         placeholder="历史轮次"
                         searchPlaceholder="搜题目…"
                         emptyText="没有匹配的轮次"
-                        className="h-8 w-56 text-xs"
+                        className="h-8 w-56 text-xs max-sm:min-w-0 max-sm:flex-1"
                     />
                 )}
                 <Button variant="ghost" size="sm" data-compact="true" className="h-8 rounded-lg text-xs text-muted-foreground hover:text-destructive max-sm:min-h-0 max-sm:min-w-0" disabled={busy || (rounds?.length ?? 0) === 0} onClick={() => setConfirmClear(true)}>

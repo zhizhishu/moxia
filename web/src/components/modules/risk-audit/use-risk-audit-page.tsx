@@ -1,16 +1,58 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { useAPIKeyList } from '@/api/endpoints/apikey';
 import { useChannelList } from '@/api/endpoints/channel';
+import { useModelTest } from '@/api/endpoints/model';
 import { useSetSetting } from '@/api/endpoints/setting';
 import { REQUEST_AUDIT_RECORD_PAGE_SIZE, REQUEST_AUDIT_SETTING_KEY, effectiveRetentionDays, requestAuditSaveIssue, ruleHasUsableLiterals, serializeRequestAuditConfig, useReleaseRequestAuditPolicyBlock, useRequestAuditCost, useRequestAuditRecords, useRequestAuditSetting, type RequestAuditConfig, type RequestAuditRecord, type RequestAuditRule,
 } from '@/api/endpoints/request-audit';
 import { toast } from '@/components/common/Toast';
 import { type SearchableSelectOption } from '@/components/ui/searchable-select';
 import { getSelectedChannelModels } from '@/components/modules/channel/channel-utils';
+import { DEFAULT_MODEL_TEST_TIMEOUT_SECONDS, channelTestUpstreamPath, sanitizeChannelTestError } from '@/lib/channel-test';
 import { pickChannelDraft, shouldPersist } from './channel-draft';
+
+/** 一次连通性测试的结果（展示用，错误文本已脱敏）。 */
+export type MethodConnectivityResult = {
+    ok: boolean;
+    /** 实际请求路径：成功时优先用真实 upstream_path，拿不到才退回该方法的固定端点。 */
+    path: string;
+    /** 耗时文本，两位小数秒（0.32 = 320ms）。 */
+    seconds: string;
+    /** 人类可读的失败原因（已脱敏；成功时为空）。 */
+    reason: string;
+};
+
+/** 一次连通性测试的运行态：key = 发起时的「渠道:模型」快照，seq = 第几次发起。 */
+export type MethodConnectivityRun = {
+    seq: number;
+    key: string;
+    pending: boolean;
+    result: MethodConnectivityResult | null;
+};
+
+/** 毫秒 → 两位小数秒文本（与渠道测试同一口径，如 320ms → 0.32）。 */
+function connectivitySeconds(durationMs: number | undefined): string {
+    const ms = typeof durationMs === 'number' && Number.isFinite(durationMs) && durationMs > 0 ? durationMs : 0;
+    return (ms / 1000).toFixed(2);
+}
+
+/**
+ * 实际路径：能用真实 upstream_path 就用它（channelTestUpstreamPath 已把主机/凭据脱干净，
+ * 只留 pathname），拿不到才退回这条方法固定的端点路径——不编，也不把完整网址显示出来。
+ */
+function connectivityPath(upstreamPath: string | undefined, fallback: string): string {
+    return channelTestUpstreamPath(upstreamPath) || fallback;
+}
+
+/**
+ * 作废时机必须是「提交同步」的：用 layout 阶段跑，赶在任何微任务（在飞请求的回调）
+ * 之前——passive effect 晚一拍，那空档里旧请求的结果会被当成新的采信。
+ * SSR 没有 layout 阶段（静态渲染也不需要这个作废），退化成 passive effect。
+ */
+const useCommitSyncEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect;
 
 export function useRiskAuditPage() {
     const t = useTranslations('riskAudit');
@@ -208,6 +250,165 @@ export function useRiskAuditPage() {
     const modelOptions: SearchableSelectOption[] = channelModels.map((model) => ({ value: model, label: model }));
     const openaiModelOptions: SearchableSelectOption[] = openaiModels.map((model) => ({ value: model, label: model }));
 
+    // ── 一次性连通性测试（Track 12）───────────────────────────────────────────
+    // 决策模型 → /v1/decisions，OpenAI 审查 → /v1/moderations。两条方法各持一份
+    // useModelTest()：pending 与结果互不影响，一条在飞不会把另一条按灰。
+    //
+    // 结果按发起时的「渠道:模型」快照 key 绑定：选中的渠道/模型一变（含设置回刷把草稿
+    // 整个换掉、OpenAI 被关掉），旧结果立刻不再显示，且在飞的请求回来也不采信
+    // （seq 失效 = 不写状态、不 toast）——A→B→A 也不能把上一轮旧测试的绿灯接回来。
+    const decisionModelTest = useModelTest();
+    const openaiModelTest = useModelTest();
+    const decisionModelTestSeq = useRef(0);
+    const openaiModelTestSeq = useRef(0);
+    const [decisionConnRun, setDecisionConnRun] = useState<MethodConnectivityRun | null>(null);
+    const [openaiConnRun, setOpenaiConnRun] = useState<MethodConnectivityRun | null>(null);
+
+    const decisionTestModel = (draft.model ?? '').trim();
+    const openaiTestModel = (draft.openai?.model ?? '').trim();
+    const decisionConnKey = draft.channel_id > 0 && decisionTestModel !== '' ? `${draft.channel_id}:${decisionTestModel}` : '';
+    const openaiConnKey = draft.openai && draft.openai.channel_id > 0 && openaiTestModel !== ''
+        ? `${draft.openai.channel_id}:${openaiTestModel}`
+        : '';
+
+    // key 一变就作废旧结果与在飞请求。用提交同步的 layout 阶段（见 useCommitSyncEffect）：
+    // render 期不改 ref/state（React Compiler 开着，render 必须是纯的），
+    // 但也不能等到 passive effect 那一拍——否则写完选择到 effect 之间的微任务里
+    // 抵达的旧请求结果会被当成当前选择的结果。
+    useCommitSyncEffect(() => {
+        decisionModelTestSeq.current += 1;
+        setDecisionConnRun((current) => (current && current.key === decisionConnKey ? current : null));
+    }, [decisionConnKey]);
+    useCommitSyncEffect(() => {
+        openaiModelTestSeq.current += 1;
+        setOpenaiConnRun((current) => (current && current.key === openaiConnKey ? current : null));
+    }, [openaiConnKey]);
+
+    // 只有「当前这个 key」的运行态可见：换掉之后即使 state 还没清，也不会闪一下旧结果。
+    const decisionConnView = decisionConnRun && decisionConnRun.key === decisionConnKey ? decisionConnRun : null;
+    const openaiConnView = openaiConnRun && openaiConnRun.key === openaiConnKey ? openaiConnRun : null;
+    // 真正的「在飞」权威口径是各自那份 mutation 的 isPending：选中的渠道/模型换掉后，
+    // 旧请求仍在这条方法上跑（本地 run 已被 key 作废清空），按钮必须继续按灰直到它落地，
+    // 否则同一条方法能被连点出两次并行上游请求。另一条方法有自己的一份，互不影响。
+    const decisionTesting = decisionModelTest.isPending || decisionConnView?.pending === true;
+    const openaiTesting = openaiModelTest.isPending || openaiConnView?.pending === true;
+    // 未选齐 / OpenAI 关掉的按钮要能自己解释为什么点不动（文案都在 riskAudit 命名空间）。
+    const decisionConnTitle = decisionConnKey === '' ? t('connectivity.selectRequired') : '';
+    const openaiConnTitle = !draft.openai
+        ? t('connectivity.openaiDisabled')
+        : openaiConnKey === '' ? t('connectivity.selectRequired') : '';
+
+    const runDecisionConnectivityTest = () => {
+        const model = decisionTestModel;
+        const channelID = draft.channel_id;
+        // 没选齐、或在测：按钮本来就是 disabled，这里再兜一层（回车/代码调用也不发）；
+        // isPending 是权威口径（选中的渠道/模型换掉后旧请求还在跑也算在测）。
+        if (channelID <= 0 || model === '' || decisionModelTest.isPending || decisionConnView?.pending) return;
+        const key = decisionConnKey;
+        const seq = decisionModelTestSeq.current + 1;
+        decisionModelTestSeq.current = seq;
+        setDecisionConnRun({ seq, key, pending: true, result: null });
+        // 每次回调都现取「当前」seq：选中的渠道/模型换掉（或又发起了一次）之后才到的
+        // 结果一律丢弃——不写状态、不 toast，免得给 B 看到 A 的绿灯。
+        const accept = (result: MethodConnectivityResult): boolean => {
+            if (decisionModelTestSeq.current !== seq) return false;
+            setDecisionConnRun((current) => (current && current.seq === seq ? { ...current, pending: false, result } : current));
+            return true;
+        };
+        decisionModelTest.mutate(
+            {
+                // 单模型也走 models 数组（与渠道测试同一口径，后端按 models fan-out）；
+                // 不再发单数 model。
+                models: [model],
+                channel_id: channelID,
+                test_upstream_endpoint: true,
+                endpoint: 'openai_decisions',
+                stream: false,
+                timeout_seconds: DEFAULT_MODEL_TEST_TIMEOUT_SECONDS,
+                audit_log: true,
+            },
+            {
+                onSuccess: (data) => {
+                    const result = data?.results?.[0];
+                    if (result?.success) {
+                        const outcome: MethodConnectivityResult = {
+                            ok: true,
+                            path: connectivityPath(result.upstream_path, '/v1/decisions'),
+                            seconds: connectivitySeconds(result.duration_ms),
+                            reason: '',
+                        };
+                        if (!accept(outcome)) return;
+                        toast.success(t('connectivity.success'), {
+                            description: `${t('connectivity.actualPath', { path: outcome.path })} · ${t('connectivity.elapsed', { seconds: outcome.seconds })}`,
+                        });
+                        return;
+                    }
+                    // 后端回了结果但这次测试没过：原因同样要脱敏（可能带上游地址/凭据）。
+                    const reason = sanitizeChannelTestError((result?.error ?? '').trim()) || t('connectivity.unknownError');
+                    if (!accept({ ok: false, path: '', seconds: '', reason })) return;
+                    toast.error(t('connectivity.failed'), { description: reason });
+                },
+                onError: (error) => {
+                    const reason = sanitizeChannelTestError((error?.message ?? '').trim()) || t('connectivity.unknownError');
+                    if (!accept({ ok: false, path: '', seconds: '', reason })) return;
+                    toast.error(t('connectivity.failed'), { description: reason });
+                },
+            },
+        );
+    };
+
+    const runOpenAIConnectivityTest = () => {
+        const openai = draft.openai;
+        const model = openaiTestModel;
+        if (!openai || openai.channel_id <= 0 || model === '' || openaiModelTest.isPending || openaiConnView?.pending) return;
+        const key = openaiConnKey;
+        const seq = openaiModelTestSeq.current + 1;
+        openaiModelTestSeq.current = seq;
+        setOpenaiConnRun({ seq, key, pending: true, result: null });
+        const accept = (result: MethodConnectivityResult): boolean => {
+            if (openaiModelTestSeq.current !== seq) return false;
+            setOpenaiConnRun((current) => (current && current.seq === seq ? { ...current, pending: false, result } : current));
+            return true;
+        };
+        openaiModelTest.mutate(
+            {
+                models: [model],
+                channel_id: openai.channel_id,
+                test_upstream_endpoint: true,
+                endpoint: 'openai_moderations',
+                stream: false,
+                timeout_seconds: DEFAULT_MODEL_TEST_TIMEOUT_SECONDS,
+                audit_log: true,
+            },
+            {
+                onSuccess: (data) => {
+                    const result = data?.results?.[0];
+                    if (result?.success) {
+                        const outcome: MethodConnectivityResult = {
+                            ok: true,
+                            path: connectivityPath(result.upstream_path, '/v1/moderations'),
+                            seconds: connectivitySeconds(result.duration_ms),
+                            reason: '',
+                        };
+                        if (!accept(outcome)) return;
+                        toast.success(t('connectivity.success'), {
+                            description: `${t('connectivity.actualPath', { path: outcome.path })} · ${t('connectivity.elapsed', { seconds: outcome.seconds })}`,
+                        });
+                        return;
+                    }
+                    const reason = sanitizeChannelTestError((result?.error ?? '').trim()) || t('connectivity.unknownError');
+                    if (!accept({ ok: false, path: '', seconds: '', reason })) return;
+                    toast.error(t('connectivity.failed'), { description: reason });
+                },
+                onError: (error) => {
+                    const reason = sanitizeChannelTestError((error?.message ?? '').trim()) || t('connectivity.unknownError');
+                    if (!accept({ ok: false, path: '', seconds: '', reason })) return;
+                    toast.error(t('connectivity.failed'), { description: reason });
+                },
+            },
+        );
+    };
+
     // 配置不完整红条（fix/audit-legacy-config + Fusion 18:01 合成口径）：启用但决策渠道/模型
     // 未选齐时顶置硬警告。其他方法（OpenAI/本地词条）已在审时，文案限定为决策方法——
     // 此时决策方法逐笔记「配置不完整·未审」，其余方法照常执行。
@@ -217,5 +418,23 @@ export function useRiskAuditPage() {
     // 保留策略提示（页面只展示、不编辑）：缺省/非法值按后端默认 30/180 天。
     const retention = effectiveRetentionDays(draft);
 
-    return { t, raw, config, error, isLoading, setSetting, channelItems, keys, keysLoading, draft, setDraft, syncedRaw, setSyncedRaw, editing, setEditing, recordsPage, setRecordsPage, expandedRecords, setExpandedRecords, recordsQuery, records, recordsTotal, recordsTotalPages, releasePolicyBlock, releasingBlockID, setReleasingBlockID, handleReleasePolicyBlock, toggleRecord, costQuery, costRows, costTotals, channels, openaiChannel, openaiModels, currentChannel, channelModels, saveConfigRaw, pickChannel, mutateOpenAI, pickOpenAIChannel, toggleOpenAI, saveConfig, upsertRule, removeRule, toggleRule, enabledRules, recordKeyLabel, partiallyUncovered, recordVerdictTone, recordVerdictLabel, recordPolicyEventLabel, channelOptions, modelOptions, openaiModelOptions, decisionsIncomplete, otherMethodsActive, retention };
+    return { t, raw, config, error, isLoading, setSetting, channelItems, keys, keysLoading, draft, setDraft, syncedRaw, setSyncedRaw, editing, setEditing, recordsPage, setRecordsPage, expandedRecords, setExpandedRecords, recordsQuery, records, recordsTotal, recordsTotalPages, releasePolicyBlock, releasingBlockID, setReleasingBlockID, handleReleasePolicyBlock, toggleRecord, costQuery, costRows, costTotals, channels, openaiChannel, openaiModels, currentChannel, channelModels, saveConfigRaw, pickChannel, mutateOpenAI, pickOpenAIChannel, toggleOpenAI, saveConfig, upsertRule, removeRule, toggleRule, enabledRules, recordKeyLabel, partiallyUncovered, recordVerdictTone, recordVerdictLabel, recordPolicyEventLabel, channelOptions, modelOptions, openaiModelOptions, decisionsIncomplete, otherMethodsActive, retention,
+        // Track 12 一次性连通性测试：两条方法各自的 pending / 结果 / 按钮文案。
+        connectivity: {
+            decision: {
+                testing: decisionTesting,
+                disabled: decisionConnKey === '' || decisionTesting,
+                disabledTitle: decisionConnTitle,
+                result: decisionConnView?.result ?? null,
+                run: runDecisionConnectivityTest,
+            },
+            openai: {
+                testing: openaiTesting,
+                disabled: openaiConnKey === '' || openaiTesting,
+                disabledTitle: openaiConnTitle,
+                result: openaiConnView?.result ?? null,
+                run: runOpenAIConnectivityTest,
+            },
+        },
+    };
 }

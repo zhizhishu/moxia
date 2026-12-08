@@ -3189,7 +3189,7 @@
       "thresholdUnit": "/ 1.00",
       "sampleTest": "用示例请求试审查",
       "sampleTestUnavailable": "暂不支持示例试审查，先用渠道测试里的一次真实请求对照",
-      "note": "取样 24 KB · 超时 2 秒 · 结果按 sha256 指纹缓存 1 小时（不存原文）· 失败放行并标「未审查」。",
+      "note": "决策方法走所选渠道的 /v1/decisions（如 gpt-6-luna）。选好渠道和模型后，点这张卡上的「测试连通」跑一条真实请求验证通路。取样 24 KB · 超时 2 秒 · 结果按 sha256 指纹缓存 1 小时（不存原文）· 失败放行并标「未审查」。",
       "scope": "审查范围",
       "scopeTip": "关闭：不审查；全局：所有业务转发都审；指定渠道：只审查选中的渠道。判断时机是候选渠道确定后、发往上游前。",
       "scopeOff": "关闭",
@@ -3374,7 +3374,7 @@
     },
     "openai": {
       "title": "OpenAI 审查",
-      "desc": "按类别打分，走所选渠道的 /v1/moderations",
+      "desc": "OpenAI 审查是一个独立接口：按类别打分，走所选渠道的 /v1/moderations（如 omni-moderation-latest），既不是 /v1/responses，也不是 chat。选好渠道和模型后，点这张卡上的「测试连通」先验通路。",
       "toggle": "OpenAI 审查",
       "on": "OpenAI 审查已启用",
       "off": "OpenAI 审查已关闭",
@@ -3389,7 +3389,7 @@
       "categories": "按类别阈值",
       "categoriesTip": "留空的类别用上游返回的类别布尔标记判定；填了数字阈值（0,1] 的类别改为 score ≥ 阈值（覆盖上游标记）。",
       "categoriesHint": "留空或填 0 = 不设阈值，用上游 categories 布尔标记；只有填 (0,1] 的数字才按 score ≥ 阈值判定。上游没回分数的类别记「未覆盖」，绝不记为通过。",
-      "footer": "顺序：本地规则 → OpenAI → 决策模型。超时/429 记「此方法未审」继续。费用精确为 0，调用数单列。",
+      "footer": "此方法只走 /v1/moderations，不走 /v1/responses 或 chat。顺序：本地规则 → OpenAI → 决策模型。超时/429 记「此方法未审」继续。费用精确为 0，调用数单列。",
       "offHint": "OpenAI 审查当前关闭。开启后，请求先过平台审查，再到决策模型。",
       "incompleteRequired": "OpenAI 审查的渠道和模型必须都选齐才能保存。",
       "scopeShared": "审查范围与决策模型共用。",
@@ -3409,6 +3409,17 @@
         "violence": "暴力",
         "violence_graphic": "暴力·血腥"
       }
+    },
+    "connectivity": {
+      "test": "测试连通",
+      "testing": "测试中…",
+      "selectRequired": "先选好渠道和模型",
+      "openaiDisabled": "先开启 OpenAI 审查，再选好渠道和模型",
+      "success": "连接成功",
+      "failed": "连接失败",
+      "unknownError": "测试没有返回可用的结果",
+      "actualPath": "实际路径：{path}",
+      "elapsed": "{seconds} 秒"
     },
     "incompleteBanner": "审查模型未选，当前未审查",
     "incompleteBannerDecisions": "决策模型未选，决策方法未审",

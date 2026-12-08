@@ -196,13 +196,17 @@ func (p *progressCollector) handle(_ context.Context, req *mcp.ProgressNotificat
 	}
 }
 
-func (p *progressCollector) waitFor(t *testing.T, count int) []*mcp.ProgressNotificationParams {
+// waitFor blocks until ready accepts the collected notifications and returns
+// that snapshot. It is event driven, never a sleep: the timeout only bounds how
+// long a notification already on the wire may take to reach the handler, and on
+// expiry the caller sees exactly what arrived.
+func (p *progressCollector) waitFor(t *testing.T, ready func([]*mcp.ProgressNotificationParams) bool) []*mcp.ProgressNotificationParams {
 	t.Helper()
-	timer := time.NewTimer(2 * time.Second)
+	timer := time.NewTimer(5 * time.Second)
 	defer timer.Stop()
 	for {
 		notes := p.snapshot()
-		if len(notes) >= count {
+		if ready(notes) {
 			return notes
 		}
 		select {
@@ -217,12 +221,6 @@ func (p *progressCollector) snapshot() []*mcp.ProgressNotificationParams {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return slices.Clone(p.notes)
-}
-
-func (p *progressCollector) reset() {
-	p.mu.Lock()
-	p.notes = nil
-	p.mu.Unlock()
 }
 
 func createKey(t *testing.T, e *environment, user model.User, supportedModels string) model.APIKey {

@@ -12,6 +12,11 @@ import { useLogPageState } from './use-log-page-state';
 import { useLogPageControls } from './use-log-page-controls';
 import { renderLogRequestPage } from './log-request-page';
 
+// 三种视图共用的高度契约：页面根是 flex 列 + h-full + min-h-0，切换条保持自身高度，视图吃剩余高度。
+// PageWrapper 会给每个直属子项再套一层真实 motion.div，所以 [&>*] 变体必须把那层包装也变成
+// 「可收缩 + 末项 flex 列 + flex-1」；末项若不是 flex 列，里面的面板拿不到确定高度，只能按内容撑高。
+const LOG_TAB_SHELL_CLASS = 'box-border flex h-full min-h-0 min-w-0 flex-col gap-3 overflow-hidden rounded-t-3xl [&>*]:min-h-0 [&>*]:min-w-0 [&>*]:shrink-0 [&>*:last-child]:flex [&>*:last-child]:min-h-0 [&>*:last-child]:min-w-0 [&>*:last-child]:flex-1 [&>*:last-child]:flex-col';
+
 export function Log() {
     const page = useLogPageState();
     const controls = useLogPageControls(page);
@@ -57,9 +62,7 @@ export function Log() {
     // 早返回放在所有 hook 之后：三种视图下 hook 顺序一致。
     if (logPanel === 'live') {
         return (
-        // 与请求日志页同一套顶部/列表高度契约：PageWrapper 会为每个直属子项加一层真实
-        // motion.div，顶部块（分类标签）shrink-0 保住高度，面板拿剩余空间。
-            <PageWrapper className="box-border flex h-full min-h-0 flex-col gap-3 overflow-hidden rounded-t-3xl [&>*]:min-h-0 [&>*]:shrink-0 [&>*:last-child]:flex [&>*:last-child]:min-h-0 [&>*:last-child]:flex-1 [&>*:last-child]:flex-col">
+            <PageWrapper className={LOG_TAB_SHELL_CLASS}>
                 {logPanelSwitcher}
                 <LiveTab />
             </PageWrapper>
@@ -67,8 +70,7 @@ export function Log() {
     }
     if (logPanel === 'tasks') {
         return (
-        // 任务面板同理：标签条固定高度，面板吃掉剩余高度。
-            <PageWrapper className="box-border flex h-full min-h-0 flex-col gap-3 overflow-hidden rounded-t-3xl [&>*]:min-h-0 [&>*]:shrink-0 [&>*:last-child]:flex [&>*:last-child]:min-h-0 [&>*:last-child]:flex-1 [&>*:last-child]:flex-col">
+            <PageWrapper className={LOG_TAB_SHELL_CLASS}>
                 {logPanelSwitcher}
                 <MediaTaskPanel />
             </PageWrapper>

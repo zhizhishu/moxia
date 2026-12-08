@@ -158,6 +158,12 @@ function pageHarness() {
         '@/api/endpoints/setting': { useSetSetting: () => setSetting },
         '@/api/endpoints/apikey': { useAPIKeyList: () => ({ data: [], isLoading: false }) },
         '@/api/endpoints/channel': { useChannelList: () => ({ data: [] }) },
+        '@/api/endpoints/model': { useModelTest: () => ({ mutate: noop, mutateAsync: async () => ({ results: [] }), isPending: false }) },
+        '@/lib/channel-test': {
+            DEFAULT_MODEL_TEST_TIMEOUT_SECONDS: 180,
+            channelTestUpstreamPath: (value) => value || '',
+            sanitizeChannelTestError: (text) => text || '',
+        },
         '@/components/common/Toast': {
             toast: {
                 success: noop,

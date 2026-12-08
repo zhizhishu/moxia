@@ -194,6 +194,40 @@ func auditProbeBaseURL(channel *dbmodel.Channel, spec auditProbeSpec) (string, e
 	return strings.TrimSpace(channel.GetBaseUrl()), nil
 }
 
+// auditProbeEndpointSuffixes 是渠道 base url 末尾可能已经带着的审计端点路径。
+//
+// 运维把**完整端点**抄进 base url 是常见填法（…/v1/chat/completions、
+// …/v1/systemone、…/v1/decisions、…/v1/moderations）。拼装交给
+// xurl.JoinOpenAIPath 时，它的尾巴裁剪表里恰好有 /v1/moderations、**没有**
+// /v1/decisions（xurl 只读，不能往那张表里加），于是「base 存成完整 decisions
+// 端点、要问 moderations」会拼成 …/v1/decisions/v1/moderations，上游回 404——
+// 一条好渠道被报成「上游坏了」，正是审计端点的渠道准入要避免的那类假红
+// （见 auditProbeEligibleType 的注释）。所以先按同一张表裁一次，再交给
+// JoinOpenAIPath；与 relay/requestaudit 的 auditEndpointURL 同一口径。
+// 长的写法必须排在前面：TrimPathSuffixes 命中表内第一个尾巴就整段裁掉。
+//
+// 已知副作用与 xurl 那张表同源：后缀只按「结尾相同」裁、不看语义，所以一个真把服务
+// 挂在 …/decisions 下的 base 会丢掉末尾那段。已默认接受：审计端点是 OpenAI 标准路径，
+// 而「完整端点抄进 base」是真实存在且更常见的填法，叠两遍路径却是确定的 404。
+var auditProbeEndpointSuffixes = []string{
+	"/v1/decisions",
+	"/decisions",
+	"/v1/moderations",
+	"/moderations",
+}
+
+// joinAuditProbeURL 把审计端点路径接到渠道 base url 上（尾巴裁剪见
+// auditProbeEndpointSuffixes）。
+//
+// 参数 spec 只用来取本端点的标准路径，base url 的 query 与厂商前缀原样保留。
+func joinAuditProbeURL(baseURL string, spec auditProbeSpec) (string, error) {
+	trimmed, err := xurl.TrimPathSuffixes(baseURL, auditProbeEndpointSuffixes...)
+	if err != nil {
+		return "", err
+	}
+	return xurl.JoinOpenAIPath(trimmed, spec.path)
+}
+
 // tryDecisionsChannel 是 Decisions 端点的渠道测试分支。
 func (r *modelRunner) tryDecisionsChannel(ctx context.Context, channel *dbmodel.Channel, upstreamModel string) bool {
 	return r.tryAuditEndpointChannel(ctx, channel, upstreamModel, decisionsAuditProbe())
@@ -253,7 +287,7 @@ func (r *modelRunner) tryAuditEndpointChannel(ctx context.Context, channel *dbmo
 		return false
 	}
 
-	targetURL, err := xurl.JoinOpenAIPath(baseURL, spec.path)
+	targetURL, err := joinAuditProbeURL(baseURL, spec)
 	if err != nil {
 		r.recordAttempt(channel.ID, 0, channelName, upstreamModel, "", dbmodel.AttemptFailed, 0, 0, err.Error())
 		r.fail(err)
@@ -321,7 +355,14 @@ func postAuditEndpointProbe(ctx context.Context, channel *dbmodel.Channel, key, 
 		return 0, "", auditProbeRequestError(err)
 	}
 	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, auditProbeBodyLimit))
+	raw, readErr := io.ReadAll(io.LimitReader(resp.Body, auditProbeBodyLimit))
+	if readErr != nil {
+		// 状态码已经收到（可能是 2xx），但报文没读完：这次出站没拿到完整响应（读超时 /
+		// 连接中断），不是「上游回了不可用的 answers/results」。必须带上真实原因，否则
+		// 会被下面的形状判定误诊成协议问题；也绝不拿不完整的 body 当成功预览。
+		// 脱 URL 与错误链都走既有的 auditProbeRequestError（%w 不丢 errors.Is 因果）。
+		return resp.StatusCode, "", fmt.Errorf("read response body: %w", auditProbeRequestError(readErr))
+	}
 	preview := truncateAuditPreview(strings.TrimSpace(string(raw)), auditProbePreviewLimit)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		if preview == "" {

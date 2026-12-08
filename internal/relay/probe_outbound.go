@@ -50,7 +50,7 @@ type PreparedProbeOutbound struct {
 //   - 适配器选择与嵌入分支：outboundAdapterFor；
 //   - URL 与转换：transformOutboundAttempt / channelOutboundBaseURL；
 //   - 强制流式判定：decideOutboundUpstreamStream（生产 prepareOutboundAttempt 的同一段）；
-//   - 参数覆盖：ApplyParamOverride；
+//   - 参数覆盖：applyParamOverrideForRequest（生产同一入口，嵌入请求摘掉 stream）；
 //   - 头：嵌入走 ApplyGenericChannelHeaders，其余走 ApplyChannelWireHeaders；
 //   - 直连／代理 client：prepareOutboundHTTPClient（含头名小写与 TLS 面容）。
 //
@@ -129,7 +129,7 @@ func PrepareProbeOutbound(
 	if err != nil {
 		return PreparedProbeOutbound{}, fmt.Errorf("prepare probe outbound: failed to create request: %w", err)
 	}
-	if err := ApplyParamOverride(outboundRequest, channel.ParamOverride); err != nil {
+	if err := applyParamOverrideForRequest(outboundRequest, channel.ParamOverride, req); err != nil {
 		return PreparedProbeOutbound{}, err
 	}
 	if embedding {

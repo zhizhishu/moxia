@@ -1,5 +1,4 @@
 import { ChannelType } from '@/api/endpoints/channel';
-import { isStreamRequiredModel } from './model-aliases';
 
 /**
  * 渠道测试可选的上游接口。
@@ -98,6 +97,24 @@ const AUDIT_TEST_ENDPOINT_NAMES = new Set([
 ]);
 
 /**
+ * 嵌入端点名（含后端 normalizeEndpoint 接受的别名，runner_route.go:47 的
+ * `case embeddingTestEndpointName, "embeddings"`）。
+ */
+const EMBEDDING_TEST_ENDPOINT_NAMES = new Set([
+    'openai_embeddings',
+    'embeddings',
+]);
+
+/**
+ * 端点名归一化：逐条镜像 internal/modeltest/runner_route.go:15-17 的 normalizeEndpoint。
+ * 小写、去首尾空白、`-` 与 `/` 一律换成 `_`。所有端点判据共用这一句，避免各判据
+ * 各写一遍再各自漂移（`OpenAI-Images`、`openai/embeddings` 这类写法后端都认）。
+ */
+function normalizeTestEndpointName(endpoint?: string): string {
+    return (endpoint ?? '').toLowerCase().trim().replace(/[-/]/g, '_');
+}
+
+/**
  * 本次测试是不是走图片端点（/v1/images/generations，直通 relay.ImagesHandler）。
  *
  * 图片端点是渠道测试里唯一"自己的转发路径"的端点：后端 runner.go:674 在能力位 /
@@ -105,8 +122,7 @@ const AUDIT_TEST_ENDPOINT_NAMES = new Set([
  * 所以凡是"是否锁流式 / 什么身份"的判断，都要先问这一句。
  */
 export function isImageTestEndpoint(endpoint?: string): boolean {
-    const name = (endpoint ?? '').toLowerCase().trim().replace(/[-/]/g, '_');
-    return IMAGE_TEST_ENDPOINT_NAMES.has(name);
+    return IMAGE_TEST_ENDPOINT_NAMES.has(normalizeTestEndpointName(endpoint));
 }
 
 /**
@@ -117,8 +133,7 @@ export function isImageTestEndpoint(endpoint?: string): boolean {
  * SSE 帧累积判图，所以界面要说“逐步出图”，不能继续写“图片会一次返回”。
  */
 export function isStreamImageTestEndpoint(endpoint?: string): boolean {
-    const name = (endpoint ?? '').toLowerCase().trim().replace(/[-/]/g, '_');
-    return STREAM_IMAGE_TEST_ENDPOINT_NAMES.has(name);
+    return STREAM_IMAGE_TEST_ENDPOINT_NAMES.has(normalizeTestEndpointName(endpoint));
 }
 
 /**
@@ -126,8 +141,35 @@ export function isStreamImageTestEndpoint(endpoint?: string): boolean {
  * 与图片端点同理，后端恒以非流式 + DefaultGenericUA 直出，绝不锁流式或套 CLI 指纹。
  */
 export function isAuditTestEndpoint(endpoint?: string): boolean {
-    const name = (endpoint ?? '').toLowerCase().trim().replace(/[-/]/g, '_');
-    return AUDIT_TEST_ENDPOINT_NAMES.has(name);
+    return AUDIT_TEST_ENDPOINT_NAMES.has(normalizeTestEndpointName(endpoint));
+}
+
+/**
+ * 该端点是不是嵌入端点（/v1/embeddings，含别名）。
+ *
+ * 嵌入是**第三种出站形状**：只有 model + input，没有 messages / stream / 指纹
+ * （runner_request.go:269-278 提前返回 EmbeddingInput，EmbeddingOutbound 只认它）。
+ * 所以它和图片 / 审计端点一样，既不该锁流式，也不该按 CLI 身份显示。
+ */
+export function isEmbeddingTestEndpoint(endpoint?: string): boolean {
+    return EMBEDDING_TEST_ENDPOINT_NAMES.has(normalizeTestEndpointName(endpoint));
+}
+
+/**
+ * 该端点是不是**只可能非流式**跑的那一类：嵌入 / 审计（含别名）/ 非流式出图。
+ *
+ * 这三类端点的 stream 开关都不是「用户能关」而是「根本没有意义」：
+ *   - 嵌入：EmbeddingOutbound 不发流，`TransformStream` 直接报错；
+ *   - 审计（Decisions / Moderations / SystemOne）：后端恒非流式直出；
+ *   - 图片：image_channel.go:112 写死 `stream := false`。
+ *
+ * 流式出图（openai_images_generations_stream）**不**在此列：它的 stream 恒为 true，
+ * 属于另一端点的固定口径，不是「非流式」。两种口径混在一起会把界面文案弄拧。
+ */
+export function isNonStreamOnlyTestEndpoint(endpoint?: string): boolean {
+    if (isEmbeddingTestEndpoint(endpoint)) return true;
+    if (isAuditTestEndpoint(endpoint)) return true;
+    return isImageTestEndpoint(endpoint) && !isStreamImageTestEndpoint(endpoint);
 }
 
 export const DEFAULT_MODEL_TEST_TIMEOUT_SECONDS = 180;
@@ -268,6 +310,171 @@ export function defaultModelTestEndpointForChannel(type: ChannelType): ModelTest
 }
 
 /**
+ * 非嵌入信号：**子串**匹配（不是词元匹配），口径就是用户那句「嵌入模型名不含
+ * chat / instruct / rerank」。
+ *
+ * bge-reranker-v2-m3（重排）、bge-instruct（指令微调对话）、bge-chat（对话）都带
+ * `bge-` 前缀，但它们不是嵌入模型：嵌入报文（只有 model+input，无 messages）发过去
+ * 必被上游拒。
+ *
+ * 🔴 只对**嵌入候选**生效。审查前缀规则（omni-moderation-* / text-moderation-* /
+ * moderation-*）里没有这层排除，`omni-moderation-chat`、`text-moderation-instruct`、
+ * `moderation-rerank` 仍然是审查模型。
+ */
+const NON_EMBEDDING_MODEL_MARKER = /rerank|chat|instruct/;
+
+/**
+ * 模型名 → 它自己的专用测试端点（只可能是 openai_moderations / openai_embeddings / null）。
+ *
+ * 事故面（#93）：一条 Responses 渠道（type 1）默认端点 openai_responses，模型多选里
+ * 既有 gpt-6-luna 又有 omni-moderation-latest。旧行为把整个「端点 × 模型」乘积原样
+ * 发出去，于是**审查模型被发到了 /v1/responses**：上游回 400，界面把“我们发错了
+ * 端点”报成“这条渠道坏了”——假红。嵌入模型发到 chat 端点同理。
+ *
+ * 所以这里只认两个**模型名本身就能确定**的专用端点：moderations / embeddings。
+ *
+ * 🔴 刻意**不**推断 Decisions（openai_decisions）与 SystemOne：gpt-6-luna 这类模型在
+ * 真实风控里走 /v1/decisions，但模型名里没有任何协议标记（同一个名字也能在普通 chat
+ * 上跑），按名字猜只会又造出一批假红。这两个端点必须由人显式选。
+ *
+ * 归一化口径：trim + 小写；按**最后一个** `/` 或 `:` 剥掉厂商前缀，取最后那段当基础
+ * 模型名（多重前缀/空段一并吃掉）。所有判据只看基础名——绝不回扫前面的厂商段：
+ * `vendor/embedding-provider/gpt-6-luna` 的基础名是 `gpt-6-luna`，不是嵌入模型。
+ *
+ * 参数是 string 而不是有限枚举：模型名来自渠道声明/发现的自由文本。
+ */
+export function inferredDedicatedEndpointForModel(model: string): ModelTestEndpoint | null {
+    const original = (model ?? '').trim().toLowerCase();
+    if (original === '') return null;
+    const slashIndex = original.lastIndexOf('/');
+    const colonIndex = original.lastIndexOf(':');
+    const separatorIndex = Math.max(slashIndex, colonIndex);
+    const base = separatorIndex >= 0 ? original.slice(separatorIndex + 1) : original;
+    if (base === '') return null;
+    // 基础名是不是由 slash 引进来的：`/embedding` 那条兼容只认这种。
+    const slashIntroduced = slashIndex >= 0 && slashIndex > colonIndex;
+    // 审查**优先**：审查前缀规则没有 chat / instruct / rerank 排除（见上面注释）。
+    if (base.startsWith('omni-moderation') || base.startsWith('text-moderation') || base.startsWith('moderation-')) {
+        return 'openai_moderations';
+    }
+    // 嵌入候选：基础名含 chat / instruct / rerank（子串）的一律不是嵌入模型。
+    if (NON_EMBEDDING_MODEL_MARKER.test(base)) return null;
+    if (
+        base.startsWith('text-embedding') ||
+        base.startsWith('bge-') ||
+        // 含 `-embedding` 或 `embedding-`（不限开头：`qwenembedding-v1` 这种嵌在词中间也算）。
+        base.includes('-embedding') ||
+        base.includes('embedding-') ||
+        // 基础名本身就是 `embedding`（`foo/embedding`、`vendor:embedding` 归一化后都是它），
+        // 或基础名由 slash 引入且以 embedding 开头——两种分隔符口径一致，且都只看基础名，
+        // 绝不回扫厂商段（`vendor/embedding-provider/gpt-6-luna` 的基础名是 gpt-6-luna）。
+        base === 'embedding' ||
+        (slashIntroduced && base.startsWith('embedding'))
+    ) {
+        return 'openai_embeddings';
+    }
+    // 其它（gpt-6-luna、gpt-5.5、claude-*、gemini-* …）一律不猜。
+    return null;
+}
+
+/**
+ * 一次渠道测试里的一条「端点 × 模型」任务。
+ *
+ * autoMatched=true 表示这格的端点**不是人选的**：模型名自带专用端点（审查/嵌入），
+ * 所以从对话端点自动改投过去了；originalEndpoint 只在此时出现，用来在界面上写清楚
+ * “你选的 Responses → 实际走 Moderations”，而不是默默改掉。
+ */
+export interface ChannelTestJob {
+    endpoint: ModelTestEndpoint;
+    model: string;
+    autoMatched: boolean;
+    originalEndpoint?: ModelTestEndpoint;
+}
+
+/** 一次自动改投的去重记录（同一次测试里同一个模型只提示一次）。 */
+export interface ChannelTestAutoMatch {
+    model: string;
+    endpoint: ModelTestEndpoint;
+}
+
+export interface ChannelTestPlan {
+    jobs: ChannelTestJob[];
+    autoMatches: ChannelTestAutoMatch[];
+}
+
+/**
+ * 只有这四种是**对话**端点：专用模型在这些端点上是错的（发错协议），必须改投。
+ * `custom` 不在此列：它是渠道自己配置的完整网址，原样发送，人选的什么就是什么。
+ */
+const DIALOGUE_TEST_ENDPOINTS = new Set<ModelTestEndpoint>([
+    'openai_chat',
+    'openai_responses',
+    'anthropic_messages',
+    'gemini_generate_content',
+]);
+
+/**
+ * 把「多选的端点 × 多选的模型」展开成真正要发的任务，并把专用模型从对话端点改投到
+ * 它自己的端点。纯函数：不改入参、不改模型字符串、输出稳定。
+ *
+ * 规则：
+ *   - `custom` 原样（渠道完整网址，后端按所配地址发）；
+ *   - 模型名推断出专用端点，且当前是四种**对话**端点 → 改投到专用端点，autoMatched=true，
+ *     并记下 originalEndpoint；
+ *   - 当前已经是**显式专用**端点（openai_embeddings / openai_moderations / openai_decisions /
+ *     systemone / 图片两枚）→ 全部尊重，不改投（人明确点过的那一项就是他要测的）；
+ *   - 其它模型（推断为 null）→ 原样。
+ *
+ * 去重：最终 (endpoint, model) 相同只留一条，位置取第一次出现的。autoMatched 取 OR：
+ * 显式项**先**出现时也不能把“这格其实是自动改投来的”这个提示吃掉；originalEndpoint
+ * 保留第一个真正触发改投的端点（而不是第一个出现的任务）。autoMatches 同样稳定去重。
+ *
+ * channelType 只是签名兼容：路由**不**看渠道类型（专用端点来自模型名，显式端点来自
+ * 人的选择），渠道类型只影响身份/流式，那是 channelTestIdentityFor /
+ * shouldForceChannelTestStream 的事。
+ */
+export function planChannelTestJobs(
+    endpoints: ModelTestEndpoint[],
+    models: string[],
+    channelType: ChannelType,
+): ChannelTestPlan {
+    // 有意不使用：见上面注释（参数保留免得调用方因签名变化改代码，将来要接渠道级
+    // 规则也从这里进）。
+    void channelType;
+    const jobs: ChannelTestJob[] = [];
+    const jobsByKey = new Map<string, number>();
+    const autoMatches: ChannelTestAutoMatch[] = [];
+    const autoMatchKeys = new Set<string>();
+    for (const endpoint of endpoints ?? []) {
+        for (const model of models ?? []) {
+            // 模型名是自由文本：这里只用来**判断**，写出去的一律是入参原字符串。
+            const dedicated = DIALOGUE_TEST_ENDPOINTS.has(endpoint)
+                ? inferredDedicatedEndpointForModel(model)
+                : null;
+            const autoMatched = dedicated !== null;
+            const finalEndpoint = dedicated ?? endpoint;
+            const key = JSON.stringify([finalEndpoint, model]);
+            const existing = jobsByKey.get(key);
+            if (existing === undefined) {
+                jobsByKey.set(key, jobs.length);
+                const job: ChannelTestJob = { endpoint: finalEndpoint, model, autoMatched };
+                if (autoMatched) job.originalEndpoint = endpoint;
+                jobs.push(job);
+            } else if (autoMatched) {
+                const job = jobs[existing];
+                job.autoMatched = true;
+                if (job.originalEndpoint === undefined) job.originalEndpoint = endpoint;
+            }
+            if (autoMatched && !autoMatchKeys.has(key)) {
+                autoMatchKeys.add(key);
+                autoMatches.push({ model, endpoint: finalEndpoint });
+            }
+        }
+    }
+    return { jobs, autoMatches };
+}
+
+/**
  * Mirror backend shouldApplyChannelCloak: cloak applies unless explicitly turned off.
  */
 export function channelCloakApplies(mode?: string): boolean {
@@ -276,23 +483,14 @@ export function channelCloakApplies(mode?: string): boolean {
 }
 
 /**
- * 统一「测试是否强制流式」判断：
- * 0) endpoint 是图片端点 → **永不**强制流式（见下面第 0 条，后端写死非流式）
- * 1) 任一 isStreamRequiredModel
- * 2) endpoint = openai_responses **且渠道真是 codex 形状**
- * 3) endpoint = anthropic_messages 且 1M
- * 4) channelType = OpenAIResponse
- * 5) channelType = Anthropic 且 cloak 生效
+ * 统一「测试是否强制流式」判断。当前只有**两条**真正的锁流式规则，外加一条专用端点豁免：
+ * 0) endpoint 是图片 / 审计 / 嵌入端点 → **永不**强制流式（它们有自己的出站形状，
+ *    豁免排在渠道类型判据**之前**，否则第 1 条会把它重新锁死）
+ * 1) channelType = OpenAIResponse → 恒流式（后端 runner.go:763-772 无条件 `stream := true`）
+ * 2) channelType = Anthropic 且 cloak 生效 → 恒流式（runner.go:1241-1254）
  *
- * 🔴 第 2 条为什么不能只看端点：强制流式来源于"真 codex 客户端永远流式"这条
- * shape 约束（后端 runner.go:763 那条分支）。它绑的是 OutboundType 而不是端点名：
- * 普通 chat 渠道的 OutboundType 不是 OpenAIResponse，后端既不给它强制流式
- * （runner.go:763 只匹配 OutboundTypeOpenAIResponse），也不套 codex 指纹。
- * 只看端点会让前端锁死流式开关、还显示"codex CLI"身份，而实际出站是通用 UA 的
- * 非流式 —— 界面在撒谎。
- *
- * 所以判据是：端点选了 responses **并且**渠道本身是 codex 形状（或渠道类型未知，
- * 沿用旧行为）。普通 chat 渠道选 responses 端点时不锁流。
+ * 🔴 不再按端点名 / 模型名 / cloak.shape 锁流式：那三条都没有后端对应，理由见函数体内
+ * 逐条注释（模型名锁流式会把后端允许的选项藏起来；shape 只换身份头，不改流式）。
  */
 export function shouldForceChannelTestStream(args: {
     models?: string | string[];
@@ -319,14 +517,19 @@ export function shouldForceChannelTestStream(args: {
     //   - `anthropic_messages && anthropicContext1M`：1M helper
     //     (runner.go:1240-1254) 的流式来自上面的 cloak 门，不来自 1M 本身。
     //
-    // 🔴 第 0 条必须排在渠道类型判据**之前**，否则第 4 条会把图片端点重新锁死。
+    // 🔴 第 0 条必须排在渠道类型判据**之前**，否则第 1 / 2 条会把图片 / 嵌入端点重新锁死。
+    //
+    // 嵌入端点同理（runner_request.go:269-278）：出站只有 model+input，没 messages、
+    // 没 stream；EmbeddingOutbound 的 TransformStream 直接报错。界面若锁死流式开关，
+    // 用户看到的是“无权选择”而实际上那个值根本不存在。所以嵌入必须和图片、审计一样
+    // 在渠道类型判据之前就返回 false。
     //
     // 图片探针根本不进这条判据链：后端 runner.go:674 在能力位/形状逻辑之前就把
     // 图片端点转给 tryImageChannel，而 image_channel.go:112 的 `stream := false`
     // 是写死的、**不读 request.Stream**（Images 的流式响应没有统一判定口径，宁可
     // 少测一种模式，也不许把好渠道报成"上游没给图片数据"的假红）。请求里就算带了
     // stream=true，图片分支也不看。所以界面对图片端点宣称"强制流式"是纯撒谎。
-    if (isImageTestEndpoint(args.endpoint) || isAuditTestEndpoint(args.endpoint)) return false;
+    if (isImageTestEndpoint(args.endpoint) || isAuditTestEndpoint(args.endpoint) || isEmbeddingTestEndpoint(args.endpoint)) return false;
     if (args.channelType === ChannelType.OpenAIResponse) return true;
     if (args.channelType === ChannelType.Anthropic && channelCloakApplies(args.cloakMode)) return true;
     // 渠道类型未知（老调用方）：沿用旧行为，避免行为突变。
@@ -341,7 +544,7 @@ export function shouldForceChannelTestStream(args: {
  * 必须镜像后端 `header_defaults.go:78-247` 的实际判据，而不是"端点名 + 渠道类型"
  * 这种想当然的对应。逐条对照：
  *
- *   0. endpoint 是图片端点 → 通用 UA（relay/images.go:1012 只套 genericUAForChannel，
+ *   0. endpoint 是图片 / 审计 / 嵌入端点 → 通用 UA（relay/images.go:1012 只套 genericUAForChannel，
  *      不走 applyHeaderDefaults，也没有任何 CLI 指纹分支）。
  *   1. cloak 关了（`!shouldApplyChannelCloak`，见 header_defaults.go:81-90）：
  *      → 强制通用 UA，并剥掉 codex 头。**和渠道类型无关。**
@@ -362,7 +565,7 @@ export function channelTestIdentityFor(
     channelType?: ChannelType,
     cloak?: { mode?: string; shape?: string },
 ): 'codex' | 'claude' | 'generic' {
-    // 0. 图片端点：出站身份**固定通用 UA**，与渠道类型 / cloak.shape 无关。
+    // 0. 图片 / 审计 / 嵌入端点：出站身份**固定通用 UA**，与渠道类型 / cloak.shape 无关。
     //
     // 图片转发走 relay.ImagesHandler，它的发请求路径没有 applyHeaderDefaults，
     // UA 只有一句 relay/images.go:1012
@@ -371,7 +574,7 @@ export function channelTestIdentityFor(
     // 分支（images.go 全文只有一处提到 "codex"，且是 :1011 那句注释，说明
     // /responses/compact 子路径之后会覆盖 UA，不是图片路径分支）。所以一条 Responses 渠道测图片
     // 端点，实际发的是通用 UA：界面显示 codex CLI 是撒谎。这条同样排在渠道类型判据之前。
-    if (isImageTestEndpoint(endpoint) || isAuditTestEndpoint(endpoint)) return 'generic';
+    if (isImageTestEndpoint(endpoint) || isAuditTestEndpoint(endpoint) || isEmbeddingTestEndpoint(endpoint)) return 'generic';
 
     // 1. cloak 关掉：后端明确强制通用身份，优先于一切。
     if (cloak && !channelCloakApplies(cloak.mode)) return 'generic';

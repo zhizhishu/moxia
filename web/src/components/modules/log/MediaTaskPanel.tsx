@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import {
     AlertCircle,
+    CalendarDays,
     ChevronLeft,
     ChevronRight,
     Download,
@@ -84,6 +85,14 @@ const BUCKET_FILTER_STATUSES: Record<StatusBucket, string> = {
     failed: 'failure,failed',
     unknown: 'unknown',
 };
+
+// Track14：所有筛选控件内联在同一块栅格（手机不再有「更多筛选」弹层）。手机 grid-cols-2：
+// 管理员 5 控两两成行、模型搜索跨两列；普通用户 4 控铺满 2×2。桌面按整行填满：
+// md 8 列＝(类型2+用户4+状态2) / (日期4+模型4)，lg 12 列＝(2+3+2+2+3)。
+const FILTER_CELL_SPANS = {
+    admin: { type: 'md:col-span-2 lg:col-span-2', user: 'md:col-span-4 lg:col-span-3', status: 'md:col-span-2 lg:col-span-2', date: 'md:col-span-4 lg:col-span-2', model: 'col-span-2 md:col-span-4 lg:col-span-3' },
+    user: { type: 'md:col-span-4 lg:col-span-3', status: 'md:col-span-4 lg:col-span-3', date: 'md:col-span-4 lg:col-span-3', model: 'md:col-span-4 lg:col-span-3' },
+} as const;
 
 function formatUnixSeconds(seconds: number): string {
     if (!seconds) return '—';
@@ -272,7 +281,6 @@ export function MediaTaskPanel() {
     const [status, setStatus] = useState('');
     const [model, setModel] = useState('');
     const [date, setDate] = useState('');
-    const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
     const startTime = date ? Math.floor(new Date(`${date}T00:00:00`).getTime() / 1000) : 0;
     const endTime = date ? Math.floor(new Date(`${date}T23:59:59`).getTime() / 1000) : 0;
     const query = useMediaTaskList({ page, pageSize: MEDIA_TASK_PAGE_SIZE, kind, status, model, startTime, endTime, userId: isAdmin ? filterUserId : 0 });
@@ -282,6 +290,7 @@ export function MediaTaskPanel() {
     const items = query.data?.items ?? [];
     const total = query.data?.total ?? 0;
     const totalPages = Math.max(1, Math.ceil(total / MEDIA_TASK_PAGE_SIZE));
+    const spans = isAdmin ? FILTER_CELL_SPANS.admin : FILTER_CELL_SPANS.user;
 
     // 筛选/轮询让总条数缩到本页之外时，把页码收回最后一页。
     useEffect(() => {
@@ -290,119 +299,106 @@ export function MediaTaskPanel() {
     }, [page, totalPages, query.data, query.isPlaceholderData]);
 
     const resetPage = () => setPage(1);
-    // 手机首屏只留类型 + 刷新 + 更多筛选；状态/用户/模型/日期收进底部弹层（桌面 display:contents 原样平铺）。
-    const hasAdvancedFilter = Boolean(filterUserId || status || model || date);
-
-    const renderAdvancedFilters = (mobile: boolean) => (
-        <>
-            {isAdmin && (
-                <SearchableSelect
-                    ariaLabel={t('userFilter')}
-                    value={filterUserId ? String(filterUserId) : ''}
-                    onValueChange={(next) => {
-                        setFilterUserId(Number(next));
-                        resetPage();
-                    }}
-                    options={[
-                        { value: '', label: t('userAll') },
-                        ...userOptions.map((user) => ({
-                            value: String(user.id),
-                            label: String(user.username ?? user.id),
-                            keywords: String(user.id),
-                        })),
-                    ]}
-                    placeholder={t('userAll')}
-                    className={mobile ? 'min-h-11 w-full min-w-0 text-xs' : 'min-w-0 text-xs'}
-                />
-            )}
-            <Select
-                value={toSelectValue(status)}
-                onValueChange={(next) => {
-                    setStatus(fromSelectValue(next));
-                    resetPage();
-                }}
-            >
-                <SelectTrigger size="sm" aria-label={t('statusFilter')} className={cn('min-w-0 rounded-lg text-xs', mobile ? 'min-h-11 w-full px-3' : 'px-2 sm:px-3')}>
-                    <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                    <SelectItem value={toSelectValue('')}>{t('statusAll')}</SelectItem>
-                    {(['queued', 'in_progress', 'success', 'failed', 'unknown'] as const).map((bucket) => (
-                        <SelectItem key={bucket} value={BUCKET_FILTER_STATUSES[bucket]}>
-                            {t(BUCKET_LABEL_KEYS[bucket] as never)}
-                        </SelectItem>
-                    ))}
-                </SelectContent>
-            </Select>
-            <input
-                type="text"
-                value={model}
-                onChange={(event) => {
-                    setModel(event.target.value);
-                    resetPage();
-                }}
-                placeholder={t('modelFilter')}
-                aria-label={t('modelFilter')}
-                className={cn('min-w-0 rounded-lg border border-input bg-background px-2 text-xs text-foreground outline-none placeholder:text-muted-foreground', mobile ? 'h-11 w-full' : 'h-8 w-32')}
-            />
-            <input
-                type="date"
-                value={date}
-                onChange={(event) => {
-                    setDate(event.target.value);
-                    resetPage();
-                }}
-                aria-label={t('dateFilter')}
-                className={cn('min-w-0 rounded-lg border border-input bg-background px-2 text-xs text-foreground outline-none', mobile ? 'h-11 w-full' : 'h-8')}
-            />
-            <span className="text-xs text-muted-foreground">{t('total', { count: total })}</span>
-            <span role="status" aria-live="polite" className="min-w-0 text-xs text-muted-foreground">
-                {query.isLoading ? t('loading') : query.isFetching ? t('updating') : ''}
-            </span>
-        </>
-    );
+    // 任一筛选生效（含管理员的用户维度）才算「筛过」：空态措辞、重置按钮共用这一处判断。
+    const hasActiveFilter = Boolean(kind || status || model || date || (isAdmin && filterUserId));
+    const resetFilters = () => {
+        setKind('');
+        setStatus('');
+        setModel('');
+        setDate('');
+        setFilterUserId(0);
+        setPage(1);
+    };
 
     return (
-        <div className="flex min-h-0 flex-1 flex-col gap-3">
-            <div className="flex flex-none flex-wrap items-center gap-2 rounded-2xl border border-border bg-card p-3 shadow-sm sm:px-4">
-                <Select
-                    value={toSelectValue(kind)}
-                    onValueChange={(next) => {
-                        setKind(fromSelectValue(next) as MediaTaskKind | '');
-                        resetPage();
-                    }}
-                >
-                    <SelectTrigger size="sm" aria-label={t('typeFilter')} className="min-w-0 rounded-lg px-2 text-xs max-md:min-h-11 max-md:flex-1 sm:px-3">
-                        <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                        <SelectItem value={toSelectValue('')}>{t('typeAll')}</SelectItem>
-                        <SelectItem value="image">{t('typeImage')}</SelectItem>
-                        <SelectItem value="video">{t('typeVideo')}</SelectItem>
-                    </SelectContent>
-                </Select>
-                <div className="contents max-md:hidden">
-                    {renderAdvancedFilters(false)}
+        <div data-media-task-panel className="flex h-full min-h-0 flex-1 flex-col gap-3">
+            {/* 筛选排：一块暖纸卡片，控件直接铺在栅格里，不再藏进「更多筛选」弹层。 */}
+            <div data-media-task-filters className="flex-none rounded-2xl border border-border/60 bg-card/85 p-3">
+                <div data-media-task-filter-grid className="grid min-w-0 grid-cols-2 gap-2 md:grid-cols-8 lg:grid-cols-12">
+                    <div className={cn('flex min-w-0', spans.type)}>
+                        <Select value={toSelectValue(kind)} onValueChange={(next) => { setKind(fromSelectValue(next) as MediaTaskKind | ''); resetPage(); }}>
+                            <SelectTrigger aria-label={t('typeFilter')} className="h-9 w-full min-w-0 grow bg-background">
+                                <SelectValue placeholder={t('typeAll')} />
+                            </SelectTrigger>
+                            <SelectContent>
+                                <SelectItem value={toSelectValue('')}>{t('typeAll')}</SelectItem>
+                                <SelectItem value="image">{t('typeImage')}</SelectItem>
+                                <SelectItem value="video">{t('typeVideo')}</SelectItem>
+                            </SelectContent>
+                        </Select>
+                    </div>
+                    {isAdmin && (
+                        <div className={cn('flex min-w-0', FILTER_CELL_SPANS.admin.user)}>
+                            <SearchableSelect
+                                ariaLabel={t('userFilter')}
+                                value={filterUserId ? String(filterUserId) : ''}
+                                onValueChange={(next) => { setFilterUserId(Number(next)); resetPage(); }}
+                                options={[
+                                    { value: '', label: t('userAll') },
+                                    ...userOptions.map((user) => ({ value: String(user.id), label: String(user.username ?? user.id), keywords: String(user.id) })),
+                                ]}
+                                placeholder={t('userAll')}
+                                className="w-full min-w-0 grow"
+                            />
+                        </div>
+                    )}
+                    <div className={cn('flex min-w-0', spans.status)}>
+                        <Select value={toSelectValue(status)} onValueChange={(next) => { setStatus(fromSelectValue(next)); resetPage(); }}>
+                            <SelectTrigger aria-label={t('statusFilter')} className="h-9 w-full min-w-0 grow bg-background">
+                                <SelectValue placeholder={t('statusAll')} />
+                            </SelectTrigger>
+                            <SelectContent>
+                                <SelectItem value={toSelectValue('')}>{t('statusAll')}</SelectItem>
+                                {(['queued', 'in_progress', 'success', 'failed', 'unknown'] as const).map((bucket) => (
+                                    <SelectItem key={bucket} value={BUCKET_FILTER_STATUSES[bucket]}>{t(BUCKET_LABEL_KEYS[bucket] as never)}</SelectItem>
+                                ))}
+                            </SelectContent>
+                        </Select>
+                    </div>
+                    {/* 原生 date 空值时 iOS 只画一块灰白空白：保留原生控件（系统选择器/键盘/焦点不变），在它内缩 1px 盖一层中文标签；聚焦编辑时让位给原生分段，失焦且仍为空时再显回来。 */}
+                    <div className={cn('group relative flex min-w-0', spans.date)}>
+                        <input
+                            type="date"
+                            value={date}
+                            onChange={(event) => { setDate(event.target.value); resetPage(); }}
+                            aria-label={t('dateFilter')}
+                            title={t('dateFilter')}
+                            className="h-9 w-full min-w-0 max-sm:min-h-11 rounded-lg border border-input bg-background px-2 text-base text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring sm:text-sm"
+                        />
+                        {!date && (
+                            <span aria-hidden="true" className="pointer-events-none absolute inset-y-px left-px right-8 flex min-w-0 items-center gap-1 rounded-l-[7px] bg-background pl-2 text-sm text-muted-foreground group-focus-within:hidden">
+                                <CalendarDays className="size-3.5 shrink-0" />
+                                <span className="truncate">{t('dateFilter')}</span>
+                            </span>
+                        )}
+                    </div>
+                    <div className={cn('flex min-w-0', spans.model)}>
+                        <input
+                            type="text"
+                            value={model}
+                            onChange={(event) => { setModel(event.target.value); resetPage(); }}
+                            placeholder={t('modelFilter')}
+                            aria-label={t('modelFilter')}
+                            className="h-9 w-full min-w-0 max-sm:min-h-11 rounded-lg border border-input bg-background px-2 text-base text-foreground outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring sm:text-sm"
+                        />
+                    </div>
                 </div>
-                <div className="ml-auto flex shrink-0 items-center gap-2">
-                    <Button
-                        variant="ghost"
-                        size="icon"
-                        onClick={() => void query.refetch()}
-                        disabled={query.isFetching}
-                        title={t('refresh')}
-                        aria-label={t('refresh')}
-                        className="h-8 w-8 max-md:size-11 rounded-lg border border-border bg-background text-muted-foreground hover:text-foreground dark:bg-card"
-                    >
-                        <RefreshCw className={cn('size-4', query.isFetching && 'animate-spin')} />
-                    </Button>
+
+                {/* 计数/状态在左，刷新与（条件出现的）重置在右——一条细分隔线，不叠第二个盒子。 */}
+                <div data-media-task-rail className="mt-3 flex items-center justify-between gap-2 border-t border-border/40 pt-2">
+                    <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+                        <span className="min-w-0 truncate tabular-nums">{t('total', { count: total })}</span>
+                        <span role="status" aria-live="polite" className="min-w-0 truncate">
+                            {query.isLoading ? t('loading') : query.isFetching ? t('updating') : ''}
+                        </span>
+                    </div>
                     <MediaTaskMobileFilter
-                        open={mobileFiltersOpen}
-                        onOpenChange={setMobileFiltersOpen}
-                        hasActiveFilter={hasAdvancedFilter}
-                    >
-                        {mobileFiltersOpen ? renderAdvancedFilters(true) : null}
-                    </MediaTaskMobileFilter>
+                        isFetching={query.isFetching}
+                        canReset={hasActiveFilter}
+                        refreshLabel={t('refresh')}
+                        onRefresh={() => void query.refetch()}
+                        onReset={resetFilters}
+                    />
                 </div>
             </div>
 
@@ -419,7 +415,12 @@ export function MediaTaskPanel() {
                 </div>
             )}
 
-            <div className="min-h-0 flex-1 overflow-y-auto pr-1 pb-[calc(var(--mobile-nav-height)+1rem)] md:pb-4" aria-busy={query.isFetching}>
+            {/* 页面唯一的纵向滚动容器；分页放在这层滚动流里、底部安全留白之前，滚到底就能点到。 */}
+            <div
+                data-media-task-scroller
+                className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain touch-pan-y pb-[calc(var(--mobile-nav-height)+env(safe-area-inset-bottom)+1.25rem)] [-webkit-overflow-scrolling:touch] md:pb-4"
+                aria-busy={query.isFetching}
+            >
                 {query.isLoading ? (
                     <div className="flex flex-col gap-2" aria-label={t('loading')}>
                         {[0, 1, 2].map((row) => (
@@ -427,11 +428,14 @@ export function MediaTaskPanel() {
                         ))}
                     </div>
                 ) : items.length === 0 ? (
-                    <div className="flex h-full min-h-40 flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-border p-6 text-center">
-                        <ImageIcon className="size-6 text-muted-foreground" />
-                        <p className="text-sm font-medium text-foreground">
-                            {status || kind || model || date ? t('emptyFiltered') : t('empty')}
-                        </p>
+                    <div
+                        data-media-task-empty
+                        className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-border/50 bg-card/50 px-6 py-14 text-center"
+                    >
+                        <span className="flex size-10 items-center justify-center rounded-xl border border-border/60 bg-muted/50 text-muted-foreground">
+                            <ImageIcon className="size-5" />
+                        </span>
+                        <p className="text-sm font-medium text-foreground">{hasActiveFilter ? t('emptyFiltered') : t('empty')}</p>
                         <p className="text-xs text-muted-foreground">{t('emptyHint')}</p>
                     </div>
                 ) : (
@@ -441,38 +445,38 @@ export function MediaTaskPanel() {
                         ))}
                     </div>
                 )}
-            </div>
 
-            {totalPages > 1 && (
-                <div className="flex flex-none items-center gap-2 border-t border-border/60 pt-2">
-                    <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => setPage((value) => Math.max(1, value - 1))}
-                        disabled={page <= 1 || query.isFetching}
-                        className="h-8 rounded-lg px-2"
-                        aria-label={t('prevPage')}
-                    >
-                        <ChevronLeft className="size-3.5" />
-                        {t('prevPage')}
-                    </Button>
-                    <span className="text-xs tabular-nums text-muted-foreground">
-                        {t('pageOf', { page, totalPages })}
-                    </span>
-                    <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => setPage((value) => Math.min(totalPages, value + 1))}
-                        disabled={page >= totalPages || query.isFetching}
-                        className="h-8 rounded-lg px-2"
-                        aria-label={t('nextPage')}
-                    >
-                        {t('nextPage')}
-                        <ChevronRight className="size-3.5" />
-                    </Button>
-                    {query.isFetching && <Loader2 className="size-3.5 animate-spin text-muted-foreground" />}
-                </div>
-            )}
+                {totalPages > 1 && (
+                    <div data-media-task-pagination className="mt-3 flex items-center gap-2 border-t border-border/40 pt-2">
+                        <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setPage((value) => Math.max(1, value - 1))}
+                            disabled={page <= 1 || query.isFetching}
+                            className="h-8 rounded-lg px-2"
+                            aria-label={t('prevPage')}
+                        >
+                            <ChevronLeft className="size-3.5" />
+                            {t('prevPage')}
+                        </Button>
+                        <span className="text-xs tabular-nums text-muted-foreground">
+                            {t('pageOf', { page, totalPages })}
+                        </span>
+                        <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setPage((value) => Math.min(totalPages, value + 1))}
+                            disabled={page >= totalPages || query.isFetching}
+                            className="h-8 rounded-lg px-2"
+                            aria-label={t('nextPage')}
+                        >
+                            {t('nextPage')}
+                            <ChevronRight className="size-3.5" />
+                        </Button>
+                        {query.isFetching && <Loader2 className="size-3.5 animate-spin text-muted-foreground" />}
+                    </div>
+                )}
+            </div>
         </div>
     );
 }

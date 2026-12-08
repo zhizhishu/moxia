@@ -119,14 +119,22 @@ func postSystemOneProbe(ctx context.Context, channel *dbmodel.Channel, key, mode
 	}
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return 0, "", err
+		// 与审计端点探针同一口径：url.Error 的文本会把请求 URL 原样带出来，而渠道
+		// base url 可能把版本/凭据钉在 query 里。只留原因（超时 / 拒绝 / TLS），不留地址。
+		return 0, "", auditProbeRequestError(err)
 	}
 	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
-	preview := strings.TrimSpace(string(raw))
-	if len(preview) > 240 {
-		preview = preview[:240]
+	raw, readErr := io.ReadAll(io.LimitReader(resp.Body, 2048))
+	if readErr != nil {
+		// 200 头到了不等于这次出站成功：报文没读完就是没拿到答案。读错误必须原样归因
+		// （读超时 / 连接中断），既不拿不完整的 body 当成功预览，也不许它落进下面
+		// 「2xx 即成功」的口径——否则一次读超时会被记成「渠道可用 + 半截预览」。
+		// 脱 URL 与错误链都走既有的 auditProbeRequestError（%w 不丢 errors.Is 因果）。
+		return resp.StatusCode, "", fmt.Errorf("read response body: %w", auditProbeRequestError(readErr))
 	}
+	// 预览按 UTF-8 rune 边界截断（与审计端点探针共用同一个 helper）：按字节硬切会把
+	// 多字节汉字腰斩成非法 UTF-8 写进转发日志。上限一致（auditProbePreviewLimit = 240）。
+	preview := truncateAuditPreview(strings.TrimSpace(string(raw)), auditProbePreviewLimit)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		if preview == "" {
 			preview = http.StatusText(resp.StatusCode)

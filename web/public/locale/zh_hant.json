@@ -3189,7 +3189,7 @@
       "thresholdUnit": "/ 1.00",
       "sampleTest": "用示例請求試審查",
       "sampleTestUnavailable": "暫不支援示例試審查，先用渠道測試裡的一次真實請求對照",
-      "note": "取樣 24 KB · 逾時 2 秒 · 結果按 sha256 指紋快取 1 小時（不存原文）· 失敗放行並標「未審查」。",
+      "note": "決策方法走所選渠道的 /v1/decisions（如 gpt-6-luna）。選好渠道和模型後，點這張卡上的「測試連通」跑一條真實請求驗證通路。取樣 24 KB · 逾時 2 秒 · 結果按 sha256 指紋快取 1 小時（不存原文）· 失敗放行並標「未審查」。",
       "scope": "審查範圍",
       "scopeTip": "關閉：不審查；全局：所有業務轉發都審；指定渠道：只審查選中的渠道。判斷時機是候選渠道確定後、發往上游前。",
       "scopeOff": "關閉",
@@ -3374,7 +3374,7 @@
     },
     "openai": {
       "title": "OpenAI 審查",
-      "desc": "按類別打分，走所選渠道的 /v1/moderations",
+      "desc": "OpenAI 審查是一個獨立介面：按類別打分，走所選渠道的 /v1/moderations（如 omni-moderation-latest），既不是 /v1/responses，也不是 chat。選好渠道和模型後，點這張卡上的「測試連通」先驗通路。",
       "toggle": "OpenAI 審查",
       "on": "OpenAI 審查已啟用",
       "off": "OpenAI 審查已關閉",
@@ -3389,7 +3389,7 @@
       "categories": "按類別閾值",
       "categoriesTip": "留空的類別用上游回傳的類別布林標記判定；填了數字閾值（0,1] 的類別改為 score ≥ 閾值（覆蓋上游標記）。",
       "categoriesHint": "留空或填 0 = 不設閾值，用上游 categories 布林標記；只有填 (0,1] 的數字才按 score ≥ 閾值判定。上游沒回分數的類別記「未覆蓋」，絕不記為通過。",
-      "footer": "順序：本地規則 → OpenAI → 決策模型。超時/429 記「此方法未審」繼續。費用精確為 0，調用數單列。",
+      "footer": "此方法只走 /v1/moderations，不走 /v1/responses 或 chat。順序：本地規則 → OpenAI → 決策模型。超時/429 記「此方法未審」繼續。費用精確為 0，調用數單列。",
       "offHint": "OpenAI 審查目前關閉。開啟後，請求先過平台審查，再到決策模型。",
       "incompleteRequired": "OpenAI 審查的渠道和模型必須都選齊才能保存。",
       "scopeShared": "審查範圍與決策模型共用。",
@@ -3409,6 +3409,17 @@
         "violence": "暴力",
         "violence_graphic": "暴力·血腥"
       }
+    },
+    "connectivity": {
+      "test": "測試連通",
+      "testing": "測試中…",
+      "selectRequired": "先選好渠道和模型",
+      "openaiDisabled": "先開啟 OpenAI 審查，再選好渠道和模型",
+      "success": "連線成功",
+      "failed": "連線失敗",
+      "unknownError": "測試沒有回傳可用的結果",
+      "actualPath": "實際路徑：{path}",
+      "elapsed": "{seconds} 秒"
     },
     "incompleteBanner": "審查模型未選，當前未審查",
     "incompleteBannerDecisions": "決策模型未選，決策方法未審",

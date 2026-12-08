@@ -1,6 +1,6 @@
 'use client';
 
-import { Activity } from 'lucide-react';
+import { Activity, CircleCheck, CircleX, Loader2 } from 'lucide-react';
 import { OPENAI_IMAGE_CATEGORIES, OPENAI_MODERATION_CATEGORIES, type RequestAuditConfig } from '@/api/endpoints/request-audit';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { Switch } from '@/components/ui/switch';
@@ -12,9 +12,40 @@ import { Card, Field, NumberField } from './risk-fields';
 
 import type { useRiskAuditPage } from './use-risk-audit-page';
 type RiskAuditState = ReturnType<typeof useRiskAuditPage>;
+type ConnectivityView = RiskAuditState['connectivity']['decision'];
+
+/**
+ * 一次性连通性测试的行内结果（toast 只是同一件事的通知，行内留着才能边看配置边对照）：
+ * 成功 = 绿色对勾 + 实际路径 + 耗时；失败 = 脱敏后的原因。
+ * 390px 下必须能断行：min-w-0 / max-w-full / break-words，路径再 break-all 兜住无空格长串。
+ */
+function renderConnectivityResult(view: ConnectivityView, t: RiskAuditState['t']) {
+    const result = view.result;
+    if (!result) return null;
+    if (result.ok) {
+        return (
+            <p className="mt-3 flex min-w-0 max-w-full flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-5 text-emerald-600 dark:text-emerald-400">
+                <CircleCheck className="size-4 shrink-0" aria-hidden="true" />
+                <span className="min-w-0 break-words font-medium">{t('connectivity.success')}</span>
+                <span className="min-w-0 max-w-full break-all font-mono">{t('connectivity.actualPath', { path: result.path })}</span>
+                <span className="shrink-0 tabular-nums text-muted-foreground">{t('connectivity.elapsed', { seconds: result.seconds })}</span>
+            </p>
+        );
+    }
+    return (
+        <p role="alert" className="mt-3 flex min-w-0 max-w-full items-start gap-2 text-xs leading-5 text-destructive">
+            <CircleX className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+            <span className="min-w-0 max-w-full break-words">
+                <span className="font-medium">{t('connectivity.failed')}</span>
+                <span> · </span>
+                <span className="break-words">{result.reason}</span>
+            </span>
+        </p>
+    );
+}
 
 export function renderRiskMethods(state: RiskAuditState) {
-    const { t, draft, setDraft, channels, pickChannel, mutateOpenAI, pickOpenAIChannel, toggleOpenAI, saveConfig, channelOptions, modelOptions, openaiModelOptions } = state;
+    const { t, draft, setDraft, channels, pickChannel, mutateOpenAI, pickOpenAIChannel, toggleOpenAI, saveConfig, channelOptions, modelOptions, openaiModelOptions, connectivity } = state;
     return (<>
             {/* ② 决策模型 */}
             {/* 卡片容器在调用点封口（共享 Card 在 risk-fields.tsx，不改）：min-w-0 max-w-full overflow-hidden。 */}
@@ -26,16 +57,25 @@ export function renderRiskMethods(state: RiskAuditState) {
                     // 头部动作在 390px 下先让位：容器可缩可换行，按钮文字溢出就截断加省略号，
                     // 不再 shrink-0 硬撑（长文案的 en 下会把卡片撑宽）。
                     <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
-                        <button
-                            type="button"
-                            data-compact="true"
-                            className={cn(btn, 'h-8 min-w-0 max-w-full')}
-                            disabled
-                            title={t('decision.sampleTestUnavailable')}
-                        >
-                            <Activity className="size-4 shrink-0" />
-                            <span className="min-w-0 truncate">{t('decision.sampleTest')}</span>
-                        </button>
+                        {/* Track 12：真实的连通性测试（/v1/decisions），不再是灰着的示例按钮。
+                            未选齐渠道/模型时 disabled，title 说明原因；在测时锁住按钮防重复提交。 */}
+                        {/* 共享 btn 带 disabled:pointer-events-none，灰着的按钮自己收不到 hover，
+                            title 得同时挂在外面这层 span 上（min-w-0 max-w-full 不撑宽 390px 行）。 */}
+                        <span className="inline-flex min-w-0 max-w-full" title={connectivity.decision.disabledTitle || undefined}>
+                            <button
+                                type="button"
+                                data-compact="true"
+                                className={cn(btn, 'h-8 min-w-0 max-w-full')}
+                                disabled={connectivity.decision.disabled}
+                                onClick={connectivity.decision.run}
+                                title={connectivity.decision.disabledTitle || undefined}
+                            >
+                                {connectivity.decision.testing
+                                    ? <Loader2 className="size-4 shrink-0 animate-spin" aria-hidden="true" />
+                                    : <Activity className="size-4 shrink-0" aria-hidden="true" />}
+                                <span className="min-w-0 truncate">{connectivity.decision.testing ? t('connectivity.testing') : t('connectivity.test')}</span>
+                            </button>
+                        </span>
                         <span className="shrink-0 text-xs text-muted-foreground">{t('decision.master')}</span>
                         <Switch
                             checked={draft.enabled}
@@ -120,6 +160,7 @@ export function renderRiskMethods(state: RiskAuditState) {
                         </Field>
                     </div>
                     <p className="mt-3 min-w-0 max-w-full break-words text-[11px] leading-5 text-muted-foreground">{t('decision.note')}</p>
+                    {renderConnectivityResult(connectivity.decision, t)}
                 </div>
             </Card>
             </div>
@@ -129,11 +170,31 @@ export function renderRiskMethods(state: RiskAuditState) {
             <Card
                 title={t('openai.title')}
                 actions={(
-                    <Switch
-                        checked={draft.openai != null}
-                        onCheckedChange={toggleOpenAI}
-                        aria-label={t('openai.toggle')}
-                    />
+                    // 390px：测试按钮 + 开关同一行放不下就换行，容器自身不撑宽卡片（Track 12）。
+                    <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
+                        {/* OpenAI 审查的连通性测试（/v1/moderations）：方法关着时按钮灰着，
+                            title 说明要先打开这个开关；灰按钮自己也收不到 hover，同样挂到外层 span。 */}
+                        <span className="inline-flex min-w-0 max-w-full" title={connectivity.openai.disabledTitle || undefined}>
+                            <button
+                                type="button"
+                                data-compact="true"
+                                className={cn(btn, 'h-8 min-w-0 max-w-full')}
+                                disabled={connectivity.openai.disabled}
+                                onClick={connectivity.openai.run}
+                                title={connectivity.openai.disabledTitle || undefined}
+                            >
+                                {connectivity.openai.testing
+                                    ? <Loader2 className="size-4 shrink-0 animate-spin" aria-hidden="true" />
+                                    : <Activity className="size-4 shrink-0" aria-hidden="true" />}
+                                <span className="min-w-0 truncate">{connectivity.openai.testing ? t('connectivity.testing') : t('connectivity.test')}</span>
+                            </button>
+                        </span>
+                        <Switch
+                            checked={draft.openai != null}
+                            onCheckedChange={toggleOpenAI}
+                            aria-label={t('openai.toggle')}
+                        />
+                    </div>
                 )}
                 footer={<span className="min-w-0 max-w-full break-words">{t('openai.footer')} {t('openai.scopeShared')}</span>}
             >
@@ -206,6 +267,7 @@ export function renderRiskMethods(state: RiskAuditState) {
                                 })}
                             </div>
                             <p className="mt-2 min-w-0 max-w-full break-words text-[11px] leading-5 text-muted-foreground">{t('openai.categoriesHint')}</p>
+                            {renderConnectivityResult(connectivity.openai, t)}
                         </div>
                     </div>
                 ) : (

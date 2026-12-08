@@ -21,10 +21,13 @@ const stopping = abortingIDs.has(state.id);
                     const retries = Math.max(0, totalAttempts - 1);
 
                     return (
-                        <div key={state.id} className="flex items-start gap-2 py-2 first:pt-0">
+                        <div key={state.id} className="flex min-w-0 max-w-full items-start gap-2 py-2 first:pt-0">
                             <details className="group min-w-0 flex-1">
-                                <summary className="grid min-h-10 min-w-0 cursor-pointer list-none grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 rounded-md px-2 py-2 transition-[background-color,box-shadow,transform] duration-200 hover:bg-muted/70 hover:shadow-sm active:scale-[0.99] outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-8 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:px-2 sm:py-1">
-                                    <span className="flex min-w-0 items-center gap-2">
+                                {/* 手机（390px）两栏就是 1fr + auto：auto 栏只放固定宽度的时间，
+                                    渠道名/状态独占第二行整行，不再把模型名挤成 0 宽；
+                                    sm 以上回到三栏（模型 | 状态 | 时间），跟原来一样。 */}
+                                <summary className="grid min-h-11 min-w-0 max-w-full cursor-pointer list-none grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 rounded-md px-2 py-2 transition-[background-color,box-shadow,transform] duration-200 hover:bg-muted/70 hover:shadow-sm active:scale-[0.99] outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-8 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:px-2 sm:py-1">
+                                    <span className="col-start-1 row-start-1 flex min-w-0 items-center gap-2">
                                         <ChevronRight className="size-3.5 shrink-0 text-muted-foreground transition-transform duration-200 ease-out group-open:rotate-90 group-hover:text-foreground" />
                                         {isRescue ? (
                                             <Badge variant="outline" className="shrink-0 border-amber-500/40 bg-amber-500/10 text-[10px] text-amber-700 dark:text-amber-300">
@@ -35,22 +38,22 @@ const stopping = abortingIDs.has(state.id);
                                                 {t('running')}
                                             </Badge>
                                         )}
-                                        <span className="truncate font-mono text-xs" title={state.model}>
+                                        <span className="min-w-0 truncate font-mono text-xs" title={state.model}>
                                             {state.model || 'unknown'}
                                         </span>
                                     </span>
-                                    <span className={cn('truncate text-xs', isRescue ? 'text-amber-600 dark:text-amber-300' : 'text-sky-600 dark:text-sky-300')}>
+                                    <span className={cn('col-span-2 row-start-2 min-w-0 truncate text-xs sm:col-span-1 sm:col-start-2 sm:row-start-1', isRescue ? 'text-amber-600 dark:text-amber-300' : 'text-sky-600 dark:text-sky-300')}>
                                         {isAdmin && state.sending && state.target_channel
                                             ? state.target_channel
                                             : state.round > 1
                                                 ? t('retryRound', { count: state.round })
                                                 : t('requesting')}
                                     </span>
-                                    <time dateTime={state.started_at} className="col-span-2 text-xs tabular-nums text-muted-foreground sm:col-span-1 sm:text-right">
+                                    <time dateTime={state.started_at} className="col-start-2 row-start-1 shrink-0 whitespace-nowrap text-xs tabular-nums text-muted-foreground sm:col-start-3 sm:text-right">
                                         {new Date(state.started_at).toLocaleTimeString()}
                                     </time>
                                 </summary>
-                                <div className="details-content space-y-2 px-3 pb-2 pt-1 text-xs sm:px-2">
+                                <div className="details-content min-w-0 max-w-full space-y-2 px-3 pb-2 pt-1 text-xs sm:px-2">
                                     {isAdmin && (
                                         <Button variant="outline" size="sm" className="h-9 text-xs sm:h-7"
                                             disabled={!state.rescuable || stopping || rescuingIDs.has(state.id)}
@@ -60,14 +63,14 @@ const stopping = abortingIDs.has(state.id);
                                             {rescuingIDs.has(state.id) ? (<><Loader2 className="size-3.5 animate-spin" />正在转入…</>) : '转自动救援'}
                                         </Button>
                                     )}
-                                    <div className="grid grid-cols-2 gap-3 rounded-md border border-border/60 bg-muted/20 p-3 sm:grid-cols-4 sm:gap-2 sm:p-2">
+                                    <div className="grid min-w-0 max-w-full grid-cols-2 gap-3 rounded-md border border-border/60 bg-muted/20 p-3 sm:grid-cols-4 sm:gap-2 sm:p-2">
                                         <div className="min-w-0">
                                             <span className="text-[10px] text-muted-foreground">端点</span>
-                                            <p className="truncate font-mono text-foreground" title={state.endpoint}>{state.endpoint || '-'}</p>
+                                            <p className="break-all font-mono text-foreground" title={state.endpoint}>{state.endpoint || '-'}</p>
                                         </div>
                                         <div className="min-w-0">
                                             <span className="text-[10px] text-muted-foreground">模型</span>
-                                            <p className="truncate font-mono text-foreground" title={state.model}>{state.model || '-'}</p>
+                                            <p className="break-all font-mono text-foreground" title={state.model}>{state.model || '-'}</p>
                                         </div>
                                         <div className="min-w-0">
                                             <span className="text-[10px] text-muted-foreground">开始时间</span>
@@ -104,8 +107,8 @@ const stopping = abortingIDs.has(state.id);
                                                 <span className="tabular-nums">总调用 {totalAttempts} 次 · 重试 {retries} 次</span>
                                             </div>
                                             {(state.attempts ?? []).map((attempt, index) => (
-                                                <div key={`${attempt.round}-${index}`} className="flex min-w-0 flex-wrap items-center justify-between gap-2 py-1 text-xs">
-                                                    <span className="min-w-0 truncate">
+                                                <div key={`${attempt.round}-${index}`} className="flex min-w-0 max-w-full flex-wrap items-center justify-between gap-2 py-1 text-xs">
+                                                    <span className="min-w-0 break-all">
                                                         #{attempt.round} {attempt.channel_name || 'Channel'}
                                                         {attempt.upstream_model && (
                                                             <span className="ml-1 font-mono text-[11px] text-muted-foreground">
@@ -129,7 +132,7 @@ const stopping = abortingIDs.has(state.id);
                                 <Button
                                     variant="ghost"
                                     size="icon"
-                                    className="size-10 shrink-0 text-destructive transition-all duration-200 hover:scale-105 hover:text-destructive sm:size-8"
+                                    className="size-11 shrink-0 self-start text-destructive transition-all duration-200 hover:scale-105 hover:text-destructive sm:size-8"
                                     disabled={stopping}
                                     onClick={(event) => { event.stopPropagation(); abortRunning(state); }}
                                     title={t('stop')}

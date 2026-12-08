@@ -208,7 +208,17 @@ export function LiveActivityPanel({
     const retryingCount = runningStates.filter((state) => Boolean(state.intervention_id) || state.round > 1).length;
 
     return (
-        <section aria-label={t('activeActivity')} className={cn('live-activity-panel flex min-h-0 flex-none flex-col rounded-lg border border-border bg-card', collapsed ? 'px-3 py-1' : 'gap-2 p-3', fullPage && 'flex-1')}>
+        <section
+            aria-label={t('activeActivity')}
+            className={cn(
+                // 整页形态（fullPage）是被动的「剩余高度」flex 项，内部滚动视口才拿得到父级分配的
+                // 确定高度；嵌入形态（!fullPage）仍按内容自然撑开，保持可折叠面板的原有排版。
+                'live-activity-panel flex min-h-0 flex-col rounded-2xl border border-border/60 bg-card/80',
+                fullPage ? 'min-w-0 max-w-full flex-1 flex-col' : 'flex-none',
+                // 横向内边距与实时标签的筛选卡对齐（p-3 / sm:px-4），390px 下两边不差一截。
+                collapsed ? 'px-3 py-1' : 'gap-2 p-3 sm:px-4'
+            )}
+        >
             {/* fix-ui1127a-r1 第 1 条：整页形态没有可折叠表头——计数已在筛选排显示，折叠无意义。 */}
             {!fullPage && (
             <div className={cn('flex items-center justify-between gap-2', !collapsed && 'border-b border-border pb-2')}>
@@ -291,7 +301,10 @@ export function LiveActivityPanel({
                 }
             `}</style>
             {!collapsed && (
-            <div ref={scrollParentRef} className={fullPage ? "h-full space-y-2 overflow-y-auto overscroll-contain divide-y divide-border/60 pb-[calc(var(--mobile-nav-height)+1rem)] md:pb-4" : "max-h-60 space-y-2 overflow-y-auto overscroll-contain divide-y divide-border/60 sm:max-h-48"}>
+            // 整页形态的唯一滚动视口：高度来自父级 flex 列分配的 flex-1 + min-h-0（写 h-full 会在
+            // 内容撑高的父级里解析成 auto，滚动区跟着内容一起长，最后只剩外层 overflow-hidden 的裁切）。
+            // touch-pan-y / overscroll-y-contain 做手势与滚动链隔离，-webkit-overflow-scrolling 保留 iOS 惯性。
+            <div ref={scrollParentRef} className={fullPage ? "min-h-0 min-w-0 flex-1 space-y-2 overflow-y-auto overscroll-y-contain touch-pan-y divide-y divide-border/60 pb-[calc(var(--mobile-nav-height)+env(safe-area-inset-bottom)+1.25rem)] md:pb-4 [-webkit-overflow-scrolling:touch]" : "max-h-60 space-y-2 overflow-y-auto overscroll-contain divide-y divide-border/60 sm:max-h-48"}>
                 {/* 救援中请求 (仅管理员可见) */}
                 {activeInterventions.map((intervention) => {
                     const draft = drafts[intervention.id] ?? { channelID: '', keyID: '', modelName: '' };

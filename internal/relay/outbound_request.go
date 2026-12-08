@@ -217,7 +217,8 @@ func (ra *relayAttempt) prepareOutboundAttempt(
 		}
 		recordPath(path)
 	}
-	if err := ApplyParamOverride(outboundRequest, ra.channel.ParamOverride); err != nil {
+	// 参数覆盖（嵌入请求在其中摘掉 stream，见 applyParamOverrideForRequest）。
+	if err := applyParamOverrideForRequest(outboundRequest, ra.channel.ParamOverride, ra.internalRequest); err != nil {
 		return prepared, err
 	}
 	// Only the post-override bytes are the actual wire body. If reading consumes

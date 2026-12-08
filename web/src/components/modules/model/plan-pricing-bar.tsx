@@ -47,7 +47,7 @@ export function PlanPricingBar({ selectedPlanId, onSelectPlan }: PlanPricingBarP
                     <Percent className="size-4 shrink-0" />
                     {t('planLabel')}
                 </span>
-                <div role="group" aria-label={t('planLabel')} className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                <div role="group" aria-label={t('planLabel')} className="flex min-w-0 flex-1 flex-wrap items-center gap-2 max-sm:max-h-28 max-sm:overflow-y-auto">
                     <button
                         type="button"
                         aria-pressed={activeId === null}

@@ -72,6 +72,16 @@ func snapshotOutboundRequestBody(req *http.Request) ([]byte, error) {
 // preserving the original request when either JSON document is invalid. A null
 // override removes the key, matching the production relay contract.
 func ApplyParamOverride(req *http.Request, overrideJSON *string) error {
+	return applyParamOverrideForRequest(req, overrideJSON, nil)
+}
+
+// applyParamOverrideForRequest 是 ApplyParamOverride 加一个请求感知的例外：嵌入出站报文里
+// 不允许出现 stream。EmbeddingOutbound 只发固定五键（model/input/dimensions/
+// encoding_format/user），它的 TransformStream 直接报错，而 param_override 能写任意
+// top-level 键——配 {"stream":true} 会让 wire 上出现一次「内部仍记非流、实际带 stream:true」
+// 的嵌入请求（上游按流式回 SSE 时这条非流路径只会失败）。所以嵌入请求只摘掉这一个键，
+// 其余覆盖照旧生效；internalRequest 为 nil 时与非嵌入请求逐字走原语义。
+func applyParamOverrideForRequest(req *http.Request, overrideJSON *string, internalRequest *model.InternalLLMRequest) error {
 	if req == nil || req.Body == nil || overrideJSON == nil || strings.TrimSpace(*overrideJSON) == "" {
 		return nil
 	}
@@ -99,6 +109,11 @@ func ApplyParamOverride(req *http.Request, overrideJSON *string) error {
 		log.Warnf("failed to unmarshal param_override: %v, skipping", err)
 		restoreBody(originalBody)
 		return nil
+	}
+
+	// 嵌入报文没有 stream 字段：只摘这一个键，其它 param_override 照旧生效。
+	if internalRequest != nil && internalRequest.IsEmbeddingRequest() {
+		delete(overrideMap, "stream")
 	}
 
 	applyParamOverrideMap(bodyMap, overrideMap)
