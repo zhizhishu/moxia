@@ -161,6 +161,9 @@ function dialogHarness(initial = savedChannel()) {
         choice: (label) => find(tree, (node) => node.type === 'button' && text(node) === label)[0],
         selectAll: () => find(tree, (node) => (node.type === 'Button' || node.type === 'button') && /^全(不)?选$/.test(text(node)))[0],
         run: () => find(tree, (node) => node.type === 'Button' && text(node).startsWith('测试选中'))[0],
+        // Scheme A 的不匹配提示里那颗显式切换按钮（ui Button，文字以「改用」开头）。
+        mismatchSwitches: () => find(tree, (node) => node.type === 'Button' && text(node).startsWith('改用')),
+        mismatchSwitch: () => find(tree, (node) => node.type === 'Button' && text(node).startsWith('改用'))[0],
         // 流式开关：实现可能用 onCheckedChange 或原生 onChange，两个都接。
         streamSwitch: () => find(tree, (node) => node.type === 'Switch')[0],
         toggleStream(value) {
@@ -292,16 +295,17 @@ test('switching Responses channel to Claude uses Claude test identity and sends 
 });
 
 /* ------------------------------------------------------------------------- *
- * Track10：模型名 → 专用端点的自动改投（内联测试 + 对话框）
+ * Track10 → Scheme A：端点由人选，模型名只用来**提示**
  *
- * 事故面（#93）：一条 Responses 渠道（type 1）的模型里既有 gpt-6-luna 又有
- * omni-moderation-latest。旧实现把「端点 × 模型」乘积原样发出去，审查模型被发到
- * /v1/responses 上；上游 400，界面把「我们发错了端点」报成「这条渠道坏了」——假红。
- * 嵌入模型（text-embedding-*）落到 chat/responses 上同理。
+ * reference/repos/new-api-learning/controller/channel-test.go:150-181：只要 endpointType
+ * 不为空，就只发那个端点；只有没给端点时才按模型名推断。前端原来反过来——按模型名把
+ * 审查 / 嵌入模型从对话端点「改投」到专用端点，等于偷偷换掉被测对象，还让界面上的
+ * 勾选变成一句谎（#93 假红的根因）。
  *
- * 规划本身（inferredDedicatedEndpointForModel / planChannelTestJobs）由 lib 单测钉；
- * 这里钉的是**界面与请求**：真正发出去的 endpoint / model / stream / prompt 必须
- * 和规划一致，推断出来的端点也得有结果行、身份、汇总行，不能只认「人手点过的那几个」。
+ * 现在钉的是：内联测试与对话框都把人选的端点**原样发出去**；专用模型落在对话端点上
+ * 时只弹一条琥珀色提示 + 一颗「改用 X 测这 N 个模型」的显式按钮，点了才改选择。
+ * 计划与分组的纯函数判定由 lib 单测钉（planChannelTestJobs /
+ * findChannelTestEndpointMismatches）。
  * ------------------------------------------------------------------------- */
 
 // #93 的真实样本：一条 Responses 渠道里既有对话模型，也有审查模型。
@@ -373,34 +377,67 @@ function assertSelfBreakable(node, label) {
 
 /* ---------------------- 内联测试（渠道编辑页） ---------------------- */
 
-test('inline test re-routes a moderation model to /v1/moderations and sends stream:false', () => {
+test('inline test sends the moderation model to the selected dialogue endpoint literally (Scheme A)', () => {
     const h = formHarness(draft({ type: 1, model: MODERATION_MODEL, selected_models: [MODERATION_MODEL] }));
     h.render();
-    // 选择器保留用户原意（仍是 Responses）：改投只影响真正发出去的请求。
     assert.equal(h.selector().props.value, 'openai_responses');
     h.button().props.onClick();
     assert.equal(h.writes.length, 1, '内联测试一次只发一个模型');
     const { request } = h.writes[0];
-    assert.equal(request.endpoint, 'openai_moderations');
+    // 🔴 Scheme A：人选的 Responses 原样发出，绝不按模型名偷偷改投 moderations。
+    assert.equal(request.endpoint, 'openai_responses');
     assert.equal(request.model, MODERATION_MODEL);
     assert.equal(request.test_upstream_endpoint, true);
-    assert.equal(request.stream, false, '审查端点恒非流式，请求里要显式 false');
+    assert.equal(request.stream, undefined, '对话端点不显式传 stream，由后端默认');
     // 审查不是图片端点：题面仍是算术题，图片尺寸/质量不许混进来。
     assert.match(request.prompt, /请只回答算式结果/);
     assert.equal(request.size, undefined);
     assert.equal(request.quality, undefined);
 });
 
-test('inline test re-routes an embedding model to /v1/embeddings and sends stream:false', () => {
+test('inline test sends an embedding model to the chosen chat endpoint and only locks explicit dedicated choices non-stream', () => {
     const h = formHarness(draft({ type: 0, model: EMBEDDING_MODEL, selected_models: [EMBEDDING_MODEL] }));
     h.render();
     assert.equal(h.selector().props.value, 'openai_chat');
     h.button().props.onClick();
     const { request } = h.writes[0];
-    assert.equal(request.endpoint, 'openai_embeddings');
+    assert.equal(request.endpoint, 'openai_chat', '嵌入模型也照人选的 chat 端点发，不许改投');
     assert.equal(request.model, EMBEDDING_MODEL);
-    assert.equal(request.stream, false, '嵌入出站只有 model+input，没有 stream');
+    assert.equal(request.stream, undefined, 'chat 端点不显式传 stream');
     assert.match(request.prompt, /请只回答算式结果/);
+
+    // 四种对话端点 × 专用模型：端点一律原样发（保留人选的协议），也不显式传 stream。
+    for (const endpoint of ['openai_chat', 'openai_responses', 'anthropic_messages', 'gemini_generate_content']) {
+        for (const model of [MODERATION_MODEL, EMBEDDING_MODEL]) {
+            const literal = formHarness(draft({ type: 1, model, selected_models: [model] }));
+            literal.render();
+            literal.selector().props.onValueChange(endpoint);
+            literal.render();
+            literal.button().props.onClick();
+            assert.equal(literal.writes[0].request.endpoint, endpoint, `${endpoint} × ${model} 必须原样发`);
+            assert.equal(literal.writes[0].request.model, model, `${endpoint} × ${model} 模型名不改`);
+            assert.equal(literal.writes[0].request.stream, undefined, `${endpoint} 不显式传 stream（后端默认）`);
+        }
+    }
+
+    // 人显式选专用端点时才锁非流式：嵌入 / 审查 / 决策都必须带 stream:false。
+    const cases = [
+        ['openai_embeddings', EMBEDDING_MODEL],
+        ['openai_moderations', MODERATION_MODEL],
+        ['openai_decisions', CHAT_MODEL],
+        ['systemone', CHAT_MODEL],
+    ];
+    for (const [endpoint, model] of cases) {
+        const explicit = formHarness(draft({ type: 0, model, selected_models: [model] }));
+        explicit.render();
+        explicit.selector().props.onValueChange(endpoint);
+        explicit.render();
+        explicit.button().props.onClick();
+        assert.equal(explicit.writes[0].request.endpoint, endpoint, `${endpoint} 原样发`);
+        assert.equal(explicit.writes[0].request.model, model, `${endpoint} 模型名不改`);
+        assert.equal(explicit.writes[0].request.stream, false, `${endpoint} 必须显式 stream:false`);
+        assert.match(explicit.writes[0].request.prompt, /请只回答算式结果/, `${endpoint} 题面仍是算术题`);
+    }
 });
 
 test('inline test leaves an ordinary chat model on the selected dialogue endpoint untouched', () => {
@@ -463,7 +500,7 @@ test('inline test pins stream:false for non-stream endpoints and never for strea
     assert.equal(streamImage.writes[0].request.prompt, 'a cute cat');
 });
 
-test('inline test still reports missing fields before any auto-routing', () => {
+test('inline test still reports missing fields before sending anything', () => {
     const cases = [
         ['no key', draft({ type: 1, model: MODERATION_MODEL, selected_models: [MODERATION_MODEL], keys: [] })],
         ['no base url', draft({ type: 1, model: MODERATION_MODEL, selected_models: [MODERATION_MODEL], base_urls: [{ url: '', delay: 0 }] })],
@@ -484,21 +521,13 @@ test('inline test still reports missing fields before any auto-routing', () => {
 
 /* ---------------------- 对话框（多端点 × 多模型） ---------------------- */
 
-test('dialog keeps #93 honest: Responses for gpt-6-luna, Moderations for omni-moderation-latest', async () => {
+test('dialog sends dedicated models to the selected dialogue endpoint and warns (Scheme A)', async () => {
     const h = dialogHarness(savedChannel({
         type: 1,
         model: `${CHAT_MODEL},${MODERATION_MODEL}`,
         selected_models: [CHAT_MODEL, MODERATION_MODEL],
     }));
-    h.respond(async (request) => ({
-        results: [{
-            success: true,
-            duration_ms: 20,
-            upstream_path: request.endpoint === 'openai_moderations'
-                ? 'https://upstream.example/v1/moderations?token=private'
-                : 'https://upstream.example/v1/responses',
-        }],
-    }));
+    h.respond(async () => ({ results: [{ success: true, duration_ms: 20, upstream_path: 'https://upstream.example/v1/responses?token=private' }] }));
     h.render();
     // #93 原样：默认只选第一个（对话）模型
     assert.equal(h.choice(CHAT_MODEL).props['aria-pressed'], true);
@@ -507,51 +536,33 @@ test('dialog keeps #93 honest: Responses for gpt-6-luna, Moderations for omni-mo
     h.selectAll().props.onClick();
     h.render();
     assert.equal(h.choice(MODERATION_MODEL).props['aria-pressed'], true);
+
+    // 只提示、不改路由：点名模型 + 说清会被发到当前对话接口且可能被上游拒，且不是渠道坏了。
+    assert.match(text(h.tree()), /下列专用模型仍会被发到当前对话接口，可能被上游拒绝（这不代表渠道坏了）/);
+    assert.match(text(h.tree()), /它们的专用接口是 OpenAI Moderation（\/v1\/moderations）。/);
+    assert.ok(h.mismatchSwitch(), '提示里必须有一颗显式切换按钮');
+    assert.match(text(h.mismatchSwitch()), /^改用 OpenAI Moderation 测这 1 个模型$/);
+
     await h.run().props.onClick();
     h.render();
 
-    // 两条任务，各自按模型的协议走：审查模型绝不许再被塞到 responses 上。
+    // 🔴 直接运行：两条都发 openai_responses（没有偷偷改投）。
     assert.equal(h.writes.length, 2, '两个模型各一发');
-    const chat = jobWrite(h.writes, 'openai_responses', CHAT_MODEL);
-    const moderation = jobWrite(h.writes, 'openai_moderations', MODERATION_MODEL);
-    assert.ok(chat, '对话模型仍走 Responses');
-    assert.ok(moderation, '审查模型必须改投 Moderations');
-    assert.equal(chat.stream, true, 'Responses 渠道恒流式');
-    assert.equal(moderation.stream, false, '审查端点恒非流式');
-    assert.match(chat.prompt, /算式/);
-    assert.match(moderation.prompt, /算式/);
+    assert.ok(h.writes.every((request) => request.endpoint === 'openai_responses'), '专用模型绝不许被改投');
+    assert.ok(jobWrite(h.writes, 'openai_responses', MODERATION_MODEL), '审查模型照人选的 Responses 发');
+    assert.ok(h.writes.every((request) => request.stream === true), 'Responses 渠道恒流式');
+    assert.match(jobWrite(h.writes, 'openai_responses', MODERATION_MODEL).prompt, /算式/);
 
-    // 自动改投出来的端点也要有结果行，并显示脱敏后的实际路径。
+    // 结果表如实显示真正发过的组合（Responses × 两个模型），路径已脱敏。
     const rows = rowTexts(h.tree());
-    assert.ok(
-        rows.some((row) => row.includes('OpenAI Moderation') && row.includes(MODERATION_MODEL)),
-        '自动专用端点必须出 TableRow，不能被选中集合筛掉',
-    );
+    assert.ok(rows.some((row) => row.includes('Responses') && row.includes(MODERATION_MODEL)), '结果表要如实显示 Responses × 审查模型');
     assert.ok(rows.some((row) => row.includes('Responses') && row.includes(CHAT_MODEL)));
-    assert.match(text(h.tree()), /实际路径：\/v1\/moderations/);
+    assert.match(text(h.tree()), /实际路径：\/v1\/responses/);
     assert.doesNotMatch(text(h.tree()), /upstream\.example|private/);
-
-    // 自动改投必须明说：具体映射（模型 → 端点 → 真实路径）要说清楚，不能默默改掉。
-    assert.match(text(h.tree()), /omni-moderation-latest→OpenAI Moderation（\/v1\/moderations）/,
-        '自动匹配条必须写出「哪个模型 → 哪个端点 → 哪条路径」');
-
-    // 混测说明必须诚实：responses 恒流式 + 专用非流接口自动非流式，且不许再说
-    // 「chat / gemini 真开真关」（这两个端点根本没被计划过）。
-    assert.match(text(h.tree()), /专用非流接口（图片 \/ Embeddings \/ 审查 \/ 决策）自动非流式/);
-    assert.doesNotMatch(text(h.tree()), /真开真关/);
-
-    // 身份：自动改投的 moderations 走通用 UA，与 responses 的 codex 身份并存。
-    assert.match(text(h.tree()), /generic fixture/);
-    assert.match(text(h.tree()), /codex fixture/);
-
-    // 实际计数：按钮按真实请求数报，这一轮就是 2 组。
     assert.match(text(h.tree()), /测试选中（2 组端点/);
-
-    // 用户原话的短澄清：自动匹配只认审查 / 向量，决策接口仍要手选。
-    assert.match(text(h.tree()), /自动匹配仅识别审查 \/ 向量模型；决策接口请手动勾选。/, '必须说清决策接口不自动匹配');
 });
 
-test('dialog locks the stream switch off when only a moderation model is selected', () => {
+test('dialog stream lock follows the selected endpoint, not an inferred one (Scheme A)', () => {
     const h = dialogHarness(savedChannel({
         type: 1,
         model: `${CHAT_MODEL},${MODERATION_MODEL}`,
@@ -561,15 +572,58 @@ test('dialog locks the stream switch off when only a moderation model is selecte
     h.choice(CHAT_MODEL).props.onClick();        // 取消对话模型
     h.choice(MODERATION_MODEL).props.onClick();  // 只留审查模型
     h.render();
+    // 勾的还是 Responses（恒流式）：开关必须按它算，不许因为“模型像审查”就改成关。
+    assert.equal(h.choice('Responses').props['aria-pressed'], true);
     const toggle = h.streamSwitch();
-    assert.equal(toggle.props.checked, false, '规划里全是非流式端点：开关必须显示关');
-    assert.equal(toggle.props.disabled, true, '没有可控端点：开关要禁用，别让人以为能开');
-    // 说明必须是纯非流式口径，且绝口不提 chat / gemini 真开真关。
+    assert.equal(toggle.props.checked, true, '锁的判据是勾选的 Responses，不是推断出来的 moderations');
+    assert.equal(toggle.props.disabled, true, 'Responses 恒流式：开关仍锁死');
+    assert.match(text(h.tree()), /responses 恒流式返回，不能关闭/);
+    assert.doesNotMatch(text(h.tree()), /仅支持非流式返回/, '没选专用端点就不许宣称非流式');
+    // 提示同时在：审查模型确实会被发到 responses 上。
+    assert.match(text(h.tree()), /可能被上游拒绝/);
+    // 身份按选中的 Responses 算（codex），不会只剩 generic。
+    assert.match(text(h.tree()), /codex fixture/);
+    assert.match(text(h.tree()), /测试选中（1 组端点/);
+});
+
+test('dialog mismatch switch narrows endpoints and models without sending anything until run', async () => {
+    const h = dialogHarness(savedChannel({
+        type: 1,
+        model: `${CHAT_MODEL},${MODERATION_MODEL}`,
+        selected_models: [CHAT_MODEL, MODERATION_MODEL],
+    }));
+    h.render();
+    h.selectAll().props.onClick();
+    h.render();
+    assert.equal(h.choice('Responses').props['aria-pressed'], true);
+    assert.equal(h.choice(MODERATION_MODEL).props['aria-pressed'], true);
+
+    const button = h.mismatchSwitch();
+    assert.ok(button, '提示里必须有一颗显式切换按钮');
+    assert.equal(button.props.disabled, false);
+    button.props.onClick();
+    assert.equal(h.writes.length, 0, '点切换按钮本身不许发任何请求');
+    h.render();
+
+    // 一键切换：端点只剩 openai_moderations，模型只剩 omni-moderation-latest。
+    assert.equal(h.choice('OpenAI Moderation').props['aria-pressed'], true);
+    assert.equal(h.choice('Responses').props['aria-pressed'], false);
+    assert.equal(h.choice(MODERATION_MODEL).props['aria-pressed'], true);
+    assert.equal(h.choice(CHAT_MODEL).props['aria-pressed'], false);
+    // 换完就不再是不匹配（提示消失），流式开关按 moderations 锁死为关。
+    assert.doesNotMatch(text(h.tree()), /可能被上游拒绝/);
+    const toggle = h.streamSwitch();
+    assert.equal(toggle.props.checked, false, '审查端点恒非流式：开关显示关');
+    assert.equal(toggle.props.disabled, true, '没有可控端点：开关禁用');
     assert.match(text(h.tree()), /审查接口仅支持非流式返回，已自动关闭流式/);
-    assert.doesNotMatch(text(h.tree()), /真开真关/);
-    // 身份只剩通用 UA：自动改投后的 moderations 不套 codex 指纹。
-    assert.match(text(h.tree()), /generic fixture/);
-    assert.doesNotMatch(text(h.tree()), /codex fixture/);
+    assert.match(text(h.tree()), /测试选中（1 组端点/);
+
+    await h.run().props.onClick();
+    h.render();
+    assert.equal(h.writes.length, 1, '切完只有 1 组端点×模型');
+    assert.equal(h.writes[0].endpoint, 'openai_moderations');
+    assert.deepEqual(requestModels(h.writes[0]), [MODERATION_MODEL]);
+    assert.equal(h.writes[0].stream, false, '审查端点必须 stream:false');
 });
 
 test('dialog locks each dedicated non-stream endpoint to stream:false on Responses and Anthropic channels', async () => {
@@ -643,90 +697,103 @@ test('dialog keeps the stream switch usable when a controllable chat endpoint is
     assert.equal(embeddings.at(-1).stream, false, '嵌入端点仍是 false');
 });
 
-test('dialog summary mode (repeat 2) lists the auto-matched endpoint and keeps every request non-stream', async () => {
+test('dialog summary mode (repeat 2) lists the really requested endpoint and preserves repeat semantics', async () => {
     const h = dialogHarness(savedChannel({ type: 1, model: MODERATION_MODEL, selected_models: [MODERATION_MODEL] }));
     h.render();
     h.repeatInput().props.onChange({ target: { value: '2' } });
     h.render();
-    // 重复次数旁的总数按计划算：1 组 × 2 轮 = 2 次请求（不是勾选数 × 轮次）。
+    // 重复次数旁的总数按真实组合算：1 组 × 2 轮 = 2 次请求（不是勾选数 × 轮次）。
     assert.match(text(h.tree()), /共 2 次请求/);
     await h.run().props.onClick();
     h.render();
     assert.equal(h.writes.length, 2, '重复 2 次 = 2 个请求');
-    assert.ok(h.writes.every((request) => request.endpoint === 'openai_moderations'));
-    assert.ok(h.writes.every((request) => request.stream === false));
+    // 照人选的 Responses 发，不因模型像审查而改投；汇总模式仍不逐条写审计日志。
+    assert.ok(h.writes.every((request) => request.endpoint === 'openai_responses'));
+    assert.ok(h.writes.every((request) => request.stream === true), 'Responses 渠道恒流式');
+    assert.ok(h.writes.every((request) => request.audit_log === false), '汇总模式不逐条写审计日志');
     const rows = rowTexts(h.tree());
-    const moderationRows = rows.filter((row) => row.includes('OpenAI Moderation'));
-    assert.equal(moderationRows.length, 1, '汇总行也要显示自动改投后的端点（一个模型就一行）');
+    const responseRows = rows.filter((row) => row.includes('Responses'));
+    assert.equal(responseRows.length, 1, '汇总行显示真实端点（一个模型就一行）');
 });
 
-test('dialog sends one job when Responses and Moderation are both checked but only the moderation model is selected', async () => {
-    // 去重：Responses+omni 会被改投成 Moderations+omni，与显式勾选的 Moderations+omni
-    // 是同一格 → 只许发一发，按钮也按 1 组报。
+test('dialog sends two jobs and keeps the warning when Responses and Moderation are both checked', async () => {
+    // Scheme A：两条都要发（Responses 上那条是真实风险），绝不合并/去重/改投。
     const h = dialogHarness(savedChannel({ type: 1, model: MODERATION_MODEL, selected_models: [MODERATION_MODEL] }));
     h.render();
     h.choice('OpenAI Moderation').props.onClick();
     h.render();
     assert.equal(h.choice('Responses').props['aria-pressed'], true);
     assert.equal(h.choice('OpenAI Moderation').props['aria-pressed'], true);
-    assert.match(text(h.tree()), /测试选中（1 组端点/);
+    // 审查模型仍会被发到 responses 上 → 照样提示。
+    assert.match(text(h.tree()), /可能被上游拒绝/);
+    assert.match(text(h.tree()), /测试选中（2 组端点/);
     await h.run().props.onClick();
     h.render();
-    assert.equal(h.writes.length, 1, '同一格只发一发');
-    assert.equal(h.writes[0].endpoint, 'openai_moderations');
-    assert.equal(h.writes[0].stream, false);
-    // 纯非流式说明 + 具体映射字符串都还在。
-    assert.match(text(h.tree()), /仅支持非流式返回，已自动关闭流式/);
-    assert.match(text(h.tree()), /omni-moderation-latest→OpenAI Moderation（\/v1\/moderations）/);
+    assert.equal(h.writes.length, 2, '两个端点各一发');
+    const responses = jobWrite(h.writes, 'openai_responses', MODERATION_MODEL);
+    const moderations = jobWrite(h.writes, 'openai_moderations', MODERATION_MODEL);
+    assert.ok(responses, 'Responses 那一发必须真的发出去');
+    assert.ok(moderations, '显式选的 Moderation 也发');
+    assert.equal(responses.stream, true);
+    assert.equal(moderations.stream, false, '审查端点恒非流式');
+    // 混测说明：固定流 + 专用非流接口。
+    assert.match(text(h.tree()), /专用非流接口（图片 \/ Embeddings \/ 审查 \/ 决策）自动非流式/);
+    const rows = rowTexts(h.tree());
+    assert.ok(rows.some((row) => row.includes('Responses') && row.includes(MODERATION_MODEL)));
+    assert.ok(rows.some((row) => row.includes('OpenAI Moderation') && row.includes(MODERATION_MODEL)));
 });
 
-test('dialog locks a purely auto-matched embedding model to non-stream and shows generic identity only', async () => {
+test('dialog keeps the embedding model on the selected Responses endpoint and warns with an Embeddings switch', async () => {
     const h = dialogHarness(savedChannel({ type: 1, model: EMBEDDING_MODEL, selected_models: [EMBEDDING_MODEL] }));
     h.render();
-    // 勾的是 Responses，模型是向量模型 → 计划里只有 Embeddings。
     assert.equal(h.choice('Responses').props['aria-pressed'], true);
+    // 勾的是 Responses（恒流式）：开关按勾选端点显示为开、锁死；不因模型像嵌入就改成关。
     const toggle = h.streamSwitch();
-    assert.equal(toggle.props.checked, false, '纯自动嵌入：开关必须显示关');
-    assert.equal(toggle.props.disabled, true, '纯自动嵌入：开关必须禁用');
-    assert.match(text(h.tree()), /Embeddings接口仅支持非流式返回，已自动关闭流式/);
-    assert.doesNotMatch(text(h.tree()), /真开真关/);
-    // 身份只剩通用 UA（嵌入不套 codex 指纹）。
-    assert.match(text(h.tree()), /generic fixture/);
-    assert.doesNotMatch(text(h.tree()), /codex fixture/);
-    assert.match(text(h.tree()), /text-embedding-3-small→Embeddings（\/v1\/embeddings）/);
+    assert.equal(toggle.props.checked, true, '锁的判据是勾选的 Responses');
+    assert.equal(toggle.props.disabled, true);
+    assert.match(text(h.tree()), /responses 恒流式返回，不能关闭/);
+    // 提示按嵌入端点分组，带真实路径与一键切换按钮。
+    assert.match(text(h.tree()), /它们的专用接口是 Embeddings（\/v1\/embeddings）。/);
+    assert.match(text(h.mismatchSwitch()), /^改用 Embeddings 测这 1 个模型$/);
     await h.run().props.onClick();
     h.render();
     assert.equal(h.writes.length, 1);
-    assert.equal(h.writes[0].endpoint, 'openai_embeddings');
-    assert.equal(h.writes[0].stream, false, '嵌入请求必须 stream:false');
+    assert.equal(h.writes[0].endpoint, 'openai_responses', '不许把嵌入模型偷偷改投到 /v1/embeddings');
+    assert.equal(h.writes[0].stream, true);
+    assert.match(jobWrite(h.writes, 'openai_responses', EMBEDDING_MODEL).prompt, /算式/);
+    assert.ok(rowTexts(h.tree()).some((row) => row.includes('Responses') && row.includes(EMBEDDING_MODEL)));
 });
 
-test('dialog re-routes dedicated models away from the Claude and Gemini dialogue endpoints too', async () => {
-    // brief：只有四种**对话**端点会被改投（custom 与显式专用端点不动），所以 claude /
-    // gemini 两个对话端点同样要把审查模型让给 /v1/moderations。
-    for (const { type, label } of [{ type: 2, label: 'Claude Messages' }, { type: 3, label: 'Gemini' }]) {
+test('dialog keeps Claude and Gemini dialogue endpoints literal for dedicated models', async () => {
+    // Scheme A：四种对话端点都照人选的发；不配流式锁的渠道（gemini）也不能被误伤成非流式。
+    for (const { type, label, endpoint } of [
+        { type: 2, label: 'Claude Messages', endpoint: 'anthropic_messages' },
+        { type: 3, label: 'Gemini', endpoint: 'gemini_generate_content' },
+    ]) {
         const h = dialogHarness(savedChannel({ type, model: MODERATION_MODEL, selected_models: [MODERATION_MODEL] }));
         h.render();
         assert.equal(h.choice(label).props['aria-pressed'], true, `type ${type} 默认勾的就是对话端点`);
-        assert.match(text(h.tree()), /omni-moderation-latest→OpenAI Moderation（\/v1\/moderations）/);
+        assert.match(text(h.tree()), /可能被上游拒绝/, `type ${type} 必须提示`);
         await h.run().props.onClick();
         h.render();
         assert.equal(h.writes.length, 1, `type ${type} 只发一发`);
-        assert.equal(h.writes[0].endpoint, 'openai_moderations', `type ${type} 的对话端点必须被改投`);
-        assert.equal(h.writes[0].stream, false, `type ${type} 改投后恒非流式`);
+        assert.equal(h.writes[0].endpoint, endpoint, `type ${type} 的对话端点必须原样发`);
+        assert.equal(h.writes[0].stream, true, `type ${type} 恒流式（claude cloak=auto / gemini 默认开）`);
     }
 });
 
 /**
  * 390px 只能静态看树/class，**不许**冒充浏览器实测。
  *
- * 三件事在这里守着：
+ * 四件事在这里守着：
  *   1. 对话框里不许出现放不进 390px 的固定像素宽度（对话框本身是 100vw-1rem）；
- *   2. 自动改投提示必须能收缩 + 换行：它是唯一解释「你选的 Responses 实际走了
- *      Moderations」的地方，一旦 nowrap 就会把整个对话框顶出屏，手机上等于没有提示；
- *   3. 长厂商模型名在提示里和在模型胶囊行里都不许把宽度顶死。
+ *   2. 不匹配提示（琥珀色）必须能收缩 + 换行：它点名了哪些模型会被发到当前对话接口上，
+ *      一旦 nowrap 就会把整个对话框顶出屏，手机上等于没有提示；
+ *   3. 一键切换按钮用的是 shared Button，基样式带 overflow-hidden whitespace-nowrap 与固定
+ *      高度，必须自己覆盖成 h-auto + whitespace-normal，否则长端点名会被裁掉而不是换行；
+ *   4. 长厂商模型名 / 长单 token 模型在提示里和在模型胶囊行里都不许把宽度顶死。
  */
-test('390px layout: dialog has no oversized fixed widths and auto-match text can shrink and wrap', () => {
+test('390px layout: no oversized fixed widths; mismatch alert and switch button can shrink and wrap', () => {
     const h = dialogHarness(savedChannel({
         type: 1,
         model: `${CHAT_MODEL},${LONG_EMBEDDING_MODEL},${LONG_SINGLE_TOKEN_MODEL},${MODERATION_MODEL}`,
@@ -745,14 +812,52 @@ test('390px layout: dialog has no oversized fixed widths and auto-match text can
         assert.ok(width <= 374, `固定宽度 ${width}px 放不进 390px 屏（对话框 100vw-1rem）：${cls}`);
     }
 
-    // 自动匹配条本身（标题 + 说明 + 每条映射）必须能收缩换行。
-    assertShrinkable(collectLeaves(h.tree(), (node) => /自动匹配/.test(text(node))), '自动匹配提示');
-    // 每条「模型 → 端点（路径）」映射也要能断行（长厂商模型名就在这一层）。
-    assertShrinkable(collectLeaves(h.tree(), (node) => /→/.test(text(node))), '自动匹配映射行');
+    // 琥珀色提醒容器**自己**必须带全 min-w-0 / max-w-full / break-words。
+    // 不能只靠下面的 assertShrinkable：它只要求「祖先链里有人写了这三个 token 之一」，
+    // 而标题 / 分组行 / 模型名三个子节点各自都带 break-words，所以「根本身漏写 break-words」
+    // 这种回归照样能通过。这里直接找出那个容器并把三个 token 钉死在它自己的 class 上。
+    const amberContainers = find(h.tree(), (node) => {
+        const cls = String(node.props?.className ?? '');
+        return /\bbg-amber-500\/10\b/.test(cls) && /\bborder-amber-500\/40\b/.test(cls);
+    });
+    assert.equal(amberContainers.length, 1, '琥珀色不匹配提醒容器必须唯一（就是运行键上方那一块）');
+    const amberRoot = amberContainers[0];
+    const amberClass = String(amberRoot.props.className);
+    assert.match(amberClass, /\bborder-amber-500\/40\b/, '找错了节点：它必须是琥珀色提醒容器');
+    assert.match(text(amberRoot), /可能被上游拒绝/, '找错了节点：容器里要有那句「可能被上游拒绝」说明');
+    for (const token of ['min-w-0', 'max-w-full', 'break-words']) {
+        assert.ok(
+            new RegExp(`(^|\\s)${token}(\\s|$)`).test(amberClass),
+            `琥珀色提醒容器自身必须声明 ${token}（实际：${amberClass}）`,
+        );
+    }
+    assert.doesNotMatch(amberClass, /\bwhitespace-nowrap\b/, '提醒容器自己不许 nowrap');
+    // 两个分组的一键切换按钮都必须在这块容器内部（提示与按钮同属一个可收缩的盒子）。
+    assert.equal(
+        find(amberRoot, (node) => node.type === 'Button' && text(node).startsWith('改用')).length,
+        2,
+        '两个分组的一键切换按钮必须都在提醒容器内',
+    );
+
+    // 不匹配提示本身（标题 + 分组行 + 模型名）必须能收缩换行。
+    assertShrinkable(collectLeaves(h.tree(), (node) => /可能被上游拒绝/.test(text(node))), '不匹配提示标题');
+    assertShrinkable(collectLeaves(h.tree(), (node) => /它们的专用接口是/.test(text(node))), '不匹配提示分组行');
     assertShrinkable(
         collectLeaves(h.tree(), (node) => text(node) === LONG_EMBEDDING_MODEL),
         '提示里的长模型名',
     );
+
+    // 一键切换按钮：基样式是 overflow-hidden + whitespace-nowrap + 固定高度，必须被显式覆盖。
+    const switchButtons = h.mismatchSwitches();
+    assert.equal(switchButtons.length, 2, '两个不匹配分组各一颗切换按钮');
+    for (const button of switchButtons) {
+        const cls = String(button.props.className);
+        assert.match(cls, /\bwhitespace-normal\b/, '按钮必须覆盖基样式的 whitespace-nowrap');
+        assert.match(cls, /\bh-auto\b/, '按钮必须覆盖基样式的固定高度（h-8 / h-9）');
+        assert.match(cls, /\bbreak-words\b/, '按钮文字要能断行');
+        assert.doesNotMatch(cls, /\bwhitespace-nowrap\b/, '按钮自己不许声明 nowrap');
+        assertShrinkable([{ node: button, chain: [cls] }], '一键切换按钮');
+    }
 
     // 模型胶囊行：必须能换行，胶囊自己不许 nowrap（长名字不许把行顶宽）。
     const pillRow = find(h.tree(), (node) => /\bmax-h-40\b/.test(String(node.props?.className ?? '')))[0];
@@ -767,8 +872,8 @@ test('390px layout: dialog has no oversized fixed widths and auto-match text can
     assert.ok(LONG_SINGLE_TOKEN_MODEL.length >= 100, 'fixture 必须含 >=100 字符的长 token');
     assert.doesNotMatch(LONG_SINGLE_TOKEN_MODEL, /[-/\s]/, 'fixture 必须没有 - / 空白可供自然断行');
     assertSelfBreakable(h.choice(LONG_SINGLE_TOKEN_MODEL), '长单 token 模型胶囊');
-    // 自动匹配提示里的模型名 span 同样不能只靠父容器：它自己就要能任意断词。
+    // 提示里的模型名同样不能只靠父容器：它自己就要能任意断词。
     for (const { node } of collectLeaves(h.tree(), (node) => text(node) === LONG_EMBEDDING_MODEL)) {
-        assertSelfBreakable(node, '长厂商模型（自动提示 span / 模型胶囊）');
+        assertSelfBreakable(node, '长厂商模型（提示里的 li / 模型胶囊）');
     }
 });

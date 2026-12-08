@@ -62,7 +62,7 @@ const STREAM_NOTICE_NAMES: Partial<Record<ModelTestEndpoint, string>> = {
     systemone: '决策（SystemOne）',
 };
 
-/** 把一组端点折成可读简称（去重、保持计划顺序），供流式行说明使用。 */
+/** 把一组端点折成可读简称（去重、保持传入顺序），供流式行说明使用。 */
 export function streamNoticeNames(endpoints: readonly ModelTestEndpoint[]): string {
     const names: string[] = [];
     for (const endpoint of endpoints) {
@@ -71,13 +71,6 @@ export function streamNoticeNames(endpoints: readonly ModelTestEndpoint[]): stri
     }
     return names.join(' / ');
 }
-
-/** 专用端点真实打到的上游路径：自动匹配条里如实标出来，别让人猜。 */
-export const DEDICATED_ENDPOINT_PATHS: Partial<Record<ModelTestEndpoint, string>> = {
-    openai_embeddings: '/v1/embeddings',
-    openai_decisions: '/v1/decisions',
-    openai_moderations: '/v1/moderations',
-};
 
 const TABLE_WRAP_CLASS =
     'overflow-hidden rounded-xl border border-border/60 [&_thead]:max-sm:hidden [&_tbody]:max-sm:block [&_tr]:max-sm:grid [&_tr]:max-sm:grid-cols-2 [&_td]:max-sm:block [&_td]:max-sm:min-w-0 [&_td:nth-child(3)]:max-sm:col-span-2 [&_td:last-child]:max-sm:col-span-2';

@@ -21,6 +21,7 @@ import {
     channelTestUpstreamPath,
     channelTypeForTestEndpoint,
     defaultModelTestEndpointForChannel,
+    findChannelTestEndpointMismatches,
     isImageTestEndpoint,
     isNonStreamOnlyTestEndpoint,
     isStreamImageTestEndpoint,
@@ -33,7 +34,6 @@ import {
 } from '@/lib/channel-test';
 import { getSelectedChannelModels } from './channel-utils';
 import {
-    DEDICATED_ENDPOINT_PATHS,
     SHAPE_CLASS,
     SHAPE_LABEL,
     classifyError,
@@ -92,32 +92,22 @@ function AdvancedChannelTestDialog({
     const [testing, setTesting] = useState(false);
     const identityQuery = useChannelTestIdentity(channel.id, open);
 
-    // 专用模型路由：审查模型（omni-moderation-* / text-moderation-* …）与向量模型
-    // （text-embedding-* / bge-* / *-embedding …）即使勾的是对话端点（responses / chat /
-    // claude / gemini），上游也只会在它自己的专用接口上跑；决策（Decisions / SystemOne）
-    // 名字里没有协议标记，仍必须由人显式选。计划在发送之前就算准这件事：四种对话端点
-    // 遇到这类模型换成专用端点（custom 与显式专用端点不改），最终 (端点, 模型) 去重——
-    // 所以重复模式与多选组合都不会多发一条请求。
-    // 运行按钮计数、结果表、流式开关、身份显示全部读这一份计划，界面和真实请求才对得上。
+    // 🔴 Scheme A（对齐 reference/repos/new-api-learning/controller/channel-test.go:150-181）：
+    // 人选的端点就是被测对象。计划就是「选中端点 × 选中模型」的诚实乘积，绝不按模型名换掉
+    // 任何一个选中的端点。专用模型与对话端点不匹配时只在运行键上方**提示**，并在那里给一颗
+    // 显式切换按钮——点它才改选择，不点就照原样发。
     const plan = useMemo(
         () => planChannelTestJobs([...endpoints], [...models], channel.type),
         [endpoints, models, channel.type],
     );
 
-    // 这次真会发请求的端点（plan.jobs 去重后的有效端点）：流式锁 / 图片控件 / 身份
-    // 都按它算，而不是按用户勾了什么。
-    const plannedEndpoints = useMemo(() => {
-        const fromJobs = new Set<ModelTestEndpoint>();
-        for (const job of plan.jobs) fromJobs.add(job.endpoint);
-        // 有 job 时只认 job：一个被完全替换掉的勾选端点（例如专用模型下被换走的
-        // Responses）绝不能混进来，否则纯 moderation 仍会错误显示「恒流式 / codex」。
-        if (fromJobs.size > 0) return [...fromJobs];
-        // 还没选模型（计划为空）时回退到勾选端点，让流式开关/说明仍能如实反映
-        // 「打算测什么」，而不是空手装作没有端点。
-        return [...endpoints];
-    }, [plan, endpoints]);
-
-    const plannedEndpointSet = useMemo(() => new Set(plannedEndpoints), [plannedEndpoints]);
+    // 真会发请求的端点 = 当前勾选集合（不再有「推断出来、偷偷替掉勾选」的端点）。
+    const selectedEndpoints = useMemo(() => [...endpoints], [endpoints]);
+    // 仅用于提示：哪些被选中的模型名自带专用端点，却仍会被发到对话端点上。
+    const mismatches = useMemo(
+        () => findChannelTestEndpointMismatches(selectedEndpoints, [...models]),
+        [selectedEndpoints, models],
+    );
 
     const modelsSignature = `${channel.id}:${allModels.join('\0')}`;
 
@@ -184,11 +174,12 @@ function AdvancedChannelTestDialog({
     // 决策端点同样只回一份完整响应，而 responses / claude 端点恒流式。"多个端点
     // 混测"时几种结论并存，整批套一个值必然有一格在撒谎。
     //
-    // 判据的主语是 plannedEndpoints（= 真会发请求的端点），不是勾选集合：自动匹配把
-    // Responses 换成 Moderation 之后，开关不能再拿 Responses 的"恒流式"说事。
+    // 判据的主语是 selectedEndpoints（= 当前勾选、也是真会发请求的端点）。🔴 绝不用
+    // 「按模型名推断出来的端点」算锁：那会锁住一个用户根本未勾选的接口，而请求实际发到
+    // 的是他勾的那个（Scheme A 不改路由）。
     const streamLock = useMemo(() => {
         const perEndpoint = new Map<ModelTestEndpoint, boolean>();
-        for (const ep of plannedEndpoints) {
+        for (const ep of selectedEndpoints) {
             // 不传 models：模型名从不锁流式（runner.go:911-914 显式 stream 优先）。
             perEndpoint.set(
                 ep,
@@ -203,7 +194,7 @@ function AdvancedChannelTestDialog({
         const fixedStream: ModelTestEndpoint[] = [];
         const fixedNonStream: ModelTestEndpoint[] = [];
         const controllable: ModelTestEndpoint[] = [];
-        for (const ep of plannedEndpoints) {
+        for (const ep of selectedEndpoints) {
             // 流式出图是唯一"图片但真流式"的端点；其余专用非流接口（图片 / Embeddings /
             // 审查 / 决策，含别名）后端只发完整响应，连 stream=true 都不看，更不能当流式。
             if (isStreamImageTestEndpoint(ep)) fixedStream.push(ep);
@@ -220,13 +211,13 @@ function AdvancedChannelTestDialog({
         });
         // 开关能不能动：只有真存在可控端点时才可动；全固定流 / 全固定非流 / 固定流+非流
         // 混测（没有可控端点）都必须锁死。
-        const switchLocked = plannedEndpoints.length === 0 ? channelWideLock : controllable.length === 0;
+        const switchLocked = selectedEndpoints.length === 0 ? channelWideLock : controllable.length === 0;
         // 锁死时 checked 必须诚实：至少有一个端点固定流式就显示开（混测里 responses /
         // claude 确实在流），纯非流则显示关。混测的具体分工写在下面说明里。
-        const checkedWhenLocked = plannedEndpoints.length === 0 ? channelWideLock : fixedStream.length > 0;
+        const checkedWhenLocked = selectedEndpoints.length === 0 ? channelWideLock : fixedStream.length > 0;
 
         const notice = (() => {
-            if (plannedEndpoints.length === 0) {
+            if (selectedEndpoints.length === 0) {
                 return channelWideLock
                     ? '当前渠道出站恒流式，流式开关不可关闭'
                     : '（chat / gemini 真开真关；关掉后思考模型可能因非流超时，日志会如实标注）';
@@ -274,9 +265,9 @@ function AdvancedChannelTestDialog({
             switchLocked,
             checkedWhenLocked,
             notice,
-            includesImage: plannedEndpoints.some((ep) => isImageTestEndpoint(ep)),
+            includesImage: selectedEndpoints.some((ep) => isImageTestEndpoint(ep)),
         };
-    }, [channel.type, channel.cloak?.mode, channel.anthropic_context_1m, plannedEndpoints]);
+    }, [channel.type, channel.cloak?.mode, channel.anthropic_context_1m, selectedEndpoints]);
 
     const filteredModels = useMemo(() => {
         const q = filter.trim().toLowerCase();
@@ -307,9 +298,8 @@ function AdvancedChannelTestDialog({
         });
 
     const runTest = async () => {
-        // 请求清单 = plan.jobs：自动匹配后的真实端点 + 去重后的 (端点, 模型)。
-        // 勾选集合只用来「计划」，不用来「发什么」；否则纯 moderation 场景仍会往
-        // 已被替换掉的 responses 发一条注定报错的请求。
+        // 请求清单 = plan.jobs = 当前勾选的「端点 × 模型」诚实乘积（Scheme A：不按模型名
+        // 换端点，也不偷偷多/少发任何一条）。
         const plannedJobs = plan.jobs;
         if (plannedJobs.length === 0) {
             toast.error('请至少选一个端点和一个模型');
@@ -360,7 +350,7 @@ function AdvancedChannelTestDialog({
             });
 
         const jobs: Array<() => Promise<void>> = [];
-        // 只按计划发：自动匹配换过的端点直接进请求，勾选集合不再参与。
+        // 只按计划发：计划就是「勾选端点 × 勾选模型」，没有任何改写。
         for (const { endpoint, model } of plannedJobs) {
             const prompt = makeModelTestPrompt(endpoint);
             const runOnce = async () => {
@@ -425,40 +415,31 @@ function AdvancedChannelTestDialog({
         }
     };
 
-    // 结果/汇总表：按计划里的真实端点显示，而不是「用户此刻勾了什么」。
-    // 自动匹配会把 Responses 换成 Moderation/Embeddings，用户也可能在跑完后再取消
-    // 勾选——两种情况下旧判据 `endpoints.has(...)` 都会把真实结果吞掉（含重复模式
-    // 的汇总）。这里只要端点被计划过、被勾选、或确实有结果就照实显示；行内仍按选中
-    // 的模型过滤。
+    // 结果/汇总表如实显示**真正发过**的「端点 × 模型」：Scheme A 不改路由，所以每格就是
+    // 用户勾的那个端点 + 那个模型。不按当前勾选过滤：跑完再取消勾选时把真实结果吞掉，
+    // 等于让人看不见刚才发生过什么。顺序取渠道模型顺序（稳定），行内仍走同一套
+    // 脱敏 / 实际路径处理。
     const resultRows = useMemo(() => {
         const rows: Array<{ endpoint: ModelTestEndpoint; model: string; result: CellResult }> = [];
-        const selectedModels = [...models];
         for (const e of MODEL_TEST_ENDPOINTS) {
-            const shown = plannedEndpointSet.has(e.value) || endpoints.has(e.value)
-                || selectedModels.some((m) => !!results[cellKey(e.value, m)]);
-            if (!shown) continue;
-            for (const m of selectedModels) {
+            for (const m of allModels) {
                 const result = results[cellKey(e.value, m)];
                 if (result) rows.push({ endpoint: e.value, model: m, result });
             }
         }
         return rows;
-    }, [endpoints, plannedEndpointSet, models, results]);
+    }, [allModels, results]);
 
     const summaryRows = useMemo(() => {
         const rows: Array<{ endpoint: ModelTestEndpoint; model: string; s: CellSummary }> = [];
-        const selectedModels = [...models];
         for (const e of MODEL_TEST_ENDPOINTS) {
-            const shown = plannedEndpointSet.has(e.value) || endpoints.has(e.value)
-                || selectedModels.some((m) => !!summaries[cellKey(e.value, m)]);
-            if (!shown) continue;
-            for (const m of selectedModels) {
+            for (const m of allModels) {
                 const s = summaries[cellKey(e.value, m)];
                 if (s) rows.push({ endpoint: e.value, model: m, s });
             }
         }
         return rows;
-    }, [endpoints, plannedEndpointSet, models, summaries]);
+    }, [allModels, summaries]);
 
     const identity = identityQuery.data;
     const selectedShapes = useMemo(() => {
@@ -467,9 +448,9 @@ function AdvancedChannelTestDialog({
         // 的「通用 UA」结论，这里再手写一遍只会多一处会漂的副本。
         // 依赖必须含 channel.type 与 cloak：身份是按渠道配置算的，
         // 只盯端点会在"同渠道换类型/换 shape"时沿用旧身份。
-        for (const e of plannedEndpoints) kinds.add(channelTestIdentityFor(e, channelTypeForTestEndpoint(channel.type, e), channel.cloak));
+        for (const e of selectedEndpoints) kinds.add(channelTestIdentityFor(e, channelTypeForTestEndpoint(channel.type, e), channel.cloak));
         return kinds;
-    }, [plannedEndpoints, channel.type, channel.cloak]);
+    }, [selectedEndpoints, channel.type, channel.cloak]);
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
@@ -503,38 +484,15 @@ function AdvancedChannelTestDialog({
                                 {streamLock.includesImage && '图片测试使用同源 /v1/images/generations。'}
                             </p>
                         )}
-                        {/* 专用模型自动路由：只有审查 / 向量模型能从模型名推断端点（决策仍显式）。
-                            界面把这次到底打哪个接口逐条标出来，否则「勾了 Responses 却测了 Moderation」没法解释。 */}
-                        {plan.autoMatches.length > 0 && (
-                            <div className="min-w-0 max-w-full space-y-1 rounded-xl border border-primary/25 bg-primary/5 p-2 text-[11px] leading-snug">
-                                <div className="font-semibold text-foreground">已为专用模型自动匹配接口：</div>
-                                <ul className="min-w-0 max-w-full space-y-0.5">
-                                    {plan.autoMatches.map((match) => (
-                                        <li key={`${match.model}|${match.endpoint}`} className="flex min-w-0 max-w-full flex-wrap items-baseline gap-x-1">
-                                            {/* 长厂商模型是单个 token：break-all 才真能断，不裁不藏。 */}
-                                            <span className="min-w-0 max-w-full break-all font-mono">{cleanOneMillionModelName(match.model)}</span>
-                                            <span aria-hidden="true">→</span>
-                                            <span className="font-medium">{MODEL_TEST_ENDPOINT_LABELS[match.endpoint]}</span>
-                                            {DEDICATED_ENDPOINT_PATHS[match.endpoint] && (
-                                                <span className="font-mono text-[10px] text-muted-foreground">（{DEDICATED_ENDPOINT_PATHS[match.endpoint]}）</span>
-                                            )}
-                                        </li>
-                                    ))}
-                                </ul>
-                                <p className="break-words text-[10.5px] text-muted-foreground">自动匹配会替掉原来的对话端点，不会再按原接口重复发请求。</p>
-                            </div>
-                        )}
+                        {/* 一句话说清该勾哪个接口：审查 / 决策 / 向量各有自己的端点。勾错只会在
+                            上游被拒（运行键上方的提示会点名模型并提供一键改选），路由本身不改。 */}
                         <p className="min-w-0 break-words text-xs leading-snug text-muted-foreground">
-                            提示：审查模型（omni-moderation-*）走 OpenAI Moderation（/v1/moderations），决策模型走 OpenAI Decisions（/v1/decisions），向量模型走 Embeddings（/v1/embeddings）；混选时会自动为专用模型切到对应接口。
-                        </p>
-                        {/* 原话保留，后面补一行短澄清：自动匹配只认审查 / 向量，决策仍要手选。 */}
-                        <p className="min-w-0 break-words text-[10.5px] leading-snug text-muted-foreground">
-                            自动匹配仅识别审查 / 向量模型；决策接口请手动勾选。
+                            提示：审查模型（omni-moderation-*）请选 OpenAI Moderation（/v1/moderations），决策模型请选 OpenAI Decisions（/v1/decisions），向量模型请选 Embeddings（/v1/embeddings）；测哪个接口由你勾选决定。
                         </p>
                     </div>
 
                     {/* 只读身份：使用渠道配置的 profile（按实际会发请求的端点算） */}
-                    {plannedEndpoints.length > 0 && (
+                    {selectedEndpoints.length > 0 && (
                         <div className="space-y-1.5">
                             <div className="flex flex-wrap items-center gap-2 text-xs font-bold tracking-[0.14em] text-muted-foreground">
                                 <Fingerprint className="size-3.5" />身份 / SHAPE
@@ -661,10 +619,41 @@ function AdvancedChannelTestDialog({
                         </span>
                     </div>
 
+                    {/* 专用模型与对话端点不匹配：只**提示**，不改路由（Scheme A）。列出的模型会在
+                        当前勾选的对话接口上真的发出去，可能被上游拒——那是端点选错，不是渠道坏了。
+                        一键切换按钮点下去才改选择；不点就按原样发。 */}
+                    {mismatches.length > 0 && (
+                        <div className="min-w-0 max-w-full break-words space-y-1.5 rounded-xl border border-amber-500/40 bg-amber-500/10 p-2 text-[11px] leading-snug text-amber-800 dark:text-amber-300">
+                            <p className="min-w-0 max-w-full break-words font-semibold">下列专用模型仍会被发到当前对话接口，可能被上游拒绝（这不代表渠道坏了）</p>
+                            {mismatches.map((mismatch) => (
+                                <div key={mismatch.endpoint} className="min-w-0 max-w-full space-y-1">
+                                    <ul className="min-w-0 max-w-full list-disc pl-4">
+                                        {mismatch.models.map((model) => (
+                                            <li key={model} className="min-w-0 max-w-full break-all font-mono">{cleanOneMillionModelName(model)}</li>
+                                        ))}
+                                    </ul>
+                                    <p className="min-w-0 max-w-full break-words">
+                                        它们的专用接口是 {MODEL_TEST_ENDPOINT_LABELS[mismatch.endpoint]}（<span className="break-all font-mono">{mismatch.path}</span>）。
+                                    </p>
+                                    {/* Button 基础样式带 overflow-hidden whitespace-nowrap 与固定高度：
+                                        这里显式 h-auto + whitespace-normal + break-words，长端点名才不会把 390px 顶破。 */}
+                                    <Button type="button" variant="outline" size="sm" data-compact="true" disabled={testing}
+                                        className="h-auto min-w-0 max-w-full whitespace-normal break-words rounded-lg px-2 py-1 text-left text-[11px] leading-snug"
+                                        onClick={() => {
+                                            setEndpoints(new Set<ModelTestEndpoint>([mismatch.endpoint]));
+                                            setModels(new Set<string>(mismatch.models));
+                                        }}>
+                                        改用 {MODEL_TEST_ENDPOINT_LABELS[mismatch.endpoint]} 测这 {mismatch.models.length} 个模型
+                                    </Button>
+                                </div>
+                            ))}
+                        </div>
+                    )}
+
                     {/* 运行 */}
                     <Button type="button" className="w-full rounded-xl" onClick={runTest} disabled={testing || plan.jobs.length === 0}>
                         {testing ? <Loader2 className="size-4 animate-spin" /> : <Play className="size-4" />}
-                        {/* 计数按真实计划（自动匹配 + 去重后的 plan.jobs），不按勾选个数；
+                        {/* 计数 = 勾选端点 × 勾选模型的真实组数（无自动匹配、无隐式去重）；
                             轮次仍单独标，×N 次请求的总数写在上面那行说明里（按钮不换行）。 */}
                         测试选中（{plan.jobs.length} 组端点×模型{repeat > 1 ? ` × ${repeat} 轮` : ''}）
                     </Button>

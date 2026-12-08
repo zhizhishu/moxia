@@ -6,7 +6,7 @@ import { cleanOneMillionModelName } from '@/lib/model-aliases';
 import {
     DEFAULT_MODEL_TEST_TIMEOUT_SECONDS, defaultModelTestEndpointForChannel,
     isImageTestEndpoint, isNonStreamOnlyTestEndpoint, makeModelTestPrompt,
-    planChannelTestJobs, sanitizeChannelTestError, type ModelTestEndpoint,
+    sanitizeChannelTestError, type ModelTestEndpoint,
 } from '@/lib/channel-test';
 import { normalizeBaseUrlForChannelType } from './helpers';
 import type { FormContext } from './types';
@@ -71,22 +71,14 @@ export function useChannelTest({ formData, channelId, t }: FormContext, { inputV
             toast.error(t('testNeedFields'));
             return;
         }
-        // 和对话框共用同一份规划（planChannelTestJobs），不在这里另写一套路由判据。
-        //
-        // 事故面（#93）：一条 Responses 渠道（type 1）的模型里既有 gpt-6-luna 又有
-        // omni-moderation-latest。旧实现把当前模型原样发到选中的对话端点上，于是**审查
-        // 模型被发到了 /v1/responses**：上游 400，界面把「我们发错了端点」报成「这条渠道
-        // 坏了」——假红。嵌入模型发到 chat 端点同理。只有四种**对话**端点（chat /
-        // responses / claude / gemini）会被改投到模型自己的专用端点；'custom' 与用户显式
-        // 选的专用端点一律原样保留（人选的那一项就是他要测的）。
-        const plan = planChannelTestJobs([testEndpoint], [testModel], formData.type);
-        const job = plan.jobs[0];
-        const endpoint: ModelTestEndpoint = job?.endpoint ?? testEndpoint;
-        const model = job?.model ?? testModel;
-        // 🔴 选择器**不同步**到推断结果：它是「这次想访问的上游接口」，保留用户原意
-        // （改模型后自动改投会自己消失，不会把渠道配置或意图写坏）。真正发出去的端点
-        // 一律是下面这个 endpoint —— prompt / 图片尺寸质量 / stream 必须全部按它算，
-        // 一半用显示值、一半用真实值只会造出看不出来的错配。
+        // 🔴 Scheme A：选择器里的端点**原样进请求**，不按模型名做任何推断/改投。
+        // 对齐 reference/repos/new-api-learning/controller/channel-test.go:150-181：人给了
+        // endpointType 就只发那个端点，模型名只决定模型，不决定协议。审查 / 嵌入模型发在
+        // 对话端点上可能被上游拒——那就是真实结果（人可以把选择器改成对应专用端点）。
+        const endpoint: ModelTestEndpoint = testEndpoint;
+        const model = testModel;
+        // prompt / 图片尺寸质量 / stream 必须全部按这个**真实发出**的端点算，一半用显示值、
+        // 一半用推断值只会造出看不出来的错配。
         channelTest.mutate(
             {
                 channel: buildChannelTestConfig(),

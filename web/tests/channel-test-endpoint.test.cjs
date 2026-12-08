@@ -17,7 +17,7 @@ const ChannelType = {
     SystemOne: 7,
 };
 
-const { defaultModelTestEndpointForChannel, shouldForceChannelTestStream, channelTestIdentityFor, makeModelTestPrompt, channelTypeForTestEndpoint, channelTestUpstreamPath, isImageTestEndpoint, isStreamImageTestEndpoint, isAuditTestEndpoint, isEmbeddingTestEndpoint, isNonStreamOnlyTestEndpoint, inferredDedicatedEndpointForModel, planChannelTestJobs, MODEL_TEST_ENDPOINTS } =
+const { defaultModelTestEndpointForChannel, shouldForceChannelTestStream, channelTestIdentityFor, makeModelTestPrompt, channelTypeForTestEndpoint, channelTestUpstreamPath, isImageTestEndpoint, isStreamImageTestEndpoint, isAuditTestEndpoint, isEmbeddingTestEndpoint, isNonStreamOnlyTestEndpoint, inferredDedicatedEndpointForModel, planChannelTestJobs, findChannelTestEndpointMismatches, MODEL_TEST_ENDPOINTS, MODEL_TEST_ENDPOINT_LABELS } =
     load('src/lib/channel-test.ts', {
         '@/api/endpoints/channel': { ChannelType },
         // 用真实语义的迷你替身：gpt-5.5 / [1m] / context-1m 命中。
@@ -499,73 +499,57 @@ test('inferredDedicatedEndpointForModel：审查 / 嵌入 / 负例（大小写�
 });
 
 /**
- * #93 现场：type 1（Responses）渠道只选了 openai_responses，模型是
- * gpt-6-luna + omni-moderation-latest。旧行为把审查模型发到 /v1/responses（上游 400，
- * 界面报成“渠道坏了”）；现在审查模型自动改投到自己的端点，并留下 originalEndpoint。
+ * Scheme A（对齐 reference/repos/new-api-learning/controller/channel-test.go:150-181）：
+ * 人给了 endpointType 就只发那个端点。前端以前按模型名把审查 / 嵌入模型从对话端点
+ * 「改投」到专用端点（autoMatched / originalEndpoint），那等于偷偷换掉被测对象；现在
+ * 计划就是「选中端点 × 选中模型」的诚实乘积。
+ *
+ * #93 现场（type 1 Responses 渠道，模型 gpt-6-luna + omni-moderation-latest）在 Scheme A
+ * 下的正确答案就是**两条都发 openai_responses**：被上游拒是真实结果，界面只在一旁提示
+ * 可以一键改选 OpenAI Moderation。
  */
-test('#93：type 1 [openai_responses] × [gpt-6-luna, omni-moderation-latest] 的精确计划', () => {
+test('Scheme A：#93 现场 [openai_responses] × [gpt-6-luna, omni-moderation-latest] 原样发两条', () => {
     assert.deepEqual(
         planChannelTestJobs(['openai_responses'], ['gpt-6-luna', 'omni-moderation-latest'], ChannelType.OpenAIResponse),
         {
             jobs: [
-                { endpoint: 'openai_responses', model: 'gpt-6-luna', autoMatched: false },
-                { endpoint: 'openai_moderations', model: 'omni-moderation-latest', autoMatched: true, originalEndpoint: 'openai_responses' },
+                { endpoint: 'openai_responses', model: 'gpt-6-luna' },
+                { endpoint: 'openai_responses', model: 'omni-moderation-latest' },
             ],
-            autoMatches: [{ model: 'omni-moderation-latest', endpoint: 'openai_moderations' }],
         },
     );
 });
 
 /**
- * 四种**对话**端点：专用模型自动改投；custom 与显式专用端点全部尊重。
- *
- * 显式专用端点（嵌入 / 审查 / 决策 / SystemOne / 两个图片端点）不改投：人点过的那一项
- * 就是他要测的东西，拿模型名去改写它等于偷偷换掉被测对象。
+ * 计划是诚实乘积：不替换端点、不增不减、不写回模型字符串；custom 与专用端点一视同仁。
+ * 旧的 autoMatched / originalEndpoint 元数据已删除——路由里不再有任何推断。
  */
-test('四对话端点自动改投；custom 与显式专用端点原样', () => {
-    for (const endpoint of ['openai_chat', 'openai_responses', 'anthropic_messages', 'gemini_generate_content']) {
-        const plan = planChannelTestJobs([endpoint], ['omni-moderation-latest', 'text-embedding-3-small', 'gpt-6-luna'], ChannelType.OpenAIChat);
-        assert.deepEqual(
-            plan.jobs.map((job) => [job.endpoint, job.autoMatched, job.originalEndpoint]),
-            [
-                ['openai_moderations', true, endpoint],
-                ['openai_embeddings', true, endpoint],
-                [endpoint, false, undefined],
-            ],
-            endpoint,
-        );
-        assert.deepEqual(
-            plan.autoMatches,
-            [
-                { model: 'omni-moderation-latest', endpoint: 'openai_moderations' },
-                { model: 'text-embedding-3-small', endpoint: 'openai_embeddings' },
-            ],
-            endpoint,
-        );
+test('planChannelTestJobs 诚实展开端点×模型，不替换任何选中端点', () => {
+    for (const endpoint of ['openai_chat', 'openai_responses', 'anthropic_messages', 'gemini_generate_content', 'custom',
+        'openai_embeddings', 'openai_moderations', 'openai_decisions', 'systemone',
+        'openai_images_generations', 'openai_images_generations_stream']) {
+        const models = ['omni-moderation-latest', 'text-embedding-3-small', 'gpt-6-luna'];
+        const plan = planChannelTestJobs([endpoint], models, ChannelType.OpenAIResponse);
+        assert.deepEqual(plan.jobs, models.map((model) => ({ endpoint, model })), endpoint);
+        // 没有任何自动匹配残留字段。
+        for (const job of plan.jobs) {
+            assert.deepEqual(Object.keys(job).sort(), ['endpoint', 'model'], endpoint);
+        }
+        assert.deepEqual(Object.keys(plan), ['jobs'], endpoint);
     }
 
-    // custom = 渠道自己配置的完整网址，原样发（连模型名都不看）。
+    // 双端点 × 双模型 = 四条，顺序为「端点外循环 × 模型内循环」。
     assert.deepEqual(
-        planChannelTestJobs(['custom'], ['omni-moderation-latest', 'gpt-6-luna'], ChannelType.CustomOpenAIChat),
+        planChannelTestJobs(['openai_responses', 'openai_moderations'], ['gpt-6-luna', 'omni-moderation-latest'], ChannelType.OpenAIResponse),
         {
             jobs: [
-                { endpoint: 'custom', model: 'omni-moderation-latest', autoMatched: false },
-                { endpoint: 'custom', model: 'gpt-6-luna', autoMatched: false },
+                { endpoint: 'openai_responses', model: 'gpt-6-luna' },
+                { endpoint: 'openai_responses', model: 'omni-moderation-latest' },
+                { endpoint: 'openai_moderations', model: 'gpt-6-luna' },
+                { endpoint: 'openai_moderations', model: 'omni-moderation-latest' },
             ],
-            autoMatches: [],
         },
     );
-
-    const explicit = [
-        'openai_embeddings', 'openai_moderations', 'openai_decisions', 'systemone',
-        'openai_images_generations', 'openai_images_generations_stream',
-    ];
-    for (const endpoint of explicit) {
-        const plan = planChannelTestJobs([endpoint], ['omni-moderation-latest', 'text-embedding-3-small', 'gpt-6-luna'], ChannelType.OpenAIResponse);
-        assert.deepEqual(plan.jobs.map((job) => job.endpoint), [endpoint, endpoint, endpoint], endpoint);
-        assert.ok(plan.jobs.every((job) => job.autoMatched === false && !('originalEndpoint' in job)), `${endpoint} 不许被改投`);
-        assert.deepEqual(plan.autoMatches, [], endpoint);
-    }
 
     // channelType 不参与路由：七种类型给出同一份计划。
     const baseline = planChannelTestJobs(['openai_chat'], ['omni-moderation-latest'], ChannelType.OpenAIChat);
@@ -578,39 +562,81 @@ test('四对话端点自动改投；custom 与显式专用端点原样', () => {
 });
 
 /**
- * 去重：最终 (endpoint, model) 相同只留一条；autoMatched 取 OR，originalEndpoint 保留
- * 第一个真正触发改投的端点。两种端点顺序必须给出同一份计划——显式项先出现也不能把
- * “这格是自动改投来的”这个提示吃掉。
+ * 不匹配提示（唯一用途）：模型名自带专用端点，却又和**对话**端点一起选中。
+ *
+ * 提示只说明「这些模型会被发到当前对话接口，可能被上游拒」，不改任何路由。
  */
-test('多选去重：显式 + 自动改投落到同一格时只留一条，autoMatched 取 OR（两种顺序）', () => {
-    const autoFirst = planChannelTestJobs(['openai_responses', 'openai_moderations'], ['omni-moderation-latest'], ChannelType.OpenAIResponse);
-    const explicitFirst = planChannelTestJobs(['openai_moderations', 'openai_responses'], ['omni-moderation-latest'], ChannelType.OpenAIResponse);
-    const want = {
-        jobs: [
-            { endpoint: 'openai_moderations', model: 'omni-moderation-latest', autoMatched: true, originalEndpoint: 'openai_responses' },
-        ],
-        autoMatches: [{ model: 'omni-moderation-latest', endpoint: 'openai_moderations' }],
-    };
-    assert.deepEqual(autoFirst, want);
-    assert.deepEqual(explicitFirst, want);
-
-    // 同一端点选两次：合成一条，且不带 originalEndpoint 键（没发生改投）。
-    const duplicate = planChannelTestJobs(['openai_chat', 'openai_chat'], ['gpt-6-luna'], ChannelType.OpenAIChat);
-    assert.equal(duplicate.jobs.length, 1);
-    assert.equal(duplicate.jobs[0].autoMatched, false);
-    assert.equal('originalEndpoint' in duplicate.jobs[0], false);
-    assert.deepEqual(duplicate.autoMatches, []);
-
-    // 同一嵌入模型选了两个对话端点：改投后落到同一格，也合成一条。
+test('findChannelTestEndpointMismatches：对话端点 + 专用模型 → 按专用端点分组并带路径', () => {
     assert.deepEqual(
-        planChannelTestJobs(['openai_chat', 'openai_responses'], ['text-embedding-3-small'], ChannelType.OpenAIResponse),
-        {
-            jobs: [
-                { endpoint: 'openai_embeddings', model: 'text-embedding-3-small', autoMatched: true, originalEndpoint: 'openai_chat' },
-            ],
-            autoMatches: [{ model: 'text-embedding-3-small', endpoint: 'openai_embeddings' }],
-        },
+        findChannelTestEndpointMismatches(
+            ['openai_responses'],
+            ['gpt-6-luna', 'omni-moderation-latest', 'text-embedding-3-small', 'openai/omni-moderation-latest'],
+        ),
+        [
+            { endpoint: 'openai_moderations', path: '/v1/moderations', models: ['omni-moderation-latest', 'openai/omni-moderation-latest'] },
+            { endpoint: 'openai_embeddings', path: '/v1/embeddings', models: ['text-embedding-3-small'] },
+        ],
     );
+    // 四种对话端点都算「真会把专用模型发出去」。
+    for (const endpoint of ['openai_chat', 'openai_responses', 'anthropic_messages', 'gemini_generate_content']) {
+        assert.deepEqual(
+            findChannelTestEndpointMismatches([endpoint], ['omni-moderation-latest']),
+            [{ endpoint: 'openai_moderations', path: '/v1/moderations', models: ['omni-moderation-latest'] }],
+            endpoint,
+        );
+    }
+    // 组顺序 = 首次出现顺序；组内保持入参顺序与原始字符串。
+    assert.deepEqual(
+        findChannelTestEndpointMismatches(['openai_chat'], ['  OpenAI/Text-Embedding-3-Small ', 'omni-moderation-latest', 'bge-m3']),
+        [
+            { endpoint: 'openai_embeddings', path: '/v1/embeddings', models: ['  OpenAI/Text-Embedding-3-Small ', 'bge-m3'] },
+            { endpoint: 'openai_moderations', path: '/v1/moderations', models: ['omni-moderation-latest'] },
+        ],
+    );
+});
+
+test('findChannelTestEndpointMismatches：负例（无对话端点 / custom 独选 / 纯对话模型 / 空输入）', () => {
+    // 没有对话端点：谁也不会被发到对话协议上。
+    assert.deepEqual(findChannelTestEndpointMismatches(['openai_moderations'], ['omni-moderation-latest']), []);
+    // custom 是渠道自己配置的完整网址：不替人断言它会走哪条协议。
+    assert.deepEqual(findChannelTestEndpointMismatches(['custom'], ['omni-moderation-latest']), []);
+    assert.deepEqual(findChannelTestEndpointMismatches(['custom', 'openai_embeddings'], ['text-embedding-3-small']), []);
+    // 专用 / 图片 / 决策 / SystemOne 端点都不是对话端点。
+    assert.deepEqual(
+        findChannelTestEndpointMismatches(
+            ['openai_embeddings', 'openai_images_generations', 'openai_images_generations_stream', 'openai_decisions', 'systemone'],
+            ['omni-moderation-latest', 'text-embedding-3-small'],
+        ),
+        [],
+    );
+    // 纯对话模型（含 reranker / chat / instruct 这类嵌入负例）不提示。
+    assert.deepEqual(
+        findChannelTestEndpointMismatches(['openai_chat'], ['gpt-6-luna', 'claude-sonnet-4-5', 'bge-reranker-v2-m3', 'gpt-4o-chat']),
+        [],
+    );
+    // 空输入。
+    assert.deepEqual(findChannelTestEndpointMismatches([], ['omni-moderation-latest']), []);
+    assert.deepEqual(findChannelTestEndpointMismatches(['openai_chat'], []), []);
+    assert.deepEqual(findChannelTestEndpointMismatches([], []), []);
+});
+
+test('findChannelTestEndpointMismatches：同时选中 dialogue + 专用端点仍提示，且不改入参', () => {
+    // 审查模型仍会被发到 responses 上（两条都会发），所以必须提示。
+    assert.deepEqual(
+        findChannelTestEndpointMismatches(['openai_responses', 'openai_moderations'], ['omni-moderation-latest']),
+        [{ endpoint: 'openai_moderations', path: '/v1/moderations', models: ['omni-moderation-latest'] }],
+    );
+
+    // 纯函数：入参（包括被 freeze 的数组）一律不改，返回的 models 是新数组。
+    const endpoints = Object.freeze(['openai_chat']);
+    const models = Object.freeze(['omni-moderation-latest', 'gpt-6-luna']);
+    const mismatches = findChannelTestEndpointMismatches(endpoints, models);
+    assert.deepEqual([...endpoints], ['openai_chat']);
+    assert.deepEqual([...models], ['omni-moderation-latest', 'gpt-6-luna']);
+    assert.deepEqual(mismatches, [{ endpoint: 'openai_moderations', path: '/v1/moderations', models: ['omni-moderation-latest'] }]);
+    assert.notEqual(mismatches[0].models, models);
+    // 再调一次结果相同（没被上一次调用污染）。
+    assert.deepEqual(findChannelTestEndpointMismatches(endpoints, models), mismatches);
 });
 
 /**
@@ -620,21 +646,34 @@ test('多选去重：显式 + 自动改投落到同一格时只留一条，autoM
  * 入参数组里写就会抛，而不是静默通过。
  */
 test('空输入返回空计划；入参与模型字符串一律不改', () => {
-    assert.deepEqual(planChannelTestJobs([], ['gpt-6-luna'], ChannelType.OpenAIChat), { jobs: [], autoMatches: [] });
-    assert.deepEqual(planChannelTestJobs(['openai_chat'], [], ChannelType.OpenAIChat), { jobs: [], autoMatches: [] });
-    assert.deepEqual(planChannelTestJobs([], [], ChannelType.OpenAIChat), { jobs: [], autoMatches: [] });
+    assert.deepEqual(planChannelTestJobs([], ['gpt-6-luna'], ChannelType.OpenAIChat), { jobs: [] });
+    assert.deepEqual(planChannelTestJobs(['openai_chat'], [], ChannelType.OpenAIChat), { jobs: [] });
+    assert.deepEqual(planChannelTestJobs([], [], ChannelType.OpenAIChat), { jobs: [] });
 
     const endpoints = Object.freeze(['openai_responses']);
     const models = Object.freeze(['  OpenAI/Text-Embedding-3-Small ', 'gpt-6-luna']);
     const plan = planChannelTestJobs(endpoints, models, ChannelType.OpenAIResponse);
     assert.deepEqual([...endpoints], ['openai_responses']);
     assert.deepEqual([...models], ['  OpenAI/Text-Embedding-3-Small ', 'gpt-6-luna']);
-    // 模型字符串原样传出：推断只用来判断，不写回、不 trim。
+    // 模型字符串原样传出：不 trim、不改写；端点也不许被换成推断值。
     assert.deepEqual(plan.jobs, [
-        { endpoint: 'openai_embeddings', model: '  OpenAI/Text-Embedding-3-Small ', autoMatched: true, originalEndpoint: 'openai_responses' },
-        { endpoint: 'openai_responses', model: 'gpt-6-luna', autoMatched: false },
+        { endpoint: 'openai_responses', model: '  OpenAI/Text-Embedding-3-Small ' },
+        { endpoint: 'openai_responses', model: 'gpt-6-luna' },
     ]);
-    assert.deepEqual(plan.autoMatches, [
-        { model: '  OpenAI/Text-Embedding-3-Small ', endpoint: 'openai_embeddings' },
-    ]);
+});
+
+/**
+ * 英文标签契约：这些是**选项文本**，一律英文、不随语言翻译（中文只留在选项外的说明里）。
+ * 同时钉住「翻译表与选项表逐项一致」，避免两处漂移。
+ */
+test('endpoint options keep the English label contract', () => {
+    for (const { value, label } of MODEL_TEST_ENDPOINTS) {
+        assert.equal(MODEL_TEST_ENDPOINT_LABELS[value], label, `${value} 的标签必须与选项表一致`);
+        assert.match(label, /^[\x20-\x7E]+$/, `${value} 的标签必须是英文（ASCII）`);
+        assert.doesNotMatch(label, /[\u4e00-\u9fff]/, `${value} 的标签不许出现中文`);
+    }
+    // 关键端点名固定：审查 / 嵌入 / 决策各叫各的，不许混成同一个词。
+    assert.equal(MODEL_TEST_ENDPOINT_LABELS.openai_moderations, 'OpenAI Moderation');
+    assert.equal(MODEL_TEST_ENDPOINT_LABELS.openai_decisions, 'OpenAI Decisions');
+    assert.equal(MODEL_TEST_ENDPOINT_LABELS.openai_embeddings, 'Embeddings');
 });

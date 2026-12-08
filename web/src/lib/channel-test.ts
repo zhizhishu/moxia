@@ -333,6 +333,10 @@ const NON_EMBEDDING_MODEL_MARKER = /rerank|chat|instruct/;
  *
  * 所以这里只认两个**模型名本身就能确定**的专用端点：moderations / embeddings。
  *
+ * 🔴 用途**仅限提示**（findChannelTestEndpointMismatches）：绝不拿它改投人选的端点。
+ * 对齐 reference/repos/new-api-learning/controller/channel-test.go:150-181——人给了
+ * endpointType 就只发那个端点，按模型名改写被测对象是我们自己发明的假动作。
+ *
  * 🔴 刻意**不**推断 Decisions（openai_decisions）与 SystemOne：gpt-6-luna 这类模型在
  * 真实风控里走 /v1/decisions，但模型名里没有任何协议标记（同一个名字也能在普通 chat
  * 上跑），按名字猜只会又造出一批假红。这两个端点必须由人显式选。
@@ -380,31 +384,21 @@ export function inferredDedicatedEndpointForModel(model: string): ModelTestEndpo
 /**
  * 一次渠道测试里的一条「端点 × 模型」任务。
  *
- * autoMatched=true 表示这格的端点**不是人选的**：模型名自带专用端点（审查/嵌入），
- * 所以从对话端点自动改投过去了；originalEndpoint 只在此时出现，用来在界面上写清楚
- * “你选的 Responses → 实际走 Moderations”，而不是默默改掉。
+ * Scheme A：人选的端点就是被测对象。这里没有 autoMatched / originalEndpoint——
+ * 那种「模型名看起来像审查/嵌入，所以偷偷改投」的元数据已经被删掉了。
  */
 export interface ChannelTestJob {
     endpoint: ModelTestEndpoint;
     model: string;
-    autoMatched: boolean;
-    originalEndpoint?: ModelTestEndpoint;
-}
-
-/** 一次自动改投的去重记录（同一次测试里同一个模型只提示一次）。 */
-export interface ChannelTestAutoMatch {
-    model: string;
-    endpoint: ModelTestEndpoint;
 }
 
 export interface ChannelTestPlan {
     jobs: ChannelTestJob[];
-    autoMatches: ChannelTestAutoMatch[];
 }
 
 /**
- * 只有这四种是**对话**端点：专用模型在这些端点上是错的（发错协议），必须改投。
- * `custom` 不在此列：它是渠道自己配置的完整网址，原样发送，人选的什么就是什么。
+ * 只有这四种是**对话**端点：专用模型发到这些端点上会被上游按对话协议解析。
+ * `custom` 不在此列：它是渠道自己配置的完整网址，后端原样发送，不做任何协议假设。
  */
 const DIALOGUE_TEST_ENDPOINTS = new Set<ModelTestEndpoint>([
     'openai_chat',
@@ -414,64 +408,88 @@ const DIALOGUE_TEST_ENDPOINTS = new Set<ModelTestEndpoint>([
 ]);
 
 /**
- * 把「多选的端点 × 多选的模型」展开成真正要发的任务，并把专用模型从对话端点改投到
- * 它自己的端点。纯函数：不改入参、不改模型字符串、输出稳定。
+ * 把「多选的端点 × 多选的模型」展开成**真正要发的**任务：就是一个诚实的乘积。
  *
- * 规则：
- *   - `custom` 原样（渠道完整网址，后端按所配地址发）；
- *   - 模型名推断出专用端点，且当前是四种**对话**端点 → 改投到专用端点，autoMatched=true，
- *     并记下 originalEndpoint；
- *   - 当前已经是**显式专用**端点（openai_embeddings / openai_moderations / openai_decisions /
- *     systemone / 图片两枚）→ 全部尊重，不改投（人明确点过的那一项就是他要测的）；
- *   - 其它模型（推断为 null）→ 原样。
+ * 🔴 Scheme A：绝不替换任何被人选中的端点。reference 的 testChannel 里
+ * `if endpointType != "" { 用指定的 } else { 自动检测 }`（channel-test.go:150-181）——
+ * 只要人给了端点，后端就照那个端点发。按模型名改投是我们自己发明的行为，等于
+ * 偷偷把「被测对象」换掉，还让界面上的勾选变成一句谎。
  *
- * 去重：最终 (endpoint, model) 相同只留一条，位置取第一次出现的。autoMatched 取 OR：
- * 显式项**先**出现时也不能把“这格其实是自动改投来的”这个提示吃掉；originalEndpoint
- * 保留第一个真正触发改投的端点（而不是第一个出现的任务）。autoMatches 同样稳定去重。
+ * 专用模型（审查 / 嵌入）与对话端点不匹配时**只提示、不改路由**：提示由
+ * findChannelTestEndpointMismatches 给出，人可以用那颗按钮一次性改成专用端点。
  *
- * channelType 只是签名兼容：路由**不**看渠道类型（专用端点来自模型名，显式端点来自
- * 人的选择），渠道类型只影响身份/流式，那是 channelTestIdentityFor /
- * shouldForceChannelTestStream 的事。
+ * 纯函数：不改入参、不改模型字符串、顺序即「端点外循环 × 模型内循环」。
+ * channelType 只是签名兼容：路由不看渠道类型（渠道类型只影响身份/流式，见
+ * channelTestIdentityFor / shouldForceChannelTestStream）。
  */
 export function planChannelTestJobs(
     endpoints: ModelTestEndpoint[],
     models: string[],
     channelType: ChannelType,
 ): ChannelTestPlan {
-    // 有意不使用：见上面注释（参数保留免得调用方因签名变化改代码，将来要接渠道级
-    // 规则也从这里进）。
     void channelType;
     const jobs: ChannelTestJob[] = [];
-    const jobsByKey = new Map<string, number>();
-    const autoMatches: ChannelTestAutoMatch[] = [];
-    const autoMatchKeys = new Set<string>();
     for (const endpoint of endpoints ?? []) {
         for (const model of models ?? []) {
-            // 模型名是自由文本：这里只用来**判断**，写出去的一律是入参原字符串。
-            const dedicated = DIALOGUE_TEST_ENDPOINTS.has(endpoint)
-                ? inferredDedicatedEndpointForModel(model)
-                : null;
-            const autoMatched = dedicated !== null;
-            const finalEndpoint = dedicated ?? endpoint;
-            const key = JSON.stringify([finalEndpoint, model]);
-            const existing = jobsByKey.get(key);
-            if (existing === undefined) {
-                jobsByKey.set(key, jobs.length);
-                const job: ChannelTestJob = { endpoint: finalEndpoint, model, autoMatched };
-                if (autoMatched) job.originalEndpoint = endpoint;
-                jobs.push(job);
-            } else if (autoMatched) {
-                const job = jobs[existing];
-                job.autoMatched = true;
-                if (job.originalEndpoint === undefined) job.originalEndpoint = endpoint;
-            }
-            if (autoMatched && !autoMatchKeys.has(key)) {
-                autoMatchKeys.add(key);
-                autoMatches.push({ model, endpoint: finalEndpoint });
-            }
+            jobs.push({ endpoint, model });
         }
     }
-    return { jobs, autoMatches };
+    return { jobs };
+}
+
+/** 专用端点真实打到的上游路径（只在提示里如实标出来，不参与路由）。 */
+export const DEDICATED_ENDPOINT_PATHS: Partial<Record<ModelTestEndpoint, string>> = {
+    openai_embeddings: '/v1/embeddings',
+    openai_moderations: '/v1/moderations',
+    openai_decisions: '/v1/decisions',
+};
+
+/** 一处「专用模型与所选对话端点不匹配」的提示分组。 */
+export interface ChannelTestEndpointMismatch {
+    endpoint: ModelTestEndpoint;
+    path: string;
+    models: string[];
+}
+
+/**
+ * 找出「模型名自带专用端点、却又和对话端点一起选中」的组合，**只用于提示**。
+ *
+ * 判定口径（三条都要满足）：
+ *   - 至少选中一个**对话**端点（chat / responses / claude / gemini）；`custom` 不算：
+ *     完整网址原样发送，我们不知道它会落到哪条协议上，不该替人断言“会被拒”；
+ *   - 模型名能推断出专用端点（只可能是 openai_moderations / openai_embeddings）；
+ *   - 于是这个模型**真的**会被发到对话端点上——这才是要提醒的事。
+ *
+ * 分组：按专用端点聚合，组顺序 = 第一次出现的顺序，组内保留入参原字符串与原顺序。
+ * 同时选中 Responses + Moderation 时**照样**提示（审查模型仍会被发到 responses 上，
+ * 这是真实风险；发什么仍由人决定，两个端点都会照发）；只选专用端点则没有提示。
+ * 空输入 / 没有对话端点 / 只有 custom → 无提示。纯函数：不读不写入参。
+ */
+export function findChannelTestEndpointMismatches(
+    endpoints: ModelTestEndpoint[],
+    models: string[],
+): ChannelTestEndpointMismatch[] {
+    const selected = endpoints ?? [];
+    if (!selected.some((endpoint) => DIALOGUE_TEST_ENDPOINTS.has(endpoint))) return [];
+    const ordered: ChannelTestEndpointMismatch[] = [];
+    const byEndpoint = new Map<ModelTestEndpoint, ChannelTestEndpointMismatch>();
+    for (const model of models ?? []) {
+        const dedicated = inferredDedicatedEndpointForModel(model);
+        if (dedicated === null) continue;
+        const group = byEndpoint.get(dedicated);
+        if (group) {
+            group.models.push(model);
+            continue;
+        }
+        const created: ChannelTestEndpointMismatch = {
+            endpoint: dedicated,
+            path: DEDICATED_ENDPOINT_PATHS[dedicated] ?? '',
+            models: [model],
+        };
+        byEndpoint.set(dedicated, created);
+        ordered.push(created);
+    }
+    return ordered;
 }
 
 /**
