@@ -173,6 +173,11 @@ func APIKeyAuth() gin.HandlerFunc {
 			SetCurrentUser(c, owner)
 		}
 		c.Set("user_id", owner.ID)
+		// 日志页「实时」标签要显示「用户名 · Key 名」：这里只把两个**展示用字符串**放进上下文，
+		// 下游 relay 建实时状态时原样带上。原始 Key、认证头、任何凭据都不读不存、不进上下文
+		// （空名由 JSON 的 omitempty 收掉）。
+		c.Set("user_name", owner.Username)
+		c.Set("api_key_name", apiKeyObj.Name)
 		// 请求次数限制的最后一道：鉴权与本中间件其它门都过了，就在这里判（R1 的「成功出口」）。
 		// 拒了就 Abort + return，一个字节的响应体没写过，所以 429 与 Retry-After 都写得出去。
 		requestLimitDone, requestLimited := admitRequestLimit(c, apiKeyObj, owner)

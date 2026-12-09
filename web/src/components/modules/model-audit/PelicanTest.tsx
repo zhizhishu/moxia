@@ -219,7 +219,7 @@ export function PelicanTest({ channels }: { channels: Channel[] }) {
     const busy = pin.isPending || remove.isPending || clearUnpinned.isPending;
 
     return (
-        <div className="min-w-0 space-y-4">
+        <div className="min-w-0 space-y-4 max-sm:[&_button]:min-h-11">
             <section className="rounded-3xl border border-border bg-card p-4 sm:p-5">
                 <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
                     <div className="min-w-0 flex-1 space-y-2">
@@ -259,7 +259,7 @@ export function PelicanTest({ channels }: { channels: Channel[] }) {
                                     maxLength={PROMPT_LIMIT}
                                     rows={3}
                                     placeholder="比如：Generate an SVG of a cat playing piano（让它交 SVG 或 HTML 才能在框里显示）"
-                                    className="w-full resize-y rounded-xl border border-border bg-muted/30 px-3 py-2 font-mono text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                    className="w-full resize-y rounded-xl border border-border bg-muted/30 px-3 py-2 font-mono text-base outline-none focus-visible:ring-2 focus-visible:ring-ring sm:text-sm"
                                 />
                                 <p className="text-right text-[11px] text-muted-foreground">{customPrompt.length} / {PROMPT_LIMIT}</p>
                             </div>
@@ -317,15 +317,15 @@ export function PelicanTest({ channels }: { channels: Channel[] }) {
                         className="h-8 w-56 text-xs max-sm:min-w-0 max-sm:flex-1"
                     />
                 )}
-                <Button variant="ghost" size="sm" data-compact="true" className="h-8 rounded-lg text-xs text-muted-foreground hover:text-destructive max-sm:min-h-0 max-sm:min-w-0" disabled={busy || (rounds?.length ?? 0) === 0} onClick={() => setConfirmClear(true)}>
+                <Button variant="ghost" size="sm" data-compact="true" className="h-8 rounded-lg text-xs text-muted-foreground hover:text-destructive max-sm:min-h-11 max-sm:min-w-11" disabled={busy || (rounds?.length ?? 0) === 0} onClick={() => setConfirmClear(true)}>
                     清空未收藏
                 </Button>
             </div>
             {confirmClear && (
                 <div role="alertdialog" className="flex flex-wrap items-center gap-2 rounded-xl bg-destructive/10 px-3 py-2 text-xs text-destructive">
                     <span className="min-w-0 flex-1">删掉所有没收藏的图（所有轮次）？收藏的和还在出的不动。</span>
-                    <Button size="sm" variant="destructive" data-compact="true" className="h-7 rounded-lg text-[11px] max-sm:min-h-0 max-sm:min-w-0" onClick={runClear}>确定清空</Button>
-                    <Button size="sm" variant="ghost" data-compact="true" className="h-7 rounded-lg text-[11px] max-sm:min-h-0 max-sm:min-w-0" onClick={() => setConfirmClear(false)}>算了</Button>
+                    <Button size="sm" variant="destructive" data-compact="true" className="h-7 rounded-lg text-[11px] max-sm:min-h-11 max-sm:min-w-11" onClick={runClear}>确定清空</Button>
+                    <Button size="sm" variant="ghost" data-compact="true" className="h-7 rounded-lg text-[11px] max-sm:min-h-11 max-sm:min-w-11" onClick={() => setConfirmClear(false)}>算了</Button>
                 </div>
             )}
 
@@ -337,7 +337,7 @@ export function PelicanTest({ channels }: { channels: Channel[] }) {
                 <div className="rounded-3xl border border-dashed border-destructive/40 bg-destructive/5 p-8 text-center text-sm">
                     <p className="font-medium text-destructive">读取失败</p>
                     <p className="mt-1 text-xs text-muted-foreground">没读到这一轮（网络或服务端出错），不是图被删了。</p>
-                    <Button type="button" variant="outline" size="sm" data-compact="true" className="mt-3 h-8 rounded-lg text-xs max-sm:min-h-0 max-sm:min-w-0" onClick={retryRead}>
+                    <Button type="button" variant="outline" size="sm" data-compact="true" className="mt-3 h-8 rounded-lg text-xs max-sm:min-h-11 max-sm:min-w-11" onClick={retryRead}>
                         重试
                     </Button>
                 </div>
@@ -368,9 +368,9 @@ export function PelicanTest({ channels }: { channels: Channel[] }) {
                 </div>
             )}
             <Dialog open={!!zoom} onOpenChange={(open) => { if (!open) setZoom(null); }}>
-                <DialogContent className="flex h-[90dvh] w-[95vw] max-w-[95vw] flex-col sm:max-w-[95vw]">
+                <DialogContent className="flex h-[90dvh] w-[95vw] max-w-[95vw] flex-col max-sm:[&_button]:min-h-11 sm:max-w-[95vw]">
                     <DialogHeader>
-                        <DialogTitle>{zoom ? `${zoom.channel_name} · ${zoom.model}` : ''}</DialogTitle>
+                        <DialogTitle className="min-w-0 break-all">{zoom ? `${zoom.channel_name} · ${zoom.model}` : ''}</DialogTitle>
                         <DialogDescription>
                             {zoom ? creativeMeta(zoom) : ''}
                             {zoom && zoom.status === 'done' && zoom.content !== '' && zoom.format === 'html' && (
@@ -383,7 +383,7 @@ export function PelicanTest({ channels }: { channels: Channel[] }) {
                                 size="sm"
                                 variant="outline"
                                 data-compact="true"
-                                className="h-8 w-fit rounded-lg text-xs max-sm:min-h-0 max-sm:min-w-0"
+                                className="h-8 w-fit rounded-lg text-xs max-sm:min-h-11 max-sm:min-w-11"
                                 onClick={() => void downloadPNG(zoom)}
                             >
                                 <Download className="size-3.5" />
@@ -397,9 +397,9 @@ export function PelicanTest({ channels }: { channels: Channel[] }) {
                 </DialogContent>
             </Dialog>
             <Dialog open={!!source} onOpenChange={(open) => { if (!open) setSource(null); }}>
-                <DialogContent className="flex max-h-[90dvh] w-[95vw] max-w-3xl flex-col">
+                <DialogContent className="flex max-h-[90dvh] w-[95vw] max-w-3xl flex-col max-sm:[&_button]:min-h-11">
                     <DialogHeader>
-                        <DialogTitle>{source ? `${source.channel_name} · ${source.model}` : ''}</DialogTitle>
+                        <DialogTitle className="min-w-0 break-all">{source ? `${source.channel_name} · ${source.model}` : ''}</DialogTitle>
                         <DialogDescription>
                             {source?.content ? `提取出的 ${source.format === 'html' ? 'HTML' : 'SVG'}（原样显示，不执行）` : '模型的原文回复'}
                         </DialogDescription>

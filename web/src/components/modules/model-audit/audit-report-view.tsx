@@ -21,7 +21,7 @@ import { ProvenanceCard } from './ProvenanceCard';
 export function renderAuditReport(state: AuditPageContext) {
     const { t, enqueueAudit, pageState, report, errorText, setOpenRow, setRecompare, hlwyCatalog, recompareHlwy, saveHlwyBaseline, auditView, rows, fingerprint, highlights, provenance, warnCount, insufficientCount, recompareView, activeView, hasStoredHeadline, copy, rerunHlwy, saveHlwyResult, recompareWith, exportHlwyFull, exportHlwyLegacy, hlwySaveCheck, retestFingerprint, exportJson } = state;
     return (
-                <section className="min-w-0 flex-1 rounded-3xl border border-border bg-card p-5">
+                <section className="min-w-0 max-w-full overflow-x-clip rounded-3xl border border-border bg-card p-4 sm:p-5">
                     {pageState === 'running' && (
                         <div className="flex min-h-80 flex-col items-center justify-center text-center">
                             <Loader2 className="mb-3 size-8 animate-spin text-primary" />
@@ -34,7 +34,7 @@ export function renderAuditReport(state: AuditPageContext) {
                         <div className="flex min-h-80 flex-col items-center justify-center text-center">
                             <AlertTriangle className="mb-3 size-8 text-amber-600" />
                             <h3 className="text-lg font-semibold">执行未完成</h3>
-                            <p className="mt-1 max-w-md text-sm text-muted-foreground">{errorText || '这次没有拿到完整报告。网络或额度问题不记为造假。'}</p>
+                            <p className="mt-1 max-w-md break-words text-sm text-muted-foreground">{errorText || '这次没有拿到完整报告。网络或额度问题不记为造假。'}</p>
                         </div>
                     )}
 
@@ -46,21 +46,21 @@ export function renderAuditReport(state: AuditPageContext) {
                         </div>
                     )}
                     {pageState === 'report' && report && copy && (
-                        <div className="space-y-5">
+                        <div className="min-w-0 space-y-4 sm:space-y-5">
                             <div className="flex flex-wrap items-start justify-between gap-3">
-                                <p className="text-xs text-muted-foreground">本次报告 {report.finished_at ? new Date(report.finished_at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false }) : '—'}</p>
+                                <p className="min-w-0 text-xs text-muted-foreground">本次报告 {report.finished_at ? new Date(report.finished_at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false }) : '—'}</p>
                                 {/* hlwy 报告的导出在卡片内部（一份完整、一份旧格式），
                                     这里不再放一个“整份 spread 出去”的按钮。 */}
                                 {!activeView && (
                                     <Button type="button" variant="outline" size="sm" className="rounded-full" onClick={exportJson}>导出 JSON</Button>
                                 )}
                             </div>
-                            <div>
-                                <h3 className="flex items-center gap-2 text-2xl font-semibold tracking-tight">
+                            <div className="min-w-0">
+                                <h3 className="flex min-w-0 items-start gap-2 text-xl font-semibold tracking-tight [overflow-wrap:anywhere] sm:text-2xl">
                                     {activeView
-                                        ? <Binary className="size-5 text-muted-foreground" />
-                                        : <AlertTriangle className={cn('size-5', warnCount > 0 ? 'text-amber-600' : 'text-muted-foreground')} />}
-                                    {copy.title}
+                                        ? <Binary className="mt-1 size-5 shrink-0 text-muted-foreground" />
+                                        : <AlertTriangle className={cn('mt-1 size-5 shrink-0', warnCount > 0 ? 'text-amber-600' : 'text-muted-foreground')} />}
+                                    <span className="min-w-0 break-all">{copy.title}</span>
                                 </h3>
                                 <p className="mt-1 min-w-0 text-sm text-muted-foreground [overflow-wrap:anywhere]">{copy.sub}</p>
                                 {/* 存下来的 headline 原样展示（不重写、不改档）；但只要有证据不足的行，
@@ -77,7 +77,7 @@ export function renderAuditReport(state: AuditPageContext) {
                                         {highlights.map((row) => (
                                             <li key={row.key} className="flex items-start gap-1.5 text-xs leading-5">
                                                 <span className={cn('mt-1.5 size-1.5 shrink-0 rounded-full', TONE_DOT_CLASS[row.tone])} />
-                                                <span className="min-w-0 flex-1">{row.text}</span>
+                                                <span className="min-w-0 flex-1 break-words">{row.text}</span>
                                                 {row.percentText && (
                                                     <span className="shrink-0 tabular-nums text-muted-foreground">{row.percentText}</span>
                                                 )}
@@ -115,17 +115,17 @@ export function renderAuditReport(state: AuditPageContext) {
                             ) : (
                             <>
                             <div className="grid grid-cols-3 gap-2">
-                                <div className="rounded-2xl bg-muted/40 px-3 py-3">
+                                <div className="min-w-0 rounded-2xl bg-muted/40 px-3 py-3">
                                     <p className="text-[11px] text-muted-foreground">已完成检查</p>
-                                    <p className="mt-1 text-2xl font-semibold">{auditView?.results.length ?? 0}</p>
+                                    <p className="mt-1 break-words text-2xl font-semibold tabular-nums">{auditView?.results.length ?? 0}</p>
                                 </div>
-                                <div className="rounded-2xl bg-muted/40 px-3 py-3">
+                                <div className="min-w-0 rounded-2xl bg-muted/40 px-3 py-3">
                                     <p className="text-[11px] text-muted-foreground">需要复核</p>
-                                    <p className={cn('mt-1 text-2xl font-semibold', warnCount > 0 && 'text-amber-700 dark:text-amber-400')}>{warnCount}</p>
+                                    <p className={cn('mt-1 break-words text-2xl font-semibold tabular-nums', warnCount > 0 && 'text-amber-700 dark:text-amber-400')}>{warnCount}</p>
                                 </div>
-                                <div className="rounded-2xl bg-muted/40 px-3 py-3">
+                                <div className="min-w-0 rounded-2xl bg-muted/40 px-3 py-3">
                                     <p className="text-[11px] text-muted-foreground">耗时</p>
-                                    <p className="mt-1 text-2xl font-semibold">{formatDuration(report.duration_ms)}</p>
+                                    <p className="mt-1 break-words text-2xl font-semibold tabular-nums">{formatDuration(report.duration_ms)}</p>
                                 </div>
                             </div>
                             {fingerprint && (
@@ -166,17 +166,17 @@ export function renderAuditReport(state: AuditPageContext) {
                                             type="button"
                                             onClick={() => setOpenRow(row)}
                                             className={cn(
-                                                'flex w-full items-center gap-3 px-3 py-3 text-left hover:bg-muted/40',
+                                                'flex w-full min-w-0 items-center gap-3 px-3 py-3 text-left hover:bg-muted/40',
                                                 row.tone === 'warn' && 'bg-amber-500/8',
                                             )}
                                         >
                                             <Icon className="size-4 shrink-0 text-muted-foreground" />
                                             <span className="min-w-0 flex-1">
                                                 <span className="block text-sm font-medium">{row.meta.name}</span>
-                                                <span className="block truncate text-xs text-muted-foreground">{probeReasonLabel(row.reason) || row.meta.desc}</span>
+                                                <span className="block min-w-0 break-all text-xs text-muted-foreground">{probeReasonLabel(row.reason) || row.meta.desc}</span>
                                             </span>
                                             <span className={cn(
-                                                'rounded-full px-2 py-0.5 text-[11px]',
+                                                'shrink-0 rounded-full px-2 py-0.5 text-[11px]',
                                                 row.tone === 'warn' && 'bg-amber-500/15 text-amber-800 dark:text-amber-300',
                                                 row.tone === 'pass' && 'bg-primary/15 text-primary',
                                                 row.tone === 'info' && 'bg-muted text-muted-foreground',
@@ -185,12 +185,12 @@ export function renderAuditReport(state: AuditPageContext) {
                                             )}>
                                                 {row.status}
                                             </span>
-                                            <ChevronRight className="size-4 text-muted-foreground" />
+                                            <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
                                         </button>
                                     );
                                 })}
                             </div>
-                            <p className="text-xs leading-5 text-muted-foreground">
+                            <p className="break-words text-xs leading-5 text-muted-foreground">
                                 {report.report.disclaimer || '检查结果提供参考，不等同模型真实性证明；身份、词元、签名仅为线索。'}
                             </p>
                             </>

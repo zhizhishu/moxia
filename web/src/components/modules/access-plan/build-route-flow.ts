@@ -22,7 +22,12 @@ export function buildRouteFlow(
     const nodes: FlowNode[] = [];
     const edges: Edge[] = [];
     const planId = 'plan';
-    const groups = groupRowsByFamily(rows);
+    // 只画真正有线路的行：空规则（渠道退订 / 老数据）整条收在顶栏的待配渠道入口里，
+    // 这里必须在分组前丢掉，否则会留下孤立的请求节点和一条空家族带。调用方传完整 rows 也一样。
+    const boundRows = rows.filter((row) => row.targets.length > 0);
+    // 既没有线路也没有独立映射：返回空图，不留一张只剩方案节点的伪图（调用方据此进空态）。
+    if (boundRows.length === 0 && channelMappings.length === 0) return { nodes: [], edges: [] };
+    const groups = groupRowsByFamily(boundRows);
     let y = TOP_PAD;
 
     for (const group of groups) {
@@ -31,7 +36,8 @@ export function buildRouteFlow(
         for (const row of group.rows) {
             const reqId = `req:${row.requestKey || row.requestModel}`;
             const nT = row.targets.length;
-            const targetsH = nT > 0 ? nT * TGT_H + (nT - 1) * TGT_GAP : TGT_H;
+            // 分组前已经丢掉空行，走到这里的行至少有一个目标，行高不再需要「空行也要占一格」的兵底。
+            const targetsH = nT * TGT_H + (nT - 1) * TGT_GAP;
             const rowH = Math.max(REQ_H, targetsH);
             nodes.push({
                 id: reqId,
@@ -41,12 +47,10 @@ export function buildRouteFlow(
                 data: {
                     requestModel: cleanOneMillionModelName(row.requestModel),
                     family: modelFamilyKey(row.requestModel),
-                    // 行级 mode 来自分组（同一条规则只有一份），空规则没有 targets 可看，一律用 row.mode。
+                    // 行级 mode 来自分组（同一条规则只有一份）。
                     mode: row.mode,
-                    empty: nT === 0,
                     // Stable scalar + shared callback: avoid per-row arrow functions so memoized nodes skip re-render on pan/zoom.
-                    // 空规则也必须能编辑（点进去添渠道），所以照旧给 requestModel 当 editTarget。
-                    editTarget: nT === 0 || row.requestKey ? row.requestModel : '',
+                    editTarget: row.requestKey ? row.requestModel : '',
                     onEditRequest,
                 },
                 width: REQ_W,

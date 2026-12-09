@@ -8,8 +8,6 @@ export type RequestNodeData = {
     requestModel: string;
     family: ModelFamilyKey;
     mode?: number;
-    /** 这条规则还没有任何渠道（空规则）。卡上打「未绑定渠道」标，编辑按钮变「补渠道 / 编辑」。 */
-    empty: boolean;
     /** Stable edit target; shared callback avoids per-node closures that bust memo on pan/zoom. */
     editTarget: string;
     onEditRequest: (requestModel: string) => void;
@@ -56,6 +54,7 @@ export type FlowNode =
 
 export type RouteFlowCanvasProps = {
     plan: AccessPlan;
+    /** 全量规则行（含一行目标都没有的待配行）：画布自己按 targets.length 分成已绑定 / 待配两拨。 */
     rows: RouteTargetGroup[];
     channels: Array<{ id: number; name: string; enabled: boolean }>;
     channelMappings: ChannelModelMapping[];
@@ -66,6 +65,13 @@ export type RouteFlowCanvasProps = {
     onPriorityChange?: (targetId: number, priority: number) => void;
     onPriorityHover?: (hovering: boolean) => void;
     onOpenJson?: () => void;
+    /** 画布顶栏唯一的保存入口：上层传 () => save()，别把 MouseEvent 当成 success 回调漏进去。 */
+    onSave?: () => void;
+    /** 原编辑器顶栏同一条口径：invalid || saveBusy。 */
+    saveDisabled?: boolean;
+    saveBusy?: boolean;
+    /** 已失效（渠道已删除或不再提供该模型）的线路数：原编辑器顶栏说，现在只在画布顶栏说一次。 */
+    staleTargetCount?: number;
 };
 
 export type RouteViewMode = 'all' | 'channel' | 'mapping';

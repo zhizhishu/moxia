@@ -130,7 +130,9 @@ export function HlwyModePanel({
     };
 
     return (
-        <div className="w-full min-w-0 max-w-full rounded-xl border border-border bg-muted/20 p-3 [overflow-wrap:anywhere]">
+        // 手机：本面板内的按钮（100/200 次采样、重新读取目录）统一 44px 命中区，
+        // 外观不变；卡片间距与本页其它卡一致（p-4），桌面仍是紧凑的 p-3。
+        <div className="w-full min-w-0 max-w-full rounded-xl border border-border bg-muted/20 p-4 [overflow-wrap:anywhere] max-sm:[&_button]:min-h-11 sm:p-3">
             <div className="flex flex-wrap items-center gap-2">
                 <span className="text-sm font-semibold">数字习惯对照</span>
                 <label className="ml-auto flex items-center gap-1.5 text-[11px] text-muted-foreground">
@@ -164,7 +166,7 @@ export function HlwyModePanel({
                 {/* 目录读不到就说读不到、并且给一条重试的路；默默留一个空选择器等于让人以为没有基准。 */}
                 {catalogError && (
                     <div className="rounded-lg bg-red-50 px-2 py-1.5 text-[11px] leading-5 text-red-700">
-                        <p>基准目录没读出来：{catalogError instanceof Error ? catalogError.message : String(catalogError)}</p>
+                        <p className="break-all">基准目录没读出来：{catalogError instanceof Error ? catalogError.message : String(catalogError)}</p>
                         <button type="button" className="mt-1 underline" onClick={() => void refetchCatalog()}>
                             重新读取目录
                         </button>
@@ -190,6 +192,9 @@ export function HlwyModePanel({
                         onValueChange={onBaselineChange}
                         options={options}
                         className="w-full min-w-0 max-w-full"
+                        // 触发器窄的时候弹层跟着变窄，长基准名/ID 就只剩半截：给弹层一个下限，
+                        // 同时永远不超过视口（className 上那串字面量被测试精确锁着，不动它）。
+                        contentClassName="w-[min(max(var(--radix-popover-trigger-width),18rem),calc(100vw-1rem))]"
                         placeholder="选一份参考"
                         searchPlaceholder="搜名称 / 来源 / 日期"
                         emptyText="没有匹配的参考"
@@ -208,7 +213,7 @@ export function HlwyModePanel({
                 {(selectedUnavailable || unavailableCount > 0) && (
                     <div className="space-y-1">
                         {selectedUnavailable && selected && (
-                            <p className="rounded-lg bg-amber-50 px-2 py-1.5 text-[11px] leading-5 text-amber-800">
+                            <p className="break-all rounded-lg bg-amber-50 px-2 py-1.5 text-[11px] leading-5 text-amber-800">
                                 选中的「{selected.label}」现在不能用：{hlwyEntryUnavailableText(selected)}。换一份基准再提交。
                             </p>
                         )}
@@ -231,7 +236,7 @@ export function HlwyModePanel({
                                 data-compact="true"
                                 onClick={() => onSamplesChange(option)}
                                 className={cn(
-                                    'rounded-lg border px-2 py-1 text-xs transition-colors',
+                                    'rounded-lg border px-2 py-1 text-xs transition-colors max-sm:min-h-11 max-sm:min-w-11',
                                     samples === option
                                         ? 'border-primary bg-primary/10 font-medium text-primary'
                                         : 'border-border bg-background text-muted-foreground hover:bg-muted/50'
@@ -244,7 +249,7 @@ export function HlwyModePanel({
                 </div>
 
                 {(planError || !plan) && (
-                    <p className={cn('rounded-lg bg-background/60 px-2 py-1.5 text-[11px] leading-5', planError ? 'text-red-600' : 'text-muted-foreground')}>
+                    <p className={cn('break-all rounded-lg bg-background/60 px-2 py-1.5 text-[11px] leading-5', planError ? 'text-red-600' : 'text-muted-foreground')}>
                         {planError
                             ? `暂时无法读取采样安排：${planError}`
                             : planLoading ? '正在读取采样安排…' : '选好参考后，会显示调用次数和预计时限'}
@@ -281,8 +286,8 @@ export function HlwyModePanel({
                         }}
                     />
                     {importBaseline.isPending && <p className="text-[11px] text-muted-foreground">正在导入…</p>}
-                    {importedTip && <p className="text-[11px] text-emerald-700">{importedTip}</p>}
-                    {importError && <p className="text-[11px] text-red-600">{importError}</p>}
+                    {importedTip && <p className="break-all text-[11px] text-emerald-700">{importedTip}</p>}
+                    {importError && <p className="break-all text-[11px] text-red-600">{importError}</p>}
                     <p className="text-[11px] leading-5 text-muted-foreground">
                         会核对原始回答与统计结果，对不上就不保存。
                     </p>

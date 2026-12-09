@@ -14,6 +14,9 @@ export interface RequestState {
     started_at: string;
     user_id?: number;
     api_key_id?: number;
+    // 展示用名字：用户名 / Key 名。普通用户只收到自己的行，管理员按归属看全局；空名后端不下发（omitempty）。
+    user_name?: string;
+    api_key_name?: string;
     intervention_id?: string;
     rescuable?: boolean;
     model: string;

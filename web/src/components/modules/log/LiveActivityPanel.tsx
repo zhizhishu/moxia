@@ -2,22 +2,28 @@
 
 // LiveActivityPanel 从 log/index.tsx 抽成独立文件（fix-ui1127a）：实时标签整页复用。
 // 逻辑与原实现一致——在途请求 + 救援干预的展示与操作（中止/转救援/指定渠道重试）。
+//
+// Track 18（整页形态）：滚动归 LiveTab 那唯一一个原生视口，本组件不再自带第二根滚动条。
+// 它只产出「救援行 + 在途行」；在途超过 LIVE_VIRTUAL_THRESHOLD 且视口 ref 就绪时，把行交给
+// live-virtual-rows，用的还是宿主传下来的同一个 viewport。上面（状态条 / chips / 筛选格 /
+// 救援行）会动态变高，所以虚拟起点不是常量：这里量列表宿主的 offsetTop 当 scrollMargin，
+// 并用 ResizeObserver + MutationObserver 跟住上面内容的变化，偏移一变就重算。
+// 嵌入形态（!fullPage）完全保持原样：可折叠、max-h 高限、无内容整块返回 null。
 
 import { renderLiveStateRow } from './live-state-row';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { useVirtualizer } from '@tanstack/react-virtual';
+import { renderLiveInterventionRow, type InterventionChannel, type InterventionDraft } from './live-intervention-row';
+import { LIVE_VIRTUAL_THRESHOLD, LiveVirtualRows } from './live-virtual-rows';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type SyntheticEvent } from 'react';
 import { type RequestState } from '@/api/endpoints/log';
 import { useAbortIntervention, useAbortRunningRequest, useRescueRunningRequest, useInterventionList, useRetryIntervention, type InterventionSnapshot } from '@/api/endpoints/intervention';
 import { useChannelList } from '@/api/endpoints/channel';
 // 与 model-audit/Queue.tsx 同一写法：相对路径直达共享辅助，测试可原样加载真模块。
 import { getApiErrorMessage } from '../../../api/error-message';
 import { useTranslations } from 'next-intl';
-import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { SearchableSelect, type SearchableSelectOption } from '@/components/ui/searchable-select';
 import { cn } from '@/lib/utils';
 import { toast } from '@/components/common/Toast';
-import { ChevronDown, ChevronRight, Loader2, RotateCw, WifiOff, X } from 'lucide-react';
+import { ChevronDown, Loader2, WifiOff } from 'lucide-react';
 import { LIVE_ACTIVITY_COLLAPSED_STORAGE_KEY } from '@/lib/log-auto-refresh';
 
 /** 读面板折叠状态的本地记忆：没有 window（SSR）/ 隐私模式都不抛错，默认展开。 */
@@ -40,21 +46,26 @@ function writeCollapsedStored(collapsed: boolean): void {
     }
 }
 
-type InterventionDraft = {
-    channelID: string;
-    keyID: string;
-    modelName: string;
-};
+// 服务端没有布局：用同形 hook 避掉 useLayoutEffect 的 SSR 告警；客户端仍是「量完再画」的时机，
+// 虚拟行不会先落到错误位置再跳一下。
+const useIsomorphicLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect;
+
+const EMPTY_DRAFT: InterventionDraft = { channelID: '', keyID: '', modelName: '' };
 
 export interface LiveActivityPanelProps {
     isAdmin: boolean;
     enabled: boolean;
     requestStates: RequestState[];
     requestStateConnected: boolean;
-    historyLogIDs: Set<number>;
+    historyLogIDs: ReadonlySet<number>;
     // fullPage=true：日志页「实时」标签的整页形态（fix-ui1127a）——不可折叠、
-    // 不限高度、在途行做虚拟化（@tanstack/react-virtual），用户量大时也能用。
+    // 不限高度、在途行做虚拟化，滚动视口由宿主（LiveTab）提供。
     fullPage?: boolean;
+    // 整页形态的唯一滚动视口（LiveTab 的原生纵滚容器）。传进来后本组件不再自己滚；
+    // 为空（首帧 ref 未就绪）时保持自然流，不挂虚拟列表。
+    scrollElement?: HTMLElement | null;
+    // 整页形态「救援与在途都空」时的兜底空态（可国际化）。嵌入形态仍然返回 null。
+    emptyFallback?: ReactNode;
 }
 
 export function LiveActivityPanel({
@@ -64,8 +75,13 @@ export function LiveActivityPanel({
     requestStateConnected,
     historyLogIDs,
     fullPage = false,
+    scrollElement = null,
+    emptyFallback = null,
 }: LiveActivityPanelProps) {
     const t = useTranslations('log.live');
+    // 「用户名 · Key 名」的文案复用日志页已有的 log.list.chips.user / key（三语都有），
+    // 不在这里新造键：面板只负责把真实名字（或 #ID 回退）交给行渲染。
+    const tLog = useTranslations('log');
     const { data: interventions = [], isSuccess } = useInterventionList({ enabled: isAdmin && enabled });
     const { data: channelRows = [] } = useChannelList({ enabled: isAdmin && enabled && interventions.length > 0 });
     const retryIntervention = useRetryIntervention();
@@ -95,9 +111,44 @@ export function LiveActivityPanel({
             return Object.fromEntries(Object.entries(previous).filter(([id]) => activeIDs.has(id)));
         });
     }, [enabled, interventions, isSuccess]);
+    // 嵌入形态自己的滚动视口（max-h 高限那一个）。
     const scrollParentRef = useRef<HTMLDivElement | null>(null);
+    // 整页形态里在途行的起点：它上面的一切（状态条 / chips / 筛选格 / 救援行）多高，虚拟偏移就是多少。
+    const runningListRef = useRef<HTMLDivElement | null>(null);
+    const [scrollMargin, setScrollMargin] = useState(0);
 
-    const enabledChannels = useMemo(
+    useIsomorphicLayoutEffect(() => {
+        if (!fullPage || !scrollElement) return;
+        const measure = () => {
+            const host = runningListRef.current;
+            if (!host) return;
+            // offsetTop 相对视口（滚动容器是 relative 的 offsetParent），与滚动位置无关。
+            const next = Math.max(0, Math.round(host.offsetTop || 0));
+            setScrollMargin((previous) => (previous === next ? previous : next));
+        };
+        measure();
+        if (typeof ResizeObserver === 'undefined') return;
+        const resize = new ResizeObserver(measure);
+        // 视口每个直属块（状态条 / chips / 桌面筛选 / 面板）尺寸一变就重量：换行、筛选出现、
+        // 救援行增删、iOS 工具栏让位都会走到这里。
+        const watchBlocks = () => {
+            resize.disconnect();
+            resize.observe(scrollElement);
+            for (const block of Array.from(scrollElement.children)) resize.observe(block);
+        };
+        watchBlocks();
+        // 直属块本身会新增/移除（chips 与筛选格是有条件渲染的）：childList 一变就重新挂观察。
+        const mutation = typeof MutationObserver === 'undefined'
+            ? null
+            : new MutationObserver(() => { watchBlocks(); measure(); });
+        mutation?.observe(scrollElement, { childList: true });
+        return () => {
+            resize.disconnect();
+            mutation?.disconnect();
+        };
+    }, [fullPage, scrollElement]);
+
+    const enabledChannels = useMemo<InterventionChannel[]>(
         () => channelRows.map((row) => row.raw).filter((channel) => channel.enabled),
         [channelRows]
     );
@@ -119,19 +170,9 @@ export function LiveActivityPanel({
         );
     }, [activeInterventionIDs, enabled, requestStates]);
 
-    // 整页形态下的在途行虚拟化：行高不固定（details 可展开），用 measureElement 实测。
-    const rowVirtualizer = useVirtualizer({
-        count: fullPage ? runningStates.length : 0,
-        getScrollElement: () => scrollParentRef.current,
-        estimateSize: () => 56,
-        overscan: 6,
-    });
-
-    if (!enabled) return null;
-    if (runningStates.length === 0 && activeInterventions.length === 0) return null;
     const updateDraft = (id: string, patch: Partial<InterventionDraft>) => {
         setDrafts((previousDrafts) => {
-            const currentDraft = previousDrafts[id] ?? { channelID: '', keyID: '', modelName: '' };
+            const currentDraft = previousDrafts[id] ?? EMPTY_DRAFT;
             return { ...previousDrafts, [id]: { ...currentDraft, ...patch } };
         });
     };
@@ -151,7 +192,7 @@ export function LiveActivityPanel({
                     key_id: Number.isFinite(keyID) && keyID > 0 ? keyID : undefined,
                     model_name: draft?.modelName.trim() || undefined,
                 },
-    },
+            },
             {
                 onSuccess: () => toast.success('已指定渠道立即重试'),
                 onError: (error) => toast.error('人工指定重试失败', { description: getApiErrorMessage(error) }),
@@ -200,26 +241,43 @@ export function LiveActivityPanel({
         }
     };
 
-    // renderStateRow 是单条在途请求行的渲染体：整页形态的虚拟化行与普通分支共用，
-    // 行为与抽取前完全一致。
-    const renderStateRow = (state: RequestState) => renderLiveStateRow(state, { abortingIDs, rescuingIDs, isAdmin, t, abortRunning, rescueRunning });
+    // renderStateRow / renderInterventionRow 是单条行的渲染体：两种形态共用同一份字段与操作代码。
+    const renderStateRow = (state: RequestState, onToggle?: (event: SyntheticEvent<HTMLDetailsElement>) => void) => renderLiveStateRow(state, { abortingIDs, rescuingIDs, isAdmin, t, tLog, onToggle, abortRunning, rescueRunning });
+    const renderInterventionRow = (intervention: InterventionSnapshot) => renderLiveInterventionRow(intervention, {
+        draft: drafts[intervention.id] ?? EMPTY_DRAFT,
+        channels: enabledChannels,
+        stopping: abortIntervention.isPending && abortIntervention.variables === intervention.id,
+        retrying: retryIntervention.isPending && retryIntervention.variables?.id === intervention.id,
+        t,
+        onDraftChange: (patch) => updateDraft(intervention.id, patch),
+        onRetry: () => retryHeldRequest(intervention),
+        onAbort: () => abortHeldRequest(intervention),
+    });
+
     const totalCount = runningStates.length + activeInterventions.length;
     const rescueCount = activeInterventions.length;
     const retryingCount = runningStates.filter((state) => Boolean(state.intervention_id) || state.round > 1).length;
+    const empty = runningStates.length === 0 && activeInterventions.length === 0;
+    if (!enabled) return null;
+    // 嵌入形态维持原契约：没有在途也没有救援时整块不渲染（!fullPage 返回 null）。
+    if (empty && !fullPage) return null;
+    // 整页形态：小样本与首帧（视口 ref 未就绪）走自然流，超过阈值才挂虚拟列表。
+    const virtualRows = fullPage && runningStates.length > LIVE_VIRTUAL_THRESHOLD && Boolean(scrollElement);
 
     return (
         <section
             aria-label={t('activeActivity')}
             className={cn(
-                // 整页形态（fullPage）是被动的「剩余高度」flex 项，内部滚动视口才拿得到父级分配的
-                // 确定高度；嵌入形态（!fullPage）仍按内容自然撑开，保持可折叠面板的原有排版。
-                'live-activity-panel flex min-h-0 flex-col rounded-2xl border border-border/60 bg-card/80',
-                fullPage ? 'min-w-0 max-w-full flex-1 flex-col' : 'flex-none',
+                // 整页形态是被动的内容块：高度由 LiveTab 的滚动内容决定（它才是滚动主人），
+                // 所以这里只保留宽度约束；嵌入形态仍按内容自然撑开，保持可折叠面板的原有排版。
+                // 底色用不透明的主题卡片色 + 实体边框：面板不再半透明，后面滚过的行不会透上来。
+                'live-activity-panel flex min-h-0 flex-col rounded-2xl border border-border bg-card',
+                fullPage ? 'min-w-0 max-w-full' : 'flex-none',
                 // 横向内边距与实时标签的筛选卡对齐（p-3 / sm:px-4），390px 下两边不差一截。
                 collapsed ? 'px-3 py-1' : 'gap-2 p-3 sm:px-4'
             )}
         >
-            {/* fix-ui1127a-r1 第 1 条：整页形态没有可折叠表头——计数已在筛选排显示，折叠无意义。 */}
+            {/* fix-ui1127a-r1 第 1 条：整页形态没有可折叠表头——计数已在状态条显示，折叠无意义。 */}
             {!fullPage && (
             <div className={cn('flex items-center justify-between gap-2', !collapsed && 'border-b border-border pb-2')}>
                 <button
@@ -251,193 +309,30 @@ export function LiveActivityPanel({
                 )}
             </div>
             )}
-            {fullPage && !requestStateConnected && (
-                    <span className="flex shrink-0 items-center gap-1 text-xs text-amber-600 dark:text-amber-400">
-                    <WifiOff className="size-3" />
-                    {t('reconnecting')}
-                </span>
-            )}
-
-            <style jsx>{`
-                .live-activity-panel details > summary {
-                    user-select: none;
-                    -webkit-tap-highlight-color: transparent;
-                }
-                .live-activity-panel details[open] > summary {
-                    background-color: color-mix(in srgb, var(--muted) 50%, transparent);
-                }
-                .live-activity-panel details > .details-content {
-                    animation: slideDown 250ms cubic-bezier(0.4, 0, 0.2, 1);
-                }
-                @keyframes slideDown {
-                    from {
-                        opacity: 0;
-                        transform: translateY(-8px);
-                        max-height: 0;
-                    }
-                    to {
-                        opacity: 1;
-                        transform: translateY(0);
-                        max-height: 500px;
-                    }
-                }
-                @media (max-width: 640px) {
-                .live-activity-panel details > .details-content {
-                        font-size: 0.8125rem;
-                    }
-                }
-                @media (prefers-reduced-motion: reduce) {
-                .live-activity-panel details > .details-content {
-                        animation: none;
-                    }
-                    .live-activity-panel details > summary,
-                    .live-activity-panel details > summary :global(svg) {
-                        transition: none;
-                    }
-                    .live-activity-panel details > summary:active {
-                        transform: none;
-                        scale: none;
-                    }
-                }
-            `}</style>
-            {!collapsed && (
-            // 整页形态的唯一滚动视口：高度来自父级 flex 列分配的 flex-1 + min-h-0（写 h-full 会在
-            // 内容撑高的父级里解析成 auto，滚动区跟着内容一起长，最后只剩外层 overflow-hidden 的裁切）。
-            // touch-pan-y / overscroll-y-contain 做手势与滚动链隔离，-webkit-overflow-scrolling 保留 iOS 惯性。
-            <div ref={scrollParentRef} className={fullPage ? "min-h-0 min-w-0 flex-1 space-y-2 overflow-y-auto overscroll-y-contain touch-pan-y divide-y divide-border/60 pb-[calc(var(--mobile-nav-height)+env(safe-area-inset-bottom)+1.25rem)] md:pb-4 [-webkit-overflow-scrolling:touch]" : "max-h-60 space-y-2 overflow-y-auto overscroll-contain divide-y divide-border/60 sm:max-h-48"}>
-                {/* 救援中请求 (仅管理员可见) */}
-                {activeInterventions.map((intervention) => {
-                    const draft = drafts[intervention.id] ?? { channelID: '', keyID: '', modelName: '' };
-                    const selectedChannel = enabledChannels.find((channel) => channel.id === Number(draft.channelID));
-                    const enabledKeys = selectedChannel?.keys?.filter((key) => key.enabled) ?? [];
-                    const channelSelectOptions: SearchableSelectOption[] = [
-                        { value: '', label: t('channel') },
-                        ...enabledChannels.map((channel) => ({ value: String(channel.id), label: channel.name })),
-                    ];
-                    const keySelectOptions: SearchableSelectOption[] = [
-                        { value: '', label: t('key') },
-                        ...enabledKeys.map((key) => ({ value: String(key.id), label: key.remark || `Key #${key.id}` })),
-                    ];
-                    const stopping = abortIntervention.isPending && abortIntervention.variables === intervention.id;
-
-                    return (
-                        <div key={intervention.id} className="flex items-start gap-2 pt-2 first:pt-0">
-                            <details className="group min-w-0 flex-1">
-                                <summary className="grid min-h-10 min-w-0 cursor-pointer list-none grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 rounded-md px-2 py-2 transition-[background-color,box-shadow,transform] duration-200 hover:bg-muted/70 hover:shadow-sm active:scale-[0.99] outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-8 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:gap-x-3 sm:px-2 sm:py-1">
-                                    <span className="flex min-w-0 items-center gap-2">
-                                        <ChevronRight className="size-3.5 shrink-0 text-muted-foreground transition-transform duration-200 ease-out group-open:rotate-90 group-hover:text-foreground" />
-                                            <Badge variant="outline" className="shrink-0 border-amber-500/40 bg-amber-500/10 text-[10px] text-amber-700 dark:text-amber-300">
-                                            {t('rescue')}
-                                        </Badge>
-                                        <span className="truncate font-mono text-xs" title={intervention.request_model}>
-                                            {intervention.request_model || 'unknown'}
-                                        </span>
-                                    </span>
-                                    <span className="text-xs text-amber-600 dark:text-amber-300">
-                                        {t('retryRound', { count: intervention.rescue_round ?? 1 })}
-                                    </span>
-                                    <span className="col-span-2 text-xs tabular-nums text-muted-foreground sm:col-span-1 sm:text-right">
-                                        {intervention.waiting_for}
-                                    </span>
-                                </summary>
-                                <div className="details-content space-y-2 px-3 pb-2 pt-1 text-xs sm:px-2">
-                                    <p className="text-muted-foreground">{intervention.endpoint} · {intervention.id}{intervention.status ? ` · ${intervention.status}` : ''}</p>
-                                    {intervention.next_retry_at && (
-                                        <p className="tabular-nums text-muted-foreground">下次重试 {new Date(intervention.next_retry_at).toLocaleTimeString()}</p>
-                                    )}
-                                    {intervention.last_error && (
-                                        <p className="break-words text-destructive">{intervention.last_error}</p>
-                                    )}
-                                    {intervention.attempts?.length > 0 && (
-                                        <div className="divide-y divide-border/60 rounded border border-border/60 bg-muted/20 px-2 py-1">
-                                            {intervention.attempts.slice(-3).map((attempt, index) => (
-                                                <div key={`${attempt.channel_id}-${index}`} className="flex min-w-0 flex-wrap justify-between gap-2 py-1">
-                                                    <span className="min-w-0 truncate">
-                                                        {attempt.channel_name || `ch#${attempt.channel_id}`} · {attempt.status}
-                                                    </span>
-                                                    <span className="tabular-nums text-muted-foreground">{attempt.duration}ms</span>
-                                                </div>
-                                            ))}
-                                        </div>
-                                    )}
-                                    <details className="space-y-2">
-                                        <summary className="cursor-pointer font-medium text-muted-foreground hover:text-foreground">
-                                            {t('override')}
-                                        </summary>
-                                        <div className="grid grid-cols-1 gap-2 pt-1 sm:grid-cols-2">
-                                            <SearchableSelect
-                                                ariaLabel={t('channel')}
-                                                value={draft.channelID}
-                                                onValueChange={(value) => updateDraft(intervention.id, { channelID: value, keyID: '' })}
-                                                options={channelSelectOptions}
-                                                placeholder={t('channel')}
-                                                className="h-8 max-sm:min-h-11 min-w-0"
-                                            />
-                                            <SearchableSelect
-                                                ariaLabel={t('key')}
-                                                value={draft.keyID}
-                                                onValueChange={(value) => updateDraft(intervention.id, { keyID: value })}
-                                                options={keySelectOptions}
-                                                placeholder={t('key')}
-                                                disabled={!selectedChannel}
-                                                className="h-8 max-sm:min-h-11 min-w-0"
-                                            />
-                                            <input
-                                                aria-label={t('model')}
-                                                value={draft.modelName}
-                                                onChange={(event) => updateDraft(intervention.id, { modelName: event.target.value })}
-                                                placeholder={intervention.request_model}
-                                                className="h-8 min-w-0 rounded-md border border-input bg-background px-2 text-xs"
-                                            />
-                                            <Button
-                                                size="sm"
-                                                variant="outline"
-                                                className="h-8"
-                                                onClick={() => retryHeldRequest(intervention)}
-                                                disabled={retryIntervention.isPending && retryIntervention.variables?.id === intervention.id}
-                                            >
-                                                <RotateCw className="size-3.5" />
-                                                {t('retry')}
-                                            </Button>
-                                        </div>
-                                    </details>
-                                </div>
-                            </details>
-                            <Button
-                                variant="ghost"
-                                size="icon"
-                                    className="size-10 shrink-0 text-destructive transition-all duration-200 hover:scale-105 hover:text-destructive sm:size-8"
-                                disabled={stopping}
-                                onClick={(event) => { event.stopPropagation(); abortHeldRequest(intervention); }}
-                                title={t('stop')}
-                                aria-label={t('stop')}
-                                aria-busy={stopping}
-                            >
-                                    {stopping ? <Loader2 className="size-4 animate-spin sm:size-3.5" /> : <X className="size-4 transition-transform duration-200 hover:scale-110 sm:size-3.5" />}
-                            </Button>
-                        </div>
-                    );
-                })}
-                {/* 正在运行中的请求（整页形态虚拟化：只渲染可视行，占位高度撑出滚动区间） */}
-                {fullPage ? (
-                    <div style={{ height: rowVirtualizer.getTotalSize(), position: 'relative' }}>
-                        {rowVirtualizer.getVirtualItems().map((virtualRow) => {
-                            const state = runningStates[virtualRow.index];
-                            if (!state) return null;
-                            return (
-                                <div
-                                    key={state.id}
-                                    ref={rowVirtualizer.measureElement}
-                                    data-index={virtualRow.index}
-                                    style={{ position: 'absolute', top: 0, left: 0, width: '100%', transform: `translateY(${virtualRow.start}px)` }}
-                                >
-                                    {renderStateRow(state)}
-                                </div>
-                            );
-                        })}
+            {fullPage && (empty ? emptyFallback : (
+                // 整页形态：救援行与在途行都在这层自然流里，滚动由宿主的唯一视口负责。
+                // 间距只在这里给一次（行本身是卡片，不再用分割线）：自然流与虚拟行同一套节奏。
+                <div className="min-w-0 max-w-full space-y-2">
+                    {activeInterventions.map((intervention) => renderInterventionRow(intervention))}
+                    <div ref={runningListRef} className={virtualRows ? 'relative min-w-0 max-w-full' : 'min-w-0 max-w-full space-y-2'}>
+                        {virtualRows ? (
+                            <LiveVirtualRows
+                                states={runningStates}
+                                scrollElement={scrollElement}
+                                scrollMargin={scrollMargin}
+                                renderRow={renderStateRow}
+                            />
+                        ) : runningStates.map((state) => renderStateRow(state))}
                     </div>
-                ) : runningStates.map((state) => renderStateRow(state))}
-            </div>
+                </div>
+            ))}
+            {/* 嵌入形态：收起时不渲染列表（只留表头那行计数）——这里必须带上 !collapsed 门控。 */}
+            {!fullPage && !collapsed && (
+                // 嵌入形态的唯一滚动视口：max-h 封顶 + 自身滚动。
+                <div ref={scrollParentRef} className="max-h-60 space-y-2 overflow-y-auto overscroll-contain sm:max-h-48">
+                    {activeInterventions.map((intervention) => renderInterventionRow(intervention))}
+                    {runningStates.map((state) => renderStateRow(state))}
+                </div>
             )}
         </section>
     );

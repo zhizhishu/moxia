@@ -41,7 +41,9 @@ export function CreativeCard({
     const ok = item.status === 'done' && item.content !== '';
     const active = item.status === 'pending' || item.status === 'running';
     return (
-        <article className="flex min-w-0 flex-col overflow-hidden rounded-3xl border border-border bg-card">
+        // 手机：本卡内的图标按钮统一 44×44 命中区（外观不变），桌面仍是小图标；
+        // 规则只挂在本卡容器上，不影响其它路由。
+        <article className="flex min-w-0 flex-col overflow-hidden rounded-3xl border border-border bg-card max-sm:[&_button]:min-h-11 max-sm:[&_button]:min-w-11">
             <div className="relative aspect-[4/3] w-full bg-muted/30">
                 {ok ? (
                     <>
@@ -58,7 +60,7 @@ export function CreativeCard({
                     <div className="flex h-full flex-col items-center justify-center gap-1 px-4 text-center text-sm text-muted-foreground">
                         {active && <Loader2 className="mb-1 size-5 animate-spin text-primary" />}
                         {/* 排队中那张卡的三种文案全出自 creativeFailureText → creativeQueueText（位置只认后端给的 queue_position），这里不自己编号。 */}
-                        <p>{creativeFailureText(item)}</p>
+                        <p className="min-w-0 break-words">{creativeFailureText(item)}</p>
                         {!active && item.raw && (
                             <button type="button" onClick={onSource} className="text-xs font-medium text-primary hover:underline">
                                 看原文 ›
@@ -71,9 +73,9 @@ export function CreativeCard({
                 <p className="min-w-0 text-sm font-semibold [overflow-wrap:anywhere]">
                     {item.channel_name} · {item.model}
                 </p>
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
                     <span className="tabular-nums">{creativeMeta(item) || (active ? '' : '—')}</span>
-                    <span className="ml-auto flex items-center gap-1">
+                    <span className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1">
                         {ok && (
                             <>
                                 <button type="button" onClick={onZoom} title="放大看" className="rounded-lg p-1 hover:bg-muted">
@@ -122,11 +124,11 @@ export function CreativeCard({
                 </div>
                 {confirming && (
                     <div role="alertdialog" className="mt-1 flex flex-wrap items-center gap-2 rounded-xl bg-destructive/10 px-2 py-1.5 text-xs text-destructive">
-                        <span className="min-w-0 flex-1">{item.pinned ? '这张已收藏，确定删掉？' : '删掉这张？'}</span>
-                        <Button size="sm" variant="destructive" className="h-6 rounded-lg px-2 text-[11px]" onClick={() => { setConfirming(false); onDelete(); }}>
+                        <span className="min-w-0 flex-1 break-words">{item.pinned ? '这张已收藏，确定删掉？' : '删掉这张？'}</span>
+                        <Button size="sm" variant="destructive" className="h-6 rounded-lg px-2 text-[11px] max-sm:min-h-11" onClick={() => { setConfirming(false); onDelete(); }}>
                             删除
                         </Button>
-                        <Button size="sm" variant="ghost" className="h-6 rounded-lg px-2 text-[11px]" onClick={() => setConfirming(false)}>
+                        <Button size="sm" variant="ghost" className="h-6 rounded-lg px-2 text-[11px] max-sm:min-h-11" onClick={() => setConfirming(false)}>
                             算了
                         </Button>
                     </div>

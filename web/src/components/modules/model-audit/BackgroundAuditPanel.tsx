@@ -86,7 +86,9 @@ export function BackgroundAuditPanel() {
     };
 
     return (
-        <div data-bg-audit className="overflow-hidden rounded-2xl border border-border bg-card">
+        // 手机：本卡内的按钮（轮数 1~4 这类紧凑控件）统一 44px 命中区，外观不变；
+        // 规则挂在本地容器上，桌面与其它路由都不受影响。
+        <div data-bg-audit className="overflow-hidden rounded-2xl border border-border bg-card max-sm:[&_button]:min-h-11">
             <div className="px-4 pt-3 pb-4">
                 <p className="text-[11px] font-medium tracking-[0.16em] text-muted-foreground">后台检测</p>
 
@@ -97,7 +99,7 @@ export function BackgroundAuditPanel() {
                 {/* 少量 token 抽检：真的花钱 */}
                 <div className="mt-3 flex items-start justify-between gap-3 border-t border-border/60 pt-3">
                     <div className="min-w-0">
-                        <p className="flex items-center gap-1.5 text-sm font-medium text-foreground">
+                        <p className="flex min-w-0 flex-wrap items-center gap-1.5 text-sm font-medium text-foreground">
                             少量 token 抽检
                             <span className="rounded-full bg-amber-500/15 px-1.5 py-px text-[10px] font-medium text-amber-800 dark:text-amber-300">
                                 花钱
@@ -136,7 +138,7 @@ export function BackgroundAuditPanel() {
                                         data-compact="true"
                                         onClick={() => chooseRounds(option)}
                                         className={cn(
-                                            'rounded-md px-2 py-0.5 text-xs font-medium tabular-nums transition-colors disabled:opacity-60',
+                                            'rounded-md px-2 py-0.5 text-xs font-medium tabular-nums transition-colors disabled:opacity-60 max-sm:min-h-11 max-sm:min-w-11',
                                             rounds === option
                                                 ? 'bg-primary text-primary-foreground'
                                                 : 'text-muted-foreground hover:text-foreground',
@@ -159,11 +161,11 @@ export function BackgroundAuditPanel() {
                                 onChange={(event) => setLimitDraft(event.target.value)}
                                 onBlur={saveLimit}
                                 aria-label="全站每天上限"
-                                className="h-8 w-28 shrink-0 rounded-lg text-xs"
+                                className="h-11 w-28 shrink-0 rounded-lg text-base md:h-8 md:text-xs"
                             />
                         </label>
 
-                        <p className="text-xs tabular-nums text-muted-foreground">
+                        <p className="break-words text-xs tabular-nums text-muted-foreground">
                             今日已用 {used} / {limit}
                         </p>
 

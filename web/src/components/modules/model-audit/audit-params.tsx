@@ -19,13 +19,13 @@ import type { useAuditPageActions } from './use-audit-page-actions';
 export type AuditPageContext = ViewState & ReturnType<typeof useAuditPageActions>;
 import { FingerprintPromptToggle } from './PageSideCards';
 export function renderAuditParams(state: AuditPageContext) {
-    const { enqueueAudit, budget, channelFilter, setChannelFilter, channels, enabledChannels, visibleChannels, setTab, setModelNames, preset, selected, hlwyChecked, setHlwyChecked, hlwyBaselineId, setHlwyBaselineId, hlwySamples, setHlwySamples, hlwyPanelOpen, setHlwyPanelOpen, background, setBackground, submitting, channel, models, targetModels, quickReq, fullReq, quickCount, fullCount, rowReq, hlwyOn, catalogEntries, autoBaseline, effectiveBaselineId, hlwyPlanQuery, hlwyPlan, hlwyPlanError, hlwySelectedEntry, customReq, totalReq, startDisabled, startReason, chooseChannel, choosePreset, toggleProbes, submitAll } = state;
+    const { enqueueAudit, budget, channelFilter, setChannelFilter, channels, enabledChannels, visibleChannels, setTab, setModelNamesExplicit, preset, selected, hlwyChecked, setHlwyChecked, hlwyBaselineId, setHlwyBaselineId, hlwySamples, setHlwySamples, hlwyPanelOpen, setHlwyPanelOpen, background, setBackground, submitting, channel, models, targetModels, quickReq, fullReq, quickCount, fullCount, rowReq, hlwyOn, catalogEntries, autoBaseline, effectiveBaselineId, hlwyPlanQuery, hlwyPlan, hlwyPlanError, hlwySelectedEntry, customReq, totalReq, startDisabled, startReason, chooseChannel, choosePreset, toggleProbes, submitAll } = state;
     /** 自定义里的一行勾选。ids 是这一行代表的检查（「自报身份/系统提示/怪词」是三项合一）。 */
     const renderCheckRow = (key: string, label: string, ids: readonly AuditProbeId[], options: { disabled?: boolean; reqText?: string; title?: string } = {}) => {
         const disabled = options.disabled === true;
         const checked = !disabled && ids.every((id) => selected.includes(id));
         return (
-            <label key={key} title={options.title} className={cn('flex items-center gap-2 rounded-xl px-1 py-1.5 text-sm', disabled && 'opacity-40')}>
+            <label key={key} title={options.title} className={cn('flex min-h-11 min-w-0 items-center gap-2 rounded-xl px-1 py-1.5 text-sm md:min-h-8', disabled && 'opacity-40')}>
                 <input
                     type="checkbox"
                     checked={checked}
@@ -33,12 +33,12 @@ export function renderAuditParams(state: AuditPageContext) {
                     onChange={(event) => toggleProbes(ids, event.target.checked)}
                 />
                 <span className="min-w-0 flex-1 truncate">{label}</span>
-                <span className="text-[11px] tabular-nums text-muted-foreground">{options.reqText ?? (disabled ? '—' : rowReq(ids))}</span>
+                <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">{options.reqText ?? (disabled ? '—' : rowReq(ids))}</span>
             </label>
         );
     };
     const groupTitle = (index: string, title: string, tag: string) => (
-        <p className="flex items-center gap-1.5 px-1 pt-1 text-xs font-semibold">
+        <p className="flex min-w-0 flex-wrap items-center gap-1.5 px-1 pt-1 text-xs font-semibold">
             {index} {title}
             <span className="rounded-full bg-sky-500/10 px-1.5 py-px text-[10px] font-medium text-sky-700 dark:text-sky-300">{tag}</span>
         </p>
@@ -49,17 +49,19 @@ export function renderAuditParams(state: AuditPageContext) {
             onClick={() => choosePreset(id)}
             aria-pressed={preset === id}
             className={cn(
-                'rounded-2xl border px-3 py-3 text-left transition-colors',
-                preset === id ? 'border-2 border-primary bg-primary/5 -m-px' : 'border-border',
+                // 固定一像素边框 + ring 表达选中：不再借负外边距补回 2px 边框，
+                // 那会让选中卡比邻居宽 2px、在窄屏上顶出卡片。
+                'w-full min-w-0 max-w-full rounded-2xl border px-3 py-3 text-left transition-colors',
+                preset === id ? 'border-primary bg-primary/5 ring-1 ring-primary' : 'border-border',
             )}
         >
-                <div className="flex items-center gap-2">
+                <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                 <span className={cn('flex size-4 shrink-0 items-center justify-center rounded-full', preset === id ? 'bg-primary' : 'border-2 border-border')}>
                     {preset === id && <span className="size-1.5 rounded-full bg-white" />}
                 </span>
-                <span className="text-sm font-semibold">{title}</span>
-                {badge && <span className="rounded-full bg-primary/15 px-1.5 py-px text-[10px] font-medium text-primary">{badge}</span>}
-                <span className="ml-auto text-right text-xs text-muted-foreground">{meta}</span>
+                <span className="min-w-0 text-sm font-semibold">{title}</span>
+                {badge && <span className="shrink-0 rounded-full bg-primary/15 px-1.5 py-px text-[10px] font-medium text-primary">{badge}</span>}
+                <span className="ml-auto min-w-0 text-right text-xs text-muted-foreground [overflow-wrap:anywhere]">{meta}</span>
             </div>
             <p className="mt-1.5 pl-6 text-xs leading-5 text-muted-foreground">{desc}</p>
         </button>
@@ -67,9 +69,9 @@ export function renderAuditParams(state: AuditPageContext) {
     const modelsSuffix = targetModels.length > 1 ? `（${targetModels.length} 个模型合计）` : '';
 
     const renderParams = () => (
-        <aside className="flex min-h-0 w-full flex-col gap-4 rounded-3xl border border-border bg-card p-4 sm:p-5">
+        <aside className="flex min-h-0 w-full min-w-0 max-w-full flex-col gap-3 overflow-x-clip rounded-3xl border border-border bg-card p-4 sm:p-5 md:gap-4">
             <section>
-                {/* 始终单列：4/8/12 栅格下两个子 field 各占满行（不用 sm 两列：md 起 aside 只有 440px，两列会挤）。 */}
+                {/* 始终单列：4/8/12 栅格下两个子 field 各占满行（不用 sm 两列：md 起 aside 只有几列，两列会挤）。 */}
                 <div className="grid grid-cols-4 gap-3 md:grid-cols-8 lg:grid-cols-12">
                     <div className="col-span-4 min-w-0 md:col-span-8 lg:col-span-12">
                         <label className="mb-1 block text-xs text-muted-foreground">渠道</label>
@@ -85,18 +87,23 @@ export function renderAuditParams(state: AuditPageContext) {
                             searchPlaceholder="搜渠道名 / 编号 / 模型…"
                             emptyText="没有匹配的渠道"
                             className="h-10 w-full"
+                            // 触发器窄的时候弹层跟着变窄，搜索框和长渠道名就挤没了：
+                            // 给弹层一个下限，同时永远不超过视口。
+                            contentClassName="w-[min(max(var(--radix-popover-trigger-width),18rem),calc(100vw-1rem))]"
                             disabled={visibleChannels.length === 0}
                         />
                     </div>
                     <div className="col-span-4 min-w-0 md:col-span-8 lg:col-span-12">
-                        <div className="mb-1 flex items-center justify-between gap-2">
-                            <label className="block text-xs text-muted-foreground">模型（可多选）</label>
+                        <div className="mb-1 flex min-w-0 items-center justify-between gap-2">
+                            <label className="min-w-0 block text-xs text-muted-foreground">模型（可多选）</label>
                             {models.length > 1 && (
                                 <button
                                     type="button"
                                     data-compact="true"
-                                    className="text-[11px] text-primary hover:underline"
-                                    onClick={() => setModelNames(targetModels.length === models.length ? [] : [...models])}
+                                    className="inline-flex min-h-11 shrink-0 items-center px-1 text-[11px] text-primary hover:underline md:min-h-6"
+                                    // 「只测第一个」是明确的单选，不是「清空后回退到默认」：
+                                    // 后者会让人以为没选，实际却还是测了第一个模型。
+                                    onClick={() => setModelNamesExplicit(targetModels.length === models.length ? models.slice(0, 1) : [...models])}
                                 >
                                     {targetModels.length === models.length ? '只测第一个' : `全选 ${models.length} 个`}
                                 </button>
@@ -104,7 +111,7 @@ export function renderAuditParams(state: AuditPageContext) {
                         </div>
                         <MultiPicker
                             value={targetModels}
-                            onChange={setModelNames}
+                            onChange={setModelNamesExplicit}
                             options={models.map((item) => ({ value: item, label: item }))}
                             placeholder={models.length === 0 ? '该渠道没有可选模型' : '选择模型'}
                             searchPlaceholder="搜模型名…"
@@ -115,7 +122,7 @@ export function renderAuditParams(state: AuditPageContext) {
                         />
                     </div>
                 </div>
-                <div data-compact="true" className="mt-2 flex items-center gap-1 rounded-xl border border-border bg-muted/40 p-0.5 text-xs">
+                <div data-compact="true" className="mt-2 grid grid-cols-3 gap-0.5 rounded-xl border border-border bg-muted/40 p-0.5 text-xs">
                     {([
                         ['all', `全部 ${channels.length}`],
                         ['enabled', `已启用 ${enabledChannels.length}`],
@@ -127,7 +134,8 @@ export function renderAuditParams(state: AuditPageContext) {
                             data-compact="true"
                             onClick={() => setChannelFilter(key)}
                             className={cn(
-                                'flex-1 rounded-lg px-2 py-1 transition-colors',
+                                // 三段等宽、44 高、不折行：手机上一行放得下，不需要横向滚。
+                                'flex min-h-11 min-w-0 items-center justify-center rounded-lg px-2 whitespace-nowrap transition-colors md:min-h-8',
                                 channelFilter === key ? 'bg-background font-medium text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground',
                             )}
                         >
@@ -152,7 +160,7 @@ export function renderAuditParams(state: AuditPageContext) {
                 </div>
 
                 {preset === 'custom' && (
-                    <div className="mt-3 space-y-2 rounded-2xl border border-border bg-muted/20 px-2 py-2">
+                    <div className="mt-3 min-w-0 space-y-2 overflow-x-clip rounded-2xl border border-border bg-muted/20 px-2 py-2 [overflow-wrap:anywhere]">
                         {groupTitle('①', '指纹', '主动')}
                         <div className="grid gap-0.5">
                             {renderCheckRow('fingerprint', '取数指纹', ['fingerprint'])}
@@ -161,15 +169,16 @@ export function renderAuditParams(state: AuditPageContext) {
                         <div className="border-t border-border/60" />
                         {groupTitle('②', '数字习惯（独立模式）', '独立')}
                         <div className="grid gap-0.5">
-                            <label className="flex items-center gap-2 rounded-xl px-1 py-1.5 text-sm">
+                            <div className="flex min-h-11 min-w-0 items-center gap-2 rounded-xl px-1 py-1.5 text-sm md:min-h-8">
                                 <input
+                                    id="model-audit-hlwy-check"
                                     type="checkbox"
                                     checked={hlwyChecked}
                                     onChange={(event) => setHlwyChecked(event.target.checked)}
                                     aria-label="数字习惯"
                                 />
-                                <span className="min-w-0 flex-1 truncate">数字习惯</span>
-                                <span data-compact="true" className="inline-flex rounded-lg border border-border bg-background p-0.5" role="group" aria-label="数字习惯采样次数">
+                                <label htmlFor="model-audit-hlwy-check" className="flex min-h-11 min-w-0 flex-1 items-center">数字习惯</label>
+                                <span data-compact="true" className="inline-flex shrink-0 rounded-lg border border-border bg-background p-0.5" role="group" aria-label="数字习惯采样次数">
                                     {([100, 200] as const).map((n) => (
                                         <button
                                             key={n}
@@ -177,34 +186,34 @@ export function renderAuditParams(state: AuditPageContext) {
                                             aria-pressed={hlwySamples === n}
                                             data-compact="true"
                                             onClick={(event) => { event.preventDefault(); setHlwySamples(n); }}
-                                            className={cn('rounded-md px-1.5 py-px text-[11px] tabular-nums', hlwySamples === n ? 'bg-primary text-primary-foreground' : 'text-muted-foreground')}
+                                            className={cn('min-h-11 min-w-11 rounded-md px-1.5 text-[11px] tabular-nums md:min-h-6', hlwySamples === n ? 'bg-primary text-primary-foreground' : 'text-muted-foreground')}
                                         >
                                             {n} 次
                                         </button>
                                     ))}
                                 </span>
-                            </label>
+                            </div>
                             {hlwyChecked && (
-                                <div className="ml-6 space-y-2 rounded-xl bg-muted/50 px-3 py-2 text-xs leading-5">
+                                <div className="ml-6 min-w-0 space-y-2 overflow-x-clip break-words rounded-xl bg-muted/50 px-3 py-2 text-xs leading-5">
                                     <p>
                                         对比基准：
                                         {hlwyBaselineId ? (
-                                            <span className="font-medium">{hlwySelectedEntry ? hlwyBaselineOptionLabel(hlwySelectedEntry) : hlwyBaselineId}</span>
+                                            <span className="min-w-0 break-all font-medium">{hlwySelectedEntry ? hlwyBaselineOptionLabel(hlwySelectedEntry) : hlwyBaselineId}</span>
                                         ) : (
                                             <>
                                                 <span className="font-medium">自动</span>
                                                 <span className="text-muted-foreground">（同模型优先自己录的，没有用 hlwy 内置）</span>
-                                                {autoBaseline && <span className="block text-muted-foreground">这次会用：{hlwyBaselineOptionLabel(autoBaseline)}</span>}
+                                                {autoBaseline && <span className="block min-w-0 break-all text-muted-foreground">这次会用：{hlwyBaselineOptionLabel(autoBaseline)}</span>}
                                                 {!autoBaseline && catalogEntries.length > 0 && <span className="block text-amber-700">没有能用的基准，点「换」导入一份</span>}
                                             </>
                                         )}
                                     </p>
                                     <div className="flex flex-wrap gap-3">
-                                        <button type="button" className="font-medium text-primary hover:underline" onClick={() => setHlwyPanelOpen((v) => !v)}>
+                                        <button type="button" className="inline-flex min-h-11 items-center font-medium text-primary hover:underline md:min-h-6" onClick={() => setHlwyPanelOpen((v) => !v)}>
                                             {hlwyPanelOpen ? '收起' : '换 ▾'}
                                         </button>
                                         {hlwyBaselineId && (
-                                            <button type="button" className="text-primary hover:underline" onClick={() => setHlwyBaselineId('')}>
+                                            <button type="button" className="inline-flex min-h-11 items-center text-primary hover:underline md:min-h-6" onClick={() => setHlwyBaselineId('')}>
                                                 改回自动
                                             </button>
                                         )}
@@ -234,11 +243,11 @@ export function renderAuditParams(state: AuditPageContext) {
             </section>
             <section className="border-t border-border pt-4">
                 <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-sm">
-                    <label className="flex items-center gap-2" title="检测本来就在服务器上排队跑，关掉页面也不会停。不勾的话，提交后直接跳到「任务」看着它跑。">
+                    <label className="flex min-h-11 min-w-0 items-center gap-2 md:min-h-0" title="检测本来就在服务器上排队跑，关掉页面也不会停。不勾的话，提交后直接跳到「任务」看着它跑。">
                         <input type="checkbox" checked={background} onChange={(event) => setBackground(event.target.checked)} />
-                        放到后台跑，关掉页面也继续
+                        <span className="min-w-0">放到后台跑，关掉页面也继续</span>
                     </label>
-                    <button type="button" className="text-xs text-muted-foreground hover:text-foreground" onClick={() => setTab('tasks')}>
+                    <button type="button" className="inline-flex min-h-11 shrink-0 items-center text-xs text-muted-foreground hover:text-foreground md:min-h-6" onClick={() => setTab('tasks')}>
                         去「任务」看进度
                     </button>
                 </div>

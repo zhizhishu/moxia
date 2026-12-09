@@ -3,7 +3,7 @@
 // Team-2 regression: plan member channels (API contract, pure helpers, dialog wiring) and the
 // canvas rule that keeps an EMPTY route rule visible. Pure logic + source only: fs/path,
 // node:test and the shared TS loader — no build, no browser, no network. Sections below:
-// (a) preselect + counter, (b) model summary + search, (c) empty rule + channel filter,
+// (a) preselect + counter, (b) model summary + search, (c) bound rows vs pending rules,
 // (d) index/card wiring, (e) API contract, (f) copy, (g) static caps & guards over touched files.
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
@@ -95,38 +95,38 @@ test('search: channel name, #ID and a model outside the three shown names', () =
 });
 
 // ── (c) empty rule + channel filter ─────────────────────────────────────────
-test('empty rule: canvas keeps the Claude model, its band, and no target node', () => {
+test('empty rule: the row survives whole, the main graph only draws bound rows', () => {
     const rows = core.groupedRouteTargets(
         [targetOf({ request_model: 'claude-sonnet-4-5', upstream_model: 'claude-sonnet-4-5' })],
         [{ request_model: 'claude-opus-4-8', mode: 1 }],
     );
+    assert.deepEqual(rows.map((row) => [row.requestModel, row.targets.length]), [['claude-opus-4-8', 0], ['claude-sonnet-4-5', 1]], 'groupedRouteTargets still returns every rule');
     const built = flow.buildRouteFlow(planOf(), rows, new Map([[9, 'Alpha']]), () => {});
-    const request = built.nodes.find((node) => node.type === 'request' && node.data.requestModel === 'claude-opus-4-8');
-    assert.ok(request, 'the empty rule keeps its request node');
-    assert.deepEqual([request.data.empty, request.data.editTarget, request.data.mode], [true, 'claude-opus-4-8', 1]);
+    assert.equal(built.nodes.some((node) => node.data.requestModel === 'claude-opus-4-8'), false, 'the pending rule is collected in the top-bar entry, not drawn here');
+    assert.deepEqual(built.edges.filter((edge) => edge.source === 'plan').map((edge) => edge.target), ['req:claude-sonnet-4-5'], 'no orphan request node is left behind');
     assert.equal(built.nodes.filter((node) => node.type === 'target').length, 1, 'only the filled rule has a target');
-    assert.equal(built.edges.filter((edge) => edge.source === request.id).length, 0, 'no target edge for the empty rule');
     const band = built.nodes.find((node) => node.type === 'familyBand');
-    assert.deepEqual([band.data.label, band.data.modelCount, band.data.targetCount], ['Claude', 2, 1]);
+    assert.deepEqual([band.data.label, band.data.modelCount, band.data.targetCount], ['Claude', 1, 1], 'the band counts only the drawn rule');
     const filled = built.nodes.find((node) => node.type === 'request' && node.data.requestModel === 'claude-sonnet-4-5');
-    assert.notEqual(filled.data.empty, true, 'a rule with targets is not flagged empty');
+    assert.deepEqual([filled.data.editTarget, filled.data.mode, Object.hasOwn(filled.data, 'empty')], ['claude-sonnet-4-5', 3, false], 'a drawn rule keeps editTarget + mode and the unreachable empty flag is gone');
     // Rule metadata survives for the first target added back into an emptied rule.
     assert.equal(rows.find((row) => row.requestModel === 'claude-sonnet-4-5').mode, 3, 'mode comes from the rule head');
     const head = core.routeRuleHead({ request_model: 'claude-opus-4-8', mode: 1, fallback_mode: 'none' });
     assert.deepEqual([head.mode, head.fallback_mode], [1, 'none'], 'the first added target inherits the rule');
 });
 
-test('canvas: a zero-target rule is only dropped when a channel filter is on', () => {
+test('canvas: the split runs on the raw target count before any filter touches a row', () => {
     const canvas = read(CANVAS);
-    const at = canvas.indexOf('const filteredRows = useMemo(');
-    const stop = canvas.indexOf('const filteredMappings = useMemo(', at);
-    assert.ok(at >= 0 && stop > at, 'filteredRows must stay a readable block');
-    const block = canvas.slice(at, stop);
-    const branchAt = block.indexOf('if (channelFilterId !== null) {');
-    const quietAt = block.indexOf('if (!q) {');
-    assert.ok(branchAt >= 0 && quietAt > branchAt, 'the channel filter runs before the text search');
-    assert.match(block.slice(branchAt, quietAt), /targets = targets\.filter\([\s\S]*if \(!targets\.length\) return null;/, 'narrow, then drop');
-    assert.doesNotMatch(block.slice(0, branchAt), /!targets\.length/, 'nothing may drop an empty rule before the filter');
+    const splitAt = canvas.indexOf('splitRouteRows(rows)');
+    const filterAt = canvas.indexOf('filterBoundRows(boundRows');
+    const pendingAt = canvas.indexOf('unboundEntries(unboundRows');
+    assert.ok(splitAt > 0 && filterAt > splitAt && pendingAt > splitAt, 'split first, then filter bound rows / build the pending list');
+    assert.match(canvas, /const \{ boundRows, unboundRows \} = useMemo/, 'the split is the only projection of the incoming rows');
+    const projection = read(`${MOD}/route-canvas-projection.ts`);
+    assert.match(projection, /row\.targets\.length > 0/, 'the split key is the raw target count (a disabled target is still a line)');
+    const pendingBlock = projection.slice(projection.indexOf('export function unboundEntries('), projection.indexOf('export function matchedUnboundCount'));
+    assert.ok(pendingBlock.length > 0, 'unboundEntries must stay a readable pure function');
+    assert.doesNotMatch(pendingBlock, /channelId|channelFilterId/, 'no channel filter may narrow the pending list');
 });
 
 // ── (d) index/card wiring ───────────────────────────────────────────────────

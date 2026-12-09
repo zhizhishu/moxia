@@ -25,8 +25,13 @@ type RequestState struct {
 	// user_id/api_key_id 序列化给前端：日志页「实时」标签要按用户/Key 筛选在途请求
 	// （fix-ui1127a）。非管理员本来只能看到自己的行（SSE 按归属过滤），管理员看全局
 	// 也本就有权知道是谁的——这不是新的暴露面。
-	UserID    int       `json:"user_id,omitempty"`
-	APIKeyID  int       `json:"api_key_id,omitempty"`
+	UserID   int `json:"user_id,omitempty"`
+	APIKeyID int `json:"api_key_id,omitempty"`
+	// user_name/api_key_name 只是**名字**：鉴权中间件把 owner.Username / apiKey.Name 放进
+	// gin 上下文，这里原样带上给「实时」标签显示「用户名 · Key 名」。空名 omitempty 不出字段。
+	// 🔴 原始 API Key、认证头、任何凭据都不进这条链路：本结构没有、也不许新增存凭据的字段。
+	UserName   string `json:"user_name,omitempty"`
+	APIKeyName string `json:"api_key_name,omitempty"`
 
 	// 救援干预关联
 	InterventionID string `json:"intervention_id,omitempty"`
@@ -73,25 +78,40 @@ var (
 	finishedQueue []uint64                                // FIFO 队列，记录已完成请求的 ID
 )
 
+// requestOwnerNames 是实时状态里的展示用名字（用户名 / Key 名）。空串 = 没提供（不下发）。
+// 它只承载名字：原始 API Key、认证头、任何凭据都不进这条链路。
+type requestOwnerNames struct {
+	User   string
+	APIKey string
+}
+
 // newRequestState 分配请求 ID 并登记初始 running 状态，立即广播。
 func newRequestState(model, endpoint string, userID, apiKeyID int) *RequestState {
 	return newRequestStateWithCancel(model, endpoint, userID, apiKeyID, nil)
 }
 
 func newRequestStateWithCancel(model, endpoint string, userID, apiKeyID int, cancel context.CancelFunc) *RequestState {
+	return newRequestStateWithNames(model, endpoint, userID, apiKeyID, requestOwnerNames{}, cancel)
+}
+
+// newRequestStateWithNames 在同一把 stateMu 里写完全部身份（ID + 名字）再发布首次 running：
+// 名字必须在广播之前就位，否则订阅者会先收到一条没有名字的快照，事后才被补上。
+func newRequestStateWithNames(model, endpoint string, userID, apiKeyID int, names requestOwnerNames, cancel context.CancelFunc) *RequestState {
 	stateMu.Lock()
 	defer stateMu.Unlock()
 
 	state := &RequestState{
-		ID:        stateIDSeq.Add(1),
-		Status:    "running",
-		StartedAt: time.Now(),
-		Model:     model,
-		Endpoint:  endpoint,
-		UserID:    userID,
-		APIKeyID:  apiKeyID,
-		cancel:    cancel,
-		Attempts:  make([]AttemptSnapshot, 0, 4),
+		ID:         stateIDSeq.Add(1),
+		Status:     "running",
+		StartedAt:  time.Now(),
+		Model:      model,
+		Endpoint:   endpoint,
+		UserID:     userID,
+		APIKeyID:   apiKeyID,
+		UserName:   names.User,
+		APIKeyName: names.APIKey,
+		cancel:     cancel,
+		Attempts:   make([]AttemptSnapshot, 0, 4),
 	}
 	stateRequests[state.ID] = state
 	publishStateLocked(state)
@@ -391,6 +411,8 @@ func UnsubscribeRequestState(ch <-chan *RequestState) {
 }
 
 // RedactRequestState projects a stable snapshot without exposing routing details to users.
+// UserName/APIKeyName 不在脱敏清单里**且不许加进去**：调用方（SSE 增量 / 快照）已经先按
+// UserID 过滤到「自己的行」，名字只回答「这条请求是谁发的」，本身不含任何路由或凭据信息。
 func RedactRequestState(state *RequestState, isAdmin bool) *RequestState {
 	if state == nil {
 		return nil

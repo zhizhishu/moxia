@@ -2,7 +2,7 @@
 
 import { memo } from 'react';
 import { Handle, Position, type NodeProps, type NodeTypes } from '@xyflow/react';
-import { AlertTriangle, PencilLine, Repeat } from 'lucide-react';
+import { PencilLine, Repeat } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -16,7 +16,8 @@ const PlanFlowCard = memo(function PlanFlowCard({ data }: NodeProps<PlanFlowNode
     return (
         <div className="rounded-2xl border border-primary/25 bg-primary/10 p-3" style={{ width: PLAN_W, height: PLAN_H }}>
             <div className="text-[10px] font-bold uppercase tracking-[0.2em] text-primary">{data.slug}</div>
-            <div className="mt-1 truncate text-sm font-black text-foreground">{data.name}</div>
+            {/* 长方案名不截断成谜语：完整名字留在 title 里，视觉上收一行。 */}
+            <div className="mt-1 truncate text-sm font-black text-foreground" title={data.name}>{data.name}</div>
             <div className="mt-2 text-xs text-muted-foreground">{accessPlanText('routes.planDefaultMultiplier', { multiplier: formatMultiplier(data.multiplier) })}</div>
             <Handle type="source" position={Position.Right} className="!size-2 !border-2 !border-background !bg-primary" />
         </div>
@@ -29,9 +30,9 @@ const RequestFlowCard = memo(function RequestFlowCard({ data }: NodeProps<Reques
         : null;
     const modeLabel = modeKey ? accessPlanText(modeKey) : null;
     const modeHint = modeKey ? accessPlanText(`${modeKey}Hint`) : undefined;
-    const emptyHint = accessPlanText('routes.emptyRuleHint');
     return (
-        <div className={cn('rounded-2xl border px-3 py-2', data.empty ? 'border-dashed border-amber-500/50 bg-muted/30' : 'border-amber-500/25 bg-amber-500/10')} style={{ width: REQ_W, height: REQ_H }}>
+        // 请求卡：中性底 + 语义边框，琥珀色只留在标题小圆点 / 模式小标签 / 编辑按钮上做点缀。
+        <div className="rounded-2xl border border-border/70 bg-card/90 px-3 py-2 shadow-sm" style={{ width: REQ_W, height: REQ_H }}>
             <Handle type="target" position={Position.Left} className="!size-2 !border-2 !border-background !bg-amber-500" />
             <div className="flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.16em] text-amber-600 dark:text-amber-300">
@@ -55,16 +56,10 @@ const RequestFlowCard = memo(function RequestFlowCard({ data }: NodeProps<Reques
                     onClick={() => data.onEditRequest(data.editTarget)}
                     onPointerDown={(event) => event.stopPropagation()}
                 >
-                    <PencilLine className="size-3" />{accessPlanText(data.empty ? 'routes.addOrEditChannel' : 'routes.quickEdit')}
+                    <PencilLine className="size-3" />{accessPlanText('routes.quickEdit')}
                 </Button>
             </div>
-            <div className={cn('mt-1.5 break-all font-mono text-[13px] font-black leading-snug text-foreground', data.empty ? 'line-clamp-1' : 'line-clamp-2')}>{data.requestModel}</div>
-            {/* 空规则（这条请求模型还没绑定任何渠道）：必须看得见，不能从画布上消失。 */}
-            {data.empty ? (
-                <div title={emptyHint} className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-medium text-amber-700 dark:text-amber-300">
-                    <AlertTriangle className="size-2.5" />{accessPlanText('routes.unboundChannel')}
-                </div>
-            ) : null}
+            <div className="mt-1.5 break-all font-mono text-[13px] font-black leading-snug text-foreground line-clamp-2" title={data.requestModel}>{data.requestModel}</div>
             <Handle type="source" position={Position.Right} className="!size-2 !border-2 !border-background !bg-amber-500" />
         </div>
     );
@@ -89,15 +84,21 @@ const TargetFlowCard = memo(function TargetFlowCard({ data }: NodeProps<TargetFl
                 // 手机（<md）第一列要放下「#32 · 优先级 − 10 + ⇄轮流」：84px 起步会压到「实际模型」列，
                 // 手机把第一列抬到 180px；>=768px 保留原来的三列比例，桌面布局一个像素都不动。
                 'grid grid-cols-[minmax(84px,1.1fr)_minmax(96px,1.4fr)_auto] max-md:grid-cols-[minmax(180px,1.1fr)_minmax(96px,1.4fr)_auto] items-center gap-3 rounded-2xl border bg-card/90 px-3 py-2',
-                data.enabled ? 'border-emerald-500/25' : 'border-border opacity-65',
+                // 停用线路（渠道关了 / 这条线被停）：灰边 + 虚线 + 文字标，和启用线路一眼分得开。
+                data.enabled ? 'border-emerald-500/25 shadow-sm' : 'border-dashed border-border opacity-65',
             )}
             style={{ width: TGT_W, height: TGT_H }}
         >
-            <Handle type="target" position={Position.Left} className="!size-2 !border-2 !border-background !bg-emerald-500" />
+            <Handle type="target" position={Position.Left} className={cn('!size-2 !border-2 !border-background', data.enabled ? '!bg-emerald-500' : '!bg-muted-foreground')} />
             <div className="min-w-0">
                 <div className="flex min-w-0 items-center gap-1.5">
                     <span className={cn('size-2 shrink-0 rounded-full', data.enabled ? 'bg-emerald-500' : 'bg-muted-foreground')} />
-                    <span className="truncate text-sm font-bold text-foreground">{data.channelName}</span>
+                    <span className="truncate text-sm font-bold text-foreground" title={data.channelName}>{data.channelName}</span>
+                    {data.enabled ? null : (
+                        <span className="shrink-0 rounded-full border border-muted-foreground/40 px-1.5 py-0 text-[10px] text-muted-foreground">
+                            {accessPlanText('routes.mappingDisabled')}
+                        </span>
+                    )}
                 </div>
                 <div className="mt-0.5 flex min-w-0 items-center gap-1 text-[10px] text-muted-foreground" title={priorityTitle}>
                     <span className="shrink-0">#{data.channelId}</span>
@@ -197,7 +198,7 @@ const TargetFlowCard = memo(function TargetFlowCard({ data }: NodeProps<TargetFl
             </div>
             <div className="min-w-0">
                 <div className="text-[9px] font-bold uppercase tracking-[0.14em] text-muted-foreground" title={accessPlanText('routes.upstreamModelHint')}>{accessPlanText('routes.upstreamModel')}</div>
-                <div className="mt-0.5 truncate font-mono text-xs font-semibold text-foreground">
+                <div className="mt-0.5 truncate font-mono text-xs font-semibold text-foreground" title={data.upstreamModel}>
                     {data.upstreamModel}
                 </div>
             </div>
@@ -212,8 +213,9 @@ const TargetFlowCard = memo(function TargetFlowCard({ data }: NodeProps<TargetFl
 
 const FamilyBandCard = memo(function FamilyBandCard({ data }: NodeProps<FamilyBandFlowNode>) {
     const s = FAMILY_STYLES[data.family];
+    // 家族底色走中性，家族色只留小圆点 + 标题：整块铺家族色会把请求卡、目标卡的层级压平。
     return (
-        <div className={cn('rounded-2xl border', s.ring, s.soft)} style={{ width: data.width, height: data.height }}>
+        <div className="rounded-2xl border border-border/70 bg-muted/30 dark:bg-muted/20" style={{ width: data.width, height: data.height }}>
             <div className="flex items-center gap-2 px-4 py-2">
                 <span className={cn('size-2.5 shrink-0 rounded-full', s.dot)} />
                 <span className={cn('text-sm font-black', s.text)}>{data.label}</span>
@@ -227,12 +229,12 @@ const FamilyBandCard = memo(function FamilyBandCard({ data }: NodeProps<FamilyBa
 // 渠道映射：左卡（客户端请求名，复用琥珀请求卡风格，只读无编辑按钮）
 const MapFromCard = memo(function MapFromCard({ data }: NodeProps<MapFromFlowNode>) {
     return (
-        <div className="rounded-2xl border border-amber-500/25 bg-amber-500/10 px-3 py-2" style={{ width: REQ_W, height: REQ_H }}>
+        <div className="rounded-2xl border border-border/70 bg-card/90 px-3 py-2 shadow-sm" style={{ width: REQ_W, height: REQ_H }}>
             <div className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.16em] text-amber-600 dark:text-amber-300">
                 <span className="size-1.5 rounded-full bg-amber-500" />
                 {accessPlanText('routes.redirectFrom')}
             </div>
-            <div className="mt-1.5 break-all font-mono text-[13px] font-black leading-snug text-foreground line-clamp-2">{data.fromModel}</div>
+            <div className="mt-1.5 break-all font-mono text-[13px] font-black leading-snug text-foreground line-clamp-2" title={data.fromModel}>{data.fromModel}</div>
             <Handle type="source" position={Position.Right} className="!size-2 !border-2 !border-background !bg-amber-500" />
         </div>
     );
@@ -250,7 +252,7 @@ const MapToCard = memo(function MapToCard({ data }: NodeProps<MapToFlowNode>) {
             <div className="min-w-0">
                 <div className="flex min-w-0 items-center gap-1.5">
                     <span className={cn('size-2 shrink-0 rounded-full', data.enabled ? 'bg-emerald-500' : 'bg-muted-foreground')} />
-                    <span className="truncate text-sm font-bold text-foreground">{data.channelName}</span>
+                    <span className="truncate text-sm font-bold text-foreground" title={data.channelName}>{data.channelName}</span>
                     {data.enabled ? null : (
                         <Badge variant="outline" className="shrink-0 rounded-full border-muted-foreground/40 px-1.5 py-0 text-[10px] text-muted-foreground">
                             {accessPlanText('routes.mappingDisabled')}
@@ -261,7 +263,7 @@ const MapToCard = memo(function MapToCard({ data }: NodeProps<MapToFlowNode>) {
             </div>
             <div className="min-w-0">
                 <div className="text-[9px] font-bold uppercase tracking-[0.14em] text-muted-foreground">{accessPlanText('routes.redirectTo')}</div>
-                <div className="mt-0.5 truncate font-mono text-xs font-semibold text-foreground">{data.toModel}</div>
+                <div className="mt-0.5 truncate font-mono text-xs font-semibold text-foreground" title={data.toModel}>{data.toModel}</div>
             </div>
         </div>
     );

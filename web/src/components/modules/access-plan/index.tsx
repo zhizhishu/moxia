@@ -116,12 +116,14 @@ export function AccessPlan() {
                             />
                             {selectedPlan && <PlanMultiplierPopover key={selectedPlan.id} plan={selectedPlan} plans={orderedPlans} />}
                             {selectedPlan ? (
-                                <div className="hidden min-w-0 flex-wrap gap-1.5 md:flex">
-                                    {selectedPlan.is_default && <Badge className="rounded-full">{t('status.default')}</Badge>}
-                                    <Badge variant={selectedPlan.enabled ? 'secondary' : 'outline'} className="rounded-full">
+                                // 方案级线路数只在这里渲染一份：手机上（编辑器顶栏的重复计数已删）也看得见，
+                                // 默认 / 启用这两个状态徽章仍然只在 md+ 出现，不挤掉方案选择器和倍率。
+                                <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                                    {selectedPlan.is_default && <Badge className="hidden rounded-full md:inline-flex">{t('status.default')}</Badge>}
+                                    <Badge variant={selectedPlan.enabled ? 'secondary' : 'outline'} className="hidden rounded-full md:inline-flex">
                                         {selectedPlan.enabled ? t('status.enabled') : t('status.disabled')}
                                     </Badge>
-                                    <Badge variant="outline" className="rounded-full">
+                                    <Badge variant="outline" className="shrink-0 whitespace-nowrap rounded-full px-1.5 text-[10px] md:px-2 md:text-xs">
                                         {t('routes.targetCount', { count: selectedPlan.route_targets.length })}
                                     </Badge>
                                 </div>

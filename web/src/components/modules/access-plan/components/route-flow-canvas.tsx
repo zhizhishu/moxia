@@ -3,20 +3,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ReactFlow, ReactFlowProvider, Background, BackgroundVariant, Controls, ControlButton, MiniMap, Panel, useNodesState, useEdgesState, useReactFlow, type Edge } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { GitBranch, MapIcon, Maximize2, Minimize2, PencilLine, Search } from 'lucide-react';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { SearchableSelect } from '@/components/ui/searchable-select';
+import { MapIcon, Maximize2, Minimize2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { buildRouteFlow } from '../build-route-flow';
 import { canvasViewSignature, decideCanvasViewport, rememberCanvasViewport, savedCanvasViewport, type CanvasViewKey } from '../canvas-viewport';
 import { flowNodeSize, miniMapNodeColor } from '../flow-layout';
-import type { FlowNode, RouteFlowCanvasProps, RouteViewMode } from '../flow-types';
-import { buildChannelModelIndex, clampRoutePriority, isSpreadMode, planTitle } from '../helpers';
-import { displayPriority } from '../route-mode';
+import type { FlowNode, RouteFlowCanvasProps } from '../flow-types';
+import { EMPTY_ROUTE_FILTERS, filterBoundRows, filterChannelMappings, matchedUnboundCount, splitRouteRows, unboundEntries, type RouteCanvasFilters } from '../route-canvas-projection';
 import { accessPlanText } from '../text';
-import type { RouteTargetGroup } from '../types';
 import { flowNodeTypes } from './flow-cards';
+import { RouteCanvasEmpty } from './route-canvas-empty';
+import { RouteCanvasToolbar } from './route-canvas-toolbar';
+import { RouteMobileList } from './route-mobile-list';
 
 // 宽屏（≥ sm）判定：小地图默认开关跟它走。服务端快照 = 窄屏（不画小地图），水合后按真实宽度。
 const WIDE_QUERY = '(min-width: 640px)';
@@ -35,102 +33,50 @@ const useMediaQuery = (query: string, subscribe: (onChange: () => void) => () =>
 const useIsWideScreen = () => useMediaQuery(WIDE_QUERY, subscribeWide);
 const useIsNarrowScreen = () => useMediaQuery(NARROW_QUERY, subscribeNarrow);
 
-// 画布顶栏的筛选下拉：沿用旧的圆角胶囊几何（桌面 28px），手机仍是 44px 热区。
-const filterSelectClass = 'h-7 max-w-[160px] shrink-0 rounded-full border-border/70 bg-background/60 px-2 text-xs text-foreground max-sm:min-h-11';
-
 function RouteFlowCanvasInner({
-    plan, rows, channels, channelMappings, modelNames, channelModels, channelModelsReady, onEditRequest, onPriorityChange, onPriorityHover, onOpenJson,
+    plan, rows, channels, channelMappings, onEditRequest, onPriorityChange, onPriorityHover, onOpenJson,
+    onSave, saveDisabled, saveBusy, staleTargetCount = 0,
 }: RouteFlowCanvasProps) {
     const t = accessPlanText;
     const channelNameByID = useMemo(() => new Map(channels.map((channel) => [channel.id, channel.name])), [channels]);
-    const channelModelIndex = useMemo(() => buildChannelModelIndex(channelModels, channelModelsReady), [channelModels, channelModelsReady]);
 
-    const [viewMode, setViewMode] = useState<RouteViewMode>('all');
-    const [selectedChannelId, setSelectedChannelId] = useState<string>('');
-    const [selectedMappingModel, setSelectedMappingModel] = useState<string>('');
-    const [query, setQuery] = useState('');
+    const [filters, setFilters] = useState<RouteCanvasFilters>(EMPTY_ROUTE_FILTERS);
+    const [unboundOpen, setUnboundOpen] = useState(false);
     // 手机（< md）默认看可读列表：整张拓扑缩到 390px 上看不清；桌面 md+ 照旧直接给整张图。
     const isNarrow = useIsNarrowScreen();
     const [mobilePane, setMobilePane] = useState<'list' | 'graph'>('list');
-    const q = query.trim().toLowerCase();
+    const onFiltersChange = useCallback((patch: Partial<RouteCanvasFilters>) => {
+        setFilters((current) => ({ ...current, ...patch }));
+    }, []);
 
-    const mappingModelOptions = useMemo(() => {
-        const set = new Set<string>();
-        rows.forEach((r) => set.add(r.requestModel));
-        channelMappings.forEach((m) => set.add(m.fromModel));
-        return Array.from(set).sort((a, b) => a.localeCompare(b));
-    }, [rows, channelMappings]);
+    // 完整行先拆两拨：真线路（含停用目标）画进主图 / 手机列表，待配规则只从顶栏入口打开。
+    // 渠道筛选只作用在真线路上：筛掉的线路绝不会被当成待配，待配也绝不会冒充某个渠道的空行。
+    const { boundRows, unboundRows } = useMemo(() => splitRouteRows(rows), [rows]);
+    const filteredRows = useMemo(() => filterBoundRows(boundRows, filters, channelNameByID), [boundRows, filters, channelNameByID]);
+    const filteredMappings = useMemo(() => filterChannelMappings(channelMappings, filters), [channelMappings, filters]);
+    const pendingEntries = useMemo(() => unboundEntries(unboundRows, filters), [unboundRows, filters]);
+    const pendingMatched = useMemo(() => matchedUnboundCount(pendingEntries), [pendingEntries]);
 
-    // 下拉选项带上「全部」空串项：SearchableSelect 允许空值，不需要 Radix 的哨兵值。
+    // 下拉选项：渠道来自 channels；模型来自全部规则行（含待配）+ 映射的 from，待配模型也能被筛到。
+    // SearchableSelect 允许空值当「全部」项，不需要 Radix 的哨兵值。
     const channelFilterOptions = useMemo(() => [
         { value: '', label: t('routes.filterChannelAll') },
-        ...channels.map((ch) => ({ value: String(ch.id), label: `#${ch.id} ${ch.name}`, keywords: ch.name })),
+        ...channels.map((channel) => ({ value: String(channel.id), label: `#${channel.id} ${channel.name}`, keywords: channel.name })),
     ], [channels]);
-    const modelFilterOptions = useMemo(() => [
-        { value: '', label: t('routes.filterModelAll') },
-        ...mappingModelOptions.map((model) => ({ value: model, label: model })),
-    ], [mappingModelOptions]);
+    const modelFilterOptions = useMemo(() => {
+        const set = new Set<string>();
+        rows.forEach((row) => set.add(row.requestModel));
+        channelMappings.forEach((mapping) => set.add(mapping.fromModel));
+        return [
+            { value: '', label: t('routes.filterModelAll') },
+            ...Array.from(set).sort((a, b) => a.localeCompare(b)).map((model) => ({ value: model, label: model })),
+        ];
+    }, [rows, channelMappings]);
 
-    const filteredRows = useMemo(() => {
-        const channelFilterId = viewMode === 'channel' && selectedChannelId ? Number(selectedChannelId) : null;
-        const modelFilter = viewMode === 'mapping' && selectedMappingModel ? selectedMappingModel.toLowerCase() : null;
-
-        return rows
-            .map((row): RouteTargetGroup | null => {
-                if (modelFilter && row.requestModel.toLowerCase() !== modelFilter) {
-                    return null;
-                }
-                let targets = row.targets;
-                if (channelFilterId !== null) {
-                    targets = targets.filter((tgt) => tgt.channel_id === channelFilterId);
-                    // 按渠道筛：这条规则没挂该渠道就是没东西可看。没筛渠道时 0 条也要留着（空规则）。
-                    if (!targets.length) return null;
-                }
-
-                if (!q) {
-                    return { ...row, targets };
-                }
-
-                if (row.requestModel.toLowerCase().includes(q)) {
-                    return { ...row, targets };
-                }
-                // 空规则没有渠道名 / 实际模型可搜：请求模型没命中就只剩空壳，不显示。
-                if (!targets.length) return null;
-                const matchedTargets = targets.filter((tgt) => {
-                    const chName = (channelNameByID.get(tgt.channel_id) ?? '').toLowerCase();
-                    return chName.includes(q) || (tgt.upstream_model ?? '').toLowerCase().includes(q);
-                });
-                return matchedTargets.length ? { ...row, targets: matchedTargets } : null;
-            })
-            .filter((row): row is RouteTargetGroup => row !== null);
-    }, [rows, q, channelNameByID, viewMode, selectedChannelId, selectedMappingModel]);
-
-    const filteredMappings = useMemo(() => {
-        const channelFilterId = viewMode === 'channel' && selectedChannelId ? Number(selectedChannelId) : null;
-        const modelFilter = viewMode === 'mapping' && selectedMappingModel ? selectedMappingModel.toLowerCase() : null;
-
-        return channelMappings.filter((mapping) => {
-            if (channelFilterId !== null && mapping.channelId !== channelFilterId) {
-                return false;
-            }
-            if (modelFilter && mapping.fromModel.toLowerCase() !== modelFilter) {
-                return false;
-            }
-            if (!q) return true;
-            return (
-                mapping.fromModel.toLowerCase().includes(q)
-                || mapping.toModel.toLowerCase().includes(q)
-                || mapping.channelName.toLowerCase().includes(q)
-            );
-        });
-    }, [channelMappings, q, viewMode, selectedChannelId, selectedMappingModel]);
-
-    // 只有手机上「有可读目标行且用户选了列表」才收起画布；其余情况（桌面、映射视图里只剩映射）都给画布。
+    // 只有手机上「有已绑定的可读目标行且用户选了列表」才收起画布；桌面、只剩映射时都给画布。
     const hasContent = filteredRows.length > 0 || filteredMappings.length > 0;
     const showList = isNarrow && mobilePane === 'list' && filteredRows.length > 0;
     const graphVisible = hasContent && !showList;
-
-    const targetCount = rows.reduce((sum, row) => sum + row.targets.length, 0);
 
     // ── ReactFlow 无限画布 ──
     const { fitView, setCenter, setViewport, getViewport } = useReactFlow();
@@ -171,7 +117,7 @@ function RouteFlowCanvasInner({
     // 视口只在「换视图」时自动 fit（首次挂载 / 换方案 / 换筛选 / 由空变有），
     // 数据编辑（+1/−1、弹窗保存、增删映射、保存后回刷）只原地换节点，平移和缩放保持不动。
     // 判定见 canvas-viewport.ts 的 decideCanvasViewport（有单测）。
-    const viewSignature = canvasViewSignature(viewMode, selectedChannelId, selectedMappingModel, query);
+    const viewSignature = canvasViewSignature(filters.viewMode, filters.channelId, filters.model, filters.query);
     const flowEmpty = flow.nodes.length === 0;
     const lastViewKeyRef = useRef<CanvasViewKey | null>(null);
     const hiddenViewRef = useRef<string | null>(null);
@@ -246,112 +192,40 @@ function RouteFlowCanvasInner({
 
     return (
         <section className="flex shrink-0 flex-col overflow-hidden rounded-2xl border border-border/70 bg-background/70 sm:min-h-0 sm:flex-1 sm:shrink">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 px-3 py-2 sm:gap-3 sm:px-4 sm:py-3">
-                <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2 text-sm font-black">
-                        <GitBranch className="size-4 text-primary" />
-                        <span>{t('routes.canvasTitle')}</span>
-                        {onOpenJson ? (
-                            <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                data-compact="true"
-                                className="h-6 rounded-full px-2 text-xs font-medium max-sm:min-h-0 max-sm:min-w-0"
-                                onClick={onOpenJson}
-                                title={t('routes.batchButtonHint')}
-                            >
-                                JSON
-                            </Button>
-                        ) : null}
-                        {/* 手机默认看列表：一键换到拓扑画布，再一键回到列表。桌面 md+ 没这一层，直接给整张图。 */}
-                        {filteredRows.length > 0 && (
-                            <button type="button" data-compact="true" onClick={() => setMobilePane(mobilePane === 'graph' ? 'list' : 'graph')} aria-pressed={mobilePane === 'graph'}
-                                className="h-6 shrink-0 whitespace-nowrap rounded-full border border-border/70 bg-background/60 px-2 text-xs font-medium text-foreground md:hidden">
-                                {mobilePane === 'graph' ? '返回列表' : '查看拓扑画布'}
-                            </button>
-                        )}
-                    </div>
-                </div>
-                <div className="flex w-full flex-wrap items-center gap-2 text-[11px] text-muted-foreground sm:w-auto">
-                    <div className="inline-flex shrink-0 items-center rounded-full border border-border/70 bg-background/60 p-0.5 text-xs">
-                        <button
-                            type="button"
-                            data-compact="true"
-                            className={cn(
-                                'h-6 shrink-0 whitespace-nowrap rounded-full px-2 text-xs font-medium transition-colors',
-                                viewMode === 'all' ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
-                            )}
-                            onClick={() => setViewMode('all')}
-                        >
-                            {t('routes.viewAll')}
-                        </button>
-                        <button
-                            type="button"
-                            data-compact="true"
-                            className={cn(
-                                'h-6 shrink-0 whitespace-nowrap rounded-full px-2 text-xs font-medium transition-colors',
-                                viewMode === 'channel' ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
-                            )}
-                            onClick={() => setViewMode('channel')}
-                        >
-                            {t('routes.viewByChannel')}
-                        </button>
-                        <button
-                            type="button"
-                            data-compact="true"
-                            className={cn(
-                                'h-6 shrink-0 whitespace-nowrap rounded-full px-2 text-xs font-medium transition-colors',
-                                viewMode === 'mapping' ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
-                            )}
-                            onClick={() => setViewMode('mapping')}
-                        >
-                            {t('routes.viewByModel')}
-                        </button>
-                    </div>
-
-                    {viewMode === 'channel' && (
-                        <SearchableSelect value={selectedChannelId} onValueChange={setSelectedChannelId} ariaLabel={t('routes.filterChannel')}
-                            placeholder={t('routes.filterChannelAll')} searchPlaceholder={t('routes.filterChannel')}
-                            className={filterSelectClass} options={channelFilterOptions} />
-                    )}
-
-                    {viewMode === 'mapping' && (
-                        <SearchableSelect value={selectedMappingModel} onValueChange={setSelectedMappingModel} ariaLabel={t('routes.filterModel')}
-                            placeholder={t('routes.filterModelAll')} searchPlaceholder={t('routes.filterModel')}
-                            className={filterSelectClass} options={modelFilterOptions} />
-                    )}
-
-                    <div className="relative w-full min-w-0 sm:w-auto sm:flex-none">
-                        <Search className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-                        <input
-                            value={query}
-                            onChange={(event) => setQuery(event.target.value)}
-                            placeholder={t('routes.searchPlaceholder')}
-                            className="h-7 w-full min-w-[8rem] rounded-full border border-border/70 bg-background/60 pl-7 pr-2 text-xs text-foreground outline-none focus:border-primary/50 max-sm:w-full sm:w-44"
-                        />
-                    </div>
-                    <Badge variant="secondary" className="max-w-full shrink-0 truncate rounded-full">{planTitle(plan)}</Badge>
-                    <Badge variant="outline" className="max-w-full shrink-0 truncate rounded-full">{t('routes.targetCount', { count: targetCount })}</Badge>
-                </div>
-            </div>
-
-            {!hasContent ? (
-                <div className="px-4 py-8 text-center text-sm text-muted-foreground">
-                    {rows.length === 0 ? (
-                        t('routes.canvasEmpty')
-                    ) : (
-                        t('routes.filterEmpty')
-                    )}
-                </div>
+            <RouteCanvasToolbar
+                filters={filters}
+                onFiltersChange={onFiltersChange}
+                channelOptions={channelFilterOptions}
+                modelOptions={modelFilterOptions}
+                pending={{ entries: pendingEntries, open: unboundOpen, onOpenChange: setUnboundOpen, onEditRequest }}
+                onOpenJson={onOpenJson}
+                paneToggle={filteredRows.length > 0 ? {
+                    label: t(mobilePane === 'graph' ? 'routes.backToList' : 'routes.viewGraph'),
+                    pressed: mobilePane === 'graph',
+                    onToggle: () => setMobilePane((pane) => (pane === 'graph' ? 'list' : 'graph')),
+                } : undefined}
+                save={{ disabled: saveDisabled === true, busy: saveBusy === true, onSave: () => onSave?.() }}
+                staleTargetCount={staleTargetCount}
+            />
+            {/* 主图没有可画的线路时：真没规则 / 全是待配 / 被筛选筛空 三种情况分开说，
+                且即使只剩映射带，指引与「打开待配渠道」入口也照旧可见（不丢掉首个可绑定的入口）。 */}
+            {filteredRows.length === 0 ? (
+                <RouteCanvasEmpty
+                    ruleCount={rows.length}
+                    pendingCount={unboundRows.length}
+                    matchedCount={pendingMatched}
+                    mappingsVisible={filteredMappings.length > 0}
+                    onOpenPending={() => setUnboundOpen(true)}
+                    onOpenJson={onOpenJson}
+                />
             ) : null}
             {graphVisible ? (
                 <div className={cn(
                     canvasFullscreen
                         ? 'fixed inset-0 z-50 h-[100dvh] w-screen bg-background p-2 sm:p-4'
                         // 手机：整页一起滚，画布本身拿到「视口减去顶栏和底部导航」那么高（390×844 上约 590px），
-                        // 往上一滑画布就占满屏；不再挤在上下两块之间只剩 300px。宽屏照旧。
-                        : 'h-[max(360px,calc(100dvh-16rem))] shrink-0 sm:min-h-0 sm:flex-1 sm:shrink sm:h-[clamp(340px,calc(100dvh-22rem),860px)]',
+                        // 往上一滑画布就占满屏；不再挤在上下两块之间只剩 300px。宽屏照旧（顶栏合并后多让出 1rem）。
+                        : 'h-[max(360px,calc(100dvh-16rem))] shrink-0 sm:min-h-0 sm:flex-1 sm:shrink sm:h-[clamp(340px,calc(100dvh-21rem),860px)]',
                     'transition-[height]',
                 )}>
                     <ReactFlow<FlowNode, Edge>
@@ -432,58 +306,14 @@ function RouteFlowCanvasInner({
                     </ReactFlow>
                 </div>
             ) : null}
-            {/* 手机默认看列表：全尺寸、不缩放的优先级和编辑都在这里；要看拓扑再一键切过去。 */}
+            {/* 手机默认看列表：全尺寸、不缩放的优先级和编辑都在这里，只吃已绑定的行。 */}
             {showList ? (
-                <div className="space-y-3 border-t border-border/70 px-3 py-4 md:hidden" aria-label={t('routes.canvasTitle')}>
-                    {filteredRows.map((row) => (
-                        <article key={row.requestKey || row.requestModel} className="space-y-2 rounded-xl border border-border/70 bg-card p-3">
-                            <div className="flex items-start justify-between gap-2">
-                                <div className="min-w-0 flex-1">
-                                    <div className="break-all font-mono text-xs font-semibold">{row.requestModel}</div>
-                                    <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-                                        {t(isSpreadMode(row.mode) ? 'routes.modeSpread' : 'routes.modeFillFirst')}
-                                        {row.targets.length === 0 ? (
-                                            <Badge variant="outline" title={t('routes.emptyRuleHint')} className="rounded-full border-amber-500/50 text-amber-700 dark:text-amber-300">{t('routes.noChannelsBound')}</Badge>
-                                        ) : null}
-                                    </div>
-                                </div>
-                                <Button type="button" variant="outline" size="sm" className="h-11 shrink-0"
-                                    onClick={() => onEditRequest(row.requestModel)}>
-                                    <PencilLine className="size-4" />{t(row.targets.length === 0 ? 'routes.addOrEditChannel' : 'routes.quickEdit')}
-                                </Button>
-                            </div>
-                            {row.targets.map((target, index) => {
-                                const priority = clampRoutePriority(displayPriority(target, row.mode));
-                                const spread = isSpreadMode(row.mode);
-                                const lower = spread ? priority - 1 : priority + 1;
-                                const higher = spread ? priority + 1 : priority - 1;
-                                return (
-                                    <div key={target.id || index}
-                                        className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg bg-muted/40 p-2">
-                                        <div className="min-w-0 flex-1">
-                                            <div className="break-words text-sm font-medium">
-                                                {channelNameByID.get(target.channel_id) ?? t('routes.missingChannel', { id: target.channel_id })}
-                                            </div>
-                                            <div className="break-all text-xs text-muted-foreground">{target.upstream_model}</div>
-                                        </div>
-                                        <div className="flex shrink-0 items-center gap-1">
-                                            <Button type="button" variant="outline" size="icon" className="size-11"
-                                                disabled={!target.id || (spread ? priority <= 1 : priority >= Number.MAX_SAFE_INTEGER)}
-                                                aria-label={t(spread ? 'routes.tierDown' : 'routes.moveDown')}
-                                                onClick={() => target.id && onPriorityChange?.(target.id, clampRoutePriority(lower))}>−</Button>
-                                            <span className="min-w-5 text-center text-xs font-semibold"
-                                                aria-label={t('routes.priorityLabel')}>{priority}</span>
-                                            <Button type="button" variant="outline" size="icon" className="size-11"
-                                                disabled={!target.id || (spread ? priority >= Number.MAX_SAFE_INTEGER : priority <= 1)}
-                                                aria-label={t(spread ? 'routes.tierUp' : 'routes.moveUp')}
-                                                onClick={() => target.id && onPriorityChange?.(target.id, clampRoutePriority(higher))}>+</Button>
-                                        </div>
-                                    </div>
-                                );
-                            })}
-                        </article>
-                    ))}
-                </div>
+                <RouteMobileList
+                    rows={filteredRows}
+                    channelNameByID={channelNameByID}
+                    onEditRequest={onEditRequest}
+                    onPriorityChange={onPriorityChange}
+                />
             ) : null}
         </section>
     );

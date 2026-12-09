@@ -2,6 +2,8 @@ package relay
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -62,5 +64,112 @@ func TestRequestStatePublishesRunningRoundImmediately(t *testing.T) {
 	round := <-updates
 	if !round.Sending || round.Round != 1 || round.TargetChannel != "channel-1" {
 		t.Fatalf("round update = %+v, want channel-1 sending round 1", round)
+	}
+}
+
+// 名字必须在首次 running 广播之前就位：订阅者收到的第一条快照就该带用户名/Key 名，
+// 而不是先来一条空名、事后再补一口气（那会让「实时」标签先闪一下 #ID 再变成名字）。
+func TestRequestStatePublishedRunningCarriesOwnerNamesBeforeBroadcast(t *testing.T) {
+	resetRequestStateForTest()
+	t.Cleanup(resetRequestStateForTest)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	updates := SubscribeRequestState(ctx)
+	defer UnsubscribeRequestState(updates)
+
+	state := newRequestStateWithNames("model-a", "responses", 11, 101, requestOwnerNames{User: "alice", APIKey: "prod-key"}, nil)
+	initial := <-updates
+	if initial.ID != state.ID || initial.Status != "running" {
+		t.Fatalf("initial update = %+v, want running request %d", initial, state.ID)
+	}
+	if initial.UserName != "alice" || initial.APIKeyName != "prod-key" {
+		t.Fatalf("first published names = %q/%q, want alice/prod-key", initial.UserName, initial.APIKeyName)
+	}
+}
+
+// 名字不是路由信息：脱敏保留名字，但上游渠道/模型/attempts/原始错误/救援关联照旧不给普通用户。
+func TestRequestStateRedactionKeepsOwnNamesAndHidesRouting(t *testing.T) {
+	resetRequestStateForTest()
+	t.Cleanup(resetRequestStateForTest)
+
+	state := newRequestStateWithNames("model-a", "responses", 11, 101, requestOwnerNames{User: "alice", APIKey: "prod-key"}, nil)
+	state.startRound("channel-secret", "upstream-model")
+	state.finishRound("upstream exploded", 1200)
+
+	userView := RedactRequestState(state, false)
+	if userView == nil {
+		t.Fatal("redacted snapshot is nil")
+	}
+	if userView.UserName != "alice" || userView.APIKeyName != "prod-key" {
+		t.Fatalf("names must survive redaction: %q/%q", userView.UserName, userView.APIKeyName)
+	}
+	if userView.TargetChannel != "" || userView.TargetModel != "" || userView.Error != "" || userView.Attempts != nil || userView.InterventionID != "" || userView.Rescuable {
+		t.Fatalf("routing/error fields must stay hidden for normal users: %+v", userView)
+	}
+	adminView := RedactRequestState(state, true)
+	if adminView.TargetChannel != "channel-secret" || len(adminView.Attempts) != 1 || adminView.APIKeyName != "prod-key" {
+		t.Fatalf("admin view must keep routing plus names: %+v", adminView)
+	}
+}
+
+// 同名不是身份：两个用户叫同一个名字，普通用户也只能看到自己那一行（归属只认 UserID）。
+func TestRequestStateSnapshotIsolatesOtherUsersEvenWithSameName(t *testing.T) {
+	resetRequestStateForTest()
+	t.Cleanup(resetRequestStateForTest)
+
+	mine := newRequestStateWithNames("model-a", "responses", 11, 101, requestOwnerNames{User: "alice", APIKey: "prod-key"}, nil)
+	theirs := newRequestStateWithNames("model-b", "messages", 22, 202, requestOwnerNames{User: "alice", APIKey: "prod-key"}, nil)
+
+	userSnapshot := GetRequestStateSnapshotForUser(11, false)
+	if len(userSnapshot) != 1 || userSnapshot[0].ID != mine.ID {
+		t.Fatalf("normal user snapshot = %+v, want only request %d", userSnapshot, mine.ID)
+	}
+	if userSnapshot[0].UserName != "alice" {
+		t.Fatalf("own name must still be visible: %q", userSnapshot[0].UserName)
+	}
+	adminSnapshot := GetRequestStateSnapshotForUser(0, true)
+	if len(adminSnapshot) != 2 {
+		t.Fatalf("admin snapshot length = %d, want 2 (both %d and %d)", len(adminSnapshot), mine.ID, theirs.ID)
+	}
+}
+
+// 实际下发给浏览器的 JSON：有名字就带名字，没名字就靠 omitempty 整条不出现；
+// 并且快照里没有任何承载原始密钥的字段（凭据根本不进这条链路）。
+func TestRequestStateJSONCarriesNamesOnlyWhenKnown(t *testing.T) {
+	resetRequestStateForTest()
+	t.Cleanup(resetRequestStateForTest)
+
+	named := newRequestStateWithNames("model-a", "responses", 11, 101, requestOwnerNames{User: "alice", APIKey: "prod-key"}, nil)
+	namedPayload, err := json.Marshal(RedactRequestState(named, false))
+	if err != nil {
+		t.Fatalf("marshal named snapshot: %v", err)
+	}
+	var namedFields map[string]any
+	if err := json.Unmarshal(namedPayload, &namedFields); err != nil {
+		t.Fatalf("unmarshal named snapshot: %v", err)
+	}
+	if namedFields["user_name"] != "alice" || namedFields["api_key_name"] != "prod-key" {
+		t.Fatalf("named snapshot fields = %v, want user_name/api_key_name present", namedFields)
+	}
+	if namedFields["user_id"] != float64(11) || namedFields["api_key_id"] != float64(101) {
+		t.Fatalf("owner ids must still be published: %v", namedFields)
+	}
+	// 只允许名字字段：任何承载原始 Key / 认证头 / 凭据的键都不许出现。
+	for _, forbidden := range []string{"api_key", "authorization", "credential", "secret", "token"} {
+		if _, ok := namedFields[forbidden]; ok {
+			t.Fatalf("snapshot must not carry a %q field: %s", forbidden, namedPayload)
+		}
+	}
+
+	unnamed := newRequestState("model-a", "responses", 11, 101)
+	unnamedPayload, err := json.Marshal(RedactRequestState(unnamed, false))
+	if err != nil {
+		t.Fatalf("marshal unnamed snapshot: %v", err)
+	}
+	for _, omitted := range []string{"user_name", "api_key_name"} {
+		if strings.Contains(string(unnamedPayload), omitted) {
+			t.Fatalf("unnamed snapshot must omit %q: %s", omitted, unnamedPayload)
+		}
 	}
 }

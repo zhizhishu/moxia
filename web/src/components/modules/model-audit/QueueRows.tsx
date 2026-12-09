@@ -78,25 +78,27 @@ export function JobRow({
         <div className="rounded-2xl border border-border/70 bg-muted/20">
             <div className="flex min-w-0 items-center">
             {onCheck && (
-                <input
-                    type="checkbox"
-                    className="ml-3 shrink-0"
-                    aria-label={`选中 ${job.channel_name} #${job.id}`}
-                    checked={checked}
-                    // 还在跑的不能删：勾不上，免得「删选中的」悄悄跳过它。
-                    disabled={active}
-                    onChange={(e) => onCheck(e.target.checked)}
-                />
+                // 复选框自己只有 16px，外面这层 label 才是手机上的 44px 命中区。
+                <label className="ml-2 flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center">
+                    <input
+                        type="checkbox"
+                        aria-label={`选中 ${job.channel_name} #${job.id}`}
+                        checked={checked}
+                        // 还在跑的不能删：勾不上，免得「删选中的」悄悄跳过它。
+                        disabled={active}
+                        onChange={(e) => onCheck(e.target.checked)}
+                    />
+                </label>
             )}
             <button
                 type="button"
                 onClick={onToggle}
-                className="flex w-full min-w-0 items-center gap-2 p-3 text-left"
+                className="grid w-full min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-2 p-3 text-left md:flex"
             >
                 {open ? <ChevronDown className="size-4 shrink-0" /> : <ChevronRight className="size-4 shrink-0" />}
-                <div className="min-w-0 flex-1">
+                <div className="min-w-0 md:flex-1">
                     <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="truncate text-sm font-medium text-card-foreground">{job.channel_name}</span>
+                        <span className="min-w-0 break-all text-sm font-medium text-card-foreground">{job.channel_name}</span>
                         <span className="rounded bg-background px-1.5 py-0.5 text-[10px] text-muted-foreground">
                             #{job.id}
                         </span>
@@ -112,7 +114,9 @@ export function JobRow({
                         <span className="text-[10px] text-muted-foreground">{triggerText(job.trigger ?? '')}</span>
                         {spentText(job) && <span className="text-[10px] text-muted-foreground">· 花了{spentText(job)}</span>}
                     </div>
-                    <div className="mt-0.5 truncate text-[11px] text-muted-foreground">
+                    {/* 副标题经常是真实的模型名 / hlwy 账目：手机整行换行显示全称，
+                        不再 truncate 掉后半截。 */}
+                    <div className="mt-0.5 break-all text-[11px] text-muted-foreground">
                         {hlwy
                             ? `${job.single_model || '本轮模型'} · ${hlwyJobHeadline(job)}${inFlight ? ` · ${inFlight}` : ''}${ledger ? ` · ${ledger}` : ''}`
                             : active
@@ -126,10 +130,11 @@ export function JobRow({
                         {formatTime(job.report_at || job.created_at)}
                     </div>
                 </div>
-                {/* 已取消的任务不画进度条：0% 的空轨在卡片上就是一个来历不明的灰块，
-                    看起来像没渲染完的占位符。状态文案（已取消）已经在副标题里。 */}
+                {/* 进度是真实信息，手机也不能直接藏：原那一个进度元素在手机改到摘要下面
+                    独占一行（col-start-2 占满第二列），md 起回到右侧原来的 96px 栏。
+                    全程只有一个进度节点，hlwy-queue 断言的就是它。 */}
                 {job.status !== 'canceled' && (
-                    <div className="w-24 shrink-0">
+                    <div className="col-start-2 w-full shrink-0 md:w-24">
                         <div className="h-1.5 overflow-hidden rounded-full bg-background">
                             <div
                                 className={cn(
@@ -165,10 +170,10 @@ export function JobRow({
             {confirmingDelete && (
                 <div role="alertdialog" className="mx-3 mb-2 flex flex-wrap items-center gap-2 rounded-xl bg-destructive/10 px-3 py-2 text-xs text-destructive">
                     <span className="min-w-0 flex-1">删掉这条记录？报告会一起删掉，找不回来。</span>
-                    <Button size="sm" variant="destructive" data-compact="true" className="h-7 rounded-lg text-[11px] max-sm:min-h-0 max-sm:min-w-0" onClick={onConfirmDelete}>
+                    <Button size="sm" variant="destructive" data-compact="true" className="h-7 rounded-lg text-[11px] max-sm:min-h-11" onClick={onConfirmDelete}>
                         删除
                     </Button>
-                    <Button size="sm" variant="ghost" data-compact="true" className="h-7 rounded-lg text-[11px] max-sm:min-h-0 max-sm:min-w-0" onClick={onCancelDelete}>
+                    <Button size="sm" variant="ghost" data-compact="true" className="h-7 rounded-lg text-[11px] max-sm:min-h-11" onClick={onCancelDelete}>
                         算了
                     </Button>
                 </div>
@@ -182,7 +187,7 @@ export function JobRow({
                         data-compact="true"
                         onClick={onCancel}
                         disabled={canceling}
-                        className="h-7 rounded-lg text-[11px] text-muted-foreground hover:text-destructive max-sm:min-h-0 max-sm:min-w-0"
+                        className="h-7 rounded-lg text-[11px] text-muted-foreground hover:text-destructive max-sm:min-h-11"
                     >
                         <Square className="size-3" />
                         {t('queue.cancel')}
@@ -251,8 +256,8 @@ function ResultRow({
         return (
             <div className="flex items-center gap-2 rounded-xl bg-background/50 px-2 py-2 text-xs text-muted-foreground">
                 <Loader2 className="size-3 shrink-0 animate-spin" />
-                <span className="min-w-0 flex-1 truncate font-mono">{result.model}</span>
-                <span className="shrink-0">
+                <span className="min-w-0 flex-1 break-all font-mono">{result.model}</span>
+                <span className="min-w-0 shrink-0 text-right">
                     {retrying
                         ? t('queue.resultRetrying', { attempt: result.attempt ?? 1 })
                         : result.status === 'pending'
@@ -275,7 +280,7 @@ function ResultRow({
             <div className="rounded-xl bg-background/50 px-2 py-2 text-xs">
                 <div className="flex items-center gap-2">
                     <XCircle className="size-3 shrink-0 text-muted-foreground" />
-                <span className="min-w-0 flex-1 truncate font-mono">{result.model}</span>
+                <span className="min-w-0 flex-1 break-all font-mono">{result.model}</span>
                     <span className="shrink-0 text-muted-foreground">
                         {hlwy
                             ? result.status === 'skipped'
@@ -289,13 +294,13 @@ function ResultRow({
                     </span>
                 </div>
                 {result.error_msg && (
-                    <p className="mt-1 pl-5 text-[11px] leading-4 text-muted-foreground">{result.error_msg}</p>
+                    <p className="mt-1 break-all pl-5 text-[11px] leading-4 text-muted-foreground">{result.error_msg}</p>
                 )}
                 {hasReport && onOpenReport && (
                     <button
                         type="button"
                         onClick={() => onOpenReport(result)}
-                        className="mt-1 pl-5 text-[11px] font-medium text-primary underline-offset-2 hover:underline"
+                        className="mt-1 inline-flex min-h-11 items-center pl-5 text-[11px] font-medium text-primary underline-offset-2 hover:underline md:min-h-6"
                     >
                         {hlwy ? '看已采到的部分' : t('queue.failureDetail')}
                     </button>
@@ -321,7 +326,7 @@ function ResultRow({
         const scoreText = view && view.hasScore && view.chosen?.percent ? view.chosen.percent : '';
         return (
             <div className="rounded-xl bg-background/50 px-2 py-2">
-                <div className="flex w-full items-center gap-2">
+                <div className="flex w-full min-w-0 items-center gap-2">
                     <button
                         type="button"
                         onClick={() => setExpanded(!expanded)}
@@ -330,8 +335,8 @@ function ResultRow({
                         <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-muted">
                             <Hash className="size-3 text-muted-foreground" />
                         </span>
-                        <span className="min-w-0 flex-1 truncate font-mono text-xs text-card-foreground">{result.model}</span>
-                        <span className="shrink-0 text-[11px] font-medium text-muted-foreground">{headline}</span>
+                        <span className="min-w-0 flex-1 break-all font-mono text-xs text-card-foreground">{result.model}</span>
+                        <span className="min-w-0 shrink-0 text-[11px] font-medium text-muted-foreground">{headline}</span>
                         {expanded ? <ChevronDown className="size-3 shrink-0" /> : <ChevronRight className="size-3 shrink-0" />}
                     </button>
                     {onOpenReport && (
@@ -346,7 +351,7 @@ function ResultRow({
                     )}
                 </div>
                 {expanded && (
-                    <div className="mt-2 space-y-1 border-t border-border/40 pt-2 pl-7 text-[11px] leading-5">
+                    <div className="mt-2 min-w-0 space-y-1 break-all border-t border-border/40 pt-2 pl-7 text-[11px] leading-5">
                         {scoreText && <p className="text-card-foreground">与主对照的数字分布相似度 {scoreText}</p>}
                         {ledger && <p className="text-muted-foreground">采样账目：{ledger}</p>}
                         {view && <p className="text-muted-foreground">{hlwyComparabilityLabel(view.comparability)}</p>}
@@ -377,22 +382,22 @@ function ResultRow({
 
     return (
             <div className="rounded-xl bg-background/50 px-2 py-2">
-                <div className="flex w-full items-center gap-2">
+                <div className="flex w-full min-w-0 items-center gap-2">
                 <button
                     type="button"
                         onClick={() => setExpanded(!expanded)}
-                        className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                        className="flex min-w-0 flex-1 items-center gap-2 text-left max-sm:flex-wrap"
                 >
                     <span className={cn('flex size-5 shrink-0 items-center justify-center rounded-full', style.ring)}>
                         <Icon className={cn('size-3', style.tone)} />
                     </span>
-                        <span className="min-w-0 flex-1 truncate font-mono text-xs text-card-foreground">{result.model}</span>
+                        <span className="min-w-0 flex-1 break-all font-mono text-xs text-card-foreground">{result.model}</span>
                     {family && (
-                        <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                        <span className="max-w-[40%] shrink-0 truncate rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
                             {family}
                         </span>
                     )}
-                    <span className={cn('shrink-0 text-[11px] font-medium', style.tone)}>
+                    <span className={cn('min-w-0 max-w-[45%] shrink break-words text-right text-[11px] font-medium max-sm:order-last max-sm:max-w-full max-sm:basis-full max-sm:text-left', style.tone)}>
                         {plain?.headline ?? result.verdict}
                     </span>
                         {expanded ? <ChevronDown className="size-3 shrink-0" /> : <ChevronRight className="size-3 shrink-0" />}
@@ -412,7 +417,7 @@ function ResultRow({
             </div>
 
             {expanded && plain && (
-                <div className="mt-2 space-y-1.5 border-t border-border/40 pt-2 pl-7 text-[11px] leading-5">
+                <div className="mt-2 min-w-0 space-y-1.5 break-words border-t border-border/40 pt-2 pl-7 text-[11px] leading-5">
                     <p className="text-card-foreground">{plain.meaning}</p>
                     {/* caveat 必须原样展示：它说明这个结论不能证明什么，家族差异就在这里。 */}
                     <p className="rounded-lg bg-muted/50 px-2 py-1 text-muted-foreground">

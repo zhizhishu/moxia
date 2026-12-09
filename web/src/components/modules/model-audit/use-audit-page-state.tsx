@@ -67,8 +67,10 @@ export function useAuditPageState() {
     // 顶部三栏：检测（左参数右结果）/ 任务（进度 + 记录）/ 鹈鹕测试。
     const [tab, setTab] = useState<'test' | 'tasks' | 'pelican'>('test');
     const [channelId, setChannelId] = useState<number>(0);
-    // 模型可以多选；空数组 = 默认用这个渠道的第一个模型。
-    const [modelNames, setModelNames] = useState<string[]>([]);
+    // 模型可以多选。null = 还没自己挑过（默认用这个渠道第一个模型）；
+    // 数组 = 用户明确点过的，包括「全不选」的 [] —— 那是「一个都不测」，
+    // 不能悄悄回退成第一个模型，否则用户以为没选、实际还是花了一次钱。
+    const [modelPick, setModelPick] = useState<string[] | null>(null);
     const [preset, setPreset] = useState<AuditPreset>('quick');
     // 自定义里勾的检查项（连通会自动带上，不用勾）。
     const [selected, setSelected] = useState<AuditProbeId[]>(['token_delta', 'fingerprint']);
@@ -99,12 +101,23 @@ export function useAuditPageState() {
         () => (channel ? getSelectedChannelModels(channel) : []),
         [channel],
     );
-    // 真正要测的模型：选了的里面还在这个渠道上的；一个没选就测第一个。
+    // 用户明确挑过的模型（可能为空）：只保留还在这个渠道上的，不让换渠道以后
+    // 把别人的模型名带进来。
+    const pickedModels = useMemo(
+        () => (modelPick === null ? [] : modelPick.filter((name) => models.includes(name))),
+        [modelPick, models],
+    );
+    // 真正要测的模型：自己挑过就只认挑过的（空就是空，不回退）；一次都没挑过
+    // 才默认用这个渠道的第一个。
     const targetModels = useMemo(() => {
-        const picked = modelNames.filter((name) => models.includes(name));
-        if (picked.length > 0) return picked;
+        if (modelPick !== null) return pickedModels;
         return models[0] ? [models[0]] : [];
-    }, [modelNames, models]);
+    }, [modelPick, pickedModels, models]);
+    /** 兼容旧调用点：给空数组等于「回到默认第一个」（换渠道走的就是这条）。 */
+    const setModelNames = (next: string[]) => setModelPick(next.length === 0 ? null : next);
+    /** 用户自己挑的（含「全不选」的 []）：绝不回退到第一个模型。 */
+    const setModelNamesExplicit = (next: string[]) => setModelPick(next);
+    const modelNames = modelPick ?? [];
     const activeModel = targetModels[0] ?? '';
 
     useEffect(() => {
@@ -202,11 +215,13 @@ export function useAuditPageState() {
         ? '先选渠道'
         : rerunChannelMissingReason
           ? rerunChannelMissingReason
-          : nothingToRun
-            ? '至少勾一项检查'
-            : hlwyOn && hlwyStart.disabled
-              ? hlwyStart.reason
-              : '';
+          : targetModels.length === 0
+            ? '先选要检测的模型'
+            : nothingToRun
+              ? '至少勾一项检查'
+              : hlwyOn && hlwyStart.disabled
+                ? hlwyStart.reason
+                : '';
 
-    return { t, channelsData, isLoading, enqueueAudit, allJobs, activeJobCount, budget, channelFilter, setChannelFilter, channels, enabledChannels, visibleChannels, tab, setTab, channelId, setChannelId, modelNames, setModelNames, preset, setPreset, selected, setSelected, pageState, setPageState, report, setReport, errorText, openRow, setOpenRow, hlwyChecked, setHlwyChecked, hlwyBaselineId, setHlwyBaselineId, hlwySamples, setHlwySamples, hlwyPanelOpen, setHlwyPanelOpen, rerunChannelId, setRerunChannelId, recompare, setRecompare, background, setBackground, focusJobId, setFocusJobId, submitting, setSubmitting, reportResultIdRef, channel, models, targetModels, activeModel, planQueries, planOf, idsFor, quickReq, fullReq, probeReq, quickCount, fullCount, rowReq, hlwyOn, hlwyCatalog, enqueueHlwy, recompareHlwy, saveHlwyBaseline, hlwySettings, hlwyFlagEnabled, catalogEntries, autoBaseline, effectiveBaselineId, hlwyPlanQuery, hlwyPlan, hlwyPlanError, hlwySelectedEntry, rerunChannelMissing, rerunChannelMissingReason, hlwyStart, hlwyReq, customReq, totalReq, probeGroups, nothingToRun, startDisabled, startReason };
+    return { t, channelsData, isLoading, enqueueAudit, allJobs, activeJobCount, budget, channelFilter, setChannelFilter, channels, enabledChannels, visibleChannels, tab, setTab, channelId, setChannelId, modelNames, setModelNames, setModelNamesExplicit, preset, setPreset, selected, setSelected, pageState, setPageState, report, setReport, errorText, openRow, setOpenRow, hlwyChecked, setHlwyChecked, hlwyBaselineId, setHlwyBaselineId, hlwySamples, setHlwySamples, hlwyPanelOpen, setHlwyPanelOpen, rerunChannelId, setRerunChannelId, recompare, setRecompare, background, setBackground, focusJobId, setFocusJobId, submitting, setSubmitting, reportResultIdRef, channel, models, targetModels, activeModel, planQueries, planOf, idsFor, quickReq, fullReq, probeReq, quickCount, fullCount, rowReq, hlwyOn, hlwyCatalog, enqueueHlwy, recompareHlwy, saveHlwyBaseline, hlwySettings, hlwyFlagEnabled, catalogEntries, autoBaseline, effectiveBaselineId, hlwyPlanQuery, hlwyPlan, hlwyPlanError, hlwySelectedEntry, rerunChannelMissing, rerunChannelMissingReason, hlwyStart, hlwyReq, customReq, totalReq, probeGroups, nothingToRun, startDisabled, startReason };
 }

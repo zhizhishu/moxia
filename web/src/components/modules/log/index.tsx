@@ -12,10 +12,17 @@ import { useLogPageState } from './use-log-page-state';
 import { useLogPageControls } from './use-log-page-controls';
 import { renderLogRequestPage } from './log-request-page';
 
-// 三种视图共用的高度契约：页面根是 flex 列 + h-full + min-h-0，切换条保持自身高度，视图吃剩余高度。
-// PageWrapper 会给每个直属子项再套一层真实 motion.div，所以 [&>*] 变体必须把那层包装也变成
-// 「可收缩 + 末项 flex 列 + flex-1」；末项若不是 flex 列，里面的面板拿不到确定高度，只能按内容撑高。
+// 请求日志 / 图片·视频任务共用的高度契约：页面根是 flex 列 + h-full + min-h-0，切换条保持自身高度，
+// 视图吃剩余高度。PageWrapper 会给每个直属子项再套一层真实 motion.div，所以 [&>*] 变体必须把那层包装
+// 也变成「可收缩 + 末项 flex 列 + flex-1」；末项若不是 flex 列，里面的面板拿不到确定高度，只能按内容撑高。
 const LOG_TAB_SHELL_CLASS = 'box-border flex h-full min-h-0 min-w-0 flex-col gap-3 overflow-hidden rounded-t-3xl [&>*]:min-h-0 [&>*]:min-w-0 [&>*]:shrink-0 [&>*:last-child]:flex [&>*:last-child]:min-h-0 [&>*:last-child]:min-w-0 [&>*:last-child]:flex-1 [&>*:last-child]:flex-col';
+
+// 实时标签的载体：确定高度的 plain flex shell，不经过 PageWrapper。
+// PageWrapper 会给每个直属子项包一层 motion.div 且带 layout —— 实时标签里是逐行实测高度的虚拟列表，
+// 那层布局动画每次切换标签都会和测量抢同一帧，行位置与滚动位置跟着抖。这里只用普通元素：
+// 外壳固定 h-full + min-h-0 + flex-col，切换条 shrink-0，LiveTab 拿 flex-1 + min-h-0 的确定高度，
+// 于是 LiveTab 里那唯一一个原生纵滚容器才量得到可视高度（iOS 上「滚不动」就是这链断了）。
+const LIVE_TAB_SHELL_CLASS = 'box-border flex h-full min-h-0 min-w-0 flex-col gap-3 overflow-hidden rounded-t-3xl';
 
 export function Log() {
     const page = useLogPageState();
@@ -56,16 +63,16 @@ export function Log() {
         </div>
     );
 
-    // 视频任务视图有自己的查询与筛选（和请求日志的过滤维度完全不同，硬塞进同一套
-    // 筛选栏只会互相污染）。早返回放在所有 hook 之后：两种视图下 hook 顺序一致。
-    // 实时 / 图片·视频任务两个标签都有自己的数据与筛选（和请求日志完全不同维度），
+    // 三个标签各有自己的数据与筛选维度（实时=在途请求、任务=图片/视频、请求日志=已落库日志），
     // 早返回放在所有 hook 之后：三种视图下 hook 顺序一致。
+    // 实时标签绕开 PageWrapper 的逐子 motion.div layout（理由见 LIVE_TAB_SHELL_CLASS），
+    // 任务/请求日志两个标签的包装与行为一个字没动。
     if (logPanel === 'live') {
         return (
-            <PageWrapper className={LOG_TAB_SHELL_CLASS}>
+            <div className={LIVE_TAB_SHELL_CLASS}>
                 {logPanelSwitcher}
                 <LiveTab />
-            </PageWrapper>
+            </div>
         );
     }
     if (logPanel === 'tasks') {

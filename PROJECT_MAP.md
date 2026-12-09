@@ -52,7 +52,7 @@ Administrator sections are grouped; other roles use the flat user sequence. Unkn
 Root: `web/src/components/modules/`; production TS/TSX only; counts include nested files.
 Endpoint names below are relative to `web/src/api/endpoints/` (extension omitted).
 
-- [access-plan](web/src/components/modules/access-plan/index.tsx) (31 files): `access-plan`, `channel`, `model`, `setting`, `user`
+- [access-plan](web/src/components/modules/access-plan/index.tsx) (36 files): `access-plan`, `channel`, `model`, `setting`, `user`
 - [apikey-dashboard](web/src/components/modules/apikey-dashboard/index.tsx) (1 files): `apikey`, `user`
 - [channel](web/src/components/modules/channel/index.tsx) (42 files): `access-plan`, `channel`, `channel/hooks/list`,
   `channel/hooks/testing`, `channel/hooks/types`, `fingerprint-profile`, `model`, `model-audit`, `stats`
@@ -60,7 +60,7 @@ Endpoint names below are relative to `web/src/api/endpoints/` (extension omitted
 - [dashboard](web/src/components/modules/dashboard/index.tsx) (6 files): `dashboard`, `stats`, `user`
 - [home](web/src/components/modules/home/index.tsx) (11 files): `stats`, `user`
 - [key](web/src/components/modules/key/index.tsx) (24 files): `access-plan`, `apikey`, `guest-key`, `redeem`, `stats`, `user`
-- [log](web/src/components/modules/log/index.tsx) (43 files): `apikey`, `channel`, `intervention`, `log`, `log-severity`, `media-task`,
+- [log](web/src/components/modules/log/index.tsx) (45 files): `apikey`, `channel`, `intervention`, `log`, `log-severity`, `media-task`,
   `setting`, `user`
 - [login](web/src/components/modules/login/index.tsx) (1 files): `apikey`, `user`
 - [logo](web/src/components/modules/logo/index.tsx) (1 files): no direct endpoint imports

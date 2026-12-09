@@ -67,14 +67,15 @@ function RunningCard({
     return (
         <section className="rounded-3xl border border-border bg-card p-4 sm:p-5">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                {!queued && <Loader2 className="size-4 animate-spin text-primary" />}
-                <h4 className="min-w-0 truncate text-sm font-semibold">{jobTitle(job)}</h4>
-                <span className="text-xs text-muted-foreground">
+                {!queued && <Loader2 className="size-4 shrink-0 animate-spin text-primary" />}
+                {/* 标题常是真实模型名：换行显示全称，不截断。 */}
+                <h4 className="min-w-0 break-all text-sm font-semibold">{jobTitle(job)}</h4>
+                <span className="min-w-0 break-words text-xs text-muted-foreground">
                     {[preset, queued ? `${clock(job.created_at)} 排队` : `${clock(job.started_at || job.created_at)} 开始`, job.trigger === 'schedule' ? '定时' : '手动']
                         .filter(Boolean)
                         .join(' · ')}
                 </span>
-                <span className="ml-auto text-xs text-muted-foreground">
+                <span className="ml-auto min-w-0 break-words text-xs text-muted-foreground">
                     {queued
                         ? `排第 ${position}，前面的跑完就开始`
                         : [
@@ -88,7 +89,7 @@ function RunningCard({
                     variant="outline"
                     size="sm"
                     data-compact="true"
-                    className="h-7 rounded-lg text-xs max-sm:min-h-0 max-sm:min-w-0"
+                    className="h-7 rounded-lg text-xs max-sm:min-h-11"
                     onClick={onCancel}
                     disabled={canceling}
                 >
@@ -102,9 +103,9 @@ function RunningCard({
             {blocks.length > 0 && (
                 <div className="mt-3 grid grid-cols-4 gap-2 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-2 [&>*]:min-w-0 [&>*]:md:col-span-2 [&>*]:lg:col-span-3">
                     {blocks.map((block) => (
-                        <div key={block.id} className={cn('rounded-xl px-3 py-2', BLOCK_STYLE[block.state])}>
-                            <p className="truncate text-xs font-semibold">{block.label}</p>
-                            <p className="mt-0.5 truncate text-[11px] tabular-nums opacity-80">{block.detail}</p>
+                        <div key={block.id} className={cn('min-w-0 rounded-xl px-3 py-2', BLOCK_STYLE[block.state])}>
+                            <p className="break-all text-xs font-semibold">{block.label}</p>
+                            <p className="mt-0.5 break-all text-[11px] tabular-nums opacity-80">{block.detail}</p>
                         </div>
                     ))}
                 </div>
@@ -124,10 +125,11 @@ export function TasksView({
     const cancelJob = useCancelAuditJob();
     const running = queueOrder(jobs ?? []);
     return (
-        <div className="min-w-0 space-y-4">
+        // 手机：本页按钮（取消等主要操作）统一 44px 命中区，桌面密度不变。
+        <div className="min-w-0 space-y-4 max-sm:[&_button]:min-h-11">
             <div className="flex flex-wrap items-baseline justify-between gap-2 px-1">
                 <h3 className="text-base font-semibold">进行中 · {running.length}</h3>
-                <p className="text-xs text-muted-foreground">后台在跑，关掉页面不影响；跑完到下面「记录」里看报告。</p>
+                <p className="min-w-0 break-words text-xs text-muted-foreground">后台在跑，关掉页面不影响；跑完到下面「记录」里看报告。</p>
             </div>
             {running.length === 0 ? (
                 <div className="rounded-3xl border border-dashed border-border/70 bg-muted/20 p-6 text-center text-sm text-muted-foreground">
