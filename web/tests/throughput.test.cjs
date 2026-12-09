@@ -145,9 +145,14 @@ test('分母不许被换成其它时间量：20 token / 5ms = 4000 tok/s（真�
     assert.equal(fast.tps, 4000);
     // 若拿 "10ms 兑底" 当分母，这里只会得到 2000——那就不是这条行自己的耗时了。
     assert.deepEqual(assessOverallThroughput({ output_tokens: 20, use_time: 5 }), { available: true, text: '4000', tps: 4000 });
-    // 首字后窗口仍然各自独立：5ms 的总耗时连 1s 门槌都过不了，参考值缺席。
+    // 首字后窗口仍然各自独立：20 token 不足 100 token 门槛先被拒，参考值缺席；
+    // 满 100 token 但总耗时不足 1s 时，拒因才落到 duration_invalid。
     assert.equal(fast.generation, undefined);
-    assert.equal(fast.generationReason, 'duration_invalid');
+    assert.equal(fast.generationReason, 'output_too_short');
+    const shortTotal = assessThroughput({ output_tokens: 100, use_time: 500 });
+    assert.equal(shortTotal.available, true);
+    assert.equal(shortTotal.generation, undefined);
+    assert.equal(shortTotal.generationReason, 'duration_invalid');
 });
 
 test('NaN 首字只影响参考值，不影响主徽标', () => {
@@ -245,5 +250,5 @@ test('卡片源码：主徽标不带约等前缀，气泡保留首字后参考',
     assert.doesNotMatch(src, /≈/, '主徽标不许再用约等前缀（那正是两套公式的痕迹）');
     assert.match(src, /tpsHintOverall/, '气泡必须说明主徽标是全程均速');
     assert.match(src, /tpsHintGen/, '气泡必须保留首字后生成速度参考与说明');
-    assert.match(src, /assessment\.generation/, '参考值只在窗口可采信时列出');
+    assert.match(src, /tpsAssessment\.generation/, '参考值只在窗口可采信时列出');
 });

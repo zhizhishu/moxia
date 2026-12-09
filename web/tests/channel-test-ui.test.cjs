@@ -73,6 +73,7 @@ test('custom image test uses the same-origin standard path while the saved field
     h.button().props.onClick();
     assert.equal(h.writes[0].request.endpoint, 'openai_images_generations');
     assert.equal(h.writes[0].request.channel.openai_images_path, 'https://upstream.example/custom/images');
+});
 
 /* ---------------------- 内联测试（渠道编辑页） ---------------------- */
 

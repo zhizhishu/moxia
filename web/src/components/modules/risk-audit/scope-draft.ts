@@ -130,7 +130,7 @@ export function planLabel(id: number, plans: ScopeLookups['plans'] = []): string
     return name ? `#${id} ${name}` : `#${id}`;
 }
 
-/** 带类型前缀的标签：`方案·#3 VIP` / `渠道·#12 上游 A` / `方案·#3 VIP → 渠道·#12 上游 A`。 */
+/** 带类型前缀的标签：`方案·#3 名称` / `渠道·#12 名称` / `方案·#3 名称 → 渠道·#12 名称`。 */
 export function refLabel(t: ScopeTranslate, ref: ScopeRef, lookups: ScopeLookups = {}): string {
     const planType = t('scope.planTitle');
     const channelType = t('scope.channelTitle');

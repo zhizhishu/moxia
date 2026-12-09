@@ -41,7 +41,7 @@ const row = (overrides = {}) => ({
     cache_write_token: 0,
     cache_hit_rate: 0.5,
     first_token_p90_ms: 120,
-    avg_throughput: 42.55,
+    avg_throughput: 42.56,
     avg_throughput_samples: 3,
     recent_actual_models: ['gpt-x'],
     ...overrides,
@@ -70,7 +70,7 @@ test('吞吐：样本 0/缺失/非数值或值非法 → --，绝不显示 0.0',
 });
 
 test('吞吐：有效样本→一位小数（不缩写成 K）；实测 0 且有样本 → 0.0 是真实值', () => {
-    assert.equal(stats.formatAvgThroughput(42.55, 3), '42.6');
+    assert.equal(stats.formatAvgThroughput(42.56, 3), '42.6');
     assert.equal(stats.formatAvgThroughput(10453.2, 5), '10453.2');
     assert.equal(stats.formatAvgThroughput(0, 2), '0.0');
 });

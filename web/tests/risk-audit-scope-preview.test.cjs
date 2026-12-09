@@ -182,6 +182,7 @@ test('scopeFullyExcluded: only when every explicit include is covered by an excl
     assert.equal(scope.scopeFullyExcluded(config({ scope: 'channels', channel_ids: [12], exclude_channel_ids: [93] })), false);
     assert.equal(scope.scopeFullyExcluded(config({ scope: 'channels' })), false, '没有显式包含不算「全被排除」');
     assert.equal(scope.scopeFullyExcluded(config({ scope: 'global', exclude_channel_ids: [12] })), false, 'global 没有包含项');
+    assert.equal(scope.scopeFullyExcluded(config({ scope: 'global', plan_ids: [3], exclude_plan_ids: [3] })), false, 'global 模式下忽略残留的包含项');
 });
 
 test('withScopeTargets / withScopeExcludeTargets only touch their own three keys', () => {
