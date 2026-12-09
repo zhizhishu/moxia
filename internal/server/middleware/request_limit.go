@@ -34,6 +34,10 @@ import (
 //      周期共用全站默认的 window_minutes）；
 //   3. settings 的 user_request_limit JSON（model.RequestLimitConfig）。
 //
+// TPM（users.request_limit_tpm，每分钟 token 数，固定 60 秒滑窗）只属于第 1 层：窗口、准入
+// 与记账全在 request_limit_tpm.go，这里只留一个挂载点 admitRequestLimitTokens（被拒时不占
+// 请求数名额），成功位与 token 是两条独立的账。
+//
 // 计数桶（键）里只有 **(用户, 有效方案 ID)** 两项（报告 R10 口径）：
 //   - 换 Key 不换方案 → 同一条窗口（同一个人多把 Key 在同一个方案上合计）；
 //   - 同一个方案改名 / 换别名 / 渠道回退 → 还是同一个数值 plan ID，还是同一条窗口；
@@ -141,14 +145,17 @@ type requestLimitLayer struct {
 	label string
 	// windowMinutes 是这一层生效的周期（分钟）。方案层与全站默认共用全站默认周期。
 	windowMinutes int
-	// maxRequests / maxSuccess 是生效的两个上限，0 = 这一项不限。
+	// maxRequests / maxSuccess / maxTPM 是生效的三项上限，0 = 这一项不限。
+	// maxTPM 只来自用户层（owner.RequestLimitTPM，固定 60 秒窗口，见 request_limit_tpm.go）。
 	maxRequests int
 	maxSuccess  int
+	maxTPM      int
 }
 
 // unlimited 报告这一层是否等于「什么都不限」：闸门因此连时钟都不读、一个表项都不建。
+// maxTPM 必须算进来：只配了 TPM、RPM/成功数都是 0 的用户层不能被这条快路径放过去。
 func (l requestLimitLayer) unlimited() bool {
-	return l.windowMinutes <= 0 || (l.maxRequests <= 0 && l.maxSuccess <= 0)
+	return l.windowMinutes <= 0 || (l.maxRequests <= 0 && l.maxSuccess <= 0 && l.maxTPM <= 0)
 }
 
 func (l requestLimitLayer) window() time.Duration {
@@ -220,18 +227,10 @@ func resolveRequestLimit(c *gin.Context, owner model.User, plan *model.AccessPla
 		globalWindow = model.RequestLimitMinWindowMinutes
 	}
 
-	// 1) 单用户例外：开关打开就无视方案与全站默认。周期没填（0）时回退到全站默认周期。
+	// 1) 用户例外：开关打开就无视方案与全站默认（这一层的构造、周期默认 1 分钟与 TPM 口径
+	// 都在 request_limit_tpm.go 的 userRequestLimitLayer 里）。
 	if owner.RequestLimitEnabled {
-		windowMinutes := owner.RequestLimitWindowMinutes
-		if windowMinutes < model.RequestLimitMinWindowMinutes {
-			windowMinutes = globalWindow
-		}
-		return requestLimitLayer{
-			label:         "user exception",
-			windowMinutes: windowMinutes,
-			maxRequests:   owner.RequestLimitRequests,
-			maxSuccess:    owner.RequestLimitSuccess,
-		}, planID, true
+		return userRequestLimitLayer(owner, globalWindow), planID, true
 	}
 
 	// 2) 方案覆盖：0 = 这一项跟随全站默认；两项都是 0 = 这一层没做覆盖，落到全站默认。
@@ -885,6 +884,8 @@ var requestLimiter = newRequestLimitLimiter()
 // （同 balancer.ResetChannelGates 的用法）。
 func ResetRequestLimits() {
 	requestLimiter.reset()
+	// TPM 窗口与请求数 / 成功数窗口同一份生命周期：清空就一起清（见 request_limit_tpm.go）。
+	requestLimitTokens.reset()
 	requestLimitSettingCache.mu.Lock()
 	requestLimitSettingCache.valid = false
 	requestLimitSettingCache.mu.Unlock()
@@ -905,6 +906,8 @@ type RequestLimitAdmission struct {
 	WindowMinutes int
 	MaxRequests   int
 	MaxSuccess    int
+	// MaxTPM 是用户层的每分钟 token 上限（0 = 不限）：TPM 的窗口固定 60 秒，不看 WindowMinutes。
+	MaxTPM int
 }
 
 // RequestLimitAdmissionOf 只读地取这次请求的准入结果。
@@ -957,6 +960,10 @@ func admitRequestLimit(c *gin.Context, apiKey model.APIKey, owner model.User) (f
 	// 计数桶只有 (用户, 有效方案 ID) 两项：同用户多 Key 同方案合计、换方案分桶，
 	// 见文件头 R10/R18。
 	key := requestLimitCounterKey{userID: owner.ID, planID: planID}
+	// TPM 先判：被 token 窗口挡下的这一发不占请求数名额（逻辑全在 request_limit_tpm.go）。
+	if admitRequestLimitTokens(c, key, layer, planID, apiKey, owner) {
+		return nil, true
+	}
 	// 准入与预留是一次原子动作：两项上限都看过之后才写总量标记、才占成功在途位。
 	decision, slot := requestLimiter.admit(key, layer.maxRequests, layer.maxSuccess, layer.window())
 	if !decision.allowed {
@@ -970,6 +977,7 @@ func admitRequestLimit(c *gin.Context, apiKey model.APIKey, owner model.User) (f
 		WindowMinutes: layer.windowMinutes,
 		MaxRequests:   layer.maxRequests,
 		MaxSuccess:    layer.maxSuccess,
+		MaxTPM:        layer.maxTPM,
 	})
 	if slot == nil {
 		// 零成功上限（maxSuccess<=0）：没有成功预留，也就不需要在 handler 返回时结算。
@@ -1243,23 +1251,6 @@ func requestLimitBucketLabel(planID int) string {
 		return "plan #" + strconv.Itoa(planID)
 	}
 	return "no plan"
-}
-
-// requestLimitMessage 是给客户端与日志共用的一句话：写清是「哪一层、哪个桶、多少/上限、多久后能再来」。
-func requestLimitMessage(layer requestLimitLayer, decision requestLimitDecision, planID int, seconds int) string {
-	what := "requests"
-	switch decision.kind {
-	case requestLimitKindSuccess:
-		what = "successful requests"
-	case requestLimitKindSuccessInFlight:
-		// 在途占满：已完成数还没到上限，当前数目是「已完成 + 在途」。
-		what = "successful requests in flight"
-	case requestLimitKindSuccessCapacity:
-		what = "successful request windows"
-	}
-	return "request limit exceeded: " + what + " " + strconv.Itoa(decision.current) + "/" + strconv.Itoa(decision.limit) +
-		" in " + strconv.Itoa(layer.windowMinutes) + "m (" + layer.label + ", bucket " + requestLimitBucketLabel(planID) +
-		"), retry after " + strconv.Itoa(seconds) + "s"
 }
 
 // writeRequestLimitErrorBody 按入站协议写 429 body：/responses（含 backend-api/codex）

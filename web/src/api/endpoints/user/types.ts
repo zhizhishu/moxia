@@ -32,13 +32,15 @@ export interface User {
     monthly_used: number;
     monthly_expire_at: number;
     monthly_reset_at: number;
-    /** 请求次数限制的「单用户例外」（next-1129b，优先级最高）：开关打开就无视方案与全站默认，
-     *  只按 request_limit_window_minutes 分钟最多 request_limit_requests 次 / 成功 request_limit_success 次。
-     *  0 = 不限；window 为 0 时回退到全站默认周期。 */
+    /** 用户独立限速（优先级最高）：开关打开就无视方案与全站默认，只按这里的
+     *  RPM（request_limit_requests，每周期最多几次请求）/ TPM（request_limit_tpm，每分钟最多几个 token，
+     *  固定 60 秒窗口）/ 窗口内成功数（request_limit_success）。0 = 不限；
+     *  window 为 0 时按 1 分钟计。 */
     request_limit_enabled?: boolean;
     request_limit_window_minutes?: number;
     request_limit_requests?: number;
     request_limit_success?: number;
+    request_limit_tpm?: number;
     daily_limit?: number;
     daily_used?: number;
     daily_remaining?: number;

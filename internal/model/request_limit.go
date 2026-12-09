@@ -18,7 +18,9 @@ import (
 //   2. 方案覆盖：access_plans.request_limit_requests / request_limit_success
 //      （0 = 这一项跟随全站默认；周期共用全站默认的 window_minutes —— 与 new-api
 //      的 ModelRequestRateLimitGroup 同口径：分组覆盖请求数，共用同一个周期）；
-//   3. 单用户例外：users.request_limit_*（有自己的开关与周期；开着就无视方案与全站默认）。
+//   3. 用户独立限速：users.request_limit_*（有自己的开关与周期；开着就无视方案与全站默认）。
+//      这一层多一项 TPM（users.request_limit_tpm = 每分钟最多多少 token，固定 60 秒滑窗，
+//      见 internal/server/middleware/request_limit_tpm.go）；方案与全站默认没有 TPM 项。
 //
 // 0 = 不限；服务端拒绝负数（Validate / ValidateRequestLimitCounts 在写入口拦，
 // 不存在「负数静默当成不限」这条路）。
@@ -121,6 +123,21 @@ func ValidateRequestLimitCounts(requests, success int) error {
 	}
 	if requests > RequestLimitMaxCount || success > RequestLimitMaxCount {
 		return fmt.Errorf("request limit counts must be <= %d", RequestLimitMaxCount)
+	}
+	return nil
+}
+
+// ValidateRequestLimitTokens 校验每分钟 token 上限（TPM，Track 22）。0 = 不限，合法；负数拒绝。
+//
+// TPM 只属于「用户独立限速」这一层（users.request_limit_tpm）：全站默认与方案覆盖仍然只有
+// 请求数 / 成功数两项，窗口沿用全站默认周期（见本文件头部三层配置），这里不顺手把 TPM
+// 往那两层铺。上限复用 RequestLimitMaxCount：同一个数量级够用，也不会把计数做溢出。
+func ValidateRequestLimitTokens(tpm int) error {
+	if tpm < 0 {
+		return fmt.Errorf("request limit tpm must not be negative")
+	}
+	if tpm > RequestLimitMaxCount {
+		return fmt.Errorf("request limit tpm must be <= %d", RequestLimitMaxCount)
 	}
 	return nil
 }

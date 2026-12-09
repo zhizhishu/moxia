@@ -78,7 +78,7 @@ Endpoint names below are relative to `web/src/api/endpoints/` (extension omitted
 - [toolbar](web/src/components/modules/toolbar/index.tsx) (3 files): no direct endpoint imports
 - [usage](web/src/components/modules/usage.tsx) (1 files): `usage-report`, `user`
 - [usage-mobile-cards](web/src/components/modules/usage-mobile-cards.tsx) (1 files): no direct endpoint imports
-- [user](web/src/components/modules/user/index.tsx) (28 files): `access-plan`, `apikey`, `redeem`, `stats`, `user`, `user-limits`
+- [user](web/src/components/modules/user/index.tsx) (29 files): `access-plan`, `apikey`, `redeem`, `stats`, `user`, `user-limits`
 
 ## Endpoint buckets / 前端 API
 
@@ -331,7 +331,7 @@ Imports below are direct handler → admin package edges, not exclusive ownershi
 - [internal/archguard](internal/archguard) (4 Go files, including tests): selected import/physical-size/migration checks, not a general DAG
   checker.
 - [internal/client](internal/client) (17 Go files, including tests): outbound transport; snapshot reads instead of op imports.
-- [internal/db](internal/db) (70 Go files, including tests): database setup and frozen migration set.
+- [internal/db](internal/db) (72 Go files, including tests): database setup and frozen migration set.
   Subtrees: `migrate/`
 - [internal/fingerprint](internal/fingerprint) (3 Go files, including tests): shared fingerprint helpers.
 - [internal/jobs](internal/jobs) (28 Go files, including tests): explicit lifecycle owner plus audit/probe background workers.

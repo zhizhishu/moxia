@@ -60,11 +60,12 @@ type UserPatchRequest struct {
 	MonthlyResetAtISO  *string     `json:"monthly_reset_at_iso,omitempty"`
 	NextResetAtISO     *string     `json:"next_reset_at_iso,omitempty"`
 	Note               *string     `json:"note,omitempty"`
-	// 单用户例外（「用户 × 方案 请求次数限制」的最高优先级层）：nil = 不改。
+	// 用户独立限速（「用户 × 方案 请求次数限制」的最高优先级层）：nil = 不改。
 	RequestLimitEnabled       *bool  `json:"request_limit_enabled,omitempty"`
 	RequestLimitWindowMinutes *int   `json:"request_limit_window_minutes,omitempty"`
 	RequestLimitRequests      *int   `json:"request_limit_requests,omitempty"`
 	RequestLimitSuccess       *int   `json:"request_limit_success,omitempty"`
+	RequestLimitTPM           *int   `json:"request_limit_tpm,omitempty"`
 	AccessPlanIDs             *[]int `json:"access_plan_ids,omitempty"`
 	DefaultAccessPlanID       *int   `json:"default_access_plan_id,omitempty"`
 	// 乐观并发（可选）：客户端开窗时看到的旧方案状态。必须与方案字段一起发，否则整条请求被拒；

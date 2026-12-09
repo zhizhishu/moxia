@@ -33,13 +33,16 @@ type User struct {
 	MonthlyUsed     float64    `json:"monthly_used" gorm:"type:real;default:0"`
 	MonthlyExpireAt int64      `json:"monthly_expire_at" gorm:"default:0"`
 	MonthlyResetAt  int64      `json:"monthly_reset_at" gorm:"default:0"`
-	// 「用户 × 方案 请求次数限制」的单用户例外（优先级最高，见 model/request_limit.go）：
-	// 开关打开就无视方案与全站默认，只按这里的 N 分钟最多 M 次；0 = 不限。
-	// RequestLimitWindowMinutes 是这一层自己的周期（分钟），0 时回退到全站默认周期。
+	// 这个人自己的限速（「用户独立限速」，优先级最高，见 model/request_limit.go）：
+	// 开关打开就无视方案与全站默认，只按这里的 N 分钟最多 M 次 / 每分钟最多 T 个 token；
+	// 0 = 不限。RequestLimitWindowMinutes 是这一层自己的统计周期（分钟），0 时按 1 分钟。
+	// RequestLimitTPM 是每分钟 token 上限（TPM，固定 60 秒滑窗，见 middleware
+	// request_limit_tpm.go）；请求次数那一项 request_limit_requests 在界面上就是 RPM。
 	RequestLimitEnabled       bool   `json:"request_limit_enabled" gorm:"not null;default:false"`
 	RequestLimitWindowMinutes int    `json:"request_limit_window_minutes" gorm:"not null;default:0"`
 	RequestLimitRequests      int    `json:"request_limit_requests" gorm:"not null;default:0"`
 	RequestLimitSuccess       int    `json:"request_limit_success" gorm:"not null;default:0"`
+	RequestLimitTPM           int    `json:"request_limit_tpm" gorm:"not null;default:0"`
 	RegisterIP                string `json:"register_ip,omitempty" gorm:"size:128"`
 	LastRelayIP               string `json:"last_relay_ip,omitempty" gorm:"size:128"`
 	LastRelayAt               int64  `json:"last_relay_at" gorm:"default:0"`
@@ -144,11 +147,12 @@ type UserCreateRequest struct {
 	MonthlyResetAtISO  string     `json:"monthly_reset_at_iso,omitempty"`
 	NextResetAtISO     string     `json:"next_reset_at_iso,omitempty"`
 	Note               string     `json:"note"`
-	// 单用户例外（可选，建用户时就能定；负数由 op.UserCreate 拒绝）：
+	// 用户独立限速（可选，建用户时就能定；负数由 op.UserCreate 拒绝，0 = 不限）：
 	RequestLimitEnabled       bool  `json:"request_limit_enabled,omitempty"`
 	RequestLimitWindowMinutes int   `json:"request_limit_window_minutes,omitempty"`
 	RequestLimitRequests      int   `json:"request_limit_requests,omitempty"`
 	RequestLimitSuccess       int   `json:"request_limit_success,omitempty"`
+	RequestLimitTPM           int   `json:"request_limit_tpm,omitempty"`
 	AccessPlanIDs             []int `json:"access_plan_ids,omitempty"`
 	DefaultAccessPlanID       int   `json:"default_access_plan_id,omitempty"`
 }

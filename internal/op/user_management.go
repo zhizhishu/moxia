@@ -41,11 +41,17 @@ func UserCreate(req model.UserCreateRequest, ctx context.Context) (model.User, e
 		return model.User{}, err
 	}
 	monthlyResetAt = ensureMonthlyResetAt(monthlyLimit, monthlyExpireAt, monthlyResetAt, time.Now())
-	// 请求次数限制的单用户例外：负数拒绝；开关打开时周期必须 ≥ 1 分钟（0 = 用全站默认周期）。
+	// 用户独立限速：负数一律拒绝；0 = 不限。窗口 0 合法（运行时就按默认 1 分钟，
+	// 见 middleware 的用户层构造）——界面上的「周期空着」不应该把保存拦住。
 	if err := model.ValidateRequestLimitCounts(req.RequestLimitRequests, req.RequestLimitSuccess); err != nil {
 		return model.User{}, err
 	}
-	if err := model.ValidateRequestLimitWindow(req.RequestLimitWindowMinutes, req.RequestLimitEnabled); err != nil {
+	if err := model.ValidateRequestLimitTokens(req.RequestLimitTPM); err != nil {
+		return model.User{}, err
+	}
+	// 周期 0 只在「配了 RPM 或 TPM」时合法（运行时按 1 分钟）；旧形态（只配成功数 /
+	// 什么都没配）保持既有校验：开着就必须 ≥ 1 分钟。
+	if err := model.ValidateRequestLimitWindow(req.RequestLimitWindowMinutes, req.RequestLimitEnabled && req.RequestLimitRequests <= 0 && req.RequestLimitTPM <= 0); err != nil {
 		return model.User{}, err
 	}
 
@@ -64,6 +70,7 @@ func UserCreate(req model.UserCreateRequest, ctx context.Context) (model.User, e
 		RequestLimitWindowMinutes: req.RequestLimitWindowMinutes,
 		RequestLimitRequests:      req.RequestLimitRequests,
 		RequestLimitSuccess:       req.RequestLimitSuccess,
+		RequestLimitTPM:           req.RequestLimitTPM,
 	}
 	// 口令散列在锁外做：bcrypt 慢，不应该占着 userPlanWriteMu。
 	if err := user.HashPassword(); err != nil {

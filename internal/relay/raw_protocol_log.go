@@ -17,6 +17,9 @@ func (m *rawProtocolRelayMetrics) Save(ctx context.Context, success bool, err er
 	// 请求次数限制（用户×方案）的成功位在这里结算（M1，next-1130）：raw 透传族的终态
 	// 以本函数的 success 为准（流头 200 不算成功；实时语音的成功由会话终态单独报）。
 	middleware.RequestLimitSettleTerminal(ctx, success)
+	// 用户独立限速的 TPM 记账（Track 22）：口径与 metrics_persist.go 一致——
+	// 这次请求真实的 input + output token，一次请求只记一笔，没配 TPM 时是空操作。
+	middleware.RequestLimitRecordTokens(ctx, m.Stats.InputToken+m.Stats.OutputToken)
 	duration := time.Since(m.StartTime)
 	persistCtx, cancel := metricsPersistContext()
 	defer cancel()

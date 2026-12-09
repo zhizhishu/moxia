@@ -123,9 +123,9 @@ func userPatchLocked(tx *gorm.DB, req model.UserPatchRequest, actorID int, ctx c
 		}
 	}
 
-	// 请求次数限制的单用户例外（最高优先级层）：nil = 不改。每一项都先校验收到的值，
-	// 再按「改完之后」的组合校验一次（开关打开时周期必须 ≥ 1 分钟）；负数直接报错，
-	// 不收敛成 0 —— 那会把「填错了」静默变成「不限」。
+	// 用户独立限速（最高优先级层）：nil = 不改。每一项都先校验收到的值，
+	// 再按「改完之后」的组合校验一次；负数直接报错，不收敛成 0 —— 那会把「填错了」
+	// 静默变成「不限」。TPM（每分钟 token 上限）与 RPM/成功数同一套口径：0 = 不限。
 	requestLimitTouched := false
 	if req.RequestLimitEnabled != nil {
 		user.RequestLimitEnabled = *req.RequestLimitEnabled
@@ -138,6 +138,14 @@ func userPatchLocked(tx *gorm.DB, req model.UserPatchRequest, actorID int, ctx c
 		}
 		user.RequestLimitWindowMinutes = *req.RequestLimitWindowMinutes
 		updates["request_limit_window_minutes"] = user.RequestLimitWindowMinutes
+		requestLimitTouched = true
+	}
+	if req.RequestLimitTPM != nil {
+		if err := model.ValidateRequestLimitTokens(*req.RequestLimitTPM); err != nil {
+			return model.User{}, "", err
+		}
+		user.RequestLimitTPM = *req.RequestLimitTPM
+		updates["request_limit_tpm"] = user.RequestLimitTPM
 		requestLimitTouched = true
 	}
 	if req.RequestLimitRequests != nil || req.RequestLimitSuccess != nil {
@@ -158,8 +166,10 @@ func userPatchLocked(tx *gorm.DB, req model.UserPatchRequest, actorID int, ctx c
 		requestLimitTouched = true
 	}
 	if requestLimitTouched {
-		// 这一层真的启用了才要求周期合法：未启用时 0 只是「还没填」，闸门会回退到全站默认周期。
-		if err := model.ValidateRequestLimitWindow(user.RequestLimitWindowMinutes, user.RequestLimitEnabled); err != nil {
+		// 窗口 0 只在「改完之后的用户配了 RPM 或 TPM」时合法（运行时按 1 分钟）；旧形态
+		// （只配成功数 / 什么都没配）保持既有校验：开着就必须 ≥ 1 分钟。负数与非整数仍由上面拒。
+		requireWindow := user.RequestLimitEnabled && user.RequestLimitRequests <= 0 && user.RequestLimitTPM <= 0
+		if err := model.ValidateRequestLimitWindow(user.RequestLimitWindowMinutes, requireWindow); err != nil {
 			return model.User{}, "", err
 		}
 	}
