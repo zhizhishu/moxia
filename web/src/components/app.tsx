@@ -138,6 +138,24 @@ export function AppContainer() {
                             }
                             break;
                         }
+                        case 'live-routing': {
+                            // 该路由只给管理员：只有管理员才预取路由快照与用户列表。
+                            if (isAdmin) {
+                                prefetches.push(
+                                    queryClient.prefetchQuery({
+                                        queryKey: ['/api/v1/routing/snapshot'],
+                                        queryFn: async () => apiClient.get('/api/v1/routing/snapshot'),
+                                    })
+                                );
+                                prefetches.push(
+                                    queryClient.prefetchQuery({
+                                        queryKey: ['users', 'list', viewerScope],
+                                        queryFn: async () => apiClient.get('/api/v1/user/list'),
+                                    })
+                                );
+                            }
+                            break;
+                        }
                         case 'user': {
                             prefetches.push(
                                 queryClient.prefetchQuery({

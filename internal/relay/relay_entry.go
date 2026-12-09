@@ -210,6 +210,8 @@ func handlerImpl(inboundType inbound.InboundType, c *gin.Context, testChannel *d
 		internalTestChannel, anthropicAliases, preferStreamRouting, routeResult, originalRequest,
 		base, rescueLease, requestEndpoint, requestAudit, promptRules,
 	)
+	h.initRoutingTrace()
+	defer h.finishRoutingTraceOnExit()
 	// The attempt context is disposable; the client/rescue deadline remains its parent.
 	h.beginControlledAttempt = func() func() {
 		parent := h.c.Request

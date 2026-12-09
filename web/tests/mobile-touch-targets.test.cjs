@@ -307,7 +307,7 @@ test('NavBar: admin dock is fixed full-width five slots; sidebar and dock routes
     assert.equal(buttons[4].props['data-nav-more'], 'true');
     assert.equal(buttons[4].props['data-active'], 'true', 'overflow route highlights More');
     const desktop = find(nav, (n) => n.type === 'motion.button');
-    assert.equal(desktop.length, 16);
+    assert.equal(desktop.length, 17);
     assert.deepEqual(new Set(desktop.map((n) => n.props['data-route-id'])), new Set(routeConfig().ADMIN_ROUTE_IDS));
     buttons[1].props.onClick();
     await new Promise((resolve) => setImmediate(resolve));
@@ -325,7 +325,7 @@ test('NavBar: normal-user dock follows USER_ROUTE_IDS exactly, without More or o
     assert.equal(buttons[2].props['aria-current'], 'page');
 });
 
-test('More drawer: all 16 routes in five groups, four columns, complete labels and close-on-select', () => {
+test('More drawer: all 17 routes in five groups, four columns, complete labels and close-on-select', () => {
     const config = routeConfig();
     const events = [];
     const { NavMoreDrawer } = load('src/components/modules/navbar/nav-more-drawer.tsx', {
@@ -341,7 +341,7 @@ test('More drawer: all 16 routes in five groups, four columns, complete labels a
     const drawer = NavMoreDrawer({ open: true, activeItem: 'redact', routes: config.routesForRole('admin'), onSelect: (id) => events.push(id), onOpenChange: (open) => events.push(open) });
     assert.equal(find(drawer, (n) => n.type === 'section').length, 5);
     const routes = find(drawer, (n) => n.type === 'button' && n.props['data-route-id']);
-    assert.equal(routes.length, 16);
+    assert.equal(routes.length, 17);
     assert.deepEqual(new Set(routes.map((n) => n.props['data-route-id'])), new Set(config.ADMIN_ROUTE_IDS));
     for (const route of routes) {
         assert.match(route.props.className, /min-h-16 min-w-0/);

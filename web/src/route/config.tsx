@@ -1,7 +1,7 @@
 import { lazyWithPreload } from './lazy-with-preload';
 import { lazy, ComponentType } from 'react';
 import type { LucideIcon } from 'lucide-react';
-import { BadgeDollarSign, ChartColumn, Home, Radio, Settings, Logs, KeyRound, Users, GitBranch, MessageSquareText, Database, ScanEye, Shield, EyeOff, LayoutDashboard, Plug } from 'lucide-react';
+import { BadgeDollarSign, ChartColumn, Home, Radio, Settings, Logs, KeyRound, Users, GitBranch, MessageSquareText, Database, ScanEye, Shield, EyeOff, LayoutDashboard, Plug, Workflow } from 'lucide-react';
 
 export type LazyComponent = ReturnType<typeof lazy> & {
     preload: () => Promise<{ default: ComponentType<Record<string, never>> }>
@@ -30,11 +30,13 @@ const RiskAudit_Module = lazyWithPreload(() => import('@/components/modules/risk
 const User_Module = lazyWithPreload(() => import('@/components/modules/user').then(m => ({ default: m.UserManagement })));
 const MCP_Module = lazyWithPreload(() => import('@/components/modules/mcp').then(m => ({ default: m.MCP })));
 const Usage_Module = lazyWithPreload(() => import('@/components/modules/usage').then(m => ({ default: m.Usage })));
+const LiveRouting_Module = lazyWithPreload(() => import('@/components/modules/live-routing').then(m => ({ default: m.LiveRouting })));
 
 export const ROUTES: RouteConfig[] = [
     { id: 'home', label: 'Home', icon: Home, component: Home_Module },
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard, component: Dashboard_Module },
     { id: 'usage', label: 'Usage', icon: ChartColumn, component: Usage_Module },
+    { id: 'live-routing', label: 'Live Routing', icon: Workflow, component: LiveRouting_Module },
     { id: 'user', label: 'Users', icon: Users, component: User_Module },
     { id: 'key', label: 'API Key', icon: KeyRound, component: Key_Module },
     { id: 'access-plan', label: 'Plans', icon: GitBranch, component: AccessPlan_Module },
@@ -56,7 +58,7 @@ export const CONTENT_MAP = ROUTES.reduce((acc, route) => {
 }, {} as Record<string, LazyComponent>);
 
 // 'dashboard'（仪表盘）只给管理员：它的接口是全站口径、AdminOnly。
-export const ADMIN_ROUTE_IDS = ['home', 'dashboard', 'usage', 'user', 'key', 'access-plan', 'model', 'channel', 'redact', 'migration', 'mcp', 'prompt', 'audit', 'risk-audit', 'log', 'setting'] as const;
+export const ADMIN_ROUTE_IDS = ['home', 'dashboard', 'usage', 'live-routing', 'user', 'key', 'access-plan', 'model', 'channel', 'redact', 'migration', 'mcp', 'prompt', 'audit', 'risk-audit', 'log', 'setting'] as const;
 export const USER_ROUTE_IDS = ['home', 'usage', 'key', 'log', 'mcp'] as const;
 
 // 手机底栏只有 5 个槽位（grid-cols-5）：管理员放 4 条高频路由 + 第 5 个「更多」抽屉，
@@ -92,7 +94,7 @@ export function routesForRole(role?: string | null) {
 // 各组 id 合集与原权限集合完全一致（一个 id 不多不少）。
 export interface NavGroupConfig { labelKey: string; routeIds: readonly string[] }
 export const ADMIN_NAV_GROUPS: readonly NavGroupConfig[] = [
-    { labelKey: 'groupOverview', routeIds: ['home', 'dashboard', 'usage'] },
+    { labelKey: 'groupOverview', routeIds: ['home', 'dashboard', 'usage', 'live-routing'] },
     { labelKey: 'groupAccess', routeIds: ['user', 'key', 'access-plan', 'model'] },
     { labelKey: 'groupUpstream', routeIds: ['channel', 'redact', 'migration', 'mcp'] },
     { labelKey: 'groupControl', routeIds: ['prompt', 'audit', 'risk-audit', 'log'] },

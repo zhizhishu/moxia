@@ -3,16 +3,17 @@ package relay
 import (
 	"context"
 	"net/http"
+	"strings"
 	"sync/atomic"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
 	"github.com/zhizhishu/moxia/internal/relay/balancer"
 	"github.com/zhizhishu/moxia/internal/transformer/inbound"
 	"github.com/zhizhishu/moxia/internal/transformer/model"
 )
-
 // relayHandlerPhases owns the mutable locals shared by the handler phases.
 // The handler frame retains every lifecycle defer; phase methods never own cleanup.
 type relayHandlerPhases struct {
@@ -49,6 +50,11 @@ type relayHandlerPhases struct {
 	fatalClientErr      error // 确定性客户端错误(上下文超长/请求体非法): 停止遍历与救援, 原样透传真实 4xx
 	requestSucceeded    bool  // 重试前的 lastErr 可能仍非 nil，终态需按真实成功结果判断
 	machineRescueRan    bool  // startRecovery 首次 pin 成功即置真: 预算耗尽/机器终止都据此压制同名消息
+
+	// Routing-trace observations owned by this handler goroutine. The trace
+	// itself lives in routingTraceState and is mutated under that store's lock.
+	routingLastHTTPStatus int
+	routingLastTryStatus  string
 
 	// 渠道级硬限流闸门（见 balancer.AdmitChannelGate）的汇总：整轮候选全被闸门拒、
 	// 一次真实发送都没有时，终态要回 429 channel_rate_limited（渠道此刻满），而不是
@@ -170,4 +176,309 @@ func newHandlerRelayPhases(
 		rescueFired:         &atomic.Bool{},
 	}
 	return h
+}
+
+// initRoutingTrace publishes the request's candidate order before the first
+// upstream attempt. It only observes selection and runtime state: channel
+// snapshots come from the same cache the relay reads, and cooldowns/breakers
+// come from the non-mutating runtime snapshot (never from a probe transition).
+func (h *relayHandlerPhases) initRoutingTrace() {
+	if h == nil || h.requestState == nil {
+		return
+	}
+	requestState := h.requestState
+	trace := &RoutingTrace{
+		ID:              requestState.ID,
+		StartedAt:       formatRoutingTime(requestState.StartedAt),
+		Status:          "running",
+		UserID:          requestState.UserID,
+		UserName:        requestState.UserName,
+		APIKeyID:        requestState.APIKeyID,
+		APIKeyName:      requestState.APIKeyName,
+		ClientLabel:     ParseClientLabel(h.routingUserAgent()),
+		ClientIP:        h.routingClientIP(),
+		Endpoint:        requestState.Endpoint,
+		Model:           requestState.Model,
+		ReasoningEffort: h.routingReasoningEffort(),
+		GroupName:       h.group.Name,
+		RouteMode:       routingRouteModeName(h.group.Mode),
+		StickyEnabled:   h.req != nil && h.req.stickyEnabled,
+		Candidates:      []RoutingCandidate{},
+		Tries:           []RoutingTry{},
+	}
+	if h.routeResult.AccessPlan != nil {
+		trace.AccessPlanName = h.routeResult.AccessPlan.DisplayName
+	}
+	if h.iter != nil {
+		trace.Candidates = routingCandidatesFromItems(h.iter.CandidatesSnapshot(), h.iter.StickyIndex(), h.resolveRoutingChannel)
+		trace.StickyHit = h.iter.StickyIndex() == 0
+	}
+	routingTraceState.insert(trace)
+}
+
+func (h *relayHandlerPhases) routingUserAgent() string {
+	if h.metrics != nil && h.metrics.RequestUserAgent != "" {
+		return h.metrics.RequestUserAgent
+	}
+	if h.c != nil && h.c.Request != nil {
+		return h.c.Request.UserAgent()
+	}
+	return ""
+}
+
+func (h *relayHandlerPhases) routingClientIP() string {
+	if h.metrics != nil && h.metrics.RequestIP != "" {
+		return h.metrics.RequestIP
+	}
+	if h.c != nil {
+		return h.c.GetString("request_ip")
+	}
+	return ""
+}
+
+func (h *relayHandlerPhases) routingReasoningEffort() string {
+	if h.internalRequest == nil {
+		return ""
+	}
+	return strings.TrimSpace(h.internalRequest.ReasoningEffort)
+}
+
+// resolveRoutingChannel mirrors the relay's channel lookup for trace display:
+// an internal channel test observes the unsaved channel value it was given,
+// while HTTP traffic reads the same cache entry the attempt will use.
+func (h *relayHandlerPhases) resolveRoutingChannel(channelID int) *dbmodel.Channel {
+	if h.internalTestChannel != nil && h.internalTestChannel.ID == channelID {
+		return h.internalTestChannel
+	}
+	ctx := context.Background()
+	if h.c != nil && h.c.Request != nil {
+		ctx = h.c.Request.Context()
+	}
+	channel, err := op.ChannelGet(channelID, ctx)
+	if err != nil {
+		return nil
+	}
+	return channel
+}
+
+// recordRoutingTryStart appends a real attempt (serial, race wave, or skipped)
+// to the live trace and broadcasts it. It never gates or reorders selection.
+func (h *relayHandlerPhases) recordRoutingTryStart(channelID int, channelName string, channelType int, upstreamModel string, raceMode bool, sticky bool) {
+	if h == nil || h.requestState == nil {
+		return
+	}
+	try := RoutingTry{
+		ChannelID:     channelID,
+		ChannelName:   channelName,
+		ChannelType:   channelType,
+		UpstreamModel: upstreamModel,
+		StartedAt:     formatRoutingTime(time.Now()),
+		Status:        "trying",
+		RaceMode:      raceMode,
+		Sticky:        sticky,
+	}
+	s := routingTraceState
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	trace := s.traces[h.requestState.ID]
+	if trace == nil {
+		return
+	}
+	try.Round = len(trace.Tries) + 1
+	trace.Tries = append(trace.Tries, try)
+	if sticky {
+		trace.StickyHit = true
+	}
+	s.publishLocked(trace)
+}
+
+// recordRoutingTryEnd closes the most recent open attempt with its truthful
+// outcome and sanitized error summary. cooldownSec <= 0 falls back to the
+// non-mutating runtime snapshot so the displayed backoff matches routing.
+func (h *relayHandlerPhases) recordRoutingTryEnd(status string, httpStatus int, errMsg string, latencyMs int64, cooldownSec int) {
+	if h == nil || h.requestState == nil {
+		return
+	}
+	status = normalizeRoutingTryStatus(status)
+	msg := h.sanitizeRoutingError(errMsg)
+	finishedAt := formatRoutingTime(time.Now())
+	s := routingTraceState
+	s.mu.Lock()
+	trace := s.traces[h.requestState.ID]
+	if trace == nil {
+		s.mu.Unlock()
+		return
+	}
+	tryIndex := -1
+	for i := len(trace.Tries) - 1; i >= 0; i-- {
+		if !trace.Tries[i].Done {
+			tryIndex = i
+			break
+		}
+	}
+	if tryIndex < 0 {
+		s.mu.Unlock()
+		return
+	}
+	try := &trace.Tries[tryIndex]
+	try.Done = true
+	try.Status = status
+	try.HTTPStatus = httpStatus
+	try.ErrorMsg = msg
+	try.FinishedAt = finishedAt
+	try.LatencyMs = latencyMs
+	if h.metrics != nil && !h.metrics.FirstTokenTime.IsZero() {
+		if started, err := time.Parse(time.RFC3339Nano, try.StartedAt); err == nil && h.metrics.FirstTokenTime.After(started) {
+			try.TTFTMs = h.metrics.FirstTokenTime.Sub(started).Milliseconds()
+		}
+	}
+	if cooldownSec <= 0 {
+		runtime := balancer.SnapshotKeyRuntime(try.ChannelID, 0, try.UpstreamModel)
+		remaining := runtime.CooldownRemainingMs
+		if runtime.CircuitRemainingMs > remaining {
+			remaining = runtime.CircuitRemainingMs
+		}
+		if remaining > 0 {
+			cooldownSec = int((remaining + 999) / 1000)
+		}
+	}
+	try.CooldownSec = cooldownSec
+	if status == "skipped" && msg != "" {
+		for i := range trace.Candidates {
+			if trace.Candidates[i].ChannelID == try.ChannelID && trace.Candidates[i].SkipReason == "" {
+				trace.Candidates[i].SkipReason = msg
+				break
+			}
+		}
+	}
+	h.routingLastHTTPStatus = httpStatus
+	h.routingLastTryStatus = status
+	s.publishLocked(trace)
+	s.mu.Unlock()
+}
+
+// finishRoutingTrace seals the trace exactly once. The caller supplies the
+// request-level terminal status after markSuccess/markFailed/markCanceled has
+// run, and real usage/timing is copied from the same metrics the relay log uses.
+func (h *relayHandlerPhases) finishRoutingTrace(status string, errMsg string) {
+	if h == nil || h.requestState == nil {
+		return
+	}
+	traceStatus := normalizeRoutingTraceStatus(status)
+	msg := h.sanitizeRoutingError(errMsg)
+	finishedAt := formatRoutingTime(time.Now())
+	s := routingTraceState
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	trace := s.traces[h.requestState.ID]
+	if trace == nil || trace.Done {
+		return
+	}
+	for i := range trace.Tries {
+		if trace.Tries[i].Done {
+			continue
+		}
+		trace.Tries[i].Done = true
+		trace.Tries[i].Status = "error"
+		trace.Tries[i].FinishedAt = finishedAt
+		trace.Tries[i].ErrorMsg = msg
+	}
+	trace.FinishedAt = finishedAt
+	trace.Done = true
+	trace.Status = traceStatus
+	trace.Error = msg
+	if traceStatus == "success" {
+		trace.Error = ""
+	}
+	if h.routingLastHTTPStatus > 0 {
+		trace.HTTPStatus = h.routingLastHTTPStatus
+	}
+	if h.metrics != nil {
+		trace.InputTokens = int(h.metrics.Stats.InputToken)
+		trace.OutputTokens = int(h.metrics.Stats.OutputToken)
+		trace.CacheReadTokens = int(h.metrics.Stats.CacheHitToken)
+		trace.CacheWriteTokens = int(h.metrics.Stats.CacheWriteToken)
+		trace.Cost = h.metrics.Stats.InputCost + h.metrics.Stats.OutputCost
+		trace.TotalMs = h.metrics.elapsed().Milliseconds()
+		if !h.metrics.FirstTokenTime.IsZero() && !h.metrics.StartTime.IsZero() {
+			trace.TTFTMs = h.metrics.FirstTokenTime.Sub(h.metrics.StartTime).Milliseconds()
+		}
+		if !h.metrics.EndTime.IsZero() && !h.metrics.RequestSentTime.IsZero() {
+			trace.UpstreamMs = h.metrics.EndTime.Sub(h.metrics.RequestSentTime).Milliseconds()
+			if trace.TotalMs > trace.UpstreamMs {
+				trace.GatewayMs = trace.TotalMs - trace.UpstreamMs
+			}
+		}
+		trace.ServedModel = h.metrics.ActualModel
+		if trace.ServedModel == "" {
+			trace.ServedModel = h.metrics.UpstreamDeclaredModel
+		}
+	}
+	s.publishLocked(trace)
+	s.evictLocked()
+}
+
+// finishRoutingTraceOnExit is deferred BEFORE the handler's lifecycle defer, so
+// LIFO ordering guarantees markSuccess/markFailed/markCanceled already ran.
+func (h *relayHandlerPhases) finishRoutingTraceOnExit() {
+	if h == nil || h.requestState == nil {
+		return
+	}
+	status, errText := h.requestState.routingTerminal()
+	if errText == "" && h.lastErr != nil {
+		errText = h.lastErr.Error()
+	}
+	h.finishRoutingTrace(status, errText)
+}
+
+func (s *RequestState) routingTerminal() (string, string) {
+	if s == nil {
+		return "failed", ""
+	}
+	stateMu.RLock()
+	defer stateMu.RUnlock()
+	return s.Status, s.Error
+}
+
+func (h *relayHandlerPhases) sanitizeRoutingError(text string) string {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return ""
+	}
+	return truncateUTF8(clientSafeUpstreamMessage(text, h.attemptSecrets...), 512)
+}
+
+func routingTryOutcome(success bool, skipped bool) string {
+	if skipped {
+		return "skipped"
+	}
+	if success {
+		return "success"
+	}
+	return "error"
+}
+
+func routingTryErrorText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
+
+func normalizeRoutingTryStatus(status string) string {
+	switch status {
+	case "trying", "success", "error", "skipped":
+		return status
+	default:
+		return "error"
+	}
+}
+
+func normalizeRoutingTraceStatus(status string) string {
+	switch status {
+	case "success", "failed", "canceled":
+		return status
+	default:
+		return "failed"
+	}
 }

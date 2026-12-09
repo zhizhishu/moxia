@@ -40,6 +40,7 @@ func RegisterRoutes() {
 		registerRelayRoutes()
 		registerRequestAuditRoutes()
 		registerRequestControlRoutes()
+		registerRoutingTraceRoutes()
 		registerSettingRoutes()
 		registerStatsRoutes()
 		registerTasksRoutes()

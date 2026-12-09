@@ -19,10 +19,10 @@
 Sources: [web/src/components/modules/navbar/navbar.tsx](web/src/components/modules/navbar/navbar.tsx),
   [web/src/route/config.tsx](web/src/route/config.tsx).
 Administrator sections are grouped; other roles use the flat user sequence. Unknown roles use user routes.
-- admin: home → dashboard → usage → user → key → access-plan → model → channel → redact → migration → mcp → prompt → audit → risk-audit →
-  log → setting
+- admin: home → dashboard → usage → live-routing → user → key → access-plan → model → channel → redact → migration → mcp → prompt → audit →
+  risk-audit → log → setting
 - user: home → usage → key → log → mcp
-- groupOverview: home → dashboard → usage
+- groupOverview: home → dashboard → usage → live-routing
 - groupAccess: user → key → access-plan → model
 - groupUpstream: channel → redact → migration → mcp
 - groupControl: prompt → audit → risk-audit → log
@@ -36,6 +36,7 @@ Administrator sections are grouped; other roles use the flat user sequence. Unkn
 | dashboard | `web/src/components/modules/dashboard` | admin | groupOverview |
 | home | `web/src/components/modules/home` | admin/user | groupOverview |
 | key | `web/src/components/modules/key` | admin/user | groupAccess |
+| live-routing | `web/src/components/modules/live-routing` | admin | groupOverview |
 | log | `web/src/components/modules/log` | admin/user | groupControl |
 | mcp | `web/src/components/modules/mcp` | admin/user | groupUpstream |
 | migration | `web/src/components/modules/migration` | admin | groupUpstream |
@@ -60,6 +61,7 @@ Endpoint names below are relative to `web/src/api/endpoints/` (extension omitted
 - [dashboard](web/src/components/modules/dashboard/index.tsx) (6 files): `dashboard`, `stats`, `user`
 - [home](web/src/components/modules/home/index.tsx) (11 files): `stats`, `user`
 - [key](web/src/components/modules/key/index.tsx) (24 files): `access-plan`, `apikey`, `guest-key`, `redeem`, `stats`, `user`
+- [live-routing](web/src/components/modules/live-routing/index.tsx) (9 files): `routing/index`, `routing/types`, `user`
 - [log](web/src/components/modules/log/index.tsx) (45 files): `apikey`, `channel`, `intervention`, `log`, `log-severity`, `media-task`,
   `setting`, `user`
 - [login](web/src/components/modules/login/index.tsx) (1 files): `apikey`, `user`
@@ -131,6 +133,8 @@ Dynamic expressions, composed base URLs, and permission checks require source in
 - [request-audit](web/src/api/endpoints/request-audit.ts): 1 files, 3 URL patterns; `/api/v1/request-audit/cost`,
   `/api/v1/request-audit/policy-blocks/{expr}`
   Static path matches: request_audit
+- [routing](web/src/api/endpoints/routing/hooks.ts): 3 files, 2 URL patterns; `/api/v1/log/stream-token`, `/api/v1/routing/snapshot{expr}`
+  Static path matches: log
 - [setting](web/src/api/endpoints/setting.ts): 1 files, 5 URL patterns; `/api/v1/setting/database`, `/api/v1/setting/database/compact`
   Static path matches: setting
 - [stats](web/src/api/endpoints/stats.ts): 1 files, 8 URL patterns; `/api/v1/stats/apikey`, `/api/v1/stats/daily`
@@ -148,7 +152,7 @@ Dynamic expressions, composed base URLs, and permission checks require source in
 
 Assembly: [internal/server/handlers/routes.go](internal/server/handlers/routes.go) → [internal/server/router/router.go](internal/server/router/router.go);
 caller: [internal/server/server.go](internal/server/server.go#L60) (RegisterRoutes before RegisterAll).
-62 groups / 286 route declarations; paths below are group-relative.
+64 groups / 288 route declarations; paths below are group-relative.
 Group middleware order is preserved. `public` means no group middleware, not an authorization conclusion.
 
 - [access_plan](internal/server/handlers/access_plan.go#L19) `/api/v1/access-plan` [Auth, AdminOnly, RequireJSON]
@@ -267,6 +271,10 @@ Group middleware order is preserved. `public` means no group middleware, not an 
   `DELETE /policy-blocks/:id`; `GET /cost`; `GET /records`
 - [request_control](internal/server/handlers/request_control.go#L17) `/api/v1/log/running` [Auth, AdminOnly]
   `POST /:id/abort`; `POST /:id/rescue`
+- [routing_trace](internal/server/handlers/routing_trace.go#L76) `/api/v1/routing` [Auth, AdminOnly]
+  `GET /snapshot`
+- [routing_trace](internal/server/handlers/routing_trace.go#L80) `/api/v1/routing` [public]
+  `GET /stream`
 - [setting](internal/server/handlers/setting.go#L50) `/api/v1/setting` [Auth, AdminOnly]
   `GET /database`; `GET /export`; `GET /list`; `GET /secret`; `POST /database/compact`; `POST /import`; `POST /set`
 - [stats](internal/server/handlers/stats.go#L28) `/api/v1/stats` [Auth]
@@ -341,7 +349,7 @@ Imports below are direct handler → admin package edges, not exclusive ownershi
 - [internal/op](internal/op) (266 Go files, including tests): authoritative persistence/cache operations; shared by slices and data plane.
 - [internal/prompt](internal/prompt) (3 Go files, including tests): shared prompt resolution.
 - [internal/redact](internal/redact) (9 Go files, including tests): shared redaction policy/engine.
-- [internal/relay](internal/relay) (443 Go files, including tests): protected forwarding orchestration, balancing, retries and streaming.
+- [internal/relay](internal/relay) (446 Go files, including tests): protected forwarding orchestration, balancing, retries and streaming.
   Subtrees: `balancer/`, `bodycache/`, `errorjudge/`, `intervention/`, `requestaudit/`, `retryafter/`
 - [internal/requestctx](internal/requestctx) (4 Go files, including tests): shared authorization/routing access-plan resolution.
 - [internal/snapshot](internal/snapshot) (7 Go files, including tests): shared cache snapshots and narrow runtime ports.

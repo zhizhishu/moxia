@@ -194,6 +194,9 @@ func (ra *relayAttempt) transformStreamChunk(ctx context.Context, data string, o
 		log.Warnf("failed to transform stream: %v", err)
 		return nil, internalStream, err
 	}
+	if len(inStream) > 0 && ra.relayRequest != nil && ra.requestState != nil {
+		ReportRoutingStreamProgress(ra.requestState.ID, int64(len(inStream)), 0)
+	}
 
 	return inStream, internalStream, nil
 }
@@ -208,6 +211,11 @@ func (ra *relayAttempt) setFirstTokenTime(t time.Time) {
 		return
 	}
 	ra.metrics.SetFirstTokenTime(t)
+	if !t.IsZero() && ra.requestState != nil && !ra.metrics.StartTime.IsZero() {
+		if ttftMs := t.Sub(ra.metrics.StartTime).Milliseconds(); ttftMs > 0 {
+			ReportRoutingStreamProgress(ra.requestState.ID, 0, ttftMs)
+		}
+	}
 }
 
 func (ra *relayAttempt) requiresUpstreamResponsesCompleted(outAdapter model.Outbound) bool {

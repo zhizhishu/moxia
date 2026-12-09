@@ -21,7 +21,7 @@ import (
 	"github.com/zhizhishu/moxia/internal/server/router"
 )
 
-// Frozen independently: 41 files, 62 groups, 286 unique METHOD FullPath pairs.
+// Frozen independently: 42 files, 64 groups, 288 unique METHOD FullPath pairs.
 // Never regenerate from the engine; MCP endpoints belong to Start, not this set.
 const routeContractBaseline = `DELETE /api/v1/access-plan/billing-model-rule/delete/:id
 DELETE /api/v1/access-plan/billing-profile/delete/:id
@@ -106,6 +106,8 @@ GET /api/v1/redteam-lab/v2/runs
 GET /api/v1/redteam-lab/v2/runs/:runID
 GET /api/v1/request-audit/cost
 GET /api/v1/request-audit/records
+GET /api/v1/routing/snapshot
+GET /api/v1/routing/stream
 GET /api/v1/setting/database
 GET /api/v1/setting/export
 GET /api/v1/setting/list
@@ -342,6 +344,7 @@ redteam_lab_v2.go 1 10
 relay.go 3 7
 request_audit.go 1 3
 request_control.go 1 2
+routing_trace.go 2 2
 setting.go 1 7
 stats.go 3 11
 tasks.go 1 5
@@ -384,8 +387,8 @@ func TestRouteContractRegisterAllOnTwoEngines(t *testing.T) {
 func routeContractWant(t *testing.T) []string {
 	t.Helper()
 	want := strings.Split(routeContractBaseline, "\n")
-	if len(want) != 286 || !sort.StringsAreSorted(want) {
-		t.Fatal("frozen baseline must have 286 sorted entries")
+	if len(want) != 288 || !sort.StringsAreSorted(want) {
+		t.Fatal("frozen baseline must have 288 sorted entries")
 	}
 	for i := 1; i < len(want); i++ {
 		if want[i] == want[i-1] {
@@ -487,8 +490,8 @@ func TestRouteContractAllRegistrationSourcesAndAuthAttachment(t *testing.T) {
 	sort.Strings(manifest)
 	sort.Strings(keys)
 	routeContractEqual(t, "registration file coverage", manifest, strings.Split(routeContractFiles, "\n"))
-	if groups != 62 {
-		t.Errorf("registration groups=%d, want 62", groups)
+	if groups != 64 {
+		t.Errorf("registration groups=%d, want 64", groups)
 	}
 	routeContractEqual(t, "all registration declarations", keys, routeContractWant(t))
 	_, coordinator := routeContractParse(t, filepath.Join("handlers", "routes.go"))
@@ -684,9 +687,21 @@ func routeContractAuth(t *testing.T, entry routeContractEntry) {
 		"POST /api/v1/user/register":               "register",
 		"POST /api/v1/user/send-verification-code": "sendVerificationCode",
 	}
+	adminRoutes := map[string]string{
+		"GET /api/v1/routing/snapshot": "getRoutingSnapshot",
+	}
+	if handler, ok := adminRoutes[entry.key]; ok {
+		if !reflect.DeepEqual(entry.middlewares, []string{"middleware.Auth()", "middleware.AdminOnly()"}) {
+			t.Errorf("%s middlewares=%v, want Auth then AdminOnly", entry.key, entry.middlewares)
+		}
+		if !reflect.DeepEqual(entry.handlers, []string{handler}) {
+			t.Errorf("admin route %s changed handler: %v", entry.key, entry.handlers)
+		}
+	}
 	streams := map[string]string{
 		"GET /api/v1/log/stream":       "streamLog",
 		"GET /api/v1/log/stream-state": "LogStreamSSE",
+		"GET /api/v1/routing/stream":   "streamRoutingSSE",
 	}
 	var got []string
 	for _, name := range entry.middlewares {

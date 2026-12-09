@@ -217,6 +217,7 @@ attemptChannels:
 
 			raceStartedAt := time.Now()
 			h.requestState.startRound(channel.Name, item.ModelName)
+			h.recordRoutingTryStart(channel.ID, channel.Name, int(channel.Type), item.ModelName, true, h.iter.IsStickyChannel(channel.ID))
 			endAttempt := h.beginControlledAttempt()
 			result, _ := runGroupRace(h.req, contenders, h.requestEndpoint, h.group.FirstTokenTimeOut)
 			endAttempt()
@@ -235,7 +236,9 @@ attemptChannels:
 				h.gateSkippedCount++
 				h.gateSkipReason = result.SkipReason
 				h.gateSkippedChannels = appendGateCandidates(h.gateSkippedChannels, result.GateSkippedChannels)
-				h.requestState.finishRound(result.SkipReason, time.Since(raceStartedAt).Milliseconds())
+				skipMs := time.Since(raceStartedAt).Milliseconds()
+				h.requestState.finishRound(result.SkipReason, skipMs)
+				h.recordRoutingTryEnd("skipped", 0, result.SkipReason, skipMs, 0)
 				continue
 			}
 			h.recoveryStartedAt = h.startRecovery(h.recoveryStartedAt, result.Err)
@@ -245,16 +248,21 @@ attemptChannels:
 			if h.requestState.consumeRescueRequest() && !result.Success && !result.Written {
 				h.operatorRescueRequested = true
 				h.lastErr = errRunningRequestRescue
-				h.requestState.finishRound(h.lastErr.Error(), time.Since(raceStartedAt).Milliseconds())
+				rescueMs := time.Since(raceStartedAt).Milliseconds()
+				h.requestState.finishRound(h.lastErr.Error(), rescueMs)
+				h.recordRoutingTryEnd("error", result.StatusCode, h.lastErr.Error(), rescueMs, int(result.RetryAfter.Seconds()))
 				break attemptChannels
 			}
 			raceLatency := time.Since(raceStartedAt).Milliseconds()
 			if result.Success {
 				h.requestState.finishRound("", raceLatency)
+				h.recordRoutingTryEnd("success", result.StatusCode, "", raceLatency, 0)
 			} else if result.Err != nil {
 				h.requestState.finishRound(result.Err.Error(), raceLatency)
+				h.recordRoutingTryEnd("error", result.StatusCode, result.Err.Error(), raceLatency, int(result.RetryAfter.Seconds()))
 			} else {
 				h.requestState.finishRound("unknown error", raceLatency)
+				h.recordRoutingTryEnd("error", result.StatusCode, "unknown error", raceLatency, int(result.RetryAfter.Seconds()))
 			}
 
 			if result.Success {
@@ -341,6 +349,7 @@ attemptChannels:
 			// 记录本轮开始尝试（推送实时状态）
 			attemptStartTime := time.Now()
 			h.requestState.startRound(channel.Name, item.ModelName)
+			h.recordRoutingTryStart(channel.ID, channel.Name, int(channel.Type), item.ModelName, false, h.iter.IsStickyChannel(channel.ID))
 
 			// 构造尝试级上下文 -- 只写变化的 4 个字段
 			ra := &relayAttempt{
@@ -365,7 +374,9 @@ attemptChannels:
 				h.gateSkippedCount++
 				h.gateSkipReason = result.SkipReason
 				h.gateSkippedChannels = appendGateCandidates(h.gateSkippedChannels, result.GateSkippedChannels)
-				h.requestState.finishRound(result.SkipReason, time.Since(attemptStartTime).Milliseconds())
+				skipMs := time.Since(attemptStartTime).Milliseconds()
+				h.requestState.finishRound(result.SkipReason, skipMs)
+				h.recordRoutingTryEnd("skipped", 0, result.SkipReason, skipMs, 0)
 				break
 			}
 			h.recoveryStartedAt = h.startRecovery(h.recoveryStartedAt, result.Err)
@@ -375,7 +386,9 @@ attemptChannels:
 			if h.requestState.consumeRescueRequest() && !result.Success && !result.Written {
 				h.operatorRescueRequested = true
 				h.lastErr = errRunningRequestRescue
-				h.requestState.finishRound(h.lastErr.Error(), time.Since(attemptStartTime).Milliseconds())
+				rescueMs := time.Since(attemptStartTime).Milliseconds()
+				h.requestState.finishRound(h.lastErr.Error(), rescueMs)
+				h.recordRoutingTryEnd("error", result.StatusCode, h.lastErr.Error(), rescueMs, int(result.RetryAfter.Seconds()))
 				break attemptChannels
 			}
 			if stopErr := rescueStopError(h.interventionCtx, h.originalRequest.Context(), h.rescueFired); stopErr != nil {
@@ -387,10 +400,13 @@ attemptChannels:
 			// 记录本轮结束（推送状态更新）
 			if result.Success {
 				h.requestState.finishRound("", attemptLatency)
+				h.recordRoutingTryEnd("success", result.StatusCode, "", attemptLatency, 0)
 			} else if result.Err != nil {
 				h.requestState.finishRound(result.Err.Error(), attemptLatency)
+				h.recordRoutingTryEnd("error", result.StatusCode, result.Err.Error(), attemptLatency, int(result.RetryAfter.Seconds()))
 			} else {
 				h.requestState.finishRound("unknown error", attemptLatency)
+				h.recordRoutingTryEnd("error", result.StatusCode, "unknown error", attemptLatency, int(result.RetryAfter.Seconds()))
 			}
 			// Empty responses do not trigger duplicate immediate dispatches. Eligible
 			// turns re-enter the fixed-interval rescue loop under the shared deadline.

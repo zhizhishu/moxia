@@ -2,9 +2,9 @@ import { create } from 'zustand'
 import { createJSONStorage, persist } from 'zustand/middleware'
 import { createSafeStorage } from '@/lib/safe-storage'
 
-export type NavItem = 'home' | 'dashboard' | 'usage' | 'user' | 'key' | 'channel' | 'redact' | 'access-plan' | 'model' | 'model-test' | 'migration' | 'prompt' | 'audit' | 'risk-audit' | 'log' | 'mcp' | 'setting'
+export type NavItem = 'home' | 'dashboard' | 'usage' | 'live-routing' | 'user' | 'key' | 'channel' | 'redact' | 'access-plan' | 'model' | 'model-test' | 'migration' | 'prompt' | 'audit' | 'risk-audit' | 'log' | 'mcp' | 'setting'
 
-const NAV_ORDER: NavItem[] = ['home', 'dashboard', 'usage', 'user', 'key', 'channel', 'redact', 'access-plan', 'model', 'model-test', 'migration', 'prompt', 'audit', 'risk-audit', 'log', 'mcp', 'setting']
+const NAV_ORDER: NavItem[] = ['home', 'dashboard', 'usage', 'live-routing', 'user', 'key', 'channel', 'redact', 'access-plan', 'model', 'model-test', 'migration', 'prompt', 'audit', 'risk-audit', 'log', 'mcp', 'setting']
 
 interface NavState {
     activeItem: NavItem
