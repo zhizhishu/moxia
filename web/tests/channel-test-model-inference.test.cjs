@@ -206,13 +206,21 @@ test('findChannelTestEndpointMismatches：负例（无对话端点 / custom 独�
     // custom 是渠道自己配置的完整网址：不替人断言它会走哪条协议。
     assert.deepEqual(findChannelTestEndpointMismatches(['custom'], ['omni-moderation-latest']), []);
     assert.deepEqual(findChannelTestEndpointMismatches(['custom', 'openai_embeddings'], ['text-embedding-3-small']), []);
-    // 专用 / 图片 / 决策端点都不是对话端点（SystemOne 单独有提示测试）。
+    // 嵌入 / 图片端点不触发对话或审查互选提示；决策端点配嵌入模型同样不提示（配审查模型会提示改用 moderations）。
     assert.deepEqual(
         findChannelTestEndpointMismatches(
-            ['openai_embeddings', 'openai_images_generations', 'openai_images_generations_stream', 'openai_decisions'],
+            ['openai_embeddings', 'openai_images_generations', 'openai_images_generations_stream'],
             ['omni-moderation-latest', 'text-embedding-3-small'],
         ),
         [],
+    );
+    assert.deepEqual(
+        findChannelTestEndpointMismatches(['openai_decisions'], ['text-embedding-3-small']),
+        [],
+    );
+    assert.deepEqual(
+        findChannelTestEndpointMismatches(['openai_decisions'], ['omni-moderation-latest']),
+        [{ endpoint: 'openai_moderations', path: '/v1/moderations', models: ['omni-moderation-latest'] }],
     );
     // 普通对话模型（含 reranker / chat / instruct 这类嵌入负例）不提示。
     assert.deepEqual(
