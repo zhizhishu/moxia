@@ -68,8 +68,8 @@ test('billing, redaction, audit fail-open and explicit-save safeguards remain', 
         assert.equal(at(dictionary, 'redact.global.masterHint'), ['关闭后所有渠道都不做脱敏。', '關閉後所有渠道都不做脫敏。', 'When off, no channel is redacted.'][index]);
         assert.match(at(dictionary, 'setting.circuitBreaker.audit.summary'), /2/);
         assert.doesNotMatch(at(dictionary, 'setting.circuitBreaker.audit.hint'), /instructions|requestaudit|enabled\+channel_id/);
-        assert.match(at(dictionary, 'setting.circuitBreaker.audit.hint'), index === 2 ? /Risk Audit page/ : /风控审查|風控審查/);
-        assert.equal(at(dictionary, 'setting.circuitBreaker.audit.openPage'), ['前往风控审查配置', '前往風控審查設定', 'Open Risk Audit'][index]);
+        assert.match(at(dictionary, 'setting.circuitBreaker.audit.hint'), index === 2 ? /Audit page/ : /审查|審查/);
+        assert.equal(at(dictionary, 'setting.circuitBreaker.audit.openPage'), ['前往审查配置', '前往審查設定', 'Open Audit'][index]);
         assert.match(at(dictionary, 'setting.circuitBreaker.audit.summary'), index === 2 ? /unaudited/ : /未[审審]查放行/);
         assert.match(at(dictionary, 'prompt.identityBuilder.summary'), /system\/developer/);
         assert.match(at(dictionary, 'prompt.identityBuilder.isolationTip'), index === 2 ? /[Ss]av/ : /保存|儲存/);

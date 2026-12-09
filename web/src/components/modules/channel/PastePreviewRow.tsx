@@ -35,6 +35,8 @@ const TYPE_OPTIONS = [
     { value: ChannelType.OpenAIEmbedding, label: 'typeOpenAIEmbedding' },
     { value: ChannelType.CustomOpenAIChat, label: 'typeCustomOpenAIChat' },
     { value: ChannelType.SystemOne, label: 'typeSystemOne' },
+    { value: ChannelType.OpenAIDecisions, label: 'typeOpenAIDecisions' },
+    { value: ChannelType.OpenAIModeration, label: 'typeOpenAIModeration' },
 ] as const;
 
 const STATUS_LABEL: Record<string, string> = { idle: 'statusIdle', queued: 'statusQueued', submitting: 'statusSubmitting', done: 'statusDone', failed: 'statusFailed', unknown: 'statusUnknown' };

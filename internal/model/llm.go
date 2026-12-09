@@ -14,6 +14,8 @@ const (
 	ChannelTypeOpenAIEmbedding  = channeltype.OpenAIEmbedding
 	ChannelTypeCustomOpenAIChat = channeltype.CustomOpenAIChat
 	ChannelTypeSystemOne        = channeltype.SystemOne
+	ChannelTypeOpenAIDecisions  = channeltype.OpenAIDecisions
+	ChannelTypeOpenAIModeration = channeltype.OpenAIModeration
 )
 
 type LLMPrice struct {

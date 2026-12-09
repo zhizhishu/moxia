@@ -183,7 +183,7 @@
     "migration": "迁移",
     "prompt": "提示词",
     "audit": "检测",
-    "risk-audit": "风控审查",
+    "risk-audit": "审查",
     "log": "日志",
     "setting": "设置",
     "redact": "凭据脱敏",
@@ -747,10 +747,10 @@
         }
       },
       "audit": {
-        "label": "上游前风控审查（决策模型）",
+        "label": "上游前审查（决策模型）",
         "summary": "默认关闭；Key 抽屉单独开启；失败/超时 2 秒按未审查放行。",
-        "hint": "默认全关。开启后请在「风控审查」页选择审查渠道与模型、维护规则与动作；下游 Key 需在 Key 抽屉里单独开启。失败或超时 2 秒放行，并记为「未审查」。",
-        "openPage": "前往风控审查配置"
+        "hint": "默认全关。开启后请在「审查」页选择审查渠道与模型、维护规则与动作；下游 Key 需在 Key 抽屉里单独开启。失败或超时 2 秒放行，并记为「未审查」。",
+        "openPage": "前往审查配置"
       }
     },
     "fingerprintProfile": {
@@ -1869,6 +1869,10 @@
       "typeSystemOne": "SystemOne (Jev)",
       "typeSystemOneHint": "填根地址即可，自动拼 /v1/systemone（不是 OpenAI 的 /v1/decisions）。不会自动同步模型列表；可以手动刷新拉取候选模型（只是候选，不代表这些模型在代理路径上已被授权），上游没有 models 接口时也可以直接手填模型名。",
       "typeSystemOneRefreshHint": "手动刷新只拉候选模型，不代表这些模型一定可调用；上游没有 models 接口时请手填模型名。",
+      "typeOpenAIDecisions": "OpenAI Decisions（决策）",
+      "typeOpenAIDecisionsHint": "填根地址即可，自动拼 /v1/decisions（以及 /v1/models）。走 OpenAI 原生的决策端点，适合 gpt-6-luna 这类决策模型；不进聊天转发。不会自动同步模型列表；可以手动刷新拉取候选模型，也可以直接手填模型名。",
+      "typeOpenAIModeration": "OpenAI Moderation（风控）",
+      "typeOpenAIModerationHint": "填根地址即可，自动拼 /v1/moderations（以及 /v1/models）。走 OpenAI 原生的风控审查端点，适合 omni-moderation-* 这类审查模型；不进聊天转发。不会自动同步模型列表；可以手动刷新拉取候选模型，也可以直接手填模型名。",
       "openaiChatPath": "Chat 端点路径",
       "openaiModelsPath": "Models 端点路径",
       "autoSync": "自动同步",
@@ -2911,10 +2915,10 @@
       "totalTip": "从创建到现在，不随上面的时间段变。上限按这个数算。",
       "lastUsedTitle": "最近使用",
       "viewLogs": "看它最近的请求",
-      "requestAuditLine": "风控审查：{state}",
+      "requestAuditLine": "审查：{state}",
       "requestAuditOn": "已开",
       "requestAuditOff": "未开",
-      "requestAuditManage": "去风控审查页改"
+      "requestAuditManage": "去审查页改"
     },
     "guide": {
       "title": "接入说明",
@@ -3175,8 +3179,8 @@
       "title": "决策模型",
       "desc": "审查请求走哪个渠道的哪个模型",
       "master": "总开关",
-      "masterOn": "风控审查已开启",
-      "masterOff": "风控审查已关闭",
+      "masterOn": "审查已开启",
+      "masterOff": "审查已关闭",
       "channel": "审查渠道",
       "channelTip": "审查请求走这个渠道的 Key，和正常转发共用同一套渠道闸门（并发 / RPM / TPM）。复用已启用的 OpenAI 兼容根地址或 /v1 渠道即可，不需要专门配 SystemOne 渠道。渠道停用或没有可用 Key 时审查失败，按「未审查」放行。",
       "channels": "审查渠道",
@@ -3208,7 +3212,8 @@
       "scopeNoChannel": "没有渠道",
       "scopeSelected": "已选 {n} 个",
       "scopeNeedChannel": "至少包含一个方案、渠道或方案内渠道，否则没有请求会被审查。",
-      "rulesRequired": "决策模型至少需要 1 条启用的自然语言规则才会调用 /v1/decisions。"
+      "rulesRequired": "决策模型至少需要 1 条启用的自然语言规则才会调用 /v1/decisions。",
+      "noteTitle": "技术口径（采样、超时与缓存）"
     },
     "rules": {
       "title": "规则",
@@ -3231,7 +3236,8 @@
       "hitsUnavailable": "命中数暂未统计",
       "editRule": "编辑规则 {name}",
       "saved": "「{name}」已保存",
-      "deleted": "规则已删除"
+      "deleted": "规则已删除",
+      "colKeywords": "关键词"
     },
     "keys": {
       "title": "哪些 Key 开了审查",
@@ -3268,9 +3274,9 @@
     },
     "records": {
       "title": "拦截记录",
-      "desc": "查看每次审查的结论、使用的方法以及是否调用上游。展开拦截记录可查看原文摘录。",
+      "desc": "查看每次审查的结论、使用的方法以及是否调用上游。被拦截或命中规则的记录保留完整原文（不脱敏），展开即可查看。",
       "empty": "暂时没有记录可看",
-      "hint": "记录包含时间、Key、命中规则、分数和结论；只有被拦下的请求保留原文摘录，放行和未审查的记录没有原文。",
+      "hint": "记录包含时间、Key、归属用户、命中规则、分数和结论；被拦下或命中规则的请求保留完整原文（不脱敏），普通放行和未审查记录不存原文。",
       "total": "共 {n} 条",
       "colTime": "时间",
       "colKey": "Key",
@@ -3280,7 +3286,7 @@
       "expand": "展开",
       "collapse": "收起",
       "noSample": "—",
-      "noSampleTip": "只有被拦下的请求才存原文",
+      "noSampleTip": "仅被拦下或命中规则的请求保留原文",
       "textExpired": "原文已过保留期",
       "verdictBlock": "拦截",
       "verdictPass": "放行",
@@ -3309,7 +3315,14 @@
       "methodDecisions": "决策",
       "calledUpstream": "已调上游",
       "calledCache": "缓存命中",
-      "calledNone": "未调用"
+      "calledNone": "未调用",
+      "owner": "用户：{name}",
+      "sampleReadable": "可读原文",
+      "sampleRaw": "原始报文",
+      "sampleUnparsed": "未识别为对话结构，按原始报文原样展示。",
+      "sampleCopy": "复制原文",
+      "sampleCopied": "已复制",
+      "sampleCopyFailed": "复制失败，请手动选中复制"
     },
     "cost": {
       "title": "近 7 天审查费用",
@@ -3425,7 +3438,8 @@
         "sexual_minors": "色情·未成年人",
         "violence": "暴力",
         "violence_graphic": "暴力·血腥"
-      }
+      },
+      "categoriesCount": "已自定义 {n} 项"
     },
     "connectivity": {
       "test": "测试连通",
@@ -3475,7 +3489,8 @@
       "previewChannels": "只审：{names}；排除：{excluded}",
       "noExcludes": "无",
       "needScope": "启用审查前，请选择「全站生效」或「按方案与渠道组合」。",
-      "needInclude": "保存前，请在包含列表中至少添加一个方案、渠道或方案内渠道。"
+      "needInclude": "保存前，请在包含列表中至少添加一个方案、渠道或方案内渠道。",
+      "previewExcludedAll": "包含的每一项都被排除覆盖了，当前不会审查任何请求。"
     },
     "channelsClear": "清空"
   },

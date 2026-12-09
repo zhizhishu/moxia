@@ -63,7 +63,7 @@ func (r *modelRunner) tryChannel(ctx context.Context, channel *dbmodel.Channel, 
 			return false
 		}
 	} else if isDecisionsTestEndpoint(r.request.Endpoint) {
-		// 显式选中的审计端点必须排在类型 7 的 systemone 兜底**前面**：在一个
+		// 显式选中的审计端点必须排在类型兜底（systemone / 8 / 9）**前面**：在一个
 		// 决策渠道上选 decisions，要探的是 /v1/decisions，不是回落到 /v1/systemone。
 		return r.tryDecisionsChannel(ctx, channel, upstreamModel)
 	} else if isModerationTestEndpoint(r.request.Endpoint) {
@@ -72,13 +72,25 @@ func (r *modelRunner) tryChannel(ctx context.Context, channel *dbmodel.Channel, 
 		// 决策渠道测不通聊天报文。这里发一封最小的 systemone 探针。
 		return r.trySystemOneChannel(ctx, channel, upstreamModel)
 	} else if isSystemOneTestEndpoint(r.request.Endpoint) {
+		// 显式选了 systemone 却仍不是类型 7（custom 的派生副本已是类型 7）：不发请求。
 		reason := "only a systemone channel can be tested with the systemone probe"
 		if channel.Type == outbound.OutboundTypeCustomOpenAIChat {
 			reason = relay.CustomChannelNoFullURLReason
 		}
 		r.recordAttempt(channel.ID, 0, channelName, upstreamModel, "", dbmodel.AttemptSkipped, 0, 0, reason)
 		return false
-	} else if !outbound.IsChatChannelType(channel.Type) {
+	} else if strings.TrimSpace(r.request.Endpoint) == "" {
+		// 类型 8/9 只在**没选端点**时按类型走自己的审计探针。显式端点一律落到下面
+		// 的 !IsChatChannelType 闸门，绝不静默改投到另一条（审计或聊天）路径；这个
+		// switch 不匹配时空端点也照样落那道闸，不会被这段分支放过去。
+		switch channel.Type {
+		case outbound.OutboundTypeOpenAIDecisions:
+			return r.tryDecisionsChannel(ctx, channel, upstreamModel)
+		case outbound.OutboundTypeOpenAIModeration:
+			return r.tryModerationChannel(ctx, channel, upstreamModel)
+		}
+	}
+	if !isEmbeddingTest && !outbound.IsChatChannelType(channel.Type) {
 		r.recordAttempt(channel.ID, 0, channelName, upstreamModel, "", dbmodel.AttemptSkipped, 0, 0, fmt.Sprintf("channel type %d does not support model connectivity tests", channel.Type))
 		return false
 	}

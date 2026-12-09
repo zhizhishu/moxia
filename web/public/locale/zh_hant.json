@@ -183,7 +183,7 @@
     "migration": "遷移",
     "prompt": "提示詞",
     "audit": "檢測",
-    "risk-audit": "風控審查",
+    "risk-audit": "審查",
     "log": "日誌",
     "setting": "設定",
     "redact": "憑據脫敏",
@@ -747,10 +747,10 @@
         }
       },
       "audit": {
-        "label": "上游前風控審查（決策模型）",
+        "label": "上游前審查（決策模型）",
         "summary": "預設關閉；Key 抽屜單獨開啟；失敗/逾時 2 秒按未審查放行。",
-        "hint": "預設全關。開啟後請在「風控審查」頁選擇審查渠道與模型、維護規則與動作；下游 Key 需在 Key 抽屜裡單獨開啟。失敗或逾時 2 秒放行，並記為「未審查」。",
-        "openPage": "前往風控審查設定"
+        "hint": "預設全關。開啟後請在「審查」頁選擇審查渠道與模型、維護規則與動作；下游 Key 需在 Key 抽屜裡單獨開啟。失敗或逾時 2 秒放行，並記為「未審查」。",
+        "openPage": "前往審查設定"
       }
     },
     "fingerprintProfile": {
@@ -1869,6 +1869,10 @@
       "typeSystemOne": "SystemOne (Jev)",
       "typeSystemOneHint": "填根地址即可，自動拼 /v1/systemone（不是 OpenAI 的 /v1/decisions）。不會自動同步模型列表；可以手動刷新拉取候選模型（只是候選，不代表這些模型在代理路徑上已被授權），上游沒有 models 介面時也可以直接手填模型名。",
       "typeSystemOneRefreshHint": "手動刷新只拉候選模型，不代表這些模型一定可呼叫；上游沒有 models 介面時請手填模型名。",
+      "typeOpenAIDecisions": "OpenAI Decisions（決策）",
+      "typeOpenAIDecisionsHint": "填根地址即可，自動拼 /v1/decisions（以及 /v1/models）。走 OpenAI 原生的決策端點，適合 gpt-6-luna 這類決策模型；不進聊天轉發。不會自動同步模型列表；可以手動刷新拉取候選模型，也可以直接手填模型名。",
+      "typeOpenAIModeration": "OpenAI Moderation（風控）",
+      "typeOpenAIModerationHint": "填根地址即可，自動拼 /v1/moderations（以及 /v1/models）。走 OpenAI 原生的風控審查端點，適合 omni-moderation-* 這類審查模型；不進聊天轉發。不會自動同步模型列表；可以手動刷新拉取候選模型，也可以直接手填模型名。",
       "openaiChatPath": "Chat 端點路徑",
       "openaiModelsPath": "Models 端點路徑",
       "autoSync": "自動同步",
@@ -2911,10 +2915,10 @@
       "totalTip": "從建立到現在，不隨上面的時間段變。上限按這個數算。",
       "lastUsedTitle": "最近使用",
       "viewLogs": "看它最近的請求",
-      "requestAuditLine": "風控審查：{state}",
+      "requestAuditLine": "審查：{state}",
       "requestAuditOn": "已開",
       "requestAuditOff": "未開",
-      "requestAuditManage": "去風控審查頁改"
+      "requestAuditManage": "去審查頁改"
     },
     "guide": {
       "title": "接入說明",
@@ -3175,8 +3179,8 @@
       "title": "決策模型",
       "desc": "審查請求走哪個渠道的哪個模型",
       "master": "總開關",
-      "masterOn": "風控審查已開啟",
-      "masterOff": "風控審查已關閉",
+      "masterOn": "審查已開啟",
+      "masterOff": "審查已關閉",
       "channel": "審查渠道",
       "channelTip": "審查請求走這個渠道的 Key，和正常轉發共用同一套渠道閘門（並發 / RPM / TPM）。沿用已啟用的 OpenAI 相容根地址或 /v1 渠道即可，不需要專門配 SystemOne 渠道。渠道停用或沒有可用 Key 時審查失敗，按「未審查」放行。",
       "channels": "審查渠道",
@@ -3208,7 +3212,8 @@
       "scopeNoChannel": "沒有渠道",
       "scopeSelected": "已選 {n} 個",
       "scopeNeedChannel": "至少包含一個方案、渠道或方案內渠道，否則沒有請求會被審查。",
-      "rulesRequired": "決策模型至少需要 1 條啟用的自然語言規則才會呼叫 /v1/decisions。"
+      "rulesRequired": "決策模型至少需要 1 條啟用的自然語言規則才會呼叫 /v1/decisions。",
+      "noteTitle": "技術口徑（取樣、逾時與快取）"
     },
     "rules": {
       "title": "規則",
@@ -3231,7 +3236,8 @@
       "hitsUnavailable": "命中數暫未統計",
       "editRule": "編輯規則 {name}",
       "saved": "「{name}」已儲存",
-      "deleted": "規則已刪除"
+      "deleted": "規則已刪除",
+      "colKeywords": "關鍵字"
     },
     "keys": {
       "title": "哪些 Key 開了審查",
@@ -3268,9 +3274,9 @@
     },
     "records": {
       "title": "攔截記錄",
-      "desc": "查看每次審查的結論、使用的方法，以及是否呼叫上游。展開攔截記錄可查看原文摘錄。",
+      "desc": "查看每次審查的結論、使用的方法，以及是否呼叫上游。被攔截或命中規則的記錄保留完整原文（不脫敏），展開即可查看。",
       "empty": "暫時沒有記錄可看",
-      "hint": "記錄包含時間、Key、命中規則、分數和結論；只有被攔下的請求保留原文摘錄，放行和未審查的記錄沒有原文。",
+      "hint": "記錄包含時間、Key、歸屬使用者、命中規則、分數和結論；被攔下或命中規則的請求保留完整原文（不脫敏），普通放行和未審查記錄不存原文。",
       "total": "共 {n} 條",
       "colTime": "時間",
       "colKey": "Key",
@@ -3280,7 +3286,7 @@
       "expand": "展開",
       "collapse": "收起",
       "noSample": "—",
-      "noSampleTip": "只有被攔下的請求才存原文",
+      "noSampleTip": "僅被攔下或命中規則的請求保留原文",
       "textExpired": "原文已過保留期",
       "verdictBlock": "攔截",
       "verdictPass": "放行",
@@ -3309,7 +3315,14 @@
       "methodDecisions": "決策",
       "calledUpstream": "已呼叫上游",
       "calledCache": "快取命中",
-      "calledNone": "未呼叫"
+      "calledNone": "未呼叫",
+      "owner": "使用者：{name}",
+      "sampleReadable": "可讀原文",
+      "sampleRaw": "原始報文",
+      "sampleUnparsed": "未辨識為對話結構，按原始報文原樣顯示。",
+      "sampleCopy": "複製原文",
+      "sampleCopied": "已複製",
+      "sampleCopyFailed": "複製失敗，請手動選取複製"
     },
     "cost": {
       "title": "近 7 天審查費用",
@@ -3425,7 +3438,8 @@
         "sexual_minors": "色情·未成年人",
         "violence": "暴力",
         "violence_graphic": "暴力·血腥"
-      }
+      },
+      "categoriesCount": "已自訂 {n} 項"
     },
     "connectivity": {
       "test": "測試連通",
@@ -3475,7 +3489,8 @@
       "previewChannels": "只審：{names}；排除：{excluded}",
       "noExcludes": "無",
       "needScope": "啟用審查前，請選擇「全站生效」或「按方案與渠道組合」。",
-      "needInclude": "儲存前，請在包含清單中至少新增一個方案、渠道或方案內渠道。"
+      "needInclude": "儲存前，請在包含清單中至少新增一個方案、渠道或方案內渠道。",
+      "previewExcludedAll": "包含的每一項都被排除覆蓋了，目前不會審查任何請求。"
     },
     "channelsClear": "清空"
   },

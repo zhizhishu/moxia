@@ -64,9 +64,12 @@ test('CSV defaultTestModel must exist and is moved to model-list head', () => {
 
 test('type aliases match backend slots and retired type 4 is rejected', () => {
     for (const [name, type] of Object.entries({ openai: 0, deepseek: 0, responses: 1, openai_response: 1,
-        anthropic: 2, deepseek_anthropic: 2, gemini: 3, embedding: 5, custom: 6, systemone: 7 })) {
+        anthropic: 2, deepseek_anthropic: 2, gemini: 3, embedding: 5, custom: 6, systemone: 7,
+        openai_decisions: 8, decisions: 8, '8': 8, openai_moderation: 9, openai_moderations: 9, moderations: 9, moderation: 9, '9': 9 })) {
         assert.equal(one(JSON.stringify({ type: name, url: 'https://example.com', key: KEY })).type, type);
     }
+    assert.equal(one('https://api.example.com/v1/decisions ' + KEY).type, 8);
+    assert.equal(one('https://api.example.com/v1/moderations ' + KEY).type, 9);
     const result = parse(JSON.stringify({ type: 4, url: 'https://example.com', key: KEY }));
     assert.ok(result.errors.length || result.drafts.some((draft) => hasError(draft, 'type')));
 });

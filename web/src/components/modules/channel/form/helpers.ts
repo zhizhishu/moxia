@@ -6,6 +6,8 @@ const CHANNEL_BASE_URL_SUFFIXES: Partial<Record<ChannelType, string[]>> = {
     [ChannelType.OpenAIEmbedding]: ['/v1/embeddings', '/embeddings', '/v1/models', '/models', '/v1'],
     [ChannelType.Anthropic]: ['/v1/messages', '/messages', '/v1/models', '/v1'],
     [ChannelType.Gemini]: ['/v1beta/models', '/v1/models', '/models', '/v1beta', '/v1'],
+    [ChannelType.OpenAIDecisions]: ['/v1/decisions', '/decisions', '/v1/models', '/models', '/v1'],
+    [ChannelType.OpenAIModeration]: ['/v1/moderations', '/moderations', '/v1/models', '/models', '/v1'],
 };
 
 export function isCustomOpenAIChat(type: ChannelType) {
@@ -14,15 +16,26 @@ export function isCustomOpenAIChat(type: ChannelType) {
 export function isSystemOneChannel(type: ChannelType) {
     return type === ChannelType.SystemOne;
 }
+export function isOpenAIDecisionsChannel(type: ChannelType) {
+    return type === ChannelType.OpenAIDecisions;
+}
+export function isOpenAIModerationChannel(type: ChannelType) {
+    return type === ChannelType.OpenAIModeration;
+}
+/** 专用审计渠道：SystemOne(7) / OpenAI Decisions(8) / OpenAI Moderation(9)——各自只服务一条非聊天端点。 */
+export function isDedicatedAuditChannel(type: ChannelType) {
+    return isSystemOneChannel(type) || isOpenAIDecisionsChannel(type) || isOpenAIModerationChannel(type);
+}
 /**
- * 自动同步模型列表一直关着的渠道：自定义(6) 和 SystemOne(7)。
+ * 自动同步模型列表一直关着的渠道：自定义(6) 和三类专用审计渠道(7/8/9)。
  *
- * 自动同步是后台定期拉模型列表，而这两个类型都没有「稳定的 model 列表地址」这层
- * 语义：SystemOne 只对 /v1/systemone 负责（不是 OpenAI /v1/models），自定义渠道的
- * 地址是用户自己写的一条完整请求网址。所以自动同步是有意不做的，不是漏了。
+ * 自动同步是后台定期拉模型列表，而这些类型都没有「稳定的 model 列表地址」这层语义：
+ * SystemOne 只对 /v1/systemone 负责，Decisions/Moderation 只对 /v1/decisions、/v1/moderations
+ * 负责（都不是 OpenAI 的聊天 /v1/models），自定义渠道的地址是用户自己写的一条完整请求网址。
+ * 所以自动同步是有意不做的，不是漏了。
  */
 export function modelListSyncDisabled(type: ChannelType) {
-    return isCustomOpenAIChat(type) || isSystemOneChannel(type);
+    return isCustomOpenAIChat(type) || isDedicatedAuditChannel(type);
 }
 
 /**

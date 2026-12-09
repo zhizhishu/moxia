@@ -28,7 +28,7 @@ function placeholders(value) {
 }
 
 const NEW_KEYS = {
-    'setting.circuitBreaker.audit.openPage': ['前往风控审查配置', '前往風控審查設定', 'Open Risk Audit'],
+    'setting.circuitBreaker.audit.openPage': ['前往审查配置', '前往審查設定', 'Open Audit'],
     'setting.backup.confirmImportTitle': ['确认导入备份', '確認匯入備份', 'Confirm Backup Import'],
     'setting.backup.confirmImportDesc': [
         '导入会覆盖匹配到的设置、价格和访问方案，已有用户、渠道与 Key 仅补缺不覆盖。确认继续？',
@@ -238,7 +238,7 @@ test('circuit-breaker audit summary keeps 2-second fail-open and hint points at 
         assert.equal(at(parsed[name], 'setting.circuitBreaker.audit.summary'), expectedSummary[name]);
         assert.match(at(parsed[name], 'setting.circuitBreaker.audit.summary'), /2/);
         assert.match(at(parsed[name], 'setting.circuitBreaker.audit.hint'),
-            name === 'en' ? /Risk Audit page/ : /风控审查|風控審查/);
+            name === 'en' ? /Audit page/ : /审查|審查/);
         assert.doesNotMatch(at(parsed[name], 'setting.circuitBreaker.audit.hint'),
             /instructions|requestaudit|enabled\+channel_id/);
     }

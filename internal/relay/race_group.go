@@ -233,6 +233,11 @@ func groupRaceChannelCompatible(req *model.InternalLLMRequest, channel *dbmodel.
 	if req == nil {
 		return false
 	}
+	// 专用协议渠道只服务自己的端点，不能加入聊天/嵌入/responses 的竞速——
+	// 即使人工勾了 embeddings 能力位也强制排除。
+	if dedicatedEndpointSkipReason(channel.Type) != "" {
+		return false
+	}
 	if req.IsImageGenerationRequest() && !isImageGenerationRequestCompatibleChannelType(channel.Type) {
 		return false
 	}
@@ -253,9 +258,6 @@ func groupRaceChannelCompatible(req *model.InternalLLMRequest, channel *dbmodel.
 		return false
 	}
 	if req.IsChatRequest() && !outbound.IsChatChannelType(channel.Type) {
-		return false
-	}
-	if channel.Type == outbound.OutboundTypeSystemOne {
 		return false
 	}
 	return true

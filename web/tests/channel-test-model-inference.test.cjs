@@ -15,6 +15,8 @@ const ChannelType = {
     OpenAIEmbedding: 5,
     CustomOpenAIChat: 6,
     SystemOne: 7,
+    OpenAIDecisions: 8,
+    OpenAIModeration: 9,
 };
 
 const {

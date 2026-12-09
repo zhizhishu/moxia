@@ -67,12 +67,12 @@ export function channelCapabilitiesUpdate(
  * 类型编号与后端 OutboundType / 前端 ChannelType 逐位对应（这里写数字是为了让本文件
  * 保持无 @/ 导入，node 测试能直接加载）：
  *   0 OpenAIChat · 1 OpenAIResponse · 2 Anthropic · 3 Gemini · 5 OpenAIEmbedding ·
- *   6 CustomOpenAIChat · 7 SystemOne
+ *   6 CustomOpenAIChat · 7 SystemOne · 8 OpenAIDecisions · 9 OpenAIModeration
  *
  * - Claude 1M：只有 Anthropic（只有它出站带 anthropic-beta）。
- * - 思考内容放进正文：所有聊天类渠道；嵌入渠道(5)和决策渠道(7)不出聊天回复，隐藏。
+ * - 思考内容放进正文：所有聊天类渠道；嵌入渠道(5) 与决策/风控渠道(7/8/9) 不出聊天回复，隐藏。
  * - 也接嵌入请求：聊天类渠道显示；嵌入渠道(5)本来就只做嵌入（后端「类型默认 OR 勾选」），
- *   决策渠道(7)只服务 /v1/systemone，都隐藏。Anthropic 显示，但附一句提示——官方
+ *   决策/风控渠道(7/8/9) 只服务各自的审计端点，都隐藏。Anthropic 显示，但附一句提示——官方
  *   Anthropic 没有嵌入接口，只有上游中转也提供时才有用。
  * - 嵌入渠道(5)不显示开关，但「嵌入接口路径」照常单独显示（火山这类要填 /api/v3/embeddings），
  *   否则隐藏开关会顺带把它的路径逃生口藏掉。
@@ -80,6 +80,10 @@ export function channelCapabilitiesUpdate(
 const CHANNEL_TYPE_ANTHROPIC = 2;
 const CHANNEL_TYPE_OPENAI_EMBEDDING = 5;
 const CHANNEL_TYPE_SYSTEM_ONE = 7;
+/** OpenAI 原生决策端点（/v1/decisions）渠道。 */
+export const CHANNEL_TYPE_OPENAI_DECISIONS = 8;
+/** OpenAI 原生风控端点（/v1/moderations）渠道。 */
+export const CHANNEL_TYPE_OPENAI_MODERATION = 9;
 
 export type ChannelToggleVisibility = {
     context1m: boolean;
@@ -91,7 +95,8 @@ export type ChannelToggleVisibility = {
 };
 
 export function channelToggleVisibility(channelType: number): ChannelToggleVisibility {
-    const noChatReply = channelType === CHANNEL_TYPE_OPENAI_EMBEDDING || channelType === CHANNEL_TYPE_SYSTEM_ONE;
+    const noChatReply = channelType === CHANNEL_TYPE_OPENAI_EMBEDDING || channelType === CHANNEL_TYPE_SYSTEM_ONE
+        || channelType === CHANNEL_TYPE_OPENAI_DECISIONS || channelType === CHANNEL_TYPE_OPENAI_MODERATION;
     const isAnthropic = channelType === CHANNEL_TYPE_ANTHROPIC;
     return {
         context1m: isAnthropic,

@@ -17,7 +17,7 @@
 import type { Channel, ChannelType } from '@/api/endpoints/channel/hooks/types';
 import { cleanOneMillionModelName } from '@/lib/model-aliases';
 import {
-    KNOWN_TYPES, KEY_PREFIXES, TYPE_ANTHROPIC, TYPE_CHAT, TYPE_CUSTOM, TYPE_EMBEDDING, TYPE_GEMINI, TYPE_RESPONSES, TYPE_SYSTEMONE,
+    KNOWN_TYPES, KEY_PREFIXES, TYPE_ANTHROPIC, TYPE_CHAT, TYPE_CUSTOM, TYPE_EMBEDDING, TYPE_GEMINI, TYPE_OPENAI_DECISIONS, TYPE_OPENAI_MODERATION, TYPE_RESPONSES, TYPE_SYSTEMONE,
     hostOf, isHttpUrl, isPlaceholder, keyShapeOk, looksLikeKey, push, readCsvBranch, readCurlBranch, readJsonBranch, readLineBranch, shorten, stripBearer,
     type RawBlock,
 } from './import-parser-formats';
@@ -90,6 +90,10 @@ function cleanModels(raw: string, issues: PasteIssue[]): string[] {
 /** 协议只从显式类型 → 端点路径 → 官方域名 → 默认 0 推断；绝不看模型名（claude-* 不代表 Anthropic 端点）。 */
 function inferTypeFromUrl(url: string): ChannelType | undefined {
     const lower = url.toLowerCase();
+    // 决策 / 风控只看路径段：?next=/decisions 这类 query、主机名里的 decisions 都不算。
+    const pathOnly = lower.split(/[?#]/)[0];
+    if (/\/decisions(?:\/|$)/.test(pathOnly)) return TYPE_OPENAI_DECISIONS;
+    if (/\/moderations(?:\/|$)/.test(pathOnly)) return TYPE_OPENAI_MODERATION;
     if (/\/responses(?:[/?#]|$)/.test(lower)) return TYPE_RESPONSES;
     if (/\/messages(?:[/?#]|$)/.test(lower)) return TYPE_ANTHROPIC;
     if (/:generatecontent/.test(lower)) return TYPE_GEMINI;

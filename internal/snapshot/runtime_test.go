@@ -218,6 +218,8 @@ func TestChannelTypeAliasAndRetiredSlot(t *testing.T) {
 		{model.ChannelTypeOpenAIEmbedding, outbound.OutboundTypeOpenAIEmbedding, 5},
 		{model.ChannelTypeCustomOpenAIChat, outbound.OutboundTypeCustomOpenAIChat, 6},
 		{model.ChannelTypeSystemOne, outbound.OutboundTypeSystemOne, 7},
+		{model.ChannelTypeOpenAIDecisions, outbound.OutboundTypeOpenAIDecisions, 8},
+		{model.ChannelTypeOpenAIModeration, outbound.OutboundTypeOpenAIModeration, 9},
 	}
 	for _, pair := range pairs {
 		var protocol outbound.OutboundType = pair.model

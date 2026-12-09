@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { Plus, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { isCustomOpenAIChat, isSystemOneChannel, modelListSyncDisabled, normalizeBaseUrlForChannelType } from './helpers';
+import { isCustomOpenAIChat, isOpenAIDecisionsChannel, isOpenAIModerationChannel, isSystemOneChannel, modelListSyncDisabled, normalizeBaseUrlForChannelType } from './helpers';
 import type { FormContext, ChannelFormProps } from './types';
 
 export function renderBasicSections({ formData, onFormDataChange, t, idPrefix }: FormContext, testing: boolean) {
@@ -47,6 +47,8 @@ export function renderBasicSections({ formData, onFormDataChange, t, idPrefix }:
                         <SelectItem className='rounded-xl' value={String(ChannelType.OpenAIEmbedding)}>{t('typeOpenAIEmbedding')}</SelectItem>
                         <SelectItem className='rounded-xl' value={String(ChannelType.CustomOpenAIChat)}>{t('typeCustomOpenAIChat')}</SelectItem>
                         <SelectItem className='rounded-xl' value={String(ChannelType.SystemOne)}>{t('typeSystemOne')}</SelectItem>
+                        <SelectItem className='rounded-xl' value={String(ChannelType.OpenAIDecisions)}>{t('typeOpenAIDecisions')}</SelectItem>
+                        <SelectItem className='rounded-xl' value={String(ChannelType.OpenAIModeration)}>{t('typeOpenAIModeration')}</SelectItem>
                     </SelectContent>
                 </Select>
             </div>
@@ -103,6 +105,12 @@ export function renderBasicSections({ formData, onFormDataChange, t, idPrefix }:
         if (curr.length <= 1) return;
         onFormDataChange({ ...formData, base_urls: curr.filter((_, i) => i !== idx) });
     };
+    // 自动同步被类型关掉时，说明必须点名当前类型：8/9 有自己的审计端点，不能借用 6/7 的文案。
+    const syncDisabledHint = () => {
+        if (isOpenAIDecisionsChannel(formData.type)) return t('typeOpenAIDecisionsHint');
+        if (isOpenAIModerationChannel(formData.type)) return t('typeOpenAIModerationHint');
+        return t(isSystemOneChannel(formData.type) ? 'typeSystemOneHint' : 'typeCustomOpenAIChatHint');
+    };
     const baseUrlsBlock = (
         <>
             <div className={cn("space-y-2")}>
@@ -145,6 +153,8 @@ export function renderBasicSections({ formData, onFormDataChange, t, idPrefix }:
                 </div>
                 {isCustomOpenAIChat(formData.type) && <p className="text-xs leading-relaxed text-muted-foreground">{t('typeCustomOpenAIChatHint')}</p>}
                 {isSystemOneChannel(formData.type) && <p className="text-xs leading-relaxed text-muted-foreground">{t('typeSystemOneHint')}</p>}
+                {isOpenAIDecisionsChannel(formData.type) && <p className="text-xs leading-relaxed text-muted-foreground">{t('typeOpenAIDecisionsHint')}</p>}
+                {isOpenAIModerationChannel(formData.type) && <p className="text-xs leading-relaxed text-muted-foreground">{t('typeOpenAIModerationHint')}</p>}
             </div>
         </>
     );
@@ -165,7 +175,7 @@ export function renderBasicSections({ formData, onFormDataChange, t, idPrefix }:
                         <span className="min-w-0">
                             <span className="block text-sm text-card-foreground">{t('autoSync')}</span>
                             <span className="block max-w-[18rem] text-xs text-muted-foreground">
-                                {modelListSyncDisabled(formData.type) ? t(isSystemOneChannel(formData.type) ? 'typeSystemOneHint' : 'typeCustomOpenAIChatHint') : t('autoSyncHint')}
+                                {modelListSyncDisabled(formData.type) ? syncDisabledHint() : t('autoSyncHint')}
                             </span>
                         </span>
                     </label>

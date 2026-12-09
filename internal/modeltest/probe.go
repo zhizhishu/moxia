@@ -57,6 +57,14 @@ func NewProbeSender(channel dbmodel.Channel, upstreamModel, endpoint string) (*P
 	if channel.Type == outbound.OutboundTypeSystemOne {
 		return nil, fmt.Errorf("决策模型渠道不走模型校验探针，请用渠道里的「测试」")
 	}
+	// 8/9 同样没有聊天形状：它们的渠道测试就是各自那一个审计端点探针（见
+	// audit_endpoint_probe.go），模型校验这条路在能力位判定前就拒掉。
+	if channel.Type == outbound.OutboundTypeOpenAIDecisions {
+		return nil, fmt.Errorf("OpenAI 决策渠道不走模型校验探针，请用渠道里的「测试」")
+	}
+	if channel.Type == outbound.OutboundTypeOpenAIModeration {
+		return nil, fmt.Errorf("OpenAI 风控渠道不走模型校验探针，请用渠道里的「测试」")
+	}
 	if isEmbeddingTestEndpoint(endpoint) {
 		if !channel.SupportsCapability(dbmodel.CapabilityEmbeddings) {
 			return nil, fmt.Errorf("渠道未声明 embedding 能力，无法校验嵌入端点")

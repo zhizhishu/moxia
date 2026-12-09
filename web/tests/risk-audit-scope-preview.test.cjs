@@ -296,6 +296,7 @@ const CHANGED_FILES = [
     path.join('components', 'modules', 'risk-audit', 'scope-draft.ts'),
     path.join('components', 'modules', 'risk-audit', 'record-view.ts'),
     path.join('components', 'modules', 'risk-audit', 'rule-draft.ts'),
+    path.join('components', 'modules', 'risk-audit', 'sample-viewer.ts'),
 ];
 
 test('every changed production file stays within 500 physical lines', () => {
@@ -356,10 +357,11 @@ test('engine cards: both bodies start with the same description paragraph on the
     assert.equal(rows.length, 2);
 });
 
-test('records card keeps the 7-column table inside its own horizontal scroller', () => {
+test('records card keeps the 7-column desktop table inside its own scroller and mobile cards below md', () => {
     const records = readModule('risk-records.tsx');
-    assert.match(records, /<div className="relative w-full min-w-0 max-w-full overflow-x-auto">/);
+    assert.match(records, /<div className="relative hidden w-full min-w-0 max-w-full overflow-x-auto md:block">/);
     assert.match(records, /<table className="w-full min-w-\[\d+rem\] text-sm">/);
+    assert.match(records, /<div className="md:hidden">/);
     assert.match(records, /colSpan=\{7\}/);
     assert.match(records, /t\('records\.colMethod'\)/);
 });

@@ -46,11 +46,17 @@ export function CardBody({ children, className }: { children: ReactNode; classNa
     return <div className={cn('min-w-0 max-w-full px-4 py-4 sm:px-6', className)}>{children}</div>;
 }
 
-/** 4 / 8 / 12 列内容栅格（字段行）：子项自带 min-w-0，按档位跨 4 / 4 / 3 列。 */
+/** 4 / 8 / 12 列内容栅格（整行 4 字段）：子项自带 min-w-0，按档位跨 4 / 4 / 3 列。 */
 export const fieldGridCls = 'grid min-w-0 max-w-full grid-cols-4 gap-4 md:grid-cols-8 lg:grid-cols-12 lg:items-start [&>*]:col-span-4 [&>*]:min-w-0 [&>*]:md:col-span-4 [&>*]:lg:col-span-3';
+
+/** 半宽卡片 / 双字段行（范围侧栏、决策/OpenAI 引擎卡）：桌面两列平分 6+6，避免右侧留半行空白。 */
+export const halfFieldGridCls = 'grid min-w-0 max-w-full grid-cols-4 gap-4 md:grid-cols-8 lg:grid-cols-12 lg:items-start [&>*]:col-span-4 [&>*]:min-w-0 [&>*]:md:col-span-4 [&>*]:lg:col-span-6';
 
 /** 同上，给数字格用（手机两列）：手机 span-2、平板 span-4、桌面 span-3。 */
 export const metricGridCls = 'grid min-w-0 max-w-full grid-cols-4 gap-2 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-2 [&>*]:min-w-0 [&>*]:md:col-span-4 [&>*]:lg:col-span-3';
+
+/** 总览卡右侧的三枚紧凑指标（手机 2+1 行、平板 3 枚一行、桌面 3 枚铺满半栏）：子项一律 min-w-0。 */
+export const compactMetricGridCls = 'grid min-w-0 max-w-full grid-cols-4 gap-2 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-2 [&>*]:min-w-0 [&>*]:md:col-span-2 [&>*]:lg:col-span-4';
 
 /** 指标格（总览卡 / 费用卡共用）：长数字宁可截断带 title，也不把格子撑宽。 */
 export function MetricTile({ label, value, sub, title }: { label: string; value: string; sub?: string; title?: string }) {

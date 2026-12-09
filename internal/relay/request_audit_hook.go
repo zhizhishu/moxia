@@ -87,6 +87,7 @@ type requestAuditPlan struct {
 	cfg      *requestaudit.Config
 	model    string // 真正要进 decisions 请求体的模型（已补默认值）
 	apiKeyID int    // 来源 Key：落拦截记录用（历史记录仍按来源 Key 展示/筛选）
+	userID   int    // 来源用户（APIKeyAuth 的 owner.ID）：审查记录按用户展示/筛选
 	// planID 是本请求已解析的访问方案（0=无方案）：范围判定除业务渠道外还要看这一档。
 	planID  int
 	mu      sync.Mutex
@@ -168,7 +169,7 @@ func (p *requestAuditPlan) blocksChannel(ctx context.Context, channelID int, rea
 	// next-1129 第 8 件：每笔审查记账一条（字段照 gpt-load jev/observation.go:5-24 适配）。
 	// 费用平台自担——本链路无任何下游扣费调用；成本按 tokens 记账，花费在查询侧按审计
 	// 模型价格换算。落库失败不阻塞请求路径（审查本身已出结论）。
-	recordAuditRecord(p.apiKeyID, p.cfg.ChannelID, p.model, input.Body, outcome, time.Since(started))
+	recordAuditRecord(p.apiKeyID, p.userID, p.cfg.ChannelID, p.model, input, outcome, time.Since(started))
 	logAuditOutcome(channelID, p.apiKeyID, outcome)
 	return outcome.Blocked
 }
@@ -322,8 +323,9 @@ func resolveAuditChannel(ctx context.Context, channelID int, estInputTokens int6
 // recordAuditRecord 把一笔审查写进 request_audit_records（next-1130 第 3 笔改为
 // 逐方法一行：Methods 里每个跑过的方法一行，method 列区分 local/openai/decisions，
 // 旧行视为 decisions）。同步插入（本地库）；失败只记日志不影响放行/拦截结论。
-// OpenAI 行费用精确 0（moderations 不计费口径）；decisions 行沿用平台自担 tokens 记账。
-func recordAuditRecord(apiKeyID, channelID int, model string, body []byte, outcome requestaudit.Outcome, dur time.Duration) {
+// OpenAI 行费用精确 0（moderations 不计费口径）；decisions 行沿用平台自担 tokens 记账；
+// SampleText 逐方法只在拦住或有命中时存原文（见 auditSampleText），未命中行留空。
+func recordAuditRecord(apiKeyID, userID, channelID int, model string, input requestaudit.RequestInput, outcome requestaudit.Outcome, dur time.Duration) {
 	recorder := snapshot.CurrentAuditRecorder()
 	if recorder == nil {
 		return
@@ -332,15 +334,7 @@ func recordAuditRecord(apiKeyID, channelID int, model string, body []byte, outco
 	if insert == nil {
 		return
 	}
-	sample := ""
-	if outcome.Blocked {
-		// 拦截记录要查原文（风控审查页四块之一）：原样存取样，不打码。
-		raw := body
-		if len(raw) > 24576 {
-			raw = raw[:24576]
-		}
-		sample = string(raw)
-	}
+	sampleText := auditSampleSource(input)
 	methods := outcome.Methods
 	if len(methods) == 0 {
 		// 没有方法明细 = 这一笔没有任何审查方法跑过（启用 + 决策渠道/模型已选齐，但规则为空/
@@ -367,6 +361,7 @@ func recordAuditRecord(apiKeyID, channelID int, model string, body []byte, outco
 		}
 		rec := dbmodel.RequestAuditRecord{
 			APIKeyID:   apiKeyID,
+			UserID:     userID,
 			ChannelID:  methodChannel,
 			AuditModel: method.Model,
 			DurationMs: method.DurationMs,
@@ -431,8 +426,8 @@ func recordAuditRecord(apiKeyID, channelID int, model string, body []byte, outco
 		}
 		rec.RulesHit = strings.Join(hit, ",")
 		rec.MaxScore = maxScore
-		if method.Blocked {
-			rec.SampleText = sample
+		if method.Blocked || len(hit) > 0 {
+			rec.SampleText = sampleText()
 		}
 		if err := insert(&rec); err != nil {
 			log.Warnf("request audit record insert failed: %v", err)

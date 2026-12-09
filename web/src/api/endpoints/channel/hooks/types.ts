@@ -18,6 +18,10 @@ export enum ChannelType {
     OpenAIEmbedding = 5,
     CustomOpenAIChat = 6,
     SystemOne = 7,
+    // 8/9 = OpenAI 原生决策 / 风控端点（/v1/decisions、/v1/moderations）专用渠道；
+    // 与 7 号 SystemOne（Jev 的 /v1/systemone）是两条不同的上游协议，别互相顶替。
+    OpenAIDecisions = 8,
+    OpenAIModeration = 9,
 }
 
 /**

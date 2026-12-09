@@ -183,7 +183,7 @@
     "migration": "Migration",
     "prompt": "Prompt",
     "audit": "Detect",
-    "risk-audit": "Risk audit",
+    "risk-audit": "Audit",
     "log": "Log",
     "setting": "Setting",
     "redact": "Redaction",
@@ -749,8 +749,8 @@
       "audit": {
         "label": "Pre-upstream audit (decisions model)",
         "summary": "Off by default; enable per key in its drawer; failure or a 2-second timeout allows traffic as unaudited.",
-        "hint": "Off by default. Turn it on, then choose the audit channel and model, and maintain rules and actions on the Risk Audit page. Each downstream key must opt in from its key drawer. Failures or a 2-second timeout fail open and are logged as unaudited.",
-        "openPage": "Open Risk Audit"
+        "hint": "Off by default. Turn it on, then choose the audit channel and model, and maintain rules and actions on the Audit page. Each downstream key must opt in from its key drawer. Failures or a 2-second timeout fail open and are logged as unaudited.",
+        "openPage": "Open Audit"
       }
     },
     "fingerprintProfile": {
@@ -1869,6 +1869,10 @@
       "typeSystemOne": "SystemOne (Jev)",
       "typeSystemOneHint": "Enter the root URL; /v1/systemone is added automatically (NOT OpenAI's /v1/decisions). Auto-sync stays off on purpose. Manual Refresh pulls candidate models only — candidates are not an endpoint authorization guarantee — and you can type model names by hand when the upstream has no models endpoint.",
       "typeSystemOneRefreshHint": "Manual Refresh only pulls candidate models; it does not prove these models are callable. If the upstream has no models endpoint, type the names by hand.",
+      "typeOpenAIDecisions": "OpenAI Decisions",
+      "typeOpenAIDecisionsHint": "Enter the root URL; /v1/decisions (and /v1/models) are appended automatically. This channel serves OpenAI's native decisions endpoint, for models such as gpt-6-luna, and is not used for chat forwarding. Auto-sync stays off; use Manual Refresh for candidates or type model names by hand.",
+      "typeOpenAIModeration": "OpenAI Moderation",
+      "typeOpenAIModerationHint": "Enter the root URL; /v1/moderations (and /v1/models) are appended automatically. This channel serves OpenAI's native moderation endpoint, for models such as omni-moderation-*, and is not used for chat forwarding. Auto-sync stays off; use Manual Refresh for candidates or type model names by hand.",
       "openaiChatPath": "Chat endpoint path",
       "openaiModelsPath": "Models endpoint path",
       "autoSync": "Auto Sync",
@@ -2914,7 +2918,7 @@
       "requestAuditLine": "Request audit: {state}",
       "requestAuditOn": "on",
       "requestAuditOff": "off",
-      "requestAuditManage": "Change on the Risk audit page"
+      "requestAuditManage": "Change on the Audit page"
     },
     "guide": {
       "title": "Setup guide",
@@ -3175,8 +3179,8 @@
       "title": "Decision model",
       "desc": "Which channel and model run the audit",
       "master": "Master switch",
-      "masterOn": "Request auditing enabled",
-      "masterOff": "Request auditing disabled",
+      "masterOn": "Auditing enabled",
+      "masterOff": "Auditing disabled",
       "channel": "Audit channel",
       "channelTip": "The audit call uses this channel's key and shares the same channel gate (concurrency / RPM / TPM) as normal traffic. Reuse an enabled OpenAI-compatible root or /v1 channel — no dedicated SystemOne channel is needed. A disabled channel, or one without a usable key, makes the audit fail open as \"unaudited\".",
       "model": "Audit model",
@@ -3208,7 +3212,8 @@
       "scopeSelected": "{n} selected",
       "scopeNeedChannel": "Include at least one plan, channel, or channel within a plan. Otherwise no requests are audited.",
       "channels": "Audit channels",
-      "rulesRequired": "The decision model needs at least one enabled natural-language rule to call /v1/decisions."
+      "rulesRequired": "The decision model needs at least one enabled natural-language rule to call /v1/decisions.",
+      "noteTitle": "Technical details (sampling, timeout & cache)"
     },
     "rules": {
       "title": "Rules",
@@ -3231,7 +3236,8 @@
       "hitsUnavailable": "Hit counts are not available yet",
       "editRule": "Edit rule {name}",
       "saved": "\"{name}\" saved",
-      "deleted": "Rule deleted"
+      "deleted": "Rule deleted",
+      "colKeywords": "Keywords"
     },
     "keys": {
       "title": "Keys with auditing on",
@@ -3268,9 +3274,9 @@
     },
     "records": {
       "title": "Blocked records",
-      "desc": "See each verdict, the method used and whether upstream was called. Expand a blocked record to view the sampled text.",
+      "desc": "See each verdict, the method used and whether upstream was called. Blocked and rule-hit records keep the full unredacted text—expand a row to inspect.",
       "empty": "No records to show yet",
-      "hint": "Each record shows the time, key, hit rules, score and verdict. Only blocked requests keep the original excerpt; passed and unaudited records have none.",
+      "hint": "Each record shows the time, key, user, hit rules, score and verdict. Blocked and rule-hit requests keep the full unredacted text; plain passed and unaudited records store none.",
       "total": "{n} records",
       "colTime": "Time",
       "colKey": "Key",
@@ -3280,7 +3286,7 @@
       "expand": "Expand",
       "collapse": "Collapse",
       "noSample": "—",
-      "noSampleTip": "The original text is only stored for blocked requests",
+      "noSampleTip": "Original text is stored only for blocked or rule-hit requests",
       "textExpired": "The original text is past its retention period",
       "verdictBlock": "blocked",
       "verdictPass": "passed",
@@ -3309,7 +3315,14 @@
       "methodDecisions": "Decision",
       "calledUpstream": "Called upstream",
       "calledCache": "Cache hit",
-      "calledNone": "Not called"
+      "calledNone": "Not called",
+      "owner": "User: {name}",
+      "sampleReadable": "Readable text",
+      "sampleRaw": "Raw payload",
+      "sampleUnparsed": "Not recognized as a structured conversation; showing the raw payload verbatim.",
+      "sampleCopy": "Copy original",
+      "sampleCopied": "Copied",
+      "sampleCopyFailed": "Copy failed; please select and copy manually"
     },
     "cost": {
       "title": "Audit cost (last 7 days)",
@@ -3425,7 +3438,8 @@
         "sexual_minors": "Sexual · minors",
         "violence": "Violence",
         "violence_graphic": "Violence · graphic"
-      }
+      },
+      "categoriesCount": "{n} customized"
     },
     "connectivity": {
       "test": "Test connection",
@@ -3475,7 +3489,8 @@
       "previewChannels": "Audit only: {names}. Exceptions: {excluded}",
       "noExcludes": "none",
       "needScope": "Before enabling auditing, select All traffic or By plan and channel.",
-      "needInclude": "Before saving, include at least one plan, channel, or channel within a plan."
+      "needInclude": "Before saving, include at least one plan, channel, or channel within a plan.",
+      "previewExcludedAll": "Every included target is covered by an exclusion, so no requests are currently audited."
     },
     "channelsClear": "Clear"
   },

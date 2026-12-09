@@ -5,7 +5,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion';
 import { isAuditTestEndpoint, isImageTestEndpoint, modelTestEndpointsForChannel, channelTestUpstreamPath, sanitizeChannelTestError, type ModelTestEndpoint } from '@/lib/channel-test';
 import { AUDIT_PREVIEW_CARD_CLASS, renderChannelTestMismatchPanel } from '../channel-test-results';
-import { isCustomOpenAIChat, isSystemOneChannel, modelRefreshDisabled } from './helpers';
+import { isCustomOpenAIChat, isDedicatedAuditChannel, modelRefreshDisabled } from './helpers';
 import type { ModelAuditComponents } from './ModelAudit';
 import type { FormContext } from './types';
 import type { ModelSelection } from './useModelSelection';
@@ -56,7 +56,7 @@ export function renderModelsSection({ formData, t, idPrefix, channelId }: FormCo
                     </Button>
                 </div>
             </div>
-            {isSystemOneChannel(formData.type) && (
+            {isDedicatedAuditChannel(formData.type) && (
                 <p className="text-xs text-muted-foreground">{t('typeSystemOneRefreshHint')}</p>
             )}
             <div className="flex flex-wrap items-center gap-2">

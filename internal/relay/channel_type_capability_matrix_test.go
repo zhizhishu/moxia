@@ -41,6 +41,9 @@ func TestChannelTypeCapabilityMatrixForImagesAndVideo(t *testing.T) {
 		{"退役的 Volcengine 4 号位", outbound.OutboundType(4), false, false},
 		// 决策渠道只服务 /v1/systemone，图片和视频都不接。
 		{"SystemOne", outbound.OutboundTypeSystemOne, false, false},
+		// OpenAI Decisions / Moderation 渠道只服务各自审计端点，图片和视频都不接。
+		{"OpenAIDecisions", outbound.OutboundTypeOpenAIDecisions, false, false},
+		{"OpenAIModeration", outbound.OutboundTypeOpenAIModeration, false, false},
 	}
 
 	for _, tc := range cases {

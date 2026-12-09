@@ -12,9 +12,9 @@ import (
 // 一份（鉴权出口 requestctx.AccessPlanResolutionOf 的结果，或 selectRouteGroup 返回的
 // routeResult.AccessPlan）。这里只读，绝不二次选档：再解一次就可能按 A 档放行、按 B 档审。
 //
-// 绑定只在第一次生效（planID 一旦落下就不再改写），所以同一请求内换渠道、换 Key、救援
-// 换家都按同一个方案判定；范围仍只决定 gate，不进指纹缓存键（见 requestaudit.fingerprint）。
-// 调用点都在发包前的主 goroutine 上（blocksChannel / blocksAnyChannel 之前），不加锁。
+// 方案与用户 ID 都只在第一次生效（已有非零不覆盖）且互相独立：planID 已经绑定时仍会补
+// userID，所以同一请求内换渠道、换 Key、救援换家都按同一个方案判定；范围仍只决定 gate，
+// 不进指纹缓存键（见 requestaudit.fingerprint）。调用点都在发包前的主 goroutine 上，不加锁。
 
 // auditsChannel 报告这个业务渠道要不要审（范围判定，不触发决策调用）：
 // 除业务渠道外还要看「这一档」（方案维度范围，见 requestaudit.AuditsTarget）。
@@ -25,13 +25,20 @@ func (p *requestAuditPlan) auditsChannel(channelID int) bool {
 	return p.cfg.AuditsTarget(p.planID, channelID)
 }
 
-// bindPlan 补设一次请求级方案 ID，返回同一份快照（nil 快照原样返回，调用点不必判空）。
+// bindPlan 补设一次请求级方案 ID 与来源用户 ID，返回同一份快照（nil 快照原样返回，
+// 调用点不必判空）。
 func (p *requestAuditPlan) bindPlan(c *gin.Context, resolved *dbmodel.AccessPlan) *requestAuditPlan {
-	if p == nil || p.planID != 0 {
+	if p == nil {
 		return p
 	}
-	if planID := requestAuditPlanID(c, p.apiKeyID, resolved); planID > 0 {
-		p.planID = planID
+	// 用户 ID 独立于方案绑定：planID 已落下时仍要补用户，已有非零用户则不覆盖。
+	if c != nil && p.userID == 0 {
+		p.userID = c.GetInt("user_id")
+	}
+	if p.planID == 0 {
+		if planID := requestAuditPlanID(c, p.apiKeyID, resolved); planID > 0 {
+			p.planID = planID
+		}
 	}
 	return p
 }

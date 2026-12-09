@@ -50,12 +50,12 @@ export function renderLiveInterventionRow(intervention: InterventionSnapshot, op
     ];
 
     return (
-        <div key={intervention.id} className="flex min-w-0 max-w-full items-start gap-2 pt-2 first:pt-0">
+        <div key={intervention.id} className="flex min-w-0 max-w-full items-start gap-2 rounded-xl border border-amber-500/35 bg-background dark:bg-muted p-1">
             <details className="group min-w-0 flex-1">
-                <summary className="grid min-h-11 min-w-0 max-w-full cursor-pointer list-none grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 rounded-md px-2 py-2 transition-[background-color,box-shadow,transform] duration-200 hover:bg-muted/70 hover:shadow-sm active:scale-[0.99] outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-8 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:gap-x-3 sm:px-2 sm:py-1">
+                <summary className="grid min-h-11 min-w-0 max-w-full cursor-pointer list-none grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 rounded-lg px-2 outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring sm:min-h-8 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:gap-x-3">
                     <span className="flex min-w-0 items-center gap-2">
                         <ChevronRight className="size-3.5 shrink-0 text-muted-foreground transition-transform duration-200 ease-out group-open:rotate-90 group-hover:text-foreground" />
-                        <Badge variant="outline" className="shrink-0 border-amber-500/40 bg-amber-500/10 text-[10px] text-amber-700 dark:text-amber-300">
+                        <Badge className="shrink-0 bg-amber-500 text-[10px] text-amber-950">
                             {t('rescue')}
                         </Badge>
                         <span className="min-w-0 truncate font-mono text-xs" title={intervention.request_model}>
@@ -70,7 +70,7 @@ export function renderLiveInterventionRow(intervention: InterventionSnapshot, op
                         {intervention.waiting_for}
                     </span>
                 </summary>
-                <div className="details-content min-w-0 max-w-full space-y-2 px-3 pb-2 pt-1 text-xs sm:px-2">
+                <div className="details-content min-w-0 max-w-full space-y-2 px-2 pb-2 pt-1 text-xs">
                     <p className="break-all text-muted-foreground">{intervention.endpoint} · {intervention.id}{intervention.status ? ` · ${intervention.status}` : ''}</p>
                     {intervention.next_retry_at && (
                         <p className="tabular-nums text-muted-foreground">下次重试 {new Date(intervention.next_retry_at).toLocaleTimeString()}</p>
@@ -79,7 +79,7 @@ export function renderLiveInterventionRow(intervention: InterventionSnapshot, op
                         <p className="break-words text-destructive">{intervention.last_error}</p>
                     )}
                     {intervention.attempts?.length > 0 && (
-                        <div className="divide-y divide-border/60 rounded border border-border/60 bg-muted/20 px-2 py-1">
+                        <div className="divide-y divide-border rounded border border-border bg-secondary dark:bg-background px-2 py-1">
                             {intervention.attempts.slice(-3).map((attempt, index) => (
                                 <div key={`${attempt.channel_id}-${index}`} className="flex min-w-0 flex-wrap justify-between gap-2 py-1">
                                     <span className="min-w-0 truncate">
@@ -138,14 +138,14 @@ export function renderLiveInterventionRow(intervention: InterventionSnapshot, op
             <Button
                 variant="ghost"
                 size="icon"
-                className="size-11 shrink-0 text-destructive transition-all duration-200 hover:scale-105 hover:text-destructive sm:size-8"
+                className="size-11 shrink-0 text-destructive hover:text-destructive sm:size-8"
                 disabled={stopping}
                 onClick={(event) => { event.stopPropagation(); onAbort(); }}
                 title={t('stop')}
                 aria-label={t('stop')}
                 aria-busy={stopping}
             >
-                {stopping ? <Loader2 className="size-4 animate-spin sm:size-3.5" /> : <X className="size-4 transition-transform duration-200 hover:scale-110 sm:size-3.5" />}
+                {stopping ? <Loader2 className="size-4 animate-spin sm:size-3.5" /> : <X className="size-4 sm:size-3.5" />}
             </Button>
         </div>
     );

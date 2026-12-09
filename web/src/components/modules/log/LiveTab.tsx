@@ -221,8 +221,10 @@ export function LiveTab() {
 
     // 下拉触发器：手机 44px 高、桌面 36px，宽度撑满所在栅格列。管理员 4 个下拉各占 3 栏铺满 12 栏；
     // 普通用户只有 3 个下拉、各占 4 栏，同样铺满。长文案由 SearchableSelect 自己 truncate 收住。
-    const triggerClass = 'min-h-11 w-full min-w-0 max-w-full text-xs md:min-h-9 lg:col-span-3';
-    const triggerClassUser = 'min-h-11 w-full min-w-0 max-w-full text-xs md:min-h-9 lg:col-span-4';
+    // 触发器底色统一走暖石（亮色 bg-muted / 暗色 bg-card），压过 SearchableSelect 基类的米纸白，
+    // 与顶栏的 bg-background 分出层次，不需要再加半透明或模糊层。
+    const triggerClass = 'min-h-11 w-full min-w-0 max-w-full bg-muted dark:bg-card text-xs md:min-h-9 lg:col-span-3';
+    const triggerClassUser = 'min-h-11 w-full min-w-0 max-w-full bg-muted dark:bg-card text-xs md:min-h-9 lg:col-span-4';
     const triggerClassForViewer = isAdmin ? triggerClass : triggerClassUser;
 
     // 同一组筛选控件只定义一份：桌面筛选格与手机弹层都摆这一份，两种布局不各维护一套。
@@ -271,13 +273,15 @@ export function LiveTab() {
     const filtersToggleTitle = mobileFiltersOpen ? tLog('list.filtersToggleOn') : tLog('list.filtersToggleOff');
 
     // 连接状态只定义一次：手机与 md 两处备放，各自只在对应断点可见（绿点呼吸只在 motion-safe 下动）。
+    // 胶囊是实底暖石 + 一像素细边框：不压顶栏的米纸白，窄屏遇到长语言时允许收缩，由内层 truncate 收尾，
+    // 不会把计数挤没（离线换琥珀字 + WifiOff，不冒充绿色在线）。
     const connectionStatus = (
         <span
             data-live-connection
             role="status"
             aria-live="polite"
             className={cn(
-                'flex min-w-0 shrink-0 items-center gap-1 text-xs',
+                'flex max-w-[55%] min-w-0 shrink items-center gap-1 rounded-full border border-border bg-secondary dark:bg-card px-2 py-0.5 text-xs',
                 requestStateConnected ? 'text-muted-foreground' : 'text-amber-600 dark:text-amber-400'
             )}
         >
@@ -310,8 +314,16 @@ export function LiveTab() {
 
     // 空态：fullPage 不返回 null。文案只用三语已有的键：在途计数（0 条）本身就是最准确的
     // 「现在没有在途请求」。断连不在空态里再报一遍：顶栏那行状态条已经逐字点名，同屏不重复。
+    // 视觉上是一个克制的待命圆徽：米纸圆 + 中心小点，动效只在 motion-safe 下呼吸；离线时圆点退回中性灰，
+    // 不用绿色冒充在线。徽章里不写第二句连接文案。
     const emptyState = (
         <div data-live-empty className="flex min-h-40 min-w-0 max-w-full flex-col items-center justify-center gap-2 px-4 py-10 text-center">
+            <span aria-hidden className="grid size-12 place-items-center rounded-full border border-border bg-background">
+                <span className={cn(
+                    'size-2.5 rounded-full motion-safe:animate-pulse',
+                    requestStateConnected ? 'bg-primary/70' : 'bg-muted-foreground/40'
+                )} />
+            </span>
             <p className="min-w-0 break-words text-sm font-medium text-foreground">{t('inFlight', { count: 0 })}</p>
             {activeFilterCount > 0 && (
                 <Button variant="outline" size="sm" onClick={clearFilters} className="mt-1 h-9 rounded-lg text-xs">

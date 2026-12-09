@@ -25,6 +25,10 @@ func AuditEndpointForChannel(ch model.Channel) string {
 		return "gemini_generate_content"
 	case outbound.OutboundTypeSystemOne:
 		return "systemone"
+	case outbound.OutboundTypeOpenAIDecisions:
+		return "openai_decisions"
+	case outbound.OutboundTypeOpenAIModeration:
+		return "openai_moderations"
 	default:
 		// 未知类型（含退役的 4 号位）与零值一律落 openai_chat：检测本身由
 		// modeltest 的准入判定负责拒，这里不 panic、不猜协议。

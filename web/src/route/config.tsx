@@ -45,7 +45,7 @@ export const ROUTES: RouteConfig[] = [
     { id: 'mcp', label: 'MCP', icon: Plug, component: MCP_Module },
     { id: 'prompt', label: 'Prompt', icon: MessageSquareText, component: Prompt_Module },
     { id: 'audit', label: 'Audit', icon: Shield, component: Audit_Module },
-    { id: 'risk-audit', label: 'Risk Audit', icon: ScanEye, component: RiskAudit_Module },
+    { id: 'risk-audit', label: 'Audit', icon: ScanEye, component: RiskAudit_Module },
     { id: 'log', label: 'Log', icon: Logs, component: Log_Module },
     { id: 'setting', label: 'Setting', icon: Settings, component: Setting_Module },
 ];

@@ -33,9 +33,16 @@ const stopping = abortingIDs.has(state.id);
                     const keyText = apiKeyName || (state.api_key_id ? tLog('list.chips.key', { name: `#${state.api_key_id}` }) : '');
 
                     return (
-                        // 每条在途请求是一张卡（含中止按钮区域）：details 与中止按钮共享同一圈边界与底色，
-                        // 不再把背景/状态堆到 summary 上，也不做位移/缩放动画（虚拟行测量不等动画）。
-                        <div key={state.id} className="flex min-w-0 max-w-full items-start gap-2 rounded-xl border border-border bg-card p-1">
+                        // 每条在途请求是一张米纸卡：亮色 bg-background / 暗色 bg-muted，左侧 3px 状态线
+                        // （普通鼠尾草 / 救援琥珀）；details 与中止按钮共享同一圈边界与底色。
+                        // 不做位移/缩放/闪烁动画（虚拟行测量不等动画，文字也不该忽明忽暗）。
+                        <div
+                            key={state.id}
+                            className={cn(
+                                'flex min-w-0 max-w-full items-start gap-2 rounded-xl border border-border border-l-[3px] bg-background dark:bg-muted p-1',
+                                isRescue ? 'border-l-amber-500' : 'border-l-primary'
+                            )}
+                        >
                             <details className="group min-w-0 flex-1" onToggle={onToggle}>
                                 {/* 主行（模型 / 时间）高度就是中止按钮的目标高度：手机 44px、桌面 32px。
                                     summary 不加纵向内距，主行从卡片顶部起算，于是 details 外的 stop 与主行
@@ -45,11 +52,11 @@ const stopping = abortingIDs.has(state.id);
                                     <span className="col-start-1 row-start-1 flex h-11 min-w-0 items-center gap-2 sm:h-8">
                                         <ChevronRight className="size-3.5 shrink-0 text-muted-foreground transition-transform duration-200 ease-out group-open:rotate-90 group-hover:text-foreground" />
                                         {isRescue ? (
-                                            <Badge variant="outline" className="shrink-0 border-amber-500/40 bg-amber-500/10 text-[10px] text-amber-700 dark:text-amber-300">
+                                            <Badge className="shrink-0 bg-amber-500 text-[10px] text-amber-950">
                                                 {t('autoRescue')}
                                             </Badge>
                                         ) : (
-                                            <Badge variant="outline" className="shrink-0 border-sky-500/40 bg-sky-500/10 text-[10px] text-sky-700 dark:text-sky-300 animate-pulse">
+                                            <Badge className="shrink-0 bg-sky-600 text-[10px] text-white">
                                                 {t('running')}
                                             </Badge>
                                         )}
@@ -92,7 +99,7 @@ const stopping = abortingIDs.has(state.id);
                                             {rescuingIDs.has(state.id) ? (<><Loader2 className="size-3.5 animate-spin" />正在转入…</>) : '转自动救援'}
                                         </Button>
                                     )}
-                                    <div className="grid min-w-0 max-w-full grid-cols-2 gap-3 rounded-md border border-border bg-muted p-3 sm:grid-cols-4 sm:gap-2 sm:p-2">
+                                    <div className="grid min-w-0 max-w-full grid-cols-2 gap-2 rounded-md border border-border bg-secondary dark:bg-background p-2 sm:grid-cols-4">
                                         <div className="min-w-0">
                                             <span className="text-[10px] text-muted-foreground">端点</span>
                                             <p className="break-all font-mono text-foreground" title={state.endpoint}>{state.endpoint || '-'}</p>
@@ -143,8 +150,8 @@ const stopping = abortingIDs.has(state.id);
                                     {state.error && <p className="break-words text-destructive">{state.error}</p>}
 
                                     {isAdmin && (
-                                        <div className="divide-y divide-border rounded border border-border bg-muted px-2 py-1">
-                                            <div className="flex items-center justify-between py-1 text-[11px] font-medium text-muted-foreground">
+                                        <div className="divide-y divide-border rounded border border-border bg-secondary dark:bg-background px-2 py-1">
+                                            <div className="flex items-center justify-between py-1 text-[11px] font-medium text-muted-foreground tabular-nums">
                                                 <span>渠道尝试 ({state.attempts?.length ?? 0})</span>
                                                 <span className="tabular-nums">总调用 {totalAttempts} 次 · 重试 {retries} 次</span>
                                             </div>

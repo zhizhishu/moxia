@@ -12,11 +12,12 @@ import (
 //	0 OpenAIChat   1 OpenAIResponse   2 Anthropic   3 Gemini
 //	4 (退役的 Volcengine，编号永久空着)
 //	5 OpenAIEmbedding   6 CustomOpenAIChat   7 SystemOne
+//	8 OpenAIDecisions   9 OpenAIModeration（各自只服务 /v1/decisions、/v1/moderations）
 //
-// 这条测试的存在理由只有一个：钉死 5/6/7 三个数字。后人"顺手整理"删掉 4 号位那行
+// 这条测试的存在理由只有一个：钉死 5/6/7/8/9 五个数字。后人"顺手整理"删掉 4 号位那行
 // 占位常量，embedding 会变 4、custom 会变 5 —— 库里做嵌入的存量渠道会被当成
 // 自定义 chat 发出去。那不是代码问题，是数据事故。SystemOne 必须紧挨在
-// CustomOpenAIChat 后面，不许插进 4 号空洞。
+// CustomOpenAIChat 后面，不许插进 4 号空洞；8/9 也必须接在 7 后面。
 func TestOutboundTypeNumberingKeepsRetiredSlotFourEmpty(t *testing.T) {
 	if got := int(OutboundTypeOpenAIChat); got != 0 {
 		t.Fatalf("OutboundTypeOpenAIChat = %d, want 0", got)
@@ -38,6 +39,12 @@ func TestOutboundTypeNumberingKeepsRetiredSlotFourEmpty(t *testing.T) {
 	}
 	if got := int(OutboundTypeSystemOne); got != 7 {
 		t.Fatalf("OutboundTypeSystemOne = %d, want 7 (必须接在 CustomOpenAIChat 后面，4 号位继续空着)", got)
+	}
+	if got := int(OutboundTypeOpenAIDecisions); got != 8 {
+		t.Fatalf("OutboundTypeOpenAIDecisions = %d, want 8", got)
+	}
+	if got := int(OutboundTypeOpenAIModeration); got != 9 {
+		t.Fatalf("OutboundTypeOpenAIModeration = %d, want 9", got)
 	}
 }
 
@@ -72,5 +79,21 @@ func TestEmbeddingAndCustomChatFactoriesUnchanged(t *testing.T) {
 	}
 	if IsEmbeddingChannelType(OutboundTypeSystemOne) {
 		t.Fatal("type 7 must not be an embedding channel type")
+	}
+}
+
+// 8/9 号位只服务 /v1/decisions 与 /v1/moderations：没有出厂适配器，也不进
+// chat / embedding 选路表。它们和 7 一样必须被调用点显式跳过。
+func TestOpenAIAuditTypesHaveNoOutbound(t *testing.T) {
+	for _, channelType := range []OutboundType{OutboundTypeOpenAIDecisions, OutboundTypeOpenAIModeration} {
+		if adapter := Get(channelType); adapter != nil {
+			t.Fatalf("Get(%d) = %T, want nil (专用审计渠道不走出站适配器)", channelType, adapter)
+		}
+		if IsChatChannelType(channelType) {
+			t.Fatalf("type %d must not be a chat channel type", channelType)
+		}
+		if IsEmbeddingChannelType(channelType) {
+			t.Fatalf("type %d must not be an embedding channel type", channelType)
+		}
 	}
 }

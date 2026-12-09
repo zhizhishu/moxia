@@ -166,3 +166,29 @@ test('form switch changes only testEndpoint and sends nothing by itself', () => 
     h.button().props.onClick();
     assert.equal(h.writes.at(-1).request.endpoint, 'openai_decisions');
 });
+
+test('OpenAIDecisions (8) and OpenAIModeration (9) have dedicated families, default endpoints, and cross-mismatch hints', () => {
+    const decFamily = utils.getChannelEndpointFamily(ChannelType.OpenAIDecisions);
+    assert.equal(decFamily.id, 'openai_decisions');
+    assert.equal(decFamily.label, 'OpenAI Decisions（决策）');
+    assert.equal(decFamily.shortLabel, 'OpenAI 决策');
+    assert.equal(decFamily.lane, 'DEC');
+    assert.equal(helpers.defaultModelTestEndpointForChannel(ChannelType.OpenAIDecisions), 'openai_decisions');
+
+    const modFamily = utils.getChannelEndpointFamily(ChannelType.OpenAIModeration);
+    assert.equal(modFamily.id, 'openai_moderations');
+    assert.equal(modFamily.label, 'OpenAI Moderation（风控）');
+    assert.equal(modFamily.shortLabel, 'OpenAI 风控');
+    assert.equal(modFamily.lane, 'MOD');
+    assert.equal(helpers.defaultModelTestEndpointForChannel(ChannelType.OpenAIModeration), 'openai_moderations');
+
+    assert.equal(helpers.channelTestIdentityFor('openai_decisions', ChannelType.OpenAIDecisions), 'generic');
+    assert.equal(helpers.channelTestIdentityFor('openai_moderations', ChannelType.OpenAIModeration), 'generic');
+    assert.equal(helpers.shouldForceChannelTestStream({ endpoint: 'openai_decisions', channelType: ChannelType.OpenAIDecisions }), false);
+    assert.equal(helpers.shouldForceChannelTestStream({ endpoint: 'openai_moderations', channelType: ChannelType.OpenAIModeration }), false);
+
+    assert.equal(helpers.findChannelTestEndpointMismatches(['openai_decisions'], [DECISIONS_MODEL], ChannelType.OpenAIDecisions).length, 0);
+    assert.equal(helpers.findChannelTestEndpointMismatches(['openai_moderations'], [MODERATION_MODEL], ChannelType.OpenAIModeration).length, 0);
+    assert.equal(helpers.findChannelTestEndpointMismatches(['openai_decisions'], [MODERATION_MODEL], ChannelType.OpenAIDecisions)[0]?.endpoint, 'openai_moderations');
+    assert.equal(helpers.findChannelTestEndpointMismatches(['openai_moderations'], [DECISIONS_MODEL], ChannelType.OpenAIModeration)[0]?.endpoint, 'openai_decisions');
+});

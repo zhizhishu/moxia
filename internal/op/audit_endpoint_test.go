@@ -22,6 +22,8 @@ func TestAuditEndpointForChannelIsPinned(t *testing.T) {
 		{"anthropic", outbound.OutboundTypeAnthropic, "anthropic_messages"},
 		{"gemini", outbound.OutboundTypeGemini, "gemini_generate_content"},
 		{"systemone", outbound.OutboundTypeSystemOne, "systemone"},
+		{"openai decisions", outbound.OutboundTypeOpenAIDecisions, "openai_decisions"},
+		{"openai moderation", outbound.OutboundTypeOpenAIModeration, "openai_moderations"},
 		// 嵌入渠道没有自己的检测协议：落到 default 的 openai_chat。
 		// 能不能测不归这里判 —— 由 modeltest.NewProbeSender 的准入负责拒
 		// （它按渠道类型/能力位拒绝），这里只回"该探的协议名"。
@@ -47,6 +49,8 @@ func TestAuditEndpointForChannelUnknownTypesFallBack(t *testing.T) {
 		"anthropic_messages":      true,
 		"gemini_generate_content": true,
 		"systemone":               true,
+		"openai_decisions":        true,
+		"openai_moderations":      true,
 	}
 	for i := -5; i <= 20; i++ {
 		typ := outbound.OutboundType(i)
@@ -55,7 +59,7 @@ func TestAuditEndpointForChannelUnknownTypesFallBack(t *testing.T) {
 			t.Fatalf("type=%d 的检测端点返回空串", i)
 		}
 		if !known[got] {
-			t.Fatalf("type=%d 的检测端点 = %q，不在已知四值之内", i, got)
+			t.Fatalf("type=%d 的检测端点 = %q，不在已知返回集合内", i, got)
 		}
 	}
 	// 明确钉一下"未知编号"这一格，避免上面的循环被改成空集也绿。

@@ -5,23 +5,27 @@ import { useTranslations } from 'next-intl';
 import { X } from 'lucide-react';
 import { Seg } from '@/components/modules/user/components/ui-bits';
 import { SearchableSelect } from '@/components/ui/searchable-select';
+import type { RequestAuditConfig } from '@/api/endpoints/request-audit';
 import { cn } from '@/lib/utils';
 import { ChannelMultiSelect, type ChannelMultiSelectOption } from './channel-multiselect';
 import {
     addScopeTarget, channelLabel, orderedComboChannels, parseScopeIDs, planLabel, refExcluded, refLabel, scopeExcludeTargets,
-    scopePreviewText, scopeRefs, scopeTargets, showsExcludePriority, toggleScopeTarget, withScopeExcludeTargets,
-    withScopeTargets, type ScopeLookups, type ScopeRef, type ScopeTargets,
+    scopeFullyExcluded, scopePreviewText, scopeRefs, scopeTargets, showsExcludePriority, toggleScopeTarget,
+    withScopeExcludeTargets, withScopeTargets, type ScopeLookups, type ScopeRef, type ScopeTargets,
 } from './scope-draft';
-import { Card, CardBody, Field, fieldGridCls } from './risk-fields';
+import { Card, CardBody, Field, halfFieldGridCls } from './risk-fields';
 
 import type { useRiskAuditPage } from './use-risk-audit-page';
 type RiskAuditState = ReturnType<typeof useRiskAuditPage>;
 
-// ② 审查范围卡（独立一张，不再锁在决策模型卡里）：三档范围 + 包含 / 排除三组目标。
+// ② 审查范围卡：三段（暂停审查 / 全部请求 / 自定义范围）+ 左右两栏（要查谁 / 不查谁）。
 //
 // 口径：包含决定「哪些请求在发往上游前要审」，排除永远优先；三组目标都用「类型·真实名称/ID」显示，
-// 药丸整颗就是移除按钮（手机 ≥44×44），下面一行实时人话摘要列出**具体**包含项与排除项。
+// 药丸整颗就是移除按钮（手机 ≥44×44），底部一行实时人话摘要列出**具体**包含项与排除项，
+// 并单独说明「全部被排除（不会生效）」「包含与排除冲突时排除优先」两种情形。
 // 所有改动走 saveScope：范围没配齐时留在草稿里并说明原因（卡底部预览的永远是草稿）。
+// 「暂停审查」必须真的暂停：切到 off 时同一次保存里连总开关一起关掉，不能被 scopeOff 闸门
+// 拦成「只有草稿、线上还在审」；之后再选范围也不擅自把总开关打开，交给用户自己开。
 
 const INCLUDED_CHIP = 'border-transparent bg-primary/15 text-primary';
 const EXCLUDED_CHIP = 'border-transparent bg-amber-500/15 text-amber-700 dark:text-amber-400';
@@ -50,7 +54,8 @@ function ScopeChip({ label, tone, removeLabel, onRemove }: {
     );
 }
 
-function ScopeGroup({ tone, title, caption, targets, onChange, options, lookups, excluded }: {
+/** 一侧（要查谁 / 不查谁）：整方案多选 + 整渠道多选 + 指定方案渠道行 + 已选标签。 */
+function ScopeSide({ tone, title, caption, targets, onChange, options, lookups, excluded, className }: {
     tone: 'included' | 'excluded';
     title: string;
     caption: string;
@@ -60,6 +65,7 @@ function ScopeGroup({ tone, title, caption, targets, onChange, options, lookups,
     lookups: ScopeLookups;
     /** 同时被排除覆盖的项：药丸上标「已排除」（整方案 / 整渠道 / 同名 pair 任一命中都算）。 */
     excluded: ScopeTargets | null;
+    className?: string;
 }) {
     const t = useTranslations('riskAudit');
     const [comboPlan, setComboPlan] = useState(0);
@@ -74,12 +80,23 @@ function ScopeGroup({ tone, title, caption, targets, onChange, options, lookups,
     }, [lookups, comboPlan, targets.plan_channels]);
 
     return (
-        <section className="mt-4 min-w-0 max-w-full rounded-2xl border border-border/70 px-4 py-4">
-            <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
-                <h4 className="min-w-0 text-xs font-semibold leading-5">{title}</h4>
-                <span className="min-w-0 max-w-full break-words text-[11px] leading-5 text-muted-foreground">{caption}</span>
+        <section className={cn('min-w-0 max-w-full', className)}>
+            <div className="flex min-w-0 max-w-full items-start gap-2">
+                <span
+                    aria-hidden="true"
+                    className={cn(
+                        'inline-flex size-6 shrink-0 items-center justify-center rounded-full text-sm font-semibold leading-none',
+                        tone === 'included' ? INCLUDED_CHIP : EXCLUDED_CHIP,
+                    )}
+                >
+                    {tone === 'included' ? '+' : '−'}
+                </span>
+                <div className="min-w-0 flex-1">
+                    <h4 className={cn('min-w-0 text-sm font-semibold leading-6', tone === 'included' ? 'text-primary' : 'text-amber-700 dark:text-amber-400')}>{title}</h4>
+                    <p className="min-w-0 max-w-full break-words text-[11px] leading-5 text-muted-foreground">{caption}</p>
+                </div>
             </div>
-            <div className={cn(fieldGridCls, 'mt-4')}>
+            <div className={cn(halfFieldGridCls, 'mt-4')}>
                 <Field label={t('scope.planTitle')}>
                     <ChannelMultiSelect
                         value={targets.plan_ids.map(String)}
@@ -108,38 +125,36 @@ function ScopeGroup({ tone, title, caption, targets, onChange, options, lookups,
                 </Field>
             </div>
             {/* 方案内渠道：先选一个方案，再从真实渠道里挑（同方案成员优先，不预展开、不做笛卡尔积）。 */}
-            <div className="mt-4 min-w-0 max-w-full rounded-2xl border border-border/60 px-4 py-4">
-                <h5 className="min-w-0 text-xs font-semibold leading-5">{t('scope.comboTitle')}</h5>
-                <div className={cn(fieldGridCls, 'mt-2')}>
-                    <Field label={t('scope.planTitle')}>
-                        <SearchableSelect
-                            value={comboPlan > 0 ? String(comboPlan) : ''}
-                            onValueChange={(value) => setComboPlan(Number(value) || 0)}
-                            options={(lookups.plans ?? []).map((plan) => ({ value: String(plan.id), label: planLabel(plan.id, lookups.plans) }))}
-                            placeholder={t('scope.pickPlan')}
-                            searchPlaceholder={t('scope.searchPlan')}
-                            emptyText={t('scope.noPlan')}
-                            className="h-9 w-full"
-                        />
-                    </Field>
-                    <Field label={t('scope.channelTitle')}>
-                        <SearchableSelect
-                            value=""
-                            onValueChange={(value) => {
-                                const channelID = Number(value) || 0;
-                                if (comboPlan <= 0 || channelID <= 0) return;
-                                // 只加不减：同一个 pair 再选一次不改变任何东西（删除只走药丸）。
-                                onChange(addScopeTarget(targets, { kind: 'combo', id: channelID, plan_id: comboPlan, channel_id: channelID }));
-                            }}
-                            options={comboSources.map((channel) => ({ value: String(channel.id), label: channelLabel(channel.id, lookups.channels) }))}
-                            placeholder={comboPlan > 0 ? t('scope.pickChannelInPlan') : t('scope.pickPlanFirst')}
-                            searchPlaceholder={t('decision.scopeSearchChannel')}
-                            emptyText={t('decision.scopeNoChannel')}
-                            className="h-9 w-full"
-                            disabled={comboPlan <= 0}
-                        />
-                    </Field>
-                </div>
+            <p className="mt-2 min-w-0 text-xs font-medium leading-5 text-muted-foreground">{t('scope.comboTitle')}</p>
+            <div className={cn(halfFieldGridCls, 'mt-2')}>
+                <Field label={t('scope.planTitle')}>
+                    <SearchableSelect
+                        value={comboPlan > 0 ? String(comboPlan) : ''}
+                        onValueChange={(value) => setComboPlan(Number(value) || 0)}
+                        options={(lookups.plans ?? []).map((plan) => ({ value: String(plan.id), label: planLabel(plan.id, lookups.plans) }))}
+                        placeholder={t('scope.pickPlan')}
+                        searchPlaceholder={t('scope.searchPlan')}
+                        emptyText={t('scope.noPlan')}
+                        className="h-9 w-full"
+                    />
+                </Field>
+                <Field label={t('scope.channelTitle')}>
+                    <SearchableSelect
+                        value=""
+                        onValueChange={(value) => {
+                            const channelID = Number(value) || 0;
+                            if (comboPlan <= 0 || channelID <= 0) return;
+                            // 只加不减：同一个 pair 再选一次不改变任何东西（删除只走药丸）。
+                            onChange(addScopeTarget(targets, { kind: 'combo', id: channelID, plan_id: comboPlan, channel_id: channelID }));
+                        }}
+                        options={comboSources.map((channel) => ({ value: String(channel.id), label: channelLabel(channel.id, lookups.channels) }))}
+                        placeholder={comboPlan > 0 ? t('scope.pickChannelInPlan') : t('scope.pickPlanFirst')}
+                        searchPlaceholder={t('decision.scopeSearchChannel')}
+                        emptyText={t('decision.scopeNoChannel')}
+                        className="h-9 w-full"
+                        disabled={comboPlan <= 0}
+                    />
+                </Field>
             </div>
             <div className="mt-4 flex min-w-0 max-w-full flex-wrap items-center gap-2">
                 {refs.length === 0 ? (
@@ -176,6 +191,11 @@ export function RiskScope({ state }: { state: RiskAuditState }) {
             keywords: `${channel.id} ${channel.name} ${(channel.selected_models ?? []).join(' ')}`,
         })),
     }), [lookups, channels, plans, t]);
+    // 三段切换：暂停审查 = 范围 off + 总开关关，一次保存真停；恢复范围不擅自开总开关。
+    const changeScope = (scope: RequestAuditConfig['scope']) => {
+        if (scope === 'off') saveScope({ ...draft, enabled: false, scope });
+        else saveScope({ ...draft, scope });
+    };
 
     return (
         <div className="min-w-0 max-w-full overflow-x-clip">
@@ -183,7 +203,7 @@ export function RiskScope({ state }: { state: RiskAuditState }) {
                 <CardBody>
                     <Seg
                         value={draft.scope}
-                        onChange={(scope) => saveScope({ ...draft, scope })}
+                        onChange={changeScope}
                         className="w-full"
                         itemClassName="min-w-0 flex-1 whitespace-normal text-center leading-5"
                         options={[
@@ -194,38 +214,47 @@ export function RiskScope({ state }: { state: RiskAuditState }) {
                     />
                     <p className="mt-2 min-w-0 max-w-full break-words text-[11px] leading-5 text-muted-foreground">{t('decision.scopeTip')}</p>
 
-                    {draft.scope === 'channels' ? (
-                        <ScopeGroup
-                            tone="included"
-                            title={t('scope.includes')}
-                            caption={includes.plan_ids.length + includes.channel_ids.length + includes.plan_channels.length === 0
-                                ? t('decision.scopeNeedChannel')
-                                : t('scope.includesHint')}
-                            targets={includes}
-                            excluded={excludes}
-                            onChange={(next) => saveScope(withScopeTargets(draft, next))}
-                            options={options}
-                            lookups={lookups}
-                        />
-                    ) : null}
-
                     {draft.scope !== 'off' ? (
-                        <ScopeGroup
-                            tone="excluded"
-                            title={t('scope.excludes')}
-                            caption={t('scope.excludesHint')}
-                            targets={excludes}
-                            excluded={null}
-                            onChange={(next) => saveScope(withScopeExcludeTargets(draft, next))}
-                            options={options}
-                            lookups={lookups}
-                        />
+                        <div className="mt-4 grid min-w-0 max-w-full grid-cols-4 gap-4 md:grid-cols-8 lg:grid-cols-12">
+                            {draft.scope === 'channels' ? (
+                                <ScopeSide
+                                    tone="included"
+                                    className="col-span-4 md:col-span-4 lg:col-span-6"
+                                    title={t('scope.includes')}
+                                    caption={includes.plan_ids.length + includes.channel_ids.length + includes.plan_channels.length === 0
+                                        ? t('decision.scopeNeedChannel')
+                                        : t('scope.includesHint')}
+                                    targets={includes}
+                                    excluded={excludes}
+                                    onChange={(next) => saveScope(withScopeTargets(draft, next))}
+                                    options={options}
+                                    lookups={lookups}
+                                />
+                            ) : null}
+                            <ScopeSide
+                                tone="excluded"
+                                // 全部请求模式没有包含栏：排除栏独占整行，不留空栏。
+                                className={draft.scope === 'global' ? 'col-span-4 md:col-span-8 lg:col-span-12' : 'col-span-4 md:col-span-4 lg:col-span-6'}
+                                title={t('scope.excludes')}
+                                caption={t('scope.excludesHint')}
+                                targets={excludes}
+                                excluded={null}
+                                onChange={(next) => saveScope(withScopeExcludeTargets(draft, next))}
+                                options={options}
+                                lookups={lookups}
+                            />
+                        </div>
                     ) : null}
 
-                    {/* 卡底部：草稿预览（列出具体包含项与排除项的真实名称/ID）。 */}
+                    {/* 卡底部：草稿预览（列出具体包含项与排除项的真实名称/ID）+ 不生效 / 冲突说明。 */}
                     <p className="mt-4 min-w-0 max-w-full break-words text-xs leading-5 text-foreground">
                         {scopePreviewText(t, draft, lookups)}
                     </p>
+                    {scopeFullyExcluded(draft) ? (
+                        <p role="status" className="mt-2 min-w-0 max-w-full break-words text-[11px] leading-5 text-amber-700 dark:text-amber-400">
+                            {t('scope.previewExcludedAll')}
+                        </p>
+                    ) : null}
                     {showsExcludePriority(draft) ? (
                         <p className="mt-2 min-w-0 max-w-full break-words text-[11px] leading-5 text-amber-700 dark:text-amber-400">
                             {t('scope.excludeWins')}

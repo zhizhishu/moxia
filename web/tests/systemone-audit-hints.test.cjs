@@ -30,6 +30,18 @@ test('typeSystemOne is labelled SystemOne (Jev) in every locale', () => {
     }
 });
 
+test('typeOpenAIDecisions and typeOpenAIModeration labels and hints exist in every locale', () => {
+    const wantDecisions = { zh_hans: 'OpenAI Decisions（决策）', zh_hant: 'OpenAI Decisions（決策）', en: 'OpenAI Decisions' };
+    const wantModeration = { zh_hans: 'OpenAI Moderation（风控）', zh_hant: 'OpenAI Moderation（風控）', en: 'OpenAI Moderation' };
+    for (const name of LOCALES) {
+        const form = readLocale(name).channel.form;
+        assert.equal(form.typeOpenAIDecisions, wantDecisions[name], `${name}: typeOpenAIDecisions`);
+        assert.equal(form.typeOpenAIModeration, wantModeration[name], `${name}: typeOpenAIModeration`);
+        assert.match(form.typeOpenAIDecisionsHint, /\/v1\/decisions/, `${name}: typeOpenAIDecisionsHint`);
+        assert.match(form.typeOpenAIModerationHint, /\/v1\/moderations/, `${name}: typeOpenAIModerationHint`);
+    }
+});
+
 test('typeSystemOneHint says /v1/systemone, NOT /v1/decisions, no auto-sync, manual candidates allowed', () => {
     const manual = { zh_hans: /手动刷新/, zh_hant: /手動刷新/, en: /Manual Refresh/ };
     const typeByHand = { zh_hans: /手填模型名/, zh_hant: /手填模型名/, en: /type (the )?(model )?names by hand/ };

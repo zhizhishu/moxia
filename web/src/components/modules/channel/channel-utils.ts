@@ -8,7 +8,9 @@ export type ChannelEndpointFamilyId =
     | 'gemini'
     | 'embedding'
     | 'custom_openai_chat'
-    | 'systemone';
+    | 'systemone'
+    | 'openai_decisions'
+    | 'openai_moderations';
 
 export type ChannelEndpointFilter = ChannelEndpointFamilyId | 'all';
 
@@ -101,6 +103,28 @@ export const CHANNEL_ENDPOINT_FAMILIES: ChannelEndpointFamily[] = [
         accent: 'bg-orange-500',
         badge: 'border-orange-500/25 bg-orange-500/10 text-orange-700 dark:text-orange-300',
         types: [ChannelType.SystemOne],
+    },
+    {
+        id: 'openai_decisions',
+        label: 'OpenAI Decisions（决策）',
+        shortLabel: 'OpenAI 决策',
+        lane: 'DEC',
+        description: '/v1/decisions · OpenAI 决策协议',
+        tone: 'from-indigo-500/10 via-transparent to-transparent',
+        accent: 'bg-indigo-500',
+        badge: 'border-indigo-500/25 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300',
+        types: [ChannelType.OpenAIDecisions],
+    },
+    {
+        id: 'openai_moderations',
+        label: 'OpenAI Moderation（风控）',
+        shortLabel: 'OpenAI 风控',
+        lane: 'MOD',
+        description: '/v1/moderations · OpenAI 风控审查',
+        tone: 'from-rose-500/10 via-transparent to-transparent',
+        accent: 'bg-rose-500',
+        badge: 'border-rose-500/25 bg-rose-500/10 text-rose-700 dark:text-rose-300',
+        types: [ChannelType.OpenAIModeration],
     },
 ];
 

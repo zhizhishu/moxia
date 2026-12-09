@@ -1,6 +1,7 @@
 package modeltest
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1091,5 +1092,231 @@ func TestAuditProbeBodyReadErrorIsNotAShapeFailure(t *testing.T) {
 		if strings.Contains(probeErr.Error(), banned) {
 			t.Fatalf("error echoes the request url: %q", probeErr.Error())
 		}
+	}
+}
+
+// 类型 8（决策）/ 9（风控）就是审计端点渠道：没选端点时按类型各走自己的专用探针，
+// 显式选中同一端点（前端 test_upstream_endpoint）打到同一个标准路径。两种入口都只发
+// 一个 POST，成功预览有界截断但仍带着答案字段。
+func TestOpenAIDecisionsAndModerationChannelsProbeOwnEndpoint(t *testing.T) {
+	ctx := setupModelTestDB(t)
+	cases := []struct {
+		name          string
+		channelType   outbound.OutboundType
+		endpoint      string
+		wantEndpoint  string
+		wantPath      string
+		wantPreview   string
+		wantQuestions bool
+		reply         func() string
+	}{
+		{"decisions-default", outbound.OutboundTypeOpenAIDecisions, "", defaultProbeEndpoint, "/v1/decisions", `"answers":`, true, decisionsOKBody},
+		{"decisions-selected", outbound.OutboundTypeOpenAIDecisions, decisionsTestEndpointName, decisionsTestEndpointName, "/v1/decisions", `"answers":`, true, decisionsOKBody},
+		{"moderation-default", outbound.OutboundTypeOpenAIModeration, "", defaultProbeEndpoint, "/v1/moderations", `"results":`, false, moderationOKBody},
+		{"moderation-selected", outbound.OutboundTypeOpenAIModeration, moderationTestEndpointName, moderationTestEndpointName, "/v1/moderations", `"results":`, false, moderationOKBody},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			upstream, recorder := recordingAuditUpstream(t, func(auditHit) (int, string) {
+				return http.StatusOK, tc.reply()
+			})
+			channel := dbmodel.Channel{
+				Name:     "audit-only-" + tc.name,
+				Type:     tc.channelType,
+				Enabled:  true,
+				BaseUrls: []dbmodel.BaseUrl{{URL: upstream.URL + "/v1"}},
+				Keys:     []dbmodel.ChannelKey{{Enabled: true, ChannelKey: "audit-only-key"}},
+			}
+			if err := op.ChannelCreate(&channel, ctx); err != nil {
+				t.Fatalf("create channel: %v", err)
+			}
+			result, err := RunChannel(ctx, channel, dbmodel.ModelTestRequest{
+				Model:                "probe-model",
+				Endpoint:             tc.endpoint,
+				TestUpstreamEndpoint: tc.endpoint != "",
+			})
+			if err != nil {
+				t.Fatalf("RunChannel: %v", err)
+			}
+			if len(result.Results) != 1 || !result.Results[0].Success {
+				t.Fatalf("result = %#v, want one success", result.Results)
+			}
+			got := result.Results[0]
+			if got.RequestEndpoint != tc.wantEndpoint {
+				t.Fatalf("request_endpoint = %q, want %q", got.RequestEndpoint, tc.wantEndpoint)
+			}
+			if got.UpstreamPath != tc.wantPath || got.StatusCode != http.StatusOK {
+				t.Fatalf("upstream_path/status = %q/%d, want %q/200", got.UpstreamPath, got.StatusCode, tc.wantPath)
+			}
+			// decisionsOKBody 超过预览上限会被有界截断：只要求答案字段还在，不比全包。
+			if !strings.Contains(got.ResponsePreview, tc.wantPreview) {
+				t.Fatalf("response preview = %q, want it to carry %s", got.ResponsePreview, tc.wantPreview)
+			}
+			hits := recorder.snapshot()
+			if len(hits) != 1 {
+				t.Fatalf("upstream requests = %d, want exactly 1", len(hits))
+			}
+			hit := hits[0]
+			if hit.method != http.MethodPost || hit.path != tc.wantPath {
+				t.Fatalf("method/path = %q/%q, want POST %s", hit.method, hit.path, tc.wantPath)
+			}
+			if hit.authorization != "Bearer audit-only-key" {
+				t.Fatalf("authorization = %q, want the channel key", hit.authorization)
+			}
+			if hit.body["model"] != "probe-model" || hit.body["input"] != "ping" {
+				t.Fatalf("body = %#v, want the model and the ping input", hit.body)
+			}
+			if _, hasQuestions := hit.body["questions"].([]any); hasQuestions != tc.wantQuestions {
+				t.Fatalf("questions present = %t, want %t (%#v)", hasQuestions, tc.wantQuestions, hit.body)
+			}
+			for _, forbidden := range []string{"messages", "state"} {
+				if _, has := hit.body[forbidden]; has {
+					t.Fatalf("an audit probe must not carry %q: %#v", forbidden, hit.body)
+				}
+			}
+		})
+	}
+}
+
+// 8/9 只在没选端点时走自己的审计探针：显式选聊天/响应/systemone 端点一律拒绝，
+// Attempt 里写明原因、一个上游请求都不发（不许静默改投到审计端点或 relay）。
+func TestOpenAIDecisionsAndModerationChannelsRejectProtocolEndpoints(t *testing.T) {
+	ctx := setupModelTestDB(t)
+	for _, tc := range []struct {
+		name        string
+		channelType outbound.OutboundType
+	}{
+		{"decisions", outbound.OutboundTypeOpenAIDecisions},
+		{"moderation", outbound.OutboundTypeOpenAIModeration},
+	} {
+		for _, endpoint := range []string{"openai_chat", "openai_responses", "systemone"} {
+			t.Run(tc.name+"/"+endpoint, func(t *testing.T) {
+				var calls atomic.Int32
+				upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					calls.Add(1)
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = w.Write([]byte(decisionsOKBody()))
+				}))
+				t.Cleanup(upstream.Close)
+
+				channel := dbmodel.Channel{
+					Name:     "audit-only-reject-" + tc.name + "-" + endpoint,
+					Type:     tc.channelType,
+					Enabled:  true,
+					BaseUrls: []dbmodel.BaseUrl{{URL: upstream.URL}},
+					Keys:     []dbmodel.ChannelKey{{Enabled: true, ChannelKey: "audit-only-key"}},
+				}
+				if err := op.ChannelCreate(&channel, ctx); err != nil {
+					t.Fatalf("create channel: %v", err)
+				}
+				result, err := RunChannel(ctx, channel, dbmodel.ModelTestRequest{
+					Model:                "probe-model",
+					Endpoint:             endpoint,
+					TestUpstreamEndpoint: true,
+				})
+				if err != nil {
+					t.Fatalf("RunChannel: %v", err)
+				}
+				if calls.Load() != 0 {
+					t.Fatalf("a non-audit endpoint must not reach the upstream, got %d requests", calls.Load())
+				}
+				if len(result.Results) != 1 || result.Results[0].Success {
+					t.Fatalf("result = %#v, want one failure", result.Results)
+				}
+				wantReason := fmt.Sprintf("channel type %d does not support model connectivity tests", tc.channelType)
+				if endpoint == "systemone" {
+					wantReason = "only a systemone channel can be tested with the systemone probe"
+				}
+				attempts := result.Results[0].Attempts
+				if len(attempts) != 1 || attempts[0].Status != dbmodel.AttemptSkipped || attempts[0].Msg != wantReason {
+					t.Fatalf("attempts = %#v, want one skipped attempt saying %q", attempts, wantReason)
+				}
+			})
+		}
+	}
+}
+
+// 模型校验与 relay 两条准入都按类型拒 8/9，并给出同一条指引：去渠道里的「测试」。
+func TestOpenAIDecisionsAndModerationChannelsRefusedBySenders(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		channelType outbound.OutboundType
+		wantProbe   string
+		wantRelay   string
+	}{
+		{
+			"decisions", outbound.OutboundTypeOpenAIDecisions,
+			"OpenAI 决策渠道不走模型校验探针，请用渠道里的「测试」",
+			"OpenAI 决策渠道不走 relay 检测，请用渠道里的「测试」",
+		},
+		{
+			"moderation", outbound.OutboundTypeOpenAIModeration,
+			"OpenAI 风控渠道不走模型校验探针，请用渠道里的「测试」",
+			"OpenAI 风控渠道不走 relay 检测，请用渠道里的「测试」",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			channel := dbmodel.Channel{
+				ID:       31,
+				Name:     "audit-only-" + tc.name,
+				Type:     tc.channelType,
+				Enabled:  true,
+				BaseUrls: []dbmodel.BaseUrl{{URL: "https://upstream.example/v1"}},
+				Keys:     []dbmodel.ChannelKey{{Enabled: true, ChannelKey: "audit-only-key"}},
+			}
+			if _, err := NewProbeSender(channel, "probe-model", ""); err == nil || err.Error() != tc.wantProbe {
+				t.Fatalf("NewProbeSender error = %v, want %q", err, tc.wantProbe)
+			}
+			if _, err := NewRelaySender(channel, "probe-model", ""); err == nil || err.Error() != tc.wantRelay {
+				t.Fatalf("NewRelaySender error = %v, want %q", err, tc.wantRelay)
+			}
+		})
+	}
+}
+
+// 断路器探测：8/9 与类型 7 同待遇——没有聊天形状就没有算术题，提前 skip、
+// 非归责、一个字节都不发。
+func TestCircuitProbeSkipsOpenAIDecisionsAndModerationChannels(t *testing.T) {
+	var calls atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(decisionsOKBody()))
+	}))
+	t.Cleanup(upstream.Close)
+
+	for _, tc := range []struct {
+		name        string
+		channelType outbound.OutboundType
+	}{
+		{"decisions", outbound.OutboundTypeOpenAIDecisions},
+		{"moderation", outbound.OutboundTypeOpenAIModeration},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			channel := dbmodel.Channel{
+				ID:       32,
+				Name:     "circuit-audit-only-" + tc.name,
+				Type:     tc.channelType,
+				Enabled:  true,
+				BaseUrls: []dbmodel.BaseUrl{{URL: upstream.URL}},
+				Keys:     []dbmodel.ChannelKey{{ID: 33, Enabled: true, ChannelKey: "audit-only-key"}},
+			}
+			result := RunCircuitProbe(context.Background(), channel, 33, "probe-model", "openai_chat", "")
+			if result.Outcome != CircuitProbeOutcomeSkipped {
+				t.Fatalf("Outcome = %q, want %q", result.Outcome, CircuitProbeOutcomeSkipped)
+			}
+			if result.Attributable || result.Recovered {
+				t.Fatalf("a skipped probe is not a verdict on the channel: %#v", result)
+			}
+			if !strings.Contains(result.Reason, "no arithmetic probe") {
+				t.Fatalf("Reason = %q, want the no-arithmetic-probe reason", result.Reason)
+			}
+			if result.Prompt != "" || result.StatusCode != 0 {
+				t.Fatalf("no prompt may be minted and no upstream status observed: %#v", result)
+			}
+		})
+	}
+	if calls.Load() != 0 {
+		t.Fatalf("skipped probes must not reach the upstream, got %d requests", calls.Load())
 	}
 }

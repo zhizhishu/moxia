@@ -255,7 +255,7 @@ test('B: 390px 折行契约：结果行与动作容器都能断行（路径是�
 
 // ── C. 行为：真实 hook + 真实组件，useModelTest 全替身 ───────────────────────
 
-const ChannelType = { OpenAIChat: 0, OpenAIResponse: 1, Anthropic: 2, Gemini: 3, OpenAIEmbedding: 5, CustomOpenAIChat: 6, SystemOne: 7 };
+const ChannelType = { OpenAIChat: 0, OpenAIResponse: 1, Anthropic: 2, Gemini: 3, OpenAIEmbedding: 5, CustomOpenAIChat: 6, SystemOne: 7, OpenAIDecisions: 8, OpenAIModeration: 9 };
 const channelTestHelpers = load('src/lib/channel-test.ts', { '@/api/endpoints/channel': { ChannelType } });
 const CHANNELS = [
     { id: 12, name: 'decisions fixture', enabled: true, selected_models: ['gpt-6-luna'], probe_model: '' },

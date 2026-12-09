@@ -36,7 +36,7 @@ export function Log() {
         <div
             role="tablist"
             aria-label="日志分类"
-            className="grid w-full auto-cols-fr grid-cols-3 flex-none shrink-0 items-center gap-1 self-start rounded-lg bg-muted/60 p-0 md:inline-flex md:w-auto md:p-1"
+            className="grid w-full auto-cols-fr grid-cols-3 flex-none shrink-0 items-center gap-1 self-start rounded-lg bg-secondary p-0 md:inline-flex md:w-auto md:p-1"
         >
             {([
                 { id: 'live' as const, label: t('tabs.live'), Icon: RotateCw },
@@ -53,7 +53,7 @@ export function Log() {
                         'inline-flex h-12 min-w-0 items-center justify-center gap-2 rounded-lg px-2 text-xs font-medium whitespace-nowrap transition-colors md:h-8 md:gap-2 md:px-3',
                         logPanel === id
                             ? 'bg-background text-foreground shadow-sm'
-                            : 'text-muted-foreground hover:bg-background/60 hover:text-foreground'
+                            : 'text-muted-foreground hover:text-foreground'
                     )}
                 >
                     <Icon className="size-3.5" />

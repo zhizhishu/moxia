@@ -214,9 +214,9 @@ func circuitProbeAttempt(ctx context.Context, channel dbmodel.Channel, keyID int
 	if !channel.Enabled {
 		return circuitProbeSkip(channel, result, "channel disabled")
 	}
-	if channel.Type == outbound.OutboundTypeSystemOne {
-		// 决策渠道没有聊天形状，探不出一道算术题，也就判不出对错。
-		return circuitProbeSkip(channel, result, "decision-model channel has no arithmetic probe")
+	// 决策/风控渠道（7/8/9）没有聊天形状，探不出一道算术题，也就判不出对错。
+	if channel.Type == outbound.OutboundTypeSystemOne || channel.Type == outbound.OutboundTypeOpenAIDecisions || channel.Type == outbound.OutboundTypeOpenAIModeration {
+		return circuitProbeSkip(channel, result, "non-chat channel has no arithmetic probe")
 	}
 	isEmbedding := ep.name == embeddingTestEndpointName
 	if isEmbedding {

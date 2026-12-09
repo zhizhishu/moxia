@@ -65,6 +65,8 @@ export const CHANNEL_TYPE_LABELS: Record<number, string> = {
     5: 'Embeddings',
     6: '自定义 OpenAI',
     7: 'SystemOne',
+    8: 'OpenAI Decisions（决策）',
+    9: 'OpenAI Moderation（风控）',
 };
 
 export type ChannelPromptGroup = { type: number; label: string; channels: Channel[] };

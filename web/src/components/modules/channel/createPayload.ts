@@ -9,7 +9,7 @@ import { ChannelType } from '@/api/endpoints/channel/hooks/types';
 import type { Channel, CreateChannelRequest, UpdateChannelRequest } from '@/api/endpoints/channel/hooks/types';
 import { dedupeKeys, type PasteDraft } from './import-parser';
 import { isPlaceholder, stripBearer } from './import-parser-formats';
-import { normalizeBaseUrlForChannelType } from './form/helpers';
+import { normalizeBaseUrlForChannelType, modelListSyncDisabled } from './form/helpers';
 import type { ChannelFormData } from './form/types';
 import { normalizePlanIds } from './channel-plan-utils';
 import { channelCapabilitiesPayload } from '@/lib/channel-capabilities';
@@ -99,7 +99,7 @@ export function buildCreateChannelPayload(formData: ChannelFormData): CreateChan
         thinking_to_content: formData.thinking_to_content,
         ...channelCapabilitiesPayload(formData.capabilities),
         proxy: formData.proxy,
-        auto_sync: formData.type === ChannelType.CustomOpenAIChat || formData.type === ChannelType.SystemOne ? false : formData.auto_sync,
+        auto_sync: modelListSyncDisabled(formData.type) ? false : formData.auto_sync,
         custom_header: headers,
         cloak: { mode: formData.cloak_mode || 'auto', profile_id: formData.cloak_profile_id ?? 0, shape: formData.cloak_shape || '' },
         channel_proxy: (formData.channel_proxy ?? '').trim(),

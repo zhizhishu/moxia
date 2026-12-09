@@ -207,7 +207,7 @@ test('live tab: 下拉选项可读名＋(#id)、去重、同名不同 ID 分得�
 test('live panel/tab: 没有 scoped 动画样式、面板实底、手机黏性顶栏实高 48', () => {
     const panel = read(`${LOG_DIR}/LiveActivityPanel.tsx`);
     assert.doesNotMatch(panel, /<style[\s>]|slideDown|@keyframes|animation:|color-mix|active:scale|hover:scale|backdrop-blur/, '整块 scoped 动画/混色样式已移除，且不换写法放回来');
-    assert.match(panel, /rounded-2xl border border-border bg-card'/, '面板卡是不透明主题色 + 实体边界');
+    assert.match(panel, /rounded-2xl border border-border bg-secondary dark:bg-card'/, '面板是暖石实底托盘 + 实体边界（暗色才用 bg-card）');
     assert.equal((panel.match(/overflow-y-auto/g) || []).length, 1, '整页仍只有一个滚动主人（嵌入形态那一个）');
 
     const tab = read(`${LOG_DIR}/LiveTab.tsx`);
@@ -220,6 +220,57 @@ test('live panel/tab: 没有 scoped 动画样式、面板实底、手机黏性�
     assert.ok(!/(^|\s)border(-[\w/]+)?(\s|$)/.test(chrome[1]), '不再用占布局高度的 border-b');
     assert.deepEqual(chrome[1].split(/\s+/).filter((token) => /^p[yt]-/.test(token) && !token.startsWith('md:')), [], '手机档没有纵向内距：48 = h-12 那一行');
     assert.match(tab, /"flex h-12 min-w-0 max-w-full items-center gap-2 md:hidden"/, '手机那一行仍是固定 h-12');
+});
+
+test('live panel/rows: 暖石托盘与米纸在途行不带裸 bg-card / 亮色透明填充', () => {
+    const panel = read(`${LOG_DIR}/LiveActivityPanel.tsx`);
+    const trayClass = panel.match(/'([^'\n]*rounded-2xl border border-border bg-secondary dark:bg-card[^'\n]*)'/)?.[1];
+    assert.ok(trayClass, '托盘根节点用的是暖石实底 + 实体边界');
+    for (const token of ['flex', 'min-h-0', 'flex-col', 'rounded-2xl', 'border', 'border-border', 'bg-secondary', 'dark:bg-card']) {
+        assert.ok(hasToken(trayClass, token), `托盘必须保留 ${token}`);
+    }
+    assert.ok(!hasToken(trayClass, 'bg-card'), '托盘只允许 dark:bg-card，亮色下用暖石 bg-secondary');
+    assert.match(panel, /collapsed \? 'px-4 py-1' : 'gap-2 p-4'/, '展开 gap-2 + p-4，折叠收紧');
+
+    // 亮色实底只许用主题实体色；半透明的高饱和色块会把米纸卡重新拉回高眩光。
+    const BRIGHT_TRANSLUCENT_FILL = /(?:^|\s)(?:[a-z-]+:)*bg-(?:sky|amber|emerald|rose|red|orange|yellow|lime|green|teal|cyan|blue|indigo|violet|purple|fuchsia|pink)-\d{2,3}\/\d+(?:\s|$)/;
+    const rowRootOf = (tree) => findAll(tree, (node) => node.type === 'div' && hasToken(classNameOf(node), 'items-start gap-2') && childElements(node).length === 2)[0];
+    const cases = [
+        ['普通在途', runningState({ user_id: 7, api_key_id: 8 }), 'border-l-primary', 'bg-sky-600'],
+        ['自动救援', runningState({ user_id: 7, intervention_id: 'iv-1', round: 2 }), 'border-l-amber-500', 'bg-amber-500'],
+    ];
+    for (const [label, state, statusLine, badgeFill] of cases) {
+        const tree = renderRow(state);
+        const root = rowRootOf(tree);
+        assert.ok(root, `${label}: 行根仍在`);
+        const rootClass = classNameOf(root);
+        for (const token of ['flex', 'min-w-0', 'max-w-full', 'items-start', 'gap-2', 'rounded-xl', 'border', 'border-border', 'border-l-[3px]', 'bg-background', 'dark:bg-muted', statusLine]) {
+            assert.ok(hasToken(rootClass, token), `${label}: 行根必须保留 ${token}`);
+        }
+        assert.ok(!hasToken(rootClass, 'bg-card'), `${label}: 米纸行根不允许裸 bg-card（暗色用 dark:bg-muted）`);
+
+        for (const className of findAll(tree, () => true).map(classNameOf).filter(Boolean)) {
+            assert.ok(!hasToken(className, 'bg-card'), `${label}: 行内不出现裸 bg-card：${className}`);
+            assert.ok(!BRIGHT_TRANSLUCENT_FILL.test(className), `${label}: 行内不用亮色透明填充：${className}`);
+            assert.ok(!hasToken(className, 'animate-pulse'), `${label}: 状态不闪字/不加动效：${className}`);
+        }
+
+        const badgeClass = classNameOf(findAll(tree, (node) => node.type === 'Badge')[0]);
+        assert.ok(hasToken(badgeClass, badgeFill) && !badgeClass.includes('/'), `${label}: 徽章是实底可读色（${badgeFill}）`);
+
+        // 详情网格与尝试列表：暖石底（暗色米纸）、8pt 间距，数字列 tabular-nums。
+        const detailGrid = findAll(tree, (node) => node.type === 'div' && hasToken(classNameOf(node), 'grid-cols-2') && hasToken(classNameOf(node), 'sm:grid-cols-4'))[0];
+        assert.ok(detailGrid, `${label}: 详情网格仍在`);
+        for (const token of ['bg-secondary', 'dark:bg-background', 'gap-2', 'p-2']) {
+            assert.ok(hasToken(classNameOf(detailGrid), token), `${label}: 详情网格必须保留 ${token}`);
+        }
+        const attempts = findAll(tree, (node) => node.type === 'div' && hasToken(classNameOf(node), 'divide-y'))[0];
+        assert.ok(attempts, `${label}: 尝试列表仍在`);
+        for (const token of ['bg-secondary', 'dark:bg-background', 'divide-border']) {
+            assert.ok(hasToken(classNameOf(attempts), token), `${label}: 尝试列表必须保留 ${token}`);
+        }
+        assert.ok(findAll(detailGrid, (node) => node.type === 'p' && hasToken(classNameOf(node), 'tabular-nums')).length >= 2, `${label}: 开始时间/耗时数字仍 tabular-nums（列对齐）`);
+    }
 });
 
 test('live virtual rows: 真 details 的 onToggle 只重测本行 wrapper；平铺不传回调', () => {

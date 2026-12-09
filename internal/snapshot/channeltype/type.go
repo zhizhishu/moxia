@@ -13,4 +13,6 @@ const (
 	OpenAIEmbedding  ChannelType = 5
 	CustomOpenAIChat ChannelType = 6
 	SystemOne        ChannelType = 7
+	OpenAIDecisions  ChannelType = 8
+	OpenAIModeration ChannelType = 9
 )

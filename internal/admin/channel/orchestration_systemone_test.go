@@ -44,41 +44,54 @@ func modelsRecordingUpstream(t *testing.T, counter *atomic.Int32) *httptest.Serv
 	return server
 }
 
-// 回归：保存后的自动同步（PostProcess）同样不许为类型 7（systemone）渠道拉模型
-// 清单——它只服务 /v1/systemone。列表与选中项必须原样保留。
+// 回归：保存后的自动同步（PostProcess）同样不许为类型 7/8/9 渠道拉模型
+// 清单——它们只服务各自端点。列表与选中项必须原样保留。
 func TestPostProcessSkipsAutoSyncForSystemOneChannel(t *testing.T) {
-	ctx := setupPostProcessDB(t)
-	var requests atomic.Int32
-	upstream := modelsRecordingUpstream(t, &requests)
+	cases := []struct {
+		name     string
+		typ      outbound.OutboundType
+		baseTail string
+	}{
+		{"systemone", outbound.OutboundTypeSystemOne, "/v1/systemone"},
+		{"openai decisions", outbound.OutboundTypeOpenAIDecisions, "/v1/decisions"},
+		{"openai moderation", outbound.OutboundTypeOpenAIModeration, "/v1/moderations"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := setupPostProcessDB(t)
+			var requests atomic.Int32
+			upstream := modelsRecordingUpstream(t, &requests)
 
-	channel := model.Channel{
-		Name:             "systemone-post-save",
-		Type:             outbound.OutboundTypeSystemOne,
-		Enabled:          true,
-		AutoSync:         true,
-		BaseUrls:         []model.BaseUrl{{URL: upstream.URL + "/v1/systemone"}},
-		Keys:             []model.ChannelKey{{Enabled: true, ChannelKey: "sk-post-save"}},
-		SelectedModels:   []string{"jev-1"},
-		DiscoveredModels: []string{"jev-1-preview"},
-	}
-	if err := op.ChannelCreate(&channel, ctx); err != nil {
-		t.Fatalf("create channel: %v", err)
-	}
+			channel := model.Channel{
+				Name:             "dedicated-post-save",
+				Type:             tc.typ,
+				Enabled:          true,
+				AutoSync:         true,
+				BaseUrls:         []model.BaseUrl{{URL: upstream.URL + tc.baseTail}},
+				Keys:             []model.ChannelKey{{Enabled: true, ChannelKey: "sk-post-save"}},
+				SelectedModels:   []string{"dedicated-1"},
+				DiscoveredModels: []string{"dedicated-1-preview"},
+			}
+			if err := op.ChannelCreate(&channel, ctx); err != nil {
+				t.Fatalf("create channel: %v", err)
+			}
 
-	PostProcess(ctx, &channel)
+			PostProcess(ctx, &channel)
 
-	if got := requests.Load(); got != 0 {
-		t.Fatalf("the post-save sync must not fetch a model list for a type-7 channel, got %d request(s)", got)
-	}
-	saved, err := op.ChannelGet(channel.ID, ctx)
-	if err != nil {
-		t.Fatalf("read back channel: %v", err)
-	}
-	if len(saved.DiscoveredModels) != 1 || saved.DiscoveredModels[0] != "jev-1-preview" {
-		t.Fatalf("a skipped post-save sync must preserve discovered models, got %#v", saved.DiscoveredModels)
-	}
-	if len(saved.SelectedModels) != 1 || saved.SelectedModels[0] != "jev-1" {
-		t.Fatalf("a skipped post-save sync must preserve selected models, got %#v", saved.SelectedModels)
+			if got := requests.Load(); got != 0 {
+				t.Fatalf("the post-save sync must not fetch a model list for a type-%d channel, got %d request(s)", tc.typ, got)
+			}
+			saved, err := op.ChannelGet(channel.ID, ctx)
+			if err != nil {
+				t.Fatalf("read back channel: %v", err)
+			}
+			if len(saved.DiscoveredModels) != 1 || saved.DiscoveredModels[0] != "dedicated-1-preview" {
+				t.Fatalf("a skipped post-save sync must preserve discovered models, got %#v", saved.DiscoveredModels)
+			}
+			if len(saved.SelectedModels) != 1 || saved.SelectedModels[0] != "dedicated-1" {
+				t.Fatalf("a skipped post-save sync must preserve selected models, got %#v", saved.SelectedModels)
+			}
+		})
 	}
 }
 

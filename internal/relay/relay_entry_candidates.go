@@ -12,6 +12,21 @@ import (
 	"github.com/zhizhishu/moxia/internal/utils/log"
 )
 
+// dedicatedEndpointSkipReason names the only endpoint a dedicated-protocol channel
+// type serves. An empty result means the channel may take chat/embedding/responses
+// traffic. Types 7/8/9 are excluded from both serial routing and race contenders.
+func dedicatedEndpointSkipReason(channelType outbound.OutboundType) string {
+	switch channelType {
+	case outbound.OutboundTypeSystemOne:
+		return "systemone channels only serve /v1/systemone"
+	case outbound.OutboundTypeOpenAIDecisions:
+		return "openai_decisions channels only serve /v1/decisions"
+	case outbound.OutboundTypeOpenAIModeration:
+		return "openai_moderations channels only serve /v1/moderations"
+	}
+	return ""
+}
+
 // runCandidateSweep returns true only for an original handler-return exit.
 func (h *relayHandlerPhases) runCandidateSweep() bool {
 	h.req.iter = h.iter
@@ -111,10 +126,10 @@ attemptChannels:
 		}
 		availableKeys = balancer.PrioritizeChannelKeysByHealth(availableKeys, channel.ID, item.ModelName, preferredKeyID)
 
-		// 决策渠道只服务 /v1/systemone。聊天、嵌入、responses 都走这里，
-		// 必须在取出站适配器之前丢掉，避免以后有人给 type 7 注册适配器后被选中。
-		if channel.Type == outbound.OutboundTypeSystemOne {
-			h.iter.Skip(channel.ID, 0, channel.Name, "systemone channels only serve /v1/systemone")
+		// 专用协议渠道只服务自己的端点。聊天、嵌入、responses 都走这里，
+		// 必须在取出站适配器之前丢掉，避免以后有人给它们注册适配器后被选中。
+		if reason := dedicatedEndpointSkipReason(channel.Type); reason != "" {
+			h.iter.Skip(channel.ID, 0, channel.Name, reason)
 			continue
 		}
 

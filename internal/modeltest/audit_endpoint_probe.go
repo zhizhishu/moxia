@@ -28,10 +28,11 @@ import (
 //
 // 与 systemone 的分工：
 //   - systemone 是类型 7（决策模型渠道）的固有协议，老渠道不选端点也按它探；
-//   - decisions / moderations 是**显式选择**的审计端点：OpenAI 家族渠道
-//     （chat / responses / embedding / custom 6 派生后 / systemone 7）都能被
-//     这样问一次「你们的 /v1/decisions 活着吗」。Anthropic / Gemini 不说这套
-//     协议，直接拒、一个字节都不发。
+//   - decisions / moderations 是**显式选择**的审计端点，也是类型 8（决策）/
+//     9（风控）的固有端点（不选端点时按类型各走自己那一个）。OpenAI 家族渠道
+//     （chat / responses / embedding / decisions / moderation / custom 6 派生后 /
+//     systemone 7）都能被这样问一次「你们的 /v1/decisions 活着吗」。Anthropic /
+//     Gemini 不说这套协议，直接拒、一个字节都不发。
 const (
 	// decisionsTestEndpointName 是 Decisions 审计端点的端点名（channel test 的
 	// 显式选择）。别名 "decisions" 见 normalizeEndpoint。
@@ -126,9 +127,15 @@ func moderationAuditProbe() auditProbeSpec {
 // relaySenderAuditRefusal 是 NewRelaySender 的准入闸：systemone 与审计端点
 // （decisions/moderations）都是专用探针，不是聊天形状。放进 relay 链路只会把
 // chat 报文打到另一条路径上，得到一个看似成功的假绿灯——必须在准入就拒。
+// 类型 8/9 先按类型拒：它们没选端点时空值会先被折成 openai_chat，只看端点名就漏了。
 func relaySenderAuditRefusal(endpointName string, channelType outbound.OutboundType) error {
-	if channelType == outbound.OutboundTypeSystemOne {
+	switch channelType {
+	case outbound.OutboundTypeSystemOne:
 		return errors.New("决策模型渠道不走 relay 检测，请用渠道里的「测试」")
+	case outbound.OutboundTypeOpenAIDecisions:
+		return errors.New("OpenAI 决策渠道不走 relay 检测，请用渠道里的「测试」")
+	case outbound.OutboundTypeOpenAIModeration:
+		return errors.New("OpenAI 风控渠道不走 relay 检测，请用渠道里的「测试」")
 	}
 	if !isAuditTestEndpoint(endpointName) {
 		return nil
@@ -143,15 +150,18 @@ func relaySenderAuditRefusal(endpointName string, channelType outbound.OutboundT
 // auditProbeEligibleType 是审计端点的渠道准入。
 //
 // 只认说得来 OpenAI 审计协议的渠道：OpenAI chat / responses / embedding、
-// custom（type 6，URL 由 auditProbeBaseURL 同源派生）、systemone（type 7，
-// 显式选中审计端点时按 OpenAIChat 形状问 /v1/decisions、/v1/moderations，
-// 而不是掉回 /v1/systemone）。Anthropic / Gemini 不在其中：它们没有这套协议，
-// 发出去只会得到 404/400，那会把「渠道不支持」误报成「上游坏了」。
+// decisions（type 8）/ moderation（type 9）、custom（type 6，URL 由
+// auditProbeBaseURL 同源派生）、systemone（type 7，显式选中审计端点时按
+// OpenAIChat 形状问 /v1/decisions、/v1/moderations，而不是掉回 /v1/systemone）。
+// Anthropic / Gemini 不在其中：它们没有这套协议，发出去只会得到 404/400，那会把
+// 「渠道不支持」误报成「上游坏了」。
 func auditProbeEligibleType(channelType outbound.OutboundType) bool {
 	switch channelType {
 	case outbound.OutboundTypeOpenAIChat,
 		outbound.OutboundTypeOpenAIResponse,
 		outbound.OutboundTypeOpenAIEmbedding,
+		outbound.OutboundTypeOpenAIDecisions,
+		outbound.OutboundTypeOpenAIModeration,
 		outbound.OutboundTypeCustomOpenAIChat,
 		outbound.OutboundTypeSystemOne:
 		return true
@@ -164,7 +174,7 @@ func auditProbeEligibleType(channelType outbound.OutboundType) bool {
 // 不含 URL、密钥或任何渠道配置值。
 func auditProbeIneligibleReason(channelType outbound.OutboundType, spec auditProbeSpec) string {
 	return fmt.Sprintf(
-		"channel type %d cannot be tested with the %s endpoint: Anthropic and Gemini channels do not serve %s, only OpenAI-family (chat/responses/embedding), custom and systemone channels do",
+		"channel type %d cannot be tested with the %s endpoint: Anthropic and Gemini channels do not serve %s, only OpenAI-family (chat/responses/embedding/decisions/moderation), custom and systemone channels do",
 		channelType, spec.endpointName, spec.path,
 	)
 }

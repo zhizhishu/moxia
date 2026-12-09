@@ -66,12 +66,19 @@ func isOpenAIWireChannelType(channelType outbound.OutboundType) bool {
 // rawProtocolAllowsChannel is the per-endpoint channel-type gate. The shared
 // isOpenAIWireChannelType stays unchanged: audio, completions, moderations,
 // rerank and responses_compact still accept Embedding (type 5). systemone is a
-// decision protocol and must not be sent to an embedding channel.
+// decision protocol and must not be sent to an embedding channel; types 8/9
+// serve only their own decisions / moderations endpoint.
 func rawProtocolAllowsChannel(options RawProtocolOptions, channelType outbound.OutboundType) bool {
-	// Type 7 serves only systemone. Every other raw endpoint rejects it.
-	// systemone itself still accepts the previous wire types except Embedding.
-	if channelType == outbound.OutboundTypeSystemOne {
+	// Type 7 serves only systemone, 8 only decisions, 9 only moderations. Every
+	// other raw endpoint rejects them. systemone itself still accepts the previous
+	// wire types except Embedding.
+	switch channelType {
+	case outbound.OutboundTypeSystemOne:
 		return isSystemoneRawProtocol(options)
+	case outbound.OutboundTypeOpenAIDecisions:
+		return isDecisionsRawProtocol(options)
+	case outbound.OutboundTypeOpenAIModeration:
+		return isModerationsRawProtocol(options)
 	}
 	if !isOpenAIWireChannelType(channelType) {
 		return false
@@ -88,9 +95,18 @@ func rawProtocolTargetURL(channel *model.Channel, options RawProtocolOptions) (s
 		baseURL = channel.GetBaseUrl()
 	}
 	endpoint := "/v1" + options.Endpoint
-	if channel != nil && channel.Type == outbound.OutboundTypeSystemOne {
-		// Root, .../v1, and .../v1/systemone all land on /v1/systemone.
-		return xurl.JoinOpenAIPath(baseURL, "/v1/systemone")
+	if channel != nil {
+		switch channel.Type {
+		case outbound.OutboundTypeSystemOne:
+			// Root, .../v1, and .../v1/systemone all land on /v1/systemone.
+			return xurl.JoinOpenAIPath(baseURL, "/v1/systemone")
+		case outbound.OutboundTypeOpenAIDecisions:
+			// xurl's trim table does not know /v1/decisions, so trim the dedicated
+			// endpoint first; root, /v1, full, short and prefixed bases all land here.
+			return joinDedicatedRawProtocolPath(baseURL, "/v1/decisions", "/v1/decisions", "/decisions")
+		case outbound.OutboundTypeOpenAIModeration:
+			return joinDedicatedRawProtocolPath(baseURL, "/v1/moderations", "/v1/moderations", "/moderations")
+		}
 	}
 	if channel != nil && channel.Type == outbound.OutboundTypeCustomOpenAIChat {
 		return "", errCustomChannelNoFullURL
@@ -98,10 +114,24 @@ func rawProtocolTargetURL(channel *model.Channel, options RawProtocolOptions) (s
 	return xurl.JoinOpenAIPath(baseURL, endpoint)
 }
 
+func joinDedicatedRawProtocolPath(baseURL, target string, suffixes ...string) (string, error) {
+	trimmed, err := xurl.TrimPathSuffixes(baseURL, suffixes...)
+	if err != nil {
+		return "", err
+	}
+	return xurl.JoinOpenAIPath(trimmed, target)
+}
+
 func isDecisionsRawProtocol(options RawProtocolOptions) bool {
 	name := strings.Trim(strings.ToLower(options.Name), "/")
 	endpoint := strings.Trim(strings.ToLower(options.Endpoint), "/")
 	return name == "decisions" || endpoint == "decisions"
+}
+
+func isModerationsRawProtocol(options RawProtocolOptions) bool {
+	name := strings.Trim(strings.ToLower(options.Name), "/")
+	endpoint := strings.Trim(strings.ToLower(options.Endpoint), "/")
+	return name == "moderations" || name == "moderation" || endpoint == "moderations" || endpoint == "moderation"
 }
 
 func isSystemoneRawProtocol(options RawProtocolOptions) bool {

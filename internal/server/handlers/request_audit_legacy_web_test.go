@@ -69,7 +69,7 @@ const stub = {
     '@/api/endpoints/access-plan': { useAccessPlanList: () => ({ data: [], isLoading: false }) },
     '@/api/endpoints/apikey': { useAPIKeyList: () => ({ data: [], isLoading: false }) },
     '@/api/endpoints/channel': {
-        ChannelType: { OpenAIChat: 0, OpenAIResponse: 1, Anthropic: 2, Gemini: 3, OpenAI: 5, CustomOpenAIChat: 6, SystemOne: 7 },
+        ChannelType: { OpenAIChat: 0, OpenAIResponse: 1, Anthropic: 2, Gemini: 3, OpenAI: 5, CustomOpenAIChat: 6, SystemOne: 7, OpenAIDecisions: 8, OpenAIModeration: 9 },
         useChannelList: () => ({ data: [{ raw: { id: 5, name: 'audit fixture', enabled: true, selected_models: [modelName] } }] }),
     },
     '@/api/endpoints/model': { useModelTest: () => ({ mutate: () => {}, isPending: false }) },

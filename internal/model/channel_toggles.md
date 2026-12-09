@@ -10,6 +10,7 @@
 | Anthropic (2) | 显示 | 显示 | 显示 + 提示「只有上游中转也提供嵌入时才开」 |
 | OpenAI Embedding (5) | 隐藏 | 隐藏 | 隐藏（本来就接嵌入），只单独显示「嵌入接口路径」 |
 | 决策渠道 SystemOne (7) | 隐藏 | 隐藏 | 隐藏（手机端整个分组不出现） |
+| OpenAI Decisions (8) / OpenAI Moderation (9) | 隐藏 | 隐藏 | 隐藏（只服务各自端点，手机端整个分组不出现） |
 
 规则只有一处：`web/src/lib/channel-capabilities.ts` 的 `channelToggleVisibility`；
 手机端「已开启 N 项」用同文件的 `channelCapabilityOnCount`，只数看得见的开关。

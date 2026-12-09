@@ -8,7 +8,7 @@
 // live-virtual-rows，用的还是宿主传下来的同一个 viewport。上面（状态条 / chips / 筛选格 /
 // 救援行）会动态变高，所以虚拟起点不是常量：这里量列表宿主的 offsetTop 当 scrollMargin，
 // 并用 ResizeObserver + MutationObserver 跟住上面内容的变化，偏移一变就重算。
-// 嵌入形态（!fullPage）完全保持原样：可折叠、max-h 高限、无内容整块返回 null。
+// 嵌入形态（!fullPage）保留原契约：可折叠、max-h 高限、无内容整块返回 null；视觉上与新暖石托盘共用一份。
 
 import { renderLiveStateRow } from './live-state-row';
 import { renderLiveInterventionRow, type InterventionChannel, type InterventionDraft } from './live-intervention-row';
@@ -270,11 +270,12 @@ export function LiveActivityPanel({
             className={cn(
                 // 整页形态是被动的内容块：高度由 LiveTab 的滚动内容决定（它才是滚动主人），
                 // 所以这里只保留宽度约束；嵌入形态仍按内容自然撑开，保持可折叠面板的原有排版。
-                // 底色用不透明的主题卡片色 + 实体边框：面板不再半透明，后面滚过的行不会透上来。
-                'live-activity-panel flex min-h-0 flex-col rounded-2xl border border-border bg-card',
+                // 两种形态共用同一块暖石托盘（亮色 bg-secondary / 暗色 bg-card）+ 实体边框：
+                // 不透明、不模糊，里层的米纸行与它叠成清楚的两层，不靠半透明白色硬拉层级。
+                'live-activity-panel flex min-h-0 flex-col rounded-2xl border border-border bg-secondary dark:bg-card',
                 fullPage ? 'min-w-0 max-w-full' : 'flex-none',
-                // 横向内边距与实时标签的筛选卡对齐（p-3 / sm:px-4），390px 下两边不差一截。
-                collapsed ? 'px-3 py-1' : 'gap-2 p-3 sm:px-4'
+                // 展开时整块跟实时标签的 8pt 节奏走（gap-2 / p-4）；折叠只留表头那一行，纵向收到 py-1。
+                collapsed ? 'px-4 py-1' : 'gap-2 p-4'
             )}
         >
             {/* fix-ui1127a-r1 第 1 条：整页形态没有可折叠表头——计数已在状态条显示，折叠无意义。 */}
@@ -286,7 +287,7 @@ export function LiveActivityPanel({
                     aria-expanded={!collapsed}
                     aria-label={collapsed ? t('expand') : t('collapse')}
                     title={collapsed ? t('expand') : t('collapse')}
-                    className="-mx-1 flex min-h-9 min-w-0 flex-1 items-center gap-2 rounded-md px-1 text-left text-sm font-medium outline-none transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-10"
+                    className="-mx-1 flex min-h-9 min-w-0 flex-1 items-center gap-2 rounded-md px-1 text-left text-sm font-medium outline-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-10"
                 >
                     <ChevronDown className={cn('size-4 shrink-0 text-muted-foreground transition-transform duration-200', collapsed && '-rotate-90')} aria-hidden />
                     <Loader2 className="size-4 shrink-0 animate-spin text-sky-500" aria-hidden />

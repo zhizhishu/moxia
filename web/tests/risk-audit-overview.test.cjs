@@ -75,6 +75,7 @@ function render(overrides = {}) {
             CardBody: 'CardBody',
             MetricTile: 'MetricTile',
             metricGridCls: 'grid',
+            compactMetricGridCls: 'grid',
         },
     });
     const state = {

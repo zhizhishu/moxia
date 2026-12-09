@@ -1,10 +1,11 @@
 'use client';
 
-import { Fragment } from 'react';
-import { ChevronLeft, ChevronRight, Loader2, ShieldCheck } from 'lucide-react';
+import { Fragment, useMemo, useState } from 'react';
+import { Check, ChevronLeft, ChevronRight, Copy, Loader2, ShieldCheck } from 'lucide-react';
 import { Pill, btn } from '@/components/modules/user/components/ui-bits';
 import { cn } from '@/lib/utils';
 import { recordCallState, recordMethod } from './record-view';
+import { extractReadableMessages, samplePreviewText } from './sample-viewer';
 import type { RequestAuditRecord } from '@/api/endpoints/request-audit';
 import { Card, formatRecordTime, formatRulesHit, formatScore } from './risk-fields';
 
@@ -35,13 +36,129 @@ function recordTexts(t: RiskAuditState['t'], record: RequestAuditRecord): { meth
     return { method: methodText, call: callText };
 }
 
-export function renderRiskRecords(state: RiskAuditState) {
-    const { t, error, isLoading, recordsPage, setRecordsPage, expandedRecords, recordsQuery, records, recordsTotal, recordsTotalPages, releasingBlockID, handleReleasePolicyBlock, toggleRecord, recordKeyLabel, recordVerdictTone, recordVerdictLabel, recordPolicyEventLabel, retention } = state;
+/**
+ * 原文查看器：可读原文 / 原始报文两档，复制的是**精确的 sample_text**（不 stringify、不重排）。
+ *   - 可读原文由 sample-viewer 纯函数提取（每种角色每段文字原样，绝不 trim/mask/截断）；
+ *   - 认不出结构就只给原始报文 + 一句说明；
+ *   - 全部是 React 纯文本节点（无 dangerouslySetInnerHTML），不发请求、不写日志。
+ */
+function SampleViewer({ raw, t }: { raw: string; t: RiskAuditState['t'] }) {
+    const extract = useMemo(() => extractReadableMessages(raw), [raw]);
+    const [mode, setMode] = useState<'readable' | 'raw'>(extract.readable ? 'readable' : 'raw');
+    const [copied, setCopied] = useState<'idle' | 'done' | 'failed'>('idle');
+    const copy = async () => {
+        try {
+            await navigator.clipboard.writeText(raw);
+            setCopied('done');
+        } catch {
+            setCopied('failed');
+        }
+    };
+    return (
+        <div className="min-w-0 max-w-full">
+            {extract.readable ? (
+                <div role="tablist" className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
+                    <button
+                        type="button"
+                        role="tab"
+                        aria-selected={mode === 'readable'}
+                        onClick={() => setMode('readable')}
+                        className={cn(btn, 'h-8 text-xs max-sm:min-h-11', mode === 'readable' && 'bg-muted')}
+                    >
+                        {t('records.sampleReadable')}
+                    </button>
+                    <button
+                        type="button"
+                        role="tab"
+                        aria-selected={mode === 'raw'}
+                        onClick={() => setMode('raw')}
+                        className={cn(btn, 'h-8 text-xs max-sm:min-h-11', mode === 'raw' && 'bg-muted')}
+                    >
+                        {t('records.sampleRaw')}
+                    </button>
+                </div>
+            ) : null}
+            <div className="mt-2 min-w-0 max-w-full">
+                {mode === 'readable' && extract.readable ? (
+                    <div className="flex min-w-0 max-w-full flex-col gap-2">
+                        {extract.messages.map((message, index) => (
+                            <div key={`${message.role}-${index}`} className="min-w-0 max-w-full">
+                                {message.role ? <div className="text-[11px] font-medium leading-5 text-muted-foreground">{message.role}</div> : null}
+                                <p className="min-w-0 max-w-full whitespace-pre-wrap break-words text-xs leading-5 text-foreground [overflow-wrap:anywhere]">{message.text}</p>
+                            </div>
+                        ))}
+                    </div>
+                ) : (
+                    <pre className="max-h-64 overflow-auto rounded-lg border border-border/60 bg-background p-4 text-xs leading-5 whitespace-pre-wrap break-words text-foreground [overflow-wrap:anywhere]">{raw}</pre>
+                )}
+                {extract.readable ? null : (
+                    <p className="mt-2 min-w-0 max-w-full break-words text-[11px] leading-5 text-muted-foreground">{t('records.sampleUnparsed')}</p>
+                )}
+            </div>
+            <div className="mt-2 flex min-w-0 max-w-full flex-wrap items-center gap-2">
+                <button type="button" onClick={() => void copy()} className={cn(btn, 'h-8 text-xs max-sm:min-h-11')}>
+                    {copied === 'done' ? <Check className="size-3.5 shrink-0" aria-hidden="true" /> : <Copy className="size-3.5 shrink-0" aria-hidden="true" />}
+                    {copied === 'done' ? t('records.sampleCopied') : t('records.sampleCopy')}
+                </button>
+                {copied === 'failed' ? (
+                    <span role="alert" className="min-w-0 break-words text-[11px] leading-5 text-destructive">{t('records.sampleCopyFailed')}</span>
+                ) : null}
+            </div>
+        </div>
+    );
+}
+
+/** 加载 / 报错 / 空态的共用内容（桌面表格与手机卡片各渲染一份，口径一致）。 */
+function RecordsState({ state, error, t }: {
+    state: 'loading' | 'error' | 'empty';
+    error?: string;
+    t: RiskAuditState['t'];
+}) {
+    if (state === 'loading') return <Loader2 className="mx-auto size-5 animate-spin" />;
+    if (state === 'error') return <span className="text-sm text-destructive">{t('records.loadFailed', { error: error ?? '' })}</span>;
     return (<>
-            {/* ⑤ 拦截记录：GET /api/v1/request-audit/records（next-1129 第 5 件补完） */}
-            {/* 卡片容器在调用点封口（共享 Card 在 risk-fields.tsx，不改）：
-                min-w-0 max-w-full overflow-hidden —— 宽表格只能在自己的滚动区里宽，撑不宽卡片。 */}
-            <div className="min-w-0 max-w-full overflow-hidden">
+        <ShieldCheck className="mx-auto size-6 text-muted-foreground/60" />
+        <p className="mt-2 text-sm text-muted-foreground">{t('records.empty')}</p>
+        <p className="mx-auto mt-1 max-w-xl text-xs leading-5 text-muted-foreground/80">{t('records.hint')}</p>
+    </>);
+}
+
+export function renderRiskRecords(state: RiskAuditState) {
+    const { t, recordsPage, setRecordsPage, expandedRecords, recordsQuery, records, recordsTotal, recordsTotalPages, releasingBlockID, handleReleasePolicyBlock, toggleRecord, recordKeyLabel, recordOwnerLabel, recordVerdictTone, recordVerdictLabel, recordPolicyEventLabel, retention } = state;
+    const notice = recordsQuery.isLoading ? 'loading' as const : recordsQuery.isError ? 'error' as const : records.length === 0 ? 'empty' as const : null;
+    const errorText = (recordsQuery.error as { message?: string } | null)?.message ?? '';
+    const releaseButton = (record: RequestAuditRecord) => (
+        record.policy_block_id && record.policy_event !== 'admin_release' ? (
+            <button
+                type="button"
+                data-compact="true"
+                className={cn(btn, 'h-7 px-2 text-xs max-sm:min-h-11')}
+                disabled={releasingBlockID === record.policy_block_id}
+                aria-label={t('records.release')}
+                onClick={() => {
+                    if (record.policy_block_id) handleReleasePolicyBlock(record.policy_block_id);
+                }}
+            >
+                {releasingBlockID === record.policy_block_id ? <Loader2 className="size-3.5 animate-spin" /> : t('records.release')}
+            </button>
+        ) : (
+            <span className="text-xs text-muted-foreground">—</span>
+        )
+    );
+    const sampleButton = (record: RequestAuditRecord, expanded: boolean) => (
+        <button
+            type="button"
+            data-compact="true"
+            className={cn(btn, 'h-7 px-2 text-xs max-sm:min-h-11')}
+            aria-expanded={expanded}
+            aria-label={expanded ? t('records.collapse') : t('records.expand')}
+            onClick={() => toggleRecord(record.id)}
+        >
+            {expanded ? t('records.collapse') : t('records.expand')}
+        </button>
+    );
+    return (
+        <div className="min-w-0 max-w-full overflow-hidden">
             <Card
                 title={t('records.title')}
                 desc={t('records.desc')}
@@ -74,52 +191,39 @@ export function renderRiskRecords(state: RiskAuditState) {
                                     aria-label={t('records.next')}
                                 >
                                     {t('records.next')}
-                            <ChevronRight className="size-4 shrink-0" />
+                                    <ChevronRight className="size-4 shrink-0" />
                                 </button>
                             </span>
                         ) : null}
                     </>
                 )}
             >
-                {/* 表格外层：横向滑自己的（w-full max-w-full overflow-x-auto），列一个不删、宽度不外泄。 */}
-                <div className="relative w-full min-w-0 max-w-full overflow-x-auto">
-                    <table className="w-full min-w-[48rem] text-sm">
+                {/* 桌面（md+）：自己的横滚容器，列一个不删、宽度不外泄。 */}
+                <div className="relative hidden w-full min-w-0 max-w-full overflow-x-auto md:block">
+                    <table className="w-full min-w-[54rem] text-sm">
                         <thead>
                             <tr className="border-b border-border/60 text-left text-xs text-muted-foreground">
-                                <th className="w-[152px] py-2 pl-4 pr-2 font-medium sm:pl-6">{t('records.colTime')}</th>
+                                <th className="w-[144px] py-2 pl-4 pr-2 font-medium sm:pl-6">{t('records.colTime')}</th>
                                 <th className="w-[168px] px-2 py-2 font-medium">{t('records.colKey')}</th>
                                 <th className="w-[104px] px-2 py-2 font-medium">{t('records.colMethod')}</th>
                                 <th className="px-2 py-2 font-medium">{t('records.colRules')}</th>
-                                <th className="w-[72px] px-2 py-2 text-right font-medium">{t('records.colScore')}</th>
-                                <th className="w-[88px] py-2 pl-2 pr-2 text-right font-medium">{t('records.colSample')}</th>
-                                <th className="w-[96px] py-2 pl-2 pr-4 text-right font-medium sm:pr-6">{t('records.colAction')}</th>
+                                <th className="w-[64px] px-2 py-2 text-right font-medium">{t('records.colScore')}</th>
+                                <th className="w-[196px] px-2 py-2 font-medium">{t('records.colSample')}</th>
+                                <th className="w-[88px] py-2 pl-2 pr-4 text-right font-medium sm:pr-6">{t('records.colAction')}</th>
                             </tr>
                         </thead>
                         <tbody>
-                            {recordsQuery.isLoading ? (
+                            {notice ? (
                                 <tr>
                                     <td colSpan={7} className="px-4 py-8 text-center text-muted-foreground sm:px-6">
-                                        <Loader2 className="mx-auto size-5 animate-spin" />
-                                    </td>
-                                </tr>
-                            ) : recordsQuery.isError ? (
-                                <tr>
-                                    <td colSpan={7} className="px-4 py-8 text-center text-sm text-destructive sm:px-6">
-                                        {t('records.loadFailed', { error: (recordsQuery.error as { message?: string } | null)?.message ?? '' })}
-                                    </td>
-                                </tr>
-                            ) : records.length === 0 ? (
-                                <tr>
-                                    <td colSpan={7} className="px-4 py-8 text-center sm:px-6">
-                                        <ShieldCheck className="mx-auto size-6 text-muted-foreground/60" />
-                                        <p className="mt-2 text-sm text-muted-foreground">{t('records.empty')}</p>
-                                        <p className="mx-auto mt-1 max-w-xl text-xs leading-5 text-muted-foreground/80">{t('records.hint')}</p>
+                                        <RecordsState state={notice} error={errorText} t={t} />
                                     </td>
                                 </tr>
                             ) : records.map((record) => {
                                 const expanded = expandedRecords.has(record.id);
                                 const sample = record.sample_text ?? '';
                                 const texts = recordTexts(t, record);
+                                const owner = recordOwnerLabel(record);
                                 return (
                                     <Fragment key={record.id}>
                                         <tr className="border-b border-border/50 align-top last:border-b-0">
@@ -133,6 +237,7 @@ export function renderRiskRecords(state: RiskAuditState) {
                                             <td className="max-w-0 px-2 py-4">
                                                 <div className="truncate text-sm">{recordKeyLabel(record.api_key_id)}</div>
                                                 <div className="truncate text-[11px] text-muted-foreground">#{record.api_key_id}</div>
+                                                {owner ? <div className="truncate text-[11px] text-muted-foreground" title={t('records.owner', { name: owner })}>{t('records.owner', { name: owner })}</div> : null}
                                             </td>
                                             <td className="max-w-0 px-2 py-4">
                                                 <div className="truncate text-xs" title={texts.method}>{texts.method}</div>
@@ -150,49 +255,21 @@ export function renderRiskRecords(state: RiskAuditState) {
                                                 ) : null}
                                             </td>
                                             <td className="px-2 py-4 text-right text-sm tabular-nums">{formatScore(record.max_score)}</td>
-                                            <td className="py-4 pl-2 pr-4 text-right sm:pr-6">
-                                                {sample ? (
-                                                    <button
-                                                        type="button"
-                                                        data-compact="true"
-                                                        className={cn(btn, 'h-7 px-2 text-xs max-sm:min-h-11')}
-                                                        aria-expanded={expanded}
-                                                        aria-label={expanded ? t('records.collapse') : t('records.expand')}
-                                                        onClick={() => toggleRecord(record.id)}
-                                                    >
-                                                        {expanded ? t('records.collapse') : t('records.expand')}
-                                                    </button>
-                                                ) : (
+                                            <td className="max-w-0 px-2 py-4">
+                                                {sample ? (<>
+                                                    {/* 1–2 行未脱敏用户原话（CSS line-clamp 截显示，不截原文）。 */}
+                                                    <p className="line-clamp-2 break-words text-xs leading-5 text-foreground" title={samplePreviewText(sample)}>{samplePreviewText(sample)}</p>
+                                                    <div className="mt-1">{sampleButton(record, expanded)}</div>
+                                                </>) : (
                                                     <span className="text-xs text-muted-foreground" title={t('records.noSampleTip')}>{t('records.noSample')}</span>
                                                 )}
                                             </td>
-                                            <td className="py-4 pl-2 pr-4 text-right sm:pr-6">
-                                                {record.policy_block_id && record.policy_event !== 'admin_release' ? (
-                                                    <button
-                                                        type="button"
-                                                        data-compact="true"
-                                                        className={cn(btn, 'h-7 px-2 text-xs max-sm:min-h-11')}
-                                                        disabled={releasingBlockID === record.policy_block_id}
-                                                        aria-label={t('records.release')}
-                                                        onClick={() => {
-                                                            if (record.policy_block_id) handleReleasePolicyBlock(record.policy_block_id);
-                                                        }}
-                                                    >
-                                                        {releasingBlockID === record.policy_block_id ? (
-                                                            <Loader2 className="size-3.5 animate-spin" />
-                                                        ) : (
-                                                            t('records.release')
-                                                        )}
-                                                    </button>
-                                                ) : (
-                                                    <span className="text-xs text-muted-foreground">—</span>
-                                                )}
-                                            </td>
+                                            <td className="py-4 pl-2 pr-4 text-right sm:pr-6">{releaseButton(record)}</td>
                                         </tr>
                                         {expanded && sample ? (
                                             <tr className="border-b border-border/50 last:border-b-0">
                                                 <td colSpan={7} className="bg-muted/20 px-4 py-4 sm:px-6">
-                                                    <pre className="max-h-64 overflow-auto rounded-lg border border-border/60 bg-background p-4 text-xs leading-5 whitespace-pre-wrap break-words text-foreground [overflow-wrap:anywhere]">{sample}</pre>
+                                                    <SampleViewer raw={sample} t={t} />
                                                 </td>
                                             </tr>
                                         ) : null}
@@ -202,7 +279,65 @@ export function renderRiskRecords(state: RiskAuditState) {
                         </tbody>
                     </table>
                 </div>
+
+                {/* 手机（<md）：同一份数据的卡片；长文本换行、不撑宽页面。 */}
+                <div className="md:hidden">
+                    {notice ? (
+                        <div className="px-4 py-8 text-center text-muted-foreground">
+                            <RecordsState state={notice} error={errorText} t={t} />
+                        </div>
+                    ) : (
+                        <ul className="divide-y divide-border/50">
+                            {records.map((record) => {
+                                const expanded = expandedRecords.has(record.id);
+                                const sample = record.sample_text ?? '';
+                                const texts = recordTexts(t, record);
+                                const owner = recordOwnerLabel(record);
+                                return (
+                                    <li key={record.id} className="min-w-0 max-w-full px-4 py-4">
+                                        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
+                                            <span className="text-xs tabular-nums text-muted-foreground">{formatRecordTime(record.created_at)}</span>
+                                            <Pill tone={recordVerdictTone(record)}>{recordVerdictLabel(record)}</Pill>
+                                            {record.policy_event ? <Pill tone="off">{recordPolicyEventLabel(record)}</Pill> : null}
+                                            <span className="ml-auto text-sm tabular-nums">{formatScore(record.max_score)}</span>
+                                        </div>
+                                        <div className="mt-2 flex min-w-0 max-w-full flex-wrap items-baseline gap-2 text-xs">
+                                            <span className="min-w-0 truncate font-medium">{recordKeyLabel(record.api_key_id)}</span>
+                                            <span className="shrink-0 text-[11px] text-muted-foreground">#{record.api_key_id}</span>
+                                            {owner ? <span className="min-w-0 truncate text-[11px] text-muted-foreground">{t('records.owner', { name: owner })}</span> : null}
+                                        </div>
+                                        <div className="mt-1 flex min-w-0 max-w-full flex-wrap items-baseline gap-2 text-[11px] leading-5 text-muted-foreground">
+                                            <span className="min-w-0 truncate" title={texts.method}>{texts.method}</span>
+                                            <span className="shrink-0">·</span>
+                                            <span className="min-w-0 truncate" title={texts.call}>{texts.call}</span>
+                                        </div>
+                                        <div className="mt-1 min-w-0 max-w-full break-words text-xs leading-5">
+                                            <span className="text-muted-foreground">{t('records.colRules')}：</span>
+                                            {formatRulesHit(record.rules_hit)}
+                                            {record.reason ? <span className="ml-1 text-[11px] text-muted-foreground">{record.reason}</span> : null}
+                                        </div>
+                                        {record.policy_block_id ? (
+                                            <div className="mt-1 min-w-0 max-w-full break-words text-[11px] leading-5 text-muted-foreground">
+                                                {t('records.policyBlockID', { id: record.policy_block_id })}
+                                                {' · '}
+                                                {t('records.policyExpiresAt', { time: formatRecordTime(record.expires_at) })}
+                                            </div>
+                                        ) : null}
+                                        {sample ? (
+                                            <p className="mt-2 line-clamp-2 break-words text-xs leading-5 text-foreground" title={samplePreviewText(sample)}>{samplePreviewText(sample)}</p>
+                                        ) : null}
+                                        <div className="mt-2 flex min-w-0 max-w-full flex-wrap items-center gap-2">
+                                            {sample ? sampleButton(record, expanded) : <span className="text-xs text-muted-foreground" title={t('records.noSampleTip')}>{t('records.noSample')}</span>}
+                                            {releaseButton(record)}
+                                        </div>
+                                        {expanded && sample ? <div className="mt-2"><SampleViewer raw={sample} t={t} /></div> : null}
+                                    </li>
+                                );
+                            })}
+                        </ul>
+                    )}
+                </div>
             </Card>
-            </div>
-    </>);
+        </div>
+    );
 }

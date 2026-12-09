@@ -18,7 +18,10 @@ export const TYPE_GEMINI = 3 as ChannelType;
 export const TYPE_EMBEDDING = 5 as ChannelType;
 export const TYPE_CUSTOM = 6 as ChannelType;
 export const TYPE_SYSTEMONE = 7 as ChannelType;
-export const KNOWN_TYPES = new Set<ChannelType>([TYPE_CHAT, TYPE_RESPONSES, TYPE_ANTHROPIC, TYPE_GEMINI, TYPE_EMBEDDING, TYPE_CUSTOM, TYPE_SYSTEMONE]);
+// OpenAI 原生决策 / 风控端点渠道（8/9）：与 7 号 SystemOne（/v1/systemone）是不同协议。
+export const TYPE_OPENAI_DECISIONS = 8 as ChannelType;
+export const TYPE_OPENAI_MODERATION = 9 as ChannelType;
+export const KNOWN_TYPES = new Set<ChannelType>([TYPE_CHAT, TYPE_RESPONSES, TYPE_ANTHROPIC, TYPE_GEMINI, TYPE_EMBEDDING, TYPE_CUSTOM, TYPE_SYSTEMONE, TYPE_OPENAI_DECISIONS, TYPE_OPENAI_MODERATION]);
 
 const RAW_TYPE_ALIASES: Record<string, ChannelType> = {
     openai: TYPE_CHAT, deepseek: TYPE_CHAT, '0': TYPE_CHAT,
@@ -28,6 +31,9 @@ const RAW_TYPE_ALIASES: Record<string, ChannelType> = {
     embedding: TYPE_EMBEDDING, embeddings: TYPE_EMBEDDING, '5': TYPE_EMBEDDING,
     custom: TYPE_CUSTOM, '6': TYPE_CUSTOM,
     systemone: TYPE_SYSTEMONE, system_one: TYPE_SYSTEMONE, '7': TYPE_SYSTEMONE,
+    openai_decisions: TYPE_OPENAI_DECISIONS, decisions: TYPE_OPENAI_DECISIONS, '8': TYPE_OPENAI_DECISIONS,
+    openai_moderations: TYPE_OPENAI_MODERATION, openai_moderation: TYPE_OPENAI_MODERATION,
+    moderations: TYPE_OPENAI_MODERATION, moderation: TYPE_OPENAI_MODERATION, '9': TYPE_OPENAI_MODERATION,
 };
 const RETIRED_TYPES = new Set(['4', 'volcengine', 'volc']);
 
@@ -94,7 +100,7 @@ export function typeFromAlias(raw: string): { type?: ChannelType; error?: string
     if (!value) return { error: '渠道类型为空' };
     if (RETIRED_TYPES.has(value)) return { error: `类型 ${raw.trim()} 已退役（4 号位置永久空着，不复用）` };
     const type = RAW_TYPE_ALIASES[value];
-    return type === undefined ? { error: `不认识的渠道类型 ${raw.trim()}（可用 openai/anthropic/gemini/openai_response/embedding/custom/systemone）` } : { type };
+    return type === undefined ? { error: `不认识的渠道类型 ${raw.trim()}（可用 openai/anthropic/gemini/openai_response/embedding/custom/systemone/openai_decisions/openai_moderations）` } : { type };
 }
 
 /** 标签表：中英文都认，OPENAI_ / ANTHROPIC_ / GEMINI_ 前缀算「用户写下的协议」。 */

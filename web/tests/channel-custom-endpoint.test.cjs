@@ -18,7 +18,7 @@ const assert = require('node:assert/strict');
 const { load } = require('./load-typescript.cjs');
 
 // 枚举值与 src/api/endpoints/channel.ts:22-31 的真实定义逐一对齐。
-const ChannelType = { OpenAIChat: 0, OpenAIResponse: 1, Anthropic: 2, Gemini: 3, OpenAIEmbedding: 5, CustomOpenAIChat: 6, SystemOne: 7 };
+const ChannelType = { OpenAIChat: 0, OpenAIResponse: 1, Anthropic: 2, Gemini: 3, OpenAIEmbedding: 5, CustomOpenAIChat: 6, SystemOne: 7, OpenAIDecisions: 8, OpenAIModeration: 9 };
 const aliases = load('src/lib/model-aliases.ts');
 const helpers = load('src/lib/channel-test.ts', { '@/api/endpoints/channel': { ChannelType } });
 const capabilities = load('src/lib/channel-capabilities.ts');

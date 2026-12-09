@@ -233,6 +233,16 @@ export function useRiskAuditPage(plans: AccessPlan[] = []) {
         if (match && match.name) return match.name;
         return `#${String(apiKeyId).slice(-4)}`;
     };
+    // 归属用户：优先 Key 上的真实用户名，其次记录或 Key 上的用户 ID；不脱敏、不造假名。
+    const recordOwnerLabel = (record: RequestAuditRecord): string => {
+        const match = record.api_key_id ? keys.find((apiKey) => apiKey.id === record.api_key_id) : undefined;
+        const name = (match?.user_name ?? '').trim();
+        const userID = record.user_id || match?.user_id || 0;
+        if (name && userID > 0) return `${name} (#${userID})`;
+        if (name) return name;
+        if (userID > 0) return `#${userID}`;
+        return '';
+    };
     const partiallyUncovered = (record: RequestAuditRecord) => record.verdict === 'pass' &&
         (record.reason?.startsWith('partially uncovered:') || record.reason?.startsWith('uncovered categories:'));
     const recordVerdictTone = (record: RequestAuditRecord): 'bad' | 'ok' | 'off' => {
@@ -432,7 +442,7 @@ export function useRiskAuditPage(plans: AccessPlan[] = []) {
     // 保留策略提示（页面只展示、不编辑）：缺省/非法值按后端默认 30/180 天。
     const retention = effectiveRetentionDays(draft);
 
-    return { t, raw, config, error, isLoading, setSetting, channelItems, keys, keysLoading, plans, draft, setDraft, syncedRaw, setSyncedRaw, editing, setEditing, recordsPage, setRecordsPage, expandedRecords, setExpandedRecords, recordsQuery, records, recordsTotal, recordsTotalPages, releasePolicyBlock, releasingBlockID, setReleasingBlockID, handleReleasePolicyBlock, toggleRecord, costQuery, costRows, costTotals, channels, openaiChannel, openaiModels, currentChannel, channelModels, saveConfigRaw, pickChannel, mutateOpenAI, pickOpenAIChannel, toggleOpenAI, saveConfig, saveScope, upsertRule, removeRule, toggleRule, enabledRules, recordKeyLabel, partiallyUncovered, recordVerdictTone, recordVerdictLabel, recordPolicyEventLabel, channelOptions, modelOptions, openaiModelOptions, decisionsIncomplete, otherMethodsActive, retention,
+    return { t, raw, config, error, isLoading, setSetting, channelItems, keys, keysLoading, plans, draft, setDraft, syncedRaw, setSyncedRaw, editing, setEditing, recordsPage, setRecordsPage, expandedRecords, setExpandedRecords, recordsQuery, records, recordsTotal, recordsTotalPages, releasePolicyBlock, releasingBlockID, setReleasingBlockID, handleReleasePolicyBlock, toggleRecord, costQuery, costRows, costTotals, channels, openaiChannel, openaiModels, currentChannel, channelModels, saveConfigRaw, pickChannel, mutateOpenAI, pickOpenAIChannel, toggleOpenAI, saveConfig, saveScope, upsertRule, removeRule, toggleRule, enabledRules, recordKeyLabel, recordOwnerLabel, partiallyUncovered, recordVerdictTone, recordVerdictLabel, recordPolicyEventLabel, channelOptions, modelOptions, openaiModelOptions, decisionsIncomplete, otherMethodsActive, retention,
         // Track 12 一次性连通性测试：两条方法各自的 pending / 结果 / 按钮文案。
         connectivity: {
             decision: {

@@ -261,6 +261,10 @@ export function defaultModelTestEndpointForChannel(type: ChannelType): ModelTest
         case ChannelType.SystemOne:
             // Jev 决策协议，不能拿聊天报文测。
             return 'systemone';
+        case ChannelType.OpenAIDecisions:
+            return 'openai_decisions';
+        case ChannelType.OpenAIModeration:
+            return 'openai_moderations';
         case ChannelType.CustomOpenAIChat:
             return 'custom';
         default:
@@ -356,7 +360,9 @@ export interface ChannelTestEndpointMismatch {
 }
 
 const DIALOGUE_OR_SYSTEMONE = new Set<ModelTestEndpoint>([...DIALOGUE_TEST_ENDPOINTS, 'systemone']);
-const DECISIONS_MISMATCH_ENDPOINTS = new Set<ModelTestEndpoint>(['openai_chat', 'openai_responses', 'systemone']);
+// 互选也提示：对话/SystemOne 上的决策模型会被发到错协议，反方向（Decisions 选审查模型）同理。
+const MODERATION_MISMATCH_ENDPOINTS = new Set<ModelTestEndpoint>([...DIALOGUE_OR_SYSTEMONE, 'openai_decisions']);
+const DECISIONS_MISMATCH_ENDPOINTS = new Set<ModelTestEndpoint>([...DIALOGUE_OR_SYSTEMONE, 'openai_moderations']);
 /** 已确认的普通 OpenAI 对话模型（models.json）；gpt-6-luna 专供 Decisions，不在其中。 */
 const ORDINARY_OPENAI_CHAT_MODEL = /^gpt-(?:4o|5\.[4-6](?:-(?:sol|terra|luna))?|6(?:\.\d+)?-(?:sol|astra|terra))$/;
 const CHAT_ADAPTER_CHANNEL_TYPES = new Set<ChannelType>([
@@ -364,8 +370,8 @@ const CHAT_ADAPTER_CHANNEL_TYPES = new Set<ChannelType>([
 ]);
 
 /**
- * 模型与所选接口不匹配：只提示、不改路由。gpt-6-luna → Decisions（chat/Responses/SystemOne）；
- * 审查 → Moderations（对话 + SystemOne）；嵌入 → 对话端点；普通 OpenAI chat 落到 SystemOne
+ * 模型与所选接口不匹配：只提示、不改路由。gpt-6-luna → Decisions（chat/Responses/SystemOne/Moderations）；
+ * 审查 → Moderations（对话 + SystemOne + Decisions）；嵌入 → 对话端点；普通 OpenAI chat 落到 SystemOne
  * → Chat/Responses。已选正确端点但同时选了错误端点仍提示错误那组；纯 custom / 全正确不提示。
  */
 export function findChannelTestEndpointMismatches(
@@ -385,7 +391,7 @@ export function findChannelTestEndpointMismatches(
             if (!has(DECISIONS_MISMATCH_ENDPOINTS)) continue;
             if (selected.includes('systemone')) caveat = 'SystemOne（Jev）走 /v1/systemone，不是 OpenAI 的 /v1/decisions。';
         } else if (endpoint === 'openai_moderations') {
-            if (!has(DIALOGUE_OR_SYSTEMONE)) continue;
+            if (!has(MODERATION_MISMATCH_ENDPOINTS)) continue;
         } else if (endpoint === 'openai_embeddings') {
             if (!has(DIALOGUE_TEST_ENDPOINTS)) continue;
         } else if (selected.includes('systemone') && ORDINARY_OPENAI_CHAT_MODEL.test(normalizeTestModel(model).base)) {

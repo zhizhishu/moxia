@@ -132,25 +132,43 @@ func fetchOpenAIModels(client *http.Client, ctx context.Context, request model.C
 // Manual "refresh models" now tries the list for them too: the operator asked,
 // so a 404/405 with a clear HTTP error is the honest answer instead of message
 // text pretending the feature does not exist. Automatic/background/post-save
-// sync must still skip type 7 — see ChannelSupportsAutoModelSync, which is what
+// sync must still skip 7/8/9 — see ChannelSupportsAutoModelSync, which is what
 // task.SyncModelsTask and admin channel PostProcess consult.
 func joinOpenAIModelsURL(request model.Channel) (string, error) {
 	if strings.TrimSpace(request.OpenAIModelsPath) != "" {
 		return xurl.JoinCustomOpenAIModelsOverride(request.GetBaseUrl(), request.OpenAIModelsPath)
 	}
-	return xurl.JoinOpenAIPath(request.GetBaseUrl(), "/v1/models")
+	baseURL := request.GetBaseUrl()
+	if request.Type == outbound.OutboundTypeOpenAIDecisions {
+		// xurl's trim table knows /v1/moderations but not /v1/decisions. Without
+		// this a base URL that already is .../v1/decisions would be fetched as
+		// .../v1/decisions/v1/models. Explicit model-list overrides above win first.
+		trimmed, err := xurl.TrimPathSuffixes(baseURL, "/v1/decisions", "/decisions")
+		if err != nil {
+			return "", err
+		}
+		baseURL = trimmed
+	}
+	return xurl.JoinOpenAIPath(baseURL, "/v1/models")
 }
 
 // ChannelSupportsAutoModelSync reports whether the automatic model-list sync may
 // call this channel's upstream for a model list.
 //
-// Type 7 (systemone / decisions) speaks only /v1/systemone; it has no model-list
-// endpoint. A manual refresh is still allowed to try (and reports the upstream's
-// HTTP status when it is unsupported), but background sync — startup, the timer,
-// and the post-save hook — must never turn a saved auto_sync=true into a stream of
-// 404 log lines, nor let a failed fetch wipe the selected/discovered model lists.
+// Types 7/8/9 (systemone / OpenAI decisions / OpenAI moderation) speak only their
+// own endpoints and have no model-list endpoint. A manual refresh is still allowed
+// to try (and reports the upstream's HTTP status when it is unsupported), but
+// background sync — startup, the timer, and the post-save hook — must never turn a
+// saved auto_sync=true into a stream of 404 log lines, nor let a failed fetch wipe
+// the selected/discovered model lists.
 func ChannelSupportsAutoModelSync(channel model.Channel) bool {
-	return channel.Type != outbound.OutboundTypeSystemOne
+	switch channel.Type {
+	case outbound.OutboundTypeSystemOne,
+		outbound.OutboundTypeOpenAIDecisions,
+		outbound.OutboundTypeOpenAIModeration:
+		return false
+	}
+	return true
 }
 
 // customModelsCandidate is one bounded attempt at a custom channel's model list.
