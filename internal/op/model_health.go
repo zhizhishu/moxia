@@ -120,7 +120,7 @@ func modelHealthLogs(ctx context.Context, start, end int64) ([]model.RelayLog, e
 	var dbLogs []model.RelayLog
 	err := db.GetDB().WithContext(ctx).
 		Model(&model.RelayLog{}).
-		Select("id", "time", "request_model_name", "channel_id", "actual_model_name", "input_tokens", "output_tokens", "cache_hit_tokens", "cache_write_tokens", "cache_input_tokens", "ftut", "use_time", "error", "error_code", "error_strategy").
+		Select("id", "time", "request_model_name", "channel_id", "actual_model_name", "input_tokens", "output_tokens", "cache_hit_tokens", "cache_write_tokens", "cache_input_tokens", "ftut", "use_time", "error", "error_code", "error_status", "error_strategy").
 		Where("time >= ? AND time < ?", start, end).
 		Find(&dbLogs).Error
 	if err != nil {

@@ -99,6 +99,7 @@ func modelRankLogs(ctx context.Context) ([]model.RelayLog, error) {
 			"final_cache_write_cost",
 			"error",
 			"error_code",
+			"error_status",
 			"error_strategy",
 		).
 		Find(&dbLogs).Error

@@ -66,22 +66,27 @@ const intl = {
 };
 const stub = {
     'next-intl': intl,
+    '@/api/endpoints/access-plan': { useAccessPlanList: () => ({ data: [], isLoading: false }) },
     '@/api/endpoints/apikey': { useAPIKeyList: () => ({ data: [], isLoading: false }) },
     '@/api/endpoints/channel': {
+        ChannelType: { OpenAIChat: 0, OpenAIResponse: 1, Anthropic: 2, Gemini: 3, OpenAI: 5, CustomOpenAIChat: 6, SystemOne: 7 },
         useChannelList: () => ({ data: [{ raw: { id: 5, name: 'audit fixture', enabled: true, selected_models: [modelName] } }] }),
     },
+    '@/api/endpoints/model': { useModelTest: () => ({ mutate: () => {}, isPending: false }) },
     '@/api/endpoints/setting': {
         useSetSetting: () => ({ isPending: false, mutate: () => assert.fail('render triggered a settings write') }),
     },
     './setting': { useSettingList: () => ({ data: [{ key: 'request_audit', value: raw }], isLoading: false }) },
     '../client': { apiClient: {} },
     '@/components/common/Toast': { toast: { error() {}, success() {} } },
+    '@/components/ui/button': { Button: ({ children, ...p }) => React.createElement('button', p, children) },
     '@/components/ui/searchable-select': { SearchableSelect: () => null },
     '@/components/ui/switch': { Switch: () => null },
     '@/components/modules/channel/channel-utils': { getSelectedChannelModels: (channel) => channel.selected_models },
     '@/components/modules/user/components/ui-bits': {
         HelpTip: () => null,
         Pill: ({ children }) => React.createElement('span', null, children),
+        Seg: () => null,
         btn: '',
         btnPrimary: '',
     },
@@ -105,7 +110,7 @@ function compile(base) {
             return {
                 ...endpoint,
                 useRequestAuditRecords: () => ({ data: { items: records, total: records.length }, isLoading: false }),
-                useRequestAuditCost: () => ({ data: { rows }, isLoading: false }),
+                useRequestAuditCost: () => ({ data: { rows }, isLoading: false, isSuccess: true }),
             };
         }
         if (name === '@tanstack/react-query') return {
