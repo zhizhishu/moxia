@@ -42,18 +42,18 @@ export function renderRiskRules(state: RiskAuditState) {
                     <table className="w-full min-w-[42rem] text-sm">
                         <thead>
                             <tr className="border-b border-border/60 text-left text-xs text-muted-foreground">
-                                <th className="py-2 pl-4 pr-2 font-medium sm:pl-5">{t('rules.colRule')}</th>
+                                <th className="py-2 pl-4 pr-2 font-medium sm:pl-6">{t('rules.colRule')}</th>
                                 <th className="w-[96px] px-2 py-2 font-medium">{t('rules.colAction')}</th>
                                 <th className="w-[88px] px-2 py-2 font-medium">{t('rules.colThreshold')}</th>
                                 <th className="w-[72px] px-2 py-2 font-medium">{t('rules.colEnabled')}</th>
                                 <th className="w-[112px] px-2 py-2 text-right font-medium">{t('rules.colHits')}</th>
-                                <th className="w-[56px] py-2 pl-2 pr-4 font-medium sm:pr-5"><span className="sr-only">{t('rules.colEdit')}</span></th>
+                                <th className="w-[56px] py-2 pl-2 pr-4 font-medium sm:pr-6"><span className="sr-only">{t('rules.colEdit')}</span></th>
                             </tr>
                         </thead>
                         <tbody>
                             {draft.rules.length === 0 ? (
                                 <tr>
-                                    <td colSpan={6} className="px-4 py-10 text-center text-sm text-muted-foreground sm:px-5">{t('rules.empty')}</td>
+                                    <td colSpan={6} className="px-4 py-8 text-center text-sm text-muted-foreground sm:px-6">{t('rules.empty')}</td>
                                 </tr>
                             ) : draft.rules.map((rule) => (
                                 <tr
@@ -69,23 +69,23 @@ export function renderRiskRules(state: RiskAuditState) {
                                     }}
                                     className="cursor-pointer border-b border-border/50 align-top transition-colors last:border-b-0 hover:bg-muted/40 focus-visible:bg-muted/40 focus-visible:outline-none"
                                 >
-                                    <td className="max-w-0 py-3 pl-4 pr-2 sm:pl-5">
+                                    <td className="max-w-0 py-4 pl-4 pr-2 sm:pl-6">
                                         <div className="truncate text-sm font-semibold leading-5">{rule.name || rule.id}</div>
                                         <div className="truncate text-xs leading-5 text-muted-foreground">{rule.instructions}</div>
                                     </td>
-                                    <td className="px-2 py-3">
+                                    <td className="px-2 py-4">
                                         <Pill tone={rule.action === 'warn' ? 'warn' : 'bad'}>{rule.action === 'warn' ? t('rules.warn') : t('rules.block')}</Pill>
                                     </td>
-                                    <td className="px-2 py-3 text-sm leading-5 tabular-nums">{rule.threshold.toFixed(2)}</td>
-                                    <td className="px-2 py-3" onClick={(event) => event.stopPropagation()}>
+                                    <td className="px-2 py-4 text-sm leading-5 tabular-nums">{rule.threshold.toFixed(2)}</td>
+                                    <td className="px-2 py-4" onClick={(event) => event.stopPropagation()}>
                                         <Switch
                                             checked={rule.enabled}
                                             onCheckedChange={(enabled) => toggleRule(rule, enabled)}
                                             aria-label={`${rule.enabled ? t('rules.turnOff') : t('rules.turnOn')} ${rule.name || rule.id}`}
                                         />
                                     </td>
-                                    <td className="px-2 py-3 text-right text-xs text-muted-foreground" title={t('rules.hitsUnavailable')}>—</td>
-                                    <td className="py-3 pl-2 pr-4 sm:pr-5" onClick={(event) => event.stopPropagation()}>
+                                    <td className="px-2 py-4 text-right text-xs text-muted-foreground" title={t('rules.hitsUnavailable')}>—</td>
+                                    <td className="py-4 pl-2 pr-4 sm:pr-6" onClick={(event) => event.stopPropagation()}>
                                         <button
                                             type="button"
                                     onClick={() => setEditing({ mode: 'edit', rule })}

@@ -787,11 +787,6 @@ func midjourneySubmitPinned(c *gin.Context, ctx context.Context, plan midjourney
 // midjourneySubmitRouted：新任务按模型名走正常的分组 / 负载均衡。
 func midjourneySubmitRouted(c *gin.Context, ctx context.Context, plan midjourneySubmitPlan, upstreamPath string, body []byte, metrics *rawProtocolRelayMetrics) {
 	apiKeyID := c.GetInt("api_key_id")
-	// 风控审查（next-1129b）：MJ 提交是主链之外的独立转发入口，全局/指定渠道范围必须
-	// 同样覆盖。设置读一次当本请求快照；判定在每个候选渠道的发包前。
-	// （后续动作 /submit/change 等钉回原任务的路径不动：那只是回到已审过的任务渠道，
-	//   不携带新的原始取样；原始 submit 已在本函数里审过。）
-	auditPlan := loadRequestAuditPlan(ctx, apiKeyID)
 	// 同用户同内容重发本地拦截（next-1130 第 2 件）：MJ 提交走的就是客户端原样正文
 	// （body），指纹取完整有序内容。拿不到完整内容就是 nil，沿原路径。
 	policyReplay := loadPolicyReplayPlan(c.GetInt("user_id"), apiKeyID, c.GetHeader("Content-Type"), body)
@@ -803,6 +798,11 @@ func midjourneySubmitRouted(c *gin.Context, ctx context.Context, plan midjourney
 		writeMidjourneyError(c, status, message)
 		return
 	}
+	// 风控审查（next-1129b）：MJ 提交是主链之外的独立转发入口，全局/指定渠道范围必须
+	// 同样覆盖。设置读一次当本请求快照；判定在每个候选渠道的发包前（bindPlan 不二次选档）。
+	// （后续动作 /submit/change 等钉回原任务的路径不动：那只是回到已审过的任务渠道，
+	//   不携带新的原始取样；原始 submit 已在本函数里审过。）
+	auditPlan := loadRequestAuditPlan(ctx, apiKeyID).bindPlan(c, routeResult.AccessPlan)
 	metrics.SetAccessPlan(routeResult.AccessPlan, routeResult.AccessRouteRule, routeResult.AccessRouteUsed)
 	group := enrichGroupForSmartRouting(ctx, routeResult.Group, false)
 	iter := balancer.NewIteratorWithSession(group, apiKeyID, plan.model, "", false)

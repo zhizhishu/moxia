@@ -4,21 +4,13 @@ import { apiClient } from '../client';
 import { useSettingList } from './setting';
 
 // 发上游前风控审查（request_audit 设置）的前端形状。
-// 设置值是一段 JSON，后端 internal/relay/requestaudit.Config 只认 enabled / channel_id / model / rules，
-// 校验口径在 ParseConfig（规则 id 唯一非空、instructions 非空、action ∈ {block,warn}、threshold ∈ (0,1]），
-// 这里逐条照抄，前端只做输入辅助与早失败提示，最终判官仍是后端 Validate。
-//
-// 注意（口径差，落地时别假装已经生效）：
-//   - model 已接线（next-1129 第 5 件）：Config 有 model 字段，relay 用它打 decisions；
-//     留空 = 未选齐，relay 直接按「未审查」处理（无默认兜底，见 requestaudit/upstream.go）。
-//     gpt-6-luna 只是历史生产里用过的模型名（示例），不是默认值；
-//   - 没有「默认阈值」（阈值只存在每条规则上）和「每天上限」字段。
-// threshold（预填用途）写进同一个 JSON。多出来的键后端 Unmarshal 时忽略、
-// 设置值本身原样保存，所以不会报错也不会生效——等后端加字段就能直接用，页面上一句话说明这个状态。
-//
-// 保留策略（text_retention_days / row_retention_days）是唯一一类「前端不渲染输入框、
-// 但必须原样带回」的字段：后端 Config 已声明且按天清理，页面保存时若把它丢了，
-// 管理员写在设置里的保留策略就被一次 UI 保存静默抹掉。见 parse/serialize。
+// 设置值是一段 JSON，后端 internal/relay/requestaudit.Config 认 enabled / scope / channel_id / model /
+// rules / openai / 保留天数 / 范围集合（channel_ids、plan_ids、plan_channels 与三组 exclude_*）；校验口径在
+// ParseConfig（规则 id 唯一非空、instructions 非空、action ∈ {block,warn}、threshold ∈ (0,1]），这里逐条照抄，
+// 前端只做输入辅助与早失败提示，最终判官仍是后端。model 留空 = 未选齐（relay 按「未审查」处理，无默认兜底）；
+// gpt-6-luna 只是历史生产用过的模型名（示例），不是默认值。多出来的键后端 Unmarshal 时忽略、设置值原样保存。
+// 保留策略（text_retention_days / row_retention_days）同样是「页面不渲染输入框、但必须原样带回」的字段：
+// 保存时若把它丢了，管理员写的保留策略就被一次 UI 保存静默抹掉。见 parse/serialize。
 
 /** 设置键：与 internal/model/setting.go 的 SettingKeyRequestAudit 一致。 */
 export const REQUEST_AUDIT_SETTING_KEY = 'request_audit';
@@ -27,9 +19,8 @@ export const REQUEST_AUDIT_SETTING_KEY = 'request_audit';
 export const DEFAULT_REQUEST_AUDIT_THRESHOLD = 0.8;
 
 /**
- * 历史上生产用过的决策模型名，仅作示例（文档/演示用）。它**不是**默认兜底：
- * 设置里 model 留空 = 未选齐，relay 直接报错并按「未审查」处理
- * （internal/relay/requestaudit/upstream.go）。
+ * 历史上生产用过的决策模型名，仅作示例（文档/演示用）。它**不是**默认兜底：设置里 model 留空 = 未选齐，
+ * relay 直接报错并按「未审查」处理（internal/relay/requestaudit/upstream.go）。
  */
 export const REQUEST_AUDIT_FIXED_MODEL = 'gpt-6-luna';
 
@@ -61,7 +52,6 @@ export type RequestAuditOpenAI = {
     category_thresholds?: Record<string, number>;
 };
 
-/** 官方审查类别（与后端 OpenAICategories 一致）。 */
 /** 图片输入实际参与打分的 6 个类别（OpenAI omni-moderation 文档：图片只按 自伤×3/色情/暴力/暴力·血腥 这组类目打分）。 */
 export const OPENAI_IMAGE_CATEGORIES: string[] = ['self-harm', 'self-harm/instructions', 'self-harm/intent', 'sexual', 'violence', 'violence/graphic'];
 
@@ -74,6 +64,9 @@ export const OPENAI_MODERATION_CATEGORIES = [
     'violence', 'violence/graphic',
 ] as const;
 
+/** 方案内渠道组合（plan_id + channel_id）：同一渠道在不同方案下可分别选，两个 ID 都必须正整数。 */
+export type RequestAuditPlanChannel = { plan_id: number; channel_id: number };
+
 /** 整份审查配置。threshold 只作「新建规则预填」（纯前端，不写进后端判定）；channel_id/model 必选（14:21）。 */
 export type RequestAuditConfig = {
     enabled: boolean;
@@ -83,10 +76,16 @@ export type RequestAuditConfig = {
     model: string;
     /** 新建规则的预填阈值（纯前端 UX，后端不读这个键）。 */
     threshold: number;
-    /** 审查范围：off 关闭 / global 全局 / channels 指定渠道（缺省按 off，与后端同口径）。 */
+    /** 审查范围：off 关闭 / global 全局 / channels 指定目标（缺省按 off，与后端同口径）。 */
     scope: 'off' | 'global' | 'channels';
-    /** 范围=channels 时要审的业务渠道 ID。 */
+    /** 范围=channels 时「包含」的三组目标：整方案 / 整渠道 / 方案内渠道（后端取并集）。 */
     channel_ids: number[];
+    plan_ids: number[];
+    plan_channels: RequestAuditPlanChannel[];
+    /** 「排除」永远优先：同一项既在包含又在排除里时按排除处理（不审）。 */
+    exclude_plan_ids: number[];
+    exclude_channel_ids: number[];
+    exclude_plan_channels: RequestAuditPlanChannel[];
     /** OpenAI 审查方法块：null/缺省 = 此方法关闭。 */
     openai: RequestAuditOpenAI | null;
     /**
@@ -114,7 +113,11 @@ export function blankRequestAuditRule(index = 1, prefillThreshold = DEFAULT_REQU
 }
 
 export function blankRequestAuditConfig(): RequestAuditConfig {
-    return { enabled: false, channel_id: 0, rules: [], model: '', threshold: 0, scope: 'off', channel_ids: [], openai: null };
+    return {
+        enabled: false, channel_id: 0, rules: [], model: '', threshold: 0, scope: 'off',
+        channel_ids: [], plan_ids: [], plan_channels: [],
+        exclude_plan_ids: [], exclude_channel_ids: [], exclude_plan_channels: [], openai: null,
+    };
 }
 
 function finiteOr(value: unknown, fallback: number): number {
@@ -123,12 +126,39 @@ function finiteOr(value: unknown, fallback: number): number {
 }
 
 /**
- * 保留天数只接受「正整数」：其它值（0、负数、小数、字符串、null、布尔）都当成缺省。
- * 不做上限 clamp：后端保留原始填写值、只在生效时卡到 MaxRetentionDays，前端多此一举
- * 改写只会让管理员看不出自己填的是多少。
+ * 保留天数只接受「正整数」：其它值（0、负、小数、字符串、null、布尔）当缺省。不做上限 clamp：
+ * 后端保留原值、只在生效时卡到 MaxRetentionDays，前端改写只会让人看不出自己填了多少。
  */
 function positiveIntegerOrUndefined(value: unknown): number | undefined {
     return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : undefined;
+}
+
+/**
+ * 范围集合一律规范成「去重正整数、升序」：后端 ParseConfig 同样丢掉 0/负数/重复，
+ * 前端不正一次的话，页面上会显示同一个渠道两遍、存回去的还是脏值。
+ */
+function auditIds(value: unknown): number[] {
+    const ids = (Array.isArray(value) ? value : []).filter((id): id is number => typeof id === 'number' && Number.isInteger(id) && id > 0);
+    return [...new Set(ids)].sort((a, b) => a - b);
+}
+
+/** 方案内渠道组合同样规范：两个 ID 都必须正整数，按 (plan, channel) 升序去重。 */
+function auditPlanChannels(value: unknown): RequestAuditPlanChannel[] {
+    const seen = new Map<string, RequestAuditPlanChannel>();
+    for (const raw of Array.isArray(value) ? value : []) {
+        const pair = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+        const [planID] = auditIds([pair.plan_id]);
+        const [channelID] = auditIds([pair.channel_id]);
+        if (planID > 0 && channelID > 0) seen.set(`${planID}:${channelID}`, { plan_id: planID, channel_id: channelID });
+    }
+    return [...seen.values()].sort((a, b) => a.plan_id - b.plan_id || a.channel_id - b.channel_id);
+}
+
+/** 旧值 custom 归一成 channels（历史版本写过这个值）；空/不认识的按 off（与后端「空=off」同口径），大小写与空白容错。 */
+function normalizeScope(value: unknown): RequestAuditConfig['scope'] {
+    const scope = typeof value === 'string' ? value.trim().toLowerCase() : '';
+    if (scope === 'global' || scope === 'channels') return scope;
+    return scope === 'custom' ? 'channels' : 'off';
 }
 
 /** 规则里 action 只认 block / warn，其它值按后端默认（block）读，避免脏数据让整页崩。 */
@@ -136,10 +166,7 @@ function normalizeAction(value: unknown): RequestAuditAction {
     return value === 'warn' ? 'warn' : 'block';
 }
 
-/**
- * 解析设置值。空串 = 全关（后端 ParseConfig 同口径）；坏 JSON 也要能把页面画出来，
- * 所以带上 error 一起返回，页面据此提示「设置值不是合法 JSON」而不是白屏。
- */
+/** 解析设置值：空串 = 全关（后端同口径）；坏 JSON 也要能把页面画出来，所以带 error 一起返回而不是白屏。 */
 export function parseRequestAuditConfig(raw: string): { config: RequestAuditConfig; error: string | null } {
     const blank = blankRequestAuditConfig();
     if (!raw || !raw.trim()) return { config: blank, error: null };
@@ -153,8 +180,7 @@ export function parseRequestAuditConfig(raw: string): { config: RequestAuditConf
         return { config: blank, error: 'not an object' };
     }
     const record = parsed as Record<string, unknown>;
-    const rawRules = Array.isArray(record.rules) ? record.rules : [];
-    const rules: RequestAuditRule[] = rawRules.map((item, index) => {
+    const rules: RequestAuditRule[] = (Array.isArray(record.rules) ? record.rules : []).map((item) => {
         const rule = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
         return {
             id: typeof rule.id === 'string' ? rule.id : '',
@@ -189,11 +215,15 @@ export function parseRequestAuditConfig(raw: string): { config: RequestAuditConf
             rules,
             model: typeof record.model === 'string' ? record.model : '',
             threshold: finiteOr(record.threshold, 0),
-            scope: record.scope === 'global' || record.scope === 'channels' ? record.scope : 'off',
-            channel_ids: Array.isArray(record.channel_ids) ? record.channel_ids.filter((id): id is number => typeof id === 'number' && id > 0) : [],
+            scope: normalizeScope(record.scope),
+            channel_ids: auditIds(record.channel_ids),
+            plan_ids: auditIds(record.plan_ids),
+            plan_channels: auditPlanChannels(record.plan_channels),
+            exclude_plan_ids: auditIds(record.exclude_plan_ids),
+            exclude_channel_ids: auditIds(record.exclude_channel_ids),
+            exclude_plan_channels: auditPlanChannels(record.exclude_plan_channels),
             openai,
-            // 保留策略只做「原样带回」：正整数才留，0/负/小数/非数字一律当成缺省
-            // （不写回，也不编一个值），和后端「0/缺省 = 默认天数」的口径一致。
+            // 保留策略只做「原样带回」：正整数才留，0/负/小数/非数字当缺省（不编值、不写回）。
             text_retention_days: positiveIntegerOrUndefined(record.text_retention_days),
             row_retention_days: positiveIntegerOrUndefined(record.row_retention_days),
         },
@@ -211,8 +241,7 @@ export function effectiveRetentionDays(config: Pick<RequestAuditConfig, 'text_re
 
 /** 存回设置里：只写约定的键，顺序固定，方便人肉看 diff。 */
 export function serializeRequestAuditConfig(config: RequestAuditConfig): string {
-    // 保留策略只在「有正整数」时才写：页面上没有这两个输入框，原样带回即可；
-    // 不写 undefined/0，否则后端 JSON 会多出显式 0（虽然后端按缺省读，但没必要）。
+    // 保留策略只在「有正整数」时才写：页面没有这两个输入框，原样带回即可（不写 undefined/0）。
     const textRetentionDays = positiveIntegerOrUndefined(config.text_retention_days);
     const rowRetentionDays = positiveIntegerOrUndefined(config.row_retention_days);
     return JSON.stringify({
@@ -223,7 +252,12 @@ export function serializeRequestAuditConfig(config: RequestAuditConfig): string 
         ...(rowRetentionDays !== undefined ? { row_retention_days: rowRetentionDays } : {}),
         threshold: config.threshold,
         scope: config.scope,
-        channel_ids: config.channel_ids,
+        channel_ids: auditIds(config.channel_ids),
+        plan_ids: auditIds(config.plan_ids),
+        plan_channels: auditPlanChannels(config.plan_channels),
+        exclude_plan_ids: auditIds(config.exclude_plan_ids),
+        exclude_channel_ids: auditIds(config.exclude_channel_ids),
+        exclude_plan_channels: auditPlanChannels(config.exclude_plan_channels),
         ...(config.openai ? {
             openai: {
                 channel_id: config.openai.channel_id,
@@ -263,11 +297,8 @@ export function requestAuditRuleProblem(rule: RequestAuditRule, others: RequestA
 }
 
 /**
- * 一条规则是否带「能用的本地字面词条」：启用 + 至少一条去掉首尾空白后非空。
- *
- * 只空白（`['   ']`）不算：后端 ParseConfig 会逐条 TrimSpace 并丢掉空串，全空就变成
- * 「没有字面词条」——前端若把 `length > 0` 当成可用，就会出现「保存成功但一种审查方法
- * 都没跑」的假启用。
+ * 一条规则是否带「能用的本地字面词条」：启用 + 至少一条去空白后非空。只空白不算——
+ * 后端 ParseConfig 会 TrimSpace 后丢掉空串，前端把 `length > 0` 当可用就是「假启用」。
  */
 export function ruleHasUsableLiterals(rule: RequestAuditRule): boolean {
     return rule.enabled && (rule.literals ?? []).some((literal) => literal.trim() !== '');
@@ -291,14 +322,32 @@ export function requestAuditMethods(config: RequestAuditConfig): RequestAuditMet
     };
 }
 
+/** 与 requestAuditMethods 的差别只在决策：渠道/模型齐了但没有「启用 + 说明非空」的规则时不会发 /v1/decisions，不算可运行。 */
+export function requestAuditRunnable(config: RequestAuditConfig): RequestAuditMethodReadiness {
+    const methods = requestAuditMethods(config);
+    const hasInstructionRule = (config.rules ?? []).some((rule) => rule.enabled && rule.instructions.trim() !== '');
+    return { ...methods, decisions: methods.decisions && hasInstructionRule };
+}
+
+/** 真正生效（只看已保存的配置）：启用 + 范围非 off + （指定目标）包含非空 + 至少一种可运行方法。 */
+export function requestAuditEffective(config: RequestAuditConfig): boolean {
+    if (!config.enabled || config.scope === 'off') return false;
+    if (config.scope === 'channels' && !requestAuditScopeIncludes(config)) return false;
+    const runnable = requestAuditRunnable(config);
+    return runnable.decisions || runnable.openai || runnable.local;
+}
+
 /**
- * 前端保存前拦截码（与 lane B 的保存契约同一套语义）：
- *   - decisionsIncomplete：决策模型只填了渠道/只填了模型（半填）；
- *   - openaiIncomplete：OpenAI 块开了但渠道或模型缺一；
- *   - noMethod：总开关要启用，却一种完整的审查方法都没有。
- * 返回 null = 可以交给后端保存校验。
+ * 前端保存前拦截码：decisionsIncomplete（决策模型半填）/ openaiIncomplete（OpenAI 块半填）/
+ * noMethod（启用但一种完整方法都没有）/ scopeOff（启用却把范围关着）/ scopeEmpty（指定渠道但「包含」为空）。
+ * 后两种等于谁都不审，不允许静默保存。返回 null = 可以交给后端保存校验。
  */
-export type RequestAuditSaveIssue = 'decisionsIncomplete' | 'openaiIncomplete' | 'noMethod' | null;
+export type RequestAuditSaveIssue = 'decisionsIncomplete' | 'openaiIncomplete' | 'noMethod' | 'scopeOff' | 'scopeEmpty' | null;
+
+/** 范围=channels 时「包含」是否非空：只认真正能序列化出去的项（方案/渠道去重正整数、pair 双正），排除不算包含。 */
+export function requestAuditScopeIncludes(config: RequestAuditConfig): boolean {
+    return auditIds(config.plan_ids).length > 0 || auditIds(config.channel_ids).length > 0 || auditPlanChannels(config.plan_channels).length > 0;
+}
 
 export function requestAuditSaveIssue(config: RequestAuditConfig): RequestAuditSaveIssue {
     // 总开关关着的时候什么配置都能存（先配后开是正常顺序）。
@@ -309,7 +358,19 @@ export function requestAuditSaveIssue(config: RequestAuditConfig): RequestAuditS
     if (hasChannel !== hasModel) return 'decisionsIncomplete';
     if (config.openai && (config.openai.channel_id <= 0 || (config.openai.model ?? '').trim() === '')) return 'openaiIncomplete';
     const methods = requestAuditMethods(config);
-    return methods.decisions || methods.openai || methods.local ? null : 'noMethod';
+    if (!(methods.decisions || methods.openai || methods.local)) return 'noMethod';
+    // 范围也得说清楚：启用 + 范围关着 / 「包含」是空 = 一笔都不审，不能当成保存成功。
+    if (config.scope === 'off') return 'scopeOff';
+    return config.scope === 'channels' && !requestAuditScopeIncludes(config) ? 'scopeEmpty' : null;
+}
+
+/**
+ * 决策模型选齐了却没有「启用 + 自然语言说明非空」的规则：决策方法不会发 /v1/decisions。
+ * 只提示不拦截（纯本地/OpenAI 配置照旧能存），页面在决策卡与保存时各说一遍。
+ */
+export function requestAuditDecisionNeedsRule(config: RequestAuditConfig): boolean {
+    const ready = config.enabled && config.channel_id > 0 && config.model.trim() !== '';
+    return ready && !(config.rules ?? []).some((rule) => rule.enabled && rule.instructions.trim() !== '');
 }
 
 /** 读 request_audit 设置：整份配置 + 解析错误 + 加载态。 */
@@ -323,29 +384,21 @@ export function useRequestAuditSetting() {
     return { raw, config: parsed.config, error: parsed.error, isLoading };
 }
 
-// 这里不再提供「按 Key 改审查开关 / 阈值」的整行体拼装（原 APIKeyAuditPatch / apiKeyAuditBody）：
-// 这两个字段已在 next-1129b 退役（后端 model.APIKey 不再声明，审查范围改成全局设置三档），
-// 仓库内也没有调用方。留着只会让人再写成一份「回传 request_audit」的 body。
+// 这里不再提供「按 Key 改审查开关 / 阈值」的整行体拼装（原 APIKeyAuditPatch / apiKeyAuditBody）：这两个字段已在
+// next-1129b 退役（后端 model.APIKey 不再声明，审查范围改成全局设置三档），仓库内也没有调用方。
 
-// ── 拦截记录：接口已接线（next-1129 第 5 件补完）──
+// ── 拦截记录 / 审查费用：接口已接线 ──
 //
-//   GET /api/v1/request-audit/records?page=1&page_size=20[&api_key_id=12]
-//   resp : { total: number; items: RequestAuditRecord[] }
-//   权限：管理员（Auth + AdminOnly）。page 从 1 起、page_size 默认 20 / 上限 100，
-//   按 created_at 倒序；item 字段就是 internal/model/request_audit_record.go 的 JSON tag：
-//       id / created_at / api_key_id / channel_id / audit_model / duration_ms / called /
-//       input_tokens / verdict(pass|block|unaudited) / rules_hit(逗号串) / max_score /
-//       cost_state / reason / sample_text(只在拦截时存)。
+//   GET /api/v1/request-audit/records?page=1&page_size=20    resp: { total, items: RequestAuditRecord[] }
+//   GET /api/v1/request-audit/cost?days=7                     resp: { rows: RequestAuditCostDay[] }
+//   GET /api/v1/request-audit/policy-blocks/:id (DELETE)      resp: { policy_block_id, released }
 //
-// 审查费用（统计卡 + 按天表）仍然没有聚合接口，页面保留空态：
-//   GET /api/v1/request-audit/cost?days=7&group_by=day|key
-//       resp : { cards: { calls, input_tokens, output_tokens, cost, blocked, warned },
-//                rows: [{ date? | api_key_id?, calls, input_tokens, output_tokens, cost, blocked, warned }] }
+// 权限都是管理员；records 的 page 从 1 起、page_size 默认 20 / 上限 100，按 created_at 倒序。
+// item 字段就是 internal/model/request_audit_record.go 的 JSON tag（见下面 RequestAuditRecord）。
 
 /**
- * 政策拒绝事件的类型（next-1130 第 2 件）：上游第一次明确拒绝 / 同样的内容又被本地
- * 拦下 / 管理员按代 ID 解除。与 internal/model/request_audit_record.go 的
- * PolicyEvent* 常量逐字对齐。
+ * 政策拒绝事件的类型（next-1130 第 2 件）：上游第一次明确拒绝 / 同样的内容又被本地拦下 / 管理员按代 ID 解除。
+ * 这类行是事件不是审查调用：页面不按 method 空值当决策方法读。
  */
 export type RequestAuditPolicyEvent = 'initial_rejection' | 'replay_blocked' | 'admin_release';
 
@@ -361,7 +414,7 @@ export type RequestAuditRecord = {
     called: boolean;
     input_tokens: number;
     verdict: 'pass' | 'block' | 'unaudited' | 'released';
-    /** 审查方法：local / openai / decisions；旧行为空 = decisions。 */
+    /** 审查方法：local / openai / decisions；旧行为空 = decisions。policy 事件行没有这一层。 */
     method?: string;
     /** OpenAI 命中类别（逗号串）。 */
     categories?: string;
@@ -371,8 +424,7 @@ export type RequestAuditRecord = {
     reason?: string;
     /** 取样原文：只在拦截（block）时落库，其它结论为空。 */
     sample_text?: string;
-    /** 政策拒绝事件（next-1130 第 2 件）：只有 initial_rejection / replay_blocked /
-     *  admin_release 三类记录才有；旧的审查记录没有这组字段。 */
+    /** 政策拒绝事件：只有 initial_rejection / replay_blocked / admin_release 三类行才有。 */
     user_id?: number;
     policy_event?: RequestAuditPolicyEvent;
     /** 拦截代 ID：管理员按它单条解除，重发记录沿用同一代（同 ID、同失效时间）。 */
@@ -388,31 +440,15 @@ export type RequestAuditRecordPage = { total: number; items: RequestAuditRecord[
 /** 一页多少条：与后端默认值一致。 */
 export const REQUEST_AUDIT_RECORD_PAGE_SIZE = 20;
 
-/**
- * 拦截记录列表（管理员）。键里带 page/pageSize，翻页就是换缓存键。
- * 不轮询：这是事后查账用的表，不需要秒级新鲜。
- */
+/** 拦截记录列表（管理员）：键里带 page/pageSize（翻页就是换键），不轮询（事后查账，不需秒级新鲜）。 */
 export function useRequestAuditRecords(page = 1, pageSize = REQUEST_AUDIT_RECORD_PAGE_SIZE) {
     const safePage = page >= 1 ? Math.floor(page) : 1;
     const safePageSize = pageSize >= 1 ? Math.floor(pageSize) : REQUEST_AUDIT_RECORD_PAGE_SIZE;
     return useQuery({
         queryKey: ['request-audit', 'records', safePage, safePageSize],
-        queryFn: () =>
-            apiClient.get<RequestAuditRecordPage>(
-                `/api/v1/request-audit/records?page=${safePage}&page_size=${safePageSize}`,
-            ),
+        queryFn: () => apiClient.get<RequestAuditRecordPage>(`/api/v1/request-audit/records?page=${safePage}&page_size=${safePageSize}`),
     });
 }
-
-/** 审查费用卡（按天 / 按 Key 两个视角共用同一个形状；接口未接线）。 */
-export type RequestAuditCost = {
-    calls: number;
-    input_tokens: number;
-    output_tokens: number;
-    cost: number;
-    blocked: number;
-    warned: number;
-};
 
 /** 解除一条重发拦截的返回（DELETE /api/v1/request-audit/policy-blocks/:id）。 */
 export type RequestAuditPolicyBlockRelease = {
@@ -422,27 +458,22 @@ export type RequestAuditPolicyBlockRelease = {
 };
 
 /**
- * 管理员单条解除一条重发拦截（next-1130 第 2 件）。
- *
- * 按**代 ID**解除：只解掉当前那一代，旧记录里的 ID 点了解不掉同指纹的新一代；
- * 已过期/已解除重复调用按幂等成功处理（released=false）。解除后同样的内容可以再让
- * 上游判一次。成功后刷新拦截记录列表（解除动作本身会落一条 admin_release 记录）。
+ * 管理员单条解除一条重发拦截：按**代 ID**解，只解当前那一代；已过期/已解除的重复调用按幂等成功
+ * （released=false）。解除后同样内容可以再让上游判一次；成功后刷新拦截记录列表。
  */
 export function useReleaseRequestAuditPolicyBlock() {
     const queryClient = useQueryClient();
     return useMutation({
-        mutationFn: (blockID: string) =>
-            apiClient.delete<RequestAuditPolicyBlockRelease>(
-                `/api/v1/request-audit/policy-blocks/${encodeURIComponent(blockID)}`,
-            ),
+        mutationFn: (blockID: string) => apiClient.delete<RequestAuditPolicyBlockRelease>(
+            `/api/v1/request-audit/policy-blocks/${encodeURIComponent(blockID)}`,
+        ),
         onSuccess: () => {
             void queryClient.invalidateQueries({ queryKey: ['request-audit', 'records'] });
         },
     });
 }
 
-// ── 审查费用聚合：GET /api/v1/request-audit/cost?days=N（next-1130-3 接线）──
-// cost 恒 0：OpenAI 精确零费用，decisions 费用估算未实现（占位，不拿空数据冒充零）。
+// ── 审查费用聚合：GET /api/v1/request-audit/cost?days=N（cost 恒 0：OpenAI 精确零费用，decisions 未估算）──
 
 export type RequestAuditCostDay = {
     date: string;

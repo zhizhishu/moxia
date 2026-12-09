@@ -3,7 +3,7 @@ import { Brain, Clock, KeyRound, User, Zap } from 'lucide-react';
 import type { RelayLog } from '@/api/endpoints/log';
 import { cn } from '@/lib/utils';
 import { MonoSafeText } from '@/components/common/SafeText';
-import { formatDuration, formatTime, formatTokensSummary, latencyTextColor, maskSensitive } from './format';
+import { formatDuration, formatFirstToken, formatTime, formatTokensSummary, latencyTextColor, maskSensitive } from './format';
 import type { CardTranslations, LogPresentation } from './presentation';
 
 /**
@@ -67,7 +67,8 @@ export function renderCardSummary(
 ) {
     const { isModelTest, reasoningEffort } = p;
     const requestIp = log.request_ip?.trim() ?? '';
-    const ftutText = Number.isFinite(log.ftut) && log.ftut > 0 ? formatDuration(log.ftut) : '--';
+    // 首字只有「有限正数」才算测到；摘要与详情面板共用同一条规则（formatFirstToken）。
+    const ftutText = formatFirstToken(log.ftut);
     const costText = Number(log.cost) > 0 ? `$${Number(log.cost).toFixed(6)}` : '$0.000000';
     return (
         <div className="flex min-w-0 flex-col gap-2 text-xs tabular-nums text-muted-foreground md:flex-row md:flex-wrap md:items-center md:gap-x-4 md:gap-y-1">

@@ -24,7 +24,9 @@ import (
 // request_audit_hook.go — 发上游前决策模型风控审查的 relay 接线（feat/request-audit）。
 // 设计照 decisions-api-1128.md §4 + gpt-load internal/requestaudit：
 //   - 范围三档（next-1129b 第 6 件）：关闭 / 全局 / 指定渠道，写在 request_audit 设置里
-//     （scope + channel_ids），api key 上不再有开关；旧配置没有 scope 一律按关闭处理；
+//     （scope + channel_ids / plan_ids / plan_channels 与三组 exclude_*；Track 4 把范围补上
+//     方案维度，判定统一走 requestaudit.AuditsTarget(planID, channelID)），api key 上不再
+//     有开关；旧配置没有 scope 一律按关闭处理；
 //   - 判断时机：**实际候选业务渠道确定之后、发包之前**（业务出站、渠道闸门 RPM/TPM 封口与
 //     失败记账都在其后，见 relay.go / images.go / raw_protocol.go / videos.go /
 //     midjourney.go / images_async.go 的调用点）；
@@ -85,7 +87,8 @@ type requestAuditPlan struct {
 	cfg      *requestaudit.Config
 	model    string // 真正要进 decisions 请求体的模型（已补默认值）
 	apiKeyID int    // 来源 Key：落拦截记录用（历史记录仍按来源 Key 展示/筛选）
-
+	// planID 是本请求已解析的访问方案（0=无方案）：范围判定除业务渠道外还要看这一档。
+	planID  int
 	mu      sync.Mutex
 	done    bool
 	outcome requestaudit.Outcome
@@ -138,14 +141,6 @@ func loadRequestAuditPlan(ctx context.Context, apiKeyID int) *requestAuditPlan {
 		return nil
 	}
 	return parseRequestAuditPlan(raw, apiKeyID)
-}
-
-// auditsChannel 报告这个业务渠道要不要审（范围判定，不触发决策调用）。
-func (p *requestAuditPlan) auditsChannel(channelID int) bool {
-	if p == nil || p.cfg == nil {
-		return false
-	}
-	return p.cfg.AuditsChannel(channelID)
 }
 
 // blocksChannel 是发包前的那一次判定：范围外一律 false（零开销、不落记录）；
@@ -348,14 +343,18 @@ func recordAuditRecord(apiKeyID, channelID int, model string, body []byte, outco
 	}
 	methods := outcome.Methods
 	if len(methods) == 0 {
-		// 兼容空明细（理论上新实现总会填；防御一次插入崩溃）：按旧口径落一行 decisions。
+		// 没有方法明细 = 这一笔没有任何审查方法跑过（启用 + 决策渠道/模型已选齐，但规则为空/
+		// 全停、无 OpenAI 块、无本地词条）。审查链此时仍返回 Audited=true（旧的「可放行」契约，
+		// 不动），但那不是一次真实决策调用：绝不能按 !CacheHit && Audited 写成 called=true，
+		// 否则记录与按天调用数会被凭空加一次。零明细一律落「未调用 + 未审 + config_incomplete」
+		// （也不是缓存）；真有 methods 的行按各自 Called 记，真缓存命中照旧。
 		methods = []requestaudit.MethodOutcome{{
 			Method:     requestaudit.MethodDecisions,
-			Audited:    outcome.Audited,
-			Called:     !outcome.CacheHit && outcome.Audited,
+			Audited:    false,
+			Called:     false,
 			Blocked:    outcome.Blocked,
 			Model:      model,
-			Reason:     outcome.Reason,
+			Reason:     requestaudit.ReasonConfigIncomplete,
 			DurationMs: dur.Milliseconds(),
 		}}
 	}

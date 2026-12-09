@@ -24,7 +24,10 @@ func (m *RelayMetrics) Save(ctx context.Context, success bool, err error, attemp
 	// 与上面那笔成功位结算同一个终态位置。一次请求只记一笔（重复调用幂等）；没配 TPM /
 	// 闸关 / 不产生 token 的请求是空操作（见 middleware.RequestLimitRecordTokens）。
 	middleware.RequestLimitRecordTokens(ctx, m.Stats.InputToken+m.Stats.OutputToken)
-	duration := time.Since(m.StartTime)
+	// 计时终点在「上游交互结束」那一刻就收口（m.EndTime，见 attempt() / race.go）：
+	// 这里到 Save 的本地尾巴（collectResponse 的同步会话写库、渠道记账、故障转移决策）
+	// 不是上游请求耗时，不能算进 use_time / wait_time。没打点的路径（图片/异步）退回墙钟。
+	duration := m.elapsed()
 	persistCtx, cancel := metricsPersistContext()
 	defer cancel()
 

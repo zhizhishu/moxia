@@ -3,7 +3,8 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion';
-import { isImageTestEndpoint, modelTestEndpointsForChannel, channelTestUpstreamPath, sanitizeChannelTestError, type ModelTestEndpoint } from '@/lib/channel-test';
+import { isAuditTestEndpoint, isImageTestEndpoint, modelTestEndpointsForChannel, channelTestUpstreamPath, sanitizeChannelTestError, type ModelTestEndpoint } from '@/lib/channel-test';
+import { AUDIT_PREVIEW_CARD_CLASS, renderChannelTestMismatchPanel } from '../channel-test-results';
 import { isCustomOpenAIChat, isSystemOneChannel, modelRefreshDisabled } from './helpers';
 import type { ModelAuditComponents } from './ModelAudit';
 import type { FormContext } from './types';
@@ -20,7 +21,7 @@ export function renderModelsSection({ formData, t, idPrefix, channelId }: FormCo
         handleRemoveAutoModel, handleInputKeyDown } = models;
     const { channelTest, channelTestResult, setChannelTestResult, testEndpoint, setTestEndpoint,
         testImageSize, setTestImageSize, testImageQuality, setTestImageQuality,
-        testModel, handleTestCurrentChannel } = testing;
+        testModel, handleTestCurrentChannel, testMismatches, applyTestMismatch, channelTestResultEndpoint } = testing;
     const modelsCore = (
         <fieldset disabled={channelTest.isPending} className="min-w-0 space-y-2">
             <div className="flex items-center justify-between">
@@ -75,6 +76,7 @@ export function renderModelsSection({ formData, t, idPrefix, channelId }: FormCo
                 </Select>
             </div>
             <p className="text-xs text-muted-foreground">选择这次要访问的上游接口，不会修改渠道配置。</p>
+            {renderChannelTestMismatchPanel(testMismatches, applyTestMismatch, channelTest.isPending)}
             {isImageTestEndpoint(testEndpoint) && (
                 <div className="space-y-2">
                     <p className="text-xs text-amber-700 dark:text-amber-400">会真实生成1张图片并消耗额度；当前只测生成，不测图片编辑。</p>
@@ -311,6 +313,8 @@ export function renderModelsSection({ formData, t, idPrefix, channelId }: FormCo
             </Accordion>
         </fieldset>
     );
+    // preview 在请求成功时已按实际端点脱敏/门禁；这里只显示，不重复脱敏。
+    const testPreview = channelTestResult?.response_preview;
     const testResultBlock = (
         <>
             {channelTestResult && (
@@ -319,9 +323,11 @@ export function renderModelsSection({ formData, t, idPrefix, channelId }: FormCo
                     {channelTestUpstreamPath(channelTestResult.upstream_path) && (
                         <p className="mt-1 break-all font-mono">实际路径：{channelTestUpstreamPath(channelTestResult.upstream_path)}</p>
                     )}
-                    {channelTestResult.success && isImageTestEndpoint(testEndpoint) && channelTestResult.response_preview && (
-                        <p className="mt-1 break-words">{sanitizeChannelTestError(channelTestResult.response_preview)}</p>
-                    )}
+                    {channelTestResult.success && testPreview && (isAuditTestEndpoint(channelTestResultEndpoint ?? undefined) ? (
+                        <div className={AUDIT_PREVIEW_CARD_CLASS}>{testPreview}</div>
+                    ) : (
+                        <p className="mt-1 break-words">{testPreview}</p>
+                    ))}
                     {!channelTestResult.success && (
                         <p className="mt-1 break-words">{sanitizeChannelTestError(channelTestResult.error || t('testNoResult'))}</p>
                     )}

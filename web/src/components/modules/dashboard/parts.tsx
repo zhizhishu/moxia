@@ -105,12 +105,14 @@ export function Delta({ value, className }: { value: number | null; className?: 
     );
 }
 
-/** 卡片底部的小折线。 */
+/** 卡片底部的小折线。缺样本（null）画成断点，绝不按 0 画：0 是真实值，缺数据不是。 */
 export function Sparkline({ values, className }: { values: (number | null)[]; className?: string }) {
-    const data = values.map((v, i) => ({ i, v: v ?? 0 }));
+    const data = values.map((v, i) => ({ i, v: typeof v === 'number' && Number.isFinite(v) ? v : null }));
     if (data.length < 2) return <div className={cn('h-8', className)} />;
+    // 纵轴只按真实存在的点算：把 null 当 0 会把缺样本的时段画成一个真的 0。
+    const nums = data.map((d) => d.v).filter((v): v is number => v !== null);
+    if (nums.length === 0) return <div className={cn('h-8', className)} />;
     // 纵轴留出下方余量，起伏看着跟真实幅度相称，不会被拉满成锯齿。
-    const nums = data.map((d) => d.v);
     const lo = Math.min(...nums);
     const hi = Math.max(...nums);
     const pad = hi > lo ? (hi - lo) * 0.8 : Math.abs(hi) || 1;

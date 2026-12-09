@@ -35,6 +35,8 @@ export type ChannelMultiSelectProps = {
     emptyText: string;
     /** 触发按钮上的「已选 N 个」文案。 */
     summary: (count: number) => string;
+    /** 选择器自身名字（方案 / 渠道 / …）：aria-label 跟对象走，不能一律读成「渠道」。 */
+    ariaLabel: string;
     className?: string;
     disabled?: boolean;
 };
@@ -53,10 +55,12 @@ export function ChannelMultiSelect({
     searchPlaceholder,
     emptyText,
     summary,
+    ariaLabel,
     className,
     disabled,
 }: ChannelMultiSelectProps) {
-    const t = useTranslations('riskAudit.decision');
+    // 命名空间用 riskAudit 根：清空按钮的文案是 riskAudit.channelsClear（与它服务的对象同一层）。
+    const t = useTranslations('riskAudit');
     const [open, setOpen] = useState(false);
     const [query, setQuery] = useState('');
 
@@ -90,9 +94,9 @@ export function ChannelMultiSelect({
                 <button
                     type="button"
                     disabled={disabled}
-                    aria-label={t('channels')}
+                    aria-label={ariaLabel}
                     className={cn(
-                        'flex h-8 min-w-0 items-center justify-between gap-1 rounded-lg border border-input bg-background px-2 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 max-sm:h-11',
+                        'flex h-8 min-w-0 items-center justify-between gap-2 rounded-lg border border-input bg-background px-2 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 max-sm:h-11',
                         value.length === 0 && 'text-muted-foreground',
                         className,
                     )}
@@ -102,7 +106,7 @@ export function ChannelMultiSelect({
                 </button>
             </PopoverTrigger>
             <PopoverContent align="start" className="w-[min(20rem,calc(100vw-2rem))] p-0">
-                <div className="flex items-center gap-1.5 border-b border-border/70 px-2 py-2">
+                <div className="flex items-center gap-2 border-b border-border/70 px-2 py-2">
                     <SearchIcon className="size-3.5 shrink-0 text-muted-foreground" />
                     <input
                         value={query}
@@ -112,14 +116,14 @@ export function ChannelMultiSelect({
                         className="h-7 min-w-0 flex-1 bg-transparent text-xs outline-none placeholder:text-muted-foreground"
                     />
                 </div>
-                <div className="max-h-64 overflow-y-auto overscroll-contain p-1">
+                <div className="max-h-64 overflow-y-auto overscroll-contain p-2">
                     {filtered.length === 0 ? (
                         <p className="px-2 py-6 text-center text-xs text-muted-foreground">{emptyText}</p>
                     ) : (
                         filtered.map((option) => (
                             <div
                                 key={option.value}
-                                className="flex min-h-8 items-center gap-2 rounded-md px-2 py-1 text-xs hover:bg-muted/60 max-sm:min-h-11"
+                                className="flex min-h-8 items-center gap-2 rounded-md px-2 py-2 text-xs hover:bg-muted/60 max-sm:min-h-11"
                             >
                                 <Checkbox
                                     checked={selected.has(option.value)}
@@ -137,7 +141,7 @@ export function ChannelMultiSelect({
                         ))
                     )}
                 </div>
-                <div className="flex items-center justify-between gap-2 border-t border-border/70 px-2 py-1.5 text-[11px] text-muted-foreground">
+                <div className="flex items-center justify-between gap-2 border-t border-border/70 px-2 py-2 text-[11px] text-muted-foreground">
                     <span className="truncate">{summary(value.length)}</span>
                     <button
                         type="button"

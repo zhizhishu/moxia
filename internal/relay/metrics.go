@@ -41,6 +41,16 @@ type RelayMetrics struct {
 	RequestPath      string
 	StartTime        time.Time
 
+	// EndTime 是本次请求「上游交互结束」的时刻，也是 use_time / wait_time 的计时终点。
+	// 打点两处，都在真上游工作结束的那一刻：
+	//   - 普通链：relayAttempt.attempt() 在 forward() 返回后打点（成功/失败同一处）；
+	//   - 竞速：race.go 在赢家的 executeWinnerResponse 返回后打点（同一个结束时刻同时用作
+	//     attempt.Duration）。
+	// 计时必须在那里收口：后面的本地工作（collectResponse 的同步会话写库、渠道记账、
+	// 故障转移决策）不是这次上游请求的耗时。
+	// 零值 = 没打过点（图片/视频/异步等不走 attempt() 的路径），Save 退回墙钟。
+	EndTime time.Time
+
 	// 首 Token 时间
 	FirstTokenTime time.Time
 
@@ -58,6 +68,10 @@ type RelayMetrics struct {
 	// 每次 attempt 开始时清空（resetAttemptDispatch），同一次尝试里换适配器重发
 	// 只认第一次（markAttemptDispatch 幂等）。零值 = 这次尝试没发出过请求。
 	attemptDispatchAt time.Time
+	// attemptEndAt 是这次尝试「上游交互结束」的时刻（forward() 返回处由
+	// markUpstreamEnd 捕获），attempt.Duration 的终点。它和 attemptDispatchAt 成对：
+	// 两者都非零才有可记账的渠道等待时间。每次 attempt 入口与 dispatch 一起清空。
+	attemptEndAt time.Time
 	// attemptDispatchUnobserved 为真时，这次尝试的发包不在本层的观测范围里
 	// （chat→images 桥自己发请求，见 image_generation_bridge.go），此时不重算等待时间，
 	// 保留 span 自己的计时——宁可不收紧，也不能把一次真实上游调用记成 0ms。
@@ -142,6 +156,33 @@ func (m *RelayMetrics) SetFirstTokenTime(t time.Time) {
 	m.FirstTokenTime = t
 }
 
+// markUpstreamEnd 记下这次尝试「上游交互结束」的时刻：既作为本次 attempt.Duration 的
+// 终点（endAttemptSpan 用它，不再在函数调用时重算），也作为请求级 use_time / wait_time
+// 的计时终点（Save 只读到那里）。两个时刻必须是同一个：一次尝试只有一个上游结束点。
+// 每次 attempt 入口会清空 attemptEndAt（见 resetAttemptDispatch），所以本地准备就失败、
+// 根本没发包的尝试拿不到上一次尝试的结束时刻。
+func (m *RelayMetrics) markUpstreamEnd(at time.Time) {
+	if m == nil || at.IsZero() {
+		return
+	}
+	m.attemptEndAt = at
+	m.EndTime = at
+}
+
+// elapsed 返回这次请求的耗时：有 EndTime 就用到上游交互结束为止，没有再退回墙钟
+// （图片/异步等不打点的路径保持原口径）。两个时刻都是同一进程的 time.Now()，
+// 带单调读，相减不会是负数，不需要额外夹逼。
+func (m *RelayMetrics) elapsed() time.Duration {
+	if m == nil {
+		return 0
+	}
+	end := m.EndTime
+	if end.IsZero() {
+		end = time.Now()
+	}
+	return end.Sub(m.StartTime)
+}
+
 // markAttemptDispatch 记下这次尝试真正发包的时刻（第一次为准，重复调用是空操作）。
 // 渠道等待时间从这一刻起算：此前的本地准备不是「在等渠道」。
 func (m *RelayMetrics) markAttemptDispatch(at time.Time) {
@@ -160,12 +201,13 @@ func (m *RelayMetrics) markAttemptDispatchUnobserved() {
 	m.attemptDispatchUnobserved = true
 }
 
-// resetAttemptDispatch 清掉上一次尝试的发包观测，由每次 attempt 入口调用。
+// resetAttemptDispatch 清掉上一次尝试的发包/结束观测，由每次 attempt 入口调用。
 func (m *RelayMetrics) resetAttemptDispatch() {
 	if m == nil {
 		return
 	}
 	m.attemptDispatchAt = time.Time{}
+	m.attemptEndAt = time.Time{}
 	m.attemptDispatchUnobserved = false
 }
 

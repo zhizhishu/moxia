@@ -296,38 +296,64 @@ export function useModelHealth() {
     });
 }
 
+/**
+ * 首字 P90 的展示：后端的 0 是「没有有效样本」哨兵（汇总只累加 >0 的 ftut，从不写入 0ms），
+ * 所以 0 / 缺失 / 非有限 / 负数 一律给 —；正数原样交给 formatTime，保留既有单位与返回形状。
+ */
+export function formatFirstTokenP90(ms: number | null | undefined): ReturnType<typeof formatTime> {
+    if (typeof ms !== 'number' || !Number.isFinite(ms) || ms <= 0) {
+        return { raw: 0, formatted: { value: '—', unit: '' } };
+    }
+    return formatTime(ms);
+}
+
+/**
+ * 吞吐中位数的展示：一位小数直显（formatCount 会把 10453 缩成 "10.5K"，异常值看起来更“正常”）。
+ * 样本数 <= 0 或值缺失/非有限/负数时给 --（不是 0.0）；样本数 > 0 时的 0.0 是真实测量值，照显。
+ */
+export function formatAvgThroughput(value: number | null | undefined, samples: number | null | undefined): string {
+    const count = typeof samples === 'number' && Number.isFinite(samples) ? samples : 0;
+    if (count <= 0) return '--';
+    if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return '--';
+    return value.toFixed(1);
+}
+
+/**
+ * 模型排行行 → 展示行。纯映射（不碰 React），主栈与单测共用同一个入口。
+ * P90 的无样本哨兵与吞吐的样本数分属两个指标，不能互相代替：P90 的 0 不代表吞吐也是 0。
+ */
+export function formatModelRankRow(item: StatsModelRank): StatsModelRankFormatted {
+    const requestSuccess = item.request_success ?? 0;
+    const requestFailed = item.request_failed ?? 0;
+    const inputToken = item.input_token ?? 0;
+    const outputToken = item.output_token ?? 0;
+
+    return {
+        model: item.request_model_name?.trim() || item.model?.trim() || item.name?.trim() || 'unknown',
+        request_count: formatCount(item.request_count ?? requestSuccess + requestFailed),
+        request_success: formatCount(requestSuccess),
+        request_failed: formatCount(requestFailed),
+        input_token: formatCount(inputToken),
+        output_token: formatCount(outputToken),
+        total_token: formatCount(item.total_token ?? inputToken + outputToken),
+        total_cost: formatMoney(item.total_cost),
+        cache_hit_token: formatCount(item.cache_hit_token),
+        cache_input_token: formatCount(item.cache_input_token),
+        cache_write_token: formatCount(item.cache_write_token),
+        cache_hit_rate: formatPercent(item.cache_hit_rate),
+        first_token_p90_ms: formatFirstTokenP90(item.first_token_p90_ms),
+        avg_throughput: formatAvgThroughput(item.avg_throughput, item.avg_throughput_samples),
+        recent_actual_models: item.recent_actual_models ?? [],
+    };
+}
+
 export function useStatsModelRank() {
     return useQuery({
         queryKey: ['stats', 'model-rank'],
         queryFn: async () => {
             return apiClient.get<StatsModelRank[]>('/api/v1/stats/model-rank');
         },
-        select: (data) => data.map((item): StatsModelRankFormatted => {
-            const requestSuccess = item.request_success ?? 0;
-            const requestFailed = item.request_failed ?? 0;
-            const inputToken = item.input_token ?? 0;
-            const outputToken = item.output_token ?? 0;
-
-            return {
-                model: item.request_model_name?.trim() || item.model?.trim() || item.name?.trim() || 'unknown',
-                request_count: formatCount(item.request_count ?? requestSuccess + requestFailed),
-                request_success: formatCount(requestSuccess),
-                request_failed: formatCount(requestFailed),
-                input_token: formatCount(inputToken),
-                output_token: formatCount(outputToken),
-                total_token: formatCount(item.total_token ?? inputToken + outputToken),
-                total_cost: formatMoney(item.total_cost),
-                cache_hit_token: formatCount(item.cache_hit_token),
-                cache_input_token: formatCount(item.cache_input_token),
-                cache_write_token: formatCount(item.cache_write_token),
-                cache_hit_rate: formatPercent(item.cache_hit_rate),
-                first_token_p90_ms: formatTime(item.first_token_p90_ms),
-                // 吞吐中位数：一位小数直显。formatCount 会把 10453 缩成 "10.5K"，
-                // 异常值看起来更"正常"——那是藏异常，不是展示。
-                avg_throughput: item.avg_throughput_samples === 0 ? '--' : (item.avg_throughput ?? 0).toFixed(1),
-                recent_actual_models: item.recent_actual_models ?? [],
-            };
-        }),
+        select: (data) => data.map(formatModelRankRow),
         refetchInterval: 30000,
         refetchOnWindowFocus: 'always',
         refetchOnMount: 'always',

@@ -17,9 +17,9 @@ import (
 // 绝不把两个方案或两个人的 token 串到一起。0 = 不限（一个表项都不建）。
 //
 // 它只属于「用户独立限速」这一层（users.request_limit_tpm）：全站默认与方案覆盖仍然只有
-// 请求数 / 成功数两项，这里不顺手把 TPM 往那两层铺；全站总开关关着时整层都不判（快路径
-// 在 request_limit.go 的 resolveRequestLimit / admitRequestLimit，TPM-only 的层也绕不过去，
-// 因为 requestLimitLayer.unlimited() 认 maxTPM）。
+// 请求数 / 成功数两项，这里不顺手把 TPM 往那两层铺。开关打开的这一层是完整配置：全站总开关
+// 关着、设置读不出来都不影响它（快路径在 request_limit.go 的 resolveRequestLimit；用户层
+// 先于全站默认判定，TPM-only 的层也绕不过去，因为 requestLimitLayer.unlimited() 认 maxTPM）。
 //
 // 记账走「准入时只判、终态时按真实用量记账」：准入（APIKeyAuth 出口）不知道这次要用多少
 // token，只有在响应回来、拿到 usage 之后才知道 —— 所以 request_limit.go 里只有一个挂载点
@@ -54,10 +54,11 @@ const requestLimitKindTokens = "tokens"
 // userRequestLimitLayer 构造「用户独立限速」这一层（原先写在 request_limit.go 的
 // resolveRequestLimit 里，挪到这里与 TPM 的默认口径放在一起看）。
 //
-// 调用方已经判过 owner.RequestLimitEnabled：开着就无视方案与全站默认，只按用户自己这几项。
-// 统计周期没填（0）时分两种情形：**配了 RPM 或 TPM** 的新形态把 0 读成「每分钟」= 1 分钟
-// （界面上也只填这两项）；旧形态（只配成功数 / 什么都没配）保持既有口径，回退全站默认周期
-// （globalWindow），不把旧人的窗口惄惄变严。
+// 调用方已经判过 owner.RequestLimitEnabled：开着就无视方案与全站默认、也不看全站总开关，
+// 只按用户自己这几项。统计周期没填（0）时分两种情形：**配了 RPM 或 TPM** 的新形态把 0
+// 读成「每分钟」= 1 分钟（界面上也只填这两项）；旧形态（只配成功数 / 什么都没配）保持既有
+// 口径，回退全站默认周期（globalWindow，调用方保证 >= RequestLimitMinWindowMinutes），
+// 不把旧人的窗口惄惄变严。
 func userRequestLimitLayer(owner model.User, globalWindow int) requestLimitLayer {
 	windowMinutes := owner.RequestLimitWindowMinutes
 	if windowMinutes < model.RequestLimitMinWindowMinutes {

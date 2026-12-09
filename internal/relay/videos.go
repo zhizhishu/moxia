@@ -120,10 +120,6 @@ func VideosHandlerKind(c *gin.Context, mediaKind string) {
 	apiKeyID := c.GetInt("api_key_id")
 	userID := c.GetInt("user_id")
 
-	// 风控审查（next-1129b）：视频任务是主链之外的独立转发入口，全局/指定渠道范围必须
-	// 同样覆盖。设置读一次当本请求快照；判定在每个候选渠道的发包前（预扣/保险之前）。
-	auditPlan := loadRequestAuditPlan(ctx, apiKeyID)
-
 	bc, err := bodycache.New(c.Request.Body)
 	if err != nil {
 		var tooLarge *bodycache.BodyTooLargeError
@@ -163,6 +159,10 @@ func VideosHandlerKind(c *gin.Context, mediaKind string) {
 		resp.Error(c, status, message)
 		return
 	}
+
+	// 风控审查（next-1129b）：视频任务是主链之外的独立转发入口，全局/指定渠道范围必须
+	// 同样覆盖。候选确定后读一次设置并绑上这次请求的方案（bindPlan，不二次选档）。
+	auditPlan := loadRequestAuditPlan(ctx, apiKeyID).bindPlan(c, routeResult.AccessPlan)
 	group := enrichGroupForSmartRouting(ctx, routeResult.Group, false)
 	iter := balancer.NewIteratorWithSession(group, apiKeyID, requestModel, "", false)
 	if iter.Len() == 0 {

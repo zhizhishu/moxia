@@ -17,8 +17,23 @@ export function formatTime(timestamp: number): string {
     });
 }
 
-export function formatDuration(ms: number): string {
+/**
+ * 耗时（毫秒 → 秒）。只有有限非负数有意义：NaN / undefined / 非有限 / 负数一律给中性
+ * 占位「--」，绝不把 `NaNs` 这种字串送上界面（旧行、缺失字段、脏数据都会碰到）。
+ * 0 是真实值（没发包的尝试 / 没盖首字章的行），照旧显示 0.00s。
+ */
+export function formatDuration(ms: number | null | undefined): string {
+    if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) return '--';
     return `${(ms / 1000).toFixed(2)}s`;
+}
+
+/**
+ * 首字时间：只有有限正数才是「测到的首字」。0 = 纯非流式路径从来没盖过首字章，
+ * 与缺失/脏数据一样给中性占位，不显示 0.00s（那种行确实没有首字可报）。
+ * 逐行卡片的摘要与详情面板共用这一条，避免两处对同一行给出不同结论。
+ */
+export function formatFirstToken(ms: number | null | undefined): string {
+    return typeof ms === 'number' && Number.isFinite(ms) && ms > 0 ? formatDuration(ms) : '--';
 }
 
 export function latencyTextColor(ms: number, goodMax: number, warnMax: number): string {

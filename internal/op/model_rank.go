@@ -144,10 +144,10 @@ func modelRankRequestedModelName(relayLog model.RelayLog) string {
 func modelRankAddLog(acc *modelRankAccumulator, relayLog model.RelayLog) {
 	if strings.TrimSpace(relayLog.Error) == "" {
 		acc.success++
-		if relayLog.Ftut > 0 {
-			acc.ftutMs = append(acc.ftutMs, relayLog.Ftut)
+		// 首字 P90 与吞吐中位数统一过有效性闸门（见 throughput.go）。
+		if ftut, ok := relayLogFirstTokenSample(relayLog); ok {
+			acc.ftutMs = append(acc.ftutMs, ftut)
 		}
-		// 逐请求先过有效性闸门再采样，聚合取中位数（见 throughput.go）。
 		if tps, ok := relayLogTPSSample(relayLog); ok {
 			acc.tpsSamples = append(acc.tpsSamples, tps)
 		}

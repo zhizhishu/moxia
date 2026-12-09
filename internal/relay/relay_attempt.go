@@ -43,8 +43,11 @@ func recordAttemptProxy(span *balancer.AttemptSpan, channel *dbmodel.Channel) {
 //
 // AttemptSpan 从 StartAttempt 起表，那时还在做本地准备（适配器转换、序列化、建 HTTP
 // 客户端、闸门排队）——那段时间没有等上游，不属于渠道 wait_time。span.End 会把它算进
-// attempt.Duration，也就是记到渠道的等待时间里。所以这里改用「发出请求」的那一刻重算，
-// 只覆盖 Duration 这一个账面字段：status/msg/审计/熔断器用的 span.Duration() 一律不变。
+// attempt.Duration，也就是记到渠道的等待时间里。所以这里改用「发出请求」→「上游交互结束」
+// 这一段重算，只覆盖 Duration 这一个账面字段：status/msg/审计/熔断器用的 span.Duration() 一律不变。
+//
+// 结束时刻用 attempt() 在 forward() 返回处捕获的 attemptEndAt，不是调用本函数时的墙钟：
+// 失败分支在 endAttemptSpan 之前还做了失败归因 / 重复拒绝检查（本地落库），那段也不是在等上游。
 //
 // 没发过包（本地准备就失败）的尝试没有渠道等待时间，记 0：从起表到失败的那段是
 // 我们自己没准备好，不是渠道慢。
@@ -72,9 +75,13 @@ func (ra *relayAttempt) endAttemptSpan(span *balancer.AttemptSpan, status dbmode
 	if ra.metrics != nil && ra.metrics.attemptDispatchUnobserved {
 		return
 	}
+	// 用时 = 这次尝试在 forward() 返回处捕获的结束时刻 − 真的发包时刻。两个时刻都
+	// 非零才记账；没发包（本地准备就失败）的尝试记 0，与旧口径一致。
+	// 不在这里取墙钟：endAttemptSpan 之前还夹着失败归因 / 重复拒绝检查等本地工作
+	// （含落库），那几段也不是在等上游。
 	wait := time.Duration(0)
-	if ra.metrics != nil && !ra.metrics.attemptDispatchAt.IsZero() {
-		wait = time.Since(ra.metrics.attemptDispatchAt)
+	if ra.metrics != nil && !ra.metrics.attemptDispatchAt.IsZero() && !ra.metrics.attemptEndAt.IsZero() {
+		wait = ra.metrics.attemptEndAt.Sub(ra.metrics.attemptDispatchAt)
 	}
 	attempts[len(attempts)-1].Duration = int(wait.Milliseconds())
 }
@@ -205,10 +212,26 @@ func (ra *relayAttempt) attempt() attemptResult {
 	// 所以 forward() 里准备/构造失败、发送前取消都是未封口票，交给上面的 Release 精确退还。
 	statusCode, fwdErr := ra.forward(span)
 
-	usedAt := time.Now().Unix()
+	// 上游交互到 forward() 返回就结束了。此后的本地工作（collectResponse 里的同步
+	// 会话写库、日志落盘、渠道记账、故障转移决策）不是这次上游请求的耗时，不能
+	// 算进 use_time / wait_time 和 attempt.Duration：在这里钉死一个结束时刻（见
+	// RelayMetrics.markUpstreamEnd），后面全部用它。
+	endedAt := time.Now()
+	ra.metrics.markUpstreamEnd(endedAt)
+	usedAt := endedAt.Unix()
 
 	if fwdErr == nil {
 		// ====== 成功 ======
+		// 计时先收口，再跑尾巴（Track 1，2026-12）：collectResponse 会同步写会话表，
+		// 那段本地耗时不属于上游请求。所以先把这次尝试的审计 span 结束——
+		// endAttemptSpan 用 forward() 返回处捕获的结束时刻算 Duration
+		// （metrics.attemptEndAt），而不是调用它时的墙钟。
+		// 收口的顺序是硬要求：span.End 之后再用 setter 会被静默丢掉，所以
+		// SetOutputIncompleteReason（以及 endAttemptSpan 内的 SetCacheSummary）
+		// 必须继续排在它前面。
+		// 纯观测: 流式分支若已记下输出不完整, 带到审计 span 上; 状态/消息/返回值一律不变。
+		span.SetOutputIncompleteReason(ra.outputIncompleteReason)
+		ra.endAttemptSpan(span, dbmodel.AttemptSuccess, statusCode, "")
 		ra.collectResponse()
 		// 失败/取消/被跳过的尝试不走这条分支，所以不计入 RPM。无论渠道有没有配
 		// RPMLimit 都记：渠道页要显示「本分钟 N」实时值，口径与 sub2api 的
@@ -220,9 +243,6 @@ func (ra *relayAttempt) attempt() attemptResult {
 		// TPM 第一档：观测到的输出 tokens 进滑动窗口（feat/rpm-tpm）。
 		balancer.RecordChannelTPMOutput(ra.channel.ID, ra.metrics.Stats.OutputToken)
 
-		// 纯观测: 流式分支若已记下输出不完整, 带到审计 span 上; 状态/消息/返回值一律不变。
-		span.SetOutputIncompleteReason(ra.outputIncompleteReason)
-		ra.endAttemptSpan(span, dbmodel.AttemptSuccess, statusCode, "")
 		balancer.RecordRuntimeSuccess(ra.channel.ID, ra.usedKey.ID, runtimeModel, balancer.AttemptRuntimeMetrics{
 			Duration:     span.Duration(),
 			FirstToken:   firstTokenDurationSince(ra.metrics.FirstTokenTime, span.StartedAt()),

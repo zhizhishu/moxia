@@ -37,10 +37,6 @@ func ImagesHandler(endpoint string, c *gin.Context) {
 	apiKeyID := c.GetInt("api_key_id")
 	userID := c.GetInt("user_id")
 
-	// 风控审查（next-1129b）：OpenAI Images 是主链之外的独立转发入口，全局/指定渠道
-	// 范围必须同样覆盖。设置读一次当本请求快照；真正的判定在每个候选渠道的发包前。
-	auditPlan := loadRequestAuditPlan(ctx, apiKeyID)
-
 	// 缓存请求体，支持多次重试重放
 	bc, err := bodycache.New(c.Request.Body)
 	if err != nil {
@@ -123,6 +119,10 @@ func ImagesHandler(endpoint string, c *gin.Context) {
 		resp.Error(c, status, message)
 		return
 	}
+
+	// 风控审查（next-1129b）：OpenAI Images 是主链之外的独立转发入口，全局/指定渠道
+	// 范围必须同样覆盖。候选确定后读一次设置并绑上这次请求的方案（bindPlan，不二次选档）。
+	auditPlan := loadRequestAuditPlan(ctx, apiKeyID).bindPlan(c, routeResult.AccessPlan)
 	group := enrichGroupForSmartRouting(ctx, routeResult.Group, stream)
 	// Image generation is stateless per request, so session stickiness is derived from
 	// explicit client session headers only. Unlike raw_protocol we intentionally do NOT

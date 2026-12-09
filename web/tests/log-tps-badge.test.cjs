@@ -1,7 +1,8 @@
 // Run from web/: node --test tests/log-tps-badge.test.cjs
 //
-// 生成速度徽标的界面契约（2026-11-06）：
-//   1. 文本生成行**恒有**徽标——算得出给数字，算不出给中性的「TPS —」+ 人话原因；
+// 生成速度徽标的界面契约（2026-12 Track 1，对齐 new-api）：
+//   1. 文本生成行**恒有**徽标——主徽标只有一条口径：诚实全程均速（输出 token ÷ 总耗时）；
+//      算不出给中性的「TPS —」+ 人话原因；首字后生成速度只在气泡里当参考（窗口可采信时）。
 //   2. 绝不拿 0 冒充速度，也不把机器码糊到界面上；
 //   3. 原因说明走 Popover（点按/Enter/Space 可达），不依赖只有鼠标能看见的 title；
 //   4. 图/视频/音频/向量/审核/重排端点与连通性测试行整块不出；
@@ -100,7 +101,7 @@ const sampleLog = (overrides = {}) => ({
     ...overrides,
 });
 
-// 1000 token / 总 10s / 首字 2s → 生成 8s → 125 t/s
+// 1000 token / 总 10s → 主徽标（全程均速）= 100；首字 2s 后窗口 8s → 参考值 125。
 const goodTimings = { output_tokens: 1000, use_time: 10000, ftut: 2000 };
 
 // t() 在测试里返回键名本身，所以徽标文字以 'tps' 开头。
@@ -112,30 +113,46 @@ function renderOne(log) {
     return { tree, badges: tpsBadges(tree) };
 }
 
-test('可采信窗口：徽标给出数字（不占位、不省略）', () => {
+test('主徽标 = 全程均速，首字后速度只作气泡里的参考', () => {
     const { tree, badges } = renderOne(sampleLog(goodTimings));
     assert.equal(badges.length, 1, 'exactly one TPS badge');
     const label = text(badges[0]);
-    assert.ok(label.includes('125'), `badge shows the number; got ${label}`);
+    assert.ok(label.includes('100'), `badge shows the overall speed 1000/10s; got ${label}`);
+    assert.equal(label.includes('≈'), false, `主徽标不再带约等前缀; got ${label}`);
     assert.ok(label.includes('tpsUnit'), 'unit comes from the existing locale key');
-    const popover = findElement(tree, (node) => node.type === 'Popover' && text(node).includes('tpsHintGen'));
-    assert.ok(popover, 'an available reading explains the formula');
+    const popover = findElement(tree, (node) => node.type === 'Popover' && text(node).includes('tpsHintOverall'));
+    assert.ok(popover, 'the primary reading explains its formula');
+    const content = text(popover);
+    assert.ok(content.includes('100 tpsUnit'), `气泡里列出主徽标值; got ${content}`);
+    assert.ok(content.includes('125'), `参考值 1000/8s = 125; got ${content}`);
+    assert.ok(content.includes('tpsHintGen'), '参考值自带说明（它不是主徽标）');
+    // 悬停也要能看到同一个参考值（原生 title），不只有点击才看得到。
+    const trigger = findElement(tree, (node) => node.type === 'button' && String(node.props.title ?? '').includes('tps'));
+    assert.ok(trigger, 'popover trigger button exists');
+    assert.ok(String(trigger.props.title).includes('100 tpsUnit'), '悬停文本带主徽标值');
+    assert.ok(String(trigger.props.title).includes('125'), '悬停文本也列出合格的首字后参考值');
+    assert.ok(String(trigger.props.title).includes('tpsHintGen'), '悬停文本说明参考值不是主徽标');
 });
 
-test('不可采信窗口：退全程平均给「≈」+ 精确原因；退不出的仍给中性「TPS —」，绝不填 0', () => {
-    // 73 token 样本过短：精确生成速度算不出，但行本身有效 → 退全程平均 73 ÷ 10s = 7.30（<10 → 2 位小数）。
+test('不可采信窗口：主徽标照旧给全程均速，气泡只给参考缺席的原因；退不出的仍给中性「TPS —」，绝不填 0', () => {
+    // 73 token 样本过短：首字后窗口不采信，但行本身有效 → 主徽标 73 ÷ 10s = 7.30（<10 → 2 位小数）。
     const approx = renderOne(sampleLog({ ...goodTimings, output_tokens: 73 }));
     assert.equal(approx.badges.length, 1, 'the badge is still there — absence is not the answer');
     const approxLabel = text(approx.badges[0]);
-    assert.ok(approxLabel.includes('≈'), `approximate reading carries the ≈ marker; got ${approxLabel}`);
-    assert.ok(approxLabel.includes('7.30'), `approximate overall average 73/10s; got ${approxLabel}`);
+    assert.equal(approxLabel.includes('≈'), false, `主徽标不再带约等前缀; got ${approxLabel}`);
+    assert.ok(approxLabel.includes('7.30'), `overall speed 73/10s; got ${approxLabel}`);
+    // 没有合格窗口时不往悬停里塞参考值。
+    const approxTrigger = findElement(approx.tree, (node) => node.type === 'button' && String(node.props.title ?? '').includes('tps'));
+    assert.equal(String(approxTrigger.props.title).includes('tpsHintGen'), false, '没有合格窗口时悬停不列参考值');
     const approxPopover = findElement(approx.tree, (node) => node.type === 'Popover' && text(node).includes('tpsHintOverall'));
-    assert.ok(approxPopover, 'the approximate reading explains its overall-average basis in the popover');
+    assert.ok(approxPopover, 'the primary reading explains its overall basis in the popover');
     const approxContent = text(approxPopover);
+    assert.ok(approxContent.includes('tpsHintOverall'), '气泡仍有主口径说明');
     assert.ok(approxContent.includes('tpsReasonTooShort'), 'the precise reason is translated to a human label');
     assert.equal(approxContent.includes('output_too_short'), false, 'raw reason code never reaches the user');
+    assert.equal(approxContent.includes('tpsHintGen'), false, '没有可采信的窗口就不列参考值');
 
-    // 全程平均也退不出（use_time=5ms 被兜到 10ms → 50000 > 5000 上限）→ 保留中性「TPS —」。
+    // 分母就是真实 use_time：500 token / 5ms = 100000 tok/s 超上限 → 保留中性「TPS —」。
     const dash = renderOne(sampleLog({ output_tokens: 500, use_time: 5 }));
     assert.equal(dash.badges.length, 1, 'the badge is still there — absence is not the answer');
     const dashLabel = text(dash.badges[0]);
@@ -145,7 +162,7 @@ test('不可采信窗口：退全程平均给「≈」+ 精确原因；退不出
     const dashPopover = findElement(dash.tree, (node) => node.type === 'Popover' && text(node).includes('tpsUnavailableHint'));
     assert.ok(dashPopover, 'the reason is reachable in the popover');
     const dashContent = text(dashPopover);
-    assert.ok(dashContent.includes('tpsReasonNoWindow'), 'reason is translated to a human label');
+    assert.ok(dashContent.includes('tpsReasonImplausible'), 'reason is translated to a human label');
     assert.equal(dashContent.includes('duration_invalid'), false, 'raw reason code never reaches the user');
 });
 
@@ -165,7 +182,7 @@ test('同一条失败行：管理员载荷与用户摘要载荷渲染一致', ()
 
 test('重试后成功（warn）照常给数字：闸门只拒失败，不拒重试', () => {
     const { badges } = renderOne(sampleLog({ ...goodTimings, total_attempts: 3 }));
-    assert.ok(text(badges[0]).includes('125'), 'a retried-but-successful row keeps its reading');
+    assert.ok(text(badges[0]).includes('100'), 'a retried-but-successful row keeps its overall reading');
 });
 
 test('图/视频/音频/向量/审核/重排端点与连通性测试行整块不出 TPS', () => {
@@ -178,37 +195,40 @@ test('图/视频/音频/向量/审核/重排端点与连通性测试行整块不
 });
 
 test('旧行/未知端点沿用旧口径：仍然给徽标 + 原因，而不是少一个指标', () => {
-    // 非流式行（ftut=0）：精确路径拒算但行有效 → 全程平均 500 ÷ 5s = 100（≥100 → 取整）。
+    // 非流式行（ftut=0）：首字后窗口不可用，但主徽标照算 500 ÷ 5s = 100（≥100 → 取整）。
     const { tree, badges } = renderOne(sampleLog({ output_tokens: 500, use_time: 5000, ftut: 0, request_endpoint: '', request_path: '' }));
     assert.equal(badges.length, 1, 'legacy row without an endpoint keeps the badge');
     const label = text(badges[0]);
-    assert.ok(label.includes('≈'), `approximate reading carries the ≈ marker; got ${label}`);
-    assert.ok(label.includes('100'), `legacy row shows the overall average 500/5s; got ${label}`);
+    assert.equal(label.includes('≈'), false, `主徽标不再带约等前缀; got ${label}`);
+    assert.ok(label.includes('100'), `legacy row shows the overall speed 500/5s; got ${label}`);
     const popover = findElement(tree, (node) => node.type === 'Popover' && text(node).includes('tpsHintOverall'));
-    assert.ok(text(popover).includes('tpsReasonNoFirstToken'), 'legacy row explains itself instead of disappearing');
+    assert.ok(text(popover).includes('tpsReasonNoFirstToken'), 'legacy row explains why the reference is missing instead of disappearing');
 
-    // 全程平均也退不出（use_time=5ms 兼到 10ms → 50000 > 5000）→ 仍是中性「TPS —」。
+    // 500 token / 5ms = 100000 tok/s 超上限 → 仍是中性「TPS —」。
     const dash = renderOne(sampleLog({ output_tokens: 500, use_time: 5, request_endpoint: '', request_path: '' }));
     assert.equal(dash.badges.length, 1, 'a row that cannot even fall back keeps the badge');
     assert.ok(text(dash.badges[0]).includes('—'), 'a row that cannot even fall back keeps the neutral dash');
 });
 
-test('缓冲/部分窗口不冒充精确速度：退全程平均给「≈」+ 精确原因，退不出的仍给「—」', () => {
+test('缓冲/部分窗口不冒充精确速度：主徽标仍是全程均速，参考缺席给原因', () => {
     const cases = {
-        buffered: { output_tokens: 5874, use_time: 24133, ftut: 24132, reason: 'tpsReasonWindowShort' },
-        partial: { output_tokens: 500, use_time: 10000, ftut: 9000, reason: 'tpsReasonShareLow' },
-        blowup: { output_tokens: 5000, use_time: 3000, ftut: 1000, reason: 'tpsReasonImplausible' },
-        noTimings: { output_tokens: 500, use_time: 5000, ftut: 0, reason: 'tpsReasonNoFirstToken' },
+        buffered: { output_tokens: 5874, use_time: 24133, ftut: 24132, text: '243', reason: 'tpsReasonWindowShort' },
+        partial: { output_tokens: 500, use_time: 10000, ftut: 9000, text: '50.0', reason: 'tpsReasonShareLow' },
+        blowup: { output_tokens: 5000, use_time: 3000, ftut: 1000, text: '1667', reason: 'tpsReasonImplausible' },
+        noTimings: { output_tokens: 500, use_time: 5000, ftut: 0, text: '100', reason: 'tpsReasonNoFirstToken' },
     };
     for (const [name, timings] of Object.entries(cases)) {
         const { tree, badges } = renderOne(sampleLog(timings));
         assert.equal(badges.length, 1, `${name}: badge present`);
         const label = text(badges[0]);
-        assert.ok(label.includes('≈'), `${name}: approximate reading carries the ≈ marker; got ${label}`);
+        assert.equal(label.includes('≈'), false, `${name}: 主徽标不再带约等前缀; got ${label}`);
+        assert.ok(label.includes(timings.text), `${name}: 主徽标 = 全程均速 ${timings.text}; got ${label}`);
         const popover = findElement(tree, (node) => node.type === 'Popover' && text(node).includes('tpsHintOverall'));
-        assert.ok(text(popover).includes(timings.reason), `${name}: precise reason translated to a human label`);
+        const content = text(popover);
+        assert.ok(content.includes(timings.reason), `${name}: precise reason translated to a human label`);
+        assert.equal(content.includes('tpsHintGen'), false, `${name}: 没有可采信的窗口就不列参考值`);
     }
-    // 全程平均也退不出（use_time=5ms 兼到 10ms → 50000 > 5000）→ 中性「TPS —」，绝不填 0。
+    // 500 token / 5ms = 100000 tok/s 超上限 → 中性「TPS —」，绝不填 0。
     const dash = renderOne(sampleLog({ output_tokens: 500, use_time: 5 }));
     assert.equal(dash.badges.length, 1, 'dash case: badge present');
     assert.equal(/\d/.test(text(dash.badges[0])), false, 'dash case: no fabricated speed');
@@ -253,7 +273,7 @@ test('徽标现在是原生 button：键盘/触摸可展开，且不误开整卡
     assert.ok(String(trigger.props.title).includes('tpsHintOverall'), 'hover text also carries the explanation, never only a number');
     assert.ok(findElement(tree, (node) => node.type === 'PopoverContent'), 'popover content exists for touch/keyboard users');
 
-    // 全程平均也退不出的行（use_time=5ms 兼到 10ms → 50000 > 5000）hover 仍给不可用说明。
+    // 算不出主徽标的行（500 token / 5ms = 100000 tok/s 超上限）hover 仍给不可用说明。
     const dash = renderOne(sampleLog({ output_tokens: 500, use_time: 5 }));
     const dashTrigger = findElement(dash.tree, (node) => node.type === 'button' && String(node.props.title ?? '').includes('tps'));
     assert.ok(dashTrigger, 'a row with no reading at all still gets a trigger button');

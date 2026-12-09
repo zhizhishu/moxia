@@ -208,7 +208,7 @@ test('endpoint option labels are English-only and cover the agreed set', () => {
         // OpenAI 原生决策 / 审查端点与 SystemOne 是两条不同的协议，label 不能混用。
         openai_decisions: 'OpenAI Decisions',
         openai_moderations: 'OpenAI Moderation',
-        systemone: 'SystemOne',
+        systemone: 'Jev (SystemOne)',
     };
     assert.deepEqual(Object.fromEntries(MODEL_TEST_ENDPOINTS.map((endpoint) => [endpoint.value, endpoint.label])), want);
     assert.deepEqual({ ...MODEL_TEST_ENDPOINT_LABELS }, want);
@@ -276,7 +276,7 @@ test('edit form defaults a custom channel to Custom (full URL) and hides it else
     assert.equal(chat.selector().props.value, 'openai_chat');
     assert.ok(!chat.options().includes('Custom (full URL)'));
     // 其它端点照旧可选（英文标签）。
-    for (const label of ['Chat', 'Responses', 'Claude Messages', 'Gemini', 'Embeddings', 'Image Generation', 'OpenAI Decisions', 'OpenAI Moderation', 'SystemOne']) {
+    for (const label of ['Chat', 'Responses', 'Claude Messages', 'Gemini', 'Embeddings', 'Image Generation', 'OpenAI Decisions', 'OpenAI Moderation', 'Jev (SystemOne)']) {
         assert.ok(chat.options().includes(label), `缺少选项 ${label}`);
     }
 });

@@ -1,7 +1,7 @@
 import { ChevronLeft, ChevronRight, Clock, Cpu, DollarSign, KeyRound, Percent, Zap } from 'lucide-react';
 import type { RelayLog } from '@/api/endpoints/log';
 import { MonoSafeText } from '@/components/common/SafeText';
-import { formatCacheRate, formatDuration, formatTime, maskSensitive } from './format';
+import { formatCacheRate, formatDuration, formatFirstToken, formatTime, maskSensitive } from './format';
 import type { CardTranslations, LogPresentation } from './presentation';
 
 export function DetailNavigation({ onNavigate, canNavigatePrev, canNavigateNext, mobile = false }: {
@@ -33,7 +33,7 @@ export function renderDetailFooter(log: RelayLog, p: LogPresentation, sensitiveV
         <>
             <div className="flex items-center gap-2"><Clock className="size-3.5 text-muted-foreground" /><span className="tabular-nums">{formatTime(log.time)}</span></div>
             {p.requestAPIKeyName && <div className="flex min-w-0 items-center gap-2"><KeyRound className="size-3.5 shrink-0 text-muted-foreground" /><MonoSafeText value={maskSensitive(p.requestAPIKeyName, sensitiveVisible)} className="text-muted-foreground" /></div>}
-            <div className="flex items-center gap-2"><Zap className="size-3.5 text-muted-foreground" /><span className="min-w-0 break-words">{t('firstTokenTime')}: {formatDuration(log.ftut)}</span></div>
+            <div className="flex items-center gap-2"><Zap className="size-3.5 text-muted-foreground" /><span className="min-w-0 break-words">{t('firstTokenTime')}: {formatFirstToken(log.ftut)}</span></div>
             <div className="flex items-center gap-2"><Cpu className="size-3.5 text-muted-foreground" /><span className="min-w-0 break-words">{t('totalTime')}: {formatDuration(log.use_time)}</span></div>
             {!p.isModelTest && (
                 <div className="flex items-center gap-2"><Percent className="size-3.5 text-muted-foreground" /><span className="min-w-0 break-words">

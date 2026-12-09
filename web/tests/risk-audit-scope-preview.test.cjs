@@ -1,0 +1,364 @@
+'use strict';
+
+// Run from web/: node --test tests/risk-audit-scope-preview.test.cjs
+//
+// 范围卡 / 记录卡的纯逻辑与静态契约（不跑组件、不发请求）：
+//   - 标签：类型前缀（方案·/渠道·）+ 真实名称 + ID，查不到名字只显示 ID，绝不硬编码档名；
+//   - 人话摘要：必须列出包含项与排除项的**具体名字/ID**，不能只说「排除 n 个」；
+//   - 排除优先：整方案 / 整渠道 / 同名 pair 任一层命中都算「已排除」；
+//   - 方案内渠道候选：同方案成员优先，其余真实渠道跟在后面（不预展开、不造笛卡尔积）；
+//   - 记录卡的「方法 / 调用状态」：policy 行不套方法、未知 method 显示原值不猜 decisions、
+//     只有「!called + pass/block + reason 为空」才判指纹命中；
+//   - 静态证据：药丸整颗是按钮且手机 ≥44（不写紧凑退出属性）、栅格子项 min-w-0、
+//     新增/改动生产文件 ≤500 物理行、无禁 token。
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { load } = require('./load-typescript.cjs');
+
+const scope = load('src/components/modules/risk-audit/scope-draft.ts');
+const recordView = load('src/components/modules/risk-audit/record-view.ts');
+
+const MODULE_DIR = path.join(__dirname, '..', 'src', 'components', 'modules', 'risk-audit');
+const readModule = (file) => fs.readFileSync(path.join(MODULE_DIR, file), 'utf8');
+const readSrc = (rel) => fs.readFileSync(path.join(__dirname, '..', 'src', rel), 'utf8');
+
+const PLANS = [{ id: 3, display_name: 'Pro 方案', member_channel_ids: [34, 12] }, { id: 7, display_name: '' }];
+const CHANNELS = [{ id: 12, name: '上游 A' }, { id: 34, name: '' }, { id: 93, name: '上游 B' }];
+const lookups = { plans: PLANS, channels: CHANNELS };
+
+/** 翻译替身：回 key，带参数时把参数拼回去（摘要就靠这个验真实名称进没进去）。 */
+const t = (key, params) => (params ? `${key} ${Object.values(params).map((value) => String(value)).join(' ')}` : key);
+
+const config = (overrides = {}) => ({
+    enabled: true,
+    channel_id: 68,
+    rules: [],
+    model: 'gpt-x',
+    threshold: 0,
+    scope: 'channels',
+    channel_ids: [],
+    plan_ids: [],
+    plan_channels: [],
+    exclude_plan_ids: [],
+    exclude_channel_ids: [],
+    exclude_plan_channels: [],
+    openai: null,
+    ...overrides,
+});
+
+// ── 标签：类型前缀 + 真实名称/ID ──────────────────────────────────────────────
+
+test('primitive labels show real names with ids and fall back to bare ids', () => {
+    assert.equal(scope.channelLabel(12, CHANNELS), '#12 上游 A');
+    assert.equal(scope.channelLabel(34, CHANNELS), '#34', '名字为空不补占位名');
+    assert.equal(scope.channelLabel(99, CHANNELS), '#99', '查不到的渠道只显示 ID');
+    assert.equal(scope.planLabel(3, PLANS), '#3 Pro 方案');
+    assert.equal(scope.planLabel(7, PLANS), '#7');
+});
+
+test('typed labels keep plan and channel apart even with the same id', () => {
+    assert.equal(scope.refLabel(t, scope.planRef(3), lookups), 'scope.planTitle·#3 Pro 方案');
+    assert.equal(scope.refLabel(t, scope.channelRef(3), lookups), 'scope.channelTitle·#3');
+    assert.equal(scope.refLabel(t, scope.comboRef({ plan_id: 3, channel_id: 12 }), lookups),
+        'scope.planTitle·#3 Pro 方案 → scope.channelTitle·#12 上游 A');
+    assert.equal(scope.refsLabel(t, [scope.planRef(3), scope.channelRef(93)], lookups),
+        'scope.planTitle·#3 Pro 方案, scope.channelTitle·#93 上游 B');
+});
+
+test('labels never hardcode a plan or channel name', () => {
+    const source = readModule('scope-draft.ts');
+    assert.doesNotMatch(source, /Pro 方案|上游 A|默认方案|默认渠道/);
+});
+
+// ── 人话摘要：列出具体包含项 / 排除项 ────────────────────────────────────────
+
+test('preview: off says nothing is audited', () => {
+    assert.equal(scope.scopePreviewText(t, config({ scope: 'off' }), lookups), 'scope.previewOff');
+});
+
+test('preview: global names every excluded plan/channel instead of a count', () => {
+    assert.equal(scope.scopePreviewText(t, config({ scope: 'global' }), lookups), 'scope.previewGlobal scope.noExcludes');
+    assert.equal(
+        scope.scopePreviewText(t, config({ scope: 'global', exclude_plan_ids: [3], exclude_channel_ids: [93] }), lookups),
+        'scope.previewGlobal scope.planTitle·#3 Pro 方案, scope.channelTitle·#93 上游 B',
+    );
+});
+
+test('preview: channels lists includes and the concrete exceptions', () => {
+    assert.equal(scope.scopePreviewText(t, config({ scope: 'channels' }), lookups), 'scope.previewEmpty');
+    assert.equal(
+        scope.scopePreviewText(t, config({
+            scope: 'channels',
+            plan_ids: [3],
+            channel_ids: [93],
+            plan_channels: [{ plan_id: 3, channel_id: 12 }],
+            exclude_channel_ids: [34],
+        }), lookups),
+        'scope.previewChannels scope.planTitle·#3 Pro 方案, scope.channelTitle·#93 上游 B, '
+        + 'scope.planTitle·#3 Pro 方案 → scope.channelTitle·#12 上游 A scope.channelTitle·#34',
+        '包含 3 项要列名字，排除项也要点名',
+    );
+    assert.equal(
+        scope.scopePreviewText(t, config({ scope: 'channels', channel_ids: [12] }), lookups),
+        'scope.previewChannels scope.channelTitle·#12 上游 A scope.noExcludes',
+    );
+});
+
+test('exclude priority notice shows in global and channels modes, never in off', () => {
+    assert.equal(scope.showsExcludePriority(config({ scope: 'off', exclude_channel_ids: [12] })), false);
+    assert.equal(scope.showsExcludePriority(config({ scope: 'global' })), true);
+    assert.equal(scope.showsExcludePriority(config({ scope: 'channels', exclude_plan_ids: [3] })), true);
+});
+
+// ── 排除优先：整方案 / 整渠道 / 同名 pair 都算 ───────────────────────────────
+
+test('refExcluded covers whole-plan, whole-channel and exact pair exclusions', () => {
+    const excludes = (overrides = {}) => ({
+        plan_ids: [], channel_ids: [], plan_channels: [], ...overrides,
+    });
+    // 同名 pair
+    assert.equal(scope.refExcluded(scope.comboRef({ plan_id: 3, channel_id: 12 }), excludes({ plan_channels: [{ plan_id: 3, channel_id: 12 }] })), true);
+    // 整方案排除覆盖该方案下的 channel 组合
+    assert.equal(scope.refExcluded(scope.comboRef({ plan_id: 3, channel_id: 12 }), excludes({ plan_ids: [3] })), true);
+    // 整渠道排除也覆盖它
+    assert.equal(scope.refExcluded(scope.comboRef({ plan_id: 3, channel_id: 12 }), excludes({ channel_ids: [12] })), true);
+    // 不相干的不标
+    assert.equal(scope.refExcluded(scope.comboRef({ plan_id: 3, channel_id: 12 }), excludes({ plan_ids: [7], channel_ids: [93] })), false);
+    assert.equal(scope.refExcluded(scope.planRef(3), excludes({ plan_ids: [3] })), true);
+    assert.equal(scope.refExcluded(scope.planRef(3), excludes({ channel_ids: [3] })), false, '方案项只被整方案排除命中');
+    assert.equal(scope.refExcluded(scope.channelRef(3), excludes({ channel_ids: [3] })), true);
+    assert.equal(scope.refExcluded(scope.channelRef(3), excludes({ plan_ids: [3] })), false, '渠道项只被整渠道排除命中');
+});
+
+// ── 目标集合增删、归一与写回 ─────────────────────────────────────────────────
+
+test('toggle adds then removes the same target and never touches other groups', () => {
+    let targets = { plan_ids: [], channel_ids: [93], plan_channels: [{ plan_id: 3, channel_id: 12 }] };
+    targets = scope.toggleScopeTarget(targets, scope.planRef(7));
+    targets = scope.toggleScopeTarget(targets, scope.planRef(3));
+    assert.deepEqual(targets.plan_ids, [3, 7]);
+    assert.deepEqual(targets.plan_channels, [{ plan_id: 3, channel_id: 12 }], '加方案不影响已有的 pair');
+    targets = scope.toggleScopeTarget(targets, scope.planRef(7));
+    assert.deepEqual(targets.plan_ids, [3]);
+    // 同一 pair 再点一次就移除，别的档的 pair 不动。
+    let combos = { plan_ids: [], channel_ids: [], plan_channels: [{ plan_id: 3, channel_id: 12 }, { plan_id: 7, channel_id: 12 }] };
+    combos = scope.toggleScopeTarget(combos, scope.comboRef({ plan_id: 3, channel_id: 12 }));
+    assert.deepEqual(combos.plan_channels, [{ plan_id: 7, channel_id: 12 }], '编辑一档不擦其他档的 pair');
+});
+
+test('multi-select values normalize into deduped positive ids', () => {
+    assert.deepEqual(scope.parseScopeIDs(['12', '7', '12', '0', '-3', 'x', '7.5']), [7, 12]);
+});
+
+test('addScopeTarget only adds: re-picking the same pair changes nothing', () => {
+    const start = {
+        plan_ids: [],
+        channel_ids: [],
+        plan_channels: [{ plan_id: 3, channel_id: 12 }, { plan_id: 7, channel_id: 12 }],
+    };
+    assert.deepEqual(scope.addScopeTarget(start, scope.comboRef({ plan_id: 3, channel_id: 12 })).plan_channels,
+        start.plan_channels, '同一个 pair 再选一次不删也不重复');
+    assert.deepEqual(scope.addScopeTarget(start, scope.comboRef({ plan_id: 9, channel_id: 12 })).plan_channels, [
+        { plan_id: 3, channel_id: 12 },
+        { plan_id: 7, channel_id: 12 },
+        { plan_id: 9, channel_id: 12 },
+    ], '另一方案用同一渠道是「加一条」，不动已有 pair');
+    // 删除只走药丸（toggle）：同一个 pair 点一次才移除。
+    assert.deepEqual(scope.toggleScopeTarget(start, scope.comboRef({ plan_id: 3, channel_id: 12 })).plan_channels,
+        [{ plan_id: 7, channel_id: 12 }]);
+});
+
+test('scopeFullyExcluded: only when every explicit include is covered by an exclusion', () => {
+    assert.equal(scope.scopeFullyExcluded(config({ scope: 'channels', channel_ids: [12], exclude_channel_ids: [12] })), true);
+    assert.equal(scope.scopeFullyExcluded(config({
+        scope: 'channels',
+        plan_ids: [3],
+        plan_channels: [{ plan_id: 7, channel_id: 12 }],
+        exclude_channel_ids: [12],
+        exclude_plan_ids: [3],
+    })), true, '整方案与整渠道分别盖住每一项');
+    assert.equal(scope.scopeFullyExcluded(config({ scope: 'channels', channel_ids: [12], exclude_channel_ids: [93] })), false);
+    assert.equal(scope.scopeFullyExcluded(config({ scope: 'channels' })), false, '没有显式包含不算「全被排除」');
+    assert.equal(scope.scopeFullyExcluded(config({ scope: 'global', exclude_channel_ids: [12] })), false, 'global 没有包含项');
+});
+
+test('withScopeTargets / withScopeExcludeTargets only touch their own three keys', () => {
+    const base = config({ model: 'gpt-x', text_retention_days: 45, rules: [{ id: 'r1' }] });
+    const included = scope.withScopeTargets(base, { plan_ids: [3], channel_ids: [12], plan_channels: [] });
+    assert.deepEqual(included.plan_ids, [3]);
+    assert.deepEqual(included.exclude_channel_ids, [], '包含改动不能顺手清排除');
+    assert.equal(included.text_retention_days, 45);
+    const excluded = scope.withScopeExcludeTargets(base, { plan_ids: [7], channel_ids: [93], plan_channels: [] });
+    assert.deepEqual(excluded.exclude_plan_ids, [7]);
+    assert.deepEqual(excluded.plan_ids, [], '排除改动不能顺手清包含');
+    assert.deepEqual(excluded.rules, [{ id: 'r1' }]);
+});
+
+// ── 方案内渠道候选顺序（不预展开、不笛卡尔积） ───────────────────────────────
+
+test('orderedComboChannels puts the plan members first, then the rest, no cartesian product', () => {
+    const ordered = scope.orderedComboChannels(CHANNELS, PLANS[0]);
+    assert.deepEqual(ordered.map((channel) => channel.id), [12, 34, 93], '成员优先且按 id，其余跟在后面');
+    // 成员为空（auto_sync / 还没勾）：所有真实渠道都在，按 id 排序。
+    assert.deepEqual(scope.orderedComboChannels(CHANNELS, PLANS[1]).map((channel) => channel.id), [12, 34, 93]);
+    assert.deepEqual(scope.orderedComboChannels(CHANNELS, undefined).map((channel) => channel.id), [12, 34, 93]);
+    assert.equal(scope.orderedComboChannels(CHANNELS, PLANS[0]).length, CHANNELS.length, '只列真实渠道，不产生组合');
+});
+
+// ── 记录卡：方法 / 是否调用了上游 ─────────────────────────────────────────────
+
+const record = (overrides = {}) => ({
+    called: false,
+    verdict: 'pass',
+    method: 'decisions',
+    policy_event: undefined,
+    reason: undefined,
+    ...overrides,
+});
+
+test('record method: policy has none, empty is legacy decisions, unknown stays unknown', () => {
+    assert.equal(recordView.recordMethod(record({ method: 'local' })), 'local');
+    assert.equal(recordView.recordMethod(record({ method: 'openai' })), 'openai');
+    assert.equal(recordView.recordMethod(record({ method: 'decisions' })), 'decisions');
+    assert.equal(recordView.recordMethod(record({ method: '' })), 'decisions', '旧行空 method = decisions');
+    assert.equal(recordView.recordMethod(record({ method: undefined })), 'decisions');
+    assert.equal(recordView.recordMethod(record({ method: 'classifier' })), 'unknown', '未知非空 method 不猜成 decisions');
+    assert.equal(recordView.recordMethod(record({ policy_event: 'initial_rejection', method: undefined })), null);
+    assert.equal(recordView.recordMethod(record({ policy_event: 'admin_release', method: 'decisions' })), null);
+});
+
+test('record call state: called means a real upstream call', () => {
+    assert.equal(recordView.recordCallState(record({ called: true })), 'upstream');
+    assert.equal(recordView.recordCallState(record({ called: true, method: 'openai' })), 'upstream');
+    assert.equal(recordView.recordCallState(record({ called: true, method: 'local' })), 'upstream');
+});
+
+test('record call state: local and openai not-called are never reported as cache', () => {
+    assert.equal(recordView.recordCallState(record({ method: 'local', verdict: 'block' })), 'notCalled');
+    assert.equal(recordView.recordCallState(record({ method: 'openai', verdict: 'pass' })), 'notCalled');
+    assert.equal(recordView.recordCallState(record({ method: 'openai', verdict: 'unaudited', reason: 'timeout' })), 'notCalled');
+});
+
+test('record call state: unknown method never turns into a cache hit', () => {
+    assert.equal(recordView.recordCallState(record({ method: 'classifier', verdict: 'pass', reason: undefined })), 'notCalled');
+    assert.equal(recordView.recordCallState(record({ method: 'classifier', verdict: 'block' })), 'notCalled');
+});
+
+test('record call state: policy rows are not audit calls at all', () => {
+    assert.equal(recordView.recordCallState(record({ policy_event: 'initial_rejection', method: undefined, verdict: 'block' })), 'notCalled');
+    assert.equal(recordView.recordCallState(record({ policy_event: 'replay_blocked', method: 'decisions', verdict: 'block' })), 'notCalled');
+});
+
+test('record call state: decisions audited without a call is the fingerprint cache path', () => {
+    assert.equal(recordView.recordCallState(record({ method: 'decisions', verdict: 'pass' })), 'cache');
+    assert.equal(recordView.recordCallState(record({ method: 'decisions', verdict: 'block' })), 'cache');
+    assert.equal(recordView.recordCallState(record({ method: '', verdict: 'pass' })), 'cache', '旧行同样按当前链路读');
+});
+
+test('record call state: any reason / unaudited / released means not called, never cache', () => {
+    for (const reason of ['partially uncovered: categories', 'uncovered input: multipart', 'no caller', 'timeout']) {
+        assert.equal(recordView.recordCallState(record({ verdict: 'pass', reason })), 'notCalled', `reason=${reason}`);
+        assert.equal(recordView.recordCallState(record({ verdict: 'block', reason })), 'notCalled', `block reason=${reason}`);
+    }
+    assert.equal(recordView.recordCallState(record({ verdict: 'unaudited', reason: 'config_incomplete' })), 'notCalled');
+    assert.equal(recordView.recordCallState(record({ verdict: 'pass', reason: 'config_incomplete' })), 'notCalled');
+    assert.equal(recordView.recordCallState(record({ verdict: 'released' })), 'notCalled');
+});
+
+test('record: config_incomplete is recognised inside joined reasons (no executable rule)', () => {
+    assert.equal(recordView.recordConfigIncomplete({ reason: 'config_incomplete' }), true);
+    assert.equal(recordView.recordConfigIncomplete({ reason: 'decisions: config_incomplete' }), true, '后端把方法名前缀拼进 reason');
+    assert.equal(recordView.recordConfigIncomplete({ reason: 'openai: timeout; decisions: config_incomplete' }), true);
+    assert.equal(recordView.recordConfigIncomplete({ reason: 'partially uncovered: categories' }), false);
+    assert.equal(recordView.recordConfigIncomplete({}), false);
+    // 这类记录一律「未调用」，也不判缓存（即使 verdict 是 pass）。
+    assert.equal(recordView.recordCallState(record({ verdict: 'pass', reason: 'decisions: config_incomplete' })), 'notCalled');
+});
+
+// ── 静态证据：触控 / 栅格 / 行数 / 禁 token ─────────────────────────────────
+
+const CHANGED_FILES = [
+    path.join('api', 'endpoints', 'request-audit.ts'),
+    path.join('components', 'modules', 'risk-audit', 'index.tsx'),
+    path.join('components', 'modules', 'risk-audit', 'risk-overview.tsx'),
+    path.join('components', 'modules', 'risk-audit', 'risk-scope.tsx'),
+    path.join('components', 'modules', 'risk-audit', 'risk-fields.tsx'),
+    path.join('components', 'modules', 'risk-audit', 'risk-methods.tsx'),
+    path.join('components', 'modules', 'risk-audit', 'risk-records.tsx'),
+    path.join('components', 'modules', 'risk-audit', 'risk-rules.tsx'),
+    path.join('components', 'modules', 'risk-audit', 'rule-dialog.tsx'),
+    path.join('components', 'modules', 'risk-audit', 'risk-cost.tsx'),
+    path.join('components', 'modules', 'risk-audit', 'use-risk-audit-page.tsx'),
+    path.join('components', 'modules', 'risk-audit', 'channel-multiselect.tsx'),
+    path.join('components', 'modules', 'risk-audit', 'scope-draft.ts'),
+    path.join('components', 'modules', 'risk-audit', 'record-view.ts'),
+    path.join('components', 'modules', 'risk-audit', 'rule-draft.ts'),
+];
+
+test('every changed production file stays within 500 physical lines', () => {
+    for (const rel of CHANGED_FILES) {
+        const lines = readSrc(rel).split('\n').length - 1;
+        assert.ok(lines > 0, `${rel}: 文件要能读到`);
+        assert.ok(lines <= 500, `${rel}: ${lines} 行，超过 500 行上限`);
+    }
+});
+
+test('no non-8pt spacing, ghost utility or bare z-index creeps into the changed files', () => {
+    for (const rel of CHANGED_FILES) {
+        const source = readSrc(rel);
+        assert.doesNotMatch(source, /(?<![\w-])(?:(?:[a-z0-9-]+:)*)(?:p|px|py|pt|pr|pb|pl|m|mx|my|mt|mr|mb|ml|gap|gap-x|gap-y|space-x|space-y)-(?:2\.5|3\.5)(?![\w.-])/,
+            `${rel}: 非 8pt 间距`);
+        assert.doesNotMatch(source, /(?<![\w-])(?:custom-shadow|border-card-border)(?![\w-])/, `${rel}: 幽灵类`);
+        assert.doesNotMatch(source, /(?<![\w-])(?:[a-z0-9-]+:)*z-\[\d+\]/, `${rel}: 裸 z-index`);
+    }
+});
+
+test('390px: the whole scope pill is a 44px-only button (no compact opt-out), long text truncates with title', () => {
+    const scopeCard = readModule('risk-scope.tsx');
+    // 药丸整颗是按钮：手机走全局 44px 底线，不写紧凑退出属性。
+    assert.match(scopeCard, /<button\s+type="button"\s+aria-label=\{removeLabel\}/);
+    assert.match(scopeCard, /max-sm:min-h-11/, '手机上至少 44px 高');
+    assert.doesNotMatch(scopeCard, /data-compact/, '不靠退出 44px 底线换空间');
+    assert.match(scopeCard, /className="min-w-0 truncate" title=\{label\}/);
+    // 符号 +/− 明确来自 tone，而不是靠颜色猜。
+    assert.match(scopeCard, /tone === 'included' \? '\+' : '−'/);
+    // 多选控件自己的名字跟对象走（选方案不能读成「渠道」）。
+    assert.match(scopeCard, /ariaLabel=\{t\('scope\.planTitle'\)\}/);
+    assert.match(scopeCard, /ariaLabel=\{t\('scope\.channelTitle'\)\}/);
+    // 标题是「生效范围」；排除区用中性的「选择渠道」（不复用「选择要审查的渠道」）。
+    assert.match(scopeCard, /<Card title=\{t\('scope\.title'\)\}>/);
+    assert.match(scopeCard, /tone === 'included' \? t\('decision\.scopePickChannels'\) : t\('decision\.pickChannel'\)/);
+    // 方案内渠道只能用选择器「添加」（幂等），删除只走药丸：候选里先过滤已选。
+    assert.match(scopeCard, /onChange\(addScopeTarget\(targets/);
+    assert.match(scopeCard, /const taken = new Set\(targets\.plan_channels/);
+    // 三段范围标签允许折行、手机上仍 44px。
+    assert.match(scopeCard, /itemClassName="min-w-0 flex-1 whitespace-normal text-center leading-5"/);
+    // 卡片外层封口 + 预览能折行。
+    assert.match(scopeCard, /className="min-w-0 max-w-full overflow-x-clip"/);
+    assert.match(scopeCard, /break-words text-xs leading-5 text-foreground/);
+    // 主布局间距用 16/24px，不写 12px 的主节奏。
+    assert.doesNotMatch(scopeCard, /(?:^|["\s])(?:px-3|py-3|mt-3)(?=[\s"])/m, '主布局间距走 8/16/24/32');
+});
+
+test('engine cards: both bodies start with the same description paragraph on the same track', () => {
+    const methods = readModule('risk-methods.tsx');
+    const descLines = methods.split('\n').filter((line) => /\{t\('(?:decision|openai)\.desc'\)\}/.test(line));
+    assert.equal(descLines.length, 2, '两张卡各有一段描述（不靠 Card 头部 truncate）');
+    for (const line of descLines) {
+        assert.match(line, /break-words text-xs leading-5 text-muted-foreground/, '两段描述同一套排版');
+        assert.doesNotMatch(line, /px-4|sm:px-5/, '描述在 CardBody 内，不再单独塞横向内边距');
+    }
+    // 两张卡动作行仍是同一个容器类（各一处）。
+    const rows = methods.match(/className="flex min-w-0 max-w-full flex-wrap items-center gap-2"/g) || [];
+    assert.equal(rows.length, 2);
+});
+
+test('records card keeps the 7-column table inside its own horizontal scroller', () => {
+    const records = readModule('risk-records.tsx');
+    assert.match(records, /<div className="relative w-full min-w-0 max-w-full overflow-x-auto">/);
+    assert.match(records, /<table className="w-full min-w-\[\d+rem\] text-sm">/);
+    assert.match(records, /colSpan=\{7\}/);
+    assert.match(records, /t\('records\.colMethod'\)/);
+});

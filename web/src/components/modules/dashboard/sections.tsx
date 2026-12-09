@@ -13,7 +13,8 @@ import { fromLog, shareSlices, totalTokens, type TrendMetric, type TrendPoint } 
 export type ShareDimension = 'model' | 'channel' | 'plan';
 
 function formatMetric(metric: TrendMetric, value: number | null | undefined): string {
-    if (value === null || value === undefined) return '—';
+    // 无样本（null / undefined / 非有限）给「—」：0 与“没测到”必须分得开。
+    if (value === null || value === undefined || !Number.isFinite(value)) return '—';
     if (metric === 'cost') return formatMoneyText(value);
     if (metric === 'success') return `${value.toFixed(1)}%`;
     return formatCountText(value);

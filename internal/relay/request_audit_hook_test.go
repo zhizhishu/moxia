@@ -3,9 +3,12 @@ package relay
 import (
 	"context"
 	"errors"
+	"net/http"
 	"testing"
 
+	"github.com/zhizhishu/moxia/internal/op"
 	"github.com/zhizhishu/moxia/internal/relay/requestaudit"
+	"github.com/zhizhishu/moxia/internal/transformer/inbound"
 )
 
 // hook 拼装层的判官逻辑：caller 注入 mock，绝不发真实请求（工单红线）。
@@ -155,5 +158,37 @@ func TestChainAllOffZeroCalls(t *testing.T) {
 	}
 	if openaiCalls != 0 || decisionsCalls != 0 {
 		t.Fatalf("calls = (%d,%d), want (0,0)", openaiCalls, decisionsCalls)
+	}
+}
+
+// A3/B2 回归（生产路径）：启用 + 决策渠道/模型已选齐，但规则为空/全停用、无 OpenAI、
+// 无本地字面——审查链一条方法都没跑。这条空白明细绝不能被写成一次真实决策调用：
+// 记录必须是 decisions/unaudited/called=false + config_incomplete（不是缓存、不是 pass），
+// 决策上游 0 次调用，7 天聚合计入 config_incomplete 而不是 decisions_calls。
+func TestZeroMethodConfigRecordsConfigIncompleteWithoutFakeDecisionCall(t *testing.T) {
+	f := newAuditRelayFixture(t, auditRelayModerationReply(auditRelayPass), 0.1)
+	f.addBusiness(t, http.StatusOK)
+	// 零方法：不开 OpenAI、没有任何规则（决策渠道/模型保留，所以配置本身「选齐」）。
+	f.config.OpenAI = nil
+	f.config.Rules = nil
+
+	f.run(t, "/v1/chat/completions", inbound.InboundTypeOpenAIChat, auditRelayChatBody(`"fixture zero method"`), http.StatusOK)
+	// 0 次 OpenAI、0 次决策、1 次业务：没有任何审查调用被凭空造出来。
+	f.assertCalls(t, [3]int32{0, 0, 1})
+	assertAuditRelayRecords(t, auditRelayRecord{requestaudit.MethodDecisions, "unaudited", false})
+
+	rows, total, err := op.RequestAuditRecordList(t.Context(), op.RequestAuditRecordListFilter{})
+	if err != nil || total != 1 || len(rows) != 1 {
+		t.Fatalf("audit records: %d rows (%v), want 1", total, err)
+	}
+	if rows[0].Reason != requestaudit.ReasonConfigIncomplete || rows[0].Method != requestaudit.MethodDecisions {
+		t.Fatalf("row = (method %q, reason %q), want decisions + config_incomplete", rows[0].Method, rows[0].Reason)
+	}
+	days, err := op.RequestAuditCostByDay(t.Context(), 7)
+	if err != nil || len(days) != 1 {
+		t.Fatalf("cost days = %+v (%v), want one day row", days, err)
+	}
+	if day := days[0]; day.ConfigIncomplete != 1 || day.DecisionsCalls != 0 || day.OpenAICalls != 0 || day.Calls != 0 {
+		t.Fatalf("cost row = %+v, want config_incomplete=1 and zero audit calls", day)
 	}
 }

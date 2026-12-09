@@ -6,7 +6,8 @@ import { cleanOneMillionModelName } from '@/lib/model-aliases';
 import {
     DEFAULT_MODEL_TEST_TIMEOUT_SECONDS, defaultModelTestEndpointForChannel,
     isImageTestEndpoint, isNonStreamOnlyTestEndpoint, makeModelTestPrompt,
-    sanitizeChannelTestError, type ModelTestEndpoint,
+    sanitizeChannelTestError, channelTestResponsePreview, findChannelTestEndpointMismatches,
+    type ChannelTestEndpointMismatch, type ModelTestEndpoint,
 } from '@/lib/channel-test';
 import { normalizeBaseUrlForChannelType } from './helpers';
 import type { FormContext } from './types';
@@ -15,6 +16,7 @@ import type { ModelSelection } from './useModelSelection';
 export function useChannelTest({ formData, channelId, t }: FormContext, { inputValue, autoModels, effectiveKey }: ModelSelection) {
     const channelTest = useTestChannelConfig();
     const [channelTestResult, setChannelTestResult] = useState<ModelTestResult | null>(null);
+    const [channelTestResultEndpoint, setChannelTestResultEndpoint] = useState<ModelTestEndpoint | null>(null);
     const [testEndpoint, setTestEndpoint] = useState<ModelTestEndpoint>(() => defaultModelTestEndpointForChannel(formData.type));
     const [testImageSize, setTestImageSize] = useState('default');
     const [testImageQuality, setTestImageQuality] = useState('default');
@@ -23,8 +25,16 @@ export function useChannelTest({ formData, channelId, t }: FormContext, { inputV
         setTestImageSize('default');
         setTestImageQuality('default');
         setChannelTestResult(null);
+        setChannelTestResultEndpoint(null);
     }, [channelId, formData.type]);
     const testModel = inputValue.trim() || autoModels[0] || '';
+    // 单一分类器：当前单测目标与当前接口不匹配时只提示；按钮只改 testEndpoint，不发请求。
+    const testMismatches = findChannelTestEndpointMismatches([testEndpoint], [testModel], formData.type);
+    const applyTestMismatch = (mismatch: ChannelTestEndpointMismatch) => {
+        setTestEndpoint(mismatch.endpoint);
+        setChannelTestResult(null);
+        setChannelTestResultEndpoint(null);
+    };
     const buildChannelTestConfig = () => ({
         id: channelId ?? 0,
         name: formData.name.trim() || 'current channel',
@@ -98,7 +108,21 @@ export function useChannelTest({ formData, channelId, t }: FormContext, { inputV
             {
                 onSuccess: (data) => {
                     const result = data.results[0] ?? null;
-                    setChannelTestResult(result);
+                    // 结果 state 必须存脱敏后的值：preview 只给图片 / 全部审计端点，
+                    // 且先过 sanitizeChannelTestError；error 同样在入 state 前脱敏，
+                    // 绝不让原始主机 / 凭据经 state 再被展示。
+                    const safeResult = result
+                        ? {
+                            ...result,
+                            error: result.error ? sanitizeChannelTestError(result.error) : result.error,
+                            // 只对图片 / 全部审计端点、非空 preview 脱敏一次；chat 预览既不脱敏也不入 state。
+                            response_preview: result.success
+                                ? channelTestResponsePreview(endpoint, result.response_preview)
+                                : undefined,
+                        }
+                        : null;
+                    setChannelTestResult(safeResult);
+                    setChannelTestResultEndpoint(endpoint);
                     if (result?.success) {
                         toast.success(t('testOk'));
                         return;
@@ -113,8 +137,9 @@ export function useChannelTest({ formData, channelId, t }: FormContext, { inputV
                         route_used: false,
                         success: false,
                         duration_ms: 0,
-                        error: error.message,
+                        error: sanitizeChannelTestError(error.message),
                     });
+                    setChannelTestResultEndpoint(endpoint);
                     toast.error(t('testFail'), { description: sanitizeChannelTestError(error.message) });
                 },
             }
@@ -124,6 +149,7 @@ export function useChannelTest({ formData, channelId, t }: FormContext, { inputV
         channelTest, channelTestResult, setChannelTestResult, testEndpoint, setTestEndpoint,
         testImageSize, setTestImageSize, testImageQuality, setTestImageQuality,
         testModel, handleTestCurrentChannel,
+        testMismatches, applyTestMismatch, channelTestResultEndpoint,
     };
 }
 

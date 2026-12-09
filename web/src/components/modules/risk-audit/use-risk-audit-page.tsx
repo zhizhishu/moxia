@@ -3,16 +3,18 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { useAPIKeyList } from '@/api/endpoints/apikey';
+import type { AccessPlan } from '@/api/endpoints/access-plan';
 import { useChannelList } from '@/api/endpoints/channel';
 import { useModelTest } from '@/api/endpoints/model';
 import { useSetSetting } from '@/api/endpoints/setting';
-import { REQUEST_AUDIT_RECORD_PAGE_SIZE, REQUEST_AUDIT_SETTING_KEY, effectiveRetentionDays, requestAuditSaveIssue, ruleHasUsableLiterals, serializeRequestAuditConfig, useReleaseRequestAuditPolicyBlock, useRequestAuditCost, useRequestAuditRecords, useRequestAuditSetting, type RequestAuditConfig, type RequestAuditRecord, type RequestAuditRule,
+import { REQUEST_AUDIT_RECORD_PAGE_SIZE, REQUEST_AUDIT_SETTING_KEY, effectiveRetentionDays, requestAuditDecisionNeedsRule, requestAuditSaveIssue, ruleHasUsableLiterals, serializeRequestAuditConfig, useReleaseRequestAuditPolicyBlock, useRequestAuditCost, useRequestAuditRecords, useRequestAuditSetting, type RequestAuditConfig, type RequestAuditRecord, type RequestAuditRule, type RequestAuditSaveIssue,
 } from '@/api/endpoints/request-audit';
 import { toast } from '@/components/common/Toast';
 import { type SearchableSelectOption } from '@/components/ui/searchable-select';
 import { getSelectedChannelModels } from '@/components/modules/channel/channel-utils';
 import { DEFAULT_MODEL_TEST_TIMEOUT_SECONDS, channelTestUpstreamPath, sanitizeChannelTestError } from '@/lib/channel-test';
 import { pickChannelDraft, shouldPersist } from './channel-draft';
+import { recordConfigIncomplete } from './record-view';
 
 /** 一次连通性测试的结果（展示用，错误文本已脱敏）。 */
 export type MethodConnectivityResult = {
@@ -54,7 +56,17 @@ function connectivityPath(upstreamPath: string | undefined, fallback: string): s
  */
 const useCommitSyncEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect;
 
-export function useRiskAuditPage() {
+/** 保存闸门代码 → 白话文案键（一套映射，页面两处（saveConfig / saveScope）共用）。 */
+const SAVE_ISSUE_KEY: Record<Exclude<RequestAuditSaveIssue, null>, string> = {
+    decisionsIncomplete: 'decision.incompleteRequired',
+    openaiIncomplete: 'openai.incompleteRequired',
+    noMethod: 'noMethodRequired',
+    scopeOff: 'scope.needScope',
+    scopeEmpty: 'scope.needInclude',
+};
+
+/** `plans` 由页面顶层一次性查好传进来（useAccessPlanList 在 index.tsx 调）：范围卡的方案选择器要用真实方案名。 */
+export function useRiskAuditPage(plans: AccessPlan[] = []) {
     const t = useTranslations('riskAudit');
     const { raw, config, error, isLoading } = useRequestAuditSetting();
     const setSetting = useSetSetting();
@@ -182,18 +194,20 @@ export function useRiskAuditPage() {
     const saveConfig = (next: RequestAuditConfig, successMessage?: string): boolean => {
         const issue = requestAuditSaveIssue(next);
         if (issue) {
-            toast.error(
-                issue === 'openaiIncomplete'
-                    ? t('openai.incompleteRequired')
-                    : issue === 'noMethod'
-                        ? t('noMethodRequired')
-                        : t('decision.incompleteRequired'),
-            );
+            toast.error(t(SAVE_ISSUE_KEY[issue]));
             // false = 没存：调用方（如规则弹窗）据此不关窗，不能让人以为已保存。
             return false;
         }
+        // 决策方法只在有「启用 + 自然语言说明非空」的规则时才真调 /v1/decisions：只提示不拦（纯本地/OpenAI 照旧能存）。
+        if (requestAuditDecisionNeedsRule(next)) toast.warning(t('decision.rulesRequired'));
         saveConfigRaw(next, successMessage);
         return true;
+    };
+    // 范围改动：能存就存；被闸门拦住时仍把意图留在草稿里并说清原因（总览卡的状态徽标会是「草稿」）。
+    const saveScope = (next: RequestAuditConfig): boolean => {
+        const saved = saveConfig(next);
+        if (!saved) setDraft(next);
+        return saved;
     };
     const upsertRule = (next: RequestAuditRule) => {
         // 换 id 也算改同一条：按打开弹窗时那条的原 id 定位，不能按新 id 找（否则会多出一条）。
@@ -232,7 +246,7 @@ export function useRiskAuditPage() {
         if (partiallyUncovered(record)) return t('records.verdictPartiallyUncovered');
         if (record.verdict === 'pass') return t('records.verdictPass');
         if (record.verdict === 'released') return t('records.verdictReleased');
-        if (record.reason === 'config_incomplete') return t('records.verdictConfigIncomplete');
+        if (recordConfigIncomplete(record)) return t('records.verdictConfigIncomplete');
         return t('records.verdictUnaudited');
     };
     // 政策拒绝三类事件（next-1130 第 2 件）：初次拒绝 / 重发拦截 / 管理员解除。
@@ -418,7 +432,7 @@ export function useRiskAuditPage() {
     // 保留策略提示（页面只展示、不编辑）：缺省/非法值按后端默认 30/180 天。
     const retention = effectiveRetentionDays(draft);
 
-    return { t, raw, config, error, isLoading, setSetting, channelItems, keys, keysLoading, draft, setDraft, syncedRaw, setSyncedRaw, editing, setEditing, recordsPage, setRecordsPage, expandedRecords, setExpandedRecords, recordsQuery, records, recordsTotal, recordsTotalPages, releasePolicyBlock, releasingBlockID, setReleasingBlockID, handleReleasePolicyBlock, toggleRecord, costQuery, costRows, costTotals, channels, openaiChannel, openaiModels, currentChannel, channelModels, saveConfigRaw, pickChannel, mutateOpenAI, pickOpenAIChannel, toggleOpenAI, saveConfig, upsertRule, removeRule, toggleRule, enabledRules, recordKeyLabel, partiallyUncovered, recordVerdictTone, recordVerdictLabel, recordPolicyEventLabel, channelOptions, modelOptions, openaiModelOptions, decisionsIncomplete, otherMethodsActive, retention,
+    return { t, raw, config, error, isLoading, setSetting, channelItems, keys, keysLoading, plans, draft, setDraft, syncedRaw, setSyncedRaw, editing, setEditing, recordsPage, setRecordsPage, expandedRecords, setExpandedRecords, recordsQuery, records, recordsTotal, recordsTotalPages, releasePolicyBlock, releasingBlockID, setReleasingBlockID, handleReleasePolicyBlock, toggleRecord, costQuery, costRows, costTotals, channels, openaiChannel, openaiModels, currentChannel, channelModels, saveConfigRaw, pickChannel, mutateOpenAI, pickOpenAIChannel, toggleOpenAI, saveConfig, saveScope, upsertRule, removeRule, toggleRule, enabledRules, recordKeyLabel, partiallyUncovered, recordVerdictTone, recordVerdictLabel, recordPolicyEventLabel, channelOptions, modelOptions, openaiModelOptions, decisionsIncomplete, otherMethodsActive, retention,
         // Track 12 一次性连通性测试：两条方法各自的 pending / 结果 / 按钮文案。
         connectivity: {
             decision: {

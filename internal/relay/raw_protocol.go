@@ -49,11 +49,6 @@ func RawProtocolHandler(options RawProtocolOptions, c *gin.Context) {
 	apiKeyID := c.GetInt("api_key_id")
 	userID := c.GetInt("user_id")
 
-	// 风控审查（next-1129b）：raw 协议是主链之外的独立转发入口（audio / embeddings /
-	// responses-compact / tts 等都在这里），全局/指定渠道范围必须同样覆盖。设置读一次当
-	// 本请求快照；真正的判定在每个候选渠道的发包前。
-	auditPlan := loadRequestAuditPlan(ctx, apiKeyID)
-
 	bc, err := bodycache.New(c.Request.Body)
 	if err != nil {
 		var tooLarge *bodycache.BodyTooLargeError
@@ -130,6 +125,10 @@ func RawProtocolHandler(options RawProtocolOptions, c *gin.Context) {
 		resp.Error(c, status, message)
 		return
 	}
+	// 风控审查（next-1129b）：raw 协议是主链之外的独立转发入口（audio / embeddings /
+	// responses-compact / tts 等都在这里），全局/指定渠道范围必须同样覆盖。候选确定后读一次
+	// 设置并绑上这次请求的方案（bindPlan，不二次选档）；真正的判定在每个候选渠道的发包前。
+	auditPlan := loadRequestAuditPlan(ctx, apiKeyID).bindPlan(c, routeResult.AccessPlan)
 	group := enrichGroupForSmartRouting(ctx, routeResult.Group, stream)
 	clientSession := deriveClientSessionInfo(c.Request.Header, nil)
 	if clientSession.Key == "" && jsonPayload != nil {

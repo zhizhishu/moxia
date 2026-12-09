@@ -151,8 +151,11 @@ func NewChannelDecisionsCaller(resolve ChannelResolver) DecisionsCaller {
 		if err := resolve(ctx, sc.ChannelID, estTokens, call); err != nil {
 			return nil, dispatched, err
 		}
-		if out == nil {
-			return nil, dispatched, fmt.Errorf("decisions call produced no verdicts")
+		// HTTP 200 但没有可用答案（answers 为空，或每条都认不出题被跳过）不是
+		//「零风险」：必须报错并保留 dispatched，调用方才会记 unaudited + Reason，
+		// 也绝不会把空答案缓存成一次审计通过。
+		if len(out) == 0 {
+			return nil, dispatched, fmt.Errorf("decisions call produced no answers")
 		}
 		return out, dispatched, nil
 	}

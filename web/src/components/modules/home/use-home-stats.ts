@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { apiClient } from '@/api/client';
 import { useAuthStore, type UserCheckInStatus } from '@/api/endpoints/user';
 import {
+    formatModelRankRow,
     formatStatsMetrics,
     type ModelHealthResponse,
     type StatsDaily,
@@ -11,10 +12,8 @@ import {
     type StatsHourly,
     type StatsHourlyFormatted,
     type StatsModelRank,
-    type StatsModelRankFormatted,
     type StatsTotal,
 } from '@/api/endpoints/stats';
-import { formatCount, formatMoney, formatPercent, formatTime } from '@/lib/utils';
 
 /**
  * Home keeps its own stats hooks because the shared `@/api/endpoints/stats` hooks use global
@@ -89,31 +88,7 @@ export function useHomeStatsModelRank() {
     return useQuery({
         queryKey: homeStatsQueryKey('model-rank', viewer),
         queryFn: () => apiClient.get<StatsModelRank[]>('/api/v1/stats/model-rank'),
-        select: (data) => data.map((item): StatsModelRankFormatted => {
-            const requestSuccess = item.request_success ?? 0;
-            const requestFailed = item.request_failed ?? 0;
-            const inputToken = item.input_token ?? 0;
-            const outputToken = item.output_token ?? 0;
-
-            return {
-                model: item.request_model_name?.trim() || item.model?.trim() || item.name?.trim() || 'unknown',
-                request_count: formatCount(item.request_count ?? requestSuccess + requestFailed),
-                request_success: formatCount(requestSuccess),
-                request_failed: formatCount(requestFailed),
-                input_token: formatCount(inputToken),
-                output_token: formatCount(outputToken),
-                total_token: formatCount(item.total_token ?? inputToken + outputToken),
-                total_cost: formatMoney(item.total_cost),
-                cache_hit_token: formatCount(item.cache_hit_token),
-                cache_input_token: formatCount(item.cache_input_token),
-                cache_write_token: formatCount(item.cache_write_token),
-                cache_hit_rate: formatPercent(item.cache_hit_rate),
-                first_token_p90_ms: formatTime(item.first_token_p90_ms),
-                // 吞吐中位数：一位小数直显。无有效样本时显示 --，与共享 hook 完全一致。
-                avg_throughput: item.avg_throughput_samples === 0 ? '--' : (item.avg_throughput ?? 0).toFixed(1),
-                recent_actual_models: item.recent_actual_models ?? [],
-            };
-        }),
+        select: (data) => data.map(formatModelRankRow),
         refetchInterval: 30000,
         refetchOnWindowFocus: 'always',
         refetchOnMount: 'always',

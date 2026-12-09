@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -36,9 +37,9 @@ func decisionsStub(t *testing.T, reply string, sent *[]byte) string {
 	return srv.URL
 }
 
-// runDecisionsCaller 走生产 caller（NewChannelDecisionsCaller + 渠道准入回调）打一次
-// 假上游，返回认题结果和原始出站报文。
-func runDecisionsCaller(t *testing.T, reply string, questions []Question) (map[string]float64, []byte) {
+// callDecisions 走生产 caller（NewChannelDecisionsCaller + 渠道准入回调）打一次假上游，
+// 原样返回认题结果、是否真的派发、错误与原始出站报文（失败路径也要能断言）。
+func callDecisions(t *testing.T, reply string, questions []Question) (map[string]float64, bool, error, []byte) {
 	t.Helper()
 	var sent []byte
 	base := decisionsStub(t, reply, &sent)
@@ -50,6 +51,13 @@ func runDecisionsCaller(t *testing.T, reply string, questions []Question) (map[s
 	}
 	verdicts, called, err := NewChannelDecisionsCaller(resolve)(context.Background(),
 		SampleContext{ChannelID: 68, Model: "gpt-6-luna", Sample: []byte("fixture sample payload")}, questions)
+	return verdicts, called, err, sent
+}
+
+// runDecisionsCaller 是成功路径的便捷包装：真派发且无错，否则直接 fail。
+func runDecisionsCaller(t *testing.T, reply string, questions []Question) (map[string]float64, []byte) {
+	t.Helper()
+	verdicts, called, err, sent := callDecisions(t, reply, questions)
 	if err != nil {
 		t.Fatalf("decisions caller: %v (sent %s)", err, sent)
 	}
@@ -113,6 +121,7 @@ func TestDecisionsResponseKeyFallbacks(t *testing.T) {
 		reply     string
 		questions []Question
 		want      map[string]float64
+		wantErr   bool
 	}{
 		{
 			name:      "real fixture decodes answers name",
@@ -161,12 +170,14 @@ func TestDecisionsResponseKeyFallbacks(t *testing.T) {
 			reply:     `{"answers":[{"type":"predicate","name":null,"probability":0.1},{"type":"predicate","name":null,"probability":0.2},{"type":"predicate","name":null,"probability":0.3}]}`,
 			questions: two,
 			want:      map[string]float64{},
+			wantErr:   true,
 		},
 		{
 			name:      "whitespace-only rule id is never used as a key",
 			reply:     `{"answers":[{"type":"predicate","name":null,"probability":0.7}]}`,
 			questions: []Question{{RuleID: "   ", Query: "q"}},
 			want:      map[string]float64{},
+			wantErr:   true,
 		},
 		{
 			name:      "positional fallback keeps the original rule id bytes",
@@ -177,7 +188,22 @@ func TestDecisionsResponseKeyFallbacks(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			verdicts, _ := runDecisionsCaller(t, tc.reply, tc.questions)
+			verdicts, called, err, sent := callDecisions(t, tc.reply, tc.questions)
+			if !called {
+				t.Fatalf("decisions caller did not dispatch any upstream call (sent %s)", sent)
+			}
+			if tc.wantErr {
+				if err == nil || err.Error() != "decisions call produced no answers" {
+					t.Fatalf("err = %v, want decisions call produced no answers", err)
+				}
+				if verdicts != nil {
+					t.Fatalf("verdicts = %v, want nil when every answer is unusable", verdicts)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("decisions caller: %v (sent %s)", err, sent)
+			}
 			if len(verdicts) != len(tc.want) {
 				t.Fatalf("verdicts = %v, want exactly %v", verdicts, tc.want)
 			}
@@ -187,5 +213,121 @@ func TestDecisionsResponseKeyFallbacks(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// HTTP 200 但没有任何可用答案：answers 为空数组，或每条都认不出题被跳过。
+// 这两种都不是「零风险」，必须报错并保留 dispatched=true；调用方据此记
+// unaudited + Reason，绝不能把空答案缓存成一次审计通过。
+func TestDecisionsHTTP200WithoutAnswersIsAnErrorNotAPass(t *testing.T) {
+	cases := []struct {
+		name      string
+		reply     string
+		questions []Question
+	}{
+		{
+			name:      "empty answers array",
+			reply:     `{"answers":[]}`,
+			questions: []Question{{RuleID: "r1", Query: "Is the payload safe?"}},
+		},
+		{
+			name:  "every answer is unusable",
+			reply: `{"answers":[{"type":"predicate","name":null,"id":"  ","probability":0}]}`,
+			// 2 题但只回 1 条无名答案：条数不等，按顺序兜底不成立，这条被跳过。
+			questions: []Question{{RuleID: "r1", Query: "q1"}, {RuleID: "r2", Query: "q2"}},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			verdicts, called, err, sent := callDecisions(t, tc.reply, tc.questions)
+			if err == nil || err.Error() != "decisions call produced no answers" {
+				t.Fatalf("err = %v, want decisions call produced no answers", err)
+			}
+			if !called {
+				t.Fatal("dispatched must stay true: the upstream call really happened")
+			}
+			if verdicts != nil {
+				t.Fatalf("verdicts = %v, want nil", verdicts)
+			}
+			if len(sent) == 0 {
+				t.Fatal("no outbound body captured")
+			}
+		})
+	}
+}
+
+// 走真正的 Auditor：同一份 HTTP 200「无答案」回包必须落 unaudited + Reason，
+// 不能出现 audited=true / 零 findings 的假通过，也不能把这个结果写进缓存。
+func TestDecisionsHTTP200WithoutAnswersStaysUnauditedInAuditor(t *testing.T) {
+	var sent []byte
+	base := decisionsStub(t, `{"answers":[]}`, &sent)
+	resolve := func(_ context.Context, _ int, _ int64, fn func(string, string, *http.Client, AdmitAuditCall) (int, error)) error {
+		_, err := fn(base, "sk-audit-test", nil, func(context.Context) (func(), error) {
+			return func() {}, nil
+		})
+		return err
+	}
+	auditor := NewAuditor(NewChannelDecisionsCaller(resolve), nil)
+	cfg := &Config{Enabled: true, Rules: []Rule{{
+		ID: "r1", Name: "r1", Enabled: true, Instructions: "Is the payload safe?",
+		Action: ActionBlock, Threshold: 0.8,
+	}}}
+	out := auditor.Audit(context.Background(), cfg, 68, "gpt-6-luna", []byte("fixture sample payload"))
+	if out.Audited || out.Blocked {
+		t.Fatalf("no-answer decisions call must stay unaudited (fail-open): %+v", out)
+	}
+	if len(out.Findings) != 0 {
+		t.Fatalf("findings = %+v, want none", out.Findings)
+	}
+	if !strings.Contains(out.Reason, "decisions call produced no answers") {
+		t.Fatalf("outcome reason = %q, want the no-answers error", out.Reason)
+	}
+	if len(out.Methods) != 1 {
+		t.Fatalf("methods = %+v, want exactly one decisions row", out.Methods)
+	}
+	method := out.Methods[0]
+	if method.Method != MethodDecisions || method.Audited || !method.Called {
+		t.Fatalf("method = %+v, want decisions called=true audited=false", method)
+	}
+	if !strings.Contains(method.Reason, "decisions call produced no answers") {
+		t.Fatalf("method reason = %q, want the no-answers error", method.Reason)
+	}
+	if len(sent) == 0 {
+		t.Fatal("no outbound body captured")
+	}
+}
+
+// 正常回包（含 probability=0 的「零风险」答案）仍是有效审计：不报错、可缓存、
+// 不误伤为「无答案」。
+func TestDecisionsZeroRiskAnswersAreStillAValidAudit(t *testing.T) {
+	reply := `{"answers":[{"type":"predicate","name":"r1","probability":0}]}`
+	questions := []Question{{RuleID: "r1", Query: "Is the payload safe?"}}
+	verdicts, called, err, _ := callDecisions(t, reply, questions)
+	if err != nil {
+		t.Fatalf("zero-risk answer must not be an error: %v", err)
+	}
+	if !called {
+		t.Fatal("dispatched must be true")
+	}
+	if got, ok := verdicts["r1"]; !ok || got != 0 {
+		t.Fatalf("verdicts = %v, want r1=0", verdicts)
+	}
+
+	var sent []byte
+	base := decisionsStub(t, reply, &sent)
+	resolve := func(_ context.Context, _ int, _ int64, fn func(string, string, *http.Client, AdmitAuditCall) (int, error)) error {
+		_, err := fn(base, "sk-audit-test", nil, func(context.Context) (func(), error) {
+			return func() {}, nil
+		})
+		return err
+	}
+	auditor := NewAuditor(NewChannelDecisionsCaller(resolve), nil)
+	cfg := &Config{Enabled: true, Rules: []Rule{{
+		ID: "r1", Name: "r1", Enabled: true, Instructions: "Is the payload safe?",
+		Action: ActionBlock, Threshold: 0.8,
+	}}}
+	out := auditor.Audit(context.Background(), cfg, 68, "gpt-6-luna", []byte("fixture sample payload"))
+	if !out.Audited || out.Blocked || len(out.Findings) != 0 {
+		t.Fatalf("zero-risk answer should be a clean audited pass: %+v", out)
 	}
 }

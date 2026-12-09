@@ -21,7 +21,7 @@ import { cn } from '@/lib/utils';
 
 const THRESHOLD_PRESETS = [0.7, 0.8, 0.85, 0.9];
 
-const inputCls = 'h-9 w-full rounded-xl border border-input bg-background px-3 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring';
+const inputCls = 'h-9 w-full rounded-xl border border-input bg-background px-4 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring';
 
 function Field({ label, tip, hint, right, children }: {
     label: string;
@@ -33,13 +33,13 @@ function Field({ label, tip, hint, right, children }: {
     return (
         <div className="min-w-0">
             {/* 标签行固定 20px 行盒：带/不带 HelpTip 的字段高度一致，同一行里的输入框基线对齐。 */}
-            <div className="mb-1.5 flex h-5 min-w-0 items-center gap-1 text-xs font-medium leading-5 text-muted-foreground">
+            <div className="mb-2 flex h-5 min-w-0 items-center gap-1 text-xs font-medium leading-5 text-muted-foreground">
                 <span className="min-w-0 truncate" title={label}>{label}</span>
                 {tip ? <HelpTip content={tip} /> : null}
                 {right ? <span className="ml-auto shrink-0 font-normal">{right}</span> : null}
             </div>
             {children}
-            {hint ? <div className="mt-1.5 text-[11px] leading-5 text-muted-foreground">{hint}</div> : null}
+            {hint ? <div className="mt-2 text-[11px] leading-5 text-muted-foreground">{hint}</div> : null}
         </div>
     );
 }
@@ -84,7 +84,7 @@ export function RuleDialog({ mode, rule, others, saving, onSave, onDelete, onClo
                 aria-describedby={undefined}
                 className="top-0 right-0 bottom-0 left-0 m-auto flex h-[calc(100dvh-2rem)] max-h-[calc(100dvh-2rem)] w-[calc(100vw-1rem)] max-w-full translate-none flex-col gap-0 overflow-hidden rounded-3xl border-border bg-card p-0 sm:p-0 sm:h-fit sm:max-h-[calc(100dvh-3rem)] sm:max-w-[720px]"
             >
-                <div className="flex shrink-0 items-start justify-between gap-3 border-b border-border px-4 py-4 sm:px-5">
+                <div className="flex shrink-0 items-start justify-between gap-4 border-b border-border px-4 py-4 sm:px-6">
                     <div className="min-w-0">
                         <DialogTitle className="flex min-w-0 flex-wrap items-center gap-2">
                             <span className="min-w-0 truncate text-lg font-semibold">{value.name.trim() || td('createTitle')}</span>
@@ -108,8 +108,8 @@ export function RuleDialog({ mode, rule, others, saving, onSave, onDelete, onClo
                     </button>
                 </div>
 
-                <div className="min-h-0 flex-auto overflow-y-auto overscroll-contain px-4 py-4 sm:px-5">
-                    <div className="grid grid-cols-4 gap-3 md:grid-cols-8 md:items-start lg:grid-cols-12 [&>*]:col-span-4 [&>*]:min-w-0 [&>*]:md:col-span-4 [&>*]:lg:col-span-6">
+                <div className="min-h-0 flex-auto overflow-y-auto overscroll-contain px-4 py-4 sm:px-6">
+                    <div className="grid grid-cols-4 gap-4 md:grid-cols-8 md:items-start lg:grid-cols-12 [&>*]:col-span-4 [&>*]:min-w-0 [&>*]:md:col-span-4 [&>*]:lg:col-span-6">
                         <Field label={td('name')}>
                             <input
                                 className={inputCls}
@@ -144,7 +144,7 @@ export function RuleDialog({ mode, rule, others, saving, onSave, onDelete, onClo
                                 onChange={(event) => set({ instructions: event.target.value })}
                                 placeholder={td('instructionsPh')}
                                 aria-label={td('instructions')}
-                                className="min-h-32 w-full rounded-xl border border-border bg-background px-3 py-2 text-sm leading-6 text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                className="min-h-32 w-full rounded-xl border border-border bg-background px-4 py-2 text-sm leading-6 text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
                             />
                         </Field>
                     </div>
@@ -163,7 +163,7 @@ export function RuleDialog({ mode, rule, others, saving, onSave, onDelete, onClo
                                 onChange={(event) => setLiteralsText(event.target.value)}
                                 placeholder={td('literalsPh')}
                                 aria-label={td('literals')}
-                                className="min-h-20 w-full rounded-xl border border-border bg-background px-3 py-2 font-mono text-sm leading-6 text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                className="min-h-20 w-full rounded-xl border border-border bg-background px-4 py-2 font-mono text-sm leading-6 text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
                             />
                         </Field>
                     </div>
@@ -195,7 +195,7 @@ export function RuleDialog({ mode, rule, others, saving, onSave, onDelete, onClo
                                 />
                                 <span className="text-xs text-muted-foreground">{td('thresholdUnit')}</span>
                             </div>
-                            <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                            <div className="mt-2 flex flex-wrap items-center gap-2">
                                 {THRESHOLD_PRESETS.map((preset) => (
                                     <button
                                         key={preset}
@@ -203,7 +203,7 @@ export function RuleDialog({ mode, rule, others, saving, onSave, onDelete, onClo
                                         onClick={() => setThresholdText(String(preset))}
                                         aria-pressed={value.threshold === preset}
                                         data-compact="true"
-                                        className={cn(chip, 'h-7 px-2 text-[11px] tabular-nums', value.threshold === preset && chipOn)}
+                                        className={cn(chip, 'h-7 px-2 text-[11px] tabular-nums max-sm:min-h-11', value.threshold === preset && chipOn)}
                                     >
                                         {preset.toFixed(2)}
                                     </button>
@@ -212,7 +212,7 @@ export function RuleDialog({ mode, rule, others, saving, onSave, onDelete, onClo
                                     type="button"
                                     data-compact="true"
                                     onClick={() => setThresholdText(String(DEFAULT_REQUEST_AUDIT_THRESHOLD))}
-                                    className={cn(chip, 'h-7 px-2 text-[11px]', value.threshold === DEFAULT_REQUEST_AUDIT_THRESHOLD && chipOn)}
+                                    className={cn(chip, 'h-7 px-2 text-[11px] max-sm:min-h-11', value.threshold === DEFAULT_REQUEST_AUDIT_THRESHOLD && chipOn)}
                                 >
                                     {td('thresholdDefault')}
                                 </button>
@@ -220,7 +220,7 @@ export function RuleDialog({ mode, rule, others, saving, onSave, onDelete, onClo
                         </Field>
                     </div>
 
-                    <label className="mt-4 flex items-center gap-3 rounded-2xl border border-border/70 bg-muted/20 px-4 py-3">
+                    <label className="mt-4 flex items-center gap-4 rounded-2xl border border-border/70 bg-muted/20 px-4 py-4">
                         <div className="min-w-0 flex-1">
                             <div className="text-sm font-medium">{td('enabled')}</div>
                             <div className="text-xs text-muted-foreground">{td('enabledHint')}</div>
@@ -231,7 +231,7 @@ export function RuleDialog({ mode, rule, others, saving, onSave, onDelete, onClo
                     {problem ? <span role="alert" className="mt-2 inline-block text-xs font-medium text-destructive">{td(`problem.${problemKey}`)}</span> : null}
                 </div>
 
-                <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border bg-card px-4 py-3 sm:px-5">
+                <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border bg-card px-4 py-4 sm:px-6">
                     {mode === 'edit' ? (
                         <button
                             type="button"

@@ -42,14 +42,15 @@ function getHourColor(item: ModelHealthHour) {
 }
 
 function formatLatency(ms: number) {
-    if (!ms || ms <= 0) return '0.00s';
+    // 后端 0 为无有效首字样本哨兵，显示 -- 而不是假 0.00s。
+    if (!Number.isFinite(ms) || ms <= 0) return '--';
     return `${(ms / 1000).toFixed(2)}s`;
 }
 
 function formatThroughput(value: number, samples?: number) {
-    // 无有效样本 = 没有可采信的窗口，显示 -- 而不是 0.0（0.0 看起来像"很慢"）。
-    if (samples !== undefined && samples <= 0) return '--';
-    return `${(value || 0).toFixed(1)} tok/s`;
+    // 无有效样本或非正无效值时显示 --，绝不显示假 0.0 tok/s。
+    if ((samples !== undefined && samples <= 0) || !Number.isFinite(value) || value <= 0) return '--';
+    return `${value.toFixed(1)} tok/s`;
 }
 
 function formatCacheRate(value: number) {

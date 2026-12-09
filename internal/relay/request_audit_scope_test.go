@@ -2,11 +2,14 @@ package relay
 
 import (
 	"context"
+	"net/http"
 	"os"
 	"strings"
 	"testing"
 
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/relay/requestaudit"
+	"github.com/zhizhishu/moxia/internal/requestctx"
 )
 
 func scopeCfg(scope string, ids []int) *requestaudit.Config {
@@ -153,5 +156,191 @@ func TestRealtimeExclusionIsDocumented(t *testing.T) {
 	}
 	if !strings.Contains(string(body), "request_audit_hook.go") {
 		t.Fatal("grok_realtime.go must document why realtime is outside the audit scope hook")
+	}
+}
+
+// ── Track 4：范围多了一维「方案」，gate 必须按 (planID, channelID) 判 ──
+
+// planScopeCfg 是带方案维度范围的请求级配置（渠道 7 恒在包含侧，便于对照）。
+func planScopeCfg(scope string, mutate func(*requestaudit.Config)) *requestaudit.Config {
+	cfg := scopeCfg(scope, []int{7})
+	if mutate != nil {
+		mutate(cfg)
+	}
+	return cfg
+}
+
+// 计划层：planID 只影响「方案维度」的规则，旧渠道维（planID=0）语义一字不改。
+func TestPlanAuditsTargetByPlanAndChannel(t *testing.T) {
+	cfg := planScopeCfg(requestaudit.ScopeChannels, func(c *requestaudit.Config) {
+		c.PlanChannels = []requestaudit.PlanChannelTarget{{PlanID: 11, ChannelID: 8}}
+		c.ExcludeChannelIDs = []int{9}
+	})
+	p := newRequestAuditPlan(cfg, 1)
+	if p == nil {
+		t.Fatal("channels scope with includes must produce a plan")
+	}
+	// 没方案（planID=0）：只有渠道维规则生效。
+	if !p.auditsChannel(7) {
+		t.Fatal("channel_ids must audit channel 7 without any plan")
+	}
+	if p.auditsChannel(8) || p.auditsChannel(9) {
+		t.Fatal("plan+channel pair and exclusions must not fire without a plan")
+	}
+	// 绑定方案 11 后：pair 命中、排除命中。
+	bound := p.bindPlan(nil, &dbmodel.AccessPlan{ID: 11})
+	if bound != p {
+		t.Fatal("bindPlan must return the same snapshot")
+	}
+	if !bound.auditsChannel(8) {
+		t.Fatal("plan 11 channel 8 must be audited by plan_channels")
+	}
+	if bound.auditsChannel(9) {
+		t.Fatal("excluded channel 9 must not be audited under plan 11")
+	}
+	// 另一个方案：pair 不命中（同一渠道在不同方案下区分得开）。
+	other := newRequestAuditPlan(planScopeCfg(requestaudit.ScopeChannels, func(c *requestaudit.Config) {
+		c.ChannelIDs = nil
+		c.PlanChannels = []requestaudit.PlanChannelTarget{{PlanID: 11, ChannelID: 8}}
+	}), 1)
+	other.bindPlan(nil, &dbmodel.AccessPlan{ID: 12})
+	if other.auditsChannel(8) {
+		t.Fatal("SVIP plan 12 must not inherit the VIP plan+channel target")
+	}
+}
+
+// 全局减整方案：global + exclude_plan_ids 在计划层生效（发包前判定仍走同一个 gate）。
+func TestPlanGlobalMinusExcludedPlan(t *testing.T) {
+	cfg := planScopeCfg(requestaudit.ScopeGlobal, func(c *requestaudit.Config) {
+		c.ChannelIDs = nil
+		c.ExcludePlanIDs = []int{12}
+	})
+	p := newRequestAuditPlan(cfg, 1)
+	p.bindPlan(nil, &dbmodel.AccessPlan{ID: 12})
+	if p.auditsChannel(7) {
+		t.Fatal("excluded plan must not be audited under global")
+	}
+	vip := newRequestAuditPlan(cfg, 1)
+	vip.bindPlan(nil, &dbmodel.AccessPlan{ID: 11})
+	if !vip.auditsChannel(7) {
+		t.Fatal("a non-excluded plan must stay audited under global")
+	}
+}
+
+// bindPlan 只读已解析的方案：鉴权出口的那份优先（同 Key 才算），否则用选路结果；
+// 两者都没有就是 0（无方案），绝不自己再解一次档。
+func TestBindPlanReadsResolvedPlanOnly(t *testing.T) {
+	newPlan := func() *requestAuditPlan {
+		return newRequestAuditPlan(planScopeCfg(requestaudit.ScopeChannels, func(c *requestaudit.Config) {
+			c.ChannelIDs = nil
+			c.PlanIDs = []int{11}
+		}), 0)
+	}
+	_, c := newPathTestGin(http.MethodPost, "/v1/chat/completions", "{}") // api_key_id=0
+	c.Set(requestctx.AccessPlanResolutionContextKey, requestctx.AccessPlanResolution{APIKeyID: 0, PlanID: 11})
+	if p := newPlan().bindPlan(c, nil); p.planID != 11 || !p.auditsChannel(7) {
+		t.Fatalf("resolved plan from the auth exit must be used: planID=%d", p.planID)
+	}
+	// 解析结果属于别的 Key：不认，退回选路结果。
+	otherKey := newPlan()
+	c.Set(requestctx.AccessPlanResolutionContextKey, requestctx.AccessPlanResolution{APIKeyID: 99, PlanID: 11})
+	if p := otherKey.bindPlan(c, &dbmodel.AccessPlan{ID: 12}); p.planID != 12 {
+		t.Fatalf("a resolution for another key must be ignored, got planID=%d", p.planID)
+	}
+	// 解析失败的那份也不认（不能把失败当无方案去 match 别的规则）。
+	failed := newPlan()
+	c.Set(requestctx.AccessPlanResolutionContextKey, requestctx.AccessPlanResolution{APIKeyID: 0, PlanID: 11, Err: os.ErrPermission})
+	if p := failed.bindPlan(c, &dbmodel.AccessPlan{ID: 12}); p.planID != 12 {
+		t.Fatalf("a failed resolution must not be used, got planID=%d", p.planID)
+	}
+	// 两者都没有：保持 0（只走渠道维规则），且第二次 bind 不改已落下的值。
+	none := newPlan()
+	if p := none.bindPlan(c, nil); p.planID != 0 {
+		t.Fatalf("no resolved plan must keep planID=0, got %d", p.planID)
+	}
+	pinned := none.bindPlan(nil, &dbmodel.AccessPlan{ID: 11})
+	if p := pinned.bindPlan(nil, &dbmodel.AccessPlan{ID: 12}); p.planID != 11 {
+		t.Fatalf("bindPlan must set the plan only once, got %d", p.planID)
+	}
+}
+
+// 源码守卫：每个入口（主链 + 图片/异步/raw/视频/MJ）都必须把已解析的方案补设一次，
+// 且 gate 必须问 AuditsTarget(planID, channelID)。漏一个入口就等于那一类流量没有方案范围。
+func TestEveryAuditEntryBindsResolvedPlan(t *testing.T) {
+	for _, file := range []string{"relay_entry.go", "images.go", "images_async.go", "raw_protocol.go", "videos.go", "midjourney.go"} {
+		body, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatalf("read %s: %v", file, err)
+		}
+		if !strings.Contains(string(body), ".bindPlan(c, routeResult.AccessPlan)") {
+			t.Fatalf("%s does not bind the resolved access plan: plan scope would be skipped", file)
+		}
+	}
+	gate := ""
+	for _, file := range []string{"request_audit_hook.go", "request_audit_plan_scope.go"} {
+		body, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatalf("read %s: %v", file, err)
+		}
+		gate += string(body)
+	}
+	if !strings.Contains(gate, "AuditsTarget(p.planID, channelID)") {
+		t.Fatal("the audit gate must ask AuditsTarget(p.planID, channelID): plan scope would be ignored")
+	}
+}
+
+// 真跑一次发包前判定（不是只看范围函数）：同一渠道、不同请求方案下一审一不审，
+// 不在范围时不读样本也不问决策模型，在范围内确实进审核并拦住。
+// 决策模型用既有手法注入（照 policy_replay_acceptance_test.go:195-200 的 requestAuditor 替换）。
+func TestBlocksChannelHonoursPlanScope(t *testing.T) {
+	previous := requestAuditor
+	calls := 0
+	requestAuditor = requestaudit.NewAuditor(func(context.Context, requestaudit.SampleContext, []requestaudit.Question) (map[string]float64, bool, error) {
+		calls++
+		return map[string]float64{"plan-rule": 0.95}, true, nil
+	}, nil)
+	t.Cleanup(func() { requestAuditor = previous })
+
+	cfg := &requestaudit.Config{
+		Enabled:      true,
+		ChannelID:    68,
+		Model:        "plan-scope-audit-model",
+		Scope:        requestaudit.ScopeChannels,
+		PlanChannels: []requestaudit.PlanChannelTarget{{PlanID: 11, ChannelID: 7}},
+		Rules: []requestaudit.Rule{{
+			ID: "plan-rule", Name: "plan rule", Enabled: true, Instructions: "Rate the fixture.",
+			Action: requestaudit.ActionBlock, Threshold: 0.8,
+		}},
+	}
+
+	// 不在范围：同渠道 7，但请求落在方案 12。样本闭包一次都不该被调，决策模型也不该被问。
+	outOfScope := newRequestAuditPlan(cfg, 1).bindPlan(nil, &dbmodel.AccessPlan{ID: 12})
+	sampled := false
+	if outOfScope.blocksChannel(context.Background(), 7, func() requestaudit.RequestInput {
+		sampled = true
+		return requestaudit.RequestInput{Body: []byte("fixture content")}
+	}) {
+		t.Fatal("plan 12 must not audit channel 7: the plan+channel target is VIP plan 11 only")
+	}
+	if sampled {
+		t.Fatal("out-of-scope candidate must not even read the sample")
+	}
+	if calls != 0 {
+		t.Fatalf("out-of-scope candidate must not call the decision model, calls=%d", calls)
+	}
+	outOfScope.mu.Lock()
+	done := outOfScope.done
+	outOfScope.mu.Unlock()
+	if done {
+		t.Fatal("out-of-scope candidate must not consume the per-request conclusion")
+	}
+
+	// 在范围：方案 11 + 渠道 7，确实读样本 → 调一次决策模型 → 命中 block。
+	inScope := newRequestAuditPlan(cfg, 1).bindPlan(nil, &dbmodel.AccessPlan{ID: 11})
+	if !inScope.blocksChannel(context.Background(), 7, auditSampleOf([]byte("fixture content"))) {
+		t.Fatal("plan 11 channel 7 must be audited and blocked by the fixture verdict")
+	}
+	if calls != 1 {
+		t.Fatalf("in-scope candidate must call the decision model exactly once, calls=%d", calls)
 	}
 }

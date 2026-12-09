@@ -6,11 +6,13 @@
 //   - 启用但一种完整方法都没有 → 必须真的 toast + return（不能静默保存）；
 //   - 决策模型半填（只有渠道 / 只有模型）→ 拒；
 //   - OpenAI 块半填（渠道或模型缺一）→ 拒；
+//   - 启用却把范围关着（scopeOff）/ 指定渠道但「包含」为空（scopeEmpty）→ 拒（那也是谁都不审）；
 //   - 「启用规则 + 至少一条可用字面词条」= 合法方法；
-//   - 只有空白（['   ']）不算字面词条（后端 ParseConfig 会 TrimSpace 后丢掉空串）。
+//   - 只有空白（['   ']）不算字面词条（后端 ParseConfig 会 TrimSpace 后丢掉空串）；
+//   - 决策模型选齐却没有「启用 + 自然语言说明非空」的规则 → 只警告（warning），不拦保存。
 //
 // 前半段直接测纯函数 requestAuditSaveIssue；后半段用轻量 hook harness 真跑
-// useRiskAuditPage 的 saveConfig，钉住「toast + return、不调用 setSetting」这条行为。
+// useRiskAuditPage 的 saveConfig / saveScope，钉住「toast + return、不调用 setSetting」这条行为。
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { load } = require('./load-typescript.cjs');
@@ -33,6 +35,7 @@ function auditMocks() {
 
 const audit = load('src/api/endpoints/request-audit.ts', auditMocks());
 const {
+    requestAuditEffective,
     requestAuditMethods,
     requestAuditSaveIssue,
     ruleHasUsableLiterals,
@@ -54,8 +57,15 @@ const baseConfig = (overrides = {}) => ({
     rules: [],
     model: '',
     threshold: 0,
-    scope: 'off',
+    // 范围默认给全局：范围自己的闸门（scopeOff / scopeEmpty）另有专门用例，
+    // 这里的用例都在验方法闸门，别被范围拦住。
+    scope: 'global',
     channel_ids: [],
+    plan_ids: [],
+    plan_channels: [],
+    exclude_plan_ids: [],
+    exclude_channel_ids: [],
+    exclude_plan_channels: [],
     openai: null,
     ...overrides,
 });
@@ -146,6 +156,7 @@ function pageHarness() {
     const h = hooks();
     const saves = [];
     const toastCalls = [];
+    const warnings = [];
     const setSetting = {
         isPending: false,
         mutate: (payload, callbacks) => { saves.push({ payload, callbacks }); },
@@ -167,7 +178,7 @@ function pageHarness() {
         '@/components/common/Toast': {
             toast: {
                 success: noop,
-                warning: noop,
+                warning: (message, options) => { warnings.push({ message, options }); },
                 error: (message, options) => { toastCalls.push({ message, options }); },
             },
         },
@@ -178,6 +189,7 @@ function pageHarness() {
     return {
         saves,
         toastCalls,
+        warnings,
         render() { state = h.render(() => useRiskAuditPage()); return state; },
         state: () => state,
     };
@@ -246,4 +258,91 @@ test('disabled config still saves from the page (configure first, enable later)'
     state.saveConfig(baseConfig({ enabled: false, rules: [rule()] }));
     assert.equal(h.toastCalls.length, 0);
     assert.equal(h.saves.length, 1);
+});
+
+// ── 范围闸门：off / 空「包含」不能静默保存 ─────────────────────────────────────
+
+// 范围闸门的对照用例要先有「完整方法」，否则会先被 noMethod 拦住（那是另一条用例）。
+const ready = (overrides = {}) => baseConfig({ channel_id: 9, model: 'gpt-x', rules: [rule()], ...overrides });
+
+test('enabled + scope off: saveConfig toasts and never calls setSetting', () => {
+    const h = pageHarness();
+    const state = h.render();
+    state.saveConfig(ready({ scope: 'off' }));
+    assert.equal(h.saves.length, 0, '范围关着不能存成「已启用」');
+    assert.equal(h.toastCalls.length, 1, '必须真的 toast 说明原因');
+    assert.equal(h.toastCalls[0].message, 'scope.needScope');
+});
+
+test('enabled + channels scope with empty include: saveConfig toasts, no save', () => {
+    const h = pageHarness();
+    const state = h.render();
+    state.saveConfig(ready({ scope: 'channels', exclude_channel_ids: [12] }));
+    assert.equal(h.saves.length, 0, '只有排除项等于谁都不审，不能存');
+    assert.equal(h.toastCalls.at(-1).message, 'scope.needInclude');
+});
+
+test('include ids that normalize away are rejected too (gate and serializer share one rule)', () => {
+    const h = pageHarness();
+    const state = h.render();
+    state.saveConfig(ready({ scope: 'channels', channel_ids: [-1, 0] }));
+    assert.equal(h.saves.length, 0, '脏 ID 会被归一成空数组，等于谁都不审');
+    assert.equal(h.toastCalls.at(-1).message, 'scope.needInclude');
+
+    // 有效值就能存，且落库的正是归一后的集合。
+    const ok = h.render();
+    assert.equal(ok.saveConfig(ready({ scope: 'channels', channel_ids: [12, 12, -1] })), true);
+    assert.deepEqual(JSON.parse(h.saves[0].payload.value).channel_ids, [12]);
+});
+
+test('saveScope keeps the un-saved intent as a draft instead of pretending it saved', () => {
+    const h = pageHarness();
+    const state = h.render();
+    assert.equal(state.saveScope(ready({ scope: 'channels' })), false, '空包含存不了');
+    assert.equal(h.saves.length, 0);
+    assert.equal(h.toastCalls.at(-1).message, 'scope.needInclude');
+    assert.equal(h.render().draft.scope, 'channels', '意图要留在草稿里（总览卡的状态徽标此时是「草稿」）');
+
+    // 补上一个方案再存：这就该真的落库。
+    const after = h.render();
+    assert.equal(after.saveScope(ready({ scope: 'channels', plan_ids: [3] })), true);
+    assert.equal(h.saves.length, 1);
+    assert.deepEqual(JSON.parse(h.saves[0].payload.value).plan_ids, [3], '方案要落进设置值');
+});
+
+test('saveScope on a healthy config saves straight through', () => {
+    const h = pageHarness();
+    const state = h.render();
+    assert.equal(state.saveScope(ready({ scope: 'global' })), true);
+    assert.equal(h.saves.length, 1);
+    assert.equal(h.toastCalls.length, 0);
+});
+
+// ── 决策规则提示：只警告，不拦 ─────────────────────────────────────────────────
+
+test('decision channel+model ready but no natural-language rule: warning toast, save still happens', () => {
+    const h = pageHarness();
+    const state = h.render();
+    const config = baseConfig({ channel_id: 9, model: 'gpt-x' });
+    state.saveConfig(config);
+    assert.equal(h.toastCalls.length, 0, '这不是错误，不该用 error toast');
+    assert.equal(h.warnings.length, 1, '要在保存时明确提示决策方法不会调用');
+    assert.equal(h.warnings[0].message, 'decision.rulesRequired');
+    assert.equal(h.saves.length, 1, '提示不拦保存');
+    // 但「保存得下去」不等于「生效」：没有规则时决策方法不会发请求。
+    assert.equal(requestAuditEffective(config), false, '决策无规则不能报生效');
+});
+
+test('a rule with real instructions clears the warning; pure local/OpenAI configs never warn', () => {
+    const withRule = pageHarness();
+    withRule.render().saveConfig(baseConfig({ channel_id: 9, model: 'gpt-x', rules: [rule()] }));
+    assert.equal(withRule.warnings.length, 0);
+
+    const localOnly = pageHarness();
+    localOnly.render().saveConfig(baseConfig({ rules: [rule({ instructions: '', literals: ['ok'] })] }));
+    assert.equal(localOnly.warnings.length, 0, '纯本地配置（没有决策渠道/模型）不该报决策规则');
+
+    const openaiOnly = pageHarness();
+    openaiOnly.render().saveConfig(baseConfig({ openai: { channel_id: 5, model: 'omni-moderation-latest', category_thresholds: {} } }));
+    assert.equal(openaiOnly.warnings.length, 0, '纯 OpenAI 配置也不该报决策规则');
 });

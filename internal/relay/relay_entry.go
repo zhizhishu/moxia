@@ -111,6 +111,7 @@ func handlerImpl(inboundType inbound.InboundType, c *gin.Context, testChannel *d
 			return
 		}
 	}
+	requestAudit = requestAudit.bindPlan(c, routeResult.AccessPlan) // 方案维度范围：只补设这一次，不二次选档
 	preferStreamRouting := internalRequestPrefersStream(internalRequest)
 	group := enrichGroupForSmartRouting(c.Request.Context(), routeResult.Group, preferStreamRouting)
 	// 内部渠道测试里只有 Creative（带标记）会改写超时口径：首字死线归零、整次上限放宽到

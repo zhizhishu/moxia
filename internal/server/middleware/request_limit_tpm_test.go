@@ -82,7 +82,7 @@ func TestRequestLimitTPMAdmissionRejectAndSlideOut(t *testing.T) {
 
 	user := createMiddlewareAuthUser(t, ctx)
 	key := createMiddlewareAuthAPIKey(t, ctx, user, "rl-tpm", "sk-moxia-rl-tpm", nil)
-	// 全站总开关打开（用户层跟着它）：TPM 只来自用户层，这里不配全站请求数/成功数。
+	// 全站总开关打开（与用户层无关，Track 2）：TPM 只来自用户层，这里不配全站请求数/成功数。
 	setRequestLimitSetting(t, model.RequestLimitConfig{Enabled: true, WindowMinutes: 1})
 	enableRequestLimitTPM(t, ctx, user, model.UserPatchRequest{RequestLimitTPM: intPtr(1000)})
 
@@ -263,7 +263,7 @@ func TestRequestLimitTPMOnlyIsNotBypassed(t *testing.T) {
 	}
 }
 
-// 关掉就不生效：用户层关着时 TPM 一分钱都不算；全站总开关关着时整层都不判（既有语义）。
+// 关掉就不生效：用户层关着时 TPM 一分钱都不算；用户层开着时与全站总开关无关（Track 2）。
 func TestRequestLimitTPMIsOffUnlessTheLayerIsOn(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	ctx := setupMiddlewareAuthDB(t)
@@ -304,15 +304,17 @@ func TestRequestLimitTPMIsOffUnlessTheLayerIsOn(t *testing.T) {
 	if rec := performRequestLimitRequest(t, router, "/v1/chat/completions", key.APIKey); rec.Code != http.StatusTooManyRequests {
 		t.Fatalf("once the user layer is on, the 1-TPM window must reject, got %d: %s", rec.Code, rec.Body.String())
 	}
-
-	// 全站总开关关掉：整层（含 TPM）都不判，429 立刻消失（既有语义：总开关是唯一总闸）。
+	// 全站总开关关掉：用户层已经开着，TPM 照旧生效（Track 2：总开关只管方案覆盖与全站默认）。
 	ResetRequestLimits()
 	setRequestLimitSetting(t, model.RequestLimitConfig{Enabled: false, WindowMinutes: 1})
 	if rec := performRequestLimitRequest(t, router, "/v1/chat/completions", key.APIKey); rec.Code != http.StatusOK {
-		t.Fatalf("with the site-wide switch off the TPM must not apply, got %d: %s", rec.Code, rec.Body.String())
+		t.Fatalf("with the site-wide switch off the user's own TPM must still admit the first request, got %d: %s", rec.Code, rec.Body.String())
 	}
-	if marks, tokens := requestLimitTPMUserTotal(user.ID); marks != 0 || tokens != 0 {
-		t.Fatalf("the site-wide switch off must not record tokens, got (%d marks, %d tokens)", marks, tokens)
+	if rec := performRequestLimitRequest(t, router, "/v1/chat/completions", key.APIKey); rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("with the site-wide switch off the user's own 1-TPM window must still reject, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if marks, tokens := requestLimitTPMUserTotal(user.ID); marks != 1 || tokens != requestLimitTPMTokens {
+		t.Fatalf("the site-wide switch must not stop the user layer's accounting, got (%d marks, %d tokens)", marks, tokens)
 	}
 }
 

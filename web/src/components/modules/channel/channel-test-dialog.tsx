@@ -18,6 +18,7 @@ import {
     MODEL_TEST_ENDPOINTS,
     MODEL_TEST_ENDPOINT_LABELS,
     channelTestIdentityFor,
+    channelTestResponsePreview,
     channelTestUpstreamPath,
     channelTypeForTestEndpoint,
     defaultModelTestEndpointForChannel,
@@ -37,6 +38,7 @@ import {
     SHAPE_CLASS,
     SHAPE_LABEL,
     classifyError,
+    renderChannelTestMismatchPanel,
     renderChannelTestResultTable,
     renderChannelTestSummaryTable,
     streamNoticeNames,
@@ -92,10 +94,8 @@ function AdvancedChannelTestDialog({
     const [testing, setTesting] = useState(false);
     const identityQuery = useChannelTestIdentity(channel.id, open);
 
-    // 🔴 Scheme A（对齐 reference/repos/new-api-learning/controller/channel-test.go:150-181）：
-    // 人选的端点就是被测对象。计划就是「选中端点 × 选中模型」的诚实乘积，绝不按模型名换掉
-    // 任何一个选中的端点。专用模型与对话端点不匹配时只在运行键上方**提示**，并在那里给一颗
-    // 显式切换按钮——点它才改选择，不点就照原样发。
+    // 🔴 Scheme A（channel-test.go:150-181）：人选的端点就是被测对象，计划是「端点 × 模型」的
+    // 诚实乘积，绝不按模型名换端点；错配只在运行键上方提示，点显式按钮才改选择。
     const plan = useMemo(
         () => planChannelTestJobs([...endpoints], [...models], channel.type),
         [endpoints, models, channel.type],
@@ -105,8 +105,8 @@ function AdvancedChannelTestDialog({
     const selectedEndpoints = useMemo(() => [...endpoints], [endpoints]);
     // 仅用于提示：哪些被选中的模型名自带专用端点，却仍会被发到对话端点上。
     const mismatches = useMemo(
-        () => findChannelTestEndpointMismatches(selectedEndpoints, [...models]),
-        [selectedEndpoints, models],
+        () => findChannelTestEndpointMismatches(selectedEndpoints, [...models], channel.type),
+        [selectedEndpoints, models, channel.type],
     );
 
     const modelsSignature = `${channel.id}:${allModels.join('\0')}`;
@@ -379,7 +379,11 @@ function AdvancedChannelTestDialog({
                                     ms: r.duration_ms,
                                     error: r.error ? sanitizeChannelTestError(r.error) : undefined,
                                     upstream_path: channelTestUpstreamPath(r.upstream_path),
-                                    response_preview: r.success && isImageTestEndpoint(endpoint) && r.response_preview ? sanitizeChannelTestError(r.response_preview) : undefined,
+                                    // 只给图片 / 全部审计端点（Decisions / Moderations / SystemOne）；
+                                    // 先脱敏再入 state，原始 preview 绝不落地。
+                                    response_preview: r.success
+                                        ? channelTestResponsePreview(endpoint, r.response_preview)
+                                        : undefined,
                                 }
                                 : { status: 'error', error: '无结果' },
                         }));
@@ -619,42 +623,16 @@ function AdvancedChannelTestDialog({
                         </span>
                     </div>
 
-                    {/* 专用模型与对话端点不匹配：只**提示**，不改路由（Scheme A）。列出的模型会在
-                        当前勾选的对话接口上真的发出去，可能被上游拒——那是端点选错，不是渠道坏了。
-                        一键切换按钮点下去才改选择；不点就按原样发。 */}
-                    {mismatches.length > 0 && (
-                        <div className="min-w-0 max-w-full break-words space-y-1.5 rounded-xl border border-amber-500/40 bg-amber-500/10 p-2 text-[11px] leading-snug text-amber-800 dark:text-amber-300">
-                            <p className="min-w-0 max-w-full break-words font-semibold">下列专用模型仍会被发到当前对话接口，可能被上游拒绝（这不代表渠道坏了）</p>
-                            {mismatches.map((mismatch) => (
-                                <div key={mismatch.endpoint} className="min-w-0 max-w-full space-y-1">
-                                    <ul className="min-w-0 max-w-full list-disc pl-4">
-                                        {mismatch.models.map((model) => (
-                                            <li key={model} className="min-w-0 max-w-full break-all font-mono">{cleanOneMillionModelName(model)}</li>
-                                        ))}
-                                    </ul>
-                                    <p className="min-w-0 max-w-full break-words">
-                                        它们的专用接口是 {MODEL_TEST_ENDPOINT_LABELS[mismatch.endpoint]}（<span className="break-all font-mono">{mismatch.path}</span>）。
-                                    </p>
-                                    {/* Button 基础样式带 overflow-hidden whitespace-nowrap 与固定高度：
-                                        这里显式 h-auto + whitespace-normal + break-words，长端点名才不会把 390px 顶破。 */}
-                                    <Button type="button" variant="outline" size="sm" data-compact="true" disabled={testing}
-                                        className="h-auto min-w-0 max-w-full whitespace-normal break-words rounded-lg px-2 py-1 text-left text-[11px] leading-snug"
-                                        onClick={() => {
-                                            setEndpoints(new Set<ModelTestEndpoint>([mismatch.endpoint]));
-                                            setModels(new Set<string>(mismatch.models));
-                                        }}>
-                                        改用 {MODEL_TEST_ENDPOINT_LABELS[mismatch.endpoint]} 测这 {mismatch.models.length} 个模型
-                                    </Button>
-                                </div>
-                            ))}
-                        </div>
-                    )}
+                    {/* 唯一的模型/接口不匹配提示：只提示、不改路由；点按钮才改选择。 */}
+                    {renderChannelTestMismatchPanel(mismatches, (mismatch) => {
+                        setEndpoints(new Set<ModelTestEndpoint>([mismatch.endpoint]));
+                        setModels(new Set<string>(mismatch.models));
+                    }, testing)}
 
                     {/* 运行 */}
                     <Button type="button" className="w-full rounded-xl" onClick={runTest} disabled={testing || plan.jobs.length === 0}>
                         {testing ? <Loader2 className="size-4 animate-spin" /> : <Play className="size-4" />}
-                        {/* 计数 = 勾选端点 × 勾选模型的真实组数（无自动匹配、无隐式去重）；
-                            轮次仍单独标，×N 次请求的总数写在上面那行说明里（按钮不换行）。 */}
+                        {/* 计数 = 勾选端点 × 模型的真实组数（无自动匹配/去重）；轮次单独标。 */}
                         测试选中（{plan.jobs.length} 组端点×模型{repeat > 1 ? ` × ${repeat} 轮` : ''}）
                     </Button>
 

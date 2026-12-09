@@ -49,3 +49,37 @@ test('credentials are still hidden', () => {
     assert.strictEqual(sanitizeChannelTestError('bad key sk-abc_123'), 'bad key [已隐藏]');
     assert.match(sanitizeChannelTestError('Authorization: Bearer abc.def'), /\[已隐藏\]/);
 });
+
+test('quoted JSON credentials are hidden without swallowing usage/answer fields', () => {
+    const spaced = String.raw`{
+  "Authorization": "Bearer tok.abc",
+  "api_key": "sk-live-1",
+  "token": "a\"b\\c",
+  "input_tokens": 155,
+  "output_tokens": 0,
+  "total_tokens": 155,
+  "answer": "ok",
+  "risk": 0.1
+}`;
+    const clean = sanitizeChannelTestError(spaced);
+    assert.doesNotMatch(clean, /tok\.abc|sk-live-1|a\\"b/);
+    assert.match(clean, /\[已隐藏\]/);
+    for (const keep of ['"input_tokens": 155', '"output_tokens": 0', '"total_tokens": 155', '"answer": "ok"', '"risk": 0.1']) {
+        assert.ok(clean.includes(keep), `${keep} 必须原样保留（实际 ${clean}）`);
+    }
+});
+
+test('compact and truncated quoted JSON credentials never leak the value', () => {
+    const compact = sanitizeChannelTestError('{"token":"private","answer":"ok","usage":{"input_tokens":155,"output_tokens":0}}');
+    assert.doesNotMatch(compact, /private/);
+    assert.match(compact, /\[已隐藏\]/);
+    assert.ok(compact.includes('"answer":"ok"'));
+    assert.ok(compact.includes('"input_tokens":155'));
+    assert.ok(compact.includes('"output_tokens":0'));
+
+    const truncated = sanitizeChannelTestError('{"Authorization": "Bearer cut-off-secret');
+    assert.doesNotMatch(truncated, /cut-off-secret/);
+    assert.match(truncated, /\[已隐藏\]/);
+    assert.equal(sanitizeChannelTestError('Authorization: Bearer abc.def'), 'Authorization: Bearer [已隐藏]');
+    assert.equal(sanitizeChannelTestError('token budget exceeded'), 'token budget exceeded');
+});

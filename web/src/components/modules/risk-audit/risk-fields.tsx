@@ -12,14 +12,14 @@ export function Card({ title, desc, actions, footer, children }: {
 }) {
     return (
         <section className="rounded-3xl border border-border bg-card">
-            <div className="flex flex-wrap items-center gap-2 border-b border-border/60 px-4 py-3 sm:px-5">
+            <div className="flex flex-wrap items-center gap-2 border-b border-border/60 px-4 py-4 sm:px-6">
                 <h3 className="shrink-0 text-sm font-semibold leading-5">{title}</h3>
-                {desc ? <span className="min-w-0 flex-1 truncate text-xs leading-5 text-muted-foreground">{desc}</span> : <span className="min-w-0 flex-1" />}
+                {desc ? <span className="line-clamp-2 min-w-0 flex-1 break-words text-xs leading-5 text-muted-foreground">{desc}</span> : <span className="min-w-0 flex-1" />}
                 {actions}
             </div>
             {children}
             {footer ? (
-                <div className="flex flex-wrap items-center gap-2 border-t border-border/60 px-4 py-2 text-xs leading-5 text-muted-foreground sm:px-5">{footer}</div>
+                <div className="flex flex-wrap items-center gap-2 border-t border-border/60 px-4 py-2 text-xs leading-5 text-muted-foreground sm:px-6">{footer}</div>
             ) : null}
         </section>
     );
@@ -28,18 +28,40 @@ export function Card({ title, desc, actions, footer, children }: {
 export function Field({ label, tip, hint, children }: { label: string; tip?: string; hint?: string; children: ReactNode }) {
     return (
         <div className="min-w-0">
-            {/* 标签行固定 20px 行盒：带/不带 HelpTip 的字段高度一致，同一行里的输入框基线对齐。 */}
-            <div className="mb-1.5 flex h-5 min-w-0 items-center gap-1 text-xs font-medium leading-5 text-muted-foreground">
-                <span className="min-w-0 truncate" title={label}>{label}</span>
+            {/* 标签行最小 20px：带/不带 HelpTip 的字段基线对齐；长词只折行不裁字。 */}
+            <div className="mb-2 flex min-h-5 min-w-0 items-center gap-1 text-xs font-medium leading-5 text-muted-foreground">
+                <span className="min-w-0 break-words" title={label}>{label}</span>
                 {tip ? <HelpTip content={tip} /> : null}
             </div>
             {children}
-            {hint ? <div className="mt-1.5 text-[11px] leading-5 text-muted-foreground">{hint}</div> : null}
+            {hint ? <div className="mt-2 text-[11px] leading-5 text-muted-foreground">{hint}</div> : null}
         </div>
     );
 }
 
-export const inputCls = 'h-9 w-full rounded-xl border border-input bg-background px-3 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring';
+export const inputCls = 'h-9 w-full rounded-xl border border-input bg-background px-4 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring';
+
+/** 卡片正文：统一 16px 内边距（桌面 24px），8pt 节奏；子项一律 min-w-0，390px 不被撑宽。 */
+export function CardBody({ children, className }: { children: ReactNode; className?: string }) {
+    return <div className={cn('min-w-0 max-w-full px-4 py-4 sm:px-6', className)}>{children}</div>;
+}
+
+/** 4 / 8 / 12 列内容栅格（字段行）：子项自带 min-w-0，按档位跨 4 / 4 / 3 列。 */
+export const fieldGridCls = 'grid min-w-0 max-w-full grid-cols-4 gap-4 md:grid-cols-8 lg:grid-cols-12 lg:items-start [&>*]:col-span-4 [&>*]:min-w-0 [&>*]:md:col-span-4 [&>*]:lg:col-span-3';
+
+/** 同上，给数字格用（手机两列）：手机 span-2、平板 span-4、桌面 span-3。 */
+export const metricGridCls = 'grid min-w-0 max-w-full grid-cols-4 gap-2 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-2 [&>*]:min-w-0 [&>*]:md:col-span-4 [&>*]:lg:col-span-3';
+
+/** 指标格（总览卡 / 费用卡共用）：长数字宁可截断带 title，也不把格子撑宽。 */
+export function MetricTile({ label, value, sub, title }: { label: string; value: string; sub?: string; title?: string }) {
+    return (
+        <div className="min-w-0 max-w-full rounded-2xl border border-border/70 bg-muted/20 px-4 py-4">
+            <div className="min-w-0 break-words text-xs text-muted-foreground">{label}</div>
+            <div className="mt-1 truncate text-xl font-semibold tabular-nums" title={title ?? value}>{value}</div>
+            {sub ? <div className="mt-1 min-w-0 break-words text-[11px] text-muted-foreground">{sub}</div> : null}
+        </div>
+    );
+}
 
 /** RFC3339（后端 time.Time）→ 本地时间；空/解析不了显示「—」，不猜时间。 */
 export function formatRecordTime(iso?: string): string {

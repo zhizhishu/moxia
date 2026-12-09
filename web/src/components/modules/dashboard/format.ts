@@ -49,8 +49,12 @@ export function formatPercentText(value: number | null | undefined, digits = 1):
     return `${(value * 100).toFixed(digits)}%`;
 }
 
+/**
+ * 耗时：没有有效样本（null / undefined / 非有限 / 负数）给「—」，不抬一个假 0.00s 充数；
+ * 0ms 是真实值（真的没花时间），照旧显示。
+ */
 export function formatDurationText(ms: number | null | undefined): string {
-    if (ms === null || ms === undefined || !Number.isFinite(ms)) return '—';
+    if (ms === null || ms === undefined || !Number.isFinite(ms) || ms < 0) return '—';
     if (ms < 1000) return `${Math.round(ms)}ms`;
     if (ms < 60000) return `${(ms / 1000).toFixed(1)}s`;
     return `${(ms / 60000).toFixed(1)}m`;

@@ -29,10 +29,10 @@ import (
 //     超限回 429 + Retry-After，一次上游都不打，不熔断、不计渠道失败、不进救援。
 //
 // 三层配置，优先级 **用户例外 > 方案 > 全站默认**（解析见 resolveRequestLimit）：
-//   1. users.request_limit_*（开关打开就无视方案与全站默认）；
+//   1. users.request_limit_*（开关打开就无视方案、全站默认与全站总开关，Track 2）；
 //   2. access_plans.request_limit_requests / request_limit_success（0 = 跟随全站默认，
 //      周期共用全站默认的 window_minutes）；
-//   3. settings 的 user_request_limit JSON（model.RequestLimitConfig）。
+//   3. settings 的 user_request_limit JSON（model.RequestLimitConfig；它的 enabled 只管第 2/3 层）。
 //
 // TPM（users.request_limit_tpm，每分钟 token 数，固定 60 秒滑窗）只属于第 1 层：窗口、准入
 // 与记账全在 request_limit_tpm.go，这里只留一个挂载点 admitRequestLimitTokens（被拒时不占
@@ -187,32 +187,19 @@ func parseRequestLimitSetting(raw string) (model.RequestLimitConfig, error) {
 	return cfg, err
 }
 
-// resolveRequestLimit 按 **用户例外 > 方案 > 全站默认** 解析这次请求生效的那一层，
-// 同时给出这次请求的计数桶（有效方案 ID，0 = 无方案桶）。
+// resolveRequestLimit 解析这次请求生效的那一层，同时给出计数桶（有效方案 ID，0 = 无方案桶）。
+//
+// 优先级 **用户独立限速 > 方案 > 全站默认**。用户独立限速是一份完整配置：开着就只按它，
+// 不受全站总开关、方案覆盖、甚至设置读不出来的影响；其余两层只在全站默认启用时生效。
 //
 // 返回值 countable = false 表示「这次请求**不计数**」（既不占名额、也不发 429）：
-//  1. 整层没启用，或全站默认读不出来（设置键缺失/JSON 坏了）——一个读配置的抖动
-//     不该变成「所有请求 429」；
-//  2. 这条路由选档，但方案解析失败（裸 header / 非法方案 / 临时渠道）：报告 H3 合并
+//  1. 这条路由选档，但方案解析失败（裸 header / 非法方案 / 临时渠道）：报告 H3 合并
 //     条件 5 —— 沿用该端点自己的拒绝语义（relay.selectRouteGroup 回它自己的 403/400），
-//     绝不能先拿一个「无方案」名额换成一个 429，把端点原本的权限错误盖掉。
+//     绝不能先拿一个「无方案」名额换成一个 429，把端点原本的权限错误盖掉；
+//  2. 没开用户独立限速，而整层没启用或全站默认读不出来——读配置的抖动不该变成全站 429。
 func resolveRequestLimit(c *gin.Context, owner model.User, plan *model.AccessPlan, planErr error) (requestLimitLayer, int, bool) {
-	raw, err := op.SettingGetString(model.SettingKeyUserRequestLimit)
-	if err != nil {
-		return requestLimitLayer{}, 0, false
-	}
-	global, err := parseRequestLimitSetting(raw)
-	if err != nil {
-		log.Warnf("request limit: invalid setting %s, treated as disabled: %v", model.SettingKeyUserRequestLimit, err)
-		return requestLimitLayer{}, 0, false
-	}
-	// 选档失败：不计数、不发 429，沿用端点自己的 403/400（报告 H3 合并条件 5）。
+	// 1) 选档失败：不计数、不发 429，沿用端点自己的 403/400（报告 H3）；错的方案头不能因为配了 RPM/TPM 就先吃 429。
 	if planErr != nil {
-		return requestLimitLayer{}, 0, false
-	}
-	// 整层关着（出厂值就是关的）：不计数。但选档已在调用方做过一次 —— 计数开关不是授权开关，
-	// 快照照旧交给下游（见 admitRequestLimit）。
-	if !global.Enabled {
 		return requestLimitLayer{}, 0, false
 	}
 	// 桶只认 (实际主人, 有效方案 ID)（报告 R10/R18）：换 Key 不换方案 = 同一条窗口；
@@ -221,19 +208,31 @@ func resolveRequestLimit(c *gin.Context, owner model.User, plan *model.AccessPla
 	if plan != nil && plan.ID > 0 {
 		planID = plan.ID
 	}
+	// 全站默认：读不到（缺键/读失败）静默跳过，只有 JSON 坏了才告警；用户独立限速不受影响。
+	raw, err := op.SettingGetString(model.SettingKeyUserRequestLimit)
+	global := model.RequestLimitConfig{}
+	if err == nil {
+		global, err = parseRequestLimitSetting(raw)
+		if err != nil {
+			log.Warnf("request limit: invalid setting %s, site and plan layers treated as disabled: %v", model.SettingKeyUserRequestLimit, err)
+		}
+	}
 	globalWindow := global.WindowMinutes
 	if globalWindow < model.RequestLimitMinWindowMinutes {
-		// 开关打开却没有合法周期（只可能来自直接改库）：按最小周期兜底，不静默变成「不限」。
+		// 没有合法周期（缺键、读失败或开关关着）：按最小周期兜底，不静默变成「不限」。
 		globalWindow = model.RequestLimitMinWindowMinutes
 	}
-
-	// 1) 用户例外：开关打开就无视方案与全站默认（这一层的构造、周期默认 1 分钟与 TPM 口径
-	// 都在 request_limit_tpm.go 的 userRequestLimitLayer 里）。
+	// 2) 用户独立限速（users.request_limit_*）：开关打开就无视方案与全站默认，也不看全站
+	// 总开关与设置读没读出来；周期沿用上面合法的全站周期（构造见 request_limit_tpm.go）。
 	if owner.RequestLimitEnabled {
 		return userRequestLimitLayer(owner, globalWindow), planID, true
 	}
+	// 3) 没开用户层：整层关着（出厂值）或全站默认读不出来就不计数；选档快照照旧交给下游。
+	if err != nil || !global.Enabled {
+		return requestLimitLayer{}, 0, false
+	}
 
-	// 2) 方案覆盖：0 = 这一项跟随全站默认；两项都是 0 = 这一层没做覆盖，落到全站默认。
+	// 4) 方案覆盖：0 = 这一项跟随全站默认；两项都是 0 = 这一层没做覆盖，落到全站默认。
 	if plan != nil && plan.ID > 0 {
 		override := model.RequestLimitLayerCounts{Requests: plan.RequestLimitRequests, Success: plan.RequestLimitSuccess}
 		if override.Overrides() {
@@ -253,7 +252,7 @@ func resolveRequestLimit(c *gin.Context, owner model.User, plan *model.AccessPla
 		}
 	}
 
-	// 3) 全站默认。
+	// 5) 全站默认。
 	return requestLimitLayer{
 		label:         "site default",
 		windowMinutes: globalWindow,
@@ -911,7 +910,8 @@ type RequestLimitAdmission struct {
 }
 
 // RequestLimitAdmissionOf 只读地取这次请求的准入结果。
-// ok=false 表示这道闸没判过它：整层没启用、端点不限、没用户身份，或者请求在闸门之前就被拒了。
+// ok=false 表示这道闸没判过它：没开用户层且整层没启用、端点不限、没用户身份，或者请求在
+// 闸门之前就被拒了。
 func RequestLimitAdmissionOf(c *gin.Context) (RequestLimitAdmission, bool) {
 	if c == nil {
 		return RequestLimitAdmission{}, false
@@ -933,8 +933,8 @@ func RequestLimitAdmissionOf(c *gin.Context) (RequestLimitAdmission, bool) {
 //   - finish 非 nil：这次请求已占下一个成功在途位，调用方在 handler 跑完之后调它一次
 //     （一次性结算：成功记一笔、失败/取消/panic 只归还在途位）。
 //
-// 直接放行、不计数（也不写 429）的两种情况见 resolveRequestLimit：整层没启用/读不到默认，
-// 或这条路由选档但方案解析失败 —— 后者让端点自己的 403/400 说话（报告 H3）。
+// 直接放行、不计数（也不写 429）的两种情况见 resolveRequestLimit：方案解析失败（让端点
+// 自己的 403/400 说话，报告 H3），或没开用户层且整层没启用/读不到默认。
 func admitRequestLimit(c *gin.Context, apiKey model.APIKey, owner model.User) (finish func(), rejected bool) {
 	if c == nil || c.Request == nil {
 		return nil, false

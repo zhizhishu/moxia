@@ -1,4 +1,5 @@
 import { CheckCircle2, Loader2, XCircle } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import {
     Table,
     TableBody,
@@ -9,7 +10,7 @@ import {
 } from '@/components/ui/table';
 import { cn } from '@/lib/utils';
 import { cleanOneMillionModelName } from '@/lib/model-aliases';
-import { MODEL_TEST_ENDPOINT_LABELS, type ModelTestEndpoint } from '@/lib/channel-test';
+import { MODEL_TEST_ENDPOINT_LABELS, isAuditTestEndpoint, type ChannelTestEndpointMismatch, type ModelTestEndpoint } from '@/lib/channel-test';
 
 export type CellStatus = 'testing' | 'success' | 'error';
 export type CellResult = { status: CellStatus; ms?: number; error?: string; upstream_path?: string; response_preview?: string };
@@ -59,7 +60,7 @@ const STREAM_NOTICE_NAMES: Partial<Record<ModelTestEndpoint, string>> = {
     openai_images_generations_stream: '流式出图',
     openai_decisions: '决策',
     openai_moderations: '审查',
-    systemone: '决策（SystemOne）',
+    systemone: 'Jev (SystemOne)',
 };
 
 /** 把一组端点折成可读简称（去重、保持传入顺序），供流式行说明使用。 */
@@ -70,6 +71,38 @@ export function streamNoticeNames(endpoints: readonly ModelTestEndpoint[]): stri
         if (!names.includes(name)) names.push(name);
     }
     return names.join(' / ');
+}
+
+/** 审计预览卡片：等宽、可断词、无横向溢出（390px 也不顶破）。 */
+export const AUDIT_PREVIEW_CARD_CLASS =
+    'mt-1 min-w-0 max-w-full whitespace-pre-wrap break-all rounded-lg border border-border/60 bg-muted/30 px-2 py-1 font-mono text-[11px] leading-relaxed';
+
+/** 模型/接口不匹配的唯一提示面板（对话框与表单共用；点按钮才改选择，不自动发请求）。 */
+export function renderChannelTestMismatchPanel(
+    mismatches: ChannelTestEndpointMismatch[],
+    onSwitch: (mismatch: ChannelTestEndpointMismatch) => void,
+    disabled = false,
+) {
+    if (mismatches.length === 0) return null;
+    return (
+        <div className="min-w-0 max-w-full break-words space-y-1.5 rounded-xl border border-amber-500/40 bg-amber-500/10 p-2 text-[11px] leading-snug text-amber-800 dark:text-amber-300">
+            <p className="min-w-0 max-w-full break-words font-semibold">以下模型与部分所选接口可能不匹配，可能被上游拒绝（仅提示，不会自动改发）</p>
+            {mismatches.map((mismatch) => (
+                <div key={mismatch.endpoint} className="min-w-0 max-w-full space-y-1">
+                    <ul className="min-w-0 max-w-full list-disc pl-4">
+                        {mismatch.models.map((model) => <li key={model} className="min-w-0 max-w-full break-all font-mono">{cleanOneMillionModelName(model)}</li>)}
+                    </ul>
+                    <p className="min-w-0 max-w-full break-words">推荐接口：{MODEL_TEST_ENDPOINT_LABELS[mismatch.endpoint]}（<span className="break-all font-mono">{mismatch.path}</span>）。</p>
+                    {mismatch.caveat && <p className="min-w-0 max-w-full break-words">{mismatch.caveat}</p>}
+                    <Button type="button" variant="outline" size="sm" data-compact="true" disabled={disabled}
+                        className="h-auto min-w-0 max-w-full whitespace-normal break-words rounded-lg px-2 py-1 text-left text-[11px] leading-snug"
+                        onClick={() => onSwitch(mismatch)}>
+                        改用 {MODEL_TEST_ENDPOINT_LABELS[mismatch.endpoint]} 测这 {mismatch.models.length} 个模型
+                    </Button>
+                </div>
+            ))}
+        </div>
+    );
 }
 
 const TABLE_WRAP_CLASS =
@@ -182,10 +215,14 @@ export function renderChannelTestResultTable(resultRows: ResultRowItem[]) {
                                     <span className="inline-flex items-center gap-1 text-xs font-semibold text-destructive"><XCircle className="size-3" />失败</span>
                                 )}
                             </TableCell>
-                            <TableCell className="whitespace-pre-wrap break-words align-top text-xs text-muted-foreground" title={result.error}>
+                            <TableCell className="min-w-0 whitespace-pre-wrap break-words align-top text-xs text-muted-foreground" title={result.error}>
                                 {result.status === 'success' ? (result.ms != null ? `${(result.ms / 1000).toFixed(2)}s` : '-') : (result.error || '-')}
                                 {result.upstream_path && <div className="mt-1 break-all font-mono">实际路径：{result.upstream_path}</div>}
-                                {result.response_preview && <div className="mt-1">{result.response_preview}</div>}
+                                {result.response_preview && (isAuditTestEndpoint(endpoint) ? (
+                                    <div className={AUDIT_PREVIEW_CARD_CLASS}>{result.response_preview}</div>
+                                ) : (
+                                    <div className="mt-1 min-w-0 break-words">{result.response_preview}</div>
+                                ))}
                             </TableCell>
                         </TableRow>
                     ))}

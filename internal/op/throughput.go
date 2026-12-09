@@ -70,6 +70,22 @@ func relayLogTPSSample(relayLog model.RelayLog) (float64, bool) {
 	return tps, true
 }
 
+// relayLogFirstTokenSample 把一条日志折算成可采信的首字延迟样本（ms）；不合格返回 false。
+// 失败行（按统一分桶 ClassifyRelayLogSeverity，覆盖仅带 error_code / error_status 的失败行）、
+// 非正首字、以及首字晚于总耗时（UseTime > 0 && Ftut > UseTime）的异常行一律不采样。
+func relayLogFirstTokenSample(relayLog model.RelayLog) (int, bool) {
+	if model.ClassifyRelayLogSeverity(relayLog) == model.RelayLogSeverityError {
+		return 0, false
+	}
+	if relayLog.Ftut <= 0 {
+		return 0, false
+	}
+	if relayLog.UseTime > 0 && relayLog.Ftut > relayLog.UseTime {
+		return 0, false
+	}
+	return relayLog.Ftut, true
+}
+
 // tpsMedian 取逐请求 tok/s 的中位数。
 //
 // 为什么不是旧的「总 token ÷ 总窗口」（ratio-of-sums）：一个 1ms 的坏窗口能给

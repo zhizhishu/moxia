@@ -583,9 +583,9 @@ func runRaceContenders(
 			span.SetUpstreamPath(strings.Join(winner.upstreamPaths, " -> "))
 		}
 
-		// Handle the response using existing handler immediately so stream has lowest latency
 		handleErr := winnerRA.executeWinnerResponse(winner.response, winner.outAdapter)
 		winnerDuration := time.Since(winner.startTime)
+		parentReq.metrics.markUpstreamEnd(winner.startTime.Add(winnerDuration)) // 赢家响应处理返回即上游结束：后面的排空/写库不算 use_time
 		if handleErr != nil {
 			noteRefusal(handleErr, winner.statusCode, winner.channel.ID, time.Now())
 		}
