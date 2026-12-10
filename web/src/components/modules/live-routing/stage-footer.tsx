@@ -3,6 +3,9 @@
 import { useTranslations } from 'next-intl';
 import { formatDurationMs, type DecisionStep } from './decision-copy';
 import type { MetricId } from './history-panels';
+import { TapReveal } from './tap-reveal';
+import { ContextWindowCard } from './context-window-card';
+import type { ContextSessionPoint, RoutingPromptData } from './context-window-math';
 
 export interface StageStats {
     requests: number;
@@ -17,11 +20,16 @@ export interface StageTiming {
 }
 
 export interface StageContext {
+    model?: string;
+    callerLabel?: string;
+    prompt?: RoutingPromptData;
     inputTokens: number;
     outputTokens: number;
     cacheReadTokens: number;
     cacheWriteTokens: number;
     live: boolean;
+    activeTraceId?: number;
+    sessionSeries?: ContextSessionPoint[];
 }
 
 export interface StageFooterProps {
@@ -34,6 +42,7 @@ export interface StageFooterProps {
     selectedTitle?: string;
     onBackToLive: () => void;
     onJumpLatestError: () => void;
+    onSelectTrace?: (id: number) => void;
 }
 
 const FIGURE_LABEL: Record<MetricId, string> = {
@@ -55,32 +64,29 @@ export function StageFooter({
     selectedTitle,
     onBackToLive,
     onJumpLatestError,
+    onSelectTrace,
 }: StageFooterProps) {
     const t = useTranslations('liveRouting');
-    const cacheBase = context ? context.inputTokens + context.cacheReadTokens : 0;
-    const cacheRate = context && cacheBase > 0 ? Math.round((context.cacheReadTokens / cacheBase) * 100) : 0;
-    const ctxTotal = context
-        ? Math.max(1, context.inputTokens + context.cacheReadTokens + context.cacheWriteTokens + context.outputTokens)
-        : 1;
-    const hasCtxTokens =
-        Boolean(context) &&
-        ((context?.inputTokens ?? 0) +
-            (context?.outputTokens ?? 0) +
-            (context?.cacheReadTokens ?? 0) +
-            (context?.cacheWriteTokens ?? 0)) > 0;
+    const storyTitle = selectedTitle ? `${t('storySelectedTitle')} · ${selectedTitle}` : t('storyTitle');
     const timeTotal = timing ? Math.max(1, timing.gatewayMs + timing.upstreamMs) : 1;
 
     return (
         <>
             <footer className="rt-foot">
                 <div className="rt-cap">
-                    <p className="rt-cap-line">{captionText || t('noRequestYet')}</p>
+                    {Array.from(captionText).length > 36 ? (
+                        <TapReveal fullText={captionText} className="rt-cap-tap">
+                            <span className="rt-cap-line block">{captionText}</span>
+                        </TapReveal>
+                    ) : (
+                        <p className="rt-cap-line" title={captionText || undefined}>{captionText || t('noRequestYet')}</p>
+                    )}
                     {figures.length > 0 ? (
                         <div className="rt-done">
                             {figures.map((fig) => (
                                 <span key={fig.id} className="fig">
                                     <span>{t(FIGURE_LABEL[fig.id])}</span>
-                                    <b>{fig.value}</b>
+                                    <b title={fig.value}>{fig.value}</b>
                                 </span>
                             ))}
                         </div>
@@ -112,7 +118,13 @@ export function StageFooter({
 
             <div className="rt-log">
                 <div className="rt-log-head">
-                    <span>{selectedTitle ? `${t('storySelectedTitle')} · ${selectedTitle}` : t('storyTitle')}</span>
+                    {selectedTitle ? (
+                        <TapReveal fullText={storyTitle} className="rt-log-title-tap">
+                            <span className="rt-log-title">{storyTitle}</span>
+                        </TapReveal>
+                    ) : (
+                        <span className="rt-log-title" title={storyTitle}>{storyTitle}</span>
+                    )}
                     {selectedTitle ? (
                         <button type="button" data-compact="true" className="rt-back" onClick={onBackToLive}>
                             {t('storyBackToLive')}
@@ -124,15 +136,15 @@ export function StageFooter({
                         <li className="aside">{t('noRequestYet')}</li>
                     ) : (
                         story.map((step, index) => (
-                            <li key={index} className={step.kind}>
+                            <li key={index} className={step.kind} title={step.text}>
                                 {step.text}
                             </li>
                         ))
                     )}
                 </ol>
 
-                <div className="rt-telemetry">
-                    {timing && timing.totalMs > 0 ? (
+                {timing && timing.totalMs > 0 ? (
+                    <div className="rt-telemetry">
                         <div className="rt-time">
                             <div className="rt-time-head">
                                 <span>{t('timingTitle')}</span>
@@ -159,66 +171,24 @@ export function StageFooter({
                                 </li>
                             </ul>
                         </div>
-                    ) : null}
-
-                    <div className="rt-ctx">
-                        <div className="rt-ctx-head">
-                            <span>{t('ctxTitle')}</span>
-                            {context?.live ? <span className="rt-chip accent">{t('ctxLiveBadge')}</span> : null}
-                        </div>
-                        {context && hasCtxTokens ? (
-                            <>
-                                <div className="rt-ctx-bar" aria-hidden="true">
-                                    {context.inputTokens > 0 ? (
-                                        <span className="in" style={{ width: `${(context.inputTokens / ctxTotal) * 100}%` }} />
-                                    ) : null}
-                                    {context.cacheReadTokens > 0 ? (
-                                        <span className="cr" style={{ width: `${(context.cacheReadTokens / ctxTotal) * 100}%` }} />
-                                    ) : null}
-                                    {context.cacheWriteTokens > 0 ? (
-                                        <span className="cw" style={{ width: `${(context.cacheWriteTokens / ctxTotal) * 100}%` }} />
-                                    ) : null}
-                                    {context.outputTokens > 0 ? (
-                                        <span className="out" style={{ width: `${(context.outputTokens / ctxTotal) * 100}%` }} />
-                                    ) : null}
-                                </div>
-                                <ul className="rt-ctx-parts">
-                                    <li>
-                                        <span className="rt-swatch" style={{ background: 'var(--rt-c2)' }} />
-                                        <span>
-                                            {t('ctxInputTokens')} {context.inputTokens}
-                                        </span>
-                                    </li>
-                                    <li>
-                                        <span className="rt-swatch" style={{ background: 'var(--rt-green)' }} />
-                                        <span>
-                                            {t('ctxCacheRead')} {context.cacheReadTokens}
-                                        </span>
-                                    </li>
-                                    <li>
-                                        <span className="rt-swatch" style={{ background: 'var(--rt-amber)' }} />
-                                        <span>
-                                            {t('ctxCacheWrite')} {context.cacheWriteTokens}
-                                        </span>
-                                    </li>
-                                    <li>
-                                        <span className="rt-swatch" style={{ background: 'var(--rt-c4)' }} />
-                                        <span>
-                                            {t('ctxOutputTokens')} {context.outputTokens}
-                                        </span>
-                                    </li>
-                                    <li>
-                                        <span>
-                                            {t('ctxCacheRate')} {cacheRate}%
-                                        </span>
-                                    </li>
-                                </ul>
-                            </>
-                        ) : (
-                            <p className="rt-mode">{t('ctxEmpty')}</p>
-                        )}
                     </div>
-                </div>
+                ) : null}
+
+                {context ? (
+                    <ContextWindowCard
+                        model={context.model}
+                        callerLabel={context.callerLabel}
+                        prompt={context.prompt}
+                        inputTokens={context.inputTokens}
+                        outputTokens={context.outputTokens}
+                        cacheReadTokens={context.cacheReadTokens}
+                        cacheWriteTokens={context.cacheWriteTokens}
+                        live={context.live}
+                        sessionSeries={context.sessionSeries}
+                        activeTraceId={context.activeTraceId}
+                        onSelectTrace={onSelectTrace}
+                    />
+                ) : null}
             </div>
         </>
     );

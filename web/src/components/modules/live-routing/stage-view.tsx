@@ -1,8 +1,9 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'next-intl';
-import { Bot, Terminal } from 'lucide-react';
+import { Terminal } from 'lucide-react';
+import { ClientIcon } from '@/lib/client-icons';
 import Logo from '@/components/modules/logo';
 import type { RoutingTrace } from '@/api/endpoints/routing';
 import {
@@ -17,8 +18,10 @@ import {
 import { RoutingFlightEngine, callerColor, type WireStyle } from './flight-engine';
 import type { MetricId, RequestStatus } from './history-panels';
 import { StageFooter, type StageContext, type StageStats, type StageTiming } from './stage-footer';
+import { StageReplayBar, type StageReplay } from './stage-replay';
+import { TapReveal } from './tap-reveal';
 
-export type { StageContext, StageStats, StageTiming };
+export type { StageContext, StageStats, StageTiming, StageReplay };
 export type StageAccountState = 'healthy' | 'cooldown' | 'tripped' | 'idle';
 
 export interface StageCaller {
@@ -29,6 +32,7 @@ export interface StageCaller {
     type: 'agent' | 'client';
     model: string;
     effort: string;
+    clientLabel: string;
     isYou: boolean;
 }
 
@@ -58,18 +62,6 @@ export interface StageAccount {
     pick?: StagePick;
 }
 
-export interface StageReplay {
-    playing: boolean;
-    current: number;
-    total: number;
-    speed: number;
-    clock: string;
-    marks: RequestStatus[];
-    onJump: (index: number) => void;
-    onSpeed: (speed: number) => void;
-    onStop: () => void;
-}
-
 export interface StageViewProps {
     plan?: string;
     routeMode?: string;
@@ -87,6 +79,7 @@ export interface StageViewProps {
     selectedTitle?: string;
     onBackToLive: () => void;
     onJumpLatestError: () => void;
+    onSelectTrace?: (id: number) => void;
     replay?: StageReplay;
     flightTraces: RoutingTrace[];
     flightNonce: number;
@@ -97,7 +90,6 @@ export interface StageViewProps {
 
 const MAX_CALLERS = 4;
 const ACCOUNT_FOLD = 6;
-const REPLAY_SPEEDS = [1, 2, 4, 8];
 const PICK_LABEL: Record<RequestStatus, string> = {
     running: 'answering',
     answered: 'answered',
@@ -114,7 +106,7 @@ export function StageView(props: StageViewProps) {
     const {
         plan, routeMode, candidateCount, activeCount, callers, accounts, gatewayLabel,
         captionText, figures, stats, timing, context, story, selectedTitle,
-        onBackToLive, onJumpLatestError, replay, flightTraces, flightNonce, flightSpeed,
+        onBackToLive, onJumpLatestError, onSelectTrace, replay, flightTraces, flightNonce, flightSpeed,
         emptyUser, scrollHostRef,
     } = props;
 
@@ -142,7 +134,13 @@ export function StageView(props: StageViewProps) {
     const shownCallers = useMemo(() => callers.slice(0, MAX_CALLERS), [callers]);
     const shownAccounts = useMemo(() => (expanded ? accounts : accounts.slice(0, ACCOUNT_FOLD)), [accounts, expanded]);
     const foldedCount = Math.max(accounts.length - ACCOUNT_FOLD, 0);
-    const stageTone = cx(width > 0 && width <= 720 && 'max720', width > 0 && width <= 560 && 'max560');
+    const stageTone = cx(
+        width > 0 && width <= 900 && 'max900',
+        width > 0 && width <= 720 && 'max720',
+        width > 0 && width <= 560 && 'max560'
+    );
+    const waitingTitle = emptyUser ? t('waitingUserTitle', { user: emptyUser }) : t('waitingTitle');
+    const waitingDesc = t(emptyUser ? 'waitingUserDesc' : 'waitingDesc');
 
     const activeWires = useMemo(() => {
         const map = new Map<string, WireStyle>();
@@ -178,14 +176,6 @@ export function StageView(props: StageViewProps) {
         engineRef.current = engine;
         launchedRef.current.clear();
 
-        const observer = new ResizeObserver((entries) => {
-            const entry = entries[0];
-            if (entry) setWidth(entry.contentRect.width);
-            engine.syncGeometry(agentElsRef.current, rowElsRef.current, undefined, activeWires);
-        });
-        observer.observe(stageEl);
-        if (cardRef.current) setWidth(cardRef.current.getBoundingClientRect().width);
-
         const onVisibility = () => engine.setVisible(!document.hidden);
         document.addEventListener('visibilitychange', onVisibility);
         const host = scrollHostRef?.current;
@@ -195,11 +185,22 @@ export function StageView(props: StageViewProps) {
         return () => {
             host?.removeEventListener('scroll', onScroll);
             document.removeEventListener('visibilitychange', onVisibility);
-            observer.disconnect();
             engine.destroy();
             if (engineRef.current === engine) engineRef.current = null;
         };
-        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [collapsed, scrollHostRef]);
+
+    const onResize = useEffectEvent(() => {
+        if (cardRef.current) setWidth(cardRef.current.getBoundingClientRect().width);
+        syncStageGeometry();
+    });
+    useEffect(() => {
+        if (!cardRef.current) return;
+        const observer = new ResizeObserver(() => onResize());
+        observer.observe(cardRef.current);
+        if (stageRef.current) observer.observe(stageRef.current);
+        onResize();
+        return () => observer.disconnect();
     }, [collapsed]);
 
     useEffect(() => {
@@ -264,7 +265,7 @@ export function StageView(props: StageViewProps) {
             <div className="rt-top">
                 <div className="rt-toprow">
                     <div className="rt-what">
-                        <b>{plan || t(strategy.labelKey)}</b>
+                        <b title={plan || t(strategy.labelKey)}>{plan || t(strategy.labelKey)}</b>
                         <span className="rt-what-sep" aria-hidden="true">·</span>
                         <span>{t('enabledCandidates', { count: candidateCount })}</span>
                         <span className="rt-what-sep" aria-hidden="true">·</span>
@@ -283,50 +284,7 @@ export function StageView(props: StageViewProps) {
                 {strategy.descKey ? <p className="rt-mode">{t(strategy.descKey)}</p> : null}
             </div>
 
-            {replay ? (
-                <div className="rt-replay" role="group" aria-label={t('replayTag')}>
-                    <div className="rp-top">
-                        <span className="rp-tag">{t('replayTag')}</span>
-                        <span className="rp-clock">{replay.clock}</span>
-                        <span className="rp-count">
-                            {t('replayProgress', { current: Math.min(replay.current + 1, replay.total), total: replay.total })}
-                        </span>
-                        {replay.speed > 1 ? <span className="rp-count">{t('replaySkipping', { factor: replay.speed })}</span> : null}
-                        <div className="rp-speeds">
-                            {REPLAY_SPEEDS.map((speed) => (
-                                <button
-                                    key={speed}
-                                    type="button"
-                                    data-compact="true"
-                                    className={cx('rp-speed', speed === replay.speed && 'on')}
-                                    aria-pressed={speed === replay.speed}
-                                    aria-label={t('replaySpeed', { speed })}
-                                    onClick={() => replay.onSpeed(speed)}
-                                >
-                                    {speed}×
-                                </button>
-                            ))}
-                        </div>
-                        <button type="button" data-compact="true" className="rp-stop" onClick={replay.onStop}>
-                            {replay.playing ? t('replayStop') : t('replayStarting')}
-                        </button>
-                    </div>
-                    <ol className="rp-track">
-                        {replay.marks.map((status, index) => (
-                            <li key={index}>
-                                <button
-                                    type="button"
-                                    data-compact="true"
-                                    className={cx('rp-mark', `is-${status}`, index === replay.current && 'on')}
-                                    aria-current={index === replay.current ? 'step' : undefined}
-                                    aria-label={t('replayProgress', { current: index + 1, total: replay.total })}
-                                    onClick={() => replay.onJump(index)}
-                                />
-                            </li>
-                        ))}
-                    </ol>
-                </div>
-            ) : null}
+            {replay ? <StageReplayBar replay={replay} /> : null}
 
             {collapsed ? null : (
                 <>
@@ -339,8 +297,8 @@ export function StageView(props: StageViewProps) {
                             {shownCallers.length === 0 ? (
                                 <div className="rt-node idle-src">
                                     <span className="rt-src-ic" aria-hidden="true"><Terminal size={15} /></span>
-                                    <b>{emptyUser ? t('waitingUserTitle', { user: emptyUser }) : t('waitingTitle')}</b>
-                                    <small>{emptyUser ? t('waitingUserDesc') : t('waitingDesc')}</small>
+                                    <b title={waitingTitle}>{waitingTitle}</b>
+                                    <small title={waitingDesc}>{waitingDesc}</small>
                                 </div>
                             ) : (
                                 shownCallers.map((caller) => (
@@ -353,14 +311,21 @@ export function StageView(props: StageViewProps) {
                                         className={cx('rt-node rt-src', tickedCaller === caller.key && 'tick')}
                                         style={{ '--rt-agent': caller.color } as React.CSSProperties}
                                     >
-                                        <span className="rt-src-ic" aria-hidden="true">
-                                            {caller.type === 'agent' ? <Bot size={15} /> : <Terminal size={15} />}
+                                        <span className="rt-src-ic" title={caller.clientLabel || undefined}>
+                                            <ClientIcon client={caller.clientLabel} size={18} />
                                         </span>
-                                        <b className="pii">{caller.title}</b>
-                                        <small className="rt-src-sub">
+                                        <TapReveal fullText={caller.title} className="rt-src-title">
+                                            <span className="rt-src-dot" aria-hidden="true" />
+                                            <b className="pii">{caller.title}</b>
+                                        </TapReveal>
+                                        <TapReveal
+                                            fullText={caller.effort ? `${caller.model || caller.subtitle} · ${caller.effort}` : caller.model || caller.subtitle}
+                                            mono
+                                            className="rt-src-sub"
+                                        >
                                             <span className="m">{caller.model || caller.subtitle}</span>
-                                            {caller.effort ? <span className="ef">{caller.effort}</span> : null}
-                                        </small>
+                                            {caller.effort ? <span className="ef" title={caller.effort}>{caller.effort}</span> : null}
+                                        </TapReveal>
                                         {caller.isYou ? <span className="rt-chip accent">{t('yourClient')}</span> : null}
                                     </article>
                                 ))
@@ -369,9 +334,11 @@ export function StageView(props: StageViewProps) {
 
                         <div ref={hubRef} className={cx('rt-node rt-hub', hubTick && 'tick')}>
                             <Logo size={26} />
-                            <b>{gatewayLabel || 'moxia'}</b>
+                            <TapReveal fullText={gatewayLabel || 'moxia'} className="rt-hub-name-tap">
+                                <b className="block">{gatewayLabel || 'moxia'}</b>
+                            </TapReveal>
                             <small>{t('candidatesCount', { count: candidateCount })}</small>
-                            <i>{t(strategy.labelKey)}</i>
+                            <i title={t(strategy.labelKey)}>{t(strategy.labelKey)}</i>
                         </div>
 
                         <ol className="rt-accts" aria-label={t('candidatesCount', { count: accounts.length })}>
@@ -382,6 +349,12 @@ export function StageView(props: StageViewProps) {
                                     const badge = hitBadge[account.channelId];
                                     const isResting = account.state === 'cooldown' || account.state === 'tripped';
                                     const isRunning = account.pick?.status === 'running';
+                                    const pickLabel = account.pick ? t(account.pick.silent ? 'answeringSilent' : PICK_LABEL[account.pick.status]) : '';
+                                    const rightLabel = account.state === 'cooldown' && account.restMs > 0
+                                        ? t('restingUntil', { dur: formatRelativeSec(account.restMs) })
+                                        : account.availableKeys > 0
+                                          ? t('availableKeys', { count: account.availableKeys })
+                                          : pickLabel;
                                     return (
                                         <li
                                             key={account.key}
@@ -404,33 +377,35 @@ export function StageView(props: StageViewProps) {
                                         >
                                             <span className="dot" aria-hidden="true" />
                                             <div className="rt-acct-head">
-                                                <span className="rt-acct-name">{account.channel}</span>
-                                                {account.model ? <code className="mdl">{account.model}</code> : null}
+                                                <TapReveal fullText={account.channel} className="rt-acct-name-tap">
+                                                    <span className="rt-acct-name">{account.channel}</span>
+                                                </TapReveal>
+                                                {account.model ? (
+                                                    <TapReveal fullText={account.model} mono className="rt-mdl-tap">
+                                                        <code className="mdl">{account.model}</code>
+                                                    </TapReveal>
+                                                ) : null}
                                                 {account.priority > 0 ? <span className="rt-chip">{t('priorityTag', { n: account.priority })}</span> : null}
                                                 {account.sticky ? <span className="rt-chip accent">{t('stickyTag')}</span> : null}
                                                 {account.racing ? <span className="rt-chip accent">{t('raceTag')}</span> : null}
                                                 {account.state === 'tripped' ? <span className="rt-chip bad">{t('tripped')}</span> : null}
                                             </div>
-                                            <em>
-                                                {account.state === 'cooldown' && account.restMs > 0
-                                                    ? t('restingUntil', { dur: formatRelativeSec(account.restMs) })
-                                                    : account.availableKeys > 0
-                                                      ? t('availableKeys', { count: account.availableKeys })
-                                                      : account.pick
-                                                        ? t(account.pick.silent ? 'answeringSilent' : PICK_LABEL[account.pick.status])
-                                                        : ''}
-                                            </em>
+                                            <em title={rightLabel || undefined}>{rightLabel}</em>
                                             <span className="bar" aria-hidden="true">
                                                 <i style={{ width: account.live ? '100%' : account.lit ? '68%' : isResting ? '15%' : '32%' }} />
                                             </span>
                                             {account.pick ? (
                                                 <p className="pick">
-                                                    <span>{t(account.pick.silent ? 'answeringSilent' : PICK_LABEL[account.pick.status])}</span>
+                                                    <span>{pickLabel}</span>
                                                     {account.pick.bytes > 0 ? <span>{formatBytes(account.pick.bytes)}</span> : null}
                                                     {account.pick.tokens > 0 ? <span>{t('figTokens')} {account.pick.tokens}</span> : null}
                                                     {account.pick.ageMs > 0 ? <span>{t('ago', { dur: formatRelativeSec(account.pick.ageMs) })}</span> : null}
-                                                    {account.pick.error ? <span className="rt-chip bad">{account.pick.error}</span> : null}
                                                 </p>
+                                            ) : null}
+                                            {account.pick?.error ? (
+                                                <TapReveal fullText={account.pick.error} mono className="rt-pick-err-btn">
+                                                    <span className="rt-pick-err">{account.pick.error}</span>
+                                                </TapReveal>
                                             ) : null}
                                             <span className="tag" aria-hidden="true">{badge ?? ''}</span>
                                         </li>
@@ -457,6 +432,7 @@ export function StageView(props: StageViewProps) {
                         selectedTitle={selectedTitle}
                         onBackToLive={onBackToLive}
                         onJumpLatestError={onJumpLatestError}
+                        onSelectTrace={onSelectTrace}
                     />
                 </>
             )}

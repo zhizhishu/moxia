@@ -3208,7 +3208,7 @@
       "scopeTip": "先判斷排除項。未被排除的請求，全站模式一律審查；組合模式只審查符合任一包含項的請求。",
       "scopeOff": "關閉",
       "scopeGlobal": "全站生效",
-      "scopeChannels": "按方案與渠道組合",
+      "scopeChannels": "自訂範圍",
       "scopePickChannels": "選擇要審查的渠道",
       "scopeSearchChannel": "搜索渠道",
       "scopeNoChannel": "沒有渠道",
@@ -3490,7 +3490,7 @@
       "previewEmpty": "尚未新增包含項，不審查任何請求。",
       "previewChannels": "只審：{names}；排除：{excluded}",
       "noExcludes": "無",
-      "needScope": "啟用審查前，請選擇「全站生效」或「按方案與渠道組合」。",
+      "needScope": "啟用審查前，請選擇「全站生效」或「自訂範圍」。",
       "needInclude": "儲存前，請在包含清單中至少新增一個方案、渠道或方案內渠道。",
       "previewExcludedAll": "包含的每一項都被排除覆蓋了，目前不會審查任何請求。"
     },

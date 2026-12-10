@@ -25,6 +25,9 @@
   --rt-c4: oklch(0.56 0.13 305);
   --rt-c5: oklch(0.56 0.12 182);
   --rt-c6: oklch(0.58 0.14 30);
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
   color: var(--rt-fg);
 }
 
@@ -45,6 +48,9 @@ html.dark .moxia-rt,
   flex-direction: column;
   gap: 8px;
   margin-bottom: 12px;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 .moxia-rt .rt-head-row {
@@ -53,6 +59,9 @@ html.dark .moxia-rt,
   align-items: center;
   justify-content: space-between;
   gap: 10px 14px;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 .moxia-rt .rt-head-title {
@@ -60,6 +69,8 @@ html.dark .moxia-rt,
   flex-direction: column;
   gap: 2px;
   min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 .moxia-rt .rt-head-title h1 {
@@ -80,8 +91,11 @@ html.dark .moxia-rt,
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
   font-size: 12px;
   color: var(--rt-muted);
+  overflow-wrap: anywhere;
 }
 
 .moxia-rt .rt-livedot {
@@ -138,6 +152,9 @@ html.dark .moxia-rt,
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 .moxia-rt .rt-scope {
@@ -177,7 +194,7 @@ html.dark .moxia-rt,
 }
 
 .moxia-rt .rt-user-picker {
-  width: 210px;
+  width: 220px;
   min-width: 160px;
   max-width: 100%;
 }
@@ -218,8 +235,26 @@ html.dark .moxia-rt,
 
 .moxia-rt .rt-hint {
   margin: 0;
+  min-width: 0;
+  max-width: 100%;
   font-size: 12px;
   color: var(--rt-muted);
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 640px) {
+  .moxia-rt .rt-head-tools {
+    width: 100%;
+    gap: 8px;
+  }
+  .moxia-rt .rt-user-picker {
+    flex: 1 1 100%;
+    width: 100%;
+    min-width: 0;
+  }
+  .moxia-rt .rt-scope {
+    max-width: 100%;
+  }
 }
 
 /* ---------------- 主舞台卡片（1:1 Magpie .rt） ---------------- */
@@ -229,6 +264,9 @@ html.dark .moxia-rt,
   border-radius: 14px;
   padding: 14px 16px 12px;
   margin: 0 0 16px;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
   box-shadow: var(--elevation-2xs);
 }
 
@@ -295,15 +333,16 @@ html.dark .moxia-rt,
 .moxia-rt .rt-stage {
   position: relative;
   display: grid;
-  grid-template-columns: fit-content(max(132px, 17%)) fit-content(max(128px, 15%)) minmax(0, 1fr);
-  column-gap: 56px;
+  grid-template-columns: clamp(136px, 18%, 208px) clamp(122px, 14%, 162px) minmax(0, 1fr);
+  column-gap: clamp(28px, 4vw, 52px);
   align-items: center;
   padding: 24px 2px;
   min-height: 152px;
 }
 
 .moxia-rt .rt-stage > :is(.rt-srcs, .rt-hub) {
-  min-width: 128px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .moxia-rt .rt-wires,
@@ -534,6 +573,27 @@ html.dark .moxia-rt,
   stroke-linejoin: round;
 }
 
+.moxia-rt .rt-tap-trigger {
+  appearance: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: inherit;
+  cursor: pointer;
+  min-width: 0;
+  max-width: 100%;
+  border-radius: 5px;
+  transition: opacity 0.15s ease, background-color 0.15s ease;
+}
+
+.moxia-rt .rt-tap-trigger:focus-visible {
+  outline: 2px solid var(--rt-accent);
+  outline-offset: 2px;
+}
+
 /* ---------------- 左侧调用方节点 & 中央 Moxia 网关节点 ---------------- */
 .moxia-rt .rt-srcs {
   position: relative;
@@ -550,7 +610,10 @@ html.dark .moxia-rt,
 .moxia-rt .rt-node {
   position: relative;
   z-index: 1;
+  width: 100%;
   min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -567,11 +630,12 @@ html.dark .moxia-rt,
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
+  width: 30px;
+  height: 30px;
   margin-bottom: 3px;
-  border-radius: 8px;
-  background: color-mix(in oklch, var(--rt-agent, var(--rt-accent)) 14%, var(--rt-card-2));
+  border-radius: 9px;
+  border: 1px solid color-mix(in oklch, var(--rt-agent, var(--rt-accent)) 26%, var(--rt-line));
+  background: var(--rt-card-2);
   color: var(--rt-agent, var(--rt-accent));
 }
 
@@ -585,15 +649,29 @@ html.dark .moxia-rt,
   white-space: nowrap;
 }
 
-.moxia-rt .rt-src b::before {
-  content: "";
-  display: inline-block;
+.moxia-rt .rt-src-title,
+.moxia-rt .rt-tap-trigger.rt-src-title {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.moxia-rt .rt-src-dot {
+  flex: none;
   width: 7px;
   height: 7px;
-  margin: 0 6px 1px 0;
   border-radius: 50%;
   background: var(--rt-agent, var(--rt-accent));
-  vertical-align: middle;
+}
+
+.moxia-rt .rt-src-title b {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .moxia-rt .rt-node small {
@@ -605,10 +683,16 @@ html.dark .moxia-rt,
   white-space: nowrap;
 }
 
-.moxia-rt .rt-src-sub {
+.moxia-rt .rt-src-sub,
+.moxia-rt .rt-tap-trigger.rt-src-sub {
+  font-size: 11px;
+  color: var(--rt-muted);
   display: flex;
+  align-items: center;
   justify-content: center;
   gap: 4px;
+  width: 100%;
+  min-width: 0;
   max-width: 100%;
 }
 
@@ -616,10 +700,15 @@ html.dark .moxia-rt,
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .moxia-rt .rt-src-sub .ef {
   flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .moxia-rt .rt-src-sub .ef::before {
@@ -630,6 +719,12 @@ html.dark .moxia-rt,
 .moxia-rt .rt-node.idle-src {
   border-style: dashed;
   background: var(--rt-card-2);
+}
+
+.moxia-rt .rt-node.idle-src b,
+.moxia-rt .rt-node.idle-src small {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .moxia-rt .rt-hub {
@@ -646,6 +741,9 @@ html.dark .moxia-rt,
   border-radius: 999px;
   background: var(--rt-accent);
   color: var(--primary-foreground);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -685,6 +783,8 @@ html.dark .moxia-rt,
   background: var(--rt-card);
   border: 1px solid var(--rt-line);
   border-radius: 10px;
+  min-width: 0;
+  max-width: 100%;
   font-size: 13px;
   transition: opacity 0.25s ease, border-color 0.25s ease, background-color 0.25s ease;
 }
@@ -696,6 +796,10 @@ html.dark .moxia-rt,
   background: var(--rt-card-2);
   text-align: center;
   padding: 16px 12px;
+}
+
+.moxia-rt .rt-accts li:where(:not(.rest):not(.idle)):hover {
+  border-color: color-mix(in oklch, var(--rt-accent) 32%, var(--rt-line));
 }
 
 .moxia-rt .rt-accts .dot {
@@ -796,6 +900,7 @@ html.dark .moxia-rt,
   position: absolute;
   right: 10px;
   top: -10px;
+  z-index: 3;
   padding: 1px 7px;
   border-radius: 6px;
   background: var(--rt-red);
@@ -804,6 +909,10 @@ html.dark .moxia-rt,
   font-size: 10.5px;
   font-weight: 600;
   line-height: 1.5;
+  max-width: calc(100% - 20px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   opacity: 0;
   transform: translateY(4px) scale(0.9);
   transition: opacity 0.25s ease, transform 0.25s ease;
@@ -819,19 +928,46 @@ html.dark .moxia-rt,
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 5px 7px;
+  gap: 4px 6px;
   min-width: 0;
+  max-width: 100%;
+}
+
+.moxia-rt .rt-acct-name-tap,
+.moxia-rt .rt-mdl-tap {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.moxia-rt .rt-acct-name-tap:hover .rt-acct-name {
+  text-decoration: underline;
+  text-decoration-color: var(--rt-faint);
+  text-underline-offset: 2px;
+}
+
+.moxia-rt .rt-mdl-tap {
+  justify-self: start;
+}
+
+.moxia-rt .rt-mdl-tap:hover code.mdl {
+  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--rt-accent) 35%, var(--rt-line));
 }
 
 .moxia-rt .rt-acct-name {
   font-weight: 600;
   color: var(--rt-fg);
+  min-width: 0;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .moxia-rt code.mdl {
+  display: inline-block;
+  vertical-align: middle;
   font-family: var(--rt-code);
   font-size: 11px;
   line-height: 1.5;
@@ -839,6 +975,7 @@ html.dark .moxia-rt,
   background: var(--rt-card-2);
   border-radius: 5px;
   padding: 0 5px;
+  min-width: 0;
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -853,6 +990,9 @@ html.dark .moxia-rt,
   border-radius: 999px;
   border: 1px solid var(--rt-line);
   color: var(--rt-muted);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -878,6 +1018,10 @@ html.dark .moxia-rt,
   font-style: normal;
   font-size: 12px;
   color: var(--rt-muted);
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
   text-align: right;
@@ -925,6 +1069,43 @@ html.dark .moxia-rt,
   }
 }
 
+.moxia-rt .rt-pick-err-btn,
+.moxia-rt .rt-accts li > .rt-pick-err {
+  grid-column: 2 / -1;
+}
+
+.moxia-rt .rt-pick-err-btn {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  text-align: left;
+}
+
+.moxia-rt .rt-pick-err-btn:hover .rt-pick-err {
+  border-color: color-mix(in oklch, var(--rt-red) 50%, var(--rt-line));
+}
+
+.moxia-rt .rt-pick-err {
+  margin: 2px 0 0;
+  padding: 4px 8px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in oklch, var(--rt-red) 32%, var(--rt-line));
+  background: var(--rt-red-soft);
+  color: var(--rt-red);
+  font-size: 11px;
+  line-height: 1.45;
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
 .moxia-rt .rt-accts li.rt-fold {
   display: flex;
   justify-content: center;
@@ -958,9 +1139,11 @@ html.dark .moxia-rt,
 }
 
 .moxia-rt .rt-cap {
-  flex: 1 1 24em;
+  flex: 1 1 260px;
   margin: 0;
   min-height: 52px;
+  min-width: 0;
+  max-width: 100%;
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -970,8 +1153,18 @@ html.dark .moxia-rt,
   color: var(--rt-fg);
 }
 
+.moxia-rt .rt-cap-tap {
+  display: block;
+  width: 100%;
+  text-align: left;
+}
+
 .moxia-rt .rt-cap-line {
   margin: 0;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
   animation: rtin 0.35s ease-out;
 }
 
@@ -1059,12 +1252,36 @@ html.dark .moxia-rt,
   align-items: center;
   justify-content: space-between;
   gap: 6px 10px;
+  min-width: 0;
+  max-width: 100%;
   font-size: 12.5px;
   font-weight: 600;
   color: var(--rt-fg);
 }
 
+.moxia-rt .rt-log-title-tap,
+.moxia-rt .rt-h-name-tap {
+  min-width: 0;
+  max-width: 100%;
+  display: inline-flex;
+  align-items: center;
+  text-align: left;
+}
+
+.moxia-rt .rt-log-title-tap {
+  flex: 1 1 auto;
+}
+
+.moxia-rt .rt-log-title {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
 .moxia-rt .rt-back {
+  flex: none;
+  white-space: nowrap;
   padding: 2px 9px;
   border-radius: 7px;
   border: 1px solid var(--rt-line);
@@ -1094,9 +1311,13 @@ html.dark .moxia-rt,
 .moxia-rt .rt-steps li {
   position: relative;
   padding-left: 18px;
+  min-width: 0;
+  max-width: 100%;
   font-size: 12.5px;
   line-height: 1.45;
   color: var(--rt-fg-2);
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .moxia-rt .rt-steps li::before {
@@ -1169,6 +1390,8 @@ html.dark .moxia-rt,
   display: grid;
   gap: 6px;
   align-content: start;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .moxia-rt .rt-time-head,
@@ -1177,6 +1400,8 @@ html.dark .moxia-rt,
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
   font-size: 12px;
   font-weight: 600;
   color: var(--rt-fg-2);
@@ -1240,6 +1465,8 @@ html.dark .moxia-rt,
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .moxia-rt .rt-swatch {
@@ -1258,6 +1485,8 @@ html.dark .moxia-rt,
   background: var(--rt-card-2);
   display: grid;
   gap: 6px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .moxia-rt .rp-top {
@@ -1265,6 +1494,8 @@ html.dark .moxia-rt,
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .moxia-rt .rp-tag {
@@ -1349,6 +1580,8 @@ html.dark .moxia-rt,
   padding: 0 4px;
   list-style: none;
   margin: 0;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .moxia-rt .rp-track::before {
@@ -1388,12 +1621,18 @@ html.dark .moxia-rt,
 /* ---------------- 下方两栏：近期路由历史 & 渠道健康 ---------------- */
 .moxia-rt .rt-more {
   padding-bottom: 12px;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 .moxia-rt .rt-cols {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 14px 16px;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 .moxia-rt .rt-more.min1150 .rt-cols {
@@ -1407,6 +1646,8 @@ html.dark .moxia-rt,
   border-radius: 14px;
   padding: 12px 14px;
   min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
   box-shadow: var(--elevation-2xs);
 }
 
@@ -1473,6 +1714,7 @@ html.dark .moxia-rt,
   top: calc(100% + 4px);
   z-index: var(--z-overlay, 50);
   min-width: 156px;
+  max-width: min(220px, calc(100vw - 24px));
   padding: 6px;
   border-radius: 10px;
   border: 1px solid var(--rt-line);
@@ -1513,9 +1755,19 @@ html.dark .moxia-rt,
   padding: 5px 8px;
   border-radius: 8px;
   background: var(--rt-card-2);
+  min-width: 0;
+  max-width: 100%;
   font-size: 12px;
   font-weight: 600;
   color: var(--rt-fg);
+}
+
+.moxia-rt .rt-rq-group-title,
+.moxia-rt .rt-rq-group-detail {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .moxia-rt .rt-rq-group-head small {
@@ -1542,8 +1794,11 @@ html.dark .moxia-rt,
   display: flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
+  max-width: 100%;
   border-radius: 8px;
   border: 1px solid transparent;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 
 .moxia-rt .rt-rq:hover {
@@ -1556,13 +1811,15 @@ html.dark .moxia-rt,
 }
 
 .moxia-rt .rt-rq-open {
-  flex: 1;
+  flex: 1 1 auto;
   min-width: 0;
-  display: flex;
-  flex-wrap: wrap;
+  max-width: 100%;
+  display: grid;
+  grid-template-columns: 56px minmax(84px, 1fr) minmax(92px, 1.15fr) minmax(84px, 1fr) auto auto;
   align-items: center;
-  gap: 4px 10px;
-  padding: 6px 8px;
+  column-gap: 10px;
+  row-gap: 4px;
+  padding: 7px 8px;
   border: 0;
   background: transparent;
   text-align: left;
@@ -1572,7 +1829,7 @@ html.dark .moxia-rt,
 }
 
 .moxia-rt .rt-rq-time {
-  flex: none;
+  white-space: nowrap;
   color: var(--rt-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -1582,7 +1839,14 @@ html.dark .moxia-rt,
   align-items: center;
   gap: 5px;
   min-width: 0;
-  max-width: 190px;
+  max-width: 100%;
+}
+
+.moxia-rt .rt-rq-client-ic {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  border-radius: 3px;
 }
 
 .moxia-rt .rt-rq-dot {
@@ -1593,6 +1857,7 @@ html.dark .moxia-rt,
 }
 
 .moxia-rt .rt-rq-caller-name {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1600,12 +1865,27 @@ html.dark .moxia-rt,
   font-weight: 500;
 }
 
+.moxia-rt .rt-rq-model {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+}
+
 .moxia-rt .rt-rq-target {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 5px;
   color: var(--rt-fg);
   min-width: 0;
+  max-width: 100%;
+}
+
+.moxia-rt .rt-rq-channel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .moxia-rt .rt-rq-status {
@@ -1645,6 +1925,8 @@ html.dark .moxia-rt,
   border-radius: 5px;
   color: var(--rt-amber);
   background: var(--rt-amber-soft);
+  flex: none;
+  white-space: nowrap;
 }
 
 .moxia-rt .rt-hydrated {
@@ -1655,13 +1937,28 @@ html.dark .moxia-rt,
   color: var(--rt-muted);
 }
 
-.moxia-rt .rt-rq-metrics {
-  margin-left: auto;
+.moxia-rt .rt-rq-badges {
   display: inline-flex;
   align-items: center;
+  gap: 4px;
+  flex: none;
+  white-space: nowrap;
+}
+
+.moxia-rt .rt-rq-metrics {
+  display: inline-flex;
+  align-items: center;
+  justify-self: end;
   gap: 8px;
+  flex: none;
   color: var(--rt-muted);
   font-variant-numeric: tabular-nums;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.moxia-rt .rt-rq-metric {
+  white-space: nowrap;
 }
 
 .moxia-rt .rt-rq-replay {
@@ -1680,6 +1977,68 @@ html.dark .moxia-rt,
 .moxia-rt .rt-rq-replay:hover {
   color: var(--rt-fg);
   border-color: var(--rt-accent);
+}
+
+/* 窄面板 / 指标较多的紧凑请求行（保留单元格外框与逐行重排） */
+.moxia-rt .rt-panel-reqs.reqs-compact .rt-rq-list {
+  gap: 6px;
+}
+
+.moxia-rt .rt-panel-reqs.reqs-compact .rt-rq {
+  align-items: flex-start;
+  gap: 6px;
+  padding: 8px 9px;
+  border-color: var(--rt-line);
+  border-radius: 10px;
+  background: var(--rt-card);
+}
+
+.moxia-rt .rt-panel-reqs.reqs-compact .rt-rq.sel {
+  border-color: var(--rt-accent);
+  background: color-mix(in oklch, var(--rt-accent) 4%, var(--rt-card-2));
+}
+
+.moxia-rt .rt-panel-reqs.reqs-compact .rt-rq-open {
+  padding: 0;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  column-gap: 7px;
+  row-gap: 5px;
+}
+
+.moxia-rt .rt-panel-reqs.reqs-compact .rt-rq-time {
+  grid-area: 1 / 1;
+}
+
+.moxia-rt .rt-panel-reqs.reqs-compact .rt-rq-caller {
+  grid-area: 1 / 2;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.moxia-rt .rt-panel-reqs.reqs-compact .rt-rq-badges {
+  grid-area: 1 / 3;
+  justify-self: end;
+}
+
+.moxia-rt .rt-panel-reqs.reqs-compact .rt-rq-model {
+  grid-area: 2 / 1 / 3 / -1;
+}
+
+.moxia-rt .rt-panel-reqs.reqs-compact .rt-rq-target {
+  grid-area: 3 / 1 / 4 / -1;
+}
+
+.moxia-rt .rt-panel-reqs.reqs-compact .rt-rq-metrics {
+  grid-area: 4 / 1 / 5 / -1;
+  justify-self: start;
+  flex-wrap: wrap;
+  gap: 3px 10px;
+  white-space: normal;
+}
+
+.moxia-rt .rt-panel-reqs.reqs-compact .rt-rq-replay {
+  margin-top: -1px;
+  margin-right: 0;
 }
 
 /* 渠道健康列表 */
@@ -1703,7 +2062,14 @@ html.dark .moxia-rt,
   border-radius: 9px;
   border: 1px solid var(--rt-line);
   background: var(--rt-card);
+  min-width: 0;
+  max-width: 100%;
   font-size: 12px;
+  transition: border-color 0.15s ease;
+}
+
+.moxia-rt .rt-h:hover {
+  border-color: color-mix(in oklch, var(--rt-accent) 32%, var(--rt-line));
 }
 
 .moxia-rt .rt-h .dot {
@@ -1728,6 +2094,8 @@ html.dark .moxia-rt,
 .moxia-rt .rt-h-name {
   font-weight: 600;
   color: var(--rt-fg);
+  min-width: 0;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1736,6 +2104,7 @@ html.dark .moxia-rt,
 .moxia-rt .rt-h-state {
   font-size: 11px;
   color: var(--rt-muted);
+  white-space: nowrap;
 }
 
 .moxia-rt .rt-h.is-healthy .rt-h-state {
@@ -1752,14 +2121,25 @@ html.dark .moxia-rt,
 
 .moxia-rt .rt-h-sub {
   grid-column: 2 / -1;
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  justify-content: space-between;
   gap: 4px 8px;
+  min-width: 0;
+  max-width: 100%;
   font-size: 11px;
   color: var(--rt-muted);
   font-variant-numeric: tabular-nums;
+}
+
+.moxia-rt .rt-h-sub code.mdl {
+  justify-self: start;
+  max-width: 100%;
+}
+
+.moxia-rt .rt-h-tally {
+  white-space: nowrap;
+  text-align: right;
 }
 
 .moxia-rt .rt-empty {
@@ -1786,24 +2166,26 @@ html.dark .moxia-rt,
 }
 
 /* ---------------- 响应式断点（1:1 Magpie .max720 / .max560） ---------------- */
-.moxia-rt .rt:is(.max720, .max560) .rt-done {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+.moxia-rt .rt.max720 .rt-stage {
+  grid-template-columns: clamp(118px, 21%, 164px) clamp(108px, 18%, 144px) minmax(0, 1fr);
+  column-gap: 24px;
+  padding: 20px 0;
+}
+
+.moxia-rt .rt.max560 {
+  padding: 12px 12px 10px;
 }
 
 .moxia-rt .rt.max560 .rt-stage {
-  grid-template-columns: 1fr 1fr;
-  column-gap: 24px;
-  row-gap: 24px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  column-gap: 14px;
+  row-gap: 18px;
   padding: 16px 0;
-}
-
-.moxia-rt .rt.max560 .rt-stage > :is(.rt-srcs, .rt-hub) {
-  min-width: 0;
 }
 
 .moxia-rt .rt.max560 .rt-accts {
   grid-column: 1 / -1;
-  padding-left: 20px;
+  padding-left: 18px;
 }
 
 .moxia-rt .rt.max560 .rt-accts li {
@@ -1813,10 +2195,84 @@ html.dark .moxia-rt,
 .moxia-rt .rt.max560 .rt-accts li > em {
   grid-column: 2;
   text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.moxia-rt .rt:is(.max900, .max720, .max560) .rt-done {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px 12px;
 }
 
 .moxia-rt .rt.max560 .rt-stats {
-  gap: 14px;
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--rt-line);
+}
+
+.moxia-rt .rt.max560 .rp-speeds {
+  margin-left: 0;
+}
+
+.moxia-rt .rt.max560 .rp-stop {
+  margin-left: auto;
+}
+
+/* Radix 把弹层挂到 body；这里用全局主题变量，不依赖舞台作用域。 */
+.rt-tap-popover {
+  box-sizing: border-box;
+  width: auto;
+  min-width: 180px;
+  max-width: min(360px, calc(100vw - 24px));
+  padding: 10px 12px;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: var(--elevation-md);
+  z-index: var(--z-overlay, 50);
+}
+
+.rt-tap-popover .rt-tap-text {
+  margin: 0;
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  user-select: text;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.rt-tap-popover .rt-tap-text.mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11.5px;
+}
+
+.rt-tap-popover .rt-tap-copy {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--muted);
+  color: var(--muted-foreground);
+  cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease;
+}
+
+.rt-tap-popover .rt-tap-copy:hover {
+  color: var(--foreground);
+  border-color: var(--primary);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1832,7 +2288,9 @@ html.dark .moxia-rt,
   .moxia-rt .rp-tag::before {
     animation: none;
   }
-  .moxia-rt .rt-accts li {
+  .moxia-rt .rt-accts li,
+  .moxia-rt .rt-tap-trigger,
+  .rt-tap-popover .rt-tap-copy {
     transition: none;
   }
 }

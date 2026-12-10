@@ -18,11 +18,12 @@ func TestMediaTaskListByOwnerMergesAndFilters(t *testing.T) {
 		id    string
 		owner int
 		model string
+		ua    string
 	}{
-		{"image", "img-a", 7, "gpt-image-1"},
-		{"mj", "mj-a", 7, "mj_imagine"},
-		{"video", "vid-a", 7, "doubao-video"},
-		{"image", "img-b", 8, "gpt-image-1"}, // 别人的，不能出现
+		{"image", "img-a", 7, "gpt-image-1", "img-client/1.0"},
+		{"mj", "mj-a", 7, "mj_imagine", ""},
+		{"video", "vid-a", 7, "doubao-video", "vid-client/1.0"},
+		{"image", "img-b", 8, "gpt-image-1", "img-other/1.0"}, // 别人的，不能出现
 	}
 	for i, row := range seed {
 		created := now - int64(100-i) // img-a 最老，vid-a 最新（相对 seed 内顺序）
@@ -31,7 +32,7 @@ func TestMediaTaskListByOwnerMergesAndFilters(t *testing.T) {
 			task := model.ImageTask{
 				TaskID: row.id, CreatedAt: created, ExpiresAt: now + 3600,
 				Status: model.ImageTaskStatusCompleted, OwnerUserID: row.owner, OwnerTokenID: 1,
-				Model: row.model, CompletedAt: now - 5,
+				Model: row.model, CompletedAt: now - 5, RequestUserAgent: row.ua,
 			}
 			if err := db.GetDB().Create(&task).Error; err != nil {
 				t.Fatalf("seed image: %v", err)
@@ -47,7 +48,7 @@ func TestMediaTaskListByOwnerMergesAndFilters(t *testing.T) {
 		case "video":
 			task := model.VideoTask{
 				CreatedAt: created, UpstreamTaskID: row.id, Model: row.model,
-				Status: model.VideoTaskSuccess, OwnerUserID: row.owner, OwnerTokenID: 1,
+				Status: model.VideoTaskSuccess, OwnerUserID: row.owner, OwnerTokenID: 1, RequestUserAgent: row.ua,
 			}
 			if err := db.GetDB().Create(&task).Error; err != nil {
 				t.Fatalf("seed video: %v", err)
@@ -83,6 +84,11 @@ func TestMediaTaskListByOwnerMergesAndFilters(t *testing.T) {
 	// 图片行 finish 用 completed_at。
 	if rows[2].FinishTime != now-5 {
 		t.Fatalf("image finish_time = %d, want %d", rows[2].FinishTime, now-5)
+	}
+	// UA 列与库表同口径：video/image 有值，MJ 行本地不存（空）。
+	if rows[0].RequestUserAgent != "vid-client/1.0" || rows[1].RequestUserAgent != "" || rows[2].RequestUserAgent != "img-client/1.0" {
+		t.Fatalf("request user agents = %q/%q/%q, want vid-client/1.0//img-client/1.0",
+			rows[0].RequestUserAgent, rows[1].RequestUserAgent, rows[2].RequestUserAgent)
 	}
 
 	// 类型过滤：只要视频。

@@ -47,6 +47,9 @@ type mediaTaskListItem struct {
 	StartTime  int64  `json:"start_time"`
 	FinishTime int64  `json:"finish_time"`
 	CreatedAt  int64  `json:"created_at"`
+
+	// RequestUserAgent 是提交时的调用端 UA（512 rune 截断）；历史行没有记录就整字段不下发。
+	RequestUserAgent string `json:"request_user_agent,omitempty"`
 }
 
 type mediaTaskListResponse struct {
@@ -128,18 +131,19 @@ func listMediaTasks(c *gin.Context) {
 			resultURL = urls[row.TaskID]
 		}
 		items = append(items, mediaTaskListItem{
-			UserID:     row.OwnerUserID,
-			Kind:       row.Kind,
-			TaskID:     row.TaskID,
-			Model:      row.Model,
-			Status:     row.Status,
-			Progress:   row.Progress,
-			FailReason: row.FailReason,
-			ResultURL:  resultURL,
-			SubmitTime: row.SubmitTime,
-			StartTime:  row.StartTime,
-			FinishTime: row.FinishTime,
-			CreatedAt:  row.CreatedAt,
+			UserID:           row.OwnerUserID,
+			Kind:             row.Kind,
+			TaskID:           row.TaskID,
+			Model:            row.Model,
+			Status:           row.Status,
+			Progress:         row.Progress,
+			FailReason:       row.FailReason,
+			ResultURL:        resultURL,
+			SubmitTime:       row.SubmitTime,
+			StartTime:        row.StartTime,
+			FinishTime:       row.FinishTime,
+			CreatedAt:        row.CreatedAt,
+			RequestUserAgent: row.RequestUserAgent,
 		})
 	}
 	resp.Success(c, mediaTaskListResponse{Items: items, Total: total, Page: page, PageSize: pageSize})

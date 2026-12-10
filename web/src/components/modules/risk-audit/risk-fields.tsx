@@ -11,7 +11,7 @@ export function Card({ title, desc, actions, footer, children }: {
     children: ReactNode;
 }) {
     return (
-        <section className="rounded-3xl border border-border bg-card">
+        <section className="flex h-full flex-col rounded-3xl border border-border bg-card">
             <div className="flex flex-wrap items-center gap-2 border-b border-border/60 px-4 py-4 sm:px-6">
                 <h3 className="shrink-0 text-sm font-semibold leading-5">{title}</h3>
                 {desc ? <span className="line-clamp-2 min-w-0 flex-1 break-words text-xs leading-5 text-muted-foreground">{desc}</span> : <span className="min-w-0 flex-1" />}
@@ -41,9 +41,9 @@ export function Field({ label, tip, hint, children }: { label: string; tip?: str
 
 export const inputCls = 'h-9 w-full rounded-xl border border-input bg-background px-4 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring';
 
-/** 卡片正文：统一 16px 内边距（桌面 24px），8pt 节奏；子项一律 min-w-0，390px 不被撑宽。 */
+/** 卡片正文：统一 16px 内边距（桌面 24px），8pt 节奏；flex-1 把正文撑满整卡高；子项一律 min-w-0，390px 不被撑宽。 */
 export function CardBody({ children, className }: { children: ReactNode; className?: string }) {
-    return <div className={cn('min-w-0 max-w-full px-4 py-4 sm:px-6', className)}>{children}</div>;
+    return <div className={cn('flex-1 min-w-0 max-w-full px-4 py-4 sm:px-6', className)}>{children}</div>;
 }
 
 /** 4 / 8 / 12 列内容栅格（整行 4 字段）：子项自带 min-w-0，按档位跨 4 / 4 / 3 列。 */
@@ -55,16 +55,16 @@ export const halfFieldGridCls = 'grid min-w-0 max-w-full grid-cols-4 gap-4 md:gr
 /** 同上，给数字格用（手机两列）：手机 span-2、平板 span-4、桌面 span-3。 */
 export const metricGridCls = 'grid min-w-0 max-w-full grid-cols-4 gap-2 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-2 [&>*]:min-w-0 [&>*]:md:col-span-4 [&>*]:lg:col-span-3';
 
-/** 总览卡右侧的三枚紧凑指标（手机 2+1 行、平板 3 枚一行、桌面 3 枚铺满半栏）：子项一律 min-w-0。 */
-export const compactMetricGridCls = 'grid min-w-0 max-w-full grid-cols-4 gap-2 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-2 [&>*]:min-w-0 [&>*]:md:col-span-2 [&>*]:lg:col-span-4';
+/** 总览卡右侧的三枚紧凑指标（手机 / 平板 / 桌面都是 3 枚一行、平分半栏）：子项一律 min-w-0。 */
+export const compactMetricGridCls = 'grid h-full min-w-0 max-w-full grid-cols-3 gap-2 [&>*]:min-w-0';
 
-/** 指标格（总览卡 / 费用卡共用）：长数字宁可截断带 title，也不把格子撑宽。 */
+/** 指标格（总览卡 / 费用卡共用）：三枚一格等高；长数字宁可截断带 title，也不把格子撑宽。 */
 export function MetricTile({ label, value, sub, title }: { label: string; value: string; sub?: string; title?: string }) {
     return (
-        <div className="min-w-0 max-w-full rounded-2xl border border-border/70 bg-muted/20 px-4 py-4">
-            <div className="min-w-0 break-words text-xs text-muted-foreground">{label}</div>
-            <div className="mt-1 truncate text-xl font-semibold tabular-nums" title={title ?? value}>{value}</div>
-            {sub ? <div className="mt-1 min-w-0 break-words text-[11px] text-muted-foreground">{sub}</div> : null}
+        <div className="min-w-0 max-w-full flex h-full flex-col gap-2 rounded-2xl border border-border/70 bg-card/80 px-2 py-2 sm:px-4 sm:py-4">
+            <div className="min-h-8 min-w-0 break-words text-xs leading-4 text-muted-foreground">{label}</div>
+            <div className="truncate text-lg sm:text-xl font-semibold tabular-nums" title={title ?? value}>{value}</div>
+            {sub ? <div className="mt-auto line-clamp-2 min-w-0 text-[11px] leading-4 text-muted-foreground" title={sub}>{sub}</div> : null}
         </div>
     );
 }

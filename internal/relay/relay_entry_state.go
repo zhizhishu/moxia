@@ -205,6 +205,7 @@ func (h *relayHandlerPhases) initRoutingTrace() {
 		StickyEnabled:   h.req != nil && h.req.stickyEnabled,
 		Candidates:      []RoutingCandidate{},
 		Tries:           []RoutingTry{},
+		Prompt:          BuildRoutingPrompt(h.internalRequest, requestState.Model),
 	}
 	if h.routeResult.AccessPlan != nil {
 		trace.AccessPlanName = h.routeResult.AccessPlan.DisplayName

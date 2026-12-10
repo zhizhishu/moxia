@@ -95,20 +95,18 @@ type RoutingTrace struct {
 	CacheWriteTokens int               `json:"cache_write_tokens,omitempty"`
 	Cost            float64            `json:"cost,omitempty"`
 	ServedModel     string             `json:"served_model,omitempty"`
+	Prompt          *RoutingPrompt     `json:"prompt,omitempty"`
 }
-
 type RoutingSummary struct {
 	Total    int `json:"total"`
 	Rerouted int `json:"rerouted"`
 	Errors   int `json:"errors"`
 }
-
 type RoutingUserSeen struct {
 	UserID       int    `json:"user_id"`
 	UserName     string `json:"user_name"`
 	RequestCount int    `json:"request_count"`
 }
-
 type RoutingSnapshot struct {
 	ServerTimeMs int64             `json:"server_time_ms"`
 	GatewayLabel string            `json:"gateway_label"`
@@ -406,8 +404,8 @@ func routingCandidatesFromItems(items []model.GroupItem, stickyIndex int, resolv
 	return candidates
 }
 
-// ParseClientLabel maps a User-Agent to the stable client label shown in the
-// routing snapshot. Unknown or empty agents are plain API clients.
+// ParseClientLabel maps a User-Agent to the stable label shown in the routing
+// snapshot; unknown or empty agents are plain API clients and only the label leaves.
 func ParseClientLabel(userAgent string) string {
 	ua := strings.ToLower(strings.TrimSpace(userAgent))
 	switch {
@@ -427,7 +425,74 @@ func ParseClientLabel(userAgent string) string {
 		return "Cline"
 	case strings.Contains(ua, "antigravity"):
 		return "Antigravity"
+	case strings.Contains(ua, "geminicli"), strings.Contains(ua, "gemini-cli"):
+		return "Gemini CLI"
+	case strings.Contains(ua, "windsurf"):
+		return "Windsurf"
+	case strings.Contains(ua, "kilo-code"), strings.Contains(ua, "kilocode"):
+		return "Kilo Code"
+	case strings.Contains(ua, "openclaw"):
+		return "OpenClaw"
+	case strings.Contains(ua, "lobechat"), strings.Contains(ua, "lobe-chat"):
+		return "LobeChat"
+	case strings.Contains(ua, "copilot"):
+		return "GitHub Copilot"
+	case hasClientToken(ua, "zed"):
+		return "Zed"
+	case hasClientToken(ua, "amp"):
+		return "Amp"
+	case hasClientToken(ua, "goose"):
+		return "Goose"
+	case hasClientToken(ua, "qoder"):
+		return "Qoder"
+	case hasClientToken(ua, "continue"):
+		return "Continue"
+	case strings.Contains(ua, "chatbox"):
+		return "ChatBox"
+	case strings.Contains(ua, "nextchat"):
+		return "NextChat"
+	case strings.Contains(ua, "postman"):
+		return "Postman"
+	case strings.Contains(ua, "apifox"):
+		return "Apifox"
+	case hasClientToken(ua, "trae"):
+		return "Trae"
+	case hasClientToken(ua, "kiro"):
+		return "Kiro"
+	case strings.Contains(ua, "vscode"), hasClientToken(ua, "code"):
+		return "VS Code"
+	case strings.Contains(ua, "curl/"):
+		return "curl"
+	case strings.Contains(ua, "python-httpx"), strings.Contains(ua, "python-requests"), strings.Contains(ua, "aiohttp"), hasClientToken(ua, "python"):
+		return "Python"
+	case strings.Contains(ua, "node-fetch"), strings.Contains(ua, "undici"), strings.Contains(ua, "axios/"), hasClientToken(ua, "node"):
+		return "Node.js"
+	case strings.Contains(ua, "go-http-client"):
+		return "Go"
+	case strings.Contains(ua, "mozilla/"):
+		return "Browser"
 	default:
 		return "API"
 	}
+}
+
+// hasClientToken reports whether the lowercase agent carries token as a whole product
+// name: both ends must fall on a boundary, so "zed" fits "Zed/0.180" and "(Zed)", not "Zeditor".
+func hasClientToken(ua, token string) bool {
+	for offset := 0; ; {
+		idx := strings.Index(ua[offset:], token)
+		if idx < 0 {
+			return false
+		}
+		idx += offset
+		end := idx + len(token)
+		if (idx == 0 || !isClientTokenByte(ua[idx-1])) && (end == len(ua) || !isClientTokenByte(ua[end])) {
+			return true
+		}
+		offset = idx + 1
+	}
+}
+
+func isClientTokenByte(b byte) bool {
+	return b >= 'a' && b <= 'z' || b >= '0' && b <= '9'
 }

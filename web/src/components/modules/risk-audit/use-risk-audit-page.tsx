@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { useAPIKeyList } from '@/api/endpoints/apikey';
 import type { AccessPlan } from '@/api/endpoints/access-plan';
-import { useChannelList } from '@/api/endpoints/channel';
+import { useChannelList, type Channel } from '@/api/endpoints/channel';
 import { useModelTest } from '@/api/endpoints/model';
 import { useSetSetting } from '@/api/endpoints/setting';
 import { REQUEST_AUDIT_RECORD_PAGE_SIZE, REQUEST_AUDIT_SETTING_KEY, effectiveRetentionDays, requestAuditDecisionNeedsRule, requestAuditSaveIssue, ruleHasUsableLiterals, serializeRequestAuditConfig, useReleaseRequestAuditPolicyBlock, useRequestAuditCost, useRequestAuditRecords, useRequestAuditSetting, type RequestAuditConfig, type RequestAuditRecord, type RequestAuditRule, type RequestAuditSaveIssue,
@@ -15,6 +15,7 @@ import { getSelectedChannelModels } from '@/components/modules/channel/channel-u
 import { DEFAULT_MODEL_TEST_TIMEOUT_SECONDS, channelTestUpstreamPath, sanitizeChannelTestError } from '@/lib/channel-test';
 import { pickChannelDraft, shouldPersist } from './channel-draft';
 import { recordConfigIncomplete } from './record-view';
+import { mergePresetPack, type PresetPackId } from './rule-presets';
 
 /** 一次连通性测试的结果（展示用，错误文本已脱敏）。 */
 export type MethodConnectivityResult = {
@@ -65,8 +66,25 @@ const SAVE_ISSUE_KEY: Record<Exclude<RequestAuditSaveIssue, null>, string> = {
     scopeEmpty: 'scope.needInclude',
 };
 
-/** `plans` 由页面顶层一次性查好传进来（useAccessPlanList 在 index.tsx 调）：范围卡的方案选择器要用真实方案名。 */
-export function useRiskAuditPage(plans: AccessPlan[] = []) {
+/** 渠道类型 8 / 9（与后端 OutboundType 对齐）：这里只比数字，不把运行时 ChannelType 拖进 hook。 */
+const CHANNEL_TYPE_OPENAI_DECISIONS = 8;
+const CHANNEL_TYPE_OPENAI_MODERATION = 9;
+
+/** 选渠道候选（两条方法共用）：类型匹配的排前面，其余按原序跟在后面（两段各自仍是渠道 id 升序）；只给匹配项打 badge、不拼 label，不改入参，没有匹配项就原样返回。 */
+function partitionChannelOptions(options: SearchableSelectOption[], channels: Channel[], type: number, badge: string): SearchableSelectOption[] {
+    const typeOf = new Map(channels.map((channel) => [String(channel.id), channel.type]));
+    const matched: SearchableSelectOption[] = [];
+    const rest: SearchableSelectOption[] = [];
+    for (const option of options) {
+        if (typeOf.get(option.value) === type) matched.push({ ...option, badge });
+        else rest.push(option);
+    }
+    return matched.length > 0 ? [...matched, ...rest] : options;
+}
+
+/** `plans` 由页面顶层一次性查好传进来（useAccessPlanList 在 index.tsx 调）：范围卡的方案选择器要用真实方案名。
+ * `pageLocale` 是页面当前语言标签（zh-Hans / zh-Hant / en），给预设包挑语言；hook 自己不读 useLocale。 */
+export function useRiskAuditPage(plans: AccessPlan[] = [], pageLocale = 'en') {
     const t = useTranslations('riskAudit');
     const { raw, config, error, isLoading } = useRequestAuditSetting();
     const setSetting = useSetSetting();
@@ -209,6 +227,13 @@ export function useRiskAuditPage(plans: AccessPlan[] = []) {
         if (!saved) setDraft(next);
         return saved;
     };
+    // 预设包（快速开始卡 / 决策卡一键导入共用）：并进草稿再走同一套保存闸门；没有新增就不保存、不提示。
+    const applyPresetPack = (packId: PresetPackId, locale: string = pageLocale): number => {
+        const { rules, added } = mergePresetPack(draft.rules, packId, locale);
+        if (added === 0) return 0;
+        saveConfig({ ...draft, rules });
+        return added;
+    };
     const upsertRule = (next: RequestAuditRule) => {
         // 换 id 也算改同一条：按打开弹窗时那条的原 id 定位，不能按新 id 找（否则会多出一条）。
         const originalId = editing?.mode === 'edit' ? editing.rule.id : null;
@@ -273,6 +298,9 @@ export function useRiskAuditPage(plans: AccessPlan[] = []) {
     }));
     const modelOptions: SearchableSelectOption[] = channelModels.map((model) => ({ value: model, label: model }));
     const openaiModelOptions: SearchableSelectOption[] = openaiModels.map((model) => ({ value: model, label: model }));
+    // 两条方法的下拉先列「类型对得上的渠道」（8 = OpenAI 决策 / 9 = OpenAI 审查），其余照常跟在后面。
+    const decisionChannelOptions = partitionChannelOptions(channelOptions, channels, CHANNEL_TYPE_OPENAI_DECISIONS, 'Decisions');
+    const openaiChannelOptions = partitionChannelOptions(channelOptions, channels, CHANNEL_TYPE_OPENAI_MODERATION, 'Moderation');
 
     // ── 一次性连通性测试（Track 12）───────────────────────────────────────────
     // 决策模型 → /v1/decisions，OpenAI 审查 → /v1/moderations。两条方法各持一份
@@ -442,7 +470,7 @@ export function useRiskAuditPage(plans: AccessPlan[] = []) {
     // 保留策略提示（页面只展示、不编辑）：缺省/非法值按后端默认 30/180 天。
     const retention = effectiveRetentionDays(draft);
 
-    return { t, raw, config, error, isLoading, setSetting, channelItems, keys, keysLoading, plans, draft, setDraft, syncedRaw, setSyncedRaw, editing, setEditing, recordsPage, setRecordsPage, expandedRecords, setExpandedRecords, recordsQuery, records, recordsTotal, recordsTotalPages, releasePolicyBlock, releasingBlockID, setReleasingBlockID, handleReleasePolicyBlock, toggleRecord, costQuery, costRows, costTotals, channels, openaiChannel, openaiModels, currentChannel, channelModels, saveConfigRaw, pickChannel, mutateOpenAI, pickOpenAIChannel, toggleOpenAI, saveConfig, saveScope, upsertRule, removeRule, toggleRule, enabledRules, recordKeyLabel, recordOwnerLabel, partiallyUncovered, recordVerdictTone, recordVerdictLabel, recordPolicyEventLabel, channelOptions, modelOptions, openaiModelOptions, decisionsIncomplete, otherMethodsActive, retention,
+    return { t, raw, config, error, isLoading, setSetting, channelItems, keys, keysLoading, plans, draft, setDraft, syncedRaw, setSyncedRaw, editing, setEditing, recordsPage, setRecordsPage, expandedRecords, setExpandedRecords, recordsQuery, records, recordsTotal, recordsTotalPages, releasePolicyBlock, releasingBlockID, setReleasingBlockID, handleReleasePolicyBlock, toggleRecord, costQuery, costRows, costTotals, channels, openaiChannel, openaiModels, currentChannel, channelModels, saveConfigRaw, pickChannel, mutateOpenAI, pickOpenAIChannel, toggleOpenAI, saveConfig, saveScope, upsertRule, removeRule, toggleRule, enabledRules, recordKeyLabel, recordOwnerLabel, partiallyUncovered, recordVerdictTone, recordVerdictLabel, recordPolicyEventLabel, channelOptions, modelOptions, openaiModelOptions, decisionChannelOptions, openaiChannelOptions, locale: pageLocale, applyPresetPack, decisionsIncomplete, otherMethodsActive, retention,
         // Track 12 一次性连通性测试：两条方法各自的 pending / 结果 / 按钮文案。
         connectivity: {
             decision: {

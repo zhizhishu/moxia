@@ -52,6 +52,10 @@ type VideoTask struct {
 	Model        string `json:"model" gorm:"size:255;default:''"`
 	RequestModel string `json:"-" gorm:"size:255;default:''"`
 
+	// RequestUserAgent 与 ImageTask 同列同口径：提交时的调用端 UA（512 rune 截断）。
+	// 只给列表/日志识别调用端，不对外序列化，也不参与路由/计费/出站请求。
+	RequestUserAgent string `json:"-" gorm:"size:512;default:''"`
+
 	// MediaKind 记录这条任务是在哪个子路径创建的（generations / edits / extensions），
 	// 空值 = 兼容别名 /videos。轮询必须回到同一个子路径，否则上游 404 ——
 	// 上游不会把 edits 的任务挂在 generations 下面。

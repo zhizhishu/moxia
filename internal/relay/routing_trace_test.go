@@ -191,21 +191,80 @@ func TestRoutingTraceSubscribeCancelAndDoubleUnsubscribe(t *testing.T) {
 }
 
 func TestParseClientLabelAndNoSecretJSON(t *testing.T) {
-	cases := map[string]string{
-		"claude-cli/2.1.12": "Claude Code",
-		"codex_cli_rs/0.9":  "Codex",
-		"Cursor/0.48":       "Cursor",
-		"OpenCode/1.0":      "OpenCode",
-		"Cherry Studio":     "Cherry Studio",
-		"Roo-Code/3.0":      "Roo Code",
-		"Cline/2.0":         "Cline",
-		"Antigravity/1.0":   "Antigravity",
-		"python-httpx/0.27": "API",
-		"":                  "API",
+	cases := []struct{ ua, want string }{
+		// 既有客户端规则保持不变。
+		{"claude-cli/2.1.12", "Claude Code"},
+		{"codex_cli_rs/0.9", "Codex"},
+		{"Cursor/0.48", "Cursor"},
+		{"OpenCode/1.0", "OpenCode"},
+		{"Cherry Studio", "Cherry Studio"},
+		{"Roo-Code/3.0", "Roo Code"},
+		{"Cline/2.0", "Cline"},
+		{"Antigravity/1.0", "Antigravity"},
+		// 新增客户端与别名（不分大小写）。
+		{"GeminiCLI/0.1.0", "Gemini CLI"},
+		{"gemini-cli/1.0", "Gemini CLI"},
+		{"Windsurf/1.2.3", "Windsurf"},
+		{"kilo-code/4.0", "Kilo Code"},
+		{"KiloCode/1.0", "Kilo Code"},
+		{"Trae/1.0.0", "Trae"},
+		{"Kiro/0.5", "Kiro"},
+		{"OpenClaw/2026.1", "OpenClaw"},
+		{"LobeChat/1.0", "LobeChat"},
+		{"lobe-chat/1.0", "LobeChat"},
+		{"Zed/0.180", "Zed"},
+		{"zed", "Zed"},
+		{"Mozilla/5.0 (Zed)", "Zed"},
+		{"GitHubCopilotChat/0.26", "GitHub Copilot"},
+		{"vscode/1.95", "VS Code"},
+		{"Code/1.85.1", "VS Code"},
+		{"Amp/0.1", "Amp"},
+		{"amp-cli/1.0", "Amp"},
+		{"Goose/1.0", "Goose"},
+		{"Qoder/1.0", "Qoder"},
+		{"Continue/0.9", "Continue"},
+		{"ChatBox/1.0", "ChatBox"},
+		{"NextChat/2.0", "NextChat"},
+		{"PostmanRuntime/7.36", "Postman"},
+		{"Apifox/1.0", "Apifox"},
+		// 通用 HTTP 栈。
+		{"curl/8.4.0", "curl"},
+		{"python-httpx/0.27", "Python"},
+		{"python-requests/2.31", "Python"},
+		{"aiohttp/3.9", "Python"},
+		{"Python/3.12", "Python"},
+		{"node-fetch/3.3", "Node.js"},
+		{"undici/5.0", "Node.js"},
+		{"axios/1.6", "Node.js"},
+		{"Mozilla/5.0 (X11; Linux x86_64) axios/1.6.0", "Node.js"},
+		{"node/20.10.0", "Node.js"},
+		{"Go-http-client/1.1", "Go"},
+		{"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36", "Browser"},
+		// 优先级：更具体的客户端先于 VS Code、通用 HTTP 栈和 Browser。
+		{"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Code/1.85.1 Chrome/120.0 Safari/537.36", "VS Code"},
+		{"Mozilla/5.0 (Macintosh) AppleWebKit/537.36 Zed/0.180", "Zed"},
+		{"Mozilla/5.0 (Windows NT 10.0) Code/1.85.1 Trae/1.0", "Trae"},
+		{"Mozilla/5.0 (Windows NT 10.0) Code/1.85.1 Kiro/0.5", "Kiro"},
+		{"OpenCode/1.0 Mozilla/5.0", "OpenCode"},
+		{"Roo-Code/3.0 Code/1.85.1", "Roo Code"},
+		{"curl/8.4.0 Mozilla/5.0", "curl"},
+		// 短标记只认产品边界：未知产品不能被误标；空/未知一律回 API。
+		{"Customized/1.0", "API"},
+		{"Zeditor/1.7", "API"},
+		{"Scamp/2.1", "API"},
+		{"MyBarcode/3.2", "API"},
+		{"Axiosphere/2.0", "API"},
+		{"unknown-client/1.0", "API"},
+		{"", "API"},
 	}
-	for ua, want := range cases {
-		if got := ParseClientLabel(ua); got != want {
-			t.Errorf("ParseClientLabel(%q)=%q, want %q", ua, got, want)
+	for _, tc := range cases {
+		got := ParseClientLabel(tc.ua)
+		if got != tc.want {
+			t.Errorf("ParseClientLabel(%q)=%q, want %q", tc.ua, got, tc.want)
+		}
+		// 标签只回答“谁在调用”：不得回显原 UA 或其中出现的 URL。
+		if strings.Contains(got, "/") || strings.Contains(got, "://") {
+			t.Errorf("ParseClientLabel(%q)=%q echoes the raw agent or a URL", tc.ua, got)
 		}
 	}
 

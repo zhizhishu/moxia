@@ -188,7 +188,7 @@ func handlerImpl(inboundType inbound.InboundType, c *gin.Context, testChannel *d
 	// 创建实时请求状态，立即推送 "running" 给 SSE 订阅者。用户/Key 的名字从鉴权中间件放好的
 	// 上下文里取（只有名字、没有原始 Key）：和 ID 在同一把锁内一次写入，首次广播就带名字。
 	requestState := newRequestStateWithNames(requestModel, requestEndpoint, userID, apiKeyID,
-		requestOwnerNames{User: c.GetString("user_name"), APIKey: c.GetString("api_key_name")}, relayCancel)
+		requestOwnerNames{User: c.GetString("user_name"), APIKey: c.GetString("api_key_name"), UserAgent: c.Request.UserAgent()}, relayCancel)
 
 	base := captureAttemptBase(internalRequest)
 

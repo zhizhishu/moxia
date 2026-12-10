@@ -8,6 +8,7 @@ import {
     callerTitleOf,
     formatCostUsd,
     formatDurationMs,
+    maskText,
     type Translate,
 } from './decision-copy';
 import type { StageAccount, StageCaller, StageContext, StageTiming } from './stage-view';
@@ -96,6 +97,7 @@ export function buildStageFromTraces(
             title: callerTitleOf(trace, mask, t('unknownUser')),
             subtitle: callerSubtitleOf(trace, mask),
             color: callerColor(key),
+            clientLabel: label,
             type: /claude|codex|cursor|cline|opencode|roo|antigravity/i.test(label) ? 'agent' : 'client',
             model: trace.model,
             effort: trace.reasoning_effort || '',
@@ -178,7 +180,7 @@ export function buildStageFromTraces(
                 bytes: trace.bytes_sent ?? 0,
                 tokens: (trace.output_tokens || trace.est_output_tokens || 0) + (trace.input_tokens ?? 0),
                 ageMs,
-                error: attempt.error_msg,
+                error: mask && attempt.error_msg ? maskText(attempt.error_msg) : attempt.error_msg,
             };
         }
     };
@@ -197,17 +199,42 @@ export function buildStageFromTraces(
                   totalMs: focus.total_ms ?? 0,
               }
             : undefined;
+    const focusCallerKey = focus ? callerKeyOf(focus) : '';
+    const sessionSeries = focus
+        ? [...allRoutes]
+              .filter((tr) => callerKeyOf(tr) === focusCallerKey)
+              .reverse()
+              .slice(-16)
+              .map((tr) => ({
+                  id: tr.id,
+                  tokens: tr.prompt?.tokens || (tr.input_tokens ?? 0) + (tr.cache_read_tokens ?? 0) + (tr.cache_write_tokens ?? 0),
+                  window: tr.prompt?.window || 0,
+                  time: formatClock(tr.started_at),
+              }))
+              .filter((pt) => pt.tokens > 0)
+        : undefined;
     const context: StageContext | undefined = focus
         ? {
+              model: focus.served_model || focus.model,
+              callerLabel: focus.client_label || undefined,
+              prompt: focus.prompt,
               inputTokens: focus.input_tokens ?? 0,
               outputTokens: focus.output_tokens || focus.est_output_tokens || 0,
               cacheReadTokens: focus.cache_read_tokens ?? 0,
               cacheWriteTokens: focus.cache_write_tokens ?? 0,
               live: !focus.done,
+              activeTraceId: focus.id,
+              sessionSeries,
           }
         : undefined;
 
     return { callers, accounts: [...accMap.values()], timing, context };
+}
+
+/** 行与分组用户名：打码时只留首个 Unicode 码点，别让全名从 title 漏出。 */
+function maskUserName(name: string): string {
+    const trimmed = name.trim();
+    return trimmed ? `${Array.from(trimmed)[0]}***` : '';
 }
 
 export function buildRequestRows(routes: readonly RoutingTrace[], mask: boolean, t: Translate): RequestRow[] {
@@ -216,6 +243,7 @@ export function buildRequestRows(routes: readonly RoutingTrace[], mask: boolean,
         const tries = trace.tries ?? [];
         const lastTry = tries[tries.length - 1];
         const channel = lastTry?.channel_name || (lastTry?.channel_id ? `#${lastTry.channel_id}` : '-');
+        const rawUserTitle = trace.user_name || t('unknownUser');
         return {
             id: trace.id,
             time: formatClock(trace.started_at),
@@ -223,8 +251,9 @@ export function buildRequestRows(routes: readonly RoutingTrace[], mask: boolean,
             callerTitle: callerTitleOf(trace, mask, t('unknownUser')),
             callerSubtitle: callerSubtitleOf(trace, mask),
             callerColor: callerColor(cKey),
+            clientLabel: trace.client_label || '',
             userKey: trace.user_id ? `user:${trace.user_id}` : 'user:0',
-            userTitle: trace.user_name || t('unknownUser'),
+            userTitle: mask ? maskUserName(rawUserTitle) : rawUserTitle,
             model: trace.served_model || trace.model,
             channel,
             retries: Math.max(0, tries.length - 1),

@@ -59,11 +59,11 @@ export function RiskOverview({ state }: { state: RiskAuditState }) {
                             {setSetting.isPending ? <Pill tone="outline">{t('overview.stateSaving')}</Pill> : null}
                             {dirty && !setSetting.isPending ? <Pill tone="warn">{t('overview.stateDraft')}</Pill> : null}
                         </div>
-                        <p className="mt-2 min-w-0 max-w-full break-words text-xs leading-5 text-muted-foreground">{scopeLine}</p>
+                        <p className="mt-4 min-w-0 max-w-full break-words rounded-xl bg-muted/40 px-4 py-2 text-xs leading-5 text-foreground/90">{scopeLine}</p>
                     </CardBody>
                 </Card>
             </div>
-            <div className="col-span-4 min-w-0 max-w-full md:col-span-4 lg:col-span-5">
+            <div className="col-span-4 flex min-w-0 max-w-full flex-col md:col-span-4 lg:col-span-5">
                 <div className={compactMetricGridCls}>
                     <MetricTile label={t('cost.openaiCalls')} value={amount(costTotals.openai)} sub={t('cost.openaiCallsSub')} />
                     <MetricTile label={t('cost.decisionsCalls')} value={amount(costTotals.decisions)} sub={t('cost.decisionsCallsSub')} />

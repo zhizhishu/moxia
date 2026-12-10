@@ -17,6 +17,8 @@ export interface RequestState {
     // 展示用名字：用户名 / Key 名。普通用户只收到自己的行，管理员按归属看全局；空名后端不下发（omitempty）。
     user_name?: string;
     api_key_name?: string;
+    // 调用端 User-Agent 原样快照（512 截断），只用于客户端徽标识别。
+    request_user_agent?: string;
     intervention_id?: string;
     rescuable?: boolean;
     model: string;

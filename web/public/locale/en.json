@@ -3207,7 +3207,7 @@
       "scopeTip": "Exclusions are checked first. Of the remaining requests, All traffic audits every request; By plan and channel audits only those matching an included target.",
       "scopeOff": "Off",
       "scopeGlobal": "All traffic",
-      "scopeChannels": "By plan and channel",
+      "scopeChannels": "Custom scope",
       "scopePickChannels": "Pick channels to audit",
       "scopeSearchChannel": "Search channels",
       "scopeNoChannel": "No channels",
@@ -3490,7 +3490,7 @@
       "previewEmpty": "No targets are included. No requests are audited.",
       "previewChannels": "Audit only: {names}. Exceptions: {excluded}",
       "noExcludes": "none",
-      "needScope": "Before enabling auditing, select All traffic or By plan and channel.",
+      "needScope": "Before enabling auditing, select All traffic or Custom scope.",
       "needInclude": "Before saving, include at least one plan, channel, or channel within a plan.",
       "previewExcludedAll": "Every included target is covered by an exclusion, so no requests are currently audited."
     },

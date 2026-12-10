@@ -43,6 +43,26 @@ export interface RoutingTry {
     sticky?: boolean;
 }
 
+/** 单项上下文提示组成估算（只含类别/工具名与估算 token，不含任何正文）。 */
+export interface RoutingPromptItem {
+    name: string;
+    tokens: number;
+    tag?: string;
+    n?: number;
+}
+
+export interface RoutingPromptPart {
+    kind: string;
+    tokens: number;
+    items?: RoutingPromptItem[];
+}
+
+export interface RoutingPrompt {
+    window: number;
+    tokens: number;
+    parts: RoutingPromptPart[];
+}
+
 /** 一条请求的路由轨迹；同一 id 的后续更新带更大的 seq。 */
 export interface RoutingTrace {
     id: number;
@@ -87,6 +107,7 @@ export interface RoutingTrace {
     cache_write_tokens?: number;
     cost?: number;
     served_model?: string;
+    prompt?: RoutingPrompt;
 }
 
 /** 快照里的汇总计数。 */

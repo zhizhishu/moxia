@@ -15,6 +15,8 @@ export interface MediaTaskItem {
     kind: MediaTaskKind;
     task_id: string;
     model: string;
+    // 调用端 User-Agent 快照（512 截断）；后端没下发时整块客户端徽标不渲染。
+    request_user_agent?: string;
     status: string;
     progress: string;
     fail_reason: string;

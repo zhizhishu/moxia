@@ -2,12 +2,13 @@
 
 import { useMemo, useState } from 'react';
 import { useTranslations } from 'next-intl';
-import { X } from 'lucide-react';
+import { ChevronRight, X } from 'lucide-react';
 import { Seg } from '@/components/modules/user/components/ui-bits';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import type { RequestAuditConfig } from '@/api/endpoints/request-audit';
 import { cn } from '@/lib/utils';
 import { ChannelMultiSelect, type ChannelMultiSelectOption } from './channel-multiselect';
+import { ScopePlanMatrix } from './scope-plan-matrix';
 import {
     addScopeTarget, channelLabel, orderedComboChannels, parseScopeIDs, planLabel, refExcluded, refLabel, scopeExcludeTargets,
     scopeFullyExcluded, scopePreviewText, scopeRefs, scopeTargets, showsExcludePriority, toggleScopeTarget,
@@ -80,7 +81,13 @@ function ScopeSide({ tone, title, caption, targets, onChange, options, lookups, 
     }, [lookups, comboPlan, targets.plan_channels]);
 
     return (
-        <section className={cn('min-w-0 max-w-full', className)}>
+        <section className={cn(
+            'min-w-0 max-w-full',
+            tone === 'included'
+                ? 'rounded-2xl border border-primary/20 bg-primary/[0.03] p-4'
+                : 'rounded-2xl border border-amber-500/20 bg-amber-500/[0.03] p-4',
+            className,
+        )}>
             <div className="flex min-w-0 max-w-full items-start gap-2">
                 <span
                     aria-hidden="true"
@@ -125,37 +132,42 @@ function ScopeSide({ tone, title, caption, targets, onChange, options, lookups, 
                 </Field>
             </div>
             {/* 方案内渠道：先选一个方案，再从真实渠道里挑（同方案成员优先，不预展开、不做笛卡尔积）。 */}
-            <p className="mt-2 min-w-0 text-xs font-medium leading-5 text-muted-foreground">{t('scope.comboTitle')}</p>
-            <div className={cn(halfFieldGridCls, 'mt-2')}>
-                <Field label={t('scope.planTitle')}>
-                    <SearchableSelect
-                        value={comboPlan > 0 ? String(comboPlan) : ''}
-                        onValueChange={(value) => setComboPlan(Number(value) || 0)}
-                        options={(lookups.plans ?? []).map((plan) => ({ value: String(plan.id), label: planLabel(plan.id, lookups.plans) }))}
-                        placeholder={t('scope.pickPlan')}
-                        searchPlaceholder={t('scope.searchPlan')}
-                        emptyText={t('scope.noPlan')}
-                        className="h-9 w-full"
-                    />
-                </Field>
-                <Field label={t('scope.channelTitle')}>
-                    <SearchableSelect
-                        value=""
-                        onValueChange={(value) => {
-                            const channelID = Number(value) || 0;
-                            if (comboPlan <= 0 || channelID <= 0) return;
-                            // 只加不减：同一个 pair 再选一次不改变任何东西（删除只走药丸）。
-                            onChange(addScopeTarget(targets, { kind: 'combo', id: channelID, plan_id: comboPlan, channel_id: channelID }));
-                        }}
-                        options={comboSources.map((channel) => ({ value: String(channel.id), label: channelLabel(channel.id, lookups.channels) }))}
-                        placeholder={comboPlan > 0 ? t('scope.pickChannelInPlan') : t('scope.pickPlanFirst')}
-                        searchPlaceholder={t('decision.scopeSearchChannel')}
-                        emptyText={t('decision.scopeNoChannel')}
-                        className="h-9 w-full"
-                        disabled={comboPlan <= 0}
-                    />
-                </Field>
-            </div>
+            <details className="mt-4 border-t border-border/50 pt-2">
+                <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-xs font-medium leading-5 text-muted-foreground [&::-webkit-details-marker]:hidden">
+                    <span className="min-w-0 truncate">{t('scope.comboTitle')}</span>
+                    <ChevronRight className="size-3.5 shrink-0" aria-hidden="true" />
+                </summary>
+                <div className={cn(halfFieldGridCls, 'mt-2')}>
+                    <Field label={t('scope.planTitle')}>
+                        <SearchableSelect
+                            value={comboPlan > 0 ? String(comboPlan) : ''}
+                            onValueChange={(value) => setComboPlan(Number(value) || 0)}
+                            options={(lookups.plans ?? []).map((plan) => ({ value: String(plan.id), label: planLabel(plan.id, lookups.plans) }))}
+                            placeholder={t('scope.pickPlan')}
+                            searchPlaceholder={t('scope.searchPlan')}
+                            emptyText={t('scope.noPlan')}
+                            className="h-9 w-full"
+                        />
+                    </Field>
+                    <Field label={t('scope.channelTitle')}>
+                        <SearchableSelect
+                            value=""
+                            onValueChange={(value) => {
+                                const channelID = Number(value) || 0;
+                                if (comboPlan <= 0 || channelID <= 0) return;
+                                // 只加不减：同一个 pair 再选一次不改变任何东西（删除只走药丸）。
+                                onChange(addScopeTarget(targets, { kind: 'combo', id: channelID, plan_id: comboPlan, channel_id: channelID }));
+                            }}
+                            options={comboSources.map((channel) => ({ value: String(channel.id), label: channelLabel(channel.id, lookups.channels) }))}
+                            placeholder={comboPlan > 0 ? t('scope.pickChannelInPlan') : t('scope.pickPlanFirst')}
+                            searchPlaceholder={t('decision.scopeSearchChannel')}
+                            emptyText={t('decision.scopeNoChannel')}
+                            className="h-9 w-full"
+                            disabled={comboPlan <= 0}
+                        />
+                    </Field>
+                </div>
+            </details>
             <div className="mt-4 flex min-w-0 max-w-full flex-wrap items-center gap-2">
                 {refs.length === 0 ? (
                     <span className="min-w-0 max-w-full break-words text-[11px] leading-5 text-muted-foreground">{t('scope.groupEmpty')}</span>
@@ -215,7 +227,9 @@ export function RiskScope({ state }: { state: RiskAuditState }) {
                     <p className="mt-2 min-w-0 max-w-full break-words text-[11px] leading-5 text-muted-foreground">{t('decision.scopeTip')}</p>
 
                     {draft.scope !== 'off' ? (
-                        <div className="mt-4 grid min-w-0 max-w-full grid-cols-4 gap-4 md:grid-cols-8 lg:grid-cols-12">
+                        <>
+                            <ScopePlanMatrix draft={draft} plans={plans} channels={channels} onSaveScope={saveScope} />
+                            <div className="mt-4 grid min-w-0 max-w-full grid-cols-4 gap-4 md:grid-cols-8 lg:grid-cols-12">
                             {draft.scope === 'channels' ? (
                                 <ScopeSide
                                     tone="included"
@@ -243,11 +257,12 @@ export function RiskScope({ state }: { state: RiskAuditState }) {
                                 options={options}
                                 lookups={lookups}
                             />
-                        </div>
+                            </div>
+                        </>
                     ) : null}
 
                     {/* 卡底部：草稿预览（列出具体包含项与排除项的真实名称/ID）+ 不生效 / 冲突说明。 */}
-                    <p className="mt-4 min-w-0 max-w-full break-words text-xs leading-5 text-foreground">
+                    <p className="mt-4 min-w-0 max-w-full rounded-2xl border border-border/70 bg-muted/30 px-4 py-2 break-words text-xs leading-5 text-foreground">
                         {scopePreviewText(t, draft, lookups)}
                     </p>
                     {scopeFullyExcluded(draft) ? (

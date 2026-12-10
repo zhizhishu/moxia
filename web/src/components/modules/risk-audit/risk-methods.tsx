@@ -1,10 +1,10 @@
 'use client';
 
-import { Activity, CircleCheck, CircleX, Loader2 } from 'lucide-react';
+import { Activity, CircleCheck, CircleX, Loader2, Sparkles } from 'lucide-react';
 import { OPENAI_IMAGE_CATEGORIES, OPENAI_MODERATION_CATEGORIES, requestAuditDecisionNeedsRule } from '@/api/endpoints/request-audit';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { Switch } from '@/components/ui/switch';
-import { HelpTip, btn } from '@/components/modules/user/components/ui-bits';
+import { HelpTip, btn, btnPrimary } from '@/components/modules/user/components/ui-bits';
 import { cn } from '@/lib/utils';
 import { pickModelDraft, shouldPersist } from './channel-draft';
 import { Card, CardBody, Field, NumberField, halfFieldGridCls } from './risk-fields';
@@ -12,6 +12,14 @@ import { Card, CardBody, Field, NumberField, halfFieldGridCls } from './risk-fie
 import type { useRiskAuditPage } from './use-risk-audit-page';
 type RiskAuditState = ReturnType<typeof useRiskAuditPage>;
 type ConnectivityView = RiskAuditState['connectivity']['decision'];
+
+/** 预设包按钮文案：locale JSON 本轮锁定，按页面当前语言给三种写法（未知语言回英文，不新增词条键）。 */
+function recommendedRulesLabel(locale = 'en'): string {
+    const tag = locale.toLowerCase().replace('_', '-');
+    if (tag.startsWith('zh-hant')) return '一鍵匯入推薦規則';
+    if (tag.startsWith('zh')) return '一键导入推荐规则';
+    return 'Load recommended rules';
+}
 
 /**
  * 一次性连通性测试的行内结果（toast 只是同一件事的通知，行内留着才能边看配置边对照）：
@@ -48,7 +56,7 @@ function renderConnectivityResult(view: ConnectivityView, t: RiskAuditState['t']
 // 决策卡没有开关：后端只有一条决策配置，没有独立启停（不造不存在的开关）；
 // 它是否真会调用 /v1/decisions 由「总开关 + 渠道/模型 + 启用规则」共同决定。
 export function renderRiskMethods(state: RiskAuditState) {
-    const { t, draft, setDraft, pickChannel, mutateOpenAI, pickOpenAIChannel, toggleOpenAI, saveConfig, channelOptions, modelOptions, openaiModelOptions, connectivity } = state;
+    const { t, draft, setDraft, pickChannel, mutateOpenAI, pickOpenAIChannel, toggleOpenAI, saveConfig, modelOptions, openaiModelOptions, connectivity } = state;
     // 决策方法要有「启用 + 自然语言说明非空」的规则才会真调 /v1/decisions：卡上先说清楚（保存时也会提示）。
     const decisionNeedsRule = requestAuditDecisionNeedsRule(draft);
     const customCategories = OPENAI_MODERATION_CATEGORIES.filter((category) => (draft.openai?.category_thresholds?.[category] ?? 0) > 0).length;
@@ -87,7 +95,7 @@ export function renderRiskMethods(state: RiskAuditState) {
                                 <SearchableSelect
                                     value={draft.channel_id > 0 ? String(draft.channel_id) : ''}
                                     onValueChange={pickChannel}
-                                    options={channelOptions}
+                                    options={state.decisionChannelOptions ?? state.channelOptions}
                                     placeholder={t('decision.pickChannel')}
                                     searchPlaceholder={t('decision.searchChannel')}
                                     emptyText={t('decision.noChannel')}
@@ -124,11 +132,21 @@ export function renderRiskMethods(state: RiskAuditState) {
                                 </div>
                             </Field>
                         </div>
-                        {/* 决策方法只有参数没有规则时不会发请求：卡上直说，不让人以为决策方法在工作。 */}
+                        {/* 决策方法只有参数没有规则时不会发请求：卡上直说，并附一键导入推荐规则包快捷按钮。 */}
                         {decisionNeedsRule ? (
-                            <p role="status" className="mt-4 min-w-0 max-w-full break-words rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-2 text-[11px] leading-5 text-amber-700 dark:text-amber-400">
-                                {t('decision.rulesRequired')}
-                            </p>
+                            <div role="status" className="mt-4 flex min-w-0 max-w-full flex-col gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-2 sm:flex-row sm:items-center sm:justify-between">
+                                <p className="min-w-0 flex-1 break-words text-[11px] leading-5 text-amber-700 dark:text-amber-400">
+                                    {t('decision.rulesRequired')}
+                                </p>
+                                <button
+                                    type="button"
+                                    className={cn(btnPrimary, 'h-8 shrink-0 justify-center text-xs max-sm:min-h-11')}
+                                    onClick={() => state.applyPresetPack?.('gateway_essential')}
+                                >
+                                    <Sparkles className="size-3.5 shrink-0" aria-hidden="true" />
+                                    <span className="min-w-0 truncate">{recommendedRulesLabel(state.locale)}</span>
+                                </button>
+                            </div>
                         ) : null}
                         {/* 技术口径（取样 24 KB / 2 秒 / sha256 缓存）收进折叠详情：默认不占版面，要看再展开。 */}
                         <details className="mt-4 min-w-0 max-w-full">
@@ -177,7 +195,7 @@ export function renderRiskMethods(state: RiskAuditState) {
                                     <SearchableSelect
                                         value={draft.openai.channel_id > 0 ? String(draft.openai.channel_id) : ''}
                                         onValueChange={pickOpenAIChannel}
-                                        options={channelOptions}
+                                        options={state.openaiChannelOptions ?? state.channelOptions}
                                         placeholder={t('openai.pickChannel')}
                                         searchPlaceholder={t('decision.searchChannel')}
                                         emptyText={t('decision.noChannel')}

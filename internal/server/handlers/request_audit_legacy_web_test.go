@@ -61,6 +61,7 @@ let rows = [];
 
 const get = (obj, key) => key.split('.').reduce((current, part) => current?.[part], obj);
 const intl = {
+    useLocale: () => 'zh-Hans',
     useTranslations: (namespace) => (key, params) =>
         (get(messages, namespace + '.' + key) ?? key).replace(/\{(\w+)\}/g, (m, id) => params?.[id] ?? m),
 };

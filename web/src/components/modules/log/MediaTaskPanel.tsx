@@ -21,7 +21,9 @@ import { Progress } from '@/components/ui/progress';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue, fromSelectValue, toSelectValue } from '@/components/ui/select';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { CopyIconButton } from '@/components/common/CopyButton';
+import { ClientBadge } from '../../../lib/client-icons';
 import { MediaTaskMobileFilter } from './MediaTaskMobileFilter';
+import { humanizeClient } from './humanize';
 import { cn } from '@/lib/utils';
 import {
     useMediaTaskList,
@@ -198,6 +200,7 @@ function MediaTaskCard({ task }: { task: MediaTaskItem }) {
     const percent = parseProgressPercent(task.progress);
     const duration = formatDuration(task.start_time, task.finish_time);
     const KindIcon = task.kind === 'image' ? ImageIcon : Video;
+    const clientLabel = humanizeClient(task.request_user_agent);
 
     return (
         <div className="flex flex-col gap-2 rounded-xl border border-border bg-card p-3 shadow-sm">
@@ -207,6 +210,7 @@ function MediaTaskCard({ task }: { task: MediaTaskItem }) {
                     {task.task_id || '—'}
                 </span>
                 {task.task_id && <CopyIconButton text={task.task_id} className="size-5" copyIconClassName="size-3" checkIconClassName="size-3" />}
+                {clientLabel && <ClientBadge ua={task.request_user_agent} label={clientLabel} />}
                 <StatusBadge status={task.status} />
             </div>
 

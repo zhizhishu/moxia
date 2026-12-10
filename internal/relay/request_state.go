@@ -32,6 +32,10 @@ type RequestState struct {
 	// 🔴 原始 API Key、认证头、任何凭据都不进这条链路：本结构没有、也不许新增存凭据的字段。
 	UserName   string `json:"user_name,omitempty"`
 	APIKeyName string `json:"api_key_name,omitempty"`
+	// RequestUserAgent/ClientLabel 是调用端识别：UA 与日志同口径（512 rune 截断），
+	// 标签由 ParseClientLabel 在构造时一次性解析。纯观测字段，不参与路由/计费/出站请求。
+	RequestUserAgent string `json:"request_user_agent,omitempty"`
+	ClientLabel      string `json:"client_label,omitempty"`
 
 	// 救援干预关联
 	InterventionID string `json:"intervention_id,omitempty"`
@@ -78,11 +82,12 @@ var (
 	finishedQueue []uint64                                // FIFO 队列，记录已完成请求的 ID
 )
 
-// requestOwnerNames 是实时状态里的展示用名字（用户名 / Key 名）。空串 = 没提供（不下发）。
-// 它只承载名字：原始 API Key、认证头、任何凭据都不进这条链路。
+// requestOwnerNames 是实时状态里的展示用身份（用户名 / Key 名 / 调用端 UA）。空串 = 没提供（不下发）。
+// 它只承载展示值：原始 API Key、认证头、任何凭据都不进这条链路。
 type requestOwnerNames struct {
-	User   string
-	APIKey string
+	User      string
+	APIKey    string
+	UserAgent string
 }
 
 // newRequestState 分配请求 ID 并登记初始 running 状态，立即广播。
@@ -94,8 +99,8 @@ func newRequestStateWithCancel(model, endpoint string, userID, apiKeyID int, can
 	return newRequestStateWithNames(model, endpoint, userID, apiKeyID, requestOwnerNames{}, cancel)
 }
 
-// newRequestStateWithNames 在同一把 stateMu 里写完全部身份（ID + 名字）再发布首次 running：
-// 名字必须在广播之前就位，否则订阅者会先收到一条没有名字的快照，事后才被补上。
+// newRequestStateWithNames 在同一把 stateMu 里写完全部身份（ID + 名字 + 调用端识别）再发布首次 running：
+// 名字与客户端标签必须在广播之前就位，否则订阅者会先收到一条没有它们的快照，事后才被补上。
 func newRequestStateWithNames(model, endpoint string, userID, apiKeyID int, names requestOwnerNames, cancel context.CancelFunc) *RequestState {
 	stateMu.Lock()
 	defer stateMu.Unlock()
@@ -112,6 +117,11 @@ func newRequestStateWithNames(model, endpoint string, userID, apiKeyID int, name
 		APIKeyName: names.APIKey,
 		cancel:     cancel,
 		Attempts:   make([]AttemptSnapshot, 0, 4),
+	}
+	// 客户端识别与名字同口径：在首次 running 广播之前就位，订阅者不会先收到一条空值。
+	state.RequestUserAgent = truncateUserAgentForLog(names.UserAgent)
+	if state.RequestUserAgent != "" {
+		state.ClientLabel = ParseClientLabel(state.RequestUserAgent)
 	}
 	stateRequests[state.ID] = state
 	publishStateLocked(state)

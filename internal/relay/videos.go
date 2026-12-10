@@ -309,7 +309,7 @@ runIterator:
 			if fwdErr == nil {
 				ids := extractVideoTaskIDs(body)
 				recordVideoTaskOwner(ids, channel.ID, usedKey.ID, item.ModelName, apiKeyID, userID, mediaKind, requestModel)
-				recordVideoTaskRow(ctx, ids, channel.ID, usedKey.ID, item.ModelName, apiKeyID, userID, mediaKind, payload)
+				recordVideoTaskRow(ctx, ids, channel.ID, usedKey.ID, item.ModelName, apiKeyID, userID, mediaKind, payload, metrics.RequestUserAgent)
 
 				metrics.ActualModel = item.ModelName
 				metrics.ResponseContent = buildVideoResponseNote(ids)
@@ -874,7 +874,7 @@ func buildVideoResponseNote(ids []string) string {
 // aliases in contradictory terminal states. The alias -> owner path that already
 // exists (the in-memory map, every alias recorded for defaultVideoTaskTTL) keeps
 // working for the process lifetime; the row covers what memory cannot: a restart.
-func recordVideoTaskRow(ctx context.Context, ids []string, channelID, channelKeyID int, modelName string, ownerTokenID, ownerUserID int, mediaKind string, requestBody map[string]any) {
+func recordVideoTaskRow(ctx context.Context, ids []string, channelID, channelKeyID int, modelName string, ownerTokenID, ownerUserID int, mediaKind string, requestBody map[string]any, requestUserAgent ...string) {
 	if channelID == 0 || channelKeyID == 0 || len(ids) == 0 {
 		return
 	}
@@ -893,7 +893,6 @@ func recordVideoTaskRow(ctx context.Context, ids []string, channelID, channelKey
 		// produce a second row: the poller would then poll the same task twice.
 		return
 	}
-
 	var requestData json.RawMessage
 	if requestBody != nil {
 		if b, merr := json.Marshal(requestBody); merr == nil {
@@ -917,6 +916,7 @@ func recordVideoTaskRow(ctx context.Context, ids []string, channelID, channelKey
 		SubmitTime:     time.Now().Unix(),
 		RequestData:    requestData,
 	}
+	task.RequestUserAgent = truncateUserAgentForLog(firstNonEmpty(requestUserAgent...)) // 仅入站 UA 快照（512 rune 截断）
 	if err := op.VideoTaskCreate(ctx, task); err != nil {
 		// The upstream already accepted (and will bill) this task and the client is
 		// about to receive its id: a persistence hiccup must be logged, not surfaced

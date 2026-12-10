@@ -1,12 +1,14 @@
 'use client';
 
 import { Loader2 } from 'lucide-react';
+import { useLocale } from 'next-intl';
 import { useAccessPlanList } from '@/api/endpoints/access-plan';
 import { RuleDialog } from './rule-dialog';
 import { ruleDialogOthers } from './rule-draft';
 
 import { useRiskAuditPage } from './use-risk-audit-page';
 import { RiskOverview } from './risk-overview';
+import { RiskQuickStart } from './risk-quickstart';
 import { RiskScope } from './risk-scope';
 import { renderRiskMethods } from './risk-methods';
 import { renderRiskRules } from './risk-rules';
@@ -16,7 +18,9 @@ import { renderRiskCost } from './risk-cost';
 export function RiskAudit() {
     // 方案列表在页面顶层查一次（范围卡的方案 / 方案内渠道选择器要用真实方案名，自己不另查一份）。
     const { data: plans = [] } = useAccessPlanList();
-    const state = useRiskAuditPage(plans);
+    // 页面语言（provider 给的是 zh-Hans / zh-Hant / en）：预设包规则要跟着 UI 语言走，hook 自己不读 useLocale。
+    const pageLocale = useLocale();
+    const state = useRiskAuditPage(plans, pageLocale);
     const { t, error, isLoading, setSetting, draft, editing, setEditing, upsertRule, removeRule, decisionsIncomplete, otherMethodsActive } = state;
     if (isLoading) {
         return (
@@ -43,8 +47,9 @@ export function RiskAudit() {
                 </p>
             ) : null}
 
-            {/* ① 总览 → ② 范围 → ③ 决策模型 / OpenAI → ④ 规则 → ⑤ 拦截记录 → ⑥ 费用 */}
+            {/* ① 总览 → ② 快速开始（推荐规则预设包）→ ③ 范围 → ④ 决策模型 / OpenAI → ⑤ 规则 → ⑥ 拦截记录 → ⑦ 费用 */}
             <RiskOverview state={state} />
+            <RiskQuickStart state={state} />
             <RiskScope state={state} />
             {renderRiskMethods(state)}
             {renderRiskRules(state)}

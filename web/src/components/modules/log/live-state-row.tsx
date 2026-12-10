@@ -6,6 +6,8 @@ import { cn } from '@/lib/utils';
 import { ChevronRight, Loader2, X } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import type { SyntheticEvent } from 'react';
+import { ClientBadge } from '../../../lib/client-icons';
+import { humanizeClient } from './humanize';
 
 export function renderLiveStateRow(state: RequestState, { abortingIDs, rescuingIDs, isAdmin, t, tLog, onToggle, abortRunning, rescueRunning }: {
     abortingIDs: Set<number>; rescuingIDs: Set<number>; isAdmin: boolean;
@@ -31,6 +33,7 @@ const stopping = abortingIDs.has(state.id);
                     const keyValue = apiKeyName || (state.api_key_id ? `#${state.api_key_id}` : '');
                     const userText = userName || (state.user_id ? tLog('list.chips.user', { name: `#${state.user_id}` }) : '');
                     const keyText = apiKeyName || (state.api_key_id ? tLog('list.chips.key', { name: `#${state.api_key_id}` }) : '');
+                    const clientLabel = humanizeClient(state.request_user_agent);
 
                     return (
                         // 每条在途请求是一张米纸卡：亮色 bg-background / 暗色 bg-muted，左侧 3px 状态线
@@ -63,6 +66,7 @@ const stopping = abortingIDs.has(state.id);
                                         <span className="min-w-0 truncate font-mono text-xs" title={state.model}>
                                             {state.model || 'unknown'}
                                         </span>
+                                        {clientLabel && <ClientBadge ua={state.request_user_agent} label={clientLabel} className="shrink-0 max-w-[140px]" />}
                                     </span>
                                     <span className={cn('col-span-2 row-start-2 min-w-0 truncate text-xs sm:col-span-1 sm:col-start-2 sm:row-start-1', isRescue ? 'text-amber-600 dark:text-amber-300' : 'text-sky-600 dark:text-sky-300')}>
                                         {isAdmin && state.sending && state.target_channel
@@ -108,6 +112,12 @@ const stopping = abortingIDs.has(state.id);
                                             <span className="text-[10px] text-muted-foreground">模型</span>
                                             <p className="break-all font-mono text-foreground" title={state.model}>{state.model || '-'}</p>
                                         </div>
+                                        {clientLabel ? (
+                                            <div className="min-w-0">
+                                                <span className="text-[10px] text-muted-foreground">客户端</span>
+                                                <p className="break-words text-foreground" title={clientLabel}>{clientLabel}</p>
+                                            </div>
+                                        ) : null}
                                         {/* 用户/Key 的详情格子与 summary 分层：这里给完整值、可换行，不截断。 */}
                                         {userValue ? (
                                             <div className="min-w-0">

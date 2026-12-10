@@ -8,6 +8,7 @@ import { cn } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { stripUrls } from '../humanize';
+import { ClientIcon } from '../../../../lib/client-icons';
 import { formatTime } from './format';
 import type { CardTranslations, LogPresentation } from './presentation';
 
@@ -71,7 +72,8 @@ export function useHeaderBadges(log: RelayLog, p: LogPresentation, canViewDetail
                         e.stopPropagation();
                         if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.currentTarget.click(); }
                     }} title={p.clientLabel}
-                    className="min-h-0 min-w-0 max-w-full cursor-pointer overflow-visible whitespace-normal break-all border-violet-500/30 bg-violet-500/10 px-2 py-0 text-xs text-violet-600 dark:text-violet-300">
+                    className="inline-flex min-h-0 min-w-0 max-w-full cursor-pointer items-center gap-1 overflow-visible whitespace-normal break-all border-violet-500/30 bg-violet-500/10 px-2 py-0 text-xs text-violet-600 dark:text-violet-300">
+                    <ClientIcon client={log.request_user_agent || p.clientLabel} size={13} className="shrink-0" />
                     {p.clientLabel}
                 </Badge>
             </PopoverTrigger>

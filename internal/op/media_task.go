@@ -44,6 +44,10 @@ type MediaTaskRow struct {
 	StartTime   int64
 	FinishTime  int64
 	CreatedAt   int64
+
+	// RequestUserAgent 是提交时的调用端 UA（512 rune 截断）：video/image 行取本表列，
+	// MJ 行本地不存（SQL 回 ''）。纯展示，不参与过滤/排序。
+	RequestUserAgent string
 }
 
 // MediaTaskListFilter 是合并列表的过滤条件。归属只认 OwnerUserID（同视频任务口径）。
@@ -170,7 +174,7 @@ func mediaTaskBuildQuery(filter MediaTaskListFilter) (string, []any, []mediaTask
 	if slices.Contains(branches, MediaTaskKindImage) {
 		statusCond, statusArgs := mediaTaskStatusCond(filter.Status)
 
-		imageSQL := `SELECT owner_user_id, 'image' AS kind, task_id, model, status, '' AS progress, error_message AS fail_reason, '' AS result_url, 0 AS submit_time, 0 AS start_time, completed_at AS finish_time, created_at FROM image_tasks WHERE ` + ownerCond
+		imageSQL := `SELECT owner_user_id, 'image' AS kind, task_id, model, status, '' AS progress, error_message AS fail_reason, '' AS result_url, 0 AS submit_time, 0 AS start_time, completed_at AS finish_time, created_at, COALESCE(request_user_agent, '') AS request_user_agent FROM image_tasks WHERE ` + ownerCond
 		imageArgs := append([]any{}, ownerArgs...)
 		imageCountSQL := `SELECT COUNT(*) FROM image_tasks WHERE ` + ownerCond
 		imageCountArgs := append([]any{}, ownerArgs...)
@@ -184,7 +188,7 @@ func mediaTaskBuildQuery(filter MediaTaskListFilter) (string, []any, []mediaTask
 		imageCountSQL, imageCountArgs = mediaTaskAppendTime(imageCountSQL, imageCountArgs, filter)
 		sources = append(sources, mediaTaskSource{selectSQL: imageSQL, args: imageArgs, countSQL: imageCountSQL, countArgs: imageCountArgs, alias: "media_image_top"})
 
-		mjSQL := `SELECT owner_user_id, 'image' AS kind, upstream_task_id AS task_id, model, 'unknown' AS status, '' AS progress, '' AS fail_reason, '' AS result_url, 0 AS submit_time, 0 AS start_time, 0 AS finish_time, created_at FROM midjourney_tasks WHERE ` + ownerCond
+		mjSQL := `SELECT owner_user_id, 'image' AS kind, upstream_task_id AS task_id, model, 'unknown' AS status, '' AS progress, '' AS fail_reason, '' AS result_url, 0 AS submit_time, 0 AS start_time, 0 AS finish_time, created_at, '' AS request_user_agent FROM midjourney_tasks WHERE ` + ownerCond
 		mjArgs := append([]any{}, ownerArgs...)
 		mjCountSQL := `SELECT COUNT(*) FROM midjourney_tasks WHERE ` + ownerCond
 		mjCountArgs := append([]any{}, ownerArgs...)
@@ -211,7 +215,7 @@ func mediaTaskBuildQuery(filter MediaTaskListFilter) (string, []any, []mediaTask
 
 	if slices.Contains(branches, MediaTaskKindVideo) {
 		statusCond, statusArgs := mediaTaskStatusCond(filter.Status)
-		videoSQL := `SELECT owner_user_id, 'video' AS kind, upstream_task_id AS task_id, model, status, progress, fail_reason, result_url, submit_time, start_time, finish_time, created_at FROM video_tasks WHERE ` + ownerCond
+		videoSQL := `SELECT owner_user_id, 'video' AS kind, upstream_task_id AS task_id, model, status, progress, fail_reason, result_url, submit_time, start_time, finish_time, created_at, COALESCE(request_user_agent, '') AS request_user_agent FROM video_tasks WHERE ` + ownerCond
 		videoArgs := append([]any{}, ownerArgs...)
 		videoCountSQL := `SELECT COUNT(*) FROM video_tasks WHERE ` + ownerCond
 		videoCountArgs := append([]any{}, ownerArgs...)

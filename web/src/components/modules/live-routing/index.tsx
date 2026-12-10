@@ -168,6 +168,9 @@ export function LiveRouting() {
         }
     }, [routes]);
 
+    const scopeHint = scope.kind === 'all'
+        ? t('viewingAllHint')
+        : t('viewingUserHint', { user: selectedUserName ?? t('selectUserPlaceholder') });
     const captionText = focusTrace ? buildCaptionSummary(focusTrace, translate, masking) : t('noRequestYet');
     const storySteps = useMemo(() => (focusTrace ? buildDecisionSteps(focusTrace, translate, masking) : []), [focusTrace, translate, masking]);
     const figures = useMemo(() => (focusTrace ? METRIC_ORDER.map((id) => ({ id, value: traceMetric(focusTrace, id) })) : []), [focusTrace]);
@@ -180,7 +183,7 @@ export function LiveRouting() {
         <div
             ref={scrollRef}
             className={cx(
-                'moxia-rt flex h-full min-h-0 flex-col overflow-y-auto px-1 pb-[calc(var(--mobile-nav-height)+1rem)] md:pb-6',
+                'moxia-rt flex h-full min-h-0 min-w-0 max-w-full flex-col overflow-y-auto px-1 pb-[calc(var(--mobile-nav-height)+1rem)] md:pb-6',
                 masking && 'masking'
             )}
         >
@@ -200,11 +203,7 @@ export function LiveRouting() {
                                 <span>{isConnected ? t('connected') : t('reconnecting')}</span>
                             </button>
                         </p>
-                        <p className="rt-hint">
-                            {scope.kind === 'all'
-                                ? t('viewingAllHint')
-                                : t('viewingUserHint', { user: selectedUserName ?? t('selectUserPlaceholder') })}
-                        </p>
+                        <p className="rt-hint" title={scopeHint}>{scopeHint}</p>
                     </div>
 
                     <div className="rt-head-tools">
@@ -231,6 +230,7 @@ export function LiveRouting() {
                         {scope.kind === 'user' ? (
                             <div className="rt-user-picker">
                                 <SearchableSelect
+                                    className="w-full"
                                     value={String(scope.userID)}
                                     onValueChange={(value) => {
                                         const parsed = Number(value);
@@ -287,6 +287,7 @@ export function LiveRouting() {
                 selectedTitle={selectedTitle}
                 onBackToLive={() => { setSelectedId(null); setReplay(null); }}
                 onJumpLatestError={jumpLatestError}
+                onSelectTrace={(id) => { setReplay(null); setSelectedId(id); }}
                 replay={replayView}
                 flightTraces={flightTraces}
                 flightNonce={replay?.nonce ?? 0}

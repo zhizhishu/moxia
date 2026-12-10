@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'next-intl';
+import { ClientIcon } from '@/lib/client-icons';
+import { TapReveal } from './tap-reveal';
 
 export type MetricId = 'duration' | 'ttft' | 'tokens' | 'cache' | 'speed' | 'cost';
 export type RequestStatus = 'running' | 'answered' | 'failed' | 'canceled' | 'skipped';
@@ -15,6 +17,7 @@ export interface RequestRow {
     callerTitle: string;
     callerSubtitle: string;
     callerColor: string;
+    clientLabel: string;
     userKey: string;
     userTitle: string;
     model: string;
@@ -97,22 +100,27 @@ function groupRows(rows: RequestRow[], mode: GroupMode): RowGroup[] {
 export function HistoryPanels({ rows, health, selectedId, onSelect, onReplay }: HistoryPanelsProps) {
     const t = useTranslations('liveRouting');
     const moreRef = useRef<HTMLDivElement>(null);
+    const reqsPanelRef = useRef<HTMLElement>(null);
     const metricsRef = useRef<HTMLDivElement>(null);
     const metricsBtnRef = useRef<HTMLButtonElement>(null);
     const [wide, setWide] = useState(false);
+    const [reqsWidth, setReqsWidth] = useState(0);
     const [group, setGroup] = useState<GroupMode>('request');
     const [metrics, setMetrics] = useState<MetricId[]>(['duration', 'tokens', 'cost']);
     const [metricsOpen, setMetricsOpen] = useState(false);
 
     useEffect(() => {
-        const el = moreRef.current;
-        if (!el) return;
-        const observer = new ResizeObserver((entries) => {
-            const entry = entries[0];
-            if (entry) setWide(entry.contentRect.width >= 1020);
-        });
-        observer.observe(el);
-        setWide(el.getBoundingClientRect().width >= 1020);
+        const more = moreRef.current;
+        const reqs = reqsPanelRef.current;
+        if (!more || !reqs) return;
+        const measure = () => {
+            setWide(more.getBoundingClientRect().width >= 1080);
+            setReqsWidth(reqs.getBoundingClientRect().width);
+        };
+        const observer = new ResizeObserver(measure);
+        observer.observe(more);
+        observer.observe(reqs, { box: 'border-box' });
+        measure();
         return () => observer.disconnect();
     }, []);
 
@@ -141,15 +149,38 @@ export function HistoryPanels({ rows, health, selectedId, onSelect, onReplay }: 
 
     const groups = groupRows(rows, group);
     const visibleMetrics = METRIC_ORDER.filter((id) => metrics.includes(id));
+    const reqsCompact = reqsWidth > 0 && (reqsWidth < 700 || (visibleMetrics.length > 4 && reqsWidth < 860));
 
     function toggleMetric(id: MetricId) {
         setMetrics((prev) => METRIC_ORDER.filter((m) => (m === id ? !prev.includes(id) : prev.includes(m))));
     }
 
+    function renderGroupHead(rowGroup: RowGroup) {
+        if (group === 'request') return null;
+        const groupTitle = rowGroup.title || t(group === 'user' ? 'unknownUser' : 'unknownKey');
+        return (
+            <h3 className="rt-rq-group-head">
+                <TapReveal fullText={groupTitle} className="rt-rq-group-title">
+                    <span className="pii">{groupTitle}</span>
+                </TapReveal>
+                {rowGroup.detail ? (
+                    <TapReveal fullText={rowGroup.detail} className="rt-rq-group-detail">
+                        <small>{rowGroup.detail}</small>
+                    </TapReveal>
+                ) : null}
+                <b>{rowGroup.rows.length}</b>
+            </h3>
+        );
+    }
+
     return (
         <div ref={moreRef} className={cx('rt-more', wide && 'min1150')}>
             <div className="rt-cols">
-                <section className="rt-panel" aria-label={t('recentRequests')}>
+                <section
+                    ref={reqsPanelRef}
+                    className={cx('rt-panel rt-panel-reqs', reqsCompact && 'reqs-compact')}
+                    aria-label={t('recentRequests')}
+                >
                     <header className="rt-panel-head">
                         <div>
                             <h2>{t('recentRequests')}</h2>
@@ -202,15 +233,7 @@ export function HistoryPanels({ rows, health, selectedId, onSelect, onReplay }: 
                         <div className="rt-rq-scroll">
                             {groups.map((rowGroup) => (
                                 <div key={rowGroup.key} className="rt-rq-group">
-                                    {group === 'request' ? null : (
-                                        <h3 className="rt-rq-group-head">
-                                            <span className="pii">
-                                                {rowGroup.title || t(group === 'user' ? 'unknownUser' : 'unknownKey')}
-                                            </span>
-                                            {rowGroup.detail ? <small>{rowGroup.detail}</small> : null}
-                                            <b>{rowGroup.rows.length}</b>
-                                        </h3>
-                                    )}
+                                    {renderGroupHead(rowGroup)}
                                     <ol className="rt-rq-list">
                                         {rowGroup.rows.map((row) => (
                                             <li key={row.id} className={cx('rt-rq', selectedId === row.id && 'sel')}>
@@ -221,24 +244,35 @@ export function HistoryPanels({ rows, health, selectedId, onSelect, onReplay }: 
                                                     onClick={() => onSelect(row.id)}
                                                 >
                                                     <span className="rt-rq-time">{row.time}</span>
-                                                    <span className="rt-rq-caller">
+                                                    <span className="rt-rq-caller" title={row.callerTitle}>
                                                         <span className="rt-rq-dot" style={{ background: row.callerColor }} aria-hidden="true" />
+                                                        <ClientIcon client={row.clientLabel} size={14} className="rt-rq-client-ic" />
                                                         <span className="rt-rq-caller-name pii">{row.callerTitle}</span>
                                                     </span>
-                                                    <code className="mdl">{row.model}</code>
-                                                    <span className="rt-rq-target">
-                                                        <span>{row.channel}</span>
+                                                    <span className="rt-rq-model" title={row.model}>
+                                                        <code className="mdl">{row.model}</code>
+                                                    </span>
+                                                    <span className="rt-rq-target" title={row.channel}>
+                                                        <span className="rt-rq-channel">{row.channel}</span>
                                                         {row.retries > 0 ? (
                                                             <em className="rt-retry">{t('retryBadge', { count: row.retries })}</em>
                                                         ) : null}
                                                     </span>
-                                                    <span className={cx('rt-rq-status', `is-${row.status}`)}>
-                                                        {t(STATUS_LABEL[row.status])}
+                                                    <span className="rt-rq-badges">
+                                                        <span className={cx('rt-rq-status', `is-${row.status}`)}>
+                                                            {t(STATUS_LABEL[row.status])}
+                                                        </span>
+                                                        {row.hydrated ? <span className="rt-hydrated">{t('hydratedTag')}</span> : null}
                                                     </span>
-                                                    {row.hydrated ? <span className="rt-hydrated">{t('hydratedTag')}</span> : null}
                                                     <span className="rt-rq-metrics">
                                                         {visibleMetrics.map((id) => (
-                                                            <span key={id}>{row.metrics[id]}</span>
+                                                            <span
+                                                                key={id}
+                                                                className="rt-rq-metric"
+                                                                title={`${t(METRIC_LABEL[id])}: ${row.metrics[id]}`}
+                                                            >
+                                                                {row.metrics[id]}
+                                                            </span>
                                                         ))}
                                                     </span>
                                                 </button>
@@ -275,11 +309,19 @@ export function HistoryPanels({ rows, health, selectedId, onSelect, onReplay }: 
                             {health.map((item) => (
                                 <li key={item.key} className={cx('rt-h', `is-${item.state}`)}>
                                     <span className="dot" aria-hidden="true" />
-                                    <span className="rt-h-name">{item.channel}</span>
+                                    <TapReveal fullText={item.channel} className="rt-h-name-tap">
+                                        <span className="rt-h-name">{item.channel}</span>
+                                    </TapReveal>
                                     <span className="rt-h-state">{t(HEALTH_LABEL[item.state])}</span>
                                     <div className="rt-h-sub">
-                                        {item.model ? <code className="mdl">{item.model}</code> : <span />}
-                                        <span>{t('channelTally', { ok: item.ok, err: item.err })}</span>
+                                        {item.model ? (
+                                            <TapReveal fullText={item.model} mono className="rt-mdl-tap">
+                                                <code className="mdl">{item.model}</code>
+                                            </TapReveal>
+                                        ) : (
+                                            <span />
+                                        )}
+                                        <span className="rt-h-tally">{t('channelTally', { ok: item.ok, err: item.err })}</span>
                                     </div>
                                 </li>
                             ))}

@@ -173,3 +173,61 @@ func TestRequestStateJSONCarriesNamesOnlyWhenKnown(t *testing.T) {
 		}
 	}
 }
+
+// 客户端识别（UA + 稳定标签）也必须赶上首条 running 广播，不能事后补发或重复广播。
+func TestRequestStateFirstPublishedCarriesClientIdentity(t *testing.T) {
+	resetRequestStateForTest()
+	t.Cleanup(resetRequestStateForTest)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	updates := SubscribeRequestState(ctx)
+	defer UnsubscribeRequestState(updates)
+
+	state := newRequestStateWithNames("model-a", "responses", 11, 101, requestOwnerNames{
+		User: "alice", APIKey: "prod-key", UserAgent: "claude-cli/2.1.12",
+	}, nil)
+	initial := <-updates
+	if initial.ID != state.ID || initial.Status != "running" {
+		t.Fatalf("first update = %+v, want running request %d", initial, state.ID)
+	}
+	if initial.RequestUserAgent != "claude-cli/2.1.12" || initial.ClientLabel != "Claude Code" {
+		t.Fatalf("first published client identity = %q/%q, want claude-cli/2.1.12/Claude Code",
+			initial.RequestUserAgent, initial.ClientLabel)
+	}
+}
+
+// UA 与日志同口径：512 rune 截断（多字节不切半），标签按截断后的值解析。
+func TestRequestStateTruncatesClientUserAgentAt512Runes(t *testing.T) {
+	resetRequestStateForTest()
+	t.Cleanup(resetRequestStateForTest)
+
+	longUA := "claude-cli/" + strings.Repeat("客", 600)
+	state := newRequestStateWithNames("model-a", "responses", 11, 101, requestOwnerNames{UserAgent: longUA}, nil)
+	if got := len([]rune(state.RequestUserAgent)); got != 512 {
+		t.Fatalf("stored user agent length = %d runes, want 512", got)
+	}
+	if state.ClientLabel != "Claude Code" {
+		t.Fatalf("client label = %q, want Claude Code", state.ClientLabel)
+	}
+}
+
+// 没有 UA（内部调用/旧构造路径）时两个字段都空：omitempty 整条不下发，也不猜标签。
+func TestRequestStateWithoutUserAgentHasNoClientIdentity(t *testing.T) {
+	resetRequestStateForTest()
+	t.Cleanup(resetRequestStateForTest)
+
+	state := newRequestState("model-a", "responses", 11, 101)
+	if state.RequestUserAgent != "" || state.ClientLabel != "" {
+		t.Fatalf("client identity without UA = %q/%q, want empty", state.RequestUserAgent, state.ClientLabel)
+	}
+	payload, err := json.Marshal(RedactRequestState(state, true))
+	if err != nil {
+		t.Fatalf("marshal snapshot: %v", err)
+	}
+	for _, omitted := range []string{"request_user_agent", "client_label"} {
+		if strings.Contains(string(payload), omitted) {
+			t.Fatalf("snapshot without UA must omit %q: %s", omitted, payload)
+		}
+	}
+}
