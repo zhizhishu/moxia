@@ -564,3 +564,183 @@ func TestFetchModelsCustomChannelTransportFailuresAreGeneric(t *testing.T) {
 		assertSafe(t, msg, server.URL)
 	})
 }
+
+// Jev/SystemOne 的 /v1/models 返回 {"models":[{"name":...}]}，不是 OpenAI 的
+// data 形状：手动刷新要能认出来，而且仍然只打一次 /v1/models。
+func TestFetchModelsSystemOneParsesJevModelsShape(t *testing.T) {
+	ctx := setupFetchTestDB(t)
+	server, hits := recordingModelsUpstream(t, func(string) (int, string) {
+		return http.StatusOK, `{"models":[{"name":"jev-latest"},{"name":"jev-1.13.0"}]}`
+	})
+
+	channel := model.Channel{
+		Name:         "systemone-jev",
+		Type:         outbound.OutboundTypeSystemOne,
+		BaseUrls:     []model.BaseUrl{{URL: server.URL}},
+		Keys:         []model.ChannelKey{{Enabled: true, ChannelKey: "sk-fetch-test"}},
+		CustomHeader: []model.CustomHeader{{HeaderKey: "X-Org", HeaderValue: "octopus"}},
+	}
+	models, err := FetchModels(ctx, channel)
+	if err != nil {
+		t.Fatalf("FetchModels: %v", err)
+	}
+	if len(models) != 2 || models[0] != "jev-latest" || models[1] != "jev-1.13.0" {
+		t.Fatalf("models = %v, want the models[].name list in order", models)
+	}
+	got := hits()
+	if len(got) != 1 {
+		t.Fatalf("upstream requests = %d, want 1", len(got))
+	}
+	if got[0].path != "/v1/models" {
+		t.Fatalf("upstream path = %q, want /v1/models", got[0].path)
+	}
+	if got[0].authorization != "Bearer sk-fetch-test" {
+		t.Fatalf("authorization = %q", got[0].authorization)
+	}
+}
+
+// 风控两类渠道（decisions / moderation）的 /v1/models 还是 OpenAI data 形状：
+// 专用端点尾巴被剥掉，清单按原顺序保真。
+func TestFetchModelsDecisionsAndModerationParseOpenAIDataShape(t *testing.T) {
+	cases := []struct {
+		name     string
+		typ      outbound.OutboundType
+		baseTail string
+		body     string
+		want     []string
+	}{
+		{
+			name:     "decisions",
+			typ:      outbound.OutboundTypeOpenAIDecisions,
+			baseTail: "/v1/decisions",
+			body:     `{"object":"list","data":[{"id":"gpt-6-luna"}]}`,
+			want:     []string{"gpt-6-luna"},
+		},
+		{
+			name:     "moderation",
+			typ:      outbound.OutboundTypeOpenAIModeration,
+			baseTail: "/v1/moderations",
+			body:     `{"object":"list","data":[{"id":"omni-moderation-latest"},{"id":"text-moderation-latest"}]}`,
+			want:     []string{"omni-moderation-latest", "text-moderation-latest"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := setupFetchTestDB(t)
+			server, hits := recordingModelsUpstream(t, func(string) (int, string) {
+				return http.StatusOK, tc.body
+			})
+			channel := model.Channel{
+				Name:     "dedicated-data-shape",
+				Type:     tc.typ,
+				BaseUrls: []model.BaseUrl{{URL: server.URL + tc.baseTail}},
+				Keys:     []model.ChannelKey{{Enabled: true, ChannelKey: "sk-fetch-test"}},
+			}
+			models, err := FetchModels(ctx, channel)
+			if err != nil {
+				t.Fatalf("FetchModels: %v", err)
+			}
+			if got, want := strings.Join(models, ","), strings.Join(tc.want, ","); got != want {
+				t.Fatalf("models = %v, want %v", models, tc.want)
+			}
+			if got := hits(); len(got) != 1 || got[0].path != "/v1/models" {
+				t.Fatalf("requests = %#v, want exactly one /v1/models", got)
+			}
+		})
+	}
+}
+
+// 200 但 bodies 是 HTML（网关页）时必须报错：静默返回空列表会把操作者的模型选择洗掉。
+func TestFetchModelsDedicatedChannelNonJSONBodyIsAnError(t *testing.T) {
+	cases := []struct {
+		name     string
+		typ      outbound.OutboundType
+		baseTail string
+	}{
+		{"systemone", outbound.OutboundTypeSystemOne, ""},
+		{"openai chat", outbound.OutboundTypeOpenAIChat, "/v1"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := setupFetchTestDB(t)
+			server, hits := recordingModelsUpstream(t, func(string) (int, string) {
+				return http.StatusOK, `<html>gateway</html>`
+			})
+			channel := model.Channel{
+				Name:     "non-json-body",
+				Type:     tc.typ,
+				BaseUrls: []model.BaseUrl{{URL: server.URL + tc.baseTail}},
+				Keys:     []model.ChannelKey{{Enabled: true, ChannelKey: "sk-fetch-test"}},
+			}
+			models, err := FetchModels(ctx, channel)
+			if err == nil {
+				t.Fatalf("expected an error for a non-JSON model list, got models %v", models)
+			}
+			if len(models) != 0 {
+				t.Fatalf("models = %v, want empty", models)
+			}
+			if got := hits(); len(got) != 1 || got[0].path != "/v1/models" {
+				t.Fatalf("requests = %#v, want exactly one /v1/models", got)
+			}
+		})
+	}
+}
+
+// decodeOpenAIModelsPayload 直测：两种信封的优先级、name 回退 id、trim/去空/去重
+// 保序、空清单不报错、非 JSON 必须报错。
+func TestDecodeOpenAIModelsPayload(t *testing.T) {
+	cases := []struct {
+		name    string
+		body    string
+		want    []string
+		wantErr bool
+	}{
+		{
+			name: "data wins when both shapes are present",
+			body: `{"data":[{"id":"gpt-6-luna"}],"models":[{"name":"jev-latest"}]}`,
+			want: []string{"gpt-6-luna"},
+		},
+		{
+			name: "models used when data is empty",
+			body: `{"data":[],"models":[{"name":"jev-latest"},{"name":"jev-1.13.0"}]}`,
+			want: []string{"jev-latest", "jev-1.13.0"},
+		},
+		{
+			name: "models name falls back to id",
+			body: `{"models":[{"name":"jev-preview"},{"name":" ","id":"jev-1.13.0"}]}`,
+			want: []string{"jev-preview", "jev-1.13.0"},
+		},
+		{
+			name: "trim empty dedupe keeps order",
+			body: `{"data":[{"id":" a "},{"id":""},{"id":"a"},{"id":"b"}]}`,
+			want: []string{"a", "b"},
+		},
+		{
+			name: "empty data list",
+			body: `{"data":[]}`,
+			want: nil,
+		},
+		{
+			name:    "not json",
+			body:    "not json",
+			wantErr: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			models, err := decodeOpenAIModelsPayload([]byte(tc.body))
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("expected an error, got models %v", models)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("decodeOpenAIModelsPayload: %v", err)
+			}
+			if got, want := strings.Join(models, ","), strings.Join(tc.want, ","); got != want {
+				t.Fatalf("models = %v, want %v", models, tc.want)
+			}
+		})
+	}
+}

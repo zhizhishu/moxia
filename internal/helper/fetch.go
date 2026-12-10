@@ -86,12 +86,7 @@ func fetchOpenAIModels(client *http.Client, ctx context.Context, request model.C
 		return nil, err
 	}
 
-	req, err := http.NewRequestWithContext(
-		ctx,
-		http.MethodGet,
-		modelURL,
-		nil,
-	)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, modelURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -112,15 +107,61 @@ func fetchOpenAIModels(client *http.Client, ctx context.Context, request model.C
 		return nil, err
 	}
 
-	var result model.OpenAIModelList
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 10<<20))
+	if err != nil {
+		return nil, err
+	}
+	return decodeOpenAIModelsPayload(body)
+}
 
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+// decodeOpenAIModelsPayload reads a model list from either envelope an upstream
+// may serve on /v1/models: the OpenAI {"data":[{"id":...}]} shape and the
+// Jev/SystemOne {"models":[{"name":...}]} shape. A body that is not JSON (an
+// HTML gateway page, for instance) is an error and never a silent empty list.
+//
+// data[].id wins when both are present; models[] is consulted only when the
+// OpenAI envelope yielded nothing. Both share one add closure, so the trim /
+// empty / dedupe rules and the resulting order are identical.
+func decodeOpenAIModelsPayload(body []byte) ([]string, error) {
+	var payload struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+		Models []struct {
+			Name string `json:"name"`
+			ID   string `json:"id"`
+		} `json:"models"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
 		return nil, err
 	}
 
-	models := make([]string, 0, len(result.Data))
-	for _, m := range result.Data {
-		models = append(models, m.ID)
+	models := make([]string, 0, len(payload.Data)+len(payload.Models))
+	seen := make(map[string]struct{}, len(payload.Data)+len(payload.Models))
+	add := func(name string) {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			return
+		}
+		if _, duplicate := seen[name]; duplicate {
+			return
+		}
+		seen[name] = struct{}{}
+		models = append(models, name)
+	}
+
+	for _, item := range payload.Data {
+		add(item.ID)
+	}
+	if len(models) == 0 {
+		for _, item := range payload.Models {
+			// jev-latest-style entries carry only a name; an id is the fallback.
+			if name := strings.TrimSpace(item.Name); name != "" {
+				add(name)
+				continue
+			}
+			add(item.ID)
+		}
 	}
 	return models, nil
 }

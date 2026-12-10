@@ -9,12 +9,18 @@ type RiskAuditState = ReturnType<typeof useRiskAuditPage>;
 // ⑥ 近 7 天按日统计：顶部总览卡已展示 7 天汇总数字，这里不再重复摆四张大瓷砖，
 // 专注展示按天明细（桌面表格 + 手机卡片，零横向溢出）。
 export function renderRiskCost(state: RiskAuditState) {
-    const { t, costQuery, costRows } = state;
+    const { t, costQuery, costRows, costTotals } = state;
     // 只有「请求成功且真的拿到了 rows 数组」才算有数据：请求中 / 报错 / 缺数据都显示加载或失败态，不拿 0 冒充。
     const costReady = costQuery.isSuccess === true && Array.isArray(costQuery.data?.rows);
+    // 正常态默认收起（头部给 7 天紧凑统计），报错默认展开方便点重试。
+    const costSummary = costQuery.isError
+        ? t('cost.loadFailed')
+        : !costReady
+            ? t('cost.loading')
+            : `${t('cost.colOpenai')} ${costTotals.openai} · ${t('cost.colDecisions')} ${costTotals.decisions} · ${t('cost.colBlocked')} ${costTotals.blocked}`;
     return (
         <div className="min-w-0 max-w-full overflow-hidden">
-            <Card title={t('cost.title')} desc={t('cost.desc')} footer={<span className="min-w-0 max-w-full break-words">{t('cost.hint')}</span>}>
+            <Card title={t('cost.title')} desc={t('cost.desc')} collapsible defaultOpen={Boolean(costQuery.isError)} summary={costSummary} footer={<span className="min-w-0 max-w-full break-words">{t('cost.hint')}</span>}>
                 {costQuery.isError ? (
                     <div role="alert" className="flex min-w-0 max-w-full flex-wrap items-center gap-2 px-4 py-4 text-sm text-destructive sm:px-6">
                         <span className="min-w-0 break-words">{t('cost.loadFailed')}</span>

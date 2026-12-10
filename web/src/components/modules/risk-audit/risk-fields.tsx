@@ -1,27 +1,107 @@
 'use client';
 
 import { useState, type ReactNode } from 'react';
+import { ChevronRight } from 'lucide-react';
 import { HelpTip } from '@/components/modules/user/components/ui-bits';
 import { cn } from '@/lib/utils';
-export function Card({ title, desc, actions, footer, children }: {
+/**
+ * 卡片。`collapsible` 缺省 false：非折叠卡片的输出与旧版逐字一致，旧调用零变化。
+ * 折叠卡：头部整块可点（左侧标题 + 摘要）另有最右箭头按钮，`actions` 放在按钮外——点动作不会顺带收起；
+ * 收起时 section 不撑满栅格行高、头部不画底边，children 与 footer 不渲染。
+ * `defaultOpen` 缺省 true；它由 false 变 true（刚打开开关 / 出现报错 / 测试结果到达）时自动展开一次，
+ * 由 true 变 false 不自动收起——不打断正在编辑的人。
+ */
+export function Card({ title, desc, actions, footer, children, collapsible = false, defaultOpen, summary }: {
     title: string;
     desc?: string;
     actions?: ReactNode;
     footer?: ReactNode;
     children: ReactNode;
+    collapsible?: boolean;
+    defaultOpen?: boolean;
+    /** 收起时头部的一行摘要（纯文字/胶囊，不放可交互元素）。 */
+    summary?: ReactNode;
 }) {
+    const initialOpen = defaultOpen ?? true;
+    const [open, setOpen] = useState(initialOpen);
+    const [seenDefault, setSeenDefault] = useState(initialOpen);
+    if (seenDefault !== initialOpen) {
+        setSeenDefault(initialOpen);
+        if (initialOpen && !open) setOpen(true);
+    }
+    const expanded = !collapsible || open;
+    const toggle = () => setOpen((current) => !current);
+    const headline = collapsible && !open ? (summary ?? desc) : desc;
+    if (!collapsible) {
+        return (
+            <section className="flex h-full flex-col rounded-3xl border border-border bg-card">
+                <div className="flex flex-wrap items-center gap-2 border-b border-border/60 px-4 py-4 sm:px-6">
+                    <h3 className="shrink-0 text-sm font-semibold leading-5">{title}</h3>
+                    {desc ? <span className="line-clamp-2 min-w-0 flex-1 break-words text-xs leading-5 text-muted-foreground">{desc}</span> : <span className="min-w-0 flex-1" />}
+                    {actions}
+                </div>
+                {children}
+                {footer ? (
+                    <div className="flex flex-wrap items-center gap-2 border-t border-border/60 px-4 py-2 text-xs leading-5 text-muted-foreground sm:px-6">{footer}</div>
+                ) : null}
+            </section>
+        );
+    }
     return (
-        <section className="flex h-full flex-col rounded-3xl border border-border bg-card">
-            <div className="flex flex-wrap items-center gap-2 border-b border-border/60 px-4 py-4 sm:px-6">
-                <h3 className="shrink-0 text-sm font-semibold leading-5">{title}</h3>
-                {desc ? <span className="line-clamp-2 min-w-0 flex-1 break-words text-xs leading-5 text-muted-foreground">{desc}</span> : <span className="min-w-0 flex-1" />}
+        <section className={cn('flex flex-col rounded-3xl border border-border bg-card', expanded && 'h-full')}>
+            <div className={cn('flex flex-wrap items-center gap-2 px-4 py-4 sm:px-6', expanded && 'border-b border-border/60')}>
+                <button type="button" onClick={toggle} aria-expanded={open} className="flex min-w-0 flex-1 flex-col items-start gap-1 text-left sm:flex-row sm:items-center sm:gap-2 max-sm:min-h-11">
+                    <span className="shrink-0 text-sm font-semibold leading-5">{title}</span>
+                    {headline ? (
+                        <span className="w-full truncate text-xs leading-5 text-muted-foreground sm:w-auto sm:min-w-0 sm:flex-1" title={typeof headline === 'string' ? headline : undefined}>{headline}</span>
+                    ) : null}
+                </button>
                 {actions}
+                <button type="button" onClick={toggle} aria-expanded={open} aria-label={title} className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground max-sm:min-h-11 max-sm:min-w-11">
+                    <ChevronRight className={cn('size-4 transition-transform', open && 'rotate-90')} aria-hidden="true" />
+                </button>
             </div>
-            {children}
-            {footer ? (
+            {expanded ? children : null}
+            {expanded && footer ? (
                 <div className="flex flex-wrap items-center gap-2 border-t border-border/60 px-4 py-2 text-xs leading-5 text-muted-foreground sm:px-6">{footer}</div>
             ) : null}
         </section>
+    );
+}
+
+/**
+ * 轻量折叠区（卡片里的次级区块）：默认收起，收起时只留标题行 + 可选摘要胶囊。
+ * `aside` 在标题按钮外渲染，专给 HelpTip 这种自带按钮的元素用——按钮不能套按钮。
+ * `defaultOpen` 由 false 变 true 时自动展开一次（报错字段永不被藏住）。
+ */
+export function Disclosure({ title, summary, aside, defaultOpen = false, className, children }: {
+    title: ReactNode;
+    summary?: ReactNode;
+    aside?: ReactNode;
+    defaultOpen?: boolean;
+    className?: string;
+    children: ReactNode;
+}) {
+    const [open, setOpen] = useState(defaultOpen);
+    const [seenDefault, setSeenDefault] = useState(defaultOpen);
+    if (seenDefault !== defaultOpen) {
+        setSeenDefault(defaultOpen);
+        if (defaultOpen && !open) setOpen(true);
+    }
+    return (
+        <div className={cn('min-w-0 max-w-full rounded-2xl border border-border/70 bg-muted/20', className)}>
+            <div className="flex min-w-0 max-w-full items-center gap-2">
+                <button type="button" aria-expanded={open} onClick={() => setOpen((current) => !current)} className="flex min-h-10 w-full min-w-0 flex-1 items-center gap-2 px-4 py-2 text-left text-xs font-medium leading-5 text-foreground max-sm:min-h-11">
+                    <span className="min-w-0 flex-1 break-words">{title}</span>
+                    {summary ? (
+                        <span className="min-w-0 max-w-[60%] shrink truncate rounded-full bg-muted px-2 py-0.5 text-[11px] font-normal tabular-nums text-muted-foreground">{summary}</span>
+                    ) : null}
+                    <ChevronRight className={cn('size-4 shrink-0 text-muted-foreground transition-transform', open && 'rotate-90')} aria-hidden="true" />
+                </button>
+                {aside ? <span className="flex shrink-0 items-center pr-4">{aside}</span> : null}
+            </div>
+            {open ? <div className="min-w-0 max-w-full border-t border-border/60 p-4">{children}</div> : null}
+        </div>
     );
 }
 

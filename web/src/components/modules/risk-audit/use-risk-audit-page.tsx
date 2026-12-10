@@ -250,6 +250,9 @@ export function useRiskAuditPage(plans: AccessPlan[] = [], pageLocale = 'en') {
     const toggleRule = (rule: RequestAuditRule, enabled: boolean) => {
         saveConfig({ ...draft, rules: draft.rules.map((item) => (item.id === rule.id ? { ...item, enabled } : item)) });
     };
+    const patchRule = (rule: RequestAuditRule, patch: Partial<RequestAuditRule>) => {
+        saveConfig({ ...draft, rules: draft.rules.map((item) => (item.id === rule.id ? { ...item, ...patch } : item)) });
+    };
     const enabledRules = draft.rules.filter((rule) => rule.enabled).length;
     // Key 列：能对上列表里的名字就用名字，对不上就按 id 后 4 位（不编名字、不露 key）。
     const recordKeyLabel = (apiKeyId: number): string => {
@@ -470,7 +473,7 @@ export function useRiskAuditPage(plans: AccessPlan[] = [], pageLocale = 'en') {
     // 保留策略提示（页面只展示、不编辑）：缺省/非法值按后端默认 30/180 天。
     const retention = effectiveRetentionDays(draft);
 
-    return { t, raw, config, error, isLoading, setSetting, channelItems, keys, keysLoading, plans, draft, setDraft, syncedRaw, setSyncedRaw, editing, setEditing, recordsPage, setRecordsPage, expandedRecords, setExpandedRecords, recordsQuery, records, recordsTotal, recordsTotalPages, releasePolicyBlock, releasingBlockID, setReleasingBlockID, handleReleasePolicyBlock, toggleRecord, costQuery, costRows, costTotals, channels, openaiChannel, openaiModels, currentChannel, channelModels, saveConfigRaw, pickChannel, mutateOpenAI, pickOpenAIChannel, toggleOpenAI, saveConfig, saveScope, upsertRule, removeRule, toggleRule, enabledRules, recordKeyLabel, recordOwnerLabel, partiallyUncovered, recordVerdictTone, recordVerdictLabel, recordPolicyEventLabel, channelOptions, modelOptions, openaiModelOptions, decisionChannelOptions, openaiChannelOptions, locale: pageLocale, applyPresetPack, decisionsIncomplete, otherMethodsActive, retention,
+    return { t, raw, config, error, isLoading, setSetting, channelItems, keys, keysLoading, plans, draft, setDraft, syncedRaw, setSyncedRaw, editing, setEditing, recordsPage, setRecordsPage, expandedRecords, setExpandedRecords, recordsQuery, records, recordsTotal, recordsTotalPages, releasePolicyBlock, releasingBlockID, setReleasingBlockID, handleReleasePolicyBlock, toggleRecord, costQuery, costRows, costTotals, channels, openaiChannel, openaiModels, currentChannel, channelModels, saveConfigRaw, pickChannel, mutateOpenAI, pickOpenAIChannel, toggleOpenAI, saveConfig, saveScope, upsertRule, removeRule, toggleRule, patchRule, enabledRules, recordKeyLabel, recordOwnerLabel, partiallyUncovered, recordVerdictTone, recordVerdictLabel, recordPolicyEventLabel, channelOptions, modelOptions, openaiModelOptions, decisionChannelOptions, openaiChannelOptions, locale: pageLocale, applyPresetPack, decisionsIncomplete, otherMethodsActive, retention,
         // Track 12 一次性连通性测试：两条方法各自的 pending / 结果 / 按钮文案。
         connectivity: {
             decision: {

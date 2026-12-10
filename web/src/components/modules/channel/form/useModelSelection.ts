@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useFetchModel } from '@/api/endpoints/channel';
 import { toast } from '@/components/common/Toast';
 import { cleanOneMillionModelName, expandOneMillionModelAliases } from '@/lib/model-aliases';
-import { normalizeBaseUrlForChannelType } from './helpers';
+import { normalizeBaseUrlForChannelType, partitionFetchedModelsForChannelType, recommendedModelsForChannelType } from './helpers';
 import type { ChipFilter } from '../audit/types';
 import type { FormContext } from './types';
 
@@ -16,6 +16,7 @@ export function useModelSelection({ formData, onFormDataChange, t }: FormContext
     const [fetchedModels, setFetchedModels] = useState<string[]>(() => expandOneMillionModelAliases(formData.discovered_models ?? []));
     const inputRef = useRef<HTMLInputElement>(null);
     const [modelFilter, setModelFilter] = useState('');
+    const [showAllFetched, setShowAllFetched] = useState(false);
     const [auditChipQuery, setAuditChipQuery] = useState('');
     const [auditChipFilter, setAuditChipFilter] = useState<ChipFilter>('all');
     const [auditChipsExpanded, setAuditChipsExpanded] = useState(false);
@@ -34,6 +35,10 @@ export function useModelSelection({ formData, onFormDataChange, t }: FormContext
             return missing.length === 0 ? prev : [...prev, ...missing];
         });
     }, [formData.discovered_models]);
+    // 换渠道类型就回到「只看匹配项」的默认视图；展开状态不跨类型继承。
+    useEffect(() => {
+        setShowAllFetched(false);
+    }, [formData.type]);
     const fetchModel = useFetchModel();
     const effectiveKey = formData.keys.find((k) => k.enabled && k.channel_key.trim())?.channel_key.trim() || '';
     const updateModels = (nextModels: string[]) => {
@@ -66,11 +71,13 @@ export function useModelSelection({ formData, onFormDataChange, t }: FormContext
                     if (data && data.length > 0) {
                         const nextFetched = expandOneMillionModelAliases(data.map((m) => m.trim()).filter(Boolean));
                         setFetchedModels(nextFetched);
+                        setShowAllFetched(false);
                         // Merge into the latest state so pending requests never erase concurrent edits.
                         onFormDataChange((prev) => ({ ...prev, discovered_models: nextFetched }));
                         toast.success(t('modelRefreshSuccess'));
                     } else {
                         setFetchedModels([]);
+                        setShowAllFetched(false);
                         onFormDataChange((prev) => ({ ...prev, discovered_models: [] }));
                         toast.warning(t('modelRefreshEmpty'));
                     }
@@ -88,9 +95,15 @@ export function useModelSelection({ formData, onFormDataChange, t }: FormContext
         setInputValue('');
     };
     const selectedModelSet = new Set(autoModels);
-    const visibleFetchedModels = modelFilter.trim()
-        ? fetchedModels.filter((m) => m.toLowerCase().includes(modelFilter.trim().toLowerCase()))
-        : fetchedModels;
+    const recommendedModels = recommendedModelsForChannelType(formData.type);
+    const { relevant, other, smartFiltered } = partitionFetchedModelsForChannelType(formData.type, fetchedModels);
+    const filterText = modelFilter.trim().toLowerCase();
+    // 搜索时在全量里找（相关项在前）；不搜索时，智能过滤且未展开 → 只显相关项。
+    const visibleFetchedModels = filterText
+        ? [...relevant, ...other].filter((m) => m.toLowerCase().includes(filterText))
+        : smartFiltered && !showAllFetched ? relevant : [...relevant, ...other];
+    const relevantFetchedCount = relevant.length;
+    const totalFetchedCount = fetchedModels.length;
     const visibleUnselectedFetchedModels = visibleFetchedModels.filter((m) => !selectedModelSet.has(m));
     const handleSelectFetchedModel = (model: string) => {
         if (selectedModelSet.has(model)) return;
@@ -128,6 +141,7 @@ export function useModelSelection({ formData, onFormDataChange, t }: FormContext
         handleRefreshModels, handleAddModel, selectedModelSet, visibleFetchedModels,
         visibleUnselectedFetchedModels, handleSelectFetchedModel, handleSelectAllFetchedModels,
         handleRemoveAutoModel, handleInputKeyDown,
+        showAllFetched, setShowAllFetched, recommendedModels, smartFiltered, relevantFetchedCount, totalFetchedCount,
     };
 }
 

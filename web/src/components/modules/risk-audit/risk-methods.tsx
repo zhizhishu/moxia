@@ -7,7 +7,7 @@ import { Switch } from '@/components/ui/switch';
 import { HelpTip, btn, btnPrimary } from '@/components/modules/user/components/ui-bits';
 import { cn } from '@/lib/utils';
 import { pickModelDraft, shouldPersist } from './channel-draft';
-import { Card, CardBody, Field, NumberField, halfFieldGridCls } from './risk-fields';
+import { Card, CardBody, Disclosure, Field, NumberField, halfFieldGridCls } from './risk-fields';
 
 import type { useRiskAuditPage } from './use-risk-audit-page';
 type RiskAuditState = ReturnType<typeof useRiskAuditPage>;
@@ -19,6 +19,14 @@ function recommendedRulesLabel(locale = 'en'): string {
     if (tag.startsWith('zh-hant')) return '一鍵匯入推薦規則';
     if (tag.startsWith('zh')) return '一键导入推荐规则';
     return 'Load recommended rules';
+}
+
+/** OpenAI 方法关着时的头部摘要（同上：按页面语言给三种写法，未知语言回英文）。 */
+function offLabel(locale = 'en'): string {
+    const tag = locale.toLowerCase().replace('_', '-');
+    if (tag.startsWith('zh-hant')) return '未啟用';
+    if (tag.startsWith('zh')) return '未启用';
+    return 'Off';
 }
 
 /**
@@ -52,7 +60,9 @@ function renderConnectivityResult(view: ConnectivityView, t: RiskAuditState['t']
 }
 
 // ③ 两张引擎卡并排：决策在左、OpenAI 在右，md 各 4 栏、lg 各 6 栏对称；手机上各自占满一行。
-// 字段用 4/8/12 栅格；OpenAI 的 13 个类别阈值默认折叠在 details 里，标题上带「已自定义 n 项」。
+// 字段用 4/8/12 栅格；OpenAI 的 13 个类别阈值默认折叠在 Disclosure 里，标题上带「已自定义 n 项」。
+// 两张卡都可折叠：配齐且没测试结果时默认收起，头部一行写清当前选中（OpenAI 关着就写「未启用」）；
+// 未配齐或测试结果到达后自动展开（Card 的 defaultOpen 由 false→true 会展开一次），不让人对着收起卡猜结果。
 // 决策卡没有开关：后端只有一条决策配置，没有独立启停（不造不存在的开关）；
 // 它是否真会调用 /v1/decisions 由「总开关 + 渠道/模型 + 启用规则」共同决定。
 export function renderRiskMethods(state: RiskAuditState) {
@@ -60,11 +70,24 @@ export function renderRiskMethods(state: RiskAuditState) {
     // 决策方法要有「启用 + 自然语言说明非空」的规则才会真调 /v1/decisions：卡上先说清楚（保存时也会提示）。
     const decisionNeedsRule = requestAuditDecisionNeedsRule(draft);
     const customCategories = OPENAI_MODERATION_CATEGORIES.filter((category) => (draft.openai?.category_thresholds?.[category] ?? 0) > 0).length;
+    const decisionReady = draft.channel_id > 0 && draft.model.trim() !== '' && !decisionNeedsRule;
+    const openaiModel = (draft.openai?.model ?? '').trim();
+    const openaiReady = draft.openai != null && draft.openai.channel_id > 0 && openaiModel !== '';
+    // 测试结果到达 / 需要补填时自动展开（Card 的 defaultOpen 由 false→true 会展开一次）。
+    const decisionOpen = !decisionReady || Boolean(connectivity.decision.result);
+    const openaiOpen = (draft.openai != null && !openaiReady) || Boolean(connectivity.openai.result);
+    const decisionSummary = draft.channel_id > 0 ? `#${draft.channel_id} · ${draft.model.trim() || '—'}` : undefined;
+    const openaiSummary = draft.openai
+        ? `#${draft.openai.channel_id} · ${openaiModel || '—'}${customCategories > 0 ? ` · ${t('openai.categoriesCount', { n: customCategories })}` : ''}`
+        : offLabel(state.locale);
     return (
         <div className="grid min-w-0 max-w-full grid-cols-4 gap-4 md:grid-cols-8 lg:grid-cols-12">
             <div className="col-span-4 min-w-0 max-w-full md:col-span-4 lg:col-span-6">
                 <Card
                     title={t('decision.title')}
+                    collapsible
+                    defaultOpen={decisionOpen}
+                    summary={decisionSummary}
                     actions={(
                         // 390px 下先让位：容器可缩可换行，按钮文字溢出就截断加省略号，不 shrink-0 硬撑。
                         <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
@@ -148,11 +171,10 @@ export function renderRiskMethods(state: RiskAuditState) {
                                 </button>
                             </div>
                         ) : null}
-                        {/* 技术口径（取样 24 KB / 2 秒 / sha256 缓存）收进折叠详情：默认不占版面，要看再展开。 */}
-                        <details className="mt-4 min-w-0 max-w-full">
-                            <summary className="cursor-pointer text-[11px] leading-5 text-muted-foreground">{t('decision.noteTitle')}</summary>
-                            <p className="mt-2 min-w-0 max-w-full break-words text-[11px] leading-5 text-muted-foreground">{t('decision.note')}</p>
-                        </details>
+                        {/* 技术口径（取样 24 KB / 2 秒 / sha256 缓存）收进折叠区：默认不占版面，要看再展开。 */}
+                        <Disclosure className="mt-4" title={t('decision.noteTitle')}>
+                            <p className="min-w-0 max-w-full break-words text-[11px] leading-5 text-muted-foreground">{t('decision.note')}</p>
+                        </Disclosure>
                         {renderConnectivityResult(connectivity.decision, t)}
                     </CardBody>
                 </Card>
@@ -161,6 +183,9 @@ export function renderRiskMethods(state: RiskAuditState) {
                 {/* OpenAI 审查：第二种方法；无独立凭据——复用现有渠道的 key 调 /v1/moderations。 */}
                 <Card
                     title={t('openai.title')}
+                    collapsible
+                    defaultOpen={openaiOpen}
+                    summary={openaiSummary}
                     actions={(
                         <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
                             {/* 方法关着时按钮灰着，title 说明要先打开这个开关；同样保留手机 44px 底线。 */}
@@ -216,13 +241,13 @@ export function renderRiskMethods(state: RiskAuditState) {
                                 </Field>
                             </div>
                             {/* 13 个类别阈值默认折叠：标题带「已自定义 n 项」，展开才占版面。 */}
-                            <details className="mt-4 min-w-0 max-w-full">
-                                <summary className="flex min-w-0 flex-wrap items-center gap-2 text-xs font-medium leading-5 text-muted-foreground">
-                                    <span className="min-w-0">{t('openai.categories')}</span>
-                                    <span className="shrink-0 tabular-nums text-[11px]">{t('openai.categoriesCount', { n: customCategories })}</span>
-                                    <HelpTip content={t('openai.categoriesTip')} />
-                                </summary>
-                                <div className="mt-2 grid min-w-0 max-w-full grid-cols-4 gap-2 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-4 [&>*]:min-w-0 [&>*]:md:col-span-8 [&>*]:lg:col-span-6">
+                            <Disclosure
+                                className="mt-4"
+                                title={t('openai.categories')}
+                                summary={t('openai.categoriesCount', { n: customCategories })}
+                                aside={<HelpTip content={t('openai.categoriesTip')} />}
+                            >
+                                <div className="grid min-w-0 max-w-full grid-cols-4 gap-2 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-4 [&>*]:min-w-0 [&>*]:md:col-span-8 [&>*]:lg:col-span-6">
                                     {OPENAI_MODERATION_CATEGORIES.map((category) => {
                                         const value = draft.openai?.category_thresholds?.[category] ?? 0;
                                         const imageCapable = OPENAI_IMAGE_CATEGORIES.includes(category);
@@ -253,7 +278,7 @@ export function renderRiskMethods(state: RiskAuditState) {
                                     })}
                                 </div>
                                 <p className="mt-2 min-w-0 max-w-full break-words text-[11px] leading-5 text-muted-foreground">{t('openai.categoriesHint')}</p>
-                            </details>
+                            </Disclosure>
                         </>) : (
                             <p className="mt-4 min-w-0 max-w-full break-words text-sm text-muted-foreground">{t('openai.offHint')}</p>
                         )}

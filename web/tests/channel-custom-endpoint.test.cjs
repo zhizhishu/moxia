@@ -9,7 +9,8 @@
 //      中文只留在选项之外的说明文字里；
 //   2. type 6 默认落到 'custom'（配置里那个完整网址），其它类型的默认值不变；
 //   3. 'Custom (full URL)' 只在 type 6 渲染——别的渠道选到它就是一条走不通的端点；
-//   4. type 6 的手动刷新可用（错误原文由既有 toast 露出），自动同步仍然关着。
+//   4. type 6 的手动刷新可用（错误原文由既有 toast 露出），自动同步仍然关着
+//      （6/7/8/9 一律「仅手动」：灰标徽标 + 一句短说明）。
 //
 // harness 与 channel-test-ui.test.cjs 同源：轻量 hook 实现 + 组件桩，
 // 无浏览器、无上游调用、无额外依赖。
@@ -298,12 +299,12 @@ test('edit form keeps an explicit choice across rerenders and resets on type cha
 
 const formHelpers = load('src/components/modules/channel/form/helpers.ts', { '@/api/endpoints/channel': { ChannelType } });
 
-/** 直接钉住两个 helpers 的口径：手动刷新对所有类型开，自动同步只对 6/7 关。 */
-test('modelRefreshDisabled is false for every type while modelListSyncDisabled stays true for 6/7', () => {
-    for (const type of [0, 1, 2, 3, 4, 5, 6, 7]) {
+/** 直接钉住两个 helpers 的口径：手动刷新对所有类型开，自动同步只对 6/7/8/9 关。 */
+test('modelRefreshDisabled is false for every type while modelListSyncDisabled stays true for 6/7/8/9', () => {
+    for (const type of [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]) {
         assert.equal(formHelpers.modelRefreshDisabled(type), false, `type ${type} 手动刷新不该被类型禁用`);
     }
-    for (const type of [6, 7]) {
+    for (const type of [6, 7, 8, 9]) {
         assert.equal(formHelpers.modelListSyncDisabled(type), true, `type ${type} 自动同步仍关闭`);
     }
     for (const type of [0, 1, 2, 3, 5]) {
@@ -319,6 +320,9 @@ test('manual refresh is enabled for custom and SystemOne channels while auto-syn
     // auto-sync 那一行仍显示「自定义渠道不支持自动同步」的说明（autoSyncHint 不出现）。
     assert.match(text(custom.tree()), /typeCustomOpenAIChatHint/);
     assert.doesNotMatch(text(custom.tree()), /autoSyncHint/);
+    // 锁住的那一行换成灰标徽标 + 一句短说明，不再借用 Base URLs 下的长文案。
+    assert.match(text(custom.tree()), /autoSyncManualOnlyBadge/);
+    assert.match(text(custom.tree()), /autoSyncDisabledHint/);
 
     const chat = formHarness(draft({ type: 0 }));
     chat.render();
@@ -332,6 +336,41 @@ test('manual refresh is enabled for custom and SystemOne channels while auto-syn
     assert.doesNotMatch(text(decision.tree()), /autoSyncHint/);
     assert.match(text(decision.tree()), /typeSystemOneHint/);
     assert.match(text(decision.tree()), /typeSystemOneRefreshHint/);
+    assert.match(text(decision.tree()), /autoSyncManualOnlyBadge/);
+    assert.match(text(decision.tree()), /autoSyncDisabledHint/);
+});
+
+/**
+ * 自动同步关着的四类渠道（6/7/8/9）在表单里只说一次「只能手动」：
+ * 灰标徽标 + 一句短说明；四条 type*Hint 仍只在 Base URLs 下各出现一次，
+ * 自动同步那颗 Switch 处于禁用态。type 0 反过来，仍是定时同步的说明。
+ */
+test('type 6/7/8/9 show the manual-only badge and keep each type hint rendered once', () => {
+    const cases = [
+        [6, 'typeCustomOpenAIChatHint'],
+        [7, 'typeSystemOneHint'],
+        [8, 'typeOpenAIDecisionsHint'],
+        [9, 'typeOpenAIModerationHint'],
+    ];
+    for (const [type, hintKey] of cases) {
+        const h = formHarness(draft({ type }));
+        h.render();
+        const body = text(h.tree());
+        assert.match(body, /autoSyncManualOnlyBadge/, `type ${type} 缺少「仅手动」徽标`);
+        assert.match(body, /autoSyncDisabledHint/, `type ${type} 缺少手动同步说明`);
+        assert.doesNotMatch(body, /autoSyncHint/, `type ${type} 不该复用定时同步说明`);
+        assert.equal((body.match(new RegExp(hintKey, 'g')) || []).length, 1,
+            `type ${type} 的 ${hintKey} 只该在 Base URLs 下出现一次`);
+        assert.equal(find(h.tree(), (node) => node.type === 'Switch' && node.props.disabled === true).length, 1,
+            `type ${type} 只有自动同步那颗 Switch 被禁用`);
+    }
+
+    const chat = formHarness(draft({ type: 0 }));
+    chat.render();
+    const plain = text(chat.tree());
+    assert.doesNotMatch(plain, /autoSyncManualOnlyBadge/);
+    assert.doesNotMatch(plain, /autoSyncDisabledHint/);
+    assert.match(plain, /autoSyncHint/);
 });
 
 /**

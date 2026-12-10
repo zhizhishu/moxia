@@ -330,7 +330,7 @@ test('390px: the whole scope pill is a 44px-only button (no compact opt-out), lo
     assert.match(scopeCard, /ariaLabel=\{t\('scope\.planTitle'\)\}/);
     assert.match(scopeCard, /ariaLabel=\{t\('scope\.channelTitle'\)\}/);
     // 标题是「生效范围」；排除区用中性的「选择渠道」（不复用「选择要审查的渠道」）。
-    assert.match(scopeCard, /<Card title=\{t\('scope\.title'\)\}>/);
+    assert.match(scopeCard, /<Card\s+title=\{t\('scope\.title'\)\}[^>]*\bcollapsible\b/, '范围卡可折叠（标题后紧跟 collapsible 等属性）');
     assert.match(scopeCard, /tone === 'included' \? t\('decision\.scopePickChannels'\) : t\('decision\.pickChannel'\)/);
     // 方案内渠道只能用选择器「添加」（幂等），删除只走药丸：候选里先过滤已选。
     assert.match(scopeCard, /onChange\(addScopeTarget\(targets/);

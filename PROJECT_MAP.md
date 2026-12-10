@@ -74,7 +74,7 @@ Endpoint names below are relative to `web/src/api/endpoints/` (extension omitted
 - [prompt](web/src/components/modules/prompt/index.tsx) (13 files): `access-plan`, `channel`, `prompt-rule`, `redteam-lab`,
   `redteam-lab-v2`, `user`
 - [redact](web/src/components/modules/redact/index.tsx) (4 files): `channel`, `setting`
-- [risk-audit](web/src/components/modules/risk-audit/index.tsx) (19 files): `access-plan`, `apikey`, `channel`, `model`, `request-audit`,
+- [risk-audit](web/src/components/modules/risk-audit/index.tsx) (21 files): `access-plan`, `apikey`, `channel`, `model`, `request-audit`,
   `setting`
 - [setting](web/src/components/modules/setting/index.tsx) (35 files): `channel`, `fingerprint-profile`, `log`, `request-audit`, `setting`,
   `update`, `user`

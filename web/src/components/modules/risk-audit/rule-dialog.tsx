@@ -2,7 +2,7 @@
 
 import { useState, type ReactNode } from 'react';
 import { Check, Loader2, Trash2, X } from 'lucide-react';
-import { useTranslations } from 'next-intl';
+import { useLocale, useTranslations } from 'next-intl';
 import {
     DEFAULT_REQUEST_AUDIT_THRESHOLD,
     requestAuditRuleProblem,
@@ -13,15 +13,43 @@ import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { Switch } from '@/components/ui/switch';
 import { HelpTip, Seg, btn, btnDanger, btnPrimary, chip, chipOn } from '@/components/modules/user/components/ui-bits';
 import { cn } from '@/lib/utils';
+import { Disclosure } from './risk-fields';
+import { normalizePresetLocale, type PresetLocale } from './rule-presets';
+import { presetRuleSummary } from './rule-summaries';
 
 // 审查规则编辑（稿 06）：规则表行点击弹出的居中弹窗。
-// 字段：id / 规则名 / 启用 / 判断指令 / 动作 / 阈值 / 字面词条；结构化表单、不手写 JSON。
-// 校验口径同后端（id 唯一非空、指令或词条至少一种、action ∈ {block,warn}、threshold ∈ (0,1]），
-// 服务端仍是最终判官。
+// 字段：规则名 / 判断指令 / 动作 / 阈值 / 启用（高频，直出）+ 规则 ID / 字面词条（低频，收进「高级选项」）。
+// 结构化表单、不手写 JSON。校验口径同后端（id 唯一非空、指令或词条至少一种、action ∈ {block,warn}、
+// threshold ∈ (0,1]），服务端仍是最终判官。
 
 const THRESHOLD_PRESETS = [0.7, 0.8, 0.85, 0.9];
 
 const inputCls = 'h-9 w-full rounded-xl border border-input bg-background px-4 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring';
+
+// 高级选项区的三语文案（语言包不动，弹窗自带）：折叠后仍用摘要说清里面有 ID 与几条词条。
+type AdvancedCopy = {
+    title: string;
+    literalCount: (n: number) => string;
+    plain: string;
+};
+
+const ADVANCED_COPY: Record<PresetLocale, AdvancedCopy> = {
+    zh_hans: {
+        title: '高级选项（规则 ID 与本地字面词条）',
+        literalCount: (n) => `${n} 条词条`,
+        plain: '白话说明',
+    },
+    zh_hant: {
+        title: '進階選項（規則 ID 與本地字面詞條）',
+        literalCount: (n) => `${n} 條詞條`,
+        plain: '白話說明',
+    },
+    en: {
+        title: 'Advanced (rule ID & local literals)',
+        literalCount: (n) => `${n} ${n === 1 ? 'literal' : 'literals'}`,
+        plain: 'In plain words',
+    },
+};
 
 function Field({ label, tip, hint, right, children }: {
     label: string;
@@ -57,6 +85,8 @@ export function RuleDialog({ mode, rule, others, saving, onSave, onDelete, onClo
 }) {
     const t = useTranslations('riskAudit');
     const td = useTranslations('riskAudit.ruleDialog');
+    const locale = normalizePresetLocale(useLocale());
+    const copy = ADVANCED_COPY[locale];
     const [draft, setDraft] = useState<RequestAuditRule>(rule);
     const [confirmDelete, setConfirmDelete] = useState(false);
     // 阈值单独存原文：直接钳位数字态会在敲 "0.8" 的中间态（"0."）误判成非法。
@@ -71,6 +101,10 @@ export function RuleDialog({ mode, rule, others, saving, onSave, onDelete, onClo
     // 后端把「指令或词条至少一种」单独报出来，但弹窗里现成的只有 needInstructions 这条文案，直接复用（不新增 locale key）。
     const problemKey = problem === 'needInstructionsOrLiterals' ? 'needInstructions' : problem;
     const thresholdOk = value.threshold > 0 && value.threshold <= 1;
+    // 预设规则的白话摘要（说清这条在防什么）；自定义 ID 没有摘要，整段不渲染。
+    const summary = presetRuleSummary(value.id, locale);
+    // 高级选项：指令还空着 / 已有词条 / 校验正指着里面的字段时直接展开——报错字段永不被藏住。
+    const advancedOpen = value.instructions.trim() === '' || literals.length > 0 || problem === 'needId' || problem === 'dupId' || problem === 'needInstructionsOrLiterals';
 
     const submit = () => {
         if (problem) return;
@@ -109,28 +143,16 @@ export function RuleDialog({ mode, rule, others, saving, onSave, onDelete, onClo
                 </div>
 
                 <div className="min-h-0 flex-auto overflow-y-auto overscroll-contain px-4 py-4 sm:px-6">
-                    <div className="grid grid-cols-4 gap-4 md:grid-cols-8 md:items-start lg:grid-cols-12 [&>*]:col-span-4 [&>*]:min-w-0 [&>*]:md:col-span-4 [&>*]:lg:col-span-6">
-                        <Field label={td('name')}>
-                            <input
-                                className={inputCls}
-                                value={draft.name}
-                                maxLength={60}
-                                onChange={(event) => set({ name: event.target.value })}
-                                placeholder={td('namePh')}
-                                aria-label={td('name')}
-                            />
-                        </Field>
-                        <Field label={td('id')} tip={td('idTip')}>
-                            <input
-                                className={cn(inputCls, 'font-mono')}
-                                value={draft.id}
-                                maxLength={32}
-                                onChange={(event) => set({ id: event.target.value })}
-                                placeholder="r1"
-                                aria-label={td('id')}
-                            />
-                        </Field>
-                    </div>
+                    <Field label={td('name')}>
+                        <input
+                            className={inputCls}
+                            value={draft.name}
+                            maxLength={60}
+                            onChange={(event) => set({ name: event.target.value })}
+                            placeholder={td('namePh')}
+                            aria-label={td('name')}
+                        />
+                    </Field>
 
                     <div className="mt-4">
                         <Field
@@ -139,31 +161,17 @@ export function RuleDialog({ mode, rule, others, saving, onSave, onDelete, onClo
                             hint={td('instructionsHint')}
                             right={<span className="tabular-nums">{value.instructions.length} {td('chars')}</span>}
                         >
+                            {summary ? (
+                                <p className="mb-2 min-w-0 max-w-full break-words rounded-xl bg-muted/40 px-4 py-2 text-xs leading-5 text-muted-foreground">
+                                    <span className="font-medium">{copy.plain} · </span>{summary}
+                                </p>
+                            ) : null}
                             <textarea
                                 value={value.instructions}
                                 onChange={(event) => set({ instructions: event.target.value })}
                                 placeholder={td('instructionsPh')}
                                 aria-label={td('instructions')}
                                 className="min-h-32 w-full rounded-xl border border-border bg-background px-4 py-2 text-sm leading-6 text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                            />
-                        </Field>
-                    </div>
-
-                    {/* 字面词条（next-1130-3）：本地规则的第一段匹配。一行一条，大小写不敏感
-                        子串匹配；命中即按本条动作处理，不打任何上游。与自然语言说明是两种
-                        独立写法，可单用一种也可叠加——绝不把已有自然语言暗中改写成关键词。 */}
-                    <div className="mt-4">
-                        <Field
-                            label={td('literals')}
-                            tip={td('literalsTip')}
-                            hint={td('literalsHint')}
-                        >
-                            <textarea
-                                value={literalsText}
-                                onChange={(event) => setLiteralsText(event.target.value)}
-                                placeholder={td('literalsPh')}
-                                aria-label={td('literals')}
-                                className="min-h-20 w-full rounded-xl border border-border bg-background px-4 py-2 font-mono text-sm leading-6 text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
                             />
                         </Field>
                     </div>
@@ -227,6 +235,42 @@ export function RuleDialog({ mode, rule, others, saving, onSave, onDelete, onClo
                         </div>
                         <Switch checked={value.enabled} onCheckedChange={(enabled) => set({ enabled })} aria-label={td('enabled')} />
                     </label>
+
+                    <Disclosure
+                        className="mt-4"
+                        title={copy.title}
+                        summary={`#${value.id.trim() || '—'} · ${copy.literalCount(literals.length)}`}
+                        defaultOpen={advancedOpen}
+                    >
+                        <Field label={td('id')} tip={td('idTip')}>
+                            <input
+                                className={cn(inputCls, 'font-mono')}
+                                value={draft.id}
+                                maxLength={32}
+                                onChange={(event) => set({ id: event.target.value })}
+                                placeholder="r1"
+                                aria-label={td('id')}
+                            />
+                        </Field>
+                        {/* 字面词条（next-1130-3）：本地规则的第一段匹配。一行一条，大小写不敏感
+                            子串匹配；命中即按本条动作处理，不打任何上游。与自然语言说明是两种
+                            独立写法，可单用一种也可叠加——绝不把已有自然语言暗中改写成关键词。 */}
+                        <div className="mt-4">
+                            <Field
+                                label={td('literals')}
+                                tip={td('literalsTip')}
+                                hint={td('literalsHint')}
+                            >
+                                <textarea
+                                    value={literalsText}
+                                    onChange={(event) => setLiteralsText(event.target.value)}
+                                    placeholder={td('literalsPh')}
+                                    aria-label={td('literals')}
+                                    className="min-h-20 w-full rounded-xl border border-border bg-background px-4 py-2 font-mono text-sm leading-6 text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                />
+                            </Field>
+                        </div>
+                    </Disclosure>
 
                     {problem ? <span role="alert" className="mt-2 inline-block text-xs font-medium text-destructive">{td(`problem.${problemKey}`)}</span> : null}
                 </div>

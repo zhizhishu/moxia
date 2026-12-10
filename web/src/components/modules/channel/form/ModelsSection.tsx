@@ -18,7 +18,8 @@ export function renderModelsSection({ formData, t, idPrefix, channelId }: FormCo
         auditChipsExpanded, setAuditChipsExpanded, mappingRows, updateMappingRows, fetchModel,
         effectiveKey, updateModels, handleRefreshModels, handleAddModel, selectedModelSet, visibleFetchedModels,
         visibleUnselectedFetchedModels, handleSelectFetchedModel, handleSelectAllFetchedModels,
-        handleRemoveAutoModel, handleInputKeyDown } = models;
+        handleRemoveAutoModel, handleInputKeyDown, showAllFetched, setShowAllFetched, recommendedModels,
+        smartFiltered, relevantFetchedCount, totalFetchedCount } = models;
     const { channelTest, channelTestResult, setChannelTestResult, testEndpoint, setTestEndpoint,
         testImageSize, setTestImageSize, testImageQuality, setTestImageQuality,
         testModel, handleTestCurrentChannel, testMismatches, applyTestMismatch, channelTestResultEndpoint } = testing;
@@ -141,6 +142,33 @@ export function renderModelsSection({ formData, t, idPrefix, channelId }: FormCo
                     </Button>
                 )}
             </div>
+            {recommendedModels.length > 0 && (
+                <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
+                    <span className="w-full text-xs text-muted-foreground">{t('modelRecommendedLabel')}</span>
+                    {recommendedModels.map((model) => {
+                        const selected = selectedModelSet.has(model);
+                        return (
+                            <button
+                                key={model}
+                                type="button"
+                                data-compact="true"
+                                data-recommended-model={model}
+                                onClick={() => handleSelectFetchedModel(model)}
+                                disabled={selected}
+                                title={selected ? t('modelAlreadySelected') : t('modelAdd')}
+                                className={`flex max-w-full min-w-0 items-center gap-1 rounded-full border px-2 py-1 text-xs transition-colors ${selected
+                                    ? 'border-border bg-muted/40 text-muted-foreground opacity-70'
+                                    : 'border-dashed border-primary/40 bg-background text-foreground hover:border-primary hover:bg-accent hover:text-accent-foreground'
+                                    }`}
+                            >
+                                {!selected && <Plus className="size-3 shrink-0" />}
+                                <span className="min-w-0 truncate">{model}</span>
+                                {selected && <span className="shrink-0 text-[10px]">{t('modelAlreadySelected')}</span>}
+                            </button>
+                        );
+                    })}
+                </div>
+            )}
             {fetchedModels.length > 0 && (
                 <div className="rounded-xl border border-border bg-muted/20 p-2">
                     <div className="mb-2 flex items-center justify-between gap-2">
@@ -178,6 +206,23 @@ export function renderModelsSection({ formData, t, idPrefix, channelId }: FormCo
                         placeholder={t('modelFilterPlaceholder')}
                         className="mb-2 h-7 rounded-lg px-2 text-xs"
                     />
+                    {smartFiltered && !modelFilter.trim() && (
+                        <div className="mb-2 flex min-w-0 flex-wrap items-center justify-between gap-2">
+                            <span className="min-w-0 text-xs text-muted-foreground">
+                                {showAllFetched ? t('modelFetchedAllHint', { total: totalFetchedCount }) : t('modelFetchedSmartHint', { relevant: relevantFetchedCount })}
+                            </span>
+                            <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                data-compact="true"
+                                onClick={() => setShowAllFetched((v) => !v)}
+                                className="h-6 px-2 text-xs text-muted-foreground/70 hover:text-muted-foreground hover:bg-transparent max-sm:min-h-0 max-sm:min-w-0"
+                            >
+                                {showAllFetched ? t('modelFetchedShowMatched', { relevant: relevantFetchedCount }) : t('modelFetchedShowAll', { total: totalFetchedCount })}
+                            </Button>
+                        </div>
+                    )}
                     <div className="flex max-h-36 min-w-0 flex-wrap gap-1.5 overflow-y-auto pr-1 max-sm:max-h-56">
                         {visibleFetchedModels.map((model) => {
                             const selected = selectedModelSet.has(model);
@@ -186,6 +231,7 @@ export function renderModelsSection({ formData, t, idPrefix, channelId }: FormCo
                                     key={model}
                                     type="button"
                                     data-compact="true"
+                                    data-fetched-model={model}
                                     onClick={() => handleSelectFetchedModel(model)}
                                     disabled={selected}
                                     className={`flex max-w-full min-w-0 items-center rounded-full border px-2 py-1 text-xs transition-colors ${selected

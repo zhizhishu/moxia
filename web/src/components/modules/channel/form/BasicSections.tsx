@@ -105,12 +105,6 @@ export function renderBasicSections({ formData, onFormDataChange, t, idPrefix }:
         if (curr.length <= 1) return;
         onFormDataChange({ ...formData, base_urls: curr.filter((_, i) => i !== idx) });
     };
-    // 自动同步被类型关掉时，说明必须点名当前类型：8/9 有自己的审计端点，不能借用 6/7 的文案。
-    const syncDisabledHint = () => {
-        if (isOpenAIDecisionsChannel(formData.type)) return t('typeOpenAIDecisionsHint');
-        if (isOpenAIModerationChannel(formData.type)) return t('typeOpenAIModerationHint');
-        return t(isSystemOneChannel(formData.type) ? 'typeSystemOneHint' : 'typeCustomOpenAIChatHint');
-    };
     const baseUrlsBlock = (
         <>
             <div className={cn("space-y-2")}>
@@ -158,6 +152,7 @@ export function renderBasicSections({ formData, onFormDataChange, t, idPrefix }:
             </div>
         </>
     );
+    const syncLocked = modelListSyncDisabled(formData.type);
     const enabledRow = (
         <>
             <div className={cn("flex flex-wrap items-center justify-between gap-4 p-4 rounded-xl bg-muted/20 border border-border/50")}>
@@ -168,14 +163,17 @@ export function renderBasicSections({ formData, onFormDataChange, t, idPrefix }:
                 <div className="flex min-w-0 flex-wrap items-center gap-3 sm:gap-6">
                     <label className="flex min-w-0 items-center gap-2 cursor-pointer">
                         <Switch
-                            checked={modelListSyncDisabled(formData.type) ? false : formData.auto_sync}
-                            disabled={modelListSyncDisabled(formData.type)}
+                            checked={syncLocked ? false : formData.auto_sync}
+                            disabled={syncLocked}
                             onCheckedChange={(checked) => onFormDataChange({ ...formData, auto_sync: checked })}
                         />
                         <span className="min-w-0">
-                            <span className="block text-sm text-card-foreground">{t('autoSync')}</span>
+                            <span className="flex flex-wrap items-center gap-2 text-sm text-card-foreground">
+                                {t('autoSync')}
+                                {syncLocked && <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium text-muted-foreground">{t('autoSyncManualOnlyBadge')}</span>}
+                            </span>
                             <span className="block max-w-[18rem] text-xs text-muted-foreground">
-                                {modelListSyncDisabled(formData.type) ? syncDisabledHint() : t('autoSyncHint')}
+                                {syncLocked ? t('autoSyncDisabledHint') : t('autoSyncHint')}
                             </span>
                         </span>
                     </label>

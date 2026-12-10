@@ -50,6 +50,37 @@ const MANUAL_MODEL_REFRESH_BLOCKED_TYPES = new Set<ChannelType>();
 export function modelRefreshDisabled(type: ChannelType) {
     return MANUAL_MODEL_REFRESH_BLOCKED_TYPES.has(type);
 }
+
+// 推荐只是候选，不代表网关授权；模型名出处：jev-* 见 reference/repos/gpt-load-learning/internal/catalog/official.json，
+// gpt-6-luna 见 web/src/lib/channel-test.ts 与 web/src/api/endpoints/request-audit.ts（仓内唯一已知 Decisions 模型名，不得编造）。
+const RECOMMENDED_MODELS: Partial<Record<ChannelType, readonly string[]>> = {
+    [ChannelType.SystemOne]: ['jev-latest', 'jev-1.13.0', 'jev-preview'],
+    [ChannelType.OpenAIDecisions]: ['gpt-6-luna'],
+    [ChannelType.OpenAIModeration]: ['omni-moderation-latest', 'omni-moderation-2024-09-26', 'text-moderation-latest'],
+};
+export function recommendedModelsForChannelType(type: ChannelType): readonly string[] {
+    return RECOMMENDED_MODELS[type] ?? [];
+}
+// 正则不带 g 标志（避免 lastIndex 状态）
+const RELEVANT_MODEL_PATTERNS: Partial<Record<ChannelType, RegExp>> = {
+    [ChannelType.SystemOne]: /jev|systemone|decision|typesafe/i,
+    [ChannelType.OpenAIDecisions]: /decision|luna|jev|audit|guard|shield/i,
+    [ChannelType.OpenAIModeration]: /moderation/i,
+};
+export function partitionFetchedModelsForChannelType(type: ChannelType, models: readonly string[]): { relevant: string[]; other: string[]; smartFiltered: boolean } {
+    const pattern = RELEVANT_MODEL_PATTERNS[type];
+    if (!pattern) return { relevant: [...models], other: [], smartFiltered: false };
+    const relevant: string[] = [];
+    const other: string[] = [];
+    for (const model of models) {
+        (pattern.test(model) ? relevant : other).push(model);
+    }
+    // 有关键词但 0 命中或全命中都没有可筛的余地：全部 relevant，绝不把列表藏空。
+    if (relevant.length === 0 || other.length === 0) {
+        return { relevant: [...models], other: [], smartFiltered: false };
+    }
+    return { relevant, other, smartFiltered: true };
+}
 export function isChatShapeChannel(type: ChannelType) {
     return type === ChannelType.OpenAIChat || type === ChannelType.CustomOpenAIChat;
 }
