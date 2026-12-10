@@ -12,7 +12,8 @@ export function renderRiskCost(state: RiskAuditState) {
     const { t, costQuery, costRows, costTotals } = state;
     // 只有「请求成功且真的拿到了 rows 数组」才算有数据：请求中 / 报错 / 缺数据都显示加载或失败态，不拿 0 冒充。
     const costReady = costQuery.isSuccess === true && Array.isArray(costQuery.data?.rows);
-    // 正常态默认收起（头部给 7 天紧凑统计），报错默认展开方便点重试。
+    // 正常态默认收起（头部给 7 天紧凑统计），报错或存在「配置不完整」计数时默认展开方便排查与重试。
+    const hasConfigIncomplete = costRows.some((row) => row.config_incomplete > 0);
     const costSummary = costQuery.isError
         ? t('cost.loadFailed')
         : !costReady
@@ -20,7 +21,7 @@ export function renderRiskCost(state: RiskAuditState) {
             : `${t('cost.colOpenai')} ${costTotals.openai} · ${t('cost.colDecisions')} ${costTotals.decisions} · ${t('cost.colBlocked')} ${costTotals.blocked}`;
     return (
         <div className="min-w-0 max-w-full overflow-hidden">
-            <Card title={t('cost.title')} desc={t('cost.desc')} collapsible defaultOpen={Boolean(costQuery.isError)} summary={costSummary} footer={<span className="min-w-0 max-w-full break-words">{t('cost.hint')}</span>}>
+            <Card title={t('cost.title')} desc={t('cost.desc')} collapsible defaultOpen={Boolean(costQuery.isError || hasConfigIncomplete)} summary={costSummary} footer={<span className="min-w-0 max-w-full break-words">{t('cost.hint')}</span>}>
                 {costQuery.isError ? (
                     <div role="alert" className="flex min-w-0 max-w-full flex-wrap items-center gap-2 px-4 py-4 text-sm text-destructive sm:px-6">
                         <span className="min-w-0 break-words">{t('cost.loadFailed')}</span>
