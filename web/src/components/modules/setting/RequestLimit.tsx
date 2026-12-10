@@ -10,30 +10,35 @@ import { useSettingList, useSetSetting, SettingKey } from '@/api/endpoints/setti
 import { toast } from '@/components/common/Toast';
 import { cn } from '@/lib/utils';
 
-// 「请求次数限制」全站默认卡（next-1129b 第 2 件，示意 user-rpm-ui-1129/mock1-settings-card.html）。
+// 「请求限制」全站默认卡（next-1129b 第 2 件，示意 user-rpm-ui-1129/mock1-settings-card.html）。
 //
 // 口径是用户原话的 **N 分钟最多 M 次**，不是 RPM：这一层作用在下游调用方，鉴权之后、
 // 渠道闸之前判定，超限 429 + Retry-After。三层配置里这里是「全站默认」那一层：
-//   用户独立限速（用户弹窗的 RPM / TPM / 成功次数）> 方案（方案页行内两列）> 全站默认（这张卡）。
+//   用户独立限速（用户弹窗的 RPM / TPM / 并发数 / 成功次数）> 方案（方案页行内四列）> 全站默认（这张卡）。
 // 这张卡的开关只管后两层：关掉后方案覆盖与全站默认一律不计数、不拒绝；用户自己开了独立
 // 限速的人不受它影响（后端 resolveRequestLimit 先判用户层，Track 2）。以上都在渠道限额之前
 // 判定，不替代渠道 RPM / TPM 限额。
+// 五列：周期 / 请求数 / 成功数按可配窗口计，TPM 固定 60 秒窗口，并发数 = 同时进行中的请求数。
 // 0 = 不限；后端 Setting.Validate 拒绝负数与越界值，前端这边先按同一套范围拦一道。
 
-/** settings 值（user_request_limit）的形状，与后端 model.RequestLimitConfig 一一对应。 */
+/** settings 值（user_request_limit）的形状，与后端 model.RequestLimitConfig 一一对应。
+ *  老库里可能还没有 max_tpm / max_concurrent（升级前存的），解析时一律当 0（不限）。 */
 export interface RequestLimitConfig {
     enabled: boolean;
     window_minutes: number;
     max_requests: number;
     max_success: number;
+    max_tpm: number;
+    max_concurrent: number;
 }
 
-export const DEFAULT_REQUEST_LIMIT: RequestLimitConfig = { enabled: false, window_minutes: 1, max_requests: 0, max_success: 0 };
+export const DEFAULT_REQUEST_LIMIT: RequestLimitConfig = { enabled: false, window_minutes: 1, max_requests: 0, max_success: 0, max_tpm: 0, max_concurrent: 0 };
 
 /** 与后端 model 常量同一套范围（改了要一起改）。 */
 export const REQUEST_LIMIT_MIN_WINDOW_MINUTES = 1;
 export const REQUEST_LIMIT_MAX_WINDOW_MINUTES = 1440;
 export const REQUEST_LIMIT_MAX_COUNT = 100000000;
+export const REQUEST_LIMIT_MAX_CONCURRENT = 100000;
 
 /** 解析 settings 里的 JSON：空串/坏 JSON 一律回到出厂值（老库升级后也是这样）。 */
 export function parseRequestLimitConfig(raw: string | undefined): RequestLimitConfig {
@@ -46,6 +51,8 @@ export function parseRequestLimitConfig(raw: string | undefined): RequestLimitCo
             window_minutes: Number(parsed.window_minutes) || 0,
             max_requests: Number(parsed.max_requests) || 0,
             max_success: Number(parsed.max_success) || 0,
+            max_tpm: Number(parsed.max_tpm) || 0,
+            max_concurrent: Number(parsed.max_concurrent) || 0,
         };
     } catch {
         return { ...DEFAULT_REQUEST_LIMIT };
@@ -58,23 +65,39 @@ export function serializeRequestLimitConfig(cfg: RequestLimitConfig): string {
         window_minutes: cfg.window_minutes,
         max_requests: cfg.max_requests,
         max_success: cfg.max_success,
+        max_tpm: cfg.max_tpm,
+        max_concurrent: cfg.max_concurrent,
     });
 }
 
+type FieldKey = 'windowMinutes' | 'maxRequests' | 'maxSuccess' | 'maxTpm' | 'maxConcurrent';
+type DraftError = 'badWindow' | 'badRequests' | 'badSuccess' | 'badTpm' | 'badConcurrent';
+
+/** 每一项的上限 / 错误键：上限只有周期与并发数自成一档，其余走次数上限。 */
+const FIELD_ERROR: Record<FieldKey, DraftError> = {
+    windowMinutes: 'badWindow', maxRequests: 'badRequests', maxSuccess: 'badSuccess', maxTpm: 'badTpm', maxConcurrent: 'badConcurrent',
+};
+const FIELD_MAX: Record<FieldKey, number> = {
+    windowMinutes: REQUEST_LIMIT_MAX_WINDOW_MINUTES, maxRequests: REQUEST_LIMIT_MAX_COUNT, maxSuccess: REQUEST_LIMIT_MAX_COUNT,
+    maxTpm: REQUEST_LIMIT_MAX_COUNT, maxConcurrent: REQUEST_LIMIT_MAX_CONCURRENT,
+};
+const FIELD_MIN: Record<FieldKey, number> = {
+    windowMinutes: REQUEST_LIMIT_MIN_WINDOW_MINUTES, maxRequests: 0, maxSuccess: 0, maxTpm: 0, maxConcurrent: 0,
+};
+
 /** 每一项的合法范围检查（返回错的字段名，null = 全合法）。 */
-export function requestLimitDraftError(draft: { windowMinutes: string; maxRequests: string; maxSuccess: string }): 'badWindow' | 'badRequests' | 'badSuccess' | null {
+export function requestLimitDraftError(draft: Record<FieldKey, string>): DraftError | null {
     const digits = (v: string) => /^\d+$/.test(v.trim());
-    if (!digits(draft.windowMinutes)) return 'badWindow';
-    const window = Number(draft.windowMinutes);
-    if (window < REQUEST_LIMIT_MIN_WINDOW_MINUTES || window > REQUEST_LIMIT_MAX_WINDOW_MINUTES) return 'badWindow';
-    for (const key of ['maxRequests', 'maxSuccess'] as const) {
-        if (!digits(draft[key])) return key === 'maxRequests' ? 'badRequests' : 'badSuccess';
-        if (Number(draft[key]) > REQUEST_LIMIT_MAX_COUNT) return key === 'maxRequests' ? 'badRequests' : 'badSuccess';
+    for (const key of Object.keys(FIELD_ERROR) as FieldKey[]) {
+        const value = draft[key];
+        if (!digits(value)) return FIELD_ERROR[key];
+        const n = Number(value);
+        if (n < FIELD_MIN[key] || n > FIELD_MAX[key]) return FIELD_ERROR[key];
     }
     return null;
 }
 
-type Draft = { enabled: boolean; windowMinutes: string; maxRequests: string; maxSuccess: string };
+type Draft = { enabled: boolean; windowMinutes: string; maxRequests: string; maxSuccess: string; maxTpm: string; maxConcurrent: string };
 
 function draftFromConfig(cfg: RequestLimitConfig): Draft {
     return {
@@ -82,6 +105,8 @@ function draftFromConfig(cfg: RequestLimitConfig): Draft {
         windowMinutes: String(cfg.window_minutes || REQUEST_LIMIT_MIN_WINDOW_MINUTES),
         maxRequests: String(cfg.max_requests || 0),
         maxSuccess: String(cfg.max_success || 0),
+        maxTpm: String(cfg.max_tpm || 0),
+        maxConcurrent: String(cfg.max_concurrent || 0),
     };
 }
 
@@ -121,6 +146,8 @@ export function SettingRequestLimit() {
             window_minutes: Number(draft.windowMinutes),
             max_requests: Number(draft.maxRequests),
             max_success: Number(draft.maxSuccess),
+            max_tpm: Number(draft.maxTpm),
+            max_concurrent: Number(draft.maxConcurrent),
         };
         setSetting.mutate(
             { key: SettingKey.UserRequestLimit, value: serializeRequestLimitConfig(cfg) },
@@ -134,19 +161,19 @@ export function SettingRequestLimit() {
         );
     };
 
-    const field = (key: 'windowMinutes' | 'maxRequests' | 'maxSuccess', label: string, hint: string) => (
+    const field = (key: FieldKey, label: string, hint: string) => (
         <label className="grid min-w-0 gap-1">
             <span className="text-sm font-medium">{label}</span>
             <Input
                 type="number"
                 inputMode="numeric"
-                min={key === 'windowMinutes' ? REQUEST_LIMIT_MIN_WINDOW_MINUTES : 0}
-                max={key === 'windowMinutes' ? REQUEST_LIMIT_MAX_WINDOW_MINUTES : REQUEST_LIMIT_MAX_COUNT}
+                min={FIELD_MIN[key]}
+                max={FIELD_MAX[key]}
                 step={1}
                 value={draft[key]}
                 onChange={(e) => setDraft((d) => ({ ...d, [key]: e.target.value.replace(/[^\d]/g, '') }))}
                 aria-label={label}
-                className={cn('rounded-xl', error === (key === 'windowMinutes' ? 'badWindow' : key === 'maxRequests' ? 'badRequests' : 'badSuccess') && 'border-destructive')}
+                className={cn('rounded-xl', error === FIELD_ERROR[key] && 'border-destructive')}
             />
             <span className="text-xs text-muted-foreground">{hint}</span>
         </label>
@@ -176,6 +203,8 @@ export function SettingRequestLimit() {
                 {field('windowMinutes', t('windowMinutes'), t('windowMinutesHint'))}
                 {field('maxRequests', t('maxRequests'), t('maxRequestsHint'))}
                 {field('maxSuccess', t('maxSuccess'), t('maxSuccessHint'))}
+                {field('maxTpm', t('maxTpm'), t('maxTpmHint'))}
+                {field('maxConcurrent', t('maxConcurrent'), t('maxConcurrentHint'))}
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/60 pt-4">

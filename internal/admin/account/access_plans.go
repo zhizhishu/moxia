@@ -23,9 +23,9 @@ func IsInvalid(err error) bool {
 
 // SavePlan preserves the legacy sequence of independent writes. A later failure
 // does not roll back an earlier limits or plan write.
-func SavePlan(ctx context.Context, plan *model.AccessPlan, patch model.PromptOverridePatch, requests, success *int) error {
-	if requests != nil || success != nil {
-		if _, err := op.AccessPlanUpdateRequestLimits(plan.ID, requests, success, ctx); err != nil {
+func SavePlan(ctx context.Context, plan *model.AccessPlan, patch model.PromptOverridePatch, requests, success, tpm, maxConcurrent *int) error {
+	if requests != nil || success != nil || tpm != nil || maxConcurrent != nil {
+		if _, err := op.AccessPlanUpdateRequestLimits(plan.ID, requests, success, tpm, maxConcurrent, ctx); err != nil {
 			return &Invalid{Cause: err}
 		}
 	}

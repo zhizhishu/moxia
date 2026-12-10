@@ -5,6 +5,7 @@ import { Check, ChevronLeft, ChevronRight, Copy, Loader2, ShieldCheck } from 'lu
 import { Pill, btn } from '@/components/modules/user/components/ui-bits';
 import { cn } from '@/lib/utils';
 import { recordCallState, recordMethod } from './record-view';
+import { formatRecordReason } from './record-reason';
 import { extractReadableMessages, samplePreviewText } from './sample-viewer';
 import type { RequestAuditRecord } from '@/api/endpoints/request-audit';
 import { Card, formatRecordTime, formatRulesHit, formatScore } from './risk-fields';
@@ -104,6 +105,19 @@ function SampleViewer({ raw, t }: { raw: string; t: RiskAuditState['t'] }) {
                     <span role="alert" className="min-w-0 break-words text-[11px] leading-5 text-destructive">{t('records.sampleCopyFailed')}</span>
                 ) : null}
             </div>
+        </div>
+    );
+}
+
+/**
+ * 展开区里的原始原因：白话那行只是翻译，原文必须能看（不脱敏、不截断、不重写）。
+ * break-all 是因为上游错误串里带长 URL；换行不撑宽容器。
+ */
+function RawReason({ reason, t }: { reason: string; t: RiskAuditState['t'] }) {
+    return (
+        <div className="min-w-0 max-w-full">
+            <div className="text-[11px] font-medium leading-5 text-muted-foreground">{t('records.reasonRaw')}</div>
+            <p className="min-w-0 max-w-full break-all font-mono text-[11px] leading-5 text-muted-foreground">{reason}</p>
         </div>
     );
 }
@@ -245,7 +259,7 @@ export function renderRiskRecords(state: RiskAuditState) {
                                             </td>
                                             <td className="max-w-0 px-2 py-4">
                                                 <div className="truncate text-xs" title={formatRulesHit(record.rules_hit)}>{formatRulesHit(record.rules_hit)}</div>
-                                                {record.reason ? <div className="truncate text-[11px] text-muted-foreground" title={record.reason}>{record.reason}</div> : null}
+                                                {record.reason ? <div className="truncate text-[11px] text-muted-foreground" title={record.reason}>{formatRecordReason(record.reason, t)}</div> : null}
                                                 {record.policy_block_id ? (
                                                     <div className="truncate text-[11px] text-muted-foreground" title={record.policy_block_id}>
                                                         {t('records.policyBlockID', { id: record.policy_block_id })}
@@ -269,6 +283,7 @@ export function renderRiskRecords(state: RiskAuditState) {
                                         {expanded && sample ? (
                                             <tr className="border-b border-border/50 last:border-b-0">
                                                 <td colSpan={7} className="bg-muted/20 px-4 py-4 sm:px-6">
+                                                    {record.reason ? <div className="mb-2"><RawReason reason={record.reason} t={t} /></div> : null}
                                                     <SampleViewer raw={sample} t={t} />
                                                 </td>
                                             </tr>
@@ -314,7 +329,7 @@ export function renderRiskRecords(state: RiskAuditState) {
                                         <div className="mt-1 min-w-0 max-w-full break-words text-xs leading-5">
                                             <span className="text-muted-foreground">{t('records.colRules')}：</span>
                                             {formatRulesHit(record.rules_hit)}
-                                            {record.reason ? <span className="ml-1 text-[11px] text-muted-foreground">{record.reason}</span> : null}
+                                            {record.reason ? <span className="ml-1 text-[11px] text-muted-foreground" title={record.reason}>{formatRecordReason(record.reason, t)}</span> : null}
                                         </div>
                                         {record.policy_block_id ? (
                                             <div className="mt-1 min-w-0 max-w-full break-words text-[11px] leading-5 text-muted-foreground">
@@ -330,7 +345,12 @@ export function renderRiskRecords(state: RiskAuditState) {
                                             {sample ? sampleButton(record, expanded) : <span className="text-xs text-muted-foreground" title={t('records.noSampleTip')}>{t('records.noSample')}</span>}
                                             {releaseButton(record)}
                                         </div>
-                                        {expanded && sample ? <div className="mt-2"><SampleViewer raw={sample} t={t} /></div> : null}
+                                        {expanded && sample ? (
+                                            <div className="mt-2 flex flex-col gap-2">
+                                                {record.reason ? <RawReason reason={record.reason} t={t} /> : null}
+                                                <SampleViewer raw={sample} t={t} />
+                                            </div>
+                                        ) : null}
                                     </li>
                                 );
                             })}

@@ -30,12 +30,14 @@ func keepPlanPrompt(plan *model.AccessPlan, existing model.AccessPlan) {
 func keepPlanRequestLimit(plan *model.AccessPlan, existing model.AccessPlan) {
 	plan.RequestLimitRequests = existing.RequestLimitRequests
 	plan.RequestLimitSuccess = existing.RequestLimitSuccess
+	plan.RequestLimitTPM = existing.RequestLimitTPM
+	plan.RequestLimitMaxConcurrent = existing.RequestLimitMaxConcurrent
 }
 
-// AccessPlanUpdateRequestLimits writes only a plan's 请求次数限制 override (方案页行内两列).
-// Routing, billing and every other column are left exactly as stored; nil = 不改这一项。
-// 负数在这里被拒绝（不做静默收敛成 0/不限），上限沿用 model.RequestLimitMaxCount。
-func AccessPlanUpdateRequestLimits(planID int, requests, success *int, ctx context.Context) (model.AccessPlan, error) {
+// AccessPlanUpdateRequestLimits writes only a plan's 请求次数限制 override (方案页行内四列：
+// 请求数 / 成功数 / TPM / 最大并发). Routing, billing and every other column are left exactly as
+// stored; nil = 不改这一项。负数与越界值在这里被拒绝（不做静默收敛成 0/不限）。
+func AccessPlanUpdateRequestLimits(planID int, requests, success, tpm, maxConcurrent *int, ctx context.Context) (model.AccessPlan, error) {
 	if planID <= 0 {
 		return model.AccessPlan{}, fmt.Errorf("invalid access plan id")
 	}
@@ -50,10 +52,16 @@ func AccessPlanUpdateRequestLimits(planID int, requests, success *int, ctx conte
 	if success != nil {
 		cols["request_limit_success"] = *success
 	}
+	if tpm != nil {
+		cols["request_limit_tpm"] = *tpm
+	}
+	if maxConcurrent != nil {
+		cols["request_limit_max_concurrent"] = *maxConcurrent
+	}
 	if len(cols) == 0 {
 		return accessPlanGetCached(planID, ctx)
 	}
-	if err := model.ValidateRequestLimitCounts(valueOrZero(requests), valueOrZero(success)); err != nil {
+	if err := ValidateAccessPlanRequestLimits(valueOrZero(requests), valueOrZero(success), valueOrZero(tpm), valueOrZero(maxConcurrent)); err != nil {
 		return model.AccessPlan{}, err
 	}
 	if err := db.GetDB().WithContext(ctx).Model(&model.AccessPlan{}).Where("id = ?", planID).Updates(cols).Error; err != nil {

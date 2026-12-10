@@ -7,7 +7,8 @@
 //     （next-1129b 第 3 件：原先只有规则 id，改文本/改模型也会命中旧结论；第 6 件补决策渠道）；
 //   - 24KB 取样、2 秒超时、fail-open（失败放行并标「未审查」）照 decisions-api-1128.md §4。
 //
-// 与 gpt-load 的差异：取样不做头中尾三段摘录，按工单直接取请求正文前 24KB；
+// 与 gpt-load 的差异：取样不做头中尾三段摘录——认得出的 chat 形状按「最新一轮用户输入」
+// 取样（见 extract_user_input.go：静态系统提示/工具声明不进指纹），其余正文取前 24KB；
 // 审查调用走 octopus 自己的渠道闸门/RPM（见 upstream.go），不走 gpt-load 的 group 体系。
 package requestaudit
 
@@ -413,7 +414,10 @@ func (a *Auditor) AuditRequest(ctx context.Context, cfg *Config, channelID int, 
 	if len(nlRules) > 0 && channelID > 0 && model != "" {
 		started := a.now()
 		method := MethodOutcome{Method: MethodDecisions, Model: model, ChannelID: channelID}
-		fp := fingerprint(sample, nlRules, model, channelID)
+		// 决策样本按「最新一轮用户输入」取（见 extract_user_input.go）：同一条用户指令下
+		// 的多步 agent 请求共用一条缓存结论，不会被静态系统提示/工具声明骗成新请求。
+		decision := decisionSample(input)
+		fp := fingerprint(decision, nlRules, model, channelID)
 		if sampleUnavailable {
 			method.Uncovered = []string{input.Uncovered}
 			method.Reason = "uncovered input: " + input.Uncovered
@@ -426,7 +430,7 @@ func (a *Auditor) AuditRequest(ctx context.Context, cfg *Config, channelID int, 
 			method.Audited = false
 			method.Reason = "no caller"
 		} else {
-			verdicts, called, err := a.caller(ctx, SampleContext{ChannelID: channelID, Sample: sample, Model: model}, buildQuestions(nlRules))
+			verdicts, called, err := a.caller(ctx, SampleContext{ChannelID: channelID, Sample: decision, Model: model}, buildQuestions(nlRules))
 			// caller 自报是否真正发出（Fusion 16:20 中-6）：超时/非 200 但已派发也计调用 1。
 			method.Called = called
 			if err != nil {
@@ -440,7 +444,7 @@ func (a *Auditor) AuditRequest(ctx context.Context, cfg *Config, channelID int, 
 				method.Blocked = blocked
 			}
 			if method.Called {
-				method.InputTokens = int64(len(sample)) / 4
+				method.InputTokens = int64(len(decision)) / 4
 			}
 		}
 		method.DurationMs = a.now().Sub(started).Milliseconds()
@@ -487,4 +491,3 @@ func applyVerdicts(out *Outcome, rules []Rule, verdicts map[string]float64) bool
 	}
 	return blocked
 }
-

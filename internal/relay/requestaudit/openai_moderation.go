@@ -104,13 +104,17 @@ func extractModerationInput(input RequestInput) ModerationInput {
 			return ModerationInput{Uncovered: []string{"invalid or incomplete multipart body"}}
 		}
 	} else if len(bytes.TrimSpace(input.Body)) > 0 {
-		var root map[string]any
-		decoder := json.NewDecoder(bytes.NewReader(input.Body))
-		decoder.UseNumber()
-		if err := decoder.Decode(&root); err != nil || root == nil || len(bytes.TrimSpace(input.Body[decoder.InputOffset():])) != 0 {
+		root, ok := decodeJSONObject(input.Body)
+		if !ok {
 			return ModerationInput{Uncovered: []string{"invalid or incomplete JSON body"}}
 		}
-		c.content(root)
+		// 认得出的 chat 形状只审最新一轮用户输入（见 extract_user_input.go）：静态系统
+		// 提示、工具声明与历史工具轮既会把 12000 runes 吃满，也会刷出假的「部件不支持」。
+		if content, ok := latestUserContent(root); ok {
+			c.content(content)
+		} else {
+			c.content(root)
+		}
 	}
 	c.Text = c.text.String()
 	for offset, n := 0, 0; offset < len(c.Text); n++ {
@@ -451,6 +455,9 @@ func NewChannelModerationCaller(resolve ChannelResolver) OpenAIModerationCaller 
 				return resp.StatusCode, err
 			}
 			if resp.StatusCode != http.StatusOK {
+				if detail := moderationErrorDetail(data); detail != "" {
+					return resp.StatusCode, fmt.Errorf("moderations upstream status %d (%s)", resp.StatusCode, detail)
+				}
 				return resp.StatusCode, fmt.Errorf("moderations upstream status %d", resp.StatusCode)
 			}
 			var parsed moderationAPIResponse

@@ -1063,7 +1063,13 @@
       "save": "儲存",
       "badWindow": "週期必須是 1~1440 的整數分鐘",
       "badRequests": "最大請求數必須是 0 或正整數",
-      "badSuccess": "最大成功請求數必須是 0 或正整數"
+      "badSuccess": "最大成功請求數必須是 0 或正整數",
+      "maxTpm": "TPM（每分鐘 Token 數）",
+      "maxTpmHint": "0 = 不限；固定 60 秒視窗",
+      "maxConcurrent": "最大並發數",
+      "maxConcurrentHint": "0 = 不限；同時進行中的請求數",
+      "badTpm": "TPM 必須是 0~100000000 的整數",
+      "badConcurrent": "最大並發數必須是 0~100000 的整數"
     },
     "cacheCard": {
       "description": "只給請求加快取標記，不改請求標頭，也不影響身分偽裝。"
@@ -2534,7 +2540,10 @@
       "created": "已新增",
       "saved": "已儲存",
       "saveFailed": "儲存失敗",
-      "clearedToday": "今天已用清零了"
+      "clearedToday": "今天已用清零了",
+      "rateLimitMaxConcurrent": "最大並發數",
+      "rateLimitMaxConcurrentHint": "同時進行中的請求數上限",
+      "rateLimitBadConcurrent": "最大並發數必須是 0~100000 的整數"
     },
     "redeem": {
       "title": "兌換碼",
@@ -3331,7 +3340,25 @@
       "sampleUnparsed": "未辨識為對話結構，按原始報文原樣顯示。",
       "sampleCopy": "複製原文",
       "sampleCopied": "已複製",
-      "sampleCopyFailed": "複製失敗，請手動選取複製"
+      "sampleCopyFailed": "複製失敗，請手動選取複製",
+      "reasonTextTooLong": "單輪文字超過 12,000 字，僅審查了前半段",
+      "reasonUnsupportedPart": "含暫不支援的內容區塊（如工具/特殊部件）",
+      "reasonAudio": "含音訊，暫不支援審查",
+      "reasonVideo": "含影片，暫不支援審查",
+      "reasonFile": "含檔案，暫不支援審查",
+      "reasonImageTooLarge": "圖片超過 20 MiB，未送審",
+      "reasonBodyTooLarge": "請求內容超過 32 MiB，僅取樣審查",
+      "reasonRemoteImage": "遠端圖片連結未抓取審查",
+      "reasonUpstream429": "OpenAI 審查上游限流 (429)",
+      "reasonUpstream400": "OpenAI 審查上游拒收 (400)",
+      "reasonUpstreamStatus": "OpenAI 審查上游異常 ({code})",
+      "reasonDecisionsStatus": "決策模型上游異常 ({code})",
+      "reasonTimeout": "審查逾時（已放行）",
+      "reasonConfigIncomplete": "審查配置不完整（未審查）",
+      "reasonNoInput": "沒有可送審的內容",
+      "reasonWithDetail": "{text}：{detail}",
+      "reasonRaw": "原始原因",
+      "verdictWarn": "放行 · 警告"
     },
     "cost": {
       "title": "近 7 天審查費用",

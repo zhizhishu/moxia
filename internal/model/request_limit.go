@@ -15,14 +15,16 @@ import (
 //
 // 三层配置，优先级 **用户例外 > 方案 > 全站默认**：
 //   1. 全站默认：settings 表一条 JSON（SettingKeyUserRequestLimit，本文件的 RequestLimitConfig）；
-//   2. 方案覆盖：access_plans.request_limit_requests / request_limit_success
+//   2. 方案覆盖：access_plans.request_limit_requests / success / tpm / max_concurrent
 //      （0 = 这一项跟随全站默认；周期共用全站默认的 window_minutes —— 与 new-api
 //      的 ModelRequestRateLimitGroup 同口径：分组覆盖请求数，共用同一个周期）；
 //   3. 用户独立限速：users.request_limit_*（有自己的开关与周期；开着就无视方案与全站默认）。
-//      这一层多一项 TPM（users.request_limit_tpm = 每分钟最多多少 token，固定 60 秒滑窗，
-//      见 internal/server/middleware/request_limit_tpm.go）；方案与全站默认没有 TPM 项。
 //
-// 0 = 不限；服务端拒绝负数（Validate / ValidateRequestLimitCounts 在写入口拦，
+// 四档口径三层共用：请求数（界面上是 RPM）、成功数、TPM（每分钟 token，固定 60 秒滑窗，
+// 见 internal/server/middleware/request_limit_tpm.go）、最大并发
+// （见 internal/server/middleware/request_limit_concurrency.go）。
+//
+// 0 = 不限；服务端拒绝负数（Validate / ValidateRequestLimitCounts 等写入口拦，
 // 不存在「负数静默当成不限」这条路）。
 
 const (
@@ -32,26 +34,33 @@ const (
 	RequestLimitMinWindowMinutes = 1
 	RequestLimitMaxWindowMinutes = 1440
 
-	// RequestLimitMaxCount 是「最大请求数 / 最大成功数」的上限：与 new-api
+	// RequestLimitMaxCount 是「最大请求数 / 最大成功数 / TPM」的上限：与 new-api
 	// rate-limit-section.tsx 的 100000000 同一数量级，够大且不会把计数做溢出。
 	RequestLimitMaxCount = 100000000
+
+	// RequestLimitMaxConcurrent 是「最大并发」的上限：进程内同时进行中的请求数，
+	// 远小于请求数上限（没有谁的客户端真会开一亿条并行连接），也便于前端给个确定的区间。
+	RequestLimitMaxConcurrent = 100000
 )
 
 // RequestLimitConfig 是「全站默认」那一层的形状（settings 表里的 JSON 值）。
 //
 // 字段名与前端 RequestLimit.tsx / locale 对齐；窗口单位是分钟（用户口径「N 分钟」），
-// 不是秒——秒是渠道 RPM 的事。
+// 不是秒——秒是渠道 RPM 的事。MaxTPM / MaxConcurrent 是后加的两档：老 JSON 里没有的键
+// 解出来是 0 = 不限，升级后行为不变。
 type RequestLimitConfig struct {
 	Enabled       bool `json:"enabled"`
 	WindowMinutes int  `json:"window_minutes"`
 	MaxRequests   int  `json:"max_requests"`
 	MaxSuccess    int  `json:"max_success"`
+	MaxTPM        int  `json:"max_tpm"`
+	MaxConcurrent int  `json:"max_concurrent"`
 }
 
 // DefaultRequestLimitConfig 是出厂值：整层关着（升级后行为一个字都不变），
-// 周期给 1 分钟、两个上限 0（= 不限），运维打开开关后至少有一个确定的形状可看。
+// 周期给 1 分钟、四个上限 0（= 不限），运维打开开关后至少有一个确定的形状可看。
 func DefaultRequestLimitConfig() RequestLimitConfig {
-	return RequestLimitConfig{Enabled: false, WindowMinutes: 1, MaxRequests: 0, MaxSuccess: 0}
+	return RequestLimitConfig{Enabled: false, WindowMinutes: 1, MaxRequests: 0, MaxSuccess: 0, MaxTPM: 0, MaxConcurrent: 0}
 }
 
 // DefaultRequestLimitSettingValue 是 SettingKeyUserRequestLimit 的出厂 JSON 值
@@ -60,7 +69,7 @@ func DefaultRequestLimitSettingValue() string {
 	raw, err := json.Marshal(DefaultRequestLimitConfig())
 	if err != nil {
 		// RequestLimitConfig 全是基础类型，Marshal 不可能失败；真失败了也不能静默给空串。
-		return `{"enabled":false,"window_minutes":1,"max_requests":0,"max_success":0}`
+		return `{"enabled":false,"window_minutes":1,"max_requests":0,"max_success":0,"max_tpm":0,"max_concurrent":0}`
 	}
 	return string(raw)
 }
@@ -83,6 +92,8 @@ func ParseRequestLimitConfig(raw string) (RequestLimitConfig, error) {
 
 // Validate 校验一层配置：负数一律拒绝（不做「负数=不限」的静默收敛），
 // 开关打开时周期必须落在区间内。上限 0 合法（= 这一项不限）。
+// 四档各用自己的上限：TPM 复用 ValidateRequestLimitTokens，并发用
+// ValidateRequestLimitMaxConcurrent（并发不可能到一亿，单独一条上限）。
 func (c RequestLimitConfig) Validate() error {
 	if err := ValidateRequestLimitWindow(c.WindowMinutes, c.Enabled); err != nil {
 		return err
@@ -90,13 +101,16 @@ func (c RequestLimitConfig) Validate() error {
 	if err := ValidateRequestLimitCounts(c.MaxRequests, c.MaxSuccess); err != nil {
 		return err
 	}
-	return nil
+	if err := ValidateRequestLimitTokens(c.MaxTPM); err != nil {
+		return err
+	}
+	return ValidateRequestLimitMaxConcurrent(c.MaxConcurrent)
 }
 
-// Unlimited 报告这一层是否等于「什么都不限」：开关关着，或者两个上限都是 0。
+// Unlimited 报告这一层是否等于「什么都不限」：开关关着，或者四档上限都是 0。
 // 闸门在这种情况下连时钟都不读、一个表项都不建。
 func (c RequestLimitConfig) Unlimited() bool {
-	return !c.Enabled || (c.MaxRequests <= 0 && c.MaxSuccess <= 0)
+	return !c.Enabled || (c.MaxRequests <= 0 && c.MaxSuccess <= 0 && c.MaxTPM <= 0 && c.MaxConcurrent <= 0)
 }
 
 // ValidateRequestLimitWindow 校验周期（分钟）。
@@ -127,11 +141,11 @@ func ValidateRequestLimitCounts(requests, success int) error {
 	return nil
 }
 
-// ValidateRequestLimitTokens 校验每分钟 token 上限（TPM，Track 22）。0 = 不限，合法；负数拒绝。
+// ValidateRequestLimitTokens 校验每分钟 token 上限（TPM）。0 = 不限，合法；负数拒绝。
 //
-// TPM 只属于「用户独立限速」这一层（users.request_limit_tpm）：全站默认与方案覆盖仍然只有
-// 请求数 / 成功数两项，窗口沿用全站默认周期（见本文件头部三层配置），这里不顺手把 TPM
-// 往那两层铺。上限复用 RequestLimitMaxCount：同一个数量级够用，也不会把计数做溢出。
+// 三层都用它（全站默认 / 方案覆盖 / 用户例外，见本文件头部三层配置）：TPM 的窗口固定
+// 60 秒，不跟各层的统计周期走。上限复用 RequestLimitMaxCount：同一个数量级够用，
+// 也不会把计数做溢出。
 func ValidateRequestLimitTokens(tpm int) error {
 	if tpm < 0 {
 		return fmt.Errorf("request limit tpm must not be negative")
@@ -142,13 +156,27 @@ func ValidateRequestLimitTokens(tpm int) error {
 	return nil
 }
 
-// RequestLimitLayerCounts 是方案层的两项覆盖值（0 = 这一项跟随全站默认）。
-type RequestLimitLayerCounts struct {
-	Requests int
-	Success  int
+// ValidateRequestLimitMaxConcurrent 校验最大并发（同时在途的请求数）。0 = 不限，合法；负数拒绝。
+// 上限是 RequestLimitMaxConcurrent：并发是「同时在途的连接数」，与次数不是一个量级。
+func ValidateRequestLimitMaxConcurrent(n int) error {
+	if n < 0 {
+		return fmt.Errorf("request limit max_concurrent must not be negative")
+	}
+	if n > RequestLimitMaxConcurrent {
+		return fmt.Errorf("request limit max_concurrent must be <= %d", RequestLimitMaxConcurrent)
+	}
+	return nil
 }
 
-// Overrides 报告方案层是否真的做了覆盖（两项都是 0 = 没覆盖，按全站默认走）。
+// RequestLimitLayerCounts 是方案层的四项覆盖值（0 = 这一项跟随全站默认）。
+type RequestLimitLayerCounts struct {
+	Requests      int
+	Success       int
+	TPM           int
+	MaxConcurrent int
+}
+
+// Overrides 报告方案层是否真的做了覆盖（四项都是 0 = 没覆盖，按全站默认走）。
 func (c RequestLimitLayerCounts) Overrides() bool {
-	return c.Requests > 0 || c.Success > 0
+	return c.Requests > 0 || c.Success > 0 || c.TPM > 0 || c.MaxConcurrent > 0
 }

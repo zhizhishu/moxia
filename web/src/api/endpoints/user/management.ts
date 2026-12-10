@@ -30,6 +30,8 @@ export type CreateUserRequest = {
     request_limit_success?: number;
     /** 每分钟 token 上限（TPM，固定 60 秒窗口）；0 = 不限。 */
     request_limit_tpm?: number;
+    /** 最大并发数（同时进行中的请求数上限）；0 = 不限。 */
+    request_limit_max_concurrent?: number;
     access_plan_ids?: number[];
     default_access_plan_id?: number;
 };
@@ -98,6 +100,8 @@ export type PatchUserRequest = { id: number } & Partial<{
     request_limit_success: number;
     /** 每分钟 token 上限（TPM）；0 = 不限（没发就不改）。 */
     request_limit_tpm: number;
+    /** 最大并发数；0 = 不限（没发就不改）。 */
+    request_limit_max_concurrent: number;
     access_plan_ids: number[];
     default_access_plan_id: number;
     /** 乐观并发：开窗时看到的旧方案；必须与上面两项同时发，服务端在同一事务里比对（不一致 → 409）。 */

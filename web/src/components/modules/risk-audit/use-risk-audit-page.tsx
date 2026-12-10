@@ -14,7 +14,7 @@ import { type SearchableSelectOption } from '@/components/ui/searchable-select';
 import { getSelectedChannelModels } from '@/components/modules/channel/channel-utils';
 import { DEFAULT_MODEL_TEST_TIMEOUT_SECONDS, channelTestUpstreamPath, sanitizeChannelTestError } from '@/lib/channel-test';
 import { pickChannelDraft, shouldPersist } from './channel-draft';
-import { recordConfigIncomplete } from './record-view';
+import { RECORD_VERDICT_LABEL_KEY, recordPartiallyUncovered, recordVerdictKind, recordVerdictToneOf } from './record-view';
 import { mergePresetPack, type PresetPackId } from './rule-presets';
 
 /** 一次连通性测试的结果（展示用，错误文本已脱敏）。 */
@@ -271,22 +271,10 @@ export function useRiskAuditPage(plans: AccessPlan[] = [], pageLocale = 'en') {
         if (userID > 0) return `#${userID}`;
         return '';
     };
-    const partiallyUncovered = (record: RequestAuditRecord) => record.verdict === 'pass' &&
-        (record.reason?.startsWith('partially uncovered:') || record.reason?.startsWith('uncovered categories:'));
-    const recordVerdictTone = (record: RequestAuditRecord): 'bad' | 'ok' | 'off' => {
-        if (record.verdict === 'block') return 'bad';
-        if (record.verdict === 'released') return 'ok';
-        if (record.verdict === 'pass' && !partiallyUncovered(record)) return 'ok';
-        return 'off';
-    };
-    const recordVerdictLabel = (record: RequestAuditRecord): string => {
-        if (record.verdict === 'block') return t('records.verdictBlock');
-        if (partiallyUncovered(record)) return t('records.verdictPartiallyUncovered');
-        if (record.verdict === 'pass') return t('records.verdictPass');
-        if (record.verdict === 'released') return t('records.verdictReleased');
-        if (recordConfigIncomplete(record)) return t('records.verdictConfigIncomplete');
-        return t('records.verdictUnaudited');
-    };
+    // 记录徽标一律走 record-view 的纯函数（拦截 > 部分未覆盖 > 放行但命中(warn) > 放行 > 已解除 > 配置不完整 > 未审）。
+    const partiallyUncovered = (record: RequestAuditRecord): boolean => recordPartiallyUncovered(record);
+    const recordVerdictTone = (record: RequestAuditRecord) => recordVerdictToneOf(recordVerdictKind(record));
+    const recordVerdictLabel = (record: RequestAuditRecord): string => t(RECORD_VERDICT_LABEL_KEY[recordVerdictKind(record)]);
     // 政策拒绝三类事件（next-1130 第 2 件）：初次拒绝 / 重发拦截 / 管理员解除。
     const recordPolicyEventLabel = (record: RequestAuditRecord): string => {
         if (record.policy_event === 'initial_rejection') return t('records.policyInitial');

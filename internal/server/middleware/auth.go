@@ -196,7 +196,12 @@ func APIKeyAuth() gin.HandlerFunc {
 		if requestLimitDone != nil {
 			defer func() {
 				if recovered := recover(); recovered != nil {
+					// 先按「未完成」结算成功位（只归还在途位，一个成功名额都不占），再把同一个收口跑一遍：
+					// requestLimitDone 里除了成功位还有并发位的归还（见 request_limit_concurrency.go），
+					// panic 这条路径也必须把位回到 0，否则这个人在这个方案上的并发位永久少一个。
+					// 两条结算都是一次性的：settleAuto 在已经显式结算过之后什么都不做（只归并发位）。
 					RequestLimitSettleTerminalOf(c, false)
+					requestLimitDone()
 					panic(recovered)
 				}
 				requestLimitDone()

@@ -1063,7 +1063,13 @@
       "save": "保存",
       "badWindow": "周期必须是 1~1440 的整数分钟",
       "badRequests": "最大请求数必须是 0 或正整数",
-      "badSuccess": "最大成功请求数必须是 0 或正整数"
+      "badSuccess": "最大成功请求数必须是 0 或正整数",
+      "maxTpm": "TPM（每分钟 Token 数）",
+      "maxTpmHint": "0 = 不限；固定 60 秒窗口",
+      "maxConcurrent": "最大并发数",
+      "maxConcurrentHint": "0 = 不限；同时进行中的请求数",
+      "badTpm": "TPM 必须是 0~100000000 的整数",
+      "badConcurrent": "最大并发数必须是 0~100000 的整数"
     },
     "cacheCard": {
       "description": "只给请求加缓存标记，不改请求头，也不影响身份伪装。"
@@ -2534,7 +2540,10 @@
       "created": "已添加",
       "saved": "已保存",
       "saveFailed": "保存失败",
-      "clearedToday": "今天已用清零了"
+      "clearedToday": "今天已用清零了",
+      "rateLimitMaxConcurrent": "最大并发数",
+      "rateLimitMaxConcurrentHint": "同时进行中的请求数上限",
+      "rateLimitBadConcurrent": "最大并发数必须是 0~100000 的整数"
     },
     "redeem": {
       "title": "兑换码",
@@ -3331,7 +3340,25 @@
       "sampleUnparsed": "未识别为对话结构，按原始报文原样展示。",
       "sampleCopy": "复制原文",
       "sampleCopied": "已复制",
-      "sampleCopyFailed": "复制失败，请手动选中复制"
+      "sampleCopyFailed": "复制失败，请手动选中复制",
+      "reasonTextTooLong": "单轮文本超过 12,000 字，仅审查了前半段",
+      "reasonUnsupportedPart": "含暂不支持的内容块（如工具/特殊部件）",
+      "reasonAudio": "含音频，暂不支持审查",
+      "reasonVideo": "含视频，暂不支持审查",
+      "reasonFile": "含文件，暂不支持审查",
+      "reasonImageTooLarge": "图片超过 20 MiB，未送审",
+      "reasonBodyTooLarge": "请求体超过 32 MiB，仅取样审查",
+      "reasonRemoteImage": "远程图片链接未抓取审查",
+      "reasonUpstream429": "OpenAI 审查上游限流 (429)",
+      "reasonUpstream400": "OpenAI 审查上游拒收 (400)",
+      "reasonUpstreamStatus": "OpenAI 审查上游异常 ({code})",
+      "reasonDecisionsStatus": "决策模型上游异常 ({code})",
+      "reasonTimeout": "审查超时（已放行）",
+      "reasonConfigIncomplete": "审查配置不完整（未审查）",
+      "reasonNoInput": "没有可送审的内容",
+      "reasonWithDetail": "{text}：{detail}",
+      "reasonRaw": "原始原因",
+      "verdictWarn": "放行 · 警告"
     },
     "cost": {
       "title": "近 7 天审查费用",

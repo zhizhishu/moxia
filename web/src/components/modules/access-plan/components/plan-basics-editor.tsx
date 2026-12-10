@@ -15,6 +15,9 @@ import { apiErrorMessage, normalizeSlug, planTitle } from '../helpers';
 import { accessPlanText } from '../text';
 import { UnsavedChangesConfirm } from './unsaved-changes-confirm';
 
+// 最大并发数上限（与后端 Validate、用户弹窗同档）：0 = 跟随全站默认，越界值保存前夹回上限。
+const MAX_CONCURRENT_LIMIT = 100000;
+
 // 细节收进 ? 气泡（沿用渠道表单 HelpTip 的写法）：正文只留「0 / 留空」一句，优先级和 429 说明点开才看。
 function RequestLimitHelp({ text, label }: { text: string; label: string }) {
     return (
@@ -43,9 +46,11 @@ export function PlanBasicsEditor({ plan }: { plan: AccessPlan }) {
     const [slug, setSlug] = useState(plan.slug);
     const [enabled, setEnabled] = useState(plan.enabled);
     const [isDefault, setIsDefault] = useState(plan.is_default);
-    // 请求次数限制的两列（数字字符串；空 = 0 = 跟随全站默认）。
+    // 请求限制的四列（数字字符串；空 = 0 = 跟随全站默认）。
     const [requestLimitRequests, setRequestLimitRequests] = useState(String(plan.request_limit_requests ?? 0));
     const [requestLimitSuccess, setRequestLimitSuccess] = useState(String(plan.request_limit_success ?? 0));
+    const [requestLimitTpm, setRequestLimitTpm] = useState(String(plan.request_limit_tpm ?? 0));
+    const [requestLimitMaxConcurrent, setRequestLimitMaxConcurrent] = useState(String(plan.request_limit_max_concurrent ?? 0));
     const [confirmDelete, setConfirmDelete] = useState(false);
     const [confirmCloseOpen, setConfirmCloseOpen] = useState(false);
     // 打开弹窗那一刻的值：草稿从它起步，也拿它判断改没改（列表回刷不会改到正在编辑的草稿）。
@@ -56,9 +61,11 @@ export function PlanBasicsEditor({ plan }: { plan: AccessPlan }) {
         isDefault: p.is_default,
         requestLimitRequests: String(p.request_limit_requests ?? 0),
         requestLimitSuccess: String(p.request_limit_success ?? 0),
+        requestLimitTpm: String(p.request_limit_tpm ?? 0),
+        requestLimitMaxConcurrent: String(p.request_limit_max_concurrent ?? 0),
     });
     const [openedWith, setOpenedWith] = useState(() => draftOf(plan));
-    const currentDraft = { displayName, slug, enabled, isDefault, requestLimitRequests, requestLimitSuccess };
+    const currentDraft = { displayName, slug, enabled, isDefault, requestLimitRequests, requestLimitSuccess, requestLimitTpm, requestLimitMaxConcurrent };
     const dirty = open && !sameDraft(currentDraft, openedWith);
     const openEditor = () => {
         const base = draftOf(plan);
@@ -69,6 +76,8 @@ export function PlanBasicsEditor({ plan }: { plan: AccessPlan }) {
         setIsDefault(base.isDefault);
         setRequestLimitRequests(base.requestLimitRequests);
         setRequestLimitSuccess(base.requestLimitSuccess);
+        setRequestLimitTpm(base.requestLimitTpm);
+        setRequestLimitMaxConcurrent(base.requestLimitMaxConcurrent);
         setConfirmDelete(false);
         setOpen(true);
     };
@@ -88,7 +97,7 @@ export function PlanBasicsEditor({ plan }: { plan: AccessPlan }) {
         setOpen(false);
     };
 
-    // 两项都只认非负整数；空串按 0（= 跟随全站默认）。负号在输入时就被剥掉，后端还会再拒一次。
+    // 四项都只认非负整数；空串按 0（= 跟随全站默认）。负号在输入时就被剥掉，后端还会再拒一次。
     const limitNumber = (value: string) => {
         const n = Number.parseInt(value.trim() === '' ? '0' : value.trim(), 10);
         return Number.isFinite(n) && n > 0 ? n : 0;
@@ -102,9 +111,11 @@ export function PlanBasicsEditor({ plan }: { plan: AccessPlan }) {
                 slug: normalizeSlug(slug),
                 enabled,
                 is_default: isDefault,
-                // 只写这两列（后端按指针处理，nil = 不改）；这里总是带上当前显示值。
+                // 只写这四列（后端按指针处理，nil = 不改）；这里总是带上当前显示值。
                 request_limit_requests: limitNumber(requestLimitRequests),
                 request_limit_success: limitNumber(requestLimitSuccess),
+                request_limit_tpm: limitNumber(requestLimitTpm),
+                request_limit_max_concurrent: Math.min(limitNumber(requestLimitMaxConcurrent), MAX_CONCURRENT_LIMIT),
             },
             {
                 onSuccess: () => {
@@ -225,10 +236,38 @@ export function PlanBasicsEditor({ plan }: { plan: AccessPlan }) {
                             className="rounded-xl"
                         />
                     </label>
+                    <label className="grid gap-1 text-xs text-muted-foreground">
+                        {t('basic.requestLimitTpm')}
+                        <Input
+                            type="number"
+                            inputMode="numeric"
+                            min={0}
+                            step={1}
+                            placeholder="0"
+                            value={requestLimitTpm}
+                            onChange={(event) => setRequestLimitTpm(event.target.value.replace(/[^\d]/g, ''))}
+                            className="rounded-xl"
+                        />
+                    </label>
+                    <label className="grid gap-1 text-xs text-muted-foreground">
+                        {t('basic.requestLimitMaxConcurrent')}
+                        <Input
+                            type="number"
+                            inputMode="numeric"
+                            min={0}
+                            max={MAX_CONCURRENT_LIMIT}
+                            step={1}
+                            placeholder="0"
+                            value={requestLimitMaxConcurrent}
+                            onChange={(event) => setRequestLimitMaxConcurrent(event.target.value.replace(/[^\d]/g, ''))}
+                            className="rounded-xl"
+                        />
+                    </label>
                     <p className="flex flex-wrap items-center gap-1 text-xs leading-5 text-muted-foreground md:col-span-2">
                         {t('basic.requestLimitHint')}
                         <RequestLimitHelp text={t('basic.requestLimitHelp')} label={t('basic.requestLimit')} />
                     </p>
+                    <p className="text-xs leading-5 text-muted-foreground md:col-span-2">{t('basic.requestLimitPlanHint')}</p>
                 </div>
 
                 <DialogFooter className="flex-col gap-2 border-t border-border px-5 py-3 sm:flex-row">

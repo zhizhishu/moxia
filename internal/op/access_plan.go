@@ -2,6 +2,7 @@ package op
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -103,7 +104,7 @@ func AccessPlanUpdate(plan *model.AccessPlan, ctx context.Context) error {
 	// 方案保存只管方案和路由：系统提示词三列一律沿用库里的值（改提示词走 AccessPlanUpdatePrompt）。
 	// 方案页不再带这些字段，整行 Save 时不能把它们清空。
 	keepPlanPrompt(plan, existing)
-	// 请求次数限制的两列同理：只由 AccessPlanUpdateRequestLimits 写。整行 Save 用的 `plan`
+	// 请求次数限制的四列同理：只由 AccessPlanUpdateRequestLimits 写。整行 Save 用的 `plan`
 	// 是请求体绑定来的，老客户端/其它入口只发改了字段的部分体会让它们变成 0（= 跟随全站
 	// 默认），等于「改个方案名就把运营配的次数覆盖值清了」——与 H2 同一类回归，这里直接堵死。
 	keepPlanRequestLimit(plan, existing)
@@ -196,8 +197,8 @@ func normalizeAccessPlan(plan *model.AccessPlan) error {
 	}
 	plan.SystemPromptOverride = strings.TrimSpace(plan.SystemPromptOverride)
 	model.NormalizePromptOverride(&plan.PromptOverrideEnabled, &plan.PromptOverrideMode, plan.SystemPromptOverride)
-	// 请求次数限制（方案层覆盖）：0 = 跟随全站默认，负数一律拒绝。
-	if err := model.ValidateRequestLimitCounts(plan.RequestLimitRequests, plan.RequestLimitSuccess); err != nil {
+	// 请求次数限制（方案层四档覆盖）：0 = 跟随全站默认，负数 / 越界一律拒绝。
+	if err := ValidateAccessPlanRequestLimits(plan.RequestLimitRequests, plan.RequestLimitSuccess, plan.RequestLimitTPM, plan.RequestLimitMaxConcurrent); err != nil {
 		return err
 	}
 	// 计费倍率：0 = 本次没发（创建时落默认 1，兼容既有零值调用）；非零值一律按统一口径
@@ -212,6 +213,26 @@ func normalizeAccessPlan(plan *model.AccessPlan) error {
 
 func normalizeAccessPlanSlug(value string) string {
 	return strings.ToLower(strings.TrimSpace(value))
+}
+
+// ErrInvalidAccessPlanRequestLimit 是方案层四档限速覆盖值（请求数 / 成功数 / TPM / 并发）写入口的
+// 统一拒绝错误：handler 用 errors.Is 把它映射成 400（与 ErrInvalidAccessPlanMultiplier 同一套
+// 用法）。填错一个数字是请求问题，不能当成服务器故障回 500。
+var ErrInvalidAccessPlanRequestLimit = errors.New("invalid access plan request limit")
+
+// ValidateAccessPlanRequestLimits 是方案层四档覆盖值的唯一校验来源：整行 Save / 建档走它，
+// 只写四列的 AccessPlanUpdateRequestLimits 也走它：写入口不再各自摆一套尺子。
+func ValidateAccessPlanRequestLimits(requests, success, tpm, maxConcurrent int) error {
+	if err := model.ValidateRequestLimitCounts(requests, success); err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalidAccessPlanRequestLimit, err)
+	}
+	if err := model.ValidateRequestLimitTokens(tpm); err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalidAccessPlanRequestLimit, err)
+	}
+	if err := model.ValidateRequestLimitMaxConcurrent(maxConcurrent); err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalidAccessPlanRequestLimit, err)
+	}
+	return nil
 }
 
 func ensureAccessPlanProfiles(plan *model.AccessPlan, ctx context.Context) error {

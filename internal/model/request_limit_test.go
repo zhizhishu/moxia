@@ -4,8 +4,9 @@ import "testing"
 
 // 「用户 × 方案 请求次数限制」的口径测试（next-1129b 第 2 件）：
 //   - 全站默认那一层是 JSON，负数和越界值一律拒绝（不存在「负数静默=不限」这条路）；
-//   - 0 = 不限，两项都 0 时整层等于不限（闸门连计数都不做）；
-//   - 方案层覆盖只有两项次数，两项都 0 = 没覆盖（跟随全站默认）。
+//   - 0 = 不限，四档全 0 时整层等于不限（闸门连计数都不做）；老 JSON 里没有的 max_tpm /
+//     max_concurrent 键解出来是 0（升级后行为不变）；
+//   - 方案层覆盖有请求数 / 成功数 / TPM / 最大并发四档，四档全 0 = 没覆盖（跟随全站默认）。
 func TestRequestLimitConfigParseAndValidate(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -18,6 +19,12 @@ func TestRequestLimitConfigParseAndValidate(t *testing.T) {
 		{name: "disabled with zeros", raw: `{"enabled":false,"window_minutes":1,"max_requests":0,"max_success":0}`, want: RequestLimitConfig{Enabled: false, WindowMinutes: 1}},
 		{name: "enabled 60/min", raw: `{"enabled":true,"window_minutes":5,"max_requests":60,"max_success":50}`, want: RequestLimitConfig{Enabled: true, WindowMinutes: 5, MaxRequests: 60, MaxSuccess: 50}},
 		{name: "upper window bound", raw: `{"enabled":true,"window_minutes":1440,"max_requests":1,"max_success":0}`, want: RequestLimitConfig{Enabled: true, WindowMinutes: 1440, MaxRequests: 1}},
+		{name: "new keys parsed", raw: `{"enabled":true,"window_minutes":1,"max_tpm":2000,"max_concurrent":5}`, want: RequestLimitConfig{Enabled: true, WindowMinutes: 1, MaxTPM: 2000, MaxConcurrent: 5}},
+		{name: "old json without the new keys reads as zero", raw: `{"enabled":true,"window_minutes":1,"max_requests":3,"max_success":2}`, want: RequestLimitConfig{Enabled: true, WindowMinutes: 1, MaxRequests: 3, MaxSuccess: 2, MaxTPM: 0, MaxConcurrent: 0}},
+		{name: "negative tpm rejected", raw: `{"enabled":true,"window_minutes":1,"max_tpm":-1}`, wantErr: true},
+		{name: "negative max_concurrent rejected", raw: `{"enabled":true,"window_minutes":1,"max_concurrent":-2}`, wantErr: true},
+		{name: "tpm above ceiling rejected", raw: `{"enabled":true,"window_minutes":1,"max_tpm":100000001}`, wantErr: true},
+		{name: "max_concurrent above ceiling rejected", raw: `{"enabled":true,"window_minutes":1,"max_concurrent":100001}`, wantErr: true},
 		{name: "negative requests rejected", raw: `{"enabled":true,"window_minutes":1,"max_requests":-1}`, wantErr: true},
 		{name: "negative success rejected", raw: `{"enabled":true,"window_minutes":1,"max_success":-5}`, wantErr: true},
 		{name: "negative window rejected", raw: `{"enabled":true,"window_minutes":-1,"max_requests":10}`, wantErr: true},
@@ -72,18 +79,55 @@ func TestRequestLimitDefaultIsDisabledAndValid(t *testing.T) {
 	if (RequestLimitConfig{Enabled: true, WindowMinutes: 1, MaxSuccess: 1}).Unlimited() {
 		t.Fatalf("只要有一项 > 0 就不是不限")
 	}
+	// 只配 TPM / 只配并发也是「有限制」的一层，闸门不能把它当不限跳过。
+	if (RequestLimitConfig{Enabled: true, WindowMinutes: 1, MaxTPM: 1}).Unlimited() {
+		t.Fatalf("只配了 TPM 就不是不限")
+	}
+	if (RequestLimitConfig{Enabled: true, WindowMinutes: 1, MaxConcurrent: 1}).Unlimited() {
+		t.Fatalf("只配了最大并发就不是不限")
+	}
 }
 
-// 方案层：0 = 跟随全站默认，两项都 0 = 没覆盖。
+// 新增的两档（TPM / 最大并发）各有自己的校验：0 = 不限，负数与越界都拒。
+func TestValidateRequestLimitTPMAndMaxConcurrent(t *testing.T) {
+	for _, tpm := range []int{0, 1, RequestLimitMaxCount} {
+		if err := ValidateRequestLimitTokens(tpm); err != nil {
+			t.Fatalf("ValidateRequestLimitTokens(%d) must pass: %v", tpm, err)
+		}
+	}
+	for _, tpm := range []int{-1, RequestLimitMaxCount + 1} {
+		if err := ValidateRequestLimitTokens(tpm); err == nil {
+			t.Fatalf("ValidateRequestLimitTokens(%d) must fail", tpm)
+		}
+	}
+	for _, n := range []int{0, 1, RequestLimitMaxConcurrent} {
+		if err := ValidateRequestLimitMaxConcurrent(n); err != nil {
+			t.Fatalf("ValidateRequestLimitMaxConcurrent(%d) must pass: %v", n, err)
+		}
+	}
+	for _, n := range []int{-1, RequestLimitMaxConcurrent + 1} {
+		if err := ValidateRequestLimitMaxConcurrent(n); err == nil {
+			t.Fatalf("ValidateRequestLimitMaxConcurrent(%d) must fail", n)
+		}
+	}
+}
+
+// 方案层：0 = 跟随全站默认，四项都 0 = 没覆盖。
 func TestRequestLimitLayerCountsOverrides(t *testing.T) {
 	if (RequestLimitLayerCounts{}).Overrides() {
-		t.Fatalf("两项都为 0 = 没覆盖")
+		t.Fatalf("四项都为 0 = 没覆盖")
 	}
 	if !(RequestLimitLayerCounts{Requests: 60}).Overrides() {
 		t.Fatalf("单独覆盖请求数也要算覆盖")
 	}
 	if !(RequestLimitLayerCounts{Success: 50}).Overrides() {
 		t.Fatalf("单独覆盖成功数也要算覆盖")
+	}
+	if !(RequestLimitLayerCounts{TPM: 5000}).Overrides() {
+		t.Fatalf("单独覆盖 TPM 也要算覆盖")
+	}
+	if !(RequestLimitLayerCounts{MaxConcurrent: 4}).Overrides() {
+		t.Fatalf("单独覆盖最大并发也要算覆盖")
 	}
 }
 

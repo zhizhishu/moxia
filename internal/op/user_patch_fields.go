@@ -148,6 +148,14 @@ func userPatchLocked(tx *gorm.DB, req model.UserPatchRequest, actorID int, ctx c
 		updates["request_limit_tpm"] = user.RequestLimitTPM
 		requestLimitTouched = true
 	}
+	if req.RequestLimitMaxConcurrent != nil {
+		if err := model.ValidateRequestLimitMaxConcurrent(*req.RequestLimitMaxConcurrent); err != nil {
+			return model.User{}, "", err
+		}
+		user.RequestLimitMaxConcurrent = *req.RequestLimitMaxConcurrent
+		updates["request_limit_max_concurrent"] = user.RequestLimitMaxConcurrent
+		requestLimitTouched = true
+	}
 	if req.RequestLimitRequests != nil || req.RequestLimitSuccess != nil {
 		nextRequests, nextSuccess := user.RequestLimitRequests, user.RequestLimitSuccess
 		if req.RequestLimitRequests != nil {
@@ -166,9 +174,10 @@ func userPatchLocked(tx *gorm.DB, req model.UserPatchRequest, actorID int, ctx c
 		requestLimitTouched = true
 	}
 	if requestLimitTouched {
-		// 窗口 0 只在「改完之后的用户配了 RPM 或 TPM」时合法（运行时按 1 分钟）；旧形态
+		// 窗口 0 只在「改完之后的用户配了 RPM / TPM / 最大并发」时合法（运行时按 1 分钟）；旧形态
 		// （只配成功数 / 什么都没配）保持既有校验：开着就必须 ≥ 1 分钟。负数与非整数仍由上面拒。
-		requireWindow := user.RequestLimitEnabled && user.RequestLimitRequests <= 0 && user.RequestLimitTPM <= 0
+		requireWindow := user.RequestLimitEnabled && user.RequestLimitRequests <= 0 &&
+			user.RequestLimitTPM <= 0 && user.RequestLimitMaxConcurrent <= 0
 		if err := model.ValidateRequestLimitWindow(user.RequestLimitWindowMinutes, requireWindow); err != nil {
 			return model.User{}, "", err
 		}

@@ -25,12 +25,15 @@ const ACCESS_PLAN_TEXT = {
         slug: '调用代号',
         enabled: '启用',
         defaultPlan: '设为默认方案',
-        // 用户 × 方案 请求次数限制（next-1129b 第 2 件）：方案层只覆盖两个「次数」，
-        // 周期共用设置页全站默认的 window_minutes；0 / 留空 = 跟随全站默认。
-        requestLimit: '请求次数限制（N 分钟最多 M 次）',
+        // 用户 × 方案 请求限制（next-1129b 第 2 件）：方案层覆盖次数 / 成功数 / TPM / 最大并发数四列，
+        // 周期共用设置页全站默认的 window_minutes；0 / 留空 = 跟随全站默认。TPM 固定 60 秒窗口。
+        requestLimit: '请求限制（次数 / TPM / 并发）',
         requestLimitRequests: '请求数/周期',
         requestLimitSuccess: '成功数/周期',
-        requestLimitHint: '0 / 留空 = 跟随全站',
+        requestLimitTpm: 'TPM（每分钟 Token 数）',
+        requestLimitMaxConcurrent: '最大并发数',
+        requestLimitHint: '0 = 跟随全站默认',
+        requestLimitPlanHint: 'TPM 固定按 60 秒窗口计；最大并发数 = 同时进行中的请求数上限。',
         requestLimitHelp: '优先级：用户例外 > 方案 > 全站默认。超限回 429 + Retry-After，先过这道限制再过渠道闸。',
     },
     billing: {

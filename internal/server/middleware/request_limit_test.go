@@ -526,7 +526,7 @@ func TestRequestLimitRuleChangeKeepsTheSameWindow(t *testing.T) {
 	// 给方案加一条覆盖（2 → 3）：生效层从「全站默认」换成「方案覆盖」，但桶没变，
 	// 窗口里还是那 2 笔，所以下一发放行、再下一发 429。
 	three := 3
-	if _, err := op.AccessPlanUpdateRequestLimits(plan.ID, &three, nil, ctx); err != nil {
+	if _, err := op.AccessPlanUpdateRequestLimits(plan.ID, &three, nil, nil, nil, ctx); err != nil {
 		t.Fatalf("set plan override: %v", err)
 	}
 	if rec := performRequestLimitRequest(t, router, "/v1/chat/completions", key.APIKey); rec.Code != http.StatusOK {

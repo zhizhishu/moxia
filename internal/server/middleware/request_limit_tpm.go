@@ -10,16 +10,16 @@ import (
 	"github.com/zhizhishu/moxia/internal/model"
 )
 
-// 用户独立限速里的 TPM（每分钟 Token 数）窗口（Track 22）。
+// TPM（每分钟 Token 数）窗口。
 //
 // 口径：**固定 60 秒滑动窗口**，按 (用户, 有效方案 ID) 记账，与请求数 / 成功数窗口同一套桶
 // 身份（见 request_limit.go 文件头 R10/R18）：换 Key 不换方案 = 同一条窗口，换方案分桶，
 // 绝不把两个方案或两个人的 token 串到一起。0 = 不限（一个表项都不建）。
 //
-// 它只属于「用户独立限速」这一层（users.request_limit_tpm）：全站默认与方案覆盖仍然只有
-// 请求数 / 成功数两项，这里不顺手把 TPM 往那两层铺。开关打开的这一层是完整配置：全站总开关
-// 关着、设置读不出来都不影响它（快路径在 request_limit.go 的 resolveRequestLimit；用户层
-// 先于全站默认判定，TPM-only 的层也绕不过去，因为 requestLimitLayer.unlimited() 认 maxTPM）。
+// 三层都可以配 TPM（users.request_limit_tpm / access_plans.request_limit_tpm / 全站默认的
+// max_tpm）：它与其他三档一样，方案里 > 0 的覆盖全站默认，用户层开着就盖住前两层。用户层是
+// 完整配置：全站总开关关着、设置读不出来都不影响它（快路径在 request_limit.go 的
+// resolveRequestLimit；TPM-only 的层也绕不过去，因为 requestLimitLayer.unlimited() 认 maxTPM）。
 //
 // 记账走「准入时只判、终态时按真实用量记账」：准入（APIKeyAuth 出口）不知道这次要用多少
 // token，只有在响应回来、拿到 usage 之后才知道 —— 所以 request_limit.go 里只有一个挂载点
@@ -31,7 +31,7 @@ import (
 //
 // 本文件还住了两段从 request_limit.go 挪出来的逻辑（那个文件有 archguard 1366 行上限，
 // 不能再堆新代码）：用户层配置的构造 userRequestLimitLayer、以及 429/日志共用的文案
-// requestLimitMessage（TPM 那一档的措辞在这里补上）。RPM 与成功数的措辞逐字未改。
+// requestLimitMessage（TPM 与并发两档的措辞在这里补上）。RPM 与成功数的措辞逐字未改。
 
 const (
 	// requestLimitTPMWindow 是 TPM 的固定窗口：60 秒。与界面上的「每分钟 Token 数」一致，
@@ -55,14 +55,14 @@ const requestLimitKindTokens = "tokens"
 // resolveRequestLimit 里，挪到这里与 TPM 的默认口径放在一起看）。
 //
 // 调用方已经判过 owner.RequestLimitEnabled：开着就无视方案与全站默认、也不看全站总开关，
-// 只按用户自己这几项。统计周期没填（0）时分两种情形：**配了 RPM 或 TPM** 的新形态把 0
-// 读成「每分钟」= 1 分钟（界面上也只填这两项）；旧形态（只配成功数 / 什么都没配）保持既有
+// 只按用户自己这几项。统计周期没填（0）时分两种情形：**配了 RPM / TPM / 最大并发** 的新形态
+// 把 0 读成「每分钟」= 1 分钟（界面上也只填这几项）；旧形态（只配成功数 / 什么都没配）保持既有
 // 口径，回退全站默认周期（globalWindow，调用方保证 >= RequestLimitMinWindowMinutes），
 // 不把旧人的窗口惄惄变严。
 func userRequestLimitLayer(owner model.User, globalWindow int) requestLimitLayer {
 	windowMinutes := owner.RequestLimitWindowMinutes
 	if windowMinutes < model.RequestLimitMinWindowMinutes {
-		if owner.RequestLimitRequests > 0 || owner.RequestLimitTPM > 0 {
+		if owner.RequestLimitRequests > 0 || owner.RequestLimitTPM > 0 || owner.RequestLimitMaxConcurrent > 0 {
 			windowMinutes = model.RequestLimitMinWindowMinutes
 		} else {
 			windowMinutes = globalWindow
@@ -74,6 +74,7 @@ func userRequestLimitLayer(owner model.User, globalWindow int) requestLimitLayer
 		maxRequests:   owner.RequestLimitRequests,
 		maxSuccess:    owner.RequestLimitSuccess,
 		maxTPM:        owner.RequestLimitTPM,
+		maxConcurrent: owner.RequestLimitMaxConcurrent,
 	}
 }
 
@@ -319,10 +320,11 @@ func admitRequestLimitTokens(c *gin.Context, key requestLimitCounterKey, layer r
 // requestLimitMessage 是给客户端与日志共用的一句话：写清是「哪一层、哪个桶、多少/上限、
 // 多久后能再来」。
 //
-// 从 request_limit.go 挪到这里（那个文件有 1366 行上限，见本文件头）：TPM 的 429 也用它，
-// 而 token 那一档的措辞属于本文件。RPM / 成功数三档的措辞与字段顺序逐字未改。
+// 从 request_limit.go 挪到这里（那个文件有 1366 行上限，见本文件头）：TPM 与并发的 429 也用它，
+// 而这两档的措辞属于本文件。RPM / 成功数三档的措辞与字段顺序逐字未改。
 func requestLimitMessage(layer requestLimitLayer, decision requestLimitDecision, planID int, seconds int) string {
 	what := "requests"
+	window := " in " + strconv.Itoa(layer.windowMinutes) + "m"
 	switch decision.kind {
 	case requestLimitKindSuccess:
 		what = "successful requests"
@@ -333,8 +335,13 @@ func requestLimitMessage(layer requestLimitLayer, decision requestLimitDecision,
 		what = "successful request windows"
 	case requestLimitKindTokens:
 		what = "tokens"
+	case requestLimitKindConcurrent:
+		// 并发不看周期：限制的是此刻同时在途的几个位，没有「多久滑出」这回事
+		// （腾位靠别人的请求返回，Retry-After 固定 1 秒）。
+		what = "concurrent"
+		window = ""
 	}
 	return "request limit exceeded: " + what + " " + strconv.Itoa(decision.current) + "/" + strconv.Itoa(decision.limit) +
-		" in " + strconv.Itoa(layer.windowMinutes) + "m (" + layer.label + ", bucket " + requestLimitBucketLabel(planID) +
+		window + " (" + layer.label + ", bucket " + requestLimitBucketLabel(planID) +
 		"), retry after " + strconv.Itoa(seconds) + "s"
 }

@@ -82,10 +82,13 @@ export interface AccessPlan {
     prompt_override_enabled?: boolean;
     prompt_audience?: PromptAudience;
     sort?: number;
-    /** 用户 × 方案 请求次数限制（next-1129b）：N 分钟最多 M 次。方案层只覆盖两个次数，
-     *  周期共用设置页全站默认；0 = 这一项跟随全站默认。只由方案设置弹窗里那两列写。 */
+    /** 用户 × 方案 请求限制（next-1129b）：方案层覆盖次数 / 成功数 / TPM / 最大并发数四项，
+     *  周期共用设置页全站默认；0 = 这一项跟随全站默认。TPM 固定 60 秒窗口，并发数 = 同时在途请求上限。
+     *  只由方案设置弹窗里那几列写。 */
     request_limit_requests?: number;
     request_limit_success?: number;
+    request_limit_tpm?: number;
+    request_limit_max_concurrent?: number;
     billing_rules: AccessPlanBillingRule[];
     route_targets: AccessPlanRouteTarget[];
     created_at?: number;
@@ -113,9 +116,11 @@ export type UpdateAccessPlanRequest = Partial<Omit<CreateAccessPlanRequest, 'slu
     id: number;
     slug?: string;
     auto_sync_channels?: boolean;
-    /** 请求次数限制的两列：只写这两列（nil/不发 = 不改，0 = 跟随全站默认）。 */
+    /** 请求限制的四列：只写这四列（nil/不发 = 不改，0 = 跟随全站默认）。 */
     request_limit_requests?: number;
     request_limit_success?: number;
+    request_limit_tpm?: number;
+    request_limit_max_concurrent?: number;
 };
 
 /** 提示词页的一层系统提示词。没传的字段保留原值；后端只写这三列，不碰路由。 */

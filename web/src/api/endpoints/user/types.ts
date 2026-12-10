@@ -34,13 +34,15 @@ export interface User {
     monthly_reset_at: number;
     /** 用户独立限速（优先级最高）：开关打开就无视方案与全站默认，只按这里的
      *  RPM（request_limit_requests，每周期最多几次请求）/ TPM（request_limit_tpm，每分钟最多几个 token，
-     *  固定 60 秒窗口）/ 窗口内成功数（request_limit_success）。0 = 不限；
+     *  固定 60 秒窗口）/ 窗口内成功数（request_limit_success）/ 最大并发数
+     *  （request_limit_max_concurrent，同时进行中的请求数上限）。0 = 不限；
      *  window 为 0 时按 1 分钟计。 */
     request_limit_enabled?: boolean;
     request_limit_window_minutes?: number;
     request_limit_requests?: number;
     request_limit_success?: number;
     request_limit_tpm?: number;
+    request_limit_max_concurrent?: number;
     daily_limit?: number;
     daily_used?: number;
     daily_remaining?: number;

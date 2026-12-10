@@ -30,13 +30,15 @@ import (
 //
 // 三层配置，优先级 **用户例外 > 方案 > 全站默认**（解析见 resolveRequestLimit）：
 //   1. users.request_limit_*（开关打开就无视方案、全站默认与全站总开关，Track 2）；
-//   2. access_plans.request_limit_requests / request_limit_success（0 = 跟随全站默认，
+//   2. access_plans.request_limit_{requests,success,tpm,max_concurrent}（0 = 跟随全站默认，
 //      周期共用全站默认的 window_minutes）；
 //   3. settings 的 user_request_limit JSON（model.RequestLimitConfig；它的 enabled 只管第 2/3 层）。
 //
-// TPM（users.request_limit_tpm，每分钟 token 数，固定 60 秒滑窗）只属于第 1 层：窗口、准入
-// 与记账全在 request_limit_tpm.go，这里只留一个挂载点 admitRequestLimitTokens（被拒时不占
-// 请求数名额），成功位与 token 是两条独立的账。
+// 四档口径三层共用：请求数（RPM）、成功数、TPM（每分钟 token，固定 60 秒滑窗）与最大并发
+// （同时在途的请求数）。TPM 的窗口 / 准入 / 记账全在 request_limit_tpm.go（这里只留挂载点
+// admitRequestLimitTokens）；并发的在途位全在 request_limit_concurrency.go（挂载点
+// admitRequestLimitConcurrency，**最先**占位，后面任何一道拒了都当场归还）；两层组的构造在
+// request_limit_layers.go。成功位与 token 是两条独立的账。
 //
 // 计数桶（键）里只有 **(用户, 有效方案 ID)** 两项（报告 R10 口径）：
 //   - 换 Key 不换方案 → 同一条窗口（同一个人多把 Key 在同一个方案上合计）；
@@ -145,17 +147,19 @@ type requestLimitLayer struct {
 	label string
 	// windowMinutes 是这一层生效的周期（分钟）。方案层与全站默认共用全站默认周期。
 	windowMinutes int
-	// maxRequests / maxSuccess / maxTPM 是生效的三项上限，0 = 这一项不限。
-	// maxTPM 只来自用户层（owner.RequestLimitTPM，固定 60 秒窗口，见 request_limit_tpm.go）。
-	maxRequests int
-	maxSuccess  int
-	maxTPM      int
+	// maxRequests / maxSuccess / maxTPM / maxConcurrent 是生效的四项上限，0 = 这一项不限。
+	// 四档都来自当次生效的那一层（用户例外 / 方案 / 全站默认），构造见 request_limit_tpm.go
+	// 的 userRequestLimitLayer 与 request_limit_layers.go。
+	maxRequests   int
+	maxSuccess    int
+	maxTPM        int
+	maxConcurrent int
 }
 
 // unlimited 报告这一层是否等于「什么都不限」：闸门因此连时钟都不读、一个表项都不建。
-// maxTPM 必须算进来：只配了 TPM、RPM/成功数都是 0 的用户层不能被这条快路径放过去。
+// 四档都得算进来：只配了 TPM 或只配了最大并发的层不能被这条快路径放过去。
 func (l requestLimitLayer) unlimited() bool {
-	return l.windowMinutes <= 0 || (l.maxRequests <= 0 && l.maxSuccess <= 0 && l.maxTPM <= 0)
+	return l.windowMinutes <= 0 || (l.maxRequests <= 0 && l.maxSuccess <= 0 && l.maxTPM <= 0 && l.maxConcurrent <= 0)
 }
 
 func (l requestLimitLayer) window() time.Duration {
@@ -232,33 +236,13 @@ func resolveRequestLimit(c *gin.Context, owner model.User, plan *model.AccessPla
 		return requestLimitLayer{}, 0, false
 	}
 
-	// 4) 方案覆盖：0 = 这一项跟随全站默认；两项都是 0 = 这一层没做覆盖，落到全站默认。
-	if plan != nil && plan.ID > 0 {
-		override := model.RequestLimitLayerCounts{Requests: plan.RequestLimitRequests, Success: plan.RequestLimitSuccess}
-		if override.Overrides() {
-			layer := requestLimitLayer{
-				label:         "plan " + plan.DisplayName,
-				windowMinutes: globalWindow,
-				maxRequests:   override.Requests,
-				maxSuccess:    override.Success,
-			}
-			if layer.maxRequests <= 0 {
-				layer.maxRequests = global.MaxRequests
-			}
-			if layer.maxSuccess <= 0 {
-				layer.maxSuccess = global.MaxSuccess
-			}
-			return layer, planID, true
-		}
+	// 4) 方案覆盖：0 = 这一项跟随全站默认；四项都是 0 = 这一层没做覆盖，落到全站默认。
+	if layer, ok := planRequestLimitLayer(plan, global, globalWindow); ok {
+		return layer, planID, true
 	}
 
 	// 5) 全站默认。
-	return requestLimitLayer{
-		label:         "site default",
-		windowMinutes: globalWindow,
-		maxRequests:   global.MaxRequests,
-		maxSuccess:    global.MaxSuccess,
-	}, planID, true
+	return siteRequestLimitLayer(global, globalWindow), planID, true
 }
 
 // requestLimitAccessPlanContextKey 存这次请求的**唯一一次**方案解析结果（报告 H3 合并条件 2）。
@@ -885,6 +869,8 @@ func ResetRequestLimits() {
 	requestLimiter.reset()
 	// TPM 窗口与请求数 / 成功数窗口同一份生命周期：清空就一起清（见 request_limit_tpm.go）。
 	requestLimitTokens.reset()
+	// 在途并发位同理（见 request_limit_concurrency.go）：它不靠时间过期，只能跟着一起清。
+	requestLimitConcurrency.reset()
 	requestLimitSettingCache.mu.Lock()
 	requestLimitSettingCache.valid = false
 	requestLimitSettingCache.mu.Unlock()
@@ -905,8 +891,10 @@ type RequestLimitAdmission struct {
 	WindowMinutes int
 	MaxRequests   int
 	MaxSuccess    int
-	// MaxTPM 是用户层的每分钟 token 上限（0 = 不限）：TPM 的窗口固定 60 秒，不看 WindowMinutes。
+	// MaxTPM 是这一层的每分钟 token 上限（0 = 不限）：TPM 的窗口固定 60 秒，不看 WindowMinutes。
 	MaxTPM int
+	// MaxConcurrent 是这一层的最大并发（同时在途的请求数，0 = 不限）：它不靠窗口，靠占位 / 归还。
+	MaxConcurrent int
 }
 
 // RequestLimitAdmissionOf 只读地取这次请求的准入结果。
@@ -960,13 +948,21 @@ func admitRequestLimit(c *gin.Context, apiKey model.APIKey, owner model.User) (f
 	// 计数桶只有 (用户, 有效方案 ID) 两项：同用户多 Key 同方案合计、换方案分桶，
 	// 见文件头 R10/R18。
 	key := requestLimitCounterKey{userID: owner.ID, planID: planID}
-	// TPM 先判：被 token 窗口挡下的这一发不占请求数名额（逻辑全在 request_limit_tpm.go）。
+	// 并发位最先占：被并发挡下的这一发不吃 TPM / 请求数 / 成功数名额（见 request_limit_concurrency.go）。
+	concurrency, limited := admitRequestLimitConcurrency(c, key, layer, planID, apiKey, owner)
+	if limited {
+		return nil, true
+	}
+	// TPM 次判：被 token 窗口挡下的这一发不占请求数名额（逻辑全在 request_limit_tpm.go）。
 	if admitRequestLimitTokens(c, key, layer, planID, apiKey, owner) {
+		concurrency.release()
 		return nil, true
 	}
 	// 准入与预留是一次原子动作：两项上限都看过之后才写总量标记、才占成功在途位。
 	decision, slot := requestLimiter.admit(key, layer.maxRequests, layer.maxSuccess, layer.window())
 	if !decision.allowed {
+		// 后面几道拒了：已经占下的并发位当场还回去，不能等 handler 返回（它根本不会跑）。
+		concurrency.release()
 		writeRequestLimitRejection(c, layer, decision, planID, apiKey, owner)
 		return nil, true
 	}
@@ -978,17 +974,19 @@ func admitRequestLimit(c *gin.Context, apiKey model.APIKey, owner model.User) (f
 		MaxRequests:   layer.maxRequests,
 		MaxSuccess:    layer.maxSuccess,
 		MaxTPM:        layer.maxTPM,
+		MaxConcurrent: layer.maxConcurrent,
 	})
 	if slot == nil {
-		// 零成功上限（maxSuccess<=0）：没有成功预留，也就不需要在 handler 返回时结算。
-		return nil, false
+		// 零成功上限（maxSuccess<=0）：没有成功预留，成功数那张表不用结算；并发位（如果占了）
+		// 仍然要在 handler 返回时还回去（两者都 nil 时 requestLimitFinish 返回 nil）。
+		return requestLimitFinish(c, nil, concurrency), false
 	}
 	// 进门先注册失败归还：终态状态同时挂在 gin 上下文（下面这个 finish）与请求上下文
 	// （relay 的终态记账只有 ctx）上，两边拿到的都是同一个一次性结算对象。
 	state := &requestLimitTerminalState{slot: slot}
 	c.Set(requestLimitTerminalContextKey, state)
 	c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), requestLimitTerminalCtxKey{}, state))
-	return func() { state.settleAuto(c) }, false
+	return requestLimitFinish(c, state, concurrency), false
 }
 
 // ---- 成功位的终态结算（M1） ----

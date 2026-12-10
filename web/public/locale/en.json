@@ -1063,7 +1063,13 @@
       "save": "Save",
       "badWindow": "Period must be a whole number of minutes between 1 and 1440",
       "badRequests": "Max requests must be 0 or a positive whole number",
-      "badSuccess": "Max successful requests must be 0 or a positive whole number"
+      "badSuccess": "Max successful requests must be 0 or a positive whole number",
+      "maxTpm": "TPM (tokens per minute)",
+      "maxTpmHint": "0 = unlimited; fixed 60-second window",
+      "maxConcurrent": "Max concurrent requests",
+      "maxConcurrentHint": "0 = unlimited; requests running at the same time",
+      "badTpm": "TPM must be a whole number between 0 and 100000000",
+      "badConcurrent": "Max concurrent requests must be a whole number between 0 and 100000"
     },
     "cacheCard": {
       "description": "Only adds cache markers to the request. Headers and identity are not changed."
@@ -2534,7 +2540,10 @@
       "created": "Added",
       "saved": "Saved",
       "saveFailed": "Couldn't save",
-      "clearedToday": "Today's usage is reset"
+      "clearedToday": "Today's usage is reset",
+      "rateLimitMaxConcurrent": "Max concurrent requests",
+      "rateLimitMaxConcurrentHint": "Cap on requests running at the same time",
+      "rateLimitBadConcurrent": "Max concurrent requests must be a whole number between 0 and 100000"
     },
     "redeem": {
       "title": "Redeem codes",
@@ -3331,7 +3340,25 @@
       "sampleUnparsed": "Not recognized as a structured conversation; showing the raw payload verbatim.",
       "sampleCopy": "Copy original",
       "sampleCopied": "Copied",
-      "sampleCopyFailed": "Copy failed; please select and copy manually"
+      "sampleCopyFailed": "Copy failed; please select and copy manually",
+      "reasonTextTooLong": "Text over 12,000 characters; only the first part was audited",
+      "reasonUnsupportedPart": "Contains a content part that cannot be audited yet (tools/special parts)",
+      "reasonAudio": "Contains audio, which cannot be audited yet",
+      "reasonVideo": "Contains video, which cannot be audited yet",
+      "reasonFile": "Contains a file, which cannot be audited yet",
+      "reasonImageTooLarge": "Image over 20 MiB, not sent for auditing",
+      "reasonBodyTooLarge": "Request body over 32 MiB; audited a sample only",
+      "reasonRemoteImage": "Remote image URLs are not fetched for auditing",
+      "reasonUpstream429": "Moderation upstream rate limited (429)",
+      "reasonUpstream400": "Moderation upstream rejected the request (400)",
+      "reasonUpstreamStatus": "Moderation upstream error ({code})",
+      "reasonDecisionsStatus": "Decisions upstream error ({code})",
+      "reasonTimeout": "Audit timed out (released)",
+      "reasonConfigIncomplete": "Audit config incomplete (not audited)",
+      "reasonNoInput": "Nothing to send for auditing",
+      "reasonWithDetail": "{text}: {detail}",
+      "reasonRaw": "Raw reason",
+      "verdictWarn": "Passed · Warning"
     },
     "cost": {
       "title": "Audit cost (last 7 days)",

@@ -34,15 +34,17 @@ type User struct {
 	MonthlyExpireAt int64      `json:"monthly_expire_at" gorm:"default:0"`
 	MonthlyResetAt  int64      `json:"monthly_reset_at" gorm:"default:0"`
 	// 这个人自己的限速（「用户独立限速」，优先级最高，见 model/request_limit.go）：
-	// 开关打开就无视方案与全站默认，只按这里的 N 分钟最多 M 次 / 每分钟最多 T 个 token；
-	// 0 = 不限。RequestLimitWindowMinutes 是这一层自己的统计周期（分钟），0 时按 1 分钟。
-	// RequestLimitTPM 是每分钟 token 上限（TPM，固定 60 秒滑窗，见 middleware
-	// request_limit_tpm.go）；请求次数那一项 request_limit_requests 在界面上就是 RPM。
+	// 开关打开就无视方案与全站默认，只按这里的 N 分钟最多 M 次 / 每分钟最多 T 个 token /
+	// 最多 K 个并发；0 = 不限。RequestLimitWindowMinutes 是这一层自己的统计周期（分钟），
+	// 0 时按 1 分钟。RequestLimitTPM 是每分钟 token 上限（TPM，固定 60 秒滑窗，见 middleware
+	// request_limit_tpm.go）；请求次数那一项 request_limit_requests 在界面上就是 RPM；
+	// RequestLimitMaxConcurrent 是同时在途的请求数上限（见 middleware request_limit_concurrency.go）。
 	RequestLimitEnabled       bool   `json:"request_limit_enabled" gorm:"not null;default:false"`
 	RequestLimitWindowMinutes int    `json:"request_limit_window_minutes" gorm:"not null;default:0"`
 	RequestLimitRequests      int    `json:"request_limit_requests" gorm:"not null;default:0"`
 	RequestLimitSuccess       int    `json:"request_limit_success" gorm:"not null;default:0"`
 	RequestLimitTPM           int    `json:"request_limit_tpm" gorm:"not null;default:0"`
+	RequestLimitMaxConcurrent int    `json:"request_limit_max_concurrent" gorm:"not null;default:0"`
 	RegisterIP                string `json:"register_ip,omitempty" gorm:"size:128"`
 	LastRelayIP               string `json:"last_relay_ip,omitempty" gorm:"size:128"`
 	LastRelayAt               int64  `json:"last_relay_at" gorm:"default:0"`
@@ -153,6 +155,7 @@ type UserCreateRequest struct {
 	RequestLimitRequests      int   `json:"request_limit_requests,omitempty"`
 	RequestLimitSuccess       int   `json:"request_limit_success,omitempty"`
 	RequestLimitTPM           int   `json:"request_limit_tpm,omitempty"`
+	RequestLimitMaxConcurrent int   `json:"request_limit_max_concurrent,omitempty"`
 	AccessPlanIDs             []int `json:"access_plan_ids,omitempty"`
 	DefaultAccessPlanID       int   `json:"default_access_plan_id,omitempty"`
 }

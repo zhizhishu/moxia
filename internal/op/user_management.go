@@ -49,9 +49,14 @@ func UserCreate(req model.UserCreateRequest, ctx context.Context) (model.User, e
 	if err := model.ValidateRequestLimitTokens(req.RequestLimitTPM); err != nil {
 		return model.User{}, err
 	}
-	// 周期 0 只在「配了 RPM 或 TPM」时合法（运行时按 1 分钟）；旧形态（只配成功数 /
+	if err := model.ValidateRequestLimitMaxConcurrent(req.RequestLimitMaxConcurrent); err != nil {
+		return model.User{}, err
+	}
+	// 周期 0 只在「配了 RPM / TPM / 最大并发」时合法（运行时按 1 分钟）；旧形态（只配成功数 /
 	// 什么都没配）保持既有校验：开着就必须 ≥ 1 分钟。
-	if err := model.ValidateRequestLimitWindow(req.RequestLimitWindowMinutes, req.RequestLimitEnabled && req.RequestLimitRequests <= 0 && req.RequestLimitTPM <= 0); err != nil {
+	requireWindow := req.RequestLimitEnabled && req.RequestLimitRequests <= 0 &&
+		req.RequestLimitTPM <= 0 && req.RequestLimitMaxConcurrent <= 0
+	if err := model.ValidateRequestLimitWindow(req.RequestLimitWindowMinutes, requireWindow); err != nil {
 		return model.User{}, err
 	}
 
@@ -71,6 +76,7 @@ func UserCreate(req model.UserCreateRequest, ctx context.Context) (model.User, e
 		RequestLimitRequests:      req.RequestLimitRequests,
 		RequestLimitSuccess:       req.RequestLimitSuccess,
 		RequestLimitTPM:           req.RequestLimitTPM,
+		RequestLimitMaxConcurrent: req.RequestLimitMaxConcurrent,
 	}
 	// 口令散列在锁外做：bcrypt 慢，不应该占着 userPlanWriteMu。
 	if err := user.HashPassword(); err != nil {

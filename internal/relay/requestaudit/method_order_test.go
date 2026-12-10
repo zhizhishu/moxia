@@ -186,7 +186,7 @@ func TestEvaluateModerationThresholds(t *testing.T) {
 func TestExtractModerationInput(t *testing.T) {
 	extract := func(body string) ModerationInput { return extractModerationInput(RequestInput{Body: []byte(body)}) }
 	got := extract(`{"messages":[{"role":"user","content":"hello"},{"role":"assistant","content":"world"}]}`)
-	if got.Text != "hello\nworld" || len(got.Images) != 0 || len(got.Uncovered) != 0 {
+	if got.Text != "hello" || len(got.Images) != 0 || len(got.Uncovered) != 0 {
 		t.Fatalf("input=%+v", got)
 	}
 	got = extract(`{"messages":[{"role":"user","content":[{"type":"text","text":"看图"},{"type":"image_url","image_url":{"url":"data:image/png;base64,AAA"}}]}]}`)

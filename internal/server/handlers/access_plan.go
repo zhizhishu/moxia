@@ -83,9 +83,9 @@ type billingMultiplierPatch struct {
 	Multiplier        *float64 `json:"multiplier"`
 }
 
-// billingErrorStatus 把「倍率校验失败」映射成 400；其它持久化错误仍是 500。
+// billingErrorStatus 把「倍率 / 方案层四档限速校验失败」映射成 400；其它持久化错误仍是 500。
 func billingErrorStatus(err error) int {
-	if errors.Is(err, op.ErrInvalidAccessPlanMultiplier) {
+	if errors.Is(err, op.ErrInvalidAccessPlanMultiplier) || errors.Is(err, op.ErrInvalidAccessPlanRequestLimit) {
 		return http.StatusBadRequest
 	}
 	return http.StatusInternalServerError
@@ -126,11 +126,13 @@ func updateAccessPlan(c *gin.Context) {
 	// 方案保存不动系统提示词；老客户端显式带了提示词字段时，再单独只写那几列（兼容）。
 	var patch model.PromptOverridePatch
 	_ = c.ShouldBindBodyWith(&patch, binding.JSON)
-	// 请求次数限制的两列同理：只认指针（nil = 不改），由下面单独只写这两列；
+	// 请求次数限制的四列同理：只认指针（nil = 不改），由下面单独只写这四列；
 	// op.AccessPlanUpdate 整行 Save 时一律沿用库里的值，所以部分体不会把覆盖值清成「跟随默认」。
 	var limitPatch struct {
-		RequestLimitRequests *int `json:"request_limit_requests"`
-		RequestLimitSuccess  *int `json:"request_limit_success"`
+		RequestLimitRequests      *int `json:"request_limit_requests"`
+		RequestLimitSuccess       *int `json:"request_limit_success"`
+		RequestLimitTPM           *int `json:"request_limit_tpm"`
+		RequestLimitMaxConcurrent *int `json:"request_limit_max_concurrent"`
 	}
 	_ = c.ShouldBindBodyWith(&limitPatch, binding.JSON)
 	// 倍率也只认指针：显式值（含 0）在写库前先过统一校验 —— SavePlan 会先写 limits 再写方案，
@@ -143,7 +145,7 @@ func updateAccessPlan(c *gin.Context) {
 			return
 		}
 	}
-	if err := account.SavePlan(c.Request.Context(), &plan, patch, limitPatch.RequestLimitRequests, limitPatch.RequestLimitSuccess); err != nil {
+	if err := account.SavePlan(c.Request.Context(), &plan, patch, limitPatch.RequestLimitRequests, limitPatch.RequestLimitSuccess, limitPatch.RequestLimitTPM, limitPatch.RequestLimitMaxConcurrent); err != nil {
 		status := http.StatusInternalServerError
 		if account.IsInvalid(err) || errors.Is(err, op.ErrInvalidAccessPlanMultiplier) {
 			status = http.StatusBadRequest

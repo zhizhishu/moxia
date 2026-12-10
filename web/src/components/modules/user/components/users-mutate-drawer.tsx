@@ -49,9 +49,10 @@ interface Draft {
     username: string; note: string; password: string;
     role: UserRole; status: UserStatus;
     dailyLimit: string; expireAt: number; initialBalance: string;
-    /** 用户独立限速（「限速」页）：开关 + RPM / TPM / 周期 / 窗口成功数，后四个是数字字符串。 */
+    /** 用户独立限速（「限速」页）：开关 + RPM / TPM / 并发数 / 周期 / 窗口成功数，后五个是数字字符串。 */
     requestLimitEnabled: boolean;
     requestLimitWindow: string; requestLimitRequests: string; requestLimitSuccess: string; requestLimitTPM: string;
+    requestLimitMaxConcurrent: string;
     planIDs: number[];
     defaultPlanID?: number;
 }
@@ -69,6 +70,7 @@ function draftFrom(user: User | null, plans: AccessPlan[]): Draft {
         requestLimitRequests: user?.request_limit_requests ? String(user.request_limit_requests) : '',
         requestLimitSuccess: user?.request_limit_success ? String(user.request_limit_success) : '',
         requestLimitTPM: user?.request_limit_tpm ? String(user.request_limit_tpm) : '',
+        requestLimitMaxConcurrent: user?.request_limit_max_concurrent ? String(user.request_limit_max_concurrent) : '',
         planIDs: ids,
         // 编辑：主档只认后端那一个（0/缺省 = 待确认），与列表同口径，不拿首项顶；新建：预选默认方案。
         defaultPlanID: user ? user.default_access_plan_id || undefined : ids[0],
@@ -134,15 +136,18 @@ function DialogBody({ user, plans, tab, onTabChange, onClose, onBalance, onDelet
     const limitNum = draft.dailyLimit.trim() === '' ? 0 : Number(draft.dailyLimit);
     const limitOk = Number.isFinite(limitNum) && limitNum >= 0;
     // 用户独立限速（「限速」页）：数字串空 = 0（不限）。RPM 落 request_limit_requests，TPM 落
-    // request_limit_tpm；周期 0~1440 分钟，开着限速却留空按 1 分钟计（下面 payload 里补），不拦保存。
+    // request_limit_tpm（并发数落 request_limit_max_concurrent）；周期 0~1440 分钟，开着限速却留空按 1 分钟计（下面 payload 里补），不拦保存。
     const limitWindowNum = draft.requestLimitWindow.trim() === '' ? 0 : Number(draft.requestLimitWindow);
     const limitRequestsNum = draft.requestLimitRequests.trim() === '' ? 0 : Number(draft.requestLimitRequests);
     const limitSuccessNum = draft.requestLimitSuccess.trim() === '' ? 0 : Number(draft.requestLimitSuccess);
     const limitTPMNum = draft.requestLimitTPM.trim() === '' ? 0 : Number(draft.requestLimitTPM);
+    const limitMaxConcurrentNum = draft.requestLimitMaxConcurrent.trim() === '' ? 0 : Number(draft.requestLimitMaxConcurrent);
     const limitWindowOk = Number.isInteger(limitWindowNum) && limitWindowNum >= 0 && limitWindowNum <= 1440;
     const limitRequestsOk = Number.isInteger(limitRequestsNum) && limitRequestsNum >= 0;
     const limitSuccessOk = Number.isInteger(limitSuccessNum) && limitSuccessNum >= 0;
     const limitTPMOk = Number.isInteger(limitTPMNum) && limitTPMNum >= 0;
+    // 并发数上限 100000（与后端 Validate、限速页输入的 max 同一档）：越界就标红，保存前拦下。
+    const limitMaxConcurrentOk = Number.isInteger(limitMaxConcurrentNum) && limitMaxConcurrentNum >= 0 && limitMaxConcurrentNum <= 100000;
     // 开着限速时周期空 / 0 一律按 1 分钟提交（界面上也是这么显示的，与后端 Validate 同口径）。
     const limitWindowPayload = draft.requestLimitEnabled && limitWindowNum < 1 ? 1 : limitWindowNum;
     const initialPreview = computeBalancePreview(0, 'set', draft.initialBalance || '0');
@@ -153,6 +158,7 @@ function DialogBody({ user, plans, tab, onTabChange, onClose, onBalance, onDelet
         if (!limitWindowOk) { toast.error(t('drawer.rateLimitBadWindow')); return; }
         if (!limitRequestsOk) { toast.error(t('drawer.rateLimitBadRpm')); return; }
         if (!limitTPMOk) { toast.error(t('drawer.rateLimitBadTpm')); return; }
+        if (!limitMaxConcurrentOk) { toast.error(t('drawer.rateLimitBadConcurrent')); return; }
         if (!limitSuccessOk) { toast.error(t('drawer.rateLimitBadSuccess')); return; }
         // 方案只在真动过时才校验/提交：编辑一个「未指派」的人只改备注，不该被方案拦住。
         const planIDsChanged = !!user && !sameIDs(draft.planIDs, openedWith.planIDs);
@@ -174,6 +180,7 @@ function DialogBody({ user, plans, tab, onTabChange, onClose, onBalance, onDelet
                     balance: initialPreview.ok ? initialPreview.amount : 0, monthly_expire_at: draft.expireAt,
                     request_limit_enabled: draft.requestLimitEnabled, request_limit_window_minutes: limitWindowPayload,
                     request_limit_requests: limitRequestsNum, request_limit_success: limitSuccessNum, request_limit_tpm: limitTPMNum,
+                    request_limit_max_concurrent: limitMaxConcurrentNum,
                     access_plan_ids: draft.planIDs, default_access_plan_id: draft.defaultPlanID,
                 });
                 toast.success(t('drawer.created'));
@@ -186,6 +193,7 @@ function DialogBody({ user, plans, tab, onTabChange, onClose, onBalance, onDelet
             const openRequests = openedWith.requestLimitRequests.trim() === '' ? 0 : Number(openedWith.requestLimitRequests);
             const openSuccess = openedWith.requestLimitSuccess.trim() === '' ? 0 : Number(openedWith.requestLimitSuccess);
             const openTPM = openedWith.requestLimitTPM.trim() === '' ? 0 : Number(openedWith.requestLimitTPM);
+            const openMaxConcurrent = openedWith.requestLimitMaxConcurrent.trim() === '' ? 0 : Number(openedWith.requestLimitMaxConcurrent);
             const req: PatchUserRequest = { id: user.id };
             if (draft.username.trim() !== openedWith.username.trim()) req.username = draft.username.trim();
             if (draft.note !== openedWith.note) req.note = draft.note;
@@ -199,6 +207,7 @@ function DialogBody({ user, plans, tab, onTabChange, onClose, onBalance, onDelet
             if (limitRequestsNum !== openRequests) req.request_limit_requests = limitRequestsNum;
             if (limitSuccessNum !== openSuccess) req.request_limit_success = limitSuccessNum;
             if (limitTPMNum !== openTPM) req.request_limit_tpm = limitTPMNum;
+            if (limitMaxConcurrentNum !== openMaxConcurrent) req.request_limit_max_concurrent = limitMaxConcurrentNum;
             // 方案成对发全 + 带上开窗时看到的旧方案：服务端在同一事务里比对后才落库，别人先改过就 409。
             // 后端只接受「期望值 + 方案字段」一起发，这里正是这么发的。
             if (plansTouched) {
@@ -257,7 +266,7 @@ function DialogBody({ user, plans, tab, onTabChange, onClose, onBalance, onDelet
                 {user && tab === 'keys' ? (
                     <UserAPIKeys user={user} onClose={onClose} />
                 ) : user && tab === 'period' ? (
-                    <UserRateLimitSection draft={draft} windowOk={limitWindowOk} rpmOk={limitRequestsOk} tpmOk={limitTPMOk} successOk={limitSuccessOk}
+                    <UserRateLimitSection draft={draft} windowOk={limitWindowOk} rpmOk={limitRequestsOk} tpmOk={limitTPMOk} successOk={limitSuccessOk} maxConcurrentOk={limitMaxConcurrentOk}
                         onChange={(patch) => set(patch)} />
                 ) : user && tab === 'limits' ? (
                     <UserLimitsPanel userID={user.id} />
