@@ -75,7 +75,6 @@ export function ChannelRedactCard() {
                 <EyeOff className="h-5 w-5 shrink-0 text-muted-foreground" />
                 <div className="min-w-0">
                     <p className="text-sm font-semibold text-foreground">{t('channel.title')}</p>
-                    <p className="mt-0.5 text-xs text-muted-foreground">{t('channel.subtitle')}</p>
                 </div>
             </div>
 
@@ -176,19 +175,11 @@ export function ChannelRedactCard() {
                                                         disabled={updateChannel.isPending}
                                                         onChange={(next) => patchChannel({ id: raw.id, redact_flags: next })}
                                                     />
-                                                    <p className="mt-2 text-xs text-muted-foreground">{t('channel.flagsHint')}</p>
                                                     <p className="mt-2 text-xs text-muted-foreground">
                                                         {t('channel.effective', { flags: effectiveLabel })}
                                                     </p>
-                                                    {inherits ? (
-                                                        <p className="mt-1 text-xs text-muted-foreground">
-                                                            {t('channel.inheritedNotice', { flags: effectiveLabel })}
-                                                        </p>
-                                                    ) : (
+                                                    {!inherits && (
                                                         <div className="mt-1 flex flex-wrap items-center gap-2">
-                                                            <p className="text-xs text-muted-foreground">
-                                                                {t('channel.customNotice')}
-                                                            </p>
                                                             <button
                                                                 type="button"
                                                                 data-compact="true"

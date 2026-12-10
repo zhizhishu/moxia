@@ -70,7 +70,6 @@ export function renderBasicSections({ formData, onFormDataChange, t, idPrefix }:
                         onFormDataChange({ ...formData, priority: Number.isFinite(n) ? n : 0 });
                     }}
                 />
-                <p className="text-xs text-muted-foreground">{t('priorityHint')}</p>
             </div>
         </>
     );

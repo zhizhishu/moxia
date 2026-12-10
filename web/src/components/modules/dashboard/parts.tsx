@@ -1,9 +1,10 @@
 'use client';
 
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { CircleHelp } from 'lucide-react';
 import { Area, AreaChart, ResponsiveContainer, YAxis } from 'recharts';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { HOVER_DELAY } from '../../../lib/hover-delays';
 import { cn } from '@/lib/utils';
 
 /**
@@ -11,18 +12,39 @@ import { cn } from '@/lib/utils';
  */
 export function InfoTip({ children, className, label = '?' }: { children: ReactNode; className?: string; label?: string }) {
     const [open, setOpen] = useState(false);
+    const timer = useRef<number | undefined>(undefined);
+    const clear = () => {
+        if (timer.current !== undefined) {
+            window.clearTimeout(timer.current);
+            timer.current = undefined;
+        }
+    };
+    const schedule = (next: boolean) => {
+        clear();
+        timer.current = window.setTimeout(() => {
+            timer.current = undefined;
+            setOpen(next);
+        }, next ? HOVER_DELAY.infoTip.open : HOVER_DELAY.infoTip.close);
+    };
+    useEffect(() => clear, []);
     return (
         <Popover open={open} onOpenChange={setOpen}>
             <PopoverTrigger
                 data-compact="true"
                 aria-label={label}
                 className={cn('inline-flex size-5 shrink-0 items-center justify-center rounded-full align-middle leading-none text-muted-foreground/70 transition-colors hover:text-foreground', className)}
-                onPointerEnter={(e) => { if (e.pointerType === 'mouse') setOpen(true); }}
-                onPointerLeave={(e) => { if (e.pointerType === 'mouse') setOpen(false); }}
+                onPointerEnter={(e) => { if (e.pointerType === 'mouse') schedule(true); }}
+                onPointerLeave={(e) => { if (e.pointerType === 'mouse') schedule(false); }}
             >
                 <CircleHelp className="size-3.5" />
             </PopoverTrigger>
-            <PopoverContent side="top" className="w-72 max-w-[calc(100vw-2rem)] rounded-xl p-3 text-xs leading-relaxed text-muted-foreground" onOpenAutoFocus={(e) => e.preventDefault()}>
+            <PopoverContent
+                side="top"
+                className="w-72 max-w-[calc(100vw-2rem)] rounded-xl p-3 text-xs leading-relaxed text-muted-foreground"
+                onOpenAutoFocus={(e) => e.preventDefault()}
+                onPointerEnter={() => clear()}
+                onPointerLeave={(e) => { if (e.pointerType === 'mouse') schedule(false); }}
+            >
                 {children}
             </PopoverContent>
         </Popover>

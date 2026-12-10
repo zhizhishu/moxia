@@ -54,27 +54,19 @@ function RedactGlobalCard() {
                 </div>
             </div>
 
-            <div className="mt-4 rounded-xl border border-border bg-muted/40 p-3">
-                <p className="text-xs font-semibold text-foreground">{t('global.scopeTitle')}</p>
+            <details className="mt-4 rounded-2xl bg-background px-4 py-3">
+                <summary className="cursor-pointer select-none text-xs font-medium text-muted-foreground">{t('global.scopeTitle')}</summary>
                 <ul className="mt-2 space-y-1 text-xs text-muted-foreground">
                     <li>{t('global.scopeProtected')}</li>
                     <li>{t('global.scopeUnprotected')}</li>
                     <li>{t('global.scopeBypass')}</li>
                 </ul>
-                {/* 为什么这些不接: 这两条不是"尚未实现", 是永久边界。写在这里, 免得
-                    以后有人看到"未保护"就想顺手加上——embedding 加了会让检索错乱,
-                    媒体加了等于装作保护却仍原样发出。 */}
-                <ul className="mt-2 space-y-1 border-t border-border/60 pt-2 text-xs text-muted-foreground/80">
-                    <li>{t('global.scopeWhyMedia')}</li>
-                    <li>{t('global.scopeWhyEmbedding')}</li>
-                </ul>
-            </div>
+            </details>
 
-            <div className="mt-5 space-y-4">
-                <div className="flex items-center justify-between gap-4 rounded-xl border border-border bg-background px-4 py-3">
+            <div className="mt-6 space-y-4">
+                <div className="flex items-center justify-between gap-4 rounded-2xl bg-background px-4 py-4">
                     <div className="min-w-0">
-                        <p className="text-sm font-medium text-foreground">{t('global.master')}</p>
-                        <p className="mt-0.5 text-xs text-muted-foreground">{t('global.masterHint')}</p>
+                        <p className="text-sm font-medium text-foreground" title={t('global.masterHint')}>{t('global.master')}</p>
                     </div>
                     <Switch
                         checked={masterEnabled}
@@ -83,11 +75,10 @@ function RedactGlobalCard() {
                     />
                 </div>
 
-                <div className="rounded-xl border border-border bg-background px-4 py-3">
+                <div className="rounded-2xl bg-background px-4 py-4">
                     <div className="flex items-center justify-between gap-4">
                         <div className="min-w-0">
-                            <p className="text-sm font-medium text-foreground">{t('global.notice')}</p>
-                            <p className="mt-0.5 text-xs text-muted-foreground">{t('global.noticeHint')}</p>
+                            <p className="text-sm font-medium text-foreground" title={t('global.noticeHint')}>{t('global.notice')}</p>
                         </div>
                         <Switch
                             checked={noticeEnabled}
@@ -97,9 +88,8 @@ function RedactGlobalCard() {
                     </div>
                 </div>
 
-                <div className="rounded-xl border border-border bg-background px-4 py-3">
-                    <p className="text-sm font-medium text-foreground">{t('global.defaultFlags')}</p>
-                    <p className="mt-0.5 text-xs text-muted-foreground">{t('global.defaultFlagsHint')}</p>
+                <div className="rounded-2xl bg-background px-4 py-4">
+                    <p className="text-sm font-medium text-foreground" title={t('global.defaultFlagsHint')}>{t('global.defaultFlags')}</p>
                     <div className="mt-3">
                         <DetectorPicker
                             flags={defaultFlags}
@@ -157,7 +147,6 @@ function RedactTestCard() {
                 <FlaskConical className="h-5 w-5 shrink-0 text-muted-foreground" />
                 <div className="min-w-0">
                     <p className="text-sm font-semibold text-foreground">{t('test.title')}</p>
-                    <p className="mt-0.5 text-xs text-muted-foreground">{t('test.subtitle')}</p>
                 </div>
             </div>
 

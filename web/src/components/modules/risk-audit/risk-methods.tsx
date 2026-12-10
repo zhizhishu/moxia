@@ -89,25 +89,30 @@ export function renderRiskMethods(state: RiskAuditState) {
                     defaultOpen={decisionOpen}
                     summary={decisionSummary}
                     actions={(
-                        // 390px 下先让位：容器可缩可换行，按钮文字溢出就截断加省略号，不 shrink-0 硬撑。
-                        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
-                            {/* Track 12：真实的连通性测试（/v1/decisions），未选齐渠道/模型时 disabled，title 说明原因。
-                                共享 btn 带 disabled:pointer-events-none，灰着的按钮自己收不到 hover，title 也挂在外面这层 span。
-                                不写紧凑退出属性：手机上它就是主要操作，要保持全局 44px 底线。 */}
-                            <span className="inline-flex min-w-0 max-w-full" title={connectivity.decision.disabledTitle || undefined}>
-                                <button
-                                    type="button"
-                                    className={cn(btn, 'h-9 min-w-0 max-w-full')}
-                                    disabled={connectivity.decision.disabled}
-                                    onClick={connectivity.decision.run}
-                                    title={connectivity.decision.disabledTitle || undefined}
-                                >
-                                    {connectivity.decision.testing
-                                        ? <Loader2 className="size-4 shrink-0 animate-spin" aria-hidden="true" />
-                                        : <Activity className="size-4 shrink-0" aria-hidden="true" />}
-                                    <span className="min-w-0 truncate">{connectivity.decision.testing ? t('connectivity.testing') : t('connectivity.test')}</span>
-                                </button>
-                            </span>
+                        // 锁定：两张卡的动作行是同一个两列栅格（各一处）：第 1 列测试按钮，第 2 列开关或占位。
+                        // 按钮列走 auto（按钮自身 whitespace-nowrap、不 truncate），第 2 列定宽 2rem（手机 2.75rem）。
+                        <div className="grid shrink-0 grid-cols-[auto_2rem] items-center gap-2 max-sm:grid-cols-[auto_2.75rem]">
+                            <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
+                                {/* Track 12：真实的连通性测试（/v1/decisions），未选齐渠道/模型时 disabled，title 说明原因。
+                                    共享 btn 带 disabled:pointer-events-none，灰着的按钮自己收不到 hover，title 也挂在外面这层 span。
+                                    不写紧凑退出属性：手机上它就是主要操作，要保持全局 44px 底线。 */}
+                                <span className="inline-flex whitespace-nowrap" title={connectivity.decision.disabledTitle || undefined}>
+                                    <button
+                                        type="button"
+                                        className={cn(btn, 'h-9 whitespace-nowrap')}
+                                        disabled={connectivity.decision.disabled}
+                                        onClick={connectivity.decision.run}
+                                        title={connectivity.decision.disabledTitle || undefined}
+                                    >
+                                        {connectivity.decision.testing
+                                            ? <Loader2 className="size-4 shrink-0 animate-spin" aria-hidden="true" />
+                                            : <Activity className="size-4 shrink-0" aria-hidden="true" />}
+                                        <span>{connectivity.decision.testing ? t('connectivity.testing') : t('connectivity.test')}</span>
+                                    </button>
+                                </span>
+                            </div>
+                            {/* 决策方法没有独立启停（只有一条决策配置），第 2 列留同宽占位，保证两张卡按钮与模型摘要对齐。 */}
+                            <span aria-hidden="true" />
                         </div>
                     )}
                 >
@@ -187,22 +192,24 @@ export function renderRiskMethods(state: RiskAuditState) {
                     defaultOpen={openaiOpen}
                     summary={openaiSummary}
                     actions={(
-                        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
-                            {/* 方法关着时按钮灰着，title 说明要先打开这个开关；同样保留手机 44px 底线。 */}
-                            <span className="inline-flex min-w-0 max-w-full" title={connectivity.openai.disabledTitle || undefined}>
-                                <button
-                                    type="button"
-                                    className={cn(btn, 'h-9 min-w-0 max-w-full')}
-                                    disabled={connectivity.openai.disabled}
-                                    onClick={connectivity.openai.run}
-                                    title={connectivity.openai.disabledTitle || undefined}
-                                >
-                                    {connectivity.openai.testing
-                                        ? <Loader2 className="size-4 shrink-0 animate-spin" aria-hidden="true" />
-                                        : <Activity className="size-4 shrink-0" aria-hidden="true" />}
-                                    <span className="min-w-0 truncate">{connectivity.openai.testing ? t('connectivity.testing') : t('connectivity.test')}</span>
-                                </button>
-                            </span>
+                        <div className="grid shrink-0 grid-cols-[auto_2rem] items-center gap-2 max-sm:grid-cols-[auto_2.75rem]">
+                            <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
+                                {/* 方法关着时按钮灰着，title 说明要先打开这个开关；同样保留手机 44px 底线。 */}
+                                <span className="inline-flex whitespace-nowrap" title={connectivity.openai.disabledTitle || undefined}>
+                                    <button
+                                        type="button"
+                                        className={cn(btn, 'h-9 whitespace-nowrap')}
+                                        disabled={connectivity.openai.disabled}
+                                        onClick={connectivity.openai.run}
+                                        title={connectivity.openai.disabledTitle || undefined}
+                                    >
+                                        {connectivity.openai.testing
+                                            ? <Loader2 className="size-4 shrink-0 animate-spin" aria-hidden="true" />
+                                            : <Activity className="size-4 shrink-0" aria-hidden="true" />}
+                                        <span>{connectivity.openai.testing ? t('connectivity.testing') : t('connectivity.test')}</span>
+                                    </button>
+                                </span>
+                            </div>
                             <Switch
                                 checked={draft.openai != null}
                                 onCheckedChange={toggleOpenAI}
@@ -210,7 +217,6 @@ export function renderRiskMethods(state: RiskAuditState) {
                             />
                         </div>
                     )}
-                    footer={<span className="min-w-0 max-w-full break-words">{t('openai.footer')} {t('openai.scopeShared')}</span>}
                 >
                     <CardBody>
                         <p className="min-w-0 max-w-full break-words text-xs leading-5 text-muted-foreground">{t('openai.desc')}</p>

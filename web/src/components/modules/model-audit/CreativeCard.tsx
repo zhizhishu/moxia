@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { Code2, Download, Loader2, Maximize2, Star, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
+import { IntentActions, INTENT_ROW } from '../../ui/intent-actions';
 import { type CreativeItem } from '@/api/endpoints/model-audit';
 import { creativeFailureText, creativeHasPNG, creativeMeta, creativeSrcDoc } from './v6';
 export function CreativeFrame({ item, className }: { item: CreativeItem; className?: string }) {
@@ -43,7 +44,7 @@ export function CreativeCard({
     return (
         // 手机：本卡内的图标按钮统一 44×44 命中区（外观不变），桌面仍是小图标；
         // 规则只挂在本卡容器上，不影响其它路由。
-        <article className="flex min-w-0 flex-col overflow-hidden rounded-3xl border border-border bg-card max-sm:[&_button]:min-h-11 max-sm:[&_button]:min-w-11">
+        <article className={cn('flex min-w-0 flex-col overflow-hidden rounded-3xl border border-border bg-card max-sm:[&_button]:min-h-11 max-sm:[&_button]:min-w-11', INTENT_ROW)}>
             <div className="relative aspect-[4/3] w-full bg-muted/30">
                 {ok ? (
                     <>
@@ -109,16 +110,18 @@ export function CreativeCard({
                             </button>
                         )}
                         {item.status !== 'running' && (
-                            <button
-                                type="button"
-                                onClick={() => setConfirming(true)}
-                                disabled={busy}
-                                title="删掉这张"
-                                aria-label="删掉这张"
-                                className="rounded-lg p-1 hover:bg-destructive/10 hover:text-destructive"
-                            >
-                                <Trash2 className="size-3.5" />
-                            </button>
+                            <IntentActions>
+                                <button
+                                    type="button"
+                                    onClick={() => setConfirming(true)}
+                                    disabled={busy}
+                                    title="删掉这张"
+                                    aria-label="删掉这张"
+                                    className="rounded-lg p-1 hover:bg-destructive/10 hover:text-destructive"
+                                >
+                                    <Trash2 className="size-3.5" />
+                                </button>
+                            </IntentActions>
                         )}
                     </span>
                 </div>

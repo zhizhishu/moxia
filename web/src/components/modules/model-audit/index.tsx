@@ -38,7 +38,6 @@ export function ModelAudit() {
             <PassiveProbeCard onOpenFindings={openFindings} />
         <section className="rounded-3xl border border-border bg-card p-4 sm:p-5">
                 <h3 className="text-sm font-semibold">定时体检</h3>
-                <p className="mt-0.5 mb-3 text-xs leading-5 text-muted-foreground">后台按天抽查，花的是每日检测额度；关着时什么都不发。</p>
                 <BackgroundAuditPanel />
             </section>
         </>
@@ -67,11 +66,7 @@ export function ModelAudit() {
 
     return (
         <PageWrapper className="h-full min-h-0 min-w-0 max-w-full space-y-3 overflow-x-clip overflow-y-auto overscroll-contain rounded-t-3xl pb-[calc(var(--mobile-nav-height)+1rem)] md:space-y-4 md:pb-4">
-            {/* 顶栏已有「检测」标题，这里只留副标题 + 三栏切换。 */}
-            <div className="flex min-w-0 flex-col gap-2 px-1 md:flex-row md:items-center md:justify-between">
-                <p className="min-w-0 text-sm text-muted-foreground md:flex-1">
-                    看看渠道给你的模型，是不是它说的那个。
-                </p>
+            <div className="flex min-w-0 flex-col gap-2 px-1 md:flex-row md:items-center md:justify-end">
                 <div className="grid w-full min-w-0 grid-cols-3 gap-1 rounded-2xl border border-border bg-card p-1 md:flex md:w-auto md:shrink-0">
                     {tabButton('test', '检测')}
                     {tabButton('tasks', '任务', activeJobCount > 0 ? `${activeJobCount} 个在跑` : undefined)}

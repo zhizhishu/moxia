@@ -6,6 +6,7 @@ import { ChevronDown, ChevronRight, Hash, Loader2, Square, Trash2, XCircle,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
+import { IntentActions, INTENT_ROW } from '../../ui/intent-actions';
 import { useAuditJobDetail, type AuditJob, type AuditResult } from '@/api/endpoints/model-audit';
 import { hlwyComparabilityLabel, hlwyExecutionLabel, hlwyInFlightNote, hlwyJobBucket, hlwyJobHeadline, hlwyJobLedger, hlwyProgressPercent, hlwySkippedText, isHlwyJob, readHlwyComparison, readStoredReport,
 } from './hlwy';
@@ -75,7 +76,7 @@ export function JobRow({
     const bucket = hlwy ? hlwyJobBucket(job) : null;
 
     return (
-        <div className="rounded-2xl border border-border/70 bg-muted/20">
+        <div className={cn('rounded-2xl border border-border/70 bg-muted/20', INTENT_ROW)}>
             <div className="flex min-w-0 items-center">
             {onCheck && (
                 // 复选框自己只有 16px，外面这层 label 才是手机上的 44px 命中区。
@@ -154,16 +155,18 @@ export function JobRow({
                 )}
             </button>
             {onAskDelete && !active && (
-                <button
-                    type="button"
-                    onClick={onAskDelete}
-                    disabled={deleting}
-                    aria-label={`删除 ${job.channel_name} #${job.id}`}
-                    title="删除这条记录"
-                    className="mr-2 shrink-0 rounded-lg p-1.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive disabled:opacity-40"
-                >
-                    <Trash2 className="size-3.5" />
-                </button>
+                <IntentActions>
+                    <button
+                        type="button"
+                        onClick={onAskDelete}
+                        disabled={deleting}
+                        aria-label={`删除 ${job.channel_name} #${job.id}`}
+                        title="删除这条记录"
+                        className="mr-2 shrink-0 rounded-lg p-1.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive disabled:opacity-40"
+                    >
+                        <Trash2 className="size-3.5" />
+                    </button>
+                </IntentActions>
             )}
             </div>
 

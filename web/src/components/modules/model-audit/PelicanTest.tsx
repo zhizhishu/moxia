@@ -250,7 +250,7 @@ export function PelicanTest({ channels }: { channels: Channel[] }) {
                                 </button>
                             ))}
                         </fieldset>
-                        <p className="text-xs text-muted-foreground">同一轮使用同一档位。模型不支持所选档位时，卡片会标出转换结果。</p>
+                        <p className="text-xs text-muted-foreground">同一轮使用同一档位。</p>
                         {kind === 'custom' ? (
                             <div>
                                 <textarea

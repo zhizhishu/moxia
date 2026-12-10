@@ -35,7 +35,7 @@ export type DrawerTab = 'profile' | 'keys' | 'period' | 'usage' | 'access' | 'cl
 const TAB_ORDER = ['profile', 'keys', 'period', 'usage', 'limits', 'access', 'client'] as const;
 
 /** 分区：桌面是浅色卡片；手机不套第二层卡片（弹窗本身已是圆角大卡），改为「标题 + 父级分隔线」分区。 */
-const panel = 'md:rounded-2xl md:border md:border-border/70 md:bg-muted/20 md:px-4 md:py-3';
+const panel = 'md:rounded-2xl md:bg-background md:px-4 md:py-3';
 /** 分区标题右侧的动作位：手机 44x44 独立命中区（真实触发器一起放大）；桌面 32x32。 */
 const actionSlot = 'inline-flex size-11 shrink-0 items-center justify-center [&>button]:size-11 [&>button]:rounded-xl md:size-8 md:[&>button]:size-8';
 /** 手机竖向堆叠：6×4px=24px 间距 + 分隔线，替代层层内嵌卡片。 */

@@ -6,6 +6,7 @@ import { channelCapabilityOnCount } from '@/lib/channel-capabilities';
 import { useNavStore } from '../navbar/nav-store';
 import { X } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
+import { IntentActions, INTENT_ROW } from '../../ui/intent-actions';
 import { ModelAuditChipDot, ModelAuditChipExpand, ModelAuditChipToolbar, filterAuditChips, useModelAuditChips } from './audit/ModelChipDots';
 import { useModelChipCollapse, type ModelToolbarProps, type EnabledModelsProps } from './form/ModelAudit';
 import { AdvancedSettingsShell, MobileSection } from './form/SectionPrimitives';
@@ -211,7 +212,7 @@ function EnabledModelsWithAudit(props: EnabledModelsProps) {
         <>
             <div ref={wrapRef} className="flex min-w-0 flex-wrap gap-1.5">
                 {shown.map((item) => (
-                    <Badge key={item.model} variant="secondary" className="max-w-full bg-muted hover:bg-muted/80">
+                    <Badge key={item.model} variant="secondary" className={`max-w-full bg-muted hover:bg-muted/80 ${INTENT_ROW}`}>
                         {channelId ? (
                             <ModelAuditChipDot channelId={channelId} model={item.model}>
                                 <span className="min-w-0 truncate" title={item.model}>{item.model}</span>
@@ -219,14 +220,16 @@ function EnabledModelsWithAudit(props: EnabledModelsProps) {
                         ) : (
                             <span className="min-w-0 truncate" title={item.model}>{item.model}</span>
                         )}
-                        <button
-                            type="button"
-                            data-compact="true"
-                            onClick={() => onRemove(item.model)}
-                            className="ml-1 min-h-0 min-w-0 shrink-0 rounded-sm opacity-70 hover:opacity-100 focus:outline-none focus:ring-1 focus:ring-ring"
-                        >
-                            <X className="h-3 w-3" />
-                        </button>
+                        <IntentActions>
+                            <button
+                                type="button"
+                                data-compact="true"
+                                onClick={() => onRemove(item.model)}
+                                className="ml-1 min-h-0 min-w-0 shrink-0 rounded-sm opacity-70 hover:opacity-100 focus:outline-none focus:ring-1 focus:ring-ring"
+                            >
+                                <X className="h-3 w-3" />
+                            </button>
+                        </IntentActions>
                     </Badge>
                 ))}
             </div>

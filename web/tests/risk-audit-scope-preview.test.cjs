@@ -344,17 +344,28 @@ test('390px: the whole scope pill is a 44px-only button (no compact opt-out), lo
     assert.doesNotMatch(scopeCard, /(?:^|["\s])(?:px-3|py-3|mt-3)(?=[\s"])/m, '主布局间距走 8/16/24/32');
 });
 
-test('engine cards: both bodies start with the same description paragraph on the same track', () => {
+test('engine cards: both action rows share the two-column grid, connectivity labels never squeeze', () => {
     const methods = readModule('risk-methods.tsx');
+    // 两张卡的动作行是同一个两列栅格（各一处）：第 1 列测试按钮、第 2 列开关或占位，
+    // 这样按钮与下一行的模型摘要（#5 · gpt-4.1-mini）在同一条竖线上。
+    const ACTION_GRID = '<div className="grid shrink-0 grid-cols-[auto_2rem] items-center gap-2 max-sm:grid-cols-[auto_2.75rem]">';
+    assert.equal(methods.split(ACTION_GRID).length - 1, 2, '两张卡各用同一个两列栅格动作行');
+    // 决策方法没有独立启停：第 2 列放等宽占位，不造不存在的开关。
+    assert.equal((methods.match(/<span aria-hidden="true" \/>/g) || []).length, 1, '决策卡第 2 列是纯占位 span');
+    // 两个测试按钮都不挤压：保持整词、不 truncate、不靠 min-w-0 让位。
+    const buttonCls = [...methods.matchAll(/className=\{cn\(btn, '([^']*)'\)\}/g)];
+    assert.equal(buttonCls.length, 2, '两张卡各一个测试连通按钮');
+    for (const [, cls] of buttonCls) {
+        assert.match(cls, /\bwhitespace-nowrap\b/, '按钮标签不折行/不截断');
+        assert.doesNotMatch(cls, /\btruncate\b|\bmin-w-0\b/, '按钮不被 truncate 或 min-w-0 挤压');
+    }
+    // 两段描述仍在（track6 固定了 openai.desc 的渲染），同一套排版、都在 CardBody 内。
     const descLines = methods.split('\n').filter((line) => /\{t\('(?:decision|openai)\.desc'\)\}/.test(line));
-    assert.equal(descLines.length, 2, '两张卡各有一段描述（不靠 Card 头部 truncate）');
+    assert.equal(descLines.length, 2, '两张卡各有一段描述（对称保留）');
     for (const line of descLines) {
         assert.match(line, /break-words text-xs leading-5 text-muted-foreground/, '两段描述同一套排版');
         assert.doesNotMatch(line, /px-4|sm:px-5/, '描述在 CardBody 内，不再单独塞横向内边距');
     }
-    // 两张卡动作行仍是同一个容器类（各一处）。
-    const rows = methods.match(/className="flex min-w-0 max-w-full flex-wrap items-center gap-2"/g) || [];
-    assert.equal(rows.length, 2);
 });
 
 test('records card keeps the 7-column desktop table inside its own scroller and mobile cards below md', () => {

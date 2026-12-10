@@ -14,6 +14,7 @@ import { ConfirmDialog } from '@/components/modules/user/components/confirm-dial
 import { btnPrimary, iconBtn } from '@/components/modules/user/components/ui-bits';
 import { nowUnix } from '@/components/modules/user/lib/format';
 import { cn } from '@/lib/utils';
+import { IntentActions, INTENT_ROW } from '../../../ui/intent-actions';
 import { guestModels, guestSearch, guestStatus } from '../lib/guest-key';
 import { LastUsedCell, MaskedKey, SpendCell } from '../components/bits';
 import { GuestExpiry, GuestModels, GuestStatusPill } from './bits';
@@ -120,7 +121,7 @@ export function GuestKeys() {
                                         const status = guestStatus(k, spentOf(k.id), nowSec);
                                         const dim = status === 'off' || status === 'revoked' ? 'opacity-60' : '';
                                         return (
-                                            <tr key={k.id} data-guest-row={k.id} className="border-b border-border/70 transition-colors last:border-b-0 hover:bg-muted/30">
+                                            <tr key={k.id} data-guest-row={k.id} className={cn(INTENT_ROW, 'border-b border-border/70 transition-colors last:border-b-0 hover:bg-muted/30')}>
                                                 <td className={cn(td, dim, 'max-w-[15rem] pl-4')}>
                                                     <button type="button" onClick={() => handlers.onDetail(k)} className="block max-w-full truncate text-left font-medium hover:underline"><SafeText value={k.name} /></button>
                                                     <div className="mt-0.5 flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
@@ -134,10 +135,10 @@ export function GuestKeys() {
                                                 <td className={cn(td, dim)}><SpendCell spent={spentOf(k.id)} cap={k.max_cost} unpriced={unpricedOf(k.id)} /></td>
                                                 <td className={cn(td, dim)}><LastUsedCell apiKey={k} nowSec={nowSec} hasUsage={hasUsageOf(k.id)} /></td>
                                                 <td className={cn(td, 'w-px pl-0 pr-3')}>
-                                                    <div className="flex items-center justify-end gap-0.5">
+                                                    <IntentActions className="justify-end">
                                                         {status !== 'revoked' && <button type="button" className={iconBtn} aria-label={t('menu.edit')} title={t('menu.edit')} onClick={() => handlers.onEdit(k)}><Pencil className="size-4" /></button>}
                                                         <GuestRowActions apiKey={k} handlers={handlers} />
-                                                    </div>
+                                                    </IntentActions>
                                                 </td>
                                             </tr>
                                         );
@@ -152,7 +153,7 @@ export function GuestKeys() {
                             const status = guestStatus(k, spentOf(k.id), nowSec);
                             const cap = 'mb-1 text-[11px] text-muted-foreground';
                             return (
-                                <div key={k.id} data-guest-card={k.id} className={cn('rounded-3xl border border-border bg-card p-4', (status === 'off' || status === 'revoked') && 'opacity-70')}>
+                                <div key={k.id} data-guest-card={k.id} className={cn(INTENT_ROW, 'rounded-3xl border border-border bg-card p-4', (status === 'off' || status === 'revoked') && 'opacity-70')}>
                                     <div className="flex items-start gap-2">
                                         <button type="button" onClick={() => handlers.onDetail(k)} className="min-w-0 flex-1 text-left">
                                             <div className="flex min-w-0 items-center gap-2">
@@ -161,8 +162,10 @@ export function GuestKeys() {
                                             </div>
                                             {k.note && <SafeText value={k.note} className="mt-0.5 block truncate text-xs text-muted-foreground" />}
                                         </button>
-                                        {status !== 'revoked' && <button type="button" className={iconBtn} aria-label={t('menu.edit')} onClick={() => handlers.onEdit(k)}><Pencil className="size-4" /></button>}
-                                        <GuestRowActions apiKey={k} handlers={handlers} />
+                                        <IntentActions>
+                                            {status !== 'revoked' && <button type="button" className={iconBtn} aria-label={t('menu.edit')} onClick={() => handlers.onEdit(k)}><Pencil className="size-4" /></button>}
+                                            <GuestRowActions apiKey={k} handlers={handlers} />
+                                        </IntentActions>
                                     </div>
                                     <div className="mt-1 text-xs text-muted-foreground">{status === 'revoked' ? t('revokedKey') : <MaskedKey value={k.api_key} />}</div>
                                     <div className="mt-3 grid grid-cols-4 gap-x-4 gap-y-3">

@@ -29,6 +29,7 @@
   max-width: 100%;
   box-sizing: border-box;
   color: var(--rt-fg);
+  font-variant-numeric: tabular-nums;
 }
 
 html.dark .moxia-rt,

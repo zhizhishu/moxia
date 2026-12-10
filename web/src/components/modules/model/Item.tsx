@@ -14,6 +14,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/animate-ui
 import { SafeText } from '@/components/common/SafeText';
 import { Dialog, DialogTrigger } from '@/components/ui/dialog';
 import { ModelDeleteOverlay, ModelEditOverlay } from './ItemOverlays';
+import { INTENT_ROW, IntentActions } from '../../ui/intent-actions';
 import { cn } from '@/lib/utils';
 import { buildModelUpdatePayload, toPriceEditValues } from './price-edit';
 import { displaySource, isZeroPrice, libraryPlaceholder } from './price-sync';
@@ -138,6 +139,7 @@ export const ModelItem = memo(function ModelItem({ model, layout = 'grid', plan 
                 'group relative w-full min-w-0 rounded-3xl border border-border bg-card transition-all duration-300 flex items-center',
                 // 手机收紧内边距/间距，把省下的宽度全给模型名和两行价格；sm+ 回到 p-4 gap-3。
                 'p-3 gap-2 sm:p-4 sm:gap-3',
+                INTENT_ROW,
                 (isEditOpen || confirmDelete) && 'z-50'
             )}
         >
@@ -186,7 +188,6 @@ export const ModelItem = memo(function ModelItem({ model, layout = 'grid', plan 
                 {source === 'none' ? (
                     <div className="min-w-0">
                         <span className="inline-flex max-w-full items-center rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground ring-1 ring-border">{t('card.noPrice')}</span>
-                        {!isListLayout && <p className="truncate text-xs text-muted-foreground mt-1">{t('card.noPriceSub')}</p>}
                     </div>
                 ) : perCallOnly ? (
                     <p className="flex flex-wrap items-center gap-1.5 text-sm text-muted-foreground">
@@ -244,7 +245,7 @@ export const ModelItem = memo(function ModelItem({ model, layout = 'grid', plan 
                 )}
             </div>
 
-            <div
+            <IntentActions
                 className={cn(
                     isListLayout
                         // 手机端编辑/删除竖排（每个按钮仍是 36x36 命中区），sm+ 恢复横排原样。
@@ -277,7 +278,7 @@ export const ModelItem = memo(function ModelItem({ model, layout = 'grid', plan 
                 >
                     <Trash2 className="size-4" />
                 </motion.button>
-            </div>
+            </IntentActions>
 
             <AnimatePresence>
                 {confirmDelete && (

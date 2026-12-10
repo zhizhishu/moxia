@@ -180,26 +180,24 @@ export function MCP() {
     const copyLabel = (kind: 'url' | 'config') => copied === kind ? t('copied') : copied === 'error' ? t('copyFailed') : t(kind === 'url' ? 'copyUrl' : 'copyConfig');
 
     return <div className="h-full overflow-x-hidden overflow-y-auto overscroll-contain pb-[calc(var(--mobile-nav-height)+1rem)] md:pb-4"><PageWrapper className="space-y-5">
-        <p className="px-1 text-sm text-muted-foreground">{t('subtitle')}</p>
         <section className={card}>
             <div className="flex flex-wrap items-center justify-between gap-4">
-                <div className="flex items-center gap-3"><div className="rounded-xl bg-muted p-2"><Plug className="size-5" /></div><div><h2 className="text-lg font-bold">{t('endpoint')}</h2><p className="text-xs text-muted-foreground">{t('billingNote')}</p></div></div>
+                <div className="flex items-center gap-3"><div className="rounded-xl bg-muted p-2"><Plug className="size-5" /></div><div><h2 className="text-lg font-bold">{t('endpoint')}</h2></div></div>
                 {!isAPIKeyAuth && user && <KeyPicker userId={user.id} value={picked} onChange={setPicked} />}
             </div>
             {isAdmin && <AdminSwitch />}
-            <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-border bg-muted/25 px-4 py-2">
-                <code className="w-full min-w-0 break-all text-sm font-medium sm:w-auto sm:flex-1">{url}</code>
+            <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-background p-4 font-mono text-xs">
+                <code title={url ? `${url}/sse` : undefined} className="w-full min-w-0 break-all text-sm font-medium sm:w-auto sm:flex-1">{url}</code>
                 <div className="flex w-full min-w-0 gap-2 sm:w-auto sm:shrink-0">
                     <Button size="sm" variant="secondary" className="min-w-0 flex-1 sm:flex-none" disabled={!url} onClick={() => copy('url')}>{copied === 'url' ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}{copyLabel('url')}</Button>
                     <Button size="sm" className="min-w-0 flex-1 sm:flex-none" disabled={!url} onClick={() => copy('config')}>{copied === 'config' ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}{copyLabel('config')}</Button>
                 </div>
             </div>
-            <pre className="min-w-0 max-w-full overflow-x-auto overscroll-x-contain rounded-2xl border border-border bg-muted/25 px-4 py-4 text-xs leading-relaxed"><code className="block w-max min-w-full pr-2">{config(apiKey === PLACEHOLDER_KEY ? PLACEHOLDER_KEY : maskKey(apiKey))}</code></pre>
-            <p className="text-xs text-muted-foreground">{t(apiKey === PLACEHOLDER_KEY ? 'keyMissingHint' : 'keyFilledHint')} {t('sseHint')} <code className="break-all">{url ? `${url}/sse` : ''}</code></p>
+            <pre className="min-w-0 max-w-full overflow-x-auto overscroll-x-contain rounded-2xl bg-background p-4 font-mono text-xs leading-relaxed"><code className="block w-max min-w-full pr-2">{config(apiKey === PLACEHOLDER_KEY ? PLACEHOLDER_KEY : maskKey(apiKey))}</code></pre>
         </section>
         <section className={card}>
             <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-3"><div className="rounded-xl bg-muted p-2"><ChartColumn className="size-5" /></div><div><h2 className="text-lg font-bold">{t(isAdmin ? 'usage' : 'ownUsage')}</h2><p className="text-xs text-muted-foreground">{t('usageDelay')}</p></div></div>
+                <div className="flex items-center gap-3"><div className="rounded-xl bg-muted p-2"><ChartColumn className="size-5" /></div><div><h2 className="text-lg font-bold">{t(isAdmin ? 'usage' : 'ownUsage')}</h2></div></div>
                 {!statsUnavailable && <div className="flex shrink-0 gap-1 rounded-xl bg-muted p-1" role="tablist">{MCP_RANGES.map((range) => <button key={range} type="button" role="tab" aria-selected={days === range} onClick={() => setDays(range)} className={`min-h-11 whitespace-nowrap rounded-lg px-3 text-xs font-medium md:min-h-8 ${days === range ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground'}`}>{rangeLabel[range]}</button>)}</div>}
             </div>
             {statsUnavailable ? <p className="text-sm text-muted-foreground">{t('statsUnavailableApiKey')}</p> : stats.isLoading ? <p className="text-sm text-muted-foreground">{t('loading')}</p> : stats.isError ? <p role="alert" className="text-sm text-destructive">{t('usageError')}</p> : stats.data &&

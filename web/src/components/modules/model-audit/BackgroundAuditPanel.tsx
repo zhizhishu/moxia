@@ -92,10 +92,6 @@ export function BackgroundAuditPanel() {
             <div className="px-4 pt-3 pb-4">
                 <p className="text-[11px] font-medium tracking-[0.16em] text-muted-foreground">后台检测</p>
 
-                <p className="mt-1 text-xs leading-5 text-muted-foreground">
-                    被动检测（不花钱）的开关在「日常监测」卡里。
-                </p>
-
                 {/* 少量 token 抽检：真的花钱 */}
                 <div className="mt-3 flex items-start justify-between gap-3 border-t border-border/60 pt-3">
                     <div className="min-w-0">
@@ -104,10 +100,6 @@ export function BackgroundAuditPanel() {
                             <span className="rounded-full bg-amber-500/15 px-1.5 py-px text-[10px] font-medium text-amber-800 dark:text-amber-300">
                                 花钱
                             </span>
-                        </p>
-                        <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
-                            每个渠道每天抽检 {rounds} 轮，具体检查项由后台抽检计划决定（以后端口径为准）。
-                            全站每天最多 {limit} 次请求。
                         </p>
                     </div>
                     <Switch

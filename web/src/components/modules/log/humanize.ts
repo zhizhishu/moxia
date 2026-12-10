@@ -462,7 +462,7 @@ export function getLogVerdict(
     // 6. 兜底
     return {
         kind: 'unknown',
-        text: '❌ 失败：发生了错误。展开下面的「技术详情」把内容发给技术同学排查。',
+        text: '❌ 失败：出错了，展开「技术详情」发给技术同学排查。',
     };
 }
 export * from './echo-comparison';

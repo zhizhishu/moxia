@@ -261,8 +261,8 @@ export function FingerprintCard({
                                 <div
                                     key={sample.index}
                                     className={cn(
-                                        'min-w-0 rounded-xl border bg-card px-2 py-2',
-                                        !sample.accepted ? 'border-amber-500/40' : sample.anomalous ? 'border-amber-500/30' : 'border-border',
+                                        'min-w-0 rounded-xl px-2 py-2',
+                                        !sample.accepted ? 'bg-amber-500/10' : sample.anomalous ? 'bg-amber-500/5' : 'bg-background',
                                     )}
                                 >
                                     <div className="flex items-center justify-between gap-1">

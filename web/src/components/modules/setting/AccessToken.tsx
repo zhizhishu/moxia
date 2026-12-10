@@ -22,6 +22,7 @@ import {
 } from '@/api/endpoints/setting';
 import { getApiErrorMessage } from '@/api/error-message';
 import { toast } from '@/components/common/Toast';
+import { IntentActions, INTENT_ROW } from '../../ui/intent-actions';
 
 const MIN_LEN = 24;
 
@@ -244,7 +245,7 @@ export function SettingAccessToken() {
     const editing = draft !== null;
 
     return (
-        <div className="min-w-0 space-y-4 rounded-3xl border border-border bg-card p-4 sm:p-6">
+        <div className={`${INTENT_ROW} min-w-0 space-y-4 rounded-3xl border border-border bg-card p-4 sm:p-6`}>
             <div className="min-w-0 space-y-1">
                 <h2 className="flex min-w-0 items-center gap-2 text-lg font-bold text-card-foreground">
                     <KeyRound className="h-5 w-5 shrink-0" />
@@ -300,22 +301,24 @@ export function SettingAccessToken() {
                             {shortDraft && <span className="text-[10px] text-muted-foreground">≥{MIN_LEN} 位</span>}
                         </Button>
                     )}
-                    <Button type="button" onClick={handleCopy} disabled={saving} className="h-9 rounded-xl">
+                    <Button type="button" variant="outline" onClick={handleCopy} disabled={saving} className="h-9 rounded-xl">
                         <Copy className="size-3.5" />
                         复制
                     </Button>
                 </div>
                 {stored && (
-                    <Button
-                        type="button"
-                        variant="ghost"
-                        onClick={() => setConfirming('clear')}
-                        disabled={saving}
-                        className="h-9 rounded-xl text-muted-foreground hover:text-destructive"
-                    >
-                        <Trash2 className="size-3.5" />
-                        清除
-                    </Button>
+                    <IntentActions>
+                        <Button
+                            type="button"
+                            variant="ghost"
+                            onClick={() => setConfirming('clear')}
+                            disabled={saving}
+                            className="h-9 rounded-xl text-muted-foreground hover:text-destructive"
+                        >
+                            <Trash2 className="size-3.5" />
+                            清除
+                        </Button>
+                    </IntentActions>
                 )}
             </div>
 

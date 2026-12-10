@@ -28,6 +28,7 @@ export function useSchedulingSections({ formData, onFormDataChange, channelId, t
                     </label>
                     <Input
                         className='rounded-xl'
+                        placeholder={t('gateZeroUnlimited')}
                         id={`${idPrefix}-max-concurrent`}
                         type="number"
                         inputMode="numeric"
@@ -42,14 +43,15 @@ export function useSchedulingSections({ formData, onFormDataChange, channelId, t
                                 : { ...formData, max_concurrent: max, queue_size: 0 });
                         }}
                     />
-                    <p className="text-xs text-muted-foreground">{t('gateZeroUnlimited')}</p>
                 </div>
                 <div className="space-y-2">
-                    <label htmlFor={`${idPrefix}-rpm-limit`} className="text-sm font-medium text-card-foreground">
-                        {t('gateRpm')}
+                    <label htmlFor={`${idPrefix}-rpm-limit`} className="flex items-center gap-1 text-sm font-medium text-card-foreground">
+                        RPM
+                        <HelpTip text={t('gateRpm')} label="RPM" />
                     </label>
                     <Input
                         className='rounded-xl'
+                        placeholder={t('gateZeroUnlimited')}
                         id={`${idPrefix}-rpm-limit`}
                         type="number"
                         inputMode="numeric"
@@ -61,7 +63,6 @@ export function useSchedulingSections({ formData, onFormDataChange, channelId, t
                             onFormDataChange({ ...formData, rpm_limit: Number.isFinite(n) && n > 0 ? n : 0 });
                         }}
                     />
-                    <p className="text-xs text-muted-foreground">{t('gateZeroUnlimited')}</p>
                     {channelId != null && channelId > 0 && (
                         <p className="text-xs text-muted-foreground" title={t('gateCurrentRpmTip')}>
                             {gateRpmLimit > 0
@@ -71,11 +72,13 @@ export function useSchedulingSections({ formData, onFormDataChange, channelId, t
                     )}
                 </div>
                 <div className="space-y-2">
-                    <label htmlFor={`${idPrefix}-tpm-limit`} className="text-sm font-medium text-card-foreground">
-                        {t('gateTpm')}
+                    <label htmlFor={`${idPrefix}-tpm-limit`} className="flex items-center gap-1 text-sm font-medium text-card-foreground">
+                        TPM
+                        <HelpTip text={t('gateTpm')} label="TPM" />
                     </label>
                     <Input
                         className='rounded-xl'
+                        placeholder={t('gateZeroUnlimited')}
                         id={`${idPrefix}-tpm-limit`}
                         type="number"
                         inputMode="numeric"
@@ -87,7 +90,6 @@ export function useSchedulingSections({ formData, onFormDataChange, channelId, t
                             onFormDataChange({ ...formData, tpm_limit: Number.isFinite(n) && n > 0 ? n : 0 });
                         }}
                     />
-                    <p className="text-xs text-muted-foreground">{t('gateZeroUnlimited')}</p>
                 </div>
             </div>
             <div className="space-y-2">
@@ -177,13 +179,12 @@ export function useSchedulingSections({ formData, onFormDataChange, channelId, t
     const raceField = (
         <>
             <div className="space-y-2 md:col-span-8 lg:col-span-12">
-                <div className="flex items-center justify-between gap-3 rounded-xl border border-border/60 px-3 py-2">
+                <div className="flex items-center justify-between gap-3 rounded-2xl bg-background px-3 py-2">
                     <div className="min-w-0">
                         <label htmlFor={`${idPrefix}-race-mode`} className="text-sm font-medium text-card-foreground">
                             {t('raceMode')}
                         </label>
                         <HelpTip text={t('raceModeTip')} label={t('raceMode')} />
-                        <p className="mt-0.5 text-xs text-muted-foreground">{t('raceModeHint')}</p>
                     </div>
                     <Switch
                         id={`${idPrefix}-race-mode`}

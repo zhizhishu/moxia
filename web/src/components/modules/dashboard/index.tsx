@@ -52,7 +52,7 @@ function StatCard({ icon: Icon, title, tip, value, suffix, sub, spark, className
     tip: string;
     value: string;
     suffix?: string;
-    sub: ReactNode;
+    sub?: ReactNode;
     spark?: (number | null)[];
     className?: string;
 }) {
@@ -68,7 +68,7 @@ function StatCard({ icon: Icon, title, tip, value, suffix, sub, spark, className
                 <span className="min-w-0 [overflow-wrap:anywhere]">{value}</span>
                 {suffix ? <span className="text-sm font-normal text-muted-foreground">{suffix}</span> : null}
             </div>
-            <div className="mt-0.5 truncate text-[11px] text-muted-foreground md:text-xs lg:text-[11px]">{sub}</div>
+            {sub ? <div className="mt-0.5 truncate text-[11px] text-muted-foreground md:text-xs lg:text-[11px]">{sub}</div> : null}
             {spark ? <Sparkline values={spark} className="mt-2 hidden md:block" /> : <div className="mt-2 hidden h-8 md:block" />}
         </div>
     );
@@ -143,12 +143,9 @@ export function Dashboard() {
     const trendCurrentLabel = isToday ? t('rangeLabel.today') : oneDay ? t('rangeLabel.oneDay') : t('trend.currentDays', { days });
     const trendPreviousLabel = isToday ? t('rangeLabel.yesterday') : oneDay ? t('trend.previousDay') : t('trend.previousDays', { days });
 
-    // 活跃用户：日志里这段时间发过请求的人；总人数和期间新注册来自用户列表。
+    // 活跃用户：日志里这段时间发过请求的人；总人数来自用户列表。
     const allUsers = usersQuery.data ?? [];
     const activeUsers = userRank.data?.active_users;
-    const newUsers = userRank.data
-        ? allUsers.filter((u) => (u.created_at ?? 0) >= userRank.data!.start && (u.created_at ?? 0) < userRank.data!.end).length
-        : 0;
 
     const oldest = userRank.data?.oldest_log_time ?? 0;
     const cleaned = logsCleanedBefore(userRank.data?.start, oldest);
@@ -205,10 +202,7 @@ export function Dashboard() {
             <div className="flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-1 px-1 text-xs text-muted-foreground md:text-sm">
                 <span className="flex shrink-0 items-center gap-2">
                     {cleaned ? (
-                        <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-500/10 px-2 py-0.5 text-amber-700 dark:text-amber-400">
-                            {t('cleaned', { date: oldestLabel })}
-                            <InfoTip className="text-amber-700/70 dark:text-amber-400/70">{t('cleanedTip')}</InfoTip>
-                        </span>
+                        <InfoTip className="text-amber-700/70 dark:text-amber-400/70">{t('cleaned', { date: oldestLabel })} {t('cleanedTip')}</InfoTip>
                     ) : userRank.data && !oldest ? (
                         <span>{t('noLogs')}</span>
                     ) : null}
@@ -257,7 +251,6 @@ export function Dashboard() {
                     title={t('card.tokens')}
                     tip={t('card.tokensTip')}
                     value={formatCountText(current.tokens)}
-                    sub={t('card.tokensSub', { value: formatCountText(current.output) })}
                     spark={spark.tokens}
                     className="order-3 md:order-none"
                 />
@@ -276,7 +269,6 @@ export function Dashboard() {
                     tip={t('card.activeTip')}
                     value={activeUsers === undefined ? '—' : formatCountText(activeUsers)}
                     suffix={allUsers.length ? `/ ${allUsers.length}` : undefined}
-                    sub={t('card.activeSub', { count: newUsers })}
                     className="order-5 md:order-none"
                 />
                 <StatCard
@@ -284,7 +276,6 @@ export function Dashboard() {
                     title={t('card.avg')}
                     tip={t('card.avgTip')}
                     value={formatDurationText(current.avgMs)}
-                    sub={t('card.avgSub')}
                     spark={spark.avg}
                     className="order-6 md:order-none"
                 />

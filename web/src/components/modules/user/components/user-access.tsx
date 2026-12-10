@@ -272,7 +272,7 @@ export function UserAccessTab({ user }: { user: User }) {
             </div>
 
             <Section title={t('ips')} tip={ruleTip} extra={t('count', { n: data.ips.length })}>
-                <ul className="divide-y divide-border/70 overflow-hidden rounded-2xl border border-border/70">
+                <ul className="space-y-2">
                     {data.ips.map((g) => (
                         <GroupRow key={g.value} main={g.value} mono group={g} nowSec={nowSec}
                             isNew={flagged.has(`new_ip:${g.value}`)}
@@ -282,7 +282,7 @@ export function UserAccessTab({ user }: { user: User }) {
             </Section>
 
             <Section title={t('clients')} extra={t('count', { n: data.clients.length })}>
-                <ul className="divide-y divide-border/70 overflow-hidden rounded-2xl border border-border/70">
+                <ul className="space-y-2">
                     {data.clients.map((g) => (
                         <GroupRow key={g.value} main={client(g.value)} group={g} nowSec={nowSec}
                             isNew={flagged.has(`new_client:${g.value}`)}

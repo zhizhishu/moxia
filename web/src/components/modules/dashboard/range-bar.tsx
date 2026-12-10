@@ -159,7 +159,7 @@ export function RangeBar({
     ];
 
     return (
-        <div className="flex min-w-0 flex-col gap-2 rounded-3xl border border-border bg-card p-2 text-card-foreground shadow-sm md:flex-row md:items-center md:p-3">
+        <div className="flex min-w-0 flex-col gap-2 rounded-2xl bg-background p-2 text-card-foreground md:flex-row md:items-center md:p-3">
             <div className="flex min-w-0 flex-1 items-center gap-2">
                 <Segmented
                     size="sm"

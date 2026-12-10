@@ -2339,6 +2339,7 @@
       "clear": "Clear"
     },
     "menu": {
+      "statusGroup": "Status & role",
       "more": "More",
       "disable": "Disable",
       "enable": "Enable",
@@ -2790,6 +2791,7 @@
       "at": "Until {at} (your local time)"
     },
     "menu": {
+      "viewGroup": "View",
       "more": "More",
       "guide": "Setup guide",
       "copy": "Copy full key",

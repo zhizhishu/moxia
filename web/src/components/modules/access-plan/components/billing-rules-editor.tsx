@@ -140,7 +140,7 @@ export function BillingRulesEditor({
     };
 
     return (
-        <div className="rounded-3xl border border-border bg-card p-4">
+        <div className="min-w-0 rounded-2xl bg-background p-4">
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
                 <h3 className="flex items-center gap-2 text-base font-semibold">
                     <BadgeDollarSign className="size-5" />
@@ -188,7 +188,7 @@ export function BillingRulesEditor({
                 />
             </label>
 
-            <div className="mb-4 grid gap-2 rounded-2xl border border-border/70 bg-muted/20 p-3">
+            <div className="mb-4 grid gap-2 rounded-2xl bg-background p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="text-sm font-medium text-card-foreground">{t('billing.jsonTitle')}</div>
                     <div className="flex flex-wrap gap-2">
@@ -221,7 +221,7 @@ export function BillingRulesEditor({
                 ) : rules.map((rule, index) => (
                     <div
                         key={`${rule.id ?? 'new'}-${index}`}
-                        className="grid gap-2 rounded-2xl border border-border bg-muted/20 p-3 md:grid-cols-[1fr_120px_auto_auto] md:items-center"
+                        className="grid gap-2 rounded-2xl bg-background p-3 md:grid-cols-[1fr_120px_auto_auto] md:items-center"
                     >
                         <div className="grid min-w-0 gap-1">
                             <Input

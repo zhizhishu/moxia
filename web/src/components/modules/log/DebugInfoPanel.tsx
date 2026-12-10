@@ -166,7 +166,7 @@ function CallCard({ call, index }: { call: RelayLogDebugCall; index: number }) {
                 </div>
             )}
             {call.error && (
-                <div className="mt-2 border-l-2 border-destructive/40 pl-2 text-[11px] text-destructive [overflow-wrap:anywhere]">{call.error}</div>
+                <div className="mt-2 rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-[11px] text-destructive [overflow-wrap:anywhere]">{call.error}</div>
             )}
             {call.error_body && (
                 <div className="mt-2">

@@ -173,9 +173,6 @@ export function Migration() {
             <section className="flex min-w-0 flex-wrap items-start justify-between gap-3 rounded-3xl border border-border bg-card p-4 sm:p-5">
                 <div className="min-w-0 flex-1">
                     <h3 className="flex items-center gap-2 text-base font-semibold"><Database className="size-5 shrink-0" />迁移结果</h3>
-                    <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-                        迁移任务由后台运维流程创建和执行。本页只显示后台结果与状态，不接收源库凭据，不启动、取消或重试迁移。
-                    </p>
                 </div>
                 <Button type="button" variant="outline" onClick={refresh} disabled={refreshing}
                     aria-busy={refreshing} className="h-11 min-w-11 shrink-0 rounded-xl">
@@ -231,11 +228,11 @@ export function Migration() {
                         {(jobsQuery.data ?? []).map((job) => (
                             <button key={job.id} type="button" onClick={() => setActiveJobID(job.id)}
                                 aria-pressed={job.id === selectedID}
-                                className={cn('grid min-h-11 min-w-0 gap-2 rounded-2xl border border-border p-3 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:grid-cols-[minmax(0,1fr)_auto]',
-                                    job.id === selectedID ? 'bg-primary/5 border-primary/30' : 'bg-background hover:bg-muted/60')}>
+                                className={cn('grid min-h-11 min-w-0 gap-2 rounded-2xl p-3 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:grid-cols-[minmax(0,1fr)_auto]',
+                                    job.id === selectedID ? 'bg-primary/5' : 'bg-background hover:bg-muted/60')}>
                                 <span className="min-w-0 break-all font-mono text-xs">{job.id}</span>
                                 <span className="min-w-0 break-words">{isDryRunJob(job) ? '试运行' : '正式导入'} · {statusLabels[job.status]}</span>
-                                <span className="min-w-0 break-words text-xs text-muted-foreground">活跃用户 {formatNumber(job.summary?.active_users)}</span>
+                                <span className="min-w-0 break-words text-xs tabular-nums text-muted-foreground">活跃用户 {formatNumber(job.summary?.active_users)}</span>
                                 <span className="min-w-0 break-words text-xs text-muted-foreground">{formatDate(job.updated_at)}</span>
                             </button>
                         ))}

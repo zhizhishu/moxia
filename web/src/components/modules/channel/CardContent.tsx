@@ -307,7 +307,7 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
                                 内层还会把底部的模型列表/操作按钮裁在看不见的地方。 */}
                             <div className="space-y-4 sm:space-y-5">
                                 <dl className="grid grid-cols-4 gap-3 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-4 [&>*]:min-w-0">
-                                    <div className="rounded-lg border border-border bg-muted/20 p-3 sm:p-4">
+                                    <div className="rounded-2xl bg-background p-3 sm:p-4">
                                         <dt className="flex items-center gap-2 mb-2 text-xs font-medium text-muted-foreground">
                                             <Activity className="size-4 text-muted-foreground" />
                                             {t('metrics.totalRequests')}
@@ -318,7 +318,7 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
                                         </dd>
                                     </div>
 
-                                    <div className="rounded-lg border border-border bg-muted/20 p-3 sm:p-4">
+                                    <div className="rounded-2xl bg-background p-3 sm:p-4">
                                         <dt className="flex items-center gap-2 mb-2 text-xs font-medium text-muted-foreground">
                                             <FileText className="size-4 text-muted-foreground" />
                                             {t('metrics.totalToken')}
@@ -329,7 +329,7 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
                                         </dd>
                                     </div>
 
-                                    <div className="rounded-lg border border-border bg-muted/20 p-3 sm:p-4">
+                                    <div className="rounded-2xl bg-background p-3 sm:p-4">
                                         <dt className="flex items-center gap-2 mb-2 text-xs font-medium text-muted-foreground">
                                             <DollarSign className="size-4 text-muted-foreground" />
                                             {t('metrics.totalCost')}
@@ -348,7 +348,7 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
                                         {t('sections.requests')}
                                     </h4>
                                     <dl className="grid grid-cols-4 gap-3 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-4 [&>*]:min-w-0 lg:[&>*]:col-span-6">
-                                        <div className="rounded-2xl border bg-card p-3 sm:p-4 transition-colors hover:bg-accent/5">
+                                        <div className="rounded-2xl bg-background p-3 sm:p-4 transition-colors hover:bg-accent/5">
                                             <dt className="flex items-center gap-2 mb-2 text-xs text-muted-foreground">
                                                 <CheckCircle2 className="size-4 text-accent" />
                                                 {t('metrics.successRequests')}
@@ -359,7 +359,7 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
                                             </dd>
                                         </div>
 
-                                        <div className="rounded-2xl border bg-card p-3 sm:p-4 transition-colors hover:bg-accent/5">
+                                        <div className="rounded-2xl bg-background p-3 sm:p-4 transition-colors hover:bg-accent/5">
                                             <dt className="flex items-center gap-2 mb-2 text-xs text-muted-foreground">
                                                 <XCircle className="size-4 text-destructive" />
                                                 {t('metrics.failedRequests')}
@@ -379,7 +379,7 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
                                         {t('sections.tokens')}
                                     </h4>
                                     <dl className="grid grid-cols-4 gap-3 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-4 [&>*]:min-w-0 lg:[&>*]:col-span-6">
-                                        <div className="rounded-2xl border bg-card p-3 sm:p-4 transition-colors hover:bg-accent/5">
+                                        <div className="rounded-2xl bg-background p-3 sm:p-4 transition-colors hover:bg-accent/5">
                                             <dt className="flex items-center gap-2 mb-2 text-xs text-muted-foreground">
                                                 <div className="size-2 rounded-full bg-chart-1" />
                                                 {t('metrics.inputToken')}
@@ -390,7 +390,7 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
                                             </dd>
                                         </div>
 
-                                        <div className="rounded-2xl border bg-card p-3 sm:p-4 transition-colors hover:bg-accent/5">
+                                        <div className="rounded-2xl bg-background p-3 sm:p-4 transition-colors hover:bg-accent/5">
                                             <dt className="flex items-center gap-2 mb-2 text-xs text-muted-foreground">
                                                 <div className="size-2 rounded-full bg-chart-3" />
                                                 {t('metrics.outputToken')}
@@ -410,7 +410,7 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
                                         {t('sections.costs')}
                                     </h4>
                                     <dl className="grid grid-cols-4 gap-3 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-4 [&>*]:min-w-0 lg:[&>*]:col-span-6">
-                                        <div className="rounded-2xl border bg-card p-3 sm:p-4 transition-colors hover:bg-accent/5">
+                                        <div className="rounded-2xl bg-background p-3 sm:p-4 transition-colors hover:bg-accent/5">
                                             <dt className="flex items-center gap-2 mb-2 text-xs text-muted-foreground">
                                                 <div className="size-2 rounded-full bg-chart-2" />
                                                 {t('metrics.inputCost')}
@@ -421,7 +421,7 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
                                             </dd>
                                         </div>
 
-                                        <div className="rounded-2xl border bg-card p-3 sm:p-4 transition-colors hover:bg-accent/5">
+                                        <div className="rounded-2xl bg-background p-3 sm:p-4 transition-colors hover:bg-accent/5">
                                             <dt className="flex items-center gap-2 mb-2 text-xs text-muted-foreground">
                                                 <div className="size-2 rounded-full bg-chart-5" />
                                                 {t('metrics.outputCost')}
@@ -457,9 +457,9 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
                                         <Globe className="size-3.5" />
                                         {t('sections.baseUrls')}
                                     </h4>
-                                    <div className="rounded-2xl border bg-card overflow-hidden">
+                                    <div className="rounded-2xl bg-background overflow-hidden">
                                         {channel.base_urls?.map((url, i) => (
-                                            <div key={i} className="flex items-center justify-between p-3 sm:p-4 border-b last:border-0 hover:bg-accent/5 transition-colors">
+                                            <div key={i} className="flex items-center justify-between p-3 sm:p-4 hover:bg-accent/5 transition-colors">
                                                 <div className="flex flex-col gap-1 min-w-0">
                                                     <MonoSafeText value={url.url} className="text-sm select-all" />
                                                 </div>
@@ -490,9 +490,9 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
                                         <Key className="size-3.5" />
                                         {t('sections.keys')}
                                     </h4>
-                                    <div className="rounded-2xl border bg-card overflow-hidden">
+                                    <div className="rounded-2xl bg-background overflow-hidden">
                                         {channel.keys?.map((key) => (
-                                            <div key={key.id} className="flex items-center gap-3 p-3 sm:p-4 border-b last:border-0 hover:bg-accent/5 transition-colors">
+                                            <div key={key.id} className="flex items-center gap-3 p-3 sm:p-4 hover:bg-accent/5 transition-colors">
                                                 <div className={cn("size-2 shrink-0 rounded-full", key.enabled ? "bg-emerald-500" : "bg-destructive")} />
 
                                                 <MonoSafeText
@@ -547,7 +547,7 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
                                 </section>
 
                                 {/* 等待时间 */}
-                                <dl className="rounded-2xl border bg-card p-3 sm:p-4 transition-colors hover:bg-accent/5">
+                                <dl className="rounded-2xl bg-background p-3 sm:p-4 transition-colors hover:bg-accent/5">
                                     <dt className="flex items-center gap-2 mb-2 text-xs text-muted-foreground">
                                         <Clock className="size-4 text-primary" />
                                         {t('metrics.avgWaitTime')}
@@ -600,7 +600,7 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
                         </TabsContent>
 
                         <TabsContent value="editing">
-                            <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/20 px-3 py-2 max-md:hidden">
+                            <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-background px-3 py-2 max-md:hidden">
                                 <div className="min-w-0">
                                     <div className="truncate text-sm font-medium text-card-foreground">{channel.name}</div>
                                     <div className="text-xs text-muted-foreground">#{channel.id}</div>

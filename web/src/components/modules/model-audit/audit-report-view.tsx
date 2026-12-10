@@ -26,7 +26,6 @@ export function renderAuditReport(state: AuditPageContext) {
                         <div className="flex min-h-80 flex-col items-center justify-center text-center">
                             <Loader2 className="mb-3 size-8 animate-spin text-primary" />
                             <h3 className="text-lg font-semibold">正在检查</h3>
-                            <p className="mt-1 text-sm text-muted-foreground">沿用渠道检测的出站链路，不改指纹。</p>
                         </div>
                     )}
 

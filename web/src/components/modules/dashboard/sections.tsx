@@ -6,6 +6,7 @@ import { useTranslations } from 'next-intl';
 import { Area, AreaChart, CartesianGrid, Cell, Customized, Line, LineChart, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import type { StatsBreakdown, StatsBreakdownItem, StatsUserTrend } from '@/api/endpoints/dashboard';
 import { cn } from '@/lib/utils';
+import { INTENT_ROW, IntentActions } from '../../ui/intent-actions';
 import { CostBar, OTHERS_COLOR, Panel, SLICE_COLORS, Segmented } from './parts';
 import { formatCountText, formatMoneyAxis, formatMoneyText, formatPercentText, shortDate } from './format';
 import { fromLog, shareSlices, totalTokens, type TrendMetric, type TrendPoint } from './model';
@@ -314,7 +315,7 @@ function RankTable({ firstHeader, items, max, renderName, onLogs }: {
                 {items.map((item, i) => {
                     const usage = fromLog(item);
                     return (
-                        <tr key={item.key} className="border-t border-border/60">
+                        <tr key={item.key} className={cn('border-t border-border/60', INTENT_ROW)}>
                             <td className="py-2 text-xs font-semibold text-muted-foreground">{i + 1}</td>
                             <td className="min-w-0 py-2 pr-2">{renderName(item)}</td>
                             <td className="py-2 text-right tabular-nums text-muted-foreground">{formatCountText(usage.success + usage.failed)}</td>
@@ -326,9 +327,11 @@ function RankTable({ firstHeader, items, max, renderName, onLogs }: {
                                 </div>
                             </td>
                             <td className="py-2 text-right">
-                                <button type="button" onClick={() => onLogs(item)} title={t('users.viewLogs')} aria-label={t('users.viewLogs')} className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground">
-                                    <ScrollText className="size-3.5" />
-                                </button>
+                                <IntentActions className="justify-end">
+                                    <button type="button" onClick={() => onLogs(item)} title={t('users.viewLogs')} aria-label={t('users.viewLogs')} className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground">
+                                        <ScrollText className="size-3.5" />
+                                    </button>
+                                </IntentActions>
                             </td>
                         </tr>
                     );

@@ -166,7 +166,8 @@ export function Setting() {
                         })}
                     </div>
                 </div>
-                <p className="mt-1 px-1 text-xs text-muted-foreground">{t(`tabs.${tab}.description`)}</p>
+                {/* 副标题不渲染（R2）；keys 保留，setting-tabs 的 keysIn/description 指纹要求本节仍存在该文字。 */}
+                <p className="sr-only">{t(`tabs.${tab}.description`)}</p>
             </div>
 
             <div

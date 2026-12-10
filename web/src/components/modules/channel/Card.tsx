@@ -14,6 +14,7 @@ import { toast } from '@/components/common/Toast';
 import { Switch } from '@/components/ui/switch';
 import { useMemo, useState, type MouseEvent } from 'react';
 import { cn } from '@/lib/utils';
+import { IntentActions, INTENT_ROW } from '../../ui/intent-actions';
 import { ChannelAuditSummary } from './audit/ChannelAuditSummary';
 import { ChannelTestDialog } from './channel-test-dialog';
 import {
@@ -88,12 +89,13 @@ export function Card({ channel, stats, layout = 'list', currentRpm = 0, accessPl
 
     return (
         <MorphingDialog>
-            <MorphingDialogTrigger className="w-full">
+            <MorphingDialogTrigger className="h-full w-full">
                 <article className={cn(
+                    INTENT_ROW,
                     'rounded-lg border bg-card text-card-foreground transition-colors hover:bg-muted/30',
                     channel.circuit_tripped ? 'border-destructive/70' : 'border-border',
                     isGridLayout
-                        ? 'flex min-h-[232px] flex-col gap-3 p-4'
+                        ? 'flex h-full min-h-[232px] flex-col gap-3 p-4'
                         : 'grid min-h-[84px] grid-cols-1 items-center gap-3 px-3 py-2 md:grid-cols-[minmax(0,1.4fr)_minmax(0,2fr)_auto] md:px-4'
                 )}>
                     <div className="flex min-w-0 items-center gap-3">
@@ -146,7 +148,7 @@ export function Card({ channel, stats, layout = 'list', currentRpm = 0, accessPl
                     </div>
 
                     <dl className={cn(
-                        'grid min-w-0 gap-2 grid-cols-4 [&>*]:col-span-2 [&>*]:min-w-0',
+                        'grid min-w-0 gap-2 tabular-nums grid-cols-4 [&>*]:col-span-2 [&>*]:min-w-0',
                         // 4/8/12 轨：列表卡手机每行 2、md 可见 3 项（6/8 轨）、lg 6 项各占 2 轨一整行；网格卡固定宽度，始终保持每行 2。
                         !isGridLayout && 'md:grid-cols-8 lg:grid-cols-12'
                     )}>
@@ -216,7 +218,7 @@ export function Card({ channel, stats, layout = 'list', currentRpm = 0, accessPl
 
                     <div className={cn(
                         'flex shrink-0 flex-wrap items-center gap-2',
-                        isGridLayout ? 'justify-between border-t border-border/60 pt-3' : 'justify-start md:justify-end'
+                        isGridLayout ? 'justify-between pt-3' : 'justify-start md:justify-end'
                     )}
                         onClick={(event) => event.stopPropagation()}
                         onPointerDown={(event) => event.stopPropagation()}
@@ -237,6 +239,7 @@ export function Card({ channel, stats, layout = 'list', currentRpm = 0, accessPl
                             <TooltipContent>{firstModel ? t('testTooltip', { model: firstModel }) : t('testNeedModel')}</TooltipContent>
                         </Tooltip>
                         <ChannelTestDialog channel={channel} open={testDialogOpen} onOpenChange={setTestDialogOpen} />
+                        <IntentActions>
                         <Tooltip side="top" sideOffset={10} align="center">
                             <TooltipTrigger asChild>
                                 <button
@@ -270,6 +273,7 @@ export function Card({ channel, stats, layout = 'list', currentRpm = 0, accessPl
                                 <TooltipContent>{t('circuit.tooltip', { count: channel.circuit_open_keys })}</TooltipContent>
                             </Tooltip>
                         )}
+                        </IntentActions>
                         <Tooltip side="top" sideOffset={10} align="center">
                             <TooltipTrigger asChild>
                                 <div className="inline-flex h-8 max-md:h-10 max-w-full items-center gap-2 overflow-hidden rounded-lg border border-border bg-background px-2 text-xs leading-none text-muted-foreground">

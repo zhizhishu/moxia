@@ -15,13 +15,13 @@ export function renderStreamSection(context: SystemContext) {
         responsesSessionTTL, setResponsesSessionTTL, handleResponsesSessionTTLBlur } = context;
     return (
         <SystemCard key="stream" icon={Radio} title={t('sections.stream')} className={className}>
-            <div className="grid gap-3 rounded-2xl border border-border/70 bg-muted/20 p-3">
+            <div className="grid gap-3">
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                     <div className="flex min-w-0 items-start gap-3">
                         <Radio className="mt-0.5 h-5 w-5 shrink-0 text-muted-foreground" />
                         <div className="min-w-0 space-y-1">
                             <div className="flex flex-wrap items-center gap-2">
-                                <span className="text-sm font-medium">{t('streamKeepalive.label')}</span>
+                                <span className="text-sm font-medium" title={t('streamKeepalive.description')}>{t('streamKeepalive.label')}</span>
                                 <span className="rounded-full bg-background px-2 py-0.5 text-[11px] text-muted-foreground">
                                     {t('streamKeepalive.disabledHint')}
                                 </span>
@@ -34,7 +34,6 @@ export function renderStreamSection(context: SystemContext) {
                                     </Tooltip>
                                 </TooltipProvider>
                             </div>
-                            <p className="text-xs leading-5 text-muted-foreground">{t('streamKeepalive.description')}</p>
                             <p className="break-all text-[11px] leading-5 text-muted-foreground">
                                 <span className="font-mono">MOXIA_RELAY_STREAM_KEEPALIVE_INTERVAL_SECONDS</span>
                                 {' '}

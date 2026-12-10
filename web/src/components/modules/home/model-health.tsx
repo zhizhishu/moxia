@@ -59,11 +59,14 @@ function formatCacheRate(value: number) {
 }
 
 function metricLine(model: ModelHealthModel, t: ReturnType<typeof useTranslations>) {
-    return [
-        `${t('firstTokenP90')} ${formatLatency(model.summary.first_token_p90_ms)}`,
-        `${t('avgThroughput')} ${formatThroughput(model.summary.avg_throughput, model.summary.avg_throughput_samples)}`,
-        `${t('cacheRate')} ${formatCacheRate(model.summary.cache_hit_rate)}`,
-    ].join(' · ');
+    // 没有有效样本的指标整段不渲染，不留「标签 --」的空壳。
+    const metrics: string[] = [];
+    const latency = formatLatency(model.summary.first_token_p90_ms);
+    if (latency !== '--') metrics.push(`${t('firstTokenP90')} ${latency}`);
+    const throughput = formatThroughput(model.summary.avg_throughput, model.summary.avg_throughput_samples);
+    if (throughput !== '--') metrics.push(`${t('avgThroughput')} ${throughput}`);
+    metrics.push(`${t('cacheRate')} ${formatCacheRate(model.summary.cache_hit_rate)}`);
+    return metrics.join(' · ');
 }
 
 export function ModelHealth() {
@@ -106,7 +109,7 @@ export function ModelHealth() {
                     const isModelListExpanded = modelsExpanded[group.key] ?? false;
                     const visibleModels = hasMoreModels && !isModelListExpanded ? group.models.slice(0, 2) : group.models;
                     return (
-                        <section key={group.key} className="rounded-2xl border border-border/50">
+                        <section key={group.key} className="rounded-2xl bg-background">
                             <button
                                 type="button"
                                 onClick={() => setExpanded(prev => ({ ...prev, [group.key]: !isExpanded }))}
@@ -120,7 +123,7 @@ export function ModelHealth() {
                             </button>
 
                             {isExpanded && (
-                                <div className="space-y-3 border-t border-border/50 px-2 py-3">
+                                <div className="space-y-3 px-2 py-3">
                                     {group.models.length === 0 ? (
                                         <p className="text-sm text-muted-foreground">{t('noData')}</p>
                                     ) : (
@@ -213,7 +216,7 @@ export function ModelHealth() {
 
                     return (
                         <div
-                            className={`fixed z-50 w-[min(22rem,calc(100vw-1rem))] max-w-[calc(100vw-1rem)] rounded-3xl border bg-background p-3 text-sm text-foreground shadow-sm transition-opacity duration-500 pointer-events-none ${tooltip.visible ? 'opacity-100' : 'opacity-0'}`}
+                            className={`fixed z-[var(--z-overlay)] w-[min(22rem,calc(100vw-1rem))] max-w-[calc(100vw-1rem)] rounded-3xl border bg-background p-3 text-sm text-foreground shadow-sm transition-opacity duration-500 pointer-events-none ${tooltip.visible ? 'opacity-100' : 'opacity-0'}`}
                             style={{ left: tooltip.x, top: tooltip.y, transform }}
                         >
                             <div className="space-y-2">

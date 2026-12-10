@@ -73,9 +73,6 @@ export function PassiveProbeCard({ onOpenFindings }: { onOpenFindings: (model: s
                             ⓘ
                         </span>
                     </p>
-                    <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
-                        不额外花请求，只看平时转发留下的线索（用量对不上、上游自报的模型名）。
-                    </p>
                 </div>
                 <Switch checked={enabled} onCheckedChange={toggle} disabled={setSetting.isPending} />
             </div>

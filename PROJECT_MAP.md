@@ -78,7 +78,7 @@ Endpoint names below are relative to `web/src/api/endpoints/` (extension omitted
   `setting`
 - [setting](web/src/components/modules/setting/index.tsx) (35 files): `channel`, `fingerprint-profile`, `log`, `request-audit`, `setting`,
   `update`, `user`
-- [toolbar](web/src/components/modules/toolbar/index.tsx) (3 files): no direct endpoint imports
+- [toolbar](web/src/components/modules/toolbar/index.tsx) (4 files): no direct endpoint imports
 - [usage](web/src/components/modules/usage.tsx) (1 files): `usage-report`, `user`
 - [usage-mobile-cards](web/src/components/modules/usage-mobile-cards.tsx) (1 files): no direct endpoint imports
 - [user](web/src/components/modules/user/index.tsx) (29 files): `access-plan`, `apikey`, `redeem`, `stats`, `user`, `user-limits`

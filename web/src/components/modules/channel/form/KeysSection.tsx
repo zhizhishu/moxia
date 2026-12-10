@@ -143,7 +143,7 @@ export function useKeysSection({ formData, onFormDataChange, t }: FormContext) {
                     </div>
                 </div>
                 {showBulkKey && (
-                    <div className="space-y-2 rounded-xl border border-border bg-background/40 p-2">
+                    <div className="space-y-2 rounded-2xl bg-background p-2">
                         <textarea
                             value={bulkKeyText} onChange={(e) => setBulkKeyText(e.target.value)}
                             placeholder={t('bulkAddKeyPlaceholder')} spellCheck={false}
@@ -194,7 +194,6 @@ export function useKeysSection({ formData, onFormDataChange, t }: FormContext) {
                         </div>
                     ))}
                 </div>
-                <p className="text-xs text-muted-foreground">{t('apiKeyBulkHint')}</p>
             </div>
         </>
     );

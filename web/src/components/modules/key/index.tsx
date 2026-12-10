@@ -149,9 +149,6 @@ export function Key() {
             {isAdmin && section === 'guest' ? <GuestKeys /> : (<>
             {/* 桌面：一句话 + 接入说明 / 兑换码 / 新建 */}
             <div className="hidden flex-wrap items-center justify-between gap-3 px-1 md:flex">
-                <div className="min-w-0">
-                    <p className="text-sm text-muted-foreground">{isAdmin ? t('page.leadAdmin') : t('page.leadUser')}</p>
-                </div>
                 <div className="flex items-center gap-2">
                     {isAdmin && <button type="button" className={btn} onClick={() => setActiveItem('user')}><Users className="size-4" />{t('page.goUsers')}</button>}
                     {isAdmin && <button type="button" className={btn} onClick={() => openGuide(null)}><BookOpen className="size-4" />{t('page.guide')}</button>}

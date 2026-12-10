@@ -17,6 +17,7 @@ import { KeyDrawer, type KeyDrawerTab } from '@/components/modules/key/component
 import { KeyGuideDialog } from '@/components/modules/key/components/key-guide-dialog';
 import { keyStatus } from '@/components/modules/key/lib/key-filters';
 import { cn } from '@/lib/utils';
+import { IntentActions, INTENT_ROW } from '../../../ui/intent-actions';
 import { nowUnix } from '../lib/format';
 import { ConfirmDialog } from './confirm-dialog';
 import { btnPrimary, iconBtn } from './ui-bits';
@@ -99,7 +100,7 @@ export function UserAPIKeys({ user, onClose }: { user: User; onClose: () => void
             ) : keys.length === 0 ? (
                 <div className="rounded-2xl border border-dashed border-border/70 px-4 py-8 text-center text-xs text-muted-foreground">{t('keys.empty')}</div>
             ) : (
-                <ul data-user-keys className="divide-y divide-border/70 overflow-hidden rounded-2xl border border-border/70 text-sm">
+                <ul data-user-keys className="space-y-2 text-sm">
                     {keys.map((key) => <UserKeyRow key={key.id} apiKey={key} spent={spentOf(key.id)} nowSec={nowSec} handlers={handlers} />)}
                 </ul>
             )}
@@ -142,7 +143,7 @@ function UserKeyRow({ apiKey, spent, nowSec, handlers }: { apiKey: APIKey; spent
     const t = useTranslations('user');
     const status = keyStatus(apiKey, spent, nowSec);
     return (
-        <li data-user-key={apiKey.id} className={cn('flex flex-wrap items-start gap-2 px-3 py-3', status === 'off' && 'opacity-70')}>
+        <li data-user-key={apiKey.id} className={cn(INTENT_ROW, 'flex flex-wrap items-start gap-2 rounded-2xl px-3 py-3 hover:bg-foreground/5', status === 'off' && 'opacity-70')}>
             <div className="min-w-0 flex-1">
                 <div className="flex min-w-0 flex-wrap items-center gap-2">
                     <SafeText value={apiKey.name} className="min-w-0 font-medium" />
@@ -161,7 +162,9 @@ function UserKeyRow({ apiKey, spent, nowSec, handlers }: { apiKey: APIKey; spent
                     {apiKey.enabled ? <Ban className="size-4" /> : <CircleCheck className="size-4" />}
                 </button>
                 <button type="button" className={iconBtn} aria-label={t('keys.viewLogs')} onClick={() => handlers.onViewLogs(apiKey)}><Logs className="size-4" /></button>
-                <button type="button" className={cn(iconBtn, 'hover:bg-destructive/10 hover:text-destructive')} aria-label={t('keys.delete')} onClick={() => handlers.onDelete(apiKey)}><Trash2 className="size-4" /></button>
+                <IntentActions className="justify-end">
+                    <button type="button" className={cn(iconBtn, 'hover:bg-destructive/10 hover:text-destructive')} aria-label={t('keys.delete')} onClick={() => handlers.onDelete(apiKey)}><Trash2 className="size-4" /></button>
+                </IntentActions>
             </div>
         </li>
     );

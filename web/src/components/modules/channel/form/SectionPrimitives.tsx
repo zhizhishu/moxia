@@ -8,7 +8,7 @@ import { cn } from '@/lib/utils';
 export function MobileSection({ title, summary, children }: { title: string; summary?: string; children: ReactNode }) {
     const [open, setOpen] = useState(false);
     return (
-        <section className="rounded-2xl border border-border bg-card">
+        <section className="rounded-2xl bg-background">
             <button
                 type="button"
                 aria-expanded={open}
@@ -21,7 +21,7 @@ export function MobileSection({ title, summary, children }: { title: string; sum
                 </span>
                 <ChevronDown className={cn('size-4 shrink-0 text-muted-foreground transition-transform', open && 'rotate-180')} />
             </button>
-            <div hidden={!open} className="space-y-4 border-t border-border/60 px-4 pb-4 pt-4">
+            <div hidden={!open} className="space-y-4 px-4 pb-4 pt-4">
                 {children}
             </div>
         </section>
@@ -55,12 +55,12 @@ export function AdvancedSettingsShell({ panel, title, children }: { panel: boole
         );
     }
     return (
-        <Accordion type="single" collapsible className="w-full rounded-xl border bg-card">
+        <Accordion type="single" collapsible className="w-full rounded-2xl bg-background">
             <AccordionItem value="advanced" className="border-none">
                 <AccordionTrigger className="rounded-xl px-4 py-3 text-sm font-medium text-card-foreground transition-colors hover:bg-muted/30 hover:no-underline">
                     {title}
                 </AccordionTrigger>
-                <AccordionContent className="space-y-4 border-t px-4 pb-4 pt-4">{children}</AccordionContent>
+                <AccordionContent className="space-y-4 px-4 pb-4 pt-4">{children}</AccordionContent>
             </AccordionItem>
         </Accordion>
     );

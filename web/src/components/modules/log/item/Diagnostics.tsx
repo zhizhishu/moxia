@@ -78,7 +78,7 @@ export function Diagnostics({ log, p, t, isDiagnosticExpanded, setIsDiagnosticEx
                                                 {attempt.upstream_path && <MonoSafeText mode="wrap" value={attempt.upstream_path} className="min-w-0 text-[11px] text-muted-foreground md:flex-1" />}
                                                 <MonoSafeText value={`#${attempt.attempt_num || idx + 1} - ${formatDuration(attempt.duration)}`} className="shrink-0 text-[11px] text-muted-foreground" />
                                             </div>
-                                            {attempt.msg && <ErrorSafeText value={attempt.msg} className="block min-w-0 border-l-2 border-destructive/30 pl-2 text-[11px] text-destructive/90" />}
+                                            {attempt.msg && <ErrorSafeText value={attempt.msg} className="block min-w-0 rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-[11px] text-destructive/90" />}
                                         </div>
                                     ))}
                                 </div>
@@ -98,7 +98,7 @@ export function TechnicalDetails({ items, isTechExpanded, setIsTechExpanded }: {
     return (
         <div className="shrink-0 rounded-lg border border-border/50 bg-muted/20 overflow-hidden">
             <div className="flex cursor-pointer select-none items-center gap-2 px-4 py-3 transition-colors hover:bg-muted/50" onClick={() => setIsTechExpanded(!isTechExpanded)}>
-                <AlertCircle className="size-4 text-muted-foreground" /><span className="text-sm font-medium text-muted-foreground">技术详情（给技术同学排查用）</span>
+                <AlertCircle className="size-4 text-muted-foreground" /><span className="text-sm font-medium text-muted-foreground">技术详情</span>
                 <div className="ml-auto">{isTechExpanded ? <ChevronUp className="size-4 text-muted-foreground" /> : <ChevronDown className="size-4 text-muted-foreground" />}</div>
             </div>
             <AnimatePresence initial={false}>

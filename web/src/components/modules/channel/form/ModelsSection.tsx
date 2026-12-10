@@ -4,6 +4,7 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion';
 import { isAuditTestEndpoint, isImageTestEndpoint, modelTestEndpointsForChannel, channelTestUpstreamPath, sanitizeChannelTestError, type ModelTestEndpoint } from '@/lib/channel-test';
+import { IntentActions, INTENT_ROW } from '../../../ui/intent-actions';
 import { AUDIT_PREVIEW_CARD_CLASS, renderChannelTestMismatchPanel } from '../channel-test-results';
 import { isCustomOpenAIChat, isDedicatedAuditChannel, modelRefreshDisabled } from './helpers';
 import type { ModelAuditComponents } from './ModelAudit';
@@ -25,7 +26,7 @@ export function renderModelsSection({ formData, t, idPrefix, channelId }: FormCo
         testModel, handleTestCurrentChannel, testMismatches, applyTestMismatch, channelTestResultEndpoint } = testing;
     const modelsCore = (
         <fieldset disabled={channelTest.isPending} className="min-w-0 space-y-2">
-            <div className="flex items-center justify-between">
+            <div className={`flex items-center justify-between ${INTENT_ROW}`}>
                 <label className="text-sm font-medium text-card-foreground">{t('model')}</label>
                 <div className="flex items-center gap-1">
                     <span title={!channelId || channelId <= 0 ? '先保存再测试' : undefined} className="inline-flex">
@@ -42,19 +43,21 @@ export function renderModelsSection({ formData, t, idPrefix, channelId }: FormCo
                             {t('modelTest')}
                         </Button>
                     </span>
-                    <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        onClick={handleRefreshModels}
-                        disabled={modelRefreshDisabled(formData.type) || !formData.base_urls?.[0]?.url || !effectiveKey || fetchModel.isPending}
-                        title={modelRefreshDisabled(formData.type) ? t('typeSystemOneHint') : undefined}
-                        data-compact="true"
-                        className="h-6 px-2 text-xs text-muted-foreground/50 hover:text-muted-foreground hover:bg-transparent max-sm:min-h-0 max-sm:min-w-0"
-                    >
-                        <RefreshCw className={`h-3 w-3 mr-1 ${fetchModel.isPending ? 'animate-spin' : ''}`} />
-                        {t('modelRefresh')}
-                    </Button>
+                    <IntentActions>
+                        <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={handleRefreshModels}
+                            disabled={modelRefreshDisabled(formData.type) || !formData.base_urls?.[0]?.url || !effectiveKey || fetchModel.isPending}
+                            title={modelRefreshDisabled(formData.type) ? t('typeSystemOneHint') : undefined}
+                            data-compact="true"
+                            className="h-6 px-2 text-xs text-muted-foreground/50 hover:text-muted-foreground hover:bg-transparent max-sm:min-h-0 max-sm:min-w-0"
+                        >
+                            <RefreshCw className={`h-3 w-3 mr-1 ${fetchModel.isPending ? 'animate-spin' : ''}`} />
+                            {t('modelRefresh')}
+                        </Button>
+                    </IntentActions>
                 </div>
             </div>
             {isDedicatedAuditChannel(formData.type) && (
@@ -76,7 +79,6 @@ export function renderModelsSection({ formData, t, idPrefix, channelId }: FormCo
                     </SelectContent>
                 </Select>
             </div>
-            <p className="text-xs text-muted-foreground">选择这次要访问的上游接口，不会修改渠道配置。</p>
             {renderChannelTestMismatchPanel(testMismatches, applyTestMismatch, channelTest.isPending)}
             {isImageTestEndpoint(testEndpoint) && (
                 <div className="space-y-2">
@@ -170,7 +172,7 @@ export function renderModelsSection({ formData, t, idPrefix, channelId }: FormCo
                 </div>
             )}
             {fetchedModels.length > 0 && (
-                <div className="rounded-xl border border-border bg-muted/20 p-2">
+                <div className="rounded-2xl bg-background p-2">
                     <div className="mb-2 flex items-center justify-between gap-2">
                         <label className="text-xs font-medium text-card-foreground">
                             {t('modelFetchedCandidates', { count: fetchedModels.length })}
@@ -249,21 +251,23 @@ export function renderModelsSection({ formData, t, idPrefix, channelId }: FormCo
                 </div>
             )}
             <div className="space-y-2">
-                <div className="flex items-center justify-between">
+                <div className={`flex items-center justify-between ${INTENT_ROW}`}>
                     <label className="text-xs font-medium text-card-foreground">
                         {t('modelEnabledList')} {autoModels.length > 0 && `(${autoModels.length})`}
                     </label>
                     {autoModels.length > 0 && (
-                        <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => { updateModels([]); }}
-                            data-compact="true"
-                            className="h-6 px-2 text-xs text-muted-foreground/50 hover:text-muted-foreground hover:bg-transparent max-sm:min-h-0 max-sm:min-w-0"
-                        >
-                            {t('modelClearAll')}
-                        </Button>
+                        <IntentActions>
+                            <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => { updateModels([]); }}
+                                data-compact="true"
+                                className="h-6 px-2 text-xs text-muted-foreground/50 hover:text-muted-foreground hover:bg-transparent max-sm:min-h-0 max-sm:min-w-0"
+                            >
+                                {t('modelClearAll')}
+                            </Button>
+                        </IntentActions>
                     )}
                 </div>
                 <EnabledModelsToolbar
@@ -274,7 +278,7 @@ export function renderModelsSection({ formData, t, idPrefix, channelId }: FormCo
                     filter={auditChipFilter}
                     setFilter={setAuditChipFilter}
                 />
-                <div className="min-h-12 max-h-40 overflow-y-auto rounded-xl border border-border bg-muted/30 p-2 max-sm:max-h-56">
+                <div className="min-h-12 max-h-40 overflow-y-auto rounded-2xl bg-background p-2 max-sm:max-h-56">
                     {autoModels.length > 0 ? (
                         <EnabledModelsWithAudit
                             channelId={channelId}
@@ -290,7 +294,7 @@ export function renderModelsSection({ formData, t, idPrefix, channelId }: FormCo
                     )}
                 </div>
             </div>
-            <Accordion type="single" collapsible className="w-full rounded-xl border border-border/60 bg-muted/20">
+            <Accordion type="single" collapsible className="w-full rounded-2xl bg-background">
                 <AccordionItem value="mapping" className="border-none">
                     <AccordionTrigger className="rounded-xl px-3 py-2 text-xs font-medium text-card-foreground transition-colors hover:bg-muted/30 hover:no-underline">
                         <span className="flex items-center gap-1.5">

@@ -2339,6 +2339,7 @@
       "clear": "清除"
     },
     "menu": {
+      "statusGroup": "状态与权限",
       "more": "更多",
       "disable": "停用",
       "enable": "启用",
@@ -2790,6 +2791,7 @@
       "at": "到 {at}（本机时间）"
     },
     "menu": {
+      "viewGroup": "查看",
       "more": "更多",
       "guide": "接入说明",
       "copy": "复制完整 Key",

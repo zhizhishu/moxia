@@ -169,7 +169,7 @@ export function LiveRouting() {
     }, [routes]);
 
     const scopeHint = scope.kind === 'all'
-        ? t('viewingAllHint')
+        ? null
         : t('viewingUserHint', { user: selectedUserName ?? t('selectUserPlaceholder') });
     const captionText = focusTrace ? buildCaptionSummary(focusTrace, translate, masking) : t('noRequestYet');
     const storySteps = useMemo(() => (focusTrace ? buildDecisionSteps(focusTrace, translate, masking) : []), [focusTrace, translate, masking]);
@@ -192,7 +192,6 @@ export function LiveRouting() {
                     <div className="rt-head-title">
                         <p className="rt-head-sub">
                             <span className={cx('rt-livedot', isConnected ? (hasRunning ? 'on' : '') : 'off')} aria-hidden="true" />
-                            <span>{t('liveSubtitle')}</span>
                             <button
                                 type="button"
                                 data-compact="true"
@@ -203,7 +202,7 @@ export function LiveRouting() {
                                 <span>{isConnected ? t('connected') : t('reconnecting')}</span>
                             </button>
                         </p>
-                        <p className="rt-hint" title={scopeHint}>{scopeHint}</p>
+                        {scopeHint ? <p className="rt-hint" title={scopeHint}>{scopeHint}</p> : null}
                     </div>
 
                     <div className="rt-head-tools">

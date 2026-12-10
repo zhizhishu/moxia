@@ -295,7 +295,7 @@ function DialogBody({ apiKey, tab, onTabChange, users, plans, spentOf, lockedUse
                                             </div>
                                         )}
                                     </div>
-                                    <label className="flex items-center gap-3 rounded-2xl border border-border/70 bg-muted/20 px-4 py-3">
+                                    <label className="flex items-center gap-3 rounded-2xl bg-background px-4 py-3">
                                         <div className="min-w-0 flex-1">
                                             <div className="text-sm font-medium">{draft.enabled ? t('enabledOn') : t('enabledOff')}</div>
                                             <div className="text-xs text-muted-foreground">{t('enabledHint')}</div>
@@ -316,7 +316,7 @@ function DialogBody({ apiKey, tab, onTabChange, users, plans, spentOf, lockedUse
                                     onMode={(modelMode) => set({ modelMode })}
                                     onModels={(models) => set({ models })}
                                 />
-                                <section className="rounded-2xl border border-border/70 p-4">
+                                <section className="rounded-2xl bg-background p-4">
                                     <div className="mb-2 flex min-w-0 items-center justify-between gap-2">
                                         <h4 className="flex min-w-0 items-center gap-1 text-sm font-semibold">{t('plans')}<HelpTip content={isAdmin ? t('plansTip') : t('plansTipUser')} /></h4>
                                         {isAdmin && <span className="shrink-0 text-xs text-muted-foreground">{t('plansHint')}</span>}
@@ -349,7 +349,7 @@ function DialogBody({ apiKey, tab, onTabChange, users, plans, spentOf, lockedUse
                             </div>
                         </div>
 
-                        <section className="rounded-2xl border border-border/70 bg-muted/20 p-4">
+                        <section className="rounded-2xl bg-background p-4">
                             <div className="grid grid-cols-4 gap-4">
                                 <CapField className="col-span-4 min-w-0 sm:col-span-2" cap={draft.cap} capOk={capOk} capNum={capNum} spent={spent} showSpent={!!apiKey} onChange={(cap) => set({ cap })} />
                                 <ExpiryField className="col-span-4 min-w-0 sm:col-span-2" expireAt={draft.expireAt} nowSec={nowSec} onChange={(expireAt) => set({ expireAt })} />
@@ -402,7 +402,7 @@ function KeyLine({ value }: { value: string }) {
     const t = useTranslations('keys.drawer');
     const [, copy] = useCopyToClipboard();
     return (
-        <div className="flex items-center gap-2 rounded-2xl border border-border/70 px-4 py-2">
+        <div className="flex items-center gap-2 rounded-2xl bg-background px-4 py-2">
             <div className="min-w-0 flex-1">
                 <div className="text-[11px] text-muted-foreground">{t('keyLabel')}</div>
                 <code className="block truncate font-mono text-sm">{maskKeyLong(value)}</code>

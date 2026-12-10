@@ -5,13 +5,13 @@ import type { FormContext } from './types';
 export function renderReliabilitySections({ formData, onFormDataChange, t, idPrefix }: FormContext) {
     const breakerBlock = (
         <>
-            <div className="rounded-xl border border-border bg-background/70 p-3">
+            <div className="rounded-2xl bg-background p-4">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="min-w-0 space-y-1">
                         <div className="text-xs font-semibold text-card-foreground">{t('disableCircuitBreaker')}</div>
                         <p className="text-xs leading-relaxed text-muted-foreground">{t('disableCircuitBreakerHint')}</p>
                     </div>
-                    <label className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-border bg-muted/30 px-2 py-1.5 text-xs text-muted-foreground">
+                    <label className="inline-flex shrink-0 items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-muted-foreground">
                         <Switch
                             checked={formData.disable_circuit_breaker}
                             onCheckedChange={(checked) => onFormDataChange({ ...formData, disable_circuit_breaker: checked })}
@@ -25,13 +25,13 @@ export function renderReliabilitySections({ formData, onFormDataChange, t, idPre
     );
     const probeBlock = (
         <>
-            <div className="rounded-xl border border-border bg-background/70 p-3">
+            <div className="rounded-2xl bg-background p-4">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="min-w-0 space-y-1">
                         <div className="text-xs font-semibold text-card-foreground">{t('probeCardTitle')}</div>
                         <p className="text-xs leading-relaxed text-muted-foreground">{t('probeCardHint')}</p>
                     </div>
-                    <label className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-border bg-muted/30 px-2 py-1.5 text-xs text-muted-foreground">
+                    <label className="inline-flex shrink-0 items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-muted-foreground">
                         <Switch
                             checked={formData.probe_enabled}
                             onCheckedChange={(checked) => onFormDataChange({ ...formData, probe_enabled: checked })}

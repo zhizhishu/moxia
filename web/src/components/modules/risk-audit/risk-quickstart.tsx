@@ -143,7 +143,7 @@ export function RiskQuickStart({ state }: { state: RiskAuditState }) {
             </div>
             <dl className="mt-4 grid min-w-0 max-w-full grid-cols-1 gap-2 sm:grid-cols-3">
                 {badges.map((badge) => (
-                    <div key={badge.label} className="min-w-0 max-w-full rounded-2xl border border-primary/20 bg-background/60 px-4 py-2">
+                    <div key={badge.label} className="min-w-0 max-w-full rounded-2xl bg-background px-4 py-4">
                         <dt className="text-[11px] leading-5 text-muted-foreground">{badge.label}</dt>
                         <dd className="min-w-0 break-words text-xs font-medium leading-5">{badge.detail}</dd>
                     </div>

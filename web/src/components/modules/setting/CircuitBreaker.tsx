@@ -136,25 +136,26 @@ export function SettingCircuitBreaker() {
                 <div className="flex items-center justify-between gap-4">
                     <div className="flex items-center gap-3">
                         <ListFilter className="h-5 w-5 text-muted-foreground" />
-                        <span className="text-sm font-medium">{t('circuitBreaker.rules.label')}</span>
+                        <span className="text-sm font-medium" title={t('circuitBreaker.rules.hint')}>{t('circuitBreaker.rules.label')}</span>
                     </div>
                     <Button size="sm" variant="outline" className="rounded-xl" onClick={handleSaveRules} disabled={setSetting.isPending}>
                         {t('circuitBreaker.rules.save')}
                     </Button>
                 </div>
-                <p className="text-xs text-muted-foreground">{t('circuitBreaker.rules.hint')}</p>
                 <ErrorRulesEditor value={rules} onChange={setRules} disabled={setSetting.isPending} />
-                <p className="text-xs text-muted-foreground">{t('circuitBreaker.rules.builtinTitle')}: cyber_policy, cyber_policy_violation, bio_policy, misalignment_policy_violation, content_policy_violation, image_content_policy_violation, content_policy, safety_policy, safety, context_length_exceeded, invalid_prompt… {t('circuitBreaker.rules.builtinHint')}</p>
+                <details className="text-xs text-muted-foreground">
+                    <summary className="cursor-pointer list-none" title={t('circuitBreaker.rules.builtinHint')}>{t('circuitBreaker.rules.builtinTitle')} (11)</summary>
+                    <p className="mt-1 font-mono break-words">cyber_policy, cyber_policy_violation, bio_policy, misalignment_policy_violation, content_policy_violation, image_content_policy_violation, content_policy, safety_policy, safety, context_length_exceeded, invalid_prompt</p>
+                </details>
 
                 {/* 风控追加词：内置词表之外的自定义补充，逗号分隔，存 relay_content_policy_keywords */}
-                <div className="space-y-2 rounded-xl border border-border/60 p-2">
+                <div className="space-y-2 rounded-2xl bg-background p-4">
                     <div className="flex items-center justify-between gap-4">
-                        <span className="text-sm font-medium">{t('circuitBreaker.rules.policyKeywordsLabel')}</span>
+                        <span className="text-sm font-medium" title={t('circuitBreaker.rules.policyKeywordsHint')}>{t('circuitBreaker.rules.policyKeywordsLabel')}</span>
                         <Button size="sm" variant="outline" className="rounded-xl" onClick={handleSavePolicyKeywords} disabled={setSetting.isPending}>
                             {t('circuitBreaker.rules.save')}
                         </Button>
                     </div>
-                    <p className="text-xs text-muted-foreground">{t('circuitBreaker.rules.policyKeywordsHint')}</p>
                     <Input
                         value={policyKeywords}
                         onChange={(e) => setPolicyKeywords(e.target.value)}
@@ -202,7 +203,7 @@ export function SettingCircuitBreaker() {
             </div>
 
             {/* 主动探测（P3）：整块可折叠，标题行就是摘要（开关状态 + 今日已用/上限）。 */}
-            <div className="rounded-2xl border border-border bg-muted/20">
+            <div className="rounded-2xl bg-background">
                 <button
                     type="button"
                     data-compact="true"

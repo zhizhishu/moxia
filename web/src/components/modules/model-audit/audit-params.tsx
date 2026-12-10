@@ -237,7 +237,6 @@ export function renderAuditParams(state: AuditPageContext) {
                         <div className="grid gap-0.5">
                             {renderCheckRow('token_delta', '一短一长两条对比', ['token_delta'])}
                         </div>
-                        <p className="px-1 text-[11px] leading-5 text-muted-foreground">连通检查会自动带上（1 次），先确认渠道通了再查别的。</p>
                     </div>
                 )}
             </section>

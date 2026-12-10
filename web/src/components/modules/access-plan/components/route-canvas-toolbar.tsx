@@ -96,7 +96,7 @@ export function RouteCanvasToolbar({
                             data-compact="true"
                             className={cn(
                                 'h-6 shrink-0 whitespace-nowrap rounded-full px-2 text-xs font-medium transition-colors',
-                                filters.viewMode === item.mode ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
+                                filters.viewMode === item.mode ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
                             )}
                             onClick={() => onFiltersChange({ viewMode: item.mode })}
                         >

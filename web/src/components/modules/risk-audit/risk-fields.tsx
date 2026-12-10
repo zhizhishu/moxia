@@ -11,8 +11,9 @@ import { cn } from '@/lib/utils';
  * `defaultOpen` 缺省 true；它由 false 变 true（刚打开开关 / 出现报错 / 测试结果到达）时自动展开一次，
  * 由 true 变 false 不自动收起——不打断正在编辑的人。
  */
-export function Card({ title, desc, actions, footer, children, collapsible = false, defaultOpen, summary }: {
+export function Card({ title, actions, footer, children, collapsible = false, defaultOpen, summary }: {
     title: string;
+    /** 仅保留在类型里兼容旧调用：描述不再渲染（R2 零解释文案）。 */
     desc?: string;
     actions?: ReactNode;
     footer?: ReactNode;
@@ -31,39 +32,38 @@ export function Card({ title, desc, actions, footer, children, collapsible = fal
     }
     const expanded = !collapsible || open;
     const toggle = () => setOpen((current) => !current);
-    const headline = collapsible && !open ? (summary ?? desc) : desc;
+    const headline = collapsible && !open ? summary : undefined;
     if (!collapsible) {
         return (
             <section className="flex h-full flex-col rounded-3xl border border-border bg-card">
-                <div className="flex flex-wrap items-center gap-2 border-b border-border/60 px-4 py-4 sm:px-6">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-4 pt-4 pb-4 sm:px-6 sm:pt-6">
                     <h3 className="shrink-0 text-sm font-semibold leading-5">{title}</h3>
-                    {desc ? <span className="line-clamp-2 min-w-0 flex-1 break-words text-xs leading-5 text-muted-foreground">{desc}</span> : <span className="min-w-0 flex-1" />}
                     {actions}
                 </div>
                 {children}
                 {footer ? (
-                    <div className="flex flex-wrap items-center gap-2 border-t border-border/60 px-4 py-2 text-xs leading-5 text-muted-foreground sm:px-6">{footer}</div>
+                    <div className="flex flex-wrap items-center gap-2 px-4 pb-4 text-xs leading-5 text-muted-foreground sm:px-6 sm:pb-6">{footer}</div>
                 ) : null}
             </section>
         );
     }
     return (
         <section className={cn('flex flex-col rounded-3xl border border-border bg-card', expanded && 'h-full')}>
-            <div className={cn('flex flex-wrap items-center gap-2 px-4 py-4 sm:px-6', expanded && 'border-b border-border/60')}>
-                <button type="button" onClick={toggle} aria-expanded={open} className="flex min-w-0 flex-1 flex-col items-start gap-1 text-left sm:flex-row sm:items-center sm:gap-2 max-sm:min-h-11">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-4 pt-4 pb-4 sm:px-6 sm:pt-6">
+                <button type="button" onClick={toggle} aria-expanded={open} className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 text-left max-sm:min-h-11">
                     <span className="shrink-0 text-sm font-semibold leading-5">{title}</span>
                     {headline ? (
-                        <span className="w-full truncate text-xs leading-5 text-muted-foreground sm:w-auto sm:min-w-0 sm:flex-1" title={typeof headline === 'string' ? headline : undefined}>{headline}</span>
+                        <span className="basis-full min-w-0 text-xs text-muted-foreground [overflow-wrap:anywhere]" title={typeof headline === 'string' ? headline : undefined}>{headline}</span>
                     ) : null}
                 </button>
                 {actions}
-                <button type="button" onClick={toggle} aria-expanded={open} aria-label={title} className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground max-sm:min-h-11 max-sm:min-w-11">
+                <button type="button" onClick={toggle} aria-expanded={open} aria-label={title} className="ml-auto inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground max-sm:min-h-11 max-sm:min-w-11">
                     <ChevronRight className={cn('size-4 transition-transform', open && 'rotate-90')} aria-hidden="true" />
                 </button>
             </div>
             {expanded ? children : null}
             {expanded && footer ? (
-                <div className="flex flex-wrap items-center gap-2 border-t border-border/60 px-4 py-2 text-xs leading-5 text-muted-foreground sm:px-6">{footer}</div>
+                <div className="flex flex-wrap items-center gap-2 px-4 pb-4 text-xs leading-5 text-muted-foreground sm:px-6 sm:pb-6">{footer}</div>
             ) : null}
         </section>
     );
@@ -89,7 +89,7 @@ export function Disclosure({ title, summary, aside, defaultOpen = false, classNa
         if (defaultOpen && !open) setOpen(true);
     }
     return (
-        <div className={cn('min-w-0 max-w-full rounded-2xl border border-border/70 bg-muted/20', className)}>
+        <div className={cn('min-w-0 max-w-full rounded-2xl bg-background', className)}>
             <div className="flex min-w-0 max-w-full items-center gap-2">
                 <button type="button" aria-expanded={open} onClick={() => setOpen((current) => !current)} className="flex min-h-10 w-full min-w-0 flex-1 items-center gap-2 px-4 py-2 text-left text-xs font-medium leading-5 text-foreground max-sm:min-h-11">
                     <span className="min-w-0 flex-1 break-words">{title}</span>
@@ -100,21 +100,20 @@ export function Disclosure({ title, summary, aside, defaultOpen = false, classNa
                 </button>
                 {aside ? <span className="flex shrink-0 items-center pr-4">{aside}</span> : null}
             </div>
-            {open ? <div className="min-w-0 max-w-full border-t border-border/60 p-4">{children}</div> : null}
+            {open ? <div className="min-w-0 max-w-full px-4 pb-4">{children}</div> : null}
         </div>
     );
 }
 
-export function Field({ label, tip, hint, children }: { label: string; tip?: string; hint?: string; children: ReactNode }) {
+export function Field({ label, tip, children }: { label: string; tip?: string; hint?: string; children: ReactNode }) {
     return (
         <div className="min-w-0">
-            {/* 标签行最小 20px：带/不带 HelpTip 的字段基线对齐；长词只折行不裁字。 */}
+            {/* 标签行最小 20px：带/不带 HelpTip 的字段基线对齐；长词只折行不裁字。hint 不再渲染（R2）。 */}
             <div className="mb-2 flex min-h-5 min-w-0 items-center gap-1 text-xs font-medium leading-5 text-muted-foreground">
                 <span className="min-w-0 break-words" title={label}>{label}</span>
                 {tip ? <HelpTip content={tip} /> : null}
             </div>
             {children}
-            {hint ? <div className="mt-2 text-[11px] leading-5 text-muted-foreground">{hint}</div> : null}
         </div>
     );
 }
@@ -123,7 +122,7 @@ export const inputCls = 'h-9 w-full rounded-xl border border-input bg-background
 
 /** 卡片正文：统一 16px 内边距（桌面 24px），8pt 节奏；flex-1 把正文撑满整卡高；子项一律 min-w-0，390px 不被撑宽。 */
 export function CardBody({ children, className }: { children: ReactNode; className?: string }) {
-    return <div className={cn('flex-1 min-w-0 max-w-full px-4 py-4 sm:px-6', className)}>{children}</div>;
+    return <div className={cn('flex-1 min-w-0 max-w-full px-4 pb-4 sm:px-6 sm:pb-6', className)}>{children}</div>;
 }
 
 /** 4 / 8 / 12 列内容栅格（整行 4 字段）：子项自带 min-w-0，按档位跨 4 / 4 / 3 列。 */
@@ -136,15 +135,14 @@ export const halfFieldGridCls = 'grid min-w-0 max-w-full grid-cols-4 gap-4 md:gr
 export const metricGridCls = 'grid min-w-0 max-w-full grid-cols-4 gap-2 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-2 [&>*]:min-w-0 [&>*]:md:col-span-4 [&>*]:lg:col-span-3';
 
 /** 总览卡右侧的三枚紧凑指标（手机 / 平板 / 桌面都是 3 枚一行、平分半栏）：子项一律 min-w-0。 */
-export const compactMetricGridCls = 'grid h-full min-w-0 max-w-full grid-cols-3 gap-2 [&>*]:min-w-0';
+export const compactMetricGridCls = 'grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-3 sm:gap-6';
 
-/** 指标格（总览卡 / 费用卡共用）：三枚一格等高；长数字宁可截断带 title，也不把格子撑宽。 */
-export function MetricTile({ label, value, sub, title }: { label: string; value: string; sub?: string; title?: string }) {
+/** 指标格（总览卡 / 费用卡共用）：无边框无底色，标签一行不折、数值不截断；`sub` 保留在类型里但不再渲染（R2）。 */
+export function MetricTile({ label, value, title }: { label: string; value: string; sub?: string; title?: string }) {
     return (
-        <div className="min-w-0 max-w-full flex h-full flex-col gap-2 rounded-2xl border border-border/70 bg-card/80 px-2 py-2 sm:px-4 sm:py-4">
-            <div className="min-h-8 min-w-0 break-words text-xs leading-4 text-muted-foreground">{label}</div>
-            <div className="truncate text-lg sm:text-xl font-semibold tabular-nums" title={title ?? value}>{value}</div>
-            {sub ? <div className="mt-auto line-clamp-2 min-w-0 text-[11px] leading-4 text-muted-foreground" title={sub}>{sub}</div> : null}
+        <div className="flex min-w-0 flex-col gap-2 max-sm:flex-row max-sm:items-baseline max-sm:justify-between">
+            <div className="whitespace-nowrap text-xs text-muted-foreground">{label}</div>
+            <div className="text-2xl font-semibold leading-none tabular-nums" title={title ?? value}>{value}</div>
         </div>
     );
 }

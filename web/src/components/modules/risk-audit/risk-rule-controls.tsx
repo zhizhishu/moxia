@@ -29,7 +29,7 @@ const PRESET_COPY: Record<PresetLocale, PresetCopy> = {
         title: '开源预设规则包',
         hint: '内置 OWASP / Llama Guard 判断与本地字面词条，一键补齐缺失规则。',
         count: (n) => `（${n} 条规则）`,
-        done: '已全部导入 ✓',
+        done: '已全部导入',
         add: (n) => `一键导入（+${n} 条）`,
         emptyAction: (n) => `一键导入推荐安全包（${n} 条）`,
         saved: (n) => `已导入 ${n} 条预设规则`,
@@ -38,7 +38,7 @@ const PRESET_COPY: Record<PresetLocale, PresetCopy> = {
         title: '開源預設規則包',
         hint: '內建 OWASP / Llama Guard 判斷與本地字面詞條，一鍵補齊缺失規則。',
         count: (n) => `（${n} 條規則）`,
-        done: '已全部匯入 ✓',
+        done: '已全部匯入',
         add: (n) => `一鍵匯入（+${n} 條）`,
         emptyAction: (n) => `一鍵匯入推薦安全包（${n} 條）`,
         saved: (n) => `已匯入 ${n} 條預設規則`,
@@ -47,7 +47,7 @@ const PRESET_COPY: Record<PresetLocale, PresetCopy> = {
         title: 'Open-source rule packs',
         hint: 'OWASP / Llama Guard judgments plus local literal phrases; adds only the rules you are missing.',
         count: (n) => ` (${n} rules)`,
-        done: 'All imported ✓',
+        done: 'All imported',
         add: (n) => `Import (+${n})`,
         emptyAction: (n) => `Import the recommended pack (${n} rules)`,
         saved: (n) => `Imported ${n} preset rules`,
@@ -145,7 +145,7 @@ export function RuleThresholdQuick({ state, rule }: { state: RiskAuditState; rul
     const keepCustom = rule.threshold > 0 && !QUICK_THRESHOLDS.some((value) => sameThreshold(value, rule.threshold));
     const values = keepCustom ? [...QUICK_THRESHOLDS, rule.threshold].sort((a, b) => a - b) : QUICK_THRESHOLDS;
     return (
-        <div role="group" aria-label={`${t('rules.colThreshold')} · ${rule.name || rule.id}`} className="flex min-w-0 max-w-full flex-wrap items-center gap-1">
+        <div role="group" aria-label={`${t('rules.colThreshold')} · ${rule.name || rule.id}`} className="flex shrink-0 flex-nowrap items-center gap-1">
             {values.map((value) => {
                 const active = sameThreshold(value, rule.threshold);
                 return (
@@ -185,7 +185,7 @@ export function RulePresetStrip({ state }: { state: RiskAuditState }) {
                         const missing = missingRulesForPack(pack.id, state.draft.rules, locale);
                         const installed = missing.length === 0;
                         return (
-                            <li key={pack.id} className="flex min-w-0 max-w-full flex-col gap-2 rounded-2xl border border-border/70 bg-muted/20 px-4 py-2">
+                            <li key={pack.id} className="flex min-w-0 max-w-full flex-col gap-2 rounded-2xl bg-background px-4 py-2">
                                 <div className="min-w-0 break-words text-xs font-semibold leading-5">{pack.title[locale]}</div>
                                 <div className="min-w-0 break-words text-[11px] leading-5 text-muted-foreground">{pack.source}{copy.count(pack.rules.length)}</div>
                                 <button

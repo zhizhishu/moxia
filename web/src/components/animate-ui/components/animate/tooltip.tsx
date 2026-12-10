@@ -16,8 +16,8 @@ import { cn } from '@/lib/utils';
 
 type TooltipProviderProps = TooltipProviderPrimitiveProps;
 
-function TooltipProvider({ openDelay = 0, ...props }: TooltipProviderProps) {
-  return <TooltipProviderPrimitive openDelay={openDelay} {...props} />;
+function TooltipProvider({ openDelay = 350, closeDelay = 220, ...props }: TooltipProviderProps) {
+  return <TooltipProviderPrimitive openDelay={openDelay} closeDelay={closeDelay} {...props} />;
 }
 
 type TooltipProps = TooltipPrimitiveProps;

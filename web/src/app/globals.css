@@ -67,6 +67,9 @@
   --z-dialog: 60;
   --z-toast: 80;
   --z-lightbox: 90;
+  --motion-enter-ease: cubic-bezier(0.32, 0.72, 0, 1);
+  --motion-exit-ease: cubic-bezier(0.4, 0, 1, 1);
+  --motion-soft-ease: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 html.dark,
@@ -173,6 +176,9 @@ html.dark,
   --shadow-lg: var(--elevation-lg);
   --shadow-xl: var(--elevation-xl);
   --shadow-2xl: var(--elevation-2xl);
+  --ease-enter: var(--motion-enter-ease);
+  --ease-exit: var(--motion-exit-ease);
+  --ease-soft: var(--motion-soft-ease);
 }
 
 @layer base {

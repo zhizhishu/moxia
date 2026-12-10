@@ -51,9 +51,10 @@ const ADVANCED_COPY: Record<PresetLocale, AdvancedCopy> = {
     },
 };
 
-function Field({ label, tip, hint, right, children }: {
+function Field({ label, tip, right, children }: {
     label: string;
     tip?: string;
+    /** 仅保留在类型里兼容调用：提示行不再渲染（R2，一个概念只留一处说明）。 */
     hint?: string;
     right?: ReactNode;
     children: ReactNode;
@@ -67,7 +68,6 @@ function Field({ label, tip, hint, right, children }: {
                 {right ? <span className="ml-auto shrink-0 font-normal">{right}</span> : null}
             </div>
             {children}
-            {hint ? <div className="mt-2 text-[11px] leading-5 text-muted-foreground">{hint}</div> : null}
         </div>
     );
 }
@@ -162,7 +162,7 @@ export function RuleDialog({ mode, rule, others, saving, onSave, onDelete, onClo
                             right={<span className="tabular-nums">{value.instructions.length} {td('chars')}</span>}
                         >
                             {summary ? (
-                                <p className="mb-2 min-w-0 max-w-full break-words rounded-xl bg-muted/40 px-4 py-2 text-xs leading-5 text-muted-foreground">
+                                <p className="mb-2 min-w-0 max-w-full break-words text-xs leading-5 text-muted-foreground">
                                     <span className="font-medium">{copy.plain} · </span>{summary}
                                 </p>
                             ) : null}
@@ -228,7 +228,7 @@ export function RuleDialog({ mode, rule, others, saving, onSave, onDelete, onClo
                         </Field>
                     </div>
 
-                    <label className="mt-4 flex items-center gap-4 rounded-2xl border border-border/70 bg-muted/20 px-4 py-4">
+                    <label className="mt-4 flex items-center gap-4">
                         <div className="min-w-0 flex-1">
                             <div className="text-sm font-medium">{td('enabled')}</div>
                             <div className="text-xs text-muted-foreground">{td('enabledHint')}</div>

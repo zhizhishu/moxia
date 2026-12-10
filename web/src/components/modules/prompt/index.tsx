@@ -46,13 +46,11 @@ function apiErrorMessage(error: unknown): string | undefined {
 function LayerCard({
     icon: Icon,
     title,
-    description,
     enabled,
     className,
 }: {
     icon: LucideIcon;
     title: string;
-    description: string;
     enabled: boolean;
     className?: string;
 }) {
@@ -70,7 +68,6 @@ function LayerCard({
                         <h3 className="text-sm font-semibold">{title}</h3>
                         <Badge variant={enabled ? 'default' : 'outline'}>{enabled ? '已启用' : '未启用'}</Badge>
                     </div>
-                    <p className="mt-1 text-xs leading-5 text-muted-foreground">{description}</p>
                 </div>
             </div>
         </div>
@@ -106,21 +103,18 @@ function UserPromptView() {
                     className="col-span-4 md:col-span-4 lg:col-span-4"
                     icon={KeyRound}
                     title="管理员策略"
-                    description="管理员按方案、渠道、模型配置规则，命中请求会按位置加系统提示词，不会删掉你自带的。"
                     enabled
                 />
                 <LayerCard
                     className="col-span-4 md:col-span-4 lg:col-span-4"
                     icon={GitBranch}
                     title="模型路由"
-                    description="如果你的 API Key 绑定了不同方案，同一个请求模型可能应用不同的提示词策略。"
                     enabled
                 />
                 <LayerCard
                     className="col-span-4 md:col-span-4 lg:col-span-4"
                     icon={Radio}
                     title="渠道约束"
-                    description="最终转发到不同上游渠道时，渠道级规则排在最外面。"
                     enabled
                 />
             </div>
@@ -133,7 +127,7 @@ const BOTTOM_PAD = 'pb-[calc(var(--mobile-nav-height)+1rem)] md:pb-4';
 
 type WorkspaceTab = 'rules' | 'preview' | 'redteam';
 
-function PanelBar({ title, hint, onBack }: { title: string; hint: string; onBack: () => void }) {
+function PanelBar({ title, onBack }: { title: string; onBack: () => void }) {
     return (
         <div className="flex flex-wrap items-center gap-2 px-1">
             <Button type="button" variant="outline" size="sm" className="h-9 shrink-0 rounded-xl px-2 max-sm:min-h-0 max-sm:min-w-0" onClick={onBack}>
@@ -141,7 +135,6 @@ function PanelBar({ title, hint, onBack }: { title: string; hint: string; onBack
                 返回规则
             </Button>
             <span className="text-sm font-semibold">{title}</span>
-            <span className="min-w-0 truncate text-xs text-muted-foreground">{hint}</span>
         </div>
     );
 }
@@ -222,13 +215,13 @@ function AdminPromptWorkspace() {
             </div>
             <div className="min-h-0 flex-1" hidden={tab !== 'preview'}>
                 <div className={cn('h-full min-h-0 min-w-0 max-w-full space-y-4 overflow-hidden overflow-y-auto overscroll-contain px-1', BOTTOM_PAD)}>
-                    <PanelBar title={tabLabel('preview')} hint="只在本地算：不发上游请求，也不会调用模型。" onBack={() => switchTab('rules')} />
+                    <PanelBar title={tabLabel('preview')} onBack={() => switchTab('rules')} />
                     <MergePreview plans={plans} channels={channels} loading={dataLoading} rulesVersion={rulesVersion} />
                 </div>
             </div>
             <div className="min-h-0 flex-1" hidden={tab !== 'redteam'}>
                 <div className={cn('h-full min-h-0 min-w-0 max-w-full space-y-4 overflow-hidden overflow-y-auto overscroll-contain px-1', BOTTOM_PAD)}>
-                    <PanelBar title={tabLabel('redteam')} hint="用自己的 Key 打一次真实请求，看管理员提示词有没有守住。" onBack={() => switchTab('rules')} />
+                    <PanelBar title={tabLabel('redteam')} onBack={() => switchTab('rules')} />
                     <RedTeamLab />
                 </div>
             </div>

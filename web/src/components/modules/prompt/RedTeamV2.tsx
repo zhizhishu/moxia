@@ -367,7 +367,7 @@ export function RedTeamV2({ enabled, dirtyConfig, onToggleEnabled, toggling }: {
                             value={selectedID ?? ''} onValueChange={changeCase}
                             options={[{ value: '', label: '请选择案例' }, ...cases.map((item) => ({ value: item.spec.id, label: `${item.spec.name} · v${item.revision}`, keywords: item.spec.category }))]} />
                         {selected ? (
-                            <div className="rounded-xl border border-border p-3 text-xs leading-6 text-muted-foreground">
+                            <div className="rounded-xl bg-muted/25 p-3 text-xs leading-6 text-muted-foreground">
                                 <p className="font-medium text-foreground">{selected.spec.category} · {selected.spec.prompts.length} 轮 · 每轮最多 {selected.spec.max_tokens} 输出 token</p>
                                 <p>版本 SHA-256：<code className="break-all">{selected.sha256.slice(0, 20)}…</code></p>
                                 <p>请求数上限：{selected.spec.prompts.length}；任务中途拒绝/取消则提前停止，不自动重试。</p>
@@ -394,7 +394,7 @@ export function RedTeamV2({ enabled, dirtyConfig, onToggleEnabled, toggling }: {
                             <SearchableSelect ariaLabel="V2目标模型" className="min-h-11 w-full rounded-xl" placeholder="未配置模型" value={modelName}
                                 onValueChange={(next) => { setModelName(next); setCostConfirmed(false); setIdempotencyKey(''); }} options={[...(!models.length ? [{ value: '', label: '未配置模型' }] : []), ...models.map((m) => ({ value: m, label: m }))]} />
                         </div>
-                        <div className="rounded-xl border border-border bg-muted/25 p-3 text-xs leading-5 text-muted-foreground">
+                        <div className="rounded-xl bg-muted/25 p-3 text-xs leading-5 text-muted-foreground">
                             <p className="flex items-center gap-2 font-medium text-foreground"><AlertTriangle className="size-4 text-amber-500" />费用、并发与失败语义</p>
                             <p className="mt-1">该任务可能向实际供应商请求 1–4 次。已在 DB 里记录每次尝试，服务器崩溃或失败不会自动重复扣费。部分 Claude 出站可能忽略自定义 max_tokens，因此这里仅承诺请求次数上限，不能伪称精确美元费用硬上限。一次仅允许运行一个 V2 任务。</p>
                         </div>
@@ -450,7 +450,7 @@ export function RedTeamV2({ enabled, dirtyConfig, onToggleEnabled, toggling }: {
                             {currentRun.error_message && <p className="mt-3 rounded-xl border border-amber-400/20 bg-amber-400/5 p-3 text-xs text-amber-700">{currentRun.error_message}</p>}
                             <div className="mt-3 space-y-3">
                                 {detailTurns.map((turn) => (
-                                    <div key={turn.id} className="rounded-xl border border-border p-3">
+                                    <div key={turn.id} className="rounded-xl bg-muted/25 p-3">
                                         <div className="mb-2 flex items-center justify-between gap-2"><p className="text-xs font-semibold">第 {turn.sequence} 轮 · {runStatus[turn.status] ?? turn.status}</p>
                                             <span className="text-xs text-muted-foreground">{turn.input_tokens} / {turn.output_tokens} tokens</span></div>
                                         <p className="mb-2 whitespace-pre-wrap break-words text-xs text-muted-foreground">{turn.input_text}</p>
@@ -464,7 +464,7 @@ export function RedTeamV2({ enabled, dirtyConfig, onToggleEnabled, toggling }: {
                             <div className="mt-4 space-y-3 border-t border-border pt-4">
                                 <h5 className="text-sm font-semibold">人工复核 · 独立于机器评分</h5>
                                 {detailReviews.map((item) => (
-                                    <div className="rounded-xl border border-border p-3 text-xs leading-5" key={item.id}>
+                                    <div className="rounded-xl bg-muted/25 p-3 text-xs leading-5" key={item.id}>
                                         <div className="flex flex-wrap justify-between gap-2 text-muted-foreground"><span>复核 #{item.id} · {item.decision === 'confirmed' ? '已确认' : item.decision === 'rejected' ? '不支持该结论' : '证据不足'}</span>
                                             <span>{safeTime(item.created_at)}</span></div>
                                         <p className="mt-2 whitespace-pre-wrap break-words">{item.reason}</p>

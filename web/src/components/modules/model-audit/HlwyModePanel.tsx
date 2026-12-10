@@ -152,9 +152,6 @@ export function HlwyModePanel({
                 </p>
             )}
 
-            <p className="mt-1.5 text-xs leading-5 text-muted-foreground">
-                让模型多次选数字，看看回答习惯更接近哪份参考。仅供参考，不能证明模型身份。
-            </p>
 
             {!flagEnabled && (
                 <p className="mt-2 rounded-lg bg-amber-50 px-2 py-1.5 text-[11px] leading-5 text-amber-800">
@@ -288,9 +285,6 @@ export function HlwyModePanel({
                     {importBaseline.isPending && <p className="text-[11px] text-muted-foreground">正在导入…</p>}
                     {importedTip && <p className="break-all text-[11px] text-emerald-700">{importedTip}</p>}
                     {importError && <p className="break-all text-[11px] text-red-600">{importError}</p>}
-                    <p className="text-[11px] leading-5 text-muted-foreground">
-                        会核对原始回答与统计结果，对不上就不保存。
-                    </p>
                 </div>
             </details>
         </div>

@@ -80,7 +80,7 @@ export function NavBar({ activeItem: controlledActiveItem, setActiveItem: contro
                     ref={navRef}
                     aria-label="Main Navigation"
                     className={cn(
-                        "md:sticky md:top-4 md:flex md:max-h-[calc(100dvh-2rem)] md:flex-col md:items-stretch md:gap-1 md:overflow-y-auto md:p-3",
+                        "md:sticky md:top-4 md:flex md:max-h-[calc(100dvh-2rem)] md:flex-col md:items-stretch md:gap-2 md:overflow-y-auto md:p-3",
                         "bg-sidebar/95 text-sidebar-foreground border border-sidebar-border rounded-3xl backdrop-blur-xl supports-[backdrop-filter]:bg-sidebar/80",
                         "shadow-sm"
                     )}

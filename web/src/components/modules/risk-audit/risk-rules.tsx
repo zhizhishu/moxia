@@ -3,8 +3,9 @@
 import { Pencil, Plus } from 'lucide-react';
 import { blankRequestAuditRule, type RequestAuditRule } from '@/api/endpoints/request-audit';
 import { Switch } from '@/components/ui/switch';
-import { HelpTip, btn, btnPrimary } from '@/components/modules/user/components/ui-bits';
+import { btn, btnPrimary } from '@/components/modules/user/components/ui-bits';
 import { cn } from '@/lib/utils';
+import { INTENT_ROW, IntentActions } from '../../ui/intent-actions';
 import { Card } from './risk-fields';
 import { PresetEmptyAction, RuleActionToggle, RulePresetStrip, RuleThresholdQuick } from './risk-rule-controls';
 import { presetRuleSummary } from './rule-summaries';
@@ -17,7 +18,7 @@ type Translate = RiskAuditState['t'];
 function RuleDescription({ rule, locale }: { rule: RequestAuditRule; locale: string }) {
     const text = presetRuleSummary(rule.id, locale) ?? rule.instructions;
     if (!text) return null;
-    return <span className="block line-clamp-2 break-words text-xs leading-5 text-muted-foreground" title={rule.instructions || text}>{text}</span>;
+    return <span className="block line-clamp-1 break-words text-xs leading-5 text-muted-foreground" title={rule.instructions || text}>{text}</span>;
 }
 
 /** 关键词（本地字面词条）：桌面列没有词条时仍显示「—」；手机端整行只在真有词条时才渲染。 */
@@ -70,13 +71,7 @@ export function renderRiskRules(state: RiskAuditState) {
                     </div>
                 )}
                 footer={(
-                    <>
-                        <span className="min-w-0 max-w-full break-words">{t('rules.footer', { n: draft.rules.length, on: enabledRules })}</span>
-                        <span className="ml-auto flex min-w-0 max-w-full items-center gap-1">
-                            <span className="min-w-0 break-words">{t('rules.footerHint')}</span>
-                            <HelpTip content={t('rules.footerTip')} align="end" />
-                        </span>
-                    </>
+                    <span className="min-w-0 max-w-full break-words">{t('rules.footer', { n: draft.rules.length, on: enabledRules })}</span>
                 )}
             >
                 <RulePresetStrip state={state} />
@@ -89,7 +84,7 @@ export function renderRiskRules(state: RiskAuditState) {
                                 <th className="py-2 pl-4 pr-2 font-medium sm:pl-6">{t('rules.colRule')}</th>
                                 <th className="w-[160px] px-2 py-2 font-medium">{t('rules.colKeywords')}</th>
                                 <th className="w-[112px] px-2 py-2 font-medium">{t('rules.colAction')}</th>
-                                <th className="w-[176px] px-2 py-2 font-medium">{t('rules.colThreshold')}</th>
+                                <th className="w-44 whitespace-nowrap px-2 py-2 font-medium">{t('rules.colThreshold')}</th>
                                 <th className="w-[72px] px-2 py-2 font-medium">{t('rules.colEnabled')}</th>
                                 <th className="w-[96px] py-2 pl-2 pr-4 font-medium sm:pr-6"><span className="sr-only">{t('rules.colEdit')}</span></th>
                             </tr>
@@ -116,7 +111,7 @@ export function renderRiskRules(state: RiskAuditState) {
                                             edit(rule);
                                         }
                                     }}
-                                    className="cursor-pointer border-b border-border/50 align-top transition-colors last:border-b-0 hover:bg-muted/40 focus-visible:bg-muted/40 focus-visible:outline-none"
+                                    className={cn(INTENT_ROW, 'cursor-pointer border-b border-border/50 align-top transition-colors last:border-b-0 hover:bg-muted/40 focus-visible:bg-muted/40 focus-visible:outline-none')}
                                 >
                                     <td className="max-w-0 py-4 pl-4 pr-2 sm:pl-6">
                                         <div className="truncate text-sm font-semibold leading-5">{rule.name || rule.id}</div>
@@ -137,7 +132,9 @@ export function renderRiskRules(state: RiskAuditState) {
                                         />
                                     </td>
                                     <td className="py-4 pl-2 pr-4 sm:pr-6" onClick={(event) => event.stopPropagation()}>
-                                        <RuleEditButton t={t} rule={rule} onEdit={() => edit(rule)} />
+                                        <IntentActions>
+                                            <RuleEditButton t={t} rule={rule} onEdit={() => edit(rule)} />
+                                        </IntentActions>
                                     </td>
                                 </tr>
                             ))}
@@ -153,7 +150,7 @@ export function renderRiskRules(state: RiskAuditState) {
                             <PresetEmptyAction state={state} />
                         </li>
                     ) : draft.rules.map((rule) => (
-                        <li key={rule.id} className="flex min-w-0 max-w-full flex-col gap-2 px-4 py-4">
+                        <li key={rule.id} className={cn(INTENT_ROW, 'flex min-w-0 max-w-full flex-col gap-2 px-4 py-4')}>
                             <div className="flex min-w-0 max-w-full items-start gap-2">
                                 <button
                                     type="button"
@@ -173,7 +170,9 @@ export function renderRiskRules(state: RiskAuditState) {
                             <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
                                 <RuleActionToggle state={state} rule={rule} />
                                 <RuleThresholdQuick state={state} rule={rule} />
-                                <RuleEditButton t={t} rule={rule} onEdit={() => edit(rule)} className="ml-auto" />
+                                <IntentActions className="ml-auto">
+                                    <RuleEditButton t={t} rule={rule} onEdit={() => edit(rule)} />
+                                </IntentActions>
                             </div>
                             {(rule.literals ?? []).length > 0 ? (
                                 <div className="flex min-w-0 max-w-full items-start gap-2">

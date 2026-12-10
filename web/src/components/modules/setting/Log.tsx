@@ -242,26 +242,24 @@ export function SettingLog({ section }: { section?: SettingLogSection } = {}) {
 
     // 上游错误自动救援：与日志无关，单独成卡放到「转发与容错」。
     const rescueCard = (
-        <div className="rounded-3xl border border-border bg-card p-6 space-y-5">
+        <div className="rounded-3xl border border-border bg-card p-6 space-y-6">
             <h2 className="text-lg font-bold text-card-foreground flex items-center gap-2">
                 <LifeBuoy className="h-5 w-5" />
                 {t('log.rescue.title')}
             </h2>
-            <div className="space-y-3 rounded-2xl border border-sky-500/30 bg-sky-500/5 p-4">
+            <div className="space-y-4 rounded-2xl bg-background p-4">
                 <div className="flex items-center justify-between gap-4">
                     <div className="flex flex-col gap-1">
-                        <span className="text-sm font-medium">{t('log.intervention.label')}</span>
-                        <span className="text-xs text-muted-foreground">{t('log.intervention.description')}</span>
+                        <span className="text-sm font-medium" title={t('log.intervention.description')}>{t('log.intervention.label')}</span>
                     </div>
                     <Switch
                         checked={interventionEnabled}
                         onCheckedChange={handleInterventionEnabledChange}
                     />
                 </div>
-                <div className="flex items-center justify-between gap-4 border-t border-amber-500/20 pt-3">
+                <div className="flex items-center justify-between gap-4 pt-2">
                     <div className="flex flex-col gap-1">
-                        <span className="text-sm font-medium">{t('log.noBreaker.label')}</span>
-                        <span className="text-xs text-muted-foreground">{t('log.noBreaker.hint')}</span>
+                        <span className="text-sm font-medium" title={t('log.noBreaker.hint')}>{t('log.noBreaker.label')}</span>
                     </div>
                     <Input
                         type="number"

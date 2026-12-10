@@ -228,7 +228,7 @@ export function RiskScope({ state }: { state: RiskAuditState }) {
 
     return (
         <div className="min-w-0 max-w-full overflow-x-clip">
-            <Card title={t('scope.title')} collapsible defaultOpen={!settled} summary={preview}>
+            <Card title={t('scope.title')} collapsible defaultOpen={!settled} summary={draft.scope === 'off' ? t('decision.scopeOff') : sideSummary}>
                 <CardBody>
                     <Seg
                         value={draft.scope}
@@ -280,9 +280,9 @@ export function RiskScope({ state }: { state: RiskAuditState }) {
                         </>
                     ) : null}
 
-                    {/* 卡底部：草稿预览（列出具体包含项与排除项的真实名称/ID）+ 不生效 / 冲突说明。 */}
-                    <p className="mt-4 min-w-0 max-w-full rounded-2xl border border-border/70 bg-muted/30 px-4 py-2 break-words text-xs leading-5 text-foreground">
-                        {scopePreviewText(t, draft, lookups)}
+                    {/* 卡底部：展开时唯一的一句完整预览（列出具体包含项与排除项的真实名称/ID），不再是嵌套盒子。 */}
+                    <p className="mt-4 min-w-0 max-w-full break-words text-xs leading-5 text-foreground">
+                        {preview}
                     </p>
                     {scopeFullyExcluded(draft) ? (
                         <p role="status" className="mt-2 min-w-0 max-w-full break-words text-[11px] leading-5 text-amber-700 dark:text-amber-400">
