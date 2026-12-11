@@ -61,7 +61,9 @@ function findingStyle(severity: string | undefined): string {
             return 'border-amber-500/40 bg-amber-500/5';
         default:
             // low 与未知档都用中性色：低危项是观察，不是判决。
-            return 'border-border bg-background/60';
+            // 中性项不再自成一框：外框由 FindingRow 用发丝行分隔（同一份证据列表里只给
+            // 需要强调的档位留彩色框，避免框套框）。
+            return '';
     }
 }
 
@@ -182,7 +184,10 @@ function FindingRow({ finding }: { finding: AuditReportFinding }) {
     const styleSeverity = notApplicable ? undefined : severity;
 
     return (
-        <li className={cn('rounded-lg border px-3 py-2', findingStyle(styleSeverity))}>
+        <li className={cn(
+            findingStyle(styleSeverity) ? 'rounded-lg border px-3 py-2' : 'border-t border-hairline pt-3 first:border-t-0 first:pt-0',
+            findingStyle(styleSeverity),
+        )}>
             <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1">
                 <span className="min-w-0 text-xs leading-5 text-foreground">{finding.title ?? finding.probe ?? ''}</span>
                 {notApplicable ? (
@@ -286,7 +291,7 @@ export function AuditReportPanel({ report, defaultOpen = false }: { report?: str
     ].filter(Boolean);
 
     return (
-        <div className="min-w-0 rounded-xl border border-border bg-muted/20 px-4 py-3">
+        <div className="min-w-0 rounded-2xl bg-surface-region p-4" data-slot="region">
             <button
                 type="button"
                 onClick={() => setExpanded((v) => !v)}
@@ -341,7 +346,7 @@ export function AuditReportPanel({ report, defaultOpen = false }: { report?: str
                     )}
                     {/* 原始观测：每个探针测出的原始数据，不管有没有问题都列（证据，不是结论）。 */}
                     {results.length > 0 && (
-                        <div className="rounded-lg border border-border bg-background/60 px-3 py-2">
+                        <div className="border-t border-hairline pt-3">
                             <button
                                 type="button"
                                 onClick={() => setShowResults((v) => !v)}

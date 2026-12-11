@@ -90,6 +90,8 @@ export function Key() {
     const filtered = filterKeys(sorted, filters, spentOf, nowSec, ownerName);
     const counts = keyStatusCounts(sorted, filters, spentOf, nowSec, ownerName);
     const paged = paginate(filtered, page, PAGE_SIZE);
+    // 翻页 / 筛选变化：表体淡入一次（R2，只换内容不改布局）；搜索框每键都改 filters，不参与 key；轮询刷新不参与 key，不重放。
+    const tableKey = `${paged.page}|${filters.status}|${filters.owners.join()}|${filters.plans.join()}|${filters.families.join()}`;
     const liveSelected = [...selected].filter((id) => keys.some((k) => k.id === id));
     const drawerKey = drawer.keyID ? keys.find((k) => k.id === drawer.keyID) ?? null : null;
 
@@ -140,7 +142,7 @@ export function Key() {
             {/* 管理员多一个「访客」页签：临时发给客人的 Key，和普通 Key 分开管。普通用户看不到。 */}
             {isAdmin && (
                 <div className="px-1" data-key-sections>
-                    <Seg value={section} onChange={setSection} options={[
+                    <Seg glide value={section} onChange={setSection} options={[
                         { value: 'keys', label: t('sections.keys') },
                         { value: 'guest', label: <span className="inline-flex items-center gap-1.5"><UserRound className="size-3.5" />{t('sections.guest')}</span> },
                     ]} />
@@ -162,7 +164,7 @@ export function Key() {
             {/* 手机：管理员去用户管理的按钮 + 搜索 + 新建，状态页签横排 */}
             <div className="space-y-3 md:hidden">
                 {isAdmin && (
-                    <div data-key-admin-mine className="rounded-3xl border border-border bg-muted/40 p-2">
+                    <div data-key-admin-mine className="rounded-2xl bg-surface-region p-2" data-slot="region">
                         <button type="button" className={cn(btn, 'w-full justify-center max-sm:min-h-11')} onClick={() => setActiveItem('user')}>
                             <Users className="size-4" />{t('page.goUsers')}
                         </button>
@@ -187,7 +189,7 @@ export function Key() {
                         {liveSelected.length > 0
                             ? <KeysBulkActions selected={liveSelected} keys={keys} onClear={() => setSelected(new Set())} />
                             : <KeysToolbar filters={filters} setFilters={setFilters} counts={counts} owners={ownerOptions} plans={planOptions} />}
-                        <div className="w-full overflow-x-auto">
+                        <div key={tableKey} className="w-full animate-[reveal-in_240ms_var(--motion-enter-ease)] overflow-x-auto motion-reduce:animate-none">
                             <KeysTable keys={paged.items} spentOf={spentOf} unpricedOf={unpricedOf} ownerOf={ownerOf} nowSec={nowSec} selected={selected} onSelect={toggleOne} onSelectPage={togglePage} handlers={handlers} />
                         </div>
                         {paged.total === 0 && empty}

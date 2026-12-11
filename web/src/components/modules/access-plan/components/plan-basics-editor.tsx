@@ -148,7 +148,7 @@ export function PlanBasicsEditor({ plan }: { plan: AccessPlan }) {
     return (
         <>
             <UnsavedChangesConfirm open={confirmCloseOpen} onKeepEditing={() => setConfirmCloseOpen(false)} onDiscard={cancelEdit} />
-            <div className="min-w-0 rounded-2xl bg-background p-4">
+            <div className="min-w-0 rounded-2xl bg-surface-region p-4" data-slot="region">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="min-w-0">
                         <h3 className="flex items-center gap-2 text-base font-semibold">

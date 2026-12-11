@@ -24,7 +24,8 @@ export type RouteMobileListProps = {
 export function RouteMobileList({ rows, channelNameByID, onEditRequest, onPriorityChange }: RouteMobileListProps) {
     const t = accessPlanText;
     return (
-        <div className="space-y-3 border-t border-border/70 px-3 py-4 md:hidden" aria-label={t('routes.canvasTitle')}>
+        <div className="grid min-w-0 grid-rows-[1fr] border-t border-hairline animate-[reveal-rows_280ms_var(--motion-enter-ease)] motion-reduce:animate-none md:hidden">
+        <div className="-m-1 min-h-0 space-y-3 overflow-hidden px-4 py-5" aria-label={t('routes.canvasTitle')}>
             {rows.map((row) => (
                 <article key={row.requestKey || row.requestModel} className="space-y-2 rounded-xl border border-border/70 bg-card p-3">
                     <div className="flex items-start justify-between gap-2">
@@ -79,6 +80,7 @@ export function RouteMobileList({ rows, channelNameByID, onEditRequest, onPriori
                     })}
                 </article>
             ))}
+        </div>
         </div>
     );
 }

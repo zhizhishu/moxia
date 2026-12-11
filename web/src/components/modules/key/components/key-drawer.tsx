@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { BookOpen, Check, Copy, Loader2, Trash2, X } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { useCopyToClipboard } from '@uidotdev/usehooks';
@@ -250,13 +250,14 @@ function DialogBody({ apiKey, tab, onTabChange, users, plans, spentOf, lockedUse
             <DialogHead apiKey={apiKey} spent={spent} nowSec={nowSec} isAdmin={isAdmin} onClose={onClose} />
             {apiKey && (
                 <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/60 px-4 py-3 sm:px-6">
-                    <Seg value={tab} onChange={onTabChange} options={[{ value: 'settings', label: t('settings') }, { value: 'usage', label: t('usage') }]} />
+                    <Seg glide value={tab} onChange={onTabChange} options={[{ value: 'settings', label: t('settings') }, { value: 'usage', label: t('usage') }]} />
                     {tab === 'usage'
                         ? <UsageRangeSeg value={range} onChange={setRange} />
                         : <button type="button" data-compact="true" className={cn(btn, 'h-8')} onClick={() => onGuide(apiKey)}><BookOpen className="size-4" />{t('guide')}</button>}
                 </div>
             )}
             <div className="min-h-0 flex-auto overflow-y-auto overscroll-contain px-4 pt-5 pb-6 sm:px-6">
+                <div key={apiKey ? tab : 'new'} className="animate-[reveal-in_240ms_var(--motion-enter-ease)] motion-reduce:animate-none">
                 {apiKey && tab === 'usage' ? (
                     <KeyUsageTab apiKey={apiKey} range={range} spent={spent} nowSec={nowSec} onViewLogs={() => onViewLogs(apiKey)} />
                 ) : (
@@ -295,7 +296,7 @@ function DialogBody({ apiKey, tab, onTabChange, users, plans, spentOf, lockedUse
                                             </div>
                                         )}
                                     </div>
-                                    <label className="flex items-center gap-3 rounded-2xl bg-background px-4 py-3">
+                                    <label className="flex items-center gap-3 rounded-2xl bg-surface-region px-4 py-3" data-slot="region">
                                         <div className="min-w-0 flex-1">
                                             <div className="text-sm font-medium">{draft.enabled ? t('enabledOn') : t('enabledOff')}</div>
                                             <div className="text-xs text-muted-foreground">{t('enabledHint')}</div>
@@ -316,7 +317,7 @@ function DialogBody({ apiKey, tab, onTabChange, users, plans, spentOf, lockedUse
                                     onMode={(modelMode) => set({ modelMode })}
                                     onModels={(models) => set({ models })}
                                 />
-                                <section className="rounded-2xl bg-background p-4">
+                                <section className="rounded-2xl bg-surface-region p-4" data-slot="region">
                                     <div className="mb-2 flex min-w-0 items-center justify-between gap-2">
                                         <h4 className="flex min-w-0 items-center gap-1 text-sm font-semibold">{t('plans')}<HelpTip content={isAdmin ? t('plansTip') : t('plansTipUser')} /></h4>
                                         {isAdmin && <span className="shrink-0 text-xs text-muted-foreground">{t('plansHint')}</span>}
@@ -349,7 +350,7 @@ function DialogBody({ apiKey, tab, onTabChange, users, plans, spentOf, lockedUse
                             </div>
                         </div>
 
-                        <section className="rounded-2xl bg-background p-4">
+                        <section className="rounded-2xl bg-surface-region p-4" data-slot="region">
                             <div className="grid grid-cols-4 gap-4">
                                 <CapField className="col-span-4 min-w-0 sm:col-span-2" cap={draft.cap} capOk={capOk} capNum={capNum} spent={spent} showSpent={!!apiKey} onChange={(cap) => set({ cap })} />
                                 <ExpiryField className="col-span-4 min-w-0 sm:col-span-2" expireAt={draft.expireAt} nowSec={nowSec} onChange={(expireAt) => set({ expireAt })} />
@@ -357,6 +358,7 @@ function DialogBody({ apiKey, tab, onTabChange, users, plans, spentOf, lockedUse
                         </section>
                     </div>
                 )}
+                </div>
             </div>
             {(!apiKey || tab === 'settings') && (
                 <div className="flex shrink-0 items-center gap-2 border-t border-border bg-card px-4 py-4 sm:px-6">
@@ -364,7 +366,7 @@ function DialogBody({ apiKey, tab, onTabChange, users, plans, spentOf, lockedUse
                     <button type="button" className={cn(btn, 'ml-auto')} onClick={onClose}>{t('cancel')}</button>
                     <button type="button" className={btnPrimary} disabled={pending} onClick={save}>
                         {pending ? <Loader2 className="size-4 animate-spin" /> : <Check className="size-4" />}
-                        {apiKey ? t('save') : t('create')}
+                        <span data-slot="state-stack"><span key={apiKey ? 'save' : 'create'} data-state-label="">{apiKey ? t('save') : t('create')}</span><span aria-hidden="true" data-ghost={t('save')} /><span aria-hidden="true" data-ghost={t('create')} /></span>
                     </button>
                 </div>
             )}
@@ -401,14 +403,20 @@ function DialogHead({ apiKey, spent, nowSec, isAdmin, onClose }: { apiKey: APIKe
 function KeyLine({ value }: { value: string }) {
     const t = useTranslations('keys.drawer');
     const [, copy] = useCopyToClipboard();
+    // 复制后就地给一句「已复制」（1600ms 后回到「复制」），不弹 toast 跳宽度；卸载时清定时器。
+    const [copied, setCopied] = useState(false);
+    const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+    useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+    const flash = () => { setCopied(true); if (timer.current) clearTimeout(timer.current); timer.current = setTimeout(() => setCopied(false), 1600); };
     return (
-        <div className="flex items-center gap-2 rounded-2xl bg-background px-4 py-2">
+        <div className="flex items-center gap-2 rounded-xl p-3" data-slot="code-region">
             <div className="min-w-0 flex-1">
                 <div className="text-[11px] text-muted-foreground">{t('keyLabel')}</div>
                 <code className="block truncate font-mono text-sm">{maskKeyLong(value)}</code>
             </div>
-            <button type="button" data-compact="true" className={cn(btn, 'h-8')} onClick={async () => { await copy(value); toast.success(t('copied')); }}>
-                <Copy className="size-4" />{t('copy')}
+            <button type="button" data-compact="true" className={cn(btn, 'h-8')} onClick={async () => { await copy(value); flash(); toast.success(t('copied')); }}>
+                {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
+                {t('copy')}
             </button>
         </div>
     );

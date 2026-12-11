@@ -100,9 +100,9 @@ export function UserAPIKeys({ user, onClose }: { user: User; onClose: () => void
             ) : keys.length === 0 ? (
                 <div className="rounded-2xl border border-dashed border-border/70 px-4 py-8 text-center text-xs text-muted-foreground">{t('keys.empty')}</div>
             ) : (
-                <ul data-user-keys className="space-y-2 text-sm">
+                <div className="grid min-w-0 grid-rows-[1fr] animate-[reveal-rows_280ms_var(--motion-enter-ease)] motion-reduce:animate-none"><ul data-user-keys className="-m-1 min-h-0 space-y-2 overflow-hidden p-1 text-sm">
                     {keys.map((key) => <UserKeyRow key={key.id} apiKey={key} spent={spentOf(key.id)} nowSec={nowSec} handlers={handlers} />)}
-                </ul>
+                </ul></div>
             )}
 
             <KeyDrawer
@@ -143,7 +143,7 @@ function UserKeyRow({ apiKey, spent, nowSec, handlers }: { apiKey: APIKey; spent
     const t = useTranslations('user');
     const status = keyStatus(apiKey, spent, nowSec);
     return (
-        <li data-user-key={apiKey.id} className={cn(INTENT_ROW, 'flex flex-wrap items-start gap-2 rounded-2xl px-3 py-3 hover:bg-foreground/5', status === 'off' && 'opacity-70')}>
+        <li data-user-key={apiKey.id} className={cn(INTENT_ROW, 'flex flex-wrap items-start gap-2 rounded-2xl px-3 py-3', status === 'off' && 'opacity-70')}>
             <div className="min-w-0 flex-1">
                 <div className="flex min-w-0 flex-wrap items-center gap-2">
                     <SafeText value={apiKey.name} className="min-w-0 font-medium" />

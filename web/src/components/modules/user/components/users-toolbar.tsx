@@ -71,7 +71,7 @@ export function UsersToolbar({ filters, setFilters, counts, plans, mobile, open 
 
     return (
         <div className="flex flex-wrap items-center gap-2 border-b border-border/70 p-4">
-            <Seg value={filters.status} options={statusOptions} onChange={(status) => setFilters({ ...filters, status })} />
+            <Seg glide value={filters.status} options={statusOptions} onChange={(status) => setFilters({ ...filters, status })} />
             <label className="flex h-9 w-64 items-center gap-2 rounded-xl border border-input bg-background px-3 text-sm focus-within:border-ring">
                 <Search className="size-4 shrink-0 text-muted-foreground" />
                 <input

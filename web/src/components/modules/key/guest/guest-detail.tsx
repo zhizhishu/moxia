@@ -50,7 +50,7 @@ export function GuestKeyDetail({ open, onOpenChange, apiKey, spent, nowSec, onLo
                                 <GuestExpiry expireAt={apiKey.expire_at} nowSec={nowSec} className="text-xs" />
                             </DialogDescription>
                             <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
-                                <Seg size="sm" value={tab} onChange={setTab} options={[{ value: 'usage', label: t('usage') }, { value: 'access', label: t('access') }, { value: 'fingerprint', label: t('fingerprint') }]} />
+                                <Seg glide size="sm" value={tab} onChange={setTab} options={[{ value: 'usage', label: t('usage') }, { value: 'access', label: t('access') }, { value: 'fingerprint', label: t('fingerprint') }]} />
                                 {tab === 'usage' && <UsageRangeSeg value={range} onChange={setRange} />}
                             </div>
                         </DialogHeader>

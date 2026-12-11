@@ -57,7 +57,8 @@ export function RouteRequestDialog({ editor, channels, channelMappings }: {
                         <TryOrderSummary levels={tryLevels(editingTargets, editingMode)} nameOf={channelNameOf} />
                         {editingRuleHead ? (
                             <details
-                                className="rounded-2xl border border-border/70 bg-background/40"
+                                className="rounded-2xl bg-surface-region"
+                                data-slot="region"
                                 open={editingRuleHead.fallback_mode === 'none' ? true : undefined}
                             >
                                 <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-sm font-medium [&::-webkit-details-marker]:hidden">

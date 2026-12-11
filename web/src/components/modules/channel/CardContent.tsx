@@ -14,6 +14,7 @@ import { useTranslations } from 'next-intl';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { Button } from '@/components/ui/button';
 import { SlideConfirm } from '../../ui/slide-confirm';
+import { NumberTicker } from '../../ui/number-ticker';
 import { ChannelForm, normalizeBaseUrlForChannelType, type ChannelFormData } from './Form';
 import { cn, formatMoney } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
@@ -308,35 +309,35 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
                                 内层还会把底部的模型列表/操作按钮裁在看不见的地方。 */}
                             <div className="space-y-4 sm:space-y-5">
                                 <dl className="grid grid-cols-4 gap-3 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-4 [&>*]:min-w-0">
-                                    <div className="rounded-2xl bg-background p-3 sm:p-4">
+                                    <div className="rounded-2xl bg-surface-region p-4" data-slot="region">
                                         <dt className="flex items-center gap-2 mb-2 text-xs font-medium text-muted-foreground">
                                             <Activity className="size-4 text-muted-foreground" />
                                             {t('metrics.totalRequests')}
                                         </dt>
                                         <dd className="text-xl sm:text-2xl font-bold text-foreground">
-                                            {stats.request_count.formatted.value}
+                                            <NumberTicker value={stats.request_count.formatted.value} />
                                             <span className="text-xs font-normal ml-1 text-muted-foreground">{stats.request_count.formatted.unit}</span>
                                         </dd>
                                     </div>
 
-                                    <div className="rounded-2xl bg-background p-3 sm:p-4">
+                                    <div className="rounded-2xl bg-surface-region p-4" data-slot="region">
                                         <dt className="flex items-center gap-2 mb-2 text-xs font-medium text-muted-foreground">
                                             <FileText className="size-4 text-muted-foreground" />
                                             {t('metrics.totalToken')}
                                         </dt>
                                         <dd className="text-xl sm:text-2xl font-bold text-foreground">
-                                            {stats.total_token.formatted.value}
+                                            <NumberTicker value={stats.total_token.formatted.value} />
                                             <span className="text-xs font-normal ml-1 text-muted-foreground">{stats.total_token.formatted.unit}</span>
                                         </dd>
                                     </div>
 
-                                    <div className="rounded-2xl bg-background p-3 sm:p-4">
+                                    <div className="rounded-2xl bg-surface-region p-4" data-slot="region">
                                         <dt className="flex items-center gap-2 mb-2 text-xs font-medium text-muted-foreground">
                                             <DollarSign className="size-4 text-muted-foreground" />
                                             {t('metrics.totalCost')}
                                         </dt>
                                         <dd className="whitespace-nowrap text-xl font-bold tabular-nums text-foreground sm:text-2xl">
-                                            {stats.total_cost.formatted.value}
+                                            <NumberTicker value={stats.total_cost.formatted.value} />
                                             <span className="text-xs font-normal ml-1 text-muted-foreground">{stats.total_cost.formatted.unit}</span>
                                         </dd>
                                     </div>
@@ -349,24 +350,24 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
                                         {t('sections.requests')}
                                     </h4>
                                     <dl className="grid grid-cols-4 gap-3 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-4 [&>*]:min-w-0 lg:[&>*]:col-span-6">
-                                        <div className="rounded-2xl bg-background p-3 sm:p-4 transition-colors hover:bg-accent/5">
+                                        <div className="rounded-2xl bg-surface-region p-4" data-slot="region">
                                             <dt className="flex items-center gap-2 mb-2 text-xs text-muted-foreground">
                                                 <CheckCircle2 className="size-4 text-accent" />
                                                 {t('metrics.successRequests')}
                                             </dt>
                                             <dd className="text-2xl font-bold text-accent">
-                                                {stats.request_success.formatted.value}
+                                                <NumberTicker value={stats.request_success.formatted.value} />
                                                 <span className="text-sm font-normal ml-1 text-muted-foreground">{stats.request_success.formatted.unit}</span>
                                             </dd>
                                         </div>
 
-                                        <div className="rounded-2xl bg-background p-3 sm:p-4 transition-colors hover:bg-accent/5">
+                                        <div className="rounded-2xl bg-surface-region p-4" data-slot="region">
                                             <dt className="flex items-center gap-2 mb-2 text-xs text-muted-foreground">
                                                 <XCircle className="size-4 text-destructive" />
                                                 {t('metrics.failedRequests')}
                                             </dt>
                                             <dd className="text-2xl font-bold text-destructive">
-                                                {stats.request_failed.formatted.value}
+                                                <NumberTicker value={stats.request_failed.formatted.value} />
                                                 <span className="text-sm font-normal ml-1 text-muted-foreground">{stats.request_failed.formatted.unit}</span>
                                             </dd>
                                         </div>
@@ -380,24 +381,24 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
                                         {t('sections.tokens')}
                                     </h4>
                                     <dl className="grid grid-cols-4 gap-3 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-4 [&>*]:min-w-0 lg:[&>*]:col-span-6">
-                                        <div className="rounded-2xl bg-background p-3 sm:p-4 transition-colors hover:bg-accent/5">
+                                        <div className="rounded-2xl bg-surface-region p-4" data-slot="region">
                                             <dt className="flex items-center gap-2 mb-2 text-xs text-muted-foreground">
                                                 <div className="size-2 rounded-full bg-chart-1" />
                                                 {t('metrics.inputToken')}
                                             </dt>
                                             <dd className="whitespace-nowrap text-2xl font-bold tabular-nums text-card-foreground">
-                                                {stats.input_token.formatted.value}
+                                                <NumberTicker value={stats.input_token.formatted.value} />
                                                 <span className="text-sm font-normal ml-1 text-muted-foreground">{stats.input_token.formatted.unit}</span>
                                             </dd>
                                         </div>
 
-                                        <div className="rounded-2xl bg-background p-3 sm:p-4 transition-colors hover:bg-accent/5">
+                                        <div className="rounded-2xl bg-surface-region p-4" data-slot="region">
                                             <dt className="flex items-center gap-2 mb-2 text-xs text-muted-foreground">
                                                 <div className="size-2 rounded-full bg-chart-3" />
                                                 {t('metrics.outputToken')}
                                             </dt>
                                             <dd className="whitespace-nowrap text-2xl font-bold tabular-nums text-card-foreground">
-                                                {stats.output_token.formatted.value}
+                                                <NumberTicker value={stats.output_token.formatted.value} />
                                                 <span className="text-sm font-normal ml-1 text-muted-foreground">{stats.output_token.formatted.unit}</span>
                                             </dd>
                                         </div>
@@ -411,24 +412,24 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
                                         {t('sections.costs')}
                                     </h4>
                                     <dl className="grid grid-cols-4 gap-3 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-4 [&>*]:min-w-0 lg:[&>*]:col-span-6">
-                                        <div className="rounded-2xl bg-background p-3 sm:p-4 transition-colors hover:bg-accent/5">
+                                        <div className="rounded-2xl bg-surface-region p-4" data-slot="region">
                                             <dt className="flex items-center gap-2 mb-2 text-xs text-muted-foreground">
                                                 <div className="size-2 rounded-full bg-chart-2" />
                                                 {t('metrics.inputCost')}
                                             </dt>
                                             <dd className="whitespace-nowrap text-2xl font-bold tabular-nums text-card-foreground">
-                                                {stats.input_cost.formatted.value}
+                                                <NumberTicker value={stats.input_cost.formatted.value} />
                                                 <span className="text-sm font-normal ml-1 text-muted-foreground">{stats.input_cost.formatted.unit}</span>
                                             </dd>
                                         </div>
 
-                                        <div className="rounded-2xl bg-background p-3 sm:p-4 transition-colors hover:bg-accent/5">
+                                        <div className="rounded-2xl bg-surface-region p-4" data-slot="region">
                                             <dt className="flex items-center gap-2 mb-2 text-xs text-muted-foreground">
                                                 <div className="size-2 rounded-full bg-chart-5" />
                                                 {t('metrics.outputCost')}
                                             </dt>
                                             <dd className="whitespace-nowrap text-2xl font-bold tabular-nums text-card-foreground">
-                                                {stats.output_cost.formatted.value}
+                                                <NumberTicker value={stats.output_cost.formatted.value} />
                                                 <span className="text-sm font-normal ml-1 text-muted-foreground">{stats.output_cost.formatted.unit}</span>
                                             </dd>
                                         </div>
@@ -458,7 +459,7 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
                                         <Globe className="size-3.5" />
                                         {t('sections.baseUrls')}
                                     </h4>
-                                    <div className="rounded-2xl bg-background overflow-hidden">
+                                    <div className="rounded-2xl bg-surface-region overflow-hidden" data-slot="region">
                                         {channel.base_urls?.map((url, i) => (
                                             <div key={i} className="flex items-center justify-between p-3 sm:p-4 hover:bg-accent/5 transition-colors">
                                                 <div className="flex flex-col gap-1 min-w-0">
@@ -491,7 +492,7 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
                                         <Key className="size-3.5" />
                                         {t('sections.keys')}
                                     </h4>
-                                    <div className="rounded-2xl bg-background overflow-hidden">
+                                    <div className="rounded-2xl bg-surface-region overflow-hidden" data-slot="region">
                                         {channel.keys?.map((key) => (
                                             <div key={key.id} className="flex items-center gap-3 p-3 sm:p-4 hover:bg-accent/5 transition-colors">
                                                 <div className={cn("size-2 shrink-0 rounded-full", key.enabled ? "bg-emerald-500" : "bg-destructive")} />
@@ -548,13 +549,13 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
                                 </section>
 
                                 {/* 等待时间 */}
-                                <dl className="rounded-2xl bg-background p-3 sm:p-4 transition-colors hover:bg-accent/5">
+                                <dl className="rounded-2xl bg-surface-region p-4" data-slot="region">
                                     <dt className="flex items-center gap-2 mb-2 text-xs text-muted-foreground">
                                         <Clock className="size-4 text-primary" />
                                         {t('metrics.avgWaitTime')}
                                     </dt>
                                     <dd className="text-2xl font-bold text-primary">
-                                        {stats.wait_time.formatted.value}
+                                        <NumberTicker value={stats.wait_time.formatted.value} />
                                         <span className="text-sm font-normal ml-1 text-muted-foreground">{stats.wait_time.formatted.unit}</span>
                                     </dd>
                                 </dl>
@@ -601,7 +602,7 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
                         </TabsContent>
 
                         <TabsContent value="editing">
-                            <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-background px-3 py-2 max-md:hidden">
+                            <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-surface-region px-4 py-2 max-md:hidden" data-slot="region">
                                 <div className="min-w-0">
                                     <div className="truncate text-sm font-medium text-card-foreground">{channel.name}</div>
                                     <div className="text-xs text-muted-foreground">#{channel.id}</div>

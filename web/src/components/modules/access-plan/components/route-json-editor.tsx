@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/animate-ui/components/animate/tooltip';
 import { toast } from '@/components/common/Toast';
 import { Button } from '@/components/ui/button';
@@ -17,6 +17,11 @@ export function RouteJsonEditor({ editor, plan, channels, channelModels, channel
     const { advancedRef, applyJSON, fillJSON, ensureJSON, jsonText, setJsonText, jsonDirty, targets } = editor;
     const [preview, setPreview] = useState(false);
     const [resetOpen, setResetOpen] = useState(false);
+    // 复制后就地回一句「JSON 已复制」（1600ms 后复位），不靠 toast 跳宽度。
+    const [copied, setCopied] = useState(false);
+    const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+    useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+    const flash = () => { setCopied(true); if (timer.current) clearTimeout(timer.current); timer.current = setTimeout(() => setCopied(false), 1600); };
     const directory = useMemo(() => buildRouteDirectory(channels, channelModels, channelMappings), [channels, channelModels, channelMappings]);
     const validation = useMemo(() => validateRouteJSON(jsonText, channels, directory, channelModelsReady), [jsonText, channels, directory, channelModelsReady]);
     const summary = useMemo(() => routeReplacementSummary(targets, validation.targets), [targets, validation.targets]);
@@ -35,6 +40,7 @@ export function RouteJsonEditor({ editor, plan, channels, channelModels, channel
         if (content === null) return;
         try {
             await navigator.clipboard.writeText(content);
+            flash();
             toast.success(t('routes.jsonCopied'));
         } catch {
             toast.error(t('routes.jsonCopyFailed'));
@@ -86,7 +92,9 @@ export function RouteJsonEditor({ editor, plan, channels, channelModels, channel
                         </Tooltip>
                     </div>
                     <div className="flex min-w-0 flex-wrap gap-2">
-                        <Button type="button" variant="outline" size="sm" onClick={() => void copyJSON()}>{t('routes.jsonCopy')}</Button>
+                        <Button type="button" variant="outline" size="sm" onClick={() => void copyJSON()}>
+                            <span data-slot="state-stack"><span key={copied ? 'c' : 'i'} data-state-label="">{copied ? t('routes.jsonCopied') : t('routes.jsonCopy')}</span><span aria-hidden="true" data-ghost={t('routes.jsonCopy')} /><span aria-hidden="true" data-ghost={t('routes.jsonCopied')} /></span>
+                        </Button>
                         <Button type="button" variant="outline" size="sm" onClick={downloadJSON}>{t('routes.jsonDownload')}</Button>
                         <Button type="button" variant="ghost" size="sm" onClick={() => { if (jsonDirty) setResetOpen(true); else reset(); }}>{t('routes.jsonRefill')}</Button>
                     </div>

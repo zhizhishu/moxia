@@ -55,7 +55,7 @@ export function RedeemDialog({ open, onOpenChange }: { open: boolean; onOpenChan
                 <div className="grid gap-3 sm:grid-cols-[auto_80px_1fr_1fr_auto] sm:items-end">
                     <div>
                         <div className={label}>{t('type')}</div>
-                        <Seg value={type} onChange={setType} options={[{ value: 'balance', label: t('typeBalance') }, { value: 'monthly', label: t('typeMonthly') }]} />
+                        <Seg glide value={type} onChange={setType} options={[{ value: 'balance', label: t('typeBalance') }, { value: 'monthly', label: t('typeMonthly') }]} />
                     </div>
                     <label className="block"><div className={label}>{t('count')}</div><input className={input} type="number" min={1} max={500} value={count} onChange={(e) => setCount(Number(e.target.value))} /></label>
                     <label className="block"><div className={label}>{type === 'balance' ? t('amount') : t('dailyLimit')}</div><input className={input} type="number" step="0.01" value={amount} onChange={(e) => setAmount(Number(e.target.value))} /></label>

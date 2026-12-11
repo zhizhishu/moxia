@@ -10,6 +10,7 @@ import { useRelTime } from '@/components/modules/user/components/shared';
 import { UsageOverview } from '@/components/modules/user/components/user-usage-tab';
 import { LoadFailure, LoadPending } from '@/components/modules/user/components/query-state';
 import { Bar, HelpTip } from '@/components/modules/user/components/ui-bits';
+import { NumberTicker } from '../../../ui/number-ticker';
 import { spendState } from '../lib/key-filters';
 
 /** 抽屉的「用量」页签（从 key-drawer 原样抽出来，只为给抽屉瘦身；逻辑不改）。 */
@@ -24,15 +25,15 @@ export function KeyUsageTab({ apiKey, range, spent, nowSec, onViewLogs }: { apiK
         <div className="space-y-5">
             {isError && usage && <LoadFailure error={error} fallback={tk('failed')} onRetry={() => void refetch()} retrying={isFetching} />}
             <div className="grid grid-cols-4 gap-2">
-                <div className="col-span-2 min-w-0 rounded-2xl border border-border/70 bg-muted/20 px-4 py-3">
+                <div className="col-span-2 min-w-0 rounded-2xl bg-surface-region px-4 py-3" data-slot="region">
                     <div className="flex items-center gap-1 text-xs text-muted-foreground">{t('total')}<HelpTip content={t('totalTip')} /></div>
                     <div className="mt-1 flex items-baseline gap-1">
-                        <span className="text-lg font-semibold tabular-nums">{formatUSD(spent)}</span>
+                        <span className="text-lg font-semibold tabular-nums"><NumberTicker value={formatUSD(spent)} /></span>
                         {s.limited && <span className="text-xs text-muted-foreground">/ {formatUSD(apiKey.max_cost ?? 0)}</span>}
                     </div>
                     {s.limited ? <Bar value={s.pct} tone={s.level === 'over' ? 'danger' : 'primary'} className={cn('mt-1.5', s.level === 'near' && '[&>i]:bg-amber-500')} /> : <div className="text-[11px] text-muted-foreground">{t('noCap')}</div>}
                 </div>
-                <div className="col-span-2 min-w-0 rounded-2xl border border-border/70 bg-muted/20 px-4 py-3">
+                <div className="col-span-2 min-w-0 rounded-2xl bg-surface-region px-4 py-3" data-slot="region">
                     <div className="text-xs text-muted-foreground">{t('lastUsedTitle')}</div>
                     <div className="mt-1 text-lg font-semibold">{apiKey.last_used_at ? rel(apiKey.last_used_at, nowSec) : t('neverUsed')}</div>
                     <div className="font-mono text-[11px] text-muted-foreground">{apiKey.last_used_ip || '—'}</div>
@@ -45,7 +46,7 @@ export function KeyUsageTab({ apiKey, range, spent, nowSec, onViewLogs }: { apiK
             ) : (
                 <UsageOverview usage={usage} loading={false} range={range} costTip={tu('costTip')} wide />
             )}
-            <button type="button" onClick={onViewLogs} className="flex w-full items-center justify-between rounded-2xl bg-muted/40 px-3 py-2 text-sm hover:bg-muted/70">
+            <button type="button" onClick={onViewLogs} className="flex w-full items-center justify-between rounded-2xl bg-surface-region px-3 py-2 text-sm hover:bg-muted" data-slot="region">
                 <span className="flex items-center gap-2"><Logs className="size-4" />{t('viewLogs')}</span>
                 <ArrowRight className="size-4 text-muted-foreground" />
             </button>

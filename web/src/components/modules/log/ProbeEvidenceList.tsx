@@ -39,7 +39,7 @@ export function ProbeEvidenceList({ probes }: { probes: RelayProbeFinding[] }) {
     const hidden = probes.length - visible.length;
 
     return (
-        <div className="min-w-0 rounded-xl border border-border bg-muted/20 px-4 py-3">
+        <div className="min-w-0 rounded-2xl bg-surface-region p-4" data-slot="region">
             <div className="flex items-baseline justify-between gap-2">
                 <p className="text-sm font-medium text-foreground">硬事实校验</p>
                 <span className="shrink-0 text-[11px] text-muted-foreground">
@@ -59,10 +59,9 @@ export function ProbeEvidenceList({ probes }: { probes: RelayProbeFinding[] }) {
                         <li
                             key={`${probe.code}-${index}`}
                             className={cn(
-                                'rounded-lg border px-3 py-2',
                                 highlight
-                                    ? 'border-amber-500/40 bg-amber-500/5'
-                                    : 'border-border bg-background/60'
+                                    ? 'min-w-0 rounded-xl border border-amber-500/40 bg-amber-500/5 px-3 py-2'
+                                    : 'min-w-0 border-t border-hairline pt-3 first:border-t-0 first:pt-0'
                             )}
                         >
                             <p className="text-xs leading-5 text-foreground">{probe.title}</p>

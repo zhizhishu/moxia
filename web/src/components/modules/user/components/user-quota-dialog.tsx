@@ -58,6 +58,7 @@ export function UserQuotaDialog({ user, open, onOpenChange }: { user: User | nul
                     <div>
                         <div className={label}>{t('how')}<HelpTip content={t('howTip')} /></div>
                         <Seg
+                            glide
                             value={mode}
                             onChange={setMode}
                             className="w-full"

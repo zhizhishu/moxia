@@ -63,6 +63,8 @@ export function UserManagement() {
     const filtered = useMemo(() => filterUsers(users, filters, nowSec), [users, filters, nowSec]);
     const counts = useMemo(() => statusCounts(users, filters, nowSec), [users, filters, nowSec]);
     const paged = paginate(filtered, page, PAGE_SIZE);
+    // 翻页 / 筛选变化时表体淡入一次（R2：不改布局，只换内容）；搜索框每敲一字都改 filters，不参与 key（否则每键重挂 + 闪）；行数据也不参与，轮询刷新不重放。
+    const tableKey = `${paged.page}|${filters.status}|${filters.roles.join()}|${filters.planIDs.join()}|${filters.cards.join()}`;
     const usage = useMemo(() => new Map(rank.map((r) => [r.user_id, r])), [rank]);
     // 收起的筛选项上要能看到「我到底选了啥」：状态 + 角色 + 方案 + 月卡四类各算一项。
     const activeFilterCount = (filters.status !== 'all' ? 1 : 0) + (filters.roles.length > 0 ? 1 : 0) + (filters.planIDs.length > 0 ? 1 : 0) + (filters.cards.length > 0 ? 1 : 0);
@@ -137,7 +139,7 @@ export function UserManagement() {
                         {liveSelected.length > 0
                             ? <DataTableBulkActions selected={liveSelected} users={users} plans={accessPlans} onClear={() => setSelected(new Set())} />
                             : <UsersToolbar filters={filters} setFilters={setFilters} counts={counts} plans={accessPlans} />}
-                        <div className="relative w-full overflow-x-auto">
+                        <div key={tableKey} className="relative w-full animate-[reveal-in_240ms_var(--motion-enter-ease)] overflow-x-auto motion-reduce:animate-none">
                             <UsersTable users={paged.items} plans={accessPlans} usage={usage} access={access} nowSec={nowSec} selected={selected} onSelect={toggleOne} onSelectPage={togglePage} handlers={handlers} />
                         </div>
                         {paged.total === 0 && <div className="py-12 text-center text-sm text-muted-foreground">{users.length === 0 ? t('page.empty') : t('page.noMatch')}</div>}

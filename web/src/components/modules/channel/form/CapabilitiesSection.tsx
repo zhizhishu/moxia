@@ -26,66 +26,69 @@ export function renderCapabilitiesSection({ formData, onFormDataChange, t, idPre
         </>
     );
     const capabilitiesBlock = (
-        <>
+        <div className="grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2">
             {toggleVisibility.context1m && (
-                <div className="rounded-2xl bg-background p-4">
-                    <div className="flex flex-wrap items-start justify-between gap-3">
-                        <div className="min-w-0 space-y-1">
-                            <div className="text-xs font-semibold text-card-foreground">{t('context1m')}<HelpTip text={t('context1mTip')} label={t('context1m')} /></div>
+                <div className="flex min-w-0 items-start gap-3">
+                    <Switch
+                        id={`${idPrefix}-context-1m`}
+                        checked={formData.anthropic_context_1m}
+                        onCheckedChange={(checked) => onFormDataChange({ ...formData, anthropic_context_1m: checked })}
+                        aria-label={t('context1m')}
+                    />
+                    <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1 text-sm font-medium text-card-foreground">
+                            <label htmlFor={`${idPrefix}-context-1m`}>{t('context1m')}</label>
+                            <HelpTip text={t('context1mTip')} label={t('context1m')} />
                         </div>
-                        <label className="inline-flex shrink-0 items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-muted-foreground">
-                            <Switch
-                                checked={formData.anthropic_context_1m}
-                                onCheckedChange={(checked) => onFormDataChange({ ...formData, anthropic_context_1m: checked })}
-                                aria-label={t('context1m')}
-                            />
-                            <span>{formData.anthropic_context_1m ? t('switchOn') : t('switchOff')}</span>
-                        </label>
                     </div>
                 </div>
             )}
             {toggleVisibility.thinkingToContent && (
-                <div className="rounded-2xl bg-background p-4">
-                    <div className="flex flex-wrap items-start justify-between gap-3">
-                        <div className="min-w-0 space-y-1">
-                            <div className="text-xs font-semibold text-card-foreground">{t('thinkingToContent')}<HelpTip text={t('thinkingToContentTip')} label={t('thinkingToContent')} /></div>
+                <div className="flex min-w-0 items-start gap-3">
+                    <Switch
+                        id={`${idPrefix}-thinking-to-content`}
+                        checked={formData.thinking_to_content}
+                        onCheckedChange={(checked) => onFormDataChange({ ...formData, thinking_to_content: checked })}
+                        aria-label={t('thinkingToContent')}
+                    />
+                    <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1 text-sm font-medium text-card-foreground">
+                            <label htmlFor={`${idPrefix}-thinking-to-content`}>{t('thinkingToContent')}</label>
+                            <HelpTip text={t('thinkingToContentTip')} label={t('thinkingToContent')} />
                         </div>
-                        <label className="inline-flex shrink-0 items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-muted-foreground">
-                            <Switch
-                                checked={formData.thinking_to_content}
-                                onCheckedChange={(checked) => onFormDataChange({ ...formData, thinking_to_content: checked })}
-                                aria-label={t('thinkingToContent')}
-                            />
-                            <span>{formData.thinking_to_content ? t('switchOn') : t('switchOff')}</span>
-                        </label>
                     </div>
                 </div>
             )}
             {toggleVisibility.embeddings && (
-                <div className="rounded-2xl bg-background p-4">
-                    <div className="flex flex-wrap items-start justify-between gap-3">
-                        <div className="min-w-0 space-y-1">
-                            <div className="text-xs font-semibold text-card-foreground">{t('embeddingsCapability')}<HelpTip text={t('embeddingsCapabilityTip')} label={t('embeddingsCapability')} /></div>
-                            {toggleVisibility.embeddingsAnthropicNote && (
-                                <p className="text-xs leading-relaxed text-amber-700 dark:text-amber-400">{t('embeddingsCapabilityAnthropicNote')}</p>
-                            )}
+                <div className="flex min-w-0 items-start gap-3">
+                    <Switch
+                        id={`${idPrefix}-embeddings-capability`}
+                        checked={embeddingsCapabilityEnabled}
+                        onCheckedChange={(checked) => onFormDataChange({ ...formData, capabilities: setChannelCapability(formData.capabilities, CAPABILITY_EMBEDDINGS, checked) })}
+                        aria-label={t('embeddingsCapability')}
+                    />
+                    <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1 text-sm font-medium text-card-foreground">
+                            <label htmlFor={`${idPrefix}-embeddings-capability`}>{t('embeddingsCapability')}</label>
+                            <HelpTip text={t('embeddingsCapabilityTip')} label={t('embeddingsCapability')} />
                         </div>
-                        <label className="inline-flex shrink-0 items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-muted-foreground">
-                            <Switch
-                                checked={embeddingsCapabilityEnabled}
-                                onCheckedChange={(checked) => onFormDataChange({ ...formData, capabilities: setChannelCapability(formData.capabilities, CAPABILITY_EMBEDDINGS, checked) })}
-                                aria-label={t('embeddingsCapability')}
-                            />
-                            <span>{embeddingsCapabilityEnabled ? t('embeddingsCapabilityOn') : t('embeddingsCapabilityOff')}</span>
-                        </label>
+                        {toggleVisibility.embeddingsAnthropicNote && (
+                            <p className="text-xs leading-relaxed text-amber-700 dark:text-amber-400">{t('embeddingsCapabilityAnthropicNote')}</p>
+                        )}
                     </div>
-                    {embeddingsCapabilityEnabled && <div className="mt-3 space-y-2">{embeddingsPathField}</div>}
+                </div>
+            )}
+            {toggleVisibility.embeddings && embeddingsCapabilityEnabled && (
+                <div className="grid min-w-0 grid-rows-[1fr] animate-[reveal-rows_280ms_var(--motion-enter-ease)] motion-reduce:animate-none sm:col-span-2">
+                    <div className="min-h-0 min-w-0 overflow-hidden -m-1 p-1">
+                        <div className="space-y-2">{embeddingsPathField}</div>
+                    </div>
                 </div>
             )}
             {toggleVisibility.embeddingsPathOnly && (
-                <div className="rounded-2xl bg-background p-4 space-y-2">{embeddingsPathField}</div>
+                <div className="min-w-0 space-y-2 sm:col-span-2">{embeddingsPathField}</div>
             )}
-        </>
+        </div>
     );
     return { capabilitiesBlock, hasCapabilityItems };
 }

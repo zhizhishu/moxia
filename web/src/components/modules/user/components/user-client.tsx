@@ -70,7 +70,7 @@ function FpCard({ fp, keyName, nowSec, defaultOpen }: { fp: UserClientFingerprin
                         {!fp.header_order && <span className="mb-1 block text-[11px] text-muted-foreground">{t('orderUnknown')}</span>}
                         <ol className="flex flex-wrap gap-1">
                             {names.map((n, i) => (
-                                <li key={`${i}-${n}`} className={cn('inline-flex max-w-full items-center gap-1 rounded-md border border-border/70 bg-background px-2 py-1 font-mono text-[11px]', isSecretHeader(n) && 'text-muted-foreground')} title={isSecretHeader(n) ? t('secretTip') : undefined}>
+                                <li key={`${i}-${n}`} className={cn('inline-flex max-w-full items-center gap-1 rounded-md px-2 py-1 font-mono text-[11px]', isSecretHeader(n) && 'text-muted-foreground')} data-slot="code-region" title={isSecretHeader(n) ? t('secretTip') : undefined}>
                                     {fp.header_order && <span className="text-muted-foreground/70">{i + 1}</span>}
                                     {isSecretHeader(n) && <Lock className="size-2.5 shrink-0" />}
                                     <span className="truncate">{n}</span>

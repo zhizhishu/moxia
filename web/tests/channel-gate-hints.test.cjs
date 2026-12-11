@@ -81,10 +81,12 @@ test('限流卡根节点不携带任何 col-span-*（列宽只由桌面父栅格
         const className = String(card.props.className ?? '');
         assert.doesNotMatch(className, /col-span-/, '根节点不许自带宽列覆盖（会和父级 [&>*]:col-span-4 / lg:[&>*]:col-span-6 抢层叠）');
         assert.doesNotMatch(className, /\bmd:col-span-\d|\blg:col-span-\d/, '旧宽列覆盖已删，不许回流');
-        // 外观与 8pt 节奏保持不变，只掉列宽断言
-        for (const token of ['space-y-3', 'rounded-xl', 'border-border', 'bg-card/60']) {
+        // 外观跟着 D3 走：桌面限流卡是一块 Region（发丝描边由 globals 里 [data-slot="region"] 给，
+        // 所以类名里不写 border/shadow），8pt 节奏保持不变，只掉列宽断言。
+        for (const token of ['space-y-4', 'rounded-2xl', 'bg-surface-region', 'p-4']) {
             assert.ok(className.split(/\s+/).includes(token), `根节点丢了 ${token}`);
         }
+        assert.equal(card.props['data-slot'], 'region', '桌面限流卡要标 data-slot="region"');
     }
 });
 
