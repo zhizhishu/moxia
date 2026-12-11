@@ -3620,7 +3620,7 @@
     "ruleScope": {
       "noPlanKey": "Keys without a plan",
       "noPlanKeyTitle": "Also covers API keys that have no plan (only meaningful in the custom scope)",
-      "noPlanKeyDisabled": "“All” already covers keys without a plan"
+      "noPlanKeyDisabled": "The all-plans scope already covers keys without a plan"
     }
   },
   "liveRouting": {

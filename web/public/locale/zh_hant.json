@@ -3620,7 +3620,7 @@
     "ruleScope": {
       "noPlanKey": "沒選方案的 Key",
       "noPlanKeyTitle": "沒綁定任何方案的 API Key 也管上（只在自訂範圍裡有意義）",
-      "noPlanKeyDisabled": "「全部」已經包含沒選方案的 Key"
+      "noPlanKeyDisabled": "方案範圍是「全部」時已經包含沒選方案的 Key"
     }
   },
   "liveRouting": {
