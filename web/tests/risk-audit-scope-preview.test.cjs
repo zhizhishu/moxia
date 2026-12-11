@@ -21,7 +21,10 @@ const scope = load('src/components/modules/risk-audit/scope-draft.ts');
 const recordView = load('src/components/modules/risk-audit/record-view.ts');
 
 const MODULE_DIR = path.join(__dirname, '..', 'src', 'components', 'modules', 'risk-audit');
+const SHARED_DIR = path.join(__dirname, '..', 'src', 'components', 'common', 'policy-scope');
 const readModule = (file) => fs.readFileSync(path.join(MODULE_DIR, file), 'utf8');
+/** 共享策略范围模块（范围控件已抽到 common/policy-scope，静态断言跟着搬到真身所在文件）。 */
+const readShared = (file) => fs.readFileSync(path.join(SHARED_DIR, file), 'utf8');
 const readSrc = (rel) => fs.readFileSync(path.join(__dirname, '..', 'src', rel), 'utf8');
 
 const PLANS = [{ id: 3, display_name: 'Pro 方案', member_channel_ids: [34, 12] }, { id: 7, display_name: '' }];
@@ -325,29 +328,41 @@ test('no non-8pt spacing, ghost utility or bare z-index creeps into the changed 
 
 test('390px: the whole scope pill is a 44px-only button (no compact opt-out), long text truncates with title', () => {
     const scopeCard = readModule('risk-scope.tsx');
-    // 药丸整颗是按钮：手机走全局 44px 底线，不写紧凑退出属性。
-    assert.match(scopeCard, /<button\s+type="button"\s+aria-label=\{removeLabel\}/);
-    assert.match(scopeCard, /max-sm:min-h-11/, '手机上至少 44px 高');
-    assert.doesNotMatch(scopeCard, /data-compact/, '不靠退出 44px 底线换空间');
-    assert.match(scopeCard, /className="min-w-0 truncate" title=\{label\}/);
+    const chip = readShared('ScopeChip.tsx');
+    const picker = readShared('PlanChannelScopePicker.tsx');
+    const side = readShared('ScopeSide.tsx');
+    const labels = readShared('scope-labels.ts');
+    // 药丸整颗是按钮：手机走全局 44px 底线，不写紧凑退出属性（芯片已抽到共享模块，断言跟着搬）。
+    assert.match(chip, /<button\s+type="button"\s+aria-label=\{removeLabel\}/);
+    assert.match(chip, /max-sm:min-h-11/, '手机上至少 44px 高');
+    assert.doesNotMatch(chip, /data-compact/, '不靠退出 44px 底线换空间');
+    assert.match(chip, /className="min-w-0 truncate" title=\{label\}/);
     // 符号 +/− 明确来自 tone，而不是靠颜色猜。
-    assert.match(scopeCard, /tone === 'included' \? '\+' : '−'/);
-    // 多选控件自己的名字跟对象走（选方案不能读成「渠道」）。
-    assert.match(scopeCard, /ariaLabel=\{t\('scope\.planTitle'\)\}/);
-    assert.match(scopeCard, /ariaLabel=\{t\('scope\.channelTitle'\)\}/);
-    // 标题是「生效范围」；排除区用中性的「选择渠道」（不复用「选择要审查的渠道」）。
+    assert.match(chip, /tone === 'included' \? '\+' : '−'/);
+    // 选择器自己的名字跟对象走（选方案不能读成「渠道」）。
+    assert.match(side, /ariaLabel=\{copy\.planTitle\}/);
+    assert.match(side, /ariaLabel=\{copy\.channelTitle\}/);
+    // 标题是「生效范围」；范围卡可折叠（标题后紧跟 collapsible 等属性）。
     assert.match(scopeCard, /<Card\s+title=\{t\('scope\.title'\)\}[^>]*\bcollapsible\b/, '范围卡可折叠（标题后紧跟 collapsible 等属性）');
-    assert.match(scopeCard, /tone === 'included' \? t\('decision\.scopePickChannels'\) : t\('decision\.pickChannel'\)/);
+    // 包含区与排除区的渠道占位各说各的（不复用「选择要处理的渠道」）。
+    assert.match(scopeCard, /pickChannels: t\('decision\.scopePickChannels'\)/);
+    assert.match(scopeCard, /pickChannel: t\('decision\.pickChannel'\)/);
+    assert.match(side, /placeholder=\{tone === 'included' \? copy\.pickChannels : copy\.pickChannel\}/);
     // 方案内渠道只能用选择器「添加」（幂等），删除只走药丸：候选里先过滤已选。
-    assert.match(scopeCard, /onChange\(addScopeTarget\(targets/);
-    assert.match(scopeCard, /const taken = new Set\(targets\.plan_channels/);
+    assert.match(side, /onChange\(addScopeTarget\(targets/);
+    assert.match(side, /const taken = new Set\(targets\.plan_channels/);
     // 三段范围标签允许折行、手机上仍 44px。
-    assert.match(scopeCard, /itemClassName="min-w-0 flex-1 whitespace-normal text-center leading-5"/);
+    assert.match(picker, /itemClassName="min-w-0 flex-1 whitespace-normal text-center leading-5"/);
     // 卡片外层封口 + 预览能折行。
     assert.match(scopeCard, /className="min-w-0 max-w-full overflow-x-clip"/);
-    assert.match(scopeCard, /break-words text-xs leading-5 text-foreground/);
-    // 主布局间距用 16/24px，不写 12px 的主节奏。
-    assert.doesNotMatch(scopeCard, /(?:^|["\s])(?:px-3|py-3|mt-3)(?=[\s"])/m, '主布局间距走 8/16/24/32');
+    assert.match(picker, /break-words text-xs leading-5 text-foreground/);
+    // 类型前缀只来自词条（方案·/渠道· 两处都读相对 key）。
+    assert.match(labels, /t\('scope\.planTitle'\)/);
+    assert.match(labels, /t\('scope\.channelTitle'\)/);
+    // 主布局间距用 8/16/24，不写 12px 的主节奏。
+    for (const [name, source] of [['risk-scope.tsx', scopeCard], ['PlanChannelScopePicker.tsx', picker]]) {
+        assert.doesNotMatch(source, /(?:^|["\s])(?:px-3|py-3|mt-3)(?=[\s"])/m, `${name}: 主布局间距走 8/16/24/32`);
+    }
 });
 
 test('engine cards: both action rows share the two-column grid, connectivity labels never squeeze', () => {
