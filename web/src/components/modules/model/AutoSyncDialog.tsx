@@ -119,8 +119,8 @@ export function AutoSyncDialog({
                     <DialogTitle className="text-lg font-bold">{t('title')}</DialogTitle>
                     <DialogDescription className="mt-1 text-xs">{t('description')}</DialogDescription>
                 </div>
-                <div className="space-y-1 px-4 py-3 sm:px-6">
-                    <label className="flex cursor-pointer items-center gap-3 rounded-2xl bg-muted/30 px-4 py-3">
+                <div className="space-y-2 px-4 py-3 sm:px-6">
+                    <label data-slot="region" className="flex cursor-pointer items-center gap-3 rounded-2xl bg-surface-region px-4 py-3">
                         <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-1.5 text-sm font-medium">
                                 {t('enabled')}
@@ -164,7 +164,7 @@ export function AutoSyncDialog({
                         <Switch checked={hold} onCheckedChange={setHold} disabled={!ready} />
                     </label>
                 </div>
-                <div className="mx-4 rounded-2xl border border-border/70 p-4 sm:mx-6">
+                <div data-slot="region" className="mx-4 rounded-2xl bg-surface-region p-4 sm:mx-6">
                     <div className="mb-2 flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
                         <History className="size-3.5" />
                         {t('history')}

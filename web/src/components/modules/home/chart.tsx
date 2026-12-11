@@ -2,14 +2,14 @@
 
 import type { StatsMetricsFormatted } from '@/api/endpoints/stats';
 import { ChartContainer, ChartTooltip, ChartTooltipContent } from '@/components/ui/chart';
-import { useMemo } from 'react';
+import { useMemo, type CSSProperties } from 'react';
 import { Area, AreaChart, CartesianGrid, XAxis, YAxis } from 'recharts';
 import { useTranslations } from 'next-intl';
 import { formatCount, formatMoney, formatPercent } from '@/lib/utils';
 import dayjs from 'dayjs';
-import { AnimatedNumber } from '@/components/common/AnimatedNumber';
 import { Tabs, TabsList, TabsTrigger } from '@/components/animate-ui/components/animate/tabs';
 import { useHomeViewStore, type ChartMetricType, type ChartPeriod } from '@/components/modules/home/store';
+import { NumberTicker } from '../../ui/number-ticker';
 import { useHomeStatsDaily, useHomeStatsHourly } from './use-home-stats';
 
 const PERIODS: readonly ChartPeriod[] = ['1', '7', '30'];
@@ -94,6 +94,14 @@ export function StatsChart() {
         }
     }, [sortedDaily, statsHourly, period]);
 
+    // 汇总 KPI：格式化一次，字符串交给 NumberTicker 按位滚。只覆盖本期汇总，逐行/逐点仍用静态数字。
+    const kpis = [
+        { label: t('totalRequests'), formatted: formatCount(totals.requests).formatted },
+        { label: t('totalCost'), formatted: formatMoney(totals.cost).formatted },
+        { label: t('totalTokens'), formatted: formatCount(totals.tokens).formatted },
+        { label: t('cacheHitRate'), formatted: formatPercent(totals.cacheRate).formatted },
+    ];
+
     const chartConfig = useMemo(() => {
         const dataKey = getChartDataKey(chartMetricType);
         const labels = {
@@ -115,14 +123,6 @@ export function StatsChart() {
         };
         return labels[p];
     };
-
-
-    const handlePeriodClick = () => {
-        const currentIndex = PERIODS.indexOf(period);
-        const nextIndex = (currentIndex + 1) % PERIODS.length;
-        setChartPeriod(PERIODS[nextIndex]);
-    };
-
 
     const getChartStroke = (type: ChartMetricType) => {
         if (type === 'cost') return 'var(--chart-1)';
@@ -154,48 +154,38 @@ export function StatsChart() {
                 </div>
 
                 {/* 第二行：汇总统计 + 周期选择 */}
-                <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-                    <div className="grid grid-cols-2 gap-3 text-sm sm:flex sm:flex-wrap sm:gap-2">
-                        <div className="min-w-0">
-                            <div className="text-xs text-muted-foreground">{t('totalRequests')}</div>
-                            <div className="text-xl font-semibold">
-                                <AnimatedNumber value={formatCount(totals.requests).formatted.value} />
-                                <span className="ml-0.5 text-sm text-muted-foreground">{formatCount(totals.requests).formatted.unit}</span>
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between sm:gap-4">
+                    <div className="grid grid-cols-2 gap-4 text-sm sm:flex sm:flex-wrap sm:gap-6">
+                        {kpis.map((kpi) => (
+                            <div key={kpi.label} className="min-w-0">
+                                <div className="text-xs text-muted-foreground">{kpi.label}</div>
+                                <div className="flex min-w-0 items-baseline gap-0.5 text-xl font-semibold">
+                                    <NumberTicker value={kpi.formatted.value} />
+                                    <span className="shrink-0 text-sm font-normal text-muted-foreground">{kpi.formatted.unit}</span>
+                                </div>
                             </div>
-                        </div>
-                        <div className="hidden bg-border sm:block sm:w-px sm:self-stretch"></div>
-                        <div className="min-w-0">
-                            <div className="text-xs text-muted-foreground">{t('totalCost')}</div>
-                            <div className="text-xl font-semibold">
-                                <AnimatedNumber value={formatMoney(totals.cost).formatted.value} />
-                                <span className="ml-0.5 text-sm text-muted-foreground">{formatMoney(totals.cost).formatted.unit}</span>
-                            </div>
-                        </div>
-                        <div className="hidden bg-border sm:block sm:w-px sm:self-stretch"></div>
-                        <div className="min-w-0">
-                            <div className="text-xs text-muted-foreground">{t('totalTokens')}</div>
-                            <div className="text-xl font-semibold">
-                                <AnimatedNumber value={formatCount(totals.tokens).formatted.value} />
-                                <span className="ml-0.5 text-sm text-muted-foreground">{formatCount(totals.tokens).formatted.unit}</span>
-                            </div>
-                        </div>
-                        <div className="hidden bg-border sm:block sm:w-px sm:self-stretch"></div>
-                        <div className="min-w-0">
-                            <div className="text-xs text-muted-foreground">{t('cacheHitRate')}</div>
-                            <div className="text-xl font-semibold">
-                                <AnimatedNumber value={formatPercent(totals.cacheRate).formatted.value} />
-                                <span className="ml-0.5 text-sm text-muted-foreground">{formatPercent(totals.cacheRate).formatted.unit}</span>
-                            </div>
-                        </div>
+                        ))}
                     </div>
                     <div
-                        className="flex gap-2 text-sm cursor-pointer hover:opacity-80 transition-opacity"
-                        onClick={handlePeriodClick}
+                        role="tablist"
+                        aria-label={t('timePeriod')}
+                        data-slot="seg-glide"
+                        style={{ '--seg-n': PERIODS.length, '--seg-i': Math.max(0, PERIODS.indexOf(period)), '--seg-pad': '2px', '--seg-radius': '10px' } as CSSProperties}
+                        className="inline-grid shrink-0 grid-flow-col auto-cols-fr self-start rounded-xl bg-muted p-0.5 sm:self-auto"
                     >
-                        <div className="shrink-0">
-                            <div className="whitespace-nowrap text-xs text-muted-foreground">{t('timePeriod')}</div>
-                            <div className="whitespace-nowrap text-base font-semibold">{getPeriodLabel(period)}</div>
-                        </div>
+                        <span aria-hidden="true" data-seg-pill="" />
+                        {PERIODS.map((value) => (
+                            <button
+                                key={value}
+                                type="button"
+                                role="tab"
+                                aria-selected={period === value}
+                                onClick={() => setChartPeriod(value)}
+                                className={`whitespace-nowrap rounded-[10px] px-3 py-1.5 text-sm font-medium transition-colors max-md:min-h-11 ${period === value ? 'text-foreground' : 'text-muted-foreground hover:text-foreground'}`}
+                            >
+                                {getPeriodLabel(value)}
+                            </button>
+                        ))}
                     </div>
                 </div>
             </div>

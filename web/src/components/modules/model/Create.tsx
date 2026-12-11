@@ -123,7 +123,11 @@ export function CreateDialogContent() {
                             disabled={createModel.isPending || !formData.name.trim()}
                             className="w-full rounded-xl h-11"
                         >
-                            {createModel.isPending ? t('submitting') : t('submit')}
+                            <span data-slot="state-stack">
+                                <span key={createModel.isPending ? 'submitting' : 'submit'} data-state-label="">{createModel.isPending ? t('submitting') : t('submit')}</span>
+                                <span aria-hidden="true" data-ghost={t('submit')} />
+                                <span aria-hidden="true" data-ghost={t('submitting')} />
+                            </span>
                         </Button>
                     </FieldGroup>
                 </form>

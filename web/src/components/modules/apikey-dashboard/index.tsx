@@ -7,7 +7,6 @@ import { useAPIKeyDashboardStats } from '@/api/endpoints/apikey';
 import { getApiErrorMessage } from '@/api/error-message';
 import { useAuthStore } from '@/api/endpoints/user';
 import { useSettingStore } from '@/stores/setting';
-import { AnimatedNumber } from '@/components/common/AnimatedNumber';
 import Logo from '@/components/modules/logo';
 import { PageWrapper } from '@/components/common/PageWrapper';
 import { CopyIconButton } from '@/components/common/CopyButton';
@@ -34,6 +33,10 @@ import {
 import { Button } from '@/components/ui/button';
 import { Progress } from '@/components/ui/progress';
 import dayjs from 'dayjs';
+import { NumberTicker } from '../../ui/number-ticker';
+
+// 入场动效：白卡逐张 40ms 错峰（纯 CSS，不加 hook；减弱动效下整段关掉）。
+const REVEAL_CLASS = 'animate-[reveal-in_240ms_var(--motion-enter-ease)_backwards] motion-reduce:animate-none';
 
 export function APIKeyDashboard() {
     const t = useTranslations('apiKeyDashboard');
@@ -113,7 +116,7 @@ export function APIKeyDashboard() {
             className="h-8 rounded-lg px-3 text-sm transition-colors hover:bg-primary hover:text-primary-foreground max-sm:min-h-0 max-sm:min-w-0"
             onClick={() => void copyWithToast(model, model)}
         >
-            {model}
+            <span className="min-w-0 truncate">{model}</span>
         </Button>
     ));
 
@@ -148,13 +151,13 @@ export function APIKeyDashboard() {
             <main className="mb-10">
                 <PageWrapper className="space-y-6">
                     {/* Hero: Identity + Limits */}
-                    <div className="overflow-hidden rounded-3xl border bg-card">
+                    <section className="overflow-hidden rounded-3xl border bg-card">
                         <div className="grid grid-cols-4 md:grid-cols-8 [&>*]:col-span-4 [&>*]:min-w-0">
                             {/* Left: Key Info */}
                             <div className="p-6 md:p-8 flex flex-col relative">
                                 <KeyRound aria-hidden="true" className="pointer-events-none absolute top-6 right-6 h-27 w-27 text-muted-foreground/10" />
                                 <h2 className="text-2xl font-bold truncate pr-16">{info.name}</h2>
-                                <div className="mt-4 flex min-w-0 items-center gap-2 rounded-xl border border-border/50 bg-muted/50 p-3">
+                                <div data-slot="code-region" className="mt-4 flex min-w-0 items-center gap-2 rounded-xl p-3">
                                     <code className="min-w-0 flex-1 truncate font-mono text-sm">
                                         {info.api_key.slice(0, 11)}********{info.api_key.slice(-4)}
                                     </code>
@@ -183,11 +186,11 @@ export function APIKeyDashboard() {
                                 </div>
                             </div>
                             {/* Right: Quota visual */}
-                            <div className="relative flex flex-col justify-center border-t bg-muted/30 p-6 md:border-l md:border-t-0 md:p-8">
+                            <div className="relative flex flex-col justify-center bg-surface-region p-6 md:p-8">
                                 <Wallet aria-hidden="true" className="pointer-events-none absolute top-6 right-6 h-27 w-27 text-muted-foreground/10" />
                                 <div className="text-lg text-muted-foreground uppercase tracking-wider mb-2">{t('totalCost')}</div>
-                                <div className="text-6xl font-bold text-chart-1">
-                                    <AnimatedNumber value={stats.total_cost.formatted.value} />
+                                <div className="flex min-w-0 items-baseline text-6xl font-bold text-chart-1">
+                                    <NumberTicker value={stats.total_cost.formatted.value} />
                                     <span className="text-lg font-normal text-muted-foreground ml-1">{stats.total_cost.formatted.unit}</span>
                                 </div>
                                 {maxCost > 0 && (
@@ -201,51 +204,51 @@ export function APIKeyDashboard() {
                                 )}
                             </div>
                         </div>
-                    </div>
+                    </section>
 
                     {/* Row 2: Request Health */}
                     <div className="grid grid-cols-4 gap-4 md:grid-cols-8 [&>*]:col-span-2 [&>*]:min-w-0">
-                        <div className="rounded-2xl border bg-card p-5">
+                        <div className={`rounded-2xl border bg-card p-5 ${REVEAL_CLASS}`} style={{ animationDelay: '0ms' }}>
                             <div className="mb-3 flex items-center gap-2 text-xs text-muted-foreground">
                                 <CheckCircle className="size-4 text-chart-2" />
                                 {t('successRequests')}
                             </div>
-                            <div className="text-2xl font-bold">
-                                <AnimatedNumber value={stats.request_success.formatted.value} />
-                                <span className="ml-1 text-sm font-normal text-muted-foreground">{stats.request_success.formatted.unit}</span>
+                            <div className="flex min-w-0 items-baseline text-2xl font-bold">
+                                <NumberTicker value={stats.request_success.formatted.value} />
+                                <span className="ml-1 shrink-0 text-sm font-normal text-muted-foreground">{stats.request_success.formatted.unit}</span>
                             </div>
                         </div>
 
-                        <div className="rounded-2xl border bg-card p-5">
+                        <div className={`rounded-2xl border bg-card p-5 ${REVEAL_CLASS}`} style={{ animationDelay: '40ms' }}>
                             <div className="mb-3 flex items-center gap-2 text-xs text-muted-foreground">
                                 <XCircle className="size-4 text-destructive" />
                                 {t('failedRequests')}
                             </div>
-                            <div className="text-2xl font-bold">
-                                <AnimatedNumber value={stats.request_failed.formatted.value} />
-                                <span className="ml-1 text-sm font-normal text-muted-foreground">{stats.request_failed.formatted.unit}</span>
+                            <div className="flex min-w-0 items-baseline text-2xl font-bold">
+                                <NumberTicker value={stats.request_failed.formatted.value} />
+                                <span className="ml-1 shrink-0 text-sm font-normal text-muted-foreground">{stats.request_failed.formatted.unit}</span>
                             </div>
                         </div>
 
-                        <div className="rounded-2xl border bg-card p-5">
+                        <div className={`rounded-2xl border bg-card p-5 ${REVEAL_CLASS}`} style={{ animationDelay: '80ms' }}>
                             <div className="mb-3 flex items-center gap-2 text-xs text-muted-foreground">
                                 <Zap className="size-4 text-chart-4" />
                                 {t('requestCount')}
                             </div>
-                            <div className="text-2xl font-bold">
-                                <AnimatedNumber value={stats.request_count.formatted.value} />
-                                <span className="ml-1 text-sm font-normal text-muted-foreground">{stats.request_count.formatted.unit}</span>
+                            <div className="flex min-w-0 items-baseline text-2xl font-bold">
+                                <NumberTicker value={stats.request_count.formatted.value} />
+                                <span className="ml-1 shrink-0 text-sm font-normal text-muted-foreground">{stats.request_count.formatted.unit}</span>
                             </div>
                         </div>
 
-                        <div className="rounded-2xl border bg-card p-5">
+                        <div className={`rounded-2xl border bg-card p-5 ${REVEAL_CLASS}`} style={{ animationDelay: '120ms' }}>
                             <div className="mb-3 flex items-center gap-2 text-xs text-muted-foreground">
                                 <Clock className="size-4 text-chart-5" />
                                 {t('timeConsumed')}
                             </div>
-                            <div className="text-2xl font-bold">
-                                <AnimatedNumber value={stats.wait_time.formatted.value} />
-                                <span className="ml-1 text-sm font-normal text-muted-foreground">{stats.wait_time.formatted.unit}</span>
+                            <div className="flex min-w-0 items-baseline text-2xl font-bold">
+                                <NumberTicker value={stats.wait_time.formatted.value} />
+                                <span className="ml-1 shrink-0 text-sm font-normal text-muted-foreground">{stats.wait_time.formatted.unit}</span>
                             </div>
                         </div>
                     </div>
@@ -253,38 +256,38 @@ export function APIKeyDashboard() {
                     {/* Row 3: Token & Cost breakdown */}
                     <div className="grid grid-cols-4 gap-4 md:grid-cols-8 [&>*]:col-span-4 [&>*]:min-w-0">
                         {/* Token breakdown */}
-                        <div className="rounded-2xl border bg-card p-6">
+                        <div className={`rounded-2xl border bg-card p-6 ${REVEAL_CLASS}`} style={{ animationDelay: '0ms' }}>
                             <div className="flex items-center gap-2 mb-4">
                                 <Zap className="w-5 h-5 text-chart-4" />
                                 <span className="font-semibold">{t('totalToken')}</span>
-                                <span className="ml-auto text-2xl font-bold"><AnimatedNumber value={stats.total_token.formatted.value} /><span className="text-sm font-normal text-muted-foreground ml-1">{stats.total_token.formatted.unit}</span></span>
+                                <span className="ml-auto flex min-w-0 items-baseline text-2xl font-bold"><NumberTicker value={stats.total_token.formatted.value} /><span className="ml-1 shrink-0 text-sm font-normal text-muted-foreground">{stats.total_token.formatted.unit}</span></span>
                             </div>
-                            <div className="grid grid-cols-4 gap-4 pt-4 border-t border-border/50 [&>*]:col-span-2 [&>*]:min-w-0">
+                            <div data-slot="region" className="grid grid-cols-4 gap-4 rounded-2xl bg-surface-region p-4 [&>*]:col-span-2 [&>*]:min-w-0">
                                 <div>
                                     <div className="flex items-center gap-1.5 text-xs text-muted-foreground mb-1"><ArrowDownToLine className="w-3.5 h-3.5" />{t('inputTokens')}</div>
-                                    <div className="text-lg font-semibold"><AnimatedNumber value={stats.input_token.formatted.value} /><span className="text-xs font-normal text-muted-foreground ml-1">{stats.input_token.formatted.unit}</span></div>
+                                    <div className="flex min-w-0 items-baseline text-lg font-semibold"><NumberTicker value={stats.input_token.formatted.value} /><span className="ml-1 shrink-0 text-xs font-normal text-muted-foreground">{stats.input_token.formatted.unit}</span></div>
                                 </div>
                                 <div>
                                     <div className="flex items-center gap-1.5 text-xs text-muted-foreground mb-1"><ArrowUpFromLine className="w-3.5 h-3.5" />{t('outputTokens')}</div>
-                                    <div className="text-lg font-semibold"><AnimatedNumber value={stats.output_token.formatted.value} /><span className="text-xs font-normal text-muted-foreground ml-1">{stats.output_token.formatted.unit}</span></div>
+                                    <div className="flex min-w-0 items-baseline text-lg font-semibold"><NumberTicker value={stats.output_token.formatted.value} /><span className="ml-1 shrink-0 text-xs font-normal text-muted-foreground">{stats.output_token.formatted.unit}</span></div>
                                 </div>
                             </div>
                         </div>
                         {/* Cost breakdown */}
-                        <div className="rounded-2xl border bg-card p-6">
+                        <div className={`rounded-2xl border bg-card p-6 ${REVEAL_CLASS}`} style={{ animationDelay: '40ms' }}>
                             <div className="flex items-center gap-2 mb-4">
                                 <DollarSign className="w-5 h-5 text-chart-1" />
                                 <span className="font-semibold">{t('totalCost')}</span>
-                                <span className="ml-auto text-2xl font-bold"><AnimatedNumber value={stats.total_cost.formatted.value} /><span className="text-sm font-normal text-muted-foreground ml-1">{stats.total_cost.formatted.unit}</span></span>
+                                <span className="ml-auto flex min-w-0 items-baseline text-2xl font-bold"><NumberTicker value={stats.total_cost.formatted.value} /><span className="ml-1 shrink-0 text-sm font-normal text-muted-foreground">{stats.total_cost.formatted.unit}</span></span>
                             </div>
-                            <div className="grid grid-cols-4 gap-4 pt-4 border-t border-border/50 [&>*]:col-span-2 [&>*]:min-w-0">
+                            <div data-slot="region" className="grid grid-cols-4 gap-4 rounded-2xl bg-surface-region p-4 [&>*]:col-span-2 [&>*]:min-w-0">
                                 <div>
                                     <div className="flex items-center gap-1.5 text-xs text-muted-foreground mb-1"><ArrowDownToLine className="w-3.5 h-3.5" />{t('inputCost')}</div>
-                                    <div className="text-lg font-semibold"><AnimatedNumber value={stats.input_cost.formatted.value} /><span className="text-xs font-normal text-muted-foreground ml-1">{stats.input_cost.formatted.unit}</span></div>
+                                    <div className="flex min-w-0 items-baseline text-lg font-semibold"><NumberTicker value={stats.input_cost.formatted.value} /><span className="ml-1 shrink-0 text-xs font-normal text-muted-foreground">{stats.input_cost.formatted.unit}</span></div>
                                 </div>
                                 <div>
                                     <div className="flex items-center gap-1.5 text-xs text-muted-foreground mb-1"><ArrowUpFromLine className="w-3.5 h-3.5" />{t('outputCost')}</div>
-                                    <div className="text-lg font-semibold"><AnimatedNumber value={stats.output_cost.formatted.value} /><span className="text-xs font-normal text-muted-foreground ml-1">{stats.output_cost.formatted.unit}</span></div>
+                                    <div className="flex min-w-0 items-baseline text-lg font-semibold"><NumberTicker value={stats.output_cost.formatted.value} /><span className="ml-1 shrink-0 text-xs font-normal text-muted-foreground">{stats.output_cost.formatted.unit}</span></div>
                                 </div>
                             </div>
                         </div>
@@ -292,7 +295,7 @@ export function APIKeyDashboard() {
 
                     {/* Supported Models */}
                     {info.supported_models && info.supported_models.trim().length > 0 && (
-                        <div className="rounded-2xl border bg-card p-6">
+                        <div className={`rounded-2xl border bg-card p-6 ${REVEAL_CLASS}`} style={{ animationDelay: '80ms' }}>
                             <div className="flex items-center gap-2 mb-4">
                                 <Layers className="w-5 h-5 text-chart-3" />
                                 <span className="font-semibold">{t('supportedModels')}</span>

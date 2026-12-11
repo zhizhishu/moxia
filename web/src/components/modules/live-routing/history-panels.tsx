@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { useTranslations } from 'next-intl';
 import { ClientIcon } from '@/lib/client-icons';
 import { TapReveal } from './tap-reveal';
@@ -187,14 +187,22 @@ export function HistoryPanels({ rows, health, selectedId, onSelect, onReplay }: 
                             <p>{t('recentRequestsHint', { count: rows.length })}</p>
                         </div>
                         <div className="rt-reqs-tools">
-                            <div className="rt-group" role="group" aria-label={t('recentRequests')}>
+                            <div
+                                className="rt-group"
+                                role="tablist"
+                                aria-label={t('recentRequests')}
+                                data-slot="seg-glide"
+                                style={{ '--seg-n': GROUP_ORDER.length, '--seg-i': GROUP_ORDER.indexOf(group), '--seg-pad': '2px', '--seg-radius': '10px' } as CSSProperties}
+                            >
+                                <span aria-hidden="true" data-seg-pill="" />
                                 {GROUP_ORDER.map((mode) => (
                                     <button
                                         key={mode}
                                         type="button"
+                                        role="tab"
                                         data-compact="true"
                                         className={cx('rt-group-btn', group === mode && 'on')}
-                                        aria-pressed={group === mode}
+                                        aria-selected={group === mode}
                                         onClick={() => setGroup(mode)}
                                     >
                                         {t(GROUP_LABEL[mode])}
@@ -235,8 +243,13 @@ export function HistoryPanels({ rows, health, selectedId, onSelect, onReplay }: 
                                 <div key={rowGroup.key} className="rt-rq-group">
                                     {renderGroupHead(rowGroup)}
                                     <ol className="rt-rq-list">
-                                        {rowGroup.rows.map((row) => (
-                                            <li key={row.id} className={cx('rt-rq', selectedId === row.id && 'sel')}>
+                                        {rowGroup.rows.map((row, rowIndex) => (
+                                            <li
+                                                key={row.id}
+                                                data-reveal=""
+                                                style={{ animationDelay: `${Math.min(rowIndex, 8) * 40}ms` }}
+                                                className={cx('rt-rq animate-[reveal-in_240ms_var(--motion-enter-ease)_backwards] motion-reduce:animate-none', selectedId === row.id && 'sel')}
+                                            >
                                                 <button
                                                     type="button"
                                                     className="rt-rq-open"
@@ -306,8 +319,13 @@ export function HistoryPanels({ rows, health, selectedId, onSelect, onReplay }: 
                         <p className="rt-empty">{t('noChannelsYet')}</p>
                     ) : (
                         <ul className="rt-h-list">
-                            {health.map((item) => (
-                                <li key={item.key} className={cx('rt-h', `is-${item.state}`)}>
+                            {health.map((item, rowIndex) => (
+                                <li
+                                    key={item.key}
+                                    data-reveal=""
+                                    style={{ animationDelay: `${Math.min(rowIndex, 8) * 40}ms` }}
+                                    className={cx('rt-h animate-[reveal-in_240ms_var(--motion-enter-ease)_backwards] motion-reduce:animate-none', `is-${item.state}`)}
+                                >
                                     <span className="dot" aria-hidden="true" />
                                     <TapReveal fullText={item.channel} className="rt-h-name-tap">
                                         <span className="rt-h-name">{item.channel}</span>

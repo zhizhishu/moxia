@@ -278,7 +278,11 @@ export function StageView(props: StageViewProps) {
                         aria-expanded={!collapsed}
                         onClick={() => setCollapsed((v) => !v)}
                     >
-                        {collapsed ? t('expandBtn') : t('collapseBtn')}
+                        <span data-slot="state-stack">
+                            <span key={collapsed ? 'expand' : 'collapse'} data-state-label="">{collapsed ? t('expandBtn') : t('collapseBtn')}</span>
+                            <span aria-hidden="true" data-ghost={t('expandBtn')} />
+                            <span aria-hidden="true" data-ghost={t('collapseBtn')} />
+                        </span>
                     </button>
                 </div>
                 {strategy.descKey ? <p className="rt-mode">{t(strategy.descKey)}</p> : null}
@@ -415,7 +419,11 @@ export function StageView(props: StageViewProps) {
                             {foldedCount > 0 ? (
                                 <li className="rt-fold">
                                     <button type="button" data-compact="true" aria-expanded={expanded} onClick={() => setExpanded((v) => !v)}>
-                                        {expanded ? t('collapseBtn') : `${t('expandBtn')} (+${foldedCount})`}
+                                        <span data-slot="state-stack">
+                                            <span key={expanded ? 'collapse' : 'expand'} data-state-label="">{expanded ? t('collapseBtn') : `${t('expandBtn')} (+${foldedCount})`}</span>
+                                            <span aria-hidden="true" data-ghost={t('collapseBtn')} />
+                                            <span aria-hidden="true" data-ghost={`${t('expandBtn')} (+${foldedCount})`} />
+                                        </span>
                                     </button>
                                 </li>
                             ) : null}

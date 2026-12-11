@@ -45,6 +45,8 @@ export function CheckInCard() {
         });
     };
 
+    const actionLabel = status.checked_today ? t('done') : checkIn.isPending ? t('checking') : t('button');
+
     return (
         <section className="rounded-3xl border border-border bg-card p-5 text-card-foreground">
             <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
@@ -78,7 +80,13 @@ export function CheckInCard() {
                         disabled={status.checked_today || checkIn.isPending}
                         onClick={handleCheckIn}
                     >
-                        {status.checked_today ? t('done') : (checkIn.isPending ? t('checking') : t('button'))}
+                        {/* 三种文案（签到 / 领取中 / 已签到）用 state-stack 叠放锁宽，切态不跳宽。 */}
+                        <span data-slot="state-stack">
+                            <span key={actionLabel} data-state-label="">{actionLabel}</span>
+                            <span aria-hidden="true" data-ghost={t('button')} />
+                            <span aria-hidden="true" data-ghost={t('checking')} />
+                            <span aria-hidden="true" data-ghost={t('done')} />
+                        </span>
                     </Button>
                 </div>
             </div>
