@@ -1,6 +1,8 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '../client';
 import { logger } from '@/lib/logger';
+// 范围形状与归一只有一个来源（common/policy-scope）：这里用相对路径，测试装载器与下面的 hooks 同口径。
+import { normalizePolicyScope, type PolicyScope } from '../../components/common/policy-scope/scope-logic';
 
 /** 脱敏实证统计的时间窗（后端 range 参数逐字一致）。 */
 export type RedactRange = '24h' | '7d' | '30d';
@@ -131,6 +133,19 @@ export function nextRedactEventCursor(page: RedactEventsPage | undefined): numbe
     return page.items[page.items.length - 1].id;
 }
 
+/** 脱敏保护范围：共享 PolicyScope 的七个键 + 「后端从旧版按渠道开关推出来」的标记。 */
+export type RedactScope = PolicyScope & { legacy_derived?: boolean };
+
+/**
+ * 任意来源 → 规范脱敏范围：七个键走共享归一（未知模式 off、非法 ID/pair 丢掉），
+ * legacy_derived 只认严格的 true——后端没给或给了脏值都等于「这是显式范围」。
+ */
+export function normalizeRedactScope(raw: unknown): RedactScope {
+    const record = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+    const scope = normalizePolicyScope(record);
+    return record.legacy_derived === true ? { ...scope, legacy_derived: true } : scope;
+}
+
 export function useRedactStats(range: RedactRange) {
     return useQuery({
         queryKey: ['redact', 'stats', range],
@@ -171,6 +186,36 @@ export function useClearRedactEvents() {
         },
         onError: (error) => {
             logger.error('清空脱敏实证记录失败:', error);
+        },
+    });
+}
+
+/**
+ * GET /api/v1/redact/scope：已保存的保护范围。
+ * legacy_derived = 还没存过范围，后端是按旧版每渠道 redact_enabled 推出来的。
+ */
+export function useRedactScope(enabled = true) {
+    return useQuery({
+        queryKey: ['redact', 'scope'],
+        queryFn: () => apiClient.get<RedactScope>('/api/v1/redact/scope'),
+        select: normalizeRedactScope,
+        enabled,
+    });
+}
+
+/** 保存保护范围：POST 归一后的七个范围键，成功后把服务端确认值写回同一份缓存。 */
+export function useSaveRedactScope() {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: (scope: PolicyScope) =>
+            apiClient.post<RedactScope>('/api/v1/redact/scope', normalizePolicyScope(scope)),
+        onSuccess: (saved) => {
+            queryClient.setQueryData<RedactScope>(['redact', 'scope'], normalizeRedactScope(saved));
+            // 显式范围一落库，旧版渠道开关就不再是脱敏入参：红队预览里的脱敏结论要重取。
+            queryClient.invalidateQueries({ queryKey: ['redteam-lab', 'policy-preview'] });
+        },
+        onError: (error) => {
+            logger.error('保存脱敏保护范围失败:', error);
         },
     });
 }
