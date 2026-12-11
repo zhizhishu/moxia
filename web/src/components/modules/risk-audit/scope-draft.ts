@@ -118,15 +118,23 @@ export function addScopeTarget(targets: ScopeTargets, ref: ScopeRef): ScopeTarge
     return scopeHasTarget(targets, ref) ? targets : toggleScopeTarget(targets, ref);
 }
 
+function channelName(id: number, channels: ScopeLookups['channels'] = []): string {
+    return (channels.find((channel) => channel.id === id)?.name ?? '').trim();
+}
+
+function planName(id: number, plans: ScopeLookups['plans'] = []): string {
+    return (plans.find((plan) => plan.id === id)?.display_name ?? '').trim();
+}
+
 /** 渠道标签：`#12 渠道名`；名字为空/查不到就只显示 `#12`（不编名字）。 */
 export function channelLabel(id: number, channels: ScopeLookups['channels'] = []): string {
-    const name = (channels.find((channel) => channel.id === id)?.name ?? '').trim();
+    const name = channelName(id, channels);
     return name ? `#${id} ${name}` : `#${id}`;
 }
 
 /** 方案标签：`#3 方案名`；同上，查不到名字就只显示 ID。 */
 export function planLabel(id: number, plans: ScopeLookups['plans'] = []): string {
-    const name = (plans.find((plan) => plan.id === id)?.display_name ?? '').trim();
+    const name = planName(id, plans);
     return name ? `#${id} ${name}` : `#${id}`;
 }
 
@@ -141,6 +149,18 @@ export function refLabel(t: ScopeTranslate, ref: ScopeRef, lookups: ScopeLookups
 
 export function refsLabel(t: ScopeTranslate, refs: ScopeRef[], lookups: ScopeLookups = {}): string {
     return refs.map((ref) => refLabel(t, ref, lookups)).join(', ');
+}
+
+/** 芯片的一段：类型 / `#id` / 真实名称（name 为空表示查不到，不编名字）。 */
+export type ScopeRefPart = { kind: string; id: string; name: string };
+
+/** 芯片用的结构化标签：单段照旧，combo 拆成「方案 → 渠道」两段；名字一律取自真实查表。 */
+export function refParts(t: ScopeTranslate, ref: ScopeRef, lookups: ScopeLookups = {}): ScopeRefPart[] {
+    const plan = (id: number): ScopeRefPart => ({ kind: t('scope.planTitle'), id: `#${id}`, name: planName(id, lookups.plans) });
+    const channel = (id: number): ScopeRefPart => ({ kind: t('scope.channelTitle'), id: `#${id}`, name: channelName(id, lookups.channels) });
+    if (ref.kind === 'plan') return [plan(ref.id)];
+    if (ref.kind === 'channel') return [channel(ref.id)];
+    return [plan(ref.plan_id ?? 0), channel(ref.channel_id ?? 0)];
 }
 
 /**

@@ -13,6 +13,7 @@ import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { Switch } from '@/components/ui/switch';
 import { HelpTip, Seg, btn, btnDanger, btnPrimary, chip, chipOn } from '@/components/modules/user/components/ui-bits';
 import { cn } from '@/lib/utils';
+import { SlideConfirm } from '../../ui/slide-confirm';
 import { Disclosure } from './risk-fields';
 import { normalizePresetLocale, type PresetLocale } from './rule-presets';
 import { presetRuleSummary } from './rule-summaries';
@@ -211,7 +212,7 @@ export function RuleDialog({ mode, rule, others, saving, onSave, onDelete, onClo
                                         onClick={() => setThresholdText(String(preset))}
                                         aria-pressed={value.threshold === preset}
                                         data-compact="true"
-                                        className={cn(chip, 'h-7 px-2 text-[11px] tabular-nums max-sm:min-h-11', value.threshold === preset && chipOn)}
+                                        className={cn(chip, 'h-7 px-2 text-[11px] tabular-nums max-sm:min-h-11 active:scale-[0.97] motion-reduce:active:scale-100', value.threshold === preset && chipOn)}
                                     >
                                         {preset.toFixed(2)}
                                     </button>
@@ -220,7 +221,7 @@ export function RuleDialog({ mode, rule, others, saving, onSave, onDelete, onClo
                                     type="button"
                                     data-compact="true"
                                     onClick={() => setThresholdText(String(DEFAULT_REQUEST_AUDIT_THRESHOLD))}
-                                    className={cn(chip, 'h-7 px-2 text-[11px] max-sm:min-h-11', value.threshold === DEFAULT_REQUEST_AUDIT_THRESHOLD && chipOn)}
+                                    className={cn(chip, 'h-7 px-2 text-[11px] max-sm:min-h-11 active:scale-[0.97] motion-reduce:active:scale-100', value.threshold === DEFAULT_REQUEST_AUDIT_THRESHOLD && chipOn)}
                                 >
                                     {td('thresholdDefault')}
                                 </button>
@@ -276,19 +277,26 @@ export function RuleDialog({ mode, rule, others, saving, onSave, onDelete, onClo
                 </div>
 
                 <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border bg-card px-4 py-4 sm:px-6">
-                    {mode === 'edit' ? (
+                    {mode === 'edit' ? (confirmDelete ? (
+                        <SlideConfirm
+                            className="w-full sm:w-72"
+                            label={td('confirmDelete')}
+                            disabled={saving}
+                            onConfirm={() => { setConfirmDelete(false); onDelete(); }}
+                        />
+                    ) : (
                         <button
                             type="button"
                             className={btnDanger}
                             disabled={saving}
-                            onClick={confirmDelete ? () => { setConfirmDelete(false); onDelete(); } : () => setConfirmDelete(true)}
-                            aria-label={confirmDelete ? td('confirmDelete') : td('delete')}
-                            title={confirmDelete ? td('confirmDelete') : td('deleteHint')}
+                            onClick={() => setConfirmDelete(true)}
+                            aria-label={td('delete')}
+                            title={td('deleteHint')}
                         >
                             <Trash2 className="size-4" />
-                            {confirmDelete ? td('confirmDelete') : td('delete')}
+                            {td('delete')}
                         </button>
-                    ) : null}
+                    )) : null}
                     <button type="button" className={cn(btn, 'ml-auto')} onClick={onClose}>{td('cancel')}</button>
                     <button type="button" className={btnPrimary} disabled={saving || Boolean(problem)} onClick={submit}>
                         {saving ? <Loader2 className="size-4 animate-spin" /> : <Check className="size-4" />}

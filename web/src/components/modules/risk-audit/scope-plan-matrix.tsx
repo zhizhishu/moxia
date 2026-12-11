@@ -169,7 +169,7 @@ function PlanCard({ draft, plan, channels, copy, onSaveScope }: {
             </button>
             <button type="button" aria-expanded={open} aria-controls={`scope-plan-channels-${plan.id}`}
                 onClick={() => setOpen((current) => !current)}
-                className="mt-2 inline-flex min-h-8 min-w-0 max-w-full items-center gap-1 rounded-full border border-border/70 bg-background px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors focus-visible:ring-2 focus-visible:ring-ring max-sm:min-h-11">
+                className="mt-2 inline-flex min-h-8 min-w-0 max-w-full items-center gap-1 rounded-full border border-raised-border bg-raised shadow-raised px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors focus-visible:ring-2 focus-visible:ring-ring max-sm:min-h-11">
                 <span className="min-w-0 truncate">{copy.fineTune} +{includePairs.length} / −{excludePairs.length}</span>
                 <ChevronRight aria-hidden="true" className={cn('size-3.5 shrink-0 transition-transform', open && 'rotate-90')} />
             </button>
@@ -214,7 +214,7 @@ function PlanCard({ draft, plan, channels, copy, onSaveScope }: {
                     )}
                     {ordered.length > VISIBLE_CHANNELS ? (
                         <button type="button" onClick={() => setShowAll((current) => !current)}
-                            className="mt-2 inline-flex min-h-8 items-center rounded-full border border-border/70 bg-background px-2 py-1 text-[11px] font-medium text-primary transition-colors focus-visible:ring-2 focus-visible:ring-ring max-sm:min-h-11">
+                            className="mt-2 inline-flex min-h-8 items-center rounded-full border border-raised-border bg-raised shadow-raised px-2 py-1 text-[11px] font-medium text-primary transition-colors focus-visible:ring-2 focus-visible:ring-ring max-sm:min-h-11">
                             {showAll ? copy.showLess : copy.showAll(ordered.length)}
                         </button>
                     ) : null}
@@ -234,7 +234,7 @@ export function ScopePlanMatrix({ draft, plans, channels, onSaveScope }: {
     if (draft.scope === 'off' || realPlans.length === 0) return null;
     const global = draft.scope === 'global';
     return (
-        <section className="mt-4 min-w-0 max-w-full rounded-2xl border border-border/70 bg-muted/20 p-4">
+        <section data-slot="region" className="mt-4 min-w-0 max-w-full rounded-2xl bg-surface-region p-4">
             <div className="flex min-w-0 max-w-full flex-wrap items-start justify-between gap-2">
                 <div className="min-w-0 flex-1">
                     <h4 className="min-w-0 text-sm font-semibold leading-5 text-foreground">{copy.title}</h4>

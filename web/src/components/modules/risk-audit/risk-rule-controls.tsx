@@ -124,7 +124,7 @@ export function RuleActionToggle({ state, rule }: { state: RiskAuditState; rule:
                 event.stopPropagation();
                 state.patchRule(rule, { action: warn ? 'block' : 'warn' });
             }}
-            className={cn('inline-flex h-7 min-w-0 max-w-full items-center gap-1 rounded-full px-2 text-xs font-medium whitespace-nowrap transition-colors disabled:opacity-50 max-sm:min-h-11', warn ? 'bg-amber-500/15 text-amber-700 hover:bg-amber-500/25 dark:text-amber-400' : 'bg-destructive/10 text-destructive hover:bg-destructive/20')}
+            className={cn('inline-flex h-7 min-w-0 max-w-full items-center gap-1 rounded-full px-2 text-xs font-medium whitespace-nowrap transition-[color,background-color,transform] duration-150 active:scale-[0.97] motion-reduce:active:scale-100 disabled:opacity-50 max-sm:min-h-11', warn ? 'bg-amber-500/15 text-amber-700 hover:bg-amber-500/25 dark:text-amber-400' : 'bg-destructive/10 text-destructive hover:bg-destructive/20')}
         >
             <span className="min-w-0 truncate">{label}</span>
             <ArrowLeftRight className="size-3 shrink-0 opacity-70" aria-hidden="true" />
@@ -159,7 +159,7 @@ export function RuleThresholdQuick({ state, rule }: { state: RiskAuditState; rul
                             event.stopPropagation();
                             if (!active) state.patchRule(rule, { threshold: value });
                         }}
-                        className={cn('inline-flex h-7 items-center justify-center rounded-full border px-2 text-[11px] tabular-nums transition-colors disabled:opacity-50 max-sm:min-h-11 max-sm:min-w-11', active ? 'border-primary/40 bg-primary/10 font-semibold text-primary' : 'border-border text-muted-foreground hover:text-foreground')}
+                        className={cn('inline-flex h-7 items-center justify-center rounded-full border px-2 text-[11px] tabular-nums transition-[color,background-color,border-color,transform] duration-150 active:scale-[0.97] motion-reduce:active:scale-100 disabled:opacity-50 max-sm:min-h-11 max-sm:min-w-11', active ? 'border-primary/50 bg-primary/15 font-semibold text-primary' : 'border-raised-border bg-raised text-muted-foreground shadow-raised hover:text-foreground')}
                     >
                         {value.toFixed(2)}
                     </button>
@@ -185,7 +185,7 @@ export function RulePresetStrip({ state }: { state: RiskAuditState }) {
                         const missing = missingRulesForPack(pack.id, state.draft.rules, locale);
                         const installed = missing.length === 0;
                         return (
-                            <li key={pack.id} className="flex min-w-0 max-w-full flex-col gap-2 rounded-2xl bg-background px-4 py-2">
+                            <li key={pack.id} className="flex min-w-0 max-w-full flex-col gap-2 rounded-2xl bg-raised p-4 shadow-raised">
                                 <div className="min-w-0 break-words text-xs font-semibold leading-5">{pack.title[locale]}</div>
                                 <div className="min-w-0 break-words text-[11px] leading-5 text-muted-foreground">{pack.source}{copy.count(pack.rules.length)}</div>
                                 <button

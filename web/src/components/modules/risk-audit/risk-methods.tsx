@@ -1,12 +1,13 @@
 'use client';
 
-import { Activity, CircleCheck, CircleX, Loader2, Sparkles } from 'lucide-react';
+import { CircleCheck, CircleX, Sparkles } from 'lucide-react';
 import { OPENAI_IMAGE_CATEGORIES, OPENAI_MODERATION_CATEGORIES, requestAuditDecisionNeedsRule } from '@/api/endpoints/request-audit';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { Switch } from '@/components/ui/switch';
 import { HelpTip, btn, btnPrimary } from '@/components/modules/user/components/ui-bits';
 import { cn } from '@/lib/utils';
 import { pickModelDraft, shouldPersist } from './channel-draft';
+import { ConnectivityGlyph, connectivityState } from './connectivity-glyph';
 import { Card, CardBody, Disclosure, Field, NumberField, halfFieldGridCls } from './risk-fields';
 
 import type { useRiskAuditPage } from './use-risk-audit-page';
@@ -39,7 +40,7 @@ function renderConnectivityResult(view: ConnectivityView, t: RiskAuditState['t']
     if (!result) return null;
     if (result.ok) {
         return (
-            <p className="mt-4 flex min-w-0 max-w-full flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-5 text-emerald-600 dark:text-emerald-400">
+            <p className="mt-4 flex min-w-0 max-w-full flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-5 text-emerald-600 dark:text-emerald-400 animate-[reveal-in_240ms_var(--motion-enter-ease)] motion-reduce:animate-none">
                 <CircleCheck className="size-4 shrink-0" aria-hidden="true" />
                 <span className="min-w-0 break-words font-medium">{t('connectivity.success')}</span>
                 <span className="min-w-0 max-w-full break-all font-mono">{t('connectivity.actualPath', { path: result.path })}</span>
@@ -48,7 +49,7 @@ function renderConnectivityResult(view: ConnectivityView, t: RiskAuditState['t']
         );
     }
     return (
-        <p role="alert" className="mt-4 flex min-w-0 max-w-full items-start gap-2 text-xs leading-5 text-destructive">
+        <p role="alert" className="mt-4 flex min-w-0 max-w-full items-start gap-2 text-xs leading-5 text-destructive animate-[reveal-in_240ms_var(--motion-enter-ease)] motion-reduce:animate-none">
             <CircleX className="mt-1 size-4 shrink-0" aria-hidden="true" />
             <span className="min-w-0 max-w-full break-words">
                 <span className="font-medium">{t('connectivity.failed')}</span>
@@ -99,15 +100,19 @@ export function renderRiskMethods(state: RiskAuditState) {
                                 <span className="inline-flex whitespace-nowrap" title={connectivity.decision.disabledTitle || undefined}>
                                     <button
                                         type="button"
-                                        className={cn(btn, 'h-9 whitespace-nowrap')}
+                                        data-state={connectivityState(connectivity.decision)}
+                                        aria-busy={connectivity.decision.testing || undefined}
+                                        className={cn(btn, 'group h-9 rounded-full whitespace-nowrap transition-[color,background-color,border-color,box-shadow,transform] duration-[240ms] ease-soft active:scale-[0.97] motion-reduce:active:scale-100 data-[state=passed]:border-primary/45 data-[state=passed]:bg-primary/5 data-[state=passed]:text-primary data-[state=failed]:border-destructive/40 data-[state=failed]:bg-destructive/5 data-[state=failed]:text-destructive')}
                                         disabled={connectivity.decision.disabled}
                                         onClick={connectivity.decision.run}
                                         title={connectivity.decision.disabledTitle || undefined}
                                     >
-                                        {connectivity.decision.testing
-                                            ? <Loader2 className="size-4 shrink-0 animate-spin" aria-hidden="true" />
-                                            : <Activity className="size-4 shrink-0" aria-hidden="true" />}
-                                        <span>{connectivity.decision.testing ? t('connectivity.testing') : t('connectivity.test')}</span>
+                                        <ConnectivityGlyph state={connectivityState(connectivity.decision)} />
+                                        <span className="inline-grid">
+                                            <span aria-hidden="true" data-ghost={t('connectivity.test')} className="invisible [grid-area:1/1] before:content-[attr(data-ghost)]" />
+                                            <span aria-hidden="true" data-ghost={t('connectivity.testing')} className="invisible [grid-area:1/1] before:content-[attr(data-ghost)]" />
+                                            <span key={connectivity.decision.testing ? 'testing' : 'idle'} className="[grid-area:1/1] animate-[reveal-in_240ms_var(--motion-enter-ease)] motion-reduce:animate-none">{connectivity.decision.testing ? t('connectivity.testing') : t('connectivity.test')}</span>
+                                        </span>
                                     </button>
                                 </span>
                             </div>
@@ -198,15 +203,19 @@ export function renderRiskMethods(state: RiskAuditState) {
                                 <span className="inline-flex whitespace-nowrap" title={connectivity.openai.disabledTitle || undefined}>
                                     <button
                                         type="button"
-                                        className={cn(btn, 'h-9 whitespace-nowrap')}
+                                        data-state={connectivityState(connectivity.openai)}
+                                        aria-busy={connectivity.openai.testing || undefined}
+                                        className={cn(btn, 'group h-9 rounded-full whitespace-nowrap transition-[color,background-color,border-color,box-shadow,transform] duration-[240ms] ease-soft active:scale-[0.97] motion-reduce:active:scale-100 data-[state=passed]:border-primary/45 data-[state=passed]:bg-primary/5 data-[state=passed]:text-primary data-[state=failed]:border-destructive/40 data-[state=failed]:bg-destructive/5 data-[state=failed]:text-destructive')}
                                         disabled={connectivity.openai.disabled}
                                         onClick={connectivity.openai.run}
                                         title={connectivity.openai.disabledTitle || undefined}
                                     >
-                                        {connectivity.openai.testing
-                                            ? <Loader2 className="size-4 shrink-0 animate-spin" aria-hidden="true" />
-                                            : <Activity className="size-4 shrink-0" aria-hidden="true" />}
-                                        <span>{connectivity.openai.testing ? t('connectivity.testing') : t('connectivity.test')}</span>
+                                        <ConnectivityGlyph state={connectivityState(connectivity.openai)} />
+                                        <span className="inline-grid">
+                                            <span aria-hidden="true" data-ghost={t('connectivity.test')} className="invisible [grid-area:1/1] before:content-[attr(data-ghost)]" />
+                                            <span aria-hidden="true" data-ghost={t('connectivity.testing')} className="invisible [grid-area:1/1] before:content-[attr(data-ghost)]" />
+                                            <span key={connectivity.openai.testing ? 'testing' : 'idle'} className="[grid-area:1/1] animate-[reveal-in_240ms_var(--motion-enter-ease)] motion-reduce:animate-none">{connectivity.openai.testing ? t('connectivity.testing') : t('connectivity.test')}</span>
+                                        </span>
                                     </button>
                                 </span>
                             </div>

@@ -54,11 +54,11 @@ function ScopeChip({ label, tone, removeLabel, onRemove }: {
             title={removeLabel}
             onClick={onRemove}
             className={cn(
-                'inline-flex min-h-8 min-w-0 max-w-full items-center gap-1 rounded-full border px-2 py-1 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring max-sm:min-h-11',
-                tone === 'included' ? INCLUDED_CHIP : EXCLUDED_CHIP,
+                'inline-flex min-h-8 min-w-0 max-w-full items-center gap-1 rounded-full border border-raised-border bg-raised px-2 py-1 text-xs font-medium text-foreground shadow-raised transition-[color,background-color,transform] duration-150 hover:bg-muted active:scale-[0.97] motion-reduce:active:scale-100 focus-visible:ring-2 focus-visible:ring-ring max-sm:min-h-11',
+                tone === 'excluded' && 'text-amber-700 dark:text-amber-400',
             )}
         >
-            <span className="shrink-0 tabular-nums" aria-hidden="true">{tone === 'included' ? '+' : '−'}</span>
+            <span className={cn('shrink-0 tabular-nums', tone === 'included' ? 'text-primary' : 'text-amber-700 dark:text-amber-400')} aria-hidden="true">{tone === 'included' ? '+' : '−'}</span>
             <span className="min-w-0 truncate" title={label}>{label}</span>
             <X className="size-3 shrink-0 opacity-70" aria-hidden="true" />
         </button>
@@ -66,7 +66,7 @@ function ScopeChip({ label, tone, removeLabel, onRemove }: {
 }
 
 /** 一侧（要查谁 / 不查谁）：整方案多选 + 整渠道多选 + 指定方案渠道行 + 已选标签。 */
-function ScopeSide({ tone, title, caption, targets, onChange, options, lookups, excluded, className }: {
+function ScopeSide({ tone, title, caption, targets, onChange, options, lookups, excluded, divided = false, className }: {
     tone: 'included' | 'excluded';
     title: string;
     caption: string;
@@ -76,6 +76,8 @@ function ScopeSide({ tone, title, caption, targets, onChange, options, lookups, 
     lookups: ScopeLookups;
     /** 同时被排除覆盖的项：药丸上标「已排除」（整方案 / 整渠道 / 同名 pair 任一命中都算）。 */
     excluded: ScopeTargets | null;
+    /** 与左侧一栏同排时用一条暖发丝分隔（两侧已在 D3 区块里，不再套框）。 */
+    divided?: boolean;
     className?: string;
 }) {
     const t = useTranslations('riskAudit');
@@ -93,9 +95,7 @@ function ScopeSide({ tone, title, caption, targets, onChange, options, lookups, 
     return (
         <section className={cn(
             'min-w-0 max-w-full',
-            tone === 'included'
-                ? 'rounded-2xl border border-primary/20 bg-primary/[0.03] p-4'
-                : 'rounded-2xl border border-amber-500/20 bg-amber-500/[0.03] p-4',
+            divided && 'border-t border-hairline pt-4 md:border-l md:border-t-0 md:pl-4 md:pt-0',
             className,
         )}>
             <div className="flex min-w-0 max-w-full items-start gap-2">
@@ -143,7 +143,7 @@ function ScopeSide({ tone, title, caption, targets, onChange, options, lookups, 
             </div>
             {/* 方案内渠道：先选一个方案，再从真实渠道里挑（同方案成员优先，不预展开、不做笛卡尔积）。 */}
             <Disclosure
-                className="mt-4 bg-background/60"
+                className="mt-4 bg-raised"
                 title={t('scope.comboTitle')}
                 summary={targets.plan_channels.length > 0 ? String(targets.plan_channels.length) : undefined}
             >
@@ -233,6 +233,7 @@ export function RiskScope({ state }: { state: RiskAuditState }) {
                     <Seg
                         value={draft.scope}
                         onChange={changeScope}
+                        glide
                         className="w-full"
                         itemClassName="min-w-0 flex-1 whitespace-normal text-center leading-5"
                         options={[
@@ -265,7 +266,8 @@ export function RiskScope({ state }: { state: RiskAuditState }) {
                                     ) : null}
                                     <ScopeSide
                                         tone="excluded"
-                                        // 全部请求模式没有包含栏：排除栏独占整行，不留空栏。
+                                        // 全部请求模式没有包含栏：排除栏独占整行，不留空栏，也不画分隔线。
+                                        divided={draft.scope === 'channels'}
                                         className={draft.scope === 'global' ? 'col-span-4 md:col-span-8 lg:col-span-12' : 'col-span-4 md:col-span-4 lg:col-span-6'}
                                         title={t('scope.excludes')}
                                         caption={t('scope.excludesHint')}
