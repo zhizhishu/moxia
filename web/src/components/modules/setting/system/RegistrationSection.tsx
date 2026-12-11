@@ -43,7 +43,7 @@ export function renderRegistrationSection(context: SystemContext) {
             </div>
 
             {/* 注册邮箱验证 */}
-            <div className="grid gap-3 rounded-2xl border border-border/70 bg-muted/20 p-3">
+            <div className="grid gap-3 rounded-2xl bg-surface-region p-3" data-slot="region">
                 <div className="flex items-center justify-between gap-4">
                     <div className="flex min-w-0 items-center gap-3">
                         <Mail className="h-5 w-5 shrink-0 text-muted-foreground" />

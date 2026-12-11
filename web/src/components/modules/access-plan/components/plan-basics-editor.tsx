@@ -9,6 +9,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
+import { SlideConfirm } from '../../../ui/slide-confirm';
 import { decideDialogClose, sameDraft } from '../edit-state';
 import { apiErrorMessage, normalizeSlug } from '../helpers';
 import { accessPlanText } from '../text';
@@ -255,16 +256,26 @@ export function PlanBasicsEditor({ plan }: { plan: AccessPlan }) {
                             <RequestLimitHelp text={t('basic.requestLimitHelp')} label={t('basic.requestLimit')} />
                         </p>
                         <div className="mt-1 flex flex-col-reverse gap-2 md:col-span-2 sm:flex-row sm:justify-end">
-                            <Button
-                                type="button"
-                                variant={confirmDelete ? 'destructive' : 'outline'}
-                                className="rounded-xl sm:mr-auto"
-                                disabled={deletePlan.isPending}
-                                onClick={remove}
-                            >
-                                {deletePlan.isPending ? <Loader2 className="size-4 animate-spin" /> : <Trash2 className="size-4" />}
-                                <span className="min-w-0 truncate">{confirmDelete ? t('actions.confirmDelete') : t('actions.delete')}</span>
-                            </Button>
+                            {confirmDelete ? (
+                                <SlideConfirm
+                                    key={deletePlan.isPending ? 'pending' : 'idle'}
+                                    label={t('actions.confirmDelete')}
+                                    onConfirm={remove}
+                                    disabled={deletePlan.isPending}
+                                    className="sm:mr-auto sm:w-64"
+                                />
+                            ) : (
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    className="rounded-xl sm:mr-auto"
+                                    disabled={deletePlan.isPending}
+                                    onClick={remove}
+                                >
+                                    {deletePlan.isPending ? <Loader2 className="size-4 animate-spin" /> : <Trash2 className="size-4" />}
+                                    <span className="min-w-0 truncate">{t('actions.delete')}</span>
+                                </Button>
+                            )}
                             <Button type="button" variant="outline" className="rounded-xl" onClick={requestCancel}>
                                 <span className="min-w-0 truncate">{t('actions.cancel')}</span>
                             </Button>

@@ -160,7 +160,7 @@ export function renderModelsSection({ formData, t, idPrefix, channelId }: FormCo
                                 title={selected ? t('modelAlreadySelected') : t('modelAdd')}
                                 className={`flex max-w-full min-w-0 items-center gap-1 rounded-full border px-2 py-1 text-xs transition-colors ${selected
                                     ? 'border-border bg-muted/40 text-muted-foreground opacity-70'
-                                    : 'border-dashed border-primary/40 bg-background text-foreground hover:border-primary hover:bg-accent hover:text-accent-foreground'
+                                    : 'border-dashed border-primary/40 bg-raised text-foreground shadow-raised hover:border-primary hover:bg-accent hover:text-accent-foreground'
                                     }`}
                             >
                                 {!selected && <Plus className="size-3 shrink-0" />}
@@ -172,7 +172,7 @@ export function renderModelsSection({ formData, t, idPrefix, channelId }: FormCo
                 </div>
             )}
             {fetchedModels.length > 0 && (
-                <div className="rounded-2xl bg-background p-2">
+                <div className="rounded-2xl bg-surface-region p-2" data-slot="region">
                     <div className="mb-2 flex items-center justify-between gap-2">
                         <label className="text-xs font-medium text-card-foreground">
                             {t('modelFetchedCandidates', { count: fetchedModels.length })}
@@ -237,8 +237,8 @@ export function renderModelsSection({ formData, t, idPrefix, channelId }: FormCo
                                     onClick={() => handleSelectFetchedModel(model)}
                                     disabled={selected}
                                     className={`flex max-w-full min-w-0 items-center rounded-full border px-2 py-1 text-xs transition-colors ${selected
-                                        ? 'border-border bg-background text-muted-foreground opacity-70'
-                                        : 'border-border/70 bg-background text-foreground hover:border-primary/50 hover:bg-accent hover:text-accent-foreground'
+                                        ? 'border-border bg-raised text-muted-foreground opacity-70 shadow-raised'
+                                        : 'border-border/70 bg-raised text-foreground shadow-raised hover:border-primary/50 hover:bg-accent hover:text-accent-foreground'
                                         }`}
                                     title={selected ? t('modelAlreadySelected') : t('modelAdd')}
                                 >
@@ -278,7 +278,7 @@ export function renderModelsSection({ formData, t, idPrefix, channelId }: FormCo
                     filter={auditChipFilter}
                     setFilter={setAuditChipFilter}
                 />
-                <div className="min-h-12 max-h-40 overflow-y-auto rounded-2xl bg-background p-2 max-sm:max-h-56">
+                <div className="min-h-12 max-h-40 overflow-y-auto rounded-2xl bg-surface-region p-2 max-sm:max-h-56" data-slot="region">
                     {autoModels.length > 0 ? (
                         <EnabledModelsWithAudit
                             channelId={channelId}
@@ -294,73 +294,75 @@ export function renderModelsSection({ formData, t, idPrefix, channelId }: FormCo
                     )}
                 </div>
             </div>
-            <Accordion type="single" collapsible className="w-full rounded-2xl bg-background">
-                <AccordionItem value="mapping" className="border-none">
-                    <AccordionTrigger className="rounded-xl px-3 py-2 text-xs font-medium text-card-foreground transition-colors hover:bg-muted/30 hover:no-underline">
-                        <span className="flex items-center gap-1.5">
-                            {t('modelMapping')}
-                            {Object.keys(formData.model_mapping ?? {}).length > 0 && (
-                                <span className="rounded-full bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary">{Object.keys(formData.model_mapping ?? {}).length}</span>
-                            )}
-                        </span>
-                    </AccordionTrigger>
-                    <AccordionContent className="border-t border-border/60 px-3 pb-3 pt-3">
-                        <div className="space-y-2">
-                            {mappingRows.map((row, idx) => (
-                                /* 窄屏（<sm）两轨：客户端名占满一行，第二行上游名伸缩 + 删除；箭头只在 sm+ 显示。 */
-                                <div key={idx} className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_auto]">
-                                    <Input
-                                        type="text"
-                                        value={row.client}
-                                        onChange={(e) => {
-                                            const next = [...mappingRows];
-                                            next[idx] = { ...next[idx], client: e.target.value };
-                                            updateMappingRows(next);
-                                        }}
-                                        placeholder={t('modelMappingClientName')}
-                                        className="col-span-2 h-8 min-w-0 rounded-lg px-2 text-xs sm:col-span-1 sm:h-7"
-                                    />
-                                    <span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">→</span>
-                                    <Input
-                                        type="text"
-                                        value={row.upstream}
-                                        onChange={(e) => {
-                                            const next = [...mappingRows];
-                                            next[idx] = { ...next[idx], upstream: e.target.value };
-                                            updateMappingRows(next);
-                                        }}
-                                        placeholder={t('modelMappingUpstreamName')}
-                                        className="h-8 min-w-0 rounded-lg px-2 text-xs sm:h-7"
-                                    />
-                                    <Button
-                                        type="button"
-                                        variant="ghost"
-                                        size="sm"
-                                        data-compact="true"
-                                        onClick={() => updateMappingRows(mappingRows.filter((_, i) => i !== idx))}
-                                        className="h-8 w-8 shrink-0 p-0 rounded-lg text-muted-foreground hover:text-destructive hover:bg-transparent sm:h-7 sm:w-7 max-sm:min-h-0 max-sm:min-w-0"
-                                        title="Remove"
-                                    >
-                                        <X className="h-3.5 w-3.5" />
-                                    </Button>
-                                </div>
-                            ))}
-                            {mappingRows.length === 0 && <div className="py-1 text-xs text-muted-foreground">{t('modelMappingEmpty')}</div>}
-                        </div>
-                        <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => updateMappingRows([...mappingRows, { client: '', upstream: '' }])}
-                            data-compact="true"
-                            className="mt-2 h-7 px-2 text-xs text-muted-foreground/70 hover:text-muted-foreground hover:bg-transparent max-sm:min-h-0 max-sm:min-w-0"
-                        >
-                            <Plus className="h-3 w-3 mr-1" />
-                            {t('modelMappingAdd')}
-                        </Button>
-                    </AccordionContent>
-                </AccordionItem>
-            </Accordion>
+            <div className="rounded-2xl bg-surface-region" data-slot="region">
+                <Accordion type="single" collapsible className="w-full">
+                    <AccordionItem value="mapping" className="border-none">
+                        <AccordionTrigger className="rounded-xl px-3 py-2 text-xs font-medium text-card-foreground transition-colors hover:bg-muted/30 hover:no-underline">
+                            <span className="flex items-center gap-1.5">
+                                {t('modelMapping')}
+                                {Object.keys(formData.model_mapping ?? {}).length > 0 && (
+                                    <span className="rounded-full bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary">{Object.keys(formData.model_mapping ?? {}).length}</span>
+                                )}
+                            </span>
+                        </AccordionTrigger>
+                        <AccordionContent className="border-t border-border/60 px-3 pb-3 pt-3">
+                            <div className="space-y-2">
+                                {mappingRows.map((row, idx) => (
+                                    /* 窄屏（<sm）两轨：客户端名占满一行，第二行上游名伸缩 + 删除；箭头只在 sm+ 显示。 */
+                                    <div key={idx} className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_auto]">
+                                        <Input
+                                            type="text"
+                                            value={row.client}
+                                            onChange={(e) => {
+                                                const next = [...mappingRows];
+                                                next[idx] = { ...next[idx], client: e.target.value };
+                                                updateMappingRows(next);
+                                            }}
+                                            placeholder={t('modelMappingClientName')}
+                                            className="col-span-2 h-8 min-w-0 rounded-lg px-2 text-xs sm:col-span-1 sm:h-7"
+                                        />
+                                        <span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">→</span>
+                                        <Input
+                                            type="text"
+                                            value={row.upstream}
+                                            onChange={(e) => {
+                                                const next = [...mappingRows];
+                                                next[idx] = { ...next[idx], upstream: e.target.value };
+                                                updateMappingRows(next);
+                                            }}
+                                            placeholder={t('modelMappingUpstreamName')}
+                                            className="h-8 min-w-0 rounded-lg px-2 text-xs sm:h-7"
+                                        />
+                                        <Button
+                                            type="button"
+                                            variant="ghost"
+                                            size="sm"
+                                            data-compact="true"
+                                            onClick={() => updateMappingRows(mappingRows.filter((_, i) => i !== idx))}
+                                            className="h-8 w-8 shrink-0 p-0 rounded-lg text-muted-foreground hover:text-destructive hover:bg-transparent sm:h-7 sm:w-7 max-sm:min-h-0 max-sm:min-w-0"
+                                            title="Remove"
+                                        >
+                                            <X className="h-3.5 w-3.5" />
+                                        </Button>
+                                    </div>
+                                ))}
+                                {mappingRows.length === 0 && <div className="py-1 text-xs text-muted-foreground">{t('modelMappingEmpty')}</div>}
+                            </div>
+                            <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => updateMappingRows([...mappingRows, { client: '', upstream: '' }])}
+                                data-compact="true"
+                                className="mt-2 h-7 px-2 text-xs text-muted-foreground/70 hover:text-muted-foreground hover:bg-transparent max-sm:min-h-0 max-sm:min-w-0"
+                            >
+                                <Plus className="h-3 w-3 mr-1" />
+                                {t('modelMappingAdd')}
+                            </Button>
+                        </AccordionContent>
+                    </AccordionItem>
+                </Accordion>
+            </div>
         </fieldset>
     );
     // preview 在请求成功时已按实际端点脱敏/门禁；这里只显示，不重复脱敏。

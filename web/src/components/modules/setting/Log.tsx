@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Progress } from '@/components/ui/progress';
 import { toast } from '@/components/common/Toast';
+import { SlideConfirm } from '../../ui/slide-confirm';
 import { DBCompactRow } from './DBCompact';
 import { formatBytes } from './log/format';
 import { LogModeRow } from './log/LogModeRow';
@@ -230,9 +231,12 @@ export function SettingLog({ section }: { section?: SettingLogSection } = {}) {
                         </DialogHeader>
                         <DialogFooter>
                             <Button variant="outline" disabled={isClearing} onClick={() => setClearOpen(false)}>{t('log.status.cancel')}</Button>
-                            <Button variant="destructive" disabled={isClearing} onClick={handleClearLogs}>
-                                {isClearing ? t('log.clear.clearing') : t('log.clear.button')}
-                            </Button>
+                            <SlideConfirm
+                                label={isClearing ? t('log.clear.clearing') : t('log.clear.button')}
+                                onConfirm={handleClearLogs}
+                                disabled={isClearing}
+                                className="w-full sm:w-64"
+                            />
                         </DialogFooter>
                     </DialogContent>
                 </Dialog>

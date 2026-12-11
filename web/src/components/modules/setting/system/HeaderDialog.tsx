@@ -25,7 +25,7 @@ export function renderHeaderDialog(context: SystemContext, { handleSaveHeaderPro
                 <div className="max-h-[min(70dvh,34rem)] overflow-y-auto px-5 py-4">
                     {editingHeaderProfile === 'claude' ? (
                         <div className="grid gap-3">
-                            <div className="flex items-center justify-between gap-3 rounded-2xl border border-border bg-background/70 p-3">
+                            <div className="flex items-center justify-between gap-3 rounded-2xl bg-surface-region p-3" data-slot="region">
                                 <div className="min-w-0">
                                     <div className="text-sm font-medium">{t('headerDefaults.stabilizeDeviceProfile')}</div>
                                     <div className="text-xs text-muted-foreground">X-Stainless-OS / X-Stainless-Arch</div>
@@ -49,7 +49,7 @@ export function renderHeaderDialog(context: SystemContext, { handleSaveHeaderPro
                                 { label: 'X-Stainless-Runtime-Version', value: headerDraft.claudeRuntimeVersion, onChange: (value: string) => setHeaderDraft((draft) => ({ ...draft, claudeRuntimeVersion: value })) },
                                 { label: 'X-Stainless-Timeout', value: headerDraft.claudeTimeout, onChange: (value: string) => setHeaderDraft((draft) => ({ ...draft, claudeTimeout: value })) },
                             ].map((header) => (
-                                <div key={header.label} className="grid min-w-0 gap-2 rounded-2xl border border-border bg-background/70 p-3 md:grid-cols-[minmax(12rem,0.8fr)_minmax(0,1.2fr)_auto] md:items-center">
+                                <div key={header.label} className="grid min-w-0 gap-2 rounded-2xl bg-surface-region p-3 md:grid-cols-[minmax(12rem,0.8fr)_minmax(0,1.2fr)_auto] md:items-center" data-slot="region">
                                     <span className="min-w-0 break-all font-mono text-xs text-muted-foreground">{header.label}</span>
                                     {header.fixed ? (
                                         <span className="min-w-0 break-all rounded-xl bg-muted/50 px-3 py-2 font-mono text-xs text-foreground">{header.value}</span>
@@ -75,7 +75,7 @@ export function renderHeaderDialog(context: SystemContext, { handleSaveHeaderPro
                                 { label: 'User-Agent', value: headerDraft.codexUserAgent, onChange: (value: string) => setHeaderDraft((draft) => ({ ...draft, codexUserAgent: value })) },
                                 { label: 'X-Codex-Beta-Features', value: headerDraft.codexBetaFeatures, onChange: (value: string) => setHeaderDraft((draft) => ({ ...draft, codexBetaFeatures: value })) },
                             ].map((header) => (
-                                <div key={header.label} className="grid min-w-0 gap-2 rounded-2xl border border-border bg-background/70 p-3 md:grid-cols-[minmax(12rem,0.8fr)_minmax(0,1.2fr)_auto] md:items-center">
+                                <div key={header.label} className="grid min-w-0 gap-2 rounded-2xl bg-surface-region p-3 md:grid-cols-[minmax(12rem,0.8fr)_minmax(0,1.2fr)_auto] md:items-center" data-slot="region">
                                     <span className="min-w-0 break-all font-mono text-xs text-muted-foreground">{header.label}</span>
                                     {header.fixed ? (
                                         <span className="min-w-0 break-all rounded-xl bg-muted/50 px-3 py-2 font-mono text-xs text-foreground">{header.value}</span>

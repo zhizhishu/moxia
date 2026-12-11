@@ -206,6 +206,7 @@ export function RangeBar({
             <div className="hidden shrink-0 items-center gap-2 md:flex">
                 <span className="text-xs text-muted-foreground">{t('granularity.label')}</span>
                 <Segmented
+                    glide
                     size="sm"
                     value={granularity}
                     onChange={onGranularity}
@@ -217,6 +218,7 @@ export function RangeBar({
             <div className="flex min-w-0 items-center gap-2 md:hidden">
                 <span className="shrink-0 text-xs text-muted-foreground">{t('granularity.label')}</span>
                 <Segmented
+                    glide
                     size="sm"
                     value={granularity}
                     onChange={onGranularity}

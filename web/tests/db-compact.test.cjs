@@ -21,7 +21,7 @@ function textOf(tree) {
     return parts.join('|');
 }
 
-function render(info, { confirm = true } = {}) {
+function render(info) {
     const notes = [];
     const calls = [];
     const mutation = { isPending: false, mutate: (vars, cb) => calls.push(cb) };
@@ -30,6 +30,8 @@ function render(info, { confirm = true } = {}) {
         'lucide-react': lucide,
         '@/components/ui/button': widgets('Button'),
         '@/components/animate-ui/components/animate/tooltip': widgets('Tooltip TooltipContent TooltipProvider TooltipTrigger'),
+        // 确认框是独立组件（自带弹窗 + 右滑确认），这里只验本行怎么接它。
+        './DBCompactConfirm': { DBCompactConfirm: 'DBCompactConfirm' },
         '@/api/endpoints/setting': {
             useDBCompactInfo: () => ({ data: info }),
             useDBCompactNow: () => mutation,
@@ -40,19 +42,20 @@ function render(info, { confirm = true } = {}) {
             error: (m) => notes.push(['error', m]),
         } },
     });
-    const prevWindow = global.window;
-    global.window = { confirm: () => confirm };
     const tree = mod.DBCompactRow();
     let button = null;
-    walk(tree, (n) => { if (n.type === 'Button') button = n; });
-    return { tree, button, notes, calls, mod, restore: () => { global.window = prevWindow; } };
+    let confirm = null;
+    walk(tree, (n) => {
+        if (n.type === 'Button') button = n;
+        if (n.type === 'DBCompactConfirm') confirm = n;
+    });
+    return { tree, button, confirm, notes, calls, mod };
 }
 
 test('old and failed statistics never claim zero reclaimable; optional file sizes render', () => {
     const base = { supported: true, file_bytes: 2048, free_bytes: 0, running: false, needs_full: false };
     for (const status of [undefined, false, true]) {
         const r = render({ ...base, stats_valid: status, main_bytes: 1024, wal_bytes: 1024, shm_bytes: 0 });
-        r.restore();
         const text = textOf(r.tree);
         assert.equal(text.includes('log.compact.reclaimable'), status === true);
         assert.equal(text.includes('log.status.unknown'), status === undefined);
@@ -65,13 +68,11 @@ test('old and failed statistics never claim zero reclaimable; optional file size
 
 test('hidden when the database is not SQLite', () => {
     const r = render({ dialect: 'mysql', supported: false, file_bytes: 0, free_bytes: 0, running: false, needs_full: false });
-    r.restore();
     assert.equal(r.tree, null);
 });
 
 test('shows size, reclaimable amount and the pause warning', () => {
     const r = render({ dialect: 'sqlite', supported: true, stats_valid: true, file_bytes: 18 * 1024 ** 3, free_bytes: 14 * 1024 ** 3, running: false, needs_full: false });
-    r.restore();
     const text = textOf(r.tree);
     assert.match(text, /log\.compact\.size 18\.0 GB/);
     assert.match(text, /log\.compact\.reclaimable/);
@@ -81,21 +82,18 @@ test('shows size, reclaimable amount and the pause warning', () => {
 
 test('first (full) compaction shows the stronger warning', () => {
     const r = render({ dialect: 'sqlite', supported: true, file_bytes: 1, free_bytes: 0, running: false, needs_full: true });
-    r.restore();
     assert.match(textOf(r.tree), /log\.compact\.fullWarning/);
 });
 
 test('button is disabled while another compaction/reclaim runs', () => {
     const r = render({ dialect: 'sqlite', supported: true, file_bytes: 1, free_bytes: 0, running: true, needs_full: false });
-    r.restore();
     assert.equal(r.button.props.disabled, true);
     assert.equal(r.button.props.children, 'log.compact.running');
 });
 
 test('compaction results require confirmed checkpoint completion and valid measurements', () => {
     const r = render({ supported: true, file_bytes: 2048, free_bytes: 1024, running: false, needs_full: false });
-    r.button.props.onClick();
-    r.restore();
+    r.confirm.props.onConfirm();
     const result = { before_bytes: 2048, after_bytes: 1024, freed_bytes: 1024, duration_ms: 5, mode: 'incremental' };
     for (const checkpoint_status of ['truncated', 'not_needed']) {
         for (const stats_valid of [true, undefined]) {
@@ -122,14 +120,15 @@ test('compaction results require confirmed checkpoint completion and valid measu
 
 test('cancelled confirm does not run; 409 shows busy, success shows before/after', () => {
     const info = { dialect: 'sqlite', supported: true, file_bytes: 1, free_bytes: 0, running: false, needs_full: false };
-    const cancelled = render(info, { confirm: false });
-    cancelled.button.props.onClick();
-    cancelled.restore();
+    const cancelled = render(info);
+    // 不点确认就等于取消：弹窗只负责把原窗 confirm 的文案说清楚，动作只在右滑后发生。
     assert.equal(cancelled.calls.length, 0, 'declining the confirm must not compact');
+    assert.match(cancelled.confirm.props.message, /log.compact.confirm/);
+    const full = render({ ...info, needs_full: true });
+    assert.match(full.confirm.props.message, /log.compact.fullWarning/);
 
     const r = render(info);
-    r.button.props.onClick();
-    r.restore();
+    r.confirm.props.onConfirm();
     assert.equal(r.calls.length, 1);
     r.calls[0].onError({ code: 409, message: 'busy' });
     r.calls[0].onSuccess({ before_bytes: 2048, after_bytes: 1024, freed_bytes: 1024, duration_ms: 5, mode: 'full', checkpoint_status: 'truncated', stats_valid: true });

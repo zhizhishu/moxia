@@ -1,6 +1,6 @@
 'use client';
 
-import type { ReactNode } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import { Check, CircleHelp, Minus } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -117,19 +117,33 @@ export function CheckMark({ checked }: { checked: boolean }) {
     );
 }
 
-export function Seg<T extends string>({ value, options, onChange, className, itemClassName, size = 'md' }: {
+export function Seg<T extends string>({ value, options, onChange, className, itemClassName, size = 'md', glide = false }: {
     value: T;
     options: { value: T; label: ReactNode }[];
     onChange: (v: T) => void;
     className?: string;
     itemClassName?: string;
     size?: 'sm' | 'md';
+    glide?: boolean;
 }) {
+    const idx = Math.max(0, options.findIndex((o) => o.value === value));
     return (
         // 手机 / 平板竖屏（<md）：容器 h-auto + p-1，每段自己 min-h-11（44px 真实命中区），容器实际约 52px——
         // 绝不能写成 h-11 容器再留 p-1，那样每段只剩 36px。≥md 容器高度不变（h-8 / h-9），
         // 内边距从任意的 3px 收到 p-1（4px），段高由 30px 变 28px，去掉了非标 3px 间距。
-        <div role="tablist" className={cn('inline-flex h-auto max-w-full min-h-12 flex-nowrap items-center overflow-x-auto overscroll-x-contain rounded-lg bg-muted p-1 text-muted-foreground md:min-h-0', size === 'sm' ? 'md:h-8' : 'md:h-9', className)}>
+        // glide：等宽分段 + 单一 pill 纯 CSS 变量滑动（--seg-n / --seg-i），零 DOM 测量、零 hook。
+        <div
+            role="tablist"
+            data-slot={glide ? 'seg-glide' : undefined}
+            style={glide ? ({ '--seg-n': options.length, '--seg-i': idx } as CSSProperties) : undefined}
+            className={cn(
+                'h-auto max-w-full min-h-12 flex-nowrap items-center overflow-x-auto overscroll-x-contain rounded-lg bg-muted p-1 text-muted-foreground md:min-h-0',
+                glide ? 'inline-grid grid-flow-col auto-cols-fr' : 'inline-flex',
+                size === 'sm' ? 'md:h-8' : 'md:h-9',
+                className
+            )}
+        >
+            {glide ? <span aria-hidden="true" data-seg-pill="" /> : null}
             {options.map((o) => (
                 <button
                     key={o.value}
@@ -140,7 +154,9 @@ export function Seg<T extends string>({ value, options, onChange, className, ite
                     className={cn(
                         'inline-flex min-h-11 shrink-0 items-center justify-center rounded-md px-3 font-medium whitespace-nowrap transition-colors md:h-full md:min-h-0',
                         size === 'sm' ? 'text-xs' : 'text-sm',
-                        o.value === value ? 'bg-background text-foreground shadow-sm' : 'hover:text-foreground',
+                        o.value === value
+                            ? (glide ? 'text-foreground' : 'bg-raised text-foreground shadow-raised')
+                            : 'hover:text-foreground',
                         itemClassName
                     )}
                 >
@@ -188,7 +204,7 @@ export function Pill({ tone = 'outline', className, children, title }: { tone?: 
     );
 }
 
-export const btn = 'inline-flex h-9 items-center gap-2 rounded-xl border border-border bg-background px-3 text-sm font-medium whitespace-nowrap transition-colors hover:bg-muted disabled:pointer-events-none disabled:opacity-50 max-md:min-h-11';
+export const btn = 'inline-flex h-9 items-center gap-2 rounded-xl border border-raised-border bg-raised px-3 text-sm font-medium whitespace-nowrap shadow-raised transition-[color,background-color,border-color,box-shadow,transform] hover:bg-muted active:not-disabled:scale-[0.97] active:duration-75 motion-reduce:active:scale-100 disabled:pointer-events-none disabled:opacity-50 max-md:min-h-11';
 export const btnPrimary = 'inline-flex h-9 items-center gap-2 rounded-xl bg-primary px-3 text-sm font-medium whitespace-nowrap text-primary-foreground transition-opacity hover:opacity-90 disabled:pointer-events-none disabled:opacity-50 max-md:min-h-11';
 export const btnDanger = 'inline-flex h-9 items-center gap-2 rounded-xl bg-destructive/10 px-3 text-sm font-medium whitespace-nowrap text-destructive transition-colors hover:bg-destructive hover:text-destructive-foreground disabled:pointer-events-none disabled:opacity-50 max-md:min-h-11';
 export const iconBtn = 'inline-flex size-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground max-md:size-11';

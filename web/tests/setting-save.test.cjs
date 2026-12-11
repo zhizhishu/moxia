@@ -244,6 +244,8 @@ const logMocks = {
     },
     // 压缩数据库一行是独立组件（自带查询/变更），这里只验日志卡本身。
     './DBCompact': { DBCompactRow: () => null },
+    // 清空日志的确认已改成右滑确认（SlideConfirm），替身与按钮同形：只验回调接线。
+    '../../ui/slide-confirm': { SlideConfirm: 'SlideConfirm' },
     'lucide-react': lucide,
 };
 const makeSystemHarness = (settings) => makeHarness('src/components/modules/setting/System.tsx', 'SettingSystem', settings, systemMocks);
@@ -273,8 +275,8 @@ test('storage failure preserves the saved 20 GB limit and clear requires confirm
     await h.render();
     const dialog = findElement(h.tree, n => n.type === 'Dialog');
     assert.equal(dialog.props.open, true);
-    const confirm = findElement(dialog, n => n.type === 'Button' && n.props?.variant === 'destructive');
-    confirm.props.onClick();
+    const confirm = findElement(dialog, n => n.type === 'SlideConfirm');
+    confirm.props.onConfirm();
     assert.equal(clears, 1);
 });
 

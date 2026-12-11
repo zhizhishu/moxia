@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import type { CSSProperties } from 'react';
 import { useTranslations } from 'next-intl';
 import { Check, Copy, ChevronDown, ImagePlus, Plug, Settings2, ChartColumn } from 'lucide-react';
 import { PageWrapper } from '@/components/common/PageWrapper';
@@ -38,7 +39,7 @@ function AdminSwitch() {
         { key: SettingKey.MCPEnabled, value: String(on) },
         { onError: (error) => toast.error(t('settingsError'), { description: getApiErrorMessage(error) }) },
     );
-    return <div className="flex items-center justify-between gap-4 rounded-2xl bg-muted/40 px-4 py-3">
+    return <div className="flex items-center justify-between gap-4 rounded-2xl bg-surface-region px-4 py-3" data-slot="region">
         <div><div className="text-sm font-semibold">{t('globalEnabled')}</div><div className="text-xs text-muted-foreground">{t(enabled ? 'globalOnHint' : 'globalOffHint')}</div></div>
         <Switch aria-label={t('globalEnabled')} checked={enabled} disabled={!settings.data || update.isPending} onCheckedChange={toggle} />
     </div>;
@@ -108,21 +109,22 @@ function Breakdown({ channels, users, totalCost }: { channels?: MCPStats['top_ch
         : (users ?? []).map((row) => ({ ...row, id: row.user_id }));
     const share = (cost: number) => sharePercent(cost, totalCost);
     return <section className={card}>
-        <div role="tablist" aria-label={t('usage')} className="grid w-full grid-cols-2 gap-1 rounded-xl bg-muted p-1">
+        <div role="tablist" aria-label={t('usage')} data-slot="seg-glide" style={{ '--seg-n': BREAKDOWN_TABS.length, '--seg-i': Math.max(0, BREAKDOWN_TABS.indexOf(tab)), '--seg-radius': '0.5rem' } as CSSProperties} className="grid w-full grid-cols-2 rounded-xl bg-muted p-1">
+            <span aria-hidden="true" data-seg-pill="" />
             {BREAKDOWN_TABS.map((id) => <button
                 key={id}
                 type="button"
                 role="tab"
                 aria-selected={tab === id}
                 onClick={() => setTab(id)}
-                className={`min-h-11 rounded-lg px-3 text-sm font-medium transition-colors md:min-h-8 ${tab === id ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground'}`}
+                className={`min-h-11 rounded-lg px-3 text-sm font-medium transition-colors md:min-h-8 ${tab === id ? 'text-foreground' : 'text-muted-foreground'}`}
             >{id === 'byChannel' ? t('tabs.byChannel') : t('tabs.byUser')}</button>)}
         </div>
         <div role="tabpanel" aria-label={tab === 'byChannel' ? t('tabs.byChannel') : t('tabs.byUser')} className="min-w-0">
             <ul className="space-y-2 md:hidden">
                 {rows.length === 0
                     ? <li className="rounded-2xl border border-dashed border-border/70 bg-muted/20 p-6 text-center text-sm text-muted-foreground">{t('empty')}</li>
-                    : rows.map((row) => <li key={row.id} className="rounded-2xl bg-muted/30 p-4">
+                    : rows.map((row) => <li key={row.id} className="rounded-2xl bg-surface-region p-4" data-slot="region">
                         <p className="truncate text-sm font-medium">{row.name || `#${row.id}`}</p>
                         <p className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm tabular-nums">
                             <span>{t('calls')} {row.calls}</span>
@@ -186,22 +188,22 @@ export function MCP() {
                 {!isAPIKeyAuth && user && <KeyPicker userId={user.id} value={picked} onChange={setPicked} />}
             </div>
             {isAdmin && <AdminSwitch />}
-            <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-background p-4 font-mono text-xs">
+            <div className="flex flex-wrap items-center gap-2 rounded-2xl p-4 font-mono text-xs" data-slot="code-region">
                 <code title={url ? `${url}/sse` : undefined} className="w-full min-w-0 break-all text-sm font-medium sm:w-auto sm:flex-1">{url}</code>
                 <div className="flex w-full min-w-0 gap-2 sm:w-auto sm:shrink-0">
-                    <Button size="sm" variant="secondary" className="min-w-0 flex-1 sm:flex-none" disabled={!url} onClick={() => copy('url')}>{copied === 'url' ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}{copyLabel('url')}</Button>
-                    <Button size="sm" className="min-w-0 flex-1 sm:flex-none" disabled={!url} onClick={() => copy('config')}>{copied === 'config' ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}{copyLabel('config')}</Button>
+                    <Button size="sm" variant="secondary" className="min-w-0 flex-1 sm:flex-none" disabled={!url} onClick={() => copy('url')}>{copied === 'url' ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}<span data-slot="state-stack"><span key={copyLabel('url')} data-state-label="">{copyLabel('url')}</span><span aria-hidden="true" data-ghost={t('copyUrl')} /><span aria-hidden="true" data-ghost={t('copied')} /><span aria-hidden="true" data-ghost={t('copyFailed')} /></span></Button>
+                    <Button size="sm" className="min-w-0 flex-1 sm:flex-none" disabled={!url} onClick={() => copy('config')}>{copied === 'config' ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}<span data-slot="state-stack"><span key={copyLabel('config')} data-state-label="">{copyLabel('config')}</span><span aria-hidden="true" data-ghost={t('copyConfig')} /><span aria-hidden="true" data-ghost={t('copied')} /><span aria-hidden="true" data-ghost={t('copyFailed')} /></span></Button>
                 </div>
             </div>
-            <pre className="min-w-0 max-w-full overflow-x-auto overscroll-x-contain rounded-2xl bg-background p-4 font-mono text-xs leading-relaxed"><code className="block w-max min-w-full pr-2">{config(apiKey === PLACEHOLDER_KEY ? PLACEHOLDER_KEY : maskKey(apiKey))}</code></pre>
+            <pre className="min-w-0 max-w-full overflow-x-auto overscroll-x-contain rounded-2xl p-4 font-mono text-xs leading-relaxed" data-slot="code-region"><code className="block w-max min-w-full pr-2">{config(apiKey === PLACEHOLDER_KEY ? PLACEHOLDER_KEY : maskKey(apiKey))}</code></pre>
         </section>
         <section className={card}>
             <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-3"><div className="rounded-xl bg-muted p-2"><ChartColumn className="size-5" /></div><div><h2 className="text-lg font-bold">{t(isAdmin ? 'usage' : 'ownUsage')}</h2></div></div>
-                {!statsUnavailable && <div className="flex shrink-0 gap-1 rounded-xl bg-muted p-1" role="tablist">{MCP_RANGES.map((range) => <button key={range} type="button" role="tab" aria-selected={days === range} onClick={() => setDays(range)} className={`min-h-11 whitespace-nowrap rounded-lg px-3 text-xs font-medium md:min-h-8 ${days === range ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground'}`}>{rangeLabel[range]}</button>)}</div>}
+                {!statsUnavailable && <div className="inline-grid shrink-0 grid-flow-col auto-cols-fr rounded-xl bg-muted p-1" role="tablist" data-slot="seg-glide" style={{ '--seg-n': MCP_RANGES.length, '--seg-i': Math.max(0, MCP_RANGES.indexOf(days)), '--seg-radius': '0.5rem' } as CSSProperties}><span aria-hidden="true" data-seg-pill="" />{MCP_RANGES.map((range) => <button key={range} type="button" role="tab" aria-selected={days === range} onClick={() => setDays(range)} className={`min-h-11 whitespace-nowrap rounded-lg px-3 text-xs font-medium md:min-h-8 ${days === range ? 'text-foreground' : 'text-muted-foreground'}`}>{rangeLabel[range]}</button>)}</div>}
             </div>
             {statsUnavailable ? <p className="text-sm text-muted-foreground">{t('statsUnavailableApiKey')}</p> : stats.isLoading ? <p className="text-sm text-muted-foreground">{t('loading')}</p> : stats.isError ? <p role="alert" className="text-sm text-destructive">{t('usageError')}</p> : stats.data &&
-                <div className="grid grid-cols-2 gap-3 md:grid-cols-4">{(['calls', 'images', 'cost', 'failed'] as const).map((label) => <div key={label} className="rounded-2xl bg-muted/40 p-4"><div className="text-xs text-muted-foreground">{t(label)}</div><div className="mt-2 text-2xl font-semibold tracking-tight tabular-nums">{label === 'cost' ? money(stats.data.totals.cost) : stats.data.totals[label]}</div></div>)}</div>}
+                <div className="grid grid-cols-2 gap-3 md:grid-cols-4">{(['calls', 'images', 'cost', 'failed'] as const).map((label) => <div key={label} className="rounded-2xl bg-surface-region p-4" data-slot="region"><div className="text-xs text-muted-foreground">{t(label)}</div><div className="mt-2 text-2xl font-semibold tracking-tight tabular-nums">{label === 'cost' ? money(stats.data.totals.cost) : stats.data.totals[label]}</div></div>)}</div>}
         </section>
         {isAdmin && stats.data && <Breakdown channels={stats.data.top_channels} users={stats.data.top_users} totalCost={stats.data.totals.cost} />}
         {isAdmin && <AdminAdvanced />}

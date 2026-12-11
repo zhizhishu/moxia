@@ -165,7 +165,7 @@ export default function RootLayout({
           </button>
         </div>
         <ServiceWorkerRegister />
-        <ThemeProvider attribute="class" defaultTheme="system" enableSystem>
+        <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
           <QueryProvider>
             <LocaleProvider>
               <TooltipProvider>
