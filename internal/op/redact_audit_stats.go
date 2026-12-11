@@ -284,7 +284,21 @@ func RedactEventsList(ctx context.Context, filter RedactEventFilter) (RedactEven
 		query = query.Where("detectors_json LIKE ?", "%\""+detector+"\"%")
 	}
 	if filter.BeforeID > 0 {
-		query = query.Where("id < ?", filter.BeforeID)
+		var anchors []struct {
+			CreatedAt int64
+		}
+		if err := conn.WithContext(ctx).Model(&model.RedactEvent{}).
+			Select("created_at").
+			Where("id = ?", filter.BeforeID).
+			Limit(1).
+			Find(&anchors).Error; err != nil {
+			return page, fmt.Errorf("redact audit: lookup cursor %d: %w", filter.BeforeID, err)
+		}
+		if len(anchors) > 0 {
+			query = query.Where("(created_at < ? OR (created_at = ? AND id < ?))", anchors[0].CreatedAt, anchors[0].CreatedAt, filter.BeforeID)
+		} else {
+			query = query.Where("id < ?", filter.BeforeID)
+		}
 	}
 	var rows []model.RedactEvent
 	if err := query.Order("created_at DESC, id DESC").Limit(limit + 1).Find(&rows).Error; err != nil {

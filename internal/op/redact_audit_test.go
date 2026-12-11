@@ -366,3 +366,34 @@ func TestRedactEventsPruneAndClear(t *testing.T) {
 		t.Fatalf("rows after clear = %d err=%v", count, err)
 	}
 }
+
+// 同一秒写入多行时，before_id 游标仍按 (created_at DESC, id DESC) 稳定翻页、不重复也不漏行。
+func TestRedactEventsListSameTimestampPaging(t *testing.T) {
+	ctx := setupRedactAuditTest(t)
+	ts := time.Now().Unix() - 5
+	for i := 0; i < 3; i++ {
+		if err := RedactEventRecord(ctx, model.RedactEvent{
+			CreatedAt:     ts,
+			ChannelID:     1,
+			Outcome:       model.RedactOutcomeClean,
+			DetectorsJSON: "[]",
+			SnippetsJSON:  "[]",
+		}); err != nil {
+			t.Fatalf("record tie event %d: %v", i, err)
+		}
+	}
+	p1, err := RedactEventsList(ctx, RedactEventFilter{Limit: 2})
+	if err != nil || len(p1.Items) != 2 || !p1.HasMore {
+		t.Fatalf("same-ts page 1 = %+v err=%v", p1, err)
+	}
+	if p1.Items[0].ID <= p1.Items[1].ID {
+		t.Fatalf("same-ts page 1 must be id DESC: %+v", p1.Items)
+	}
+	p2, err := RedactEventsList(ctx, RedactEventFilter{Limit: 2, BeforeID: p1.Items[1].ID})
+	if err != nil || len(p2.Items) != 1 || p2.HasMore {
+		t.Fatalf("same-ts page 2 = %+v err=%v", p2, err)
+	}
+	if p2.Items[0].ID >= p1.Items[1].ID {
+		t.Fatalf("same-ts page 2 must advance strictly before %d, got %+v", p1.Items[1].ID, p2.Items)
+	}
+}
