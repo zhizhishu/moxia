@@ -24,4 +24,10 @@ type RedTeamLabRun struct {
 	InputTokens     int       `json:"input_tokens"`
 	OutputTokens    int       `json:"output_tokens"`
 	OperatorID      int       `json:"operator_id" gorm:"index;not null"`
+
+	// 方案维度与本次实际拼进去的提示词来源（后加）：plan_id 只记录这次实验落在哪一档、
+	// 哪几层提示词参与了拼接，不参与任何判定；存量行的 plan_id 读出来就是 0。
+	PlanID               int      `json:"plan_id" gorm:"index;not null;default:0"`
+	PlanName             string   `json:"plan_name" gorm:"size:128"`
+	AppliedPromptSources []string `json:"applied_prompt_sources" gorm:"serializer:json;type:text"`
 }

@@ -14,22 +14,22 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/zhizhishu/moxia/internal/policyscope"
 )
 
 // 审查范围三档（next-1129b 第 6 件）：哪一类业务渠道要审，与「决策模型渠道」
-// （Config.ChannelID，问谁判）是两件事，别混。
+// （Config.ChannelID，问谁判）是两件事，别混。真值在 policyscope，这里只留导出别名，
+// 既有调用方（relay 的 gate、测试）一个字都不用改。
 const (
 	// ScopeOff 关闭：不审查。旧配置没有 scope 字段时也按这一档处理——原先只有少数
 	// api key 开了审查，直接把那批规则当成全站规则会把影响面放大到所有流量。
-	ScopeOff = "off"
+	ScopeOff = policyscope.ScopeOff
 	// ScopeGlobal 全局：所有业务转发渠道都审（聊天/图片/raw/视频/MJ/异步等独立入口）。
-	ScopeGlobal = "global"
+	ScopeGlobal = policyscope.ScopeGlobal
 	// ScopeChannels 指定范围：三种「包含」来源（channel_ids / plan_ids / plan_channels）
-	// 取并集，命中才审。
-	ScopeChannels = "channels"
-	// scopeCustom 是 ScopeChannels 的同义写法（同一档：自定义包含并集）。历史/前端配置
-	// 可能这样写，读时按 channels 处理，规范值仍是 ScopeChannels。
-	scopeCustom = "custom"
+	// 取并集，命中才审；custom 是它的同义写法（见 policyscope.NormalizeScopeMode）。
+	ScopeChannels = policyscope.ScopeChannels
 )
 
 var ErrInvalidConfig = errors.New("invalid request audit configuration")
@@ -99,11 +99,9 @@ type OpenAIConfig struct {
 
 // PlanChannelTarget 是一条「请求方案 + 业务渠道」范围目标：方案是这次请求**落在哪一档**
 // （不是路由成员表、不是渠道清单），所以方案 + 渠道必须双正数；单看渠道区分不了
-// 「VIP 的 7 号渠道」和「SVIP 的 7 号渠道」，这一对才够。
-type PlanChannelTarget struct {
-	PlanID    int `json:"plan_id"`
-	ChannelID int `json:"channel_id"`
-}
+// 「VIP 的 7 号渠道」和「SVIP 的 7 号渠道」，这一对才够。类型别名指向 policyscope，
+// 所以既有调用方/测试（requestaudit.PlanChannelTarget{...}）写法不变。
+type PlanChannelTarget = policyscope.PlanChannelTarget
 
 type Config struct {
 	Enabled bool `json:"enabled"`
@@ -194,25 +192,22 @@ func ParseConfig(raw string) (*Config, error) {
 	}
 	// 决策模型可选：只去空白，空串留给 relay 层补默认值，不在此处校验必填。
 	cfg.Model = strings.TrimSpace(cfg.Model)
-	// 范围只认这几种：空串（旧配置）= off；写错的值直接报错，别在运行时猜。
-	cfg.Scope = strings.ToLower(strings.TrimSpace(cfg.Scope))
-	switch cfg.Scope {
-	case "", ScopeOff, ScopeGlobal, ScopeChannels:
-	case scopeCustom:
-		// channels 的同义写法：落成规范值，让 AuditScope/保存侧只有一个真值。
-		cfg.Scope = ScopeChannels
-	default:
-		return nil, fmt.Errorf("%w: scope must be off, global or channels", ErrInvalidConfig)
+	// 范围只认这几种：空串（旧配置）= off；custom 落成 channels 这个规范值，让
+	// AuditScope/保存侧只有一个真值；写错的值直接报错，别在运行时猜。
+	scopeMode, modeOK := policyscope.NormalizeScopeMode(cfg.Scope)
+	if !modeOK {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidConfig, policyscope.ErrInvalidScope)
 	}
+	cfg.Scope = scopeMode
 	// 范围字段只做规范化（去重、只留正数、pair 双正）：读侧对历史/脏数据安全容忍，
 	// 非法值只会被丢掉（= 少审），绝不放宽成「审更多」。保存侧另行拒收（见
 	// model.ValidateRequestAuditConfig）。
-	cfg.ChannelIDs = normalizeChannelIDs(cfg.ChannelIDs)
-	cfg.PlanIDs = normalizePlanIDs(cfg.PlanIDs)
-	cfg.PlanChannels = normalizePlanChannels(cfg.PlanChannels)
-	cfg.ExcludePlanIDs = normalizePlanIDs(cfg.ExcludePlanIDs)
-	cfg.ExcludeChannelIDs = normalizeChannelIDs(cfg.ExcludeChannelIDs)
-	cfg.ExcludePlanChannels = normalizePlanChannels(cfg.ExcludePlanChannels)
+	cfg.ChannelIDs = policyscope.NormalizeIDs(cfg.ChannelIDs)
+	cfg.PlanIDs = policyscope.NormalizeIDs(cfg.PlanIDs)
+	cfg.PlanChannels = policyscope.NormalizePlanChannels(cfg.PlanChannels)
+	cfg.ExcludePlanIDs = policyscope.NormalizeIDs(cfg.ExcludePlanIDs)
+	cfg.ExcludeChannelIDs = policyscope.NormalizeIDs(cfg.ExcludeChannelIDs)
+	cfg.ExcludePlanChannels = policyscope.NormalizePlanChannels(cfg.ExcludePlanChannels)
 	// OpenAI 方法块：存在即要求渠道+模型都选齐（用户 11-28 改动①：无留空默认、
 	// 无独立凭据）；类别阈值的键只认官方类别、值 ∈ (0,1]。
 	if cfg.OpenAI != nil {
@@ -283,168 +278,51 @@ func isOpenAICategory(category string) bool {
 	return false
 }
 
-// normalizeChannelIDs 去重、去零、去负，保持提交顺序（指纹/日志里读起来和人选的一致）。
-// 数量不设硬上限：渠道 ID 是管理员自己选的，多选了只是多审几类流量，不该因此存不进设置。
-func normalizeChannelIDs(ids []int) []int {
-	if len(ids) == 0 {
-		return nil
+// policyScope 把 Config 的范围字段按值装进 policyscope.Scope：只拷切片头，不复制底层
+// 数组（范围是热路，每个候选渠道都调一次，不许因此分配）。调用方已判过 c != nil。
+func (c *Config) policyScope() policyscope.Scope {
+	return policyscope.Scope{
+		Scope:               c.Scope,
+		PlanIDs:             c.PlanIDs,
+		ChannelIDs:          c.ChannelIDs,
+		PlanChannels:        c.PlanChannels,
+		ExcludePlanIDs:      c.ExcludePlanIDs,
+		ExcludeChannelIDs:   c.ExcludeChannelIDs,
+		ExcludePlanChannels: c.ExcludePlanChannels,
 	}
-	seen := make(map[int]struct{}, len(ids))
-	out := make([]int, 0, len(ids))
-	for _, id := range ids {
-		if id <= 0 {
-			continue
-		}
-		if _, ok := seen[id]; ok {
-			continue
-		}
-		seen[id] = struct{}{}
-		out = append(out, id)
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
-}
-
-// normalizePlanIDs 与 normalizeChannelIDs 同口径：方案 ID 也去重、只留 >0、保持顺序。
-func normalizePlanIDs(ids []int) []int {
-	return normalizeChannelIDs(ids)
-}
-
-// normalizePlanChannels 去重、丢弃不合法 pair（方案或渠道不是正数），保持提交顺序。
-// pair 必须**双正**：只写一半的目标在语义上不成立，读侧直接丢掉（少审，不多审）。
-func normalizePlanChannels(pairs []PlanChannelTarget) []PlanChannelTarget {
-	if len(pairs) == 0 {
-		return nil
-	}
-	seen := make(map[PlanChannelTarget]struct{}, len(pairs))
-	out := make([]PlanChannelTarget, 0, len(pairs))
-	for _, pair := range pairs {
-		if pair.PlanID <= 0 || pair.ChannelID <= 0 {
-			continue
-		}
-		if _, ok := seen[pair]; ok {
-			continue
-		}
-		seen[pair] = struct{}{}
-		out = append(out, pair)
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
 }
 
 // AuditScope 归一化后的审查范围：未知值一律按 off 读（脏数据只可能少审，不可能多审）。
-// nil 配置按 off 读，调用方不必先判空。
+// nil 配置按 off 读，调用方不必先判空。判定真值在 policyscope.Scope.EffectiveMode：
+// channels/custom 但三种包含来源全空 = off（显式选了范围却什么都没选，不能读成全站）。
 func (c *Config) AuditScope() string {
 	if c == nil {
 		return ScopeOff
 	}
-	switch strings.ToLower(strings.TrimSpace(c.Scope)) {
-	case ScopeGlobal:
-		return ScopeGlobal
-	case ScopeChannels, scopeCustom:
-		// 指定范围但一条都没选（渠道 / 方案 / 方案内渠道全空）：等于没选范围，按关闭
-		// 处理（不猜、不放行全站）。custom 是 channels 的同义写法。
-		if !c.hasIncludeTargets() {
-			return ScopeOff
-		}
-		return ScopeChannels
-	default:
-		return ScopeOff
-	}
-}
-
-// hasIncludeTargets 报告「包含」侧是否还有任何有效目标：渠道/方案 ID 必须 >0，pair 必须
-// 双正。直接扫描原始切片，不建 map/不分配：范围是热路（每个候选渠道一次），归一化只在
-// ParseConfig 做一次（去重/只留正数），所以这里只需要「有没有」，脏值当没选。
-func (c *Config) hasIncludeTargets() bool {
-	for _, id := range c.ChannelIDs {
-		if id > 0 {
-			return true
-		}
-	}
-	for _, id := range c.PlanIDs {
-		if id > 0 {
-			return true
-		}
-	}
-	for _, pair := range c.PlanChannels {
-		if pair.PlanID > 0 && pair.ChannelID > 0 {
-			return true
-		}
-	}
-	return false
+	scope := c.policyScope()
+	return scope.EffectiveMode()
 }
 
 // AuditsTarget 报告「请求方案 planID 下的业务渠道 channelID」要不要审 —— 发包前的唯一判据。
 // planID 是这次请求**已经解析过**的访问方案（0 = 无方案），channelID 是当前候选渠道。
 //
-// 判定顺序（负规则永远先扣，global 也不例外）：
-//  1. 总开关关 / 范围 off → 不审；
-//  2. 负规则：整方案（exclude_plan_ids）、整渠道（exclude_channel_ids）、方案内的这个
-//     渠道（exclude_plan_channels，只有双正数才比）任一命中 → 不审；
-//  3. global → 审；
-//  4. channels/custom → channel_ids ∪ plan_ids ∪ plan_channels 命中才审；
-//  5. 其余一律不审（未知/脏值不放宽）。
+// 判定顺序：总开关关 / 范围 off → 不审；负规则（整方案、整渠道、方案内的这个渠道，
+// global 也不例外）任一命中 → 不审；global → 审；channels/custom → channel_ids ∪
+// plan_ids ∪ plan_channels 命中才审。完整语义（与脱敏范围共用同一份代码）在
+// policyscope.Scope.Allows，改口径只改那一处。
 //
-// 热路：入参已判正（planID/channelID 为 0 或负时相应维度直接不参与），所以直接扫原始切片
-// 比相等即可（不建索引/不缓存/不去重）——去重与去脏值已由 ParseConfig 一次性做完。
+// 热路：入参已判正（planID/channelID 为 0 或负时相应维度直接不参与），policyscope 侧
+// 直接扫原始切片比相等（不建索引/不缓存/不去重）——去重与去脏值已由 ParseConfig 做完。
 func (c *Config) AuditsTarget(planID, channelID int) bool {
 	if c == nil || !c.Enabled {
 		return false
 	}
-	scope := c.AuditScope()
-	if scope == ScopeOff {
-		return false
-	}
-	// 负规则先扣：整方案、整渠道、方案内这个渠道。
-	if planID > 0 && containsID(c.ExcludePlanIDs, planID) {
-		return false
-	}
-	if channelID > 0 && containsID(c.ExcludeChannelIDs, channelID) {
-		return false
-	}
-	if planID > 0 && channelID > 0 && containsPlanChannel(c.ExcludePlanChannels, planID, channelID) {
-		return false
-	}
-	if scope == ScopeGlobal {
-		return true
-	}
-	// channels / custom：三种「包含」来源取并集，命中任一即审。
-	if channelID > 0 && containsID(c.ChannelIDs, channelID) {
-		return true
-	}
-	if planID > 0 && containsID(c.PlanIDs, planID) {
-		return true
-	}
-	return planID > 0 && channelID > 0 && containsPlanChannel(c.PlanChannels, planID, channelID)
+	scope := c.policyScope()
+	return scope.Allows(planID, channelID)
 }
 
 // AuditsChannel 是 AuditsTarget 的渠道维旧口径：只看渠道，方案按 0（无方案）读。
 // 保留它给「手里没有方案」的既有调用方与测试，语义与改造前逐字一致。
 func (c *Config) AuditsChannel(channelID int) bool {
 	return c.AuditsTarget(0, channelID)
-}
-
-// containsID 报告 id 是否在列表里：原值直比即可（ParseConfig 已归一，脏值永远不等于正 id）。
-func containsID(ids []int, id int) bool {
-	for _, value := range ids {
-		if value == id {
-			return true
-		}
-	}
-	return false
-}
-
-// containsPlanChannel 报告（planID, channelID）这一对是否在 pair 列表里（原值直比，双正才比）。
-func containsPlanChannel(pairs []PlanChannelTarget, planID, channelID int) bool {
-	for _, pair := range pairs {
-		if pair.PlanID == planID && pair.ChannelID == channelID {
-			return true
-		}
-	}
-	return false
 }

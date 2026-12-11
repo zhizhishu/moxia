@@ -238,3 +238,184 @@ func TestPromptRuleInvalidScopeRejected(t *testing.T) {
 		}
 	}
 }
+
+// promptRuleDataField 取响应 data 里某个字段的 JSON 原文：直接比字面量，既钉归一
+// 结果也钉 []（不是 null）。
+func promptRuleDataField(t *testing.T, body []byte, field string) string {
+	t.Helper()
+	var out struct {
+		Data map[string]json.RawMessage `json:"data"`
+	}
+	if err := json.Unmarshal(body, &out); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	raw, ok := out.Data[field]
+	if !ok {
+		t.Fatalf("response data has no field %s: %s", field, string(body))
+	}
+	return string(raw)
+}
+
+// promptRuleListEntry 在 list 响应里按 id 取一条规则的字段原文。
+func promptRuleListEntry(t *testing.T, body []byte, ruleID int) map[string]json.RawMessage {
+	t.Helper()
+	var out struct {
+		Data []map[string]json.RawMessage `json:"data"`
+	}
+	if err := json.Unmarshal(body, &out); err != nil {
+		t.Fatalf("decode list: %v", err)
+	}
+	for _, row := range out.Data {
+		var id int
+		if err := json.Unmarshal(row["id"], &id); err != nil {
+			t.Fatalf("decode list id: %v", err)
+		}
+		if id == ruleID {
+			return row
+		}
+	}
+	t.Fatalf("list has no rule %d: %s", ruleID, string(body))
+	return nil
+}
+
+// promptRulePreviewRow 在预览响应里按规则 id 取一行结论（命中与原因）。
+func promptRulePreviewRow(t *testing.T, body []byte, ruleID int) (bool, string) {
+	t.Helper()
+	var out struct {
+		Data struct {
+			Matches []map[string]json.RawMessage `json:"matches"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(body, &out); err != nil {
+		t.Fatalf("decode preview: %v", err)
+	}
+	for _, row := range out.Data.Matches {
+		var rule struct {
+			ID int `json:"id"`
+		}
+		if err := json.Unmarshal(row["rule"], &rule); err != nil {
+			t.Fatalf("decode preview rule: %v", err)
+		}
+		if rule.ID != ruleID {
+			continue
+		}
+		var matched bool
+		var reason string
+		if err := json.Unmarshal(row["matched"], &matched); err != nil {
+			t.Fatalf("decode preview matched: %v", err)
+		}
+		if err := json.Unmarshal(row["reason"], &reason); err != nil {
+			t.Fatalf("decode preview reason: %v", err)
+		}
+		return matched, reason
+	}
+	t.Fatalf("preview has no row for rule %d: %s", ruleID, string(body))
+	return false, ""
+}
+
+// TestPromptRulePolicyScopeRoundTrip：新增的四个作用域字段走 HTTP 全链路 —— create
+// 带脏值（重复 / 非正数 / 半对）回 200 且响应是归一后的值（[] 不是 null），preview
+// 按 pair 命中、被 exclude 命中不命中，update 改得动（钉住显式列），list 读回更新值。
+func TestPromptRulePolicyScopeRoundTrip(t *testing.T) {
+	promptRuleAdminDB(t)
+	engine := promptRuleRouter()
+	token := promptRuleJWT(t, model.UserRoleAdmin, 7)
+
+	createBody := `{
+		"name": "pair-rule", "enabled": true, "text": "PAIR", "position": "before",
+		"plan_mode": "all", "channel_mode": "all", "model_mode": "all", "audience": "all",
+		"plan_channels": [{"plan_id": 1, "channel_id": 12}, {"plan_id": 1, "channel_id": 12}, {"plan_id": 0, "channel_id": 13}, {"plan_id": 2, "channel_id": 0}],
+		"exclude_plan_ids": [5, 5, 0, -3],
+		"exclude_channel_ids": [9, 9],
+		"exclude_plan_channels": [{"plan_id": 2, "channel_id": 12}, {"plan_id": 2, "channel_id": 12}, {"plan_id": 2, "channel_id": -1}]
+	}`
+	rec := promptRuleDo(t, engine, http.MethodPost, "/api/v1/prompt-rule/create", token, createBody)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("create pair rule: %d %s", rec.Code, rec.Body.String())
+	}
+	// 归一：重复与非正数丢掉，只写一半的 pair 整个丢掉。
+	for field, want := range map[string]string{
+		"plan_channels":         `[{"plan_id":1,"channel_id":12}]`,
+		"exclude_plan_ids":      `[5]`,
+		"exclude_channel_ids":   `[9]`,
+		"exclude_plan_channels": `[{"plan_id":2,"channel_id":12}]`,
+	} {
+		if got := promptRuleDataField(t, rec.Body.Bytes(), field); got != want {
+			t.Fatalf("create %s = %s, want %s", field, got, want)
+		}
+	}
+	pairID := 0
+	if err := json.Unmarshal([]byte(promptRuleDataField(t, rec.Body.Bytes(), "id")), &pairID); err != nil || pairID <= 0 {
+		t.Fatalf("create pair rule returned no id: %s", rec.Body.String())
+	}
+
+	// 一条只能归一成空的新字段规则：响应必须是 [] 不是 null。
+	emptyBody := `{
+		"name": "empty-scope", "enabled": false, "text": "EMPTY", "position": "before",
+		"plan_mode": "all", "channel_mode": "all", "model_mode": "all", "audience": "all",
+		"plan_channels": [{"plan_id": 0, "channel_id": 13}],
+		"exclude_plan_ids": [],
+		"exclude_channel_ids": [0],
+		"exclude_plan_channels": [{"plan_id": 3, "channel_id": 0}]
+	}`
+	rec = promptRuleDo(t, engine, http.MethodPost, "/api/v1/prompt-rule/create", token, emptyBody)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("create empty rule: %d %s", rec.Code, rec.Body.String())
+	}
+	for _, field := range []string{"plan_channels", "exclude_plan_ids", "exclude_channel_ids", "exclude_plan_channels"} {
+		if got := promptRuleDataField(t, rec.Body.Bytes(), field); got != "[]" {
+			t.Fatalf("create %s = %s, want []", field, got)
+		}
+	}
+	emptyID := 0
+	if err := json.Unmarshal([]byte(promptRuleDataField(t, rec.Body.Bytes(), "id")), &emptyID); err != nil || emptyID <= 0 {
+		t.Fatalf("create empty rule returned no id: %s", rec.Body.String())
+	}
+
+	// preview：pair {1,12} 命中；(2,12) 被 exclude_plan_channels 扣掉。
+	previewBody := `{"plan_id":1,"model":"m","channel_id":12,"is_admin":true,"client_system":"- client -"}`
+	rec = promptRuleDo(t, engine, http.MethodPost, "/api/v1/prompt-rule/preview", token, previewBody)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("preview pair hit: %d %s", rec.Code, rec.Body.String())
+	}
+	if matched, reason := promptRulePreviewRow(t, rec.Body.Bytes(), pairID); !matched || reason != "matched" {
+		t.Fatalf("preview pair rule at (1,12) = %v/%s, want matched", matched, reason)
+	}
+	previewBody = `{"plan_id":2,"model":"m","channel_id":12,"is_admin":true,"client_system":"- client -"}`
+	rec = promptRuleDo(t, engine, http.MethodPost, "/api/v1/prompt-rule/preview", token, previewBody)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("preview excluded pair: %d %s", rec.Code, rec.Body.String())
+	}
+	if matched, reason := promptRulePreviewRow(t, rec.Body.Bytes(), pairID); matched || reason != "channel_scope" {
+		t.Fatalf("preview pair rule at (2,12) = %v/%s, want channel_scope", matched, reason)
+	}
+
+	// update：四个新字段能整行覆盖（PromptRuleUpdate 的显式列必须带上它们）。
+	updateBody := fmt.Sprintf(`{"id":%d,"name":"pair-rule","enabled":true,"text":"PAIR","position":"before","plan_mode":"all","channel_mode":"all","model_mode":"all","audience":"all","plan_channels":[{"plan_id":3,"channel_id":12}],"exclude_plan_ids":[4],"exclude_channel_ids":[],"exclude_plan_channels":[{"plan_id":2,"channel_id":13}]}`, pairID)
+	rec = promptRuleDo(t, engine, http.MethodPost, "/api/v1/prompt-rule/update", token, updateBody)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("update pair rule: %d %s", rec.Code, rec.Body.String())
+	}
+
+	rec = promptRuleDo(t, engine, http.MethodGet, "/api/v1/prompt-rule/list", token, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list: %d %s", rec.Code, rec.Body.String())
+	}
+	updated := promptRuleListEntry(t, rec.Body.Bytes(), pairID)
+	for field, want := range map[string]string{
+		"plan_channels":         `[{"plan_id":3,"channel_id":12}]`,
+		"exclude_plan_ids":      `[4]`,
+		"exclude_channel_ids":   `[]`,
+		"exclude_plan_channels": `[{"plan_id":2,"channel_id":13}]`,
+	} {
+		if got := string(updated[field]); got != want {
+			t.Fatalf("list %s = %s, want %s", field, got, want)
+		}
+	}
+	empty := promptRuleListEntry(t, rec.Body.Bytes(), emptyID)
+	for _, field := range []string{"plan_channels", "exclude_plan_ids", "exclude_channel_ids", "exclude_plan_channels"} {
+		if got := string(empty[field]); got != "[]" {
+			t.Fatalf("list %s = %s, want []", field, got)
+		}
+	}
+}

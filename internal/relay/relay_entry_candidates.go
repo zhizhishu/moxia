@@ -195,7 +195,7 @@ attemptChannels:
 				if contender.channel.DisableCircuitBreaker {
 					h.sawNoBreakerChannel = true
 				}
-				if h.req.redactRequired || (redactGlobalEnabled() && contender.channel.RedactEnabled) {
+				if h.req.redactRequired || (redactGlobalEnabled() && op.RedactScopeMatch(h.req.accessPlanID, contender.channel.ID, contender.channel.RedactEnabled)) {
 					h.req.redactRequired = true
 				}
 			}

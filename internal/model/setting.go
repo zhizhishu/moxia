@@ -1,6 +1,7 @@
 package model
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"net"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zhizhishu/moxia/internal/policyscope"
 	"github.com/zhizhishu/moxia/internal/redteamlab"
 	"gorm.io/gorm/clause"
 )
@@ -272,6 +274,10 @@ const (
 	// preserve placeholders; can be disabled for strict body-shape channels).
 	SettingKeyRedactEnabled            SettingKey = "redact_enabled"
 	SettingKeyRedactDefaultFlags       SettingKey = "redact_default_flags"
+	// SettingKeyRedactScope 是「脱敏范围」（方案 × 渠道矩阵的 JSON，形状见 policyscope）。
+	// 空 = 旧口径（每个渠道按自己的 redact_enabled 判）；存进去的值解析失败时运行时
+	// 也回退到旧口径，绝不因为一份坏 JSON 把已开通渠道的保护关掉。
+	SettingKeyRedactScope              SettingKey = "redact_scope"
 	SettingKeyRedactNoticeEnabled      SettingKey = "redact_notice_enabled"
 	// SettingKeyRedactAuditKeepDays 是脱敏实证遥测（redact_events）的短留存天数：
 	// 0 = 只记统计、不存原文片段（统计行保留 30 天后删除）；1..90 = 留存 N 天后删除
@@ -697,6 +703,7 @@ func DefaultSettings() []Setting {
 		{Key: SettingKeyUpstreamErrorCustom, Value: "Upstream request failed. Please try again later."},
 		{Key: SettingKeyUpstreamErrorPublicCode, Value: "service_busy"},
 		{Key: SettingKeyRedactEnabled, Value: "false"},             // 凭据脱敏总闸: 默认关; 开启后 redact_enabled=true 的渠道才会在出站 body 上做密钥→占位符替换+响应还原(指纹路径零改动)
+		{Key: SettingKeyRedactScope, Value: ""},                    // 脱敏范围(JSON): 空=旧口径(按渠道自己的 redact_enabled 判); 管理员保存矩阵后按方案×渠道判定
 		{Key: SettingKeyRedactDefaultFlags, Value: "HPSIBEG"},      // 渠道未自定义 flags 时的默认检测器: H高熵 P电话 S密钥 I身份证 B银行卡 E邮箱 G gitleaks
 		{Key: SettingKeyRedactNoticeEnabled, Value: "true"},        // 脱敏时向首条用户消息注入占位符说明(提高模型保真); 可关
 		{Key: SettingKeyRedactAuditKeepDays, Value: "7"},           // 脱敏审计短留存天数: 0=只记统计、不存原文片段(统计行30天); 1..90=留存N天后删除过期行; 只作用于 redact_events(不进备份)
@@ -1094,6 +1101,21 @@ func (s *Setting) Validate() error {
 	case SettingKeyRedactDefaultFlags:
 		if HasInvalidRedactFlag(s.Value) {
 			return fmt.Errorf("%s may only contain the detector letters H P S I B E G (empty = all detectors)", s.Key)
+		}
+		return nil
+	case SettingKeyRedactScope:
+		// 空串 = 旧口径（每个渠道按自己的 redact_enabled 判），保存侧照收；否则必须是
+		// 一份能归一的范围 JSON —— 模式写错当场拒收，别让运行时靠回退去猜管理员的意思。
+		trimmed := strings.TrimSpace(s.Value)
+		if trimmed == "" {
+			return nil
+		}
+		scope := policyscope.Scope{}
+		if err := json.Unmarshal([]byte(trimmed), &scope); err != nil {
+			return fmt.Errorf("%s must be a scope JSON object: %w", s.Key, err)
+		}
+		if err := scope.Normalize(); err != nil {
+			return fmt.Errorf("%s %w", s.Key, err)
 		}
 		return nil
 	case SettingKeyRedactAuditKeepDays:

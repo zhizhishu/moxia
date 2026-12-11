@@ -100,6 +100,12 @@ func handlerImpl(inboundType inbound.InboundType, c *gin.Context, testChannel *d
 				}},
 			},
 		}
+		// 红队实验（进程内）可以给这次检测显式标记一个模拟方案：只把 ID 挂到 routeResult 上，
+		// 让下面的提示词规则读取与脱敏范围判定按这个方案走。没标记 = 行为一字不变；
+		// 标记只在内测入口被读（testChannel 非 nil），公共 HTTP 入口永远拿不到它。
+		if planID := InternalTestSimulatedPlanID(c); planID > 0 {
+			routeResult.AccessPlan = &dbmodel.AccessPlan{ID: planID}
+		}
 	} else {
 		routeResult, status, message, err = selectRouteGroup(c, apiKeyID, requestModel, anthropicAliases...)
 		if err != nil || status != 0 {
@@ -161,10 +167,12 @@ func handlerImpl(inboundType inbound.InboundType, c *gin.Context, testChannel *d
 	// 回落旧四层字段（与旧 globalPromptOverride 读不到设置 = 什么都不加同语义；旧算法
 	// 只活在 prompt_override_test.go 的 oracle 里）。
 	var promptRules []dbmodel.PromptRule
-	if internalRequest.IsChatRequest() && internalTestChannel == nil {
-		// 内部测试请求不注入提示词规则：渠道检测的题目必须原样到达上游
+	if internalRequest.IsChatRequest() && (internalTestChannel == nil || routeResult.AccessPlan != nil) {
+		// 内部测试请求默认不注入提示词规则：渠道检测的题目必须原样到达上游
 		// （旧行为：modeltest 探针从不过 prompt.Apply；行为探针还专门要扣除
-		// 注入文字才能评分，见 ProbeSender.InjectedFamilies 的注释）。
+		// 注入文字才能评分，见 ProbeSender.InjectedFamilies 的注释）。唯一的例外是
+		// 红队实验显式标记了模拟方案——那种检测要验证的正是方案规则本身，不读规则表
+		// 就什么都测不到（标记只在内测入口生效，见 MarkInternalTestSimulatedPlan）。
 		promptRules = loadPromptRulesOrNone(c.Request.Context(), "handler")
 	}
 

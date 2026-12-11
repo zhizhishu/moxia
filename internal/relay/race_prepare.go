@@ -117,6 +117,7 @@ func copyRelayRequestForRacer(parent *relayRequest, racerInternalRequest *model.
 		internalRequest:             racerInternalRequest,
 		apiKeyID:                    parent.apiKeyID,
 		userID:                      parent.userID,
+		accessPlanID:                parent.accessPlanID,
 		requestModel:                parent.requestModel,
 		clientSessionKey:            parent.clientSessionKey,
 		clientSessionSource:         parent.clientSessionSource,

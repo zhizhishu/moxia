@@ -50,5 +50,9 @@ func (s *Service) ListRedTeamRuns(ctx context.Context) ([]model.RedTeamLabRun, e
 	if history == nil {
 		history = []model.RedTeamLabRun{}
 	}
+	// 存量行没有来源列（读出来是 null）：响应里一律渲染成 []（只换 nil，不碰非空切片）。
+	for i := range history {
+		history[i].AppliedPromptSources = nonNilSources(history[i].AppliedPromptSources)
+	}
 	return history, nil
 }

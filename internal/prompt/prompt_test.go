@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/policyscope"
 	transformerModel "github.com/zhizhishu/moxia/internal/transformer/model"
 )
 
@@ -245,5 +246,222 @@ func TestPreviewSegmentsAndText(t *testing.T) {
 	}
 	if res.Segments[1].Name != clientSegmentName || res.Segments[1].Position != clientSegmentPosition {
 		t.Fatalf("client segment = %#v", res.Segments[1])
+	}
+}
+
+// 提示词规则作用域测试常量：VIP 方案 1、SVIP 方案 2、渠道 A 12、渠道 B 13、自定义方案 99。
+const (
+	testVIPPlan    = 1
+	testSVIPPlan   = 2
+	testChannelA   = 12
+	testChannelB   = 13
+	testCustomPlan = 99
+)
+
+// evalCase 是一条规则在某个 scope 下的期望结论。
+type evalCase struct {
+	label   string
+	scope   Scope
+	matched bool
+	reason  string
+}
+
+func testPair(planID, channelID int) policyscope.PlanChannelTarget {
+	return policyscope.PlanChannelTarget{PlanID: planID, ChannelID: channelID}
+}
+
+// testPairRule 是「只配了 plan_channels=[{VIP, A}]」的全局规则。
+func testPairRule(id int, name string) dbmodel.PromptRule {
+	rule := baseRule(id, name, true, "T", dbmodel.PromptRulePositionBefore)
+	rule.PlanChannels = []policyscope.PlanChannelTarget{testPair(testVIPPlan, testChannelA)}
+	return rule
+}
+
+// expectEval 用 Evaluate 跑单条规则，逐条断言命中与原因。
+func expectEval(t *testing.T, rule dbmodel.PromptRule, cases []evalCase) {
+	t.Helper()
+	for _, c := range cases {
+		got := Evaluate([]dbmodel.PromptRule{rule}, c.scope)
+		if len(got) != 1 {
+			t.Fatalf("%s: got %d rows, want 1", c.label, len(got))
+		}
+		if got[0].Matched != c.matched || got[0].Reason != c.reason {
+			t.Fatalf("%s: matched=%v reason=%s, want matched=%v reason=%s",
+				c.label, got[0].Matched, got[0].Reason, c.matched, c.reason)
+		}
+	}
+}
+
+// TestEvaluatePlanChannelPairsOnly：只配 pair 时只有「这一档里的这一个渠道」命中，
+// 其余按方案（方案本身没有包含来源）或渠道（方案对上了、渠道不对）给原因。
+func TestEvaluatePlanChannelPairsOnly(t *testing.T) {
+	rule := testPairRule(1, "pair")
+	expectEval(t, rule, []evalCase{
+		{"pair hit", Scope{PlanID: testVIPPlan, ChannelID: testChannelA}, true, ReasonMatched},
+		{"other plan", Scope{PlanID: testSVIPPlan, ChannelID: testChannelA}, false, ReasonPlan},
+		{"other channel", Scope{PlanID: testVIPPlan, ChannelID: testChannelB}, false, ReasonChannel},
+		{"unknown plan", Scope{PlanID: testCustomPlan, ChannelID: testChannelA}, false, ReasonPlan},
+		{"no plan key", Scope{ChannelID: testChannelA}, false, ReasonPlan},
+	})
+}
+
+// TestEvaluatePlanChannelPairsUnionWithLegacyScope：pair 与整方案选择、整渠道白名单
+// 取并集，不是互斥关系。
+func TestEvaluatePlanChannelPairsUnionWithLegacyScope(t *testing.T) {
+	planUnion := testPairRule(1, "plan-union")
+	planUnion.PlanMode = dbmodel.PromptRulePlanModeSelected
+	planUnion.PlanIDs = []int{testCustomPlan}
+	expectEval(t, planUnion, []evalCase{
+		{"pair hit", Scope{PlanID: testVIPPlan, ChannelID: testChannelA}, true, ReasonMatched},
+		{"plan ids hit", Scope{PlanID: testCustomPlan, ChannelID: testChannelB}, true, ReasonMatched},
+		{"no source covers plan", Scope{PlanID: testSVIPPlan, ChannelID: testChannelA}, false, ReasonPlan},
+	})
+
+	channelUnion := testPairRule(2, "channel-union")
+	channelUnion.ChannelMode = dbmodel.PromptRuleChannelModeInclude
+	channelUnion.ChannelIDs = []int{testChannelB}
+	expectEval(t, channelUnion, []evalCase{
+		{"pair hit", Scope{PlanID: testVIPPlan, ChannelID: testChannelA}, true, ReasonMatched},
+		{"channel include hit", Scope{PlanID: testSVIPPlan, ChannelID: testChannelB}, true, ReasonMatched},
+		{"unlisted channel", Scope{PlanID: testSVIPPlan, ChannelID: testChannelA}, false, ReasonChannel},
+	})
+}
+
+// TestEvaluateExclusionsWinOverIncludes：三种 exclude 对任何规则都先扣；历史
+// channel_mode=exclude 也仍在 pair / plan_ids 之前生效。
+func TestEvaluateExclusionsWinOverIncludes(t *testing.T) {
+	exPlan := baseRule(1, "exclude-plan", true, "T", dbmodel.PromptRulePositionBefore)
+	exPlan.ExcludePlanIDs = []int{testVIPPlan}
+	expectEval(t, exPlan, []evalCase{
+		{"excluded plan", Scope{PlanID: testVIPPlan, ChannelID: testChannelA}, false, ReasonPlan},
+		{"other plan", Scope{PlanID: testSVIPPlan, ChannelID: testChannelA}, true, ReasonMatched},
+	})
+
+	exChannel := testPairRule(2, "exclude-channel")
+	exChannel.PlanMode = dbmodel.PromptRulePlanModeSelected
+	exChannel.PlanIDs = []int{testVIPPlan}
+	exChannel.ExcludeChannelIDs = []int{testChannelA}
+	expectEval(t, exChannel, []evalCase{
+		{"excluded channel beats pair and plan ids", Scope{PlanID: testVIPPlan, ChannelID: testChannelA}, false, ReasonChannel},
+		{"other channel still hits plan ids", Scope{PlanID: testVIPPlan, ChannelID: testChannelB}, true, ReasonMatched},
+	})
+
+	exPair := baseRule(3, "exclude-pair", true, "T", dbmodel.PromptRulePositionBefore)
+	exPair.ExcludePlanChannels = []policyscope.PlanChannelTarget{testPair(testSVIPPlan, testChannelA)}
+	expectEval(t, exPair, []evalCase{
+		{"excluded pair", Scope{PlanID: testSVIPPlan, ChannelID: testChannelA}, false, ReasonChannel},
+		{"same plan other channel", Scope{PlanID: testSVIPPlan, ChannelID: testChannelB}, true, ReasonMatched},
+		{"other plan same channel", Scope{PlanID: testVIPPlan, ChannelID: testChannelA}, true, ReasonMatched},
+	})
+
+	legacyExclude := testPairRule(4, "legacy-exclude")
+	legacyExclude.PlanMode = dbmodel.PromptRulePlanModeSelected
+	legacyExclude.PlanIDs = []int{testVIPPlan}
+	legacyExclude.ChannelMode = dbmodel.PromptRuleChannelModeExclude
+	legacyExclude.ChannelIDs = []int{testChannelA}
+	expectEval(t, legacyExclude, []evalCase{
+		{"legacy exclude beats pair", Scope{PlanID: testVIPPlan, ChannelID: testChannelA}, false, ReasonChannel},
+		{"legacy exclude leaves other channels", Scope{PlanID: testVIPPlan, ChannelID: testChannelB}, true, ReasonMatched},
+	})
+}
+
+// TestEvaluateLegacyRulesUnchanged：四个新字段全空的旧规则，命中与原因与改造前
+// 逐条一致（停用 → 受众 → 方案 → 渠道 → 模型）。
+func TestEvaluateLegacyRulesUnchanged(t *testing.T) {
+	disabled := baseRule(1, "off", false, "T", dbmodel.PromptRulePositionBefore)
+	adminOnly := baseRule(2, "admin", true, "T", dbmodel.PromptRulePositionBefore)
+	adminOnly.Audience = dbmodel.PromptAudienceAdminOnly
+	planSel := baseRule(3, "plan", true, "T", dbmodel.PromptRulePositionBefore)
+	planSel.PlanMode = dbmodel.PromptRulePlanModeSelected
+	planSel.PlanIDs = []int{testVIPPlan}
+	planSel.IncludeNoPlan = true
+	channelInclude := baseRule(4, "channel-in", true, "T", dbmodel.PromptRulePositionBefore)
+	channelInclude.ChannelMode = dbmodel.PromptRuleChannelModeInclude
+	channelInclude.ChannelIDs = []int{testChannelA}
+	channelExclude := baseRule(5, "channel-ex", true, "T", dbmodel.PromptRulePositionBefore)
+	channelExclude.ChannelMode = dbmodel.PromptRuleChannelModeExclude
+	channelExclude.ChannelIDs = []int{testChannelB}
+	modelSel := baseRule(6, "model", true, "T", dbmodel.PromptRulePositionBefore)
+	modelSel.ModelMode = dbmodel.PromptRuleModelModeSelected
+	modelSel.Models = []string{"gpt-4*"}
+	global := baseRule(7, "global", true, "T", dbmodel.PromptRulePositionBefore)
+
+	hit := Scope{PlanID: testVIPPlan, ChannelID: testChannelA, RequestModel: "gpt-4-turbo"}
+	cases := []struct {
+		label string
+		rule  dbmodel.PromptRule
+		scope Scope
+		want  string
+	}{
+		{"disabled", disabled, hit, ReasonDisabled},
+		{"admin only", adminOnly, hit, ReasonAudience},
+		{"admin only for admin", adminOnly, Scope{PlanID: testVIPPlan, ChannelID: testChannelA, RequestModel: "gpt-4-turbo", IsAdmin: true}, ReasonMatched},
+		{"plan selected hit", planSel, hit, ReasonMatched},
+		{"plan selected miss", planSel, Scope{PlanID: testSVIPPlan, ChannelID: testChannelA}, ReasonPlan},
+		{"plan selected no plan key", planSel, Scope{ChannelID: testChannelA}, ReasonMatched},
+		{"channel include hit", channelInclude, hit, ReasonMatched},
+		{"channel include miss", channelInclude, Scope{PlanID: testVIPPlan, ChannelID: testChannelB}, ReasonChannel},
+		{"channel exclude hit", channelExclude, hit, ReasonMatched},
+		{"channel exclude miss", channelExclude, Scope{PlanID: testVIPPlan, ChannelID: testChannelB}, ReasonChannel},
+		{"model hit", modelSel, hit, ReasonMatched},
+		{"model miss", modelSel, Scope{PlanID: testVIPPlan, ChannelID: testChannelA, RequestModel: "claude-x"}, ReasonModel},
+		{"global", global, Scope{}, ReasonMatched},
+	}
+	for _, c := range cases {
+		got := Evaluate([]dbmodel.PromptRule{c.rule}, c.scope)
+		if len(got) != 1 {
+			t.Fatalf("%s: got %d rows, want 1", c.label, len(got))
+		}
+		if got[0].Reason != c.want || got[0].Matched != (c.want == ReasonMatched) {
+			t.Fatalf("%s: matched=%v reason=%s, want reason=%s", c.label, got[0].Matched, got[0].Reason, c.want)
+		}
+	}
+}
+
+// TestEvaluatePairRuleSortsAtChannelTier：配了 pair 的规则按渠道层（tier 3）排序，
+// sort/id 再小也压不过 tier，注入时排在整方案/全局规则外侧。
+func TestEvaluatePairRuleSortsAtChannelTier(t *testing.T) {
+	planRule := baseRule(9, "plan", true, "P", dbmodel.PromptRulePositionBefore)
+	planRule.PlanMode = dbmodel.PromptRulePlanModeSelected
+	planRule.PlanIDs = []int{testVIPPlan}
+	pairRule := testPairRule(2, "pair")
+	pairRule.Sort = -1
+	globalRule := baseRule(1, "global", true, "G", dbmodel.PromptRulePositionBefore)
+
+	got := Evaluate([]dbmodel.PromptRule{planRule, pairRule, globalRule}, Scope{PlanID: testVIPPlan, ChannelID: testChannelA})
+	names := make([]string, 0, len(got))
+	for _, m := range got {
+		if !m.Matched {
+			t.Fatalf("%s should match: %s", m.Rule.Name, m.Reason)
+		}
+		names = append(names, m.Rule.Name)
+	}
+	if want := []string{"global", "plan", "pair"}; !reflect.DeepEqual(names, want) {
+		t.Fatalf("order = %v, want %v", names, want)
+	}
+	if tier := pairRule.Tier(); tier != dbmodel.PromptRuleTierChannel {
+		t.Fatalf("pair rule tier = %d, want %d", tier, dbmodel.PromptRuleTierChannel)
+	}
+}
+
+// TestSourcesMatchesApplySnapshot：Sources 与 Apply 真正注入的来源逐项一致（未命中、
+// 命中但文本为空都不算），空集合给空切片而不是 nil。
+func TestSourcesMatchesApplySnapshot(t *testing.T) {
+	withText := baseRule(1, "with-text", true, "A", dbmodel.PromptRulePositionBefore)
+	blankText := baseRule(2, "blank-text", true, "   ", dbmodel.PromptRulePositionAfter)
+	pairNoMatch := baseRule(3, "pair-no-match", true, "B", dbmodel.PromptRulePositionBefore)
+	pairNoMatch.PlanChannels = []policyscope.PlanChannelTarget{testPair(testSVIPPlan, testChannelB)}
+	rules := []dbmodel.PromptRule{withText, blankText, pairNoMatch}
+
+	matches := Evaluate(rules, Scope{PlanID: testVIPPlan, ChannelID: testChannelA})
+	snap := Apply(promptRuleTestReq("CLIENT"), matches)
+	if got := Sources(matches); !reflect.DeepEqual(got, snap.Sources) {
+		t.Fatalf("Sources = %v, Apply snapshot = %v", got, snap.Sources)
+	}
+	if got := Sources(matches); !reflect.DeepEqual(got, []string{"with-text"}) {
+		t.Fatalf("Sources = %v, want [with-text]", got)
+	}
+	if got := Sources(nil); got == nil || len(got) != 0 {
+		t.Fatalf("Sources(nil) = %#v, want empty non-nil", got)
 	}
 }

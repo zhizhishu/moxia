@@ -268,6 +268,7 @@ type relayRequest struct {
 	metrics             *RelayMetrics
 	apiKeyID            int
 	userID              int
+	accessPlanID        int  // resolved access plan of this request, 0 = none; the Red Team lab simulates one
 	promptIsAdmin       bool // trusted API-key principal; guest keys never qualify
 	requestModel        string
 	clientSessionKey    string
@@ -282,8 +283,7 @@ type relayRequest struct {
 	// relay_request_total_timeout_seconds. See request_total_timeout.go.
 	totalTimeoutSec int
 
-	// totalBudget is the window actually armed (the resolved seconds, or the test
-	// override). Kept beside the deadline so messages name the real budget.
+	// totalBudget is the window actually armed (resolved seconds or test override), named beside the deadline.
 	totalBudget time.Duration
 
 	// totalDeadline is the absolute instant that ceiling passes, computed ONCE when the

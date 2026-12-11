@@ -28,7 +28,7 @@ func (s *Service) V2StartRun(ctx context.Context, operator int, req V2StartBody)
 	var previous model.RedTeamV2Run
 	if err := db.GetDB().WithContext(ctx).Where("idempotency_key = ?", req.IdempotencyKey).First(&previous).Error; err == nil {
 		if previous.OperatorID != operator || previous.CaseID != req.CaseID || previous.CaseRevision != req.Revision ||
-			previous.ChannelID != req.ChannelID || previous.RequestModel != req.Model {
+			previous.ChannelID != req.ChannelID || previous.RequestModel != req.Model || previous.PlanID != req.PlanID {
 			return model.RedTeamV2Run{}, failure(Conflict, "幂等键已经用于其他请求")
 		}
 		return previous, nil
@@ -57,15 +57,19 @@ func (s *Service) V2StartRun(ctx context.Context, operator int, req V2StartBody)
 	if !channel.Enabled || !redTeamChannelOffersModel(*channel, req.Model) {
 		return model.RedTeamV2Run{}, failure(Invalid, "渠道已禁用或未配置目标模型")
 	}
-	upstreamModel := req.Model
-	if mapped, ok := channel.ModelMapping[upstreamModel]; ok && strings.TrimSpace(mapped) != "" {
-		upstreamModel = mapped
+	// 方案维度在渠道/模型检查之后、建运行记录之前解析：方案不存在或规则读不到就不建任务、
+	// 不发请求（与 v1 同一份解析）。
+	planScope, err := resolveRedTeamPlanScope(ctx, req.PlanID, *channel, req.Model)
+	if err != nil {
+		return model.RedTeamV2Run{}, err
 	}
+	upstreamModel := planScope.UpstreamModel
 	endpoint := op.AuditEndpointForChannel(*channel)
 	run := model.RedTeamV2Run{
 		CaseID: req.CaseID, CaseRevision: req.Revision, SpecSHA256: revision.SpecSHA256,
 		OperatorID: operator, IdempotencyKey: req.IdempotencyKey, ChannelID: channel.ID,
 		ChannelName: channel.Name, RequestModel: req.Model, Status: "queued", Verdict: "unscored",
+		PlanID: planScope.PlanID, PlanName: planScope.PlanName, AppliedPromptSources: planScope.Sources,
 	}
 	err = db.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// Fail closed across replicas: acquire the lane in the run transaction.
@@ -90,7 +94,7 @@ func (s *Service) V2StartRun(ctx context.Context, operator int, req V2StartBody)
 		return model.RedTeamV2Run{}, failure(Conflict, "不能创建本次任务：已有未结束或待核对的运行，请查看历史")
 	}
 	// Detached from HTTP only; never resume/retry after a process crash.
-	go s.redTeamV2Execute(run.ID, *channel, upstreamModel, endpoint, spec)
+	go s.redTeamV2Execute(run.ID, *channel, upstreamModel, endpoint, run.PlanID, spec)
 	return run, nil
 }
 
@@ -101,6 +105,9 @@ func (s *Service) V2ListRuns(ctx context.Context) ([]model.RedTeamV2Run, error) 
 	}
 	if runs == nil {
 		runs = []model.RedTeamV2Run{}
+	}
+	for i := range runs {
+		runs[i].AppliedPromptSources = nonNilSources(runs[i].AppliedPromptSources)
 	}
 	return runs, nil
 }
@@ -118,6 +125,7 @@ func (s *Service) V2GetRun(ctx context.Context, id int64) (V2RunView, error) {
 	if err := db.GetDB().WithContext(ctx).Where("run_id = ?", id).Order("id ASC").Limit(100).Find(&reviews).Error; err != nil {
 		return V2RunView{}, failure(Unavailable, "读取人工复核记录失败")
 	}
+	run.AppliedPromptSources = nonNilSources(run.AppliedPromptSources)
 	return V2RunView{Run: run, Turns: turns, Reviews: reviews}, nil
 }
 

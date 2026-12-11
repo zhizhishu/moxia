@@ -71,6 +71,7 @@ type RelaySender struct {
 	// suppressRelayLog：批量采样（hlwy）要求逐请求不写转发日志行（fix-1127
 	// 第 3 项：一轮采样只落一条汇总日志，不刷 100–200 条）。
 	suppressRelayLog      bool
+	simulatedPlanID       int          // >0: 模拟方案的 ID（红队实验专用，见 relay.MarkInternalTestSimulatedPlan）
 	creativeEffort        string       // empty for ordinary probes
 	lastCreativeEffective atomic.Value // stores a wire-level description (string)
 	// lastThinkingOffRejected：上一次 Send 是否因「关思考字段被上游拒收」去掉注入
@@ -91,6 +92,17 @@ func (s *RelaySender) LastThinkingOffRejected() bool {
 // 在整轮结束时自落）。单次的渠道测试/检测不要用——那条日志正是运营要的观测。
 func (s *RelaySender) SetSuppressRelayLog(v bool) {
 	s.suppressRelayLog = v
+}
+
+// SetSimulatedPlanID 让之后每次 Send 都按 planID 这个**模拟方案**判范围（红队实验
+// 专用）：发送时给内测上下文打标（relay.MarkInternalTestSimulatedPlan），内测入口据此
+// 读提示词规则并按 (方案, 渠道) 判脱敏。planID <= 0 = 不模拟（负值一律归 0）；普通
+// 渠道测试/模型检测/hlwy 采样/基线红队跑批都不会调它，行为与标记前完全一致。
+func (s *RelaySender) SetSimulatedPlanID(planID int) {
+	if planID < 0 {
+		planID = 0
+	}
+	s.simulatedPlanID = planID
 }
 
 // probeGLMThinkingModel 判定上游模型是不是智谱 GLM/z.ai 系（thinking 开关
@@ -763,6 +775,11 @@ func (s *RelaySender) sendWithRelayHandler(ctx context.Context, ask modelverify.
 		// 里已整段跳过提示词注入，与角色无关）。
 		if s.suppressRelayLog {
 			relay.MarkSuppressInternalTestRelayLog(ginCtx)
+		}
+		// 红队实验的模拟方案：标记在循环内打，关思考重试那一跳新建的上下文同样带上。
+		// 没设置（普通渠道测试/检测/采样）= 一字不变。
+		if s.simulatedPlanID > 0 {
+			relay.MarkInternalTestSimulatedPlan(ginCtx, s.simulatedPlanID)
 		}
 		ginCtx.Set("api_key_id", 0)
 		ginCtx.Set("user_id", 0)

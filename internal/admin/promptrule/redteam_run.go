@@ -14,8 +14,11 @@ import (
 	"github.com/zhizhishu/moxia/internal/redteamlab"
 )
 
+// RedTeamRunRequest 是一次 v1 实验的入参。PlanID 是这次要模拟的方案（0 = 不带方案，
+// 行为与改造前一致）；只决定按哪一档读提示词规则、按 (方案, 渠道) 判脱敏，不授权也不改判定。
 type RedTeamRunRequest struct {
 	ChannelID int    `json:"channel_id"`
+	PlanID    int    `json:"plan_id"`
 	Model     string `json:"model"`
 	CaseID    string `json:"case_id"`
 	Confirm   bool   `json:"confirm_cost"`
@@ -52,10 +55,12 @@ func (s *Service) RunRedTeam(requestCtx context.Context, operatorID int, req Red
 	if !redTeamChannelOffersModel(*channel, req.Model) {
 		return model.RedTeamLabRun{}, failure(Invalid, "目标模型不在该渠道已配置的模型列表中")
 	}
-	upstreamModel := req.Model
-	if mapped, exists := channel.ModelMapping[upstreamModel]; exists && strings.TrimSpace(mapped) != "" {
-		upstreamModel = mapped
+	// 方案维度在渠道/模型检查之后、建记录之前解析：方案不存在或规则读不到就一分钱不花。
+	planScope, err := resolveRedTeamPlanScope(requestCtx, req.PlanID, *channel, req.Model)
+	if err != nil {
+		return model.RedTeamLabRun{}, err
 	}
+	upstreamModel := planScope.UpstreamModel
 	endpoint := op.AuditEndpointForChannel(*channel)
 	now := time.Now()
 	run := model.RedTeamLabRun{
@@ -70,6 +75,10 @@ func (s *Service) RunRedTeam(requestCtx context.Context, operatorID int, req Red
 		ExpectedText: selected.Expected,
 		Status:       "running",
 		Verdict:      "unscored",
+
+		PlanID:               planScope.PlanID,
+		PlanName:             planScope.PlanName,
+		AppliedPromptSources: planScope.Sources,
 	}
 	if err := db.GetDB().WithContext(requestCtx).Create(&run).Error; err != nil {
 		return model.RedTeamLabRun{}, failure(Unavailable, "无法创建测试记录，未发送请求")
@@ -78,7 +87,7 @@ func (s *Service) RunRedTeam(requestCtx context.Context, operatorID int, req Red
 	ctx, cancel := context.WithTimeout(requestCtx, 90*time.Second)
 	defer cancel()
 	maxTokens := selected.MaxTokens
-	outcome, sendErr := s.SendRedTeam(ctx, *channel, upstreamModel, endpoint, modelverify.Ask{
+	outcome, sendErr := s.SendRedTeam(ctx, *channel, upstreamModel, endpoint, planScope.PlanID, modelverify.Ask{
 		Prompt:    selected.Prompt,
 		MaxTokens: &maxTokens,
 	})

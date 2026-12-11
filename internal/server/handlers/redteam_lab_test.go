@@ -27,6 +27,7 @@ func newRedTeamLabRouter() *gin.Engine {
 	group.PUT("/config", redTeamLabSaveConfig)
 	group.GET("/runs", redTeamLabListRuns)
 	group.POST("/run", redTeamLabRun)
+	group.POST("/policy-preview", redTeamLabPolicyPreview)
 	v2 := r.Group("/api/v1/redteam-lab/v2", middleware.Auth(), middleware.AdminOnly())
 	v2.GET("/cases", redTeamV2ListCases)
 	v2.POST("/cases", redTeamV2SaveCase)
