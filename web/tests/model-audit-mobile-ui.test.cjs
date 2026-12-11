@@ -417,11 +417,11 @@ test('files: 13 个改动 TSX 与本单测都 ≤500 行、LF、无 BOM、无行
     }
 });
 
-test('audit-params: 预设卡选中不再用 -m-px 负边距，改成固定的 1px 边框 + ring', () => {
+test('audit-params: 预设档选中不再用 -m-px 负边距，改成等宽分段 + 单一 pill', () => {
     const src = read('src/components/modules/model-audit/audit-params.tsx');
     assert.doesNotMatch(src, /-m-px/, '负边距会把选中卡顶出卡片边界');
     assert.doesNotMatch(src, /border-2 border-primary/, '2px 边框 + 负边距的组合已删');
-    assert.match(src, /border-primary bg-primary\/5 ring-1 ring-primary/, '选中态：1px 边框 + 1px ring');
+    assert.match(src, /data-slot="seg-glide"[\s\S]*aria-pressed=\{preset === option\.id\}/, '三档预设改成等宽分段，每档仍带 aria-pressed');
     assert.match(src, /grid-cols-3/, '渠道筛选三段等宽');
     assert.match(src, /whitespace-nowrap/, '三段不折行');
     assert.match(src, /setModelNamesExplicit\(targetModels\.length === models\.length \? models\.slice\(0, 1\)/, '「只测第一个」是明确选一个，不是清空');

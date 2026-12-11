@@ -59,6 +59,7 @@ export function JobRow({
     deleting?: boolean;
 }) {
     const t = useTranslations('modelAudit');
+    const [revealed, setRevealed] = useState(false);
     const active = job.status === 'queued' || job.status === 'running';
     const hlwy = isHlwyJob(job);
     // 对照任务的进度是「落定槽位 / 计划上限」，不是「已发起 / 计划上限」，也不是
@@ -76,7 +77,7 @@ export function JobRow({
     const bucket = hlwy ? hlwyJobBucket(job) : null;
 
     return (
-        <div className={cn('rounded-2xl border border-border/70 bg-muted/20', INTENT_ROW)}>
+        <div data-slot="region" className={cn('animate-[reveal-in_240ms_var(--motion-enter-ease)_backwards] rounded-2xl bg-surface-region motion-reduce:animate-none', INTENT_ROW)}>
             <div className="flex min-w-0 items-center">
             {onCheck && (
                 // 复选框自己只有 16px，外面这层 label 才是手机上的 44px 命中区。
@@ -93,14 +94,14 @@ export function JobRow({
             )}
             <button
                 type="button"
-                onClick={onToggle}
+                onClick={() => { if (!open) setRevealed(true); onToggle(); }}
                 className="grid w-full min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-2 p-3 text-left md:flex"
             >
                 {open ? <ChevronDown className="size-4 shrink-0" /> : <ChevronRight className="size-4 shrink-0" />}
                 <div className="min-w-0 md:flex-1">
                     <div className="flex flex-wrap items-center gap-1.5">
                         <span className="min-w-0 break-all text-sm font-medium text-card-foreground">{job.channel_name}</span>
-                        <span className="rounded bg-background px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                        <span className="rounded bg-raised px-1.5 py-0.5 text-[10px] text-muted-foreground shadow-raised">
                             #{job.id}
                         </span>
                         {hlwy && (
@@ -110,7 +111,7 @@ export function JobRow({
                         )}
                         {active && <Loader2 className="size-3 animate-spin text-primary" />}
                         {!hlwy && job.preset && (
-                            <span className="rounded bg-background px-1.5 py-0.5 text-[10px] text-muted-foreground">{job.preset}</span>
+                            <span className="rounded bg-raised px-1.5 py-0.5 text-[10px] text-muted-foreground shadow-raised">{job.preset}</span>
                         )}
                         <span className="text-[10px] text-muted-foreground">{triggerText(job.trigger ?? '')}</span>
                         {spentText(job) && <span className="text-[10px] text-muted-foreground">· 花了{spentText(job)}</span>}
@@ -136,7 +137,7 @@ export function JobRow({
                     全程只有一个进度节点，hlwy-queue 断言的就是它。 */}
                 {job.status !== 'canceled' && (
                     <div className="col-start-2 w-full shrink-0 md:w-24">
-                        <div className="h-1.5 overflow-hidden rounded-full bg-background">
+                        <div className="h-1.5 overflow-hidden rounded-full bg-muted">
                             <div
                                 className={cn(
                                     'h-full rounded-full transition-all',
@@ -197,7 +198,17 @@ export function JobRow({
                     </Button>
                 </div>
             )}
-            {open && <JobResults jobID={job.id} hlwy={hlwy} jobStatus={job.status} onOpenReport={onOpenReport} />}
+            {open && (
+                <div
+                    data-slot="reveal-rows"
+                    onAnimationEnd={(event) => { if (event.target === event.currentTarget) setRevealed(false); }}
+                    className={cn('grid min-w-0 grid-rows-[1fr]', revealed && 'animate-[reveal-rows_280ms_var(--motion-enter-ease)] motion-reduce:animate-none')}
+                >
+                    <div className={cn('min-h-0 min-w-0', revealed && 'overflow-hidden')}>
+                        <JobResults jobID={job.id} hlwy={hlwy} jobStatus={job.status} onOpenReport={onOpenReport} />
+                    </div>
+                </div>
+            )}
         </div>
     );
 }
@@ -218,7 +229,7 @@ function JobResults({
 
     if (isLoading) {
         return (
-            <div className="flex items-center gap-2 border-t border-border/60 px-3 py-3 text-xs text-muted-foreground">
+            <div className="flex items-center gap-2 px-3 py-3 text-xs text-muted-foreground">
                 <Loader2 className="size-3 animate-spin" />
                 {t('queue.loading')}
             </div>
@@ -226,11 +237,11 @@ function JobResults({
     }
     const results = data?.results ?? [];
     if (results.length === 0) {
-        return <div className="border-t border-border/60 px-3 py-3 text-xs text-muted-foreground">{t('queue.noResults')}</div>;
+        return <div className="px-3 py-3 text-xs text-muted-foreground">{t('queue.noResults')}</div>;
     }
 
     return (
-        <div className="space-y-1.5 border-t border-border/60 p-3">
+        <div className="space-y-2 px-3 pb-3">
             {results.map((r) => (
                 <ResultRow key={r.id} result={r} hlwy={hlwy} jobStatus={jobStatus} onOpenReport={onOpenReport} />
             ))}
@@ -257,7 +268,7 @@ function ResultRow({
         // 好几分钟不动，只会以为卡死了，甚至重复提交一遍（等于再花一次钱）。
         const retrying = result.status === 'pending' && !!result.next_retry_at;
         return (
-            <div className="flex items-center gap-2 rounded-xl bg-background/50 px-2 py-2 text-xs text-muted-foreground">
+            <div className="flex animate-[reveal-in_240ms_var(--motion-enter-ease)_backwards] items-center gap-2 rounded-xl px-2 py-2 text-xs text-muted-foreground motion-reduce:animate-none">
                 <Loader2 className="size-3 shrink-0 animate-spin" />
                 <span className="min-w-0 flex-1 break-all font-mono">{result.model}</span>
                 <span className="min-w-0 shrink-0 text-right">
@@ -280,7 +291,7 @@ function ResultRow({
         // 所以这里要留一个入口——只显示一句"失败"等于把排错线索扔掉。
         const hasReport = (result.report ?? '').trim() !== '';
         return (
-            <div className="rounded-xl bg-background/50 px-2 py-2 text-xs">
+            <div className="animate-[reveal-in_240ms_var(--motion-enter-ease)_backwards] rounded-xl px-2 py-2 text-xs motion-reduce:animate-none">
                 <div className="flex items-center gap-2">
                     <XCircle className="size-3 shrink-0 text-muted-foreground" />
                 <span className="min-w-0 flex-1 break-all font-mono">{result.model}</span>
@@ -328,7 +339,7 @@ function ResultRow({
             : '';
         const scoreText = view && view.hasScore && view.chosen?.percent ? view.chosen.percent : '';
         return (
-            <div className="rounded-xl bg-background/50 px-2 py-2">
+            <div className="animate-[reveal-in_240ms_var(--motion-enter-ease)_backwards] rounded-xl px-2 py-2 motion-reduce:animate-none">
                 <div className="flex w-full min-w-0 items-center gap-2">
                     <button
                         type="button"
@@ -354,7 +365,7 @@ function ResultRow({
                     )}
                 </div>
                 {expanded && (
-                    <div className="mt-2 min-w-0 space-y-1 break-all border-t border-border/40 pt-2 pl-7 text-[11px] leading-5">
+                    <div className="mt-2 min-w-0 space-y-1 break-all pt-2 pl-7 text-[11px] leading-5">
                         {scoreText && <p className="text-card-foreground">与主对照的数字分布相似度 {scoreText}</p>}
                         {ledger && <p className="text-muted-foreground">采样账目：{ledger}</p>}
                         {view && <p className="text-muted-foreground">{hlwyComparabilityLabel(view.comparability)}</p>}
@@ -384,7 +395,7 @@ function ResultRow({
     const Icon = style.icon;
 
     return (
-            <div className="rounded-xl bg-background/50 px-2 py-2">
+            <div className="animate-[reveal-in_240ms_var(--motion-enter-ease)_backwards] rounded-xl px-2 py-2 motion-reduce:animate-none">
                 <div className="flex w-full min-w-0 items-center gap-2">
                 <button
                     type="button"
@@ -420,10 +431,10 @@ function ResultRow({
             </div>
 
             {expanded && plain && (
-                <div className="mt-2 min-w-0 space-y-1.5 break-words border-t border-border/40 pt-2 pl-7 text-[11px] leading-5">
+                <div className="mt-2 min-w-0 space-y-1.5 break-words pt-2 pl-7 text-[11px] leading-5">
                     <p className="text-card-foreground">{plain.meaning}</p>
                     {/* caveat 必须原样展示：它说明这个结论不能证明什么，家族差异就在这里。 */}
-                    <p className="rounded-lg bg-muted/50 px-2 py-1 text-muted-foreground">
+                    <p className="text-muted-foreground">
                         <span className="font-medium">{t('queue.caveatLabel')}</span>
                         {plain.caveat}
                     </p>

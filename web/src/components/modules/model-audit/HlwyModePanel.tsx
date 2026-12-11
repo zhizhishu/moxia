@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
+import type { CSSProperties } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Switch } from '@/components/ui/switch';
 import { SearchableSelect, type SearchableSelectOption } from '@/components/ui/searchable-select';
@@ -131,8 +132,8 @@ export function HlwyModePanel({
 
     return (
         // 手机：本面板内的按钮（100/200 次采样、重新读取目录）统一 44px 命中区，
-        // 外观不变；卡片间距与本页其它卡一致（p-4），桌面仍是紧凑的 p-3。
-        <div className="w-full min-w-0 max-w-full rounded-xl border border-border bg-muted/20 p-4 [overflow-wrap:anywhere] max-sm:[&_button]:min-h-11 sm:p-3">
+        // 外观不变；面板不铺底：它的父级已经是 region，再套一层就是盒子套盒子。
+        <div className="w-full min-w-0 max-w-full [overflow-wrap:anywhere] max-sm:[&_button]:min-h-11">
             <div className="flex flex-wrap items-center gap-2">
                 <span className="text-sm font-semibold">数字习惯对照</span>
                 <label className="ml-auto flex items-center gap-1.5 text-[11px] text-muted-foreground">
@@ -154,7 +155,7 @@ export function HlwyModePanel({
 
 
             {!flagEnabled && (
-                <p className="mt-2 rounded-lg bg-amber-50 px-2 py-1.5 text-[11px] leading-5 text-amber-800">
+                <p className="mt-2 rounded-xl bg-amber-500/10 px-3 py-2 text-[11px] leading-5 text-amber-800 dark:text-amber-300">
                     提交开关关着：只是不能开新的对照。历史记录、导入旧基准、换基准重算照常可用。
                 </p>
             )}
@@ -199,7 +200,7 @@ export function HlwyModePanel({
                 </div>
 
                 {/* 元数据一直摆在选择器下面，不藏在 hover 里：360px 也能一眼看到来源和日期。 */}
-                <div className="flex w-full min-w-0 max-w-full flex-wrap gap-x-3 gap-y-1 rounded-lg bg-background/60 px-2 py-1.5 text-[11px] leading-5 text-muted-foreground [&>span]:min-w-0 [&>span]:max-w-full [&>span]:break-all">
+                <div className="flex w-full min-w-0 max-w-full flex-wrap gap-x-3 gap-y-1 text-[11px] leading-5 text-muted-foreground [&>span]:min-w-0 [&>span]:max-w-full [&>span]:break-all">
                     <span>来源：{selected ? hlwySourceLabel(selected.source_kind) : '还没选'}</span>
                     <span>采集日期：{selected?.collected_at ? selected.collected_at.slice(0, 10) : '日期未知'}</span>
                     <span>有效样本：{selected?.valid_count != null ? `${selected.valid_count} 个` : '未知'}</span>
@@ -210,7 +211,7 @@ export function HlwyModePanel({
                 {(selectedUnavailable || unavailableCount > 0) && (
                     <div className="space-y-1">
                         {selectedUnavailable && selected && (
-                            <p className="break-all rounded-lg bg-amber-50 px-2 py-1.5 text-[11px] leading-5 text-amber-800">
+                            <p className="break-all rounded-xl bg-amber-500/10 px-3 py-2 text-[11px] leading-5 text-amber-800 dark:text-amber-300">
                                 选中的「{selected.label}」现在不能用：{hlwyEntryUnavailableText(selected)}。换一份基准再提交。
                             </p>
                         )}
@@ -224,7 +225,14 @@ export function HlwyModePanel({
 
                 <div>
                     <span className="mb-1 block text-xs font-medium">问多少次</span>
-                    <div className="flex flex-wrap gap-2" role="group" aria-label="问多少次">
+                    <div
+                        role="group"
+                        aria-label="问多少次"
+                        data-slot="seg-glide"
+                        style={{ '--seg-n': SAMPLE_OPTIONS.length, '--seg-i': Math.max(0, SAMPLE_OPTIONS.indexOf(samples)), '--seg-pad': '2px', '--seg-radius': '8px' } as CSSProperties}
+                        className="relative inline-grid grid-flow-col auto-cols-fr rounded-xl bg-muted p-0.5"
+                    >
+                        <span aria-hidden="true" data-seg-pill="" />
                         {SAMPLE_OPTIONS.map((option) => (
                             <button
                                 key={option}
@@ -233,10 +241,8 @@ export function HlwyModePanel({
                                 data-compact="true"
                                 onClick={() => onSamplesChange(option)}
                                 className={cn(
-                                    'rounded-lg border px-2 py-1 text-xs transition-colors max-sm:min-h-11 max-sm:min-w-11',
-                                    samples === option
-                                        ? 'border-primary bg-primary/10 font-medium text-primary'
-                                        : 'border-border bg-background text-muted-foreground hover:bg-muted/50'
+                                    'relative rounded-lg px-3 py-1 text-xs transition-colors max-sm:min-h-11 max-sm:min-w-11',
+                                    samples === option ? 'text-foreground' : 'text-muted-foreground hover:text-foreground'
                                 )}
                             >
                                 {option} 次
@@ -246,7 +252,7 @@ export function HlwyModePanel({
                 </div>
 
                 {(planError || !plan) && (
-                    <p className={cn('break-all rounded-lg bg-background/60 px-2 py-1.5 text-[11px] leading-5', planError ? 'text-red-600' : 'text-muted-foreground')}>
+                    <p className={cn('break-all text-[11px] leading-5', planError ? 'text-red-600' : 'text-muted-foreground')}>
                         {planError
                             ? `暂时无法读取采样安排：${planError}`
                             : planLoading ? '正在读取采样安排…' : '选好参考后，会显示调用次数和预计时限'}
@@ -254,7 +260,7 @@ export function HlwyModePanel({
                 )}
             </div>
 
-            <details className="mt-3 rounded-lg bg-background/60 px-2 py-1.5">
+            <details className="mt-3">
                 <summary className="cursor-pointer text-[11px] font-medium text-muted-foreground">采样设置</summary>
                 <div className="mt-2 space-y-1 text-[11px] leading-5 text-muted-foreground break-all">
                     <p>采样方法：hlwy 1–355 数字对照</p>
@@ -266,7 +272,7 @@ export function HlwyModePanel({
                 </div>
             </details>
 
-            <details className="mt-3 rounded-lg bg-background/60 px-2 py-1.5">
+            <details className="mt-3">
                 <summary className="cursor-pointer text-[11px] font-medium text-muted-foreground">
                     导入参考文件（旧 hlwy JSON，最多 1 MiB）
                 </summary>

@@ -5,6 +5,8 @@ import { ArrowRight, Check, ChevronDown, CircleAlert, Info, Loader2, RotateCcw, 
 import { useTranslations } from 'next-intl';
 import { getModelIcon } from '@/lib/model-icons';
 import { cn } from '@/lib/utils';
+import { MicroBars } from '../../ui/micro-bars';
+import { NumberTicker } from '../../ui/number-ticker';
 import { describeDecision, formatProbability, type FingerprintCandidate, type FingerprintSummary } from './fingerprint';
 
 /**
@@ -65,9 +67,9 @@ function CandidateRow({ candidate, rank, isDeclared, isTop }: { candidate: Finge
     return (
         <li
             className={cn(
-                'grid grid-cols-[22px_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 border-t border-border/60 py-2 text-xs first:border-t-0',
+                'grid grid-cols-[22px_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 rounded-xl px-2 py-2 text-xs',
                 'sm:grid-cols-[22px_minmax(0,1.6fr)_52px_minmax(64px,1fr)_44px]',
-                isDeclared && '-mx-2 rounded-lg border-t-0 bg-primary/8 px-2',
+                isDeclared && 'bg-raised shadow-raised',
             )}
         >
             <span className="text-muted-foreground tabular-nums">{rank}</span>
@@ -164,7 +166,7 @@ export function FingerprintCard({
     const { Avatar, color } = getModelIcon(top?.model ?? '');
 
     return (
-        <div data-fp-card className="overflow-hidden rounded-2xl border border-border bg-card">
+        <div data-fp-card data-slot="region" className="overflow-hidden rounded-2xl bg-surface-region">
             {/* 1. 结论 */}
             <div className="px-4 pt-3 pb-4">
                 <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
@@ -201,7 +203,7 @@ export function FingerprintCard({
                             </div>
                             {probability !== undefined ? (
                                 <div className="shrink-0 text-right">
-                                    <p className="text-2xl font-semibold tabular-nums leading-none sm:text-3xl">{formatProbability(probability)}</p>
+                                    <div className="text-2xl font-semibold tabular-nums leading-none sm:text-3xl"><NumberTicker value={formatProbability(probability)} /></div>
                                     <p className="mt-1 text-[11px] text-muted-foreground">库内置信度</p>
                                     {lead !== undefined && lead > 0 && (
                                         <p className="hidden text-[11px] text-muted-foreground sm:block">比第二名高 {lead} 个百分点</p>
@@ -253,8 +255,12 @@ export function FingerprintCard({
 
             {/* 2. 三条样本 + 像不像模型手写 */}
             {summary.samples.length > 0 && (
-                <div className="border-t border-border bg-muted/25 px-4 py-3">
-                    <div className="grid grid-cols-4 gap-2 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-4 [&>*]:min-w-0 [&>*]:md:col-span-4 [&>*]:lg:col-span-4">
+                <div className="mt-3 px-4">
+                    <div className="flex items-end justify-between gap-3">
+                        <p className="text-[11px] text-muted-foreground">每条回答取到的数字量</p>
+                        <MicroBars values={summary.samples.map((sample) => sample.parsed)} className="shrink-0" />
+                    </div>
+                    <div className="mt-2 grid grid-cols-4 gap-2 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-4 [&>*]:min-w-0 [&>*]:md:col-span-4 [&>*]:lg:col-span-4">
                         {summary.samples.map((sample) => {
                             const ratio = sample.expected ? Math.min(100, (sample.parsed / sample.expected) * 100) : sample.accepted ? 100 : 30;
                             return (
@@ -262,7 +268,7 @@ export function FingerprintCard({
                                     key={sample.index}
                                     className={cn(
                                         'min-w-0 rounded-xl px-2 py-2',
-                                        !sample.accepted ? 'bg-amber-500/10' : sample.anomalous ? 'bg-amber-500/5' : 'bg-background',
+                                        !sample.accepted ? 'bg-amber-500/10' : sample.anomalous ? 'bg-amber-500/5' : 'bg-raised shadow-raised',
                                     )}
                                 >
                                     <div className="flex items-center justify-between gap-1">
@@ -328,7 +334,7 @@ export function FingerprintCard({
 
             {/* 3. 需要再测一轮的提示（思考吃光额度 / 低置信度 / 取值异常 / 证据不足） */}
             {needsRetest && (
-                <div className="flex flex-col gap-2 border-t border-amber-500/25 bg-amber-500/8 px-4 py-2 text-xs text-amber-900 sm:flex-row sm:items-center dark:text-amber-200">
+                <div className="mx-4 mt-3 flex flex-col gap-2 rounded-xl bg-amber-500/10 px-3 py-2 text-xs text-amber-900 sm:flex-row sm:items-center dark:text-amber-200">
                     <div className="flex min-w-0 flex-1 gap-2">
                         <CircleAlert className="mt-0.5 size-3.5 shrink-0" />
                         <div className="min-w-0 space-y-0.5">
@@ -361,7 +367,7 @@ export function FingerprintCard({
 
             {/* 4. 候选排名 */}
             {ranked && summary.candidates.length > 0 && (
-                <div className="border-t border-border px-4 pt-2 pb-1">
+                <div className="mt-3 px-4 pb-1">
                     <div className="flex items-center justify-between py-1 text-[11px] text-muted-foreground">
                         <span>候选排名</span>
                         {probability !== undefined && <span>只在参考库里比，合计 100%</span>}
@@ -397,13 +403,13 @@ export function FingerprintCard({
 
             {/* 5. 本来就难分开的型号 */}
             {ranked && summary.neighbors.length > 0 && (
-                <div className="border-t border-border px-4 py-3">
+                <div className="mt-3 px-4">
                     <p className="text-[11px] text-muted-foreground">
                         <span className="text-foreground">{summary.predictionName}</span> 和这几个型号本来就难分开：
                     </p>
                     <div className="mt-1.5 flex flex-wrap gap-1.5">
                         {summary.neighbors.map((name) => (
-                            <span key={name} className="rounded-lg border border-border bg-muted/30 px-2 py-1 text-[11px]">
+                            <span key={name} className="rounded-lg bg-raised px-2 py-1 text-[11px] shadow-raised">
                                 {name}
                             </span>
                         ))}
@@ -412,7 +418,7 @@ export function FingerprintCard({
             )}
 
             {/* 6. 怎么理解 + 这轮怎么测的 */}
-            <details className="group border-t border-border px-4 py-2 text-[11px] leading-5 text-muted-foreground">
+            <details className="group mt-3 border-0 px-4 py-2 text-[11px] leading-5 text-muted-foreground">
                 <summary className="flex cursor-pointer list-none items-center gap-1.5">
                     <Info className="size-3.5 shrink-0" />
                     <span className="min-w-0 flex-1">怎么理解：这是参考库内的相对排名，只能证伪、不能认证</span>
@@ -430,7 +436,7 @@ export function FingerprintCard({
             {/* budget 已被 needsRetest 收口（耗尽场景走上面那块）；这里再挡一次，
                 免得将来把 budget 从 needsRetest 挪走后，又把"换一批题"的错误建议放回来。 */}
             {!needsRetest && !budget && onRetest && (
-                <div className="flex items-center justify-between gap-2 border-t border-border px-4 py-2 text-[11px] text-muted-foreground">
+                <div className="mx-4 mt-3 flex items-center justify-between gap-2 rounded-xl bg-raised px-3 py-2 text-[11px] text-muted-foreground shadow-raised">
                     <span>想确认结论稳不稳，可以换一批题再测。</span>
                     <RetestButton onRetest={onRetest} retesting={retesting} />
                 </div>

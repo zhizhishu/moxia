@@ -128,7 +128,7 @@ export function MergePreview({
 
     return (
         <div className="grid content-start gap-3">
-            <section aria-label="预览条件" className="rounded-3xl border border-border bg-card p-4 sm:p-5">
+            <section aria-label="预览条件" className="rounded-3xl border border-border bg-card p-4 sm:p-6">
                 <div className="flex flex-wrap items-end gap-3">
                     <div className="grid min-w-0 gap-1 text-xs text-muted-foreground">
                         <span>方案</span>
@@ -172,7 +172,7 @@ export function MergePreview({
                     </div>
                     <div className="grid gap-1 text-xs text-muted-foreground">
                         谁在调
-                        <div role="radiogroup" aria-label="谁在调用" className="inline-flex min-h-11 items-center rounded-xl border border-input bg-muted/40 p-0.5 text-sm">
+                        <div role="radiogroup" aria-label="谁在调用" className="inline-flex min-h-11 items-center rounded-xl bg-muted p-0.5 text-sm">
                             {([
                                 { value: false, label: '普通用户' },
                                 { value: true, label: '管理员' },
@@ -185,7 +185,7 @@ export function MergePreview({
                                     onClick={() => setIsAdmin(option.value)}
                                     className={cn(
                                         'min-h-11 shrink-0 rounded-lg px-3 transition-colors',
-                                        isAdmin === option.value ? 'bg-background font-medium text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground',
+                                        isAdmin === option.value ? 'bg-raised font-medium text-foreground shadow-raised' : 'text-muted-foreground hover:text-foreground',
                                     )}
                                 >
                                     {option.label}
@@ -222,59 +222,58 @@ export function MergePreview({
                 </section>
             ) : (
                 <div className={cn('grid grid-cols-4 items-start gap-3 transition-opacity md:grid-cols-8 lg:grid-cols-12', stale && 'opacity-60')}>
-                    <section aria-label="命中结论" className="col-span-4 min-w-0 rounded-3xl border border-border bg-card p-4 sm:p-5 md:col-span-8 lg:col-span-5">
+                    <section aria-label="命中结论" className="col-span-4 min-w-0 rounded-3xl border border-border bg-card p-4 sm:p-6 md:col-span-8 lg:col-span-5">
                         <div className="flex items-center justify-between gap-2">
                             <h3 className="text-sm font-semibold">这次会加哪几条</h3>
                             {stale ? <span className="text-xs text-muted-foreground">正在重算…</span> : null}
                         </div>
                         <p className="mt-1 text-xs text-muted-foreground">{view.matchedCount} 条会加上。左栏从上到下是加进去的先后（先全局、后更具体的），越具体的规则在最终提示词里越靠外；灰的是这次不命中的。</p>
-                        <ul className="mt-3 grid content-start gap-2">
+                        <ul data-slot="reveal-rows" className="mt-4 grid content-start gap-2">
                             {view.matches.map(({ rule, matched, reason }) => {
                                 const tags = promptRuleScopeTags(rule, planNames, channelNames);
                                 const reasonText = promptRuleReasonText(reason, scope);
                                 return (
                                     <li
                                         key={rule.id}
+                                        data-slot="region"
                                         className={cn(
-                                            'rounded-xl border-l-4 px-3 py-2',
-                                            matched ? 'border-l-primary bg-primary/5' : 'border-l-border bg-muted/30 opacity-70',
+                                            'rounded-2xl bg-surface-region p-4 animate-[reveal-in_240ms_var(--motion-enter-ease)_backwards] motion-reduce:animate-none',
+                                            matched ? undefined : 'opacity-60',
                                         )}
                                     >
                                         <div className="flex min-w-0 flex-wrap items-center gap-x-2">
-                                            <span className="min-w-0 truncate text-sm font-medium">{matched ? '✓' : '—'} {rule.name}</span>
+                                            <span className="min-w-0 truncate text-sm font-medium"><span className={matched ? 'text-primary' : 'text-muted-foreground'}>{matched ? '✓' : '—'}</span> {rule.name}</span>
                                             <span className="shrink-0 text-xs text-muted-foreground">{rule.position === 'after' ? '放在后面' : '放在前面'}</span>
                                         </div>
-                                        <p className="mt-0.5 break-words text-xs leading-5 text-muted-foreground">
+                                        <p className="mt-1 break-words text-xs leading-5 text-muted-foreground">
                                             {matched ? tags.map((tag) => tag.label).join(' · ') : reasonText}
                                         </p>
                                     </li>
                                 );
                             })}
-                            {view.matches.length === 0 ? <li className="rounded-xl border border-dashed border-border px-3 py-6 text-center text-sm text-muted-foreground">还没有规则</li> : null}
+                            {view.matches.length === 0 ? <li className="rounded-2xl border border-dashed border-border px-3 py-6 text-center text-sm text-muted-foreground">还没有规则</li> : null}
                         </ul>
                     </section>
 
-                    <section aria-label="最终系统提示词" className="col-span-4 min-w-0 rounded-3xl border border-border bg-card p-4 sm:p-5 md:col-span-8 lg:col-span-7">
+                    <section aria-label="最终系统提示词" className="col-span-4 min-w-0 rounded-3xl border border-border bg-card p-4 sm:p-6 md:col-span-8 lg:col-span-7">
                         <h3 className="text-sm font-semibold">模型最后看到的系统提示词</h3>
-                        <div className="mt-3 grid content-start gap-2">
+                        <div className="mt-4 grid content-start gap-2">
                             {view.segments.map((seg, index) => {
                                 const isClient = seg.position === 'client';
                                 const emptyClient = promptRuleClientSegmentEmpty(seg);
                                 return (
                                     <div
                                         key={`${seg.rule_id}-${index}`}
-                                        className={cn(
-                                            'rounded-xl border px-3 py-2',
-                                            isClient ? 'border-dashed border-primary/40 bg-primary/5' : 'border-border bg-background',
-                                        )}
+                                        data-slot="code-region"
+                                        className={cn('rounded-2xl p-4', isClient && 'outline-1 -outline-offset-1 outline-primary/40')}
                                     >
                                         <p className={cn('text-xs font-semibold', isClient ? 'text-primary' : 'text-muted-foreground')}>
                                             {isClient ? '客户端（用户自带的系统提示词，原样保留）' : `${seg.name}（${seg.position === 'after' ? '后面' : '前面'}）`}
                                         </p>
                                         {emptyClient ? (
-                                            <p className="mt-1 text-sm text-muted-foreground">{PROMPT_RULE_CLIENT_EMPTY_HINT}</p>
+                                            <p className="mt-2 text-sm text-muted-foreground">{PROMPT_RULE_CLIENT_EMPTY_HINT}</p>
                                         ) : (
-                                            <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-6">{seg.text}</p>
+                                            <p className="mt-2 whitespace-pre-wrap break-words font-mono text-xs leading-5 [overflow-wrap:anywhere]">{seg.text}</p>
                                         )}
                                     </div>
                                 );

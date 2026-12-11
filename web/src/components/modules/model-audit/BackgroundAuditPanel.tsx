@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import type { CSSProperties } from 'react';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { toast } from '@/components/common/Toast';
@@ -86,14 +87,14 @@ export function BackgroundAuditPanel() {
     };
 
     return (
-        // 手机：本卡内的按钮（轮数 1~4 这类紧凑控件）统一 44px 命中区，外观不变；
-        // 规则挂在本地容器上，桌面与其它路由都不受影响。
-        <div data-bg-audit className="overflow-hidden rounded-2xl border border-border bg-card max-sm:[&_button]:min-h-11">
+        // 手机：本区内的按钮（轮数 1~4 这类紧凑控件）统一 44px 命中区，外观不变；
+        // 面板本身不描边不铺底：外层 index 的卡片已经是 card，这里只能是 region。
+        <div data-bg-audit data-slot="region" className="overflow-hidden rounded-2xl bg-surface-region max-sm:[&_button]:min-h-11">
             <div className="px-4 pt-3 pb-4">
                 <p className="text-[11px] font-medium tracking-[0.16em] text-muted-foreground">后台检测</p>
 
                 {/* 少量 token 抽检：真的花钱 */}
-                <div className="mt-3 flex items-start justify-between gap-3 border-t border-border/60 pt-3">
+                <div className="mt-3 flex items-start justify-between gap-3">
                     <div className="min-w-0">
                         <p className="flex min-w-0 flex-wrap items-center gap-1.5 text-sm font-medium text-foreground">
                             少量 token 抽检
@@ -112,14 +113,17 @@ export function BackgroundAuditPanel() {
 
                 {/* 3. 抽检开着才显示的花钱参数与今天用量 */}
                 {auditEnabled && (
-                    <div className="mt-3 space-y-3 rounded-xl bg-muted/40 px-3 py-2">
+                    <div className="mt-3 space-y-3">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                             <span className="text-xs text-muted-foreground">每个渠道每天轮数</span>
                             <div
                                 role="radiogroup"
                                 aria-label="每个渠道每天轮数"
-                                className="inline-flex rounded-lg border border-border bg-background p-0.5"
+                                data-slot="seg-glide"
+                                style={{ '--seg-n': ROUND_OPTIONS.length, '--seg-i': Math.max(0, ROUND_OPTIONS.indexOf(rounds)), '--seg-pad': '2px', '--seg-radius': '6px' } as CSSProperties}
+                                className="relative inline-grid grid-flow-col auto-cols-fr rounded-lg bg-muted p-0.5"
                             >
+                                <span aria-hidden="true" data-seg-pill="" />
                                 {ROUND_OPTIONS.map((option) => (
                                     <button
                                         key={option}
@@ -130,9 +134,9 @@ export function BackgroundAuditPanel() {
                                         data-compact="true"
                                         onClick={() => chooseRounds(option)}
                                         className={cn(
-                                            'rounded-md px-2 py-0.5 text-xs font-medium tabular-nums transition-colors disabled:opacity-60 max-sm:min-h-11 max-sm:min-w-11',
+                                            'relative rounded-md px-2 py-0.5 text-xs font-medium tabular-nums transition-colors disabled:opacity-60 max-sm:min-h-11 max-sm:min-w-11',
                                             rounds === option
-                                                ? 'bg-primary text-primary-foreground'
+                                                ? 'text-foreground'
                                                 : 'text-muted-foreground hover:text-foreground',
                                         )}
                                     >
@@ -161,7 +165,7 @@ export function BackgroundAuditPanel() {
                             今日已用 {used} / {limit}
                         </p>
 
-                        <label className="flex items-start gap-2 border-t border-border/60 pt-2 text-xs">
+                        <label className="flex items-start gap-2 pt-1 text-xs">
                             <input
                                 type="checkbox"
                                 className="mt-0.5"
@@ -179,7 +183,7 @@ export function BackgroundAuditPanel() {
                     </div>
                 )}
 
-                <p className="mt-3 border-t border-border/60 pt-2 text-[11px] leading-5 text-muted-foreground">
+                <p className="mt-3 text-[11px] leading-5 text-muted-foreground">
                     抽检会真的消耗上游额度；关着时后台不会自己发任何检测请求。
                 </p>
             </div>

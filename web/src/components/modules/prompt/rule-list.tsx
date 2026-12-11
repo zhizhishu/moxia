@@ -9,6 +9,7 @@ import { Switch } from '@/components/ui/switch';
 import { useRelTime } from '@/components/modules/user/components/shared';
 import { InfoTip } from '../dashboard/parts';
 import { cn } from '@/lib/utils';
+import { GlideTabs } from './motion-bits';
 import { matchesRuleSearch, promptRuleCanMove, promptRuleOrdered, promptRuleScopeTags } from './rule-model';
 
 // 提示词规则表（稿 03）：整页只有这一张白卡——
@@ -40,27 +41,7 @@ function SegTabs({ value, onChange, counts }: {
         { value: 'on', label: '已启用', count: counts.on },
         { value: 'off', label: '已关闭', count: counts.off },
     ];
-    return (
-        <div role="tablist" aria-label="按状态筛选规则" className="inline-flex items-center rounded-lg bg-muted p-1 text-muted-foreground max-sm:w-full">
-            {options.map((option) => (
-                <button
-                    key={option.value}
-                    type="button"
-                    role="tab"
-                    aria-selected={value === option.value}
-                    data-compact="true"
-                    onClick={() => onChange(option.value)}
-                    className={cn(
-                        'inline-flex h-8 min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2 text-sm font-medium transition-colors max-sm:flex-1',
-                        value === option.value ? 'bg-background text-foreground shadow-sm' : 'hover:text-foreground',
-                    )}
-                >
-                    {option.label}
-                    <span className="text-xs tabular-nums text-muted-foreground">{option.count}</span>
-                </button>
-            ))}
-        </div>
-    );
+    return <GlideTabs ariaLabel="按状态筛选规则" value={value} options={options} onChange={onChange} className="max-sm:w-full" />;
 }
 
 function RuleRow({ rule, selected, hasDraft, canMoveUp, canMoveDown, moveDisabled, onOpen, onToggle, onMove, togglePending, planNames, channelNames, nowSec }: {
@@ -97,7 +78,7 @@ function RuleRow({ rule, selected, hasDraft, canMoveUp, canMoveDown, moveDisable
                 }
             }}
             className={cn(
-                'cursor-pointer border-b border-border/50 align-top transition-colors last:border-b-0 hover:bg-muted/40 focus-visible:bg-muted/40 focus-visible:outline-none',
+                'cursor-pointer border-b border-hairline align-top transition-colors last:border-b-0 hover:bg-surface-region focus-visible:bg-surface-region focus-visible:outline-none animate-[reveal-in_240ms_var(--motion-enter-ease)_backwards] motion-reduce:animate-none',
                 selected && 'bg-primary/5 hover:bg-primary/10',
             )}
         >
@@ -203,6 +184,7 @@ function RuleCard({ rule, selected, hasDraft, canMoveUp, canMoveDown, moveDisabl
     return (
         <li
             data-rule-card={rule.id}
+            data-slot="region"
             tabIndex={0}
             aria-label={`编辑规则 ${rule.name}`}
             onClick={onOpen}
@@ -215,8 +197,8 @@ function RuleCard({ rule, selected, hasDraft, canMoveUp, canMoveDown, moveDisabl
                 }
             }}
             className={cn(
-                'min-w-0 cursor-pointer border-b border-border/50 px-4 py-3 outline-none transition-colors last:border-b-0 active:bg-muted/40 focus-visible:bg-muted/40',
-                selected && 'bg-primary/5',
+                'min-w-0 cursor-pointer rounded-2xl bg-surface-region p-4 outline-none transition-colors active:outline-2 active:outline-primary/20 focus-visible:outline-2 focus-visible:outline-primary/40 animate-[reveal-in_240ms_var(--motion-enter-ease)_backwards] motion-reduce:animate-none',
+                selected && 'outline-2 -outline-offset-2 outline-primary/40',
             )}
         >
             <div className="flex min-w-0 items-start gap-2">
@@ -343,7 +325,7 @@ export function RuleList({
 
     return (
         <section aria-label="规则列表" className="min-w-0 max-w-full overflow-hidden rounded-3xl border border-border bg-card">
-            <div className="flex min-w-0 flex-wrap items-center gap-2 border-b border-border/60 px-4 py-3 sm:px-5">
+            <div className="flex min-w-0 flex-wrap items-center gap-2 px-4 py-4 sm:px-5">
                 <SegTabs value={status} onChange={setStatus} counts={counts} />
                 <div className="min-w-0 flex-1" />
                 <label className="relative min-w-0 max-sm:w-full sm:w-56">
@@ -402,7 +384,7 @@ export function RuleList({
                         )}
                     </div>
                 ) : (
-                    <ul aria-label="规则卡片列表" className="min-w-0">
+                    <ul aria-label="规则卡片列表" data-slot="reveal-rows" className="min-w-0 space-y-2 p-4">
                         {visible.map((rule) => (
                             <RuleCard
                                 key={rule.id}
@@ -429,7 +411,7 @@ export function RuleList({
             <div className="hidden w-full max-w-full overflow-x-auto sm:block">
                 <table className="w-full min-w-[52rem] text-sm">
                     <thead>
-                        <tr className="border-b border-border/60 text-left text-xs text-muted-foreground">
+                        <tr className="border-b border-hairline text-left text-xs text-muted-foreground">
                             <th className="py-2 pl-4 pr-2 font-medium sm:pl-5">规则</th>
                             <th className="w-[72px] px-2 py-2 font-medium">放在</th>
                             <th className="px-2 py-2 font-medium">作用范围</th>
@@ -438,7 +420,7 @@ export function RuleList({
                             <th className="w-[132px] py-2 pl-2 pr-4 text-right font-medium sm:pr-5"><span className="sr-only">操作</span></th>
                         </tr>
                     </thead>
-                    <tbody>
+                    <tbody data-slot="reveal-rows">
                         {loading ? (
                             <tr>
                                 <td colSpan={6} className="py-12 text-center text-muted-foreground">
@@ -485,7 +467,7 @@ export function RuleList({
                 </table>
             </div>
 
-            <div className="flex min-w-0 flex-wrap items-center gap-2 border-t border-border/60 px-4 py-2 text-xs text-muted-foreground sm:px-5">
+            <div className="flex min-w-0 flex-wrap items-center gap-2 px-4 pb-4 pt-2 text-xs text-muted-foreground sm:px-5">
                 <span>共 {rules.length} 条 · {counts.on} 条启用</span>
                 <span className="ml-auto flex min-w-0 items-center gap-1">
                     按叠加顺序排列，越靠下越靠外

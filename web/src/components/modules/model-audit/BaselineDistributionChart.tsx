@@ -68,7 +68,7 @@ export function DistributionChart({ view }: { view: HlwyComparisonView }) {
                 )}
                 <span>横轴是数字 1–355 的位置，36 段，每段占比</span>
             </div>
-            <details className="mt-1.5 rounded-lg bg-muted/30 px-2 py-1.5">
+            <details className="mt-2 min-w-0">
                 <summary className="cursor-pointer list-none text-[11px] font-medium text-muted-foreground">
                     看数字表（36 段，共 355 个数）
                 </summary>

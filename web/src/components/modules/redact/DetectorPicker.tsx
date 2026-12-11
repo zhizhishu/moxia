@@ -43,7 +43,8 @@ export function DetectorPicker({ flags, scope, inherited = false, disabled = fal
 
     return (
         <>
-            <div className="flex flex-wrap gap-1.5">
+            {/* 七个检测器是独立多选开关，不是单选分段：保持一排可反复点按的芯片。 */}
+            <div className="flex flex-wrap gap-2">
                 {DETECTORS.map((detector) => {
                     const active = effective.includes(detector.letter);
                     return (
@@ -56,10 +57,10 @@ export function DetectorPicker({ flags, scope, inherited = false, disabled = fal
                             disabled={disabled}
                             onClick={() => toggle(detector.letter)}
                             className={cn(
-                                'h-7 rounded-md border px-2 text-xs font-medium transition-colors disabled:opacity-50',
+                                'inline-flex h-8 min-w-8 items-center justify-center rounded-lg border px-2 text-xs font-medium transition-colors disabled:opacity-50',
                                 active
-                                    ? 'border-primary bg-primary text-primary-foreground'
-                                    : 'border-border text-muted-foreground hover:bg-muted/70',
+                                    ? 'border-primary/50 bg-primary/15 text-primary'
+                                    : 'border-raised-border bg-raised text-muted-foreground shadow-raised hover:bg-muted hover:text-foreground',
                                 inherited && active && 'border-dashed'
                             )}
                         >
@@ -69,7 +70,7 @@ export function DetectorPicker({ flags, scope, inherited = false, disabled = fal
                 })}
             </div>
             {blocked && (
-                <p role="alert" className="mt-2 text-xs leading-relaxed text-amber-600 dark:text-amber-400">
+                <p role="alert" className="mt-2 text-xs leading-5 text-amber-600 dark:text-amber-400">
                     {KEEP_ONE_HINT[scope]}
                 </p>
             )}

@@ -8,6 +8,7 @@ import { toast } from '@/components/common/Toast';
 import { cn } from '@/lib/utils';
 import { useAuditJobs, useCancelAuditJob, useClearFinishedAuditJobs, useDeleteAuditJob, useDeleteAuditJobs, type AuditResult } from '@/api/endpoints/model-audit';
 import { getApiErrorMessage } from '../../../api/error-message';
+import { NumberTicker } from '../../ui/number-ticker';
 import { JobRow } from './QueueRows';
 import { jobIsActive, jobHasProblem, errorText } from './queue-model';
 export { queueJobBucket } from './queue-model';
@@ -161,7 +162,7 @@ export function ModelAuditQueue({
                         onClick={() => setConfirm('batch')}
                     >
                         <Trash2 className="size-3" />
-                        删除选中的 {checkedVisible.length} 条
+                        删除选中的 <NumberTicker value={checkedVisible.length} /> 条
                     </Button>
                     <Button
                         variant="ghost"
@@ -191,11 +192,11 @@ export function ModelAuditQueue({
                 )}
 
                 {filtered.length === 0 ? (
-                    <div className="mt-3 rounded-2xl border border-dashed border-border/70 bg-muted/20 p-6 text-center text-sm text-muted-foreground">
+                    <div data-slot="region" className="mt-3 rounded-2xl bg-surface-region p-6 text-center text-sm text-muted-foreground">
                         {t('queue.empty')}
                     </div>
                 ) : (
-                    <div className="mt-3 space-y-2">
+                    <div data-slot="reveal-rows" className="mt-3 space-y-2">
                         {filtered.map((job) => (
                             <JobRow
                                 key={job.id}

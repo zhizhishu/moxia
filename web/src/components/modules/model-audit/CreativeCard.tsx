@@ -106,7 +106,11 @@ export function CreativeCard({
                                 className={cn('flex items-center gap-0.5 rounded-lg px-1.5 py-1 font-medium hover:bg-muted', item.pinned ? 'text-primary' : 'text-primary/80')}
                             >
                                 <Star className={cn('size-3.5', item.pinned && 'fill-current')} />
-                                {item.pinned ? '已收藏' : '收藏'}
+                                <span data-slot="state-stack">
+                                    <span key={item.pinned ? 'pinned' : 'pin'} data-state-label="">{item.pinned ? '已收藏' : '收藏'}</span>
+                                    <span aria-hidden="true" data-ghost="收藏" />
+                                    <span aria-hidden="true" data-ghost="已收藏" />
+                                </span>
                             </button>
                         )}
                         {item.status !== 'running' && (

@@ -1,5 +1,6 @@
 'use client';
 
+import type { CSSProperties } from 'react';
 import { Loader2, Play } from 'lucide-react';
 import { type AuditProbeId } from '@/api/endpoints/model-audit';
 import { SearchableSelect } from '@/components/ui/searchable-select';
@@ -43,30 +44,18 @@ export function renderAuditParams(state: AuditPageContext) {
             <span className="rounded-full bg-sky-500/10 px-1.5 py-px text-[10px] font-medium text-sky-700 dark:text-sky-300">{tag}</span>
         </p>
     );
-    const presetCard = (id: AuditPreset, title: string, meta: string, desc: string, badge?: string) => (
-        <button
-            type="button"
-            onClick={() => choosePreset(id)}
-            aria-pressed={preset === id}
-            className={cn(
-                // 固定一像素边框 + ring 表达选中：不再借负外边距补回 2px 边框，
-                // 那会让选中卡比邻居宽 2px、在窄屏上顶出卡片。
-                'w-full min-w-0 max-w-full rounded-2xl border px-3 py-3 text-left transition-colors',
-                preset === id ? 'border-primary bg-primary/5 ring-1 ring-primary' : 'border-border',
-            )}
-        >
-                <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                <span className={cn('flex size-4 shrink-0 items-center justify-center rounded-full', preset === id ? 'bg-primary' : 'border-2 border-border')}>
-                    {preset === id && <span className="size-1.5 rounded-full bg-white" />}
-                </span>
-                <span className="min-w-0 text-sm font-semibold">{title}</span>
-                {badge && <span className="shrink-0 rounded-full bg-primary/15 px-1.5 py-px text-[10px] font-medium text-primary">{badge}</span>}
-                <span className="ml-auto min-w-0 text-right text-xs text-muted-foreground [overflow-wrap:anywhere]">{meta}</span>
-            </div>
-            <p className="mt-1.5 pl-6 text-xs leading-5 text-muted-foreground">{desc}</p>
-        </button>
-    );
     const modelsSuffix = targetModels.length > 1 ? `（${targetModels.length} 个模型合计）` : '';
+    // 三档是单选：一排等宽分段 + 下面一行当前档位的范围/次数，不再叠三张带边框的卡。
+    const presetOptions: { id: AuditPreset; title: string; meta: string; desc: string; badge?: string }[] = [
+        { id: 'quick', title: '快速', meta: `${quickCount} 项 · 约 ${quickReq} 次${modelsSuffix}`, desc: '通不通、上游报的用量和实际对不对得上。' },
+        { id: 'full', title: '全面', meta: `${fullCount} 项 · 约 ${fullReq} 次${modelsSuffix}`, desc: '上面两项再加取数指纹（按取值习惯比对参考库）。不含数字习惯。', badge: '推荐' },
+        { id: 'custom', title: '自定义', meta: `约 ${customReq} 次${modelsSuffix}`, desc: '自己在这三项里勾；数字习惯是独立模式，单独入队。' },
+    ];
+    const activePreset = presetOptions.find((option) => option.id === preset) ?? presetOptions[0];
+    const presetIndex = presetOptions.findIndex((option) => option.id === preset);
+    const submitBusy = submitting || enqueueAudit.isPending;
+    const submitIdleLabel = `开始检测 · ${targetModels.length} 个模型 · 约 ${totalReq} 次`;
+    const submitLabel = submitBusy ? '提交中…' : submitIdleLabel;
 
     const renderParams = () => (
         <aside className="flex min-h-0 w-full min-w-0 max-w-full flex-col gap-3 overflow-x-clip rounded-3xl border border-border bg-card p-4 sm:p-5 md:gap-4">
@@ -122,7 +111,7 @@ export function renderAuditParams(state: AuditPageContext) {
                         />
                     </div>
                 </div>
-                <div data-compact="true" className="mt-2 grid grid-cols-3 gap-0.5 rounded-xl border border-border bg-muted/40 p-0.5 text-xs">
+                <div data-compact="true" className="mt-2 grid grid-cols-3 gap-0.5 rounded-xl bg-muted p-0.5 text-xs">
                     {([
                         ['all', `全部 ${channels.length}`],
                         ['enabled', `已启用 ${enabledChannels.length}`],
@@ -136,7 +125,7 @@ export function renderAuditParams(state: AuditPageContext) {
                             className={cn(
                                 // 三段等宽、44 高、不折行：手机上一行放得下，不需要横向滚。
                                 'flex min-h-11 min-w-0 items-center justify-center rounded-lg px-2 whitespace-nowrap transition-colors md:min-h-8',
-                                channelFilter === key ? 'bg-background font-medium text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground',
+                                channelFilter === key ? 'bg-raised font-medium text-foreground shadow-raised' : 'text-muted-foreground hover:text-foreground',
                             )}
                         >
                             {label}
@@ -147,26 +136,43 @@ export function renderAuditParams(state: AuditPageContext) {
 
             <section>
                 <p className="mb-2 text-xs font-medium text-muted-foreground">查多细</p>
-                <div className="grid gap-2">
-                    {presetCard('quick', '快速', `${quickCount} 项 · 约 ${quickReq} 次${modelsSuffix}`, '通不通、上游报的用量和实际对不对得上。')}
-                    {presetCard(
-                        'full',
-                        '全面',
-                        `${fullCount} 项 · 约 ${fullReq} 次${modelsSuffix}`,
-                        '上面两项再加取数指纹（按取值习惯比对参考库）。不含数字习惯。',
-                        '推荐',
-                    )}
-                    {presetCard('custom', '自定义', `约 ${customReq} 次${modelsSuffix}`, '自己在这三项里勾；数字习惯是独立模式，单独入队。')}
+                <div
+                    role="group"
+                    aria-label="查多细"
+                    data-slot="seg-glide"
+                    style={{ '--seg-n': presetOptions.length, '--seg-i': presetIndex, '--seg-pad': '2px', '--seg-radius': '10px' } as CSSProperties}
+                    className="grid w-full grid-cols-3 rounded-xl bg-muted p-0.5"
+                >
+                    {presetIndex >= 0 ? <span aria-hidden="true" data-seg-pill="" /> : null}
+                    {presetOptions.map((option) => (
+                        <button
+                            key={option.id}
+                            type="button"
+                            aria-pressed={preset === option.id}
+                            onClick={() => choosePreset(option.id)}
+                            className={cn(
+                                'relative min-w-0 truncate whitespace-nowrap rounded-[10px] px-2 py-1.5 text-sm font-medium transition-colors max-md:min-h-11',
+                                preset === option.id ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
+                            )}
+                        >
+                            {option.title}
+                            {option.badge && <span className="ml-1 rounded-full bg-primary/15 px-1 py-px text-[10px] font-medium text-primary">{option.badge}</span>}
+                        </button>
+                    ))}
                 </div>
+                <p className="mt-2 min-w-0 text-xs leading-5 text-muted-foreground [overflow-wrap:anywhere]">
+                    <span className="font-medium text-foreground">{activePreset.meta}</span>
+                    {' · '}
+                    {activePreset.desc}
+                </p>
 
                 {preset === 'custom' && (
-                    <div className="mt-3 min-w-0 space-y-2 overflow-x-clip rounded-2xl border border-border bg-muted/20 px-2 py-2 [overflow-wrap:anywhere]">
+                    <div data-slot="region" className="mt-3 min-w-0 space-y-3 overflow-x-clip rounded-2xl bg-surface-region p-4 [overflow-wrap:anywhere]">
                         {groupTitle('①', '指纹', '主动')}
                         <div className="grid gap-0.5">
                             {renderCheckRow('fingerprint', '取数指纹', ['fingerprint'])}
                             {selected.includes('fingerprint') && <FingerprintPromptToggle />}
                         </div>
-                        <div className="border-t border-border/60" />
                         {groupTitle('②', '数字习惯（独立模式）', '独立')}
                         <div className="grid gap-0.5">
                             <div className="flex min-h-11 min-w-0 items-center gap-2 rounded-xl px-1 py-1.5 text-sm md:min-h-8">
@@ -178,7 +184,15 @@ export function renderAuditParams(state: AuditPageContext) {
                                     aria-label="数字习惯"
                                 />
                                 <label htmlFor="model-audit-hlwy-check" className="flex min-h-11 min-w-0 flex-1 items-center">数字习惯</label>
-                                <span data-compact="true" className="inline-flex shrink-0 rounded-lg border border-border bg-background p-0.5" role="group" aria-label="数字习惯采样次数">
+                                <span
+                                    data-compact="true"
+                                    role="group"
+                                    aria-label="数字习惯采样次数"
+                                    data-slot="seg-glide"
+                                    style={{ '--seg-n': 2, '--seg-i': hlwySamples === 100 ? 0 : 1, '--seg-pad': '2px', '--seg-radius': '6px' } as CSSProperties}
+                                    className="relative inline-grid shrink-0 grid-flow-col auto-cols-fr rounded-lg bg-muted p-0.5"
+                                >
+                                    <span aria-hidden="true" data-seg-pill="" />
                                     {([100, 200] as const).map((n) => (
                                         <button
                                             key={n}
@@ -186,7 +200,7 @@ export function renderAuditParams(state: AuditPageContext) {
                                             aria-pressed={hlwySamples === n}
                                             data-compact="true"
                                             onClick={(event) => { event.preventDefault(); setHlwySamples(n); }}
-                                            className={cn('min-h-11 min-w-11 rounded-md px-1.5 text-[11px] tabular-nums md:min-h-6', hlwySamples === n ? 'bg-primary text-primary-foreground' : 'text-muted-foreground')}
+                                            className={cn('relative min-h-11 min-w-11 rounded-md px-1.5 text-[11px] tabular-nums transition-colors md:min-h-6', hlwySamples === n ? 'text-foreground' : 'text-muted-foreground hover:text-foreground')}
                                         >
                                             {n} 次
                                         </button>
@@ -194,7 +208,7 @@ export function renderAuditParams(state: AuditPageContext) {
                                 </span>
                             </div>
                             {hlwyChecked && (
-                                <div className="ml-6 min-w-0 space-y-2 overflow-x-clip break-words rounded-xl bg-muted/50 px-3 py-2 text-xs leading-5">
+                                <div className="ml-6 min-w-0 space-y-2 overflow-x-clip break-words text-xs leading-5">
                                     <p>
                                         对比基准：
                                         {hlwyBaselineId ? (
@@ -232,7 +246,6 @@ export function renderAuditParams(state: AuditPageContext) {
                                 </div>
                             )}
                         </div>
-                        <div className="border-t border-border/60" />
                         {groupTitle('③', 'Token', '主动')}
                         <div className="grid gap-0.5">
                             {renderCheckRow('token_delta', '一短一长两条对比', ['token_delta'])}
@@ -258,11 +271,11 @@ export function renderAuditParams(state: AuditPageContext) {
                     onClick={() => void submitAll()}
                     title={startReason || undefined}
                 >
-                    {submitting || enqueueAudit.isPending ? <Loader2 className="size-4 animate-spin" /> : <Play className="size-4 fill-current" />}
-                                                    <span className="min-w-0 truncate">
-                        {submitting || enqueueAudit.isPending
-                            ? '提交中…'
-                            : `开始检测 · ${targetModels.length} 个模型 · 约 ${totalReq} 次`}
+                    {submitBusy ? <Loader2 className="size-4 animate-spin" /> : <Play className="size-4 fill-current" />}
+                    <span data-slot="state-stack">
+                        <span key={submitLabel} data-state-label="">{submitLabel}</span>
+                        <span aria-hidden="true" data-ghost="提交中…" />
+                        <span aria-hidden="true" data-ghost={submitIdleLabel} />
                     </span>
                 </Button>
                 {startReason && !submitting && (

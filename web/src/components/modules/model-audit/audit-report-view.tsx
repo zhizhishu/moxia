@@ -113,16 +113,16 @@ export function renderAuditReport(state: AuditPageContext) {
                                 />
                             ) : (
                             <>
-                            <div className="grid grid-cols-3 gap-2">
-                                <div className="min-w-0 rounded-2xl bg-muted/40 px-3 py-3">
+                            <div data-slot="region" className="grid grid-cols-3 gap-2 rounded-2xl bg-surface-region p-4">
+                                <div className="min-w-0">
                                     <p className="text-[11px] text-muted-foreground">已完成检查</p>
                                     <p className="mt-1 break-words text-2xl font-semibold tabular-nums">{auditView?.results.length ?? 0}</p>
                                 </div>
-                                <div className="min-w-0 rounded-2xl bg-muted/40 px-3 py-3">
+                                <div className="min-w-0">
                                     <p className="text-[11px] text-muted-foreground">需要复核</p>
                                     <p className={cn('mt-1 break-words text-2xl font-semibold tabular-nums', warnCount > 0 && 'text-amber-700 dark:text-amber-400')}>{warnCount}</p>
                                 </div>
-                                <div className="min-w-0 rounded-2xl bg-muted/40 px-3 py-3">
+                                <div className="min-w-0">
                                     <p className="text-[11px] text-muted-foreground">耗时</p>
                                     <p className="mt-1 break-words text-2xl font-semibold tabular-nums">{formatDuration(report.duration_ms)}</p>
                                 </div>
@@ -156,7 +156,7 @@ export function renderAuditReport(state: AuditPageContext) {
                                 <span>检查结果</span>
                                 <span>点按行查看证据</span>
                             </div>
-                            <div className="divide-y divide-border overflow-hidden rounded-2xl border border-border">
+                            <div data-slot="region" className="overflow-hidden rounded-2xl bg-surface-region p-2">
                                 {rows.map((row) => {
                                     const Icon = row.meta.icon;
                                     return (
@@ -165,7 +165,7 @@ export function renderAuditReport(state: AuditPageContext) {
                                             type="button"
                                             onClick={() => setOpenRow(row)}
                                             className={cn(
-                                                'flex w-full min-w-0 items-center gap-3 px-3 py-3 text-left hover:bg-muted/40',
+                                                'flex w-full min-w-0 items-center gap-3 rounded-xl px-2 py-3 text-left transition-colors hover:bg-raised',
                                                 row.tone === 'warn' && 'bg-amber-500/8',
                                             )}
                                         >
