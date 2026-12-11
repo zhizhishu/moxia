@@ -110,13 +110,24 @@ test('管理UI只改普通提示词配置、草稿不丢且含管理者专用范
     // 受众含「仅管理员 Key」，写的是规则表的 audience（不是旧四层的 prompt_audience）。
     assert.match(editor, /\{ value: 'admin_only', label: '仅管理员 Key' \}/);
     assert.match(model, /audience: rule\.audience/);
-    // 一条规则能同时勾多个方案（多方案 chip 多选，不是单选下拉）。
+    // 一条规则能同时勾多个方案（多方案多选，不是单选下拉）：范围控件搬进了共享选择器，
+    // 页面只传 planOptions（带成员渠道，矩阵才能把候选排前面），映射在 rule-scope.ts。
+    // 这里只能看接线，真正的多选/排除行为由 tests/prompt-rule-plan-channel.test.cjs 逐条断言。
     assert.match(source, /plans=\{planOptions\}/);
-    assert.match(editor, /value\.plan_mode === 'selected' && value\.plan_ids\.includes\(plan\.id\)/);
-    // 渠道作用域三态仍在（所有 / 只在这些 / 除了这些），逐渠道勾选写 channel_ids。
-    assert.match(editor, /\{ value: 'include', label: '只在这些' \}/);
-    assert.match(editor, /\{ value: 'exclude', label: '除了这些' \}/);
-    assert.match(editor, /channel_ids: current\.channel_ids\.includes\(channel\.id\)/);
+    assert.match(editor, /<RuleScopeSection/);
+    assert.match(editor, /plans=\{plans\}/);
+    const scopeSection = read('rule-scope-section.tsx');
+    const ruleScope = read('rule-scope.ts');
+    assert.match(scopeSection, /<PlanChannelScopePicker[\s\S]*?mode="rule"/);
+    assert.match(scopeSection, /includeKinds=\{\['plan', 'channel', 'combo'\]\}/);
+    assert.match(scopeSection, /allows=\{allows\}/);
+    assert.match(ruleScope, /plan_ids: planModeOf\(rule\) === 'selected' \? positiveIDs\(rule\.plan_ids\) : \[\]/);
+    // 渠道作用域三态仍在（所有 / 只在这些 / 除了这些），只是改成在映射里保真：
+    // include 写 channel_ids，exclude 折进选择器的排除列表，老规则原样往返。
+    assert.match(ruleScope, /channel_ids: channelModeOf\(rule\) === 'include' \? positiveIDs\(rule\.channel_ids\) : \[\]/);
+    assert.match(ruleScope, /channelModeOf\(rule\) === 'exclude' \? positiveIDs\(rule\.channel_ids\) : \[\]/);
+    assert.doesNotMatch(editor, /CHANNEL_MODE_OPTIONS/, '渠道三态不再在编辑器里自造一份');
+    assert.doesNotMatch(editor, /channel_ids: current\.channel_ids\.includes\(channel\.id\)/, '逐渠道勾选只走共享选择器');
     // 渠道分组/折叠能力仍可用（数据源还在 prompt-ui-state）；规则表的筛选是状态 tabs + 搜索。
     assert.deepEqual(groupChannelsByType([{ id: 2, type: 2 }, { id: 1, type: 2 }]).map((group) => group.type), [2]);
     assert.match(list, /matchesRuleSearch\(query, rule\)/, '表里仍按搜索词筛');

@@ -19,8 +19,10 @@ import { matchesRuleSearch, promptRuleCanMove, promptRuleOrdered, promptRuleScop
 const TAG_STYLES: Record<string, string> = {
     plan: 'bg-primary/10 text-primary',
     channel: 'bg-sky-500/10 text-sky-700 dark:text-sky-300',
+    pair: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
     model: 'bg-muted text-muted-foreground',
     audience: 'bg-amber-500/10 text-amber-700 dark:text-amber-300',
+    exclude: 'bg-destructive/10 text-destructive',
 };
 
 /** updated_at 是 RFC3339 字符串；解析不了就当作「—」，不编一个时间出来。 */
