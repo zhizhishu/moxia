@@ -52,6 +52,18 @@ func newRedTeamScopeChannel(t *testing.T, ctx context.Context, modelName, upstre
 // 运行也允许，用例只覆盖存在的方案）。
 func newRedTeamScopePlan(t *testing.T, ctx context.Context, slug, displayName string) model.AccessPlan {
 	t.Helper()
+	if plans, err := op.AccessPlanList(ctx); err == nil {
+		for _, existing := range plans {
+			if existing.Slug == slug {
+				existing.DisplayName = displayName
+				existing.Enabled = true
+				if uerr := op.AccessPlanUpdate(&existing, ctx); uerr != nil {
+					t.Fatalf("update seeded plan %s: %v", slug, uerr)
+				}
+				return existing
+			}
+		}
+	}
 	plan := model.AccessPlan{Slug: slug, DisplayName: displayName, Enabled: true}
 	if err := op.AccessPlanCreate(&plan, ctx); err != nil {
 		t.Fatalf("create plan %s: %v", slug, err)
