@@ -52,7 +52,11 @@ test('v1 与 v2 都接上模拟方案、plan_id 与历史徽章/来源药丸', (
 test('一行预览结论：仅渠道、命中数+来源、脱敏与审查都走 next-intl 词条', () => {
     assert.match(policy, /useTranslations\('redteamPolicy'\)/);
     assert.match(policy, /<RedTeamPolicyLine\s+planId=\{planId\}/, '状态行紧跟在下拉下面');
-    assert.match(policy, /t\('channelOnlyLine', \{ channel \}\)/, 'plan 0 只说「仅渠道 × 渠道」');
+    // plan_id 0 是 channel-only 基线：同样要请求只读预览，不许退回「只写仅渠道」的短路分支。
+    assert.match(policy, /useRedTeamPolicyPreview\(\{ plan_id: planId, channel_id: channelId, model \}, true\)/,
+        'plan 0 也要预览：够不够格只由 hook 的 guard 决定');
+    assert.doesNotMatch(policy, /channelOnlyLine/, 'channel-only 不再走单独文案分支');
+    assert.match(policy, /planId <= 0 \? t\('channelOnly'\)/, 'plan 0 的方案位固定写「仅渠道」');
     assert.match(policy, /t\('previewLine', \{/, '主结论只拼一行');
     assert.match(policy, /data\.redact_global_enabled \?/,
         '全局脱敏关掉时不能说这一档「已脱敏」');

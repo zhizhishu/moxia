@@ -27,7 +27,7 @@ function accessPlanLabel(plan: AccessPlan): string {
 
 /**
  * 模拟方案下拉 + 一行预览结论。
- * planId = 0 是「仅测渠道」：不发预览请求，只写一行「仅渠道 × 渠道」。
+ * planId = 0 是「仅测渠道」基线：同样要预览，方案位写「仅渠道」。
  */
 export function RedTeamPlanSimulation({ planId, onPlanChange, channelId, channelName, model }: {
     planId: number;
@@ -72,11 +72,10 @@ function RedTeamPolicyLine({ planId, planName, channelId, channelName, model }: 
     model: string;
 }) {
     const t = useTranslations('redteamPolicy');
-    // hook 必须无条件调用：够不够格发请求由 enabled 决定，不是由分支决定。
-    const preview = useRedTeamPolicyPreview({ plan_id: planId, channel_id: channelId, model }, planId > 0);
+    // plan_id 0 就是 channel-only 基线，同样要预览；够不够格发请求只由 hook 的 guard 决定。
+    const preview = useRedTeamPolicyPreview({ plan_id: planId, channel_id: channelId, model }, true);
     const channel = channelName.trim() || `#${channelId}`;
     if (channelId <= 0 || !model.trim()) return null;
-    if (planId <= 0) return <p className={line}>{t('channelOnlyLine', { channel })}</p>;
     if (preview.isError) return <p className={cn(line, 'text-amber-600')}>{t('previewError')}</p>;
     const data = preview.data;
     if (!data) return <p className={line}>{t('previewLoading')}</p>;
@@ -87,7 +86,8 @@ function RedTeamPolicyLine({ planId, planName, channelId, channelName, model }: 
     const redact = !data.redact_global_enabled ? t('redactGlobalOff') : data.redact_enabled ? t('redactOn') : t('redactSkipped');
     const audit = data.audit_enabled ? t('auditOn') : t('auditSkipped');
     return <p className={line}>{t('previewLine', {
-        plan: data.plan_name.trim() || planName,
+        // 仅测渠道时方案位固定写「仅渠道」：不得用后端回来的 plan_name 冒充某一档。
+        plan: planId <= 0 ? t('channelOnly') : (data.plan_name.trim() || planName),
         channel: data.channel_name.trim() || channel,
         prompts,
         redact,
