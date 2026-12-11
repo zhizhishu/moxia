@@ -10,6 +10,9 @@ import (
 	"gorm.io/gorm"
 )
 
+// statsRollupReadAttempts 是「复制待落库队列」与「折叠写入汇总表」赛跑时的最多重读次数。
+const statsRollupReadAttempts = 3
+
 // In SQLite the absence of legacy rows, the watermark, the aggregate, and pending
 // ID deduplication must all describe the same snapshot. Never check severity in a
 // different connection and then assume a concurrent legacy insert cannot exist.
@@ -22,12 +25,29 @@ func statsReadSnapshot(ctx context.Context, base *gorm.DB, scope statsScope, spe
 	case <-ctx.Done():
 		return statsSnapshot{}, nil, ctx.Err()
 	}
+	for attempt := 1; ; attempt++ {
+		result, pending, stable, err := statsReadSnapshotOnce(ctx, base, scope, spec, rng)
+		if err != nil || stable {
+			return result, pending, err
+		}
+		if attempt >= statsRollupReadAttempts {
+			// 折叠一直在和这次读赛跑：宁可这次少算还没落库的几条，也不把一条请求算两次。
+			return result, nil, nil
+		}
+	}
+}
+
+func statsReadSnapshotOnce(ctx context.Context, base *gorm.DB, scope statsScope, spec statsAggSpec, rng StatsRange) (statsSnapshot, []model.RelayLog, bool, error) {
+	// 快照待落库队列之前先记下折叠序号：事务里再读一次，序号变了就说明这中间有
+	// 折叠提交，复制到的候选可能已经进了汇总表，重读一次免得双计。
+	seq := statsRollupSeq.Load()
 	var candidates []model.RelayLog
 	if scope.kind != "usage" {
 		candidates = statsPendingCandidates(rng, spec.pendingAllow)
 	}
 	var result statsSnapshot
 	var pending []model.RelayLog
+	stable := false
 	opts := &sql.TxOptions{}
 	if base.Dialector.Name() != "sqlite" {
 		opts.Isolation = sql.LevelRepeatableRead
@@ -40,6 +60,11 @@ func statsReadSnapshot(ctx context.Context, base *gorm.DB, scope statsScope, spe
 		if err = tx.Raw("SELECT COALESCE(MAX(id),0) FROM relay_logs").Scan(&key.maxID).Error; err != nil {
 			return err
 		}
+		// 这条 MAX(id) 定下事务快照；此时序号与复制候选前相同且为偶数，才说明两者之间
+		// 没有折叠提交（折叠在事务前后各 +1，奇数 = 正在写）。
+		key.rollupSeq = statsRollupSeq.Load()
+		stable = key.rollupSeq == seq && seq%2 == 0
+		cacheable = cacheable && stable
 		if pending, err = statsDedupePending(tx, candidates); err != nil {
 			return err
 		}
@@ -51,7 +76,7 @@ func statsReadSnapshot(ctx context.Context, base *gorm.DB, scope statsScope, spe
 		}
 		return err
 	}, opts)
-	return result, pending, err
+	return result, pending, stable || len(candidates) == 0, err
 }
 
 func statsQueryPlan(tx *gorm.DB, scope statsScope) (hint, failed string, err error) {
@@ -89,6 +114,18 @@ func statsLoadSnapshot(tx *gorm.DB, scope statsScope, spec statsAggSpec, rng Sta
 	if err := tx.Raw(query, args...).Scan(&out.rows).Error; err != nil {
 		return out, err
 	}
+	ready := statsRollupReady(tx)
+	if ready {
+		// 已删日志的用量在这里：relay_logs 与 stats_usage_rollups 同一事务快照，
+		// 一条请求只可能出现在一边，合并不会双计。
+		if rollupQuery, rollupArgs := statsRollupAggQuery(spec, rng, report); rollupQuery != "" {
+			var rolled []statsAggRow
+			if err := tx.Raw(rollupQuery, rollupArgs...).Scan(&rolled).Error; err != nil {
+				return out, err
+			}
+			out.rows = append(out.rows, rolled...)
+		}
+	}
 	if report {
 		oldest := "SELECT COALESCE(MIN(time),0) FROM relay_logs"
 		var params []any
@@ -103,6 +140,17 @@ func statsLoadSnapshot(tx *gorm.DB, scope statsScope, spec statsAggSpec, rng Sta
 		}
 		if err := tx.Raw(oldest, params...).Scan(&out.oldest).Error; err != nil {
 			return out, err
+		}
+		if ready {
+			rolledOldest := "SELECT COALESCE(MIN(bucket_hour),0) FROM stats_usage_rollups"
+			if scope.role != model.UserRoleAdmin {
+				rolledOldest += " WHERE user_id = ?"
+			}
+			var rolled int64
+			if err := tx.Raw(rolledOldest, params...).Scan(&rolled).Error; err != nil {
+				return out, err
+			}
+			out.oldest = statsEarliest(out.oldest, rolled)
 		}
 	}
 	return out, nil

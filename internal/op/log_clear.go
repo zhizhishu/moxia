@@ -27,6 +27,8 @@ func RelayLogClear(ctx context.Context, scope *model.RelayLogScope) error {
 		relayLogCacheLock.Unlock()
 		return err
 	}
+	// 手动清空丢掉的待落库日志还没落库，按原行为直接丢弃、不折进汇总
+	// （生产上只有一个落库间隔的量；进程里换过库时队列可能属于别的库）。
 	if scope == nil || (scope.UserID == 0 && scope.APIKeyID == 0) {
 		relayLogCache = make([]model.RelayLog, 0, relayLogMaxSize)
 		relayLogPendingBytes = 0
@@ -53,16 +55,10 @@ func RelayLogClear(ctx context.Context, scope *model.RelayLogScope) error {
 		if len(clearIDs) == 0 {
 			break
 		}
-		if err := db.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-			if err := relayLogSearchIndexDeleteByIDs(tx, clearIDs); err != nil {
-				return err
-			}
-			if relayLogImageTableReady(tx) {
-				if err := tx.Where("log_id IN ?", clearIDs).Delete(&model.RelayLogImage{}).Error; err != nil {
-					return err
-				}
-			}
-			return tx.Where("id IN ?", clearIDs).Delete(&model.RelayLog{}).Error
+		if err := statsRollupWrite(func() error {
+			return db.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+				return relayLogDeleteBatchTx(tx, clearIDs)
+			})
 		}); err != nil {
 			return err
 		}

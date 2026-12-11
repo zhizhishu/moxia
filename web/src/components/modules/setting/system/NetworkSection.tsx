@@ -1,18 +1,23 @@
 import { useMemo } from 'react';
-import { Clock, Globe, HelpCircle, Shield, X } from 'lucide-react';
+import { Clock, Database, Globe, HelpCircle, Shield, X } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/animate-ui/components/animate/tooltip';
+import { toast } from '@/components/common/Toast';
 import { SettingKey } from '@/api/endpoints/setting';
 import { SystemCard } from './SectionPrimitives';
 import type { SystemContext } from './useSystemActions';
+
+// 与后端 model.StatsKeepPeriodMaxDays 一致：0 = 永久，上限约 100 年。
+const STATS_KEEP_PERIOD_MAX_DAYS = 36500;
 
 export function useNetworkSection(context: SystemContext) {
     const { t, className, proxyUrl, setProxyUrl, initialProxyUrl,
         trustedProxies, setTrustedProxies, initialTrustedProxies,
         statsSaveInterval, setStatsSaveInterval, initialStatsSaveInterval,
+        statsKeepPeriod, setStatsKeepPeriod, initialStatsKeepPeriod,
         corsAllowOrigins, setCorsAllowOrigins, initialCorsAllowOrigins,
-        corsInputValue, setCorsInputValue, handleSave } = context;
+        corsInputValue, setCorsInputValue, handleSave, setSetting } = context;
     const corsAllowOriginsList = useMemo(() => {
         const value = corsAllowOrigins.trim();
         if (!value) return [];
@@ -47,6 +52,30 @@ export function useNetworkSection(context: SystemContext) {
     const handleRemoveCorsOrigin = (originToRemove: string) => {
         const nextOrigins = corsAllowOriginsList.filter(origin => origin !== originToRemove);
         saveCorsAllowOrigins(nextOrigins);
+    };
+    // 保留天数与日志保存天数分开存：非整数/越界直接回到已确认值并提示，合法值归一再保存。
+    const saveStatsKeepPeriod = () => {
+        const rawValue = statsKeepPeriod.trim();
+        const numericValue = Number(rawValue);
+        if (!rawValue || !Number.isInteger(numericValue) || numericValue < 0 || numericValue > STATS_KEEP_PERIOD_MAX_DAYS) {
+            setStatsKeepPeriod(initialStatsKeepPeriod.current);
+            toast.error(t('statsKeepPeriod.invalid'));
+            return;
+        }
+        const normalizedValue = String(numericValue);
+        setStatsKeepPeriod(normalizedValue);
+        if (normalizedValue === initialStatsKeepPeriod.current || setSetting.isPending) return;
+        setSetting.mutate({ key: SettingKey.StatsKeepPeriod, value: normalizedValue }, {
+            onSuccess: () => {
+                initialStatsKeepPeriod.current = normalizedValue;
+                toast.success(t('saved'));
+            },
+            onError: () => {
+                // 失败回到已确认值：统计保留期是长期设置，留着没保存的数字容易被误读成已生效。
+                setStatsKeepPeriod(initialStatsKeepPeriod.current);
+                toast.error(t('saveFailed'));
+            },
+        });
     };
     const networkCard = (
         <SystemCard key="network" icon={Globe} title={t('sections.network')} className={className}>
@@ -156,6 +185,27 @@ export function useNetworkSection(context: SystemContext) {
                     onChange={(e) => setStatsSaveInterval(e.target.value)}
                     onBlur={() => handleSave('stats_save_interval', statsSaveInterval, initialStatsSaveInterval.current)}
                     placeholder={t('statsSaveInterval.placeholder')}
+                    className="w-full rounded-xl sm:w-48"
+                />
+            </div>
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                <div className="flex min-w-0 items-start gap-3">
+                    <Database className="mt-0.5 h-5 w-5 shrink-0 text-muted-foreground" />
+                    <div className="flex min-w-0 flex-col">
+                        <span className="min-w-0 text-sm font-medium">{t('statsKeepPeriod.label')}</span>
+                        <span className="text-xs text-muted-foreground">{t('statsKeepPeriod.description')}</span>
+                    </div>
+                </div>
+                <Input
+                    type="number"
+                    min="0"
+                    max={STATS_KEEP_PERIOD_MAX_DAYS}
+                    step="1"
+                    value={statsKeepPeriod}
+                    onChange={(e) => setStatsKeepPeriod(e.target.value)}
+                    onBlur={saveStatsKeepPeriod}
+                    placeholder={t('statsKeepPeriod.placeholder')}
+                    aria-label={t('statsKeepPeriod.label')}
                     className="w-full rounded-xl sm:w-48"
                 />
             </div>

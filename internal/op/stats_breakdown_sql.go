@@ -12,12 +12,19 @@ import (
 
 // statsAggSpec 描述一次分组：SQL 端怎么取键，以及内存里还没落库的日志用同样的规则怎么取键。
 type statsAggSpec struct {
-	k1, k2       string
-	k1Args       []any
-	k2Args       []any
-	name, owner  string
-	extraWhere   string
-	extraArgs    []any
+	k1, k2      string
+	k1Args      []any
+	k2Args      []any
+	name, owner string
+	extraWhere  string
+	extraArgs   []any
+	// rk1 / rk2 / rname / rowner 是同一分组在 stats_usage_rollups 上的写法，参数与
+	// k1Args / k2Args / extraArgs 一一对应；rk2 / rname / rowner 留空时退回 '' / '' / 0。
+	// rk1 留空 = 这个分组不读汇总表。rExtraWhere 与 extraWhere 成对出现。
+	rk1, rk2     string
+	rname        string
+	rowner       string
+	rExtraWhere  string
 	goKey        func(model.RelayLog) (k1, k2, name string, owner int)
 	pendingAllow func(model.RelayLog) bool
 }
@@ -37,15 +44,17 @@ func statsModelKey(l model.RelayLog) string {
 func statsAggSpecFor(by string, rng StatsRange) (statsAggSpec, error) {
 	switch by {
 	case StatsByModel:
-		return statsAggSpec{k1: statsModelKeySQL, k2: "''", name: "''", owner: "0",
+		return statsAggSpec{k1: statsModelKeySQL, k2: "''", name: "''", owner: "0", rk1: "model_name",
 			goKey: func(l model.RelayLog) (string, string, string, int) { return statsModelKey(l), "", "", 0 }}, nil
 	case StatsByChannel:
 		return statsAggSpec{k1: "COALESCE(channel_id,0)", k2: "''", name: "channel_name", owner: "0",
+			rk1: "channel_id", rname: "channel_name",
 			goKey: func(l model.RelayLog) (string, string, string, int) {
 				return strconv.Itoa(l.ChannelId), "", l.ChannelName, 0
 			}}, nil
 	case StatsByPlan:
 		return statsAggSpec{k1: "COALESCE(access_plan_id,0)", k2: "''", name: "COALESCE(NULLIF(access_plan_name,''), access_plan_slug)", owner: "0",
+			rk1: "plan_id", rname: "plan_name",
 			goKey: func(l model.RelayLog) (string, string, string, int) {
 				name := l.AccessPlanName
 				if name == "" {
@@ -55,11 +64,13 @@ func statsAggSpecFor(by string, rng StatsRange) (statsAggSpec, error) {
 			}}, nil
 	case StatsByUser:
 		return statsAggSpec{k1: "COALESCE(user_id,0)", k2: "''", name: "user_name", owner: "0",
+			rk1: "user_id", rname: "user_name",
 			goKey: func(l model.RelayLog) (string, string, string, int) {
 				return strconv.Itoa(l.UserID), "", l.UserName, 0
 			}}, nil
 	case StatsByAPIKey:
 		return statsAggSpec{k1: "COALESCE(api_key_id,0)", k2: "''", name: "request_api_key_name", owner: "COALESCE(user_id,0)",
+			rk1: "api_key_id", rname: "api_key_name", rowner: "user_id",
 			goKey: func(l model.RelayLog) (string, string, string, int) {
 				return strconv.Itoa(l.APIKeyID), "", l.RequestAPIKeyName, l.UserID
 			}}, nil
@@ -69,7 +80,8 @@ func statsAggSpecFor(by string, rng StatsRange) (statsAggSpec, error) {
 		}
 		bounds := rng.hourBounds()
 		expr, args := statsBucketSQL(bounds)
-		return statsAggSpec{k1: expr, k1Args: args, k2: "''", name: "''", owner: "0",
+		rexpr, _ := statsBucketSQLOn("bucket_hour", bounds)
+		return statsAggSpec{k1: expr, k1Args: args, k2: "''", name: "''", owner: "0", rk1: rexpr,
 			goKey: func(l model.RelayLog) (string, string, string, int) {
 				return strconv.Itoa(statsBucketIndex(l.Time, bounds)), "", "", 0
 			}}, nil
@@ -82,7 +94,9 @@ func statsAggSpecFor(by string, rng StatsRange) (statsAggSpec, error) {
 func statsUserDaySpec(rng StatsRange) statsAggSpec {
 	bounds := rng.dayBounds()
 	expr, args := statsBucketSQL(bounds)
+	rexpr, _ := statsBucketSQLOn("bucket_hour", bounds)
 	return statsAggSpec{k1: "COALESCE(user_id,0)", k2: expr, k2Args: args, name: "user_name", owner: "0",
+		rk1: "user_id", rk2: rexpr, rname: "user_name",
 		goKey: func(l model.RelayLog) (string, string, string, int) {
 			return strconv.Itoa(l.UserID), strconv.Itoa(statsBucketIndex(l.Time, bounds)), l.UserName, 0
 		}}

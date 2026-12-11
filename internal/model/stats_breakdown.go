@@ -1,6 +1,7 @@
 package model
 
-// StatsUsage 是一段时间、一个分组里的用量合计，全部来自请求日志（relay_logs）。
+// StatsUsage 是一段时间、一个分组里的用量合计，来自请求日志（relay_logs）和日志被删前
+// 折叠的轻量汇总（stats_usage_rollups）；两边同一口径，一条请求只会算一次。
 //
 // 字段名和 StatsMetrics 对齐（input_token / cache_hit_token / …），前端可以用同一套
 // 公式算 Tokens 合计和缓存命中率，同一个标签在主页和仪表盘上是同一个口径。
@@ -69,8 +70,8 @@ type StatsBreakdown struct {
 	OthersCount int         `json:"others_count"`
 	// ActiveUsers 只在 by=user 时返回：这段时间里发过请求的用户数（user_id > 0 去重）。
 	ActiveUsers *int `json:"active_users,omitempty"`
-	// OldestLogTime 是现在库里最早一条日志的时间（unix 秒，0 = 没有日志）。
-	// 早于它的日子日志已被清理，算不出来——页面据此提示。
+	// OldestLogTime 是现在还能算的最早时间（日志与折叠用量里较早的那个，unix 秒，0 = 都没有）。
+	// 早于它的日子连折叠用量都被 stats_keep_period 清掉了，算不出来——页面据此提示。
 	OldestLogTime int64 `json:"oldest_log_time"`
 }
 

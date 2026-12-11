@@ -149,6 +149,11 @@ func (r StatsRange) hourBounds() []int64 {
 // statsBucketSQL 把 time 映射到 bounds 的格子序号；所有行已在 [bounds[0], bounds[n]) 内。
 // 用 CASE 而不是整除，三种数据库写法一样，夏令时也按本地钟点算。
 func statsBucketSQL(bounds []int64) (string, []any) {
+	return statsBucketSQLOn("time", bounds)
+}
+
+// statsBucketSQLOn 与 statsBucketSQL 同一规则，列名可换（折叠用量表用 bucket_hour）。
+func statsBucketSQLOn(column string, bounds []int64) (string, []any) {
 	cells := len(bounds) - 1
 	if cells <= 1 {
 		return "0", nil
@@ -157,7 +162,7 @@ func statsBucketSQL(bounds []int64) (string, []any) {
 	args := make([]any, 0, cells-1)
 	b.WriteString("CASE")
 	for i := 1; i < cells; i++ {
-		b.WriteString(" WHEN time < ? THEN ")
+		b.WriteString(" WHEN " + column + " < ? THEN ")
 		b.WriteString(strconv.Itoa(i - 1))
 		args = append(args, bounds[i])
 	}

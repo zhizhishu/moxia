@@ -365,7 +365,7 @@
       "cacheTip": "Cached input tokens ÷ cacheable input tokens, same as Home.",
       "active": "Active users",
       "activeSub": "{count} signed up in period",
-      "activeTip": "Users who sent requests in this period / all users. Counted from request logs: days whose logs were cleaned can't be counted.",
+      "activeTip": "Users who sent requests in this period / all users. Counted from request logs: days beyond the usage & overview retention period can't be counted.",
       "avg": "Avg. time",
       "avgSub": "Per request, start to finish",
       "avgTip": "Total time ÷ requests, failed ones included.",
@@ -386,7 +386,7 @@
       "currentDays": "These {days} days",
       "previousDays": "Previous {days} days",
       "previousDay": "Day before",
-      "tip": "Solid: this period. Dashed: the period right before. Daily points come from daily stats; hourly points come from request logs (cleaned days have none)."
+      "tip": "Solid: this period. Dashed: the period right before. Daily points come from daily stats; hourly points come from request logs (days beyond the usage & overview retention period have none)."
     },
     "share": {
       "title": "Where the money went",
@@ -400,7 +400,7 @@
       "empty": "No cost in this period",
       "noPlan": "No plan",
       "noChannel": "No channel",
-      "tip": "Counted from request logs. Days whose logs were cleaned can't be counted, so this total may be lower than Cost above."
+      "tip": "Counted from request logs. Days beyond the usage & overview retention period can't be counted, so this total may be lower than Cost above."
     },
     "users": {
       "title": "Top spenders",
@@ -413,27 +413,27 @@
       "deleted": "Deleted",
       "viewLogs": "View logs",
       "openUser": "Open {name} on Users",
-      "tip": "Users who spent the most in this period. Counted from request logs; cleaned days can't be counted. Click a name for the Users page, the icon for their logs."
+      "tip": "Users who spent the most in this period. Counted from request logs; days beyond the usage & overview retention period can't be counted. Click a name for the Users page, the icon for their logs."
     },
     "keys": {
       "title": "Top API keys",
       "goto": "API Keys",
       "key": "API Key",
-      "tip": "API keys that spent the most in this period. Counted from request logs; cleaned days can't be counted. Click a key for its logs, the owner for the Users page."
+      "tip": "API keys that spent the most in this period. Counted from request logs; days beyond the usage & overview retention period can't be counted. Click a key for its logs, the owner for the Users page."
     },
     "topTrend": {
       "title": "Top 5 users per day",
       "cost": "Cost",
       "tokens": "Tokens",
-      "tip": "The 5 users who spent the most in this period, per day. Counted from request logs; cleaned days can't be counted.",
+      "tip": "The 5 users who spent the most in this period, per day. Counted from request logs; days beyond the usage & overview retention period can't be counted.",
       "empty": "No user usage in this period"
     },
     "mobile": {
       "users": "Users",
       "keys": "Keys"
     },
-    "cleaned": "Logs before {date} were cleaned; those days aren't counted",
-    "cleanedTip": "Where the money went, both rankings, active users and the top 5 come from request logs. Logs cleaned by retention or size limits leave nothing to count for those days. Requests, cost and tokens above come from daily stats and are not affected.",
+    "cleaned": "Data before {date} is beyond the usage & overview retention period and isn't counted",
+    "cleanedTip": "Where the money went, both rankings, active users and the top 5 come from request logs. Days older than the usage & overview retention period have nothing left to count. Requests, cost and tokens above come from daily stats.",
     "noLogs": "No request logs yet",
     "loading": "Loading…",
     "error": "Couldn't load: {message}",
@@ -466,6 +466,12 @@
     "statsSaveInterval": {
       "label": "Stats Save Interval",
       "placeholder": "Enter interval in minutes"
+    },
+    "statsKeepPeriod": {
+      "label": "Usage & overview data retention (days)",
+      "placeholder": "0 (keep forever)",
+      "description": "Cleaned up independently of request logs; when logs rotate, usage and overview data is compacted and archived automatically. 0 = keep forever.",
+      "invalid": "Usage & overview data retention must be an integer between 0 and 36500"
     },
     "anthropicAutoCacheControl": {
       "label": "Auto cache (Claude)",
@@ -913,7 +919,8 @@
       },
       "keepPeriod": {
         "label": "Log Retention (days)",
-        "placeholder": "Enter days"
+        "placeholder": "Enter days",
+        "hint": "Only request logs are cleaned; usage and overview stats are kept."
       },
       "maxStorage": {
         "label": "Log Storage Limit (GB)",

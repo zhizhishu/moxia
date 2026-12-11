@@ -98,6 +98,11 @@ func Save(ctx context.Context, setting model.Setting, updateInterval func(string
 		if err := op.RelayLogSaveDBTask(ctx); err != nil {
 			return setting, err
 		}
+	case model.SettingKeyStatsKeepPeriod:
+		// 保存后立即按新的保留天数清理，与日志清理开关无关。
+		if err := op.StatsUsageRollupCleanup(ctx); err != nil {
+			return setting, err
+		}
 	case model.SettingKeyLogMode, model.SettingKeyLogDebugAutoOffHours, model.SettingKeyLogDebugSince:
 		op.LogModeOnSettingChanged(setting.Key)
 	}

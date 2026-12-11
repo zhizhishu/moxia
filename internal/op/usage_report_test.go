@@ -295,17 +295,19 @@ func TestUsageReportCacheScopeAndRetention(t *testing.T) {
 	if err != nil || r.Summary.TotalCost != 9 {
 		t.Fatalf("stale watermark: %+v %v", r, err)
 	}
-	// Delete a user's older rows without changing MAX(id).
+	// Delete a user's older rows without changing MAX(id). 删除前折叠进 stats_usage_rollups，
+	// 所以清空日志不再抹掉用量：admin 看到的还是 3 + 2 + 4 = 9（id2 本就在报表区间外）。
 	if err := RelayLogClear(ctx, &model.RelayLogScope{UserID: 71}); err != nil {
 		t.Fatal(err)
 	}
 	r, err = UsageReportGet(ctx, admin, rng, all)
-	if err != nil || r.Summary.TotalCost != 6 {
-		t.Fatalf("stale generation: %+v %v", r, err)
+	if err != nil || r.Summary.TotalCost != 9 {
+		t.Fatalf("rollup after clear: %+v %v", r, err)
 	}
+	// actor 只剩折叠用量：本区间 3，最早时间来自区间外的那条折叠行。
 	r, err = UsageReportGet(ctx, actor, rng, all)
-	if err != nil || r.OldestLogTime != 0 || r.OldestLogDate != "" {
-		t.Fatalf("empty actor: %+v %v", r, err)
+	if err != nil || r.Summary.TotalCost != 3 || r.OldestLogTime != logs[1].Time || r.OldestLogDate != "2026-06-14" {
+		t.Fatalf("actor rollup after clear: %+v %v", r, err)
 	}
 }
 
