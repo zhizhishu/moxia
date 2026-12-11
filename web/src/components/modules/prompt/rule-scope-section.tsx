@@ -53,8 +53,12 @@ export function RuleScopeSection({ value, plans, channels, disabled = false, onC
     ), [value]);
     // 规则模式永远没有 off：全部 = 所有方案（自动含没选方案的 Key），自定义才谈得上这个开关。
     const custom = scope.scope !== 'global';
-    const noPlanKey = custom && value.include_no_plan;
-    const inert = disabled || !custom;
+    // 方案侧是「全部」时开关恒为开且不可点：全部本来就含没选方案的 Key，再写 selected 会把
+    // 有方案的 Key 全掐掉（静默收窄）。
+    const planAll = value.plan_mode === 'all';
+    const planSideFixed = !custom || planAll;
+    const noPlanKey = custom && (planAll || value.include_no_plan);
+    const inert = disabled || planSideFixed;
 
     return (
         <PlanChannelScopePicker
@@ -80,7 +84,7 @@ export function RuleScopeSection({ value, plans, channels, disabled = false, onC
                             ...current,
                             ...promptRuleWithIncludeNoPlan(current, !current.include_no_plan),
                         }))}
-                        title={custom ? t('ruleScope.noPlanKeyTitle') : t('ruleScope.noPlanKeyDisabled')}
+                        title={planSideFixed ? t('ruleScope.noPlanKeyDisabled') : t('ruleScope.noPlanKeyTitle')}
                         className={cn(
                             'inline-flex min-h-9 shrink-0 items-center rounded-full border px-3 text-[13px] transition-colors max-md:min-h-11',
                             noPlanKey
@@ -91,11 +95,11 @@ export function RuleScopeSection({ value, plans, channels, disabled = false, onC
                     >
                         {t('ruleScope.noPlanKey')}
                     </button>
-                    {custom ? null : (
+                    {inert && !disabled ? (
                         <span className="min-w-0 break-words text-[11px] leading-5 text-muted-foreground">
                             {t('ruleScope.noPlanKeyDisabled')}
                         </span>
-                    )}
+                    ) : null}
                 </div>
             )}
         />

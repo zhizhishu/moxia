@@ -256,6 +256,78 @@ test('没选方案的 Key：只有在自定义范围里写进 selected，切成�
     assert.deepEqual(scope.promptRuleWithIncludeNoPlan(rule(), true), scopeFields(rule()), '全部范围本来就含没选方案的 Key');
 });
 
+test('没选方案的 Key 开关：方案侧是「全部」时整个开关不动规则（不静默收窄有方案的 Key）', () => {
+    // 老「所有方案 + 只在这些渠道」：点这个开关如果写 selected，会把有方案的 Key 全部剔出去。
+    const planAllIncludeChannel = rule({ channel_mode: 'include', channel_ids: [10] });
+    assert.deepEqual(scope.promptRuleWithIncludeNoPlan(planAllIncludeChannel, true), scopeFields(planAllIncludeChannel));
+    assert.deepEqual(scope.promptRuleWithIncludeNoPlan(planAllIncludeChannel, false), scopeFields(planAllIncludeChannel));
+    // 仍是全站范围：任何方案/任何渠道都命中，没选方案的 Key 也在内。
+    const unchanged = scope.promptRuleWithIncludeNoPlan(planAllIncludeChannel, true);
+    assert.equal(scope.promptRuleScopeAllows(unchanged, 5, 10), true);
+    assert.equal(scope.promptRuleScopeAllows(unchanged, 0, 10), true);
+});
+
+test('全部 → 自定义：分段条只改 scope，规则要真的落到自定义范围（否则会被弹回全部）', () => {
+    // 分段条只发 { ...当前选择器值, scope }（七个键不变），这里照实模拟。
+    const toCustom = (value) => ({ ...scope.promptRuleToPickerScope(value), scope: 'channels' });
+    // 空规则：全部 → 自定义 = 方案侧写成 selected，等用户勾包含项（空范围由保存校验拦住）。
+    const blank = scope.applyPickerScope(rule(), toCustom(rule()), false);
+    assert.equal(blank.plan_mode, 'selected');
+    assert.deepEqual(blank.plan_ids, []);
+    assert.equal(blank.include_no_plan, false);
+    assert.equal(blank.channel_mode, 'all');
+    assert.equal(scope.promptRuleToPickerScope(blank).scope, 'channels', '再派生不能再变回 global（分段条不能弹回「全部」）');
+    assert.match(
+        m.promptRuleSaveProblem({ ...m.promptRuleFromSaved(rule()), ...blank }),
+        /方案范围还没选/,
+        '空的自定义范围还是用老提示语拦住保存',
+    );
+    // 切过去之后，这个开关就有地方落了：只剩没选方案的 Key 也是配齐的范围。
+    const keylessOnly = scope.promptRuleWithIncludeNoPlan(blank, true);
+    assert.equal(keylessOnly.plan_mode, 'selected');
+    assert.equal(keylessOnly.include_no_plan, true);
+    assert.equal(scope.promptRuleToPickerScope(keylessOnly).scope, 'channels');
+    assert.equal(m.promptRuleSaveProblem({ ...m.promptRuleFromSaved(rule()), ...keylessOnly }), null);
+    // 切过去后加一个整渠道：方案侧回到 all（不然「方案范围还没选」会把规则卡死），仍然是自定义。
+    const withChannel = scope.applyPickerScope({ ...rule(), ...blank }, { ...toCustom(rule()), channel_ids: [10] }, false);
+    assert.equal(withChannel.plan_mode, 'all');
+    assert.equal(withChannel.channel_mode, 'include');
+    assert.equal(scope.promptRuleToPickerScope(withChannel).scope, 'channels');
+    assert.equal(m.promptRuleSaveProblem({ ...m.promptRuleFromSaved(rule()), ...withChannel }), null);
+
+    // 老「所有方案 + 除了这些」：切到自定义保留老排除写法与渠道，一个排除都不丢。
+    const legacyExclude = rule({ channel_mode: 'exclude', channel_ids: [10] });
+    const custom = scope.applyPickerScope(legacyExclude, toCustom(legacyExclude), false);
+    assert.equal(custom.plan_mode, 'selected');
+    assert.equal(custom.channel_mode, 'exclude', '老写法原样保留，层级不挪位');
+    assert.deepEqual(custom.channel_ids, [10]);
+    assert.deepEqual(custom.exclude_channel_ids, [], '不往新列里重复写一遍');
+    const derivedCustom = scope.promptRuleToPickerScope(custom);
+    assert.equal(derivedCustom.scope, 'channels');
+    assert.deepEqual(derivedCustom.exclude_channel_ids, [10], '排除仍在选择器里');
+    assert.equal(scope.promptRuleScopeAllows(custom, 5, 10), false, '排除照旧生效');
+
+    // 自定义 → 全部：一律按全部重写（看不见的包含项不能留在全局规则里）。
+    const selectedRule = rule({ plan_mode: 'selected', plan_ids: [7], channel_mode: 'include', channel_ids: [10] });
+    const toAll = scope.applyPickerScope(
+        selectedRule,
+        { ...scope.promptRuleToPickerScope(selectedRule), scope: 'global' },
+        false,
+    );
+    assert.deepEqual(toAll, {
+        plan_mode: 'all', plan_ids: [], include_no_plan: false,
+        channel_mode: 'all', channel_ids: [], plan_channels: [],
+        exclude_plan_ids: [], exclude_channel_ids: [], exclude_plan_channels: [],
+    });
+    assert.equal(scope.promptRuleToPickerScope(toAll).scope, 'global');
+    // 方向不变时（next.scope === 规则自己派生的 scope）仍然逐字段原样返回。
+    const untouched = rule({ plan_mode: 'selected', plan_ids: [7], channel_mode: 'include', channel_ids: [10] });
+    assert.deepEqual(
+        scope.applyPickerScope(untouched, scope.promptRuleToPickerScope(untouched), false),
+        scopeFields(untouched),
+    );
+});
+
 // ── 人话：老输出逐字不变，新范围如实说 ──
 
 test('标签与一句话：没有新字段的规则输出逐字不变', () => {

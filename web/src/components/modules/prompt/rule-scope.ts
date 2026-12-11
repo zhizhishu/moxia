@@ -159,12 +159,6 @@ export function promptRuleToPickerScope(rule: PromptRuleScopeView): PolicyScope 
     };
 }
 
-/** 自定义范围里「方案侧要不要写成 selected」：有整方案、有没选方案的 Key、或只有方案内渠道。 */
-function pickerNeedsSelected(picker: PolicyScope, includeNoPlan: boolean): boolean {
-    if (picker.plan_ids.length > 0 || includeNoPlan) return true;
-    return picker.plan_channels.length > 0 && picker.channel_ids.length === 0;
-}
-
 /**
  * 选择器 → 规则范围字段。
  *
@@ -172,8 +166,8 @@ function pickerNeedsSelected(picker: PolicyScope, includeNoPlan: boolean): boole
  * plan_mode/channel_mode 与三组排除一个字节都不变，层级与合并顺序也就不会悄悄挪位。
  * 改过的维度按选择器重写：
  *   - 全部 → plan_mode all、plan_ids []、include_no_plan false、channel_mode all、channel_ids []、plan_channels []；
- *   - 自定义 → 整方案 / 没选方案的 Key / 只有方案内渠道时 plan_mode=selected，否则 all（并集）；
- *     channel_ids 非空才写 include（与整方案同时点名时是交集，摘要会如实说）；
+ *   - 自定义 → 点名整方案才写 plan_mode=selected（与整渠道同时点名时是交集）；只点名整渠道写 all
+ *     （并集，方案内渠道靠第 2 步单独命中）；落到空壳自定义时也写 selected，免得被弹回「全部」；
  *   - 三组排除永远以选择器为准。
  */
 export function applyPickerScope(rule: PromptRuleScopeView, picker: PolicyScope, includeNoPlan: boolean): PromptRuleScopeFields {
@@ -191,29 +185,52 @@ export function applyPickerScope(rule: PromptRuleScopeView, picker: PolicyScope,
     const keepChannel = dimsComparable
         && sameIDs(derived.channel_ids, next.channel_ids)
         && sameIDs(derived.exclude_channel_ids, next.exclude_channel_ids);
-    if (keepPlan && keepChannel) return promptRuleScopeFields(rule);
+    if (keepPlan && keepChannel) {
+        const unchanged = promptRuleScopeFields(rule);
+        // 「全部 → 自定义」：分段条只改 scope，七个键原样不动，所以一个维度都没变。这时必须把方案侧
+        // 写成 selected（plan_ids 清空、include_no_plan 照旧），规则才会真的落到自定义范围；否则
+        // promptRuleToPickerScope 又推回 global，分段条被弹回「全部」，空规则永远加不了包含项。
+        // 范围有没有配齐交给保存校验（老提示语不变：selected + 空 plan_ids + 没勾没选方案的 Key 会被拦住）。
+        if (derived.scope === 'global' && next.scope === 'channels') {
+            return { ...unchanged, plan_mode: 'selected', plan_ids: [] };
+        }
+        return unchanged;
+    }
 
     const original = promptRuleScopeFields(rule);
     const custom = next.scope === 'channels';
-    const planMode: PromptRulePlanMode = keepPlan
-        ? original.plan_mode
-        : custom && pickerNeedsSelected(next, includeNoPlan) ? 'selected' : 'all';
     const channelMode: PromptRuleChannelMode = keepChannel
         ? original.channel_mode
         : custom && next.channel_ids.length > 0 ? 'include' : 'all';
+    const planIDs = keepPlan ? original.plan_ids : next.plan_ids;
+    const planChannels = keepPlan ? original.plan_channels : custom ? next.plan_channels : [];
+    const excludes = promptRuleExcludes(next);
+    const hasExcludes = excludes.exclude_plan_ids.length > 0
+        || excludes.exclude_channel_ids.length > 0
+        || excludes.exclude_plan_channels.length > 0;
+    // 方案侧什么时候必须写 selected：点名了整方案（要跟整渠道取交集），或者连「整渠道」都靠不上
+    // （方案内渠道、只剩空壳的自定义范围）。空壳靠 selected 撑住「自定义」模式，配没配齐交给保存校验；
+    // 只有排除项的规则老实回到全局（排除项单独看就是全站 + 例外）。
+    const selected = custom
+        && (planIDs.length > 0 || (channelMode !== 'include' && (planChannels.length > 0 || !hasExcludes)));
     return {
-        plan_mode: planMode,
-        plan_ids: keepPlan ? original.plan_ids : planMode === 'selected' ? next.plan_ids : [],
-        include_no_plan: keepPlan ? original.include_no_plan : includeNoPlan && planMode === 'selected',
+        plan_mode: selected ? 'selected' : 'all',
+        plan_ids: selected ? planIDs : [],
+        include_no_plan: selected && (keepPlan ? original.include_no_plan : includeNoPlan),
         channel_mode: channelMode,
         channel_ids: keepChannel ? original.channel_ids : channelMode === 'include' ? next.channel_ids : [],
-        plan_channels: keepPlan ? original.plan_channels : custom ? next.plan_channels : [],
-        ...promptRuleExcludes(next),
+        plan_channels: planChannels,
+        ...excludes,
     };
 }
 
-/** 只切「没选方案的 Key」：选择器不用动（它不在范围七键里），方案侧按选择器口径重写。 */
+/**
+ * 只切「没选方案的 Key」：选择器不用动（它不在范围七键里），方案侧按选择器口径重写。
+ * 方案侧是「全部」时这个开关没有意义（全部本来就含没选方案的 Key），写成 selected 反而会把
+ * 有方案的 Key 全掐掉 —— 静默收窄，所以这里原地不动。
+ */
 export function promptRuleWithIncludeNoPlan(rule: PromptRuleScopeView, includeNoPlan: boolean): PromptRuleScopeFields {
+    if (planModeOf(rule) === 'all') return promptRuleScopeFields(rule);
     return applyPickerScope(rule, promptRuleToPickerScope(rule), includeNoPlan);
 }
 

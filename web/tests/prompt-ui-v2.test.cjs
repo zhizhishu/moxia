@@ -121,6 +121,11 @@ test('管理UI只改普通提示词配置、草稿不丢且含管理者专用范
     assert.match(scopeSection, /<PlanChannelScopePicker[\s\S]*?mode="rule"/);
     assert.match(scopeSection, /includeKinds=\{\['plan', 'channel', 'combo'\]\}/);
     assert.match(scopeSection, /allows=\{allows\}/);
+    // 「没选方案的 Key」在方案侧是「全部」时恒为开且不可点（点下去会静默掐掉有方案的 Key）；
+    // 行为断言在 prompt-rule-plan-channel.test.cjs，这里只看接线。
+    assert.match(scopeSection, /const planSideFixed = !custom \|\| planAll;/);
+    assert.match(scopeSection, /const noPlanKey = custom && \(planAll \|\| value\.include_no_plan\);/);
+    assert.match(scopeSection, /disabled=\{inert\}/);
     assert.match(ruleScope, /plan_ids: planModeOf\(rule\) === 'selected' \? positiveIDs\(rule\.plan_ids\) : \[\]/);
     // 渠道作用域三态仍在（所有 / 只在这些 / 除了这些），只是改成在映射里保真：
     // include 写 channel_ids，exclude 折进选择器的排除列表，老规则原样往返。
