@@ -127,6 +127,7 @@ func newHandlerRelayPhases(
 		metrics:             metrics,
 		apiKeyID:            apiKeyID,
 		userID:              userID,
+		accessPlanID:        promptScopePlanID(routeResult.AccessPlan),
 		promptIsAdmin:       apiKeyID > 0 && c.GetString("user_role") == string(dbmodel.UserRoleAdmin) && !c.GetBool(dbmodel.APIKeyGuestContextKey),
 		requestModel:        requestModel,
 		clientSessionKey:    clientSessionKey,

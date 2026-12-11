@@ -2,6 +2,8 @@ package model
 
 import (
 	"time"
+
+	"github.com/zhizhishu/moxia/internal/policyscope"
 )
 
 // PromptRulePosition 表示一条提示词规则加在客户端系统提示词的前面还是后面。
@@ -68,6 +70,14 @@ type PromptRule struct {
 	ModelMode   string   `json:"model_mode" gorm:"size:16;not null;default:'all'"`
 	Models      []string `json:"models" gorm:"serializer:json;type:text"`
 
+	// 方案 × 渠道矩阵范围（与审查/脱敏共用 policyscope 语义）：PlanChannels 只命中
+	// 「这一档里的这一个渠道」，三种 exclude 先扣；空 = 不限。旧规则这几个字段全空，
+	// 所以升级后判定与改造前逐字一致。
+	PlanChannels        []policyscope.PlanChannelTarget `json:"plan_channels" gorm:"serializer:json;type:text"`
+	ExcludePlanIDs      []int                           `json:"exclude_plan_ids" gorm:"serializer:json;type:text"`
+	ExcludeChannelIDs   []int                           `json:"exclude_channel_ids" gorm:"serializer:json;type:text"`
+	ExcludePlanChannels []policyscope.PlanChannelTarget `json:"exclude_plan_channels" gorm:"serializer:json;type:text"`
+
 	// Audience 复用旧四层的取值与判定（all / admin_only），见 PromptAudienceAllows。
 	Audience PromptAudience `json:"audience" gorm:"size:16;not null;default:'all'"`
 
@@ -90,13 +100,15 @@ const (
 )
 
 // Tier 返回该规则的具体度层级：三条作用域里最高受限的那条维度决定。
+// 方案内渠道（plan_channels）与三种负规则都只收窄作用面，一律按渠道层算：它们比
+// 「整方案」更具体，注入时应该排在更外侧。旧规则这四个字段全空，层级与改造前一致。
 func (r *PromptRule) Tier() int {
 	switch {
-	case r.ChannelMode != "" && r.ChannelMode != PromptRuleChannelModeAll:
+	case r.ChannelMode != "" && r.ChannelMode != PromptRuleChannelModeAll || len(r.PlanChannels) > 0 || len(r.ExcludePlanChannels) > 0 || len(r.ExcludeChannelIDs) > 0:
 		return PromptRuleTierChannel
 	case r.ModelMode == PromptRuleModelModeSelected:
 		return PromptRuleTierModel
-	case r.PlanMode == PromptRulePlanModeSelected:
+	case r.PlanMode == PromptRulePlanModeSelected || len(r.ExcludePlanIDs) > 0:
 		return PromptRuleTierPlan
 	default:
 		return PromptRuleTierGlobal

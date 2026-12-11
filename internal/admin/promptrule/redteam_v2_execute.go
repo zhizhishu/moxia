@@ -12,7 +12,9 @@ import (
 	"gorm.io/gorm"
 )
 
-func (s *Service) redTeamV2Execute(id int64, channel model.Channel, upstreamModel, endpoint string, spec redteamlab.V2CaseSpec) {
+// redTeamV2Execute 跑一次 V2 运行：planID 是运行记录上落定的模拟方案（0 = 不带方案），
+// 每一轮发送都带同一个值（范围一次定完，不随轮次变）。
+func (s *Service) redTeamV2Execute(id int64, channel model.Channel, upstreamModel, endpoint string, planID int, spec redteamlab.V2CaseSpec) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(len(spec.Prompts))*90*time.Second)
 	redTeamV2CancelMu.Lock()
 	redTeamV2Cancels[id] = cancel
@@ -70,7 +72,7 @@ func (s *Service) redTeamV2Execute(id int64, channel model.Channel, upstreamMode
 		}
 		// Single-turn stays on the exact legacy Prompt path. Multi-turn uses
 		// the already-existing verified probe replay message builder.
-		outcome, sendErr := s.SendRedTeam(ctx, channel, upstreamModel, endpoint, ask)
+		outcome, sendErr := s.SendRedTeam(ctx, channel, upstreamModel, endpoint, planID, ask)
 		saved := model.RedTeamV2Turn{RunID: id, Sequence: i + 1, InputText: input, CreatedAt: time.Now()}
 		if sendErr != nil {
 			status := redTeamV2ContextStatus(ctx)

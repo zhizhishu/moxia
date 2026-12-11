@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/policyscope"
 	transformerModel "github.com/zhizhishu/moxia/internal/transformer/model"
 )
 
@@ -75,21 +76,92 @@ func Evaluate(rules []dbmodel.PromptRule, scope Scope) []Match {
 }
 
 // evalOne 判定单条规则；层级取规则的最高受限维度（model.PromptRule.Tier）。
+// 顺序固定：停用/受众先挡，负规则（exclude_*）永远先扣，最后才看包含侧与模型。
+// 没有 plan_channels 的规则走旧三步（方案 → 渠道），行为与改造前逐字一致。
 func evalOne(r dbmodel.PromptRule, scope Scope) (Match, int) {
 	tier := r.Tier()
-	switch {
-	case !r.Enabled:
+	if !r.Enabled {
 		return Match{Rule: r, Reason: ReasonDisabled}, tier
-	case !dbmodel.PromptAudienceAllows(r.Audience, scope.IsAdmin):
+	}
+	if !dbmodel.PromptAudienceAllows(r.Audience, scope.IsAdmin) {
 		return Match{Rule: r, Reason: ReasonAudience}, tier
-	case !rulePlanAllows(r, scope.PlanID):
+	}
+	if reason := ruleExclusionReason(r, scope); reason != "" {
+		return Match{Rule: r, Reason: reason}, tier
+	}
+	if len(r.PlanChannels) > 0 {
+		if !ruleIncludesTarget(r, scope) {
+			return Match{Rule: r, Reason: rulePairMissReason(r, scope)}, tier
+		}
+	} else if !rulePlanAllows(r, scope.PlanID) {
 		return Match{Rule: r, Reason: ReasonPlan}, tier
-	case !ruleChannelAllows(r, scope.ChannelID):
+	} else if !ruleChannelAllows(r, scope.ChannelID) {
 		return Match{Rule: r, Reason: ReasonChannel}, tier
-	case !ruleModelAllows(r, scope.RequestModel):
+	}
+	if !ruleModelAllows(r, scope.RequestModel) {
 		return Match{Rule: r, Reason: ReasonModel}, tier
 	}
 	return Match{Rule: r, Matched: true, Reason: ReasonMatched}, tier
+}
+
+// ruleExclusionReason 是负规则的先扣判定：三种 exclude 对任何规则都生效（配不配
+// plan_channels 都一样），命中就返回对应原因，一条都没命中返回空串。方案/渠道两个
+// 维度各自正数才参与（不会误比 0），方案内渠道要双正。
+func ruleExclusionReason(r dbmodel.PromptRule, scope Scope) string {
+	if scope.PlanID > 0 && policyscope.ContainsID(r.ExcludePlanIDs, scope.PlanID) {
+		return ReasonPlan
+	}
+	if scope.ChannelID > 0 && policyscope.ContainsID(r.ExcludeChannelIDs, scope.ChannelID) {
+		return ReasonChannel
+	}
+	if scope.PlanID > 0 && scope.ChannelID > 0 &&
+		policyscope.ContainsPlanChannel(r.ExcludePlanChannels, scope.PlanID, scope.ChannelID) {
+		return ReasonChannel
+	}
+	return ""
+}
+
+// ruleIncludesTarget 是「配了 plan_channels」时的包含判定：pair、整方案选择
+// （plan_mode=selected 的 plan_ids）、整渠道白名单（channel_mode=include）三者取
+// 并集；历史 channel_mode=exclude 仍在并集之前先扣。
+func ruleIncludesTarget(r dbmodel.PromptRule, scope Scope) bool {
+	if r.ChannelMode == dbmodel.PromptRuleChannelModeExclude && intIn(r.ChannelIDs, scope.ChannelID) {
+		return false
+	}
+	if scope.PlanID > 0 && scope.ChannelID > 0 &&
+		policyscope.ContainsPlanChannel(r.PlanChannels, scope.PlanID, scope.ChannelID) {
+		return true
+	}
+	if r.PlanMode == dbmodel.PromptRulePlanModeSelected && len(r.PlanIDs) > 0 &&
+		rulePlanAllows(r, scope.PlanID) && ruleChannelAllows(r, scope.ChannelID) {
+		return true
+	}
+	return r.ChannelMode == dbmodel.PromptRuleChannelModeInclude && len(r.ChannelIDs) > 0 &&
+		ruleChannelAllows(r, scope.ChannelID) && r.PlanMode != dbmodel.PromptRulePlanModeSelected
+}
+
+// rulePairMissReason 给「配了 plan_channels 但没命中」挑原因：这个方案有没有别的
+// 包含来源（同方案的 pair、selected 的 plan_ids、对所有方案生效的渠道白名单）——
+// 一条都没有就是方案不命中，否则方案本身被覆盖了，算渠道不命中；无方案 key 恒算方案。
+func rulePairMissReason(r dbmodel.PromptRule, scope Scope) string {
+	if scope.PlanID == 0 {
+		return ReasonPlan
+	}
+	for _, pair := range r.PlanChannels {
+		if pair.PlanID == scope.PlanID {
+			return ReasonChannel
+		}
+	}
+	if r.PlanMode == dbmodel.PromptRulePlanModeSelected {
+		if intIn(r.PlanIDs, scope.PlanID) {
+			return ReasonChannel
+		}
+		return ReasonPlan
+	}
+	if r.ChannelMode == dbmodel.PromptRuleChannelModeInclude && len(r.ChannelIDs) > 0 {
+		return ReasonChannel
+	}
+	return ReasonPlan
 }
 
 // planAllows：plan_mode=all 自动匹配所有 key（含无方案）；selected 只看 plan_ids，
@@ -198,6 +270,19 @@ func Apply(req *transformerModel.InternalLLMRequest, matches []Match) Snapshot {
 		snap.Mode = dbmodel.PromptOverrideModeBefore
 	}
 	return snap
+}
+
+// Sources 返回 Apply 会真正注入的规则名（按应用顺序）：Evaluate 命中且文本 trim
+// 后非空。红队实验用它和真实注入对账；空结果给空切片，不给 nil。
+func Sources(matches []Match) []string {
+	names := make([]string, 0, len(matches))
+	for _, m := range matches {
+		if !m.Matched || strings.TrimSpace(m.Rule.Text) == "" {
+			continue
+		}
+		names = append(names, m.Rule.Name)
+	}
+	return names
 }
 
 // PositionToMode 把规则位置（PromptRulePosition）映射为旧拼接函数认的

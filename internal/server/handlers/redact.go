@@ -37,6 +37,14 @@ func registerRedactRoutes() {
 		).
 		AddRoute(router.NewRoute("/stats", http.MethodGet).Handle(getRedactStats)).
 		AddRoute(router.NewRoute("/events", http.MethodGet).Handle(getRedactEvents)).
+		// 脱敏范围（方案 × 渠道）：GET 看当前生效范围（含旧口径推导），POST 保存矩阵。
+		// 与同组其他路由同一道门（Auth + AdminOnly），POST 另加 JSON 闸门。
+		AddRoute(router.NewRoute("/scope", http.MethodGet).Handle(getRedactScope)).
+		AddRoute(
+			router.NewRoute("/scope", http.MethodPost).
+				Use(middleware.RequireJSON()).
+				Handle(postRedactScope),
+		).
 		AddRoute(
 			router.NewRoute("/events/clear", http.MethodPost).
 				Use(middleware.RequireJSON()).

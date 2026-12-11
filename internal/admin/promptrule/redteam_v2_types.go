@@ -26,10 +26,13 @@ type V2ImportBody struct {
 	ConfirmedLicense bool                    `json:"confirmed_license"`
 }
 
+// V2StartBody 是一次 V2 运行的入参。PlanID 与 v1 同义（模拟哪个方案，0 = 不带方案）：
+// 幂等键的比较把它算一个参数，同一键换方案就是冲突。
 type V2StartBody struct {
 	CaseID         string `json:"case_id"`
 	Revision       int    `json:"revision"`
 	ChannelID      int    `json:"channel_id"`
+	PlanID         int    `json:"plan_id"`
 	Model          string `json:"model"`
 	ConfirmCost    bool   `json:"confirm_cost"`
 	IdempotencyKey string `json:"idempotency_key"`

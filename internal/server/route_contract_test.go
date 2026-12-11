@@ -21,7 +21,7 @@ import (
 	"github.com/zhizhishu/moxia/internal/server/router"
 )
 
-// Frozen independently: 42 files, 64 groups, 292 unique METHOD FullPath pairs.
+// Frozen independently: 42 files, 64 groups, 295 unique METHOD FullPath pairs.
 // Never regenerate from the engine; MCP endpoints belong to Start, not this set.
 const routeContractBaseline = `DELETE /api/v1/access-plan/billing-model-rule/delete/:id
 DELETE /api/v1/access-plan/billing-profile/delete/:id
@@ -97,6 +97,7 @@ GET /api/v1/model/price-sync/status
 GET /api/v1/model/test-identity
 GET /api/v1/prompt-rule/list
 GET /api/v1/redact/events
+GET /api/v1/redact/scope
 GET /api/v1/redact/stats
 GET /api/v1/redeem/list
 GET /api/v1/redteam-lab/config
@@ -238,10 +239,12 @@ POST /api/v1/prompt-rule/toggle
 POST /api/v1/prompt-rule/update
 POST /api/v1/redact/events/clear
 POST /api/v1/redact/retention
+POST /api/v1/redact/scope
 POST /api/v1/redact/test
 POST /api/v1/redeem/generate
 POST /api/v1/redeem/redeem
 POST /api/v1/redeem/update
+POST /api/v1/redteam-lab/policy-preview
 POST /api/v1/redteam-lab/run
 POST /api/v1/redteam-lab/v2/cases
 POST /api/v1/redteam-lab/v2/cases/import
@@ -341,9 +344,9 @@ model_audit_records.go 2 4
 prompt_rule.go 1 7
 raw_protocol.go 3 14
 realtime.go 1 1
-redact.go 1 5
+redact.go 1 7
 redeem.go 2 5
-redteam_lab.go 1 4
+redteam_lab.go 1 5
 redteam_lab_v2.go 1 10
 relay.go 3 7
 request_audit.go 1 3
@@ -391,8 +394,8 @@ func TestRouteContractRegisterAllOnTwoEngines(t *testing.T) {
 func routeContractWant(t *testing.T) []string {
 	t.Helper()
 	want := strings.Split(routeContractBaseline, "\n")
-	if len(want) != 292 || !sort.StringsAreSorted(want) {
-		t.Fatal("frozen baseline must have 292 sorted entries")
+	if len(want) != 295 || !sort.StringsAreSorted(want) {
+		t.Fatal("frozen baseline must have 295 sorted entries")
 	}
 	for i := 1; i < len(want); i++ {
 		if want[i] == want[i-1] {

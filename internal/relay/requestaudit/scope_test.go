@@ -1,6 +1,10 @@
 package requestaudit
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/zhizhishu/moxia/internal/policyscope"
+)
 
 // 范围三档真值表（用户 11-28 12:16 第 5 条）：关闭不审；全局全审；指定渠道只审该渠道。
 func TestAuditScopeTruthTable(t *testing.T) {
@@ -288,5 +292,19 @@ func TestParseConfigRejectsUnknownScopeWithPlanFields(t *testing.T) {
 	raw := `{"enabled":true,"scope":"bogus","plan_ids":[11],"channel_id":68,"model":"m","rules":[{"id":"r1","instructions":"x"}]}`
 	if _, err := ParseConfig(raw); err == nil {
 		t.Fatal("unknown scope must be rejected even when plan fields are present")
+	}
+}
+
+// PlanChannelTarget 是 policyscope 的类型别名（不是同名副本）：审查范围、脱敏范围、
+// 提示词规则共用同一份 pair，传参不需要任何转换。一旦有人把它改回本包自己的 struct，
+// 下面这行赋值就编译不过——这正是要钉住的契约。
+func TestPlanChannelTargetIsPolicyscopeAlias(t *testing.T) {
+	var pair policyscope.PlanChannelTarget = PlanChannelTarget{PlanID: 11, ChannelID: 7}
+	if pair.PlanID != 11 || pair.ChannelID != 7 {
+		t.Fatalf("alias lost fields: %+v", pair)
+	}
+	scope := policyscope.Scope{Scope: policyscope.ScopeChannels, PlanChannels: []PlanChannelTarget{{PlanID: 11, ChannelID: 7}}}
+	if !scope.Allows(11, 7) || scope.Allows(12, 7) {
+		t.Fatal("a requestaudit pair must gate exactly like a policyscope pair")
 	}
 }

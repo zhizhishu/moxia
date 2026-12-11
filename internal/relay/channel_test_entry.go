@@ -13,8 +13,13 @@ import (
 // 直接以参数指定被测渠道——不是请求头、不是请求体字段、不是 gin context 里
 // 偷渡的标记，外部调用者无法伪造，relay 的 HTTP 入口永远拿不到它。检测请求
 // 与一次真实转发在字节层面无法区分（指纹/形状/cloak/闸门/attempts/转发日志
-// 全链一致），差异全部是「不碰用户侧」：不鉴权、不选路、不占额度、不注入
+// 全链一致），差异全部是「不碰用户侧」：不鉴权、不选路、不占额度、默认不注入
 // 提示词。渠道 RPM 照计（fix-1127 用户拍板「层层约束」：测试花的是渠道真实名额）。
+//
+// 唯一例外是红队实验：进程内发送器可以显式标记一个「模拟方案」
+// （MarkInternalTestSimulatedPlan），让这次检测按那个方案读提示词规则并按
+// (方案, 渠道) 判脱敏。标记只在 HandlerForChannelTest 这条内测入口生效
+// （internalTestChannel != nil），公共 HTTP 入口与真实用户流量永远读不到它。
 //
 // 身份：合成上下文不带任何 API Key/用户（api_key_id/user_id 全零值）。统计与
 // last_used 的 op 层函数对零 id 本来就是空操作；日志行以
@@ -30,6 +35,39 @@ func MarkSuppressInternalTestRelayLog(c *gin.Context) {
 	if c != nil {
 		c.Set(suppressRelayLogContextKey, true)
 	}
+}
+
+// simulatedPlanContextKey 是 gin context 里「本次内部测试按这个方案 ID 判范围」的键。
+//
+// 写入者只有进程内的红队实验发送器（modeltest.RelaySender 在显式设置模拟方案时打标），
+// 且只在内测入口被读（handlerImpl 的 internalTestChannel != nil 分支）：HTTP 公共入口
+// 读到的恒为 0，与真实用户流量、普通渠道测试、模型检测、hlwy 采样、基线红队跑批完全一致。
+const simulatedPlanContextKey = "moxia_internal_test_simulated_plan"
+
+// MarkInternalTestSimulatedPlan 标记本次内部测试按 planID 这个模拟方案判范围。
+// 没上下文或 planID <= 0 时是空操作（0 = 不模拟，按无方案处理）。
+func MarkInternalTestSimulatedPlan(c *gin.Context, planID int) {
+	if c == nil || planID <= 0 {
+		return
+	}
+	c.Set(simulatedPlanContextKey, planID)
+}
+
+// InternalTestSimulatedPlanID 报告本次内部测试显式标记的模拟方案 ID。
+// 没上下文 / 没标记 / 类型不对 / 非正数一律返回 0。
+func InternalTestSimulatedPlanID(c *gin.Context) int {
+	if c == nil {
+		return 0
+	}
+	value, ok := c.Get(simulatedPlanContextKey)
+	if !ok {
+		return 0
+	}
+	planID, ok := value.(int)
+	if !ok || planID <= 0 {
+		return 0
+	}
+	return planID
 }
 
 // disableFirstTokenTimeoutContextKey 是 gin context 里「本条内部测试请求不做首字超时判定」

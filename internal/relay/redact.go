@@ -85,10 +85,10 @@ func sharedRedactEngine() (*redact.Engine, error) {
 // Defect F9: on any such read error we deliberately report the switch as ON
 // (fail-closed). An undecidable master switch must never silently disable
 // protection (the old `return false` was a fail-OPEN). Because inboundRedactActive
-// still requires the per-channel opt-in (channel.RedactEnabled), a read failure can
-// only ever OVER-protect a channel that already asked for redaction — it never sends
-// cleartext for a channel that did not opt in. The request-level sticky flag is
-// checked before this and is unaffected.
+// still requires the per-(plan, channel) opt-in (op.RedactScopeMatch; legacy =
+// channel.RedactEnabled), a read failure can only ever OVER-protect a target whose
+// opt-in was already set — it never sends cleartext for one that did not opt in.
+// The request-level sticky flag is checked before this and is unaffected.
 func redactGlobalEnabled() bool {
 	if v, err := op.SettingGetBool(dbmodel.SettingKeyRedactEnabled); err == nil {
 		return v
@@ -129,12 +129,12 @@ func inboundRedactProtocol(t inbound.InboundType) string {
 
 // inboundRedactActive reports whether this attempt should redact the inbound
 // client text. Order matters (defect #7): the request-level STICKY flag is checked
-// FIRST, then the global master switch, then the channel opt-in. A request that has
-// already pinned protection (redactRequired) keeps it for the REST of the request
-// even if the global master switch is flipped off mid-request — the switch only
-// governs NEW requests. The request client-format must be one of the covered
-// protocols and the request must not be an embedding or a media-generation bridge
-// (image/video paths stay untouched this round). A nil channel is always inactive.
+// FIRST, then the global master switch, then the per-(plan, channel) opt-in
+// (op.RedactScopeMatch; legacy = channel.RedactEnabled). A request that already
+// pinned protection (redactRequired) keeps it for the REST of the request even if
+// the global master switch is flipped off mid-request — the switch only governs NEW
+// requests. The request client-format must be one of the covered protocols and not
+// an embedding/media-generation bridge (image/video untouched); nil channel inactive.
 func (ra *relayAttempt) inboundRedactActive() bool {
 	if ra == nil || ra.channel == nil {
 		return false
@@ -147,7 +147,7 @@ func (ra *relayAttempt) inboundRedactActive() bool {
 	if !redactGlobalEnabled() {
 		return false
 	}
-	if ra.channel.RedactEnabled {
+	if op.RedactScopeMatch(ra.accessPlanID, ra.channel.ID, ra.channel.RedactEnabled) {
 		return ra.inboundRedactCovered() && !ra.inboundRedactExcludedRequest()
 	}
 	return false
@@ -234,7 +234,7 @@ func (ra *relayAttempt) inboundRedactSkippedByClient() string {
 	if ra == nil || ra.channel == nil {
 		return ""
 	}
-	optedIn := ra.redactRequired || (redactGlobalEnabled() && ra.channel.RedactEnabled)
+	optedIn := ra.redactRequired || (redactGlobalEnabled() && op.RedactScopeMatch(ra.accessPlanID, ra.channel.ID, ra.channel.RedactEnabled))
 	if !optedIn || !ra.inboundRedactCovered() {
 		return ""
 	}
@@ -243,7 +243,7 @@ func (ra *relayAttempt) inboundRedactSkippedByClient() string {
 
 // noteRedactSkippedByClient writes that audit line. Warn, not Info: for the operator this
 // is the same class of event as a channel being switched off, and it names nothing
-// sensitive (channel identity, exclusion reason, client-supplied model name only).
+// sensitive (plan/channel identity, exclusion reason, client-supplied model name only).
 func (ra *relayAttempt) noteRedactSkippedByClient() {
 	reason := ra.inboundRedactSkippedByClient()
 	if reason == "" {
@@ -253,8 +253,8 @@ func (ra *relayAttempt) noteRedactSkippedByClient() {
 	if ra.internalRequest != nil {
 		reqModel = ra.internalRequest.Model
 	}
-	log.Warnf("credential redaction skipped for this request: channel %d(%s) is opted in, but the request was classified as %s, so nothing was masked (model %q)",
-		ra.channel.ID, ra.channel.Name, reason, reqModel)
+	log.Warnf("credential redaction skipped for this request: channel %d(%s) is opted in for plan %d, but the request was classified as %s, so nothing was masked (model %q)",
+		ra.channel.ID, ra.channel.Name, ra.accessPlanID, reason, reqModel)
 }
 
 // applyInboundRedactionCore redacts THIS attempt's client-protocol request payload

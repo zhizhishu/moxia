@@ -10,6 +10,7 @@ import (
 
 	"github.com/zhizhishu/moxia/internal/db"
 	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/policyscope"
 	"gorm.io/gorm"
 )
 
@@ -28,6 +29,7 @@ var promptRuleUpdateColumns = []string{
 	"name", "enabled", "text", "position",
 	"plan_mode", "plan_ids", "include_no_plan",
 	"channel_mode", "channel_ids", "model_mode", "models",
+	"plan_channels", "exclude_plan_ids", "exclude_channel_ids", "exclude_plan_channels",
 	"audience", "sort", "updated_at",
 }
 
@@ -63,7 +65,16 @@ func validatePromptRule(rule *dbmodel.PromptRule) error {
 	if err := validatePromptRuleScope(rule); err != nil {
 		return err
 	}
-	return validatePromptRuleIDList(rule.PlanIDs, "plan_ids", rule.ChannelIDs, "channel_ids")
+	if err := validatePromptRuleIDList(rule.PlanIDs, "plan_ids", rule.ChannelIDs, "channel_ids"); err != nil {
+		return err
+	}
+	if err := validatePromptRuleIDList(rule.ExcludePlanIDs, "exclude_plan_ids", rule.ExcludeChannelIDs, "exclude_channel_ids"); err != nil {
+		return err
+	}
+	if err := validatePromptRulePairs(rule.PlanChannels, "plan_channels"); err != nil {
+		return err
+	}
+	return validatePromptRulePairs(rule.ExcludePlanChannels, "exclude_plan_channels")
 }
 
 // validatePromptRuleScope 校验 selected 作用域「至少选一项」约束（不查库）：
@@ -141,6 +152,23 @@ func validatePromptRuleIDs(ids []int, field string) error {
 			return fmt.Errorf("%w: %s contains duplicate %d", ErrPromptRuleInvalid, field, id)
 		}
 		seen[id] = struct{}{}
+	}
+	return nil
+}
+
+// validatePromptRulePairs 校验一个「方案 × 渠道」配对列表：每一对必须双正（只写
+// 一半的目标语义上不成立），同一对不重复（集合语义下多余项只会让 UI 困惑，显式
+// 报错不静默去重）。
+func validatePromptRulePairs(pairs []policyscope.PlanChannelTarget, field string) error {
+	seen := make(map[policyscope.PlanChannelTarget]struct{}, len(pairs))
+	for _, pair := range pairs {
+		if pair.PlanID <= 0 || pair.ChannelID <= 0 {
+			return fmt.Errorf("%w: %s contains non-positive pair (%d, %d)", ErrPromptRuleInvalid, field, pair.PlanID, pair.ChannelID)
+		}
+		if _, dup := seen[pair]; dup {
+			return fmt.Errorf("%w: %s contains duplicate pair (%d, %d)", ErrPromptRuleInvalid, field, pair.PlanID, pair.ChannelID)
+		}
+		seen[pair] = struct{}{}
 	}
 	return nil
 }
