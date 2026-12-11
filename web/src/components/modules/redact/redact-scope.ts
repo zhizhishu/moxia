@@ -4,7 +4,7 @@
 import {
     normalizePolicyScope, policyScopeAllows,
     type PlanChannelTarget, type PolicyScopeFields,
-} from '../../components/common/policy-scope/scope-logic';
+} from '../../common/policy-scope/scope-logic';
 
 /** 一个渠道的覆盖：目标 = 没有方案这一次（plan 0）+ 每个在册方案各一次。 */
 export type ChannelScopeCoverage = {
