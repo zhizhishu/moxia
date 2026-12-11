@@ -8,6 +8,7 @@ import { hlwyComparabilityLabel, hlwyComparabilityTone, hlwyConditionCompareRows
 } from './hlwy';
 import type { HlwyBaselineEntry,
 } from '@/api/endpoints/model-audit';
+import { NumberTicker } from '../../ui/number-ticker';
 
 /**
  * 报告页的「基准对照」块。
@@ -99,6 +100,8 @@ export function BaselineComparisonCard({
     const [expandAll, setExpandAll] = useState(false);
     const [recomparePick, setRecomparePick] = useState('');
     const tone = hlwyComparabilityTone(view.comparability);
+    const saveLabel = saving ? '保存中…' : '保存这次结果作参考';
+    const compareLabel = recomparePending ? '比较中…' : '比较';
     const visibleMatches = expandAll ? view.matches : view.top;
     const conditionRows = hlwyConditionRows(view.conditions);
     // 主对照的采样条件从快照表里查；查不到就不做对照，不拿本轮条件充数。
@@ -124,9 +127,9 @@ export function BaselineComparisonCard({
     }));
 
     return (
-        <div className="w-full min-w-0 max-w-full space-y-3 rounded-xl border border-border p-3 [overflow-wrap:anywhere]">
+        <div data-slot="region" className="w-full min-w-0 max-w-full space-y-3 rounded-2xl bg-surface-region p-4 [overflow-wrap:anywhere]">
             {recompareActive && (
-                <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-2 py-1.5 text-[11px] leading-5 text-amber-900">
+                <div className="flex flex-wrap items-center gap-2 rounded-xl bg-amber-500/10 px-3 py-2 text-[11px] leading-5 text-amber-900 dark:text-amber-200">
                     <span>下面是本地重算的预览，存下来的原报告没有改动。</span>
                     <button type="button" className="underline" onClick={onRestoreOriginal}>
                         改回原报告
@@ -149,7 +152,7 @@ export function BaselineComparisonCard({
             </div>
 
             {view.problem && (
-                <p className="rounded-lg bg-muted/40 px-2 py-1.5 text-[11px] leading-5 text-muted-foreground">
+                <p className="text-[11px] leading-5 text-muted-foreground">
                     报告只能部分读取：{view.problem}。下面只展示能确认的内容。
                 </p>
             )}
@@ -158,7 +161,7 @@ export function BaselineComparisonCard({
             <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] leading-5">
                 {view.counts ? (
                     <>
-                        <span className="font-medium">收到{view.counts.valid}个有效回答</span>
+                        <span className="font-medium">收到<NumberTicker value={view.counts.valid} />个有效回答</span>
                         {view.counts.invalid > 0 && <span className="text-muted-foreground">无效 {view.counts.invalid}</span>}
                         {view.counts.failed > 0 && <span className="text-muted-foreground">失败 {view.counts.failed}</span>}
                         {view.counts.unresolved > 0 && <span className="text-amber-700">未确认 {view.counts.unresolved}</span>}
@@ -172,17 +175,17 @@ export function BaselineComparisonCard({
                 <p className="text-[11px] leading-5 text-amber-800">{hlwyStopReasonLabel(view.stopReason)}</p>
             )}
             {view.partial && (
-                <p className="rounded-lg bg-muted/40 px-2 py-1.5 text-[11px] leading-5 text-muted-foreground">
+                <p className="text-[11px] leading-5 text-muted-foreground">
                     这一轮提前结束了，下面保留了已收到的回答。
                 </p>
             )}
             {/* 分数 + 旁边就是来源/日期/样本量：光看分数不足以判断这份基准够不够格。 */}
-            <div className="min-w-0 rounded-lg bg-muted/30 px-3 py-2">
+            <div className="min-w-0 rounded-xl bg-raised p-4 shadow-raised">
                 <p className="mb-1 text-sm font-medium break-all">{view.chosen?.label || chosenSnapshot?.label || '参考名称未知'}</p>
                 {view.hasScore && view.chosen?.percent ? (
                     <>
                         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                            <span className="shrink-0 text-2xl font-semibold tabular-nums">{view.chosen.percent}</span>
+                            <span className="shrink-0 text-2xl font-semibold tabular-nums"><NumberTicker value={view.chosen.percent} /></span>
                             <span className="text-xs text-muted-foreground">相似度</span>
                         </div>
                         <p className="mt-0.5 text-[11px] leading-5 text-muted-foreground">
@@ -233,10 +236,10 @@ export function BaselineComparisonCard({
                                 <li
                                     key={match.baselineId}
                                     className={cn(
-                                        'rounded-lg border px-2 py-1.5 text-[11px] leading-5',
+                                        'rounded-xl px-2 py-2 text-[11px] leading-5',
                                         match.baselineId === view.chosenBaselineId
-                                            ? 'border-primary/40 bg-primary/5'
-                                            : 'border-border bg-background'
+                                            ? 'bg-raised shadow-raised'
+                                            : ''
                                     )}
                                 >
                                     <div className="flex min-w-0 items-baseline gap-x-2 gap-y-1">
@@ -260,7 +263,7 @@ export function BaselineComparisonCard({
 
             <DistributionChart view={view} />
             {/* 分数成分 + 基准快照指纹：只给一个总分等于让人无从复核。 */}
-            <details className="rounded-lg bg-muted/30 px-2 py-1.5">
+            <details className="min-w-0">
                 <summary className="cursor-pointer list-none text-[11px] font-medium text-muted-foreground">
                     计算详情
                 </summary>
@@ -338,7 +341,7 @@ export function BaselineComparisonCard({
                     </div>
                 )}
             </details>
-            <details className="rounded-lg bg-muted/30 px-2 py-1.5">
+            <details className="min-w-0">
                 <summary className="cursor-pointer list-none text-[11px] font-medium text-muted-foreground">
                     采样设置
                 </summary>
@@ -384,7 +387,7 @@ export function BaselineComparisonCard({
                 )}
             </details>
             {/* 导出：一个完整报告（白名单），一个旧格式（能被别的 hlwy 工具读）。 */}
-            <div className="space-y-2 border-t border-border pt-2">
+            <div className="space-y-2">
                 <div className="flex flex-wrap gap-2">
                     <Button variant="outline" size="sm" onClick={onExportFull}>
                         导出数据
@@ -399,7 +402,11 @@ export function BaselineComparisonCard({
                 </div>
             <div className="flex flex-wrap items-center gap-2">
                     <Button variant="outline" size="sm" onClick={onSave} disabled={!saveEligibility.eligible || saving}>
-                        {saving ? '保存中…' : '保存这次结果作参考'}
+                        <span data-slot="state-stack">
+                            <span key={saveLabel} data-state-label="">{saveLabel}</span>
+                            <span aria-hidden="true" data-ghost="保存这次结果作参考" />
+                            <span aria-hidden="true" data-ghost="保存中…" />
+                        </span>
                     </Button>
                     <span className="text-[11px] text-muted-foreground">
                         {!saveEligibility.eligible && saveEligibility.reason}
@@ -429,7 +436,11 @@ export function BaselineComparisonCard({
                             disabled={!recomparePick || recomparePending || recompareBlocked}
                             onClick={() => onRecompare(recomparePick)}
                         >
-                            {recomparePending ? '比较中…' : '比较'}
+                            <span data-slot="state-stack">
+                                <span key={compareLabel} data-state-label="">{compareLabel}</span>
+                                <span aria-hidden="true" data-ghost="比较" />
+                                <span aria-hidden="true" data-ghost="比较中…" />
+                            </span>
                         </Button>
                     </div>
                     {recomparePickEntry && (

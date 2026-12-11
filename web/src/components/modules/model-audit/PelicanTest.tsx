@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import type { CSSProperties } from 'react';
 import { Download, Loader2, Sparkles } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle,
@@ -161,6 +162,7 @@ export function PelicanTest({ channels }: { channels: Channel[] }) {
     const preset = PRESETS.find((item) => item.kind === kind) ?? PRESETS[0];
     const prompt = kind === 'custom' ? customPrompt : preset.prompt;
     const count = validTargets.length;
+    const createLabel = `一起出图 · ${count} 次请求`;
     const remaining = budget ? budget.remaining : null;
     const overBudget = remaining !== null && count > remaining;
     const disabledReason =
@@ -223,8 +225,14 @@ export function PelicanTest({ channels }: { channels: Channel[] }) {
             <section className="rounded-3xl border border-border bg-card p-4 sm:p-5">
                 <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
                     <div className="min-w-0 flex-1 space-y-2">
-            <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-xs text-muted-foreground">题目</span>
+                        <div
+                            role="group"
+                            aria-label="题目"
+                            data-slot="seg-glide"
+                            style={{ '--seg-n': PRESETS.length, '--seg-i': Math.max(0, PRESETS.findIndex((item) => item.kind === kind)), '--seg-pad': '2px', '--seg-radius': '9999px' } as CSSProperties}
+                            className="grid w-full grid-cols-3 rounded-full bg-muted p-0.5"
+                        >
+                            <span aria-hidden="true" data-seg-pill="" />
                             {PRESETS.map((item) => (
                                 <button
                                     key={item.kind}
@@ -232,8 +240,8 @@ export function PelicanTest({ channels }: { channels: Channel[] }) {
                                     aria-pressed={kind === item.kind}
                                     onClick={() => setKind(item.kind)}
                                     className={cn(
-                                        'rounded-full border px-3 py-1 text-xs transition-colors',
-                                        kind === item.kind ? 'border-primary bg-primary/10 font-semibold text-primary' : 'border-border text-muted-foreground hover:bg-muted',
+                                        'relative min-w-0 truncate whitespace-nowrap rounded-full px-2 py-1.5 text-xs transition-colors max-md:min-h-11',
+                                        kind === item.kind ? 'font-semibold text-foreground' : 'text-muted-foreground hover:text-foreground',
                                     )}
                                 >
                                     {item.label}
@@ -259,12 +267,12 @@ export function PelicanTest({ channels }: { channels: Channel[] }) {
                                     maxLength={PROMPT_LIMIT}
                                     rows={3}
                                     placeholder="比如：Generate an SVG of a cat playing piano（让它交 SVG 或 HTML 才能在框里显示）"
-                                    className="w-full resize-y rounded-xl border border-border bg-muted/30 px-3 py-2 font-mono text-base outline-none focus-visible:ring-2 focus-visible:ring-ring sm:text-sm"
+                                    className="w-full resize-y rounded-xl border border-input bg-background px-4 py-2 font-mono text-base outline-none focus-visible:ring-2 focus-visible:ring-ring sm:text-sm"
                                 />
                                 <p className="text-right text-[11px] text-muted-foreground">{customPrompt.length} / {PROMPT_LIMIT}</p>
                             </div>
                         ) : (
-                            <p className="rounded-xl bg-muted/50 px-3 py-2 font-mono text-sm [overflow-wrap:anywhere]">{prompt}</p>
+                            <p data-slot="code-region" className="rounded-2xl p-4 font-mono text-sm leading-5 [overflow-wrap:anywhere]">{prompt}</p>
                         )}
                     </div>
                     <div className="flex w-full flex-col gap-2 lg:w-72 lg:shrink-0">
@@ -288,7 +296,10 @@ export function PelicanTest({ channels }: { channels: Channel[] }) {
                             title={disabledReason || undefined}
                         >
                             {createRound.isPending ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />}
-                            一起出图 · {count} 次请求
+                            <span data-slot="state-stack">
+                                <span key={createLabel} data-state-label="">{createLabel}</span>
+                                <span aria-hidden="true" data-ghost={`一起出图 · ${MAX_MODELS} 次请求`} />
+                            </span>
                         </Button>
                         {disabledReason && count > 0 && <p className="text-xs text-amber-700 dark:text-amber-400">{disabledReason}</p>}
                     </div>
@@ -330,11 +341,11 @@ export function PelicanTest({ channels }: { channels: Channel[] }) {
             )}
 
             {round && round.prompt && (
-                <p className="px-1 font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">题目：{round.prompt}{round.reasoning_effort && ` · 所选档位：${creativeEffortLabel(round.reasoning_effort)}`}</p>
+                <p data-slot="code-region" className="mx-1 rounded-2xl p-4 font-mono text-xs leading-5 [overflow-wrap:anywhere]">题目：{round.prompt}{round.reasoning_effort && ` · 所选档位：${creativeEffortLabel(round.reasoning_effort)}`}</p>
             )}
 
             {readFailed ? (
-                <div className="rounded-3xl border border-dashed border-destructive/40 bg-destructive/5 p-8 text-center text-sm">
+                <div data-slot="region" className="rounded-2xl bg-destructive/5 p-8 text-center text-sm">
                     <p className="font-medium text-destructive">读取失败</p>
                     <p className="mt-1 text-xs text-muted-foreground">没读到这一轮（网络或服务端出错），不是图被删了。</p>
                     <Button type="button" variant="outline" size="sm" data-compact="true" className="mt-3 h-8 rounded-lg text-xs max-sm:min-h-11 max-sm:min-w-11" onClick={retryRead}>
@@ -342,13 +353,13 @@ export function PelicanTest({ channels }: { channels: Channel[] }) {
                     </Button>
                 </div>
             ) : activeRoundId === '' ? (
-                <div className="rounded-3xl border border-dashed border-border/70 bg-muted/20 p-8 text-center text-sm text-muted-foreground">
+                <div data-slot="region" className="rounded-2xl bg-surface-region p-8 text-center text-sm text-muted-foreground">
                     选几个模型，点「一起出图」，它们画的鹈鹕会并排出现在这里。
                 </div>
             ) : itemsLoading && !items ? (
                 <p className="px-1 text-sm text-muted-foreground">正在读这一轮…</p>
             ) : (items ?? []).length === 0 ? (
-                <div className="rounded-3xl border border-dashed border-border/70 bg-muted/20 p-8 text-center text-sm text-muted-foreground">
+                <div data-slot="region" className="rounded-2xl bg-surface-region p-8 text-center text-sm text-muted-foreground">
                     这一轮的图都删掉了。
                 </div>
             ) : (
@@ -391,7 +402,7 @@ export function PelicanTest({ channels }: { channels: Channel[] }) {
                             </Button>
                         )}
                     </DialogHeader>
-                    <div className="min-h-0 flex-1 overflow-hidden rounded-xl border border-border">
+                    <div className="min-h-0 flex-1 overflow-hidden rounded-2xl bg-muted/30">
                         {zoom && <CreativeFrame item={zoom} />}
                     </div>
                 </DialogContent>
@@ -404,13 +415,13 @@ export function PelicanTest({ channels }: { channels: Channel[] }) {
                             {source?.content ? `提取出的 ${source.format === 'html' ? 'HTML' : 'SVG'}（原样显示，不执行）` : '模型的原文回复'}
                         </DialogDescription>
                     </DialogHeader>
-                    <pre className="min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-all rounded-xl bg-muted/50 p-3 font-mono text-xs">
+                    <pre data-slot="code-region" className="min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-all rounded-2xl p-4 font-mono text-xs leading-5">
                         {source ? (source.content || source.raw || source.error || '（空）') : ''}
                     </pre>
                     {source?.content && source.raw && source.raw !== source.content && (
                         <details className="text-xs">
                             <summary className="cursor-pointer text-muted-foreground">看完整原文</summary>
-                            <pre className="mt-2 max-h-60 overflow-auto whitespace-pre-wrap break-all rounded-xl bg-muted/50 p-3 font-mono">{source.raw}</pre>
+                            <pre data-slot="code-region" className="mt-2 max-h-60 overflow-auto whitespace-pre-wrap break-all rounded-2xl p-4 font-mono leading-5">{source.raw}</pre>
                         </details>
                     )}
                 </DialogContent>

@@ -24,7 +24,7 @@ export function FingerprintPromptToggle() {
             },
         );
     return (
-        <div className="ml-6 flex min-w-0 items-center justify-between gap-2 rounded-lg bg-muted/40 px-2 py-1.5 text-[11px] text-muted-foreground">
+        <div className="ml-6 flex min-w-0 items-center justify-between gap-2 rounded-lg bg-raised px-2 py-1.5 text-[11px] text-muted-foreground shadow-raised">
             <span className="min-w-0 break-words">{random ? '随机出题：每次换语言和措辞，防被认出' : '固定题：对照用，题目公开'}</span>
             <Switch checked={random} onCheckedChange={toggle} disabled={setSetting.isPending} aria-label="指纹随机出题" />
         </div>
@@ -77,7 +77,7 @@ export function PassiveProbeCard({ onOpenFindings }: { onOpenFindings: (model: s
                 <Switch checked={enabled} onCheckedChange={toggle} disabled={setSetting.isPending} />
             </div>
             {enabled && logAnomalies?.too_few_samples && (
-                <p className="mt-2 rounded-xl bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
+                <p data-slot="region" className="mt-2 rounded-2xl bg-surface-region px-3 py-2 text-xs text-muted-foreground">
                     近 {days} 天调用太少，暂时看不出问题
                 </p>
             )}
@@ -112,12 +112,16 @@ export function RecentAudits({ onOpenAll, onOpenJob }: { onOpenAll: () => void; 
                     <ChevronRight className="size-3.5" />
                 </button>
             </div>
-            <ul className="mt-3 space-y-1">
-                {items.map((job) => {
+            <ul data-slot="reveal-rows" className="mt-3 space-y-1">
+                {items.map((job, index) => {
                     const row = recentJobLabel(job);
                     const pct = job.total > 0 ? Math.min(100, Math.round((job.finished / job.total) * 100)) : 0;
                     return (
-                        <li key={job.id} className="flex min-w-0 items-center gap-2 rounded-xl px-2 py-2">
+                        <li
+                            key={job.id}
+                            style={{ animationDelay: `${Math.min(index, 8) * 30}ms` }}
+                            className="flex min-w-0 animate-[reveal-in_240ms_var(--motion-enter-ease)_backwards] items-center gap-2 rounded-xl px-2 py-2 motion-reduce:animate-none"
+                        >
                             <span className={cn(
                                 'flex size-6 shrink-0 items-center justify-center rounded-full',
                                 row.tone === 'ok' && 'bg-primary/15 text-primary',

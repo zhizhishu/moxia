@@ -1,7 +1,7 @@
 'use client';
 
 import { type Dispatch, type SetStateAction, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, KeyRound, Loader2, MessageSquareText, GitBranch, Radio } from 'lucide-react';
+import { KeyRound, Loader2, MessageSquareText, GitBranch, Radio } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { ApiError } from '@/api/types';
 import { useAccessPlanList } from '@/api/endpoints/access-plan';
@@ -22,6 +22,7 @@ import { buildIdentityPreset, upsertIdentityPreset, type IdentityPresetMode } fr
 import { RuleList } from './rule-list';
 import { RuleEditor, type ChannelOption, type PlanOption } from './rule-editor';
 import { MergePreview } from './merge-preview';
+import { GlideTabs } from './motion-bits';
 import {
     NEW_RULE_KEY,
     type PromptRuleDraftMap,
@@ -127,18 +128,6 @@ const BOTTOM_PAD = 'pb-[calc(var(--mobile-nav-height)+1rem)] md:pb-4';
 
 type WorkspaceTab = 'rules' | 'preview' | 'redteam';
 
-function PanelBar({ title, onBack }: { title: string; onBack: () => void }) {
-    return (
-        <div className="flex flex-wrap items-center gap-2 px-1">
-            <Button type="button" variant="outline" size="sm" className="h-9 shrink-0 rounded-xl px-2 max-sm:min-h-0 max-sm:min-w-0" onClick={onBack}>
-                <ChevronLeft className="size-4" />
-                返回规则
-            </Button>
-            <span className="text-sm font-semibold">{title}</span>
-        </div>
-    );
-}
-
 /** 管理员工作区：规则表 / 合并预览 / 破甲实验。三个面板都保持挂载，切走不卸载、不丢草稿。 */
 function AdminPromptWorkspace() {
     const [tab, setTab] = useState<WorkspaceTab>('rules');
@@ -192,14 +181,15 @@ function AdminPromptWorkspace() {
         { value: 'preview', label: '合并预览' },
         { value: 'redteam', label: '破甲实验' },
     ];
-    // 面板顶上那行用同一个标签表，不另写一份文案。
-    const tabLabel = (value: WorkspaceTab) => tabs.find((item) => item.value === value)?.label ?? '';
-
+    // 顶层页签与两个面板返回都共用这张表，不另写一份文案。
     const dataLoading = plansLoading || channelsLoading || rulesLoading;
 
     return (
         <div className="flex h-full min-h-0 min-w-0 max-w-full flex-col overflow-hidden">
             {/* 三个面板常驻挂载：切面板、切条目都不丢未保存草稿。 */}
+            <div className="shrink-0 px-1 py-2">
+                <GlideTabs ariaLabel="提示词工作区" value={tab} options={tabs} onChange={switchTab} className="max-sm:w-full" />
+            </div>
             <div className="min-h-0 flex-1" hidden={tab !== 'rules'}>
                 <AdminRulesView
                     rules={rules}
@@ -213,17 +203,11 @@ function AdminPromptWorkspace() {
                     onRedteam={() => switchTab('redteam')}
                 />
             </div>
-            <div className="min-h-0 flex-1" hidden={tab !== 'preview'}>
-                <div className={cn('h-full min-h-0 min-w-0 max-w-full space-y-4 overflow-hidden overflow-y-auto overscroll-contain px-1', BOTTOM_PAD)}>
-                    <PanelBar title={tabLabel('preview')} onBack={() => switchTab('rules')} />
-                    <MergePreview plans={plans} channels={channels} loading={dataLoading} rulesVersion={rulesVersion} />
-                </div>
+            <div className={cn('min-h-0 flex-1 space-y-4 overflow-hidden overflow-y-auto overscroll-contain px-1', BOTTOM_PAD)} hidden={tab !== 'preview'}>
+                <MergePreview plans={plans} channels={channels} loading={dataLoading} rulesVersion={rulesVersion} />
             </div>
-            <div className="min-h-0 flex-1" hidden={tab !== 'redteam'}>
-                <div className={cn('h-full min-h-0 min-w-0 max-w-full space-y-4 overflow-hidden overflow-y-auto overscroll-contain px-1', BOTTOM_PAD)}>
-                    <PanelBar title={tabLabel('redteam')} onBack={() => switchTab('rules')} />
-                    <RedTeamLab />
-                </div>
+            <div className={cn('min-h-0 flex-1 space-y-4 overflow-hidden overflow-y-auto overscroll-contain px-1', BOTTOM_PAD)} hidden={tab !== 'redteam'}>
+                <RedTeamLab />
             </div>
         </div>
     );

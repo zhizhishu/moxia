@@ -14,6 +14,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
 import { InfoTip } from '../dashboard/parts';
+import { Collapse, StateLabel } from './motion-bits';
 import { appendIdentityPreset } from './prompt-identity';
 import {
     type PromptRuleDraft,
@@ -51,7 +52,7 @@ function SegControl<T extends string>({
             role="radiogroup"
             aria-label={label}
             data-compact="true"
-            className={cn('flex min-h-9 w-full max-w-full items-center overflow-x-auto rounded-xl border border-input bg-muted/40 p-0.5 text-xs', disabled && 'opacity-50')}
+            className={cn('flex min-h-9 w-full max-w-full items-center overflow-x-auto rounded-xl bg-muted p-0.5 text-xs', disabled && 'opacity-50')}
         >
             {options.map((option) => (
                 <button
@@ -65,7 +66,7 @@ function SegControl<T extends string>({
                     title={option.label}
                     className={cn(
                         'min-h-8 flex-1 shrink-0 rounded-lg px-2 transition-colors',
-                        value === option.value ? 'bg-background font-medium text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground',
+                        value === option.value ? 'bg-raised font-medium text-foreground shadow-raised' : 'text-muted-foreground hover:text-foreground',
                         disabled && 'cursor-not-allowed',
                     )}
                 >
@@ -95,10 +96,10 @@ function ToggleChip({
             title={title}
             onClick={onClick}
             className={cn(
-                'min-h-9 shrink-0 rounded-full border px-3 text-[13px] transition-colors',
+                'min-h-9 shrink-0 rounded-full border px-3 text-[13px] transition-colors max-md:min-h-11',
                 active
                     ? 'border-primary/50 bg-primary/10 font-semibold text-primary before:content-["✓_"]'
-                    : 'border-border bg-card text-muted-foreground hover:text-foreground',
+                    : 'border-raised-border bg-raised text-muted-foreground shadow-raised hover:text-foreground',
             )}
         >
             {children}
@@ -279,7 +280,7 @@ export function RuleEditor({
                                 size="sm"
                                 variant="outline"
                                 data-compact="true"
-                                className="h-8 shrink-0 rounded-xl px-2 max-sm:min-h-0 max-sm:min-w-0"
+                                className="h-8 shrink-0 rounded-xl px-2"
                                 disabled={saving || !identityPreset}
                                 onClick={() => onChange((current) => ({ ...current, text: appendIdentityPreset(current.text, identityPreset) }))}
                                 title="只把模板填进这条草稿，不自动保存、启用或删除原内容"
@@ -291,7 +292,7 @@ export function RuleEditor({
                         </div>
                     </div>
 
-                    <div className="mt-4 border-t border-border/70 pt-3">
+                    <div className="mt-6">
                         <div className="mb-3 flex flex-wrap items-center gap-1">
                             <h4 className="text-sm font-semibold">作用范围</h4>
                             <InfoTip label="作用范围说明">方案、渠道、模型、对谁都是过滤条件；全选就是全局规则，任何请求都命中。</InfoTip>
@@ -351,7 +352,7 @@ export function RuleEditor({
                                         options={CHANNEL_MODE_OPTIONS}
                                         onChange={(mode) => onChange((current) => ({ ...current, channel_mode: mode as PromptRuleChannelMode }))}
                                     />
-                                    {value.channel_mode !== 'all' ? (
+                                    <Collapse open={value.channel_mode !== 'all'}>
                                         <div className="mt-2 flex flex-wrap gap-1.5" role="group" aria-label="勾选渠道">
                                             {channels.map((channel) => (
                                                 <ToggleChip
@@ -369,7 +370,7 @@ export function RuleEditor({
                                                 </ToggleChip>
                                             ))}
                                         </div>
-                                    ) : null}
+                                    </Collapse>
                                 </ScopeField>
                             </div>
 
@@ -386,7 +387,7 @@ export function RuleEditor({
                                         options={MODEL_MODE_OPTIONS}
                                         onChange={(mode) => onChange((current) => ({ ...current, model_mode: mode as PromptRuleModelMode }))}
                                     />
-                                    {value.model_mode === 'selected' ? (
+                                    <Collapse open={value.model_mode === 'selected'}>
                                         <textarea
                                             value={patternsText}
                                             disabled={saving}
@@ -401,7 +402,7 @@ export function RuleEditor({
                                             className="mt-2 min-h-20 w-full rounded-xl border border-border bg-background px-3 py-2
                                                 font-mono text-sm leading-6 text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring whitespace-pre"
                                         />
-                                    ) : null}
+                                    </Collapse>
                                 </ScopeField>
 
                                 <ScopeField label="对谁" tip="先选「仅管理员」自己试，没问题再放开。" hint="先对管理员自己试，没问题再放开给普通用户。">
@@ -419,7 +420,7 @@ export function RuleEditor({
                         {dirty && saveProblem ? <span role="alert" className="mt-2 inline-block text-xs font-medium text-destructive">{saveProblem}</span> : null}
                         {dirty && !saveProblem ? <span className="mt-2 inline-block text-xs font-medium text-amber-600">有未保存草稿</span> : null}
 
-                        <div className="mt-3 rounded-2xl bg-primary/5 px-3 py-2 text-sm leading-6">
+                        <div data-slot="region" className="mt-3 rounded-2xl bg-surface-region p-4 text-sm leading-6">
                             <b>一句话：</b>
                             {promptRuleOneLineSummary(value, planNames, channelNames)}
                             <button
@@ -452,48 +453,36 @@ export function RuleEditor({
                 {/* 手机两行两组：删除/复制 与 取消/保存，不靠 flex-wrap 随机折行；桌面仍是一行。 */}
                 <div className="flex shrink-0 flex-col gap-2 border-t border-border bg-card px-4 py-3 sm:flex-row sm:items-center sm:px-5">
                     <div className="flex min-w-0 flex-wrap items-center gap-2">
-                        <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            data-compact="true"
-                            className="h-9 shrink-0 rounded-xl px-2 text-destructive max-sm:min-h-0 max-sm:min-w-0"
+                        <Button type="button" size="sm" variant="outline" data-compact="true"
+                            className="h-9 shrink-0 rounded-xl px-2 text-destructive"
                             disabled={deleting || !saved}
                             onClick={confirmDelete ? () => { setConfirmDelete(false); onDelete(); } : () => setConfirmDelete(true)}
                             aria-label={confirmDelete ? '确认删除这条规则' : '删除这条规则'}
                             title={!saved ? '这条还没保存过，不用删' : confirmDelete ? '再点一次就删掉' : '删除这条规则需要两次确认'}
                         >
                             {deleting ? <Loader2 className="size-4 animate-spin" /> : <Trash2 className="size-4" />}
-                            {confirmDelete ? '确认删除' : '删除'}
+                            <StateLabel label={confirmDelete ? '确认删除' : '删除'} ghosts={['删除', '确认删除']} />
                         </Button>
-                        <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            data-compact="true"
-                            className="h-9 shrink-0 rounded-xl px-2 max-sm:min-h-0 max-sm:min-w-0"
+                        <Button type="button" size="sm" variant="outline" data-compact="true"
+                            className="h-9 shrink-0 rounded-xl px-2"
                             disabled={saving || copying || !saved}
                             onClick={onCopy}
                             title={!saved ? '先保存这条，才能复制' : '按保存过的内容复制一条新规则'}
                         >
                             {copying ? <Loader2 className="size-4 animate-spin" /> : <Copy className="size-4" />}
-                            复制为副本
+                            <StateLabel label="复制为副本" ghosts={['复制为副本']} />
                         </Button>
                     </div>
                     <div className="flex min-w-0 items-center gap-2 sm:ml-auto">
-                        <Button type="button" variant="outline" data-compact="true" className="h-9 flex-1 rounded-xl px-3 sm:flex-none max-sm:min-h-0 max-sm:min-w-0" onClick={onClose}>取消</Button>
-                        <Button
-                            type="button"
-                            size="sm"
-                            variant={dirty && !saveProblem ? 'default' : 'outline'}
-                            data-compact="true"
-                            className="h-9 flex-1 rounded-xl px-3 sm:flex-none max-sm:min-h-0 max-sm:min-w-0"
+                        <Button type="button" variant="outline" data-compact="true" className="h-9 flex-1 rounded-xl px-3 sm:flex-none" onClick={onClose}>取消</Button>
+                        <Button type="button" size="sm" variant={dirty && !saveProblem ? 'default' : 'outline'} data-compact="true"
+                            className="h-9 flex-1 rounded-xl px-3 sm:flex-none"
                             disabled={saving || !dirty || Boolean(saveProblem)}
                             onClick={onSave}
                             title={dirty ? (saveProblem ?? (saved ? '保存这条的改动' : '保存新规则')) : '没有改动'}
                         >
                             {saving ? <Loader2 className="size-4 animate-spin" /> : dirty && !saveProblem ? <Check className="size-4" /> : <Save className="size-4" />}
-                            保存
+                            <StateLabel label="保存" ghosts={['保存']} />
                         </Button>
                     </div>
                 </div>

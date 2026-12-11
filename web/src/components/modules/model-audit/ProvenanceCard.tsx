@@ -37,7 +37,7 @@ export function ProvenanceCard({ view }: { view: AuditProvenanceView }) {
     const lead = view.hints.find((hint) => hint.strength === 'strong' || hint.strength === 'medium');
 
     return (
-        <div data-provenance-card className="overflow-hidden rounded-2xl border border-border bg-card">
+        <div data-provenance-card data-slot="region" className="overflow-hidden rounded-2xl bg-surface-region">
             <div className="px-4 pt-3 pb-4">
                 <p className="text-[11px] font-medium tracking-[0.16em] text-muted-foreground">渠道来源</p>
 
@@ -48,11 +48,11 @@ export function ProvenanceCard({ view }: { view: AuditProvenanceView }) {
                             {/* 翻译文案本身已经带「疑似…」的措辞，这里不再重复加前缀。 */}
                             <span className="min-w-0">{labelOf(lead.code)}</span>
                         </p>
-                        <ul className="mt-2 space-y-1.5">
+                        <ul className="mt-2 space-y-2">
                             {view.hints.map((hint, index) => (
                                 <li
                                     key={`${hint.code}-${index}`}
-                                    className="border-t border-border/60 pt-1.5 first:border-t-0 first:pt-0"
+                                    className="min-w-0"
                                 >
                                     <div className="flex items-start justify-between gap-2">
                                         <span className="min-w-0 text-xs">{labelOf(hint.code)}</span>
@@ -81,13 +81,13 @@ export function ProvenanceCard({ view }: { view: AuditProvenanceView }) {
                 )}
 
                 {view.headerFamilies.length > 0 && (
-                    <div className="mt-3 border-t border-border pt-2">
+                    <div className="mt-3">
                         <p className="text-[11px] text-muted-foreground">响应头类别</p>
                         <p className="mt-1 break-all font-mono text-[11px]">{view.headerFamilies.join(' · ')}</p>
                     </div>
                 )}
 
-                <p className="mt-2 border-t border-border pt-2 text-[11px] leading-5 text-muted-foreground/80">
+                <p className="mt-3 text-[11px] leading-5 text-muted-foreground/80">
                     只能发现线索，不能证明是官方正品。
                 </p>
             </div>

@@ -3,6 +3,7 @@
 import { Loader2, Square } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
+import { NumberTicker } from '../../ui/number-ticker';
 import { useAuditJobs, useCancelAuditJob, type AuditJob, type AuditResult } from '@/api/endpoints/model-audit';
 import { ModelAuditQueue, cancelFailureOptions } from './Queue';
 import { isHlwyJob } from './hlwy';
@@ -65,7 +66,7 @@ function RunningCard({
     const queued = position > 0;
     const preset = isHlwyJob(job) ? '数字习惯' : job.preset;
     return (
-        <section className="rounded-3xl border border-border bg-card p-4 sm:p-5">
+        <section className="animate-[reveal-in_240ms_var(--motion-enter-ease)_backwards] rounded-3xl border border-border bg-card p-4 motion-reduce:animate-none sm:p-5">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                 {!queued && <Loader2 className="size-4 shrink-0 animate-spin text-primary" />}
                 {/* 标题常是真实模型名：换行显示全称，不截断。 */}
@@ -78,12 +79,13 @@ function RunningCard({
                 <span className="ml-auto min-w-0 break-words text-xs text-muted-foreground">
                     {queued
                         ? `排第 ${position}，前面的跑完就开始`
-                        : [
-                              req ? `${req.sent} / ${req.planned} 次` : '',
-                              job.total > 1 ? `第 ${Math.min(job.finished + 1, job.total)} / ${job.total} 个模型` : '',
-                          ]
-                              .filter(Boolean)
-                              .join(' · ')}
+                        : (
+                              <>
+                                  {req ? <NumberTicker value={`${req.sent} / ${req.planned} 次`} /> : null}
+                                  {req && job.total > 1 ? ' · ' : null}
+                                  {job.total > 1 ? <NumberTicker value={`第 ${Math.min(job.finished + 1, job.total)} / ${job.total} 个模型`} /> : null}
+                              </>
+                          )}
                 </span>
                 <Button
                     variant="outline"
@@ -128,23 +130,25 @@ export function TasksView({
         // 手机：本页按钮（取消等主要操作）统一 44px 命中区，桌面密度不变。
         <div className="min-w-0 space-y-4 max-sm:[&_button]:min-h-11">
             <div className="flex flex-wrap items-baseline justify-between gap-2 px-1">
-                <h3 className="text-base font-semibold">进行中 · {running.length}</h3>
+                <h3 className="text-base font-semibold">进行中 · <NumberTicker value={running.length} /></h3>
                 <p className="min-w-0 break-words text-xs text-muted-foreground">后台在跑，关掉页面不影响；跑完到下面「记录」里看报告。</p>
             </div>
             {running.length === 0 ? (
-                <div className="rounded-3xl border border-dashed border-border/70 bg-muted/20 p-6 text-center text-sm text-muted-foreground">
+                <div data-slot="region" className="rounded-2xl bg-surface-region p-6 text-center text-sm text-muted-foreground">
                     现在没有在跑的检测。去「检测」选好模型点开始，进度会出现在这里。
                 </div>
             ) : (
-                running.map(({ job, position }) => (
-                    <RunningCard
-                        key={job.id}
-                        job={job}
-                        position={position}
-                        onCancel={() => cancelJob.mutate(job.id, cancelFailureOptions())}
-                        canceling={cancelJob.isPending && cancelJob.variables === job.id}
-                    />
-                ))
+                <div data-slot="reveal-rows" className="space-y-4">
+                    {running.map(({ job, position }) => (
+                        <RunningCard
+                            key={job.id}
+                            job={job}
+                            position={position}
+                            onCancel={() => cancelJob.mutate(job.id, cancelFailureOptions())}
+                            canceling={cancelJob.isPending && cancelJob.variables === job.id}
+                        />
+                    ))}
+                </div>
             )}
             <ModelAuditQueue key={focusJobId ?? 'all'} onOpenReport={onOpenReport} hideActive focusJobId={focusJobId} />
         </div>

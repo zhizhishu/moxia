@@ -1,5 +1,6 @@
 'use client';
 
+import type { CSSProperties } from 'react';
 import { MessageSquareQuote } from 'lucide-react';
 import { PageWrapper } from '@/components/common/PageWrapper';
 import { toast } from '@/components/common/Toast';
@@ -44,6 +45,8 @@ export function ModelAudit() {
     );
     // 顶部三段切换是手机上的主要操作：三个等宽格子各占 1/3，任务数量再长也挤不动
     // 标题（标签不收缩、徽标自己截断）。桌面上收成一行紧凑的横排。
+    const TABS = ['test', 'tasks', 'pelican'] as const;
+    const tabIndex = TABS.indexOf(tab);
     const tabButton = (id: 'test' | 'tasks' | 'pelican', label: string, badge?: string) => (
         <button
             key={id}
@@ -51,8 +54,8 @@ export function ModelAudit() {
             onClick={() => setTab(id)}
             aria-pressed={tab === id}
             className={cn(
-                'flex min-h-11 min-w-0 items-center justify-center gap-1 rounded-xl px-2 py-1 text-sm transition-colors md:min-h-9 md:px-3',
-                tab === id ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-muted',
+                'relative flex min-h-11 min-w-0 items-center justify-center gap-1 rounded-xl px-2 py-1 text-sm transition-colors md:min-h-9 md:px-3',
+                tab === id ? 'text-primary-foreground md:bg-primary' : 'text-muted-foreground hover:text-foreground',
             )}
         >
             <span className="shrink-0 whitespace-nowrap">{label}</span>
@@ -67,7 +70,22 @@ export function ModelAudit() {
     return (
         <PageWrapper className="h-full min-h-0 min-w-0 max-w-full space-y-3 overflow-x-clip overflow-y-auto overscroll-contain rounded-t-3xl pb-[calc(var(--mobile-nav-height)+1rem)] md:space-y-4 md:pb-4">
             <div className="flex min-w-0 flex-col gap-2 px-1 md:flex-row md:items-center md:justify-end">
-                <div className="grid w-full min-w-0 grid-cols-3 gap-1 rounded-2xl border border-border bg-card p-1 md:flex md:w-auto md:shrink-0">
+                {/* 手机：等宽三格 + 单一 pill 滑到当前页签；桌面收成紧凑横排，pill 隐藏、选中格自己铺色。 */}
+                <div
+                    role="group"
+                    aria-label="检测视图"
+                    data-slot="seg-glide"
+                    style={{ '--seg-n': TABS.length, '--seg-i': tabIndex, '--seg-pad': '4px', '--seg-radius': '12px' } as CSSProperties}
+                    className="grid w-full min-w-0 grid-cols-3 gap-1 rounded-2xl bg-muted p-1 md:w-auto md:grid-flow-col md:auto-cols-max"
+                >
+                    {tabIndex >= 0 ? (
+                        <span
+                            aria-hidden="true"
+                            data-seg-pill=""
+                            className="md:hidden"
+                            style={{ width: 'calc((100% - 16px) / 3)', transform: `translateX(calc(${tabIndex} * (100% + 4px)))`, background: 'var(--primary)' }}
+                        />
+                    ) : null}
                     {tabButton('test', '检测')}
                     {tabButton('tasks', '任务', activeJobCount > 0 ? `${activeJobCount} 个在跑` : undefined)}
                     {tabButton('pelican', '鹈鹕测试')}
@@ -107,11 +125,11 @@ export function ModelAudit() {
                         </DialogTitle>
                         <DialogDescription>{openRow?.meta.desc} · {openRow?.meta.hint}</DialogDescription>
                     </DialogHeader>
-                    <dl className="grid gap-2 text-sm">
+                    <dl data-slot="code-region" className="grid max-h-[60vh] gap-2 overflow-auto rounded-2xl p-4 text-xs leading-5">
                         {(openRow ? evidencePairs(openRow) : []).map(([key, value], index) => (
-                            <div key={`${key}-${index}`} className="grid min-w-0 grid-cols-1 gap-1 rounded-xl bg-muted/40 px-3 py-2 sm:grid-cols-[96px_1fr] sm:gap-3">
-                                <dt className="min-w-0 text-xs text-muted-foreground [overflow-wrap:anywhere]">{key}</dt>
-                                <dd className="min-w-0 break-all">{value}</dd>
+                            <div key={`${key}-${index}`} className="grid min-w-0 grid-cols-1 gap-1 sm:grid-cols-[96px_1fr] sm:gap-3">
+                                <dt className="min-w-0 text-muted-foreground [overflow-wrap:anywhere]">{key}</dt>
+                                <dd className="min-w-0 break-all font-mono">{value}</dd>
                             </div>
                         ))}
                     </dl>
