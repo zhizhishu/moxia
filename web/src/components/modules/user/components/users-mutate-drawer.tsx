@@ -254,7 +254,7 @@ function DialogBody({ user, plans, tab, onTabChange, onClose, onBalance, onDelet
                             <SelectContent>{tabOptions.map((o) => <SelectItem key={o.value} value={o.value} className="min-h-11">{o.label}</SelectItem>)}</SelectContent>
                         </Select>
                     </div>
-                    <Seg glide value={tab} onChange={changeTab} className="hidden max-w-full overflow-x-auto md:inline-flex" itemClassName="md:px-2" options={TAB_ORDER.map((value) => ({
+                    <Seg value={tab} onChange={changeTab} glide className="hidden max-w-full overflow-x-auto md:inline-flex" itemClassName="md:px-2" options={TAB_ORDER.map((value) => ({
                         value,
                         label: value === 'access'
                             ? <span className="inline-flex items-center gap-1">{tabLabel(value)}{alertCount > 0 && <span aria-label={t('access.alertTitle')} className="size-1.5 rounded-full bg-amber-500" />}</span>

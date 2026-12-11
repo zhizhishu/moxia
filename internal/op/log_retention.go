@@ -36,7 +36,7 @@ func RelayLogSaveDBTask(ctx context.Context) error {
 		// 脱敏实证遥测（redact_events）也有自己的短留存（redact_audit_keep_days：
 		// 0 = 只记统计、不存原文片段，统计行按 30 天保留）。失败只并入错误，
 		// 不改变 relay_logs 与 stats_usage_rollups 的行为。
-		auditErr := RedactEventsPrune(ctx, RedactAuditKeepDays())
+		_, auditErr := RedactEventsPrune(ctx, RedactAuditKeepDays())
 		return errors.Join(flushErr, cleanupErr, rollupErr, auditErr)
 	}
 	// 不落库时不会再存新图，但以前存的照样要过期、照样受容量上限约束。
@@ -49,7 +49,8 @@ func RelayLogSaveDBTask(ctx context.Context) error {
 	}
 	relayLogCacheLock.Unlock()
 
-	return errors.Join(StatsUsageRollupCleanup(ctx), RedactEventsPrune(ctx, RedactAuditKeepDays()))
+	_, auditErr := RedactEventsPrune(ctx, RedactAuditKeepDays())
+	return errors.Join(StatsUsageRollupCleanup(ctx), auditErr)
 }
 
 func relayLogCleanup(ctx context.Context) error {
