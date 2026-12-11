@@ -174,8 +174,11 @@ test('scope card: shared gateway picker fed by the scope hooks and both lookups'
     assert.match(card, /useAccessPlanList\(\)/);
     assert.match(card, /useChannelList\(\)/);
     assert.match(card, /lookupsReady=\{plansLoaded && channelsLoaded\}/);
-    assert.match(card, /disabled=\{saving\}/, '保存中锁住选择器');
-    assert.match(card, /\{dirty \?/, '保存/撤销只在草稿与保存态不一致时出现');
+    assert.match(card, /disabled=\{saving \|\| !scopeLoaded\}/, '保存中或范围还没读到时锁住选择器');
+    assert.match(card, /const showActions = scopeLoaded && \(dirty \|\| Boolean\(saved\?\.legacy_derived\)\)/,
+        '范围读到了，且改动过或旧版推导时才给动作行');
+    assert.match(card, /\{showActions \?/);
+    assert.match(card, /setDraft\(savedScope\)/, '撤销回到保存态');
     assert.match(card, /legacy_derived/);
     assert.match(card, /t\('scopeCard\.legacyChip'\)/);
     assert.match(card, /t\('scopeCard\.inactiveHint'\)/);
@@ -214,8 +217,36 @@ test('channel card: detector rules stay, per-channel redact_enabled and its grou
     assert.match(card, /onChange=\{\(next\) => patchChannel\(\{ id: raw\.id, redact_flags: next \}\)\}/);
     assert.match(card, /redact_flags: ''/, '恢复继承全局默认仍在');
     assert.match(card, /channelScopeCoverage\(/, '覆盖状态必须来自已保存范围');
+    assert.match(card, /if \(!savedScope \|\| !channels \|\| !planList\) return map;/,
+        '方案表没到之前不算覆盖：分母不完整时显示中性的「—」，不闪「不脱敏」');
     assert.match(card, /COVERAGE_RANK/, '排序按覆盖档而不是旧渠道开关');
     assert.match(card, /t\('coverage\.all'\)|t\('coverage\.partial'|t\('coverage\.none'\)/);
+});
+
+test('scope card: an unloaded or failed scope can never overwrite the stored value', () => {
+    const card = source('RedactScopeCard.tsx');
+    // 读取态 / 错误态 / 重试都从同一份查询里拿，不靠草稿自己猜。
+    assert.match(card, /isSuccess: scopeLoaded/);
+    assert.match(card, /isError: scopeFailed/);
+    assert.match(card, /isFetching: scopeFetching/);
+    assert.match(card, /refetch: refetchScope/);
+    // 出错：一条 role="alert" + 重试顶替选择器，不渲染可编辑的空白范围。
+    assert.match(card, /\{scopeFailed \?/);
+    assert.match(card, /role="alert"/);
+    assert.match(card, /t\('scopeCard\.loadFailed'\)/);
+    assert.match(card, /t\('scopeCard\.retry'\)/);
+    assert.match(card, /disabled=\{scopeFetching\}/);
+    assert.match(card, /onClick=\{\(\) => void refetchScope\(\)\}/);
+    const failedAt = card.indexOf('{scopeFailed ?');
+    const pickerAt = card.indexOf('<PlanChannelScopePicker');
+    assert.ok(failedAt > 0 && pickerAt > failedAt, '选择器只能出现在「没出错」那条分支里');
+});
+
+test('detector hint: stopping a channel points at the scope card, not a removed per-channel switch', () => {
+    const picker = source('DetectorPicker.tsx');
+    assert.match(picker, /channel: '[^']*请在「脱敏范围」里排除这个渠道/);
+    assert.doesNotMatch(picker, /这个渠道的脱敏开关/, '每渠道开关已经不在了，不能再让人去找它');
+    assert.doesNotMatch(picker, /停用走该渠道开关/);
 });
 
 test('api: one scope key, POST returns the saved scope, red-team preview is refreshed', () => {

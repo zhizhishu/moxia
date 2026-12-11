@@ -57,10 +57,12 @@ export function ChannelRedactCard({ stats }: { stats?: RedactStats }) {
 
     const coverageByChannel = useMemo(() => {
         const map = new Map<number, ChannelScopeCoverage>();
-        if (!savedScope || !channels) return map;
+        // 方案表没到之前 planIDs 是空的，分母会临时变成 1（整渠道包含会冒充「全部生效」）：
+        // 宁可先显示中性的「—」，也不拿半个分母下结论。
+        if (!savedScope || !channels || !planList) return map;
         for (const { raw } of channels) map.set(raw.id, channelScopeCoverage(savedScope, raw.id, planIDs));
         return map;
-    }, [savedScope, channels, planIDs]);
+    }, [savedScope, channels, planList, planIDs]);
 
     // 排序：覆盖得越多越靠前，同档按 id；范围还没加载时一律沉底，不按旧版渠道开关猜。
     const sorted = useMemo(() => {

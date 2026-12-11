@@ -1,8 +1,9 @@
 'use client';
 
 /** ③ 脱敏范围卡：方案 × 渠道的保护范围是脱敏的唯一范围来源（旧版每渠道开关只在还没存过时兜底）。
- *  控件全部复用 common/policy-scope 的共享选择器；本层只管草稿 / 保存 / 撤销与两条状态提示：
- *    - legacy_derived：后端是按旧版渠道开关推的，保存一次就变成显式范围；
+ *  控件全部复用 common/policy-scope 的共享选择器；本层只管草稿 / 保存 / 撤销与几条状态提示：
+ *    - 范围没读到就不让改：未加载时选择器锁住、不给动作行，出错只给一条提示 + 重试；
+ *    - legacy_derived：后端是按旧版渠道开关推的，一键保存就把它钉成显式范围；
  *    - 总开关关着：范围照样能存，但当下不生效（一条安静的琥珀行，不另设开关）。
  */
 
@@ -24,7 +25,9 @@ import { redactScopeKey } from './redact-scope';
 
 export function RedactScopeCard({ masterEnabled }: { masterEnabled: boolean }) {
     const t = useTranslations('redact');
-    const { data: saved } = useRedactScope();
+    const {
+        data: saved, isSuccess: scopeLoaded, isError: scopeFailed, isFetching: scopeFetching, refetch: refetchScope,
+    } = useRedactScope();
     const { data: planList, isSuccess: plansLoaded } = useAccessPlanList();
     const { data: channelList, isSuccess: channelsLoaded } = useChannelList();
     const saveScope = useSaveRedactScope();
@@ -42,6 +45,9 @@ export function RedactScopeCard({ masterEnabled }: { masterEnabled: boolean }) {
     }
     const dirty = redactScopeKey(draft) !== savedKey;
     const saving = saveScope.isPending;
+    // 动作行只在范围真的读到、而且有理由保存时出现：草稿改过，或者旧版推导还没被钉成显式范围
+    // （后者 pristine 也必须能存——否则后端永远拿旧渠道开关继续兜底）。
+    const showActions = scopeLoaded && (dirty || Boolean(saved?.legacy_derived));
 
     const plans = useMemo<ScopePlan[]>(
         () => (planList ?? []).map((plan) => ({
@@ -74,25 +80,43 @@ export function RedactScopeCard({ masterEnabled }: { masterEnabled: boolean }) {
                 ) : null}
             </div>
 
-            <PlanChannelScopePicker
-                mode="gateway"
-                className="mt-6"
-                value={draft}
-                onChange={setDraft}
-                plans={plans}
-                channels={channels}
-                lookupsReady={plansLoaded && channelsLoaded}
-                disabled={saving}
-            />
+            {scopeFailed ? (
+                <div role="alert" className="mt-6 flex min-w-0 max-w-full flex-wrap items-center gap-2 text-sm text-destructive">
+                    <span className="min-w-0 break-words">{t('scopeCard.loadFailed')}</span>
+                    <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="ml-auto"
+                        disabled={scopeFetching}
+                        onClick={() => void refetchScope()}
+                    >
+                        {t('scopeCard.retry')}
+                    </Button>
+                </div>
+            ) : (
+                <PlanChannelScopePicker
+                    mode="gateway"
+                    className="mt-6"
+                    value={draft}
+                    onChange={setDraft}
+                    plans={plans}
+                    channels={channels}
+                    lookupsReady={plansLoaded && channelsLoaded}
+                    disabled={saving || !scopeLoaded}
+                />
+            )}
 
-            {dirty ? (
+            {showActions ? (
                 <div className="mt-4 flex min-w-0 flex-wrap items-center gap-2">
                     <Button type="button" onClick={save} disabled={saving}>
                         {t('scopeCard.save')}
                     </Button>
-                    <Button type="button" variant="outline" onClick={() => setDraft(savedScope)} disabled={saving}>
-                        {t('scopeCard.revert')}
-                    </Button>
+                    {dirty ? (
+                        <Button type="button" variant="outline" onClick={() => setDraft(savedScope)} disabled={saving}>
+                            {t('scopeCard.revert')}
+                        </Button>
+                    ) : null}
                 </div>
             ) : null}
 

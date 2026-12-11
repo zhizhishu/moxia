@@ -9,13 +9,13 @@ import { DETECTORS, normalizeFlags, resolveFlags } from './flags';
 /** 拦下“取消最后一个”时的说明：按作用域讲真话——渠道空串是“继承全局”，不是“全部检测器”。 */
 const KEEP_ONE_HINT: Record<'global' | 'channel', string> = {
     global: '至少保留一个检测器：全局默认清空等于全部七个检测器。要停止脱敏，请关闭上方的总开关。',
-    channel: '至少保留一个检测器：这个渠道清空会退回「继承全局默认」（全局默认再空才是全部检测器）。要停止该渠道的脱敏，请关闭这个渠道的脱敏开关。',
+    channel: '至少保留一个检测器：这个渠道清空会退回「继承全局默认」（全局默认再空才是全部检测器）。要停止该渠道的脱敏，请在「脱敏范围」里排除这个渠道。',
 };
 
 export type DetectorPickerProps = {
     /** 实际生效的检测器串；空串按后端语义 = 全部七个。 */
     flags: string;
-    /** global = 全局默认列表（停用走总开关）；channel = 单渠道（停用走该渠道开关）。 */
+    /** global = 全局默认列表（停用走总开关）；channel = 单渠道（停用走上方「脱敏范围」里对这个渠道的排除）。 */
     scope: 'global' | 'channel';
     /** 继承全局默认时用虚线边框区分。 */
     inherited?: boolean;
