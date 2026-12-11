@@ -47,6 +47,7 @@ const translateYOf = (el: HTMLElement | null) => {
 
 type DragState = {
     startY: number;
+    startClientY: number;
     lastY: number;
     lastT: number;
     vy: number;
