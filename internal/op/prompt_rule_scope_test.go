@@ -88,3 +88,23 @@ func TestPromptRulePolicyScopeValidation(t *testing.T) {
 		}
 	}
 }
+
+// TestPromptRuleSelectedPlanModeWithPlanChannelsOnly 钉住前端共享范围选择器的
+// 「仅指定 (方案, 渠道) 格子」落库形状：plan_mode=selected + 空 plan_ids +
+// include_no_plan=false + 非空 plan_channels 必须允许保存。
+func TestPromptRuleSelectedPlanModeWithPlanChannelsOnly(t *testing.T) {
+	setupPromptRuleTest(t)
+
+	rule := promptRuleFixture(t, "pair-only-selected", func(r *model.PromptRule) {
+		r.PlanMode = model.PromptRulePlanModeSelected
+		r.PlanIDs = []int{}
+		r.IncludeNoPlan = false
+		r.ChannelMode = model.PromptRuleChannelModeAll
+		r.ChannelIDs = []int{}
+		r.PlanChannels = []policyscope.PlanChannelTarget{{PlanID: 1, ChannelID: 12}}
+	})
+	loaded := loadPromptRule(t, rule.ID)
+	if loaded.PlanMode != model.PromptRulePlanModeSelected || len(loaded.PlanChannels) != 1 {
+		t.Fatalf("pair-only rule not persisted: %+v", loaded)
+	}
+}

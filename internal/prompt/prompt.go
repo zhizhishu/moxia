@@ -132,7 +132,7 @@ func ruleIncludesTarget(r dbmodel.PromptRule, scope Scope) bool {
 		policyscope.ContainsPlanChannel(r.PlanChannels, scope.PlanID, scope.ChannelID) {
 		return true
 	}
-	if r.PlanMode == dbmodel.PromptRulePlanModeSelected && len(r.PlanIDs) > 0 &&
+	if r.PlanMode == dbmodel.PromptRulePlanModeSelected && (len(r.PlanIDs) > 0 || r.IncludeNoPlan) &&
 		rulePlanAllows(r, scope.PlanID) && ruleChannelAllows(r, scope.ChannelID) {
 		return true
 	}

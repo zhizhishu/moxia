@@ -105,7 +105,7 @@ func validatePromptRuleScope(rule *dbmodel.PromptRule) error {
 		seen[pattern] = struct{}{}
 	}
 	switch {
-	case rule.PlanMode == dbmodel.PromptRulePlanModeSelected && len(rule.PlanIDs) == 0 && !rule.IncludeNoPlan:
+	case rule.PlanMode == dbmodel.PromptRulePlanModeSelected && len(rule.PlanIDs) == 0 && !rule.IncludeNoPlan && len(rule.PlanChannels) == 0:
 		return fmt.Errorf("%w: plan scope is empty", ErrPromptRuleInvalid)
 	case rule.ChannelMode != dbmodel.PromptRuleChannelModeAll && len(rule.ChannelIDs) == 0:
 		return fmt.Errorf("%w: channel scope is empty", ErrPromptRuleInvalid)
