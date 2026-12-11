@@ -2,13 +2,14 @@
 
 import { useState } from 'react';
 import { useLocale } from 'next-intl';
-import { AlertTriangle, Ban, CheckCircle2, Clock3, Database, Loader2, RefreshCw, XCircle } from 'lucide-react';
+import { AlertTriangle, Ban, Check, CheckCircle2, Clock3, Database, Loader2, Minus, RefreshCw, XCircle } from 'lucide-react';
 import { type MigrationJob, type MigrationSummary, useMigrationJob, useMigrationJobs } from '@/api/endpoints/migration';
 import { PageWrapper } from '@/components/common/PageWrapper';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Progress } from '@/components/ui/progress';
 import { cn } from '@/lib/utils';
+import { NumberTicker } from '../../ui/number-ticker';
 import { localizeMigrationMessage, normalizeMigrationLocale, type MigrationLocale } from './localize';
 
 const STAGES = [
@@ -18,6 +19,39 @@ const STAGES = [
     { id: 'import', label: '正式导入' },
     { id: 'complete', label: '完成' },
 ] as const;
+
+type StageState = 'done' | 'current' | 'pending' | 'skipped' | 'failed' | 'canceled' | 'unknown';
+
+const stageStateLabels: Record<StageState, string> = {
+    done: '已完成',
+    current: '进行中',
+    pending: '未开始',
+    skipped: '跳过',
+    failed: '失败',
+    canceled: '已取消',
+    unknown: '—',
+};
+
+// 节点圆盘的底色/前景色；文案色只有三种：进行中与已完成用主色，失败用 destructive，其余静音。
+const stageNodeTone: Record<StageState, string> = {
+    done: 'bg-primary text-primary-foreground',
+    current: 'bg-primary/15 text-primary ring-2 ring-primary/40',
+    pending: 'bg-muted text-muted-foreground',
+    skipped: 'bg-muted text-muted-foreground/70',
+    failed: 'bg-destructive/15 text-destructive',
+    canceled: 'bg-muted text-muted-foreground',
+    unknown: 'bg-muted text-muted-foreground',
+};
+
+const stageTextTone: Record<StageState, string> = {
+    done: 'text-primary',
+    current: 'text-primary',
+    pending: 'text-muted-foreground',
+    skipped: 'text-muted-foreground',
+    failed: 'text-destructive',
+    canceled: 'text-muted-foreground',
+    unknown: 'text-muted-foreground',
+};
 
 const statusLabels: Record<MigrationJob['status'], string> = {
     queued: '排队中',
@@ -37,6 +71,23 @@ function isDryRunJob(job: MigrationJob) {
     return typeof dryRun === 'boolean' ? dryRun : !job.apply;
 }
 
+// 后台 newapi 只推进真实跑过的阶段：试运行报 scan_users → scan_logs → dry_run → complete，
+// 正式导入报 scan_users → scan_logs → import → complete；而 fail()/cancel() 会把 stage 改写成
+// complete、percent 置 100，所以失败/取消的快照不再记录“停在哪一步”，只能标到完成节点。
+function stageStates(job?: MigrationJob | null): StageState[] {
+    if (!job) return STAGES.map((): StageState => 'pending');
+    const dryRun = isDryRunJob(job);
+    const reached = STAGES.findIndex((stage) => stage.id === job.stage);
+    return STAGES.map((stage, index): StageState => {
+        if (stage.id === (dryRun ? 'import' : 'dry_run')) return 'skipped';
+        if (job.status === 'succeeded') return 'done';
+        if (job.status === 'failed' || job.status === 'canceled') return stage.id === 'complete' ? job.status : 'unknown';
+        if (index < reached) return 'done';
+        if (index === reached) return 'current';
+        return 'pending';
+    });
+}
+
 function formatDate(value?: string) {
     if (!value) return '-';
     const date = new Date(value);
@@ -52,89 +103,114 @@ function formatCost(value?: number) {
     return (value ?? 0).toFixed(6).replace(/\.?0+$/, '') || '0';
 }
 
-function SummaryMetric({ label, value, tone = 'default' }: { label: string; value: string | number; tone?: 'default' | 'good' | 'warn' }) {
-    return (
-        <div className={cn(
-            // 子项自带 4/8/12 轨数：手机占 2/4 轨（每行 2 个）、md 占 2/8、lg 占 3/12，三档都是 4 个一行，不靠固定 px 宽度。
-            'col-span-2 min-w-0 rounded-2xl border border-border bg-background px-3 py-2 md:col-span-2 md:px-4 md:py-3 lg:col-span-3',
-            tone === 'good' && 'border-emerald-500/30 bg-emerald-500/5',
-            tone === 'warn' && 'border-amber-500/30 bg-amber-500/5'
-        )}>
-            <div className="text-xs text-muted-foreground">{label}</div>
-            <div className="mt-1 break-words text-lg font-semibold tabular-nums md:text-xl">{value}</div>
-        </div>
-    );
+// 纯数字与千分位交给 NumberTicker 逐位滚入；“关闭 / 已回灌 / 500,000 (New API)”这类带文字的保持原文。
+function tickValue(value: string | number) {
+    const text = String(value);
+    return /^[-\d.,\s]+$/.test(text) ? <NumberTicker value={text} /> : text;
 }
 
 function StatusBadge({ job }: { job?: MigrationJob | null }) {
-    if (!job) return <Badge variant="outline">未开始</Badge>;
-    if (job.status === 'queued') return <Badge variant="outline"><Clock3 className="size-3" />排队中</Badge>;
+    // data-state-label 让文案在状态切换时重挂载并重播淡入，而不是原地换字。
+    if (!job) return <Badge variant="outline"><span key="未开始" data-state-label="">未开始</span></Badge>;
+    if (job.status === 'queued') return <Badge variant="outline"><Clock3 className="size-3" /><span key="排队中" data-state-label="">排队中</span></Badge>;
     if (job.status === 'succeeded') {
-        return <Badge variant="secondary" className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"><CheckCircle2 className="size-3" />已完成</Badge>;
+        return <Badge variant="secondary" className="border-transparent bg-primary/15 text-primary"><CheckCircle2 className="size-3" /><span key="已完成" data-state-label="">已完成</span></Badge>;
     }
     if (job.status === 'failed') {
-        return <Badge variant="destructive"><XCircle className="size-3" />失败</Badge>;
+        return <Badge variant="destructive"><XCircle className="size-3" /><span key="失败" data-state-label="">失败</span></Badge>;
     }
     if (job.status === 'canceled') {
-        return <Badge variant="outline"><Ban className="size-3" />已取消</Badge>;
+        return <Badge variant="outline"><Ban className="size-3" /><span key="已取消" data-state-label="">已取消</span></Badge>;
     }
-    return <Badge variant="outline"><Loader2 className="size-3 animate-spin" />运行中</Badge>;
+    return <Badge variant="outline"><Loader2 className="size-3 animate-spin" /><span key="运行中" data-state-label="">运行中</span></Badge>;
 }
 
 function StageTimeline({ job }: { job?: MigrationJob | null }) {
-    const currentIndex = Math.max(0, STAGES.findIndex((stage) => stage.id === job?.stage));
+    const states = stageStates(job);
     return (
-        // 4/8/12 轨：手机 2/4（每行 2 个）、md 4/8（每行 2 个）、lg 3/12（每行 4 个，五阶为 4+1，不为了凑 5 列而截断）。
-        <div className="grid grid-cols-4 gap-2 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-2 [&>*]:min-w-0 md:[&>*]:col-span-4 lg:[&>*]:col-span-3">
+        // 手机是一列竖排轨道，md 以上是 5 等分一行：连接线两端都按圆盘圆心算，所以 ol 在 md 不能留列间距。
+        <ol aria-label="迁移阶段" data-slot="reveal-rows" className="grid min-w-0 grid-cols-1 md:grid-cols-5">
             {STAGES.map((stage, index) => {
-                const done = Boolean(job) && (job?.status === 'succeeded' || (isActive(job) && index < currentIndex));
-                const current = job?.stage === stage.id && isActive(job);
+                const state = states[index];
+                const rail = state === 'done' ? 'bg-primary/50' : 'bg-border';
                 return (
-                    <div key={stage.id} className="min-w-0">
-                        <div className={cn(
-                            'flex min-h-10 items-center gap-2 rounded-2xl border px-3 py-2 text-sm',
-                            done && 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
-                            current && 'border-primary/40 bg-primary/10 text-primary',
-                            !done && !current && 'border-border bg-background text-muted-foreground'
-                        )}>
-                            {done ? <CheckCircle2 className="size-4 shrink-0" /> : current ? <Loader2 className="size-4 shrink-0 animate-spin" /> : <Clock3 className="size-4 shrink-0" />}
-                            <span className="min-w-0 break-words leading-tight">{stage.label}</span>
-                        </div>
-                    </div>
+                    <li key={stage.id} aria-current={state === 'current' ? 'step' : undefined}
+                        style={{ animationDelay: `${index * 40}ms` }}
+                        className="relative grid min-w-0 grid-cols-[2rem_minmax(0,1fr)_auto] items-center gap-x-3 py-2 animate-[reveal-in_240ms_var(--motion-enter-ease)_backwards] motion-reduce:animate-none md:flex md:flex-col md:items-center md:gap-2 md:px-2 md:py-0 md:text-center">
+                        {index < STAGES.length - 1 && (
+                            <span aria-hidden="true" className={cn('absolute left-4 top-[calc(50%+1rem)] bottom-[calc(-50%+1rem)] w-0.5 -translate-x-1/2 rounded-full transition-colors duration-300 md:hidden', rail)} />
+                        )}
+                        {index < STAGES.length - 1 && (
+                            <span aria-hidden="true" className={cn('absolute left-[calc(50%+1rem)] right-[calc(-50%+1rem)] top-4 hidden h-0.5 -translate-y-1/2 rounded-full transition-colors duration-300 md:block', rail)} />
+                        )}
+                        <span className={cn('grid size-8 shrink-0 place-items-center rounded-full text-xs font-semibold tabular-nums transition-colors duration-300', stageNodeTone[state])}>
+                            {state === 'done' ? <Check className="size-4" aria-hidden="true" />
+                                : state === 'current' ? <Loader2 className="size-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                                    : state === 'skipped' ? <Minus className="size-4" aria-hidden="true" />
+                                        : state === 'failed' ? <XCircle className="size-4" aria-hidden="true" />
+                                            : state === 'canceled' ? <Ban className="size-4" aria-hidden="true" />
+                                                : index + 1}
+                        </span>
+                        <span className="min-w-0 break-words text-sm font-medium leading-tight">{stage.label}</span>
+                        <span className={cn('justify-self-end text-xs md:justify-self-auto', stageTextTone[state])}>{stageStateLabels[state]}</span>
+                    </li>
                 );
             })}
-        </div>
+        </ol>
     );
 }
 
 function ReportSummary({ summary, locale }: { summary?: MigrationSummary; locale: MigrationLocale }) {
     if (!summary) {
         return (
-            <div className="rounded-2xl border border-dashed border-border px-4 py-10 text-center text-sm text-muted-foreground">
+            <div data-slot="region" className="rounded-2xl bg-surface-region px-4 py-8 text-center text-sm text-muted-foreground">
                 后台尚未生成报告。任务完成后，这里会显示后台记录的用户、余额和用量。
             </div>
         );
     }
 
+    const metrics: Array<{ label: string; value: string | number; tone?: 'good' | 'warn' }> = [
+        { label: '源用户', value: formatNumber(summary.source_users) },
+        { label: '活跃用户', value: formatNumber(summary.active_users), tone: 'good' },
+        { label: '跳过注册机', value: formatNumber(summary.inactive_users_skipped), tone: 'warn' },
+        { label: '额度单位', value: `${formatNumber(summary.quota_per_unit)} (${summary.source_reference})` },
+        { label: '将创建用户', value: formatNumber(summary.users_created) },
+        { label: '合并用户', value: formatNumber(summary.users_merged) },
+        { label: '冲突跳过', value: formatNumber(summary.users_skipped_conflict) },
+        { label: '重命名用户', value: formatNumber(summary.users_renamed) },
+        { label: '旧密钥导入', value: summary.included_api_keys ? formatNumber(summary.api_keys_created) : '关闭' },
+        { label: '详细日志导入', value: summary.included_logs ? formatNumber(summary.logs_created) : '关闭' },
+    ];
+
     return (
         <div className="grid gap-4">
-            <div className="grid grid-cols-4 gap-3 md:grid-cols-8 lg:grid-cols-12">
-                <SummaryMetric label="源用户" value={formatNumber(summary.source_users)} />
-                <SummaryMetric label="活跃用户" value={formatNumber(summary.active_users)} tone="good" />
-                <SummaryMetric label="跳过注册机" value={formatNumber(summary.inactive_users_skipped)} tone="warn" />
-                <SummaryMetric label="额度单位" value={`${formatNumber(summary.quota_per_unit)} (${summary.source_reference})`} />
-                <SummaryMetric label="将创建用户" value={formatNumber(summary.users_created)} />
-                <SummaryMetric label="合并用户" value={formatNumber(summary.users_merged)} />
-                <SummaryMetric label="冲突跳过" value={formatNumber(summary.users_skipped_conflict)} />
-                <SummaryMetric label="重命名用户" value={formatNumber(summary.users_renamed)} />
-                <SummaryMetric label="旧密钥导入" value={summary.included_api_keys ? formatNumber(summary.api_keys_created) : '关闭'} />
-                <SummaryMetric label="详细日志导入" value={summary.included_logs ? formatNumber(summary.logs_created) : '关闭'} />
+            <div data-slot="reveal-rows" className="grid min-w-0 grid-cols-2 gap-2 sm:gap-4 lg:grid-cols-5">
+                {metrics.map((metric, index) => (
+                    <div key={metric.label} data-slot="region" style={{ animationDelay: `${index * 30}ms` }}
+                        className="min-w-0 rounded-2xl bg-surface-region px-4 py-3 animate-[reveal-in_240ms_var(--motion-enter-ease)_backwards] motion-reduce:animate-none">
+                        <div className="text-xs text-muted-foreground">{metric.label}</div>
+                        <div className={cn('mt-1 break-words text-lg font-semibold tracking-tight md:text-xl [overflow-wrap:anywhere]',
+                            metric.tone === 'good' && 'text-primary',
+                            metric.tone === 'warn' && 'text-amber-700 dark:text-amber-300')}>
+                            {tickValue(metric.value)}
+                        </div>
+                    </div>
+                ))}
             </div>
 
-            <div className="grid grid-cols-4 gap-3 md:grid-cols-8 lg:grid-cols-12">
-                <SummaryMetric label="导入余额" value={formatCost(summary.imported_balance)} />
-                <SummaryMetric label="历史已用额度" value={formatCost(summary.imported_used_quota)} />
-                <SummaryMetric label="实时统计回灌" value={summary.stats_updated ? '已回灌' : '不回灌'} />
+            <div data-slot="region" className="grid min-w-0 grid-cols-3 rounded-2xl bg-surface-region">
+                <div data-slot="kpi-cell" className="relative min-w-0 px-4 py-3">
+                    <div className="text-xs text-muted-foreground">导入余额</div>
+                    <div className="mt-1 break-words text-base font-semibold tracking-tight md:text-xl [overflow-wrap:anywhere]">{tickValue(formatCost(summary.imported_balance))}</div>
+                </div>
+                <div data-slot="kpi-cell" className="relative min-w-0 px-4 py-3">
+                    <div className="text-xs text-muted-foreground">历史已用额度</div>
+                    <div className="mt-1 break-words text-base font-semibold tracking-tight md:text-xl [overflow-wrap:anywhere]">{tickValue(formatCost(summary.imported_used_quota))}</div>
+                </div>
+                <div data-slot="kpi-cell" className="relative min-w-0 px-4 py-3">
+                    <div className="text-xs text-muted-foreground">实时统计回灌</div>
+                    <div className="mt-1 break-words text-base font-semibold tracking-tight md:text-xl [overflow-wrap:anywhere]">{tickValue(summary.stats_updated ? '已回灌' : '不回灌')}</div>
+                </div>
             </div>
 
             {summary.warnings?.length ? (
@@ -169,8 +245,8 @@ export function Migration() {
     };
 
     return (
-        <PageWrapper className="h-full min-h-0 overflow-y-auto overscroll-contain space-y-5 pb-[calc(var(--mobile-nav-height)+1rem)] md:pb-4 rounded-t-3xl">
-            <section className="flex min-w-0 flex-wrap items-start justify-between gap-3 rounded-3xl border border-border bg-card p-4 sm:p-5">
+        <PageWrapper className="h-full min-h-0 overflow-y-auto overscroll-contain space-y-6 pb-[calc(var(--mobile-nav-height)+1rem)] md:pb-4 rounded-t-3xl">
+            <section data-slot="surface" className="flex min-w-0 flex-wrap items-start justify-between gap-3 rounded-3xl border border-border bg-card p-4 sm:p-6">
                 <div className="min-w-0 flex-1">
                     <h3 className="flex items-center gap-2 text-base font-semibold"><Database className="size-5 shrink-0" />迁移结果</h3>
                 </div>
@@ -184,7 +260,7 @@ export function Migration() {
                     读取后台迁移结果失败。已加载的记录保留显示，可通过「刷新结果」重新读取；不会重新执行任务。
                 </div>
             )}
-            <section className="min-w-0 space-y-4 rounded-3xl border border-border bg-card p-4 sm:p-5" aria-label="后台迁移任务状态">
+            <section data-slot="surface" aria-label="后台迁移任务状态" className="min-w-0 space-y-6 rounded-3xl border border-border bg-card p-4 sm:p-6">
                 <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
                     <div className="min-w-0">
                         <h3 className="text-base font-semibold">后台任务</h3>
@@ -194,19 +270,27 @@ export function Migration() {
                     </div>
                     <StatusBadge job={activeJob} />
                 </div>
-                <Progress value={activeJob?.percent ?? 0} className="h-2.5" />
-                <div className="flex min-w-0 flex-wrap items-start justify-between gap-3 text-xs text-muted-foreground" aria-live="polite">
-                    <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">{activeJob?.message ? localizeMigrationMessage(activeJob.message, locale) : '等待后台任务结果'}</span>
-                    <span className="shrink-0 tabular-nums">{activeJob?.percent ?? 0}%</span>
-                </div>
-                <StageTimeline job={activeJob} />
-                {activeJob?.error && (
-                    <div role="status" className="break-words rounded-2xl border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive [overflow-wrap:anywhere]">
-                        {activeJob.error}
+                <div className="min-w-0 space-y-4">
+                    <div className="flex min-w-0 items-end justify-between gap-4" aria-live="polite">
+                        <p className="min-w-0 flex-1 break-words text-sm text-muted-foreground [overflow-wrap:anywhere]">
+                            {activeJob?.message ? localizeMigrationMessage(activeJob.message, locale) : '等待后台任务结果'}
+                        </p>
+                        <span className="shrink-0 text-2xl font-semibold tracking-tight"><NumberTicker value={`${activeJob?.percent ?? 0}%`} /></span>
                     </div>
-                )}
+                    <Progress value={activeJob?.percent ?? 0} className={cn(
+                        'h-2 [&>[data-slot=progress-indicator]]:duration-500 [&>[data-slot=progress-indicator]]:ease-soft',
+                        activeJob?.status === 'failed' && '[&>[data-slot=progress-indicator]]:bg-destructive',
+                        activeJob?.status === 'canceled' && '[&>[data-slot=progress-indicator]]:bg-muted-foreground/40'
+                    )} />
+                    <StageTimeline job={activeJob} />
+                    {activeJob?.error && (
+                        <div role="status" className="break-words rounded-2xl border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive [overflow-wrap:anywhere]">
+                            {activeJob.error}
+                        </div>
+                    )}
+                </div>
             </section>
-            <section className="min-w-0 space-y-4 rounded-3xl border border-border bg-card p-4 sm:p-5">
+            <section data-slot="surface" className="min-w-0 space-y-4 rounded-3xl border border-border bg-card p-4 sm:p-6">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                     <h3 className="text-base font-semibold">迁移报告</h3>
                     {activeJob && (
@@ -217,21 +301,28 @@ export function Migration() {
                         </div>
                     )}
                 </div>
-                <ReportSummary summary={activeJob?.summary} locale={locale} />
+                <ReportSummary key={activeJob?.id} summary={activeJob?.summary} locale={locale} />
             </section>
-            <section className="min-w-0 space-y-3 rounded-3xl border border-border bg-card p-4 sm:p-5" aria-label="最近迁移任务">
+            <section data-slot="surface" aria-label="最近迁移任务" className="min-w-0 space-y-4 rounded-3xl border border-border bg-card p-4 sm:p-6">
                 <h3 className="text-base font-semibold">最近任务</h3>
                 {(jobsQuery.data ?? []).length === 0 ? (
-                    <p className="py-6 text-sm text-muted-foreground">{jobsQuery.isLoading ? '正在读取后台任务…' : '暂无迁移任务'}</p>
+                    <p data-slot="region" className="rounded-2xl bg-surface-region px-4 py-6 text-sm text-muted-foreground">{jobsQuery.isLoading ? '正在读取后台任务…' : '暂无迁移任务'}</p>
                 ) : (
-                    <div className="grid min-w-0 gap-2">
-                        {(jobsQuery.data ?? []).map((job) => (
+                    <div data-slot="reveal-rows" className="grid min-w-0 gap-2">
+                        {(jobsQuery.data ?? []).map((job, index) => (
                             <button key={job.id} type="button" onClick={() => setActiveJobID(job.id)}
                                 aria-pressed={job.id === selectedID}
-                                className={cn('grid min-h-11 min-w-0 gap-2 rounded-2xl p-3 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:grid-cols-[minmax(0,1fr)_auto]',
-                                    job.id === selectedID ? 'bg-primary/5' : 'bg-background hover:bg-muted/60')}>
+                                style={{ animationDelay: `${Math.min(index, 8) * 30}ms` }}
+                                className={cn('grid min-h-11 min-w-0 gap-1 rounded-2xl px-4 py-3 text-left text-sm transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:grid-cols-[minmax(0,1fr)_auto] sm:gap-x-4 animate-[reveal-in_240ms_var(--motion-enter-ease)_backwards] motion-reduce:animate-none',
+                                    job.id === selectedID ? 'bg-primary/10 ring-1 ring-inset ring-primary/30' : 'bg-surface-region hover:bg-muted')}>
                                 <span className="min-w-0 break-all font-mono text-xs">{job.id}</span>
-                                <span className="min-w-0 break-words">{isDryRunJob(job) ? '试运行' : '正式导入'} · {statusLabels[job.status]}</span>
+                                <span className="flex min-w-0 items-center gap-2">
+                                    <span aria-hidden="true" className={cn('size-2 shrink-0 rounded-full',
+                                        job.status === 'succeeded' && 'bg-primary',
+                                        job.status === 'failed' && 'bg-destructive',
+                                        job.status !== 'succeeded' && job.status !== 'failed' && 'bg-muted-foreground/40')} />
+                                    <span className="min-w-0 break-words">{isDryRunJob(job) ? '试运行' : '正式导入'} · {statusLabels[job.status]}</span>
+                                </span>
                                 <span className="min-w-0 break-words text-xs tabular-nums text-muted-foreground">活跃用户 {formatNumber(job.summary?.active_users)}</span>
                                 <span className="min-w-0 break-words text-xs text-muted-foreground">{formatDate(job.updated_at)}</span>
                             </button>

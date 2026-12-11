@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import type { CSSProperties } from 'react';
 import { useTranslations } from 'next-intl';
-import { Check, Copy, ChevronDown, ImagePlus, Plug, Settings2, ChartColumn } from 'lucide-react';
+import { Check, Copy, ChevronDown, ImagePlus, Plug, SlidersHorizontal, ChartColumn } from 'lucide-react';
 import { PageWrapper } from '@/components/common/PageWrapper';
 import { toast } from '@/components/common/Toast';
 import { Button } from '@/components/ui/button';
@@ -17,10 +17,11 @@ import { useAPIKeyList } from '@/api/endpoints/apikey';
 import { useModelList } from '@/api/endpoints/model';
 import { useSettingList, useSetSetting, SettingKey } from '@/api/endpoints/setting';
 import { useMCPStats, MCP_RANGES, type MCPRange, type MCPStats, type MCPUsage } from '@/api/endpoints/mcp';
+import { NumberTicker } from '../../ui/number-ticker';
 import { mcpServerUrl } from './endpoint-url';
 import { sharePercent } from './breakdown-share';
 
-const card = 'min-w-0 rounded-3xl border border-border bg-card p-6 space-y-5';
+const card = 'min-w-0 rounded-3xl border border-border bg-card p-4 sm:p-6 space-y-4 sm:space-y-6';
 const subscribeOrigin = () => () => {};
 const getOrigin = () => window.location.origin;
 const getServerOrigin = () => '';
@@ -45,7 +46,7 @@ function AdminSwitch() {
     </div>;
 }
 
-/** 高级设置：默认模型与单个工具开关，平时折叠。 */
+/** 高级设置（页面上叫「画图工具与默认模型」）：默认画图模型 + 文生图 / 改图开关，平时折叠，展开走 grid-rows 高度过渡。 */
 function AdminAdvanced() {
     const t = useTranslations('mcp');
     const [open, setOpen] = useState(false);
@@ -56,22 +57,30 @@ function AdminAdvanced() {
     const defaultModel = value(SettingKey.MCPDefaultModel) ?? '';
     const options = [...new Set([defaultModel, ...(models.data ?? []).map((model) => model.name)].filter(Boolean))];
     const disabled = !settings.data || update.isPending;
+    const tools = [
+        { name: 'generate_image', key: SettingKey.MCPGenerateEnabled, label: 'generateName', description: 'generateDescription' },
+        { name: 'edit_image', key: SettingKey.MCPEditEnabled, label: 'editName', description: 'editDescription' },
+    ];
 
-    return <section className="rounded-3xl border border-border bg-card px-6 py-4">
-        <button type="button" className="flex w-full items-center justify-between gap-3 text-left" aria-expanded={open} onClick={() => setOpen(!open)}>
-            <span className="flex items-center gap-3"><Settings2 className="size-4 text-muted-foreground" /><span className="text-sm font-semibold">{t('advanced')}</span></span>
-            <ChevronDown className={`size-4 text-muted-foreground transition-transform ${open ? 'rotate-180' : ''}`} />
-        </button>
-        {open && <div className="mt-4 space-y-4">
-            {(settings.isError || models.isError || update.isError) && <p role="alert" className="text-sm text-destructive">{t('settingsError')}</p>}
-            <div className="flex flex-wrap items-center gap-3"><label htmlFor="mcp-model" className="text-sm">{t('fallbackModel')}</label><Select value={defaultModel} disabled={disabled || models.isLoading} onValueChange={(next) => update.mutate({ key: SettingKey.MCPDefaultModel, value: next })}><SelectTrigger id="mcp-model" className="w-72 rounded-xl text-xs"><SelectValue placeholder={t('fallbackModel')} /></SelectTrigger><SelectContent>{options.map((name) => <SelectItem key={name} value={name}>{name}</SelectItem>)}</SelectContent></Select><span className="text-xs text-muted-foreground">{t('fallbackModelHint')}</span></div>
-            <Table><TableHeader><TableRow><TableHead>{t('tool')}</TableHead><TableHead>{t('description')}</TableHead><TableHead className="text-right">{t('enabled')}</TableHead></TableRow></TableHeader>
-                <TableBody>{[
-                    { name: 'generate_image', key: SettingKey.MCPGenerateEnabled, description: 'generateDescription' },
-                    { name: 'edit_image', key: SettingKey.MCPEditEnabled, description: 'editDescription' },
-                ].map((tool) => <TableRow key={tool.name}><TableCell className="py-3"><div className="flex items-center gap-2"><ImagePlus className="size-4 text-muted-foreground" /><code className="text-xs font-medium">{tool.name}</code></div></TableCell><TableCell className="text-sm text-muted-foreground">{t(tool.description)}</TableCell><TableCell className="text-right"><Switch aria-label={`${tool.name} ${t('enabled')}`} checked={value(tool.key) === 'true'} disabled={disabled} onCheckedChange={(on) => update.mutate({ key: tool.key, value: String(on) })} /></TableCell></TableRow>)}</TableBody>
-            </Table>
-        </div>}
+    return <section className="min-w-0 rounded-3xl border border-border bg-card px-4 py-2 sm:px-6">
+        <h2><button type="button" aria-expanded={open} aria-controls="mcp-tools-panel" onClick={() => setOpen(!open)} className="flex min-h-11 w-full items-center justify-between gap-3 rounded-xl py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            <span className="flex min-w-0 items-center gap-3"><span className="rounded-xl bg-muted p-2"><SlidersHorizontal className="size-5" /></span><span className="text-lg font-bold">{t('advanced')}</span></span>
+            <span className="flex min-w-0 items-center gap-3">{defaultModel && <span className="hidden min-w-0 max-w-48 truncate font-mono text-xs text-muted-foreground sm:inline">{defaultModel}</span>}<ChevronDown aria-hidden="true" className={`size-4 shrink-0 transition-transform duration-300 ease-enter motion-reduce:transition-none ${open ? 'rotate-180' : ''}`} /></span>
+        </button></h2>
+        <div id="mcp-tools-panel" role="region" aria-label={t('advanced')} data-slot="accordion-content" data-state={open ? 'open' : 'closed'} inert={!open} className={`grid transition-[grid-template-rows] duration-300 ease-enter motion-reduce:transition-none ${open ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'}`}>
+            <div className="min-h-0 overflow-hidden"><div className="space-y-4 pt-2 pb-4">
+                {(settings.isError || models.isError || update.isError) && <p role="alert" className="text-sm text-destructive">{t('settingsError')}</p>}
+                <div data-slot="region" className="grid min-w-0 gap-2 rounded-2xl bg-surface-region p-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:gap-4">
+                    <div className="min-w-0"><label htmlFor="mcp-model" className="text-sm font-medium">{t('fallbackModel')}</label><p className="mt-1 text-xs text-muted-foreground">{t('fallbackModelHint')}</p></div>
+                    <Select value={defaultModel} disabled={disabled || models.isLoading} onValueChange={(next) => update.mutate({ key: SettingKey.MCPDefaultModel, value: next })}><SelectTrigger id="mcp-model" className="w-full min-w-0 rounded-xl text-xs sm:w-72"><SelectValue placeholder={t('fallbackModel')} /></SelectTrigger><SelectContent>{options.map((name) => <SelectItem key={name} value={name}>{name}</SelectItem>)}</SelectContent></Select>
+                </div>
+                <ul className="grid gap-2">{tools.map((tool) => <li key={tool.name} data-slot="region" className="flex min-w-0 items-center gap-3 rounded-2xl bg-surface-region p-4">
+                    <ImagePlus className="size-4 shrink-0 text-muted-foreground" />
+                    <div className="min-w-0 flex-1"><p className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-sm font-medium">{t(tool.label)}<code className="break-all text-xs font-normal text-muted-foreground">{tool.name}</code></p><p className="mt-1 text-xs text-muted-foreground">{t(tool.description)}</p></div>
+                    <Switch aria-label={`${tool.name} ${t('enabled')}`} checked={value(tool.key) === 'true'} disabled={disabled} onCheckedChange={(on) => update.mutate({ key: tool.key, value: String(on) })} />
+                </li>)}</ul>
+            </div></div>
+        </div>
     </section>;
 }
 
@@ -120,11 +129,11 @@ function Breakdown({ channels, users, totalCost }: { channels?: MCPStats['top_ch
                 className={`min-h-11 rounded-lg px-3 text-sm font-medium transition-colors md:min-h-8 ${tab === id ? 'text-foreground' : 'text-muted-foreground'}`}
             >{id === 'byChannel' ? t('tabs.byChannel') : t('tabs.byUser')}</button>)}
         </div>
-        <div role="tabpanel" aria-label={tab === 'byChannel' ? t('tabs.byChannel') : t('tabs.byUser')} className="min-w-0">
+        <div key={tab} role="tabpanel" aria-label={tab === 'byChannel' ? t('tabs.byChannel') : t('tabs.byUser')} className="min-w-0">
             <ul className="space-y-2 md:hidden">
                 {rows.length === 0
                     ? <li className="rounded-2xl border border-dashed border-border/70 bg-muted/20 p-6 text-center text-sm text-muted-foreground">{t('empty')}</li>
-                    : rows.map((row) => <li key={row.id} className="rounded-2xl bg-surface-region p-4" data-slot="region">
+                    : rows.map((row, index) => <li key={row.id} style={{ animationDelay: `${Math.min(index, 10) * 30}ms` }} className="rounded-2xl bg-surface-region p-4 animate-[reveal-in_240ms_var(--motion-enter-ease)_backwards] motion-reduce:animate-none" data-slot="region">
                         <p className="truncate text-sm font-medium">{row.name || `#${row.id}`}</p>
                         <p className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm tabular-nums">
                             <span>{t('calls')} {row.calls}</span>
@@ -135,7 +144,7 @@ function Breakdown({ channels, users, totalCost }: { channels?: MCPStats['top_ch
                             <span className={row.failed > 0 ? 'text-destructive' : undefined}>{t('failed')} {row.failed}</span>
                             <div className="ml-auto flex items-center gap-2">
                                 <span className="shrink-0">{t('share')}</span>
-                                <span className="h-1.5 w-20 shrink-0 overflow-hidden rounded-full bg-muted"><span className="block h-full rounded-full bg-primary" style={{ width: `${share(row.cost)}%` }} /></span>
+                                <span className="h-1.5 w-20 shrink-0 overflow-hidden rounded-full bg-muted"><span className="block h-full rounded-full bg-primary transition-[width] duration-500 ease-soft motion-reduce:transition-none" style={{ width: `${share(row.cost)}%` }} /></span>
                             </div>
                         </div>
                     </li>)}
@@ -148,7 +157,7 @@ function Breakdown({ channels, users, totalCost }: { channels?: MCPStats['top_ch
                         <TableCell className="text-right tabular-nums">{row.images}</TableCell>
                         <TableCell className="text-right tabular-nums">{money(row.cost)}</TableCell>
                         <TableCell className={`text-right tabular-nums ${row.failed > 0 ? 'text-destructive' : ''}`}>{row.failed}</TableCell>
-                        <TableCell><div className="h-1.5 w-24 overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full bg-primary" style={{ width: `${share(row.cost)}%` }} /></div></TableCell>
+                        <TableCell><div className="h-1.5 w-24 overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full bg-primary transition-[width] duration-500 ease-soft motion-reduce:transition-none" style={{ width: `${share(row.cost)}%` }} /></div></TableCell>
                     </TableRow>)}</TableBody>
                 </Table>
             </div>
@@ -167,6 +176,7 @@ export function MCP() {
     const origin = useSyncExternalStore(subscribeOrigin, getOrigin, getServerOrigin);
     const [picked, setPicked] = useState('');
     const [copied, setCopied] = useState<'' | 'url' | 'config' | 'error'>('');
+    const [showConfig, setShowConfig] = useState(false);
     const apiKey = (isAPIKeyAuth ? token : picked) || PLACEHOLDER_KEY;
     // API_BASE_URL 默认 '.'（同源）→ 用当前页面 origin；带路径或绝对地址（分域部署）时按它来，
     // 复制出去的是后端真地址，不会把面板自己的域名拼错。
@@ -184,26 +194,40 @@ export function MCP() {
     return <div className="h-full overflow-x-hidden overflow-y-auto overscroll-contain pb-[calc(var(--mobile-nav-height)+1rem)] md:pb-4"><PageWrapper className="space-y-5">
         <section className={card}>
             <div className="flex flex-wrap items-center justify-between gap-4">
-                <div className="flex items-center gap-3"><div className="rounded-xl bg-muted p-2"><Plug className="size-5" /></div><div><h2 className="text-lg font-bold">{t('endpoint')}</h2></div></div>
+                <div className="flex min-w-0 flex-wrap items-center gap-3">
+                    <div className="rounded-xl bg-muted p-2"><Plug className="size-5" /></div>
+                    <h2 className="text-lg font-bold">{t('endpoint')}</h2>
+                    <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-1 text-xs font-medium text-primary"><ImagePlus aria-hidden="true" className="size-3.5" />{t('toolBadge')}</span>
+                </div>
                 {!isAPIKeyAuth && user && <KeyPicker userId={user.id} value={picked} onChange={setPicked} />}
             </div>
             {isAdmin && <AdminSwitch />}
-            <div className="flex flex-wrap items-center gap-2 rounded-2xl p-4 font-mono text-xs" data-slot="code-region">
-                <code title={url ? `${url}/sse` : undefined} className="w-full min-w-0 break-all text-sm font-medium sm:w-auto sm:flex-1">{url}</code>
-                <div className="flex w-full min-w-0 gap-2 sm:w-auto sm:shrink-0">
-                    <Button size="sm" variant="secondary" className="min-w-0 flex-1 sm:flex-none" disabled={!url} onClick={() => copy('url')}>{copied === 'url' ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}<span data-slot="state-stack"><span key={copyLabel('url')} data-state-label="">{copyLabel('url')}</span><span aria-hidden="true" data-ghost={t('copyUrl')} /><span aria-hidden="true" data-ghost={t('copied')} /><span aria-hidden="true" data-ghost={t('copyFailed')} /></span></Button>
-                    <Button size="sm" className="min-w-0 flex-1 sm:flex-none" disabled={!url} onClick={() => copy('config')}>{copied === 'config' ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}<span data-slot="state-stack"><span key={copyLabel('config')} data-state-label="">{copyLabel('config')}</span><span aria-hidden="true" data-ghost={t('copyConfig')} /><span aria-hidden="true" data-ghost={t('copied')} /><span aria-hidden="true" data-ghost={t('copyFailed')} /></span></Button>
+            <div className="min-w-0 overflow-hidden rounded-2xl" data-slot="code-region">
+                <div className="flex flex-wrap items-center gap-2 p-4 font-mono text-xs">
+                    <code title={url ? `${url}/sse` : undefined} className="w-full min-w-0 break-all text-sm font-medium sm:w-auto sm:flex-1">{url}</code>
+                    <div className="flex w-full min-w-0 gap-2 sm:w-auto sm:shrink-0">
+                        <Button size="sm" variant="secondary" className="min-w-0 flex-1 sm:flex-none" disabled={!url} onClick={() => copy('url')}>{copied === 'url' ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}<span data-slot="state-stack"><span key={copyLabel('url')} data-state-label="">{copyLabel('url')}</span><span aria-hidden="true" data-ghost={t('copyUrl')} /><span aria-hidden="true" data-ghost={t('copied')} /><span aria-hidden="true" data-ghost={t('copyFailed')} /></span></Button>
+                        <Button size="sm" className="min-w-0 flex-1 sm:flex-none" disabled={!url} onClick={() => copy('config')}>{copied === 'config' ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}<span data-slot="state-stack"><span key={copyLabel('config')} data-state-label="">{copyLabel('config')}</span><span aria-hidden="true" data-ghost={t('copyConfig')} /><span aria-hidden="true" data-ghost={t('copied')} /><span aria-hidden="true" data-ghost={t('copyFailed')} /></span></Button>
+                    </div>
+                </div>
+                <button type="button" aria-expanded={showConfig} aria-controls="mcp-config-json" onClick={() => setShowConfig(!showConfig)} className="flex min-h-11 w-full items-center justify-between gap-3 border-t border-[color:var(--hairline-code)] px-4 text-left text-xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+                    <span data-slot="state-stack"><span key={showConfig ? 'hide' : 'show'} data-state-label="">{t(showConfig ? 'hideConfig' : 'showConfig')}</span><span aria-hidden="true" data-ghost={t('showConfig')} /><span aria-hidden="true" data-ghost={t('hideConfig')} /></span>
+                    <ChevronDown aria-hidden="true" className={`size-4 shrink-0 transition-transform duration-300 ease-enter motion-reduce:transition-none ${showConfig ? 'rotate-180' : ''}`} />
+                </button>
+                <div id="mcp-config-json" data-slot="accordion-content" data-state={showConfig ? 'open' : 'closed'} inert={!showConfig} className={`grid transition-[grid-template-rows] duration-300 ease-enter motion-reduce:transition-none ${showConfig ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'}`}>
+                    <div className="min-h-0 overflow-hidden">
+                        <pre className="min-w-0 max-w-full overflow-x-auto overscroll-x-contain px-4 pb-4 font-mono text-xs leading-relaxed"><code className="block w-max min-w-full pr-2">{config(apiKey === PLACEHOLDER_KEY ? PLACEHOLDER_KEY : maskKey(apiKey))}</code></pre>
+                    </div>
                 </div>
             </div>
-            <pre className="min-w-0 max-w-full overflow-x-auto overscroll-x-contain rounded-2xl p-4 font-mono text-xs leading-relaxed" data-slot="code-region"><code className="block w-max min-w-full pr-2">{config(apiKey === PLACEHOLDER_KEY ? PLACEHOLDER_KEY : maskKey(apiKey))}</code></pre>
         </section>
         <section className={card}>
             <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-3"><div className="rounded-xl bg-muted p-2"><ChartColumn className="size-5" /></div><div><h2 className="text-lg font-bold">{t(isAdmin ? 'usage' : 'ownUsage')}</h2></div></div>
-                {!statsUnavailable && <div className="inline-grid shrink-0 grid-flow-col auto-cols-fr rounded-xl bg-muted p-1" role="tablist" data-slot="seg-glide" style={{ '--seg-n': MCP_RANGES.length, '--seg-i': Math.max(0, MCP_RANGES.indexOf(days)), '--seg-radius': '0.5rem' } as CSSProperties}><span aria-hidden="true" data-seg-pill="" />{MCP_RANGES.map((range) => <button key={range} type="button" role="tab" aria-selected={days === range} onClick={() => setDays(range)} className={`min-h-11 whitespace-nowrap rounded-lg px-3 text-xs font-medium md:min-h-8 ${days === range ? 'text-foreground' : 'text-muted-foreground'}`}>{rangeLabel[range]}</button>)}</div>}
+                {!statsUnavailable && <div className="inline-grid shrink-0 grid-flow-col auto-cols-fr rounded-xl bg-muted p-1" role="tablist" data-slot="seg-glide" style={{ '--seg-n': MCP_RANGES.length, '--seg-i': Math.max(0, MCP_RANGES.indexOf(days)), '--seg-radius': '0.5rem' } as CSSProperties}><span aria-hidden="true" data-seg-pill="" />{MCP_RANGES.map((range) => <button key={range} type="button" role="tab" aria-selected={days === range} onClick={() => setDays(range)} className={`min-h-11 whitespace-nowrap rounded-lg px-3 text-xs font-medium transition-colors md:min-h-8 ${days === range ? 'text-foreground' : 'text-muted-foreground'}`}>{rangeLabel[range]}</button>)}</div>}
             </div>
             {statsUnavailable ? <p className="text-sm text-muted-foreground">{t('statsUnavailableApiKey')}</p> : stats.isLoading ? <p className="text-sm text-muted-foreground">{t('loading')}</p> : stats.isError ? <p role="alert" className="text-sm text-destructive">{t('usageError')}</p> : stats.data &&
-                <div className="grid grid-cols-2 gap-3 md:grid-cols-4">{(['calls', 'images', 'cost', 'failed'] as const).map((label) => <div key={label} className="rounded-2xl bg-surface-region p-4" data-slot="region"><div className="text-xs text-muted-foreground">{t(label)}</div><div className="mt-2 text-2xl font-semibold tracking-tight tabular-nums">{label === 'cost' ? money(stats.data.totals.cost) : stats.data.totals[label]}</div></div>)}</div>}
+                <div data-slot="reveal-rows" className="grid grid-cols-2 gap-2 sm:gap-4 md:grid-cols-4">{(['calls', 'images', 'cost', 'failed'] as const).map((label, index) => <div key={label} data-slot="region" style={{ animationDelay: `${index * 40}ms` }} className="min-w-0 rounded-2xl bg-surface-region p-4 animate-[reveal-in_240ms_var(--motion-enter-ease)_backwards] motion-reduce:animate-none"><div className="text-xs text-muted-foreground">{t(label)}</div><div className={`mt-2 text-2xl font-semibold tracking-tight ${label === 'failed' && stats.data.totals.failed > 0 ? 'text-destructive' : ''}`}><NumberTicker value={label === 'cost' ? money(stats.data.totals.cost) : stats.data.totals[label]} /></div></div>)}</div>}
         </section>
         {isAdmin && stats.data && <Breakdown channels={stats.data.top_channels} users={stats.data.top_users} totalCost={stats.data.totals.cost} />}
         {isAdmin && <AdminAdvanced />}
