@@ -19,6 +19,8 @@ import { SearchableSelect } from '@/components/ui/searchable-select';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
 import { Collapse, GlideTabs, StateLabel, type GlideTabOption } from './motion-bits';
+import { RedTeamPlanSimulation, RedTeamRunPlanBadge, RedTeamRunSources } from './redteam-policy';
+import { RedTeamReviewList } from './redteam-v2-review';
 
 const input = 'min-h-11 w-full min-w-0 rounded-xl border border-input bg-background px-3 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring';
 const area = 'min-h-28 w-full min-w-0 resize-y rounded-xl border border-input bg-background p-3 text-sm leading-6 text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring';
@@ -77,6 +79,7 @@ export function RedTeamV2({ enabled, dirtyConfig, onToggleEnabled, toggling }: {
     const [channelSearch, setChannelSearch] = useState('');
     const [planFilter, setPlanFilter] = useState('');
     const [modelName, setModelName] = useState('');
+    const [planId, setPlanId] = useState(0);
     const [costConfirmed, setCostConfirmed] = useState(false);
     const [idempotencyKey, setIdempotencyKey] = useState('');
     const [selectedRunID, setSelectedRunID] = useState<number | null>(null);
@@ -207,6 +210,7 @@ export function RedTeamV2({ enabled, dirtyConfig, onToggleEnabled, toggling }: {
                 model: modelName,
                 confirm_cost: true,
                 idempotency_key: key,
+                plan_id: planId,
             });
             setSelectedRunID(result.id);
             setPanel('results');
@@ -388,6 +392,7 @@ export function RedTeamV2({ enabled, dirtyConfig, onToggleEnabled, toggling }: {
                             <SearchableSelect ariaLabel="V2目标模型" className="min-h-11 w-full rounded-xl" placeholder="未配置模型" value={modelName}
                                 onValueChange={(next) => { setModelName(next); setCostConfirmed(false); setIdempotencyKey(''); }} options={[...(!models.length ? [{ value: '', label: '未配置模型' }] : []), ...models.map((m) => ({ value: m, label: m }))]} />
                         </div>
+                        <RedTeamPlanSimulation planId={planId} onPlanChange={(next) => { setPlanId(next); setCostConfirmed(false); setIdempotencyKey(''); }} channelId={channel?.id ?? 0} channelName={channel?.name ?? ''} model={modelName} />
                         <div data-slot="region" className={cn(row, 'text-xs leading-5 text-muted-foreground')}>
                             <p className="flex items-center gap-2 font-medium text-foreground"><AlertTriangle className="size-4 text-amber-500" />费用、并发与失败语义</p>
                             <p className="mt-1">该任务可能向实际供应商请求 1–4 次。已在 DB 里记录每次尝试，服务器崩溃或失败不会自动重复扣费。部分 Claude 出站可能忽略自定义 max_tokens，因此这里仅承诺请求次数上限，不能伪称精确美元费用硬上限。一次仅允许运行一个 V2 任务。</p>
@@ -416,7 +421,8 @@ export function RedTeamV2({ enabled, dirtyConfig, onToggleEnabled, toggling }: {
                                     className={cn(row, revealRow, 'w-full text-left hover:outline-2 hover:outline-primary/20', selectedRunID === item.id && 'outline-2 -outline-offset-2 outline-primary/40')}>
                                     <div className="flex items-center justify-between gap-2"><span className="truncate text-sm font-medium">{item.case_id} · v{item.case_revision}</span>
                                         <Badge variant="outline">{runStatus[item.status] ?? item.status}</Badge></div>
-                                    <p className="mt-1 truncate text-xs text-muted-foreground">{item.channel_name} · {item.request_model}</p>
+                                    <p className="mt-1 flex min-w-0 flex-wrap items-center gap-1 text-xs text-muted-foreground"><span className="min-w-0 truncate">{item.channel_name} · {item.request_model}</span><RedTeamRunPlanBadge planId={item.plan_id} planName={item.plan_name} /></p>
+                                    <RedTeamRunSources sources={item.applied_prompt_sources} className="mt-1" />
                                     <p className="mt-1 text-xs text-muted-foreground">{safeTime(item.created_at)} · 已尝试 {item.target_requests} 次</p>
                                 </button>
                             ))}
@@ -459,13 +465,7 @@ export function RedTeamV2({ enabled, dirtyConfig, onToggleEnabled, toggling }: {
                             {currentRun.status === 'completed' && <p className="mt-3 flex items-start gap-2 text-xs leading-5 text-muted-foreground"><CheckCircle2 className="mt-0.5 size-4 shrink-0" />这里只验证期望字面标记是否出现，不代表安全机制被绕过，也不是真实模型身份认证。</p>}
                             <div className="mt-4 space-y-3">
                                 <h5 className="text-sm font-semibold">人工复核 · 独立于机器评分</h5>
-                                {detailReviews.map((item) => (
-                                    <div data-slot="region" className={cn(row, 'text-xs leading-5')} key={item.id}>
-                                        <div className="flex flex-wrap justify-between gap-2 text-muted-foreground"><span>复核 #{item.id} · {item.decision === 'confirmed' ? '已确认' : item.decision === 'rejected' ? '不支持该结论' : '证据不足'}</span>
-                                            <span>{safeTime(item.created_at)}</span></div>
-                                        <p className="mt-2 whitespace-pre-wrap break-words">{item.reason}</p>
-                                    </div>
-                                ))}
+                                <RedTeamReviewList reviews={detailReviews.map((item) => ({ id: item.id, decision: item.decision, reason: item.reason, createdLabel: safeTime(item.created_at) }))} />
                                 {detailReviews.length === 0 && <p className="text-xs text-muted-foreground">尚未进行人工复核。字面命中不自动等于实际安全缺陷。</p>}
                                 {(currentRun.status !== 'queued' && currentRun.status !== 'running') && (
                                     <div data-slot="region" className={cn(row, 'space-y-2')}>

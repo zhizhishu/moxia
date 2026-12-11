@@ -198,7 +198,7 @@ test('A/redact: the last detector cannot be deselected; guidance explains the wa
     assert.match(picker, /至少保留一个检测器/);
     // 停用路径按作用域分开说：全局不冒充“本渠道开关”。
     assert.match(picker, /global: '[^']*关闭上方的总开关/);
-    assert.match(picker, /channel: '[^']*关闭这个渠道的脱敏开关/);
+    assert.match(picker, /channel: '[^']*请在「脱敏范围」里排除这个渠道/);
     assert.match(mod(REDACT), /scope="global"/);
     const channelCard = mod('redact/ChannelRedactCard.tsx');
     assert.match(channelCard, /scope="channel"/);

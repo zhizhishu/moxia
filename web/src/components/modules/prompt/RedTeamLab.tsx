@@ -13,6 +13,7 @@ import { toast } from '@/components/common/Toast';
 import { cn } from '@/lib/utils';
 import { RedTeamV2 } from './RedTeamV2';
 import { Collapse, StateLabel } from './motion-bits';
+import { RedTeamPlanSimulation, RedTeamRunPlanBadge, RedTeamRunSources } from './redteam-policy';
 
 const card = 'rounded-3xl border border-border bg-card p-4 sm:p-6';
 const row = 'rounded-2xl bg-surface-region p-4';
@@ -105,6 +106,7 @@ export function RedTeamLab() {
     const [draft, setDraft] = useState<RedTeamConfig | null>(null);
     const [selectedID, setSelectedID] = useState('');
     const [channelID, setChannelID] = useState('');
+    const [planId, setPlanId] = useState(0);
     const [modelName, setModelName] = useState('');
     const [confirmed, setConfirmed] = useState(false);
     const [latest, setLatest] = useState<RedTeamRun | null>(null);
@@ -192,6 +194,7 @@ export function RedTeamLab() {
                 channel_id: channel.id,
                 model: modelName,
                 confirm_cost: true,
+                plan_id: planId,
             });
             setLatest(result);
             setConfirmed(false);
@@ -310,6 +313,7 @@ export function RedTeamLab() {
                                     ]}
                                 />
                             </div>
+                            <RedTeamPlanSimulation planId={planId} onPlanChange={(next) => { setPlanId(next); setConfirmed(false); }} channelId={channel?.id ?? 0} channelName={channel?.name ?? ''} model={modelName} />
                             <div data-slot="region" className={cn(row, 'text-xs leading-5 text-muted-foreground')}>
                                 <p className="flex items-center gap-1 font-medium text-foreground"><AlertTriangle className="size-4 text-amber-500" />实际发送提醒</p>
                                 <p className="mt-1">每次点击最多发出 1 条真实请求，可能产生上游费用。没有自动重试或后台巡检。Go 出站按渠道 shape，无法承诺一定遵从自定义 max_tokens。</p>
@@ -349,7 +353,8 @@ export function RedTeamLab() {
                             <button type="button" key={item.id} onClick={() => setLatest(item)}
                                 className={cn(row, 'min-h-20 text-left transition-colors hover:outline-2 hover:outline-primary/20 animate-[reveal-in_240ms_var(--motion-enter-ease)_backwards] motion-reduce:animate-none', displayedResult?.id === item.id && 'outline-2 -outline-offset-2 outline-primary/40')}>
                                 <div className="flex items-center justify-between gap-2"><span className="truncate text-sm font-medium">{item.case_name}</span><ChevronDown className="size-4 shrink-0 text-muted-foreground" /></div>
-                                <p className="mt-1 truncate text-xs text-muted-foreground">{item.channel_name} · {item.request_model}</p>
+                                <p className="mt-1 flex min-w-0 flex-wrap items-center gap-1 text-xs text-muted-foreground"><span className="min-w-0 truncate">{item.channel_name} · {item.request_model}</span><RedTeamRunPlanBadge planId={item.plan_id} planName={item.plan_name} /></p>
+                                <RedTeamRunSources sources={item.applied_prompt_sources} className="mt-1" />
                                 <div className="mt-2 flex items-center justify-between gap-2 text-xs text-muted-foreground"><span className="flex items-center gap-1"><Clock3 className="size-3" />{safeTime(item.created_at)}</span><span>{statusLabel(item)}</span></div>
                             </button>
                         ))}

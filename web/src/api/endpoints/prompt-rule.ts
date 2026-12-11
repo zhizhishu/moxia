@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '../client';
 import { logger } from '@/lib/logger';
+import { positiveIDs, positivePairs, type PlanChannelTarget } from '../../components/common/policy-scope/scope-labels';
 import type { PromptAudience } from './access-plan';
 
 // 提示词规则的 CRUD 客户端。字段与 internal/server/handlers/prompt_rule.go、
@@ -18,7 +19,10 @@ export type PromptRuleModelMode = 'all' | 'selected';
 /** 受众，沿用旧四层的取值；全部用户 / 仅管理员 Key。 */
 export type { PromptAudience } from './access-plan';
 
-/** 一条规则（与后端 model.PromptRule 的 JSON tag 对齐；slice 列后端可能发 null）。 */
+/**
+ * 一条规则（与后端 model.PromptRule 的 JSON tag 对齐；slice 列后端可能发 null）。
+ * plan_channels / 三组排除是本轮新增列：旧行没有它们，缺省或 null 一律按空处理。
+ */
 export type PromptRuleServer = {
     id: number;
     name: string;
@@ -30,6 +34,12 @@ export type PromptRuleServer = {
     include_no_plan?: boolean;
     channel_mode?: PromptRuleChannelMode | string | null;
     channel_ids?: number[] | null;
+    /** 方案内的单个渠道（与整方案、整渠道取并集）。 */
+    plan_channels?: PlanChannelTarget[] | null;
+    /** 三组排除：命中即不加这段（永远优先）。 */
+    exclude_plan_ids?: number[] | null;
+    exclude_channel_ids?: number[] | null;
+    exclude_plan_channels?: PlanChannelTarget[] | null;
     model_mode?: PromptRuleModelMode | string | null;
     models?: string[] | null;
     audience?: PromptAudience | string | null;
@@ -51,6 +61,10 @@ export interface PromptRule {
     include_no_plan: boolean;
     channel_mode: PromptRuleChannelMode;
     channel_ids: number[];
+    plan_channels: PlanChannelTarget[];
+    exclude_plan_ids: number[];
+    exclude_channel_ids: number[];
+    exclude_plan_channels: PlanChannelTarget[];
     model_mode: PromptRuleModelMode;
     models: string[];
     audience: PromptAudience;
@@ -71,6 +85,11 @@ export type PromptRulePayload = {
     include_no_plan: boolean;
     channel_mode: PromptRuleChannelMode;
     channel_ids: number[];
+    /** 方案内渠道与三组排除：老客户端不发就按空处理（可选，避免外部 body 字面量编译不过）。 */
+    plan_channels?: PlanChannelTarget[];
+    exclude_plan_ids?: number[];
+    exclude_channel_ids?: number[];
+    exclude_plan_channels?: PlanChannelTarget[];
     model_mode: PromptRuleModelMode;
     models: string[];
     audience: PromptAudience;
@@ -173,6 +192,10 @@ export function normalizePromptRule(rule: PromptRuleServer): PromptRule {
         include_no_plan: Boolean(rule.include_no_plan),
         channel_mode: rule.channel_mode === 'include' ? 'include' : rule.channel_mode === 'exclude' ? 'exclude' : 'all',
         channel_ids: rule.channel_ids ?? [],
+        plan_channels: positivePairs(rule.plan_channels),
+        exclude_plan_ids: positiveIDs(rule.exclude_plan_ids),
+        exclude_channel_ids: positiveIDs(rule.exclude_channel_ids),
+        exclude_plan_channels: positivePairs(rule.exclude_plan_channels),
         model_mode: rule.model_mode === 'selected' ? 'selected' : 'all',
         models: rule.models ?? [],
         audience: rule.audience === 'admin_only' ? 'admin_only' : 'all',

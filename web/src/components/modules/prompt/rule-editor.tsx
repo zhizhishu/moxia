@@ -5,7 +5,6 @@ import { Check, Copy, Loader2, Save, Trash2, WandSparkles, X } from 'lucide-reac
 import type {
     PromptAudience,
     PromptRule,
-    PromptRuleChannelMode,
     PromptRuleModelMode,
     PromptRulePosition,
 } from '@/api/endpoints/prompt-rule';
@@ -16,6 +15,7 @@ import { cn } from '@/lib/utils';
 import { InfoTip } from '../dashboard/parts';
 import { Collapse, StateLabel } from './motion-bits';
 import { appendIdentityPreset } from './prompt-identity';
+import { RuleScopeSection, type RuleScopeChannel, type RuleScopePlan } from './rule-scope-section';
 import {
     type PromptRuleDraft,
     type PromptRuleDraftState,
@@ -29,8 +29,8 @@ import {
 } from './rule-model';
 
 // 规则编辑（稿 04）：点表格行弹出的 860 宽居中弹窗。
-// 字段与抽屉/右栏时代一条不少：规则名字 / 放哪里 / 内容 / 管哪些方案（含没选方案的 Key）/
-// 走哪些渠道（所有 · 只在这些 · 除了这些）/ 哪些模型（所有 · 指定，尾星通配）/ 对谁。
+// 字段与抽屉/右栏时代一条不少：规则名字 / 放哪里 / 内容 / 作用范围（方案 × 渠道 × 方案内渠道，
+// 含排除项，交给 RuleScopeSection 与共享策略范围选择器）/ 哪些模型（所有 · 指定，尾星通配）/ 对谁。
 // 所有修改仍先落在草稿里，点「保存」才发 create/update；删除要二次确认；复制直接在服务端建副本。
 // 新建时上面多一块「快速模板」（品牌助手设置），编辑已有规则时不出现，免得一键覆盖写好的内容。
 
@@ -77,45 +77,9 @@ function SegControl<T extends string>({
     );
 }
 
-function ToggleChip({
-    active,
-    onClick,
-    title,
-    children,
-}: {
-    active: boolean;
-    onClick: () => void;
-    title?: string;
-    children: ReactNode;
-}) {
-    return (
-        <button
-            type="button"
-            role="checkbox"
-            aria-checked={active}
-            title={title}
-            onClick={onClick}
-            className={cn(
-                'min-h-9 shrink-0 rounded-full border px-3 text-[13px] transition-colors max-md:min-h-11',
-                active
-                    ? 'border-primary/50 bg-primary/10 font-semibold text-primary before:content-["✓_"]'
-                    : 'border-raised-border bg-raised text-muted-foreground shadow-raised hover:text-foreground',
-            )}
-        >
-            {children}
-        </button>
-    );
-}
-
 const SEGMENT_POSITION_OPTIONS: ReadonlyArray<{ value: PromptRulePosition; label: string }> = [
     { value: 'before', label: '放在前面' },
     { value: 'after', label: '放在后面' },
-];
-
-const CHANNEL_MODE_OPTIONS: ReadonlyArray<{ value: PromptRuleChannelMode; label: string }> = [
-    { value: 'all', label: '所有渠道' },
-    { value: 'include', label: '只在这些' },
-    { value: 'exclude', label: '除了这些' },
 ];
 
 const MODEL_MODE_OPTIONS: ReadonlyArray<{ value: PromptRuleModelMode; label: string }> = [
@@ -147,8 +111,8 @@ function parseModelPatterns(input: string): string[] {
     return input.split(/[\n,，]/).map((p) => p.trim()).filter((p, i, list) => p && list.indexOf(p) === i);
 }
 
-export type PlanOption = { id: number; name: string };
-export type ChannelOption = { id: number; name: string };
+export type PlanOption = RuleScopePlan;
+export type ChannelOption = RuleScopeChannel;
 
 export type RuleEditorProps = {
     /** 被编辑的已保存规则；null = 新建草稿（值来自 draft）。 */
@@ -295,86 +259,21 @@ export function RuleEditor({
                     <div className="mt-6">
                         <div className="mb-3 flex flex-wrap items-center gap-1">
                             <h4 className="text-sm font-semibold">作用范围</h4>
-                            <InfoTip label="作用范围说明">方案、渠道、模型、对谁都是过滤条件；全选就是全局规则，任何请求都命中。</InfoTip>
-                            <span className="ml-auto text-[11px] text-muted-foreground">都不选 = 全局规则，任何请求都命中</span>
+                            <InfoTip label="作用范围说明">方案、渠道、模型、对谁都是过滤条件；「全部」就是全局规则，任何请求都命中。</InfoTip>
                         </div>
 
                         <div className="grid grid-cols-4 gap-4 md:grid-cols-8 md:items-start lg:grid-cols-12">
-                            <div className="col-span-4 min-w-0 space-y-4 md:col-span-4 lg:col-span-6">
-                                <ScopeField
-                                    label="管哪些方案"
-                                    tip="用户调用时用的方案代号，比如 vip、svip；「没选方案的 Key」管住没绑定方案的 API key。"
-                                    hint="勾「所有方案」= 含没选方案的 Key；点名某个方案就只管它。"
-                                >
-                                    <div className="flex flex-wrap gap-1.5" role="group" aria-label="管哪些方案">
-                                        <ToggleChip
-                                            active={value.plan_mode === 'all'}
-                                            onClick={() => onChange((current) => ({ ...current, plan_mode: 'all', plan_ids: [], include_no_plan: false }))}
-                                            title="所有 key（含没选方案的）都管"
-                                        >
-                                            所有方案
-                                        </ToggleChip>
-                                        {plans.map((plan) => (
-                                            <ToggleChip
-                                                key={plan.id}
-                                                active={value.plan_mode === 'selected' && value.plan_ids.includes(plan.id)}
-                                                onClick={() => onChange((current) => ({
-                                                    ...current,
-                                                    plan_mode: 'selected',
-                                                    plan_ids: current.plan_mode === 'selected' && current.plan_ids.includes(plan.id)
-                                                        ? current.plan_ids.filter((id) => id !== plan.id)
-                                                        : [...current.plan_ids, plan.id],
-                                                }))}
-                                                title={plan.name}
-                                            >
-                                                {plan.name}
-                                            </ToggleChip>
-                                        ))}
-                                        <ToggleChip
-                                            active={value.plan_mode === 'selected' && value.include_no_plan}
-                                            onClick={() => onChange((current) => ({ ...current, plan_mode: 'selected', include_no_plan: !(current.plan_mode === 'selected' && current.include_no_plan) }))}
-                                            title="没绑定任何方案的 API key 也管上"
-                                        >
-                                            没选方案的 Key
-                                        </ToggleChip>
-                                    </div>
-                                </ScopeField>
-
-                                <ScopeField
-                                    label="走哪些渠道"
-                                    tip="按最后真正转发到的渠道算。"
-                                    hint="选「只在这些 / 除了这些」时点渠道名勾选。"
-                                >
-                                    <SegControl
-                                        label="走哪些渠道"
-                                        disabled={saving}
-                                        value={value.channel_mode}
-                                        options={CHANNEL_MODE_OPTIONS}
-                                        onChange={(mode) => onChange((current) => ({ ...current, channel_mode: mode as PromptRuleChannelMode }))}
-                                    />
-                                    <Collapse open={value.channel_mode !== 'all'}>
-                                        <div className="mt-2 flex flex-wrap gap-1.5" role="group" aria-label="勾选渠道">
-                                            {channels.map((channel) => (
-                                                <ToggleChip
-                                                    key={channel.id}
-                                                    active={value.channel_ids.includes(channel.id)}
-                                                    onClick={() => onChange((current) => ({
-                                                        ...current,
-                                                        channel_ids: current.channel_ids.includes(channel.id)
-                                                            ? current.channel_ids.filter((id) => id !== channel.id)
-                                                            : [...current.channel_ids, channel.id],
-                                                    }))}
-                                                    title={`#${channel.id} ${channel.name}`}
-                                                >
-                                                    {channel.name}
-                                                </ToggleChip>
-                                            ))}
-                                        </div>
-                                    </Collapse>
-                                </ScopeField>
+                            <div className="col-span-4 min-w-0 md:col-span-8 lg:col-span-12">
+                                <RuleScopeSection
+                                    value={value}
+                                    plans={plans}
+                                    channels={channels}
+                                    disabled={saving}
+                                    onChange={onChange}
+                                />
                             </div>
 
-                            <div className="col-span-4 min-w-0 space-y-4 md:col-span-4 lg:col-span-6">
+                            <div className="col-span-4 grid min-w-0 gap-4 md:col-span-8 md:grid-cols-2 lg:col-span-12">
                                 <ScopeField
                                     label="哪些模型"
                                     tip="精确名或 claude-* 尾星通配，一行一个。"

@@ -251,7 +251,9 @@ function AdminRulesView({
         [identityMode, identityName, identityStyle],
     );
 
-    const planOptions = useMemo<PlanOption[]>(() => plans.map((plan) => ({ id: plan.id, name: plan.display_name || plan.slug })), [plans]);
+    const planOptions = useMemo<PlanOption[]>(() => plans.map((plan) => ({
+        id: plan.id, name: plan.display_name || plan.slug, member_channel_ids: plan.member_channel_ids,
+    })), [plans]);
     const channelOptions = useMemo<ChannelOption[]>(() => channels.map((channel) => ({ id: channel.id, name: channel.name })), [channels]);
     const planNames = useMemo(() => new Map(planOptions.map((plan) => [plan.id, plan.name])), [planOptions]);
     const channelNames = useMemo(() => new Map(channelOptions.map((channel) => [channel.id, channel.name])), [channelOptions]);
@@ -287,14 +289,14 @@ function AdminRulesView({
         try {
             if (payload.id) {
                 await update.mutateAsync({ ...payload, id: payload.id });
-                setDrafts((map) => acceptRuleDraftSave(map, key, { ...payload }));
+                setDrafts((map) => acceptRuleDraftSave(map, key, promptRuleFromSaved(payload)));
                 toast.success(`「${payload.name}」已保存`);
             } else {
                 const created = await create.mutateAsync(payload);
                 const createdKey = created.id ? String(created.id) : null;
                 // 新 id 的草稿一律种上（列表可能还没刷新）：有后改就沿用后改值，否则用这次提交值。
-                const saved = { ...payload, id: created.id };
-                setDrafts((map) => (map[key] && createdKey && !promptRuleValuesEqual(map[key].value, payload)
+                const saved = promptRuleFromSaved({ ...payload, id: created.id });
+                setDrafts((map) => (map[key] && createdKey && !promptRuleValuesEqual(map[key].value, saved)
                     ? { ...dropRuleDraft(map, key), [createdKey]: { value: { ...map[key].value, id: created.id }, baseline: saved } }
                     : createdKey ? acceptRuleDraftSave(dropRuleDraft(map, key), createdKey, saved) : dropRuleDraft(map, key)));
                 // 期间关掉弹窗或切到别的条目就不抢回选择；只有还停在新建草稿上才跟到新 id。

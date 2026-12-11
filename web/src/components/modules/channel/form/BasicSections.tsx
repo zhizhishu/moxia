@@ -54,25 +54,6 @@ export function renderBasicSections({ formData, onFormDataChange, t, idPrefix }:
             </div>
         </>
     );
-    const priorityField = (
-        <>
-            <div className="space-y-2">
-                <label htmlFor={`${idPrefix}-priority`} className="text-sm font-medium text-card-foreground">{t('priority')}</label>
-                <Input
-                    className='rounded-xl'
-                    id={`${idPrefix}-priority`}
-                    type="number"
-                    inputMode="numeric"
-                    step={1}
-                    value={String(formData.priority ?? 0)}
-                    onChange={(event) => {
-                        const n = Number.parseInt(event.target.value, 10);
-                        onFormDataChange({ ...formData, priority: Number.isFinite(n) ? n : 0 });
-                    }}
-                />
-            </div>
-        </>
-    );
     const keyStrategyField = (
         <>
             <div className="space-y-2">
@@ -187,7 +168,7 @@ export function renderBasicSections({ formData, onFormDataChange, t, idPrefix }:
             </div>
         </div>
     );
-    return { nameField, typeField, priorityField, keyStrategyField, baseUrlsBlock, enabledRow };
+    return { nameField, typeField, keyStrategyField, baseUrlsBlock, enabledRow };
 }
 
 export function renderActions({ onCancel, cancelText, isPending, pendingText, submitText }: ChannelFormProps) {

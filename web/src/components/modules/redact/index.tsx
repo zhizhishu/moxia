@@ -1,6 +1,6 @@
 'use client';
 
-/** 凭据脱敏管理页 (CosyRedactGateway)：全局设置、实证遥测、渠道定制、合成样本往返测试。
+/** 凭据脱敏管理页 (CosyRedactGateway)：全局设置、实证遥测、保护范围（方案 × 渠道）、渠道检测器规则、合成样本往返测试。
  *  脱敏只改应用层 body 文本，TLS/header 指纹、claude/codex CLI shape 与普通渠道 UA 保持原样。 */
 
 import { useMemo, useState } from 'react';
@@ -27,6 +27,7 @@ import { cn } from '@/lib/utils';
 import { ChannelRedactCard } from './ChannelRedactCard';
 import { DetectorPicker } from './DetectorPicker';
 import { EventStream } from './EventStream';
+import { RedactScopeCard } from './RedactScopeCard';
 import { TelemetryPanel } from './TelemetryPanel';
 import { normalizeFlags, resolveFlags } from './flags';
 import { DEFAULT_REDACT_KEEP_DAYS, toggleDetectorFilter, validRedactKeepDays } from './redact-model';
@@ -350,6 +351,7 @@ export function Redact() {
                             detector: toggleDetectorFilter(current.detector, letter),
                         }))}
                     />
+                    <RedactScopeCard masterEnabled={masterEnabled} />
                     <EventStream
                         filter={filter}
                         onFilterChange={setFilter}

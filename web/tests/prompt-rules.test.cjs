@@ -23,6 +23,11 @@ function rule(overrides = {}, id = 1) {
         include_no_plan: false,
         channel_mode: 'all',
         channel_ids: [],
+        // 新加的范围列（方案内渠道 + 三组排除）：归一后的 PromptRule 一定有这四组数组。
+        plan_channels: [],
+        exclude_plan_ids: [],
+        exclude_channel_ids: [],
+        exclude_plan_channels: [],
         model_mode: 'all',
         models: [],
         audience: 'all',

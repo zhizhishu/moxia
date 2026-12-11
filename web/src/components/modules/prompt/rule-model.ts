@@ -7,45 +7,33 @@ import type {
     PromptRuleSegment,
 } from '@/api/endpoints/prompt-rule';
 import { matchesPromptSearch } from './prompt-rows';
+import {
+    draftChannelOverlap, draftPlanOverlap, promptRuleScopeFields, promptRuleTier, samePromptRulePairs,
+    type PromptRuleScopeFields, type PromptRuleScopeView,
+} from './rule-scope';
 
-// 提示词规则页的纯数据整理：列表筛选、叠加顺序与上移/下移、一句话总结、草稿、
-// 保存前校验。命中判定与合并出来的文本一律用后端 /preview 的结果，这里不再自己算一遍
-// （模型名的 1M 别名清洗等规范化只在后端做，前端自算必然对不上）。
+// 提示词规则页的纯数据整理：列表筛选、叠加顺序与上移/下移、草稿、保存前校验。
+// 作用范围（方案 × 渠道）的判定、选择器映射与人话标签在 rule-scope.ts（这里按原名再转出一次，
+// 调用方与老测试的 import 路径不变）。命中判定与合并出来的文本一律用后端 /preview 的结果，
+// 这里不再自己算一遍（模型名的 1M 别名清洗等规范化只在后端做，前端自算必然对不上）。
 
-/** 具体度层级，与后端 model.PromptRule.Tier 逐条对应：数字越大越具体，注入时排在越外侧。 */
-export const PROMPT_RULE_TIER = { global: 0, plan: 1, model: 2, channel: 3 } as const;
+// 作用范围相关的老名字继续从这里可 import（rule-scope.ts 是唯一实现）。
+export {
+    PROMPT_RULE_TIER, draftChannelOverlap, draftPlanOverlap, promptRuleChannelAllows, promptRuleOneLineSummary,
+    promptRulePlanAllows, promptRuleScopeAllows, promptRuleScopeSummary, promptRuleScopeTags, promptRuleTier,
+    samePromptRulePairs,
+} from './rule-scope';
+export type { PromptRuleScopeFields, PromptRuleScopeTag, PromptRuleScopeView } from './rule-scope';
 
 /** 新建规则的草稿在草稿表里的 key；数字 key 都是已保存规则的 id。 */
 export const NEW_RULE_KEY = '$new';
 
 /** 规则编辑草稿：id 缺省表示还没保存过（保存走 create）。 */
 export type PromptRuleDraft = Omit<PromptRule, 'id' | 'created_at' | 'updated_at'> & { id?: number };
+/** 能直接变成草稿的来源：已保存行、刚提交的 body（新范围字段可缺省）、草稿自己。 */
+export type PromptRuleSavedSource = PromptRuleScopeView & Omit<PromptRuleDraft, keyof PromptRuleScopeFields>;
 export type PromptRuleDraftState = { value: PromptRuleDraft; baseline: PromptRuleDraft };
 export type PromptRuleDraftMap = Record<string, PromptRuleDraftState>;
-
-export function promptRuleTier(rule: PromptRule): number {
-    // 与 Go Tier() 逐条对应：渠道受限最具体，其次模型，其次方案，全开 = 全局。
-    if (rule.channel_mode && rule.channel_mode !== 'all') return PROMPT_RULE_TIER.channel;
-    if (rule.model_mode === 'selected') return PROMPT_RULE_TIER.model;
-    if (rule.plan_mode === 'selected') return PROMPT_RULE_TIER.plan;
-    return PROMPT_RULE_TIER.global;
-}
-
-/** 方案作用域：all 全中；selected 只看 plan_ids，没选方案的 key（plan_id=0）由 include_no_plan 兜底。 */
-export function promptRulePlanAllows(rule: PromptRule, planId: number): boolean {
-    if (rule.plan_mode === 'all') return true;
-    if (rule.plan_mode !== 'selected') return false;
-    if (planId === 0) return rule.include_no_plan;
-    return rule.plan_ids.includes(planId);
-}
-
-/** 渠道作用域：all / include(只在这些) / exclude(除了这些)。 */
-export function promptRuleChannelAllows(rule: PromptRule, channelId: number): boolean {
-    if (rule.channel_mode === 'all') return true;
-    if (rule.channel_mode === 'include') return rule.channel_ids.includes(channelId);
-    if (rule.channel_mode === 'exclude') return !rule.channel_ids.includes(channelId);
-    return false;
-}
 
 /**
  * 模型作用域：pattern 精确名或尾 * 前缀，不分大小写。
@@ -160,22 +148,18 @@ export function promptRuleReasonText(reason: PromptRuleMatch['reason'], scope: P
 
 // ── 草稿 ──
 
-export function promptRuleFromSaved(rule: PromptRuleDraft): PromptRuleDraft {
+export function promptRuleFromSaved(rule: PromptRuleSavedSource): PromptRuleDraft {
     return {
         name: rule.name,
         enabled: rule.enabled,
         text: rule.text,
         position: rule.position,
-        plan_mode: rule.plan_mode,
-        plan_ids: [...rule.plan_ids],
-        include_no_plan: rule.include_no_plan,
-        channel_mode: rule.channel_mode,
-        channel_ids: [...rule.channel_ids],
         model_mode: rule.model_mode,
         models: [...rule.models],
         audience: rule.audience,
         sort: rule.sort,
         id: rule.id,
+        ...promptRuleScopeFields(rule),
     };
 }
 
@@ -191,6 +175,10 @@ export function blankPromptRuleDraft(sort = 0): PromptRuleDraft {
         include_no_plan: false,
         channel_mode: 'all',
         channel_ids: [],
+        plan_channels: [],
+        exclude_plan_ids: [],
+        exclude_channel_ids: [],
+        exclude_plan_channels: [],
         model_mode: 'all',
         models: [],
         audience: 'all',
@@ -223,6 +211,10 @@ export function promptRuleValuesEqual(a: PromptRuleDraft, b: PromptRuleDraft): b
         && a.include_no_plan === b.include_no_plan
         && a.channel_mode === b.channel_mode
         && sameDraftIds(a.channel_ids, b.channel_ids)
+        && samePromptRulePairs(a.plan_channels, b.plan_channels)
+        && sameDraftIds(a.exclude_plan_ids, b.exclude_plan_ids)
+        && sameDraftIds(a.exclude_channel_ids, b.exclude_channel_ids)
+        && samePromptRulePairs(a.exclude_plan_channels, b.exclude_plan_channels)
         && a.model_mode === b.model_mode
         && sameDraftPatterns(a.models, b.models)
         && a.audience === b.audience;
@@ -259,79 +251,7 @@ export function dirtyRuleDraftKeys(map: PromptRuleDraftMap): string[] {
     return Object.keys(map).filter((key) => !promptRuleValuesEqual(map[key].value, map[key].baseline));
 }
 
-// ── 作用域标签 / 一句话总结 ──
-
-export type PromptRuleScopeTag = { kind: 'plan' | 'channel' | 'model' | 'audience'; label: string; title: string };
-
-function capNames(names: string[], keep: number): string {
-    if (names.length <= keep) return names.join('、');
-    return `${names.slice(0, keep).join('、')} +${names.length - keep}`;
-}
-
-/** 卡片上的范围小标签：方案 / 渠道 / 模型 / 对谁，长列表截断并留完整 title。 */
-export function promptRuleScopeTags(
-    rule: PromptRule,
-    planNames: Map<number, string>,
-    channelNames: Map<number, string>,
-): PromptRuleScopeTag[] {
-    const tags: PromptRuleScopeTag[] = [];
-    if (rule.plan_mode === 'all') {
-        tags.push({ kind: 'plan', label: '所有方案', title: '所有 key（含没选方案的）都管' });
-    } else {
-        const names = rule.plan_ids.map((id) => planNames.get(id) ?? `方案 ${id}`);
-        if (names.length) tags.push({ kind: 'plan', label: capNames(names, 3), title: `只管这些方案：${names.join('、')}` });
-        if (rule.include_no_plan) tags.push({ kind: 'plan', label: '没选方案的 Key', title: '没绑定任何方案的 API key 也管' });
-    }
-    if (rule.channel_mode === 'all') {
-        tags.push({ kind: 'channel', label: '所有渠道', title: '按最后真正转发到的渠道算，这里全部都管' });
-    } else {
-        const names = rule.channel_ids.map((id) => channelNames.get(id) ?? `#${id}`);
-        const prefix = rule.channel_mode === 'include' ? '只 ' : '除 ';
-        tags.push({ kind: 'channel', label: `${prefix}${capNames(names, 3)}`, title: `${rule.channel_mode === 'include' ? '只在这些渠道生效' : '这些渠道不生效（其余都生效）'}：${names.join('、')}` });
-    }
-    if (rule.model_mode === 'all') {
-        tags.push({ kind: 'model', label: '所有模型', title: '所有请求模型都管' });
-    } else {
-        const patterns = rule.models.map((p) => p.trim()).filter(Boolean);
-        const label = patterns.length ? capNames(patterns, 3) : '没选模型';
-        tags.push({ kind: 'model', label, title: `模型名逐个匹配，尾 * 通配开头（如 claude-*）：${patterns.join('、')}` });
-    }
-    tags.push(
-        rule.audience === 'admin_only'
-            ? { kind: 'audience', label: '仅管理员 Key', title: '只对管理员 API Key 发起的请求生效' }
-            : { kind: 'audience', label: '所有用户', title: '普通用户和管理员 Key 的请求都生效' },
-    );
-    return tags;
-}
-
-/** 编辑区的一句话：这份规则的请求会怎样被加上这段文字。 */
-export function promptRuleOneLineSummary(rule: PromptRuleDraft, planNames: Map<number, string>, channelNames: Map<number, string>): string {
-    const who = rule.audience === 'admin_only' ? '管理员 Key 的请求' : '所有用户的请求';
-    let planPart = '不管调用哪个方案';
-    if (rule.plan_mode === 'selected') {
-        const names = rule.plan_ids.map((id) => planNames.get(id) ?? `方案 ${id}`);
-        const planText = names.length ? `${names.join('、')} 方案` : '';
-        if (planText && rule.include_no_plan) planPart = `${planText}、没选方案的 Key 的请求`;
-        else if (planText) planPart = planText;
-        else if (rule.include_no_plan) planPart = '没选方案的 Key 的请求';
-        else planPart = '（还没选方案）';
-    }
-    let modelPart = '';
-    if (rule.model_mode === 'selected') {
-        const patterns = rule.models.map((p) => p.trim()).filter(Boolean);
-        modelPart = patterns.length ? `用 ${patterns.join('、')} 模型时` : '（还没选模型）';
-    }
-    let channelPart = '不管走哪个渠道';
-    if (rule.channel_mode === 'include') {
-        const names = rule.channel_ids.map((id) => channelNames.get(id) ?? `#${id}`);
-        channelPart = names.length ? `走 ${capNames(names, 3)} 渠道时` : '（还没选渠道）';
-    } else if (rule.channel_mode === 'exclude') {
-        const names = rule.channel_ids.map((id) => channelNames.get(id) ?? `#${id}`);
-        channelPart = names.length ? `走除 ${capNames(names, 3)} 外的渠道时` : '（还没选渠道）';
-    }
-    const where = rule.position === 'after' ? '后面' : '前面';
-    return `${who}，${planPart}，${modelPart ? `${modelPart}，` : ''}${channelPart}，都在系统提示词的${where}加这段。`;
-}
+// ── 同时生效的规则（交集启发式；方案/渠道的判定在 rule-scope.ts） ──
 
 /** 模型 pattern 之间是否可能命中同一个模型（编辑区的「同时生效」交集用）。 */
 function draftModelOverlap(a: PromptRuleDraft, b: PromptRuleDraft): boolean {
@@ -352,28 +272,6 @@ function draftModelOverlap(a: PromptRuleDraft, b: PromptRuleDraft): boolean {
         }
     }
     return false;
-}
-
-function draftPlanOverlap(a: PromptRuleDraft, b: PromptRuleDraft): boolean {
-    if (a.plan_mode === 'all' || b.plan_mode === 'all') return true;
-    if (a.plan_mode !== 'selected' || b.plan_mode !== 'selected') return false;
-    if (a.plan_ids.some((id) => b.plan_ids.includes(id))) return true;
-    return a.include_no_plan || b.include_no_plan;
-}
-
-function draftChannelOverlap(a: PromptRuleDraft, b: PromptRuleDraft): boolean {
-    if (a.channel_mode === 'all' || b.channel_mode === 'all') return true;
-    if (a.channel_mode === 'include' && b.channel_mode === 'include') {
-        return a.channel_ids.some((id) => b.channel_ids.includes(id));
-    }
-    // 有 exclude 的组合：多数情况存在「不在两份名单里」的渠道；include+exclude 交集可能为空。
-    if (a.channel_mode === 'include' && b.channel_mode === 'exclude') {
-        return a.channel_ids.some((id) => !b.channel_ids.includes(id));
-    }
-    if (a.channel_mode === 'exclude' && b.channel_mode === 'include') {
-        return b.channel_ids.some((id) => !a.channel_ids.includes(id));
-    }
-    return true;
 }
 
 /** 和哪些规则会同时生效（存在某个请求两边都命中），按 方案/渠道/模型 范围求交集。 */
@@ -417,7 +315,7 @@ export function promptRulePatternProblem(patterns: string[]): string | null {
 /** 保存按钮的阻断原因（后端同样会拒，这里提前拦成好懂的提示）；null = 可以保存。 */
 export function promptRuleSaveProblem(rule: PromptRuleDraft): string | null {
     if (!rule.name.trim()) return '规则要有名字';
-    if (rule.plan_mode === 'selected' && rule.plan_ids.length === 0 && !rule.include_no_plan) {
+    if (rule.plan_mode === 'selected' && rule.plan_ids.length === 0 && !rule.include_no_plan && rule.plan_channels.length === 0) {
         return '方案范围还没选：至少勾一个方案，或勾上「没选方案的 Key」';
     }
     if (rule.channel_mode !== 'all' && rule.channel_ids.length === 0) {
@@ -457,11 +355,7 @@ export function promptRuleDraftPayload(rule: PromptRuleDraft, sortOverride?: num
         enabled: rule.enabled,
         text: rule.text.trim(),
         position: rule.position,
-        plan_mode: rule.plan_mode,
-        plan_ids: [...rule.plan_ids],
-        include_no_plan: rule.include_no_plan,
-        channel_mode: rule.channel_mode,
-        channel_ids: [...rule.channel_ids],
+        ...promptRuleScopeFields(rule),
         model_mode: rule.model_mode,
         models,
         audience: rule.audience,
