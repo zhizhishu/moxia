@@ -71,9 +71,9 @@ Endpoint names below are relative to `web/src/api/endpoints/` (extension omitted
 - [model](web/src/components/modules/model/index.tsx) (11 files): `access-plan`, `model`, `setting`
 - [model-audit](web/src/components/modules/model-audit/index.tsx) (36 files): `channel`, `model-audit`, `setting`
 - [navbar](web/src/components/modules/navbar/nav-more-drawer.tsx) (3 files): `user`
-- [prompt](web/src/components/modules/prompt/index.tsx) (13 files): `access-plan`, `channel`, `prompt-rule`, `redteam-lab`,
+- [prompt](web/src/components/modules/prompt/index.tsx) (14 files): `access-plan`, `channel`, `prompt-rule`, `redteam-lab`,
   `redteam-lab-v2`, `user`
-- [redact](web/src/components/modules/redact/index.tsx) (4 files): `channel`, `setting`
+- [redact](web/src/components/modules/redact/index.tsx) (8 files): `channel`, `redact`, `setting`
 - [risk-audit](web/src/components/modules/risk-audit/index.tsx) (26 files): `access-plan`, `apikey`, `channel`, `model`, `request-audit`,
   `setting`
 - [setting](web/src/components/modules/setting/index.tsx) (36 files): `channel`, `fingerprint-profile`, `log`, `request-audit`, `setting`,
@@ -124,6 +124,8 @@ Dynamic expressions, composed base URLs, and permission checks require source in
   Static path matches: model_audit, model_audit_creative, model_audit_hlwy, model_audit_records
 - [prompt-rule](web/src/api/endpoints/prompt-rule.ts): 1 files, 7 URL patterns; `/api/v1/prompt-rule/create`, `/api/v1/prompt-rule/delete`
   Static path matches: prompt_rule
+- [redact](web/src/api/endpoints/redact.ts): 1 files, 4 URL patterns; `/api/v1/redact/events`, `/api/v1/redact/events/clear`
+  Static path matches: redact
 - [redeem](web/src/api/endpoints/redeem.ts): 1 files, 5 URL patterns; `/api/v1/redeem/delete/{expr}`, `/api/v1/redeem/generate`
   Static path matches: redeem
 - [redteam-lab](web/src/api/endpoints/redteam-lab.ts): 1 files, 1 URL patterns; `/api/v1/redteam-lab`
@@ -152,7 +154,7 @@ Dynamic expressions, composed base URLs, and permission checks require source in
 
 Assembly: [internal/server/handlers/routes.go](internal/server/handlers/routes.go) → [internal/server/router/router.go](internal/server/router/router.go);
 caller: [internal/server/server.go](internal/server/server.go#L60) (RegisterRoutes before RegisterAll).
-64 groups / 288 route declarations; paths below are group-relative.
+64 groups / 292 route declarations; paths below are group-relative.
 Group middleware order is preserved. `public` means no group middleware, not an authorization conclusion.
 
 - [access_plan](internal/server/handlers/access_plan.go#L19) `/api/v1/access-plan` [Auth, AdminOnly, RequireJSON]
@@ -251,7 +253,7 @@ Group middleware order is preserved. `public` means no group middleware, not an 
 - [realtime](internal/server/handlers/realtime.go#L17) `/v1` [APIKeyAuth]
   `GET /realtime`
 - [redact](internal/server/handlers/redact.go#L30) `/api/v1/redact` [Auth, AdminOnly]
-  `POST /test`
+  `GET /events`; `GET /stats`; `POST /events/clear`; `POST /retention`; `POST /test`
 - [redeem](internal/server/handlers/redeem.go#L16) `/api/v1/redeem` [Auth, RequireJSON]
   `POST /redeem`
 - [redeem](internal/server/handlers/redeem.go#L24) `/api/v1/redeem` [Auth, AdminOnly, RequireJSON]
@@ -340,16 +342,16 @@ Imports below are direct handler → admin package edges, not exclusive ownershi
 - [internal/archguard](internal/archguard) (4 Go files, including tests): selected import/physical-size/migration checks, not a general DAG
   checker.
 - [internal/client](internal/client) (17 Go files, including tests): outbound transport; snapshot reads instead of op imports.
-- [internal/db](internal/db) (74 Go files, including tests): database setup and frozen migration set.
+- [internal/db](internal/db) (78 Go files, including tests): database setup and frozen migration set.
   Subtrees: `migrate/`
 - [internal/fingerprint](internal/fingerprint) (3 Go files, including tests): shared fingerprint helpers.
 - [internal/jobs](internal/jobs) (28 Go files, including tests): explicit lifecycle owner plus audit/probe background workers.
   Subtrees: `circuit_probe/`, `creative_audit/`, `model_audit/`
-- [internal/model](internal/model) (85 Go files, including tests): persisted/domain structures and contracts.
-- [internal/op](internal/op) (266 Go files, including tests): authoritative persistence/cache operations; shared by slices and data plane.
+- [internal/model](internal/model) (89 Go files, including tests): persisted/domain structures and contracts.
+- [internal/op](internal/op) (272 Go files, including tests): authoritative persistence/cache operations; shared by slices and data plane.
 - [internal/prompt](internal/prompt) (3 Go files, including tests): shared prompt resolution.
-- [internal/redact](internal/redact) (9 Go files, including tests): shared redaction policy/engine.
-- [internal/relay](internal/relay) (451 Go files, including tests): protected forwarding orchestration, balancing, retries and streaming.
+- [internal/redact](internal/redact) (10 Go files, including tests): shared redaction policy/engine.
+- [internal/relay](internal/relay) (457 Go files, including tests): protected forwarding orchestration, balancing, retries and streaming.
   Subtrees: `balancer/`, `bodycache/`, `errorjudge/`, `intervention/`, `requestaudit/`, `retryafter/`
 - [internal/requestctx](internal/requestctx) (4 Go files, including tests): shared authorization/routing access-plan resolution.
 - [internal/snapshot](internal/snapshot) (7 Go files, including tests): shared cache snapshots and narrow runtime ports.
