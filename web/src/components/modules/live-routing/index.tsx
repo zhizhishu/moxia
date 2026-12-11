@@ -292,6 +292,7 @@ export function LiveRouting() {
             <StageView
                 key={`stage-${activeUserID}`}
                 plan={focusTrace?.access_plan_name || focusTrace?.group_name}
+                peerPlans={stageData.peerPlans}
                 routeMode={focusTrace?.route_mode}
                 candidateCount={stageData.accounts.length}
                 activeCount={stageData.callers.length}

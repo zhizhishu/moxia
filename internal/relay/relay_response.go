@@ -212,7 +212,7 @@ func (ra *relayAttempt) handleResponse(ctx context.Context, response *http.Respo
 	// 凭据脱敏: 调用端格式 body 在写客户端前还原占位符。失败=显式错误(尚未写客户端,
 	// 可 failover), 绝不透传占位符。
 	if ra.redactSession != nil && ra.redactApplied {
-		restored, rerr := ra.redactSession.RestoreJSONBody(inResponse)
+		restored, rerr := ra.redactAuditRestoreJSONBody(inResponse)
 		if rerr != nil {
 			return fmt.Errorf("redact: restored inbound response failed: %w", rerr)
 		}

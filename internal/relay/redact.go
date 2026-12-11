@@ -257,7 +257,7 @@ func (ra *relayAttempt) noteRedactSkippedByClient() {
 		ra.channel.ID, ra.channel.Name, reason, reqModel)
 }
 
-// applyInboundRedaction redacts THIS attempt's client-protocol request payload
+// applyInboundRedactionCore redacts THIS attempt's client-protocol request payload
 // with the current channel's flags. The client bytes (a read-only scan of
 // internalRequest.RawRequest) seed the session's token map and count signal; the
 // fields oct is actually about to send are then redacted IN PLACE on copies —
@@ -275,7 +275,7 @@ func (ra *relayAttempt) noteRedactSkippedByClient() {
 // Fail-closed: any engine/session/scan/field failure rejects the attempt rather
 // than sending the original text unprotected. Returns nil when redaction is
 // inactive for this attempt (pure no-op).
-func (ra *relayAttempt) applyInboundRedaction() error {
+func (ra *relayAttempt) applyInboundRedactionCore() error {
 	ra.noteRedactSkippedByClient()
 	if !ra.inboundRedactActive() || ra.redactFailed {
 		return nil
@@ -637,7 +637,7 @@ func (ra *relayAttempt) restoreResponseTextOrSame(v string) string {
 	if v == "" {
 		return v
 	}
-	out, err := ra.redactSession.RestoreText(v)
+	out, err := ra.redactAuditRestoreText(v)
 	if err != nil {
 		return v
 	}
@@ -654,7 +654,7 @@ func (ra *relayAttempt) restoreResponseJSONTextOrSame(v string) string {
 	if v == "" {
 		return v
 	}
-	out, err := ra.redactSession.RestoreJSONText(v)
+	out, err := ra.redactAuditRestoreJSONText(v)
 	if err != nil {
 		return v
 	}
@@ -735,8 +735,8 @@ func (ra *relayAttempt) restoreInternalResponseTexts(resp *model.InternalLLMResp
 	return &out
 }
 
-// redactClose releases the attempt's session engine VM when the attempt finishes.
-func (ra *relayAttempt) redactClose() {
+// redactCloseSession releases the attempt's session engine VM when it finishes.
+func (ra *relayAttempt) redactCloseSession() {
 	if ra.redactSession != nil {
 		ra.redactSession.Close()
 		ra.redactSession = nil
@@ -764,7 +764,7 @@ func (ra *relayAttempt) redactRestoreSseEvent(eventText string) (string, error) 
 		}
 		ra.redactSse = r
 	}
-	out, err := ra.redactSse.Ingest(eventText)
+	out, err := ra.redactAuditSseIngest(eventText)
 	if err != nil {
 		ra.redactStreamBroken = true
 		return "", fmt.Errorf("redact: stream restore failed: %w", err)
@@ -778,7 +778,7 @@ func (ra *relayAttempt) redactFinishSse() (string, error) {
 	if ra.redactSession == nil || !ra.redactApplied || ra.redactStreamBroken || ra.redactSse == nil {
 		return "", nil
 	}
-	out, err := ra.redactSse.Finish()
+	out, err := ra.redactAuditSseFinish()
 	if err != nil {
 		ra.redactStreamBroken = true
 		return "", fmt.Errorf("redact: stream finish failed: %w", err)

@@ -313,7 +313,7 @@ runIterator:
 			})
 			balancer.RecordSuccess(channel.ID, usedKey.ID, item.ModelName)
 			if stickyEnabled {
-				balancer.SetStickyWithSessionKey(apiKeyID, requestModel, clientSession.Key, channel.ID, usedKey.ID)
+				balancer.SetStickyWithSessionKey(apiKeyID, requestModel, iter.StickySessionKey(clientSession.Key), channel.ID, usedKey.ID)
 			}
 			// 会话一旦建立就按成功落账：会话中途断开时，前面已交付的音频/文本同样要计费。
 			// 异常关闭的原因写进 ResponseContent，便于排查。

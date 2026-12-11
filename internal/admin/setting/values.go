@@ -4,6 +4,7 @@ package setting
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -101,6 +102,16 @@ func Save(ctx context.Context, setting model.Setting, updateInterval func(string
 	case model.SettingKeyStatsKeepPeriod:
 		// 保存后立即按新的保留天数清理，与日志清理开关无关。
 		if err := op.StatsUsageRollupCleanup(ctx); err != nil {
+			return setting, err
+		}
+	case model.SettingKeyRedactAuditKeepDays:
+		// 校验与 model.Setting.Validate 同口径（0..90 整数）；真正落设置与
+		// 「改为 0 时清空已存片段」的副作用统一走 op 的入口，避免两套写法。
+		days, err := strconv.Atoi(strings.TrimSpace(setting.Value))
+		if err != nil || days < 0 || days > model.RedactAuditKeepDaysMax {
+			return setting, &Invalid{Cause: fmt.Errorf("%s must be an integer between 0 and %d", setting.Key, model.RedactAuditKeepDaysMax)}
+		}
+		if err := op.RedactAuditSetKeepDays(ctx, days); err != nil {
 			return setting, err
 		}
 	case model.SettingKeyLogMode, model.SettingKeyLogDebugAutoOffHours, model.SettingKeyLogDebugSince:

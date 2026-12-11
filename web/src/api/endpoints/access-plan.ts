@@ -158,6 +158,45 @@ export type UpdateAccessPlanMemberChannelsRequest = {
 
 const ACCESS_PLAN_LIST_KEY = ['access-plans', 'list'] as const;
 
+/**
+ * 把保存接口返回的最新方案同步写回列表缓存（有序 upsert）。
+ *
+ * 为什么必须同步写、不能只 invalidate：保存成功的那个 mutation 一返回，方案页的编辑器
+ * 就立刻按「服务端已是最新」重置本地状态，而列表缓存要等异步 refetch 落地才更新。中间
+ * 这一帧里 props.plan 还是旧优先级，编辑器会把本地 targets 按旧缓存“重新同步”一遍，
+ * 用户接着点 +/- 就把旧优先级写脏进库。这里先把返回值写进缓存，refetch 只当作二次确认。
+ *
+ * 规则：缓存还没有（undefined）就原样返回，不替应用凭空造一个空列表；id 命中就地替换
+ * （保持顺序、其他元素引用不变、不改入参、返回新数组）；未命中追加到末尾。
+ */
+export function upsertAccessPlanInList(
+    list: AccessPlanServer[] | undefined,
+    updated: AccessPlanServer,
+): AccessPlanServer[] | undefined {
+    if (!list) return undefined;
+    const index = list.findIndex((plan) => plan.id === updated.id);
+    if (index < 0) return [...list, updated];
+    const next = list.slice();
+    next[index] = updated;
+    return next;
+}
+
+/** 保存接口真的返回了一个带 id 的方案（而不是错误 envelope / null）。 */
+function isAccessPlanServer(value: unknown): value is AccessPlanServer {
+    return typeof value === 'object' && value !== null && typeof (value as { id?: unknown }).id === 'number';
+}
+
+/** 方案写接口的统一收尾：先同步写缓存（立即可见），再 invalidate 做一次异步核对。 */
+function syncAccessPlanCache(
+    queryClient: ReturnType<typeof useQueryClient>,
+    data: AccessPlanServer,
+) {
+    if (isAccessPlanServer(data)) {
+        queryClient.setQueryData<AccessPlanServer[]>(ACCESS_PLAN_LIST_KEY, (prev) => upsertAccessPlanInList(prev, data));
+    }
+    invalidateAccessPlans(queryClient);
+}
+
 function normalizeAccessPlan(plan: AccessPlanServer): AccessPlan {
     return {
         ...plan,
@@ -209,7 +248,7 @@ export function useUpdateAccessPlan() {
         ),
         onSuccess: (data) => {
             logger.log('Access plan updated:', data);
-            invalidateAccessPlans(queryClient);
+            syncAccessPlanCache(queryClient, data);
         },
         onError: (error) => {
             logger.error('Access plan update failed:', error);
@@ -224,7 +263,7 @@ export function useUpdateAccessPlanPrompt() {
         mutationFn: (data: UpdateAccessPlanPromptRequest) => (
             apiClient.post<AccessPlanServer>('/api/v1/access-plan/prompt/update', data)
         ),
-        onSuccess: () => invalidateAccessPlans(queryClient),
+        onSuccess: (data) => syncAccessPlanCache(queryClient, data),
         onError: (error) => {
             logger.error('Access plan prompt update failed:', error);
         },
@@ -238,7 +277,7 @@ export function useUpdateAccessPlanRoutePrompt() {
         mutationFn: (data: UpdateAccessPlanRoutePromptRequest) => (
             apiClient.post<AccessPlanServer>('/api/v1/access-plan/route-prompt/update', data)
         ),
-        onSuccess: () => invalidateAccessPlans(queryClient),
+        onSuccess: (data) => syncAccessPlanCache(queryClient, data),
         onError: (error) => {
             logger.error('Access plan route prompt update failed:', error);
         },
@@ -269,7 +308,7 @@ export function useUpdateAccessPlanBillingRules() {
         ),
         onSuccess: (data) => {
             logger.log('Access plan billing updated:', data);
-            invalidateAccessPlans(queryClient);
+            syncAccessPlanCache(queryClient, data);
         },
         onError: (error) => {
             logger.error('Access plan billing update failed:', error);
@@ -286,7 +325,7 @@ export function useUpdateAccessPlanMemberChannels() {
         ),
         onSuccess: (data) => {
             logger.log('Access plan member channels updated:', data);
-            invalidateAccessPlans(queryClient);
+            syncAccessPlanCache(queryClient, data);
         },
         onError: (error) => {
             logger.error('Access plan member channels update failed:', error);
@@ -303,7 +342,7 @@ export function useUpdateAccessPlanRouteTargets() {
         ),
         onSuccess: (data) => {
             logger.log('Access plan routes updated:', data);
-            invalidateAccessPlans(queryClient);
+            syncAccessPlanCache(queryClient, data);
         },
         onError: (error) => {
             logger.error('Access plan routes update failed:', error);

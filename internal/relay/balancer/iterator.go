@@ -18,6 +18,7 @@ type Iterator struct {
 	mode        model.GroupMode
 	// planRoute：方案路由。顺序完全由方案页决定，PrioritizeChannels（原生协议优先）不再重排。
 	planRoute bool
+	planID    int // 这一档方案的 ID（0 = 非方案路由）：粘性键按它分作用域
 
 	// 内嵌追踪
 	attempts []model.ChannelAttempt
@@ -58,7 +59,7 @@ func NewIteratorWithSession(group model.Group, apiKeyID int, requestModel, clien
 	}
 	if stickyEnabled && keepTime > 0 {
 		stickyTTL := time.Duration(keepTime) * time.Second
-		if sticky := GetStickyWithSessionKey(apiKeyID, requestModel, clientSessionKey, stickyTTL); sticky != nil {
+		if sticky := GetStickyWithSessionKey(apiKeyID, requestModel, PlanStickySessionKey(group.AccessPlanID, clientSessionKey), stickyTTL); sticky != nil {
 			for i, item := range candidates {
 				if item.ChannelID == sticky.ChannelID {
 					tripped, _ := IsTripped(sticky.ChannelID, sticky.ChannelKeyID, item.ModelName)
@@ -85,10 +86,9 @@ func NewIteratorWithSession(group model.Group, apiKeyID int, requestModel, clien
 		}
 	}
 
-	// Selection-time reservation: tell telemetry the top candidate was just picked,
-	// before the real attempt starts, so a burst of concurrent requests spreads to
-	// other channels instead of all stampeding the same idle one. Fill-first
-	// strategies ignore this; only the load-aware path reads it back when ranking.
+	// Selection-time reservation: tell telemetry the top candidate was just picked, before the real
+	// attempt starts, so a burst of concurrent requests spreads to other channels instead of all
+	// stampeding the same idle one. Fill-first strategies ignore this; the load-aware path reads it back.
 	if len(candidates) > 0 {
 		MarkRuntimeSelection(candidates[0].ChannelID, candidates[0].ModelName)
 	}
@@ -101,6 +101,7 @@ func NewIteratorWithSession(group model.Group, apiKeyID int, requestModel, clien
 		modelName:   requestModel,
 		mode:        group.Mode,
 		planRoute:   group.PlanRoute,
+		planID:      group.AccessPlanID,
 	}
 	// Optional decision-trace hook (set by the relay layer when the debug setting is
 	// on). Kept as an injected hook so this package needs no logger/settings import.

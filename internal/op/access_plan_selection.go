@@ -162,12 +162,15 @@ func AccessPlanGroupForModel(plan *model.AccessPlan, requestModel string, ctx co
 			return model.Group{}, &ruleCopy, false, nil
 		}
 		// 模型池已砍，规则 Mode 是唯一来源；ModeLocked=true 保护画布显式选择不被全局默认覆盖。
+		// AccessPlanID 不是库字段（gorm:"-"）：粘性会话与轮询游标按它分作用域，
+		// VIP 与 SVIP 并发选同一模型时互不顶掉对方的会话保持与轮询起点。
 		return model.Group{
-			Name:       model.CleanOneMillionCapabilityModelName(requestModel),
-			Mode:       ruleCopy.Mode,
-			ModeLocked: true,
-			PlanRoute:  true,
-			Items:      items,
+			Name:         model.CleanOneMillionCapabilityModelName(requestModel),
+			Mode:         ruleCopy.Mode,
+			ModeLocked:   true,
+			PlanRoute:    true,
+			AccessPlanID: plan.ID,
+			Items:        items,
 		}, &ruleCopy, true, nil
 	}
 	return model.Group{}, nil, false, nil

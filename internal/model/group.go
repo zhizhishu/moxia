@@ -58,8 +58,12 @@ type Group struct {
 	// PlanRoute 标记这个分组是从「方案」路由规则临时拼出来的（op.AccessPlanGroupForModel），
 	// 不是库里的分组。方案路由只认方案页上的顺序 / 数字：不看渠道页的「渠道优先级」，
 	// 轮询时同一个数字里按顺序轮流（健康状况只用来跳过不能用的渠道，不给能用的渠道重新排序）。
-	PlanRoute bool        `json:"-" gorm:"-"`
-	Items     []GroupItem `json:"items,omitempty" gorm:"foreignKey:GroupID"`
+	PlanRoute bool `json:"-" gorm:"-"`
+	// AccessPlanID 是这个分组的方案 ID（0 = 不是方案路由）。同样不落库：它只用来给会话粘性
+	// 与轮询游标分作用域 —— 同一把 Key、同一个模型在 VIP 与 SVIP 下并发时，两条方案各自的
+	// 粘性通道和轮询起点互不影响（见 balancer.PlanStickySessionKey / PlanRotate.PlanID）。
+	AccessPlanID int         `json:"-" gorm:"-"`
+	Items        []GroupItem `json:"items,omitempty" gorm:"foreignKey:GroupID"`
 }
 
 type GroupItem struct {

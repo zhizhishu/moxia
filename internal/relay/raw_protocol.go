@@ -347,7 +347,7 @@ runIterator:
 				})
 				balancer.RecordSuccess(channel.ID, usedKey.ID, item.ModelName)
 				if stickyEnabled {
-					balancer.SetStickyWithSessionKey(apiKeyID, requestModel, clientSessionKey, channel.ID, usedKey.ID)
+					balancer.SetStickyWithSessionKey(apiKeyID, requestModel, iter.StickySessionKey(clientSessionKey), channel.ID, usedKey.ID)
 				}
 
 				metrics.Save(ctx, true, nil, append(allAttempts, iter.Attempts()...))

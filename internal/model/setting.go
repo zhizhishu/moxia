@@ -273,6 +273,11 @@ const (
 	SettingKeyRedactEnabled            SettingKey = "redact_enabled"
 	SettingKeyRedactDefaultFlags       SettingKey = "redact_default_flags"
 	SettingKeyRedactNoticeEnabled      SettingKey = "redact_notice_enabled"
+	// SettingKeyRedactAuditKeepDays 是脱敏实证遥测（redact_events）的短留存天数：
+	// 0 = 只记统计、不存原文片段（统计行保留 30 天后删除）；1..90 = 留存 N 天后删除
+	// 过期行。只作用于 redact_events，与 relay log / 聚合表的保留期互不影响；该表
+	// 不进备份。
+	SettingKeyRedactAuditKeepDays      SettingKey = "redact_audit_keep_days"
 	SettingKeyCheckInEnabled           SettingKey = "checkin_enabled"
 	SettingKeyCheckInRewardMode        SettingKey = "checkin_reward_mode"
 	SettingKeyCheckInRewardAmount      SettingKey = "checkin_reward_amount"
@@ -694,6 +699,7 @@ func DefaultSettings() []Setting {
 		{Key: SettingKeyRedactEnabled, Value: "false"},             // 凭据脱敏总闸: 默认关; 开启后 redact_enabled=true 的渠道才会在出站 body 上做密钥→占位符替换+响应还原(指纹路径零改动)
 		{Key: SettingKeyRedactDefaultFlags, Value: "HPSIBEG"},      // 渠道未自定义 flags 时的默认检测器: H高熵 P电话 S密钥 I身份证 B银行卡 E邮箱 G gitleaks
 		{Key: SettingKeyRedactNoticeEnabled, Value: "true"},        // 脱敏时向首条用户消息注入占位符说明(提高模型保真); 可关
+		{Key: SettingKeyRedactAuditKeepDays, Value: "7"},           // 脱敏审计短留存天数: 0=只记统计、不存原文片段(统计行30天); 1..90=留存N天后删除过期行; 只作用于 redact_events(不进备份)
 		{Key: SettingKeyModelAuditEnabled, Value: "false"},         // 少量 token 抽检总开关: 默认关; 关着时定时抽检与可疑日志跟查都不打上游（两条路径都用 Quick 预设）
 		{Key: SettingKeyModelAuditFollowUpEnabled, Value: "false"}, // 抽检开着时, 可疑日志是否自动跟查: 默认关
 		{Key: SettingKeyModelAuditHlwyEnabled, Value: "false"},     // hlwy 基准对照入队开关: 出厂关; 只拦新入队, 不拦历史查看/导入/本地重算
@@ -1088,6 +1094,12 @@ func (s *Setting) Validate() error {
 	case SettingKeyRedactDefaultFlags:
 		if HasInvalidRedactFlag(s.Value) {
 			return fmt.Errorf("%s may only contain the detector letters H P S I B E G (empty = all detectors)", s.Key)
+		}
+		return nil
+	case SettingKeyRedactAuditKeepDays:
+		value, err := strconv.Atoi(strings.TrimSpace(s.Value))
+		if err != nil || value < 0 || value > RedactAuditKeepDaysMax {
+			return fmt.Errorf("%s must be an integer between 0 and %d", s.Key, RedactAuditKeepDaysMax)
 		}
 		return nil
 	case SettingKeyCheckInRewardMode:

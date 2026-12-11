@@ -34,6 +34,8 @@ export interface StageCaller {
     effort: string;
     clientLabel: string;
     isYou: boolean;
+    /** 这次请求走的是哪一档方案（VIP / SVIP）；没有方案语义时缺省，不渲染徽章。 */
+    planName?: string;
 }
 
 export interface StagePick {
@@ -53,6 +55,13 @@ export interface StageAccount {
     state: StageAccountState;
     restMs: number;
     priority: number;
+    /**
+     * 这个「优先级 N」属于哪一档方案：共享渠道只取聚焦 trace 的值，只被其他方案用的渠道
+     * 取它自己那条 trace 的值。仅当活跃请求里出现 ≥2 档时才填。
+     */
+    priorityPlan?: string;
+    /** 当前活跃请求里用到该渠道的全部不同方案名（按出现顺序去重），同样只在多档时填。 */
+    planNames?: string[];
     availableKeys: number;
     sticky: boolean;
     racing: boolean;
@@ -64,6 +73,8 @@ export interface StageAccount {
 
 export interface StageViewProps {
     plan?: string;
+    /** 同时并发的其他档（与聚焦 trace 的档去重）：只拼方案名，不新增文案键。 */
+    peerPlans?: string[];
     routeMode?: string;
     candidateCount: number;
     activeCount: number;
@@ -109,6 +120,7 @@ export function StageView(props: StageViewProps) {
         onBackToLive, onJumpLatestError, onSelectTrace, replay, flightTraces, flightNonce, flightSpeed,
         emptyUser, scrollHostRef,
     } = props;
+    const peerPlans = props.peerPlans ?? [];
 
     const t = useTranslations('liveRouting');
     const cardRef = useRef<HTMLElement>(null);
@@ -266,6 +278,11 @@ export function StageView(props: StageViewProps) {
                 <div className="rt-toprow">
                     <div className="rt-what">
                         <b title={plan || t(strategy.labelKey)}>{plan || t(strategy.labelKey)}</b>
+                        {peerPlans.length > 0 ? (
+                            <span className="rt-plan-tag muted" title={peerPlans.join(' · ')}>
+                                {peerPlans.join(' · ')}
+                            </span>
+                        ) : null}
                         <span className="rt-what-sep" aria-hidden="true">·</span>
                         <span>{t('enabledCandidates', { count: candidateCount })}</span>
                         <span className="rt-what-sep" aria-hidden="true">·</span>
@@ -330,6 +347,9 @@ export function StageView(props: StageViewProps) {
                                             <span className="m">{caller.model || caller.subtitle}</span>
                                             {caller.effort ? <span className="ef" title={caller.effort}>{caller.effort}</span> : null}
                                         </TapReveal>
+                                        {caller.planName ? (
+                                            <span className="rt-plan-tag" title={caller.planName}>{caller.planName}</span>
+                                        ) : null}
                                         {caller.isYou ? <span className="rt-chip accent">{t('yourClient')}</span> : null}
                                     </article>
                                 ))
@@ -390,6 +410,14 @@ export function StageView(props: StageViewProps) {
                                                     </TapReveal>
                                                 ) : null}
                                                 {account.priority > 0 ? <span className="rt-chip">{t('priorityTag', { n: account.priority })}</span> : null}
+                                                {account.priorityPlan ? (
+                                                    <span className="rt-plan-tag" title={account.priorityPlan}>{account.priorityPlan}</span>
+                                                ) : null}
+                                                {account.planNames && account.planNames.length > 1 ? (
+                                                    <span className="rt-plan-tag shared" title={account.planNames.join(' · ')}>
+                                                        {account.planNames.join(' · ')}
+                                                    </span>
+                                                ) : null}
                                                 {account.sticky ? <span className="rt-chip accent">{t('stickyTag')}</span> : null}
                                                 {account.racing ? <span className="rt-chip accent">{t('raceTag')}</span> : null}
                                                 {account.state === 'tripped' ? <span className="rt-chip bad">{t('tripped')}</span> : null}

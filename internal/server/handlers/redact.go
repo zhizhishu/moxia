@@ -34,6 +34,18 @@ func registerRedactRoutes() {
 			router.NewRoute("/test", http.MethodPost).
 				Use(middleware.RequireJSON()).
 				Handle(postRedactTest),
+		).
+		AddRoute(router.NewRoute("/stats", http.MethodGet).Handle(getRedactStats)).
+		AddRoute(router.NewRoute("/events", http.MethodGet).Handle(getRedactEvents)).
+		AddRoute(
+			router.NewRoute("/events/clear", http.MethodPost).
+				Use(middleware.RequireJSON()).
+				Handle(postRedactEventsClear),
+		).
+		AddRoute(
+			router.NewRoute("/retention", http.MethodPost).
+				Use(middleware.RequireJSON()).
+				Handle(postRedactRetention),
 		)
 }
 
