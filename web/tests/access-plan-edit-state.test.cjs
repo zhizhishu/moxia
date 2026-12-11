@@ -123,13 +123,28 @@ test('a failed save that has a newer one queued still sends the newer one', asyn
 
 test('drafts resync from the server only when clean and idle', () => {
     const { shouldResyncDraft } = edit();
-    const { shouldResyncRouteTargets } = viewport();
+    const { shouldResyncRouteTargets, shouldResyncRouteTargetsFromProp } = viewport();
     assert.equal(shouldResyncDraft('a', 'b', false, false), true);
     assert.equal(shouldResyncDraft('a', 'b', true, false), false);
     assert.equal(shouldResyncDraft('a', 'b', false, true), false, 'never wipe a half-edited draft');
     assert.equal(shouldResyncDraft('a', 'a', false, false), false);
     assert.equal(shouldResyncRouteTargets('a', 'b', false, true), false);
     assert.equal(shouldResyncRouteTargets('a', 'b', false), true, 'old 3-arg call keeps working');
+    assert.equal(
+        shouldResyncRouteTargetsFromProp('old', 'old', 'saved-new', false, false),
+        false,
+        'stale props.plan after save must never snap local priorities back to old',
+    );
+    assert.equal(
+        shouldResyncRouteTargetsFromProp('old', 'saved-new', 'saved-new', false, false),
+        false,
+        'refetch echoing our own save needs no overwrite',
+    );
+    assert.equal(
+        shouldResyncRouteTargetsFromProp('saved-new', 'external-newer', 'saved-new', false, false),
+        true,
+        'genuinely newer external plan prop resyncs cleanly when idle',
+    );
 });
 
 // ── 4. 关窗前问一句 ──

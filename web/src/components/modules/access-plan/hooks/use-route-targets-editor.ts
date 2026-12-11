@@ -5,7 +5,7 @@ import type { DropResult } from '@hello-pangea/dnd';
 import { type AccessPlan, type AccessPlanRouteTarget, useUpdateAccessPlanRouteTargets } from '@/api/endpoints/access-plan';
 import { toast } from '@/components/common/Toast';
 import { cleanOneMillionModelName } from '@/lib/model-aliases';
-import { routeTargetsServerVersion, shouldResyncRouteTargets } from '../canvas-viewport';
+import { routeTargetsServerVersion, shouldResyncRouteTargetsFromProp } from '../canvas-viewport';
 import { applyFrozenOrder, captureOrder, createLatestSaveQueue, decideDialogClose, FROZEN_ORDER_IDLE_MS, sameDraft, shouldReleaseFrozenOrder, type FrozenOrder, type SaveOutcome } from '../edit-state';
 import { activeRouteTargets, apiErrorMessage, buildChannelModelIndex, clampRoutePriority, cleanRouteTargetModels, groupedRouteTargets, isSpreadMode, mapRule, moveRouteTargetToTop, normalizeRouteMode, routeRuleDefaults, routeRuleHead, routeRuleLevelPatch, SPREAD_TIERED_MODE, spreadModeValue, withoutPromptFields } from '../helpers';
 import { serializeRouteTargets } from '../json-editor-helpers';
@@ -36,12 +36,16 @@ export function useRouteTargetsEditor({ plan, channels, channelModels, channelMo
     // 父级 key 里的 updated_at 后端从不返回，原来那套刷新从未生效）。原地同步，画布节点按同 id 更新、视口不动。
     // 保存在路上或本地有没保存的改动时不重置，免得列表回刷把正在改的东西冲掉。
     const serverVersion = useMemo(() => routeTargetsServerVersion(plan), [plan]);
+    const [observedPropVersion, setObservedPropVersion] = useState(serverVersion);
     const [syncedServerVersion, setSyncedServerVersion] = useState(serverVersion);
-    if (shouldResyncRouteTargets(syncedServerVersion, serverVersion, saveBusy, localDirty)) {
+    if (shouldResyncRouteTargetsFromProp(observedPropVersion, serverVersion, syncedServerVersion, saveBusy, localDirty)) {
         const fresh = plan.route_targets.map(cleanRouteTargetModels);
+        setObservedPropVersion(serverVersion);
         setSyncedServerVersion(serverVersion);
         setTargets(fresh);
         setBaseline(fresh);
+    } else if (observedPropVersion !== serverVersion && syncedServerVersion === serverVersion) {
+        setObservedPropVersion(serverVersion);
     }
     const [jsonText, setJsonText] = useState(() => serializeRouteTargets(targets));
     const [jsonSource, setJsonSource] = useState(jsonText);

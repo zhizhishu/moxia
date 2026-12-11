@@ -86,3 +86,19 @@ export function routeTargetsServerVersion(plan: { id: number; updated_at?: numbe
 export function shouldResyncRouteTargets(syncedVersion: string, serverVersion: string, savePending: boolean, localDirty = false): boolean {
     return !savePending && !localDirty && syncedVersion !== serverVersion;
 }
+
+/**
+ * 只有当 props.plan 本身真的变到未见过的新版本（observedPropVersion !== serverVersion），
+ * 且该版本也不同于刚保存回来的版本（syncedVersion !== serverVersion），才覆盖本地 targets。
+ * 防止保存刚返回时 React Query 列表尚未刷完、props.plan 仍是旧缓存导致界面回弹到旧优先级。
+ */
+export function shouldResyncRouteTargetsFromProp(
+    observedPropVersion: string,
+    serverVersion: string,
+    syncedVersion: string,
+    savePending: boolean,
+    localDirty = false,
+): boolean {
+    if (observedPropVersion === serverVersion) return false;
+    return shouldResyncRouteTargets(syncedVersion, serverVersion, savePending, localDirty);
+}
