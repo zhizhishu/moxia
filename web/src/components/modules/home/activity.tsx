@@ -109,7 +109,7 @@ export function Activity() {
 
                     return (
                         <div
-                            className={`fixed z-[var(--z-overlay)] w-[min(20rem,calc(100vw-1rem))] max-w-[calc(100vw-1rem)] rounded-3xl border bg-background p-3 text-sm text-foreground shadow-sm transition-opacity duration-500 pointer-events-none ${tooltip.visible ? 'opacity-100' : 'opacity-0'}`}
+                            className={`fixed z-[var(--z-overlay)] w-[min(20rem,calc(100vw-1rem))] max-w-[calc(100vw-1rem)] rounded-3xl border border-border bg-popover p-3 text-sm text-popover-foreground shadow-sm transition-opacity duration-500 pointer-events-none ${tooltip.visible ? 'opacity-100' : 'opacity-0'}`}
                             style={{
                                 left: tooltip.x,
                                 top: tooltip.y,

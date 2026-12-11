@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { CSSProperties } from 'react';
 import { useTranslations } from 'next-intl';
 import { Check, Info, Loader, Lock, Minus, RefreshCw, Search, TriangleAlert } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
@@ -237,7 +238,7 @@ export function PriceSyncDialog({
                 )}
             >
                 <div className="mx-auto mt-2 h-1 w-10 rounded-full bg-muted sm:hidden" />
-                <div className="border-b border-border/70 px-5 pb-4 pt-4 sm:px-6 sm:pt-5">
+                <div className="px-5 pb-4 pt-4 sm:px-6 sm:pt-5">
                     <DialogTitle className="text-lg font-bold">{t('title')}</DialogTitle>
                     <DialogDescription asChild>
                         <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
@@ -276,25 +277,34 @@ export function PriceSyncDialog({
                 ) : (
                     <>
                         <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-3 sm:px-6 sm:pt-4">
-                            {/* Tab 条：min-w-0 + 自身只能横向滚，不再把搜索框/标题挤到换行而吃屏高。 */}
-                            <div className="inline-flex min-w-0 max-w-full shrink items-center gap-1 overflow-x-auto rounded-2xl bg-muted/50 p-1">
+                            {/* Tab 条：等宽分段 + 单一 pill 滑动；<640px 放不下「没变」页签，--seg-n 跟着 sm 断开，
+                                --seg-i 用 min() 夹住。640–767px 时 tab 条独占一行（w-full），搜索框换到下一行。 */}
+                            <div
+                                role="tablist"
+                                aria-label={t('title')}
+                                data-slot="seg-glide"
+                                style={{ '--seg-i': `min(${Math.max(0, TABS.indexOf(tab))}, calc(var(--seg-n) - 1))`, '--seg-pad': '2px', '--seg-radius': '10px' } as CSSProperties}
+                                className="grid w-full min-w-0 grid-flow-col auto-cols-fr rounded-xl bg-muted p-0.5 [--seg-n:4] sm:[--seg-n:5] md:w-auto md:flex-1"
+                            >
+                                <span aria-hidden="true" data-seg-pill="" />
                                 {TABS.map((key) => (
                                     <button
                                         key={key}
                                         type="button"
-                                        data-compact="true"
+                                        role="tab"
+                                        aria-selected={tab === key}
                                         onClick={() => setTab(key)}
                                         className={cn(
-                                            'inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl px-2 py-1 text-sm text-muted-foreground transition-colors',
-                                            tab === key && 'bg-background text-foreground shadow-sm',
+                                            'inline-flex min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-[10px] px-1 py-1 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground max-md:min-h-11',
+                                            tab === key && 'text-foreground',
                                             key === 'same' && 'max-sm:hidden',
                                         )}
                                     >
-                                        {key === 'manual' && <Lock className="size-3.5" />}
+                                        {key === 'manual' && <Lock className="size-3.5 shrink-0" />}
                                         {key === 'manual' ? (
                                             <>
-                                                <span className="max-sm:hidden">{t(TAB_LABEL[key])}</span>
-                                                <span className="sm:hidden">{t('tabManualShort')}</span>
+                                                <span className="max-lg:hidden">{t(TAB_LABEL[key])}</span>
+                                                <span className="lg:hidden">{t('tabManualShort')}</span>
                                             </>
                                         ) : t(TAB_LABEL[key])}
                                         <b className="text-xs font-semibold tabular-nums opacity-70">{counts[key]}</b>
@@ -313,9 +323,9 @@ export function PriceSyncDialog({
                             ) : (
                                 <>
                                     {/* desktop: table */}
-                                    <div className="overflow-hidden rounded-2xl border border-border max-sm:hidden">
+                                    <div data-slot="region" className="overflow-hidden rounded-2xl bg-surface-region max-sm:hidden">
                                         <table className="w-full table-fixed">
-                                            <thead className="bg-muted/40">
+                                            <thead>
                                                 <tr>
                                                     <th className="w-10 px-3 py-2 text-left">
                                                         <CheckBox state={pageState} onClick={togglePage} disabled={selectable.length === 0} label={t('selectAll')} />
@@ -330,7 +340,7 @@ export function PriceSyncDialog({
                                                 {visible.map((it) => {
                                                     const dim = it.kind === 'manual' || it.big;
                                                     return (
-                                                        <tr key={it.name} className={cn('border-t border-border/60', dim && 'bg-muted/25')}>
+                                                        <tr key={it.name} className={cn('border-t border-hairline', dim && 'bg-muted/25')}>
                                                             <td className="px-3 py-2 align-middle">
                                                                 <CheckBox
                                                                     state={selected.has(it.name) ? 'on' : 'off'}
@@ -359,10 +369,13 @@ export function PriceSyncDialog({
 
                                     {/* mobile: cards */}
                                     <div className="space-y-3 sm:hidden">
-                                        {visible.map((it) => (
+                                        {visible.map((it, i) => (
                                             <div
                                                 key={it.name}
-                                                className={cn('rounded-2xl border border-border p-3', (it.kind === 'manual' || it.big) && 'bg-muted/25')}
+                                                data-slot="region"
+                                                data-reveal={i < 12 ? '' : undefined}
+                                                className={cn('rounded-2xl p-3', it.kind === 'manual' || it.big ? 'bg-muted/25' : 'bg-surface-region', i < 12 && 'animate-[reveal-in_240ms_var(--motion-enter-ease)_backwards] motion-reduce:animate-none')}
+                                                style={i < 12 ? { animationDelay: `${Math.min(i, 8) * 40}ms` } : undefined}
                                             >
                                                 <div className="flex min-w-0 items-start gap-2">
                                                     <div className="pt-1.5">
@@ -398,7 +411,7 @@ export function PriceSyncDialog({
                     </>
                 )}
 
-                <div className="flex items-center gap-3 border-t border-border/70 px-5 py-4 sm:px-6">
+                <div className="flex items-center gap-3 px-5 py-4 sm:px-6">
                     <div className="min-w-0 flex-1">
                         <span className="text-sm">{t('selected', { n: selectedCount })}</span>
                         {(left.manual > 0 || left.big > 0) && (
@@ -410,12 +423,19 @@ export function PriceSyncDialog({
                     </Button>
                     <Button className="rounded-xl" onClick={apply} disabled={selectedCount === 0 || applyMutation.isPending || previewMutation.isPending}>
                         {applyMutation.isPending ? <Loader className="size-4 animate-spin" /> : <Check className="size-4" />}
-                        {applyMutation.isPending ? t('applying') : (
-                            <>
-                                <span className="max-sm:hidden">{t('apply', { n: selectedCount })}</span>
-                                <span className="sm:hidden">{t('applyShort', { n: selectedCount })}</span>
-                            </>
-                        )}
+                        <span data-slot="state-stack">
+                            <span key={applyMutation.isPending ? 'applying' : 'apply'} data-state-label="">
+                                {applyMutation.isPending ? t('applying') : (
+                                    <>
+                                        <span className="max-sm:hidden">{t('apply', { n: selectedCount })}</span>
+                                        <span className="sm:hidden">{t('applyShort', { n: selectedCount })}</span>
+                                    </>
+                                )}
+                            </span>
+                            <span aria-hidden="true" data-ghost={t('applying')} />
+                            <span aria-hidden="true" data-ghost={t('apply', { n: selectedCount })} className="max-sm:hidden" />
+                            <span aria-hidden="true" data-ghost={t('applyShort', { n: selectedCount })} className="sm:hidden" />
+                        </span>
                     </Button>
                 </div>
             </DialogContent>

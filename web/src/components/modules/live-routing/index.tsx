@@ -2,7 +2,7 @@
 
 import './routing-stage.css';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useTranslations } from 'next-intl';
 import { Eye, EyeOff, Play, RefreshCw } from 'lucide-react';
 import { SearchableSelect } from '@/components/ui/searchable-select';
@@ -199,26 +199,39 @@ export function LiveRouting() {
                                 onClick={() => void refresh()}
                             >
                                 <RefreshCw size={11} aria-hidden="true" />
-                                <span>{isConnected ? t('connected') : t('reconnecting')}</span>
+                                <span data-slot="state-stack">
+                                    <span key={isConnected ? 'on' : 'off'} data-state-label="">{isConnected ? t('connected') : t('reconnecting')}</span>
+                                    <span aria-hidden="true" data-ghost={t('connected')} />
+                                    <span aria-hidden="true" data-ghost={t('reconnecting')} />
+                                </span>
                             </button>
                         </p>
                         {scopeHint ? <p className="rt-hint" title={scopeHint}>{scopeHint}</p> : null}
                     </div>
 
                     <div className="rt-head-tools">
-                        <div className="rt-scope" role="group" aria-label={t('title')}>
+                        <div
+                            className="rt-scope"
+                            role="tablist"
+                            aria-label={t('title')}
+                            data-slot="seg-glide"
+                            style={{ '--seg-n': 2, '--seg-i': scope.kind === 'all' ? 0 : 1, '--seg-pad': '2px', '--seg-radius': '10px' } as CSSProperties}
+                        >
+                            <span aria-hidden="true" data-seg-pill="" />
                             <button
                                 type="button"
+                                role="tab"
                                 className={cx('rt-scope-btn', scope.kind === 'all' && 'on')}
-                                aria-pressed={scope.kind === 'all'}
+                                aria-selected={scope.kind === 'all'}
                                 onClick={() => setScope({ kind: 'all' })}
                             >
                                 {t('scopeAll')}
                             </button>
                             <button
                                 type="button"
+                                role="tab"
                                 className={cx('rt-scope-btn', scope.kind === 'user' && 'on')}
-                                aria-pressed={scope.kind === 'user'}
+                                aria-selected={scope.kind === 'user'}
                                 disabled={rankedUsers.length === 0}
                                 onClick={switchToUserScope}
                             >
@@ -252,7 +265,11 @@ export function LiveRouting() {
                             onClick={() => (replay ? setReplay(null) : startReplay())}
                         >
                             <Play size={13} aria-hidden="true" />
-                            <span>{replay ? t('replayStop') : t('replayBtn')}</span>
+                            <span data-slot="state-stack">
+                                <span key={replay ? 'stop' : 'play'} data-state-label="">{replay ? t('replayStop') : t('replayBtn')}</span>
+                                <span aria-hidden="true" data-ghost={t('replayBtn')} />
+                                <span aria-hidden="true" data-ghost={t('replayStop')} />
+                            </span>
                         </button>
 
                         <button
@@ -262,7 +279,11 @@ export function LiveRouting() {
                             onClick={() => setMasking((v) => !v)}
                         >
                             {masking ? <EyeOff size={13} aria-hidden="true" /> : <Eye size={13} aria-hidden="true" />}
-                            <span>{masking ? t('maskActive') : t('maskToggle')}</span>
+                            <span data-slot="state-stack">
+                                <span key={masking ? 'on' : 'off'} data-state-label="">{masking ? t('maskActive') : t('maskToggle')}</span>
+                                <span aria-hidden="true" data-ghost={t('maskToggle')} />
+                                <span aria-hidden="true" data-ghost={t('maskActive')} />
+                            </span>
                         </button>
                     </div>
                 </div>

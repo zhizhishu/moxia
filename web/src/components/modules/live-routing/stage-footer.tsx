@@ -1,6 +1,7 @@
 'use client';
 
 import { useTranslations } from 'next-intl';
+import { NumberTicker } from '../../ui/number-ticker';
 import { formatDurationMs, type DecisionStep } from './decision-copy';
 import type { MetricId } from './history-panels';
 import { TapReveal } from './tap-reveal';
@@ -94,11 +95,11 @@ export function StageFooter({
                 </div>
                 <div className="rt-stats">
                     <span>
-                        <b>{stats.requests}</b>
+                        <b><NumberTicker value={stats.requests} /></b>
                         <span>{t('statRequests')}</span>
                     </span>
                     <span>
-                        <b>{stats.rerouted}</b>
+                        <b><NumberTicker value={stats.rerouted} /></b>
                         <span>{t('statRerouted')}</span>
                     </span>
                     <button
@@ -110,7 +111,7 @@ export function StageFooter({
                         title={t('jumpLatestError')}
                         aria-label={t('jumpLatestError')}
                     >
-                        <b>{stats.errors}</b>
+                        <b><NumberTicker value={stats.errors} /></b>
                         <span>{t('statErrors')}</span>
                     </button>
                 </div>

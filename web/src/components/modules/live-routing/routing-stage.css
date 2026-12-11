@@ -129,8 +129,9 @@ html.dark .moxia-rt,
   gap: 5px;
   padding: 2px 8px;
   border-radius: 999px;
-  border: 1px solid var(--rt-line);
-  background: var(--rt-card);
+  border: 1px solid var(--raised-border);
+  background: var(--raised);
+  box-shadow: var(--raised-shadow);
   color: var(--rt-fg-2);
   font-size: 11px;
   line-height: 1.4;
@@ -158,12 +159,13 @@ html.dark .moxia-rt,
   box-sizing: border-box;
 }
 
+/* 范围切换：seg-glide 分段（单一 puck 纯 CSS 变量滑动，按钮自身不给底色/阴影）。 */
 .moxia-rt .rt-scope {
-  display: inline-flex;
-  align-items: center;
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
   padding: 2px;
-  border-radius: 10px;
-  border: 1px solid var(--rt-line);
+  border-radius: 12px;
   background: var(--rt-card-2);
 }
 
@@ -174,14 +176,14 @@ html.dark .moxia-rt,
   height: 30px;
   padding: 0 12px;
   border: 0;
-  border-radius: 8px;
+  border-radius: 10px;
   background: transparent;
   color: var(--rt-muted);
   font-size: 12.5px;
   font-weight: 550;
   cursor: pointer;
   white-space: nowrap;
-  transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+  transition: color 0.15s ease;
 }
 
 .moxia-rt .rt-scope-btn:hover {
@@ -189,9 +191,7 @@ html.dark .moxia-rt,
 }
 
 .moxia-rt .rt-scope-btn.on {
-  background: var(--rt-card);
   color: var(--rt-fg);
-  box-shadow: var(--elevation-2xs);
 }
 
 .moxia-rt .rt-user-picker {
@@ -207,8 +207,9 @@ html.dark .moxia-rt,
   height: 34px;
   padding: 0 11px;
   border-radius: 10px;
-  border: 1px solid var(--rt-line);
-  background: var(--rt-card);
+  border: 1px solid var(--raised-border);
+  background: var(--raised);
+  box-shadow: var(--raised-shadow);
   color: var(--rt-fg-2);
   font-size: 12.5px;
   font-weight: 500;
@@ -310,9 +311,10 @@ html.dark .moxia-rt,
   gap: 4px;
   height: 26px;
   padding: 0 9px;
-  border: 1px solid var(--rt-line);
-  border-radius: 7px;
-  background: transparent;
+  border: 1px solid var(--raised-border);
+  border-radius: 8px;
+  background: var(--raised);
+  box-shadow: var(--raised-shadow);
   color: var(--rt-muted);
   font-size: 12px;
   cursor: pointer;
@@ -1284,9 +1286,10 @@ html.dark .moxia-rt,
   flex: none;
   white-space: nowrap;
   padding: 2px 9px;
-  border-radius: 7px;
-  border: 1px solid var(--rt-line);
-  background: var(--rt-card-2);
+  border-radius: 8px;
+  border: 1px solid var(--raised-border);
+  background: var(--raised);
+  box-shadow: var(--raised-shadow);
   color: var(--rt-fg-2);
   font-size: 11.5px;
   font-weight: 500;
@@ -1378,9 +1381,7 @@ html.dark .moxia-rt,
 }
 
 .moxia-rt .rt-telemetry {
-  margin-top: 12px;
-  padding-top: 10px;
-  border-top: 1px dashed var(--rt-line);
+  margin-top: 14px;
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
   gap: 12px 24px;
@@ -1481,9 +1482,10 @@ html.dark .moxia-rt,
 .moxia-rt .rt-replay {
   margin: 10px 0 2px;
   padding: 8px 10px 10px;
-  border: 1px solid color-mix(in oklch, var(--rt-accent) 40%, var(--rt-line));
-  border-radius: 10px;
-  background: var(--rt-card-2);
+  border: 1px solid transparent;
+  border-radius: 16px;
+  background: var(--surface-region);
+  box-shadow: inset 0 0 0 1px var(--hairline);
   display: grid;
   gap: 6px;
   min-width: 0;
@@ -1546,8 +1548,9 @@ html.dark .moxia-rt,
   height: 24px;
   padding: 0 7px;
   border-radius: 6px;
-  border: 1px solid var(--rt-line);
-  background: var(--rt-card);
+  border: 1px solid var(--raised-border);
+  background: var(--raised);
+  box-shadow: var(--raised-shadow);
   color: var(--rt-muted);
   font-size: 11.5px;
   font-variant-numeric: tabular-nums;
@@ -1565,8 +1568,9 @@ html.dark .moxia-rt,
   height: 24px;
   padding: 0 9px;
   border-radius: 6px;
-  border: 1px solid var(--rt-line);
-  background: var(--rt-card);
+  border: 1px solid var(--raised-border);
+  background: var(--raised);
+  box-shadow: var(--raised-shadow);
   color: var(--rt-fg);
   font-size: 11.5px;
   cursor: pointer;
@@ -1681,28 +1685,49 @@ html.dark .moxia-rt,
   gap: 6px;
 }
 
+/* 分组切换：seg-glide 等宽分段，单个 puck 滑到当前项，按钮本身不上底色。 */
 .moxia-rt .rt-group {
-  display: inline-flex;
-  gap: 3px;
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  padding: 2px;
+  border-radius: 12px;
+  background: var(--rt-card-2);
 }
 
 .moxia-rt .rt-group-btn,
 .moxia-rt .rt-metrics-btn {
   height: 26px;
   padding: 0 9px;
-  border-radius: 999px;
-  border: 1px solid var(--rt-line);
-  background: transparent;
-  color: var(--rt-muted);
+  border-radius: 10px;
   font-size: 11.5px;
   cursor: pointer;
   white-space: nowrap;
 }
 
+.moxia-rt .rt-group-btn {
+  border: 0;
+  background: transparent;
+  color: var(--rt-muted);
+}
+
+.moxia-rt .rt-group-btn:hover {
+  color: var(--rt-fg);
+}
+
 .moxia-rt .rt-group-btn.on {
   color: var(--rt-fg);
-  border-color: var(--rt-accent);
-  background: var(--rt-accent-soft);
+}
+
+.moxia-rt .rt-metrics-btn {
+  border: 1px solid var(--raised-border);
+  background: var(--raised);
+  box-shadow: var(--raised-shadow);
+  color: var(--rt-muted);
+}
+
+.moxia-rt .rt-metrics-btn:hover {
+  color: var(--rt-fg);
 }
 
 .moxia-rt .rt-metrics {
@@ -1754,8 +1779,9 @@ html.dark .moxia-rt,
   gap: 8px;
   margin: 6px 0 4px;
   padding: 5px 8px;
-  border-radius: 8px;
-  background: var(--rt-card-2);
+  border-radius: 10px;
+  background: var(--surface-region);
+  box-shadow: inset 0 0 0 1px var(--hairline);
   min-width: 0;
   max-width: 100%;
   font-size: 12px;
@@ -1967,9 +1993,10 @@ html.dark .moxia-rt,
   margin-right: 6px;
   height: 24px;
   padding: 0 8px;
-  border-radius: 6px;
-  border: 1px solid var(--rt-line);
-  background: var(--rt-card);
+  border-radius: 8px;
+  border: 1px solid var(--raised-border);
+  background: var(--raised);
+  box-shadow: var(--raised-shadow);
   color: var(--rt-muted);
   font-size: 11px;
   cursor: pointer;
@@ -1989,13 +2016,14 @@ html.dark .moxia-rt,
   align-items: flex-start;
   gap: 6px;
   padding: 8px 9px;
-  border-color: var(--rt-line);
-  border-radius: 10px;
-  background: var(--rt-card);
+  border-color: transparent;
+  border-radius: 14px;
+  background: var(--surface-region);
+  box-shadow: inset 0 0 0 1px var(--hairline);
 }
 
 .moxia-rt .rt-panel-reqs.reqs-compact .rt-rq.sel {
-  border-color: var(--rt-accent);
+  box-shadow: inset 0 0 0 1px var(--rt-accent);
   background: color-mix(in oklch, var(--rt-accent) 4%, var(--rt-card-2));
 }
 
@@ -2060,17 +2088,18 @@ html.dark .moxia-rt,
   column-gap: 8px;
   row-gap: 3px;
   padding: 8px 10px;
-  border-radius: 9px;
-  border: 1px solid var(--rt-line);
-  background: var(--rt-card);
+  border-radius: 14px;
+  border: 1px solid transparent;
+  background: var(--surface-region);
+  box-shadow: inset 0 0 0 1px var(--hairline);
   min-width: 0;
   max-width: 100%;
   font-size: 12px;
-  transition: border-color 0.15s ease;
+  transition: background-color 0.15s ease;
 }
 
 .moxia-rt .rt-h:hover {
-  border-color: color-mix(in oklch, var(--rt-accent) 32%, var(--rt-line));
+  background: var(--raised);
 }
 
 .moxia-rt .rt-h .dot {
@@ -2210,8 +2239,7 @@ html.dark .moxia-rt,
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
-  padding-top: 10px;
-  border-top: 1px dashed var(--rt-line);
+  padding-top: 12px;
 }
 
 .moxia-rt .rt.max560 .rp-speeds {
@@ -2290,6 +2318,7 @@ html.dark .moxia-rt,
     animation: none;
   }
   .moxia-rt .rt-accts li,
+  .moxia-rt .rt-h,
   .moxia-rt .rt-tap-trigger,
   .rt-tap-popover .rt-tap-copy {
     transition: none;

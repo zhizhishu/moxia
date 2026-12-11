@@ -135,6 +135,7 @@ export const ModelItem = memo(function ModelItem({ model, layout = 'grid', plan 
 
     return (
         <article
+            data-slot="surface"
             className={cn(
                 'group relative w-full min-w-0 rounded-3xl border border-border bg-card transition-all duration-300 flex items-center',
                 // 手机收紧内边距/间距，把省下的宽度全给模型名和两行价格；sm+ 回到 p-4 gap-3。
@@ -187,7 +188,7 @@ export const ModelItem = memo(function ModelItem({ model, layout = 'grid', plan 
 
                 {source === 'none' ? (
                     <div className="min-w-0">
-                        <span className="inline-flex max-w-full items-center rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground ring-1 ring-border">{t('card.noPrice')}</span>
+                        <span className="inline-flex max-w-full items-center rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">{t('card.noPrice')}</span>
                     </div>
                 ) : perCallOnly ? (
                     <p className="flex flex-wrap items-center gap-1.5 text-sm text-muted-foreground">
@@ -260,7 +261,7 @@ export const ModelItem = memo(function ModelItem({ model, layout = 'grid', plan 
                         data-compact="true"
                         onClick={handleEditClick}
                         disabled={isEditOpen || confirmDelete}
-                        className="h-9 w-9 flex items-center justify-center rounded-lg bg-muted/60 text-muted-foreground transition-colors hover:bg-muted disabled:opacity-50"
+                        className="h-9 w-9 flex items-center justify-center rounded-lg border border-raised-border bg-raised text-muted-foreground shadow-raised transition-colors hover:bg-muted disabled:opacity-50"
                         title={t('card.edit')}
                     >
                         <Pencil className="size-4" />

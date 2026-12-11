@@ -76,7 +76,8 @@ export function ModelPriceCatalog() {
         <div
             id={detailsId}
             hidden={!expanded}
-            className="mt-3 space-y-2 rounded-2xl border border-border/70 bg-muted/20 p-3 text-sm"
+            data-slot="region"
+            className="mt-3 space-y-3 rounded-2xl bg-surface-region p-4 text-sm"
         >
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
                 <span className="inline-flex items-center gap-1 whitespace-nowrap">
@@ -118,7 +119,7 @@ export function ModelPriceCatalog() {
     );
 
     return (
-        <section className="w-full min-w-0 shrink-0 rounded-3xl border border-border bg-card p-3 sm:px-4 sm:py-3">
+        <section data-reveal="" className="w-full min-w-0 shrink-0 animate-[reveal-in_240ms_var(--motion-enter-ease)_backwards] rounded-3xl border border-border bg-card p-3 motion-reduce:animate-none sm:px-4 sm:py-3">
             <div className="flex w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
                 <h2 className="inline-flex shrink-0 items-center gap-2 text-base font-bold text-card-foreground">
                     <BadgeDollarSign className="size-5 shrink-0" />
@@ -156,7 +157,13 @@ export function ModelPriceCatalog() {
                         onClick={() => setExpanded((v) => !v)}
                     >
                         <ChevronDown className={cn('size-4 transition-transform', expanded && 'rotate-180')} />
-                        <span className="max-sm:hidden">{expanded ? t('collapse') : t('expand')}</span>
+                        <span className="max-sm:hidden">
+                            <span data-slot="state-stack">
+                                <span key={expanded ? 'collapse' : 'expand'} data-state-label="">{expanded ? t('collapse') : t('expand')}</span>
+                                <span aria-hidden="true" data-ghost={t('expand')} />
+                                <span aria-hidden="true" data-ghost={t('collapse')} />
+                            </span>
+                        </span>
                     </Button>
                 </div>
             </div>
@@ -164,7 +171,7 @@ export function ModelPriceCatalog() {
             {details}
 
             {held.length > 0 && (
-                <div className="mt-3 flex flex-wrap items-center gap-2 rounded-2xl border border-amber-500/30 bg-amber-500/8 px-3 py-2 text-sm">
+                <div className="mt-3 flex flex-wrap items-center gap-2 rounded-2xl bg-amber-500/10 px-3 py-3 text-sm">
                     <TriangleAlert className="size-4 shrink-0 text-amber-600" />
                     <Hint content={t('bannerTip', { models: held.join(', ') })}>
                         <span className="min-w-0 flex-1">{t('banner', { n: held.length })}</span>

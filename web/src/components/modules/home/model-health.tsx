@@ -109,11 +109,17 @@ export function ModelHealth() {
                     const isModelListExpanded = modelsExpanded[group.key] ?? false;
                     const visibleModels = hasMoreModels && !isModelListExpanded ? group.models.slice(0, 2) : group.models;
                     return (
-                        <section key={group.key} className="rounded-2xl bg-background">
+                        <section
+                            key={group.key}
+                            data-slot="region"
+                            data-reveal=""
+                            className="min-w-0 rounded-2xl bg-surface-region p-3 animate-[reveal-in_240ms_var(--motion-enter-ease)_backwards] motion-reduce:animate-none"
+                            style={{ animationDelay: `${Math.min(groups.indexOf(group), 8) * 40}ms` }}
+                        >
                             <button
                                 type="button"
                                 onClick={() => setExpanded(prev => ({ ...prev, [group.key]: !isExpanded }))}
-                                className="flex w-full items-center justify-between gap-3 px-2 py-2 text-left"
+                                className="flex w-full items-center justify-between gap-3 text-left"
                             >
                                 <div className="flex items-center gap-2">
                                     <ChevronDown className={cn('size-4 text-muted-foreground transition-transform', !isExpanded && '-rotate-90')} />
@@ -123,7 +129,7 @@ export function ModelHealth() {
                             </button>
 
                             {isExpanded && (
-                                <div className="space-y-3 px-2 py-3">
+                                <div className="space-y-3 pt-3">
                                     {group.models.length === 0 ? (
                                         <p className="text-sm text-muted-foreground">{t('noData')}</p>
                                     ) : (
@@ -216,7 +222,7 @@ export function ModelHealth() {
 
                     return (
                         <div
-                            className={`fixed z-[var(--z-overlay)] w-[min(22rem,calc(100vw-1rem))] max-w-[calc(100vw-1rem)] rounded-3xl border bg-background p-3 text-sm text-foreground shadow-sm transition-opacity duration-500 pointer-events-none ${tooltip.visible ? 'opacity-100' : 'opacity-0'}`}
+                            className={`fixed z-[var(--z-overlay)] w-[min(22rem,calc(100vw-1rem))] max-w-[calc(100vw-1rem)] rounded-3xl border border-border bg-popover p-3 text-sm text-popover-foreground shadow-sm transition-opacity duration-500 pointer-events-none ${tooltip.visible ? 'opacity-100' : 'opacity-0'}`}
                             style={{ left: tooltip.x, top: tooltip.y, transform }}
                         >
                             <div className="space-y-2">

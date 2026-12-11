@@ -1,6 +1,5 @@
 'use client';
 
-import { motion } from 'motion/react';
 import {
     Activity,
     MessageSquare,
@@ -15,8 +14,7 @@ import {
     Percent
 } from 'lucide-react';
 import { useTranslations } from 'next-intl';
-import { AnimatedNumber } from '@/components/common/AnimatedNumber';
-import { EASING } from '@/lib/animations/fluid-transitions';
+import { NumberTicker } from '../../ui/number-ticker';
 import { useHomeStatsTotal } from './use-home-stats';
 
 
@@ -126,23 +124,18 @@ export function Total() {
     return (
         <div className="grid grid-cols-2 gap-4 md:grid-cols-12">
             {cards.map((card, index) => (
-                <motion.section
+                <section
                     key={index}
-                    className="col-span-1 flex min-w-0 flex-col gap-2 rounded-3xl bg-card border border-border p-3 text-card-foreground shadow-sm md:col-span-3 md:flex-row md:items-center md:gap-4 md:p-5"
-                    initial={{ opacity: 0, y: 20, filter: 'blur(8px)' }}
-                    animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
-                    transition={{
-                        duration: 0.5,
-                        ease: EASING.easeOutExpo,
-                        delay: index * 0.08,
-                    }}
+                    data-reveal=""
+                    className="col-span-1 flex min-w-0 flex-col gap-3 rounded-3xl border border-border bg-card p-4 text-card-foreground animate-[reveal-in_240ms_var(--motion-enter-ease)_backwards] motion-reduce:animate-none md:col-span-3 md:flex-row md:items-center md:gap-4 md:p-5"
+                    style={{ animationDelay: `${Math.min(index, 8) * 40}ms` }}
                 >
-                    <div className="flex min-w-0 items-center gap-2 border-border/50 md:flex-col md:items-center md:justify-center md:gap-3 md:self-stretch md:border-r md:py-2 md:pr-4">
+                    <div className="flex min-w-0 items-center gap-2 md:flex-col md:items-center md:justify-center md:gap-3 md:self-stretch md:py-2">
                         <card.headerIcon className="size-4 shrink-0" />
                         <h3 className="min-w-0 text-xs font-medium leading-tight md:text-sm md:[writing-mode:vertical-lr]">{card.title}</h3>
                     </div>
 
-                    <div className="grid min-w-0 gap-2 md:flex md:flex-1 md:flex-col md:gap-4">
+                    <div className="grid min-w-0 gap-3 md:flex md:flex-1 md:flex-col md:gap-4">
                         {card.items.map((item, idx) => (
                             <div
                                 key={idx}
@@ -153,19 +146,19 @@ export function Total() {
                                 </div>
                                 <div className="flex min-w-0 flex-col">
                                     <span className="text-xs text-muted-foreground">{item.label}</span>
-                                    <div className="flex items-baseline gap-1">
-                                        <span className="text-base md:text-xl">
-                                            <AnimatedNumber value={item.value} />
+                                    <div className="flex min-w-0 items-baseline gap-1">
+                                        <span className="min-w-0 text-base [overflow-wrap:anywhere] md:text-xl">
+                                            {item.value === undefined ? '-' : <NumberTicker value={item.value} />}
                                         </span>
                                         {item.unit && (
-                                            <span className="text-xs text-muted-foreground md:text-sm">{item.unit}</span>
+                                            <span className="shrink-0 text-xs text-muted-foreground md:text-sm">{item.unit}</span>
                                         )}
                                     </div>
                                 </div>
                             </div>
                         ))}
                     </div>
-                </motion.section>
+                </section>
             ))}
         </div>
     );

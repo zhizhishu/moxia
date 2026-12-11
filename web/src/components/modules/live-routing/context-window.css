@@ -42,9 +42,10 @@ html.dark .moxia-rt,
   box-sizing: border-box;
   margin-top: 12px;
   padding: 14px 16px 12px;
-  border: 1px solid var(--rt-line);
-  border-radius: 14px;
-  background: var(--rt-card);
+  border: 1px solid transparent;
+  border-radius: 16px;
+  background: var(--surface-region);
+  box-shadow: inset 0 0 0 1px var(--hairline);
   color: var(--rt-fg);
   font-variant-numeric: tabular-nums;
 }
@@ -136,7 +137,7 @@ html.dark .moxia-rt,
 .moxia-rt .ctx-look button { display: inline-grid; place-items: center; width: 24px; height: 20px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--rt-faint); font-size: 12px; cursor: pointer; }
 .moxia-rt .ctx-look button.on { background: var(--rt-card); color: var(--rt-fg); box-shadow: var(--elevation-xs); }
 
-.moxia-rt .ctx-contents { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding-top: 12px; border-top: 1px solid var(--rt-line); }
+.moxia-rt .ctx-contents { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding-top: 12px; }
 .moxia-rt .ctx-contents-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .moxia-rt .ctx-segs { display: flex; gap: 2px; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
 .moxia-rt .ctx-segs button { flex: none; height: 20px; padding: 0 9px; border: 0; border-radius: 5px; background: none; color: var(--rt-muted); font: inherit; font-size: 11px; white-space: nowrap; cursor: pointer; }

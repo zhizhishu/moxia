@@ -59,11 +59,15 @@ export function Rank() {
             <div className="space-y-3 sm:max-h-[300px] sm:overflow-y-auto">
                 {models.map((model, index) => {
                     const rank = index + 1;
+                    // 只给前 12 行做错峰入场：再多的行在滚动区外，给它们入场只会白跑动画。
+                    const revealed = index < 12;
 
                     return (
                         <div
                             key={model.model}
-                            className="flex items-center gap-3 p-3 rounded-2xl hover:bg-accent/5 transition-colors"
+                            data-reveal={revealed ? '' : undefined}
+                            style={revealed ? { animationDelay: `${Math.min(index, 8) * 40}ms` } : undefined}
+                            className={'flex items-center gap-3 rounded-2xl p-3 transition-colors hover:bg-accent/5' + (revealed ? ' animate-[reveal-in_240ms_var(--motion-enter-ease)_backwards] motion-reduce:animate-none' : '')}
                         >
                             <div className="w-8 h-8 rounded-lg flex items-center justify-center font-bold text-sm tabular-nums shrink-0 bg-muted/40">
                                 {rank}

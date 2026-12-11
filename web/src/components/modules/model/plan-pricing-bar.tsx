@@ -41,7 +41,7 @@ export function PlanPricingBar({ selectedPlanId, onSelectPlan }: PlanPricingBarP
     const activeId = enabledPlans.some((plan) => plan.id === selectedPlanId) ? selectedPlanId : null;
 
     return (
-        <section className="w-full min-w-0 shrink-0 rounded-3xl border border-border bg-card p-3 sm:px-4 sm:py-3">
+        <section data-reveal="" style={{ animationDelay: '40ms' }} className="w-full min-w-0 shrink-0 animate-[reveal-in_240ms_var(--motion-enter-ease)_backwards] rounded-3xl border border-border bg-card p-3 motion-reduce:animate-none sm:px-4 sm:py-3">
             <div className="flex w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
                 <span className="inline-flex shrink-0 items-center gap-1.5 text-xs font-semibold text-card-foreground">
                     <Percent className="size-4 shrink-0" />

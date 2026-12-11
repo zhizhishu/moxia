@@ -54,7 +54,11 @@ export function ModelDeleteOverlay({
                 ) : (
                     <Trash2 className="size-4" />
                 )}
-                {isPending ? t('deleting') : t('confirmDelete')}
+                <span data-slot="state-stack">
+                    <span key={isPending ? 'deleting' : 'confirm'} data-state-label="">{isPending ? t('deleting') : t('confirmDelete')}</span>
+                    <span aria-hidden="true" data-ghost={t('confirmDelete')} />
+                    <span aria-hidden="true" data-ghost={t('deleting')} />
+                </span>
             </button>
         </motion.div>
     );
@@ -204,7 +208,7 @@ export function ModelEditOverlay({
                         data-compact="true"
                         onClick={library ? onRestore : undefined}
                         disabled={isPending || !library}
-                        className="mt-3 flex h-9 items-center justify-center gap-1.5 rounded-xl border border-border text-sm font-medium text-muted-foreground transition-all hover:bg-muted active:scale-[0.98] disabled:opacity-50"
+                        className="mt-3 flex h-9 items-center justify-center gap-1.5 rounded-xl border border-raised-border bg-raised text-sm font-medium text-muted-foreground shadow-raised transition-all hover:bg-muted active:scale-[0.98] disabled:opacity-50"
                     >
                         <RotateCcw className="size-4" />
                         {t('restore')}
@@ -218,7 +222,7 @@ export function ModelEditOverlay({
                     data-compact="true"
                     onClick={onCancel}
                     disabled={isPending}
-                    className="flex-1 h-9 flex items-center justify-center gap-1.5 rounded-xl bg-muted text-muted-foreground text-sm font-medium transition-all hover:bg-muted/80 active:scale-[0.98] disabled:opacity-50"
+                    className="flex-1 h-9 flex items-center justify-center gap-1.5 rounded-xl border border-raised-border bg-raised text-muted-foreground text-sm font-medium shadow-raised transition-all hover:bg-muted active:scale-[0.98] disabled:opacity-50"
                 >
                     <X className="size-4" />
                     {t('cancel')}
