@@ -23,7 +23,8 @@ export function UsersMobileList({ users, plans, access, nowSec, handlers }: {
     const t = useTranslations('user');
     const rel = useRelTime();
     return (
-        <div className="space-y-3">
+        <div className="grid min-w-0 grid-rows-[1fr] animate-[reveal-rows_280ms_var(--motion-enter-ease)] motion-reduce:animate-none">
+        <div className="-m-1 min-h-0 space-y-3 overflow-hidden p-1">
             {users.map((u) => {
                 const state = cardState(u, nowSec);
                 const summary = access.get(u.id);
@@ -86,6 +87,7 @@ export function UsersMobileList({ users, plans, access, nowSec, handlers }: {
                     </div>
                 );
             })}
+        </div>
         </div>
     );
 }

@@ -141,7 +141,7 @@ export function RouteModeCards({ value, onChange }: { value: SimpleRouteMode; on
 export function TryOrderSummary({ levels, nameOf }: { levels: AccessPlanRouteTarget[][]; nameOf: (channelId: number) => string }) {
     const t = accessPlanText;
     return (
-        <div className="rounded-2xl border border-border/70 bg-background/40 px-3 py-2">
+        <div className="rounded-2xl bg-surface-region px-3 py-2" data-slot="region">
             <div className="text-xs font-medium text-muted-foreground">{t('routes.tryOrder')}</div>
             {levels.length === 0 ? (
                 <div className="mt-1 text-sm text-muted-foreground">{t('routes.tryOrderNone')}</div>

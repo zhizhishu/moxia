@@ -28,6 +28,7 @@ import { UserLimitsPanel } from './user-limits';
 import { UserRateLimitSection } from './user-rate-limit-section';
 import { ClientTelemetryPanel } from './user-client';
 import { Bar, HelpTip, Pill, Seg, btn, btnDanger, btnPrimary, chip, input, label } from './ui-bits';
+import { NumberTicker } from '../../../ui/number-ticker';
 
 export type DrawerTab = 'profile' | 'keys' | 'period' | 'usage' | 'access' | 'client' | 'limits';
 
@@ -35,7 +36,7 @@ export type DrawerTab = 'profile' | 'keys' | 'period' | 'usage' | 'access' | 'cl
 const TAB_ORDER = ['profile', 'keys', 'period', 'usage', 'limits', 'access', 'client'] as const;
 
 /** 分区：桌面是浅色卡片；手机不套第二层卡片（弹窗本身已是圆角大卡），改为「标题 + 父级分隔线」分区。 */
-const panel = 'md:rounded-2xl md:bg-background md:px-4 md:py-3';
+const panel = 'md:rounded-2xl md:bg-surface-region md:px-4 md:py-3 md:shadow-[inset_0_0_0_1px_var(--hairline)]';
 /** 分区标题右侧的动作位：手机 44x44 独立命中区（真实触发器一起放大）；桌面 32x32。 */
 const actionSlot = 'inline-flex size-11 shrink-0 items-center justify-center [&>button]:size-11 [&>button]:rounded-xl md:size-8 md:[&>button]:size-8';
 /** 手机竖向堆叠：6×4px=24px 间距 + 分隔线，替代层层内嵌卡片。 */
@@ -253,7 +254,7 @@ function DialogBody({ user, plans, tab, onTabChange, onClose, onBalance, onDelet
                             <SelectContent>{tabOptions.map((o) => <SelectItem key={o.value} value={o.value} className="min-h-11">{o.label}</SelectItem>)}</SelectContent>
                         </Select>
                     </div>
-                    <Seg value={tab} onChange={changeTab} className="hidden max-w-full overflow-x-auto md:inline-flex" itemClassName="md:px-2" options={TAB_ORDER.map((value) => ({
+                    <Seg glide value={tab} onChange={changeTab} className="hidden max-w-full overflow-x-auto md:inline-flex" itemClassName="md:px-2" options={TAB_ORDER.map((value) => ({
                         value,
                         label: value === 'access'
                             ? <span className="inline-flex items-center gap-1">{tabLabel(value)}{alertCount > 0 && <span aria-label={t('access.alertTitle')} className="size-1.5 rounded-full bg-amber-500" />}</span>
@@ -263,6 +264,7 @@ function DialogBody({ user, plans, tab, onTabChange, onClose, onBalance, onDelet
                 </div>
             )}
             <div ref={bodyRef} className="min-h-0 flex-auto overflow-y-auto overscroll-contain px-4 pt-4 pb-6 md:px-6">
+                <div key={user ? tab : 'new'} className="animate-[reveal-in_240ms_var(--motion-enter-ease)] motion-reduce:animate-none">
                 {user && tab === 'keys' ? (
                     <UserAPIKeys user={user} onClose={onClose} />
                 ) : user && tab === 'period' ? (
@@ -286,7 +288,7 @@ function DialogBody({ user, plans, tab, onTabChange, onClose, onBalance, onDelet
                                     <label className="block"><div className={label}>{t('drawer.note')}</div><input className={input} value={draft.note} placeholder={t('drawer.notePlaceholder')} onChange={(e) => set({ note: e.target.value })} /></label>
                                     <div>
                                         <div className={label}>{t('drawer.role')}<HelpTip content={t('drawer.roleTip')} /></div>
-                                        <Seg value={draft.role} onChange={(role) => set({ role })} className="w-full" itemClassName="flex-1" options={[{ value: 'user', label: t('role.user') }, { value: 'admin', label: t('role.admin') }]} />
+                                        <Seg glide value={draft.role} onChange={(role) => set({ role })} className="w-full" itemClassName="flex-1" options={[{ value: 'user', label: t('role.user') }, { value: 'admin', label: t('role.admin') }]} />
                                     </div>
                                     <div>
                                         <div className={label}>{t('drawer.canUse')}<HelpTip content={t('drawer.canUseTip')} /></div>
@@ -357,6 +359,7 @@ function DialogBody({ user, plans, tab, onTabChange, onClose, onBalance, onDelet
                         </div>
                     </div>
                 )}
+                </div>
             </div>
             {showFoot && (
                 // 三个动作视觉上必须能一眼分开：删除（危险色，靠左）/ 取消（描边）/ 保存（实心主色）。
@@ -443,9 +446,9 @@ function BalanceSection({ user, onBalance }: { user: User; onBalance: () => void
                     </div>
                 </div>
             </div>
-            <div className="mt-2 text-xl font-semibold tabular-nums">{formatUSD(user.balance)}</div>
+            <div className="mt-2 text-xl font-semibold tabular-nums"><NumberTicker value={formatUSD(user.balance)} /></div>
             {logs.length > 0 && (
-                <div className="mt-3 border-t border-border/70 pt-2">
+                <div className="mt-3 grid min-w-0 grid-rows-[1fr] animate-[reveal-rows_280ms_var(--motion-enter-ease)] motion-reduce:animate-none"><div className="-m-1 min-h-0 overflow-hidden border-t border-hairline p-1 pt-2">
                     <div className="mb-1 text-[11px] text-muted-foreground">{t('history')}</div>
                     <ul data-balance-history className="space-y-1 text-xs">
                         {logs.map((l) => (
@@ -456,7 +459,7 @@ function BalanceSection({ user, onBalance }: { user: User; onBalance: () => void
                             </li>
                         ))}
                     </ul>
-                </div>
+                </div></div>
             )}
         </section>
     );

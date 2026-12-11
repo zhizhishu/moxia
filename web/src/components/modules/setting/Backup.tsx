@@ -102,7 +102,11 @@ export function SettingBackup() {
                     disabled={exportDB.isPending}
                 >
                     <Download className="size-4" />
-                    {exportDB.isPending ? t('backup.export.exporting') : t('backup.export.button')}
+                    <span data-slot="state-stack">
+                        <span key={String(exportDB.isPending)} data-state-label="">{exportDB.isPending ? t('backup.export.exporting') : t('backup.export.button')}</span>
+                        <span aria-hidden="true" data-ghost={t('backup.export.button')} />
+                        <span aria-hidden="true" data-ghost={t('backup.export.exporting')} />
+                    </span>
                 </Button>
             </div>
 

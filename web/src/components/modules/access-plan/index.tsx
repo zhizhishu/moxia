@@ -99,7 +99,7 @@ export function AccessPlan() {
                 sm+ 换成 RouteTargetsEditor 内部滚，本容器让回 sm:pb-0，不叠两层底距。 */}
             <div className="flex h-full min-h-0 flex-col gap-2 overflow-y-auto overscroll-contain pb-[calc(var(--mobile-nav-height)+1rem)] sm:overflow-hidden sm:pb-0">
                 {/* 顶栏两段：第一段＝方案切换（含状态），第二段＝默认分配方式 + 新建 + 设置。手机各占一行，不再堆成一大块。 */}
-                <div className="shrink-0 rounded-2xl border border-border/70 bg-card/70 p-2 shadow-sm">
+                <div className="shrink-0 rounded-2xl bg-surface-region p-2" data-slot="region">
                     <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
                         <div className="flex min-w-0 flex-1 items-center gap-2">
                             <span className="hidden shrink-0 px-1 text-xs font-medium text-muted-foreground sm:inline">{t('routes.planLabel')}</span>

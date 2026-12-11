@@ -25,10 +25,10 @@ export function ModelsField({ ownerID, mode, models, onMode, onModels }: {
     }, [available, models, q]);
     const toggle = (m: string) => onModels(models.includes(m) ? models.filter((x) => x !== m) : [...models, m]);
     return (
-        <section className="rounded-2xl border border-border/70 p-4">
+        <section className="rounded-2xl bg-surface-region p-4" data-slot="region">
             <div className="mb-2 flex min-w-0 items-center justify-between gap-2">
                 <h4 className="flex min-w-0 items-center gap-1 text-sm font-semibold">{t('models')}<HelpTip content={t('modelsTip')} /></h4>
-                <Seg size="sm" value={mode} onChange={onMode} options={[{ value: 'all', label: t('modelsAll') }, { value: 'only', label: t('modelsOnly') }]} />
+                <Seg glide size="sm" value={mode} onChange={onMode} options={[{ value: 'all', label: t('modelsAll') }, { value: 'only', label: t('modelsOnly') }]} />
             </div>
             {mode === 'all' ? (
                 <div className="text-xs text-muted-foreground">{t('modelsAllHint')}</div>

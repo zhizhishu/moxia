@@ -106,7 +106,11 @@ export function SettingLLMSync() {
                     disabled={syncChannel.isPending}
                     className="rounded-xl"
                 >
-                    {syncChannel.isPending ? t('llmSync.manualSync.syncing') : t('llmSync.manualSync.button')}
+                    <span data-slot="state-stack">
+                        <span key={String(syncChannel.isPending)} data-state-label="">{syncChannel.isPending ? t('llmSync.manualSync.syncing') : t('llmSync.manualSync.button')}</span>
+                        <span aria-hidden="true" data-ghost={t('llmSync.manualSync.button')} />
+                        <span aria-hidden="true" data-ghost={t('llmSync.manualSync.syncing')} />
+                    </span>
                 </Button>
             </div>
         </div>

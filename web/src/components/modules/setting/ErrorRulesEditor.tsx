@@ -131,7 +131,7 @@ export function ErrorRulesEditor({ value, onChange, disabled }: {
             {rules.map((rule, index) => {
                 const error = validateRule(rule);
                 return (
-                    <div key={index} className="space-y-1 rounded-xl border border-border bg-background/60 p-2" data-rule-row>
+                    <div key={index} className="space-y-1 border-t border-hairline pt-2 first:border-t-0 first:pt-0" data-rule-row>
                         <div className="flex flex-wrap items-center gap-1.5">
                             <Input
                                 value={rule.name}

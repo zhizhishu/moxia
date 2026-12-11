@@ -24,7 +24,8 @@ export function KeysMobileList({ keys, spentOf, unpricedOf, ownerOf, nowSec, han
     const cell = 'col-span-2 min-w-0';
     const cap = 'mb-1 text-[11px] text-muted-foreground';
     return (
-        <div className="space-y-3">
+        <div className="grid min-w-0 grid-rows-[1fr] animate-[reveal-rows_280ms_var(--motion-enter-ease)] motion-reduce:animate-none">
+        <div className="-m-1 min-h-0 space-y-3 overflow-hidden p-1">
             {keys.map((k) => {
                 const spent = spentOf(k.id);
                 const status = keyStatus(k, spent, nowSec);
@@ -54,6 +55,7 @@ export function KeysMobileList({ keys, spentOf, unpricedOf, ownerOf, nowSec, han
                     </div>
                 );
             })}
+        </div>
         </div>
     );
 }

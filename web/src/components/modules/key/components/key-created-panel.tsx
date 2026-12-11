@@ -25,7 +25,7 @@ export function KeyCreatedPanel({ created, onDone }: { created: APIKey; onDone: 
     const row = (name: string, value: string) => (
         <div>
             <div className={label}>{name}</div>
-            <div className="flex items-center gap-2 rounded-xl border border-border bg-muted/30 px-3 py-2">
+            <div className="flex items-center gap-2 rounded-xl p-3" data-slot="code-region">
                 <code className="min-w-0 flex-1 font-mono text-[13px] break-all">{value}</code>
                 <button type="button" data-compact="true" className={cn(btn, 'h-8 shrink-0 px-2 max-sm:min-h-11')} onClick={async () => { await copy(value); toast.success(t('copied')); }}><Copy className="size-3.5" />{t('copy')}</button>
             </div>

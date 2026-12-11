@@ -59,7 +59,7 @@ export function ChannelForm({
         }
     }, [formData, onFormDataChange]);
 
-    const context = { formData, onFormDataChange, channelId, t, idPrefix };
+    const context = { formData, onFormDataChange, channelId, t, idPrefix, isMobile };
     // All stateful sections run unconditionally, including hidden advanced/mobile fields.
     const models = useModelSelection(context);
     const keysBlock = useKeysSection(context);
@@ -90,49 +90,53 @@ export function ChannelForm({
         </p>
     );
     const actionsBlock = renderActions({ formData, onFormDataChange, onSubmit, isPending, submitText, pendingText, onCancel, cancelText });
+    // 高级分区：面板档两列并排，折叠档按原来的单列顺序叠。
+    const advancedShell = showAdvanced && (
+        <AdvancedSettingsShell panel={isAdvancedPanel} title={t('advanced')}>
+            <div className="min-w-0 space-y-4">
+                {proxyBlock}
+                {cloakBlock}
+                {breakerBlock}
+                {probeBlock}
+            </div>
+            <div className="min-w-0 space-y-4">
+                {pathsBlock}
+                {headersBlock}
+                {regexBlock}
+                {paramBlock}
+                {promptBlock}
+            </div>
+        </AdvancedSettingsShell>
+    );
 
     if (!isMobile) {
         return (
-            <form
-                onSubmit={onSubmit}
-                className={cn(
-                    "px-1",
-                    isAdvancedPanel && advancedOpen ? "relative space-y-4 md:pr-[28rem]" : "space-y-4"
-                )}
-            >
+            <form onSubmit={onSubmit} className="space-y-4 px-1">
+                {/* 面板档的高级分区跟着「高级」按钮就地展开，不再浮在右上方遮住表单。 */}
+                {isAdvancedPanel && advancedShell}
                 <div className={cn("grid grid-cols-4 md:grid-cols-8 lg:grid-cols-12 gap-4 [&>*]:col-span-4 [&>*]:min-w-0 lg:[&>*]:col-span-6")}>
                     {nameField}
                     {typeField}
                     <div className="space-y-4">
                         {priorityField}
+                        {keyStrategyField}
+                        {raceField}
                         {accessPlansField}
                     </div>
                     {gateCard}
-                    {raceField}
-                    {keyStrategyField}
                 </div>
                 {baseUrlsBlock}
                 {keysBlock}
-                <div className={cn("space-y-2")}>
+                <div className="space-y-4">
                     {modelsCore}
-                    {capabilitiesBlock}
+                    {hasCapabilityItems && (
+                        <div className="rounded-2xl bg-surface-region p-4" data-slot="region">
+                            {capabilitiesBlock}
+                        </div>
+                    )}
                     {testResultBlock}
                 </div>
-                {showAdvanced && (
-                    <AdvancedSettingsShell panel={isAdvancedPanel} title={t('advanced')}>
-                        <div className="space-y-4">
-                            {proxyBlock}
-                            {cloakBlock}
-                        </div>
-                        {breakerBlock}
-                        {probeBlock}
-                        {pathsBlock}
-                        {headersBlock}
-                        {regexBlock}
-                        {paramBlock}
-                        {promptBlock}
-                    </AdvancedSettingsShell>
-                )}
+                {!isAdvancedPanel && advancedShell}
                 {enabledRow}
                 {actionsBlock}
             </form>
@@ -152,7 +156,7 @@ export function ChannelForm({
             {accessPlansField}
             {baseUrlsBlock}
             {keysBlock}
-            <div className="space-y-2">
+            <div className="space-y-4">
                 {modelsCore}
                 {testResultBlock}
             </div>

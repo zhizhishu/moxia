@@ -153,32 +153,39 @@ export function renderBasicSections({ formData, onFormDataChange, t, idPrefix }:
     );
     const syncLocked = modelListSyncDisabled(formData.type);
     const enabledRow = (
-        <>
-            <div className={cn("flex flex-wrap items-center justify-between gap-4 p-4 rounded-xl bg-muted/20 border border-border/50")}>
-                <label className="flex items-center gap-2 cursor-pointer">
-                    <Switch checked={formData.enabled} onCheckedChange={(checked) => onFormDataChange({ ...formData, enabled: checked })} />
-                    <span className="text-sm font-medium text-card-foreground">{t('enabled')}</span>
-                </label>
-                <div className="flex min-w-0 flex-wrap items-center gap-3 sm:gap-6">
-                    <label className="flex min-w-0 items-center gap-2 cursor-pointer">
-                        <Switch
-                            checked={syncLocked ? false : formData.auto_sync}
-                            disabled={syncLocked}
-                            onCheckedChange={(checked) => onFormDataChange({ ...formData, auto_sync: checked })}
-                        />
-                        <span className="min-w-0">
-                            <span className="flex flex-wrap items-center gap-2 text-sm text-card-foreground">
-                                {t('autoSync')}
-                                {syncLocked && <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium text-muted-foreground">{t('autoSyncManualOnlyBadge')}</span>}
-                            </span>
-                            <span className="block max-w-[18rem] text-xs text-muted-foreground">
-                                {syncLocked ? t('autoSyncDisabledHint') : t('autoSyncHint')}
-                            </span>
-                        </span>
-                    </label>
+        <div className="grid grid-cols-1 gap-x-6 gap-y-4 rounded-2xl bg-surface-region p-4 sm:grid-cols-2" data-slot="region">
+            <div className="flex min-w-0 items-start gap-3">
+                <Switch
+                    id={`${idPrefix}-enabled`}
+                    checked={formData.enabled}
+                    onCheckedChange={(checked) => onFormDataChange({ ...formData, enabled: checked })}
+                    aria-label={t('enabled')}
+                />
+                <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1 text-sm font-medium text-card-foreground">
+                        <label htmlFor={`${idPrefix}-enabled`}>{t('enabled')}</label>
+                    </div>
                 </div>
             </div>
-        </>
+            <div className="flex min-w-0 items-start gap-3">
+                <Switch
+                    id={`${idPrefix}-auto-sync`}
+                    checked={syncLocked ? false : formData.auto_sync}
+                    disabled={syncLocked}
+                    onCheckedChange={(checked) => onFormDataChange({ ...formData, auto_sync: checked })}
+                    aria-label={t('autoSync')}
+                />
+                <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1 text-sm font-medium text-card-foreground">
+                        <label htmlFor={`${idPrefix}-auto-sync`}>{t('autoSync')}</label>
+                        {syncLocked && <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium text-muted-foreground">{t('autoSyncManualOnlyBadge')}</span>}
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                        {syncLocked ? t('autoSyncDisabledHint') : t('autoSyncHint')}
+                    </p>
+                </div>
+            </div>
+        </div>
     );
     return { nameField, typeField, priorityField, keyStrategyField, baseUrlsBlock, enabledRow };
 }

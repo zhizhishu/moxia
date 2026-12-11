@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
 import { useCopyToClipboard } from '@uidotdev/usehooks';
-import { Copy, Download, ImageIcon, ImageOff, Loader2, Search, X } from 'lucide-react';
+import { Check, Copy, Download, ImageIcon, ImageOff, Loader2, Search, X } from 'lucide-react';
 import { fetchLogImage } from '@/api/endpoints/log';
 import { toast } from '@/components/common/Toast';
 import { cn } from '@/lib/utils';
@@ -124,6 +124,10 @@ function LogImageLightbox({ placeholder, url, onClose }: {
     const t = useTranslations('log.card.logImage');
     const [, copyToClipboard] = useCopyToClipboard();
     const [dims, setDims] = useState<string | null>(null);
+    // 复制成功只闪 1.6s：灯箱里空间紧，长住一个「已复制」会被当成按钮的新名字。
+    const [copied, setCopied] = useState(false);
+    const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+    useEffect(() => () => { if (copiedTimer.current) clearTimeout(copiedTimer.current); }, []);
 
     // 捕获阶段先拦下按键：Esc 只关灯箱、不关外层日志详情；左右键不翻日志。
     useEffect(() => {
@@ -142,6 +146,9 @@ function LogImageLightbox({ placeholder, url, onClose }: {
         try {
             await copyToClipboard(placeholder.hash);
             toast.success(t('copied'));
+            setCopied(true);
+            if (copiedTimer.current) clearTimeout(copiedTimer.current);
+            copiedTimer.current = setTimeout(() => setCopied(false), 1600);
         } catch (err) {
             toast.error(t('copyFailed'), { description: err instanceof Error ? err.message : String(err) });
         }
@@ -185,8 +192,12 @@ function LogImageLightbox({ placeholder, url, onClose }: {
                     onClick={copyId}
                     className="inline-flex items-center gap-2 rounded-lg border border-white/25 bg-white/10 px-3 py-2 text-white hover:bg-white/20"
                 >
-                    <Copy className="size-3.5" />
-                    {t('copyId')}
+                    {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+                    <span data-slot="state-stack">
+                        <span key={copied ? 'copied' : 'idle'} data-state-label="">{copied ? t('copied') : t('copyId')}</span>
+                        <span aria-hidden="true" data-ghost={t('copyId')} />
+                        <span aria-hidden="true" data-ghost={t('copied')} />
+                    </span>
                 </button>
                 <a
                     href={url}

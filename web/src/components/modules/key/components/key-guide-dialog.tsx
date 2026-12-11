@@ -1,7 +1,7 @@
 'use client';
 
-import { useState, useSyncExternalStore } from 'react';
-import { CircleAlert, Copy, Info } from 'lucide-react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { Check, CircleAlert, Copy, Info } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { useCopyToClipboard } from '@uidotdev/usehooks';
 import type { APIKey } from '@/api/endpoints/apikey';
@@ -112,14 +112,14 @@ export function KeyGuideDialog({ open, onOpenChange, keys, keyID, spentOf }: {
                         </div>
 
                         <div className="-mx-1 overflow-x-auto px-1">
-                            <Seg value={client} onChange={setClient} options={GUIDE_CLIENTS.map((c) => ({ value: c, label: t(`client.${c}`) }))} />
+                            <Seg glide value={client} onChange={setClient} options={GUIDE_CLIENTS.map((c) => ({ value: c, label: t(`client.${c}`) }))} />
                         </div>
                         <div className="flex flex-wrap items-center gap-2">
                             {client === 'curl' && (
-                                <Seg size="sm" value={curlFamily} onChange={setCurlFamily} options={CURL_FAMILIES.map((f) => ({ value: f, label: famLabel(f) }))} />
+                                <Seg glide size="sm" value={curlFamily} onChange={setCurlFamily} options={CURL_FAMILIES.map((f) => ({ value: f, label: famLabel(f) }))} />
                             )}
                             {(client === 'claude' || client === 'codex' || client === 'gemini') && (
-                                <Seg size="sm" value={shell} onChange={setShell} options={[{ value: 'unix', label: t('shellUnix') }, { value: 'powershell', label: t('shellPowershell') }]} />
+                                <Seg glide size="sm" value={shell} onChange={setShell} options={[{ value: 'unix', label: t('shellUnix') }, { value: 'powershell', label: t('shellPowershell') }]} />
                             )}
                             <span className="text-xs text-muted-foreground">{t(`clientHint.${client}`)}</span>
                         </div>
@@ -153,17 +153,23 @@ export function KeyGuideDialog({ open, onOpenChange, keys, keyID, spentOf }: {
 function CodeBlock({ title, file, code, copyText }: { title: string; file?: string; code: string; copyText: string }) {
     const t = useTranslations('keys.guide');
     const [, copy] = useCopyToClipboard();
+    // 复制后就地回一句「已复制」（1600ms 后复位）——不把按钮宽度交给 toast 文案。
+    const [copied, setCopied] = useState(false);
+    const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+    useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+    const flash = () => { setCopied(true); if (timer.current) clearTimeout(timer.current); timer.current = setTimeout(() => setCopied(false), 1600); };
     return (
         <div className="min-w-0 overflow-hidden rounded-2xl border border-border/70">
             <div className="flex items-center justify-between gap-2 bg-muted/30 px-3 py-2">
                 <div className="min-w-0 truncate text-xs text-muted-foreground">
                     {title}{file && <code className="ml-1.5 rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">{file}</code>}
                 </div>
-                <button type="button" data-compact="true" className={cn(btn, 'h-7 shrink-0 rounded-lg px-2 text-xs')} onClick={async () => { await copy(copyText); toast.success(t('copied')); }}>
-                    <Copy className="size-3.5" />{t('copy')}
+                <button type="button" data-compact="true" className={cn(btn, 'h-7 shrink-0 rounded-lg px-2 text-xs')} onClick={async () => { await copy(copyText); flash(); toast.success(t('copied')); }}>
+                    {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+                    {t('copy')}
                 </button>
             </div>
-            <pre className="overflow-x-auto bg-zinc-950 p-3 text-xs leading-5 text-zinc-100"><code>{code}</code></pre>
+            <pre className="min-w-0 max-w-full overflow-x-auto overscroll-x-contain rounded-b-2xl p-3 font-mono text-xs leading-5" data-slot="code-region"><code>{code}</code></pre>
         </div>
     );
 }

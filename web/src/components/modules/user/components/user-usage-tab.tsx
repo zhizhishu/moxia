@@ -12,6 +12,7 @@ import { formatUSD } from '../lib/balance-preview';
 import { formatCount, formatTokens } from '../lib/format';
 import { LoadFailure, LoadPending } from './query-state';
 import { Bar, HelpTip, Pill, Seg } from './ui-bits';
+import { NumberTicker } from '../../../ui/number-ticker';
 
 const MODEL_TONES = ['primary', 'chart3', 'chart5'] as const;
 
@@ -19,6 +20,7 @@ export function UsageRangeSeg({ value, onChange }: { value: UserUsageRange; onCh
     const t = useTranslations('user.usage');
     return (
         <Seg
+            glide
             size="sm"
             value={value}
             onChange={onChange}
@@ -63,22 +65,22 @@ export function UsageOverview({ usage, loading, error, onRetry, retrying, range,
     const tokensSub = t('tokensSplit', { input: formatTokens(usage.input_tokens), output: formatTokens(usage.output_tokens) });
 
     return (
-        <div className="space-y-5">
+        <div key={range} className="space-y-5 animate-[reveal-in_240ms_var(--motion-enter-ease)] motion-reduce:animate-none">
             {Boolean(error) && <LoadFailure error={error} fallback={tu('toast.failed')} onRetry={onRetry ?? (() => {})} retrying={retrying} />}
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                <div className="min-w-0 rounded-2xl border border-border/70 bg-muted/20 px-3 py-3">
+                <div className="min-w-0 rounded-2xl bg-surface-region px-3 py-3" data-slot="region">
                     <div className="truncate text-xs text-muted-foreground" title={t('requests')}>{t('requests')}</div>
-                    <div className="mt-1 truncate text-base font-semibold tabular-nums sm:text-lg" title={formatCount(requests)}>{formatCount(requests)}</div>
+                    <div className="mt-1 truncate text-base font-semibold tabular-nums sm:text-lg" title={formatCount(requests)}><NumberTicker value={formatCount(requests)} /></div>
                     <div className="truncate text-[11px] text-muted-foreground" title={requestsSub}>{requestsSub}</div>
                 </div>
-                <div className="min-w-0 rounded-2xl border border-border/70 bg-muted/20 px-3 py-3">
+                <div className="min-w-0 rounded-2xl bg-surface-region px-3 py-3" data-slot="region">
                     <div className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground"><span className="truncate" title={t('cost')}>{t('cost')}</span><HelpTip content={costTip} /></div>
-                    <div className="mt-1 truncate text-base font-semibold tabular-nums sm:text-lg" title={formatUSD(usage.total_cost)}>{formatUSD(usage.total_cost)}</div>
+                    <div className="mt-1 truncate text-base font-semibold tabular-nums sm:text-lg" title={formatUSD(usage.total_cost)}><NumberTicker value={formatUSD(usage.total_cost)} /></div>
                     <div className="truncate text-[11px] text-muted-foreground" title={costSub}>{costSub}</div>
                 </div>
-                <div className="col-span-2 min-w-0 rounded-2xl border border-border/70 bg-muted/20 px-3 py-3 sm:col-span-1">
+                <div className="col-span-2 min-w-0 rounded-2xl bg-surface-region px-3 py-3 sm:col-span-1" data-slot="region">
                     <div className="truncate text-xs text-muted-foreground" title="Tokens">Tokens</div>
-                    <div className="mt-1 truncate text-base font-semibold tabular-nums sm:text-lg" title={formatTokens(usage.input_tokens + usage.output_tokens)}>{formatTokens(usage.input_tokens + usage.output_tokens)}</div>
+                    <div className="mt-1 truncate text-base font-semibold tabular-nums sm:text-lg" title={formatTokens(usage.input_tokens + usage.output_tokens)}><NumberTicker value={formatTokens(usage.input_tokens + usage.output_tokens)} /></div>
                     <div className="truncate text-[11px] text-muted-foreground" title={tokensSub}>{tokensSub}</div>
                 </div>
             </div>
@@ -165,7 +167,7 @@ export function UserUsageTab({ user, range, onViewLogs, onManageKeys }: { user: 
                 ) : userKeys.length === 0 ? (
                     <div className="rounded-2xl border border-dashed border-border/70 px-3 py-4 text-center text-xs text-muted-foreground">{t('noKeys')}</div>
                 ) : (
-                    <div className="divide-y divide-border/70 rounded-2xl border border-border/70 text-sm">
+                    <div className="divide-y divide-hairline rounded-2xl bg-surface-region text-sm" data-slot="region">
                         {userKeys.map((k) => (
                             <div key={k.id} className="flex items-center gap-2 px-3 py-2">
                                 <SafeText value={k.name} className="min-w-0 flex-1" />
@@ -177,7 +179,7 @@ export function UserUsageTab({ user, range, onViewLogs, onManageKeys }: { user: 
                 )}
             </section>
 
-            <button type="button" onClick={onViewLogs} className="flex w-full items-center justify-between rounded-2xl bg-muted/40 px-3 py-3 text-sm hover:bg-muted/70">
+            <button type="button" onClick={onViewLogs} className="flex w-full items-center justify-between rounded-2xl bg-surface-region px-3 py-3 text-sm hover:bg-muted" data-slot="region">
                 <span className="flex items-center gap-2"><Logs className="size-4" />{t('viewLogs')}</span>
                 <ArrowRight className="size-4 text-muted-foreground" />
             </button>

@@ -171,7 +171,7 @@ function CallCard({ call, index }: { call: RelayLogDebugCall; index: number }) {
             {call.error_body && (
                 <div className="mt-2">
                     <div className="text-[11px] text-muted-foreground">上游报错原文</div>
-                    <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap rounded bg-background/70 p-2 font-mono text-[11px] leading-5 text-foreground/90 [overflow-wrap:anywhere]">
+                    <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap rounded-lg p-2 font-mono text-[11px] leading-5 text-foreground/90 [overflow-wrap:anywhere]" data-slot="code-region">
                         {call.error_body}
                     </pre>
                 </div>
@@ -209,7 +209,7 @@ function HeaderToggle({ label, headers, compact = false }: { label: string; head
                 {open ? <ChevronUp className="size-3" /> : <ChevronDown className="size-3" />}
             </button>
             {open && (
-                <dl className="mt-2 grid min-w-0 grid-cols-1 gap-x-3 gap-y-1 rounded-md bg-background/70 p-2 font-mono text-[11px] leading-5 md:grid-cols-[minmax(8rem,max-content)_1fr]">
+                <dl className="mt-2 grid min-w-0 grid-cols-1 gap-x-3 gap-y-1 rounded-lg p-2 font-mono text-[11px] leading-5 md:grid-cols-[minmax(8rem,max-content)_1fr]" data-slot="code-region">
                     {headers.map((h, i) => (
                         <div key={`${h.name}-${i}`} className="contents">
                             <dt className="text-muted-foreground [overflow-wrap:anywhere]">{h.name}</dt>

@@ -33,13 +33,13 @@ export function KeysToolbar({ filters, setFilters, counts, owners, plans, mobile
         return (
             // 横向可滑：左右留白防止药丸贴边，py-1 给焦点外框留呼吸位，不被 overflow 硬裁。
             <div className="-mx-2 overflow-x-auto py-1 pl-2 pr-3">
-                <Seg value={filters.status} onChange={(status) => setFilters({ ...filters, status })} options={statusOptions} />
+                <Seg glide value={filters.status} onChange={(status) => setFilters({ ...filters, status })} options={statusOptions} />
             </div>
         );
     }
     return (
         <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
-            <Seg value={filters.status} onChange={(status) => setFilters({ ...filters, status })} options={statusOptions} />
+            <Seg glide value={filters.status} onChange={(status) => setFilters({ ...filters, status })} options={statusOptions} />
             <label className="flex h-9 w-60 min-w-0 items-center gap-2 rounded-xl border border-input bg-background px-3 text-sm">
                 <Search className="size-4 shrink-0 text-muted-foreground" />
                 <input value={filters.search} onChange={(e) => setFilters({ ...filters, search: e.target.value })} placeholder={owners ? t('searchAdmin') : t('search')} className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground" />

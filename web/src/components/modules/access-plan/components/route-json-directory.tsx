@@ -48,7 +48,7 @@ export function RouteJsonDirectory({ directory, targets, modelsReady, onMerge }:
     };
 
     return (
-        <aside aria-label={t('routes.jsonDirectory')} className="grid min-w-0 content-start gap-4 rounded-xl border border-border/70 bg-background/40 p-4">
+        <aside aria-label={t('routes.jsonDirectory')} className="grid min-w-0 content-start gap-4 rounded-xl bg-surface-region p-4" data-slot="region">
             <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-sm font-medium">{t('routes.jsonDirectory')}</h3>
                 <Button type="button" variant="outline" size="sm" disabled={!modelsReady} onClick={() => { setScanned(true); setSelected(new Set()); }}>

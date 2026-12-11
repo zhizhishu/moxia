@@ -100,7 +100,11 @@ export function SettingAccount() {
                         disabled={changeUsername.isPending || !newUsername.trim()}
                         className="rounded-xl"
                     >
-                        {changeUsername.isPending ? t('account.saving') : t('account.save')}
+                        <span data-slot="state-stack">
+                            <span key={String(changeUsername.isPending)} data-state-label="">{changeUsername.isPending ? t('account.saving') : t('account.save')}</span>
+                            <span aria-hidden="true" data-ghost={t('account.save')} />
+                            <span aria-hidden="true" data-ghost={t('account.saving')} />
+                        </span>
                     </Button>
                 </div>
             </div>
@@ -170,7 +174,11 @@ export function SettingAccount() {
                         disabled={changePassword.isPending || !oldPassword || !newPassword || !confirmPassword}
                         className="w-full rounded-xl"
                     >
-                        {changePassword.isPending ? t('account.saving') : t('account.password.change')}
+                        <span data-slot="state-stack">
+                            <span key={String(changePassword.isPending)} data-state-label="">{changePassword.isPending ? t('account.saving') : t('account.password.change')}</span>
+                            <span aria-hidden="true" data-ghost={t('account.password.change')} />
+                            <span aria-hidden="true" data-ghost={t('account.saving')} />
+                        </span>
                     </Button>
                 </div>
             </div>

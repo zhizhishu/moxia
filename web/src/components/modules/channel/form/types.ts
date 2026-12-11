@@ -78,4 +78,6 @@ export interface ChannelFormProps {
 export type FormContext = Pick<ChannelFormProps, 'formData' | 'onFormDataChange' | 'channelId'> & {
     t: ReturnType<typeof useTranslations<'channel.form'>>;
     idPrefix: string;
+    /** 手机档的分区本身已经是 region，嵌在里面的卡片不再自画一层。 */
+    isMobile?: boolean;
 };

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { useTranslations } from 'next-intl';
 import { Fingerprint, LifeBuoy, Monitor, ScrollText, User, UserPlus, type LucideIcon } from 'lucide-react';
 import { PageWrapper } from '@/components/common/PageWrapper';
@@ -143,11 +143,17 @@ export function Setting() {
                 {/* 手机 390：六个页签改两列换行排布，全部可见可点且每个都是 44px 热区；
                     md+ 仍是一行横向胶囊列，保留原来的滚动兜底。 */}
                 <div className="overflow-x-auto scroll-px-2 pb-1 max-md:overflow-visible">
+                    {/* md+ 是等分单行 + 滑动 pill（D3 seg-glide）；手机仍两列换行，pill 隐藏、按钮各自成块。
+                        active 按钮自己那层 bg/border/阴影来自 globals.css 的不分层遗留桥（压过普通工具类），
+                        所以这里用 important 变体把它在 md+ 抹平，让底下的 pill 成为唯一的高亮面。 */}
                     <div
                         role="tablist"
                         aria-label={t('tabs.ariaLabel')}
-                        className="flex w-max min-w-full items-center gap-1 rounded-lg border border-border bg-card px-2 py-1 shadow-xs max-md:grid max-md:w-full max-md:grid-cols-2 max-md:[&>button]:w-full max-md:[&>button]:max-w-none max-md:[&>button]:min-h-11"
+                        data-slot="seg-glide"
+                        style={{ '--seg-n': SETTING_TAB_IDS.length, '--seg-i': Math.max(0, SETTING_TAB_IDS.indexOf(tab)) } as CSSProperties}
+                        className="inline-grid w-max grid-flow-col auto-cols-fr items-center gap-1 rounded-lg border border-border bg-card px-2 py-1 shadow-xs md:min-w-0 md:gap-0 md:p-1 md:[&>button[aria-selected=true]]:border-transparent! md:[&>button[aria-selected=true]]:bg-transparent! md:[&>button[aria-selected=true]]:shadow-none! max-md:grid max-md:w-full max-md:grid-cols-2 max-md:grid-flow-row max-md:[&>button]:w-full max-md:[&>button]:max-w-none max-md:[&>button]:min-h-11"
                     >
+                        <span aria-hidden="true" data-seg-pill="" className="max-md:hidden" />
                         {SETTING_TAB_IDS.map((id) => {
                             const Icon = TAB_ICONS[id];
                             return (
@@ -177,7 +183,7 @@ export function Setting() {
                 className="min-h-0 flex-1 overflow-y-auto overscroll-contain rounded-t-3xl pb-[calc(var(--mobile-nav-height)+1rem)] md:pb-4"
             >
                 {/* 安全底距只放在真正滚动的这一层（外层 tabpanel）；子层不再重复叠加。 */}
-                <PageWrapper key={tab} className="space-y-4">
+                <PageWrapper key={tab} className="space-y-4 animate-[reveal-in_240ms_var(--motion-enter-ease)] motion-reduce:animate-none">
                     {renderTabRows(tab)}
                 </PageWrapper>
             </div>

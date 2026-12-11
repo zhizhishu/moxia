@@ -1,6 +1,6 @@
 'use client';
 
-
+import type { CSSProperties } from 'react';
 // 详情快照的纯逻辑（同 id 不覆盖、关闭保留、换条才换），node 测试直接跑真模块。
 import { MediaTaskPanel } from './MediaTaskPanel';
 import { LiveTab } from './LiveTab';
@@ -24,25 +24,32 @@ const LOG_TAB_SHELL_CLASS = 'box-border flex h-full min-h-0 min-w-0 flex-col gap
 // 于是 LiveTab 里那唯一一个原生纵滚容器才量得到可视高度（iOS 上「滚不动」就是这链断了）。
 const LIVE_TAB_SHELL_CLASS = 'box-border flex h-full min-h-0 min-w-0 flex-col gap-3 overflow-hidden rounded-t-3xl';
 
+// 三个分类标签的单一事实来源：顺序、图标、文案键。切换器与视图分发都读这一份。
+const LOG_PANELS = [
+    { id: 'live' as const, key: 'tabs.live', Icon: RotateCw },
+    { id: 'requests' as const, key: 'tabs.requests', Icon: ScrollText },
+    { id: 'tasks' as const, key: 'tabs.tasks', Icon: Video },
+];
+
 export function Log() {
     const page = useLogPageState();
     const controls = useLogPageControls(page);
     const state = { ...page, ...controls };
     const { t, logPanel, setLogPanel } = state;
-    // 分类切换器。两个视图共用同一个元素，避免两份定义各自漂移。
-    // 手机：三等分、每个 tab 48px（占满一行，块高正好 48px，p-0 不再额外加高）；
-    // 桌面（md=768px 起，跟 shell 侧边栏同一个断点）：退回紧凑分段控件（p-1 + h-8）。
+    // 分类切换器。三个视图共用同一个元素，避免多份定义各自漂移。
+    // D3 seg-glide：等分列 + 单块滑动 pill（纯 CSS 变量位移，不量 DOM）。pill 宽度按
+    // (100% - 2*pad)/n 算，所以列之间不能留 gap，padding 必须与 --seg-pad 对齐（p-1 = 4px）。
+    // 手机每个 tab 48px 高、三等分满宽（44px 热区）；md 起同一条 8 栅高的紧凑分段。
     const logPanelSwitcher = (
         <div
             role="tablist"
             aria-label="日志分类"
-            className="grid w-full auto-cols-fr grid-cols-3 flex-none shrink-0 items-center gap-1 self-start rounded-lg bg-secondary p-0 md:inline-flex md:w-auto md:p-1"
+            data-slot="seg-glide"
+            style={{ '--seg-n': LOG_PANELS.length, '--seg-i': Math.max(0, LOG_PANELS.findIndex((panel) => panel.id === logPanel)), '--seg-radius': '0.5rem' } as CSSProperties}
+            className="relative grid w-full auto-cols-fr grid-cols-3 flex-none shrink-0 items-center self-start rounded-xl bg-muted p-1 md:w-auto"
         >
-            {([
-                { id: 'live' as const, label: t('tabs.live'), Icon: RotateCw },
-                { id: 'requests' as const, label: t('tabs.requests'), Icon: ScrollText },
-                { id: 'tasks' as const, label: t('tabs.tasks'), Icon: Video },
-            ]).map(({ id, label, Icon }) => (
+            <span aria-hidden="true" data-seg-pill="" />
+            {LOG_PANELS.map(({ id, key, Icon }) => (
                 <button
                     key={id}
                     type="button"
@@ -50,14 +57,14 @@ export function Log() {
                     aria-selected={logPanel === id}
                     onClick={() => setLogPanel(id)}
                     className={cn(
-                        'inline-flex h-12 min-w-0 items-center justify-center gap-2 rounded-lg px-2 text-xs font-medium whitespace-nowrap transition-colors md:h-8 md:gap-2 md:px-3',
+                        'inline-flex h-12 min-w-0 items-center justify-center gap-2 rounded-lg px-2 text-xs font-medium whitespace-nowrap transition-colors md:h-8 md:px-3',
                         logPanel === id
-                            ? 'bg-background text-foreground shadow-sm'
+                            ? 'text-foreground'
                             : 'text-muted-foreground hover:text-foreground'
                     )}
                 >
                     <Icon className="size-3.5" />
-                    {label}
+                    {t(key)}
                 </button>
             ))}
         </div>

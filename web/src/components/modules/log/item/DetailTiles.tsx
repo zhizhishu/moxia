@@ -10,7 +10,7 @@ import type { CardTranslations, LogPresentation } from './presentation';
 
 function DetailTile({ icon, label, children }: { icon: ReactNode; label: ReactNode; children: ReactNode }) {
     return (
-        <div className="min-w-0 rounded-xl border border-border/70 bg-muted/30 px-3 py-2">
+        <div className="min-w-0 rounded-xl bg-surface-region p-3" data-slot="region">
             <div className="flex items-center gap-2 text-[11px] text-muted-foreground">{icon}{label}</div>
             <div className="mt-1 min-w-0">{children}</div>
         </div>

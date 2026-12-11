@@ -21,8 +21,12 @@ export function MobileSection({ title, summary, children }: { title: string; sum
                 </span>
                 <ChevronDown className={cn('size-4 shrink-0 text-muted-foreground transition-transform', open && 'rotate-180')} />
             </button>
-            <div hidden={!open} className="space-y-4 px-4 pb-4 pt-4">
-                {children}
+            <div hidden={!open}>
+                <div className="grid min-w-0 grid-rows-[1fr] animate-[reveal-rows_280ms_var(--motion-enter-ease)] motion-reduce:animate-none">
+                    <div className="min-h-0 min-w-0 space-y-4 overflow-hidden px-4 pb-4 pt-4">
+                        {children}
+                    </div>
+                </div>
             </div>
         </section>
     );
@@ -46,12 +50,14 @@ export function HelpTip({ text, label }: { text: string; label: string }) {
 export function AdvancedSettingsShell({ panel, title, children }: { panel: boolean; title: string; children: ReactNode }) {
     if (panel) {
         return (
-            <aside className="absolute right-0 top-0 z-10 w-full max-w-[min(26rem,100%)] rounded-xl border bg-card max-h-[72vh] overflow-y-auto shadow-lg animate-in fade-in slide-in-from-right-3">
-                <div className="space-y-4 p-4">
-                    <div className="border-b pb-3 text-sm font-medium text-card-foreground">{title}</div>
-                    {children}
+            <div className="grid min-w-0 grid-rows-[1fr] animate-[reveal-rows_280ms_var(--motion-enter-ease)] motion-reduce:animate-none">
+                <div className="min-h-0 min-w-0 overflow-hidden">
+                    <section className="rounded-2xl bg-surface-region p-4" data-slot="region" aria-label={title}>
+                        <div className="mb-4 text-sm font-medium text-card-foreground">{title}</div>
+                        <div className="grid gap-4 lg:grid-cols-2 lg:items-start lg:gap-6">{children}</div>
+                    </section>
                 </div>
-            </aside>
+            </div>
         );
     }
     return (

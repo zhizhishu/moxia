@@ -253,7 +253,7 @@ export function SettingAccessToken() {
                 </h2>
                 <p className="text-xs leading-5 text-muted-foreground">
                     让脚本或 AI 工具不登录也能管理后台：请求头带{' '}
-                    <span className="rounded bg-background px-1 font-mono">Authorization: Bearer &lt;令牌&gt;</span>{' '}
+                    <span className="rounded bg-surface-code px-1 font-mono">Authorization: Bearer &lt;令牌&gt;</span>{' '}
                     即可。至少 {MIN_LEN} 位；留空 = 关闭。
                 </p>
             </div>
@@ -381,7 +381,12 @@ export function SettingAccessToken() {
                             disabled={saving}
                             className="rounded-xl"
                         >
-                            {saving ? '处理中…' : confirming === 'clear' ? '确认清除' : '确认生成'}
+                            <span data-slot="state-stack">
+                                <span key={saving ? 'saving' : confirming} data-state-label="">{saving ? '处理中…' : confirming === 'clear' ? '确认清除' : '确认生成'}</span>
+                                <span aria-hidden="true" data-ghost="处理中…" />
+                                <span aria-hidden="true" data-ghost="确认清除" />
+                                <span aria-hidden="true" data-ghost="确认生成" />
+                            </span>
                         </Button>
                     </DialogFooter>
                 </DialogContent>

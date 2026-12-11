@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Copy, Loader2, Search } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { useCopyToClipboard } from '@uidotdev/usehooks';
@@ -142,7 +142,8 @@ function Body({ apiKey, nowSec, onClose }: { apiKey: GuestKey | null; nowSec: nu
                 {err && <span className="mr-auto min-w-0 truncate text-xs text-destructive">{t(`err.${err}`)}</span>}
                 <button type="button" className={btn} onClick={onClose}>{t('cancel')}</button>
                 <button type="button" className={btnPrimary} disabled={!!err || pending} onClick={submit}>
-                    {pending && <Loader2 className="size-4 animate-spin" />}{apiKey ? t('save') : t('create')}
+                    {pending && <Loader2 className="size-4 animate-spin" />}
+                    <span data-slot="state-stack"><span key={apiKey ? 'save' : 'create'} data-state-label="">{apiKey ? t('save') : t('create')}</span><span aria-hidden="true" data-ghost={t('save')} /><span aria-hidden="true" data-ghost={t('create')} /></span>
                 </button>
             </div>
         </>
@@ -198,13 +199,22 @@ function Created({ apiKey, onClose }: { apiKey: GuestKey; onClose: () => void })
     const t = useTranslations('keys.guest.dialog');
     const baseUrl = useBaseUrl();
     const [, copy] = useCopyToClipboard();
+    // 复制后就地回一句「已复制」（1600ms 后复位）；每个复制键各自认自己的 kind。
+    const [copied, setCopied] = useState<'' | 'url' | 'key' | 'both'>('');
+    const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+    useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+    const flash = (kind: 'url' | 'key' | 'both') => { setCopied(kind); if (timer.current) clearTimeout(timer.current); timer.current = setTimeout(() => setCopied(''), 1600); };
     const both = `${t('baseUrl')}: ${baseUrl}\nKey: ${apiKey.api_key}`;
-    const row = (name: string, value: string) => (
+    const copyLabel = (kind: 'url' | 'key' | 'both', idle: string) => <span data-slot="state-stack"><span key={copied === kind ? 'c' : 'i'} data-state-label="">{copied === kind ? t('copied') : idle}</span><span aria-hidden="true" data-ghost={idle} /><span aria-hidden="true" data-ghost={t('copied')} /></span>;
+    const row = (kind: 'url' | 'key', name: string, value: string) => (
         <div>
             <div className={label}>{name}</div>
-            <div className="flex items-center gap-2 rounded-xl border border-border bg-muted/30 px-3 py-2">
-                <code className="min-w-0 flex-1 font-mono text-[13px] break-all">{value}</code>
-                <button type="button" data-compact="true" className={cn(btn, 'h-8 shrink-0 px-2')} onClick={async () => { await copy(value); toast.success(t('copied')); }}><Copy className="size-3.5" />{t('copy')}</button>
+            <div className="flex items-center gap-2 rounded-xl p-3" data-slot="code-region">
+                <code className="min-w-0 flex-1 font-mono text-xs break-all">{value}</code>
+                <button type="button" data-compact="true" className={cn(btn, 'h-8 shrink-0 px-2')} onClick={async () => { await copy(value); flash(kind); toast.success(t('copied')); }}>
+                    {copied === kind ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+                    {copyLabel(kind, t('copy'))}
+                </button>
             </div>
         </div>
     );
@@ -215,12 +225,15 @@ function Created({ apiKey, onClose }: { apiKey: GuestKey; onClose: () => void })
                 <DialogDescription>{t('createdHint')}</DialogDescription>
             </DialogHeader>
             <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4 sm:px-6">
-                {row(t('baseUrl'), baseUrl)}
-                {row('Key', apiKey.api_key)}
-                <div className="rounded-xl bg-muted/40 px-3 py-2 text-xs text-muted-foreground">{t('createdModels', { list: guestModels(apiKey).join('、') })}</div>
+                {row('url', t('baseUrl'), baseUrl)}
+                {row('key', 'Key', apiKey.api_key)}
+                <div className="rounded-xl bg-surface-region px-3 py-2 text-xs text-muted-foreground" data-slot="region">{t('createdModels', { list: guestModels(apiKey).join('、') })}</div>
             </div>
             <div className="flex items-center justify-end gap-2 border-t border-border/70 px-5 py-3 max-sm:pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6">
-                <button type="button" className={btn} onClick={async () => { await copy(both); toast.success(t('copied')); }}><Copy className="size-4" />{t('copyBoth')}</button>
+                <button type="button" className={btn} onClick={async () => { await copy(both); flash('both'); toast.success(t('copied')); }}>
+                    {copied === 'both' ? <Check className="size-4" /> : <Copy className="size-4" />}
+                    {copyLabel('both', t('copyBoth'))}
+                </button>
                 <button type="button" className={btnPrimary} onClick={onClose}>{t('done')}</button>
             </div>
         </>
