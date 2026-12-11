@@ -639,7 +639,7 @@ func runRaceContenders(
 			})
 			balancer.RecordSuccessScoped(winner.channel.ID, winnerRA.usedKey.ID, winner.runtimeModel, endpoint, winner.capabilityKey)
 			if winnerRA.stickyEnabled {
-				balancer.SetStickyWithSessionKey(winnerRA.apiKeyID, winnerRA.requestModel, winnerRA.clientSessionKey, winner.channel.ID, winnerRA.usedKey.ID)
+				balancer.SetStickyWithSessionKey(winnerRA.apiKeyID, winnerRA.requestModel, winnerRA.iter.StickySessionKey(winnerRA.clientSessionKey), winner.channel.ID, winnerRA.usedKey.ID)
 			}
 			winnerRA.metrics.ParamOverride = paramOverrideValue(winner.channel.ParamOverride)
 			return attemptResult{Success: true, StatusCode: winner.statusCode}, &raceWinner{

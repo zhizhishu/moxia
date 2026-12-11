@@ -60,7 +60,7 @@ func GetBalancer(mode model.GroupMode) Balancer {
 // 方案路由的「优先」(mode 3) 仍是 Failover：渠道优先级已在上层清零，所以就是方案页顺序。
 func GetBalancerForGroup(group model.Group) Balancer {
 	if group.PlanRoute && group.Mode.IsSpreadFamily() {
-		return &PlanRotate{Tiered: group.Mode == model.GroupModeSpreadTiered}
+		return &PlanRotate{Tiered: group.Mode == model.GroupModeSpreadTiered, PlanID: group.AccessPlanID}
 	}
 	return GetBalancer(group.Mode)
 }
@@ -74,6 +74,9 @@ func GetBalancerForGroup(group model.Group) Balancer {
 //     不按在途数、延迟重排。
 type PlanRotate struct {
 	Tiered bool
+	// PlanID 是这一档方案的 ID（0 = 不是方案路由）：轮询游标按它分作用域，VIP 与 SVIP 在
+	// 同一层候选上各推进各的起点，不共用同一张计数器（见 planRotateLevelScoped）。
+	PlanID int
 }
 
 func (b *PlanRotate) Candidates(items []model.GroupItem) []model.GroupItem {
@@ -97,7 +100,7 @@ func (b *PlanRotate) Candidates(items []model.GroupItem) []model.GroupItem {
 		for end < len(sorted) && (!b.Tiered || sorted[end].Priority == sorted[start].Priority) {
 			end++
 		}
-		result = append(result, planRotateLevel(sorted[start:end])...)
+		result = append(result, planRotateLevelScoped(b.PlanID, sorted[start:end])...)
 		start = end
 	}
 	return result
@@ -106,27 +109,6 @@ func (b *PlanRotate) Candidates(items []model.GroupItem) []model.GroupItem {
 // planRotateHealthy：spreadTier 0（空闲）和 1（有在途请求）都算能用，一视同仁。
 func planRotateHealthy(item model.GroupItem) bool {
 	return spreadTier(item) <= 1
-}
-
-// planRotateLevel 轮流一级。计数器按这一级的全部成员（含暂时不能用的）取，
-// 所以某个渠道临时不能用时，其余渠道的轮流节奏不会被打乱。
-func planRotateLevel(level []model.GroupItem) []model.GroupItem {
-	if len(level) <= 1 {
-		return append([]model.GroupItem(nil), level...)
-	}
-	start := int((atomic.AddUint64(roundRobinCounterForItems(level), 1) - 1) % uint64(len(level)))
-	healthy := make([]model.GroupItem, 0, len(level))
-	unhealthy := make([]model.GroupItem, 0)
-	for offset := 0; offset < len(level); offset++ {
-		item := level[(start+offset)%len(level)]
-		if planRotateHealthy(item) {
-			healthy = append(healthy, item)
-		} else {
-			unhealthy = append(unhealthy, item)
-		}
-	}
-	sort.SliceStable(unhealthy, func(i, j int) bool { return spreadTier(unhealthy[i]) < spreadTier(unhealthy[j]) })
-	return append(healthy, unhealthy...)
 }
 
 func roundRobinCounterForItems(items []model.GroupItem) *uint64 {

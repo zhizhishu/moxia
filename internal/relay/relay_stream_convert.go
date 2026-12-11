@@ -374,7 +374,7 @@ readLoop:
 	// (relay.go writeNonStreamJSONError) 会写出带内 JSON 错误 —— 绝不把未还原的
 	// {{Redact:…}} 占位符当 200 返回给调用方。
 	if ra.redactSession != nil && ra.redactApplied {
-		restored, rerr := ra.redactSession.RestoreJSONBody(inResponse)
+		restored, rerr := ra.redactAuditRestoreJSONBody(inResponse)
 		if rerr != nil {
 			return fmt.Errorf("redact: restored aggregated inbound response failed: %w", rerr)
 		}

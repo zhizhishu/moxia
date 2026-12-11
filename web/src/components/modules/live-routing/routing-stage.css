@@ -1017,6 +1017,46 @@ html.dark .moxia-rt,
   color: var(--rt-red);
 }
 
+/* 方案归属小徽章（VIP / SVIP）：只在多方案并发时出现（调用方卡 / 渠道卡 / 历史行 / 顶栏），
+   克制紧凑、不与状态色抢注意力。390px 下靠 max-width + 省略号收口，绝不撑破或折行。 */
+.moxia-rt .rt-plan-tag {
+  flex: none;
+  display: inline-block;
+  max-width: 6.5em;
+  padding: 0 6px;
+  border: 1px solid var(--rt-line);
+  border-radius: 999px;
+  background: var(--rt-card-2);
+  color: var(--rt-fg-2);
+  font-size: 10px;
+  font-weight: 550;
+  line-height: 1.55;
+  letter-spacing: 0.01em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+/* 顶栏的「同时并发着哪些档」：虚线边、弱化一档，告诉读者这不是当前聚焦的档。 */
+.moxia-rt .rt-plan-tag.muted {
+  border-style: dashed;
+  color: var(--rt-muted);
+}
+
+/* 共享渠道的方案归属（如 VIP · SVIP）：给两档名字留出宽度。 */
+.moxia-rt .rt-plan-tag.shared {
+  max-width: 10em;
+}
+
+.moxia-rt .rt-src .rt-plan-tag {
+  max-width: 100%;
+}
+
+.moxia-rt .rt-rq-badges .rt-plan-tag {
+  max-width: 5.5em;
+}
+
 .moxia-rt .rt-accts li > em {
   font-style: normal;
   font-size: 12px;

@@ -23,6 +23,11 @@ export interface RankedUser {
 
 const SILENT_THRESHOLD_MS = 15000;
 
+/** 一条 trace 的方案名（trim 后为空视作「没有方案语义」）。 */
+function planNameOf(trace: RoutingTrace): string {
+    return (trace.access_plan_name ?? '').trim();
+}
+
 export function rankUsers(users: readonly User[], seen: readonly RoutingUserSeen[]): RankedUser[] {
     const recent = new Map<number, number>();
     for (const item of seen) recent.set(item.user_id, item.request_count ?? 0);
@@ -82,9 +87,30 @@ export function buildStageFromTraces(
     mask: boolean,
     nowMs: number,
     t: Translate
-): { callers: StageCaller[]; accounts: StageAccount[]; timing?: StageTiming; context?: StageContext } {
+): { callers: StageCaller[]; accounts: StageAccount[]; timing?: StageTiming; context?: StageContext; peerPlans: string[] } {
     const active = allRoutes.filter((r) => !r.done);
     const callerSource = active.length > 0 ? active : focus ? [focus] : [];
+    // 本次新增的是「归属标签」，不是新的选值口径：baseline 的 accMap 本来就是聚焦 trace 先建
+    // 条目、后到的方案不覆盖 priority，这里只补出「这个数字属于哪一档」。多方案并发（VIP 与
+    // SVIP 同时有活跃请求）时才给渠道卡挂 priorityPlan / planNames；单方案时这两个字段不填。
+    // 注意调用方卡 / 历史行的 planName 徽章（有方案名就显示，不区分单/多方案）与返回值里恒带的
+    // peerPlans（单方案时为空数组）都是这次新增的标签产出：不改变任何既有字段的取值。
+    const contributing: RoutingTrace[] = focus
+        ? [focus, ...active.filter((trace) => trace.id !== focus.id)]
+        : [...active];
+    const contributingPlans: string[] = [];
+    for (const trace of contributing) {
+        const name = planNameOf(trace);
+        if (name && !contributingPlans.includes(name)) contributingPlans.push(name);
+    }
+    const multiPlan = contributingPlans.length > 1;
+    const focusPlan = focus ? planNameOf(focus) : '';
+    const peerPlans: string[] = [];
+    for (const trace of active) {
+        const name = planNameOf(trace);
+        if (!name || name === focusPlan || peerPlans.includes(name)) continue;
+        peerPlans.push(name);
+    }
     const callers: StageCaller[] = [];
     const seenCaller = new Set<string>();
     for (const trace of callerSource) {
@@ -102,17 +128,31 @@ export function buildStageFromTraces(
             model: trace.model,
             effort: trace.reasoning_effort || '',
             isYou: false,
+            planName: planNameOf(trace) || undefined,
         });
     }
 
     const accMap = new Map<number, StageAccount>();
+    // 渠道 → 用到它的不同方案名（按出现顺序）：只在多方案并发时累积。
+    const channelPlans = new Map<number, string[]>();
+    const noteChannelPlan = (channelId: number, planName: string) => {
+        if (!multiPlan || !planName) return;
+        const names = channelPlans.get(channelId);
+        if (!names) {
+            channelPlans.set(channelId, [planName]);
+            return;
+        }
+        if (!names.includes(planName)) names.push(planName);
+    };
     const focusColor = focus ? callerColor(callerKeyOf(focus)) : 'var(--rt-accent)';
     const runningTryCount = (focus?.tries ?? []).filter((tr) => !tr.done).length;
 
     const addCandidates = (trace: RoutingTrace, isFocus: boolean) => {
         const cColor = callerColor(callerKeyOf(trace));
+        const tracePlan = planNameOf(trace);
         for (const cand of trace.candidates ?? []) {
             if (!cand.channel_id) continue;
+            noteChannelPlan(cand.channel_id, tracePlan);
             if (!accMap.has(cand.channel_id)) {
                 const untilMs = cand.cooldown_until ? Date.parse(cand.cooldown_until) : 0;
                 const restMs = Math.max(cand.cooldown_ms ?? 0, untilMs > nowMs ? untilMs - nowMs : 0);
@@ -123,7 +163,10 @@ export function buildStageFromTraces(
                     model: cand.upstream_model || trace.served_model || trace.model,
                     state: cand.tripped ? 'tripped' : restMs > 0 ? 'cooldown' : 'healthy',
                     restMs,
+                    // 「聚焦 trace 先建条目、其他方案的候选不覆盖这个数字」是 baseline 既有口径；
+                    // 新增的是紧邻的 priorityPlan：把这个数字记在它真正所属的那一档名下。
                     priority: cand.priority ?? cand.channel_priority ?? 0,
+                    ...(multiPlan && tracePlan ? { priorityPlan: tracePlan } : {}),
                     availableKeys: cand.available_keys ?? 0,
                     sticky: Boolean(cand.sticky),
                     racing: false,
@@ -139,6 +182,7 @@ export function buildStageFromTraces(
         }
         for (const attempt of trace.tries ?? []) {
             if (!attempt.channel_id) continue;
+            noteChannelPlan(attempt.channel_id, tracePlan);
             let row = accMap.get(attempt.channel_id);
             if (!row) {
                 row = {
@@ -191,6 +235,13 @@ export function buildStageFromTraces(
         addCandidates(liveTrace, false);
     }
 
+    if (multiPlan) {
+        for (const account of accMap.values()) {
+            const names = channelPlans.get(account.channelId);
+            if (names && names.length > 0) account.planNames = names;
+        }
+    }
+
     const timing: StageTiming | undefined =
         focus && (focus.total_ms ?? 0) > 0
             ? {
@@ -228,7 +279,7 @@ export function buildStageFromTraces(
           }
         : undefined;
 
-    return { callers, accounts: [...accMap.values()], timing, context };
+    return { callers, accounts: [...accMap.values()], timing, context, peerPlans };
 }
 
 /** 行与分组用户名：打码时只留首个 Unicode 码点，别让全名从 title 漏出。 */
@@ -252,6 +303,7 @@ export function buildRequestRows(routes: readonly RoutingTrace[], mask: boolean,
             callerSubtitle: callerSubtitleOf(trace, mask),
             callerColor: callerColor(cKey),
             clientLabel: trace.client_label || '',
+            planName: planNameOf(trace) || undefined,
             userKey: trace.user_id ? `user:${trace.user_id}` : 'user:0',
             userTitle: mask ? maskUserName(rawUserTitle) : rawUserTitle,
             model: trace.served_model || trace.model,

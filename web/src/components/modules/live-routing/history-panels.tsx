@@ -18,6 +18,8 @@ export interface RequestRow {
     callerSubtitle: string;
     callerColor: string;
     clientLabel: string;
+    /** 这次请求走的是哪一档方案（VIP / SVIP）；没有方案语义时缺省，不渲染徽章。 */
+    planName?: string;
     userKey: string;
     userTitle: string;
     model: string;
@@ -272,6 +274,9 @@ export function HistoryPanels({ rows, health, selectedId, onSelect, onReplay }: 
                                                         ) : null}
                                                     </span>
                                                     <span className="rt-rq-badges">
+                                                        {row.planName ? (
+                                                            <span className="rt-plan-tag" title={row.planName}>{row.planName}</span>
+                                                        ) : null}
                                                         <span className={cx('rt-rq-status', `is-${row.status}`)}>
                                                             {t(STATUS_LABEL[row.status])}
                                                         </span>

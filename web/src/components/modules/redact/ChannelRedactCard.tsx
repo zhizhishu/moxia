@@ -5,10 +5,12 @@
 import { useMemo, useState, type CSSProperties } from 'react';
 import { useTranslations } from 'next-intl';
 import { ChevronRight, EyeOff } from 'lucide-react';
+import { Region } from '@/components/ui/surface';
 import { Switch } from '@/components/ui/switch';
 import { Button } from '@/components/ui/button';
 import { useSettingList, SettingKey } from '@/api/endpoints/setting';
 import { useChannelList, useUpdateChannel } from '@/api/endpoints/channel';
+import type { RedactStats } from '@/api/endpoints/redact';
 import { cn } from '@/lib/utils';
 import { toast } from '@/components/common/Toast';
 import { resolveFlags } from './flags';
@@ -18,7 +20,7 @@ import { DetectorPicker } from './DetectorPicker';
 const GROUPS = ['active', 'inactive'] as const;
 type RedactGroup = (typeof GROUPS)[number];
 
-export function ChannelRedactCard() {
+export function ChannelRedactCard({ stats }: { stats?: RedactStats }) {
     const t = useTranslations('redact');
     const { data: channels } = useChannelList();
     const { data: settings } = useSettingList();
@@ -66,6 +68,12 @@ export function ChannelRedactCard() {
         active: filtered.filter(({ raw }) => raw.redact_enabled),
         inactive: filtered.filter(({ raw }) => !raw.redact_enabled),
     }), [filtered]);
+
+    // 每渠道真实统计按 channel_id 对齐；渠道列表与统计都来自 {channel_id} 的同一份渠道表。
+    const statsByChannel = useMemo(
+        () => new Map((stats?.channels ?? []).map((entry) => [entry.channel_id, entry])),
+        [stats],
+    );
 
     const searching = query.trim() !== '';
     // 选中的组空、另一组有渠道时（例如渠道全已开启）跟随显示有内容的那一组：
@@ -163,12 +171,12 @@ export function ChannelRedactCard() {
                                         : { text: t('channel.statusCustom'), cls: 'bg-sky-500/10 text-sky-600 dark:text-sky-400' };
                                 const dotCls = !raw.redact_enabled ? 'bg-muted-foreground/30' : !masterEnabled ? 'bg-amber-500' : 'bg-emerald-500';
                                 const open = expanded === raw.id;
+                                const channelStats = statsByChannel.get(raw.id);
                                 return (
-                                    <div
+                                    <Region
                                         key={raw.id}
-                                        data-slot="region"
                                         style={{ animationDelay: `${Math.min(index, 8) * 30}ms` }}
-                                        className="min-w-0 animate-[reveal-in_240ms_var(--motion-enter-ease)_backwards] rounded-2xl bg-surface-region motion-reduce:animate-none"
+                                        className="animate-[reveal-in_240ms_var(--motion-enter-ease)_backwards] p-0! motion-reduce:animate-none"
                                     >
                                         {/* 手机：名称 + 三态徽章 + 开关排在同一条水平线上（名称 truncate、徽章封顶宽度），不再上下两行错位。 */}
                                         <div className="flex min-w-0 items-center gap-2 px-4 py-2">
@@ -192,6 +200,14 @@ export function ChannelRedactCard() {
                                                 />
                                             </button>
                                             <div className="flex shrink-0 items-center gap-2">
+                                                {channelStats && channelStats.hits > 0 ? (
+                                                    <span
+                                                        className="shrink-0 text-xs font-medium tabular-nums text-primary"
+                                                        title={t('audit.channelHits', { hits: channelStats.hits, scans: channelStats.scans })}
+                                                    >
+                                                        {channelStats.hits}
+                                                    </span>
+                                                ) : null}
                                                 <span className={cn(
                                                     'max-w-20 shrink-0 truncate rounded-full px-2 py-0.5 text-[10px] font-medium sm:max-w-none',
                                                     badge.cls
@@ -212,6 +228,16 @@ export function ChannelRedactCard() {
                                             >
                                                 <div className={cn('min-h-0 min-w-0', revealedRow && 'overflow-hidden')}>
                                                     <div className="px-4 pt-2 pb-4">
+                                                        <p className="mb-3 flex min-w-0 flex-wrap gap-x-4 gap-y-1 text-xs leading-5 text-muted-foreground">
+                                                            <span>
+                                                                {t('audit.channelHits', { hits: channelStats?.hits ?? 0, scans: channelStats?.scans ?? 0 })}
+                                                            </span>
+                                                            <span>
+                                                                {channelStats && channelStats.last_hit_at > 0
+                                                                    ? t('audit.channelLastHit', { time: new Date(channelStats.last_hit_at * 1000).toLocaleString() })
+                                                                    : t('audit.channelNoHit')}
+                                                            </span>
+                                                        </p>
                                                         <DetectorPicker
                                                             flags={effectiveFlags}
                                                             scope="channel"
@@ -239,7 +265,7 @@ export function ChannelRedactCard() {
                                                 </div>
                                             </div>
                                         ) : null}
-                                    </div>
+                                    </Region>
                                 );
                             })}
                         </div>

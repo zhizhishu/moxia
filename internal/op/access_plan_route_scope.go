@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/zhizhishu/moxia/internal/db"
+	"github.com/zhizhishu/moxia/internal/model"
 )
 
 // 「这次请求只许在这一档的成员里选路」的口径。
@@ -23,6 +24,18 @@ import (
 // 主人的授予必须一起查：管理员把 Key 显式绑在 VIP 上、之后把主人降到 SVIP 时，那把 Key
 // 的绑定行还可能留着 VIP（显式绑定不跟随主档重写），但主人已经没有这一档了 —— 这时
 // 「仍持有 VIP」必须是 false，否则降档形同没降。
+//
+// 「主人没有任何 user_access_plans」这件事对两类人含义相反：普通用户是**未指派**（查不到
+// 就是没有授权），站点管理员则根本不走用户档位授权，只逐把 Key 显式绑定 —— 生产现场正是
+// 管理员（role=admin）名下 user_access_plans 为空、Key 在 api_key_access_plans 里显式绑了
+// VIP/SVIP。把管理员这一态也判成 false，等于这些 Key 全部 PlanMembersOnly=false：档内失败或
+// 缺模型时直接跨档漏到全站池，显式绑定形同虚设。所以「未指派」这一条只对非管理员成立；
+// 管理员（主人存在且 role=admin）按 Key 自己的绑定行算显式持有。
+//
+// 这个例外**只在 !restricted 分支里**生效（用户指定的修复点）：主人只要在 user_access_plans
+// 里还有行（restricted=true，含只剩停用档、一条启用档都没有的情况），管理员就和普通用户
+// 一样交给授权集判定 —— 那种管理员同样是被派了档的人，降档 / 撤权必须同样生效，不能因为
+// role=admin 就拿回全档。
 func AccessPlanExplicitlyHeldByKey(apiKeyID, planID int, ctx context.Context) (bool, error) {
 	if apiKeyID <= 0 || planID <= 0 {
 		return false, nil
@@ -61,8 +74,14 @@ func AccessPlanExplicitlyHeldByKey(apiKeyID, planID int, ctx context.Context) (b
 		return false, err
 	}
 	if !restricted {
-		// 主人没有可读的授权集（未指派/待确认）：不拿「查不到」当授权。
-		return false, nil
+		// 主人没有可读的授权集。普通用户 = 未指派/待确认：不拿「查不到」当授权。
+		// 管理员不走用户档位授权（user_access_plans 常为空），只看 Key 自己的绑定行。
+		// UserGet 读的是缓存快照：查不到主人就退回改动前的口径（不持有），不是真实 DB 错误。
+		owner, ownerErr := UserGet(apiKey.UserID)
+		if ownerErr != nil {
+			return false, nil
+		}
+		return owner.Role == model.UserRoleAdmin, nil
 	}
 	_, granted := allowed[planID]
 	return granted, nil

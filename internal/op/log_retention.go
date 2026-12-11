@@ -33,7 +33,11 @@ func RelayLogSaveDBTask(ctx context.Context) error {
 		relayLogImageSweepLogged(ctx, RelayLogImageOrphanGrace)
 		// 用量汇总按自己的保留天数（stats_keep_period）清理，与日志清理互不影响。
 		rollupErr := StatsUsageRollupCleanup(ctx)
-		return errors.Join(flushErr, cleanupErr, rollupErr)
+		// 脱敏实证遥测（redact_events）也有自己的短留存（redact_audit_keep_days：
+		// 0 = 只记统计、不存原文片段，统计行按 30 天保留）。失败只并入错误，
+		// 不改变 relay_logs 与 stats_usage_rollups 的行为。
+		auditErr := RedactEventsPrune(ctx, RedactAuditKeepDays())
+		return errors.Join(flushErr, cleanupErr, rollupErr, auditErr)
 	}
 	// 不落库时不会再存新图，但以前存的照样要过期、照样受容量上限约束。
 	relayLogImageSweepLogged(ctx, RelayLogImageOrphanGrace)
@@ -45,7 +49,7 @@ func RelayLogSaveDBTask(ctx context.Context) error {
 	}
 	relayLogCacheLock.Unlock()
 
-	return StatsUsageRollupCleanup(ctx)
+	return errors.Join(StatsUsageRollupCleanup(ctx), RedactEventsPrune(ctx, RedactAuditKeepDays()))
 }
 
 func relayLogCleanup(ctx context.Context) error {

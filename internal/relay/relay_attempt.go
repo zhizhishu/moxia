@@ -254,7 +254,7 @@ func (ra *relayAttempt) attempt() attemptResult {
 		balancer.RecordSuccessScoped(ra.channel.ID, ra.usedKey.ID, runtimeModel, ra.metrics.RequestEndpoint, ra.routingCapabilityKey())
 		// 会话保持：更新粘性记录（仅当该请求参与 sticky；轮询模式纯优化型会话不写，保证轮转）
 		if ra.stickyEnabled {
-			balancer.SetStickyWithSessionKey(ra.apiKeyID, ra.requestModel, ra.clientSessionKey, ra.channel.ID, ra.usedKey.ID)
+			balancer.SetStickyWithSessionKey(ra.apiKeyID, ra.requestModel, ra.iter.StickySessionKey(ra.clientSessionKey), ra.channel.ID, ra.usedKey.ID)
 		}
 
 		ra.metrics.ParamOverride = paramOverrideValue(ra.channel.ParamOverride)
@@ -297,7 +297,7 @@ func (ra *relayAttempt) attempt() attemptResult {
 	if recordChannelHealth {
 		balancer.RecordFailureWithStatusScoped(ra.channel.ID, ra.usedKey.ID, runtimeModel, ra.metrics.RequestEndpoint, ra.routingCapabilityKey(), recordStatusCode)
 		if ra.iter != nil && ra.iter.IsStickyChannel(ra.channel.ID) {
-			balancer.ClearStickyWithSessionKey(ra.apiKeyID, ra.requestModel, ra.clientSessionKey)
+			balancer.ClearStickyWithSessionKey(ra.apiKeyID, ra.requestModel, ra.iter.StickySessionKey(ra.clientSessionKey))
 			log.Infof("cleared sticky route for api key %d model %s after channel %s failure", ra.apiKeyID, ra.requestModel, ra.channel.Name)
 		}
 	} else {
