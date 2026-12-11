@@ -64,7 +64,7 @@ export function renderRiskRules(state: RiskAuditState) {
                 desc={t('rules.desc')}
                 actions={(
                     <div className="flex min-w-0 max-w-full items-center gap-2">
-                        <button type="button" className={cn(btnPrimary, 'h-8 min-w-0 max-w-full')} onClick={() => setEditing({ mode: 'create', rule: blankRequestAuditRule(draft.rules.length + 1, draft.threshold) })}>
+                        <button type="button" className={cn(btnPrimary, 'h-8 min-w-0 max-w-full active:scale-[0.97] motion-reduce:active:scale-100')} onClick={() => setEditing({ mode: 'create', rule: blankRequestAuditRule(draft.rules.length + 1, draft.threshold) })}>
                             <Plus className="size-4 shrink-0" />
                             <span className="min-w-0 truncate">{t('rules.new')}</span>
                         </button>
@@ -80,7 +80,7 @@ export function renderRiskRules(state: RiskAuditState) {
                 <div className="relative hidden w-full min-w-0 max-w-full overflow-x-auto lg:block">
                     <table className="w-full text-sm">
                         <thead>
-                            <tr className="border-b border-border/60 text-left text-xs text-muted-foreground">
+                            <tr className="border-b border-hairline text-left text-xs text-muted-foreground">
                                 <th className="py-2 pl-4 pr-2 font-medium sm:pl-6">{t('rules.colRule')}</th>
                                 <th className="w-[160px] px-2 py-2 font-medium">{t('rules.colKeywords')}</th>
                                 <th className="w-[112px] px-2 py-2 font-medium">{t('rules.colAction')}</th>
@@ -111,7 +111,7 @@ export function renderRiskRules(state: RiskAuditState) {
                                             edit(rule);
                                         }
                                     }}
-                                    className={cn(INTENT_ROW, 'cursor-pointer border-b border-border/50 align-top transition-colors last:border-b-0 hover:bg-muted/40 focus-visible:bg-muted/40 focus-visible:outline-none')}
+                                    className={cn(INTENT_ROW, 'cursor-pointer border-b border-hairline align-top transition-colors last:border-b-0 hover:bg-surface-region focus-visible:bg-surface-region focus-visible:outline-none')}
                                 >
                                     <td className="max-w-0 py-4 pl-4 pr-2 sm:pl-6">
                                         <div className="truncate text-sm font-semibold leading-5">{rule.name || rule.id}</div>
@@ -143,7 +143,7 @@ export function renderRiskRules(state: RiskAuditState) {
                 </div>
 
                 {/* 手机（<lg）：同一份数据的卡片，长文本换行不撑宽，快调/编辑各自 44px 热区。 */}
-                <ul className="divide-y divide-border/50 lg:hidden">
+                <ul className="divide-y divide-hairline lg:hidden">
                     {draft.rules.length === 0 ? (
                         <li className="px-4 py-8 text-center text-sm text-muted-foreground">
                             {t('rules.empty')}

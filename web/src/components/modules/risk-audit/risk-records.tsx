@@ -9,6 +9,7 @@ import { formatRecordReason } from './record-reason';
 import { extractReadableMessages, samplePreviewText } from './sample-viewer';
 import type { RequestAuditRecord } from '@/api/endpoints/request-audit';
 import { Card, formatRecordTime, formatRulesHit, formatScore } from './risk-fields';
+import { RecordDetailSheet } from './record-detail-sheet';
 
 import type { useRiskAuditPage } from './use-risk-audit-page';
 type RiskAuditState = ReturnType<typeof useRiskAuditPage>;
@@ -90,7 +91,7 @@ function SampleViewer({ raw, t }: { raw: string; t: RiskAuditState['t'] }) {
                         ))}
                     </div>
                 ) : (
-                    <pre className="max-h-64 overflow-auto rounded-lg border border-border/60 bg-background p-4 text-xs leading-5 whitespace-pre-wrap break-words text-foreground [overflow-wrap:anywhere]">{raw}</pre>
+                    <pre data-slot="code-region" className="max-h-64 overflow-auto rounded-2xl bg-surface-code p-4 text-xs leading-5 whitespace-pre-wrap break-words text-foreground [overflow-wrap:anywhere]">{raw}</pre>
                 )}
                 {extract.readable ? null : (
                     <p className="mt-2 min-w-0 max-w-full break-words text-[11px] leading-5 text-muted-foreground">{t('records.sampleUnparsed')}</p>
@@ -135,6 +136,12 @@ function RecordsState({ state, error, t }: {
         <p className="mt-2 text-sm text-muted-foreground">{t('records.empty')}</p>
         <p className="mx-auto mt-1 max-w-xl text-xs leading-5 text-muted-foreground/80">{t('records.hint')}</p>
     </>);
+}
+
+/** 只标异常（selective-status-signal）：放行/已解除用低调文字，只有拦截、命中警告、未审等异常才给胶囊。 */
+function VerdictMark({ tone, label }: { tone: ReturnType<RiskAuditState['recordVerdictTone']>; label: string }) {
+    if (tone === 'ok') return <span className="text-xs text-muted-foreground">{label}</span>;
+    return <Pill tone={tone}>{label}</Pill>;
 }
 
 export function renderRiskRecords(state: RiskAuditState) {
@@ -216,7 +223,7 @@ export function renderRiskRecords(state: RiskAuditState) {
                 <div className="relative hidden w-full min-w-0 max-w-full overflow-x-auto md:block">
                     <table className="w-full min-w-[54rem] text-sm">
                         <thead>
-                            <tr className="border-b border-border/60 text-left text-xs text-muted-foreground">
+                            <tr className="border-b border-hairline text-left text-xs text-muted-foreground">
                                 <th className="w-[144px] py-2 pl-4 pr-2 font-medium sm:pl-6">{t('records.colTime')}</th>
                                 <th className="w-[168px] px-2 py-2 font-medium">{t('records.colKey')}</th>
                                 <th className="w-[104px] px-2 py-2 font-medium">{t('records.colMethod')}</th>
@@ -240,11 +247,11 @@ export function renderRiskRecords(state: RiskAuditState) {
                                 const owner = recordOwnerLabel(record);
                                 return (
                                     <Fragment key={record.id}>
-                                        <tr className="border-b border-border/50 align-top last:border-b-0">
+                                        <tr className="border-b border-hairline align-top last:border-b-0">
                                             <td className="py-4 pl-4 pr-2 whitespace-nowrap sm:pl-6">
                                                 <div className="text-xs tabular-nums text-muted-foreground">{formatRecordTime(record.created_at)}</div>
                                                 <div className="mt-1 flex flex-wrap items-center gap-1">
-                                                    <Pill tone={recordVerdictTone(record)}>{recordVerdictLabel(record)}</Pill>
+                                                    <VerdictMark tone={recordVerdictTone(record)} label={recordVerdictLabel(record)} />
                                                     {record.policy_event ? <Pill tone="off">{recordPolicyEventLabel(record)}</Pill> : null}
                                                 </div>
                                             </td>
@@ -281,10 +288,12 @@ export function renderRiskRecords(state: RiskAuditState) {
                                             <td className="py-4 pl-2 pr-4 text-right sm:pr-6">{releaseButton(record)}</td>
                                         </tr>
                                         {expanded && sample ? (
-                                            <tr className="border-b border-border/50 last:border-b-0">
-                                                <td colSpan={7} className="bg-muted/20 px-4 py-4 sm:px-6">
-                                                    {record.reason ? <div className="mb-2"><RawReason reason={record.reason} t={t} /></div> : null}
-                                                    <SampleViewer raw={sample} t={t} />
+                                            <tr className="border-b border-hairline last:border-b-0">
+                                                <td colSpan={7} className="bg-surface-region px-4 py-4 sm:px-6">
+                                                    <div className="min-w-0 max-w-full animate-[reveal-in_240ms_var(--motion-enter-ease)] motion-reduce:animate-none">
+                                                        {record.reason ? <div className="mb-2"><RawReason reason={record.reason} t={t} /></div> : null}
+                                                        <SampleViewer raw={sample} t={t} />
+                                                    </div>
                                                 </td>
                                             </tr>
                                         ) : null}
@@ -302,7 +311,7 @@ export function renderRiskRecords(state: RiskAuditState) {
                             <RecordsState state={notice} error={errorText} t={t} />
                         </div>
                     ) : (
-                        <ul className="divide-y divide-border/50">
+                        <ul className="divide-y divide-hairline">
                             {records.map((record) => {
                                 const expanded = expandedRecords.has(record.id);
                                 const sample = record.sample_text ?? '';
@@ -312,7 +321,7 @@ export function renderRiskRecords(state: RiskAuditState) {
                                     <li key={record.id} className="min-w-0 max-w-full px-4 py-4">
                                         <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
                                             <span className="text-xs tabular-nums text-muted-foreground">{formatRecordTime(record.created_at)}</span>
-                                            <Pill tone={recordVerdictTone(record)}>{recordVerdictLabel(record)}</Pill>
+                                            <VerdictMark tone={recordVerdictTone(record)} label={recordVerdictLabel(record)} />
                                             {record.policy_event ? <Pill tone="off">{recordPolicyEventLabel(record)}</Pill> : null}
                                             <span className="ml-auto text-sm tabular-nums">{formatScore(record.max_score)}</span>
                                         </div>
@@ -342,11 +351,23 @@ export function renderRiskRecords(state: RiskAuditState) {
                                             <p className="mt-2 line-clamp-2 break-words text-xs leading-5 text-foreground" title={samplePreviewText(sample)}>{samplePreviewText(sample)}</p>
                                         ) : null}
                                         <div className="mt-2 flex min-w-0 max-w-full flex-wrap items-center gap-2">
-                                            {sample ? sampleButton(record, expanded) : <span className="text-xs text-muted-foreground" title={t('records.noSampleTip')}>{t('records.noSample')}</span>}
+                                            {sample ? (
+                                                <RecordDetailSheet
+                                                    expanded={expanded}
+                                                    onToggle={() => toggleRecord(record.id)}
+                                                    expandLabel={t('records.expand')}
+                                                    collapseLabel={t('records.collapse')}
+                                                    title={recordVerdictLabel(record)}
+                                                    description={formatRecordTime(record.created_at)}
+                                                >
+                                                    {record.reason ? <RawReason reason={record.reason} t={t} /> : null}
+                                                    <SampleViewer raw={sample} t={t} />
+                                                </RecordDetailSheet>
+                                            ) : <span className="text-xs text-muted-foreground" title={t('records.noSampleTip')}>{t('records.noSample')}</span>}
                                             {releaseButton(record)}
                                         </div>
                                         {expanded && sample ? (
-                                            <div className="mt-2 flex flex-col gap-2">
+                                            <div className="mt-2 flex flex-col gap-2 animate-[reveal-in_240ms_var(--motion-enter-ease)] motion-reduce:animate-none">
                                                 {record.reason ? <RawReason reason={record.reason} t={t} /> : null}
                                                 <SampleViewer raw={sample} t={t} />
                                             </div>

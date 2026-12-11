@@ -77,6 +77,7 @@ function render(overrides = {}) {
             metricGridCls: 'grid',
             compactMetricGridCls: 'grid',
         },
+        './scope-disclosure': { ScopeDisclosure: 'ScopeDisclosure', ScopeTag: 'ScopeTag' },
     });
     const state = {
         draft: config(),

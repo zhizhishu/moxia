@@ -297,6 +297,12 @@ const CHANGED_FILES = [
     path.join('components', 'modules', 'risk-audit', 'record-view.ts'),
     path.join('components', 'modules', 'risk-audit', 'rule-draft.ts'),
     path.join('components', 'modules', 'risk-audit', 'sample-viewer.ts'),
+    path.join('components', 'modules', 'risk-audit', 'scope-disclosure.tsx'),
+    path.join('components', 'modules', 'risk-audit', 'cost-series.ts'),
+    path.join('components', 'modules', 'risk-audit', 'connectivity-glyph.tsx'),
+    path.join('components', 'modules', 'risk-audit', 'risk-rule-controls.tsx'),
+    path.join('components', 'modules', 'risk-audit', 'scope-plan-matrix.tsx'),
+    path.join('components', 'modules', 'risk-audit', 'record-detail-sheet.tsx'),
 ];
 
 test('every changed production file stays within 500 physical lines', () => {
@@ -375,4 +381,130 @@ test('records card keeps the 7-column desktop table inside its own scroller and 
     assert.match(records, /<div className="md:hidden">/);
     assert.match(records, /colSpan=\{7\}/);
     assert.match(records, /t\('records\.colMethod'\)/);
+});
+
+// ── 总览芯片 / 每日微柱 / 指标格两种版式 ─────────────────────────────────
+
+test('refParts: plan / channel / combo 拆成结构化段，名字只来自真实查表', () => {
+    assert.deepEqual(scope.refParts(t, scope.planRef(3), lookups), [
+        { kind: 'scope.planTitle', id: '#3', name: 'Pro 方案' },
+    ]);
+    assert.deepEqual(scope.refParts(t, scope.planRef(7), lookups), [
+        { kind: 'scope.planTitle', id: '#7', name: '' },
+    ], '方案名是空串：不编名字');
+    assert.deepEqual(scope.refParts(t, scope.channelRef(34), lookups), [
+        { kind: 'scope.channelTitle', id: '#34', name: '' },
+    ], '渠道名是空串：不编名字');
+    assert.deepEqual(scope.refParts(t, scope.channelRef(99), lookups), [
+        { kind: 'scope.channelTitle', id: '#99', name: '' },
+    ], '查不到的渠道只给 #id');
+    assert.deepEqual(scope.refParts(t, scope.comboRef({ plan_id: 3, channel_id: 12 }), lookups), [
+        { kind: 'scope.planTitle', id: '#3', name: 'Pro 方案' },
+        { kind: 'scope.channelTitle', id: '#12', name: '上游 A' },
+    ], 'combo 返回两段：方案 → 渠道');
+});
+
+// 纯函数、只有 import type：不需要任何 mock 就能 load。
+const { costSeries } = load('src/components/modules/risk-audit/cost-series.ts');
+const costRow = (date, openai, decisions, blocked) => ({
+    date, openai_calls: openai, decisions_calls: decisions, blocked,
+});
+
+test('costSeries: 以最新日期为锚向前 7 天，缺日补 0，窗口外的行忽略', () => {
+    const series = costSeries([
+        costRow('2026-12-10', 3, 5, 1),
+        costRow('2026-12-07', 2, 0, 4),
+        costRow('2026-12-01', 9, 9, 9),
+    ]);
+    assert.deepEqual(series.openai, [0, 0, 0, 2, 0, 0, 3], '最后一根是最新一天，缺日补 0');
+    assert.deepEqual(series.decisions, [0, 0, 0, 0, 0, 0, 5]);
+    assert.deepEqual(series.blocked, [0, 0, 0, 4, 0, 0, 1]);
+    assert.equal(series.openai.length, 7);
+});
+
+test('costSeries: 跨月按 UTC 天数对齐（不经过本地时区）', () => {
+    const series = costSeries([costRow('2026-11-28', 1, 0, 0), costRow('2026-12-01', 0, 2, 0)]);
+    assert.deepEqual(series.openai, [0, 0, 0, 1, 0, 0, 0], '11-28 在 12-01 之前 3 天');
+    assert.deepEqual(series.decisions, [0, 0, 0, 0, 0, 0, 2]);
+    assert.deepEqual(series.blocked, [0, 0, 0, 0, 0, 0, 0]);
+});
+
+test('costSeries: 空数组或全是非法日期 → null（调用方据此不画假柱）', () => {
+    assert.equal(costSeries([]), null);
+    assert.equal(costSeries([
+        costRow('', 1, 1, 1),
+        costRow('2026/12/10', 1, 1, 1),
+        costRow('not-a-date', 1, 1, 1),
+    ]), null, '没有一行能解析日期就不给序列');
+});
+
+// 指标格：真实现 + 迷你 react（这里不调 hook，但模块顶层要能加载）；UI 原子全替身，
+// 这样用例不依赖 Lane A 的 number-ticker / micro-bars 文件。
+const { MetricTile } = load('src/components/modules/risk-audit/risk-fields.tsx', {
+    react: { useState: (value) => [typeof value === 'function' ? value() : value, () => {}] },
+    'lucide-react': new Proxy({}, { get: (_, name) => name }),
+    '@/components/modules/user/components/ui-bits': { HelpTip: 'HelpTip' },
+    '@/lib/utils': { cn: (...values) => values.filter(Boolean).join(' ') },
+    '../../ui/number-ticker': { NumberTicker: 'NumberTicker' },
+    '../../ui/micro-bars': { MicroBars: 'MicroBars' },
+});
+
+/** React 元素带 $$typeof/_owner 等字段，不能直接 deepEqual：只投影断言用得到的形状。 */
+function shape(node) {
+    if (Array.isArray(node)) return node.map(shape);
+    if (!node || typeof node !== 'object') return node;
+    return {
+        type: node.type,
+        className: node.props?.className,
+        title: node.props?.title,
+        slot: node.props?.['data-slot'],
+        children: shape(node.props?.children),
+    };
+}
+
+function walk(node, visit) {
+    if (Array.isArray(node)) { node.forEach((child) => walk(child, visit)); return; }
+    if (!node || typeof node !== 'object') return;
+    visit(node);
+    for (const value of Object.values(node.props ?? {})) walk(value, visit);
+}
+
+function textOf(node) {
+    if (node == null || typeof node === 'boolean') return '';
+    if (typeof node !== 'object') return String(node);
+    return Array.isArray(node) ? node.map(textOf).join('') : textOf(node.props?.children);
+}
+
+const PICKED = (tree) => {
+    const found = [];
+    walk(tree, (node) => { if (node.type === 'NumberTicker' || node.type === 'MicroBars') found.push(node.type); });
+    return found;
+};
+
+const PLAIN_OUTER = 'flex min-w-0 flex-col gap-2 max-sm:flex-row max-sm:items-baseline max-sm:justify-between';
+
+test('MetricTile plain: 缺省版式与旧版逐字一致（费用卡零影响）', () => {
+    const tree = MetricTile({ label: 'L', value: '42' });
+    assert.equal(tree.props.className, PLAIN_OUTER);
+    const [labelNode, valueNode] = tree.props.children;
+    assert.equal(labelNode.props.className, 'whitespace-nowrap text-xs text-muted-foreground');
+    assert.equal(labelNode.props.children, 'L');
+    assert.equal(valueNode.props.className, 'text-2xl font-semibold leading-none tabular-nums');
+    assert.equal(valueNode.props.title, '42');
+    assert.equal(valueNode.props.children, '42');
+    assert.deepEqual(shape(MetricTile({ label: 'L', value: '42', variant: 'plain', series: [1, 2, 3] })), shape(tree),
+        'plain 分支不因新入参（variant/series）变形');
+});
+
+test('MetricTile kpi: 数字格用 kpi-cell + 按位滚动 + 真每日微柱', () => {
+    const tree = MetricTile({ label: 'OpenAI', value: '42', variant: 'kpi', series: [1, 2, 3] });
+    assert.equal(tree.props['data-slot'], 'kpi-cell');
+    assert.deepEqual(PICKED(tree), ['NumberTicker', 'MicroBars'], '值滚动 + 微柱都在');
+});
+
+test('MetricTile kpi: 「—」不滚动也不画柱（请求中 / 报错 / 无数据绝不画假柱）', () => {
+    const tree = MetricTile({ label: 'OpenAI', value: '—', variant: 'kpi', series: [1, 2, 3] });
+    assert.equal(tree.props['data-slot'], 'kpi-cell');
+    assert.deepEqual(PICKED(tree), [], '没有可解析的数字就不画');
+    assert.match(textOf(tree), /—/);
 });

@@ -4,6 +4,8 @@ import { useState, type ReactNode } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { HelpTip } from '@/components/modules/user/components/ui-bits';
 import { cn } from '@/lib/utils';
+import { NumberTicker } from '../../ui/number-ticker';
+import { MicroBars } from '../../ui/micro-bars';
 /**
  * 卡片。`collapsible` 缺省 false：非折叠卡片的输出与旧版逐字一致，旧调用零变化。
  * 折叠卡：头部整块可点（左侧标题 + 摘要）另有最右箭头按钮，`actions` 放在按钮外——点动作不会顺带收起；
@@ -26,12 +28,20 @@ export function Card({ title, actions, footer, children, collapsible = false, de
     const initialOpen = defaultOpen ?? true;
     const [open, setOpen] = useState(initialOpen);
     const [seenDefault, setSeenDefault] = useState(initialOpen);
+    // 只有用户点开 / 自动展开的那一次才播 0fr→1fr；首屏直接挂载不播，不抖版面。
+    const [revealed, setRevealed] = useState(false);
     if (seenDefault !== initialOpen) {
         setSeenDefault(initialOpen);
-        if (initialOpen && !open) setOpen(true);
+        if (initialOpen && !open) {
+            setOpen(true);
+            setRevealed(true);
+        }
     }
     const expanded = !collapsible || open;
-    const toggle = () => setOpen((current) => !current);
+    const toggle = () => {
+        setOpen((current) => !current);
+        setRevealed(true);
+    };
     const headline = collapsible && !open ? summary : undefined;
     if (!collapsible) {
         return (
@@ -58,10 +68,23 @@ export function Card({ title, actions, footer, children, collapsible = false, de
                 </button>
                 {actions}
                 <button type="button" onClick={toggle} aria-expanded={open} aria-label={title} className="ml-auto inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground max-sm:min-h-11 max-sm:min-w-11">
-                    <ChevronRight className={cn('size-4 transition-transform', open && 'rotate-90')} aria-hidden="true" />
+                    <ChevronRight
+                        className={cn(
+                            'size-4 transition-transform motion-reduce:transition-none',
+                            open ? 'rotate-90 duration-[280ms] ease-enter' : 'duration-[180ms] ease-exit',
+                        )}
+                        aria-hidden="true"
+                    />
                 </button>
             </div>
-            {expanded ? children : null}
+            {expanded ? (
+                <div
+                    onAnimationEnd={(event) => { if (event.target === event.currentTarget) setRevealed(false); }}
+                    className={cn('grid min-w-0 flex-1 grid-rows-[1fr]', revealed && 'animate-[reveal-rows_280ms_var(--motion-enter-ease)] motion-reduce:animate-none')}
+                >
+                    <div className={cn('flex min-h-0 min-w-0 flex-col', revealed && 'overflow-hidden')}>{children}</div>
+                </div>
+            ) : null}
             {expanded && footer ? (
                 <div className="flex flex-wrap items-center gap-2 px-4 pb-4 text-xs leading-5 text-muted-foreground sm:px-6 sm:pb-6">{footer}</div>
             ) : null}
@@ -84,23 +107,43 @@ export function Disclosure({ title, summary, aside, defaultOpen = false, classNa
 }) {
     const [open, setOpen] = useState(defaultOpen);
     const [seenDefault, setSeenDefault] = useState(defaultOpen);
+    // 同 Card：只有点开 / 自动展开那一次播高度动画，结束后撤掉 overflow-hidden（不裁焦点环）。
+    const [revealed, setRevealed] = useState(false);
     if (seenDefault !== defaultOpen) {
         setSeenDefault(defaultOpen);
-        if (defaultOpen && !open) setOpen(true);
+        if (defaultOpen && !open) {
+            setOpen(true);
+            setRevealed(true);
+        }
     }
     return (
-        <div className={cn('min-w-0 max-w-full rounded-2xl bg-background', className)}>
+        <div data-slot="region" className={cn('min-w-0 max-w-full rounded-2xl bg-surface-region', className)}>
             <div className="flex min-w-0 max-w-full items-center gap-2">
-                <button type="button" aria-expanded={open} onClick={() => setOpen((current) => !current)} className="flex min-h-10 w-full min-w-0 flex-1 items-center gap-2 px-4 py-2 text-left text-xs font-medium leading-5 text-foreground max-sm:min-h-11">
+                <button type="button" aria-expanded={open} onClick={() => { setOpen((current) => !current); setRevealed(true); }} className="flex min-h-10 w-full min-w-0 flex-1 items-center gap-2 px-4 py-2 text-left text-xs font-medium leading-5 text-foreground max-sm:min-h-11">
                     <span className="min-w-0 flex-1 break-words">{title}</span>
                     {summary ? (
-                        <span className="min-w-0 max-w-[60%] shrink truncate rounded-full bg-muted px-2 py-0.5 text-[11px] font-normal tabular-nums text-muted-foreground">{summary}</span>
+                        <span className="min-w-0 max-w-[60%] shrink truncate rounded-full bg-raised px-2 py-0.5 text-[11px] font-normal tabular-nums text-muted-foreground shadow-raised">{summary}</span>
                     ) : null}
-                    <ChevronRight className={cn('size-4 shrink-0 text-muted-foreground transition-transform', open && 'rotate-90')} aria-hidden="true" />
+                    <ChevronRight
+                        className={cn(
+                            'size-4 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none',
+                            open ? 'rotate-90 duration-[280ms] ease-enter' : 'duration-[180ms] ease-exit',
+                        )}
+                        aria-hidden="true"
+                    />
                 </button>
                 {aside ? <span className="flex shrink-0 items-center pr-4">{aside}</span> : null}
             </div>
-            {open ? <div className="min-w-0 max-w-full px-4 pb-4">{children}</div> : null}
+            {open ? (
+                <div
+                    onAnimationEnd={(event) => { if (event.target === event.currentTarget) setRevealed(false); }}
+                    className={cn('grid min-w-0 grid-rows-[1fr]', revealed && 'animate-[reveal-rows_280ms_var(--motion-enter-ease)] motion-reduce:animate-none')}
+                >
+                    <div className={cn('min-h-0 min-w-0', revealed && 'overflow-hidden')}>
+                        <div className="min-w-0 max-w-full px-4 pb-4">{children}</div>
+                    </div>
+                </div>
+            ) : null}
         </div>
     );
 }
@@ -137,8 +180,33 @@ export const metricGridCls = 'grid min-w-0 max-w-full grid-cols-4 gap-2 md:grid-
 /** 总览卡右侧的三枚紧凑指标（手机 / 平板 / 桌面都是 3 枚一行、平分半栏）：子项一律 min-w-0。 */
 export const compactMetricGridCls = 'grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-3 sm:gap-6';
 
-/** 指标格（总览卡 / 费用卡共用）：无边框无底色，标签一行不折、数值不截断；`sub` 保留在类型里但不再渲染（R2）。 */
-export function MetricTile({ label, value, title }: { label: string; value: string; sub?: string; title?: string }) {
+/**
+ * 指标格（总览卡 / 费用卡共用）。`plain`（缺省）保持旧输出：无边框无底色，标签一行不折、数值不截断；
+ * `kpi` 是总览的三格等宽版式：`data-slot="kpi-cell"` 让相邻格自动画内缩发丝，数字按位滚动、下面接真每日微柱。
+ * `sub` 保留在类型里但不再渲染（R2）。
+ */
+export function MetricTile({ label, value, title, variant = 'plain', series }: {
+    label: string;
+    value: string;
+    sub?: string;
+    title?: string;
+    variant?: 'plain' | 'kpi';
+    /** 近 7 天每日值（旧 → 新）；只有 kpi 且值可解析时才画微柱。 */
+    series?: number[];
+}) {
+    if (variant === 'kpi') {
+        // 「—」= 请求中 / 报错 / 无数据：不滚动数位、不画柱（绝不拿假柱冒充）。
+        const numeric = /^-?\d+(?:\.\d+)?$/.test(value);
+        return (
+            <div data-slot="kpi-cell" className="relative min-w-0 px-3 pb-3 pt-2 sm:px-4 sm:pb-4">
+                <div className="truncate text-xs leading-4 text-muted-foreground" title={label}>{label}</div>
+                <div className={cn('mt-1 flex h-8 items-center text-2xl font-semibold leading-8 tracking-tight tabular-nums lg:h-9 lg:text-3xl lg:leading-9', !numeric && 'font-medium text-muted-foreground')} title={title ?? value}>
+                    {numeric ? <NumberTicker value={value} /> : value}
+                </div>
+                {numeric && series && series.length > 0 ? <MicroBars values={series} label={label} className="mt-2" /> : null}
+            </div>
+        );
+    }
     return (
         <div className="flex min-w-0 flex-col gap-2 max-sm:flex-row max-sm:items-baseline max-sm:justify-between">
             <div className="whitespace-nowrap text-xs text-muted-foreground">{label}</div>
