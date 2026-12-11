@@ -2200,7 +2200,8 @@
       "searchResult": "找到 {count} 个渠道",
       "searchEmpty": "没有匹配的渠道",
       "groupActive": "已开启脱敏（{count}）",
-      "groupInactive": "未开启（{count}）"
+      "groupInactive": "未开启（{count}）",
+      "rulesTitle": "渠道检测器规则"
     },
     "test": {
       "title": "脱敏测试",
@@ -2270,6 +2271,20 @@
         "failed": "失败拦截"
       },
       "loadMore": "加载更早"
+    },
+    "scopeCard": {
+      "title": "脱敏范围",
+      "legacyChip": "沿用旧版渠道开关",
+      "inactiveHint": "总开关关闭中：保存后范围也不会生效，打开上方的总开关才恢复脱敏。",
+      "loadFailed": "脱敏范围读取失败",
+      "retry": "重试",
+      "save": "保存",
+      "revert": "撤销"
+    },
+    "coverage": {
+      "all": "全部生效",
+      "partial": "部分方案 {covered}/{total}",
+      "none": "不脱敏"
     }
   },
   "modelAudit": {
@@ -3601,6 +3616,11 @@
     "identityBuilder": {
       "summary": "中性模式不删原有 system/developer 指令；草稿需保存生效。",
       "isolationTip": "仅调整普通对话称呼，不改变底层模型身份；模型检测与独立破甲实验不使用品牌规则。只填入本地草稿，手动保存后才生效。"
+    },
+    "ruleScope": {
+      "noPlanKey": "没选方案的 Key",
+      "noPlanKeyTitle": "没绑定任何方案的 API Key 也管上（只在自定义范围里有意义）",
+      "noPlanKeyDisabled": "「全部」已经包含没选方案的 Key"
     }
   },
   "liveRouting": {
@@ -3725,5 +3745,93 @@
     "channelIdle": "空闲",
     "channelTally": "成功 {ok} · 失败 {err}",
     "noChannelsYet": "暂无渠道数据"
+  },
+  "policyScope": {
+    "scope": {
+      "planTitle": "方案",
+      "channelTitle": "渠道",
+      "previewOff": "范围已关闭，不处理任何请求。",
+      "previewGlobal": "全站生效；排除：{excluded}",
+      "previewEmpty": "尚未添加包含项，不处理任何请求。",
+      "previewChannels": "只处理：{names}；排除：{excluded}",
+      "noExcludes": "无",
+      "previewExcludedAll": "包含的每一项都被排除覆盖了，当前不会处理任何请求。"
+    },
+    "modes": {
+      "off": "关闭",
+      "global": "全站生效",
+      "channels": "自定义范围",
+      "all": "全部",
+      "custom": "自定义"
+    },
+    "matrix": {
+      "title": "整方案优先",
+      "hintGlobal": "全站模式：整块点击只切换「整方案排除」，排除立即生效；遗留的包含标记不参与判断。",
+      "hintChannels": "自定义范围：整块点击只切换「整方案包含」；渠道微调只写方案内渠道标记，排除始终优先。",
+      "globalOn": "全站生效中",
+      "globalOff": "− 已排除整方案",
+      "globalDetail": "整块点击只切换整方案排除，不改动其他组。",
+      "wholePlanOn": "整方案生效",
+      "wholePlanOff": "未选整方案",
+      "wholePlanBlocked": "整方案已被排除",
+      "planBlockedHint": "整方案排除优先；点整块只切换包含标记，不会解除排除。",
+      "allChannels": "全渠道 · 整方案包含",
+      "channelCount": "含 {n} 个渠道",
+      "noChannels": "尚未包含渠道",
+      "fineTune": "微调渠道",
+      "tagFollow": "跟随",
+      "tagChannelIn": "整渠道",
+      "tagPairIn": "方案内",
+      "tagNone": "未包含",
+      "tagPlanOut": "整方案排除",
+      "tagChannelOut": "整渠道排除",
+      "tagPairOut": "方案内排除",
+      "clickExcludeHint": "全站/整方案已包含：点渠道只切换「方案内渠道排除」（−），不动整方案与整渠道。",
+      "clickIncludeHint": "未整选方案：点渠道只切换「方案内渠道包含」（+），不动整方案与整渠道。",
+      "exclusionPriority": "排除优先：整方案、整渠道、方案内排除都会覆盖包含标记；按钮不会清除另一组。",
+      "showAll": "展开全部 {n} 个渠道",
+      "showLess": "收起渠道",
+      "noMembers": "该方案还没有真实渠道。"
+    },
+    "advanced": {
+      "title": "高级精准配置（整方案 / 整渠道 / 排除项）",
+      "includes": "包含（生效）",
+      "includesHint": "可选整个方案、整个渠道，或只选某个方案下的一个渠道。",
+      "needInclude": "至少包含一个方案、渠道或方案内渠道，否则不会处理任何请求。",
+      "excludes": "排除（例外）",
+      "excludesHint": "命中任一排除项就跳过，全站模式也不例外。",
+      "comboTitle": "方案内渠道",
+      "pickPlan": "选择方案",
+      "searchPlan": "搜索方案名称或编号…",
+      "noPlan": "没有匹配的方案",
+      "pickPlanFirst": "先选方案",
+      "pickChannelInPlan": "选择渠道（方案成员优先显示）",
+      "pickChannel": "选择渠道",
+      "pickChannels": "选择要处理的渠道",
+      "searchChannel": "搜索渠道",
+      "noChannel": "没有渠道",
+      "empty": "尚未选择",
+      "remove": "移除 {name}",
+      "excludeTag": "已排除",
+      "disabledSuffix": "（未启用）",
+      "orphans": "{n} 个目标已失效",
+      "orphansClear": "清理"
+    }
+  },
+  "redteamPolicy": {
+    "planLabel": "模拟方案",
+    "planNone": "无 · 仅测渠道",
+    "channelOnly": "仅渠道",
+    "previewLine": "{plan} × {channel}：{prompts} · {redact} · {audit}",
+    "hitNone": "命中 0 条提示词",
+    "hitSome": "命中 {count} 条提示词",
+    "sourcesTail": "（{sources}）",
+    "redactOn": "脱敏 开启",
+    "redactSkipped": "脱敏 跳过",
+    "redactGlobalOff": "脱敏 全局关闭",
+    "auditOn": "审查 开启",
+    "auditSkipped": "审查 跳过",
+    "previewLoading": "正在核对提示词与开关…",
+    "previewError": "策略预览读取失败"
   }
 }

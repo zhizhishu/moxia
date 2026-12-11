@@ -9,7 +9,7 @@
 //   - 排除（琥珀）永远盖过包含（绿）；一次点击绝不清另一组。
 // 文案由 copy 覆盖（risk-audit 传自己的 MATRIX_COPY），缺省走 policyScope 命名空间。
 
-import { useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { Check, ChevronRight, Minus } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -97,21 +97,28 @@ const CHIP_TONE = {
     idle: 'border-border/70 bg-background text-muted-foreground',
 };
 
-function PlanTile({ value, plan, channels, copy, onChange, allows }: {
+function PlanTile({ value, plan, channels, copy, onChange, allows, customAllows }: {
     value: PolicyScope; plan: ScopePlan; channels: ScopeChannel[];
     copy: PlanMatrixCopy; onChange: (next: PolicyScope) => void; allows: PolicyScopeAllows;
+    /** 调用方换了自己的包含语义（提示词规则）：整方案包含不再等于「全渠道」。 */
+    customAllows: boolean;
 }) {
     const [open, setOpen] = useState(false);
     const [showAll, setShowAll] = useState(false);
+    // 同一页可能挂两个选择器：区域 id 带 useId() 前缀，方案 id 相同也不会撞 aria-controls。
+    const regionID = `${useId()}policy-scope-plan-${plan.id}`;
     const tile = planTileState(value, plan, allows);
     const label = planLabel(plan.id, [plan]);
     // 状态文案与细则照旧从 global / excluded / wholePlan 三个真值派生（与旧矩阵逐字一致）。
     const status = tile.global
         ? (tile.excluded ? copy.globalOff : copy.globalOn)
         : tile.excluded ? copy.wholePlanBlocked : tile.wholePlan ? copy.wholePlanOn : copy.wholePlanOff;
+    // 自定义判定（提示词规则：整方案 ∩ 整渠道）下「整方案包含」未必覆盖全部候选渠道：如实报生效数，
+    // 没有自定义判定（risk-audit / redact）时文案保持原样。
+    const partialWholePlan = customAllows && tile.effectiveChannels < tile.candidates;
     const detail = tile.global ? copy.globalDetail
         : tile.excluded ? copy.planBlockedHint
-            : tile.wholePlan ? copy.allChannels
+            : tile.wholePlan ? (partialWholePlan ? copy.channelCount(tile.effectiveChannels) : copy.allChannels)
                 : tile.effectiveChannels > 0 ? copy.channelCount(tile.effectiveChannels) : copy.noChannels;
     const ordered = orderedComboChannels(channels, plan);
     // global 模式下整方案已经包含：残留的包含标记不参与显示，也不会被这颗芯片动到。
@@ -142,14 +149,14 @@ function PlanTile({ value, plan, channels, copy, onChange, allows }: {
                     <span className="mt-1 block min-w-0 break-words text-[11px] leading-5 opacity-80">{detail}</span>
                 </span>
             </button>
-            <button type="button" aria-expanded={open} aria-controls={`policy-scope-plan-${plan.id}`}
+            <button type="button" aria-expanded={open} aria-controls={regionID}
                 onClick={() => setOpen((current) => !current)}
                 className="mt-2 inline-flex min-h-8 min-w-0 max-w-full items-center gap-1 rounded-full border border-raised-border bg-raised px-2 py-1 text-[11px] font-medium text-muted-foreground shadow-raised transition-colors focus-visible:ring-2 focus-visible:ring-ring max-sm:min-h-11">
                 <span className="min-w-0 truncate">{copy.fineTune} +{includePairs.length} / −{excludePairs.length}</span>
                 <ChevronRight aria-hidden="true" className={cn('size-3.5 shrink-0 transition-transform', open && 'rotate-90')} />
             </button>
             {open ? (
-                <div id={`policy-scope-plan-${plan.id}`} className="mt-2 min-w-0 max-w-full border-t border-border/50 pt-2">
+                <div id={regionID} className="mt-2 min-w-0 max-w-full border-t border-border/50 pt-2">
                     <p className="min-w-0 break-words text-[11px] leading-5 text-muted-foreground">
                         {tile.global || tile.wholePlan ? copy.clickExcludeHint : copy.clickIncludeHint} {copy.exclusionPriority}
                     </p>
@@ -216,7 +223,7 @@ export function PlanMatrixGrid({ value, onChange, plans, channels, copy, allows 
             <div className="mt-4 grid min-w-0 max-w-full grid-cols-1 items-start gap-2 sm:grid-cols-2 lg:grid-cols-3">
                 {realPlans.map((plan) => (
                     <PlanTile key={plan.id} value={value} plan={plan} channels={channels} copy={resolved}
-                        allows={evaluate} onChange={onChange} />
+                        allows={evaluate} customAllows={allows !== undefined} onChange={onChange} />
                 ))}
             </div>
         </section>

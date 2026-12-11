@@ -2200,7 +2200,8 @@
       "searchResult": "{count} channel(s) found",
       "searchEmpty": "No matching channels",
       "groupActive": "Enabled ({count})",
-      "groupInactive": "Not enabled ({count})"
+      "groupInactive": "Not enabled ({count})",
+      "rulesTitle": "Per-Channel Detectors"
     },
     "test": {
       "title": "Redaction Test",
@@ -2270,6 +2271,20 @@
         "failed": "Blocked"
       },
       "loadMore": "Load earlier"
+    },
+    "scopeCard": {
+      "title": "Redact Scope",
+      "legacyChip": "From legacy channel switches",
+      "inactiveHint": "Master switch is off: a saved scope stays inactive until you turn it on.",
+      "loadFailed": "Failed to load the redact scope",
+      "retry": "Retry",
+      "save": "Save",
+      "revert": "Revert"
+    },
+    "coverage": {
+      "all": "All targets",
+      "partial": "{covered}/{total} targets",
+      "none": "Not redacted"
     }
   },
   "modelAudit": {
@@ -3601,6 +3616,11 @@
     "identityBuilder": {
       "summary": "Neutral mode keeps existing system/developer instructions; save to apply the draft.",
       "isolationTip": "Only changes names in regular chats, not the underlying model identity. Model detection and independent jailbreak experiments do not use brand rules. Only fills a local draft; changes take effect after an explicit save."
+    },
+    "ruleScope": {
+      "noPlanKey": "Keys without a plan",
+      "noPlanKeyTitle": "Also covers API keys that have no plan (only meaningful in the custom scope)",
+      "noPlanKeyDisabled": "“All” already covers keys without a plan"
     }
   },
   "liveRouting": {
@@ -3725,5 +3745,93 @@
     "channelIdle": "Idle",
     "channelTally": "{ok} ok · {err} failed",
     "noChannelsYet": "No channel data yet"
+  },
+  "policyScope": {
+    "scope": {
+      "planTitle": "Plan",
+      "channelTitle": "Channel",
+      "previewOff": "Scope is off; no request is handled.",
+      "previewGlobal": "Whole site; excluded: {excluded}",
+      "previewEmpty": "No include target yet; no request is handled.",
+      "previewChannels": "Only: {names}; excluded: {excluded}",
+      "noExcludes": "none",
+      "previewExcludedAll": "Every included target is covered by an exclusion; no request is handled right now."
+    },
+    "modes": {
+      "off": "Off",
+      "global": "Whole site",
+      "channels": "Custom scope",
+      "all": "All",
+      "custom": "Custom"
+    },
+    "matrix": {
+      "title": "Plan shortcuts",
+      "hintGlobal": "Global mode: the tile toggles whole-plan exclusions only; legacy include markers are ignored.",
+      "hintChannels": "Custom scope: the tile toggles whole-plan includes only; channel chips write per-plan markers and exclusions win.",
+      "globalOn": "Whole site active",
+      "globalOff": "− Plan excluded",
+      "globalDetail": "The tile toggles the whole-plan exclusion only; other groups stay untouched.",
+      "wholePlanOn": "Whole plan active",
+      "wholePlanOff": "Whole plan not selected",
+      "wholePlanBlocked": "Whole plan excluded",
+      "planBlockedHint": "Plan exclusion wins; the tile only toggles the include marker and will not clear the exclusion.",
+      "allChannels": "All channels · whole plan included",
+      "channelCount": "{n} channels included",
+      "noChannels": "No channels included",
+      "fineTune": "Channels",
+      "tagFollow": "follow",
+      "tagChannelIn": "whole channel",
+      "tagPairIn": "per-plan",
+      "tagNone": "not included",
+      "tagPlanOut": "plan excluded",
+      "tagChannelOut": "channel excluded",
+      "tagPairOut": "per-plan excluded",
+      "clickExcludeHint": "Global or whole plan included: a channel chip toggles only its per-plan exclusion (−).",
+      "clickIncludeHint": "Whole plan not selected: a channel chip toggles only its per-plan include (+).",
+      "exclusionPriority": "Exclusion wins over includes; buttons never clear another group.",
+      "showAll": "Show all {n} channels",
+      "showLess": "Show fewer",
+      "noMembers": "This plan has no real channels yet."
+    },
+    "advanced": {
+      "title": "Advanced targeting (plans / channels / exclusions)",
+      "includes": "Include",
+      "includesHint": "Pick a whole plan, a whole channel, or one channel inside a plan.",
+      "needInclude": "Add at least one plan, channel or plan channel, or nothing will be handled.",
+      "excludes": "Exclude",
+      "excludesHint": "Any exclusion hit is skipped, global mode included.",
+      "comboTitle": "Channel in plan",
+      "pickPlan": "Pick a plan",
+      "searchPlan": "Search plan name or id…",
+      "noPlan": "No matching plan",
+      "pickPlanFirst": "Pick a plan first",
+      "pickChannelInPlan": "Pick a channel (plan members first)",
+      "pickChannel": "Pick a channel",
+      "pickChannels": "Pick channels to handle",
+      "searchChannel": "Search channels",
+      "noChannel": "No channels",
+      "empty": "Nothing selected yet",
+      "remove": "Remove {name}",
+      "excludeTag": "excluded",
+      "disabledSuffix": " (disabled)",
+      "orphans": "{n} stale targets",
+      "orphansClear": "Clear"
+    }
+  },
+  "redteamPolicy": {
+    "planLabel": "Simulated plan",
+    "planNone": "None · channel only",
+    "channelOnly": "Channel only",
+    "previewLine": "{plan} × {channel}: {prompts} · {redact} · {audit}",
+    "hitNone": "No prompts matched",
+    "hitSome": "{count, plural, one {# prompt matched} other {# prompts matched}}",
+    "sourcesTail": " ({sources})",
+    "redactOn": "Redaction on",
+    "redactSkipped": "Redaction skipped",
+    "redactGlobalOff": "Redaction off globally",
+    "auditOn": "Audit on",
+    "auditSkipped": "Audit skipped",
+    "previewLoading": "Checking prompts and switches…",
+    "previewError": "Policy preview failed"
   }
 }
