@@ -69,7 +69,7 @@ export function ChannelForm({
     const cloakBlock = useIdentitySection(context);
     const testing = useChannelTest(context, models);
     const headersBlock = useHeadersSection(context);
-    const { nameField, typeField, priorityField, keyStrategyField, baseUrlsBlock, enabledRow } = renderBasicSections(context, testing.channelTest.isPending);
+    const { nameField, typeField, keyStrategyField, baseUrlsBlock, enabledRow } = renderBasicSections(context, testing.channelTest.isPending);
     const { modelsCore, testResultBlock } = renderModelsSection(context, models, testing, { EnabledModelsToolbar, EnabledModelsWithAudit });
     const { capabilitiesBlock, hasCapabilityItems } = renderCapabilitiesSection(context);
     const { breakerBlock, probeBlock } = renderReliabilitySections(context);
@@ -118,7 +118,6 @@ export function ChannelForm({
                     {nameField}
                     {typeField}
                     <div className="space-y-4">
-                        {priorityField}
                         {keyStrategyField}
                         {raceField}
                         {accessPlansField}
@@ -161,9 +160,8 @@ export function ChannelForm({
                 {testResultBlock}
             </div>
             {enabledRow}
-            <MobileSection title={t('mobileSection.scheduling')} summary={`${t('priority')} ${formData.priority ?? 0} · ${strategyLabel}`}>
+            <MobileSection title={t('mobileSection.scheduling')} summary={strategyLabel}>
                 <div className="grid grid-cols-1 gap-4">
-                    {priorityField}
                     {gateCard}
                     {raceField}
                     {keyStrategyField}

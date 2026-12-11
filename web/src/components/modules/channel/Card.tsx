@@ -119,10 +119,9 @@ export function Card({ channel, stats, layout = 'list', currentRpm = 0, accessPl
                             </div>
                             <div className="mt-1 flex min-w-0 flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
                                 <span>#{channel.id}</span>
-                                <span>P{channel.priority ?? 0}</span>
                                 <span>{family.shortLabel}</span>
                                 {primaryModel && <span className={cn('truncate', isGridLayout ? 'max-w-full' : 'max-w-[12rem]')}>{primaryModel}</span>}
-                                {/* 网格档：方案徽章排在 #id / 优先级 / 协议 / 主模型之后，窄屏自动换行。 */}
+                                {/* 网格档：方案徽章排在 #id / 协议 / 主模型之后，窄屏自动换行。 */}
                                 {isGridLayout && <ChannelPlanBadges plans={boundPlans} plansLoaded={plansLoaded} />}
                                 {/* 近 60 秒实时 RPM：滚动 60 秒窗口，统计所有发往上游的尝试（含失败、重试、探测），
                                     被限流拦下、未发出的请求不计；由外层每 5 秒轮一次，有上限时直接给「n/上限」便于对账。 */}

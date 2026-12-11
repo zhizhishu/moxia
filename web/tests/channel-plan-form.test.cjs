@@ -8,7 +8,7 @@
 //   2 清单里没出现的已绑定 ID 不许被静默清掉（方案被隐藏 / 清单还在路上）
 //   3 新建载荷：空就一个键都不发（存量逐键断言不变），有就发排序去重的 access_plan_ids
 //   4 草稿导入（粘贴导入）永远不绑方案；草稿合并保留已选方案
-//   5 Form.tsx 摆放：桌面「优先级 + 绑定方案」成组贴着限流卡，手机端独立可见
+//   5 Form.tsx 摆放：桌面「限流策略 + 绑定方案」成组贴着限流卡，手机端独立可见
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -214,11 +214,11 @@ test('源码结构：桌面父栅格给「分组」与「限流卡」同宽（�
     assert.ok(!/\[&>\*\]:(?:[a-z0-9-]+:)*col-span-(?:8|12)/.test(gridOpen),
         '子项不许再被授予 8 / 12 轨（会把限流卡拉成整行、分组只剩半行）');
 
-    const priorityAt = form.indexOf('{priorityField}');
-    const desktopBadgeAt = form.indexOf('{accessPlansField}', priorityAt);
-    assert.ok(priorityAt > gridAt && desktopBadgeAt > priorityAt, '桌面档两个字段相邻');
-    assert.ok(!form.slice(priorityAt, desktopBadgeAt).includes('</div>'), '优先级与绑定方案在同一个分组容器里');
-    const groupOpenAt = form.lastIndexOf('<div className="space-y-4">', priorityAt);
+    const groupFieldAt = form.indexOf('{keyStrategyField}');
+    const desktopBadgeAt = form.indexOf('{accessPlansField}', groupFieldAt);
+    assert.ok(groupFieldAt > gridAt && desktopBadgeAt > groupFieldAt, '桌面档分组字段相邻');
+    assert.ok(!form.slice(groupFieldAt, desktopBadgeAt).includes('</div>'), '策略与绑定方案在同一个分组容器里');
+    const groupOpenAt = form.lastIndexOf('<div className="space-y-4">', groupFieldAt);
     assert.ok(groupOpenAt > gridAt, '分组容器本身就是父栅格的直接子项');
     assert.ok(!form.slice(gridAt, groupOpenAt).includes('{gateCard}'), '限流卡不许排在分组前面');
     // 分组必须先闭合，限流卡才是它的平级兄弟（中间只允许空白 + 一个 </div>）

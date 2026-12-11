@@ -47,6 +47,12 @@ export type RedTeamV2Run = {
     channel_id: number;
     channel_name: string;
     request_model: string;
+    /** 模拟方案：0 或缺失 = 仅测渠道（不叠加任何方案提示词）。 */
+    plan_id?: number;
+    /** 运行当时的方案展示名快照；仅测渠道时后端可以不给。 */
+    plan_name?: string;
+    /** 本次实际命中的提示词来源（方案层 + 渠道层）；空数组 = 一条都没命中。 */
+    applied_prompt_sources?: string[];
     status: 'queued' | 'running' | 'completed' | 'cancelled' | 'timeout' | 'transport_error' | 'uncertain' | 'budget_exhausted';
     verdict: 'matched' | 'not_matched' | 'unscored';
     cancel_requested: boolean;
@@ -165,6 +171,8 @@ export type RedTeamV2StartRequest = {
     model: string;
     confirm_cost: boolean;
     idempotency_key: string;
+    /** 模拟方案：0/缺省 = 仅测渠道。 */
+    plan_id?: number;
 };
 export function useStartRedTeamV2Run() {
     const cache = useQueryClient();
