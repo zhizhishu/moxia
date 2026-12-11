@@ -27,6 +27,7 @@ export const SettingKey = {
     SyncLLMInterval: 'sync_llm_interval',
     RelayLogKeepEnabled: 'relay_log_keep_enabled',
     RelayLogKeepPeriod: 'relay_log_keep_period',
+    StatsKeepPeriod: 'stats_keep_period',
     RelayLogMaxStorageGB: 'relay_log_max_storage_gb',
     RelayLogReclaimEnabled: 'relay_log_reclaim_enabled',
     // 用户页 IP / 客户端异常提示的风控等级（off/loose/standard/strict/custom）；后五个只在 custom 时生效。

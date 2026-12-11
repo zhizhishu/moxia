@@ -41,6 +41,7 @@ const (
 	// 自动更新时, 涨跌超过一半的改动先不写, 页面上提醒管理员确认。
 	SettingKeyPriceSyncHoldBigChange    SettingKey = "price_sync_hold_big_change"
 	SettingKeyRelayLogKeepPeriod        SettingKey = "relay_log_keep_period"        // 日志保存时间范围(天)
+	SettingKeyStatsKeepPeriod           SettingKey = "stats_keep_period"            // 用量与总览统计(stats_usage_rollups)保留天数; 0=永久, 与请求日志清理互不影响
 	SettingKeyRelayLogKeepEnabled       SettingKey = "relay_log_keep_enabled"       // 是否保留历史日志
 	SettingKeyRelayLogMaxStorageGB      SettingKey = "relay_log_max_storage_gb"     // 日志最大保存容量(GB), 0 表示不限制
 	SettingKeyAnthropicAutoCacheControl SettingKey = "anthropic_auto_cache_control" // Anthropic 出站自动为稳定长前缀注入 cache_control
@@ -617,6 +618,7 @@ func DefaultSettings() []Setting {
 		{Key: SettingKeyPriceAutoSyncEnabled, Value: "true"},      // 默认开: 跟随价库的行按时跟上游价走(手动改过的不动)
 		{Key: SettingKeyPriceSyncHoldBigChange, Value: "true"},    // 默认开: 涨跌超过一半的先不自动改
 		{Key: SettingKeyRelayLogKeepPeriod, Value: "30"},          // 默认日志保存30天(与日志页“1个月”快捷范围对齐；旧版7天会让“1个月”只查到7天)
+		{Key: SettingKeyStatsKeepPeriod, Value: "0"},              // 默认永久保留折叠用量；日志照常按自己的天数/容量清理，统计不跟着丢
 		{Key: SettingKeyRelayLogKeepEnabled, Value: "true"},       // 默认保留历史日志
 		{Key: SettingKeyRelayLogMaxStorageGB, Value: "0"},         // 默认不按容量裁剪，避免升级后意外删除日志
 		{Key: SettingKeyRelayLogReclaimEnabled, Value: "true"},    // 默认开：删日志只标空闲不还文件，一直不回收会让库无限膨胀；用户可随时关
@@ -1105,6 +1107,12 @@ func (s *Setting) Validate() error {
 		value, err := strconv.ParseFloat(s.Value, 64)
 		if err != nil || value < 0 || math.IsNaN(value) || math.IsInf(value, 0) {
 			return fmt.Errorf("relay log max storage must be a non-negative number")
+		}
+		return nil
+	case SettingKeyStatsKeepPeriod:
+		value, err := strconv.Atoi(s.Value)
+		if err != nil || value < 0 || value > StatsKeepPeriodMaxDays {
+			return fmt.Errorf("%s must be an integer between 0 and %d", s.Key, StatsKeepPeriodMaxDays)
 		}
 		return nil
 	case SettingKeyPromptOverrideMode:

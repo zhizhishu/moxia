@@ -40,10 +40,11 @@ test('nav label is 仪表盘 and dashboard strings exist in every locale', () =>
     assert.ok(keys.length > 50);
     assert.deepEqual(flatKeys(en.dashboard).sort(), keys);
     assert.deepEqual(flatKeys(hant.dashboard).sort(), keys);
-    // 日志清理的提示必须写明「算不进来」。
-    assert.match(zh.dashboard.cleaned, /算不进来/);
-    assert.match(zh.dashboard.share.tip, /日志被清理的日子算不进来/);
-    assert.match(zh.dashboard.card.activeTip, /日志被清理的日子算不进来/);
+    // 日志/统计清理的提示必须说明是超出「用量与总览数据保留期」，不是日志被清。
+    assert.match(zh.dashboard.cleaned, /用量与总览数据保留期/);
+    assert.match(zh.dashboard.cleaned, /\{date\}/);
+    assert.match(zh.dashboard.share.tip, /用量与总览数据保留期/);
+    assert.match(zh.dashboard.card.activeTip, /用量与总览数据保留期/);
 });
 
 test('every dashboard key used in the page exists in zh_hans', () => {

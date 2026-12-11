@@ -27,6 +27,23 @@ import (
 	"gorm.io/gorm"
 )
 
+// relayLogDeleteBatchTx 在 tx 里删一批日志：投影 → 图片引用 → 折叠用量（stats_usage_rollups）→ 主表。
+// 投影删不掉整批回滚，绝不先删主表；折叠在第一条写之后，SQLite 上不会撞“先读后写”的快照冲突。
+func relayLogDeleteBatchTx(tx *gorm.DB, ids []int64) error {
+	if err := relayLogSearchIndexDeleteByIDs(tx, ids); err != nil {
+		return err
+	}
+	if relayLogImageTableReady(tx) {
+		if err := tx.Where("log_id IN ?", ids).Delete(&model.RelayLogImage{}).Error; err != nil {
+			return err
+		}
+	}
+	if err := statsRollupFoldLogs(tx, ids); err != nil {
+		return err
+	}
+	return tx.Where("id IN ?", ids).Delete(&model.RelayLog{}).Error
+}
+
 // relayLogDeleteExpiredBefore 删除 time < cutoff 的日志，分批进行。
 //
 // 为什么不直接 `Where("time < ?", cutoff).Delete(...)` 一把梭：
@@ -64,17 +81,17 @@ func relayLogDeleteExpiredBefore(ctx context.Context, cutoff int64) error {
 			return nil
 		}
 
-		// 投影删不掉就整批跳过，绝不先删主表。
+		// 投影删不掉就整批回滚，绝不先删主表（同一事务，失败即原子回滚）。
 		//
 		// 主表一删，这条投影行就再没有 time 可比、没有 id 可查，变成永久孤儿：
 		// 保留期从主表取 id、容量只看主表字节，两条判据都够不着它。
 		// 宁可这一轮少删一批（下一轮 10 分钟后重试），也不要留下清不掉的垃圾。
-		if err := relayLogSearchIndexDeleteByIDs(db.GetDB().WithContext(ctx), ids); err != nil {
-			log.Warnf("relay log cleanup skipped a batch of %d: search index delete failed: %v", len(ids), err)
-			return err
-		}
-		relayLogImageRefsDeleteByLogIDs(db.GetDB().WithContext(ctx), ids)
-		if err := db.GetDB().WithContext(ctx).Where("id IN ?", ids).Delete(&model.RelayLog{}).Error; err != nil {
+		if err := statsRollupWrite(func() error {
+			return db.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+				return relayLogDeleteBatchTx(tx, ids)
+			})
+		}); err != nil {
+			log.Warnf("relay log cleanup skipped a batch of %d: %v", len(ids), err)
 			return err
 		}
 
@@ -134,54 +151,48 @@ func relayLogCleanupStorageMeasured(ctx context.Context) (int64, error) {
 		relayLogStorageCache.Unlock()
 		var removed int64
 		var ids []int64
-		err = db.GetDB().WithContext(pageCtx).Transaction(func(tx *gorm.DB) error {
-			hasIndex, err := relayLogStorageHasIndex(pageCtx, tx)
-			if err != nil {
-				return err
-			}
-			var candidates []struct{ ID, Bytes int64 }
-			limit := relayLogStoragePageSize
-			if available := measured.Rows - deleted - 1; available < int64(limit) {
-				limit = int(available)
-			}
-			if err := tx.Model(&model.RelayLog{}).Where("id <= ?", measured.Upper).Order("id ASC").Limit(limit).
-				Select("id, " + mainSQL + "+256 AS bytes").Scan(&candidates).Error; err != nil {
-				return err
-			}
-			indexBytesByID := make(map[int64]int64, len(candidates))
-			if hasIndex && len(candidates) > 0 {
-				candidateIDs := make([]int64, len(candidates))
-				for i, candidate := range candidates {
-					candidateIDs[i] = candidate.ID
-				}
-				var projection []struct{ ID, Bytes int64 }
-				if err := tx.Table(relayLogSearchIndexTable).Where("id IN ?", candidateIDs).Select("id, " + indexSQL + " AS bytes").Scan(&projection).Error; err != nil {
+		err = statsRollupWrite(func() error {
+			return db.GetDB().WithContext(pageCtx).Transaction(func(tx *gorm.DB) error {
+				hasIndex, err := relayLogStorageHasIndex(pageCtx, tx)
+				if err != nil {
 					return err
 				}
-				for _, row := range projection {
-					indexBytesByID[row.ID] = row.Bytes
+				var candidates []struct{ ID, Bytes int64 }
+				limit := relayLogStoragePageSize
+				if available := measured.Rows - deleted - 1; available < int64(limit) {
+					limit = int(available)
 				}
-			}
-			for _, candidate := range candidates {
-				bytes := candidate.Bytes + indexBytesByID[candidate.ID]
-				ids = append(ids, candidate.ID)
-				removed += bytes
-				if remaining-removed <= maxBytes {
-					break
-				}
-			}
-			if len(ids) == 0 {
-				return nil
-			}
-			if err := relayLogSearchIndexDeleteByIDs(tx, ids); err != nil {
-				return err
-			}
-			if relayLogImageTableReady(tx) {
-				if err := tx.Where("log_id IN ?", ids).Delete(&model.RelayLogImage{}).Error; err != nil {
+				if err := tx.Model(&model.RelayLog{}).Where("id <= ?", measured.Upper).Order("id ASC").Limit(limit).
+					Select("id, " + mainSQL + "+256 AS bytes").Scan(&candidates).Error; err != nil {
 					return err
 				}
-			}
-			return tx.Where("id IN ?", ids).Delete(&model.RelayLog{}).Error
+				indexBytesByID := make(map[int64]int64, len(candidates))
+				if hasIndex && len(candidates) > 0 {
+					candidateIDs := make([]int64, len(candidates))
+					for i, candidate := range candidates {
+						candidateIDs[i] = candidate.ID
+					}
+					var projection []struct{ ID, Bytes int64 }
+					if err := tx.Table(relayLogSearchIndexTable).Where("id IN ?", candidateIDs).Select("id, " + indexSQL + " AS bytes").Scan(&projection).Error; err != nil {
+						return err
+					}
+					for _, row := range projection {
+						indexBytesByID[row.ID] = row.Bytes
+					}
+				}
+				for _, candidate := range candidates {
+					bytes := candidate.Bytes + indexBytesByID[candidate.ID]
+					ids = append(ids, candidate.ID)
+					removed += bytes
+					if remaining-removed <= maxBytes {
+						break
+					}
+				}
+				if len(ids) == 0 {
+					return nil
+				}
+				return relayLogDeleteBatchTx(tx, ids)
+			})
 		})
 		relayLogStorageCache.Lock()
 		relayLogStorageCache.activeMutations--

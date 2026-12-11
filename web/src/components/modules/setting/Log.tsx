@@ -92,7 +92,10 @@ export function SettingLog({ section }: { section?: SettingLogSection } = {}) {
             <div className="flex items-center justify-between gap-4">
                 <div className="flex items-center gap-3">
                     <Calendar className="h-5 w-5 text-muted-foreground" />
-                    <span className="text-sm font-medium">{t('log.keepPeriod.label')}</span>
+                    <div className="flex flex-col">
+                        <span className="text-sm font-medium">{t('log.keepPeriod.label')}</span>
+                        <span className="text-xs text-muted-foreground">{t('log.keepPeriod.hint')}</span>
+                    </div>
                 </div>
                 <Input
                     type="number"
@@ -251,7 +254,7 @@ export function SettingLog({ section }: { section?: SettingLogSection } = {}) {
                 <LifeBuoy className="h-5 w-5" />
                 {t('log.rescue.title')}
             </h2>
-            <div className="space-y-4 rounded-2xl bg-background p-4">
+            <div className="space-y-4 rounded-2xl bg-surface-region p-4" data-slot="region">
                 <div className="flex items-center justify-between gap-4">
                     <div className="flex flex-col gap-1">
                         <span className="text-sm font-medium" title={t('log.intervention.description')}>{t('log.intervention.label')}</span>

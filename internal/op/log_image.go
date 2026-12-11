@@ -65,17 +65,6 @@ func relayLogImageRefsInsert(tx *gorm.DB, batch []model.RelayLog) {
 	}
 }
 
-// relayLogImageRefsDeleteByLogIDs 删掉这批日志的图片引用。失败不拦主表删除：
-// 清扫开头会把指向已不存在日志的引用行一并清掉，不会留下永久孤儿。
-func relayLogImageRefsDeleteByLogIDs(tx *gorm.DB, ids []int64) {
-	if len(ids) == 0 || !relayLogImageTableReady(tx) {
-		return
-	}
-	if err := tx.Where("log_id IN ?", ids).Delete(&model.RelayLogImage{}).Error; err != nil {
-		log.Warnf("relay log image refs delete failed (%d logs): %v", len(ids), err)
-	}
-}
-
 // RelayLogImageSweep 清扫图片目录：删无引用且超过 minAge 的文件，再按总容量上限收缩。
 // 返回删掉的文件数。
 func RelayLogImageSweep(ctx context.Context, minAge time.Duration) (int, error) {

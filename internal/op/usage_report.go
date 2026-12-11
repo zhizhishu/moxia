@@ -40,7 +40,7 @@ func ParseUsageReportRange(preset, start, end string) (StatsRange, error) {
 	return parseStatsRangeAt(now.AddDate(0, 0, 1-days).Format("2006-01-02"), now.Format("2006-01-02"), now)
 }
 
-// UsageReportGet reads only persisted relay logs; cost is the recorded charge, including zero.
+// UsageReportGet 读已落库日志 + 日志被删前折叠的 stats_usage_rollups；cost 是记录的收费（含 0）。
 func UsageReportGet(ctx context.Context, actor model.User, rng StatsRange, f UsageReportFilter) (model.UsageReport, error) {
 	out := model.UsageReport{Start: rng.FromDate, End: rng.ToDate, Group: f.Group, Rows: []model.UsageReportRow{}, Daily: []model.UsageReportDay{}}
 	base := db.GetDB()
@@ -62,8 +62,10 @@ func UsageReportGet(ctx context.Context, actor model.User, rng StatsRange, f Usa
 	var spec statsAggSpec
 	var err error
 	if f.Group == "day" {
-		expr, args := statsBucketSQL(rng.dayBounds())
-		spec = statsAggSpec{k1: expr, k1Args: args, name: "''", owner: "0"}
+		bounds := rng.dayBounds()
+		expr, args := statsBucketSQL(bounds)
+		rexpr, _ := statsBucketSQLOn("bucket_hour", bounds)
+		spec = statsAggSpec{k1: expr, k1Args: args, name: "''", owner: "0", rk1: rexpr}
 	} else if f.Group == StatsByUser || f.Group == StatsByAPIKey || f.Group == StatsByModel {
 		spec, err = statsAggSpecFor(f.Group, rng)
 		if err != nil {
@@ -72,18 +74,21 @@ func UsageReportGet(ctx context.Context, actor model.User, rng StatsRange, f Usa
 	} else {
 		return out, statsRangeErr("group must be user / apikey / model / day")
 	}
-	spec.k2 = statsModelKeySQL
+	spec.k2, spec.rk2 = statsModelKeySQL, "model_name"
+	// 过滤条件成对追加：relay_logs 与 stats_usage_rollups 的列名不同，但参数同一份。
+	filter := func(where, rollupWhere string, arg any) {
+		spec.extraWhere += where
+		spec.rExtraWhere += rollupWhere
+		spec.extraArgs = append(spec.extraArgs, arg)
+	}
 	if f.UserID > 0 {
-		spec.extraWhere += " AND user_id = ?"
-		spec.extraArgs = append(spec.extraArgs, f.UserID)
+		filter(" AND user_id = ?", " AND user_id = ?", f.UserID)
 	}
 	if f.APIKeyID > 0 {
-		spec.extraWhere += " AND api_key_id = ?"
-		spec.extraArgs = append(spec.extraArgs, f.APIKeyID)
+		filter(" AND api_key_id = ?", " AND api_key_id = ?", f.APIKeyID)
 	}
 	if f.Model != "" {
-		spec.extraWhere += " AND " + statsModelKeySQL + " = ?"
-		spec.extraArgs = append(spec.extraArgs, f.Model)
+		filter(" AND "+statsModelKeySQL+" = ?", " AND model_name = ?", f.Model)
 	}
 	scope := statsScope{kind: "usage", actor: actor.ID, role: actor.Role, filter: f}
 	stored, _, err := statsReadSnapshot(ctx, base, scope, spec, rng)

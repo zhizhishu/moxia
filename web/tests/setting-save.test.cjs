@@ -671,6 +671,7 @@ test('U12: seeded sentinel values load on every System string key on first rende
         ['email_smtp_password', 'secret-sentinel', null],
         ['email_smtp_from', 'from-sentinel', null],
         ['email_smtp_from_name', 'FromName-sentinel', null],
+        ['stats_keep_period', '222', 'statsKeepPeriod.placeholder'],
     ];
     const selectSeeds = [
         ['claude_cli_reasoning_effort', 'high', 'claudeCLIReasoningEffort.label'],
@@ -721,11 +722,13 @@ test('U12: every System string key keeps its failed draft against a same-value p
         ['email_smtp_password', 'secret-sentinel', null],
         ['email_smtp_from', 'from-sentinel', null],
         ['email_smtp_from_name', 'FromName-sentinel', null],
+        ['stats_keep_period', '222', 'statsKeepPeriod.placeholder'],
     ];
     const numericValidated = new Set([
         'relay_stream_keepalive_interval_seconds', 'relay_stream_data_interval_timeout_seconds',
         'upstream_header_timeout_seconds', 'first_byte_keepalive_delay_seconds',
         'responses_session_ttl_seconds',
+        'stats_keep_period',
     ]);
     const selectSeeds = [
         ['claude_cli_reasoning_effort', 'high', 'claudeCLIReasoningEffort.label', 'medium'],

@@ -32,6 +32,8 @@ type statsCacheKey struct {
 	zone       string
 	maxID      int64
 	epoch      uint64
+	// rollupSeq 是读快照时的折叠序号：汇总表一变键就变，等同于刷新 epoch。
+	rollupSeq uint64
 }
 
 type statsSnapshot struct {

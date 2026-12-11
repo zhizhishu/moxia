@@ -23,19 +23,30 @@ import (
 //     去扫全表（生产库 18GB）；
 //   - 聚合在 SQL 里做（GROUP BY），每个分组只回一行，内存占用与日志条数无关。
 //
-// 日志被清理（保留天数 / 容量上限）过的日子没有原料，算不出来；返回里带 oldest_log_time，
-// 页面据此提示。被标成 stats_counted=false 的行（模型测试、本地校验拦下的空请求）
-// 不计入，和主页的全站统计一致。
+// 日志被删除（保留天数 / 容量上限 / 手动清空）之前，用量已经折叠进 stats_usage_rollups，
+// 两边合起来算；返回里带 oldest_log_time，页面据此提示。只有超出统计保留期
+// （stats_keep_period）的日子才真的缺数据。被标成 stats_counted=false 的行（模型测试、
+// 本地校验拦下的空请求）不计入，和主页的全站统计一致。
 
-// statsOldestLogTime 是库里 + 内存队列里最早一条日志的时间；MIN(time) 由时间索引直接给出。
+// statsOldestLogTime 是库里日志、折叠用量与内存队列里最早的时间；MIN(time) 由时间索引直接给出。
 func statsOldestLogTime(ctx context.Context) (int64, error) {
+	conn := db.GetDB().WithContext(ctx)
 	var oldest sql.NullInt64
-	if err := db.GetDB().WithContext(ctx).Raw("SELECT MIN(time) FROM relay_logs").Scan(&oldest).Error; err != nil {
+	if err := conn.Raw("SELECT MIN(time) FROM relay_logs").Scan(&oldest).Error; err != nil {
 		return 0, err
 	}
 	result := int64(0)
 	if oldest.Valid {
 		result = oldest.Int64
+	}
+	if statsRollupReady(conn) {
+		var rolled sql.NullInt64
+		if err := conn.Raw("SELECT MIN(bucket_hour) FROM stats_usage_rollups").Scan(&rolled).Error; err != nil {
+			return 0, err
+		}
+		if rolled.Valid {
+			result = statsEarliest(result, rolled.Int64)
+		}
 	}
 	relayLogCacheLock.Lock()
 	for _, l := range relayLogCache {

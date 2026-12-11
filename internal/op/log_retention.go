@@ -31,7 +31,9 @@ func RelayLogSaveDBTask(ctx context.Context) error {
 		cleanupErr := relayLogCleanup(ctx)
 		// 日志删完再清扫图片：刚失去最后一条引用的文件这一轮就能看到。
 		relayLogImageSweepLogged(ctx, RelayLogImageOrphanGrace)
-		return errors.Join(flushErr, cleanupErr)
+		// 用量汇总按自己的保留天数（stats_keep_period）清理，与日志清理互不影响。
+		rollupErr := StatsUsageRollupCleanup(ctx)
+		return errors.Join(flushErr, cleanupErr, rollupErr)
 	}
 	// 不落库时不会再存新图，但以前存的照样要过期、照样受容量上限约束。
 	relayLogImageSweepLogged(ctx, RelayLogImageOrphanGrace)
@@ -43,7 +45,7 @@ func RelayLogSaveDBTask(ctx context.Context) error {
 	}
 	relayLogCacheLock.Unlock()
 
-	return nil
+	return StatsUsageRollupCleanup(ctx)
 }
 
 func relayLogCleanup(ctx context.Context) error {

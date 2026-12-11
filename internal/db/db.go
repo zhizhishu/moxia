@@ -104,6 +104,9 @@ func InitDB(dbType, dsn string, debug bool) error {
 		&model.StatsModel{},
 		&model.StatsChannel{},
 		&model.StatsAPIKey{},
+		// 日志删除前折叠的轻量用量（stats_usage_rollups）：独立保留期 stats_keep_period，
+		// 同样只走这份名单，每次启动对齐结构（migrate/038 只兜底跑了一半的库）。
+		&model.StatsUsageRollup{},
 		&model.RelayLog{},
 		&model.RelayLogImage{},
 		// 🔴 日志搜索投影表与它的回填标记同样必须在这份名单里，理由与下面的检测表相同：
