@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/animate-ui/components/animate/tooltip';
 import { useDBCompactInfo, useDBCompactNow } from '@/api/endpoints/setting';
 import { toast } from '@/components/common/Toast';
+import { DBCompactConfirm } from './DBCompactConfirm';
 
 export function formatCompactBytes(bytes: number): string {
     if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
@@ -45,13 +46,13 @@ export function DBCompactRow() {
 
     const busy = compactNow.isPending || info.running;
     const statsValid = info.stats_valid === true && !info.error_code;
+    // 确认文案在渲染期算好（旧版是点击时现算）：弹窗要先把话说完再让人右滑。
+    const confirmMessage = info.needs_full
+        ? `${t('log.compact.confirm')}\n\n${t('log.compact.fullWarning')}`
+        : t('log.compact.confirm');
 
     const handleCompact = () => {
         if (busy) return;
-        const message = info.needs_full
-            ? `${t('log.compact.confirm')}\n\n${t('log.compact.fullWarning')}`
-            : t('log.compact.confirm');
-        if (typeof window !== 'undefined' && !window.confirm(message)) return;
         compactNow.mutate(undefined, {
             onSuccess: (r) => {
                 if (r.stats_valid === false || r.error_code ||
@@ -109,15 +110,21 @@ export function DBCompactRow() {
             </div>
             <div className="flex flex-col gap-2">
             {refresh}
-            <Button
-                variant="outline"
-                size="sm"
-                onClick={handleCompact}
-                disabled={busy}
-                className="shrink-0 rounded-xl"
+            <DBCompactConfirm
+                title={t('log.compact.button')}
+                message={confirmMessage}
+                confirmLabel={t('log.compact.button')}
+                onConfirm={handleCompact}
             >
-                {busy ? t('log.compact.running') : t('log.compact.button')}
-            </Button>
+                <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={busy}
+                    className="shrink-0 rounded-xl"
+                >
+                    {busy ? t('log.compact.running') : t('log.compact.button')}
+                </Button>
+            </DBCompactConfirm>
             </div>
         </div>
     );

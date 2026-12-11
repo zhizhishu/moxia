@@ -191,6 +191,7 @@ export function GuestKeys() {
                 description={t('revoke.desc')}
                 confirmLabel={t('revoke.confirm')}
                 danger
+                slide
                 pending={revoke.isPending}
                 onConfirm={() => revokeTarget && revoke.mutate(revokeTarget.id, {
                     onSuccess: () => { toast.success(t('toast.revoked', { name: revokeTarget.name })); setRevokeTarget(null); },
@@ -204,6 +205,7 @@ export function GuestKeys() {
                 description={t('delete.desc')}
                 confirmLabel={t('delete.confirm')}
                 danger
+                slide
                 pending={del.isPending}
                 onConfirm={() => deleteTarget && del.mutate(deleteTarget.id, {
                     onSuccess: () => { toast.success(t('toast.deleted', { name: deleteTarget.name })); setDeleteTarget(null); },

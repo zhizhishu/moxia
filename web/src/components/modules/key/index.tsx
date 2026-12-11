@@ -234,6 +234,7 @@ export function Key() {
                 description={t('delete.desc')}
                 confirmLabel={t('delete.confirm')}
                 danger
+                slide
                 pending={deleteKey.isPending}
                 onConfirm={() => deleteTarget && deleteKey.mutate(deleteTarget.id, {
                     onSuccess: () => {

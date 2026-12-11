@@ -13,6 +13,7 @@ import { channelCapabilitiesUpdate } from '@/lib/channel-capabilities';
 import { useTranslations } from 'next-intl';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { Button } from '@/components/ui/button';
+import { SlideConfirm } from '../../ui/slide-confirm';
 import { ChannelForm, normalizeBaseUrlForChannelType, type ChannelFormData } from './Form';
 import { cn, formatMoney } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
@@ -583,19 +584,19 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
                                 >
                                     {isConfirmingDelete ? t('actions.cancel') : t('actions.edit')}
                                 </Button>
-                                <Button
-                                    onClick={handleDeleteClick}
-                                    disabled={deleteChannel.isPending}
-                                    variant="destructive"
-                                    className="w-full rounded-2xl h-12"
-                                >
-                                    <Trash2 className={`size-4 transition-transform ${isConfirmingDelete ? 'scale-110' : ''}`} />
-                                    {deleteChannel.isPending
-                                        ? t('actions.deleting')
-                                        : isConfirmingDelete
-                                            ? t('actions.confirmDelete')
-                                            : t('actions.delete')}
-                                </Button>
+                                {isConfirmingDelete ? (
+                                    <SlideConfirm
+                                        label={deleteChannel.isPending ? t('actions.deleting') : t('actions.confirmDelete')}
+                                        onConfirm={handleDeleteClick}
+                                        disabled={deleteChannel.isPending} key={deleteChannel.isPending ? 'pending' : 'idle'}
+                                        className="w-full"
+                                    />
+                                ) : (
+                                    <Button onClick={handleDeleteClick} disabled={deleteChannel.isPending} variant="destructive" className="w-full rounded-2xl h-12">
+                                        <Trash2 className="size-4" />
+                                        {t('actions.delete')}
+                                    </Button>
+                                )}
                             </div>
                         </TabsContent>
 

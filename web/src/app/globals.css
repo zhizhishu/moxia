@@ -70,6 +70,19 @@
   --motion-enter-ease: cubic-bezier(0.32, 0.72, 0, 1);
   --motion-exit-ease: cubic-bezier(0.4, 0, 1, 1);
   --motion-soft-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --motion-enter-dur: 220ms;
+  --motion-exit-dur: 150ms;
+  --motion-press-dur: 80ms;
+  --motion-morph-dur: 360ms;
+  --motion-pop-ease: cubic-bezier(0.34, 1.45, 0.64, 1);
+  --surface-region: oklch(0.9813 0.0026 344.25);
+  --surface-code: oklch(0.9757 0.0032 357.58);
+  --hairline: oklch(0.8795 0.0142 88.6926 / 0.48);
+  --hairline-code: oklch(0.8795 0.0142 88.6926 / 0.42);
+  --raised: oklch(1 0 0);
+  --raised-border: oklch(0.8795 0.0142 88.6926 / 0.85);
+  --raised-shadow: 0 1px 2px 0 oklch(0.3514 0.0250 84.4589 / 0.06);
+  --card-lift: 0 1px 2px 0 oklch(0.3514 0.0250 84.4589 / 0.04);
 }
 
 html.dark,
@@ -124,6 +137,14 @@ html.dark,
   --elevation-lg: 0 1px 3px 0px hsl(0 0% 0% / 0.10), 0 4px 6px -1px hsl(0 0% 0% / 0.10);
   --elevation-xl: 0 1px 3px 0px hsl(0 0% 0% / 0.10), 0 8px 10px -1px hsl(0 0% 0% / 0.10);
   --elevation-2xl: 0 1px 3px 0px hsl(0 0% 0% / 0.25);
+  --surface-region: oklch(0.3142 0.0224 150.77);
+  --surface-code: oklch(0.3103 0.0228 151.07);
+  --hairline: oklch(0.4006 0.0210 145.1704 / 0.48);
+  --hairline-code: oklch(0.4006 0.0210 145.1704 / 0.42);
+  --raised: oklch(0.3548 0.0207 148.93);
+  --raised-border: oklch(0.4006 0.0210 145.1704 / 0.85);
+  --raised-shadow: inset 0 1px 0 0 oklch(1 0 0 / 0.04), 0 1px 2px 0 oklch(0 0 0 / 0.20);
+  --card-lift: 0 0 0 0 transparent;
 }
 
 @theme inline {
@@ -179,6 +200,14 @@ html.dark,
   --ease-enter: var(--motion-enter-ease);
   --ease-exit: var(--motion-exit-ease);
   --ease-soft: var(--motion-soft-ease);
+  --ease-pop: var(--motion-pop-ease);
+  --color-surface-region: var(--surface-region);
+  --color-surface-code: var(--surface-code);
+  --color-raised: var(--raised);
+  --color-raised-border: var(--raised-border);
+  --color-hairline: var(--hairline);
+  --shadow-raised: var(--raised-shadow);
+  --shadow-lift: var(--card-lift);
 }
 
 @layer base {
@@ -303,4 +332,90 @@ html.dark,
     animation: none;
     box-shadow: inset 0 0 0 2px var(--log-fresh-ring);
   }
+}
+
+/* =====================================================================
+   D3 层次感 + 动效（不分层 / unlayered）
+   铁律：这里禁 color-mix(var())（构建会把整帧样式丢掉），一律用预计算的静态
+   oklch() 令牌；发丝、浮起阴影也只能读 --hairline* / --raised-*。
+   放在 @layer 之外是因为这些是 data-slot 语义规则，必须压过调用方的工具类。
+   ===================================================================== */
+
+/* 1. D3 数据槽：区块发丝、代码区、大卡接触影、KPI 格间内缩发丝 */
+[data-slot="region"] { box-shadow: inset 0 0 0 1px var(--hairline); }
+[data-slot="code-region"] { background-color: var(--surface-code); box-shadow: inset 0 0 0 1px var(--hairline-code); }
+:is([data-slot="surface"], section.rounded-3xl.bg-card) { box-shadow: var(--card-lift); }
+[data-slot="kpi-cell"] + [data-slot="kpi-cell"]::before { content: ""; position: absolute; left: 0; top: 0.75rem; bottom: 0.75rem; width: 1px; background: var(--hairline); }
+
+/* 2. D3 遗留桥（Phase A）：把白卡 / 弹层里 59 处行内 rounded-(xl|2xl) bg-background
+   一次性对齐 D3 预览；Phase B 用显式 bg-surface-region / data-slot 替完后删除本段。
+   按钮那条必须带 :not(:hover)，否则不分层规则会吃掉 hover:bg-muted。 */
+:is(.bg-card, [data-slot="dialog-content"]) :is(.rounded-xl, .rounded-2xl):is(.bg-background, [class~="bg-background/50"], [class~="bg-background/60"], [class~="bg-muted/20"], [class~="bg-muted/30"], [class~="bg-muted/40"]):not(.border):not(button):not(input):not(textarea):not([role="tab"]) {
+  background-color: var(--surface-region);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+}
+.bg-card :is(pre, .font-mono):is(.rounded-xl, .rounded-2xl).bg-background:not(.border) {
+  background-color: var(--surface-code);
+  box-shadow: inset 0 0 0 1px var(--hairline-code);
+}
+[data-slot="dialog-content"] .rounded-2xl.bg-background :is(span, div, button).rounded-full {
+  background-color: var(--raised);
+  box-shadow: var(--raised-shadow), inset 0 0 0 1px var(--hairline);
+}
+:is(.bg-card, [data-slot="dialog-content"]) button.bg-background.border:not(:hover) {
+  background-color: var(--raised);
+  border-color: var(--raised-border);
+  color: var(--foreground);
+  box-shadow: var(--raised-shadow);
+}
+
+/* 3. M4 活体状态点：只有 ok 会呼吸（6px 点，ring scale 1→2.8、opacity .55→0） */
+[data-live-dot] { position: relative; display: inline-block; flex: none; width: 6px; height: 6px; border-radius: 9999px; background: currentColor; }
+[data-live-dot="ok"]::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: currentColor; animation: live-breathe 2.4s cubic-bezier(0,0,0.2,1) infinite; }
+[data-live-dot="off"] { background: transparent; box-shadow: inset 0 0 0 1.5px currentColor; }
+@keyframes live-breathe { 0% { transform: scale(1); opacity: .55 } 70%, 100% { transform: scale(2.8); opacity: 0 } }
+
+/* 4. M2 连续高度：Radix 折叠项 0fr→1fr，开 280ms / 收 180ms，内层位移 + 模糊淡入 */
+@keyframes reveal-rows { from { grid-template-rows: 0fr; } }
+@keyframes reveal-in { from { opacity: 0; transform: translateY(-6px); filter: blur(3px); } }
+[data-slot="accordion-content"][data-state="open"] { animation-duration: 280ms; animation-timing-function: var(--motion-enter-ease); }
+[data-slot="accordion-content"][data-state="closed"] { animation-duration: 180ms; animation-timing-function: var(--motion-exit-ease); }
+[data-slot="accordion-content"][data-state="open"] > div { animation: reveal-in 240ms var(--motion-enter-ease) 40ms backwards; }
+
+/* 5. M3 防跳宽状态栈：inline-grid 叠放 + data-ghost 伪元素锁宽（零子文本） */
+[data-slot="state-stack"] { display: inline-grid; }
+[data-slot="state-stack"] > * { grid-area: 1 / 1; white-space: nowrap; }
+[data-ghost] { visibility: hidden; pointer-events: none; }
+[data-ghost]::before { content: attr(data-ghost); }
+[data-state-label] { animation: state-label-in 220ms var(--motion-enter-ease) both; }
+@keyframes state-label-in { from { opacity: 0; transform: translateY(4px); filter: blur(2px); } }
+
+/* 6. M5 数字按位滚动 + KPI 微柱：数字与柱子都由伪元素绘制，视觉层零文本节点 */
+[data-slot="number-ticker"] [data-ticker-mask] { -webkit-mask-image: linear-gradient(to bottom, transparent, #000 12%, #000 88%, transparent); mask-image: linear-gradient(to bottom, transparent, #000 12%, #000 88%, transparent); }
+[data-ticker-digit] { position: relative; display: inline-block; overflow: hidden; }
+[data-ticker-digit]::before { content: attr(data-ticker-digit); visibility: hidden; }
+[data-ticker-strip] { position: absolute; left: 0; right: 0; top: 0; text-align: center; transition: transform 400ms var(--motion-soft-ease); animation: ticker-roll 640ms var(--motion-soft-ease) backwards; animation-delay: calc(var(--k, 0) * 40ms + 80ms); }
+[data-ticker-strip]::before { content: "0\A 1\A 2\A 3\A 4\A 5\A 6\A 7\A 8\A 9"; display: block; white-space: pre; }
+[data-ticker-char]::before { content: attr(data-ticker-char); white-space: pre; }
+@keyframes ticker-roll { from { transform: translateY(0); } }
+[data-slot="micro-bars"] > i { transform-origin: 50% 100%; animation: bar-grow 520ms var(--motion-enter-ease) backwards; animation-delay: calc(var(--i, 0) * 30ms + 120ms); }
+@keyframes bar-grow { from { transform: scaleY(0); } }
+
+/* 7. M6 共享滑块分段：单一 pill 纯 CSS 变量 translateX（不量 DOM、不用 hook） */
+[data-slot="seg-glide"] { position: relative; }
+[data-slot="seg-glide"] > [data-seg-pill] { position: absolute; top: var(--seg-pad, 4px); bottom: var(--seg-pad, 4px); left: var(--seg-pad, 4px); width: calc((100% - 2 * var(--seg-pad, 4px)) / var(--seg-n, 2)); border-radius: var(--seg-radius, calc(var(--radius) - 2px)); background: var(--raised); box-shadow: var(--raised-shadow); transform: translateX(calc(100% * var(--seg-i, 0))); transition: transform var(--motion-morph-dur) var(--motion-enter-ease); pointer-events: none; }
+[data-slot="seg-glide"] > [role="tab"] { position: relative; z-index: 1; }
+
+/* 8. 完整减弱动态：上面的不分层规则会压过 Tailwind 的 motion-reduce: 工具类，
+   所以位移 / 缩放 / 呼吸必须在这里显式关掉，只留短促淡入。 */
+@media (prefers-reduced-motion: reduce) {
+  [data-live-dot="ok"]::after { animation: none; opacity: 0; }
+  [data-slot="accordion-content"],
+  [data-slot="accordion-content"] > div { animation: none; }
+  [data-ticker-strip],
+  [data-slot="micro-bars"] > i { animation: none; transition: none; }
+  [data-seg-pill] { transition: none; }
+  [data-state-label] { animation: none; }
+  [data-slot="popover-content"],
+  [data-slot="select-content"] { --tw-enter-scale: 1; --tw-exit-scale: 1; --tw-enter-translate-x: 0; --tw-enter-translate-y: 0; --tw-exit-translate-x: 0; --tw-exit-translate-y: 0; }
 }

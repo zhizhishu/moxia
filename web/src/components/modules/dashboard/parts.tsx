@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { CircleHelp } from 'lucide-react';
 import { Area, AreaChart, ResponsiveContainer, YAxis } from 'recharts';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -74,16 +74,31 @@ export interface SegmentOption<T extends string> {
 }
 
 /** 一排药丸按钮（今天/昨天/7 天…、模型/渠道/方案…）。 */
-export function Segmented<T extends string>({ value, options, onChange, className, size = 'md', ariaLabel }: {
+export function Segmented<T extends string>({ value, options, onChange, className, size = 'md', ariaLabel, glide = false }: {
     value: T | null;
     options: SegmentOption<T>[];
     onChange: (value: T) => void;
     className?: string;
     size?: 'sm' | 'md';
     ariaLabel?: string;
+    glide?: boolean;
 }) {
+    // glide：等宽分段 + 单一 pill 纯 CSS 变量滑动（--seg-n / --seg-i），零 DOM 测量、零 hook。
+    const idx = options.findIndex((option) => option.value === value);
     return (
-        <div role="tablist" aria-label={ariaLabel} className={cn('inline-flex max-w-full min-w-0 flex-nowrap items-center gap-0.5 rounded-xl bg-muted p-0.5', className)}>
+        <div
+            role="tablist"
+            aria-label={ariaLabel}
+            data-slot={glide ? 'seg-glide' : undefined}
+            style={glide ? ({ '--seg-n': options.length, '--seg-i': idx, '--seg-pad': '2px', '--seg-radius': '10px' } as CSSProperties) : undefined}
+            className={cn(
+                glide
+                    ? 'inline-grid max-w-full min-w-0 grid-flow-col auto-cols-fr items-center rounded-xl bg-muted p-0.5'
+                    : 'inline-flex max-w-full min-w-0 flex-nowrap items-center gap-0.5 rounded-xl bg-muted p-0.5',
+                className,
+            )}
+        >
+            {glide && idx >= 0 ? <span aria-hidden="true" data-seg-pill="" /> : null}
             {options.map((option) => {
                 const active = option.value === value;
                 return (
@@ -99,7 +114,7 @@ export function Segmented<T extends string>({ value, options, onChange, classNam
                             // 手机：真实 44px 触控热区（不再把主筛选压成 28/32px）；
                             // 桌面保留原紧凑尺寸；whitespace-nowrap 保证不折行。
                             size === 'sm' ? 'px-2 py-1 text-xs max-md:min-h-11 max-md:min-w-11 max-md:px-3' : 'px-3 py-1.5 text-sm max-md:min-h-11 max-md:min-w-11',
-                            active ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground',
+                            active ? (glide ? 'text-foreground' : 'bg-raised text-foreground shadow-raised') : 'text-muted-foreground hover:text-foreground',
                             option.className,
                         )}
                     >

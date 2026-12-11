@@ -18,3 +18,8 @@ function getSnapshot() {
 export function useIsMobile(): boolean {
     return useSyncExternalStore(subscribe, getSnapshot, () => false);
 }
+
+/** 同一断点的非 hook 版本：只在客户端事件/挂载路径里判断，不能进服务端渲染分支。 */
+export function isMobileViewport(): boolean {
+    return getSnapshot();
+}

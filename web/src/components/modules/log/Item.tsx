@@ -17,6 +17,8 @@ import {
 import { isCircuitProbeLog } from './humanize';
 import { logOutputIncomplete } from './output-incomplete';
 import { passiveVerdict } from '../../../lib/passive-verdict';
+import { isMobileViewport } from '../../../hooks/useIsMobile';
+import { BottomSheet } from '../../ui/bottom-sheet';
 import { AuditReportPanel } from './AuditReportPanel';
 import { DebugInfoPanel } from './DebugInfoPanel';
 import { ProbeEvidenceList } from './ProbeEvidenceList';
@@ -246,9 +248,66 @@ export const LogCard = React.memo(function LogCard({
             </div>
         </MorphingDialogTrigger>
     );
+
     if (!detailOnly) {
         // Rows only report open intent; the page owns the single snapshot dialog.
         return <MorphingDialog open={false} onOpenChange={handleDetailOpenChange}>{cardTrigger}</MorphingDialog>;
+    }
+
+    // 详情主体与页脚：桌面是 morphing 弹窗里的两块，手机是抽屉里的同两块（结构与类名一字未改）。
+    const detailBody = (
+        <div className="flex flex-col gap-4 md:min-h-full">
+            <div className={cn(
+                "shrink-0 rounded-xl border px-4 py-3 text-sm font-medium",
+                p.verdict.kind === 'success' ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                    : p.verdict.kind === 'warn' ? "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300" : "border-destructive/30 bg-destructive/10 text-destructive",
+            )}>
+                <SafeText mode="wrap" value={p.verdict.text} className="block" />
+                {p.outputIncomplete && <p data-output-incomplete-explain className="mt-1 text-xs font-normal leading-5 text-muted-foreground">{t('outputIncompleteExplain')}</p>}
+            </div>
+            <ProbeEvidenceList probes={log.passive_probes ?? []} />
+            {log.model_audit_verdict ? <DetailAuditReport /> : null}
+            <DetailTiles log={log} p={p} sensitiveVisible={sensitiveVisible} t={t} />
+            <Diagnostics log={log} p={p} t={t} isDiagnosticExpanded={isDiagnosticExpanded} setIsDiagnosticExpanded={setIsDiagnosticExpanded} />
+            <TechnicalDetails items={p.techMeta} isTechExpanded={isTechExpanded} setIsTechExpanded={setIsTechExpanded} />
+            <DetailDebugInfo />
+            <div className="overflow-hidden md:flex-[1_1_55dvh] md:min-h-[20rem]">
+                <LazyLogBodies fallbackRequest={log.request_content} fallbackResponse={log.response_content}
+                    fallbackUpstreamRequest={log.upstream_request_body} requestLabel={t('requestContent')} responseLabel={t('responseContent')}
+                    upstreamRequestLabel={t('upstreamRequestBody')} upstreamRequestHint={t('upstreamRequestBodyHint')}
+                    tokensLabel={t('tokens')} cacheHitLabel={t('cacheHit')} noRequestText={t('noRequestContent')} noResponseText={t('noResponseContent')}
+                    inputTokens={log.input_tokens} outputTokens={log.output_tokens} cacheHitTokens={log.cache_hit_tokens ?? 0} isModelTest={p.isModelTest} />
+            </div>
+        </div>
+    );
+    const detailFooter = (
+        <div data-log-id={log.id} className="mt-auto flex min-w-0 shrink-0 flex-wrap items-center gap-x-3 gap-y-2 pt-4 pb-[env(safe-area-inset-bottom,0px)] text-xs text-muted-foreground md:gap-4 md:pb-0">
+            {renderDetailFooter(log, p, sensitiveVisible, t)}
+        </div>
+    );
+    // 手机：同一份详情改用底部抽屉（半屏/全展），桌面仍是 morphing 弹窗。
+    // isMobileViewport() 只在真实浏览器里读 matchMedia：node 测试无 window → 恒走桌面分支，树不变。
+    // 外层包 MorphingDialog 只为给 LazyLogBodies 里的 DeferredJsonContent 提供 isOpen 上下文（不渲染容器）。
+    if (isMobileViewport()) {
+        return (
+            <MorphingDialog open={Boolean(detailOpen)} onOpenChange={handleDetailOpenChange}>
+                <BottomSheet
+                    open={Boolean(detailOpen)}
+                    onOpenChange={handleDetailOpenChange}
+                    title={<span className="font-mono text-xs text-muted-foreground">#{log.id}</span>}
+                >
+                    <LogDetailQuery logId={log.id}>
+                        {onNavigate ? <DetailNavigation onNavigate={onNavigate} canNavigatePrev={canNavigatePrev} canNavigateNext={canNavigateNext} mobile /> : null}
+                        <div className="mb-3 flex min-w-0 flex-wrap items-center gap-2 text-sm">
+                            <ModelAvatar size={28} />
+                            <LogRouteHeader variant="detail" {...routeProps} passiveSlot={passiveSlot} />
+                        </div>
+                        {detailBody}
+                        {detailFooter}
+                    </LogDetailQuery>
+                </BottomSheet>
+            </MorphingDialog>
+        );
     }
     return (
         <MorphingDialog open={Boolean(detailOpen)} onOpenChange={handleDetailOpenChange}>
@@ -267,33 +326,9 @@ export const LogCard = React.memo(function LogCard({
                             {onNavigate ? <span className="ml-auto flex shrink-0 items-center gap-1 max-md:hidden"><DetailNavigation onNavigate={onNavigate} canNavigatePrev={canNavigatePrev} canNavigateNext={canNavigateNext} /></span> : null}
                         </MorphingDialogTitle>
                         <MorphingDialogDescription className="flex-1 min-h-0 overflow-y-auto max-md:flex-none max-md:overflow-visible">
-                            <div className="flex flex-col gap-4 md:min-h-full">
-                                <div className={cn(
-                                    "shrink-0 rounded-xl border px-4 py-3 text-sm font-medium",
-                                    p.verdict.kind === 'success' ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-                                        : p.verdict.kind === 'warn' ? "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300" : "border-destructive/30 bg-destructive/10 text-destructive",
-                                )}>
-                                    <SafeText mode="wrap" value={p.verdict.text} className="block" />
-                                    {p.outputIncomplete && <p data-output-incomplete-explain className="mt-1 text-xs font-normal leading-5 text-muted-foreground">{t('outputIncompleteExplain')}</p>}
-                                </div>
-                                <ProbeEvidenceList probes={log.passive_probes ?? []} />
-                                {log.model_audit_verdict ? <DetailAuditReport /> : null}
-                                <DetailTiles log={log} p={p} sensitiveVisible={sensitiveVisible} t={t} />
-                                <Diagnostics log={log} p={p} t={t} isDiagnosticExpanded={isDiagnosticExpanded} setIsDiagnosticExpanded={setIsDiagnosticExpanded} />
-                                <TechnicalDetails items={p.techMeta} isTechExpanded={isTechExpanded} setIsTechExpanded={setIsTechExpanded} />
-                                <DetailDebugInfo />
-                                <div className="overflow-hidden md:flex-[1_1_55dvh] md:min-h-[20rem]">
-                                    <LazyLogBodies fallbackRequest={log.request_content} fallbackResponse={log.response_content}
-                                        fallbackUpstreamRequest={log.upstream_request_body} requestLabel={t('requestContent')} responseLabel={t('responseContent')}
-                                        upstreamRequestLabel={t('upstreamRequestBody')} upstreamRequestHint={t('upstreamRequestBodyHint')}
-                                        tokensLabel={t('tokens')} cacheHitLabel={t('cacheHit')} noRequestText={t('noRequestContent')} noResponseText={t('noResponseContent')}
-                                        inputTokens={log.input_tokens} outputTokens={log.output_tokens} cacheHitTokens={log.cache_hit_tokens ?? 0} isModelTest={p.isModelTest} />
-                                </div>
-                            </div>
+                            {detailBody}
                         </MorphingDialogDescription>
-                        <div data-log-id={log.id} className="mt-auto flex min-w-0 shrink-0 flex-wrap items-center gap-x-3 gap-y-2 pt-4 pb-[env(safe-area-inset-bottom,0px)] text-xs text-muted-foreground md:gap-4 md:pb-0">
-                            {renderDetailFooter(log, p, sensitiveVisible, t)}
-                        </div>
+                        {detailFooter}
                     </MorphingDialogContent>
                 </LogDetailQuery>
             </MorphingDialogContainer>

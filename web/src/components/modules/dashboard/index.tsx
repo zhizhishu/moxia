@@ -13,6 +13,7 @@ import { useLogPresetStore } from '@/components/modules/log/log-preset';
 import { useUserPresetStore } from '@/components/modules/user/user-preset';
 import { cn } from '@/lib/utils';
 import { Delta, InfoTip, Sparkline } from './parts';
+import { NumberTicker } from '../../ui/number-ticker';
 import { RangeBar } from './range-bar';
 import { KeyRankPanel, MobileRankPanel, SharePanel, TrendPanel, UserRankPanel, UserTrendPanel, type ShareDimension } from './sections';
 import { formatCountText, formatDurationText, formatMoneyText, formatPercentText, shortDate } from './format';
@@ -65,7 +66,7 @@ function StatCard({ icon: Icon, title, tip, value, suffix, sub, spark, className
             </div>
             {/* KPI 金额/计数不做硬截断：大数字在窄卡片里按可用宽度换行，字号随断点收敛。 */}
             <div className="mt-1.5 flex min-w-0 flex-wrap items-baseline gap-x-1 text-lg font-semibold leading-tight tabular-nums sm:text-xl md:text-2xl">
-                <span className="min-w-0 [overflow-wrap:anywhere]">{value}</span>
+                <span className="min-w-0 [overflow-wrap:anywhere]">{typeof value === 'string' || typeof value === 'number' ? <NumberTicker value={value} /> : value}</span>
                 {suffix ? <span className="text-sm font-normal text-muted-foreground">{suffix}</span> : null}
             </div>
             {sub ? <div className="mt-0.5 truncate text-[11px] text-muted-foreground md:text-xs lg:text-[11px]">{sub}</div> : null}

@@ -357,7 +357,7 @@ export function MobileRankPanel({ users, keys, onUser, onUserLogs, onKeyLogs }: 
         <Panel
             title={t('users.title')}
             tip={tab === 'users' ? t('users.tip') : t('keys.tip')}
-            right={<Segmented size="sm" value={tab} onChange={setTab} options={[{ value: 'users', label: t('mobile.users') }, { value: 'keys', label: t('mobile.keys') }]} />}
+            right={<Segmented glide size="sm" value={tab} onChange={setTab} options={[{ value: 'users', label: t('mobile.users') }, { value: 'keys', label: t('mobile.keys') }]} />}
             className="md:hidden"
         >
             {items.length === 0 ? (
@@ -411,7 +411,7 @@ export function UserTrendPanel({ data }: { data: StatsUserTrend | undefined }) {
             title={t('title')}
             tip={t('tip')}
             className="hidden md:block"
-            right={<Segmented size="sm" value={metric} onChange={setMetric} options={[{ value: 'cost', label: t('cost') }, { value: 'tokens', label: t('tokens') }]} />}
+            right={<Segmented glide size="sm" value={metric} onChange={setMetric} options={[{ value: 'cost', label: t('cost') }, { value: 'tokens', label: t('tokens') }]} />}
         >
             {users.length === 0 ? (
                 <div className="flex h-40 items-center justify-center text-sm text-muted-foreground">{t('empty')}</div>

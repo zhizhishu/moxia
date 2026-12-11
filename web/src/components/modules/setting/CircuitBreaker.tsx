@@ -1,7 +1,7 @@
 'use client';
 
 import { useMemo } from 'react';
-import { Zap, Hash, Timer, TimerOff, HelpCircle, ListFilter, Radar, ChevronDown, ChevronUp } from 'lucide-react';
+import { Zap, Hash, Timer, TimerOff, HelpCircle, ListFilter, Radar, ChevronDown, ChevronUp, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
@@ -139,7 +139,8 @@ export function SettingCircuitBreaker() {
                         <span className="text-sm font-medium" title={t('circuitBreaker.rules.hint')}>{t('circuitBreaker.rules.label')}</span>
                     </div>
                     <Button size="sm" variant="outline" className="rounded-xl" onClick={handleSaveRules} disabled={setSetting.isPending}>
-                        {t('circuitBreaker.rules.save')}
+                        {setSetting.isPending && <Loader2 className="size-4 animate-spin motion-reduce:animate-none" />}
+                        <span data-slot="state-stack"><span data-state-label="">{t('circuitBreaker.rules.save')}</span></span>
                     </Button>
                 </div>
                 <ErrorRulesEditor value={rules} onChange={setRules} disabled={setSetting.isPending} />
@@ -149,11 +150,12 @@ export function SettingCircuitBreaker() {
                 </details>
 
                 {/* 风控追加词：内置词表之外的自定义补充，逗号分隔，存 relay_content_policy_keywords */}
-                <div className="space-y-2 rounded-2xl bg-background p-4">
+                <div className="space-y-2 rounded-2xl bg-surface-region p-4" data-slot="region">
                     <div className="flex items-center justify-between gap-4">
                         <span className="text-sm font-medium" title={t('circuitBreaker.rules.policyKeywordsHint')}>{t('circuitBreaker.rules.policyKeywordsLabel')}</span>
                         <Button size="sm" variant="outline" className="rounded-xl" onClick={handleSavePolicyKeywords} disabled={setSetting.isPending}>
-                            {t('circuitBreaker.rules.save')}
+                            {setSetting.isPending && <Loader2 className="size-4 animate-spin motion-reduce:animate-none" />}
+                            <span data-slot="state-stack"><span data-state-label="">{t('circuitBreaker.rules.save')}</span></span>
                         </Button>
                     </div>
                     <Input
@@ -203,7 +205,7 @@ export function SettingCircuitBreaker() {
             </div>
 
             {/* 主动探测（P3）：整块可折叠，标题行就是摘要（开关状态 + 今日已用/上限）。 */}
-            <div className="rounded-2xl bg-background">
+            <div className="rounded-2xl bg-surface-region" data-slot="region">
                 <button
                     type="button"
                     data-compact="true"
@@ -309,7 +311,7 @@ export function SettingCircuitBreaker() {
                             />
                         </div>
 
-                        <div className="space-y-1 rounded-xl bg-background/60 p-3 text-xs leading-6 text-muted-foreground">
+                        <div className="space-y-1 rounded-xl bg-surface-region p-3 text-xs leading-6 text-muted-foreground" data-slot="region">
                             <p><span className="font-medium text-card-foreground">{t('circuitBreaker.probe.note.whenTitle')}</span>{t('circuitBreaker.probe.note.when')}</p>
                             <p><span className="font-medium text-card-foreground">{t('circuitBreaker.probe.note.whatTitle')}</span>{t('circuitBreaker.probe.note.what')}</p>
                             <p><span className="font-medium text-card-foreground">{t('circuitBreaker.probe.note.skipTitle')}</span>{t('circuitBreaker.probe.note.skip')}</p>
