@@ -142,27 +142,27 @@ test('ordinary user card states admission semantics, the $10 -> $12 example and 
     const h = harness();
     const tree = h.card();
     const body = text(tree);
-    assert.match(body, /not a hard cap/i);
+    assert.match(body, /not charges for work in progress/i);
     assert.match(body, /limit of \$10/);
     assert.match(body, /\$12/);
     assert.match(body, /USD\(12\) \/ USD\(10\)/, 'settled 12 must render against limit 10, never clamped');
     assert.match(body, /1 of them failed or were cancelled/, 'accepted count includes later failures');
-    assert.match(body, /2 requests or batches are not settled yet/);
+    assert.match(body, /Unsettled requests or batches: 2/);
     assert.match(body, /not a sliding last-5-hours window/);
     assert.match(body, /Week starts Monday 00:00 and month starts on day 1, both in Asia\/Shanghai/);
-    assert.match(body, /Refunds and late settlements adjust the period/);
-    assert.match(body, /estimates, not a final bill/);
+    assert.match(body, /Refunds and late charges count toward the period/);
+    assert.match(body, /Reserved and pending amounts are estimates/);
     assert.match(body, /A limit of 0 means unlimited/);
     assert.match(body, /Applies to every model your API key allows/);
-    assert.match(body, /Realtime sessions are unavailable while this user policy is on/);
+    assert.match(body, /Real-time sessions are unavailable while these limits are on/);
     // One pending paragraph only: the count must not be explained twice.
-    assert.equal((body.match(/not settled yet/g) || []).length, 1);
+    assert.equal((body.match(/Unsettled requests or batches/g) || []).length, 1);
 });
 
 test('admin editor shows the same disclaimer plus the admission heading', () => {
     const h = harness({ user: { id: 1, role: 'admin' } });
     const body = text(h.admin());
-    assert.match(body, /A cost limit is an admission threshold, not a hard cap/);
+    assert.match(body, /A limit stops new requests, not charges for work in progress/);
     assert.match(body, /limit of \$10/);
     assert.match(body, /USD\(12\) \/ USD\(10\)/);
     assert.match(body, /Period limits are on/);
@@ -171,7 +171,7 @@ test('admin editor shows the same disclaimer plus the admission heading', () => 
 test('admin cost-limit heading appears exactly once and mobile targets are 44px', () => {
     const h = harness();
     const tree = h.admin();
-    const headings = find(tree, (n) => text(n) === 'A cost limit is an admission threshold, not a hard cap');
+    const headings = find(tree, (n) => text(n) === 'A limit stops new requests, not charges for work in progress');
     assert.equal(headings.length, 1, 'the disclaimer heading is not duplicated in the editor');
     const summary = find(tree, (n) => n.type === 'summary')[0];
     // 44px 移动端热区：断点从 max-sm 升到 max-md（<md 都算手机/竖屏平板），
@@ -196,14 +196,14 @@ test('disabled policy tells the truth: saved, not enforced, usage kept', () => {
     const h = harness({ data: status({ policy: { ...policy, enabled: false }, realtime_supported: true }) });
     const body = text(h.card());
     assert.match(body, /Period limits are off/);
-    assert.match(body, /saved but turned off/);
-    assert.match(body, /not checked against it and use the existing balance or daily card path/);
-    assert.doesNotMatch(body, /Realtime sessions are unavailable/, 'realtime is supported again once disabled');
+    assert.match(body, /Limits are off\. Existing usage is kept/);
+    assert.match(body, /New requests use balance or daily pass billing/);
+    assert.doesNotMatch(body, /Real-time sessions are unavailable/, 'realtime is supported again once disabled');
 });
 
 test('no policy path explains the legacy route and hides the user card', () => {
     const h = harness({ data: status({ policy: null, windows: [], pending_receipts: 0, realtime_supported: true }) });
-    assert.match(text(h.admin()), /No period limits are set for this user\. Requests are not checked against these limits and use the existing balance or daily card path\./);
+    assert.match(text(h.admin()), /No period limits set\. Balance or daily pass billing still applies\./);
     assert.equal(h.card(), null, 'ordinary user card is not shown without a policy');
 });
 
@@ -211,7 +211,7 @@ test('model scope intersects key permissions and wraps long identifiers', () => 
     const longList = 'anthropic/claude-sonnet-4-5-20250929-very-long-identifier,openai/gpt-5-mini-2025-08-07';
     const h = harness({ data: status({ policy: { ...policy, allowed_models: longList } }) });
     const tree = h.card();
-    assert.match(text(tree), /The policy list and your API key's allowed models both apply/);
+    assert.match(text(tree), /Your API key must also allow them/);
     const scopeItem = find(tree, (n) => n.type === 'li' && text(n).includes(longList))[0];
     assert.ok(scopeItem, 'long model list rendered');
     assert.match(scopeItem.props.className, /break-all/, 'long identifiers wrap instead of overflowing');
@@ -247,14 +247,14 @@ test('a failed save surfaces the server message and keeps the draft', async () =
 test('simplified Chinese renders the same admission semantics', () => {
     const h = harness({ tag: 'zh-Hans', data: status({ policy: { ...policy, allowed_models: 'model-a' } }) });
     const body = text(h.card());
-    assert.match(body, /金额上限是受理门槛，不是账单硬上限/);
+    assert.match(body, /达到上限后停接新请求，费用按实际用量结算/);
     assert.match(body, /上限 10 美元/);
     assert.match(body, /12 美元/);
     assert.match(body, /USD\(12\) \/ USD\(10\)/);
     assert.match(body, /不是滚动的“最近 5 小时”/);
     assert.match(body, /均按 Asia\/Shanghai 计算/);
     assert.match(body, /上限为 0 表示不限/);
-    assert.match(body, /策略列表与 API Key 允许的模型需同时满足/);
+    assert.match(body, /还要符合 API Key 的限制/);
     assert.doesNotMatch(body, /admissionNote|modelScopeAll|zeroMeansUnlimited/, 'no raw key leaked into the UI');
 });
 

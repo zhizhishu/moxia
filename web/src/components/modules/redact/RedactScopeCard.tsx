@@ -45,6 +45,7 @@ export function RedactScopeCard({ masterEnabled }: { masterEnabled: boolean }) {
     }
     const dirty = redactScopeKey(draft) !== savedKey;
     const saving = saveScope.isPending;
+    const saveLabel = saving ? t('toast.saving') : saveScope.isError ? t('toast.retrySave') : t('scopeCard.save');
     // 动作行只在范围真的读到、而且有理由保存时出现：草稿改过，或者旧版推导还没被钉成显式范围
     // （后者 pristine 也必须能存——否则后端永远拿旧渠道开关继续兜底）。
     const showActions = scopeLoaded && (dirty || Boolean(saved?.legacy_derived));
@@ -109,8 +110,13 @@ export function RedactScopeCard({ masterEnabled }: { masterEnabled: boolean }) {
 
             {showActions ? (
                 <div className="mt-4 flex min-w-0 flex-wrap items-center gap-2">
-                    <Button type="button" onClick={save} disabled={saving}>
-                        {t('scopeCard.save')}
+                    <Button type="button" onClick={save} disabled={saving} aria-busy={saving}>
+                        <span data-slot="state-stack">
+                            <span key={saveLabel} data-state-label="">{saveLabel}</span>
+                            <span aria-hidden="true" data-ghost={t('scopeCard.save')} />
+                            <span aria-hidden="true" data-ghost={t('toast.saving')} />
+                            <span aria-hidden="true" data-ghost={t('toast.retrySave')} />
+                        </span>
                     </Button>
                     {dirty ? (
                         <Button type="button" variant="outline" onClick={() => setDraft(savedScope)} disabled={saving}>

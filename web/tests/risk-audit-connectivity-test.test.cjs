@@ -8,10 +8,9 @@
 //      - riskAudit.connectivity 的九个叶子键三语齐全、值逐条锁定、占位符一致；
 //      - 全字典叶子键与占位符三语完全一致；文件卫生（无 BOM / LF / 单个结尾换行 /
 //        与 JSON.stringify(2 空格)+LF 逐字节一致）——手改词条最容易把格式弄跑；
-//      - decision.note / openai.desc / openai.footer 把两个方法的上游端点说清楚
-//        （决策 = /v1/decisions，OpenAI = /v1/moderations），且不互相串台；
-//      - 原有运维事实（采样 24 KB / 2 秒 / sha256 缓存 1 小时 / 失败放行 / 方法顺序 /
-//        费用精确为 0）一条不少；旧的示例按钮词条按历史键继续保留。
+//      - decision.note / openai.desc / openai.footer 只钉仍成立的界面事实：部分审查、
+//        2 秒、缓存 1 小时不存原文、出错记未审查、按类别打分、可测试连通、免费；
+//        旧的示例按钮词条按历史键继续保留。
 //
 //   B. 源码契约（读源码，不发请求）
 //      - 请求归 hook 发：risk-methods.tsx 不许自己 import useModelTest、也不许写死端点；
@@ -72,7 +71,6 @@ const CONNECTIVITY_KEYS = {
     actualPath: ['实际路径：{path}', '實際路徑：{path}', 'Actual path: {path}'],
     elapsed: ['{seconds} 秒', '{seconds} 秒', '{seconds}s'],
 };
-const BUTTON_WORD = { zh_hans: /测试连通/, zh_hant: /測試連通/, en: /Test connection/ };
 
 // ── A. 词条 ─────────────────────────────────────────────────────────────────
 
@@ -134,49 +132,35 @@ test('A: 文件卫生：UTF-8 无 BOM、LF、单个结尾换行、2 空格缩进
     }
 });
 
-test('A: 决策卡 note 说清 /v1/decisions + 本卡测试按钮，不说成审查端点', () => {
+test('A: 决策卡 note 只留仍成立的界面事实（部分审查 / 2 秒 / 缓存 1 小时不存原文 / 出错记未审查）', () => {
     for (const name of LOCALES) {
         const note = at(parsed[name], 'riskAudit.decision.note');
-        assert.match(note, /\/v1\/decisions/, `${name}: decision.note 要写决策方法走 /v1/decisions`);
-        assert.match(note, /gpt-6-luna/, `${name}: decision.note 要给一个决策模型例子`);
-        assert.match(note, BUTTON_WORD[name], `${name}: decision.note 要指到本卡的测试按钮`);
-        assert.doesNotMatch(note, /\/v1\/moderations/, `${name}: decision.note 不能把审查端点写成决策端点`);
+        assert.match(note, /部分|sample/i, `${name}: decision.note 要说明只审查部分内容`);
+        assert.match(note, /2 ?(秒|seconds)/, `${name}: decision.note 要写 2 秒内没结果就放行`);
+        assert.match(note, /1 ?(小时|小時|hour)/, `${name}: decision.note 要写结果缓存 1 小时`);
+        assert.match(note, /不存原文|only the result is cached/i, `${name}: decision.note 要写缓存不存原文`);
+        assert.match(note, /未审查|未審查|unaudited/, `${name}: decision.note 要写出错按未审查放行`);
     }
 });
 
-test('A: OpenAI 卡 desc/footer 说清 /v1/moderations，且明确不是 /v1/responses 或 chat', () => {
+test('A: OpenAI 卡 desc 只留按类别打分与选好渠道和模型后可测试连通', () => {
     for (const name of LOCALES) {
-        // 两段各管一事，不要求每句都重复同一组信息：
-        //   desc   = 端点 + 模型例子（omni-moderation-latest）+ 指到本卡按钮；
-        //   footer = 端点 + “不是 chat/responses” + 既有运维事实（顺序/429/费用 0，见下一个用例）。
-        // footer 里再要求模型例子只会把一句短文案撑成重复话。
-        for (const key of ['desc', 'footer']) {
-            const copy = at(parsed[name], `riskAudit.openai.${key}`);
-            assert.match(copy, /\/v1\/moderations/, `${name}: openai.${key} 要写 /v1/moderations`);
-            assert.match(copy, /\/v1\/responses/, `${name}: openai.${key} 要点名它不是 /v1/responses`);
-            assert.match(copy, /chat/i, `${name}: openai.${key} 要点名它不是 chat`);
-            assert.doesNotMatch(copy, /\/v1\/decisions/, `${name}: openai.${key} 不能把决策端点写成审查端点`);
-        }
         const desc = at(parsed[name], 'riskAudit.openai.desc');
-        assert.match(desc, /omni-moderation-latest/, `${name}: openai.desc 要给一个审查模型例子（footer 不必重复）`);
-        assert.match(desc, BUTTON_WORD[name], `${name}: openai.desc 要指到本卡的测试按钮`);
+        assert.match(desc, /类别|類別|category/i, `${name}: openai.desc 要写按类别打分`);
+        assert.match(desc, /打分|評分|scores/i, `${name}: openai.desc 要写打分`);
+        assert.match(desc, /渠道|channel/i, `${name}: openai.desc 要写选好渠道`);
+        assert.match(desc, /模型|model/i, `${name}: openai.desc 要写选好模型`);
+        assert.match(desc, /测试连通|測試連通|test the connection/i, `${name}: openai.desc 要写可测试连通`);
     }
 });
 
-test('A: 原有运维事实一条不少（24 KB / 2 秒 / sha256 缓存 1 小时 / 失败放行 / 顺序 / 费用 0 / 429）', () => {
+test('A: OpenAI 卡 footer 只留免费与超时或限流后继续审查', () => {
     for (const name of LOCALES) {
-        const note = at(parsed[name], 'riskAudit.decision.note');
-        assert.match(note, /24 ?KB/, `${name}: note 仍要写取样 24 KB`);
-        assert.match(note, /2 (秒|s\b)/, `${name}: note 仍要写 2 秒超时`);
-        assert.match(note, /sha256/, `${name}: note 仍要写 sha256 指纹缓存`);
-        assert.match(note, /1 (小时|小時|hour)/, `${name}: note 仍要写缓存 1 小时`);
-        assert.match(note, /未审查|未審查|unaudited/, `${name}: note 仍要写失败按未审查放行`);
-
         const footer = at(parsed[name], 'riskAudit.openai.footer');
-        assert.match(footer, /429/, `${name}: footer 仍要写超时/429 继续`);
-        assert.match(footer, /本地规则|本地規則|local rules/, `${name}: footer 仍要写方法顺序（本地规则）`);
-        assert.match(footer, /决策模型|決策模型|decision model/, `${name}: footer 仍要写方法顺序（决策模型）`);
-        assert.match(footer, /0/, `${name}: footer 仍要写费用精确为 0`);
+        assert.match(footer, /免费|免費|free/i, `${name}: openai.footer 要写 OpenAI 审查免费`);
+        assert.match(footer, /超时|逾時|times out/i, `${name}: openai.footer 要写超时`);
+        assert.match(footer, /限流|流量限制|rate limit/i, `${name}: openai.footer 要写被限流`);
+        assert.match(footer, /继续|繼續|still run/i, `${name}: openai.footer 要写跳过这一步后继续审查`);
     }
 });
 

@@ -18,7 +18,7 @@ import (
 // 题目顺序兜底（仅条数相等时）。全部 httptest 假上游，不打真上游。
 
 // decisionsRealFixture 是真实上游回包原文：答案只有 name（允许 null），没有 id；
-// usage 及其嵌套明细一律忽略。
+// usage 的缓存明细在 input_tokens_details 中。
 const decisionsRealFixture = `{"model":"gpt-6-luna","answers":[{"type":"predicate","name":"q1","probability":1.0}],"usage":{"input_tokens":155,"input_tokens_details":{"cached_tokens":0,"cache_write_tokens":0},"output_tokens":0,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":155}}`
 
 // decisionsStub 起一个假上游：把收到的原始请求体写进 sent，回固定报文。
@@ -294,6 +294,29 @@ func TestDecisionsHTTP200WithoutAnswersStaysUnauditedInAuditor(t *testing.T) {
 	}
 	if len(sent) == 0 {
 		t.Fatal("no outbound body captured")
+	}
+}
+
+func TestDecisionsUsageAndSampleFallback(t *testing.T) {
+	cfg := &Config{Enabled: true, Rules: []Rule{{ID: "q1", Enabled: true, Instructions: "Rate this.", Action: ActionBlock, Threshold: 0.8}}}
+	for _, tc := range []struct {
+		reply                string
+		in, out, read, write int64
+	}{
+		{`{"answers":[{"name":"q1"}],"usage":{"input_tokens":90,"output_tokens":6,"input_tokens_details":{"cached_tokens":30,"cache_write_tokens":5}}}`, 90, 6, 30, 5},
+		{`{"answers":[{"name":"q1"}]}`, 2, 0, 0, 0},
+	} {
+		var sent []byte
+		base := decisionsStub(t, tc.reply, &sent)
+		resolve := func(_ context.Context, _ int, _ int64, fn func(string, string, *http.Client, AdmitAuditCall) (int, error)) error {
+			_, err := fn(base, "fixture", nil, func(context.Context) (func(), error) { return func() {}, nil })
+			return err
+		}
+		a := NewAuditor(NewChannelDecisionsCaller(resolve), nil)
+		got := a.Audit(t.Context(), cfg, 68, "model", []byte("abcdefgh")).Methods[0]
+		if !got.Audited || got.InputTokens != tc.in || got.OutputTokens != tc.out || got.CacheReadTokens != tc.read || got.CacheWriteTokens != tc.write {
+			t.Fatalf("usage for %s: %+v", tc.reply, got)
+		}
 	}
 }
 

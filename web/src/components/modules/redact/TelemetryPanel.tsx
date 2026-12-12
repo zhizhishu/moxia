@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { MicroBars } from '@/components/ui/micro-bars';
 import { NumberTicker } from '@/components/ui/number-ticker';
-import { Region, Surface } from '@/components/ui/surface';
+import { Surface } from '@/components/ui/surface';
 import { cn } from '@/lib/utils';
 import type { RedactRange, RedactStats } from '@/api/endpoints/redact';
 import { DETECTORS } from './flags';
@@ -83,7 +83,7 @@ export function TelemetryPanel({
                 <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
                     <ShieldCheck className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
                     <h2 className="min-w-0 truncate text-sm font-semibold text-foreground">{t('audit.title')}</h2>
-                    <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+                    <span className="shrink-0 text-xs text-muted-foreground">
                         {t('audit.adminOnly')}
                     </span>
                 </div>
@@ -105,7 +105,7 @@ export function TelemetryPanel({
                 </Button>
             </div>
 
-            <Region className="mt-6 flex min-w-0 flex-wrap items-center gap-3 px-4! py-3!">
+            <div className="mt-6 flex min-w-0 flex-wrap items-center gap-4">
                 <p className="min-w-0 flex-1 truncate text-sm font-medium text-foreground" title={masterHint}>{t('global.master')}</p>
                 <Switch
                     checked={masterEnabled}
@@ -113,7 +113,7 @@ export function TelemetryPanel({
                     disabled={masterPending}
                     aria-label={t('global.master')}
                 />
-            </Region>
+            </div>
 
             <div className="mt-6 flex min-w-0 flex-wrap items-end gap-4">
                 <div className="min-w-0 flex-1 basis-56">
@@ -132,17 +132,17 @@ export function TelemetryPanel({
                 </div>
             </div>
 
-            <Region className="mt-6 grid min-w-0 grid-cols-2 p-0! sm:grid-cols-4">
+            <div className="mt-6 grid min-w-0 grid-cols-2 gap-y-4 sm:grid-cols-4">
                 <Kpi label={t('audit.scans')} value={stats ? String(stats.scans) : '—'} />
                 <Kpi label={t('audit.hits')} value={stats ? String(stats.hits) : '—'} tone="text-primary" />
                 <Kpi label={t('audit.restored')} value={stats ? String(stats.restored) : '—'} tone="text-primary" />
                 <Kpi label={t('audit.failed')} value={stats ? String(stats.failed) : '—'} tone={stats && stats.failed > 0 ? 'text-destructive' : undefined} />
-            </Region>
+            </div>
 
             <div className="mt-6 min-w-0">
                 <p className="text-xs font-medium text-muted-foreground">{t('audit.detectorTitle')}</p>
                 <MicroBars values={distribution.map((entry) => entry.hits)} label={t('audit.detectorTitle')} className="mt-2 h-6 w-full" />
-                <div className="mt-2 grid min-w-0 grid-cols-4 gap-2 sm:grid-cols-7">
+                <div className="mt-2 grid min-w-0 grid-cols-4 gap-2 sm:grid-cols-8">
                     {distribution.map(({ letter, hits, share }) => {
                         const detector = DETECTORS.find((entry) => entry.letter === letter);
                         const active = activeDetector === letter;
@@ -162,7 +162,7 @@ export function TelemetryPanel({
                                     <span className="text-sm font-semibold">{letter}</span>
                                     <span className="text-[10px] tabular-nums">{Math.round(share * 100)}%</span>
                                 </span>
-                                <span className="text-xs tabular-nums">{hits}</span>
+                                <span className="w-full truncate text-xs tabular-nums" title={String(hits)}>{hits}</span>
                             </button>
                         );
                     })}

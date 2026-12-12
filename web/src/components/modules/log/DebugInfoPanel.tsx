@@ -37,7 +37,7 @@ export function DebugInfoPanel({ info, defaultOpen = false }: { info?: RelayLogD
                 <Bug className="size-4 shrink-0 text-amber-600 dark:text-amber-400" />
                 <span className="text-sm font-medium text-foreground">调试详情</span>
                 <span className="min-w-0 truncate text-xs text-muted-foreground">
-                    {calls.length} 次上游请求 · 总耗时 {debugMs(info.timing?.total_ms)}
+                    {calls.length} 次转发 · 总耗时 {debugMs(info.timing?.total_ms)}
                 </span>
                 <span className="ml-auto shrink-0">
                     {open ? <ChevronUp className="size-4 text-muted-foreground" /> : <ChevronDown className="size-4 text-muted-foreground" />}
@@ -59,7 +59,7 @@ export function DebugInfoPanel({ info, defaultOpen = false }: { info?: RelayLogD
 
                     {(info.routes?.length ?? 0) > 0 && (
                         <section className="min-w-0">
-                            <SectionTitle>选路</SectionTitle>
+                            <SectionTitle>渠道选择</SectionTitle>
                             <div className="flex flex-col gap-2">
                                 {info.routes!.map((route, i) => (
                                     <RouteBlock key={`${route.stage}-${i}`} route={route} />
@@ -70,7 +70,7 @@ export function DebugInfoPanel({ info, defaultOpen = false }: { info?: RelayLogD
 
                     {calls.length > 0 && (
                         <section className="min-w-0">
-                            <SectionTitle>上游请求（按发出顺序）</SectionTitle>
+                            <SectionTitle>转发记录（按发送顺序）</SectionTitle>
                             <ol className="flex flex-col gap-2">
                                 {calls.map((call, i) => (
                                     <CallCard key={i} index={i} call={call} />
@@ -84,7 +84,7 @@ export function DebugInfoPanel({ info, defaultOpen = false }: { info?: RelayLogD
                     )}
 
                     <p className="text-[11px] leading-5 text-muted-foreground">
-                        密钥类请求头不保存，显示为「[已隐藏]」。请求头按名字排序，实际发送顺序不受影响。调试详情保留 3 天。
+                        密钥不保存。请求头按名称显示，调试详情保留 3 天。
                         {info.truncated ? ` 内容较多，已省略一部分${info.dropped_calls ? `（少记 ${info.dropped_calls} 次请求）` : ''}。` : ''}
                     </p>
                 </div>
@@ -107,7 +107,7 @@ function RouteBlock({ route }: { route: NonNullable<RelayLogDebugInfo['routes']>
                 {route.group_name && <span className="min-w-0 break-all text-muted-foreground">分组 {route.group_name}</span>}
                 <span className="rounded bg-primary/10 px-2 py-1 text-[11px] font-medium text-primary">{debugRouteModeLabel(route.mode)}</span>
                 <span className="text-muted-foreground">候选 {route.candidates} 个</span>
-                {route.sticky && <span className="text-muted-foreground">会话粘性</span>}
+                {route.sticky && <span className="text-muted-foreground">沿用上次渠道</span>}
             </div>
             {lines.length > 0 && (
                 <>
@@ -116,7 +116,7 @@ function RouteBlock({ route }: { route: NonNullable<RelayLogDebugInfo['routes']>
                         onClick={() => setShowTrace(!showTrace)}
                         className="mt-2 text-[11px] text-primary hover:underline max-md:-ml-1 max-md:inline-flex max-md:h-11 max-md:items-center max-md:px-1"
                     >
-                        {showTrace ? '收起排序原因' : '看排序原因'}
+                        {showTrace ? '收起排序原因' : '查看排序原因'}
                     </button>
                     {showTrace && (
                         <ul className="mt-1 space-y-1 font-mono text-[11px] leading-5 text-muted-foreground [overflow-wrap:anywhere]">
@@ -157,7 +157,7 @@ function CallCard({ call, index }: { call: RelayLogDebugCall; index: number }) {
                     {call.status ? call.status : '无响应'}
                 </span>
                 <span className="ml-auto shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
-                    +{debugMs(call.start_ms)} 发出 · 等头 {debugMs(call.header_ms)}
+                    +{debugMs(call.start_ms)} 发出 · 等待响应 {debugMs(call.header_ms)}
                 </span>
             </div>
             {call.url && (
@@ -170,7 +170,7 @@ function CallCard({ call, index }: { call: RelayLogDebugCall; index: number }) {
             )}
             {call.error_body && (
                 <div className="mt-2">
-                    <div className="text-[11px] text-muted-foreground">上游报错原文</div>
+                    <div className="text-[11px] text-muted-foreground">服务商返回的错误</div>
                     <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap rounded-lg p-2 font-mono text-[11px] leading-5 text-foreground/90 [overflow-wrap:anywhere]" data-slot="code-region">
                         {call.error_body}
                     </pre>

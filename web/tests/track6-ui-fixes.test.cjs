@@ -402,7 +402,7 @@ test('B (semantic): risk-cost failure shows retry instead of zeros and methods a
     assert.match(cost, /costQuery\.isError/);
     assert.match(cost, /role="alert"/);
     assert.match(cost, /costQuery\.refetch\(\)/);
-    assert.match(cost, /t\('cost\.unestimated'\)/);
+    assert.match(cost, /t\('cost\.unpriced'\)/); assert.match(cost, /formatAuditCost\(/);
     const methods = mod('risk-audit/risk-methods.tsx');
     assert.equal((methods.match(/t\('openai\.toggle'\)/g) || []).length, 1, '同一个开关不再重复写一遍标签');
     assert.match(methods, /break-words[^\n]*\{t\('openai\.desc'\)\}/);

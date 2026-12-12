@@ -89,7 +89,7 @@ function UserPromptView() {
                         </div>
                         <h2 className="text-2xl font-bold">提示词由管理员统一管理</h2>
                         <p className="mt-2 text-sm leading-6 text-muted-foreground">
-                            你的请求仍然可以自带 system / developer 提示词；管理员用规则决定哪些请求要在前面或后面加提示词，你自带的不会被删。为避免泄露管理策略，普通用户不展示完整覆盖内容。
+                            请求自带的提示词会保留。管理员可以在前后补充内容，完整规则仅管理员可见。
                         </p>
                     </div>
                     <Button type="button" className="rounded-xl" onClick={() => setActiveItem('key')}>
@@ -161,7 +161,7 @@ function AdminPromptWorkspace() {
             window.removeEventListener('beforeunload', warnBeforeUnload);
             // 切到别的页 / 退出登录会直接卸载本页，草稿没地方存：至少提醒一句。
             if (dirtyCountRef.current > 0) {
-                toast.warning(`有 ${dirtyCountRef.current} 条规则的改动没保存，已经随离开丢掉了`);
+                toast.warning(`有 ${dirtyCountRef.current} 条未保存的改动已丢弃`);
             }
         };
     }, []);
@@ -169,7 +169,7 @@ function AdminPromptWorkspace() {
     const switchTab = (next: WorkspaceTab) => {
         if (next === tab) return;
         if (tab === 'rules' && dirtyCount > 0) {
-            toast.warning(`规则页有 ${dirtyCount} 条没保存，改动留在草稿里，回「规则」页保存才生效。`);
+            toast.warning(`规则页有 ${dirtyCount} 条草稿，保存后生效。`);
         }
         // 切面板时先把编辑弹窗关掉：弹窗盖在面板上，留着会挡住要看的预览/实验。
         setSelectedKey(null);
@@ -179,7 +179,7 @@ function AdminPromptWorkspace() {
     const tabs: Array<{ value: WorkspaceTab; label: string }> = [
         { value: 'rules', label: '规则' },
         { value: 'preview', label: '合并预览' },
-        { value: 'redteam', label: '破甲实验' },
+        { value: 'redteam', label: '安全测试' },
     ];
     // 顶层页签与两个面板返回都共用这张表，不另写一份文案。
     const dataLoading = plansLoading || channelsLoading || rulesLoading;
@@ -269,7 +269,7 @@ function AdminRulesView({
         const previous = selectedKey ? drafts[selectedKey] : undefined;
         if (previous && !promptRuleValuesEqual(previous.value, previous.baseline)) {
             const name = savedRule?.name ?? '新建规则';
-            toast.warning(`「${name}」改了还没保存，改动留在草稿里`);
+            toast.warning(`「${name}」有未保存的草稿`);
         }
         setSelectedKey(key);
     };
@@ -407,14 +407,14 @@ function AdminRulesView({
             {/* ① 一句话：这一页在干什么 + 现在有多少条 */}
             <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
                 <p className="min-w-0 flex-1 px-1 text-sm text-muted-foreground">
-                    按方案、渠道、模型给请求加系统提示词。命中后按「放在前面 / 后面」拼进 system 消息，请求自带的提示词不会被删。点任意一行改这一条。
+                    按方案、渠道和模型添加提示词，保留请求原有内容。
                 </p>
                 <span className="shrink-0 text-xs text-muted-foreground">{rules.length} 条规则 · {enabledCount} 条启用</span>
             </div>
 
             {dirtyCount > 0 ? (
                 <p className="rounded-xl border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-sm">
-                    有 {dirtyCount} 条规则的改动还没保存；在页内切面板、换条不会丢，离开这个页面前记得先点「保存」。
+                    有 {dirtyCount} 条规则尚未保存。离开此页会丢失改动。
                 </p>
             ) : null}
 

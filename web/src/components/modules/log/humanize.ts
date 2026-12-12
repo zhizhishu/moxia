@@ -21,56 +21,56 @@ import type { RelayLog } from '@/api/endpoints/log';
 const ERROR_CODE_LABELS: Record<string, string> = {
     // ---- 上游（你接的那个渠道/供应商）相关 ----
     // 新码是 moxia_*；历史行里的 octopus_* 由 canonicalBrandedCode() 归到同一支，不重写历史。
-    moxia_upstream_unavailable: '上游服务不可用',
-    moxia_upstream_rate_limited: '上游限流（请求太频繁被挡）',
-    moxia_upstream_auth_failed: '上游拒绝认证（渠道密钥失效或没权限）',
-    moxia_upstream_bad_request: '上游说请求有问题',
-    moxia_upstream_non_2xx: '上游返回了异常状态',
-    moxia_upstream_stream_timeout: '上游响应中途卡住超时',
-    moxia_upstream_stream_error: '上游响应中途出错',
+    moxia_upstream_unavailable: '服务暂不可用',
+    moxia_upstream_rate_limited: '请求过于频繁，服务商已限流',
+    moxia_upstream_auth_failed: '服务商拒绝认证，请检查渠道密钥和权限',
+    moxia_upstream_bad_request: '服务商拒绝了这条请求',
+    moxia_upstream_non_2xx: '服务商返回异常状态',
+    moxia_upstream_stream_timeout: '回复中途超时',
+    moxia_upstream_stream_error: '回复中途出错',
     // public_code 默认值（对外脱敏后的码，仍属上游繁忙类）
-    service_busy: '服务繁忙（上游暂时没空）',
+    service_busy: '服务繁忙',
 
     // ---- 本网关侧（你的配置/调度）相关 ----
     moxia_no_available_channel: '没有可用渠道',
     moxia_route_unresolved: '没有可用渠道（请求没发出去）',
-    moxia_channel_circuit_open: '渠道被熔断（连续失败被暂时停用）',
+    moxia_channel_circuit_open: '渠道连续失败，已暂停使用',
     moxia_all_channels_failed: '所有渠道都失败了',
 
     // ---- 客户端（发请求那一方）相关 ----
-    moxia_client_timeout: '客户端等太久超时了',
-    moxia_client_canceled: '客户端自己取消了请求',
+    moxia_client_timeout: '客户端等待超时',
+    moxia_client_canceled: '客户端取消了请求',
 
     // ---- 本地预校验（请求还没真正发出去）----
     client_empty_request: '客户端发来了空请求',
-    cursor_empty_probe: 'Cursor 的空探测请求（正常现象）',
+    cursor_empty_probe: 'Cursor 空请求检查',
     // 路由前置拒绝（上游未被触达）：网关侧给出的两个新码
-    moxia_request_unparsable: '请求体读不出来（超体积上限或格式不对）',
+    moxia_request_unparsable: '请求过大或格式有误',
     moxia_model_not_supported: '模型不在该 API Key 的允许清单里',
     // 用户×方案请求次数限制（next-1129b）：本地拦下、上游一次没打。
     // 这条必须能认出来，否则下面的 status===429 会把自家限流说成「被上游限流」（报告 R24）。
-    request_limited: '触发用户请求次数限制（本地拦下，没打上游）',
+    request_limited: '请求次数已达上限，未转发',
 
     // ---- 上游供应商原样透出的码（上游 JSON 里的 code / type，开放集，只收高频）----
     // 后端 internal/relay/upstream_error.go 会把上游返回的 error.code/type 原样塞进 error_code，
     // 不在此表里的会走兜底美化，不再裸下划线糊脸。
     get_channel_failed: '上游无可用渠道',
     insufficient_quota: '上游额度不足',
-    rate_limit_exceeded: '上游限流（请求太频繁）',
-    invalid_request_error: '上游说请求格式有问题',
+    rate_limit_exceeded: '请求过于频繁',
+    invalid_request_error: '请求格式有误',
     invalid_api_key: '上游密钥无效',
     authentication_error: '上游认证失败',
     permission_error: '上游无此权限',
     model_not_found: '上游没有这个模型',
-    context_length_exceeded: '上下文太长超限',
+    context_length_exceeded: '上下文过长',
     overloaded_error: '上游过载',
     server_error: '上游服务器出错',
-    billing_hard_limit_reached: '上游账户欠费/达上限',
+    billing_hard_limit_reached: '服务商账户欠费或已达上限',
 };
 
 /** usage_source -> 人话（用量数据从哪来的） */
 const USAGE_SOURCE_LABELS: Record<string, string> = {
-    upstream_usage: '上游回报',
+    upstream_usage: '服务商提供',
     no_usage: '无用量',
     local_validation: '本地校验',
     local_estimate: '本地估算',
@@ -79,11 +79,11 @@ const USAGE_SOURCE_LABELS: Record<string, string> = {
 /** usage_missing_reason -> 人话（为什么没有用量数据） */
 const USAGE_REASON_LABELS: Record<string, string> = {
     client_aborted: '客户端中断',
-    no_internal_response: '上游没返回内容',
-    upstream_usage_missing: '上游未报用量',
+    no_internal_response: '未返回内容',
+    upstream_usage_missing: '未返回用量',
     zero_usage_reported: '用量为零',
-    local_validation: '本地校验（未真正请求上游）',
-    opaque_response: '响应无法解析用量',
+    local_validation: '本地检查，未转发',
+    opaque_response: '无法读取回复中的用量',
 };
 
 /** session_source -> 人话（会话粘连是怎么定的）；新旧来源都认，历史内容不重写。 */
@@ -360,7 +360,7 @@ export function getLogVerdict(
         }
         return {
             kind: 'warn',
-            text: '⚠️ 最终成功，但中间有渠道尝试失败过（已自动重试到可用渠道）',
+            text: '⚠️ 部分渠道失败，重试成功',
         };
     }
 
@@ -368,7 +368,7 @@ export function getLogVerdict(
     if (isModelTestEndpoint(log.request_endpoint) || isModelTestEndpoint(log.request_path)) {
         return {
             kind: 'config',
-            text: '❌ 连通性测试失败：这个渠道 + 模型当前打不通，检查渠道密钥、模型名或上游是否正常。',
+            text: '❌ 连接失败，请检查渠道密钥、模型名和服务状态。',
         };
     }
     const code = canonicalBrandedCode(log.error_code);
@@ -376,13 +376,13 @@ export function getLogVerdict(
 
     // 2. 客户端侧
     if (code === 'moxia_client_canceled') {
-        return { kind: 'client', text: '❌ 失败：请求方（客户端）自己取消了，不是网关或上游的问题。' };
+        return { kind: 'client', text: '❌ 客户端已取消请求。' };
     }
     if (code === 'moxia_client_timeout') {
-        return { kind: 'client', text: '❌ 失败：请求方（客户端）等待超时主动断开了。可能是上游太慢，也可能是客户端超时设得太短。' };
+        return { kind: 'client', text: '❌ 客户端等待超时，已断开连接。' };
     }
     if (code === 'client_empty_request') {
-        return { kind: 'client', text: '❌ 失败：客户端发来的是空请求，没有内容可处理。' };
+        return { kind: 'client', text: '❌ 客户端发送了空请求。' };
     }
 
     // 3. 本网关配置 / 调度侧
@@ -391,30 +391,30 @@ export function getLogVerdict(
         if (reason === 'no_candidates') {
             return {
                 kind: 'config',
-                text: '❌ 失败：这个模型的分组里一条可用渠道都没有，请求根本没发出去。这不是上游的问题，也不会自己好——去「渠道」把这个模型挂到已启用的渠道上。',
+                text: '❌ 此模型所在分组没有可用渠道。请在「渠道」中为它启用一个渠道。',
             };
         }
         if (reason === 'route_unconfigured') {
             return {
                 kind: 'config',
-                text: '❌ 失败：这个模型没能匹配到任何分组，请求根本没发出去。检查模型名是否写对，以及「方案」里的模型路由是否指向了目标渠道。',
+                text: '❌ 模型未匹配到分组，请检查模型名和方案中的渠道设置。',
             };
         }
         return {
             kind: 'config',
-            text: '❌ 失败：没有可用渠道，请求根本没发出去。这属于配置问题，等着不会自己好。',
+            text: '❌ 没有可用渠道，请求未发出。',
         };
     }
     if (code === 'moxia_model_not_supported') {
         return {
             kind: 'config',
-            text: '❌ 失败：这个模型不在当前 API Key 的允许清单里，请求根本没发出去。去「API Key」把模型加进 supported_models，或换个 key。',
+            text: '❌ 当前 API Key 不允许使用此模型。请修改允许的模型或更换 Key。',
         };
     }
     if (code === 'moxia_request_unparsable') {
         return {
             kind: 'client',
-            text: '❌ 失败：网关没能读出客户端请求体（超过体积上限或格式不对），请求根本没发出去。',
+            text: '❌ 请求过大或格式有误，未转发。',
         };
     }
     // 用户×方案请求次数限制（next-1129b）：也是「上游一次没打」的本地拒绝，
@@ -422,28 +422,28 @@ export function getLogVerdict(
     if (code === 'request_limited') {
         return {
             kind: 'config',
-            text: '❌ 失败：这个用户在「当前方案」的周期内请求次数到上限，网关本地直接回了 429 —— 上游一次都没打，也没消耗额度，不是渠道故障。等 Retry-After，或到「设置→转发与容错 / 方案 / 用户」把请求次数上限调高。',
+            text: '❌ 当前方案的请求次数已达上限（429）。本次未转发、不扣额度，请稍后重试。',
         };
     }
     if (code === 'moxia_no_available_channel') {
-        return { kind: 'config', text: '❌ 失败：没有可用渠道。请检查这个模型是否绑定了「已启用」的渠道。这通常是你的配置问题。' };
+        return { kind: 'config', text: '❌ 没有可用渠道，请检查此模型是否已绑定启用中的渠道。' };
     }
     if (code === 'moxia_channel_circuit_open') {
-        return { kind: 'config', text: '❌ 失败：渠道因连续出错被自动熔断（暂时停用）了。等它冷却恢复，或检查这个渠道的密钥/上游是否有问题。' };
+        return { kind: 'config', text: '❌ 渠道连续出错，已暂停使用。请稍后重试或检查渠道密钥和服务状态。' };
     }
     if (code === 'moxia_all_channels_failed') {
-        return { kind: 'config', text: '❌ 失败：能试的渠道全都失败了。多半是上游集体出问题，或这些渠道的密钥/配置都不对，点开下面看每个渠道的失败原因。' };
+        return { kind: 'config', text: '❌ 所有渠道均失败。展开查看各渠道的错误。' };
     }
 
     // 4. 上游侧
     if (code === 'moxia_upstream_auth_failed' || status === 401 || status === 403) {
-        return { kind: 'upstream', text: '❌ 失败：上游拒绝了认证。多半是这个渠道的密钥过期/被封/没权限，需要换或修这个渠道的密钥。' };
+        return { kind: 'upstream', text: '❌ 认证失败，请检查渠道密钥是否有效、权限是否足够。' };
     }
     if (code === 'moxia_upstream_rate_limited' || status === 429) {
-        return { kind: 'upstream', text: '❌ 失败：被上游限流了（短时间请求太多）。这是上游那边的限制，过一会儿再试或加渠道分流。' };
+        return { kind: 'upstream', text: '❌ 服务商已限流，请稍后重试。' };
     }
     if (code === 'moxia_upstream_stream_timeout' || code === 'moxia_upstream_stream_error') {
-        return { kind: 'upstream', text: '❌ 失败：上游回复到一半卡住或出错了。这通常是上游不稳，不是你的配置错。' };
+        return { kind: 'upstream', text: '❌ 服务商回复中断或超时。' };
     }
     if (
         code === 'moxia_upstream_unavailable' ||
@@ -451,18 +451,18 @@ export function getLogVerdict(
         code === 'moxia_upstream_non_2xx' ||
         status >= 500
     ) {
-        return { kind: 'upstream', text: '❌ 失败：上游渠道繁忙或暂时没有可用账号。这通常是上游的问题，不是你的配置错，过一会儿再试。' };
+        return { kind: 'upstream', text: '❌ 服务繁忙或暂无可用账号，请稍后重试。' };
     }
 
     // 5. 上游说请求本身有问题
     if (code === 'moxia_upstream_bad_request' || status === 400) {
-        return { kind: 'request', text: '❌ 失败：上游认为这条请求本身有问题（比如参数/模型名不对）。检查一下发请求方传的参数。' };
+        return { kind: 'request', text: '❌ 服务商拒绝了请求，请检查模型名和请求参数。' };
     }
 
     // 6. 兜底
     return {
         kind: 'unknown',
-        text: '❌ 失败：出错了，展开「技术详情」发给技术同学排查。',
+        text: '❌ 请求失败，展开「技术详情」查看原因。',
     };
 }
 export * from './echo-comparison';

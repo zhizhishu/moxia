@@ -49,8 +49,8 @@ func TestRequestAuditRelaySendsImageBeyond24KiBToModeration(t *testing.T) {
 			f.assertCalls(t, [3]int32{1, 1, 1})
 
 			rows, _, err := op.RequestAuditRecordList(t.Context(), op.RequestAuditRecordListFilter{})
-			if err != nil || len(rows) != 3 || rows[0].Method != requestaudit.MethodDecisions || rows[0].InputTokens != sampleLimit/4 {
-				t.Fatalf("decision record must count the dispatched 24 KiB sample: rows=%d error=%v", len(rows), err)
+			if err != nil || len(rows) != 3 || rows[0].Method != requestaudit.MethodDecisions || rows[0].InputTokens != 155 {
+				t.Fatalf("decision record must use the upstream token count: rows=%d error=%v", len(rows), err)
 			}
 
 			var parts []struct {
@@ -338,7 +338,7 @@ func TestRequestAuditImagesOversizeStillRunsSampleMethods(t *testing.T) {
 		t.Errorf("OpenAI coverage reason = %q, want the body limit reason", row.Reason)
 	}
 	const sampleBytes = 24 << 10
-	if row := rows[0]; row.SampleText != prefix+strings.Repeat(" ", sampleBytes-len(prefix)) || row.InputTokens != sampleBytes/4 {
-		t.Errorf("decisions record: got %d sample bytes / %d tokens, want exact 24 KiB prefix / %d tokens", len(row.SampleText), row.InputTokens, sampleBytes/4)
+	if row := rows[0]; row.SampleText != prefix+strings.Repeat(" ", sampleBytes-len(prefix)) || row.InputTokens != 155 {
+		t.Errorf("decisions record: got %d sample bytes / %d tokens, want exact 24 KiB prefix / 155 reported tokens", len(row.SampleText), row.InputTokens)
 	}
 }

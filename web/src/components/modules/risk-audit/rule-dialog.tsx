@@ -36,17 +36,17 @@ type AdvancedCopy = {
 
 const ADVANCED_COPY: Record<PresetLocale, AdvancedCopy> = {
     zh_hans: {
-        title: '高级选项（规则 ID 与本地字面词条）',
+        title: '更多设置',
         literalCount: (n) => `${n} 条词条`,
         plain: '白话说明',
     },
     zh_hant: {
-        title: '進階選項（規則 ID 與本地字面詞條）',
+        title: '更多設定',
         literalCount: (n) => `${n} 條詞條`,
         plain: '白話說明',
     },
     en: {
-        title: 'Advanced (rule ID & local literals)',
+        title: 'More settings',
         literalCount: (n) => `${n} ${n === 1 ? 'literal' : 'literals'}`,
         plain: 'In plain words',
     },
@@ -119,7 +119,7 @@ export function RuleDialog({ mode, rule, others, saving, onSave, onDelete, onClo
                 aria-describedby={undefined}
                 className="top-0 right-0 bottom-0 left-0 m-auto flex h-[calc(100dvh-2rem)] max-h-[calc(100dvh-2rem)] w-[calc(100vw-1rem)] max-w-full translate-none flex-col gap-0 overflow-hidden rounded-3xl border-border bg-card p-0 sm:p-0 sm:h-fit sm:max-h-[calc(100dvh-3rem)] sm:max-w-[720px]"
             >
-                <div className="flex shrink-0 items-start justify-between gap-4 border-b border-border px-4 py-4 sm:px-6">
+                <div className="flex shrink-0 items-start justify-between gap-4 px-4 py-4 sm:px-6">
                     <div className="min-w-0">
                         <DialogTitle className="flex min-w-0 flex-wrap items-center gap-2">
                             <span className="min-w-0 truncate text-lg font-semibold">{value.name.trim() || td('createTitle')}</span>
@@ -276,7 +276,7 @@ export function RuleDialog({ mode, rule, others, saving, onSave, onDelete, onClo
                     {problem ? <span role="alert" className="mt-2 inline-block text-xs font-medium text-destructive">{td(`problem.${problemKey}`)}</span> : null}
                 </div>
 
-                <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border bg-card px-4 py-4 sm:px-6">
+                <div className="flex shrink-0 flex-wrap items-center gap-2 bg-card px-4 py-4 sm:px-6">
                     {mode === 'edit' ? (confirmDelete ? (
                         <SlideConfirm
                             className="w-full sm:w-72"
@@ -298,9 +298,13 @@ export function RuleDialog({ mode, rule, others, saving, onSave, onDelete, onClo
                         </button>
                     )) : null}
                     <button type="button" className={cn(btn, 'ml-auto')} onClick={onClose}>{td('cancel')}</button>
-                    <button type="button" className={btnPrimary} disabled={saving || Boolean(problem)} onClick={submit}>
+                    <button type="button" className={btnPrimary} disabled={saving || Boolean(problem)} aria-busy={saving} onClick={submit}>
                         {saving ? <Loader2 className="size-4 animate-spin" /> : <Check className="size-4" />}
-                        {td('save')}
+                        <span data-slot="state-stack">
+                            <span key={String(saving)} data-state-label="">{saving ? t('overview.stateSaving') : td('save')}</span>
+                            <span aria-hidden="true" data-ghost={td('save')} />
+                            <span aria-hidden="true" data-ghost={t('overview.stateSaving')} />
+                        </span>
                     </button>
                 </div>
             </DialogContent>

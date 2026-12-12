@@ -290,15 +290,15 @@ export function promptRuleScopeTags(
 ): PromptRuleScopeTag[] {
     const tags: PromptRuleScopeTag[] = [];
     if (rule.plan_mode === 'all') {
-        tags.push({ kind: 'plan', label: '所有方案', title: '所有 key（含没选方案的）都管' });
+        tags.push({ kind: 'plan', label: '所有方案', title: '包括未绑定方案的 Key' });
     } else {
         const ids = rule.plan_ids ?? [];
         const names = ids.map((id) => planText(id, planNames));
-        if (names.length) tags.push({ kind: 'plan', label: capNames(names, 3), title: `只管这些方案：${names.join('、')}` });
-        if (rule.include_no_plan) tags.push({ kind: 'plan', label: '没选方案的 Key', title: '没绑定任何方案的 API key 也管' });
+        if (names.length) tags.push({ kind: 'plan', label: capNames(names, 3), title: `仅限这些方案：${names.join('、')}` });
+        if (rule.include_no_plan) tags.push({ kind: 'plan', label: '未绑定方案的 Key', title: '包括未绑定方案的 Key' });
     }
     if (rule.channel_mode === 'all') {
-        tags.push({ kind: 'channel', label: '所有渠道', title: '按最后真正转发到的渠道算，这里全部都管' });
+        tags.push({ kind: 'channel', label: '所有渠道', title: '适用于所有实际转发渠道' });
     } else {
         const ids = rule.channel_ids ?? [];
         const names = ids.map((id) => channelText(id, channelNames));
@@ -312,18 +312,18 @@ export function promptRuleScopeTags(
     const pairs = positivePairs(rule.plan_channels);
     if (pairs.length) {
         const names = pairs.map((pair) => pairText(pair, planNames, channelNames));
-        tags.push({ kind: 'pair', label: capNames(names, 3), title: `这些方案里的这个渠道单独生效：${names.join('、')}` });
+        tags.push({ kind: 'pair', label: capNames(names, 3), title: `仅在以下方案和渠道组合中生效：${names.join('、')}` });
     }
     const excluded = excludeTexts(rule, planNames, channelNames);
     if (excluded.length) {
         tags.push({ kind: 'exclude', label: `除 ${capNames(excluded, 3)}`, title: `这些目标不生效（排除优先）：${excluded.join('、')}` });
     }
     if (rule.model_mode === 'all') {
-        tags.push({ kind: 'model', label: '所有模型', title: '所有请求模型都管' });
+        tags.push({ kind: 'model', label: '所有模型', title: '适用于所有请求模型' });
     } else {
         const patterns = (rule.models ?? []).map((p) => p.trim()).filter(Boolean);
         const label = patterns.length ? capNames(patterns, 3) : '没选模型';
-        tags.push({ kind: 'model', label, title: `模型名逐个匹配，尾 * 通配开头（如 claude-*）：${patterns.join('、')}` });
+        tags.push({ kind: 'model', label, title: `匹配模型名（末尾可用 *）：${patterns.join('、')}` });
     }
     tags.push(
         rule.audience === 'admin_only'
@@ -342,13 +342,13 @@ export function promptRuleOneLineSummary(
     const who = rule.audience === 'admin_only' ? '管理员 Key 的请求' : '所有用户的请求';
     const planIDs = rule.plan_ids ?? [];
     const channelIDs = rule.channel_ids ?? [];
-    let planPart = '不管调用哪个方案';
+    let planPart = '不限方案';
     if (rule.plan_mode === 'selected') {
         const names = planIDs.map((id) => planText(id, planNames));
         const planTextPart = names.length ? `${names.join('、')} 方案` : '';
-        if (planTextPart && rule.include_no_plan) planPart = `${planTextPart}、没选方案的 Key 的请求`;
+        if (planTextPart && rule.include_no_plan) planPart = `${planTextPart}、未绑定方案的 Key 的请求`;
         else if (planTextPart) planPart = planTextPart;
-        else if (rule.include_no_plan) planPart = '没选方案的 Key 的请求';
+        else if (rule.include_no_plan) planPart = '未绑定方案的 Key 的请求';
         else planPart = '（还没选方案）';
     }
     let modelPart = '';
@@ -356,7 +356,7 @@ export function promptRuleOneLineSummary(
         const patterns = (rule.models ?? []).map((p) => p.trim()).filter(Boolean);
         modelPart = patterns.length ? `用 ${patterns.join('、')} 模型时` : '（还没选模型）';
     }
-    let channelPart = '不管走哪个渠道';
+    let channelPart = '不限渠道';
     if (rule.channel_mode === 'include') {
         const names = channelIDs.map((id) => channelText(id, channelNames));
         channelPart = names.length ? `走 ${capNames(names, 3)} 渠道时` : '（还没选渠道）';
@@ -391,7 +391,7 @@ export function promptRuleScopeSummary(
     if (picker.plan_ids.length > 0) {
         includes.push(`方案 ${capNames(picker.plan_ids.map((id) => planText(id, planNames)), 3)}`);
     }
-    if (Boolean(rule.include_no_plan) && planModeOf(rule) === 'selected') includes.push('没选方案的 Key');
+    if (Boolean(rule.include_no_plan) && planModeOf(rule) === 'selected') includes.push('未绑定方案的 Key');
     if (picker.channel_ids.length > 0) {
         const channels = capNames(picker.channel_ids.map((id) => channelText(id, channelNames)), 3);
         includes.push(picker.plan_ids.length > 0 ? `其中的渠道 ${channels}` : `渠道 ${channels}`);

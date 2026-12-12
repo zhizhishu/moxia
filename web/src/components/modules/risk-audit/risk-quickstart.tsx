@@ -12,7 +12,6 @@ type RiskAuditState = ReturnType<typeof useRiskAuditPage>;
 
 type QuickStartCopy = {
     title: string;
-    intro: string;
     scopeLabel: string;
     scopeGlobal: string;
     scopeChannels: string;
@@ -25,7 +24,6 @@ type QuickStartCopy = {
     presetLabel: string;
     presetKept: string;
     savedLive: string;
-    savedDraft: string;
     blocked: string;
     action: string;
     dismiss: string;
@@ -34,39 +32,33 @@ type QuickStartCopy = {
 // 卡片的文案跟 locale 走：next-intl 语言包里还没有这组键，卡片自己带三语（不动语言包）。
 const COPY: Record<PresetLocale, QuickStartCopy> = {
     zh_hans: {
-        title: '推荐审查配置，一步到位',
-        intro: '按现有渠道自动选齐审查方法并补齐开源规则，保存后立即生效。',
+        title: '推荐配置',
         scopeLabel: '范围', scopeGlobal: '全站生效', scopeChannels: '沿用指定渠道',
         engineLabel: '审查方法', engineDecisions: '决策模型', engineOpenAI: 'OpenAI 审查', engineLocal: '本地词条（不发请求）', engineNone: '没有可用渠道',
         auto: '自动识别', presetLabel: '规则包', presetKept: '保留现有规则',
-        savedLive: '线上已有生效配置；确认后会用推荐方案覆盖草稿并保存。',
-        savedDraft: '当前没有生效的审查；确认后保存一份能直接跑的推荐配置。',
-        blocked: '暂无可用的审查渠道或本地规则：先给决策/审核渠道填好模型。',
-        action: '一键开启推荐审查',
+        savedLive: '启用后将替换当前草稿。',
+        blocked: '请先选好模型或启用一条本地规则。',
+        action: '用推荐配置开启审查',
         dismiss: '暂时不用',
     },
     zh_hant: {
-        title: '推薦審查設定，一步到位',
-        intro: '依現有渠道自動選齊審查方法並補齊開源規則，儲存後立即生效。',
+        title: '推薦設定',
         scopeLabel: '範圍', scopeGlobal: '全站生效', scopeChannels: '沿用指定渠道',
         engineLabel: '審查方法', engineDecisions: '決策模型', engineOpenAI: 'OpenAI 審查', engineLocal: '本地詞條（不發請求）', engineNone: '沒有可用渠道',
         auto: '自動識別', presetLabel: '規則包', presetKept: '保留現有規則',
-        savedLive: '線上已有生效設定；確認後會用推薦方案覆蓋草稿並儲存。',
-        savedDraft: '目前沒有生效的審查；確認後儲存一份能直接跑的推薦設定。',
-        blocked: '暫無可用的審查渠道或本地規則：先為決策/審核渠道填好模型。',
-        action: '一鍵開啟推薦審查',
+        savedLive: '啟用後將取代目前草稿。',
+        blocked: '請先選好模型或啟用一條本地規則。',
+        action: '用推薦設定開啟審查',
         dismiss: '暫時不用',
     },
     en: {
-        title: 'A recommended audit setup in one click',
-        intro: 'Uses the channels you already have, fills in the open-source rule packs, and saves a config that works right away.',
+        title: 'Recommended setup',
         scopeLabel: 'Scope', scopeGlobal: 'All traffic', scopeChannels: 'Current channel scope',
         engineLabel: 'Audit method', engineDecisions: 'Decisions model', engineOpenAI: 'OpenAI moderation', engineLocal: 'Local literals (no call)', engineNone: 'No usable channel',
         auto: 'auto-detected', presetLabel: 'Rule pack', presetKept: 'Keep existing rules',
-        savedLive: 'A working config is already live; confirming replaces the draft with this recommendation and saves it.',
-        savedDraft: 'Nothing is auditing right now; confirming saves a runnable recommended config.',
-        blocked: 'No usable audit channel or local rule yet: give the decisions/moderation channel a model first.',
-        action: 'Enable recommended audit',
+        savedLive: 'Enabling this replaces your draft.',
+        blocked: 'Choose a model or enable a local rule first.',
+        action: 'Enable with these settings',
         dismiss: 'Not now',
     },
 };
@@ -114,7 +106,6 @@ export function RiskQuickStart({ state }: { state: RiskAuditState }) {
         { label: copy.engineLabel, detail: engine },
         { label: copy.presetLabel, detail: pack ? `${pack.title[locale]} · +${plan.addedRuleCount}` : copy.presetKept },
     ];
-    const note = requestAuditEffective(state.config) ? copy.savedLive : copy.savedDraft;
     const dismiss = () => {
         setDismissed(true);
         if (typeof window === 'undefined') return;
@@ -126,11 +117,10 @@ export function RiskQuickStart({ state }: { state: RiskAuditState }) {
     };
 
     return (
-        <section aria-label={copy.title} className="rounded-3xl border border-primary/30 bg-primary/[0.04] px-4 py-4 sm:px-6">
+        <section aria-label={copy.title} className="rounded-3xl bg-primary/[0.04] p-4 sm:p-6">
             <div className="flex min-w-0 max-w-full flex-wrap items-start gap-2">
                 <div className="min-w-0 flex-1">
                     <h3 className="min-w-0 break-words text-sm font-semibold leading-5">{copy.title}</h3>
-                    <p className="mt-2 min-w-0 break-words text-xs leading-5 text-muted-foreground">{copy.intro}</p>
                 </div>
                 <button
                     type="button"
@@ -141,15 +131,17 @@ export function RiskQuickStart({ state }: { state: RiskAuditState }) {
                     {copy.dismiss}
                 </button>
             </div>
-            <dl className="mt-4 grid min-w-0 max-w-full grid-cols-1 gap-2 sm:grid-cols-3">
+            <dl className="mt-4 grid min-w-0 max-w-full grid-cols-1 gap-4 sm:grid-cols-3">
                 {badges.map((badge) => (
-                    <div key={badge.label} className="min-w-0 max-w-full rounded-2xl bg-background px-4 py-4">
+                    <div key={badge.label} className="min-w-0 max-w-full">
                         <dt className="text-[11px] leading-5 text-muted-foreground">{badge.label}</dt>
                         <dd className="min-w-0 break-words text-xs font-medium leading-5">{badge.detail}</dd>
                     </div>
                 ))}
             </dl>
-            <p className="mt-2 min-w-0 break-words text-[11px] leading-5 text-muted-foreground">{note}</p>
+            {requestAuditEffective(state.config) ? (
+                <p className="mt-4 min-w-0 break-words text-xs text-muted-foreground">{copy.savedLive}</p>
+            ) : null}
             {plan.canEnable ? null : (
                 <p role="status" className="mt-2 min-w-0 break-words text-xs leading-5 text-muted-foreground">{copy.blocked}</p>
             )}
@@ -160,7 +152,7 @@ export function RiskQuickStart({ state }: { state: RiskAuditState }) {
                     disabled={!plan.canEnable || pending}
                     className={cn(btnPrimary, 'min-h-11 w-full min-w-0 justify-center sm:w-auto')}
                 >
-                    <span className="min-w-0 truncate">{copy.action}</span>
+                    <span className="min-w-0 truncate">{pending ? state.t('overview.stateSaving') : copy.action}</span>
                 </button>
             </div>
         </section>

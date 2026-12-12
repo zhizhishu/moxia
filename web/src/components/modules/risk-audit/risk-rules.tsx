@@ -61,7 +61,6 @@ export function renderRiskRules(state: RiskAuditState) {
         <div className="min-w-0 max-w-full overflow-x-clip">
             <Card
                 title={t('rules.title')}
-                desc={t('rules.desc')}
                 actions={(
                     <div className="flex min-w-0 max-w-full items-center gap-2">
                         <button type="button" className={cn(btnPrimary, 'h-8 min-w-0 max-w-full active:scale-[0.97] motion-reduce:active:scale-100')} onClick={() => setEditing({ mode: 'create', rule: blankRequestAuditRule(draft.rules.length + 1, draft.threshold) })}>
@@ -143,7 +142,7 @@ export function renderRiskRules(state: RiskAuditState) {
                 </div>
 
                 {/* 手机（<lg）：同一份数据的卡片，长文本换行不撑宽，快调/编辑各自 44px 热区。 */}
-                <ul className="divide-y divide-hairline lg:hidden">
+                <ul className="space-y-2 lg:hidden">
                     {draft.rules.length === 0 ? (
                         <li className="px-4 py-8 text-center text-sm text-muted-foreground">
                             {t('rules.empty')}

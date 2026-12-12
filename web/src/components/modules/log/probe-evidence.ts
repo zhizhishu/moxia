@@ -54,16 +54,16 @@ const LABELS: Record<string, string> = {
     // 跳过核对时的机器可读原因，值另走 SKIP_REASON_LABELS 翻译。
     skip_reason: '未评估原因',
     // 分词器口径
-    upstream_input: '上游自报输入',
-    upstream_input_folded: '上游自报输入（含缓存）',
-    upstream_input_raw: '上游自报输入（原始栏）',
+    upstream_input: '返回的输入量',
+    upstream_input_folded: '返回的输入量（含缓存）',
+    upstream_input_raw: '返回的输入量（原始值）',
     local_recount: '本地复算输入',
     relative_diff: '相对偏差',
     tolerance: '容差',
     min_tokens: '最少样本量',
     // 置信度附带的机器可读依据：数了哪些部分、哪些因素压了置信度。
-    counted_parts: '复算覆盖的部分',
-    confidence_factors: '置信度折减因素',
+    counted_parts: '参与复算的内容',
+    confidence_factors: '影响判断的因素',
 };
 
 /**
@@ -180,9 +180,9 @@ export function describeProbeEvidence(
  * 更安全——用户至少能把码贴回去搜源码。
  */
 const SKIP_REASON_LABELS: Record<string, string> = {
-    no_visible_text: '没有可数正文',
-    reasoning_detail_missing: '上游未给思考明细（报文缺 reasoning_tokens）',
-    reasoning_detail_not_subtractable: '思考明细扣不出可见 token',
+    no_visible_text: '没有可统计的正文',
+    reasoning_detail_missing: '没有返回思考用量',
+    reasoning_detail_not_subtractable: '无法从总用量中扣除思考用量',
 };
 
 /** skip_reason 值转人话；认不出的原因码原样返回。 */
@@ -201,14 +201,14 @@ const CODE_LABELS: Record<string, string> = {
     tools_schema: '工具声明',
     reasoning: '推理内容',
     // confidence_factors
-    upstream_templated_tools: '上游模板包装不可算',
+    upstream_templated_tools: '无法统计服务商添加的格式',
     tool_arguments_counted: '工具参数已计入',
-    replayed_reasoning: '含重放推理',
-    tokenizer_family_mismatch: '分词器不同族',
-    multi_choice: '多候选回复',
-    near_threshold: '偏差贴阈值',
-    folded_input_fallback: '分母回退自折',
-    log_filter_stripped_media: '日志已剥媒体',
+    replayed_reasoning: '包含之前的思考内容',
+    tokenizer_family_mismatch: '分词方式不同',
+    multi_choice: '返回了多个回答',
+    near_threshold: '偏差接近阈值',
+    folded_input_fallback: '按本地合计值计算',
+    log_filter_stripped_media: '日志已移除媒体内容',
 };
 
 function formatValue(v: unknown): string {

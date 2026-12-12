@@ -3,6 +3,7 @@ package relay
 import (
 	"context"
 	"errors"
+	"math"
 	"net/http"
 	"strings"
 	"testing"
@@ -134,6 +135,14 @@ func TestChainOpenAIOnlyCallCounts(t *testing.T) {
 	}
 	if openaiCalls != 1 || decisionsCalls != 0 {
 		t.Fatalf("calls = (openai %d, decisions %d), want (1,0)", openaiCalls, decisionsCalls)
+	}
+}
+
+func TestDecisionAuditCost(t *testing.T) {
+	m := requestaudit.MethodOutcome{InputTokens: 100, OutputTokens: 7, CacheReadTokens: 30, CacheWriteTokens: 20}
+	p := dbmodel.LLMPrice{Input: 2, Output: 8, CacheRead: 1, CacheWrite: 3}
+	if got := decisionAuditCost(m, p); math.Abs(got-246e-6) > 1e-12 {
+		t.Fatalf("decision cost = %g, want 246e-6", got)
 	}
 }
 

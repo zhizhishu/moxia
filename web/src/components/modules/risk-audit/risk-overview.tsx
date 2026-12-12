@@ -7,7 +7,7 @@ import { requestAuditEffective, serializeRequestAuditConfig } from '@/api/endpoi
 import { refParts, scopeExcludeTargets, scopeFullyExcluded, scopePreviewText, scopeRefs, scopeTargets } from './scope-draft';
 import { Card, CardBody, MetricTile } from './risk-fields';
 import { ScopeDisclosure, ScopeTag } from './scope-disclosure';
-import { costSeries } from './cost-series';
+import { costSeries, formatAuditCost } from './cost-series';
 
 import type { useRiskAuditPage } from './use-risk-audit-page';
 type RiskAuditState = ReturnType<typeof useRiskAuditPage>;
@@ -91,8 +91,13 @@ export function RiskOverview({ state }: { state: RiskAuditState }) {
                             ? <span className="sr-only">{scopeLine}</span>
                             : <p className="mt-3 min-w-0 break-words text-xs leading-5 text-muted-foreground">{scopeLine}</p>}
                     </div>
-                    <div data-slot="region" role="group" aria-label={t('cost.cost7d')} className="min-w-0 rounded-2xl bg-surface-region pt-3">
-                        <div className="px-3 text-[11px] leading-4 text-muted-foreground sm:px-4">{t('cost.cost7d')}</div>
+                    <div role="group" aria-label={t('cost.cost7d')} className="min-w-0">
+                        <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-2 px-4 text-xs text-muted-foreground">
+                            <span>{t('cost.cost7d')}</span>
+                            <span className="min-w-0 font-medium tabular-nums text-foreground [overflow-wrap:anywhere]">
+                                {costReady ? formatAuditCost(costTotals.cost, costTotals.unpriced, t('cost.unpriced')) : '—'}
+                            </span>
+                        </div>
                         <div className="grid min-w-0 grid-cols-3">
                             <MetricTile variant="kpi" label={t('cost.colOpenai')} value={amount(costTotals.openai)} series={series?.openai} />
                             <MetricTile variant="kpi" label={t('cost.colDecisions')} value={amount(costTotals.decisions)} series={series?.decisions} />

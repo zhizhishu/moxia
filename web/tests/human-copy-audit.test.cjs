@@ -4,7 +4,7 @@
 // not a UI snapshot: every locale must carry the same leaves/placeholders, the
 // twelve exact Track 8 keys must match byte-for-byte, and each copy family must
 // keep its factual/legal red lines (rolling RPM, admission-not-hard-cap, fail
-// open, uncomputed decision cost, dollar-denominated check-in).
+// open, missing decision prices, dollar-denominated check-in).
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const fs = require('node:fs');
@@ -63,12 +63,12 @@ const RPM_VALUES = {
     'channel.card.currentRpmOfLimit': ['近 60 秒：{n}/{limit} 次', '近 60 秒：{n}/{limit} 次', 'Last 60s: {n}/{limit}'],
     'channel.form.gateCurrentRpm': ['近 60 秒：{n} 次', '近 60 秒：{n} 次', 'Last 60s: {n}'],
     'channel.form.gateCurrentRpmOfLimit': ['近 60 秒：{n}/{limit} 次', '近 60 秒：{n}/{limit} 次', 'Last 60s: {n}/{limit}'],
-    'channel.form.gateRpmPhrase': ['近 60 秒最多 {n} 次尝试（滑动窗口）', '近 60 秒最多 {n} 次嘗試（滑動視窗）', 'at most {n} attempts per rolling 60s'],
+    'channel.form.gateRpmPhrase': ['近 60 秒最多 {n} 次请求', '近 60 秒最多 {n} 次請求', 'up to {n} requests in the last 60 seconds'],
 };
 const RPM_TIPS = {
-    hans: '滑动 60 秒内发往上游的尝试次数（含失败、重试和探测）；被限流拦下、未发出的请求不计。',
-    hant: '滑動 60 秒內發往上游的嘗試次數（含失敗、重試和探測）；被限流攔下、未發出的請求不計。',
-    en: 'Upstream attempts in the rolling 60-second window, including failures, retries and probes. Requests stopped by the rate limit before they were sent do not count.',
+    hans: '近 60 秒内发出的请求都算，包括失败、重试和探测。被限流挡下的请求不算。',
+    hant: '近 60 秒內送出的請求都算，包括失敗、重試和探測。被流量限制擋下的請求不算。',
+    en: 'Counts all requests sent in the last 60 seconds, including failures, retries, and probes. Requests blocked before sending do not count.',
 };
 
 test('locale files are raw UTF-8 LF JSON.stringify(dict, null, 2) with one final newline', () => {
@@ -136,7 +136,7 @@ test('RPM copy is rolling 60 seconds, all upstream attempts, never whole-minute 
 
 test('client identity and client-responsible retry copy are factual in all locales', () => {
     assert.equal(at(parsed.zh_hans, 'channel.form.cloakShapeHint'),
-        '仅 Chat 渠道生效：使用 Claude/Codex 官方客户端的请求头和连接特征，内容格式不变。通用即保持现状。');
+        '仅适用于聊天渠道。可沿用通用设置，或使用 Claude/Codex 官方客户端的请求头和连接特征，内容格式不变。');
     assert.match(at(parsed.zh_hant, 'channel.form.cloakShapeHint'), /官方客戶端的請求標頭與連線特徵/);
     assert.match(at(parsed.en, 'channel.form.cloakShapeHint'), /official Claude\/Codex clients/);
     for (const name of LOCALES) {
@@ -149,15 +149,15 @@ test('client identity and client-responsible retry copy are factual in all local
 });
 
 test('risk-audit dialogs/records/cost expose no dev internals and never claim decision cost is $0', () => {
-    assert.equal(at(parsed.zh_hans, 'riskAudit.ruleDialog.createHint'), '填写审查条件，并选择命中后的处理方式。');
-    assert.equal(at(parsed.zh_hant, 'riskAudit.ruleDialog.createHint'), '填寫審查條件，並選擇命中後的處理方式。');
-    assert.equal(at(parsed.en, 'riskAudit.ruleDialog.createHint'), 'Describe the audit criteria, then choose what a hit should do.');
+    assert.equal(at(parsed.zh_hans, 'riskAudit.ruleDialog.createHint'), '命中后可拦截或只警告。');
+    assert.equal(at(parsed.zh_hant, 'riskAudit.ruleDialog.createHint'), '命中後可攔截或只警告。');
+    assert.equal(at(parsed.en, 'riskAudit.ruleDialog.createHint'), 'Block matches or just log a warning.');
     assert.equal(at(parsed.zh_hans, 'riskAudit.cost.title'), '近 7 天审查费用');
     assert.equal(at(parsed.zh_hant, 'riskAudit.cost.title'), '近 7 天審查費用');
     assert.equal(at(parsed.en, 'riskAudit.cost.title'), 'Audit cost (last 7 days)');
-    assert.equal(at(parsed.zh_hans, 'riskAudit.cost.unestimated'), '暂未计算');
-    assert.equal(at(parsed.zh_hant, 'riskAudit.cost.unestimated'), '暫未計算');
-    assert.equal(at(parsed.en, 'riskAudit.cost.unestimated'), 'Not calculated');
+    assert.equal(at(parsed.zh_hans, 'riskAudit.cost.unpriced'), '缺单价');
+    assert.equal(at(parsed.zh_hant, 'riskAudit.cost.unpriced'), '缺單價');
+    assert.equal(at(parsed.en, 'riskAudit.cost.unpriced'), 'No price');
     for (const name of LOCALES) {
         const audit = at(parsed[name], 'riskAudit');
         const serialized = JSON.stringify(audit);
@@ -167,7 +167,7 @@ test('risk-audit dialogs/records/cost expose no dev internals and never claim de
         assert.match(at(audit, 'records.retention'), /\{row\}/);
         assert.doesNotMatch(at(audit, 'records.hint'), /request_audit_records/);
         assert.equal(at(audit, 'cost.decisionsCallsSub'),
-            name === 'en' ? 'Cost not calculated yet' : name === 'zh_hant' ? '費用暫未計算' : '费用暂未计算');
+            name === 'en' ? 'Based on model prices' : name === 'zh_hant' ? '按模型單價計算' : '按模型单价计算');
         assert.doesNotMatch(at(audit, 'cost.costZeroTip'), name === 'en' ? /decision-model cost.*\$0/ : /决策模型费用.*\$0|決策模型費用.*\$0/);
         assert.doesNotMatch(at(audit, 'cost.hint'), /backend|后端|後端|daily aggregation/);
     }
@@ -188,9 +188,9 @@ test('user-quota copy is plain while keeping admission, period, zero and model-s
     assert.equal(at(parsed.zh_hant, 'userLimits.requestLimit'), '接收次數上限');
     assert.equal(at(parsed.en, 'userLimits.requestLimit'), 'Accepted-count limit');
     const expectedTitle = {
-        zh_hans: '金额上限是受理门槛，不是账单硬上限',
-        zh_hant: '金額上限是受理門檻，不是帳單硬上限',
-        en: 'A cost limit is an admission threshold, not a hard cap',
+        zh_hans: '达到上限后停接新请求，费用按实际用量结算',
+        zh_hant: '達到上限後停止接收新請求，費用依實際用量結算',
+        en: 'A limit stops new requests, not charges for work in progress',
     };
     const expectedSliding = { zh_hans: /不是滚动/, zh_hant: /不是滾動/, en: /not a sliding last-5-hours window/ };
     for (const name of LOCALES) {
@@ -230,9 +230,9 @@ test('check-in rewards are dollar amounts and keep the original {amount} placeho
 
 test('circuit-breaker audit summary keeps 2-second fail-open and hint points at the risk-audit page', () => {
     const expectedSummary = {
-        zh_hans: '默认关闭；Key 抽屉单独开启；失败/超时 2 秒按未审查放行。',
-        zh_hant: '預設關閉；Key 抽屜單獨開啟；失敗/逾時 2 秒按未審查放行。',
-        en: 'Off by default; enable per key in its drawer; failure or a 2-second timeout allows traffic as unaudited.',
+        zh_hans: '按「审查」页选定的范围生效。决策模型出错或 2 秒内未返回时，这一步记为「未审查」并放行。',
+        zh_hant: '依「審查」頁選定的範圍生效。決策模型出錯或 2 秒內未回傳時，這一步記為「未審查」並放行。',
+        en: 'Uses the scope on the Audit page. If the decision model fails or times out after 2 seconds, this step allows the request through as unaudited.',
     };
     for (const name of LOCALES) {
         assert.equal(at(parsed[name], 'setting.circuitBreaker.audit.summary'), expectedSummary[name]);
@@ -259,8 +259,8 @@ test('historical keys with external/rollback contracts remain present and unchan
     for (const name of LOCALES) {
         assert.deepEqual(placeholders(at(parsed[name], 'channel.form.gateSummaryLine')), ['full', 'max', 'rpm']);
     }
-    assert.equal(at(parsed.zh_hans, 'keys.table.unpricedNote'), '0 元用量');
-    assert.equal(at(parsed.en, 'keys.table.unpricedNote'), '$0 usage');
+    assert.equal(at(parsed.zh_hans, 'keys.table.unpricedNote'), '费用 $0');
+    assert.equal(at(parsed.en, 'keys.table.unpricedNote'), '$0 cost');
     assert.equal(at(parsed.zh_hans, 'keys.table.usedPreviously'), '历史曾用');
     assert.match(at(parsed.en, 'keys.table.unpricedTip'), /token.*\$0/);
 });

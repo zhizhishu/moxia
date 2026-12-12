@@ -12,6 +12,12 @@ type CostRow = Pick<RequestAuditCostDay, 'date' | 'openai_calls' | 'decisions_ca
 
 export type CostSeries = { openai: number[]; decisions: number[]; blocked: number[] };
 
+export function formatAuditCost(cost: number, unpriced: number, noPrice: string): string {
+    if (!(cost > 0)) return unpriced > 0 ? noPrice : '$0';
+    const amount = cost < 0.0001 ? '<$0.0001' : `$${cost.toFixed(4)}`;
+    return unpriced > 0 ? `${amount} · ${noPrice}` : amount;
+}
+
 const DAY_MS = 86400000;
 const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 

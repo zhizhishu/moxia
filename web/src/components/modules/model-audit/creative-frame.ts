@@ -8,74 +8,102 @@ export const PELICAN_PROMPT = 'Generate an SVG of a pelican riding a bicycle';
  *
  * 安全靠两层：iframe 只给 `sandbox="allow-scripts"`（**不给** allow-same-origin，
  * 框里的脚本拿不到本站的 cookie、存储和接口），再加一条只允许内联资源的 CSP，
- * 框里的东西连不了外网、也提交不了表单。SVG 包一层最小页面居中铺满。
+ * 限制外部资源加载。SVG 包一层最小页面居中铺满。
  */
 export const CREATIVE_FRAME_CSP =
     "default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; font-src data:; media-src data: blob:";
 
+// 先写 CSP，再放模型内容。截屏脚本在模型脚本前注册，令牌只留在外层转码框。
+const frameHead = `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="${CREATIVE_FRAME_CSP}"><meta charset="utf-8">`;
+
 export function creativeSrcDoc(item: Pick<CreativeItem, 'format' | 'content'>): string {
-    const csp = `<meta http-equiv="Content-Security-Policy" content="${CREATIVE_FRAME_CSP}">`;
-    if (item.format === 'html') {
-        const content = item.content ?? '';
-        // 已经有 <head> 的整页：把 CSP 塞到 head 最前面；没有就包一层。
-        if (/<head[\s>]/i.test(content)) return content.replace(/<head([^>]*)>/i, `<head$1>${csp}`);
-        return `<!doctype html><html><head>${csp}<meta charset="utf-8"></head><body>${content}</body></html>`;
-    }
-        const content = item.content ?? '';
+    const content = item.content ?? '';
+    if (item.format === 'html') return frameHead + content;
     // 有 viewBox 才让它铺满：preserveAspectRatio 默认等比居中，不会变形。
     // 没有 viewBox 的 SVG 强设 100% 宽高只会被拉伸，只给上限、按原尺寸居中。
     const svgSize = /<svg[^>]*\bviewBox\s*=/i.test(content)
         ? 'svg{max-width:100%;max-height:100%;width:100%;height:100%}'
         : 'svg{max-width:100%;max-height:100%}';
     return (
-        `<!doctype html><html><head>${csp}<meta charset="utf-8">` +
+        frameHead +
         '<style>html,body{margin:0;height:100%;background:#fff}body{display:flex;align-items:center;justify-content:center}' +
         svgSize + '</style></head>' +
         `<body>${content}</body></html>`
     );
 }
 
-/**
- * 鹈鹕 PNG 栅格化的隔离框 srcdoc（fix-ui1127b-r2 B1）。
- *
- * 威胁边界和显示框一模一样：模型输出的 SVG 是不可信内容，栅格化也必须在
- * 同一个 sandbox="allow-scripts" + 内联 CSP 的隔离框里做——框里 CSP 只放行
- * data:/blob:，SVG 里的外部 <image href>/外部字体根本发不出请求。主页面
- * 从头到尾不碰这段 SVG（早期的实现是主页面 new Image 栅格化，外部引用会
- * 在主页面上下文真实拉取，已废弃）。
- *
- * 框里脚本把 PNG 字节经 postMessage 回传；token 是每次栅格化的一次性随机串，
- * 主页面只认 token 对得上的消息（模型输出在框里，理论上能伪造消息类型，
- * 但猜不到 128 位随机 token）。
- */
 export const CREATIVE_PNG_MESSAGE_TYPE = 'moxia-creative-png';
 
-export function creativeRasterSrcDoc(svgContent: string, token: string, width: number, height: number): string {
-    const csp = `<meta http-equiv="Content-Security-Policy" content="${CREATIVE_FRAME_CSP}">`;
-    const dataUri = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgContent)}`;
-    // 宽高/token 都是主页面算好的数值与随机串，直接嵌进脚本；SVG 本体走 data URI，
-    // 不拼进 HTML/JS 源码，不存在注入逃逸面。
-    const script =
-        '<script>(function(){var img=new Image();' +
-        'img.onload=function(){try{' +
-        'var c=document.createElement("canvas");c.width=' +
-        '${W}' +
-        ';c.height=' +
-        '${H}' +
-        ';var x=c.getContext("2d");if(!x)throw 0;' +
-        'x.fillStyle="#ffffff";x.fillRect(0,0,c.width,c.height);x.drawImage(img,0,0,c.width,c.height);' +
-        'c.toBlob(function(b){if(!b){done(null);return};b.arrayBuffer().then(function(buf){done(buf)},function(){done(null)})},"image/png")' +
-        '}catch(e){done(null)}};' +
-        'img.onerror=function(){done(null)};' +
-        'function done(png){parent.postMessage({type:"${T}",token:"${K}",png:png},"*",png?[png]:[])};' +
-        'img.src="${U}";})();</script>';
-    const body = script
-        .replace('${W}', String(Math.max(1, Math.round(width))))
-        .replace('${H}', String(Math.max(1, Math.round(height))))
-        .replace('"${T}"', JSON.stringify(CREATIVE_PNG_MESSAGE_TYPE))
-        .replace('"${K}"', JSON.stringify(token))
-        .replace('${U}', dataUri);
-    return `<!doctype html><html><head>${csp}<meta charset="utf-8"></head><body>${body}</body></html>`;
+// 子框只交回画面，不接触转码框的令牌。克隆 DOM 不会复制 canvas 的位图。
+const captureHTML = `<script>
+(() => {
+    const send = svg => parent.postMessage({ type: 'creative-snapshot', svg }, '*');
+    addEventListener('error', () => send(null), { once: true });
+    addEventListener('load', () => setTimeout(() => {
+        try {
+            const copy = document.documentElement.cloneNode(true);
+            const originals = document.querySelectorAll('canvas');
+            copy.querySelectorAll('canvas').forEach((node, i) => {
+                const canvas = originals[i];
+                const img = document.createElement('img');
+                for (const attr of node.attributes) img.setAttribute(attr.name, attr.value);
+                img.style.width = canvas.offsetWidth + 'px';
+                img.style.height = canvas.offsetHeight + 'px';
+                img.src = canvas.toDataURL();
+                node.replaceWith(img);
+            });
+            copy.querySelectorAll('script,meta,link,iframe').forEach(node => node.remove());
+            const html = new XMLSerializer().serializeToString(copy);
+            send('<svg xmlns="http://www.w3.org/2000/svg" width="' + innerWidth + '" height="' + innerHeight + '">' +
+                '<foreignObject width="100%" height="100%">' + html + '</foreignObject></svg>');
+        } catch { send(null); }
+    }, 1200), { once: true });
+})();
+</script>`;
+
+export function creativeRasterSrcDoc(content: string, token: string, width: number, height: number, format: CreativeItem['format'] = 'svg'): string {
+    const source = format === 'html'
+        ? `const frame = document.createElement('iframe');
+           frame.setAttribute('sandbox', 'allow-scripts');
+           frame.referrerPolicy = 'no-referrer';
+           frame.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;border:0';
+           addEventListener('message', function receive(event) {
+               if (event.source !== frame.contentWindow || event.origin !== 'null' || event.data?.type !== 'creative-snapshot') return;
+               removeEventListener('message', receive);
+               const svg = event.data.svg;
+               if (typeof svg !== 'string') return done(null);
+               img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+           });
+           frame.srcdoc = ${JSON.stringify(frameHead + captureHTML + content).replace(/</g, '\\u003c')};
+           document.body.appendChild(frame);`
+        : `img.src = "data:image/svg+xml;charset=utf-8,${encodeURIComponent(content)}";`;
+    return `${frameHead}</head><body><script>
+    (() => {
+        const img = new Image();
+        function done(png) {
+            parent.postMessage({ type: ${JSON.stringify(CREATIVE_PNG_MESSAGE_TYPE)}, token: ${JSON.stringify(token)}, png }, '*', png ? [png] : []);
+        }
+        img.onerror = () => done(null);
+        img.onload = () => {
+            try {
+                const canvas = document.createElement('canvas');
+                canvas.width = ${Math.max(1, Math.round(width))};
+                canvas.height = ${Math.max(1, Math.round(height))};
+                const ctx = canvas.getContext('2d');
+                ctx.fillStyle = '#fff';
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+                ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+                // 浏览器可能省略 foreignObject 而不报错，不把空白图存成封面。
+                if (${format === 'html'}) {
+                    const pixels = new Uint32Array(ctx.getImageData(0, 0, canvas.width, canvas.height).data.buffer);
+                    if (pixels.every(pixel => pixel === pixels[0])) return done(null);
+                }
+                canvas.toBlob(blob => blob ? blob.arrayBuffer().then(done, () => done(null)) : done(null), 'image/png');
+            } catch { done(null); }
+        };
+        ${source}
+    })();
+    </script></body></html>`;
 }
 
 /**
@@ -166,16 +194,16 @@ export function creativeFailureText(item: Pick<CreativeItem, 'status' | 'error' 
     }
 }
 
-/* ---------------------------- SVG 自动存 PNG ---------------------------- */
+/* ---------------------------- SVG / HTML 自动存 PNG ---------------------------- */
 
 /** 这张图有没有自动存的 PNG（列表只带 png_size，字节另取）。 */
 export function creativeHasPNG(item: Pick<CreativeItem, 'png_size'>): boolean {
     return (item.png_size ?? 0) > 0;
 }
 
-/** 要不要给这张图自动截 PNG：出完、是 SVG、有内容、还没有 PNG。 */
+/** 要不要给这张图自动截 PNG：出完、有可预览的内容、还没有 PNG。 */
 export function creativePNGCandidate(item: Pick<CreativeItem, 'status' | 'format' | 'content' | 'png_size'>): boolean {
-    return item.status === 'done' && item.format === 'svg' && item.content !== '' && !creativeHasPNG(item);
+    return item.status === 'done' && (item.format === 'svg' || item.format === 'html') && !!item.content?.trim() && !creativeHasPNG(item);
 }
 
 /** 下载时用的文件名，与后端 Content-Disposition 里的名字一致。 */

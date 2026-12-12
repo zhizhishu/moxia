@@ -35,7 +35,18 @@ type decisionsQuestion struct {
 	Instructions string `json:"instructions"`
 }
 
+type DecisionUsage struct {
+	InputTokens      int64 `json:"input_tokens"`
+	OutputTokens     int64 `json:"output_tokens"`
+	CacheWriteTokens int64 `json:"cache_write_tokens"`
+	Details          struct {
+		CachedTokens     int64 `json:"cached_tokens"`
+		CacheWriteTokens int64 `json:"cache_write_tokens"`
+	} `json:"input_tokens_details"`
+}
+
 type decisionsResponse struct {
+	Usage   *DecisionUsage `json:"usage"`
 	Answers []struct {
 		Name        string  `json:"name"`
 		ID          string  `json:"id"`
@@ -126,6 +137,12 @@ func NewChannelDecisionsCaller(resolve ChannelResolver) DecisionsCaller {
 			var parsed decisionsResponse
 			if err := json.Unmarshal(data, &parsed); err != nil {
 				return resp.StatusCode, fmt.Errorf("decisions response parse: %w", err)
+			}
+			if parsed.Usage != nil && sc.Usage != nil {
+				*sc.Usage = *parsed.Usage
+				if sc.Usage.CacheWriteTokens == 0 {
+					sc.Usage.CacheWriteTokens = sc.Usage.Details.CacheWriteTokens
+				}
 			}
 			out = make(map[string]float64, len(parsed.Answers))
 			for i, a := range parsed.Answers {

@@ -70,8 +70,8 @@ test('billing, redaction, audit fail-open and explicit-save safeguards remain', 
         assert.doesNotMatch(at(dictionary, 'setting.circuitBreaker.audit.hint'), /instructions|requestaudit|enabled\+channel_id/);
         assert.match(at(dictionary, 'setting.circuitBreaker.audit.hint'), index === 2 ? /Audit page/ : /审查|審查/);
         assert.equal(at(dictionary, 'setting.circuitBreaker.audit.openPage'), ['前往审查配置', '前往審查設定', 'Open Audit'][index]);
-        assert.match(at(dictionary, 'setting.circuitBreaker.audit.summary'), index === 2 ? /unaudited/ : /未[审審]查放行/);
-        assert.match(at(dictionary, 'prompt.identityBuilder.summary'), /system\/developer/);
+        assert.match(at(dictionary, 'setting.circuitBreaker.audit.summary'), index === 2 ? /unaudited/ : /未[审審]查.*放行/);
+        assert.match(at(dictionary, 'prompt.identityBuilder.summary'), index === 2 ? /keeps existing instructions/ : /保留原有指令/);
         assert.match(at(dictionary, 'prompt.identityBuilder.isolationTip'), index === 2 ? /[Ss]av/ : /保存|儲存/);
     }
 });
@@ -127,7 +127,7 @@ test('three locales retain identical keys, placeholders, formatting and factual 
             const placeholders = (value) => [...new Set([...String(value).matchAll(/\{(\w+)\s*[,}]/g)].map((m) => m[1]))].sort();
             assert.deepEqual(placeholders(at(dictionary, key)), placeholders(at(locales[0], key)), key);
         }
-        assert.equal(at(dictionary, 'keys.table.unpricedNote'), index === 2 ? '$0 usage' : '0 元用量');
+        assert.equal(at(dictionary, 'keys.table.unpricedNote'), ['费用 $0', '費用 $0', '$0 cost'][index]);
         assert.equal(at(dictionary, 'keys.table.usedPreviously'), ['历史曾用', '歷史曾用', 'Used previously'][index]);
         assert.match(at(dictionary, 'keys.table.unpricedTip'), /token.*\$0/);
         assert.doesNotMatch(at(dictionary, 'keys.table.unpricedTip'), /未定[价價]|unpriced|not billed|不[计計][费費]|no pric/i);

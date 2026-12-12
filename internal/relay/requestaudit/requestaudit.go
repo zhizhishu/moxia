@@ -163,17 +163,18 @@ const (
 	MethodDecisions = "decisions"
 )
 
-// MethodOutcome 一个方法的执行明细：短路未跑的方法不出现在列表里
-// （「短路没有调用数」）；跑了但失败的方法 Audited=false 并带 Reason
-// （「此方法未审」），不阻断后续方法。
+// MethodOutcome 只记录执行过的方法；失败记 Audited=false 和 Reason，不阻断后续方法。
 type MethodOutcome struct {
-	Method      string   `json:"method"`
-	Audited     bool     `json:"audited"`
-	Called      bool     `json:"called"` // 真打了上游（local 恒 false；openai 429/超时也 true）
-	InputTokens int64    `json:"input_tokens,omitempty"` // 决策模型实际派送的采样估算
-	Blocked     bool     `json:"blocked"`
-	DurationMs  int64    `json:"duration_ms"`
-	Categories  []string `json:"categories,omitempty"` // openai 命中类别
+	Method       string   `json:"method"`
+	Audited      bool     `json:"audited"`
+	Called       bool     `json:"called"` // 真打了上游（local 恒 false；openai 429/超时也 true）
+	InputTokens  int64    `json:"input_tokens,omitempty"`
+	OutputTokens int64    `json:"output_tokens,omitempty"`
+	Blocked      bool     `json:"blocked"`
+	DurationMs   int64    `json:"duration_ms"`
+	Categories   []string `json:"categories,omitempty"` // openai 命中类别
+	// 缓存读写仅供决策费用折算。
+	CacheReadTokens, CacheWriteTokens int64 `json:"-"`
 	// Uncovered 记录未送审内容的原因，以及显式阈值但上游未回分数的类别。
 	Uncovered []string `json:"uncovered,omitempty"`
 	Model     string   `json:"model,omitempty"`      // 本方法实际用的模型（记账用真值）
@@ -192,8 +193,7 @@ type Outcome struct {
 	Methods []MethodOutcome `json:"methods,omitempty"`
 }
 
-// DecisionsCaller 生产实现见 upstream.go（走渠道闸门/RPM/2 秒超时）；
-// 测试注入 mock，绝不发真实请求。
+// DecisionsCaller 生产实现见 upstream.go；测试注入 mock。
 type DecisionsCaller func(ctx context.Context, sc SampleContext, questions []Question) (map[string]float64, bool, error)
 
 // SampleContext 导出以便 relay 层与测试注入 caller。
@@ -201,6 +201,7 @@ type SampleContext struct {
 	ChannelID int
 	Sample    []byte
 	Model     string
+	Usage     *DecisionUsage
 }
 
 type Question struct {
@@ -432,7 +433,8 @@ func (a *Auditor) AuditRequest(ctx context.Context, cfg *Config, channelID int, 
 			method.Audited = false
 			method.Reason = "no caller"
 		} else {
-			verdicts, called, err := a.caller(ctx, SampleContext{ChannelID: channelID, Sample: decision, Model: model}, buildQuestions(nlRules))
+			usage := DecisionUsage{InputTokens: estInputTokens(len(decision))}
+			verdicts, called, err := a.caller(ctx, SampleContext{ChannelID: channelID, Sample: decision, Model: model, Usage: &usage}, buildQuestions(nlRules))
 			// caller 自报是否真正发出（Fusion 16:20 中-6）：超时/非 200 但已派发也计调用 1。
 			method.Called = called
 			if err != nil {
@@ -446,7 +448,8 @@ func (a *Auditor) AuditRequest(ctx context.Context, cfg *Config, channelID int, 
 				method.Blocked = blocked
 			}
 			if method.Called {
-				method.InputTokens = int64(len(decision)) / 4
+				method.InputTokens, method.OutputTokens = usage.InputTokens, usage.OutputTokens
+				method.CacheReadTokens, method.CacheWriteTokens = usage.Details.CachedTokens, usage.CacheWriteTokens
 			}
 		}
 		method.DurationMs = a.now().Sub(started).Milliseconds()

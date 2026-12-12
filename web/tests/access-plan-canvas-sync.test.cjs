@@ -216,12 +216,12 @@ test('text: the member dialog and the empty-rule keys all resolve', () => {
         assert.notEqual(sentence, key, `${key} is missing from text.ts`);
         assert.doesNotMatch(sentence, /\{\w+\}/, `${key} has an unfilled placeholder`);
     }
-    assert.equal(planText.accessPlanText('channels.legacyHint'), '已按当前画布线路预选现有渠道，保存后启用/停用渠道将自动同步。');
-    assert.equal(planText.accessPlanText('channels.unassigned', { count: 5 }), '5 个未加入');
-    assert.equal(planText.accessPlanText('routes.unboundChannel'), '未绑定渠道');
+    assert.equal(planText.accessPlanText('channels.legacyHint'), '已按现有线路预选渠道，保存后自动同步启停状态。');
+    assert.equal(planText.accessPlanText('channels.unassigned', { count: 5 }), '5 个渠道未加入');
+    assert.equal(planText.accessPlanText('routes.unboundChannel'), '未选择渠道');
     assert.equal(planText.accessPlanText('routes.noChannelsBound'), '暂无渠道');
-    assert.equal(planText.accessPlanText('routes.emptyRuleHint'), '暂无渠道 · 点编辑补渠道');
-    assert.equal(planText.accessPlanText('routes.addOrEditChannel'), '补渠道 / 编辑');
+    assert.equal(planText.accessPlanText('routes.emptyRuleHint'), '尚未选择渠道，点「编辑」添加');
+    assert.equal(planText.accessPlanText('routes.addOrEditChannel'), '选择渠道');
     assert.equal(planText.accessPlanText('routes.mappingDisabled'), '已停用');
 });
 

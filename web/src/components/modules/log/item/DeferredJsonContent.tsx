@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { Loader2 } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { motion, AnimatePresence } from 'motion/react';
 import JsonView from '@uiw/react-json-view';
 import { githubDarkTheme } from '@uiw/react-json-view/githubDark';
@@ -26,6 +27,7 @@ export function DeferredJsonContent({ content, fallbackText, imagePlaceholders =
     imageText: typeof LogImagePlaceholderText;
     imageString: typeof renderLogImageJsonString;
 }) {
+    const t = useTranslations('log.card');
     const { resolvedTheme } = useTheme();
     const { isOpen } = useMorphingDialog();
     const [shouldRender, setShouldRender] = useState(false);
@@ -93,34 +95,26 @@ export function DeferredJsonContent({ content, fallbackText, imagePlaceholders =
             ) : (
                 <motion.div key="text" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
                     transition={{ duration: 0.2 }} className="min-w-0">
-                    {isTruncated || showingTail ? (
-                        <div className="sticky top-0 z-10 flex flex-wrap items-center gap-2 border-b border-border bg-muted/60 px-3 py-2 text-[11px] text-muted-foreground backdrop-blur md:px-4">
-                            <span>
-                                {showingTail ? '显示最后' : '先显示前'} {(DETAIL_PREVIEW_CHARS / 1024).toLocaleString()} KB
-                                （共 {totalChars.toLocaleString()} 字符）
+                    {isTruncated ? (
+                        <div className="flex min-w-0 items-center gap-1 border-b border-hairline bg-muted px-2 font-sans text-[11px] text-muted-foreground md:sticky md:top-0 md:z-10 md:-mx-4 md:px-4">
+                            <span className="min-w-0 flex-1 tabular-nums">
+                                {t(showingTail ? 'previewTail' : 'previewHead', {
+                                    kb: DETAIL_PREVIEW_CHARS / 1024, count: totalChars.toLocaleString(),
+                                })}
                             </span>
-                            {isTruncated ? (
-                                <>
-                                    <button type="button" onClick={() => { setShowingTail(true); setExpandAll(false); }}
-                                        className="rounded border border-border px-2 py-1 text-foreground hover:bg-muted">
-                                        看最后 {(DETAIL_PREVIEW_CHARS / 1024).toLocaleString()} KB
-                                    </button>
-                                    <button type="button" onClick={() => { setShowingTail(false); setExpandAll(true); }}
-                                        className="rounded border border-border px-2 py-1 text-foreground hover:bg-muted">
-                                        加载全部（较慢）
-                                    </button>
-                                </>
-                            ) : (
-                                <button type="button" onClick={() => { setShowingTail(false); setExpandAll(false); }}
-                                    className="rounded border border-border px-2 py-1 text-foreground hover:bg-muted">
-                                    回到开头
-                                </button>
-                            )}
+                            <button type="button" onClick={() => setShowingTail(!showingTail)}
+                                className="h-11 shrink-0 rounded px-2 font-medium text-foreground hover:bg-card md:h-8">
+                                {t(showingTail ? 'showHead' : 'showTail')}
+                            </button>
+                            <button type="button" onClick={() => setExpandAll(true)}
+                                className="h-11 shrink-0 rounded px-2 font-medium text-foreground hover:bg-card md:h-8">
+                                {t('showAll')}
+                            </button>
                         </div>
                     ) : null}
                     <pre className={cn(
                         'max-w-full min-w-0 p-3 font-mono text-xs leading-relaxed text-muted-foreground md:p-4',
-                        isTruncated || totalChars <= DETAIL_PREVIEW_CHARS ? 'whitespace-pre-wrap break-words [overflow-wrap:anywhere]' : 'whitespace-pre'
+                        isTruncated || totalChars <= DETAIL_PREVIEW_CHARS ? 'whitespace-pre-wrap break-words [overflow-wrap:anywhere]' : 'whitespace-pre max-md:overflow-x-auto'
                     )}>
                         {showImagePlaceholders
                             ? <ImageText text={shownContent ?? ''} /> : shownContent}

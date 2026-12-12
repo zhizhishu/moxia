@@ -16,7 +16,6 @@ type RiskAuditState = ReturnType<typeof useRiskAuditPage>;
 // 预设包条带的文案跟 locale 走：语言包里还没有这组键，条带自带三语（不动语言包）。
 type PresetCopy = {
     title: string;
-    hint: string;
     count: (n: number) => string;
     done: string;
     add: (n: number) => string;
@@ -26,26 +25,23 @@ type PresetCopy = {
 
 const PRESET_COPY: Record<PresetLocale, PresetCopy> = {
     zh_hans: {
-        title: '开源预设规则包',
-        hint: '内置 OWASP / Llama Guard 判断与本地字面词条，一键补齐缺失规则。',
+        title: '内置规则',
         count: (n) => `（${n} 条规则）`,
         done: '已全部导入',
-        add: (n) => `一键导入（+${n} 条）`,
-        emptyAction: (n) => `一键导入推荐安全包（${n} 条）`,
+        add: (n) => `导入 ${n} 条`,
+        emptyAction: (n) => `导入 ${n} 条推荐规则`,
         saved: (n) => `已导入 ${n} 条预设规则`,
     },
     zh_hant: {
-        title: '開源預設規則包',
-        hint: '內建 OWASP / Llama Guard 判斷與本地字面詞條，一鍵補齊缺失規則。',
+        title: '內建規則',
         count: (n) => `（${n} 條規則）`,
         done: '已全部匯入',
-        add: (n) => `一鍵匯入（+${n} 條）`,
-        emptyAction: (n) => `一鍵匯入推薦安全包（${n} 條）`,
+        add: (n) => `匯入 ${n} 條`,
+        emptyAction: (n) => `匯入 ${n} 條推薦規則`,
         saved: (n) => `已匯入 ${n} 條預設規則`,
     },
     en: {
-        title: 'Open-source rule packs',
-        hint: 'OWASP / Llama Guard judgments plus local literal phrases; adds only the rules you are missing.',
+        title: 'Built-in rules',
         count: (n) => ` (${n} rules)`,
         done: 'All imported',
         add: (n) => `Import (+${n})`,
@@ -65,23 +61,23 @@ type ControlCopy = {
 
 const CONTROL_COPY: Record<PresetLocale, ControlCopy> = {
     zh_hans: {
-        switchTo: (label) => `点击切换为「${label}」并立即保存`,
+        switchTo: (label) => `改为「${label}」`,
         local: '本地词条',
-        localTip: '纯本地字面匹配，不经模型打分，阈值不生效',
-        thresholdTip: (value) => `点击把阈值设为 ${value} 并立即保存`,
+        localTip: '只匹配词条，不用打分',
+        thresholdTip: (value) => `阈值设为 ${value}`,
         packsInstalled: (done, total) => `已装 ${done}/${total} 包`,
     },
     zh_hant: {
-        switchTo: (label) => `點擊切換為「${label}」並立即儲存`,
+        switchTo: (label) => `改為「${label}」`,
         local: '本地詞條',
-        localTip: '純本地字面比對，不經模型評分，閾值不生效',
-        thresholdTip: (value) => `點擊把閾值設為 ${value} 並立即儲存`,
+        localTip: '只比對詞條，不用評分',
+        thresholdTip: (value) => `閾值設為 ${value}`,
         packsInstalled: (done, total) => `已裝 ${done}/${total} 包`,
     },
     en: {
         switchTo: (label) => `Click to switch to "${label}" and save`,
         local: 'Local',
-        localTip: 'Literal match only — no model scoring, threshold unused',
+        localTip: 'Matches keywords without scoring',
         thresholdTip: (value) => `Set threshold to ${value} and save`,
         packsInstalled: (done, total) => `${done}/${total} packs installed`,
     },
@@ -179,22 +175,21 @@ export function RulePresetStrip({ state }: { state: RiskAuditState }) {
     return (
         <div className="px-4 py-4 sm:px-6">
             <Disclosure title={copy.title} summary={controls.packsInstalled(done, RULE_PRESET_PACKS.length)} defaultOpen={state.draft.rules.length === 0}>
-                <p className="min-w-0 max-w-full break-words text-xs leading-5 text-muted-foreground">{copy.hint}</p>
-                <ul className="mt-2 grid min-w-0 max-w-full grid-cols-1 gap-2 md:grid-cols-3">
+                <ul className="mt-2 grid min-w-0 max-w-full grid-cols-1 gap-6 md:grid-cols-3">
                     {RULE_PRESET_PACKS.map((pack) => {
                         const missing = missingRulesForPack(pack.id, state.draft.rules, locale);
                         const installed = missing.length === 0;
                         return (
-                            <li key={pack.id} className="flex min-w-0 max-w-full flex-col gap-2 rounded-2xl bg-raised p-4 shadow-raised">
-                                <div className="min-w-0 break-words text-xs font-semibold leading-5">{pack.title[locale]}</div>
-                                <div className="min-w-0 break-words text-[11px] leading-5 text-muted-foreground">{pack.source}{copy.count(pack.rules.length)}</div>
+                            <li key={pack.id} className="flex min-w-0 max-w-full flex-col gap-2">
+                                <div className="min-w-0 break-words text-xs font-semibold leading-5">{pack.title[locale]}{copy.count(pack.rules.length)}</div>
+                                <div className="min-w-0 break-words text-[11px] leading-5 text-muted-foreground">{pack.desc[locale]}</div>
                                 <button
                                     type="button"
                                     disabled={installed || pending}
                                     onClick={() => applyPresetPack(state, pack.id, locale, copy)}
                                     className={cn(
                                         'mt-auto inline-flex min-h-11 min-w-0 items-center justify-center rounded-xl px-2 text-xs font-medium',
-                                        installed ? 'bg-primary/10 text-primary' : cn(btnPrimary, 'w-full justify-center'),
+                                        installed ? 'text-primary' : cn(btnPrimary, 'w-full justify-center'),
                                     )}
                                 >
                                     <span className="min-w-0 truncate">{installed ? copy.done : copy.add(missing.length)}</span>

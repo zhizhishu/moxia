@@ -1,6 +1,7 @@
 'use client';
 
 import { Card } from './risk-fields';
+import { formatAuditCost } from './cost-series';
 import { Button } from '@/components/ui/button';
 
 import type { useRiskAuditPage } from './use-risk-audit-page';
@@ -20,10 +21,10 @@ export function renderRiskCost(state: RiskAuditState) {
         ? t('cost.loadFailed')
         : !costReady
             ? t('cost.loading')
-            : `${t('cost.colOpenai')} ${costTotals.openai} · ${t('cost.colDecisions')} ${costTotals.decisions} · ${t('cost.colBlocked')} ${costTotals.blocked}`;
+            : formatAuditCost(costTotals.cost, costTotals.unpriced, t('cost.unpriced'));
     return (
         <div className="min-w-0 max-w-full overflow-hidden">
-            <Card title={t('cost.title')} desc={t('cost.desc')} collapsible defaultOpen={Boolean(costQuery.isError || hasConfigIncomplete)} summary={costSummary} footer={<span className="min-w-0 max-w-full break-words">{t('cost.hint')}</span>}>
+            <Card title={t('cost.title')} collapsible defaultOpen={Boolean(costQuery.isError || hasConfigIncomplete)} summary={costSummary} footer={<span className="min-w-0 max-w-full break-words">{t('cost.hint')}</span>}>
                 {costQuery.isError ? (
                     <div role="alert" className="flex min-w-0 max-w-full flex-wrap items-center gap-2 px-4 py-4 text-sm text-destructive sm:px-6">
                         <span className="min-w-0 break-words">{t('cost.loadFailed')}</span>
@@ -36,7 +37,7 @@ export function renderRiskCost(state: RiskAuditState) {
                             <thead>
                                 <tr className="border-b border-hairline text-left text-xs text-muted-foreground">
                                     <th className="py-2 pl-4 pr-2 font-medium sm:pl-6">{t('cost.colDate')}</th>
-                                    <th className="w-[112px] px-2 py-2 text-right font-medium">{t('cost.colOpenai')}</th>
+                                    <th className="w-[112px] px-2 py-2 text-right font-medium" title={t('cost.costZeroTip')}>{t('cost.colOpenai')} · $0</th>
                                     <th className="w-[112px] px-2 py-2 text-right font-medium">{t('cost.colDecisions')}</th>
                                     <th className="w-[96px] px-2 py-2 text-right font-medium">{t('cost.colLocal')}</th>
                                     <th className="w-[104px] px-2 py-2 text-right font-medium">{t('cost.colIncomplete')}</th>
@@ -61,7 +62,7 @@ export function renderRiskCost(state: RiskAuditState) {
                                         <td className={`px-2 py-2 text-right text-sm tabular-nums ${tone(row.local_runs)}`}>{row.local_runs}</td>
                                         <td className={`px-2 py-2 text-right text-sm tabular-nums ${tone(row.config_incomplete)}`}>{row.config_incomplete}</td>
                                         <td className={`px-2 py-2 text-right text-sm tabular-nums ${tone(row.blocked)}`}>{row.blocked}</td>
-                                        <td className="py-2 pl-2 pr-4 text-right text-sm text-muted-foreground sm:pr-6" title={t('cost.costZeroTip')}>{t('cost.unestimated')}</td>
+                                        <td className="whitespace-nowrap py-2 pl-2 pr-4 text-right tabular-nums sm:pr-6">{formatAuditCost(row.cost, row.unpriced_calls, t('cost.unpriced'))}</td>
                                     </tr>
                                 ))}
                             </tbody>
@@ -80,10 +81,10 @@ export function renderRiskCost(state: RiskAuditState) {
                                     <li key={row.date} className="min-w-0 max-w-full px-4 py-4">
                                         <div className="flex min-w-0 items-center justify-between gap-2">
                                             <span className="text-xs font-medium tabular-nums text-foreground">{row.date}</span>
-                                            <span className="text-xs text-muted-foreground" title={t('cost.costZeroTip')}>{t('cost.unestimated')}</span>
+                                            <span className="min-w-0 text-right text-sm font-medium tabular-nums [overflow-wrap:anywhere]">{formatAuditCost(row.cost, row.unpriced_calls, t('cost.unpriced'))}</span>
                                         </div>
                                         <dl className="mt-2 grid min-w-0 grid-cols-4 gap-2 text-xs">
-                                            <div className="col-span-2 min-w-0"><dt className="text-[11px] text-muted-foreground">{t('cost.colOpenai')}</dt><dd className={`tabular-nums font-medium ${tone(row.openai_calls)}`}>{row.openai_calls}</dd></div>
+                                            <div className="col-span-2 min-w-0"><dt className="text-[11px] text-muted-foreground">{t('cost.colOpenai')} · $0</dt><dd className={`tabular-nums font-medium ${tone(row.openai_calls)}`}>{row.openai_calls}</dd></div>
                                             <div className="col-span-2 min-w-0"><dt className="text-[11px] text-muted-foreground">{t('cost.colDecisions')}</dt><dd className={`tabular-nums font-medium ${tone(row.decisions_calls)}`}>{row.decisions_calls}</dd></div>
                                             <div className="col-span-2 min-w-0"><dt className="text-[11px] text-muted-foreground">{t('cost.colLocal')}</dt><dd className={`tabular-nums font-medium ${tone(row.local_runs)}`}>{row.local_runs}</dd></div>
                                             <div className="col-span-2 min-w-0"><dt className="text-[11px] text-muted-foreground">{t('cost.colBlocked')}</dt><dd className={`tabular-nums font-medium ${tone(row.blocked)}`}>{row.blocked}</dd></div>

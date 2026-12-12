@@ -475,8 +475,7 @@ export function useReleaseRequestAuditPolicyBlock() {
     });
 }
 
-// ── 审查费用聚合：GET /api/v1/request-audit/cost?days=N（cost 恒 0：OpenAI 精确零费用，decisions 未估算）──
-
+// GET /api/v1/request-audit/cost?days=N · 平台自担，单位美元。
 export type RequestAuditCostDay = {
     date: string;
     openai_calls: number;
@@ -490,6 +489,7 @@ export type RequestAuditCostDay = {
     input_tokens: number;
     output_tokens: number;
     cost: number;
+    unpriced_calls: number;
 };
 
 export function useRequestAuditCost(days = 7) {

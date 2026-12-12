@@ -26,12 +26,14 @@ type RequestAuditRecord struct {
 	// Categories OpenAI 方法命中类别（逗号串）；其它方法为空。
 	Categories string `json:"categories,omitempty"`
 
-	InputTokens int64   `json:"input_tokens"` // 估算 len(sample)/4，与 relay 估算同口径
-	Verdict     string  `gorm:"index" json:"verdict"` // pass / block / unaudited（fail-open）
-	RulesHit    string  `json:"rules_hit,omitempty"`  // 命中规则 id 逗号串
-	MaxScore    float64 `json:"max_score,omitempty"`
-	CostState   string  `json:"cost_state"` // decisions="platform" 平台自担；local/openai="platform_zero" 费用精确 0
-	Reason      string  `json:"reason,omitempty"`
+	InputTokens  int64   `json:"input_tokens"` // 无 usage 时按样本估算
+	OutputTokens int64   `json:"output_tokens"`
+	Cost         float64 `json:"cost"` // 平台自担的美元费用
+	Verdict      string  `gorm:"index" json:"verdict"` // pass / block / unaudited（fail-open）
+	RulesHit     string  `json:"rules_hit,omitempty"`  // 命中规则 id 逗号串
+	MaxScore     float64 `json:"max_score,omitempty"`
+	CostState    string  `json:"cost_state"` // platform / platform_unpriced / platform_zero
+	Reason       string  `json:"reason,omitempty"`
 
 	// SampleText 只在拦截时保存取样原文原样（拦截记录块要查）；pass/unaudited 不存，
 	// 免得全量复制用户请求体。原文原样、不打码（用户 11-28 拍板）。

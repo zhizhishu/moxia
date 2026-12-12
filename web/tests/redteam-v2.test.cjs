@@ -39,7 +39,7 @@ test('V2 case contract has immutable revisions and license-confirmed import', ()
     assert.match(api, /revision: number/);
     assert.match(api, /confirmed_license: true/);
     assert.match(ui, /licenseConfirmed/);
-    assert.match(ui, /版本不可变/);
+    assert.match(ui, /保存会创建新版本，不影响历史记录/);
     // 复制/导出必须用“提交快照”（含已解析的标签），不能直接用未解析的草稿对象。
     assert.match(ui, /caseSubmitSnapshot\(draft, tagsText\)/);
     assert.match(ui, /JSON\.stringify\(\[caseSubmitSnapshot\(draft, tagsText\)\]/);

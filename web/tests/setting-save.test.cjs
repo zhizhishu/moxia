@@ -1040,6 +1040,6 @@ test('locale: think / fast / cache strings exist in all three languages and stay
     }
     const zh = JSON.parse(readFileSync(path.join(__dirname, '..', 'public', 'locale', 'zh_hans.json'), 'utf8')).setting;
     assert.equal(zh.openAIAutoPromptCacheKey.label, '自动省钱缓存（OpenAI）');
-    assert.equal(zh.openAIAutoPromptCacheKey.description, '同一段对话重复的长开头让上游直接复用，更快更省。客户端自己设置过就不动。');
+    assert.equal(zh.openAIAutoPromptCacheKey.description, '自动复用相同的对话开头，保留客户端已有的缓存编号。');
     assert.equal(zh.relayClaudeCLIShapeKeys.label, '补齐 Claude CLI 请求字段');
 });

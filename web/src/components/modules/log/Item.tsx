@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useMemo, useState, useCallback, type ReactNode } from 'react';
-import { ArrowUpFromLine, Loader2, MessageSquare, Send } from 'lucide-react';
+import { ArrowUpFromLine, Loader2, MessageSquare, Send, X } from 'lucide-react';
+import { Close as SheetClose } from '@radix-ui/react-dialog';
 import { useTranslations } from 'next-intl';
 import { create } from 'zustand';
 import { useQuery } from '@tanstack/react-query';
@@ -82,38 +83,38 @@ function LazyLogBodies({ fallbackRequest, fallbackResponse, fallbackUpstreamRequ
     const error = detail.error;
     return (
         <div className="grid grid-cols-1 gap-4 pb-2 md:h-full md:min-h-0 md:grid-cols-2 md:pb-0">
-            <div className="flex min-h-[18rem] min-w-0 flex-col overflow-hidden rounded-2xl max-md:max-h-[70dvh] md:min-h-0" data-slot="code-region">
+            <div className="flex min-h-[18rem] min-w-0 flex-col overflow-hidden rounded-2xl md:min-h-0" data-slot="code-region">
                 <div className="flex min-w-0 shrink-0 items-center gap-2 border-b border-hairline px-4 py-2">
                     <Send className="size-4 shrink-0 text-muted-foreground" />
                     <span className="truncate text-sm font-medium text-card-foreground">{requestLabel}</span>
                     {!isModelTest && <Badge variant="secondary" className="ml-auto max-w-[55%] whitespace-normal text-left text-xs">{inputTokens.toLocaleString()} {tokensLabel} · {cacheHitLabel} {cacheHitTokens.toLocaleString()}</Badge>}
                 </div>
-                <div className="min-h-0 flex-1 overflow-auto p-4 font-mono text-xs">
+                <div className="min-w-0 font-mono text-xs md:min-h-0 md:flex-1 md:overflow-auto md:px-4 md:pb-4">
                     {loading ? <div className="flex items-center gap-2 p-4 text-xs text-muted-foreground"><Loader2 className="size-3.5 animate-spin" />Loading…</div>
                         : error ? <div className="p-4 text-xs text-destructive">{error}</div>
                             : <DeferredJsonContent content={requestContent} fallbackText={noRequestText} imagePlaceholders />}
                 </div>
             </div>
-            <div className="flex min-h-[18rem] min-w-0 flex-col overflow-hidden rounded-2xl max-md:max-h-[70dvh] md:min-h-0" data-slot="code-region">
+            <div className="flex min-h-[18rem] min-w-0 flex-col overflow-hidden rounded-2xl md:min-h-0" data-slot="code-region">
                 <div className="flex min-w-0 shrink-0 items-center gap-2 border-b border-hairline px-4 py-2">
                     <MessageSquare className="size-4 shrink-0 text-muted-foreground" />
                     <span className="truncate text-sm font-medium text-card-foreground">{responseLabel}</span>
                     {!isModelTest && <Badge variant="secondary" className="ml-auto max-w-[55%] whitespace-normal text-left text-xs">{outputTokens.toLocaleString()} {tokensLabel}</Badge>}
                 </div>
-                <div className="min-h-0 flex-1 overflow-auto p-4 font-mono text-xs">
+                <div className="min-w-0 font-mono text-xs md:min-h-0 md:flex-1 md:overflow-auto md:px-4 md:pb-4">
                     {loading ? <div className="flex items-center gap-2 p-4 text-xs text-muted-foreground"><Loader2 className="size-3.5 animate-spin" />Loading…</div>
                         : error ? <div className="p-4 text-xs text-destructive">{error}</div>
                             : <DeferredJsonContent content={responseContent} fallbackText={noResponseText} imagePlaceholders />}
                 </div>
             </div>
             {upstreamRequestBody ? (
-                <div className="flex min-h-[14rem] min-w-0 flex-col overflow-hidden rounded-2xl max-md:max-h-[70dvh] md:col-span-2 md:min-h-0" data-slot="code-region">
+                <div className="flex min-h-[14rem] min-w-0 flex-col overflow-hidden rounded-2xl md:col-span-2 md:min-h-0" data-slot="code-region">
                     <div className="flex min-w-0 shrink-0 items-center gap-2 border-b border-hairline px-4 py-2">
                         <ArrowUpFromLine className="size-4 shrink-0 text-muted-foreground" />
                         <span className="truncate text-sm font-medium text-card-foreground">{upstreamRequestLabel}</span>
                         <span className="ml-auto hidden shrink-0 text-[11px] text-muted-foreground md:block">{upstreamRequestHint}</span>
                     </div>
-                    <div className="min-h-0 flex-1 overflow-auto p-4 font-mono text-xs"><DeferredJsonContent content={upstreamRequestBody} fallbackText={noRequestText} imagePlaceholders /></div>
+                    <div className="min-w-0 font-mono text-xs md:min-h-0 md:flex-1 md:overflow-auto md:px-4 md:pb-4"><DeferredJsonContent content={upstreamRequestBody} fallbackText={noRequestText} imagePlaceholders /></div>
                 </div>
             ) : null}
         </div>
@@ -254,9 +255,9 @@ export const LogCard = React.memo(function LogCard({
         return <MorphingDialog open={false} onOpenChange={handleDetailOpenChange}>{cardTrigger}</MorphingDialog>;
     }
 
-    // 详情主体与页脚：桌面是 morphing 弹窗里的两块，手机是抽屉里的同两块（结构与类名一字未改）。
+    // 桌面弹窗和手机抽屉共用详情主体与页脚。
     const detailBody = (
-        <div className="flex flex-col gap-4 md:min-h-full">
+        <div className="flex flex-col gap-4 max-md:[&_pre[data-slot=code-region]]:max-h-none md:min-h-full">
             <div className={cn(
                 "shrink-0 rounded-xl border px-4 py-3 text-sm font-medium",
                 p.verdict.kind === 'success' ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
@@ -285,20 +286,28 @@ export const LogCard = React.memo(function LogCard({
             {renderDetailFooter(log, p, sensitiveVisible, t)}
         </div>
     );
-    // 手机：同一份详情改用底部抽屉（半屏/全展），桌面仍是 morphing 弹窗。
-    // isMobileViewport() 只在真实浏览器里读 matchMedia：node 测试无 window → 恒走桌面分支，树不变。
-    // 外层包 MorphingDialog 只为给 LazyLogBodies 里的 DeferredJsonContent 提供 isOpen 上下文（不渲染容器）。
+    // 手机的导航和关闭随把手固定在滚动区外。MorphingDialog 只提供正文懒加载用的 isOpen。
     if (isMobileViewport()) {
         return (
             <MorphingDialog open={Boolean(detailOpen)} onOpenChange={handleDetailOpenChange}>
                 <BottomSheet
+                    fullOnly
                     open={Boolean(detailOpen)}
                     onOpenChange={handleDetailOpenChange}
-                    title={<span className="font-mono text-xs text-muted-foreground">#{log.id}</span>}
+                    title={
+                        <span className="flex h-11 items-center gap-1 border-b border-hairline font-normal text-muted-foreground">
+                            <span className="min-w-0 flex-1 truncate font-mono text-xs">#{log.id}</span>
+                            <span className="flex shrink-0 gap-1">
+                                <DetailNavigation onNavigate={onNavigate} canNavigatePrev={canNavigatePrev} canNavigateNext={canNavigateNext} mobile />
+                                <SheetClose aria-label={t('closeDetail')} className="grid size-11 place-items-center rounded-lg hover:text-foreground">
+                                    <X className="size-5" />
+                                </SheetClose>
+                            </span>
+                        </span>
+                    }
                 >
                     <LogDetailQuery logId={log.id}>
-                        {onNavigate ? <DetailNavigation onNavigate={onNavigate} canNavigatePrev={canNavigatePrev} canNavigateNext={canNavigateNext} mobile /> : null}
-                        <div className="mb-3 flex min-w-0 flex-wrap items-center gap-2 text-sm">
+                        <div className="my-3 flex min-w-0 flex-wrap items-center gap-2 text-sm">
                             <ModelAvatar size={28} />
                             <LogRouteHeader variant="detail" {...routeProps} passiveSlot={passiveSlot} />
                         </div>

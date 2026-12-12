@@ -63,8 +63,9 @@ func convertToLLMResponseFromResponses(resp *ResponsesResponse) *model.InternalL
 			}
 		case "function_call":
 			toolCalls = append(toolCalls, model.ToolCall{
-				ID:   outputItem.CallID,
-				Type: "function",
+				ID:    outputItem.CallID,
+				Type:  "function",
+				Index: len(toolCalls),
 				Function: model.FunctionCall{
 					Name:      outputItem.Name,
 					Arguments: outputItem.Arguments,
@@ -75,8 +76,9 @@ func convertToLLMResponseFromResponses(resp *ResponsesResponse) *model.InternalL
 			// re-emitted downstream as a custom_tool_call, so mark it as custom and
 			// carry the freeform input as the tool-call arguments.
 			toolCalls = append(toolCalls, model.ToolCall{
-				ID:   outputItem.CallID,
-				Type: model.ToolCallTypeCustom,
+				ID:    outputItem.CallID,
+				Type:  model.ToolCallTypeCustom,
+				Index: len(toolCalls),
 				Function: model.FunctionCall{
 					Name:      outputItem.Name,
 					Arguments: outputItem.Input,

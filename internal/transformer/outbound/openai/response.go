@@ -76,6 +76,7 @@ func (o *ResponseOutbound) TransformRequest(ctx context.Context, request *model.
 	// Convert to Responses API request format
 	responsesReq := ConvertToResponsesRequest(request)
 	applyGPT62ResponsesCompat(responsesReq, baseUrl)
+	applyMetaMuseResponsesCompat(responsesReq, request.RawAPIFormat, baseUrl)
 
 	// encodeJSONNoHTMLEscape, not json.Marshal: a captured genuine Codex CLI body keeps
 	// <, > and & raw, and the encoder is what makes them raw again on the way out.

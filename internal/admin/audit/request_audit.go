@@ -52,12 +52,13 @@ func ReleaseRequestAuditPolicyBlock(ctx context.Context, blockID string, current
 }
 
 type RequestAuditCostCards struct {
-	Calls        int64 `json:"calls"`
-	InputTokens  int64 `json:"input_tokens"`
-	OutputTokens int64 `json:"output_tokens"`
-	Cost         int64 `json:"cost"`
-	Blocked      int64 `json:"blocked"`
-	Warned       int64 `json:"warned"`
+	Calls         int64   `json:"calls"`
+	InputTokens   int64   `json:"input_tokens"`
+	OutputTokens  int64   `json:"output_tokens"`
+	UnpricedCalls int64   `json:"unpriced_calls"`
+	Cost          float64 `json:"cost"`
+	Blocked       int64   `json:"blocked"`
+	Warned        int64   `json:"warned"`
 }
 
 func RequestAuditCost(ctx context.Context, days int) ([]op.RequestAuditCostDay, RequestAuditCostCards, error) {
@@ -75,6 +76,7 @@ func RequestAuditCost(ctx context.Context, days int) ([]op.RequestAuditCostDay, 
 		cards.InputTokens += row.InputTokens
 		cards.OutputTokens += row.OutputTokens
 		cards.Cost += row.Cost
+		cards.UnpricedCalls += row.UnpricedCalls
 		cards.Blocked += row.Blocked
 		cards.Warned += row.Warned
 	}

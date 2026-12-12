@@ -29,6 +29,7 @@ function pelicanPage(options = {}) {
     const quiet = new Proxy({}, { get: () => () => {} });
     const { PelicanTest } = load('src/components/modules/model-audit/PelicanTest.tsx', {
         react: runtime.react,
+        'next-intl': { useTranslations: () => (key) => key },
         'lucide-react': new Proxy({}, { get: (_, key) => key }),
         '@/components/ui/button': widgets('Button'),
         '@/components/ui/dialog': widgets('Dialog DialogContent DialogDescription DialogHeader DialogTitle'),
@@ -48,7 +49,7 @@ function pelicanPage(options = {}) {
             uploadCreativePNG: async () => ({ stored: false }),
             fetchCreativePNG: async () => new Blob(['png']),
         },
-        './creative-png': { rasterizeCreativeSVG: async () => null },
+        './creative-png': { rasterizeCreative: async () => null },
     });
     const channels = options.channels ?? [{ id: 3, name: 'mistral', enabled: true, type: 0, selected_models: ['m1'] }];
     return { render: () => runtime.render(PelicanTest, { channels }) };

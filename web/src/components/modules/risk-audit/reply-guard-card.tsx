@@ -77,74 +77,74 @@ type Copy = {
 
 const COPY: Record<Locale, Copy> = {
     'zh-hans': {
-        title: '生成中途实时刹停',
-        tip: '本地词条 / 正则零卡顿扫描输出，命中即断流并提示，只扣留最后十几个字；与发送前审查共用总开关与范围。',
-        master: '生成中途实时刹停（零卡顿本地词条/正则）',
-        reasoning: '同时检测思考链（thinking / reasoning）',
-        message: '刹停提示文案', messageOverflow: '提示文案最多 500 字，未保存',
-        addVip: '加入 VIP 底模防漏词兜底预设', vipAdded: '已加入 VIP 底模防漏词兜底', newRule: '新建规则',
-        empty: '还没有规则：先新建一条，或加入 VIP 底模防漏词兜底。',
+        title: '边生成边拦截',
+        tip: '回复命中关键词或正则时停止输出。沿用审查总开关和范围。',
+        master: '检查回复',
+        reasoning: '同时检查思考内容',
+        message: '拦截提示', messageOverflow: '提示超过 500 字，未保存',
+        addVip: '添加 VIP 模型名保护规则', vipAdded: '已添加 VIP 模型名保护', newRule: '新建规则',
+        empty: '还没有规则',
         summary: (keywords, regexes) => `${keywords} 个关键词 · ${regexes} 条正则`,
-        caseSensitiveTag: '区分大小写', reasoningTag: '扫思考链',
+        caseSensitiveTag: '区分大小写', reasoningTag: '检查思考内容',
         switchRule: (name, enabled) => `${enabled ? '停用' : '启用'}规则：${name}`,
         editRule: (name) => `编辑规则：${name}`, deleteRule: (name) => `删除规则：${name}`, deleteConfirm: '确认删除',
         name: '名称', namePlaceholder: '例如：竞品自述', ruleId: '规则 ID', ruleIdPlaceholder: '唯一 ID，例如 rg1',
         keywords: '关键词（一行一个）', keywordsPlaceholder: '每行一个关键词',
-        regexes: '正则（一行一个）', regexesPlaceholder: '每行一条正则（Go RE2）',
-        caseSensitive: '区分大小写', ruleReasoning: '扫思考链', save: '保存', cancel: '取消',
+        regexes: '正则（一行一个）', regexesPlaceholder: '每行一条正则',
+        caseSensitive: '区分大小写', ruleReasoning: '检查思考内容', save: '保存', cancel: '取消',
         problems: {
             needId: '规则 ID 不能为空', dupId: '规则 ID 与其他规则重复', tooManyRules: '最多 100 条规则',
             tooManyPatterns: '单条规则最多 200 个关键词 + 正则', keywordTooLong: '单个关键词最多 128 个字',
-            regexTooLong: '单条正则最多 1024 字节', badRegex: '正则写法有误（括号 / 字符类没闭合，或重复次数超过 1000）',
-            unsupportedRegex: '正则用了 RE2 不支持的语法（前瞻、反向引用、原子组、条件组）',
+            regexTooLong: '正则太长，请缩短后保存', badRegex: '正则有误，请检查括号和重复次数',
+            unsupportedRegex: '不支持这种正则写法，请换一种',
             messageTooLong: '提示文案最多 500 个字',
         },
     },
     'zh-hant': {
-        title: '生成中途即時剎停',
-        tip: '本地詞條 / 正則零卡頓掃描輸出，命中即斷流並提示，只扣留最後十幾個字；與傳送前審查共用總開關與範圍。',
-        master: '生成中途即時剎停（零卡頓本地詞條/正則）',
-        reasoning: '同時檢測思考鏈（thinking / reasoning）',
-        message: '剎停提示文案', messageOverflow: '提示文案最多 500 字，未儲存',
-        addVip: '加入 VIP 底模防漏詞兜底預設', vipAdded: '已加入 VIP 底模防漏詞兜底', newRule: '新建規則',
-        empty: '還沒有規則：先新建一條，或加入 VIP 底模防漏詞兜底。',
+        title: '邊生成邊攔截',
+        tip: '回覆符合關鍵詞或正則時停止輸出。沿用審查總開關和範圍。',
+        master: '檢查回覆',
+        reasoning: '同時檢查思考內容',
+        message: '攔截提示', messageOverflow: '提示超過 500 字，未儲存',
+        addVip: '新增 VIP 模型名稱保護規則', vipAdded: '已新增 VIP 模型名稱保護', newRule: '新增規則',
+        empty: '還沒有規則',
         summary: (keywords, regexes) => `${keywords} 個關鍵詞 · ${regexes} 條正則`,
-        caseSensitiveTag: '區分大小寫', reasoningTag: '掃思考鏈',
+        caseSensitiveTag: '區分大小寫', reasoningTag: '檢查思考內容',
         switchRule: (name, enabled) => `${enabled ? '停用' : '啟用'}規則：${name}`,
         editRule: (name) => `編輯規則：${name}`, deleteRule: (name) => `刪除規則：${name}`, deleteConfirm: '確認刪除',
         name: '名稱', namePlaceholder: '例如：競品自述', ruleId: '規則 ID', ruleIdPlaceholder: '唯一 ID，例如 rg1',
         keywords: '關鍵詞（一行一個）', keywordsPlaceholder: '每行一個關鍵詞',
-        regexes: '正則（一行一個）', regexesPlaceholder: '每行一條正則（Go RE2）',
-        caseSensitive: '區分大小寫', ruleReasoning: '掃思考鏈', save: '儲存', cancel: '取消',
+        regexes: '正則（一行一個）', regexesPlaceholder: '每行一條正則',
+        caseSensitive: '區分大小寫', ruleReasoning: '檢查思考內容', save: '儲存', cancel: '取消',
         problems: {
             needId: '規則 ID 不能為空', dupId: '規則 ID 與其他規則重複', tooManyRules: '最多 100 條規則',
             tooManyPatterns: '單條規則最多 200 個關鍵詞 + 正則', keywordTooLong: '單個關鍵詞最多 128 個字',
-            regexTooLong: '單條正則最多 1024 位元組', badRegex: '正則寫法有誤（括號 / 字元類沒閉合，或重複次數超過 1000）',
-            unsupportedRegex: '正則用了 RE2 不支援的語法（前瞻、反向參照、原子組、條件組）',
+            regexTooLong: '正則太長，請縮短後儲存', badRegex: '正則有誤，請檢查括號和重複次數',
+            unsupportedRegex: '不支援這種正則寫法，請換一種',
             messageTooLong: '提示文案最多 500 個字',
         },
     },
     en: {
-        title: 'Stop generation mid-stream',
-        tip: 'Scans streamed output with local keywords / regexes, no latency: a hit cuts the stream and shows the notice, holding back only the last few characters. Shares the master switch and scope with pre-send review.',
-        master: 'Stop generation mid-stream (local keywords / regexes, no latency)',
-        reasoning: 'Also check the thinking stream (thinking / reasoning)',
-        message: 'Stop notice', messageOverflow: 'The notice is over 500 characters; not saved',
-        addVip: 'Add the VIP base-model leak guard preset', vipAdded: 'VIP base-model leak guard added', newRule: 'New rule',
-        empty: 'No rules yet — create one, or add the VIP base-model leak guard.',
+        title: 'Stop replies as they stream',
+        tip: 'A keyword or pattern match stops the reply. Uses the same switch and scope as request review.',
+        master: 'Check replies',
+        reasoning: 'Also check reasoning',
+        message: 'Block message', messageOverflow: 'Not saved. Use 500 characters or fewer.',
+        addVip: 'Protect VIP model names', vipAdded: 'VIP model rule added', newRule: 'New rule',
+        empty: 'No rules yet',
         summary: (keywords, regexes) => `${keywords} keywords · ${regexes} regexes`,
         caseSensitiveTag: 'case-sensitive', reasoningTag: 'thinking',
         switchRule: (name, enabled) => `${enabled ? 'Disable' : 'Enable'} rule: ${name}`,
         editRule: (name) => `Edit rule: ${name}`, deleteRule: (name) => `Delete rule: ${name}`, deleteConfirm: 'Confirm delete',
         name: 'Name', namePlaceholder: 'e.g. competitor self-claim', ruleId: 'Rule ID', ruleIdPlaceholder: 'Unique ID, e.g. rg1',
         keywords: 'Keywords (one per line)', keywordsPlaceholder: 'One keyword per line',
-        regexes: 'Regexes (one per line)', regexesPlaceholder: 'One Go RE2 regex per line',
-        caseSensitive: 'Case-sensitive', ruleReasoning: 'Check thinking', save: 'Save', cancel: 'Cancel',
+        regexes: 'Regexes (one per line)', regexesPlaceholder: 'One pattern per line',
+        caseSensitive: 'Case-sensitive', ruleReasoning: 'Check reasoning', save: 'Save', cancel: 'Cancel',
         problems: {
             needId: 'Rule ID is required', dupId: 'Rule ID duplicates another rule', tooManyRules: 'At most 100 rules',
             tooManyPatterns: 'At most 200 keywords + regexes per rule', keywordTooLong: 'A keyword may be at most 128 characters',
-            regexTooLong: 'A regex may be at most 1024 bytes', badRegex: 'Invalid regex (unclosed group / class, or repeat count over 1000)',
-            unsupportedRegex: 'Unsupported RE2 syntax (lookaround, backreference, atomic or conditional group)',
+            regexTooLong: 'Shorten the pattern to save it', badRegex: 'Check brackets and repeat counts',
+            unsupportedRegex: 'This pattern uses unsupported syntax',
             messageTooLong: 'The notice may be at most 500 characters',
         },
     },
@@ -165,7 +165,7 @@ type RuleDraft = {
     enabled: boolean;
 };
 
-/** 行摘要：n 个关键词 · n 条正则（+ 区分大小写 / 扫思考链）。 */
+/** 行摘要：n 个关键词 · n 条正则（+ 区分大小写 / 检查思考内容）。 */
 function summaryOf(rule: ReplyGuardRule, copy: Copy): string {
     const parts = [copy.summary(rule.keywords.length, rule.regexes.length)];
     if (rule.case_sensitive) parts.push(copy.caseSensitiveTag);
@@ -352,12 +352,12 @@ export function ReplyGuardCard({ config, onUpdate, disabled = false }: ReplyGuar
                             {guardProblem.ruleId ? `${guardProblem.ruleId} · ${copy.problems[guardProblem.problem]}` : copy.problems[guardProblem.problem]}
                         </p>
                     ) : null}
-                    <ul className="mt-6 min-w-0 max-w-full divide-y divide-hairline">
+                    <ul className="mt-6 min-w-0 max-w-full space-y-4">
                         {guard.rules.length === 0 && !editing ? <li className="py-4 text-sm text-muted-foreground">{copy.empty}</li> : null}
                         {guard.rules.map((rule) => {
                             const name = rule.name || rule.id;
                             return (
-                                <li key={rule.id} className={cn(INTENT_ROW, 'flex min-w-0 max-w-full flex-col gap-4 py-4')}>
+                                <li key={rule.id} className={cn(INTENT_ROW, 'flex min-w-0 max-w-full flex-col gap-4')}>
                                     <div className="flex min-w-0 max-w-full items-start gap-4">
                                         <div className="min-w-0 flex-1">
                                             <div className="min-w-0 break-words text-sm font-semibold leading-5" title={name}>{name}</div>
@@ -365,7 +365,7 @@ export function ReplyGuardCard({ config, onUpdate, disabled = false }: ReplyGuar
                                         </div>
                                         <Switch checked={rule.enabled} onCheckedChange={(enabled) => toggleRule(rule, enabled)}
                                             disabled={disabled} aria-label={copy.switchRule(name, rule.enabled)} />
-                                        <IntentActions>
+                                        <IntentActions pinned={confirmId === rule.id.trim()}>
                                             <button type="button" className={cn(btn, 'size-8 justify-center px-0 max-sm:size-11')} disabled={disabled}
                                                 aria-label={copy.editRule(name)} title={copy.editRule(name)} onClick={() => startEdit(rule, rule.id)}>
                                                 <Pencil className="size-4 shrink-0" aria-hidden="true" />

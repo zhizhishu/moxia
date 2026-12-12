@@ -120,8 +120,8 @@ func releaseRequestAuditPolicyBlock(c *gin.Context) {
 }
 
 // requestAuditCost 按天返回审查调用聚合（next-1130 第 3 笔的费用入口）。
-// query: days 默认 7、上限 90。cost 恒 0——OpenAI 精确零费用、decisions 的
-// 费用估算未实现（占位），接口只数真实调用数。
+// query: days 默认 7、上限 90。决策费用按调用时模型单价折算成美元、由平台承担
+// （缺单价的调用单列）；OpenAI 审查免费。
 func requestAuditCost(c *gin.Context) {
 	days, _ := strconv.Atoi(c.DefaultQuery("days", "7"))
 	if days < 1 {

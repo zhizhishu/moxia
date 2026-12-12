@@ -59,3 +59,43 @@ func TestIsBigChange(t *testing.T) {
 		}
 	}
 }
+
+// Meta's Muse models: "meta" is in the fixed provider order and "muse" is its vendor
+// prefix, so the vendor entry wins over an earlier provider and over a zero price, and a
+// provider outside the order contributes nothing.
+func TestParseLibraryMetaMuseVendorWins(t *testing.T) {
+	raw := `{
+	  "openai":     {"models": {"muse-ember-1.1": {"id": "muse-ember-1.1", "cost": {"input": 9, "output": 9}}}},
+	  "v0":         {"models": {"muse-spark-1.3": {"id": "muse-spark-1.3", "cost": {"input": 0, "output": 0}}}},
+	  "meta":       {"models": {"muse-ember-1.1": {"id": "muse-ember-1.1", "cost": {"input": 0.07, "output": 0.35, "cache_read": 0.002}},
+	                           "muse-spark-1.3": {"id": "muse-spark-1.3", "cost": {"input": 1.25, "output": 4.25, "cache_read": 0.15}}}},
+	  "openrouter": {"models": {"meta/muse-ember-1.1": {"id": "meta/muse-ember-1.1", "cost": {"input": 5, "output": 5}}}}
+	}`
+	var cat modelsDevCatalog
+	if err := json.Unmarshal([]byte(raw), &cat); err != nil {
+		t.Fatal(err)
+	}
+	lib := parseLibrary(cat)
+	// openai's 9/9 never lands (openai is not Muse's vendor), openrouter is not in Provider
+	// at all, and v0's zero price on muse-spark-1.3 is skipped.
+	if len(lib) != 2 {
+		t.Fatalf("got %v", lib)
+	}
+	want := map[string]model.LLMPrice{
+		"muse-ember-1.1": {Input: 0.07, Output: 0.35, CacheRead: 0.002},
+		"muse-spark-1.3": {Input: 1.25, Output: 4.25, CacheRead: 0.15},
+	}
+	for id, p := range want {
+		if lib[id] != p {
+			t.Fatalf("%s: got %+v want %+v", id, lib[id], p)
+		}
+	}
+	for _, name := range []string{"muse-wonder-1.0", "Muse-Ember-1.1"} {
+		if got := vendorForModel(name); got != "meta" {
+			t.Fatalf("vendorForModel(%s) = %q want meta", name, got)
+		}
+	}
+	if p, ok := libraryViewPrice(lib, "meta/muse-ember-1.1"); !ok || p != lib["muse-ember-1.1"] {
+		t.Fatalf("libraryViewPrice(meta/muse-ember-1.1) = %+v, %v", p, ok)
+	}
+}

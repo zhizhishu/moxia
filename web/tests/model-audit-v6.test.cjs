@@ -149,8 +149,7 @@ test('the creative iframe never gets allow-same-origin', () => {
     const src = readFileSync(path.join(__dirname, '..', 'src/components/modules/model-audit/PelicanTest.tsx'), 'utf8');
     assert.match(src, /sandbox="allow-scripts"/);
     assert.equal(/sandbox="[^"]*allow-same-origin/.test(src), false, 'scripts in the frame must not reach our origin');
-    assert.match(src, /每个模型只发 1 次 · 在隔离框里显示 · /);
-    assert.match(src, /7 天后自动删除，收藏的保留/);
+    assert.ok(src.includes("t('retention')"));
 });
 
 /* ------------------------------------------------------------------ 鹈鹕测试页 */
@@ -162,6 +161,7 @@ function pelicanPage(options = {}) {
     const items = options.items ?? [];
     const { PelicanTest } = load('src/components/modules/model-audit/PelicanTest.tsx', {
         react: runtime.react,
+        'next-intl': { useTranslations: () => (key) => key },
         'lucide-react': new Proxy({}, { get: (_, key) => key }),
         '@/components/ui/button': widgets('Button'),
         '@/components/ui/dialog': widgets('Dialog DialogContent DialogDescription DialogHeader DialogTitle'),
@@ -190,7 +190,7 @@ function pelicanPage(options = {}) {
             uploadCreativePNG: async (id, blob) => { state.uploaded.push({ id, size: blob?.size ?? 0 }); return { stored: true }; },
             fetchCreativePNG: async () => new Blob(['png']),
         },
-        './creative-png': { rasterizeCreativeSVG: async () => new Blob(['png'], { type: 'image/png' }) },
+        './creative-png': { rasterizeCreative: async () => new Blob(['png'], { type: 'image/png' }) },
     });
     const channels = options.channels ?? [
         { id: 3, name: 'mistral', enabled: true, type: 0, selected_models: ['deepseek-v4.1-flash', 'zai-glm-5-3'] },
@@ -288,7 +288,7 @@ test('pelican: cards render in a sandboxed frame, failures show why, and deletes
 
     findElement(tree, (n) => n.type === 'Button' && squash(n) === '清空未收藏').props.onClick();
     tree = p.render();
-    assert.match(squash(tree), /收藏的和还在出的不动/);
+    assert.match(squash(tree), /收藏的和正在生成的会保留/);
     assert.equal(p.state.cleared, 0);
     findElement(tree, (n) => n.type === 'Button' && squash(n) === '确定清空').props.onClick();
     assert.equal(p.state.cleared, 1);
@@ -329,7 +329,7 @@ test('pelican: a failure card shows the backend reason and still offers the raw 
     assert.equal(rawLinks.length, 1, 'only the item that has a raw reply offers it');
 });
 
-/* ------------------------------------------------------------------ SVG 自动存 PNG */
+/* ------------------------------------------------------------------ SVG / HTML 自动存 PNG */
 
 test('creative svg intrinsic size: width/height first, viewBox fallback, junk ignored', () => {
     const { creativeSVGIntrinsicSize } = v6();
@@ -358,7 +358,7 @@ test('creative png raster size: long edge clamped to [512, 2048], default when u
     assert.deepEqual(creativePNGRasterSize(null), { width: 1024, height: 768 });
 });
 
-test('creative png candidate: only a finished svg without a stored png gets captured', () => {
+test('creative png candidate: capture finished SVG and HTML only when PNG is missing', () => {
     const { creativePNGCandidate, creativeHasPNG, creativePNGFileName } = v6();
     assert.equal(creativeHasPNG({ png_size: 0 }), false);
     assert.equal(creativeHasPNG({ png_size: 4321 }), true);
@@ -366,13 +366,13 @@ test('creative png candidate: only a finished svg without a stored png gets capt
     const base = { status: 'done', format: 'svg', content: '<svg/>', png_size: 0 };
     assert.equal(creativePNGCandidate(base), true);
     assert.equal(creativePNGCandidate({ ...base, status: 'running' }), false);
-    assert.equal(creativePNGCandidate({ ...base, format: 'html' }), false, '整页 HTML 没有截图库，不自动存 PNG');
+    assert.equal(creativePNGCandidate({ ...base, format: 'html', content: '<html></html>' }), true);
     assert.equal(creativePNGCandidate({ ...base, content: '' }), false);
     assert.equal(creativePNGCandidate({ ...base, png_size: 4096 }), false, 'already stored: never upload twice');
     assert.equal(creativePNGFileName({ id: 42 }), 'creative-42.png');
 });
 
-test('pelican: a finished svg automatically rasterizes and uploads its png once', async () => {
+test('pelican: finished SVG and HTML upload once, stored PNGs are skipped', async () => {
     const p = pelicanPage({
         rounds: [{ round_id: 'r1', kind: 'pelican', prompt: 'x', created_at: new Date().toISOString(), total: 3, active: 0, pinned: 0 }],
         items: [
@@ -385,10 +385,10 @@ test('pelican: a finished svg automatically rasterizes and uploads its png once'
     p.runEffects();
     await setImmediate();
     await setImmediate();
-    assert.deepEqual(p.state.uploaded, [{ id: 7, size: 3 }], 'only the unfinished svg uploads; stored png/html do not');
+    assert.deepEqual(p.state.uploaded, [{ id: 7, size: 3 }, { id: 9, size: 3 }]);
 });
 
-test('pelican: a stored png offers a download, html explains why there is none', () => {
+test('pelican: a stored png offers a download and HTML opens live', () => {
     const p = pelicanPage({
         rounds: [{ round_id: 'r1', kind: 'pelican', prompt: 'x', created_at: new Date().toISOString(), total: 3, active: 0, pinned: 0 }],
         items: [
@@ -405,10 +405,12 @@ test('pelican: a stored png offers a download, html explains why there is none',
     // 放大有 PNG 的那张：放大框里有「下载 PNG」。
     findAll(tree, (n) => n.type === 'button' && n.props['aria-label'] === '放大看')[0].props.onClick();
     assert.match(squash(p.render()), /下载 PNG/);
-    // 放大 HTML 那张：说明整页 HTML 暂不自动存 PNG（SVG 才自动存）。
+    // 放大 HTML 那张：直接看实时画面。
     const tree2 = p.render();
     findAll(tree2, (n) => n.type === 'button' && n.props['aria-label'] === '放大看')[2].props.onClick();
-    assert.match(squash(p.render()), /整页 HTML 暂不自动存 PNG/);
+    const zoom = findAll(p.render(), (n) => n.type === 'iframe').at(-1);
+    assert.match(zoom.props.srcDoc, /<p>hi<\/p>/);
+    assert.equal(zoom.props.sandbox, 'allow-scripts');
 });
 
 /* ------------------------------------------------------------------ 任务页 */

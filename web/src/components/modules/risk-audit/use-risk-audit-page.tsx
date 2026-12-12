@@ -147,7 +147,9 @@ export function useRiskAuditPage(plans: AccessPlan[] = [], pageLocale = 'en') {
         const openai = costRows.reduce((sum, row) => sum + row.openai_calls, 0);
         const decisions = costRows.reduce((sum, row) => sum + row.decisions_calls, 0);
         const blocked = costRows.reduce((sum, row) => sum + row.blocked, 0);
-        return { openai, decisions, blocked };
+        const cost = costRows.reduce((sum, row) => sum + row.cost, 0);
+        const unpriced = costRows.reduce((sum, row) => sum + row.unpriced_calls, 0);
+        return { openai, decisions, blocked, cost, unpriced };
     }, [costRows]);
 
     const channels = useMemo(

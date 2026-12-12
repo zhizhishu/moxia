@@ -187,6 +187,14 @@ function renderCost(overrides = {}) {
     return { tree, text: () => text(tree) };
 }
 
+test('audit cost: partial prices, small amounts and free calls', () => {
+    const { formatAuditCost } = load('src/components/modules/risk-audit/cost-series.ts');
+    assert.equal(formatAuditCost(0.05239, 1, '缺单价'), '$0.0524 · 缺单价');
+    assert.equal(formatAuditCost(0.000002, 0, '缺单价'), '<$0.0001');
+    assert.equal(formatAuditCost(0, 1, '缺单价'), '缺单价');
+    assert.equal(formatAuditCost(0, 0, '缺单价'), '$0');
+});
+
 test('cost card: loading / missing rows shows loading, never the empty state', () => {
     const page = renderCost({ costQuery: { isSuccess: false, isFetching: true } });
     assert.match(page.text(), /cost\.loading/);

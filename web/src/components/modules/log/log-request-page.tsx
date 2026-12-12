@@ -163,7 +163,7 @@ export function renderLogRequestPage(state: LogPageState, logPanelSwitcher: Reac
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-2">
             {activeTotal !== undefined
                 ? <span className="text-xs text-muted-foreground">共 {activeTotal.toLocaleString()} 条{severityFilter !== 'all' ? `（${t(`list.filters.${severityFilter}`)}）` : ''}</span>
-                : <span className="text-xs text-muted-foreground">{countsError ? '总数统计暂不可用' : countsPending ? '总数计算中…' : '总数暂不可用'}</span>}
+                : <span className="text-xs text-muted-foreground">{countsError ? '总数读取失败' : countsPending ? '统计中…' : '总数暂不可用'}</span>}
             <span role="status" aria-live="polite" className="min-w-0 text-xs text-muted-foreground">
                 {isLoading ? '加载中…' : isFetching ? '更新中…' : ''}
             </span>
@@ -294,7 +294,7 @@ export function renderLogRequestPage(state: LogPageState, logPanelSwitcher: Reac
                     <div className="flex items-start gap-2 text-amber-700 dark:text-amber-300">
                         <AlertTriangle className="mt-1 size-4 shrink-0" />
                         <span>
-                            历史日志持久化<b className="font-semibold">未开启</b>：当前只显示最近内存记录（约 100 条，重启即丢），按日期查历史会是空的。
+                            <b className="font-semibold">未保存历史日志。</b>只显示最近约 100 条，重启后清空。
                         </span>
                     </div>
                     <Button
@@ -304,7 +304,7 @@ export function renderLogRequestPage(state: LogPageState, logPanelSwitcher: Reac
                         disabled={setSetting.isPending}
                         className="shrink-0 rounded-lg border-amber-500/50 text-amber-700 hover:bg-amber-500/10 dark:text-amber-300"
                     >
-                        {setSetting.isPending ? '开启中…' : '开启持久化'}
+                        {setSetting.isPending ? '开启中…' : '保存历史日志'}
                     </Button>
                 </div>
             )}
@@ -364,8 +364,8 @@ export function renderLogRequestPage(state: LogPageState, logPanelSwitcher: Reac
             {(isQueryError || countsError) && (
                 <div role="alert" className="flex flex-none flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/5 px-4 py-2 text-sm">
                     <span>{isQueryError
-                        ? logs.length > 0 ? '日志更新失败，当前显示已缓存的记录。' : '日志加载失败，请重试。'
-                        : '日志总数统计失败，列表仍可查看。'}</span>
+                        ? logs.length > 0 ? '更新失败，仍显示上次的记录。' : '日志加载失败，请重试。'
+                        : '总数读取失败，仍可查看列表。'}</span>
                     <Button variant="outline" size="sm" onClick={handleRefresh} disabled={isFetching}>
                         <RefreshCw className={cn('size-3.5', isFetching && 'animate-spin')} />
                         重试

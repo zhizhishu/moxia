@@ -50,7 +50,7 @@ export function CommandSearchButton({
         <button
             type="button"
             aria-label={label ?? '快速跳转'}
-            title="快速跳转到页面或渠道（Ctrl/⌘ + K）"
+            title="查找页面或渠道（Ctrl/⌘ + K）"
             onClick={() => {
                 onOpen?.();
                 setOpen(true);
@@ -144,7 +144,7 @@ export function CommandPalette() {
                 {
                     key: 'shortcut:model-test',
                     group: '功能',
-                    label: '模型测试（渠道内测试）',
+                    label: '测试渠道模型',
                     keywords: 'model test 模型测试 连通性测试 test 测试 渠道测试 channel test',
                     icon: <Search className="size-4" />,
                     onSelect: () => goPage('channel'),
@@ -231,7 +231,7 @@ export function CommandPalette() {
                         className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))]"
                     >
                         {filtered.length === 0 ? (
-                            <div className="px-3 py-10 text-center text-sm text-muted-foreground">没有匹配项，换个词试试</div>
+                            <div className="px-3 py-10 text-center text-sm text-muted-foreground">没有匹配的页面或渠道</div>
                         ) : (
                             filtered.map((entry, index) => {
                                 const showGroup = entry.group !== lastGroup;

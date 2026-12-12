@@ -25,6 +25,7 @@ type BlockResponseCopy = {
     http400: string;
     messageLabel: string;
     mediaNote: string;
+    tooLong: string;
 };
 
 // 文案跟 locale 走：next-intl 语言包里还没有这组键，卡片自己带三语（不动语言包）。
@@ -33,22 +34,25 @@ const COPY: Record<PresetLocale, BlockResponseCopy> = {
         title: '拦截反馈',
         friendly: '友好拒绝（HTTP 200）',
         http400: '报错拦截（HTTP 400）',
-        messageLabel: '拒绝提示文案',
-        mediaNote: '图片、视频等媒体接口仍按 HTTP 400 返回',
+        messageLabel: '拦截提示',
+        tooLong: '提示超过 500 字，未保存',
+        mediaNote: '图片和视频请求仍返回 HTTP 400',
     },
     zh_hant: {
         title: '攔截回饋',
         friendly: '友善拒絕（HTTP 200）',
         http400: '報錯攔截（HTTP 400）',
-        messageLabel: '拒絕提示文案',
-        mediaNote: '圖片、影片等媒體介面仍按 HTTP 400 回傳',
+        messageLabel: '攔截提示',
+        tooLong: '提示超過 500 字，未儲存',
+        mediaNote: '圖片和影片請求仍回傳 HTTP 400',
     },
     en: {
         title: 'Block response',
         friendly: 'Friendly refusal (HTTP 200)',
         http400: 'Error (HTTP 400)',
-        messageLabel: 'Refusal message',
-        mediaNote: 'Image, video and other media endpoints still return HTTP 400',
+        messageLabel: 'Block message',
+        tooLong: 'Not saved. Use 500 characters or fewer.',
+        mediaNote: 'Image and video requests still return HTTP 400.',
     },
 };
 
@@ -65,9 +69,10 @@ export function BlockResponseCard({ state }: { state: RiskAuditState }) {
         setText(stored);
     }
     // 失焦 / 回车才提交：去空白后与已存值一样就不发保存（空 = 交回后端默认文案）。
+    const tooLong = blockMessageTooLong(text.trim());
     const commit = () => {
         const trimmed = text.trim();
-        if (trimmed === stored.trim() || blockMessageTooLong(trimmed)) return;
+        if (trimmed === stored.trim() || tooLong) return;
         state.saveBlockResponse({ block_message: trimmed || undefined });
     };
 
@@ -96,9 +101,11 @@ export function BlockResponseCard({ state }: { state: RiskAuditState }) {
                         onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); }}
                         placeholder={DEFAULT_BLOCK_MESSAGE}
                         aria-label={copy.messageLabel}
+                        aria-invalid={tooLong}
                         className={inputCls}
                     />
                 </Field>
+                {tooLong ? <p role="alert" className="mt-2 text-xs text-destructive">{copy.tooLong}</p> : null}
             </div>
             {mode === 'friendly_refusal' ? (
                 <p className="mt-2 min-w-0 max-w-full break-words text-[11px] leading-5 text-muted-foreground">{copy.mediaNote}</p>

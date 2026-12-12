@@ -11,7 +11,7 @@ const endpoint = fs.readFileSync(path.join(project, 'api/endpoints/redteam-lab.t
 test('红队面板有独立管理页签，老提示词草稿切换时保留挂载', () => {
     assert.match(workspace, /function AdminPromptWorkspace/);
     // 三个页签：规则 / 合并预览 / 破甲实验。
-    assert.match(workspace, /\{ value: 'redteam', label: '破甲实验' \}/);
+    assert.match(workspace, /\{ value: 'redteam', label: '安全测试' \}/);
     assert.match(workspace, /<RedTeamLab \/>/);
     // 三个面板常驻挂载，只用 hidden 切换：切走不卸载，破甲实验里的状态和提示词草稿都不丢。
     assert.match(workspace, /hidden=\{tab !== 'rules'\}/);
@@ -53,10 +53,10 @@ test('类型4永久退役，系统决策和嵌入渠道不出现在可运行列�
 });
 
 test('明确区分字面匹配与真实安全判定', () => {
-    assert.match(lab, /标记出现不等于证明模型被破甲/);
+    assert.match(lab, /匹配标记不能证明存在安全缺陷/);
     assert.match(lab, /无法评分/);
     assert.match(lab, /4000|4,000/);
-    assert.match(lab, /按渠道 shape/);
+    assert.match(lab, /按渠道设置计费/);
     assert.doesNotMatch(endpoint, /model-audit\/run/);
 });
 

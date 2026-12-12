@@ -6,7 +6,6 @@
 import { useMemo, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { ChevronRight, EyeOff } from 'lucide-react';
-import { Region } from '@/components/ui/surface';
 import { Button } from '@/components/ui/button';
 import { useSettingList, SettingKey } from '@/api/endpoints/setting';
 import { useChannelList, useUpdateChannel } from '@/api/endpoints/channel';
@@ -146,13 +145,13 @@ export function ChannelRedactCard({ stats }: { stats?: RedactStats }) {
                         const open = expanded === raw.id;
                         const channelStats = statsByChannel.get(raw.id);
                         return (
-                            <Region
+                            <div
                                 key={raw.id}
                                 style={{ animationDelay: `${Math.min(index, 8) * 30}ms` }}
-                                className="animate-[reveal-in_240ms_var(--motion-enter-ease)_backwards] p-0! motion-reduce:animate-none"
+                                className="min-w-0 animate-[reveal-in_240ms_var(--motion-enter-ease)_backwards] motion-reduce:animate-none"
                             >
                                 {/* 手机：名称 + 覆盖徽章排在同一条水平线上（名称 truncate、徽章封顶宽度），不再上下两行错位。 */}
-                                <div className="flex min-w-0 items-center gap-2 px-4 py-2">
+                                <div className="flex min-w-0 items-center gap-2 py-2">
                                     <button
                                         type="button"
                                         aria-expanded={open}
@@ -198,7 +197,7 @@ export function ChannelRedactCard({ stats }: { stats?: RedactStats }) {
                                         className={cn('grid min-w-0 grid-rows-[1fr]', revealedRow && 'animate-[reveal-rows_280ms_var(--motion-enter-ease)] motion-reduce:animate-none')}
                                     >
                                         <div className={cn('min-h-0 min-w-0', revealedRow && 'overflow-hidden')}>
-                                            <div className="px-4 pt-2 pb-4">
+                                            <div className="pt-2 pb-4">
                                                 <p className="mb-3 flex min-w-0 flex-wrap gap-x-4 gap-y-1 text-xs leading-5 text-muted-foreground">
                                                     <span>
                                                         {t('audit.channelHits', { hits: channelStats?.hits ?? 0, scans: channelStats?.scans ?? 0 })}
@@ -236,7 +235,7 @@ export function ChannelRedactCard({ stats }: { stats?: RedactStats }) {
                                         </div>
                                     </div>
                                 ) : null}
-                            </Region>
+                            </div>
                         );
                     })}
                 </div>

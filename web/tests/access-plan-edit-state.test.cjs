@@ -164,7 +164,7 @@ test('unsaved-changes strings exist in en / zh_hans / zh_hant', () => {
         for (const k of keys) assert.ok(typeof dict[k] === 'string' && dict[k].length > 0, `${loc}.${k}`);
     }
     const zh = JSON.parse(readFileSync(path.join(__dirname, '../public/locale/zh_hans.json'), 'utf8')).accessPlan.unsaved;
-    assert.equal(zh.description, '改动还没保存，确定要关？');
+    assert.equal(zh.description, '关闭后，未保存的改动会丢失。');
 });
 
 // ── 源码守卫 ──

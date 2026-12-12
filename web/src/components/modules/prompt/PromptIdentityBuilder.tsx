@@ -122,11 +122,11 @@ export function PromptIdentityBuilder({
                     </div>
                     <div className="col-span-4 min-w-0 md:col-span-4 lg:col-span-6">
                         <p className="mb-2 flex items-center gap-1 text-xs font-medium text-muted-foreground">
-                            模板草稿预览
+                            模板预览
                             <HelpTip content={t('identityBuilder.isolationTip')} />
                         </p>
                         <div aria-label="助手模板预览" data-slot="code-region" className="whitespace-pre-wrap break-words rounded-2xl p-4 font-mono text-xs leading-5 [overflow-wrap:anywhere]">
-                            {preview || '填写助手名称后会显示可插入的文字模板。'}
+                            {preview || '输入助手名称后可预览。'}
                         </div>
                     </div>
                 </div>

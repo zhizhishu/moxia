@@ -146,7 +146,7 @@ test('管理UI只改普通提示词配置、草稿不丢且含管理者专用范
     assert.match(preview, /不会调用模型/, '预览页要说明只在本站算、不调模型');
     // 左栏是应用先后、越具体的越靠外：不能再说反。
     assert.match(preview, /越具体的规则在最终提示词里越靠外/);
-    assert.match(preview, /左栏从上到下是加进去的先后/);
+    assert.match(preview, /按列表顺序添加/);
     assert.doesNotMatch(preview, /范围小的靠里/);
     // 排序入口：列表可上移/下移，页面调 /reorder 提交全量顺序。
     assert.match(list, /promptRuleCanMove\(rules, rule\.id, 'up'\)/);

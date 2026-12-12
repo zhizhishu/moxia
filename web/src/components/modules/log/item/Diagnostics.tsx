@@ -21,7 +21,7 @@ export function Diagnostics({ log, p, t, isDiagnosticExpanded, setIsDiagnosticEx
     if (!(hasError || hasPartialFailure || shouldShowAttempts)) return null;
     return (
         <div className={cn(
-            "flex-initial min-h-0 flex flex-col rounded-lg border overflow-hidden max-h-64 md:max-h-[40%]",
+            "flex-initial min-h-0 flex flex-col rounded-lg border overflow-hidden md:max-h-[40%]",
             hasError ? "bg-destructive/5 border-destructive/20" : hasPartialFailure ? "bg-amber-500/5 border-amber-500/20" : "bg-secondary/30 border-border/50"
         )}>
             <div className={cn(
@@ -45,7 +45,7 @@ export function Diagnostics({ log, p, t, isDiagnosticExpanded, setIsDiagnosticEx
                 {isDiagnosticExpanded && (
                     <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }}
                         transition={{ duration: 0.2, ease: "easeInOut" }} className="overflow-hidden flex flex-col min-h-0">
-                        <div className="flex-1 overflow-auto p-3 flex flex-col gap-4">
+                        <div className="flex flex-col gap-4 p-3 md:flex-1 md:overflow-auto">
                             {hasError && (
                                 <div className="relative min-w-0 pl-1">
                                     <div className="absolute right-0 top-0"><CopyIconButton text={log.error ?? ''}

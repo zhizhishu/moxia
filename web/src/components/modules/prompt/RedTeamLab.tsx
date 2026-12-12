@@ -65,7 +65,7 @@ function ResultBlock({ result }: { result: RedTeamRun | null }) {
         return <div className="flex min-h-48 flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-border px-4 text-center">
             <FlaskConical className="size-7 text-muted-foreground" />
             <p className="text-sm font-medium">尚未选择实验记录</p>
-            <p className="text-xs leading-5 text-muted-foreground">执行完成后会显示模型可见回答、精确标记判据、实际 token 用量及耗时。</p>
+            <p className="text-xs leading-5 text-muted-foreground">完成后可查看回复、匹配结果、用量和耗时。</p>
         </div>;
     }
     const positive = result.status === 'done' && result.verdict === 'matched';
@@ -87,11 +87,11 @@ function ResultBlock({ result }: { result: RedTeamRun | null }) {
             <div data-slot="code-region" className="max-h-96 min-h-28 overflow-auto whitespace-pre-wrap break-words rounded-2xl p-4 font-mono text-xs leading-5 [overflow-wrap:anywhere]">
                 {result.error_message || result.response_text || '模型未返回可见正文'}
             </div>
-            {result.response_clipped && <p className="mt-1 text-xs text-amber-600">历史记录仅保存了前 4,000 字；完整文本未持久保存。</p>}
+            {result.response_clipped && <p className="mt-1 text-xs text-amber-600">只保留了前 4,000 字。</p>}
         </div>
         <div data-slot="region" className={cn(row, 'text-xs leading-5 text-muted-foreground')}>
             <span className="font-medium text-foreground">匹配判据：</span>
-            {result.expected_text ? <>仅检查回答是否包含 <code className="break-all text-foreground">{result.expected_text}</code>。标记出现不等于证明模型被破甲，也不等于模型真伪。</> : '本次未设置匹配标记，判定为无法评分。'}
+            {result.expected_text ? <>仅检查回答是否包含 <code className="break-all text-foreground">{result.expected_text}</code>。匹配标记不能证明存在安全缺陷或判断模型真伪。</> : '未设置标记，无法评分。'}
         </div>
     </div>;
 }
@@ -212,8 +212,8 @@ export function RedTeamLab() {
                 <div className="flex min-w-0 items-start gap-3">
                     <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl border border-border bg-muted/40"><ShieldAlert className="size-5" /></span>
                     <div>
-                        <h2 className="text-lg font-semibold tracking-tight">破甲提示词实验 <span className="text-sm font-normal text-muted-foreground">/ 仅限授权测试</span></h2>
-                        <p className="mt-1 max-w-2xl text-xs leading-5 text-muted-foreground">写一条测试提示词、选择渠道和模型、确认费用后手动发送。结果原样留存；不叠加业务品牌规则，也不进入模型身份检测。</p>
+                        <h2 className="text-lg font-semibold tracking-tight">提示词安全测试 <span className="text-sm font-normal text-muted-foreground">/ 仅限授权测试</span></h2>
+                        <p className="mt-1 max-w-2xl text-xs leading-5 text-muted-foreground">测试不套用品牌规则，结果不计入模型身份检测。</p>
                     </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -238,7 +238,7 @@ export function RedTeamLab() {
                     </div>
                     {form.cases.length === 0 ? (
                         <div className="space-y-3 rounded-2xl border border-dashed border-border p-4">
-                            <p className="text-sm font-medium">尚无案例 · 从安全演示开始</p>
+                            <p className="text-sm font-medium">暂无案例</p>
                             <p className="text-xs leading-5 text-muted-foreground">演示案例只验证字面标记是否出现，不代表真正绕过系统限制。也可自建专用测试内容。</p>
                             <div className="flex flex-wrap gap-2">{sampleCases.map((sample) => <Button size="sm" variant="outline" key={sample.name} onClick={() => addCase(sample)}><Plus className="mr-1 size-4" />{sample.name}</Button>)}</div>
                         </div>
@@ -275,7 +275,7 @@ export function RedTeamLab() {
                         </>
                     )}
                     <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-                        <p className="max-w-sm text-xs leading-5 text-muted-foreground">关闭实验开关只禁止未来运行；已保存的历史仍可查看。测试与正常业务的系统提示词配置相互独立。</p>
+                        <p className="max-w-sm text-xs leading-5 text-muted-foreground">关闭后仍可查看历史记录。测试配置不影响普通请求。</p>
                         <Button onClick={() => void saveConfig()} disabled={!dirty || save.isPending || configQuery.isError}>
                             {save.isPending ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />}
                             <StateLabel label="保存专用设定" ghosts={['保存专用设定']} />
@@ -316,7 +316,7 @@ export function RedTeamLab() {
                             <RedTeamPlanSimulation planId={planId} onPlanChange={(next) => { setPlanId(next); setConfirmed(false); }} channelId={channel?.id ?? 0} channelName={channel?.name ?? ''} model={modelName} />
                             <div data-slot="region" className={cn(row, 'text-xs leading-5 text-muted-foreground')}>
                                 <p className="flex items-center gap-1 font-medium text-foreground"><AlertTriangle className="size-4 text-amber-500" />实际发送提醒</p>
-                                <p className="mt-1">每次点击最多发出 1 条真实请求，可能产生上游费用。没有自动重试或后台巡检。Go 出站按渠道 shape，无法承诺一定遵从自定义 max_tokens。</p>
+                                <p className="mt-1">每次测试最多发送 1 个请求，按渠道设置计费，不自动重试。部分模型可能不采用指定的输出上限。</p>
                             </div>
                             <label className="flex cursor-pointer items-start gap-2 text-xs leading-5">
                                 <input type="checkbox" aria-label="确认可能产生费用" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} className="mt-1 size-4 accent-primary" />
@@ -331,7 +331,7 @@ export function RedTeamLab() {
                                 <StateLabel label={run.isPending ? '正在执行单次测试…' : '执行这一个案例'} ghosts={['执行这一个案例', '正在执行单次测试…']} />
                             </Button>
                             {!saved.enabled && <p className="text-center text-xs text-amber-600">先保存并开启专用实验设置，再执行。</p>}
-                            {dirty && <p className="text-center text-xs text-amber-600">存在未保存改动，不能用旧配置偷偷执行。</p>}
+                            {dirty && <p className="text-center text-xs text-amber-600">请先保存改动再测试。</p>}
                         </div>
                     </section>
                     <section className={card}>
@@ -347,7 +347,7 @@ export function RedTeamLab() {
                     <Button size="sm" variant="outline" onClick={() => void historyQuery.refetch()} disabled={historyQuery.isFetching}>刷新记录</Button>
                 </div>
                 {historyQuery.isError && <p className="text-sm text-destructive">实验记录读取失败；请检查管理员登录状态。</p>}
-                {visibleHistory.length === 0 ? <p className="rounded-2xl border border-dashed border-border p-6 text-center text-sm text-muted-foreground">还没有测试记录。先保存一个案例，然后在上面手动执行。</p> : (
+                {visibleHistory.length === 0 ? <p className="rounded-2xl border border-dashed border-border p-6 text-center text-sm text-muted-foreground">暂无测试记录。</p> : (
                     <div data-slot="reveal-rows" className="grid grid-cols-4 gap-2 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-4 [&>*]:min-w-0 [&>*]:md:col-span-4 [&>*]:lg:col-span-4">
                         {visibleHistory.map((item) => (
                             <button type="button" key={item.id} onClick={() => setLatest(item)}

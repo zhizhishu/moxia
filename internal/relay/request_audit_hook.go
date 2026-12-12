@@ -12,6 +12,7 @@ import (
 	"github.com/zhizhishu/moxia/internal/helper"
 	dbmodel "github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/price"
 	"github.com/zhizhishu/moxia/internal/relay/balancer"
 	"github.com/zhizhishu/moxia/internal/relay/bodycache"
 	"github.com/zhizhishu/moxia/internal/relay/requestaudit"
@@ -319,7 +320,7 @@ func resolveAuditChannel(ctx context.Context, channelID int, estInputTokens int6
 // recordAuditRecord 把一笔审查写进 request_audit_records（next-1130 第 3 笔改为
 // 逐方法一行：Methods 里每个跑过的方法一行，method 列区分 local/openai/decisions，
 // 旧行视为 decisions）。同步插入（本地库）；失败只记日志不影响放行/拦截结论。
-// OpenAI 行费用精确 0（moderations 不计费口径）；decisions 行沿用平台自担 tokens 记账；
+// OpenAI 免费；决策费用按调用时的模型基础价记录，平台自担。
 // SampleText 逐方法只在拦住或有命中时存原文（见 auditSampleText），未命中行留空。
 func recordAuditRecord(apiKeyID, userID, channelID int, model string, input requestaudit.RequestInput, outcome requestaudit.Outcome, dur time.Duration) {
 	recorder := snapshot.CurrentAuditRecorder()
@@ -386,16 +387,17 @@ func recordAuditRecord(apiKeyID, userID, channelID int, model string, input requ
 		if rec.Reason == "" && !outcome.Audited {
 			rec.Reason = outcome.Reason
 		}
-		if method.Method == requestaudit.MethodOpenAI || method.Method == requestaudit.MethodLocal {
-			// 免费精确 0（Fusion 中-6：与「未估算」分开）：moderations 不计费、本地字面
-			// 零上游——这两行 cost_state=platform_zero 是确定的真零。
-			rec.CostState = "platform_zero"
-			rec.InputTokens = 0
+		if method.Method == requestaudit.MethodDecisions && method.Called {
+			rec.InputTokens, rec.OutputTokens = method.InputTokens, method.OutputTokens
+			p := price.GetLLMPrice(rec.AuditModel)
+			if p == nil || p.IsZero() {
+				rec.CostState = "platform_unpriced"
+			} else {
+				rec.CostState = "platform"
+				rec.Cost = decisionAuditCost(method, *p)
+			}
 		} else {
-			// decisions 是平台自担但费用未估算（占位口径）：tokens 记账保留供查询，
-			// cost_state=platform 的含义是「有成本、未换算」，页面不得把它当 0 展示。
-			rec.CostState = "platform"
-			rec.InputTokens = method.InputTokens
+			rec.CostState = "platform_zero"
 		}
 		// 命中规则与分数：按行所属方法过滤 findings（openai 的 findings RuleID 带
 		// "openai:" 前缀；local/decisions 是规则 id）。
@@ -429,6 +431,13 @@ func recordAuditRecord(apiKeyID, userID, channelID int, model string, input requ
 			log.Warnf("request audit record insert failed: %v", err)
 		}
 	}
+}
+
+func decisionAuditCost(m requestaudit.MethodOutcome, p dbmodel.LLMPrice) float64 {
+	// 决策输入总数已含缓存读写，不能再按普通输入重复计价。
+	uncached := max(0, m.InputTokens-m.CacheReadTokens-m.CacheWriteTokens)
+	return (float64(uncached)*p.Input + float64(m.OutputTokens)*p.Output +
+		float64(m.CacheReadTokens)*p.CacheRead + float64(m.CacheWriteTokens)*p.CacheWrite) * 1e-6
 }
 
 // internalTestChannelNil 让 hook 跳过渠道测试/模型检测的进程内入口

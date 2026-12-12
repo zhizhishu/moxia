@@ -359,7 +359,7 @@ Imports below are direct handler → admin package edges, not exclusive ownershi
 - [internal/requestctx](internal/requestctx) (4 Go files, including tests): shared authorization/routing access-plan resolution.
 - [internal/snapshot](internal/snapshot) (7 Go files, including tests): shared cache snapshots and narrow runtime ports.
   Subtrees: `auditconfig/`, `channeltype/`
-- [internal/transformer](internal/transformer) (227 Go files, including tests): inbound/unified model/outbound protocol conversion.
+- [internal/transformer](internal/transformer) (230 Go files, including tests): inbound/unified model/outbound protocol conversion.
   Subtrees: `inbound/`, `model/`, `outbound/`
 - [internal/utils](internal/utils) (30 Go files, including tests): shared utility packages.
   Subtrees: `cache/`, `diff/`, `diskspace/`, `imageprobe/`, `log/`, `mime/`, `safe/`, `shutdown/`, `snowflake/`, `tokenizer/`, `xredact/`,

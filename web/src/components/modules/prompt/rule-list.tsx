@@ -94,7 +94,7 @@ function RuleRow({ rule, selected, hasDraft, canMoveUp, canMoveDown, moveDisable
                         {preview}
                     </div>
                 ) : (
-                    <div className="mt-0.5 truncate text-xs text-muted-foreground/50">（还没写内容）</div>
+                    <div className="mt-0.5 truncate text-xs text-muted-foreground/50">暂无内容</div>
                 )}
             </td>
             <td className="px-2 py-3">
@@ -114,7 +114,7 @@ function RuleRow({ rule, selected, hasDraft, canMoveUp, canMoveDown, moveDisable
                 </div>
             </td>
             <td className="px-2 py-3" onClick={(event) => event.stopPropagation()}>
-                <label className="flex cursor-pointer items-center" title={rule.enabled ? '已启用，点开关关闭后请求原样转发' : '已关闭，打开后按位置加进系统提示词'}>
+                <label className="flex cursor-pointer items-center" title={rule.enabled ? '关闭此规则' : '启用此规则'}>
                     <Switch
                         checked={rule.enabled}
                         disabled={togglePending}
@@ -150,7 +150,7 @@ function RuleRow({ rule, selected, hasDraft, canMoveUp, canMoveDown, moveDisable
                         type="button"
                         onClick={onOpen}
                         aria-label={`编辑规则 ${rule.name}`}
-                        title="打开编辑弹窗"
+                        title="编辑规则"
                         className="inline-flex size-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground max-sm:size-11"
                     >
                         <ChevronRight className="size-4" />
@@ -214,10 +214,10 @@ function RuleCard({ rule, selected, hasDraft, canMoveUp, canMoveDown, moveDisabl
                             {preview}
                         </div>
                     ) : (
-                        <div className="mt-0.5 truncate text-xs text-muted-foreground/50">（还没写内容）</div>
+                        <div className="mt-0.5 truncate text-xs text-muted-foreground/50">暂无内容</div>
                     )}
                 </div>
-                <label className="flex shrink-0 cursor-pointer items-center" onClick={(event) => event.stopPropagation()} title={rule.enabled ? '已启用，点开关关闭后请求原样转发' : '已关闭，打开后按位置加进系统提示词'}>
+                <label className="flex shrink-0 cursor-pointer items-center" onClick={(event) => event.stopPropagation()} title={rule.enabled ? '关闭此规则' : '启用此规则'}>
                     <Switch
                         checked={rule.enabled}
                         disabled={togglePending}
@@ -263,7 +263,7 @@ function RuleCard({ rule, selected, hasDraft, canMoveUp, canMoveDown, moveDisabl
                         type="button"
                         onClick={onOpen}
                         aria-label={`编辑规则 ${rule.name}`}
-                        title="打开编辑弹窗"
+                        title="编辑规则"
                         className={action}
                     >
                         <ChevronRight className="size-4" />
@@ -357,7 +357,7 @@ export function RuleList({
                 </Button>
                 <Button type="button" size="sm" variant="outline" className="h-9 shrink-0 rounded-xl px-3 max-sm:h-11" onClick={onRedteam}>
                     <Siren className="size-4" />
-                    破甲实验
+                    安全测试
                 </Button>
                 <Button type="button" size="sm" className="h-9 shrink-0 rounded-xl px-3 max-sm:h-11" onClick={onNew}>
                     <Plus className="size-4" />
@@ -375,7 +375,7 @@ export function RuleList({
                     <div className="px-4 py-12 text-center text-sm text-muted-foreground">
                         {rules.length === 0 ? (
                             <span className="inline-flex flex-col items-center gap-3">
-                                <span>还没有规则。新建一条，写好内容，选好作用范围再保存。</span>
+                                <span>暂无规则</span>
                                 <Button type="button" size="sm" className="rounded-xl" onClick={onNew}>
                                     <Plus className="size-4" />
                                     新建规则
@@ -434,7 +434,7 @@ export function RuleList({
                                 <td colSpan={6} className="px-4 py-12 text-center text-sm text-muted-foreground sm:px-5">
                                     {rules.length === 0 ? (
                                         <span className="inline-flex flex-col items-center gap-3">
-                                            <span>还没有规则。新建一条，写好内容，选好作用范围再保存。</span>
+                                            <span>暂无规则</span>
                                             <Button type="button" size="sm" className="rounded-xl" onClick={onNew}>
                                                 <Plus className="size-4" />
                                                 新建规则
@@ -474,7 +474,7 @@ export function RuleList({
                 <span className="ml-auto flex min-w-0 items-center gap-1">
                     按叠加顺序排列，越靠下越靠外
                     <InfoTip label="叠加顺序说明">
-                        表从上到下就是加进系统提示词的先后：越靠下的规则越靠外。同一类规则之间用 ↑ ↓ 调先后；范围选「所有方案 + 所有渠道 + 所有模型」就是那条全局规则。
+                        从上到下依次添加，同类规则可用箭头调整顺序。
                     </InfoTip>
                 </span>
             </div>

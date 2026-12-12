@@ -21,7 +21,7 @@ import {
 // 合并预览页：选 方案 / 模型 / 最后走的渠道 / 谁在调，看这次会加哪几条、模型最后看到什么。
 // 命中和合并文本都由后端 /preview 在本地算（不发上游请求），前端只展示，不自己再拼一遍。
 
-const CLIENT_SYSTEM_PLACEHOLDER = '贴一段客户端自带的 system / developer 指令（可选）';
+const CLIENT_SYSTEM_PLACEHOLDER = '粘贴客户端原有的系统指令（可选）';
 
 /** 参数变了先等一小会儿再问后端，免得每敲一个字发一次。 */
 const PREVIEW_DEBOUNCE_MS = 250;
@@ -116,7 +116,7 @@ export function MergePreview({
                     if (activeKey.current !== key) return;
                     // 出错就把上一次的结果清掉：宁可空着说失败，也不拿旧结果当当前预览。
                     setView(null);
-                    setError((cause as ApiError | undefined)?.message || '预览没算出来，稍后再试');
+                    setError((cause as ApiError | undefined)?.message || '预览失败，请稍后重试');
                     setPending(false);
                 });
         }, PREVIEW_DEBOUNCE_MS);
@@ -138,7 +138,7 @@ export function MergePreview({
                                 <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
-                                <SelectItem value="0">没选方案的 Key</SelectItem>
+                                <SelectItem value="0">未绑定方案的 Key</SelectItem>
                                 {plans.map((plan) => (
                                     <SelectItem key={plan.id} value={String(plan.id)}>{plan.display_name || plan.slug}</SelectItem>
                                 ))}
@@ -151,7 +151,7 @@ export function MergePreview({
                             value={model}
                             onChange={(event) => setModel(event.target.value)}
                             list="prompt-preview-models"
-                            placeholder="请求模型名；留空 = 不带模型"
+                            placeholder="请求模型名（选填）"
                             aria-label="预览用的模型"
                             className={selectClass}
                         />
@@ -160,7 +160,7 @@ export function MergePreview({
                         </datalist>
                     </label>
                     <div className="grid min-w-0 gap-1 text-xs text-muted-foreground">
-                        <span>最后走的渠道</span>
+                        <span>实际渠道</span>
                         <SearchableSelect
                             value={String(effectiveChannel)}
                             onValueChange={(next) => setChannelId(Number(next))}
@@ -171,7 +171,7 @@ export function MergePreview({
                         />
                     </div>
                     <div className="grid gap-1 text-xs text-muted-foreground">
-                        谁在调
+                        调用者
                         <div role="radiogroup" aria-label="谁在调用" className="inline-flex min-h-11 items-center rounded-xl bg-muted p-0.5 text-sm">
                             {([
                                 { value: false, label: '普通用户' },
@@ -193,7 +193,7 @@ export function MergePreview({
                             ))}
                         </div>
                     </div>
-                    <span className="text-xs text-muted-foreground sm:ml-auto">在这里查看合并效果，不会调用模型</span>
+                    <span className="text-xs text-muted-foreground sm:ml-auto">预览不会调用模型</span>
                 </div>
                 <label className="mt-3 grid gap-1 text-xs text-muted-foreground">
                     客户端示例（可选）
@@ -213,21 +213,21 @@ export function MergePreview({
                 </section>
             ) : error ? (
                 <section role="alert" className="rounded-3xl border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive sm:p-5">
-                    预览没算出来：{error}
+                    预览失败：{error}
                 </section>
             ) : view === null ? (
                 <section className="flex items-center justify-center gap-2 rounded-3xl border border-border bg-card py-10 text-sm text-muted-foreground">
                     <Loader2 className="size-4 animate-spin" />
-                    正在按这些条件算…
+                    正在生成预览…
                 </section>
             ) : (
                 <div className={cn('grid grid-cols-4 items-start gap-3 transition-opacity md:grid-cols-8 lg:grid-cols-12', stale && 'opacity-60')}>
                     <section aria-label="命中结论" className="col-span-4 min-w-0 rounded-3xl border border-border bg-card p-4 sm:p-6 md:col-span-8 lg:col-span-5">
                         <div className="flex items-center justify-between gap-2">
-                            <h3 className="text-sm font-semibold">这次会加哪几条</h3>
-                            {stale ? <span className="text-xs text-muted-foreground">正在重算…</span> : null}
+                            <h3 className="text-sm font-semibold">生效规则</h3>
+                            {stale ? <span className="text-xs text-muted-foreground">更新中…</span> : null}
                         </div>
-                        <p className="mt-1 text-xs text-muted-foreground">{view.matchedCount} 条会加上。左栏从上到下是加进去的先后（先全局、后更具体的），越具体的规则在最终提示词里越靠外；灰的是这次不命中的。</p>
+                        <p className="mt-1 text-xs text-muted-foreground">{view.matchedCount} 条生效。按列表顺序添加，越具体的规则在最终提示词里越靠外。</p>
                         <ul data-slot="reveal-rows" className="mt-4 grid content-start gap-2">
                             {view.matches.map(({ rule, matched, reason }) => {
                                 const tags = promptRuleScopeTags(rule, planNames, channelNames);
@@ -256,7 +256,7 @@ export function MergePreview({
                     </section>
 
                     <section aria-label="最终系统提示词" className="col-span-4 min-w-0 rounded-3xl border border-border bg-card p-4 sm:p-6 md:col-span-8 lg:col-span-7">
-                        <h3 className="text-sm font-semibold">模型最后看到的系统提示词</h3>
+                        <h3 className="text-sm font-semibold">合并后的系统提示词</h3>
                         <div className="mt-4 grid content-start gap-2">
                             {view.segments.map((seg, index) => {
                                 const isClient = seg.position === 'client';
@@ -268,7 +268,7 @@ export function MergePreview({
                                         className={cn('rounded-2xl p-4', isClient && 'outline-1 -outline-offset-1 outline-primary/40')}
                                     >
                                         <p className={cn('text-xs font-semibold', isClient ? 'text-primary' : 'text-muted-foreground')}>
-                                            {isClient ? '客户端（用户自带的系统提示词，原样保留）' : `${seg.name}（${seg.position === 'after' ? '后面' : '前面'}）`}
+                                            {isClient ? '客户端原文' : `${seg.name}（${seg.position === 'after' ? '后面' : '前面'}）`}
                                         </p>
                                         {emptyClient ? (
                                             <p className="mt-2 text-sm text-muted-foreground">{PROMPT_RULE_CLIENT_EMPTY_HINT}</p>
@@ -280,7 +280,7 @@ export function MergePreview({
                             })}
                         </div>
                         <p className="mt-3 text-xs leading-5 text-muted-foreground">
-                            Claude Code 自带的计费头和身份块在真实请求里仍排第一，规则插在它后面。这里是纯文字示意，各协议的真实分块以实际转发为准。
+                            Claude Code 的计费和身份信息保留在最前面。
                         </p>
                     </section>
                 </div>

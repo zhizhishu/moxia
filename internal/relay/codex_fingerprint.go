@@ -8,10 +8,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/zhizhishu/moxia/internal/transformer/inbound"
 	transformerModel "github.com/zhizhishu/moxia/internal/transformer/model"
 	"github.com/zhizhishu/moxia/internal/transformer/outbound"
-	"github.com/google/uuid"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound/openai"
 )
 
 const (
@@ -43,6 +44,11 @@ func (ra *relayAttempt) shouldUseCodexFingerprint() bool {
 	if ra == nil || ra.channel == nil || !shouldApplyChannelCloak(ra.channel.Cloak) {
 		return false
 	}
+	// Meta's Responses API is not a codex backend: the codex body (agent prompt, default tools,
+	// reasoning.context, client_metadata, text-before-call replay) breaks it.
+	if ra.targetsMetaMuseResponses() {
+		return false
+	}
 	switch ra.channel.Type {
 	case outbound.OutboundTypeOpenAIResponse:
 		return true
@@ -51,6 +57,19 @@ func (ra *relayAttempt) shouldUseCodexFingerprint() bool {
 	default:
 		return false
 	}
+}
+
+// targetsMetaMuseResponses reports whether this attempt goes to Meta's Responses API.
+func (ra *relayAttempt) targetsMetaMuseResponses() bool {
+	var req *transformerModel.InternalLLMRequest
+	if ra.relayRequest != nil {
+		req = ra.internalRequest
+	}
+	modelName := ""
+	if req != nil {
+		modelName = req.Model
+	}
+	return openai.IsMetaMuseResponsesTarget(modelName, channelOutboundBaseURL(ra.channel, req))
 }
 
 func (ra *relayAttempt) inboundLooksLikeCodexClient() bool {

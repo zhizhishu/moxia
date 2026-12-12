@@ -53,7 +53,7 @@ const record = {
     created_at: '2026-11-27T08:00:00Z', verdict: 'unaudited', reason: 'config_incomplete',
 };
 const daily = { date: '2026-11-27', config_incomplete: 37, decisions_calls: 0, openai_calls: 0, local_runs: 0, blocked: 0 };
-const warning = '审查模型未选，当前未审查';
+const warning = '没选决策模型，请求暂不审查';
 const label = '配置不完整·未审';
 let raw = '';
 let records = [];
@@ -148,7 +148,7 @@ switch (process.argv[1]) {
 case 'legacy-banner':
     for (const config of [rawBase, { ...rawBase, model: '' }, { ...rawBase, model: '  ' }]) {
         const html = render(config);
-        const top = beforeSection(html, messages.riskAudit.decision.title);
+        const top = beforeSection(html, '>' + messages.riskAudit.decision.title + '<');
         const alerts = [...top.matchAll(/<([a-z][\w-]*)\b([^>]*\brole="alert"[^>]*)>([\s\S]*?)<\/\1>/gi)];
         const banner = alerts.find((match) => match[3].replace(/<[^>]+>/g, '').includes(warning));
         assert.ok(banner, 'missing top-of-page alert: ' + warning);

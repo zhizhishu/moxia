@@ -117,12 +117,12 @@ export function Disclosure({ title, summary, aside, defaultOpen = false, classNa
         }
     }
     return (
-        <div data-slot="region" className={cn('min-w-0 max-w-full rounded-2xl bg-surface-region', className)}>
+        <div className={cn('min-w-0 max-w-full', className)}>
             <div className="flex min-w-0 max-w-full items-center gap-2">
-                <button type="button" aria-expanded={open} onClick={() => { setOpen((current) => !current); setRevealed(true); }} className="flex min-h-10 w-full min-w-0 flex-1 items-center gap-2 px-4 py-2 text-left text-xs font-medium leading-5 text-foreground max-sm:min-h-11">
+                <button type="button" aria-expanded={open} onClick={() => { setOpen((current) => !current); setRevealed(true); }} className="flex min-h-11 w-full min-w-0 flex-1 items-center gap-2 rounded-lg py-2 text-left text-sm font-medium leading-5 hover:bg-muted/30">
                     <span className="min-w-0 flex-1 break-words">{title}</span>
                     {summary ? (
-                        <span className="min-w-0 max-w-[60%] shrink truncate rounded-full bg-raised px-2 py-0.5 text-[11px] font-normal tabular-nums text-muted-foreground shadow-raised">{summary}</span>
+                        <span className="min-w-0 max-w-[50%] shrink truncate text-xs font-normal tabular-nums text-muted-foreground">{summary}</span>
                     ) : null}
                     <ChevronRight
                         className={cn(
@@ -132,7 +132,7 @@ export function Disclosure({ title, summary, aside, defaultOpen = false, classNa
                         aria-hidden="true"
                     />
                 </button>
-                {aside ? <span className="flex shrink-0 items-center pr-4">{aside}</span> : null}
+                {aside ? <span className="flex shrink-0 items-center">{aside}</span> : null}
             </div>
             {open ? (
                 <div
@@ -140,7 +140,7 @@ export function Disclosure({ title, summary, aside, defaultOpen = false, classNa
                     className={cn('grid min-w-0 grid-rows-[1fr]', revealed && 'animate-[reveal-rows_280ms_var(--motion-enter-ease)] motion-reduce:animate-none')}
                 >
                     <div className={cn('min-h-0 min-w-0', revealed && 'overflow-hidden')}>
-                        <div className="min-w-0 max-w-full px-4 pb-4">{children}</div>
+                        <div className="min-w-0 max-w-full pt-2">{children}</div>
                     </div>
                 </div>
             ) : null}
@@ -265,9 +265,13 @@ export function NumberField({ value, max, step, ariaLabel, className, onCommit }
             value={text}
             onChange={(event) => setText(event.target.value)}
             onBlur={commit}
-            onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); }}
+            onKeyDown={(event) => {
+                if (event.key === 'Enter') event.currentTarget.blur();
+                if (event.key === 'Escape') setText(server);
+            }}
             aria-label={ariaLabel}
             inputMode="decimal"
+            placeholder="—"
             step={step}
             className={cn(inputCls, 'tabular-nums', className)}
         />

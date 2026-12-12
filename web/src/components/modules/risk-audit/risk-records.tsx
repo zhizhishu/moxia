@@ -134,7 +134,6 @@ function RecordsState({ state, error, t }: {
     return (<>
         <ShieldCheck className="mx-auto size-6 text-muted-foreground/60" />
         <p className="mt-2 text-sm text-muted-foreground">{t('records.empty')}</p>
-        <p className="mx-auto mt-1 max-w-xl text-xs leading-5 text-muted-foreground/80">{t('records.hint')}</p>
     </>);
 }
 
@@ -182,7 +181,6 @@ export function renderRiskRecords(state: RiskAuditState) {
         <div className="min-w-0 max-w-full overflow-hidden">
             <Card
                 title={t('records.title')}
-                desc={t('records.desc')}
                 footer={(
                     <>
                         <span className="min-w-0 max-w-full break-words">{t('records.total', { n: recordsTotal })}</span>
@@ -311,7 +309,7 @@ export function renderRiskRecords(state: RiskAuditState) {
                             <RecordsState state={notice} error={errorText} t={t} />
                         </div>
                     ) : (
-                        <ul className="divide-y divide-hairline">
+                        <ul className="space-y-2">
                             {records.map((record) => {
                                 const expanded = expandedRecords.has(record.id);
                                 const sample = record.sample_text ?? '';

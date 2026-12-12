@@ -198,7 +198,7 @@ test('一句话：按作用域换成大白话', () => {
     const channelNames = new Map([[10, 'gemini_claude']]);
     assert.match(
         m.promptRuleOneLineSummary(rule({ plan_mode: 'selected', plan_ids: [7], include_no_plan: true, position: 'before' }), names, channelNames),
-        /VIP 方案、没选方案的 Key 的请求，不管走哪个渠道，都在系统提示词的前面加这段/,
+        /VIP 方案、未绑定方案的 Key 的请求，不限渠道，都在系统提示词的前面加这段/,
     );
     assert.match(
         m.promptRuleOneLineSummary(rule({ channel_mode: 'include', channel_ids: [10], model_mode: 'selected', models: ['claude-*'], audience: 'admin_only', position: 'after' }), names, channelNames),

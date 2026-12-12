@@ -1,7 +1,7 @@
 'use client';
 
 // ② 审查范围卡：卡壳（标题 / 折叠 / 头部摘要）与「排除优先」这一句留在本层，控件全部复用
-// common/policy-scope 的共享选择器（Redact / 提示词规则同一份实现），词条与矩阵文案保持 riskAudit 原样。
+// common/policy-scope 的共享选择器（Redact / 提示词规则同一份实现），矩阵文案共用 policyScope。
 //
 // 口径（未变）：
 //   - 三档：暂停审查 / 全站生效 / 自定义范围；改动走 saveScope，范围没配齐时留在草稿里并说明原因；
@@ -17,7 +17,7 @@ import {
     PlanChannelScopePicker, withPolicyScope,
     type PlanChannelScopeCopy, type PolicyScope, type ScopeModeLabels, type ScopeTranslate,
 } from '../../common/policy-scope';
-import { riskMatrixCopy } from './scope-plan-matrix';
+import { matrixCopyFor } from '../../common/policy-scope/PlanMatrixGrid';
 import { scopeExcludeTargets, scopeFullyExcluded, scopePreviewText, scopeTargets, showsExcludePriority } from './scope-draft';
 import { normalizePresetLocale, type PresetLocale } from './rule-presets';
 import { Card, CardBody } from './risk-fields';
@@ -28,17 +28,17 @@ type RiskAuditState = ReturnType<typeof useRiskAuditPage>;
 /** 共享选择器的措辞覆盖：riskAudit 没为高级面板 / 残留行走词条库的部分，按页面语言给三种写法。 */
 const SCOPE_COPY: Record<PresetLocale, { advanced: string; orphans: (n: number) => string; orphansClear: string }> = {
     zh_hans: {
-        advanced: '高级精准配置（整方案 / 整渠道 / 排除项）',
+        advanced: '高级设置',
         orphans: (n) => `${n} 个目标已失效`,
         orphansClear: '清理',
     },
     zh_hant: {
-        advanced: '進階精準設定（整方案 / 整渠道 / 排除項）',
+        advanced: '進階設定',
         orphans: (n) => `${n} 個目標已失效`,
         orphansClear: '清理',
     },
     en: {
-        advanced: 'Advanced targeting (plans / channels / exclusions)',
+        advanced: 'Advanced settings',
         orphans: (n) => `${n} stale target${n === 1 ? '' : 's'}`,
         orphansClear: 'Clear',
     },
@@ -76,6 +76,7 @@ function scopeCopy(locale: string, t: ScopeTranslate): PlanChannelScopeCopy {
 
 export function RiskScope({ state }: { state: RiskAuditState }) {
     const t = useTranslations('riskAudit');
+    const policy = useTranslations('policyScope');
     const { draft, saveScope, channels, plans } = state;
     const includes = scopeTargets(draft);
     const excludes = scopeExcludeTargets(draft);
@@ -109,14 +110,9 @@ export function RiskScope({ state }: { state: RiskAuditState }) {
                         lookupsReady={plans.length > 0 && channels.length > 0}
                         translate={t}
                         summary={preview}
-                        matrixCopy={riskMatrixCopy(state.locale)}
+                        matrixCopy={matrixCopyFor(policy)}
                         copy={scopeCopy(state.locale, t)}
                         modeLabels={modeLabels}
-                        extra={(
-                            <p className="mt-2 min-w-0 max-w-full break-words text-[11px] leading-5 text-muted-foreground">
-                                {t('decision.scopeTip')}
-                            </p>
-                        )}
                     />
                     {showsExcludePriority(draft) ? (
                         <p className="mt-2 min-w-0 max-w-full break-words text-[11px] leading-5 text-amber-700 dark:text-amber-400">

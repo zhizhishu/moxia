@@ -9,7 +9,8 @@ import { BottomSheet } from '@/components/ui/bottom-sheet';
 import { Button } from '@/components/ui/button';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { SlideConfirm } from '@/components/ui/slide-confirm';
-import { Region, Surface } from '@/components/ui/surface';
+import { Surface } from '@/components/ui/surface';
+import { INTENT_ACTIONS_CLASS, INTENT_ROW } from '../../ui/intent-actions';
 import { toast } from '@/components/common/Toast';
 import { getApiErrorMessage } from '@/api/error-message';
 import { cn } from '@/lib/utils';
@@ -178,7 +179,7 @@ export function EventStream({
 
     return (
         <Surface>
-            <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
+            <div className={cn(INTENT_ROW, 'flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2')}>
                 <h2 className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">{t('events.title')}</h2>
                 {items.length > 0 ? (confirmClear ? (
                     <SlideConfirm
@@ -192,7 +193,7 @@ export function EventStream({
                         type="button"
                         variant="ghost"
                         size="sm"
-                        className="shrink-0 text-muted-foreground"
+                        className={cn(INTENT_ACTIONS_CLASS, 'text-muted-foreground')}
                         onClick={() => setConfirmClear(true)}
                         aria-label={t('events.clear')}
                         title={t('events.clear')}
@@ -244,16 +245,16 @@ export function EventStream({
                     {items.map((event, index) => {
                         const open = expandedId === event.id;
                         return (
-                            <Region
+                            <div
                                 key={event.id}
                                 style={{ animationDelay: `${Math.min(index, 8) * 30}ms` }}
-                                className="animate-[reveal-in_240ms_var(--motion-enter-ease)_backwards] p-0! motion-reduce:animate-none"
+                                className="min-w-0 animate-[reveal-in_240ms_var(--motion-enter-ease)_backwards] motion-reduce:animate-none"
                             >
                                 <button
                                     type="button"
                                     aria-expanded={open}
                                     onClick={() => openRow(event)}
-                                    className="flex min-h-11 w-full min-w-0 items-center gap-2 px-4 py-2 text-left md:min-h-9"
+                                    className="flex min-h-11 w-full min-w-0 items-center gap-2 py-2 text-left md:min-h-9"
                                 >
                                     <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{formatEventTime(event.created_at)}</span>
                                     <span className="min-w-0 flex-1">
@@ -282,13 +283,13 @@ export function EventStream({
                                 {open ? (
                                     <div className="grid min-w-0 grid-rows-[1fr] animate-[reveal-rows_280ms_var(--motion-enter-ease)] motion-reduce:animate-none">
                                         <div className="min-w-0 overflow-hidden">
-                                            <div className="px-4">
+                                            <div className="py-2">
                                                 <EventDetail event={event} />
                                             </div>
                                         </div>
                                     </div>
                                 ) : null}
-                            </Region>
+                            </div>
                         );
                     })}
                 </div>

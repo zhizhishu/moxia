@@ -1,6 +1,6 @@
 'use client';
 
-// No '@/' imports (G3). 物理参数一比一照 proto/mx.js 的 bindSheet / paint / pickSnap：
+// No '@/' imports (G3). 默认物理参数沿用 proto/mx.js 的 bindSheet / paint / pickSnap：
 // 半屏 54%、全展 84%、顶部橡皮筋 0.22、甩动阈值 0.55px/ms、投影 140ms、暗幕上限 0.42、
 // 底部 64px 裙边（-bottom-16 + pb-16 + 高度 +4rem），吸附 420ms / 关闭 300ms 走 enter 曲线。
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -13,6 +13,7 @@ const join = (...v: Array<string | false | null | undefined>) => v.filter(Boolea
 const FULL_RATIO = 0.84;
 /** 半屏：内容占视口 54%，即 y = H * (1 - 0.54)。 */
 const HALF_RATIO = 0.54;
+const FULL_ONLY_RATIO = 0.92;
 /** 向上越界的橡皮筋阻尼。 */
 const RUBBER = 0.22;
 /** 甩动速度阈值（px/ms）。 */
@@ -32,7 +33,7 @@ const MIN_DT = 8;
 type Snap = 'full' | 'half' | 'closed';
 
 const reducedMotion = () => typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-const yFor = (snap: Snap, H: number) => (snap === 'closed' ? H : H * (1 - (snap === 'full' ? FULL_RATIO : HALF_RATIO)));
+const entryOffset = (H: number) => reducedMotion() ? 0 : H * (1 - FULL_ONLY_RATIO);
 
 /** 从 computed style 的 matrix 读当前 translateY：抓手中途可打断，不跳位。 */
 const translateYOf = (el: HTMLElement | null) => {
@@ -54,20 +55,25 @@ type DragState = {
     y: number;
 };
 
-export function BottomSheet({ open, onOpenChange, title, description, children, className }: {
+export function BottomSheet({ open, onOpenChange, title, description, children, className, fullOnly = false }: {
     open: boolean;
     onOpenChange: (open: boolean) => void;
     title?: ReactNode;
     description?: ReactNode;
     children: ReactNode;
     className?: string;
+    fullOnly?: boolean;
 }): ReactElement {
+    const openSnap = fullOnly ? 'full' : 'half';
+    const fullRatio = fullOnly ? FULL_ONLY_RATIO : FULL_RATIO;
+    const yFor = useCallback((snap: Snap, H: number) =>
+        snap === 'closed' ? H : H * (1 - (snap === 'full' ? fullRatio : HALF_RATIO)), [fullRatio]);
     const sheetRef = useRef<HTMLDivElement | null>(null);
     const headerRef = useRef<HTMLDivElement | null>(null);
     const mountedRef = useRef(false);
     const closeTimer = useRef<number | null>(null);
     const dragRef = useRef<DragState | null>(null);
-    const snapRef = useRef<Snap>('half');
+    const snapRef = useRef<Snap>(openSnap);
     const [mounted, setMounted] = useState(false);
     const [height, setHeight] = useState(0);
     const [y, setY] = useState(0);
@@ -96,14 +102,15 @@ export function BottomSheet({ open, onOpenChange, title, description, children, 
         setHeight(H);
         setDragging(false);
         setVisibleHeight(0);
-        paint(H, true, CLOSE_MS);
+        const duration = fullOnly ? 200 : CLOSE_MS;
+        paint(fullOnly ? translateYOf(sheetRef.current) + entryOffset(H) : H, true, duration);
         closeTimer.current = window.setTimeout(() => {
             closeTimer.current = null;
             mountedRef.current = false;
             setMounted(false);
             if (notify) onOpenChange(false);
-        }, reducedMotion() ? 1 : CLOSE_MS);
-    }, [onOpenChange, paint, stopTimer]);
+        }, reducedMotion() ? 1 : duration);
+    }, [fullOnly, onOpenChange, paint, stopTimer]);
 
     const closeRef = useRef(close);
     useEffect(() => {
@@ -113,39 +120,38 @@ export function BottomSheet({ open, onOpenChange, title, description, children, 
     const settle = useCallback((snap: Snap, H: number) => {
         const target = yFor(snap, H);
         snapRef.current = snap;
-        paint(target, true, SNAP_MS);
+        paint(target, true, fullOnly ? 280 : SNAP_MS);
         setVisibleHeight(Math.round(H - target));
-    }, [paint]);
+    }, [fullOnly, paint, yFor]);
 
-    // 外部 open：true → 无过渡贴到 closed 位挂载，下一帧过渡到 half；false → 先退场再卸载（不再回传）。
+    // 单档抽屉从全展位下方短距离淡入；默认仍从屏外滑到半屏。
     useEffect(() => {
         if (open) {
             stopTimer();
             const H = window.innerHeight;
             dragRef.current = null;
-            snapRef.current = 'half';
+            snapRef.current = openSnap;
             mountedRef.current = true;
             setDragging(false);
             setHeight(H);
             setMotion({ animate: false, dur: 0 });
-            setY(H);
+            setY(fullOnly ? yFor(openSnap, H) + entryOffset(H) : H);
             setVisibleHeight(0);
             setMounted(true);
             const raf = window.requestAnimationFrame(() => {
-                // 强制一次样式计算，让"无过渡贴到底"的那一帧真的落地，否则进场过渡会被合并掉。
+                // 强制一次样式计算，让"无过渡挂载"的那一帧真的落地，否则进场过渡会被合并掉。
                 if (sheetRef.current) void sheetRef.current.offsetHeight;
                 const nextH = window.innerHeight;
-                const target = yFor('half', nextH);
+                const target = yFor(openSnap, nextH);
                 setHeight(nextH);
-                setMotion({ animate: true, dur: reducedMotion() ? 1 : SNAP_MS });
-                setY(target);
+                paint(target, true, fullOnly ? 240 : SNAP_MS);
                 setVisibleHeight(Math.round(nextH - target));
             });
             return () => window.cancelAnimationFrame(raf);
         }
         if (mountedRef.current) closeRef.current(false);
         return undefined;
-    }, [open, stopTimer]);
+    }, [open, openSnap, fullOnly, paint, stopTimer, yFor]);
 
     useEffect(() => {
         if (!mounted) return;
@@ -159,7 +165,7 @@ export function BottomSheet({ open, onOpenChange, title, description, children, 
         };
         window.addEventListener('resize', onResize);
         return () => window.removeEventListener('resize', onResize);
-    }, [mounted]);
+    }, [mounted, yFor]);
 
     useEffect(() => () => {
         if (closeTimer.current !== null) window.clearTimeout(closeTimer.current);
@@ -172,7 +178,7 @@ export function BottomSheet({ open, onOpenChange, title, description, children, 
     }, [mounted, visibleHeight]);
 
     const onHandlePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-        if (dragRef.current) return;
+        if (dragRef.current || (fullOnly && (e.target as Element).closest('button'))) return;
         stopTimer();
         const H = window.innerHeight;
         const startY = translateYOf(sheetRef.current) || yFor(snapRef.current, H);
@@ -192,7 +198,7 @@ export function BottomSheet({ open, onOpenChange, title, description, children, 
         const drag = dragRef.current;
         if (!drag) return;
         const H = height || window.innerHeight;
-        const fullY = H * (1 - FULL_RATIO);
+        const fullY = yFor('full', H);
         const raw = drag.startY + (e.clientY - drag.startClientY);
         // 越过全展位往上继续拉是橡皮筋，避免整张抽屉被甩出屏幕。
         const next = raw < fullY ? fullY - (fullY - raw) * RUBBER : raw;
@@ -212,7 +218,7 @@ export function BottomSheet({ open, onOpenChange, title, description, children, 
         setDragging(false);
         const H = window.innerHeight;
         setHeight(H);
-        const fullY = H * (1 - FULL_RATIO);
+        const fullY = yFor('full', H);
         if (drag.vy > FLICK && drag.y > fullY + FLICK_GAP) {
             close(true);
             return;
@@ -222,7 +228,8 @@ export function BottomSheet({ open, onOpenChange, title, description, children, 
             return;
         }
         const projected = drag.y + drag.vy * FLICK_PROJECT;
-        const nearest = (['full', 'half', 'closed'] as Snap[]).reduce(
+        const snaps: Snap[] = fullOnly ? ['full', 'closed'] : ['full', 'half', 'closed'];
+        const nearest = snaps.reduce(
             (best, snap) => (Math.abs(projected - yFor(snap, H)) < Math.abs(projected - yFor(best, H)) ? snap : best),
             'full' as Snap
         );
@@ -231,9 +238,15 @@ export function BottomSheet({ open, onOpenChange, title, description, children, 
     };
 
     const halfY = height * (1 - HALF_RATIO);
-    const scrimOpacity = height > 0 ? Math.max(0, Math.min(1, (height - y) / (height - halfY))) * SCRIM_MAX : 0;
-    const sheetTransition = motion.animate ? `transform ${motion.dur}ms var(--motion-enter-ease)` : 'none';
-    const scrimTransition = motion.animate ? `opacity ${motion.dur}ms var(--motion-enter-ease)` : 'none';
+    const visible = visibleHeight > 0;
+    const panelHeight = fullOnly ? Math.round(height * FULL_ONLY_RATIO) : visibleHeight;
+    const scrimOpacity = fullOnly ? (visible ? SCRIM_MAX : 0)
+        : height > 0 ? Math.max(0, Math.min(1, (height - y) / (height - halfY))) * SCRIM_MAX : 0;
+    const easing = fullOnly && !visible ? 'var(--motion-exit-ease)' : 'var(--motion-enter-ease)';
+    const timing = `${motion.dur}ms ${easing}`;
+    const sheetTransition = motion.animate ? `transform ${timing}${fullOnly ? `, opacity ${timing}` : ''}` : 'none';
+    const scrimTransition = !motion.animate ? 'none'
+        : fullOnly ? `opacity ${Math.min(180, motion.dur)}ms ease-out` : `opacity ${timing}`;
 
     return (
         <DialogPrimitive.Root open={mounted} onOpenChange={(next) => { if (!next) close(true); }}>
@@ -261,7 +274,11 @@ export function BottomSheet({ open, onOpenChange, title, description, children, 
                         'fixed inset-x-0 -bottom-16 z-[var(--z-dialog)] flex h-[calc(100dvh+4rem)] flex-col rounded-t-3xl bg-card pb-16 shadow-[0_-1px_0_0_var(--border)] outline-none touch-none will-change-transform',
                         className
                     )}
-                    style={{ transform: `translate3d(0,${Math.round(y)}px,0)`, transition: sheetTransition }}
+                    style={{
+                        transform: `translate3d(0,${Math.round(y)}px,0)`,
+                        opacity: fullOnly ? Number(visible) : undefined,
+                        transition: sheetTransition,
+                    }}
                 >
                     <div
                         ref={headerRef}
@@ -283,7 +300,7 @@ export function BottomSheet({ open, onOpenChange, title, description, children, 
                     </div>
                     <div
                         className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4"
-                        style={visibleHeight > 0 ? { maxHeight: `${Math.max(0, visibleHeight - headerHeight)}px` } : undefined}
+                        style={panelHeight > 0 ? { maxHeight: `${Math.max(0, panelHeight - headerHeight)}px` } : undefined}
                     >
                         {children}
                     </div>

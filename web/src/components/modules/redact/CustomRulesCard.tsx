@@ -5,7 +5,8 @@
 
 import { useMemo, useState } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
-import { ListChecks, Loader2, Plus, Trash2, X } from 'lucide-react';
+import { ListChecks, Plus, Trash2, X } from 'lucide-react';
+import { INTENT_ROW, IntentActions } from '../../ui/intent-actions';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Surface } from '@/components/ui/surface';
@@ -25,41 +26,41 @@ const RULE_MAX = 50, RULE_NAME_MAX = 64, PATTERN_MAX_BYTES = 512;
 const MIN_MATCH_CHARS = 3, RULE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
 const ZH = {
-    title: '手动词与自定义正则', wordsLabel: '手动词', wordsAdd: '添加', wordsPlaceholder: '输入词语后回车，可粘贴多行',
+    title: '自定义脱敏', wordsLabel: '手动词', wordsAdd: '添加', wordsPlaceholder: '输入后回车，或粘贴多行',
     wordsRemove: (word: string) => `移除 ${word}`, wordsFull: `手动词最多 ${WORD_MAX} 条`,
     wordBadLength: (min: number, max: number) => `每个词 ${min}–${max} 个字符`, wordReserved: `词语里不能出现 ${WORD_RESERVED}`,
     rulesLabel: '自定义正则', ruleAdd: '添加规则', ruleName: '规则名', ruleEnabled: '启用这条规则', ruleDelete: '删除这条规则',
     ruleNameTooLong: (max: number) => `规则名最多 ${max} 个字符`,
     rulePattern: '正则模式', rulePatternPlaceholder: '例如：token[_-][A-Za-z0-9]{8,}',
     ruleEmpty: '模式为空', ruleTooLong: (bytes: number) => `模式 ${bytes} 字节，超过 ${PATTERN_MAX_BYTES} 字节上限`,
-    ruleSyntax: '正则语法错误', ruleUnsupported: (token: string) => `不支持 ${token}：只允许 JS/RE2 公共子集`,
-    ruleEmptyMatch: '能匹配空字符串，每个请求都会被它拖慢',
+    ruleSyntax: '正则语法错误', ruleUnsupported: (token: string) => `不支持 ${token}，请换一种写法`,
+    ruleEmptyMatch: '正则不能匹配空文本',
     ruleShortMatch: (min: number) => `最短只匹配 ${min} 个字符，至少要 ${MIN_MATCH_CHARS} 个`,
-    ruleNested: '嵌套量词（如 (a+)+）会回溯爆炸', rulesFull: `自定义正则最多 ${RULE_MAX} 条`,
-    save: '保存', discard: '撤销修改', broken: '已保存的值无法解析，未载入任何规则；保存会用当前内容覆盖它。',
-    manualOff: '全局默认检测器没开 M，继承全局默认的渠道不会生效这些规则。',
+    ruleNested: '请把重复的量词改成一层', rulesFull: `自定义正则最多 ${RULE_MAX} 条`,
+    save: '保存', discard: '撤销修改', broken: '原规则读取失败，保存将覆盖原规则。',
+    manualOff: '默认未开启 M，跟随默认设置的渠道不会使用这些规则。',
 };
 
 type Copy = typeof ZH;
 
 const HANT: Copy = {
-    title: '手動詞與自訂正則', wordsLabel: '手動詞', wordsAdd: '新增', wordsPlaceholder: '輸入詞語後按 Enter，可貼上多行',
+    title: '自訂脫敏', wordsLabel: '手動詞', wordsAdd: '新增', wordsPlaceholder: '輸入後按 Enter，或貼上多行',
     wordsRemove: (word) => `移除 ${word}`, wordsFull: `手動詞最多 ${WORD_MAX} 條`,
     wordBadLength: (min, max) => `每個詞 ${min}–${max} 個字元`, wordReserved: `詞語裡不可出現 ${WORD_RESERVED}`,
     rulesLabel: '自訂正則', ruleAdd: '新增規則', ruleName: '規則名稱', ruleEnabled: '啟用這條規則', ruleDelete: '刪除這條規則',
     ruleNameTooLong: (max) => `規則名稱最多 ${max} 個字元`,
     rulePattern: '正則模式', rulePatternPlaceholder: '例如：token[_-][A-Za-z0-9]{8,}',
     ruleEmpty: '模式為空', ruleTooLong: (bytes) => `模式 ${bytes} 位元組，超過 ${PATTERN_MAX_BYTES} 位元組上限`,
-    ruleSyntax: '正則語法錯誤', ruleUnsupported: (token) => `不支援 ${token}：只允許 JS/RE2 共同子集`,
-    ruleEmptyMatch: '可匹配空字串，每個請求都會被它拖慢',
+    ruleSyntax: '正則語法錯誤', ruleUnsupported: (token) => `不支援 ${token}，請換一種寫法`,
+    ruleEmptyMatch: '正則不能匹配空文字',
     ruleShortMatch: (min) => `最短只匹配 ${min} 個字元，至少要 ${MIN_MATCH_CHARS} 個`,
-    ruleNested: '巢狀量詞（例如 (a+)+）會回溯爆炸', rulesFull: `自訂正則最多 ${RULE_MAX} 條`,
-    save: '儲存', discard: '放棄修改', broken: '已儲存的值無法解析，未載入任何規則；儲存會以目前內容覆蓋它。',
-    manualOff: '全域預設檢測器沒開 M，繼承全域預設的渠道不會生效這些規則。',
+    ruleNested: '請把重複的量詞改成一層', rulesFull: `自訂正則最多 ${RULE_MAX} 條`,
+    save: '儲存', discard: '放棄修改', broken: '原規則讀取失敗，儲存將覆蓋原規則。',
+    manualOff: '預設未開啟 M，沿用預設設定的渠道不會使用這些規則。',
 };
 
 const EN: Copy = {
-    title: 'Manual words & custom regex', wordsLabel: 'Manual words', wordsAdd: 'Add',
+    title: 'Custom redaction', wordsLabel: 'Keywords', wordsAdd: 'Add',
     wordsPlaceholder: 'Type a word and press Enter; multi-line paste works', wordsRemove: (word) => `Remove ${word}`,
     wordsFull: `At most ${WORD_MAX} manual words`, wordBadLength: (min, max) => `Each word needs ${min}–${max} characters`,
     wordReserved: `Words cannot contain ${WORD_RESERVED}`,
@@ -67,12 +68,12 @@ const EN: Copy = {
     ruleNameTooLong: (max) => `Rule name is limited to ${max} characters`,
     rulePattern: 'Pattern', rulePatternPlaceholder: 'e.g. token[_-][A-Za-z0-9]{8,}',
     ruleEmpty: 'Pattern is empty', ruleTooLong: (bytes) => `Pattern is ${bytes} bytes, over the ${PATTERN_MAX_BYTES}-byte limit`,
-    ruleSyntax: 'Regex syntax error', ruleUnsupported: (token) => `Unsupported ${token}: only the JS/RE2 common subset is allowed`,
-    ruleEmptyMatch: 'Matches the empty string, which slows every request',
+    ruleSyntax: 'Regex syntax error', ruleUnsupported: (token) => `Rewrite the unsupported expression: ${token}`,
+    ruleEmptyMatch: 'The pattern must not match empty text',
     ruleShortMatch: (min) => `Shortest match is ${min} characters; at least ${MIN_MATCH_CHARS} required`,
-    ruleNested: 'Nested quantifier such as (a+)+ backtracks explosively', rulesFull: `At most ${RULE_MAX} rules`,
-    save: 'Save', discard: 'Discard', broken: 'The saved value is not parsable; no rules were loaded and saving overwrites it.',
-    manualOff: 'Detector M is off in the global defaults, so channels inheriting defaults will not apply these rules.',
+    ruleNested: 'Avoid nested repetition', rulesFull: `At most ${RULE_MAX} rules`,
+    save: 'Save', discard: 'Discard', broken: 'Could not load the rules. Saving will replace them.',
+    manualOff: 'M is off. Channels using the defaults won’t apply these rules.',
 };
 
 /** provider 给的是 zh-Hans / zh-Hant / en（见 provider/locale.tsx）；未知标签按简中，不空屏。 */
@@ -254,14 +255,16 @@ function RuleRow({ rule, copy, onPatch, onRemove }: {
     const issue = patternIssue(rule.pattern, copy);
     const nameTooLong = runeLength(rule.name) > RULE_NAME_MAX;
     return (
-        <li className="min-w-0">
+        <li className={`${INTENT_ROW} min-w-0`}>
             <div className="flex min-w-0 items-center gap-2">
                 <Input value={rule.name} onChange={(event) => onPatch({ name: event.target.value })} maxLength={RULE_NAME_MAX}
                     className="min-w-0 flex-1" placeholder={copy.ruleName} aria-label={copy.ruleName} aria-invalid={nameTooLong} />
                 <Switch checked={rule.enabled} onCheckedChange={(enabled) => onPatch({ enabled })} aria-label={copy.ruleEnabled} />
-                <Button type="button" variant="ghost" size="icon" onClick={onRemove} aria-label={copy.ruleDelete}>
-                    <Trash2 className="size-4" aria-hidden="true" />
-                </Button>
+                <IntentActions>
+                    <Button type="button" variant="ghost" size="icon" onClick={onRemove} aria-label={copy.ruleDelete}>
+                        <Trash2 className="size-4" aria-hidden="true" />
+                    </Button>
+                </IntentActions>
             </div>
             <Input value={rule.pattern} onChange={(event) => onPatch({ pattern: event.target.value })} className="mt-2 font-mono"
                 placeholder={copy.rulePatternPlaceholder} aria-label={copy.rulePattern} aria-invalid={issue !== null}
@@ -299,7 +302,7 @@ export function CustomRulesCard() {
     const dirty = draftValue !== baseline || parsed.broken;
     const valid = draftIsValid(draft, copy);
     const saving = setSetting.isPending || !settingsLoaded;
-    // 全局默认检测器没开 M 时这些规则不会生效：只给一条安静的琥珀行，不另设开关。
+    const saveLabel = setSetting.isPending ? t('toast.saving') : setSetting.isError ? t('toast.retrySave') : copy.save;
     const manualEnabled = resolveFlags(valueOf(SettingKey.RedactDefaultFlags, ALL_REDACT_FLAGS)).includes('M');
 
     const commitWords = (raw: string) => {
@@ -386,13 +389,19 @@ export function CustomRulesCard() {
                 </div>
             </div>
 
-            <div className="mt-6 flex min-w-0 flex-wrap items-center gap-2">
-                <Button type="button" onClick={save} disabled={!dirty || !valid || saving || !settingsLoaded}>
-                    {saving ? <Loader2 className="size-4 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : null}
-                    {copy.save}
-                </Button>
-                {dirty ? <Button type="button" variant="outline" onClick={() => setDraft(parsed.draft)} disabled={saving}>{copy.discard}</Button> : null}
-            </div>
+            {dirty ? (
+                <div className="mt-6 flex min-w-0 flex-wrap items-center gap-2">
+                    <Button type="button" onClick={save} disabled={!valid || saving} aria-busy={setSetting.isPending}>
+                        <span data-slot="state-stack">
+                            <span key={saveLabel} data-state-label="">{saveLabel}</span>
+                            <span aria-hidden="true" data-ghost={copy.save} />
+                            <span aria-hidden="true" data-ghost={t('toast.saving')} />
+                            <span aria-hidden="true" data-ghost={t('toast.retrySave')} />
+                        </span>
+                    </Button>
+                    <Button type="button" variant="outline" onClick={() => setDraft(parsed.draft)} disabled={saving}>{copy.discard}</Button>
+                </div>
+            ) : null}
             {manualEnabled ? null : <p className="mt-4 min-w-0 max-w-full break-words text-[11px] leading-5 text-amber-700 dark:text-amber-400">{copy.manualOff}</p>}
         </Surface>
     );

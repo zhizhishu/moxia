@@ -14,22 +14,6 @@ import type { useRiskAuditPage } from './use-risk-audit-page';
 type RiskAuditState = ReturnType<typeof useRiskAuditPage>;
 type ConnectivityView = RiskAuditState['connectivity']['decision'];
 
-/** 预设包按钮文案：locale JSON 本轮锁定，按页面当前语言给三种写法（未知语言回英文，不新增词条键）。 */
-function recommendedRulesLabel(locale = 'en'): string {
-    const tag = locale.toLowerCase().replace('_', '-');
-    if (tag.startsWith('zh-hant')) return '一鍵匯入推薦規則';
-    if (tag.startsWith('zh')) return '一键导入推荐规则';
-    return 'Load recommended rules';
-}
-
-/** OpenAI 方法关着时的头部摘要（同上：按页面语言给三种写法，未知语言回英文）。 */
-function offLabel(locale = 'en'): string {
-    const tag = locale.toLowerCase().replace('_', '-');
-    if (tag.startsWith('zh-hant')) return '未啟用';
-    if (tag.startsWith('zh')) return '未启用';
-    return 'Off';
-}
-
 /**
  * 一次性连通性测试的行内结果（toast 只是同一件事的通知，行内留着才能边看配置边对照）：
  * 成功 = 绿色对勾 + 实际路径 + 耗时；失败 = 脱敏后的原因。
@@ -80,7 +64,7 @@ export function renderRiskMethods(state: RiskAuditState) {
     const decisionSummary = draft.channel_id > 0 ? `#${draft.channel_id} · ${draft.model.trim() || '—'}` : undefined;
     const openaiSummary = draft.openai
         ? `#${draft.openai.channel_id} · ${openaiModel || '—'}${customCategories > 0 ? ` · ${t('openai.categoriesCount', { n: customCategories })}` : ''}`
-        : offLabel(state.locale);
+        : t('overview.stateOff');
     return (
         <div className="grid min-w-0 max-w-full grid-cols-4 gap-4 md:grid-cols-8 lg:grid-cols-12">
             <div className="col-span-4 min-w-0 max-w-full md:col-span-4 lg:col-span-6">
@@ -122,8 +106,8 @@ export function renderRiskMethods(state: RiskAuditState) {
                     )}
                 >
                     <CardBody>
-                        <p className="min-w-0 max-w-full break-words text-xs leading-5 text-muted-foreground">{t('decision.desc')}</p>
-                        <div className={cn(halfFieldGridCls, 'mt-4')}>
+                        <p className="sr-only break-words text-xs leading-5 text-muted-foreground">{t('decision.desc')}</p>
+                        <div className={halfFieldGridCls}>
                             <Field label={t('decision.channel')} tip={t('decision.channelTip')} hint={draft.channel_id > 0 ? undefined : t('decision.channelRequired')}>
                                 <SearchableSelect
                                     value={draft.channel_id > 0 ? String(draft.channel_id) : ''}
@@ -167,7 +151,7 @@ export function renderRiskMethods(state: RiskAuditState) {
                         </div>
                         {/* 决策方法只有参数没有规则时不会发请求：卡上直说，并附一键导入推荐规则包快捷按钮。 */}
                         {decisionNeedsRule ? (
-                            <div role="status" className="mt-4 flex min-w-0 max-w-full flex-col gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-2 sm:flex-row sm:items-center sm:justify-between">
+                            <div role="status" className="mt-4 flex min-w-0 max-w-full flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                                 <p className="min-w-0 flex-1 break-words text-[11px] leading-5 text-amber-700 dark:text-amber-400">
                                     {t('decision.rulesRequired')}
                                 </p>
@@ -177,7 +161,7 @@ export function renderRiskMethods(state: RiskAuditState) {
                                     onClick={() => state.applyPresetPack?.('gateway_essential')}
                                 >
                                     <Sparkles className="size-3.5 shrink-0" aria-hidden="true" />
-                                    <span className="min-w-0 truncate">{recommendedRulesLabel(state.locale)}</span>
+                                    <span className="min-w-0 truncate">{t('openai.importPresets')}</span>
                                 </button>
                             </div>
                         ) : null}
@@ -228,9 +212,9 @@ export function renderRiskMethods(state: RiskAuditState) {
                     )}
                 >
                     <CardBody>
-                        <p className="min-w-0 max-w-full break-words text-xs leading-5 text-muted-foreground">{t('openai.desc')}</p>
+                        <p className="sr-only break-words text-xs leading-5 text-muted-foreground">{t('openai.desc')}</p>
                         {draft.openai ? (<>
-                            <div className={cn(halfFieldGridCls, 'mt-4')}>
+                            <div className={halfFieldGridCls}>
                                 <Field label={t('openai.channel')} tip={t('openai.channelTip')} hint={draft.openai.channel_id > 0 ? undefined : t('openai.channelRequired')}>
                                     <SearchableSelect
                                         value={draft.openai.channel_id > 0 ? String(draft.openai.channel_id) : ''}
@@ -259,8 +243,8 @@ export function renderRiskMethods(state: RiskAuditState) {
                             <Disclosure
                                 className="mt-4"
                                 title={t('openai.categories')}
-                                summary={t('openai.categoriesCount', { n: customCategories })}
-                                aside={<HelpTip content={t('openai.categoriesTip')} />}
+                                summary={customCategories > 0 ? t('openai.categoriesCount', { n: customCategories }) : t('openai.categoriesDefault')}
+                                aside={<HelpTip content={t('openai.categoriesHint')} />}
                             >
                                 <div className="grid min-w-0 max-w-full grid-cols-4 gap-2 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-4 [&>*]:min-w-0 [&>*]:md:col-span-8 [&>*]:lg:col-span-6">
                                     {OPENAI_MODERATION_CATEGORIES.map((category) => {
@@ -274,7 +258,7 @@ export function renderRiskMethods(state: RiskAuditState) {
                                                     {imageCapable ? <span className="shrink-0 rounded bg-muted px-1 text-[10px] leading-4 text-muted-foreground">{t('openai.catImage')}</span> : null}
                                                 </span>
                                                 <NumberField
-                                                    className="h-8 w-20 shrink-0"
+                                                    className="h-8 w-20 shrink-0 border-transparent bg-muted/40 px-2 text-right focus:border-ring focus:ring-[3px] focus:ring-ring/50"
                                                     value={value}
                                                     max={1}
                                                     step={0.05}
@@ -292,11 +276,8 @@ export function renderRiskMethods(state: RiskAuditState) {
                                         );
                                     })}
                                 </div>
-                                <p className="mt-2 min-w-0 max-w-full break-words text-[11px] leading-5 text-muted-foreground">{t('openai.categoriesHint')}</p>
                             </Disclosure>
-                        </>) : (
-                            <p className="mt-4 min-w-0 max-w-full break-words text-sm text-muted-foreground">{t('openai.offHint')}</p>
-                        )}
+                        </>) : <p className="text-sm text-muted-foreground">{t('overview.stateOff')}</p>}
                         {draft.openai ? renderConnectivityResult(connectivity.openai, t) : null}
                     </CardBody>
                 </Card>

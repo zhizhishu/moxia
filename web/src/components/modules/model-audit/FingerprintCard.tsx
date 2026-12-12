@@ -141,11 +141,11 @@ export function FingerprintCard({
     // 直接打架，说"不是一个家族"更是拿一条样本定罪。所以该场景不给任何声明匹配徽标，
     // 只保留参考排名（同"保留排名、不给置信度"的口径）。
     if (ranked && !budget) {
-        if (!declaredCandidate) verdict = { text: '声明的型号不在参考库里，只能看最像谁', tone: 'muted' };
-        else if (declaredRank === 1) verdict = { text: '和声明一致（不等于正品证明）', tone: 'pass' };
+        if (!declaredCandidate) verdict = { text: '参考库中没有所选型号', tone: 'muted' };
+        else if (declaredRank === 1) verdict = { text: '与声明的型号一致', tone: 'pass' };
         else if (declaredCandidate.familyName && declaredCandidate.familyName === top.familyName)
-            verdict = { text: '同家族、不同型号 · 待复核', tone: 'warn' };
-        else verdict = { text: '和声明不是一个家族 · 待复核', tone: 'fail' };
+            verdict = { text: '同系列、不同型号 · 待复核', tone: 'warn' };
+        else verdict = { text: '模型系列不同 · 待复核', tone: 'fail' };
     }
 
     const lead =
@@ -242,12 +242,12 @@ export function FingerprintCard({
                         </span>
                         <div className="min-w-0">
                             <p className="text-lg font-semibold leading-tight">
-                                {summary.errorText ? '这次没测成' : summary.decision === 'not_model' && !budget ? '回答像脚本生成' : '证据不足'}
+                                {summary.errorText ? '检测失败' : summary.decision === 'not_model' && !budget ? '回答像脚本生成' : '证据不足'}
                             </p>
                             {/* 非耗尽仍走 describeDecision：not_model 那句"这只是证据不足、不说明渠道有问题"
                                 的限定不能丢；只有耗尽时才换成后端完整原因（本地化）。 */}
                             <p className="mt-1 text-xs leading-5 text-muted-foreground">{budget ? reason : describeDecision(summary)}</p>
-                            <p className="mt-1 text-[11px] text-muted-foreground">不给排名、不打风险分。</p>
+                            <p className="mt-1 text-[11px] text-muted-foreground">本次不排名、不计风险分。</p>
                         </div>
                     </div>
                 )}
@@ -338,10 +338,10 @@ export function FingerprintCard({
                     <div className="flex min-w-0 flex-1 gap-2">
                         <CircleAlert className="mt-0.5 size-3.5 shrink-0" />
                         <div className="min-w-0 space-y-0.5">
-                            {summary.lowConfidence && <p>置信度低于 75%：这一轮还不够确定，建议再测一轮，看结论是否稳定。</p>}
+                            {summary.lowConfidence && <p>置信度低于 75%，可再测一轮。</p>}
                             {anomalous && (
                                 <p>
-                                    第 {summary.anomalousSamples.map((i) => i + 1).join('、')} 条回答的数字整体偏大（最小的都不小于 200），和模型平时的写法不一样，结论仅供参考。
+                                    第 {summary.anomalousSamples.map((i) => i + 1).join('、')} 条回答的数字均不小于 200，可能影响判断。
                                 </p>
                             )}
                             {/* 耗尽额度时这一行单独渲染，和上面的取值异常说明并列：
@@ -349,7 +349,7 @@ export function FingerprintCard({
                             {budget ? (
                                 <p>{t('fingerprint.retest')}</p>
                             ) : (
-                                !summary.lowConfidence && !anomalous && <p>这一轮证据不够，换一批题再测一轮通常就好。</p>
+                                !summary.lowConfidence && !anomalous && <p>证据不足，可换题重测。</p>
                             )}
                         </div>
                     </div>
@@ -421,13 +421,13 @@ export function FingerprintCard({
             <details className="group mt-3 border-0 px-4 py-2 text-[11px] leading-5 text-muted-foreground">
                 <summary className="flex cursor-pointer list-none items-center gap-1.5">
                     <Info className="size-3.5 shrink-0" />
-                    <span className="min-w-0 flex-1">怎么理解：这是参考库内的相对排名，只能证伪、不能认证</span>
+                    <span className="min-w-0 flex-1">排名能说明什么</span>
                     <ChevronDown className="size-3.5 shrink-0 transition-transform group-open:rotate-180" />
                 </summary>
                 <div className="mt-1.5 space-y-1">
-                    <p>库外的模型也会得到一个「最像」的答案；相邻小版本本来就难分开。声明是 A、却怎么测都不像 A，才值得追问。</p>
+                    <p>排名只反映与参考库中模型的相似度，不能证明真伪。</p>
                     <p>
-                        {summary.promptMode === 'fixed' ? '这轮用的是固定题（对照用）。' : '这轮的题目是随机生成的（语言和措辞每次都换，防止被认出来）。'}
+                        {summary.promptMode === 'fixed' ? '这轮用的是固定题（对照用）。' : '本轮使用随机题目。'}
                         {summary.usedOutputs > 0 && `用了 ${summary.usedOutputs} 条有效回答。`}
                         {builtAt && `参考库构建于 ${builtAt}${modelCount > 0 ? `，共 ${modelCount} 个模型` : ''}。`}
                     </p>
@@ -437,7 +437,7 @@ export function FingerprintCard({
                 免得将来把 budget 从 needsRetest 挪走后，又把"换一批题"的错误建议放回来。 */}
             {!needsRetest && !budget && onRetest && (
                 <div className="mx-4 mt-3 flex items-center justify-between gap-2 rounded-xl bg-raised px-3 py-2 text-[11px] text-muted-foreground shadow-raised">
-                    <span>想确认结论稳不稳，可以换一批题再测。</span>
+                    <span>可换一批题再测。</span>
                     <RetestButton onRetest={onRetest} retesting={retesting} />
                 </div>
             )}

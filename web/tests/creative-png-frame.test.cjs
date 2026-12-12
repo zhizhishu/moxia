@@ -23,6 +23,18 @@ test('栅格化 srcdoc 带内联 CSP：外部资源在框内发不出请求', ()
     assert.ok(!doc.includes('<image href="https://evil.example/beacon"/>'), 'raw svg must not be inlined into the html');
 });
 
+test('HTML 只进无同源权限的子框，子框拿不到 PNG 令牌', () => {
+    const { creativeRasterSrcDoc, creativePNGToken, CREATIVE_FRAME_CSP } = v6();
+    const token = creativePNGToken();
+    const content = '<script>draw()</script><canvas></canvas>';
+    const doc = creativeRasterSrcDoc(content, token, 1024, 768, 'html');
+    assert.ok(doc.includes(CREATIVE_FRAME_CSP) && !doc.includes(content));
+    assert.ok(doc.includes("frame.setAttribute('sandbox', 'allow-scripts')"));
+    const child = JSON.parse(doc.match(/frame\.srcdoc = (".*");/)[1]);
+    assert.ok(child.includes(content) && !child.includes(token));
+    assert.ok(child.includes(CREATIVE_FRAME_CSP) && child.indexOf(CREATIVE_FRAME_CSP) < child.indexOf(content));
+});
+
 test('主页面栅格化模块零 new Image / 零 fetch：SVG 只在隔离框里加载', () => {
     // Hark 钦定的断言形态：主页面代码里不存在指向图像/网络的原语，
     // 外部资源绝无可能在主页面上下文发出请求。
@@ -30,7 +42,8 @@ test('主页面栅格化模块零 new Image / 零 fetch：SVG 只在隔离框里
     assert.ok(!/new\s+Image\s*\(/.test(src), 'main page must not construct Image');
     assert.ok(!/\bfetch\s*\(/.test(src), 'main page must not fetch');
     // 必须走隔离框 + postMessage 通路。
-    assert.ok(src.includes('sandbox'), 'must use a sandboxed iframe');
+    assert.ok(src.includes("iframe.setAttribute('sandbox', 'allow-scripts')"));
+    assert.ok(src.includes('event.source !== iframe.contentWindow'));
     assert.ok(src.includes('creativePNGMessageParse'), 'must validate the postMessage payload');
 });
 

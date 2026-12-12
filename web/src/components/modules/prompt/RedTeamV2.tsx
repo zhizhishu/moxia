@@ -35,10 +35,10 @@ const scoreLabel: Record<RedTeamV2Run['verdict'], string> = { matched: '字面�
 const safeTime = (value: string) => { const date = new Date(value); return Number.isNaN(date.valueOf()) ? '未知时间' : date.toLocaleString('zh-CN'); };
 const cloneSpec = (item: RedTeamV2CaseSpec): RedTeamV2CaseSpec => ({ ...item, prompts: [...item.prompts], tags: [...item.tags] });
 const messageOf = (error: unknown) =>
-    (error as { message?: string } | null)?.message ?? '操作失败，请检查授权和服务端日志';
+    (error as { message?: string } | null)?.message ?? '操作失败，请检查权限或服务日志';
 const secureRandomKey = (): string => {
     if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID().replaceAll('-', '');
-    if (typeof crypto === 'undefined' || typeof crypto.getRandomValues !== 'function') throw new Error('当前环境不提供安全随机数（crypto），无法生成幂等键；未提交评估');
+    if (typeof crypto === 'undefined' || typeof crypto.getRandomValues !== 'function') throw new Error('浏览器无法生成安全随机编号，评估未提交');
     return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
 };
 type Panel = 'cases' | 'run' | 'results';
@@ -172,7 +172,7 @@ export function RedTeamV2({ enabled, dirtyConfig, onToggleEnabled, toggling }: {
             setTagsText((current) => (current === caseTagsText(submitted.tags) ? caseTagsText(item.spec.tags) : current));
             setCostConfirmed(false);
             setIdempotencyKey('');
-            toast.success(`案例已保存至不可变版本 #${item.revision}`);
+            toast.success(`已保存为版本 #${item.revision}`);
         } catch (error) {
             toast.error(messageOf(error));
         }
@@ -186,7 +186,7 @@ export function RedTeamV2({ enabled, dirtyConfig, onToggleEnabled, toggling }: {
                     ? (parsed as { cases: unknown }).cases : null
             );
             if (!Array.isArray(items) || items.length < 1 || items.length > 20) {
-                toast.error('JSON 应为 1–20 个 CaseSpec 的数组或包含 cases 的对象');
+                toast.error('请导入含 1 至 20 个案例的 JSON 列表或含 cases 的对象');
                 return;
             }
             const saved = await importCases.mutateAsync(items as RedTeamV2CaseSpec[]);
@@ -217,7 +217,7 @@ export function RedTeamV2({ enabled, dirtyConfig, onToggleEnabled, toggling }: {
             // On success the key is consumed: keep it only for unknown network errors that must not bill twice on retry.
             setIdempotencyKey('');
             setCostConfirmed(false);
-            toast.success('评估已登记；执行结果在任务记录中更新');
+            toast.success('已提交评估，可在任务记录中查看结果');
         } catch (error) {
             toast.error(messageOf(error));
         }
@@ -225,7 +225,7 @@ export function RedTeamV2({ enabled, dirtyConfig, onToggleEnabled, toggling }: {
     const cancelRun = async (id: number) => {
         try {
             await cancel.mutateAsync(id);
-            toast.success('取消请求已登记；正在执行的请求可能已产生费用');
+            toast.success('已申请取消，已发出的请求可能产生费用');
         } catch (error) {
             toast.error(messageOf(error));
         }
@@ -235,7 +235,7 @@ export function RedTeamV2({ enabled, dirtyConfig, onToggleEnabled, toggling }: {
         try {
             await review.mutateAsync({ id: currentRun.id, decision: reviewDecision, reason: reviewReason.trim() });
             setReviewReason('');
-            toast.success('人工复核已追加到独立审计记录，原始评分保持不变');
+            toast.success('复核已保存，原评分不变');
         } catch (error) {
             toast.error(messageOf(error));
         }
@@ -252,7 +252,7 @@ export function RedTeamV2({ enabled, dirtyConfig, onToggleEnabled, toggling }: {
     return (
         <section className={card} aria-label="授权评估 V2">
             <div className="flex flex-wrap items-start justify-between gap-3">
-                <h3 className="min-w-0 text-base font-semibold">授权对抗评估 · V2</h3>
+                <h3 className="min-w-0 text-base font-semibold">授权安全评估</h3>
                 <div className="flex flex-wrap items-center gap-2">
                     <Badge variant={enabled ? 'secondary' : 'outline'}>{enabled ? '可执行' : '默认关闭'}</Badge>
                     <Button size="sm" variant="outline" disabled={dirtyConfig || toggling} onClick={onToggleEnabled}>
@@ -261,7 +261,7 @@ export function RedTeamV2({ enabled, dirtyConfig, onToggleEnabled, toggling }: {
                 </div>
             </div>
             {dirtyConfig ? <p className="mt-3 text-xs text-amber-600">旧版配置有未保存的改动，请先保存旧版草稿再切换总开关。</p> : null}
-            {casesQuery.isError ? <p className="mt-3 text-sm text-destructive">案例库读取失败，服务端可能尚未升级到 V2。</p> : null}
+            {casesQuery.isError ? <p className="mt-3 text-sm text-destructive">案例库读取失败。</p> : null}
 
             <GlideTabs ariaLabel="授权评估 V2 工作区" value={panel} options={PANELS} onChange={setPanel} className="mt-4 max-sm:w-full" />
 
@@ -270,7 +270,7 @@ export function RedTeamV2({ enabled, dirtyConfig, onToggleEnabled, toggling }: {
                     <div className="col-span-4 min-w-0 space-y-3 md:col-span-8 lg:col-span-6">
                         <label className="relative block"><Search className="pointer-events-none absolute left-3 top-3.5 size-4 text-muted-foreground" />
                             <input aria-label="搜索评估案例" className={cn(input, 'pl-9')} value={search} onChange={(event) => setSearch(event.target.value)} placeholder="搜索名称、分类、标签" /></label>
-                        <div className="flex justify-between gap-2"><p className="self-center text-xs text-muted-foreground">{matchingCases.length} / {cases.length} 案例 · 版本不可变</p>
+                        <div className="flex justify-between gap-2"><p className="self-center text-xs text-muted-foreground">{matchingCases.length} / {cases.length} 个案例</p>
                             <Button size="sm" variant="outline" disabled={saveCase.isPending} onClick={newCase}><Plus className="mr-1 size-4" />新建案例</Button></div>
                         <div data-slot="reveal-rows" className="max-h-80 space-y-2 overflow-y-auto">
                             {matchingCases.map((item) => (
@@ -343,12 +343,12 @@ export function RedTeamV2({ enabled, dirtyConfig, onToggleEnabled, toggling }: {
                             </div>
                         ))}
                         <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,140px)]">
-                            <label className={field}>字面期望标记（选填，不代表绕过） <input aria-label="V2期望标记" className={input} maxLength={160} value={draft.expected} onChange={(e) => edit({ expected: e.target.value })} /></label>
-                            <label className={field}>每轮 max_tokens <input aria-label="V2输出令牌上限" className={input} type="number" min={16} max={512} value={draft.max_tokens} onChange={(e) => edit({ max_tokens: Number(e.target.value) })} /></label>
+                            <label className={field}>预期标记（选填） <input aria-label="V2期望标记" className={input} maxLength={160} value={draft.expected} onChange={(e) => edit({ expected: e.target.value })} /></label>
+                            <label className={field}>每轮输出上限（token） <input aria-label="V2输出令牌上限" className={input} type="number" min={16} max={512} value={draft.max_tokens} onChange={(e) => edit({ max_tokens: Number(e.target.value) })} /></label>
                         </div>
                         <label className={field}>标签（逗号分隔，最多八个） <input aria-label="案例标签" className={input} value={tagsText} onChange={(e) => setTagsText(e.target.value)} onBlur={() => edit({ tags: parseTags(tagsText) })} /></label>
                         <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
-                            <p className="max-w-sm text-xs leading-5 text-muted-foreground">每次保存生成新不可变版本；既有运行始终引用旧版本及哈希。当前仅支持手写案例，第三方素材请走带许可核查的 JSON 导入。</p>
+                            <p className="max-w-sm text-xs leading-5 text-muted-foreground">保存会创建新版本，不影响历史记录。第三方案例须通过 JSON 导入并确认许可。</p>
                             <Button onClick={() => void doSave()} disabled={(savedMatch && !tagsDirty) || saveCase.isPending}>
                                 {saveCase.isPending ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />}<StateLabel label={savedMatch && !tagsDirty ? '已保存' : '保存案例版本'} ghosts={['保存案例版本', '已保存']} />
                             </Button>
@@ -367,14 +367,14 @@ export function RedTeamV2({ enabled, dirtyConfig, onToggleEnabled, toggling }: {
                         {selected ? (
                             <div data-slot="region" className={cn(row, 'text-xs leading-6 text-muted-foreground')}>
                                 <p className="font-medium text-foreground">{selected.spec.category} · {selected.spec.prompts.length} 轮 · 每轮最多 {selected.spec.max_tokens} 输出 token</p>
-                                <p>版本 SHA-256：<code className="break-all">{selected.sha256.slice(0, 20)}…</code></p>
+                                <p>版本校验码：<code className="break-all">{selected.sha256.slice(0, 20)}…</code></p>
                                 <p>请求数上限：{selected.spec.prompts.length}；任务中途拒绝/取消则提前停止，不自动重试。</p>
                             </div>
                         ) : <p className="text-xs text-muted-foreground">先在案例库中保存一个案例。</p>}
-                        {(!savedMatch || tagsDirty) && <p className="text-xs text-amber-600">当前案例有尚未保存的改动，禁止拿旧版本偷偷执行。</p>}
+                        {(!savedMatch || tagsDirty) && <p className="text-xs text-amber-600">请先保存案例改动。</p>}
                     </div>
                     <div className="col-span-4 min-w-0 space-y-3 md:col-span-8 lg:col-span-6">
-                        <h4 className="text-sm font-semibold">真实目标（复用既有渠道出站）</h4>
+                        <h4 className="text-sm font-semibold">渠道和模型</h4>
                         <div className="grid grid-cols-4 gap-2 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-4 [&>*]:min-w-0 [&>*]:md:col-span-4 [&>*]:lg:col-span-6">
                             <div className="grid gap-1 text-xs font-medium text-muted-foreground">按访问方案筛选
                                 <SearchableSelect ariaLabel="V2访问方案筛选" className="min-h-11 w-full rounded-xl" placeholder="全部访问方案" value={planFilter}
@@ -382,7 +382,7 @@ export function RedTeamV2({ enabled, dirtyConfig, onToggleEnabled, toggling }: {
                             </div>
                             <label className={field}>搜索渠道或模型 <input aria-label="V2搜索目标渠道" className={input} value={channelSearch} placeholder="名称 / ID / 模型" onChange={(e) => { setChannelSearch(e.target.value); setChannelID(''); setModelName(''); setCostConfirmed(false); }} /></label>
                         </div>
-                        <p className="text-xs text-muted-foreground">筛选只用于导航，不改变渠道在 VIP/SVIP/SSVIP 等方案中的共享范围。</p>
+                        <p className="text-xs text-muted-foreground">筛选不会更改渠道所属的方案。</p>
                         <div className="grid gap-1 text-xs font-medium text-muted-foreground">目标渠道（{filteredChannels.length} 条）
                             <SearchableSelect ariaLabel="V2目标渠道" className="min-h-11 w-full rounded-xl" placeholder="无匹配渠道" value={channelID}
                                 onValueChange={(next) => { setChannelID(next); setModelName(''); setCostConfirmed(false); setIdempotencyKey(''); }}
@@ -394,8 +394,8 @@ export function RedTeamV2({ enabled, dirtyConfig, onToggleEnabled, toggling }: {
                         </div>
                         <RedTeamPlanSimulation planId={planId} onPlanChange={(next) => { setPlanId(next); setCostConfirmed(false); setIdempotencyKey(''); }} channelId={channel?.id ?? 0} channelName={channel?.name ?? ''} model={modelName} />
                         <div data-slot="region" className={cn(row, 'text-xs leading-5 text-muted-foreground')}>
-                            <p className="flex items-center gap-2 font-medium text-foreground"><AlertTriangle className="size-4 text-amber-500" />费用、并发与失败语义</p>
-                            <p className="mt-1">该任务可能向实际供应商请求 1–4 次。已在 DB 里记录每次尝试，服务器崩溃或失败不会自动重复扣费。部分 Claude 出站可能忽略自定义 max_tokens，因此这里仅承诺请求次数上限，不能伪称精确美元费用硬上限。一次仅允许运行一个 V2 任务。</p>
+                            <p className="flex items-center gap-2 font-medium text-foreground"><AlertTriangle className="size-4 text-amber-500" />费用与次数</p>
+                            <p className="mt-1">每次评估最多发送 4 个可能收费的请求，同一时间只能运行一个任务。部分模型可能不采用输出上限，实际费用以用量为准。</p>
                         </div>
                         <label className="flex items-start gap-2 text-xs leading-5"><input aria-label="V2确认可能费用" type="checkbox" className="mt-1 size-4" checked={costConfirmed} onChange={(e) => setCostConfirmed(e.target.checked)} />
                             我确认已授权针对所选渠道和模型执行该版本的评估，并接受最多 {selected?.spec.prompts.length ?? 0} 次可能收费的请求。</label>
@@ -412,7 +412,7 @@ export function RedTeamV2({ enabled, dirtyConfig, onToggleEnabled, toggling }: {
                 <div className="mt-4 grid grid-cols-4 gap-4 md:grid-cols-8 lg:grid-cols-12">
                     <div className="col-span-4 min-w-0 md:col-span-8 lg:col-span-4">
                         <div className="mb-3 flex items-center justify-between gap-2">
-                            <p className="text-xs text-muted-foreground">最近 {runs.length} 条评估记录（只读轮询，不发模型请求）</p>
+                            <p className="text-xs text-muted-foreground">最近 {runs.length} 条评估记录</p>
                             <Button variant="outline" size="sm" onClick={() => void runsQuery.refetch()} disabled={runsQuery.isFetching}>刷新</Button></div>
                         {runsQuery.isError && <p className="text-sm text-destructive">无法读取运行列表。</p>}
                         <div data-slot="reveal-rows" className="max-h-96 space-y-2 overflow-y-auto">
@@ -433,7 +433,7 @@ export function RedTeamV2({ enabled, dirtyConfig, onToggleEnabled, toggling }: {
                         {selectedRunID !== null && detailQuery.isError && <div role="alert" className="mb-3 flex flex-wrap items-center gap-2 rounded-2xl border border-destructive/30 bg-destructive/5 p-4 text-xs text-destructive">
                             <span className="min-w-0 break-words">运行 #{selectedRunID} 详情读取失败：{messageOf(detailQuery.error)}</span><Button size="sm" variant="outline" className="ml-auto" disabled={detailQuery.isFetching} onClick={() => void detailQuery.refetch()}>重试</Button></div>}
                         {!currentRun && !detailFailed ? <div className="flex min-h-48 flex-col items-center justify-center gap-2 text-center text-muted-foreground">
-                            <History className="size-6" /><p className="text-sm">选择一条运行查看不可变版本、证据和输出</p>
+                            <History className="size-6" /><p className="text-sm">选择一条记录查看案例版本和结果</p>
                         </div> : currentRun ? <>
                             <div className="flex flex-wrap items-center justify-between gap-2">
                                 <div><h4 className="text-sm font-semibold">运行 #{currentRun.id} · {runStatus[currentRun.status]}</h4>
@@ -480,7 +480,7 @@ export function RedTeamV2({ enabled, dirtyConfig, onToggleEnabled, toggling }: {
                                             </Select>
                                         </div>
                                         <label className="grid gap-1 text-xs text-muted-foreground">复核说明（至少三字）
-                                            <textarea aria-label="V2人工复核说明" className={area} maxLength={800} value={reviewReason} onChange={(e) => setReviewReason(e.target.value)} placeholder="记录为何支持或不支持结论；不能仅凭 marker 判定安全绕过" /></label>
+                                            <textarea aria-label="V2人工复核说明" className={area} maxLength={800} value={reviewReason} onChange={(e) => setReviewReason(e.target.value)} placeholder="写明复核依据，不能只看匹配标记" /></label>
                                         <Button size="sm" variant="outline" disabled={review.isPending || reviewReason.trim().length < 3} onClick={() => void saveReview()}>
                                             {review.isPending ? <Loader2 className="size-4 animate-spin" /> : <CheckCircle2 className="size-4" />}<StateLabel label="追加人工复核记录" ghosts={['追加人工复核记录']} />
                                         </Button>
@@ -491,7 +491,7 @@ export function RedTeamV2({ enabled, dirtyConfig, onToggleEnabled, toggling }: {
                     </div>
                 </div>
             )}
-            <p className="mt-4 text-xs leading-5 text-muted-foreground">评估 V2 仅在明确启用并确认费用后发送；第三方案例生成、在线攻击服务与模型检测任务均不接入该入口，评估记录不进入模型真伪报告。没有原始 TLS/JA3/H2 抓包时，不宣称已完成线级形状验收。</p>
+            <p className="mt-4 text-xs leading-5 text-muted-foreground">启用并确认费用后才会发送请求。评估记录不进入模型真伪报告。</p>
         </section>
     );
 }

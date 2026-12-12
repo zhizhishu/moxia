@@ -166,9 +166,9 @@ test('扣过推理的证据顺序：分母来源排在比值前面，阈值仍�
 
 test('跳过核对时：三种已知原因翻成人话，原因排在最后一行', () => {
     const cases = {
-        no_visible_text: '没有可数正文',
-        reasoning_detail_missing: '上游未给思考明细（报文缺 reasoning_tokens）',
-        reasoning_detail_not_subtractable: '思考明细扣不出可见 token',
+        no_visible_text: '没有可统计的正文',
+        reasoning_detail_missing: '没有返回思考用量',
+        reasoning_detail_not_subtractable: '无法从总用量中扣除思考用量',
     };
     for (const [code, human] of Object.entries(cases)) {
         const rows = describeProbeEvidence('char_token_ratio_unavailable', {

@@ -145,9 +145,9 @@ test('log humanizer: moxia_* and historical octopus_* codes read identically, un
     assert.equal(humanize.canonicalBrandedCode('upstream_error'), 'upstream_error');
 
     const pairs = [
-        ['upstream_unavailable', '上游服务不可用'],
-        ['upstream_rate_limited', '上游限流（请求太频繁被挡）'],
-        ['client_canceled', '客户端自己取消了请求'],
+        ['upstream_unavailable', '服务暂不可用'],
+        ['upstream_rate_limited', '请求过于频繁，服务商已限流'],
+        ['client_canceled', '客户端取消了请求'],
         ['model_not_supported', '模型不在该 API Key 的允许清单里'],
         ['all_channels_failed', '所有渠道都失败了'],
     ];

@@ -4,14 +4,9 @@
 //
 // 三种语言的文案回归（纯 JSON 断言，不加载组件）：
 //   1. channel.form.typeSystemOne 统一叫「SystemOne (Jev)」，不再是含糊的 Decision；
-//   2. typeSystemOneHint 必须说清：自动拼 /v1/systemone（**不是** OpenAI 的 /v1/decisions）、
-//      不会自动同步模型列表、可以手动刷新拉候选、上游没有 models 接口时手填模型名；
-//   3. typeSystemOneRefreshHint：手动刷新只拉候选，不是端点授权保证；
-//   4. riskAudit.decision.channelTip：复用已启用的 OpenAI 兼容根地址或 /v1 渠道，
-//      不需要专门配 SystemOne 渠道；
-//   5. riskAudit.openai.categoriesTip / categoriesHint：留空 = 用上游 categories 布尔标记，
-//      填 (0,1] 的数字阈值才改成 score >= threshold —— **不再宣称留空 = 不检查**；
-//   6. 不出现硬编码凭据/主机/模型授权承诺（sk-、http(s)://、具体模型名）。
+//   2. SystemOne 使用根地址，手动刷新或填写模型名；
+//   3. 审查复用渠道限额，留空或 0 采用 OpenAI 判断，正阈值按分数判断；
+//   4. 不出现硬编码凭据、主机或模型授权承诺。
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -37,22 +32,19 @@ test('typeOpenAIDecisions and typeOpenAIModeration labels and hints exist in eve
         const form = readLocale(name).channel.form;
         assert.equal(form.typeOpenAIDecisions, wantDecisions[name], `${name}: typeOpenAIDecisions`);
         assert.equal(form.typeOpenAIModeration, wantModeration[name], `${name}: typeOpenAIModeration`);
-        assert.match(form.typeOpenAIDecisionsHint, /\/v1\/decisions/, `${name}: typeOpenAIDecisionsHint`);
-        assert.match(form.typeOpenAIModerationHint, /\/v1\/moderations/, `${name}: typeOpenAIModerationHint`);
+        assert.match(form.typeOpenAIDecisionsHint, /审查决策|審查決策|audit decisions/);
+        assert.match(form.typeOpenAIModerationHint, /内容审查|內容審查|content moderation/);
     }
 });
 
-test('typeSystemOneHint says /v1/systemone, NOT /v1/decisions, no auto-sync, manual candidates allowed', () => {
-    const manual = { zh_hans: /手动刷新/, zh_hant: /手動刷新/, en: /Manual Refresh/ };
-    const typeByHand = { zh_hans: /手填模型名/, zh_hant: /手填模型名/, en: /type (the )?(model )?names by hand/ };
-    const negation = { zh_hans: /不是 OpenAI/, zh_hant: /不是 OpenAI/, en: /NOT OpenAI/ };
-    const noAuto = { zh_hans: /不会自动同步/, zh_hant: /不會自動同步/, en: /Auto-sync stays off/ };
+test('typeSystemOneHint asks for a base URL and makes manual refresh and entry explicit', () => {
+    const manual = { zh_hans: /手动刷新/, zh_hant: /手動重新整理/, en: /Refresh the list/ };
+    const typeByHand = { zh_hans: /手填模型名/, zh_hant: /手填模型名稱/, en: /enter names manually/ };
+    const noAuto = { zh_hans: /不会自动同步/, zh_hant: /不會自動同步/, en: /do not sync automatically/ };
     for (const name of LOCALES) {
         const hint = readLocale(name).channel.form.typeSystemOneHint;
         assert.ok(hint, `${name}: typeSystemOneHint missing`);
-        assert.match(hint, /\/v1\/systemone/, `${name}: 必须写真实的 /v1/systemone`);
-        assert.match(hint, /\/v1\/decisions/, `${name}: 要点名它不是 /v1/decisions`);
-        assert.match(hint, negation[name], `${name}: 必须明确否定 OpenAI /v1/decisions`);
+        assert.match(hint, /根地址|根位址|base URL/);
         assert.match(hint, noAuto[name], `${name}: 必须说明不自动同步`);
         assert.match(hint, manual[name], `${name}: 必须说明可手动刷新拉候选`);
         assert.match(hint, typeByHand[name], `${name}: 必须说明没有 models 接口时可手填`);
@@ -65,24 +57,22 @@ test('typeSystemOneRefreshHint exists and says candidates only, not an authoriza
         const hint = readLocale(name).channel.form.typeSystemOneRefreshHint;
         assert.ok(hint, `${name}: typeSystemOneRefreshHint missing`);
         assert.match(hint, candidates[name], `${name}: 必须说清只拉候选`);
-        assert.match(hint, /models/, `${name}: 要提到 models 接口`);
+        assert.match(hint, /手填模型名|手填模型名稱|enter model names manually/);
     }
 });
 
-test('decision channel hint: reuse an OpenAI-compatible root or /v1 channel, no SystemOne needed', () => {
+test('decision checks share an OpenAI-compatible channel and its limits', () => {
     const compatible = { zh_hans: /OpenAI 兼容/, zh_hant: /OpenAI 相容/, en: /OpenAI-compatible/ };
-    const noNeedSystemOne = { zh_hans: /不需要专门配 SystemOne/, zh_hant: /不需要專門配 SystemOne/, en: /no dedicated SystemOne/ };
     for (const name of LOCALES) {
         const tip = readLocale(name).riskAudit.decision.channelTip;
         assert.match(tip, compatible[name], `${name}: 渠道提示要说兼容渠道`);
-        assert.match(tip, /\/v1/, `${name}: 渠道提示要提 /v1 渠道`);
-        assert.match(tip, noNeedSystemOne[name], `${name}: 渠道提示要说不需要 SystemOne`);
+        assert.match(tip, /Key 和限额|Key 和限額|keys and limits/);
+        assert.match(tip, /未审查|未審查|unaudited/);
     }
 });
 
 test('OpenAI category tips describe boolean flag vs numeric threshold, never "blank disables"', () => {
-    const booleanFlag = { zh_hans: /布尔标记/, zh_hant: /布林標記/, en: /boolean flag/ };
-    const scoreRule = { zh_hans: /score ≥ 阈值/, zh_hant: /score ≥ 閾值/, en: /score >= threshold/ };
+    const verdict = { zh_hans: /留空或填 0，沿用 OpenAI 的判断/, zh_hant: /留空或填 0，沿用 OpenAI 的判斷/, en: /blank or enter 0 to use OpenAI’s verdict/ };
     const forbidden = [
         /留空表示该类别不检查/,
         /留空表示該類別不檢查/,
@@ -96,13 +86,12 @@ test('OpenAI category tips describe boolean flag vs numeric threshold, never "bl
         for (const key of ['categoriesTip', 'categoriesHint']) {
             const text = openai[key];
             assert.ok(text, `${name}: openai.${key} missing`);
-            assert.match(text, /[（(]0,1\]/, `${name}/${key}: 要写清阈值区间 (0,1]`);
-            assert.match(text, scoreRule[name], `${name}/${key}: 数字阈值按 score >= threshold`);
+            assert.match(text, verdict[name]);
             assert.ok(!forbidden.some((re) => re.test(text)), `${name}/${key}: 不能再宣称留空 = 不检查`);
         }
-        // 布尔标记至少在两处之一出现（Tip 讲判定口径，Hint 讲空/0 的后果）。
-        assert.match(openai.categoriesTip, booleanFlag[name], `${name}: categoriesTip 要提上游类别布尔标记`);
-        assert.match(openai.categoriesHint, booleanFlag[name], `${name}: categoriesHint 要提上游类别布尔标记`);
+        assert.match(openai.categoriesTip, /大于 0、不超过 1|大於 0、不超過 1|above 0 and up to 1/);
+        assert.match(openai.categoriesTip, /分数达到|分數達到|score at or above/);
+        assert.match(openai.categoriesHint, /未覆盖|未涵蓋|not covered/);
     }
 });
 

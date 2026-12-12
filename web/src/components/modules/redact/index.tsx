@@ -8,7 +8,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
 import { ChevronRight, Eye, EyeOff, FlaskConical, Loader2, SlidersHorizontal } from 'lucide-react';
 import { PageWrapper } from '@/components/common/PageWrapper';
-import { Region, Surface } from '@/components/ui/surface';
+import { Surface } from '@/components/ui/surface';
 import { Switch } from '@/components/ui/switch';
 import { Button } from '@/components/ui/button';
 import { useSettingList, useSetSetting, SettingKey } from '@/api/endpoints/setting';
@@ -70,17 +70,18 @@ function RedactGlobalCard() {
                 <h2 className="min-w-0 truncate text-sm font-semibold text-foreground">{t('global.title')}</h2>
             </div>
 
-            <div className="mt-6 space-y-4">
-                <Region className="flex min-w-0 items-center justify-between gap-4">
+            <div className="mt-6 space-y-6">
+                <div className="flex min-w-0 items-center justify-between gap-4">
                     <p className="min-w-0 text-sm font-medium text-foreground" title={t('global.noticeHint')}>{t('global.notice')}</p>
                     <Switch
+                        aria-label={t('global.notice')}
                         checked={noticeEnabled}
                         onCheckedChange={(v) => update(SettingKey.RedactNoticeEnabled, String(v))}
                         disabled={setSetting.isPending}
                     />
-                </Region>
+                </div>
 
-                <Region>
+                <div className="min-w-0">
                     <p className="min-w-0 text-sm font-medium text-foreground" title={t('global.defaultFlagsHint')}>{t('global.defaultFlags')}</p>
                     <div className="mt-2">
                         <DetectorPicker
@@ -95,7 +96,7 @@ function RedactGlobalCard() {
                             ? t('global.allDetectors')
                             : t('global.selectedFlags', { flags: defaultFlags })}
                     </p>
-                </Region>
+                </div>
             </div>
 
             <div className="mt-4 min-w-0">
@@ -197,7 +198,7 @@ function RedactTestCard() {
                     className={cn('grid min-w-0 grid-rows-[1fr]', revealed && 'animate-[reveal-rows_280ms_var(--motion-enter-ease)] motion-reduce:animate-none')}
                 >
                     <div className={cn('min-h-0 min-w-0', revealed && 'overflow-hidden')}>
-                        <div className="mt-6 space-y-4">
+                        <div className="mt-6 space-y-6">
                             <textarea
                                 value={text}
                                 onChange={(e) => setText(e.target.value)}

@@ -53,6 +53,25 @@ func auditRecordSample(t *testing.T, id int64) (sample string, ok bool) {
 	return rows[0].SampleText, true
 }
 
+func TestRequestAuditCostByDay(t *testing.T) {
+	ctx := setupAuditQueueTest(t)
+	now := time.Now().UTC()
+	rows := []model.RequestAuditRecord{
+		{CreatedAt: now, Method: "decisions", Called: true, OutputTokens: 6, Cost: 0.0524, CostState: "platform"},
+		{CreatedAt: now, Method: "decisions", Called: true, OutputTokens: 3, CostState: "platform_unpriced"},
+		{CreatedAt: now, Method: "decisions", Called: false, CostState: "platform_unpriced"},
+		{CreatedAt: now, Method: "openai", Called: true, CostState: "platform_zero"},
+		{CreatedAt: now.AddDate(0, 0, -1), Method: "decisions", Called: true, Cost: 0.01, CostState: "platform"},
+	}
+	if err := db.GetDB().Create(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	days, err := RequestAuditCostByDay(ctx, 7)
+	if err != nil || len(days) != 2 || days[0].Cost != 0.0524 || days[0].OutputTokens != 9 || days[0].UnpricedCalls != 1 || days[1].Cost != 0.01 {
+		t.Fatalf("daily costs: %+v, err = %v", days, err)
+	}
+}
+
 // 31 天前的原文清掉、29 天前的留着，两行都还在（清原文不删行）。
 func TestRequestAuditRecordTextPurgeClearsOnlyExpiredSamples(t *testing.T) {
 	ctx := setupAuditQueueTest(t)

@@ -296,15 +296,22 @@ test('d3-motion: the four new primitives are alias-free and keep their locked si
     assert.doesNotMatch(bars, /\buse[A-Z]\w*\s*\(/);
     assert.doesNotMatch(bars, /window\.|document\./);
 
-    assert.match(read(files.sheet), /export function BottomSheet\(\{ open, onOpenChange, title, description, children, className \}/);
+    assert.match(read(files.sheet), /export function BottomSheet\(\{ open, onOpenChange, title, description, children, className, fullOnly = false \}/);
     assert.match(read(files.slide), /export function SlideConfirm\(\{ label, confirmedLabel, onConfirm, disabled, className \}/);
+});
+
+test('d3-motion: log details opt out of the half stop on open and release', () => {
+    const sheet = read('src/components/ui/bottom-sheet.tsx');
+    assert.match(read('src/components/modules/log/Item.tsx'), /<BottomSheet\s+fullOnly\b/);
+    assert.match(sheet, /openSnap = fullOnly \? 'full' : 'half'/);
+    assert.match(sheet, /fullOnly \? \['full', 'closed'\] : \['full', 'half', 'closed'\]/);
 });
 
 test('d3-motion: bottom-sheet mirrors the sheet physics, slide-confirm the drag threshold', () => {
     const sheet = read('src/components/ui/bottom-sheet.tsx');
     for (const token of [
         "'use client'", '@radix-ui/react-dialog', "'(prefers-reduced-motion: reduce)'",
-        '0.54', '0.84', '0.22', '0.55', '0.42', '64',
+        '0.54', '0.84', '0.92', '0.22', '0.55', '0.42', '64',
         'z-[var(--z-overlay)]', 'z-[var(--z-dialog)]', '-bottom-16', 'pb-16', 'h-[calc(100dvh+4rem)]',
         'DialogPrimitive.Title', 'DialogPrimitive.Description', 'setPointerCapture', 'getComputedStyle',
     ]) {

@@ -87,20 +87,20 @@ func RequestAuditRecordCreate(ctx context.Context, rec model.RequestAuditRecord)
 // RequestAuditCostDay 按天的审查调用聚合（next-1130 第 3 笔 + legacy 合成，Fusion 18:01 口径）。
 // rows 字段并集：openai/decisions 只计实际派发、local 计本地规则运行、config_incomplete
 // 只数 verdict=unaudited 且 reason 精确匹配的行（零调用零 tokens）；calls = openai+decisions。
-// OpenAI 行费用精确 0（moderations 不计费），Cost 恒 0——decisions 的真实费用估算未实现
-// （页面占位口径「未估算」不变），绝不拿空数据冒充零成本。warned/output_tokens 是兼容字段。
+// 费用按决策调用时的基础价累加，缺价调用另计；OpenAI 审查免费。
 type RequestAuditCostDay struct {
-	Date             string `json:"date"`
-	OpenAICalls      int64  `json:"openai_calls"`
-	DecisionsCalls   int64  `json:"decisions_calls"`
-	LocalRuns        int64  `json:"local_runs"`
-	ConfigIncomplete int64  `json:"config_incomplete"`
-	Blocked          int64  `json:"blocked"`
-	Warned           int64  `json:"warned"`
-	Calls            int64  `json:"calls"`
-	InputTokens      int64  `json:"input_tokens"`
-	OutputTokens     int64  `json:"output_tokens"`
-	Cost             int64  `json:"cost"` // 恒 0：OpenAI 精确 0、decisions 费用估算未实现（占位）
+	Date             string  `json:"date"`
+	OpenAICalls      int64   `json:"openai_calls"`
+	DecisionsCalls   int64   `json:"decisions_calls"`
+	LocalRuns        int64   `json:"local_runs"`
+	ConfigIncomplete int64   `json:"config_incomplete"`
+	Blocked          int64   `json:"blocked"`
+	Warned           int64   `json:"warned"`
+	Calls            int64   `json:"calls"`
+	InputTokens      int64   `json:"input_tokens"`
+	OutputTokens     int64   `json:"output_tokens"`
+	UnpricedCalls    int64   `json:"unpriced_calls"`
+	Cost             float64 `json:"cost"`
 }
 
 // RequestAuditCostByDay 返回最近 days 天按天的调用聚合。method 空串的旧行
@@ -115,17 +115,20 @@ func RequestAuditCostByDay(ctx context.Context, days int) ([]RequestAuditCostDay
 		days = 90
 	}
 	type row struct {
-		CreatedAt   time.Time
-		Method      string
-		Called      bool
-		Verdict     string
-		Reason      string
-		InputTokens int64
+		CreatedAt    time.Time
+		Method       string
+		Called       bool
+		Verdict      string
+		Reason       string
+		InputTokens  int64
+		OutputTokens int64
+		Cost         float64
+		CostState    string
 	}
 	var rows []row
 	since := time.Now().UTC().AddDate(0, 0, -days)
 	err := db.GetDB().WithContext(ctx).Model(&model.RequestAuditRecord{}).
-		Select("created_at, method, called, verdict, reason, input_tokens").
+		Select("created_at, method, called, verdict, reason, input_tokens, output_tokens, cost, cost_state").
 		Where("created_at >= ?", since).
 		Scan(&rows).Error
 	if err != nil {
@@ -159,6 +162,11 @@ func RequestAuditCostByDay(ctx context.Context, days int) ([]RequestAuditCostDay
 			default:
 				if r.Called {
 					day.DecisionsCalls++
+					day.OutputTokens += r.OutputTokens
+					day.Cost += r.Cost
+					if r.CostState == "platform_unpriced" {
+						day.UnpricedCalls++
+					}
 				}
 			}
 			if r.Called {

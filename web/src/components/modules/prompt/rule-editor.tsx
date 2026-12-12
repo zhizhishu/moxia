@@ -231,10 +231,10 @@ export function RuleEditor({
                     <div className="mt-3">
                         <div className="mb-1.5 flex items-center gap-1 text-xs font-medium text-muted-foreground">
                             <label htmlFor="prompt-rule-text">内容</label>
-                            <InfoTip label="内容说明">请求自带的 system / developer 提示词保留，这段只是按「放哪里」拼进去。</InfoTip>
+                            <InfoTip label="内容说明">原有提示词会保留，新内容按所选位置添加。</InfoTip>
                             <span className="ml-auto font-normal tabular-nums">{value.text.length} 字</span>
                         </div>
-                        <textarea id="prompt-rule-text" value={value.text} aria-label={saved ? `${saved.name} 内容` : '新规则内容'} placeholder="写一段系统提示词；请求命中时按「放哪里」加进去。"
+                        <textarea id="prompt-rule-text" value={value.text} aria-label={saved ? `${saved.name} 内容` : '新规则内容'} placeholder="输入要添加的系统提示词"
                             onChange={(event) => onChange((current) => ({ ...current, text: event.target.value }))}
                             disabled={saving}
                             className="min-h-36 w-full rounded-xl border border-border bg-background px-3 py-2 text-sm leading-6 text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring" />
@@ -247,19 +247,19 @@ export function RuleEditor({
                                 className="h-8 shrink-0 rounded-xl px-2"
                                 disabled={saving || !identityPreset}
                                 onClick={() => onChange((current) => ({ ...current, text: appendIdentityPreset(current.text, identityPreset) }))}
-                                title="只把模板填进这条草稿，不自动保存、启用或删除原内容"
+                                title="插入当前草稿，保存后生效"
                             >
                                 <WandSparkles className="size-4" />
                                 插入模板
                             </Button>
-                            <span>请求自带的 system / developer 提示词保留，这段只是按「放哪里」拼到它前面/后面。</span>
+                            <span>原有提示词不会被替换。</span>
                         </div>
                     </div>
 
                     <div className="mt-6">
                         <div className="mb-3 flex flex-wrap items-center gap-1">
                             <h4 className="text-sm font-semibold">作用范围</h4>
-                            <InfoTip label="作用范围说明">方案、渠道、模型、对谁都是过滤条件；「全部」就是全局规则，任何请求都命中。</InfoTip>
+                            <InfoTip label="作用范围说明">按方案、渠道、模型和用户筛选请求。</InfoTip>
                         </div>
 
                         <div className="grid grid-cols-4 gap-4 md:grid-cols-8 md:items-start lg:grid-cols-12">
@@ -276,8 +276,8 @@ export function RuleEditor({
                             <div className="col-span-4 grid min-w-0 gap-4 md:col-span-8 md:grid-cols-2 lg:col-span-12">
                                 <ScopeField
                                     label="哪些模型"
-                                    tip="精确名或 claude-* 尾星通配，一行一个。"
-                                    hint="「指定」时一行一个，支持尾星通配，比如 claude-*。"
+                                    tip="可写完整名称，或用 * 匹配名称后缀。"
+                                    hint="每行一个模型名，例如 claude-*。"
                                 >
                                     <SegControl
                                         label="哪些模型"
@@ -297,14 +297,14 @@ export function RuleEditor({
                                                 onChange((current) => ({ ...current, models: parseModelPatterns(raw) }));
                                             }}
                                             placeholder={'一行一个，比如：claude-* / gemini-2.5-pro'}
-                                            aria-label="模型 pattern（一行一个，支持尾星通配）"
+                                            aria-label="模型名称（每行一个，末尾可用 *）"
                                             className="mt-2 min-h-20 w-full rounded-xl border border-border bg-background px-3 py-2
                                                 font-mono text-sm leading-6 text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring whitespace-pre"
                                         />
                                     </Collapse>
                                 </ScopeField>
 
-                                <ScopeField label="对谁" tip="先选「仅管理员」自己试，没问题再放开。" hint="先对管理员自己试，没问题再放开给普通用户。">
+                                <ScopeField label="对谁" tip="只用管理员 Key 或面向所有用户。" hint="选择哪些用户的请求会应用这条规则。">
                                     <SegControl
                                         label="对谁"
                                         disabled={saving}
@@ -320,14 +320,14 @@ export function RuleEditor({
                         {dirty && !saveProblem ? <span className="mt-2 inline-block text-xs font-medium text-amber-600">有未保存草稿</span> : null}
 
                         <div data-slot="region" className="mt-3 rounded-2xl bg-surface-region p-4 text-sm leading-6">
-                            <b>一句话：</b>
+                            <b>规则摘要：</b>
                             {promptRuleOneLineSummary(value, planNames, channelNames)}
                             <button
                                 type="button"
                                 className="ml-2 inline-flex items-center font-semibold text-primary underline-offset-2 hover:underline"
                                 onClick={onJumpToPreview}
                             >
-                                去合并预览看效果 ›
+                                预览合并效果 ›
                             </button>
                         </div>
 
@@ -344,7 +344,7 @@ export function RuleEditor({
                                 </ul>
                             </div>
                         ) : (
-                            <div className="mt-2 text-xs leading-5 text-muted-foreground">和其它规则不会同时命中同一个请求。</div>
+                            <div className="mt-2 text-xs leading-5 text-muted-foreground">没有同时生效的其他规则。</div>
                         )}
                     </div>
                 </div>
@@ -357,7 +357,7 @@ export function RuleEditor({
                             disabled={deleting || !saved}
                             onClick={confirmDelete ? () => { setConfirmDelete(false); onDelete(); } : () => setConfirmDelete(true)}
                             aria-label={confirmDelete ? '确认删除这条规则' : '删除这条规则'}
-                            title={!saved ? '这条还没保存过，不用删' : confirmDelete ? '再点一次就删掉' : '删除这条规则需要两次确认'}
+                            title={!saved ? '新规则尚未保存' : confirmDelete ? '再点一次就删掉' : '删除这条规则需要两次确认'}
                         >
                             {deleting ? <Loader2 className="size-4 animate-spin" /> : <Trash2 className="size-4" />}
                             <StateLabel label={confirmDelete ? '确认删除' : '删除'} ghosts={['删除', '确认删除']} />
@@ -366,7 +366,7 @@ export function RuleEditor({
                             className="h-9 shrink-0 rounded-xl px-2"
                             disabled={saving || copying || !saved}
                             onClick={onCopy}
-                            title={!saved ? '先保存这条，才能复制' : '按保存过的内容复制一条新规则'}
+                            title={!saved ? '保存后才能复制' : '复制已保存的版本'}
                         >
                             {copying ? <Loader2 className="size-4 animate-spin" /> : <Copy className="size-4" />}
                             <StateLabel label="复制为副本" ghosts={['复制为副本']} />

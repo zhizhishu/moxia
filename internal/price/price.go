@@ -35,6 +35,7 @@ var Provider = []string{
 	"minimax",    // MiniMax 系列
 	"moonshotai", // Kimi/Moonshot
 	"v0",         // v0 系列
+	"meta",       // Muse 系列 (Meta)
 }
 
 // vendorPrefixes maps a model-name prefix to the models.dev provider that makes it.
@@ -52,6 +53,7 @@ var vendorPrefixes = []struct {
 	{"minimax", []string{"minimax", "abab"}},
 	{"moonshotai", []string{"kimi", "moonshot"}},
 	{"v0", []string{"v0-"}},
+	{"meta", []string{"muse"}},
 }
 
 // vendorForModel returns the models.dev provider that makes this model, or "".

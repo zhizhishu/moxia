@@ -191,7 +191,7 @@ func downloadCreativeItemPNG(c *gin.Context) {
 		return
 	}
 	if len(data) == 0 {
-		resp.Error(c, http.StatusNotFound, "这张图还没有 PNG（SVG 渲染成功后会自动生成）")
+		resp.Error(c, http.StatusNotFound, "这张图还没有预览图")
 		return
 	}
 	h := c.Writer.Header()
