@@ -1619,11 +1619,11 @@
         "omitNotSaved": "圖片未儲存",
         "omitMedia": "內容未儲存"
       },
-      "previewHead": "前 {kb} KB · 共 {count} 字",
-      "previewTail": "後 {kb} KB · 共 {count} 字",
+      "previewHead": "開頭預覽",
+      "previewTail": "結尾預覽",
       "showHead": "看開頭",
       "showTail": "看結尾",
-      "showAll": "全部顯示",
+      "showAll": "展開已儲存內容",
       "closeDetail": "關閉詳情"
     },
     "tabs": {

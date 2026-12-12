@@ -69,18 +69,13 @@ func relayLogApplyScopeRaw(query *gorm.DB, scope *model.RelayLogScope, mode rela
 				}
 			}
 
-			// Provider path prefix conditions (e.g. "openai/%" or "openai-%/" or "openai_%/").
-			// The trailing "/" is required: modelMatchesProviderPrefixes only accepts a
-			// "<provider>-"/"<provider>_" token as a *path* prefix (the segment before a
-			// slash), so a bare basename like "openai_gpt" is NOT the openai provider. The
-			// meta special case below already spells the path form ("meta-%/%"); the generic
-			// hyphen/underscore patterns used to omit it and over-matched bare basenames.
-			// Kept in sync with modelMatchesProviderPrefixes (memory/SSE path).
+			// Match modelMatchesProviderPrefixes: "-" and "_" are literal and
+			// require a path segment, not just a bare alias like "openai_gpt".
 			escapedProv := escapeLogEndpointLike(providerKey)
 			provSlash := escapedProv + "/%"
 			provSubSlash := "%/" + escapedProv + "/%"
-			provHyphen := escapedProv + "-%/"
-			provUnderscore := escapedProv + "_%/"
+			provHyphen := escapeLogEndpointLike(providerKey+"-") + "%/%"
+			provUnderscore := escapeLogEndpointLike(providerKey+"_") + "%/%"
 			for _, col := range modelFilterCols {
 				conditions = append(conditions,
 					col+" LIKE ? ESCAPE '\\'",

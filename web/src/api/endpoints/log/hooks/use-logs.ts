@@ -203,6 +203,14 @@ export function useLogs(options: {
         queryClient.setQueryData(
             queryKey,
             (old: InfiniteData<RelayLog[], number> | undefined) => {
+                if (page === 1) {
+                    const current = old?.pages[0] ?? [];
+                    const existing = new Set(current.map((item) => item.id));
+                    const byID = new Map([...batch, ...current].map((item) => [item.id, item]));
+                    const first = Array.from(byID.values()).sort(compareRelayLogsDesc).slice(0, pageSize);
+                    inserted = first.map((item) => item.id).filter((id) => !existing.has(id));
+                    return { pages: [first], pageParams: [1] };
+                }
                 if (!old) {
                     const fresh = batch.slice().sort(compareRelayLogsDesc);
                     inserted = fresh.map((item) => item.id);
@@ -220,7 +228,7 @@ export function useLogs(options: {
         );
         if (inserted.length > 0) onLiveInsertedRef.current?.(inserted);
         return inserted.length;
-    }, [queryClient, queryKey]);
+    }, [page, pageSize, queryClient, queryKey]);
     const insertLogsRef = useRef(insertLogs);
     useEffect(() => {
         insertLogsRef.current = insertLogs;

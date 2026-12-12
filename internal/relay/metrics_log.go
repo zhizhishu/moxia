@@ -175,6 +175,18 @@ func (m *RelayMetrics) buildRelayLog(ctx context.Context, err error, duration ti
 
 	// 错误信息
 	if err != nil {
+		// 只补日志展示；无成功跳时以最后一次有效失败为准，不回溯更早的映射。
+		if _, success := model.RelayLogFinalSuccessAttemptIndex(attempts); !success && m.ActualModel == "" && m.UpstreamDeclaredModel == "" {
+			for i := len(attempts) - 1; i >= 0; i-- {
+				if !countedChannelAttempt(attempts[i]) {
+					continue
+				}
+				if name := strings.TrimSpace(attempts[i].ModelName); name != "" {
+					relayLog.ActualModelName = name
+				}
+				break
+			}
+		}
 		relayLog.Error = errSafeMessage(err)
 		if status, code, strategy, ok := relayErrorDetails(err); ok {
 			relayLog.ErrorStatus = status

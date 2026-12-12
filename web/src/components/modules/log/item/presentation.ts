@@ -58,7 +58,7 @@ export function useLogPresentation(log: RelayLog, t: CardTranslations, isCircuit
     const hasPartialFailure = severity === 'warn';
     const hasMultipleAttempts = attempts.length > 1;
     const shouldShowAttempts = attempts.length > 0 && (hasError || hasPartialFailure || hasMultipleAttempts);
-    const attemptCount = log.total_attempts || attempts.length || 1;
+    const attemptCount = log.total_attempts ?? attempts.length;
     const outputIncomplete = logOutputIncomplete(log);
     const usageSource = log.usage_source?.trim() ?? '';
     const usageMissingReason = log.usage_missing_reason?.trim() ?? '';

@@ -15,9 +15,7 @@ import type { LogImagePlaceholderText, renderLogImageJsonString } from '../LogIm
 
 const LARGE_JSON_CHAR_LIMIT = 20000;
 const LARGE_JSON_COLLAPSE_DEPTH = 2;
-// Bound DOM layout work, not parsing: preview at most 128 KB until explicitly expanded.
-// 实测 1.4MB 日志：换行排版 4768ms、不换行 1422ms，128KB 预览只要约 31ms。
-// 慢的是塞满 DOM；默认限量，想看全再付代价，不能只换 JSON 解析/树形组件。
+// Limit DOM layout work in UTF-16 code units, not bytes.
 const DETAIL_PREVIEW_CHARS = 128 * 1024;
 
 export function DeferredJsonContent({ content, fallbackText, imagePlaceholders = false, imageText: ImageText, imageString }: {
@@ -35,9 +33,12 @@ export function DeferredJsonContent({ content, fallbackText, imagePlaceholders =
     const [showingTail, setShowingTail] = useState(false);
     const totalChars = content?.length ?? 0;
     const isTruncated = !expandAll && totalChars > DETAIL_PREVIEW_CHARS;
-    const shownContent = isTruncated && content
-        ? (showingTail ? content.slice(-DETAIL_PREVIEW_CHARS) : content.slice(0, DETAIL_PREVIEW_CHARS))
-        : content;
+    let shownContent = content;
+    if (isTruncated && content) {
+        const cut = showingTail ? totalChars - DETAIL_PREVIEW_CHARS : DETAIL_PREVIEW_CHARS;
+        const inset = (content.codePointAt(cut - 1) ?? 0) > 0xffff ? 1 : 0;
+        shownContent = showingTail ? content.slice(cut + inset) : content.slice(0, cut - inset);
+    }
     const parsed = useMemo(() => {
         if (!shownContent) return { isJson: false, data: null };
         if (!isOpen || !shouldRender) return { isJson: false, data: null };
@@ -98,9 +99,7 @@ export function DeferredJsonContent({ content, fallbackText, imagePlaceholders =
                     {isTruncated ? (
                         <div className="flex min-w-0 items-center gap-1 border-b border-hairline bg-muted px-2 font-sans text-[11px] text-muted-foreground md:sticky md:top-0 md:z-10 md:-mx-4 md:px-4">
                             <span className="min-w-0 flex-1 tabular-nums">
-                                {t(showingTail ? 'previewTail' : 'previewHead', {
-                                    kb: DETAIL_PREVIEW_CHARS / 1024, count: totalChars.toLocaleString(),
-                                })}
+                                {t(showingTail ? 'previewTail' : 'previewHead')}
                             </span>
                             <button type="button" onClick={() => setShowingTail(!showingTail)}
                                 className="h-11 shrink-0 rounded px-2 font-medium text-foreground hover:bg-card md:h-8">

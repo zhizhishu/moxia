@@ -1619,11 +1619,11 @@
         "omitNotSaved": "Image not saved",
         "omitMedia": "Content not saved"
       },
-      "previewHead": "First {kb} KB · {count} chars",
-      "previewTail": "Last {kb} KB · {count} chars",
+      "previewHead": "Start preview",
+      "previewTail": "End preview",
       "showHead": "Start",
       "showTail": "End",
-      "showAll": "Show all",
+      "showAll": "Show saved content",
       "closeDetail": "Close details"
     },
     "tabs": {

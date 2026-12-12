@@ -74,9 +74,15 @@ func TestAttemptAuditMessageDeterministicRejection(t *testing.T) {
 	}
 }
 
-// 429 / 5xx / status 0 (transient stream failure) / 2xx (stream died mid-flight)
-// are NOT deterministic rejections: the request reached the upstream and the
-// response was lost, so the original "executed upstream" note stays.
+func TestAttemptAuditMessageExecutionUnknown(t *testing.T) {
+	err := errors.New("upstream unavailable")
+	for _, status := range []int{http.StatusTooManyRequests, http.StatusServiceUnavailable, http.StatusGatewayTimeout} {
+		if got := attemptAuditMessage(true, status, err); got != err.Error()+" (upstream HTTP response received; execution unknown)" {
+			t.Fatalf("status %d: unexpected audit message %q", status, got)
+		}
+	}
+}
+
 func TestAttemptAuditMessageKeepsExecutedUpstreamNote(t *testing.T) {
 	err := errors.New("failed to transform outbound response")
 	streamErr := errors.New("stream ended before any content was produced")
@@ -85,8 +91,6 @@ func TestAttemptAuditMessageKeepsExecutedUpstreamNote(t *testing.T) {
 		status int
 		err    error
 	}{
-		{"rate limited", http.StatusTooManyRequests, err},
-		{"server error", http.StatusServiceUnavailable, err},
 		{"no-status transient stream failure", 0, streamErr},
 		{"stream broke after 200", http.StatusOK, err},
 	} {
