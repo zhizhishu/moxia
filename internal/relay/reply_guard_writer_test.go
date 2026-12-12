@@ -383,3 +383,19 @@ func TestReplyGuardReleasedPrefixKeepsSeparator(t *testing.T) {
 		t.Fatalf("finish: %v", err)
 	}
 }
+
+func TestReplyGuardChatEmptyContentWithReasoningContent(t *testing.T) {
+	w, canceled, recorder, _ := replyGuardTestWriter(t, inbound.InboundTypeOpenAIChat, "text/event-stream", 200, replyGuardTestGuard(t, true))
+	chunk1 := "data: {\"id\":\"chatcmpl-ds\",\"created\":7,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"\",\"reasoning_content\":\"我是 Deep\"}}]}\n\n"
+	chunk2 := "data: {\"id\":\"chatcmpl-ds\",\"created\":7,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"\",\"reasoning_content\":\"Seek 模型\"}}]}\n\n"
+	replyGuardWrite(t, w, chunk1, chunk2)
+	if !canceled.Load() {
+		t.Fatal("expected upstream cancel when reasoning_content hits alongside empty content")
+	}
+	out := recorder.Body.String()
+	replyGuardMustContain(t, out, `"finish_reason":"content_filter"`, "触发违规，无法生成内容")
+	replyGuardMustNotContain(t, out, "DeepSeek")
+	if _, err := w.finish(200, context.Canceled); err != nil {
+		t.Fatalf("finish: %v", err)
+	}
+}

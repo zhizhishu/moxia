@@ -181,8 +181,11 @@ func (w *replyGuardWriter) textEventLocked(key string, kind replyGuardTextKind, 
 }
 
 // emptyTextEventLocked 是「只有 role / 空 delta / 未开思考链扫描的 reasoning」事件：
-// 挂在当前通道上排队，保持顺序，不冲刷扣留。
+// 队列为空时直接透传不滞留（避免关闭思考链扫描时纯思考帧积压），队列非空时挂在当前通道尾部保序。
 func (w *replyGuardWriter) emptyTextEventLocked(raw []byte) error {
+	if len(w.pending) == 0 {
+		return w.outLocked(raw)
+	}
 	if w.channel == "" {
 		w.channel = "c" + strconv.Itoa(w.chatIndex)
 	}
@@ -225,7 +228,7 @@ func (w *replyGuardWriter) handleChatEventLocked(frame replyGuardSSEFrame, raw [
 	if len(chunk.Choices) == 0 {
 		return w.passEventLocked(raw)
 	}
-	mixed := len(chunk.Choices) > 1 || rawJSONPresentRelay(chunk.Usage)
+	mixed := len(chunk.Choices) > 1
 	for _, choice := range chunk.Choices {
 		if rawJSONPresentRelay(choice.FinishReason) || rawJSONPresentRelay(choice.Delta["tool_calls"]) ||
 			rawJSONPresentRelay(choice.Delta["function_call"]) {
@@ -254,7 +257,7 @@ func (w *replyGuardWriter) handleChatEventLocked(frame replyGuardSSEFrame, raw [
 	}
 	choice := chunk.Choices[0]
 	w.chatIndex = choice.Index
-	content, hasContent := replyGuardJSONString(choice.Delta["content"])
+	content, _ := replyGuardJSONString(choice.Delta["content"])
 	reasoning, field := replyGuardChatReasoning(choice.Delta)
 	if !w.guard.ChecksReasoning() {
 		reasoning = ""
@@ -267,7 +270,7 @@ func (w *replyGuardWriter) handleChatEventLocked(frame replyGuardSSEFrame, raw [
 		}
 		return w.passEventLocked(raw)
 	}
-	if hasContent {
+	if content != "" {
 		return w.textEventLocked("c"+strconv.Itoa(choice.Index), replyGuardContent, content, raw)
 	}
 	if reasoning != "" {

@@ -364,7 +364,7 @@ func (ra *relayAttempt) applyInboundRedactionCore() error {
 	// current turn), so this count cannot see bridged-history credentials — the text
 	// pass below must run before this attempt is a no-op. historyBridged is the union
 	// of every bridge point (chatHistoryRebuilt is a subset of it).
-	if s.Count() == 0 && !redactNoticeEnabled() && !ra.historyBridged {
+	if s.Count() == 0 && !redactNoticeEnabled() && !ra.historyBridged && !hasUnsignedReasoning(ra.internalRequest.Messages) {
 		return nil
 	}
 

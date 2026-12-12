@@ -66,8 +66,8 @@ test('VIP 预设逐字镜像 Go，每次调用都是新数组', async () => {
     assert.notEqual(second.keywords, first.keywords);
     assert.notEqual(second.regexes, first.regexes);
     // 改上一次的返回值，下一次仍是干净的 13 条
-    first.keywords.push('污染');
-    first.regexes.push('污染');
+    second.keywords.push('污染');
+    second.regexes.push('污染');
     assert.equal(d.vipBrandMoatRule().keywords.length, 13);
     assert.equal(d.vipBrandMoatRule().regexes.length, 0);
 });

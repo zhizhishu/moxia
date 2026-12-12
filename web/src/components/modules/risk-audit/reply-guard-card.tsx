@@ -246,7 +246,11 @@ export function ReplyGuardCard({ config, onUpdate, disabled = false }: ReplyGuar
     const editingProblem = draftRule ? replyGuardRuleProblem(draftRule, editingOthers) : null;
     const saveEdit = () => {
         if (!editing || !draftRule || editingProblem) return;
-        if (commit(upsertReplyGuardRule(guard, draftRule, editing.originalId ?? undefined))) setEditing(null);
+        const latestExisting = editing.originalId !== null
+            ? guard.rules.find((item) => item.id.trim() === editing.originalId?.trim())
+            : undefined;
+        const toSave = latestExisting ? { ...draftRule, enabled: latestExisting.enabled } : draftRule;
+        if (commit(upsertReplyGuardRule(guard, toSave, editing.originalId ?? undefined))) setEditing(null);
     };
 
     const renderEditor = (draft: RuleDraft): ReactNode => (

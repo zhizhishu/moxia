@@ -88,7 +88,7 @@ func TestRelayRedactCustomRulesRoundTrip(t *testing.T) {
 	if strings.Contains(sent, redactCustomTestRegexValue) {
 		t.Fatalf("regex-rule match reached the upstream: %s", sent)
 	}
-	if got := strings.Count(sent, "{{Redact:"); got != 2 {
+	if got := len(redactTokenRe.FindAllString(sent, -1)); got != 2 {
 		t.Fatalf("expected two placeholders in the upstream body, got %d: %s", got, sent)
 	}
 	if !strings.Contains(rec.Body.String(), redactCustomTestManualWord) {
@@ -143,8 +143,8 @@ func TestRelayRedactCustomRulesIgnoredWithoutMFlag(t *testing.T) {
 	if !strings.Contains(sent, redactCustomTestRegexValue) {
 		t.Fatalf("without M the regex-rule match must be left alone, got: %s", sent)
 	}
-	if strings.Contains(sent, "{{Redact:") {
-		t.Fatalf("without M nothing may be redacted, got: %s", sent)
+	if tokens := redactTokenRe.FindAllString(sent, -1); len(tokens) > 0 {
+		t.Fatalf("without M nothing may be redacted, got tokens %v in: %s", tokens, sent)
 	}
 }
 

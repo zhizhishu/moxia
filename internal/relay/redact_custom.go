@@ -146,6 +146,21 @@ func redactReasoningSigned(msg model.Message) bool {
 	return msg.ReasoningSignature != nil && *msg.ReasoningSignature != ""
 }
 
+// hasUnsignedReasoning reports whether any assistant message carries non-empty
+// unsigned reasoning text so the zero-hit fast path in applyInboundRedactionCore
+// never skips the per-field reasoning pass on protocol conversions.
+func hasUnsignedReasoning(msgs []model.Message) bool {
+	for _, msg := range msgs {
+		if !strings.EqualFold(msg.Role, "assistant") || redactReasoningSigned(msg) {
+			continue
+		}
+		if (msg.ReasoningContent != nil && *msg.ReasoningContent != "") || (msg.Reasoning != nil && *msg.Reasoning != "") {
+			return true
+		}
+	}
+	return false
+}
+
 // redactMessagesUnsignedReasoning is redactMessagesText plus the unsigned half of
 // the chat reasoning fields. OpenAI-chat history can carry an assistant turn's
 // reasoning text in `reasoning_content` / `reasoning`, and until now the

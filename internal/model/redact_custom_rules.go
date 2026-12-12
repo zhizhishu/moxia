@@ -92,6 +92,9 @@ func ParseRedactCustomRules(raw string) (RedactCustomRules, error) {
 	if len(raw) > RedactCustomRulesMaxRawBytes {
 		return out, fmt.Errorf("custom rules JSON is %d bytes, above the limit of %d bytes", len(raw), RedactCustomRulesMaxRawBytes)
 	}
+	if trimmed[0] != '{' {
+		return RedactCustomRules{}, fmt.Errorf("custom rules must be a JSON object with manual_words and regex_rules")
+	}
 	dec := json.NewDecoder(strings.NewReader(trimmed))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&out); err != nil {

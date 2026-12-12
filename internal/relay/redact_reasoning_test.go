@@ -128,8 +128,8 @@ func TestRelayRedactSignedReasoningContentUntouched(t *testing.T) {
 	if !strings.Contains(sent, `"reasoning_content":"I found the key `+redactReasoningSecret+` in the config"`) {
 		t.Fatalf("signed reasoning text must leave byte-identical: %s", sent)
 	}
-	if strings.Contains(sent, "{{Redact:") {
-		t.Fatalf("nothing in this request may be redacted, got: %s", sent)
+	if tokens := redactTokenRe.FindAllString(sent, -1); len(tokens) > 0 {
+		t.Fatalf("nothing in this request may be redacted, got tokens %v in: %s", tokens, sent)
 	}
 }
 

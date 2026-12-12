@@ -9,7 +9,7 @@
 import { useState } from 'react';
 import { useLocale } from 'next-intl';
 import {
-    DEFAULT_BLOCK_MESSAGE, MAX_BLOCK_MESSAGE_LENGTH, effectiveBlockResponseMode, type BlockResponseMode,
+    DEFAULT_BLOCK_MESSAGE, blockMessageTooLong, effectiveBlockResponseMode, type BlockResponseMode,
 } from '@/api/endpoints/request-audit-guard';
 import { Seg } from '@/components/modules/user/components/ui-bits';
 import { Surface } from '@/components/ui/surface';
@@ -67,7 +67,7 @@ export function BlockResponseCard({ state }: { state: RiskAuditState }) {
     // 失焦 / 回车才提交：去空白后与已存值一样就不发保存（空 = 交回后端默认文案）。
     const commit = () => {
         const trimmed = text.trim();
-        if (trimmed === stored.trim()) return;
+        if (trimmed === stored.trim() || blockMessageTooLong(trimmed)) return;
         state.saveBlockResponse({ block_message: trimmed || undefined });
     };
 
@@ -95,7 +95,6 @@ export function BlockResponseCard({ state }: { state: RiskAuditState }) {
                         onBlur={commit}
                         onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); }}
                         placeholder={DEFAULT_BLOCK_MESSAGE}
-                        maxLength={MAX_BLOCK_MESSAGE_LENGTH}
                         aria-label={copy.messageLabel}
                         className={inputCls}
                     />

@@ -89,7 +89,7 @@ func (a *Auditor) moderateInput(ctx context.Context, oc *OpenAIConfig, input *Mo
 			merged.Categories[category] = merged.Categories[category] || flagged
 		}
 		for category, score := range results[i].CategoryScores {
-			if score > merged.CategoryScores[category] {
+			if existing, ok := merged.CategoryScores[category]; !ok || score > existing {
 				merged.CategoryScores[category] = score
 			}
 		}

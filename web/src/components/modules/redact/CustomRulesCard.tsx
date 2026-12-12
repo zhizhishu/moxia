@@ -37,7 +37,7 @@ const ZH = {
     ruleShortMatch: (min: number) => `最短只匹配 ${min} 个字符，至少要 ${MIN_MATCH_CHARS} 个`,
     ruleNested: '嵌套量词（如 (a+)+）会回溯爆炸', rulesFull: `自定义正则最多 ${RULE_MAX} 条`,
     save: '保存', discard: '撤销修改', broken: '已保存的值无法解析，未载入任何规则；保存会用当前内容覆盖它。',
-    manualOff: '全局默认检测器没开 M，这些规则保存后也不会生效。',
+    manualOff: '全局默认检测器没开 M，继承全局默认的渠道不会生效这些规则。',
 };
 
 type Copy = typeof ZH;
@@ -55,7 +55,7 @@ const HANT: Copy = {
     ruleShortMatch: (min) => `最短只匹配 ${min} 個字元，至少要 ${MIN_MATCH_CHARS} 個`,
     ruleNested: '巢狀量詞（例如 (a+)+）會回溯爆炸', rulesFull: `自訂正則最多 ${RULE_MAX} 條`,
     save: '儲存', discard: '放棄修改', broken: '已儲存的值無法解析，未載入任何規則；儲存會以目前內容覆蓋它。',
-    manualOff: '全域預設檢測器沒開 M，這些規則儲存後也不會生效。',
+    manualOff: '全域預設檢測器沒開 M，繼承全域預設的渠道不會生效這些規則。',
 };
 
 const EN: Copy = {
@@ -72,7 +72,7 @@ const EN: Copy = {
     ruleShortMatch: (min) => `Shortest match is ${min} characters; at least ${MIN_MATCH_CHARS} required`,
     ruleNested: 'Nested quantifier such as (a+)+ backtracks explosively', rulesFull: `At most ${RULE_MAX} rules`,
     save: 'Save', discard: 'Discard', broken: 'The saved value is not parsable; no rules were loaded and saving overwrites it.',
-    manualOff: 'Detector M is off in the global defaults, so these rules will not take effect.',
+    manualOff: 'Detector M is off in the global defaults, so channels inheriting defaults will not apply these rules.',
 };
 
 /** provider 给的是 zh-Hans / zh-Hant / en（见 provider/locale.tsx）；未知标签按简中，不空屏。 */
@@ -114,7 +114,7 @@ function parseCustomRules(raw: string): { draft: CustomRulesDraft; broken: boole
         const ok = typeof entry.id === 'string' && RULE_ID.test(entry.id) && !taken.has(entry.id);
         const id = ok ? (entry.id as string) : newRuleId(taken);
         taken.add(id);
-        rules.push({ id, name: typeof entry.name === 'string' ? entry.name : '', pattern: entry.pattern, enabled: entry.enabled !== false });
+        rules.push({ id, name: typeof entry.name === 'string' ? entry.name : '', pattern: entry.pattern, enabled: entry.enabled === true });
     }
     return { draft: { words: words as string[], rules }, broken: false };
 }
@@ -298,7 +298,7 @@ export function CustomRulesCard() {
     // 存储值解析不了（broken）也算 dirty：显式保存一次才能用当前内容把它覆盖掉。
     const dirty = draftValue !== baseline || parsed.broken;
     const valid = draftIsValid(draft, copy);
-    const saving = setSetting.isPending;
+    const saving = setSetting.isPending || !settingsLoaded;
     // 全局默认检测器没开 M 时这些规则不会生效：只给一条安静的琥珀行，不另设开关。
     const manualEnabled = resolveFlags(valueOf(SettingKey.RedactDefaultFlags, ALL_REDACT_FLAGS)).includes('M');
 
