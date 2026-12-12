@@ -272,13 +272,16 @@ const (
 	// leave their own flags empty. The notice toggle controls whether the
 	// redaction notice is injected into the first user message (helps models
 	// preserve placeholders; can be disabled for strict body-shape channels).
-	SettingKeyRedactEnabled            SettingKey = "redact_enabled"
-	SettingKeyRedactDefaultFlags       SettingKey = "redact_default_flags"
+	SettingKeyRedactEnabled      SettingKey = "redact_enabled"
+	SettingKeyRedactDefaultFlags SettingKey = "redact_default_flags"
 	// SettingKeyRedactScope 是「脱敏范围」（方案 × 渠道矩阵的 JSON，形状见 policyscope）。
 	// 空 = 旧口径（每个渠道按自己的 redact_enabled 判）；存进去的值解析失败时运行时
 	// 也回退到旧口径，绝不因为一份坏 JSON 把已开通渠道的保护关掉。
-	SettingKeyRedactScope              SettingKey = "redact_scope"
-	SettingKeyRedactNoticeEnabled      SettingKey = "redact_notice_enabled"
+	SettingKeyRedactScope         SettingKey = "redact_scope"
+	SettingKeyRedactNoticeEnabled SettingKey = "redact_notice_enabled"
+	// SettingKeyRedactCustomRules 是管理员手工脱敏词 + 自定义正则规则（JSON，形状见
+	// RedactCustomRules）。只在渠道 flags 含着 M 时生效，每个脱敏 session 建好后下发。
+	SettingKeyRedactCustomRules SettingKey = "redact_custom_rules"
 	// SettingKeyRedactAuditKeepDays 是脱敏实证遥测（redact_events）的短留存天数：
 	// 0 = 只记统计、不存原文片段（统计行保留 30 天后删除）；1..90 = 留存 N 天后删除
 	// 过期行。只作用于 redact_events，与 relay log / 聚合表的保留期互不影响；该表
@@ -704,8 +707,9 @@ func DefaultSettings() []Setting {
 		{Key: SettingKeyUpstreamErrorPublicCode, Value: "service_busy"},
 		{Key: SettingKeyRedactEnabled, Value: "false"},             // 凭据脱敏总闸: 默认关; 开启后 redact_enabled=true 的渠道才会在出站 body 上做密钥→占位符替换+响应还原(指纹路径零改动)
 		{Key: SettingKeyRedactScope, Value: ""},                    // 脱敏范围(JSON): 空=旧口径(按渠道自己的 redact_enabled 判); 管理员保存矩阵后按方案×渠道判定
-		{Key: SettingKeyRedactDefaultFlags, Value: "HPSIBEG"},      // 渠道未自定义 flags 时的默认检测器: H高熵 P电话 S密钥 I身份证 B银行卡 E邮箱 G gitleaks
+		{Key: SettingKeyRedactDefaultFlags, Value: "HPSIBEGM"},     // 渠道未自定义 flags 时的默认检测器: H高熵 P电话 S密钥 I身份证 B银行卡 E邮箱 G gitleaks M手工词/自定义正则
 		{Key: SettingKeyRedactNoticeEnabled, Value: "true"},        // 脱敏时向首条用户消息注入占位符说明(提高模型保真); 可关
+		{Key: SettingKeyRedactCustomRules, Value: ""},              // 管理员手工脱敏词+自定义正则(JSON): 空=未配置; 只在渠道 flags 含 M 时生效
 		{Key: SettingKeyRedactAuditKeepDays, Value: "7"},           // 脱敏审计短留存天数: 0=只记统计、不存原文片段(统计行30天); 1..90=留存N天后删除过期行; 只作用于 redact_events(不进备份)
 		{Key: SettingKeyModelAuditEnabled, Value: "false"},         // 少量 token 抽检总开关: 默认关; 关着时定时抽检与可疑日志跟查都不打上游（两条路径都用 Quick 预设）
 		{Key: SettingKeyModelAuditFollowUpEnabled, Value: "false"}, // 抽检开着时, 可疑日志是否自动跟查: 默认关
@@ -1100,7 +1104,12 @@ func (s *Setting) Validate() error {
 		}
 	case SettingKeyRedactDefaultFlags:
 		if HasInvalidRedactFlag(s.Value) {
-			return fmt.Errorf("%s may only contain the detector letters H P S I B E G (empty = all detectors)", s.Key)
+			return fmt.Errorf("%s may only contain the detector letters H P S I B E G M (empty = all detectors)", s.Key)
+		}
+		return nil
+	case SettingKeyRedactCustomRules:
+		if _, err := ParseRedactCustomRules(s.Value); err != nil {
+			return fmt.Errorf("%s %w", s.Key, err)
 		}
 		return nil
 	case SettingKeyRedactScope:

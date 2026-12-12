@@ -71,7 +71,7 @@ func (e *Engine) newVM() (*goja.Runtime, error) {
 	}
 	// Warm up: compile every regex literal and populate the entropy tables once per
 	// VM so per-request calls skip first-use compilation costs.
-	if _, err := vm.RunString(`new (globalThis.__cosy.RedactionContext)({}); globalThis.__cosy.findSensitiveSpans("warmup sk-abcdefghij a@b.com 13800138000", globalThis.__cosy.parseFlags("HPSIBEG"))`); err != nil {
+	if _, err := vm.RunString(`new (globalThis.__cosy.RedactionContext)({}); globalThis.__cosy.findSensitiveSpans("warmup sk-abcdefghij a@b.com 13800138000", globalThis.__cosy.parseFlags("HPSIBEGM"))`); err != nil {
 		return nil, fmt.Errorf("redact: warmup: %w", err)
 	}
 	return vm, nil

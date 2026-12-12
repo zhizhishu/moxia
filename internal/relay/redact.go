@@ -329,7 +329,7 @@ func (ra *relayAttempt) applyInboundRedactionCore() error {
 		if flags == "" {
 			flags = redactDefaultFlags()
 		}
-		s, err = engine.NewSession(flags, inboundRedactProtocol(ra.inboundType), redactNoticeEnabled())
+		s, err = newRedactSession(engine, flags, inboundRedactProtocol(ra.inboundType), redactNoticeEnabled())
 		if err != nil {
 			ra.redactFailed = true
 			return fmt.Errorf("redact: session create failed, request rejected to avoid leaking secrets: %w", err)
@@ -371,7 +371,7 @@ func (ra *relayAttempt) applyInboundRedactionCore() error {
 	// Redact the fields oct is about to send, on copies. The originals captured at
 	// the top of retryWithAdapter feed the restore log, the recorded transcript and
 	// the outbound-request rollback, so the input is never mutated.
-	messages, err := redactMessagesText(s, ra.internalRequest.Messages)
+	messages, err := redactMessagesUnsignedReasoning(s, ra.internalRequest.Messages)
 	if err != nil {
 		ra.redactFailed = true
 		return fmt.Errorf("redact: message redaction failed, request rejected to avoid leaking secrets: %w", err)

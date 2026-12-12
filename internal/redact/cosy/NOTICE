@@ -1,6 +1,6 @@
 internal/redact/cosy/ contains the pure-logic core vendored from
 CassiopeiaCode/CosyRedactGateway (https://github.com/CassiopeiaCode/CosyRedactGateway),
-upstream commit 0e2be2e3ba7fcbe982942a941e3a2fd1b89e87f6, licensed Apache-2.0
+upstream commit 4eb5b87a04fce5b39e6695a2e4b4b75340270e6c, licensed Apache-2.0
 (full text in LICENSE next to this notice).
 
 worker-core.js is extracted from upstream worker.js at the commit identified above.
@@ -15,6 +15,21 @@ Logic-preserving changes, all documented in the file header:
   - async/await is removed from RedactionContext.tokenFor / redactText / redactJson
     (the only asynchronous call was the SHA-256 digest; control flow is unchanged)
   - ESM exports are rewritten as a globalThis.__cosy export object for the goja runtime
+  - manual redaction words are not read from the REDACT_MANUAL_WORDS env of the removed
+    HTTP shell: this process reads the admin setting and installs both the manual words
+    and the admin regex rules through the oct-only
+    __cosy.configureCustomRules(ctx, manualWords, regexRules) hook before the first
+    Redact* call. The upstream findSensitiveSpans manual-word loop is kept verbatim
+    (priority 130, type "manual", case-sensitive literal, M flag).
+  - oct-only additions on top of upstream, all documented in the file header: the Moxia
+    business credential rules (rule ids "moxia-*", G detector, scanned after the upstream
+    rules, using the oct-only glRule options refine/allowMatch) and the signed-only skip
+    of chat assistant reasoning (unsigned reasoning is scanned like ordinary content).
+
+Upstream commits carried by the 0e2be2e -> 4eb5b87 sync (all upstream, none oct-only):
+  07e0c60 fix: preserve OpenAI prompt cache routing keys
+  d7cbdaa fix: preserve Anthropic tool result reference IDs
+  4eb5b87 Update entropy model and reports; include manual redaction support
 
 To reproduce or upgrade: start from upstream worker.js at the recorded or target commit,
 extract the pure-logic core and apply the adaptations documented here and in the file header.

@@ -103,6 +103,7 @@ export const SettingKey = {
     RedactEnabled: 'redact_enabled',
     RedactDefaultFlags: 'redact_default_flags',
     RedactNoticeEnabled: 'redact_notice_enabled',
+    RedactCustomRules: 'redact_custom_rules', // 管理员手动词 + 自定义正则 JSON（仅 M 开启时生效）
     // 实证片段留存天数（后端默认 "7"，0 = 只记统计不存原文；页面读 stats.keep_days，这里做旧库回退）。
     RedactAuditKeepDays: 'redact_audit_keep_days',
     CheckInRewardAmount: 'checkin_reward_amount',

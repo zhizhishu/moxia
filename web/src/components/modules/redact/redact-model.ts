@@ -40,8 +40,8 @@ export interface DetectorDistributionEntry {
 }
 
 /**
- * 把后端给的检测器命中数组归一到 HPSIBEG 七项：缺项补零、未知字母忽略、
- * 重复字母累加、负数/非数字丢弃；占比按七项总和算，不受后端顺序影响。
+ * 把后端给的检测器命中数组归一到 HPSIBEGM 八项：缺项补零、未知字母忽略、
+ * 重复字母累加、负数/非数字丢弃；占比按八项总和算，不受后端顺序影响。
  */
 export function normalizeDetectorDistribution(detectors: readonly DetectorHitInput[] | undefined): DetectorDistributionEntry[] {
     const hitsByLetter = new Map<string, number>();

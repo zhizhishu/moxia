@@ -14,7 +14,7 @@ import { useAccessPlanList } from '@/api/endpoints/access-plan';
 import { useRedactScope, type RedactStats } from '@/api/endpoints/redact';
 import { cn } from '@/lib/utils';
 import { toast } from '@/components/common/Toast';
-import { resolveFlags } from './flags';
+import { ALL_REDACT_FLAGS, resolveFlags } from './flags';
 import { DetectorPicker } from './DetectorPicker';
 import { channelScopeCoverage, type ChannelScopeCoverage } from './redact-scope';
 
@@ -46,7 +46,7 @@ export function ChannelRedactCard({ stats }: { stats?: RedactStats }) {
         settings?.find((s) => s.key === key)?.value ?? fallback;
 
     const masterEnabled = valueOf(SettingKey.RedactEnabled, 'false') === 'true';
-    const globalDefaultFlags = resolveFlags(valueOf(SettingKey.RedactDefaultFlags, 'HPSIBEG'));
+    const globalDefaultFlags = resolveFlags(valueOf(SettingKey.RedactDefaultFlags, ALL_REDACT_FLAGS));
     const planIDs = useMemo(() => (planList ?? []).map((plan) => plan.id), [planList]);
 
     // 复用现有渠道 mutation 钩子：失败提示由钩子统一走 getApiErrorMessage，调用点只补成功反馈。
