@@ -326,7 +326,7 @@ func (o *ResponseOutbound) TransformStream(ctx context.Context, eventData []byte
 			},
 		}
 
-	case "response.completed":
+	case "response.completed", "response.done":
 		if streamEvent.Response != nil && streamEvent.Response.Status == nil && streamEvent.Response.Error != nil {
 			return nil, parseResponsesStreamFailure(eventData)
 		}

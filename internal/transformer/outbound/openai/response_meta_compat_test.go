@@ -305,3 +305,37 @@ func TestMetaMuseResponsesCompat(t *testing.T) {
 		}
 	})
 }
+
+func TestMetaMuseFloatCreatedAtAndResponseDone(t *testing.T) {
+	outbound := &ResponseOutbound{}
+
+	// api.meta.ai emits float timestamps like 1797074104.0 in Responses SSE events.
+	createdEvt := []byte(`{"type":"response.created","sequence_number":0,"response":{"id":"resp_meta_1","object":"response","created_at":1797074104.0,"status":"in_progress","model":"muse-ember-1.1","output":[]}}`)
+	chunk, err := outbound.TransformStream(context.Background(), createdEvt)
+	if err != nil {
+		t.Fatalf("TransformStream(response.created with float created_at) failed: %v", err)
+	}
+	if chunk == nil || chunk.ID != "resp_meta_1" || chunk.Model != "muse-ember-1.1" {
+		t.Fatalf("unexpected created chunk: %+v", chunk)
+	}
+
+	doneEvt := []byte(`{"type":"response.done","sequence_number":5,"response":{"id":"resp_meta_1","object":"response","created_at":1797074104.5,"status":"completed","model":"muse-ember-1.1","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],"usage":{"input_tokens":12,"output_tokens":3,"total_tokens":15}}}`)
+	doneChunk, err := outbound.TransformStream(context.Background(), doneEvt)
+	if err != nil {
+		t.Fatalf("TransformStream(response.done with float created_at) failed: %v", err)
+	}
+	if doneChunk == nil || len(doneChunk.Choices) != 1 || doneChunk.Choices[0].FinishReason == nil || *doneChunk.Choices[0].FinishReason != "stop" {
+		t.Fatalf("unexpected done chunk: %+v", doneChunk)
+	}
+	if doneChunk.Usage == nil || doneChunk.Usage.PromptTokens != 12 || doneChunk.Usage.CompletionTokens != 3 {
+		t.Fatalf("unexpected usage on response.done: %+v", doneChunk.Usage)
+	}
+
+	var rawResp ResponsesResponse
+	if err := json.Unmarshal([]byte(`{"id":"resp_meta_2","object":"response","created_at":1797074104.0,"model":"muse-ember-1.1","output":[]}`), &rawResp); err != nil {
+		t.Fatalf("ResponsesResponse float created_at unmarshal failed: %v", err)
+	}
+	if rawResp.CreatedAt != 1797074104 {
+		t.Fatalf("CreatedAt = %d, want 1797074104", rawResp.CreatedAt)
+	}
+}

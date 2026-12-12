@@ -3,6 +3,8 @@ package openai
 import (
 	"bytes"
 	"encoding/json"
+	"math"
+	"strconv"
 
 	"github.com/zhizhishu/moxia/internal/transformer/model"
 )
@@ -37,6 +39,33 @@ type ResponsesResponse struct {
 	Usage       *ResponsesUsage `json:"usage,omitempty"`
 	Error       *ResponsesError `json:"error,omitempty"`
 	ServiceTier string          `json:"service_tier,omitempty"`
+}
+
+// UnmarshalJSON accepts both integer and floating-point created_at timestamps
+// (e.g. api.meta.ai emits "created_at": 1797074104.0 in Responses SSE events).
+func (r *ResponsesResponse) UnmarshalJSON(data []byte) error {
+	type responsesResponseAlias ResponsesResponse
+	var aux struct {
+		responsesResponseAlias
+		CreatedAt json.RawMessage `json:"created_at"`
+	}
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+	*r = ResponsesResponse(aux.responsesResponseAlias)
+	raw := bytes.TrimSpace(aux.CreatedAt)
+	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
+		return nil
+	}
+	if n, err := strconv.ParseInt(string(raw), 10, 64); err == nil {
+		r.CreatedAt = n
+		return nil
+	}
+	if f, err := strconv.ParseFloat(string(raw), 64); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
+		r.CreatedAt = int64(f)
+		return nil
+	}
+	return json.Unmarshal(raw, &r.CreatedAt)
 }
 
 type ResponsesUsage struct {
