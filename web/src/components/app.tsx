@@ -2,7 +2,7 @@
 'use client';
 
 import { Suspense, useState, useEffect, useRef } from 'react';
-import { motion, AnimatePresence } from "motion/react"
+import { AnimatePresence } from "motion/react"
 import { useAuth } from '@/api/endpoints/user';
 import { getViewerScope } from '@/api/endpoints/user/auth-store';
 import { LoginForm } from '@/components/modules/login';
@@ -14,7 +14,6 @@ import { useTranslations } from 'next-intl'
 import Logo, { LOGO_DRAW_END_MS } from '@/components/modules/logo';
 import { Toolbar } from '@/components/modules/toolbar';
 import { CommandPalette, CommandSearchButton } from '@/components/modules/command/command-palette';
-import { ENTRANCE_VARIANTS } from '@/lib/animations/fluid-transitions';
 import { useQueryClient } from '@tanstack/react-query';
 import { CONTENT_MAP, routeIdsForRole } from '@/route';
 import { apiClient } from '@/api/client';
@@ -375,11 +374,8 @@ export function AppContainer() {
 
     // 主界面
     return (
-        <motion.div
+        <div
             key={isAuthenticated ? 'main-app' : 'public-home'}
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            transition={{ duration: 0.3 }}
             className={`mx-auto flex h-dvh w-full max-w-6xl min-w-0 flex-col overflow-hidden px-3 sm:px-4 md:px-6 xl:max-w-7xl ${isAuthenticated ? 'md:grid md:grid-cols-[auto_1fr] md:gap-6' : ''}`}
         >
             {isAuthenticated && <NavBar activeItem={activeItem} setActiveItem={setActiveItem} />}
@@ -396,19 +392,9 @@ export function AppContainer() {
                         <Logo size={48} />
                     </div>
                     <div className="min-w-0 flex-1">
-                        <motion.div
-                            key={activeRoute}
-                            variants={{
-                                initial: { opacity: 0 },
-                                animate: { opacity: 1 },
-                            }}
-                            initial="initial"
-                            animate="animate"
-                            transition={{ duration: 0.3 }}
-                            className="flex min-w-0 items-center"
-                        >
+                        <div key={activeRoute} className="app-route-fade flex min-w-0 items-center">
                             <span className="truncate text-xl font-bold md:mt-1 md:text-3xl">{activeRouteTitle}</span>
-                        </motion.div>
+                        </div>
                     </div>
                     <div className="ml-auto flex h-11 shrink-0 items-center gap-1">
                         {isAuthenticated ? (
@@ -426,21 +412,14 @@ export function AppContainer() {
                         )}
                     </div>
                 </header>
-                <motion.div
-                    key={activeRoute}
-                    variants={ENTRANCE_VARIANTS.content}
-                    initial="initial"
-                    animate="animate"
-                    transition={{ duration: 0.25 }}
-                    className="h-full min-h-0 flex-1"
-                >
+                <div key={activeRoute} className="app-route-fade h-full min-h-0 flex-1">
                     <ErrorBoundary resetKey={activeRoute} routeId={activeRoute}>
                         <Suspense fallback={<div className="flex h-full min-h-64 items-center justify-center text-sm text-muted-foreground">加载中...</div>}>
                             <ContentLoader activeRoute={activeRoute} />
                         </Suspense>
                     </ErrorBoundary>
-                </motion.div>
+                </div>
             </main>
-        </motion.div>
+        </div>
     );
 }

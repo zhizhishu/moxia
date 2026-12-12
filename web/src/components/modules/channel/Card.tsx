@@ -4,7 +4,7 @@ import {
     MorphingDialogContainer,
     MorphingDialogContent,
 } from '@/components/ui/morphing-dialog';
-import { Activity, AlertTriangle, CheckCircle2, Copy, DollarSign, Key, Layers, MessageSquare, Play, RotateCcw, XCircle, Server } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Copy, DollarSign, Key, Layers, MessageSquare, Play, XCircle, Server } from 'lucide-react';
 import { type StatsMetricsFormatted } from '@/api/endpoints/stats';
 import { type Channel, useCopyChannel, useEnableChannel, useResetChannelCircuit } from '@/api/endpoints/channel';
 import { CardContent } from './CardContent';
@@ -92,8 +92,7 @@ export function Card({ channel, stats, layout = 'list', currentRpm = 0, accessPl
             <MorphingDialogTrigger className="h-full w-full">
                 <article className={cn(
                     INTENT_ROW,
-                    'rounded-lg border bg-card text-card-foreground transition-colors hover:bg-muted/30',
-                    channel.circuit_tripped ? 'border-destructive/70' : 'border-border',
+                    'rounded-lg border border-border bg-card text-card-foreground transition-colors hover:bg-muted/30',
                     isGridLayout
                         ? 'flex h-full min-h-[232px] flex-col gap-3 p-4'
                         : 'grid min-h-[84px] grid-cols-1 items-center gap-3 px-3 py-2 md:grid-cols-[minmax(0,1.4fr)_minmax(0,2fr)_auto] md:px-4'
@@ -114,6 +113,12 @@ export function Card({ channel, stats, layout = 'list', currentRpm = 0, accessPl
                                     </TooltipTrigger>
                                     <TooltipContent key={channel.name}>{channel.name}</TooltipContent>
                                 </Tooltip>
+                                {channel.circuit_tripped && (
+                                    <span title={circuitLabel} className="inline-flex shrink-0 items-center gap-1 rounded-md bg-destructive/10 px-1.5 py-0.5 text-xs font-medium text-destructive">
+                                        <AlertTriangle aria-hidden className="size-3.5" />
+                                        {t('circuit.open')}
+                                    </span>
+                                )}
                                 {/* 列表档：方案徽章贴着渠道名；名字先截断，徽章挤不下就整颗换行。 */}
                                 {!isGridLayout && <ChannelPlanBadges plans={boundPlans} plansLoaded={plansLoaded} />}
                             </div>
@@ -216,8 +221,8 @@ export function Card({ channel, stats, layout = 'list', currentRpm = 0, accessPl
                     )}
 
                     <div className={cn(
-                        'flex shrink-0 flex-wrap items-center gap-2',
-                        isGridLayout ? 'justify-between pt-3' : 'justify-start md:justify-end'
+                        'grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2',
+                        isGridLayout ? 'pt-3' : 'md:w-56'
                     )}
                         onClick={(event) => event.stopPropagation()}
                         onPointerDown={(event) => event.stopPropagation()}
@@ -226,7 +231,7 @@ export function Card({ channel, stats, layout = 'list', currentRpm = 0, accessPl
                             <TooltipTrigger asChild>
                                 <button
                                     type="button"
-                                    className="inline-flex h-8 max-md:h-10 max-w-full items-center gap-1 overflow-hidden rounded-lg border border-border px-2 text-xs font-medium leading-none text-muted-foreground hover:bg-accent hover:text-accent-foreground disabled:opacity-50"
+                                    className="inline-flex h-8 max-md:h-11 items-center gap-1 overflow-hidden rounded-lg border border-border px-2 text-xs font-medium leading-none text-muted-foreground hover:bg-accent hover:text-accent-foreground disabled:opacity-50"
                                     onClick={(event) => { event.preventDefault(); event.stopPropagation(); setTestDialogOpen(true); }}
                                     disabled={!firstModel}
                                     aria-label={t('testModel')}
@@ -238,18 +243,17 @@ export function Card({ channel, stats, layout = 'list', currentRpm = 0, accessPl
                             <TooltipContent>{firstModel ? t('testTooltip', { model: firstModel }) : t('testNeedModel')}</TooltipContent>
                         </Tooltip>
                         <ChannelTestDialog channel={channel} open={testDialogOpen} onOpenChange={setTestDialogOpen} />
-                        <IntentActions>
+                        <IntentActions className="justify-self-center">
                         <Tooltip side="top" sideOffset={10} align="center">
                             <TooltipTrigger asChild>
                                 <button
                                     type="button"
-                                    className="inline-flex h-8 max-md:h-10 max-w-full items-center gap-1 overflow-hidden rounded-lg border border-border px-2 text-xs font-medium leading-none text-muted-foreground hover:bg-accent hover:text-accent-foreground disabled:opacity-50"
+                                    className="inline-flex size-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-accent hover:text-accent-foreground disabled:opacity-50 max-md:size-11"
                                     onClick={handleCopyChannel}
                                     disabled={copyChannel.isPending}
                                     aria-label={t('copy')}
                                 >
                                     <Copy className="size-3.5" />
-                                    <span className="min-w-0 truncate">{t('copy')}</span>
                                 </button>
                             </TooltipTrigger>
                             <TooltipContent>{t('copyTooltip')}</TooltipContent>
@@ -259,24 +263,21 @@ export function Card({ channel, stats, layout = 'list', currentRpm = 0, accessPl
                                 <TooltipTrigger asChild>
                                     <button
                                         type="button"
-                                        className="inline-flex h-8 max-md:h-10 max-w-[13rem] items-center gap-1 overflow-hidden rounded-lg border border-destructive/40 px-2 text-xs font-medium leading-none text-destructive hover:bg-destructive/10 disabled:opacity-50"
+                                        className="inline-flex h-8 items-center whitespace-nowrap rounded-lg border border-border px-2 text-xs font-medium hover:bg-muted disabled:opacity-50 max-md:h-11"
                                         onClick={handleResetCircuit}
                                         disabled={resetCircuit.isPending}
                                         aria-label={t('circuit.reset')}
                                     >
-                                        <AlertTriangle className="size-3.5" />
-                                        <span className="min-w-0 truncate">{circuitLabel}</span>
-                                        <RotateCcw className="size-3.5" />
+                                        {t('circuit.reset')}
                                     </button>
                                 </TooltipTrigger>
-                                <TooltipContent>{t('circuit.tooltip', { count: channel.circuit_open_keys })}</TooltipContent>
+                                <TooltipContent>{circuitLabel} · {t('circuit.tooltip', { count: channel.circuit_open_keys })}</TooltipContent>
                             </Tooltip>
                         )}
                         </IntentActions>
                         <Tooltip side="top" sideOffset={10} align="center">
                             <TooltipTrigger asChild>
-                                <div className="inline-flex h-8 max-md:h-10 max-w-full items-center gap-2 overflow-hidden rounded-lg border border-border bg-background px-2 text-xs leading-none text-muted-foreground">
-                                    <Activity className={cn('size-3.5', channel.enabled ? 'text-emerald-500' : 'text-muted-foreground')} />
+                                <div className="inline-flex shrink-0 items-center">
                                     <Switch
                                         checked={channel.enabled}
                                         onCheckedChange={handleEnableChange}
