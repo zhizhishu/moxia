@@ -85,7 +85,7 @@ const MODEL_ICON_PATTERNS: ModelIconConfig[] = [
     // Mistral series
     { prefixes: ['mistral', 'mixtral', 'codestral', 'pixtral', 'ministral'], Avatar: Mistral.Avatar, color: '#F7D046' },
     // Meta - Llama series
-    { prefixes: ['llama', 'meta-llama', 'meta-'], Avatar: Meta.Avatar, color: '#0668E1' },
+    { prefixes: ['llama', 'meta-llama', 'meta-', 'muse-'], Avatar: Meta.Avatar, color: '#0668E1' },
     // ByteDance - Doubao series
     { prefixes: ['doubao', 'skylark', 'bytedance'], Avatar: Doubao.Avatar, color: '#00D6C2' },
     // Yi series

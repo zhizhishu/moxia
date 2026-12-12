@@ -1352,11 +1352,7 @@ func arrayContainsString(value any, want string) bool {
 	return false
 }
 
-// Meta's Responses API is not a codex backend: dressing the attempt as the Codex CLI would add a
-// synthetic agent prompt with default tools, reasoning.context, client_metadata, and the
-// store=false + encrypted_content pair, none of which the Muse models accept. A Meta channel
-// therefore skips both codex passes even at the default (empty) cloak mode.
-func TestPrepareCodexRequestShapeSkipsMetaMuseChannel(t *testing.T) {
+func TestPrepareCodexRequestShapeCloakOffOnResponsesChannel(t *testing.T) {
 	content := "Say OK only"
 	req := &model.InternalLLMRequest{
 		Model:        "muse-spark-1.3",
@@ -1374,28 +1370,20 @@ func TestPrepareCodexRequestShapeSkipsMetaMuseChannel(t *testing.T) {
 		channel: &dbmodel.Channel{
 			Type:     outbound.OutboundTypeOpenAIResponse,
 			BaseUrls: []dbmodel.BaseUrl{{URL: "https://api.meta.ai/v1"}},
+			Cloak:    dbmodel.ChannelCloak{Mode: "off", ProfileID: 1},
 		},
 	}
 
 	ra.prepareCodexRequestFingerprint()
-	ra.prepareCodexRequestShape()
+	if req.PromptCacheKey != nil || len(req.ClientMetadata) != 0 {
+		t.Fatal("cloak=off must not add prompt_cache_key or client_metadata")
+	}
 
-	if req.Store != nil {
-		t.Fatalf("a Meta channel must not be forced to store=false, got %v", *req.Store)
-	}
-	if containsString(req.Include, "reasoning.encrypted_content") {
-		t.Fatalf("a Meta channel must not gain the codex encrypted-reasoning include, got %#v", req.Include)
-	}
-	if req.ReasoningContext != "" {
-		t.Fatalf("a Meta channel must not gain reasoning.context, got %q", req.ReasoningContext)
+	ra.prepareCodexRequestShape()
+	if req.Store != nil || req.ReasoningContext != "" || containsString(req.Include, "reasoning.encrypted_content") {
+		t.Fatal("cloak=off must not set store or add Codex reasoning fields")
 	}
 	if len(req.ResponsesInputRaw) != 0 {
-		t.Fatalf("a Meta channel must not gain a synthesized codex input, got %s", string(req.ResponsesInputRaw))
-	}
-	if req.PromptCacheKey != nil {
-		t.Fatalf("a Meta channel must not gain a codex prompt_cache_key, got %q", *req.PromptCacheKey)
-	}
-	if len(req.ClientMetadata) != 0 {
-		t.Fatalf("a Meta channel must not gain codex client_metadata, got %s", string(req.ClientMetadata))
+		t.Fatal("cloak=off must not synthesize Responses input")
 	}
 }

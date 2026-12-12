@@ -160,7 +160,7 @@ func rawProtocolAttemptWithGate(
 	// 与之配套的身份头；不戴面容就走通用头。两种形态各自自洽，绝不会再出现
 	// 握手与头互相打脸。isResponsesCompactRawProtocol 之外的端点因此不再被单方面
 	// 套上 codex 面容 —— 它们本来也拿不到 codex 身份（这些端点不是 codex 协议）。
-	isCodexLeg := isResponsesCompactRawProtocol(options)
+	isCodexLeg := isResponsesCompactRawProtocol(options) && shouldApplyChannelCloak(channel.Cloak)
 	face := channelTLSFace(channel)
 	if isCodexLeg {
 		// Echo the downstream client's own codex UA on this leg too (its Originator is then

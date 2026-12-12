@@ -149,7 +149,7 @@ func (c *fingerprintCache) put(key [32]byte, verdicts map[string]float64, now ti
 type Finding struct {
 	// Method 标记这条命中来自哪个方法（local/openai/decisions）：记账按方法分列，
 	// 不能再让 local 与 decisions 共用全部非 openai 命中（Fusion 16:20 中-6）。
-	Method string `json:"method,omitempty"`
+	Method      string  `json:"method,omitempty"`
 	RuleID      string  `json:"rule_id"`
 	Name        string  `json:"name"`
 	Action      string  `json:"action"`
@@ -433,7 +433,7 @@ func (a *Auditor) AuditRequest(ctx context.Context, cfg *Config, channelID int, 
 			method.Audited = false
 			method.Reason = "no caller"
 		} else {
-			usage := DecisionUsage{InputTokens: estInputTokens(len(decision))}
+			var usage DecisionUsage
 			verdicts, called, err := a.caller(ctx, SampleContext{ChannelID: channelID, Sample: decision, Model: model, Usage: &usage}, buildQuestions(nlRules))
 			// caller 自报是否真正发出（Fusion 16:20 中-6）：超时/非 200 但已派发也计调用 1。
 			method.Called = called
@@ -442,6 +442,9 @@ func (a *Auditor) AuditRequest(ctx context.Context, cfg *Config, channelID int, 
 				method.Reason = err.Error()
 			} else {
 				method.Called = true
+				if usage.InputTokens == 0 && usage.OutputTokens == 0 {
+					usage.InputTokens = estInputTokens(len(decision))
+				}
 				a.cache.put(fp, verdicts, a.now())
 				method.Audited = true
 				blocked := applyVerdicts(&out, nlRules, verdicts)

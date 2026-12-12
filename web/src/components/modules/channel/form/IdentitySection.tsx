@@ -38,11 +38,11 @@ export function useIdentitySection({ formData, onFormDataChange, t, idPrefix }: 
                             <label className="flex h-10 w-full cursor-pointer items-center gap-2 rounded-xl border border-border bg-background px-4 text-sm text-foreground">
                                 <Switch
                                     id={`${idPrefix}-cloak-mode`}
-                                    checked={(formData.cloak_mode || 'auto') !== 'never'}
+                                    checked={!['never', 'off', 'false', 'disabled'].includes((formData.cloak_mode || 'auto').trim().toLowerCase())}
                                     onCheckedChange={(checked) => onFormDataChange({ ...formData, cloak_mode: checked ? 'auto' : 'never' })}
                                     aria-label={t('cloakModeField')}
                                 />
-                                <span>{(formData.cloak_mode || 'auto') !== 'never' ? t('cloakModeOn') : t('cloakModeOff')}</span>
+                                <span>{!['never', 'off', 'false', 'disabled'].includes((formData.cloak_mode || 'auto').trim().toLowerCase()) ? t('cloakModeOn') : t('cloakModeOff')}</span>
                             </label>
                         </div>
                         {isChatShapeChannel(formData.type) && (

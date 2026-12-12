@@ -22,7 +22,7 @@ const PROVIDER_TAXONOMY_PREFIXES: Record<string, string[]> = {
     minimax: ['minimax', 'abab'],
     moonshotai: ['moonshot', 'kimi'],
     mistral: ['mistral', 'mixtral', 'codestral', 'pixtral'],
-    meta: ['llama', 'meta-llama'],
+    meta: ['llama', 'meta-llama', 'muse'],
     bytedance: ['doubao', 'skylark'],
     baidu: ['ernie', 'wenxin'],
     tencent: ['hunyuan'],

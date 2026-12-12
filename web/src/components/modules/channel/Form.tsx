@@ -177,7 +177,7 @@ export function ChannelForm({
             <MobileSection title={t('mobileSection.proxy')} summary={formData.proxy ? t('switchOn') : t('switchOff')}>
                 {proxyBlock}
             </MobileSection>
-            <MobileSection title={t('mobileSection.identity')} summary={(formData.cloak_mode || 'auto') !== 'never' ? t('cloakModeOn') : t('cloakModeOff')}>
+            <MobileSection title={t('mobileSection.identity')} summary={!['never', 'off', 'false', 'disabled'].includes((formData.cloak_mode || 'auto').trim().toLowerCase()) ? t('cloakModeOn') : t('cloakModeOff')}>
                 {cloakBlock}
             </MobileSection>
             <MobileSection title={t('mobileSection.pathsHeaders')} summary={headerCount > 0 ? t('mobileSection.summaryHeaders', { count: headerCount }) : t('mobileSection.summaryNone')}>

@@ -383,11 +383,11 @@ func (c streamEventClass) isTerminal(sseEventType string) bool {
 		return true
 	}
 	switch strings.TrimSpace(sseEventType) {
-	case "message_stop", "response.completed":
+	case "message_stop", "response.completed", "response.done":
 		return true
 	}
 	switch c.eventType {
-	case "message_stop", "response.completed":
+	case "message_stop", "response.completed", "response.done":
 		return true
 	default:
 		return false
@@ -404,11 +404,11 @@ func (c streamEventClass) isCompleted(sseEventType string) bool {
 		return false
 	}
 	switch strings.TrimSpace(sseEventType) {
-	case "message_stop", "response.completed":
+	case "message_stop", "response.completed", "response.done":
 		return true
 	}
 	switch c.eventType {
-	case "message_stop", "response.completed":
+	case "message_stop", "response.completed", "response.done":
 		return true
 	default:
 		return false

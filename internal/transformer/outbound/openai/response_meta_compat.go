@@ -41,7 +41,12 @@ func applyMetaMuseResponsesCompat(req *ResponsesRequest, rawFormat model.APIForm
 	// logprobs are not supported on reasoning models (HTTP 400).
 	req.Include = lo.Without(req.Include, "message.output_text.logprobs")
 	// Only tool_choice "auto" is accepted (HTTP 400 otherwise); an absent tool_choice means auto.
+	// When the caller explicitly disabled tools ("none"), drop tools too so disabling does not
+	// silently become "auto".
 	if req.ToolChoice != nil && !isAutoResponsesToolChoice(req.ToolChoice) {
+		if isNoneResponsesToolChoice(req.ToolChoice) {
+			req.Tools = nil
+		}
 		req.ToolChoice = nil
 	}
 	if rawFormat == model.APIFormatOpenAIResponse {
@@ -71,11 +76,19 @@ func applyMetaMuseResponsesCompat(req *ResponsesRequest, rawFormat model.APIForm
 }
 
 func isAutoResponsesToolChoice(choice *ResponsesToolChoice) bool {
+	return isResponsesToolChoiceMode(choice, "auto")
+}
+
+func isNoneResponsesToolChoice(choice *ResponsesToolChoice) bool {
+	return isResponsesToolChoiceMode(choice, "none")
+}
+
+func isResponsesToolChoiceMode(choice *ResponsesToolChoice, want string) bool {
 	if len(choice.Raw) > 0 {
 		var mode string
-		return json.Unmarshal(choice.Raw, &mode) == nil && mode == "auto"
+		return json.Unmarshal(choice.Raw, &mode) == nil && mode == want
 	}
-	return choice.Mode != nil && *choice.Mode == "auto" && choice.Type == nil && choice.Name == nil && choice.Function == nil
+	return choice.Mode != nil && *choice.Mode == want && choice.Type == nil && choice.Name == nil && choice.Function == nil
 }
 
 // metaReplayableInputItems drops input items Meta cannot replay. Meta replays reasoning only from
