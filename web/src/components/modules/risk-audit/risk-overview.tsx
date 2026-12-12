@@ -95,7 +95,7 @@ export function RiskOverview({ state }: { state: RiskAuditState }) {
                         <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-2 px-4 text-xs text-muted-foreground">
                             <span>{t('cost.cost7d')}</span>
                             <span className="min-w-0 font-medium tabular-nums text-foreground [overflow-wrap:anywhere]">
-                                {costReady ? formatAuditCost(costTotals.cost, costTotals.unpriced, t('cost.unpriced')) : '—'}
+                                {costReady ? formatAuditCost(costTotals.cost, costTotals.unpriced, t('cost.unpriced'), costTotals.estimated > 0 ? t('cost.estimated') : '') : '—'}
                             </span>
                         </div>
                         <div className="grid min-w-0 grid-cols-3">

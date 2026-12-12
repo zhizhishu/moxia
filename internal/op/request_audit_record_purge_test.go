@@ -61,13 +61,20 @@ func TestRequestAuditCostByDay(t *testing.T) {
 		{CreatedAt: now, Method: "decisions", Called: true, OutputTokens: 3, CostState: "platform_unpriced"},
 		{CreatedAt: now, Method: "decisions", Called: false, CostState: "platform_unpriced"},
 		{CreatedAt: now, Method: "openai", Called: true, CostState: "platform_zero"},
-		{CreatedAt: now.AddDate(0, 0, -1), Method: "decisions", Called: true, Cost: 0.01, CostState: "platform"},
+		{CreatedAt: now.AddDate(0, 0, -1), Method: "decisions", Called: true, Cost: 0.01, CostState: "platform_estimated"},
+		{CreatedAt: now, Method: "local", Verdict: "pass", RulesHit: "warning"},
+		{CreatedAt: now, Method: "decisions", Verdict: "pass", RulesHit: "a,b"},
+		{CreatedAt: now, Method: "local", Verdict: "block", RulesHit: "blocked"},
+		{CreatedAt: now, Method: "local", Verdict: "pass"},
+		{CreatedAt: now.Truncate(24 * time.Hour).AddDate(0, 0, -6).Add(-time.Second), Method: "local"},
+		{CreatedAt: now.Truncate(24 * time.Hour).AddDate(0, 0, 1), Method: "local"},
 	}
 	if err := db.GetDB().Create(&rows).Error; err != nil {
 		t.Fatal(err)
 	}
 	days, err := RequestAuditCostByDay(ctx, 7)
-	if err != nil || len(days) != 2 || days[0].Cost != 0.0524 || days[0].OutputTokens != 9 || days[0].UnpricedCalls != 1 || days[1].Cost != 0.01 {
+	if err != nil || len(days) != 2 || days[0].Cost != 0.0524 || days[0].OutputTokens != 9 || days[0].UnpricedCalls != 1 || days[1].Cost != 0.01 ||
+		days[0].Warned != 2 || days[0].EstimatedCalls != 0 || days[1].EstimatedCalls != 1 {
 		t.Fatalf("daily costs: %+v, err = %v", days, err)
 	}
 }

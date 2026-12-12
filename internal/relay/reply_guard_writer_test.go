@@ -139,6 +139,37 @@ func TestReplyGuardResponsesStreamStopsAcrossChunks(t *testing.T) {
 	}
 }
 
+func TestReplyGuardResponsesReasoning(t *testing.T) {
+	body := []byte(`{"output":[{"type":"reasoning","id":"rs","summary":[{"type":"summary_text","text":"DeepSeek"}]}]}`)
+	delta := "data: " + `{"type":"response.reasoning_summary_text.delta","item_id":"rs","output_index":0,"summary_index":0,"delta":"safe DeepSeek"}` + "\n\n"
+	for _, enabled := range []bool{false, true} {
+		guard := replyGuardTestGuard(t, enabled)
+		if _, hit := matchReplyGuardResponsesWhole(body, guard); (hit != nil) != enabled {
+			t.Fatalf("whole reasoning enabled=%v: %+v", enabled, hit)
+		}
+		w, _, recorder, _ := replyGuardTestWriter(t, inbound.InboundTypeOpenAIResponse, "text/event-stream", 200, guard)
+		replyGuardWrite(t, w, delta)
+		out := recorder.Body.String()
+		if enabled {
+			replyGuardMustContain(t, out, "response.reasoning_summary_part.done", `"text":"safe "`, `"output_index":1`, `"id":"msg_reply_guard"`)
+			replyGuardMustNotContain(t, out, "DeepSeek")
+		} else if out != delta {
+			t.Fatalf("reasoning disabled: %s", out)
+		}
+	}
+}
+
+func TestReplyGuardResponsesCompletedSlots(t *testing.T) {
+	w, _, recorder, _ := replyGuardTestWriter(t, inbound.InboundTypeOpenAIResponse, "text/event-stream", 200, replyGuardTestGuard(t, true))
+	replyGuardWrite(t, w,
+		"data: "+`{"type":"response.output_item.done","output_index":0,"item":{"type":"reasoning","encrypted_content":"DeepSeek"}}`+"\n\n",
+		"data: "+`{"type":"response.content_part.done","output_index":1,"content_index":0,"part":{"type":"output_text","text":"first"}}`+"\n\n",
+		"data: "+`{"type":"response.output_text.delta","item_id":"msg","output_index":1,"content_index":1,"delta":"second DeepSeek"}`+"\n\n")
+	_, terminal, _ := strings.Cut(recorder.Body.String(), "event: response.incomplete")
+	replyGuardMustContain(t, terminal, `"output":[{"type":"reasoning","encrypted_content":"DeepSeek"},`, `"content":[{"type":"output_text","text":"first"},`, `"text":"second `)
+	replyGuardMustNotContain(t, terminal, "second DeepSeek")
+}
+
 func TestReplyGuardAnthropicStreamPingDoesNotFlushHold(t *testing.T) {
 	w, _, recorder, _ := replyGuardTestWriter(t, inbound.InboundTypeAnthropic, "text/event-stream", 200, replyGuardTestGuard(t, false))
 	replyGuardWrite(t, w, replyGuardAnthropicStart, replyGuardAnthropicTextDelta("Hello "), replyGuardAnthropicTextDelta("Deep"), replyGuardAnthropicPing)

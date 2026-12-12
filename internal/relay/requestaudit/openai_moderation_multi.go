@@ -48,13 +48,17 @@ func (a *Auditor) moderateInput(ctx context.Context, oc *OpenAIConfig, input *Mo
 	called := make([]bool, count)
 	errs := make([]error, count)
 	var wg sync.WaitGroup
-	var mu sync.Mutex // 只保护 blocked；每个 goroutine 只写自己那一格
-	blocked := false
+	stopped := errors.New("moderation blocked")
+	ctx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
 	for i := range batches {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
 			result, wasCalled, err := a.moderation(ctx, oc.ChannelID, oc.Model, batches[i])
+			if errors.Is(err, context.Canceled) && context.Cause(ctx) == stopped {
+				err = stopped
+			}
 			results[i], called[i], errs[i] = result, wasCalled, err
 			if !moderationBatchSucceeded(result, err) {
 				return
@@ -63,10 +67,7 @@ func (a *Auditor) moderateInput(ctx context.Context, oc *OpenAIConfig, input *Mo
 				return
 			}
 			// 早期短路：这一批已命中阈值，剩下的批次不必再花预算/额度。
-			mu.Lock()
-			blocked = true
-			mu.Unlock()
-			cancel()
+			stop(stopped)
 		}(i)
 	}
 	wg.Wait() // 所有协程必须先结束：返回后不得再有 goroutine 碰到 result/input
@@ -83,6 +84,16 @@ func (a *Auditor) moderateInput(ctx context.Context, oc *OpenAIConfig, input *Mo
 			continue
 		}
 		settled++
+		var missing []string
+		for category := range oc.CategoryThresholds {
+			if _, ok := results[i].CategoryScores[category]; !ok {
+				missing = append(missing, category)
+			}
+		}
+		if len(missing) > 0 {
+			slices.Sort(missing)
+			input.Uncovered = append(input.Uncovered, fmt.Sprintf("image %d uncovered categories: %s", i+1, strings.Join(missing, ",")))
+		}
 		// 合并口径：类别取逻辑或、分数取逐键最大、Flagged 任一为真。一律写进新分配的
 		// map，绝不改动调用方（mock/上游）给的 map。
 		for category, flagged := range results[i].Categories {
@@ -101,14 +112,9 @@ func (a *Auditor) moderateInput(ctx context.Context, oc *OpenAIConfig, input *Mo
 		// 一批都没审成：整段按错误上报（调用方记「此方法未审」），不假装通过。
 		return nil, anyCalled, fmt.Errorf("all %d image batches failed: %v", count, firstErr)
 	}
-	if blocked {
-		// 已命中：结论就是拦。被短路截断的批次等于「没跑的方法」，不记未审原因。
-		return merged, anyCalled, nil
-	}
-	// 部分批次失败：结论照实写——审过的图算数，没审的图逐条记未审原因（按批次顺序，
-	// 去重）。上层据此既放行也已标「这几张图没审」，不得把它们当通过。
+	// 仅略过命中后主动取消的批次，独立失败仍需记录。
 	for i := range batches {
-		if moderationBatchSucceeded(results[i], errs[i]) {
+		if moderationBatchSucceeded(results[i], errs[i]) || errors.Is(errs[i], stopped) {
 			continue
 		}
 		reason := fmt.Sprintf("image %d not audited: %v", i+1, moderationBatchError(errs[i]))

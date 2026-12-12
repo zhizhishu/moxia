@@ -32,24 +32,24 @@ type BlockResponseCopy = {
 const COPY: Record<PresetLocale, BlockResponseCopy> = {
     zh_hans: {
         title: '拦截反馈',
-        friendly: '友好拒绝（HTTP 200）',
-        http400: '报错拦截（HTTP 400）',
+        friendly: '友好拒绝',
+        http400: '报错拦截',
         messageLabel: '拦截提示',
         tooLong: '提示超过 500 字，未保存',
         mediaNote: '图片和视频请求仍返回 HTTP 400',
     },
     zh_hant: {
         title: '攔截回饋',
-        friendly: '友善拒絕（HTTP 200）',
-        http400: '報錯攔截（HTTP 400）',
+        friendly: '友善拒絕',
+        http400: '報錯攔截',
         messageLabel: '攔截提示',
         tooLong: '提示超過 500 字，未儲存',
         mediaNote: '圖片和影片請求仍回傳 HTTP 400',
     },
     en: {
         title: 'Block response',
-        friendly: 'Friendly refusal (HTTP 200)',
-        http400: 'Error (HTTP 400)',
+        friendly: 'Friendly refusal',
+        http400: 'Error',
         messageLabel: 'Block message',
         tooLong: 'Not saved. Use 500 characters or fewer.',
         mediaNote: 'Image and video requests still return HTTP 400.',
@@ -85,10 +85,10 @@ export function BlockResponseCard({ state }: { state: RiskAuditState }) {
                     onChange={(next: BlockResponseMode) => state.saveBlockResponse({ block_response_mode: next })}
                     glide
                     className="w-full min-w-0 max-w-full"
-                    itemClassName="min-w-0 whitespace-normal text-center leading-5"
+                    itemClassName="min-w-0 flex-col whitespace-nowrap px-1 text-center text-xs leading-5 md:flex-row md:gap-2 md:text-sm"
                     options={[
-                        { value: 'friendly_refusal', label: copy.friendly },
-                        { value: 'http_400', label: copy.http400 },
+                        { value: 'friendly_refusal', label: <><span>{copy.friendly}</span><span className="whitespace-nowrap">HTTP 200</span></> },
+                        { value: 'http_400', label: <><span>{copy.http400}</span><span className="whitespace-nowrap">HTTP 400</span></> },
                     ]}
                 />
             </div>

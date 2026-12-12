@@ -297,6 +297,29 @@ func TestDecisionsHTTP200WithoutAnswersStaysUnauditedInAuditor(t *testing.T) {
 	}
 }
 
+func TestDecisionsOnlyCacheCompleteAnswers(t *testing.T) {
+	cfg := &Config{Enabled: true, Rules: []Rule{
+		{ID: "a", Enabled: true, Instructions: "A", Action: ActionBlock, Threshold: 0.8},
+		{ID: "b", Enabled: true, Instructions: "B", Action: ActionBlock, Threshold: 0.8},
+	}}
+	answers := []map[string]float64{{"other": 1}, {"a": 1}, {"a": 0, "b": 0}}
+	a := NewAuditor(func(context.Context, SampleContext, []Question) (map[string]float64, bool, error) {
+		result := answers[0]
+		answers = answers[1:]
+		return result, true, nil
+	}, nil)
+	run := func() Outcome { return a.Audit(t.Context(), cfg, 68, "model", []byte("sample")) }
+	if got := run(); got.Audited || got.Reason == "" || !got.Methods[0].Called {
+		t.Fatalf("unknown IDs: %+v", got)
+	}
+	if got := run(); !got.Blocked || !got.Audited || !strings.Contains(got.Reason, "uncovered rules: b") {
+		t.Fatalf("partial block: %+v", got)
+	}
+	if got := run(); got.Blocked || !got.Audited || got.CacheHit || !run().CacheHit {
+		t.Fatalf("complete zero scores: %+v", got)
+	}
+}
+
 func TestDecisionsUsageAndSampleFallback(t *testing.T) {
 	cfg := &Config{Enabled: true, Rules: []Rule{{ID: "q1", Enabled: true, Instructions: "Rate this.", Action: ActionBlock, Threshold: 0.8}}}
 	for _, tc := range []struct {
@@ -314,7 +337,7 @@ func TestDecisionsUsageAndSampleFallback(t *testing.T) {
 		}
 		a := NewAuditor(NewChannelDecisionsCaller(resolve), nil)
 		got := a.Audit(t.Context(), cfg, 68, "model", []byte("abcdefgh")).Methods[0]
-		if !got.Audited || got.InputTokens != tc.in || got.OutputTokens != tc.out || got.CacheReadTokens != tc.read || got.CacheWriteTokens != tc.write {
+		if !got.Audited || got.InputTokens != tc.in || got.OutputTokens != tc.out || got.CacheReadTokens != tc.read || got.CacheWriteTokens != tc.write || got.Estimated != (tc.in == 2) {
 			t.Fatalf("usage for %s: %+v", tc.reply, got)
 		}
 	}

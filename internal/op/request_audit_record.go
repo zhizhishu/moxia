@@ -85,7 +85,7 @@ func RequestAuditRecordCreate(ctx context.Context, rec model.RequestAuditRecord)
 }
 
 // RequestAuditCostDay 按天的审查调用聚合（next-1130 第 3 笔 + legacy 合成，Fusion 18:01 口径）。
-// rows 字段并集：openai/decisions 只计实际派发、local 计本地规则运行、config_incomplete
+// OpenAI 统计有派发的审查轮次（一轮可含多个图审请求）；decisions 计调用，local 计运行。config_incomplete
 // 只数 verdict=unaudited 且 reason 精确匹配的行（零调用零 tokens）；calls = openai+decisions。
 // 费用按决策调用时的基础价累加，缺价调用另计；OpenAI 审查免费。
 type RequestAuditCostDay struct {
@@ -100,6 +100,7 @@ type RequestAuditCostDay struct {
 	InputTokens      int64   `json:"input_tokens"`
 	OutputTokens     int64   `json:"output_tokens"`
 	UnpricedCalls    int64   `json:"unpriced_calls"`
+	EstimatedCalls   int64   `json:"estimated_calls"`
 	Cost             float64 `json:"cost"`
 }
 
@@ -120,16 +121,17 @@ func RequestAuditCostByDay(ctx context.Context, days int) ([]RequestAuditCostDay
 		Called       bool
 		Verdict      string
 		Reason       string
+		RulesHit     string
 		InputTokens  int64
 		OutputTokens int64
 		Cost         float64
 		CostState    string
 	}
 	var rows []row
-	since := time.Now().UTC().AddDate(0, 0, -days)
+	today := time.Now().UTC().Truncate(24 * time.Hour)
 	err := db.GetDB().WithContext(ctx).Model(&model.RequestAuditRecord{}).
-		Select("created_at, method, called, verdict, reason, input_tokens, output_tokens, cost, cost_state").
-		Where("created_at >= ?", since).
+		Select("created_at, method, called, verdict, reason, rules_hit, input_tokens, output_tokens, cost, cost_state").
+		Where("created_at >= ? AND created_at < ?", today.AddDate(0, 0, 1-days), today.AddDate(0, 0, 1)).
 		Scan(&rows).Error
 	if err != nil {
 		return nil, err
@@ -166,6 +168,8 @@ func RequestAuditCostByDay(ctx context.Context, days int) ([]RequestAuditCostDay
 					day.Cost += r.Cost
 					if r.CostState == "platform_unpriced" {
 						day.UnpricedCalls++
+					} else if r.CostState == "platform_estimated" {
+						day.EstimatedCalls++
 					}
 				}
 			}
@@ -176,7 +180,8 @@ func RequestAuditCostByDay(ctx context.Context, days int) ([]RequestAuditCostDay
 		if r.Verdict == "block" {
 			day.Blocked++
 		}
-		if r.Verdict == "warn" {
+		if r.Verdict == "warn" || (r.Verdict == "pass" && r.RulesHit != "" &&
+			(r.Method == "local" || r.Method == "decisions" || r.Method == "")) {
 			day.Warned++
 		}
 	}

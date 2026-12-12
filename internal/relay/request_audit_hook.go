@@ -394,6 +394,9 @@ func recordAuditRecord(apiKeyID, userID, channelID int, model string, input requ
 				rec.CostState = "platform_unpriced"
 			} else {
 				rec.CostState = "platform"
+				if method.Estimated {
+					rec.CostState = "platform_estimated"
+				}
 				rec.Cost = decisionAuditCost(method, *p)
 			}
 		} else {
