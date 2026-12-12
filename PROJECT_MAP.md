@@ -345,7 +345,7 @@ Imports below are direct handler → admin package edges, not exclusive ownershi
 - [internal/archguard](internal/archguard) (4 Go files, including tests): selected import/physical-size/migration checks, not a general DAG
   checker.
 - [internal/client](internal/client) (17 Go files, including tests): outbound transport; snapshot reads instead of op imports.
-- [internal/db](internal/db) (80 Go files, including tests): database setup and frozen migration set.
+- [internal/db](internal/db) (82 Go files, including tests): database setup and frozen migration set.
   Subtrees: `migrate/`
 - [internal/fingerprint](internal/fingerprint) (3 Go files, including tests): shared fingerprint helpers.
 - [internal/jobs](internal/jobs) (28 Go files, including tests): explicit lifecycle owner plus audit/probe background workers.
@@ -353,8 +353,8 @@ Imports below are direct handler → admin package edges, not exclusive ownershi
 - [internal/model](internal/model) (91 Go files, including tests): persisted/domain structures and contracts.
 - [internal/op](internal/op) (275 Go files, including tests): authoritative persistence/cache operations; shared by slices and data plane.
 - [internal/prompt](internal/prompt) (3 Go files, including tests): shared prompt resolution.
-- [internal/redact](internal/redact) (11 Go files, including tests): shared redaction policy/engine.
-- [internal/relay](internal/relay) (472 Go files, including tests): protected forwarding orchestration, balancing, retries and streaming.
+- [internal/redact](internal/redact) (12 Go files, including tests): shared redaction policy/engine.
+- [internal/relay](internal/relay) (473 Go files, including tests): protected forwarding orchestration, balancing, retries and streaming.
   Subtrees: `balancer/`, `bodycache/`, `errorjudge/`, `intervention/`, `requestaudit/`, `retryafter/`
 - [internal/requestctx](internal/requestctx) (4 Go files, including tests): shared authorization/routing access-plan resolution.
 - [internal/snapshot](internal/snapshot) (7 Go files, including tests): shared cache snapshots and narrow runtime ports.

@@ -595,7 +595,8 @@ test('a marked row keeps its original status: success stays success, error stays
     const okGrid = renderCardHeader(loadCard().LogCard, sampleLog({ output_incomplete: true }));
     const okStatus = collect(okGrid.props.children, (node) => node.type === 'Badge' && text(node).trim() === 'successStatus')[0];
     assert.ok(okStatus, 'success wording untouched');
-    assert.match(String(okStatus.props.className), /emerald/, 'success tint untouched');
+    assert.match(String(okStatus.props.className), /bg-muted/, 'success badge stays calm neutral');
+    assert.doesNotMatch(String(okStatus.props.className), /amber-|destructive/, 'success badge never turns into warn/error tint');
     assert.ok(findElement(okGrid, (node) => node.type === 'CheckCircle2'), 'success icon untouched');
     assert.equal(incompleteBadges(okGrid).length, 1, 'the marker is additive');
 
