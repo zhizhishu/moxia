@@ -8,6 +8,7 @@ import { ruleDialogOthers } from './rule-draft';
 
 import { useRiskAuditPage } from './use-risk-audit-page';
 import { BlockResponseCard } from './block-response-card';
+import { ReplyGuardCard } from './reply-guard-card';
 import { RiskOverview } from './risk-overview';
 import { RiskQuickStart } from './risk-quickstart';
 import { RiskScope } from './risk-scope';
@@ -49,12 +50,13 @@ export function RiskAudit() {
                 </p>
             ) : null}
 
-            {/* ① 总览 → ② 快速开始（推荐规则预设包）→ ③ 范围 → ④ 决策模型 / OpenAI → ⑤ 拦截反馈 → ⑥ 规则 → ⑦ 拦截记录 → ⑧ 费用 */}
+            {/* ① 总览 → ② 快速开始（推荐规则预设包）→ ③ 范围 → ④ 决策模型 / OpenAI → ⑤ 拦截反馈 → ⑥ 流中实时刹停 → ⑦ 规则 → ⑧ 拦截记录 → ⑨ 费用 */}
             <RiskOverview state={state} />
             <RiskQuickStart state={state} />
             <RiskScope state={state} />
             {renderRiskMethods(state)}
             <BlockResponseCard state={state} />
+            <ReplyGuardCard config={draft} onUpdate={state.saveConfig} disabled={setSetting.isPending} />
             {renderRiskRules(state)}
             {renderRiskRecords(state)}
             {renderRiskCost(state)}

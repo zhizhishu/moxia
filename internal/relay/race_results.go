@@ -115,8 +115,12 @@ func recordLoserResults(
 	return lastErr
 }
 
-func (ra *relayAttempt) executeWinnerResponse(response *http.Response, outAdapter model.Outbound) error {
+func (ra *relayAttempt) executeWinnerResponse(response *http.Response, outAdapter model.Outbound) (err error) {
 	defer response.Body.Close()
+	if guard := ra.activeReplyGuard(); guard != nil {
+		rg := ra.installReplyGuard(guard, func() { _ = response.Body.Close() })
+		defer func() { _, err = rg.finish(http.StatusOK, err) }()
+	}
 	ctx := ra.c.Request.Context()
 
 	forceNonStreamUpstream := ra.shouldPreferAnthropicNonStreamUpstream()

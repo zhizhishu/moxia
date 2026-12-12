@@ -49,32 +49,55 @@ test('an invalid mode is dropped, never guessed', () => {
 });
 
 test('unknown top-level keys survive parse -> write round-trip untouched', () => {
-    const replyGuard = { enabled: true, threshold: 0.6, categories: ['sexual'] };
+    const futureGuard = { enabled: true, threshold: 0.6, categories: ['sexual'] };
     const record = {
         enabled: true,
         channel_id: 12,
         rules: [{ id: 'r1' }],
-        reply_guard: replyGuard,
+        future_guard: futureGuard,
         some_future_key: 7,
     };
     const fields = parseRequestAuditGuardFields(record);
-    assert.deepEqual(fields.passthrough, { reply_guard: replyGuard, some_future_key: 7 });
+    assert.deepEqual(fields.passthrough, { future_guard: futureGuard, some_future_key: 7 });
     assert.ok(!('enabled' in (fields.passthrough ?? {})), '已知键不进 passthrough');
 
     const written = withRequestAuditGuardFields({ enabled: true, channel_id: 12, rules: [] }, fields);
-    assert.deepEqual(written.reply_guard, replyGuard);
+    assert.deepEqual(written.future_guard, futureGuard);
     assert.equal(written.some_future_key, 7);
     assert.equal(written.channel_id, 12, '已知键照旧由 core 写');
+});
+
+test('reply_guard is parsed and serialized as a first-class guard field', () => {
+    const fields = parseRequestAuditGuardFields({
+        enabled: true,
+        reply_guard: {
+            enabled: true,
+            message: '  已刹停  ',
+            check_reasoning: true,
+            rules: [{ id: ' rg1 ', name: ' 底模防漏 ', enabled: true, keywords: [' DeepSeek ', 'DeepSeek', ''], regexes: [] }],
+        },
+    });
+    assert.equal(fields.passthrough, undefined, 'reply_guard 是已知键，不进 passthrough');
+    assert.equal(fields.reply_guard?.enabled, true);
+    assert.equal(fields.reply_guard?.rules.length, 1);
+
+    const written = withRequestAuditGuardFields({ enabled: true }, fields);
+    assert.deepEqual(written.reply_guard, {
+        enabled: true,
+        message: '已刹停',
+        check_reasoning: true,
+        rules: [{ id: 'rg1', name: '底模防漏', enabled: true, keywords: ['DeepSeek'] }],
+    });
 });
 
 test('core wins over passthrough, and known keys are filtered out of it again', () => {
     const written = withRequestAuditGuardFields(
         { enabled: true, scope: 'global' },
-        { passthrough: { enabled: false, scope: 'off', reply_guard: { enabled: true } } },
+        { passthrough: { enabled: false, scope: 'off', future_guard: { enabled: true } } },
     );
     assert.equal(written.enabled, true, 'core 永远盖过 passthrough');
     assert.equal(written.scope, 'global');
-    assert.deepEqual(written.reply_guard, { enabled: true });
+    assert.deepEqual(written.future_guard, { enabled: true });
 });
 
 test('the 500-rune limit counts code points, and long messages are rejected not truncated', () => {
