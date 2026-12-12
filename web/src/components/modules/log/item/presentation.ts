@@ -82,7 +82,7 @@ export function useLogPresentation(log: RelayLog, t: CardTranslations, isCircuit
     const StatusIcon = hasError ? XCircle : hasPartialFailure ? AlertCircle : CheckCircle2;
     const statusToneClass = hasError ? 'bg-destructive/10 text-destructive'
         : hasPartialFailure ? 'bg-amber-500/10 text-amber-700 dark:text-amber-300'
-            : 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400';
+            : 'bg-muted text-muted-foreground';
     const statusTextClass = hasError ? 'text-destructive'
         : hasPartialFailure ? 'text-amber-700 dark:text-amber-300' : 'text-emerald-600 dark:text-emerald-400';
     return {

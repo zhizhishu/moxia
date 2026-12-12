@@ -48,8 +48,12 @@ test('route title transition is opacity-only and no longer clipped', () => {
     assert.doesNotMatch(header, /overflow-hidden/, 'title wrapper must not clip the entering title');
     assert.doesNotMatch(app, /y: 32 \* direction/);
     assert.doesNotMatch(app, /custom=\{direction\}/);
-    assert.match(app, /variants=\{\{\s*initial: \{ opacity: 0 \},\s*animate: \{ opacity: 1 \},\s*\}\}/);
-    assert.match(app, /transition=\{\{ duration: 0\.3 \}\}/);
+    const css = source('src/app/globals.css');
+    assert.match(header, /key=\{activeRoute\} className="app-route-fade /);
+    assert.match(css, /@keyframes app-route-fade\s*\{\s*from \{ opacity: 0; \}\s*\}/);
+    assert.match(css, /animation: app-route-fade var\(--motion-enter-dur\) var\(--motion-enter-ease\)/);
+    assert.match(css, /--motion-enter-dur: 220ms;/);
+    assert.match(css, /@media \(prefers-reduced-motion: reduce\)\s*\{\s*\.app-route-fade \{ animation-duration: 140ms; \}/);
 });
 
 test('app shell main width widens on xl while keeping the 6xl desktop cap', () => {

@@ -66,7 +66,7 @@ function metricLine(model: ModelHealthModel, t: ReturnType<typeof useTranslation
     const throughput = formatThroughput(model.summary.avg_throughput, model.summary.avg_throughput_samples);
     if (throughput !== '--') metrics.push(`${t('avgThroughput')} ${throughput}`);
     metrics.push(`${t('cacheRate')} ${formatCacheRate(model.summary.cache_hit_rate)}`);
-    return metrics.join(' · ');
+    return metrics.map(metric => <span key={metric} className="whitespace-nowrap">{metric}</span>);
 }
 
 export function ModelHealth() {
@@ -78,6 +78,7 @@ export function ModelHealth() {
         gemini: true,
     });
     const [modelsExpanded, setModelsExpanded] = useState<Record<string, boolean>>({});
+    const [activeHours, setActiveHours] = useState<Record<string, number>>({});
     const [tooltip, setTooltip] = useState<{
         provider: string;
         model: string;
@@ -134,14 +135,16 @@ export function ModelHealth() {
                                         <p className="text-sm text-muted-foreground">{t('noData')}</p>
                                     ) : (
                                         <>
-                                            {visibleModels.map((model) => (
-                                            <div key={`${group.key}:${model.sourceProvider}:${model.model}`} className="grid min-w-0 gap-2 md:grid-cols-[minmax(7rem,12rem)_1fr]">
+                                            {visibleModels.map((model) => {
+                                                const rowKey = `${group.key}:${model.sourceProvider}:${model.model}`;
+                                                return (
+                                            <div key={rowKey} className="grid min-w-0 gap-2 md:grid-cols-[minmax(7rem,12rem)_1fr]">
                                                 <div className="min-w-0 text-sm font-medium truncate md:pt-0.5" title={model.model}>
                                                     {model.model}
                                                 </div>
                                                 <div className="min-w-0">
-                                                    <div className="grid w-full grid-cols-[repeat(24,minmax(0,1fr))] gap-1">
-                                                        {model.hours.map((hour) => (
+                                                    <div role="group" aria-label={model.model} className="grid w-full grid-cols-[repeat(24,minmax(0,1fr))] gap-1">
+                                                        {model.hours.map((hour, index) => (
                                                             <button
                                                                 key={hour.hour}
                                                                 type="button"
@@ -149,6 +152,15 @@ export function ModelHealth() {
                                                                 className="aspect-square w-full min-h-0 min-w-0 rounded-sm transition-all sm:hover:scale-125 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                                                                 style={{ backgroundColor: getHourColor(hour) }}
                                                                 aria-label={`${model.model} ${hour.hour}:00`}
+                                                                tabIndex={index === (activeHours[rowKey] ?? 0) ? 0 : -1}
+                                                                onKeyDown={(e) => {
+                                                                    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+                                                                    e.preventDefault();
+                                                                    const target = e.key === 'ArrowLeft'
+                                                                        ? e.currentTarget.previousElementSibling
+                                                                        : e.currentTarget.nextElementSibling;
+                                                                    if (target instanceof HTMLButtonElement) target.focus();
+                                                                }}
                                                                 onMouseEnter={(e) => {
                                                                     const rect = e.currentTarget.getBoundingClientRect();
                                                                     setTooltip({
@@ -161,6 +173,7 @@ export function ModelHealth() {
                                                                     });
                                                                 }}
                                                                 onFocus={(e) => {
+                                                                    setActiveHours(prev => ({ ...prev, [rowKey]: index }));
                                                                     const rect = e.currentTarget.getBoundingClientRect();
                                                                     setTooltip({
                                                                         provider: group.label,
@@ -176,12 +189,13 @@ export function ModelHealth() {
                                                             />
                                                         ))}
                                                     </div>
-                                                    <p className="break-words text-xs leading-relaxed text-muted-foreground">
+                                                    <p className="mt-2 flex flex-wrap gap-x-3 text-xs leading-relaxed tabular-nums text-muted-foreground">
                                                         {metricLine(model, t)}
                                                     </p>
                                                 </div>
                                             </div>
-                                            ))}
+                                                );
+                                            })}
                                             {hasMoreModels && (
                                                 <button
                                                     type="button"
@@ -229,7 +243,7 @@ export function ModelHealth() {
                                 <p className="break-words font-semibold text-foreground">
                                     {tooltip.provider} · {tooltip.model} · {tooltip.hour.hour.toString().padStart(2, '0')}:00
                                 </p>
-                                <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 text-muted-foreground">
+                                <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 tabular-nums text-muted-foreground">
                                     {[
                                         [t('requestCount'), requestCount(tooltip.hour).toLocaleString()],
                                         [t('successFailed'), `${tooltip.hour.request_success.toLocaleString()} / ${tooltip.hour.request_failed.toLocaleString()}`],

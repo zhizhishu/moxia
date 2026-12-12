@@ -237,7 +237,9 @@ export const LogCard = React.memo(function LogCard({
             "relative w-full overflow-hidden rounded-lg border bg-card text-left shadow-sm",
             p.hasError ? "border-destructive/40" : p.hasPartialFailure ? "border-amber-500/40" : "border-border",
         )}>
-            <span aria-hidden className={cn("absolute inset-y-0 left-0 w-1", p.hasError ? "bg-destructive" : p.hasPartialFailure ? "bg-amber-500" : "bg-emerald-500/50")} />
+            {(p.hasError || p.hasPartialFailure) && (
+                <span aria-hidden className={cn("absolute inset-y-0 left-0 w-1", p.hasError ? "bg-destructive" : "bg-amber-500")} />
+            )}
             {/* 手机：不再有「28px 头像 + 10px 间距」的左侧留白，直接是四条信息带（p-4 + gap-2，等于 space-y-2）；
                 桌面（md+）：头像回到左侧，信息区仍是密排行。 */}
             <div data-log-id={log.id} className="p-4 md:grid md:grid-cols-[auto_minmax(0,1fr)] md:items-start md:gap-x-4">
