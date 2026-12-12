@@ -50,9 +50,11 @@ export function useAuditPageState() {
     // 渠道筛选：默认全部。未启用渠道要能被选到（先测后启用是常见流程），
     // 但默认不抢启用渠道的位置。
     const [channelFilter, setChannelFilter] = useState<'all' | 'enabled' | 'disabled'>('all');
-    // 渠道来源：**启用与否都收**，但启用的一律排在前面（未启用只是不参与转发，不代表不能测）。
+    // 渠道来源：**启用与否都收**，只收聊天协议（与 outbound.IsChatChannelType / PelicanTest 一致，排除决策/风控/嵌入专用渠道），启用的一律排在前面。
     const channels = useMemo(() => {
-        const all = (channelsData ?? []).map((item) => item.raw);
+        const all = (channelsData ?? [])
+            .map((item) => item.raw)
+            .filter((item) => [0, 1, 2, 3, 6].includes(item.type));
         const enabled = all.filter((item) => item.enabled);
         const disabled = all.filter((item) => !item.enabled);
         return [...enabled, ...disabled];
