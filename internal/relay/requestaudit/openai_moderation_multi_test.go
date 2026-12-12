@@ -410,6 +410,23 @@ func TestMultiImageAllBatchesFail(t *testing.T) {
 }
 
 // (h) 早期短路：第一张就命中 → 取消共享 ctx，等着的两张被取消；不记「未审」。
+func TestMultiImageCoverageSurvivesBlock(t *testing.T) {
+	fixture := &multiImageFixture{reply: func(_ context.Context, batch ModerationInput) (*ModerationResult, bool, error) {
+		switch batch.Images[0] {
+		case multiImageURL(0):
+			return nil, true, errors.New("429")
+		case multiImageURL(1):
+			return &ModerationResult{Categories: map[string]bool{"other": false}}, true, nil
+		default:
+			return &ModerationResult{CategoryScores: map[string]float64{"violence": 0.9}}, true, nil
+		}
+	}}
+	out := multiImageAudit(t, t.Context(), fixture, multiImageConfig(map[string]float64{"violence": 0.5}), multiImageBody(t, "", 3))
+	if !out.Blocked || !strings.Contains(out.Reason, "image 1 not audited: 429") || !strings.Contains(out.Reason, "image 2 uncovered categories: violence") {
+		t.Fatalf("block erased independent coverage gaps: %+v", out)
+	}
+}
+
 func TestMultiImageBlockCancelsRemainingBatches(t *testing.T) {
 	hit := multiImageURL(0)
 	fixture := &multiImageFixture{reply: func(batchCtx context.Context, batch ModerationInput) (*ModerationResult, bool, error) {

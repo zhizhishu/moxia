@@ -16,7 +16,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -94,6 +96,10 @@ type replyGuardWriter struct {
 	responsesModel   json.RawMessage
 	responsesCreated json.RawMessage
 	responsesPart    string
+	doneItems        replyGuardSlots
+	doneParts        map[int]*replyGuardParts
+	summaryDelta     bool
+	maxOutputIndex   int
 	itemID           string
 	outputIndex      int
 	contentIndex     int
@@ -412,13 +418,61 @@ type replyGuardChatChunk struct {
 	} `json:"choices"`
 }
 
+// 只在截停时按索引拼快照；完成项保留原始 JSON，不重放事件或补造工具项。
+type replyGuardSlots map[int]json.RawMessage
+
+func (s replyGuardSlots) ordered() []json.RawMessage {
+	out := make([]json.RawMessage, 0, len(s))
+	for _, idx := range slices.Sorted(maps.Keys(s)) {
+		out = append(out, s[idx])
+	}
+	return out
+}
+
+type replyGuardParts struct {
+	content, summary replyGuardSlots
+}
+
+// 思考只收尾已放行的前缀，提示另起 assistant 消息。
+func (w *replyGuardWriter) closeResponseReasoning(safe string) {
+	parts := w.responseParts(w.outputIndex)
+	target, key, kind := parts.content, "content_index", "reasoning_text"
+	textEvent, partEvent := "response.reasoning_text", "response.content_part.done"
+	if w.summaryDelta {
+		target, key, kind = parts.summary, "summary_index", "summary_text"
+		textEvent, partEvent = "response.reasoning_summary_text", "response.reasoning_summary_part.done"
+	}
+	frame := map[string]any{"item_id": w.itemID, "output_index": w.outputIndex, key: w.contentIndex}
+	if safe != "" {
+		frame["delta"] = safe
+		w.emitFrameLocked(w.responsesFrameLocked(textEvent+".delta", frame))
+		delete(frame, "delta")
+	}
+	full := w.responsesPart + safe
+	frame["text"] = full
+	w.emitFrameLocked(w.responsesFrameLocked(textEvent+".done", frame))
+	delete(frame, "text")
+	target[w.contentIndex] = encodeReplyGuardJSON(map[string]any{"type": kind, "text": full})
+	frame["part"] = target[w.contentIndex]
+	w.emitFrameLocked(w.responsesFrameLocked(partEvent, frame))
+	item := map[string]any{"type": "reasoning", "id": w.itemID, "status": "incomplete", "summary": parts.summary.ordered()}
+	if len(parts.content) > 0 {
+		item["content"] = parts.content.ordered()
+	}
+	w.doneItems[w.outputIndex] = encodeReplyGuardJSON(item)
+	w.emitFrameLocked(w.responsesFrameLocked("response.output_item.done", map[string]any{"output_index": w.outputIndex, "item": item}))
+}
+
 type replyGuardResponsesEvent struct {
-	Type           string `json:"type"`
-	ItemID         string `json:"item_id"`
-	OutputIndex    *int   `json:"output_index"`
-	ContentIndex   *int   `json:"content_index"`
-	Delta          string `json:"delta"`
-	SequenceNumber *int64 `json:"sequence_number"`
+	Type           string          `json:"type"`
+	ItemID         string          `json:"item_id"`
+	OutputIndex    int             `json:"output_index"`
+	ContentIndex   int             `json:"content_index"`
+	SummaryIndex   int             `json:"summary_index"`
+	Item           json.RawMessage `json:"item"`
+	Part           json.RawMessage `json:"part"`
+	Delta          string          `json:"delta"`
+	SequenceNumber *int64          `json:"sequence_number"`
 	Response       *struct {
 		ID        json.RawMessage `json:"id"`
 		Model     json.RawMessage `json:"model"`

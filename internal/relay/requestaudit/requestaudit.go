@@ -173,7 +173,7 @@ type MethodOutcome struct {
 	Blocked      bool     `json:"blocked"`
 	DurationMs   int64    `json:"duration_ms"`
 	Categories   []string `json:"categories,omitempty"` // openai 命中类别
-	// 缓存读写仅供决策费用折算。
+	Estimated    bool     `json:"-"`
 	CacheReadTokens, CacheWriteTokens int64 `json:"-"`
 	// Uncovered 记录未送审内容的原因，以及显式阈值但上游未回分数的类别。
 	Uncovered []string `json:"uncovered,omitempty"`
@@ -425,12 +425,9 @@ func (a *Auditor) AuditRequest(ctx context.Context, cfg *Config, channelID int, 
 			method.Uncovered = []string{input.Uncovered}
 			method.Reason = "uncovered input: " + input.Uncovered
 		} else if verdicts, ok := a.cache.get(fp, a.now()); ok {
-			method.Audited = true
 			out.CacheHit = true
-			blocked := applyVerdicts(&out, nlRules, verdicts)
-			method.Blocked = blocked
+			applyVerdicts(&out, &method, nlRules, verdicts)
 		} else if a.caller == nil {
-			method.Audited = false
 			method.Reason = "no caller"
 		} else {
 			var usage DecisionUsage
@@ -444,11 +441,12 @@ func (a *Auditor) AuditRequest(ctx context.Context, cfg *Config, channelID int, 
 				method.Called = true
 				if usage.InputTokens == 0 && usage.OutputTokens == 0 {
 					usage.InputTokens = estInputTokens(len(decision))
+					method.Estimated = true
 				}
-				a.cache.put(fp, verdicts, a.now())
-				method.Audited = true
-				blocked := applyVerdicts(&out, nlRules, verdicts)
-				method.Blocked = blocked
+				applyVerdicts(&out, &method, nlRules, verdicts)
+				if len(method.Uncovered) == 0 {
+					a.cache.put(fp, verdicts, a.now())
+				}
 			}
 			if method.Called {
 				method.InputTokens, method.OutputTokens = usage.InputTokens, usage.OutputTokens
@@ -457,9 +455,8 @@ func (a *Auditor) AuditRequest(ctx context.Context, cfg *Config, channelID int, 
 		}
 		method.DurationMs = a.now().Sub(started).Milliseconds()
 		out.Methods = append(out.Methods, method)
-		if method.Audited {
-			anyAudited = true
-		} else if method.Reason != "" {
+		anyAudited = anyAudited || method.Audited
+		if method.Reason != "" {
 			unauditedReasons = append(unauditedReasons, "decisions: "+method.Reason)
 		}
 		if method.Blocked {
@@ -480,22 +477,22 @@ func (a *Auditor) AuditRequest(ctx context.Context, cfg *Config, channelID int, 
 	return out
 }
 
-// applyVerdicts 把决策概率套到规则上：超过阈值的进 findings，任一 block 返回 true。
-func applyVerdicts(out *Outcome, rules []Rule, verdicts map[string]float64) bool {
-	byID := make(map[string]Rule, len(rules))
-	for _, r := range rules {
-		byID[r.ID] = r
-	}
-	blocked := false
-	for id, p := range verdicts {
-		rule, ok := byID[id]
-		if !ok || p < rule.Threshold {
+// 仅完整答复可复用；漏答不抵消已命中的有效规则。
+func applyVerdicts(out *Outcome, method *MethodOutcome, rules []Rule, verdicts map[string]float64) {
+	for _, rule := range rules {
+		p, ok := verdicts[rule.ID]
+		if !ok {
+			method.Uncovered = append(method.Uncovered, rule.ID)
 			continue
 		}
-		out.Findings = append(out.Findings, Finding{Method: MethodDecisions, RuleID: id, Name: rule.Name, Action: rule.Action, Probability: p})
-		if rule.Action == ActionBlock {
-			blocked = true
+		method.Audited = true
+		if p < rule.Threshold {
+			continue
 		}
+		out.Findings = append(out.Findings, Finding{Method: MethodDecisions, RuleID: rule.ID, Name: rule.Name, Action: rule.Action, Probability: p})
+		method.Blocked = method.Blocked || rule.Action == ActionBlock
 	}
-	return blocked
+	if len(method.Uncovered) > 0 {
+		method.Reason = "uncovered rules: " + strings.Join(method.Uncovered, ",")
+	}
 }

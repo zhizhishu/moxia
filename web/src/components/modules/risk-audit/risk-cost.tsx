@@ -21,7 +21,7 @@ export function renderRiskCost(state: RiskAuditState) {
         ? t('cost.loadFailed')
         : !costReady
             ? t('cost.loading')
-            : formatAuditCost(costTotals.cost, costTotals.unpriced, t('cost.unpriced'));
+            : formatAuditCost(costTotals.cost, costTotals.unpriced, t('cost.unpriced'), costTotals.estimated > 0 ? t('cost.estimated') : '');
     return (
         <div className="min-w-0 max-w-full overflow-hidden">
             <Card title={t('cost.title')} collapsible defaultOpen={Boolean(costQuery.isError || hasConfigIncomplete)} summary={costSummary} footer={<span className="min-w-0 max-w-full break-words">{t('cost.hint')}</span>}>
@@ -62,7 +62,7 @@ export function renderRiskCost(state: RiskAuditState) {
                                         <td className={`px-2 py-2 text-right text-sm tabular-nums ${tone(row.local_runs)}`}>{row.local_runs}</td>
                                         <td className={`px-2 py-2 text-right text-sm tabular-nums ${tone(row.config_incomplete)}`}>{row.config_incomplete}</td>
                                         <td className={`px-2 py-2 text-right text-sm tabular-nums ${tone(row.blocked)}`}>{row.blocked}</td>
-                                        <td className="whitespace-nowrap py-2 pl-2 pr-4 text-right tabular-nums sm:pr-6">{formatAuditCost(row.cost, row.unpriced_calls, t('cost.unpriced'))}</td>
+                                        <td className="whitespace-nowrap py-2 pl-2 pr-4 text-right tabular-nums sm:pr-6">{formatAuditCost(row.cost, row.unpriced_calls, t('cost.unpriced'), row.estimated_calls > 0 ? t('cost.estimated') : '')}</td>
                                     </tr>
                                 ))}
                             </tbody>
@@ -81,7 +81,7 @@ export function renderRiskCost(state: RiskAuditState) {
                                     <li key={row.date} className="min-w-0 max-w-full px-4 py-4">
                                         <div className="flex min-w-0 items-center justify-between gap-2">
                                             <span className="text-xs font-medium tabular-nums text-foreground">{row.date}</span>
-                                            <span className="min-w-0 text-right text-sm font-medium tabular-nums [overflow-wrap:anywhere]">{formatAuditCost(row.cost, row.unpriced_calls, t('cost.unpriced'))}</span>
+                                            <span className="min-w-0 text-right text-sm font-medium tabular-nums [overflow-wrap:anywhere]">{formatAuditCost(row.cost, row.unpriced_calls, t('cost.unpriced'), row.estimated_calls > 0 ? t('cost.estimated') : '')}</span>
                                         </div>
                                         <dl className="mt-2 grid min-w-0 grid-cols-4 gap-2 text-xs">
                                             <div className="col-span-2 min-w-0"><dt className="text-[11px] text-muted-foreground">{t('cost.colOpenai')} · $0</dt><dd className={`tabular-nums font-medium ${tone(row.openai_calls)}`}>{row.openai_calls}</dd></div>

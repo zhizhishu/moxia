@@ -425,20 +425,20 @@ const costRow = (date, openai, decisions, blocked) => ({
     date, openai_calls: openai, decisions_calls: decisions, blocked,
 });
 
-test('costSeries: 以最新日期为锚向前 7 天，缺日补 0，窗口外的行忽略', () => {
+test('costSeries: 以 UTC 今天为锚向前 7 天，缺日补 0，窗口外的行忽略', () => {
     const series = costSeries([
         costRow('2026-12-10', 3, 5, 1),
         costRow('2026-12-07', 2, 0, 4),
         costRow('2026-12-01', 9, 9, 9),
-    ]);
-    assert.deepEqual(series.openai, [0, 0, 0, 2, 0, 0, 3], '最后一根是最新一天，缺日补 0');
-    assert.deepEqual(series.decisions, [0, 0, 0, 0, 0, 0, 5]);
-    assert.deepEqual(series.blocked, [0, 0, 0, 4, 0, 0, 1]);
+    ], 7, new Date('2026-12-11T02:00:00Z'));
+    assert.deepEqual(series.openai, [0, 0, 2, 0, 0, 3, 0], '今天没有审查时末格补 0');
+    assert.deepEqual(series.decisions, [0, 0, 0, 0, 0, 5, 0]);
+    assert.deepEqual(series.blocked, [0, 0, 4, 0, 0, 1, 0]);
     assert.equal(series.openai.length, 7);
 });
 
 test('costSeries: 跨月按 UTC 天数对齐（不经过本地时区）', () => {
-    const series = costSeries([costRow('2026-11-28', 1, 0, 0), costRow('2026-12-01', 0, 2, 0)]);
+    const series = costSeries([costRow('2026-11-28', 1, 0, 0), costRow('2026-12-01', 0, 2, 0)], 7, new Date('2026-12-01T23:59:59Z'));
     assert.deepEqual(series.openai, [0, 0, 0, 1, 0, 0, 0], '11-28 在 12-01 之前 3 天');
     assert.deepEqual(series.decisions, [0, 0, 0, 0, 0, 0, 2]);
     assert.deepEqual(series.blocked, [0, 0, 0, 0, 0, 0, 0]);

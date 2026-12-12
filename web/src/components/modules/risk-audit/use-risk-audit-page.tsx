@@ -149,7 +149,8 @@ export function useRiskAuditPage(plans: AccessPlan[] = [], pageLocale = 'en') {
         const blocked = costRows.reduce((sum, row) => sum + row.blocked, 0);
         const cost = costRows.reduce((sum, row) => sum + row.cost, 0);
         const unpriced = costRows.reduce((sum, row) => sum + row.unpriced_calls, 0);
-        return { openai, decisions, blocked, cost, unpriced };
+        const estimated = costRows.reduce((sum, row) => sum + (row.estimated_calls ?? 0), 0);
+        return { openai, decisions, blocked, cost, unpriced, estimated };
     }, [costRows]);
 
     const channels = useMemo(
@@ -173,11 +174,11 @@ export function useRiskAuditPage(plans: AccessPlan[] = [], pageLocale = 'en') {
         const list = getSelectedChannelModels(currentChannel);
         return [...new Set([probe, ...list].filter(Boolean))];
     }, [currentChannel]);
-    const saveConfigRaw = (update: ConfigUpdate, successMessage?: string) => {
+    const saveConfigRaw = (update: ConfigUpdate, successMessage?: string, onSaved?: () => void) => {
         const next = saveQueue.enqueue(configUpdater(update), draft, (value, done) => setSetting.mutate(
             { key: REQUEST_AUDIT_SETTING_KEY, value: serializeRequestAuditConfig(value) },
             {
-                onSuccess: () => { done(true); toast.success(successMessage ?? t('saved')); },
+                onSuccess: () => { done(true); onSaved?.(); toast.success(successMessage ?? t('saved')); },
                 onError: (mutateError) => {
                     // 失败就退回最后一个已确认值（队列空时 latest 就是它）：不能假装设置已经存进去了。
                     done(false);
@@ -193,9 +194,7 @@ export function useRiskAuditPage(plans: AccessPlan[] = [], pageLocale = 'en') {
         setDraft({ ...draft, ...pickChannelDraft(Number(value) || 0) });
     };
 
-    // OpenAI 方法：换渠道/选模型先更新草稿，选齐才持久化（Fusion 16:20 高-3）——
-    // 首次从空配置打开时渠道/模型都空，直接走保存会被启用态校验拦死或后端打回，
-    // 下拉随草稿回退消失、页面无法完成配置。阈值等非必填项仍即改即存。
+    // OpenAI 方法：换渠道/选模型先更新草稿，选齐才持久化。
     const mutateOpenAI = (patch: Partial<NonNullable<RequestAuditConfig['openai']>>) => {
         const current = draft.openai ?? { channel_id: 0, model: '', category_thresholds: {} };
         const merged = { ...current, ...patch };
@@ -221,18 +220,17 @@ export function useRiskAuditPage(plans: AccessPlan[] = [], pageLocale = 'en') {
     //   - 决策模型半填 → 拒；OpenAI 块半填 → 拒；启用却一种完整方法都没有 → 拒（不是静默保存）；
     //   - 本地方法只看「启用规则 + 至少一条去空白后非空的字面词条」（只有空白不算）；
     //   - 总开关关着时什么都能存。
-    const saveConfig = (update: ConfigUpdate, successMessage?: string): boolean => {
+    const saveConfig = (update: ConfigUpdate, successMessage?: string, onSaved?: () => void): boolean => {
         // 预演按 enqueue 的同一口径算 next：闸门看的就是真会发出去的那份配置。
         const next = saveQueue.peek(configUpdater(update), draft);
         const issue = requestAuditSaveIssue(next);
         if (issue) {
             toast.error(t(SAVE_ISSUE_KEY[issue]));
-            // false = 没存：调用方（如规则弹窗）据此不关窗，不能让人以为已保存。
             return false;
         }
         // 决策方法只在有「启用 + 自然语言说明非空」的规则时才真调 /v1/decisions：只提示不拦（纯本地/OpenAI 照旧能存）。
         if (requestAuditDecisionNeedsRule(next)) toast.warning(t('decision.rulesRequired'));
-        saveConfigRaw(() => next, successMessage);
+        saveConfigRaw(() => next, successMessage, onSaved);
         return true;
     };
     // 范围改动：能存就存；被闸门拦住时仍把意图留在草稿里并说清原因（总览卡的状态徽标会是「草稿」）。
@@ -254,8 +252,9 @@ export function useRiskAuditPage(plans: AccessPlan[] = [], pageLocale = 'en') {
         const rules = originalId
             ? draft.rules.map((rule) => (rule.id === originalId ? next : rule))
             : [...draft.rules, next];
-        // 保存被闸门拦住时保留弹窗（不然输入白丢）。
-        if (saveConfig({ ...draft, rules }, t('rules.saved', { name: next.name || next.id }))) setEditing(null);
+        saveConfig({ ...draft, rules }, t('rules.saved', { name: next.name || next.id }), () => {
+            setEditing((current) => current === editing ? null : current);
+        });
     };
     const removeRule = (id: string) => {
         if (!saveConfig({ ...draft, rules: draft.rules.filter((rule) => rule.id !== id) }, t('rules.deleted'))) return;

@@ -229,18 +229,20 @@ func matchReplyGuardChatWhole(body []byte, guard *requestaudit.CompiledReplyGuar
 }
 
 func matchReplyGuardResponsesWhole(body []byte, guard *requestaudit.CompiledReplyGuard) ([]byte, *replyGuardHit) {
+	type textPart struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
 	var doc struct {
 		ID        json.RawMessage `json:"id"`
 		CreatedAt json.RawMessage `json:"created_at"`
 		Model     json.RawMessage `json:"model"`
 		Usage     json.RawMessage `json:"usage"`
 		Output    []struct {
-			ID      string `json:"id"`
-			Type    string `json:"type"`
-			Content []struct {
-				Type string `json:"type"`
-				Text string `json:"text"`
-			} `json:"content"`
+			ID      string     `json:"id"`
+			Type    string     `json:"type"`
+			Content []textPart `json:"content"`
+			Summary []textPart `json:"summary"`
 		} `json:"output"`
 	}
 	if json.Unmarshal(body, &doc) != nil {
@@ -249,6 +251,22 @@ func matchReplyGuardResponsesWhole(body []byte, guard *requestaudit.CompiledRepl
 	itemID := ""
 	var hit *replyGuardHit
 	for _, item := range doc.Output {
+		if item.Type == "reasoning" && guard.ChecksReasoning() {
+			var texts []string
+			for _, part := range item.Summary {
+				if part.Type == "summary_text" {
+					texts = append(texts, part.Text)
+				}
+			}
+			for _, part := range item.Content {
+				if part.Type == "reasoning_text" {
+					texts = append(texts, part.Text)
+				}
+			}
+			if hit = matchReplyGuardTexts(guard, texts, replyGuardReasoning); hit != nil {
+				break
+			}
+		}
 		if item.Type != "message" {
 			continue
 		}

@@ -154,7 +154,7 @@ func TestAuditBlockWarnAndBelowThreshold(t *testing.T) {
 	}
 
 	caller2 := func(_ context.Context, sc SampleContext, qs []Question) (map[string]float64, bool, error) {
-		return map[string]float64{"block-rule": 0.1}, true, nil
+		return map[string]float64{"block-rule": 0.1, "warn-rule": 0}, true, nil
 	}
 	a2 := NewAuditor(caller2, nil)
 	out2 := a2.Audit(context.Background(), cfg, 68, "m", []byte("other-body"))
@@ -180,7 +180,7 @@ func TestFingerprintCacheHitSkipsCaller(t *testing.T) {
 	calls := 0
 	a := NewAuditor(func(_ context.Context, sc SampleContext, qs []Question) (map[string]float64, bool, error) {
 		calls++
-		return map[string]float64{"block-rule": 0.1}, true, nil
+		return map[string]float64{"block-rule": 0.1, "warn-rule": 0}, true, nil
 	}, nil)
 	cfg := &Config{Enabled: true, Rules: testRules()}
 	body := []byte("same body")
@@ -198,7 +198,7 @@ func TestFingerprintCacheExpiresAfter1h(t *testing.T) {
 	calls := 0
 	a := NewAuditor(func(_ context.Context, sc SampleContext, qs []Question) (map[string]float64, bool, error) {
 		calls++
-		return map[string]float64{"block-rule": 0.1}, true, nil
+		return map[string]float64{"block-rule": 0.1, "warn-rule": 0}, true, nil
 	}, nil)
 	now := time.Now()
 	a.now = func() time.Time { return now }

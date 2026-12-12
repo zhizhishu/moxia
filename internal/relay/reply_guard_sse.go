@@ -115,8 +115,10 @@ func (w *replyGuardWriter) outLocked(raw []byte) error {
 func (w *replyGuardWriter) emitFrameLocked(raw []byte) { _, _ = w.ResponseWriter.Write(raw) }
 
 func (w *replyGuardWriter) emitPendingLocked(event replyGuardPending) error {
-	if event.text != "" && event.kind == replyGuardContent {
-		w.contentEmitted = true
+	if event.text != "" {
+		if event.kind == replyGuardContent {
+			w.contentEmitted = true
+		}
 		if w.protocol == inbound.InboundTypeOpenAIResponse {
 			w.responsesPart += event.text
 		}
@@ -280,6 +282,16 @@ func (w *replyGuardWriter) handleChatEventLocked(frame replyGuardSSEFrame, raw [
 	return w.emptyTextEventLocked(raw)
 }
 
+func (w *replyGuardWriter) responseParts(idx int) *replyGuardParts {
+	if w.doneParts == nil {
+		w.doneParts = make(map[int]*replyGuardParts)
+	}
+	if w.doneParts[idx] == nil {
+		w.doneParts[idx] = &replyGuardParts{content: replyGuardSlots{}, summary: replyGuardSlots{}}
+	}
+	return w.doneParts[idx]
+}
+
 func (w *replyGuardWriter) handleResponsesEventLocked(frame replyGuardSSEFrame, raw []byte) error {
 	var event replyGuardResponsesEvent
 	if json.Unmarshal([]byte(frame.data), &event) != nil {
@@ -292,25 +304,39 @@ func (w *replyGuardWriter) handleResponsesEventLocked(frame replyGuardSSEFrame, 
 	if eventType == "" {
 		eventType = frame.name
 	}
+	w.maxOutputIndex = max(w.maxOutputIndex, event.OutputIndex)
 	switch eventType {
 	case "response.created", "response.in_progress":
 		if event.Response != nil {
 			w.responsesID, w.responsesModel, w.responsesCreated = event.Response.ID, event.Response.Model, event.Response.CreatedAt
 		}
-		return w.passEventLocked(raw)
-	case "response.output_text.delta":
-		w.itemID = event.ItemID
-		if event.OutputIndex != nil {
-			w.outputIndex = *event.OutputIndex
+	case "response.output_item.done":
+		if w.doneItems == nil {
+			w.doneItems = replyGuardSlots{}
 		}
-		if event.ContentIndex != nil {
-			w.contentIndex = *event.ContentIndex
+		w.doneItems[event.OutputIndex] = event.Item
+		delete(w.doneParts, event.OutputIndex)
+	case "response.content_part.done":
+		w.responseParts(event.OutputIndex).content[event.ContentIndex] = event.Part
+	case "response.reasoning_summary_part.done":
+		w.responseParts(event.OutputIndex).summary[event.SummaryIndex] = event.Part
+	case "response.output_text.delta", "response.reasoning_summary_text.delta", "response.reasoning_text.delta":
+		kind, index := replyGuardContent, event.ContentIndex
+		if eventType != "response.output_text.delta" {
+			if !w.guard.ChecksReasoning() {
+				break
+			}
+			kind = replyGuardReasoning
 		}
-		key := event.ItemID + ":" + strconv.Itoa(w.outputIndex) + ":" + strconv.Itoa(w.contentIndex)
-		return w.textEventLocked(key, replyGuardContent, event.Delta, raw)
-	default:
-		return w.passEventLocked(raw)
+		w.summaryDelta = eventType == "response.reasoning_summary_text.delta"
+		if w.summaryDelta {
+			index = event.SummaryIndex
+		}
+		w.itemID, w.outputIndex, w.contentIndex = event.ItemID, event.OutputIndex, index
+		key := eventType + ":" + event.ItemID + ":" + strconv.Itoa(event.OutputIndex) + ":" + strconv.Itoa(index)
+		return w.textEventLocked(key, kind, event.Delta, raw)
 	}
+	return w.passEventLocked(raw)
 }
 
 func (w *replyGuardWriter) handleAnthropicEventLocked(frame replyGuardSSEFrame, raw []byte) error {
@@ -406,6 +432,20 @@ func (w *replyGuardWriter) responsesFrameLocked(eventType string, payload map[st
 }
 
 func (w *replyGuardWriter) stopResponsesLocked(safe, sep, message string) {
+	if w.doneItems == nil {
+		w.doneItems = replyGuardSlots{}
+	}
+	if w.hit.kind == replyGuardReasoning {
+		w.closeResponseReasoning(safe)
+		w.itemID, w.outputIndex, w.contentIndex = "msg_reply_guard", w.maxOutputIndex+1, 0
+		w.responsesPart, safe, sep = "", "", ""
+		w.emitFrameLocked(w.responsesFrameLocked("response.output_item.added", map[string]any{
+			"output_index": w.outputIndex, "item": map[string]any{"type": "message", "id": w.itemID, "status": "in_progress", "role": "assistant", "content": []any{}},
+		}))
+		w.emitFrameLocked(w.responsesFrameLocked("response.content_part.added", map[string]any{
+			"item_id": w.itemID, "output_index": w.outputIndex, "content_index": 0, "part": map[string]any{"type": "output_text", "text": "", "annotations": []any{}},
+		}))
+	}
 	itemID := w.itemID
 	if itemID == "" {
 		itemID = "msg_reply_guard"
@@ -421,11 +461,14 @@ func (w *replyGuardWriter) stopResponsesLocked(safe, sep, message string) {
 	w.emitFrameLocked(w.responsesFrameLocked("response.content_part.done", map[string]any{
 		"item_id": itemID, "output_index": w.outputIndex, "content_index": w.contentIndex, "part": part,
 	}))
-	item := map[string]any{"type": "message", "id": itemID, "status": "incomplete", "role": "assistant", "content": []any{part}}
+	parts := w.responseParts(w.outputIndex).content
+	parts[w.contentIndex] = encodeReplyGuardJSON(part)
+	item := map[string]any{"type": "message", "id": itemID, "status": "incomplete", "role": "assistant", "content": parts.ordered()}
+	w.doneItems[w.outputIndex] = encodeReplyGuardJSON(item)
 	w.emitFrameLocked(w.responsesFrameLocked("response.output_item.done", map[string]any{"output_index": w.outputIndex, "item": item}))
 	w.emitFrameLocked(w.responsesFrameLocked("response.incomplete", map[string]any{"response": map[string]any{
 		"id": w.responsesID, "object": "response", "created_at": w.responsesCreated, "status": "incomplete",
-		"incomplete_details": map[string]any{"reason": "content_filter"}, "model": w.responsesModel, "output": []any{item},
+		"incomplete_details": map[string]any{"reason": "content_filter"}, "model": w.responsesModel, "output": w.doneItems.ordered(),
 	}}))
 }
 

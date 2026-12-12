@@ -1,9 +1,9 @@
 // 近 7 天微柱用的每日序列：纯函数，无运行时依赖（只有 import type），可直接 load 进测试。
 //
 // 口径：
-//   - 以 rows 里**最新**的日期为锚，向前取 days 天（旧 → 新，最后一根是最新一天）；
+//   - 以 UTC 今天为末格，向前取 days 天（旧 → 新）；
 //   - 缺失的日子补 0——接口只回有数据的天，不能因此把柱子挤到左边；
-//   - 一行可解析日期都没有 → null，调用方据此不画假柱（请求中/报错/无数据都不画）；
+//   - 窗口内没有记录 → null，调用方据此不画假柱（请求中/报错/无数据都不画）；
 //   - 日期按 UTC 'YYYY-MM-DD' 解析，跨月不出错（不经过本地时区）。
 
 import type { RequestAuditCostDay } from '@/api/endpoints/request-audit';
@@ -12,10 +12,9 @@ type CostRow = Pick<RequestAuditCostDay, 'date' | 'openai_calls' | 'decisions_ca
 
 export type CostSeries = { openai: number[]; decisions: number[]; blocked: number[] };
 
-export function formatAuditCost(cost: number, unpriced: number, noPrice: string): string {
-    if (!(cost > 0)) return unpriced > 0 ? noPrice : '$0';
-    const amount = cost < 0.0001 ? '<$0.0001' : `$${cost.toFixed(4)}`;
-    return unpriced > 0 ? `${amount} · ${noPrice}` : amount;
+export function formatAuditCost(cost: number, unpriced: number, noPrice: string, estimate = ''): string {
+    const amount = cost > 0 ? (cost < 0.0001 ? '<$0.0001' : `$${cost.toFixed(4)}`) : unpriced > 0 ? '' : '$0';
+    return [amount, unpriced > 0 ? noPrice : '', estimate].filter(Boolean).join(' · ');
 }
 
 const DAY_MS = 86400000;
@@ -30,26 +29,24 @@ function utcDay(value: string): number | null {
 
 const count = (value: number) => (Number.isFinite(value) ? value : 0);
 
-export function costSeries(rows: CostRow[], days = 7): CostSeries | null {
-    const dated: { at: number; row: CostRow }[] = [];
-    for (const row of rows) {
-        const at = utcDay(row.date);
-        if (at !== null) dated.push({ at, row });
-    }
-    if (dated.length === 0) return null;
-    const anchor = Math.max(...dated.map((item) => item.at));
+export function costSeries(rows: CostRow[], days = 7, now = new Date()): CostSeries | null {
+    const anchor = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+    let hasData = false;
     const series: CostSeries = {
         openai: Array.from({ length: days }, () => 0),
         decisions: Array.from({ length: days }, () => 0),
         blocked: Array.from({ length: days }, () => 0),
     };
-    for (const { at, row } of dated) {
+    for (const row of rows) {
+        const at = utcDay(row.date);
+        if (at === null) continue;
         const offset = Math.round((anchor - at) / DAY_MS);
         if (offset < 0 || offset >= days) continue;
+        hasData = true;
         const index = days - 1 - offset;
         series.openai[index] += count(row.openai_calls);
         series.decisions[index] += count(row.decisions_calls);
         series.blocked[index] += count(row.blocked);
     }
-    return series;
+    return hasData ? series : null;
 }

@@ -481,7 +481,6 @@ export type RequestAuditCostDay = {
     openai_calls: number;
     decisions_calls: number;
     local_runs: number;
-    // 配置不完整·未审（legacy 合成）：单列——它不是调用，混进调用数会误导（用户 11-29 裁定）。
     config_incomplete: number;
     blocked: number;
     warned: number;
@@ -490,6 +489,7 @@ export type RequestAuditCostDay = {
     output_tokens: number;
     cost: number;
     unpriced_calls: number;
+    estimated_calls: number;
 };
 
 export function useRequestAuditCost(days = 7) {
