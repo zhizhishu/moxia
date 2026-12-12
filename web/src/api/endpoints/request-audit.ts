@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '../client';
+import { parseRequestAuditGuardFields, withRequestAuditGuardFields, type RequestAuditGuardFields } from './request-audit-guard';
 import { useSettingList } from './setting';
 
 // 发上游前风控审查（request_audit 设置）的前端形状。
@@ -68,7 +69,7 @@ export const OPENAI_MODERATION_CATEGORIES = [
 export type RequestAuditPlanChannel = { plan_id: number; channel_id: number };
 
 /** 整份审查配置。threshold 只作「新建规则预填」（纯前端，不写进后端判定）；channel_id/model 必选（14:21）。 */
-export type RequestAuditConfig = {
+export type RequestAuditConfig = RequestAuditGuardFields & {
     enabled: boolean;
     channel_id: number;
     rules: RequestAuditRule[];
@@ -210,6 +211,7 @@ export function parseRequestAuditConfig(raw: string): { config: RequestAuditConf
     }
     return {
         config: {
+            ...parseRequestAuditGuardFields(record),
             enabled: record.enabled === true,
             channel_id: finiteOr(record.channel_id, 0),
             rules,
@@ -244,7 +246,7 @@ export function serializeRequestAuditConfig(config: RequestAuditConfig): string 
     // 保留策略只在「有正整数」时才写：页面没有这两个输入框，原样带回即可（不写 undefined/0）。
     const textRetentionDays = positiveIntegerOrUndefined(config.text_retention_days);
     const rowRetentionDays = positiveIntegerOrUndefined(config.row_retention_days);
-    return JSON.stringify({
+    return JSON.stringify(withRequestAuditGuardFields({
         enabled: config.enabled,
         channel_id: config.channel_id,
         model: config.model,
@@ -276,7 +278,7 @@ export function serializeRequestAuditConfig(config: RequestAuditConfig): string 
             threshold: rule.threshold,
             ...(rule.literals && rule.literals.length > 0 ? { literals: rule.literals } : {}),
         })),
-    });
+    }, config));
 }
 
 /** 规则表 / 弹窗里显示的动作与阈值。 */

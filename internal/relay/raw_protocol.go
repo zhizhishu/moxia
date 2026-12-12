@@ -260,7 +260,7 @@ runIterator:
 				}
 				return input
 			}) {
-				writeRequestAuditBlockedPlain(c)
+				writeRequestAuditBlockedPlain(c, auditPlan)
 				return
 			}
 

@@ -112,7 +112,7 @@ func TestRequestAuditRelayCountsBlockWithUncoveredCategory(t *testing.T) {
 	const defaultCategoryHit = `{"results":[{"flagged":true,"categories":{"violence":true},"category_scores":{}}]}`
 	f := newAuditRelayFixture(t, auditRelayModerationReply(defaultCategoryHit), 0.1)
 	f.addBusiness(t, http.StatusOK)
-	f.run(t, "/v1/chat/completions", inbound.InboundTypeOpenAIChat, auditRelayChatBody(`"fixture uncovered block"`), http.StatusBadRequest)
+	f.runBlocked(t, "/v1/chat/completions", inbound.InboundTypeOpenAIChat, auditRelayChatBody(`"fixture uncovered block"`), http.StatusOK)
 	f.assertCalls(t, [3]int32{1, 0, 0})
 	assertAuditRelayRecords(t, auditRelayRecord{requestaudit.MethodLocal, "pass", false}, auditRelayRecord{requestaudit.MethodOpenAI, "block", true})
 

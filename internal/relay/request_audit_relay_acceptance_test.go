@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -193,7 +194,8 @@ func (f *auditRelayFixture) addBusiness(t *testing.T, status int) (int, *int32) 
 	return channel.ID, hits
 }
 
-func (f *auditRelayFixture) run(t *testing.T, path string, protocol inbound.InboundType, body string, wantStatus int) {
+// serve 用当前 fixture 的设置跑一次真实 Handler，返回记录器。
+func (f *auditRelayFixture) serve(t *testing.T, path string, protocol inbound.InboundType, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	rawConfig, err := json.Marshal(f.config)
 	if err != nil {
@@ -202,6 +204,12 @@ func (f *auditRelayFixture) run(t *testing.T, path string, protocol inbound.Inbo
 	setIdleSetting(t, dbmodel.SettingKeyRequestAudit, string(rawConfig))
 	rec, c := newPathTestGin(http.MethodPost, path, body)
 	Handler(protocol, c)
+	return rec
+}
+
+func (f *auditRelayFixture) run(t *testing.T, path string, protocol inbound.InboundType, body string, wantStatus int) {
+	t.Helper()
+	rec := f.serve(t, path, protocol, body)
 	if rec.Code != wantStatus {
 		t.Errorf("relay HTTP status = %d, want %d, body = %s", rec.Code, wantStatus, rec.Body.String())
 		return
@@ -211,6 +219,30 @@ func (f *auditRelayFixture) run(t *testing.T, path string, protocol inbound.Inbo
 	}
 	if wantStatus == http.StatusOK && !strings.Contains(rec.Body.String(), auditRelayAnswer) {
 		t.Errorf("response lacks the business answer: %s", rec.Body.String())
+	}
+}
+
+// runBlocked 断言「这笔被风控拦住」的响应体：默认友好档是 200 + 拒答文案 +
+// content_filter（且绝不带业务答案）；显式 block_response_mode=http_400 仍是 400 +
+// request_audit_blocked + 同一份文案。
+func (f *auditRelayFixture) runBlocked(t *testing.T, path string, protocol inbound.InboundType, body string, wantStatus int) {
+	t.Helper()
+	rec := f.serve(t, path, protocol, body)
+	if rec.Code != wantStatus {
+		t.Fatalf("relay HTTP status = %d, want %d, body = %s", rec.Code, wantStatus, rec.Body.String())
+	}
+	raw := rec.Body.String()
+	if strings.Contains(raw, auditRelayAnswer) {
+		t.Errorf("a blocked request must not carry the business answer: %s", raw)
+	}
+	if wantStatus == http.StatusOK {
+		if !strings.Contains(raw, requestaudit.DefaultBlockMessage) || !strings.Contains(raw, "content_filter") {
+			t.Errorf("friendly refusal must carry the block message and content_filter: %s", raw)
+		}
+		return
+	}
+	if !strings.Contains(raw, requestAuditBlockedCode) || !strings.Contains(raw, requestaudit.DefaultBlockMessage) {
+		t.Errorf("http_400 refusal lacks the audit block code or the block message: %s", raw)
 	}
 }
 
@@ -261,20 +293,24 @@ func TestRequestAuditRelayCallCounts(t *testing.T) {
 		score           float64
 		scope           string
 		openaiOnly      bool
+		blockMode       string
+		wantBlocked     bool
 		wantStatus      int
 		wantCalls       [3]int32
 		wantRecords     []auditRelayRecord
 	}{
-		{name: "local_block", content: "fixture-local-marker", wantStatus: http.StatusBadRequest, wantRecords: []auditRelayRecord{{requestaudit.MethodLocal, "block", false}}},
-		{name: "openai_block", moderationReply: auditRelayModerationReply(auditRelayBlock), wantStatus: http.StatusBadRequest, wantCalls: [3]int32{1, 0, 0}, wantRecords: []auditRelayRecord{localPass, {requestaudit.MethodOpenAI, "block", true}}},
-		{name: "decisions_block", score: 0.95, wantStatus: http.StatusBadRequest, wantCalls: [3]int32{1, 1, 0}, wantRecords: []auditRelayRecord{localPass, openaiPass, {requestaudit.MethodDecisions, "block", true}}},
+		{name: "local_block", content: "fixture-local-marker", wantBlocked: true, wantStatus: http.StatusOK, wantRecords: []auditRelayRecord{{requestaudit.MethodLocal, "block", false}}},
+		{name: "openai_block", moderationReply: auditRelayModerationReply(auditRelayBlock), wantBlocked: true, wantStatus: http.StatusOK, wantCalls: [3]int32{1, 0, 0}, wantRecords: []auditRelayRecord{localPass, {requestaudit.MethodOpenAI, "block", true}}},
+		{name: "decisions_block", score: 0.95, wantBlocked: true, wantStatus: http.StatusOK, wantCalls: [3]int32{1, 1, 0}, wantRecords: []auditRelayRecord{localPass, openaiPass, {requestaudit.MethodDecisions, "block", true}}},
+		// 显式选回旧口径：同一次拦截仍然是 400 + request_audit_blocked，文案不变。
+		{name: "http_400_block", content: "fixture-local-marker", blockMode: requestaudit.BlockResponseModeHTTP400, wantBlocked: true, wantStatus: http.StatusBadRequest, wantRecords: []auditRelayRecord{{requestaudit.MethodLocal, "block", false}}},
 		{name: "all_pass", wantStatus: http.StatusOK, wantCalls: [3]int32{1, 1, 1}, wantRecords: []auditRelayRecord{localPass, openaiPass, decisionsPass}},
 		{name: "openai_timeout", moderationReply: func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }, wantStatus: http.StatusOK, wantCalls: [3]int32{1, 1, 1}, wantRecords: []auditRelayRecord{localPass, openaiUnaudited, decisionsPass}},
 		{name: "openai_429", moderationReply: func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTooManyRequests) }, wantStatus: http.StatusOK, wantCalls: [3]int32{1, 1, 1}, wantRecords: []auditRelayRecord{localPass, openaiUnaudited, decisionsPass}},
 		{name: "out_of_scope", scope: requestaudit.ScopeChannels, wantStatus: http.StatusOK, wantCalls: [3]int32{0, 0, 1}},
 		{name: "audit_off", scope: requestaudit.ScopeOff, wantStatus: http.StatusOK, wantCalls: [3]int32{0, 0, 1}},
 		{name: "openai_only_pass", openaiOnly: true, wantStatus: http.StatusOK, wantCalls: [3]int32{1, 0, 1}, wantRecords: []auditRelayRecord{openaiPass}},
-		{name: "openai_only_block", openaiOnly: true, moderationReply: auditRelayModerationReply(auditRelayBlock), wantStatus: http.StatusBadRequest, wantCalls: [3]int32{1, 0, 0}, wantRecords: []auditRelayRecord{{requestaudit.MethodOpenAI, "block", true}}},
+		{name: "openai_only_block", openaiOnly: true, moderationReply: auditRelayModerationReply(auditRelayBlock), wantBlocked: true, wantStatus: http.StatusOK, wantCalls: [3]int32{1, 0, 0}, wantRecords: []auditRelayRecord{{requestaudit.MethodOpenAI, "block", true}}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -295,11 +331,19 @@ func TestRequestAuditRelayCallCounts(t *testing.T) {
 			if tc.openaiOnly {
 				f.config.ChannelID, f.config.Model, f.config.Rules = 0, "", nil
 			}
+			if tc.blockMode != "" {
+				f.config.BlockResponseMode = tc.blockMode
+			}
 			content := tc.content
 			if content == "" {
 				content = "fixture request"
 			}
-			f.run(t, "/v1/chat/completions", inbound.InboundTypeOpenAIChat, auditRelayChatBody(fmt.Sprintf("%q", content)), tc.wantStatus)
+			body := auditRelayChatBody(fmt.Sprintf("%q", content))
+			if tc.wantBlocked {
+				f.runBlocked(t, "/v1/chat/completions", inbound.InboundTypeOpenAIChat, body, tc.wantStatus)
+			} else {
+				f.run(t, "/v1/chat/completions", inbound.InboundTypeOpenAIChat, body, tc.wantStatus)
+			}
 			f.assertCalls(t, tc.wantCalls)
 			assertAuditRelayRecords(t, tc.wantRecords...)
 		})

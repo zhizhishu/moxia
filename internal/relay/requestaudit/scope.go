@@ -126,6 +126,10 @@ type Config struct {
 	// Model 决策模型（next-1129 第 5 件）：必选，无默认兜底；空=未选齐，
 	// relay 层报错并按「未审查」处理（见 upstream.go）。只影响 decisions 请求体的 model。
 	Model string `json:"model,omitempty"`
+	// BlockResponseMode / BlockMessage 请求前拦截时回给客户端的方式与文案（见 block_response.go）：
+	// 空值 = 友好拒绝 + 默认文案；写错的值在解析时拒绝。
+	BlockResponseMode string `json:"block_response_mode,omitempty"`
+	BlockMessage      string `json:"block_message,omitempty"`
 	// TextRetentionDays / RowRetentionDays 拦截记录保留策略（next-1129b 第 4 件，方案 A）：
 	// 原文留多少天、整行留多少天。可选、不强制校验——0/缺省 = 默认 30/180（负值同样按
 	// 缺省处理，超过 MaxRetentionDays 按上限算，见下面两个取值方法）。保留天数填错最多是
@@ -192,6 +196,9 @@ func ParseConfig(raw string) (*Config, error) {
 	}
 	// 决策模型可选：只去空白，空串留给 relay 层补默认值，不在此处校验必填。
 	cfg.Model = strings.TrimSpace(cfg.Model)
+	if err := cfg.normalizeBlockResponse(); err != nil {
+		return nil, err
+	}
 	// 范围只认这几种：空串（旧配置）= off；custom 落成 channels 这个规范值，让
 	// AuditScope/保存侧只有一个真值；写错的值直接报错，别在运行时猜。
 	scopeMode, modeOK := policyscope.NormalizeScopeMode(cfg.Scope)

@@ -9,7 +9,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/zhizhishu/moxia/internal/helper"
 	dbmodel "github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/op"
@@ -17,7 +16,6 @@ import (
 	"github.com/zhizhishu/moxia/internal/relay/bodycache"
 	"github.com/zhizhishu/moxia/internal/relay/requestaudit"
 	"github.com/zhizhishu/moxia/internal/snapshot"
-	"github.com/zhizhishu/moxia/internal/transformer/inbound"
 	"github.com/zhizhishu/moxia/internal/utils/log"
 )
 
@@ -66,11 +64,9 @@ var requestAuditModerationCaller = requestaudit.NewChannelModerationCaller(resol
 // 在 finishOutcome 里按当前规则套用。业务渠道 ID 只决定「要不要审」，不进键。
 var requestAuditor = requestaudit.NewAuditor(requestAuditCaller, requestAuditModerationCaller)
 
-// 拦截响应的固定标识（不含任何上游身份/内容）。
-const (
-	requestAuditBlockedCode    = "request_audit_blocked"
-	requestAuditBlockedMessage = "request blocked by content audit policy"
-)
+// 拦截响应的固定标识（不含任何上游身份/内容）。回给客户端的文案是设置项
+// （block_message，默认见 requestaudit.DefaultBlockMessage），这里只留错误码。
+const requestAuditBlockedCode = "request_audit_blocked"
 
 // requestAuditPlan 是「一个请求」的审查快照与结论缓存。
 //
@@ -433,57 +429,6 @@ func recordAuditRecord(apiKeyID, userID, channelID int, model string, input requ
 			log.Warnf("request audit record insert failed: %v", err)
 		}
 	}
-}
-
-// writeRequestAuditBlocked 写「本次请求被风控拦截」的终态响应（主链用，知道入站协议）。
-//
-// 判断点在发包之前，所以正常情况下响应头还没提交，走 400 + OpenAI 形状错误体
-// （resp_ErrorAuditBlocked，字节与旧行为一致）。只有前几轮换家时注入过 SSE 心跳 /
-// prelude 才会锁死状态行，那时改用对应协议的 in-band 错误帧——绝不把 JSON 拼进流里。
-func writeRequestAuditBlocked(c *gin.Context, inboundType inbound.InboundType, requestModel string) {
-	if c == nil {
-		return
-	}
-	if !c.Writer.Written() {
-		resp_ErrorAuditBlocked(c)
-		return
-	}
-	switch inboundType {
-	case inbound.InboundTypeOpenAIResponse:
-		writeResponsesFailedSSE(c, requestModel, requestAuditBlockedCode, requestAuditBlockedMessage)
-	case inbound.InboundTypeAnthropic:
-		writeAnthropicErrorSSE(c, "invalid_request_error", requestAuditBlockedMessage)
-	case inbound.InboundTypeOpenAIChat:
-		writeChatErrorSSE(c, requestAuditBlockedCode, requestAuditBlockedMessage)
-	}
-}
-
-// writeRequestAuditBlockedPlain 是主链之外那些独立转发入口（图片 / raw / 视频 / MJ / 异步）
-// 共用的拦截响应：它们不关心入站协议，头部未提交时就是 400 JSON；已经提交过 SSE 心跳时
-// 退化成 in-band 错误帧（Content-Type 不是 SSE 就什么也不补，宁少写不写坏）。
-func writeRequestAuditBlockedPlain(c *gin.Context) {
-	if c == nil {
-		return
-	}
-	if !c.Writer.Written() {
-		resp_ErrorAuditBlocked(c)
-		return
-	}
-	if strings.Contains(strings.ToLower(c.Writer.Header().Get("Content-Type")), "text/event-stream") {
-		writeChatErrorSSE(c, requestAuditBlockedCode, requestAuditBlockedMessage)
-	}
-}
-
-// resp_ErrorAuditBlocked 用 400 原样形状回客户端（风控命中属客户端内容问题，
-// 与「风控不救原样退回」四条规则同族；不用 5xx 避免客户端盲目重试）。
-func resp_ErrorAuditBlocked(c *gin.Context) {
-	c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{
-		"error": gin.H{
-			"type":    "invalid_request_error",
-			"code":    requestAuditBlockedCode,
-			"message": requestAuditBlockedMessage,
-		},
-	})
 }
 
 // internalTestChannelNil 让 hook 跳过渠道测试/模型检测的进程内入口

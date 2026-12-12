@@ -260,7 +260,7 @@ runIterator:
 			// 风控审查（next-1129b）：候选渠道已确定、还没占闸门名额/封口、没发包。命中 block
 			// 直接结束，不再换渠道（也不会建出任务行/扣费）。
 			if auditPlan.blocksChannel(ctx, channel.ID, auditSampleFromBodyCache(bc)) {
-				writeRequestAuditBlockedPlain(c)
+				writeRequestAuditBlockedPlain(c, auditPlan)
 				return
 			}
 
