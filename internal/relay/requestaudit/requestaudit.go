@@ -327,7 +327,9 @@ func (a *Auditor) AuditRequest(ctx context.Context, cfg *Config, channelID int, 
 		} else if moderationInput.empty() {
 			method.Reason = "no auditable input (uncovered)"
 		} else {
-			result, called, err := a.moderation(ctx, cfg.OpenAI.ChannelID, cfg.OpenAI.Model, moderationInput)
+			result, called, err := a.moderateInput(ctx, cfg.OpenAI, &moderationInput)
+			// 多图分批审时被追加的未审原因（某几张图没审到）也要进这一行记录。
+			method.Uncovered = moderationInput.Uncovered
 			method.Called = called
 			switch {
 			case err != nil:

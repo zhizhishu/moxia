@@ -211,7 +211,7 @@ attemptChannels:
 			// 决策模型），命中 block 则整轮终止、零业务发包——绝不能让另一路先发出去。
 			// 与串行路径同一时机：候选确定之后、闸门占位/封口与发包之前。
 			if h.requestAudit.blocksAnyChannel(h.c.Request.Context(), contenders, auditSampleOf(h.internalRequest.RawRequest)) {
-				writeRequestAuditBlocked(h.c, h.inboundType, h.requestModel)
+				writeRequestAuditBlockedWithOptions(h.c, h.inboundType, h.requestModel, internalRequestPrefersStream(h.internalRequest), h.requestAudit.blockResponseOptions())
 				return true
 			}
 
@@ -338,7 +338,7 @@ attemptChannels:
 			// 结论，所以换 Key / 换渠道 / 救援换家都不会再问一次决策模型。命中 block 直接
 			// 结束请求：不换渠道、不再发任何业务字节。
 			if h.requestAudit.blocksChannel(h.c.Request.Context(), channel.ID, auditSampleOf(h.internalRequest.RawRequest)) {
-				writeRequestAuditBlocked(h.c, h.inboundType, h.requestModel)
+				writeRequestAuditBlockedWithOptions(h.c, h.inboundType, h.requestModel, internalRequestPrefersStream(h.internalRequest), h.requestAudit.blockResponseOptions())
 				return true
 			}
 

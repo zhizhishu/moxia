@@ -257,7 +257,7 @@ runIterator:
 
 			// 风控审查在发包前执行；范围外不读正文，multipart 随原边界结构化提取。
 			if auditPlan.blocksChannel(ctx, channel.ID, auditSampleFromBodyCache(bc, boundary)) {
-				writeRequestAuditBlockedPlain(c)
+				writeRequestAuditBlockedPlain(c, auditPlan)
 				return
 			}
 

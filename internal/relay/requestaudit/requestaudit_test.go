@@ -38,6 +38,76 @@ func TestParseConfigDefaultsAndValidation(t *testing.T) {
 	}
 }
 
+// blockRespText 造恰好 n 个字符（rune）的文案，用来卡 MaxBlockMessageRunes 上限。
+func blockRespText(runes int) string {
+	return strings.Repeat("拒", runes)
+}
+
+// TestParseConfigBlockResponse 钉拦截响应口径的解析：方式只认两档（大小写/空白归一，
+// 写错就拒），文案按字符数卡上限；旧配置没有这两个键时两个字段都保持空——默认值只在
+// 生效口径里补，不写回结构体（升级不能改变旧配置的解析结果）。
+func TestParseConfigBlockResponse(t *testing.T) {
+	for _, tc := range []struct {
+		raw      string
+		wantMode string
+	}{
+		{"", ""},
+		{`{"block_response_mode":""}`, ""},
+		{`{"block_response_mode":"friendly_refusal"}`, BlockResponseModeFriendly},
+		{`{"block_response_mode":"http_400"}`, BlockResponseModeHTTP400},
+		{`{"block_response_mode":" HTTP_400 "}`, BlockResponseModeHTTP400},
+	} {
+		cfg, err := ParseConfig(tc.raw)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.raw, err)
+		}
+		if cfg.BlockResponseMode != tc.wantMode {
+			t.Errorf("%s: mode = %q, want %q", tc.raw, cfg.BlockResponseMode, tc.wantMode)
+		}
+	}
+	if _, err := ParseConfig(`{"block_response_mode":"bogus"}`); err == nil || !errors.Is(err, ErrInvalidConfig) {
+		t.Fatalf("a bogus mode must be rejected with ErrInvalidConfig, got %v", err)
+	}
+	exact := blockRespText(MaxBlockMessageRunes)
+	cfg, err := ParseConfig(`{"block_message":"` + exact + `"}`)
+	if err != nil {
+		t.Fatalf("a %d-character message must be accepted: %v", MaxBlockMessageRunes, err)
+	}
+	if cfg.BlockMessage != exact || len([]rune(cfg.BlockMessage)) != MaxBlockMessageRunes {
+		t.Errorf("message was altered: %d runes, want %d", len([]rune(cfg.BlockMessage)), MaxBlockMessageRunes)
+	}
+	if _, err := ParseConfig(`{"block_message":"` + blockRespText(MaxBlockMessageRunes+1) + `"}`); err == nil || !errors.Is(err, ErrInvalidConfig) {
+		t.Fatalf("a %d-character message must be rejected, got %v", MaxBlockMessageRunes+1, err)
+	}
+	// 旧配置（没有这两个键）：字段保持空，不写默认值。
+	legacy, err := ParseConfig(`{"enabled":true,"channel_id":68,"model":"m"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if legacy.BlockResponseMode != "" || legacy.BlockMessage != "" {
+		t.Errorf("legacy config gained defaults in the struct: %q/%q", legacy.BlockResponseMode, legacy.BlockMessage)
+	}
+	var nilCfg *Config
+	if got := nilCfg.EffectiveBlockResponseMode(); got != BlockResponseModeFriendly {
+		t.Errorf("nil config mode = %q, want the friendly default", got)
+	}
+	if got := nilCfg.EffectiveBlockMessage(); got != DefaultBlockMessage {
+		t.Errorf("nil config message = %q, want the default text", got)
+	}
+	for name, fallback := range map[string]*Config{"empty": &Config{}, "legacy": legacy} {
+		if fallback.EffectiveBlockResponseMode() != BlockResponseModeFriendly || fallback.EffectiveBlockMessage() != DefaultBlockMessage {
+			t.Errorf("%s config must fall back to the friendly defaults", name)
+		}
+	}
+	explicit, err := ParseConfig(`{"block_response_mode":" HTTP_400 ","block_message":"自定义文案"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if explicit.EffectiveBlockResponseMode() != BlockResponseModeHTTP400 || explicit.EffectiveBlockMessage() != "自定义文案" {
+		t.Errorf("explicit config = %q/%q, want http_400 with the custom text", explicit.EffectiveBlockResponseMode(), explicit.EffectiveBlockMessage())
+	}
+}
+
 func TestSampleCapsAt24KB(t *testing.T) {
 	if got := Sample(make([]byte, MaxSampleBytes+100)); len(got) != MaxSampleBytes {
 		t.Fatalf("len = %d", len(got))

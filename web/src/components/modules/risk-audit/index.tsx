@@ -7,6 +7,7 @@ import { RuleDialog } from './rule-dialog';
 import { ruleDialogOthers } from './rule-draft';
 
 import { useRiskAuditPage } from './use-risk-audit-page';
+import { BlockResponseCard } from './block-response-card';
 import { RiskOverview } from './risk-overview';
 import { RiskQuickStart } from './risk-quickstart';
 import { RiskScope } from './risk-scope';
@@ -48,11 +49,12 @@ export function RiskAudit() {
                 </p>
             ) : null}
 
-            {/* ① 总览 → ② 快速开始（推荐规则预设包）→ ③ 范围 → ④ 决策模型 / OpenAI → ⑤ 规则 → ⑥ 拦截记录 → ⑦ 费用 */}
+            {/* ① 总览 → ② 快速开始（推荐规则预设包）→ ③ 范围 → ④ 决策模型 / OpenAI → ⑤ 拦截反馈 → ⑥ 规则 → ⑦ 拦截记录 → ⑧ 费用 */}
             <RiskOverview state={state} />
             <RiskQuickStart state={state} />
             <RiskScope state={state} />
             {renderRiskMethods(state)}
+            <BlockResponseCard state={state} />
             {renderRiskRules(state)}
             {renderRiskRecords(state)}
             {renderRiskCost(state)}

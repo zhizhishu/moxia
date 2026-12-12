@@ -249,7 +249,7 @@ func ImagesAsyncSubmit(endpoint string, c *gin.Context) {
 	// 判定放在「候选渠道已定、还没预占额度/预扣/落任务行/发包」之前：命中 block 直接 400，不产生任务、不扣钱；取样=客户端原始 JSON 正文，方案在这一行绑一次（bindPlan）。
 	auditPlan := loadRequestAuditPlan(ctx, apiKeyID).bindPlan(c, routeResult.AccessPlan)
 	if auditPlan.blocksChannel(ctx, channel.ID, auditSampleOf(rawBody)) {
-		writeRequestAuditBlockedPlain(c)
+		writeRequestAuditBlockedPlain(c, auditPlan)
 		return
 	}
 

@@ -126,6 +126,12 @@ func extractModerationInput(input RequestInput) ModerationInput {
 		_, width := utf8.DecodeRuneInString(c.Text[offset:])
 		offset += width
 	}
+	// 一次业务请求最多审 maxModerationImagesPerRequest 张图（见 openai_moderation_multi.go）：
+	// 超出的图不送审，但必须记成未审原因，不能静默丢掉。
+	if len(c.Images) > maxModerationImagesPerRequest {
+		c.Images = c.Images[:maxModerationImagesPerRequest]
+		c.omit(uncoveredImagesOverLimit)
+	}
 	return c.ModerationInput
 }
 
