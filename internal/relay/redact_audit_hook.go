@@ -30,13 +30,8 @@ import (
 	"github.com/zhizhishu/moxia/internal/utils/log"
 )
 
-const (
-	// redactAuditMaxTrackedPairs bounds how many raw→placeholder pairs one attempt
-	// keeps for restore counting / detector distribution. Beyond this, restored
-	// counting can under-count on pathological requests (5xx+ distinct secrets in
-	// one attempt); memory per attempt stays bounded instead.
-	redactAuditMaxTrackedPairs = 512
-)
+// Bound the raw values held for snippets, detector distribution and error scrubbing.
+const redactAuditMaxTrackedPairs = 512
 
 // redactAuditSink is the package-level emitter. Tests swap it; production always
 // uses the async, non-blocking op entry point.
@@ -48,9 +43,6 @@ var redactAuditStates sync.Map
 // redactAuditState is one attempt's audit bookkeeping.
 type redactAuditState struct {
 	mu sync.Mutex
-	// flags is the effective detector set this attempt ran with ("" never happens:
-	// it is normalized to the full alphabet).
-	flags string
 	// pairs are the raw→placeholder pairs captured at scan time (bounded).
 	pairs []redact.AuditPair
 	// hits is the session's distinct-redaction count right after the scan.
@@ -60,9 +52,6 @@ type redactAuditState struct {
 	// originals afterwards, so a later projection would show cleartext).
 	snippets  []dbmodel.RedactSnippet
 	detectors []string
-	// restored holds the raw values already counted as restored (deduped, so an
-	// SSE placeholder split across events counts once).
-	restored map[string]struct{}
 	// recorded flips once the attempt's single event has been emitted.
 	recorded bool
 }
@@ -96,54 +85,26 @@ func (ra *relayAttempt) redactClose() {
 	ra.redactCloseSession()
 }
 
-// redactAuditRestoreText is the counted counterpart of redactSession.RestoreText.
-// The restore result is returned unchanged; counting is best-effort.
+// Only the client body and emitted SSE events contribute to RestoredCount.
+// Internal transcript projections must not count as additional client restores.
 func (ra *relayAttempt) redactAuditRestoreText(v string) (string, error) {
-	out, err := ra.redactSession.RestoreText(v)
-	if err == nil {
-		redactAuditGuarded(func() { ra.redactAuditNoteRestored(v, out) })
-	}
-	return out, err
+	return ra.redactSession.RestoreText(v)
 }
 
-// redactAuditRestoreJSONText is the counted counterpart of RestoreJSONText.
 func (ra *relayAttempt) redactAuditRestoreJSONText(v string) (string, error) {
-	out, err := ra.redactSession.RestoreJSONText(v)
-	if err == nil {
-		redactAuditGuarded(func() { ra.redactAuditNoteRestored(v, out) })
-	}
-	return out, err
+	return ra.redactSession.RestoreJSONText(v)
 }
 
-// redactAuditRestoreJSONBody is the counted counterpart of
-// redactSession.RestoreJSONBody, used by the two client-facing non-stream restore
-// paths (relay_response.go / relay_stream_convert.go). The returned bytes and
-// error are exactly what the session produced; only the restored-value
-// bookkeeping is added on top.
 func (ra *relayAttempt) redactAuditRestoreJSONBody(in []byte) ([]byte, error) {
-	out, err := ra.redactSession.RestoreJSONBody(in)
-	if err == nil && len(in) > 0 && len(out) > 0 {
-		redactAuditGuarded(func() { ra.redactAuditNoteRestored(string(in), string(out)) })
-	}
-	return out, err
+	return ra.redactSession.RestoreJSONBody(in)
 }
 
-// redactAuditSseIngest is the counted counterpart of SseRestorer.Ingest.
 func (ra *relayAttempt) redactAuditSseIngest(eventText string) (string, error) {
-	out, err := ra.redactSse.Ingest(eventText)
-	if err == nil {
-		redactAuditGuarded(func() { ra.redactAuditNoteRestored(eventText, out) })
-	}
-	return out, err
+	return ra.redactSse.Ingest(eventText)
 }
 
-// redactAuditSseFinish is the counted counterpart of SseRestorer.Finish.
 func (ra *relayAttempt) redactAuditSseFinish() (string, error) {
-	out, err := ra.redactSse.Finish()
-	if err == nil {
-		redactAuditGuarded(func() { ra.redactAuditNoteRestored("", out) })
-	}
-	return out, err
+	return ra.redactSse.Finish()
 }
 
 // redactAuditBegin decides whether THIS attempt really scans, and if so registers
@@ -159,7 +120,7 @@ func (ra *relayAttempt) redactAuditBegin() *redactAuditState {
 	if existing := ra.redactAuditState(); existing != nil {
 		return existing
 	}
-	state := &redactAuditState{flags: redactAuditEffectiveFlags(ra)}
+	state := &redactAuditState{}
 	redactAuditStates.Store(ra, state)
 	return state
 }
@@ -174,20 +135,6 @@ func (ra *relayAttempt) redactAuditState() *redactAuditState {
 	}
 	state, _ := value.(*redactAuditState)
 	return state
-}
-
-// redactAuditEffectiveFlags resolves the detector set this attempt scans with: the
-// channel's own flags, else the global default, else the full alphabet.
-func redactAuditEffectiveFlags(ra *relayAttempt) string {
-	if ra != nil && ra.channel != nil {
-		if flags := strings.TrimSpace(ra.channel.RedactFlags); flags != "" {
-			return dbmodel.NormalizeRedactFlags(flags)
-		}
-	}
-	if flags := redactDefaultFlags(); flags != "" {
-		return flags
-	}
-	return dbmodel.RedactFlagLetters
 }
 
 // redactAuditAfterScan records the immediate outcomes: every scan failure
@@ -246,7 +193,7 @@ func (ra *relayAttempt) redactAuditAfterScan(state *redactAuditState, scanErr er
 	// Snapshot the comparison samples NOW: prepareOutboundAttempt rolls the wire
 	// fields back to their originals after the outbound transform, so projecting
 	// them later would describe cleartext that never reaches the upstream.
-	snippets, detectors := redactAuditSnippetsFromPairs(pairs, state.flags, ra.redactAuditOutboundText())
+	snippets, detectors := redactAuditSnippetsFromPairs(pairs, ra.redactAuditOutboundText())
 	state.mu.Lock()
 	state.pairs = pairs
 	state.hits = hits
@@ -272,52 +219,20 @@ func (ra *relayAttempt) redactAuditFlush() {
 	}
 	state.recorded = true
 	hits := state.hits
-	restored := len(state.restored)
 	state.mu.Unlock()
 	if hits == 0 {
 		// clean/failed were already emitted right after the scan.
 		return
+	}
+	restored := 0
+	if ra.redactSession != nil {
+		restored = ra.redactSession.RestoredCount()
 	}
 	outcome := dbmodel.RedactOutcomeRedacted
 	if restored > 0 {
 		outcome = dbmodel.RedactOutcomeRestored
 	}
 	redactAuditSend(ra.redactAuditEvent(state, outcome, hits, restored, ""))
-}
-
-// redactAuditNoteRestored counts the raw values this restore call returned that
-// were not present in its input (deduped per raw, so an SSE placeholder split
-// across events still counts once).
-func (ra *relayAttempt) redactAuditNoteRestored(input, output string) {
-	if ra == nil || output == "" || input == output {
-		return
-	}
-	state := ra.redactAuditState()
-	if state == nil {
-		return
-	}
-	state.mu.Lock()
-	defer state.mu.Unlock()
-	if state.recorded || len(state.pairs) == 0 {
-		return
-	}
-	if state.restored == nil {
-		state.restored = make(map[string]struct{}, len(state.pairs))
-	}
-	for _, pair := range state.pairs {
-		if pair.Raw == "" {
-			continue
-		}
-		if _, done := state.restored[pair.Raw]; done {
-			continue
-		}
-		if strings.Contains(input, pair.Raw) {
-			continue
-		}
-		if strings.Contains(output, pair.Raw) {
-			state.restored[pair.Raw] = struct{}{}
-		}
-	}
 }
 
 // redactAuditSanitizeError guarantees the stored error text carries no raw value

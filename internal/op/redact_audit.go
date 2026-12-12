@@ -27,6 +27,7 @@ import (
 	"github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/utils/log"
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 )
 
 const (
@@ -47,6 +48,7 @@ var (
 	redactAuditQueue        = make(chan model.RedactEvent, redactAuditQueueSize)
 	redactAuditQueueOnce    sync.Once
 	redactAuditQueueDropped atomic.Int64
+	redactAuditWriteMu      sync.Mutex // serialize retention changes with preparation and insert, never enqueue
 	redactAuditWarnMu       sync.Mutex
 	redactAuditWarnAt       time.Time
 )
@@ -80,9 +82,11 @@ func RedactEventRecord(ctx context.Context, ev model.RedactEvent) error {
 	if !redactEventReady(conn) {
 		return fmt.Errorf("redact audit: redact_events table is not ready")
 	}
+	redactAuditWriteMu.Lock()
+	defer redactAuditWriteMu.Unlock()
 	row := redactEventPrepare(ev, RedactAuditKeepDays())
-	if err := conn.WithContext(ctx).Create(&row).Error; err != nil {
-		return fmt.Errorf("redact audit: write event: %w", err)
+	if err := conn.Session(&gorm.Session{Context: ctx, Logger: logger.Discard}).Create(&row).Error; err != nil {
+		return fmt.Errorf("redact audit: write event: %T", err)
 	}
 	return nil
 }
@@ -131,13 +135,15 @@ func redactAuditWriteBatch(batch []model.RedactEvent) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), redactAuditWriteTimeout)
 	defer cancel()
+	redactAuditWriteMu.Lock()
+	defer redactAuditWriteMu.Unlock()
 	keepDays := RedactAuditKeepDays()
 	rows := make([]model.RedactEvent, 0, len(batch))
 	for _, ev := range batch {
 		rows = append(rows, redactEventPrepare(ev, keepDays))
 	}
-	if err := conn.WithContext(ctx).CreateInBatches(rows, 100).Error; err != nil {
-		redactAuditWarnf("redact audit: batch write failed, dropped %d event(s): %v", len(rows), err)
+	if err := conn.Session(&gorm.Session{Context: ctx, Logger: logger.Discard}).CreateInBatches(rows, 100).Error; err != nil {
+		redactAuditWarnf("redact audit: batch write failed, dropped %d event(s): %T", len(rows), err)
 	}
 }
 
@@ -308,6 +314,8 @@ func RedactAuditSetKeepDays(ctx context.Context, days int) error {
 	if days < 0 || days > model.RedactAuditKeepDaysMax {
 		return fmt.Errorf("%s must be an integer between 0 and %d", model.SettingKeyRedactAuditKeepDays, model.RedactAuditKeepDaysMax)
 	}
+	redactAuditWriteMu.Lock()
+	defer redactAuditWriteMu.Unlock()
 	if err := SettingSetString(model.SettingKeyRedactAuditKeepDays, strconv.Itoa(days)); err != nil {
 		return err
 	}

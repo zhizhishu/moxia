@@ -4,7 +4,6 @@
  *  脱敏只改应用层 body 文本，TLS/header 指纹、claude/codex CLI shape 与普通渠道 UA 保持原样。 */
 
 import { useMemo, useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
 import { ChevronRight, Eye, EyeOff, FlaskConical, Loader2, SlidersHorizontal } from 'lucide-react';
 import { PageWrapper } from '@/components/common/PageWrapper';
@@ -262,7 +261,6 @@ function RedactTestCard() {
 
 export function Redact() {
     const t = useTranslations('redact');
-    const queryClient = useQueryClient();
     const { data: settings } = useSettingList();
     const setSetting = useSetSetting();
     const { data: channels } = useChannelList();
@@ -309,13 +307,6 @@ export function Redact() {
         });
     };
 
-    const changeRange = (next: RedactRange) => {
-        if (next === range) return;
-        setRange(next);
-        // 时间窗不是事件接口的筛选参数；换窗时把已有分页游标回到第一页。
-        void queryClient.resetQueries({ queryKey: ['redact', 'events'] });
-    };
-
     const loadOlderEvents = () => {
         if (!eventsQuery.hasNextPage || eventsQuery.isFetchingNextPage) return;
         void eventsQuery.fetchNextPage();
@@ -336,7 +327,7 @@ export function Redact() {
                 <PageWrapper className="space-y-6">
                     <TelemetryPanel
                         range={range}
-                        onRange={changeRange}
+                        onRange={setRange}
                         keepDays={keepDays}
                         onKeepDays={changeKeepDays}
                         retentionPending={updateRetention.isPending}

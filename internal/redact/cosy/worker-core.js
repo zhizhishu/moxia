@@ -94,6 +94,13 @@
 //     reasoning is scanned like ordinary content by both the object walk and the lexical
 //     whole-body path, which share this predicate. anthropic_messages assistant
 //     thinking/redacted_thinking and openai_responses reasoning/compaction items are unchanged.
+//   - Moxia transform 16: merge intersecting detector spans, preserving original priority
+//     for attribution. Never join adjacent spans or cross an existing placeholder.
+//   - Moxia transform 17: skip signed/opaque reply blocks by protocol path in JSON and SSE.
+//   - Moxia transform 18: retain detector letters at mint and distinct replacements at
+//     reply delivery (not internal transcript restores); never change placeholder encoding.
+//   - Moxia transform 19: Mailgun signing / Mattermost access assignments in local G only
+//     (Gitleaks 5f6ec56cfa6f); portable rules and entropy tables stay unchanged.
 const ALL_FLAG_LETTERS = "HPSIBEGM";
 const FLAG_NAMES = Object.freeze({
   H: "highEntropy",
@@ -561,6 +568,18 @@ function bizPasswordKeep(secret) {
 }
 
 const MOXIA_BUSINESS_RULES = [
+  glRule(
+    "moxia-mailgun-signing-key",
+    new RegExp(String.raw`(?<![A-Za-z0-9])mailgun[ _.-]?(?:webhook[ _.-]?)?signing[ _.-]?key` + BIZ_KEY_TAIL + BIZ_KEY_SEP + BIZ_VALUE_OPEN +
+      "([a-h0-9]{32}-[a-h0-9]{8}-[a-h0-9]{8})(?![a-z0-9_-])", "gi"),
+    { secretGroup: 1, keywords: ["mailgun"] },
+  ),
+  glRule(
+    "moxia-mattermost-access-token",
+    new RegExp(String.raw`(?<![A-Za-z0-9])mattermost[ _.-]?(?:access[ _.-]?)?token` + BIZ_KEY_TAIL + BIZ_KEY_SEP + BIZ_VALUE_OPEN +
+      "([a-z0-9]{26})(?![a-z0-9_-])", "gi"),
+    { secretGroup: 1, keywords: ["mattermost"] },
+  ),
   // Session cookies. A preceding `.` is allowed so `connect.sid` matches; `sidebar`,
   // `inside` and `x-session-id` never do (identifier boundary).
   glRule(
@@ -710,13 +729,27 @@ function findSensitiveSpans(text, flags, manualWords = [], customRules = []) {
   if (flags.highEntropy) for (const b of tokenizeBlocks(text)) if (isHighEntropyBlock(b.value)) c.push({ start:b.start, end:b.end, type:"entropy", priority:10 });
 
   const candidates = c.filter((x) => !protectedSpans.some((p) => overlaps(x, p)));
-  candidates.sort((a,b) => b.priority-a.priority || (b.end-b.start)-(a.end-a.start) || a.start-b.start);
+  candidates.sort((a,b) => a.start-b.start);
   const selected = [];
-  for (const s of candidates) if (!selected.some((x) => overlaps(s,x))) selected.push(s);
-  return selected.sort((a,b) => a.start-b.start);
+  let winner;
+  for (const s of candidates) {
+    const last = selected[selected.length - 1];
+    if (!last || s.start >= last.end) {
+      winner = s;
+      selected.push(s);
+      continue;
+    }
+    // Rank the original hits, not the expanded union. Start order breaks ties.
+    if (s.priority > winner.priority ||
+        (s.priority === winner.priority && s.end-s.start > winner.end-winner.start)) winner = s;
+    selected[selected.length - 1] = { ...winner, start:last.start, end:Math.max(last.end, s.end) };
+  }
+  return selected;
 }
 
 class RedactionLimitError extends Error {}
+
+const DETECTOR_LETTERS = { entropy:"H", phone:"P", secret:"S", identity:"I", bank:"B", email:"E", gitleaks:"G", manual:"M", custom:"M" };
 
 class RedactionContext {
   constructor({ salt = getRuntimeSalt(), maxRedactions = DEFAULT_MAX_REDACTIONS, parseNestedJson = true, manualWords = [], customRules = [] } = {}) {
@@ -729,8 +762,10 @@ class RedactionContext {
     this.customRules = customRules;
     this.rawToToken = new Map();
     this.tokenToRaw = new Map();
+    this.tokenDetector = new Map();
+    this.restoredTokens = new Set();
   }
-  tokenFor(raw) {
+  tokenFor(raw, type) {
     if (this.rawToToken.has(raw)) return this.rawToToken.get(raw);
     if (this.rawToToken.size >= this.maxRedactions) throw new RedactionLimitError(`Redaction limit exceeded (${this.maxRedactions})`);
     const hex = __moxiaSha256Hex(raw + this.salt);
@@ -738,6 +773,7 @@ class RedactionContext {
     const collision = this.tokenToRaw.get(token);
     if (collision !== undefined && collision !== raw) throw new Error("SHA-256 redaction token collision");
     this.rawToToken.set(raw, token); this.tokenToRaw.set(token, raw);
+    this.tokenDetector.set(token, DETECTOR_LETTERS[type]);
     return token;
   }
   redactText(text, flags) {
@@ -746,13 +782,24 @@ class RedactionContext {
     let out = "", at = 0;
     for (const s of spans) {
       out += text.slice(at, s.start);
-      out += this.tokenFor(text.slice(s.start, s.end));
+      out += this.tokenFor(text.slice(s.start, s.end), s.type);
       at = s.end;
     }
     return out + text.slice(at);
   }
+  // Share the mapping but stage telemetry per client body/event until it is emitted.
+  forReply() {
+    const reply = Object.create(this);
+    reply.replacements = new Set();
+    return reply;
+  }
+  restoreToken(token) {
+    const raw = this.tokenToRaw.get(token);
+    if (raw !== undefined) this.replacements?.add(token);
+    return raw;
+  }
   restoreText(text) {
-    return text.replace(TOKEN_RE, (token) => this.tokenToRaw.get(token) ?? token);
+    return text.replace(TOKEN_RE, (token) => this.restoreToken(token) ?? token);
   }
 }
 
@@ -1062,7 +1109,7 @@ function stringValueEdits(value, ctx, flags, protocol, path, root) {
   }
   const edits = [];
   const spans = findSensitiveSpans(value, flags, ctx.manualWords, ctx.customRules);
-  for (const s of spans) edits.push({ start: s.start, end: s.end, repl: ctx.tokenFor(value.slice(s.start, s.end)) });
+  for (const s of spans) edits.push({ start: s.start, end: s.end, repl: ctx.tokenFor(value.slice(s.start, s.end), s.type) });
   return edits;
 }
 // redactJsonStringValue(value, ...): apply the edits to the ORIGINAL bytes. Zero hit
@@ -1194,7 +1241,7 @@ function restoreValueEdits(value, ctx) {
   TOKEN_RE.lastIndex = 0;
   let m;
   while ((m = TOKEN_RE.exec(value))) {
-    const raw = ctx.tokenToRaw.get(m[0]);
+    const raw = ctx.restoreToken(m[0]);
     if (raw !== undefined) edits.push({ start: m.index, end: m.index + m[0].length, repl: raw });
   }
   return edits;
@@ -1233,17 +1280,37 @@ function restoreJson(value, ctx) {
   if (value && typeof value === "object") { for (const k of Object.keys(value)) value[k] = (typeof value[k] === "string" && isCustomToolInputSlot(value, k)) ? ctx.restoreText(value[k]) : restoreJson(value[k], ctx); }
   return value;
 }
+// Match response envelopes only. A tool's own input.signature or input.content
+// is business data, never an instruction to skip restoration.
+function isReplyModelState(root, path) {
+  const [top, index, slot, key] = path;
+  if (top === "choices" && (slot === "message" || slot === "delta") && key) {
+    return (CHAT_REASONING_KEYS.has(key) || SIGNED_REASONING_KEY_RE.test(key)) &&
+      isSignedReasoningMessage(root.choices[index]?.[slot]);
+  }
+  if (top === "delta") return root.delta?.type === "thinking_delta" || root.delta?.type === "signature_delta";
+  const block = top === "content" ? root.content?.[index] :
+    top === "message" && index === "content" ? root.message?.content?.[slot] :
+    top === "content_block" ? root.content_block : null;
+  if (block?.type === "thinking" || block?.type === "redacted_thinking") return true;
+  const item = top === "output" ? root.output?.[index] :
+    top === "response" && index === "output" ? root.response?.output?.[slot] :
+    top === "item" ? root.item : null;
+  return item?.type === "reasoning" || item?.type === "compaction";
+}
+
 // Whole-body lexical restore: keep the original JSON bytes, replacing only string
 // VALUES whose restored text differs. Custom freeform input stays unescaped (same
 // rule as restoreJson); JSON-container slots use restoreSlotText. A body that
 // cannot be lexed throws (fail-closed) instead of JSON.stringify.
-function restoreJsonText(text, ctx) {
+function restoreJsonText(text, ctx, root) {
   const toks = jsonStringTokens(text, []);
   if (!toks) throw new Error("redact: JSON lexical scan failed");
-  let root;
-  try { root = JSON.parse(text); } catch (e) { throw new Error("redact: JSON parse failed"); }
+  if (root === undefined) root = JSON.parse(text);
+  ctx = ctx.forReply();
   const edits = [];
   for (const tok of toks) {
+    if (isReplyModelState(root, tok.path)) continue;
     const parent = getAt(root, tok.path);
     const key = tok.path[tok.path.length - 1];
     const orig = decodeJsonStringContent(text.slice(tok.start, tok.end)).value;
@@ -1257,6 +1324,7 @@ function restoreJsonText(text, ctx) {
   edits.sort((a, b) => a.start - b.start);
   let out = "", at = 0;
   for (const e of edits) { out += text.slice(at, e.start) + e.repl; at = e.end; }
+  ctx.replacements.forEach(token => ctx.restoredTokens.add(token));
   return out + text.slice(at);
 }
 
@@ -1489,13 +1557,19 @@ function streamFields(data, eventName="") {
   } else if (data?.delta && typeof data.delta === "object") {
     collectStringLeaves(data.delta,["delta"],`delta:${typ}:${data.index ?? ""}`,fields);
   }
-  return fields;
+  return fields.filter(f => !isReplyModelState(data, f.path));
 }
 
-function restoreCompleteStrings(value, ctx, excluded = new Set(), path = []) {
+function restoreCompleteStrings(value, ctx, excluded = new Set(), path = [], root = value) {
+  if (isReplyModelState(root, path)) return value;
   if (typeof value === "string") return excluded.has(path.join(".")) ? value : restoreSlotText(value, ctx);
-  if (Array.isArray(value)) { for (let i=0;i<value.length;i++) value[i]=restoreCompleteStrings(value[i],ctx,excluded,path.concat(String(i))); return value; }
-  if (value && typeof value === "object") { for (const k of Object.keys(value)) value[k]=(typeof value[k]==="string"&&isCustomToolInputSlot(value,k))?ctx.restoreText(value[k]):restoreCompleteStrings(value[k],ctx,excluded,path.concat(k)); }
+  if (value && typeof value === "object") {
+    for (const k of Object.keys(value)) {
+      value[k] = typeof value[k] === "string" && isCustomToolInputSlot(value, k)
+        ? ctx.restoreText(value[k])
+        : restoreCompleteStrings(value[k], ctx, excluded, path.concat(k), root);
+    }
+  }
   return value;
 }
 
@@ -1596,7 +1670,7 @@ function sseRestoreJsonChunk(ch, ctx, chunk) {
       TOKEN_RE.lastIndex = i;
       const m = TOKEN_RE.exec(chunk);
       if (m && m.index === i) {
-        const raw = ctx.tokenToRaw.get(m[0]);
+        const raw = ctx.restoreToken(m[0]);
         if (raw !== undefined) { out += jsonStringEscapeTimes(raw, ch.depth.depth()); i = m.index + m[0].length; continue; }
       }
     }
@@ -1665,12 +1739,20 @@ class SseRestorer {
     const parsed=parseSseEvent(raw);
     const payload=parsed.dataText;
     if (!payload || payload === "[DONE]") { this.enqueue({safe:true, output:raw+"\n\n", bytes:rawBytes}); return this.drain(); }
+    const reply = this.ctx.forReply();
     let data;
-    try { data=JSON.parse(payload); } catch { this.enqueue({safe:true, output:serializeSseEvent(parsed,this.ctx.restoreText(payload)), bytes:rawBytes}); return this.drain(); }
+    try { data=JSON.parse(payload); } catch {
+      this.enqueue({safe:true, output:serializeSseEvent(parsed,reply.restoreText(payload)), bytes:rawBytes, replacements:reply.replacements});
+      return this.drain();
+    }
+    if (data && (isReplyModelState(data, ["delta"]) || isReplyModelState(data, ["content_block"]))) {
+      this.enqueue({safe:true, output:raw+"\n\n", bytes:rawBytes});
+      return this.drain();
+    }
     const fields=streamFields(data, parsed.eventName);
     const excluded=new Set(fields.map((f)=>f.path.join(".")));
-    restoreCompleteStrings(data,this.ctx,excluded);
-    const ev={safe:fields.length===0,pending:fields.length,parsed,data,output:null,bytes:rawBytes};
+    restoreCompleteStrings(data,reply,excluded);
+    const ev={safe:fields.length===0,pending:fields.length,parsed,data,output:null,bytes:rawBytes,replacements:reply.replacements};
     this.enqueue(ev);
     for (const f of fields) {
       const parent=getAt(data,f.path), key=f.path[f.path.length-1], source=parent[key];
@@ -1694,7 +1776,7 @@ class SseRestorer {
       const committed=buf.slice(0,split);
       const newHold=buf.slice(split);
       if (jsonUtf8Len(newHold) > MAX_SSE_HOLD_BYTES) throw new RedactionLimitError(`redact: SSE pending placeholder tail exceeded (${MAX_SSE_HOLD_BYTES})`);
-      const piece = ch.probeState === 1 ? sseRestoreJsonChunk(ch, this.ctx, committed) : this.ctx.restoreText(committed);
+      const piece = ch.probeState === 1 ? sseRestoreJsonChunk(ch, reply, committed) : reply.restoreText(committed);
       this.releaseBytes(jsonUtf8Len(ch.hold));
       this.chargeBytes(jsonUtf8Len(piece));
       this.chargeBytes(jsonUtf8Len(newHold));
@@ -1728,6 +1810,7 @@ class SseRestorer {
         out += serializeSseEvent(ev.parsed, spliced != null ? spliced : JSON.stringify(ev.data));
       }
       else out += ev.parsed?.raw ? ev.parsed.raw+"\n\n" : "";
+      ev.replacements?.forEach(token => this.ctx.restoredTokens.add(token));
     }
     return out;
   }
