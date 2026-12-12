@@ -59,6 +59,11 @@ export interface RoutingPromptPart {
 
 export interface RoutingPrompt {
     window: number;
+    window_model?: string;
+    usage_estimated?: boolean;
+    window_source?: 'channel' | 'models.dev' | 'snapshot' | 'estimate';
+    max_input?: number;
+    max_output?: number;
     tokens: number;
     parts: RoutingPromptPart[];
 }
@@ -102,6 +107,9 @@ export interface RoutingTrace {
     gateway_ms?: number;
     upstream_ms?: number;
     input_tokens?: number;
+    /** Prompt including cache reads and writes exactly once. */
+    prompt_tokens?: number;
+    rerouted?: boolean;
     output_tokens?: number;
     cache_read_tokens?: number;
     cache_write_tokens?: number;

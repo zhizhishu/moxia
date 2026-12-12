@@ -27,6 +27,7 @@ type RoutingCandidate struct {
 	CooldownMs      int64  `json:"cooldown_ms,omitempty"`
 	CooldownUntil   string `json:"cooldown_until,omitempty"`
 	AvailableKeys   int    `json:"available_keys,omitempty"`
+	context1M       bool
 	SkipReason      string `json:"skip_reason,omitempty"`
 }
 
@@ -89,6 +90,8 @@ type RoutingTrace struct {
 	TotalMs         int64              `json:"total_ms,omitempty"`
 	GatewayMs       int64              `json:"gateway_ms,omitempty"`
 	UpstreamMs      int64              `json:"upstream_ms,omitempty"`
+	PromptTokens    int                `json:"prompt_tokens,omitempty"`
+	Rerouted        bool               `json:"rerouted"`
 	InputTokens     int                `json:"input_tokens,omitempty"`
 	OutputTokens    int                `json:"output_tokens,omitempty"`
 	CacheReadTokens int                `json:"cache_read_tokens,omitempty"`
@@ -160,6 +163,7 @@ func formatRoutingTime(t time.Time) string {
 
 func cloneRoutingTrace(t *RoutingTrace) RoutingTrace {
 	cp := *t
+	cp.Rerouted = t.HasReroute()
 	cp.Candidates = append([]RoutingCandidate{}, t.Candidates...)
 	cp.Tries = append([]RoutingTry{}, t.Tries...)
 	return cp
@@ -244,7 +248,7 @@ func GetRoutingSnapshot(userID int, limit int) RoutingSnapshot {
 
 	summary := RoutingSummary{Total: len(routes)}
 	for i := range routes {
-		if routingTraceRerouted(routes[i]) {
+		if routes[i].Rerouted {
 			summary.Rerouted++
 		}
 		if routes[i].Done && routes[i].Status != "success" && routes[i].Status != "canceled" {
@@ -276,19 +280,12 @@ func GetRoutingSnapshot(userID int, limit int) RoutingSnapshot {
 	}
 }
 
-func routingTraceRerouted(trace RoutingTrace) bool {
-	firstChannel := 0
+func (trace *RoutingTrace) HasReroute() bool {
+	first := 0
 	for _, try := range trace.Tries {
-		if try.ChannelID == 0 {
-			continue
-		}
-		if firstChannel == 0 {
-			firstChannel = try.ChannelID
-			continue
-		}
-		if try.ChannelID != firstChannel {
-			return true
-		}
+		if try.ChannelID <= 0 || try.Status == "skipped" { continue }
+		if first != 0 && try.ChannelID != first { return true }
+		first = try.ChannelID
 	}
 	return false
 }
@@ -383,6 +380,7 @@ func routingCandidatesFromItems(items []model.GroupItem, stickyIndex int, resolv
 		if resolve != nil {
 			if channel := resolve(item.ChannelID); channel != nil {
 				candidate.ChannelName = channel.Name
+				candidate.context1M = channel.AnthropicContext1M
 				candidate.ChannelType = int(channel.Type)
 				candidate.AvailableKeys = len(channel.GetAvailableChannelKeys())
 			}

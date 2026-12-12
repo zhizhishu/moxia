@@ -5,7 +5,7 @@ import './context-window.css';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocale } from 'next-intl';
 import {
-    breakdownOf, cacheRate, cellsOf, copyFor, modelWindow, tilesOf,
+    breakdownOf, cacheRate, cellsOf, copyFor, tilesOf,
     type ContextCopy, type ContextSessionPoint, type ContextTile, type RoutingPromptData, type RoutingPromptItem, type RoutingPromptPart,
 } from './context-window-math';
 
@@ -19,6 +19,9 @@ export interface ContextWindowCardProps {
     cacheWriteTokens: number;
     live: boolean;
     sessionSeries?: ContextSessionPoint[];
+    sessionScoped?: boolean;
+    hydrated?: boolean;
+    attempt?: boolean;
     activeTraceId?: number;
     onSelectTrace?: (id: number) => void;
 }
@@ -43,11 +46,11 @@ const itemLabel = (item: RoutingPromptItem, c: ContextCopy): string => {
 const byTokens = (items: RoutingPromptItem[]) => [...items].sort((a, b) => b.tokens - a.tokens);
 
 export function ContextWindowCard(props: ContextWindowCardProps) {
-    const { model, callerLabel, prompt, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, live, sessionSeries, activeTraceId, onSelectTrace } = props;
+    const { model, callerLabel, prompt, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, live, sessionSeries, sessionScoped, hydrated, attempt, activeTraceId, onSelectTrace } = props;
     const locale = useLocale();
     const copy = copyFor(locale);
     const cardRef = useRef<HTMLDivElement>(null);
-    const [shut, setShut] = useState(false);
+    const [shut, setShut] = useState(true);
     const [look, setLook] = useState<Look>('grid');
     const [hover, setHover] = useState<string | null>(null);
     const [picked, setPicked] = useState<string | null>(null);
@@ -90,12 +93,21 @@ export function ContextWindowCard(props: ContextWindowCardProps) {
     const breakdown = useMemo(() => breakdownOf(prompt, { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens }), [prompt, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens]);
     const parts = breakdown.parts;
     const total = breakdown.totalTokens;
-    const contextWindow = prompt?.window && prompt.window > 0 ? prompt.window : modelWindow(model);
+    const contextWindow = prompt?.window ?? 0;
+    const estimatedWindow = hydrated || prompt?.window_source === 'estimate' || !prompt?.window_source;
+    const windowText = contextWindow > 0 ? (estimatedWindow ? '≈' : '') + fmtK(contextWindow) : '—';
+    const runtime = callerLabel && ['Node.js', 'Python', 'Go'].includes(callerLabel) ? copy.runtime + ' ' + callerLabel : callerLabel;
+    const displayModel = attempt && model ? copy.attempt + ' ' + model : model;
     const ratio = contextWindow > 0 ? total / contextWindow : 0;
-    const health = ratio >= 0.9 ? 'bad' : ratio >= 0.75 ? 'warn' : 'ok';
-    const healthLabel = health === 'bad' ? copy.nearFull : health === 'warn' ? copy.filling : copy.healthy;
+    const measured = inputTokens > 0 && !prompt?.usage_estimated;
+    const health = !contextWindow || estimatedWindow || !measured ? '' : ratio >= 0.9 ? 'bad' : ratio >= 0.75 ? 'warn' : 'ok';
+    const healthLabel = !contextWindow ? copy.unknown : hydrated ? copy.history : !health ? copy.estimated : health === 'bad' ? copy.nearFull : health === 'warn' ? copy.filling : copy.healthy;
     const cache = cacheRate({ inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens });
-    const state = breakdown.fallback ? copy.estimated : live ? copy.live : copy.counted;
+    const state = measured ? copy.counted : copy.estimated;
+    const blockLabel = (kind: string) => {
+        const item = parts.find((part) => part.kind === kind)?.items?.[0];
+        return breakdown.fallback && item ? itemLabel(item, copy) : partLabel(kind, copy);
+    };
     const active = hover ?? picked;
     const free = Math.max(0, contextWindow - total);
     const scale = Math.max(contextWindow, total, 1);
@@ -162,34 +174,34 @@ export function ContextWindowCard(props: ContextWindowCardProps) {
                     <button type="button" data-compact="true" className="ctx-fold" aria-expanded={!shut} onClick={() => setShut((value) => !value)}>
                         <span className="ctx-title">{copy.title}</span><span className="ctx-tw" aria-hidden="true">⌄</span>
                     </button>
-                    <span className="ctx-short">{fmtK(total)} / {fmtK(contextWindow)} · {pct(ratio)}</span>
-                    <span className="ctx-stack" role="img" aria-label={`${fmtK(total)} / ${fmtK(contextWindow)} ${copy.tokens}`}>
+                    <span className="ctx-short"><span className="ctx-limit">{fmtK(total)} / {windowText} · </span><b className={health ? 'ctx-health ' + health : undefined}>{contextWindow ? pct(ratio) : '—'}</b></span>
+                    <span className="ctx-stack" role="img" aria-label={`${fmtK(total)} / ${windowText} ${copy.tokens}`}>
                         {parts.map((part) => <i key={part.kind} className={`k-${part.kind}`} style={{ width: `${(Math.max(0, part.tokens) / scale) * 100}%` }} />)}
                     </span>
                     <span className="grow" />
                     <span className="ctx-route">
-                        {callerLabel ? <span className="ctx-who">{callerLabel}</span> : null}
+                        {callerLabel ? <span className="ctx-who">{runtime}</span> : null}
                         {callerLabel && model ? <span className="ctx-sep" aria-hidden="true">›</span> : null}
-                        {model ? <code className="ctx-model" title={model}>{model}</code> : null}
+                        {model ? <code className="ctx-model" title={displayModel}>{displayModel}</code> : null}
                     </span>
-                    <span className={`ctx-state ${live ? 'live' : 'counted'}`}><i aria-hidden="true" /><span>{state}</span></span>
+                    <span className={`ctx-state ${live ? 'live' : measured ? 'counted' : ''}`}><i aria-hidden="true" /><span>{state}</span></span>
                 </div>
                 <div className="ctx-top">
                     <div className="ctx-stat">
                         <div className="ctx-k"><span>{copy.contextUsed}</span><span className={`ctx-health ${health}`}>{healthLabel}</span></div>
-                        <div className="ctx-big"><b>{fmtK(total)}</b><span>/ {fmtK(contextWindow)} {copy.tokens}</span></div>
-                        <div className="ctx-sub">{fill(copy.full, { pct: pct(ratio) })} · {fill(copy.free, { tokens: fmtK(free) })}</div>
+                        <div className="ctx-big"><b>{fmtK(total)}</b><span>/ {windowText} {copy.tokens}</span></div>
+                        <div className="ctx-sub">{contextWindow > 0 ? fill(copy.full, { pct: pct(ratio) }) + ' · ' + fill(copy.free, { tokens: fmtK(free) }) : copy.unknown}</div>
                     </div>
                     <div className={`ctx-stat ctx-cache${cache === null ? ' none' : ''}`}>
                         <div className="ctx-k">{copy.cache}</div>
                         <div className="ctx-big"><b>{cache === null ? '—' : pct(cache)}</b><span>{copy.hit}</span></div>
                         <div className="ctx-bar" aria-hidden="true"><i style={{ width: `${cache === null ? 0 : cache * 100}%` }} /></div>
-                        <div className="ctx-sub">{cache === null ? (live ? copy.cacheLive : copy.cacheUnknown) : `${copy.read} ${fmtK(cacheReadTokens)} · ${copy.write} ${fmtK(cacheWriteTokens)} · ${copy.cached} ${fmtK(cacheReadTokens)}`}</div>
+                        <div className="ctx-sub">{cache === null ? (live ? copy.cacheLive : copy.cacheUnknown) : `${copy.read} ${fmtK(cacheReadTokens)} · ${copy.write} ${fmtK(cacheWriteTokens)}`}</div>
                     </div>
                 </div>
                 <div className="ctx-viz" data-look={look} data-f={itemFocus ? 'item' : active ?? undefined} data-fallback={breakdown.fallback ? 'true' : undefined}>
                     <div
-                        className="ctx-map" role="img" aria-label={`${fmtK(total)} / ${fmtK(contextWindow)} ${copy.tokens}`}
+                        className="ctx-map" role="img" aria-label={`${fmtK(total)} / ${windowText} ${copy.tokens}`}
                         onPointerOver={(event) => {
                             const node = (event.target as HTMLElement).closest<HTMLElement>('[data-tile]');
                             const tile = node ? tiles.find((entry) => entry.key === node.dataset.tile) : undefined;
@@ -205,13 +217,13 @@ export function ContextWindowCard(props: ContextWindowCardProps) {
                         {tiles.map((tile) => (
                             <div key={tile.key} data-tile={tile.key} className={`ctx-tile${tile.free ? ' free' : ` k-${tile.kind}`}${tile.w < 54 || tile.h < 30 ? ' bare' : tile.h < 46 ? ' low' : ''}`}
                                 style={{ left: `calc(${(tile.x / box.w) * 100}% + 1.5px)`, top: `calc(${(tile.y / box.h) * 100}% + 1.5px)`, width: `max(0px, calc(${(tile.w / box.w) * 100}% - 3px))`, height: `max(0px, calc(${(tile.h / box.h) * 100}% - 3px))` }}>
-                                <b className="n">{tile.free ? copy.freeSpace : tile.name ? itemLabel({ name: tile.name, tokens: tile.tokens, tag: tile.tag, n: tile.n }, copy) : tile.more ? fill(copy.more, { n: tile.more }) : partLabel(tile.kind, copy)}</b>
+                                <b className="n">{tile.free ? copy.freeSpace : tile.name ? itemLabel({ name: tile.name, tokens: tile.tokens, tag: tile.tag, n: tile.n }, copy) : tile.more ? fill(copy.more, { n: tile.more }) : blockLabel(tile.kind)}</b>
                                 <span className="v">{fmtK(tile.tokens)}</span>
                             </div>
                         ))}
                     </div>
                     <div
-                        className="ctx-waffle" role="img" aria-label={`${fmtK(total)} / ${fmtK(contextWindow)} ${copy.tokens}`}
+                        className="ctx-waffle" role="img" aria-label={`${fmtK(total)} / ${windowText} ${copy.tokens}`}
                         onPointerOver={(event) => {
                             const node = (event.target as HTMLElement).closest<HTMLElement>('[data-cell]');
                             if (node) { const index = Number(node.dataset.cell); setHover(cells[index]?.kind ?? 'free'); showCell(index, node); }
@@ -227,7 +239,7 @@ export function ContextWindowCard(props: ContextWindowCardProps) {
                     </div>
                     {tip ? (
                         <div className="ctx-tip" role="status" style={{ left: tip.x, top: tip.y }}>
-                            <div className="ctx-tip-head"><i className={`dot ${tip.kind ? `k-${tip.kind}` : 'free'}`} /><b>{tip.kind ? partLabel(tip.kind, copy) : copy.freeSpace}</b><span className="grow" /><span>{fmtK(tip.tokens ?? 0)}</span></div>
+                            <div className="ctx-tip-head"><i className={`dot ${tip.kind ? `k-${tip.kind}` : 'free'}`} /><b>{tip.kind ? blockLabel(tip.kind) : copy.freeSpace}</b><span className="grow" /><span>{fmtK(tip.tokens ?? 0)}</span></div>
                             {tip.name ? <div className="ctx-tip-sub">{itemLabel({ name: tip.name, tokens: tip.tokens ?? 0, n: tip.n }, copy)}</div> : null}
                             {tipPart ? (
                                 <>
@@ -243,7 +255,7 @@ export function ContextWindowCard(props: ContextWindowCardProps) {
                     {parts.map((part) => (
                         <button key={part.kind} type="button" data-compact="true" className={`ctx-leg${active === part.kind ? ' on' : ''}`} aria-pressed={picked === part.kind}
                             onPointerEnter={() => setHover(part.kind)} onPointerLeave={() => setHover(null)} onFocus={() => setHover(part.kind)} onBlur={() => setHover(null)} onClick={() => pick(part.kind)}>
-                            <i className={`dot k-${part.kind}`} /><span className="n">{partLabel(part.kind, copy)}</span><span className="v">{fmtK(part.tokens)}</span>
+                            <i className={`dot k-${part.kind}`} /><span className="n">{blockLabel(part.kind)}</span><span className="v">{fmtK(part.tokens)}</span>
                         </button>
                     ))}
                     {free > 0 ? <button type="button" data-compact="true" className={`ctx-leg${active === 'free' ? ' on' : ''}`} aria-pressed={picked === 'free'} onPointerEnter={() => setHover('free')} onPointerLeave={() => setHover(null)} onClick={() => pick('free')}><i className="dot free" /><span className="n">{copy.freeSpace}</span><span className="v">{fmtK(free)}</span></button> : null}
@@ -256,7 +268,7 @@ export function ContextWindowCard(props: ContextWindowCardProps) {
                     <div className="ctx-contents-head">
                         <span className="ctx-k">{copy.contents}</span><span className="grow" />
                         <span className="ctx-segs" role="group" aria-label={copy.contents}>
-                            {filters.map((kind) => <button key={kind} type="button" data-compact="true" className={filter === kind ? 'on' : ''} aria-pressed={filter === kind} onClick={() => { setFilter(kind); setPinned(false); setItemFocus(null); setExpanded(false); }}>{kind === 'all' ? copy.all : partLabel(kind, copy)}</button>)}
+                            {filters.map((kind) => <button key={kind} type="button" data-compact="true" className={filter === kind ? 'on' : ''} aria-pressed={filter === kind} onClick={() => { setFilter(kind); setPinned(false); setItemFocus(null); setExpanded(false); }}>{kind === 'all' ? copy.all : blockLabel(kind)}</button>)}
                         </span>
                     </div>
                     <div className="ctx-rows">
@@ -273,10 +285,10 @@ export function ContextWindowCard(props: ContextWindowCardProps) {
                         {rows.length > 6 ? <button type="button" data-compact="true" className="ctx-more" onClick={() => setExpanded((value) => !value)}>{expanded ? copy.showFewer : fill(copy.showAll, { n: rows.length })}</button> : null}
                     </div>
                 </div>
-                <div className="ctx-foot"><span className="ctx-note">{breakdown.fallback ? copy.usageNote : breakdown.upstreamTokens > 0 ? copy.partUpstream : copy.cached}</span></div>
+                <div className="ctx-foot"><span className="ctx-note">{breakdown.fallback ? (measured ? copy.usageNote : inputTokens ? copy.estimated : copy.nothing) : copy.partUpstream}{outputTokens > 0 ? ' · ' + copy.usageOutput + ' ' + fmtK(outputTokens) : ''}</span></div>
                 {spark ? (
                     <div className="ctx-session">
-                        <span className="ctx-k">{copy.session}</span>
+                        <span className="ctx-k">{sessionScoped ? copy.session : fill(copy.callerRecent, { n: series.length })}</span>
                         <div className="ctx-spark">
                             <svg viewBox={`0 0 ${spark.width} ${spark.height}`} preserveAspectRatio="none" role="img" aria-label={fill(copy.requests, { n: series.length })}>
                                 {spark.windowY !== null ? <line className="win" x1="0" x2={spark.width} y1={spark.windowY} y2={spark.windowY} /> : null}
@@ -289,7 +301,7 @@ export function ContextWindowCard(props: ContextWindowCardProps) {
                                 ))}
                             </svg>
                         </div>
-                        <span className="ctx-sub">{fill(copy.requests, { n: series.length })}</span>
+                        {sessionScoped ? <span className="ctx-sub">{fill(copy.requests, { n: series.length })}</span> : null}
                     </div>
                 ) : null}
             </div>

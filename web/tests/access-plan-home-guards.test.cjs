@@ -29,6 +29,7 @@ test('model brand: deepseek never falls under OpenAI, and the fixed brand order 
     assert.equal(brand.modelBrandKey('gemini-3-pro'), 'gemini');
     assert.equal(brand.modelBrandKey('qwen3-max'), 'qwen');
     assert.equal(brand.modelBrandKey('glm-4.6'), 'glm');
+    assert.equal(brand.modelBrandKey('meta/muse-ember-1.1'), 'meta');
     assert.equal(brand.modelBrandKey('kimi-k2'), 'other');
     assert.equal(brand.modelBrandKey('grok-4'), 'other');
 });

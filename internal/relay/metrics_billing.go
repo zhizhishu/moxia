@@ -15,6 +15,11 @@ func (m *RelayMetrics) currentBillingSnapshot(actualModel string) model.AccessPl
 	return m.buildBillingSnapshot(actualModel, nil)
 }
 
+// Missing completion usage alone need not invalidate an upstream prompt count.
+func (m *RelayMetrics) promptEstimated() bool {
+	return m.usageEstimated && (m.InternalResponse == nil || m.InternalResponse.Usage == nil || m.InternalResponse.Usage.PromptTokens == 0)
+}
+
 func (m *RelayMetrics) buildBillingSnapshot(actualModel string, usage *transformerModel.Usage) model.AccessPlanBillingSnapshot {
 	upstreamModel := strings.TrimSpace(actualModel)
 	if upstreamModel == "" {
@@ -73,6 +78,11 @@ func (m *RelayMetrics) buildBillingSnapshot(actualModel string, usage *transform
 	modelPrice := price.GetLLMPrice(snapshot.BillingModelName)
 	if modelPrice == nil {
 		return snapshot
+	}
+	if modelPrice.ContextRates != "" && usage != nil && !m.promptEstimated() {
+		_, _, prompt := usageCacheStats(usage)
+		rate := modelPrice.ForPrompt(prompt)
+		modelPrice = &rate
 	}
 	snapshot.BaseInputPrice = modelPrice.Input
 	snapshot.BaseOutputPrice = modelPrice.Output

@@ -366,7 +366,7 @@ func hydrateTraceFromRelayLog(row model.RelayLog) relay.RoutingTrace {
 			Sticky:        row.RouteStickyHit,
 		})
 	}
-	return relay.RoutingTrace{
+	trace := relay.RoutingTrace{
 		ID:               routingHydratedIDBase | (uint64(row.ID) & routingHydratedIDMask),
 		Seq:              1,
 		StartedAt:        started.Format(time.RFC3339Nano),
@@ -383,7 +383,7 @@ func hydrateTraceFromRelayLog(row model.RelayLog) relay.RoutingTrace {
 		ClientLabel:      relay.ParseClientLabel(row.RequestUserAgent),
 		ClientIP:         row.RequestIP,
 		Endpoint:         row.RequestEndpoint,
-		SessionKey:       row.SessionKey,
+		SessionKey:       relay.RoutingSessionKey(row.SessionKey, row.SessionSource),
 		Model:            row.RequestModelName,
 		ReasoningEffort:  row.ReasoningEffort,
 		AccessPlanName:   row.AccessPlanName,
@@ -395,21 +395,28 @@ func hydrateTraceFromRelayLog(row model.RelayLog) relay.RoutingTrace {
 		TotalMs:          int64(row.UseTime),
 		UpstreamMs:       int64(row.UseTime),
 		InputTokens:      row.InputTokens,
+		PromptTokens:     row.CacheInputTokens,
 		OutputTokens:     row.OutputTokens,
 		CacheReadTokens:  row.CacheHitTokens,
 		CacheWriteTokens: row.CacheWriteTokens,
 		Cost:             row.Cost,
 		ServedModel:      row.ActualModelName,
 	}
+	trace.RefreshRoutingWindow()
+	trace.Prompt.UsageEstimated = row.UsageSource == model.RelayLogUsageSourceLocalEstimate
+	trace.Rerouted = trace.HasReroute()
+	return trace
 }
 
 func recomputeRoutingSummary(snap *relay.RoutingSnapshot) {
 	snap.Summary.Total = 0
 	snap.Summary.Rerouted = 0
 	snap.Summary.Errors = 0
-	for _, route := range snap.Routes {
+	for i := range snap.Routes {
+		route := &snap.Routes[i]
+		route.Rerouted = route.HasReroute()
 		snap.Summary.Total++
-		if len(route.Tries) > 1 {
+		if route.Rerouted {
 			snap.Summary.Rerouted++
 		}
 		if route.Status == "failed" || (route.Done && route.Status != "success" && route.Status != "ok" && route.Status != "canceled") {

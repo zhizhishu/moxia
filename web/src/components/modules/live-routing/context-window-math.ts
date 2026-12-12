@@ -4,10 +4,11 @@ tilesOf). Copyright (c) magpie-learning contributors. Permission is hereby grant
 */
 export interface RoutingPromptItem { name: string; tokens: number; tag?: string; n?: number }
 export interface RoutingPromptPart { kind: string; tokens: number; items?: RoutingPromptItem[] }
-export interface RoutingPromptData { window: number; tokens: number; parts: RoutingPromptPart[] }
+export interface RoutingPromptData { window: number; window_model?: string; usage_estimated?: boolean; window_source?: string; max_input?: number; max_output?: number; tokens: number; parts: RoutingPromptPart[] }
 export interface ContextSessionPoint { id: number; tokens: number; window: number; time: string }
+// inputTokens is the normalized prompt total, including cache reads/writes once.
 export interface ContextUsage { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number }
-export interface ContextBreakdown { parts: RoutingPromptPart[]; totalTokens: number; fallback: boolean; upstreamTokens: number }
+export interface ContextBreakdown { parts: RoutingPromptPart[]; totalTokens: number; fallback: boolean }
 export interface ContextCell { kind: string; item: number }
 export interface ContextTile { key: string; kind: string; free?: boolean; name?: string; tag?: string; n?: number; more?: number; tokens: number; x: number; y: number; w: number; h: number }
 export interface SquarifyRect<T> { a: T; x: number; y: number; w: number; h: number }
@@ -150,50 +151,49 @@ export function tilesOf(parts: RoutingPromptPart[], totalTokens: number, window:
   }
   return tiles;
 }
-export function modelWindow(name?: string): number {
-  const m = (name ?? '').toLowerCase().trim().split('/').pop() ?? '';
-  if (m.includes('claude') && m.includes('1m')) return 1_000_000;
-  if (m.includes('gemini') && (m.includes('2.5') || m.includes('gemini-3') || m.includes('gemini3'))) return 1_048_576;
-  if (m.includes('gpt-5')) return 400_000; if (m.includes('gpt-4.1')) return 1_048_576;
-  if (m.includes('claude') || m.startsWith('o1') || m.startsWith('o3') || m.startsWith('o4')) return 200_000;
-  if (m.includes('qwen') || m.includes('qwq')) return 131_072;
-  return 128_000;
-}
 export function cacheRate(usage: ContextUsage): number | null {
+  const total = positive(usage.inputTokens);
   const read = positive(usage.cacheReadTokens), write = positive(usage.cacheWriteTokens);
-  if (read === 0 && write === 0) return null;
-  const denom = positive(usage.inputTokens) + read + write; return denom > 0 ? read / denom : null;
+  return total > 0 && read + write > 0 && read + write <= total ? read / total : null;
 }
 export function usageParts(usage: ContextUsage): RoutingPromptPart[] {
-  return ([['chat', 'usage.input', positive(usage.inputTokens)], ['memory', 'usage.cache-write', positive(usage.cacheWriteTokens)],
-    ['skills', 'usage.cache-read', positive(usage.cacheReadTokens)], ['results', 'usage.output', positive(usage.outputTokens)]] as const)
+  const total = positive(usage.inputTokens);
+  const read = positive(usage.cacheReadTokens), write = positive(usage.cacheWriteTokens);
+  const split = read + write <= total;
+  return ([['chat', 'usage.input', split ? total - read - write : total],
+    ['memory', 'usage.cache-write', split ? write : 0], ['skills', 'usage.cache-read', split ? read : 0]] as const)
     .filter(([, , tokens]) => tokens > 0).map(([kind, name, tokens]) => ({ kind, tokens, items: [{ name, tokens }] }));
 }
-// Positive prompt wins; the vendor's extra prompt tokens become a grey upstream
-// part. Missing/empty prompt falls back to real usage only, with usage.* item
-// names so the card labels it as usage, never as inferred skills or memory.
+// Scale a detached copy in either direction; give rounding residue to the largest block.
+function calibrate<T extends { tokens: number }>(rows: T[], total: number): T[] {
+  const sum = rows.reduce((s, row) => s + positive(row.tokens), 0);
+  if (!sum || !total) return [];
+  const largest = rows.reduce((best, row, i) => row.tokens > rows[best].tokens ? i : best, 0);
+  const scaled = rows.map((row) => ({ ...row, tokens: Math.floor(positive(row.tokens) * total / sum) }));
+  scaled[largest].tokens += total - scaled.reduce((s, row) => s + row.tokens, 0);
+  return scaled.filter((row) => row.tokens > 0);
+}
 export function breakdownOf(prompt: RoutingPromptData | undefined, usage: ContextUsage): ContextBreakdown {
   const base = ordered(prompt?.parts ?? []);
-  const promptTokens = positive(prompt?.tokens) || base.reduce((s, part) => s + positive(part.tokens), 0);
-  if (base.length && promptTokens > 0) {
-    const upstream = Math.max(0, positive(usage.inputTokens) + positive(usage.cacheReadTokens) - promptTokens);
-    const parts = upstream > 0 ? [...base, { kind: 'upstream', tokens: upstream, items: [{ name: 'upstream', tokens: upstream }] }] : base;
-    return { parts, totalTokens: parts.reduce((s, part) => s + positive(part.tokens), 0), fallback: false, upstreamTokens: upstream };
-  }
-  const parts = usageParts(usage);
-  return { parts, totalTokens: parts.reduce((s, part) => s + positive(part.tokens), 0), fallback: true, upstreamTokens: 0 };
+  const measured = positive(usage.inputTokens);
+  if (!base.length) return { parts: usageParts(usage), totalTokens: measured, fallback: true };
+  const totalTokens = measured || positive(prompt?.tokens) || base.reduce((s, part) => s + part.tokens, 0);
+  const parts = calibrate(base, totalTokens).map((part) => ({
+    ...part, items: calibrate(part.items ?? [], part.tokens),
+  }));
+  return { parts, totalTokens, fallback: false };
 }
 export function normalizeLocale(locale: string): 'zh_hans' | 'zh_hant' | 'en' {
   const tag = (locale || '').toLowerCase().replace(/_/g, '-');
   if (tag.startsWith('zh-hant') || tag === 'zh-tw' || tag === 'zh-hk') return 'zh_hant';
   if (tag.startsWith('zh')) return 'zh_hans'; return 'en';
 }
-const COPY_KEYS = ['title', 'live', 'counted', 'estimated', 'contextUsed', 'tokens', 'full', 'free', 'remaining', 'cache', 'hit', 'cached', 'fresh', 'read', 'write', 'cacheUnknown', 'cacheLive', 'cacheNone', 'contents', 'all', 'showAll', 'showFewer', 'nothing', 'freeSpace', 'map', 'grid', 'view', 'healthy', 'filling', 'nearFull', 'partSystem', 'partTools', 'partSkills', 'partMemory', 'partFiles', 'partResults', 'partChat', 'partUpstream', 'usageInput', 'usageCacheWrite', 'usageCacheRead', 'usageOutput', 'usageNote', 'image', 'document', 'audio', 'file', 'system', 'instructions', 'memory', 'reminders', 'skills', 'available_skills', 'toolResult', 'turn', 'earlier', 'more', 'upstream', 'session', 'requests'] as const;
+const COPY_KEYS = ['title', 'live', 'counted', 'estimated', 'contextUsed', 'tokens', 'full', 'free', 'remaining', 'cache', 'hit', 'cached', 'fresh', 'read', 'write', 'cacheUnknown', 'cacheLive', 'cacheNone', 'contents', 'all', 'showAll', 'showFewer', 'nothing', 'freeSpace', 'map', 'grid', 'view', 'healthy', 'filling', 'nearFull', 'partSystem', 'partTools', 'partSkills', 'partMemory', 'partFiles', 'partResults', 'partChat', 'partUpstream', 'usageInput', 'usageCacheWrite', 'usageCacheRead', 'usageOutput', 'usageNote', 'image', 'document', 'audio', 'file', 'system', 'instructions', 'memory', 'reminders', 'skills', 'available_skills', 'toolResult', 'turn', 'earlier', 'more', 'upstream', 'session', 'requests', 'callerRecent', 'runtime', 'history', 'attempt', 'unknown'] as const;
 export type ContextCopy = Record<(typeof COPY_KEYS)[number], string>;
 const copy = (values: readonly string[]): ContextCopy => Object.fromEntries(COPY_KEYS.map((key, i) => [key, values[i]])) as ContextCopy;
 export const COPY: Record<'zh_hans' | 'zh_hant' | 'en', ContextCopy> = {
-  zh_hans: copy(['上下文窗口', '实时', '已计量', '估算', '上下文占用', 'tokens', '{pct} 已满', '{tokens} 空闲', '剩余', '提示缓存', '命中', '已缓存', '新增', '读取', '写入', '供应商未提供', '等待供应商答复后读取', '没有缓存数据', '内容', '全部', '展开全部 {n}', '收起', '没有可显示的内容', '空闲空间', '上下文地图', '块状网格', '视图', '健康', '接近满', '即将满', '系统提示', '工具', '技能', '记忆', '文件', '工具结果', '对话', '上游追加', '输入（用量）', '缓存写入（用量）', '缓存读取（用量）', '输出（用量）', '仅显示真实用量：请求内容明细不可用', '图片', '文档', '音频', '文件', '系统', '指令', '记忆', '提醒', '技能', '技能列表', '工具结果', '第 {n} 轮', '{n} 个较早轮次', '另外 {n} 项', '上游追加', '本会话', '{n} 个请求']),
-  zh_hant: copy(['上下文視窗', '即時', '已計量', '估算', '上下文佔用', 'tokens', '{pct} 已滿', '{tokens} 空閒', '剩餘', '提示快取', '命中', '已快取', '新增', '讀取', '寫入', '供應商未提供', '等待供應商答覆後讀取', '沒有快取資料', '內容', '全部', '展開全部 {n}', '收合', '沒有可顯示的內容', '空閒空間', '上下文地圖', '區塊網格', '檢視', '健康', '接近滿', '即將滿', '系統提示', '工具', '技能', '記憶', '檔案', '工具結果', '對話', '上游追加', '輸入（用量）', '快取寫入（用量）', '快取讀取（用量）', '輸出（用量）', '僅顯示真實用量：請求內容明細不可用', '圖片', '文件', '音訊', '檔案', '系統', '指令', '記憶', '提醒', '技能', '技能清單', '工具結果', '第 {n} 輪', '{n} 個較早輪次', '另外 {n} 項', '上游追加', '本工作階段', '{n} 個請求']),
-  en: copy(['Context window', 'Live', 'Counted', 'Estimated', 'Context used', 'tokens', '{pct} full', '{tokens} free', 'remaining', 'Prompt cache', 'hit', 'cached', 'new', 'read', 'write', 'The vendor did not say', 'Read once the vendor answers', 'No cache data', 'Contents', 'All', 'Show all {n}', 'Show fewer', 'Nothing to show', 'Free space', 'Context map', 'Block grid', 'View', 'Healthy', 'Filling up', 'Near full', 'System prompt', 'Tools', 'Skills', 'Memory', 'Files', 'Tool results', 'Conversation', 'Added upstream', 'Input (usage)', 'Cache write (usage)', 'Cache read (usage)', 'Output (usage)', 'Real usage only: the request contents are unavailable', 'Image', 'Document', 'Audio', 'File', 'System', 'Instructions', 'Memory', 'Reminders', 'Skills', 'Available skills', 'Tool result', 'Turn {n}', '{n} earlier turns', '{n} more', 'Added upstream', 'This session', '{n} requests']),
+  zh_hans: copy(['上下文窗口', '实时', '已计量', '估算', '上下文占用', 'tokens', '{pct} 已满', '{tokens} 空闲', '剩余', '提示缓存', '命中', '已缓存', '新增', '读取', '写入', '供应商未提供', '等待供应商答复后读取', '没有缓存数据', '内容', '全部', '展开全部 {n}', '收起', '没有可显示的内容', '空闲空间', '上下文地图', '块状网格', '视图', '健康', '接近满', '即将满', '系统提示', '工具', '技能', '记忆', '文件', '工具结果', '对话', '分块为估算', '输入（用量）', '缓存写入（用量）', '缓存读取（用量）', '输出（用量）', '仅显示真实用量：请求内容明细不可用', '图片', '文档', '音频', '文件', '系统', '指令', '记忆', '提醒', '技能', '技能列表', '工具结果', '第 {n} 轮', '{n} 个较早轮次', '另外 {n} 项', '分块为估算', '本会话', '{n} 个请求', '该调用方近 {n} 次', '运行库', '按当前目录估算', '尝试', '未知']),
+  zh_hant: copy(['上下文視窗', '即時', '已計量', '估算', '上下文佔用', 'tokens', '{pct} 已滿', '{tokens} 空閒', '剩餘', '提示快取', '命中', '已快取', '新增', '讀取', '寫入', '供應商未提供', '等待供應商答覆後讀取', '沒有快取資料', '內容', '全部', '展開全部 {n}', '收合', '沒有可顯示的內容', '空閒空間', '上下文地圖', '區塊網格', '檢視', '健康', '接近滿', '即將滿', '系統提示', '工具', '技能', '記憶', '檔案', '工具結果', '對話', '分塊為估算', '輸入（用量）', '快取寫入（用量）', '快取讀取（用量）', '輸出（用量）', '僅顯示真實用量：請求內容明細不可用', '圖片', '文件', '音訊', '檔案', '系統', '指令', '記憶', '提醒', '技能', '技能清單', '工具結果', '第 {n} 輪', '{n} 個較早輪次', '另外 {n} 項', '分塊為估算', '本工作階段', '{n} 個請求', '該呼叫方近 {n} 次', '執行階段', '按目前目錄估算', '嘗試', '未知']),
+  en: copy(['Context window', 'Live', 'Counted', 'Estimated', 'Context used', 'tokens', '{pct} full', '{tokens} free', 'remaining', 'Prompt cache', 'hit', 'cached', 'new', 'read', 'write', 'The vendor did not say', 'Read once the vendor answers', 'No cache data', 'Contents', 'All', 'Show all {n}', 'Show fewer', 'Nothing to show', 'Free space', 'Context map', 'Block grid', 'View', 'Healthy', 'Filling up', 'Near full', 'System prompt', 'Tools', 'Skills', 'Memory', 'Files', 'Tool results', 'Conversation', 'Estimated breakdown', 'Input (usage)', 'Cache write (usage)', 'Cache read (usage)', 'Output (usage)', 'Real usage only: the request contents are unavailable', 'Image', 'Document', 'Audio', 'File', 'System', 'Instructions', 'Memory', 'Reminders', 'Skills', 'Available skills', 'Tool result', 'Turn {n}', '{n} earlier turns', '{n} more', 'Estimated breakdown', 'This session', '{n} requests', 'Last {n} for this caller', 'Runtime', 'Current estimate', 'Attempt', 'Unknown']),
 };
 export function copyFor(locale: string): ContextCopy { return COPY[normalizeLocale(locale)]; }

@@ -1,6 +1,10 @@
 package model
 
-import "github.com/zhizhishu/moxia/internal/snapshot/channeltype"
+import (
+	"encoding/json"
+
+	"github.com/zhizhishu/moxia/internal/snapshot/channeltype"
+)
 
 // ChannelType is the persisted protocol identifier shared with outbound adapters.
 type ChannelType = channeltype.ChannelType
@@ -23,6 +27,8 @@ type LLMPrice struct {
 	Output     float64 `json:"output"`
 	CacheRead  float64 `json:"cache_read"`
 	CacheWrite float64 `json:"cache_write"`
+	// Canonical JSON, only written via the library sync, never a manual price form.
+	ContextRates string `json:"-" gorm:"type:text"`
 
 	// PerCall 是**每次调用**的单价（按次计费，不按 token）。
 	//
@@ -49,12 +55,48 @@ func (p LLMPrice) IsZero() bool {
 	return p.Input == 0 && p.Output == 0 && p.CacheRead == 0 && p.CacheWrite == 0 && p.PerCall == 0
 }
 
-// SameTokenPrice reports whether two prices carry the same four token rates. PerCall is
+// SameTokenPrice compares the base rates and the context schedule. PerCall is
 // left out on purpose: the price library (models.dev) never has a per-call price, so the
 // library sync compares and writes token rates only and never touches PerCall.
 func (p LLMPrice) SameTokenPrice(o LLMPrice) bool {
 	return priceNearlyEqual(p.Input, o.Input) && priceNearlyEqual(p.Output, o.Output) &&
-		priceNearlyEqual(p.CacheRead, o.CacheRead) && priceNearlyEqual(p.CacheWrite, o.CacheWrite)
+		priceNearlyEqual(p.CacheRead, o.CacheRead) && priceNearlyEqual(p.CacheWrite, o.CacheWrite) && p.ContextRates == o.ContextRates
+}
+
+// ContextRate is one whole-request price above a strict prompt threshold.
+// Unverified schedules remain visible to admins but cannot affect billing.
+type ContextRate struct {
+	Over        int64 `json:"over"`
+	FullRequest bool  `json:"full_request"`
+	LLMPrice
+}
+
+func EncodeContextRates(rates []ContextRate) string {
+	if len(rates) == 0 {
+		return ""
+	}
+	raw, _ := json.Marshal(rates)
+	return string(raw)
+}
+
+func (p LLMPrice) Rates() []ContextRate {
+	var rates []ContextRate
+	if p.ContextRates != "" && json.Unmarshal([]byte(p.ContextRates), &rates) != nil {
+		return nil
+	}
+	return rates
+}
+
+func (p LLMPrice) ForPrompt(tokens int64) LLMPrice {
+	if p.PerCall != 0 || tokens <= 0 {
+		return p
+	}
+	for _, rate := range p.Rates() {
+		if rate.FullRequest && tokens > rate.Over {
+			p = rate.LLMPrice
+		}
+	}
+	return p
 }
 
 // TokenPriceIsZero reports whether none of the four token rates is set.

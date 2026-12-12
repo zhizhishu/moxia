@@ -67,7 +67,15 @@ html.dark .moxia-rt,
 .moxia-rt .ctx-card.shut { padding-bottom: 14px; }
 .moxia-rt .ctx-card.shut > :not(.ctx-head) { display: none; }
 .moxia-rt .ctx-card.shut .ctx-head { height: 20px; flex-wrap: nowrap; white-space: nowrap; }
-.moxia-rt .ctx-card.shut .ctx-route { flex: 1 1 auto; }
+.moxia-rt .ctx-card.shut .ctx-route { flex: 1 1 auto; overflow: hidden; }
+.moxia-rt .ctx-card.shut.max520 .ctx-head { height: auto; flex-wrap: wrap; column-gap: 4px; }
+.moxia-rt .ctx-card.shut.max520 .ctx-route, .moxia-rt .ctx-card.shut.max520 .grow { display: none; }
+.moxia-rt .ctx-card.shut.max520 .ctx-stack { order: 1; flex: 0 0 100%; max-width: none; }
+.moxia-rt .ctx-card.shut.max520 .ctx-state { margin-left: auto; padding-inline: 5px; }
+.moxia-rt .ctx-card.shut.max420 .ctx-short { display: flex; min-width: 0; flex: 1; align-items: center; gap: 3px; font-size: 11px; }
+.moxia-rt .ctx-card.shut.max420 .ctx-limit { overflow: hidden; text-overflow: ellipsis; }
+.moxia-rt .ctx-card.shut.max420 .ctx-short b { flex: none; }
+.moxia-rt .ctx-card.shut.max420 .ctx-fold { padding-right: 0; gap: 2px; }
 .moxia-rt .ctx-route, .moxia-rt .ctx-who { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
 .moxia-rt .ctx-who { flex: none; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--rt-fg-2); font-size: 12px; }
 .moxia-rt .ctx-sep { flex: none; color: var(--rt-faint); }
@@ -135,6 +143,7 @@ html.dark .moxia-rt,
 .moxia-rt .ctx-leg .v { color: var(--rt-muted); font-size: 10.5px; }
 .moxia-rt .ctx-look { display: inline-flex; gap: 2px; margin-left: auto; padding: 2px; border-radius: 7px; background: var(--rt-card-2); }
 .moxia-rt .ctx-look button { display: inline-grid; place-items: center; width: 24px; height: 20px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--rt-faint); font-size: 12px; cursor: pointer; }
+.moxia-rt .ctx-card.max520 .ctx-look button { width: 44px; height: 44px; }
 .moxia-rt .ctx-look button.on { background: var(--rt-card); color: var(--rt-fg); box-shadow: var(--elevation-xs); }
 
 .moxia-rt .ctx-contents { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding-top: 12px; }

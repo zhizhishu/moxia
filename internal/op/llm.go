@@ -266,6 +266,7 @@ func LLMApplyLibraryPrices(ctx context.Context, changes []LLMLibraryChange) erro
 			row.Output = change.Next.Output
 			row.CacheRead = change.Next.CacheRead
 			row.CacheWrite = change.Next.CacheWrite
+			row.ContextRates = change.Next.ContextRates
 			row.Source = model.LLMSourceLibrary
 			var err error
 			if exists {

@@ -46,20 +46,21 @@ var (
 	lastAutoRunM sync.RWMutex
 )
 
-// SyncPrice is the four token rates shown in the preview.
+// SyncPrice is the base price and its ordered schedule shown in the preview.
 type SyncPrice struct {
-	Input      float64 `json:"input"`
-	Output     float64 `json:"output"`
-	CacheRead  float64 `json:"cache_read"`
-	CacheWrite float64 `json:"cache_write"`
+	Input        float64             `json:"input"`
+	Output       float64             `json:"output"`
+	CacheRead    float64             `json:"cache_read"`
+	CacheWrite   float64             `json:"cache_write"`
+	ContextRates []model.ContextRate `json:"context_rates,omitempty"`
 }
 
 func toSyncPrice(p model.LLMPrice) SyncPrice {
-	return SyncPrice{Input: p.Input, Output: p.Output, CacheRead: p.CacheRead, CacheWrite: p.CacheWrite}
+	return SyncPrice{Input: p.Input, Output: p.Output, CacheRead: p.CacheRead, CacheWrite: p.CacheWrite, ContextRates: p.Rates()}
 }
 
 func (p SyncPrice) llm() model.LLMPrice {
-	return model.LLMPrice{Input: p.Input, Output: p.Output, CacheRead: p.CacheRead, CacheWrite: p.CacheWrite}
+	return model.LLMPrice{Input: p.Input, Output: p.Output, CacheRead: p.CacheRead, CacheWrite: p.CacheWrite, ContextRates: model.EncodeContextRates(p.ContextRates)}
 }
 
 // SyncItem is one model in the preview.
@@ -69,9 +70,10 @@ type SyncItem struct {
 	Source string `json:"source"` // stored source; "" when the row does not exist yet
 	Exists bool   `json:"exists"`
 	// Current is the stored token price (what apply expects to find), Next the library price.
-	Current SyncPrice `json:"current"`
-	Next    SyncPrice `json:"next"`
-	Big     bool      `json:"big"`
+	Current    SyncPrice `json:"current"`
+	Next       SyncPrice `json:"next"`
+	TierChange bool      `json:"tier_change,omitempty"`
+	Big        bool      `json:"big"`
 	// HasPerCall tells the page this model also has a per-call price that sync keeps.
 	HasPerCall bool `json:"has_per_call"`
 }
@@ -132,8 +134,11 @@ func ClassifyLegacySources(ctx context.Context, lib map[string]model.LLMPrice) (
 		if info.LLMPrice.TokenPriceIsZero() {
 			return model.LLMSourceLibrary
 		}
-		if p, ok := lookupLibrary(lib, info.Name); ok && p.SameTokenPrice(info.LLMPrice) {
-			return model.LLMSourceLibrary
+		if p, ok := lookupLibrary(lib, info.Name); ok {
+			p.ContextRates = "" // Legacy rows predate tier quotes.
+			if p.SameTokenPrice(info.LLMPrice) {
+				return model.LLMSourceLibrary
+			}
 		}
 		if p, ok := lookupLibrary(builtinPrice, info.Name); ok && p.SameTokenPrice(info.LLMPrice) {
 			return model.LLMSourceLibrary
@@ -186,6 +191,7 @@ func buildPreview(ctx context.Context, library func(string) (model.LLMPrice, boo
 			Current:    toSyncPrice(info.LLMPrice),
 			Next:       toSyncPrice(next),
 			HasPerCall: info.PerCall > 0,
+			TierChange: info.ContextRates != next.ContextRates,
 		}
 		same := info.LLMPrice.SameTokenPrice(next)
 		switch {
@@ -282,6 +288,10 @@ func RestoreLibraryPrice(ctx context.Context, name string) (model.LLMInfo, error
 	}
 	return op.LLMUpdateWith(name, ctx, func(stored model.LLMInfo) (model.LLMInfo, error) {
 		stored.Input, stored.Output, stored.CacheRead, stored.CacheWrite = lib.Input, lib.Output, lib.CacheRead, lib.CacheWrite
+		// Only approving a sync preview can opt a row into a new tier.
+		if stored.ContextRates != lib.ContextRates {
+			stored.ContextRates = ""
+		}
 		stored.Source = model.LLMSourceLibrary
 		return stored, nil
 	})
@@ -309,7 +319,8 @@ func recordRun(ctx context.Context, run model.PriceSyncRun) {
 
 // AutoSync is the periodic task (every model_info_update_interval hours). It always
 // refreshes the catalog. When price_auto_sync_enabled is on it then writes only
-// library rows that are new or changed; manual rows are never touched; with
+// library rows that are new or changed; tier changes require explicit approval.
+// Manual rows are never touched; with
 // price_sync_hold_big_change on, changes over ±50% are held back for the admin. A
 // failed or abnormally small fetch changes nothing.
 func AutoSync(ctx context.Context) model.PriceSyncRun {
@@ -363,7 +374,7 @@ func AutoSync(ctx context.Context) model.PriceSyncRun {
 		if it.Exists && it.Source == model.LLMSourceManual {
 			continue // never: buildPreview already files these as manual
 		}
-		if hold && it.Big {
+		if it.TierChange || (hold && it.Big) {
 			held = append(held, it.Name)
 			continue
 		}
@@ -434,7 +445,7 @@ func Status(ctx context.Context) (SyncStatus, error) {
 			if !ok || !okLib || info.Source == model.LLMSourceManual {
 				continue
 			}
-			if !info.LLMPrice.SameTokenPrice(lib) && IsBigChange(info.LLMPrice, lib) {
+			if info.ContextRates != lib.ContextRates || IsBigChange(info.LLMPrice, lib) {
 				st.HeldPending = append(st.HeldPending, name)
 			}
 		}

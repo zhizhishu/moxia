@@ -41,18 +41,19 @@ function byNewest(a: RoutingTrace, b: RoutingTrace): number {
 }
 
 function isTraceRerouted(trace: RoutingTrace): boolean {
+    if (trace.rerouted !== undefined) return trace.rerouted;
     const tries = trace.tries ?? [];
     if (tries.length <= 1) return false;
     let firstChannel = 0;
     for (const attempt of tries) {
-        if (!attempt.channel_id) continue;
+        if (!attempt.channel_id || attempt.status === 'skipped') continue;
         if (!firstChannel) {
             firstChannel = attempt.channel_id;
             continue;
         }
         if (attempt.channel_id !== firstChannel) return true;
     }
-    return tries.length > 1;
+    return false;
 }
 
 function isTraceError(trace: RoutingTrace): boolean {
@@ -152,7 +153,7 @@ export function useRoutingStream(options?: UseRoutingStreamOptions): UseRoutingS
                     merged.set(trace.id, trace);
                 }
                 const next = [...merged.values()].sort(byNewest).slice(0, MAX_ROUTES);
-                setSummary(next.length === incoming.length && snapshot.summary ? snapshot.summary : computeSummary(next));
+                setSummary(computeSummary(next));
                 return next;
             });
             if (startedSeq >= metaSeq) {
