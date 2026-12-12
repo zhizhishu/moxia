@@ -74,8 +74,8 @@ Endpoint names below are relative to `web/src/api/endpoints/` (extension omitted
 - [prompt](web/src/components/modules/prompt/index.tsx) (19 files): `access-plan`, `channel`, `prompt-rule`, `redteam-lab`,
   `redteam-lab-v2`, `user`
 - [redact](web/src/components/modules/redact/index.tsx) (10 files): `access-plan`, `channel`, `redact`, `setting`
-- [risk-audit](web/src/components/modules/risk-audit/index.tsx) (26 files): `access-plan`, `apikey`, `channel`, `model`, `request-audit`,
-  `setting`
+- [risk-audit](web/src/components/modules/risk-audit/index.tsx) (28 files): `access-plan`, `apikey`, `channel`, `model`, `request-audit`,
+  `request-audit-reply-guard`, `setting`
 - [setting](web/src/components/modules/setting/index.tsx) (36 files): `channel`, `fingerprint-profile`, `log`, `request-audit`, `setting`,
   `update`, `user`
 - [toolbar](web/src/components/modules/toolbar/index.tsx) (4 files): no direct endpoint imports
@@ -135,6 +135,7 @@ Dynamic expressions, composed base URLs, and permission checks require source in
 - [request-audit](web/src/api/endpoints/request-audit.ts): 1 files, 3 URL patterns; `/api/v1/request-audit/cost`,
   `/api/v1/request-audit/policy-blocks/{expr}`
   Static path matches: request_audit
+- [request-audit-reply-guard](web/src/api/endpoints/request-audit-reply-guard.ts): 1 files, 0 URL patterns; no URL literals found
 - [routing](web/src/api/endpoints/routing/hooks.ts): 3 files, 2 URL patterns; `/api/v1/log/stream-token`, `/api/v1/routing/snapshot{expr}`
   Static path matches: log
 - [setting](web/src/api/endpoints/setting.ts): 1 files, 5 URL patterns; `/api/v1/setting/database`, `/api/v1/setting/database/compact`
@@ -352,7 +353,7 @@ Imports below are direct handler → admin package edges, not exclusive ownershi
 - [internal/op](internal/op) (275 Go files, including tests): authoritative persistence/cache operations; shared by slices and data plane.
 - [internal/prompt](internal/prompt) (3 Go files, including tests): shared prompt resolution.
 - [internal/redact](internal/redact) (10 Go files, including tests): shared redaction policy/engine.
-- [internal/relay](internal/relay) (458 Go files, including tests): protected forwarding orchestration, balancing, retries and streaming.
+- [internal/relay](internal/relay) (464 Go files, including tests): protected forwarding orchestration, balancing, retries and streaming.
   Subtrees: `balancer/`, `bodycache/`, `errorjudge/`, `intervention/`, `requestaudit/`, `retryafter/`
 - [internal/requestctx](internal/requestctx) (4 Go files, including tests): shared authorization/routing access-plan resolution.
 - [internal/snapshot](internal/snapshot) (7 Go files, including tests): shared cache snapshots and narrow runtime ports.

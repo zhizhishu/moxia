@@ -136,6 +136,8 @@ type Config struct {
 	// OpenAI OpenAI 审查方法块（可缺省）：渠道+模型必选，顺序在本地规则之后、
 	// 决策模型之前（本地规则 → OpenAI → 决策模型）。
 	OpenAI *OpenAIConfig `json:"openai,omitempty"`
+	// ReplyGuard 生成中途实时刹停（方案 B1，见 reply_guard.go）：nil / enabled=false 即关闭。
+	ReplyGuard *ReplyGuardConfig `json:"reply_guard,omitempty"`
 }
 
 // SampleTextRetentionDays 生效的原文保留天数：0/缺省/负值都用默认 30 天；
@@ -264,6 +266,9 @@ func ParseConfig(raw string) (*Config, error) {
 		if r.Threshold <= 0 || r.Threshold > 1 {
 			return nil, fmt.Errorf("%w: rule %q threshold must be in (0,1]", ErrInvalidConfig, r.ID)
 		}
+	}
+	if err := validateReplyGuard(cfg.ReplyGuard); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalidConfig, err)
 	}
 	return cfg, nil
 }

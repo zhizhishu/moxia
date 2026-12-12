@@ -16,12 +16,16 @@ import (
 )
 
 // forward 转发请求到上游服务
-func (ra *relayAttempt) forward(span *balancer.AttemptSpan) (int, error) {
+func (ra *relayAttempt) forward(span *balancer.AttemptSpan) (status int, err error) {
 	ctx := ra.c.Request.Context()
 	// 第三道钟的统一兜底(见 request_total_timeout.go): 把这次尝试的上游工作绑在整次请求的绝对
 	// 死线上。流式路径有自己的计时器(好在到点时分辨"已交付/未交付"), 这里保证没有计时器的路径
 	// (例如纯粹的流式响应体读取) 同样不会被拖到客户端自己放弃。
 	ctx = ra.boundUpstreamLifetime(ctx)
+	// 生成中途实时刹停（reply_guard_hook.go）：未启用/范围外原样返回 ctx 与 nil，零包裹零分配；
+	// 命中即 cancel 掐断上游，已体面收尾的这一笔按成功终态返回，绝不换渠重发、不记熔断。
+	ctx, replyGuard := ra.attachReplyGuard(ctx)
+	defer func() { status, err = replyGuard.finish(status, err) }()
 	ra.responsesDowngradedToChat = false
 	originalInternalRequest := cloneInternalRequestForRetry(ra.internalRequest)
 	// A responses request bound for a chat channel that carries an unresolvable
