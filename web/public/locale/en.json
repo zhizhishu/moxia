@@ -1570,6 +1570,7 @@
       "passiveSourceSignals": "Matching features",
       "passiveSourceCounter": "counter-evidence",
       "passiveVerdictClean": "passive · no issues found",
+      "passiveBodyNotEvaluated": "Response body not evaluated",
       "passiveVerdictSuspicious": "suspicious · {reason}",
       "passiveVerdictCaveat": "A response alone cannot verify a model’s identity.",
       "passiveHeaderFamilies": "Response header families",

@@ -44,8 +44,8 @@ const PRESETS: { kind: CreativeKind; label: string; prompt: string }[] = [
 const SEP = '::';
 
 function isChatChannel(channel: Channel): boolean {
-    // 4 = 退役位，5 = 嵌入，7 = 决策模型：这几类回不了一段文字。
-    return ![4, 5, 7].includes(channel.type);
+    // 与 outbound.IsChatChannelType 一致：只收聊天协议，新专用渠道不会混入。
+    return [0, 1, 2, 3, 6].includes(channel.type);
 }
 
 function roundLabel(createdAt: string, total: number): string {
@@ -206,9 +206,14 @@ export function PelicanTest({ channels }: { channels: Channel[] }) {
         );
     const deleteItem = (item: CreativeItem) =>
         remove.mutate(item.id, {
-            onSuccess: () => toast.success('已删除'),
+            onSuccess: () => {
+                if (items?.length === 1) {
+                    setRoundId((current) => current === item.round_id ? '' : current);
+                }
+                toast.success('已删除');
+            },
             onError: (error) => toast.error('删除失败', { description: error instanceof Error ? error.message : String(error) }),
-            });
+        });
     const runClear = () => {
         setConfirmClear(false);
         clearUnpinned.mutate(undefined, {

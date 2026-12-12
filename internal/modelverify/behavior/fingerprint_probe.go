@@ -240,11 +240,21 @@ func runFingerprint(ctx context.Context, s modelverify.Sender, targetModel strin
 			res.Data["fingerprint_neighbors"] = names
 		}
 	}
-	if rank, c := declaredCandidate(analysis.Results, targetModel); c != nil {
+	declared := claimedModel(ctx)
+	if declared == "" {
+		declared = targetModel
+	}
+	if rank, c := declaredCandidate(analysis.Results, declared); c != nil {
 		res.Data["fingerprint_declared_model"] = c.Model
 		res.Data["fingerprint_declared_rank"] = rank
 		if c.Probability != nil {
 			res.Data["fingerprint_declared_probability"] = *c.Probability
+		}
+	} else if declared != "" {
+		res.Data["usable"] = false
+		res.Data["insufficient_evidence"] = true
+		if analysis.Decision == fingerprint.DecisionScorable {
+			res.Data["reason"] = "参考库未收录声明型号，排名仅供参考"
 		}
 	}
 	if hint := fingerprint.DistanceHint(analysis.Results); hint != nil {

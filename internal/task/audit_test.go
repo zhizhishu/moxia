@@ -55,17 +55,21 @@ func TestTaskModelAuditQuickNameStable(t *testing.T) {
 //   - 开关开着但额度用完：同样零入队；
 //   - 开关开着且额度够：入队，且题目是 Quick 预设（连通 + 一短一长用量差分）。
 
-// auditEnqueueRecorder 是可注入的入队替身：只记录，不建任务、不发请求。
+// 通过真实队列完成去重和预算判断，只记录成功入队的参数，不启动 worker。
 type auditEnqueueRecorder struct {
 	mu    sync.Mutex
 	calls []op.ModelAuditEnqueueInput
 }
 
-func (r *auditEnqueueRecorder) enqueue(_ context.Context, in op.ModelAuditEnqueueInput) (int64, error) {
+func (r *auditEnqueueRecorder) enqueue(ctx context.Context, in op.ModelAuditEnqueueInput) (int64, error) {
+	id, err := op.ModelAuditEnqueue(ctx, in)
+	if err != nil {
+		return 0, err
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.calls = append(r.calls, in)
-	return int64(len(r.calls)), nil
+	return id, nil
 }
 
 func (r *auditEnqueueRecorder) count() int {
@@ -366,6 +370,25 @@ func TestAuditFollowUpEnqueuesWithTrigger(t *testing.T) {
 	}
 	if got := upstream.hits(); got != 0 {
 		t.Fatalf("follow-up must not call upstream directly, got %d request(s)", got)
+	}
+}
+
+func TestScheduledAuditSkipsDuplicateAndDedicatedWithoutCharge(t *testing.T) {
+	setupScheduledAuditTestDB(t)
+	ctx := t.Context()
+	ch := seedAuditChannel(t, "already queued", "gpt-4o", "http://localhost")
+	if _, err := op.ModelAuditEnqueue(ctx, op.ModelAuditEnqueueInput{ChannelID: ch.ID, Models: []string{ch.Model}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, typ := range []outbound.OutboundType{ch.Type, outbound.OutboundTypeOpenAIDecisions, outbound.OutboundTypeOpenAIModeration} {
+		ch.Type = typ
+		item, exhausted := enqueueScheduledAuditTarget(ctx, scheduledAuditTarget{channel: ch, model: ch.Model, trigger: "passive_hint", logID: 42})
+		if !item.Skipped || exhausted || (typ != outbound.OutboundTypeAnthropic && !strings.Contains(item.SkipReason, "非聊天")) {
+			t.Fatalf("type %d must skip, not enqueue: %+v", typ, item)
+		}
+	}
+	if used, _ := op.ModelAuditBudgetStatus(time.Now()); used != 0 {
+		t.Fatalf("skipped targets consumed %d requests", used)
 	}
 }
 

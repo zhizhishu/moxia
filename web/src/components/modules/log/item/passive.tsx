@@ -22,7 +22,8 @@ export function renderPassiveBadge(log: RelayLog, passiveVerdictResult: ReturnTy
     const headerFamilies = source?.header_families ?? [];
     const probes = log.passive_probes ?? [];
     const passiveBadgeLabel = !passiveVerdictResult ? '' : passiveVerdictResult.kind === 'clean'
-        ? t('passiveVerdictClean') : t('passiveVerdictSuspicious', {
+        ? t(summary?.status === 'not_applicable' ? 'passiveBodyNotEvaluated' : 'passiveVerdictClean')
+        : t('passiveVerdictSuspicious', {
             reason: passiveVerdictResult.reasons.length > 0 ? t(passiveReasonLabelKey(passiveVerdictResult.reasons[0])) : t(PASSIVE_REASON_PROBE_KEY),
         });
     const passiveBadgeClass = passiveVerdictResult && passiveVerdictResult.kind === 'suspicious' ? PASSIVE_SUSPICIOUS_CLASS : PASSIVE_NEUTRAL_CLASS;

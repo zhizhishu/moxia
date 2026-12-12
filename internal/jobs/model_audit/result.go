@@ -227,6 +227,11 @@ func (w *Worker) RunOne(ctx context.Context, res *model.ModelAuditResult) {
 		if firstErr == "" {
 			firstErr = "所有探针均未获得有效响应"
 		}
+		// 自动任务只预扣了一轮；已发题不能再买一轮。发题前的冷却仍可重试。
+		if ctx.Err() == nil && (auditTrigger == "schedule" || auditTrigger == "echo_mismatch" || auditTrigger == "passive_hint") {
+			finish(model.AuditResultFailed, "", 0, 0, reportJSON, firstErr)
+			return
+		}
 		failOrRetry(firstErr, reportJSON)
 		return
 	}

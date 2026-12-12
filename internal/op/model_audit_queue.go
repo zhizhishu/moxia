@@ -30,6 +30,7 @@ import (
 // 单独定义一个错误而不是返回 nil：调用方需要区分「新建了任务」和「本来就排着」，
 // 否则前端会显示一个并不存在的任务号。
 var ErrAuditAlreadyQueued = errors.New("这些模型已经在检测队列里了")
+var ErrAuditBudgetExhausted = errors.New("今日抽检额度已用完")
 
 const (
 	// auditResultRetention 结果保留天数。检测是花钱得到的记录，比日志保得久。
@@ -117,13 +118,14 @@ type ModelAuditEnqueueInput struct {
 	TimeoutSeconds int
 	LogID          int64
 	Trigger        string
+	AutoRequests   int // 仅自动单目标抽检预扣；手动任务为 0。
 	// Kind 任务种类：空/audit = 原有探针检测，hlwy_compare = hlwy 基准对照。
 	Kind string
 	// Hlwy 仅 kind=hlwy_compare 使用；其他种类必须为 nil（由入队处拒绝）。
 	Hlwy *HlwyEnqueueInput
 }
 
-// auditEnqueueMu 串行化「查重 + 建任务」，见 ModelAuditEnqueue 里的说明。
+// auditEnqueueMu 串行化「查重 + 自动预扣 + 建任务」。
 var auditEnqueueMu sync.Mutex
 
 // auditEnqueueBetweenCheckAndInsert 只给测试用：允许刻意拉长"查重之后、建任务之前"
@@ -132,12 +134,7 @@ var auditEnqueueBetweenCheckAndInsert func()
 
 // ModelAuditEnqueue 把一批模型入队，立即返回任务 id。
 //
-// 同一个 (渠道, 上游模型) 已经在队列里等待或正在跑时不重复入队——重复点击、
-// 多标签页都会走到这里，而每一次都是钱。已有则一并返回其任务 id。
-//
-// 这里只是按种类分流：kind 空/audit 走下面的旧路径（行为逐字节不变），
-// kind=hlwy_compare 整轮交给 ModelAuditEnqueueHlwy（它的参数与校验完全不同），
-// 其余未知种类直接拒绝——默默当成普通检测会给用户跑一个他没要的检测。
+// 同一渠道、同一模型的待执行和在执行任务不重复入队；全部重复时返回 ErrAuditAlreadyQueued。
 func ModelAuditEnqueue(ctx context.Context, in ModelAuditEnqueueInput) (int64, error) {
 	switch kind := strings.TrimSpace(in.Kind); kind {
 	case "", model.AuditKindProbe:
@@ -184,16 +181,7 @@ func ModelAuditEnqueue(ctx context.Context, in ModelAuditEnqueueInput) (int64, e
 	auditEnqueueMu.Lock()
 	defer auditEnqueueMu.Unlock()
 
-	// 查库去重：同一个渠道下，已经「在排队」或「正在跑」的模型不再重复入队。
-	//
-	// 为什么必须在库里查、而不是只靠调用方自觉：
-	//   1. 重复点击、刷新页面重发、多标签页并开，都会各自发一次入队请求；
-	//   2. 每一次入队最终都会变成真实的上游计费请求；
-	//   3. 前端那个 isPending 只挡得住同一个标签页里的连点，挡不住别的。
-	// 所以这道闸门必须落在数据库这一层，且要在建任务之前查。
-	//
-	// 只挡 pending/running：已经跑完（done/failed/skipped）的模型允许再检，
-	// 用户想复检是正常需求，不该被拦住。
+	// 只挡 pending/running；已完成的模型允许复检。
 	activeModels := make(map[string]struct{}, len(models))
 	var inflight []string
 	if err := db.GetDB().WithContext(ctx).
@@ -216,9 +204,13 @@ func ModelAuditEnqueue(ctx context.Context, in ModelAuditEnqueueInput) (int64, e
 		}
 		models = kept
 		if len(models) == 0 {
-			// 全部都在队列里了：不新建任务，也不报错——用户想要的结果
-			// （这些模型会被检测）已经成立，再建一个只会重复花钱。
 			return 0, ErrAuditAlreadyQueued
+		}
+	}
+
+	if in.AutoRequests > 0 {
+		if ok, used, limit := ModelAuditBudgetReserve(in.AutoRequests, time.Now()); !ok {
+			return 0, fmt.Errorf("%w（已用 %d / 上限 %d）", ErrAuditBudgetExhausted, used, limit)
 		}
 	}
 

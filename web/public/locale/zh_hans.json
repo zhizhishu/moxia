@@ -1570,6 +1570,7 @@
       "passiveSourceSignals": "相关特征",
       "passiveSourceCounter": "反证",
       "passiveVerdictClean": "被动·没发现问题",
+      "passiveBodyNotEvaluated": "正文未评估",
       "passiveVerdictSuspicious": "可疑·{reason}",
       "passiveVerdictCaveat": "仅凭回复无法验证模型真伪。",
       "passiveHeaderFamilies": "响应头类别",

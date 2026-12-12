@@ -1570,6 +1570,7 @@
       "passiveSourceSignals": "相關特徵",
       "passiveSourceCounter": "反證",
       "passiveVerdictClean": "被動·沒發現問題",
+      "passiveBodyNotEvaluated": "正文未評估",
       "passiveVerdictSuspicious": "可疑·{reason}",
       "passiveVerdictCaveat": "僅憑回覆無法驗證模型真偽。",
       "passiveHeaderFamilies": "回應標頭類別",

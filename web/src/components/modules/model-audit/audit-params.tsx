@@ -81,6 +81,27 @@ export function renderAuditParams(state: AuditPageContext) {
                             contentClassName="w-[min(max(var(--radix-popover-trigger-width),18rem),calc(100vw-1rem))]"
                             disabled={visibleChannels.length === 0}
                         />
+                        <div data-compact="true" className="mt-2 grid grid-cols-3 gap-0.5 rounded-xl bg-muted p-0.5 text-xs">
+                            {([
+                                ['all', `全部 ${channels.length}`],
+                                ['enabled', `已启用 ${enabledChannels.length}`],
+                                ['disabled', `未启用 ${channels.length - enabledChannels.length}`],
+                            ] as const).map(([key, label]) => (
+                                <button
+                                    key={key}
+                                    type="button"
+                                    data-compact="true"
+                                    onClick={() => setChannelFilter(key)}
+                                    className={cn(
+                                        // 三段等宽、44 高、不折行：手机上一行放得下，不需要横向滚。
+                                        'flex min-h-11 min-w-0 items-center justify-center rounded-lg px-2 whitespace-nowrap transition-colors md:min-h-8',
+                                        channelFilter === key ? 'bg-raised font-medium text-foreground shadow-raised' : 'text-muted-foreground hover:text-foreground',
+                                    )}
+                                >
+                                    {label}
+                                </button>
+                            ))}
+                        </div>
                     </div>
                     <div className="col-span-4 min-w-0 md:col-span-8 lg:col-span-12">
                         <div className="mb-1 flex min-w-0 items-center justify-between gap-2">
@@ -94,7 +115,7 @@ export function renderAuditParams(state: AuditPageContext) {
                                     // 后者会让人以为没选，实际却还是测了第一个模型。
                                     onClick={() => setModelNamesExplicit(targetModels.length === models.length ? models.slice(0, 1) : [...models])}
                                 >
-                                    {targetModels.length === models.length ? '只测第一个' : `全选 ${models.length} 个`}
+                                    {targetModels.length === models.length ? '只测第一个' : `全选本渠道 ${models.length} 个`}
                                 </button>
                             )}
                         </div>
@@ -102,7 +123,7 @@ export function renderAuditParams(state: AuditPageContext) {
                             value={targetModels}
                             onChange={setModelNamesExplicit}
                             options={models.map((item) => ({ value: item, label: item }))}
-                            placeholder={models.length === 0 ? '该渠道没有可选模型' : '选择模型'}
+                            placeholder={!channel ? '先选渠道' : models.length === 0 ? '该渠道没有可选模型' : '选择模型'}
                             searchPlaceholder="搜模型名…"
                             emptyText="没有匹配的模型"
                             className="w-full"
@@ -110,27 +131,6 @@ export function renderAuditParams(state: AuditPageContext) {
                             ariaLabel="选择要检测的模型"
                         />
                     </div>
-                </div>
-                <div data-compact="true" className="mt-2 grid grid-cols-3 gap-0.5 rounded-xl bg-muted p-0.5 text-xs">
-                    {([
-                        ['all', `全部 ${channels.length}`],
-                        ['enabled', `已启用 ${enabledChannels.length}`],
-                        ['disabled', `未启用 ${channels.length - enabledChannels.length}`],
-                    ] as const).map(([key, label]) => (
-                        <button
-                            key={key}
-                            type="button"
-                            data-compact="true"
-                            onClick={() => setChannelFilter(key)}
-                            className={cn(
-                                // 三段等宽、44 高、不折行：手机上一行放得下，不需要横向滚。
-                                'flex min-h-11 min-w-0 items-center justify-center rounded-lg px-2 whitespace-nowrap transition-colors md:min-h-8',
-                                channelFilter === key ? 'bg-raised font-medium text-foreground shadow-raised' : 'text-muted-foreground hover:text-foreground',
-                            )}
-                        >
-                            {label}
-                        </button>
-                    ))}
                 </div>
             </section>
 
