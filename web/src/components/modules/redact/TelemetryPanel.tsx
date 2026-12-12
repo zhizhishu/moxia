@@ -128,7 +128,8 @@ export function TelemetryPanel({
                     />
                 </div>
                 <div className="min-w-0 flex-1 basis-48">
-                    <SegmentedTabs value={range} options={rangeOptions} onChange={onRange} ariaLabel={t('audit.rangeLabel')} />
+                    <p className="text-xs text-muted-foreground">{t('audit.rangeLabel')}</p>
+                    <SegmentedTabs className="mt-2" value={range} options={rangeOptions} onChange={onRange} ariaLabel={t('audit.rangeLabel')} />
                 </div>
             </div>
 

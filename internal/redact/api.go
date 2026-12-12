@@ -437,23 +437,23 @@ func (s *Session) RestoreJSONBody(body []byte) ([]byte, error) {
 	if s.count == 0 {
 		return body, nil
 	}
-	if _, err := s.parseJSON(body); err != nil {
-		return body, nil // not JSON — nothing we can restore
+	root, err := s.parseJSON(body)
+	if err != nil {
+		return body, nil
 	}
 	restore, err := s.fn("restoreJsonText")
 	if err != nil {
 		return nil, err
 	}
-	out, err := restore(goja.Undefined(), s.vm.ToValue(string(body)), s.ctx)
+	out, err := restore(goja.Undefined(), s.vm.ToValue(string(body)), s.ctx, root)
 	if err != nil {
 		return nil, fmt.Errorf("redact: restoreJsonText: %w", err)
 	}
 	return []byte(out.String()), nil
 }
 
-// SseRestorer restores placeholders across SSE events (including tool-argument
-// deltas split across chunks). It borrows the session VM; finish must be called
-// before the session closes.
+// SseRestorer restores across SSE events, borrowing the VM until Finish.
+// Finish must be called before closing the session.
 type SseRestorer struct {
 	session *Session
 	obj     goja.Value // nil = pass-through (nothing was redacted)

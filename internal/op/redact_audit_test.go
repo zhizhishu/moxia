@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/zhizhishu/moxia/internal/db"
 	"github.com/zhizhishu/moxia/internal/model"
+	"gorm.io/gorm/logger"
 )
 
 // 本文件锁死凭据脱敏实证遥测（redact_events）的四条硬约束：
@@ -109,6 +111,32 @@ func TestRedactEventsNeverEnterBackup(t *testing.T) {
 	}
 	if bytes.Contains(raw, []byte("redact_events")) {
 		t.Fatal("backup export names redact_events")
+	}
+}
+
+func TestRedactAuditWritesStaySilent(t *testing.T) {
+	ctx := setupRedactAuditTest(t)
+	conn := db.GetDB()
+	var sql bytes.Buffer
+	original := conn.Logger
+	conn.Logger = logger.New(log.New(&sql, "", 0), logger.Config{LogLevel: logger.Info})
+	defer func() { conn.Logger = original }()
+	marker := redactAuditCanary(t)
+	event := model.RedactEvent{
+		Outcome: model.RedactOutcomeRedacted, HitCount: 1,
+		SnippetsJSON: mustJSON(t, []model.RedactSnippet{{Detector: "M", Before: marker, After: "masked"}}),
+	}
+	if err := RedactEventRecord(ctx, event); err != nil {
+		t.Fatal(err)
+	}
+	redactAuditWriteBatch([]model.RedactEvent{event})
+	var rows []model.RedactEvent
+	if err := conn.Find(&rows).Error; err != nil || len(rows) != 2 {
+		t.Fatalf("sync and batch insert: %v, rows=%d", err, len(rows))
+	}
+	if !strings.Contains(rows[0].SnippetsJSON, marker) || !strings.Contains(rows[1].SnippetsJSON, marker) ||
+		sql.Len() == 0 || strings.Contains(sql.String(), marker) {
+		t.Fatal("retained snippets must be present in the database but absent from debug SQL")
 	}
 }
 
