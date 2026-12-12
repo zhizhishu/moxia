@@ -403,6 +403,8 @@ test('rerunning refills the form from the stored report and enqueues nothing', (
         ],
     });
     let tree = p.render();
+    findElement(tree, node => node.type === 'button' && text(node).includes('未启用')).props.onClick();
+    tree = p.render();
     // 报告从「记录」里打开：队列只交出一份 JSON 字符串，页面现解析。
     findElement(tree, (node) => node.type === 'button' && text(node).trim() === '任务').props.onClick();
     tree = p.render();
@@ -477,15 +479,16 @@ test('a rerun whose original channel is gone is blocked, not quietly moved elsew
     p.card().onRerun();
     tree = p.render();
 
-    // 渠道选择器只能落到现存渠道上，所以光看选择器「有值」发现不了这件事。
+    // 原渠道已删除时，选择器保持空白，不能默认改选 #7。
+    const channelPicker = findElement(tree, node => node.type === 'SearchableSelect' && node.props.placeholder === '选择渠道');
+    assert.equal(channelPicker.props.value, '');
     assert.equal(p.panel().baselineId, 'hlwy:base@aaa111', 'the rest of the form is still refilled');
     assert.equal(submitButton(tree).props.disabled, true, 'do not spend money on a channel nobody chose');
     assert.match(squash(tree), /上一轮用的渠道（#9）已经不在渠道列表里了，请重新选一个渠道再提交/);
     assert.equal(p.state.enqueued.length, 0);
 
     // 用户自己重新选了渠道，这条拦阻才解除。
-    findAll(tree, (node) => node.type === 'SearchableSelect').find((node) => node.props.value === '7')
-        .props.onValueChange('7');
+    channelPicker.props.onValueChange('7');
     tree = p.render();
     assert.equal(submitButton(tree).props.disabled, false, 'an explicitly chosen channel unblocks it');
     assert.equal(squash(tree).includes('已经不在渠道列表里了'), false);

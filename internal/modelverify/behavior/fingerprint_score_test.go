@@ -52,7 +52,7 @@ func TestFingerprintMismatchIsFlagged(t *testing.T) {
 	p := 0.94
 	res := fingerprintResult("scorable", "deepseek-v4-pro", "deepseek", "DeepSeek", &p,
 		fingerprint.Candidate{Model: "deepseek-v4-pro", DisplayName: "DeepSeek V4 Pro", Family: "deepseek", FamilyName: "DeepSeek", Score: 4.8},
-		fingerprint.Candidate{Model: "glm-5.3", DisplayName: "GLM 5.3", Family: "glm", FamilyName: "GLM", Score: 3.1},
+		fingerprint.Candidate{Model: "claude-opus-4.6", Family: "anthropic", Score: 3.1},
 	)
 	findings := fingerprintFindings(res, "claude-opus-4-6")
 	if len(findings) != 1 {
@@ -98,7 +98,7 @@ func TestFingerprintSmallGapDoesNotConviction(t *testing.T) {
 	p := 0.4
 	res := fingerprintResult("scorable", "deepseek-v4-pro", "deepseek", "DeepSeek", &p,
 		fingerprint.Candidate{Model: "deepseek-v4-pro", DisplayName: "DeepSeek V4 Pro", Family: "deepseek", FamilyName: "DeepSeek", Score: 4.00},
-		fingerprint.Candidate{Model: "glm-5.3", DisplayName: "GLM 5.3", Family: "glm", FamilyName: "GLM", Score: 3.95},
+		fingerprint.Candidate{Model: "claude-opus-4.6", Family: "anthropic", Score: 3.95},
 	)
 	findings := fingerprintFindings(res, "claude-opus-4-6")
 	if len(findings) != 1 {
@@ -260,6 +260,25 @@ func TestFingerprintProbeEndToEnd(t *testing.T) {
 	}
 }
 
+func TestFingerprintClaimedModelControlsRankingAndVerdict(t *testing.T) {
+	texts := goldenReplies(t)
+	for _, claim := range []string{"claude-opus-4-6-latest", "claude-opus-99-preview"} {
+		sender := &scriptedSender{respond: func(call int) string { return texts[call%len(texts)] }}
+		res := runFingerprint(WithClaimedModel(t.Context(), claim), sender, "ergo-1.0")
+		findings := fingerprintFindings(res, claim)
+		if len(findings) != 1 || findings[0].Score != 0 {
+			t.Fatalf("%s: unexpected findings %+v", claim, findings)
+		}
+		if strings.HasSuffix(claim, "-latest") {
+			if res.Data["fingerprint_declared_rank"] != 1 || !probeCountsAsUsable(res) || !strings.Contains(findings[0].Title, "一致") {
+				t.Fatalf("%s: expected top-ranked claim: %+v", claim, findings)
+			}
+		} else if res.Data["fingerprint_declared_rank"] != nil || probeCountsAsUsable(res) || res.Data["insufficient_evidence"] != true || !strings.Contains(findings[0].Title, "未收录") {
+			t.Fatalf("%s: expected unscored claim: %+v", claim, findings)
+		}
+	}
+}
+
 // TestFingerprintProbeFixedModeReplaysSuite：对照模式必须原题重放固定题库。
 func TestFingerprintProbeFixedModeReplaysSuite(t *testing.T) {
 	texts := goldenReplies(t)
@@ -378,7 +397,7 @@ func TestFingerprintSameFamilyDowngradeIsFlagged(t *testing.T) {
 	p := 0.93
 	res := fingerprintResult("scorable", "claude-sonnet-5", "anthropic", "Claude", &p,
 		fingerprint.Candidate{Model: "claude-sonnet-5", DisplayName: "Claude Sonnet 5", Family: "anthropic", FamilyName: "Claude", Score: 4.7},
-		fingerprint.Candidate{Model: "claude-haiku-4.5", DisplayName: "Claude Haiku 4.5", Family: "anthropic", FamilyName: "Claude", Score: 3.0},
+		fingerprint.Candidate{Model: "claude-opus-4.6", Family: "anthropic", Score: 3.0},
 	)
 	// 声明的是 opus，实测最像 sonnet——同一个家族里的降级。
 	findings := fingerprintFindings(res, "claude-opus-4-6")

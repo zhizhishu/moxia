@@ -11,7 +11,7 @@ import (
 //
 // 只测 InferFamilies 好看不算落地：声明型号在探针里要经过
 //   - fingerprint_probe.go 的 declaredCandidate（写法归一后排在参考库第几）；
-//   - fingerprint_score.go 的 declaredMatches / modelMatchesDeclared（家族与型号是否相容）；
+//   - fingerprint_score.go 的 declaredMatches / declaredCandidate（家族与型号是否相容）；
 // 两处都用同一套归一与 modelcatalog.SameFamily 对照。这里逐条钉住这两个落点。
 
 // 参考库里这批型号的 id 用点号分版本（claude-sonnet-5.5），渠道常用连字符
@@ -77,7 +77,7 @@ func TestFingerprintFindingsRecognizeNewModelFamilies(t *testing.T) {
 	for _, tc := range cases {
 		res := fingerprintResult("scorable", tc.predicted, tc.family, tc.familyName, &p,
 			fingerprint.Candidate{Model: tc.predicted, DisplayName: tc.predicted, Family: tc.family, FamilyName: tc.familyName, Score: 4.8},
-			fingerprint.Candidate{Model: "other", DisplayName: "other", Family: tc.family, FamilyName: tc.familyName, Score: 2.0},
+			fingerprint.Candidate{Model: tc.declared, Score: 2.0},
 		)
 		findings := fingerprintFindings(res, tc.declared)
 		if len(findings) != 1 {

@@ -185,7 +185,7 @@ function pelicanPage(options = {}) {
             useAuditBudget: () => ({ data: options.budget ?? { used: 0, limit: 200, remaining: 200 } }),
             useCreateCreativeRound: () => ({ isPending: false, mutate: (vars, cb) => { state.created.push(vars); cb?.onSuccess?.({ round_id: 'r1', ids: [1] }); } }),
             usePinCreative: () => ({ isPending: false, mutate: (vars) => state.pinned.push(vars) }),
-            useDeleteCreative: () => ({ isPending: false, mutate: (id) => state.deleted.push(id) }),
+            useDeleteCreative: () => ({ isPending: false, mutate: (id, cb) => { state.deleted.push(id); cb.onSuccess({ deleted: 1 }); } }),
             useClearUnpinnedCreatives: () => ({ isPending: false, mutate: () => { state.cleared += 1; } }),
             uploadCreativePNG: async (id, blob) => { state.uploaded.push({ id, size: blob?.size ?? 0 }); return { stored: true }; },
             fetchCreativePNG: async () => new Blob(['png']),
@@ -195,6 +195,8 @@ function pelicanPage(options = {}) {
     const channels = options.channels ?? [
         { id: 3, name: 'mistral', enabled: true, type: 0, selected_models: ['deepseek-v4.1-flash', 'zai-glm-5-3'] },
         { id: 4, name: 'emb', enabled: true, type: 5, selected_models: ['text-embedding'] },
+        { id: 5, name: 'decisions', enabled: true, type: 8, selected_models: ['decision'] },
+        { id: 6, name: 'moderation', enabled: true, type: 9, selected_models: ['moderation'] },
     ];
     return { state, render: () => runtime.render(PelicanTest, { channels }), runEffects: () => runtime.runEffects() };
 }
@@ -292,6 +294,17 @@ test('pelican: cards render in a sandboxed frame, failures show why, and deletes
     assert.equal(p.state.cleared, 0);
     findElement(tree, (n) => n.type === 'Button' && squash(n) === '确定清空').props.onClick();
     assert.equal(p.state.cleared, 1);
+});
+
+test('pelican: deleting the last item in the selected older round returns to the latest', () => {
+    const rounds = ['r2', 'r1'].map(round_id => ({ round_id, created_at: new Date().toISOString(), total: 1, active: 0, pinned: 0 }));
+    const p = pelicanPage({ rounds, items: [creative({ round_id: 'r1' })] });
+    const history = () => findElement(p.render(), n => n.type === 'SearchableSelect' && n.props.placeholder === '历史轮次');
+    history().props.onValueChange('r1');
+    assert.equal(history().props.value, 'r1');
+    findElement(p.render(), n => n.type === 'button' && n.props['aria-label'] === '删掉这张').props.onClick();
+    findElement(p.render(), n => n.type === 'Button' && squash(n) === '删除').props.onClick();
+    assert.equal(history().props.value, 'r2');
 });
 
 test('pelican: a failed read says so and offers a retry instead of pretending the images were deleted', () => {

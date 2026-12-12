@@ -3,7 +3,6 @@ package task
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -128,7 +127,7 @@ func runAuditFollowUp(channelID int, modelName string, trigger string, logID int
 		model:   modelName,
 		trigger: trigger,
 		logID:   logID,
-	}, now)
+	})
 	op.ScheduledAuditAppend(item, now)
 }
 
@@ -156,7 +155,7 @@ func ModelAuditQuickTask() {
 			results = append(results, skippedAuditResult(target, "任务超时，本轮未跑完"))
 			continue
 		}
-		item, budgetExhausted := enqueueScheduledAuditTarget(ctx, target, now)
+		item, budgetExhausted := enqueueScheduledAuditTarget(ctx, target)
 		if !item.Skipped {
 			ran++
 			// 入队即记命中：否则同一个渠道会在下一次节拍被再挑中、再扣一次额度。
@@ -211,7 +210,7 @@ func collectScheduledAuditTargets(ctx context.Context, now time.Time, cooldown t
 	}
 
 	for _, channel := range channels {
-		if !channel.Enabled {
+		if !channel.Enabled || !outbound.IsChatChannelType(channel.Type) {
 			continue
 		}
 		models := model.ChannelSelectedModelNames(channel)
@@ -223,19 +222,18 @@ func collectScheduledAuditTargets(ctx context.Context, now time.Time, cooldown t
 	return targets, nil
 }
 
-// enqueueScheduledAuditTarget 扣额度 + 入队一个目标。
+// enqueueScheduledAuditTarget 入队一个目标，队列去重后再预扣额度。
 //
 // 第二个返回值表示"今日额度已用完"，调用方据此结束本轮（而不是逐个目标各记一条跳过）。
 //
 // 定时抽检和日志跟查只入队，由 worker 发请求并保存检测结果。
-func enqueueScheduledAuditTarget(ctx context.Context, target scheduledAuditTarget, now time.Time) (model.ScheduledAuditResult, bool) {
+func enqueueScheduledAuditTarget(ctx context.Context, target scheduledAuditTarget) (model.ScheduledAuditResult, bool) {
+	if !outbound.IsChatChannelType(target.channel.Type) {
+		return skippedAuditResult(target, "非聊天渠道不参与抽检"), false
+	}
 	probes, planned := auditPlanForChannel(target.channel, target.model)
 	if planned <= 0 {
 		return skippedAuditResult(target, "没有可用的抽检题目"), false
-	}
-	ok, used, limit := op.ModelAuditBudgetReserve(planned, now)
-	if !ok {
-		return skippedAuditResult(target, fmt.Sprintf("今日抽检额度已用完（已用 %d / 上限 %d）", used, limit)), true
 	}
 	probeNames := make([]string, len(probes))
 	for i, id := range probes {
@@ -251,12 +249,11 @@ func enqueueScheduledAuditTarget(ctx context.Context, target scheduledAuditTarge
 		TimeoutSeconds: op.AuditTimeoutFor(probeNames, scheduledAuditManualBaseTimeoutSeconds),
 		LogID:          target.logID,
 		Trigger:        auditTriggerOrSchedule(target.trigger),
+		AutoRequests:   planned,
 	})
-	if err != nil && !errors.Is(err, op.ErrAuditAlreadyQueued) {
-		return skippedAuditResult(target, err.Error()), false
+	if err != nil {
+		return skippedAuditResult(target, err.Error()), errors.Is(err, op.ErrAuditBudgetExhausted)
 	}
-	// ErrAuditAlreadyQueued 也算成功：这些模型已经在队列里等着跑了，
-	// 重复入队只会二次计费，而我们想要的结果已经成立。
 	return model.ScheduledAuditResult{
 		ChannelID:   target.channel.ID,
 		ChannelName: target.channel.Name,

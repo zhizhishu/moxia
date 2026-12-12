@@ -399,13 +399,13 @@ test('not_applicable passive summary is neutral and shows its reason, never a wa
     const grid = renderCardHeader(LogCard, sampleLog({
         passive_summary: { version: 'v1', status: 'not_applicable', reason: 'tool_output' },
     }));
-    // 工具调用回复：正文统计不适用，但不是失败——按「没发现问题」出中性徽章，原因仍在弹层里。
-    const badge = collect(grid.props.children, (node) => node.type === 'Badge' && node.props?.children === 'passiveVerdictClean')[0];
-    assert.ok(badge, 'tool-output row still gets the neutral no-issue badge');
+    // 正文没有评估不等于判定没问题；原因仍在弹层里。
+    const badge = collect(grid.props.children, (node) => node.type === 'Badge' && node.props?.children === 'passiveBodyNotEvaluated')[0];
+    assert.ok(badge, 'tool-output row shows a neutral unevaluated badge');
     const cls = String(badge.props.className);
     assert.doesNotMatch(cls, /amber-/, 'not a warning colour');
     assert.doesNotMatch(cls, /red-/, 'not a risk colour');
-    const popover = findElement(grid, (node) => node.type === 'Popover' && text(node).includes('passiveVerdictClean'));
+    const popover = findElement(grid, (node) => node.type === 'Popover' && text(node).includes('passiveBodyNotEvaluated'));
     assert.ok(popover, 'not-applicable popover exists');
     assert.ok(text(popover).includes('tool_output'), 'reason shown in the popover');
 });

@@ -66,7 +66,8 @@ export function useAuditPageState() {
 
     // 顶部三栏：检测（左参数右结果）/ 任务（进度 + 记录）/ 鹈鹕测试。
     const [tab, setTab] = useState<'test' | 'tasks' | 'pelican'>('test');
-    const [channelId, setChannelId] = useState<number>(0);
+    // null 仅用于首次加载；0 表示已失效，必须手动重选付费目标。
+    const [channelId, setChannelId] = useState<number | null>(null);
     // 模型可以多选。null = 还没自己挑过（默认用这个渠道第一个模型）；
     // 数组 = 用户明确点过的，包括「全不选」的 [] —— 那是「一个都不测」，
     // 不能悄悄回退成第一个模型，否则用户以为没选、实际还是花了一次钱。
@@ -96,7 +97,7 @@ export function useAuditPageState() {
     const [submitting, setSubmitting] = useState(false);
     // 当前正在看的结果 id。用来丢掉「换了报告以后才回来」的重算响应。
     const reportResultIdRef = useRef<number | null>(null);
-    const channel = channels.find((item) => item.id === channelId) ?? channels[0];
+    const channel = visibleChannels.find((item) => item.id === (channelId ?? channels[0]?.id));
     const models = useMemo(
         () => (channel ? getSelectedChannelModels(channel) : []),
         [channel],
@@ -121,9 +122,13 @@ export function useAuditPageState() {
     const activeModel = targetModels[0] ?? '';
 
     useEffect(() => {
-        if (!channel) return;
-        if (channelId !== channel.id) setChannelId(channel.id);
-    }, [channel, channelId]);
+        if (channelId === null && channel) {
+            setChannelId(channel.id);
+        } else if (!channel && !isLoading && (channelId || channelFilter !== 'all')) {
+            setChannelId(0);
+            setModelPick(null);
+        }
+    }, [channel, channelId, channelFilter, isLoading]);
     // 从渠道页芯片点过来：自动打开任务页。
     useEffect(() => {
         const job = readSessionValue(AUDIT_OPEN_JOB_STORAGE_KEY);
@@ -211,10 +216,10 @@ export function useAuditPageState() {
     const nothingToRun = probeGroups.length === 0 && !hlwyOn;
     const startDisabled =
         submitting || enqueueAudit.isPending || !channel || targetModels.length === 0 || nothingToRun || (hlwyOn && hlwyStart.disabled) || !!rerunChannelMissingReason;
-    const startReason = !channel
-        ? '先选渠道'
-        : rerunChannelMissingReason
-          ? rerunChannelMissingReason
+    const startReason = rerunChannelMissingReason
+        ? rerunChannelMissingReason
+        : !channel
+          ? '先选渠道'
           : targetModels.length === 0
             ? '先选要检测的模型'
             : nothingToRun

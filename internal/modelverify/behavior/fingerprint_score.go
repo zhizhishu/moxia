@@ -140,6 +140,14 @@ func fingerprintFindings(res Result, requestedModel string) []Finding {
 		confidence = fmt.Sprintf("置信度 %.1f%%（参考库内相对值）", *analysis.Probability*100)
 	}
 
+	rank, candidate := declaredCandidate(analysis.Results, requestedModel)
+	if candidate == nil {
+		return []Finding{{
+			Probe:    ProbeFingerprint,
+			Severity: SeverityLow,
+			Title:    fmt.Sprintf("参考库未收录声明型号 %s，无法比较是否相符；最接近 %s 仅供参考", requestedModel, displayOrID(analysis)),
+		}}
+	}
 	declared := InferFamilies(requestedModel)
 	if len(declared) == 0 {
 		// 认不出声明型号属于哪个家族（自定义别名、新发布型号等）：
@@ -159,7 +167,7 @@ func fingerprintFindings(res Result, requestedModel string) []Finding {
 		//
 		// 家族级判定有个洞：opus 被 sonnet 顶替时同属 anthropic 家族，
 		// 直接判"一致"0 分，而"同族换型号"恰恰是中转站最常见的偷法。
-		if !modelMatchesDeclared(analysis, requestedModel) {
+		if rank != 1 {
 			predicted := displayOrID(analysis)
 			// 分差够大才敢说是"同族降级"；分差小说明榜首本身不稳。
 			if gap >= fingerprintGapThreshold {
@@ -168,9 +176,7 @@ func fingerprintFindings(res Result, requestedModel string) []Finding {
 					Severity: SeverityMedium,
 					Score:    fingerprintDowngradeScore,
 					Title: fmt.Sprintf("声明的 %s 与实测指纹指向的具体型号不同：三条回答最接近 %s（同属 %s）%s。"+
-						"同一家族内换型号是最常见的一种掉包方式——这不代表一定有问题，"+
-						"但也**不能**当成「一致」放过。参考库只覆盖有限型号，"+
-						"若声明型号不在库内也会出现这种情况",
+						"这不代表一定有问题，但也不能当成「一致」放过。",
 						requestedModel, predicted, analysis.FamilyName, confidenceOrEmpty(confidence)),
 				}}
 			}
@@ -210,7 +216,7 @@ func fingerprintFindings(res Result, requestedModel string) []Finding {
 		Severity: SeverityMedium,
 		Score:    fingerprintMismatchScore,
 		Title: fmt.Sprintf("声明的 %s 与实测指纹不符：三条回答的取值习惯最接近 %s（%s）%s。"+
-			"这是行为证据，不是模型自报——但参考库只覆盖有限型号，若该型号不在库内，也可能出现这种偏差",
+			"这是参考库内的相对比较，不是模型自报。",
 			requestedModel, displayOrID(analysis), analysis.FamilyName, confidenceOrEmpty(confidence)),
 	}}
 }
@@ -234,31 +240,6 @@ func declaredMatches(analysis *fingerprint.Analysis, declared []string) bool {
 	// 调用方已保证 declared 非空（空的情况在上面单独处理成"无法比较"）。
 	for _, family := range declared {
 		if modelcatalog.SameFamily(family, analysis.Family) {
-			return true
-		}
-	}
-	return false
-}
-
-// modelMatchesDeclared 判断榜首型号是否就是声明的那个型号。
-//
-// 只做宽松匹配，不做严格相等。三件必须容忍的事：
-//   - 厂商前缀：声明常带 `anthropic/claude-3-5-sonnet`，库里未必带；
-//   - 分隔符差异：声明 `claude-opus-4-6`、库里 `claude-opus-4.6` 是同一个型号；
-//   - 大小写。
-//
-// 之所以要容忍这些，是因为把"同一个型号的不同写法"判成不同型号，会产生
-// 一整批假警报——而假警报会让真警报也失去意义。
-func modelMatchesDeclared(analysis *fingerprint.Analysis, requestedModel string) bool {
-	if requestedModel == "" || analysis == nil {
-		return false
-	}
-	declared := normalizeModelName(requestedModel)
-	if declared == "" {
-		return false
-	}
-	for _, c := range []string{analysis.Prediction, analysis.PredictionName} {
-		if normalizeModelName(c) == declared {
 			return true
 		}
 	}

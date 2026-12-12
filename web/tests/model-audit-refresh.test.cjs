@@ -592,6 +592,25 @@ test('active audit page: mount and option changes never call upstream; one click
     cleanup();
 });
 
+test('filtering out the selected audit channel requires an explicit new target', () => {
+    const page = auditPage();
+    page.setChannels([...grokChannel, { raw: { id: 8, name: 'off', enabled: false, type: 2, selected_models: ['other'] } }]);
+    const filter = (tree, label) => findElement(tree, n => n.type === 'button' && text(n).includes(label)).props.onClick();
+    const picker = tree => findElement(tree, n => n.type === 'SearchableSelect' && n.props.placeholder === '选择渠道');
+    filter(page.render(), '未启用');
+    const hidden = page.render();
+    page.mount();
+    assert.equal(picker(hidden).props.value, '');
+    assert.equal(findElement(hidden, n => n.type === 'Button' && text(n).includes('开始检测')).props.disabled, true);
+    enqueueAndStart(hidden, page);
+    assert.equal(page.enqueued.length, 0);
+    filter(hidden, '全部');
+    assert.equal(picker(page.render()).props.value, '');
+    picker(page.render()).props.onValueChange('8');
+    enqueueAndStart(page.render(), page);
+    assert.equal(page.enqueued[0].channel_id, 8);
+});
+
 // signature 探针退役后，Claude 与非 Claude 不再有任何探针差异：
 // 一次入队就带同一套三项，不会再因为家族被拆单或多花一次签名请求。
 test('Claude and non-Claude models submit the same three probes', () => {

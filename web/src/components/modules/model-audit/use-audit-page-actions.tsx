@@ -112,6 +112,7 @@ export function useAuditPageActions(state: ViewState) {
     const rerunHlwy = () => {
         if (!activeView) return;
         if (report?.channel_id) {
+            state.setChannelFilter('all');
             setChannelId(report.channel_id);
             setRerunChannelId(report.channel_id);
         }

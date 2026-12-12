@@ -46,7 +46,7 @@ func TestCatalogCrossFamilyStillFlags(t *testing.T) {
 	} {
 		res := fingerprintResult("scorable", tc.predicted, tc.family, tc.family, nil,
 			fingerprint.Candidate{Model: tc.predicted, Family: tc.family, Score: 4.8},
-			fingerprint.Candidate{Model: "other", Family: tc.family, Score: 3.0})
+			fingerprint.Candidate{Model: tc.declared, Score: 3.0})
 		findings := fingerprintFindings(res, tc.declared)
 		if len(findings) != 1 || findings[0].Score != fingerprintMismatchScore {
 			t.Fatalf("%s vs %s: real cross-family mismatch was suppressed: %+v", tc.declared, tc.predicted, findings)
