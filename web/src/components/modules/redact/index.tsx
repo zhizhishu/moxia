@@ -25,11 +25,12 @@ import { getApiErrorMessage } from '@/api/error-message';
 import { toast } from '@/components/common/Toast';
 import { cn } from '@/lib/utils';
 import { ChannelRedactCard } from './ChannelRedactCard';
+import { CustomRulesCard } from './CustomRulesCard';
 import { DetectorPicker } from './DetectorPicker';
 import { EventStream } from './EventStream';
 import { RedactScopeCard } from './RedactScopeCard';
 import { TelemetryPanel } from './TelemetryPanel';
-import { normalizeFlags, resolveFlags } from './flags';
+import { ALL_REDACT_FLAGS, normalizeFlags, resolveFlags } from './flags';
 import { DEFAULT_REDACT_KEEP_DAYS, toggleDetectorFilter, validRedactKeepDays } from './redact-model';
 
 /** 全局默认卡：提示注入 + 默认检测器 + 保护范围（总开关在顶部实证带）。 */
@@ -45,8 +46,8 @@ function RedactGlobalCard() {
         settings?.find((s) => s.key === key)?.value ?? fallback;
 
     const noticeEnabled = valueOf(SettingKey.RedactNoticeEnabled, 'true') === 'true';
-    // 空串 = 全部七个（后端语义）：显示时先翻成七个字母，别让“全开”看起来像“全关”。
-    const storedDefaultFlags = normalizeFlags(valueOf(SettingKey.RedactDefaultFlags, 'HPSIBEG'));
+    // 空串 = 全部八个（后端语义）：显示时先翻成八个字母，别让“全开”看起来像“全关”。
+    const storedDefaultFlags = normalizeFlags(valueOf(SettingKey.RedactDefaultFlags, ALL_REDACT_FLAGS));
     const defaultFlags = resolveFlags(storedDefaultFlags);
 
     // 复用现有 setting mutation 钩子, 在调用点补保存反馈; 钩子自身只写日志, 不重复弹 toast。
@@ -367,6 +368,8 @@ export function Redact() {
                         <RedactGlobalCard />
                         <RedactTestCard />
                     </div>
+                    {/* 手动词/正则编辑器独占一整行：模式串要长、芯片要换行，挤进半栏必溢出。 */}
+                    <CustomRulesCard />
                 </PageWrapper>
             </div>
         </div>

@@ -6,8 +6,9 @@ import (
 
 // RedactFlagLetters is the CosyRedactGateway detector alphabet. Order matches
 // upstream ALL_FLAG_LETTERS: H high-entropy credentials, P phone, S sk- keys,
-// I ID card, B bank card, E email, G gitleaks.
-const RedactFlagLetters = "HPSIBEG"
+// I ID card, B bank card, E email, G gitleaks, M manual (admin manual words and
+// admin custom regex rules — one switch for both).
+const RedactFlagLetters = "HPSIBEGM"
 
 // NormalizeRedactFlags validates and canonicalizes a channel's detector flag
 // string: uppercase, drop unknown letters and duplicates, preserve the canonical

@@ -1,11 +1,13 @@
 package handlers
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
 	"github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/redact"
+	"github.com/zhizhishu/moxia/internal/relay"
 	"github.com/zhizhishu/moxia/internal/server/middleware"
 	"github.com/zhizhishu/moxia/internal/server/resp"
 	"github.com/zhizhishu/moxia/internal/server/router"
@@ -69,7 +71,7 @@ func postRedactTest(c *gin.Context) {
 		return
 	}
 	if model.HasInvalidRedactFlag(req.Flags) {
-		resp.Error(c, http.StatusBadRequest, "flags may only contain the detector letters H P S I B E G (empty = all detectors)")
+		resp.Error(c, http.StatusBadRequest, "flags may only contain the detector letters H P S I B E G M (empty = all detectors)")
 		return
 	}
 	// Cap the sample: the JS interpreter runs ~0.13MB/s, so an unbounded paste
@@ -91,6 +93,21 @@ func postRedactTest(c *gin.Context) {
 		return
 	}
 	defer s.Close()
+
+	// Admin custom rules (manual words and regex patterns, the M detector) are part
+	// of what a real request installs before its first scan, so the sample has to
+	// see them too — otherwise the page verifies a detector set no channel uses.
+	// A rejected stored config is the operator's to fix (400); anything else (a JS
+	// compile failure, a closed session) is a server-side fault.
+	if rerr := relay.ApplyRedactCustomRules(s, flags); rerr != nil {
+		var configErr *relay.RedactCustomRulesConfigError
+		if errors.As(rerr, &configErr) {
+			resp.Error(c, http.StatusBadRequest, rerr.Error())
+			return
+		}
+		resp.Error(c, http.StatusInternalServerError, rerr.Error())
+		return
+	}
 
 	redacted, err := s.RedactText(req.Text)
 	if err != nil {
