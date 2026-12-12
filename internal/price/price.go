@@ -86,8 +86,9 @@ var ErrLibraryTooSmall = errors.New("models.dev returned too few priced models")
 
 type modelsDevCatalog map[string]struct {
 	Models map[string]struct {
-		ID   string         `json:"id"`
-		Cost model.LLMPrice `json:"cost"`
+		ID    string      `json:"id"`
+		Cost  libraryCost `json:"cost"`
+		Limit ModelLimit  `json:"limit"`
 	} `json:"models"`
 }
 
@@ -106,7 +107,8 @@ func parseLibrary(raw modelsDevCatalog) map[string]model.LLMPrice {
 			if id == "" {
 				continue
 			}
-			cost := m.Cost
+			cost := m.Cost.LLMPrice
+			cost.ContextRates = m.Cost.contextRates(provider, id)
 			cost.PerCall = 0
 			if cost.TokenPriceIsZero() || cost.Input < 0 || cost.Output < 0 || cost.CacheRead < 0 || cost.CacheWrite < 0 {
 				continue
@@ -126,9 +128,9 @@ func parseLibrary(raw modelsDevCatalog) map[string]model.LLMPrice {
 
 // fetchSnapshot downloads models.dev through the system-proxy HTTP client (no channel
 // key or other credential is sent), parses it, and checks that the answer is not
-// abnormally small. It changes nothing: the billing catalog is left as is.
+// abnormally small. A preview must not publish display limits.
 // Callers hold fetchMu.
-func fetchSnapshot(ctx context.Context) (map[string]model.LLMPrice, error) {
+func fetchSnapshot(ctx context.Context, publishLimits bool) (map[string]model.LLMPrice, error) {
 	// The app's system-proxy client: through proxy_url when one is set, direct otherwise.
 	proxyURL, _ := op.SettingGetString(model.SettingKeyProxyURL)
 	httpClient, err := client.GetHTTPClientSystemProxy(strings.TrimSpace(proxyURL) != "")
@@ -160,6 +162,15 @@ func fetchSnapshot(ctx context.Context) (map[string]model.LLMPrice, error) {
 	if len(lib) < MinLibraryModels || (lastFetchedCount > 0 && len(lib) < lastFetchedCount/2) {
 		return nil, fmt.Errorf("%w: got %d", ErrLibraryTooSmall, len(lib))
 	}
+	if publishLimits {
+		limits := collectLimits(raw)
+		if len(limits) > 0 {
+			index := indexLimits(limits)
+			llmPriceLock.Lock()
+			liveLimits = index
+			llmPriceLock.Unlock()
+		}
+	}
 	return lib, nil
 }
 
@@ -175,7 +186,7 @@ var (
 func FetchSnapshot(ctx context.Context) (map[string]model.LLMPrice, time.Time, error) {
 	fetchMu.Lock()
 	defer fetchMu.Unlock()
-	lib, err := fetchSnapshot(ctx)
+	lib, err := fetchSnapshot(ctx, false)
 	if err != nil {
 		return nil, time.Time{}, err
 	}
@@ -219,7 +230,7 @@ func libraryViewPrice(lib map[string]model.LLMPrice, modelName string) (model.LL
 func FetchLibrary(ctx context.Context) (map[string]model.LLMPrice, error) {
 	fetchMu.Lock()
 	defer fetchMu.Unlock()
-	lib, err := fetchSnapshot(ctx)
+	lib, err := fetchSnapshot(ctx, true)
 	if err != nil {
 		return nil, err
 	}
@@ -327,8 +338,11 @@ func lookupLLMPrice(modelName string) *model.LLMPrice {
 	// must NOT shadow the models.dev catalog, or the model bills at 0 forever even though
 	// models.dev now prices it (e.g. gpt-5.6-sol). A deliberate free model would also have no
 	// catalog entry, so it still resolves to nil/0 below.
-	if price, err := op.LLMGet(modelName); err == nil && !price.IsZero() {
-		return &price
+	if info, ok := op.LLMGetInfo(modelName); ok && !info.IsZero() {
+		if info.Source != model.LLMSourceLibrary {
+			info.ContextRates = ""
+		}
+		return &info.LLMPrice
 	}
 	llmPriceLock.RLock()
 	defer llmPriceLock.RUnlock()
@@ -336,5 +350,6 @@ func lookupLLMPrice(modelName string) *model.LLMPrice {
 	if !ok {
 		return nil
 	}
+	price.ContextRates = "" // A catalog fallback is not an approved row.
 	return &price
 }

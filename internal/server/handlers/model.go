@@ -232,7 +232,7 @@ func listLLM(c *gin.Context) {
 	for _, m := range models {
 		item := llmListItem{LLMInfo: m, Priced: price.Priced(m.Name)}
 		if lib, ok := price.CatalogPrice(m.Name); ok {
-			sp := price.SyncPrice{Input: lib.Input, Output: lib.Output, CacheRead: lib.CacheRead, CacheWrite: lib.CacheWrite}
+			sp := price.SyncPrice{Input: lib.Input, Output: lib.Output, CacheRead: lib.CacheRead, CacheWrite: lib.CacheWrite, ContextRates: lib.Rates()}
 			item.Library = &sp
 		}
 		out = append(out, item)
@@ -326,6 +326,7 @@ func updateLLM(c *gin.Context) {
 		}
 		next.Source = stored.Source
 		if !next.LLMPrice.SameTokenPrice(stored.LLMPrice) {
+			next.ContextRates = ""
 			next.Source = sourceForEditedPrice(next.LLMPrice)
 		}
 		return next, nil

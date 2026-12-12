@@ -129,12 +129,12 @@ func TestRoutingSnapshotClampsUserAndLimit(t *testing.T) {
 func TestRoutingSnapshotColdSummaryCounts(t *testing.T) {
 	deps := routingTraceDeps{snapshot: func(int, int) relay.RoutingSnapshot {
 		return relay.RoutingSnapshot{Routes: []relay.RoutingTrace{
-			{Status: "failed", Tries: []relay.RoutingTry{{}, {}}},
+			{Status: "failed", Tries: []relay.RoutingTry{{ChannelID: 1}, {ChannelID: 1}, {ChannelID: 2, Status: "skipped"}}},
 			{Status: "ok"},
 		}}
 	}}
 	snap := loadRoutingSnapshot(context.Background(), deps, 0, routingSnapshotDefaultLimit)
-	if snap.Summary.Total != 2 || snap.Summary.Rerouted != 1 || snap.Summary.Errors != 1 {
+	if snap.Summary.Total != 2 || snap.Summary.Rerouted != 0 || snap.Summary.Errors != 1 {
 		t.Fatalf("summary=%+v, want total=2 rerouted=1 errors=1", snap.Summary)
 	}
 }
@@ -241,6 +241,7 @@ func TestRoutingSnapshotHydratesColdStartWithoutBodyLeak(t *testing.T) {
 					InputTokens:         1200,
 					OutputTokens:        300,
 					CacheHitTokens:      800,
+					CacheInputTokens:    1200,
 					Ftut:                420,
 					UseTime:             1600,
 					Cost:                0.012,
@@ -261,6 +262,9 @@ func TestRoutingSnapshotHydratesColdStartWithoutBodyLeak(t *testing.T) {
 		t.Fatalf("unexpected hydrated routes: %+v", snap.Routes)
 	}
 	r := snap.Routes[0]
+	if !r.Rerouted || r.PromptTokens != 1200 || r.Prompt == nil || r.Prompt.WindowModel != r.ServedModel {
+		t.Fatalf("bad prompt or reroute %+v", r)
+	}
 	if r.ID >= (1<<53) || r.ClientLabel != "Claude Code" || len(r.Tries) != 2 || len(r.Candidates) != 2 {
 		t.Fatalf("unexpected hydrated trace fields: %+v", r)
 	}

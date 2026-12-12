@@ -44,33 +44,27 @@ test('tilesOf produces non-overlapping bounded tiles including free space', () =
     }
 });
 
-test('modelWindow and cacheRate cover major families and edge cases', () => {
-    assert.equal(math.modelWindow('claude-opus-4-6-20260514-1m'), 1000000);
-    assert.equal(math.modelWindow('claude-sonnet-4-6'), 200000);
-    assert.equal(math.modelWindow('gpt-5.4'), 400000);
-    assert.equal(math.modelWindow('gemini-2.5-pro'), 1048576);
-    assert.equal(math.modelWindow('unknown-model'), 128000);
-
-    assert.equal(math.cacheRate({ inputTokens: 1000, outputTokens: 200, cacheReadTokens: 0, cacheWriteTokens: 0 }), null);
-    assert.equal(math.cacheRate({ inputTokens: 1000, outputTokens: 200, cacheReadTokens: 3000, cacheWriteTokens: 0 }), 0.75);
+test('normalized prompt total counts cache exactly once; output does not consume prompt space', () => {
+    const usage = { inputTokens: 1000, outputTokens: 500, cacheReadTokens: 600, cacheWriteTokens: 100 };
+    assert.equal(math.cacheRate(usage), 0.6);
+    assert.equal(math.cacheRate({ ...usage, cacheWriteTokens: 0 }), 0.6);
+    assert.equal(math.cacheRate({ ...usage, cacheReadTokens: 0, cacheWriteTokens: 0 }), null);
+    const fallback = math.breakdownOf(undefined, usage);
+    assert.equal(fallback.totalTokens, 1000);
+    assert.equal(fallback.parts.reduce((sum, part) => sum + part.tokens, 0), 1000);
+    assert.equal(fallback.parts[0].tokens, 300);
 });
 
-test('breakdownOf prefers real prompt parts, adds upstream delta, and falls back to real usage when prompt missing', () => {
-    const withPrompt = math.breakdownOf(
-        { window: 200000, tokens: 5000, parts: [{ kind: 'tools', tokens: 5000 }] },
-        { inputTokens: 2000, outputTokens: 300, cacheReadTokens: 6000, cacheWriteTokens: 0 },
-    );
-    assert.equal(withPrompt.fallback, false);
-    assert.equal(withPrompt.upstreamTokens, 3000);
-    assert.ok(withPrompt.parts.some((p) => p.kind === 'upstream' && p.tokens === 3000));
-
-    const fallback = math.breakdownOf(
-        undefined,
-        { inputTokens: 4000, outputTokens: 500, cacheReadTokens: 8000, cacheWriteTokens: 1000 },
-    );
-    assert.equal(fallback.fallback, true);
-    assert.equal(fallback.totalTokens, 13500);
-    assert.equal(fallback.parts.length, 4);
+test('estimated blocks scale both ways without changing published prompt parts', () => {
+    const prompt = { tokens: 1200, parts: [{ kind: 'chat', tokens: 800 }, { kind: 'tools', tokens: 400 }] };
+    for (const inputTokens of [1000, 1500]) {
+        const result = math.breakdownOf(prompt, { inputTokens });
+        assert.equal(result.totalTokens, inputTokens);
+        assert.equal(result.parts.reduce((sum, part) => sum + part.tokens, 0), inputTokens);
+        assert.equal(result.parts.length, 2);
+    }
+    assert.equal(prompt.parts[0].tokens, 800);
+    assert.equal(math.breakdownOf(prompt, {}).totalTokens, 1200);
 });
 
 test('copyFor resolves zh_hans, zh_hant, and en cleanly', () => {

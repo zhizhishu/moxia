@@ -31,6 +31,9 @@ export interface StageContext {
     live: boolean;
     activeTraceId?: number;
     sessionSeries?: ContextSessionPoint[];
+    sessionScoped?: boolean;
+    hydrated?: boolean;
+    attempt?: boolean;
 }
 
 export interface StageFooterProps {
@@ -186,6 +189,9 @@ export function StageFooter({
                         cacheWriteTokens={context.cacheWriteTokens}
                         live={context.live}
                         sessionSeries={context.sessionSeries}
+                        sessionScoped={context.sessionScoped}
+                        hydrated={context.hydrated}
+                        attempt={context.attempt}
                         activeTraceId={context.activeTraceId}
                         onSelectTrace={onSelectTrace}
                     />

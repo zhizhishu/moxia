@@ -40,8 +40,8 @@ func TestModelContextWindowFamilies(t *testing.T) {
 		{"", 128_000},
 	}
 	for _, c := range cases {
-		if got := ModelContextWindow(c.model); got != c.want {
-			t.Errorf("ModelContextWindow(%q) = %d, want %d", c.model, got, c.want)
+		if got := estimateModelWindow(c.model); got != c.want {
+			t.Errorf("estimateModelWindow(%q) = %d, want %d", c.model, got, c.want)
 		}
 	}
 }
@@ -312,5 +312,33 @@ func TestBuildRoutingPromptIsDeterministic(t *testing.T) {
 	b, _ := json.Marshal(BuildRoutingPrompt(req, "gpt-4o"))
 	if string(a) != string(b) {
 		t.Fatalf("non-deterministic prompt:\n%s\n%s", a, b)
+	}
+}
+
+func TestRoutingWindowFollowsAttemptThenWinner(t *testing.T) {
+	first := &RoutingPrompt{Window: 128000, Tokens: 42}
+	trace := RoutingTrace{Model: "alias", Prompt: first, Tries: []RoutingTry{{ChannelID: 1, UpstreamModel: "muse-ember-1.1"}}}
+	trace.RefreshRoutingWindow()
+	if trace.Prompt.Window != 1048576 || first.Window != 128000 || trace.Prompt.Tokens != 42 {
+		t.Fatal(trace.Prompt)
+	}
+	trace.Tries[0].RaceMode = true
+	trace.RefreshRoutingWindow()
+	if trace.Prompt.WindowModel != "alias" {
+		t.Fatal("pending race selected winner")
+	}
+	trace.Status, trace.ServedModel = "success", "openai/gpt-6.2-sol"
+	trace.RefreshRoutingWindow()
+	if ModelContextWindow("gpt-6.2-sol") != 1050000 || trace.Prompt.Window != 1050000 || trace.Prompt.MaxOutput != 128000 {
+		t.Fatal(trace.Prompt)
+	}
+}
+
+func TestRoutingSessionKeyRequiresConversationIdentity(t *testing.T) {
+	if RoutingSessionKey("same-user", "body:user") != "" || RoutingSessionKey("sticky", "moxia:request_fingerprint") != "" {
+		t.Fatal("caller-level or guessed identity must not label a session")
+	}
+	if RoutingSessionKey("a", "header:X-Session-Id") != "a" {
+		t.Fatal("explicit session was dropped")
 	}
 }

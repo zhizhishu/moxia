@@ -67,7 +67,7 @@ export function traceMetric(trace: RoutingTrace, id: MetricId): string {
         case 'ttft':
             return (trace.ttft_ms ?? 0) > 0 ? formatDurationMs(trace.ttft_ms ?? 0) : '-';
         case 'tokens': {
-            const sum = (trace.input_tokens ?? 0) + output;
+            const sum = (trace.prompt_tokens ?? trace.input_tokens ?? 0) + output;
             return sum > 0 ? String(sum) : '-';
         }
         case 'cache': {
@@ -222,7 +222,7 @@ export function buildStageFromTraces(
                 status: pickStatus,
                 silent,
                 bytes: trace.bytes_sent ?? 0,
-                tokens: (trace.output_tokens || trace.est_output_tokens || 0) + (trace.input_tokens ?? 0),
+                tokens: (trace.output_tokens || trace.est_output_tokens || 0) + (trace.prompt_tokens ?? trace.input_tokens ?? 0),
                 ageMs,
                 error: mask && attempt.error_msg ? maskText(attempt.error_msg) : attempt.error_msg,
             };
@@ -251,14 +251,17 @@ export function buildStageFromTraces(
               }
             : undefined;
     const focusCallerKey = focus ? callerKeyOf(focus) : '';
+    const session = focus?.session_key?.trim();
+    const promptTotal = (tr: RoutingTrace) =>
+        tr.prompt_tokens || (!tr.cache_read_tokens && !tr.cache_write_tokens ? tr.input_tokens ?? 0 : 0);
     const sessionSeries = focus
         ? [...allRoutes]
-              .filter((tr) => callerKeyOf(tr) === focusCallerKey)
+              .filter((tr) => callerKeyOf(tr) === focusCallerKey && (!session || tr.session_key === session))
               .reverse()
               .slice(-16)
               .map((tr) => ({
                   id: tr.id,
-                  tokens: tr.prompt?.tokens || (tr.input_tokens ?? 0) + (tr.cache_read_tokens ?? 0) + (tr.cache_write_tokens ?? 0),
+                  tokens: promptTotal(tr) || tr.prompt?.tokens || 0,
                   window: tr.prompt?.window || 0,
                   time: formatClock(tr.started_at),
               }))
@@ -266,11 +269,14 @@ export function buildStageFromTraces(
         : undefined;
     const context: StageContext | undefined = focus
         ? {
-              model: focus.served_model || focus.model,
+              model: focus.prompt?.window_model || focus.served_model || focus.model,
+              attempt: focus.status !== 'success' && !!focus.tries?.some((a) => a.status !== 'skipped' && !a.race_mode),
+              sessionScoped: !!session,
+              hydrated: focus.hydrated,
               callerLabel: focus.client_label || undefined,
               prompt: focus.prompt,
-              inputTokens: focus.input_tokens ?? 0,
-              outputTokens: focus.output_tokens || focus.est_output_tokens || 0,
+              inputTokens: promptTotal(focus),
+              outputTokens: focus.output_tokens ?? 0,
               cacheReadTokens: focus.cache_read_tokens ?? 0,
               cacheWriteTokens: focus.cache_write_tokens ?? 0,
               live: !focus.done,

@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/zhizhishu/moxia/internal/price"
 	tmodel "github.com/zhizhishu/moxia/internal/transformer/model"
 )
 const (
@@ -30,11 +31,36 @@ type RoutingPromptPart struct {
 }
 type RoutingPrompt struct {
 	Window int                 `json:"window"`
+	WindowSource string `json:"window_source"`
+	UsageEstimated bool `json:"usage_estimated,omitempty"`
+	WindowModel string `json:"window_model"`
+	MaxInput int `json:"max_input,omitempty"`
+	MaxOutput int `json:"max_output,omitempty"`
 	Tokens int                 `json:"tokens"`
 	Parts  []RoutingPromptPart `json:"parts"`
 }
-// ModelContextWindow mirrors context-window-math.ts so the card and relay agree.
+// Keep published prompts immutable. The content estimate does not change on retry.
+func (p *RoutingPrompt) withWindow(name string, oneMillion bool) *RoutingPrompt {
+	out := RoutingPrompt{Parts: []RoutingPromptPart{}}
+	if p != nil { out = *p }
+	limit, source := price.DisplayLimit(name)
+	lower := strings.ToLower(name)
+	if oneMillion && strings.Contains(lower, "claude") && !strings.Contains(lower, "haiku") {
+		limit.Context, source = 1_000_000, "channel"
+	}
+	if limit.Context == 0 { limit.Context = estimateModelWindow(name) }
+	out.Window, out.WindowModel, out.WindowSource = limit.Context, name, source
+	out.MaxInput, out.MaxOutput = limit.Input, limit.Output
+	return &out
+}
+
 func ModelContextWindow(modelName string) int {
+	if limit, _ := price.DisplayLimit(modelName); limit.Context > 0 { return limit.Context }
+	return estimateModelWindow(modelName)
+}
+
+// estimateModelWindow is only for IDs absent from the catalog and snapshot.
+func estimateModelWindow(modelName string) int {
 	m := strings.ToLower(strings.TrimSpace(modelName))
 	if i := strings.LastIndexByte(m, '/'); i >= 0 { m = m[i+1:] }
 	switch {
@@ -208,7 +234,7 @@ func BuildRoutingPrompt(req *tmodel.InternalLLMRequest, modelName string) *Routi
 	for _, tokens := range turns[:start] { if tokens > 0 { olderTokens += tokens; olderTurns++ } }
 	p.add("chat", "earlier", "more", olderTokens, olderTurns)
 	for i := start; i < len(turns); i++ { if turns[i] > 0 { p.add("chat", strconv.Itoa(i+1), "turn", turns[i], 0) } }
-	out := &RoutingPrompt{Window: ModelContextWindow(modelName), Parts: []RoutingPromptPart{}}
+	out := (&RoutingPrompt{Parts: []RoutingPromptPart{}}).withWindow(modelName, false)
 	for _, kind := range routingPromptKinds {
 		part := p.parts[kind]
 		if part == nil || part.Tokens <= 0 { continue }
@@ -217,4 +243,36 @@ func BuildRoutingPrompt(req *tmodel.InternalLLMRequest, modelName string) *Routi
 		out.Parts = append(out.Parts, *part)
 	}
 	return out
+}
+
+// RefreshRoutingWindow follows serial attempts, never the last racer merely
+// because it started last. A confirmed served model wins at completion.
+func (trace *RoutingTrace) RefreshRoutingWindow() {
+	name, channelID := trace.Model, 0
+	for i := len(trace.Tries)-1; i >= 0; i-- {
+		try := trace.Tries[i]
+		if try.Status == "skipped" { continue }
+		if try.RaceMode && try.Status != "success" {
+			if trace.Status == "success" { continue }
+			break
+		}
+		if try.UpstreamModel != "" { name = try.UpstreamModel }
+		channelID = try.ChannelID
+		break
+	}
+	if trace.Status == "success" && trace.ServedModel != "" { name = trace.ServedModel }
+	oneMillion := false
+	for _, c := range trace.Candidates {
+		if c.ChannelID == channelID { oneMillion = c.context1M; break }
+	}
+	trace.Prompt = trace.Prompt.withWindow(name, oneMillion)
+}
+
+// RoutingSessionKey excludes caller IDs, installation IDs and sticky-key fallbacks.
+func RoutingSessionKey(key, source string) string {
+	s := strings.ToLower(source)
+	if strings.Contains(s, "session") || strings.Contains(s, "thread") || strings.Contains(s, "conversation") || s == "client_metadata:"+codexMetadataWindowID {
+		return key
+	}
+	return ""
 }

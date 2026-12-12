@@ -1,7 +1,8 @@
 // Pure helpers for the price page and the "从上游更新价格" preview. No React here, so
 // node --test can run them (tests/price-sync.test.cjs).
 
-export type TokenPrice = { input: number; output: number; cache_read: number; cache_write: number };
+type BaseRates = { input: number; output: number; cache_read: number; cache_write: number };
+export type TokenPrice = BaseRates & { context_rates?: (BaseRates & { over: number; full_request: boolean })[] };
 
 export type SyncKind = 'new' | 'changed' | 'manual' | 'same';
 
@@ -14,6 +15,7 @@ export interface SyncItem {
     next: TokenPrice;
     big: boolean;
     has_per_call: boolean;
+    tier_change?: boolean;
 }
 
 export const PRICE_FIELDS = ['input', 'output', 'cache_read', 'cache_write'] as const;
@@ -26,7 +28,7 @@ export type PriceField = (typeof PRICE_FIELDS)[number];
 export function defaultSelected(items: SyncItem[]): Set<string> {
     return new Set(
         items
-            .filter((it) => it.kind === 'new' || (it.kind === 'changed' && !it.big))
+            .filter((it) => !it.tier_change && (it.kind === 'new' || (it.kind === 'changed' && !it.big)))
             .map((it) => it.name),
     );
 }

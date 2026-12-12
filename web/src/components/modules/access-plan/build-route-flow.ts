@@ -9,6 +9,15 @@ import { displayPriority, rotatePeers } from './route-mode';
 import { accessPlanText } from './text';
 import type { ChannelModelMapping, RouteTargetGroup } from './types';
 
+// Display only: match the channel's repeated [1m] suffix handling.
+function routeModelLabel(model: string) {
+    const trimmed = model.trim();
+    const base = trimmed.replace(/(?:\[1m\]\s*)+$/i, '').trim();
+    if (!base || base === trimmed) return trimmed;
+    if (base.toLowerCase() === 'claude-opus') return 'claude-opus-4-8';
+    return cleanOneMillionModelName(base + '[1m]');
+}
+
 // 手动三列布局：方案(左) → 家族彩色带(内含 请求列 + 目标列对齐)；连线由 React Flow 绑接口自动跟随
 export function buildRouteFlow(
     plan: AccessPlan,
@@ -45,7 +54,7 @@ export function buildRouteFlow(
                 position: { x: REQ_X, y: rowY + (rowH - REQ_H) / 2 },
                 zIndex: 1,
                 data: {
-                    requestModel: cleanOneMillionModelName(row.requestModel),
+                    requestModel: routeModelLabel(row.requestModel),
                     family: modelFamilyKey(row.requestModel),
                     // 行级 mode 来自分组（同一条规则只有一份）。
                     mode: row.mode,
@@ -98,7 +107,7 @@ export function buildRouteFlow(
                         rotatePeers: rotatePeers(target, row.targets, rowMode)
                             .map((peer) => channelNameByID.get(peer.channel_id) ?? `#${peer.channel_id}`)
                             .join('、'),
-                        upstreamModel: cleanOneMillionModelName(target.upstream_model || accessPlanText('routes.unset')),
+                        upstreamModel: routeModelLabel(target.upstream_model || accessPlanText('routes.unset')),
                         enabled: target.enabled,
                         fallback: fallbackModeLabel(target.fallback_mode, 'card'),
                         fallbackHint: fallbackModeLabel(target.fallback_mode, 'hint'),

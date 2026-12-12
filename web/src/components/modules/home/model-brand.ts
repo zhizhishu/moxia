@@ -6,10 +6,10 @@ import type { ModelHealthModel, ModelHealthProvider } from '@/api/endpoints/stat
  * served through an OpenAI-compatible channel is still DeepSeek. Home regroups the same
  * rows by request-model brand before rendering.
  */
-export type ModelBrandKey = 'openai' | 'claude' | 'gemini' | 'deepseek' | 'qwen' | 'glm' | 'other';
+export type ModelBrandKey = 'openai' | 'claude' | 'gemini' | 'deepseek' | 'qwen' | 'glm' | 'meta' | 'other';
 
 export const MODEL_BRAND_ORDER: readonly ModelBrandKey[] = [
-    'openai', 'claude', 'gemini', 'deepseek', 'qwen', 'glm', 'other',
+    'openai', 'claude', 'gemini', 'deepseek', 'qwen', 'glm', 'meta', 'other',
 ];
 
 export const MODEL_BRAND_LABELS: Record<ModelBrandKey, string> = {
@@ -19,12 +19,14 @@ export const MODEL_BRAND_LABELS: Record<ModelBrandKey, string> = {
     deepseek: 'DeepSeek',
     qwen: 'Qwen',
     glm: 'GLM',
+    meta: 'Meta',
     other: '其他',
 };
 
 // Brand checks that can collide with an adapter are resolved first: deepseek / qwen / glm
 // before the OpenAI fallback, so a model name can never be classified by its channel type.
 const BRAND_PATTERNS: ReadonlyArray<[ModelBrandKey, RegExp]> = [
+    ['meta', /(^|[/:])muse(?:[-.]|$)/],
     ['claude', /claude|anthropic/],
     ['deepseek', /deepseek|deep-seek/],
     ['qwen', /qwen|qwq|tongyi|通义/],

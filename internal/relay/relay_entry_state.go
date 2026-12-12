@@ -197,6 +197,7 @@ func (h *relayHandlerPhases) initRoutingTrace() {
 		APIKeyID:        requestState.APIKeyID,
 		APIKeyName:      requestState.APIKeyName,
 		ClientLabel:     ParseClientLabel(h.routingUserAgent()),
+		SessionKey:      RoutingSessionKey(h.clientSessionKey, h.clientSession.Source),
 		ClientIP:        h.routingClientIP(),
 		Endpoint:        requestState.Endpoint,
 		Model:           requestState.Model,
@@ -291,6 +292,7 @@ func (h *relayHandlerPhases) recordRoutingTryStart(channelID int, channelName st
 	if sticky {
 		trace.StickyHit = true
 	}
+	trace.RefreshRoutingWindow()
 	s.publishLocked(trace)
 }
 
@@ -355,6 +357,7 @@ func (h *relayHandlerPhases) recordRoutingTryEnd(status string, httpStatus int, 
 	}
 	h.routingLastHTTPStatus = httpStatus
 	h.routingLastTryStatus = status
+	trace.RefreshRoutingWindow()
 	s.publishLocked(trace)
 	s.mu.Unlock()
 }
@@ -397,6 +400,7 @@ func (h *relayHandlerPhases) finishRoutingTrace(status string, errMsg string) {
 	}
 	if h.metrics != nil {
 		trace.InputTokens = int(h.metrics.Stats.InputToken)
+		trace.PromptTokens = int(h.metrics.Stats.CacheInputToken)
 		trace.OutputTokens = int(h.metrics.Stats.OutputToken)
 		trace.CacheReadTokens = int(h.metrics.Stats.CacheHitToken)
 		trace.CacheWriteTokens = int(h.metrics.Stats.CacheWriteToken)
@@ -416,6 +420,8 @@ func (h *relayHandlerPhases) finishRoutingTrace(status string, errMsg string) {
 			trace.ServedModel = h.metrics.UpstreamDeclaredModel
 		}
 	}
+	trace.RefreshRoutingWindow()
+	trace.Prompt.UsageEstimated = h.metrics != nil && h.metrics.promptEstimated()
 	s.publishLocked(trace)
 	s.evictLocked()
 }

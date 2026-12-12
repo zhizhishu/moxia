@@ -46,9 +46,11 @@ func newFakeModelsDev(t *testing.T) *fakeModelsDev {
 			if out[provider] == nil {
 				out[provider] = map[string]map[string]any{"models": {}}
 			}
-			out[provider]["models"][id] = map[string]any{"id": id, "cost": map[string]float64{
-				"input": p.Input, "output": p.Output, "cache_read": p.CacheRead, "cache_write": p.CacheWrite,
-			}}
+			cost := map[string]any{"input": p.Input, "output": p.Output, "cache_read": p.CacheRead, "cache_write": p.CacheWrite}
+			if rates := p.Rates(); len(rates) == 1 {
+				cost["context_over_200k"] = rates[0].LLMPrice
+			}
+			out[provider]["models"][id] = map[string]any{"id": id, "cost": cost}
 		}
 		for i := 0; i < f.fillers; i++ {
 			add("openai", fmt.Sprintf("ps-filler-%03d", i), model.LLMPrice{Input: 1, Output: 2})
@@ -554,5 +556,33 @@ func TestPriceSyncMigratesLegacyRows(t *testing.T) {
 	// Classification never touches prices (per_call included).
 	if row := loadLLMRow(t, "ps-leg-zero"); row.PerCall != 0.3 || !row.TokenPriceIsZero() {
 		t.Fatalf("migration changed a price: %+v", row)
+	}
+}
+
+func TestPriceSyncTierOnlyChangeNeedsApproval(t *testing.T) {
+	ctx, f := setupPriceSync(t)
+	const id = "gemini-3.1-pro-preview"
+	old, _ := price.CatalogPrice(id)
+	t.Cleanup(func() { price.SetLLMPrice(id, old) })
+	createPriceSyncChannel(t, ctx, id)
+	base := p4(2, 12, 0.2, 0)
+	putRow(t, ctx, id, base, model.LLMSourceLibrary)
+	base.ContextRates = model.EncodeContextRates([]model.ContextRate{{Over: 200000, LLMPrice: p4(4, 18, 0.4, 0)}})
+	f.set("google", id, base)
+	item := itemsByName(previewViaHandler(t))[id]
+	if !item.TierChange || item.Kind != price.SyncKindChanged || len(item.Next.ContextRates) != 1 || loadLLMRow(t, id).ContextRates != "" {
+		t.Fatalf("bad preview: %+v", item)
+	}
+	if run := price.AutoSync(ctx); run.Held != 1 || loadLLMRow(t, id).ContextRates != "" {
+		t.Fatalf("automatic tier activation: %+v", run)
+	}
+	apply := func() int { return callHandler(t, applyPriceSync, http.MethodPost, "/api/v1/model/price-sync/apply", applyBody(t, item)).Code }
+	item.Next.ContextRates[0].Input++
+	if apply() != http.StatusConflict || loadLLMRow(t, id).ContextRates != "" {
+		t.Fatal("tampered quote was accepted")
+	}
+	item.Next.ContextRates[0].Input--
+	if apply() != http.StatusOK || loadLLMRow(t, id).ForPrompt(200001).Input != 4 {
+		t.Fatal("approved tier not persisted")
 	}
 }

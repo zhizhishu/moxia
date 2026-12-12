@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { CSSProperties } from 'react';
-import { useTranslations } from 'next-intl';
+import { useLocale, useTranslations } from 'next-intl';
 import { Check, Info, Loader, Lock, Minus, RefreshCw, Search, TriangleAlert } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
@@ -99,6 +99,7 @@ function PriceDelta({ item, field, align = 'left' }: { item: SyncItem; field: Pr
 
 function ItemBadges({ item }: { item: SyncItem }) {
     const t = useTranslations('model.priceSync.preview');
+    const en = useLocale().startsWith('en');
     const manualPrice = `${item.current.input.toFixed(2)} / ${item.current.output.toFixed(2)}`;
     const ratio = biggestRatio(item.current, item.next);
     const bigText = ratio > 0
@@ -130,6 +131,19 @@ function ItemBadges({ item }: { item: SyncItem }) {
                     </Hint>
                 )}
             </div>
+            {item.tier_change && <div className="mt-1 text-xs text-muted-foreground">{en ? 'Context rates changed · review required' : '阶梯价有变，需确认'}</div>}
+            {item.tier_change && item.current.context_rates?.map((rate, index) => (
+                <div key={index} className="mt-1 break-words text-xs text-muted-foreground line-through">
+                    {rate.over.toLocaleString()} tokens · {PRICE_FIELDS.map((f) => formatPrice(rate[f])).join(' / ')}
+                </div>
+            ))}
+            {item.next.context_rates?.map((rate, index) => (
+                <div key={index} className="mt-1 break-words text-xs text-muted-foreground">
+                    {rate.full_request ? (en ? 'Full request > ' : '整单 > ') : (en ? 'Unverified, not billed · ' : '待核，不计费 · ')}{rate.over.toLocaleString()} tokens
+                    {' · '}{en ? 'In / Out / Read / Write' : '入 / 出 / 读 / 写'}{' '}
+                    {PRICE_FIELDS.map((f) => formatPrice(rate[f])).join(' / ')}
+                </div>
+            ))}
             {item.kind === 'manual' && <div className="mt-0.5 text-xs text-muted-foreground">{t('manualSub')}</div>}
             {item.kind === 'changed' && item.big && <div className="mt-0.5 text-xs text-amber-700 dark:text-amber-400">{bigText}</div>}
         </div>
