@@ -172,19 +172,19 @@ test('A/model: the auto-sync dialog settles every write, refreshes real state an
     assert.match(source, /if \(savedCount > 0\) toast\.success/);
 });
 
-test('A/redact: an empty detector string means all seven letters, in data and in rendering', () => {
+test('A/redact: an empty detector string means all eight letters, in data and in rendering', () => {
     const flags = load('src/components/modules/redact/flags.ts');
-    assert.equal(flags.ALL_REDACT_FLAGS, 'HPSIBEG');
-    assert.deepEqual(flags.DETECTORS.map((d) => d.letter), ['H', 'P', 'S', 'I', 'B', 'E', 'G']);
-    assert.equal(flags.resolveFlags(''), 'HPSIBEG', '空串 = 全部七个');
-    assert.equal(flags.resolveFlags('  '), 'HPSIBEG');
+    assert.equal(flags.ALL_REDACT_FLAGS, 'HPSIBEGM');
+    assert.deepEqual(flags.DETECTORS.map((d) => d.letter), ['H', 'P', 'S', 'I', 'B', 'E', 'G', 'M']);
+    assert.equal(flags.resolveFlags(''), 'HPSIBEGM', '空串 = 全部八个');
+    assert.equal(flags.resolveFlags('  '), 'HPSIBEGM');
     assert.equal(flags.resolveFlags('hbs'), 'HSB');    assert.equal(flags.normalizeFlags('GPH'), 'HPG', '规范化后按字母表顺序');
     assert.equal(flags.normalizeFlags(''), '');
 
     // 页面与渠道卡都必须先 resolve，再渲染/显示“全部检测器”。
     for (const file of [REDACT, 'redact/ChannelRedactCard.tsx']) {
         const source = mod(file);
-        assert.match(source, /resolveFlags\(/, `${file}: 空串必须先翻成七个字母`);
+        assert.match(source, /resolveFlags\(/, `${file}: 空串必须先翻成八个字母`);
         assert.doesNotMatch(source, /effectiveFlags === ''/, `${file}: 不能再把空串当“一个都没开”`);
     }
     assert.match(mod(REDACT), /t\('global\.allDetectors'\)/);

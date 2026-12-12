@@ -28,7 +28,7 @@ function leafKeys(object, prefix = '') {
     }).sort();
 }
 
-test('detector distribution: HPSIBEG order, zero-fill, weighted share, junk ignored', () => {
+test('detector distribution: HPSIBEGM order, zero-fill, weighted share, junk ignored', () => {
     const distribution = model.normalizeDetectorDistribution([
         { detector: 'H', hits: 3 },
         { detector: 'h', hits: 1 },
@@ -37,8 +37,8 @@ test('detector distribution: HPSIBEG order, zero-fill, weighted share, junk igno
         { detector: 'E', hits: -1 },
         { detector: 'P', hits: Number.NaN },
     ]);
-    assert.deepEqual(distribution.map((entry) => entry.letter), ['H', 'P', 'S', 'I', 'B', 'E', 'G']);
-    assert.deepEqual(distribution.map((entry) => entry.hits), [4, 0, 0, 0, 0, 0, 4]);
+    assert.deepEqual(distribution.map((entry) => entry.letter), ['H', 'P', 'S', 'I', 'B', 'E', 'G', 'M']);
+    assert.deepEqual(distribution.map((entry) => entry.hits), [4, 0, 0, 0, 0, 0, 4, 0]);
     assert.equal(distribution[0].share, 0.5);
     assert.equal(distribution[6].share, 0.5);
     assert.equal(distribution.reduce((sum, entry) => sum + entry.share, 0), 1);
@@ -48,7 +48,7 @@ test('detector distribution: HPSIBEG order, zero-fill, weighted share, junk igno
 
     for (const input of [undefined, []]) {
         const empty = model.normalizeDetectorDistribution(input);
-        assert.equal(empty.length, 7);
+        assert.equal(empty.length, 8);
         assert.ok(empty.every((entry) => entry.hits === 0 && entry.share === 0), 'no hits must not fake a share');
     }
 });
