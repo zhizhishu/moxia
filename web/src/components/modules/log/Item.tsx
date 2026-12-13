@@ -219,12 +219,12 @@ export const LogCard = React.memo(function LogCard({
     // 客户端 / 被动结论徽标在手机端要紧凑（见 compactBadgeSlot）：只克隆触发器里的 Badge，
     // 不碰 item/badges.tsx 与 item/passive.tsx。
     const passiveSlot = compactBadgeSlot(renderPassiveBadge(log, passiveVerdictResult, t));
-    const { sourceSlot, autoRescueSlot, clientSlot: rawClientSlot, auditSlot: rawAuditSlot, detailsSlot } = useHeaderBadges(log, p, canViewDetails, t);
+    const { mcpBadgeSlot, autoRescueSlot, clientSlot: rawClientSlot, auditSlot: rawAuditSlot, detailsSlot } = useHeaderBadges(log, p, canViewDetails, t);
     const clientSlot = compactBadgeSlot(rawClientSlot);
     const auditSlot = compactBadgeSlot(rawAuditSlot);
     const tpsSlot = useThroughputBadge(log, p.isModelTest, p.requestEndpoint, t);
     // 第 2 条带的前半段（API Key + 用户）由 card-summary 出，和客户端/审计/回显同带。
-    const identitySlot = <>{sourceSlot}{renderCardIdentity(log, p, canViewDetails, sensitiveVisible, t)}</>;
+    const identitySlot = <>{mcpBadgeSlot}{renderCardIdentity(log, p, canViewDetails, sensitiveVisible, t)}</>;
     const [isDiagnosticExpanded, setIsDiagnosticExpanded] = useState(false);
     const [isTechExpanded, setIsTechExpanded] = useState(false);
     const handleDetailOpenChange = useCallback((open: boolean) => {
@@ -317,7 +317,7 @@ export const LogCard = React.memo(function LogCard({
                     <LogDetailQuery logId={log.id}>
                         <div className="my-3 flex min-w-0 flex-wrap items-center gap-2 text-sm">
                             <ModelAvatar size={28} />
-                            {sourceSlot}
+                            {mcpBadgeSlot}
                             <LogRouteHeader variant="detail" {...routeProps} passiveSlot={passiveSlot} />
                         </div>
                         {detailBody}
@@ -340,7 +340,7 @@ export const LogCard = React.memo(function LogCard({
                         <MorphingDialogClose className="top-4 right-5 text-muted-foreground hover:text-foreground transition-colors max-sm:hidden max-md:hidden" />
                         <MorphingDialogTitle className="mb-3 flex min-w-0 flex-wrap items-center gap-2 text-sm max-md:mt-2 md:pr-9">
                             <ModelAvatar size={28} />
-                            {sourceSlot}
+                            {mcpBadgeSlot}
                             <LogRouteHeader variant="detail" {...routeProps} passiveSlot={passiveSlot} />
                             {onNavigate ? <span className="ml-auto flex shrink-0 items-center gap-1 max-md:hidden"><DetailNavigation onNavigate={onNavigate} canNavigatePrev={canNavigatePrev} canNavigateNext={canNavigateNext} /></span> : null}
                         </MorphingDialogTitle>

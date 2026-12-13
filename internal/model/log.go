@@ -328,10 +328,10 @@ type RelayLog struct {
 }
 
 type RelayLogUserSummary struct {
-	ID              int64  `json:"id"`
-	UserID          int    `json:"user_id"`
-	APIKeyID        int    `json:"api_key_id"`
-	Time            int64  `json:"time"`
+	ID              int64   `json:"id"`
+	UserID          int     `json:"user_id"`
+	APIKeyID        int     `json:"api_key_id"`
+	Time            int64   `json:"time"`
 	RequestEndpoint string  `json:"request_endpoint"`
 	RequestPath     string  `json:"request_path"`
 	RequestSource   *string `json:"request_source,omitempty"`
