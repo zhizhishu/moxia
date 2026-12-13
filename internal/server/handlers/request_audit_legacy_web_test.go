@@ -132,11 +132,11 @@ function compile(base) {
 }
 
 const { RiskAudit } = compile(path.join(src, 'components/modules/risk-audit/index.tsx'));
-function render(config, visibleRecords = [], dailyRows = []) {
+function render(config, visibleRecords = [], dailyRows = [], initialTab = 'decisions') {
     raw = JSON.stringify(config);
     records = visibleRecords;
     rows = dailyRows;
-    return renderToStaticMarkup(React.createElement(RiskAudit));
+    return renderToStaticMarkup(React.createElement(RiskAudit, { initialTab }));
 }
 function beforeSection(html, heading) {
     const index = html.indexOf(heading);
@@ -160,19 +160,25 @@ case 'completed-or-disabled':
     assert.ok(!render({ ...rawBase, enabled: false }).includes(warning));
     break;
 case 'record-label': {
-    const html = render(rawBase, [record]);
-    const beforeCost = beforeSection(html, messages.riskAudit.cost.title);
-    assert.match(beforeCost, /<tr\b[\s\S]*?配置不完整\s*·\s*未审[\s\S]*?<\/tr>/, 'the individual record must display ' + label);
+    const html = render(rawBase, [record], [], 'records');
+    const recordsStart = html.indexOf(messages.riskAudit.records.title);
+    assert.ok(recordsStart >= 0, 'the risk audit section did not render: ' + messages.riskAudit.records.title);
+    const recordsHtml = html.slice(recordsStart);
+    assert.match(recordsHtml, /<tr\b[\s\S]*?配置不完整\s*·\s*未审[\s\S]*?<\/tr>/, 'the individual record must display ' + label);
     break;
 }
 case 'daily-column': {
-    const html = render(rawBase, [], [daily]);
-    const cost = html.slice(html.indexOf(messages.riskAudit.cost.title));
-    const header = Array.from(cost.matchAll(/<th\b[^>]*>([\s\S]*?)<\/th>/gi));
+    const html = render(rawBase, [], [daily], 'records');
+    const costStart = html.indexOf(messages.riskAudit.cost.title);
+    assert.ok(costStart >= 0, 'the risk audit section did not render: ' + messages.riskAudit.cost.title);
+    const recordsStart = html.indexOf(messages.riskAudit.records.title, costStart);
+    const cost = recordsStart >= 0 ? html.slice(costStart, recordsStart) : html.slice(costStart);
+    const thead = cost.match(/<thead\b[^>]*>([\s\S]*?)<\/thead>/i)?.[1] ?? '';
+    const header = Array.from(thead.matchAll(/<th\b[^>]*>([\s\S]*?)<\/th>/gi));
     const index = header.findIndex((match) => match[1].replace(/<[^>]+>/g, '').includes('配置不完整'));
     assert.ok(index >= 0, 'the daily table needs a separate configuration-incomplete column');
     const body = cost.match(/<tbody\b[^>]*>([\s\S]*?)<\/tbody>/i)?.[1] ?? '';
-    const cells = Array.from(body.matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/gi));
+    const cells = Array.from(body.matchAll(/<(?:th|td)\b[^>]*>([\s\S]*?)<\/(?:th|td)>/gi));
     assert.equal(cells[index]?.[1].replace(/<[^>]+>/g, '').trim(), '37', 'the daily column should show the incomplete count');
     break;
 }

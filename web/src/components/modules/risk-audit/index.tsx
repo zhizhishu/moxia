@@ -8,9 +8,9 @@ import { ruleDialogOthers } from './rule-draft';
 
 import { useRiskAuditPage } from './use-risk-audit-page';
 import { RiskOverview } from './risk-overview';
-import { RiskTabs, SharedAuditSettings } from './risk-tabs';
+import { RiskTabs, SharedAuditSettings, type RiskAuditTab } from './risk-tabs';
 
-export function RiskAudit() {
+export function RiskAudit({ initialTab }: { initialTab?: RiskAuditTab } = {}) {
     // 方案列表在页面顶层查一次（范围卡的方案 / 方案内渠道选择器要用真实方案名，自己不另查一份）。
     const { data: plans = [] } = useAccessPlanList();
     // 页面语言（provider 给的是 zh-Hans / zh-Hant / en）：预设包规则要跟着 UI 语言走，hook 自己不读 useLocale。
@@ -45,7 +45,7 @@ export function RiskAudit() {
 
             <RiskOverview state={state} />
             <SharedAuditSettings state={state} />
-            <RiskTabs state={state} />
+            <RiskTabs state={state} initialTab={initialTab} />
             </div>
 
             {editing ? (

@@ -16,9 +16,9 @@ import { normalizePresetLocale } from './rule-presets';
 import { scopeExcludeTargets, scopeFullyExcluded, scopeRefs, scopeTargets } from './scope-draft';
 import type { useRiskAuditPage } from './use-risk-audit-page';
 
-type Props = { state: ReturnType<typeof useRiskAuditPage> };
 const TABS = ['decisions', 'openai', 'reply', 'records'] as const;
-type Tab = typeof TABS[number];
+export type RiskAuditTab = typeof TABS[number];
+type Props = { state: ReturnType<typeof useRiskAuditPage>; initialTab?: RiskAuditTab };
 
 const COPY = {
     zh_hans: {
@@ -56,12 +56,12 @@ export function SharedAuditSettings({ state }: Props) {
     );
 }
 
-export function RiskTabs({ state }: Props) {
-    const [tab, setTab] = useState<Tab>('decisions');
+export function RiskTabs({ state, initialTab }: Props) {
+    const [tab, setTab] = useState<RiskAuditTab>(initialTab ?? 'decisions');
     const copy = COPY[normalizePresetLocale(state.locale)];
     return (
         <>
-            <Seg<Tab>
+            <Seg<RiskAuditTab>
                 glide
                 value={tab}
                 onChange={setTab}
