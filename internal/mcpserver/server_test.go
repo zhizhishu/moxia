@@ -455,9 +455,13 @@ func TestMCPIntegration(t *testing.T) {
 				t.Fatalf("stats=%+v want=%+v", payload.Data, want)
 			}
 			if !user.IsAdmin() {
+				if len(payload.Data.TopUsers) != 0 || len(payload.Data.TopChannels) != 0 {
+					t.Fatalf("non-admin must not see top_users/top_channels: users=%+v channels=%+v", payload.Data.TopUsers, payload.Data.TopChannels)
+				}
 				for _, key := range payload.Data.TopKeys {
-					if key.APIKeyID != e.keys[user.ID-e.users[0].ID].ID {
-						t.Fatalf("cross-user top key: %+v", key)
+					apiKey, getErr := op.APIKeyGet(key.APIKeyID, e.ctx)
+					if getErr != nil || apiKey.UserID != user.ID {
+						t.Fatalf("cross-user top key: %+v (lookup=%+v err=%v)", key, apiKey, getErr)
 					}
 				}
 			}
