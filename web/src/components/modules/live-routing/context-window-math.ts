@@ -1,6 +1,6 @@
 /*
 MIT License — portions adapted from magpie-learning context.js (cellsOf, squarify,
-tilesOf). Copyright (c) magpie-learning contributors. Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions: The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+tilesOf, headroom). Copyright (c) 2026 yetone. Copyright (c) magpie-learning contributors. Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions: The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 */
 export interface RoutingPromptItem { name: string; tokens: number; tag?: string; n?: number }
 export interface RoutingPromptPart { kind: string; tokens: number; items?: RoutingPromptItem[] }
@@ -10,9 +10,21 @@ export interface ContextSessionPoint { id: number; tokens: number; window: numbe
 export interface ContextUsage { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number }
 export interface ContextBreakdown { parts: RoutingPromptPart[]; totalTokens: number; fallback: boolean }
 export interface ContextCell { kind: string; item: number }
-export interface ContextTile { key: string; kind: string; free?: boolean; name?: string; tag?: string; n?: number; more?: number; tokens: number; x: number; y: number; w: number; h: number }
+export interface ContextTile { key: string; kind: string; itemIndices?: number[]; free?: boolean; name?: string; tag?: string; n?: number; more?: number; tokens: number; x: number; y: number; w: number; h: number }
 export interface SquarifyRect<T> { a: T; x: number; y: number; w: number; h: number }
 export const CELLS = 400;
+
+// As in Magpie, ignore compactions and use the upper median of positive steps.
+export function headroom(series: readonly Pick<ContextSessionPoint, 'tokens'>[], free: number): number | null {
+  const steps: number[] = [];
+  for (let i = 1; i < series.length; i++) {
+    const growth = series[i].tokens - series[i - 1].tokens;
+    if (growth > 0) steps.push(growth);
+  }
+  steps.sort((a, b) => a - b);
+  return steps.length ? Math.floor(Math.max(0, free) / steps[steps.length >> 1]) : null;
+}
+
 export const PROMPT_KINDS = ['system', 'tools', 'skills', 'memory', 'files', 'results', 'chat'] as const;
 const RANK = new Map<string, number>(PROMPT_KINDS.map((kind, i) => [kind, i]));
 const positive = (n: unknown): number => (typeof n === 'number' && Number.isFinite(n) && n > 0 ? n : 0);
@@ -139,9 +151,17 @@ export function tilesOf(parts: RoutingPromptPart[], totalTokens: number, window:
         continue;
       }
       for (const q of laid) {
-        const t = q.a;
-        if (t.item) tiles.push({ key: part.kind + '\0' + (t.item.item.tag ?? '') + '\0' + t.item.item.name, kind: part.kind, name: t.item.item.name, tag: t.item.item.tag, n: t.item.item.n, tokens: t.item.tokens, x: q.x, y: q.y, w: q.w, h: q.h });
-        else if (t.rest) tiles.push({ key: part.kind + '\0rest', kind: part.kind, more: t.rest.length, tokens: t.rest.reduce((s, item) => s + item.tokens, 0), x: q.x, y: q.y, w: q.w, h: q.h });
+        const { item, rest } = q.a;
+        // Keep source indices: item names can repeat, and a tile can group several rows.
+        const rect = { kind: part.kind, x: q.x, y: q.y, w: q.w, h: q.h };
+        if (item) tiles.push({
+          ...rect, key: [part.kind, item.item.tag, item.item.name, item.index].join('\0'),
+          itemIndices: [item.index], name: item.item.name, tag: item.item.tag, n: item.item.n, tokens: item.tokens,
+        });
+        else if (rest) tiles.push({
+          ...rect, key: part.kind + '\0rest', itemIndices: rest.map((it) => it.index),
+          more: rest.length, tokens: rest.reduce((s, it) => s + it.tokens, 0),
+        });
       }
     }
   }
@@ -155,6 +175,12 @@ export function cacheRate(usage: ContextUsage): number | null {
   const total = positive(usage.inputTokens);
   const read = positive(usage.cacheReadTokens), write = positive(usage.cacheWriteTokens);
   return total > 0 && read + write > 0 && read + write <= total ? read / total : null;
+}
+export function cacheSummary(usage: ContextUsage) {
+  const rate = cacheRate(usage);
+  if (rate === null) return null;
+  const cached = positive(usage.cacheReadTokens);
+  return { rate, cached, fresh: usage.inputTokens - cached };
 }
 export function usageParts(usage: ContextUsage): RoutingPromptPart[] {
   const total = positive(usage.inputTokens);
@@ -188,12 +214,12 @@ export function normalizeLocale(locale: string): 'zh_hans' | 'zh_hant' | 'en' {
   if (tag.startsWith('zh-hant') || tag === 'zh-tw' || tag === 'zh-hk') return 'zh_hant';
   if (tag.startsWith('zh')) return 'zh_hans'; return 'en';
 }
-const COPY_KEYS = ['title', 'live', 'counted', 'estimated', 'contextUsed', 'tokens', 'full', 'free', 'remaining', 'cache', 'hit', 'cached', 'fresh', 'read', 'write', 'cacheUnknown', 'cacheLive', 'cacheNone', 'contents', 'all', 'showAll', 'showFewer', 'nothing', 'freeSpace', 'map', 'grid', 'view', 'healthy', 'filling', 'nearFull', 'partSystem', 'partTools', 'partSkills', 'partMemory', 'partFiles', 'partResults', 'partChat', 'partUpstream', 'usageInput', 'usageCacheWrite', 'usageCacheRead', 'usageOutput', 'usageNote', 'image', 'document', 'audio', 'file', 'system', 'instructions', 'memory', 'reminders', 'skills', 'available_skills', 'toolResult', 'turn', 'earlier', 'more', 'upstream', 'session', 'requests', 'callerRecent', 'runtime', 'history', 'attempt', 'unknown'] as const;
+const COPY_KEYS = ['title', 'live', 'counted', 'estimated', 'contextUsed', 'tokens', 'full', 'free', 'remaining', 'cache', 'hit', 'cached', 'fresh', 'read', 'write', 'cacheUnknown', 'cacheLive', 'cacheNone', 'contents', 'all', 'showAll', 'showFewer', 'nothing', 'freeSpace', 'map', 'grid', 'view', 'healthy', 'filling', 'nearFull', 'partSystem', 'partTools', 'partSkills', 'partMemory', 'partFiles', 'partResults', 'partChat', 'partUpstream', 'usageInput', 'usageCacheWrite', 'usageCacheRead', 'usageOutput', 'usageNote', 'image', 'document', 'audio', 'file', 'system', 'instructions', 'memory', 'reminders', 'skills', 'available_skills', 'toolResult', 'turn', 'earlier', 'more', 'upstream', 'session', 'requests', 'callerRecent', 'runtime', 'history', 'attempt', 'unknown', 'headroom', 'previous', 'cacheDetail'] as const;
 export type ContextCopy = Record<(typeof COPY_KEYS)[number], string>;
 const copy = (values: readonly string[]): ContextCopy => Object.fromEntries(COPY_KEYS.map((key, i) => [key, values[i]])) as ContextCopy;
 export const COPY: Record<'zh_hans' | 'zh_hant' | 'en', ContextCopy> = {
-  zh_hans: copy(['上下文窗口', '实时', '已计量', '估算', '上下文占用', 'tokens', '{pct} 已满', '{tokens} 空闲', '剩余', '提示缓存', '命中', '已缓存', '新增', '读取', '写入', '供应商未提供', '等待供应商答复后读取', '没有缓存数据', '内容', '全部', '展开全部 {n}', '收起', '没有可显示的内容', '空闲空间', '上下文地图', '块状网格', '视图', '健康', '接近满', '即将满', '系统提示', '工具', '技能', '记忆', '文件', '工具结果', '对话', '分块为估算', '输入（用量）', '缓存写入（用量）', '缓存读取（用量）', '输出（用量）', '仅显示真实用量：请求内容明细不可用', '图片', '文档', '音频', '文件', '系统', '指令', '记忆', '提醒', '技能', '技能列表', '工具结果', '第 {n} 轮', '{n} 个较早轮次', '另外 {n} 项', '分块为估算', '本会话', '{n} 个请求', '该调用方近 {n} 次', '运行库', '按当前目录估算', '尝试', '未知']),
-  zh_hant: copy(['上下文視窗', '即時', '已計量', '估算', '上下文佔用', 'tokens', '{pct} 已滿', '{tokens} 空閒', '剩餘', '提示快取', '命中', '已快取', '新增', '讀取', '寫入', '供應商未提供', '等待供應商答覆後讀取', '沒有快取資料', '內容', '全部', '展開全部 {n}', '收合', '沒有可顯示的內容', '空閒空間', '上下文地圖', '區塊網格', '檢視', '健康', '接近滿', '即將滿', '系統提示', '工具', '技能', '記憶', '檔案', '工具結果', '對話', '分塊為估算', '輸入（用量）', '快取寫入（用量）', '快取讀取（用量）', '輸出（用量）', '僅顯示真實用量：請求內容明細不可用', '圖片', '文件', '音訊', '檔案', '系統', '指令', '記憶', '提醒', '技能', '技能清單', '工具結果', '第 {n} 輪', '{n} 個較早輪次', '另外 {n} 項', '分塊為估算', '本工作階段', '{n} 個請求', '該呼叫方近 {n} 次', '執行階段', '按目前目錄估算', '嘗試', '未知']),
-  en: copy(['Context window', 'Live', 'Counted', 'Estimated', 'Context used', 'tokens', '{pct} full', '{tokens} free', 'remaining', 'Prompt cache', 'hit', 'cached', 'new', 'read', 'write', 'The vendor did not say', 'Read once the vendor answers', 'No cache data', 'Contents', 'All', 'Show all {n}', 'Show fewer', 'Nothing to show', 'Free space', 'Context map', 'Block grid', 'View', 'Healthy', 'Filling up', 'Near full', 'System prompt', 'Tools', 'Skills', 'Memory', 'Files', 'Tool results', 'Conversation', 'Estimated breakdown', 'Input (usage)', 'Cache write (usage)', 'Cache read (usage)', 'Output (usage)', 'Real usage only: the request contents are unavailable', 'Image', 'Document', 'Audio', 'File', 'System', 'Instructions', 'Memory', 'Reminders', 'Skills', 'Available skills', 'Tool result', 'Turn {n}', '{n} earlier turns', '{n} more', 'Estimated breakdown', 'This session', '{n} requests', 'Last {n} for this caller', 'Runtime', 'Current estimate', 'Attempt', 'Unknown']),
+  zh_hans: copy(['上下文窗口', '实时', '已计量', '估算', '上下文占用', 'tokens', '{pct} 已满', '{tokens} 空闲', '剩余', '提示缓存', '命中', '已缓存', '新增', '读取', '写入', '供应商未提供', '等待供应商答复后读取', '没有缓存数据', '内容', '全部', '展开全部 {n}', '收起', '没有可显示的内容', '空闲空间', '上下文地图', '块状网格', '视图', '健康', '接近满', '即将满', '系统提示', '工具', '技能', '记忆', '文件', '工具结果', '对话', '分块为估算', '输入（用量）', '缓存写入（用量）', '缓存读取（用量）', '输出（用量）', '仅显示真实用量：请求内容明细不可用', '图片', '文档', '音频', '文件', '系统', '指令', '记忆', '提醒', '技能', '技能列表', '工具结果', '第 {n} 轮', '{n} 个较早轮次', '另外 {n} 项', '分块为估算', '本会话', '{n} 个请求', '该调用方近 {n} 次', '运行库', '按当前目录估算', '尝试', '未知', '~{n} 个请求余量', '上次请求', '已缓存 {cached} · 新增 {fresh}']),
+  zh_hant: copy(['上下文視窗', '即時', '已計量', '估算', '上下文佔用', 'tokens', '{pct} 已滿', '{tokens} 空閒', '剩餘', '提示快取', '命中', '已快取', '新增', '讀取', '寫入', '供應商未提供', '等待供應商答覆後讀取', '沒有快取資料', '內容', '全部', '展開全部 {n}', '收合', '沒有可顯示的內容', '空閒空間', '上下文地圖', '區塊網格', '檢視', '健康', '接近滿', '即將滿', '系統提示', '工具', '技能', '記憶', '檔案', '工具結果', '對話', '分塊為估算', '輸入（用量）', '快取寫入（用量）', '快取讀取（用量）', '輸出（用量）', '僅顯示真實用量：請求內容明細不可用', '圖片', '文件', '音訊', '檔案', '系統', '指令', '記憶', '提醒', '技能', '技能清單', '工具結果', '第 {n} 輪', '{n} 個較早輪次', '另外 {n} 項', '分塊為估算', '本工作階段', '{n} 個請求', '該呼叫方近 {n} 次', '執行階段', '按目前目錄估算', '嘗試', '未知', '~{n} 個請求餘量', '上次請求', '已快取 {cached} · 新增 {fresh}']),
+  en: copy(['Context window', 'Live', 'Counted', 'Estimated', 'Context used', 'tokens', '{pct} full', '{tokens} free', 'remaining', 'Prompt cache', 'hit', 'cached', 'new', 'read', 'write', 'The vendor did not say', 'Read once the vendor answers', 'No cache data', 'Contents', 'All', 'Show all {n}', 'Show fewer', 'Nothing to show', 'Free space', 'Context map', 'Block grid', 'View', 'Healthy', 'Filling up', 'Near full', 'System prompt', 'Tools', 'Skills', 'Memory', 'Files', 'Tool results', 'Conversation', 'Estimated breakdown', 'Input (usage)', 'Cache write (usage)', 'Cache read (usage)', 'Output (usage)', 'Real usage only: the request contents are unavailable', 'Image', 'Document', 'Audio', 'File', 'System', 'Instructions', 'Memory', 'Reminders', 'Skills', 'Available skills', 'Tool result', 'Turn {n}', '{n} earlier turns', '{n} more', 'Estimated breakdown', 'This session', '{n} requests', 'Last {n} for this caller', 'Runtime', 'Current estimate', 'Attempt', 'Unknown', '~{n} requests of headroom', 'Last request', '{cached} cached · {fresh} new']),
 };
 export function copyFor(locale: string): ContextCopy { return COPY[normalizeLocale(locale)]; }

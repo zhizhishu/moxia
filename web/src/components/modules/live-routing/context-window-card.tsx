@@ -2,11 +2,12 @@
 
 import './context-window.css';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useLocale } from 'next-intl';
+import { ClientIcon } from '@/lib/client-icons';
 import {
-    breakdownOf, cacheRate, cellsOf, copyFor, tilesOf,
-    type ContextCopy, type ContextSessionPoint, type ContextTile, type RoutingPromptData, type RoutingPromptItem, type RoutingPromptPart,
+    breakdownOf, cacheSummary, cellsOf, copyFor, headroom, tilesOf,
+    type ContextCopy, type ContextSessionPoint, type ContextUsage, type RoutingPromptData, type RoutingPromptItem, type RoutingPromptPart,
 } from './context-window-math';
 
 export interface ContextWindowCardProps {
@@ -20,6 +21,7 @@ export interface ContextWindowCardProps {
     live: boolean;
     sessionSeries?: ContextSessionPoint[];
     sessionScoped?: boolean;
+    previousUsage?: ContextUsage;
     hydrated?: boolean;
     attempt?: boolean;
     activeTraceId?: number;
@@ -27,7 +29,22 @@ export interface ContextWindowCardProps {
 }
 
 type Look = 'grid' | 'map';
-type Tip = { kind: string; item?: number; name?: string; tokens?: number; n?: number; x: number; y: number };
+type Highlight = { kind: string; items?: number[]; target?: HTMLElement; tileKey?: string };
+
+// Magpie's view marks and motion (MIT, Copyright (c) 2026 yetone; see context-window-math.ts).
+const LOOK_GRID = (
+    <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+        {[2, 6.5, 11].flatMap((y) => [2, 6.5, 11].map((x) => <rect key={x + 16 * y} x={x} y={y} width="3" height="3" rx=".8" />))}
+    </svg>
+);
+const LOOK_MAP = (
+    <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+        <rect x="1.5" y="2" width="5.5" height="12" rx="1.6" />
+        <rect x="8.5" y="2" width="6" height="6.5" rx="1.6" />
+        <rect x="8.5" y="10" width="6" height="4" rx="1.4" />
+    </svg>
+);
+const reduceMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 const fmtK = (value: number): string => {
     const n = Math.max(0, Math.round(Number.isFinite(value) ? value : 0));
     const short = (x: number, d: number) => x.toFixed(d).replace(/\.0+$/, '');
@@ -43,51 +60,86 @@ const itemLabel = (item: RoutingPromptItem, c: ContextCopy): string => {
     const usage: Record<string, string> = { 'usage.input': c.usageInput, 'usage.cache-write': c.usageCacheWrite, 'usage.cache-read': c.usageCacheRead, 'usage.output': c.usageOutput };
     return usage[item.name] ?? ({ 'Tool result': c.toolResult, system: c.system, instructions: c.instructions, memory: c.memory, reminders: c.reminders, skills: c.skills, available_skills: c.available_skills, image: c.image, document: c.document, audio: c.audio, file: c.file, upstream: c.upstream } as Record<string, string>)[item.name] ?? item.name;
 };
-const byTokens = (items: RoutingPromptItem[]) => [...items].sort((a, b) => b.tokens - a.tokens);
+// Count from the last visible value without redrawing 400 cells on each frame.
+function RollingTokens({ value }: { value: number }) {
+    const node = useRef<HTMLSpanElement>(null);
+    const current = useRef(value);
+    useLayoutEffect(() => {
+        const span = node.current;
+        const from = current.current;
+        if (!span || from === value || reduceMotion()) {
+            current.current = value;
+            return;
+        }
+        const start = performance.now();
+        let frame = 0;
+        const tick = (now: number) => {
+            const progress = Math.max(0, Math.min(1, (now - start) / 620));
+            current.current = from + (value - from) * (1 - (1 - progress) ** 4);
+            span.textContent = fmtK(current.current);
+            if (progress < 1) frame = requestAnimationFrame(tick);
+        };
+        tick(start);
+        return () => cancelAnimationFrame(frame);
+    }, [value]);
+    return <span ref={node}>{fmtK(value)}</span>;
+}
 
 export function ContextWindowCard(props: ContextWindowCardProps) {
-    const { model, callerLabel, prompt, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, live, sessionSeries, sessionScoped, hydrated, attempt, activeTraceId, onSelectTrace } = props;
+    const { model, callerLabel, prompt, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, live, sessionSeries, sessionScoped, previousUsage, hydrated, attempt, activeTraceId, onSelectTrace } = props;
     const locale = useLocale();
     const copy = copyFor(locale);
     const cardRef = useRef<HTMLDivElement>(null);
-    const [shut, setShut] = useState(true);
+    const vizRef = useRef<HTMLDivElement>(null);
+    const tipRef = useRef<HTMLDivElement>(null);
+    const lastHeight = useRef(0);
+    const [shut, setShut] = useState(false);
     const [look, setLook] = useState<Look>('grid');
-    const [hover, setHover] = useState<string | null>(null);
+    const [hover, setHover] = useState<Highlight | null>(null);
     const [picked, setPicked] = useState<string | null>(null);
     const [filter, setFilter] = useState<string>('all');
     const [expanded, setExpanded] = useState(false);
-    const [tip, setTip] = useState<Tip | null>(null);
-    const [itemFocus, setItemFocus] = useState<{ kind: string; item: number } | null>(null);
-    const [pinned, setPinned] = useState(false);
     const [box, setBox] = useState({ w: 640, h: 200 });
-    useEffect(() => {
+    useLayoutEffect(() => {
         try {
+            setShut(window.localStorage.getItem('moxia.rt.ctxShut') === '1');
             const stored = window.localStorage.getItem('moxia.rt.ctxLook');
             if (stored === 'grid' || stored === 'map') setLook(stored);
         } catch { /* storage is optional */ }
     }, []);
-    useEffect(() => {
+    useLayoutEffect(() => {
+        const viz = vizRef.current;
+        const from = lastHeight.current;
+        lastHeight.current = 0;
+        if (!viz || !from || !viz.animate || reduceMotion()) return;
+        const to = viz.offsetHeight;
+        if (from === to) return;
+        const animation = viz.animate([{ height: from + 'px' }, { height: to + 'px' }], {
+            duration: 340, easing: 'cubic-bezier(.32,.72,0,1)',
+        });
+        return () => animation.cancel();
+    }, [look]);
+    useLayoutEffect(() => {
         const card = cardRef.current;
         if (!card || typeof ResizeObserver === 'undefined') return;
         let frame = 0, last = 0;
-        const observer = new ResizeObserver((entries) => {
-            const width = entries[0]?.contentRect.width ?? card.clientWidth;
-            if (!width || Math.abs(width - last) < 0.5) return;
+        const measure = (width: number) => {
             last = width;
+            const height = Math.min(232, Math.max(132, width / (width <= 520 ? 2 : 3.1)));
+            setBox({ w: width, h: height });
+        };
+        if (vizRef.current?.clientWidth) measure(vizRef.current.clientWidth);
+        const observer = new ResizeObserver(([entry]) => {
+            // contentRect excludes card padding. Defer layout changes outside WebKit's observer callback.
+            const width = entry.contentRect.width;
             cancelAnimationFrame(frame);
-            frame = requestAnimationFrame(() => {
-                card.classList.toggle('max520', width <= 520);
-                card.classList.toggle('max420', width <= 420);
-                const inner = Math.max(0, width - 32);
-                const height = width <= 520 ? Math.min(220, inner / 2) : Math.min(232, Math.max(132, inner / 3.1));
-                setBox((previous) => (previous.w === inner && previous.h === height ? previous : { w: inner, h: height }));
-            });
+            if (width && Math.abs(width - last) >= 0.5) frame = requestAnimationFrame(() => measure(width));
         });
         observer.observe(card);
         return () => { observer.disconnect(); cancelAnimationFrame(frame); };
     }, []);
     useEffect(() => {
-        setHover(null); setPicked(null); setTip(null); setItemFocus(null); setPinned(false); setFilter('all'); setExpanded(false);
+        setHover(null); setPicked(null); setFilter('all'); setExpanded(false);
     }, [activeTraceId]);
 
     const breakdown = useMemo(() => breakdownOf(prompt, { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens }), [prompt, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens]);
@@ -102,13 +154,16 @@ export function ContextWindowCard(props: ContextWindowCardProps) {
     const measured = inputTokens > 0 && !prompt?.usage_estimated;
     const health = !contextWindow || estimatedWindow || !measured ? '' : ratio >= 0.9 ? 'bad' : ratio >= 0.75 ? 'warn' : 'ok';
     const healthLabel = !contextWindow ? copy.unknown : hydrated ? copy.history : !health ? copy.estimated : health === 'bad' ? copy.nearFull : health === 'warn' ? copy.filling : copy.healthy;
-    const cache = cacheRate({ inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens });
-    const state = measured ? copy.counted : copy.estimated;
+    const was = live && !measured && previousUsage ? cacheSummary(previousUsage) : null;
+    const cache = measured ? cacheSummary(props) : was;
+    const state = live ? copy.live : measured ? copy.counted : copy.estimated;
     const blockLabel = (kind: string) => {
         const item = parts.find((part) => part.kind === kind)?.items?.[0];
         return breakdown.fallback && item ? itemLabel(item, copy) : partLabel(kind, copy);
     };
-    const active = hover ?? picked;
+    const active = hover?.kind ?? picked;
+    const highlighted = (kind: string, index: number) =>
+        kind === active && (!hover?.items || hover.items.includes(index));
     const free = Math.max(0, contextWindow - total);
     const scale = Math.max(contextWindow, total, 1);
     const cells = useMemo(() => cellsOf(parts, total, contextWindow), [parts, total, contextWindow]);
@@ -122,9 +177,11 @@ export function ContextWindowCard(props: ContextWindowCardProps) {
         }
         return list.sort((a, b) => b.item.tokens - a.item.tokens);
     }, [parts, filter]);
-    const visibleRows = expanded ? rows : rows.slice(0, 6);
+    const visibleRows = expanded ? rows : rows.slice(0, 8);
     const highest = Math.max(1, ...rows.map((row) => row.item.tokens));
     const series = useMemo(() => sessionSeries ?? [], [sessionSeries]);
+    const turns = headroom(series, free);
+    const remaining = turns === null ? fill(copy.free, { tokens: fmtK(free) }) : fill(copy.headroom, { n: turns });
     const spark = useMemo(() => {
         if (series.length < 2) return null;
         const width = 240, height = 34, pad = 3;
@@ -138,142 +195,217 @@ export function ContextWindowCard(props: ContextWindowCardProps) {
         return { width, height, x, y, points, area, current: found >= 0 ? found : series.length - 1, windowY: contextWindow > 0 && contextWindow <= top ? y(contextWindow) : null };
     }, [series, contextWindow, activeTraceId]);
 
-    const placeTip = (element: HTMLElement) => {
-        const rect = element.getBoundingClientRect();
-        const vw = typeof window === 'undefined' ? 1024 : window.innerWidth;
-        const vh = typeof window === 'undefined' ? 768 : window.innerHeight;
-        const tw = Math.min(280, vw - 16);
-        return { x: Math.max(8, Math.min(vw - tw - 8, rect.left + rect.width / 2 - tw / 2)), y: rect.bottom + 8 + 180 > vh ? Math.max(8, rect.top - 188) : rect.bottom + 8 };
-    };
-    const showCell = (index: number, element: HTMLElement) => {
-        const cell = cells[index], point = placeTip(element);
-        setItemFocus(cell ? { kind: cell.kind, item: cell.item } : null);
-        setTip(cell ? { kind: cell.kind, item: cell.item, ...point } : { kind: '', tokens: free, ...point });
-    };
-    const showTile = (tile: ContextTile, element: HTMLElement) => {
-        const point = placeTip(element);
-        setItemFocus(null);
-        setTip(tile.free ? { kind: '', tokens: tile.tokens, ...point } : { kind: tile.kind, name: tile.name, n: tile.more ?? tile.n, tokens: tile.tokens, ...point });
-    };
-    const pick = (kind: string) => {
-        setPicked((previous) => (previous === kind ? null : kind));
-        if (kind && kind !== 'free') setFilter(kind);
-        setPinned(false); setItemFocus(null); setTip(null); setExpanded(false);
+    const toggleFold = () => {
+        setHover(null);
+        setShut(!shut);
+        try { window.localStorage.setItem('moxia.rt.ctxShut', shut ? '0' : '1'); } catch { /* storage is optional */ }
     };
     const chooseLook = (next: Look) => {
+        if (next === look) return;
+        lastHeight.current = vizRef.current?.getBoundingClientRect().height ?? 0;
+        setHover(null);
         setLook(next);
         try { window.localStorage.setItem('moxia.rt.ctxLook', next); } catch { /* storage is optional */ }
     };
-    const tipPart = tip?.kind ? parts.find((part) => part.kind === tip.kind) : undefined;
-    const tipItems = tipPart ? byTokens(tipPart.items ?? []).slice(0, 4) : [];
-    const tipCurrent = tip?.item !== undefined && tipPart ? (tipPart.items ?? [])[tip.item] : undefined;
+    const chooseFilter = (kind: string) => {
+        setPicked(kind === 'all' ? null : kind);
+        setFilter(kind === 'free' ? 'all' : kind);
+        setExpanded(false);
+        setHover(null);
+    };
+    const showBlock = (target: HTMLElement) => {
+        const node = target.closest<HTMLElement>('[data-cell], [data-tile]');
+        if (!node) return;
+        if (node.dataset.cell !== undefined) {
+            const cell = cells[Number(node.dataset.cell)];
+            setHover({ target: node, kind: cell?.kind ?? 'free', items: cell && cell.item >= 0 ? [cell.item] : undefined });
+        } else {
+            const tile = tiles[Number(node.dataset.tile)];
+            setHover({ target: node, kind: tile.kind || 'free', items: tile.itemIndices, tileKey: tile.key });
+        }
+    };
+
+    const tip = hover?.target ? hover : null;
+    const tipPart = tip && parts.find((part) => part.kind === tip.kind);
+    const tipTile = tip?.tileKey ? tiles.find((tile) => tile.key === tip.tileKey) : undefined;
+    const tipItems = (tipPart?.items ?? []).map((item, index) => ({ item, index }))
+        .filter(({ index }) => !tipTile?.itemIndices || tipTile.itemIndices.includes(index))
+        .sort((a, b) => b.item.tokens - a.item.tokens);
+    const shownItems = tipItems.slice(0, 4);
+    if (tip?.items?.length === 1) {
+        const current = tipItems.find((entry) => entry.index === tip.items?.[0]);
+        if (current && !shownItems.includes(current)) shownItems[3] = current;
+    }
+    useLayoutEffect(() => {
+        const card = cardRef.current, bubble = tipRef.current, target = tip?.target;
+        if (!card || !bubble || !target) return;
+        const placeTip = () => {
+            const b = target.getBoundingClientRect(), rect = card.getBoundingClientRect();
+            const center = b.left - rect.left + b.width / 2 - bubble.offsetWidth / 2;
+            const above = b.top - rect.top - bubble.offsetHeight - 8;
+            bubble.style.left = Math.max(8, Math.min(card.clientWidth - bubble.offsetWidth - 8, center)) + 'px';
+            bubble.style.top = (above < 4 ? b.bottom - rect.top + 8 : above) + 'px';
+        };
+        if (!target.isConnected) { setHover(null); return; }
+        placeTip();
+        if (look !== 'map' || reduceMotion()) return;
+        const until = performance.now() + 420;
+        let frame = 0;
+        const follow = (now: number) => {
+            placeTip();
+            if (now < until) frame = requestAnimationFrame(follow);
+        };
+        frame = requestAnimationFrame(follow);
+        return () => cancelAnimationFrame(frame);
+    }, [tip, box, look, total, tipTile]);
 
     return (
-        <div ref={cardRef} className={`ctx-card${shut ? ' shut' : ''}`}>
+        <div ref={cardRef} className={`ctx-card${shut ? ' shut' : ''}${box.w <= 520 ? ' max520' : ''}${box.w <= 420 ? ' max420' : ''}`}>
                 <div className="ctx-head">
-                    <button type="button" data-compact="true" className="ctx-fold" aria-expanded={!shut} onClick={() => setShut((value) => !value)}>
-                        <span className="ctx-title">{copy.title}</span><span className="ctx-tw" aria-hidden="true">⌄</span>
+                    <button type="button" data-compact="true" className="ctx-fold" aria-expanded={!shut} onClick={toggleFold}>
+                        <span className="ctx-title">{copy.title}</span>
+                        <svg className="ctx-tw" aria-hidden="true" width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                            <path d="m5.5 6.8 2.5 2.5 2.5-2.5" />
+                        </svg>
                     </button>
-                    <span className="ctx-short"><span className="ctx-limit">{fmtK(total)} / {windowText} · </span><b className={health ? 'ctx-health ' + health : undefined}>{contextWindow ? pct(ratio) : '—'}</b></span>
+                    <span className="ctx-short"><span className="ctx-limit"><RollingTokens value={total} /> / {windowText} · </span><b className={health ? 'ctx-health ' + health : undefined}>{contextWindow ? pct(ratio) : '—'}</b></span>
                     <span className="ctx-stack" role="img" aria-label={`${fmtK(total)} / ${windowText} ${copy.tokens}`}>
                         {parts.map((part) => <i key={part.kind} className={`k-${part.kind}`} style={{ width: `${(Math.max(0, part.tokens) / scale) * 100}%` }} />)}
                     </span>
-                    <span className="grow" />
-                    <span className="ctx-route">
-                        {callerLabel ? <span className="ctx-who">{runtime}</span> : null}
-                        {callerLabel && model ? <span className="ctx-sep" aria-hidden="true">›</span> : null}
-                        {model ? <code className="ctx-model" title={displayModel}>{displayModel}</code> : null}
+                    <span className="ctx-end">
+                        <span className="ctx-route">
+                            {callerLabel ? (
+                                <span className="ctx-who" title={runtime}>
+                                    <ClientIcon client={callerLabel} size={14} />
+                                    <span className="ctx-who-n">{runtime}</span>
+                                </span>
+                            ) : null}
+                            {callerLabel && model ? <span className="ctx-sep" aria-hidden="true">›</span> : null}
+                            {model ? <code className="ctx-model" title={displayModel}>{displayModel}</code> : null}
+                        </span>
+                        <span className={`ctx-state ${live ? 'live' : measured ? 'counted' : 'est'}`} aria-label={state}>
+                            <i aria-hidden="true" />
+                            <span className="ctx-state-w">
+                                {[copy.live, copy.counted, copy.estimated].map((word) => (
+                                    <span key={word} className={word === state ? 'on' : ''} aria-hidden={word !== state}>{word}</span>
+                                ))}
+                            </span>
+                        </span>
                     </span>
-                    <span className={`ctx-state ${live ? 'live' : measured ? 'counted' : ''}`}><i aria-hidden="true" /><span>{state}</span></span>
                 </div>
                 <div className="ctx-top">
                     <div className="ctx-stat">
                         <div className="ctx-k"><span>{copy.contextUsed}</span><span className={`ctx-health ${health}`}>{healthLabel}</span></div>
-                        <div className="ctx-big"><b>{fmtK(total)}</b><span>/ {windowText} {copy.tokens}</span></div>
-                        <div className="ctx-sub">{contextWindow > 0 ? fill(copy.full, { pct: pct(ratio) }) + ' · ' + fill(copy.free, { tokens: fmtK(free) }) : copy.unknown}</div>
+                        <div className="ctx-big"><b><RollingTokens value={total} /></b><span>/ {windowText} {copy.tokens}</span></div>
+                        <div className="ctx-sub">{contextWindow > 0 ? fill(copy.full, { pct: pct(ratio) }) + ' · ' + remaining : copy.unknown}</div>
                     </div>
-                    <div className={`ctx-stat ctx-cache${cache === null ? ' none' : ''}`}>
-                        <div className="ctx-k">{copy.cache}</div>
-                        <div className="ctx-big"><b>{cache === null ? '—' : pct(cache)}</b><span>{copy.hit}</span></div>
-                        <div className="ctx-bar" aria-hidden="true"><i style={{ width: `${cache === null ? 0 : cache * 100}%` }} /></div>
-                        <div className="ctx-sub">{cache === null ? (live ? copy.cacheLive : copy.cacheUnknown) : `${copy.read} ${fmtK(cacheReadTokens)} · ${copy.write} ${fmtK(cacheWriteTokens)}`}</div>
+                    <div className={`ctx-stat ctx-cache${was ? ' was' : cache ? '' : ' none'}`}>
+                        <div className="ctx-k">{copy.cache}{was ? ' · ' + copy.previous : ''}</div>
+                        <div className="ctx-big"><b>{cache ? pct(cache.rate) : '—'}</b>{cache ? <span>{copy.hit}</span> : null}</div>
+                        <div className="ctx-bar" aria-hidden="true"><i style={{ width: `${(cache?.rate ?? 0) * 100}%` }} /></div>
+                        <div className="ctx-sub">{cache
+                            ? fill(copy.cacheDetail, { cached: fmtK(cache.cached), fresh: fmtK(cache.fresh) })
+                            : live ? copy.cacheLive : copy.cacheUnknown}</div>
                     </div>
                 </div>
-                <div className="ctx-viz" data-look={look} data-f={itemFocus ? 'item' : active ?? undefined} data-fallback={breakdown.fallback ? 'true' : undefined}>
-                    <div
-                        className="ctx-map" role="img" aria-label={`${fmtK(total)} / ${windowText} ${copy.tokens}`}
-                        onPointerOver={(event) => {
-                            const node = (event.target as HTMLElement).closest<HTMLElement>('[data-tile]');
-                            const tile = node ? tiles.find((entry) => entry.key === node.dataset.tile) : undefined;
-                            if (tile) { setHover(tile.kind || 'free'); showTile(tile, node as HTMLElement); }
-                        }}
-                        onPointerLeave={() => { if (!pinned) { setHover(null); setItemFocus(null); setTip(null); } }}
-                        onClick={(event) => {
-                            const node = (event.target as HTMLElement).closest<HTMLElement>('[data-tile]');
-                            const tile = node ? tiles.find((entry) => entry.key === node.dataset.tile) : undefined;
-                            if (tile && !tile.free) { setPicked(tile.kind); setPinned(true); showTile(tile, node as HTMLElement); }
-                        }}
-                    >
-                        {tiles.map((tile) => (
-                            <div key={tile.key} data-tile={tile.key} className={`ctx-tile${tile.free ? ' free' : ` k-${tile.kind}`}${tile.w < 54 || tile.h < 30 ? ' bare' : tile.h < 46 ? ' low' : ''}`}
-                                style={{ left: `calc(${(tile.x / box.w) * 100}% + 1.5px)`, top: `calc(${(tile.y / box.h) * 100}% + 1.5px)`, width: `max(0px, calc(${(tile.w / box.w) * 100}% - 3px))`, height: `max(0px, calc(${(tile.h / box.h) * 100}% - 3px))` }}>
-                                <b className="n">{tile.free ? copy.freeSpace : tile.name ? itemLabel({ name: tile.name, tokens: tile.tokens, tag: tile.tag, n: tile.n }, copy) : tile.more ? fill(copy.more, { n: tile.more }) : blockLabel(tile.kind)}</b>
-                                <span className="v">{fmtK(tile.tokens)}</span>
-                            </div>
+                <div
+                    ref={vizRef} className="ctx-viz" data-look={look} data-f={active ?? undefined}
+                    data-item={hover?.items ? 'true' : undefined} data-fallback={breakdown.fallback ? 'true' : undefined}
+                    onPointerOver={(event) => showBlock(event.target as HTMLElement)}
+                    onPointerLeave={() => setHover(null)}
+                    onClick={(event) => showBlock(event.target as HTMLElement)}
+                >
+                    <div className="ctx-map" role="img" aria-label={`${fmtK(total)} / ${windowText} ${copy.tokens}`}>
+                        {tiles.map((tile, index) => {
+                            const on = tile.itemIndices
+                                ? tile.itemIndices.some((i) => highlighted(tile.kind, i))
+                                : (tile.kind || 'free') === active;
+                            const label = tile.free ? copy.freeSpace : tile.name
+                                ? itemLabel({ name: tile.name, tokens: tile.tokens, tag: tile.tag, n: tile.n }, copy)
+                                : tile.more ? fill(copy.more, { n: tile.more }) : blockLabel(tile.kind);
+                            const suffix = tile.free ? pct(tile.tokens / scale) : tile.itemIndices ? blockLabel(tile.kind) : '';
+                            return (
+                                <div key={tile.key} data-tile={index}
+                                    className={`ctx-tile ${tile.free ? 'free' : 'k-' + tile.kind}${on ? ' on' : ''}${tile.w < 54 || tile.h < 30 ? ' bare' : tile.h < 46 ? ' low' : ''}`}
+                                    style={{
+                                        left: `calc(${(tile.x / box.w) * 100}% + 1.5px)`,
+                                        top: `calc(${(tile.y / box.h) * 100}% + 1.5px)`,
+                                        width: `max(0px, calc(${(tile.w / box.w) * 100}% - 3px))`,
+                                        height: `max(0px, calc(${(tile.h / box.h) * 100}% - 3px))`,
+                                        animationDelay: 30 + Math.min(index, 16) * 20 + 'ms',
+                                    }}>
+                                    <b className="n">{label}</b>
+                                    <span className="v"><RollingTokens value={tile.tokens} />{suffix && ' · ' + suffix}</span>
+                                </div>
+                            );
+                        })}
+                    </div>
+                    <div className="ctx-waffle" role="img" aria-label={`${fmtK(total)} / ${windowText} ${copy.tokens}`}>
+                        {cells.map((cell, i) => (
+                            <i key={i} data-cell={i}
+                                className={`${cell ? 'k-' + cell.kind : 'free'}${highlighted(cell?.kind ?? 'free', cell?.item ?? -1) ? ' on' : ''}`}
+                                style={{ '--d': Math.round(i * 1.4) + 'ms' } as CSSProperties} />
                         ))}
                     </div>
-                    <div
-                        className="ctx-waffle" role="img" aria-label={`${fmtK(total)} / ${windowText} ${copy.tokens}`}
-                        onPointerOver={(event) => {
-                            const node = (event.target as HTMLElement).closest<HTMLElement>('[data-cell]');
-                            if (node) { const index = Number(node.dataset.cell); setHover(cells[index]?.kind ?? 'free'); showCell(index, node); }
-                        }}
-                        onPointerLeave={() => { if (!pinned) { setHover(null); setItemFocus(null); setTip(null); } }}
-                        onClick={(event) => {
-                            const node = (event.target as HTMLElement).closest<HTMLElement>('[data-cell]');
-                            const cell = node ? cells[Number(node.dataset.cell)] : null;
-                            if (node && cell) { setPicked(cell.kind); setPinned(true); showCell(Number(node.dataset.cell), node); }
-                        }}
-                    >
-                        {cells.map((cell, index) => <i key={index} data-cell={index} className={`${cell ? `k-${cell.kind}` : 'free'}${cell && itemFocus && itemFocus.kind === cell.kind && itemFocus.item === cell.item ? ' on' : ''}`} />)}
-                    </div>
-                    {tip ? (
-                        <div className="ctx-tip" role="status" style={{ left: tip.x, top: tip.y }}>
-                            <div className="ctx-tip-head"><i className={`dot ${tip.kind ? `k-${tip.kind}` : 'free'}`} /><b>{tip.kind ? blockLabel(tip.kind) : copy.freeSpace}</b><span className="grow" /><span>{fmtK(tip.tokens ?? 0)}</span></div>
-                            {tip.name ? <div className="ctx-tip-sub">{itemLabel({ name: tip.name, tokens: tip.tokens ?? 0, n: tip.n }, copy)}</div> : null}
-                            {tipPart ? (
-                                <>
-                                    <div className="ctx-tip-sub">{fmtK(tipPart.tokens)} · {pct(tipPart.tokens / Math.max(1, total))}</div>
-                                    {tipItems.map((item) => <div key={item.name + (item.tag ?? '')} className={`ctx-tip-row${tipCurrent?.name === item.name ? ' on' : ''}`}><span className="n">{itemLabel(item, copy)}</span><span>{fmtK(item.tokens)}</span></div>)}
-                                    {(tipPart.items?.length ?? 0) > tipItems.length ? <div className="ctx-tip-more">{fill(copy.more, { n: (tipPart.items?.length ?? 0) - tipItems.length })}</div> : null}
-                                </>
-                            ) : null}
-                        </div>
-                    ) : null}
                 </div>
+                {tip ? (
+                    <div ref={tipRef} className="ctx-tip" role="status">
+                        <div className="ctx-tip-head">
+                            <i className={`dot ${tipPart ? 'k-' + tip.kind : 'free'}`} />
+                            <b>{tipPart ? blockLabel(tip.kind) : copy.freeSpace}</b>
+                            <span className="grow" />
+                            <span>{fmtK(tipTile?.tokens ?? tipPart?.tokens ?? free)}</span>
+                        </div>
+                        {tipPart ? (
+                            <div className="ctx-tip-sub">{pct((tipTile?.tokens ?? tipPart.tokens) / Math.max(1, total))} · {copy.contextUsed}</div>
+                        ) : null}
+                        {shownItems.map(({ item, index }) => (
+                            <div key={index} className={`ctx-tip-row${tip.items?.includes(index) ? ' on' : ''}`}>
+                                <span className="n">{itemLabel(item, copy)}</span><span>{fmtK(item.tokens)}</span>
+                            </div>
+                        ))}
+                        {tipItems.length > shownItems.length ? <div className="ctx-tip-more">{fill(copy.more, { n: tipItems.length - shownItems.length })}</div> : null}
+                    </div>
+                ) : null}
                 <div className="ctx-legend" role="group" aria-label={copy.contents}>
                     {parts.map((part) => (
                         <button key={part.kind} type="button" data-compact="true" className={`ctx-leg${active === part.kind ? ' on' : ''}`} aria-pressed={picked === part.kind}
-                            onPointerEnter={() => setHover(part.kind)} onPointerLeave={() => setHover(null)} onFocus={() => setHover(part.kind)} onBlur={() => setHover(null)} onClick={() => pick(part.kind)}>
-                            <i className={`dot k-${part.kind}`} /><span className="n">{blockLabel(part.kind)}</span><span className="v">{fmtK(part.tokens)}</span>
+                            onPointerEnter={() => setHover({ kind: part.kind })} onPointerLeave={() => setHover(null)}
+                            onFocus={() => setHover({ kind: part.kind })} onBlur={() => setHover(null)}
+                            onClick={() => chooseFilter(picked === part.kind ? 'all' : part.kind)}>
+                            <i className={`dot k-${part.kind}`} /><span className="n">{blockLabel(part.kind)}</span><span className="v"><RollingTokens value={part.tokens} /></span>
                         </button>
                     ))}
-                    {free > 0 ? <button type="button" data-compact="true" className={`ctx-leg${active === 'free' ? ' on' : ''}`} aria-pressed={picked === 'free'} onPointerEnter={() => setHover('free')} onPointerLeave={() => setHover(null)} onClick={() => pick('free')}><i className="dot free" /><span className="n">{copy.freeSpace}</span><span className="v">{fmtK(free)}</span></button> : null}
+                    {free > 0 ? (
+                        <button type="button" data-compact="true" className={`ctx-leg${active === 'free' ? ' on' : ''}`} aria-pressed={picked === 'free'}
+                            onPointerEnter={() => setHover({ kind: 'free' })} onPointerLeave={() => setHover(null)}
+                            onFocus={() => setHover({ kind: 'free' })} onBlur={() => setHover(null)}
+                            onClick={() => chooseFilter(picked === 'free' ? 'all' : 'free')}>
+                            <i className="dot free" /><span className="n">{copy.freeSpace}</span><span className="v"><RollingTokens value={free} /></span>
+                        </button>
+                    ) : null}
                     <span className="ctx-look" role="group" aria-label={copy.view}>
-                        <button type="button" data-compact="true" className={look === 'grid' ? 'on' : ''} aria-pressed={look === 'grid'} aria-label={copy.grid} onClick={() => chooseLook('grid')}>▦</button>
-                        <button type="button" data-compact="true" className={look === 'map' ? 'on' : ''} aria-pressed={look === 'map'} aria-label={copy.map} onClick={() => chooseLook('map')}>▤</button>
+                        {(['grid', 'map'] as const).map((mode) => (
+                            <button key={mode} type="button" data-compact="true" title={copy[mode]} aria-label={copy[mode]}
+                                className={look === mode ? 'on' : ''} aria-pressed={look === mode} onClick={() => chooseLook(mode)}>
+                                {mode === 'grid' ? LOOK_GRID : LOOK_MAP}
+                            </button>
+                        ))}
                     </span>
                 </div>
                 <div className="ctx-contents">
                     <div className="ctx-contents-head">
                         <span className="ctx-k">{copy.contents}</span><span className="grow" />
                         <span className="ctx-segs" role="group" aria-label={copy.contents}>
-                            {filters.map((kind) => <button key={kind} type="button" data-compact="true" className={filter === kind ? 'on' : ''} aria-pressed={filter === kind} onClick={() => { setFilter(kind); setPinned(false); setItemFocus(null); setExpanded(false); }}>{kind === 'all' ? copy.all : blockLabel(kind)}</button>)}
+                            {filters.map((kind) => <button key={kind} type="button" data-compact="true" className={filter === kind ? 'on' : ''} aria-pressed={filter === kind} onClick={() => chooseFilter(kind)}>{kind === 'all' ? copy.all : blockLabel(kind)}</button>)}
                         </span>
                     </div>
                     <div className="ctx-rows">
                         {visibleRows.map((row) => (
-                            <div key={`${row.part.kind}-${row.index}`} className="ctx-row">
+                            <div key={`${row.part.kind}-${row.index}`}
+                                className={`ctx-row${hover && highlighted(row.part.kind, row.index) ? ' on' : ''}`}
+                                onPointerEnter={() => setHover({ kind: row.part.kind, items: [row.index] })}
+                                onPointerLeave={() => setHover(null)}>
                                 <i className={`dot k-${row.part.kind}`} />
                                 <span className="ctx-name"><b title={itemLabel(row.item, copy)}>{itemLabel(row.item, copy)}</b>{row.item.tag ? <code className="ctx-tag">{row.item.tag}</code> : null}</span>
                                 {row.item.n && row.item.n > 1 ? <span className="ctx-count">×{row.item.n}</span> : null}
@@ -282,7 +414,7 @@ export function ContextWindowCard(props: ContextWindowCardProps) {
                             </div>
                         ))}
                         {!rows.length ? <div className="ctx-empty">{copy.nothing}</div> : null}
-                        {rows.length > 6 ? <button type="button" data-compact="true" className="ctx-more" onClick={() => setExpanded((value) => !value)}>{expanded ? copy.showFewer : fill(copy.showAll, { n: rows.length })}</button> : null}
+                        {rows.length > 8 ? <button type="button" data-compact="true" className="ctx-more" onClick={() => setExpanded((value) => !value)}>{expanded ? copy.showFewer : fill(copy.showAll, { n: rows.length })}</button> : null}
                     </div>
                 </div>
                 <div className="ctx-foot"><span className="ctx-note">{breakdown.fallback ? (measured ? copy.usageNote : inputTokens ? copy.estimated : copy.nothing) : copy.partUpstream}{outputTokens > 0 ? ' · ' + copy.usageOutput + ' ' + fmtK(outputTokens) : ''}</span></div>

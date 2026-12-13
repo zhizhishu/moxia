@@ -72,3 +72,44 @@ test('copyFor resolves zh_hans, zh_hant, and en cleanly', () => {
     assert.equal(math.copyFor('zh_hant').title, '上下文視窗');
     assert.equal(math.copyFor('en').title, 'Context window');
 });
+
+test('headroom uses positive growth only and falls back to free tokens without it', () => {
+    const points = (...values) => values.map((tokens) => ({ tokens }));
+    assert.equal(math.headroom(points(100, 120, 120, 40, 80), 119), 2);
+    assert.equal(math.headroom(points(30, 20, 20), 300), null);
+    assert.equal(math.headroom(points(100, 140), 0), 0);
+});
+
+test('a live request remembers the last answer from its own caller, client and session', () => {
+    const { buildStageFromTraces } = load('src/components/modules/live-routing/stage-data.ts');
+    const live = { id: 5, done: false, api_key_id: 7, client_label: 'Codex', session_key: 'a', model: 'chat' };
+    const prev = { ...live, id: 1, done: true, status: 'success', prompt_tokens: 1000, cache_read_tokens: 600, cache_write_tokens: 100 };
+    const routes = [live, { ...prev, id: 4, session_key: 'b', prompt_tokens: 2500 },
+        { ...prev, id: 3, client_label: 'Other', prompt_tokens: 3000 }, { ...prev, id: 2, api_key_id: 8 }, prev];
+    const context = (focus) => buildStageFromTraces(focus, routes, false, 0, (k) => k).context;
+    assert.deepEqual(math.cacheSummary(context(live).previousUsage), { rate: 0.6, cached: 600, fresh: 400 });
+    assert.equal(context({ ...live, session_key: 'other' }).previousUsage, undefined);
+    assert.equal(context(prev).previousUsage, undefined);
+});
+
+test('context opens on 400 grid cells, displays the catalog limit and anchors tips to the card', () => {
+    const dir = 'src/components/modules/live-routing/';
+    const { ContextWindowCard } = load(dir + 'context-window-card.tsx', {
+        './context-window.css': {}, 'next-intl': { useLocale: () => 'zh_hans' }, '@/lib/client-icons': { ClientIcon: () => null },
+    });
+    const props = {
+        prompt: { window: 1050000, window_source: 'models.dev', tokens: 1000, parts: [{ kind: 'chat', tokens: 1000 }] },
+        live: true, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0,
+        previousUsage: { inputTokens: 1000, cacheReadTokens: 600, cacheWriteTokens: 100 },
+    };
+    const html = require('react-dom/server').renderToStaticMarkup(require('react').createElement(ContextWindowCard, props));
+    assert.match(html, /aria-expanded="true"/);
+    assert.match(html, /data-look="grid"/);
+    assert.equal((html.match(/data-cell=/g) || []).length, 400);
+    assert.match(html, /\/ 1\.05M tokens/);
+    assert.match(html, /ctx-cache was/);
+    assert.match(html, /已缓存 600 · 新增 400/);
+    const css = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', dir, 'context-window.css'), 'utf8');
+    assert.match(css, /\.ctx-card\s*\{[^}]*position:\s*relative/);
+    assert.match(css, /\.ctx-tip\s*\{[^}]*position:\s*absolute/);
+});
