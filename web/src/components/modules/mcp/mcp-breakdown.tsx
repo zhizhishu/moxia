@@ -22,7 +22,7 @@ function Share({ cost, totalCost }: { cost: number; totalCost: number }) {
     const t = useTranslations('mcp');
     const percent = sharePercent(cost, totalCost);
     const label = percent > 0 && percent < 0.1 ? '<0.1%' : `${Number(percent.toFixed(1))}%`;
-    return <span title={t('share')} className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground tabular-nums lg:w-32">
+    return <span title={t('share')} className="flex w-full min-w-0 items-center gap-2 text-xs text-muted-foreground tabular-nums lg:w-32">
         <span className="sr-only">{t('share')}</span>
         <span className="h-1 flex-1 overflow-hidden rounded-full bg-muted">
             <span className="block h-full rounded-full bg-primary transition-[width] duration-300 motion-reduce:transition-none" style={{ width: `${percent}%` }} />
