@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { useTranslations } from 'next-intl';
+import { Play } from 'lucide-react';
 import { ClientIcon } from '@/lib/client-icons';
 import { TapReveal } from './tap-reveal';
 
@@ -151,7 +152,11 @@ export function HistoryPanels({ rows, health, selectedId, onSelect, onReplay }: 
 
     const groups = groupRows(rows, group);
     const visibleMetrics = METRIC_ORDER.filter((id) => metrics.includes(id));
-    const reqsCompact = reqsWidth > 0 && (reqsWidth < 700 || (visibleMetrics.length > 4 && reqsWidth < 860));
+    const reqsCompact = reqsWidth < 700 || (visibleMetrics.length > 4 && reqsWidth < 860);
+    // 状态和指标各自限宽换行，给调用方和模型保留可伸缩的列。
+    const requestColumns = reqsCompact
+        ? 'auto minmax(0, 1fr) fit-content(45%)'
+        : '56px minmax(0, 1fr) minmax(0, 1.15fr) minmax(0, 1fr) fit-content(24%) fit-content(30%)';
 
     function toggleMetric(id: MetricId) {
         setMetrics((prev) => METRIC_ORDER.filter((m) => (m === id ? !prev.includes(id) : prev.includes(m))));
@@ -176,8 +181,8 @@ export function HistoryPanels({ rows, health, selectedId, onSelect, onReplay }: 
     }
 
     return (
-        <div ref={moreRef} className={cx('rt-more', wide && 'min1150')}>
-            <div className="rt-cols">
+        <div ref={moreRef} className={cx('rt-more [--hairline:transparent] [--surface-region:transparent]', wide && 'min1150')}>
+            <div className="rt-cols gap-y-4!">
                 <section
                     ref={reqsPanelRef}
                     className={cx('rt-panel rt-panel-reqs', reqsCompact && 'reqs-compact')}
@@ -188,9 +193,9 @@ export function HistoryPanels({ rows, health, selectedId, onSelect, onReplay }: 
                             <h2>{t('recentRequests')}</h2>
                             <p>{t('recentRequestsHint', { count: rows.length })}</p>
                         </div>
-                        <div className="rt-reqs-tools">
+                        <div className="rt-reqs-tools min-w-0 max-w-full">
                             <div
-                                className="rt-group"
+                                className="rt-group min-w-0 max-w-full"
                                 role="tablist"
                                 aria-label={t('recentRequests')}
                                 data-slot="seg-glide"
@@ -202,8 +207,7 @@ export function HistoryPanels({ rows, health, selectedId, onSelect, onReplay }: 
                                         key={mode}
                                         type="button"
                                         role="tab"
-                                        data-compact="true"
-                                        className={cx('rt-group-btn', group === mode && 'on')}
+                                        className={cx('rt-group-btn min-w-0 truncate', group === mode && 'on')}
                                         aria-selected={group === mode}
                                         onClick={() => setGroup(mode)}
                                     >
@@ -211,11 +215,10 @@ export function HistoryPanels({ rows, health, selectedId, onSelect, onReplay }: 
                                     </button>
                                 ))}
                             </div>
-                            <div className="rt-metrics">
+                            <div className="rt-metrics ml-auto">
                                 <button
                                     ref={metricsBtnRef}
                                     type="button"
-                                    data-compact="true"
                                     className="rt-metrics-btn"
                                     aria-expanded={metricsOpen}
                                     aria-haspopup="true"
@@ -226,7 +229,7 @@ export function HistoryPanels({ rows, health, selectedId, onSelect, onReplay }: 
                                 {metricsOpen ? (
                                     <div ref={metricsRef} className="rt-metrics-pop" role="group" aria-label={t('metricsBtn')}>
                                         {METRIC_ORDER.map((id) => (
-                                            <label key={id} className="rt-metric-opt">
+                                            <label key={id} className="rt-metric-opt max-sm:min-h-11">
                                                 <input type="checkbox" checked={metrics.includes(id)} onChange={() => toggleMetric(id)} />
                                                 <span>{t(METRIC_LABEL[id])}</span>
                                             </label>
@@ -255,6 +258,7 @@ export function HistoryPanels({ rows, health, selectedId, onSelect, onReplay }: 
                                                 <button
                                                     type="button"
                                                     className="rt-rq-open"
+                                                    style={{ gridTemplateColumns: requestColumns }}
                                                     aria-pressed={selectedId === row.id}
                                                     onClick={() => onSelect(row.id)}
                                                 >
@@ -273,7 +277,7 @@ export function HistoryPanels({ rows, health, selectedId, onSelect, onReplay }: 
                                                             <em className="rt-retry">{t('retryBadge', { count: row.retries })}</em>
                                                         ) : null}
                                                     </span>
-                                                    <span className="rt-rq-badges">
+                                                    <span className="rt-rq-badges min-w-0 max-w-full flex-wrap justify-end">
                                                         {row.planName ? (
                                                             <span className="rt-plan-tag" title={row.planName}>{row.planName}</span>
                                                         ) : null}
@@ -282,11 +286,11 @@ export function HistoryPanels({ rows, health, selectedId, onSelect, onReplay }: 
                                                         </span>
                                                         {row.hydrated ? <span className="rt-hydrated">{t('hydratedTag')}</span> : null}
                                                     </span>
-                                                    <span className="rt-rq-metrics">
+                                                    <span className="rt-rq-metrics min-w-0 max-w-full flex-wrap">
                                                         {visibleMetrics.map((id) => (
                                                             <span
                                                                 key={id}
-                                                                className="rt-rq-metric"
+                                                                className="rt-rq-metric min-w-0 truncate"
                                                                 title={`${t(METRIC_LABEL[id])}: ${row.metrics[id]}`}
                                                             >
                                                                 {row.metrics[id]}
@@ -296,13 +300,12 @@ export function HistoryPanels({ rows, health, selectedId, onSelect, onReplay }: 
                                                 </button>
                                                 <button
                                                     type="button"
-                                                    data-compact="true"
-                                                    className="rt-rq-replay"
+                                                    className="rt-rq-replay inline-flex items-center justify-center sm:min-h-8 sm:min-w-8"
                                                     aria-label={t('replayOne')}
                                                     title={t('replayOne')}
                                                     onClick={() => onReplay(row)}
                                                 >
-                                                    {t('replayOne')}
+                                                    <Play size={14} aria-hidden="true" />
                                                 </button>
                                             </li>
                                         ))}
@@ -323,7 +326,7 @@ export function HistoryPanels({ rows, health, selectedId, onSelect, onReplay }: 
                     {health.length === 0 ? (
                         <p className="rt-empty">{t('noChannelsYet')}</p>
                     ) : (
-                        <ul className="rt-h-list">
+                        <ul className="rt-h-list grid-cols-1">
                             {health.map((item, rowIndex) => (
                                 <li
                                     key={item.key}

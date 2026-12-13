@@ -184,6 +184,8 @@ export function LiveRouting() {
             ref={scrollRef}
             className={cx(
                 'moxia-rt flex h-full min-h-0 min-w-0 max-w-full flex-col overflow-y-auto px-1 pb-[calc(var(--mobile-nav-height)+1rem)] md:pb-6',
+                '[overflow-wrap:anywhere] [&_.rt-accts>li]:gap-y-[6px]! [&_.rt-log]:border-t-0!',
+                '[&_.rt-telemetry]:max-w-[560px] [&_.rt-time-head]:flex-wrap [&_.rt-coin_.sign]:fill-primary-foreground!',
                 masking && 'masking'
             )}
         >
