@@ -6,8 +6,8 @@ import (
 	"time"
 
 	"github.com/zhizhishu/moxia/internal/db"
-	"github.com/zhizhishu/moxia/internal/relay/requestaudit"
 	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/relay/requestaudit"
 	"gorm.io/gorm"
 )
 
@@ -23,8 +23,23 @@ const (
 // APIKeyID 为 0 = 不按 Key 过滤（风控审查页默认看全部）。
 type RequestAuditRecordListFilter struct {
 	APIKeyID int
+	Method   string
+	Verdict  string
 	Page     int
 	PageSize int
+}
+
+func (f RequestAuditRecordListFilter) Valid() bool {
+	switch f.Method {
+	case "", requestaudit.MethodDecisions, requestaudit.MethodOpenAI, requestaudit.MethodLocal, requestaudit.MethodReplyLocal, "policy":
+	default:
+		return false
+	}
+	switch f.Verdict {
+	case "", "block", "warn", "unaudited", "pass", "released", "abnormal":
+		return true
+	}
+	return false
 }
 
 // RequestAuditRecordList 按创建时间倒序返回一页审查记录，同时给出总数。
@@ -50,6 +65,29 @@ func RequestAuditRecordList(ctx context.Context, f RequestAuditRecordListFilter)
 		q := db.GetDB().WithContext(ctx).Model(&model.RequestAuditRecord{})
 		if f.APIKeyID > 0 {
 			q = q.Where("api_key_id = ?", f.APIKeyID)
+		}
+		// 政策事件的 method 也可能为空，不能混入旧的决策记录。
+		if f.Method == "policy" {
+			q = q.Where("policy_event <> ''")
+		} else if f.Method != "" {
+			q = q.Where("(policy_event = '' OR policy_event IS NULL)")
+			if f.Method == requestaudit.MethodDecisions {
+				q = q.Where("(method = ? OR method = '' OR method IS NULL)", f.Method)
+			} else {
+				q = q.Where("method = ?", f.Method)
+			}
+		}
+		const warning = "(verdict = 'warn' OR (verdict = 'pass' AND rules_hit <> ''))"
+		switch f.Verdict {
+		case "warn":
+			q = q.Where(warning)
+		case "abnormal":
+			// 部分覆盖仍记 pass；兼容早期只标出缺失类别的写法。
+			q = q.Where("(verdict IN ('block', 'unaudited') OR "+warning+
+				" OR (verdict = 'pass' AND (reason LIKE ? OR reason LIKE ?)))",
+				"partially uncovered:%", "uncovered categories:%")
+		case "block", "unaudited", "pass", "released":
+			q = q.Where("verdict = ?", f.Verdict)
 		}
 		return q
 	}
@@ -93,6 +131,7 @@ type RequestAuditCostDay struct {
 	OpenAICalls      int64   `json:"openai_calls"`
 	DecisionsCalls   int64   `json:"decisions_calls"`
 	LocalRuns        int64   `json:"local_runs"`
+	ReplyGuardBlocks int64   `json:"reply_guard_blocks"`
 	ConfigIncomplete int64   `json:"config_incomplete"`
 	Blocked          int64   `json:"blocked"`
 	Warned           int64   `json:"warned"`
@@ -102,6 +141,7 @@ type RequestAuditCostDay struct {
 	UnpricedCalls    int64   `json:"unpriced_calls"`
 	EstimatedCalls   int64   `json:"estimated_calls"`
 	Cost             float64 `json:"cost"`
+	DecisionsCost    float64 `json:"decisions_cost"`
 }
 
 // RequestAuditCostByDay 返回最近 days 天按天的调用聚合。method 空串的旧行
@@ -150,20 +190,20 @@ func RequestAuditCostByDay(ctx context.Context, days int) ([]RequestAuditCostDay
 		if r.Verdict == "unaudited" && r.Reason == requestaudit.ReasonConfigIncomplete {
 			day.ConfigIncomplete++
 		} else {
-			method := r.Method
-			if method == "" {
-				method = "decisions" // 旧行仍是 decisions
-			}
-			switch method {
-			case "openai":
+			switch r.Method {
+			case requestaudit.MethodOpenAI:
 				if r.Called {
 					day.OpenAICalls++
+					day.InputTokens += r.InputTokens
 				}
-			case "local":
+			case requestaudit.MethodLocal:
 				day.LocalRuns++
-			default:
+			case requestaudit.MethodReplyLocal:
+				day.ReplyGuardBlocks++
+			case "", requestaudit.MethodDecisions:
 				if r.Called {
 					day.DecisionsCalls++
+					day.InputTokens += r.InputTokens
 					day.OutputTokens += r.OutputTokens
 					day.Cost += r.Cost
 					if r.CostState == "platform_unpriced" {
@@ -173,15 +213,11 @@ func RequestAuditCostByDay(ctx context.Context, days int) ([]RequestAuditCostDay
 					}
 				}
 			}
-			if r.Called {
-				day.InputTokens += r.InputTokens
-			}
 		}
 		if r.Verdict == "block" {
 			day.Blocked++
 		}
-		if r.Verdict == "warn" || (r.Verdict == "pass" && r.RulesHit != "" &&
-			(r.Method == "local" || r.Method == "decisions" || r.Method == "")) {
+		if r.Verdict == "warn" || (r.Verdict == "pass" && r.RulesHit != "") {
 			day.Warned++
 		}
 	}
@@ -191,6 +227,7 @@ func RequestAuditCostByDay(ctx context.Context, days int) ([]RequestAuditCostDay
 	for _, date := range order {
 		day := byDay[date]
 		day.Calls = day.OpenAICalls + day.DecisionsCalls
+		day.DecisionsCost = day.Cost // 现有 cost 仅含决策费用，保留给旧客户端。
 		out = append(out, *day)
 	}
 	return out, nil
