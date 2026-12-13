@@ -74,7 +74,7 @@ Endpoint names below are relative to `web/src/api/endpoints/` (extension omitted
 - [prompt](web/src/components/modules/prompt/index.tsx) (19 files): `access-plan`, `channel`, `prompt-rule`, `redteam-lab`,
   `redteam-lab-v2`, `user`
 - [redact](web/src/components/modules/redact/index.tsx) (11 files): `access-plan`, `channel`, `redact`, `setting`
-- [risk-audit](web/src/components/modules/risk-audit/index.tsx) (30 files): `access-plan`, `apikey`, `channel`, `model`, `request-audit`,
+- [risk-audit](web/src/components/modules/risk-audit/index.tsx) (31 files): `access-plan`, `apikey`, `channel`, `model`, `request-audit`,
   `request-audit-guard`, `request-audit-reply-guard`, `setting`
 - [setting](web/src/components/modules/setting/index.tsx) (36 files): `channel`, `fingerprint-profile`, `log`, `request-audit`, `setting`,
   `update`, `user`
@@ -351,7 +351,7 @@ Imports below are direct handler → admin package edges, not exclusive ownershi
 - [internal/jobs](internal/jobs) (28 Go files, including tests): explicit lifecycle owner plus audit/probe background workers.
   Subtrees: `circuit_probe/`, `creative_audit/`, `model_audit/`
 - [internal/model](internal/model) (91 Go files, including tests): persisted/domain structures and contracts.
-- [internal/op](internal/op) (275 Go files, including tests): authoritative persistence/cache operations; shared by slices and data plane.
+- [internal/op](internal/op) (276 Go files, including tests): authoritative persistence/cache operations; shared by slices and data plane.
 - [internal/prompt](internal/prompt) (3 Go files, including tests): shared prompt resolution.
 - [internal/redact](internal/redact) (12 Go files, including tests): shared redaction policy/engine.
 - [internal/relay](internal/relay) (473 Go files, including tests): protected forwarding orchestration, balancing, retries and streaming.

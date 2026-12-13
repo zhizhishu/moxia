@@ -79,7 +79,7 @@ export function renderRiskCost(state: RiskAuditState, options?: { defaultOpen?: 
                             ))}
                         </tbody>
                     </table>
-                    <ul className="divide-y divide-border text-xs tabular-nums [overflow-wrap:anywhere] md:hidden">
+                    <ul className="divide-y divide-hairline text-xs tabular-nums [overflow-wrap:anywhere] md:hidden">
                         {rows.map((row) => (
                             <li key={row.date} className="px-4 py-4 first:pt-0">
                                 <div className="flex items-baseline justify-between gap-2 font-medium">

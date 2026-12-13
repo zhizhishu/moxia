@@ -152,7 +152,7 @@ export function HistoryPanels({ rows, health, selectedId, onSelect, onReplay }: 
 
     const groups = groupRows(rows, group);
     const visibleMetrics = METRIC_ORDER.filter((id) => metrics.includes(id));
-    const reqsCompact = reqsWidth < 700 || (visibleMetrics.length > 4 && reqsWidth < 860);
+    const reqsCompact = reqsWidth > 0 && (reqsWidth < 700 || (visibleMetrics.length > 4 && reqsWidth < 860));
     // 状态和指标各自限宽换行，给调用方和模型保留可伸缩的列。
     const requestColumns = reqsCompact
         ? 'auto minmax(0, 1fr) fit-content(45%)'
@@ -181,7 +181,7 @@ export function HistoryPanels({ rows, health, selectedId, onSelect, onReplay }: 
     }
 
     return (
-        <div ref={moreRef} className={cx('rt-more [--hairline:transparent] [--surface-region:transparent]', wide && 'min1150')}>
+        <div ref={moreRef} className={cx('rt-more', wide && 'min1150')}>
             <div className="rt-cols gap-y-4!">
                 <section
                     ref={reqsPanelRef}

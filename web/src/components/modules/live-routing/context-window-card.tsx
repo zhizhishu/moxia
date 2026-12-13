@@ -44,7 +44,7 @@ const LOOK_MAP = (
         <rect x="8.5" y="10" width="6" height="4" rx="1.4" />
     </svg>
 );
-const reduceMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const reduceMotion = () => typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 const fmtK = (value: number): string => {
     const n = Math.max(0, Math.round(Number.isFinite(value) ? value : 0));
     const short = (x: number, d: number) => x.toFixed(d).replace(/\.0+$/, '');
