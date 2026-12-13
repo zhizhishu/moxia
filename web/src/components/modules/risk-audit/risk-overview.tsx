@@ -1,6 +1,6 @@
 'use client';
 
-import { useTranslations } from 'next-intl';
+import { normalizePresetLocale } from './rule-presets';
 import { Switch } from '@/components/ui/switch';
 import { Pill } from '@/components/modules/user/components/ui-bits';
 import { requestAuditEffective, serializeRequestAuditConfig } from '@/api/endpoints/request-audit';
@@ -11,6 +11,12 @@ import { costSeries, formatAuditCost } from './cost-series';
 
 import type { useRiskAuditPage } from './use-risk-audit-page';
 type RiskAuditState = ReturnType<typeof useRiskAuditPage>;
+
+const COPY = {
+    zh_hans: '决策花费（OpenAI 免费）',
+    zh_hant: '決策花費（OpenAI 免費）',
+    en: 'Decision cost (OpenAI is free)',
+};
 
 // ① 总览（页面第一块，单独一张 Surface）：左边说人话（线上生效状态 + 范围触发器/结构化芯片 + 总开关），
 // 右边是近 7 天的三格等宽 KPI（OpenAI / 决策 / 拦截，各带真每日微柱）。
@@ -24,8 +30,8 @@ type RiskAuditState = ReturnType<typeof useRiskAuditPage>;
 //   - 长句范围摘要只在读屏里（sr-only）：可见范围由触发器 + 芯片说清楚，不重复一遍逗号长句。
 //   - 本组件保持**无 hook**（测试直接 `RiskOverview({ state })` 调用），唯一的 useState 在 ScopeDisclosure 里。
 export function RiskOverview({ state }: { state: RiskAuditState }) {
-    const t = useTranslations('riskAudit');
-    const { draft, config, setSetting, saveConfig, channels, plans, costTotals, costQuery } = state;
+    const { t, draft, config, setSetting, saveConfig, channels, plans, costTotals, costQuery } = state;
+    const costLabel = `${t('cost.cost7d')} · ${COPY[normalizePresetLocale(state.locale)]}`;
     const dirty = serializeRequestAuditConfig(draft) !== serializeRequestAuditConfig(config);
     // 线上是否真的在审：方法可运行 + 显式包含没有被排除完全盖住（只用于展示/徽标，不挡保存）。
     const audited = requestAuditEffective(config) && !scopeFullyExcluded(config);
@@ -67,7 +73,7 @@ export function RiskOverview({ state }: { state: RiskAuditState }) {
             )}
         >
             <CardBody>
-                <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,26rem)] lg:items-center lg:gap-8">
+                <div className="grid min-w-0 gap-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,26rem)] lg:items-center lg:gap-4">
                     <div className="flex min-w-0 flex-col justify-center">
                         {audited ? (
                             <ScopeDisclosure
@@ -89,13 +95,13 @@ export function RiskOverview({ state }: { state: RiskAuditState }) {
                         )}
                         {audited
                             ? <span className="sr-only">{scopeLine}</span>
-                            : <p className="mt-3 min-w-0 break-words text-xs leading-5 text-muted-foreground">{scopeLine}</p>}
+                            : <p className="mt-2 min-w-0 break-words text-xs leading-5 text-muted-foreground">{scopeLine}</p>}
                     </div>
-                    <div role="group" aria-label={t('cost.cost7d')} className="min-w-0">
-                        <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-2 px-4 text-xs text-muted-foreground">
-                            <span>{t('cost.cost7d')}</span>
+                    <div role="group" aria-label={costLabel} className="min-w-0">
+                        <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-2 gap-y-1 sm:px-4 text-xs text-muted-foreground">
+                            <span>{costLabel}</span>
                             <span className="min-w-0 font-medium tabular-nums text-foreground [overflow-wrap:anywhere]">
-                                {costReady ? formatAuditCost(costTotals.cost, costTotals.unpriced, t('cost.unpriced'), costTotals.estimated > 0 ? t('cost.estimated') : '') : '—'}
+                                {costReady ? formatAuditCost(costTotals.decisionsCost ?? costTotals.cost, costTotals.unpriced, t('cost.unpriced'), costTotals.estimated > 0 ? t('cost.estimated') : '') : '—'}
                             </span>
                         </div>
                         <div className="grid min-w-0 grid-cols-3">

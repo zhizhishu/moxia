@@ -386,22 +386,7 @@ export function useRequestAuditSetting() {
     return { raw, config: parsed.config, error: parsed.error, isLoading };
 }
 
-// 这里不再提供「按 Key 改审查开关 / 阈值」的整行体拼装（原 APIKeyAuditPatch / apiKeyAuditBody）：这两个字段已在
-// next-1129b 退役（后端 model.APIKey 不再声明，审查范围改成全局设置三档），仓库内也没有调用方。
-
-// ── 拦截记录 / 审查费用：接口已接线 ──
-//
-//   GET /api/v1/request-audit/records?page=1&page_size=20    resp: { total, items: RequestAuditRecord[] }
-//   GET /api/v1/request-audit/cost?days=7                     resp: { rows: RequestAuditCostDay[] }
-//   GET /api/v1/request-audit/policy-blocks/:id (DELETE)      resp: { policy_block_id, released }
-//
-// 权限都是管理员；records 的 page 从 1 起、page_size 默认 20 / 上限 100，按 created_at 倒序。
-// item 字段就是 internal/model/request_audit_record.go 的 JSON tag（见下面 RequestAuditRecord）。
-
-/**
- * 政策拒绝事件的类型（next-1130 第 2 件）：上游第一次明确拒绝 / 同样的内容又被本地拦下 / 管理员按代 ID 解除。
- * 这类行是事件不是审查调用：页面不按 method 空值当决策方法读。
- */
+// 审查记录与费用仅管理员可查。政策事件不算审查调用，不能把它的空 method 当成决策。
 export type RequestAuditPolicyEvent = 'initial_rejection' | 'replay_blocked' | 'admin_release';
 
 /** 一条审查记录（字段与 request_audit_records 表的 JSON tag 逐字对齐）。 */
@@ -415,8 +400,10 @@ export type RequestAuditRecord = {
     duration_ms: number;
     called: boolean;
     input_tokens: number;
-    verdict: 'pass' | 'block' | 'unaudited' | 'released';
-    /** 审查方法：local / openai / decisions；旧行为空 = decisions。policy 事件行没有这一层。 */
+    output_tokens?: number;
+    cost?: number;
+    verdict: 'pass' | 'block' | 'warn' | 'unaudited' | 'released';
+    /** 审查方法：local / reply_local / openai / decisions；旧行为空 = decisions。policy 事件行没有这一层。 */
     method?: string;
     /** OpenAI 命中类别（逗号串）。 */
     categories?: string;
@@ -442,13 +429,18 @@ export type RequestAuditRecordPage = { total: number; items: RequestAuditRecord[
 /** 一页多少条：与后端默认值一致。 */
 export const REQUEST_AUDIT_RECORD_PAGE_SIZE = 20;
 
-/** 拦截记录列表（管理员）：键里带 page/pageSize（翻页就是换键），不轮询（事后查账，不需秒级新鲜）。 */
-export function useRequestAuditRecords(page = 1, pageSize = REQUEST_AUDIT_RECORD_PAGE_SIZE) {
+/** 同一组筛选条件用于请求与缓存键，切换筛选时不串页。 */
+export function useRequestAuditRecords(
+    page = 1, pageSize = REQUEST_AUDIT_RECORD_PAGE_SIZE, { method = '', verdict = '' }: { method?: string; verdict?: string } = {},
+) {
     const safePage = page >= 1 ? Math.floor(page) : 1;
     const safePageSize = pageSize >= 1 ? Math.floor(pageSize) : REQUEST_AUDIT_RECORD_PAGE_SIZE;
+    const params = new URLSearchParams({ page: String(safePage), page_size: String(safePageSize) });
+    if (method) params.set('method', method);
+    if (verdict) params.set('verdict', verdict);
     return useQuery({
-        queryKey: ['request-audit', 'records', safePage, safePageSize],
-        queryFn: () => apiClient.get<RequestAuditRecordPage>(`/api/v1/request-audit/records?page=${safePage}&page_size=${safePageSize}`),
+        queryKey: ['request-audit', 'records', safePage, safePageSize, method, verdict],
+        queryFn: () => apiClient.get<RequestAuditRecordPage>(`/api/v1/request-audit/records?${params}`),
     });
 }
 
@@ -488,6 +480,8 @@ export type RequestAuditCostDay = {
     input_tokens: number;
     output_tokens: number;
     cost: number;
+    decisions_cost?: number;
+    reply_guard_blocks?: number;
     unpriced_calls: number;
     estimated_calls: number;
 };

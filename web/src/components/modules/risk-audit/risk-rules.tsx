@@ -8,11 +8,18 @@ import { cn } from '@/lib/utils';
 import { INTENT_ROW, IntentActions } from '../../ui/intent-actions';
 import { Card } from './risk-fields';
 import { PresetEmptyAction, RuleActionToggle, RulePresetStrip, RuleThresholdQuick } from './risk-rule-controls';
+import { normalizePresetLocale } from './rule-presets';
 import { presetRuleSummary } from './rule-summaries';
 import type { useRiskAuditPage } from './use-risk-audit-page';
 
 type RiskAuditState = ReturnType<typeof useRiskAuditPage>;
 type Translate = RiskAuditState['t'];
+
+const COPY = {
+    zh_hans: '决策与请求前规则',
+    zh_hant: '決策與請求前規則',
+    en: 'Decision and pre-request rules',
+};
 
 /** 判断指令：预设规则优先显示白话摘要（说清检测什么），自定义规则显示自己的说明；都没有就整块不占位。 */
 function RuleDescription({ rule, locale }: { rule: RequestAuditRule; locale: string }) {
@@ -60,7 +67,7 @@ export function renderRiskRules(state: RiskAuditState) {
     return (
         <div className="min-w-0 max-w-full overflow-x-clip">
             <Card
-                title={t('rules.title')}
+                title={COPY[normalizePresetLocale(locale)]}
                 actions={(
                     <div className="flex min-w-0 max-w-full items-center gap-2">
                         <button type="button" className={cn(btnPrimary, 'h-8 min-w-0 max-w-full active:scale-[0.97] motion-reduce:active:scale-100')} onClick={() => setEditing({ mode: 'create', rule: blankRequestAuditRule(draft.rules.length + 1, draft.threshold) })}>

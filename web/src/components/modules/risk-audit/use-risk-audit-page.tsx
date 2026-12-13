@@ -16,6 +16,7 @@ import { DEFAULT_MODEL_TEST_TIMEOUT_SECONDS, channelTestUpstreamPath, sanitizeCh
 import { pickChannelDraft, shouldPersist } from './channel-draft';
 import { RECORD_VERDICT_LABEL_KEY, recordPartiallyUncovered, recordVerdictKind, recordVerdictToneOf } from './record-view';
 import { mergePresetPack, type PresetPackId } from './rule-presets';
+import { auditCostTotals } from './cost-series';
 import { createConfigSaveQueue } from './save-queue';
 
 /** 一次连通性测试的结果（展示用，错误文本已脱敏）。 */
@@ -43,19 +44,12 @@ function connectivitySeconds(durationMs: number | undefined): string {
     return (ms / 1000).toFixed(2);
 }
 
-/**
- * 实际路径：能用真实 upstream_path 就用它（channelTestUpstreamPath 已把主机/凭据脱干净，
- * 只留 pathname），拿不到才退回这条方法固定的端点路径——不编，也不把完整网址显示出来。
- */
+/** 只显示实际路径中的 pathname，拿不到才用方法默认端点。 */
 function connectivityPath(upstreamPath: string | undefined, fallback: string): string {
     return channelTestUpstreamPath(upstreamPath) || fallback;
 }
 
-/**
- * 作废时机必须是「提交同步」的：用 layout 阶段跑，赶在任何微任务（在飞请求的回调）
- * 之前——passive effect 晚一拍，那空档里旧请求的结果会被当成新的采信。
- * SSR 没有 layout 阶段（静态渲染也不需要这个作废），退化成 passive effect。
- */
+/** 必须在 layout 阶段同步作废旧结果，避免在飞微任务抢先写回；SSR 退回 passive effect。 */
 const useCommitSyncEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect;
 
 /** 保存闸门代码 → 白话文案键（一套映射，页面两处（saveConfig / saveScope）共用）。 */
@@ -113,12 +107,17 @@ export function useRiskAuditPage(plans: AccessPlan[] = [], pageLocale = 'en') {
     // 拦截记录：一页 20 条（与后端默认一致），翻页只换 query key，不重拉配置。
     const [recordsPage, setRecordsPage] = useState(1);
     const [expandedRecords, setExpandedRecords] = useState<Set<number>>(new Set());
-    const recordsQuery = useRequestAuditRecords(recordsPage, REQUEST_AUDIT_RECORD_PAGE_SIZE);
+    const [recordMethodFilter, selectMethod] = useState<'' | 'decisions' | 'openai' | 'local' | 'reply_local' | 'policy'>('');
+    const [recordVerdictFilter, selectVerdict] = useState<'' | 'abnormal'>('');
+    const setRecordMethodFilter = (method: typeof recordMethodFilter) => { selectMethod(method); setRecordsPage(1); };
+    const setRecordVerdictFilter = (verdict: typeof recordVerdictFilter) => { selectVerdict(verdict); setRecordsPage(1); };
+    const recordsQuery = useRequestAuditRecords(recordsPage, REQUEST_AUDIT_RECORD_PAGE_SIZE, {
+        method: recordMethodFilter || undefined, verdict: recordVerdictFilter || undefined,
+    });
     const records = recordsQuery.data?.items ?? [];
     const recordsTotal = recordsQuery.data?.total ?? 0;
     const recordsTotalPages = Math.max(1, Math.ceil(recordsTotal / REQUEST_AUDIT_RECORD_PAGE_SIZE));
-    // 单条解除（next-1130 第 2 件）：按代 ID 解除，成功后刷新列表（解除动作本身会落一条
-    // admin_release 记录）。已过期/已解除的重复点按幂等成功提示，不当错误。
+    // 按代 ID 解除后刷新列表；已过期或已解除按幂等成功提示。
     const releasePolicyBlock = useReleaseRequestAuditPolicyBlock();
     const [releasingBlockID, setReleasingBlockID] = useState('');
     const handleReleasePolicyBlock = (blockID: string) => {
@@ -143,15 +142,7 @@ export function useRiskAuditPage(plans: AccessPlan[] = [], pageLocale = 'en') {
     });
     const costQuery = useRequestAuditCost(7);
     const costRows = useMemo(() => [...(costQuery.data?.rows ?? [])].sort((a, b) => (a.date < b.date ? 1 : -1)), [costQuery.data]);
-    const costTotals = useMemo(() => {
-        const openai = costRows.reduce((sum, row) => sum + row.openai_calls, 0);
-        const decisions = costRows.reduce((sum, row) => sum + row.decisions_calls, 0);
-        const blocked = costRows.reduce((sum, row) => sum + row.blocked, 0);
-        const cost = costRows.reduce((sum, row) => sum + row.cost, 0);
-        const unpriced = costRows.reduce((sum, row) => sum + row.unpriced_calls, 0);
-        const estimated = costRows.reduce((sum, row) => sum + (row.estimated_calls ?? 0), 0);
-        return { openai, decisions, blocked, cost, unpriced, estimated };
-    }, [costRows]);
+    const costTotals = useMemo(() => auditCostTotals(costRows), [costRows]);
 
     const channels = useMemo(
         // 渠道按 id 升序（= 创建顺序）：接口顺序来自后端内存表，每次可能不同。
@@ -215,11 +206,7 @@ export function useRiskAuditPage(plans: AccessPlan[] = [], pageLocale = 'en') {
         saveConfig({ ...draft, openai: null }, t('openai.off'));
     };
 
-    // 未选齐（渠道/模型缺一）不能启用也不能保存启用态（用户 11-28 14:21）：前端挡 + 后端保存校验拒。
-    // 一套口径集中在 requestAuditSaveIssue（与 lane B 同一套语义），这里只负责 toast/return：
-    //   - 决策模型半填 → 拒；OpenAI 块半填 → 拒；启用却一种完整方法都没有 → 拒（不是静默保存）；
-    //   - 本地方法只看「启用规则 + 至少一条去空白后非空的字面词条」（只有空白不算）；
-    //   - 总开关关着时什么都能存。
+    // 页面只展示保存闸门返回的问题，实际校验集中在 requestAuditSaveIssue。
     const saveConfig = (update: ConfigUpdate, successMessage?: string, onSaved?: () => void): boolean => {
         // 预演按 enqueue 的同一口径算 next：闸门看的就是真会发出去的那份配置。
         const next = saveQueue.peek(configUpdater(update), draft);
@@ -476,7 +463,15 @@ export function useRiskAuditPage(plans: AccessPlan[] = [], pageLocale = 'en') {
     // 保留策略提示（页面只展示、不编辑）：缺省/非法值按后端默认 30/180 天。
     const retention = effectiveRetentionDays(draft);
 
-    return { t, raw, config, error, isLoading, setSetting, channelItems, keys, keysLoading, plans, draft, setDraft, syncedRaw, setSyncedRaw, editing, setEditing, recordsPage, setRecordsPage, expandedRecords, setExpandedRecords, recordsQuery, records, recordsTotal, recordsTotalPages, releasePolicyBlock, releasingBlockID, setReleasingBlockID, handleReleasePolicyBlock, toggleRecord, costQuery, costRows, costTotals, channels, openaiChannel, openaiModels, currentChannel, channelModels, saveConfigRaw, pickChannel, mutateOpenAI, pickOpenAIChannel, toggleOpenAI, saveConfig, saveScope, upsertRule, removeRule, toggleRule, patchRule, saveBlockResponse, enabledRules, recordKeyLabel, recordOwnerLabel, partiallyUncovered, recordVerdictTone, recordVerdictLabel, recordPolicyEventLabel, channelOptions, modelOptions, openaiModelOptions, decisionChannelOptions, openaiChannelOptions, locale: pageLocale, applyPresetPack, decisionsIncomplete, otherMethodsActive, retention,
+    return {
+        t, raw, config, error, isLoading, setSetting, channelItems, keys, keysLoading, plans, draft, setDraft, syncedRaw, setSyncedRaw, editing, setEditing,
+        recordMethodFilter, setRecordMethodFilter, recordVerdictFilter, setRecordVerdictFilter,
+        recordsPage, setRecordsPage, expandedRecords, setExpandedRecords, recordsQuery, records, recordsTotal, recordsTotalPages,
+        releasePolicyBlock, releasingBlockID, setReleasingBlockID, handleReleasePolicyBlock, toggleRecord, costQuery, costRows, costTotals,
+        channels, openaiChannel, openaiModels, currentChannel, channelModels, saveConfigRaw, pickChannel, mutateOpenAI, pickOpenAIChannel, toggleOpenAI,
+        saveConfig, saveScope, upsertRule, removeRule, toggleRule, patchRule, saveBlockResponse, enabledRules, recordKeyLabel, recordOwnerLabel,
+        partiallyUncovered, recordVerdictTone, recordVerdictLabel, recordPolicyEventLabel, channelOptions, modelOptions, openaiModelOptions,
+        decisionChannelOptions, openaiChannelOptions, locale: pageLocale, applyPresetPack, decisionsIncomplete, otherMethodsActive, retention,
         // Track 12 一次性连通性测试：两条方法各自的 pending / 结果 / 按钮文案。
         connectivity: {
             decision: {

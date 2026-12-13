@@ -1,13 +1,12 @@
 'use client';
 
-// ⑤ 拦截反馈卡：选择被拦截的请求回给客户端的口径（HTTP 200 的助手拒答 / HTTP 400 报错）
+// 共用设置中的请求前拦截反馈：选择被拦截的请求回给客户端的口径（HTTP 200 的助手拒答 / HTTP 400 报错）
 // 与那句拒绝文案，写进 request_audit 的 block_response_mode / block_message。
 // 口径本身在后端（internal/relay/requestaudit/block_response.go）：空值 = 友好拒绝 + 默认文案，
 // 写错的值后端整份配置拒收，所以这里只做归一与长度挡板，不替后端猜。
 // 图片 / 视频 / MJ / raw 这些入口不看这个设置，一律按错误口径返回——界面只留一行说明。
 
 import { useState } from 'react';
-import { useLocale } from 'next-intl';
 import {
     DEFAULT_BLOCK_MESSAGE, blockMessageTooLong, effectiveBlockResponseMode, type BlockResponseMode,
 } from '@/api/endpoints/request-audit-guard';
@@ -56,9 +55,13 @@ const COPY: Record<PresetLocale, BlockResponseCopy> = {
     },
 };
 
+export function blockResponseSummary(state: RiskAuditState) {
+    const copy = COPY[normalizePresetLocale(state.locale)];
+    return effectiveBlockResponseMode(state.draft) === 'http_400' ? copy.http400 : copy.friendly;
+}
+
 export function BlockResponseCard({ state }: { state: RiskAuditState }) {
-    const locale = normalizePresetLocale(useLocale());
-    const copy = COPY[locale];
+    const copy = COPY[normalizePresetLocale(state.locale)];
     const mode = effectiveBlockResponseMode(state.draft);
     const stored = state.draft.block_message ?? '';
     // 输入框本地态跟上草稿的外部变化（保存回刷 / 别人改了设置）：渲染期比上一次的值，不用 effect。
