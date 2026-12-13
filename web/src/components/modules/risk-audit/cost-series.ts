@@ -1,4 +1,4 @@
-// 近 7 天微柱用的每日序列：纯函数，无运行时依赖（只有 import type），可直接 load 进测试。
+// 每日拆账、七日汇总和总览微柱；只有类型依赖。
 //
 // 口径：
 //   - 以 UTC 今天为末格，向前取 days 天（旧 → 新）；
@@ -15,6 +15,41 @@ export type CostSeries = { openai: number[]; decisions: number[]; blocked: numbe
 export function formatAuditCost(cost: number, unpriced: number, noPrice: string, estimate = ''): string {
     const amount = cost > 0 ? (cost < 0.0001 ? '<$0.0001' : `$${cost.toFixed(4)}`) : unpriced > 0 ? '' : '$0';
     return [amount, unpriced > 0 ? noPrice : '', estimate].filter(Boolean).join(' · ');
+}
+
+// 旧接口只返回 cost；新接口决策费用明确为 0 时不能回退到旧值。
+export function auditCostDay(row: RequestAuditCostDay) {
+    const replyGuardBlocks = row.reply_guard_blocks ?? 0;
+    return {
+        decisions: row.decisions_calls,
+        decisionsCost: row.decisions_cost ?? row.cost,
+        openai: row.openai_calls,
+        local: row.local_runs + replyGuardBlocks,
+        replyGuardBlocks,
+        blocked: row.blocked,
+        warned: row.warned,
+    };
+}
+
+export function auditCostTotals(rows: RequestAuditCostDay[]) {
+    const total = {
+        decisions: 0, decisionsCost: 0, openai: 0, local: 0, replyGuardBlocks: 0,
+        blocked: 0, warned: 0, cost: 0, unpriced: 0, estimated: 0,
+    };
+    for (const row of rows) {
+        const day = auditCostDay(row);
+        total.decisions += day.decisions;
+        total.decisionsCost += day.decisionsCost;
+        total.openai += day.openai;
+        total.local += day.local;
+        total.replyGuardBlocks += day.replyGuardBlocks;
+        total.blocked += day.blocked;
+        total.warned += day.warned;
+        total.cost += row.cost;
+        total.unpriced += row.unpriced_calls;
+        total.estimated += row.estimated_calls ?? 0;
+    }
+    return total;
 }
 
 const DAY_MS = 86400000;

@@ -1,104 +1,110 @@
 'use client';
 
-import { Card } from './risk-fields';
-import { formatAuditCost } from './cost-series';
 import { Button } from '@/components/ui/button';
-
+import { auditCostDay, formatAuditCost } from './cost-series';
+import { Card } from './risk-fields';
 import type { useRiskAuditPage } from './use-risk-audit-page';
+
 type RiskAuditState = ReturnType<typeof useRiskAuditPage>;
 
-// ⑥ 近 7 天按日统计：顶部总览卡已展示 7 天汇总数字，这里不再重复摆四张大瓷砖，
-// 专注展示按天明细（桌面表格 + 手机卡片，零横向溢出）。
-export function renderRiskCost(state: RiskAuditState) {
+export function renderRiskCost(state: RiskAuditState, options?: { defaultOpen?: boolean }) {
     const { t, costQuery, costRows, costTotals } = state;
-    // 数值 0 只是「没发生」，不给前景强调；有数才用前景色（数字本身一个不改）。
-    const tone = (value: number) => (value === 0 ? 'text-muted-foreground' : 'text-foreground');
-    // 只有「请求成功且真的拿到了 rows 数组」才算有数据：请求中 / 报错 / 缺数据都显示加载或失败态，不拿 0 冒充。
-    const costReady = costQuery.isSuccess === true && Array.isArray(costQuery.data?.rows);
-    // 正常态默认收起（头部给 7 天紧凑统计），报错或存在「配置不完整」计数时默认展开方便排查与重试。
-    const hasConfigIncomplete = costRows.some((row) => row.config_incomplete > 0);
-    const costSummary = costQuery.isError
+    const ready = costQuery.isSuccess === true && Array.isArray(costQuery.data?.rows);
+    const hasIncomplete = costRows.some((row) => row.config_incomplete > 0);
+    const format = (cost: number, unpriced: number, estimated: number) => {
+        const amount = formatAuditCost(cost, unpriced, t('cost.unpriced'), estimated > 0 ? t('cost.estimated') : '');
+        const total = cost === 0 && unpriced > 0 ? amount : t('cost.decisionTotal', { amount });
+        return { amount, total };
+    };
+    const summary = costQuery.isError
         ? t('cost.loadFailed')
-        : !costReady
+        : !ready
             ? t('cost.loading')
-            : formatAuditCost(costTotals.cost, costTotals.unpriced, t('cost.unpriced'), costTotals.estimated > 0 ? t('cost.estimated') : '');
-    return (
-        <div className="min-w-0 max-w-full overflow-hidden">
-            <Card title={t('cost.title')} collapsible defaultOpen={Boolean(costQuery.isError || hasConfigIncomplete)} summary={costSummary} footer={<span className="min-w-0 max-w-full break-words">{t('cost.hint')}</span>}>
-                {costQuery.isError ? (
-                    <div role="alert" className="flex min-w-0 max-w-full flex-wrap items-center gap-2 px-4 py-4 text-sm text-destructive sm:px-6">
-                        <span className="min-w-0 break-words">{t('cost.loadFailed')}</span>
-                        <Button type="button" size="sm" variant="outline" className="ml-auto" disabled={costQuery.isFetching} onClick={() => void costQuery.refetch()}>{t('cost.retry')}</Button>
-                    </div>
-                ) : (<>
-                    {/* 桌面（md+）：按日明细表，自己的横滚容器不撑宽卡片。 */}
-                    <div className="relative hidden w-full min-w-0 max-w-full overflow-x-auto md:block">
-                        <table className="w-full text-sm">
-                            <thead>
-                                <tr className="border-b border-hairline text-left text-xs text-muted-foreground">
-                                    <th className="py-2 pl-4 pr-2 font-medium sm:pl-6">{t('cost.colDate')}</th>
-                                    <th className="w-[112px] px-2 py-2 text-right font-medium" title={t('cost.costZeroTip')}>{t('cost.colOpenai')} · $0</th>
-                                    <th className="w-[112px] px-2 py-2 text-right font-medium">{t('cost.colDecisions')}</th>
-                                    <th className="w-[96px] px-2 py-2 text-right font-medium">{t('cost.colLocal')}</th>
-                                    <th className="w-[104px] px-2 py-2 text-right font-medium">{t('cost.colIncomplete')}</th>
-                                    <th className="w-[96px] px-2 py-2 text-right font-medium">{t('cost.colBlocked')}</th>
-                                    <th className="w-[96px] py-2 pl-2 pr-4 text-right font-medium sm:pr-6">{t('cost.colCost')}</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {!costReady ? (
-                                    <tr>
-                                        <td colSpan={7} className="px-4 py-8 text-center text-sm text-muted-foreground sm:px-6">{t('cost.loading')}</td>
-                                    </tr>
-                                ) : costRows.length === 0 ? (
-                                    <tr>
-                                        <td colSpan={7} className="px-4 py-8 text-center text-sm text-muted-foreground sm:px-6">{t('cost.empty')}</td>
-                                    </tr>
-                                ) : costRows.map((row) => (
-                                    <tr key={row.date} className="border-b border-hairline last:border-b-0">
-                                        <td className="py-2 pl-4 pr-2 text-xs tabular-nums sm:pl-6">{row.date}</td>
-                                        <td className={`px-2 py-2 text-right text-sm tabular-nums ${tone(row.openai_calls)}`}>{row.openai_calls}</td>
-                                        <td className={`px-2 py-2 text-right text-sm tabular-nums ${tone(row.decisions_calls)}`}>{row.decisions_calls}</td>
-                                        <td className={`px-2 py-2 text-right text-sm tabular-nums ${tone(row.local_runs)}`}>{row.local_runs}</td>
-                                        <td className={`px-2 py-2 text-right text-sm tabular-nums ${tone(row.config_incomplete)}`}>{row.config_incomplete}</td>
-                                        <td className={`px-2 py-2 text-right text-sm tabular-nums ${tone(row.blocked)}`}>{row.blocked}</td>
-                                        <td className="whitespace-nowrap py-2 pl-2 pr-4 text-right tabular-nums sm:pr-6">{formatAuditCost(row.cost, row.unpriced_calls, t('cost.unpriced'), row.estimated_calls > 0 ? t('cost.estimated') : '')}</td>
-                                    </tr>
-                                ))}
-                            </tbody>
-                        </table>
-                    </div>
+            : format(costTotals.decisionsCost ?? costTotals.cost, costTotals.unpriced, costTotals.estimated).total;
 
-                    {/* 手机（<md）：按日卡片，4 列网格、零横向滚动。 */}
-                    <div className="md:hidden">
-                        {!costReady ? (
-                            <div className="px-4 py-8 text-center text-sm text-muted-foreground">{t('cost.loading')}</div>
-                        ) : costRows.length === 0 ? (
-                            <div className="px-4 py-8 text-center text-sm text-muted-foreground">{t('cost.empty')}</div>
-                        ) : (
-                            <ul className="divide-y divide-hairline">
-                                {costRows.map((row) => (
-                                    <li key={row.date} className="min-w-0 max-w-full px-4 py-4">
-                                        <div className="flex min-w-0 items-center justify-between gap-2">
-                                            <span className="text-xs font-medium tabular-nums text-foreground">{row.date}</span>
-                                            <span className="min-w-0 text-right text-sm font-medium tabular-nums [overflow-wrap:anywhere]">{formatAuditCost(row.cost, row.unpriced_calls, t('cost.unpriced'), row.estimated_calls > 0 ? t('cost.estimated') : '')}</span>
+    // 两种布局共用同一组值。拦截 / 警告是结果，不再累加为一次调用。
+    const rows = costRows.map((row) => {
+        const day = auditCostDay(row);
+        const { amount, total } = format(day.decisionsCost, row.unpriced_calls, row.estimated_calls);
+        return {
+            date: row.date,
+            total,
+            incomplete: row.config_incomplete,
+            cells: [
+                { label: t('cost.decisionPaid'), value: t('cost.runs', { count: day.decisions }) + ' · ' + amount, active: day.decisions > 0 },
+                { label: t('cost.openaiFree'), value: t('cost.rounds', { count: day.openai }) + ' · $0', active: day.openai > 0 },
+                { label: t('cost.localFree'), value: t('cost.runs', { count: day.local }) + ' · $0', active: day.local > 0 },
+                { label: t('cost.colVerdict'), value: t('cost.outcomes', { blocked: day.blocked, warned: day.warned }), active: day.blocked + day.warned > 0 },
+            ],
+        };
+    });
+
+    return (
+        <Card
+            title={t('cost.title')}
+            collapsible
+            defaultOpen={Boolean(options?.defaultOpen || costQuery.isError || hasIncomplete)}
+            summary={summary}
+            footer={ready && rows.length > 0 ? t('cost.hint') : null}
+        >
+            {costQuery.isError ? (
+                <div role="alert" className="flex flex-wrap items-center gap-2 px-4 py-4 text-sm text-destructive sm:px-6">
+                    <span className="min-w-0 break-words">{t('cost.loadFailed')}</span>
+                    <Button type="button" size="sm" variant="outline" className="ml-auto" disabled={costQuery.isFetching} onClick={() => void costQuery.refetch()}>{t('cost.retry')}</Button>
+                </div>
+            ) : !ready || !rows.length ? (
+                <div className="px-4 py-8 text-center text-sm text-muted-foreground">{ready ? t('cost.empty') : t('cost.loading')}</div>
+            ) : (
+                <>
+                    <table aria-label={t('cost.title')} className="hidden w-full table-fixed text-right text-xs tabular-nums [overflow-wrap:anywhere] md:table lg:text-sm">
+                        <thead className="text-xs text-muted-foreground">
+                            <tr className="[&>th]:pb-2 [&>th]:pl-2 [&>th]:font-medium [&>th:first-child]:pl-6 [&>th:last-child]:pr-6">
+                                <th scope="col" className="w-28 text-left">{t('cost.colDate')}</th>
+                                <th scope="col">{t('cost.decisionColumn')}</th>
+                                <th scope="col">{t('cost.openaiColumn')}</th>
+                                <th scope="col">{t('cost.localColumn')}</th>
+                                <th scope="col">{t('cost.colVerdict')}</th>
+                                {hasIncomplete && <th scope="col">{t('cost.colIncomplete')}</th>}
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {rows.map((row) => (
+                                <tr key={row.date} className="[&>td]:pl-2 [&>td]:py-2 [&>td:last-child]:pr-6">
+                                    <th scope="row" className="py-2 pl-6 text-left text-xs font-medium">{row.date}</th>
+                                    {row.cells.map((cell) => (
+                                        <td key={cell.label} className={cell.active ? 'text-foreground' : 'text-muted-foreground'}>{cell.value}</td>
+                                    ))}
+                                    {hasIncomplete && <td className={row.incomplete ? 'text-foreground' : 'text-muted-foreground'}>{row.incomplete}</td>}
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                    <ul className="divide-y divide-border text-xs tabular-nums [overflow-wrap:anywhere] md:hidden">
+                        {rows.map((row) => (
+                            <li key={row.date} className="px-4 py-4 first:pt-0">
+                                <div className="flex items-baseline justify-between gap-2 font-medium">
+                                    <time className="shrink-0" dateTime={row.date}>{row.date}</time>
+                                    <span className="min-w-0 text-right text-sm">{row.total}</span>
+                                </div>
+                                <dl className="mt-4 grid grid-cols-2 gap-4">
+                                    {row.cells.map((cell) => (
+                                        <div key={cell.label} className="min-w-0">
+                                            <dt className="text-muted-foreground">{cell.label}</dt>
+                                            <dd className={cell.active ? 'mt-1 font-medium' : 'mt-1 text-muted-foreground'}>{cell.value}</dd>
                                         </div>
-                                        <dl className="mt-2 grid min-w-0 grid-cols-4 gap-2 text-xs">
-                                            <div className="col-span-2 min-w-0"><dt className="text-[11px] text-muted-foreground">{t('cost.colOpenai')} · $0</dt><dd className={`tabular-nums font-medium ${tone(row.openai_calls)}`}>{row.openai_calls}</dd></div>
-                                            <div className="col-span-2 min-w-0"><dt className="text-[11px] text-muted-foreground">{t('cost.colDecisions')}</dt><dd className={`tabular-nums font-medium ${tone(row.decisions_calls)}`}>{row.decisions_calls}</dd></div>
-                                            <div className="col-span-2 min-w-0"><dt className="text-[11px] text-muted-foreground">{t('cost.colLocal')}</dt><dd className={`tabular-nums font-medium ${tone(row.local_runs)}`}>{row.local_runs}</dd></div>
-                                            <div className="col-span-2 min-w-0"><dt className="text-[11px] text-muted-foreground">{t('cost.colBlocked')}</dt><dd className={`tabular-nums font-medium ${tone(row.blocked)}`}>{row.blocked}</dd></div>
-                                            {row.config_incomplete > 0 ? (
-                                                <div className="col-span-4 min-w-0"><dt className="text-[11px] text-muted-foreground">{t('cost.colIncomplete')}</dt><dd className={`tabular-nums font-medium ${tone(row.config_incomplete)}`}>{row.config_incomplete}</dd></div>
-                                            ) : null}
-                                        </dl>
-                                    </li>
-                                ))}
-                            </ul>
-                        )}
-                    </div>
-                </>)}
-            </Card>
-        </div>
+                                    ))}
+                                    {row.incomplete > 0 && (
+                                        <div className="col-span-2 flex gap-2">
+                                            <dt className="text-muted-foreground">{t('cost.colIncomplete')}</dt>
+                                            <dd>{row.incomplete}</dd>
+                                        </div>
+                                    )}
+                                </dl>
+                            </li>
+                        ))}
+                    </ul>
+                </>
+            )}
+        </Card>
     );
 }
