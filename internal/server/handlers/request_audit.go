@@ -61,6 +61,8 @@ type requestAuditRecordListResponse struct {
 //	page       从 1 起；<1 按 1
 //	page_size  默认 20，上限 100（越界回落默认，与 /api/v1/log/list 同口径）
 //	api_key_id 可选，只看某一把 Key；空=全部，非法值直接 400（不静默当成"全部"）
+//	method     审查方法或 policy（上游政策事件）
+//	verdict    原始结论、警告或异常合集
 func listRequestAuditRecords(c *gin.Context) {
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	if page < 1 {
@@ -71,7 +73,14 @@ func listRequestAuditRecords(c *gin.Context) {
 		pageSize = op.RequestAuditRecordDefaultPageSize
 	}
 
-	filter := op.RequestAuditRecordListFilter{Page: page, PageSize: pageSize}
+	filter := op.RequestAuditRecordListFilter{
+		Page: page, PageSize: pageSize,
+		Method: c.Query("method"), Verdict: c.Query("verdict"),
+	}
+	if !filter.Valid() {
+		resp.Error(c, http.StatusBadRequest, resp.ErrInvalidParam)
+		return
+	}
 	if raw := strings.TrimSpace(c.Query("api_key_id")); raw != "" {
 		apiKeyID, err := strconv.Atoi(raw)
 		if err != nil || apiKeyID <= 0 {
