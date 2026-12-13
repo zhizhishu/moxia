@@ -254,11 +254,22 @@ export function buildStageFromTraces(
     const session = focus?.session_key?.trim();
     const promptTotal = (tr: RoutingTrace) =>
         tr.prompt_tokens || (!tr.cache_read_tokens && !tr.cache_write_tokens ? tr.input_tokens ?? 0 : 0);
+    const usageOf = (tr: RoutingTrace) => ({
+        inputTokens: promptTotal(tr),
+        outputTokens: tr.output_tokens ?? 0,
+        cacheReadTokens: tr.cache_read_tokens ?? 0,
+        cacheWriteTokens: tr.cache_write_tokens ?? 0,
+    });
+    const recent = allRoutes.filter((tr) => callerKeyOf(tr) === focusCallerKey && (!session || tr.session_key?.trim() === session));
+    // Routes are newest first. Never borrow usage from another client or a named session
+    // when the current request has no session id.
+    const previous = focus && !focus.done
+        ? recent.find((tr) => tr.id !== focus.id && traceStatusOf(tr) === 'answered'
+            && tr.client_label === focus.client_label && (tr.session_key?.trim() || '') === (session || ''))
+        : undefined;
     const sessionSeries = focus
-        ? [...allRoutes]
-              .filter((tr) => callerKeyOf(tr) === focusCallerKey && (!session || tr.session_key === session))
+        ? recent.slice(0, 16)
               .reverse()
-              .slice(-16)
               .map((tr) => ({
                   id: tr.id,
                   tokens: promptTotal(tr) || tr.prompt?.tokens || 0,
@@ -275,10 +286,8 @@ export function buildStageFromTraces(
               hydrated: focus.hydrated,
               callerLabel: focus.client_label || undefined,
               prompt: focus.prompt,
-              inputTokens: promptTotal(focus),
-              outputTokens: focus.output_tokens ?? 0,
-              cacheReadTokens: focus.cache_read_tokens ?? 0,
-              cacheWriteTokens: focus.cache_write_tokens ?? 0,
+              ...usageOf(focus),
+              previousUsage: previous && !previous.prompt?.usage_estimated ? usageOf(previous) : undefined,
               live: !focus.done,
               activeTraceId: focus.id,
               sessionSeries,

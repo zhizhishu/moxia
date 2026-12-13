@@ -6,7 +6,7 @@ import { formatDurationMs, type DecisionStep } from './decision-copy';
 import type { MetricId } from './history-panels';
 import { TapReveal } from './tap-reveal';
 import { ContextWindowCard } from './context-window-card';
-import type { ContextSessionPoint, RoutingPromptData } from './context-window-math';
+import type { ContextSessionPoint, ContextUsage, RoutingPromptData } from './context-window-math';
 
 export interface StageStats {
     requests: number;
@@ -32,6 +32,7 @@ export interface StageContext {
     activeTraceId?: number;
     sessionSeries?: ContextSessionPoint[];
     sessionScoped?: boolean;
+    previousUsage?: ContextUsage;
     hydrated?: boolean;
     attempt?: boolean;
 }
@@ -190,6 +191,7 @@ export function StageFooter({
                         live={context.live}
                         sessionSeries={context.sessionSeries}
                         sessionScoped={context.sessionScoped}
+                        previousUsage={context.previousUsage}
                         hydrated={context.hydrated}
                         attempt={context.attempt}
                         activeTraceId={context.activeTraceId}
