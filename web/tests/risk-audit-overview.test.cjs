@@ -64,9 +64,6 @@ function render(overrides = {}) {
         './setting': { useSettingList: () => ({ data: [], isLoading: false }) },
     });
     const { RiskOverview } = load('src/components/modules/risk-audit/risk-overview.tsx', {
-        'next-intl': {
-            useTranslations: () => (key, params) => (params ? `${key} ${Object.values(params).map(String).join(' ')}` : key),
-        },
         '@/components/ui/switch': { Switch: 'Switch' },
         '@/components/modules/user/components/ui-bits': { Pill: 'Pill', HelpTip: 'HelpTip' },
         '@/api/endpoints/request-audit': audit,
@@ -80,6 +77,8 @@ function render(overrides = {}) {
         './scope-disclosure': { ScopeDisclosure: 'ScopeDisclosure', ScopeTag: 'ScopeTag' },
     });
     const state = {
+        t: (key, params) => (params ? `${key} ${Object.values(params).map(String).join(' ')}` : key),
+        locale: 'zh-Hans',
         draft: config(),
         config: config(),
         setSetting: { isPending: false },
@@ -166,6 +165,11 @@ test('7-day counters: loading / error / missing rows are "—", never a fake 0',
 test('7-day counters: real rows still sum through the existing aggregation', () => {
     const page = render({ costTotals: { openai: 4, decisions: 9, blocked: 2 }, costQuery: { isSuccess: true, data: { rows: [{}] } } });
     assert.deepEqual(page.tiles(), ['4', '9', '2']);
+});
+
+test('overview: only the decision engine is charged', () => {
+    const page = render({ costTotals: { decisionsCost: 0.0004, cost: 2, unpriced: 0, estimated: 0 } });
+    assert.match(page.text(), /决策花费（OpenAI 免费）\$0\.0004/);
 });
 
 // ── 费用卡：数据没到不能渲染「7 天没有调用」 ─────────────────────────────────

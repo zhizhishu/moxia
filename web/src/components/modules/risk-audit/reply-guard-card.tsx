@@ -11,7 +11,6 @@ import { cn } from '@/lib/utils';
 import { INTENT_ROW, IntentActions } from '../../ui/intent-actions';
 import { Card, CardBody, Field, inputCls } from './risk-fields';
 import {
-    DEFAULT_REPLY_GUARD_MESSAGE,
     REPLY_GUARD_LIMITS,
     addVipBrandMoatRule,
     blankReplyGuardRule,
@@ -48,6 +47,7 @@ type Copy = {
     master: string;
     reasoning: string;
     message: string;
+    messagePlaceholder: string;
     messageOverflow: string;
     addVip: string;
     vipAdded: string;
@@ -81,8 +81,9 @@ const COPY: Record<Locale, Copy> = {
         tip: '回复命中关键词或正则时停止输出。沿用审查总开关和范围。',
         master: '检查回复',
         reasoning: '同时检查思考内容',
-        message: '拦截提示', messageOverflow: '提示超过 500 字，未保存',
-        addVip: '添加 VIP 模型名保护规则', vipAdded: '已添加 VIP 模型名保护', newRule: '新建规则',
+        messagePlaceholder: '留空沿用「拦截反馈」提示（触发违规，无法生成内容）',
+        message: '中途截断提示语', messageOverflow: '提示超过 500 字，未保存',
+        addVip: '添加 VIP 模型名保护规则', vipAdded: '已添加 VIP 模型名保护', newRule: '新建输出规则',
         empty: '还没有规则',
         summary: (keywords, regexes) => `${keywords} 个关键词 · ${regexes} 条正则`,
         caseSensitiveTag: '区分大小写', reasoningTag: '检查思考内容',
@@ -105,8 +106,9 @@ const COPY: Record<Locale, Copy> = {
         tip: '回覆符合關鍵詞或正則時停止輸出。沿用審查總開關和範圍。',
         master: '檢查回覆',
         reasoning: '同時檢查思考內容',
-        message: '攔截提示', messageOverflow: '提示超過 500 字，未儲存',
-        addVip: '新增 VIP 模型名稱保護規則', vipAdded: '已新增 VIP 模型名稱保護', newRule: '新增規則',
+        messagePlaceholder: '留空沿用「攔截回饋」提示（觸發違規，無法產生內容）',
+        message: '中途截斷提示語', messageOverflow: '提示超過 500 字，未儲存',
+        addVip: '新增 VIP 模型名稱保護規則', vipAdded: '已新增 VIP 模型名稱保護', newRule: '新增輸出規則',
         empty: '還沒有規則',
         summary: (keywords, regexes) => `${keywords} 個關鍵詞 · ${regexes} 條正則`,
         caseSensitiveTag: '區分大小寫', reasoningTag: '檢查思考內容',
@@ -129,8 +131,9 @@ const COPY: Record<Locale, Copy> = {
         tip: 'A keyword or pattern match stops the reply. Uses the same switch and scope as request review.',
         master: 'Check replies',
         reasoning: 'Also check reasoning',
-        message: 'Block message', messageOverflow: 'Not saved. Use 500 characters or fewer.',
-        addVip: 'Protect VIP model names', vipAdded: 'VIP model rule added', newRule: 'New rule',
+        messagePlaceholder: 'Leave blank to use the block response message.',
+        message: 'Message when a reply is stopped', messageOverflow: 'Not saved. Use 500 characters or fewer.',
+        addVip: 'Protect VIP model names', vipAdded: 'VIP model rule added', newRule: 'New output rule',
         empty: 'No rules yet',
         summary: (keywords, regexes) => `${keywords} keywords · ${regexes} regexes`,
         caseSensitiveTag: 'case-sensitive', reasoningTag: 'thinking',
@@ -325,7 +328,7 @@ export function ReplyGuardCard({ config, onUpdate, disabled = false }: ReplyGuar
                         <Field label={copy.message}>
                             <input value={messageText} onChange={(event) => setMessageText(event.target.value)} onBlur={commitMessage}
                                 onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); }}
-                                placeholder={DEFAULT_REPLY_GUARD_MESSAGE} aria-label={copy.message} disabled={disabled}
+                                placeholder={copy.messagePlaceholder} title={copy.messagePlaceholder} aria-label={copy.message} disabled={disabled}
                                 className={cn(inputCls, 'disabled:opacity-60')} />
                         </Field>
                         {messageTooLong ? (
