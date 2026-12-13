@@ -222,11 +222,13 @@ test('creative PNG postMessage: writer and reader only accept the moxia message 
 // ---- locales ------------------------------------------------------------------
 
 test('locales: placeholders and plan header are Moxia-branded', () => {
+    const mcpSource = readFileSync(path.join(__dirname, '..', 'src', 'components', 'modules', 'mcp', 'index.tsx'), 'utf8');
+    assert.ok(mcpSource.includes('sk-moxia-xxxxxxxx'), 'mcp placeholder');
+    assert.ok(!mcpSource.includes('sk-octopus-'), 'mcp placeholder must not use legacy prefix');
     for (const lang of ['zh_hans', 'zh_hant', 'en']) {
         const raw = readFileSync(path.join(__dirname, '..', 'public', 'locale', `${lang}.json`), 'utf8');
         const data = JSON.parse(raw);
         assert.ok(raw.includes('X-Moxia-Plan'), `${lang}: plan header present`);
-        assert.ok(data.mcp.keyMissingHint.includes('sk-moxia-xxxxxxxx'), `${lang}: mcp placeholder`);
         assert.ok(data.login.apikeyPlaceholder.includes('sk-moxia-'), `${lang}: login placeholder`);
     }
 });
