@@ -1,18 +1,9 @@
-// 拦截记录里「方法 / 是否调了上游 / 缓存命中 / 徽标」的判定（纯函数，npm test 直接测）。
-//
-// 只认生产字段（method / called / verdict / reason / rules_hit / policy_event）与已确认口径：
-//   - `called === true` 才是「已调上游」；
-//   - policy 事件（初次拒绝 / 重发拦截 / 管理员解除）是事件行，不算审查引擎调用，也没有方法可显示；
-//   - **只有 method 缺省**（旧行）才按 decisions 读；其它未知非空 method 一律 unknown，页面显示原值，
-//     绝不默认成 decisions——那会把不认识的方法误报成「缓存命中」；
-//   - 本地方法从不打上游、openai 未调用也不可能是缓存，这两类一律「未调用」；
-//   - decisions（含旧行）只在「!called + verdict pass/block + reason 为空」时判指纹命中，其余「未调用」；
-//   - 徽标先看拦截，再看「部分未覆盖」，然后是「放行但命中了规则」（warn，琥珀色）——
-//     命中了却仍放行不是干净通过，不能和普通放行同一个绿标。
-
+// 记录行只读后端当时保存的命中和费用，不用当前规则或价目表重算。
+import { formatAuditCost } from './cost-series';
+import { normalizePresetLocale } from './rule-presets';
 import type { RequestAuditRecord } from '@/api/endpoints/request-audit';
 
-export type AuditMethodKey = 'local' | 'openai' | 'decisions' | 'unknown';
+export type AuditMethodKey = 'local' | 'reply_local' | 'openai' | 'decisions' | 'unknown';
 
 export type AuditCallState = 'upstream' | 'cache' | 'notCalled';
 
@@ -33,18 +24,53 @@ export function recordMethod(record: MethodFields): AuditMethodKey | null {
     if (record.policy_event) return null;
     const raw = (record.method ?? '').trim();
     if (raw === '') return 'decisions';
-    if (raw === 'local' || raw === 'openai' || raw === 'decisions') return raw;
+    if (raw === 'local' || raw === 'reply_local' || raw === 'openai' || raw === 'decisions') return raw;
     return 'unknown';
 }
 
 /** 是否真调了上游 / 命中指纹缓存 / 完全没调用。 */
 export function recordCallState(record: CallFields): AuditCallState {
+    const method = recordMethod(record);
+    if (method === 'reply_local' || !method) return 'notCalled';
     if (record.called === true) return 'upstream';
     // policy 事件 / 本地 / OpenAI 未调用 / 未知方法：都不该写成「缓存命中」。
-    if (recordMethod(record) !== 'decisions') return 'notCalled';
+    if (method !== 'decisions') return 'notCalled';
     if (record.verdict === 'unaudited' || recordConfigIncomplete(record)) return 'notCalled';
     const clean = (record.reason ?? '').trim() === '';
     return clean && (record.verdict === 'pass' || record.verdict === 'block') ? 'cache' : 'notCalled';
+}
+
+/** OpenAI 优先显示类别，旧行从 openai:* 取；不把别的引擎规则当成 OpenAI 类别。 */
+export function recordHitInfo(record: MethodFields & Pick<RequestAuditRecord, 'categories' | 'rules_hit'>): string | null {
+    const method = recordMethod(record);
+    if (!method) return null;
+    const split = (raw?: string) => (raw ?? '').split(',').map((part) => part.trim()).filter(Boolean);
+    let hits = split(record.rules_hit);
+    if (method === 'openai') {
+        const categories = split(record.categories);
+        hits = (categories.length ? categories : hits.filter((hit) => hit.startsWith('openai:')))
+            .map((hit) => hit.replace(/^openai:/, '').trim()).filter(Boolean);
+    }
+    return [...new Set(hits)].join(' · ') || null;
+}
+
+const COST_COPY = {
+    zh_hans: { free: '免费', cache: '缓存 · $0', unpriced: '缺单价' },
+    zh_hant: { free: '免費', cache: '快取 · $0', unpriced: '缺單價' },
+    en: { free: 'Free', cache: 'Cached · $0', unpriced: 'No price' },
+};
+
+/** 政策事件不是审查调用；缺价、无费用字段和实际零元分开处理。 */
+export function recordCostLabel(record: CallFields & { cost?: number; cost_state?: string }, locale: string): string {
+    const method = recordMethod(record);
+    if (!method || method === 'unknown') return '';
+    const copy = COST_COPY[normalizePresetLocale(locale)];
+    if (method !== 'decisions') return copy.free;
+    if (record.cost_state === 'platform_unpriced') return copy.unpriced;
+    if (recordCallState(record) === 'cache') return copy.cache;
+    if (record.cost == null) return '';
+    const amount = formatAuditCost(record.cost, 0, copy.unpriced);
+    return record.cost_state === 'platform_estimated' ? '≈' + amount : amount;
 }
 
 /** 徽标种类：顺序即优先级（拦截 > 部分未覆盖 > 放行但命中 > 放行 > 已解除 > 配置不完整 > 未审）。 */
@@ -60,13 +86,13 @@ export type RecordVerdictKind =
 /** 徽标色调：warn 是 ui-bits 里的琥珀色（放行但有规则命中）。 */
 export type RecordVerdictTone = 'bad' | 'ok' | 'warn' | 'off';
 
-type VerdictFields = Pick<RequestAuditRecord, 'verdict' | 'reason' | 'rules_hit'>;
+type VerdictFields = Pick<RequestAuditRecord, 'reason' | 'rules_hit'> & { verdict: RequestAuditRecord['verdict'] | 'warn' };
 
 /**
  * 放行但只审了一部分：verdict 仍是 pass，reason 用 `partially uncovered:` 说明覆盖不全。
  * 旧口径的 `uncovered categories:` 是同一件事（OpenAI 类别没回分数），一并认。
  */
-export function recordPartiallyUncovered(record: Pick<RequestAuditRecord, 'verdict' | 'reason'>): boolean {
+export function recordPartiallyUncovered(record: Pick<VerdictFields, 'verdict' | 'reason'>): boolean {
     if (record.verdict !== 'pass') return false;
     const reason = record.reason ?? '';
     return reason.startsWith('partially uncovered:') || reason.startsWith('uncovered categories:');
@@ -83,6 +109,7 @@ function recordHasRulesHit(record: Pick<RequestAuditRecord, 'rules_hit'>): boole
  */
 export function recordVerdictKind(record: VerdictFields): RecordVerdictKind {
     if (record.verdict === 'block') return 'block';
+    if (record.verdict === 'warn') return 'warn';
     if (recordPartiallyUncovered(record)) return 'partiallyUncovered';
     if (record.verdict === 'pass') return recordHasRulesHit(record) ? 'warn' : 'pass';
     if (record.verdict === 'released') return 'released';

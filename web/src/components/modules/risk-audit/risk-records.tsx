@@ -4,38 +4,51 @@ import { Fragment, useMemo, useState } from 'react';
 import { Check, ChevronLeft, ChevronRight, Copy, Loader2, ShieldCheck } from 'lucide-react';
 import { Pill, btn } from '@/components/modules/user/components/ui-bits';
 import { cn } from '@/lib/utils';
-import { recordCallState, recordMethod } from './record-view';
+import { Switch } from '@/components/ui/switch';
+import { recordCallState, recordCostLabel, recordHitInfo, recordMethod } from './record-view';
+import { normalizePresetLocale } from './rule-presets';
 import { formatRecordReason } from './record-reason';
 import { extractReadableMessages, samplePreviewText } from './sample-viewer';
 import type { RequestAuditRecord } from '@/api/endpoints/request-audit';
-import { Card, formatRecordTime, formatRulesHit, formatScore } from './risk-fields';
+import { Card, formatRecordTime, formatScore } from './risk-fields';
 import { RecordDetailSheet } from './record-detail-sheet';
 
 import type { useRiskAuditPage } from './use-risk-audit-page';
-type RiskAuditState = ReturnType<typeof useRiskAuditPage>;
 
-/**
- * 方法 / 调用状态的展示文案：
- *   - policy 事件是事件行（不是审查调用），两栏都给「—」；
- *   - 未知非空 method 显示原值（绝不默认成 decisions，否则会把不相干的方法读成缓存命中）；
- *   - 只有 method 缺省的旧行才按 decisions 说话。
- */
-function recordTexts(t: RiskAuditState['t'], record: RequestAuditRecord): { method: string; call: string } {
-    const method = recordMethod(record);
-    if (!method) return { method: '—', call: '—' };
-    const raw = (record.method ?? '').trim();
-    const methodText = method === 'local'
-        ? t('records.methodLocal')
-        : method === 'openai'
-            ? t('records.methodOpenAI')
-            : method === 'decisions'
-                ? t('records.methodDecisions')
-                : (raw || '—');
-    const call = recordCallState(record);
-    const callText = call === 'upstream'
-        ? t('records.calledUpstream')
-        : call === 'cache' ? t('records.calledCache') : t('records.calledNone');
-    return { method: methodText, call: callText };
+const METHODS = ['', 'decisions', 'openai', 'reply_local', 'local', 'policy'] as const;
+type Method = typeof METHODS[number];
+type Filters = {
+    recordMethodFilter?: Method;
+    setRecordMethodFilter?: (method: Method) => void;
+    recordVerdictFilter?: '' | 'abnormal';
+    setRecordVerdictFilter?: (verdict: '' | 'abnormal') => void;
+};
+type RiskAuditState = Omit<ReturnType<typeof useRiskAuditPage>, keyof Filters> & Filters;
+
+const COPY = {
+    zh_hans: {
+        '': '全部', decisions: '决策模型', openai: 'OpenAI 审查', reply_local: '边生成边拦截', local: '本地词条', policy: '上游拒答',
+        abnormal: '仅看异常', cost: '单次花费', verdict: '结论', details: '命中与原因', view: '查看原文', actions: '操作',
+    },
+    zh_hant: {
+        '': '全部', decisions: '決策模型', openai: 'OpenAI 審查', reply_local: '邊生成邊攔截', local: '本機詞條', policy: '上游拒答',
+        abnormal: '僅看異常', cost: '單次花費', verdict: '結論', details: '命中與原因', view: '查看原文', actions: '操作',
+    },
+    en: {
+        '': 'All', decisions: 'Decision model', openai: 'OpenAI moderation', reply_local: 'Live output blocking', local: 'Local terms', policy: 'Upstream refusal',
+        abnormal: 'Issues only', cost: 'Cost', verdict: 'Verdict', details: 'Matches & reasons', view: 'View original', actions: 'Actions',
+    },
+};
+
+function recordTime(iso?: string) {
+    if (!iso || !Number.isFinite(Date.parse(iso))) return '';
+    return formatRecordTime(iso);
+}
+
+function compactTime(iso: string) {
+    const date = new Date(iso);
+    const two = (n: number) => String(n).padStart(2, '0');
+    return two(date.getMonth() + 1) + '/' + two(date.getDate()) + ' ' + two(date.getHours()) + ':' + two(date.getMinutes()) + ':' + two(date.getSeconds());
 }
 
 /**
@@ -140,47 +153,99 @@ function RecordsState({ state, error, t }: {
 /** 只标异常（selective-status-signal）：放行/已解除用低调文字，只有拦截、命中警告、未审等异常才给胶囊。 */
 function VerdictMark({ tone, label }: { tone: ReturnType<RiskAuditState['recordVerdictTone']>; label: string }) {
     if (tone === 'ok') return <span className="text-xs text-muted-foreground">{label}</span>;
-    return <Pill tone={tone}>{label}</Pill>;
+    return <Pill tone={tone} className="whitespace-normal text-center [overflow-wrap:anywhere]">{label}</Pill>;
 }
 
 export function renderRiskRecords(state: RiskAuditState) {
     const { t, recordsPage, setRecordsPage, expandedRecords, recordsQuery, records, recordsTotal, recordsTotalPages, releasingBlockID, handleReleasePolicyBlock, toggleRecord, recordKeyLabel, recordOwnerLabel, recordVerdictTone, recordVerdictLabel, recordPolicyEventLabel, retention } = state;
     const notice = recordsQuery.isLoading ? 'loading' as const : recordsQuery.isError ? 'error' as const : records.length === 0 ? 'empty' as const : null;
     const errorText = (recordsQuery.error as { message?: string } | null)?.message ?? '';
-    const releaseButton = (record: RequestAuditRecord) => (
-        record.policy_block_id && record.policy_event !== 'admin_release' ? (
-            <button
-                type="button"
-                data-compact="true"
-                className={cn(btn, 'h-7 px-2 text-xs max-sm:min-h-11')}
-                disabled={releasingBlockID === record.policy_block_id}
-                aria-label={t('records.release')}
-                onClick={() => {
-                    if (record.policy_block_id) handleReleasePolicyBlock(record.policy_block_id);
-                }}
-            >
-                {releasingBlockID === record.policy_block_id ? <Loader2 className="size-3.5 animate-spin" /> : t('records.release')}
-            </button>
-        ) : (
-            <span className="text-xs text-muted-foreground">—</span>
-        )
-    );
-    const sampleButton = (record: RequestAuditRecord, expanded: boolean) => (
-        <button
-            type="button"
-            data-compact="true"
-            className={cn(btn, 'h-7 px-2 text-xs max-sm:min-h-11')}
-            aria-expanded={expanded}
-            aria-label={expanded ? t('records.collapse') : t('records.expand')}
-            onClick={() => toggleRecord(record.id)}
-        >
-            {expanded ? t('records.collapse') : t('records.expand')}
-        </button>
-    );
+    const copy = COPY[normalizePresetLocale(state.locale)];
+    const methodFilter = state.recordMethodFilter ?? '';
+    const abnormal = state.recordVerdictFilter === 'abnormal';
+    const released = new Set(records.filter((r) => r.policy_event === 'admin_release').map((r) => r.policy_block_id));
+    const rows = records.map((record) => {
+        const method = recordMethod(record);
+        const label = method === 'unknown' ? record.method : copy[method ?? 'policy'];
+        const cached = recordCallState(record) === 'cache';
+        const cost = recordCostLabel(record, state.locale);
+        const model = record.audit_model?.trim();
+        const duration = record.duration_ms > 0 ? record.duration_ms + 'ms' : null;
+        const time = recordTime(record.created_at);
+        const key = record.api_key_id > 0 ? recordKeyLabel(record.api_key_id) : '';
+        const owner = recordOwnerLabel(record);
+        const identity = [
+            record.api_key_id > 0 ? 'Key #' + record.api_key_id : '',
+            owner ? t('records.owner', { name: owner }) : '',
+            key && key !== '#' + String(record.api_key_id).slice(-4) ? key : '',
+        ].filter(Boolean).join(' · ');
+        const hit = recordHitInfo(record);
+        const score = (record.max_score ?? 0) > 0 ? formatScore(record.max_score) : null;
+        const blockID = record.policy_block_id ?? '';
+        const expiry = recordTime(record.expires_at);
+        const canRelease = blockID && !released.has(blockID) && record.verdict !== 'released'
+            && (!record.expires_at || Date.parse(record.expires_at) > (recordsQuery.dataUpdatedAt ?? 0));
+        const sample = record.sample_text ?? '';
+        const expanded = expandedRecords.has(record.id);
+        return {
+            record, time, model, duration, cost, cached, identity, sample, expanded,
+            engine: (
+                <span className={cn(
+                    'inline-flex min-w-0 max-w-full items-center gap-1 rounded-full px-2 py-1 text-[11px] font-medium leading-4 [overflow-wrap:anywhere]',
+                    method === 'decisions' || method === 'reply_local' ? 'bg-primary/10 text-foreground' : 'bg-muted text-foreground',
+                )}>
+                    <i aria-hidden="true" className={cn('size-1.5 shrink-0 rounded-full', method === 'decisions' || method === 'openai' ? 'bg-primary' : 'bg-muted-foreground')} />
+                    {label}
+                </span>
+            ),
+            verdict: <VerdictMark tone={recordVerdictTone(record)} label={recordVerdictLabel(record)} />,
+            details: hit || score || record.reason?.trim() || blockID ? (
+                <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-xs leading-5 [overflow-wrap:anywhere]">
+                    {hit ? <span className="min-w-0">{hit}</span> : null}
+                    {score ? <span className="tabular-nums text-muted-foreground">{t('records.colScore')} {score}</span> : null}
+                    {record.reason?.trim() ? <span className="min-w-0 text-muted-foreground" title={record.reason}>{formatRecordReason(record.reason, t)}</span> : null}
+                    {blockID ? (
+                        <span className="min-w-0 text-muted-foreground">
+                            {[recordPolicyEventLabel(record), t('records.policyBlockID', { id: blockID }),
+                                expiry && t('records.policyExpiresAt', { time: expiry })].filter(Boolean).join(' · ')}
+                        </span>
+                    ) : null}
+                </div>
+            ) : null,
+            release: canRelease ? (
+                <button
+                    type="button"
+                    className={cn(btn, 'h-auto min-h-7 max-w-full whitespace-normal px-2 text-xs max-md:min-h-11')}
+                    disabled={releasingBlockID === blockID}
+                    aria-label={t('records.release')}
+                    onClick={() => handleReleasePolicyBlock(blockID)}
+                >
+                    {releasingBlockID === blockID ? <Loader2 className="size-3.5 animate-spin" /> : t('records.release')}
+                </button>
+            ) : null,
+            viewer: sample ? (
+                <div className="flex min-w-0 flex-col gap-2 animate-[reveal-in_240ms_var(--motion-enter-ease)] motion-reduce:animate-none">
+                    {record.reason ? <RawReason reason={record.reason} t={t} /> : null}
+                    <SampleViewer raw={sample} t={t} />
+                </div>
+            ) : null,
+        };
+    });
     return (
-        <div className="min-w-0 max-w-full overflow-hidden">
+        <div className="min-w-0 max-w-full overflow-hidden [&_table]:table-fixed">
             <Card
                 title={t('records.title')}
+                actions={(
+                    <label className="ml-auto flex min-w-0 items-center gap-2 text-xs">
+                        {copy.abnormal}
+                        <Switch
+                            checked={abnormal}
+                            disabled={!state.setRecordVerdictFilter}
+                            aria-label={copy.abnormal}
+                            onCheckedChange={(on) => state.setRecordVerdictFilter?.(on ? 'abnormal' : '')}
+                        />
+                    </label>
+                )}
                 footer={(
                     <>
                         <span className="min-w-0 max-w-full break-words">{t('records.total', { n: recordsTotal })}</span>
@@ -217,18 +282,31 @@ export function renderRiskRecords(state: RiskAuditState) {
                     </>
                 )}
             >
-                {/* 桌面（md+）：自己的横滚容器，列一个不删、宽度不外泄。 */}
+                <div role="group" aria-label={t('records.colMethod')} className="flex min-w-0 flex-wrap items-center gap-1 px-4 pb-2 sm:px-6">
+                    {METHODS.map((method) => (
+                        <button
+                            key={method}
+                            type="button"
+                            aria-pressed={methodFilter === method}
+                            disabled={!state.setRecordMethodFilter}
+                            onClick={() => state.setRecordMethodFilter?.(method)}
+                            className="min-h-8 max-w-full rounded-full px-2 text-xs text-muted-foreground transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-pressed:bg-primary/15 aria-pressed:font-medium aria-pressed:text-foreground max-md:min-h-11"
+                        >
+                            {copy[method]}
+                        </button>
+                    ))}
+                </div>
                 <div className="relative hidden w-full min-w-0 max-w-full overflow-x-auto md:block">
-                    <table className="w-full min-w-[54rem] text-sm">
+                    <table className="w-full min-w-[36rem] text-sm">
                         <thead>
-                            <tr className="border-b border-hairline text-left text-xs text-muted-foreground">
-                                <th className="w-[144px] py-2 pl-4 pr-2 font-medium sm:pl-6">{t('records.colTime')}</th>
-                                <th className="w-[168px] px-2 py-2 font-medium">{t('records.colKey')}</th>
-                                <th className="w-[104px] px-2 py-2 font-medium">{t('records.colMethod')}</th>
-                                <th className="px-2 py-2 font-medium">{t('records.colRules')}</th>
-                                <th className="w-[64px] px-2 py-2 text-right font-medium">{t('records.colScore')}</th>
-                                <th className="w-[196px] px-2 py-2 font-medium">{t('records.colSample')}</th>
-                                <th className="w-[88px] py-2 pl-2 pr-4 text-right font-medium sm:pr-6">{t('records.colAction')}</th>
+                            <tr className="border-b border-hairline text-left text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                                <th className="w-[15%] py-2 pl-6 pr-2 font-medium">{t('records.colTime')}</th>
+                                <th className="w-[14%] px-2 py-2 font-medium">{t('records.colKey')}</th>
+                                <th className="w-[19%] px-2 py-2 font-medium">{t('records.colMethod')}</th>
+                                <th className="w-[12%] px-2 py-2 font-medium">{copy.verdict}</th>
+                                <th className="w-[11%] px-2 py-2 text-right font-medium">{copy.cost}</th>
+                                <th className="px-2 py-2 font-medium">{copy.details}</th>
+                                <th className="w-[14%] py-2 pl-2 pr-6 text-right font-medium">{copy.actions}</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -238,141 +316,98 @@ export function renderRiskRecords(state: RiskAuditState) {
                                         <RecordsState state={notice} error={errorText} t={t} />
                                     </td>
                                 </tr>
-                            ) : records.map((record) => {
-                                const expanded = expandedRecords.has(record.id);
-                                const sample = record.sample_text ?? '';
-                                const texts = recordTexts(t, record);
-                                const owner = recordOwnerLabel(record);
-                                return (
-                                    <Fragment key={record.id}>
-                                        <tr className="border-b border-hairline align-top last:border-b-0">
-                                            <td className="py-4 pl-4 pr-2 whitespace-nowrap sm:pl-6">
-                                                <div className="text-xs tabular-nums text-muted-foreground">{formatRecordTime(record.created_at)}</div>
-                                                <div className="mt-1 flex flex-wrap items-center gap-1">
-                                                    <VerdictMark tone={recordVerdictTone(record)} label={recordVerdictLabel(record)} />
-                                                    {record.policy_event ? <Pill tone="off">{recordPolicyEventLabel(record)}</Pill> : null}
+                            ) : rows.map(({ record, time, identity, engine, model, duration, verdict, cost, details, sample, expanded, viewer, release }) => (
+                                <Fragment key={record.id}>
+                                    <tr className="align-top text-xs leading-5 hover:bg-muted/30 [overflow-wrap:anywhere]">
+                                        <td className="py-4 pl-6 pr-2 tabular-nums text-muted-foreground">{time}</td>
+                                        <td className="px-2 py-4">{identity}</td>
+                                        <td className="px-2 py-4">
+                                            {engine}
+                                            {model ? <div className="mt-1 truncate" title={model}>{model}</div> : null}
+                                            {duration ? <div className="text-[11px] tabular-nums text-muted-foreground">{duration}</div> : null}
+                                        </td>
+                                        <td className="px-2 py-4">{verdict}</td>
+                                        <td className="px-2 py-4 text-right tabular-nums">{cost}</td>
+                                        <td className="px-2 py-4">
+                                            {details}
+                                            {sample ? <p className="line-clamp-2 text-muted-foreground">{samplePreviewText(sample)}</p> : null}
+                                        </td>
+                                        <td className="py-4 pl-2 pr-6">
+                                            {sample || release ? (
+                                                <div className="flex min-w-0 flex-wrap justify-end gap-2">
+                                                    {sample ? (
+                                                        <button
+                                                            type="button"
+                                                            aria-expanded={expanded}
+                                                            onClick={() => toggleRecord(record.id)}
+                                                            className="max-w-full text-right text-xs font-medium text-foreground hover:underline"
+                                                        >
+                                                            {expanded ? t('records.collapse') : copy.view}
+                                                        </button>
+                                                    ) : null}
+                                                    {release}
                                                 </div>
-                                            </td>
-                                            <td className="max-w-0 px-2 py-4">
-                                                <div className="truncate text-sm">{recordKeyLabel(record.api_key_id)}</div>
-                                                <div className="truncate text-[11px] text-muted-foreground">#{record.api_key_id}</div>
-                                                {owner ? <div className="truncate text-[11px] text-muted-foreground" title={t('records.owner', { name: owner })}>{t('records.owner', { name: owner })}</div> : null}
-                                            </td>
-                                            <td className="max-w-0 px-2 py-4">
-                                                <div className="truncate text-xs" title={texts.method}>{texts.method}</div>
-                                                <div className="truncate text-[11px] text-muted-foreground" title={texts.call}>{texts.call}</div>
-                                            </td>
-                                            <td className="max-w-0 px-2 py-4">
-                                                <div className="truncate text-xs" title={formatRulesHit(record.rules_hit)}>{formatRulesHit(record.rules_hit)}</div>
-                                                {record.reason ? <div className="truncate text-[11px] text-muted-foreground" title={record.reason}>{formatRecordReason(record.reason, t)}</div> : null}
-                                                {record.policy_block_id ? (
-                                                    <div className="truncate text-[11px] text-muted-foreground" title={record.policy_block_id}>
-                                                        {t('records.policyBlockID', { id: record.policy_block_id })}
-                                                        {' · '}
-                                                        {t('records.policyExpiresAt', { time: formatRecordTime(record.expires_at) })}
-                                                    </div>
-                                                ) : null}
-                                            </td>
-                                            <td className="px-2 py-4 text-right text-sm tabular-nums">{formatScore(record.max_score)}</td>
-                                            <td className="max-w-0 px-2 py-4">
-                                                {sample ? (<>
-                                                    {/* 1–2 行未脱敏用户原话（CSS line-clamp 截显示，不截原文）。 */}
-                                                    <p className="line-clamp-2 break-words text-xs leading-5 text-foreground" title={samplePreviewText(sample)}>{samplePreviewText(sample)}</p>
-                                                    <div className="mt-1">{sampleButton(record, expanded)}</div>
-                                                </>) : (
-                                                    <span className="text-xs text-muted-foreground" title={t('records.noSampleTip')}>{t('records.noSample')}</span>
-                                                )}
-                                            </td>
-                                            <td className="py-4 pl-2 pr-4 text-right sm:pr-6">{releaseButton(record)}</td>
+                                            ) : null}
+                                        </td>
+                                    </tr>
+                                    {expanded && viewer ? (
+                                        <tr>
+                                            <td colSpan={7} className="bg-surface-region px-6 py-4">{viewer}</td>
                                         </tr>
-                                        {expanded && sample ? (
-                                            <tr className="border-b border-hairline last:border-b-0">
-                                                <td colSpan={7} className="bg-surface-region px-4 py-4 sm:px-6">
-                                                    <div className="min-w-0 max-w-full animate-[reveal-in_240ms_var(--motion-enter-ease)] motion-reduce:animate-none">
-                                                        {record.reason ? <div className="mb-2"><RawReason reason={record.reason} t={t} /></div> : null}
-                                                        <SampleViewer raw={sample} t={t} />
-                                                    </div>
-                                                </td>
-                                            </tr>
-                                        ) : null}
-                                    </Fragment>
-                                );
-                            })}
+                                    ) : null}
+                                </Fragment>
+                            ))}
                         </tbody>
                     </table>
                 </div>
-
-                {/* 手机（<md）：同一份数据的卡片；长文本换行、不撑宽页面。 */}
                 <div className="md:hidden">
                     {notice ? (
                         <div className="px-4 py-8 text-center text-muted-foreground">
                             <RecordsState state={notice} error={errorText} t={t} />
                         </div>
                     ) : (
-                        <ul className="space-y-2">
-                            {records.map((record) => {
-                                const expanded = expandedRecords.has(record.id);
-                                const sample = record.sample_text ?? '';
-                                const texts = recordTexts(t, record);
-                                const owner = recordOwnerLabel(record);
-                                return (
-                                    <li key={record.id} className="min-w-0 max-w-full px-4 py-4">
-                                        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
-                                            <span className="text-xs tabular-nums text-muted-foreground">{formatRecordTime(record.created_at)}</span>
-                                            <VerdictMark tone={recordVerdictTone(record)} label={recordVerdictLabel(record)} />
-                                            {record.policy_event ? <Pill tone="off">{recordPolicyEventLabel(record)}</Pill> : null}
-                                            <span className="ml-auto text-sm tabular-nums">{formatScore(record.max_score)}</span>
+                        <ul className="min-w-0 px-4 pb-4">
+                            {rows.map(({ record, time, identity, engine, model, duration, cached, verdict, cost, details, sample, expanded, viewer, release }) => (
+                                <li key={record.id} className="min-w-0 space-y-2 py-2">
+                                    <div className="flex min-w-0 items-start justify-between gap-2">
+                                        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                                            {engine}
+                                            {model ? <span className="min-w-0 max-w-full truncate" title={model}>{model}</span> : null}
+                                            {duration ? <span className="tabular-nums text-muted-foreground">{duration}</span> : null}
                                         </div>
-                                        <div className="mt-2 flex min-w-0 max-w-full flex-wrap items-baseline gap-2 text-xs">
-                                            <span className="min-w-0 truncate font-medium">{recordKeyLabel(record.api_key_id)}</span>
-                                            <span className="shrink-0 text-[11px] text-muted-foreground">#{record.api_key_id}</span>
-                                            {owner ? <span className="min-w-0 truncate text-[11px] text-muted-foreground">{t('records.owner', { name: owner })}</span> : null}
+                                        <div className="flex max-w-[42%] flex-wrap items-center justify-end gap-x-2 gap-y-1 text-xs">
+                                            {verdict}
+                                            {cost ? <span className="tabular-nums [overflow-wrap:anywhere]">{cached ? '$0' : cost}</span> : null}
                                         </div>
-                                        <div className="mt-1 flex min-w-0 max-w-full flex-wrap items-baseline gap-2 text-[11px] leading-5 text-muted-foreground">
-                                            <span className="min-w-0 truncate" title={texts.method}>{texts.method}</span>
-                                            <span className="shrink-0">·</span>
-                                            <span className="min-w-0 truncate" title={texts.call}>{texts.call}</span>
+                                    </div>
+                                    {identity || cached || time ? (
+                                        <div className="flex min-w-0 items-center gap-2 text-[11px] leading-4 text-muted-foreground">
+                                            {identity ? <span className="min-w-0 truncate" title={identity}>{identity}</span> : null}
+                                            {cached ? <span className="shrink-0">{t('records.calledCache')}</span> : null}
+                                            {time ? <time dateTime={record.created_at} title={time} className="ml-auto shrink-0 tabular-nums">{compactTime(record.created_at)}</time> : null}
                                         </div>
-                                        <div className="mt-1 min-w-0 max-w-full break-words text-xs leading-5">
-                                            <span className="text-muted-foreground">{t('records.colRules')}：</span>
-                                            {formatRulesHit(record.rules_hit)}
-                                            {record.reason ? <span className="ml-1 text-[11px] text-muted-foreground" title={record.reason}>{formatRecordReason(record.reason, t)}</span> : null}
-                                        </div>
-                                        {record.policy_block_id ? (
-                                            <div className="mt-1 min-w-0 max-w-full break-words text-[11px] leading-5 text-muted-foreground">
-                                                {t('records.policyBlockID', { id: record.policy_block_id })}
-                                                {' · '}
-                                                {t('records.policyExpiresAt', { time: formatRecordTime(record.expires_at) })}
-                                            </div>
-                                        ) : null}
-                                        {sample ? (
-                                            <p className="mt-2 line-clamp-2 break-words text-xs leading-5 text-foreground" title={samplePreviewText(sample)}>{samplePreviewText(sample)}</p>
-                                        ) : null}
-                                        <div className="mt-2 flex min-w-0 max-w-full flex-wrap items-center gap-2">
+                                    ) : null}
+                                    {details}
+                                    {sample || release ? (
+                                        <div className="flex min-w-0 flex-wrap items-center gap-2">
                                             {sample ? (
                                                 <RecordDetailSheet
                                                     expanded={expanded}
                                                     onToggle={() => toggleRecord(record.id)}
-                                                    expandLabel={t('records.expand')}
+                                                    expandLabel={copy.view}
                                                     collapseLabel={t('records.collapse')}
                                                     title={recordVerdictLabel(record)}
-                                                    description={formatRecordTime(record.created_at)}
+                                                    description={time}
                                                 >
-                                                    {record.reason ? <RawReason reason={record.reason} t={t} /> : null}
-                                                    <SampleViewer raw={sample} t={t} />
+                                                    {viewer}
                                                 </RecordDetailSheet>
-                                            ) : <span className="text-xs text-muted-foreground" title={t('records.noSampleTip')}>{t('records.noSample')}</span>}
-                                            {releaseButton(record)}
+                                            ) : null}
+                                            {release}
                                         </div>
-                                        {expanded && sample ? (
-                                            <div className="mt-2 flex flex-col gap-2 animate-[reveal-in_240ms_var(--motion-enter-ease)] motion-reduce:animate-none">
-                                                {record.reason ? <RawReason reason={record.reason} t={t} /> : null}
-                                                <SampleViewer raw={sample} t={t} />
-                                            </div>
-                                        ) : null}
-                                    </li>
-                                );
-                            })}
+                                    ) : null}
+                                    {expanded ? viewer : null}
+                                </li>
+                            ))}
                         </ul>
                     )}
                 </div>
