@@ -6,7 +6,7 @@
 //   - 触发器：纯白胶囊 `自定义范围 · 已选 4 个 ⌄`，有排除才追加琥珀 `−N`；没有芯片时退化成不可点的静态标签。
 //   - 面板：放在状态行**外面**（否则收起时 flex 的 row-gap 会多出 8px），0fr→1fr 连续高度，芯片 30ms 错峰入场。
 
-import { Children, Fragment, useId, useState, type CSSProperties, type ReactNode } from 'react';
+import { Children, useId, useState, type CSSProperties, type ReactNode } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
@@ -32,13 +32,12 @@ export function ScopeDisclosure({ leading, label, count, excluded = 0, excludedL
     const panelId = useId();
     const expandable = Children.toArray(children).length > 0;
     const signals = (
-        <>
-            <span className="min-w-0 truncate">{label}</span>
+        <span className="inline-flex min-w-0 flex-wrap items-center gap-1 [overflow-wrap:anywhere]">
+            <span>{label}</span>
             {count ? (
-                <>
-                    <span aria-hidden="true" className="text-muted-foreground">·</span>
-                    <span className="font-normal tabular-nums text-muted-foreground">{count}</span>
-                </>
+                <span className="font-normal tabular-nums text-muted-foreground">
+                    <span aria-hidden="true">· </span>{count}
+                </span>
             ) : null}
             {excluded > 0 ? (
                 <span title={excludedLabel} className="inline-flex h-4 items-center rounded-full bg-amber-500/15 px-1 text-[11px] font-normal tabular-nums text-amber-700 dark:text-amber-400">
@@ -46,7 +45,7 @@ export function ScopeDisclosure({ leading, label, count, excluded = 0, excludedL
                     <span className="sr-only"> {excludedLabel}</span>
                 </span>
             ) : null}
-        </>
+        </span>
     );
     return (
         <div className="min-w-0">
@@ -55,11 +54,10 @@ export function ScopeDisclosure({ leading, label, count, excluded = 0, excludedL
                 {expandable ? (
                     <button
                         type="button"
-                        data-compact="true"
                         aria-expanded={open}
                         aria-controls={panelId}
                         onClick={() => setOpen((current) => !current)}
-                        className="relative inline-flex min-w-0 max-w-full items-center gap-1 whitespace-nowrap rounded-full border border-raised-border bg-raised py-1 pl-3 pr-2 text-xs font-medium leading-4 text-foreground shadow-raised transition-transform duration-75 after:absolute after:inset-x-0 after:-inset-y-[9px] active:scale-[0.97] motion-reduce:active:scale-100"
+                        className="inline-grid min-w-0 max-w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-1 rounded-full border border-raised-border bg-raised py-1 pl-3 pr-2 text-left text-xs font-medium leading-4 text-foreground shadow-raised transition-transform duration-75 max-sm:min-h-11 max-sm:min-w-11 active:scale-[0.97] motion-reduce:active:scale-100"
                     >
                         {signals}
                         <ChevronDown
@@ -71,7 +69,7 @@ export function ScopeDisclosure({ leading, label, count, excluded = 0, excludedL
                         />
                     </button>
                 ) : (
-                    <span className="inline-flex min-w-0 max-w-full items-center gap-1 whitespace-nowrap rounded-full border border-raised-border bg-raised py-1 pl-3 pr-3 text-xs font-medium leading-4 text-foreground shadow-raised">
+                    <span className="inline-flex min-w-0 max-w-full items-center rounded-full border border-raised-border bg-raised px-3 py-1 text-xs font-medium leading-4 text-foreground shadow-raised">
                         {signals}
                     </span>
                 )}
@@ -80,9 +78,9 @@ export function ScopeDisclosure({ leading, label, count, excluded = 0, excludedL
                 <div
                     id={panelId}
                     data-open={open ? 'true' : 'false'}
-                    className="group/scope grid grid-rows-[0fr] transition-[grid-template-rows] duration-[180ms] ease-exit data-[open=true]:grid-rows-[1fr] data-[open=true]:duration-[280ms] data-[open=true]:ease-enter motion-reduce:transition-none"
+                    className="group/scope grid min-w-0 grid-cols-1 grid-rows-[0fr] transition-[grid-template-rows] duration-[180ms] ease-exit data-[open=true]:grid-rows-[1fr] data-[open=true]:duration-[280ms] data-[open=true]:ease-enter motion-reduce:transition-none"
                 >
-                    <div className="min-h-0 overflow-hidden" inert={!open}>
+                    <div className="min-h-0 min-w-0 overflow-hidden" inert={!open}>
                         <div aria-hidden="true" className="flex min-w-0 flex-wrap gap-2 px-px pb-1 pt-3">{children}</div>
                     </div>
                 </div>
@@ -101,19 +99,19 @@ export function ScopeTag({ index, tone, parts }: { index: number; tone: 'include
             data-slot="scope-tag"
             style={{ '--scope-delay': `${Math.min(index, 5) * 30 + 40}ms` } as CSSProperties}
             className={cn(
-                'inline-flex h-7 min-w-0 max-w-full items-center gap-1 rounded-full bg-raised px-3 text-xs shadow-raised -translate-y-1 opacity-0 transition-[opacity,translate] duration-150 ease-exit group-data-[open=true]/scope:translate-y-0 group-data-[open=true]/scope:opacity-100 group-data-[open=true]/scope:duration-[240ms] group-data-[open=true]/scope:ease-enter group-data-[open=true]/scope:[transition-delay:var(--scope-delay)] motion-reduce:translate-y-0 motion-reduce:transition-opacity',
+                'inline-flex min-h-7 min-w-0 max-w-full flex-wrap items-center gap-1 rounded-2xl bg-raised px-3 py-1 text-xs shadow-raised -translate-y-1 opacity-0 transition-[opacity,translate] duration-150 ease-exit group-data-[open=true]/scope:translate-y-0 group-data-[open=true]/scope:opacity-100 group-data-[open=true]/scope:duration-[240ms] group-data-[open=true]/scope:ease-enter group-data-[open=true]/scope:[transition-delay:var(--scope-delay)] motion-reduce:translate-y-0 motion-reduce:transition-opacity',
                 tone === 'exclude' && 'ring-1 ring-amber-500/40',
             )}
         >
             {parts.map((part, i) => (
-                <Fragment key={i}>
+                <span key={i} className="inline-flex min-w-0 max-w-full items-center gap-1">
                     {i > 0 ? <span aria-hidden="true" className="shrink-0 text-muted-foreground">→</span> : null}
                     <span className="shrink-0 text-[11px] text-muted-foreground">{tone === 'exclude' && i === 0 ? '−' : ''}{part.kind}</span>
                     <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">{part.id}</span>
                     {part.name ? (
                         <span title={part.name} className={cn('min-w-0 truncate font-medium', tone === 'exclude' && 'text-amber-700 dark:text-amber-400')}>{part.name}</span>
                     ) : null}
-                </Fragment>
+                </span>
             ))}
         </span>
     );
