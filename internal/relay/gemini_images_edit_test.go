@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"maps"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -35,13 +36,25 @@ func TestImagesHandlerGeminiEditMultipartResolutionAndImagePreservation(t *testi
 	createImageBridgeGroup(t, ctx, upstream.URL, "gemini-edit-request", "gemini-3.1-flash-image", outbound.OutboundTypeGemini)
 
 	png := []byte{0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x00}
-	for _, imageSize := range []string{"2K", "4K"} {
-		t.Run(imageSize, func(t *testing.T) {
+	for _, tc := range []struct {
+		name, imageSize string
+		fields          map[string]string
+	}{
+		{"nested", "2K", map[string]string{"image_config": `{"image_size":"2K","aspect_ratio":"16:9"}`}},
+		{"nestedCamelWins", "4K", map[string]string{"imageConfig": `{"imageSize":"4K","aspectRatio":"16:9"}`, "imageSize": "2K", "aspectRatio": "1:1"}},
+		{"camel", "2K", map[string]string{"imageSize": "2K", "aspectRatio": "16:9"}},
+		{"snake", "4K", map[string]string{"image_size": "4K", "aspect_ratio": "16:9"}},
+		{"extraBody", "2K", map[string]string{"extraBody": `{"google":{"imageConfig":{"aspectRatio":"16:9","imageSize":"2K"}}}`}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			var body bytes.Buffer
 			writer := multipart.NewWriter(&body)
 			_ = writer.WriteField("model", "gemini-edit-request")
 			_ = writer.WriteField("prompt", "change only the circle color")
-			_ = writer.WriteField("image_config", `{"image_size":"`+imageSize+`","aspect_ratio":"16:9"}`)
+			_ = writer.WriteField("size", "1024x1024")
+			for name, value := range tc.fields {
+				_ = writer.WriteField(name, value)
+			}
 			part, err := writer.CreateFormFile("image", "reference.png")
 			if err != nil {
 				t.Fatal(err)
@@ -87,8 +100,18 @@ func TestImagesHandlerGeminiEditMultipartResolutionAndImagePreservation(t *testi
 				t.Fatalf("edit prompt not preserved: %#v", parts[1])
 			}
 			cfg := seen.Body["generationConfig"].(map[string]any)["imageConfig"].(map[string]any)
-			if cfg["imageSize"] != imageSize || cfg["aspectRatio"] != "16:9" {
-				t.Fatalf("Gemini %s imageConfig lost: %#v", imageSize, cfg)
+			payload := map[string]any{"imageSize": tc.imageSize, "aspectRatio": "16:9", "size": "1024x1024"}
+			generated, _, err := geminiImageRequestBodyAndURL(upstream.URL, "gemini-3.1-flash-image", "demo", payload, "draw")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var generation map[string]any
+			if err := json.Unmarshal(generated, &generation); err != nil {
+				t.Fatal(err)
+			}
+			want := generation["generationConfig"].(map[string]any)["imageConfig"].(map[string]any)
+			if cfg["imageSize"] != tc.imageSize || cfg["aspectRatio"] != "16:9" || !maps.Equal(cfg, want) {
+				t.Fatalf("edits imageConfig=%#v, generations=%#v", cfg, want)
 			}
 		})
 	}

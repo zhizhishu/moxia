@@ -9,6 +9,7 @@ import (
 	"github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/op"
 	"github.com/zhizhishu/moxia/internal/price"
+	"github.com/zhizhishu/moxia/internal/requestsource"
 	"github.com/zhizhishu/moxia/internal/server/middleware"
 	"github.com/zhizhishu/moxia/internal/utils/log"
 )
@@ -271,6 +272,7 @@ func (m *imagesRelayMetrics) Save(ctx context.Context, success bool, err error, 
 	middleware.RequestLimitSettleTerminal(ctx, success)
 	middleware.RequestLimitRecordTokens(ctx, m.Stats.InputToken+m.Stats.OutputToken)
 	duration := time.Since(m.StartTime)
+	slot := requestsource.MCPLogSlotFromContext(ctx)
 	persistCtx, cancel := metricsPersistContext()
 	defer cancel()
 
@@ -320,5 +322,5 @@ func (m *imagesRelayMetrics) Save(ctx context.Context, success bool, err error, 
 		m.Stats.InputCost, m.Stats.OutputCost, m.Stats.InputCost+m.Stats.OutputCost,
 		len(attempts), errorStatus, errorCode, errorStrategy)
 
-	m.saveLog(persistCtx, err, duration, attempts, channelID, channelName)
+	m.saveLog(persistCtx, slot, err, duration, attempts, channelID, channelName)
 }

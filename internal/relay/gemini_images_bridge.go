@@ -441,9 +441,9 @@ func imagenAspectRatioFromImagePayload(payload map[string]any) string {
 }
 
 func geminiExplicitAspectRatioFromImagesPayload(payload map[string]any) string {
-	if imageConfig := geminiImagesImageConfig(payload); imageConfig != nil {
+	for _, fields := range []map[string]any{geminiImagesImageConfig(payload), payload} {
 		for _, key := range []string{"aspect_ratio", "aspectRatio"} {
-			if aspectRatio := strings.TrimSpace(stringFromPayload(imageConfig, key)); aspectRatio != "" {
+			if aspectRatio := strings.TrimSpace(stringFromPayload(fields, key)); aspectRatio != "" {
 				return aspectRatio
 			}
 		}

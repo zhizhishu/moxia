@@ -28,8 +28,6 @@ type SettingKey string
 
 const (
 	SettingKeyMCPEnabled              SettingKey = "mcp_enabled"
-	SettingKeyMCPGenerateEnabled      SettingKey = "mcp_tool_generate_enabled"
-	SettingKeyMCPEditEnabled          SettingKey = "mcp_tool_edit_enabled"
 	SettingKeyMCPDefaultModel         SettingKey = "mcp_default_model"
 	SettingKeyProxyURL                SettingKey = "proxy_url"
 	SettingKeyTrustedProxies          SettingKey = "trusted_proxies"            // 逗号分隔的可信反代 IP/CIDR; 命中时才认其 X-Forwarded-For/CF-Connecting-IP 解析真实客户端 IP。空=仅信内置 Cloudflare 段(安全默认)
@@ -619,8 +617,6 @@ const ClaudeDefaultEffortDefault = "high"
 func DefaultSettings() []Setting {
 	return []Setting{
 		{Key: SettingKeyMCPEnabled, Value: "false"},
-		{Key: SettingKeyMCPGenerateEnabled, Value: "true"},
-		{Key: SettingKeyMCPEditEnabled, Value: "true"},
 		{Key: SettingKeyMCPDefaultModel, Value: "gpt-image-2"},
 		{Key: SettingKeyProxyURL, Value: ""},
 		{Key: SettingKeyTrustedProxies, Value: ""},                // 空=仅信内置 Cloudflare 段; 本地反代部署填反代所在网段(如 172.16.0.0/12)后真实客户端 IP 才会被记录
@@ -943,7 +939,7 @@ func (s *Setting) Validate() error {
 		default:
 			return fmt.Errorf("%s must be spread or fill_first (empty uses the default)", s.Key)
 		}
-	case SettingKeyMCPEnabled, SettingKeyMCPGenerateEnabled, SettingKeyMCPEditEnabled,
+	case SettingKeyMCPEnabled,
 		SettingKeyRelayLogKeepEnabled, SettingKeyAnthropicAutoCacheControl, SettingKeyOpenAIAutoPromptCacheKey,
 		SettingKeyClaudeHeaderStabilize, SettingKeyCodexFastMode, SettingKeyRelayClaudeCLIShapeKeys,
 		SettingKeyUserRegistrationEnabled, SettingKeyUpstreamErrorStatusPass, SettingKeyCheckInEnabled,

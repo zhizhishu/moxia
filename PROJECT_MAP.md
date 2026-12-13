@@ -66,7 +66,7 @@ Endpoint names below are relative to `web/src/api/endpoints/` (extension omitted
   `setting`, `user`
 - [login](web/src/components/modules/login/index.tsx) (1 files): `apikey`, `user`
 - [logo](web/src/components/modules/logo/index.tsx) (1 files): no direct endpoint imports
-- [mcp](web/src/components/modules/mcp/index.tsx) (3 files): `apikey`, `mcp`, `model`, `setting`, `user`
+- [mcp](web/src/components/modules/mcp/index.tsx) (7 files): `apikey`, `log`, `log-severity`, `mcp`, `model`, `setting`, `user`
 - [migration](web/src/components/modules/migration/index.tsx) (2 files): `migration`
 - [model](web/src/components/modules/model/index.tsx) (11 files): `access-plan`, `model`, `setting`
 - [model-audit](web/src/components/modules/model-audit/index.tsx) (36 files): `channel`, `model-audit`, `setting`
@@ -315,7 +315,9 @@ Group middleware order is preserved. `public` means no group middleware, not an 
   `POST /videos`; `POST /videos/edits`; `POST /videos/extensions`; `POST /videos/generations`
 - Direct Gin routes outside the coordinator (Any is Gin-defined, not a custom method list):
   `/mcp` → `mcpHandler` in [internal/server/server.go](internal/server/server.go)
+  `/mcp/` → `mcpHandler` in [internal/server/server.go](internal/server/server.go)
   `/mcp/sse` → `mcpHandler` in [internal/server/server.go](internal/server/server.go)
+  `/mcp/sse/` → `mcpHandler` in [internal/server/server.go](internal/server/server.go)
 
 ## Admin vertical slices / 管理纵切片
 
@@ -345,13 +347,13 @@ Imports below are direct handler → admin package edges, not exclusive ownershi
 - [internal/archguard](internal/archguard) (4 Go files, including tests): selected import/physical-size/migration checks, not a general DAG
   checker.
 - [internal/client](internal/client) (17 Go files, including tests): outbound transport; snapshot reads instead of op imports.
-- [internal/db](internal/db) (82 Go files, including tests): database setup and frozen migration set.
+- [internal/db](internal/db) (84 Go files, including tests): database setup and frozen migration set.
   Subtrees: `migrate/`
 - [internal/fingerprint](internal/fingerprint) (3 Go files, including tests): shared fingerprint helpers.
 - [internal/jobs](internal/jobs) (28 Go files, including tests): explicit lifecycle owner plus audit/probe background workers.
   Subtrees: `circuit_probe/`, `creative_audit/`, `model_audit/`
 - [internal/model](internal/model) (91 Go files, including tests): persisted/domain structures and contracts.
-- [internal/op](internal/op) (276 Go files, including tests): authoritative persistence/cache operations; shared by slices and data plane.
+- [internal/op](internal/op) (278 Go files, including tests): authoritative persistence/cache operations; shared by slices and data plane.
 - [internal/prompt](internal/prompt) (3 Go files, including tests): shared prompt resolution.
 - [internal/redact](internal/redact) (12 Go files, including tests): shared redaction policy/engine.
 - [internal/relay](internal/relay) (473 Go files, including tests): protected forwarding orchestration, balancing, retries and streaming.

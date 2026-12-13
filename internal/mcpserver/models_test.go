@@ -81,7 +81,7 @@ func TestImageGenerationModelRecognition(t *testing.T) {
 }
 
 func TestBuildImageModelsResultStaysHonest(t *testing.T) {
-	result := buildImageModelsResult([]string{"plain-text", "gpt-image-2", "gpt-image-2", ""}, true, false)
+	result := buildImageModelsResult([]string{"plain-text", "gpt-image-2", "gpt-image-2", ""})
 	if len(result.Models) != 2 {
 		t.Fatalf("models = %+v, want only the two distinct visible ids", result.Models)
 	}
@@ -105,14 +105,14 @@ func TestBuildImageModelsResultStaysHonest(t *testing.T) {
 	if plain.Priced || plain.Price != nil {
 		t.Fatalf("plain model gained a fabricated price: %+v", plain)
 	}
-	if !result.GenerateToolEnabled || result.EditToolEnabled {
+	if !result.GenerateToolEnabled || !result.EditToolEnabled {
 		t.Fatalf("tool flags = %+v", result)
 	}
 	if len(result.Notes) == 0 || !strings.Contains(result.Summary, "1 image-generation candidate(s) among 2 visible model(s)") {
 		t.Fatalf("summary/notes = %q %v", result.Summary, result.Notes)
 	}
 
-	empty := buildImageModelsResult(nil, false, true)
+	empty := buildImageModelsResult(nil)
 	if len(empty.Models) != 0 || len(empty.ImageModels) != 0 {
 		t.Fatalf("empty result invented models: %+v", empty)
 	}
@@ -147,7 +147,7 @@ func TestListImageModelsForwardsCallerHeaders(t *testing.T) {
 	caller.Header.Set("X-Moxia-Group", "group-b")
 	caller.RemoteAddr = "203.0.113.9:4242"
 
-	result := listImageModels(context.Background(), loopback, caller, true, true)
+	result := listImageModels(context.Background(), loopback, caller)
 	decoded := decodeTestImageModels(t, result)
 	if len(decoded.Models) != 2 || len(decoded.ImageModels) != 1 || decoded.ImageModels[0] != "gpt-image-2" {
 		t.Fatalf("discovery = %+v", decoded)
@@ -160,7 +160,7 @@ func TestListImageModelsEmptyAndUpstreamErrors(t *testing.T) {
 	})
 	caller := httptest.NewRequest(http.MethodGet, "/mcp", nil)
 	caller.Header.Set("Authorization", "Bearer caller-token")
-	decoded := decodeTestImageModels(t, listImageModels(context.Background(), empty, caller, true, false))
+	decoded := decodeTestImageModels(t, listImageModels(context.Background(), empty, caller))
 	if len(decoded.Models) != 0 || len(decoded.ImageModels) != 0 {
 		t.Fatalf("empty discovery = %+v", decoded)
 	}
@@ -170,7 +170,7 @@ func TestListImageModelsEmptyAndUpstreamErrors(t *testing.T) {
 		w.WriteHeader(http.StatusForbidden)
 		_, _ = w.Write([]byte(`{"error":{"message":"plan denied"}}`))
 	})
-	status, code, message := parseTestToolFailure(t, listImageModels(context.Background(), denied, caller, true, false))
+	status, code, message := parseTestToolFailure(t, listImageModels(context.Background(), denied, caller))
 	if status != http.StatusForbidden || code == "" || !strings.Contains(message, "plan denied") {
 		t.Fatalf("denied discovery = status %d code %q message %q", status, code, message)
 	}
@@ -178,7 +178,7 @@ func TestListImageModelsEmptyAndUpstreamErrors(t *testing.T) {
 	broken := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`not json`))
 	})
-	status, _, _ = parseTestToolFailure(t, listImageModels(context.Background(), broken, caller, true, false))
+	status, _, _ = parseTestToolFailure(t, listImageModels(context.Background(), broken, caller))
 	if status != http.StatusBadGateway {
 		t.Fatalf("broken discovery status = %d, want 502", status)
 	}

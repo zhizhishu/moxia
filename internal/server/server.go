@@ -64,7 +64,9 @@ func Start() error {
 	}
 	mcpHandler := gin.WrapH(mcpserver.NewHandler(r))
 	r.Any("/mcp", mcpHandler)
+	r.Any("/mcp/", mcpHandler)
 	r.Any("/mcp/sse", mcpHandler)
+	r.Any("/mcp/sse/", mcpHandler)
 
 	httpSrv.Addr = fmt.Sprintf("%s:%d", conf.AppConfig.Server.Host, conf.AppConfig.Server.Port)
 	// 入站客户端指纹：给每条入站连接挂一个旁路记录器，记下请求头的原始顺序和大小写

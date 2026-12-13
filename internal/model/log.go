@@ -332,8 +332,9 @@ type RelayLogUserSummary struct {
 	UserID          int    `json:"user_id"`
 	APIKeyID        int    `json:"api_key_id"`
 	Time            int64  `json:"time"`
-	RequestEndpoint string `json:"request_endpoint"`
-	RequestPath     string `json:"request_path"`
+	RequestEndpoint string  `json:"request_endpoint"`
+	RequestPath     string  `json:"request_path"`
+	RequestSource   *string `json:"request_source,omitempty"`
 	// 调用端自己的 UA 快照: 属于用户自己的请求信息, 随摘要下发(不含任何上游身份)。
 	RequestUserAgent  string `json:"request_user_agent,omitempty"`
 	RequestModelName  string `json:"request_model_name"`
@@ -385,11 +386,12 @@ type RelayLogStorage struct {
 }
 
 type RelayLogScope struct {
-	UserID   int
-	APIKeyID int
-	Endpoint string
-	Provider string
-	Model    string
+	UserID        int
+	APIKeyID      int
+	Endpoint      string
+	Provider      string
+	Model         string
+	RequestSource string
 	// Severity narrows to a single severity bucket: "success" | "warn" | "error".
 	// Empty means all. Kept in lockstep with the SQL / Go / web severity rules.
 	Severity string

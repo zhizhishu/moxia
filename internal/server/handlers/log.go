@@ -310,20 +310,7 @@ func getStreamToken(c *gin.Context) {
 		resp.Error(c, http.StatusBadRequest, err.Error())
 		return
 	}
-	scope := logScopeFromContext(c)
-	if endpoint := strings.TrimSpace(c.Query("endpoint")); endpoint != "" {
-		scope.Endpoint = endpoint
-	}
-	if rawProv := strings.TrimSpace(c.Query("provider")); rawProv != "" {
-		if prov := providerFromQuery(c); prov != "" {
-			scope.Provider = prov
-		} else {
-			scope.Provider = "__unknown_rejected__"
-		}
-	}
-	if modelParam := strings.TrimSpace(c.Query("model")); modelParam != "" {
-		scope.Model = modelParam
-	}
+	scope := parseLogFilterParams(c, logScopeFromContext(c))
 	if middleware.CurrentUserIsAdmin(c) {
 		scope, err = logScopeFromAdminQuery(c, scope)
 		if err != nil {
@@ -371,6 +358,7 @@ func streamLog(c *gin.Context) {
 	}
 
 	scope := model.RelayLogScope{UserID: tokenScope.UserID, APIKeyID: tokenScope.APIKeyID, Endpoint: tokenScope.Endpoint, Provider: tokenScope.Provider, Model: tokenScope.Model, Redact: !tokenScope.IsAdmin, UserProjection: !tokenScope.IsAdmin}
+	scope.RequestSource = logRequestSource(c, tokenScope.RequestSource)
 	scope.Severity = tokenScope.Severity
 	scope.Search = tokenScope.Search
 	scope.RetriedOnly = tokenScope.RetriedOnly

@@ -95,6 +95,9 @@ func callLoopback(ctx context.Context, loopback http.Handler, caller *http.Reque
 		inner.Header.Set("User-Agent", mcpUserAgent(caller.UserAgent()))
 	}
 	capture := newBoundedResponseWriter(maxBytes)
+	if slot := requestsource.MCPLogSlotFromContext(ctx); slot != nil {
+		slot.MarkLoopback(path)
+	}
 	loopback.ServeHTTP(capture, inner)
 	status = capture.statusCode()
 	if capture.overflow {

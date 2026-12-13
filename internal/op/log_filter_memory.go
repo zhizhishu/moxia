@@ -58,6 +58,9 @@ func relayLogMatchScope(relayLog model.RelayLog, scope *model.RelayLogScope) boo
 	if scope.APIKeyID > 0 && relayLog.APIKeyID != scope.APIKeyID {
 		return false
 	}
+	if scope.RequestSource != "" && (scope.RequestSource != "mcp" || relayLog.RequestSource == nil || *relayLog.RequestSource != scope.RequestSource) {
+		return false
+	}
 	if scope.Endpoint != "" && !relayLogEndpointMatches(relayLog.RequestEndpoint, scope.Endpoint) {
 		return false
 	}

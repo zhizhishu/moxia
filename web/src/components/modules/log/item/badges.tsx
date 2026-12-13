@@ -59,6 +59,9 @@ export function useHeaderBadges(log: RelayLog, p: LogPresentation, canViewDetail
         return raw ? (marketModelName(raw) || raw) : '';
     }, [log.upstream_response_model]);
     const auditBadge = useMemo(() => auditBadgeForLog(log, t), [log, t]);
+    const sourceSlot = log.request_source === 'mcp' ? (
+        <Badge variant="secondary" className="shrink-0 border-0 bg-muted px-2 py-0 text-xs font-medium">MCP</Badge>
+    ) : null;
     const autoRescueSlot = (p.hasMultipleAttempts && p.hasPartialFailure) ? (
         <Badge variant="secondary" className="shrink-0 gap-1 border-0 bg-amber-500/15 px-2 py-0 text-xs text-amber-700 dark:text-amber-300">
             <RotateCw className="size-3 opacity-80" />{t('autoRescue')}
@@ -122,5 +125,5 @@ export function useHeaderBadges(log: RelayLog, p: LogPresentation, canViewDetail
         </Popover>
     ) : null;
     const detailsSlot = canViewDetails ? <><Eye className="size-3.5" /><span className="hidden md:inline">{t('openDetails')}</span></> : null;
-    return { autoRescueSlot, clientSlot, auditSlot, detailsSlot };
+    return { sourceSlot, autoRescueSlot, clientSlot, auditSlot, detailsSlot };
 }

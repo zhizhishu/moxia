@@ -99,6 +99,16 @@ func geminiImageEditInputs(isMultipart bool, bc *bodycache.BodyCache, boundary s
 		if len(raw) > 64*1024 {
 			return nil, nil, errors.New("image edit field is too large")
 		}
+		switch name {
+		case "imageconfig":
+			name = "image_config"
+		case "imagesize":
+			name = "image_size"
+		case "aspectratio":
+			name = "aspect_ratio"
+		case "extrabody":
+			name = "extra_body"
+		}
 		if name == "image_config" || name == "extra_body" {
 			var nested map[string]any
 			if err := json.Unmarshal(raw, &nested); err != nil {

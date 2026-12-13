@@ -4,7 +4,7 @@ const { test } = require('node:test');
 const { readFileSync } = require('node:fs');
 const path = require('node:path');
 const { load } = require('./load-typescript.cjs');
-const { createRuntime, squash } = require('./hlwy-harness.cjs');
+const { createRuntime, squash, findElement } = require('./hlwy-harness.cjs');
 
 const read = (file) => readFileSync(path.join(__dirname, '..', file), 'utf8');
 
@@ -12,18 +12,27 @@ const read = (file) => readFileSync(path.join(__dirname, '..', file), 'utf8');
 function loadMcp({ user = null, isAPIKeyAuth = true, stats = { data: undefined, isLoading: false, isError: false } } = {}) {
     const runtime = createRuntime();
     const statsArgs = [];
+    const navigation = {};
     const jsx = (type, props) => ({ type, props });
     const module = load('src/components/modules/mcp/index.tsx', {
         react: { ...runtime.react, useSyncExternalStore: () => 'https://panel.example.com' },
         'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
         'lucide-react': new Proxy({}, { get: (_target, name) => String(name) }),
-        'next-intl': { useTranslations: () => (key) => key },
+        'next-intl': {
+            useTranslations: () => (key) => key,
+            useLocale: () => 'en',
+            useNow: () => new Date(1800000000000),
+            useFormatter: () => ({ relativeTime: () => 'recently' }),
+        },
+        '../log/Item': { LogCard: 'LogCard' },
+        '../navbar/nav-store': { useNavStore: { getState: () => ({ setActiveItem: id => { navigation.page = id; } }) } },
+        '../log/log-preset': { useLogPresetStore: { getState: () => ({ setPreset: p => { navigation.preset = p; } }) } },
+        '@/api/endpoints/log-severity': load('src/api/endpoints/log-severity.ts'),
         '@/components/common/PageWrapper': ({ children }) => ({ type: 'PageWrapper', props: { children } }),
         '@/components/common/Toast': { toast: { success() {}, error() {}, warning() {}, info() {} } },
         '@/components/ui/button': { Button: 'Button' },
         '@/components/ui/switch': { Switch: 'Switch' },
         '@/components/ui/select': { Select: 'Select', SelectContent: 'SelectContent', SelectItem: 'SelectItem', SelectTrigger: 'SelectTrigger', SelectValue: 'SelectValue' },
-        '@/components/ui/table': { Table: 'Table', TableBody: 'TableBody', TableCell: 'TableCell', TableHead: 'TableHead', TableHeader: 'TableHeader', TableRow: 'TableRow' },
         '@/api/error-message': load('src/api/error-message.ts'),
         '@/api/client': { API_BASE_URL: '.' },
         '@/api/endpoints/user': { useAuthStore: (selector) => selector({ user, isAPIKeyAuth, token: 'sk-test' }) },
@@ -39,7 +48,7 @@ function loadMcp({ user = null, isAPIKeyAuth = true, stats = { data: undefined, 
             MCP_RANGES: [1, 7, 30],
         },
     });
-    return { runtime, module, statsArgs };
+    return { runtime, module, statsArgs, navigation };
 }
 
 test('MCP navigation is available to admin and normal users', () => {
@@ -56,16 +65,18 @@ test('MCP navigation is available to admin and normal users', () => {
 test('MCP usage query is identity-scoped, ranged, and uses the real endpoint', async () => {
     let options;
     const calls = [];
+    const keepPreviousData = previous => previous;
     const hooks = load('src/api/endpoints/mcp.ts', {
-        '@tanstack/react-query': { useQuery: (value) => { options = value; return value; } },
+        '@tanstack/react-query': { keepPreviousData, useQuery: (value) => { options = value; return value; } },
         '../client': { apiClient: { get: async (url) => { calls.push(url); return { totals: {}, top_keys: [] }; } } },
     });
-    hooks.useMCPStats(12);
-    assert.deepEqual(options.queryKey, ['mcp', 'stats', 12, 7]);
+    hooks.useMCPStats(12, undefined, 'scope');
+    assert.equal(options.placeholderData, keepPreviousData);
+    assert.deepEqual(options.queryKey, ['mcp', 'stats', 12, 7, 'scope']);
     assert.equal(options.enabled, true);
     await options.queryFn();
-    hooks.useMCPStats(12, 30);
-    assert.deepEqual(options.queryKey, ['mcp', 'stats', 12, 30]);
+    hooks.useMCPStats(12, 30, 'scope');
+    assert.deepEqual(options.queryKey, ['mcp', 'stats', 12, 30, 'scope']);
     await options.queryFn();
     assert.deepEqual(calls, ['/api/v1/mcp/stats?days=7', '/api/v1/mcp/stats?days=30']);
     assert.deepEqual([...hooks.MCP_RANGES], [1, 7, 30]);
@@ -77,12 +88,10 @@ test('MCP settings hooks stay in admin-only components', () => {
     const source = read('src/components/modules/mcp/index.tsx');
     const [admin, rest] = source.split('/** 选当前账号自己的 Key');
     const user = rest.split('export function MCP()')[1];
-    assert.match(admin, /function AdminSwitch\(\)[\s\S]*useSettingList\(\)/);
-    assert.match(admin, /function AdminAdvanced\(\)[\s\S]*useModelList\(\)/);
+    assert.match(admin, /function AdminSettings\(\)[\s\S]*useSettingList\(\)[\s\S]*useModelList\(\)/);
     assert.doesNotMatch(rest, /useSettingList\(|useModelList\(|useSetSetting\(|<Switch/);
-    assert.match(user, /isAdmin && <AdminSwitch \/>/);
-    assert.match(user, /isAdmin && <AdminAdvanced \/>/);
-    assert.match(user, /isAdmin && stats\.data && <Breakdown/);
+    assert.match(user, /isAdmin && <AdminSettings \/>/);
+    assert.doesNotMatch(source + read('src/api/endpoints/setting.ts'), /AdminAdvanced|MCPGenerateEnabled|MCPEditEnabled|mcp_tool_(generate|edit)_enabled/);
     assert.match(source, /window.location.origin/);
     assert.match(user, /stats\.isLoading/);
     assert.match(user, /stats\.isError/);
@@ -114,32 +123,76 @@ test('MCP copied URL follows the API base URL instead of assuming same-origin', 
     assert.equal(mcpServerUrl('', 'https://api.example.com'), 'https://api.example.com/mcp');
 });
 
-test('MCP usage breakdown is tabbed; phones get wide cards, desktop keeps six columns', () => {
+function fixture(extra = {}) {
+    const totals = { calls: 4, images: 3, cost: 2, failed: 1 };
+    const row = { ...totals, last_client: 'moxia-mcp/1.0 SampleClient', last_used_at: 1799999900 };
+    return { data: {
+        totals, prev_totals: { calls: 2, images: 1, cost: 1, failed: 0 },
+        bucket: 'day', starts: [1799395200, 1799481600], series: [1, 3], failed_series: [0, 1],
+        top_keys: [{ ...row, api_key_id: 5, name: 'Office' }],
+        top_users: [{ ...row, user_id: 7, name: 'Sam', last_api_key_id: 5, last_api_key_name: 'Office',
+            tools: ['generate_image', 'edit_image', 'list_image_models'].map(tool => ({ ...totals, tool })) }],
+        top_channels: [{ ...totals, channel_id: 3, name: 'Private Lane' }],
+        failures: [], recent: [], ...extra,
+    } };
+}
+
+test('user-first, per-tool disclosure, failure segments and exact-window log jump', () => {
+    const h = loadMcp({ user: { id: 1, role: 'admin' }, isAPIKeyAuth: false, stats: fixture() });
+    const render = () => h.runtime.render(h.module.MCP);
+    const tree = render();
+    const body = squash(tree);
+    assert.ok(body.indexOf('tabs.byUser') < body.indexOf('tabs.byChannel'));
+    assert.match(body, /Sam.*recently.*Office · SampleClient/);
+    assert.doesNotMatch(body, /moxia-mcp\/1\.0|Private Lane|failures/);
+    assert.match(body, /vsPrevious.*\+2/);
+    const failed = findElement(tree, n => n.props?.className?.includes('bg-destructive'));
+    assert.ok(Math.abs(parseFloat(failed.props.style.height) - 100 / 3) < 0.001);
+    findElement(tree, n => n.type === 'button' && squash(n).includes('Sam')).props.onClick();
+    const expanded = render();
+    assert.match(squash(findElement(expanded, n => n.props?.inert === false && squash(n).includes('list_image_models'))),
+        /generate_image.*edit_image.*list_image_models/);
+    findElement(tree, n => n.type === 'button' && squash(n) === 'viewUserLogs').props.onClick();
+    assert.equal(h.navigation.page, 'log');
+    assert.equal(h.navigation.preset.requestSource, 'mcp');
+    assert.equal(h.navigation.preset.userId, 7);
+    assert.equal(h.navigation.preset.startTime, 1799395200);
+    assert.equal(h.navigation.preset.endTime, 1799395200 + 2 * 86400 - 1);
+    findElement(tree, n => n.type === 'button' && squash(n) === 'tabs.byChannel').props.onClick();
+    assert.match(squash(render()), /Private Lane/);
+});
+
+test('personal usage hides admin columns and opens the shared detail, errors grouped only when present', () => {
+    const log = { id: 10, time: 1799999900, request_endpoint: 'mcp_list_image_models', user_name: 'Private User',
+        channel: 8, channel_name: 'Private Lane', use_time: 5, cost: 0, error_code: 'bad_request' };
+    const stats = fixture({ recent: [log], failures: [
+        { tool: 'generate_image', error: 'Limit reached', count: 3, last_at: log.time, sample_log_id: 8 },
+    ] });
+    const h = loadMcp({ user: { id: 7, role: 'user' }, isAPIKeyAuth: false, stats });
+    const tree = h.runtime.render(h.module.MCP);
+    const body = squash(tree);
+    assert.doesNotMatch(body, /tabs\.by|Private User|Private Lane|viewUserLogs|globalEnabled/);
+    assert.match(body, /failures.*Limit reached.*×3/);
+    findElement(tree, n => n.type === 'button' && n.props['aria-haspopup'] === 'dialog').props.onClick();
+    const detail = findElement(h.runtime.render(h.module.MCP), n => n.type === 'LogCard');
+    assert.equal(detail.props.detailOnly, true);
+    assert.equal(detail.props.log, log);
+    findElement(tree, n => n.type === 'button' && squash(n) === 'viewAll').props.onClick();
+    assert.equal(h.navigation.preset.requestSource, 'mcp');
+    assert.equal(h.navigation.preset.userId, undefined);
+});
+
+test('MCP headers stay compact, preserve masked JSON and use the full cost denominator', () => {
     const source = read('src/components/modules/mcp/index.tsx');
-    // 两份六栏表不再并排：按渠道 / 按用户各一个页签，一次只渲染一份。
-    assert.match(source, /const BREAKDOWN_TABS = \['byChannel', 'byUser'\] as const/);
-    assert.match(source, /t\('tabs\.byChannel'\)/);
-    assert.match(source, /t\('tabs\.byUser'\)/);
-    assert.doesNotMatch(source, /xl:grid-cols-2/);
-    // 手机卡片顺序：名称 → 次数/费用 → 图片/失败/占比；桌面表仍在。
-    assert.match(source, /<ul className="space-y-2 md:hidden">/);
-    assert.match(source, /<div className="hidden md:block">/);
-    assert.match(source, /<p className="truncate text-sm font-medium">\{row\.name/);
-    assert.ok(source.indexOf("{t('calls')} {row.calls}") < source.indexOf("{t('images')} {row.images}"), 'calls/cost come before images/failed/share');
-    // 窄屏不撑破页面：卡片与表格容器都能收缩；配置代码内部横滚，不裁最后那个引号。
-    assert.match(source, /const card = 'min-w-0 rounded-3xl/);
+    const rows = read('src/components/modules/mcp/mcp-breakdown.tsx');
+    assert.match(rows, /const BREAKDOWN_TABS = \['byUser', 'byChannel'\] as const/);
+    assert.match(rows, /sharePercent\(cost, totalCost\)/);
+    assert.match(rows, /totalCost=\{data\.totals\.cost\}/);
+    assert.match(rows, /group-hover:opacity-100 focus-visible:opacity-100/);
     assert.match(source, /<pre className="min-w-0 max-w-full overflow-x-auto overscroll-x-contain/);
     assert.match(source, /pr-2">\{config\(/);
-    // 占比分母是全站总费用，不是 Top20 行之和；零费用不能靠最小 2% 假装非零。
-    assert.match(source, /totalCost: number/);
-    assert.match(source, /totalCost=\{stats\.data\.totals\.cost\}/);
-    assert.match(source, /sharePercent\(cost, totalCost\)/);
-    assert.doesNotMatch(source, /rows\.reduce\(/);
-    assert.doesNotMatch(source, /Math\.max\(2,/);
-    // 手机主开关/页签不小于 44px：范围页签不再带 data-compact。
     assert.doesNotMatch(source, /data-compact/);
-    assert.match(source, /role="tab" aria-selected=\{days === range\}[\s\S]*?className=\{`min-h-11/);
-    assert.match(source, /min-h-11 rounded-lg px-3 text-sm font-medium transition-colors md:min-h-8/);
+    assert.match(source, /role="tab" aria-selected=\{days === range\}[\s\S]*?min-h-11/);
 });
 
 test('MCP share uses the site-wide total, keeps zero at zero and caps at 100', () => {
@@ -162,7 +215,7 @@ test('MCP explains the usage gap for any session without a user id', () => {
     const noUser = loadMcp({ user: null, isAPIKeyAuth: false });
     assert.match(squash(noUser.runtime.render(noUser.module.MCP, {})), /statsUnavailableApiKey/);
 
-    const userStats = { data: { totals: { calls: 3, images: 1, cost: 0, failed: 0 }, top_keys: [], top_channels: [], top_users: [] }, isLoading: false, isError: false };
+    const userStats = fixture();
     const normal = loadMcp({ user: { id: 5, role: 'user' }, isAPIKeyAuth: false, stats: userStats });
     const normalBody = squash(normal.runtime.render(normal.module.MCP, {}));
     assert.equal(normalBody.includes('statsUnavailableApiKey'), false);
@@ -174,7 +227,7 @@ test('MCP global enable failure surfaces the real API error', () => {
     assert.match(source, /import \{ getApiErrorMessage \} from '@\/api\/error-message'/);
     assert.match(source, /import \{ API_BASE_URL \} from '@\/api\/client'/);
     assert.match(source, /const url = mcpServerUrl\(origin, API_BASE_URL\)/);
-    const adminSwitch = source.slice(source.indexOf('function AdminSwitch'), source.indexOf('/** 高级设置'));
+    const adminSwitch = source.slice(source.indexOf('function AdminSettings'), source.indexOf('/** 选当前账号'));
     assert.match(adminSwitch, /onError: \(error\) => toast\.error\(t\('settingsError'\), \{ description: getApiErrorMessage\(error\) \}\)/);
 });
 
@@ -201,11 +254,15 @@ test('MCP locale keys are complete in all three languages', () => {
         assert.deepEqual(Object.keys(locale.mcp).sort(), keys);
         assert.ok(Object.values(locale.mcp).filter((value) => typeof value === 'string').every((value) => value.length > 0));
     }
-    const source = read('src/components/modules/mcp/index.tsx');
+    const source = ['index', 'mcp-recent', 'mcp-overview', 'mcp-breakdown']
+        .map(file => read('src/components/modules/mcp/' + file + '.tsx')).join('\n');
     for (const match of source.matchAll(/\bt\('([a-zA-Z0-9]+)'\)/g)) {
         assert.ok(keys.includes(match[1]), `missing MCP translation: ${match[1]}`);
     }
-    for (const key of ['globalOnHint', 'globalOffHint', 'keyFilledHint', 'keyMissingHint', 'usage', 'ownUsage', 'copyUrl', 'copyConfig', 'generateDescription', 'editDescription', 'statsUnavailableApiKey']) {
+    for (const old of ['advanced', 'advancedHint', 'generateName', 'generateDescription', 'editName', 'editDescription', 'usageDelay']) {
+        assert.equal(keys.includes(old), false);
+    }
+    for (const key of ['calls', 'images', 'cost', 'failed', 'usage', 'ownUsage', 'copyUrl', 'copyConfig', 'statsUnavailableApiKey']) {
         assert.ok(keys.includes(key), `missing dynamic MCP translation: ${key}`);
     }
     // Track8 新增的页签文案：按渠道 / 按用户。

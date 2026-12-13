@@ -9,10 +9,11 @@ import (
 	"github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/op"
 	"github.com/zhizhishu/moxia/internal/relay/bodycache"
+	"github.com/zhizhishu/moxia/internal/requestsource"
 	"github.com/zhizhishu/moxia/internal/utils/log"
 )
 
-func (m *imagesRelayMetrics) saveLog(ctx context.Context, err error, duration time.Duration, attempts []model.ChannelAttempt, channelID int, channelName string) {
+func (m *imagesRelayMetrics) saveLog(ctx context.Context, slot *requestsource.MCPLogSlot, err error, duration time.Duration, attempts []model.ChannelAttempt, channelID int, channelName string) {
 	actualModel := m.ActualModel
 	if actualModel == "" {
 		actualModel = m.RequestModel
@@ -86,6 +87,9 @@ func (m *imagesRelayMetrics) saveLog(ctx context.Context, err error, duration ti
 		}
 	}
 
+	if slot != nil && slot.Capture(&relayLog) {
+		return
+	}
 	if logErr := op.RelayLogAdd(ctx, relayLog); logErr != nil {
 		log.Warnf("failed to save relay log: %v", logErr)
 	}

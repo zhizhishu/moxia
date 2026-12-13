@@ -24,6 +24,12 @@ func relayLogApplyScopeRaw(query *gorm.DB, scope *model.RelayLogScope, mode rela
 	if scope.APIKeyID > 0 {
 		query = query.Where("api_key_id = ?", scope.APIKeyID)
 	}
+	if scope.RequestSource != "" {
+		if scope.RequestSource != "mcp" {
+			return query.Where("1 = 0")
+		}
+		query = query.Where("request_source = ?", scope.RequestSource)
+	}
 	if scope.Endpoint != "" {
 		// Family match: exact, or "<family>_<variant>" (e.g. filter "gemini"
 		// also catches "gemini_generate_content"; "images" catches

@@ -17,6 +17,8 @@ type LogTranslator = ReturnType<typeof useTranslations<'log'>>;
 export type LogFilterBarState = {
     t: LogTranslator;
     isAdmin: boolean;
+    requestSource?: 'mcp';
+    setRequestSource: (value?: 'mcp') => void;
     selectedEndpoint: string;
     selectedProvider: string;
     selectedModel: string;
@@ -44,6 +46,7 @@ export function LogFilterBar({ state }: { state: LogFilterBarState }) {
     const {
         t,
         isAdmin,
+        requestSource, setRequestSource,
         selectedEndpoint,
         selectedProvider,
         selectedModel,
@@ -123,6 +126,18 @@ export function LogFilterBar({ state }: { state: LogFilterBarState }) {
                 customValueLabel={(query) => t('list.filters.useCustomModel', { model: query })}
                 className={triggerClass}
             />
+            <Select value={requestSource ?? 'all'} onValueChange={(next) => {
+                setRequestSource(next === 'mcp' ? 'mcp' : undefined);
+                setCurrentPage(1);
+            }}>
+                <SelectTrigger aria-label={t('list.filters.source')} className={triggerClass}>
+                    <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                    <SelectItem value="all">{t('list.filters.allSources')}</SelectItem>
+                    <SelectItem value="mcp">{t('list.filters.sourceMcp')}</SelectItem>
+                </SelectContent>
+            </Select>
             {isAdmin && (
                 <Select
                     value={mismatchFilter}

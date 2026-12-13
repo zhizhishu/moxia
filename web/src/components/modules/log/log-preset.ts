@@ -4,6 +4,7 @@ import { create } from 'zustand';
 // 只有这一个入口：写进来 → 切到日志页 → 日志页挂载时读一次就清掉，所以只影响这一次跳转。
 // 不放进 URL：这个应用是单页切换（nav-store），没有路由参数。
 export interface LogPreset {
+    requestSource?: 'mcp';
     userId?: number;
     apiKeyId?: number;
     model?: string;

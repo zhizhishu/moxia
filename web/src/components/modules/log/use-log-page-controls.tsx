@@ -15,7 +15,7 @@ import { providerFilters, dateRangeShortcuts, DATE_RANGE_MAX_DAYS, localDateInpu
 
 import type { useLogPageState } from './use-log-page-state';
 export function useLogPageControls(state: ReturnType<typeof useLogPageState>) {
-    const { t, todayLabel, defaultRange, listScrollerRef, setDetailSnapshot, setDetailDialogOpen, listShellRef, freshLogIDs, logPanel, selectedUserID, setSelectedUserID, setSelectedAPIKeyID, selectedEndpoint, setSelectedEndpoint, selectedProvider, setSelectedProvider, selectedModel, setSelectedModel, setModelPickerOpen, setModelSearchQuery, startDate, setStartDate, endDate, setEndDate, severityFilter, setSeverityFilter, mismatchFilter, setMismatchFilter, searchKeyword, setSearchKeyword, deferredSearch, setCurrentPage, currentPage, totalPages, users, exportLogs, setExportBytes, exportAbortRef, selectedAPIKey, effectiveSelectedAPIKeyID, startTime, endTime, mismatchParam, severityCounts, countsError, refreshCounts, logs, hasMore, isLoading, isLoadingMore, isQueryError, loadMore, freezeLiveInsert, resumeLiveInsert, logsRef, canGoPrevPage, canGoNextPage, hasPagination } = state;
+    const { t, todayLabel, defaultRange, listScrollerRef, setDetailSnapshot, setDetailDialogOpen, listShellRef, freshLogIDs, logPanel, setEntryPreset, requestSource, setRequestSource, selectedUserID, setSelectedUserID, setSelectedAPIKeyID, selectedEndpoint, setSelectedEndpoint, selectedProvider, setSelectedProvider, selectedModel, setSelectedModel, setModelPickerOpen, setModelSearchQuery, startDate, setStartDate, endDate, setEndDate, severityFilter, setSeverityFilter, mismatchFilter, setMismatchFilter, searchKeyword, setSearchKeyword, deferredSearch, setCurrentPage, currentPage, totalPages, users, exportLogs, setExportBytes, exportAbortRef, selectedAPIKey, effectiveSelectedAPIKeyID, startTime, endTime, mismatchParam, severityCounts, countsError, refreshCounts, logs, hasMore, isLoading, isLoadingMore, isQueryError, loadMore, freezeLiveInsert, resumeLiveInsert, logsRef, canGoPrevPage, canGoNextPage, hasPagination } = state;
     const handleSelectEndpoint = (value: string) => {
         setSelectedEndpoint(value);
         setCurrentPage(1);
@@ -31,14 +31,17 @@ export function useLogPageControls(state: ReturnType<typeof useLogPageState>) {
         setCurrentPage(1);
     };
     const applyDateRangeShortcut = useCallback((shortcut: LogDateRangeShortcut) => {
+        setEntryPreset(null);
         const nextRange = resolveDateRangeShortcut(shortcut, todayLabel);
         setStartDate(nextRange.startDate);
         setEndDate(nextRange.endDate);
         setCurrentPage(1);
-    }, [todayLabel]);
+    }, [setEntryPreset, todayLabel]);
 
     // 所有筛选一键回默认（近 7 天、不限用户/Key/端点/厂商/模型、全部状态、清空搜索）。
     const handleResetFilters = useCallback(() => {
+        setEntryPreset(null);
+        setRequestSource(undefined);
         setSelectedUserID(undefined);
         setSelectedAPIKeyID(undefined);
         setSelectedEndpoint('');
@@ -53,10 +56,11 @@ export function useLogPageControls(state: ReturnType<typeof useLogPageState>) {
         setStartDate(defaultRange.startDate);
         setEndDate(defaultRange.endDate);
         setCurrentPage(1);
-    }, [defaultRange]);
+    }, [defaultRange, setEntryPreset, setRequestSource]);
     const isDefaultRange = startDate === defaultRange.startDate && endDate === defaultRange.endDate;
     // 有任何非默认筛选在生效（决定是否显示「重置」+ 空状态提示是否算「被筛掉」）。
     const hasActiveFilter =
+        !!requestSource ||
         !!selectedEndpoint ||
         !!selectedProvider ||
         !!selectedModel ||
@@ -71,12 +75,13 @@ export function useLogPageControls(state: ReturnType<typeof useLogPageState>) {
     // 文案一律走 log.list.chips.*（三个语言包同键、占位符一致），这里只决定放哪些维度。
     const activePills: Array<{ key: string; label: string; onClear: () => void }> = [];
     if (!startDate && !endDate) {
-        activePills.push({ key: 'alldate', label: t('list.chips.dateAll'), onClear: () => { setStartDate(defaultRange.startDate); setEndDate(defaultRange.endDate); setCurrentPage(1); } });
+        activePills.push({ key: 'alldate', label: t('list.chips.dateAll'), onClear: () => { setEntryPreset(null); setStartDate(defaultRange.startDate); setEndDate(defaultRange.endDate); setCurrentPage(1); } });
     } else if (!isDefaultRange) {
         const dl = startDate && endDate ? (startDate === endDate ? startDate : `${startDate} ~ ${endDate}`) : (startDate || endDate);
-        activePills.push({ key: 'date', label: t('list.chips.date', { range: dl }), onClear: () => { setStartDate(defaultRange.startDate); setEndDate(defaultRange.endDate); setCurrentPage(1); } });
+        activePills.push({ key: 'date', label: t('list.chips.date', { range: dl }), onClear: () => { setEntryPreset(null); setStartDate(defaultRange.startDate); setEndDate(defaultRange.endDate); setCurrentPage(1); } });
     }
     if (searchKeyword.trim()) activePills.push({ key: 'search', label: t('list.chips.search', { keyword: searchKeyword.trim() }), onClear: () => { setSearchKeyword(''); setCurrentPage(1); } });
+    if (requestSource) activePills.push({ key: 'source', label: t('list.filters.sourceMcp'), onClear: () => { setRequestSource(undefined); setCurrentPage(1); } });
     if (selectedEndpoint) activePills.push({ key: 'ep', label: t('list.chips.endpoint', { value: selectedEndpoint }), onClear: () => { setSelectedEndpoint(''); setCurrentPage(1); } });
     if (selectedProvider) activePills.push({ key: 'prov', label: t('list.chips.provider', { value: providerFilters.find((p) => p.value === selectedProvider)?.label ?? selectedProvider }), onClear: () => { setSelectedProvider(''); setCurrentPage(1); } });
     if (selectedModel) activePills.push({ key: 'mod', label: t('list.chips.model', { model: selectedModel }), onClear: () => { setSelectedModel(''); setCurrentPage(1); } });
@@ -105,10 +110,11 @@ export function useLogPageControls(state: ReturnType<typeof useLogPageState>) {
         }
         const end = range.to ?? range.from;
         const clamped = clampDateRangeToMaxDays(range.from, end, todayDate);
+        setEntryPreset(null);
         setStartDate(localDateInput(clamped.from));
         setEndDate(localDateInput(clamped.to));
         setCurrentPage(1);
-    }, [applyDateRangeShortcut, todayDate]);
+    }, [applyDateRangeShortcut, setEntryPreset, todayDate]);
 
     // 徽章数字：全部→total，其余取对应严重程度的全量计数（后端返回，非当前页）。
     const badgeCount = useCallback((id: LogSeverityFilter): number | undefined => {
@@ -138,6 +144,7 @@ export function useLogPageControls(state: ReturnType<typeof useLogPageState>) {
     const { data: allTimeCounts, isError: allTimeCountsError, refetch: refreshAllTimeCounts } = useLogSeverityCounts({
         userID: selectedUserID,
         apiKeyID: effectiveSelectedAPIKeyID,
+        requestSource,
         endpoint: selectedEndpoint || undefined,
         provider: selectedProvider || undefined,
         model: selectedModel || undefined,
@@ -172,11 +179,12 @@ export function useLogPageControls(state: ReturnType<typeof useLogPageState>) {
                 end_time: endTime,
                 user_id: selectedUserID,
                 api_key_id: effectiveSelectedAPIKeyID,
-        endpoint: selectedEndpoint || undefined,
-        provider: selectedProvider || undefined,
+                request_source: requestSource,
+                endpoint: selectedEndpoint || undefined,
+                provider: selectedProvider || undefined,
                 model: selectedModel || undefined,
-        search: deferredSearch || undefined,
-        severity: severityFilter === 'all' ? undefined : severityFilter,
+                search: deferredSearch || undefined,
+                severity: severityFilter === 'all' ? undefined : severityFilter,
                 retried: false,
                 hide_model_test: false,
                 upstream_model_mismatch: mismatchParam,
@@ -194,7 +202,7 @@ export function useLogPageControls(state: ReturnType<typeof useLogPageState>) {
                 },
     }
         );
-    }, [deferredSearch, effectiveSelectedAPIKeyID, endTime, exportLogs, mismatchParam, selectedEndpoint, selectedModel, selectedProvider, selectedUserID, severityFilter, startTime]);
+    }, [deferredSearch, effectiveSelectedAPIKeyID, endTime, exportLogs, mismatchParam, requestSource, selectedEndpoint, selectedModel, selectedProvider, selectedUserID, severityFilter, startTime]);
 
     // 详情弹窗的「左右键连着翻」：翻到页边界时自动拉下一页，把分页缝掉。
     const {

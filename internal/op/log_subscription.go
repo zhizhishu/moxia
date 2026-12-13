@@ -17,6 +17,7 @@ type relayLogStreamTokenScope struct {
 	UserID        int
 	APIKeyID      int
 	Endpoint      string
+	RequestSource string
 	Provider      string
 	Model         string
 	Severity      string
@@ -50,6 +51,7 @@ func RelayLogStreamTokenCreateWithTimeRange(scope model.RelayLogScope, isAdmin b
 		UserID:        scope.UserID,
 		APIKeyID:      scope.APIKeyID,
 		Endpoint:      scope.Endpoint,
+		RequestSource: scope.RequestSource,
 		Provider:      scope.Provider,
 		Model:         scope.Model,
 		Severity:      scope.Severity,

@@ -70,8 +70,9 @@ export function modelMatchesProvider(modelName: string, provider: string): boole
 
 export function logMatchesLiveFilters(
     log: RelayLog,
-    options: { endpoint?: string; provider?: string; model?: string; severity?: string; search?: string; retried?: boolean; hideModelTest?: boolean; upstreamModelMismatch?: boolean }
+    options: { requestSource?: 'mcp'; endpoint?: string; provider?: string; model?: string; severity?: string; search?: string; retried?: boolean; hideModelTest?: boolean; upstreamModelMismatch?: boolean }
 ) {
+    if (options.requestSource && log.request_source !== options.requestSource) return false;
     if (options.endpoint) {
         const stored = log.request_endpoint?.trim() ?? '';
         if (stored !== options.endpoint && !stored.startsWith(`${options.endpoint}_`)) {

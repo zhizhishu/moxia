@@ -487,3 +487,11 @@ func TestImagesHandlerGeminiGenerateContentBridgeFallsBackToThoughtImage(t *test
 		t.Fatalf("expected the largest thought image as fallback")
 	}
 }
+
+// 1024x576 selects 16:9 at the model's default 1K tier (1376×768), not a resize.
+func TestGeminiImagesDefaultWideTier(t *testing.T) {
+	cfg := geminiImageConfigFromImagesPayload(map[string]any{"size": "1024x576"})
+	if cfg == nil || cfg.AspectRatio != "16:9" || cfg.ImageSize != "" {
+		t.Fatalf("unexpected imageConfig: %+v", cfg)
+	}
+}

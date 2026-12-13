@@ -760,37 +760,44 @@ func TestRouteContractMCPStartAndBearerWiring(t *testing.T) {
  }
  mcpHandler := gin.WrapH(mcpserver.NewHandler(r))
  r.Any("/mcp", mcpHandler)
- r.Any("/mcp/sse", mcpHandler)`)
+ r.Any("/mcp/", mcpHandler)
+ r.Any("/mcp/sse", mcpHandler)
+ r.Any("/mcp/sse/", mcpHandler)`)
 	_, mcpFile := routeContractParse(t, filepath.Join("..", "mcpserver", "server.go"))
 	routeContractImport(t, mcpFile, "auth", "github.com/modelcontextprotocol/go-sdk/auth")
 	routeContractImport(t, mcpFile, "middleware", "github.com/zhizhishu/moxia/internal/server/middleware")
 	routeContractImport(t, mcpFile, "model", "github.com/zhizhishu/moxia/internal/model")
 	newHandler := routeContractFunction(t, mcpFile, "NewHandler")
 	routeContractContainsStatements(t, newHandler.Body.List, `verified := auth.RequireBearerToken(func(ctx context.Context, token string, r *http.Request) (*auth.TokenInfo, error) {
- key, _, err := middleware.ValidateAPIKey(ctx, token)
+ key, owner, err := middleware.ValidateAPIKey(ctx, token)
  if err != nil {
-  return nil, auth.ErrInvalidToken
+ return nil, auth.ErrInvalidToken
  }
- return &auth.TokenInfo{UserID: strconv.Itoa(key.ID), Extra: map[string]any{"request": r}}, nil
+ return &auth.TokenInfo{UserID: strconv.Itoa(key.ID), Extra: map[string]any{
+ "request": r,
+ "owner":   logOwner{key.ID, key.Name, owner.ID, owner.Username},
+ }}, nil
  }, &auth.RequireBearerTokenOptions{AllowMissingExpiration: true})(transport)
  return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
- if !enabled(model.SettingKeyMCPEnabled) {
-  http.NotFound(w, r)
-  return
+ path := strings.TrimSuffix(r.URL.Path, "/")
+ if path != "/mcp" && path != "/mcp/sse" {
+ http.NotFound(w, r)
+ return
  }
- if r.URL.Path != "/mcp" && r.URL.Path != "/mcp/sse" {
-  http.NotFound(w, r)
-  return
+ if !enabled(model.SettingKeyMCPEnabled) {
+ w.Header().Set("Content-Type", "application/json; charset=utf-8")
+ w.WriteHeader(http.StatusServiceUnavailable)
+ _, _ = w.Write([]byte("{\"error\":{\"code\":\"mcp_disabled\",\"message\":\"MCP endpoint is disabled\"}}"))
+ return
  }
  fields := strings.Fields(r.Header.Get("Authorization"))
  if len(fields) != 2 || !strings.EqualFold(fields[0], "Bearer") || r.URL.Query().Has("key") || r.URL.Query().Has("api_key") || r.URL.Query().Has("access_token") {
-  http.Error(w, "Authorization: Bearer API key required", http.StatusUnauthorized)
-  return
+ http.Error(w, "Authorization: Bearer API key required", http.StatusUnauthorized)
+ return
  }
- canonicalHeader := r.Header.Clone()
- canonicalHeader.Set("Authorization", "Bearer "+fields[1])
  forward := r.Clone(r.Context())
- forward.Header = canonicalHeader
+ forward.URL.Path, forward.URL.RawPath = path, ""
+ forward.Header.Set("Authorization", "Bearer "+fields[1])
  verified.ServeHTTP(w, forward)
  })`)
 }

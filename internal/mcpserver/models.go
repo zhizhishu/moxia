@@ -81,7 +81,7 @@ func decodeImageModelsArguments(raw json.RawMessage) error {
 // loopback, so API-key restrictions and the X-Moxia-Plan/X-Moxia-Group header
 // selection stay exactly the ones enforced by the public endpoint. It never
 // supplements the response with global catalog models.
-func listImageModels(ctx context.Context, loopback http.Handler, caller *http.Request, generateEnabled, editEnabled bool) *mcp.CallToolResult {
+func listImageModels(ctx context.Context, loopback http.Handler, caller *http.Request) *mcp.CallToolResult {
 	status, payload, err := callLoopback(ctx, loopback, caller, http.MethodGet, "/v1/models", "application/json", nil, imageModelsMaxBytes)
 	if err != nil {
 		switch {
@@ -110,7 +110,7 @@ func listImageModels(ctx context.Context, loopback http.Handler, caller *http.Re
 	for _, item := range response.Data {
 		ids = append(ids, item.ID)
 	}
-	result := buildImageModelsResult(ids, generateEnabled, editEnabled)
+	result := buildImageModelsResult(ids)
 	encoded, err := json.Marshal(result)
 	if err != nil {
 		return toolError(500, "cannot encode model list")
@@ -118,12 +118,12 @@ func listImageModels(ctx context.Context, loopback http.Handler, caller *http.Re
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(encoded)}}}
 }
 
-func buildImageModelsResult(ids []string, generateEnabled, editEnabled bool) imageModelsResult {
+func buildImageModelsResult(ids []string) imageModelsResult {
 	result := imageModelsResult{
 		Models:              []imageModelInfo{},
 		ImageModels:         []string{},
-		GenerateToolEnabled: generateEnabled,
-		EditToolEnabled:     editEnabled,
+		GenerateToolEnabled: true,
+		EditToolEnabled:     true,
 		Notes:               imageModelsNotes(),
 	}
 	seen := make(map[string]struct{}, len(ids))

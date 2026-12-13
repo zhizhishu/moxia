@@ -82,10 +82,10 @@ export function useLogModelFacets(params: UseLogModelFacetsParams = {}, enabled 
         () => logModelFacetsScopeQueryKey(
             authRole, authUserID, params.userID, params.apiKeyID, params.endpoint, params.provider,
             params.startTime, params.endTime, params.severity, params.retried, params.hideModelTest,
-            params.search, params.upstreamModelMismatch, limit
+            params.search, params.upstreamModelMismatch, limit, params.requestSource
         ),
         [authRole, authUserID, params.apiKeyID, params.endpoint, params.endTime, params.hideModelTest,
-            params.provider, params.retried, params.search, params.severity, params.startTime,
+            params.provider, params.requestSource, params.retried, params.search, params.severity, params.startTime,
             params.upstreamModelMismatch, params.userID, limit]
     );
     // 作用域的字符串签名：和快照里记着的比较，判断「手上这份候选还是不是当前口径」。
@@ -101,6 +101,7 @@ export function useLogModelFacets(params: UseLogModelFacetsParams = {}, enabled 
             appendOptionalParam(search, 'end_time', params.endTime);
             appendOptionalParam(search, 'user_id', params.userID);
             appendOptionalParam(search, 'api_key_id', params.apiKeyID);
+            appendOptionalParam(search, 'request_source', params.requestSource);
             appendOptionalParam(search, 'endpoint', params.endpoint);
             appendOptionalParam(search, 'provider', requestProvider);
             appendOptionalParam(search, 'severity', params.severity);

@@ -77,7 +77,20 @@ func providerFromQuery(c *gin.Context) string {
 	return p
 }
 
+// A stream URL may narrow an unfiltered token, never widen its original scope.
+func logRequestSource(c *gin.Context, existing string) string {
+	source := strings.ToLower(strings.TrimSpace(c.Query("request_source")))
+	if source == "" {
+		return existing
+	}
+	if source != "mcp" || (existing != "" && existing != source) {
+		return "__unknown_rejected__"
+	}
+	return source
+}
+
 func parseLogFilterParams(c *gin.Context, scope model.RelayLogScope) model.RelayLogScope {
+	scope.RequestSource = logRequestSource(c, scope.RequestSource)
 	if endpoint := strings.TrimSpace(c.Query("endpoint")); endpoint != "" {
 		scope.Endpoint = endpoint
 	}

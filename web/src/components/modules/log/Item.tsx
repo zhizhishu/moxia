@@ -55,7 +55,9 @@ const LogDetailQueryContext = React.createContext<LogDetailQueryValue>({ isLoadi
 
 /** One GET per open detail: bodies, audit and debug all consume this same provider. */
 function LogDetailQuery({ logId, children }: { logId: number; children: ReactNode }) {
+    const canViewDetails = useAuthStore((state) => state.user?.role === 'admin');
     const query = useQuery({
+        enabled: canViewDetails,
         queryKey: ['relay-log-detail', logId],
         queryFn: () => fetchLogById(logId),
         staleTime: 0,
@@ -66,6 +68,7 @@ function LogDetailQuery({ logId, children }: { logId: number; children: ReactNod
         isLoading: query.isLoading,
         error: query.error ? (query.error instanceof Error ? query.error.message : String(query.error)) : null,
     }), [query.data, query.error, query.isLoading]);
+    if (!canViewDetails) return <>{children}</>;
     return <LogDetailQueryContext.Provider value={value}>{children}</LogDetailQueryContext.Provider>;
 }
 
@@ -184,6 +187,7 @@ type LogCardProps = {
 export function logCardPropsEqual(prev: LogCardProps, next: LogCardProps): boolean {
     return prev.log.id === next.log.id
         && prev.log.time === next.log.time
+        && prev.log.request_source === next.log.request_source
         && prev.detailOpen === next.detailOpen
         && prev.onDetailOpenChange === next.onDetailOpenChange
         && prev.onNavigate === next.onNavigate
@@ -215,12 +219,12 @@ export const LogCard = React.memo(function LogCard({
     // 客户端 / 被动结论徽标在手机端要紧凑（见 compactBadgeSlot）：只克隆触发器里的 Badge，
     // 不碰 item/badges.tsx 与 item/passive.tsx。
     const passiveSlot = compactBadgeSlot(renderPassiveBadge(log, passiveVerdictResult, t));
-    const { autoRescueSlot, clientSlot: rawClientSlot, auditSlot: rawAuditSlot, detailsSlot } = useHeaderBadges(log, p, canViewDetails, t);
+    const { sourceSlot, autoRescueSlot, clientSlot: rawClientSlot, auditSlot: rawAuditSlot, detailsSlot } = useHeaderBadges(log, p, canViewDetails, t);
     const clientSlot = compactBadgeSlot(rawClientSlot);
     const auditSlot = compactBadgeSlot(rawAuditSlot);
     const tpsSlot = useThroughputBadge(log, p.isModelTest, p.requestEndpoint, t);
     // 第 2 条带的前半段（API Key + 用户）由 card-summary 出，和客户端/审计/回显同带。
-    const identitySlot = renderCardIdentity(log, p, canViewDetails, sensitiveVisible, t);
+    const identitySlot = <>{sourceSlot}{renderCardIdentity(log, p, canViewDetails, sensitiveVisible, t)}</>;
     const [isDiagnosticExpanded, setIsDiagnosticExpanded] = useState(false);
     const [isTechExpanded, setIsTechExpanded] = useState(false);
     const handleDetailOpenChange = useCallback((open: boolean) => {
@@ -268,19 +272,21 @@ export const LogCard = React.memo(function LogCard({
                 <SafeText mode="wrap" value={p.verdict.text} className="block" />
                 {p.outputIncomplete && <p data-output-incomplete-explain className="mt-1 text-xs font-normal leading-5 text-muted-foreground">{t('outputIncompleteExplain')}</p>}
             </div>
-            <ProbeEvidenceList probes={log.passive_probes ?? []} />
-            {log.model_audit_verdict ? <DetailAuditReport /> : null}
+            {canViewDetails && <ProbeEvidenceList probes={log.passive_probes ?? []} />}
+            {canViewDetails && log.model_audit_verdict ? <DetailAuditReport /> : null}
             <DetailTiles log={log} p={p} sensitiveVisible={sensitiveVisible} t={t} />
-            <Diagnostics log={log} p={p} t={t} isDiagnosticExpanded={isDiagnosticExpanded} setIsDiagnosticExpanded={setIsDiagnosticExpanded} />
-            <TechnicalDetails items={p.techMeta} isTechExpanded={isTechExpanded} setIsTechExpanded={setIsTechExpanded} />
-            <DetailDebugInfo />
-            <div className="overflow-hidden md:flex-[1_1_55dvh] md:min-h-[20rem]">
-                <LazyLogBodies fallbackRequest={log.request_content} fallbackResponse={log.response_content}
-                    fallbackUpstreamRequest={log.upstream_request_body} requestLabel={t('requestContent')} responseLabel={t('responseContent')}
-                    upstreamRequestLabel={t('upstreamRequestBody')} upstreamRequestHint={t('upstreamRequestBodyHint')}
-                    tokensLabel={t('tokens')} cacheHitLabel={t('cacheHit')} noRequestText={t('noRequestContent')} noResponseText={t('noResponseContent')}
-                    inputTokens={log.input_tokens} outputTokens={log.output_tokens} cacheHitTokens={log.cache_hit_tokens ?? 0} isModelTest={p.isModelTest} />
-            </div>
+            {canViewDetails && <>
+                <Diagnostics log={log} p={p} t={t} isDiagnosticExpanded={isDiagnosticExpanded} setIsDiagnosticExpanded={setIsDiagnosticExpanded} />
+                <TechnicalDetails items={p.techMeta} isTechExpanded={isTechExpanded} setIsTechExpanded={setIsTechExpanded} />
+                <DetailDebugInfo />
+                <div className="overflow-hidden md:flex-[1_1_55dvh] md:min-h-[20rem]">
+                    <LazyLogBodies fallbackRequest={log.request_content} fallbackResponse={log.response_content}
+                        fallbackUpstreamRequest={log.upstream_request_body} requestLabel={t('requestContent')} responseLabel={t('responseContent')}
+                        upstreamRequestLabel={t('upstreamRequestBody')} upstreamRequestHint={t('upstreamRequestBodyHint')}
+                        tokensLabel={t('tokens')} cacheHitLabel={t('cacheHit')} noRequestText={t('noRequestContent')} noResponseText={t('noResponseContent')}
+                        inputTokens={log.input_tokens} outputTokens={log.output_tokens} cacheHitTokens={log.cache_hit_tokens ?? 0} isModelTest={p.isModelTest} />
+                </div>
+            </>}
         </div>
     );
     const detailFooter = (
@@ -311,6 +317,7 @@ export const LogCard = React.memo(function LogCard({
                     <LogDetailQuery logId={log.id}>
                         <div className="my-3 flex min-w-0 flex-wrap items-center gap-2 text-sm">
                             <ModelAvatar size={28} />
+                            {sourceSlot}
                             <LogRouteHeader variant="detail" {...routeProps} passiveSlot={passiveSlot} />
                         </div>
                         {detailBody}
@@ -333,6 +340,7 @@ export const LogCard = React.memo(function LogCard({
                         <MorphingDialogClose className="top-4 right-5 text-muted-foreground hover:text-foreground transition-colors max-sm:hidden max-md:hidden" />
                         <MorphingDialogTitle className="mb-3 flex min-w-0 flex-wrap items-center gap-2 text-sm max-md:mt-2 md:pr-9">
                             <ModelAvatar size={28} />
+                            {sourceSlot}
                             <LogRouteHeader variant="detail" {...routeProps} passiveSlot={passiveSlot} />
                             {onNavigate ? <span className="ml-auto flex shrink-0 items-center gap-1 max-md:hidden"><DetailNavigation onNavigate={onNavigate} canNavigatePrev={canNavigatePrev} canNavigateNext={canNavigateNext} /></span> : null}
                         </MorphingDialogTitle>

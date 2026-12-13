@@ -46,8 +46,9 @@ export const logCountQueryKey = (
     hideModelTest?: boolean,
     search?: string,
     upstreamModelMismatch?: boolean,
+    requestSource?: 'mcp',
     viewerScope: string = getViewerScope()
-) => ['logs', 'count', userID ?? 0, apiKeyID ?? 0, endpoint ?? '', provider ?? '', model ?? '', startTime ?? 0, endTime ?? 0, retried ? 1 : 0, hideModelTest ? 1 : 0, search ?? '', upstreamModelMismatch === undefined ? '' : upstreamModelMismatch ? 1 : 0, viewerScope] as const;
+) => ['logs', 'count', userID ?? 0, apiKeyID ?? 0, endpoint ?? '', provider ?? '', model ?? '', startTime ?? 0, endTime ?? 0, retried ? 1 : 0, hideModelTest ? 1 : 0, search ?? '', upstreamModelMismatch === undefined ? '' : upstreamModelMismatch ? 1 : 0, requestSource ?? '', viewerScope] as const;
 
 /**
  * 模型候选查询的「作用域」部分（除搜索词之外的全部条件）：
@@ -71,8 +72,9 @@ export const logModelFacetsScopeQueryKey = (
     search?: string,
     upstreamModelMismatch?: boolean,
     limit?: number,
+    requestSource?: 'mcp',
     viewerScope: string = getViewerScope()
-) => ['logs', 'model-facets', role, authUserID, userID ?? 0, apiKeyID ?? 0, endpoint ?? '', provider ?? '', startTime ?? 0, endTime ?? 0, severity ?? '', retried ? 1 : 0, hideModelTest ? 1 : 0, search ?? '', upstreamModelMismatch === undefined ? '' : upstreamModelMismatch ? 1 : 0, limit ?? 0, viewerScope] as const;
+) => ['logs', 'model-facets', role, authUserID, userID ?? 0, apiKeyID ?? 0, endpoint ?? '', provider ?? '', startTime ?? 0, endTime ?? 0, severity ?? '', retried ? 1 : 0, hideModelTest ? 1 : 0, search ?? '', upstreamModelMismatch === undefined ? '' : upstreamModelMismatch ? 1 : 0, limit ?? 0, requestSource ?? '', viewerScope] as const;
 
 /** 完整 key = 作用域 + 已防抖搜索词。 */
 export const logModelFacetsQueryKey = (scope: readonly unknown[], q: string) => [...scope, q] as const;

@@ -182,6 +182,7 @@ func RelayLogUserSummary(relayLog model.RelayLog) model.RelayLogUserSummary {
 		Time:              relayLog.Time,
 		RequestEndpoint:   relayLog.RequestEndpoint,
 		RequestPath:       relayLog.RequestPath,
+		RequestSource:     relayLog.RequestSource,
 		RequestModelName:  relayLog.RequestModelName,
 		RequestUserAgent:  relayLog.RequestUserAgent,
 		RequestAPIKeyName: relayLog.RequestAPIKeyName,

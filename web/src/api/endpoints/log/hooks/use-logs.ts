@@ -13,7 +13,7 @@ import { appendOptionalParam, logMatchesTimeRange, logMatchesLiveFilters, compar
 import { logsInfiniteQueryKey, logsFilterSignature, LOG_STREAM_RECONNECT_BASE_MS, LOG_STREAM_RECONNECT_MAX_MS } from './keys';
 import { useAuthStore } from './user';
 export function useLogs(options: {
-    pageSize?: number; userID?: number; apiKeyID?: number; endpoint?: string; provider?: string; model?: string; startTime?: number; endTime?: number; live?: boolean; page?: number; severity?: string; search?: string; retried?: boolean; hideModelTest?: boolean; upstreamModelMismatch?: boolean;
+    pageSize?: number; userID?: number; apiKeyID?: number; requestSource?: 'mcp'; endpoint?: string; provider?: string; model?: string; startTime?: number; endTime?: number; live?: boolean; page?: number; severity?: string; search?: string; retried?: boolean; hideModelTest?: boolean; upstreamModelMismatch?: boolean;
     /**
      * live 推来的新日志多久合并插入一次（毫秒）。0=来一条插一条（默认，等同旧「实时动态」）。
      * >0 时先进缓冲，按节奏批量插到第 1 页顶部。
@@ -27,7 +27,7 @@ export function useLogs(options: {
     /** 自动刷新真的往列表里插了新行时回调（插入的 id，新的在前），用来给新行一个淡淡的高亮。 */
     onLiveInserted?: (ids: number[]) => void;
 } = {}) {
-    const { enabled = true, pageSize = 20, userID, apiKeyID, endpoint, provider, model, startTime, endTime, live = false, page, severity, search, retried, hideModelTest, upstreamModelMismatch, liveFlushMs = 0, livePaused = false, livePollFallbackMs, onLiveInserted } = options;
+    const { enabled = true, pageSize = 20, userID, apiKeyID, requestSource, endpoint, provider, model, startTime, endTime, live = false, page, severity, search, retried, hideModelTest, upstreamModelMismatch, liveFlushMs = 0, livePaused = false, livePollFallbackMs, onLiveInserted } = options;
     const [isConnected, setIsConnected] = useState(false);
     const [error, setError] = useState<Error | null>(null);
     const eventSourceRef = useRef<EventSource | null>(null);
@@ -55,11 +55,16 @@ export function useLogs(options: {
     }, [liveFlushMs, livePaused, onLiveInserted]);
     const queryClient = useQueryClient();
     // 会话身份：换登录人/登出后日志缓存必须换域，不能读出上一位用户的日志。
+    const isAdmin = useAuthStore((state) => state.user?.role === 'admin');
     const viewerScope = useAuthStore((state) => state.sessionId);
     const queryKey = useMemo(
-        () => logsInfiniteQueryKey(pageSize, userID, apiKeyID, endpoint, provider, model, startTime, endTime, page, severity, retried, hideModelTest, search, upstreamModelMismatch, viewerScope),
-        [apiKeyID, endpoint, provider, model, endTime, hideModelTest, page, pageSize, retried, search, severity, startTime, upstreamModelMismatch, userID, viewerScope]
+        () => [...logsInfiniteQueryKey(pageSize, userID, apiKeyID, endpoint, provider, model, startTime, endTime, page, severity, retried, hideModelTest, search, upstreamModelMismatch, viewerScope), requestSource ?? ''] as const,
+        [apiKeyID, endpoint, provider, model, endTime, hideModelTest, page, pageSize, retried, search, severity, startTime, upstreamModelMismatch, requestSource, userID, viewerScope]
     );
+    // 普通用户的摘要省略了来源。只有服务端按 MCP 筛选的响应才可补回，不能凭请求路径猜。
+    const withSource = useCallback((log: RelayLog) =>
+        !isAdmin && requestSource === 'mcp' && log.request_source == null
+            ? { ...log, request_source: requestSource } : log, [isAdmin, requestSource]);
     const pendingKey = useMemo(() => `${live ? 1 : 0}:${JSON.stringify(queryKey)}`, [live, queryKey]);
     const pendingCount = live && pendingState.key === pendingKey ? pendingState.count : 0;
     const pendingOverflow = live && pendingState.key === pendingKey ? pendingState.overflow : false;
@@ -96,6 +101,7 @@ export function useLogs(options: {
             params.set('page_size', String(pageSize));
             appendOptionalParam(params, 'user_id', userID);
             appendOptionalParam(params, 'api_key_id', apiKeyID);
+            appendOptionalParam(params, 'request_source', requestSource);
             appendOptionalParam(params, 'endpoint', endpoint);
             appendOptionalParam(params, 'provider', provider);
             appendOptionalParam(params, 'model', model);
@@ -108,7 +114,7 @@ export function useLogs(options: {
             if (upstreamModelMismatch === true) params.set('upstream_model_mismatch', '1');
             if (upstreamModelMismatch === false) params.set('upstream_model_mismatch', '0');
             const result = await apiClient.get<RelayLog[] | null>(`/api/v1/log/list?${params.toString()}`);
-            return result ?? [];
+            return (result ?? []).map(withSource);
         },
         getNextPageParam: (lastPage, allPages) => {
             // In paginated mode (explicit page), never auto-fetch additional pages.
@@ -348,6 +354,7 @@ export function useLogs(options: {
             const params = new URLSearchParams();
             appendOptionalParam(params, 'user_id', userID);
             appendOptionalParam(params, 'api_key_id', apiKeyID);
+            appendOptionalParam(params, 'request_source', requestSource);
             appendOptionalParam(params, 'endpoint', endpoint);
             appendOptionalParam(params, 'provider', provider);
             appendOptionalParam(params, 'model', model);
@@ -363,6 +370,7 @@ export function useLogs(options: {
                 const { token } = await apiClient.get<{ token: string }>(`/api/v1/log/stream-token${suffix}`);
                 if (cancelled) return;
                 const streamParams = new URLSearchParams({ token });
+                appendOptionalParam(streamParams, 'request_source', requestSource);
                 const sinceID = Math.max(latestLogIDRef.current, pendingRef.current[0]?.id ?? 0);
                 if (sinceID > 0) {
                     streamParams.set('since_id', String(sinceID));
@@ -387,9 +395,10 @@ export function useLogs(options: {
                         // paged into history (page > 1), never inject a brand-new log into
                         // that page's cache — it would jam the newest record onto an old page.
                         if (page !== undefined && page !== 1) return;
-                        const log: RelayLog = JSON.parse(event.data);
+                        if (cancelled) return;
+                        const log = withSource(JSON.parse(event.data));
                         if (!logMatchesTimeRange(log, startTime, endTime)) return;
-                        if (!logMatchesLiveFilters(log, { endpoint, provider, model, severity, search, retried, hideModelTest, upstreamModelMismatch })) return;
+                        if (!logMatchesLiveFilters(log, { requestSource, endpoint, provider, model, severity, search, retried, hideModelTest, upstreamModelMismatch })) return;
                         // 先进缓冲；「来一条插一条」且没冻结/没被暂停时立刻插，其余交给定时合并。
                         // 判定全在纯状态机里（冻结优先、缓冲满就记溢出）。
                         const step = receiveLiveLog({
@@ -434,7 +443,7 @@ export function useLogs(options: {
             reconnectAttemptRef.current = 0;
             setIsConnected(false);
         };
-    }, [apiKeyID, endpoint, hideModelTest, live, model, page, pageSize, pendingKey, provider, queryClient, queryKey, retried, search, severity, startTime, endTime, upstreamModelMismatch, userID]);
+    }, [apiKeyID, endpoint, hideModelTest, live, model, page, pageSize, pendingKey, provider, queryClient, queryKey, retried, search, severity, startTime, endTime, upstreamModelMismatch, userID, requestSource, withSource]);
 
     const clear = useCallback(() => {
         queryClient.removeQueries({ queryKey, exact: true });

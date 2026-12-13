@@ -107,7 +107,7 @@ func setup(t *testing.T) *environment {
 		e.keys[i] = key
 	}
 	for _, setting := range []model.Setting{
-		{Key: model.SettingKeyMCPEnabled, Value: "true"}, {Key: model.SettingKeyMCPGenerateEnabled, Value: "true"}, {Key: model.SettingKeyMCPEditEnabled, Value: "true"}, {Key: model.SettingKeyMCPDefaultModel, Value: testModel},
+		{Key: model.SettingKeyMCPEnabled, Value: "true"}, {Key: model.SettingKeyMCPDefaultModel, Value: testModel},
 		{Key: model.SettingKeyRelayLogKeepEnabled, Value: "true"}, {Key: model.SettingKeyCORSAllowOrigins, Value: "https://client.example"},
 	} {
 		set(t, setting.Key, setting.Value)
@@ -120,7 +120,9 @@ func setup(t *testing.T) *environment {
 	}
 	handler := gin.WrapH(mcpserver.NewHandler(e.engine))
 	e.engine.Any("/mcp", handler)
+	e.engine.Any("/mcp/", handler)
 	e.engine.Any("/mcp/sse", handler)
+	e.engine.Any("/mcp/sse/", handler)
 	e.server = httptest.NewServer(e.engine)
 	t.Cleanup(e.server.Close)
 	return e
@@ -185,7 +187,7 @@ func TestMCPIntegration(t *testing.T) {
 			t.Fatalf("missing tools capability: %+v", initialized)
 		}
 		if initialized.Capabilities.Tools.ListChanged {
-			t.Fatal("tools.listChanged must be false: admin setting switches are not notified")
+			t.Fatal("tools.listChanged must be false: tool availability changes together")
 		}
 		mustGenerate(t, a)
 		if got, _ := op.UserGet(e.users[1].ID); got.Balance != 100 || op.StatsAPIKeyGet(e.keys[1].ID).OutputCost != 0 {
@@ -281,45 +283,26 @@ func TestMCPIntegration(t *testing.T) {
 			t.Fatalf("hijack damaged original session: %v", err)
 		}
 	})
-	t.Run("dynamic-tool-settings", func(t *testing.T) {
-		set(t, model.SettingKeyMCPGenerateEnabled, "false")
-		list, err := a.ListTools(e.ctx, nil)
-		if err != nil || len(list.Tools) != 2 {
-			t.Fatalf("filtered list = %+v %v", list, err)
-		}
-		if got := toolNames(list); !slices.Equal(got, []string{"edit_image", "list_image_models"}) {
-			t.Fatalf("filtered tool names = %v", got)
-		}
-		result, err := call(a, map[string]any{"prompt": "fake"}, "generate_image")
-		if err != nil || !result.IsError {
-			t.Fatalf("disabled call = %+v %v", result, err)
-		}
-		set(t, model.SettingKeyMCPEditEnabled, "false")
-		list, err = a.ListTools(e.ctx, nil)
-		if err != nil || len(list.Tools) != 0 {
-			t.Fatalf("empty list = %+v %v", list, err)
-		}
-		result, err = call(a, nil, "list_image_models")
-		if err != nil || !result.IsError {
-			t.Fatalf("disabled discovery call = %+v %v", result, err)
-		}
-		if failure := parseToolFailure(t, result); failure.status != 403 {
-			t.Fatalf("disabled discovery status = %d, want 403", failure.status)
-		}
-		set(t, model.SettingKeyMCPGenerateEnabled, "true")
-		list, err = a.ListTools(e.ctx, nil)
-		if err != nil || len(list.Tools) != 2 {
-			t.Fatalf("generate-only list = %+v %v", list, err)
-		}
-		if got := toolNames(list); !slices.Equal(got, []string{"generate_image", "list_image_models"}) {
-			t.Fatalf("generate-only tool names = %v", got)
-		}
-		set(t, model.SettingKeyMCPEditEnabled, "true")
+	t.Run("aliases-and-master-switch", func(t *testing.T) {
+		before := len(logs(t))
 		set(t, model.SettingKeyMCPEnabled, "false")
-		if got := request(e, "POST", "/mcp", e.keys[0].APIKey, ""); got.Code != 404 {
-			t.Fatalf("disabled = %d", got.Code)
+		defer set(t, model.SettingKeyMCPEnabled, "true")
+		for _, path := range []string{"/mcp", "/mcp/", "/mcp/sse", "/mcp/sse/"} {
+			got := request(e, "POST", path, e.keys[0].APIKey, "")
+			if got.Code != 503 || got.Header().Get("Content-Type") != "application/json; charset=utf-8" ||
+				got.Body.String() != `{"error":{"code":"mcp_disabled","message":"MCP endpoint is disabled"}}` {
+				t.Fatalf("disabled %s = %d %s", path, got.Code, got.Body.String())
+			}
 		}
 		set(t, model.SettingKeyMCPEnabled, "true")
+		for _, path := range []string{"/mcp", "/mcp/", "/mcp/sse", "/mcp/sse/"} {
+			if got := request(e, "POST", path, "", ""); got.Code != 401 || got.Header().Get("Location") != "" {
+				t.Fatalf("%s redirected or skipped authentication: %d", path, got.Code)
+			}
+		}
+		if len(logs(t)) != before {
+			t.Fatal("disabled or unauthenticated probes wrote tool logs")
+		}
 	})
 	t.Run("SSE", func(t *testing.T) {
 		session := connect(t, e, e.keys[0], true)
@@ -363,6 +346,8 @@ func TestMCPIntegration(t *testing.T) {
 			}
 		}
 	})
+	t.Run("call-logs", func(t *testing.T) { testMCPCallLogs(t, e, a) })
+	t.Run("delivery-failure", func(t *testing.T) { testMCPDeliveryFailure(t, e) })
 	t.Run("bearer-case-insensitive", func(t *testing.T) { testBearerCaseInsensitive(t, e) })
 	t.Run("image-model-discovery", func(t *testing.T) { testImageModelDiscovery(t, e) })
 	t.Run("model-whitelist", func(t *testing.T) {
@@ -460,9 +445,7 @@ func TestMCPIntegration(t *testing.T) {
 				if row.RequestSource != nil && *row.RequestSource == "mcp" && (user.IsAdmin() || row.UserID == user.ID) {
 					want.Calls++
 					want.Images += int64(row.ImageCount)
-					if row.Error == "" {
-						want.Cost += row.FinalInputCost + row.FinalOutputCost + row.FinalCacheReadCost + row.FinalCacheWriteCost
-					}
+					want.Cost += row.Cost
 					if row.Error != "" {
 						want.Failed++
 					}

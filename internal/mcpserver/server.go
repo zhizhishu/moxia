@@ -70,19 +70,25 @@ func NewHandler(loopback http.Handler) http.Handler {
 		entry.handler.ServeHTTP(w, r)
 	})
 	verified := auth.RequireBearerToken(func(ctx context.Context, token string, r *http.Request) (*auth.TokenInfo, error) {
-		key, _, err := middleware.ValidateAPIKey(ctx, token)
+		key, owner, err := middleware.ValidateAPIKey(ctx, token)
 		if err != nil {
 			return nil, auth.ErrInvalidToken
 		}
-		return &auth.TokenInfo{UserID: strconv.Itoa(key.ID), Extra: map[string]any{"request": r}}, nil
+		return &auth.TokenInfo{UserID: strconv.Itoa(key.ID), Extra: map[string]any{
+			"request": r,
+			"owner":   logOwner{key.ID, key.Name, owner.ID, owner.Username},
+		}}, nil
 	}, &auth.RequireBearerTokenOptions{AllowMissingExpiration: true})(transport)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !enabled(model.SettingKeyMCPEnabled) {
+		path := strings.TrimSuffix(r.URL.Path, "/")
+		if path != "/mcp" && path != "/mcp/sse" {
 			http.NotFound(w, r)
 			return
 		}
-		if r.URL.Path != "/mcp" && r.URL.Path != "/mcp/sse" {
-			http.NotFound(w, r)
+		if !enabled(model.SettingKeyMCPEnabled) {
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte("{\"error\":{\"code\":\"mcp_disabled\",\"message\":\"MCP endpoint is disabled\"}}"))
 			return
 		}
 		fields := strings.Fields(r.Header.Get("Authorization"))
@@ -94,20 +100,16 @@ func NewHandler(loopback http.Handler) http.Handler {
 		// authenticator trims the exact "Bearer " prefix. Canonicalize a clone
 		// before the SDK captures the caller request, preserving every other
 		// header and the token identity (fields[1]) unchanged.
-		canonicalHeader := r.Header.Clone()
-		canonicalHeader.Set("Authorization", "Bearer "+fields[1])
 		forward := r.Clone(r.Context())
-		forward.Header = canonicalHeader
+		forward.URL.Path, forward.URL.RawPath = path, ""
+		forward.Header.Set("Authorization", "Bearer "+fields[1])
 		verified.ServeHTTP(w, forward)
 	})
 }
 
 func newServer(loopback http.Handler, initial *http.Request) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: "moxia-image", Version: "1.0.0"}, &mcp.ServerOptions{
-		// Tool availability follows admin settings, which are read per request.
-		// Clients are never sent notifications/tools/list_changed for those
-		// switches, so do not advertise listChanged. Explicit false also stops
-		// the SDK from inferring ListChanged:true from AddTool.
+		// The three tools are enabled together. No list-change notifications.
 		Capabilities: &mcp.ServerCapabilities{
 			Logging: &mcp.LoggingCapabilities{},
 			Tools:   &mcp.ToolCapabilities{ListChanged: false},
@@ -120,20 +122,13 @@ func newServer(loopback http.Handler, initial *http.Request) *mcp.Server {
 	s.AddTool(models, imageModelsHandler(loopback, initial))
 	s.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
-			if method == "tools/list" {
-				list := &mcp.ListToolsResult{Tools: []*mcp.Tool{}}
-				if enabled(model.SettingKeyMCPEnabled) {
-					if enabled(model.SettingKeyMCPGenerateEnabled) {
-						list.Tools = append(list.Tools, generate)
-					}
-					if enabled(model.SettingKeyMCPEditEnabled) {
-						list.Tools = append(list.Tools, edit)
-					}
-					if imageModelsToolEnabled() {
-						list.Tools = append(list.Tools, models)
-					}
+			switch method {
+			case "tools/list":
+				return &mcp.ListToolsResult{Tools: []*mcp.Tool{generate, edit, models}}, nil
+			case "tools/call":
+				if callReq, ok := req.(*mcp.CallToolRequest); ok {
+					return recordToolCall(ctx, initial, callReq, next)
 				}
-				return list, nil
 			}
 			return next(ctx, method, req)
 		}
@@ -141,20 +136,8 @@ func newServer(loopback http.Handler, initial *http.Request) *mcp.Server {
 	return s
 }
 
-func imageModelsToolEnabled() bool {
-	return enabled(model.SettingKeyMCPEnabled) &&
-		(enabled(model.SettingKeyMCPGenerateEnabled) || enabled(model.SettingKeyMCPEditEnabled))
-}
-
 func imageToolHandler(loopback http.Handler, initial *http.Request, edit bool) mcp.ToolHandler {
 	return func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		key := model.SettingKeyMCPGenerateEnabled
-		if edit {
-			key = model.SettingKeyMCPEditEnabled
-		}
-		if !enabled(model.SettingKeyMCPEnabled) || !enabled(key) {
-			return toolError(403, "tool is disabled"), nil
-		}
 		caller := requestCaller(initial, req)
 		requestCtx, cancel := coupleCallerContext(ctx, caller)
 		defer cancel()
@@ -172,9 +155,6 @@ func imageToolHandler(loopback http.Handler, initial *http.Request, edit bool) m
 
 func imageModelsHandler(loopback http.Handler, initial *http.Request) mcp.ToolHandler {
 	return func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		if !imageModelsToolEnabled() {
-			return toolError(403, "tool is disabled"), nil
-		}
 		if err := decodeImageModelsArguments(req.Params.Arguments); err != nil {
 			return toolError(400, "list_image_models does not accept arguments"), nil
 		}
@@ -182,7 +162,7 @@ func imageModelsHandler(loopback http.Handler, initial *http.Request) mcp.ToolHa
 		if caller == nil {
 			return toolError(401, "caller request is unavailable"), nil
 		}
-		return listImageModels(ctx, loopback, caller, enabled(model.SettingKeyMCPGenerateEnabled), enabled(model.SettingKeyMCPEditEnabled)), nil
+		return listImageModels(ctx, loopback, caller), nil
 	}
 }
 

@@ -47,6 +47,9 @@ const ENDPOINT_GROUPS = ['core', 'media', 'extended', 'internal'];
 
 // 新增标量键：三语逐字（顺序 = zh_hans / zh_hant / en）。
 const NEW_KEYS = {
+    'log.list.filters.source': ['来源', '來源', 'Source'],
+    'log.list.filters.allSources': ['全部来源', '全部來源', 'All sources'],
+    'log.list.filters.sourceMcp': ['来自 MCP', '來自 MCP', 'From MCP'],
     'keys.drawer.familyModeAll': ['全部协议（含未来新增）', '全部協議（含未來新增）', 'All protocols (incl. future)'],
     'keys.drawer.familyModeAllowlist': ['仅限所选协议', '僅限所選協議', 'Selected protocols only'],
     'keys.drawer.familyModeAllHint': [
@@ -327,7 +330,7 @@ function facetHarness() {
 test('model facets: lazy gate, debounce/stale constants and complete request scope without model', async () => {
     const h = facetHarness();
     const params = {
-        startTime: 100, endTime: 200, userID: 11, apiKeyID: 22, endpoint: 'chat', provider: 'openai',
+        startTime: 100, endTime: 200, userID: 11, apiKeyID: 22, requestSource: 'mcp', endpoint: 'chat', provider: 'openai',
         severity: 'warn', retried: true, hideModelTest: true, upstreamModelMismatch: false,
         search: 'request text', q: 'gpt', limit: 50, model: 'must-not-be-sent',
     };
@@ -345,14 +348,14 @@ test('model facets: lazy gate, debounce/stale constants and complete request sco
     const url = new URL(h.urls.at(-1), 'http://facets.test');
     assert.equal(url.pathname, '/api/v1/log/model-facets');
     assert.deepEqual(Object.fromEntries(url.searchParams), {
-        start_time: '100', end_time: '200', user_id: '11', api_key_id: '22', endpoint: 'chat', provider: 'openai',
+        start_time: '100', end_time: '200', user_id: '11', api_key_id: '22', request_source: 'mcp', endpoint: 'chat', provider: 'openai',
         severity: 'warn', search: 'request text', retried: '1', hide_model_test: '1',
         upstream_model_mismatch: '0', q: 'gpt', limit: '50',
     });
     assert.ok(!options.queryKey.includes(params.model), 'selected model never narrows candidate cache');
     const baseline = options.queryKey;
     for (const [key, value] of Object.entries({
-        startTime: 101, endTime: 201, userID: 12, apiKeyID: 23, endpoint: 'responses', provider: 'anthropic',
+        startTime: 101, endTime: 201, userID: 12, apiKeyID: 23, requestSource: undefined, endpoint: 'responses', provider: 'anthropic',
         severity: 'error', retried: false, hideModelTest: false, upstreamModelMismatch: true,
         search: 'different', q: 'different', limit: 25,
     })) {
@@ -386,6 +389,48 @@ test('model facets: same-scope typing retains names, scope changes drop previous
     assert.deepEqual(switched.items, []);
     assert.equal(switched.hasMore, false);
     assert.equal(switched.asOf, 0);
+});
+
+test('MCP source scopes list/count cache keys and live rows without guessing from the endpoint', async () => {
+    const base = 'src/api/endpoints/log/hooks/';
+    const { logMatchesLiveFilters } = load(base + 'filters.ts');
+    const rest = { request_endpoint: 'images_edits' };
+    const onlyMcp = { requestSource: 'mcp' };
+    assert.equal(logMatchesLiveFilters(rest, {}), true);
+    assert.equal(logMatchesLiveFilters(rest, onlyMcp), false);
+    assert.equal(logMatchesLiveFilters({ ...rest, request_source: 'mcp' }, onlyMcp), true);
+
+    const calls = [];
+    let query;
+    const mocks = {
+        react: reactStub,
+        '@tanstack/react-query': {
+            useQueryClient: () => ({}),
+            useInfiniteQuery: o => { query = o; return {}; },
+            useQuery: o => { query = o; return {}; },
+        },
+        '@/lib/logger': {}, '@/lib/log-export': {}, '@/lib/log-auto-refresh': {}, '@/lib/log-live-buffer': {},
+        './user': { useAuthStore: selector => selector({ sessionId: 'viewer', user: { role: 'user' } }) },
+        '../../../client': { getViewerScope: () => 'viewer' },
+        '../client': { apiClient: { get: async url => { calls.push(new URL(url, 'http://logs.test')); return [rest]; } } },
+    };
+    const { useLogs } = load(base + 'use-logs.ts', mocks);
+    const { useLogSeverityCounts } = load(base + 'records.ts', mocks);
+    for (const hook of [useLogs, useLogSeverityCounts]) {
+        hook({});
+        const unfiltered = query.queryKey;
+        await query.queryFn({ pageParam: 1 });
+        assert.equal(calls.at(-1).searchParams.has('request_source'), false);
+        hook(onlyMcp);
+        assert.notDeepEqual(query.queryKey, unfiltered);
+        const rows = await query.queryFn({ pageParam: 1 });
+        assert.equal(calls.at(-1).searchParams.get('request_source'), 'mcp');
+        if (hook === useLogs) {
+            assert.equal(rows[0].request_source, 'mcp');
+            assert.equal(rest.request_source, undefined, 'projected row not mutated');
+            assert.equal(query.placeholderData([rest], { queryKey: unfiltered }), undefined);
+        }
+    }
 });
 
 test('model facets: provider keywords reuse taxonomy and never overwrite selected provider', async () => {

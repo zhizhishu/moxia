@@ -53,6 +53,7 @@ export function useExportLogs() {
             appendOptionalParam(query, 'end_time', params.end_time);
             appendOptionalParam(query, 'user_id', params.user_id);
             appendOptionalParam(query, 'api_key_id', params.api_key_id);
+            appendOptionalParam(query, 'request_source', params.request_source);
             appendOptionalParam(query, 'endpoint', params.endpoint);
             appendOptionalParam(query, 'provider', params.provider);
             appendOptionalParam(query, 'model', params.model);
@@ -176,6 +177,7 @@ export function useLogQueueHealth() {
 export function useLogSeverityCounts(options: {
     userID?: number;
     apiKeyID?: number;
+    requestSource?: 'mcp';
     endpoint?: string;
     provider?: string;
     model?: string;
@@ -193,13 +195,14 @@ export function useLogSeverityCounts(options: {
      */
     poll?: boolean;
 } = {}) {
-    const { userID, apiKeyID, endpoint, provider, model, startTime, endTime, retried, hideModelTest, search, upstreamModelMismatch, enabled = true, poll = true } = options;
+    const { userID, apiKeyID, requestSource, endpoint, provider, model, startTime, endTime, retried, hideModelTest, search, upstreamModelMismatch, enabled = true, poll = true } = options;
     return useQuery({
-        queryKey: logCountQueryKey(userID, apiKeyID, endpoint, provider, model, startTime, endTime, retried, hideModelTest, search, upstreamModelMismatch),
+        queryKey: logCountQueryKey(userID, apiKeyID, endpoint, provider, model, startTime, endTime, retried, hideModelTest, search, upstreamModelMismatch, requestSource),
         queryFn: async () => {
             const params = new URLSearchParams();
             appendOptionalParam(params, 'user_id', userID);
             appendOptionalParam(params, 'api_key_id', apiKeyID);
+            appendOptionalParam(params, 'request_source', requestSource);
             appendOptionalParam(params, 'endpoint', endpoint);
             appendOptionalParam(params, 'provider', provider);
             appendOptionalParam(params, 'model', model);

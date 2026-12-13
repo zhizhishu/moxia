@@ -87,6 +87,7 @@ export interface RelayLog {
     api_key_id: number;
     request_ip?: string;
     time: number;                // 时间戳
+    request_source?: string;
     request_endpoint?: string;   // chat / responses / messages / raw protocol name
     request_path?: string;       // original inbound path
     request_user_agent?: string; // 调用端 User-Agent 原样快照(512 截断), 供客户端识别
@@ -241,6 +242,7 @@ export interface LogListParams {
     end_time?: number;
     user_id?: number;
     api_key_id?: number;
+    request_source?: 'mcp';
     endpoint?: string;
     provider?: string;
     model?: string;
@@ -256,6 +258,7 @@ export interface LogExportParams {
     end_time?: number;
     user_id?: number;
     api_key_id?: number;
+    request_source?: 'mcp';
     endpoint?: string;
     provider?: string;
     model?: string;
@@ -347,6 +350,7 @@ export interface RelayLogModelFacetsResponse {
 export interface UseLogModelFacetsParams {
     userID?: number;
     apiKeyID?: number;
+    requestSource?: 'mcp';
     endpoint?: string;
     provider?: string;
     severity?: string;
