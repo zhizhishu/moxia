@@ -30,6 +30,12 @@ type proxySSEOptions struct {
 	// ClientSafeSecrets 是本次尝试实际用到的敏感原文（渠道 key、base URL 原文与 host），
 	// 供 clientSafeUpstreamMessage 做精确替换。
 	ClientSafeSecrets []string
+	RequestModel      string
+	Terms             []string
+}
+
+func (o proxySSEOptions) clientScope() clientErrorScope {
+	return clientErrorScope{RequestModel: o.RequestModel, Secrets: o.ClientSafeSecrets, Terms: o.Terms}
 }
 
 // errImagesUpstreamErrorFrame：上游在 SSE 里发来了错误帧，已经给客户端写过**一帧**安全错误，
@@ -259,9 +265,9 @@ func imagesSSEPendingEventLine(trimmed []byte, holding bool) bool {
 //
 // 形状用 OpenAI 的 {"error":{message,type,code}}（与 resp.OpenAIError 同一套词汇）：
 // 客户端认得它、它也说不出来源。原始诊断已经由调用方写进内部日志。
-func imagesSSESafeErrorLine(diagnostic string, clientSafeSecrets []string) []byte {
-	message := clientSafeUpstreamMessage(strings.TrimSpace(diagnostic), clientSafeSecrets...)
-	if strings.TrimSpace(message) == "" {
+func imagesSSESafeErrorLine(diagnostic string, scope clientErrorScope) []byte {
+	message, ok := sanitizeClientErrorText(diagnostic, scope)
+	if !ok || strings.HasPrefix(strings.TrimSpace(diagnostic), "{") {
 		message = "upstream stream error"
 	}
 	payload, err := json.Marshal(map[string]any{

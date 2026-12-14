@@ -344,7 +344,12 @@ func (c *Config) AuditScope() string {
 // 热路：入参已判正（planID/channelID 为 0 或负时相应维度直接不参与），policyscope 侧
 // 直接扫原始切片比相等（不建索引/不缓存/不去重）——去重与去脏值已由 ParseConfig 做完。
 func (c *Config) AuditsTarget(planID, channelID int) bool {
-	if c == nil || !c.Enabled {
+	return c != nil && c.Enabled && c.ScopeAllows(planID, channelID)
+}
+
+// ScopeAllows 只判范围与排除项；独立启用的回复拦截也服从相同范围。
+func (c *Config) ScopeAllows(planID, channelID int) bool {
+	if c == nil {
 		return false
 	}
 	scope := c.policyScope()

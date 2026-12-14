@@ -6,8 +6,8 @@
 //   - passing：非 2xx / 压缩 / 其它类型，原样透传，一个字节都不解析。
 //
 // 接口与收尾口径对照 new-api-learning relay/requestplugin/reply.go 的 replyWriter
-// （MIT 许可，769-1000 行）：WriteHeader/WriteHeaderNow/Write/Flush/Status/Written/
-// Unwrap/decide/finishWhole 的职责划分一致；本实现另按本仓三种入站协议重写帧形状。
+// （AGPL-3.0，仅作设计对照，未复制代码）：WriteHeader/WriteHeaderNow/Write/Flush/Status/Written/
+// Unwrap/decide/finishWhole 的职责划分一致；本实现按本仓各入站协议重写帧形状。
 // 「工具调用/思考签名等结构化 JSON 绝不按文本切」的思路对照 nemo-guardrails
 // nemoguardrails/rails/llm/buffer.py（Apache-2.0，约 300 行）：那类事件整段直通。
 package relay
@@ -83,6 +83,7 @@ type replyGuardWriter struct {
 	channel        string
 	runes          int
 	contentEmitted bool
+	gemini         *replyGuardGeminiState
 
 	// OpenAI Chat 信封与命中 choice index。
 	chatID             json.RawMessage
@@ -300,7 +301,7 @@ func (w *replyGuardWriter) finishWholeLocked() {
 	if len(body) == 0 {
 		return
 	}
-	replacement, hit := matchReplyGuardWhole(w.protocol, body, w.guard)
+	replacement, hit := matchReplyGuardWhole(w.protocol, body, w.guard, w.meta.requestModel)
 	if hit == nil {
 		w.writeWholeLocked(body)
 		return
@@ -371,7 +372,7 @@ func (w *replyGuardWriter) scanChatTextLocked(key string, kind replyGuardTextKin
 		return w.scanSegmentLocked(text, kind)
 	}
 	window := w.held + text
-	if matched, ruleID, ruleName, start := w.guard.Match(window, kind == replyGuardReasoning); matched {
+	if matched, ruleID, ruleName, start := w.guard.MatchFor(w.meta.requestModel, window, kind == replyGuardReasoning); matched {
 		w.stopStreamLocked(window, start, kind, ruleID, ruleName)
 		return true
 	}

@@ -200,7 +200,6 @@ func (ra *relayAttempt) forwardImageGenerationViaImages(ctx context.Context, spa
 	if err != nil {
 		return respUp.StatusCode, fmt.Errorf("failed to transform image generation response: %w", err)
 	}
-	ra.c.Header("X-Moxia-Image-Bridge", "images-generations")
 	ra.c.Data(http.StatusOK, "application/json", inResponse)
 	return respUp.StatusCode, nil
 }
@@ -285,7 +284,6 @@ func (ra *relayAttempt) forwardGeminiImageGenerationViaImages(ctx context.Contex
 	if err != nil {
 		return respUp.StatusCode, fmt.Errorf("failed to transform gemini image generation response: %w", err)
 	}
-	ra.c.Header("X-Moxia-Image-Bridge", "gemini-images")
 	ra.c.Data(http.StatusOK, "application/json", inResponse)
 	return respUp.StatusCode, nil
 }
@@ -302,7 +300,6 @@ func (ra *relayAttempt) writeImageGenerationBridgeStream(ctx context.Context, re
 	ra.c.Header("Cache-Control", "no-cache")
 	ra.c.Header("Connection", "keep-alive")
 	ra.c.Header("X-Accel-Buffering", "no")
-	ra.c.Header("X-Moxia-Image-Bridge", "images-generations")
 
 	chunks := []*transformerModel.InternalLLMResponse{
 		{

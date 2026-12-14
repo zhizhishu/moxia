@@ -23,12 +23,13 @@ type responsesFailedError struct {
 }
 
 type responsesFailedBody struct {
-	ID     string               `json:"id"`
-	Object string               `json:"object"`
-	Model  string               `json:"model,omitempty"`
-	Status string               `json:"status"`
-	Output []any                `json:"output"`
-	Error  responsesFailedError `json:"error"`
+	ID        string               `json:"id"`
+	CreatedAt int64                `json:"created_at"`
+	Object    string               `json:"object"`
+	Model     string               `json:"model,omitempty"`
+	Status    string               `json:"status"`
+	Output    []any                `json:"output"`
+	Error     responsesFailedError `json:"error"`
 }
 
 type responsesFailedEvent struct {
@@ -61,14 +62,16 @@ func writeResponsesFailedSSE(c *gin.Context, requestModel string, code string, m
 		message = "upstream stream failed"
 	}
 
+	e := freezeClientEnvelope(c, inbound.InboundTypeOpenAIResponse, nil, nil)
 	payload, err := json.Marshal(responsesFailedEvent{
 		Type: "response.failed",
 		Response: responsesFailedBody{
-			ID:     fmt.Sprintf("resp_%d", time.Now().UnixNano()),
-			Object: "response",
-			Model:  strings.TrimSpace(requestModel),
-			Status: "failed",
-			Output: []any{},
+			ID:        e.ID,
+			CreatedAt: e.Created,
+			Object:    "response",
+			Model:     strings.TrimSpace(requestModel),
+			Status:    "failed",
+			Output:    []any{},
 			Error: responsesFailedError{
 				Code:    code,
 				Message: message,
@@ -133,7 +136,7 @@ type chatStreamErrorBody struct {
 // writeChatErrorSSE emits an OpenAI chat-completions-style error onto an already
 // committed SSE stream (used when comment heartbeats committed HTTP 200 during
 // failover and every channel then failed). It closes with the [DONE] sentinel.
-func writeChatErrorSSE(c *gin.Context, code string, message string) bool {
+func writeChatErrorSSE(c *gin.Context, code string, message string, typ ...string) bool {
 	if c == nil || c.Writer == nil {
 		return false
 	}
@@ -148,6 +151,9 @@ func writeChatErrorSSE(c *gin.Context, code string, message string) bool {
 	body := chatStreamErrorBody{}
 	body.Error.Message = message
 	body.Error.Type = "upstream_error"
+	if len(typ) > 0 && typ[0] != "" {
+		body.Error.Type = typ[0]
+	}
 	body.Error.Code = strings.TrimSpace(code)
 	payload, err := json.Marshal(body)
 	if err != nil {

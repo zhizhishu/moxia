@@ -195,6 +195,8 @@ attemptChannels:
 				goto serialChannel
 			}
 			for _, contender := range contenders {
+				h.attemptSecrets = append(h.attemptSecrets, attemptSecretValues(contender.channel, contender.key.ChannelKey)...)
+				h.attemptTerms = appendAttemptTerms(h.attemptTerms, contender.channel, h.requestModel, contender.internalRequest.Model)
 				if contender.channel.DisableCircuitBreaker {
 					h.sawNoBreakerChannel = true
 				}
@@ -361,6 +363,7 @@ attemptChannels:
 				firstTokenTimeOutSec: h.group.FirstTokenTimeOut,
 			}
 			h.attemptSecrets = append(h.attemptSecrets, attemptSecretValues(channel, usedKey.ChannelKey)...)
+			h.attemptTerms = appendAttemptTerms(h.attemptTerms, channel, h.requestModel, item.ModelName)
 
 			endAttempt := h.beginControlledAttempt()
 			result := ra.attempt()

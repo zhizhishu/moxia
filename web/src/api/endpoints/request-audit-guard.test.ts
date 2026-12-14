@@ -73,20 +73,23 @@ test('reply_guard is parsed and serialized as a first-class guard field', () => 
         reply_guard: {
             enabled: true,
             message: '  已刹停  ',
+            standalone: true,
             check_reasoning: true,
-            rules: [{ id: ' rg1 ', name: ' 底模防漏 ', enabled: true, keywords: [' DeepSeek ', 'DeepSeek', ''], regexes: [] }],
+            rules: [{ id: ' rg1 ', name: ' 底模防漏 ', enabled: true, keywords: [' DeepSeek ', 'DeepSeek', ''], regexes: [], skip_models: [' prefix-* ', '', 'prefix-*'] }],
         },
     });
     assert.equal(fields.passthrough, undefined, 'reply_guard 是已知键，不进 passthrough');
     assert.equal(fields.reply_guard?.enabled, true);
+    assert.equal(fields.reply_guard?.standalone, true);
     assert.equal(fields.reply_guard?.rules.length, 1);
 
     const written = withRequestAuditGuardFields({ enabled: true }, fields);
     assert.deepEqual(written.reply_guard, {
         enabled: true,
         message: '已刹停',
+        standalone: true,
         check_reasoning: true,
-        rules: [{ id: 'rg1', name: '底模防漏', enabled: true, keywords: ['DeepSeek'] }],
+        rules: [{ id: 'rg1', name: '底模防漏', enabled: true, keywords: ['DeepSeek'], skip_models: ['prefix-*'] }],
     });
 });
 

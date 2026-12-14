@@ -39,13 +39,12 @@ func (ra *relayAttempt) handleNonStreamResponseAsStream(ctx context.Context, res
 	ra.captureUpstreamIdentity(internalResponse)
 	// Project only the copy handed to the inbound adapter. The original keeps C
 	// and system_fingerprint for the attempt-scoped observation above.
-	internalResponse = ra.projectClientResponse(internalResponse)
+	internalResponse = ra.projectClientResponse(internalResponse, outAdapter)
 
 	ra.c.Header("Content-Type", "text/event-stream")
 	ra.c.Header("Cache-Control", "no-cache")
 	ra.c.Header("Connection", "keep-alive")
 	ra.c.Header("X-Accel-Buffering", "no")
-	ra.c.Header("X-Moxia-Stream-Fallback", "non-stream-upstream")
 
 	if err := ra.requestState.commitBusiness(); err != nil {
 		return err

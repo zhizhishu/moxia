@@ -335,6 +335,7 @@ Moxia builds as a single Go binary embedding exported static assets from `web/` 
 - 🙏 [looplj/axonhub](https://github.com/looplj/axonhub) — Core LLM API adaptation modules originated from this repository
 - 📊 [sst/models.dev](https://github.com/sst/models.dev) — Open model catalog and baseline pricing feed
 - 🎨 [Cosy](https://github.com/bestruirui/Cosy) — Inspired early personal-gateway UI ergonomics
+- 🛡️ Design references (architecture/semantics only, no AGPL/LGPL code copied): [gpt-load](https://github.com/tbphp/gpt-load) (MIT, error judgment & fail-closed representation), [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) (MIT, client-error taxonomy), [new-api](https://github.com/QuantumNous/new-api) (AGPL-3.0), [sub2api](https://github.com/Wei-Shaw/sub2api) (LGPL-3.0), [LiteLLM](https://github.com/BerriAI/litellm) (MIT), and [NeMo Guardrails](https://github.com/NVIDIA/NeMo-Guardrails) (Apache-2.0)
 
 Licensed under the [MIT License](./LICENSE).
 

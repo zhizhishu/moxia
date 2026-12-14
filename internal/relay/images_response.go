@@ -36,7 +36,7 @@ func proxyNonStreamWithResponseID(c *gin.Context, respUp *http.Response) (*image
 	if ct == "" {
 		ct = "application/json"
 	}
-	c.Header("Content-Type", ct)
+	c.Header("Content-Type", safeDownstreamContentType(ct))
 	c.Status(respUp.StatusCode)
 
 	scanner := newUsageScanner()
@@ -111,11 +111,14 @@ func (s *imagesStreamCommit) recordDownstreamCommit() {
 }
 
 func proxySSE(ctx context.Context, c *gin.Context, respUp *http.Response, firstTokenTimeOutSec int, metrics firstTokenMetrics, scanAllData bool, clientSafeSecrets ...string) (*imagesUsage, bool, error) {
+	var requestModel, actualModel string
+	if commit, ok := metrics.(*imagesStreamCommit); ok && commit != nil && commit.metrics != nil {
+		requestModel, actualModel = commit.metrics.RequestModel, commit.metrics.ActualModel
+	}
 	usage, written, _, err := proxySSEWithOptions(ctx, c, respUp, firstTokenTimeOutSec, metrics, proxySSEOptions{
-		ScanAllData: scanAllData,
-		// 图片链的两条客户端口径（raw / videos 等家族不跟着改，见选项自己的说明）：
-		//   - event: 外壳在事件确认前不写下游（换候选不留半个 opener）；
-		//   - 上游错误事件只把 clientSafeUpstreamMessage 打码后的一句写给客户端。
+		ScanAllData:               scanAllData,
+		RequestModel:              requestModel,
+		Terms:                     []string{actualModel},
 		HoldEventShell:            true,
 		RedactUpstreamErrorEvents: true,
 		ClientSafeSecrets:         clientSafeSecrets,

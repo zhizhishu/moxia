@@ -230,7 +230,9 @@ func rawProtocolAttemptWithGate(
 		return respUp.StatusCode, false, nil, upstreamCT, "", upErr
 	}
 
+	var requestModel string
 	if metrics != nil {
+		requestModel = metrics.RequestModel
 		bindPassthroughIdentity(c, metrics.RequestModel, &metrics.passthroughIdentityEvidence)
 	}
 	if stream {
@@ -243,6 +245,8 @@ func rawProtocolAttemptWithGate(
 			// clientSafeUpstreamMessage 打码后的一句，原文只进内部日志。
 			RedactUpstreamErrorEvents: true,
 			ClientSafeSecrets:         attemptSecretValues(channel, channelKey),
+			RequestModel:              requestModel,
+			Terms:                     appendAttemptTerms(nil, channel, requestModel, actualModel),
 		})
 		// Report "committed" for failover suppression only when REAL upstream content was
 		// forwarded (first token seen — set at the first upstream data line, never by a
@@ -289,7 +293,7 @@ func proxyOpaqueResponse(c *gin.Context, respUp *http.Response) (*imagesUsage, b
 	if ct == "" {
 		ct = "application/octet-stream"
 	}
-	c.Header("Content-Type", ct)
+	c.Header("Content-Type", safeDownstreamContentType(ct))
 	c.Status(respUp.StatusCode)
 	_, err := io.Copy(c.Writer, respUp.Body)
 	return nil, c.Writer.Written(), err

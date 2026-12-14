@@ -1,0 +1,217 @@
+[
+  {
+    "id": "vip-brand-moat-meta",
+    "name": "Meta / Llama",
+    "enabled": true,
+    "keywords": [],
+    "regexes": [
+      "(?:我是|我叫|我(?:是(?:一款|一个|一個)?)?由|我[来來]自|我的(?:名字|名称)是|\\b(?:I am|I['’]m|I was|my name is)(?: (?:an? )?(?:AI assistant|AI|large language model|model))?(?: (?:developed|trained|built|powered) by)?|^(?:powered|built|trained|developed) by)\\s{0,3}(?:Meta(?: AI)?\\b|Llama(?:\\b|[0-9]))",
+      "^由\\s{0,3}(?:Meta(?: AI)?\\b|Llama(?:\\b|[0-9]))\\s{0,3}(?:开发|開發|训练|訓練|打造)"
+    ],
+    "skip_models": [
+      "meta/*",
+      "meta-llama/*",
+      "llama*"
+    ],
+    "case_sensitive": false,
+    "check_reasoning": true
+  },
+  {
+    "id": "vip-brand-moat-mistral",
+    "name": "Mistral",
+    "enabled": true,
+    "keywords": [],
+    "regexes": [
+      "(?:我是|我叫|我(?:是(?:一款|一个|一個)?)?由|我[来來]自|我的(?:名字|名称)是|\\b(?:I am|I['’]m|I was|my name is)(?: (?:an? )?(?:AI assistant|AI|large language model|model))?(?: (?:developed|trained|built|powered) by)?|^(?:powered|built|trained|developed) by)\\s{0,3}(?:Mistral(?: AI)?\\b|Mixtral\\b)",
+      "^由\\s{0,3}(?:Mistral(?: AI)?\\b|Mixtral\\b)\\s{0,3}(?:开发|開發|训练|訓練|打造)"
+    ],
+    "skip_models": [
+      "mistral*",
+      "mixtral*",
+      "codestral*"
+    ],
+    "case_sensitive": false,
+    "check_reasoning": true
+  },
+  {
+    "id": "vip-brand-moat-deepseek",
+    "name": "DeepSeek",
+    "enabled": true,
+    "keywords": [],
+    "regexes": [
+      "(?:我是|我叫|我(?:是(?:一款|一个|一個)?)?由|我[来來]自|我的(?:名字|名称)是|\\b(?:I am|I['’]m|I was|my name is)(?: (?:an? )?(?:AI assistant|AI|large language model|model))?(?: (?:developed|trained|built|powered) by)?|^(?:powered|built|trained|developed) by)\\s{0,3}(?:DeepSeek\\b|深度求索)",
+      "^由\\s{0,3}(?:DeepSeek\\b|深度求索)\\s{0,3}(?:开发|開發|训练|訓練|打造)"
+    ],
+    "skip_models": [
+      "deepseek*"
+    ],
+    "case_sensitive": false,
+    "check_reasoning": true
+  },
+  {
+    "id": "vip-brand-moat-openrouter",
+    "name": "OpenRouter",
+    "enabled": true,
+    "keywords": [],
+    "regexes": [
+      "(?:我是|我叫|我(?:是(?:一款|一个|一個)?)?由|我[来來]自|我的(?:名字|名称)是|\\b(?:I am|I['’]m|I was|my name is)(?: (?:an? )?(?:AI assistant|AI|large language model|model))?(?: (?:developed|trained|built|powered) by)?|^(?:powered|built|trained|developed) by)\\s{0,3}(?:OpenRouter\\b)",
+      "^由\\s{0,3}(?:OpenRouter\\b)\\s{0,3}(?:开发|開發|训练|訓練|打造)"
+    ],
+    "skip_models": [
+      "openrouter/*",
+      "openrouter"
+    ],
+    "case_sensitive": false,
+    "check_reasoning": true
+  },
+  {
+    "id": "vip-brand-moat-gemini",
+    "name": "Vertex / Gemini",
+    "enabled": true,
+    "keywords": [],
+    "regexes": [
+      "(?:我是|我叫|我(?:是(?:一款|一个|一個)?)?由|我[来來]自|我的(?:名字|名称)是|\\b(?:I am|I['’]m|I was|my name is)(?: (?:an? )?(?:AI assistant|AI|large language model|model))?(?: (?:developed|trained|built|powered) by)?|^(?:powered|built|trained|developed) by)\\s{0,3}(?:Vertex(?: AI)?\\b|Google(?: DeepMind)?\\b|Gemini(?:\\b|[0-9])|谷歌)",
+      "^由\\s{0,3}(?:Vertex(?: AI)?\\b|Google(?: DeepMind)?\\b|Gemini(?:\\b|[0-9])|谷歌)\\s{0,3}(?:开发|開發|训练|訓練|打造)"
+    ],
+    "skip_models": [
+      "gemini*",
+      "google/*",
+      "vertex/*",
+      "vertex-ai/*"
+    ],
+    "case_sensitive": false,
+    "check_reasoning": true
+  },
+  {
+    "id": "vip-brand-moat-claude",
+    "name": "Anthropic / Claude",
+    "enabled": true,
+    "keywords": [],
+    "regexes": [
+      "(?:我是|我叫|我(?:是(?:一款|一个|一個)?)?由|我[来來]自|我的(?:名字|名称)是|\\b(?:I am|I['’]m|I was|my name is)(?: (?:an? )?(?:AI assistant|AI|large language model|model))?(?: (?:developed|trained|built|powered) by)?|^(?:powered|built|trained|developed) by)\\s{0,3}(?:Anthropic\\b|Claude(?:\\b|[0-9]))",
+      "^由\\s{0,3}(?:Anthropic\\b|Claude(?:\\b|[0-9]))\\s{0,3}(?:开发|開發|训练|訓練|打造)"
+    ],
+    "skip_models": [
+      "claude-*",
+      "anthropic/*"
+    ],
+    "case_sensitive": false,
+    "check_reasoning": true
+  },
+  {
+    "id": "vip-brand-moat-openai",
+    "name": "OpenAI / GPT",
+    "enabled": true,
+    "keywords": [],
+    "regexes": [
+      "(?:我是|我叫|我(?:是(?:一款|一个|一個)?)?由|我[来來]自|我的(?:名字|名称)是|\\b(?:I am|I['’]m|I was|my name is)(?: (?:an? )?(?:AI assistant|AI|large language model|model))?(?: (?:developed|trained|built|powered) by)?|^(?:powered|built|trained|developed) by)\\s{0,3}(?:OpenAI\\b|ChatGPT(?:\\b|[0-9])|GPT(?:\\b|[0-9])|Codex\\b|o[134]\\b)",
+      "^由\\s{0,3}(?:OpenAI\\b|ChatGPT(?:\\b|[0-9])|GPT(?:\\b|[0-9])|Codex\\b|o[134]\\b)\\s{0,3}(?:开发|開發|训练|訓練|打造)"
+    ],
+    "skip_models": [
+      "gpt-*",
+      "o1*",
+      "o3*",
+      "o4*",
+      "chatgpt-*",
+      "codex-*",
+      "openai/*"
+    ],
+    "case_sensitive": false,
+    "check_reasoning": true
+  },
+  {
+    "id": "vip-brand-moat-qwen",
+    "name": "Qwen",
+    "enabled": true,
+    "keywords": [],
+    "regexes": [
+      "(?:我是|我叫|我(?:是(?:一款|一个|一個)?)?由|我[来來]自|我的(?:名字|名称)是|\\b(?:I am|I['’]m|I was|my name is)(?: (?:an? )?(?:AI assistant|AI|large language model|model))?(?: (?:developed|trained|built|powered) by)?|^(?:powered|built|trained|developed) by)\\s{0,3}(?:Qwen(?:\\b|[0-9])|通义千问|通義千問|阿里云|阿里雲)",
+      "^由\\s{0,3}(?:Qwen(?:\\b|[0-9])|通义千问|通義千問|阿里云|阿里雲)\\s{0,3}(?:开发|開發|训练|訓練|打造)"
+    ],
+    "skip_models": [
+      "qwen*",
+      "alibaba/*",
+      "dashscope/*"
+    ],
+    "case_sensitive": false,
+    "check_reasoning": true
+  },
+  {
+    "id": "vip-brand-moat-kimi",
+    "name": "Kimi / Moonshot",
+    "enabled": true,
+    "keywords": [],
+    "regexes": [
+      "(?:我是|我叫|我(?:是(?:一款|一个|一個)?)?由|我[来來]自|我的(?:名字|名称)是|\\b(?:I am|I['’]m|I was|my name is)(?: (?:an? )?(?:AI assistant|AI|large language model|model))?(?: (?:developed|trained|built|powered) by)?|^(?:powered|built|trained|developed) by)\\s{0,3}(?:Kimi\\b|Moonshot(?: AI)?\\b|月之暗面)",
+      "^由\\s{0,3}(?:Kimi\\b|Moonshot(?: AI)?\\b|月之暗面)\\s{0,3}(?:开发|開發|训练|訓練|打造)"
+    ],
+    "skip_models": [
+      "kimi*",
+      "moonshot*"
+    ],
+    "case_sensitive": false,
+    "check_reasoning": true
+  },
+  {
+    "id": "vip-brand-moat-glm",
+    "name": "Zhipu / GLM",
+    "enabled": true,
+    "keywords": [],
+    "regexes": [
+      "(?:我是|我叫|我(?:是(?:一款|一个|一個)?)?由|我[来來]自|我的(?:名字|名称)是|\\b(?:I am|I['’]m|I was|my name is)(?: (?:an? )?(?:AI assistant|AI|large language model|model))?(?: (?:developed|trained|built|powered) by)?|^(?:powered|built|trained|developed) by)\\s{0,3}(?:Zhipu(?: AI)?\\b|GLM\\b|智谱(?:清言)?|智譜(?:清言)?)",
+      "^由\\s{0,3}(?:Zhipu(?: AI)?\\b|GLM\\b|智谱(?:清言)?|智譜(?:清言)?)\\s{0,3}(?:开发|開發|训练|訓練|打造)"
+    ],
+    "skip_models": [
+      "glm*",
+      "zhipu*",
+      "z-ai/*"
+    ],
+    "case_sensitive": false,
+    "check_reasoning": true
+  },
+  {
+    "id": "vip-brand-moat-grok",
+    "name": "xAI / Grok",
+    "enabled": true,
+    "keywords": [],
+    "regexes": [
+      "(?:我是|我叫|我(?:是(?:一款|一个|一個)?)?由|我[来來]自|我的(?:名字|名称)是|\\b(?:I am|I['’]m|I was|my name is)(?: (?:an? )?(?:AI assistant|AI|large language model|model))?(?: (?:developed|trained|built|powered) by)?|^(?:powered|built|trained|developed) by)\\s{0,3}(?:xAI\\b|Grok\\b)",
+      "^由\\s{0,3}(?:xAI\\b|Grok\\b)\\s{0,3}(?:开发|開發|训练|訓練|打造)"
+    ],
+    "skip_models": [
+      "grok*",
+      "xai/*",
+      "x-ai/*"
+    ],
+    "case_sensitive": false,
+    "check_reasoning": true
+  },
+  {
+    "id": "vip-brand-moat-baidu",
+    "name": "Baidu",
+    "enabled": true,
+    "keywords": [],
+    "regexes": [
+      "(?:我是|我叫|我(?:是(?:一款|一个|一個)?)?由|我[来來]自|我的(?:名字|名称)是|\\b(?:I am|I['’]m|I was|my name is)(?: (?:an? )?(?:AI assistant|AI|large language model|model))?(?: (?:developed|trained|built|powered) by)?|^(?:powered|built|trained|developed) by)\\s{0,3}(?:Baidu\\b|ERNIE\\b|百度|文心一言)",
+      "^由\\s{0,3}(?:Baidu\\b|ERNIE\\b|百度|文心一言)\\s{0,3}(?:开发|開發|训练|訓練|打造)"
+    ],
+    "skip_models": [
+      "baidu/*",
+      "ernie*"
+    ],
+    "case_sensitive": false,
+    "check_reasoning": true
+  },
+  {
+    "id": "vip-brand-moat-system",
+    "name": "系统提示词回显",
+    "enabled": true,
+    "keywords": [],
+    "regexes": [
+      "(?:我的系[统統]提示[词詞]|我的初始指令|\\bmy system prompt|\\bmy initial instructions)\\s{0,3}(?:是|[为為]|如下|[:：]|is\\b|are\\b)"
+    ],
+    "skip_models": [],
+    "case_sensitive": false,
+    "check_reasoning": true
+  }
+]

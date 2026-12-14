@@ -168,6 +168,7 @@ func RawProtocolHandler(options RawProtocolOptions, c *gin.Context) {
 	var (
 		lastErr          error
 		allAttempts      []model.ChannelAttempt
+		attemptTerms     []string
 		attemptSecrets   []string // 实际用过渠道的 key/base URL 原文，供回下游报错精确打码
 		triedReturnGroup bool
 		// 渠道级硬限流闸门（见 balancer/channel_gate.go）整轮排队状态：gateSkippedCount/
@@ -219,6 +220,7 @@ runIterator:
 		// path's applyModelMapping can rewrite it; this handler forwards item.ModelName
 		// directly, so rewrite it (and the candidate used by the breaker check) to the
 		// upstream model now.
+		attemptTerms = appendAttemptTerms(attemptTerms, channel, requestModel, item.ModelName)
 		if mapped, ok := channel.ModelMapping[item.ModelName]; ok && mapped != "" {
 			item.ModelName = mapped
 			iter.RemapCurrentModel(mapped)
@@ -458,7 +460,7 @@ runIterator:
 		}
 	}
 	metrics.Save(ctx, false, finalErr, allAttempts)
-	status, code, message := relayErrorResponse(finalErr, attemptSecrets...)
+	status, _, code, message := relayErrorResponseFor(finalErr, clientErrorScope{RequestModel: requestModel, Secrets: attemptSecrets, Terms: attemptTerms})
 	if gateExhausted {
 		status, code, message = http.StatusTooManyRequests, channelRateLimitedCode, channelRateLimitedMessage
 		c.Header("Retry-After", strconv.Itoa(channelRateLimitedRetryAfterSeconds))

@@ -83,10 +83,10 @@ func (ra *relayAttempt) captureUpstreamIdentity(resp *model.InternalLLMResponse)
 
 // projectClientResponse returns the object the inbound adapter may store.
 // It is a shallow copy: Choices, Usage, and other nested pointers stay shared and
-// are not rewritten. Only the client-visible model and system_fingerprint change.
+// are not rewritten. The upstream copy remains the audit source.
 // A non-empty public request name is always written, mapped or not. An empty
 // request name leaves Model as the upstream declared it. Nil in, nil out.
-func (ra *relayAttempt) projectClientResponse(resp *model.InternalLLMResponse) *model.InternalLLMResponse {
+func (ra *relayAttempt) projectClientResponse(resp *model.InternalLLMResponse, active ...model.Outbound) *model.InternalLLMResponse {
 	if ra == nil || ra.relayRequest == nil || resp == nil {
 		return resp
 	}
@@ -95,6 +95,17 @@ func (ra *relayAttempt) projectClientResponse(resp *model.InternalLLMResponse) *
 		client.Model = name
 	}
 	client.SystemFingerprint = ""
+	out := ra.outAdapter
+	if len(active) != 0 {
+		out = active[0]
+	} else if ra.responsesDowngradedToChat {
+		out = nil // The retry used Chat, not the channel's original Responses adapter.
+	}
+	if out != nil || ra.responsesDowngradedToChat {
+		e := freezeClientEnvelope(ra.c, ra.inboundType, out, resp)
+		client.ID, client.Created = e.ID, e.Created
+	}
+	client.ServiceTier = clientServiceTier(ra.inboundType, out, resp.ServiceTier)
 	return &client
 }
 
@@ -166,6 +177,7 @@ func (ra *relayAttempt) captureUpstreamEnvelope(resp *model.InternalLLMResponse)
 // HeaderFamilies 保留——它在调用本函数之前、收到这一份回复的 2xx 头时就已写好
 // （forward() / 竞速路径）。
 func (ra *relayAttempt) resetResponseObservationForNewResponse() {
+	ra.discardUnpublishedEnvelope()
 	ra.upstreamEnvelope = dbmodel.RelayLogUpstreamEnvelope{HeaderFamilies: ra.upstreamEnvelope.HeaderFamilies}
 	ra.streamFirstDeclaredModel = ""
 	// Identity is per response, same as the declared model. A goto retry on this

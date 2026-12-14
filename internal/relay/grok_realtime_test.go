@@ -436,8 +436,8 @@ func TestGrokRealtimeUpstreamCloseIsForwarded(t *testing.T) {
 	_ = client.SetReadDeadline(time.Now().Add(3 * time.Second))
 	_, _, err = client.ReadMessage()
 	var ce *websocket.CloseError
-	if !errorsAsClose(err, &ce) || ce.Code != 4001 || ce.Text != "idle timeout" {
-		t.Fatalf("upstream close code/reason must reach the client, got %v", err)
+	if !errorsAsClose(err, &ce) || ce.Code != 4001 || ce.Text != "connection closed" {
+		t.Fatalf("expected the original code but a public close reason, got %v", err)
 	}
 	entry := rtLogs.next(t)
 	if entry.Cost != 0 {

@@ -12,10 +12,10 @@ import { INTENT_ROW, IntentActions } from '../../ui/intent-actions';
 import { Card, CardBody, Field, inputCls } from './risk-fields';
 import {
     REPLY_GUARD_LIMITS,
-    addVipBrandMoatRule,
+    syncVipBrandMoatRules,
     blankReplyGuardRule,
     formatPatternLines,
-    hasVipBrandMoatRule,
+    parseSkipModels,
     parsePatternLines,
     replyGuardOf,
     replyGuardProblem,
@@ -49,8 +49,9 @@ type Copy = {
     message: string;
     messagePlaceholder: string;
     messageOverflow: string;
-    addVip: string;
-    vipAdded: string;
+    standalone: string;
+    skipModels: string;
+    syncVip: string;
     newRule: string;
     empty: string;
     summary: (keywords: number, regexes: number) => string;
@@ -78,12 +79,14 @@ type Copy = {
 const COPY: Record<Locale, Copy> = {
     'zh-hans': {
         title: '边生成边拦截',
-        tip: '回复命中关键词或正则时停止输出。沿用审查总开关和范围。',
+        tip: '回复命中关键词或正则时停止输出。独立生效时仍按审查范围执行。',
         master: '检查回复',
         reasoning: '同时检查思考内容',
         messagePlaceholder: '留空沿用「拦截反馈」提示（触发违规，无法生成内容）',
         message: '中途截断提示语', messageOverflow: '提示超过 500 字，未保存',
-        addVip: '添加 VIP 模型名保护规则', vipAdded: '已添加 VIP 模型名保护', newRule: '新建输出规则',
+        standalone: '独立生效（总开关关闭时仍启用）',
+        skipModels: '跳过这些模型（逗号或换行分隔，支持 *）',
+        syncVip: '一键同步预设', newRule: '新建输出规则',
         empty: '还没有规则',
         summary: (keywords, regexes) => `${keywords} 个关键词 · ${regexes} 条正则`,
         caseSensitiveTag: '区分大小写', reasoningTag: '检查思考内容',
@@ -98,17 +101,20 @@ const COPY: Record<Locale, Copy> = {
             tooManyPatterns: '单条规则最多 200 个关键词 + 正则', keywordTooLong: '单个关键词最多 128 个字',
             regexTooLong: '正则太长，请缩短后保存', badRegex: '正则有误，请检查括号和重复次数',
             unsupportedRegex: '不支持这种正则写法，请换一种',
+            tooManyModels: '最多跳过 100 个模型', modelTooLong: '单个模型名最多 128 个字',
             messageTooLong: '提示文案最多 500 个字',
         },
     },
     'zh-hant': {
         title: '邊生成邊攔截',
-        tip: '回覆符合關鍵詞或正則時停止輸出。沿用審查總開關和範圍。',
+        tip: '回覆符合關鍵詞或正則時停止輸出。獨立生效時仍依審查範圍執行。',
         master: '檢查回覆',
         reasoning: '同時檢查思考內容',
         messagePlaceholder: '留空沿用「攔截回饋」提示（觸發違規，無法產生內容）',
         message: '中途截斷提示語', messageOverflow: '提示超過 500 字，未儲存',
-        addVip: '新增 VIP 模型名稱保護規則', vipAdded: '已新增 VIP 模型名稱保護', newRule: '新增輸出規則',
+        standalone: '獨立生效（總開關關閉時仍啟用）',
+        skipModels: '略過這些模型（以逗號或換行分隔，支援 *）',
+        syncVip: '一鍵同步預設', newRule: '新增輸出規則',
         empty: '還沒有規則',
         summary: (keywords, regexes) => `${keywords} 個關鍵詞 · ${regexes} 條正則`,
         caseSensitiveTag: '區分大小寫', reasoningTag: '檢查思考內容',
@@ -123,17 +129,20 @@ const COPY: Record<Locale, Copy> = {
             tooManyPatterns: '單條規則最多 200 個關鍵詞 + 正則', keywordTooLong: '單個關鍵詞最多 128 個字',
             regexTooLong: '正則太長，請縮短後儲存', badRegex: '正則有誤，請檢查括號和重複次數',
             unsupportedRegex: '不支援這種正則寫法，請換一種',
+            tooManyModels: '最多略過 100 個模型', modelTooLong: '單個模型名稱最多 128 個字',
             messageTooLong: '提示文案最多 500 個字',
         },
     },
     en: {
         title: 'Stop replies as they stream',
-        tip: 'A keyword or pattern match stops the reply. Uses the same switch and scope as request review.',
+        tip: 'A keyword or pattern match stops the reply. The review scope still applies when running independently.',
         master: 'Check replies',
         reasoning: 'Also check reasoning',
         messagePlaceholder: 'Leave blank to use the block response message.',
         message: 'Message when a reply is stopped', messageOverflow: 'Not saved. Use 500 characters or fewer.',
-        addVip: 'Protect VIP model names', vipAdded: 'VIP model rule added', newRule: 'New output rule',
+        standalone: 'Check replies even when request review is off',
+        skipModels: 'Skip these models (commas or line breaks, * allowed)',
+        syncVip: 'Sync presets', newRule: 'New output rule',
         empty: 'No rules yet',
         summary: (keywords, regexes) => `${keywords} keywords · ${regexes} regexes`,
         caseSensitiveTag: 'case-sensitive', reasoningTag: 'thinking',
@@ -148,6 +157,7 @@ const COPY: Record<Locale, Copy> = {
             tooManyPatterns: 'At most 200 keywords + regexes per rule', keywordTooLong: 'A keyword may be at most 128 characters',
             regexTooLong: 'Shorten the pattern to save it', badRegex: 'Check brackets and repeat counts',
             unsupportedRegex: 'This pattern uses unsupported syntax',
+            tooManyModels: 'Skip up to 100 models', modelTooLong: 'Use 128 characters or fewer per model name',
             messageTooLong: 'The notice may be at most 500 characters',
         },
     },
@@ -155,7 +165,7 @@ const COPY: Record<Locale, Copy> = {
 
 const textareaCls = 'w-full min-w-0 rounded-xl border border-border bg-background px-4 py-2 text-sm leading-6 text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60';
 
-/** 行内编辑的暂存：ID / 名称 / 两个文本域存原文（边打边拆分会吞掉换行），保存时才拆成词条。 */
+/** 行内编辑的暂存：ID / 名称 / 文本域存原文（边打边拆分会吞掉换行），保存时才拆成词条。 */
 type RuleDraft = {
     /** 打开编辑时那条规则的原 ID（新建为 null）：换 ID 也算改同一条，查重只看别人。 */
     originalId: string | null;
@@ -163,6 +173,7 @@ type RuleDraft = {
     name: string;
     keywords: string;
     regexes: string;
+    skipModels: string;
     caseSensitive: boolean;
     checkReasoning: boolean;
     enabled: boolean;
@@ -199,14 +210,15 @@ export function ReplyGuardCard({ config, onUpdate, disabled = false }: ReplyGuar
     }
     // 已存配置的整体问题：坏了就说清原因（后端 ParseConfig 会整份拒，前端不假装存成功）。
     const guardProblem = replyGuardProblem(guard);
-    const vipAdded = hasVipBrandMoatRule(guard);
+    const synced = syncVipBrandMoatRules(guard);
+    const syncTooLarge = synced.rules.length > REPLY_GUARD_LIMITS.rules;
 
     const commit = (next: ReplyGuardConfig): boolean => {
         if (replyGuardProblem(next)) return false;
         // onUpdate 就是页面的 saveConfig：它被自己的保存闸门拦下时返回 false，这里如实转达（别关编辑器假装存好了）。
         return onUpdate(withReplyGuard(config, next)) !== false;
     };
-    // 到上限就不再让加：新建/加预设都会把规则数顶到 101，后端会整份拒（这里先说清，别让人点了没反应）。
+    // 同步是按 ID 更新，已满时仍可刷新已有预设。
     const ruleLimitReached = guard.rules.length >= REPLY_GUARD_LIMITS.rules;
     const messageTooLong = Array.from(messageText.trim()).length > REPLY_GUARD_LIMITS.messageRunes;
     const commitMessage = () => {
@@ -221,6 +233,7 @@ export function ReplyGuardCard({ config, onUpdate, disabled = false }: ReplyGuar
     const startEdit = (rule: ReplyGuardRule, originalId: string | null) => {
         setEditing({
             originalId, id: rule.id, name: rule.name, keywords: formatPatternLines(rule.keywords), regexes: formatPatternLines(rule.regexes),
+            skipModels: formatPatternLines(rule.skip_models),
             caseSensitive: rule.case_sensitive, checkReasoning: rule.check_reasoning, enabled: rule.enabled,
         });
         setConfirmId(null);
@@ -244,6 +257,7 @@ export function ReplyGuardCard({ config, onUpdate, disabled = false }: ReplyGuar
     const draftRule: ReplyGuardRule | null = editing === null ? null : {
         id: editing.id.trim(), name: editing.name.trim(), enabled: editing.enabled,
         keywords: parsePatternLines(editing.keywords), regexes: parsePatternLines(editing.regexes),
+        skip_models: parseSkipModels(editing.skipModels),
         case_sensitive: editing.caseSensitive, check_reasoning: editing.checkReasoning,
     };
     const editingProblem = draftRule ? replyGuardRuleProblem(draftRule, editingOthers) : null;
@@ -280,6 +294,13 @@ export function ReplyGuardCard({ config, onUpdate, disabled = false }: ReplyGuar
                     <textarea value={draft.regexes} onChange={(event) => setEditing({ ...draft, regexes: event.target.value })}
                         placeholder={copy.regexesPlaceholder} aria-label={copy.regexes} disabled={disabled}
                         className={cn(textareaCls, 'min-h-24 font-mono')} />
+                </Field>
+            </div>
+            <div className="mt-4 min-w-0">
+                <Field label={copy.skipModels}>
+                    <textarea value={draft.skipModels} onChange={(event) => setEditing({ ...draft, skipModels: event.target.value })}
+                        placeholder="claude-*, anthropic/*" aria-label={copy.skipModels} disabled={disabled}
+                        className={cn(textareaCls, 'min-h-16 font-mono')} />
                 </Field>
             </div>
             <div className="mt-4 flex min-w-0 max-w-full flex-wrap items-center gap-6">
@@ -320,6 +341,11 @@ export function ReplyGuardCard({ config, onUpdate, disabled = false }: ReplyGuar
                             disabled={disabled} aria-label={copy.master} />
                     </div>
                     <div className="mt-4 flex min-w-0 max-w-full flex-wrap items-center justify-between gap-4">
+                        <span className="min-w-0 flex-1 break-words text-sm leading-5 text-muted-foreground">{copy.standalone}</span>
+                        <Switch checked={guard.standalone} onCheckedChange={(standalone) => commit({ ...guard, standalone })}
+                            disabled={disabled} aria-label={copy.standalone} />
+                    </div>
+                    <div className="mt-4 flex min-w-0 max-w-full flex-wrap items-center justify-between gap-4">
                         <span className="min-w-0 break-words text-sm leading-5 text-muted-foreground">{copy.reasoning}</span>
                         <Switch checked={guard.check_reasoning} onCheckedChange={(check_reasoning) => commit({ ...guard, check_reasoning })}
                             disabled={disabled} aria-label={copy.reasoning} />
@@ -336,10 +362,10 @@ export function ReplyGuardCard({ config, onUpdate, disabled = false }: ReplyGuar
                         ) : null}
                     </div>
                     <div className="mt-6 flex min-w-0 max-w-full flex-wrap items-center gap-2">
-                        <button type="button" className={cn(btn, 'h-9 max-sm:min-h-11')} disabled={disabled || vipAdded || ruleLimitReached}
-                            onClick={() => commit(addVipBrandMoatRule(guard))}>
+                        <button type="button" className={cn(btn, 'h-9 max-sm:min-h-11')} disabled={disabled || editing !== null || syncTooLarge}
+                            onClick={() => commit(synced)}>
                             <Sparkles className="size-4 shrink-0" aria-hidden="true" />
-                            <span className="min-w-0 truncate">{vipAdded ? copy.vipAdded : copy.addVip}</span>
+                            <span className="min-w-0 truncate">{copy.syncVip}</span>
                         </button>
                         <button type="button" className={cn(btnPrimary, 'h-9 max-sm:min-h-11')} disabled={disabled || ruleLimitReached}
                             onClick={() => startEdit(blankReplyGuardRule(guard.rules), null)}>
@@ -347,7 +373,7 @@ export function ReplyGuardCard({ config, onUpdate, disabled = false }: ReplyGuar
                             <span className="min-w-0 truncate">{copy.newRule}</span>
                         </button>
                     </div>
-                    {ruleLimitReached && !guardProblem ? (
+                    {(ruleLimitReached || syncTooLarge) && !guardProblem ? (
                         <p role="status" className="mt-2 min-w-0 max-w-full break-words text-xs leading-5 text-muted-foreground">{copy.problems.tooManyRules}</p>
                     ) : null}
                     {guardProblem ? (

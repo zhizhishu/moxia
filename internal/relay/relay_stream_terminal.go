@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"strings"
 	"time"
@@ -98,10 +97,11 @@ func (ra *relayAttempt) streamPreludeData(ctx context.Context, outAdapter model.
 	if ra.internalRequest.Stream == nil || !*ra.internalRequest.Stream {
 		return nil, nil
 	}
+	e := freezeClientEnvelope(ra.c, ra.inboundType, outAdapter, nil)
 	return ra.inAdapter.TransformStream(ctx, &model.InternalLLMResponse{
-		ID:      fmt.Sprintf("resp_%d", time.Now().UnixNano()),
+		ID:      e.ID,
 		Object:  "chat.completion.chunk",
-		Created: time.Now().Unix(),
+		Created: e.Created,
 		Model:   ra.requestModel,
 	})
 }
@@ -172,7 +172,13 @@ func (ra *relayAttempt) writeTruncatedStreamTerminal() {
 }
 
 func (ra *relayAttempt) transformStreamChunk(ctx context.Context, data string, outAdapter model.Outbound) ([]byte, *model.InternalLLMResponse, error) {
-	internalStream, err := outAdapter.TransformStream(ctx, []byte(data))
+	payload := []byte(data)
+	if isGeminiOutbound(outAdapter) {
+		if err := sniffGeminiStreamError(payload); err != nil {
+			return nil, nil, err
+		}
+	}
+	internalStream, err := outAdapter.TransformStream(ctx, payload)
 	if err != nil {
 		log.Warnf("failed to transform stream: %v", err)
 		return nil, nil, err
@@ -187,7 +193,7 @@ func (ra *relayAttempt) transformStreamChunk(ctx context.Context, data string, o
 	// The inbound adapter stores the pointer it is given. Hand it a shallow copy
 	// whose client-visible model is A and whose system_fingerprint is cleared.
 	// Return the original chunk: callers use it only as the unprojected observation.
-	clientStream := ra.projectClientResponse(internalStream)
+	clientStream := ra.projectClientResponse(internalStream, outAdapter)
 
 	inStream, err := ra.inAdapter.TransformStream(ctx, clientStream)
 	if err != nil {

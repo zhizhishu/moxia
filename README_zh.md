@@ -335,6 +335,7 @@ Moxia 采用 **Go 后端 + Next.js 静态前端内嵌（`static/out`）** 的单
 - 🙏 [looplj/axonhub](https://github.com/looplj/axonhub) — 本项目的 LLM API 协议适配模块参考并源自该仓库实现
 - 📊 [sst/models.dev](https://github.com/sst/models.dev) — 提供开源模型数据库与基准单价同步来源
 - 🎨 [Cosy](https://github.com/bestruirui/Cosy) — 启发了初期轻量个人控制台的界面思路
+- 🛡️ 设计参考（仅借鉴思路与分类口径，未复制任何 AGPL/LGPL 代码）：[gpt-load](https://github.com/tbphp/gpt-load)（MIT，错误裁判与 fail-closed 表达）、[CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI)（MIT，客户端错误分类）、[new-api](https://github.com/QuantumNous/new-api)（AGPL-3.0）、[sub2api](https://github.com/Wei-Shaw/sub2api)（LGPL-3.0）、[LiteLLM](https://github.com/BerriAI/litellm)（MIT）与 [NeMo Guardrails](https://github.com/NVIDIA/NeMo-Guardrails)（Apache-2.0）
 
 本项目基于 [MIT License](./LICENSE) 开源。
 

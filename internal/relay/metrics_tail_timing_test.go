@@ -153,7 +153,7 @@ func TestAttemptUsesOneCapturedUpstreamEnd(t *testing.T) {
 	}
 
 	// 3) collectResponse 的同步会话写库真的在这段窗口里跑过（真实尾巴，不是空转）。
-	if session, ok, err := op.ResponseSessionOwner(context.Background(), "chatcmpl_trunc"); err != nil || !ok {
+	if session, ok, err := op.ResponseSessionOwner(context.Background(), metrics.InternalResponse.ID); err != nil || !ok {
 		t.Fatalf("collectResponse 的同步会话写库没有真的发生: ok=%v err=%v session=%#v", ok, err, session)
 	}
 

@@ -158,7 +158,6 @@ func geminiImagesAttempt(
 		metrics.SetFirstTokenTime(time.Now())
 	}
 	c.Header("Content-Type", "application/json")
-	c.Header("X-Moxia-Image-Bridge", "gemini-images")
 	c.Status(http.StatusOK)
 	if err := json.NewEncoder(c.Writer).Encode(imageResp); err != nil {
 		return respUp.StatusCode, c.Writer.Written(), usage, upstreamCT, err

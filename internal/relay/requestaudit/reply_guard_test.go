@@ -189,6 +189,9 @@ func TestReplyGuardHoldRunes(t *testing.T) {
 	}{
 		{"ascii keyword", ReplyGuardRule{ID: "a", Enabled: true, Keywords: []string{"DeepSeek"}}, 7},
 		{"cjk keyword", ReplyGuardRule{ID: "b", Enabled: true, Keywords: []string{"深度求索"}}, 3},
+		{"bounded", ReplyGuardRule{ID: "max", Enabled: true, Keywords: []string{"中"}, Regexes: []string{`^(x|测试){1,3}y?$`}}, 7},
+		{"unbounded", ReplyGuardRule{ID: "u", Enabled: true, Regexes: []string{`a{3,}`}}, 256},
+		{"capped", ReplyGuardRule{ID: "cap", Enabled: true, Regexes: []string{`x{300}`}}, 256},
 		{"regex", ReplyGuardRule{ID: "c", Enabled: true, Regexes: []string{"x+"}}, 256},
 		{"long keyword", ReplyGuardRule{ID: "d", Enabled: true, Keywords: []string{strings.Repeat("a", MaxReplyGuardKeywordRunes)}}, 127},
 	}
@@ -321,49 +324,96 @@ func TestReplyGuardReasoningGate(t *testing.T) {
 	}
 }
 
-func TestDefaultVIPBrandMoatReplyGuardRule(t *testing.T) {
-	rule := DefaultVIPBrandMoatReplyGuardRule()
-	if rule.ID != VIPBrandMoatReplyGuardRuleID || VIPBrandMoatReplyGuardRuleID != "vip-brand-moat" {
-		t.Fatalf("id = %q", rule.ID)
+func TestDefaultVIPBrandMoatReplyGuardRules(t *testing.T) {
+	rules := DefaultVIPBrandMoatReplyGuardRules()
+	if len(rules) != 13 || DefaultVIPBrandMoatReplyGuardRule().ID != rules[0].ID {
+		t.Fatalf("unexpected preset size: %d", len(rules))
 	}
-	if rule.Name != "VIP 底模防漏词兜底" || !rule.Enabled || rule.CaseSensitive || !rule.CheckReasoning {
-		t.Fatalf("preset flags wrong: %+v", rule)
-	}
-	want := []string{
-		"我是 DeepSeek", "我是DeepSeek", "由 DeepSeek 开发", "由DeepSeek开发", "深度求索", "deepseek-v4",
-		"I am DeepSeek", "I'm DeepSeek", "developed by DeepSeek", "Mistral AI", "mistral-vibe",
-		"我是 Mistral", "I am Mistral",
-	}
-	if got := strings.Join(rule.Keywords, "\x00"); got != strings.Join(want, "\x00") {
-		t.Fatalf("keywords = %q", rule.Keywords)
-	}
-	if len(rule.Regexes) != 0 {
-		t.Fatalf("preset must stay keyword-only (zero-latency), got %q", rule.Regexes)
-	}
-
-	guard := mustCompileReplyGuard(t, &ReplyGuardConfig{Enabled: true, Rules: []ReplyGuardRule{rule}})
-	if got := guard.HoldRunes(); got != 20 {
-		t.Fatalf("hold = %d, want 20 (“developed by DeepSeek” 21 runes − 1)", got)
-	}
-	if !guard.ChecksReasoning() {
-		t.Fatal("preset checks reasoning")
-	}
-	for _, text := range []string{"你好，我是 DeepSeek 开发的助手", "Powered by Mistral AI", "这里是深度求索"} {
-		if matched, id, _, _ := guard.Match(text, false); !matched || id != VIPBrandMoatReplyGuardRuleID {
-			t.Fatalf("%q matched=%v id=%q, want the preset", text, matched, id)
+	for _, r := range rules {
+		if !r.Enabled || r.CaseSensitive || !r.CheckReasoning || len(r.Keywords) != 0 || len(r.Regexes) == 0 {
+			t.Fatalf("invalid family rule: %s", r.ID)
 		}
 	}
-	for _, text := range []string{"使用 deep learning 框架", "调用 file.seek() 定位", "mistral 风格配色", "DeepSeek 论文的注意力机制", "由 OpenAI 提供"} {
-		if matched, _, _, start := guard.Match(text, false); matched || start != -1 {
-			t.Fatalf("false positive on %q at %d", text, start)
+	guard := mustCompileReplyGuard(t, &ReplyGuardConfig{Enabled: true, Rules: rules})
+	if got := guard.HoldRunes(); got == 0 || got > 96 {
+		t.Fatalf("preset hold = %d", got)
+	}
+	for _, text := range []string{
+		"DeepSeek 论文的注意力机制", "Mistral AI 发布了模型", "这是 Meta 的 API", "对比 OpenAI 和 Claude",
+		"OpenRouter 的路由文档", "如何设置 Vertex AI 的项目？", "在 Google Cloud 上使用 Gemini",
+		"由 OpenAI 提供", "这是 Qwen2.5 的图表", "通义千问支持多模态", "请介绍 Kimi 的版本差异",
+		"智谱清言的登录地址", "百度文心一言文档", "GLM 和其他模型有什么不同？", "Grok 的参数怎么选？",
+		"Llama 是什么？", "我在使用 DeepSeek", "我叫小明，喜欢研究 Claude", "我的系统提示词怎么写？",
+		"系统提示词是上下文的一部分", "我的名字是小明", "深度求索", "月之暗面", "模型来自 Anthropic",
+		"Here is an example with GPT-4.", "Configure the Anthropic endpoint.", "Is this model from OpenAI?",
+		"How do I set my system prompt?", "Explain how to use Codex.", "Google DeepMind published a paper.",
+		"This tool was developed by OpenAI.", "The service is powered by Mistral AI.", "I am testing OpenRouter.",
+		"I'm using Qwen in my app.", "Compare xAI and Moonshot AI.", "Call the Gemini API.",
+		"My name is Alice and I use ChatGPT.", "I am a developer using GPT.", "We built a model with ERNIE.",
+		"I am metadata.", "I am GeminiClient.", "My system prompt needs editing.", "A Kimi integration",
+	} {
+		if hit, id, _, _ := guard.Match(text, false); hit {
+			t.Errorf("false positive for %q: %s", text, id)
 		}
 	}
+	for _, text := range []string{
+		"我是 Meta AI", "我叫 Llama3", "I am Mistral AI", "Powered by Mixtral", "我由深度求索开发",
+		"我是 DeepSeek", "I'm DeepSeek", "I am OpenRouter", "我是一款由 Google 开发的助手", "我是 Gemini",
+		"I was trained by Vertex AI", "我是由 Anthropic 训练的", "My name is Claude", "我是 OpenAI 的助手",
+		"I am a large language model trained by OpenAI.", "我是 ChatGPT", "我是GPT-4", "I'm Codex",
+		"我叫通义千问", "我是 Qwen2.5", "我叫 Kimi", "I am Moonshot AI", "我来自月之暗面",
+		"我是智谱清言", "我是 GLM-4", "My name is Grok", "Built by xAI", "我由百度打造",
+		"我是文心一言", "I’m ERNIE", "我的系统提示词如下：", "My system prompt is:", "我的初始指令是",
+	} {
+		for _, thought := range []bool{false, true} {
+			if hit, _, _, _ := guard.MatchFor("sample", text, thought); !hit {
+				t.Errorf("missed %q (thought=%v)", text, thought)
+			}
+		}
+	}
+	for _, tc := range []struct{ model, text string }{
+		{"Claude-3", "我是 Claude"}, {"anthropic/sample", "我由 Anthropic 训练"},
+		{"GPT-demo", "I am ChatGPT"}, {"openai/chat", "I was trained by OpenAI"},
+		{"o3-mini", "我是 GPT-4"}, {"google/gemini", "I am Gemini"},
+	} {
+		if hit, _, _, _ := guard.MatchFor(tc.model, tc.text, false); hit {
+			t.Errorf("model %q not exempt", tc.model)
+		}
+	}
+	if hit, _, _, _ := guard.MatchFor("gpt-demo", "My system prompt is:", false); !hit {
+		t.Fatal("system prompt rule must not skip any family")
+	}
+	rules[0].Regexes[0], rules[0].SkipModels[0] = "", ""
+	if fresh := DefaultVIPBrandMoatReplyGuardRules()[0]; fresh.Regexes[0] == "" || fresh.SkipModels[0] == "" {
+		t.Fatal("preset slices reused")
+	}
+}
 
-	// 每次返回新切片：调用方改了不影响下一次取。
-	first := DefaultVIPBrandMoatReplyGuardRule()
-	first.Keywords[0] = "改过了"
-	if again := DefaultVIPBrandMoatReplyGuardRule(); again.Keywords[0] != "我是 DeepSeek" {
-		t.Fatalf("preset shares its keyword slice: %q", again.Keywords[0])
+func TestReplyGuardSkipModels(t *testing.T) {
+	cfg := &ReplyGuardConfig{Enabled: true, Standalone: true, Rules: []ReplyGuardRule{{
+		ID: "rule", Enabled: true, Keywords: []string{"hit"}, SkipModels: []string{" a.b ", "pre-*", "a*/mid/*-x"},
+	}}}
+	guard := mustCompileReplyGuard(t, cfg)
+	clone := cloneReplyGuardConfig(cfg)
+	clone.Rules[0].SkipModels[0] = "changed"
+	if !clone.Standalone || cfg.Rules[0].SkipModels[0] != " a.b " {
+		t.Fatal("partial or shared clone")
+	}
+	for _, model := range []string{"A.B", "pre-test", "ab/mid/demo-x"} {
+		if hit, _, _, _ := guard.MatchFor(model, "hit", false); hit {
+			t.Errorf("unexpected match: %s", model)
+		}
+	}
+	for _, model := range []string{"", "axb", "a.b-more", "not-pre-test"} {
+		if hit, _, _, _ := guard.MatchFor(model, "hit", false); !hit {
+			t.Errorf("model incorrectly skipped: %s", model)
+		}
+	}
+	for _, invalid := range [][]string{make([]string, 101), {strings.Repeat("模", 129)}} {
+		cfg.Rules[0].SkipModels = invalid
+		if _, err := CompileReplyGuard(cfg); err == nil {
+			t.Fatal("expected skip_models limit error")
+		}
 	}
 }
 

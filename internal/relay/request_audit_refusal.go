@@ -116,7 +116,7 @@ func writeRequestAuditBlockedFriendly(c *gin.Context, inboundType inbound.Inboun
 		case inbound.InboundTypeOpenAIResponse:
 			writeAuditRefusalResponsesStream(c, requestModel, message, now)
 		case inbound.InboundTypeAnthropic:
-			writeAuditRefusalAnthropicStream(c, requestModel, message, now)
+			writeAuditRefusalAnthropicStream(c, requestModel, message)
 		default:
 			writeAuditRefusalChatStream(c, requestModel, message, now)
 		}
@@ -139,32 +139,26 @@ func writeRequestAuditBlockedFriendly(c *gin.Context, inboundType inbound.Inboun
 	c.Abort()
 }
 
-// auditRefusalID 造这条拦截响应的 id：id 前缀照三种协议各自的真实形状，后缀是同一个
-// UnixNano——运维在客户端日志里一眼能看出这是本地造的拒答，而不是某个上游的响应。
-func auditRefusalID(prefix string, now time.Time) string {
-	return fmt.Sprintf("%s%d", prefix, now.UnixNano())
-}
-
 // auditRefusalBody 造非流式的拒答体：三个协议各一个形状（字段同各自的真实响应，
 // 只把内容换成配置文案、finish/stop 原因改成内容过滤）。
 func auditRefusalBody(inboundType inbound.InboundType, requestModel string, message string, now time.Time) gin.H {
 	switch inboundType {
 	case inbound.InboundTypeOpenAIResponse:
 		return auditRefusalResponsesBody(
-			auditRefusalID("resp_audit_", now),
-			auditRefusalID("msg_audit_", now),
+			newResponsesID(),
+			newResponseItemID(),
 			requestModel, message, now.Unix(),
 		)
 	case inbound.InboundTypeAnthropic:
 		return gin.H{
-			"id": auditRefusalID("msg_audit_", now), "type": "message", "role": "assistant",
+			"id": newAnthropicMessageID(), "type": "message", "role": "assistant",
 			"model": requestModel, "content": []gin.H{{"type": "text", "text": message}},
 			"stop_reason": "refusal", "stop_sequence": nil,
 			"usage": gin.H{"input_tokens": 0, "output_tokens": 0},
 		}
 	default:
 		return gin.H{
-			"id": auditRefusalID("chatcmpl-audit-", now), "object": "chat.completion",
+			"id": newChatCompletionID(), "object": "chat.completion",
 			"created": now.Unix(), "model": requestModel,
 			"choices": []gin.H{{
 				"index": 0, "message": gin.H{"role": "assistant", "content": message},
@@ -224,7 +218,7 @@ func writeAuditRefusalFrame(c *gin.Context, event string, body gin.H) bool {
 // writeAuditRefusalChatStream 是 OpenAI chat 的流式拒答：两片 delta（先正文、后
 // finish_reason=content_filter + 零 usage），再补 [DONE]——与真实 chat 流的收尾一致。
 func writeAuditRefusalChatStream(c *gin.Context, requestModel, message string, now time.Time) {
-	id := auditRefusalID("chatcmpl-audit-", now)
+	id := newChatCompletionID()
 	created := now.Unix()
 	chunk := func(choices []gin.H) gin.H {
 		return gin.H{
@@ -254,8 +248,8 @@ func writeAuditRefusalChatStream(c *gin.Context, requestModel, message string, n
 // 带上与非流式同一份完整对象，再补 data: [DONE]（与 writeResponsesFailedSSE 同一个
 // 收尾形状）。
 func writeAuditRefusalResponsesStream(c *gin.Context, requestModel, message string, now time.Time) {
-	responseID := auditRefusalID("resp_audit_", now)
-	itemID := auditRefusalID("msg_audit_", now)
+	responseID := newResponsesID()
+	itemID := newResponseItemID()
 	createdAt := now.Unix()
 	created := gin.H{
 		"id": responseID, "object": "response", "created_at": createdAt,
@@ -310,9 +304,9 @@ func writeAuditRefusalResponsesStream(c *gin.Context, requestModel, message stri
 // writeAuditRefusalAnthropicStream 是 Anthropic 的流式拒答：message_start →
 // content_block_start → content_block_delta → content_block_stop → message_delta
 // （stop_reason=refusal）→ message_stop。Anthropic 流没有 [DONE] 哨兵。
-func writeAuditRefusalAnthropicStream(c *gin.Context, requestModel, message string, now time.Time) {
+func writeAuditRefusalAnthropicStream(c *gin.Context, requestModel, message string) {
 	start := gin.H{
-		"id": auditRefusalID("msg_audit_", now), "type": "message", "role": "assistant",
+		"id": newAnthropicMessageID(), "type": "message", "role": "assistant",
 		"model": requestModel, "content": []gin.H{},
 		"stop_reason": nil, "stop_sequence": nil,
 		"usage": gin.H{"input_tokens": 0, "output_tokens": 0},

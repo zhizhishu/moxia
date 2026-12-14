@@ -17,44 +17,44 @@ export const REPLY_GUARD_LIMITS = {
     rules: 100,
     patternsPerRule: 200,
     keywordRunes: 128,
+    skipModels: 100,
+    modelRunes: 128,
     regexBytes: 1024,
     messageRunes: 500,
 } as const;
 
-/**
- * VIP 底模防漏词兜底预设：逐字镜像 Go 的 requestaudit.DefaultVIPBrandMoatReplyGuardRule
- * （internal/relay/requestaudit/reply_guard.go）。ID、名称、关键词顺序三处改一处就必须三处一起改；
- * 每次调用都返回新数组，改返回值不会污染下一次结果。
- */
-export function vipBrandMoatRule(): ReplyGuardRule {
-    return {
-        id: VIP_BRAND_MOAT_RULE_ID,
-        name: 'VIP 底模防漏词兜底',
-        enabled: true,
-        keywords: [
-            '我是 DeepSeek',
-            '我是DeepSeek',
-            '由 DeepSeek 开发',
-            '由DeepSeek开发',
-            '深度求索',
-            'deepseek-v4',
-            'I am DeepSeek',
-            "I'm DeepSeek",
-            'developed by DeepSeek',
-            'Mistral AI',
-            'mistral-vibe',
-            '我是 Mistral',
-            'I am Mistral',
-        ],
-        regexes: [],
-        case_sensitive: false,
-        check_reasoning: true,
-    };
+/** 对照 Go 内嵌的 reply_guard_preset_vip.json；只在管理员点击同步时写回。 */
+export function vipBrandMoatRules(): ReplyGuardRule[] {
+    const intro = String.raw`(?:我是|我叫|我(?:是(?:一款|一个|一個)?)?由|我[来來]自|我的(?:名字|名称)是|\b(?:I am|I['’]m|I was|my name is)(?: (?:an? )?(?:AI assistant|AI|large language model|model))?(?: (?:developed|trained|built|powered) by)?|^(?:powered|built|trained|developed) by)\s{0,3}`;
+    const families: [string, string, string, string[]][] = [
+        ['meta', 'Meta / Llama', String.raw`Meta(?: AI)?\b|Llama(?:\b|[0-9])`, ['meta/*', 'meta-llama/*', 'llama*']],
+        ['mistral', 'Mistral', String.raw`Mistral(?: AI)?\b|Mixtral\b`, ['mistral*', 'mixtral*', 'codestral*']],
+        ['deepseek', 'DeepSeek', String.raw`DeepSeek\b|深度求索`, ['deepseek*']],
+        ['openrouter', 'OpenRouter', String.raw`OpenRouter\b`, ['openrouter/*', 'openrouter']],
+        ['gemini', 'Vertex / Gemini', String.raw`Vertex(?: AI)?\b|Google(?: DeepMind)?\b|Gemini(?:\b|[0-9])|谷歌`, ['gemini*', 'google/*', 'vertex/*', 'vertex-ai/*']],
+        ['claude', 'Anthropic / Claude', String.raw`Anthropic\b|Claude(?:\b|[0-9])`, ['claude-*', 'anthropic/*']],
+        ['openai', 'OpenAI / GPT', String.raw`OpenAI\b|ChatGPT(?:\b|[0-9])|GPT(?:\b|[0-9])|Codex\b|o[134]\b`, ['gpt-*', 'o1*', 'o3*', 'o4*', 'chatgpt-*', 'codex-*', 'openai/*']],
+        ['qwen', 'Qwen', String.raw`Qwen(?:\b|[0-9])|通义千问|通義千問|阿里云|阿里雲`, ['qwen*', 'alibaba/*', 'dashscope/*']],
+        ['kimi', 'Kimi / Moonshot', String.raw`Kimi\b|Moonshot(?: AI)?\b|月之暗面`, ['kimi*', 'moonshot*']],
+        ['glm', 'Zhipu / GLM', String.raw`Zhipu(?: AI)?\b|GLM\b|智谱(?:清言)?|智譜(?:清言)?`, ['glm*', 'zhipu*', 'z-ai/*']],
+        ['grok', 'xAI / Grok', String.raw`xAI\b|Grok\b`, ['grok*', 'xai/*', 'x-ai/*']],
+        ['baidu', 'Baidu', String.raw`Baidu\b|ERNIE\b|百度|文心一言`, ['baidu/*', 'ernie*']],
+    ];
+    const makeRule = (key: string, name: string, regexes: string[], skip_models: string[]): ReplyGuardRule => ({
+        id: `${VIP_BRAND_MOAT_RULE_ID}-${key}`, name, enabled: true,
+        keywords: [], regexes, skip_models, case_sensitive: false, check_reasoning: true,
+    });
+    const rules = families.map(([key, name, brand, models]) => makeRule(key, name, [
+        `${intro}(?:${brand})`,
+        String.raw`^由\s{0,3}(?:${brand})\s{0,3}(?:开发|開發|训练|訓練|打造)`,
+    ], models));
+    rules.push(makeRule('system', '系统提示词回显', [String.raw`(?:我的系[统統]提示[词詞]|我的初始指令|\bmy system prompt|\bmy initial instructions)\s{0,3}(?:是|[为為]|如下|[:：]|is\b|are\b)`], []));
+    return rules;
 }
 
 /** 空白配置：开关关、文案空（= 用默认提示）、一条规则都没有。 */
 export function blankReplyGuard(): ReplyGuardConfig {
-    return { enabled: false, message: '', check_reasoning: false, rules: [] };
+    return { enabled: false, standalone: false, message: '', check_reasoning: false, rules: [] };
 }
 
 /**
@@ -74,15 +74,23 @@ export function withReplyGuard(config: RequestAuditConfig, next: ReplyGuardConfi
     return { ...config, reply_guard: next };
 }
 
-/** 预设是否已在列表里（按 trim 后的 ID 认，与后端 id 查重同口径）。 */
-export function hasVipBrandMoatRule(guard: ReplyGuardConfig): boolean {
-    return guard.rules.some((rule) => rule.id.trim() === VIP_BRAND_MOAT_RULE_ID);
-}
-
-/** 加入预设：已有则**原对象返回**（调用方可据此判断「没变化、不用保存」），否则末尾追加一份新副本。 */
-export function addVipBrandMoatRule(guard: ReplyGuardConfig): ReplyGuardConfig {
-    if (hasVipBrandMoatRule(guard)) return guard;
-    return { ...guard, rules: [...guard.rules, vipBrandMoatRule()] };
+/** 仅按固定 ID 更新，保留原有开关与用户规则顺序。旧单条的开关供首次拆分继承。 */
+export function syncVipBrandMoatRules(guard: ReplyGuardConfig): ReplyGuardConfig {
+    const pending = new Map(vipBrandMoatRules().map((rule) => [rule.id, rule]));
+    const rules: ReplyGuardRule[] = [];
+    let legacyEnabled = true;
+    for (const rule of guard.rules) {
+        const id = rule.id.trim();
+        if (id === VIP_BRAND_MOAT_RULE_ID) {
+            legacyEnabled = rule.enabled;
+            continue;
+        }
+        const preset = pending.get(id);
+        rules.push(preset ? { ...preset, enabled: rule.enabled } : rule);
+        pending.delete(id);
+    }
+    for (const preset of pending.values()) rules.push({ ...preset, enabled: legacyEnabled });
+    return { ...guard, rules };
 }
 
 /** 下一个可用规则 ID：rg1、rg2…（第一个没被占用的；被占用的按 trim 后的 ID 算）。 */
@@ -101,6 +109,7 @@ export function blankReplyGuardRule(rules: ReplyGuardRule[]): ReplyGuardRule {
         enabled: true,
         keywords: [],
         regexes: [],
+        skip_models: [],
         case_sensitive: false,
         check_reasoning: false,
     };
@@ -139,6 +148,10 @@ export function parsePatternLines(text: string): string[] {
         items.push(value);
     }
     return items;
+}
+
+export function parseSkipModels(text: string): string[] {
+    return parsePatternLines(text.replace(/[,，]/g, '\n'));
 }
 
 /** 词条 → 文本域（一行一个）。 */
@@ -288,6 +301,8 @@ export type ReplyGuardProblem =
     | 'tooManyRules'
     | 'tooManyPatterns'
     | 'keywordTooLong'
+    | 'tooManyModels'
+    | 'modelTooLong'
     | 'regexTooLong'
     | 'badRegex'
     | 'unsupportedRegex'
@@ -312,6 +327,8 @@ export function replyGuardRuleProblem(rule: ReplyGuardRule, others: ReplyGuardRu
     const id = rule.id.trim();
     if (id === '') return 'needId';
     if (others.some((other) => other.id.trim() === id)) return 'dupId';
+    if (rule.skip_models.length > REPLY_GUARD_LIMITS.skipModels) return 'tooManyModels';
+    if (rule.skip_models.some((model) => runeLength(model.trim()) > REPLY_GUARD_LIMITS.modelRunes)) return 'modelTooLong';
     const keywords = parsePatternLines(rule.keywords.join('\n'));
     for (const keyword of keywords) {
         if (runeLength(keyword) > REPLY_GUARD_LIMITS.keywordRunes) return 'keywordTooLong';

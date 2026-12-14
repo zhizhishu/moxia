@@ -140,3 +140,32 @@ func TestRequestFaultsStayTerminal(t *testing.T) {
 		}
 	}
 }
+
+func TestRequestFaultPriority(t *testing.T) {
+	for _, tc := range []struct {
+		ev   Evidence
+		want Category
+	}{
+		{Evidence{StatusCode: 401, Code: "invalid_api_key", Type: "invalid_request_error"}, CategoryStrongAuth},
+		{Evidence{StatusCode: 401, Code: "cyber_policy"}, CategoryAuth},
+		{Evidence{StatusCode: 401, Type: "invalid_request_error"}, CategoryAuth},
+		{Evidence{StatusCode: 429, Type: "invalid_request_error"}, CategoryRateLimited},
+		{Evidence{StatusCode: 500, Code: "invalid_request_error"}, CategoryUpstreamError},
+		{Evidence{StatusCode: 503, Message: "context_length_exceeded"}, CategoryUpstreamError},
+		{Evidence{StatusCode: 400, Type: "invalid_request_error", TransientCapacity: true}, CategoryRateLimited},
+		{Evidence{StatusCode: 422, Type: "invalid_request_error", TransientCapacity: true}, CategoryRateLimited},
+		{Evidence{StreamError: true, Type: "invalid_request_error"}, CategoryClientError},
+		{Evidence{StreamError: true, Type: "invalid_request_error", Code: "cyber_policy"}, CategoryContentPolicy},
+		{Evidence{StatusCode: 400, Code: "unsupported_value"}, CategoryClientError},
+		{Evidence{StatusCode: 422, Message: "invalid_value"}, CategoryClientError},
+		{Evidence{ErrorText: "failed: previous_response_not_found"}, CategoryClientError},
+		{Evidence{StatusCode: 400, Code: "message_too_big"}, CategoryClientError},
+		{Evidence{StatusCode: 400, Code: "string_above_max_length"}, CategoryClientError},
+		{Evidence{StatusCode: 400, Code: "invalid_prompt"}, CategoryClientError},
+	} {
+		d := Judge(tc.ev, nil)
+		if d.Category != tc.want || tc.want == CategoryClientError && (d.RuleID != "request.fault" || d.Retry != RetryNone || d.CountFailure || d.Rescue) {
+			t.Fatalf("%+v: got %+v, want %s", tc.ev, d, tc.want)
+		}
+	}
+}

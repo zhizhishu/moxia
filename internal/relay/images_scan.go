@@ -88,42 +88,50 @@ func responsesIDFromPayload(payload []byte) string {
 	return ""
 }
 
-// sanitizeResponsesFailedFrameLines：response.failed 终态帧写出前，把嵌套 error.message
-// 换成 clientSafeUpstreamMessage 打码后的安全文案（Fusion 四轮高危 1）：终态帧本身必须透传
-// （客户端靠它知道生成失败），但上游塞进去的原文 message 不能泄密。输出压缩成单行 data，
-// event: 行保留，帧内注释行丢弃（终态帧里没有需要保真的注释语义）。
-func sanitizeResponsesFailedFrameLines(lines [][]byte, payload []byte, secrets []string) [][]byte {
-	var doc map[string]any
-	if err := json.Unmarshal(payload, &doc); err != nil {
-		return lines
+// Only the public parts of an upstream error survive. Preserve event_id on
+// realtime frames so clients can correlate the rejection to their input.
+func safeClientFrameError(raw json.RawMessage, s clientErrorScope) map[string]string {
+	var detail struct {
+		Message string `json:"message"`
+		Code    string `json:"code"`
+		Type    string `json:"type"`
+		EventID string `json:"event_id"`
 	}
-	response, ok := doc["response"].(map[string]any)
+	if json.Unmarshal(raw, &detail) != nil {
+		detail.Message = ""
+	}
+	msg, ok := sanitizeClientErrorText(detail.Message, s)
 	if !ok {
-		return lines
+		msg = "upstream stream failed"
 	}
-	errObj, ok := response["error"].(map[string]any)
-	if !ok {
-		return lines
+	typ := safeClientErrorType(detail.Type, 502)
+	code := safeClientErrorCode(detail.Code, typ, s)
+	out := map[string]string{"message": msg, "type": typ, "code": code}
+	if detail.EventID != "" {
+		out["event_id"] = detail.EventID
 	}
-	message, _ := errObj["message"].(string)
-	if strings.TrimSpace(message) == "" {
-		return lines
+	return out
+}
+
+// Rebuild the failure envelope, never the raw lines: even a malformed upstream
+// terminal must end the stream once, without exposing its body or comment lines.
+func sanitizeResponsesFailedFrameLines(payload []byte, s clientErrorScope) [][]byte {
+	var frame struct {
+		Response struct {
+			ID    string          `json:"id"`
+			Error json.RawMessage `json:"error"`
+		} `json:"response"`
 	}
-	errObj["message"] = clientSafeUpstreamMessage(message, secrets...)
-	out, err := json.Marshal(doc)
-	if err != nil {
-		return lines
+	response := map[string]any{"object": "response", "status": "failed", "output": []any{}}
+	if json.Unmarshal(payload, &frame) == nil && frame.Response.ID != "" {
+		response["id"] = frame.Response.ID
 	}
-	var rewritten [][]byte
-	for _, line := range lines {
-		trimmed := bytes.TrimRight(line, "\r\n")
-		if bytes.HasPrefix(trimmed, []byte("event:")) {
-			rewritten = append(rewritten, line)
-		}
+	if s.RequestModel != "" {
+		response["model"] = s.RequestModel
 	}
-	rewritten = append(rewritten, append(append([]byte("data: "), out...), '\n'))
-	rewritten = append(rewritten, []byte("\n"))
-	return rewritten
+	response["error"] = safeClientFrameError(frame.Response.Error, s)
+	out, _ := json.Marshal(map[string]any{"type": "response.failed", "response": response})
+	return [][]byte{[]byte("event: response.failed\n"), append(append([]byte("data: "), out...), '\n'), []byte("\n")}
 }
 
 // responsesSSEFailedPayload：终态里的失败态（response.failed）。incomplete 不算失败——

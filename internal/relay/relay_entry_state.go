@@ -45,6 +45,7 @@ type relayHandlerPhases struct {
 	lastErr             error
 	retryAfterFloor     time.Duration // 距上次「已按上游 Retry-After 等待」以来见到的最大 Retry-After（0 = 上游没给）
 	allAttempts         []dbmodel.ChannelAttempt
+	attemptTerms        []string
 	attemptSecrets      []string // 本轮实际用过渠道的 key/base URL 原文，供回下游报错精确打码
 	triedReturnGroup    bool
 	interventionRounds  int

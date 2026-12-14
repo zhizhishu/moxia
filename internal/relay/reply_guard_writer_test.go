@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -144,14 +145,17 @@ func TestReplyGuardResponsesReasoning(t *testing.T) {
 	delta := "data: " + `{"type":"response.reasoning_summary_text.delta","item_id":"rs","output_index":0,"summary_index":0,"delta":"safe DeepSeek"}` + "\n\n"
 	for _, enabled := range []bool{false, true} {
 		guard := replyGuardTestGuard(t, enabled)
-		if _, hit := matchReplyGuardResponsesWhole(body, guard); (hit != nil) != enabled {
+		if _, hit := matchReplyGuardResponsesWhole(body, guard, "m"); (hit != nil) != enabled {
 			t.Fatalf("whole reasoning enabled=%v: %+v", enabled, hit)
 		}
 		w, _, recorder, _ := replyGuardTestWriter(t, inbound.InboundTypeOpenAIResponse, "text/event-stream", 200, guard)
 		replyGuardWrite(t, w, delta)
 		out := recorder.Body.String()
 		if enabled {
-			replyGuardMustContain(t, out, "response.reasoning_summary_part.done", `"text":"safe "`, `"output_index":1`, `"id":"msg_reply_guard"`)
+			replyGuardMustContain(t, out, "response.reasoning_summary_part.done", `"text":"safe "`, `"output_index":1`)
+			if !regexp.MustCompile(`"id":"msg_[0-9a-f]{24}"`).MatchString(out) {
+				t.Fatalf("missing generated message ID: %s", out)
+			}
 			replyGuardMustNotContain(t, out, "DeepSeek")
 		} else if out != delta {
 			t.Fatalf("reasoning disabled: %s", out)
@@ -428,5 +432,54 @@ func TestReplyGuardChatEmptyContentWithReasoningContent(t *testing.T) {
 	replyGuardMustNotContain(t, out, "DeepSeek")
 	if _, err := w.finish(200, context.Canceled); err != nil {
 		t.Fatalf("finish: %v", err)
+	}
+}
+
+func TestGeminiReplyGuardStream(t *testing.T) {
+	w, _, rec, cancels := replyGuardTestWriter(t, inbound.InboundTypeGemini, "text/event-stream", 200, replyGuardTestGuard(t, false))
+	a := "data: " + `{"responseId":"r1","candidates":[{"index":0,"content":{"parts":[{"text":"OK"}]}},{"index":1,"content":{"parts":[{"text":"Hi Deep"}]}}]}` + "\n\n"
+	b := "data: " + `{"candidates":[{"index":1,"content":{"parts":[{"text":"Se"},{"text":"ek"}]},"finishReason":"STOP"}]}` + "\n\n"
+	replyGuardWrite(t, w, a, ": ping\n\n")
+	w.Flush()
+	if rec.Body.String() != ": ping\n\n" {
+		t.Fatal("flush leaked a pending frame")
+	}
+	replyGuardWrite(t, w, b, a)
+	out := rec.Body.String()
+	replyGuardMustContain(t, out, `"responseId":"r1"`, `"index":1`, `"text":"Hi \n\n触发违规，无法生成内容"`, `"finishReason":"SAFETY"`)
+	replyGuardMustNotContain(t, out, "Deep", "[DONE]")
+	if cancels.Load() != 1 || strings.Count(out, "SAFETY") != 1 {
+		t.Fatalf("expected one terminal chunk: %s", out)
+	}
+}
+
+func TestGeminiReplyGuardFlushWithoutFinishReason(t *testing.T) {
+	w, _, rec, _ := replyGuardTestWriter(t, inbound.InboundTypeGemini, "text/event-stream", 200, replyGuardTestGuard(t, false))
+	a := "data: " + `{"candidates":[{"content":{"parts":[{"text":"ok"}]}}]}` + "\n\n"
+	b := "data: " + `{"candidates":[{"content":{"parts":[{"text":"!"},{"functionCall":{"args":{"q":"DeepSeek"}},"thoughtSignature":"opaque"}]}}]}`
+	replyGuardWrite(t, w, a, b)
+	w.Flush()
+	if rec.Body.Len() != 0 {
+		t.Fatal("mid-stream flush released pending text")
+	}
+	if _, err := w.finish(200, nil); err != nil || rec.Body.String() != a+b || !rec.Flushed {
+		t.Fatalf("incomplete delivery on EOF without finishReason: %q, %v", rec.Body.String(), err)
+	}
+}
+
+func TestGeminiReplyGuardWhole(t *testing.T) {
+	const body = `{"candidates":[{"content":{"parts":[{"thought":true,"text":"Deep"},{"thought":true,"text":"Seek"},{"text":"ok"}]}}],"usageMetadata":{"totalTokenCount":7}}`
+	for _, enabled := range []bool{false, true} {
+		w, _, rec, _ := replyGuardTestWriter(t, inbound.InboundTypeGemini, "application/json", 200, replyGuardTestGuard(t, enabled))
+		replyGuardWrite(t, w, body)
+		if _, err := w.finish(200, nil); err != nil {
+			t.Fatal(err)
+		}
+		if enabled {
+			replyGuardMustContain(t, rec.Body.String(), `"finishReason":"SAFETY"`, `"totalTokenCount":7`, requestaudit.DefaultReplyGuardMessage)
+			replyGuardMustNotContain(t, rec.Body.String(), "Deep", "[DONE]")
+		} else if rec.Body.String() != body {
+			t.Fatal("unscanned thought changed")
+		}
 	}
 }

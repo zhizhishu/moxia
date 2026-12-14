@@ -66,13 +66,14 @@ func runGrokRealtimeSession(ctx context.Context, client, upstream *websocket.Con
 			upstreamMsgs.Add(1)
 			// 带 usage 的 response.done 先原样交给客户端、再结算：真要断开时，客户端先拿到这条回复，
 			// 再拿到"余额用完"的 error 事件，顺序与事实一致。
-			billAfterWrite := false
+			billAfterWrite, errorEvent := false, false
 			firstOnce.Do(func() { metrics.SetFirstTokenTime(time.Now()) })
 			if mt == websocket.BinaryMessage {
 				markAudio()
 			} else if mt == websocket.TextMessage {
 				var ev grokRealtimeEvent
 				if json.Unmarshal(msg, &ev) == nil {
+					errorEvent = ev.Type == "error"
 					terminal := grokRealtimeResponseTerminalOf(&ev)
 					if metrics.UserID > 0 {
 						if plan, detail := rounds.upstream(&ev, terminal); plan != nil {
@@ -116,6 +117,13 @@ func runGrokRealtimeSession(ctx context.Context, client, upstream *websocket.Con
 					done <- endReason{"upstream", err}
 					return
 				}
+			}
+			if errorEvent {
+				scope := clientErrorScope{RequestModel: metrics.RequestModel}
+				if biller != nil {
+					scope.Terms = []string{biller.actualModel}
+				}
+				msg = safeRealtimeErrorEvent(msg, scope)
 			}
 			clientWriteMu.Lock()
 			err = client.WriteMessage(mt, msg)
@@ -244,7 +252,7 @@ func runGrokRealtimeSession(ctx context.Context, client, upstream *websocket.Con
 		first = endReason{"server", cutoff}
 	}
 
-	// 把关闭原因原样转给另一端，然后两边都关掉；另一个泵会因读错误退出。
+	// 上游原始关闭原因只留给审计；客户端只收到标准化原因。
 	code, text := websocket.CloseNormalClosure, ""
 	var ce *websocket.CloseError
 	if errors.As(first.err, &ce) {
@@ -255,6 +263,9 @@ func runGrokRealtimeSession(ctx context.Context, client, upstream *websocket.Con
 	if code == websocket.CloseNoStatusReceived || code == websocket.CloseAbnormalClosure || code == websocket.CloseTLSHandshake {
 		// 这几个保留码不能出现在 close 帧里。
 		code = websocket.CloseGoingAway
+	}
+	if first.side == "upstream" {
+		text = realtimeCloseReason(code)
 	}
 	deadline := time.Now().Add(grokRealtimeCloseGrace)
 	msg := websocket.FormatCloseMessage(code, text)
@@ -298,4 +309,31 @@ func runGrokRealtimeSession(ctx context.Context, client, upstream *websocket.Con
 		s.CloseText = clientSafeMessage(first.err) // pack-1128：回下游打码
 	}
 	return s
+}
+
+func safeRealtimeErrorEvent(payload []byte, scope clientErrorScope) []byte {
+	var event struct {
+		ID    string          `json:"event_id"`
+		Error json.RawMessage `json:"error"`
+	}
+	_ = json.Unmarshal(payload, &event)
+	wire := gin.H{"type": "error", "error": safeClientFrameError(event.Error, scope)}
+	if event.ID != "" {
+		wire["event_id"] = event.ID
+	}
+	out, _ := json.Marshal(wire)
+	return out
+}
+
+func realtimeCloseReason(code int) string {
+	switch code {
+	case websocket.CloseNormalClosure:
+		return "session closed"
+	case websocket.CloseGoingAway:
+		return "peer connection lost"
+	case websocket.ClosePolicyViolation:
+		return "policy violation"
+	default:
+		return "connection closed"
+	}
 }

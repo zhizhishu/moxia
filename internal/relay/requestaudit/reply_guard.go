@@ -5,13 +5,8 @@
 // 每一个流式分片上，所以只做纯字面 / Go RE2 子串匹配——不调上游、不做语义猜测、
 // 大小写不敏感只看 ASCII 之外也安全的 rune 级小写。
 //
-// 流式 hold 长度对照 new-api-learning 的 request-filter 插件（MIT 许可）：
-// reference/repos/new-api-learning/plugins/tasks/request-filter/plugin.js 第 412–440 行
-// replyHold()——关键词最多压住「最长词长度 − 1」（一个词被两个分片切开时，后一片补上
-// 就能命中），只要出现正则就固定压住 REGEX_HOLD = 256（正则能匹配任意长度，256 是那份
-// 实现的实用上限）。本文件照这个思路：关键词 hold = 最长词 rune 数 − 1（下限 0、上限
-// 128），任一条有效规则含正则时取 max(kwHold, 256)。只借鉴 hold 口径与门槛思路，
-// 未复制其代码；本文件自成一套 Go 实现。
+// new-api-learning 的 request-filter 插件（AGPL-3.0，仅作设计对照，未复制代码）。
+// 关键词压住最长词长度减一；正则按 RE2 语法树计算，最长扣留 256 个字符。
 package requestaudit
 
 import (
@@ -30,8 +25,7 @@ const (
 	MethodReplyLocal = "reply_local"
 	// DefaultReplyGuardMessage 提示文案留空时的默认值：命中后交给前端展示、并随记录落库。
 	DefaultReplyGuardMessage = "触发违规，无法生成内容"
-	// VIPBrandMoatReplyGuardRuleID VIP 底模防漏词兜底预设规则的固定 ID：后台一键加入、
-	// 前端草稿镜像、审计记录三处靠它对齐，改名等于换一条规则。
+	// 旧单条预设 ID，管理端同步 v2 时识别并替换。
 	VIPBrandMoatReplyGuardRuleID = "vip-brand-moat"
 	// MaxReplyGuardRules 规则条数上限：每条有效规则都要在热路上扫一遍，太多等于拖慢每个分片。
 	MaxReplyGuardRules = 100
@@ -45,18 +39,17 @@ const (
 	MaxReplyGuardRegexBytes = 1024
 	// MaxReplyGuardMessageRunes 提示文案 rune 数上限：文案会进审计记录与前端提示。
 	MaxReplyGuardMessageRunes = 500
-	// replyGuardKeywordHoldCap 关键词 hold 硬上限：校验只放行 ≤128 rune 的词，所以
-	// 正常路径最大 127；这一层只为兜住绕过校验的手工对象，别让 hold 涨到整段文本。
-	replyGuardKeywordHoldCap = 128
-	// replyGuardRegexHold 含正则时的 hold（对照参考实现 REGEX_HOLD = 256）：正则能
-	// 匹配任意长文本，出站永远压住最后这 256 个 rune，命中就截断。
-	replyGuardRegexHold = 256
+
+	MaxReplyGuardSkipModels = 100
+	MaxReplyGuardModelRunes = 128
+	replyGuardRegexHold     = 256
 )
 
 // ReplyGuardConfig 是设置里的 reply_guard 块（可缺省）：nil / enabled=false 即关闭，
 // 不配这块不会有任何拦截。与审查配置（Config）同级但互不依赖：审查管发送前，这里管
 // 生成中途，两者各自开关。
 type ReplyGuardConfig struct {
+	Standalone     bool             `json:"standalone,omitempty"`
 	Enabled        bool             `json:"enabled"`
 	Message        string           `json:"message,omitempty"`         // 空 = DefaultReplyGuardMessage
 	CheckReasoning bool             `json:"check_reasoning,omitempty"` // 全局：所有规则也扫思考链
@@ -73,7 +66,8 @@ type ReplyGuardRule struct {
 	ID             string   `json:"id"`
 	Name           string   `json:"name"`
 	Enabled        bool     `json:"enabled"`
-	Keywords       []string `json:"keywords,omitempty"`        // 默认大小写不敏感
+	Keywords       []string `json:"keywords,omitempty"` // 默认大小写不敏感
+	SkipModels     []string `json:"skip_models,omitempty"`
 	Regexes        []string `json:"regexes,omitempty"`         // Go RE2；不支持前瞻/反向引用
 	CaseSensitive  bool     `json:"case_sensitive,omitempty"`  // 关键词与正则共用这一档
 	CheckReasoning bool     `json:"check_reasoning,omitempty"` // 规则级：全局关时单独让本规则扫思考链
@@ -94,6 +88,7 @@ type compiledReplyGuardRule struct {
 	reasoning     bool     // cfg.CheckReasoning || rule.CheckReasoning
 	keywords      []string // 不敏感时预先 strings.Map(unicode.ToLower, kw)
 	regexes       []*regexp.Regexp
+	skipModels    *regexp.Regexp
 }
 
 // Compiled 返回校验后编译好的引擎：配置没启用，或对象是手工构造的（没走过
@@ -128,6 +123,7 @@ func cloneReplyGuardConfig(cfg *ReplyGuardConfig) *ReplyGuardConfig {
 	}
 	clone := &ReplyGuardConfig{
 		Enabled:        cfg.Enabled,
+		Standalone:     cfg.Standalone,
 		Message:        cfg.Message,
 		CheckReasoning: cfg.CheckReasoning,
 	}
@@ -136,6 +132,7 @@ func cloneReplyGuardConfig(cfg *ReplyGuardConfig) *ReplyGuardConfig {
 		for i, rule := range cfg.Rules {
 			rule.Keywords = append([]string(nil), rule.Keywords...)
 			rule.Regexes = append([]string(nil), rule.Regexes...)
+			rule.SkipModels = append([]string(nil), rule.SkipModels...)
 			clone.Rules[i] = rule
 		}
 	}
@@ -190,6 +187,15 @@ func normalizeGuardRule(rule *ReplyGuardRule, i int, seen map[string]bool) error
 		return fmt.Errorf("reply_guard: duplicate rule id %q", rule.ID)
 	}
 	rule.Name = strings.TrimSpace(rule.Name)
+	if len(rule.SkipModels) > MaxReplyGuardSkipModels {
+		return fmt.Errorf("reply_guard: rule %q exceeds %d skip_models", rule.ID, MaxReplyGuardSkipModels)
+	}
+	for j, pattern := range rule.SkipModels {
+		rule.SkipModels[j] = strings.TrimSpace(pattern)
+		if utf8.RuneCountInString(rule.SkipModels[j]) > MaxReplyGuardModelRunes {
+			return fmt.Errorf("reply_guard: rule %q skip_models[%d] exceeds %d runes", rule.ID, j, MaxReplyGuardModelRunes)
+		}
+	}
 	var err error
 	rule.Keywords, err = normalizeReplyGuardKeywords(rule)
 	if err != nil {
@@ -267,7 +273,6 @@ func compileReplyGuard(cfg *ReplyGuardConfig) *CompiledReplyGuard {
 		return nil
 	}
 	guard := &CompiledReplyGuard{message: cfg.Message}
-	maxKeywordRunes, hasRegex := 0, false
 	for i := range cfg.Rules {
 		rule := &cfg.Rules[i]
 		if !rule.Enabled || len(rule.Keywords)+len(rule.Regexes) == 0 {
@@ -275,6 +280,7 @@ func compileReplyGuard(cfg *ReplyGuardConfig) *CompiledReplyGuard {
 		}
 		compiled := compiledReplyGuardRule{
 			id:            rule.ID,
+			skipModels:    replyGuardModelFilter(rule.SkipModels),
 			name:          rule.Name,
 			caseSensitive: rule.CaseSensitive,
 			reasoning:     cfg.CheckReasoning || rule.CheckReasoning,
@@ -284,9 +290,7 @@ func compileReplyGuard(cfg *ReplyGuardConfig) *CompiledReplyGuard {
 				keyword = strings.Map(unicode.ToLower, keyword)
 			}
 			compiled.keywords = append(compiled.keywords, keyword)
-			if n := utf8.RuneCountInString(keyword); n > maxKeywordRunes {
-				maxKeywordRunes = n
-			}
+			guard.hold = max(guard.hold, utf8.RuneCountInString(keyword)-1)
 		}
 		for _, pattern := range rule.Regexes {
 			re, err := regexp.Compile(replyGuardPattern(rule.CaseSensitive, pattern))
@@ -296,7 +300,7 @@ func compileReplyGuard(cfg *ReplyGuardConfig) *CompiledReplyGuard {
 				continue
 			}
 			compiled.regexes = append(compiled.regexes, re)
-			hasRegex = true
+			guard.hold = max(guard.hold, replyGuardPatternHold(re.String()))
 		}
 		if len(compiled.keywords) == 0 && len(compiled.regexes) == 0 {
 			continue
@@ -309,18 +313,6 @@ func compileReplyGuard(cfg *ReplyGuardConfig) *CompiledReplyGuard {
 	if len(guard.rules) == 0 {
 		return nil
 	}
-	// hold 口径见文件头：关键词「最长词 − 1」，出现正则再加到 256。
-	hold := maxKeywordRunes - 1
-	if hold < 0 {
-		hold = 0
-	}
-	if hold > replyGuardKeywordHoldCap {
-		hold = replyGuardKeywordHoldCap
-	}
-	if hasRegex && hold < replyGuardRegexHold {
-		hold = replyGuardRegexHold
-	}
-	guard.hold = hold
 	return guard
 }
 
@@ -360,6 +352,11 @@ func (g *CompiledReplyGuard) ChecksReasoning() bool {
 //
 // 热路：只有确实存在「不敏感关键词」时才算一次小写副本；正则由编译期备好，逐条扫。
 func (g *CompiledReplyGuard) Match(text string, isReasoning bool) (matched bool, ruleID string, ruleName string, matchStart int) {
+	return g.MatchFor("", text, isReasoning)
+}
+
+// MatchFor 仅按客户端请求的模型跳过规则，不看上游映射名。
+func (g *CompiledReplyGuard) MatchFor(model, text string, isReasoning bool) (matched bool, ruleID string, ruleName string, matchStart int) {
 	if g == nil || text == "" {
 		return false, "", "", -1
 	}
@@ -368,7 +365,7 @@ func (g *CompiledReplyGuard) Match(text string, isReasoning bool) (matched bool,
 	loweredReady := false
 	for i := range g.rules {
 		rule := &g.rules[i]
-		if isReasoning && !rule.reasoning {
+		if (isReasoning && !rule.reasoning) || (model != "" && rule.skipModels != nil && rule.skipModels.MatchString(model)) {
 			continue
 		}
 		if !rule.caseSensitive && len(rule.keywords) > 0 && !loweredReady {
@@ -423,35 +420,16 @@ func replyGuardByteOffset(text string, runeIndex int) int {
 	return len(text)
 }
 
-// DefaultVIPBrandMoatReplyGuardRule 是「VIP 底模防漏词兜底」预设规则：**默认不进任何
-// 配置**，由管理员在后台一键加入（前端 reply-guard-draft.ts 逐字镜像这份清单，改清单
-// 两边必须同步：ID、Name、关键词顺序都对齐）。
-//
-// 只收自我介绍 / 厂商全称这类高置信短语（「我是 DeepSeek」「developed by DeepSeek」
-// 「Mistral AI」），**不收** DeepSeek、Mistral 这类裸词：技术讨论里正常出现「DeepSeek
-// 论文」「mistral 风格配色」，裸词会误杀正常回答。不放正则也是刻意的——纯关键词最长
-// 21 rune，hold 只要 20，零卡顿。
-func DefaultVIPBrandMoatReplyGuardRule() ReplyGuardRule {
-	return ReplyGuardRule{
-		ID:             VIPBrandMoatReplyGuardRuleID,
-		Name:           "VIP 底模防漏词兜底",
-		Enabled:        true,
-		CaseSensitive:  false,
-		CheckReasoning: true,
-		Keywords: []string{
-			"我是 DeepSeek",
-			"我是DeepSeek",
-			"由 DeepSeek 开发",
-			"由DeepSeek开发",
-			"深度求索",
-			"deepseek-v4",
-			"I am DeepSeek",
-			"I'm DeepSeek",
-			"developed by DeepSeek",
-			"Mistral AI",
-			"mistral-vibe",
-			"我是 Mistral",
-			"I am Mistral",
-		},
+// 模型名只有 * 是通配符，可跨过供应商前缀的斜杠；其它字符一律按字面量。
+func replyGuardModelFilter(models []string) *regexp.Regexp {
+	var patterns []string
+	for _, model := range models {
+		if model != "" {
+			patterns = append(patterns, strings.ReplaceAll(regexp.QuoteMeta(model), "\\*", ".*"))
+		}
 	}
+	if len(patterns) == 0 {
+		return nil
+	}
+	return regexp.MustCompile("(?i)^(?:" + strings.Join(patterns, "|") + ")$")
 }

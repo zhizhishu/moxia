@@ -77,8 +77,8 @@ func TestResponsesImageGenerationToolBridgesToImagesEndpoint(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected responses image bridge to succeed, got %d body %s", rec.Code, rec.Body.String())
 	}
-	if rec.Header().Get("X-Moxia-Image-Bridge") != "images-generations" {
-		t.Fatalf("expected bridge header, got %q", rec.Header().Get("X-Moxia-Image-Bridge"))
+	if got := rec.Header().Values("X-Moxia-Image-Bridge"); len(got) != 0 {
+		t.Fatalf("unexpected X-Moxia-Image-Bridge header: %q", got)
 	}
 	bodyText := rec.Body.String()
 	if !strings.Contains(bodyText, `"object":"response"`) ||

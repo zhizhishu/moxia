@@ -100,12 +100,14 @@ function parseReplyGuardField(value: unknown): ReplyGuardConfig | undefined {
             enabled: rule.enabled === true,
             keywords: guardStringsOf(rule.keywords),
             regexes: guardStringsOf(rule.regexes),
+            skip_models: guardStringsOf(rule.skip_models),
             case_sensitive: rule.case_sensitive === true,
             check_reasoning: rule.check_reasoning === true,
         });
     }
     return {
         enabled: record.enabled === true,
+        standalone: record.standalone === true,
         message: typeof record.message === 'string' ? record.message : '',
         check_reasoning: record.check_reasoning === true,
         rules,
@@ -118,18 +120,21 @@ function serializeReplyGuardField(config: ReplyGuardConfig | undefined): Record<
     const rules = config.rules.map((rule) => {
         const keywords = normalizedGuardPatterns(rule.keywords);
         const regexes = normalizedGuardPatterns(rule.regexes);
+        const skipModels = normalizedGuardPatterns(rule.skip_models);
         return {
             id: rule.id.trim(),
             name: rule.name.trim(),
             enabled: rule.enabled,
             ...(keywords.length > 0 ? { keywords } : {}),
             ...(regexes.length > 0 ? { regexes } : {}),
+            ...(skipModels.length > 0 ? { skip_models: skipModels } : {}),
             ...(rule.case_sensitive ? { case_sensitive: true } : {}),
             ...(rule.check_reasoning ? { check_reasoning: true } : {}),
         };
     });
     return {
         enabled: config.enabled,
+        ...(config.standalone ? { standalone: true } : {}),
         ...(message !== '' ? { message } : {}),
         ...(config.check_reasoning ? { check_reasoning: true } : {}),
         ...(rules.length > 0 ? { rules } : {}),

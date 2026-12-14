@@ -51,9 +51,11 @@ func (h *relayHandlerPhases) finishRelayRequest() {
 		stashInternalTestError(h.c, finalErr, append(h.allAttempts, h.iter.Attempts()...))
 	}
 	h.metrics.Save(h.originalRequest.Context(), false, finalErr, h.allAttempts)
-	status, code, message := relayErrorResponse(finalErr, h.attemptSecrets...)
+	status, errType, code, message := relayErrorResponseFor(finalErr, clientErrorScope{
+		RequestModel: h.requestModel, Secrets: h.attemptSecrets, Terms: h.attemptTerms,
+	})
 	if gateExhausted {
-		status, code, message = http.StatusTooManyRequests, channelRateLimitedCode, channelRateLimitedMessage
+		status, errType, code, message = http.StatusTooManyRequests, channelRateLimitedType, channelRateLimitedCode, channelRateLimitedMessage
 	}
 	if h.c.Writer.Written() {
 		// Deferred-commit kept the stream warm with heartbeats while we failed over
@@ -71,22 +73,20 @@ func (h *relayHandlerPhases) finishRelayRequest() {
 		case inbound.InboundTypeOpenAIResponse:
 			writeResponsesFailedSSE(h.c, h.requestModel, code, message)
 		case inbound.InboundTypeAnthropic:
-			writeAnthropicErrorSSE(h.c, "api_error", message)
+			writeAnthropicErrorSSE(h.c, errType, message)
 		default:
-			writeChatErrorSSE(h.c, code, message)
+			if errType == "api_error" {
+				errType = "" // Keep the Chat upstream_error envelope for generic failures.
+			}
+			writeChatErrorSSE(h.c, code, message, errType)
 		}
 		return
-	}
-	errType := "api_error"
-	if _, typ, _, _, ok := terminalContentPolicyResponse(finalErr); ok && typ != "" {
-		errType = typ
 	}
 	if gateExhausted {
 		// 头部还没提交，才写得出节奏提示（写入后写头是无效的）。写在这里而不是靠
 		// writeFinalRetryAfterHint，是因为后者的 429 提示源自上游 Retry-After，
 		// 本终态根本没有上游，固定 1s 就是我们的口径。
 		h.c.Header("Retry-After", strconv.Itoa(channelRateLimitedRetryAfterSeconds))
-		errType = channelRateLimitedType
 	}
 	writeFinalRetryAfterHint(h.c, status, finalErr, h.iter.Attempts())
 	writeRelayErrorPreStream(h.c, h.inboundType, status, errType, code, message)

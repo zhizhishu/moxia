@@ -16,8 +16,6 @@ import (
 
 	dbmodel "github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/op"
-	"github.com/zhizhishu/moxia/internal/relay/balancer"
-	"github.com/zhizhishu/moxia/internal/relay/errorjudge"
 )
 
 const upstreamErrorBodyLimit = 16 * 1024
@@ -242,76 +240,9 @@ func attemptStatusCode(statusCode int, err error) int {
 	return statusCode
 }
 
-func relayErrorResponse(err error, exactSecrets ...string) (status int, code string, message string) {
-	status, code, message = relayErrorResponseShaped(err)
-	// 唯一出口：所有回下游的报错文案在这里统一精确替换 + 形状打码。
-	return status, code, clientSafeUpstreamMessage(message, exactSecrets...)
-}
-
-func relayErrorResponseShaped(err error) (status int, code string, message string) {
-	if status, _, code, message, ok := terminalContentPolicyResponse(err); ok {
-		return status, code, message
-	}
-	if status, code, _, ok := upstreamErrorDetails(err); ok && status >= 400 && status < 600 {
-		// A context-window overflow is a deterministic client error: no channel will
-		// accept the oversized prompt, so surface a clean 400 the client can act on
-		// (shorten the input) instead of masking it as a generic 502. The failover /
-		// breaker short-circuits live in the relay loop; this only shapes the response.
-		if isContextWindowError(err) {
-			return http.StatusBadRequest, "context_length_exceeded", contextWindowUserMessage(err)
-		}
-		// A deterministic request-shape rejection (invalid_request_error /
-		// INVALID_ARGUMENT / serde body-deserialize failure) is the CALLER's error, not
-		// the gateway's: every channel refuses the same payload, so the relay stops
-		// retrying (see isDeterministicClientRejection) and hands the upstream's own
-		// status, code and reason back instead of hiding them behind the generic
-		// moxia_* code. Secret redaction and the length cap still apply, and an
-		// explicit admin public-code / custom-message / moxia-standard setting wins.
-		if isRequestInvalidUpstreamError(err) {
-			return status, requestInvalidPublicCode(err), requestInvalidUserMessage(err)
-		}
-		// Preserve upstream client-error status independently of body redaction:
-		// callers must distinguish invalid input, auth failures and rate limits from
-		// gateway failures. The admin toggle continues to control upstream 5xx only.
-		if status >= http.StatusInternalServerError && !upstreamErrorStatusPassthrough() {
-			status = http.StatusBadGateway
-		}
-		return status, upstreamErrorPublicCode(code), upstreamErrorUserMessage(err)
-	}
-	if status, code, _, ok := localRelayErrorDetails(err); ok && code == redactBodyTooLargeCode {
-		// The caller CAN act on this one (send a smaller body), and the number is the
-		// whole point of the message, so it gets a real sentence instead of the generic
-		// local-error text. No internal routing detail is exposed either way.
-		return status, code, fmt.Sprintf(
-			"request body exceeds the redaction scan limit (%d bytes); shorten the request — nothing was forwarded upstream",
-			redactMaxScanBytes)
-	}
-	if status, code, _, ok := localRelayErrorDetails(err); ok && status >= 400 && status < 600 {
-		// Local route-selection errors carry internal detail (channel names, circuit /
-		// cooldown state) in their underlying message — never surface that to the caller.
-		// Return a clean, unified public message (the admin custom message when set, so
-		// upstream + local errors read the same); the full detail stays in the audit log
-		// + channel attempts. The safe local code (e.g. moxia_channel_circuit_open) is
-		// kept for client-side diagnosis.
-		return status, code, localErrorPublicMessage("service temporarily unavailable, please retry")
-	}
-	if status, code, _, ok := clientAbortErrorDetails(err); ok && status >= 400 && status < 600 {
-		if code == "moxia_client_timeout" {
-			return status, code, "request timed out before upstream response"
-		}
-		return status, code, "request canceled by client"
-	}
-	// Every eligible channel opened an SSE stream but ended it without producing any
-	// content (no error event either — see ChatOutbound.TransformStream, which surfaces
-	// any upstream `{"error":...}` as a real error). This is the "upstream returned
-	// empty" case, typically an oversized request the providers cannot handle or an
-	// overloaded provider that stalls then closes. Surface a distinct, actionable code
-	// instead of the opaque generic so the client knows to shorten the request rather
-	// than blindly retry the same oversized payload.
-	if isRetryableUpstreamStreamError(err) {
-		return http.StatusBadGateway, "moxia_upstream_empty_response", localErrorPublicMessage("all upstream providers returned an empty response — the request may be too large for this model's providers, or they are overloaded; try a shorter request or a different model")
-	}
-	return http.StatusBadGateway, "moxia_all_channels_failed", localErrorPublicMessage("service temporarily unavailable, please retry")
+func relayErrorResponse(err error, secrets ...string) (int, string, string) {
+	status, _, code, message := relayErrorResponseFor(err, clientErrorScope{Secrets: secrets})
+	return status, code, message
 }
 
 // localErrorPublicMessage returns the user-facing message for an octopus-internal
@@ -387,23 +318,6 @@ func earliestCircuitRetryAfter(attempts []dbmodel.ChannelAttempt) time.Duration 
 		}
 	}
 	return earliest
-}
-
-func upstreamErrorUserMessage(err error) string {
-	switch upstreamErrorBodyMode() {
-	case "custom_message":
-		if message := upstreamErrorCustomMessage(); message != "" {
-			return message
-		}
-		return "upstream request failed"
-	case dbmodel.UpstreamErrorBodyModeMoxiaStandard:
-		return "upstream request failed"
-	default:
-		if !upstreamErrorStatusPassthrough() {
-			return "upstream request failed"
-		}
-		return errSafeMessage(err) // 打码在唯一出口 relayErrorResponse 统一做
-	}
 }
 
 func configuredUpstreamErrorStrategy(base string) string {
@@ -900,63 +814,6 @@ func upstreamErrorOf(err error) *upstreamError {
 	return nil
 }
 
-// requestInvalidPublicCode is the client-facing error code for a deterministic
-// request-shape rejection. The upstream's own code (normalized) is passed through so the
-// caller can tell a malformed body from a bad parameter without reading prose. The
-// admin's unified public-code setting is deliberately NOT applied here, exactly as it is
-// not applied to the sibling context-window branch: those two codes are the caller's
-// action items ("this request is wrong"), not upstream identity leaks.
-func requestInvalidPublicCode(err error) string {
-	if upErr := upstreamErrorOf(err); upErr != nil {
-		if providerCode := normalizeErrorCode(extractUpstreamErrorCode([]byte(upErr.body))); providerCode != "" {
-			return providerCode
-		}
-	}
-	return "invalid_request_error"
-}
-
-// requestInvalidUserMessage is the client-facing message for a deterministic
-// request-shape rejection. The admin body-mode setting is honoured the same way as for
-// every other upstream error: "custom_message" keeps the operator's wording and the
-// moxia-standard mode keeps the generic one; the default "redacted_upstream" passes the
-// upstream's own reason through (secrets redacted, whitespace collapsed, length capped by
-// upstreamBodySummary) because that reason is exactly what the caller must act on.
-func requestInvalidUserMessage(err error) string {
-	switch upstreamErrorBodyMode() {
-	case "custom_message":
-		if message := upstreamErrorCustomMessage(); message != "" {
-			return message
-		}
-		return "upstream request failed"
-	case dbmodel.UpstreamErrorBodyModeMoxiaStandard:
-		return "upstream request failed"
-	}
-	if upErr := upstreamErrorOf(err); upErr != nil {
-		if detail := upstreamBodySummary(upErr.body); detail != "" {
-			return detail // 打码在唯一出口 relayErrorResponse 统一做
-		}
-	}
-	return "upstream rejected this request as invalid"
-}
-
-// contextWindowUserMessage is the client-facing message for a context-window
-// overflow. It honours the admin status-passthrough toggle like other upstream
-// errors: when passthrough is on, the real upstream reason (e.g. Anthropic's
-// "prompt is too long: 201015 tokens > 200000 maximum") is forwarded so the caller
-// sees the exact limit; otherwise a clean generic that still tells the caller what
-// to do, with no channel/secret detail leaked.
-func contextWindowUserMessage(err error) string {
-	if upstreamErrorStatusPassthrough() {
-		var upErr *upstreamError
-		if errors.As(err, &upErr) && upErr != nil {
-			if msg := extractUpstreamErrorMessage([]byte(upErr.body)); msg != "" {
-				return msg // 打码在唯一出口 relayErrorResponse 统一做
-			}
-		}
-	}
-	return "prompt is too long: the request exceeds this model's context window; reduce the input and retry"
-}
-
 // parseRetryAfter parses an HTTP Retry-After header value, which is either
 // delta-seconds (e.g. "30") or an HTTP-date. A negative/zero/invalid value
 // reports ok=false so the caller falls back to the default cooldown.
@@ -1009,40 +866,6 @@ func upstreamRetryAfter(err error) time.Duration {
 		return 0
 	}
 	return value
-}
-
-// terminalContentPolicyResponse preserves a terminal upstream request-fault
-// rejection for the caller. Stream-in-band policy errors are not upstreamError
-// instances, so without this branch they used to collapse into the generic 502
-// moxia_all_channels_failed — a status many clients retry. A payload fault is
-// deterministic: surface a 4xx (default 400 when the stream carried no HTTP
-// status), the upstream type/code, and its redacted message.
-func terminalContentPolicyResponse(err error) (status int, typ string, code string, message string, ok bool) {
-	if err == nil {
-		return 0, "", "", "", false
-	}
-	ev := failureEvidenceFromError(err, 0, false, false)
-	d := errorjudge.Judge(ev, balancer.CurrentCircuitRules())
-	if d.Category != errorjudge.CategoryContentPolicy {
-		return 0, "", "", "", false
-	}
-	status = ev.StatusCode
-	if status < 400 || status >= 500 {
-		status = http.StatusBadRequest
-	}
-	typ = ev.Type
-	if typ == "" {
-		typ = "invalid_request_error"
-	}
-	code, _ = errorjudge.StructuredPolicyDenial(ev)
-	if code == "" {
-		code = firstNonEmpty(normalizeErrorCode(ev.Code), typ)
-	}
-	message = ev.Message
-	if message == "" {
-		message = errSafeMessage(err)
-	}
-	return status, typ, code, message, true
 }
 
 func recoveryWaitFromError(err error) time.Duration {

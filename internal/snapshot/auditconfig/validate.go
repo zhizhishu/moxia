@@ -58,6 +58,7 @@ type GrayZone struct {
 }
 
 type ReplyGuardConfig struct {
+	Standalone     bool             `json:"standalone,omitempty"`
 	Enabled        bool             `json:"enabled"`
 	Message        string           `json:"message,omitempty"`
 	CheckReasoning bool             `json:"check_reasoning,omitempty"`
@@ -69,6 +70,7 @@ type ReplyGuardRule struct {
 	Name           string   `json:"name"`
 	Enabled        bool     `json:"enabled"`
 	Keywords       []string `json:"keywords,omitempty"`
+	SkipModels     []string `json:"skip_models,omitempty"`
 	Regexes        []string `json:"regexes,omitempty"`
 	CaseSensitive  bool     `json:"case_sensitive,omitempty"`
 	CheckReasoning bool     `json:"check_reasoning,omitempty"`
@@ -329,6 +331,14 @@ func validateReplyGuard(guard *ReplyGuardConfig) error {
 			return fmt.Errorf("%w: reply_guard.rules[%d].id: empty or duplicate", ErrInvalidConfig, i)
 		}
 		seen[id] = true
+		if len(r.SkipModels) > 100 {
+			return fmt.Errorf("%w: reply_guard.rules[%d] exceeds 100 skip_models", ErrInvalidConfig, i)
+		}
+		for j, s := range r.SkipModels {
+			if utf8.RuneCountInString(strings.TrimSpace(s)) > 128 {
+				return fmt.Errorf("%w: reply_guard.rules[%d].skip_models[%d] exceeds 128 runes", ErrInvalidConfig, i, j)
+			}
+		}
 		keywords, patterns := map[string]bool{}, map[string]bool{}
 		for j, s := range r.Keywords {
 			kw := strings.TrimSpace(s)

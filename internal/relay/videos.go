@@ -704,7 +704,7 @@ func writeVideoResponse(c *gin.Context, statusCode int, contentType string, body
 			return
 		}
 	}
-	c.Data(statusCode, contentType, body)
+	c.Data(statusCode, safeDownstreamContentType(contentType), body)
 }
 
 // videoForwardContent 是取成品专用的上游请求：状态码、Content-Type 和响应体

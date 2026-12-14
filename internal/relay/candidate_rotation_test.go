@@ -98,8 +98,12 @@ func TestGenuineRequestFaultsStayDeterministic(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			d := judgeFailureEvidence(tc.err, tc.err.StatusCode(), true, false)
-			if d.Category != errorjudge.CategoryContentPolicy || d.Retry != errorjudge.RetryNone || d.Rescue {
-				t.Fatalf("decision = %+v, want terminal content policy", d)
+			want := errorjudge.CategoryClientError
+			if tc.name == "content_refusal" {
+				want = errorjudge.CategoryContentPolicy
+			}
+			if d.Category != want || d.Retry != errorjudge.RetryNone || d.Rescue {
+				t.Fatalf("decision = %+v, want terminal %s", d, want)
 			}
 			if !isDeterministicClientRejection(tc.err) {
 				t.Fatal("genuine payload fault must stay a deterministic client rejection")

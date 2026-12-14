@@ -3,6 +3,7 @@
 // 不在 `npm test` 的 tests/*.test.cjs 通配里（那套是静态契约脚本），这里跑 Node 内置测试器。
 // 两个被测模块都带 `@/` 类型导入，只能「运行时用带 .ts 后缀的 URL 动态 import」加载：
 // 静态写 .ts 后缀会被 tsc 判 TS5097（未开 allowImportingTsExtensions），静态写无后缀路径 Node 又解析不到。
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { RequestAuditConfig } from '@/api/endpoints/request-audit';
@@ -40,48 +41,52 @@ function rule(patch: Partial<ReplyGuardRule> = {}): ReplyGuardRule {
         enabled: true,
         keywords: [],
         regexes: [],
+        skip_models: [],
         case_sensitive: false,
         check_reasoning: false,
         ...patch,
     };
 }
 
-test('VIP 预设逐字镜像 Go，每次调用都是新数组', async () => {
+test('VIP v2 与 Go 内嵌预设逐字段一致，无共享数组', async () => {
     const d = await draft;
-    const first = d.vipBrandMoatRule();
-    assert.deepEqual(first, {
-        id: 'vip-brand-moat',
-        name: 'VIP 底模防漏词兜底',
-        enabled: true,
-        keywords: [
-            '我是 DeepSeek', '我是DeepSeek', '由 DeepSeek 开发', '由DeepSeek开发', '深度求索', 'deepseek-v4',
-            'I am DeepSeek', "I'm DeepSeek", 'developed by DeepSeek', 'Mistral AI', 'mistral-vibe', '我是 Mistral', 'I am Mistral',
-        ],
-        regexes: [],
-        case_sensitive: false,
-        check_reasoning: true,
-    });
-    const second = d.vipBrandMoatRule();
-    assert.notEqual(second, first);
-    assert.notEqual(second.keywords, first.keywords);
-    assert.notEqual(second.regexes, first.regexes);
-    // 改上一次的返回值，下一次仍是干净的 13 条
-    second.keywords.push('污染');
-    second.regexes.push('污染');
-    assert.equal(d.vipBrandMoatRule().keywords.length, 13);
-    assert.equal(d.vipBrandMoatRule().regexes.length, 0);
+    const file = new URL('../../../../../internal/relay/requestaudit/reply_guard_preset_vip.json', import.meta.url);
+    const expected = JSON.parse(readFileSync(file, 'utf8'));
+    const first = d.vipBrandMoatRules();
+    assert.equal(first.length, 13);
+    assert.deepEqual(first, expected);
+    assert.equal(d.replyGuardProblem({ ...d.blankReplyGuard(), rules: first }), null);
+    first[0].skip_models.push('other');
+    first[1].regexes.length = 0;
+    assert.deepEqual(d.vipBrandMoatRules(), expected);
 });
 
-test('addVipBrandMoatRule 只追加一次，已有时原对象返回', async () => {
+test('同步替换旧预设，按 ID 刷新、保留开关和自定义规则', async () => {
     const d = await draft;
-    const blank = d.blankReplyGuard();
-    assert.equal(d.hasVipBrandMoatRule(blank), false);
-    const added = d.addVipBrandMoatRule(blank);
-    assert.equal(blank.rules.length, 0); // 不改入参
-    assert.equal(added.rules.length, 1);
-    assert.equal(added.rules[0].id, d.VIP_BRAND_MOAT_RULE_ID);
-    assert.equal(d.hasVipBrandMoatRule(added), true);
-    assert.equal(d.addVipBrandMoatRule(added), added); // 已有 → 原对象
+    const custom = rule({ id: 'vip-brand-moat-custom', name: 'mine' });
+    const legacy = rule({ id: d.VIP_BRAND_MOAT_RULE_ID, enabled: false });
+    const prior = { ...d.blankReplyGuard(), rules: [legacy, custom] };
+    const synced = d.syncVipBrandMoatRules(prior);
+    assert.equal(prior.rules.length, 2);
+    assert.equal(synced.rules.length, 14);
+    assert.equal(synced.rules[0], custom);
+    assert.ok(synced.rules.slice(1).every((item) => !item.enabled));
+    assert.ok(!synced.rules.some((item) => item.id === legacy.id));
+    synced.rules[1].enabled = true;
+    synced.rules[1].name = 'old';
+    const again = d.syncVipBrandMoatRules(synced);
+    assert.equal(again.rules[1].enabled, true);
+    assert.equal(again.rules[1].name, d.vipBrandMoatRules()[0].name);
+    assert.equal(again.rules[2].enabled, false);
+    assert.deepEqual(d.syncVipBrandMoatRules(again), again);
+});
+
+test('skip_models 支持换行与逗号，校验数量和单项长度', async () => {
+    const d = await draft;
+    assert.equal(d.blankReplyGuard().standalone, false);
+    assert.deepEqual(d.parseSkipModels(' a*, b，c\r\na*\n'), ['a*', 'b', 'c']);
+    assert.equal(d.replyGuardRuleProblem(rule({ skip_models: Array(101).fill('m') }), []), 'tooManyModels');
+    assert.equal(d.replyGuardRuleProblem(rule({ skip_models: ['模'.repeat(129)] }), []), 'modelTooLong');
 });
 
 test('nextReplyGuardRuleId 跳过已占用 ID', async () => {
@@ -188,7 +193,7 @@ test('withReplyGuard 保留其他键，replyGuardOf 缺省与脏值回空白', a
     const dirty: unknown = { ...base, reply_guard: { enabled: true, message: '', check_reasoning: false, rules: 'nope' } };
     assert.deepEqual(d.replyGuardOf(dirty as RequestAuditConfig), d.blankReplyGuard());
 
-    const guard: ReplyGuardConfig = { enabled: true, message: '停', check_reasoning: true, rules: [] };
+    const guard: ReplyGuardConfig = { enabled: true, standalone: false, message: '停', check_reasoning: true, rules: [] };
     const next = d.withReplyGuard(base, guard);
     assert.equal(next.reply_guard, guard);
     assert.equal(next.channel_id, base.channel_id);
@@ -217,9 +222,10 @@ test('parseReplyGuardConfig 宽容解析：非对象 undefined，布尔只认 tr
     });
     assert.deepEqual(parsed, {
         enabled: false,
+        standalone: false,
         message: '',
         check_reasoning: false,
-        rules: [{ id: 'rg1', name: '', enabled: false, keywords: ['k', 'k2'], regexes: [], case_sensitive: false, check_reasoning: true }],
+        rules: [{ id: 'rg1', name: '', enabled: false, keywords: ['k', 'k2'], regexes: [], skip_models: [], case_sensitive: false, check_reasoning: true }],
     });
 });
 
@@ -245,15 +251,17 @@ test('serializeReplyGuardConfig 对齐 omitempty，且能原样往返', async ()
     const full = a.parseReplyGuardConfig({
         enabled: true,
         message: '停',
+        standalone: true,
         check_reasoning: true,
-        rules: [{ id: 'rg1', name: 'n', enabled: false, keywords: ['k'], regexes: ['r'], case_sensitive: true, check_reasoning: true }],
+        rules: [{ id: 'rg1', name: 'n', enabled: false, keywords: ['k'], regexes: ['r'], skip_models: ['target-*'], case_sensitive: true, check_reasoning: true }],
     }) as ReplyGuardConfig;
     const serialized = a.serializeReplyGuardConfig(full);
     assert.deepEqual(serialized, {
         enabled: true,
         message: '停',
+        standalone: true,
         check_reasoning: true,
-        rules: [{ id: 'rg1', name: 'n', enabled: false, keywords: ['k'], regexes: ['r'], case_sensitive: true, check_reasoning: true }],
+        rules: [{ id: 'rg1', name: 'n', enabled: false, keywords: ['k'], regexes: ['r'], skip_models: ['target-*'], case_sensitive: true, check_reasoning: true }],
     });
     assert.deepEqual(a.parseReplyGuardConfig(serialized), full);
 });

@@ -59,17 +59,17 @@ func (ra *relayAttempt) installReplyGuard(guard *requestaudit.CompiledReplyGuard
 }
 
 // activeReplyGuard 判定这次尝试要不要挂护栏：
-//   - 入站只认三种有文本协议（chat / responses / anthropic）；其它协议不解析、不挂；
+//   - 入站只认有文本协议（chat / responses / anthropic / gemini）；其它协议不解析、不挂；
 //   - 内部测试流量不挂（判据 relay_entry.go 的 metrics.internalTest：渠道测试/模型检测
 //     的进程内入口把它置 true，检测题目要求模型自报身份，绝不能被刹）；
 //   - 方案维度：先看请求已解析的 accessPlanID，缺省再按鉴权出口的解析结果取一次；
-//   - 口径＝既有审查范围：审查总开关 + 范围命中（AuditsTarget）+ 本护栏开关。
+//   - 口径＝既有审查范围：总开关或独立生效 + 范围命中 + 本护栏开关。
 func (ra *relayAttempt) activeReplyGuard() *requestaudit.CompiledReplyGuard {
 	if ra == nil || ra.relayRequest == nil || ra.c == nil || ra.channel == nil {
 		return nil
 	}
 	switch ra.inboundType {
-	case inbound.InboundTypeOpenAIChat, inbound.InboundTypeOpenAIResponse, inbound.InboundTypeAnthropic:
+	case inbound.InboundTypeOpenAIChat, inbound.InboundTypeOpenAIResponse, inbound.InboundTypeAnthropic, inbound.InboundTypeGemini:
 	default:
 		return nil
 	}
@@ -83,22 +83,15 @@ func (ra *relayAttempt) activeReplyGuard() *requestaudit.CompiledReplyGuard {
 	return replyGuardFor(currentReplyGuardConfig(), planID, ra.channel.ID)
 }
 
-// replyGuardFor 是纯函数判据（单测直测）：nil/审查关/范围关/护栏关/范围外一律不激活。
+// 独立生效仅豁免审查总开关，不扩大范围，也不能覆盖排除项。
 func replyGuardFor(cfg *requestaudit.Config, planID, channelID int) *requestaudit.CompiledReplyGuard {
-	if cfg == nil || !cfg.Enabled || cfg.AuditScope() == requestaudit.ScopeOff {
+	if cfg == nil || cfg.ReplyGuard == nil || (!cfg.Enabled && !cfg.ReplyGuard.Standalone) {
 		return nil
 	}
-	if cfg.ReplyGuard == nil || !cfg.ReplyGuard.Enabled {
+	if cfg.AuditScope() == requestaudit.ScopeOff || !cfg.ScopeAllows(planID, channelID) {
 		return nil
 	}
-	compiled := cfg.ReplyGuard.Compiled()
-	if compiled == nil {
-		return nil
-	}
-	if !cfg.AuditsTarget(planID, channelID) {
-		return nil
-	}
-	return compiled
+	return cfg.ReplyGuard.Compiled()
 }
 
 func currentReplyGuardConfig() *requestaudit.Config {
@@ -138,18 +131,20 @@ func recordReplyGuardStop(meta replyGuardMeta, hit replyGuardHit) {
 // —— 非流式（whole）整段匹配：writer 的收尾口径，纯函数 ——
 //
 // matchReplyGuardWhole 解析非流式响应体并返回替换体；未命中/解析失败 = 不拦（原样写出）。
-func matchReplyGuardWhole(protocol inbound.InboundType, body []byte, guard *requestaudit.CompiledReplyGuard) ([]byte, *replyGuardHit) {
+func matchReplyGuardWhole(protocol inbound.InboundType, body []byte, guard *requestaudit.CompiledReplyGuard, model string) ([]byte, *replyGuardHit) {
 	switch protocol {
+	case inbound.InboundTypeGemini:
+		return matchReplyGuardGeminiWhole(body, guard, model)
 	case inbound.InboundTypeOpenAIResponse:
-		return matchReplyGuardResponsesWhole(body, guard)
+		return matchReplyGuardResponsesWhole(body, guard, model)
 	case inbound.InboundTypeAnthropic:
-		return matchReplyGuardAnthropicWhole(body, guard)
+		return matchReplyGuardAnthropicWhole(body, guard, model)
 	default:
-		return matchReplyGuardChatWhole(body, guard)
+		return matchReplyGuardChatWhole(body, guard, model)
 	}
 }
 
-func matchReplyGuardChatWhole(body []byte, guard *requestaudit.CompiledReplyGuard) ([]byte, *replyGuardHit) {
+func matchReplyGuardChatWhole(body []byte, guard *requestaudit.CompiledReplyGuard, model string) ([]byte, *replyGuardHit) {
 	var doc struct {
 		ID      json.RawMessage `json:"id"`
 		Created json.RawMessage `json:"created"`
@@ -172,7 +167,7 @@ func matchReplyGuardChatWhole(body []byte, guard *requestaudit.CompiledReplyGuar
 			texts = append(texts, text)
 		}
 	}
-	hit := matchReplyGuardTexts(guard, texts, replyGuardContent)
+	hit := matchReplyGuardTexts(guard, model, texts, replyGuardContent)
 	if hit == nil && guard.ChecksReasoning() {
 		texts = texts[:0]
 		for _, choice := range doc.Choices {
@@ -184,7 +179,7 @@ func matchReplyGuardChatWhole(body []byte, guard *requestaudit.CompiledReplyGuar
 				texts = append(texts, text)
 			}
 		}
-		hit = matchReplyGuardTexts(guard, texts, replyGuardReasoning)
+		hit = matchReplyGuardTexts(guard, model, texts, replyGuardReasoning)
 	}
 	if hit == nil {
 		return nil, nil
@@ -206,7 +201,7 @@ func matchReplyGuardChatWhole(body []byte, guard *requestaudit.CompiledReplyGuar
 	return encodeReplyGuardJSON(replacement), hit
 }
 
-func matchReplyGuardResponsesWhole(body []byte, guard *requestaudit.CompiledReplyGuard) ([]byte, *replyGuardHit) {
+func matchReplyGuardResponsesWhole(body []byte, guard *requestaudit.CompiledReplyGuard, model string) ([]byte, *replyGuardHit) {
 	type textPart struct {
 		Type string `json:"type"`
 		Text string `json:"text"`
@@ -241,7 +236,7 @@ func matchReplyGuardResponsesWhole(body []byte, guard *requestaudit.CompiledRepl
 					texts = append(texts, part.Text)
 				}
 			}
-			if hit = matchReplyGuardTexts(guard, texts, replyGuardReasoning); hit != nil {
+			if hit = matchReplyGuardTexts(guard, model, texts, replyGuardReasoning); hit != nil {
 				break
 			}
 		}
@@ -252,7 +247,7 @@ func matchReplyGuardResponsesWhole(body []byte, guard *requestaudit.CompiledRepl
 			if part.Type != "output_text" || part.Text == "" {
 				continue
 			}
-			if matched, ruleID, ruleName, start := guard.Match(part.Text, false); matched {
+			if matched, ruleID, ruleName, start := guard.MatchFor(model, part.Text, false); matched {
 				hit = &replyGuardHit{ruleID: ruleID, ruleName: ruleName, kind: replyGuardContent, sample: replyGuardSample(part.Text, start)}
 				itemID = item.ID
 				break
@@ -266,7 +261,7 @@ func matchReplyGuardResponsesWhole(body []byte, guard *requestaudit.CompiledRepl
 		return nil, nil
 	}
 	if itemID == "" {
-		itemID = "msg_reply_guard"
+		itemID = newReplyGuardItemID()
 	}
 	part := map[string]any{"type": "output_text", "text": guard.Message(), "annotations": []any{}}
 	item := map[string]any{"type": "message", "id": itemID, "status": "incomplete", "role": "assistant", "content": []any{part}}
@@ -283,7 +278,7 @@ func matchReplyGuardResponsesWhole(body []byte, guard *requestaudit.CompiledRepl
 	return encodeReplyGuardJSON(replacement), hit
 }
 
-func matchReplyGuardAnthropicWhole(body []byte, guard *requestaudit.CompiledReplyGuard) ([]byte, *replyGuardHit) {
+func matchReplyGuardAnthropicWhole(body []byte, guard *requestaudit.CompiledReplyGuard, model string) ([]byte, *replyGuardHit) {
 	var doc struct {
 		ID      json.RawMessage `json:"id"`
 		Model   json.RawMessage `json:"model"`
@@ -303,7 +298,7 @@ func matchReplyGuardAnthropicWhole(body []byte, guard *requestaudit.CompiledRepl
 			texts = append(texts, block.Text)
 		}
 	}
-	hit := matchReplyGuardTexts(guard, texts, replyGuardContent)
+	hit := matchReplyGuardTexts(guard, model, texts, replyGuardContent)
 	if hit == nil && guard.ChecksReasoning() {
 		texts = texts[:0]
 		for _, block := range doc.Content {
@@ -311,7 +306,7 @@ func matchReplyGuardAnthropicWhole(body []byte, guard *requestaudit.CompiledRepl
 				texts = append(texts, block.Thinking)
 			}
 		}
-		hit = matchReplyGuardTexts(guard, texts, replyGuardReasoning)
+		hit = matchReplyGuardTexts(guard, model, texts, replyGuardReasoning)
 	}
 	if hit == nil {
 		return nil, nil
@@ -330,12 +325,12 @@ func matchReplyGuardAnthropicWhole(body []byte, guard *requestaudit.CompiledRepl
 }
 
 // matchReplyGuardTexts 逐段单扫（不做跨字段拼接）：第一段命中即返回。
-func matchReplyGuardTexts(guard *requestaudit.CompiledReplyGuard, texts []string, kind replyGuardTextKind) *replyGuardHit {
+func matchReplyGuardTexts(guard *requestaudit.CompiledReplyGuard, model string, texts []string, kind replyGuardTextKind) *replyGuardHit {
 	for _, text := range texts {
 		if text == "" {
 			continue
 		}
-		if matched, ruleID, ruleName, start := guard.Match(text, kind == replyGuardReasoning); matched {
+		if matched, ruleID, ruleName, start := guard.MatchFor(model, text, kind == replyGuardReasoning); matched {
 			return &replyGuardHit{ruleID: ruleID, ruleName: ruleName, kind: kind, sample: replyGuardSample(text, start)}
 		}
 	}

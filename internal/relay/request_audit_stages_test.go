@@ -128,3 +128,33 @@ func TestLocalAndPolicyBlocksLinkExactlyOneLogAndReturnSuccessSlot(t *testing.T)
 		t.Fatalf("blocked traces: %d", found)
 	}
 }
+
+func TestStandaloneReplyGuardRespectsScope(t *testing.T) {
+	var settings auditSnapshot
+	cfg := settings.resolve(`{"enabled":false,"scope":"channels","plan_ids":[2],"exclude_channel_ids":[8],
+		"reply_guard":{"enabled":true,"standalone":true,"rules":[{"id":"test","enabled":true,"keywords":["guard"],"skip_models":["safe-*"]}]}}`, nil)
+	if cfg == nil || cfg.AuditsTarget(2, 7) || replyGuardFor(cfg, 2, 7) == nil ||
+		replyGuardFor(cfg, 3, 7) != nil || replyGuardFor(cfg, 2, 8) != nil {
+		t.Fatal("standalone must only bypass the master switch")
+	}
+	guard := replyGuardFor(cfg, 2, 7)
+	for kind, body := range map[string]string{
+		"application/json":  `{"model":"other","choices":[{"message":{"content":"guard"}}]}`,
+		"text/event-stream": replyGuardChatEvent("gu") + replyGuardChatFinalEvent("ard"),
+	} {
+		w, _, rec, _ := replyGuardTestWriter(t, inbound.InboundTypeOpenAIChat, kind, 200, guard)
+		w.meta.requestModel = "SAFE-test"
+		replyGuardWrite(t, w, body)
+		if _, err := w.finish(200, nil); err != nil || rec.Body.String() != body {
+			t.Fatalf("skip_models did not use the request model: %q, %v", rec.Body.String(), err)
+		}
+	}
+	off := *cfg
+	off.Scope = requestaudit.ScopeOff
+	if replyGuardFor(&off, 2, 7) != nil {
+		t.Fatal("standalone bypassed disabled scope")
+	}
+	if replyGuardFor(settings.resolve(`{"enabled":false,"scope":"global","reply_guard":{"enabled":true,"rules":[{"id":"x","keywords":["hit"],"enabled":true}]}}`, nil), 2, 7) != nil {
+		t.Fatal("legacy guard ignored disabled master switch")
+	}
+}

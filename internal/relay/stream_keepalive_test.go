@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	dbmodel "github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/op"
 	"github.com/zhizhishu/moxia/internal/transformer/inbound"
 	"github.com/zhizhishu/moxia/internal/transformer/outbound"
-	"github.com/gin-gonic/gin"
 )
 
 func TestAnthropicStreamForwardsPingKeepalive(t *testing.T) {
@@ -271,8 +271,8 @@ func TestAnthropicStreamFallsBackToNonStreamUpstream(t *testing.T) {
 	if calls != 2 {
 		t.Fatalf("expected stream request plus non-stream fallback, got %d calls", calls)
 	}
-	if rec.Header().Get("X-Moxia-Stream-Fallback") != "non-stream-upstream" {
-		t.Fatalf("expected fallback header, got %q", rec.Header().Get("X-Moxia-Stream-Fallback"))
+	if got := rec.Header().Values("X-Moxia-Stream-Fallback"); len(got) != 0 {
+		t.Fatalf("unexpected X-Moxia-Stream-Fallback header: %q", got)
 	}
 	body := rec.Body.String()
 	for _, want := range []string{"message_start", `"text":"OK"`, "message_stop"} {
@@ -485,7 +485,7 @@ data: {"type":"message_stop"}
 	if calls != 1 {
 		t.Fatalf("expected one stream upstream call, got %d", calls)
 	}
-	if got := rec.Header().Get("X-Moxia-Stream-Fallback"); got != "" {
+	if got := rec.Header().Values("X-Moxia-Stream-Fallback"); len(got) != 0 {
 		t.Fatalf("did not expect fallback header, got %q", got)
 	}
 	if body := rec.Body.String(); !strings.Contains(body, `"text":"OK"`) || strings.Contains(body, "Service Unavailable") {

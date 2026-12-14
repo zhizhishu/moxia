@@ -8,6 +8,7 @@ package errorjudge
 
 import (
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -105,20 +106,10 @@ type Decision struct {
 
 func (d Decision) ShouldRetry() bool { return d.Retry != "" && d.Retry != RetryNone }
 
-// Terminal request-fault codes borrowed from CLIProxyAPI
-// internal/clienterror/client_error.go requestFaultCodes/requestFaultTypes.
-// These are payload faults: resending the same bytes to another credential or
-// channel can only fail the same way, so they must neither rescue nor poison
-// channel health.
-var defaultContentPolicyTerms = []string{
-	"cyber_policy",
-	"cyber_policy_violation",
-	"bio_policy",
-	"misalignment_policy_violation",
-	"content_policy_violation",
-	"image_content_policy_violation",
-	"content_policy",
-	"safety_policy",
+var defaultContentPolicyTerms = slices.Clone(policyDenialCodes)
+
+// RequestFaultCodes are payload faults, not refusals on policy grounds.
+var RequestFaultCodes = []string{
 	"context_length_exceeded",
 	"message_too_big",
 	"string_above_max_length",
@@ -136,15 +127,7 @@ var defaultContentPolicyTerms = []string{
 // identifier instead of a copy of the literal text.
 const RuleFirstTokenTimeoutUncommitted = "upstream.first_token_timeout_uncommitted"
 
-// policyDenialCodes is the exact-match subset of defaultContentPolicyTerms that
-// really means "the upstream refused this content on policy grounds".
-//
-// 为什么另列一份而不是直接用整张词表：baseDecision 那套判定为了不放过真拒绝，
-// 对 code/type/正文都做了「包含即命中」，连 invalid_request_error、
-// context_length_exceeded 这类通用请求错也算进 content_policy。那是「这一次怎么处理」
-// 的口径，不能拿来当「这份内容以后 10 分钟都别再发给上游」的依据——否则一个
-// 写错参数的请求会把用户正常内容拦在本地。这里只认**结构化 envelope 里 code/type
-// 精确等于**下面某一条的情况（next-1130 第 2 件）。
+// Policy replay requires an exact structured code, not a text match.
 var policyDenialCodes = []string{
 	"cyber_policy",
 	"cyber_policy_violation",
@@ -204,16 +187,28 @@ func baseDecision(ev Evidence) Decision {
 	// capability problems, not payload faults: the same bytes may succeed on
 	// another key or channel, so the sweep must rotate candidates instead of
 	// ending as a client error. Waiting cannot fix either, so they never rescue.
-	// A 429 quota exhaustion that the upstream says cannot be waited out arrives as
-	// Evidence.CandidateRotation from the relay bridge (which owns the Retry-After
-	// and "try again" heuristics). Order matters: this branch must run before the
-	// content-policy term scan, whose generic invalid_request_error term would
-	// otherwise swallow a model_not_found envelope that pairs the two.
+	// The relay bridge also sets CandidateRotation for exhausted quota without a retry window.
 	if ev.StatusCode == http.StatusPaymentRequired || isModelNotFoundCode(code, typ) || ev.CandidateRotation {
 		return Decision{Category: CategoryCandidateRotation, Retry: RetryNextKey, KeyEffect: EffectNone, ChannelEffect: EffectNone, Rescue: false, CountFailure: true, RuleID: "upstream.candidate_rotation", Reason: "credential/model unavailable; rotate candidates instead of ending the request"}
 	}
 
-	terms := append([]string(nil), defaultContentPolicyTerms...)
+	if ev.StatusCode == http.StatusUnauthorized {
+		if containsAny(text,
+			"user account is not active",
+			"account is not active",
+			"account suspended",
+			"account deactivated",
+			"account disabled",
+			"key revoked",
+			"api key revoked",
+			"invalid_api_key",
+		) {
+			return Decision{Category: CategoryStrongAuth, Retry: RetryNextKey, KeyEffect: EffectDisableKey, ChannelEffect: EffectNone, Rescue: true, CountFailure: false, RuleID: "auth.strong_disable_key", Reason: "upstream says the credential/account is dead"}
+		}
+		return Decision{Category: CategoryAuth, Retry: RetryNextKey, KeyEffect: EffectCooldownKey, ChannelEffect: EffectRecordFailure, Rescue: true, CountFailure: true, Cooldown: 15 * time.Minute, RuleID: "auth.ambiguous_credential", Reason: "ambiguous 401 may be a flaky gateway"}
+	}
+
+	terms := slices.Clone(defaultContentPolicyTerms)
 	for _, term := range ev.ContentPolicyTerms {
 		if term = strings.ToLower(strings.TrimSpace(term)); term != "" {
 			terms = append(terms, term)
@@ -230,7 +225,7 @@ func baseDecision(ev Evidence) Decision {
 
 	// Explicit request rejections borrowed from gpt-load
 	// internal/execution/request_rejection.go:5-15, with cyber_policy added above.
-	if ev.ExplicitClientRejection || containsAny(text, "context_length_exceeded", "invalid_parameter", "prompt is too long") {
+	if ev.ExplicitClientRejection || (ev.StatusCode != http.StatusTooManyRequests && ev.StatusCode < 500 && containsAny(text, "invalid_parameter", "prompt is too long")) {
 		return Decision{Category: CategoryClientError, Retry: RetryNone, KeyEffect: EffectNone, ChannelEffect: EffectNone, Rescue: false, CountFailure: false, RuleID: "request.explicit_rejection", Reason: "deterministic request rejection"}
 	}
 
@@ -255,20 +250,8 @@ func baseDecision(ev Evidence) Decision {
 		return Decision{Category: CategoryRateLimited, Retry: RetryNextChannel, KeyEffect: EffectCooldownKey, ChannelEffect: EffectRecordFailure, Rescue: true, CountFailure: true, Cooldown: maxDuration(5*time.Second, ev.RetryAfter), RuleID: "upstream.transient_capacity", Reason: "400/422 body carries generic transient-capacity evidence"}
 	}
 
-	if ev.StatusCode == http.StatusUnauthorized {
-		if containsAny(text,
-			"user account is not active",
-			"account is not active",
-			"account suspended",
-			"account deactivated",
-			"account disabled",
-			"key revoked",
-			"api key revoked",
-			"invalid_api_key",
-		) {
-			return Decision{Category: CategoryStrongAuth, Retry: RetryNextKey, KeyEffect: EffectDisableKey, ChannelEffect: EffectNone, Rescue: true, CountFailure: false, RuleID: "auth.strong_disable_key", Reason: "upstream says the credential/account is dead"}
-		}
-		return Decision{Category: CategoryAuth, Retry: RetryNextKey, KeyEffect: EffectCooldownKey, ChannelEffect: EffectRecordFailure, Rescue: true, CountFailure: true, Cooldown: 15 * time.Minute, RuleID: "auth.ambiguous_credential", Reason: "ambiguous 401 may be a flaky gateway"}
+	if ev.StatusCode != http.StatusTooManyRequests && ev.StatusCode < 500 && containsAny(text, RequestFaultCodes...) {
+		return Decision{Category: CategoryClientError, Retry: RetryNone, KeyEffect: EffectNone, ChannelEffect: EffectNone, RuleID: "request.fault", Reason: "deterministic request fault"}
 	}
 
 	if ev.StatusCode == http.StatusTooManyRequests || containsAny(text, "rate_limit", "rate limit", "too_many_requests", "throttl") {

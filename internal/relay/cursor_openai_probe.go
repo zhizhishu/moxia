@@ -5,10 +5,11 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
+	"github.com/gin-gonic/gin"
 	"github.com/zhizhishu/moxia/internal/transformer/inbound"
 	transformerModel "github.com/zhizhishu/moxia/internal/transformer/model"
-	"github.com/gin-gonic/gin"
 )
 
 func maybeHandleCursorEmptyOpenAIProbe(c *gin.Context, inboundType inbound.InboundType, req *transformerModel.InternalLLMRequest, body []byte, err error) bool {
@@ -68,7 +69,6 @@ func writeCursorEmptyOpenAIProbeResponse(c *gin.Context, req *transformerModel.I
 	if modelName == "" {
 		modelName = "gpt-4o"
 	}
-	c.Header("X-Moxia-Local-Validation", cursorEmptyProbeCode)
 
 	if inboundType == inbound.InboundTypeOpenAIResponse {
 		if stream {
@@ -92,9 +92,9 @@ func writeCursorEmptyOpenAIProbeResponse(c *gin.Context, req *transformerModel.I
 
 func cursorEmptyProbeOpenAIChatJSON(modelName string) map[string]any {
 	return map[string]any{
-		"id":      "chatcmpl-moxia_cursor_empty_probe",
+		"id":      newChatCompletionID(),
 		"object":  "chat.completion",
-		"created": 0,
+		"created": time.Now().Unix(),
 		"model":   modelName,
 		"choices": []map[string]any{{
 			"index":         0,
@@ -113,10 +113,11 @@ func cursorEmptyProbeOpenAIChatJSON(modelName string) map[string]any {
 }
 
 func cursorEmptyProbeOpenAIChatStream(modelName string) string {
+	id, created := newChatCompletionID(), time.Now().Unix()
 	chunk := map[string]any{
-		"id":      "chatcmpl-moxia_cursor_empty_probe",
+		"id":      id,
 		"object":  "chat.completion.chunk",
-		"created": 0,
+		"created": created,
 		"model":   modelName,
 		"choices": []map[string]any{{
 			"index":         0,
@@ -128,9 +129,9 @@ func cursorEmptyProbeOpenAIChatStream(modelName string) string {
 		}},
 	}
 	doneChunk := map[string]any{
-		"id":      "chatcmpl-moxia_cursor_empty_probe",
+		"id":      id,
 		"object":  "chat.completion.chunk",
-		"created": 0,
+		"created": created,
 		"model":   modelName,
 		"choices": []map[string]any{{
 			"index":         0,
@@ -144,37 +145,30 @@ func cursorEmptyProbeOpenAIChatStream(modelName string) string {
 
 func cursorEmptyProbeOpenAIResponsesJSON(modelName string) map[string]any {
 	return map[string]any{
-		"id":     "resp_moxia_cursor_empty_probe",
-		"object": "response",
-		"model":  modelName,
-		"status": "completed",
-		"output": []any{},
-		"usage":  map[string]int{"input_tokens": 0, "output_tokens": 0, "total_tokens": 0},
+		"id":         newResponsesID(),
+		"created_at": time.Now().Unix(),
+		"object":     "response",
+		"model":      modelName,
+		"status":     "completed",
+		"output":     []any{},
+		"usage":      map[string]int{"input_tokens": 0, "output_tokens": 0, "total_tokens": 0},
 	}
 }
 
 func cursorEmptyProbeOpenAIResponsesStream(modelName string) string {
+	response := cursorEmptyProbeOpenAIResponsesJSON(modelName)
 	created := map[string]any{
 		"type": "response.created",
 		"response": map[string]any{
-			"id":     "resp_moxia_cursor_empty_probe",
-			"object": "response",
-			"model":  modelName,
-			"status": "in_progress",
-			"output": []any{},
+			"id":         response["id"],
+			"created_at": response["created_at"],
+			"object":     "response",
+			"model":      modelName,
+			"status":     "in_progress",
+			"output":     []any{},
 		},
 	}
-	completed := map[string]any{
-		"type": "response.completed",
-		"response": map[string]any{
-			"id":     "resp_moxia_cursor_empty_probe",
-			"object": "response",
-			"model":  modelName,
-			"status": "completed",
-			"output": []any{},
-			"usage":  map[string]int{"input_tokens": 0, "output_tokens": 0, "total_tokens": 0},
-		},
-	}
+	completed := map[string]any{"type": "response.completed", "response": response}
 	data1, _ := json.Marshal(created)
 	data2, _ := json.Marshal(completed)
 	return fmt.Sprintf("event: response.created\ndata: %s\n\nevent: response.completed\ndata: %s\n\ndata: [DONE]\n\n", string(data1), string(data2))

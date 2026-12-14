@@ -1,5 +1,4 @@
-// reply_guard_sse.go — 流式护栏的 SSE 半场（从 reply_guard_writer.go 拆出，守住单文件行数）：
-// 事件切分、三协议增量分类、按通道扣留与终态帧合成。上游事件只在整帧原样放行时写下游；
+// SSE 事件切分、按通道扣留与终态帧合成。
 // 工具调用/签名等结构化帧整帧直通（对照 nemo-guardrails buffer.py:299，Apache-2.0）；
 // 心跳（纯注释 / ping）立即写出且不冲刷 pending，其它非文本事件先放出扣留再原样写出。
 package relay
@@ -126,9 +125,11 @@ func (w *replyGuardWriter) emitPendingLocked(event replyGuardPending) error {
 	return w.outLocked(event.raw)
 }
 
-// releaseLocked 从队首放出事件：all=false 时只放「通道累计 rune − 队首结束点 ≥ hold」
-// 的（即永远压住最后 hold 个 rune，hold=0 立即放），all=true 放净。
+// releaseLocked 仅放行超出 hold 窗口的完整帧；all=true 放净。
 func (w *replyGuardWriter) releaseLocked(all bool) error {
+	if w.gemini != nil {
+		return w.releaseGeminiLocked(all)
+	}
 	hold := w.guard.HoldRunes()
 	for len(w.pending) > 0 && (all || w.runes-w.pending[0].end >= hold) {
 		event := w.pending[0]
@@ -152,7 +153,7 @@ func (w *replyGuardWriter) passEventLocked(raw []byte) error {
 }
 
 func (w *replyGuardWriter) scanSegmentLocked(text string, kind replyGuardTextKind) bool {
-	matched, ruleID, ruleName, start := w.guard.Match(text, kind == replyGuardReasoning)
+	matched, ruleID, ruleName, start := w.guard.MatchFor(w.meta.requestModel, text, kind == replyGuardReasoning)
 	if !matched {
 		return false
 	}
@@ -172,7 +173,7 @@ func (w *replyGuardWriter) textEventLocked(key string, kind replyGuardTextKind, 
 		w.held, w.responsesPart = "", ""
 	}
 	window := w.held + text
-	if matched, ruleID, ruleName, start := w.guard.Match(window, kind == replyGuardReasoning); matched {
+	if matched, ruleID, ruleName, start := w.guard.MatchFor(w.meta.requestModel, window, kind == replyGuardReasoning); matched {
 		w.stopStreamLocked(window, start, kind, ruleID, ruleName)
 		return nil
 	}
@@ -182,8 +183,7 @@ func (w *replyGuardWriter) textEventLocked(key string, kind replyGuardTextKind, 
 	return w.releaseLocked(false)
 }
 
-// emptyTextEventLocked 是「只有 role / 空 delta / 未开思考链扫描的 reasoning」事件：
-// 队列为空时直接透传不滞留（避免关闭思考链扫描时纯思考帧积压），队列非空时挂在当前通道尾部保序。
+// 空增量只在已有扣留队列时等待，以保持帧顺序。
 func (w *replyGuardWriter) emptyTextEventLocked(raw []byte) error {
 	if len(w.pending) == 0 {
 		return w.outLocked(raw)
@@ -206,7 +206,7 @@ func (w *replyGuardWriter) handleSSEEventLocked(raw []byte) error {
 	case inbound.InboundTypeAnthropic:
 		return w.handleAnthropicEventLocked(frame, raw)
 	default:
-		return w.handleChatEventLocked(frame, raw)
+		return w.dispatchDefaultEventLocked(frame, raw)
 	}
 }
 
@@ -391,7 +391,7 @@ func (w *replyGuardWriter) stopStreamLocked(window string, start int, kind reply
 	case inbound.InboundTypeAnthropic:
 		w.stopAnthropicLocked(safe, kind, sep, message)
 	default:
-		w.stopChatLocked(safe, kind, sep, message)
+		w.dispatchDefaultStopLocked(safe, kind, sep, message)
 	}
 	w.buf, w.pending, w.held = nil, nil, ""
 	w.ResponseWriter.Flush()
@@ -437,7 +437,7 @@ func (w *replyGuardWriter) stopResponsesLocked(safe, sep, message string) {
 	}
 	if w.hit.kind == replyGuardReasoning {
 		w.closeResponseReasoning(safe)
-		w.itemID, w.outputIndex, w.contentIndex = "msg_reply_guard", w.maxOutputIndex+1, 0
+		w.itemID, w.outputIndex, w.contentIndex = newReplyGuardItemID(), w.maxOutputIndex+1, 0
 		w.responsesPart, safe, sep = "", "", ""
 		w.emitFrameLocked(w.responsesFrameLocked("response.output_item.added", map[string]any{
 			"output_index": w.outputIndex, "item": map[string]any{"type": "message", "id": w.itemID, "status": "in_progress", "role": "assistant", "content": []any{}},
@@ -448,7 +448,7 @@ func (w *replyGuardWriter) stopResponsesLocked(safe, sep, message string) {
 	}
 	itemID := w.itemID
 	if itemID == "" {
-		itemID = "msg_reply_guard"
+		itemID = newReplyGuardItemID()
 	}
 	full := w.responsesPart + safe + sep + message
 	w.emitFrameLocked(w.responsesFrameLocked("response.output_text.delta", map[string]any{

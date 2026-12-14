@@ -7,13 +7,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gin-gonic/gin"
 	"github.com/zhizhishu/moxia/internal/db"
 	dbmodel "github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/op"
 	"github.com/zhizhishu/moxia/internal/transformer/inbound"
 	geminiInbound "github.com/zhizhishu/moxia/internal/transformer/inbound/gemini"
 	transformerModel "github.com/zhizhishu/moxia/internal/transformer/model"
-	"github.com/gin-gonic/gin"
 )
 
 func TestHandlerInterceptsEmptyClientRequestsWithoutStats(t *testing.T) {
@@ -231,7 +231,7 @@ func TestHandlerSatisfiesCursorAnthropicEmptyProbeLocally(t *testing.T) {
 	gotBody := rec.Body.String()
 	if !strings.Contains(gotBody, "event: message_start") ||
 		!strings.Contains(gotBody, "event: message_stop") ||
-		!strings.Contains(gotBody, "msg_moxia_cursor_empty_probe") {
+		!strings.Contains(gotBody, `"id":"msg_01`) || len(rec.Header().Values("X-Moxia-Local-Validation")) != 0 {
 		t.Fatalf("expected anthropic stream probe response, got %s", gotBody)
 	}
 
@@ -293,14 +293,14 @@ func TestHandlerSatisfiesCursorOpenAIEmptyProbeLocally(t *testing.T) {
 			inboundType: inbound.InboundTypeOpenAIChat,
 			path:        "/v1/chat/completions",
 			body:        `{"model":"gpt-5.5","messages":[],"max_tokens":128000,"stream":true,"tools":[]}`,
-			wantSignal:  "chatcmpl-moxia_cursor_empty_probe",
+			wantSignal:  `"id":"chatcmpl-`,
 		},
 		{
 			name:        "responses",
 			inboundType: inbound.InboundTypeOpenAIResponse,
 			path:        "/v1/responses",
 			body:        `{"model":"gpt-5.5","max_output_tokens":128000,"stream":true,"tools":[]}`,
-			wantSignal:  "resp_moxia_cursor_empty_probe",
+			wantSignal:  `"id":"resp_`,
 		},
 	}
 
@@ -327,7 +327,7 @@ func TestHandlerSatisfiesCursorOpenAIEmptyProbeLocally(t *testing.T) {
 			if rec.Code != http.StatusOK {
 				t.Fatalf("expected local cursor probe 200, got %d body %s", rec.Code, rec.Body.String())
 			}
-			if gotBody := rec.Body.String(); !strings.Contains(gotBody, tt.wantSignal) || !strings.Contains(gotBody, "data: [DONE]") {
+			if gotBody := rec.Body.String(); !strings.Contains(gotBody, tt.wantSignal) || !strings.Contains(gotBody, "data: [DONE]") || len(rec.Header().Values("X-Moxia-Local-Validation")) != 0 {
 				t.Fatalf("expected OpenAI stream probe response, got %s", gotBody)
 			}
 
@@ -437,7 +437,7 @@ func TestCursorAnthropicBlankMessageProbeIsLocal(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected cursor blank-message probe to stay local, got %d body %s", rec.Code, rec.Body.String())
 	}
-	if gotBody := rec.Body.String(); !strings.Contains(gotBody, "msg_moxia_cursor_empty_probe") {
+	if gotBody := rec.Body.String(); !strings.Contains(gotBody, `"id":"msg_01`) || len(rec.Header().Values("X-Moxia-Local-Validation")) != 0 {
 		t.Fatalf("expected cursor local probe response, got %s", gotBody)
 	}
 	logs, err := op.RelayLogList(ctx, nil, nil, 1, 10, nil)

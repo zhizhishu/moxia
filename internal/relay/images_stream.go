@@ -210,7 +210,7 @@ func proxySSEWithOptions(ctx context.Context, c *gin.Context, respUp *http.Respo
 		}
 		// 原始诊断只进内部日志（按 pack-1128 口径原文保留），客户端只拿打码后的一句。
 		log.Warnf("images upstream stream error event: event=%q message=%s", eventName, upstreamBodySummary(diagnostic))
-		safeFrame := [][]byte{imagesSSESafeErrorLine(diagnostic, options.ClientSafeSecrets), []byte("\n")}
+		safeFrame := [][]byte{imagesSSESafeErrorLine(diagnostic, options.clientScope()), []byte("\n")}
 		if err := emitLines(safeFrame, true); err != nil {
 			return err
 		}
@@ -253,16 +253,16 @@ func proxySSEWithOptions(ctx context.Context, c *gin.Context, respUp *http.Respo
 		}
 		lines := append(append([][]byte(nil), pendingShell...), frame.lines...)
 		pendingShell, pendingShellBytes = nil, 0
-		var err error
 		if frameMode && carriesPayload {
-			err = endStreamOnUpstreamError(frame.event, frame.payload())
-		}
-		if err != nil {
-			frame.reset()
-			return err
-		}
-		if frameMode && carriesPayload && responsesSSEFailedPayload(frame.event, frame.payload()) {
-			lines = sanitizeResponsesFailedFrameLines(lines, frame.payload(), options.ClientSafeSecrets)
+			payload := frame.payload()
+			if responsesSSEFailedPayload(frame.event, payload) {
+				failedTerminalPayload = payload
+				stopAfterBoundary = options.StopOnResponsesTerminal
+				lines = sanitizeResponsesFailedFrameLines(payload, options.clientScope())
+			} else if err := endStreamOnUpstreamError(frame.event, payload); err != nil {
+				frame.reset()
+				return err
+			}
 		}
 		frame.reset()
 		return emitLines(lines, carriesPayload)
@@ -392,7 +392,7 @@ func proxySSEWithOptions(ctx context.Context, c *gin.Context, respUp *http.Respo
 				}
 				if len(trimmed) != 0 {
 					log.Warnf("images upstream SSE frame exceeded %d bytes without a frame boundary; terminating stream safely", imagesSSEFrameFlushBytes())
-					safeFrame := [][]byte{imagesSSESafeErrorLine("", options.ClientSafeSecrets), []byte("\n")}
+					safeFrame := [][]byte{imagesSSESafeErrorLine("", options.clientScope()), []byte("\n")}
 					_ = emitLines(safeFrame, true)
 					_ = respUp.Body.Close()
 					return completedScanner.Usage(), c.Writer.Written(), idScanner.ID(), errImagesUpstreamErrorFrame

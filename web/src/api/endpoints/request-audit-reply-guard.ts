@@ -1,14 +1,6 @@
 // 生成中途实时刹停（reply_guard）的前端形状 + 解析/序列化纯函数。
 // 后端契约：internal/relay/requestaudit/reply_guard.go（ReplyGuardConfig / ReplyGuardRule 的 JSON tag、
 // 上限常量与 VIP 预设清单）；这里只做「设置里的 JSON 值 ⇄ 前端形状」，校验口径在 reply-guard-draft.ts。
-//
-// 挂接（主线程在 request-audit.ts 里改三处，本工单不动那份文件——那份的 parse/serialize 目前会把
-// 未知键 reply_guard 丢掉，挂接前卡片读不到、也存不回）：
-//   1) RequestAuditConfig 类型里加：reply_guard?: ReplyGuardConfig;
-//   2) parseRequestAuditConfig 返回的 config 里加：reply_guard: parseReplyGuardConfig(record.reply_guard),
-//   3) serializeRequestAuditConfig 的 JSON.stringify 里加：
-//      ...(config.reply_guard ? { reply_guard: serializeReplyGuardConfig(config.reply_guard) } : {}),
-// 挂接前卡片用下面的 WithReplyGuard<T> 交叉类型读写同一个对象。
 
 /** 一条生成刹停规则：字段与 internal/relay/requestaudit.ReplyGuardRule 的 JSON tag 逐字对齐。 */
 export type ReplyGuardRule = {
@@ -19,6 +11,7 @@ export type ReplyGuardRule = {
     keywords: string[];
     /** Go RE2 子串匹配（不支持前瞻/反向引用/原子组/条件组）。 */
     regexes: string[];
+    skip_models: string[];
     /** 关键词与正则共用这一档。 */
     case_sensitive: boolean;
     /** 规则级：全局关思考链时单独让本规则也扫思考链。 */
@@ -27,6 +20,7 @@ export type ReplyGuardRule = {
 
 /** 设置里的 reply_guard 块（可缺省）：enabled=false 即关闭，不配这块不会有任何拦截。 */
 export type ReplyGuardConfig = {
+    standalone: boolean;
     enabled: boolean;
     /** 命中后的提示文案；空 = 后端 DefaultReplyGuardMessage。 */
     message: string;
@@ -66,12 +60,14 @@ export function parseReplyGuardConfig(value: unknown): ReplyGuardConfig | undefi
             enabled: rule.enabled === true,
             keywords: stringsOf(rule.keywords),
             regexes: stringsOf(rule.regexes),
+            skip_models: stringsOf(rule.skip_models),
             case_sensitive: rule.case_sensitive === true,
             check_reasoning: rule.check_reasoning === true,
         });
     }
     return {
         enabled: record.enabled === true,
+        standalone: record.standalone === true,
         message: typeof record.message === 'string' ? record.message : '',
         check_reasoning: record.check_reasoning === true,
         rules,
@@ -103,18 +99,21 @@ export function serializeReplyGuardConfig(config: ReplyGuardConfig | undefined):
     const rules = config.rules.map((rule) => {
         const keywords = normalizedPatterns(rule.keywords);
         const regexes = normalizedPatterns(rule.regexes);
+        const skipModels = normalizedPatterns(rule.skip_models);
         return {
             id: rule.id.trim(),
             name: rule.name.trim(),
             enabled: rule.enabled,
             ...(keywords.length > 0 ? { keywords } : {}),
             ...(regexes.length > 0 ? { regexes } : {}),
+            ...(skipModels.length > 0 ? { skip_models: skipModels } : {}),
             ...(rule.case_sensitive ? { case_sensitive: true } : {}),
             ...(rule.check_reasoning ? { check_reasoning: true } : {}),
         };
     });
     return {
         enabled: config.enabled,
+        ...(config.standalone ? { standalone: true } : {}),
         ...(message !== '' ? { message } : {}),
         ...(config.check_reasoning ? { check_reasoning: true } : {}),
         ...(rules.length > 0 ? { rules } : {}),

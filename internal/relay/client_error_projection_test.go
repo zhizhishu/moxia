@@ -1,0 +1,191 @@
+package relay
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/gin-gonic/gin"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/transformer/inbound"
+)
+
+func TestClientErrorProjectionModes(t *testing.T) {
+	setupRelayErrorDB(t)
+	setIdleSetting(t, dbmodel.SettingKeyUpstreamErrorCustom, "please contact support")
+	setIdleSetting(t, dbmodel.SettingKeyUpstreamErrorStatusPass, "false")
+	bad := newUpstreamError(400, []byte(`{"error":{"type":"invalid_request_error","message":"bad parameter"}}`))
+	policy := newUpstreamError(403, []byte(`{"error":{"code":"cyber_policy","message":"request declined"}}`))
+	long := newUpstreamError(400, []byte(`{"error":{"code":"context_length_exceeded","message":"secret limit"}}`))
+	stream := &upstreamStreamFrameError{payload: `{"error":{"code":"invalid_value","message":"bad field"}}`}
+	local := &localRelayError{status: 503, code: "moxia_no_available_channel", message: "local cyber_policy", cause: policy}
+	for _, mode := range []string{"moxia_standard", "custom_message", "redacted_upstream"} {
+		setIdleSetting(t, dbmodel.SettingKeyUpstreamErrorBodyMode, mode)
+		for _, tc := range []struct {
+			err      error
+			status   int
+			template string
+			detail   string
+		}{
+			{local, 503, "service temporarily unavailable", ""},
+			{policy, 403, "request rejected by content policy", "request declined"},
+			{bad, 400, "upstream rejected this request as invalid", "bad parameter"},
+			{long, 400, "prompt is too long", ""},
+			{newUpstreamError(503, []byte("secret server detail")), 502, "upstream request failed", ""},
+			{stream, 400, "upstream rejected this request as invalid", "bad field"},
+			{errors.New("upstream stream ended without internal response"), 502, "empty response", ""},
+		} {
+			status, _, code, msg := relayErrorResponseFor(tc.err, clientErrorScope{RequestModel: "public"})
+			want := tc.template
+			if mode == "custom_message" {
+				want = "please contact support"
+			} else if mode == "redacted_upstream" && tc.detail != "" {
+				want = tc.detail
+			}
+			if status != tc.status || code == "" || !strings.Contains(msg, want) || strings.Contains(msg, "secret") {
+				t.Errorf("%s %v: got %d %s %q, want %d %q", mode, tc.err, status, code, msg, tc.status, want)
+			}
+		}
+	}
+	setIdleSetting(t, dbmodel.SettingKeyUpstreamErrorStatusPass, "true")
+	if _, _, msg := relayErrorResponse(long); msg != "secret limit" {
+		t.Fatalf("expected explicit context detail: %q", msg)
+	}
+	if status, code, _ := relayErrorResponse(context.Canceled); status != 499 || code != "moxia_client_canceled" {
+		t.Fatalf("client abort: %d %s", status, code)
+	}
+	if status, code, _ := relayErrorResponse(errors.New("private route")); status != 502 || code != "moxia_all_channels_failed" {
+		t.Fatalf("no channel: %d %s", status, code)
+	}
+}
+
+func TestClientErrorScopePreservesAliasAndTermOrder(t *testing.T) {
+	route := &dbmodel.Channel{
+		Name: "private lane", BaseUrls: []dbmodel.BaseUrl{{URL: "https://pool.example.invalid/v1"}},
+		ModelMapping: map[string]string{"openai/public": "hidden", "other": "hidden pro"},
+	}
+	terms := appendAttemptTerms(nil, route, "openai/public", "other")
+	s := clientErrorScope{RequestModel: "openai/public", Terms: terms}
+	before := slices.Clone(terms)
+	got, ok := sanitizeClientErrorText("private lane hidden pro hidden other openai/public pool.example.invalid", s)
+	if !ok || got != "openai/public openai/public openai/public openai/public" || !slices.Equal(before, terms) {
+		t.Fatalf("alias projection %q, terms %#v", got, terms)
+	}
+	for _, good := range []string{"metadata", "amusement", "hidden-2", "metadata.amusement", "openai/public."} {
+		if got, ok := sanitizeClientErrorText(good, s); !ok || got != good {
+			t.Errorf("false positive: %q -> %q", good, got)
+		}
+	}
+	for _, bad := range []string{"META", "muse", "gpt-4", "vendor/claude-3", "upstream_vertex_error", "grok2"} {
+		if got, ok := sanitizeClientErrorText(bad, s); ok || got != "" {
+			t.Errorf("unmatched vendor: %q", got)
+		}
+	}
+	if got, _ := sanitizeClientErrorText(strings.Repeat("字", 600), s); len([]rune(got)) != 512 {
+		t.Fatal("rune cap")
+	}
+}
+
+func TestClientErrorLeakCorpus(t *testing.T) {
+	setupRelayErrorDB(t)
+	setIdleSetting(t, dbmodel.SettingKeyUpstreamErrorBodyMode, "redacted_upstream")
+	const key = "sk-AUDIT-EXAMPLE-0000"
+	s := clientErrorScope{
+		RequestModel: "public", Secrets: []string{key},
+		Terms: []string{"internal-model", privateRouteTerm + "private-route"},
+	}
+	cases := []string{
+		"failed to transform stream event: invalid field",
+		"anthropic stream error: invalid text",
+		"upstream stream failed: missing field",
+		"responses stream failed: invalid parameter",
+		"invalid parameter for internal-model",
+		"private-route error: quota", "dial tcp 192.0.2.1:443: timeout",
+		"read tcp [2001:db8::1]:23: connection refused",
+		"bad endpoint https://example.invalid/v1", "lookup pool.example.invalid",
+		"unauthorized " + key, "bad key sk-X", "Bearer abcd",
+		"OpenAI request failed", "Anthropic over limit", "Claude not available",
+		"GPT-5 unavailable", "Gemini error", "Google request", "Vertex backend",
+		"Bedrock transport", "Azure deployment", "DeepSeek quota", "Qwen pool",
+		"Kimi not found", "Moonshot model", "Zhipu invalid input", "GLM-5 failed",
+		"xAI field", "Grok model", "Meta quota", "Llama 3", "Muse api",
+		"Mistral error", "OpenRouter invalid text", "Baidu failure", "volc issue",
+	}
+	for i, reason := range cases {
+		payload, _ := json.Marshal(gin.H{"error": gin.H{"type": "invalid_request_error", "code": "vertex_error", "message": reason}})
+		err := newUpstreamError(http.StatusBadRequest, payload)
+		status, typ, code, msg := relayErrorResponseFor(err, s)
+		if status != 400 || typ != "invalid_request_error" || code != typ || msg == "" {
+			t.Fatalf("case %d: %d %s %s %q", i, status, typ, code, msg)
+		}
+		if err.Body() != string(payload) || !strings.Contains(auditErrorMessage(err), reason) || failureEvidenceFromError(err, 0, false, false).Message != reason {
+			t.Fatalf("case %d: admin evidence changed", i)
+		}
+		for _, proto := range []inbound.InboundType{inbound.InboundTypeOpenAIChat, inbound.InboundTypeOpenAIResponse, inbound.InboundTypeAnthropic, inbound.InboundTypeGemini} {
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			writeRelayErrorPreStream(c, proto, status, typ, code, msg)
+			wire := rec.Body.String()
+			if rec.Code != status || !json.Valid(rec.Body.Bytes()) || clientVendor.MatchString(wire) {
+				t.Fatalf("case %d, protocol %v: %s", i, proto, wire)
+			}
+			for _, leak := range []string{"internal-model", "private-route", "example.invalid", "192.0.2.", "2001:db8", "sk-", "Bearer abcd", "failed to transform", "stream failed:", "stream error:"} {
+				if strings.Contains(wire, leak) {
+					t.Fatalf("case %d, protocol %v: leaked %q in %s", i, proto, leak, wire)
+				}
+			}
+		}
+	}
+}
+
+func TestPublicStreamAndRealtimeErrorFrames(t *testing.T) {
+	s := clientErrorScope{RequestModel: "public", Terms: []string{"hidden-model"}}
+	detail := `{"type":"vertex_error","code":"claude_error","message":"invalid field for hidden-model","detail":"private-route"}`
+	terminal := fmt.Sprintf(`{"type":"response.failed","response":{"id":"resp_original","model":"hidden-model","error":%s}}`, detail)
+	frame := string(bytes.Join(sanitizeResponsesFailedFrameLines([]byte(terminal), s), nil))
+	if !strings.Contains(frame, `"id":"resp_original"`) || !strings.Contains(frame, `"model":"public"`) {
+		t.Fatal(frame)
+	}
+	ws := string(safeRealtimeErrorEvent([]byte(`{"type":"error","event_id":"evt_1","error":`+detail+`}`), s))
+	for _, got := range []string{frame, ws} {
+		if !strings.Contains(got, "invalid field for public") || strings.Contains(got, "hidden-model") || strings.Contains(got, "private-route") || clientVendor.MatchString(got) {
+			t.Fatal(got)
+		}
+	}
+	broken := string(bytes.Join(sanitizeResponsesFailedFrameLines([]byte(`{"broken":"private-route"`), s), nil))
+	if !strings.Contains(broken, `"type":"response.failed"`) || strings.Contains(broken, "private-route") {
+		t.Fatal(broken)
+	}
+}
+
+func TestSafeDownstreamContentType(t *testing.T) {
+	for raw, want := range map[string]string{
+		"application/json": "application/json",
+		"Application/JSON; charset=utf-8; vendor=test": "application/json; charset=utf-8",
+		"text/event-stream; x-source=edge":             "text/event-stream",
+		"text/plain":                                   "text/plain",
+		"application/x-ndjson":                         "application/x-ndjson",
+		"application/octet-stream":                     "application/octet-stream",
+		"image/png; name=a":                            "image/png",
+		"audio/ogg":                                    "audio/ogg",
+		"video/mp4":                                    "video/mp4",
+		"application/problem+json":                     "application/json",
+		"application/vnd.example":                      "application/json",
+		"application/x-amz-json-1.1":                   "application/json",
+		"text/html":                                    "text/plain",
+		"application/xml":                              "application/octet-stream",
+		"bad media":                                    "application/octet-stream",
+		"":                                             "application/octet-stream",
+	} {
+		if got := safeDownstreamContentType(raw); got != want {
+			t.Errorf("%q => %q, want %q", raw, got, want)
+		}
+	}
+}

@@ -69,8 +69,8 @@ func TestImagesHandlerGeminiImagenPredictBridge(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected gemini imagen bridge to succeed, got %d body %s", rec.Code, rec.Body.String())
 	}
-	if rec.Header().Get("X-Moxia-Image-Bridge") != "gemini-images" {
-		t.Fatalf("expected gemini bridge header, got %q", rec.Header().Get("X-Moxia-Image-Bridge"))
+	if got := rec.Header().Values("X-Moxia-Image-Bridge"); len(got) != 0 {
+		t.Fatalf("unexpected X-Moxia-Image-Bridge header: %q", got)
 	}
 	if !strings.Contains(rec.Body.String(), `"b64_json":"aW1hZ2VuLWltZw=="`) {
 		t.Fatalf("expected OpenAI images response with b64_json, got %s", rec.Body.String())
