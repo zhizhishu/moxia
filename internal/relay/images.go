@@ -124,11 +124,7 @@ func ImagesHandler(endpoint string, c *gin.Context) {
 	// 范围必须同样覆盖。候选确定后读一次设置并绑上这次请求的方案（bindPlan，不二次选档）。
 	auditPlan := loadRequestAuditPlan(ctx, apiKeyID).bindPlan(c, routeResult.AccessPlan)
 	group := enrichGroupForSmartRouting(ctx, routeResult.Group, stream)
-	// Image generation is stateless per request, so session stickiness is derived from
-	// explicit client session headers only. Unlike raw_protocol we intentionally do NOT
-	// add a raw-body fingerprint fallback here: a body hash would just give every
-	// one-shot image request its own throwaway sticky slot with no continuity benefit,
-	// so header-less image traffic keeps the api-key+model affinity (warmer channels).
+	// 无状态生图只认显式会话头；没有会话头时沿用 key + model 粘性。
 	clientSession := deriveClientSessionInfo(c.Request.Header, nil)
 	clientSessionKey := clientSession.Key
 
@@ -149,6 +145,13 @@ func ImagesHandler(endpoint string, c *gin.Context) {
 		return
 	}
 	defer metrics.quota.close()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	state := startImagesRequestState(c, requestModel, imageEndpointName(endpoint), userID, apiKeyID, cancel)
+	defer state.finish(ctx)
+	if !stream && logImageCaptureEnabled() {
+		c.Set(imagesResponseLogKey, metrics)
+	}
 	metrics.RequestUserAgent = c.Request.UserAgent()
 	metrics.SetAccessPlan(routeResult.AccessPlan, routeResult.AccessRouteRule, routeResult.AccessRouteUsed)
 	metrics.SetClientSession(clientSession)
@@ -171,12 +174,7 @@ func ImagesHandler(endpoint string, c *gin.Context) {
 		gateSkipReason      string
 		gateSkippedChannels []balancer.GateCandidate
 		gateRequeued        bool
-		// 首字超时未提交时的「同渠道重试」状态（next-1129b 第 2 件）。主链的同渠道重试由
-		// 自动救援循环承担（它每轮重打候选，单渠道也能连续救），图片链没有救援循环，所以
-		// 候选（含回退池）全跑完之后按同一口径在当前渠道再补一次：
-		//   - firstTokenRetryItem：上一次「首字超时 + 没提交」失败的候选（原始分组条目）；
-		//   - firstTokenRetryPending：最后一次失败是否就是要按这个口径重试的失败；
-		//   - firstTokenRetried：只能补一次，绝不因为慢上游把请求拖成无限重试。
+		// 首字超时且未提交：所有候选用尽后，按同一分组条目仅补试一轮。
 		firstTokenRetryItem    model.GroupItem
 		firstTokenRetryPending bool
 		firstTokenRetried      bool
@@ -252,11 +250,13 @@ runIterator:
 			// 同用户同内容重发（next-1130 第 2 件）：这份内容还在上游政策拒绝的拦截期内，
 			// 本地直接收尾（不占闸门、不发业务字节、不问决策模型）。
 			if policyReplay.blockPolicyReplayPlain(c) {
+				state.markBlocked()
 				return
 			}
 
 			// 风控审查在发包前执行；范围外不读正文，multipart 随原边界结构化提取。
 			if auditPlan.blocksChannel(ctx, channel.ID, auditSampleFromBodyCache(bc, boundary)) {
+				state.markBlocked()
 				writeRequestAuditBlockedPlain(c, auditPlan)
 				return
 			}
@@ -287,6 +287,7 @@ runIterator:
 				break
 			}
 
+			state.startRound(channel.Name, item.ModelName)
 			span := iter.StartAttempt(channel.ID, usedKey.ID, channel.Name)
 			recordAttemptProxy(span, channel)
 			metrics.debug.target(channel, usedKey.ID)
@@ -302,25 +303,25 @@ runIterator:
 			func() {
 				finishRuntimeAttempt := balancer.BeginRuntimeAttempt(channel.ID, usedKey.ID, item.ModelName)
 				defer finishRuntimeAttempt()
-				// 并发位与在途位分开释放（两者都幂等）：成功/失败/panic 都会经这里。
-				// 流式响应是把上游读完才返回的，所以并发位最长跟着响应 body 的生命周期走。
-				// 票本身交给下面的实际发送函数（imagesAttempt / geminiImagesAttempt）：本地 URL/body/
-				// 头/HTTP client 构造失败时票保持未封口，这个 defer 的 Release 会把 RPM/TPM 预占退还。
+				// 成败或 panic 都归还并发位；发送前失败还会退回未封口的 RPM/TPM 预占。
 				if releaseGate != nil {
 					defer releaseGate.Release()
 				}
 				if channel.Type == outbound.OutboundTypeGemini {
+					defer mirrorGeminiImageResponse(c, &usage, &fwdErr)()
 					statusCode, committed, usage, upstreamCT, fwdErr = geminiImagesAttempt(ctx, endpoint, c, isMultipart, bc, boundary, jsonPayload, stream, channel, usedKey.ChannelKey, metrics, item.ModelName, releaseGate)
 				} else {
 					statusCode, committed, usage, upstreamCT, fwdErr = imagesAttempt(ctx, endpoint, c, bc, isMultipart, boundary, jsonPayload, stream, channel, usedKey.ChannelKey, group.FirstTokenTimeOut, metrics, item.ModelName, releaseGate)
 				}
 			}()
 
+			state.finishRound(errSafeMessage(fwdErr), time.Since(span.StartedAt()).Milliseconds())
+			state.lastErr = fwdErr
 			usedAt := time.Now().Unix()
 
 			if fwdErr == nil {
 				// 日志张数跟随**实际可举证交付**（P2-6），不是请求 n。
-				metrics.ImageCount = metrics.DeliveredImages()
+				metrics.ImageCount = max(metrics.ImageCount, metrics.DeliveredImages())
 				// ====== 成功 ======
 				metrics.ActualModel = item.ModelName
 				if usage != nil {
@@ -329,7 +330,9 @@ runIterator:
 				// 计费口径与异步生图同一份（见 images_billing.go）：配了按张价就按张收，
 				// 张数取可举证的实际交付数；一张也举证不了就零元，绝不退回请求 n（P2-6）。
 				metrics.ApplyDeliveredImagePricing(item.ModelName)
-				metrics.ResponseContent = buildImagesResponseContentForLog(stream, upstreamCT, usage)
+				if metrics.ResponseContent == "" {
+					metrics.ResponseContent = buildImagesResponseContentForLog(stream, upstreamCT, usage)
+				}
 
 				costDelta := metrics.Stats.InputCost + metrics.Stats.OutputCost
 				op.ChannelKeyRecordUse(usedKey, statusCode, usedAt, costDelta)
@@ -349,6 +352,7 @@ runIterator:
 					balancer.SetStickyWithSessionKey(apiKeyID, requestModel, iter.StickySessionKey(clientSessionKey), channel.ID, usedKey.ID)
 				}
 
+				state.success = true
 				metrics.Save(ctx, true, nil, append(allAttempts, iter.Attempts()...))
 				return
 			}
@@ -361,14 +365,7 @@ runIterator:
 			op.ChannelKeyRecordUse(usedKey, recordStatusCode, usedAt, 0)
 			span.End(model.AttemptFailed, recordStatusCode, auditErrorMessage(fwdErr))
 
-			// 统一裁判：图片链不再自己拍「失败怎么处理」，改为走与主链 attempt 失败分支同一个
-			// 入口（relay.go：judgeFailureEvidence）。两个证据位必须与主链同口径：
-			//   - upstreamAnswered：上游回过 HTTP 响应（statusCode != 0），对齐 ra.upstreamResponded；
-			//   - DownstreamCommitted = committed：**真内容**已经写给下游才算提交（见 imagesAttempt
-			//     返回值 committed 的说明），既不是「上游回过字节」，也不算注入的 keepalive 注释。
-			//     原口径 `written || c.Writer.Written()` 会把「只吐过心跳」当成已提交，于是
-			//     upstream.first_token_timeout_uncommitted 在图片路径上永远不成立，
-			//     「未提交首字超时 → 换候选」开关在图片端点失效（SWE-2 中危）。
+			// 注入心跳不算真内容提交，未提交超时仍可换候选。
 			decision := judgeFailureEvidence(fwdErr, recordStatusCode, statusCode != 0, committed)
 
 			// 熔断/健康分口径跟随裁判（同主链）：先看裁判的 CountFailure，再用既有渠道健康
@@ -500,6 +497,7 @@ runIterator:
 			finalErr = routeSelectionErrorFromAttempts(allAttempts)
 		}
 	}
+	state.lastErr = finalErr
 	metrics.Save(ctx, false, finalErr, allAttempts)
 	// SSE 已经开给客户端（只写过心跳/协议外壳，真内容一行都没发）：终态不能再写 JSON。
 	//

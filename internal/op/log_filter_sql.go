@@ -30,7 +30,9 @@ func relayLogApplyScopeRaw(query *gorm.DB, scope *model.RelayLogScope, mode rela
 		}
 		query = query.Where("request_source = ?", scope.RequestSource)
 	}
-	if scope.Endpoint != "" {
+	if scope.Endpoint == "images" {
+		query = query.Where("(request_endpoint = ? OR request_endpoint LIKE ? ESCAPE '!' OR image_count > 0)", "images", "images!_%")
+	} else if scope.Endpoint != "" {
 		// Family match: exact, or "<family>_<variant>" (e.g. filter "gemini"
 		// also catches "gemini_generate_content"; "images" catches
 		// "images_generations"; "videos" catches "videos_poll"). Kept in sync

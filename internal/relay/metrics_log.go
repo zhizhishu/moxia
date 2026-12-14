@@ -20,6 +20,31 @@ func (m *RelayMetrics) saveLog(ctx context.Context, err error, duration time.Dur
 	}
 }
 
+func countResponseOutputImages(resp *transformerModel.InternalLLMResponse) int {
+	if resp == nil {
+		return 0
+	}
+	n := 0
+	for _, choice := range resp.Choices {
+		for _, msg := range []*transformerModel.Message{choice.Message, choice.Delta} {
+			if msg == nil {
+				continue
+			}
+			for _, part := range msg.Images {
+				if part.ImageURL != nil && strings.TrimSpace(part.ImageURL.URL) != "" {
+					n++
+				}
+			}
+			for _, part := range msg.Content.MultipleContent {
+				if part.Type == "image_url" && part.ImageURL != nil && strings.TrimSpace(part.ImageURL.URL) != "" {
+					n++
+				}
+			}
+		}
+	}
+	return n
+}
+
 // buildRelayLog assembles the row saveLog persists. It does not write.
 func (m *RelayMetrics) buildRelayLog(ctx context.Context, err error, duration time.Duration, attempts []model.ChannelAttempt, channelID int, channelName string) model.RelayLog {
 	actualModel := m.ActualModel
@@ -41,6 +66,7 @@ func (m *RelayMetrics) buildRelayLog(ctx context.Context, err error, duration ti
 		RequestUserAgent:      truncateUserAgentForLog(m.RequestUserAgent),
 		Time:                  m.StartTime.Unix(),
 		RequestEndpoint:       m.RequestEndpoint,
+		ImageCount:            countResponseOutputImages(m.InternalResponse),
 		RequestPath:           m.RequestPath,
 		RequestModelName:      m.RequestModel,
 		ChannelName:           channelName,

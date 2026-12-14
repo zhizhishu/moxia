@@ -287,7 +287,7 @@ export function renderLogRequestPage(state: LogPageState, logPanelSwitcher: Reac
 
     return (
         // Bottom clearance + mobile pagination live inside VirtualizedGrid; PageWrapper wraps every child in motion.div (top shrink-0, last shell flex-1).
-            <PageWrapper className="box-border flex h-full min-h-0 flex-col gap-2 overflow-hidden rounded-t-3xl [&>*]:min-h-0 [&>*]:shrink-0 [&>*:last-child]:flex [&>*:last-child]:min-h-0 [&>*:last-child]:flex-1 [&>*:last-child]:flex-col">
+            <PageWrapper className="box-border flex h-full min-h-0 flex-col gap-2 overflow-hidden [&>*]:min-h-0 [&>*]:shrink-0 [&>*:last-child]:flex [&>*:last-child]:min-h-0 [&>*:last-child]:flex-1 [&>*:last-child]:flex-col">
             {logPanelSwitcher}
             {persistenceOff && (
                 <div className="flex flex-none flex-col gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm md:flex-row md:items-center md:justify-between">

@@ -2,7 +2,10 @@ package handlers
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -19,7 +22,7 @@ import (
 //
 // 字段与 videoTaskListItem 逐字对齐（task_id/model/status/progress/fail_reason/
 // result_url/submit_time/start_time/finish_time/created_at），权限口径同视频任务：
-// 只认会话身份，永远只看自己的任务。新增一个维度 kind（image/video）供类型筛选。
+// 只认会话身份，普通用户只看自己的任务。kind（image/video）供类型筛选。
 //
 // 为什么不分开两个接口让前端拼：混合类型下两边各自分页，合并后的页码永远对不上；
 // 合并必须发生在 SQL 层（见 op/media_task.go）。
@@ -50,6 +53,9 @@ type mediaTaskListItem struct {
 
 	// RequestUserAgent 是提交时的调用端 UA（512 rune 截断）；历史行没有记录就整字段不下发。
 	RequestUserAgent string `json:"request_user_agent,omitempty"`
+	Source           string `json:"source,omitempty"`
+	RelayLogID       int64  `json:"relay_log_id,omitempty"`
+	ImageCount       int    `json:"image_count,omitempty"`
 }
 
 type mediaTaskListResponse struct {
@@ -124,10 +130,14 @@ func listMediaTasks(c *gin.Context) {
 	// 图片行的结果地址不在 UNION 里（JSON 提取不该进 SQL）：本页完成的图片任务
 	// 一次性补查 ResultJSON 提取（写库时已剔除 b64，见 imageTaskResultPayload）。
 	urls := imageTaskResultURLs(c, rows)
+	logURLs := relayImageResultURLs(c, rows, isAdmin)
 	items := make([]mediaTaskListItem, 0, len(rows))
 	for _, row := range rows {
 		resultURL := row.ResultURL
-		if row.Kind == string(op.MediaTaskKindImage) {
+		if row.Source == "relay_log" {
+			row.TaskID = fmt.Sprintf("log-%d", row.RelayLogID)
+			resultURL = logURLs[row.RelayLogID]
+		} else if row.Source == "image_task" {
 			resultURL = urls[row.TaskID]
 		}
 		items = append(items, mediaTaskListItem{
@@ -144,6 +154,9 @@ func listMediaTasks(c *gin.Context) {
 			FinishTime:       row.FinishTime,
 			CreatedAt:        row.CreatedAt,
 			RequestUserAgent: row.RequestUserAgent,
+			Source:           row.Source,
+			RelayLogID:       row.RelayLogID,
+			ImageCount:       row.ImageCount,
 		})
 	}
 	resp.Success(c, mediaTaskListResponse{Items: items, Total: total, Page: page, PageSize: pageSize})
@@ -177,7 +190,7 @@ func imageTaskResultURLs(c *gin.Context, rows []op.MediaTaskRow) map[string]stri
 	out := map[string]string{}
 	ids := []string{}
 	for _, row := range rows {
-		if row.Kind == string(op.MediaTaskKindImage) && row.Status == "completed" {
+		if row.Source == "image_task" && row.Status == "completed" {
 			ids = append(ids, row.TaskID)
 		}
 	}
@@ -191,6 +204,101 @@ func imageTaskResultURLs(c *gin.Context, rows []op.MediaTaskRow) map[string]stri
 	for _, task := range tasks {
 		if url := imageTaskResultURL(task.ResultJSON); url != "" {
 			out[task.TaskID] = url
+		}
+	}
+	return out
+}
+
+var (
+	relayImageLink    = regexp.MustCompile(`(?i)(!\[[^\]\r\n]*\]\()?(https?://[^\s"'<>)\]\\]+)`)
+	relayImageSuffix  = regexp.MustCompile(`(?i)\.(png|jpe?g|webp|gif|avif|bmp|tiff?)$`)
+	relayImageHash    = regexp.MustCompile(`\[image:[^\]\r\n]*,\s*id=([0-9a-f]{64})\]`)
+	relayImageEscapes = strings.NewReplacer(`\/`, "/", `\u0026`, "&", `\u003d`, "=")
+)
+
+func mediaImageLink(raw string, imageSlot bool) string {
+	raw = strings.TrimSpace(raw)
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil || strings.Contains(u.Path, "/api/v1/log/image/") {
+		return ""
+	}
+	if imageSlot || relayImageSuffix.MatchString(u.Path) {
+		return raw
+	}
+	return ""
+}
+
+// 只沿生图摘要、Images data[] 和 Chat 的 Message/Delta 图片槽取值。签名链接不必带扩展名。
+func relayImageFromJSON(value any, imageSlot bool) string {
+	switch v := value.(type) {
+	case string:
+		if imageSlot {
+			return mediaImageLink(v, true)
+		}
+	case []any:
+		for _, item := range v {
+			if link := relayImageFromJSON(item, imageSlot); link != "" {
+				return link
+			}
+		}
+	case map[string]any:
+		if raw, ok := v["url"].(string); ok && imageSlot {
+			if link := mediaImageLink(raw, true); link != "" {
+				return link
+			}
+		}
+		for _, key := range []string{"images", "image_url", "data", "choices", "message", "delta", "content"} {
+			if child, ok := v[key]; ok {
+				if link := relayImageFromJSON(child, key == "images" || key == "image_url" || key == "data"); link != "" {
+					return link
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func relayImageResultURL(content string, isAdmin bool) string {
+	var body any
+	if json.Unmarshal([]byte(content), &body) == nil {
+		if link := relayImageFromJSON(body, false); link != "" {
+			return link
+		}
+	}
+	// 历史文本只认 Markdown 图片或明确的图片后缀，不把普通文档链接当预览。
+	for _, match := range relayImageLink.FindAllStringSubmatch(relayImageEscapes.Replace(content), -1) {
+		if link := mediaImageLink(match[2], match[1] != ""); link != "" {
+			return link
+		}
+	}
+	if isAdmin {
+		if match := relayImageHash.FindStringSubmatch(content); len(match) == 2 {
+			return "/api/v1/log/image/" + match[1]
+		}
+	}
+	return ""
+}
+
+// 归属已在 UNION 各分支限定。只取本页成功行的响应列，按主键每批最多 20 行。
+func relayImageResultURLs(c *gin.Context, rows []op.MediaTaskRow, isAdmin bool) map[int64]string {
+	var ids []int64
+	for _, row := range rows {
+		if row.Source == "relay_log" && row.Status == "completed" {
+			ids = append(ids, row.RelayLogID)
+		}
+	}
+	out := make(map[int64]string, len(ids))
+	for i := 0; i < len(ids); i += 20 {
+		var logs []struct {
+			ID              int64
+			ResponseContent string
+		}
+		batch := ids[i:min(i+20, len(ids))]
+		if err := db.GetDB().WithContext(c.Request.Context()).Raw("SELECT id, response_content FROM relay_logs WHERE id IN ?", batch).Scan(&logs).Error; err != nil {
+			return out
+		}
+		for _, row := range logs {
+			out[row.ID] = relayImageResultURL(row.ResponseContent, isAdmin)
 		}
 	}
 	return out

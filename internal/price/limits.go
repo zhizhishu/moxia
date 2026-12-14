@@ -44,27 +44,70 @@ func indexLimits(qualified map[string]ModelLimit) map[string]ModelLimit {
 }
 
 func DisplayLimit(name string) (ModelLimit, string) {
-	name = strings.ToLower(strings.TrimSpace(name))
-	short := name[strings.LastIndexAny(name, "/:")+1:]
-	qualified := strings.Replace(name, ":", "/", 1)
-	vendor := vendorForModel(name)
-	lookup := func(index map[string]ModelLimit) ModelLimit {
-		if limit := index[qualified]; strings.Contains(qualified, "/") && limit.Context > 0 {
-			return limit
-		}
-		if limit := index[vendor+"/"+name]; vendor != "" && limit.Context > 0 {
-			return limit
-		}
-		return index[short]
-	}
+	// A refresh publishes a new index; all candidates should see the same one.
 	llmPriceLock.RLock()
-	limit := lookup(liveLimits)
+	live := liveLimits
 	llmPriceLock.RUnlock()
-	if limit.Context > 0 {
-		return limit, "models.dev"
+	return resolveDisplayLimit(strings.ToLower(strings.TrimSpace(name)), live, builtinLimits)
+}
+
+func resolveDisplayLimit(name string, live, builtin map[string]ModelLimit) (ModelLimit, string) {
+	lookup := func(id string) (ModelLimit, string) {
+		short := id[strings.LastIndexAny(id, "/:")+1:]
+		qualified := strings.Replace(id, ":", "/", 1)
+		vendor := vendorForModel(id)
+		find := func(index map[string]ModelLimit) ModelLimit {
+			if limit := index[qualified]; strings.Contains(qualified, "/") && limit.Context > 0 {
+				return limit
+			}
+			if limit := index[vendor+"/"+id]; vendor != "" && limit.Context > 0 {
+				return limit
+			}
+			return index[short]
+		}
+		if limit := find(live); limit.Context > 0 {
+			return limit, "models.dev"
+		}
+		return find(builtin), "snapshot"
 	}
-	if limit := lookup(builtinLimits); limit.Context > 0 {
-		return limit, "snapshot"
+	if limit, source := lookup(name); limit.Context > 0 {
+		return limit, source
+	}
+
+	// Strip only trailing effort modifiers, never part of the provider or model family.
+	base := name
+	for {
+		i := strings.LastIndexAny(base, "-:")
+		if i < 0 {
+			break
+		}
+		switch base[i:] {
+		case "-xhigh", "-high", "-medium", "-low", "-max", "-minimal", "-none", "-thinking", ":thinking":
+			base = base[:i]
+			continue
+		}
+		break
+	}
+	if base != name {
+		if limit, source := lookup(base); limit.Context > 0 {
+			return limit, source
+		}
+	}
+
+	// Swap the version separator only (5.5 <-> 5-5), not a provider or family separator.
+	for i := strings.LastIndexAny(base, "/:") + 2; i+1 < len(base); i++ {
+		if (base[i] != '.' && base[i] != '-') ||
+			base[i-1] < '0' || base[i-1] > '9' || base[i+1] < '0' || base[i+1] > '9' {
+			continue
+		}
+		separator := "-"
+		if base[i] == '-' {
+			separator = "."
+		}
+		if limit, source := lookup(base[:i] + separator + base[i+1:]); limit.Context > 0 {
+			return limit, source
+		}
+		break
 	}
 	return ModelLimit{}, "estimate"
 }

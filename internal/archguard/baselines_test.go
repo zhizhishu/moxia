@@ -64,7 +64,7 @@ var legacySizeCaps = []sizeCap{
 	{"internal/relay/gemini_images_bridge.go", 576},
 	{"internal/relay/header_defaults.go", 736},
 	{"internal/relay/image_generation_bridge.go", 692},
-	{"internal/relay/images.go", 520},
+	{"internal/relay/images.go", 518},
 	{"internal/relay/images_async.go", 740},
 	{"internal/relay/log_binary.go", 1086},
 	{"internal/relay/midjourney.go", 1254},

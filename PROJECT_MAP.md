@@ -62,7 +62,7 @@ Endpoint names below are relative to `web/src/api/endpoints/` (extension omitted
 - [home](web/src/components/modules/home/index.tsx) (11 files): `stats`, `user`
 - [key](web/src/components/modules/key/index.tsx) (24 files): `access-plan`, `apikey`, `guest-key`, `redeem`, `stats`, `user`
 - [live-routing](web/src/components/modules/live-routing/index.tsx) (13 files): `routing/index`, `routing/types`, `user`
-- [log](web/src/components/modules/log/index.tsx) (45 files): `apikey`, `channel`, `intervention`, `log`, `log-severity`, `media-task`,
+- [log](web/src/components/modules/log/index.tsx) (46 files): `apikey`, `channel`, `intervention`, `log`, `log-severity`, `media-task`,
   `setting`, `user`
 - [login](web/src/components/modules/login/index.tsx) (1 files): `apikey`, `user`
 - [logo](web/src/components/modules/logo/index.tsx) (1 files): no direct endpoint imports
@@ -211,7 +211,7 @@ Group middleware order is preserved. `public` means no group middleware, not an 
   `GET /image/:hash`
 - [mcp](internal/server/handlers/mcp.go#L15) `/api/v1/mcp` [Auth]
   `GET /stats`
-- [media_task](internal/server/handlers/media_task.go#L28) `/api/v1/media-task` [Auth]
+- [media_task](internal/server/handlers/media_task.go#L31) `/api/v1/media-task` [Auth]
   `GET /list`
 - [midjourney](internal/server/handlers/midjourney.go#L25) `/mj` [APIKeyAuth]
   `GET /task/:id/fetch`; `GET /task/:id/image-seed`; `POST /insight-face/swap`; `POST /submit/action`
@@ -349,7 +349,7 @@ Imports below are direct handler → admin package edges, not exclusive ownershi
 - [internal/archguard](internal/archguard) (4 Go files, including tests): selected import/physical-size/migration checks, not a general DAG
   checker.
 - [internal/client](internal/client) (17 Go files, including tests): outbound transport; snapshot reads instead of op imports.
-- [internal/db](internal/db) (86 Go files, including tests): database setup and frozen migration set.
+- [internal/db](internal/db) (88 Go files, including tests): database setup and frozen migration set.
   Subtrees: `migrate/`
 - [internal/fingerprint](internal/fingerprint) (3 Go files, including tests): shared fingerprint helpers.
 - [internal/jobs](internal/jobs) (28 Go files, including tests): explicit lifecycle owner plus audit/probe background workers.
@@ -358,7 +358,7 @@ Imports below are direct handler → admin package edges, not exclusive ownershi
 - [internal/op](internal/op) (279 Go files, including tests): authoritative persistence/cache operations; shared by slices and data plane.
 - [internal/prompt](internal/prompt) (3 Go files, including tests): shared prompt resolution.
 - [internal/redact](internal/redact) (12 Go files, including tests): shared redaction policy/engine.
-- [internal/relay](internal/relay) (503 Go files, including tests): protected forwarding orchestration, balancing, retries and streaming.
+- [internal/relay](internal/relay) (505 Go files, including tests): protected forwarding orchestration, balancing, retries and streaming.
   Subtrees: `balancer/`, `bodycache/`, `errorjudge/`, `intervention/`, `requestaudit/`, `retryafter/`
 - [internal/requestctx](internal/requestctx) (4 Go files, including tests): shared authorization/routing access-plan resolution.
 - [internal/snapshot](internal/snapshot) (9 Go files, including tests): shared cache snapshots and narrow runtime ports.

@@ -78,9 +78,11 @@ export const OUTPUT_INCOMPLETE_BADGE_CLASS = 'border-border/60 bg-muted/30 font-
 export function formatEndpointName(endpoint: string | undefined): string {
     let value = endpoint?.trim() ?? '';
     value = value.replace(/^\/?v1beta\//, '').replace(/^\/?v1\//, '');
-    value = value.replace(/^models\//, 'gemini_');
-    value = value.replace(':streamGenerateContent', '_stream_generate_content');
-    value = value.replace(':generateContent', '_generate_content');
+    if (/^models\/[^:]+:streamGenerateContent(?:\?|$)/.test(value)) return 'gemini_stream_generate_content';
+    if (/^models\/[^:]+:generateContent(?:\?|$)/.test(value)) return 'gemini_generate_content';
+    // 日志可能给接口码，也可能只给请求路径。先归一到 humanizeEndpoint 的键。
+    value = value.replace(/^(images|videos|chat)\//, '$1_');
+    if (/^(gemini|images|videos|model_test)(?:_|$)/.test(value)) return value;
     switch (value) {
         case 'chat':
         case 'chat_completions': return 'chat';

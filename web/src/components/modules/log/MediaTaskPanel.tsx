@@ -6,22 +6,20 @@ import {
     CalendarDays,
     ChevronLeft,
     ChevronRight,
-    Download,
     Image as ImageIcon,
     Loader2,
-    Play,
     RefreshCw,
     Video,
 } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Progress } from '@/components/ui/progress';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue, fromSelectValue, toSelectValue } from '@/components/ui/select';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { CopyIconButton } from '@/components/common/CopyButton';
 import { ClientBadge } from '../../../lib/client-icons';
+import { MediaTaskResultActions } from './MediaTaskResultActions';
 import { MediaTaskMobileFilter } from './MediaTaskMobileFilter';
 import { humanizeClient } from './humanize';
 import { cn } from '@/lib/utils';
@@ -133,70 +131,8 @@ function StatusBadge({ status }: { status: string }) {
     );
 }
 
-function ResultPreviewDialog({
-    task,
-    open,
-    onOpenChange,
-}: {
-    task: MediaTaskItem;
-    open: boolean;
-    onOpenChange: (open: boolean) => void;
-}) {
-    const t = useTranslations('log.mediaTasks');
-    const [failed, setFailed] = useState(false);
-    const [revision, setRevision] = useState(0);
-
-    return (
-        <Dialog open={open} onOpenChange={onOpenChange}>
-            <DialogContent className="sm:max-w-3xl">
-                <DialogHeader>
-                    <DialogTitle className="truncate font-mono text-sm">{task.task_id}</DialogTitle>
-                </DialogHeader>
-                {failed ? (
-                    <div className="flex flex-col items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm">
-                        <span className="flex items-center gap-2 text-destructive">
-                            <AlertCircle className="size-4" /> {t('resultLoadFailed')}
-                        </span>
-                        <span className="text-xs text-muted-foreground">{t('resultLoadFailedHint')}</span>
-                        <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => {
-                                setFailed(false);
-                                setRevision((value) => value + 1);
-                            }}
-                        >
-                            <RefreshCw className="size-3.5" />
-                            {t('retry')}
-                        </Button>
-                    </div>
-                ) : task.kind === 'image' ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                        key={revision}
-                        src={task.result_url}
-                        alt={task.task_id}
-                        className="max-h-[60vh] w-full rounded-md object-contain bg-black"
-                        onError={() => setFailed(true)}
-                    />
-                ) : (
-                    <video
-                        key={revision}
-                        src={task.result_url}
-                        controls
-                        preload="metadata"
-                        className="max-h-[60vh] w-full rounded-md bg-black"
-                        onError={() => setFailed(true)}
-                    />
-                )}
-            </DialogContent>
-        </Dialog>
-    );
-}
-
 function MediaTaskCard({ task }: { task: MediaTaskItem }) {
     const t = useTranslations('log.mediaTasks');
-    const [previewOpen, setPreviewOpen] = useState(false);
     const percent = parseProgressPercent(task.progress);
     const duration = formatDuration(task.start_time, task.finish_time);
     const KindIcon = task.kind === 'image' ? ImageIcon : Video;
@@ -219,6 +155,9 @@ function MediaTaskCard({ task }: { task: MediaTaskItem }) {
                     <span className="truncate font-mono" title={task.model}>
                         {task.model}
                     </span>
+                )}
+                {task.kind === 'image' && (task.image_count ?? 0) > 1 && (
+                    <span className="tabular-nums">{task.image_count}P</span>
                 )}
                 <span className="tabular-nums" title={t('submitTime')}>
                     {t('submit')} {formatUnixSeconds(task.submit_time || task.created_at)}
@@ -252,26 +191,7 @@ function MediaTaskCard({ task }: { task: MediaTaskItem }) {
                 </p>
             )}
 
-            {task.result_url && (
-                <div className="flex flex-wrap items-center gap-2">
-                    <Button
-                        variant="outline"
-                        size="sm"
-                        className="h-7 rounded-md px-2 text-xs"
-                        onClick={() => setPreviewOpen(true)}
-                    >
-                        <Play className="size-3.5" />
-                        {t('preview')}
-                    </Button>
-                    <Button variant="outline" size="sm" className="h-7 rounded-md px-2 text-xs" asChild>
-                        <a href={task.result_url} download target="_blank" rel="noopener noreferrer">
-                            <Download className="size-3.5" />
-                            {t('download')}
-                        </a>
-                    </Button>
-                    <ResultPreviewDialog task={task} open={previewOpen} onOpenChange={setPreviewOpen} />
-                </div>
-            )}
+            {task.result_url && <MediaTaskResultActions key={task.result_url} task={task} />}
         </div>
     );
 }

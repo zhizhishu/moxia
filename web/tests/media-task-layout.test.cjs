@@ -259,6 +259,7 @@ function createHarness(options = {}) {
         'next-intl': intl,
         'lucide-react': lucide,
         ...uiMocks,
+        './MediaTaskResultActions': widgets('MediaTaskResultActions'),
         '@/api/endpoints/media-task': endpoint,
         '@/api/endpoints/user': { useAuthStore: authStore, useUserList: ({ enabled } = {}) => ({ data: enabled ? users : [] }) },
     }, cache);

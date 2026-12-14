@@ -347,9 +347,8 @@ export function LiveTab() {
                 className="relative min-h-0 min-w-0 max-w-full flex-1 overflow-y-auto overscroll-y-contain touch-pan-y pb-[calc(var(--mobile-nav-height)+1rem)] [-webkit-overflow-scrolling:touch] md:pb-4"
             >
                 {/* 顶栏：手机一行 48px（计数 / 连接 / 清空 / 筛选入口），md 起一行（筛选格 + 计数 + 连接）。
-                    高度固定 h-12、只有水平内边距；边界用 1px inset 边线（不占布局，桌面同一条整宽实线），
-                    所以手机整条 chrome 的实高就是 48px。 */}
-                <div className="sticky top-0 z-[var(--z-sticky)] min-w-0 max-w-full bg-background px-3 [box-shadow:inset_0_-1px_0_0_var(--border)] md:pt-3">
+                    手机只用水平内边距和内嵌底线，保持 48px；桌面改用完整卡片边框。 */}
+                <div className="sticky top-0 z-[var(--z-sticky)] min-w-0 max-w-full bg-background px-3 [box-shadow:inset_0_-1px_0_0_var(--border)] md:rounded-2xl md:border md:border-border md:bg-card md:p-3 md:[box-shadow:none]">
                     <div className="flex h-12 min-w-0 max-w-full items-center gap-2 md:hidden">
                         <span data-live-count className="min-w-0 truncate text-xs tabular-nums text-muted-foreground">
                             {inFlightLabel}
@@ -406,7 +405,7 @@ export function LiveTab() {
                     </div>
                 )}
                 {/* 列表宿主：只给内边距，高度与滚动都属于上面那一个视口。 */}
-                <div className="min-w-0 max-w-full pt-2">
+                <div className="min-w-0 max-w-full pt-2 md:pt-3">
                     <LiveActivityPanel
                         isAdmin={isAdmin}
                         enabled

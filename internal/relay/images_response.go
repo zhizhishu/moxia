@@ -61,6 +61,10 @@ func proxyNonStreamWithResponseID(c *gin.Context, respUp *http.Response) (*image
 		}
 	}
 
+	// 图片交付计数器已攒齐真正写到下游的 JSON，趁 count() 释放前只读这份副本。
+	if delivery, ok := c.Writer.(*imagesDeliveryRecorder); ok && identityJSONContentType(ct) {
+		captureImagesResponse(c, delivery.json.buf, scanner.Usage())
+	}
 	return scanner.Usage(), c.Writer.Written(), idScanner.ID(), nil
 }
 

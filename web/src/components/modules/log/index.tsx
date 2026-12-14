@@ -15,14 +15,14 @@ import { renderLogRequestPage } from './log-request-page';
 // 请求日志 / 图片·视频任务共用的高度契约：页面根是 flex 列 + h-full + min-h-0，切换条保持自身高度，
 // 视图吃剩余高度。PageWrapper 会给每个直属子项再套一层真实 motion.div，所以 [&>*] 变体必须把那层包装
 // 也变成「可收缩 + 末项 flex 列 + flex-1」；末项若不是 flex 列，里面的面板拿不到确定高度，只能按内容撑高。
-const LOG_TAB_SHELL_CLASS = 'box-border flex h-full min-h-0 min-w-0 flex-col gap-3 overflow-hidden rounded-t-3xl [&>*]:min-h-0 [&>*]:min-w-0 [&>*]:shrink-0 [&>*:last-child]:flex [&>*:last-child]:min-h-0 [&>*:last-child]:min-w-0 [&>*:last-child]:flex-1 [&>*:last-child]:flex-col';
+const LOG_TAB_SHELL_CLASS = 'box-border flex h-full min-h-0 min-w-0 flex-col gap-3 overflow-hidden [&>*]:min-h-0 [&>*]:min-w-0 [&>*]:shrink-0 [&>*:last-child]:flex [&>*:last-child]:min-h-0 [&>*:last-child]:min-w-0 [&>*:last-child]:flex-1 [&>*:last-child]:flex-col';
 
 // 实时标签的载体：确定高度的 plain flex shell，不经过 PageWrapper。
 // PageWrapper 会给每个直属子项包一层 motion.div 且带 layout —— 实时标签里是逐行实测高度的虚拟列表，
 // 那层布局动画每次切换标签都会和测量抢同一帧，行位置与滚动位置跟着抖。这里只用普通元素：
 // 外壳固定 h-full + min-h-0 + flex-col，切换条 shrink-0，LiveTab 拿 flex-1 + min-h-0 的确定高度，
 // 于是 LiveTab 里那唯一一个原生纵滚容器才量得到可视高度（iOS 上「滚不动」就是这链断了）。
-const LIVE_TAB_SHELL_CLASS = 'box-border flex h-full min-h-0 min-w-0 flex-col gap-3 overflow-hidden rounded-t-3xl';
+const LIVE_TAB_SHELL_CLASS = 'box-border flex h-full min-h-0 min-w-0 flex-col gap-3 overflow-hidden';
 
 // 三个分类标签的单一事实来源：顺序、图标、文案键。切换器与视图分发都读这一份。
 const LOG_PANELS = [
@@ -46,7 +46,7 @@ export function Log() {
             aria-label="日志分类"
             data-slot="seg-glide"
             style={{ '--seg-n': LOG_PANELS.length, '--seg-i': Math.max(0, LOG_PANELS.findIndex((panel) => panel.id === logPanel)), '--seg-radius': '0.5rem' } as CSSProperties}
-            className="relative grid w-full auto-cols-fr grid-cols-3 flex-none shrink-0 items-center self-start rounded-xl bg-muted p-1 md:w-auto"
+            className="relative grid w-full auto-cols-fr grid-cols-3 flex-none shrink-0 items-center self-start rounded-xl bg-muted p-1 md:inline-grid md:w-auto"
         >
             <span aria-hidden="true" data-seg-pill="" />
             {LOG_PANELS.map(({ id, key, Icon }) => (

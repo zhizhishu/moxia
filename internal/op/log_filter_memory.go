@@ -61,7 +61,7 @@ func relayLogMatchScope(relayLog model.RelayLog, scope *model.RelayLogScope) boo
 	if scope.RequestSource != "" && (scope.RequestSource != "mcp" || relayLog.RequestSource == nil || *relayLog.RequestSource != scope.RequestSource) {
 		return false
 	}
-	if scope.Endpoint != "" && !relayLogEndpointMatches(relayLog.RequestEndpoint, scope.Endpoint) {
+	if scope.Endpoint != "" && !relayLogEndpointMatches(relayLog.RequestEndpoint, scope.Endpoint, relayLog.ImageCount) {
 		return false
 	}
 	if scope.Provider != "" && !relayLogProviderMatches(matchRow, scope.Provider) {

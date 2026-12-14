@@ -120,40 +120,40 @@ func TestMediaTaskListByOwnerMergesAndFilters(t *testing.T) {
 	rows, total, err = MediaTaskListByOwner(ctx, MediaTaskListFilter{OwnerUserID: 7, Page: 2, PageSize: 2})
 	if err != nil || total != 3 || len(rows) != 1 || rows[0].TaskID != "img-a" {
 		t.Fatalf("pagination: total=%d rows=%v err=%v", total, rows, err)
+	}
 
-		// fix-ui1127a-r1 第 6 条：管理员视角。AllUsers+OwnerUserID=0 看全部用户的任务；
-		// AllUsers+OwnerUserID=8 收窄到指定用户；行里带归属用户 id（一清二楚）。
-		rows, total, err = MediaTaskListByOwner(ctx, MediaTaskListFilter{OwnerUserID: 0, AllUsers: true, Page: 1, PageSize: 20})
-		if err != nil || total != 4 || len(rows) != 4 {
-			t.Fatalf("all-users: total=%d len=%d err=%v, want 4/4", total, len(rows), err)
+	// fix-ui1127a-r1 第 6 条：管理员视角。AllUsers+OwnerUserID=0 看全部用户的任务；
+	// AllUsers+OwnerUserID=8 收窄到指定用户；行里带归属用户 id（一清二楚）。
+	rows, total, err = MediaTaskListByOwner(ctx, MediaTaskListFilter{OwnerUserID: 0, AllUsers: true, Page: 1, PageSize: 20})
+	if err != nil || total != 4 || len(rows) != 4 {
+		t.Fatalf("all-users: total=%d len=%d err=%v, want 4/4", total, len(rows), err)
+	}
+	seenOwner := map[int64]bool{}
+	seenB := false
+	for _, row := range rows {
+		seenOwner[row.OwnerUserID] = true
+		if row.TaskID == "img-b" {
+			seenB = true
 		}
-		seenOwner := map[int64]bool{}
-		seenB := false
-		for _, row := range rows {
-			seenOwner[row.OwnerUserID] = true
-			if row.TaskID == "img-b" {
-				seenB = true
-			}
-			if row.OwnerUserID == 0 {
-				t.Fatalf("row %s missing owner user id", row.TaskID)
-			}
+		if row.OwnerUserID == 0 {
+			t.Fatalf("row %s missing owner user id", row.TaskID)
 		}
-		if !seenB {
-			t.Fatalf("all-users view missing other owner's img-b")
-		}
-		if !seenOwner[7] || !seenOwner[8] {
-			t.Fatalf("owner ids missing: %v", seenOwner)
-		}
-		// 管理员收窄到 user 8：只有 img-b。
-		rows, total, err = MediaTaskListByOwner(ctx, MediaTaskListFilter{OwnerUserID: 8, AllUsers: true, Page: 1, PageSize: 20})
-		if err != nil || total != 1 || len(rows) != 1 || rows[0].TaskID != "img-b" {
-			t.Fatalf("admin user filter: total=%d rows=%v err=%v", total, rows, err)
-		}
-		// 非管理员语义不变：AllUsers=false 时 owner 0 什么都看不到（fail-closed）。
-		rows, total, err = MediaTaskListByOwner(ctx, MediaTaskListFilter{OwnerUserID: 0, AllUsers: false, Page: 1, PageSize: 20})
-		if err != nil || total != 0 {
-			t.Fatalf("non-admin owner-0 must stay empty: total=%d err=%v", total, err)
-		}
+	}
+	if !seenB {
+		t.Fatalf("all-users view missing other owner's img-b")
+	}
+	if !seenOwner[7] || !seenOwner[8] {
+		t.Fatalf("owner ids missing: %v", seenOwner)
+	}
+	// 管理员收窄到 user 8：只有 img-b。
+	rows, total, err = MediaTaskListByOwner(ctx, MediaTaskListFilter{OwnerUserID: 8, AllUsers: true, Page: 1, PageSize: 20})
+	if err != nil || total != 1 || len(rows) != 1 || rows[0].TaskID != "img-b" {
+		t.Fatalf("admin user filter: total=%d rows=%v err=%v", total, rows, err)
+	}
+	// 非管理员语义不变：AllUsers=false 时 owner 0 什么都看不到（fail-closed）。
+	rows, total, err = MediaTaskListByOwner(ctx, MediaTaskListFilter{OwnerUserID: 0, AllUsers: false, Page: 1, PageSize: 20})
+	if err != nil || total != 0 {
+		t.Fatalf("non-admin owner-0 must stay empty: total=%d err=%v", total, err)
 	}
 }
 
@@ -213,5 +213,58 @@ func TestMediaTaskListModelFilterEscapesLikeWildcards(t *testing.T) {
 	}
 	if total != 1 || len(rows) != 1 || rows[0].TaskID != "img-percent" {
 		t.Fatalf("percent must be literal: total=%d rows=%v", total, rows)
+	}
+}
+
+func TestMediaTaskRelayImagesMixedPageAndFilters(t *testing.T) {
+	ctx := setupQuotaTest(t)
+	task := model.ImageTask{
+		TaskID: "async", OwnerUserID: 7, OwnerTokenID: 2, Status: model.ImageTaskStatusCompleted,
+		Model: "async", CreatedAt: 110, CompletedAt: 114, ExpiresAt: 1000,
+	}
+	if err := db.GetDB().Create(&task).Error; err != nil {
+		t.Fatal(err)
+	}
+	logs := []model.RelayLog{
+		{ID: 11, UserID: 7, Time: 100, ImageCount: 1, RequestModelName: "gemX1", Error: "stream failed"},
+		{ID: 12, UserID: 7, Time: 120, ImageCount: 2, RequestModelName: "gem_1", UseTime: 1950},
+		{ID: 13, UserID: 7, Time: 120, ImageCount: 1, RequestModelName: "gem_2", UseTime: -1},
+		{ID: 14, UserID: 7, Time: 130, ImageCount: 0},
+		{ID: 15, UserID: 8, Time: 140, ImageCount: 1},
+	}
+	if err := db.GetDB().Create(&logs).Error; err != nil {
+		t.Fatal(err)
+	}
+	page := func(n int) []MediaTaskRow {
+		t.Helper()
+		rows, total, err := MediaTaskListByOwner(ctx, MediaTaskListFilter{OwnerUserID: 7, Page: n, PageSize: 2})
+		if err != nil || total != 4 || len(rows) != 2 {
+			t.Fatalf("page %d: total=%d rows=%v err=%v", n, total, rows, err)
+		}
+		return rows
+	}
+	top, bottom := page(1), page(2)
+	if top[0].RelayLogID != 13 || top[0].FinishTime != 120 || top[1].RelayLogID != 12 || top[1].ImageCount != 2 || top[1].FinishTime != 121 {
+		t.Fatalf("tie break or elapsed time: %+v", top)
+	}
+	if bottom[0].Source != "image_task" || bottom[0].FinishTime != 114 || bottom[1].Source != "relay_log" || bottom[1].Status != "failed" {
+		t.Fatalf("timeline: %+v", bottom)
+	}
+	for _, tc := range []struct {
+		status, model string
+		start, end    int64
+		want          int64
+	}{
+		{"success", "gem_1", 120, 120, 1}, {"failure", "", 0, 0, 1},
+		{"failed", "gem_", 0, 0, 0}, {"completed,failed", "gem", 0, 0, 3},
+		{"success,failure", "gem", 101, 119, 0}, {"pending", "", 0, 0, 0},
+	} {
+		rows, total, err := MediaTaskListByOwner(ctx, MediaTaskListFilter{
+			OwnerUserID: 7, Kind: MediaTaskKindImage, Status: tc.status, Model: tc.model,
+			StartTime: tc.start, EndTime: tc.end,
+		})
+		if err != nil || total != tc.want || int64(len(rows)) != tc.want {
+			t.Errorf("%+v: rows=%v total=%d err=%v", tc, rows, total, err)
+		}
 	}
 }

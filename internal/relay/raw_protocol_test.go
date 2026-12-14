@@ -14,11 +14,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	dbmodel "github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/op"
 	"github.com/zhizhishu/moxia/internal/relay/balancer"
 	"github.com/zhizhishu/moxia/internal/transformer/outbound"
-	"github.com/gin-gonic/gin"
 )
 
 func TestRawProtocolHandlerRewritesJSONModelAndLogsUsage(t *testing.T) {
@@ -861,13 +861,19 @@ func TestImagesHandlerRewritesModelAndLogsUsage(t *testing.T) {
 	if logs[0].RequestEndpoint != "images_generations" || logs[0].RequestPath != "/v1/images/generations" {
 		t.Fatalf("unexpected image log endpoint: endpoint=%q path=%q", logs[0].RequestEndpoint, logs[0].RequestPath)
 	}
-	// List path intentionally omits bodies; detail fetch keeps the redacted image note.
+	// List path intentionally omits bodies; detail fetch keeps the safe image summary (URL/placeholder + usage, never raw base64).
 	detail, err := op.RelayLogGetByID(ctx, logs[0].ID, nil)
 	if err != nil {
 		t.Fatalf("get relay log detail: %v", err)
 	}
-	if !strings.Contains(detail.ResponseContent, "image data omitted") {
-		t.Fatalf("expected image response content to omit image data, got %s", detail.ResponseContent)
+	if detail.ImageCount != 1 {
+		t.Fatalf("expected image_count=1, got %d", detail.ImageCount)
+	}
+	if !strings.Contains(detail.ResponseContent, "https://example.com/image.png") || !strings.Contains(detail.ResponseContent, `"total_tokens":7`) {
+		t.Fatalf("expected image response summary with url and usage, got %s", detail.ResponseContent)
+	}
+	if strings.Contains(detail.ResponseContent, "b64_json") {
+		t.Fatalf("expected image response content not to store raw base64, got %s", detail.ResponseContent)
 	}
 }
 

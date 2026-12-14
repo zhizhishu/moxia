@@ -11,8 +11,8 @@ import (
 
 // media_task.go 是「图片/视频任务」合并列表的查询侧（fix-ui1127a）。
 //
-// 三个来源表合成一条时间线：image_tasks（异步图片）、midjourney_tasks（MJ 归属行）、
-// video_tasks（异步视频）。对外字段与 videoTaskListItem 逐字对齐（不造新词表）：
+// 四个来源合成一条时间线：image_tasks（异步图片）、midjourney_tasks（MJ 归属行）、
+// video_tasks（异步视频）、relay_logs（同步生图）。对外字段与 videoTaskListItem 逐字对齐（不造新词表）：
 //   - midjourney_tasks 不存状态（fetch 透传上游、本地没有副本，见 model/midjourney_task.go），
 //     所以 MJ 行的 status 用既有词表里的 unknown——「不知道」照实说，不发明新状态；
 //     progress/fail_reason/result_url 一律空。
@@ -48,6 +48,10 @@ type MediaTaskRow struct {
 	// RequestUserAgent 是提交时的调用端 UA（512 rune 截断）：video/image 行取本表列，
 	// MJ 行本地不存（SQL 回 ''）。纯展示，不参与过滤/排序。
 	RequestUserAgent string
+	Source           string
+	RelayLogID       int64
+	ImageCount       int
+	UseTime          int64
 }
 
 // MediaTaskListFilter 是合并列表的过滤条件。归属只认 OwnerUserID（同视频任务口径）。
@@ -139,7 +143,54 @@ func mediaTaskAppendTime(sql string, args []any, filter MediaTaskListFilter) (st
 	return sql, args
 }
 
-// mediaTaskBuildQuery 拼三来源各自的 top-N 子查询、UNION 分页 SQL 和三段 COUNT。
+func mediaRelayImageSource(filter MediaTaskListFilter, ownerCond string, ownerArgs []any) mediaTaskSource {
+	where := " FROM relay_logs WHERE image_count > 0 AND " + strings.Replace(ownerCond, "owner_user_id", "user_id", 1)
+	args := append([]any{}, ownerArgs...)
+	if filter.Status != "" {
+		var success, failure bool
+		for _, st := range strings.Split(filter.Status, ",") {
+			switch strings.TrimSpace(st) {
+			case "completed", "success":
+				success = true
+			case "failed", "failure":
+				failure = true
+			}
+		}
+		switch {
+		case !success && !failure:
+			where += " AND 1 = 0"
+		case !failure:
+			where += " AND (error IS NULL OR error = '')"
+		case !success:
+			where += " AND (error IS NOT NULL AND error <> '')"
+		}
+	}
+	if filter.Model != "" {
+		where += " AND request_model_name LIKE ? ESCAPE '!'"
+		args = append(args, mediaTaskModelLikePattern(filter.Model))
+	}
+	if filter.StartTime > 0 {
+		where += " AND time >= ?"
+		args = append(args, filter.StartTime)
+	}
+	if filter.EndTime > 0 {
+		where += " AND time <= ?"
+		args = append(args, filter.EndTime)
+	}
+	const fields = `SELECT user_id AS owner_user_id, 'image' AS kind, '' AS task_id, request_model_name AS model,
+		CASE WHEN error IS NULL OR error = '' THEN 'completed' ELSE 'failed' END AS status,
+		'' AS progress, COALESCE(error, '') AS fail_reason, '' AS result_url,
+		time AS submit_time, time AS start_time,
+		time AS finish_time,
+		time AS created_at, COALESCE(request_user_agent, '') AS request_user_agent,
+		'relay_log' AS source, id AS relay_log_id, image_count, COALESCE(use_time, 0) AS use_time`
+	return mediaTaskSource{
+		selectSQL: fields + where, args: args, countSQL: "SELECT COUNT(*)" + where, countArgs: args,
+		alias: "media_relay_image_top",
+	}
+}
+
+// mediaTaskBuildQuery 拼各来源的 top-N 子查询、UNION 分页 SQL 和独立 COUNT。
 // top-N 必须先下推到每个来源表：管理员全量时外层 UNION 排序不必扫全表；因为每个
 // 来源最多只需要 offset+limit 条候选，合并后再排序分页结果不变。COUNT 分表相加，
 // 不对 UNION 结果做整包 COUNT。派生表全部显式命名，兼容 SQLite/MySQL/Postgres。
@@ -174,7 +225,7 @@ func mediaTaskBuildQuery(filter MediaTaskListFilter) (string, []any, []mediaTask
 	if slices.Contains(branches, MediaTaskKindImage) {
 		statusCond, statusArgs := mediaTaskStatusCond(filter.Status)
 
-		imageSQL := `SELECT owner_user_id, 'image' AS kind, task_id, model, status, '' AS progress, error_message AS fail_reason, '' AS result_url, 0 AS submit_time, 0 AS start_time, completed_at AS finish_time, created_at, COALESCE(request_user_agent, '') AS request_user_agent FROM image_tasks WHERE ` + ownerCond
+		imageSQL := `SELECT owner_user_id, 'image' AS kind, task_id, model, status, '' AS progress, error_message AS fail_reason, '' AS result_url, 0 AS submit_time, 0 AS start_time, completed_at AS finish_time, created_at, COALESCE(request_user_agent, '') AS request_user_agent, 'image_task' AS source, 0 AS relay_log_id, 0 AS image_count, 0 AS use_time FROM image_tasks WHERE ` + ownerCond
 		imageArgs := append([]any{}, ownerArgs...)
 		imageCountSQL := `SELECT COUNT(*) FROM image_tasks WHERE ` + ownerCond
 		imageCountArgs := append([]any{}, ownerArgs...)
@@ -188,7 +239,7 @@ func mediaTaskBuildQuery(filter MediaTaskListFilter) (string, []any, []mediaTask
 		imageCountSQL, imageCountArgs = mediaTaskAppendTime(imageCountSQL, imageCountArgs, filter)
 		sources = append(sources, mediaTaskSource{selectSQL: imageSQL, args: imageArgs, countSQL: imageCountSQL, countArgs: imageCountArgs, alias: "media_image_top"})
 
-		mjSQL := `SELECT owner_user_id, 'image' AS kind, upstream_task_id AS task_id, model, 'unknown' AS status, '' AS progress, '' AS fail_reason, '' AS result_url, 0 AS submit_time, 0 AS start_time, 0 AS finish_time, created_at, '' AS request_user_agent FROM midjourney_tasks WHERE ` + ownerCond
+		mjSQL := `SELECT owner_user_id, 'image' AS kind, upstream_task_id AS task_id, model, 'unknown' AS status, '' AS progress, '' AS fail_reason, '' AS result_url, 0 AS submit_time, 0 AS start_time, 0 AS finish_time, created_at, '' AS request_user_agent, 'midjourney' AS source, 0 AS relay_log_id, 0 AS image_count, 0 AS use_time FROM midjourney_tasks WHERE ` + ownerCond
 		mjArgs := append([]any{}, ownerArgs...)
 		mjCountSQL := `SELECT COUNT(*) FROM midjourney_tasks WHERE ` + ownerCond
 		mjCountArgs := append([]any{}, ownerArgs...)
@@ -211,11 +262,12 @@ func mediaTaskBuildQuery(filter MediaTaskListFilter) (string, []any, []mediaTask
 		mjSQL, mjArgs = mediaTaskAppendTime(mjSQL, mjArgs, filter)
 		mjCountSQL, mjCountArgs = mediaTaskAppendTime(mjCountSQL, mjCountArgs, filter)
 		sources = append(sources, mediaTaskSource{selectSQL: mjSQL, args: mjArgs, countSQL: mjCountSQL, countArgs: mjCountArgs, alias: "media_midjourney_top"})
+		sources = append(sources, mediaRelayImageSource(filter, ownerCond, ownerArgs))
 	}
 
 	if slices.Contains(branches, MediaTaskKindVideo) {
 		statusCond, statusArgs := mediaTaskStatusCond(filter.Status)
-		videoSQL := `SELECT owner_user_id, 'video' AS kind, upstream_task_id AS task_id, model, status, progress, fail_reason, result_url, submit_time, start_time, finish_time, created_at, COALESCE(request_user_agent, '') AS request_user_agent FROM video_tasks WHERE ` + ownerCond
+		videoSQL := `SELECT owner_user_id, 'video' AS kind, upstream_task_id AS task_id, model, status, progress, fail_reason, result_url, submit_time, start_time, finish_time, created_at, COALESCE(request_user_agent, '') AS request_user_agent, 'video' AS source, 0 AS relay_log_id, 0 AS image_count, 0 AS use_time FROM video_tasks WHERE ` + ownerCond
 		videoArgs := append([]any{}, ownerArgs...)
 		videoCountSQL := `SELECT COUNT(*) FROM video_tasks WHERE ` + ownerCond
 		videoCountArgs := append([]any{}, ownerArgs...)
@@ -234,11 +286,11 @@ func mediaTaskBuildQuery(filter MediaTaskListFilter) (string, []any, []mediaTask
 	pageArgs := []any{}
 	countSources := []mediaTaskSource{}
 	for _, src := range sources {
-		pageParts = append(pageParts, "SELECT * FROM ("+src.selectSQL+" ORDER BY created_at DESC, task_id ASC LIMIT ?) AS "+src.alias)
+		pageParts = append(pageParts, "SELECT * FROM ("+src.selectSQL+" ORDER BY created_at DESC, task_id ASC, relay_log_id DESC LIMIT ?) AS "+src.alias)
 		pageArgs = append(pageArgs, append(append([]any{}, src.args...), topN)...)
 		countSources = append(countSources, src)
 	}
-	pageSQL := "SELECT * FROM (" + strings.Join(pageParts, " UNION ALL ") + ") AS media_tasks_union ORDER BY created_at DESC, kind ASC, task_id ASC LIMIT ? OFFSET ?"
+	pageSQL := "SELECT * FROM (" + strings.Join(pageParts, " UNION ALL ") + ") AS media_tasks_union ORDER BY created_at DESC, kind ASC, task_id ASC, relay_log_id DESC LIMIT ? OFFSET ?"
 	pageArgs = append(pageArgs, pageSize, (page-1)*pageSize)
 	return pageSQL, pageArgs, countSources, nil
 }
@@ -260,6 +312,13 @@ func MediaTaskListByOwner(ctx context.Context, filter MediaTaskListFilter) ([]Me
 	rows := []MediaTaskRow{}
 	if err := db.GetDB().WithContext(ctx).Raw(query, queryArgs...).Scan(&rows).Error; err != nil {
 		return nil, 0, err
+	}
+	// 毫秒转秒留给 Go 做整数除法，三库 UNION 不混用小数和整数时间戳。
+	for i := range rows {
+		row := &rows[i]
+		if row.Source == "relay_log" && row.UseTime > 0 {
+			row.FinishTime = row.StartTime + row.UseTime/1000
+		}
 	}
 	return rows, total, nil
 }

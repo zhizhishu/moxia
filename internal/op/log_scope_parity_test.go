@@ -12,11 +12,6 @@ import (
 
 // relayLogScopeParityCorpus 是一组"专门用来挑刺"的日志行：每一行都盯着两套筛选规则里
 // 某一处的边界（空串 vs 空白串、可空列、大小写、前后空格、家族前缀、LIKE 元字符…）。
-//
-// 背景：日志列表是**两条路**——内存缓存逐条走 relayLogMatchScope（Go），数据库走
-// relayLogApplyScope（手写 SQL WHERE）。两套手写规则只要有一处语义不同，就会出现
-// "缓存里的行筛得住、DB 里的行筛不住"（或反之），表现为：数字对不上、翻页丢行、
-// 边筛边进新数据时页面内容漂移。
 func relayLogScopeParityCorpus() []model.RelayLog {
 	yes, no := true, false
 	rows := []model.RelayLog{
@@ -65,7 +60,9 @@ func relayLogScopeParityCorpus() []model.RelayLog {
 		{ID: 1404, Time: 1404, RequestModelName: "ep-a", RequestEndpoint: "responses", TotalAttempts: 1},
 		{ID: 1405, Time: 1405, RequestModelName: "ep-a", RequestEndpoint: "model_test", TotalAttempts: 1},
 		{ID: 1406, Time: 1406, RequestModelName: "ep-a", RequestEndpoint: "model_test_responses", TotalAttempts: 1},
-		{ID: 1407, Time: 1407, RequestModelName: "ep-a", RequestEndpoint: "gemini_generate_content", TotalAttempts: 1},
+		{ID: 1407, Time: 1407, RequestModelName: "ep-a", RequestEndpoint: "gemini_generate_content", TotalAttempts: 1, ImageCount: 1},
+		{ID: 1408, Time: 1408, RequestEndpoint: "images_edits"},
+		{ID: 1409, Time: 1409, RequestEndpoint: "imagesXedits"},
 
 		// --- 边界⑤：三态 upstream_model_mismatch ---
 		{ID: 1501, Time: 1501, RequestModelName: "mm", RequestEndpoint: "chat", UpstreamModelMismatch: &yes},
@@ -110,6 +107,8 @@ func relayLogParityScopes() []relayLogParityScope {
 		{"endpoint=messages", &model.RelayLogScope{Endpoint: "messages"}},
 		{"endpoint=model_test", &model.RelayLogScope{Endpoint: "model_test"}},
 		{"endpoint=gemini", &model.RelayLogScope{Endpoint: "gemini"}},
+		{"endpoint=images", &model.RelayLogScope{Endpoint: "images"}},
+		{"images+user", &model.RelayLogScope{Endpoint: "images", UserID: 7}},
 		{"hide_model_test", &model.RelayLogScope{HideModelTest: true}},
 		{"model=lf-ok-a", &model.RelayLogScope{Model: "lf-ok-a"}},
 		{"model=lf-warn-a", &model.RelayLogScope{Model: "lf-warn-a"}},

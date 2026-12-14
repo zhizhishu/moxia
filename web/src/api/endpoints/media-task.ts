@@ -21,6 +21,9 @@ export interface MediaTaskItem {
     progress: string;
     fail_reason: string;
     result_url: string;
+    source?: string;
+    relay_log_id?: number;
+    image_count?: number;
     submit_time: number;
     start_time: number;
     finish_time: number;
