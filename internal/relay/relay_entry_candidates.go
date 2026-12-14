@@ -70,6 +70,9 @@ attemptChannels:
 				continue
 			}
 		}
+		if h.protectionSkip(channel) {
+			continue
+		}
 		if channel.DisableCircuitBreaker {
 			h.sawNoBreakerChannel = true
 		}
@@ -204,15 +207,14 @@ attemptChannels:
 			// 拒绝过，本地直接收尾。放在决策审查之前——命中时业务上游与决策模型都是 0 次调用，
 			// 竞速一路也不许先发。
 			if h.policyReplay.blockPolicyReplay(h.c, h.inboundType, h.requestModel) {
-				return true
+				return h.finishPolicyReplayBlock()
 			}
 
 			// 竞速一波发包前统一判一次风控审查：任一参赛渠道在范围内即审（同一请求只问一次
 			// 决策模型），命中 block 则整轮终止、零业务发包——绝不能让另一路先发出去。
 			// 与串行路径同一时机：候选确定之后、闸门占位/封口与发包之前。
 			if h.requestAudit.blocksAnyChannel(h.c.Request.Context(), contenders, auditSampleOf(h.internalRequest.RawRequest)) {
-				writeRequestAuditBlockedWithOptions(h.c, h.inboundType, h.requestModel, internalRequestPrefersStream(h.internalRequest), h.requestAudit.blockResponseOptions())
-				return true
+				return h.finishAuditBlock()
 			}
 
 			raceStartedAt := time.Now()
@@ -330,7 +332,7 @@ attemptChannels:
 			// 同用户同内容重发（next-1130 第 2 件）：与竞速路径同一时机——候选已确定、
 			// 还没占渠道闸/发任何业务字节，且排在决策审查之前（命中时两边都是 0 次调用）。
 			if h.policyReplay.blockPolicyReplay(h.c, h.inboundType, h.requestModel) {
-				return true
+				return h.finishPolicyReplayBlock()
 			}
 
 			// 风控审查（next-1129b）：候选业务渠道已确定、还没发包（渠道闸门预占/封口、
@@ -338,8 +340,7 @@ attemptChannels:
 			// 结论，所以换 Key / 换渠道 / 救援换家都不会再问一次决策模型。命中 block 直接
 			// 结束请求：不换渠道、不再发任何业务字节。
 			if h.requestAudit.blocksChannel(h.c.Request.Context(), channel.ID, auditSampleOf(h.internalRequest.RawRequest)) {
-				writeRequestAuditBlockedWithOptions(h.c, h.inboundType, h.requestModel, internalRequestPrefersStream(h.internalRequest), h.requestAudit.blockResponseOptions())
-				return true
+				return h.finishAuditBlock()
 			}
 
 			log.Infof("request model %s, mode: %d, forwarding to channel: %s model: %s (attempt %d/%d, key %d/%d, sticky=%t)",

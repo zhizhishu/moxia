@@ -99,6 +99,7 @@ Dynamic expressions, composed base URLs, and permission checks require source in
   Static path matches: channel, circuit_probe
 - [dashboard](web/src/api/endpoints/dashboard.ts): 1 files, 3 URL patterns; `/api/v1/stats/breakdown`, `/api/v1/stats/daily`
   Static path matches: stats
+- [decision-base](web/src/api/endpoints/decision-base.ts): 1 files, 0 URL patterns; no URL literals found
 - [fingerprint-profile](web/src/api/endpoints/fingerprint-profile.ts): 1 files, 4 URL patterns; `/api/v1/fingerprint-profile/create`,
   `/api/v1/fingerprint-profile/delete/{expr}`
   Static path matches: fingerprint_profile
@@ -135,6 +136,7 @@ Dynamic expressions, composed base URLs, and permission checks require source in
 - [request-audit](web/src/api/endpoints/request-audit.ts): 1 files, 3 URL patterns; `/api/v1/request-audit/cost`,
   `/api/v1/request-audit/policy-blocks/{expr}`
   Static path matches: request_audit
+- [request-audit-contract](web/src/api/endpoints/request-audit-contract.ts): 1 files, 0 URL patterns; no URL literals found
 - [request-audit-guard](web/src/api/endpoints/request-audit-guard.ts): 1 files, 0 URL patterns; no URL literals found
 - [request-audit-reply-guard](web/src/api/endpoints/request-audit-reply-guard.ts): 1 files, 0 URL patterns; no URL literals found
 - [routing](web/src/api/endpoints/routing/hooks.ts): 3 files, 2 URL patterns; `/api/v1/log/stream-token`, `/api/v1/routing/snapshot{expr}`
@@ -347,20 +349,20 @@ Imports below are direct handler → admin package edges, not exclusive ownershi
 - [internal/archguard](internal/archguard) (4 Go files, including tests): selected import/physical-size/migration checks, not a general DAG
   checker.
 - [internal/client](internal/client) (17 Go files, including tests): outbound transport; snapshot reads instead of op imports.
-- [internal/db](internal/db) (84 Go files, including tests): database setup and frozen migration set.
+- [internal/db](internal/db) (86 Go files, including tests): database setup and frozen migration set.
   Subtrees: `migrate/`
 - [internal/fingerprint](internal/fingerprint) (3 Go files, including tests): shared fingerprint helpers.
 - [internal/jobs](internal/jobs) (28 Go files, including tests): explicit lifecycle owner plus audit/probe background workers.
   Subtrees: `circuit_probe/`, `creative_audit/`, `model_audit/`
-- [internal/model](internal/model) (91 Go files, including tests): persisted/domain structures and contracts.
+- [internal/model](internal/model) (93 Go files, including tests): persisted/domain structures and contracts.
 - [internal/op](internal/op) (278 Go files, including tests): authoritative persistence/cache operations; shared by slices and data plane.
 - [internal/prompt](internal/prompt) (3 Go files, including tests): shared prompt resolution.
 - [internal/redact](internal/redact) (12 Go files, including tests): shared redaction policy/engine.
-- [internal/relay](internal/relay) (473 Go files, including tests): protected forwarding orchestration, balancing, retries and streaming.
+- [internal/relay](internal/relay) (475 Go files, including tests): protected forwarding orchestration, balancing, retries and streaming.
   Subtrees: `balancer/`, `bodycache/`, `errorjudge/`, `intervention/`, `requestaudit/`, `retryafter/`
 - [internal/requestctx](internal/requestctx) (4 Go files, including tests): shared authorization/routing access-plan resolution.
-- [internal/snapshot](internal/snapshot) (7 Go files, including tests): shared cache snapshots and narrow runtime ports.
-  Subtrees: `auditconfig/`, `channeltype/`
+- [internal/snapshot](internal/snapshot) (9 Go files, including tests): shared cache snapshots and narrow runtime ports.
+  Subtrees: `auditconfig/`, `channeltype/`, `decisionbase/`
 - [internal/transformer](internal/transformer) (230 Go files, including tests): inbound/unified model/outbound protocol conversion.
   Subtrees: `inbound/`, `model/`, `outbound/`
 - [internal/utils](internal/utils) (30 Go files, including tests): shared utility packages.

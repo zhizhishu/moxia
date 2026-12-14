@@ -31,7 +31,7 @@ export interface RoutingTry {
     started_at: string;
     finished_at?: string;
     done: boolean;
-    /** trying | success | error | skipped */
+    /** trying | success | error | skipped | circuit_open | resting | risk_stop */
     status: string;
     /** 上游 HTTP 状态码；没拿到响应时缺省。 */
     http_status?: number;
@@ -76,7 +76,7 @@ export interface RoutingTrace {
     started_at?: string;
     finished_at?: string;
     done: boolean;
-    /** running | success | failed | canceled */
+    /** running | success | failed | canceled | blocked */
     status?: string;
     http_status?: number;
     error?: string;

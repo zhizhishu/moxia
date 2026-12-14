@@ -188,6 +188,7 @@ const (
 	SettingKeyRelayContentPolicyKeywords SettingKey = "relay_content_policy_keywords"
 	// SettingKeyRequestAudit：发上游前决策模型审查配置(JSON)；校验委托 requestaudit.ParseConfig。
 	SettingKeyRequestAudit SettingKey = "request_audit"
+	SettingKeyDecisionBase SettingKey = "decision_base"
 	// SettingKeyRelayCircuitRescueWait keeps circuit-open/no-candidate failures inside
 	// the automatic-rescue hold so they wait for the earliest known breaker/cooldown
 	// recovery time instead of fast-failing. It ships ON (seed value "true",
@@ -685,6 +686,7 @@ func DefaultSettings() []Setting {
 		{Key: SettingKeyRelayNoBreakerRetryBudgetSec, Value: "300"},                                     // 无熔断渠道自动猛打预算(秒): 按画布既定顺序反复重试; 最大300(自动救援总计上限), 0=关闭
 		{Key: SettingKeyRelayContentPolicyKeywords, Value: ""},                                          // 额外内容风控关键词(逗号分隔); 内置 cyber_policy/content_policy_violation/content_policy/safety_policy
 		{Key: SettingKeyRequestAudit, Value: ""},                                                        // 发上游前决策模型审查配置(JSON); 空=全关; 形状见 internal/relay/requestaudit
+		{Key: SettingKeyDecisionBase, Value: ""},                                                        // 全站共享决策模型公共底座配置(JSON); 空=回落旧 request_audit.channel_id/model
 		{Key: SettingKeyRelayCircuitRescueWait, Value: "true"},                                          // 默认开: 熔断/冷却全满时在300秒救援窗内等到最早恢复; 关=立即503
 		{Key: SettingKeyRelayFirstTokenTimeoutSwitchChannel, Value: "true"},                             // 默认开: 未提交首字超时当场换下一个候选(Key/渠道)、不计熔断、不失救援; 关=回到改动前的通用判定(只靠救援循环重试)
 		{Key: SettingKeyRouteModeOverride, Value: DefaultRouteModeOverride},                             // 默认优先填充；已有独立模式的规则不受影响
@@ -864,6 +866,8 @@ func (s *Setting) Validate() error {
 	case SettingKeyRequestAudit:
 		// 委托 requestaudit.ParseConfig（形状/校验照抄 gpt-load internal/requestaudit/audit.go）。
 		return ValidateRequestAuditConfig(s.Value)
+	case SettingKeyDecisionBase:
+		return ValidateDecisionBaseConfig(s.Value)
 	case SettingKeyUserRequestLimit:
 		// 负数一律拒绝（不做「负数=不限」的静默收敛）；开关打开时周期必须 ≥ 1 分钟。
 		_, err := ParseRequestLimitConfig(s.Value)

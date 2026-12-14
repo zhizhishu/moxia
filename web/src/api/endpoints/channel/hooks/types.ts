@@ -61,6 +61,16 @@ export type ChannelKey = {
     remark: string;
 };
 
+export type ChannelCircuitMode = 'standard' | 'gentle' | 'direct';
+export type ChannelProtectionState = 'ok' | 'resting' | 'risk_stop' | 'tripped';
+
+export interface ChannelProtectionView {
+    state: ChannelProtectionState;
+    until_ms?: number;
+    reason?: string;
+    failures?: number;
+}
+
 /**
  * 渠道完整数据（与后端 model.Channel 对齐；数组字段在前端保证为 []）
  */
@@ -79,6 +89,8 @@ export type Channel = {
     queue_timeout_ms: number;
     key_select_strategy: KeySelectStrategy;
     disable_circuit_breaker: boolean;
+    circuit_mode?: ChannelCircuitMode | '';
+    max_rest_seconds?: number;
     race_mode: boolean;
     race_key_concurrency: number;
     race_delay_ms: number;
@@ -126,6 +138,7 @@ export type Channel = {
     circuit_tripped: boolean;
     circuit_remaining_seconds: number;
     circuit_open_keys: number;
+    protection?: ChannelProtectionView;
 };
 
 // Internal type: backend may return null for slice fields; normalize to [] in select()
@@ -155,6 +168,8 @@ export type CreateChannelRequest = {
     queue_timeout_ms?: number;
     key_select_strategy?: KeySelectStrategy;
     disable_circuit_breaker?: boolean;
+    circuit_mode?: ChannelCircuitMode | '';
+    max_rest_seconds?: number;
     race_mode?: boolean;
     race_key_concurrency?: number;
     race_delay_ms?: number;
@@ -210,6 +225,8 @@ export type UpdateChannelRequest = {
     queue_timeout_ms?: number;
     key_select_strategy?: KeySelectStrategy;
     disable_circuit_breaker?: boolean;
+    circuit_mode?: ChannelCircuitMode | '';
+    max_rest_seconds?: number;
     race_mode?: boolean;
     race_key_concurrency?: number;
     race_delay_ms?: number;

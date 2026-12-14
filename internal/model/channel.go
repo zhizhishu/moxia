@@ -42,6 +42,8 @@ type Channel struct {
 	// The zero value (false) — every pre-existing channel — keeps the full breaker
 	// behaviour byte-for-byte, so this is opt-in and changes nothing by default.
 	DisableCircuitBreaker bool              `json:"disable_circuit_breaker" gorm:"default:false"`
+	CircuitMode           string            `json:"circuit_mode" gorm:"size:16;not null;default:''"`
+	MaxRestSeconds        int               `json:"max_rest_seconds" gorm:"default:0"`
 	RaceMode              bool              `json:"race_mode" gorm:"default:false"`
 	RaceKeyConcurrency    int               `json:"race_key_concurrency" gorm:"default:2"`
 	RaceDelayMs           int               `json:"race_delay_ms" gorm:"default:0"`
@@ -143,9 +145,10 @@ type Channel struct {
 	BatchImage           *ChannelBatchImage `json:"batch_image,omitempty" gorm:"serializer:json"`
 	Stats                *StatsChannel      `json:"stats,omitempty" gorm:"foreignKey:ChannelID"`
 	MatchRegex           *string            `json:"match_regex"`
-	CircuitTripped       bool               `json:"circuit_tripped" gorm:"-"`
-	CircuitRemainingSecs int                `json:"circuit_remaining_seconds" gorm:"-"`
-	CircuitOpenKeys      int                `json:"circuit_open_keys" gorm:"-"`
+	CircuitTripped       bool                   `json:"circuit_tripped" gorm:"-"`
+	CircuitRemainingSecs int                    `json:"circuit_remaining_seconds" gorm:"-"`
+	CircuitOpenKeys      int                    `json:"circuit_open_keys" gorm:"-"`
+	Protection           *ChannelProtectionView `json:"protection,omitempty" gorm:"-"`
 
 	// AccessPlanIDs 是这个渠道当前被哪些方案当作**显式成员**（access_plan_channels 里
 	// channel_id = 本渠道的那些行），升序、去重、永不为 null。
@@ -231,6 +234,8 @@ type ChannelUpdateRequest struct {
 	QueueTimeoutMs        *int                `json:"queue_timeout_ms,omitempty"`
 	KeySelectStrategy     *KeySelectStrategy  `json:"key_select_strategy,omitempty"`
 	DisableCircuitBreaker *bool               `json:"disable_circuit_breaker,omitempty"`
+	CircuitMode           *string             `json:"circuit_mode,omitempty"`
+	MaxRestSeconds        *int                `json:"max_rest_seconds,omitempty"`
 	RaceMode              *bool               `json:"race_mode,omitempty"`
 	RaceKeyConcurrency    *int                `json:"race_key_concurrency,omitempty"`
 	RaceDelayMs           *int                `json:"race_delay_ms,omitempty"`

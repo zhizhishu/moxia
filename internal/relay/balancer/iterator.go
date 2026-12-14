@@ -457,7 +457,7 @@ func (s *AttemptSpan) End(status model.AttemptStatus, statusCode int, msg string
 		return
 	}
 	s.ended = true
-	s.attempt.Status = status
+	s.attempt.Status, s.attempt.HTTPStatus = status, statusCode
 	s.attempt.Duration = int(time.Since(s.startTime).Milliseconds())
 	s.attempt.Msg = msg
 	s.iter.attempts = append(s.iter.attempts, s.attempt)

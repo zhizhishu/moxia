@@ -3,7 +3,7 @@ import type { ExportProgress } from '@/lib/log-export';
 /**
  * 尝试状态
  */
-export type AttemptStatus = 'success' | 'failed' | 'circuit_break' | 'skipped';
+export type AttemptStatus = 'success' | 'failed' | 'circuit_break' | 'skipped' | 'resting' | 'risk_stop';
 
 /**
  * 实时请求状态（SSE 推送）
@@ -51,6 +51,7 @@ export interface ChannelAttempt {
     upstream_path?: string;
     attempt_num: number;    // 第几次尝试
     status: AttemptStatus;
+    http_status?: number;
     duration: number;       // 耗时(毫秒)
     sticky?: boolean;
     proxy_used?: boolean;   // 该次尝试是否经代理出站

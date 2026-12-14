@@ -15,6 +15,7 @@ type RequestAuditRecord struct {
 	CreatedAt time.Time `gorm:"index" json:"created_at"`
 
 	APIKeyID   int    `gorm:"index" json:"api_key_id"`  // 被审查的下游 key
+	RelayLogID int64  `gorm:"index;default:0" json:"relay_log_id"`
 	ChannelID  int    `json:"channel_id"`             // 审查用的决策渠道
 	AuditModel string `json:"audit_model"`            // upstream_model：decisions 模型
 	DurationMs int64  `json:"duration_ms"`

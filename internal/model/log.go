@@ -13,6 +13,8 @@ const (
 	AttemptFailed       AttemptStatus = "failed"
 	AttemptCircuitBreak AttemptStatus = "circuit_break"
 	AttemptSkipped      AttemptStatus = "skipped"
+	AttemptResting      AttemptStatus = "resting"
+	AttemptRiskStop     AttemptStatus = "risk_stop"
 )
 
 // AttemptMsgRacedOut 标记「竞速输家」: 它与兄弟 contender 并发发出, 只因为另一个
@@ -54,6 +56,7 @@ type ChannelAttempt struct {
 	Capability   string        `json:"capability,omitempty"`
 	AttemptNum   int           `json:"attempt_num"`
 	Status       AttemptStatus `json:"status"`
+	HTTPStatus   int           `json:"http_status,omitempty"`
 	Duration     int           `json:"duration"`
 	Sticky       bool          `json:"sticky,omitempty"`
 	ProxyUsed    bool          `json:"proxy_used,omitempty"`
