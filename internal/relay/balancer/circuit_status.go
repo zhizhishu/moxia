@@ -223,5 +223,6 @@ func ResetScoped(channelID, keyID int, modelName string) int {
 	})
 	deleted += clearHolds(channelID, keyID, modelName)
 	clearRuntimeCooldowns(channelID, keyID, modelName)
+	resetProtectionScope(channelID, keyID, modelName)
 	return deleted
 }

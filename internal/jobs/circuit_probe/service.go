@@ -1,4 +1,4 @@
-// Package circuit_probe owns the serial circuit-probe execution lane and its
+// Package circuit_probe owns the bounded circuit-probe worker and its
 // application operations. Audit priority is supplied by the composition root.
 package circuit_probe
 
@@ -13,7 +13,7 @@ import (
 	"github.com/zhizhishu/moxia/internal/utils/log"
 )
 
-const tickInterval = 15 * time.Second
+const tickInterval = 2 * time.Second
 const lookupBudget = 5 * time.Second
 
 // Service shares one coalesced wake signal between HTTP enqueue and Run.
@@ -79,7 +79,7 @@ func (s *Service) Callbacks(ctx context.Context) balancer.CircuitProbeCallbacks 
 }
 
 // Run blocks until cancellation, including completion of any in-flight probe.
-// It starts no goroutines; the manager owns cancellation and joining.
+// RunDueCircuitProbes joins the bounded workers before returning.
 func (s *Service) Run(ctx context.Context) error {
 	if !s.running.CompareAndSwap(false, true) {
 		return fmt.Errorf("circuit probe service already running")

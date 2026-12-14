@@ -15,29 +15,11 @@ import (
 // modeltest.CircuitProbeResult 搬成 CircuitProbeReport、把 CircuitProbeClaim
 // 翻成 RunCircuitProbe 的实参。
 //
-// 对外可见的硬口径（改动前先想清楚）：
-//
-//   - 只探"真的处于 OPEN（或被人为 hold 的、确切的 channel/keyID>0/model）条目"。
-//     半开和已过冷却的条目都不归这里管：这里不臆造半开，也不抢真实流量的半开探测。
-//   - 作用域必须是"已知的普通文本端点"。图片/视频/音频端点或能力位一律不探；
-//     没有作用域（老口径的 channel:key:model）或作用域不认识，同样不探——那等于
-//     在不知道形状的情况下往上游发一道算术题。
-//   - 嵌入端点默认不探，只有调用方显式 opt-in 才探。
-//   - 同一段冷却（generation）只探一次，而且只在冷却尾段排：剩余 > 60s 不算到期、
-//     不可领（也不写任何持久的下次时间）；剩余进入 [10s, 60s] 后**只挑一次**提前量
-//     lead ∈ [10s, min(60s, remaining)]（均匀分布），due = expiry - lead，必须落在
-//     到期之前（剩余恰好 10s 时 due = 现在）；剩余 < 10s 不再新排，但已经挑好的 due
-//     只要还没过到期，晚到的 tick/claim 仍然可以领。到期之后一律不再开跑。
-//   - 真实 BeginRuntimeAttempt 流量会让该 tuple 跳过（10 分钟）并清零连续未恢复计数。
-//     探测本身不算真实流量（探测不走 BeginRuntimeAttempt）。
-//   - 探测失败只做**探测专用**的 trip+1（冷却按 base<<(trip-1) 变长），且只对"准入时
-//     那一条、结算时还没变过"的 OPEN/hold 条目生效；成功只走确切的
-//     ResetScoped(channel, key, model)。真实流量的 RecordFailureWithStatusScoped 与
-//     IsTrippedScoped（Open→HalfOpen 到期判定）一个字都没改，也不被本包影响。
-//   - 渠道级覆写（每日上限/连续失败上限）非 0 时按渠道生效，0=沿用全局；全站每日上限
-//     与嵌入开关仍是全局。
-
+// 自动检查只面向已知文本作用域及显式允许的向量作用域。
+// 前置列表检查不是恢复证据；最终仍以原有算术或向量检查为准。
+// 风控停止自动检查，普通宕机反复不恢复后改为慢速间隔。
 const (
+	probeLaneLimit = 4
 	// probeJitterMin/probeJitterMax 是冷却尾段的**提前量**窗口。剩余冷却 <=probeJitterMax 时，
 	// 在 [probeJitterMin, min(probeJitterMax, remaining)] 里挑一次 lead，due = expiry - lead；
 	// 挑一次就记住（见 probeEntryState.due）。
@@ -100,6 +82,7 @@ const (
 // CircuitProbeTarget 是"确切这一个"探测对象：渠道 + 密钥 + 上游模型，外加该条目
 // 在熔断表里的作用域（endpoint/capability 原样抄自熔断键）。
 type CircuitProbeTarget struct {
+	Diagnostic bool `json:"-"` // user-requested check after reset; no breaker to mutate
 	ChannelID  int    `json:"channel_id"`
 	KeyID      int    `json:"key_id"`
 	Model      string `json:"model"`
@@ -143,7 +126,7 @@ type CircuitProbeConfig struct {
 	Enabled bool
 	// EmbeddingsEnabled 是嵌入端点的显式 opt-in，默认 false。
 	EmbeddingsEnabled bool
-	// MaxStreak 是连续多少次探测未恢复后停止自动探测该 tuple；<=0 用默认值。
+	// MaxStreak 是连续多少次探测未恢复后该 tuple 转慢速；<=0 用默认值。
 	MaxStreak int
 	// GlobalDailyCap 是全天（UTC+8）全局探测次数上限；<=0 表示不限。
 	GlobalDailyCap int
@@ -198,7 +181,7 @@ type CircuitProbeCallbacks struct {
 	// ChannelEnabled 是该渠道的自动探测开关（手动探测不受它约束）。
 	ChannelEnabled func(channelID int) bool
 	// AuditPending 回答"接线层那边是否有待办/到期的运营商审计探测"。为真时自动探测
-	// 让出唯一的探测车道。
+	// 让出探测车道。
 	AuditPending func() bool
 	// RunProbe 真正去打一次探测（接线层在这里调 modeltest.RunCircuitProbe）。
 	RunProbe func(ctx context.Context, claim CircuitProbeClaim) CircuitProbeReport
@@ -222,6 +205,7 @@ type CircuitProbeClaim struct {
 	Generation string `json:"generation"`
 	// FromHold 表示这次探测的对象是运营商 hold 行（而不是熔断条目）。
 	FromHold bool `json:"from_hold,omitempty"`
+	FromRest bool `json:"from_rest,omitempty"`
 	// EntrySeq 是准入时那一条共享状态的写序号（circuitEntry/holdEntry 的 writeSeq）。
 	// 结算时在锁内比对它：不同就是已经被别人换过代，一律不改状态。
 	// 这是**唯一**的不可变身份凭据（不再用"剩余冷却 > 0"或时间戳毫秒去猜）。

@@ -98,7 +98,7 @@ func buildGroupRaceContenders(
 		if err != nil || channel == nil || !channel.Enabled {
 			break
 		}
-		if !groupRaceChannelCompatible(req.internalRequest, channel) {
+		if !groupRaceChannelCompatible(req.internalRequest, channel) || peerResting(req, channel) {
 			break
 		}
 		next, ok := buildGroupRaceCandidate(req, item, channel, route, endpoint, nil, promptRules)

@@ -499,7 +499,7 @@ func pickImageTaskChannel(iter *balancer.Iterator, ctx context.Context) (*model.
 			availableKeys = balancer.PrioritizeChannelKeysByHealth(availableKeys, channel.ID, upstreamModel, 0)
 		}
 		for _, usedKey := range availableKeys {
-			if iter.SkipCircuitBreak(channel.ID, usedKey.ID, channel.Name) {
+			if !channel.DisableCircuitBreaker && iter.SkipCircuitBreak(channel.ID, usedKey.ID, channel.Name) {
 				continue
 			}
 			return channel, usedKey, upstreamModel, true, unsupported

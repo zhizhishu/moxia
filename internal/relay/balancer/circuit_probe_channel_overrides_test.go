@@ -3,6 +3,7 @@ package balancer
 import (
 	"context"
 	"net/http"
+	"sync"
 	"testing"
 	"time"
 )
@@ -17,6 +18,7 @@ import (
 // 覆写回调。ConfigureCircuitProbe 是整体替换，没有"只改一个字段"的口子，所以这里
 // 必须把与 env.refresh 相同的回调原样再设一遍——cb 闭包读的都是 env 字段，行为一致。
 func configureProbeOverrides(env *probeTestEnv, overrides func(channelID int) CircuitProbeChannelOverrides) {
+	var mu sync.Mutex
 	ConfigureCircuitProbe(env.cfg, CircuitProbeCallbacks{
 		ResolveTarget: func(target CircuitProbeTarget) (CircuitProbeRoute, bool) {
 			route, ok := env.routes[circuitKey(target.ChannelID, target.KeyID, target.Model)]
@@ -25,7 +27,9 @@ func configureProbeOverrides(env *probeTestEnv, overrides func(channelID int) Ci
 		ChannelEnabled: func(channelID int) bool { return !env.channelOff[channelID] },
 		AuditPending:   func() bool { return env.auditPending },
 		RunProbe: func(_ context.Context, claim CircuitProbeClaim) CircuitProbeReport {
+			mu.Lock()
 			env.runs = append(env.runs, claim)
+			mu.Unlock()
 			if env.onProbe != nil {
 				env.onProbe()
 			}
@@ -136,13 +140,6 @@ func TestCircuitProbeChannelDailyCapOverride(t *testing.T) {
 	if len(env.runs) != 3 {
 		t.Fatalf("probe runs = %d, want 3", len(env.runs))
 	}
-	want := []struct{ channelID, keyID int }{{30, 1}, {31, 1}, {31, 1}}
-	for i, w := range want {
-		if env.runs[i].Target.ChannelID != w.channelID || env.runs[i].Target.KeyID != w.keyID {
-			t.Fatalf("run %d = %d/%d, want %d/%d (candidates claim in channel order; 30 must hit its override cap first)",
-				i, env.runs[i].Target.ChannelID, env.runs[i].Target.KeyID, w.channelID, w.keyID)
-		}
-	}
 	if got := SnapshotCircuitProbe(30).Totals.Used; got != 1 {
 		t.Fatalf("channel 30 used = %d, want 1 (the 2nd probe must be rejected by the override cap)", got)
 	}
@@ -150,7 +147,7 @@ func TestCircuitProbeChannelDailyCapOverride(t *testing.T) {
 		t.Fatalf("channel 31 used = %d, want 2 (the unoverridden channel must exhaust the global per-channel cap)", got)
 	}
 	// 拒绝原因必须落在额度上：30/1 的新一代条目还在挡路，只是被 capped 判成 disabled
-	// （连续上限是另一档、会是 stopped，别混）。
+	// （连续上限是另一档、会是 scheduled，别混）。
 	if entry, ok := env.entryView(30, 1, "m", "chat", ""); !ok || entry.Probe.State != CircuitProbeStateDisabled {
 		t.Fatalf("channel 30 entry = %+v (found=%v), want disabled (capped)", entry, ok)
 	}
@@ -160,7 +157,7 @@ func TestCircuitProbeChannelDailyCapOverride(t *testing.T) {
 	}
 }
 
-// 连续未恢复上限的渠道覆写：渠道 40 覆写 MaxStreak=1，1 次未恢复就停；渠道 41 没有
+// 连续未恢复上限的渠道覆写：渠道 40 覆写 MaxStreak=1，1 次未恢复就转慢速；渠道 41 没有
 // 覆写，同样 1 次计数（1 < 5）必须继续可排期、可领。decide 与 admit 两侧都验。
 func TestCircuitProbeChannelStreakOverride(t *testing.T) {
 	env := newProbeTestEnv(t)
@@ -180,23 +177,23 @@ func TestCircuitProbeChannelStreakOverride(t *testing.T) {
 		return CircuitProbeChannelOverrides{}
 	})
 
-	// decideLocked：渠道 40 的条目被标 stopped（不再排期）。
-	if entry, ok := env.entryView(40, 1, "m", "chat", ""); !ok || entry.Probe.State != CircuitProbeStateStopped {
-		t.Fatalf("channel 40 entry = %+v (found=%v), want stopped at streak 1 (override maxStreak=1)", entry, ok)
+	// decideLocked：渠道 40 的下一次探活延后 30 秒。
+	if entry, ok := env.entryView(40, 1, "m", "chat", ""); !ok || entry.Probe.State != CircuitProbeStateScheduled || entry.Probe.NextInSeconds != 30 {
+		t.Fatalf("channel 40 entry = %+v (found=%v), want 30s retry at streak 1 (override maxStreak=1)", entry, ok)
 	}
-	// admit：自动准入同样按覆写拒绝（拒绝档位是 stopped）。
+	// admit：自动准入同样按覆写拒绝（在慢速间隔内等待）。
 	rejection, ok := CircuitProbeAdmission(env.clock.now, CircuitProbeTarget{ChannelID: 40, KeyID: 1, Model: "m", Endpoint: "chat"}, false)
-	if ok || rejection.State != CircuitProbeStateStopped {
-		t.Fatalf("channel 40 admission = %+v (ok=%v), want stopped", rejection, ok)
+	if ok || rejection.State != CircuitProbeStateScheduled || rejection.RemainingSeconds != 30 {
+		t.Fatalf("channel 40 admission = %+v (ok=%v), want slow retry", rejection, ok)
 	}
 
-	// 渠道 41 没有覆写：同样 1 次计数照样排上、照样可领（40 被停，车道落到 41）。
+	// 渠道 41 没有覆写：同样 1 次计数照样排上、照样可领（40 还未到期，车道落到 41）。
 	if entry, ok := env.entryView(41, 1, "m", "chat", ""); !ok || entry.Probe.State != CircuitProbeStateScheduled {
 		t.Fatalf("channel 41 entry = %+v (found=%v), want scheduled", entry, ok)
 	}
 	claim, ok := ClaimCircuitProbe(env.clock.now)
 	if !ok || claim.Target.ChannelID != 41 || claim.Target.KeyID != 1 {
-		t.Fatalf("claim = %+v (ok=%v), want channel 41 key 1 (40 must be stopped, 41 must still probe)", claim, ok)
+		t.Fatalf("claim = %+v (ok=%v), want channel 41 key 1 (40 waits for a slow retry, 41 must still probe)", claim, ok)
 	}
 	CompleteCircuitProbe(claim, CircuitProbeReport{Recovered: true, Outcome: "ok"})
 }

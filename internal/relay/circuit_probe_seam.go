@@ -40,7 +40,14 @@ func ClassifyCircuitProbeFailure(statusCode int, body []byte, retryAfterHeader s
 		upErr.retryAfter = d
 		upErr.hasRetryAfter = true
 	}
-	return shouldRecordBreakerFailure(statusCode, upErr), upstreamRetryAfter(upErr)
+	// Only attribute a gateway response to an availability failure when its
+	// original body passed the same allowlist as traffic. The narrow probe
+	// result retains no upstream body and cannot classify it later.
+	wait := upstreamRetryAfter(upErr)
+	if statusCode >= 502 && statusCode <= 504 && classifyProtection(statusCode, upErr, wait) == protectionRisk {
+		return false, wait
+	}
+	return shouldRecordBreakerFailure(statusCode, upErr), wait
 }
 
 // ClassifyCircuitProbeTransportFailure 把一次**没有收到 HTTP 响应**的失败（dial 失败、
@@ -54,5 +61,5 @@ func ClassifyCircuitProbeTransportFailure(err error) bool {
 	if err == nil {
 		return false
 	}
-	return shouldRecordBreakerFailure(0, err)
+	return classifyProtection(0, err, 0) == protectionOutage && shouldRecordBreakerFailure(0, err)
 }

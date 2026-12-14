@@ -37,6 +37,10 @@ func ChannelUpdate(req *model.ChannelUpdateRequest, ctx context.Context) (*model
 		}
 		wantPlanIDs = validated
 	}
+	protection := oldChannel
+	if err := protection.ApplyCircuitProtection(req); err != nil {
+		return nil, err
+	}
 	resetRuntimeStats := channelRuntimeIdentityChanged(oldChannel, req)
 
 	tx := db.GetDB().WithContext(ctx).Begin()
@@ -150,9 +154,13 @@ func ChannelUpdate(req *model.ChannelUpdateRequest, ctx context.Context) (*model
 		selectFields = append(selectFields, "key_select_strategy")
 		updates.KeySelectStrategy = *req.KeySelectStrategy
 	}
-	if req.DisableCircuitBreaker != nil {
-		selectFields = append(selectFields, "disable_circuit_breaker")
-		updates.DisableCircuitBreaker = *req.DisableCircuitBreaker
+	if req.CircuitMode != nil || req.DisableCircuitBreaker != nil {
+		selectFields = append(selectFields, "circuit_mode", "disable_circuit_breaker")
+		updates.CircuitMode, updates.DisableCircuitBreaker = protection.CircuitMode, protection.DisableCircuitBreaker
+	}
+	if req.MaxRestSeconds != nil {
+		selectFields = append(selectFields, "max_rest_seconds")
+		updates.MaxRestSeconds = protection.MaxRestSeconds
 	}
 	if req.ProbeEnabled != nil {
 		// 指针语义：显式 false 必须真的落库（把一个已经打开的渠道关掉）。

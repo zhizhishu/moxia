@@ -83,7 +83,7 @@ func probeKey(ch model.Channel, keyID int) (model.ChannelKey, bool) {
 	return model.ChannelKey{}, false
 }
 
-// targets lists concrete OPEN/held entries only, retaining order and scope.
+// Prefer a concrete scope. A manual check after reset has no breaker to clear.
 func targets(ch model.Channel, keyID int, probeModel string) []balancer.CircuitProbeTarget {
 	probeModel = strings.TrimSpace(probeModel)
 	targets := make([]balancer.CircuitProbeTarget, 0, 2)
@@ -107,6 +107,14 @@ func targets(ch model.Channel, keyID int, probeModel string) []balancer.CircuitP
 			Endpoint: entry.Endpoint, Capability: entry.Capability,
 		})
 	}
+	if len(targets) == 0 && ch.Enabled && ServesModel(ch, probeModel) {
+		if _, ok := probeKey(ch, keyID); ok {
+			targets = append(targets, balancer.CircuitProbeTarget{
+				ChannelID: ch.ID, KeyID: keyID, Model: probeModel,
+				Endpoint: op.AuditEndpointForChannel(ch), Diagnostic: true,
+			})
+		}
+	}
 	return targets
 }
 
@@ -114,7 +122,9 @@ func runProbe(ctx context.Context, claim balancer.CircuitProbeClaim) balancer.Ci
 	lookupCtx, cancel := context.WithTimeout(ctx, lookupBudget)
 	channel, err := op.ChannelGet(claim.Target.ChannelID, lookupCtx)
 	cancel()
-	if err != nil || channel == nil {
+	confirmed := balancer.ConfirmedProbeOutage(claim.Target)
+	if err != nil || channel == nil || !channel.Enabled ||
+		(!claim.Manual && (!confirmed || channel.ResolveCircuitMode() == model.CircuitModeDirect)) {
 		return balancer.CircuitProbeReport{Outcome: modeltest.CircuitProbeOutcomeSkipped}
 	}
 	probeModel := strings.TrimSpace(claim.Target.Model)
@@ -122,7 +132,7 @@ func runProbe(ctx context.Context, claim balancer.CircuitProbeClaim) balancer.Ci
 		probeModel = m
 	}
 	// No extra deadline: caller cancellation must not become a channel fault.
-	result := modeltest.RunCircuitProbe(ctx, *channel, claim.Target.KeyID, probeModel, claim.Route.Endpoint, claim.Route.Capability)
+	result := modeltest.RunRecoveryProbe(ctx, *channel, claim.Target.KeyID, probeModel, claim.Route.Endpoint, claim.Route.Capability, !confirmed || balancer.ProbeArithmeticOnly(channel.ID))
 	return balancer.CircuitProbeReport{
 		Recovered: result.Recovered, Attributable: result.Attributable,
 		StatusCode: result.StatusCode, RetryAfter: result.RetryAfter,

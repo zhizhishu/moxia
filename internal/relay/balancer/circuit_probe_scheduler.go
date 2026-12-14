@@ -8,29 +8,12 @@ import (
 	"time"
 
 	"github.com/zhizhishu/moxia/internal/utils/log"
+	"github.com/zhizhishu/moxia/internal/utils/safe"
 )
 
-// ── 熔断探测 · 调度 ───────────────────────────────────────────────────────
+// Each claim is tied to a concrete generation. A user reset, new failure or
+// real recovery invalidates the old claim before it can mutate routing.
 //
-// 一次探测的生命周期是 tick → claim → (接线层跑 A) → complete：
-//
-//   - tick 重算候选与排期（只在候选"冷却段"变化时重挑提前量、重记 skip）；
-//   - claim 做准入并占住唯一的探测车道（全局 1 条，因此每渠道最多 1 条）；
-//   - complete 结算：成功只做确切的 ResetScoped；失败只做探测专用的 trip+1 退避
-//     （见 circuit_probe_failure.go）。条目在这期间变了，结论就整条作废。
-//
-// 时序口径（本文件最容易改错的地方）：
-//
-//   - 只有"确切的、处于 OPEN 或被 hold 住、作用域是已知普通文本"的条目才是候选。
-//   - 剩余冷却 > 60s：**不算到期、不可领**，也不写任何持久的下次时间（每一轮 tick
-//     重新算，不靠轮询把状态推进）；视图只报"窗口还要多久才开"。
-//   - 剩余冷却进入 [10s, 60s]：**每段冷却只挑一次**提前量
-//     lead ∈ [10s, min(60s, remaining)]（均匀、闭区间），due = expiry - lead，
-//     必然落在到期之前；剩余恰好 10s 时 lead = 10s、due = 现在。
-//   - 剩余 < 10s：不再新排；但本段已经挑好的 due 只要还没过到期，晚到的 tick/claim
-//     仍然可以领它。到期之后一律不再开跑。
-//   - claim 自己再核一遍（到期/是否挑过 due/是否已领过），不依赖 tick 是否刚跑过。
-
 // probeCandidate 是一个"真的在挡路"的确切条目。
 type probeCandidate struct {
 	target     CircuitProbeTarget
@@ -39,6 +22,8 @@ type probeCandidate struct {
 	remaining  time.Duration
 	writeSeq   uint64
 	fromHold   bool
+	duration   time.Duration
+	slowAt     time.Time
 }
 
 // probeResolved 是接线层对候选的补充回答（路由与渠道开关）。
@@ -57,7 +42,7 @@ type probeDecision struct {
 	remaining time.Duration
 	due       time.Time
 	// skipReason 非空表示这一轮是一次"决定不探"，值是稳定的小写理由串
-	// （skipped_traffic / wait_upstream / capped / streak），用于计数与历史。
+	// （skipped_traffic / wait_upstream / capped），用于计数与历史。
 	skipReason string
 }
 
@@ -66,7 +51,6 @@ const (
 	probeSkipTraffic = "skipped_traffic"
 	probeSkipWait    = "wait_upstream"
 	probeSkipCapped  = "capped"
-	probeSkipStreak  = "streak"
 )
 
 // probeCandidates 抓一遍熔断表与 hold 表里"真的在挡路"的确切条目。
@@ -76,6 +60,7 @@ const (
 func probeCandidates(now time.Time) []probeCandidate {
 	candidates := make([]probeCandidate, 0, 8)
 	seen := make(map[string]struct{}, 8)
+	candidates = appendRestCandidates(candidates, seen, now)
 
 	globalBreaker.Range(func(key, value any) bool {
 		keyString, ok := key.(string)
@@ -114,6 +99,7 @@ func probeCandidates(now time.Time) []probeCandidate {
 		seen[target.key()] = struct{}{}
 		candidates = append(candidates, probeCandidate{
 			target:     target,
+			duration:   expiry.Sub(lastFailure),
 			generation: fmt.Sprintf("open:%d", writeSeq),
 			expiry:     expiry,
 			remaining:  remaining,
@@ -165,7 +151,7 @@ func probeCandidates(now time.Time) []probeCandidate {
 	return candidates
 }
 
-// probeTargetLess 给候选一个固定顺序：同一时刻只有一条车道，顺序必须是确定的。
+// probeTargetLess 给候选一个固定顺序：并发领取时也能稳定排序。
 func probeTargetLess(left, right CircuitProbeTarget) bool {
 	if left.ChannelID != right.ChannelID {
 		return left.ChannelID < right.ChannelID
@@ -191,11 +177,18 @@ type probeLive struct {
 	lastFailure time.Time
 	writeSeq    uint64
 	fromHold    bool
+	fromRest    bool
 }
 
 // liveProbeTarget 重新读一遍目标现在的状态：还挡不挡路、哪一段冷却、什么时候到期。
 // 准入用它（要 remaining），结算不用它（结算用 probeIdentityUnchanged，不看剩余）。
 func liveProbeTarget(now time.Time, target CircuitProbeTarget) (probeLive, bool) {
+	if target.Diagnostic {
+		return probeLive{generation: "diagnostic", expiry: now.Add(time.Minute)}, true
+	}
+	if live, ok := liveRestProbe(target, now); ok {
+		return live, true
+	}
 	key := target.key()
 	if value, ok := globalBreaker.Load(key); ok {
 		if entry, ok := value.(*circuitEntry); ok {
@@ -287,7 +280,7 @@ func (s *circuitProbeScheduler) decideLocked(now time.Time, cfg CircuitProbeConf
 			return probeDecision{state: CircuitProbeStateNotProbedMedia}
 		}
 	}
-	if s.run != nil && s.run.target.key() == candidate.target.key() {
+	if run := s.runs[candidate.target.ChannelID]; run != nil && run.target.key() == candidate.target.key() {
 		return probeDecision{state: CircuitProbeStateRunning}
 	}
 	if !resolved.routeOK {
@@ -296,15 +289,15 @@ func (s *circuitProbeScheduler) decideLocked(now time.Time, cfg CircuitProbeConf
 	if !cfg.Enabled || !resolved.channelEnabled {
 		return probeDecision{state: CircuitProbeStateDisabled}
 	}
-	if state.probed {
-		// 这一段冷却已经领过（结论可能不改变冷却段，例如调用方取消）：不再重领。
-		return probeDecision{state: CircuitProbeStateStopped}
-	}
-	if streak := probeStreakValue(candidate.target.tupleKey()); streak > 0 && streak >= cfg.maxStreakFor(resolved.channel) {
-		return probeDecision{state: CircuitProbeStateStopped, skipReason: probeSkipStreak}
-	}
+
 	if wait, ok := s.waitLocked(now, candidate.target.ChannelID, candidate.target.KeyID, candidate.target.Model); ok {
 		return probeDecision{state: CircuitProbeStateWaitUpstream, remaining: wait.until.Sub(now), skipReason: probeSkipWait}
+	}
+	if state.probed {
+		return probeDecision{state: CircuitProbeStateStopped}
+	}
+	if protectionRow(candidate.target.ChannelID).risk {
+		return probeDecision{state: CircuitProbeStateDisabled}
 	}
 	if at, ok := probeRealTrafficAt(candidate.target.tupleKey()); ok && at.Add(probeTrafficSkipWindow).After(now) {
 		return probeDecision{state: CircuitProbeStateSkippedTraffic, skipReason: probeSkipTraffic}
@@ -313,10 +306,13 @@ func (s *circuitProbeScheduler) decideLocked(now time.Time, cfg CircuitProbeConf
 		return probeDecision{state: CircuitProbeStateDisabled, skipReason: probeSkipCapped}
 	}
 
-	// 排期：只有冷却尾段才排。
-	if candidate.remaining > probeJitterMax {
-		// 还早：不算到期、不写下次时间；只报"窗口还要多久才开"。
-		return probeDecision{state: CircuitProbeStateScheduled, remaining: candidate.remaining - probeJitterMax}
+	// 排期：冷却过半或剩余不超过一分钟就排期，慢速轮次直接按到期时刻。
+	if !candidate.slowAt.IsZero() {
+		return probeDecision{state: CircuitProbeStateScheduled, remaining: max(0, candidate.slowAt.Sub(now)), due: candidate.slowAt}
+	}
+	window := max(probeJitterMax, candidate.duration/2)
+	if candidate.remaining > window {
+		return probeDecision{state: CircuitProbeStateScheduled, remaining: candidate.remaining - window}
 	}
 	if !state.due.IsZero() {
 		// 这一段已经挑过提前量：按那次算（哪怕现在剩余已 < 10s，晚到的 tick/claim 仍可领）。
@@ -349,6 +345,16 @@ func (s *circuitProbeScheduler) tick(now time.Time) {
 	candidates := probeCandidates(now)
 	cfg, cb := s.configSnapshot()
 	resolved := resolveProbeCandidates(cfg, cb, candidates)
+	// Checkpoint restore can retain a streak without its in-memory timer.
+	for i, c := range candidates {
+		limit := cfg.maxStreakFor(resolved[i].channel)
+		if streak := probeStreakValue(c.target.tupleKey()); cfg.Enabled && resolved[i].channelEnabled && c.slowAt.IsZero() && streak >= limit && protectionRow(c.target.ChannelID).slowAt.IsZero() {
+			scheduleSlowProbe(c.target, now, streak-limit)
+			if next, ok := restCandidate(protectionRow(c.target.ChannelID), now); ok && next.target.key() == c.target.key() {
+				candidates[i] = next
+			}
+		}
+	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -357,11 +363,10 @@ func (s *circuitProbeScheduler) tick(now time.Time) {
 	s.pruneWaitsLocked(now)
 	s.due = s.due[:0]
 
-	if s.run != nil && now.Sub(s.run.startedAt) > probeLaneTimeout {
-		// 接线层没有结算那次探测（崩溃/分支丢了）：车道不能永久锁死。
-		log.Warnf("circuit probe lane released after %v without a result: channel=%d key=%d model=%s",
-			now.Sub(s.run.startedAt), s.run.target.ChannelID, s.run.target.KeyID, s.run.target.Model)
-		s.run = nil
+	for id, run := range s.runs {
+		if now.Sub(run.startedAt) > probeLaneTimeout {
+			delete(s.runs, id)
+		}
 	}
 
 	seen := make(map[string]struct{}, len(candidates))
@@ -394,7 +399,7 @@ func (s *circuitProbeScheduler) tick(now time.Time) {
 		if _, ok := seen[key]; ok {
 			continue
 		}
-		if s.run != nil && s.run.target.key() == key {
+		if p, ok := parseCircuitKey(key); ok && s.runs[p.channelID] != nil && s.runs[p.channelID].target.key() == key {
 			continue // 在飞的那一条要活到 complete
 		}
 		delete(s.entries, key)
@@ -482,8 +487,8 @@ func (s *circuitProbeScheduler) admit(now time.Time, cfg CircuitProbeConfig, cb 
 		if cb.ChannelEnabled != nil && !cb.ChannelEnabled(target.ChannelID) {
 			return reject(CircuitProbeStateDisabled, 0)
 		}
-		if streak := probeStreakValue(target.tupleKey()); streak > 0 && streak >= cfg.maxStreakFor(overrides) {
-			return reject(CircuitProbeStateStopped, 0)
+		if target.Diagnostic || protectionRow(target.ChannelID).risk {
+			return reject(CircuitProbeStateDisabled, 0)
 		}
 		if at, ok := probeRealTrafficAt(target.tupleKey()); ok && at.Add(probeTrafficSkipWindow).After(now) {
 			return reject(CircuitProbeStateSkippedTraffic, 0)
@@ -494,7 +499,7 @@ func (s *circuitProbeScheduler) admit(now time.Time, cfg CircuitProbeConfig, cb 
 	defer s.mu.Unlock()
 
 	s.rollDailyLocked(now)
-	if s.run != nil {
+	if len(s.runs) >= probeLaneLimit || s.runs[target.ChannelID] != nil {
 		return reject(CircuitProbeStateRunning, 0)
 	}
 	if wait, ok := s.waitLocked(now, target.ChannelID, target.KeyID, target.Model); ok {
@@ -528,7 +533,7 @@ func (s *circuitProbeScheduler) admit(now time.Time, cfg CircuitProbeConfig, cb 
 	}
 	s.claimSeq++
 	run := &probeRun{id: s.claimSeq, target: target, generation: live.generation, manual: manual, startedAt: now}
-	s.run = run
+	s.runs[target.ChannelID] = run
 	// 同代只领一次：领的瞬间就记下，结算结论改写不了冷却段也不会被重复领。
 	if state := s.entries[target.key()]; state != nil && state.generation == live.generation {
 		state.probed = true
@@ -544,6 +549,7 @@ func (s *circuitProbeScheduler) admit(now time.Time, cfg CircuitProbeConfig, cb 
 		Route:             route,
 		Generation:        live.generation,
 		FromHold:          live.fromHold,
+		FromRest:          live.fromRest,
 		EntrySeq:          live.writeSeq,
 		ExpiryUnixMs:      live.expiry.UnixMilli(),
 		TripCount:         live.tripCount,
@@ -562,7 +568,7 @@ func (s *circuitProbeScheduler) manualRequestLive(now time.Time, request probeMa
 	return live.generation == request.generation && live.writeSeq == request.writeSeq && now.Before(live.expiry)
 }
 
-// claim 取一次可以开跑的探测。手动/审计探测排在自动探测前面，并且都受唯一车道约束。
+// claim 取一次可以开跑的探测。手动/审计探测排在自动探测前面，并且都受并发上限约束。
 func (s *circuitProbeScheduler) claim(now time.Time) (CircuitProbeClaim, bool) {
 	s.tick(now)
 	cfg, cb := s.configSnapshot()
@@ -580,15 +586,14 @@ func (s *circuitProbeScheduler) claim(now time.Time) (CircuitProbeClaim, bool) {
 			return claim, true
 		}
 		if rejection.State == CircuitProbeStateRunning {
-			// 车道被占：手动请求留在队里，下一轮仍然优先。
-			return CircuitProbeClaim{}, false
+			continue // other channels can still use an unoccupied slot
 		}
 		// 等待/额度/开关这类暂时性拒绝：留在队里等下一轮（条目过期后会按陈旧出队）。
 		log.Debugf("circuit probe manual target %s deferred: state=%s remaining=%ds", request.target.key(), rejection.State, rejection.RemainingSeconds)
 	}
 
 	if cb.AuditPending != nil && cb.AuditPending() {
-		// 接线层那边有待办/到期的审计探测：唯一的车道让给它。
+		// 接线层那边有待办/到期的审计探测：车道让给它。
 		return CircuitProbeClaim{}, false
 	}
 
@@ -604,13 +609,12 @@ func (s *circuitProbeScheduler) claim(now time.Time) (CircuitProbeClaim, bool) {
 // complete 结算一次探测。
 //
 // 车道**到结算结束**才放开（见 defer releaseRun）：结算期间 tick/claim 只会看到
-// running，不会有一条新探测在状态改到一半时插进来。只留一条全局发送车道，所以
-// "占住到结算完"就等于不交叉。
+// running，同一渠道不会有新探测在状态改到一半时插进来。
 func (s *circuitProbeScheduler) complete(claim CircuitProbeClaim, report CircuitProbeReport) {
 	now := s.now()
 
 	s.mu.Lock()
-	run := s.run
+	run := s.runs[claim.Target.ChannelID]
 	if run == nil || run.id != claim.ID || run.target.key() != claim.Target.key() {
 		// 不是这一条（重复结算 / 已作废 / 对不上号）：什么都不改，也不碰车道。
 		s.mu.Unlock()
@@ -633,18 +637,35 @@ func (s *circuitProbeScheduler) complete(claim CircuitProbeClaim, report Circuit
 	//    这里刻意**不看**剩余冷却：探针在到期前发出、到期后才回来，只要条目还是同一条
 	//    OPEN，结论依然作数。
 	switch {
+	case target.Diagnostic:
+		result := probeFailedResult(report.Outcome)
+		if report.Recovered {
+			result = "recovered"
+			s.countOutcome(now, target.ChannelID, func(totals *CircuitProbeTotals) { totals.Recovered++ })
+		} else {
+			s.countOutcome(now, target.ChannelID, func(totals *CircuitProbeTotals) { totals.Failed++ })
+		}
+		s.recordResult(now, claim, report, result)
 	case !probeIdentityUnchanged(claim):
 		s.recordResult(now, claim, report, "stale")
 
 	case report.Recovered:
+		wasFalse := ProbeArithmeticOnly(target.ChannelID)
 		if !probeResetClaimed(claim) {
 			s.recordResult(now, claim, report, "stale")
 			return
 		}
 		resetProbeStreak(tuple)
+		markProbeRecovery(target, now, wasFalse)
 		log.Infof("circuit probe recovered [%s] channel=%d key=%d model=%s", target.key(), target.ChannelID, target.KeyID, target.Model)
 		s.countOutcome(now, target.ChannelID, func(totals *CircuitProbeTotals) { totals.Recovered++ })
 		s.recordResult(now, claim, report, "recovered")
+
+	case probeRiskStop(report):
+		p := protectionRow(target.ChannelID)
+		noteProtectionAt(target, report.StatusCode, report.RetryAfter, p.gentle, false, now)
+		s.countOutcome(now, target.ChannelID, func(totals *CircuitProbeTotals) { totals.Failed++ })
+		s.recordResult(now, claim, report, probeFailedResult(report.Outcome))
 
 	case report.Attributable:
 		escalated, tripCount, cooldown := s.applyProbeFailure(claim, report.StatusCode, now)
@@ -658,8 +679,9 @@ func (s *circuitProbeScheduler) complete(claim CircuitProbeClaim, report Circuit
 		if cb.ChannelProbeOverrides != nil {
 			channelOverrides = cb.ChannelProbeOverrides(target.ChannelID)
 		}
-		if streak := incProbeStreak(tuple); streak >= cfg.maxStreakFor(channelOverrides) {
-			log.Warnf("circuit probe stopped for %s: %d consecutive probes without recovery", tuple, streak)
+		streak, limit := incProbeStreak(tuple), cfg.maxStreakFor(channelOverrides)
+		if streak >= limit || ProbeArithmeticOnly(target.ChannelID) {
+			scheduleSlowProbe(target, now, max(0, streak-limit))
 		}
 		s.countOutcome(now, target.ChannelID, func(totals *CircuitProbeTotals) { totals.Failed++ })
 		s.recordResult(now, claim, report, probeFailedResult(report.Outcome))
@@ -675,8 +697,8 @@ func (s *circuitProbeScheduler) complete(claim CircuitProbeClaim, report Circuit
 func (s *circuitProbeScheduler) releaseRun(claim CircuitProbeClaim) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.run != nil && s.run.id == claim.ID && s.run.target.key() == claim.Target.key() {
-		s.run = nil
+	if run := s.runs[claim.Target.ChannelID]; run != nil && run.id == claim.ID && run.target.key() == claim.Target.key() {
+		delete(s.runs, claim.Target.ChannelID)
 	}
 }
 
@@ -766,41 +788,6 @@ func (s *circuitProbeScheduler) appendHistoryLocked(now time.Time, channelID, ke
 	s.history[channelID] = history
 }
 
-func (s *circuitProbeScheduler) manualSnapshot() []probeManualRequest {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return append([]probeManualRequest(nil), s.manual...)
-}
-
-func (s *circuitProbeScheduler) removeManual(target CircuitProbeTarget) {
-	key := target.key()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	kept := s.manual[:0]
-	for _, queued := range s.manual {
-		if queued.target.key() == key {
-			continue
-		}
-		kept = append(kept, queued)
-	}
-	s.manual = kept
-}
-
-func (s *circuitProbeScheduler) dueSnapshot() []probeCandidate {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	snapshot := make([]probeCandidate, len(s.due))
-	copy(snapshot, s.due)
-	return snapshot
-}
-
-// currentWait 取覆盖该 tuple 的上游等待（不持任何外部锁调用）。
-func (s *circuitProbeScheduler) currentWait(now time.Time, channelID, keyID int, model string) (probeWait, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.waitLocked(now, channelID, keyID, model)
-}
-
 // snapshotChannel 返回一个渠道的探测视图（内部先 tick，保证和调度口径一致）。
 func (s *circuitProbeScheduler) snapshotChannel(now time.Time, channelID int) CircuitProbeChannelView {
 	s.tick(now)
@@ -867,8 +854,8 @@ func TickCircuitProbe(now time.Time) {
 	circuitProbe.tick(now)
 }
 
-// ClaimCircuitProbe 取一次可以开跑的探测（内部先 tick）。全局只有一条车道，所以同一
-// 时刻最多一个 claim 成功；手动/审计探测排在自动探测前面。
+// ClaimCircuitProbe 取一次可以开跑的探测（内部先 tick）。全局限四路，单渠道一路；
+// 手动/审计探测排在自动探测前面。
 func ClaimCircuitProbe(now time.Time) (CircuitProbeClaim, bool) {
 	return circuitProbe.claim(now)
 }
@@ -937,8 +924,8 @@ func QueueManualCircuitProbe(target CircuitProbeTarget) bool {
 	return true
 }
 
-// RunDueCircuitProbes 串行跑完当前到期的探测（claim → RunProbe → complete），返回实际跑
-// 的条数。接线层可以不用它，自己按 tick/claim/complete 驱动一条串行车道。
+// RunDueCircuitProbes joins every in-flight callback before returning.
+// Admission is serialized by s.mu, but channels do not wait for one another.
 func RunDueCircuitProbes(ctx context.Context) int {
 	if ctx == nil {
 		ctx = context.Background()
@@ -948,17 +935,27 @@ func RunDueCircuitProbes(ctx context.Context) int {
 	if cb.RunProbe == nil {
 		return 0
 	}
-	ran := 0
+	done := make(chan struct{}, probeLaneLimit)
+	running, ran := 0, 0
 	for {
-		if ctx.Err() != nil {
+		for running < probeLaneLimit && ctx.Err() == nil {
+			claim, ok := s.claim(s.now())
+			if !ok {
+				break
+			}
+			running++
+			ran++
+			safe.SafeGo("circuit-probe", func() {
+				defer func() { done <- struct{}{} }()
+				defer s.releaseRun(claim)
+				s.complete(claim, cb.RunProbe(ctx, claim))
+			})
+		}
+		if running == 0 {
 			return ran
 		}
-		claim, ok := s.claim(s.now())
-		if !ok {
-			return ran
-		}
-		s.complete(claim, cb.RunProbe(ctx, claim))
-		ran++
+		<-done
+		running--
 	}
 }
 

@@ -102,10 +102,10 @@ func recordLoserResults(
 		endRaceAttempt(parentReq.iter, span, dbmodel.AttemptFailed, recStatus, auditErrorMessage(res.err), res.duration)
 
 		breakerCounted := shouldRecordBreakerFailure(recStatus, res.err)
+		if breakerCounted {
+			recordProtection(res.channel, res.key.ID, parentReq.apiKeyID, parentReq.clientSessionKey, res.runtimeModel, endpoint, res.capabilityKey, recStatus, res.err, res.duration)
+		}
 		if breakerCounted && !res.channel.DisableCircuitBreaker {
-			retryAfter, _ := retryAfterFromError(res.err)
-			balancer.RecordRuntimeFailure(res.channel.ID, res.key.ID, res.runtimeModel, recStatus, res.duration, retryAfter)
-			balancer.RecordFailureWithStatusScoped(res.channel.ID, res.key.ID, res.runtimeModel, endpoint, res.capabilityKey, recStatus)
 			applyCircuitErrorRulesScoped(res.channel.ID, res.key.ID, res.runtimeModel, recStatus, res.err, endpoint, res.capabilityKey)
 		}
 		if res.err != nil {

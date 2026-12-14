@@ -189,7 +189,7 @@ func firstNonEmpty(values ...string) string {
 // unified judge. Cooldowns reuse the existing breaker hold machinery; hard key /
 // channel disable follows axonhub channel_auto_disable.go's immediate-cache-update
 // shape instead of waiting for the next operator action.
-func applyErrorDecisionEffects(decision errorjudge.Decision, channelID, keyID int, modelName, endpoint, capability string, key model.ChannelKey) {
+func applyErrorDecisionEffects(decision errorjudge.Decision, channelID, keyID int, modelName, endpoint, capability string, key model.ChannelKey, noHold bool) {
 	customRule := len(decision.RuleID) >= len("custom.") && decision.RuleID[:len("custom.")] == "custom."
 	if customRule {
 		log.Infof("error judge rule hit channel=%d key=%d rule=%s retry=%s key_effect=%s channel_effect=%s", channelID, keyID, decision.RuleID, decision.Retry, decision.KeyEffect, decision.ChannelEffect)
@@ -198,7 +198,7 @@ func applyErrorDecisionEffects(decision errorjudge.Decision, channelID, keyID in
 	// runtime telemetry paths. Only operator rules create holds here; otherwise a
 	// built-in 429 would double-cool the key and, because hold keys are channel-ID
 	// scoped process memory, poison later unrelated traffic in tests and runtime.
-	if customRule && decision.Cooldown > 0 {
+	if customRule && decision.Cooldown > 0 && !noHold {
 		scope := ""
 		switch {
 		case decision.KeyEffect == errorjudge.EffectCooldownKey:

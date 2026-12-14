@@ -8,7 +8,6 @@ import (
 	"sync/atomic"
 	"time"
 	"unicode"
-
 )
 
 // ── 熔断探测 · 状态与持久化 ────────────────────────────────────────────────
@@ -21,8 +20,7 @@ import (
 // 只记一次，都靠它。
 type probeEntryState struct {
 	generation string
-	// due 是本段冷却挑定的探测时刻（= expiry - lead）。零值 = 还没挑（剩余 > 60s）。
-	// 只在"剩余进入 [10s,60s]"时写一次，**不靠轮询推进**。
+	// due 是本段冷却挑定的探测时刻。半程或剩余一分钟时排第一次，之后按慢速间隔。
 	due time.Time
 	// probed 表示这一段冷却已经被领过（避免同代重复领）。
 	probed bool
@@ -35,15 +33,6 @@ type probeEntryState struct {
 type probeWait struct {
 	until time.Time
 	cause string
-}
-
-// probeRun 是当前在飞的那一次探测。全局只有一条探测车道，所以只需要一个槽。
-type probeRun struct {
-	id         int64
-	target     CircuitProbeTarget
-	generation string
-	manual     bool
-	startedAt  time.Time
 }
 
 // probeManualRequest 是排队中的一次手动/审计探测。它把"准入时那一条"的身份一起
@@ -77,13 +66,14 @@ type circuitProbeScheduler struct {
 	channelTotals map[int]CircuitProbeTotals
 	history       map[int][]CircuitProbeHistoryRow
 
-	run      *probeRun
+	runs     map[int]*probeRun
 	claimSeq int64
 }
 
 func newCircuitProbeScheduler() *circuitProbeScheduler {
 	return &circuitProbeScheduler{
 		entries:       make(map[string]*probeEntryState),
+		runs:          make(map[int]*probeRun),
 		waits:         make(map[string]probeWait),
 		trips:         make(map[string]probeTripState),
 		channelTotals: make(map[int]CircuitProbeTotals),
@@ -109,6 +99,7 @@ var circuitProbeTraffic sync.Map // key: tuple key -> time.Time
 // 两张表各自用 Clear 同步清空，避免覆盖与流量或探测并发访问的 sync.Map 值。
 // scheduler 指针仍按原语义替换；调用方必须确保没有并发使用 scheduler。
 func ResetCircuitProbe() {
+	resetProtectionTables()
 	circuitProbe = newCircuitProbeScheduler()
 	circuitProbeStreak.Clear()
 	circuitProbeTraffic.Clear()

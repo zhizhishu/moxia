@@ -637,7 +637,7 @@ func runRaceContenders(
 				OutputTokens: winnerRA.metrics.Stats.OutputToken,
 				Stream:       internalRequestPrefersStream(winnerRA.internalRequest),
 			})
-			balancer.RecordSuccessScoped(winner.channel.ID, winnerRA.usedKey.ID, winner.runtimeModel, endpoint, winner.capabilityKey)
+			balancer.RecordProtectedSuccess(winner.channel.ID, winnerRA.usedKey.ID, winner.runtimeModel, endpoint, winner.capabilityKey, parentReq.apiKeyID, parentReq.clientSessionKey)
 			if winnerRA.stickyEnabled {
 				balancer.SetStickyWithSessionKey(winnerRA.apiKeyID, winnerRA.requestModel, winnerRA.iter.StickySessionKey(winnerRA.clientSessionKey), winner.channel.ID, winnerRA.usedKey.ID)
 			}
@@ -658,10 +658,10 @@ func runRaceContenders(
 		endRaceAttempt(parentReq.iter, span, dbmodel.AttemptFailed, recStatus, auditErrorMessage(handleErr), winnerDuration)
 
 		breakerCounted := shouldRecordBreakerFailure(recStatus, handleErr)
+		if breakerCounted {
+			recordProtection(winner.channel, winnerRA.usedKey.ID, parentReq.apiKeyID, parentReq.clientSessionKey, winner.runtimeModel, endpoint, winner.capabilityKey, recStatus, handleErr, winnerDuration)
+		}
 		if breakerCounted && !winner.channel.DisableCircuitBreaker {
-			retryAfter, _ := retryAfterFromError(handleErr)
-			balancer.RecordRuntimeFailure(winner.channel.ID, winnerRA.usedKey.ID, winner.runtimeModel, recStatus, winnerDuration, retryAfter)
-			balancer.RecordFailureWithStatusScoped(winner.channel.ID, winnerRA.usedKey.ID, winner.runtimeModel, endpoint, winner.capabilityKey, recStatus)
 			applyCircuitErrorRulesScoped(winner.channel.ID, winnerRA.usedKey.ID, winner.runtimeModel, recStatus, handleErr, endpoint, winner.capabilityKey)
 		}
 		winnerRA.metrics.ParamOverride = paramOverrideValue(winner.channel.ParamOverride)

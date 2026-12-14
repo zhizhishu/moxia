@@ -44,6 +44,9 @@ func ChannelList(ctx context.Context) ([]model.Channel, error) {
 }
 
 func ChannelCreate(channel *model.Channel, ctx context.Context) error {
+	if err := channel.NormalizeCircuitProtection(); err != nil {
+		return err
+	}
 	normalizeChannelCreateModels(channel)
 	if !model.ValidPromptOverrideMode(channel.PromptOverrideMode) {
 		return fmt.Errorf("invalid prompt override mode")

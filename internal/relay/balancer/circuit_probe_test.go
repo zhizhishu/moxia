@@ -682,7 +682,7 @@ func TestCircuitProbeDailyCountersRollOverAtUTC8Midnight(t *testing.T) {
 	}
 }
 
-func TestCircuitProbeStreakStopsAutomaticProbing(t *testing.T) {
+func TestCircuitProbeStreakSlowsAutomaticProbing(t *testing.T) {
 	env := newProbeTestEnv(t)
 	env.cfg.MaxStreak = 2
 	env.routeText(25, 1, "m")
@@ -704,14 +704,12 @@ func TestCircuitProbeStreakStopsAutomaticProbing(t *testing.T) {
 	}
 
 	entry, ok := env.entryView(25, 1, "m", "chat", "")
-	if !ok || entry.Probe.State != CircuitProbeStateStopped {
-		t.Fatalf("view = %+v (found=%v), want stopped after the streak limit", entry, ok)
+	if !ok || entry.Probe.State != CircuitProbeStateScheduled || entry.Probe.NextInSeconds != 30 {
+		t.Fatalf("view = %+v (found=%v), want slow retry in 30s", entry, ok)
 	}
 	if _, ok := ClaimCircuitProbe(env.clock.now); ok {
-		t.Fatal("automatic probing must stop once the streak limit is reached")
+		t.Fatal("slow retry scheduled too soon")
 	}
-
-	// 真实流量清零连续计数：下一段冷却可以重新探。
 	noteCircuitProbeRealTraffic(25, 1, "m", env.clock.now)
 	if streak := probeStreakValue(circuitKey(25, 1, "m")); streak != 0 {
 		t.Fatalf("real traffic must reset the streak, got %d", streak)
@@ -760,8 +758,8 @@ func TestCircuitProbeConsecutiveFailuresEscalateTheBackoff(t *testing.T) {
 	env.openEntry(42, 1, "m", "chat", "", 1, 100*time.Millisecond) // trip 1 → 30s
 	env.refresh()
 
-	// 500 不带 transient 策略上限，所以 trip 升级能真的把冷却拉长（30s → 60s → 120s）。
-	failure := CircuitProbeReport{Attributable: true, StatusCode: http.StatusInternalServerError, Outcome: "upstream_error"}
+	// 超时不带 transient 策略上限，所以 trip 升级能真的把冷却拉长（30s → 60s → 120s）。
+	failure := CircuitProbeReport{Attributable: true, Outcome: "timeout"}
 
 	first, ok := env.runOnce(failure)
 	if !ok || first.FromHold || first.TripCount != 1 || first.LastFailureUnixMs == 0 {
@@ -836,7 +834,7 @@ func TestCircuitProbeHeldRowFailureEscalatesTripWithoutTouchingTheHold(t *testin
 		t.Fatalf("precondition: hold = %v %q", remaining, rule)
 	}
 
-	failure := CircuitProbeReport{Attributable: true, StatusCode: http.StatusInternalServerError, Outcome: "upstream_error"}
+	failure := CircuitProbeReport{Attributable: true, Outcome: "timeout"}
 	wantTrip := []int{1, 2}
 	wantFromHold := []bool{true, false}
 	for round := 1; round <= 2; round++ {
@@ -1116,27 +1114,28 @@ func TestCircuitProbeHistoryStoresOnlySafeNumbers(t *testing.T) {
 	}
 }
 
-func TestCircuitProbeKeepsASingleGlobalLane(t *testing.T) {
+func TestCircuitProbeFourLanesAndOnePerChannel(t *testing.T) {
 	env := newProbeTestEnv(t)
-	env.routeText(32, 1, "m")
-	env.openEntry(32, 1, "m", "chat", "", 1, 0)
-	env.routeText(33, 1, "m")
-	env.openEntry(33, 1, "m", "chat", "", 1, 0)
-
-	claim, ok := ClaimCircuitProbe(env.clock.Now())
-	if !ok {
-		t.Fatal("the first probe must be claimable")
+	env.routeText(32, 2, "m")
+	for id := 32; id <= 36; id++ {
+		env.routeText(id, 1, "m")
+		env.openEntry(id, 1, "m", "chat", "", 1, 0)
 	}
-	entry, _ := env.entryView(32, 1, "m", "chat", "")
-	if entry.Probe.State != CircuitProbeStateRunning {
-		t.Fatalf("in-flight entry state = %q, want running", entry.Probe.State)
+	env.openEntry(32, 2, "m", "chat", "", 1, 0)
+	var claim CircuitProbeClaim
+	for id := 32; id <= 35; id++ {
+		next, ok := ClaimCircuitProbe(env.clock.Now())
+		if !ok || next.Target.ChannelID != id {
+			t.Fatalf("channel %d: %+v (%v)", id, next, ok)
+		}
+		claim = next
 	}
 	if _, ok := ClaimCircuitProbe(env.clock.Now()); ok {
-		t.Fatal("only one probe may be in flight at a time")
+		t.Fatal("claimed a fifth simultaneous probe")
 	}
 	CompleteCircuitProbe(claim, CircuitProbeReport{Recovered: true, Outcome: "ok"})
-	if _, ok := ClaimCircuitProbe(env.clock.Now()); !ok {
-		t.Fatal("the lane must be free again after completion")
+	if next, ok := ClaimCircuitProbe(env.clock.Now()); !ok || next.Target.ChannelID != 36 {
+		t.Fatal("channel 32 still running; freed lane must serve 36")
 	}
 }
 
@@ -1542,8 +1541,8 @@ func TestCircuitProbeDefaultStreakIsThree(t *testing.T) {
 	}
 }
 
-// 并发领探测：单车道 + 同代去重 ⇒ 只能有一个成功。
-func TestCircuitProbeConcurrentClaimsOnlyOneWins(t *testing.T) {
+// 并发领探测：四个渠道各领一条。
+func TestCircuitProbeConcurrentClaimsBounded(t *testing.T) {
 	env := newProbeTestEnv(t)
 	for i := 0; i < 4; i++ {
 		env.routeText(70+i, 1, "m")
@@ -1569,8 +1568,8 @@ func TestCircuitProbeConcurrentClaimsOnlyOneWins(t *testing.T) {
 			wins++
 		}
 	}
-	if wins != 1 {
-		t.Fatalf("concurrent claims = %d, want exactly 1 (single global lane)", wins)
+	if wins != 4 {
+		t.Fatalf("concurrent claims = %d, want exactly 4", wins)
 	}
 }
 

@@ -95,13 +95,32 @@ func listChannel(c *gin.Context) {
 		resp.Error(c, http.StatusInternalServerError, err.Error())
 		return
 	}
+	for i := range channels {
+		fillChannelProtection(&channels[i])
+	}
 	resp.Success(c, channels)
+}
+
+func fillChannelProtection(ch *model.Channel) {
+	ch.CircuitMode = ch.ResolveCircuitMode()
+	view := balancer.ProtectionState(ch.ID)
+	if ch.CircuitMode == model.CircuitModeDirect {
+		view = model.ChannelProtectionView{State: model.ChannelProtectionOK}
+	} else if ch.CircuitMode == model.CircuitModeStandard && ch.CircuitTripped && view.State == model.ChannelProtectionOK {
+		view.State = model.ChannelProtectionTripped
+		view.UntilMs = time.Now().Add(time.Duration(ch.CircuitRemainingSecs) * time.Second).UnixMilli()
+	}
+	ch.Protection = &view
 }
 
 func createChannel(c *gin.Context) {
 	var channel model.Channel
 	if err := c.ShouldBindJSON(&channel); err != nil {
 		resp.Error(c, http.StatusBadRequest, resp.ErrInvalidJSON)
+		return
+	}
+	if err := channel.NormalizeCircuitProtection(); err != nil {
+		resp.Error(c, http.StatusBadRequest, err.Error())
 		return
 	}
 	if err := channel.Validate(); err != nil {
@@ -126,10 +145,21 @@ func updateChannel(c *gin.Context) {
 		resp.Error(c, http.StatusBadRequest, err.Error())
 		return
 	}
+	var before *model.Channel
+	if req.CircuitMode != nil || req.DisableCircuitBreaker != nil {
+		before, _ = op.ChannelGet(req.ID, c.Request.Context())
+	}
 	channel, err := adminchannel.Update(c.Request.Context(), &req)
+	if errors.Is(err, model.ErrCircuitProtection) {
+		resp.Error(c, http.StatusBadRequest, err.Error())
+		return
+	}
 	if err != nil {
 		writeConflictOrInternal(c, err)
 		return
+	}
+	if before != nil && before.ResolveCircuitMode() != channel.ResolveCircuitMode() {
+		balancer.ResetChannel(channel.ID)
 	}
 	scheduleChannelPostProcess([]model.Channel{*channel})
 	// An enable/disable toggled through the edit form must reconcile access-plan routes

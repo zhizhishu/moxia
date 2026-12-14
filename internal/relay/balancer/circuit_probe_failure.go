@@ -38,6 +38,13 @@ type probeTripState struct {
 // 全部字段都拷贝到局部变量再解锁使用，不做解锁后的二次读。
 func probeIdentityUnchanged(claim CircuitProbeClaim) bool {
 	target := claim.Target
+	if target.Diagnostic {
+		return true
+	}
+	if claim.FromRest {
+		p := protectionRow(target.ChannelID)
+		return p.seq == claim.EntrySeq && p.target.key() == target.key()
+	}
 	if claim.FromHold {
 		value, ok := globalHolds.Load(holdKey(target.ChannelID, target.KeyID, target.Model))
 		if !ok {
@@ -85,7 +92,7 @@ func probeResetClaimed(claim CircuitProbeClaim) bool {
 	unlock := lockCircuitTuple(target.ChannelID, target.KeyID, target.Model)
 	defer unlock()
 
-	if claim.FromHold {
+	if claim.FromHold || claim.FromRest {
 		if !probeIdentityUnchanged(claim) {
 			return false
 		}
@@ -131,6 +138,15 @@ func (s *circuitProbeScheduler) applyProbeFailure(claim CircuitProbeClaim, statu
 	unlock := lockCircuitTuple(claim.Target.ChannelID, claim.Target.KeyID, claim.Target.Model)
 	defer unlock()
 
+	if claim.FromRest {
+		if !probeIdentityUnchanged(claim) {
+			return false, 0, 0
+		}
+		p := protectionRow(claim.Target.ChannelID)
+		noteProtectionAt(claim.Target, statusCode, 0, p.gentle, true, now)
+		p = protectionRow(claim.Target.ChannelID)
+		return true, p.failures, max(0, p.until.Sub(now))
+	}
 	if !claim.FromHold {
 		value, ok := globalBreaker.Load(key)
 		if !ok {

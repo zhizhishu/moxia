@@ -227,6 +227,21 @@ func RecordSuccess(channelID, keyID int, modelName string) {
 }
 
 func RecordSuccessScoped(channelID, keyID int, modelName, endpoint, capability string) {
+	ClearProtection(channelID)
+	recordSuccess(channelID, keyID, modelName, endpoint, capability)
+}
+
+func RecordProtectedSuccess(channelID, keyID int, modelName, endpoint, capability string, apiKeyID int, session string) {
+	protection.Lock()
+	delete(protection.rows, channelID)
+	protection.Unlock()
+	callerGuard.Lock()
+	delete(callerGuard.channels[channelID], callerKey(apiKeyID, session))
+	callerGuard.Unlock()
+	recordSuccess(channelID, keyID, modelName, endpoint, capability)
+}
+
+func recordSuccess(channelID, keyID int, modelName, endpoint, capability string) {
 	key := circuitScopedKey(channelID, keyID, modelName, endpoint, capability)
 	v, ok := globalBreaker.Load(key)
 	if !ok {
@@ -255,14 +270,46 @@ func RecordFailureWithStatus(channelID, keyID int, modelName string, statusCode 
 }
 
 func RecordFailureWithStatusScoped(channelID, keyID int, modelName, endpoint, capability string, statusCode int) {
-	// tuple 级提交锁：这是唯一会**新建**熔断条目的真实路径，探测重置的
-	// "复核 → 删 → 扫"必须与它串行，否则清除会漏掉刚刚新建的条目。
 	unlock := lockCircuitTuple(channelID, keyID, modelName)
 	defer unlock()
+	recordCircuitFailure(channelID, keyID, modelName, endpoint, capability, statusCode, true, 0)
+}
 
+// RecordProtectedFailure applies quorum to real requests only, not synthetic
+// probes or callers restoring an existing breaker entry.
+func RecordProtectedFailure(t CircuitProbeTarget, apiKeyID int, session string, status int, retryAfter, elapsed time.Duration, gentle, outage bool, capSeconds int) {
+	SetChannelRestCap(t.ChannelID, capSeconds)
+	unlock := lockCircuitTuple(t.ChannelID, t.KeyID, t.Model)
+	defer unlock()
+	NoteProtectionFailure(t, status, retryAfter, gentle, outage)
+	if outage {
+		circuitProbeTraffic.Delete(t.tupleKey())
+	}
+	quorum := noteCallerFailure(t.ChannelID, apiKeyID, session, time.Now())
+	if gentle || quorum || !outage {
+		RecordRuntimeFailure(t.ChannelID, t.KeyID, t.Model, status, elapsed, retryAfter)
+	} else {
+		// Count the failed request but do not impose a shared key cooldown
+		// on the evidence of one caller. Status 0 has no runtime cooldown.
+		for _, entry := range runtimeEntriesForAttempt(t.ChannelID, t.KeyID, t.Model) {
+			entry.recordFailure(0, elapsed, 0)
+		}
+	}
+	if !gentle {
+		if !outage {
+			capSeconds = 0
+		}
+		recordCircuitFailure(t.ChannelID, t.KeyID, t.Model, t.Endpoint, t.Capability, status, quorum, capSeconds)
+	}
+}
+
+func recordCircuitFailure(channelID, keyID int, modelName, endpoint, capability string, statusCode int, quorum bool, capSeconds int) {
 	key := circuitScopedKey(channelID, keyID, modelName, endpoint, capability)
 	entry := getOrCreateEntry(key)
 	policy := failurePolicyForStatusAndCapability(statusCode, modelName, capability)
+	if capSeconds > 0 && (policy.cooldownMaxCeil == 0 || policy.cooldownMaxCeil > capSeconds) {
+		policy.cooldownMaxCeil = capSeconds
+	}
 
 	entry.mu.Lock()
 	defer entry.mu.Unlock()
@@ -276,7 +323,7 @@ func RecordFailureWithStatusScoped(channelID, keyID int, modelName, endpoint, ca
 	case StateClosed:
 		entry.ConsecutiveFailures++
 		threshold := getThresholdForPolicy(policy)
-		if entry.ConsecutiveFailures >= threshold {
+		if quorum && entry.ConsecutiveFailures >= threshold {
 			entry.State = StateOpen
 			entry.TripCount++
 			log.Warnf("circuit breaker [%s] Closed -> Open (failures=%d >= threshold=%d, tripCount=%d, cooldown=%v)",

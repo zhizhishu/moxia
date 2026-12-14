@@ -292,7 +292,9 @@ func hydrateTraceFromRelayLog(row model.RelayLog) relay.RoutingTrace {
 	started := time.Unix(row.Time, 0).UTC()
 	finished := started.Add(time.Duration(max(row.UseTime, 0)) * time.Millisecond)
 	status := "success"
-	if strings.TrimSpace(row.Error) != "" || row.ErrorStatus >= 400 {
+	if row.ErrorCode == "moxia_request_audit_blocked" {
+		status = "blocked"
+	} else if strings.TrimSpace(row.Error) != "" || row.ErrorStatus >= 400 {
 		status = "failed"
 	}
 	tries := make([]relay.RoutingTry, 0, len(row.Attempts))
@@ -307,12 +309,18 @@ func hydrateTraceFromRelayLog(row model.RelayLog) relay.RoutingTrace {
 			round = i + 1
 		}
 		tryStatus := "error"
-		httpStatus := 0
+		httpStatus := att.HTTPStatus
 		switch att.Status {
 		case model.AttemptSuccess:
 			tryStatus = "success"
-			httpStatus = http.StatusOK
-		case model.AttemptSkipped, model.AttemptCircuitBreak:
+			if httpStatus == 0 {
+				httpStatus = http.StatusOK
+			}
+		case model.AttemptCircuitBreak:
+			tryStatus = "circuit_open"
+		case model.AttemptResting, model.AttemptRiskStop:
+			tryStatus = string(att.Status)
+		case model.AttemptSkipped:
 			tryStatus = "skipped"
 		}
 		tries = append(tries, relay.RoutingTry{

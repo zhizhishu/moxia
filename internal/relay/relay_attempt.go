@@ -251,7 +251,7 @@ func (ra *relayAttempt) attempt() attemptResult {
 		})
 
 		// 熔断器：记录成功
-		balancer.RecordSuccessScoped(ra.channel.ID, ra.usedKey.ID, runtimeModel, ra.metrics.RequestEndpoint, ra.routingCapabilityKey())
+		balancer.RecordProtectedSuccess(ra.channel.ID, ra.usedKey.ID, runtimeModel, ra.metrics.RequestEndpoint, ra.routingCapabilityKey(), ra.apiKeyID, ra.clientSessionKey)
 		// 会话保持：更新粘性记录（仅当该请求参与 sticky；轮询模式纯优化型会话不写，保证轮转）
 		if ra.stickyEnabled {
 			balancer.SetStickyWithSessionKey(ra.apiKeyID, ra.requestModel, ra.iter.StickySessionKey(ra.clientSessionKey), ra.channel.ID, ra.usedKey.ID)
@@ -274,28 +274,16 @@ func (ra *relayAttempt) attempt() attemptResult {
 	// 判定只认解析出来的 envelope 里精确的政策码，普通 4xx/5xx/客户端中断都不写。
 	notePolicyReplayDenial(ra.relayRequest, fwdErr, recordStatusCode, ra.channel.ID)
 	op.ChannelKeyRecordUse(ra.usedKey, recordStatusCode, usedAt, 0)
-	applyErrorDecisionEffects(decision, ra.channel.ID, ra.usedKey.ID, runtimeModel, ra.metrics.RequestEndpoint, ra.routingCapabilityKey(), ra.usedKey)
+	applyErrorDecisionEffects(decision, ra.channel.ID, ra.usedKey.ID, runtimeModel, ra.metrics.RequestEndpoint, ra.routingCapabilityKey(), ra.usedKey, ra.channel.DisableCircuitBreaker)
 	ra.endAttemptSpan(span, dbmodel.AttemptFailed, recordStatusCode, attemptAuditMessage(ra.upstreamResponded, recordStatusCode, fwdErr))
 
 	// Built-in channel-health counting keeps the existing status whitelist. Operator
 	// rules may explicitly upgrade a normally non-channel failure (for example a
 	// provider-specific 400) to record_failure; the unified judge owns that override.
 	breakerCounted := decision.CountFailure && (shouldRecordBreakerFailure(recordStatusCode, fwdErr) || strings.HasPrefix(decision.RuleID, "custom."))
-	// A DisableCircuitBreaker channel never accumulates circuit/runtime failure state: a
-	// burst of upstream errors must neither trip its breaker nor soft-cool its keys
-	// (either would short-circuit later requests and defeat "forward every request like a
-	// direct client"). Key use and terminal channel accounting still apply; only the
-	// health/routing governors are suppressed.
-	recordChannelHealth := breakerCounted && !ra.channel.DisableCircuitBreaker
-	if recordChannelHealth {
-		retryAfter, _ := retryAfterFromError(fwdErr)
-		balancer.RecordRuntimeFailure(ra.channel.ID, ra.usedKey.ID, runtimeModel, recordStatusCode, span.Duration(), retryAfter)
-	}
-
-	// 熔断器：记录失败
-	// Do not let downstream disconnects or caller-side timeouts poison channel health.
-	if recordChannelHealth {
-		balancer.RecordFailureWithStatusScoped(ra.channel.ID, ra.usedKey.ID, runtimeModel, ra.metrics.RequestEndpoint, ra.routingCapabilityKey(), recordStatusCode)
+	if breakerCounted && ra.channel.ResolveCircuitMode() != dbmodel.CircuitModeDirect {
+		recordProtection(ra.channel, ra.usedKey.ID, ra.apiKeyID, ra.clientSessionKey, runtimeModel,
+			ra.metrics.RequestEndpoint, ra.routingCapabilityKey(), recordStatusCode, fwdErr, span.Duration())
 		if ra.iter != nil && ra.iter.IsStickyChannel(ra.channel.ID) {
 			balancer.ClearStickyWithSessionKey(ra.apiKeyID, ra.requestModel, ra.iter.StickySessionKey(ra.clientSessionKey))
 			log.Infof("cleared sticky route for api key %d model %s after channel %s failure", ra.apiKeyID, ra.requestModel, ra.channel.Name)

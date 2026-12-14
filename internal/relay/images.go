@@ -245,7 +245,7 @@ runIterator:
 		for keyIndex, usedKey := range availableKeys {
 			attemptSecrets = append(attemptSecrets, attemptSecretValues(channel, usedKey.ChannelKey)...)
 			// 熔断检查（熔断 key 使用 actualModel=item.ModelName）
-			if iter.SkipCircuitBreak(channel.ID, usedKey.ID, channel.Name) {
+			if !channel.DisableCircuitBreaker && iter.SkipCircuitBreak(channel.ID, usedKey.ID, channel.Name) {
 				continue
 			}
 
@@ -381,12 +381,12 @@ runIterator:
 			// 在图片链**没有**接上——今天仍是 base 的行为。要接属于产品取舍（一次图片错误
 			// 就硬停渠道/Key 的影响面），不在这一包里顺手改。
 			breakerCounted := decision.CountFailure && (shouldRecordBreakerFailure(recordStatusCode, fwdErr) || strings.HasPrefix(decision.RuleID, "custom."))
-			if breakerCounted {
+			if !channel.DisableCircuitBreaker && breakerCounted {
 				retryAfter, _ := retryAfterFromError(fwdErr)
 				balancer.RecordRuntimeFailure(channel.ID, usedKey.ID, item.ModelName, recordStatusCode, span.Duration(), retryAfter)
 			}
 			// 熔断器：记录失败
-			if breakerCounted {
+			if !channel.DisableCircuitBreaker && breakerCounted {
 				balancer.RecordFailureWithStatus(channel.ID, usedKey.ID, item.ModelName, recordStatusCode)
 				applyCircuitErrorRules(channel.ID, usedKey.ID, item.ModelName, recordStatusCode, fwdErr)
 			}
