@@ -287,19 +287,19 @@ func runRaceContenders(
 				finishAttempt()
 				racerCancel()
 				resultsChan <- racerResult{
-					keyIndex:       idx,
-					channel:        contender.channel,
-					key:            contender.key,
-					statusCode:     0,
-					err:            sendErr,
+					keyIndex:        idx,
+					channel:         contender.channel,
+					key:             contender.key,
+					statusCode:      0,
+					err:             sendErr,
 					preparedAttempt: ra,
-					upstreamPaths:  upstreamPaths,
-					startTime:      startTime,
-					duration:       duration,
-					canceled:       isCanceled,
-					runtimeModel:   contender.runtimeModel,
-					capabilityKey:  contender.capabilityKey,
-					promptSnapshot: contender.promptSnapshot,
+					upstreamPaths:   upstreamPaths,
+					startTime:       startTime,
+					duration:        duration,
+					canceled:        isCanceled,
+					runtimeModel:    contender.runtimeModel,
+					capabilityKey:   contender.capabilityKey,
+					promptSnapshot:  contender.promptSnapshot,
 				}
 				return
 			}
@@ -317,18 +317,18 @@ func runRaceContenders(
 					finishAttempt()
 					racerCancel()
 					resultsChan <- racerResult{
-						keyIndex:       idx,
-						channel:        contender.channel,
-						key:            contender.key,
-						statusCode:     resp.StatusCode,
-						err:            fmt.Errorf("upstream returned non-SSE content-type %q for stream request: %s", resp.Header.Get("Content-Type"), string(body)),
+						keyIndex:        idx,
+						channel:         contender.channel,
+						key:             contender.key,
+						statusCode:      resp.StatusCode,
+						err:             fmt.Errorf("upstream returned non-SSE content-type %q for stream request: %s", resp.Header.Get("Content-Type"), string(body)),
 						preparedAttempt: ra,
-						upstreamPaths:  upstreamPaths,
-						startTime:      startTime,
-						duration:       time.Since(startTime),
-						runtimeModel:   contender.runtimeModel,
-						capabilityKey:  contender.capabilityKey,
-						promptSnapshot: contender.promptSnapshot,
+						upstreamPaths:   upstreamPaths,
+						startTime:       startTime,
+						duration:        time.Since(startTime),
+						runtimeModel:    contender.runtimeModel,
+						capabilityKey:   contender.capabilityKey,
+						promptSnapshot:  contender.promptSnapshot,
 					}
 					return
 				}
@@ -360,20 +360,20 @@ func runRaceContenders(
 						loserResponse = nil
 					}
 					resultsChan <- racerResult{
-						keyIndex:       idx,
-						channel:        contender.channel,
-						key:            contender.key,
-						response:       loserResponse,
-						statusCode:     resp.StatusCode,
-						err:            probeErr,
+						keyIndex:        idx,
+						channel:         contender.channel,
+						key:             contender.key,
+						response:        loserResponse,
+						statusCode:      resp.StatusCode,
+						err:             probeErr,
 						preparedAttempt: ra,
-						upstreamPaths:  upstreamPaths,
-						startTime:      startTime,
-						duration:       time.Since(startTime),
-						canceled:       isCanceled,
-						runtimeModel:   contender.runtimeModel,
-						capabilityKey:  contender.capabilityKey,
-						promptSnapshot: contender.promptSnapshot,
+						upstreamPaths:   upstreamPaths,
+						startTime:       startTime,
+						duration:        time.Since(startTime),
+						canceled:        isCanceled,
+						runtimeModel:    contender.runtimeModel,
+						capabilityKey:   contender.capabilityKey,
+						promptSnapshot:  contender.promptSnapshot,
 					}
 					return
 				}
@@ -427,20 +427,20 @@ func runRaceContenders(
 				// 上游已经成功回了 2xx、只是被赢家取消：把响应对象一并带上，主线程
 				// 靠它给这个输家补计渠道 RPM（recordLoserRPMSuccess）。
 				resultsChan <- racerResult{
-					keyIndex:       idx,
-					channel:        contender.channel,
-					key:            contender.key,
-					response:       resp,
-					statusCode:     resp.StatusCode,
-					err:            context.Canceled,
+					keyIndex:        idx,
+					channel:         contender.channel,
+					key:             contender.key,
+					response:        resp,
+					statusCode:      resp.StatusCode,
+					err:             context.Canceled,
 					preparedAttempt: ra,
-					upstreamPaths:  upstreamPaths,
-					startTime:      startTime,
-					duration:       duration,
-					canceled:       true,
-					runtimeModel:   contender.runtimeModel,
-					capabilityKey:  contender.capabilityKey,
-					promptSnapshot: contender.promptSnapshot,
+					upstreamPaths:   upstreamPaths,
+					startTime:       startTime,
+					duration:        duration,
+					canceled:        true,
+					runtimeModel:    contender.runtimeModel,
+					capabilityKey:   contender.capabilityKey,
+					promptSnapshot:  contender.promptSnapshot,
 				}
 				return
 			}
@@ -463,18 +463,18 @@ func runRaceContenders(
 				upErr.hasRetryAfter = true
 			}
 			resultsChan <- racerResult{
-				keyIndex:       idx,
-				channel:        contender.channel,
-				key:            contender.key,
-				statusCode:     resp.StatusCode,
-				err:            upErr,
+				keyIndex:        idx,
+				channel:         contender.channel,
+				key:             contender.key,
+				statusCode:      resp.StatusCode,
+				err:             upErr,
 				preparedAttempt: ra,
-				upstreamPaths:  upstreamPaths,
-				startTime:      startTime,
-				duration:       time.Since(startTime),
-				runtimeModel:   contender.runtimeModel,
-				capabilityKey:  contender.capabilityKey,
-				promptSnapshot: contender.promptSnapshot,
+				upstreamPaths:   upstreamPaths,
+				startTime:       startTime,
+				duration:        time.Since(startTime),
+				runtimeModel:    contender.runtimeModel,
+				capabilityKey:   contender.capabilityKey,
+				promptSnapshot:  contender.promptSnapshot,
 			}
 		})
 	}

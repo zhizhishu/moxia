@@ -9,13 +9,13 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/gin-gonic/gin"
 	"github.com/zhizhishu/moxia/internal/db"
 	dbmodel "github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/op"
 	"github.com/zhizhishu/moxia/internal/relay/balancer"
 	"github.com/zhizhishu/moxia/internal/transformer/inbound"
 	"github.com/zhizhishu/moxia/internal/transformer/outbound"
-	"github.com/gin-gonic/gin"
 )
 
 // TestHandlerDisableCircuitBreakerBypassesShortCircuit proves the per-channel

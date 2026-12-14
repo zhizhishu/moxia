@@ -190,7 +190,7 @@ func VideosHandlerKind(c *gin.Context, mediaKind string) {
 	var (
 		lastErr          error
 		allAttempts      []model.ChannelAttempt
-		attemptSecrets     []string
+		attemptSecrets   []string
 		triedReturnGroup bool
 		// 渠道级硬限流闸门（见 balancer/channel_gate.go）整轮排队状态：gateSkippedCount/
 		// gateSkipReason 汇总被拒事实，gateSkippedChannels 收集被拒渠道（含上限配置）供
