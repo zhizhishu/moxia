@@ -1,26 +1,65 @@
 import { Input } from '@/components/ui/input';
-import { Seg } from '@/components/modules/user/components/ui-bits';
 import { channelProtectionFields } from '../channel-utils';
 import { Switch } from '@/components/ui/switch';
 import type { FormContext } from './types';
 
+function OptionPills<T extends string>({
+    value,
+    options,
+    onChange,
+    label,
+}: {
+    value: T;
+    options: ReadonlyArray<{ value: T; label: string }>;
+    onChange: (next: T) => void;
+    label: string;
+}) {
+    return (
+        <div role="radiogroup" aria-label={label} className="grid w-full grid-flow-col auto-cols-fr rounded-xl bg-muted/70 p-0.5">
+            {options.map((opt) => {
+                const active = opt.value === value;
+                return (
+                    <button
+                        key={opt.value}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        onClick={() => onChange(opt.value)}
+                        className={`min-h-8 min-w-0 rounded-lg px-2 py-1 text-center text-xs font-medium leading-tight transition-colors max-sm:min-h-11 ${
+                            active ? 'bg-card text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground'
+                        }`}
+                    >
+                        {opt.label}
+                    </button>
+                );
+            })}
+        </div>
+    );
+}
+
 export function renderReliabilitySections({ formData, onFormDataChange, t, idPrefix }: FormContext) {
     const { circuit_mode, max_rest_seconds } = channelProtectionFields(formData);
     const breakerBlock = (
-        <section className="min-w-0 space-y-2">
-            <h4 className="text-sm font-medium">{t('protection.title')}</h4>
-            <Seg<'standard' | 'gentle' | 'direct'> glide value={circuit_mode} className="w-full" itemClassName="min-w-0 whitespace-normal px-0 text-xs leading-tight"
+        <section className="min-w-0 space-y-2 rounded-2xl bg-background p-4">
+            <h4 className="text-xs font-semibold text-card-foreground">{t('protection.title')}</h4>
+            <OptionPills<'standard' | 'gentle' | 'direct'>
+                label={t('protection.title')}
+                value={circuit_mode}
                 options={(['standard', 'gentle', 'direct'] as const).map((value) => ({ value, label: t('protection.' + value) }))}
-                onChange={(mode) => onFormDataChange({ ...formData, circuit_mode: mode, disable_circuit_breaker: mode !== 'standard' })} />
-            <p className="text-xs text-muted-foreground">{t('protection.' + circuit_mode + 'Hint')}</p>
+                onChange={(mode) => onFormDataChange({ ...formData, circuit_mode: mode, disable_circuit_breaker: mode !== 'standard' })}
+            />
+            <p className="text-xs leading-relaxed text-muted-foreground">{t('protection.' + circuit_mode + 'Hint')}</p>
             {circuit_mode !== 'direct' && <>
-                <h4 className="pt-2 text-sm font-medium">{t('protection.cap')}</h4>
-                <Seg glide value={String(max_rest_seconds)} className="w-full" itemClassName="min-w-0 whitespace-normal px-0 text-xs leading-tight"
+                <h4 className="pt-2 text-xs font-semibold text-card-foreground">{t('protection.cap')}</h4>
+                <OptionPills
+                    label={t('protection.cap')}
+                    value={String(max_rest_seconds)}
                     options={[120, 300, 900, 0].map((seconds) => ({
                         value: String(seconds), label: seconds ? t('protection.minutes', { n: seconds / 60 }) : t('protection.default'),
                     }))}
-                    onChange={(value) => onFormDataChange({ ...formData, max_rest_seconds: Number(value) })} />
-                <p className="text-xs text-muted-foreground">{t('protection.capHint')}</p>
+                    onChange={(value) => onFormDataChange({ ...formData, max_rest_seconds: Number(value) })}
+                />
+                <p className="text-xs leading-relaxed text-muted-foreground">{t('protection.capHint')}</p>
             </>}
         </section>
     );

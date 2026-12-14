@@ -126,7 +126,7 @@ export function Card({ channel, stats, layout = 'list', currentRpm = 0, accessPl
                             <Server className="size-4" />
                         </span>
                         <div className="min-w-0">
-                            <div className="flex min-w-0 flex-wrap items-center gap-2">
+                            <div className={cn('flex min-w-0 items-center gap-2', 'flex-wrap')}>
                                 <span className={cn('h-2 w-2 shrink-0 rounded-full', channel.enabled ? 'bg-emerald-500' : 'bg-muted-foreground/50')} />
                                 <Tooltip side="top" sideOffset={10} align="center">
                                     <TooltipTrigger asChild>

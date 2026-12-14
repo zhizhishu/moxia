@@ -88,6 +88,7 @@ func resetProtectionTables() {
 	protection.Lock()
 	clear(protection.rows)
 	clear(protection.caps)
+	clear(protection.recentReset)
 	protection.Unlock()
 	callerGuard.Lock()
 	clear(callerGuard.channels)

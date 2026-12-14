@@ -74,6 +74,9 @@ func (s *Service) StartManual(ctx context.Context, request ManualRequest) (Start
 	if !balancer.QueueManualCircuitProbe(target) {
 		return rejectionResponse(balancer.CircuitProbeRejection{State: balancer.CircuitProbeStateDisabled}), nil
 	}
+	if target.Diagnostic {
+		balancer.ConsumeRecentFaultReset(target.ChannelID)
+	}
 	s.Wake()
 	return StartResponse{State: balancer.CircuitProbeStateScheduled}, nil
 }

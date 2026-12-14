@@ -418,6 +418,32 @@ func TestStartChannelProbeRequiresAConcreteBreakerRow(t *testing.T) {
 	}
 }
 
+// 刚被 reset-circuit 清掉风控停手/休息态的渠道允许发起一次诊断试探（卡片「立即试探」按钮），
+// 消费完一次后恢复拒绝，防止变成任意健康渠道的探测入口。
+func TestStartChannelProbeAllowsOneShotAfterFaultReset(t *testing.T) {
+	env := newCircuitProbeTestEnv(t)
+	target := balancer.CircuitProbeTarget{
+		ChannelID: env.channel.ID, KeyID: env.keyID(), Model: probeTestModel, Endpoint: "chat",
+	}
+	balancer.NoteProtectionFailure(target, 429, 0, true, false)
+	balancer.ResetChannel(env.channel.ID)
+
+	got := env.startProbe(t)
+	if got.State != balancer.CircuitProbeStateScheduled {
+		t.Fatalf("after fault reset: state = %q, want %q", got.State, balancer.CircuitProbeStateScheduled)
+	}
+	claim, ok := balancer.ClaimCircuitProbe(time.Now())
+	if !ok || !claim.Manual || !claim.Target.Diagnostic {
+		t.Fatalf("expected manual diagnostic claim, got %+v (ok=%v)", claim, ok)
+	}
+	balancer.CompleteCircuitProbe(claim, balancer.CircuitProbeReport{Recovered: true})
+
+	second := env.startProbe(t)
+	if second.State != balancer.CircuitProbeStateDisabled {
+		t.Fatalf("second call after consuming reset window: state = %q, want %q", second.State, balancer.CircuitProbeStateDisabled)
+	}
+}
+
 // 条目还在、但渠道模型配置已经不再承接这个上游模型：照样拒绝，且不排任何探测。
 func TestStartChannelProbeRefusesRowsOutsideTheChannelConfig(t *testing.T) {
 	env := newCircuitProbeTestEnv(t)

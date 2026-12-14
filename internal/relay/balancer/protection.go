@@ -11,9 +11,9 @@ import (
 // Rest belongs to a channel, unlike the hard breaker's key/model/endpoint tuple.
 // Remember the exact failing tuple for a non-billable recovery check.
 type channelProtection struct {
-	target                  CircuitProbeTarget
-	start, until, recovered time.Time
-	slowAt                  time.Time
+	target                   CircuitProbeTarget
+	start, until, recovered  time.Time
+	slowAt                   time.Time
 	failures, status         int
 	seq                      uint64
 	risk, gentle, falseAlive bool
@@ -21,9 +21,47 @@ type channelProtection struct {
 
 var protection = struct {
 	sync.RWMutex
-	rows map[int]channelProtection
-	caps map[int]time.Duration
-}{rows: make(map[int]channelProtection), caps: make(map[int]time.Duration)}
+	rows        map[int]channelProtection
+	caps        map[int]time.Duration
+	recentReset map[int]time.Time
+}{
+	rows:        make(map[int]channelProtection),
+	caps:        make(map[int]time.Duration),
+	recentReset: make(map[int]time.Time),
+}
+
+const manualProbeResetWindow = 30 * time.Second
+
+func markRecentFaultReset(channelID int) {
+	protection.Lock()
+	protection.recentReset[channelID] = time.Now().Add(manualProbeResetWindow)
+	protection.Unlock()
+}
+
+// HasRecentFaultReset reports whether an operator just reset an active fault
+// (open breaker, hold, or resting/risk_stop protection) on this channel.
+func HasRecentFaultReset(channelID int) bool {
+	protection.RLock()
+	until := protection.recentReset[channelID]
+	protection.RUnlock()
+	return until.After(time.Now())
+}
+
+// ConsumeRecentFaultReset clears the one-shot post-reset diagnostic window.
+func ConsumeRecentFaultReset(channelID int) {
+	protection.Lock()
+	delete(protection.recentReset, channelID)
+	protection.Unlock()
+}
+
+// ProtectionProbeTarget returns the active gentle-rest probe target if any.
+func ProtectionProbeTarget(channelID int) (CircuitProbeTarget, bool) {
+	p := protectionRow(channelID)
+	if p.risk || !p.gentle || !p.until.After(time.Now()) || p.target.KeyID <= 0 || p.target.Model == "" {
+		return CircuitProbeTarget{}, false
+	}
+	return p.target, true
+}
 
 func SetChannelRestCap(id, sec int) {
 	protection.Lock()
@@ -164,14 +202,18 @@ func markProbeRecovery(t CircuitProbeTarget, now time.Time, falseAlive bool) {
 	}
 }
 
-func resetProtectionScope(channelID, keyID int, name string) {
+func resetProtectionScope(channelID, keyID int, name string) bool {
 	matches := func(key string) bool {
 		p, ok := parseCircuitKey(key)
 		return ok && p.channelID == channelID && (keyID <= 0 || p.keyID == keyID) && (name == "" || p.model == name)
 	}
+	cleared := false
 	protection.Lock()
 	p, ok := protection.rows[channelID]
 	if ok && matches(p.target.key()) {
+		if p.until.After(time.Now()) || !p.slowAt.IsZero() {
+			cleared = true
+		}
 		delete(protection.rows, channelID)
 	}
 	protection.Unlock()
@@ -198,4 +240,5 @@ func resetProtectionScope(channelID, keyID int, name string) {
 			delete(s.waits, key)
 		}
 	}
+	return cleared
 }

@@ -182,10 +182,10 @@ export function renderRiskRecords(state: RiskAuditState) {
     const methodFilter = state.recordMethodFilter ?? '';
     const abnormal = state.recordVerdictFilter === 'abnormal';
     const released = new Set(records.filter((r) => r.policy_event === 'admin_release').map((r) => r.policy_block_id));
-    const rows = groupAuditRecords(records, expandedRecords).map(({ record, key, open, count }) => {
+    const rows = groupAuditRecords(records, expandedRecords).map(({ record, key: groupKey, open, count }) => {
         const links = count && record.relay_log_id ? (
             <div className="flex min-w-0 flex-wrap items-center gap-x-2 text-xs text-primary">
-                {count > 1 && <button type="button" aria-expanded={open} className="max-md:min-h-11" onClick={() => toggleRecord(key)}>
+                {count > 1 && <button type="button" aria-expanded={open} className="max-md:min-h-11" onClick={() => toggleRecord(groupKey)}>
                     {open ? t('records.collapse') : t('records.stages', { n: count })}
                 </button>}
                 <button type="button" className="max-md:min-h-11" onClick={() => state.setDetailLogID(record.relay_log_id)}>

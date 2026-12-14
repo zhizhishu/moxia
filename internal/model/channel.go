@@ -142,9 +142,9 @@ type Channel struct {
 	// 两家的必填项不一样（Gemini 只要 key；Vertex 要 project/location/桶），
 	// 而且这属于**一种新流量的接入参数**，不是渠道的通用属性。散成顶层字段会让
 	// channels 表为两个上游长出五六个永远为空的列，将来再加一个上游又是一片。
-	BatchImage           *ChannelBatchImage `json:"batch_image,omitempty" gorm:"serializer:json"`
-	Stats                *StatsChannel      `json:"stats,omitempty" gorm:"foreignKey:ChannelID"`
-	MatchRegex           *string            `json:"match_regex"`
+	BatchImage           *ChannelBatchImage     `json:"batch_image,omitempty" gorm:"serializer:json"`
+	Stats                *StatsChannel          `json:"stats,omitempty" gorm:"foreignKey:ChannelID"`
+	MatchRegex           *string                `json:"match_regex"`
 	CircuitTripped       bool                   `json:"circuit_tripped" gorm:"-"`
 	CircuitRemainingSecs int                    `json:"circuit_remaining_seconds" gorm:"-"`
 	CircuitOpenKeys      int                    `json:"circuit_open_keys" gorm:"-"`

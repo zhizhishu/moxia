@@ -82,7 +82,7 @@ const (
 // CircuitProbeTarget 是"确切这一个"探测对象：渠道 + 密钥 + 上游模型，外加该条目
 // 在熔断表里的作用域（endpoint/capability 原样抄自熔断键）。
 type CircuitProbeTarget struct {
-	Diagnostic bool `json:"-"` // user-requested check after reset; no breaker to mutate
+	Diagnostic bool   `json:"-"` // user-requested check after reset; no breaker to mutate
 	ChannelID  int    `json:"channel_id"`
 	KeyID      int    `json:"key_id"`
 	Model      string `json:"model"`

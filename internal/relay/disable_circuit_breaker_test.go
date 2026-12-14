@@ -20,16 +20,17 @@ import (
 
 // TestHandlerDisableCircuitBreakerBypassesShortCircuit proves the per-channel
 // "no circuit breaker" switch makes a channel forward EVERY request to the upstream
-// like a direct client. Both variants run the same two-request sequence against an
+// like a direct client. Both variants run the same three-request sequence against an
 // upstream that always fails (500), with the trip threshold lowered to 1:
 //
-//   - default (flag=false): request 1 forwards and its failure trips the breaker, so
-//     request 2 is short-circuited locally (503 moxia_channel_circuit_open) WITHOUT
-//     touching the upstream — the existing behaviour, unchanged.
-//   - flag=true: request 1's failure records no breaker state, so request 2 is forwarded
-//     to the upstream again instead of being short-circuited.
+//   - default (flag=false): requests 1 & 2 from two distinct sessions reach the
+//     single-session anti-false-trip quorum and trip the breaker, so request 3 is
+//     short-circuited locally (503 moxia_channel_circuit_open) WITHOUT touching the
+//     upstream.
+//   - flag=true: failures record no breaker state, so all three requests are forwarded
+//     to the upstream instead of being short-circuited.
 //
-// The discriminator is the upstream hit count (1 vs 2) plus whether request 2 comes back
+// The discriminator is the upstream hit count (2 vs 3) plus whether request 3 comes back
 // as a synthetic circuit-open rejection.
 func TestHandlerDisableCircuitBreakerBypassesShortCircuit(t *testing.T) {
 	gin.SetMode(gin.TestMode)
@@ -81,7 +82,7 @@ func TestHandlerDisableCircuitBreakerBypassesShortCircuit(t *testing.T) {
 		// state (e.g. a channel ID reused across tests) so this channel starts closed.
 		balancer.ResetChannel(channel.ID)
 
-		doRequest := func() (int, string) {
+		doRequest := func(sessionID string) (int, string) {
 			rec := httptest.NewRecorder()
 			c, _ := gin.CreateTestContext(rec)
 			req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{
@@ -89,6 +90,7 @@ func TestHandlerDisableCircuitBreakerBypassesShortCircuit(t *testing.T) {
 				"messages":[{"role":"user","content":"ping"}]
 			}`))
 			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("X-Session-Id", sessionID)
 			c.Request = req
 			c.Set("api_key_id", 0)
 			c.Set("user_id", 0)
@@ -97,10 +99,11 @@ func TestHandlerDisableCircuitBreakerBypassesShortCircuit(t *testing.T) {
 			return rec.Code, rec.Body.String()
 		}
 
-		// Request 1: forwards to the upstream and gets a 500.
-		doRequest()
-		// Request 2: the discriminating one.
-		code, body := doRequest()
+		// Requests 1 & 2 from two distinct sessions satisfy the breaker quorum on default mode.
+		doRequest("sess-1")
+		doRequest("sess-2")
+		// Request 3: the discriminating one.
+		code, body := doRequest("sess-3")
 
 		mu.Lock()
 		total := hits
@@ -108,26 +111,26 @@ func TestHandlerDisableCircuitBreakerBypassesShortCircuit(t *testing.T) {
 		return total, code, body
 	}
 
-	t.Run("default trips breaker and short-circuits request 2", func(t *testing.T) {
+	t.Run("default trips breaker and short-circuits request 3", func(t *testing.T) {
 		hits, code, body := run(t, false)
-		if hits != 1 {
-			t.Fatalf("default: expected upstream hit ONLY on request 1 (breaker short-circuits request 2), got %d hits", hits)
+		if hits != 2 {
+			t.Fatalf("default: expected upstream hit ONLY on requests 1-2 (breaker short-circuits request 3), got %d hits", hits)
 		}
 		if code != http.StatusServiceUnavailable {
-			t.Fatalf("default: expected request 2 short-circuited with 503, got %d body %s", code, body)
+			t.Fatalf("default: expected request 3 short-circuited with 503, got %d body %s", code, body)
 		}
 		if !strings.Contains(body, "moxia_channel_circuit_open") {
-			t.Fatalf("default: expected circuit-open error code on request 2, got %s", body)
+			t.Fatalf("default: expected circuit-open error code on request 3, got %s", body)
 		}
 	})
 
 	t.Run("disable_circuit_breaker forwards every request", func(t *testing.T) {
 		hits, _, body := run(t, true)
-		if hits != 2 {
-			t.Fatalf("disable_circuit_breaker: expected BOTH requests forwarded to upstream, got %d hits", hits)
+		if hits != 3 {
+			t.Fatalf("disable_circuit_breaker: expected ALL THREE requests forwarded to upstream, got %d hits", hits)
 		}
 		if strings.Contains(body, "moxia_channel_circuit_open") {
-			t.Fatalf("disable_circuit_breaker: request 2 must NOT be short-circuited as circuit_open, got %s", body)
+			t.Fatalf("disable_circuit_breaker: request 3 must NOT be short-circuited as circuit_open, got %s", body)
 		}
 	})
 }

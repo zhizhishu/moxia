@@ -27,7 +27,7 @@ func TestCircuitProbeStateSurvivesCheckpointRoundTrip(t *testing.T) {
 	if _, ok := env.runOnce(CircuitProbeReport{Recovered: true, Outcome: "ok", Prompt: "12 + 30 = ?", Answer: "42", Duration: 1200 * time.Millisecond}); !ok {
 		t.Fatal("the recovered probe must run")
 	}
-	if _, ok := env.runOnce(CircuitProbeReport{Attributable: true, StatusCode: 429, Outcome: "upstream_error", Answer: "no digits here"}); !ok {
+	if _, ok := env.runOnce(CircuitProbeReport{Attributable: true, StatusCode: 503, Outcome: "upstream_error", Answer: "no digits here"}); !ok {
 		t.Fatal("the failing probe must run")
 	}
 

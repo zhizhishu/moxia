@@ -109,10 +109,14 @@ func targets(ch model.Channel, keyID int, probeModel string) []balancer.CircuitP
 	}
 	if len(targets) == 0 && ch.Enabled && ServesModel(ch, probeModel) {
 		if _, ok := probeKey(ch, keyID); ok {
-			targets = append(targets, balancer.CircuitProbeTarget{
-				ChannelID: ch.ID, KeyID: keyID, Model: probeModel,
-				Endpoint: op.AuditEndpointForChannel(ch), Diagnostic: true,
-			})
+			if pt, ok := balancer.ProtectionProbeTarget(ch.ID); ok && pt.KeyID == keyID && pt.Model == probeModel {
+				targets = append(targets, pt)
+			} else if balancer.HasRecentFaultReset(ch.ID) {
+				targets = append(targets, balancer.CircuitProbeTarget{
+					ChannelID: ch.ID, KeyID: keyID, Model: probeModel,
+					Endpoint: op.AuditEndpointForChannel(ch), Diagnostic: true,
+				})
+			}
 		}
 	}
 	return targets

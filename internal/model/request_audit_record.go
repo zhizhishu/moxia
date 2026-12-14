@@ -14,22 +14,22 @@ type RequestAuditRecord struct {
 	ID        uint      `gorm:"primaryKey" json:"id"`
 	CreatedAt time.Time `gorm:"index" json:"created_at"`
 
-	APIKeyID   int    `gorm:"index" json:"api_key_id"`  // 被审查的下游 key
+	APIKeyID   int    `gorm:"index" json:"api_key_id"` // 被审查的下游 key
 	RelayLogID int64  `gorm:"index;default:0" json:"relay_log_id"`
-	ChannelID  int    `json:"channel_id"`             // 审查用的决策渠道
-	AuditModel string `json:"audit_model"`            // upstream_model：decisions 模型
+	ChannelID  int    `json:"channel_id"`  // 审查用的决策渠道
+	AuditModel string `json:"audit_model"` // upstream_model：decisions 模型
 	DurationMs int64  `json:"duration_ms"`
 	Called     bool   `json:"called"` // false=指纹缓存命中，未真打上游
 
 	// Method 审查方法标识（next-1130 第 3 笔）：local / openai / decisions。
 	// 旧行没有这列（空串）——查询/展示按 decisions 读（「旧行仍是 decisions」）。
-	Method     string `gorm:"index" json:"method,omitempty"`
+	Method string `gorm:"index" json:"method,omitempty"`
 	// Categories OpenAI 方法命中类别（逗号串）；其它方法为空。
 	Categories string `json:"categories,omitempty"`
 
 	InputTokens  int64   `json:"input_tokens"` // 无 usage 时按样本估算
 	OutputTokens int64   `json:"output_tokens"`
-	Cost         float64 `json:"cost"` // 平台自担的美元费用
+	Cost         float64 `json:"cost"`                 // 平台自担的美元费用
 	Verdict      string  `gorm:"index" json:"verdict"` // pass / block / unaudited（fail-open）
 	RulesHit     string  `json:"rules_hit,omitempty"`  // 命中规则 id 逗号串
 	MaxScore     float64 `json:"max_score,omitempty"`
@@ -46,11 +46,11 @@ type RequestAuditRecord struct {
 	// UserID 是 APIKeyAuth 的 owner.ID（同用户两把 Key 共用一条拦截）；PolicyBlockID
 	// 是拦截代 ID（Manager 解除按它来）；PolicyExpiresAt 是这一代的失效时间（首次明确
 	// 拒绝 + 10 分钟，重发命中不续期）；PolicyCategory 是规范化后的政策码。
-	UserID             int        `gorm:"index" json:"user_id"`
-	PolicyEvent        string     `gorm:"index" json:"policy_event,omitempty"`
-	PolicyBlockID      string     `gorm:"index" json:"policy_block_id,omitempty"`
-	PolicyExpiresAt    *time.Time `json:"expires_at,omitempty"`
-	PolicyCategory     string     `json:"policy_category,omitempty"`
+	UserID          int        `gorm:"index" json:"user_id"`
+	PolicyEvent     string     `gorm:"index" json:"policy_event,omitempty"`
+	PolicyBlockID   string     `gorm:"index" json:"policy_block_id,omitempty"`
+	PolicyExpiresAt *time.Time `json:"expires_at,omitempty"`
+	PolicyCategory  string     `json:"policy_category,omitempty"`
 }
 
 // 政策拒绝记录的事件类型（next-1130 第 2 件）：管理员视图要能区分「上游第一次
