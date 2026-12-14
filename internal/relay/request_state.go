@@ -299,6 +299,25 @@ func RescueRunningRequest(id uint64, expectedStartedAt time.Time) error {
 	return nil
 }
 
+// markBlocked 只记录审查拦截终态；不计入上游成功或故障。
+func (s *RequestState) markBlocked() {
+	stateMu.Lock()
+	defer stateMu.Unlock()
+	if s.Status != "running" {
+		return
+	}
+	s.cancel = nil
+	s.attemptCancel = nil
+	s.Rescuable = false
+	s.Status = "blocked"
+	s.Error = ""
+	now := time.Now()
+	s.FinishedAt = &now
+	s.TotalLatency = now.Sub(s.StartedAt).Milliseconds()
+	publishStateLocked(s)
+	enqueueFinishedLocked(s.ID)
+}
+
 // markSuccess 标记请求成功完成。
 func (s *RequestState) markSuccess() {
 	stateMu.Lock()

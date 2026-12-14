@@ -16,7 +16,7 @@ import (
 // 「此方法未审」。参照 new-api-learning/plugins/tasks/content-moderation/plugin.js:318-378
 // （图片一张一请求、另有张数上限）。sub2api-learning/backend/internal/service/content_moderation.go:1155-1165
 // 的「多图不得复用放行缓存、不得把不同图的结论合并成一条」在此同样成立：本方法的
-// OpenAI 阶段没有缓存（也不打算加），所以这里只保证三件事——每批独立调用、失败逐图
+// 只有纯文本可缓存。多图保证三件事：每批独立调用、失败逐图
 // 留痕、部分成功绝不冒充全部通过。
 
 // maxModerationImagesPerRequest 一次业务请求最多审 4 张图：够多屏截图用，也不至于把
@@ -29,9 +29,9 @@ const uncoveredImagesOverLimit = "images exceed 4 limit (first 4 audited)"
 // moderateInput 是 OpenAI 阶段的入口。0/1 张图原样走单次调用（不多加超时/协程/拷贝，
 // 单图与纯文本行为的唯一路径）；2 张以上按「一张一请求」拆批并发，共享一个 3 秒预算。
 // called 口径与单次调用一致：真发出过请求（含 429/超时/上游错误）就算。
-func (a *Auditor) moderateInput(ctx context.Context, oc *OpenAIConfig, input *ModerationInput) (*ModerationResult, bool, error) {
+func (a *Auditor) moderateInput(ctx context.Context, oc *OpenAIConfig, input *ModerationInput, escalate bool) (*ModerationResult, bool, error) {
 	if len(input.Images) <= 1 {
-		return a.moderation(ctx, oc.ChannelID, oc.Model, *input)
+		return a.callModeration(ctx, oc, *input)
 	}
 	// 文本只跟第一张图走一遍：重复文本等于重复判定，其余批次只带各自那张图。
 	count := min(len(input.Images), maxModerationImagesPerRequest)
@@ -55,7 +55,7 @@ func (a *Auditor) moderateInput(ctx context.Context, oc *OpenAIConfig, input *Mo
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			result, wasCalled, err := a.moderation(ctx, oc.ChannelID, oc.Model, batches[i])
+			result, wasCalled, err := a.callModeration(ctx, oc, batches[i])
 			if errors.Is(err, context.Canceled) && context.Cause(ctx) == stopped {
 				err = stopped
 			}
@@ -63,7 +63,7 @@ func (a *Auditor) moderateInput(ctx context.Context, oc *OpenAIConfig, input *Mo
 			if !moderationBatchSucceeded(result, err) {
 				return
 			}
-			if len(evaluateModeration(result.Categories, result.CategoryScores, oc.CategoryThresholds)) == 0 {
+			if hits, _ := evaluateStage(oc, result, escalate); len(hits) == 0 || oc.Mode == ModeObserve {
 				return
 			}
 			// 早期短路：这一批已命中阈值，剩下的批次不必再花预算/额度。

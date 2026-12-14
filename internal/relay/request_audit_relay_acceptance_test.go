@@ -90,6 +90,8 @@ type auditRelayFixture struct {
 func newAuditRelayFixture(t *testing.T, moderationReply func(http.ResponseWriter, *http.Request), decisionScore float64) *auditRelayFixture {
 	t.Helper()
 	setupRelayErrorDB(t)
+	// 不同 fixture 重用渠道 ID，但上游各自独立，缓存和冷却不得跨库。
+	useAuditHookMocks(t, requestAuditCaller, requestAuditModerationCaller)
 	setIdleSetting(t, dbmodel.SettingKeyRouteModeOverride, "fill_first")
 	f := &auditRelayFixture{}
 

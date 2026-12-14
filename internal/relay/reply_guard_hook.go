@@ -15,11 +15,8 @@ package relay
 import (
 	"context"
 	"encoding/json"
-	"strings"
-	"sync/atomic"
 
 	dbmodel "github.com/zhizhishu/moxia/internal/model"
-	"github.com/zhizhishu/moxia/internal/op"
 	"github.com/zhizhishu/moxia/internal/relay/requestaudit"
 	"github.com/zhizhishu/moxia/internal/snapshot"
 	"github.com/zhizhishu/moxia/internal/transformer/inbound"
@@ -28,6 +25,7 @@ import (
 
 // replyGuardMeta 是命中记录要用的请求身份（业务渠道，不是审查/决策渠道）。
 type replyGuardMeta struct {
+	logID        int64
 	apiKeyID     int
 	userID       int
 	channelID    int
@@ -52,6 +50,9 @@ func (ra *relayAttempt) installReplyGuard(guard *requestaudit.CompiledReplyGuard
 		userID:       ra.userID,
 		channelID:    ra.channel.ID,
 		requestModel: ra.requestModel,
+	}
+	if ra.metrics != nil {
+		w.meta.logID = ra.metrics.LogID
 	}
 	ra.c.Writer = w
 	return w
@@ -100,34 +101,10 @@ func replyGuardFor(cfg *requestaudit.Config, planID, channelID int) *requestaudi
 	return compiled
 }
 
-// replyGuardSettingSnapshot 按设置原文缓存解析结果：热路上只做一次字符串比较。
-type replyGuardSettingSnapshot struct {
-	raw string
-	cfg *requestaudit.Config
-}
-
-var replyGuardSetting atomic.Pointer[replyGuardSettingSnapshot]
-
-// currentReplyGuardConfig 读内存缓存的 request_audit 设置并解析；坏配置只记一次日志
-// （不带原文）并缓存 cfg=nil，直到原文变化再重试。
 func currentReplyGuardConfig() *requestaudit.Config {
-	raw, err := op.SettingGetString(dbmodel.SettingKeyRequestAudit)
-	if err != nil || strings.TrimSpace(raw) == "" {
-		return nil
-	}
-	if snap := replyGuardSetting.Load(); snap != nil && snap.raw == raw {
-		return snap.cfg
-	}
-	cfg, parseErr := requestaudit.ParseConfig(raw)
-	if parseErr != nil {
-		log.Warnf("reply guard setting is invalid, reply guard disabled: %v", parseErr)
-		cfg = nil
-	}
-	replyGuardSetting.Store(&replyGuardSettingSnapshot{raw: raw, cfg: cfg})
-	return cfg
+	return currentAuditConfig()
 }
 
-// recordReplyGuardStop 记一条命中：日志不带任何生成文本；记录失败不影响请求结论。
 func recordReplyGuardStop(meta replyGuardMeta, hit replyGuardHit) {
 	log.Warnf("reply guard stopped reply: channel_id=%d key_id=%d rule=%s kind=%s stream=%v", meta.channelID, meta.apiKeyID, hit.ruleID, hit.kind, hit.stream)
 	recorder := snapshot.CurrentAuditRecorder()
@@ -139,6 +116,7 @@ func recordReplyGuardStop(meta replyGuardMeta, hit replyGuardHit) {
 		return
 	}
 	err := insert(&dbmodel.RequestAuditRecord{
+		RelayLogID:  meta.logID,
 		APIKeyID:    meta.apiKeyID,
 		UserID:      meta.userID,
 		ChannelID:   meta.channelID,

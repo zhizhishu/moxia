@@ -312,9 +312,13 @@ func TestBlocksChannelStoresSamplePerHitMethod(t *testing.T) {
 				want[method] = true
 			}
 			for _, row := range recorder.rows {
+				sample := tc.body
+				if row.Method == requestaudit.MethodDecisions {
+					sample = "普通请求内容，没有本地命中"
+				}
 				switch {
-				case want[row.Method] && row.SampleText != tc.body:
-					t.Errorf("%s row sample = %d bytes, want the exact raw body", row.Method, len(row.SampleText))
+				case want[row.Method] && row.SampleText != sample:
+					t.Errorf("%s row sample = %d bytes, want the reviewed text", row.Method, len(row.SampleText))
 				case !want[row.Method] && row.SampleText != "":
 					t.Errorf("%s row stored a sample without a hit: %d bytes", row.Method, len(row.SampleText))
 				}

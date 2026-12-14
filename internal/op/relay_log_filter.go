@@ -25,7 +25,7 @@ func relayLogExcludedFromModelTelemetry(relayLog model.RelayLog) bool {
 	}
 	// 用户×方案请求次数限制（next-1129b）：超限 429 同样是「上游一次都没打」的本地拒绝，
 	// 不该进模型健康 / 排名 / 异常统计，否则被限流的用户会把某个模型「拉黑」。
-	if strings.Contains(strategy, "local_request_limit") {
+	if strings.Contains(strategy, "local_request_limit") || strings.Contains(strategy, "local_request_audit") || code == model.RelayLogErrorCodeRequestAuditBlocked {
 		return true
 	}
 	// 本地错误码：现行 moxia_* 与历史 octopus_* 指的是同一件事，两边都要排掉。

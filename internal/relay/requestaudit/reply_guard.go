@@ -20,6 +20,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/zhizhishu/moxia/internal/utils/log"
 )
 
 const (
@@ -144,7 +146,9 @@ func cloneReplyGuardConfig(cfg *ReplyGuardConfig) *ReplyGuardConfig {
 // 放行：不配这块 = 关闭。Enabled 为假也照常校验——管理员先存半成品、之后再打开开关时，
 // 坏正则不该等到打开那一刻才炸；但空 id / 重复 id 这类「写了一半」的错同样要当场说清。
 // 错误一律普通 error（前缀 reply_guard:），外层 ParseConfig 负责包 ErrInvalidConfig。
-func validateReplyGuard(cfg *ReplyGuardConfig) error {
+func validateReplyGuard(cfg *ReplyGuardConfig) error { return prepareReplyGuard(cfg, false) }
+
+func prepareReplyGuard(cfg *ReplyGuardConfig, runtime bool) error {
 	if cfg == nil {
 		return nil
 	}
@@ -158,37 +162,49 @@ func validateReplyGuard(cfg *ReplyGuardConfig) error {
 		return fmt.Errorf("reply_guard: %d rules exceed limit %d", len(cfg.Rules), MaxReplyGuardRules)
 	}
 	seen := make(map[string]bool, len(cfg.Rules))
-	for i := range cfg.Rules {
-		rule := &cfg.Rules[i]
+	valid := cfg.Rules[:0]
+	for i, rule := range cfg.Rules {
 		rule.ID = strings.TrimSpace(rule.ID)
-		if rule.ID == "" {
-			return fmt.Errorf("reply_guard: rule %d has empty id", i)
-		}
-		if seen[rule.ID] {
-			return fmt.Errorf("reply_guard: duplicate rule id %q", rule.ID)
+		if err := normalizeGuardRule(&rule, i, seen); err != nil {
+			if !runtime {
+				return err
+			}
+			log.Warnf("request audit: skipping invalid reply_guard.rules[%d]: %v", i, err)
+			continue
 		}
 		seen[rule.ID] = true
-		rule.Name = strings.TrimSpace(rule.Name)
-		keywords, err := normalizeReplyGuardKeywords(rule)
-		if err != nil {
-			return err
-		}
-		rule.Keywords = keywords
-		regexes, err := normalizeReplyGuardRegexes(rule)
-		if err != nil {
-			return err
-		}
-		rule.Regexes = regexes
-		if total := len(rule.Keywords) + len(rule.Regexes); total > MaxReplyGuardPatternsPerRule {
-			return fmt.Errorf("reply_guard: rule %q has %d patterns, limit %d", rule.ID, total, MaxReplyGuardPatternsPerRule)
-		}
+		valid = append(valid, rule)
 	}
+	cfg.Rules = valid
 	cfg.compiled = compileReplyGuard(cfg)
 	return nil
 }
 
 // normalizeReplyGuardKeywords 逐条去空白、丢空串、精确去重（保留首次出现的顺序），并卡
 // 单条 rune 数上限。一个词都不剩不报错：后台半编辑的空规则照常保存，编译时跳过。
+func normalizeGuardRule(rule *ReplyGuardRule, i int, seen map[string]bool) error {
+	if rule.ID == "" {
+		return fmt.Errorf("reply_guard: rule %d has empty id", i)
+	}
+	if seen[rule.ID] {
+		return fmt.Errorf("reply_guard: duplicate rule id %q", rule.ID)
+	}
+	rule.Name = strings.TrimSpace(rule.Name)
+	var err error
+	rule.Keywords, err = normalizeReplyGuardKeywords(rule)
+	if err != nil {
+		return err
+	}
+	rule.Regexes, err = normalizeReplyGuardRegexes(rule)
+	if err != nil {
+		return err
+	}
+	if total := len(rule.Keywords) + len(rule.Regexes); total > MaxReplyGuardPatternsPerRule {
+		return fmt.Errorf("reply_guard: rule %q has %d patterns, limit %d", rule.ID, total, MaxReplyGuardPatternsPerRule)
+	}
+	return nil
+}
+
 func normalizeReplyGuardKeywords(rule *ReplyGuardRule) ([]string, error) {
 	if len(rule.Keywords) == 0 {
 		return nil, nil

@@ -14,6 +14,7 @@ import (
 	"github.com/zhizhishu/moxia/internal/transformer/inbound"
 	"github.com/zhizhishu/moxia/internal/transformer/model"
 )
+
 // relayHandlerPhases owns the mutable locals shared by the handler phases.
 // The handler frame retains every lifecycle defer; phase methods never own cleanup.
 type relayHandlerPhases struct {
@@ -118,6 +119,7 @@ func newHandlerRelayPhases(
 	requestAudit *requestAuditPlan,
 	promptRules []dbmodel.PromptRule,
 ) *relayHandlerPhases {
+	metrics.bindAuditLogs(requestAudit, policyReplay)
 	// 请求级上下文
 	req := &relayRequest{
 		c:                   c,
@@ -475,7 +477,7 @@ func routingTryErrorText(err error) string {
 
 func normalizeRoutingTryStatus(status string) string {
 	switch status {
-	case "trying", "success", "error", "skipped":
+	case "trying", "success", "error", "skipped", "circuit_open", "resting", "risk_stop":
 		return status
 	default:
 		return "error"
@@ -484,7 +486,7 @@ func normalizeRoutingTryStatus(status string) string {
 
 func normalizeRoutingTraceStatus(status string) string {
 	switch status {
-	case "success", "failed", "canceled":
+	case "success", "failed", "canceled", "blocked":
 		return status
 	default:
 		return "failed"

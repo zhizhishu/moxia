@@ -103,8 +103,17 @@ func (m *RelayMetrics) Save(ctx context.Context, success bool, err error, attemp
 	m.logDiagnostics(success, duration, attempts, channelID, channelName)
 
 	if !m.suppressRelayLog {
-		m.saveLog(persistCtx, err, duration, attempts, channelID, channelName)
+		row := m.buildRelayLog(persistCtx, err, duration, attempts, channelID, channelName)
+		row.ID = m.LogID
+		if logErr := op.RelayLogAdd(persistCtx, row); logErr != nil {
+			log.Warnf("failed to save relay log: %v", logErr)
+		}
 	}
+}
+
+// 友好拒绝即使写了 HTTP 200 也不是一次成功调用。
+func settleAuditBlocked(ctx context.Context) {
+	middleware.RequestLimitSettleTerminal(ctx, false)
 }
 
 func (m *RelayMetrics) chatImageUsesUpstreamDefaultTier() bool {

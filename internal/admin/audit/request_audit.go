@@ -63,17 +63,18 @@ type RequestAuditCostCards struct {
 	Warned           int64   `json:"warned"`
 }
 
-func RequestAuditCost(ctx context.Context, days int) ([]op.RequestAuditCostDay, RequestAuditCostCards, error) {
-	rows, err := op.RequestAuditCostByDay(ctx, days)
+type RequestAuditCostResponse struct {
+	op.RequestAuditCostReport
+	Cards RequestAuditCostCards `json:"cards"`
+}
+
+func RequestAuditCost(ctx context.Context, days int) (RequestAuditCostResponse, error) {
+	report, err := op.RequestAuditCosts(ctx, days)
 	if err != nil {
-		return nil, RequestAuditCostCards{}, err
+		return RequestAuditCostResponse{}, err
 	}
-	if rows == nil {
-		rows = make([]op.RequestAuditCostDay, 0)
-	}
-	// cards 由同一组 rows 汇总（Fusion 18:01 合成口径：保留 legacy 的 cards 字段）。
 	cards := RequestAuditCostCards{}
-	for _, row := range rows {
+	for _, row := range report.Rows {
 		cards.Calls += row.Calls
 		cards.InputTokens += row.InputTokens
 		cards.OutputTokens += row.OutputTokens
@@ -84,5 +85,5 @@ func RequestAuditCost(ctx context.Context, days int) ([]op.RequestAuditCostDay, 
 		cards.Blocked += row.Blocked
 		cards.Warned += row.Warned
 	}
-	return rows, cards, nil
+	return RequestAuditCostResponse{RequestAuditCostReport: report, Cards: cards}, nil
 }
