@@ -7,7 +7,8 @@ import { BlockResponseCard, blockResponseSummary } from './block-response-card';
 import { ReplyGuardCard } from './reply-guard-card';
 import { renderRiskCost } from './risk-cost';
 import { Disclosure } from './risk-fields';
-import { renderDecisionMethodCard, renderOpenAIMethodCard } from './risk-methods';
+import { ReviewStageCard } from './review-stage-card';
+import { renderOpenAIMethodCard } from './risk-methods';
 import { RiskQuickStart } from './risk-quickstart';
 import { renderRiskRecords } from './risk-records';
 import { renderRiskRules } from './risk-rules';
@@ -16,22 +17,22 @@ import { normalizePresetLocale } from './rule-presets';
 import { scopeExcludeTargets, scopeFullyExcluded, scopeRefs, scopeTargets } from './scope-draft';
 import type { useRiskAuditPage } from './use-risk-audit-page';
 
-const TABS = ['decisions', 'openai', 'reply', 'records'] as const;
+const TABS = ['review', 'reply', 'records'] as const;
 export type RiskAuditTab = typeof TABS[number];
 type Props = { state: ReturnType<typeof useRiskAuditPage>; initialTab?: RiskAuditTab };
 
 const COPY = {
     zh_hans: {
         shared: '共用设置', title: '共用设置：生效范围与请求前拦截反馈', global: '全站',
-        decisions: '决策模型', openai: 'OpenAI 审查', reply: '边生成边拦截', records: '记录与费用',
+        review: '审查与复判', reply: '边生成边拦截', records: '记录与费用',
     },
     zh_hant: {
         shared: '共用設定', title: '共用設定：生效範圍與請求前攔截回饋', global: '全站',
-        decisions: '決策模型', openai: 'OpenAI 審查', reply: '邊生成邊攔截', records: '記錄與費用',
+        review: '審查與複判', reply: '邊生成邊攔截', records: '記錄與費用',
     },
     en: {
         shared: 'Shared settings', title: 'Shared settings: scope and pre-request response', global: 'All',
-        decisions: 'Decisions', openai: 'OpenAI', reply: 'Replies', records: 'Logs & cost',
+        review: 'Review', reply: 'Replies', records: 'Logs & cost',
     },
 };
 
@@ -57,7 +58,7 @@ export function SharedAuditSettings({ state }: Props) {
 }
 
 export function RiskTabs({ state, initialTab }: Props) {
-    const [tab, setTab] = useState<RiskAuditTab>(initialTab ?? 'decisions');
+    const [tab, setTab] = useState<RiskAuditTab>(initialTab ?? 'review');
     const copy = COPY[normalizePresetLocale(state.locale)];
     return (
         <>
@@ -70,14 +71,15 @@ export function RiskTabs({ state, initialTab }: Props) {
                 itemClassName="min-w-0 whitespace-nowrap px-0 text-xs md:px-2 md:text-sm"
             />
             <div role="tabpanel" aria-label={copy[tab]} className="min-w-0 space-y-4">
-                {tab === 'decisions' ? (
+                {tab === 'review' ? (
                     <>
+                        <SharedAuditSettings state={state} />
                         <RiskQuickStart state={state} />
-                        {renderDecisionMethodCard(state)}
+                        <ReviewStageCard state={state} />
+                        {renderOpenAIMethodCard(state)}
                         {renderRiskRules(state)}
                     </>
                 ) : null}
-                {tab === 'openai' ? renderOpenAIMethodCard(state) : null}
                 {/* 切换分段时保留输出规则编辑器里尚未提交的输入。 */}
                 <div hidden={tab !== 'reply'}>
                     <ReplyGuardCard config={state.draft} onUpdate={state.saveConfig} disabled={state.setSetting.isPending} />

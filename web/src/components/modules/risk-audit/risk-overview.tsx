@@ -43,6 +43,7 @@ export function RiskOverview({ state }: { state: RiskAuditState }) {
     // 没在审的时候别拿配置摘要冒充「全站生效」：直说当前没有请求接受审查（范围卡底部仍预览配置）。
     const scopeLine = audited ? scopePreviewText(t, config, { plans, channels }) : t('overview.noAudit');
     const costReady = costQuery.isSuccess === true && Array.isArray(costQuery.data?.rows);
+    const blocks = costReady && costQuery.data?.blocks_by_stage;
     const amount = (value: number) => (costReady ? String(value) : '—');
     const costError = (costQuery.error as { message?: string } | null)?.message ?? '';
     const lookups = { plans, channels };
@@ -109,6 +110,9 @@ export function RiskOverview({ state }: { state: RiskAuditState }) {
                             <MetricTile variant="kpi" label={t('cost.colDecisions')} value={amount(costTotals.decisions)} series={series?.decisions} />
                             <MetricTile variant="kpi" label={t('cost.colBlocked')} value={amount(costTotals.blocked)} series={series?.blocked} />
                         </div>
+                        {blocks && <p className="break-words text-xs leading-5 text-muted-foreground sm:px-4">
+                            {t('overview.blocksByStage', { ...blocks })}
+                        </p>}
                         {costQuery.isError ? (
                             <p role="alert" className="min-w-0 break-words px-3 pb-3 text-[11px] leading-5 text-destructive sm:px-4">
                                 {t('cost.loadFailed', { error: costError })}

@@ -4,7 +4,7 @@
 //   - the route registers right after usage, stays out of every non-admin list,
 //     and joins the overview group exactly once;
 //   - the navbar long/short labels are exact in all three locales;
-//   - the liveRouting dictionary carries exactly the 121 agreed keys with the
+//   - the liveRouting dictionary carries exactly the 125 agreed keys with the
 //     agreed ICU placeholders (checked against this independent contract, not
 //     against another locale, so three languages cannot drop a placeholder together);
 //   - once Track B lands the component directory, every key it really references
@@ -27,7 +27,7 @@ const read = (file) => fs.readFileSync(path.join(__dirname, '..', file), 'utf8')
 const dictionary = (locale) => JSON.parse(read(`public/locale/${locale}.json`));
 const placeholders = (value) => [...new Set([...String(value).matchAll(/\{([A-Za-z][\w]*)\s*[,}]/g)].map((match) => match[1]))].sort();
 
-// 独立契约：121 个键里 88 个不带占位符，其余 33 个的占位符逐个写死在下面。
+// 独立契约：125 个键里 92 个不带占位符，其余 33 个的占位符逐个写死在下面。
 const PLAIN_KEYS = `
     title liveSubtitle scopeAll scopeUser selectUserPlaceholder searchUserPlaceholder noUsersFound viewingAllHint
     maskToggle maskActive replayBtn expandBtn collapseBtn connected reconnecting
@@ -35,6 +35,7 @@ const PLAIN_KEYS = `
     strategyDescFillFirst strategyDescSpread strategyDescSpreadTiered strategyDescPlan
     waitingTitle waitingDesc waitingUserDesc noRequestYet yourClient
     answering answeringSilent answered failedStatus canceledStatus skippedStatus
+    circuitOpenStatus restingStatus riskStopStatus blockedStatus
     tripped stickyTag raceTag
     statRequests statRerouted statErrors jumpLatestError
     figDuration figTtft figTokens figSpeed figCache figCost
@@ -116,9 +117,9 @@ test('navbar labels are exact long and short names in every locale', () => {
     }
 });
 
-test('all 121 liveRouting keys exist with the agreed placeholders and non-blank copy', () => {
-    assert.equal(CONTRACT.length, 121);
-    assert.equal(new Set(CONTRACT).size, 121, 'the contract itself must not repeat a key');
+test('all 125 liveRouting keys exist with the agreed placeholders and non-blank copy', () => {
+    assert.equal(CONTRACT.length, 125);
+    assert.equal(new Set(CONTRACT).size, 125, 'the contract itself must not repeat a key');
 
     for (const locale of LOCALES) {
         const live = dictionary(locale).liveRouting;

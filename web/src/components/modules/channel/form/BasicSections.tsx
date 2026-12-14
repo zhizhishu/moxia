@@ -33,7 +33,11 @@ export function renderBasicSections({ formData, onFormDataChange, t, idPrefix }:
                     disabled={testing}
                     onValueChange={(value) => {
                         const type = Number(value) as ChannelType;
-                        onFormDataChange({ ...formData, type, auto_sync: modelListSyncDisabled(type) ? false : formData.auto_sync });
+                        if (type === formData.type) return;
+                        onFormDataChange({
+                            ...formData, type, selected_models: [], model: '', custom_model: '',
+                            auto_sync: modelListSyncDisabled(type) ? false : formData.auto_sync,
+                        });
                     }}
                 >
                     <SelectTrigger id={`${idPrefix}-type`} className="rounded-xl w-full border border-border px-4 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">

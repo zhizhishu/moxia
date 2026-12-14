@@ -101,5 +101,7 @@ export function samplePreviewText(raw: string): string {
     const { messages } = extractReadableMessages(raw);
     const human = messages.find((message) => HUMAN_ROLE.test(message.role));
     const pick = human ?? messages[0];
-    return pick && pick.text !== '' ? pick.text : raw;
+    const preview = pick?.text || raw;
+    const chars = Array.from(preview.slice(0, 194));
+    return chars.length > 96 ? chars.slice(0, 96).join('') + '…' : preview;
 }

@@ -1,12 +1,10 @@
 'use client';
 
-import { CircleCheck, CircleX, Sparkles } from 'lucide-react';
-import { OPENAI_IMAGE_CATEGORIES, OPENAI_MODERATION_CATEGORIES, requestAuditDecisionNeedsRule } from '@/api/endpoints/request-audit';
+import { CircleCheck, CircleX } from 'lucide-react';
+import { OPENAI_IMAGE_CATEGORIES, OPENAI_MODERATION_CATEGORIES } from '@/api/endpoints/request-audit';
 import { SearchableSelect } from '@/components/ui/searchable-select';
-import { Switch } from '@/components/ui/switch';
-import { HelpTip, btn, btnPrimary } from '@/components/modules/user/components/ui-bits';
+import { HelpTip, btn } from '@/components/modules/user/components/ui-bits';
 import { cn } from '@/lib/utils';
-import { pickModelDraft, shouldPersist } from './channel-draft';
 import { ConnectivityGlyph, connectivityState } from './connectivity-glyph';
 import { Card, CardBody, Disclosure, Field, NumberField, halfFieldGridCls } from './risk-fields';
 import { normalizePresetLocale } from './rule-presets';
@@ -20,7 +18,7 @@ type ConnectivityView = RiskAuditState['connectivity']['decision'];
  * 成功 = 绿色对勾 + 实际路径 + 耗时；失败 = 脱敏后的原因。
  * 390px 下必须能断行：min-w-0 / max-w-full / break-words，路径再 break-all 兜住无空格长串。
  */
-function renderConnectivityResult(view: ConnectivityView, t: RiskAuditState['t']) {
+export function renderConnectivityResult(view: ConnectivityView, t: RiskAuditState['t']) {
     const result = view.result;
     if (!result) return null;
     if (result.ok) {
@@ -51,134 +49,11 @@ const COPY = {
     en: 'Free API · Checks up to 4 images individually',
 };
 
-// 旧入口仍可同时渲染两张卡；页面按当前分段只展示对应引擎。
-export function renderRiskMethods(state: RiskAuditState) {
-    return (
-        <div className="grid min-w-0 max-w-full gap-4 md:grid-cols-2">
-            {renderDecisionMethodCard(state)}
-            {renderOpenAIMethodCard(state)}
-        </div>
-    );
-}
-
-// 决策模型沿用总开关，不额外引入独立启停。
-export function renderDecisionMethodCard(state: RiskAuditState) {
-    const { t, draft, setDraft, pickChannel, saveConfig, modelOptions, connectivity } = state;
-    const decisionNeedsRule = requestAuditDecisionNeedsRule(draft);
-    const decisionSummary = draft.channel_id > 0 ? `#${draft.channel_id} · ${draft.model.trim() || '—'}` : undefined;
-    return (
-        <Card
-            title={t('decision.title')}
-            collapsible
-            defaultOpen
-            summary={decisionSummary}
-            actions={(
-                // 锁定：两张卡的动作行是同一个两列栅格（各一处）：第 1 列测试按钮，第 2 列开关或占位。
-                // 按钮列走 auto（按钮自身 whitespace-nowrap、不 truncate），第 2 列定宽 2rem（手机 2.75rem）。
-                <div className="grid shrink-0 grid-cols-[auto_2rem] items-center gap-2 max-sm:grid-cols-[auto_2.75rem]">
-                    <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
-                        {/* Track 12：真实的连通性测试（/v1/decisions），未选齐渠道/模型时 disabled，title 说明原因。
-                            共享 btn 带 disabled:pointer-events-none，灰着的按钮自己收不到 hover，title 也挂在外面这层 span。
-                            不写紧凑退出属性：手机上它就是主要操作，要保持全局 44px 底线。 */}
-                        <span className="inline-flex whitespace-nowrap" title={connectivity.decision.disabledTitle || undefined}>
-                            <button
-                                type="button"
-                                data-state={connectivityState(connectivity.decision)}
-                                aria-busy={connectivity.decision.testing || undefined}
-                                className={cn(btn, 'group h-9 rounded-full whitespace-nowrap transition-[color,background-color,border-color,box-shadow,transform] duration-[240ms] ease-soft active:scale-[0.97] motion-reduce:active:scale-100 data-[state=passed]:border-primary/45 data-[state=passed]:bg-primary/5 data-[state=passed]:text-primary data-[state=failed]:border-destructive/40 data-[state=failed]:bg-destructive/5 data-[state=failed]:text-destructive')}
-                                disabled={connectivity.decision.disabled}
-                                onClick={connectivity.decision.run}
-                                title={connectivity.decision.disabledTitle || undefined}
-                            >
-                                <ConnectivityGlyph state={connectivityState(connectivity.decision)} />
-                                <span className="inline-grid">
-                                    <span aria-hidden="true" data-ghost={t('connectivity.test')} className="invisible [grid-area:1/1] before:content-[attr(data-ghost)]" />
-                                    <span aria-hidden="true" data-ghost={t('connectivity.testing')} className="invisible [grid-area:1/1] before:content-[attr(data-ghost)]" />
-                                    <span key={connectivity.decision.testing ? 'testing' : 'idle'} className="[grid-area:1/1] animate-[reveal-in_240ms_var(--motion-enter-ease)] motion-reduce:animate-none">{connectivity.decision.testing ? t('connectivity.testing') : t('connectivity.test')}</span>
-                                </span>
-                            </button>
-                        </span>
-                    </div>
-                    {/* 决策方法没有独立启停（只有一条决策配置），第 2 列留同宽占位，保证两张卡按钮与模型摘要对齐。 */}
-                    <span aria-hidden="true" />
-                </div>
-            )}
-        >
-            <CardBody>
-                <p className="sr-only break-words text-xs leading-5 text-muted-foreground">{t('decision.desc')}</p>
-                <div className="grid min-w-0 gap-4 md:grid-cols-3 [&>*]:min-w-0">
-                    <Field label={t('decision.channel')} tip={t('decision.channelTip')} hint={draft.channel_id > 0 ? undefined : t('decision.channelRequired')}>
-                        <SearchableSelect
-                            value={draft.channel_id > 0 ? String(draft.channel_id) : ''}
-                            onValueChange={pickChannel}
-                            options={state.decisionChannelOptions ?? state.channelOptions}
-                            placeholder={t('decision.pickChannel')}
-                            searchPlaceholder={t('decision.searchChannel')}
-                            emptyText={t('decision.noChannel')}
-                            className="h-9 w-full"
-                        />
-                    </Field>
-                    <Field label={t('decision.model')} tip={t('decision.modelTip')} hint={draft.model ? undefined : t('decision.modelRequired')}>
-                        <SearchableSelect
-                            value={draft.model}
-                            onValueChange={(model) => {
-                                const pick = pickModelDraft({ channel_id: draft.channel_id, model: draft.model }, model);
-                                const next = { ...draft, model: pick.model };
-                                if (shouldPersist(pick)) saveConfig(next);
-                                else setDraft(next);
-                            }}
-                            options={modelOptions}
-                            placeholder={t('decision.pickModel')}
-                            searchPlaceholder={t('decision.searchModel')}
-                            emptyText={t('decision.noModel')}
-                            className="h-9 w-full"
-                            disabled={modelOptions.length === 0}
-                        />
-                    </Field>
-                    <Field label={t('decision.threshold')} tip={t('decision.thresholdTip')}>
-                        <div className="flex min-w-0 max-w-full items-center gap-2">
-                            <NumberField
-                                className="w-full min-w-0"
-                                value={draft.threshold}
-                                max={1}
-                                step={0.05}
-                                ariaLabel={t('decision.threshold')}
-                                onCommit={(threshold) => saveConfig({ ...draft, threshold })}
-                            />
-                        </div>
-                    </Field>
-                </div>
-                {/* 决策方法只有参数没有规则时不会发请求：卡上直说，并附一键导入推荐规则包快捷按钮。 */}
-                {decisionNeedsRule ? (
-                    <div role="status" className="mt-4 flex min-w-0 max-w-full flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                        <p className="min-w-0 flex-1 break-words text-[11px] leading-5 text-amber-700 dark:text-amber-400">
-                            {t('decision.rulesRequired')}
-                        </p>
-                        <button
-                            type="button"
-                            className={cn(btnPrimary, 'h-8 shrink-0 justify-center text-xs max-sm:min-h-11')}
-                            onClick={() => state.applyPresetPack?.('gateway_essential')}
-                        >
-                            <Sparkles className="size-3.5 shrink-0" aria-hidden="true" />
-                            <span className="min-w-0 truncate">{t('openai.importPresets')}</span>
-                        </button>
-                    </div>
-                ) : null}
-                {/* 技术口径（取样 24 KB / 2 秒 / sha256 缓存）收进折叠区：默认不占版面，要看再展开。 */}
-                <Disclosure className="mt-4" title={t('decision.noteTitle')}>
-                    <p className="min-w-0 max-w-full break-words text-[11px] leading-5 text-muted-foreground">{t('decision.note')}</p>
-                </Disclosure>
-                {renderConnectivityResult(connectivity.decision, t)}
-            </CardBody>
-        </Card>
-    );
-}
-
 export function renderOpenAIMethodCard(state: RiskAuditState) {
-    const { t, draft, mutateOpenAI, pickOpenAIChannel, toggleOpenAI, openaiModelOptions, connectivity } = state;
+    const { t, draft, mutateOpenAI, pickOpenAIChannel, openaiModelOptions, connectivity } = state;
     const customCategories = OPENAI_MODERATION_CATEGORIES.filter((category) => (draft.openai?.category_thresholds?.[category] ?? 0) > 0).length;
     const openaiModel = (draft.openai?.model ?? '').trim();
-    const openaiSummary = draft.openai
+    const openaiSummary = draft.openai && draft.openai.mode !== 'off'
         ? `#${draft.openai.channel_id} · ${openaiModel || '—'}${customCategories > 0 ? ` · ${t('openai.categoriesCount', { n: customCategories })}` : ''}`
         : t('overview.stateOff');
     return (
@@ -188,9 +63,8 @@ export function renderOpenAIMethodCard(state: RiskAuditState) {
             defaultOpen
             summary={openaiSummary}
             actions={(
-                <div className="grid shrink-0 grid-cols-[auto_2rem] items-center gap-2 max-sm:grid-cols-[auto_2.75rem]">
+                <div className="ml-auto flex min-w-0 flex-wrap items-center gap-2">
                     <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
-                        {/* 方法关着时按钮灰着，title 说明要先打开这个开关；同样保留手机 44px 底线。 */}
                         <span className="inline-flex whitespace-nowrap" title={connectivity.openai.disabledTitle || undefined}>
                             <button
                                 type="button"
@@ -210,18 +84,13 @@ export function renderOpenAIMethodCard(state: RiskAuditState) {
                             </button>
                         </span>
                     </div>
-                    <Switch
-                        checked={draft.openai != null}
-                        onCheckedChange={toggleOpenAI}
-                        aria-label={t('openai.toggle')}
-                    />
                 </div>
             )}
         >
             <CardBody>
-                <p className="sr-only break-words text-xs leading-5 text-muted-foreground">{t('openai.desc')}</p>
+                <p className="sr-only break-words text-xs leading-5 text-muted-foreground">{t('openai.toggle')} · {t('openai.desc')}</p>
                 <p className="mb-4 text-xs leading-5 text-muted-foreground">{COPY[normalizePresetLocale(state.locale)]}</p>
-                {draft.openai ? (<>
+                {draft.openai && draft.openai.mode !== 'off' ? (<>
                     <div className={halfFieldGridCls}>
                         <Field label={t('openai.channel')} tip={t('openai.channelTip')} hint={draft.openai.channel_id > 0 ? undefined : t('openai.channelRequired')}>
                             <SearchableSelect
@@ -272,8 +141,6 @@ export function renderOpenAIMethodCard(state: RiskAuditState) {
                                             step={0.05}
                                             ariaLabel={`${t('openai.categories')} ${category}`}
                                             onCommit={(next) => {
-                                                // 口径（与 requestaudit.evaluateModeration 一致）：留空/0 = 不设阈值，
-                                                // 用上游 categories.xxx 布尔标记；只有 (0,1] 才改成 score >= 阈值的覆盖判定。
                                                 const thresholds = { ...(draft.openai?.category_thresholds ?? {}) };
                                                 if (next > 0) thresholds[category] = next;
                                                 else delete thresholds[category];
@@ -286,7 +153,7 @@ export function renderOpenAIMethodCard(state: RiskAuditState) {
                         </div>
                     </Disclosure>
                 </>) : <p className="text-sm text-muted-foreground">{t('overview.stateOff')}</p>}
-                {draft.openai ? renderConnectivityResult(connectivity.openai, t) : null}
+                {draft.openai && draft.openai.mode !== 'off' ? renderConnectivityResult(connectivity.openai, t) : null}
             </CardBody>
         </Card>
     );

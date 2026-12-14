@@ -90,6 +90,8 @@ export function buildCreateChannelPayload(formData: ChannelFormData): CreateChan
         race_mode: formData.race_mode, race_key_concurrency: formData.race_key_concurrency,
         race_delay_ms: formData.race_delay_ms, key_select_strategy: formData.key_select_strategy,
         disable_circuit_breaker: formData.disable_circuit_breaker, probe_enabled: formData.probe_enabled,
+        ...(formData.circuit_mode ? { circuit_mode: formData.circuit_mode } : {}),
+        ...(formData.max_rest_seconds != null ? { max_rest_seconds: formData.max_rest_seconds } : {}),
         probe_daily_cap: formData.probe_daily_cap ?? 0, probe_max_failures: formData.probe_max_failures ?? 0,
         probe_model: (formData.probe_model ?? '').trim(), enabled: formData.enabled,
         base_urls: baseUrls, keys,

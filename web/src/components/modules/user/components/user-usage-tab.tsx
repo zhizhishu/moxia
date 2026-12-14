@@ -133,7 +133,7 @@ export function UsageOverview({ usage, loading, error, onRetry, retrying, range,
 
 // 抽屉「用量」页：请求(成功率)、花费、Tokens；每天花费柱状图；常用模型前 3；他的 API Key；看他最近的请求。
 // 「他的 API Key」只拉这个人自己的（useAPIKeyList 带 userID，不拉全站）；标题边的小按钮切到第 7 个页签去管。
-export function UserUsageTab({ user, range, onViewLogs, onManageKeys }: { user: User; range: UserUsageRange; onViewLogs: () => void; onManageKeys?: () => void }) {
+export function UserUsageTab({ user, range, onRangeChange, onViewLogs, onManageKeys }: { user: User; range: UserUsageRange; onRangeChange: (value: UserUsageRange) => void; onViewLogs: () => void; onManageKeys?: () => void }) {
     const t = useTranslations('user.usage');
     const tk = useTranslations('user');
     const { data: usage, isLoading, isError, error, isFetching, refetch } = useUserUsage(user.id, range);
@@ -144,6 +144,7 @@ export function UserUsageTab({ user, range, onViewLogs, onManageKeys }: { user: 
 
     return (
         <div className="space-y-5">
+            <UsageRangeSeg value={range} onChange={onRangeChange} />
             <UsageOverview usage={usage} loading={isLoading} error={error} onRetry={() => void refetch()} retrying={isFetching} range={range} costTip={user.role === 'admin' ? t('costTipAdmin') : t('costTip')} />
 
             <section>

@@ -29,11 +29,12 @@ test('单次费用区分免费、缓存、小额、缺价与政策事件', () =>
     assert.equal(recordCostLabel({ method: 'local' }, 'en'), 'Free');
 });
 
-const { renderRiskRecords } = load(dir + 'risk-records.tsx', {
+const { renderRiskRecords, groupAuditRecords } = load(dir + 'risk-records.tsx', {
     '@/components/modules/user/components/ui-bits': { Pill: 'Pill', btn: 'btn' },
     '@/components/ui/switch': { Switch: 'Switch' },
     '@/lib/utils': { cn: (...args) => args.filter(Boolean).join(' ') },
     './risk-fields': { Card: 'Card', formatRecordTime: (iso) => iso, formatScore: String },
+    '../../ui/bottom-sheet': { BottomSheet: 'BottomSheet' },
     './record-detail-sheet': { RecordDetailSheet: 'RecordDetailSheet' },
 });
 
@@ -63,4 +64,12 @@ test('纯渲染：旧状态可读，普通放行无占位和空按钮；两类�
     toggle.props.onCheckedChange(true);
     toggle.props.onCheckedChange(false);
     assert.deepEqual(calls, ['reply_local', 'abnormal', '']);
+});
+test('按真实请求折叠，拦截优先，未关联的旧记录不合并', () => {
+    const rows = [{ id: 8, relay_log_id: 9, verdict: 'observe' }, { id: 7 }, { id: 6, relay_log_id: 9, verdict: 'block' }, { id: 5, relay_log_id: 0 }];
+    assert.equal(recordVerdictKind(rows[0]), 'observe');
+    const folded = groupAuditRecords(rows, new Set());
+    assert.deepEqual(folded.map((r) => [r.record.id, r.count]), [[6, 2], [7, 1], [5, 1]]);
+    const shown = groupAuditRecords(rows, new Set([folded[0].key]));
+    assert.deepEqual(shown.map((r) => r.record.id), [6, 8, 7, 5]);
 });

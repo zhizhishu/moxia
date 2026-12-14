@@ -459,10 +459,10 @@ test('user drawer: seven full mobile sections and compact single-line desktop ta
         ['profile', 'keys', 'period', 'usage', 'limits', 'access', 'client']);
     assert.match(source, /<SelectTrigger\b[^>]*aria-label=\{t\('drawer\.tabs'\)\}[^>]*min-h-11/);
     assert.match(source, /<SelectItem\b[^>]*className="min-h-11"/);
-    assert.match(source, /<Seg\b[^>]*overflow-x-auto[^>]*itemClassName="md:px-2"/);
+    assert.match(source, /<Seg\b[^>]*glide[^>]*lg:inline-grid[^>]*itemClassName="md:px-2"/);
+    assert.match(source, /<div className="w-full min-w-0 lg:hidden">\s*<Select value=\{tab\}/);
     assert.doesNotMatch(source, /<select\b/);
 });
-
 // ---------------------- (g) Mobile model price list --------------------------
 test('model list: mobile short labels and both price pairs remain readable without clipping', () => {
     const source = read('src/components/modules/model/Item.tsx');

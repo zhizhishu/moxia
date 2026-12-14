@@ -239,9 +239,9 @@ test('record call state: called means a real upstream call', () => {
     assert.equal(recordView.recordCallState(record({ called: true, method: 'local' })), 'upstream');
 });
 
-test('record call state: local and openai not-called are never reported as cache', () => {
+test('record call state: OpenAI clean pass without an upstream call is cached; local and timeout are not', () => {
     assert.equal(recordView.recordCallState(record({ method: 'local', verdict: 'block' })), 'notCalled');
-    assert.equal(recordView.recordCallState(record({ method: 'openai', verdict: 'pass' })), 'notCalled');
+    assert.equal(recordView.recordCallState(record({ method: 'openai', verdict: 'pass' })), 'cache');
     assert.equal(recordView.recordCallState(record({ method: 'openai', verdict: 'unaudited', reason: 'timeout' })), 'notCalled');
 });
 
@@ -365,14 +365,11 @@ test('390px: the whole scope pill is a 44px-only button (no compact opt-out), lo
     }
 });
 
-test('engine cards: both action rows share the two-column grid, connectivity labels never squeeze', () => {
-    const methods = readModule('risk-methods.tsx');
-    // 两张卡的动作行是同一个两列栅格（各一处）：第 1 列测试按钮、第 2 列开关或占位，
-    // 这样按钮与下一行的模型摘要（#5 · gpt-4.1-mini）在同一条竖线上。
-    const ACTION_GRID = '<div className="grid shrink-0 grid-cols-[auto_2rem] items-center gap-2 max-sm:grid-cols-[auto_2.75rem]">';
-    assert.equal(methods.split(ACTION_GRID).length - 1, 2, '两张卡各用同一个两列栅格动作行');
-    // 决策方法没有独立启停：第 2 列放等宽占位，不造不存在的开关。
-    assert.equal((methods.match(/<span aria-hidden="true" \/>/g) || []).length, 1, '决策卡第 2 列是纯占位 span');
+test('engine cards: neither connectivity label squeezes and the base saves independently', () => {
+    const methods = readModule('risk-methods.tsx') + readModule('decision-base-card.tsx');
+    assert.equal(methods.split('ml-auto flex min-w-0 flex-wrap items-center gap-2').length - 1, 2);
+    assert.match(methods, /onClick=\{state\.saveBase\}/);
+    assert.doesNotMatch(methods, /renderRiskMethods|decision\.threshold/);
     // 两个测试按钮都不挤压：保持整词、不 truncate、不靠 min-w-0 让位。
     const buttonCls = [...methods.matchAll(/className=\{cn\(btn, '([^']*)'\)\}/g)];
     assert.equal(buttonCls.length, 2, '两张卡各一个测试连通按钮');

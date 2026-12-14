@@ -47,10 +47,13 @@ test('手机 Radix Select 与桌面 Seg 都由 TAB_ORDER 渲染七项，44px 高
     assert.ok(drawer.includes("<SelectTrigger aria-label={t('drawer.tabs')} className={cn(input, 'min-h-11 w-full font-medium')}>"),
         '触发器占满整行、44px，不横向裁切');
     assert.match(drawer, /value === 'keys' \? t\('drawer\.tabKeys'\)/, 'keys 的全名与其它页签同一个 switch');
-    // 桌面：Seg 的 options 也由 TAB_ORDER 生成（不另写一份顺序），横滚 + 紧凑内边距让七项单行。
+    // 桌面：Seg 的 options 也由 TAB_ORDER 生成（不另写一份顺序），等宽七格，滑块与标签同宽。
     assert.match(drawer, /<Seg value=\{tab\} onChange=\{changeTab\}[^>]*options=\{TAB_ORDER\.map\(/);
-    assert.ok(drawer.includes('className="hidden max-w-full overflow-x-auto md:inline-flex"'), '桌面七段 Seg 放不下就横滚');
+    assert.ok(drawer.includes('className="hidden max-w-full lg:inline-grid"'), '桌面七段 Seg 等宽滑动');
     assert.ok(drawer.includes('itemClassName="md:px-2"'), '桌面七段紧凑间距（8pt 内）');
+    assert.doesNotMatch(drawer, /UsageRangeSeg/);
+    assert.match(drawer, /<UserUsageTab [^>]*onRangeChange=\{setRange\}/);
+    assert.match(usageTab, /<UsageRangeSeg value=\{range\} onChange=\{onRangeChange\}/);
     // 原生 <select> 一律禁止（手机也用 Radix）。
     assert.doesNotMatch(drawer, /<select[\s>]/);
 });

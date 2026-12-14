@@ -1,5 +1,4 @@
 'use client';
-
 import { Pencil, Plus } from 'lucide-react';
 import { blankRequestAuditRule, type RequestAuditRule } from '@/api/endpoints/request-audit';
 import { Switch } from '@/components/ui/switch';
@@ -11,24 +10,18 @@ import { PresetEmptyAction, RuleActionToggle, RulePresetStrip, RuleThresholdQuic
 import { normalizePresetLocale } from './rule-presets';
 import { presetRuleSummary } from './rule-summaries';
 import type { useRiskAuditPage } from './use-risk-audit-page';
-
 type RiskAuditState = ReturnType<typeof useRiskAuditPage>;
 type Translate = RiskAuditState['t'];
-
 const COPY = {
     zh_hans: '决策与请求前规则',
     zh_hant: '決策與請求前規則',
     en: 'Decision and pre-request rules',
 };
-
-/** 判断指令：预设规则优先显示白话摘要（说清检测什么），自定义规则显示自己的说明；都没有就整块不占位。 */
 function RuleDescription({ rule, locale }: { rule: RequestAuditRule; locale: string }) {
     const text = presetRuleSummary(rule.id, locale) ?? rule.instructions;
     if (!text) return null;
     return <span className="block line-clamp-1 break-words text-xs leading-5 text-muted-foreground" title={rule.instructions || text}>{text}</span>;
 }
-
-/** 关键词（本地字面词条）：桌面列没有词条时仍显示「—」；手机端整行只在真有词条时才渲染。 */
 function RuleKeywords({ rule, className }: { rule: RequestAuditRule; className?: string }) {
     const keywords = rule.literals ?? [];
     if (keywords.length === 0) return <span className={cn('text-xs text-muted-foreground', className)}>—</span>;
@@ -38,8 +31,6 @@ function RuleKeywords({ rule, className }: { rule: RequestAuditRule; className?:
         </span>
     );
 }
-
-/** 行内编辑入口：挡掉冒泡（点它只开弹窗，不连带触发整行点击）。 */
 function RuleEditButton({ t, rule, onEdit, className }: { t: Translate; rule: RequestAuditRule; onEdit: () => void; className?: string }) {
     return (
         <button
@@ -56,13 +47,17 @@ function RuleEditButton({ t, rule, onEdit, className }: { t: Translate; rule: Re
         </button>
     );
 }
-
-// ④ 审查规则：同一份数据两种排版——桌面表格（lg 起，自己的横滚容器，无巨表 min-width），手机卡片。
-// 每行/每张卡都展示：规则名 + 判断指令（预设规则显示白话摘要）+ 关键词（本地字面词条）
-// + 动作/阈值/启停三颗行内快调（轻点即改即存，不用开弹窗）+ 编辑入口；
-// 点行/卡仍打开同一条规则的弹窗（行为与旧表格一致），行内控件自己 stopPropagation。
 export function renderRiskRules(state: RiskAuditState) {
     const { t, draft, setEditing, toggleRule, enabledRules, locale } = state;
+    const hits = state.costQuery?.data?.rule_hits;
+    const counts = new Map(hits?.map(({ rule_id, hits }) => [rule_id, hits]));
+    const hitCount = (rule: RequestAuditRule) => hits ? counts.get(rule.id) ?? 0 : '—';
+    const alwaysReview = (rule: RequestAuditRule) => rule.instructions?.trim() ? (
+        <label className="inline-flex items-center gap-2 text-xs max-lg:min-h-11" onClick={(event) => event.stopPropagation()}>
+            <input type="checkbox" checked={!!rule.always_review} onChange={(event) => state.patchRule(rule, { always_review: event.target.checked })} />
+            {t('rules.alwaysReview')}
+        </label>
+    ) : null;
     const edit = (rule: RequestAuditRule) => setEditing({ mode: 'edit', rule });
     return (
         <div className="min-w-0 max-w-full overflow-x-clip">
@@ -81,8 +76,6 @@ export function renderRiskRules(state: RiskAuditState) {
                 )}
             >
                 <RulePresetStrip state={state} />
-
-                {/* 桌面（lg+）：表格横向滑自己的（relative + overflow-x-auto 供定位内容）；不设巨表 min-width。 */}
                 <div className="relative hidden w-full min-w-0 max-w-full overflow-x-auto lg:block">
                     <table className="w-full text-sm">
                         <thead>
@@ -91,6 +84,7 @@ export function renderRiskRules(state: RiskAuditState) {
                                 <th className="w-[160px] px-2 py-2 font-medium">{t('rules.colKeywords')}</th>
                                 <th className="w-[112px] px-2 py-2 font-medium">{t('rules.colAction')}</th>
                                 <th className="w-44 whitespace-nowrap px-2 py-2 font-medium">{t('rules.colThreshold')}</th>
+                                <th className="px-2 py-2 font-medium">{t('rules.hits7d')}</th>
                                 <th className="w-[72px] px-2 py-2 font-medium">{t('rules.colEnabled')}</th>
                                 <th className="w-[96px] py-2 pl-2 pr-4 font-medium sm:pr-6"><span className="sr-only">{t('rules.colEdit')}</span></th>
                             </tr>
@@ -98,7 +92,7 @@ export function renderRiskRules(state: RiskAuditState) {
                         <tbody>
                             {draft.rules.length === 0 ? (
                                 <tr>
-                                    <td colSpan={6} className="px-4 py-8 text-center text-sm text-muted-foreground sm:px-6">
+                                    <td colSpan={7} className="px-4 py-8 text-center text-sm text-muted-foreground sm:px-6">
                                         {t('rules.empty')}
                                         <PresetEmptyAction state={state} />
                                     </td>
@@ -110,7 +104,6 @@ export function renderRiskRules(state: RiskAuditState) {
                                     aria-label={t('rules.editRule', { name: rule.name || rule.id })}
                                     onClick={() => edit(rule)}
                                     onKeyDown={(event) => {
-                                        // 行内按钮自己收键盘事件：在开关/胶囊上敲回车不能顺带弹出编辑窗。
                                         if (event.target !== event.currentTarget) return;
                                         if (event.key === 'Enter' || event.key === ' ') {
                                             event.preventDefault();
@@ -122,6 +115,7 @@ export function renderRiskRules(state: RiskAuditState) {
                                     <td className="max-w-0 py-4 pl-4 pr-2 sm:pl-6">
                                         <div className="truncate text-sm font-semibold leading-5">{rule.name || rule.id}</div>
                                         <RuleDescription rule={rule} locale={locale} />
+                                        {alwaysReview(rule)}
                                     </td>
                                     <td className="max-w-0 px-2 py-4"><RuleKeywords rule={rule} className="line-clamp-2" /></td>
                                     <td className="px-2 py-4" onClick={(event) => event.stopPropagation()}>
@@ -130,6 +124,7 @@ export function renderRiskRules(state: RiskAuditState) {
                                     <td className="px-2 py-4" onClick={(event) => event.stopPropagation()}>
                                         <RuleThresholdQuick state={state} rule={rule} />
                                     </td>
+                                    <td className="px-2 py-4 tabular-nums">{hitCount(rule)}</td>
                                     <td className="px-2 py-4" onClick={(event) => event.stopPropagation()}>
                                         <Switch
                                             checked={rule.enabled}
@@ -147,8 +142,6 @@ export function renderRiskRules(state: RiskAuditState) {
                         </tbody>
                     </table>
                 </div>
-
-                {/* 手机（<lg）：同一份数据的卡片，长文本换行不撑宽，快调/编辑各自 44px 热区。 */}
                 <ul className="space-y-2 lg:hidden">
                     {draft.rules.length === 0 ? (
                         <li className="px-4 py-8 text-center text-sm text-muted-foreground">
@@ -179,6 +172,9 @@ export function renderRiskRules(state: RiskAuditState) {
                                 <IntentActions className="ml-auto">
                                     <RuleEditButton t={t} rule={rule} onEdit={() => edit(rule)} />
                                 </IntentActions>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                                {alwaysReview(rule)}<span>{t('rules.hits7d')} · {hitCount(rule)}</span>
                             </div>
                             {(rule.literals ?? []).length > 0 ? (
                                 <div className="flex min-w-0 max-w-full items-start gap-2">

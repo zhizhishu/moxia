@@ -177,7 +177,7 @@
     "migration": "Migration",
     "prompt": "Prompt",
     "audit": "Detect",
-    "risk-audit": "Audit",
+    "risk-audit": "Decisions & Audit",
     "log": "Log",
     "setting": "Setting",
     "redact": "Redaction",
@@ -1615,7 +1615,10 @@
       "showHead": "Start",
       "showTail": "End",
       "showAll": "Show saved content",
-      "closeDetail": "Close details"
+      "closeDetail": "Close details",
+      "resting": "Resting",
+      "risk_stop": "Risk hold",
+      "auditRecords": "View audit records"
     },
     "tabs": {
       "live": "Live",
@@ -1686,7 +1689,13 @@
         "open": "Paused",
         "remaining": "Paused for {seconds}s",
         "reset": "Resume",
-        "tooltip": "Paused: {count}. Select to resume."
+        "tooltip": "Paused: {count}. Select to resume.",
+        "base": "Decision model",
+        "scheduled": "Probe requested",
+        "resting": "Resting",
+        "riskStop": "Risk hold",
+        "probe": "Probe now",
+        "needProbe": "Enable a key and select a model first."
       },
       "toast": {
         "enabled": "Channel enabled",
@@ -1959,7 +1968,20 @@
         "summaryNone": "Not set",
         "summaryHeaders": "{count} headers"
       },
-      "gateTpm": "Tokens per minute (estimated input and actual output)"
+      "gateTpm": "Tokens per minute (estimated input and actual output)",
+      "protection": {
+        "title": "Channel protection",
+        "standard": "Standard",
+        "gentle": "Gentle recovery",
+        "direct": "Force direct",
+        "standardHint": "Pause after repeated failures and resume when the channel recovers.",
+        "gentleHint": "Give failing channels a break. If this is the only route, still try it.",
+        "directHint": "Try every request, even after repeated failures.",
+        "cap": "Maximum rest",
+        "minutes": "{n} min",
+        "default": "Global default",
+        "capHint": "Applies only to outages. Risk holds are not shortened."
+      }
     },
     "list": {
       "endpointFilter": "Protocol",
@@ -3284,14 +3306,14 @@
     "saveFailed": "Save failed",
     "invalidConfig": "Fix the audit settings before saving: {error}",
     "decision": {
-      "title": "Decision model",
+      "title": "Shared decision model",
       "desc": "Score requests against your rules",
       "master": "Master switch",
       "masterOn": "Auditing enabled",
       "masterOff": "Auditing disabled",
-      "channel": "Audit channel",
+      "channel": "Decision channel",
       "channelTip": "Use an OpenAI-compatible channel. Checks share its keys and limits. If the channel is off or no key is available, this check is marked unaudited.",
-      "model": "Audit model",
+      "model": "Decision model",
       "modelTip": "The model list is the same as in the channel test.",
       "pickChannel": "Pick a channel",
       "searchChannel": "Search channel name / id / model…",
@@ -3300,15 +3322,13 @@
       "searchModel": "Search model name…",
       "noModel": "This channel has no selectable model",
       "disabledSuffix": " (disabled)",
-      "threshold": "Prefill threshold for new rules",
-      "thresholdTip": "Only new rules use this default. Existing rules keep their thresholds.",
       "incompleteRequired": "Pick an audit channel and model before enabling.",
       "modelRequired": "Required",
       "channelRequired": "Required",
       "thresholdUnit": "out of 1",
       "sampleTest": "Try the audit with a sample request",
       "sampleTestUnavailable": "Sample audits are not available yet; compare with a real request from Channel test",
-      "note": "The model checks a sample. Only the result is cached for 1 hour. On error or after 2 seconds without a result, this step lets the request through as unaudited.",
+      "note": "Long requests are sampled. The timeout defaults to 2 seconds. Timeouts and failures count as unaudited. Only the result is cached: 10 minutes for blocks and 1 hour for passes.",
       "scope": "Audit scope",
       "scopeTip": "Check all requests or only the selected scope. Exclusions always take priority.",
       "scopeOff": "Off",
@@ -3321,7 +3341,11 @@
       "scopeNeedChannel": "Include at least one plan, channel, or channel within a plan. Otherwise no requests are audited.",
       "channels": "Audit channels",
       "rulesRequired": "Enable at least one rule with instructions to use the decision model.",
-      "noteTitle": "How checks work"
+      "noteTitle": "How checks work",
+      "timeout": "Timeout (seconds)",
+      "timeoutInvalid": "Enter a whole number from 1 to 60.",
+      "saveBase": "Save settings",
+      "cleanupFailed": "Shared settings saved. Retry to clear the previous audit settings."
     },
     "rules": {
       "title": "Rules",
@@ -3345,40 +3369,9 @@
       "editRule": "Edit rule {name}",
       "saved": "\"{name}\" saved",
       "deleted": "Rule deleted",
-      "colKeywords": "Keywords"
-    },
-    "keys": {
-      "title": "Keys with auditing on",
-      "tab": "Key audit",
-      "desc": "Off by default; when on, this key is scored with its own threshold, blank = rule default",
-      "selected": "{n} selected",
-      "batchOn": "Enable selected",
-      "batchOff": "Disable selected",
-      "key": "Key",
-      "owner": "Owner",
-      "audit": "Audit",
-      "threshold": "Threshold override",
-      "thresholdHint": "Affects this key only; blank = the rule's own threshold (0.8 by default)",
-      "useDefault": "Rule default",
-      "hits7d": "Audits (7 days)",
-      "hitCount": "Hits",
-      "hitsUnavailable": "Per-key hit counts are not available yet",
-      "lastUsed": "used {when}",
-      "neverUsed": "never used",
-      "selectAll": "Select this page",
-      "selectOne": "Select {name}",
-      "turnOn": "Enable",
-      "turnOff": "Disable",
-      "summary": "{total} keys · {on} with auditing on",
-      "summaryHint": "Select rows to toggle in bulk; the threshold only affects that key",
-      "turnedOn": "Auditing enabled for \"{name}\"",
-      "turnedOff": "Auditing disabled for \"{name}\"",
-      "thresholdSaved": "Threshold saved for \"{name}\"",
-      "saveFailed": "Save failed",
-      "batchDoneOn": "Auditing enabled for {n} keys",
-      "batchDoneOff": "Auditing disabled for {n} keys",
-      "batchFailed": "{n} keys were not updated - check the logs or retry",
-      "empty": "No keys yet"
+      "colKeywords": "Keywords",
+      "alwaysReview": "Always review",
+      "hits7d": "Hits in 7 days"
     },
     "records": {
       "title": "Audit history",
@@ -3449,7 +3442,14 @@
       "reasonNoInput": "Nothing to send for auditing",
       "reasonWithDetail": "{text}: {detail}",
       "reasonRaw": "Raw reason",
-      "verdictWarn": "Passed · Warning"
+      "verdictWarn": "Passed · Warning",
+      "verdictObserve": "Logged only",
+      "cleared": "Cleared {n} cached entries",
+      "clearCache": "Clear block cache",
+      "clearLog": "Log #{id}",
+      "openLog": "View log",
+      "logError": "Could not open the log. Try again later.",
+      "stages": "Show {n} records"
     },
     "cost": {
       "title": "Audit cost (last 7 days)",
@@ -3603,7 +3603,8 @@
       "stateOff": "Off",
       "stateSaving": "Saving…",
       "stateInactive": "Enabled, but not auditing",
-      "noAudit": "No requests are audited under the current settings."
+      "noAudit": "No requests are audited under the current settings.",
+      "blocksByStage": "Blocks: Local {local} · OpenAI {openai} · Decision {decisions} · Output {reply} · Upstream {policy}"
     },
     "scope": {
       "title": "Effective scope",
@@ -3632,7 +3633,23 @@
       "needInclude": "Before saving, include at least one plan, channel, or channel within a plan.",
       "previewExcludedAll": "All selected items are excluded. No requests will be checked."
     },
-    "channelsClear": "Clear"
+    "channelsClear": "Clear",
+    "stage": {
+      "title": "Audit and review",
+      "local": "Local rules",
+      "openai": "OpenAI moderation",
+      "decision": "Decision model",
+      "off": "Off",
+      "observe": "Log only",
+      "block": "Block",
+      "escalate": "As needed",
+      "always": "Every time",
+      "low": "Lower bound",
+      "high": "Upper bound",
+      "saveGray": "Save range",
+      "badGray": "Both limits must be between 0 and 1. The lower limit must be smaller.",
+      "warning": "OpenAI does not evaluate these custom instructions: {names}. Select Always review to check every request."
+    }
   },
   "prompt": {
     "identityBuilder": {
@@ -3766,7 +3783,11 @@
     "channelTripped": "Tripped",
     "channelIdle": "Idle",
     "channelTally": "{ok} ok · {err} failed",
-    "noChannelsYet": "No channel data yet"
+    "noChannelsYet": "No channel data yet",
+    "circuitOpenStatus": "Circuit open",
+    "restingStatus": "Resting",
+    "riskStopStatus": "Risk hold",
+    "blockedStatus": "Blocked"
   },
   "policyScope": {
     "scope": {

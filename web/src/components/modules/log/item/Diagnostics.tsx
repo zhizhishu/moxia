@@ -10,7 +10,8 @@ import { Badge } from '@/components/ui/badge';
 import { CopyIconButton } from '@/components/common/CopyButton';
 import { ErrorSafeText, MonoSafeText, SafeText } from '@/components/common/SafeText';
 import { attemptShowsOutputIncomplete } from '../output-incomplete';
-import { attemptStatusBadgeClass, formatAttemptStatus, formatDuration } from './format';
+import { logAttemptLabel } from './RetryBadgeWithPopover';
+import { attemptStatusBadgeClass, formatDuration } from './format';
 import type { CardTranslations, LogPresentation } from './presentation';
 
 export function Diagnostics({ log, p, t, isDiagnosticExpanded, setIsDiagnosticExpanded }: {
@@ -18,7 +19,8 @@ export function Diagnostics({ log, p, t, isDiagnosticExpanded, setIsDiagnosticEx
     isDiagnosticExpanded: boolean; setIsDiagnosticExpanded: (expanded: boolean) => void;
 }) {
     const { hasError, hasPartialFailure, shouldShowAttempts, hasMultipleAttempts, attemptCount, attempts } = p;
-    if (!(hasError || hasPartialFailure || shouldShowAttempts)) return null;
+    const blocked = log.error_code === 'moxia_request_audit_blocked';
+    if (!(blocked || hasError || hasPartialFailure || shouldShowAttempts)) return null;
     return (
         <div className={cn(
             "flex-initial min-h-0 flex flex-col rounded-lg border overflow-hidden md:max-h-[40%]",
@@ -33,6 +35,10 @@ export function Diagnostics({ log, p, t, isDiagnosticExpanded, setIsDiagnosticEx
                     {hasError ? t('errorInfo') : hasPartialFailure ? t('warningInfo') : t('retryDetails')}
                 </span>
                 <div className="ml-auto flex min-w-0 items-center gap-2">
+                    {blocked && <button type="button" className="text-xs text-primary hover:underline max-md:min-h-11" onClick={(event) => {
+                        event.stopPropagation();
+                        void import('../../risk-audit/risk-audit-preset').then(({ openAuditRecords }) => openAuditRecords(log.id));
+                    }}>{t('auditRecords')}</button>}
                     {hasMultipleAttempts && (
                         <Badge variant="outline" className={cn("text-xs border-0", hasError ? "bg-destructive/10 text-destructive" : hasPartialFailure ? "bg-amber-500/10 text-amber-700 dark:text-amber-300" : "bg-secondary text-secondary-foreground")}>
                             {attemptCount} {t('attempts')}
@@ -63,7 +69,7 @@ export function Diagnostics({ log, p, t, isDiagnosticExpanded, setIsDiagnosticEx
                                         )}>
                                             <div className="flex min-w-0 flex-col gap-1 md:flex-row md:items-start md:gap-2">
                                                 <Badge className={cn("h-5 w-fit shrink-0 px-2 text-[10px] font-bold uppercase shadow-none border-0", attemptStatusBadgeClass(attempt.status))}>
-                                                    {formatAttemptStatus(attempt.status, t)}
+                                                    {logAttemptLabel(attempt.status, t)}
                                                 </Badge>
                                                 {attemptShowsOutputIncomplete(attempts, idx) && <Badge variant="outline" data-output-incomplete="" className="h-5 w-fit shrink-0 border-0 bg-muted px-2 text-[10px] font-normal text-muted-foreground">{t('outputIncomplete')}</Badge>}
                                                 <SafeText mode="wrap" value={attempt.channel_name} className="min-w-0 text-xs font-semibold text-foreground md:flex-1" />

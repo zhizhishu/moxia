@@ -1,8 +1,3 @@
-// Run from web/: node --test tests/log-echo-verdict.test.cjs
-//
-// 覆盖日志卡片「回显判定」收敛（humanize.describeEchoComparison）、卡片头部的
-// 可读性契约（四条紧凑语义带 / 不做断点式 max-w 挤压 / 回显对照完整保留）
-// 与交互徽标的键盘激活（Enter/Space 就地开 Popover，不误开整卡）。
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const React = require('react');
@@ -61,8 +56,6 @@ test('alias variant is detected separately from cross-family', () => {
     assert.equal(c.tone, 'alias-variant');
 });
 
-// astra 裁决（2026-10-27）：moonshot 家族的规范回显（kimi-3.1-pro → moonshotai/Kimi-K3）
-// 由后端降级成 alias_variant。UI 必须按 code 分档——渲染灰色「名称变体」而不是琥珀「回显不符」。
 test('kimi canonical echo: alias_variant code renders the variant tone, never 回显不符', () => {
     const c = describeEchoComparison({
         ...base,
@@ -79,8 +72,6 @@ test('kimi canonical echo: alias_variant code renders the variant tone, never �
     assert.equal(c.toRaw, 'moonshotai/Kimi-K3');
 });
 
-// 反向契约：同一条回显但没有 alias_variant code（= 后端认定「完全不符」），
-// 必须仍然渲染琥珀「回显不符」。证明 UI 是按 code 分档，不是把 kimi 名字一律放过。
 test('kimi canonical echo without alias code still renders 回显不符', () => {
     const c = describeEchoComparison({
         ...base,
@@ -127,7 +118,6 @@ test('unrecognized long client identifiers remain complete before layout', () =>
     assert.equal(humanizeClient('claude-cli/2.1.296 (external, sdk-cli)'), 'Claude CLI');
 });
 
-// --- card header DOM structure ---------------------------------------------
 
 function hooks() {
     const slots = [];
@@ -199,8 +189,6 @@ function loadCard(severity = 'success') {
     });
 }
 
-// LogCard.type(...) returns an element tree; the card header is a LogRouteHeader
-// element, so it must be invoked explicitly before its data-* hooks exist.
 function renderCardHeader(LogCard, log) {
     const tree = LogCard.type({ log });
     const headerEl = findElement(tree, (node) => typeof node.type === 'function' && node.type.name === 'LogRouteHeader' && node.props?.variant === 'card');
@@ -216,7 +204,6 @@ function collect(node, predicate, out = []) {
     return out;
 }
 
-// 造一个最小的 keyboard 事件：只关心 preventDefault / stopPropagation / currentTarget.click。
 function fireKey(handler, key) {
     const calls = { preventDefault: 0, stopPropagation: 0, click: 0 };
     handler({
@@ -242,8 +229,7 @@ const sampleLog = (overrides = {}) => ({
     ...overrides,
 });
 
-// 名称不符：发出 gpt-example / 回显 claude-example，mismatch=true、verdict=suspect 且无 cross_family code
-// -> tone = name-mismatch，才会渲染「回显不符」Popover 徽标与 from → to 对照。
+// 名称不符才展示「回显不符」与 from → to 对照。
 const mismatchLog = (overrides = {}) => sampleLog({
     request_model_name: 'claude-example',
     actual_model_name: 'gpt-example',
@@ -660,4 +646,18 @@ test('detail view explains the incomplete output, leaving the verdict colour alo
     assert.ok(findElement(marked, (node) => /bg-emerald-500\/10/.test(String(node.props?.className))), 'verdict box keeps its success tint');
     const plain = LogCard.type({ log: sampleLog(), detailOnly: true, detailOpen: true });
     assert.equal(findElement(plain, (node) => node.props?.['data-output-incomplete-explain'] !== undefined), undefined, 'no note on a complete row');
+});
+
+test('route trail prefers structured status, reads old status messages, and falls back to status text', () => {
+    const { LogCard } = loadCard();
+    const trail = (first) => {
+        const attempts = [
+            { status: 'failed', channel_name: 'muse', duration: 5000, attempt_num: 1, ...first },
+            { status: 'success', channel_name: 'mistral', duration: 800, attempt_num: 2, http_status: 200 },
+        ];
+        return findElement(renderCardHeader(LogCard, sampleLog({ attempts })), (n) => n.props?.['data-route-trail'] !== undefined).props.children;
+    };
+    assert.equal(trail({ http_status: 503, msg: 'status 408' }), 'muse 503 · 5s → mistral 200');
+    assert.equal(trail({ msg: 'upstream HTTP 503 unavailable' }), 'muse 503 · 5s → mistral 200');
+    assert.equal(trail({ msg: 'timeout 500 ms' }), 'muse failed · 5s → mistral 200');
 });

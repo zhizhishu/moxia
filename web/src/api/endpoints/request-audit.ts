@@ -4,14 +4,10 @@ import { apiClient } from '../client';
 import { parseRequestAuditGuardFields, withRequestAuditGuardFields, type RequestAuditGuardFields } from './request-audit-guard';
 import { useSettingList } from './setting';
 
-// 发上游前风控审查（request_audit 设置）的前端形状。
-// 设置值是一段 JSON，后端 internal/relay/requestaudit.Config 认 enabled / scope / channel_id / model /
-// rules / openai / 保留天数 / 范围集合（channel_ids、plan_ids、plan_channels 与三组 exclude_*）；校验口径在
-// ParseConfig（规则 id 唯一非空、instructions 非空、action ∈ {block,warn}、threshold ∈ (0,1]），这里逐条照抄，
-// 前端只做输入辅助与早失败提示，最终判官仍是后端。model 留空 = 未选齐（relay 按「未审查」处理，无默认兜底）；
-// gpt-6-luna 只是历史生产用过的模型名（示例），不是默认值。多出来的键后端 Unmarshal 时忽略、设置值原样保存。
-// 保留策略（text_retention_days / row_retention_days）同样是「页面不渲染输入框、但必须原样带回」的字段：
-// 保存时若把它丢了，管理员写的保留策略就被一次 UI 保存静默抹掉。见 parse/serialize。
+import { DECISION_BASE_KEY, parseDecisionBase } from './decision-base';
+import type { AuditStageMode, AuditStageConfig, DecisionStageConfig, OpenAIGrayZone, AuditBlocksByStage, AuditRuleHitStat, PurgeDecisionCacheResponse } from './request-audit-contract';
+
+const stageMode = (mode: unknown): AuditStageMode => mode === 'off' || mode === 'observe' ? mode : 'block';
 
 /** 设置键：与 internal/model/setting.go 的 SettingKeyRequestAudit 一致。 */
 export const REQUEST_AUDIT_SETTING_KEY = 'request_audit';
@@ -19,10 +15,7 @@ export const REQUEST_AUDIT_SETTING_KEY = 'request_audit';
 /** 规则阈值默认值：与 requestaudit.Rule.UnmarshalJSON 的默认 0.8 一致。 */
 export const DEFAULT_REQUEST_AUDIT_THRESHOLD = 0.8;
 
-/**
- * 历史上生产用过的决策模型名，仅作示例（文档/演示用）。它**不是**默认兜底：设置里 model 留空 = 未选齐，
- * relay 直接报错并按「未审查」处理（internal/relay/requestaudit/upstream.go）。
- */
+/** 仅作示例，不是默认兜底。 */
 export const REQUEST_AUDIT_FIXED_MODEL = 'gpt-6-luna';
 
 /** 拦截记录原文（sample_text）默认保留天数：与后端 requestaudit.DefaultTextRetentionDays 一致。 */
@@ -43,10 +36,12 @@ export type RequestAuditRule = {
     threshold: number;
     /** 本地字面词条（next-1130-3，可缺省）：填了先在本地做字面匹配，不等决策模型。 */
     literals?: string[];
+    always_review?: boolean;
 };
 
 /** OpenAI 审查方法块（next-1130-3）：渠道+模型必选无默认，无独立凭据。 */
-export type RequestAuditOpenAI = {
+export type RequestAuditOpenAI = AuditStageConfig & {
+    gray?: OpenAIGrayZone;
     channel_id: number;
     model: string;
     /** 按类别阈值（可缺省）：写了的类别 score >= threshold 命中；没写的走 API 类别标记。 */
@@ -70,6 +65,8 @@ export type RequestAuditPlanChannel = { plan_id: number; channel_id: number };
 
 /** 整份审查配置。threshold 只作「新建规则预填」（纯前端，不写进后端判定）；channel_id/model 必选（14:21）。 */
 export type RequestAuditConfig = RequestAuditGuardFields & {
+    local?: AuditStageConfig;
+    decision?: DecisionStageConfig;
     enabled: boolean;
     channel_id: number;
     rules: RequestAuditRule[];
@@ -115,7 +112,7 @@ export function blankRequestAuditRule(index = 1, prefillThreshold = DEFAULT_REQU
 
 export function blankRequestAuditConfig(): RequestAuditConfig {
     return {
-        enabled: false, channel_id: 0, rules: [], model: '', threshold: 0, scope: 'off',
+        enabled: false, channel_id: 0, rules: [], model: '', threshold: 0, scope: 'off', decision: { mode: 'block', trigger: 'escalate' },
         channel_ids: [], plan_ids: [], plan_channels: [],
         exclude_plan_ids: [], exclude_channel_ids: [], exclude_plan_channels: [], openai: null,
     };
@@ -126,18 +123,12 @@ function finiteOr(value: unknown, fallback: number): number {
     return Number.isFinite(n) ? n : fallback;
 }
 
-/**
- * 保留天数只接受「正整数」：其它值（0、负、小数、字符串、null、布尔）当缺省。不做上限 clamp：
- * 后端保留原值、只在生效时卡到 MaxRetentionDays，前端改写只会让人看不出自己填了多少。
- */
+
 function positiveIntegerOrUndefined(value: unknown): number | undefined {
     return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : undefined;
 }
 
-/**
- * 范围集合一律规范成「去重正整数、升序」：后端 ParseConfig 同样丢掉 0/负数/重复，
- * 前端不正一次的话，页面上会显示同一个渠道两遍、存回去的还是脏值。
- */
+
 function auditIds(value: unknown): number[] {
     const ids = (Array.isArray(value) ? value : []).filter((id): id is number => typeof id === 'number' && Number.isInteger(id) && id > 0);
     return [...new Set(ids)].sort((a, b) => a - b);
@@ -189,7 +180,7 @@ export function parseRequestAuditConfig(raw: string): { config: RequestAuditConf
             // Rule.UnmarshalJSON 的默认是 enabled=true：字段缺省时算启用。
             enabled: rule.enabled !== false,
             instructions: typeof rule.instructions === 'string' ? rule.instructions : '',
-            action: normalizeAction(rule.action),
+            action: normalizeAction(rule.action), always_review: rule.always_review === true,
             threshold: finiteOr(rule.threshold, DEFAULT_REQUEST_AUDIT_THRESHOLD) || DEFAULT_REQUEST_AUDIT_THRESHOLD,
             literals: Array.isArray(rule.literals) ? rule.literals.filter((x): x is string => typeof x === 'string' && x.trim() !== '') : undefined,
         };
@@ -203,14 +194,20 @@ export function parseRequestAuditConfig(raw: string): { config: RequestAuditConf
             const n = finiteOr(value, 0);
             if (n > 0) thresholds[category] = n;
         }
+        const gray = rawOpenAI.gray as Partial<OpenAIGrayZone> | undefined;
         openai = {
+            mode: stageMode(rawOpenAI.mode),
+            gray: gray ? { low: finiteOr(gray.low, 0.3), high: finiteOr(gray.high, 0.75) } : undefined,
             channel_id: finiteOr(rawOpenAI.channel_id, 0),
             model: typeof rawOpenAI.model === 'string' ? rawOpenAI.model : '',
             category_thresholds: thresholds,
         };
     }
+    const { local, decision } = record as Pick<RequestAuditConfig, 'local' | 'decision'>;
     return {
         config: {
+            local: { mode: stageMode(local?.mode) },
+            decision: { mode: stageMode(decision?.mode), trigger: decision?.trigger === 'escalate' ? 'escalate' : 'always' },
             ...parseRequestAuditGuardFields(record),
             enabled: record.enabled === true,
             channel_id: finiteOr(record.channel_id, 0),
@@ -242,14 +239,14 @@ export function effectiveRetentionDays(config: Pick<RequestAuditConfig, 'text_re
 }
 
 /** 存回设置里：只写约定的键，顺序固定，方便人肉看 diff。 */
-export function serializeRequestAuditConfig(config: RequestAuditConfig): string {
+export function serializeRequestAuditConfig(config: RequestAuditConfig, sharedBase = false): string {
     // 保留策略只在「有正整数」时才写：页面没有这两个输入框，原样带回即可（不写 undefined/0）。
     const textRetentionDays = positiveIntegerOrUndefined(config.text_retention_days);
     const rowRetentionDays = positiveIntegerOrUndefined(config.row_retention_days);
     return JSON.stringify(withRequestAuditGuardFields({
         enabled: config.enabled,
-        channel_id: config.channel_id,
-        model: config.model,
+        ...(!sharedBase ? { channel_id: config.channel_id, model: config.model } : {}),
+        local: config.local, decision: config.decision,
         ...(textRetentionDays !== undefined ? { text_retention_days: textRetentionDays } : {}),
         ...(rowRetentionDays !== undefined ? { row_retention_days: rowRetentionDays } : {}),
         threshold: config.threshold,
@@ -263,7 +260,7 @@ export function serializeRequestAuditConfig(config: RequestAuditConfig): string 
         ...(config.openai ? {
             openai: {
                 channel_id: config.openai.channel_id,
-                model: config.openai.model,
+                model: config.openai.model, mode: config.openai.mode, gray: config.openai.gray,
                 ...(config.openai.category_thresholds && Object.keys(config.openai.category_thresholds).length > 0
                     ? { category_thresholds: config.openai.category_thresholds }
                     : {}),
@@ -274,7 +271,7 @@ export function serializeRequestAuditConfig(config: RequestAuditConfig): string 
             name: rule.name.trim(),
             enabled: rule.enabled,
             instructions: rule.instructions,
-            action: rule.action,
+            action: rule.action, always_review: rule.always_review || undefined,
             threshold: rule.threshold,
             ...(rule.literals && rule.literals.length > 0 ? { literals: rule.literals } : {}),
         })),
@@ -298,10 +295,7 @@ export function requestAuditRuleProblem(rule: RequestAuditRule, others: RequestA
     return null;
 }
 
-/**
- * 一条规则是否带「能用的本地字面词条」：启用 + 至少一条去空白后非空。只空白不算——
- * 后端 ParseConfig 会 TrimSpace 后丢掉空串，前端把 `length > 0` 当可用就是「假启用」。
- */
+
 export function ruleHasUsableLiterals(rule: RequestAuditRule): boolean {
     return rule.enabled && (rule.literals ?? []).some((literal) => literal.trim() !== '');
 }
@@ -318,9 +312,9 @@ type RequestAuditMethodReadiness = {
 /** 三种审查方法各自的「可用」判定；启用总开关前至少要有一种为 true。 */
 export function requestAuditMethods(config: RequestAuditConfig): RequestAuditMethodReadiness {
     return {
-        decisions: config.channel_id > 0 && config.model.trim() !== '',
-        openai: Boolean(config.openai && config.openai.channel_id > 0 && (config.openai.model ?? '').trim() !== ''),
-        local: config.rules.some(ruleHasUsableLiterals),
+        decisions: config.decision?.mode !== 'off' && config.channel_id > 0 && config.model.trim() !== '',
+        openai: Boolean(config.openai?.mode !== 'off' && config.openai && config.openai.channel_id > 0 && (config.openai.model ?? '').trim() !== ''),
+        local: config.local?.mode !== 'off' && config.rules.some(ruleHasUsableLiterals),
     };
 }
 
@@ -339,11 +333,7 @@ export function requestAuditEffective(config: RequestAuditConfig): boolean {
     return runnable.decisions || runnable.openai || runnable.local;
 }
 
-/**
- * 前端保存前拦截码：decisionsIncomplete（决策模型半填）/ openaiIncomplete（OpenAI 块半填）/
- * noMethod（启用但一种完整方法都没有）/ scopeOff（启用却把范围关着）/ scopeEmpty（指定渠道但「包含」为空）。
- * 后两种等于谁都不审，不允许静默保存。返回 null = 可以交给后端保存校验。
- */
+
 export type RequestAuditSaveIssue = 'decisionsIncomplete' | 'openaiIncomplete' | 'noMethod' | 'scopeOff' | 'scopeEmpty' | null;
 
 /** 范围=channels 时「包含」是否非空：只认真正能序列化出去的项（方案/渠道去重正整数、pair 双正），排除不算包含。 */
@@ -357,8 +347,8 @@ export function requestAuditSaveIssue(config: RequestAuditConfig): RequestAuditS
     const hasChannel = config.channel_id > 0;
     const hasModel = config.model.trim() !== '';
     // 半填是坏配置：只有渠道或只有模型都不算「决策方法可用」，也不允许静默保存。
-    if (hasChannel !== hasModel) return 'decisionsIncomplete';
-    if (config.openai && (config.openai.channel_id <= 0 || (config.openai.model ?? '').trim() === '')) return 'openaiIncomplete';
+    if (config.decision?.mode !== 'off' && hasChannel !== hasModel) return 'decisionsIncomplete';
+    if (config.openai && config.openai.mode !== 'off' && (config.openai.channel_id <= 0 || (config.openai.model ?? '').trim() === '')) return 'openaiIncomplete';
     const methods = requestAuditMethods(config);
     if (!(methods.decisions || methods.openai || methods.local)) return 'noMethod';
     // 范围也得说清楚：启用 + 范围关着 / 「包含」是空 = 一笔都不审，不能当成保存成功。
@@ -366,24 +356,24 @@ export function requestAuditSaveIssue(config: RequestAuditConfig): RequestAuditS
     return config.scope === 'channels' && !requestAuditScopeIncludes(config) ? 'scopeEmpty' : null;
 }
 
-/**
- * 决策模型选齐了却没有「启用 + 自然语言说明非空」的规则：决策方法不会发 /v1/decisions。
- * 只提示不拦截（纯本地/OpenAI 配置照旧能存），页面在决策卡与保存时各说一遍。
- */
+
 export function requestAuditDecisionNeedsRule(config: RequestAuditConfig): boolean {
-    const ready = config.enabled && config.channel_id > 0 && config.model.trim() !== '';
+    const ready = config.enabled && config.decision?.mode !== 'off' && config.channel_id > 0 && config.model.trim() !== '';
     return ready && !(config.rules ?? []).some((rule) => rule.enabled && rule.instructions.trim() !== '');
 }
 
 /** 读 request_audit 设置：整份配置 + 解析错误 + 加载态。 */
 export function useRequestAuditSetting() {
-    const { data: settings = [], isLoading } = useSettingList();
+    const { data: settings = [], isLoading, refetch } = useSettingList();
     const raw = useMemo(
         () => settings.find((setting) => setting.key === REQUEST_AUDIT_SETTING_KEY)?.value ?? '',
         [settings],
     );
     const parsed = useMemo(() => parseRequestAuditConfig(raw), [raw]);
-    return { raw, config: parsed.config, error: parsed.error, isLoading };
+    const baseRaw = settings.find((item) => item.key === DECISION_BASE_KEY)?.value.trim() ?? '';
+    const base = parseDecisionBase(baseRaw);
+    const config = baseRaw ? { ...parsed.config, channel_id: base.channel_id, model: base.model } : parsed.config;
+    return { raw, baseRaw, config, error: parsed.error, isLoading, refetch };
 }
 
 // 审查记录与费用仅管理员可查。政策事件不算审查调用，不能把它的空 method 当成决策。
@@ -402,7 +392,8 @@ export type RequestAuditRecord = {
     input_tokens: number;
     output_tokens?: number;
     cost?: number;
-    verdict: 'pass' | 'block' | 'warn' | 'unaudited' | 'released';
+    relay_log_id?: number;
+    verdict: 'observe' | 'pass' | 'block' | 'warn' | 'unaudited' | 'released';
     /** 审查方法：local / reply_local / openai / decisions；旧行为空 = decisions。policy 事件行没有这一层。 */
     method?: string;
     /** OpenAI 命中类别（逗号串）。 */
@@ -431,15 +422,16 @@ export const REQUEST_AUDIT_RECORD_PAGE_SIZE = 20;
 
 /** 同一组筛选条件用于请求与缓存键，切换筛选时不串页。 */
 export function useRequestAuditRecords(
-    page = 1, pageSize = REQUEST_AUDIT_RECORD_PAGE_SIZE, { method = '', verdict = '' }: { method?: string; verdict?: string } = {},
+    page = 1, pageSize = REQUEST_AUDIT_RECORD_PAGE_SIZE, { method = '', verdict = '', relay_log_id }: { method?: string; verdict?: string; relay_log_id?: number } = {},
 ) {
     const safePage = page >= 1 ? Math.floor(page) : 1;
     const safePageSize = pageSize >= 1 ? Math.floor(pageSize) : REQUEST_AUDIT_RECORD_PAGE_SIZE;
     const params = new URLSearchParams({ page: String(safePage), page_size: String(safePageSize) });
+    if (relay_log_id) params.set('relay_log_id', String(relay_log_id));
     if (method) params.set('method', method);
     if (verdict) params.set('verdict', verdict);
     return useQuery({
-        queryKey: ['request-audit', 'records', safePage, safePageSize, method, verdict],
+        queryKey: ['request-audit', 'records', safePage, safePageSize, method, verdict, relay_log_id],
         queryFn: () => apiClient.get<RequestAuditRecordPage>(`/api/v1/request-audit/records?${params}`),
     });
 }
@@ -451,10 +443,9 @@ export type RequestAuditPolicyBlockRelease = {
     released: boolean;
 };
 
-/**
- * 管理员单条解除一条重发拦截：按**代 ID**解，只解当前那一代；已过期/已解除的重复调用按幂等成功
- * （released=false）。解除后同样内容可以再让上游判一次；成功后刷新拦截记录列表。
- */
+export function purgeDecisionCache() {
+    return apiClient.delete<PurgeDecisionCacheResponse>('/api/v1/request-audit/decision-cache');
+}
 export function useReleaseRequestAuditPolicyBlock() {
     const queryClient = useQueryClient();
     return useMutation({
@@ -489,6 +480,6 @@ export type RequestAuditCostDay = {
 export function useRequestAuditCost(days = 7) {
     return useQuery({
         queryKey: ['request-audit', 'cost', days],
-        queryFn: () => apiClient.get<{ rows: RequestAuditCostDay[] }>(`/api/v1/request-audit/cost?days=${days}`),
+        queryFn: () => apiClient.get<{ rows: RequestAuditCostDay[]; blocks_by_stage?: AuditBlocksByStage; rule_hits?: AuditRuleHitStat[] }>(`/api/v1/request-audit/cost?days=${days}`),
     });
 }

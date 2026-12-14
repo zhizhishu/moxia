@@ -171,7 +171,7 @@ test('verdict: partiallyUncovered only applies to pass rows and both legacy pref
 
 test('verdict: every kind has a label key that exists in all three locales', () => {
     assert.deepEqual(Object.keys(RECORD_VERDICT_LABEL_KEY).sort(),
-        ['block', 'configIncomplete', 'partiallyUncovered', 'pass', 'released', 'unaudited', 'warn']);
+        ['block', 'configIncomplete', 'observe', 'partiallyUncovered', 'pass', 'released', 'unaudited', 'warn']);
     assert.equal(RECORD_VERDICT_LABEL_KEY.warn, 'records.verdictWarn');
     for (const key of Object.values(RECORD_VERDICT_LABEL_KEY)) {
         for (const name of LOCALES) {

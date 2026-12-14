@@ -18,6 +18,11 @@ interface RetryBadgeWithPopoverProps {
     attempts: ChannelAttempt[];
 }
 
+export function logAttemptLabel(status: ChannelAttempt['status'], t: (key: string) => string): string {
+    if (status === 'resting' || status === 'risk_stop') return t(status);
+    return formatAttemptStatus(status, t);
+}
+
 export function RetryBadgeWithPopover({ channelName, brandColor, attempts }: RetryBadgeWithPopoverProps) {
     const t = useTranslations('log.card');
 
@@ -70,7 +75,7 @@ export function RetryBadgeWithPopover({ channelName, brandColor, attempts }: Ret
                                     "h-5 shrink-0 px-2 text-[10px] font-bold uppercase shadow-none border-0",
                                     attemptStatusBadgeClass(attempt.status)
                                 )}>
-                                    {formatAttemptStatus(attempt.status, t)}
+                                    {logAttemptLabel(attempt.status, t)}
                                 </Badge>
                                 <div className="flex min-w-0 flex-col flex-1">
                                     <SafeText mode="wrap" value={attempt.channel_name} className="text-xs font-semibold text-foreground" />

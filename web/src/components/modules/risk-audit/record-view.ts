@@ -33,7 +33,7 @@ export function recordCallState(record: CallFields): AuditCallState {
     const method = recordMethod(record);
     if (method === 'reply_local' || !method) return 'notCalled';
     if (record.called === true) return 'upstream';
-    // policy 事件 / 本地 / OpenAI 未调用 / 未知方法：都不该写成「缓存命中」。
+    if (method === 'openai' && record.called === false && record.verdict === 'pass' && !record.reason?.trim()) return 'cache';
     if (method !== 'decisions') return 'notCalled';
     if (record.verdict === 'unaudited' || recordConfigIncomplete(record)) return 'notCalled';
     const clean = (record.reason ?? '').trim() === '';
@@ -77,6 +77,7 @@ export function recordCostLabel(record: CallFields & { cost?: number; cost_state
 export type RecordVerdictKind =
     | 'block'
     | 'partiallyUncovered'
+    | 'observe'
     | 'warn'
     | 'pass'
     | 'released'
@@ -109,6 +110,7 @@ function recordHasRulesHit(record: Pick<RequestAuditRecord, 'rules_hit'>): boole
  */
 export function recordVerdictKind(record: VerdictFields): RecordVerdictKind {
     if (record.verdict === 'block') return 'block';
+    if (record.verdict === 'observe') return 'observe';
     if (record.verdict === 'warn') return 'warn';
     if (recordPartiallyUncovered(record)) return 'partiallyUncovered';
     if (record.verdict === 'pass') return recordHasRulesHit(record) ? 'warn' : 'pass';
@@ -121,7 +123,7 @@ export function recordVerdictKind(record: VerdictFields): RecordVerdictKind {
 export function recordVerdictToneOf(kind: RecordVerdictKind): RecordVerdictTone {
     if (kind === 'block') return 'bad';
     if (kind === 'pass' || kind === 'released') return 'ok';
-    if (kind === 'warn') return 'warn';
+    if (kind === 'warn' || kind === 'observe') return 'warn';
     return 'off';
 }
 
@@ -129,6 +131,7 @@ export function recordVerdictToneOf(kind: RecordVerdictKind): RecordVerdictTone 
 export const RECORD_VERDICT_LABEL_KEY: Record<RecordVerdictKind, string> = {
     block: 'records.verdictBlock',
     partiallyUncovered: 'records.verdictPartiallyUncovered',
+    observe: 'records.verdictObserve',
     warn: 'records.verdictWarn',
     pass: 'records.verdictPass',
     released: 'records.verdictReleased',

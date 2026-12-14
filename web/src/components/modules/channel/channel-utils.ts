@@ -26,7 +26,7 @@ export type ChannelEndpointFamily = {
     types: ChannelType[];
 };
 
-export const CHANNEL_ENDPOINT_FAMILIES: ChannelEndpointFamily[] = [
+const endpointFamilies: ChannelEndpointFamily[] = [
     {
         id: 'anthropic',
         label: 'Anthropic / Claude',
@@ -129,8 +129,20 @@ export const CHANNEL_ENDPOINT_FAMILIES: ChannelEndpointFamily[] = [
 ];
 
 const FAMILY_BY_TYPE = new Map<ChannelType, ChannelEndpointFamily>(
-    CHANNEL_ENDPOINT_FAMILIES.flatMap((family) => family.types.map((type) => [type, family] as const))
+    endpointFamilies.flatMap((family) => family.types.map((type) => [type, family] as const))
 );
+
+// 筛选胶囊只显示协议简称；详情仍用完整协议名。
+export const CHANNEL_ENDPOINT_FAMILIES = endpointFamilies.map((family) => {
+    if (family.id === 'openai_decisions') return { ...family, shortLabel: '决策' };
+    if (family.id === 'openai_moderations') return { ...family, shortLabel: '审查' };
+    return family;
+});
+
+export function channelProtectionFields(channel: Pick<Channel, 'disable_circuit_breaker' | 'circuit_mode' | 'max_rest_seconds'>) {
+    const circuit_mode = channel.circuit_mode || (channel.disable_circuit_breaker ? 'direct' : 'standard');
+    return { circuit_mode, disable_circuit_breaker: circuit_mode !== 'standard', max_rest_seconds: channel.max_rest_seconds ?? 0 };
+}
 
 export function getChannelEndpointFamily(channelOrType: Channel | ChannelType): ChannelEndpointFamily {
     const type = typeof channelOrType === 'number' ? channelOrType : channelOrType.type;

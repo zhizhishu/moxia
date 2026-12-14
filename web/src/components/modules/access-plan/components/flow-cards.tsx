@@ -10,6 +10,7 @@ import { PLAN_W, PLAN_H, REQ_W, REQ_H, TGT_W, TGT_H } from '../flow-layout';
 import type { PlanFlowNode, RequestFlowNode, TargetFlowNode, FamilyBandFlowNode, MapFromFlowNode, MapToFlowNode, ChannelMapBandFlowNode } from '../flow-types';
 import { clampRoutePriority, formatMultiplier, isSpreadMode } from '../helpers';
 import { FAMILY_STYLES } from '../model-family';
+import { MODE_SPREAD_TIERED } from '../route-mode';
 import { accessPlanText } from '../text';
 
 const PlanFlowCard = memo(function PlanFlowCard({ data }: NodeProps<PlanFlowNode>) {
@@ -59,7 +60,9 @@ const RequestFlowCard = memo(function RequestFlowCard({ data }: NodeProps<Reques
                     <PencilLine className="size-3" />{accessPlanText('routes.quickEdit')}
                 </Button>
             </div>
-            <div className="mt-1.5 break-all font-mono text-[13px] font-black leading-snug text-foreground line-clamp-2" title={data.requestModel}>{data.requestModel}</div>
+            <div className={cn('mt-1 break-all font-mono text-[13px] font-black leading-snug text-foreground',
+                data.mode === MODE_SPREAD_TIERED ? 'truncate' : 'line-clamp-2')} title={data.requestModel}>{data.requestModel}</div>
+            {data.mode === MODE_SPREAD_TIERED && <p className="text-[10px] leading-4 text-muted-foreground">{accessPlanText('routes.tierSync')}</p>}
             <Handle type="source" position={Position.Right} className="!size-2 !border-2 !border-background !bg-amber-500" />
         </div>
     );
@@ -73,6 +76,7 @@ const TargetFlowCard = memo(function TargetFlowCard({ data }: NodeProps<TargetFl
         if (next === priority) return;
         data.onPriorityChange(data.targetId, next);
     };
+    const direction = accessPlanText(data.fillFirst ? 'routes.orderInputHint' : 'routes.priorityInputHint');
     const priorityTitle = data.fillFirst
         ? accessPlanText('routes.orderFillFirstHint', { order: data.orderIndex })
         : data.rotatePeers
@@ -83,7 +87,7 @@ const TargetFlowCard = memo(function TargetFlowCard({ data }: NodeProps<TargetFl
             className={cn(
                 // 手机（<md）第一列要放下「#32 · 优先级 − 10 + ⇄轮流」：84px 起步会压到「实际模型」列，
                 // 手机把第一列抬到 180px；>=768px 保留原来的三列比例，桌面布局一个像素都不动。
-                'grid grid-cols-[minmax(84px,1.1fr)_minmax(96px,1.4fr)_auto] max-md:grid-cols-[minmax(180px,1.1fr)_minmax(96px,1.4fr)_auto] items-center gap-3 rounded-2xl border bg-card/90 px-3 py-2',
+                'grid grid-cols-[minmax(84px,1.1fr)_minmax(96px,1.4fr)_auto] max-md:grid-cols-[minmax(180px,1.1fr)_minmax(96px,1.4fr)_auto] items-center gap-3 rounded-2xl border bg-card/90 px-3 py-1',
                 // 停用线路（渠道关了 / 这条线被停）：灰边 + 虚线 + 文字标，和启用线路一眼分得开。
                 data.enabled ? 'border-emerald-500/25 shadow-sm' : 'border-dashed border-border opacity-65',
             )}
@@ -94,13 +98,18 @@ const TargetFlowCard = memo(function TargetFlowCard({ data }: NodeProps<TargetFl
                 <div className="flex min-w-0 items-center gap-1.5">
                     <span className={cn('size-2 shrink-0 rounded-full', data.enabled ? 'bg-emerald-500' : 'bg-muted-foreground')} />
                     <span className="truncate text-sm font-bold text-foreground" title={data.channelName}>{data.channelName}</span>
+                    {data.enabled && data.orderIndex === 1 && (
+                        <span className="shrink-0 text-[10px] font-medium text-primary">
+                            {accessPlanText(data.rotatePeers ? 'routes.firstGroup' : 'routes.firstTier')}
+                        </span>
+                    )}
                     {data.enabled ? null : (
                         <span className="shrink-0 rounded-full border border-muted-foreground/40 px-1.5 py-0 text-[10px] text-muted-foreground">
                             {accessPlanText('routes.mappingDisabled')}
                         </span>
                     )}
                 </div>
-                <div className="mt-0.5 flex min-w-0 items-center gap-1 text-[10px] text-muted-foreground" title={priorityTitle}>
+                <div className="mt-0.5 flex min-w-0 items-center gap-1 text-[10px] text-muted-foreground" title={`${direction} ${priorityTitle}`}>
                     <span className="shrink-0">#{data.channelId}</span>
                     <span className="shrink-0">·</span>
                     {data.fillFirst ? (
@@ -195,6 +204,7 @@ const TargetFlowCard = memo(function TargetFlowCard({ data }: NodeProps<TargetFl
                         <span className="shrink-0 font-medium text-foreground/80">{accessPlanText('routes.modeSpread')}</span>
                     )}
                 </div>
+                <p title={direction} className="truncate text-[10px] leading-3 text-muted-foreground">{direction}</p>
             </div>
             <div className="min-w-0">
                 <div className="text-[9px] font-bold uppercase tracking-[0.14em] text-muted-foreground" title={accessPlanText('routes.upstreamModelHint')}>{accessPlanText('routes.upstreamModel')}</div>

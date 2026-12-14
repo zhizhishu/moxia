@@ -22,7 +22,7 @@ import { PlanPicker } from './plan-picker';
 import { planLabel, useRelTime } from './shared';
 import { UserAPIKeys } from './user-api-keys';
 import { UserDrawerHead } from './user-drawer-head';
-import { UserUsageTab, UsageRangeSeg } from './user-usage-tab';
+import { UserUsageTab } from './user-usage-tab';
 import { UserAccessTab } from './user-access';
 import { UserLimitsPanel } from './user-limits';
 import { UserRateLimitSection } from './user-rate-limit-section';
@@ -246,21 +246,20 @@ function DialogBody({ user, plans, tab, onTabChange, onClose, onBalance, onDelet
         <>
             <UserDrawerHead user={user} onClose={onClose} />
             {user && (
-                // 手机：Radix Select，七项全名、44px 高，永远不可能被横向裁掉；桌面：七段 Seg，紧凑间距单行、放不下就横滚。
+                // 手机：Radix Select，七项全名、44px 高，永远不可能被横向裁掉；桌面：七段 Seg，等宽七格，滑块随选中项对齐。
                 <div className="flex shrink-0 flex-col gap-2 border-b border-border/60 px-4 py-2 md:flex-row md:flex-wrap md:items-center md:justify-between md:px-6 md:py-3">
-                    <div className="w-full min-w-0 md:hidden">
+                    <div className="w-full min-w-0 lg:hidden">
                         <Select value={tab} onValueChange={(next) => changeTab(next as DrawerTab)}>
                             <SelectTrigger aria-label={t('drawer.tabs')} className={cn(input, 'min-h-11 w-full font-medium')}><SelectValue /></SelectTrigger>
                             <SelectContent>{tabOptions.map((o) => <SelectItem key={o.value} value={o.value} className="min-h-11">{o.label}</SelectItem>)}</SelectContent>
                         </Select>
                     </div>
-                    <Seg value={tab} onChange={changeTab} glide className="hidden max-w-full overflow-x-auto md:inline-flex" itemClassName="md:px-2" options={TAB_ORDER.map((value) => ({
+                    <Seg value={tab} onChange={changeTab} glide className="hidden max-w-full lg:inline-grid" itemClassName="md:px-2" options={TAB_ORDER.map((value) => ({
                         value,
                         label: value === 'access'
                             ? <span className="inline-flex items-center gap-1">{tabLabel(value)}{alertCount > 0 && <span aria-label={t('access.alertTitle')} className="size-1.5 rounded-full bg-amber-500" />}</span>
                             : tabLabel(value),
                     }))} />
-                    {tab === 'usage' && <UsageRangeSeg value={range} onChange={setRange} />}
                 </div>
             )}
             <div ref={bodyRef} className="min-h-0 flex-auto overflow-y-auto overscroll-contain px-4 pt-4 pb-6 md:px-6">
@@ -277,7 +276,7 @@ function DialogBody({ user, plans, tab, onTabChange, onClose, onBalance, onDelet
                 ) : user && tab === 'access' ? (
                     <UserAccessTab user={user} />
                 ) : user && tab === 'usage' ? (
-                    <UserUsageTab user={user} range={range} onViewLogs={() => onViewLogs(user)} onManageKeys={() => changeTab('keys')} />
+                    <UserUsageTab user={user} range={range} onRangeChange={setRange} onViewLogs={() => onViewLogs(user)} onManageKeys={() => changeTab('keys')} />
                 ) : (
                     <div className="grid grid-cols-1 gap-4 max-lg:divide-y max-lg:divide-border/70 lg:grid-cols-2 lg:items-start lg:gap-6">
                         <div className={stack}>
