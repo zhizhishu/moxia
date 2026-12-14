@@ -56,7 +56,7 @@ Endpoint names below are relative to `web/src/api/endpoints/` (extension omitted
 - [access-plan](web/src/components/modules/access-plan/index.tsx) (36 files): `access-plan`, `channel`, `model`, `setting`, `user`
 - [apikey-dashboard](web/src/components/modules/apikey-dashboard/index.tsx) (1 files): `apikey`, `user`
 - [channel](web/src/components/modules/channel/index.tsx) (42 files): `access-plan`, `channel`, `channel/hooks/list`,
-  `channel/hooks/testing`, `channel/hooks/types`, `fingerprint-profile`, `model`, `model-audit`, `stats`
+  `channel/hooks/testing`, `channel/hooks/types`, `fingerprint-profile`, `model`, `model-audit`, `request-audit`, `stats`
 - [command](web/src/components/modules/command/command-palette.tsx) (2 files): `channel`, `user`
 - [dashboard](web/src/components/modules/dashboard/index.tsx) (6 files): `dashboard`, `stats`, `user`
 - [home](web/src/components/modules/home/index.tsx) (11 files): `stats`, `user`
@@ -74,8 +74,8 @@ Endpoint names below are relative to `web/src/api/endpoints/` (extension omitted
 - [prompt](web/src/components/modules/prompt/index.tsx) (19 files): `access-plan`, `channel`, `prompt-rule`, `redteam-lab`,
   `redteam-lab-v2`, `user`
 - [redact](web/src/components/modules/redact/index.tsx) (11 files): `access-plan`, `channel`, `redact`, `setting`
-- [risk-audit](web/src/components/modules/risk-audit/index.tsx) (31 files): `access-plan`, `apikey`, `channel`, `model`, `request-audit`,
-  `request-audit-guard`, `request-audit-reply-guard`, `setting`
+- [risk-audit](web/src/components/modules/risk-audit/index.tsx) (34 files): `access-plan`, `apikey`, `channel`, `decision-base`, `log`,
+  `model`, `request-audit`, `request-audit-contract`, `request-audit-guard`, `request-audit-reply-guard`, `setting`
 - [setting](web/src/components/modules/setting/index.tsx) (36 files): `channel`, `fingerprint-profile`, `log`, `request-audit`, `setting`,
   `update`, `user`
 - [toolbar](web/src/components/modules/toolbar/index.tsx) (4 files): no direct endpoint imports
@@ -133,8 +133,8 @@ Dynamic expressions, composed base URLs, and permission checks require source in
   Static path matches: none (inspect dynamic/base URL composition)
 - [redteam-lab-v2](web/src/api/endpoints/redteam-lab-v2.ts): 1 files, 1 URL patterns; `/api/v1/redteam-lab/v2`
   Static path matches: none (inspect dynamic/base URL composition)
-- [request-audit](web/src/api/endpoints/request-audit.ts): 1 files, 3 URL patterns; `/api/v1/request-audit/cost`,
-  `/api/v1/request-audit/policy-blocks/{expr}`
+- [request-audit](web/src/api/endpoints/request-audit.ts): 1 files, 4 URL patterns; `/api/v1/request-audit/cost`,
+  `/api/v1/request-audit/decision-cache`
   Static path matches: request_audit
 - [request-audit-contract](web/src/api/endpoints/request-audit-contract.ts): 1 files, 0 URL patterns; no URL literals found
 - [request-audit-guard](web/src/api/endpoints/request-audit-guard.ts): 1 files, 0 URL patterns; no URL literals found
@@ -158,7 +158,7 @@ Dynamic expressions, composed base URLs, and permission checks require source in
 
 Assembly: [internal/server/handlers/routes.go](internal/server/handlers/routes.go) → [internal/server/router/router.go](internal/server/router/router.go);
 caller: [internal/server/server.go](internal/server/server.go#L60) (RegisterRoutes before RegisterAll).
-64 groups / 295 route declarations; paths below are group-relative.
+64 groups / 296 route declarations; paths below are group-relative.
 Group middleware order is preserved. `public` means no group middleware, not an authorization conclusion.
 
 - [access_plan](internal/server/handlers/access_plan.go#L19) `/api/v1/access-plan` [Auth, AdminOnly, RequireJSON]
@@ -273,8 +273,8 @@ Group middleware order is preserved. `public` means no group middleware, not an 
   `POST /chat/completions`; `POST /responses`
 - [relay](internal/server/handlers/relay.go#L46) `/backend-api/codex` [APIKeyAuth, RequireJSON]
   `POST /responses`
-- [request_audit](internal/server/handlers/request_audit.go#L30) `/api/v1/request-audit` [Auth, AdminOnly]
-  `DELETE /policy-blocks/:id`; `GET /cost`; `GET /records`
+- [request_audit](internal/server/handlers/request_audit.go#L31) `/api/v1/request-audit` [Auth, AdminOnly]
+  `DELETE /decision-cache`; `DELETE /policy-blocks/:id`; `GET /cost`; `GET /records`
 - [request_control](internal/server/handlers/request_control.go#L17) `/api/v1/log/running` [Auth, AdminOnly]
   `POST /:id/abort`; `POST /:id/rescue`
 - [routing_trace](internal/server/handlers/routing_trace.go#L76) `/api/v1/routing` [Auth, AdminOnly]
@@ -354,11 +354,11 @@ Imports below are direct handler → admin package edges, not exclusive ownershi
 - [internal/fingerprint](internal/fingerprint) (3 Go files, including tests): shared fingerprint helpers.
 - [internal/jobs](internal/jobs) (28 Go files, including tests): explicit lifecycle owner plus audit/probe background workers.
   Subtrees: `circuit_probe/`, `creative_audit/`, `model_audit/`
-- [internal/model](internal/model) (93 Go files, including tests): persisted/domain structures and contracts.
-- [internal/op](internal/op) (278 Go files, including tests): authoritative persistence/cache operations; shared by slices and data plane.
+- [internal/model](internal/model) (95 Go files, including tests): persisted/domain structures and contracts.
+- [internal/op](internal/op) (279 Go files, including tests): authoritative persistence/cache operations; shared by slices and data plane.
 - [internal/prompt](internal/prompt) (3 Go files, including tests): shared prompt resolution.
 - [internal/redact](internal/redact) (12 Go files, including tests): shared redaction policy/engine.
-- [internal/relay](internal/relay) (475 Go files, including tests): protected forwarding orchestration, balancing, retries and streaming.
+- [internal/relay](internal/relay) (493 Go files, including tests): protected forwarding orchestration, balancing, retries and streaming.
   Subtrees: `balancer/`, `bodycache/`, `errorjudge/`, `intervention/`, `requestaudit/`, `retryafter/`
 - [internal/requestctx](internal/requestctx) (4 Go files, including tests): shared authorization/routing access-plan resolution.
 - [internal/snapshot](internal/snapshot) (9 Go files, including tests): shared cache snapshots and narrow runtime ports.
