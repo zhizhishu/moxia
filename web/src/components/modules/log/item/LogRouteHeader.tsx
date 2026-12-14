@@ -11,8 +11,19 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { MonoSafeText, SafeText } from '@/components/common/SafeText';
 import { describeEchoComparison } from '../humanize';
 import { ExpandableValue } from '../ExpandableValue';
-import { RetryBadgeWithPopover } from './RetryBadgeWithPopover';
+import { useAuthStore } from '@/api/endpoints/user';
+import { RetryBadgeWithPopover, logAttemptLabel } from './RetryBadgeWithPopover';
 import { OUTPUT_INCOMPLETE_BADGE_CLASS, shouldShowFastServiceTier } from './format';
+
+function routeTrail(attempts: ChannelAttempt[], t: (key: string) => string) {
+    return attempts.map((attempt, index) => {
+        const code = attempt.http_status || attempt.msg?.match(/(?:^\s*|\b(?:http(?:\/[\d.]+)?|status(?:[ _]code)?)\s*[:=]?\s*)([1-5]\d\d)\b/i)?.[1];
+        const status = code || logAttemptLabel(attempt.status, t);
+        const elapsed = index < attempts.length - 1 && attempt.duration > 0
+            ? ' · ' + (attempt.duration < 1000 ? attempt.duration + 'ms' : Number((attempt.duration / 1000).toFixed(1)) + 's') : '';
+        return [attempt.channel_name, status].filter(Boolean).join(' ') + elapsed;
+    }).join(' → ');
+}
 
 interface LogRouteHeaderProps {
     variant: 'card' | 'detail';
@@ -43,6 +54,12 @@ export function LogRouteHeader({
     upstreamPaths, upstreamPathTitle, autoRescueSlot, identitySlot, clientSlot, auditSlot, passiveSlot, detailsSlot,
 }: LogRouteHeaderProps) {
     const t = useTranslations('log.card');
+    const admin = useAuthStore((state) => state.user?.role === 'admin');
+    const trail = admin && attempts.length > 1 ? (
+        <span data-route-trail="" className="min-w-0 break-words text-xs tabular-nums text-muted-foreground [overflow-wrap:anywhere]">
+            {routeTrail(attempts, t)}
+        </span>
+    ) : null;
     const isCard = variant === 'card';
     const textMode = isCard ? 'truncate' : 'wrap';
     const requestModelDisplayName = marketModelName(log.request_model_name) || log.request_model_name;
@@ -238,6 +255,15 @@ export function LogRouteHeader({
                     {channelGroup}
                     {actualModelText}
                     {stickyPin}
+                    {trail}
+                    {admin && log.error_code === 'moxia_request_audit_blocked' && (
+                        <button type="button" className="text-xs font-medium text-primary hover:underline max-md:min-h-11"
+                            onPointerDown={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}
+                            onClick={(event) => {
+                                event.stopPropagation();
+                                void import('../../risk-audit/risk-audit-preset').then(({ openAuditRecords }) => openAuditRecords(log.id));
+                            }}>{t('auditRecords')}</button>
+                    )}
                 </div>
                 {/* 第 2 条带：API Key · 用户 · 客户端 · Stream/Fast · 审计/回显/被动 */}
                 <div data-log-band="2" className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs">
@@ -277,6 +303,7 @@ export function LogRouteHeader({
             {fastBadge}
             {streamBadge}
             {stickyPin}
+            {trail}
         </>
     );
 }

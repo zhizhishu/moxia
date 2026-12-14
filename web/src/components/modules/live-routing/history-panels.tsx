@@ -7,7 +7,7 @@ import { ClientIcon } from '@/lib/client-icons';
 import { TapReveal } from './tap-reveal';
 
 export type MetricId = 'duration' | 'ttft' | 'tokens' | 'cache' | 'speed' | 'cost';
-export type RequestStatus = 'running' | 'answered' | 'failed' | 'canceled' | 'skipped';
+export type RequestStatus = 'running' | 'answered' | 'failed' | 'canceled' | 'skipped' | 'circuit_open' | 'resting' | 'risk_stop' | 'blocked';
 export type GroupMode = 'request' | 'user' | 'key';
 export type ChannelHealthState = 'healthy' | 'cooldown' | 'tripped' | 'idle';
 
@@ -74,6 +74,10 @@ const STATUS_LABEL = {
     failed: 'failedStatus',
     canceled: 'canceledStatus',
     skipped: 'skippedStatus',
+    circuit_open: 'circuitOpenStatus',
+    resting: 'restingStatus',
+    risk_stop: 'riskStopStatus',
+    blocked: 'blockedStatus',
 } as const;
 const HEALTH_LABEL = {
     healthy: 'channelHealthy',

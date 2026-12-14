@@ -23,7 +23,7 @@ import { ModelAuditList } from './audit/ModelAuditList';
 import { CircuitList } from './CircuitList';
 import { ChannelProbeToggle } from './ChannelProbeToggle';
 import { ProbeHistoryList } from './ProbeHistoryList';
-import { getSelectedChannelModels } from './channel-utils';
+import { channelProtectionFields, getSelectedChannelModels } from './channel-utils';
 import { normalizePlanIds, samePlanIds } from './channel-plan-utils';
 // 自动同步闸门的唯一出处：创建与编辑都问同一个 helper，类型 6/7/8/9 才不会一边关一边漏。
 import { modelListSyncDisabled } from './form/helpers';
@@ -49,8 +49,7 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
         race_key_concurrency: channel.race_key_concurrency ?? 2,
         race_delay_ms: channel.race_delay_ms ?? 0,
         key_select_strategy: channel.key_select_strategy ?? 0,
-        disable_circuit_breaker: channel.disable_circuit_breaker ?? false,
-        // 探测四件套从 channel 快照读；进编辑前「编辑」按钮里还会再同步一次。
+        ...channelProtectionFields(channel),
         probe_enabled: channel.probe_enabled ?? false,
         probe_daily_cap: channel.probe_daily_cap ?? 0,
         probe_max_failures: channel.probe_max_failures ?? 0,
@@ -127,8 +126,9 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
         if ((formData.race_key_concurrency ?? 2) !== (channel.race_key_concurrency ?? 2)) req.race_key_concurrency = formData.race_key_concurrency ?? 2;
         if ((formData.race_delay_ms ?? 0) !== (channel.race_delay_ms ?? 0)) req.race_delay_ms = formData.race_delay_ms ?? 0;
         if ((formData.key_select_strategy ?? 0) !== (channel.key_select_strategy ?? 0)) req.key_select_strategy = formData.key_select_strategy ?? 0;
-        if ((formData.disable_circuit_breaker ?? false) !== (channel.disable_circuit_breaker ?? false)) req.disable_circuit_breaker = formData.disable_circuit_breaker ?? false;
-        // 探测四件套照 disable_circuit_breaker 的 diff 模式：改了才发（显式 false 也要发出去）。
+        const before = channelProtectionFields(channel), after = channelProtectionFields(formData);
+        if (before.circuit_mode !== after.circuit_mode) req.circuit_mode = after.circuit_mode;
+        if (before.max_rest_seconds !== after.max_rest_seconds) req.max_rest_seconds = after.max_rest_seconds;
         if ((formData.probe_enabled ?? false) !== (channel.probe_enabled ?? false)) req.probe_enabled = formData.probe_enabled ?? false;
         if ((formData.probe_daily_cap ?? 0) !== (channel.probe_daily_cap ?? 0)) req.probe_daily_cap = formData.probe_daily_cap ?? 0;
         if ((formData.probe_max_failures ?? 0) !== (channel.probe_max_failures ?? 0)) req.probe_max_failures = formData.probe_max_failures ?? 0;
@@ -569,10 +569,9 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
                                             setIsConfirmingDelete(false);
                                             return;
                                         }
-                                        // 视图页的 ChannelProbeToggle 会改 channel.probe_enabled，但 formData 是弹窗打开时的快照；
-                                        // 不同步的话，编辑页保存时会把视图页刚切的探测开关/覆写悄悄覆盖回快照值（方案绑定同理，列表轮询会换快照）。
+                                        // 用轮询后的保护、探测和方案快照开始编辑。
                                         setFormData((prev) => ({
-                                            ...prev,
+                                            ...prev, ...channelProtectionFields(channel),
                                             probe_enabled: channel.probe_enabled ?? false, probe_daily_cap: channel.probe_daily_cap ?? 0,
                                             probe_max_failures: channel.probe_max_failures ?? 0, probe_model: channel.probe_model ?? '',
                                             access_plan_ids: normalizePlanIds(channel.access_plan_ids),

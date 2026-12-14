@@ -1,6 +1,8 @@
 'use strict';
 
 const test = require('node:test');
+const path = require('node:path');
+const read = (file) => require('node:fs').readFileSync(path.join(__dirname, '..', file), 'utf8');
 const assert = require('node:assert/strict');
 const { load } = require('./load-typescript.cjs');
 const dir = 'src/components/modules/risk-audit/';
@@ -49,9 +51,11 @@ test('changing either filter resets pagination, preserves the other filter and r
     assert.notDeepEqual(both.recordsQuery.queryKey, replies.recordsQuery.queryKey);
     both.setRecordMethodFilter('');
     assert.equal(render().recordsQuery.queryFn(), base + '&verdict=abnormal');
+    both.setRecordLogID(121);
+    assert.equal(render().recordsQuery.queryFn(), base + '&relay_log_id=121&verdict=abnormal');
 });
 
-test('four segments share scope and feedback, with request rules and fees in their own panels', () => {
+test('three segments keep scope and feedback in review, then reply and records', () => {
     let tab;
     const calls = [];
     const show = (name) => () => { calls.push(name); return null; };
@@ -63,7 +67,8 @@ test('four segments share scope and feedback, with request rules and fees in the
         './risk-scope': { RiskScope: 'RiskScope' },
         './block-response-card': { BlockResponseCard: 'BlockResponseCard', blockResponseSummary: () => '友好拒绝' },
         './risk-quickstart': { RiskQuickStart: 'RiskQuickStart' },
-        './risk-methods': { renderDecisionMethodCard: show('decision'), renderOpenAIMethodCard: show('openai') },
+        './review-stage-card': { ReviewStageCard: 'ReviewStageCard' },
+        './risk-methods': { renderOpenAIMethodCard: show('openai') },
         './risk-rules': { renderRiskRules: show('rules') },
         './reply-guard-card': { ReplyGuardCard: 'ReplyGuardCard' },
         './risk-cost': { renderRiskCost: (_, options) => { calls.push(options.defaultOpen); return null; } },
@@ -77,7 +82,7 @@ test('four segments share scope and feedback, with request rules and fees in the
     const render = () => RiskTabs({ state }).props.children;
     const [seg] = render();
     assert.equal(seg.props.glide, true);
-    assert.deepEqual(seg.props.options.map((x) => x.label), ['决策模型', 'OpenAI 审查', '边生成边拦截', '记录与费用']);
+    assert.deepEqual(seg.props.options.map((x) => x.label), ['审查与复判', '边生成边拦截', '记录与费用']);
     for (const option of seg.props.options.slice(1)) {
         seg.props.onChange(option.value);
         const [, panel] = render();
@@ -85,5 +90,46 @@ test('four segments share scope and feedback, with request rules and fees in the
         const guard = panel.props.children.find((child) => child?.props?.children?.type === 'ReplyGuardCard');
         assert.equal(guard.props.hidden, option.value !== 'reply');
     }
-    assert.deepEqual(calls, ['decision', 'rules', 'openai', true, 'records']);
+    assert.deepEqual(calls, ['openai', 'rules', true, 'records']);
+});
+test('阶段开关、灰区、始终复判和旧配置默认值往返一致', () => {
+    assert.equal(audit.parseRequestAuditConfig('').config.decision.trigger, 'escalate');
+    assert.equal(audit.parseRequestAuditConfig('{}').config.decision.trigger, 'always');
+    const data = {
+        local: { mode: 'off' }, decision: { mode: 'observe', trigger: 'escalate' },
+        openai: { mode: 'block', gray: { low: 0, high: 1 }, channel_id: 4, model: 'mod' },
+        rules: [{ id: 'r', instructions: 'Review', always_review: true }],
+    };
+    const { config } = audit.parseRequestAuditConfig(JSON.stringify(data));
+    const saved = JSON.parse(audit.serializeRequestAuditConfig(config, true));
+    for (const key of ['local', 'decision', 'openai']) assert.deepEqual(saved[key], data[key]);
+    assert.equal(saved.rules[0].always_review, true);
+    assert.ok(!('model' in saved || 'channel_id' in saved));
+    const { validGray, ReviewStageCard } = load(dir + 'review-stage-card.tsx', {
+        '@/components/modules/user/components/ui-bits': { Seg: 'Seg' },
+        './risk-fields': { Card: 'Card', CardBody: 'CardBody', Field: 'Field' },
+    });
+    assert.ok(validGray(0, 1));
+    for (const pair of [[0, 0], [0.6, 0.4], [-0.1, 1], [0, 1.1]]) assert.equal(validGray(...pair), false);
+    const view = () => JSON.stringify(ReviewStageCard({ state: { draft: config, t: (key) => key } }));
+    assert.doesNotMatch(view(), /stage\.warning/);
+    config.rules[0].always_review = false;
+    assert.match(view(), /stage\.warning/);
+    const rules = read(dir + 'risk-rules.tsx');
+    assert.match(rules, /rules\.hits7d/);
+    assert.match(rules, /always_review: event\.target\.checked/);
+    for (const lang of ['zh_hans', 'zh_hant', 'en']) {
+        assert.equal(JSON.parse(read('public/locale/' + lang + '.json')).riskAudit.keys, undefined);
+    }
+});
+
+test('渠道旧版关闭保护显示直连；换类型清模型，立即试探先重置再探测', () => {
+    const channel = 'src/components/modules/channel/';
+    const { channelProtectionFields } = load(channel + 'channel-utils.ts', {
+        '@/api/endpoints/channel': { ChannelType: {} }, '@/lib/model-aliases': {},
+    });
+    assert.equal(channelProtectionFields({ disable_circuit_breaker: true }).circuit_mode, 'direct');
+    assert.equal(channelProtectionFields({ disable_circuit_breaker: true, circuit_mode: 'gentle' }).circuit_mode, 'gentle');
+    assert.match(read(channel + 'form/BasicSections.tsx'), /type, selected_models: \[\]/);
+    assert.match(read(channel + 'Card.tsx'), /await resetCircuit\.mutateAsync\([^;]+;\s*await manualProbe\.mutateAsync\(/);
 });

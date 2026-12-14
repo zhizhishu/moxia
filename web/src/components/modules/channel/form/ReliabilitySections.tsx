@@ -1,27 +1,28 @@
 import { Input } from '@/components/ui/input';
+import { Seg } from '@/components/modules/user/components/ui-bits';
+import { channelProtectionFields } from '../channel-utils';
 import { Switch } from '@/components/ui/switch';
 import type { FormContext } from './types';
 
 export function renderReliabilitySections({ formData, onFormDataChange, t, idPrefix }: FormContext) {
+    const { circuit_mode, max_rest_seconds } = channelProtectionFields(formData);
     const breakerBlock = (
-        <>
-            <div className="rounded-2xl bg-background p-4">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="min-w-0 space-y-1">
-                        <div className="text-xs font-semibold text-card-foreground">{t('disableCircuitBreaker')}</div>
-                        <p className="text-xs leading-relaxed text-muted-foreground">{t('disableCircuitBreakerHint')}</p>
-                    </div>
-                    <label className="inline-flex shrink-0 items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-muted-foreground">
-                        <Switch
-                            checked={formData.disable_circuit_breaker}
-                            onCheckedChange={(checked) => onFormDataChange({ ...formData, disable_circuit_breaker: checked })}
-                            aria-label={t('disableCircuitBreaker')}
-                        />
-                        <span>{formData.disable_circuit_breaker ? t('disableCircuitBreakerOn') : t('disableCircuitBreakerOff')}</span>
-                    </label>
-                </div>
-            </div>
-        </>
+        <section className="min-w-0 space-y-2">
+            <h4 className="text-sm font-medium">{t('protection.title')}</h4>
+            <Seg<'standard' | 'gentle' | 'direct'> glide value={circuit_mode} className="w-full" itemClassName="min-w-0 whitespace-normal px-0 text-xs leading-tight"
+                options={(['standard', 'gentle', 'direct'] as const).map((value) => ({ value, label: t('protection.' + value) }))}
+                onChange={(mode) => onFormDataChange({ ...formData, circuit_mode: mode, disable_circuit_breaker: mode !== 'standard' })} />
+            <p className="text-xs text-muted-foreground">{t('protection.' + circuit_mode + 'Hint')}</p>
+            {circuit_mode !== 'direct' && <>
+                <h4 className="pt-2 text-sm font-medium">{t('protection.cap')}</h4>
+                <Seg glide value={String(max_rest_seconds)} className="w-full" itemClassName="min-w-0 whitespace-normal px-0 text-xs leading-tight"
+                    options={[120, 300, 900, 0].map((seconds) => ({
+                        value: String(seconds), label: seconds ? t('protection.minutes', { n: seconds / 60 }) : t('protection.default'),
+                    }))}
+                    onChange={(value) => onFormDataChange({ ...formData, max_rest_seconds: Number(value) })} />
+                <p className="text-xs text-muted-foreground">{t('protection.capHint')}</p>
+            </>}
+        </section>
     );
     const probeBlock = (
         <>

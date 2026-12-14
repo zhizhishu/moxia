@@ -11,6 +11,7 @@ import { formatRecordReason } from './record-reason';
 import { extractReadableMessages, samplePreviewText } from './sample-viewer';
 import type { RequestAuditRecord } from '@/api/endpoints/request-audit';
 import { Card, formatRecordTime, formatScore } from './risk-fields';
+import { BottomSheet } from '../../ui/bottom-sheet';
 import { RecordDetailSheet } from './record-detail-sheet';
 
 import type { useRiskAuditPage } from './use-risk-audit-page';
@@ -156,6 +157,23 @@ function VerdictMark({ tone, label }: { tone: ReturnType<RiskAuditState['recordV
     return <Pill tone={tone} className="whitespace-normal text-center [overflow-wrap:anywhere]">{label}</Pill>;
 }
 
+// 只折叠当前页中有真实日志 ID 的阶段；老记录各自独立。负号区分组开关与原文抽屉。
+export function groupAuditRecords(records: RequestAuditRecord[], expanded: ReadonlySet<number>) {
+    const groups = new Map<number, RequestAuditRecord[]>();
+    for (const record of records) {
+        const key = record.relay_log_id ? -record.relay_log_id : record.id;
+        const group = groups.get(key);
+        if (group) group.push(record);
+        else groups.set(key, [record]);
+    }
+    return Array.from(groups).flatMap(([key, group]) => {
+        const open = key < 0 && expanded.has(key);
+        const head = group.find((r) => r.verdict === 'block') ?? group.find((r) => r.verdict === 'observe') ?? group[0];
+        const visible = open ? [head, ...group.filter((r) => r !== head)] : [head];
+        return visible.map((record, index) => ({ record, key, open, count: index ? 0 : group.length }));
+    });
+}
+
 export function renderRiskRecords(state: RiskAuditState) {
     const { t, recordsPage, setRecordsPage, expandedRecords, recordsQuery, records, recordsTotal, recordsTotalPages, releasingBlockID, handleReleasePolicyBlock, toggleRecord, recordKeyLabel, recordOwnerLabel, recordVerdictTone, recordVerdictLabel, recordPolicyEventLabel, retention } = state;
     const notice = recordsQuery.isLoading ? 'loading' as const : recordsQuery.isError ? 'error' as const : records.length === 0 ? 'empty' as const : null;
@@ -164,7 +182,17 @@ export function renderRiskRecords(state: RiskAuditState) {
     const methodFilter = state.recordMethodFilter ?? '';
     const abnormal = state.recordVerdictFilter === 'abnormal';
     const released = new Set(records.filter((r) => r.policy_event === 'admin_release').map((r) => r.policy_block_id));
-    const rows = records.map((record) => {
+    const rows = groupAuditRecords(records, expandedRecords).map(({ record, key, open, count }) => {
+        const links = count && record.relay_log_id ? (
+            <div className="flex min-w-0 flex-wrap items-center gap-x-2 text-xs text-primary">
+                {count > 1 && <button type="button" aria-expanded={open} className="max-md:min-h-11" onClick={() => toggleRecord(key)}>
+                    {open ? t('records.collapse') : t('records.stages', { n: count })}
+                </button>}
+                <button type="button" className="max-md:min-h-11" onClick={() => state.setDetailLogID(record.relay_log_id)}>
+                    {t('records.openLog')}
+                </button>
+            </div>
+        ) : null;
         const method = recordMethod(record);
         const label = method === 'unknown' ? record.method : copy[method ?? 'policy'];
         const cached = recordCallState(record) === 'cache';
@@ -188,7 +216,7 @@ export function renderRiskRecords(state: RiskAuditState) {
         const sample = record.sample_text ?? '';
         const expanded = expandedRecords.has(record.id);
         return {
-            record, time, model, duration, cost, cached, identity, sample, expanded,
+            record, links, time, model, duration, cost, cached, identity, sample, expanded, preview: sample && samplePreviewText(sample),
             engine: (
                 <span className={cn(
                     'inline-flex min-w-0 max-w-full items-center gap-1 rounded-full px-2 py-1 text-[11px] font-medium leading-4 [overflow-wrap:anywhere]',
@@ -231,11 +259,16 @@ export function renderRiskRecords(state: RiskAuditState) {
             ) : null,
         };
     });
+    const active = rows.find(({ expanded, sample }) => expanded && sample);
     return (
         <div className="min-w-0 max-w-full overflow-hidden [&_table]:table-fixed">
             <Card
                 title={t('records.title')}
                 actions={(
+                    <div className="ml-auto flex min-w-0 flex-wrap items-center gap-2">
+                    <button type="button" className={cn(btn, 'h-8 text-xs max-md:min-h-11')} onClick={state.clearCache} disabled={state.clearing}>
+                        {t('records.clearCache')}
+                    </button>
                     <label className="ml-auto flex min-w-0 items-center gap-2 text-xs">
                         {copy.abnormal}
                         <Switch
@@ -245,6 +278,7 @@ export function renderRiskRecords(state: RiskAuditState) {
                             onCheckedChange={(on) => state.setRecordVerdictFilter?.(on ? 'abnormal' : '')}
                         />
                     </label>
+                    </div>
                 )}
                 footer={(
                     <>
@@ -283,6 +317,10 @@ export function renderRiskRecords(state: RiskAuditState) {
                 )}
             >
                 <div role="group" aria-label={t('records.colMethod')} className="flex min-w-0 flex-wrap items-center gap-1 px-4 pb-2 sm:px-6">
+                    {state.recordLogID ? <button type="button" className={cn(btn, 'text-xs max-md:min-h-11')}
+                        onClick={() => { state.setRecordLogID(undefined); setRecordsPage(1); }}>
+                        {t('records.clearLog', { id: state.recordLogID })} ×
+                    </button> : null}
                     {METHODS.map((method) => (
                         <button
                             key={method}
@@ -316,13 +354,14 @@ export function renderRiskRecords(state: RiskAuditState) {
                                         <RecordsState state={notice} error={errorText} t={t} />
                                     </td>
                                 </tr>
-                            ) : rows.map(({ record, time, identity, engine, model, duration, verdict, cost, details, sample, expanded, viewer, release }) => (
+                            ) : rows.map(({ record, links, time, identity, engine, model, duration, cached, verdict, cost, details, sample, preview, expanded, release }) => (
                                 <Fragment key={record.id}>
                                     <tr className="align-top text-xs leading-5 hover:bg-muted/30 [overflow-wrap:anywhere]">
-                                        <td className="py-4 pl-6 pr-2 tabular-nums text-muted-foreground">{time}</td>
+                                        <td className="py-4 pl-6 pr-2 tabular-nums text-muted-foreground">{time}{links}</td>
                                         <td className="px-2 py-4">{identity}</td>
                                         <td className="px-2 py-4">
                                             {engine}
+                                            {cached && <span className="ml-1 rounded-md bg-muted px-1 text-[11px]">{t('records.calledCache')}</span>}
                                             {model ? <div className="mt-1 truncate" title={model}>{model}</div> : null}
                                             {duration ? <div className="text-[11px] tabular-nums text-muted-foreground">{duration}</div> : null}
                                         </td>
@@ -330,7 +369,7 @@ export function renderRiskRecords(state: RiskAuditState) {
                                         <td className="px-2 py-4 text-right tabular-nums">{cost}</td>
                                         <td className="px-2 py-4">
                                             {details}
-                                            {sample ? <p className="line-clamp-2 text-muted-foreground">{samplePreviewText(sample)}</p> : null}
+                                            {sample ? <p className="line-clamp-2 text-muted-foreground">{preview}</p> : null}
                                         </td>
                                         <td className="py-4 pl-2 pr-6">
                                             {sample || release ? (
@@ -350,11 +389,6 @@ export function renderRiskRecords(state: RiskAuditState) {
                                             ) : null}
                                         </td>
                                     </tr>
-                                    {expanded && viewer ? (
-                                        <tr>
-                                            <td colSpan={7} className="bg-surface-region px-6 py-4">{viewer}</td>
-                                        </tr>
-                                    ) : null}
                                 </Fragment>
                             ))}
                         </tbody>
@@ -367,7 +401,7 @@ export function renderRiskRecords(state: RiskAuditState) {
                         </div>
                     ) : (
                         <ul className="min-w-0 px-4 pb-4">
-                            {rows.map(({ record, time, identity, engine, model, duration, cached, verdict, cost, details, sample, expanded, viewer, release }) => (
+                            {rows.map(({ record, links, time, identity, engine, model, duration, cached, verdict, cost, details, sample, preview, expanded, viewer, release }) => (
                                 <li key={record.id} className="min-w-0 space-y-2 py-2">
                                     <div className="flex min-w-0 items-start justify-between gap-2">
                                         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 text-xs">
@@ -388,6 +422,8 @@ export function renderRiskRecords(state: RiskAuditState) {
                                         </div>
                                     ) : null}
                                     {details}
+                                    {sample && <p className="line-clamp-2 break-words text-xs text-muted-foreground">{preview}</p>}
+                                    {links}
                                     {sample || release ? (
                                         <div className="flex min-w-0 flex-wrap items-center gap-2">
                                             {sample ? (
@@ -405,13 +441,14 @@ export function renderRiskRecords(state: RiskAuditState) {
                                             {release}
                                         </div>
                                     ) : null}
-                                    {expanded ? viewer : null}
                                 </li>
                             ))}
                         </ul>
                     )}
                 </div>
             </Card>
+            {active && <BottomSheet open onOpenChange={(open) => { if (!open) toggleRecord(active.record.id); }}
+                title={recordVerdictLabel(active.record)} description={active.time}>{active.viewer}</BottomSheet>}
         </div>
     );
 }

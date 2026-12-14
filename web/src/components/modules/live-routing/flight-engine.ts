@@ -65,7 +65,7 @@ interface FlightState {
 
 function trySucceeded(attempt: RoutingTry): boolean {
     if (attempt.status === 'success') return true;
-    if (attempt.status === 'error' || attempt.status === 'skipped') return false;
+    if (['error', 'skipped', 'circuit_open', 'resting', 'risk_stop'].includes(attempt.status)) return false;
     if (typeof attempt.http_status === 'number' && attempt.http_status > 0) {
         return attempt.http_status >= 200 && attempt.http_status < 300;
     }

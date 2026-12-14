@@ -46,6 +46,7 @@ export function rankUsers(users: readonly User[], seen: readonly RoutingUserSeen
 
 export function traceStatusOf(trace: RoutingTrace): RequestStatus {
     if (!trace.done) return 'running';
+    if (trace.status === 'blocked') return 'blocked';
     if (trace.status === 'canceled') return 'canceled';
     if (trace.status === 'success' || trace.status === 'ok') return 'answered';
     return 'failed';
@@ -211,8 +212,8 @@ export function buildStageFromTraces(
                 ? 'running'
                 : attempt.status === 'success'
                   ? 'answered'
-                  : attempt.status === 'skipped'
-                    ? 'skipped'
+                  : attempt.status === 'skipped' || attempt.status === 'circuit_open' || attempt.status === 'resting' || attempt.status === 'risk_stop'
+                    ? attempt.status
                     : 'failed';
             row.lit = true;
             row.live = row.live || !attempt.done;
@@ -281,7 +282,7 @@ export function buildStageFromTraces(
     const context: StageContext | undefined = focus
         ? {
               model: focus.prompt?.window_model || focus.served_model || focus.model,
-              attempt: focus.status !== 'success' && !!focus.tries?.some((a) => a.status !== 'skipped' && !a.race_mode),
+              attempt: focus.status !== 'success' && !!focus.tries?.some((a) => !['skipped', 'circuit_open', 'resting', 'risk_stop'].includes(a.status) && !a.race_mode),
               sessionScoped: !!session,
               hydrated: focus.hydrated,
               callerLabel: focus.client_label || undefined,

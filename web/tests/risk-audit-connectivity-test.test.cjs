@@ -1,34 +1,6 @@
 'use strict';
 
-// Run from web/: node --test tests/risk-audit-connectivity-test.test.cjs
-//
-// Track 12：风控审查页两条方法各自的「一次性连通性测试」回归。
-//
-//   A. 词条（纯 JSON，不跑组件）
-//      - riskAudit.connectivity 的九个叶子键三语齐全、值逐条锁定、占位符一致；
-//      - 全字典叶子键与占位符三语完全一致；文件卫生（无 BOM / LF / 单个结尾换行 /
-//        与 JSON.stringify(2 空格)+LF 逐字节一致）——手改词条最容易把格式弄跑；
-//      - decision.note / openai.desc / openai.footer 只钉仍成立的界面事实：部分审查、
-//        2 秒、缓存 1 小时不存原文、出错记未审查、按类别打分、可测试连通、免费；
-//        旧的示例按钮词条按历史键继续保留。
-//
-//   B. 源码契约（读源码，不发请求）
-//      - 请求归 hook 发：risk-methods.tsx 不许自己 import useModelTest、也不许写死端点；
-//      - 390px 折行契约：结果行与卡片动作容器都带 min-w-0 / max-w-full / 断行类。
-//
-//   C. 行为（真实 useRiskAuditPage + 真实 renderRiskMethods，useModelTest 全替身）
-//      - 一次渲染里有且只有两个 useModelTest 实例，两条方法互不影响；
-//      - 点决策卡的「测试连通」→ endpoint=openai_decisions，点 OpenAI 卡 →
-//        endpoint=openai_moderations；两者都带 stream:false、test_upstream_endpoint:true、
-//        audit_log:true、与渠道测试同一个 timeout；模型走多选字段 models:[去空白后的模型名]
-//        （本轮契约要求数组形，单模型也写成一元数组；单独带 model 算偏离契约）
-//      - 未选齐渠道/模型（或 OpenAI 方法关着）→ 按钮 disabled、title 说明原因，
-//        硬点也不发请求；
-//      - 一条在飞不把另一条按灰；换掉渠道/模型后旧结果立刻不显示，A→B→A 也接不回旧绿灯；
-//      - 换选中时旧请求还在飞：同一方法保持 disabled/在测（不许并发再打一条），旧结果与
-//        提示一律丢弃（含“方法被关掉”的情形），另一条方法不受影响；
-//      - 失败原因脱敏后才显示，空原因退回 connectivity.unknownError。
-
+// 两张连通卡共享样式与真实 hook，模型调用和设置写入仅使用替身。
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -132,12 +104,13 @@ test('A: 文件卫生：UTF-8 无 BOM、LF、单个结尾换行、2 空格缩进
     }
 });
 
-test('A: 决策卡 note 只留仍成立的界面事实（部分审查 / 2 秒 / 缓存 1 小时不存原文 / 出错记未审查）', () => {
+test('A: 决策卡 note 只留仍成立的界面事实（部分审查 / 默认 2 秒 / 区分拦截与放行缓存 / 出错记未审查）', () => {
     for (const name of LOCALES) {
         const note = at(parsed[name], 'riskAudit.decision.note');
         assert.match(note, /部分|sample/i, `${name}: decision.note 要说明只审查部分内容`);
-        assert.match(note, /2 ?(秒|seconds)/, `${name}: decision.note 要写 2 秒内没结果就放行`);
-        assert.match(note, /1 ?(小时|小時|hour)/, `${name}: decision.note 要写结果缓存 1 小时`);
+        assert.match(note, /2 ?(秒|seconds)/, `${name}: decision.note 要写默认 2 秒`);
+        assert.match(note, /10 ?(分钟|分鐘|minutes)/, `${name}: 拦截只缓存 10 分钟`);
+        assert.match(note, /1 ?(小时|小時|hour)/, `${name}: decision.note 要写放行缓存 1 小时`);
         assert.match(note, /不存原文|only the result is cached/i, `${name}: decision.note 要写缓存不存原文`);
         assert.match(note, /未审查|未審查|unaudited/, `${name}: decision.note 要写出错按未审查放行`);
     }
@@ -196,7 +169,7 @@ test('A: 模型名例子只放进 note/desc/footer，既有禁词字段（system
 // ── B. 源码契约 ─────────────────────────────────────────────────────────────
 
 test('B: 请求归 hook 发——TSX 不 import useModelTest、不写死端点', () => {
-    const methods = readSource('risk-methods.tsx');
+    const methods = readSource('risk-methods.tsx') + readSource('decision-base-card.tsx');
     assert.doesNotMatch(methods, /useModelTest/, 'risk-methods.tsx 不该自己发测试请求（动作在 hook 里）');
     assert.doesNotMatch(methods, /'(openai_decisions|openai_moderations)'/, '端点由 hook 决定，TSX 不写死');
     // 两个按钮都接到 hook 暴露的 run/disabled/title/testing（不是自己在组件里 setState 一套）。
@@ -211,7 +184,7 @@ test('B: 请求归 hook 发——TSX 不 import useModelTest、不写死端点',
 });
 
 test('B: 390px 折行契约：结果行与动作容器都能断行（路径是无空格长串）', () => {
-    const methods = readSource('risk-methods.tsx');
+    const methods = readSource('risk-methods.tsx') + readSource('decision-base-card.tsx');
 
     const success = methods.match(/<p className="([^"]+)">\s*<CircleCheck[^>]*\/>\s*<span className="([^"]+)">\{t\('connectivity\.success'\)\}/);
     assert.ok(success, '成功结果行要在（绿勾 + success + 实际路径 + 耗时）');
@@ -243,7 +216,7 @@ const ChannelType = { OpenAIChat: 0, OpenAIResponse: 1, Anthropic: 2, Gemini: 3,
 const channelTestHelpers = load('src/lib/channel-test.ts', { '@/api/endpoints/channel': { ChannelType } });
 const CHANNELS = [
     { id: 12, name: 'decisions fixture', enabled: true, selected_models: ['gpt-6-luna'], probe_model: '' },
-    { id: 15, name: 'second fixture', enabled: true, selected_models: ['gpt-6-luna', 'other-model'], probe_model: '' },
+    { id: 15, type: 8, name: 'second fixture', enabled: true, selected_models: ['gpt-6-luna', 'other-model', 'omni-moderation-latest'], probe_model: '' },
     { id: 34, name: 'moderation fixture', enabled: true, selected_models: ['omni-moderation-latest'], probe_model: '' },
 ];
 
@@ -416,7 +389,7 @@ function pageHarness(configOverrides = {}) {
         '@/api/endpoints/model': { useModelTest: () => bridge.useModelTest() },
         '@/lib/channel-test': channelTestHelpers,
         '@/api/endpoints/setting': {
-            useSetSetting: () => ({ isPending: false, mutate: (payload, callbacks) => saves.push({ payload, callbacks }) }),
+            useSetSetting: () => ({ isPending: false, mutateAsync: async (payload) => saves.push({ payload }), mutate: (payload, callbacks) => saves.push({ payload, callbacks }) }),
         },
         '@/api/endpoints/apikey': { useAPIKeyList: () => ({ data: [], isLoading: false }) },
         '@/api/endpoints/channel': { useChannelList: () => ({ data: CHANNELS.map((channel) => ({ raw: channel })) }) },
@@ -437,7 +410,8 @@ function pageHarness(configOverrides = {}) {
         './channel-multiselect': { ChannelMultiSelect: 'ChannelMultiSelect' },
     };
     const { useRiskAuditPage } = load('src/components/modules/risk-audit/use-risk-audit-page.tsx', mocks);
-    const { renderRiskMethods } = load('src/components/modules/risk-audit/risk-methods.tsx', mocks);
+    const { renderOpenAIMethodCard } = load('src/components/modules/risk-audit/risk-methods.tsx', mocks);
+    const { renderDecisionBaseCard } = load('src/components/modules/risk-audit/decision-base-card.tsx', mocks);
 
     let state;
     let tree;
@@ -452,7 +426,7 @@ function pageHarness(configOverrides = {}) {
         pageText: () => text(expandCards(tree)),
         render() {
             state = hookHarness.render(() => useRiskAuditPage());
-            tree = renderRiskMethods(state);
+            tree = [renderDecisionBaseCard(state), renderOpenAIMethodCard(state)];
             return tree;
         },
         cardActions(titleKey) {
@@ -468,13 +442,6 @@ function pageHarness(configOverrides = {}) {
             assert.ok(node, `${titleKey} 的连通性测试按钮没找到`);
             return node;
         },
-        /** 卡片头部的总开关（两个卡片各一颗，按卡片定位，不靠顺序）。 */
-        cardSwitch(titleKey) {
-            const node = collect(this.cardActions(titleKey), (item) => item.type === 'Switch')[0];
-            assert.ok(node, `${titleKey} 的总开关没找到`);
-            return node;
-        },
-        openaiSwitch() { return this.cardSwitch('openai.title'); },
         /** 按 placeholder 定位卡片里的下拉（'decision.pickChannel' / 'openai.pickModel' …）。 */
         picker(placeholder) {
             const node = select(placeholder);
@@ -708,7 +675,7 @@ test('C: 方法关掉再打开（含选回同一渠道/模型）不采信关掉�
     page.render();
 
     // 请求还没回来就把 OpenAI 方法关掉：按钮灰着、title 说明要先打开。
-    page.openaiSwitch().props.onCheckedChange(false);
+    page.state().setOpenAIMode('off');
     page.render();
     assert.equal(page.openaiButton().props.disabled, true, '方法关着时按钮不可点');
     assert.equal(page.openaiButton().props.title, 'connectivity.openaiDisabled');
@@ -722,7 +689,7 @@ test('C: 方法关掉再打开（含选回同一渠道/模型）不采信关掉�
     assert.equal(page.toasts.length, 0, '关掉是主动操作，不该给旧结果报喜');
 
     // 再打开并选回同一渠道/模型（快照又回到原样）：旧绿灯也不能被捡回来。
-    page.openaiSwitch().props.onCheckedChange(true);
+    page.state().setOpenAIMode('block');
     page.render();
     page.picker('openai.pickChannel').props.onValueChange('34');
     page.render();
@@ -731,4 +698,23 @@ test('C: 方法关掉再打开（含选回同一渠道/模型）不采信关掉�
     assert.equal(page.openaiButton().props.disabled, false, '选齐了就该能重新点');
     assert.doesNotMatch(page.pageText(), /OFFMARKER/, 'A→关→A 也不能把上一轮的旧绿灯捡回来');
     assert.equal(page.state().connectivity.openai.result, null, '重新选齐之后也不该挂着旧结果');
+});
+test('公共底座：专用渠道置顶，模型随渠道收窄，超时校验后才迁移旧字段', async () => {
+    const page = pageHarness();
+    page.render();
+    assert.equal(page.channelSelect().props.options[0].value, '15');
+    assert.deepEqual(page.modelSelect().props.options.map((o) => o.value), ['gpt-6-luna']);
+    page.channelSelect().props.onValueChange('15');
+    page.render();
+    assert.deepEqual(page.modelSelect().props.options.map((o) => o.value), ['gpt-6-luna', 'other-model']);
+    for (const timeout_seconds of [0, 61, 1.5, 60]) {
+        page.state().setBaseDraft({ channel_id: 15, model: 'other-model', timeout_seconds });
+        page.render();
+        await page.state().saveBase();
+    }
+    assert.deepEqual(page.saves.map((s) => s.payload.key), ['decision_base', 'request_audit']);
+    assert.deepEqual(JSON.parse(page.saves[0].payload.value), { channel_id: 15, model: 'other-model', timeout_seconds: 60 });
+    const cleaned = JSON.parse(page.saves[1].payload.value);
+    assert.ok(!('model' in cleaned || 'channel_id' in cleaned));
+    assert.equal(cleaned.decision.trigger, 'always');
 });

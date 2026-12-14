@@ -1,5 +1,11 @@
 'use client';
 
+import { useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { fetchLogById } from '@/api/endpoints/log';
+import { LogCard } from '../log/Item';
+import { renderDecisionBaseCard } from './decision-base-card';
+import { useRiskAuditPreset } from './risk-audit-preset';
 import { Loader2 } from 'lucide-react';
 import { useLocale } from 'next-intl';
 import { useAccessPlanList } from '@/api/endpoints/access-plan';
@@ -8,14 +14,30 @@ import { ruleDialogOthers } from './rule-draft';
 
 import { useRiskAuditPage } from './use-risk-audit-page';
 import { RiskOverview } from './risk-overview';
-import { RiskTabs, SharedAuditSettings, type RiskAuditTab } from './risk-tabs';
+import { RiskTabs, type RiskAuditTab } from './risk-tabs';
 
 export function RiskAudit({ initialTab }: { initialTab?: RiskAuditTab } = {}) {
     // 方案列表在页面顶层查一次（范围卡的方案 / 方案内渠道选择器要用真实方案名，自己不另查一份）。
     const { data: plans = [] } = useAccessPlanList();
     // 页面语言（provider 给的是 zh-Hans / zh-Hant / en）：预设包规则要跟着 UI 语言走，hook 自己不读 useLocale。
     const pageLocale = useLocale();
-    const state = useRiskAuditPage(plans, pageLocale);
+    const [preset] = useState(() => useRiskAuditPreset.getState().logId);
+    const pending = useRiskAuditPreset((value) => value.logId);
+    const state = useRiskAuditPage(plans, pageLocale, preset);
+    const { setRecordLogID, setDetailLogID, setRecordsPage } = state;
+    useEffect(() => {
+        if (!pending) return;
+        setDetailLogID(undefined);
+        setRecordLogID(pending);
+        setRecordsPage(1);
+        useRiskAuditPreset.setState({ logId: undefined });
+    }, [pending, setRecordLogID, setDetailLogID, setRecordsPage]);
+    const detail = useQuery({
+        queryKey: ['relay-log-detail', state.detailLogID],
+        enabled: !!state.detailLogID,
+        queryFn: () => fetchLogById(state.detailLogID!),
+        retry: false,
+    });
     const { t, error, isLoading, setSetting, draft, editing, setEditing, upsertRule, removeRule, decisionsIncomplete, otherMethodsActive } = state;
     if (isLoading) {
         return (
@@ -31,6 +53,7 @@ export function RiskAudit({ initialTab }: { initialTab?: RiskAuditTab } = {}) {
         // 底部留白只在这一次给：底栏高度（Track A 维护的变量）+ 16px，桌面 md:pb-4。
         <div className="h-full min-h-0 w-full min-w-0 max-w-full overflow-hidden overflow-y-auto overscroll-contain rounded-t-3xl px-1 pb-[calc(var(--mobile-nav-height)+1rem)] md:pb-4">
             <div className="min-w-0 max-w-full space-y-4">
+            {renderDecisionBaseCard(state)}
             {error ? (
                 <p role="alert" className="min-w-0 max-w-full break-words rounded-xl border border-destructive/30 bg-destructive/5 px-4 py-2 text-sm text-destructive">
                     {t('invalidConfig', { error })}
@@ -44,8 +67,12 @@ export function RiskAudit({ initialTab }: { initialTab?: RiskAuditTab } = {}) {
             ) : null}
 
             <RiskOverview state={state} />
-            <SharedAuditSettings state={state} />
-            <RiskTabs state={state} initialTab={initialTab} />
+            <fieldset disabled={state.baseSaving || !!error} className="min-w-0 space-y-4">
+                <RiskTabs state={state} initialTab={preset ? 'records' : initialTab} />
+            </fieldset>
+            {state.detailLogID && detail.isError ? <p role="alert">{t('records.logError')}</p> : null}
+            {state.detailLogID && detail.data ? <LogCard log={detail.data} detailOnly detailOpen
+                onDetailOpenChange={(_, open) => { if (!open) state.setDetailLogID(undefined); }} /> : null}
             </div>
 
             {editing ? (

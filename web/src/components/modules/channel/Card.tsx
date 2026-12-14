@@ -6,7 +6,8 @@ import {
 } from '@/components/ui/morphing-dialog';
 import { AlertTriangle, CheckCircle2, Copy, DollarSign, Key, Layers, MessageSquare, Play, XCircle, Server } from 'lucide-react';
 import { type StatsMetricsFormatted } from '@/api/endpoints/stats';
-import { type Channel, useCopyChannel, useEnableChannel, useResetChannelCircuit } from '@/api/endpoints/channel';
+import { type Channel, useCopyChannel, useEnableChannel, useResetChannelCircuit, useRunChannelProbe } from '@/api/endpoints/channel';
+import { useRequestAuditSetting } from '@/api/endpoints/request-audit';
 import { CardContent } from './CardContent';
 import { useTranslations } from 'next-intl';
 import { Tooltip, TooltipTrigger, TooltipContent } from '@/components/animate-ui/components/animate/tooltip';
@@ -32,6 +33,11 @@ export function Card({ channel, stats, layout = 'list', currentRpm = 0, accessPl
     const enableChannel = useEnableChannel();
     const copyChannel = useCopyChannel();
     const resetCircuit = useResetChannelCircuit();
+    const manualProbe = useRunChannelProbe();
+    const decisionBase = useRequestAuditSetting().config.channel_id === channel.id;
+    const protection = channel.protection?.state;
+    const paused = protection === 'resting' || protection === 'risk_stop';
+    const stopped = protection === 'tripped' || (!protection && channel.circuit_tripped);
     const [testDialogOpen, setTestDialogOpen] = useState(false);
     const circuitLabel = channel.circuit_remaining_seconds > 0
         ? t('circuit.remaining', { seconds: channel.circuit_remaining_seconds })
@@ -74,6 +80,21 @@ export function Card({ channel, stats, layout = 'list', currentRpm = 0, accessPl
         });
     };
 
+    const probeKey = channel.keys.find((key) => key.enabled && key.id > 0)?.id;
+    const modelAlias = channel.probe_model?.trim() || firstModel;
+    const probeModel = channel.model_mapping?.[modelAlias]?.trim() || modelAlias;
+    const handleProbe = async (event: MouseEvent<HTMLButtonElement>) => {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!probeKey || !probeModel) return;
+        try {
+            await resetCircuit.mutateAsync({ id: channel.id });
+            await manualProbe.mutateAsync({ id: channel.id, key_id: probeKey, model: probeModel });
+            toast.success(t('circuit.scheduled'));
+        } catch (err) {
+            toast.error((err as Error).message);
+        }
+    };
     const handleResetCircuit = (event: MouseEvent<HTMLButtonElement>) => {
         event.preventDefault();
         event.stopPropagation();
@@ -105,7 +126,7 @@ export function Card({ channel, stats, layout = 'list', currentRpm = 0, accessPl
                             <Server className="size-4" />
                         </span>
                         <div className="min-w-0">
-                            <div className={cn('flex min-w-0 items-center gap-2', !isGridLayout && 'flex-wrap')}>
+                            <div className="flex min-w-0 flex-wrap items-center gap-2">
                                 <span className={cn('h-2 w-2 shrink-0 rounded-full', channel.enabled ? 'bg-emerald-500' : 'bg-muted-foreground/50')} />
                                 <Tooltip side="top" sideOffset={10} align="center">
                                     <TooltipTrigger asChild>
@@ -113,7 +134,19 @@ export function Card({ channel, stats, layout = 'list', currentRpm = 0, accessPl
                                     </TooltipTrigger>
                                     <TooltipContent key={channel.name}>{channel.name}</TooltipContent>
                                 </Tooltip>
-                                {channel.circuit_tripped && (
+                                {decisionBase && <span className="text-xs font-medium text-primary">⚡ {t('circuit.base')}</span>}
+                                {paused && (
+                                    <span className={cn('text-xs font-medium', protection === 'resting' ? 'text-amber-700 dark:text-amber-300' : 'text-destructive')}>
+                                        {protection === 'resting' ? '🟡 ' + t('circuit.resting') : '🔴 ' + t('circuit.riskStop')}
+                                    </span>
+                                )}
+                                {paused && <button type="button" onClick={handleProbe} onPointerDown={(event) => event.stopPropagation()}
+                                    className="min-h-8 min-w-0 rounded-lg px-2 text-xs font-medium text-primary hover:bg-muted disabled:opacity-50 max-md:min-h-11"
+                                    disabled={!probeKey || !probeModel || resetCircuit.isPending || manualProbe.isPending}
+                                    title={!probeKey || !probeModel ? t('circuit.needProbe') : undefined}>
+                                    {t('circuit.probe')}
+                                </button>}
+                                {stopped && (
                                     <span title={circuitLabel} className="inline-flex shrink-0 items-center gap-1 rounded-md bg-destructive/10 px-1.5 py-0.5 text-xs font-medium text-destructive">
                                         <AlertTriangle aria-hidden className="size-3.5" />
                                         {t('circuit.open')}
@@ -258,7 +291,7 @@ export function Card({ channel, stats, layout = 'list', currentRpm = 0, accessPl
                             </TooltipTrigger>
                             <TooltipContent>{t('copyTooltip')}</TooltipContent>
                         </Tooltip>
-                        {channel.circuit_tripped && (
+                        {stopped && (
                             <Tooltip side="top" sideOffset={10} align="center">
                                 <TooltipTrigger asChild>
                                     <button

@@ -6,8 +6,9 @@ import { useAPIKeyList } from '@/api/endpoints/apikey';
 import type { AccessPlan } from '@/api/endpoints/access-plan';
 import { useChannelList, type Channel } from '@/api/endpoints/channel';
 import { useModelTest } from '@/api/endpoints/model';
+import { DECISION_BASE_KEY, parseDecisionBase, buildDecisionBaseSetting, type DecisionBaseConfig } from '../../../api/endpoints/decision-base';
 import { useSetSetting } from '@/api/endpoints/setting';
-import { REQUEST_AUDIT_RECORD_PAGE_SIZE, REQUEST_AUDIT_SETTING_KEY, effectiveRetentionDays, requestAuditDecisionNeedsRule, requestAuditSaveIssue, ruleHasUsableLiterals, serializeRequestAuditConfig, useReleaseRequestAuditPolicyBlock, useRequestAuditCost, useRequestAuditRecords, useRequestAuditSetting, type RequestAuditConfig, type RequestAuditRecord, type RequestAuditRule, type RequestAuditSaveIssue,
+import { purgeDecisionCache, REQUEST_AUDIT_RECORD_PAGE_SIZE, REQUEST_AUDIT_SETTING_KEY, effectiveRetentionDays, requestAuditDecisionNeedsRule, requestAuditSaveIssue, ruleHasUsableLiterals, serializeRequestAuditConfig, useReleaseRequestAuditPolicyBlock, useRequestAuditCost, useRequestAuditRecords, useRequestAuditSetting, type RequestAuditConfig, type RequestAuditRecord, type RequestAuditRule, type RequestAuditSaveIssue,
 } from '@/api/endpoints/request-audit';
 import { toast } from '@/components/common/Toast';
 import { type SearchableSelectOption } from '@/components/ui/searchable-select';
@@ -85,26 +86,29 @@ const configUpdater = (update: ConfigUpdate) => (typeof update === 'function' ? 
 
 /** `plans` 由页面顶层一次性查好传进来（useAccessPlanList 在 index.tsx 调）：范围卡的方案选择器要用真实方案名。
  * `pageLocale` 是页面当前语言标签（zh-Hans / zh-Hant / en），给预设包挑语言；hook 自己不读 useLocale。 */
-export function useRiskAuditPage(plans: AccessPlan[] = [], pageLocale = 'en') {
+export function useRiskAuditPage(plans: AccessPlan[] = [], pageLocale = 'en', presetLogID?: number) {
     const t = useTranslations('riskAudit');
-    const { raw, config, error, isLoading } = useRequestAuditSetting();
+    const { raw, config, error, isLoading, refetch, baseRaw = '' } = useRequestAuditSetting();
     const setSetting = useSetSetting();
     const { data: channelItems = [] } = useChannelList();
     const { data: keys = [], isLoading: keysLoading } = useAPIKeyList();
 
-    // 草稿：设置值变了（初次加载 / 保存回刷 / 别人改了）才跟上，本地没提交的改动不被打断。
     const [draft, setDraft] = useState<RequestAuditConfig>(config);
-    const [syncedRaw, setSyncedRaw] = useState(raw);
-    // 保存串行队列：连点两个开关时第二次叠在第一次的 next 上，同一时刻最多一个在途。
+    const revision = JSON.stringify([raw, baseRaw]);
+    const [syncedRaw, setSyncedRaw] = useState(revision);
+    const [baseDraft, setBaseDraft] = useState<DecisionBaseConfig | null>(null);
+    const base = baseDraft ?? { channel_id: config.channel_id, model: config.model, timeout_seconds: parseDecisionBase(baseRaw).timeout_seconds };
+    const [baseSaving, setBaseSaving] = useState(false);
+    const [clearing, setClearing] = useState(false);
+    const [recordLogID, setRecordLogID] = useState(presetLogID);
+    const [detailLogID, setDetailLogID] = useState<number>();
     const [saveQueue] = useState(() => createConfigSaveQueue<RequestAuditConfig>());
-    // 保存在途时不让旧回读盖掉草稿；队列空了之后下一次渲染自然跟上。
-    if (raw !== syncedRaw && !saveQueue.busy()) {
-        setSyncedRaw(raw);
+    if (revision !== syncedRaw && !saveQueue.busy() && !baseSaving) {
+        setSyncedRaw(revision);
         setDraft(config);
     }
     const [editing, setEditing] = useState<{ mode: 'create' | 'edit'; rule: RequestAuditRule } | null>(null);
 
-    // 拦截记录：一页 20 条（与后端默认一致），翻页只换 query key，不重拉配置。
     const [recordsPage, setRecordsPage] = useState(1);
     const [expandedRecords, setExpandedRecords] = useState<Set<number>>(new Set());
     const [recordMethodFilter, selectMethod] = useState<'' | 'decisions' | 'openai' | 'local' | 'reply_local' | 'policy'>('');
@@ -112,12 +116,11 @@ export function useRiskAuditPage(plans: AccessPlan[] = [], pageLocale = 'en') {
     const setRecordMethodFilter = (method: typeof recordMethodFilter) => { selectMethod(method); setRecordsPage(1); };
     const setRecordVerdictFilter = (verdict: typeof recordVerdictFilter) => { selectVerdict(verdict); setRecordsPage(1); };
     const recordsQuery = useRequestAuditRecords(recordsPage, REQUEST_AUDIT_RECORD_PAGE_SIZE, {
-        method: recordMethodFilter || undefined, verdict: recordVerdictFilter || undefined,
+        method: recordMethodFilter || undefined, verdict: recordVerdictFilter || undefined, relay_log_id: recordLogID,
     });
     const records = recordsQuery.data?.items ?? [];
     const recordsTotal = recordsQuery.data?.total ?? 0;
     const recordsTotalPages = Math.max(1, Math.ceil(recordsTotal / REQUEST_AUDIT_RECORD_PAGE_SIZE));
-    // 按代 ID 解除后刷新列表；已过期或已解除按幂等成功提示。
     const releasePolicyBlock = useReleaseRequestAuditPolicyBlock();
     const [releasingBlockID, setReleasingBlockID] = useState('');
     const handleReleasePolicyBlock = (blockID: string) => {
@@ -132,7 +135,7 @@ export function useRiskAuditPage(plans: AccessPlan[] = [], pageLocale = 'en') {
                 setReleasingBlockID('');
                 toast.error(t('records.releaseFailed'), { description: (error as { message?: string } | null)?.message });
             },
-    });
+        });
     };
     const toggleRecord = (id: number) => setExpandedRecords((current) => {
         const next = new Set(current);
@@ -145,12 +148,9 @@ export function useRiskAuditPage(plans: AccessPlan[] = [], pageLocale = 'en') {
     const costTotals = useMemo(() => auditCostTotals(costRows), [costRows]);
 
     const channels = useMemo(
-        // 渠道按 id 升序（= 创建顺序）：接口顺序来自后端内存表，每次可能不同。
         () => [...channelItems.map((item) => item.raw)].sort((a, b) => a.id - b.id),
         [channelItems],
     );
-    // OpenAI 审查方法的渠道/模型候选（与决策模型同一路：渠道下拉复用现有渠道、
-    // 模型取自所选渠道，Fusion 15:52 中-3）。
     const openaiChannel = draft.openai ? channels.find((channel) => channel.id === draft.openai?.channel_id) : undefined;
     const openaiModels = useMemo(() => {
         if (!openaiChannel) return [] as string[];
@@ -158,20 +158,20 @@ export function useRiskAuditPage(plans: AccessPlan[] = [], pageLocale = 'en') {
         const list = getSelectedChannelModels(openaiChannel);
         return [...new Set([probe, ...list].filter(Boolean))];
     }, [openaiChannel]);
-    const currentChannel = channels.find((channel) => channel.id === draft.channel_id);
+    const currentChannel = channels.find((channel) => channel.id === base.channel_id);
     const channelModels = useMemo(() => {
         if (!currentChannel) return [] as string[];
         const probe = (currentChannel.probe_model ?? '').trim();
         const list = getSelectedChannelModels(currentChannel);
-        return [...new Set([probe, ...list].filter(Boolean))];
+        return [...new Set([probe, ...list].filter(Boolean))].filter((model) =>
+            currentChannel.type !== CHANNEL_TYPE_OPENAI_DECISIONS || !/^omni-moderation-/i.test(model));
     }, [currentChannel]);
     const saveConfigRaw = (update: ConfigUpdate, successMessage?: string, onSaved?: () => void) => {
         const next = saveQueue.enqueue(configUpdater(update), draft, (value, done) => setSetting.mutate(
-            { key: REQUEST_AUDIT_SETTING_KEY, value: serializeRequestAuditConfig(value) },
+            { key: REQUEST_AUDIT_SETTING_KEY, value: serializeRequestAuditConfig(value, Boolean(baseRaw)) },
             {
                 onSuccess: () => { done(true); onSaved?.(); toast.success(successMessage ?? t('saved')); },
                 onError: (mutateError) => {
-                    // 失败就退回最后一个已确认值（队列空时 latest 就是它）：不能假装设置已经存进去了。
                     done(false);
                     if (!saveQueue.busy()) setDraft(saveQueue.latest() ?? config);
                     toast.error(t('saveFailed'), { description: (mutateError as { message?: string } | null)?.message });
@@ -180,12 +180,39 @@ export function useRiskAuditPage(plans: AccessPlan[] = [], pageLocale = 'en') {
         ));
         setDraft(next);
     };
-    const pickChannel = (value: string) => {
-        // 换渠道只更新草稿；重新选齐模型后才保存。
-        setDraft({ ...draft, ...pickChannelDraft(Number(value) || 0) });
+    const pickChannel = (value: string) => setBaseDraft({ ...base, ...pickChannelDraft(Number(value) || 0) });
+    const saveBase = async () => {
+        if (saveQueue.busy() || baseSaving || error || !base.channel_id || !base.model.trim()) return;
+        if (!Number.isInteger(base.timeout_seconds) || base.timeout_seconds < 1 || base.timeout_seconds > 60) {
+            toast.error(t('decision.timeoutInvalid'));
+            return;
+        }
+        setBaseSaving(true);
+        let stored = false;
+        try {
+            await setSetting.mutateAsync({ key: DECISION_BASE_KEY, value: buildDecisionBaseSetting(base) });
+            stored = true;
+            const previous = JSON.parse(raw.trim() || '{}');
+            if ('channel_id' in previous || 'model' in previous) {
+                delete previous.channel_id;
+                delete previous.model;
+                previous.decision ??= config.decision ?? { mode: 'block', trigger: 'always' };
+                await setSetting.mutateAsync({ key: REQUEST_AUDIT_SETTING_KEY, value: JSON.stringify(previous) });
+            }
+            await refetch?.();
+            setBaseDraft(null);
+            toast.success(t('saved'));
+        } catch (err) {
+            toast.error(t(stored ? 'decision.cleanupFailed' : 'saveFailed'), { description: (err as Error).message });
+        } finally { setBaseSaving(false); }
+    };
+    const clearCache = async () => {
+        setClearing(true);
+        try { toast.success(t('records.cleared', { n: (await purgeDecisionCache()).cleared })); }
+        catch (err) { toast.error((err as Error).message); }
+        finally { setClearing(false); }
     };
 
-    // OpenAI 方法：换渠道/选模型先更新草稿，选齐才持久化。
     const mutateOpenAI = (patch: Partial<NonNullable<RequestAuditConfig['openai']>>) => {
         const current = draft.openai ?? { channel_id: 0, model: '', category_thresholds: {} };
         const merged = { ...current, ...patch };
@@ -197,36 +224,30 @@ export function useRiskAuditPage(plans: AccessPlan[] = [], pageLocale = 'en') {
         const current = draft.openai ?? { category_thresholds: {} };
         setDraft({ ...draft, openai: { ...current, ...pickChannelDraft(Number(value) || 0) } });
     };
-    const toggleOpenAI = (on: boolean) => {
-        if (on) {
-            // 打开只进草稿（Fusion 16:20 高-3）：渠道/模型还没选，持久化必然半填。
-            setDraft({ ...draft, openai: { channel_id: 0, model: '', category_thresholds: {} } });
-            return;
-        }
-        saveConfig({ ...draft, openai: null }, t('openai.off'));
+    const setOpenAIMode = (mode: 'off' | 'observe' | 'block') => {
+        const source = draft.openai;
+        if (source && shouldPersist(source)) saveScope({ ...draft, openai: { ...source, mode } });
+        else if (mode === 'off') saveScope({ ...draft, openai: null });
+        else mutateOpenAI({ mode });
     };
 
-    // 页面只展示保存闸门返回的问题，实际校验集中在 requestAuditSaveIssue。
     const saveConfig = (update: ConfigUpdate, successMessage?: string, onSaved?: () => void): boolean => {
-        // 预演按 enqueue 的同一口径算 next：闸门看的就是真会发出去的那份配置。
+        if (baseSaving || error) return false;
         const next = saveQueue.peek(configUpdater(update), draft);
         const issue = requestAuditSaveIssue(next);
         if (issue) {
             toast.error(t(SAVE_ISSUE_KEY[issue]));
             return false;
         }
-        // 决策方法只在有「启用 + 自然语言说明非空」的规则时才真调 /v1/decisions：只提示不拦（纯本地/OpenAI 照旧能存）。
         if (requestAuditDecisionNeedsRule(next)) toast.warning(t('decision.rulesRequired'));
         saveConfigRaw(() => next, successMessage, onSaved);
         return true;
     };
-    // 范围改动：能存就存；被闸门拦住时仍把意图留在草稿里并说清原因（总览卡的状态徽标会是「草稿」）。
     const saveScope = (next: RequestAuditConfig): boolean => {
         const saved = saveConfig(next);
         if (!saved) setDraft(next);
         return saved;
     };
-    // 预设包（快速开始卡 / 决策卡一键导入共用）：并进草稿再走同一套保存闸门；没有新增就不保存、不提示。
     const applyPresetPack = (packId: PresetPackId, locale: string = pageLocale): number => {
         const { rules, added } = mergePresetPack(draft.rules, packId, locale);
         if (added === 0) return 0;
@@ -234,7 +255,6 @@ export function useRiskAuditPage(plans: AccessPlan[] = [], pageLocale = 'en') {
         return added;
     };
     const upsertRule = (next: RequestAuditRule) => {
-        // 换 id 也算改同一条：按打开弹窗时那条的原 id 定位，不能按新 id 找（否则会多出一条）。
         const originalId = editing?.mode === 'edit' ? editing.rule.id : null;
         const rules = originalId
             ? draft.rules.map((rule) => (rule.id === originalId ? next : rule))
@@ -253,17 +273,14 @@ export function useRiskAuditPage(plans: AccessPlan[] = [], pageLocale = 'en') {
     const patchRule = (rule: RequestAuditRule, patch: Partial<RequestAuditRule>) => {
         saveConfig((prev) => ({ ...prev, rules: prev.rules.map((item) => (item.id === rule.id ? { ...item, ...patch } : item)) }));
     };
-    // 拦截反馈（方式 + 文案）：走同一个保存队列，连点两个开关也只能按顺序落库。
     const saveBlockResponse = (patch: Pick<RequestAuditConfig, 'block_response_mode' | 'block_message'>) => saveConfig((prev) => ({ ...prev, ...patch }));
     const enabledRules = draft.rules.filter((rule) => rule.enabled).length;
-    // Key 列：能对上列表里的名字就用名字，对不上就按 id 后 4 位（不编名字、不露 key）。
     const recordKeyLabel = (apiKeyId: number): string => {
         if (!apiKeyId) return '—';
         const match = keys.find((apiKey) => apiKey.id === apiKeyId);
         if (match && match.name) return match.name;
         return `#${String(apiKeyId).slice(-4)}`;
     };
-    // 归属用户：优先 Key 上的真实用户名，其次记录或 Key 上的用户 ID；不脱敏、不造假名。
     const recordOwnerLabel = (record: RequestAuditRecord): string => {
         const match = record.api_key_id ? keys.find((apiKey) => apiKey.id === record.api_key_id) : undefined;
         const name = (match?.user_name ?? '').trim();
@@ -273,11 +290,9 @@ export function useRiskAuditPage(plans: AccessPlan[] = [], pageLocale = 'en') {
         if (userID > 0) return `#${userID}`;
         return '';
     };
-    // 记录徽标一律走 record-view 的纯函数（拦截 > 部分未覆盖 > 放行但命中(warn) > 放行 > 已解除 > 配置不完整 > 未审）。
     const partiallyUncovered = (record: RequestAuditRecord): boolean => recordPartiallyUncovered(record);
     const recordVerdictTone = (record: RequestAuditRecord) => recordVerdictToneOf(recordVerdictKind(record));
     const recordVerdictLabel = (record: RequestAuditRecord): string => t(RECORD_VERDICT_LABEL_KEY[recordVerdictKind(record)]);
-    // 政策拒绝三类事件（next-1130 第 2 件）：初次拒绝 / 重发拦截 / 管理员解除。
     const recordPolicyEventLabel = (record: RequestAuditRecord): string => {
         if (record.policy_event === 'initial_rejection') return t('records.policyInitial');
         if (record.policy_event === 'replay_blocked') return t('records.policyReplay');
@@ -291,17 +306,9 @@ export function useRiskAuditPage(plans: AccessPlan[] = [], pageLocale = 'en') {
     }));
     const modelOptions: SearchableSelectOption[] = channelModels.map((model) => ({ value: model, label: model }));
     const openaiModelOptions: SearchableSelectOption[] = openaiModels.map((model) => ({ value: model, label: model }));
-    // 两条方法的下拉先列「类型对得上的渠道」（8 = OpenAI 决策 / 9 = OpenAI 审查），其余照常跟在后面。
     const decisionChannelOptions = partitionChannelOptions(channelOptions, channels, CHANNEL_TYPE_OPENAI_DECISIONS, 'Decisions');
     const openaiChannelOptions = partitionChannelOptions(channelOptions, channels, CHANNEL_TYPE_OPENAI_MODERATION, 'Moderation');
 
-    // ── 一次性连通性测试（Track 12）───────────────────────────────────────────
-    // 决策模型 → /v1/decisions，OpenAI 审查 → /v1/moderations。两条方法各持一份
-    // useModelTest()：pending 与结果互不影响，一条在飞不会把另一条按灰。
-    //
-    // 结果按发起时的「渠道:模型」快照 key 绑定：选中的渠道/模型一变（含设置回刷把草稿
-    // 整个换掉、OpenAI 被关掉），旧结果立刻不再显示，且在飞的请求回来也不采信
-    // （seq 失效 = 不写状态、不 toast）——A→B→A 也不能把上一轮旧测试的绿灯接回来。
     const decisionModelTest = useModelTest();
     const openaiModelTest = useModelTest();
     const decisionModelTestSeq = useRef(0);
@@ -309,17 +316,13 @@ export function useRiskAuditPage(plans: AccessPlan[] = [], pageLocale = 'en') {
     const [decisionConnRun, setDecisionConnRun] = useState<MethodConnectivityRun | null>(null);
     const [openaiConnRun, setOpenaiConnRun] = useState<MethodConnectivityRun | null>(null);
 
-    const decisionTestModel = (draft.model ?? '').trim();
+    const decisionTestModel = base.model.trim();
     const openaiTestModel = (draft.openai?.model ?? '').trim();
-    const decisionConnKey = draft.channel_id > 0 && decisionTestModel !== '' ? `${draft.channel_id}:${decisionTestModel}` : '';
-    const openaiConnKey = draft.openai && draft.openai.channel_id > 0 && openaiTestModel !== ''
+    const decisionConnKey = base.channel_id > 0 && decisionTestModel !== '' ? `${base.channel_id}:${decisionTestModel}` : '';
+    const openaiConnKey = draft.openai && draft.openai.mode !== 'off' && draft.openai.channel_id > 0 && openaiTestModel !== ''
         ? `${draft.openai.channel_id}:${openaiTestModel}`
         : '';
 
-    // key 一变就作废旧结果与在飞请求。用提交同步的 layout 阶段（见 useCommitSyncEffect）：
-    // render 期不改 ref/state（React Compiler 开着，render 必须是纯的），
-    // 但也不能等到 passive effect 那一拍——否则写完选择到 effect 之间的微任务里
-    // 抵达的旧请求结果会被当成当前选择的结果。
     useCommitSyncEffect(() => {
         decisionModelTestSeq.current += 1;
         setDecisionConnRun((current) => (current && current.key === decisionConnKey ? current : null));
@@ -329,32 +332,23 @@ export function useRiskAuditPage(plans: AccessPlan[] = [], pageLocale = 'en') {
         setOpenaiConnRun((current) => (current && current.key === openaiConnKey ? current : null));
     }, [openaiConnKey]);
 
-    // 只有「当前这个 key」的运行态可见：换掉之后即使 state 还没清，也不会闪一下旧结果。
     const decisionConnView = decisionConnRun && decisionConnRun.key === decisionConnKey ? decisionConnRun : null;
     const openaiConnView = openaiConnRun && openaiConnRun.key === openaiConnKey ? openaiConnRun : null;
-    // 真正的「在飞」权威口径是各自那份 mutation 的 isPending：选中的渠道/模型换掉后，
-    // 旧请求仍在这条方法上跑（本地 run 已被 key 作废清空），按钮必须继续按灰直到它落地，
-    // 否则同一条方法能被连点出两次并行上游请求。另一条方法有自己的一份，互不影响。
     const decisionTesting = decisionModelTest.isPending || decisionConnView?.pending === true;
     const openaiTesting = openaiModelTest.isPending || openaiConnView?.pending === true;
-    // 未选齐 / OpenAI 关掉的按钮要能自己解释为什么点不动（文案都在 riskAudit 命名空间）。
     const decisionConnTitle = decisionConnKey === '' ? t('connectivity.selectRequired') : '';
-    const openaiConnTitle = !draft.openai
+    const openaiConnTitle = !draft.openai || draft.openai.mode === 'off'
         ? t('connectivity.openaiDisabled')
         : openaiConnKey === '' ? t('connectivity.selectRequired') : '';
 
     const runDecisionConnectivityTest = () => {
         const model = decisionTestModel;
-        const channelID = draft.channel_id;
-        // 没选齐、或在测：按钮本来就是 disabled，这里再兜一层（回车/代码调用也不发）；
-        // isPending 是权威口径（选中的渠道/模型换掉后旧请求还在跑也算在测）。
+        const channelID = base.channel_id;
         if (channelID <= 0 || model === '' || decisionModelTest.isPending || decisionConnView?.pending) return;
         const key = decisionConnKey;
         const seq = decisionModelTestSeq.current + 1;
         decisionModelTestSeq.current = seq;
         setDecisionConnRun({ seq, key, pending: true, result: null });
-        // 每次回调都现取「当前」seq：选中的渠道/模型换掉（或又发起了一次）之后才到的
-        // 结果一律丢弃——不写状态、不 toast，免得给 B 看到 A 的绿灯。
         const accept = (result: MethodConnectivityResult): boolean => {
             if (decisionModelTestSeq.current !== seq) return false;
             setDecisionConnRun((current) => (current && current.seq === seq ? { ...current, pending: false, result } : current));
@@ -362,8 +356,6 @@ export function useRiskAuditPage(plans: AccessPlan[] = [], pageLocale = 'en') {
         };
         decisionModelTest.mutate(
             {
-                // 单模型也走 models 数组（与渠道测试同一口径，后端按 models fan-out）；
-                // 不再发单数 model。
                 models: [model],
                 channel_id: channelID,
                 test_upstream_endpoint: true,
@@ -388,7 +380,6 @@ export function useRiskAuditPage(plans: AccessPlan[] = [], pageLocale = 'en') {
                         });
                         return;
                     }
-                    // 后端回了结果但这次测试没过：原因同样要脱敏（可能带上游地址/凭据）。
                     const reason = sanitizeChannelTestError((result?.error ?? '').trim()) || t('connectivity.unknownError');
                     if (!accept({ ok: false, path: '', seconds: '', reason })) return;
                     toast.error(t('connectivity.failed'), { description: reason });
@@ -405,7 +396,7 @@ export function useRiskAuditPage(plans: AccessPlan[] = [], pageLocale = 'en') {
     const runOpenAIConnectivityTest = () => {
         const openai = draft.openai;
         const model = openaiTestModel;
-        if (!openai || openai.channel_id <= 0 || model === '' || openaiModelTest.isPending || openaiConnView?.pending) return;
+        if (!openai || openai.mode === 'off' || openai.channel_id <= 0 || model === '' || openaiModelTest.isPending || openaiConnView?.pending) return;
         const key = openaiConnKey;
         const seq = openaiModelTestSeq.current + 1;
         openaiModelTestSeq.current = seq;
@@ -454,25 +445,21 @@ export function useRiskAuditPage(plans: AccessPlan[] = [], pageLocale = 'en') {
         );
     };
 
-    // 配置不完整红条（fix/audit-legacy-config + Fusion 18:01 合成口径）：启用但决策渠道/模型
-    // 未选齐时顶置硬警告。其他方法（OpenAI/本地词条）已在审时，文案限定为决策方法——
-    // 此时决策方法逐笔记「配置不完整·未审」，其余方法照常执行。
-    const decisionsIncomplete = draft.enabled && (draft.channel_id <= 0 || !draft.model.trim());
-    const otherMethodsActive = Boolean(draft.openai && draft.openai.channel_id > 0 && (draft.openai.model ?? '').trim())
-        || draft.rules.some(ruleHasUsableLiterals);
-    // 保留策略提示（页面只展示、不编辑）：缺省/非法值按后端默认 30/180 天。
+    const decisionsIncomplete = draft.enabled && draft.decision?.mode !== 'off' && (draft.channel_id <= 0 || !draft.model.trim());
+    const otherMethodsActive = Boolean(draft.openai && draft.openai.mode !== 'off' && draft.openai.channel_id > 0 && (draft.openai.model ?? '').trim())
+        || (draft.local?.mode !== 'off' && draft.rules.some(ruleHasUsableLiterals));
     const retention = effectiveRetentionDays(draft);
 
     return {
         t, raw, config, error, isLoading, setSetting, channelItems, keys, keysLoading, plans, draft, setDraft, syncedRaw, setSyncedRaw, editing, setEditing,
+        base, setBaseDraft, saveBase, baseSaving, clearing, clearCache, recordLogID, setRecordLogID, detailLogID, setDetailLogID,
         recordMethodFilter, setRecordMethodFilter, recordVerdictFilter, setRecordVerdictFilter,
         recordsPage, setRecordsPage, expandedRecords, setExpandedRecords, recordsQuery, records, recordsTotal, recordsTotalPages,
         releasePolicyBlock, releasingBlockID, setReleasingBlockID, handleReleasePolicyBlock, toggleRecord, costQuery, costRows, costTotals,
-        channels, openaiChannel, openaiModels, currentChannel, channelModels, saveConfigRaw, pickChannel, mutateOpenAI, pickOpenAIChannel, toggleOpenAI,
+        channels, openaiChannel, openaiModels, currentChannel, channelModels, saveConfigRaw, pickChannel, mutateOpenAI, pickOpenAIChannel, setOpenAIMode,
         saveConfig, saveScope, upsertRule, removeRule, toggleRule, patchRule, saveBlockResponse, enabledRules, recordKeyLabel, recordOwnerLabel,
         partiallyUncovered, recordVerdictTone, recordVerdictLabel, recordPolicyEventLabel, channelOptions, modelOptions, openaiModelOptions,
         decisionChannelOptions, openaiChannelOptions, locale: pageLocale, applyPresetPack, decisionsIncomplete, otherMethodsActive, retention,
-        // Track 12 一次性连通性测试：两条方法各自的 pending / 结果 / 按钮文案。
         connectivity: {
             decision: {
                 testing: decisionTesting,

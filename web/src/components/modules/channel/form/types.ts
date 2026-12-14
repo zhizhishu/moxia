@@ -25,6 +25,8 @@ export interface ChannelFormData {
     race_delay_ms: number;
     key_select_strategy: KeySelectStrategy;
     disable_circuit_breaker: boolean;
+    circuit_mode?: Channel['circuit_mode'];
+    max_rest_seconds?: number;
     // 主动探测（P3）：0 = 沿用全局；空模型 = 跟熔断的模型一样。
     probe_enabled: boolean;
     probe_daily_cap: number;

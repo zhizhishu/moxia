@@ -135,10 +135,17 @@ export function strategyKeys(routeMode?: string): { labelKey: string; descKey: s
     return { labelKey: 'strategyDefault', descKey: '' };
 }
 
+function skippedLabel(status: string) {
+    if (status === 'circuit_open') return 'circuitOpenStatus';
+    if (status === 'resting') return 'restingStatus';
+    if (status === 'risk_stop') return 'riskStopStatus';
+    return status === 'skipped' ? 'skippedStatus' : '';
+}
+
 /** 成功判定优先看后端状态，再看 HTTP 码；都没有时以无报错兜底。 */
 function trySucceeded(attempt: RoutingTry): boolean {
     if (attempt.status === 'success') return true;
-    if (attempt.status === 'error' || attempt.status === 'skipped') return false;
+    if (attempt.status === 'error' || skippedLabel(attempt.status)) return false;
     if (typeof attempt.http_status === 'number' && attempt.http_status > 0) {
         return attempt.http_status >= 200 && attempt.http_status < 300;
     }
@@ -173,6 +180,10 @@ export function buildDecisionSteps(trace: RoutingTrace, t: Translate, mask: bool
     };
     const caller = callerTitleOf(trace, mask, t('unknownUser'));
     push('why', t('storyStepRequest', { caller, model: trace.model, endpoint: trace.endpoint || '-' }));
+    if (trace.status === 'blocked') {
+        push('aside', t('blockedStatus'));
+        return steps;
+    }
     const strategy = strategyKeys(trace.route_mode);
     const plan = trace.access_plan_name || trace.group_name || '';
     if (plan || trace.route_mode) {
@@ -187,12 +198,16 @@ export function buildDecisionSteps(trace: RoutingTrace, t: Translate, mask: bool
     }
     for (const candidate of candidates) {
         if (candidate.skip_reason) {
-            push('aside', t('storyStepTrySkipped', { channel: candidate.channel_name, reason: candidate.skip_reason }));
+            const key = skippedLabel(candidate.skip_reason);
+            push('aside', t('storyStepTrySkipped', { channel: candidate.channel_name, reason: key ? t(key) : candidate.skip_reason }));
         }
     }
     tries.forEach((attempt) => {
         const channel = attempt.channel_name || `#${attempt.channel_id}`;
-        if (!attempt.done) {
+        const skipped = skippedLabel(attempt.status);
+        if (skipped) {
+            push('aside', t('storyStepTrySkipped', { channel, reason: t(skipped) }));
+        } else if (!attempt.done) {
             push('wait', t('storyStepTryRunning', { channel, model: modelOf(attempt, trace) }));
         } else if (trySucceeded(attempt)) {
             push('ok', t('storyStepTryOk', {
@@ -206,7 +221,7 @@ export function buildDecisionSteps(trace: RoutingTrace, t: Translate, mask: bool
         }
     });
     if (looksCanceled(trace)) push('aside', t('storyStepCanceled', { caller }));
-    const retries = Math.max(0, tries.length - 1);
+    const retries = Math.max(0, tries.filter((attempt) => !skippedLabel(attempt.status)).length - 1);
     if (retries > 0) push('aside', t('retryBadge', { count: retries }));
     const tokens = (trace.input_tokens ?? 0) + (trace.output_tokens ?? 0);
     if (tokens > 0) {
@@ -222,10 +237,13 @@ export function buildDecisionSteps(trace: RoutingTrace, t: Translate, mask: bool
 /** 舞台脚下的一句话：失败/取消 > 粘性命中 > 回退 > 已答 > 正在试 > 刚路由。 */
 export function buildCaptionSummary(trace: RoutingTrace, t: Translate, mask: boolean): string {
     const tries = trace.tries ?? [];
+    if (trace.status === 'blocked') return t('blockedStatus');
     const last = tries[tries.length - 1];
+    const skipped = last && skippedLabel(last.status);
+    if (skipped) return t(skipped);
     const caller = callerTitleOf(trace, mask, t('unknownUser'));
     if (looksCanceled(trace)) return t('capCanceled', { caller });
-    const failed = [...tries].reverse().find((attempt) => attempt.done && !trySucceeded(attempt));
+    const failed = [...tries].reverse().find((attempt) => attempt.done && !skippedLabel(attempt.status) && !trySucceeded(attempt));
     if (failed && (!last || !trySucceeded(last))) {
         const channel = failed.channel_name || `#${failed.channel_id}`;
         const error = failed.error_msg ? (mask ? maskText(failed.error_msg) : failed.error_msg) : tryStatusText(failed);
@@ -314,7 +332,7 @@ export function buildChannelHealthList(routes: RoutingTrace[]): ChannelHealth[] 
             counted.add(dedupeKey);
             if (attempt.channel_name) acc.channelName = attempt.channel_name;
             if (attempt.upstream_model) acc.modelSet.add(attempt.upstream_model);
-            if (attempt.done) {
+            if (attempt.done && !skippedLabel(attempt.status)) {
                 acc.touched = true;
                 if (trySucceeded(attempt)) acc.okCount += 1;
                 else acc.errCount += 1;

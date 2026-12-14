@@ -80,3 +80,9 @@ test('plain prompt and non-JSON text fall back cleanly without masking', () => {
     assert.deepEqual(out.messages, []);
     assert.equal(samplePreviewText(plain), plain);
 });
+test('原文预览只取开头，抽屉仍能解析完整原文', () => {
+    const body = '梅'.repeat(100) + '尾字';
+    const raw = JSON.stringify({ prompt: body });
+    assert.equal(samplePreviewText(raw), '梅'.repeat(96) + '…');
+    assert.equal(extractReadableMessages(raw).messages[0].text, body);
+});

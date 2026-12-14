@@ -102,11 +102,10 @@ export interface StageViewProps {
 const MAX_CALLERS = 4;
 const ACCOUNT_FOLD = 6;
 const PICK_LABEL: Record<RequestStatus, string> = {
-    running: 'answering',
-    answered: 'answered',
-    failed: 'failedStatus',
-    canceled: 'canceledStatus',
-    skipped: 'skippedStatus',
+    running: 'answering', answered: 'answered',
+    failed: 'failedStatus', canceled: 'canceledStatus',
+    skipped: 'skippedStatus', blocked: 'blockedStatus',
+    circuit_open: 'circuitOpenStatus', resting: 'restingStatus', risk_stop: 'riskStopStatus',
 };
 
 function cx(...parts: Array<string | false | null | undefined>): string {

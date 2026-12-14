@@ -177,7 +177,7 @@
     "migration": "迁移",
     "prompt": "提示词",
     "audit": "检测",
-    "risk-audit": "审查",
+    "risk-audit": "决策与审查",
     "log": "日志",
     "setting": "设置",
     "redact": "凭据脱敏",
@@ -1615,7 +1615,10 @@
       "showHead": "看开头",
       "showTail": "看末尾",
       "showAll": "展开已保存内容",
-      "closeDetail": "关闭详情"
+      "closeDetail": "关闭详情",
+      "resting": "温和休息",
+      "risk_stop": "风控停手",
+      "auditRecords": "查看审查记录"
     },
     "tabs": {
       "live": "实时",
@@ -1686,7 +1689,13 @@
         "open": "已暂停",
         "remaining": "暂停 {seconds} 秒",
         "reset": "恢复使用",
-        "tooltip": "已暂停 {count} 项，点击恢复"
+        "tooltip": "已暂停 {count} 项，点击恢复",
+        "base": "决策底座",
+        "scheduled": "已发起试探",
+        "resting": "温和休息中",
+        "riskStop": "风控停手",
+        "probe": "立即试探",
+        "needProbe": "请先启用一把 Key 并选择模型"
       },
       "toast": {
         "enabled": "渠道已启用",
@@ -1959,7 +1968,20 @@
         "summaryNone": "未设置",
         "summaryHeaders": "{count} 个请求头"
       },
-      "gateTpm": "每分钟 token 数（估算输入和实际输出）"
+      "gateTpm": "每分钟 token 数（估算输入和实际输出）",
+      "protection": {
+        "title": "渠道保护",
+        "standard": "标准保护",
+        "gentle": "半关 · 温和恢复",
+        "direct": "全关 · 强行直连",
+        "standardHint": "渠道连续出错时先暂停，确认恢复后再用。",
+        "gentleHint": "有其他渠道时，先让出错的渠道歇一会儿。只剩这一条时仍会尝试。",
+        "directHint": "不因连续出错暂停，每次都尝试连接。",
+        "cap": "最长休息上限",
+        "minutes": "{n} 分钟",
+        "default": "按全局默认",
+        "capHint": "只对普通宕机生效，不缩短风控停手。"
+      }
     },
     "list": {
       "endpointFilter": "协议",
@@ -3284,15 +3306,15 @@
     "saveFailed": "保存失败",
     "invalidConfig": "审查设置格式有误，修改后再保存：{error}",
     "decision": {
-      "title": "决策模型",
+      "title": "决策模型公共配置",
       "desc": "按规则给请求打分",
       "master": "总开关",
       "masterOn": "审查已开启",
       "masterOff": "审查已关闭",
-      "channel": "审查渠道",
+      "channel": "决策渠道",
       "channelTip": "可直接用 OpenAI 兼容渠道，共用该渠道的 Key 和限额。渠道停用或没有可用 Key 时，这一步记为「未审查」。",
       "channels": "审查渠道",
-      "model": "审查模型",
+      "model": "决策模型",
       "modelTip": "和渠道测试使用同一份模型列表。",
       "pickChannel": "选择渠道",
       "searchChannel": "搜渠道名 / 编号 / 模型…",
@@ -3301,15 +3323,13 @@
       "searchModel": "搜模型名…",
       "noModel": "该渠道没有可选模型",
       "disabledSuffix": "（未启用）",
-      "threshold": "新建规则预填阈值",
-      "thresholdTip": "只预填新规则。已有规则仍用各自的阈值。",
       "incompleteRequired": "启用前必须先选好审查渠道和审查模型。",
       "modelRequired": "必选",
       "channelRequired": "必选",
       "thresholdUnit": "满分 1",
       "sampleTest": "用示例请求试审查",
       "sampleTestUnavailable": "暂不支持示例试审查，先用渠道测试里的一次真实请求对照",
-      "note": "只审查部分内容。结果保留 1 小时，缓存不存原文。出错或 2 秒内没收到结果时，这一步放行并记为「未审查」。",
+      "note": "长内容只审查部分片段。超时默认 2 秒，可调整；超时或调用失败记为未审查。拦截结果缓存 10 分钟，放行结果缓存 1 小时，缓存不存原文。",
       "scope": "审查范围",
       "scopeTip": "全站审查所有请求，自定义只审所选范围。排除项始终不审。",
       "scopeOff": "关闭",
@@ -3321,7 +3341,11 @@
       "scopeSelected": "已选 {n} 个",
       "scopeNeedChannel": "至少包含一个方案、渠道或方案内渠道，否则没有请求会被审查。",
       "rulesRequired": "至少启用一条写有判断指令的规则，才会调用决策模型。",
-      "noteTitle": "审查方式"
+      "noteTitle": "审查方式",
+      "timeout": "超时（秒）",
+      "timeoutInvalid": "请输入 1 到 60 的整数",
+      "saveBase": "保存配置",
+      "cleanupFailed": "公共配置已保存，旧审查配置未清理成功。请重试。"
     },
     "rules": {
       "title": "规则",
@@ -3345,40 +3369,9 @@
       "editRule": "编辑规则 {name}",
       "saved": "「{name}」已保存",
       "deleted": "规则已删除",
-      "colKeywords": "关键词"
-    },
-    "keys": {
-      "title": "哪些 Key 开了审查",
-      "tab": "Key 审查",
-      "desc": "默认关闭；打开后按这把 Key 的阈值计分，空着就用规则默认",
-      "selected": "已选 {n}",
-      "batchOn": "批量启用",
-      "batchOff": "批量关闭",
-      "key": "Key",
-      "owner": "归属",
-      "audit": "审查",
-      "threshold": "阈值覆盖",
-      "thresholdHint": "只影响这一把 Key；空着 = 用规则自己的阈值（默认 0.8）",
-      "useDefault": "用规则默认",
-      "hits7d": "近 7 天审查",
-      "hitCount": "命中",
-      "hitsUnavailable": "按 Key 聚合的命中数暂未统计",
-      "lastUsed": "{when}用过",
-      "neverUsed": "没用过",
-      "selectAll": "全选这一页",
-      "selectOne": "选中 {name}",
-      "turnOn": "打开",
-      "turnOff": "关闭",
-      "summary": "{total} 个 Key · {on} 个开着审查",
-      "summaryHint": "勾选后可以批量开关；阈值只影响这一把 Key",
-      "turnedOn": "「{name}」已开启审查",
-      "turnedOff": "「{name}」已关闭审查",
-      "thresholdSaved": "「{name}」的阈值已保存",
-      "saveFailed": "保存失败",
-      "batchDoneOn": "已开启 {n} 个 Key 的审查",
-      "batchDoneOff": "已关闭 {n} 个 Key 的审查",
-      "batchFailed": "有 {n} 个 Key 没改成，看日志或重试",
-      "empty": "暂无 Key"
+      "colKeywords": "关键词",
+      "alwaysReview": "始终复判",
+      "hits7d": "近 7 天命中"
     },
     "records": {
       "title": "审查记录",
@@ -3449,7 +3442,14 @@
       "reasonNoInput": "没有可送审的内容",
       "reasonWithDetail": "{text}：{detail}",
       "reasonRaw": "原始原因",
-      "verdictWarn": "放行 · 警告"
+      "verdictWarn": "放行 · 警告",
+      "verdictObserve": "只记录",
+      "cleared": "已清空 {n} 条缓存",
+      "clearCache": "清空拦截缓存",
+      "clearLog": "日志 #{id}",
+      "openLog": "查看日志",
+      "logError": "日志暂时打不开，请稍后重试。",
+      "stages": "展开 {n} 条记录"
     },
     "cost": {
       "title": "近 7 天审查费用",
@@ -3603,7 +3603,8 @@
       "stateOff": "未启用",
       "stateSaving": "保存中…",
       "stateInactive": "已启用，但当前未生效",
-      "noAudit": "按当前配置，没有请求会接受审查。"
+      "noAudit": "按当前配置，没有请求会接受审查。",
+      "blocksByStage": "拦截：本地 {local} · OpenAI {openai} · 决策 {decisions} · 输出 {reply} · 上游 {policy}"
     },
     "scope": {
       "title": "生效范围",
@@ -3632,7 +3633,23 @@
       "needInclude": "保存前，请在包含列表中至少添加一个方案、渠道或方案内渠道。",
       "previewExcludedAll": "所选范围已全部排除，暂不审查。"
     },
-    "channelsClear": "清空"
+    "channelsClear": "清空",
+    "stage": {
+      "title": "审查顺序与复判",
+      "local": "本地词条",
+      "openai": "OpenAI 审查",
+      "decision": "决策模型",
+      "off": "关",
+      "observe": "只记录",
+      "block": "拦截",
+      "escalate": "按需复判",
+      "always": "每次复判",
+      "low": "灰区下限",
+      "high": "灰区上限",
+      "saveGray": "保存灰区",
+      "badGray": "上下限应在 0 到 1 之间，且下限小于上限。",
+      "warning": "OpenAI 不会按这些自定义指令判断：{names}。如需每次检查，请勾选「始终复判」。"
+    }
   },
   "prompt": {
     "identityBuilder": {
@@ -3766,7 +3783,11 @@
     "channelTripped": "已熔断",
     "channelIdle": "空闲",
     "channelTally": "成功 {ok} · 失败 {err}",
-    "noChannelsYet": "暂无渠道数据"
+    "noChannelsYet": "暂无渠道数据",
+    "circuitOpenStatus": "熔断中",
+    "restingStatus": "温和休息",
+    "riskStopStatus": "风控停手",
+    "blockedStatus": "已拦截"
   },
   "policyScope": {
     "scope": {
