@@ -69,6 +69,7 @@ const stub = {
     'next-intl': intl,
     '@/api/endpoints/access-plan': { useAccessPlanList: () => ({ data: [], isLoading: false }) },
     '@/api/endpoints/apikey': { useAPIKeyList: () => ({ data: [], isLoading: false }) },
+    '@/api/endpoints/log': { fetchLogById: async () => null },
     '@/api/endpoints/channel': {
         ChannelType: { OpenAIChat: 0, OpenAIResponse: 1, Anthropic: 2, Gemini: 3, OpenAI: 5, CustomOpenAIChat: 6, SystemOne: 7, OpenAIDecisions: 8, OpenAIModeration: 9 },
         useChannelList: () => ({ data: [{ raw: { id: 5, name: 'audit fixture', enabled: true, selected_models: [modelName] } }] }),
@@ -94,6 +95,8 @@ const stub = {
     '@/lib/utils': { cn: (...values) => values.filter(Boolean).join(' ') },
     './channel-multiselect': { ChannelMultiSelect: () => null },
     './rule-dialog': { RuleDialog: () => null },
+    '../log/Item': { LogCard: () => null },
+    '../navbar/nav-store': { useNavStore: { getState: () => ({ setActiveItem() {} }) } },
 };
 
 function compile(base) {
@@ -132,7 +135,7 @@ function compile(base) {
 }
 
 const { RiskAudit } = compile(path.join(src, 'components/modules/risk-audit/index.tsx'));
-function render(config, visibleRecords = [], dailyRows = [], initialTab = 'decisions') {
+function render(config, visibleRecords = [], dailyRows = [], initialTab = 'review') {
     raw = JSON.stringify(config);
     records = visibleRecords;
     rows = dailyRows;
@@ -148,7 +151,8 @@ switch (process.argv[1]) {
 case 'legacy-banner':
     for (const config of [rawBase, { ...rawBase, model: '' }, { ...rawBase, model: '  ' }]) {
         const html = render(config);
-        const top = beforeSection(html, '>' + messages.riskAudit.decision.title + '<');
+        assert.ok(html.includes('>' + messages.riskAudit.decision.title + '<'), 'missing top-of-page decision base card');
+        const top = beforeSection(html, '<fieldset');
         const alerts = [...top.matchAll(/<([a-z][\w-]*)\b([^>]*\brole="alert"[^>]*)>([\s\S]*?)<\/\1>/gi)];
         const banner = alerts.find((match) => match[3].replace(/<[^>]+>/g, '').includes(warning));
         assert.ok(banner, 'missing top-of-page alert: ' + warning);
