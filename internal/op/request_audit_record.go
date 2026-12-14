@@ -3,6 +3,7 @@ package op
 import (
 	"context"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/zhizhishu/moxia/internal/db"
@@ -22,21 +23,25 @@ const (
 // RequestAuditRecordListFilter 是拦截记录列表的查询条件。
 // APIKeyID 为 0 = 不按 Key 过滤（风控审查页默认看全部）。
 type RequestAuditRecordListFilter struct {
-	APIKeyID int
-	Method   string
-	Verdict  string
-	Page     int
-	PageSize int
+	RelayLogID int64
+	APIKeyID   int
+	Method     string
+	Verdict    string
+	Page       int
+	PageSize   int
 }
 
 func (f RequestAuditRecordListFilter) Valid() bool {
+	if f.RelayLogID < 0 {
+		return false
+	}
 	switch f.Method {
 	case "", requestaudit.MethodDecisions, requestaudit.MethodOpenAI, requestaudit.MethodLocal, requestaudit.MethodReplyLocal, "policy":
 	default:
 		return false
 	}
 	switch f.Verdict {
-	case "", "block", "warn", "unaudited", "pass", "released", "abnormal":
+	case "", "block", "warn", "unaudited", "pass", "released", "observe", "abnormal":
 		return true
 	}
 	return false
@@ -63,6 +68,9 @@ func RequestAuditRecordList(ctx context.Context, f RequestAuditRecordListFilter)
 	// 拿 Count 之后的对象继续 Find 会把 count(*) 的 select 带过去。
 	scoped := func() *gorm.DB {
 		q := db.GetDB().WithContext(ctx).Model(&model.RequestAuditRecord{})
+		if f.RelayLogID > 0 {
+			q = q.Where("relay_log_id = ?", f.RelayLogID)
+		}
 		if f.APIKeyID > 0 {
 			q = q.Where("api_key_id = ?", f.APIKeyID)
 		}
@@ -83,10 +91,10 @@ func RequestAuditRecordList(ctx context.Context, f RequestAuditRecordListFilter)
 			q = q.Where(warning)
 		case "abnormal":
 			// 部分覆盖仍记 pass；兼容早期只标出缺失类别的写法。
-			q = q.Where("(verdict IN ('block', 'unaudited') OR "+warning+
+			q = q.Where("(verdict IN ('block', 'unaudited', 'observe') OR "+warning+
 				" OR (verdict = 'pass' AND (reason LIKE ? OR reason LIKE ?)))",
 				"partially uncovered:%", "uncovered categories:%")
-		case "block", "unaudited", "pass", "released":
+		case "block", "unaudited", "pass", "released", "observe":
 			q = q.Where("verdict = ?", f.Verdict)
 		}
 		return q
@@ -149,6 +157,51 @@ type RequestAuditCostDay struct {
 // 跨库写法（Fusion 18:01）：时间下界和按天分桶都在 Go 侧算——date() 是 SQLite 专用，
 // MySQL/PostgreSQL 部署不能用。只扫需要的列，按 UTC 日期聚合（与 created_at 展示口径一致）。
 func RequestAuditCostByDay(ctx context.Context, days int) ([]RequestAuditCostDay, error) {
+	report, err := RequestAuditCosts(ctx, days)
+	return report.Rows, err
+}
+
+type AuditBlocksByStage struct {
+	Local     int64 `json:"local"`
+	OpenAI    int64 `json:"openai"`
+	Decisions int64 `json:"decisions"`
+	Reply     int64 `json:"reply"`
+	Policy    int64 `json:"policy"`
+}
+
+func (b *AuditBlocksByStage) add(method, policy string) {
+	if policy != "" {
+		b.Policy++
+		return
+	}
+	switch method {
+	case requestaudit.MethodLocal:
+		b.Local++
+	case requestaudit.MethodOpenAI:
+		b.OpenAI++
+	case requestaudit.MethodReplyLocal:
+		b.Reply++
+	case "", requestaudit.MethodDecisions:
+		b.Decisions++
+	}
+}
+
+type AuditRuleHit struct {
+	RuleID string    `json:"rule_id"`
+	Hits   int64     `json:"hits"`
+	Blocks int64     `json:"blocks"`
+	LastAt time.Time `json:"last_at"`
+}
+
+type RequestAuditCostReport struct {
+	Rows          []RequestAuditCostDay `json:"rows"`
+	BlocksByStage AuditBlocksByStage    `json:"blocks_by_stage"`
+	RuleHits      []AuditRuleHit        `json:"rule_hits"`
+}
+
+// 按 UTC 自然日拆账，规则统计固定看近 7 日。一次扫描，不加载任何原文。
+func RequestAuditCosts(ctx context.Context, days int) (RequestAuditCostReport, error) {
+	var report RequestAuditCostReport
 	if days < 1 {
 		days = 7
 	}
@@ -157,6 +210,7 @@ func RequestAuditCostByDay(ctx context.Context, days int) ([]RequestAuditCostDay
 	}
 	type row struct {
 		CreatedAt    time.Time
+		PolicyEvent  string
 		Method       string
 		Called       bool
 		Verdict      string
@@ -170,15 +224,39 @@ func RequestAuditCostByDay(ctx context.Context, days int) ([]RequestAuditCostDay
 	var rows []row
 	today := time.Now().UTC().Truncate(24 * time.Hour)
 	err := db.GetDB().WithContext(ctx).Model(&model.RequestAuditRecord{}).
-		Select("created_at, method, called, verdict, reason, rules_hit, input_tokens, output_tokens, cost, cost_state").
-		Where("created_at >= ? AND created_at < ?", today.AddDate(0, 0, 1-days), today.AddDate(0, 0, 1)).
+		Select("created_at, policy_event, method, called, verdict, reason, rules_hit, input_tokens, output_tokens, cost, cost_state").
+		Where("created_at >= ? AND created_at < ?", today.AddDate(0, 0, 1-max(days, 7)), today.AddDate(0, 0, 1)).
 		Scan(&rows).Error
 	if err != nil {
-		return nil, err
+		return report, err
 	}
 	byDay := map[string]*RequestAuditCostDay{}
 	order := make([]string, 0, 32)
+	hits := map[string]*AuditRuleHit{}
+	firstDay, week := today.AddDate(0, 0, 1-days), today.AddDate(0, 0, -6)
 	for _, r := range rows {
+		if !r.CreatedAt.Before(week) && r.RulesHit != "" {
+			for _, id := range strings.Split(r.RulesHit, ",") {
+				if id == "" {
+					continue
+				}
+				hit := hits[id]
+				if hit == nil {
+					hit = &AuditRuleHit{RuleID: id}
+					hits[id] = hit
+				}
+				hit.Hits++
+				if r.Verdict == "block" {
+					hit.Blocks++
+				}
+				if r.CreatedAt.After(hit.LastAt) {
+					hit.LastAt = r.CreatedAt
+				}
+			}
+		}
+		if r.CreatedAt.Before(firstDay) {
+			continue
+		}
 		date := r.CreatedAt.UTC().Format("2006-01-02")
 		day, ok := byDay[date]
 		if !ok {
@@ -216,8 +294,9 @@ func RequestAuditCostByDay(ctx context.Context, days int) ([]RequestAuditCostDay
 		}
 		if r.Verdict == "block" {
 			day.Blocked++
+			report.BlocksByStage.add(r.Method, r.PolicyEvent)
 		}
-		if r.Verdict == "warn" || (r.Verdict == "pass" && r.RulesHit != "") {
+		if r.Verdict == "observe" || r.Verdict == "warn" || (r.Verdict == "pass" && r.RulesHit != "") {
 			day.Warned++
 		}
 	}
@@ -230,5 +309,11 @@ func RequestAuditCostByDay(ctx context.Context, days int) ([]RequestAuditCostDay
 		day.DecisionsCost = day.Cost // 现有 cost 仅含决策费用，保留给旧客户端。
 		out = append(out, *day)
 	}
-	return out, nil
+	report.Rows = out
+	report.RuleHits = make([]AuditRuleHit, 0, len(hits))
+	for _, hit := range hits {
+		report.RuleHits = append(report.RuleHits, *hit)
+	}
+	sort.Slice(report.RuleHits, func(i, j int) bool { return report.RuleHits[i].RuleID < report.RuleHits[j].RuleID })
+	return report, nil
 }

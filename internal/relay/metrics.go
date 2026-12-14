@@ -6,6 +6,7 @@ import (
 
 	"github.com/zhizhishu/moxia/internal/model"
 	transformerModel "github.com/zhizhishu/moxia/internal/transformer/model"
+	"github.com/zhizhishu/moxia/internal/utils/snowflake"
 )
 
 // 落库正文的脱敏边界（2026-12 用户决定）：侧边栏「凭据脱敏」只管 octopus 发给
@@ -21,6 +22,7 @@ const metricsPersistTimeout = 30 * time.Second
 
 // RelayMetrics 负责最终的日志收集与持久化
 type RelayMetrics struct {
+	LogID int64
 	quota *relayUserQuota
 	// suppressRelayLog：内部批量检测（hlwy 采样）要求不写逐请求转发日志行——
 	// 一轮上百次采样会刷出上百行，日志页失去可读性（fix-1127 第 3 项）。只压
@@ -143,6 +145,7 @@ type RelayMetrics struct {
 
 func NewRelayMetrics(apiKeyID int, userID int, requestIP string, requestModel string, req *transformerModel.InternalLLMRequest) *RelayMetrics {
 	return &RelayMetrics{
+		LogID:           snowflake.GenerateID(),
 		APIKeyID:        apiKeyID,
 		UserID:          userID,
 		RequestIP:       requestIP,

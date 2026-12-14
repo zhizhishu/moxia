@@ -29,8 +29,8 @@ import (
 //   - 判断时机：**实际候选业务渠道确定之后、发包之前**（业务出站、渠道闸门 RPM/TPM 封口与
 //     失败记账都在其后，见 relay.go / images.go / raw_protocol.go / videos.go /
 //     midjourney.go / images_async.go 的调用点）；
-//   - 取样前 24KB、sha256 指纹缓存 1h（包内实现，不存原文）；
-//   - 2s 超时/失败 → fail-open 放行并记日志「未审查」；
+//   - 决策取样 24KiB，放行缓存 1h、拦截缓存 10min；
+//   - 超时（默认 2s）/失败 → fail-open 放行并记日志「未审查」；
 //   - 审查调用走渠道闸门/RPM：与正常转发同一个 balancer.AdmitChannelGate 预占点，
 //     发送前失败释放名额、字节已出门不退（feat/rpm-tpm 口径）。
 //
@@ -81,6 +81,7 @@ const requestAuditBlockedCode = "request_audit_blocked"
 // 零值/ nil 表示「本请求不审」（设置缺失、总开关关、范围关闭、设置解析失败），
 // 所有方法对 nil 都是安全的空操作——调用点不必层层判空。
 type requestAuditPlan struct {
+	logID    int64
 	cfg      *requestaudit.Config
 	model    string // 真正要进 decisions 请求体的模型（已补默认值）
 	apiKeyID int    // 来源 Key：落拦截记录用（历史记录仍按来源 Key 展示/筛选）
@@ -112,34 +113,23 @@ func newRequestAuditPlan(cfg *requestaudit.Config, apiKeyID int) *requestAuditPl
 	// 一种方法都不可用也不返回 nil（用户 11-29 升级裁定）：多半是旧配置「启用+模型留空」
 	// 升级而来——审查链照常进，决策方法逐笔记 unaudited/config_incomplete（见
 	// Auditor.AuditRequest 阶段 3 前段），绝不能静默跳过。
-	if !decisionsReady && cfg.OpenAI == nil && !hasLocal {
+	if !decisionsReady && cfg.OpenAI == nil && !hasLocal && !cfg.IntentionalSkip() {
 		log.Warnf("request audit enabled but no method ready (decisions/openai/local), recording config_incomplete unaudited")
 	}
 	return &requestAuditPlan{cfg: cfg, model: model, apiKeyID: apiKeyID}
 }
 
-// parseRequestAuditPlan 从设置原文造快照。坏配置只记日志并按「不审」处理：审查是旁路
-// 保护，不能因为设置写坏了就连带业务转发全部 500。
-func parseRequestAuditPlan(raw string, apiKeyID int) *requestAuditPlan {
-	if strings.TrimSpace(raw) == "" {
+func loadRequestAuditPlan(_ context.Context, apiKeyID int) *requestAuditPlan {
+	cfg := currentAuditConfig()
+	if cfg == nil || !cfg.Enabled || cfg.AuditScope() == requestaudit.ScopeOff {
 		return nil
 	}
-	cfg, err := requestaudit.ParseConfig(raw)
-	if err != nil {
-		log.Warnf("request audit setting is invalid, this request is not audited: %v", err)
-		return nil
-	}
-	return newRequestAuditPlan(cfg, apiKeyID)
+	base := decisionSettings.resolve(op.SettingGetString(dbmodel.SettingKeyDecisionBase))
+	return newRequestAuditPlan(withDecisionBase(cfg, base), apiKeyID)
 }
 
-// loadRequestAuditPlan 读一次 request_audit 设置并造快照（每请求一次，调用点别放循环里）。
-func loadRequestAuditPlan(ctx context.Context, apiKeyID int) *requestAuditPlan {
-	raw, err := op.SettingGetString(dbmodel.SettingKeyRequestAudit)
-	if err != nil {
-		return nil
-	}
-	return parseRequestAuditPlan(raw, apiKeyID)
-}
+// PurgeBlockedVerdicts 只清除进程内决策拦截判断，不动放行凭证与政策复读。
+func PurgeBlockedVerdicts() int { return requestAuditor.PurgeBlockedVerdicts() }
 
 // blocksChannel 是发包前的那一次判定：范围外一律 false（零开销、不落记录）；
 // 范围内则本请求最多问一次决策模型，命中 block 返回 true —— 调用方必须就此结束请求
@@ -166,7 +156,9 @@ func (p *requestAuditPlan) blocksChannel(ctx context.Context, channelID int, rea
 	// next-1129 第 8 件：每笔审查记账一条（字段照 gpt-load jev/observation.go:5-24 适配）。
 	// 费用平台自担——本链路无任何下游扣费调用；成本按 tokens 记账，花费在查询侧按审计
 	// 模型价格换算。落库失败不阻塞请求路径（审查本身已出结论）。
-	recordAuditRecord(p.apiKeyID, p.userID, p.cfg.ChannelID, p.model, input, outcome, time.Since(started))
+	if len(outcome.Methods) > 0 || !p.cfg.IntentionalSkip() {
+		recordAuditRecord(p.logID, p.apiKeyID, p.userID, p.cfg.ChannelID, p.model, input, outcome, time.Since(started))
+	}
 	logAuditOutcome(channelID, p.apiKeyID, outcome)
 	return outcome.Blocked
 }
@@ -322,7 +314,7 @@ func resolveAuditChannel(ctx context.Context, channelID int, estInputTokens int6
 // 旧行视为 decisions）。同步插入（本地库）；失败只记日志不影响放行/拦截结论。
 // OpenAI 免费；决策费用按调用时的模型基础价记录，平台自担。
 // SampleText 逐方法只在拦住或有命中时存原文（见 auditSampleText），未命中行留空。
-func recordAuditRecord(apiKeyID, userID, channelID int, model string, input requestaudit.RequestInput, outcome requestaudit.Outcome, dur time.Duration) {
+func recordAuditRecord(logID int64, apiKeyID, userID, channelID int, model string, input requestaudit.RequestInput, outcome requestaudit.Outcome, dur time.Duration) {
 	recorder := snapshot.CurrentAuditRecorder()
 	if recorder == nil {
 		return
@@ -331,7 +323,6 @@ func recordAuditRecord(apiKeyID, userID, channelID int, model string, input requ
 	if insert == nil {
 		return
 	}
-	sampleText := auditSampleSource(input)
 	methods := outcome.Methods
 	if len(methods) == 0 {
 		// 没有方法明细 = 这一笔没有任何审查方法跑过（启用 + 决策渠道/模型已选齐，但规则为空/
@@ -357,6 +348,7 @@ func recordAuditRecord(apiKeyID, userID, channelID int, model string, input requ
 			methodChannel = channelID
 		}
 		rec := dbmodel.RequestAuditRecord{
+			RelayLogID: logID,
 			APIKeyID:   apiKeyID,
 			UserID:     userID,
 			ChannelID:  methodChannel,
@@ -374,6 +366,8 @@ func recordAuditRecord(apiKeyID, userID, channelID int, model string, input requ
 		case method.Blocked:
 			// 明确拦截优先，未覆盖原因仍保存在 Reason。
 			rec.Verdict = "block"
+		case method.Observed:
+			rec.Verdict = "observe"
 		case !method.Audited:
 			rec.Verdict = "unaudited"
 		default:
@@ -428,7 +422,7 @@ func recordAuditRecord(apiKeyID, userID, channelID int, model string, input requ
 		rec.RulesHit = strings.Join(hit, ",")
 		rec.MaxScore = maxScore
 		if method.Blocked || len(hit) > 0 {
-			rec.SampleText = sampleText()
+			rec.SampleText = auditStageSample(input, method)
 		}
 		if err := insert(&rec); err != nil {
 			log.Warnf("request audit record insert failed: %v", err)

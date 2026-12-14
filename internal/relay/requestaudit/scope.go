@@ -35,12 +35,13 @@ const (
 var ErrInvalidConfig = errors.New("invalid request audit configuration")
 
 type Rule struct {
-	ID           string   `json:"id"`
-	Name         string   `json:"name"`
-	Enabled      bool     `json:"enabled"`
-	Instructions string   `json:"instructions"`
-	Action       string   `json:"action"`    // block | warn
-	Threshold    float64  `json:"threshold"` // 命中概率达到该值即触发；默认 0.8
+	AlwaysReview bool    `json:"always_review,omitempty"`
+	ID           string  `json:"id"`
+	Name         string  `json:"name"`
+	Enabled      bool    `json:"enabled"`
+	Instructions string  `json:"instructions"`
+	Action       string  `json:"action"`    // block | warn
+	Threshold    float64 `json:"threshold"` // 命中概率达到该值即触发；默认 0.8
 	// Literals 本地字面词条（next-1130 第 3 笔，可缺省）：规则写法二选一——
 	// 填了词条的规则先在本地阶段做字面匹配（子串、不区分大小写），命中即按
 	// action 触发，不等决策模型；instructions 非空的规则仍送决策模型解释。
@@ -89,8 +90,10 @@ var OpenAICategories = []string{
 // 不用独立凭据——复用现有渠道（ChannelID）与其 key 调 /v1/moderations，
 // 渠道与模型都必选、无留空默认。整个块可缺省：没有这块 = 此方法关闭。
 type OpenAIConfig struct {
-	ChannelID int    `json:"channel_id"` // 必选：调 /v1/moderations 走的渠道（用该渠道 key）
-	Model     string `json:"model"`      // 必选：如 omni-moderation-latest，无默认兜底
+	Mode      string    `json:"mode,omitempty"`
+	Gray      *GrayZone `json:"gray,omitempty"`
+	ChannelID int       `json:"channel_id"` // 必选：调 /v1/moderations 走的渠道（用该渠道 key）
+	Model     string    `json:"model"`      // 必选：如 omni-moderation-latest，无默认兜底
 	// CategoryThresholds 按类别阈值（可缺省）：显式写了的类别用 score >= threshold
 	// 判定；没写的类别用 API 返回的类别标记（categories.xxx bool）。键只认
 	// OpenAICategories 里的官方类别，值 ∈ (0,1]。
@@ -104,7 +107,10 @@ type OpenAIConfig struct {
 type PlanChannelTarget = policyscope.PlanChannelTarget
 
 type Config struct {
-	Enabled bool `json:"enabled"`
+	Local           StageConfig    `json:"local,omitempty"`
+	Decision        DecisionConfig `json:"decision,omitempty"`
+	DecisionTimeout time.Duration  `json:"-"`
+	Enabled         bool           `json:"enabled"`
 	// Scope 审查范围：off / global / channels（custom 是 channels 的同义写法）。空值
 	// （旧配置）按 off 读：换范围必须是管理员显式选择，不能让升级把旧配置的规则直接
 	// 放大到全站。
@@ -189,6 +195,15 @@ func (c *Config) Incomplete() bool {
 // ParseConfig 解析并校验设置值。校验口径照 gpt-load audit.go validate：
 // 规则 id 唯一非空、instructions 非空、action ∈ {block,warn}、threshold ∈ (0,1]。
 func ParseConfig(raw string) (*Config, error) {
+	return parseConfig(raw, false)
+}
+
+// ParseRuntimeConfig 容忍已持久化的单条坏输出规则，不放宽保存校验。
+func ParseRuntimeConfig(raw string) (*Config, error) {
+	return parseConfig(raw, true)
+}
+
+func parseConfig(raw string, runtime bool) (*Config, error) {
 	cfg := &Config{}
 	if strings.TrimSpace(raw) == "" {
 		return cfg, nil
@@ -198,6 +213,9 @@ func ParseConfig(raw string) (*Config, error) {
 	}
 	// 决策模型可选：只去空白，空串留给 relay 层补默认值，不在此处校验必填。
 	cfg.Model = strings.TrimSpace(cfg.Model)
+	if err := cfg.normalizeModes(); err != nil {
+		return nil, err
+	}
 	if err := cfg.normalizeBlockResponse(); err != nil {
 		return nil, err
 	}
@@ -219,7 +237,7 @@ func ParseConfig(raw string) (*Config, error) {
 	cfg.ExcludePlanChannels = policyscope.NormalizePlanChannels(cfg.ExcludePlanChannels)
 	// OpenAI 方法块：存在即要求渠道+模型都选齐（用户 11-28 改动①：无留空默认、
 	// 无独立凭据）；类别阈值的键只认官方类别、值 ∈ (0,1]。
-	if cfg.OpenAI != nil {
+	if cfg.OpenAI != nil && cfg.OpenAI.Mode != ModeOff {
 		if cfg.OpenAI.ChannelID <= 0 {
 			return nil, fmt.Errorf("%w: openai audit channel is required", ErrInvalidConfig)
 		}
@@ -274,7 +292,7 @@ func ParseConfig(raw string) (*Config, error) {
 			return nil, fmt.Errorf("%w: rule %q threshold must be in (0,1]", ErrInvalidConfig, r.ID)
 		}
 	}
-	if err := validateReplyGuard(cfg.ReplyGuard); err != nil {
+	if err := prepareReplyGuard(cfg.ReplyGuard, runtime); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidConfig, err)
 	}
 	return cfg, nil

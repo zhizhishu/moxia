@@ -1,11 +1,29 @@
 package relay
 
-// finishPolicyReplayBlock 是 Lane 2 政策复读拦截落主日志的预埋接缝；Lane 0 阶段维持原样返回。
-func (h *relayHandlerPhases) finishPolicyReplayBlock() bool {
-	return true
+import (
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/relay/requestaudit"
+	"github.com/zhizhishu/moxia/internal/utils/log"
+)
+
+// 只在主中继绑定；独立媒体入口保持零值。
+func (m *RelayMetrics) bindAuditLogs(audit *requestAuditPlan, policy *policyReplayPlan) {
+	if m == nil {
+		return
+	}
+	if audit != nil {
+		audit.logID = m.LogID
+	}
+	if policy != nil {
+		policy.logID = m.LogID
+	}
 }
 
-// finishAuditBlock 是 Lane 2 请求审查拦截落主日志与配额结算的预埋接缝；Lane 0 阶段维持原样拒答返回。
+func (h *relayHandlerPhases) finishPolicyReplayBlock() bool {
+	return h.finishLocalBlock("policy:replay")
+}
+
 func (h *relayHandlerPhases) finishAuditBlock() bool {
 	writeRequestAuditBlockedWithOptions(
 		h.c,
@@ -14,5 +32,36 @@ func (h *relayHandlerPhases) finishAuditBlock() bool {
 		internalRequestPrefersStream(h.internalRequest),
 		h.requestAudit.blockResponseOptions(),
 	)
+	outcome := h.requestAudit.outcome
+	reason := "audit"
+	for _, method := range outcome.Methods {
+		if !method.Blocked {
+			continue
+		}
+		reason = method.Method
+		for _, finding := range outcome.Findings {
+			if finding.Method == method.Method && finding.Action == requestaudit.ActionBlock {
+				reason += ":" + finding.RuleID
+				break
+			}
+		}
+		break
+	}
+	return h.finishLocalBlock(reason)
+}
+
+// 不走 Save 的上游统计、计费和重试路径。错误详情只保留在管理员策略字段。
+func (h *relayHandlerPhases) finishLocalBlock(reason string) bool {
+	ctx := h.c.Request.Context()
+	settleAuditBlocked(ctx)
+	h.requestState.markBlocked()
+	h.routingLastHTTPStatus = h.c.Writer.Status()
+	row := buildPreUpstreamRelayLog(ctx, h.c, h.inboundType, h.internalRequest,
+		dbmodel.RelayLogErrorCodeRequestAuditBlocked, preUpstreamErrorStrategy("local_request_audit", reason),
+		h.routingLastHTTPStatus, "request blocked by local audit")
+	row.ID = h.metrics.LogID
+	if err := op.RelayLogAdd(ctx, row); err != nil {
+		log.Warnf("failed to save blocked relay log: %v", err)
+	}
 	return true
 }

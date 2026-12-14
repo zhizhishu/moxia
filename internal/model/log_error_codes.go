@@ -37,7 +37,8 @@ const (
 	// 「请求次数限制」(N minutes at most M times, next-1129b). Nothing was forwarded, no
 	// quota was spent, and the row carries no usage: it is the operator's only trace that
 	// somebody is hitting their own limit (面向前端的字样就是 request_limited)。
-	RelayLogErrorCodeRequestLimited = "request_limited"
+	RelayLogErrorCodeRequestLimited      = "request_limited"
+	RelayLogErrorCodeRequestAuditBlocked = "moxia_request_audit_blocked"
 	// RelayLogErrorStrategyLocalRequestLimit is the strategy string of that row:
 	// local_request_limit + reason=request_limited + the same "上游未被触达 / 不计费 /
 	// 不进统计" 标记。op.relayLogExcludedFromModelTelemetry 认这个前缀，因此它不会

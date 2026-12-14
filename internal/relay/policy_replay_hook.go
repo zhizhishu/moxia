@@ -52,6 +52,7 @@ const policyReplayBlockedMessage = "identical request content was refused by ups
 // nil / !ready 表示「拿不到完整内容或没有用户身份」——所有方法对 nil 都安全，调用点
 // 不必层层判空，行为与改动前完全一致（沿原路径，不写短截指纹）。
 type policyReplayPlan struct {
+	logID    int64
 	userID   int
 	apiKeyID int
 	digest   [32]byte
@@ -155,6 +156,7 @@ func (p *policyReplayPlan) noteEvidence(ev errorjudge.Evidence, statusCode, chan
 		p.userID, p.apiKeyID, receipt.BlockID, receipt.Category, statusCode)
 	expires := receipt.ExpiresAt
 	record := dbmodel.RequestAuditRecord{
+		RelayLogID:      p.logID,
 		UserID:          p.userID,
 		APIKeyID:        p.apiKeyID,
 		ChannelID:       channelID,
@@ -202,6 +204,7 @@ func (p *policyReplayPlan) noteEvidenceTentative(ev errorjudge.Evidence, statusC
 		p.userID, p.apiKeyID, receipt.BlockID, receipt.Category, statusCode)
 	expires := receipt.ExpiresAt
 	record := dbmodel.RequestAuditRecord{
+		RelayLogID:      p.logID,
 		UserID:          p.userID,
 		APIKeyID:        p.apiKeyID,
 		ChannelID:       channelID,
@@ -251,6 +254,7 @@ func (p *policyReplayPlan) blockPolicyReplayPlain(c *gin.Context) bool {
 func (p *policyReplayPlan) recordReplayBlock(receipt requestaudit.PolicyReplayEntry) {
 	expires := receipt.ExpiresAt
 	record := dbmodel.RequestAuditRecord{
+		RelayLogID:      p.logID,
 		UserID:          p.userID,
 		APIKeyID:        p.apiKeyID,
 		Verdict:         "block",

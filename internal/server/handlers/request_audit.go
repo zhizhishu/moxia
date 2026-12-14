@@ -9,6 +9,7 @@ import (
 	adminaudit "github.com/zhizhishu/moxia/internal/admin/audit"
 	"github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/relay"
 	"github.com/zhizhishu/moxia/internal/server/middleware"
 	"github.com/zhizhishu/moxia/internal/server/resp"
 	"github.com/zhizhishu/moxia/internal/server/router"
@@ -36,6 +37,10 @@ func registerRequestAuditRoutes() {
 		).
 		// next-1130 第 2 件：管理员按代 ID 单条解除（同用户同内容重发本地拦截）。
 		// 与 /records 同一组（Auth + AdminOnly）：普通用户拿不到这个口子。
+		AddRoute(
+			router.NewRoute("/decision-cache", http.MethodDelete).
+				Handle(clearDecisionCache),
+		).
 		AddRoute(
 			router.NewRoute("/policy-blocks/:id", http.MethodDelete).
 				Handle(releaseRequestAuditPolicyBlock),
@@ -76,6 +81,14 @@ func listRequestAuditRecords(c *gin.Context) {
 	filter := op.RequestAuditRecordListFilter{
 		Page: page, PageSize: pageSize,
 		Method: c.Query("method"), Verdict: c.Query("verdict"),
+	}
+	if raw := strings.TrimSpace(c.Query("relay_log_id")); raw != "" {
+		id, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || id <= 0 {
+			resp.Error(c, http.StatusBadRequest, resp.ErrInvalidParam)
+			return
+		}
+		filter.RelayLogID = id
 	}
 	if !filter.Valid() {
 		resp.Error(c, http.StatusBadRequest, resp.ErrInvalidParam)
@@ -136,10 +149,14 @@ func requestAuditCost(c *gin.Context) {
 	if days < 1 {
 		days = 7
 	}
-	rows, cards, err := adminaudit.RequestAuditCost(c.Request.Context(), days)
+	report, err := adminaudit.RequestAuditCost(c.Request.Context(), days)
 	if err != nil {
 		resp.Error(c, http.StatusInternalServerError, err.Error())
 		return
 	}
-	resp.Success(c, gin.H{"rows": rows, "cards": cards})
+	resp.Success(c, report)
+}
+
+func clearDecisionCache(c *gin.Context) {
+	resp.Success(c, gin.H{"cleared": relay.PurgeBlockedVerdicts()})
 }

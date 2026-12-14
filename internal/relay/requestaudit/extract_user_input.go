@@ -354,3 +354,64 @@ func stringField(value any) string {
 	text, _ := value.(string)
 	return text
 }
+
+// userTextUnits 与最新轮提取共用协议清洗规则，不能把无文本的对话回退成含系统提示的 JSON。
+func userTextUnits(body []byte) ([]string, bool) {
+	root, ok := decodeJSONObject(body)
+	if !ok {
+		return nil, false
+	}
+	var units []string
+	appendText := func(content any) {
+		if content == nil {
+			return
+		}
+		if t := probeModerationContent(content).Text; strings.TrimSpace(t) != "" {
+			units = append(units, t)
+		}
+	}
+	if messages, ok := root["messages"].([]any); ok {
+		for _, message := range messages {
+			m, _ := message.(map[string]any)
+			if strings.EqualFold(strings.TrimSpace(stringField(m["role"])), "user") {
+				appendText(cleanUserContent(m["content"]))
+			}
+		}
+		return units, true
+	}
+	if raw := root["input"]; raw != nil {
+		switch v := raw.(type) {
+		case string:
+			appendText(cleanUserContent(v))
+		case map[string]any:
+			appendText(responsesItemContent(v))
+		case []any:
+			recognized := false
+			for _, item := range v {
+				if m, ok := item.(map[string]any); ok {
+					recognized = true
+					if !ignoredUserContentPart(stringField(m["type"])) {
+						appendText(responsesItemContent(m))
+					}
+				}
+			}
+			if !recognized {
+				return nil, false
+			}
+		default:
+			return nil, false
+		}
+		return units, true
+	}
+	if contents, ok := root["contents"].([]any); ok {
+		for _, item := range contents {
+			entry, _ := item.(map[string]any)
+			role := strings.ToLower(strings.TrimSpace(stringField(entry["role"])))
+			if role == "" || role == "user" {
+				appendText(cleanGeminiParts(entry["parts"]))
+			}
+		}
+		return units, true
+	}
+	return nil, false
+}

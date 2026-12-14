@@ -101,7 +101,11 @@ func NewChannelDecisionsCaller(resolve ChannelResolver) DecisionsCaller {
 		call := func(baseURL, key string, client *http.Client, admit AdmitAuditCall) (int, error) {
 			// pack-1128 审查 P3：超时壳从调用方 ctx 派生，不再 context.Background
 			// 裸奔——下游断开/上游慢都能正确取消。
-			reqCtx, cancel := context.WithTimeout(ctx, AuditTimeout)
+			timeout := sc.Timeout
+			if timeout <= 0 {
+				timeout = AuditTimeout
+			}
+			reqCtx, cancel := context.WithTimeout(ctx, timeout)
 			defer cancel()
 			targetURL, err := joinDecisionsURL(baseURL)
 			if err != nil {

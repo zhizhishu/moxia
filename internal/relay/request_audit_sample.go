@@ -53,15 +53,17 @@ func auditSampleText(input requestaudit.RequestInput) string {
 	return truncateAuditSampleUTF8(input.Body, requestaudit.MaxSampleBytes)
 }
 
-// auditSampleSource 给一次记录返回惰性取值器：只有真要写 SampleText 的方法行才取值，
-// 同一笔记录里多个方法命中复用同一份（大样本不重复截、不重复分配），没有命中时一次
-// 也不截。
-func auditSampleSource(input requestaudit.RequestInput) func() string {
-	text, taken := "", false
-	return func() string {
-		if !taken {
-			text, taken = auditSampleText(input), true
+// 只在命中时保存实际进入该阶段的文字；图像和系统提示不冒充审核文本。
+func auditStageSample(input requestaudit.RequestInput, method requestaudit.MethodOutcome) string {
+	switch method.Method {
+	case requestaudit.MethodDecisions:
+		if input.SampleOnly {
+			return auditSampleText(input)
 		}
-		return text
+		return method.Sample
+	case requestaudit.MethodOpenAI:
+		return method.Sample
+	default:
+		return auditSampleText(input)
 	}
 }

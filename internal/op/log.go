@@ -108,7 +108,9 @@ func RelayLogAdd(ctx context.Context, relayLog model.RelayLog) error {
 	if err != nil {
 		return err
 	}
-	relayLog.ID = snowflake.GenerateID()
+	if relayLog.ID == 0 {
+		relayLog.ID = snowflake.GenerateID()
+	}
 	if relayLog.Time <= 0 {
 		relayLog.Time = time.Now().Unix()
 	}
