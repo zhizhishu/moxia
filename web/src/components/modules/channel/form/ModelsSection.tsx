@@ -1,8 +1,9 @@
-import { Loader2, Play, Plus, RefreshCw, X } from 'lucide-react';
+import { Loader2, Play, Plus, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion';
+import { ModelMappingEditor } from './ModelMappingEditor';
+import type { MappingCatalog } from './useModelMappingCatalog';
 import { isAuditTestEndpoint, isImageTestEndpoint, modelTestEndpointsForChannel, channelTestUpstreamPath, sanitizeChannelTestError, type ModelTestEndpoint } from '@/lib/channel-test';
 import { IntentActions, INTENT_ROW } from '../../../ui/intent-actions';
 import { AUDIT_PREVIEW_CARD_CLASS, renderChannelTestMismatchPanel } from '../channel-test-results';
@@ -12,7 +13,7 @@ import type { FormContext } from './types';
 import type { ModelSelection } from './useModelSelection';
 import type { ChannelTestState } from './useChannelTest';
 
-export function renderModelsSection({ formData, t, idPrefix, channelId }: FormContext, models: ModelSelection, testing: ChannelTestState, audit: ModelAuditComponents) {
+export function renderModelsSection({ formData, t, idPrefix, channelId }: FormContext, models: ModelSelection, testing: ChannelTestState, audit: ModelAuditComponents, catalog: MappingCatalog) {
     const { EnabledModelsToolbar, EnabledModelsWithAudit } = audit;
     const { autoModels, inputValue, setInputValue, inputRef, fetchedModels, setFetchedModels,
         modelFilter, setModelFilter, auditChipQuery, setAuditChipQuery, auditChipFilter, setAuditChipFilter,
@@ -295,75 +296,10 @@ export function renderModelsSection({ formData, t, idPrefix, channelId }: FormCo
                         )}
                     </div>
                 </div>
-                <div className="border-t border-hairline pt-4">
-                    <Accordion type="single" collapsible className="w-full">
-                        <AccordionItem value="mapping" className="border-none">
-                            <AccordionTrigger className="rounded-xl px-0 py-2 text-xs font-medium text-card-foreground transition-colors hover:bg-muted/30 hover:no-underline">
-                                <span className="flex items-center gap-1.5">
-                                    {t('modelMapping')}
-                                    {Object.keys(formData.model_mapping ?? {}).length > 0 && (
-                                        <span className="rounded-full bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary">{Object.keys(formData.model_mapping ?? {}).length}</span>
-                                    )}
-                                </span>
-                            </AccordionTrigger>
-                            <AccordionContent className="pb-0 pt-2">
-                                <div className="space-y-2">
-                                    {mappingRows.map((row, idx) => (
-                                        /* 窄屏（<sm）两轨：客户端名占满一行，第二行上游名伸缩 + 删除；箭头只在 sm+ 显示。 */
-                                        <div key={idx} className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_auto]">
-                                            <Input
-                                                type="text"
-                                                value={row.client}
-                                                onChange={(e) => {
-                                                    const next = [...mappingRows];
-                                                    next[idx] = { ...next[idx], client: e.target.value };
-                                                    updateMappingRows(next);
-                                                }}
-                                                placeholder={t('modelMappingClientName')}
-                                                className="col-span-2 h-8 min-w-0 rounded-lg px-2 text-xs sm:col-span-1 sm:h-7"
-                                            />
-                                            <span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">→</span>
-                                            <Input
-                                                type="text"
-                                                value={row.upstream}
-                                                onChange={(e) => {
-                                                    const next = [...mappingRows];
-                                                    next[idx] = { ...next[idx], upstream: e.target.value };
-                                                    updateMappingRows(next);
-                                                }}
-                                                placeholder={t('modelMappingUpstreamName')}
-                                                className="h-8 min-w-0 rounded-lg px-2 text-xs sm:h-7"
-                                            />
-                                            <Button
-                                                type="button"
-                                                variant="ghost"
-                                                size="sm"
-                                                data-compact="true"
-                                                onClick={() => updateMappingRows(mappingRows.filter((_, i) => i !== idx))}
-                                                className="h-8 w-8 shrink-0 p-0 rounded-lg text-muted-foreground hover:text-destructive hover:bg-transparent sm:h-7 sm:w-7 max-sm:min-h-0 max-sm:min-w-0"
-                                                title="Remove"
-                                            >
-                                                <X className="h-3.5 w-3.5" />
-                                            </Button>
-                                        </div>
-                                    ))}
-                                    {mappingRows.length === 0 && <div className="py-1 text-xs text-muted-foreground">{t('modelMappingEmpty')}</div>}
-                                </div>
-                                <Button
-                                    type="button"
-                                    variant="ghost"
-                                    size="sm"
-                                    onClick={() => updateMappingRows([...mappingRows, { client: '', upstream: '' }])}
-                                    data-compact="true"
-                                    className="mt-2 h-7 px-2 text-xs text-muted-foreground/70 hover:text-muted-foreground hover:bg-transparent max-sm:min-h-0 max-sm:min-w-0"
-                                >
-                                    <Plus className="h-3 w-3 mr-1" />
-                                    {t('modelMappingAdd')}
-                                </Button>
-                            </AccordionContent>
-                        </AccordionItem>
-                    </Accordion>
-                </div>
+                <ModelMappingEditor
+                    rows={mappingRows} onChange={updateMappingRows}
+                    catalog={catalog} t={t} idPrefix={idPrefix}
+                />
             </div>
         </fieldset>
     );

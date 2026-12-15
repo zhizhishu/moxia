@@ -83,6 +83,7 @@ const commonMocks = {
     '@/components/common/Toast': { toast: { success: noop, error: noop, warning: noop } },
     '@/components/ui/button': widgets('Button'),
     '@/components/ui/input': widgets('Input'),
+    '@/components/ui/searchable-select': widgets('SearchableSelect'),
     '@/components/ui/switch': widgets('Switch'),
     '@/components/ui/select': widgets('Select SelectContent SelectItem SelectTrigger SelectValue'),
     '@/components/ui/badge': widgets('Badge'),
@@ -120,6 +121,7 @@ function formHarness(initial = draft()) {
         react: h.react,
         '@/api/endpoints/channel': {
             ChannelType, KeySelectStrategy: { CostBalanced: 0, Sticky: 1 },
+            useChannelList: (options) => { assert.deepEqual(options, { enabled: false }); return {}; },
             useFetchModel: () => ({ isPending: false, mutate: (payload, callbacks) => fetchCalls.push({ payload, callbacks }) }),
             useTestChannelConfig: () => ({ isPending: false, mutate: noop }),
             useTestChannelProxy: () => ({ isPending: false, mutate: noop }),

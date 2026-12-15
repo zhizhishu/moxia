@@ -221,6 +221,7 @@ func runRaceContenders(
 				contender.key,
 				contender.internalRequest,
 				racerOutbound,
+				contender.upstreamResolved,
 			)
 			racerRA = ra
 			if prepErr != nil {
@@ -404,7 +405,6 @@ func runRaceContenders(
 						promptSnapshot:         contender.promptSnapshot,
 						runtimeModel:           contender.runtimeModel,
 						capabilityKey:          contender.capabilityKey,
-						modelMapped:            ra.modelMapped,
 						statusCode:             resp.StatusCode,
 						upstreamPaths:          upstreamPaths,
 						startTime:              startTime,
@@ -562,7 +562,6 @@ func runRaceContenders(
 		winnerRA.relayRequest = parentReq
 		winnerRA.internalRequest = winner.preparedReq
 		winnerRA.firstTokenTimeOutSec = firstTokenTimeout
-		winnerRA.modelMapped = winner.modelMapped
 		winnerRA.redactSession = winner.redactSession
 		winnerRA.redactApplied = winner.redactApplied
 		// winnerRA 的 attempt 级 session 由本 race 分支回收 (两个 return 路径都覆盖)。

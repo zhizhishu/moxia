@@ -6,9 +6,11 @@ import (
 	"errors"
 	"io"
 	"mime/multipart"
+	"net/http"
 	"strings"
 
 	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/op"
 	"github.com/zhizhishu/moxia/internal/relay/bodycache"
 	transformerModel "github.com/zhizhishu/moxia/internal/transformer/model"
 	"github.com/zhizhishu/moxia/internal/transformer/outbound"
@@ -87,6 +89,43 @@ func rawProtocolAllowsChannel(options RawProtocolOptions, channelType outbound.O
 		return false
 	}
 	return true
+}
+
+func rawDedicatedType(o RawProtocolOptions) (outbound.OutboundType, bool) {
+	switch {
+	case isDecisionsRawProtocol(o):
+		return outbound.OutboundTypeOpenAIDecisions, true
+	case isModerationsRawProtocol(o):
+		return outbound.OutboundTypeOpenAIModeration, true
+	case isSystemoneRawProtocol(o):
+		return outbound.OutboundTypeSystemOne, true
+	}
+	return 0, false
+}
+
+// Lock before enrichment or reservation. A dedicated candidate stays decisive
+// even if every one of its keys is unavailable, busy or failing.
+func rawDedicatedTier(o RawProtocolOptions, g model.Group, locked bool) (model.Group, bool) {
+	typ, ok := rawDedicatedType(o)
+	if !ok {
+		return g, false
+	}
+	items := op.GroupItemsOfType(g.Items, typ)
+	if locked || len(items) > 0 {
+		g.Items = items
+		return g, true
+	}
+	return g, false
+}
+
+// A generic chat upstream may not implement an audit endpoint. Its real HTTP
+// status (before error translation) must not poison shared chat health.
+func rawUnsupportedOnGeneric(o RawProtocolOptions, typ outbound.OutboundType, status int) bool {
+	if status != http.StatusNotFound && status != http.StatusMethodNotAllowed && status != http.StatusNotImplemented {
+		return false
+	}
+	dedicated, ok := rawDedicatedType(o)
+	return ok && typ != dedicated && typ != outbound.OutboundTypeCustomOpenAIChat && rawProtocolAllowsChannel(o, typ)
 }
 
 func rawProtocolTargetURL(channel *model.Channel, options RawProtocolOptions) (string, error) {

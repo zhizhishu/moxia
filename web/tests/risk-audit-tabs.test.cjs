@@ -67,7 +67,7 @@ test('three segments keep scope and feedback in review, then reply and records',
         './risk-scope': { RiskScope: 'RiskScope' },
         './block-response-card': { BlockResponseCard: 'BlockResponseCard', blockResponseSummary: () => '友好拒绝' },
         './risk-quickstart': { RiskQuickStart: 'RiskQuickStart' },
-        './review-stage-card': { ReviewStageCard: 'ReviewStageCard' },
+        './decision-base-card': { renderDecisionBaseCard: show('decision') },
         './risk-methods': { renderOpenAIMethodCard: show('openai') },
         './risk-rules': { renderRiskRules: show('rules') },
         './reply-guard-card': { ReplyGuardCard: 'ReplyGuardCard' },
@@ -80,7 +80,11 @@ test('three segments keep scope and feedback in review, then reply and records',
     assert.equal(shared.props.summary.props.title, '全站 · 友好拒绝');
     assert.deepEqual(shared.props.children.props.children.map((child) => child.type), ['RiskScope', 'BlockResponseCard']);
     const render = () => RiskTabs({ state }).props.children;
-    const [seg] = render();
+    const [seg, review] = render();
+    const [sharedCard, quickStart] = review.props.children[0].props.children;
+    assert.equal(sharedCard.type, SharedAuditSettings);
+    assert.equal(quickStart.type, 'RiskQuickStart');
+    assert.deepEqual(calls, ['rules', 'openai', 'decision']);
     assert.equal(seg.props.glide, true);
     assert.deepEqual(seg.props.options.map((x) => x.label), ['审查与复判', '边生成边拦截', '记录与费用']);
     for (const option of seg.props.options.slice(1)) {
@@ -90,7 +94,7 @@ test('three segments keep scope and feedback in review, then reply and records',
         const guard = panel.props.children.find((child) => child?.props?.children?.type === 'ReplyGuardCard');
         assert.equal(guard.props.hidden, option.value !== 'reply');
     }
-    assert.deepEqual(calls, ['openai', 'rules', true, 'records']);
+    assert.deepEqual(calls, ['rules', 'openai', 'decision', true, 'records']);
 });
 test('阶段开关、灰区、始终复判和旧配置默认值往返一致', () => {
     assert.equal(audit.parseRequestAuditConfig('').config.decision.trigger, 'escalate');
@@ -105,13 +109,50 @@ test('阶段开关、灰区、始终复判和旧配置默认值往返一致', ()
     for (const key of ['local', 'decision', 'openai']) assert.deepEqual(saved[key], data[key]);
     assert.equal(saved.rules[0].always_review, true);
     assert.ok(!('model' in saved || 'channel_id' in saved));
-    const { validGray, ReviewStageCard } = load(dir + 'review-stage-card.tsx', {
+    const { validGray, StageModeSeg, DecisionTriggerControls } = load(dir + 'stage-controls.tsx', {
+        react: { useState: (initial) => [initial, noop] },
         '@/components/modules/user/components/ui-bits': { Seg: 'Seg' },
         './risk-fields': { Card: 'Card', CardBody: 'CardBody', Field: 'Field' },
     });
     assert.ok(validGray(0, 1));
     for (const pair of [[0, 0], [0.6, 0.4], [-0.1, 1], [0, 1.1]]) assert.equal(validGray(...pair), false);
-    const view = () => JSON.stringify(ReviewStageCard({ state: { draft: config, t: (key) => key } }));
+    const savedScopes = [], modes = [], grays = [];
+    const state = { draft: config, t: (key) => key, saveScope: (scope) => savedScopes.push(scope),
+        setOpenAIMode: (mode) => modes.push(mode), setSetting: {}, mutateOpenAI: (patch) => grays.push(patch) };
+    const modeSeg = (stage, draft = config) => StageModeSeg({ state: { ...state, draft }, stage }).props.children.props;
+    assert.equal(modeSeg('local', {}).value, 'block');
+    assert.equal(modeSeg('decision', {}).value, 'block');
+    assert.equal(modeSeg('openai', {}).value, 'off');
+    assert.equal(modeSeg('openai', { openai: {} }).value, 'block');
+    for (const stage of ['local', 'openai', 'decision']) {
+        const seg = modeSeg(stage);
+        assert.deepEqual(seg.options.map(({ value }) => value), ['off', 'observe', 'block']);
+        for (const mode of ['off', 'observe', 'block']) {
+            seg.onChange(mode);
+            if (stage === 'openai') assert.equal(modes.at(-1), mode);
+            else assert.deepEqual(savedScopes.at(-1), { ...config, [stage]: { ...config[stage], mode } });
+        }
+    }
+    const controls = (draft = config) => DecisionTriggerControls({ state: { ...state, draft } });
+    assert.equal(controls({ ...config, decision: { mode: 'off' } }), null);
+    const legacy = controls({ ...config, decision: undefined }).props.children;
+    assert.equal(legacy[0].props.value, 'always');
+    assert.equal(legacy[1], false);
+    const [trigger, conditions] = controls().props.children;
+    trigger.props.onChange('always');
+    assert.deepEqual(savedScopes.at(-1).decision, { mode: 'observe', trigger: 'always' });
+    const zone = conditions.props.children[0];
+    assert.deepEqual(zone.props.gray, { low: 0, high: 1 });
+    assert.equal(controls({ ...config, openai: { mode: 'off' } }).props.children[1].props.children[0], false);
+    const grayButton = (low, high) => zone.type({ state, gray: { low, high } }).props.children[0].props.children[1];
+    for (const pair of [['', 1], [0, ''], [0.7, 0.7], [0.8, 0.3], [0, 2]]) {
+        const button = grayButton(...pair);
+        assert.equal(button.props.disabled, true);
+        button.props.onClick();
+    }
+    grayButton(0, 1).props.onClick();
+    assert.deepEqual(grays, [{ gray: { low: 0, high: 1 } }]);
+    const view = () => JSON.stringify(controls());
     assert.doesNotMatch(view(), /stage\.warning/);
     config.rules[0].always_review = false;
     assert.match(view(), /stage\.warning/);

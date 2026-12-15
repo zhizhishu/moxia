@@ -9,6 +9,7 @@ import (
 	"github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/transformer/outbound"
 	"github.com/zhizhishu/moxia/internal/utils/xstrings"
+	"gorm.io/gorm/clause"
 )
 
 func ChannelUpdate(req *model.ChannelUpdateRequest, ctx context.Context) (*model.Channel, error) {
@@ -49,6 +50,17 @@ func ChannelUpdate(req *model.ChannelUpdateRequest, ctx context.Context) (*model
 			tx.Rollback()
 		}
 	}()
+
+	// Compute the visibility delta from a locked row, never a stale cache value.
+	mappingChanged := req.ModelMapping != nil || req.ModelMappingAliasOnly != nil
+	if mappingChanged {
+		var current model.Channel
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&current, req.ID).Error; err != nil {
+			tx.Rollback()
+			return nil, err
+		}
+		oldChannel = current
+	}
 
 	var selectFields []string
 	updates := model.Channel{ID: req.ID}
@@ -246,9 +258,18 @@ func ChannelUpdate(req *model.ChannelUpdateRequest, ctx context.Context) (*model
 		selectFields = append(selectFields, "match_regex")
 		updates.MatchRegex = req.MatchRegex
 	}
-	if req.ModelMapping != nil {
-		selectFields = append(selectFields, "model_mapping")
-		updates.ModelMapping = model.NormalizeModelMapping(*req.ModelMapping)
+	if mappingChanged {
+		mapping, aliasOnly := oldChannel.ModelMapping, oldChannel.ModelMappingAliasOnly
+		if req.ModelMapping != nil {
+			selectFields = append(selectFields, "model_mapping")
+			mapping = model.NormalizeModelMapping(*req.ModelMapping)
+			updates.ModelMapping = mapping
+		}
+		if req.ModelMappingAliasOnly != nil {
+			aliasOnly = *req.ModelMappingAliasOnly
+		}
+		selectFields = append(selectFields, "model_mapping_alias_only")
+		updates.ModelMappingAliasOnly = model.NormalizeModelMappingAliasOnly(aliasOnly, mapping)
 	}
 	if req.OpenAIChatPath != nil {
 		selectFields = append(selectFields, "open_ai_chat_path")
@@ -293,6 +314,20 @@ func ChannelUpdate(req *model.ChannelUpdateRequest, ctx context.Context) (*model
 		if err := tx.Model(&model.Channel{}).Where("id = ?", req.ID).Select(selectFields).Updates(&updates).Error; err != nil {
 			tx.Rollback()
 			return nil, fmt.Errorf("failed to update channel: %w", err)
+		}
+	}
+
+	var restored bool
+	if mappingChanged && len(oldChannel.ModelMappingAliasOnly) > 0 {
+		var next model.Channel
+		if err := tx.First(&next, req.ID).Error; err != nil {
+			tx.Rollback()
+			return nil, err
+		}
+		var err error
+		if restored, err = restoreUnhiddenTargetsTx(tx, oldChannel, next); err != nil {
+			tx.Rollback()
+			return nil, err
 		}
 	}
 
@@ -386,7 +421,13 @@ func ChannelUpdate(req *model.ChannelUpdateRequest, ctx context.Context) (*model
 		return nil, err
 	}
 
+	if restored {
+		if err := accessPlanRefreshCache(ctx); err != nil {
+			return nil, err
+		}
+	}
 	channel, _ := channelCache.Get(req.ID)
+	channel.ModelMappingAliasOnly = model.NormalizeModelMappingAliasOnly(channel.ModelMappingAliasOnly, channel.ModelMapping)
 	// 方案绑定放在渠道自身的写入与缓存刷新之后：绑定同步（AccessPlanSyncEnabledChannels）
 	// 靠 channelCache 判断这条渠道存不存在、启没启用、服务哪些模型，必须已经是最新值（刚把
 	// 渠道停用的那次 PATCH 不能拿旧快照的 enabled=true 去补目标行）。

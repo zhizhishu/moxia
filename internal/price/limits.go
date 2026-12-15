@@ -63,7 +63,14 @@ func resolveDisplayLimit(name string, live, builtin map[string]ModelLimit) (Mode
 			if limit := index[vendor+"/"+id]; vendor != "" && limit.Context > 0 {
 				return limit
 			}
-			return index[short]
+			limit, exists := index[short]
+			if exists && limit.Context == 0 && short != "" && short != id {
+				v := vendorForModel(short)
+				if canonical := index[v+"/"+short]; v != "" && canonical.Context > 0 {
+					return canonical
+				}
+			}
+			return limit
 		}
 		if limit := find(live); limit.Context > 0 {
 			return limit, "models.dev"

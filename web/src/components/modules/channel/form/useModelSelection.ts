@@ -5,8 +5,9 @@ import { cleanOneMillionModelName, expandOneMillionModelAliases } from '@/lib/mo
 import { normalizeBaseUrlForChannelType, partitionFetchedModelsForChannelType, recommendedModelsForChannelType } from './helpers';
 import type { ChipFilter } from '../audit/types';
 import type { FormContext } from './types';
+import { mappingStamp, packRows, rowsOf, type MappingRow } from './model-mapping';
 
-export function useModelSelection({ formData, onFormDataChange, t }: FormContext) {
+export function useModelSelection({ formData, onFormDataChange, channelId, t }: FormContext) {
     const legacySelectedModels = `${formData.model || ''},${formData.custom_model || ''}`
         .split(',').map(cleanOneMillionModelName).filter(Boolean);
     const selectedModels = (formData.selected_models?.length ? formData.selected_models : legacySelectedModels)
@@ -20,9 +21,10 @@ export function useModelSelection({ formData, onFormDataChange, t }: FormContext
     const [auditChipQuery, setAuditChipQuery] = useState('');
     const [auditChipFilter, setAuditChipFilter] = useState<ChipFilter>('all');
     const [auditChipsExpanded, setAuditChipsExpanded] = useState(false);
-    const [mappingRows, setMappingRows] = useState<Array<{ client: string; upstream: string }>>(() =>
-        Object.entries(formData.model_mapping ?? {}).map(([client, upstream]) => ({ client, upstream }))
-    );
+    // 只在外部替换时重建行。本地改动的签名与表单同步提交，半行及焦点得以保留。
+    const stamp = mappingStamp(channelId, formData);
+    const [mapping, setMapping] = useState(() => ({ stamp, rows: rowsOf(formData), next: 1 }));
+    if (mapping.stamp !== stamp) setMapping({ stamp, rows: rowsOf(formData), next: 1 });
     // Pasted/imported prefill (or any other external writer) can replace the candidate
     // list while the form stays mounted. Merge the expanded names in place: a pending
     // refresh result is never thrown away, and the user's own input/draft state
@@ -120,24 +122,18 @@ export function useModelSelection({ formData, onFormDataChange, t }: FormContext
             if (inputValue.trim()) handleAddModel(inputValue);
         }
     };
-    const updateMappingRows = (rows: Array<{ client: string; upstream: string }>) => {
-        setMappingRows(rows);
-        const mapping: Record<string, string> = {};
-        for (const { client, upstream } of rows) {
-            // 两边都去掉首尾空格；任一边为空就不落库：半行映射会让别名永远匹配不上
-            // （方案页的可用渠道靠 key 命中 from、value 命中渠道模型来认出别名）。
-            const k = client.trim();
-            const v = upstream.trim();
-            if (!k || !v) continue;
-            mapping[k] = v;
-        }
-        onFormDataChange({ ...formData, model_mapping: Object.keys(mapping).length > 0 ? mapping : undefined });
+    const updateMappingRows = (rows: MappingRow[]) => {
+        let next = Math.max(mapping.next, mapping.rows.length + 1);
+        const completeRows = rows.map((row) => row.id ? row : { ...row, id: next++ });
+        const packed = packRows(completeRows);
+        setMapping({ stamp: mappingStamp(channelId, packed), rows: completeRows, next });
+        onFormDataChange((prev) => ({ ...prev, ...packed }));
     };
     return {
         autoModels, inputValue, setInputValue, inputRef, fetchedModels, setFetchedModels,
         modelFilter, setModelFilter, auditChipQuery, setAuditChipQuery,
         auditChipFilter, setAuditChipFilter, auditChipsExpanded, setAuditChipsExpanded,
-        mappingRows, updateMappingRows, fetchModel, effectiveKey, updateModels,
+        mappingRows: mapping.rows, updateMappingRows, fetchModel, effectiveKey, updateModels,
         handleRefreshModels, handleAddModel, selectedModelSet, visibleFetchedModels,
         visibleUnselectedFetchedModels, handleSelectFetchedModel, handleSelectAllFetchedModels,
         handleRemoveAutoModel, handleInputKeyDown,

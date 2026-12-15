@@ -18,7 +18,7 @@ import { Disclosure } from './risk-fields';
 import { normalizePresetLocale, type PresetLocale } from './rule-presets';
 import { presetRuleSummary } from './rule-summaries';
 
-// 审查规则编辑（稿 06）：规则表行点击弹出的居中弹窗。
+// 规则名、判断指令和词条直接显示，「更多设置」只保留规则 ID。
 // 字段：规则名 / 判断指令 / 动作 / 阈值 / 启用（高频，直出）+ 规则 ID / 字面词条（低频，收进「高级选项」）。
 // 结构化表单、不手写 JSON。校验口径同后端（id 唯一非空、指令或词条至少一种、action ∈ {block,warn}、
 // threshold ∈ (0,1]），服务端仍是最终判官。
@@ -27,7 +27,7 @@ const THRESHOLD_PRESETS = [0.7, 0.8, 0.85, 0.9];
 
 const inputCls = 'h-9 w-full rounded-xl border border-input bg-background px-4 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring';
 
-// 高级选项区的三语文案（语言包不动，弹窗自带）：折叠后仍用摘要说清里面有 ID 与几条词条。
+// 规则 ID 摘要和独立的词条计数。
 type AdvancedCopy = {
     title: string;
     literalCount: (n: number) => string;
@@ -104,8 +104,8 @@ export function RuleDialog({ mode, rule, others, saving, onSave, onDelete, onClo
     const thresholdOk = value.threshold > 0 && value.threshold <= 1;
     // 预设规则的白话摘要（说清这条在防什么）；自定义 ID 没有摘要，整段不渲染。
     const summary = presetRuleSummary(value.id, locale);
-    // 高级选项：指令还空着 / 已有词条 / 校验正指着里面的字段时直接展开——报错字段永不被藏住。
-    const advancedOpen = value.instructions.trim() === '' || literals.length > 0 || problem === 'needId' || problem === 'dupId' || problem === 'needInstructionsOrLiterals';
+    // 需要修正 ID 时不能把报错字段藏在折叠区。
+    const advancedOpen = problem === 'needId' || problem === 'dupId';
 
     const submit = () => {
         if (problem) return;
@@ -177,6 +177,26 @@ export function RuleDialog({ mode, rule, others, saving, onSave, onDelete, onClo
                         </Field>
                     </div>
 
+                    {/* 字面词条（next-1130-3）：本地规则的第一段匹配。一行一条，大小写不敏感
+                        子串匹配；命中即按本条动作处理，不打任何上游。与自然语言说明是两种
+                        独立写法，可单用一种也可叠加——绝不把已有自然语言暗中改写成关键词。 */}
+                    <div className="mt-4">
+                        <Field
+                            label={td('literals')}
+                            tip={td('literalsTip')}
+                            hint={td('literalsHint')}
+                            right={<span className="tabular-nums">{copy.literalCount(literals.length)}</span>}
+                        >
+                            <textarea
+                                value={literalsText}
+                                onChange={(event) => setLiteralsText(event.target.value)}
+                                placeholder={td('literalsPh')}
+                                aria-label={td('literals')}
+                                className="min-h-20 w-full rounded-xl border border-border bg-background px-4 py-2 font-mono text-sm leading-6 text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                            />
+                        </Field>
+                    </div>
+
                     <div className="mt-4 grid grid-cols-4 gap-4 md:grid-cols-8 md:items-start lg:grid-cols-12 [&>*]:col-span-4 [&>*]:min-w-0 [&>*]:md:col-span-4 [&>*]:lg:col-span-6">
                         <Field label={td('action')} hint={td('actionHint')}>
                             <Seg
@@ -240,7 +260,7 @@ export function RuleDialog({ mode, rule, others, saving, onSave, onDelete, onClo
                     <Disclosure
                         className="mt-4"
                         title={copy.title}
-                        summary={`#${value.id.trim() || '—'} · ${copy.literalCount(literals.length)}`}
+                        summary={`#${value.id.trim() || '—'}`}
                         defaultOpen={advancedOpen}
                     >
                         <Field label={td('id')} tip={td('idTip')}>
@@ -253,24 +273,6 @@ export function RuleDialog({ mode, rule, others, saving, onSave, onDelete, onClo
                                 aria-label={td('id')}
                             />
                         </Field>
-                        {/* 字面词条（next-1130-3）：本地规则的第一段匹配。一行一条，大小写不敏感
-                            子串匹配；命中即按本条动作处理，不打任何上游。与自然语言说明是两种
-                            独立写法，可单用一种也可叠加——绝不把已有自然语言暗中改写成关键词。 */}
-                        <div className="mt-4">
-                            <Field
-                                label={td('literals')}
-                                tip={td('literalsTip')}
-                                hint={td('literalsHint')}
-                            >
-                                <textarea
-                                    value={literalsText}
-                                    onChange={(event) => setLiteralsText(event.target.value)}
-                                    placeholder={td('literalsPh')}
-                                    aria-label={td('literals')}
-                                    className="min-h-20 w-full rounded-xl border border-border bg-background px-4 py-2 font-mono text-sm leading-6 text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                                />
-                            </Field>
-                        </div>
                     </Disclosure>
 
                     {problem ? <span role="alert" className="mt-2 inline-block text-xs font-medium text-destructive">{td(`problem.${problemKey}`)}</span> : null}

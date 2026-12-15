@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/zhizhishu/moxia/internal/model"
-	"github.com/zhizhishu/moxia/internal/price"
 	"github.com/zhizhishu/moxia/internal/utils/log"
 )
 
@@ -171,14 +170,16 @@ func (m *rawProtocolRelayMetrics) buildBillingSnapshot(actualModel string, usage
 	}
 	snapshot.FinalMultiplier = snapshot.DefaultMultiplier * snapshot.ModelMultiplier
 
-	modelPrice := price.GetLLMPrice(snapshot.BillingModelName)
+	modelPrice := billingPrice(&snapshot, m.RequestModel)
 	if modelPrice == nil {
-		// 缺价不拒绝请求：用量照记，金额保持 0。usage>0 时打一条按模型去重的警告，
-		// 否则账是 0 且日志里看不出「没配价」。
 		if rawProtocolUsagePositive(usage) {
 			warnMissingRawProtocolPrice(m.Protocol, snapshot.BillingModelName)
 		}
 		return snapshot
+	}
+	if usage != nil && modelPrice.ContextRates != "" {
+		rate := modelPrice.ForPrompt(int64(usage.CacheInputTokenCount()))
+		modelPrice = &rate
 	}
 	snapshot.BaseInputPrice = modelPrice.Input
 	snapshot.BaseOutputPrice = modelPrice.Output

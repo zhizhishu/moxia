@@ -121,6 +121,10 @@ attemptChannels:
 				continue
 			}
 		}
+		// Item is a value copy. Freeze it too, so a race or another key
+		// cannot run the already resolved name back through the mapping.
+		item.ModelName = wireModelForItem(channel, item)
+		item.UpstreamResolved = true
 		preferredKeyID := 0
 		if ownerKeyID := previousResponsesOwnerKeyForChannelOwned(h.c.Request.Context(), h.internalRequest, channel.ID, h.apiKeyID, h.userID); ownerKeyID > 0 {
 			preferredKeyID = ownerKeyID
@@ -167,16 +171,8 @@ attemptChannels:
 			continue
 		}
 
-		// 设置实际模型
 		h.internalRequest.Model = item.ModelName
-
-		// The breaker check below keys on the candidate's model name while attempt()
-		// records failures under the mapped upstream name. Remap the candidate so the
-		// check and the record share one key; otherwise the breaker never trips for a
-		// channel whose upstream model differs from the client alias.
-		if mapped, ok := channel.ModelMapping[h.internalRequest.Model]; ok && mapped != "" {
-			h.iter.RemapCurrentModel(mapped)
-		}
+		h.iter.RemapCurrentModel(item.ModelName)
 
 		// Racing is opt-in and confined to contiguous peers in the current hard tier.
 		// Restore the untouched inbound template first; every channel applies its own
@@ -304,11 +300,7 @@ attemptChannels:
 				h.rescueExpired = true
 				break attemptChannels
 			}
-			// Reset the route model before each key attempt: applyModelMapping mutates
-			// internalRequest.Model to the mapped upstream name during the prior attempt,
-			// so without this a second key would see the already-mapped name, miss the
-			// mapping, leave modelMapped=false, and skip the client-name restore — leaking
-			// the upstream model name to the client.
+			// Restore a clean template for each key, with this candidate's frozen wire name.
 			h.base.restore(h.internalRequest, item.ModelName)
 			// 用本请求已读好的规则快照注入（每请求一次读取），每个候选都在 restore 后重算，
 			// 所以多次候选不会累积。
@@ -354,12 +346,12 @@ attemptChannels:
 			h.requestState.startRound(channel.Name, item.ModelName)
 			h.recordRoutingTryStart(channel.ID, channel.Name, int(channel.Type), item.ModelName, false, h.iter.IsStickyChannel(channel.ID))
 
-			// 构造尝试级上下文 -- 只写变化的 4 个字段
 			ra := &relayAttempt{
 				relayRequest:         h.req,
 				outAdapter:           outAdapter,
 				channel:              channel,
 				usedKey:              usedKey,
+				wireModel:            item.ModelName,
 				firstTokenTimeOutSec: h.group.FirstTokenTimeOut,
 			}
 			h.attemptSecrets = append(h.attemptSecrets, attemptSecretValues(channel, usedKey.ChannelKey)...)

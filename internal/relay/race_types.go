@@ -30,6 +30,7 @@ type raceContender struct {
 	// cross-channel prompt pipeline (applyPromptOverrides). The single-channel race path
 	// leaves it false so the caller's own prompt snapshot is never clobbered.
 	promptOverridesApplied bool
+	upstreamResolved       bool
 }
 
 // raceWinner carries the real winner facts back to the caller (relay) so telemetry,
@@ -54,7 +55,6 @@ type racerResult struct {
 	promptSnapshot promptOverrideSnapshot
 	runtimeModel   string
 	capabilityKey  string
-	modelMapped    bool
 	statusCode     int
 	err            error
 	upstreamPaths  []string

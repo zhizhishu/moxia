@@ -71,6 +71,7 @@ type GroupItem struct {
 	GroupID              int                      `json:"group_id" gorm:"not null;index:idx_group_channel_model,unique"` // 创建时不携带此字段,更新时需要
 	ChannelID            int                      `json:"channel_id" gorm:"not null;index:idx_group_channel_model,unique"`
 	ModelName            string                   `json:"model_name" gorm:"not null;index:idx_group_channel_model,unique"`
+	UpstreamResolved     bool                     `json:"-" gorm:"-"` // ModelName is already the final upstream name for this candidate.
 	Priority             int                      `json:"priority"`
 	Weight               int                      `json:"weight"`
 	RoutingWeight        int                      `json:"-" gorm:"-"`

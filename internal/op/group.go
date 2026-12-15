@@ -58,10 +58,41 @@ func GroupListModelForAPIKeyPlan(apiKeyID int, headerPlan string, ctx context.Co
 }
 
 func GroupGetEnabledMap(name string, ctx context.Context) (model.Group, error) {
-	// With the pool gone every request model resolves through the channel-served
-	// fallback below. Mode is left 0 so the fleet-wide route_mode_override (global
-	// default) governs routing for un-planned models.
-	return groupFallbackFromChannels(name)
+	// Resolve before smart routing, sticky selection and reservations. Recheck
+	// current channel eligibility when promoting the private raw candidates.
+	group, err := groupFallbackFromChannels(name)
+	if err != nil {
+		return model.Group{}, err
+	}
+	items := group.Items[:0]
+	for _, item := range group.Items {
+		ch, ok := channelCache.Get(item.ChannelID)
+		if !ok || !ch.Enabled {
+			continue
+		}
+		wire, ok := channelWireModel(ch, item.ModelName)
+		if !ok {
+			continue
+		}
+		item.ModelName, item.UpstreamResolved = wire, true
+		items = append(items, item)
+	}
+	if len(items) == 0 {
+		return model.Group{}, fmt.Errorf("model not found")
+	}
+	group.Items = items
+	return group, nil
+}
+
+// GroupItemsOfType filters only authorized candidates, independent of key health.
+func GroupItemsOfType(items []model.GroupItem, typ model.ChannelType) []model.GroupItem {
+	var matches []model.GroupItem
+	for _, item := range items {
+		if ch, ok := channelCache.Get(item.ChannelID); ok && ch.Enabled && ch.Type == typ {
+			matches = append(matches, item)
+		}
+	}
+	return matches
 }
 
 // channelServedModelNames returns every client-facing model name currently served by
@@ -75,29 +106,12 @@ func channelServedModelNames() ([]string, map[string]struct{}) {
 		if !ch.Enabled {
 			continue
 		}
-		for _, selected := range model.ChannelSelectedModelNames(ch) {
-			name := model.CleanOneMillionCapabilityModelName(selected)
-			if name == "" {
-				continue
-			}
-			key := strings.ToLower(name)
+		for key, served := range channelServedModels(ch) {
 			if _, ok := seen[key]; ok {
 				continue
 			}
 			seen[key] = struct{}{}
-			models = append(models, name)
-		}
-		for clientName := range ch.ModelMapping {
-			clean := model.CleanOneMillionCapabilityModelName(clientName)
-			if clean == "" || !channelServesModel(ch, clean) {
-				continue
-			}
-			key := strings.ToLower(clean)
-			if _, ok := seen[key]; ok {
-				continue
-			}
-			seen[key] = struct{}{}
-			models = append(models, clean)
+			models = append(models, served.request)
 		}
 	}
 	return models, seen
@@ -106,10 +120,8 @@ func channelServedModelNames() ([]string, map[string]struct{}) {
 // groupFallbackFromChannels builds the model-pool-free fallback Group for a request
 // model that no access-plan rule covers: every currently-enabled channel that serves
 // the model becomes a candidate, respecting the channel's own priority. Each item
-// keeps the client-facing (alias) name so applyModelMapping still rewrites it to the
-// upstream name on the wire — the same flow auto-created pool items used. Mode stays
-// 0 so the fleet-wide route_mode_override (global default) governs routing, exactly
-// like an auto-created pool group.
+// keeps the request name until GroupGetEnabledMap freezes its wire value.
+// Mode stays 0 so the fleet-wide route_mode_override governs routing.
 func groupFallbackFromChannels(name string) (model.Group, error) {
 	clean := model.CleanOneMillionCapabilityModelName(name)
 	if clean == "" {
@@ -146,30 +158,65 @@ func groupFallbackFromChannels(name string) (model.Group, error) {
 	return model.Group{Name: clean, Items: items}, nil
 }
 
-// channelServesModel reports whether a channel serves the cleaned, client-facing
-// model name — either as a plainly-selected model, or via an explicit model_mapping
-// alias whose mapped upstream is itself a selected model. This mirrors the served
-// set AccessPlanSyncEnabledChannels computes so the listing and the canvas agree on
-// who serves what.
-func channelServesModel(ch model.Channel, clean string) bool {
+type servedModel struct{ request, upstream string }
+
+// The selected set is the authorization boundary, not the visible set: hiding
+// an original must never make a valid mapping to it disappear.
+func channelServedModels(ch model.Channel) map[string]servedModel {
+	selected := model.ChannelSelectedModelNames(ch)
+	allowed := normalizeRouteChannelModels(selected...)
+	hidden := model.ChannelHiddenOriginalModelSet(&ch)
+	served := make(map[string]servedModel, len(allowed))
+	for _, name := range selected {
+		key := strings.ToLower(name)
+		if _, hide := hidden[key]; !hide {
+			served[key] = servedModel{name, name}
+		}
+	}
+	aliases := make([]string, 0, len(ch.ModelMapping))
+	for raw := range ch.ModelMapping {
+		aliases = append(aliases, model.CleanOneMillionCapabilityModelName(raw))
+	}
+	// Smaller valid spellings win folded collisions on newly created rules.
+	sort.Sort(sort.Reverse(sort.StringSlice(aliases)))
+	for _, alias := range aliases {
+		mapped, ok := model.ModelMappingLookup(ch.ModelMapping, alias)
+		if !ok {
+			continue
+		}
+		wire := model.CleanOneMillionCapabilityModelName(mapped)
+		if _, ok := allowed[strings.ToLower(wire)]; !ok {
+			continue
+		}
+		key := strings.ToLower(alias)
+		if _, hide := hidden[key]; hide && strings.EqualFold(alias, wire) {
+			continue
+		}
+		served[key] = servedModel{alias, wire}
+	}
+	return served
+}
+
+// Resolve the actual spelling, not some other valid alias in its folded group.
+func channelWireModel(ch model.Channel, request string) (string, bool) {
+	wire := request
+	if mapped, ok := model.ModelMappingLookup(ch.ModelMapping, request); ok {
+		wire = model.CleanOneMillionCapabilityModelName(mapped)
+	}
+	if strings.EqualFold(wire, request) {
+		if _, hidden := model.ChannelHiddenOriginalModelSet(&ch)[strings.ToLower(request)]; hidden {
+			return "", false
+		}
+	}
 	for _, selected := range model.ChannelSelectedModelNames(ch) {
-		if strings.EqualFold(model.CleanOneMillionCapabilityModelName(selected), clean) {
-			return true
+		if strings.EqualFold(selected, wire) {
+			return wire, true
 		}
 	}
-	for clientName, upstreamName := range ch.ModelMapping {
-		if !strings.EqualFold(model.CleanOneMillionCapabilityModelName(clientName), clean) {
-			continue
-		}
-		upstreamClean := model.CleanOneMillionCapabilityModelName(upstreamName)
-		if upstreamClean == "" {
-			continue
-		}
-		for _, selected := range model.ChannelSelectedModelNames(ch) {
-			if strings.EqualFold(model.CleanOneMillionCapabilityModelName(selected), upstreamClean) {
-				return true
-			}
-		}
-	}
-	return false
+	return "", false
+}
+
+func channelServesModel(ch model.Channel, clean string) bool {
+	_, ok := channelWireModel(ch, clean)
+	return ok
 }

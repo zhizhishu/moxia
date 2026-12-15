@@ -7,16 +7,24 @@ import { cn } from '@/lib/utils';
 import { INTENT_ROW, IntentActions } from '../../ui/intent-actions';
 import { Card } from './risk-fields';
 import { PresetEmptyAction, RuleActionToggle, RulePresetStrip, RuleThresholdQuick } from './risk-rule-controls';
-import { normalizePresetLocale } from './rule-presets';
+import { StageModeSeg } from './stage-controls';
 import { presetRuleSummary } from './rule-summaries';
 import type { useRiskAuditPage } from './use-risk-audit-page';
 type RiskAuditState = ReturnType<typeof useRiskAuditPage>;
 type Translate = RiskAuditState['t'];
-const COPY = {
-    zh_hans: '决策与请求前规则',
-    zh_hant: '決策與請求前規則',
-    en: 'Decision and pre-request rules',
-};
+function RuleName({ rule, t }: { rule: RequestAuditRule; t: Translate }) {
+    return (
+        <span className="flex min-w-0 items-center gap-1 text-sm font-semibold leading-5">
+            <span className="min-w-0 truncate">{rule.name || rule.id}</span>
+            {rule.literals?.some((word) => word.trim()) && (
+                <span className="shrink-0 text-primary" title={t('stage.local')}>①</span>
+            )}
+            {rule.instructions?.trim() && (
+                <span className="shrink-0 text-primary" title={t('stage.decision')}>③</span>
+            )}
+        </span>
+    );
+}
 function RuleDescription({ rule, locale }: { rule: RequestAuditRule; locale: string }) {
     const text = presetRuleSummary(rule.id, locale) ?? rule.instructions;
     if (!text) return null;
@@ -62,15 +70,17 @@ export function renderRiskRules(state: RiskAuditState) {
     return (
         <div className="min-w-0 max-w-full overflow-x-clip">
             <Card
-                title={COPY[normalizePresetLocale(locale)]}
-                actions={(
-                    <div className="flex min-w-0 max-w-full items-center gap-2">
+                step="①"
+                title={t('stage.local')}
+                actions={<>
+                    <StageModeSeg state={state} stage="local" />
+                    <div className="ml-auto flex min-w-0 max-w-full items-center gap-2">
                         <button type="button" className={cn(btnPrimary, 'h-8 min-w-0 max-w-full active:scale-[0.97] motion-reduce:active:scale-100')} onClick={() => setEditing({ mode: 'create', rule: blankRequestAuditRule(draft.rules.length + 1, draft.threshold) })}>
                             <Plus className="size-4 shrink-0" />
                             <span className="min-w-0 truncate">{t('rules.new')}</span>
                         </button>
                     </div>
-                )}
+                </>}
                 footer={(
                     <span className="min-w-0 max-w-full break-words">{t('rules.footer', { n: draft.rules.length, on: enabledRules })}</span>
                 )}
@@ -113,7 +123,7 @@ export function renderRiskRules(state: RiskAuditState) {
                                     className={cn(INTENT_ROW, 'cursor-pointer border-b border-hairline align-top transition-colors last:border-b-0 hover:bg-surface-region focus-visible:bg-surface-region focus-visible:outline-none')}
                                 >
                                     <td className="max-w-0 py-4 pl-4 pr-2 sm:pl-6">
-                                        <div className="truncate text-sm font-semibold leading-5">{rule.name || rule.id}</div>
+                                        <RuleName rule={rule} t={t} />
                                         <RuleDescription rule={rule} locale={locale} />
                                         {alwaysReview(rule)}
                                     </td>
@@ -157,7 +167,7 @@ export function renderRiskRules(state: RiskAuditState) {
                                     aria-label={t('rules.editRule', { name: rule.name || rule.id })}
                                     className="min-w-0 flex-1 text-left"
                                 >
-                                    <span className="block truncate text-sm font-semibold leading-5">{rule.name || rule.id}</span>
+                                    <RuleName rule={rule} t={t} />
                                     <RuleDescription rule={rule} locale={locale} />
                                 </button>
                                 <Switch

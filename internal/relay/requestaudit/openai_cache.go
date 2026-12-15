@@ -55,8 +55,13 @@ func evalDigest(oc *OpenAIConfig, escalate bool) [32]byte {
 }
 
 func (a *Auditor) auditModeration(ctx context.Context, cfg *Config, input RequestInput, out *Outcome) (MethodOutcome, bool) {
-	oc := cfg.OpenAI
-	method := MethodOutcome{Method: MethodOpenAI, Model: oc.Model, ChannelID: oc.ChannelID}
+	local := *cfg.OpenAI
+	method := MethodOutcome{Method: MethodOpenAI, Model: local.Model, ChannelID: local.ChannelID}
+	if !a.resolveMethod(&method) {
+		return method, false
+	}
+	local.Model = method.UpstreamModel
+	oc := &local
 	if a.openai.cooling(oc.ChannelID, a.now()) {
 		method.Reason = "限流冷却未审"
 		return method, false

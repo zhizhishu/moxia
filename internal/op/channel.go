@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
@@ -37,6 +38,7 @@ func ChannelList(ctx context.Context) ([]model.Channel, error) {
 	}
 	channels := make([]model.Channel, 0, channelCache.Len())
 	for _, channel := range channelCache.GetAll() {
+		channel.ModelMappingAliasOnly = model.NormalizeModelMappingAliasOnly(channel.ModelMappingAliasOnly, channel.ModelMapping)
 		channel.AccessPlanIDs = channelAccessPlanIDsFrom(memberships, channel.ID)
 		channels = append(channels, channel)
 	}
@@ -89,7 +91,9 @@ func ChannelCreate(channel *model.Channel, ctx context.Context) error {
 	// 后 Set 会让这条新渠道在这一次同步里被当成不存在。这里刻意**不带**请求体里的原始
 	// ID（可能重复 / 未排序）——权威集合由绑定成功后的第二次 Set 放回去。
 	channel.AccessPlanIDs = make([]int, 0, len(wantPlanIDs))
-	channelCache.Set(channel.ID, *channel)
+	cached := *channel
+	cached.ModelMappingAliasOnly = slices.Clone(channel.ModelMappingAliasOnly)
+	channelCache.Set(channel.ID, cached)
 	for _, k := range channel.Keys {
 		if k.ID != 0 {
 			channelKeyCache.Set(k.ID, k)
@@ -107,7 +111,8 @@ func ChannelCreate(channel *model.Channel, ctx context.Context) error {
 		// 绑定成功后再写一次缓存：上面那次 Set 放的是空占位（仅为让同步看见这条渠道），这里把
 		// 归一后的权威集合放回去，响应与后续读快照的 access_plan_ids 就都与库里一致。
 		// 只重写这一条，不重建整张缓存。
-		channelCache.Set(channel.ID, *channel)
+		cached.AccessPlanIDs = bound
+		channelCache.Set(channel.ID, cached)
 	}
 	return nil
 }
@@ -119,6 +124,7 @@ func normalizeChannelCreateModels(channel *model.Channel) {
 	rawSelectedModels := append([]string(nil), channel.SelectedModels...)
 	rawLegacyModels := xstrings.SplitTrimCompact(",", channel.Model, channel.CustomModel)
 	channel.ModelMapping = model.NormalizeModelMapping(channel.ModelMapping)
+	channel.ModelMappingAliasOnly = model.NormalizeModelMappingAliasOnly(channel.ModelMappingAliasOnly, channel.ModelMapping)
 	channel.DiscoveredModels = model.NormalizeChannelModelNames(channel.DiscoveredModels)
 	if len(channel.SelectedModels) > 0 {
 		channel.SelectedModels = model.NormalizeChannelModelNames(channel.SelectedModels)
@@ -271,5 +277,6 @@ func ChannelGet(id int, ctx context.Context) (*model.Channel, error) {
 		return nil, err
 	}
 	channel.AccessPlanIDs = planIDs
+	channel.ModelMappingAliasOnly = model.NormalizeModelMappingAliasOnly(channel.ModelMappingAliasOnly, channel.ModelMapping)
 	return &channel, nil
 }

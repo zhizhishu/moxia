@@ -11,7 +11,7 @@ import type { FormContext } from './types';
  * 保存时的列表比较，清单里暂时看不到的已绑定 ID 也不会被顺手解绑。方案显示顺序（sort → id）只用来排按钮。
  */
 export function useAccessPlansField({ formData, onFormDataChange, t, idPrefix }: FormContext) {
-    const { data: plans = [], isLoading } = useAccessPlanList();
+    const { data: plans, isLoading } = useAccessPlanList();
     const orderedPlans = sortAccessPlansForDisplay(plans ?? []);
     const selectedIds = normalizePlanIds(formData.access_plan_ids);
     const applySelection = (ids: number[]) => onFormDataChange({ ...formData, access_plan_ids: normalizePlanIds(ids) });
@@ -58,5 +58,5 @@ export function useAccessPlansField({ formData, onFormDataChange, t, idPrefix }:
             )}
         </div>
     );
-    return { accessPlansField };
+    return { accessPlansField, plans: orderedPlans, plansLoaded: !isLoading && Array.isArray(plans) };
 }

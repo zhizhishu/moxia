@@ -145,12 +145,13 @@ func AccessPlanGroupForModel(plan *model.AccessPlan, requestModel string, ctx co
 		normalizeAccessRouteRule(&ruleCopy)
 		items := make([]model.GroupItem, 0, len(rule.Targets))
 		for _, target := range rule.Targets {
-			if !accessRouteTargetAvailable(target) {
+			if !routeTargetVisible(rule.RequestModel, target) {
 				continue
 			}
 			items = append(items, model.GroupItem{
 				ChannelID:            target.ChannelID,
 				ModelName:            model.CleanOneMillionCapabilityModelName(target.UpstreamModel),
+				UpstreamResolved:     true,
 				Priority:             target.Priority,
 				Weight:               target.Weight,
 				RoutingWeight:        target.Weight,
@@ -213,7 +214,7 @@ func accessPlanRouteModelsFromPlans(plans []model.AccessPlan) []string {
 			}
 			hasAvailableTarget := false
 			for _, target := range rule.Targets {
-				if accessRouteTargetAvailable(target) {
+				if routeTargetVisible(name, target) {
 					hasAvailableTarget = true
 					break
 				}
@@ -281,6 +282,25 @@ func accessPlansForAPIKeyRoutes(apiKeyID int, ctx context.Context) ([]model.Acce
 	}
 	sortAccessPlans(plans)
 	return plans, nil
+}
+
+// Check the live channel too: a plan snapshot may predate the last PATCH.
+// Match the rule spelling (not the client's casing) for same-name aliases.
+func routeTargetVisible(request string, t model.AccessRouteTarget) bool {
+	if !accessRouteTargetAvailable(t) {
+		return false
+	}
+	ch, ok := channelCache.Get(t.ChannelID)
+	if !ok || !ch.Enabled {
+		return false
+	}
+	request = model.CleanOneMillionCapabilityModelName(request)
+	if _, hidden := model.ChannelHiddenOriginalModelSet(&ch)[strings.ToLower(request)]; !hidden {
+		return true
+	}
+	wire := model.CleanOneMillionCapabilityModelName(t.UpstreamModel)
+	mapped, ok := model.ModelMappingLookup(ch.ModelMapping, request)
+	return ok && !strings.EqualFold(request, wire) && strings.EqualFold(model.CleanOneMillionCapabilityModelName(mapped), wire)
 }
 
 func accessRouteTargetAvailable(target model.AccessRouteTarget) bool {

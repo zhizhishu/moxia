@@ -743,10 +743,7 @@ func midjourneySubmitPinned(c *gin.Context, ctx context.Context, plan midjourney
 		return
 	}
 	defer metrics.quota.close()
-	actualModel := plan.model
-	if mapped, ok := channel.ModelMapping[actualModel]; ok && mapped != "" {
-		actualModel = mapped
-	}
+	actualModel := wireModelForItem(channel, model.GroupItem{ModelName: plan.model})
 	started := time.Now()
 	metrics.debug.target(channel, entry.channelKeyID)
 	// 钉扎的后续动作也是真发往上游的请求，与路由路径同一道闸门（balancer/channel_gate.go）：
@@ -858,10 +855,8 @@ runIterator:
 			iter.Skip(channel.ID, 0, channel.Name, reason)
 			continue
 		}
-		if mapped, ok := channel.ModelMapping[item.ModelName]; ok && mapped != "" {
-			item.ModelName = mapped
-			iter.RemapCurrentModel(mapped)
-		}
+		item.ModelName = wireModelForItem(channel, item)
+		iter.RemapCurrentModel(item.ModelName)
 		availableKeys := channel.GetAvailableChannelKeys()
 		if len(availableKeys) == 0 {
 			iter.Skip(channel.ID, 0, channel.Name, "no available key")

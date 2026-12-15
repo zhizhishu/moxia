@@ -7,7 +7,7 @@ import { BlockResponseCard, blockResponseSummary } from './block-response-card';
 import { ReplyGuardCard } from './reply-guard-card';
 import { renderRiskCost } from './risk-cost';
 import { Disclosure } from './risk-fields';
-import { ReviewStageCard } from './review-stage-card';
+import { renderDecisionBaseCard } from './decision-base-card';
 import { renderOpenAIMethodCard } from './risk-methods';
 import { RiskQuickStart } from './risk-quickstart';
 import { renderRiskRecords } from './risk-records';
@@ -75,9 +75,9 @@ export function RiskTabs({ state, initialTab }: Props) {
                     <>
                         <SharedAuditSettings state={state} />
                         <RiskQuickStart state={state} />
-                        <ReviewStageCard state={state} />
-                        {renderOpenAIMethodCard(state)}
                         {renderRiskRules(state)}
+                        {renderOpenAIMethodCard(state)}
+                        {renderDecisionBaseCard(state)}
                     </>
                 ) : null}
                 {/* 切换分段时保留输出规则编辑器里尚未提交的输入。 */}

@@ -209,11 +209,7 @@ func (r *modelRunner) trySelection(ctx context.Context, selection routeSelection
 			r.recordAttempt(item.ChannelID, 0, fmt.Sprintf("channel_%d", item.ChannelID), item.ModelName, "", dbmodel.AttemptSkipped, 0, 0, err.Error())
 			continue
 		}
-		modelName := item.ModelName
-		if mapped, ok := channel.ModelMapping[modelName]; ok && mapped != "" {
-			modelName = mapped
-		}
-		if r.tryChannel(ctx, channel, modelName, true) {
+		if r.tryRequested(ctx, channel, item.ModelName, item.UpstreamResolved, true) {
 			return true
 		}
 	}

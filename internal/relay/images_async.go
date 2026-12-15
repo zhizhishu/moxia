@@ -483,10 +483,8 @@ func pickImageTaskChannel(iter *balancer.Iterator, ctx context.Context) (*model.
 				continue
 			}
 		}
-		upstreamModel := item.ModelName
-		if mapped, ok := channel.ModelMapping[item.ModelName]; ok && mapped != "" {
-			upstreamModel = mapped
-		}
+		item.ModelName = wireModelForItem(channel, item)
+		iter.RemapCurrentModel(item.ModelName)
 
 		availableKeys := channel.GetAvailableChannelKeys()
 		if len(availableKeys) == 0 {
@@ -494,15 +492,15 @@ func pickImageTaskChannel(iter *balancer.Iterator, ctx context.Context) (*model.
 			continue
 		}
 		if stickyKeyID := iter.StickyKeyIDForCurrentChannel(channel.ID); stickyKeyID > 0 {
-			availableKeys = balancer.PrioritizeChannelKeysByHealth(availableKeys, channel.ID, upstreamModel, stickyKeyID)
+			availableKeys = balancer.PrioritizeChannelKeysByHealth(availableKeys, channel.ID, item.ModelName, stickyKeyID)
 		} else {
-			availableKeys = balancer.PrioritizeChannelKeysByHealth(availableKeys, channel.ID, upstreamModel, 0)
+			availableKeys = balancer.PrioritizeChannelKeysByHealth(availableKeys, channel.ID, item.ModelName, 0)
 		}
 		for _, usedKey := range availableKeys {
 			if !channel.DisableCircuitBreaker && iter.SkipCircuitBreak(channel.ID, usedKey.ID, channel.Name) {
 				continue
 			}
-			return channel, usedKey, upstreamModel, true, unsupported
+			return channel, usedKey, item.ModelName, true, unsupported
 		}
 	}
 	return nil, model.ChannelKey{}, "", false, unsupported

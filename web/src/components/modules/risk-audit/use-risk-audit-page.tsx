@@ -19,6 +19,8 @@ import { RECORD_VERDICT_LABEL_KEY, recordPartiallyUncovered, recordVerdictKind, 
 import { mergePresetPack, type PresetPackId } from './rule-presets';
 import { auditCostTotals } from './cost-series';
 import { createConfigSaveQueue } from './save-queue';
+import { buildChannelModelOptions, type AuditModels } from './model-options';
+import { mappingExposure } from '../channel/form/model-mapping';
 
 /** 一次连通性测试的结果（展示用，错误文本已脱敏）。 */
 export type MethodConnectivityResult = {
@@ -90,7 +92,7 @@ export function useRiskAuditPage(plans: AccessPlan[] = [], pageLocale = 'en', pr
     const t = useTranslations('riskAudit');
     const { raw, config, error, isLoading, refetch, baseRaw = '' } = useRequestAuditSetting();
     const setSetting = useSetSetting();
-    const { data: channelItems = [] } = useChannelList();
+    const { data: channelItems = [], isLoading: channelsLoading } = useChannelList();
     const { data: keys = [], isLoading: keysLoading } = useAPIKeyList();
 
     const [draft, setDraft] = useState<RequestAuditConfig>(config);
@@ -152,20 +154,21 @@ export function useRiskAuditPage(plans: AccessPlan[] = [], pageLocale = 'en', pr
         [channelItems],
     );
     const openaiChannel = draft.openai ? channels.find((channel) => channel.id === draft.openai?.channel_id) : undefined;
-    const openaiModels = useMemo(() => {
-        if (!openaiChannel) return [] as string[];
-        const probe = (openaiChannel.probe_model ?? '').trim();
-        const list = getSelectedChannelModels(openaiChannel);
-        return [...new Set([probe, ...list].filter(Boolean))];
-    }, [openaiChannel]);
     const currentChannel = channels.find((channel) => channel.id === base.channel_id);
-    const channelModels = useMemo(() => {
-        if (!currentChannel) return [] as string[];
-        const probe = (currentChannel.probe_model ?? '').trim();
-        const list = getSelectedChannelModels(currentChannel);
-        return [...new Set([probe, ...list].filter(Boolean))].filter((model) =>
-            currentChannel.type !== CHANNEL_TYPE_OPENAI_DECISIONS || !/^omni-moderation-/i.test(model));
-    }, [currentChannel]);
+    const modelsFor = (channel: Channel | undefined, chosen: string, decision: boolean): AuditModels => {
+        if (!channel) return { options: [], stale: Boolean(!channelsLoading && chosen.trim()) };
+        return buildChannelModelOptions(getSelectedChannelModels(channel), channel.model_mapping, {
+            probe: channel.probe_model ?? '', chosen,
+            excludeModeration: decision && channel.type === CHANNEL_TYPE_OPENAI_DECISIONS,
+            aliasLabel: t('modelAlias'), directLabel: t('modelDirect'),
+        });
+    };
+    const decisionSelection = modelsFor(currentChannel, base.model, true);
+    const openaiSelection = modelsFor(openaiChannel, draft.openai?.model ?? '', false);
+    const modelOptions = decisionSelection.options;
+    const openaiModelOptions = openaiSelection.options;
+    const channelModels = modelOptions.filter((o) => !o.disabled).map((o) => o.value);
+    const openaiModels = openaiModelOptions.filter((o) => !o.disabled).map((o) => o.value);
     const saveConfigRaw = (update: ConfigUpdate, successMessage?: string, onSaved?: () => void) => {
         const next = saveQueue.enqueue(configUpdater(update), draft, (value, done) => setSetting.mutate(
             { key: REQUEST_AUDIT_SETTING_KEY, value: serializeRequestAuditConfig(value, Boolean(baseRaw)) },
@@ -299,13 +302,15 @@ export function useRiskAuditPage(plans: AccessPlan[] = [], pageLocale = 'en', pr
         if (record.policy_event === 'admin_release') return t('records.policyRelease');
         return '';
     };
-    const channelOptions: SearchableSelectOption[] = channels.map((channel) => ({
-        value: String(channel.id),
-        label: `#${channel.id} ${channel.name}${channel.enabled ? '' : t('decision.disabledSuffix')}`,
-        keywords: `#${channel.id} ${channel.name} ${(channel.selected_models ?? []).join(' ')}`,
-    }));
-    const modelOptions: SearchableSelectOption[] = channelModels.map((model) => ({ value: model, label: model }));
-    const openaiModelOptions: SearchableSelectOption[] = openaiModels.map((model) => ({ value: model, label: model }));
+    const channelOptions = useMemo<SearchableSelectOption[]>(() => channels.map((channel) => {
+        const selected = getSelectedChannelModels(channel);
+        const { aliases } = mappingExposure(selected, { model_mapping: channel.model_mapping });
+        return {
+            value: String(channel.id),
+            label: `#${channel.id} ${channel.name}${channel.enabled ? '' : t('decision.disabledSuffix')}`,
+            keywords: [`#${channel.id}`, channel.name, ...selected, ...aliases].join(' '),
+        };
+    }), [channels, t]);
     const decisionChannelOptions = partitionChannelOptions(channelOptions, channels, CHANNEL_TYPE_OPENAI_DECISIONS, 'Decisions');
     const openaiChannelOptions = partitionChannelOptions(channelOptions, channels, CHANNEL_TYPE_OPENAI_MODERATION, 'Moderation');
 
@@ -318,9 +323,10 @@ export function useRiskAuditPage(plans: AccessPlan[] = [], pageLocale = 'en', pr
 
     const decisionTestModel = base.model.trim();
     const openaiTestModel = (draft.openai?.model ?? '').trim();
-    const decisionConnKey = base.channel_id > 0 && decisionTestModel !== '' ? `${base.channel_id}:${decisionTestModel}` : '';
+    const decisionConnKey = base.channel_id > 0 && decisionTestModel !== ''
+        ? JSON.stringify([base.channel_id, decisionTestModel, decisionSelection.upstream, decisionSelection.stale]) : '';
     const openaiConnKey = draft.openai && draft.openai.mode !== 'off' && draft.openai.channel_id > 0 && openaiTestModel !== ''
-        ? `${draft.openai.channel_id}:${openaiTestModel}`
+        ? JSON.stringify([draft.openai.channel_id, openaiTestModel, openaiSelection.upstream, openaiSelection.stale])
         : '';
 
     useCommitSyncEffect(() => {
@@ -459,7 +465,7 @@ export function useRiskAuditPage(plans: AccessPlan[] = [], pageLocale = 'en', pr
         channels, openaiChannel, openaiModels, currentChannel, channelModels, saveConfigRaw, pickChannel, mutateOpenAI, pickOpenAIChannel, setOpenAIMode,
         saveConfig, saveScope, upsertRule, removeRule, toggleRule, patchRule, saveBlockResponse, enabledRules, recordKeyLabel, recordOwnerLabel,
         partiallyUncovered, recordVerdictTone, recordVerdictLabel, recordPolicyEventLabel, channelOptions, modelOptions, openaiModelOptions,
-        decisionChannelOptions, openaiChannelOptions, locale: pageLocale, applyPresetPack, decisionsIncomplete, otherMethodsActive, retention,
+        decisionSelection, openaiSelection, decisionChannelOptions, openaiChannelOptions, locale: pageLocale, applyPresetPack, decisionsIncomplete, otherMethodsActive, retention,
         connectivity: {
             decision: {
                 testing: decisionTesting,

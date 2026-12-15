@@ -7,6 +7,7 @@ import (
 
 	"github.com/zhizhishu/moxia/internal/db"
 	"github.com/zhizhishu/moxia/internal/model"
+	"gorm.io/gorm"
 )
 
 // AccessPlanSyncEnabledChannels reconciles channel targets for every access plan
@@ -61,46 +62,23 @@ func AccessPlanSyncEnabledChannels(ctx context.Context) error {
 		}
 	}
 
-	type servedModel struct {
-		request  string
-		upstream string
-	}
-
 	enabledByID := make(map[int]map[string]servedModel)
+	hiddenByID := make(map[int]map[string]struct{})
 	for _, ch := range allChannels {
-		if !ch.Enabled {
-			continue
+		if ch.Enabled {
+			enabledByID[ch.ID] = channelServedModels(ch)
+			hiddenByID[ch.ID] = model.ChannelHiddenOriginalModelSet(&ch)
 		}
-		served := make(map[string]servedModel)
-		selectedSet := make(map[string]struct{})
-		for _, name := range model.ChannelSelectedModelNames(ch) {
-			clean := model.CleanOneMillionCapabilityModelName(name)
-			if key := strings.ToLower(clean); key != "" {
-				served[key] = servedModel{request: clean, upstream: clean}
-				selectedSet[key] = struct{}{}
-			}
+	}
+	// An existing rule's spelling takes precedence over the canonical alias.
+	forRule := func(id int, request, key string) (servedModel, bool) {
+		sm, ok := enabledByID[id][key]
+		request = model.CleanOneMillionCapabilityModelName(request)
+		if ok && request != sm.request && len(allChannels[id].ModelMapping) > 0 {
+			wire, serves := channelWireModel(allChannels[id], request)
+			return servedModel{request, wire}, serves
 		}
-		// Honor the channel's model_mapping: each mapping key is an additional
-		// client-facing model this channel serves, rewritten to the mapped upstream
-		// name on the wire. This is what lets a mapped channel (e.g. an upstream whose
-		// upstream name is "provider/deepseek-v4-pro") join the pool's canonical
-		// "deepseek-v4-pro" route on the canvas/plan instead of sitting alone under
-		// its upstream alias.
-		for clientName, upstreamName := range ch.ModelMapping {
-			clientClean := model.CleanOneMillionCapabilityModelName(clientName)
-			upstreamClean := model.CleanOneMillionCapabilityModelName(upstreamName)
-			key := strings.ToLower(clientClean)
-			if key == "" || upstreamClean == "" {
-				continue
-			}
-			if _, servesUpstream := selectedSet[strings.ToLower(upstreamClean)]; !servesUpstream {
-				continue
-			}
-			served[key] = servedModel{request: clientClean, upstream: upstreamClean}
-		}
-		if len(served) > 0 {
-			enabledByID[ch.ID] = served
-		}
+		return sm, ok
 	}
 
 	channelIDs := make([]int, 0, len(enabledByID))
@@ -187,10 +165,23 @@ func AccessPlanSyncEnabledChannels(ctx context.Context) error {
 
 			var survivors []model.AccessRouteTarget
 			seenChannel := make(map[int]bool)
+			paused := false
 			for _, t := range targets {
-				chModels, enabled := enabledByID[t.ChannelID]
-				sm, serves := chModels[ruleModel]
-				if !enabled || !serves || seenChannel[t.ChannelID] {
+				_, hidden := hiddenByID[t.ChannelID][ruleModel]
+				if hidden && strings.EqualFold(model.CleanOneMillionCapabilityModelName(t.UpstreamModel), ruleModel) {
+					// Keep direct rows out of both dedup and priority normalization.
+					// A distinct B -> C alias can still serve this same rule.
+					paused = true
+					if t.Enabled {
+						if err := tx.Model(&t).Update("enabled", false).Error; err != nil {
+							tx.Rollback()
+							return err
+						}
+						changed = true
+					}
+					continue
+				}
+				if _, serves := forRule(t.ChannelID, rule.RequestModel, ruleModel); !serves || seenChannel[t.ChannelID] {
 					if err := tx.Delete(&model.AccessRouteTarget{}, t.ID).Error; err != nil {
 						tx.Rollback()
 						return err
@@ -199,22 +190,23 @@ func AccessPlanSyncEnabledChannels(ctx context.Context) error {
 					continue
 				}
 				seenChannel[t.ChannelID] = true
+				survivors = append(survivors, t)
+			}
+			// Delete duplicates first, so changing the lowest-ID survivor's
+			// upstream cannot collide with a higher-ID row on the unique key.
+			for _, t := range survivors {
+				sm, _ := forRule(t.ChannelID, rule.RequestModel, ruleModel)
 				if t.UpstreamModel != sm.upstream {
 					if err := tx.Model(&model.AccessRouteTarget{}).Where("id = ?", t.ID).Update("upstream_model", sm.upstream).Error; err != nil {
 						tx.Rollback()
 						return err
 					}
-					t.UpstreamModel = sm.upstream
 					changed = true
 				}
-				survivors = append(survivors, t)
 			}
 
 			if rule.Mode == model.GroupModeSpread {
-				// 零目标规则不动 overridden 位：这条规则已经没有优先级数字要归一，清零只会抹掉
-				// 「管理员手调过」这唯一的信号 —— 收尾的 0 目标清理（access_plan_sync_prune.go）
-				// 正是靠它把手工规则和同步自动长出来的空壳区分开。有存活目标时行为不变。
-				if rule.PriorityOverridden && len(survivors) > 0 {
+				if rule.PriorityOverridden && len(survivors) > 0 && !paused {
 					if err := tx.Model(&model.AccessRouteRule{}).Where("id = ?", rule.ID).Update("priority_overridden", false).Error; err != nil {
 						tx.Rollback()
 						return err
@@ -239,7 +231,7 @@ func AccessPlanSyncEnabledChannels(ctx context.Context) error {
 						// 档外渠道：一行都不建。
 						continue
 					}
-					sm, serves := enabledByID[chID][ruleModel]
+					sm, serves := forRule(chID, rule.RequestModel, ruleModel)
 					if !serves || seenChannel[chID] {
 						continue
 					}
@@ -264,7 +256,7 @@ func AccessPlanSyncEnabledChannels(ctx context.Context) error {
 						if !members[chID] {
 							continue
 						}
-						if _, serves := enabledByID[chID][ruleModel]; serves {
+						if _, serves := forRule(chID, rule.RequestModel, ruleModel); serves {
 							desiredChIDs = append(desiredChIDs, chID)
 						}
 					}
@@ -291,7 +283,7 @@ func AccessPlanSyncEnabledChannels(ctx context.Context) error {
 						if seenChannel[chID] {
 							continue
 						}
-						sm := enabledByID[chID][ruleModel]
+						sm, _ := forRule(chID, rule.RequestModel, ruleModel)
 						newTarget := model.AccessRouteTarget{
 							RouteRuleID:   rule.ID,
 							ChannelID:     chID,
@@ -322,7 +314,7 @@ func AccessPlanSyncEnabledChannels(ctx context.Context) error {
 						if !members[chID] {
 							continue
 						}
-						sm, serves := enabledByID[chID][ruleModel]
+						sm, serves := forRule(chID, rule.RequestModel, ruleModel)
 						if !serves || seenChannel[chID] {
 							continue
 						}
@@ -375,7 +367,7 @@ func AccessPlanSyncEnabledChannels(ctx context.Context) error {
 				if !members[chID] {
 					continue
 				}
-				if _, serves := enabledByID[chID][mKey]; serves {
+				if _, serves := forRule(chID, reqModel, mKey); serves {
 					ruleChIDs = append(ruleChIDs, chID)
 				}
 			}
@@ -398,7 +390,7 @@ func AccessPlanSyncEnabledChannels(ctx context.Context) error {
 			changed = true
 
 			for idx, chID := range ruleChIDs {
-				sm := enabledByID[chID][mKey]
+				sm, _ := forRule(chID, reqModel, mKey)
 				p := 1
 				if globalDefaultMode != model.GroupModeSpread {
 					p = idx + 1
@@ -435,4 +427,44 @@ func AccessPlanSyncEnabledChannels(ctx context.Context) error {
 		return accessPlanRefreshCache(ctx)
 	}
 	return nil
+}
+
+// Only newly unhidden, still selected direct rows on this channel may wake.
+// With a single enabled bit, this deliberately includes prior manual stops
+// on those same direct rows. Alias targets and unrelated stops are untouched.
+func restoreUnhiddenTargetsTx(tx *gorm.DB, old, next model.Channel) (bool, error) {
+	unhidden := model.ChannelHiddenOriginalModelSet(&old)
+	for key := range model.ChannelHiddenOriginalModelSet(&next) {
+		delete(unhidden, key)
+	}
+	if len(unhidden) == 0 || old.ID != next.ID || !tx.Migrator().HasTable(&model.AccessRouteTarget{}) {
+		return false, nil
+	}
+	selected := normalizeRouteChannelModels(model.ChannelSelectedModelNames(next)...)
+	var rows []struct {
+		ID            int
+		RequestModel  string
+		UpstreamModel string
+	}
+	if err := tx.Table("access_route_targets AS t").
+		Select("t.id, r.request_model, t.upstream_model").
+		Joins("JOIN access_route_rules AS r ON r.id = t.route_rule_id").
+		Where("t.channel_id = ? AND t.enabled = ?", next.ID, false).Scan(&rows).Error; err != nil {
+		return false, err
+	}
+	var ids []int
+	for _, row := range rows {
+		key := strings.ToLower(model.CleanOneMillionCapabilityModelName(row.RequestModel))
+		_, restore := unhidden[key]
+		_, allowed := selected[key]
+		if restore && allowed && strings.EqualFold(key, model.CleanOneMillionCapabilityModelName(row.UpstreamModel)) {
+			ids = append(ids, row.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return false, nil
+	}
+	result := tx.Model(&model.AccessRouteTarget{}).
+		Where("channel_id = ? AND id IN ? AND enabled = ?", next.ID, ids, false).Update("enabled", true)
+	return result.RowsAffected > 0, result.Error
 }

@@ -54,6 +54,7 @@ type Channel struct {
 	DiscoveredModels      []string          `json:"discovered_models" gorm:"serializer:json"`
 	SelectedModels        []string          `json:"selected_models" gorm:"serializer:json"`
 	ModelMapping          map[string]string `json:"model_mapping" gorm:"serializer:json"`
+	ModelMappingAliasOnly []string          `json:"model_mapping_alias_only" gorm:"serializer:json"`
 	AnthropicContext1M    bool              `json:"anthropic_context_1m" gorm:"column:anthropic_context_1m;default:false"`
 	// ProbeEnabled 是这个渠道的**自动**熔断探测开关，出厂 false（= 关）。
 	//
@@ -261,6 +262,7 @@ type ChannelUpdateRequest struct {
 	PromptAudience        *PromptAudience     `json:"prompt_audience,omitempty"`
 	MatchRegex            *string             `json:"match_regex,omitempty"`
 	ModelMapping          *map[string]string  `json:"model_mapping,omitempty"`
+	ModelMappingAliasOnly *[]string           `json:"model_mapping_alias_only,omitempty"`
 	OpenAIChatPath        *string             `json:"openai_chat_path,omitempty"`
 	OpenAIModelsPath      *string             `json:"openai_models_path,omitempty"`
 	OpenAIEmbeddingsPath  *string             `json:"openai_embeddings_path,omitempty"`

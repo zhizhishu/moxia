@@ -8,7 +8,6 @@ import (
 
 	"github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/op"
-	"github.com/zhizhishu/moxia/internal/price"
 	"github.com/zhizhishu/moxia/internal/requestsource"
 	"github.com/zhizhishu/moxia/internal/server/middleware"
 	"github.com/zhizhishu/moxia/internal/utils/log"
@@ -230,9 +229,16 @@ func (m *imagesRelayMetrics) buildBillingSnapshot(actualModel string, usage *ima
 	}
 	snapshot.FinalMultiplier = snapshot.DefaultMultiplier * snapshot.ModelMultiplier
 
-	modelPrice := price.GetLLMPrice(snapshot.BillingModelName)
+	modelPrice := billingPrice(&snapshot, m.RequestModel)
 	if modelPrice == nil {
+		if rawProtocolUsagePositive(usage) {
+			warnMissingRawProtocolPrice("images", snapshot.BillingModelName)
+		}
 		return snapshot
+	}
+	if usage != nil && modelPrice.ContextRates != "" {
+		rate := modelPrice.ForPrompt(int64(usage.CacheInputTokenCount()))
+		modelPrice = &rate
 	}
 	snapshot.BaseInputPrice = modelPrice.Input
 	snapshot.BaseOutputPrice = modelPrice.Output

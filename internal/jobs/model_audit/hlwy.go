@@ -20,10 +20,10 @@ const (
 	hlwyConsecutiveFailures = 3
 )
 
-// NewHlwySender uses the normal relay constraints but suppresses per-slot logs.
+// NewHlwySender takes the request model (never a resolved upstream name) and suppresses per-slot logs.
 // The run loop writes one spend/evidence summary, including on finish failure.
-func NewHlwySender(channel model.Channel, upstreamModel, endpoint string) (modelverify.Sender, error) {
-	sender, err := modeltest.NewRelaySender(channel, upstreamModel, endpoint)
+func NewHlwySender(channel model.Channel, requestModel, endpoint string) (modelverify.Sender, error) {
+	sender, err := modeltest.NewRelaySender(channel, requestModel, endpoint)
 	if err != nil {
 		return nil, err
 	}
@@ -76,11 +76,11 @@ func (w *Worker) RunHlwy(ctx context.Context, res *model.ModelAuditResult, job m
 		return
 	}
 	upstreamModel := res.Model
-	if mapped, ok := channel.ModelMapping[upstreamModel]; ok && mapped != "" {
+	if mapped, ok := model.ModelMappingLookup(channel.ModelMapping, res.Model); ok {
 		upstreamModel = mapped
 	}
 	endpoint := op.AuditEndpointForChannel(*channel)
-	sender, err := w.deps.HlwyNewSender(*channel, upstreamModel, endpoint)
+	sender, err := w.deps.HlwyNewSender(*channel, res.Model, endpoint)
 	if err != nil {
 		if errors.Is(err, modeltest.ErrProbeKeysCoolingDown) {
 			hlwyYieldOrGiveUp(ctx, res, "渠道密钥全部在冷却中，稍后自动重试")
@@ -101,7 +101,7 @@ func (w *Worker) RunHlwy(ctx context.Context, res *model.ModelAuditResult, job m
 	// Derive conditions using the relay's transformations; never invent observations.
 	claim, err := op.HlwyClaimResult(ctx, op.HlwyClaimInput{
 		ResultID: res.ID, UpstreamModel: upstreamModel,
-		Conditions: modeltest.DeriveRelayConditions(*channel, upstreamModel, endpoint),
+		Conditions: modeltest.DeriveRelayConditions(*channel, res.Model, endpoint),
 	}, time.Now())
 	if err != nil {
 		switch {

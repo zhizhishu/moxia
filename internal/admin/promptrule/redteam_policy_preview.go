@@ -114,9 +114,9 @@ func redTeamAccessPlan(ctx context.Context, planID int) (model.AccessPlan, bool,
 }
 
 // redTeamUpstreamModel 是渠道模型映射之后的实际出站名（relay 收到的请求体 model）。
-// 与改造前 RunRedTeam 里的内联映射逐字一致：只认非空命中、不追第二跳。
+// 与 relay 同一份单跳查表：精确键优先、大小写折叠兜底，右值为空算未命中，不追第二跳。
 func redTeamUpstreamModel(channel model.Channel, requestModel string) string {
-	if mapped, exists := channel.ModelMapping[requestModel]; exists && strings.TrimSpace(mapped) != "" {
+	if mapped, ok := model.ModelMappingLookup(channel.ModelMapping, requestModel); ok {
 		return mapped
 	}
 	return requestModel

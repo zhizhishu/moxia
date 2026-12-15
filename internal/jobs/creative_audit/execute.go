@@ -71,10 +71,10 @@ func (s *Service) ExecuteClaimed(ctx context.Context, row *model.ModelAuditCreat
 		return
 	}
 	upstreamModel := row.Model
-	if mapped, ok := channel.ModelMapping[upstreamModel]; ok && mapped != "" {
+	if mapped, ok := model.ModelMappingLookup(channel.ModelMapping, row.Model); ok {
 		upstreamModel = mapped
 	}
-	sender, err := modeltest.NewRelaySender(*channel, upstreamModel, op.AuditEndpointForChannel(*channel))
+	sender, err := modeltest.NewRelaySender(*channel, row.Model, op.AuditEndpointForChannel(*channel))
 	if err != nil {
 		finish(op.CreativeOutcome{Status: model.CreativeFailed, Error: err.Error()})
 		return

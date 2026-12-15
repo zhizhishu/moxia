@@ -20,6 +20,23 @@ func (m *RelayMetrics) promptEstimated() bool {
 	return m.usageEstimated && (m.InternalResponse == nil || m.InternalResponse.Usage == nil || m.InternalResponse.Usage.PromptTokens == 0)
 }
 
+// Resolve only the unit price after applying the rule's multipliers. An
+// upstream with a per-call rate is priced, even when all token rates are zero.
+func billingPrice(s *model.AccessPlanBillingSnapshot, requestModel string) *model.LLMPrice {
+	if p := price.GetLLMPrice(s.BillingModelName); p != nil && !p.IsZero() {
+		return p
+	}
+	requestModel = strings.TrimSpace(requestModel)
+	if s.BillingModelSource == model.AccessBillingModelSourceUpstream && requestModel != "" &&
+		!strings.EqualFold(requestModel, strings.TrimSpace(s.BillingModelName)) {
+		if p := price.GetLLMPrice(requestModel); p != nil && !p.IsZero() {
+			s.BillingModelName = requestModel
+			return p
+		}
+	}
+	return nil
+}
+
 func (m *RelayMetrics) buildBillingSnapshot(actualModel string, usage *transformerModel.Usage) model.AccessPlanBillingSnapshot {
 	upstreamModel := strings.TrimSpace(actualModel)
 	if upstreamModel == "" {
@@ -75,8 +92,13 @@ func (m *RelayMetrics) buildBillingSnapshot(actualModel string, usage *transform
 	}
 	snapshot.FinalMultiplier = snapshot.DefaultMultiplier * snapshot.ModelMultiplier
 
-	modelPrice := price.GetLLMPrice(snapshot.BillingModelName)
+	modelPrice := billingPrice(&snapshot, m.RequestModel)
 	if modelPrice == nil {
+		read, write, prompt := usageCacheStats(usage)
+		if usage != nil && (prompt > 0 || read > 0 || write > 0 || usage.CompletionTokens > 0 ||
+			usageHasSeparateReasoning(usage) || usage.TotalTokens > 0) {
+			warnMissingRawProtocolPrice("chat", snapshot.BillingModelName)
+		}
 		return snapshot
 	}
 	if modelPrice.ContextRates != "" && usage != nil && !m.promptEstimated() {

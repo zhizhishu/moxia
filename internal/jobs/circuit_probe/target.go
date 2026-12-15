@@ -51,7 +51,7 @@ func ServesModel(ch model.Channel, upstreamModel string) bool {
 		if name == "" {
 			continue
 		}
-		if mapped := strings.TrimSpace(ch.ModelMapping[name]); mapped != "" && !strings.EqualFold(mapped, name) {
+		if mapped, ok := model.ModelMappingLookup(ch.ModelMapping, name); ok && !strings.EqualFold(mapped, name) {
 			continue
 		}
 		if strings.EqualFold(name, upstreamModel) {

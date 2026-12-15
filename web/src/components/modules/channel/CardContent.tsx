@@ -25,6 +25,7 @@ import { ChannelProbeToggle } from './ChannelProbeToggle';
 import { ProbeHistoryList } from './ProbeHistoryList';
 import { channelProtectionFields, getSelectedChannelModels } from './channel-utils';
 import { normalizePlanIds, samePlanIds } from './channel-plan-utils';
+import { mappingPatch, readMappingFields } from './form/model-mapping';
 // 自动同步闸门的唯一出处：创建与编辑都问同一个 helper，类型 6/7/8/9 才不会一边关一边漏。
 import { modelListSyncDisabled } from './form/helpers';
 
@@ -35,6 +36,8 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
     const [isEditing, setIsEditing] = useState(false);
     const [advancedOpen, setAdvancedOpen] = useState(false);
     const [isConfirmingDelete, setIsConfirmingDelete] = useState(false);
+    const mappingSnapshot = readMappingFields(channel);
+    const mappingBase = useRef(mappingSnapshot);
     const [formData, setFormData] = useState<ChannelFormData>({
         name: channel.name,
         type: channel.type,
@@ -87,8 +90,7 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
         openai_models_path: channel.openai_models_path ?? '',
         openai_embeddings_path: channel.openai_embeddings_path ?? '',
         openai_images_path: channel.openai_images_path ?? '',
-        // Load the saved mapping/plan bindings so reopening a channel shows them rather than empty values.
-        model_mapping: channel.model_mapping, access_plan_ids: normalizePlanIds(channel.access_plan_ids),
+        ...mappingSnapshot, access_plan_ids: normalizePlanIds(channel.access_plan_ids),
     });
     const t = useTranslations('channel.detail');
     const isMobile = useIsMobile();
@@ -222,12 +224,7 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
         // 能力位走 patch 语义：没改不发（存量请求形状不变），取消勾选发 [] 才算清空。
         Object.assign(req, channelCapabilitiesUpdate(channel.capabilities, formData.capabilities));
 
-        // Send the model-mapping table when it changed (add / edit / clear). An empty
-        // object is the explicit "clear" signal the backend maps to no mapping. Without
-        // this the edit form never persisted mapping changes.
-        if (JSON.stringify(formData.model_mapping ?? {}) !== JSON.stringify(channel.model_mapping ?? {})) {
-            req.model_mapping = formData.model_mapping ?? {};
-        }
+        Object.assign(req, mappingPatch(mappingBase.current, formData));
 
         // 方案绑定是整集合替换：空数组也是有效意图（清空绑定），所以按列表比差异、有差异就整个发。
         if (!samePlanIds(formData.access_plan_ids, channel.access_plan_ids)) req.access_plan_ids = normalizePlanIds(formData.access_plan_ids);
@@ -569,9 +566,10 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
                                             setIsConfirmingDelete(false);
                                             return;
                                         }
-                                        // 用轮询后的保护、探测和方案快照开始编辑。
+                                        // 进入编辑时重新取快照；编辑期间的轮询不能让旧映射变成待提交的改动。
+                                        mappingBase.current = mappingSnapshot;
                                         setFormData((prev) => ({
-                                            ...prev, ...channelProtectionFields(channel),
+                                            ...prev, ...channelProtectionFields(channel), ...mappingSnapshot,
                                             probe_enabled: channel.probe_enabled ?? false, probe_daily_cap: channel.probe_daily_cap ?? 0,
                                             probe_max_failures: channel.probe_max_failures ?? 0, probe_model: channel.probe_model ?? '',
                                             access_plan_ids: normalizePlanIds(channel.access_plan_ids),

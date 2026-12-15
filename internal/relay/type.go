@@ -368,11 +368,9 @@ type relayAttempt struct {
 	// 封口同样落在实际发送层的同一个点。nil 表示渠道 ID 无效/闸门不接管（全部方法 nil 安全）。
 	gateTicket *balancer.GateAdmission
 
-	// modelMapped is set to true by applyModelMapping when channel.ModelMapping
-	// translated internalRequest.Model to an upstream name. Response transformers
-	// use this flag to restore the original client-visible name (ra.requestModel)
-	// in the model field returned to the client.
-	modelMapped bool
+	// Frozen per attempt. Response projection always uses requestModel.
+	wireModel   string
+	modelMapped bool // Diagnostic only: applyModelMapping resolved a raw name.
 
 	// claudeDefaultEffort is the effort applyClaudeDefaultEffort filled on THIS attempt
 	// ("" = nothing filled: client chose, setting is 不补, or a guard skipped it). The CLI

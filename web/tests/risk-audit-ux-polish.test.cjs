@@ -202,7 +202,7 @@ function controlsHarness() {
     const mocks = {
         'lucide-react': new Proxy({}, { get: (_, name) => name }),
         '@/lib/utils': { cn: (...values) => values.filter(Boolean).join(' ') },
-        '@/components/modules/user/components/ui-bits': { HelpTip: 'HelpTip', btn: 'btn', btnPrimary: 'btn-primary' },
+        '@/components/modules/user/components/ui-bits': { HelpTip: 'HelpTip', Seg: 'Seg', btn: 'btn', btnPrimary: 'btn-primary' },
         '@/components/ui/switch': { Switch: 'Switch' },
         './risk-fields': { Card: 'Card', Disclosure: 'Disclosure' },
         '@/api/endpoints/request-audit': {
@@ -329,6 +329,15 @@ test('renderRiskRules: 每条规则两种排版各一颗 Pencil 编辑按钮，�
     assert.equal(collect(tableWrap, (node) => node === table).length, 1, '表格在 lg:block 的包裹里');
     const cardList = collect(tree, (node) => node.type === 'ul' && String(node.props.className ?? '').split(/\s+/).includes('lg:hidden'))[0];
     assert.ok(cardList, '手机卡片列表要用 lg:hidden');
+    const both = { ...localRule, instructions: 'Review this rule' };
+    const dual = expand(renderRiskRules(makeState({ rules: [both] }).state));
+    for (const layout of [
+        collect(dual, (node) => node.type === 'table')[0],
+        collect(dual, (node) => node.type === 'ul' && String(node.props.className ?? '').split(/\s+/).includes('lg:hidden'))[0],
+    ]) {
+        assert.equal(collect(layout, (node) => node.props?.title === 'stage.local' && text(node) === '①').length, 1);
+        assert.equal(collect(layout, (node) => node.props?.title === 'stage.decision' && text(node) === '③').length, 1);
+    }
 });
 
 // ── ④ 源码静态守卫 ─────────────────────────────────────────────────────────

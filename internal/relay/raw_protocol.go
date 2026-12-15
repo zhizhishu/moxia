@@ -129,7 +129,8 @@ func RawProtocolHandler(options RawProtocolOptions, c *gin.Context) {
 	// responses-compact / tts 等都在这里），全局/指定渠道范围必须同样覆盖。候选确定后读一次
 	// 设置并绑上这次请求的方案（bindPlan，不二次选档）；真正的判定在每个候选渠道的发包前。
 	auditPlan := loadRequestAuditPlan(ctx, apiKeyID).bindPlan(c, routeResult.AccessPlan)
-	group := enrichGroupForSmartRouting(ctx, routeResult.Group, stream)
+	group, dedicatedLocked := rawDedicatedTier(options, routeResult.Group, false)
+	group = enrichGroupForSmartRouting(ctx, group, stream)
 	clientSession := deriveClientSessionInfo(c.Request.Header, nil)
 	if clientSession.Key == "" && jsonPayload != nil {
 		clientSession = deriveRawProtocolClientSessionInfo(jsonPayload)
@@ -203,6 +204,10 @@ runIterator:
 			iter.Skip(channel.ID, 0, channel.Name, "channel disabled")
 			continue
 		}
+		if dedicated, _ := rawDedicatedType(options); dedicatedLocked && channel.Type != dedicated {
+			iter.Skip(channel.ID, 0, channel.Name, "dedicated channel type changed")
+			continue
+		}
 		if channel.Type == outbound.OutboundTypeCustomOpenAIChat {
 			iter.Skip(channel.ID, 0, channel.Name, CustomChannelNoFullURLReason)
 			continue
@@ -216,15 +221,9 @@ runIterator:
 			continue
 		}
 
-		// The fallback group keeps the client-facing alias on the candidate so the chat
-		// path's applyModelMapping can rewrite it; this handler forwards item.ModelName
-		// directly, so rewrite it (and the candidate used by the breaker check) to the
-		// upstream model now.
+		item.ModelName = wireModelForItem(channel, item)
+		iter.RemapCurrentModel(item.ModelName)
 		attemptTerms = appendAttemptTerms(attemptTerms, channel, requestModel, item.ModelName)
-		if mapped, ok := channel.ModelMapping[item.ModelName]; ok && mapped != "" {
-			item.ModelName = mapped
-			iter.RemapCurrentModel(mapped)
-		}
 
 		availableKeys := channel.GetAvailableChannelKeys()
 		if len(availableKeys) == 0 {
@@ -362,7 +361,7 @@ runIterator:
 			policyReplay.noteDenial(fwdErr, recordStatusCode, channel.ID, requestModel, policyReplaySample(auditSampleFromBodyCache(bc)))
 			op.ChannelKeyRecordUse(usedKey, recordStatusCode, usedAt, 0)
 			span.End(model.AttemptFailed, recordStatusCode, auditErrorMessage(fwdErr))
-			breakerCounted := shouldRecordBreakerFailure(recordStatusCode, fwdErr)
+			breakerCounted := shouldRecordBreakerFailure(recordStatusCode, fwdErr) && !rawUnsupportedOnGeneric(options, channel.Type, statusCode)
 			if !channel.DisableCircuitBreaker && breakerCounted {
 				retryAfter, _ := retryAfterFromError(fwdErr)
 				balancer.RecordRuntimeFailure(channel.ID, usedKey.ID, item.ModelName, recordStatusCode, span.Duration(), retryAfter)
@@ -416,6 +415,7 @@ runIterator:
 		if err != nil {
 			lastErr = err
 		} else {
+			fallbackGroup, dedicatedLocked = rawDedicatedTier(options, fallbackGroup, dedicatedLocked)
 			fallbackGroup = enrichGroupForSmartRouting(ctx, fallbackGroup, stream)
 			stickyEnabled = routeStickyEnabled(fallbackGroup.Mode, clientSession.Source)
 			fallbackIter := balancer.NewIteratorWithSession(fallbackGroup, apiKeyID, requestModel, clientSessionKey, stickyEnabled)
@@ -439,6 +439,7 @@ runIterator:
 	if !gateRequeued && lastErr == nil && gateSkippedCount > 0 && !c.Writer.Written() {
 		gateRequeued = true
 		if balancer.ChannelGateWaitAnyOpen(ctx, gateSkippedChannels, balancer.ChannelGateQueueBudget(gateSkippedChannels), func() bool { return ctx.Err() != nil }) {
+			group, dedicatedLocked = rawDedicatedTier(options, group, dedicatedLocked)
 			iter = balancer.NewIteratorWithSession(group, apiKeyID, requestModel, clientSessionKey, stickyEnabled)
 			iter.SeedCount(len(allAttempts)) // pack-1128 D: 接力迭代器序号连续
 			if isResponsesCompactRawProtocol(options) {

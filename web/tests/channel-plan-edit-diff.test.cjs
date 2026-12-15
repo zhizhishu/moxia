@@ -294,3 +294,43 @@ test('刷新：视图页期间渠道快照换了绑定，点「编辑」要带�
     assert.deepEqual([...plans(h.formOf(editing))].sort((a, b) => a - b), [3, 4]);
     assert.deepEqual(h.submit(editing), { id: 7 }, '刷新后原样保存也不该被当成改动');
 });
+
+test('#93 先加入 SVIP；仅改开关、改名、清空映射不重写绑定和底模', () => {
+    const key = '决策/gpt-6-luna';
+    const base = channelFixture({ id: 93, type: 8, model: 'gpt-6-luna', selected_models: ['gpt-6-luna'],
+        access_plan_ids: [4], model_mapping: { [key]: 'gpt-6-luna' } });
+    const edit = (channel, patch) => {
+        const h = makeHarness();
+        const initial = h.render(channel);
+        h.editButton(initial).props.onClick();
+        const { formData, onFormDataChange } = h.formOf(h.render(channel)).props;
+        assert.deepEqual(formData.model_mapping_alias_only, channel.model_mapping_alias_only ?? []);
+        onFormDataChange({ ...formData, ...patch });
+        return h.submit(h.render(channel));
+    };
+    assert.deepEqual(edit(base, { access_plan_ids: [9, 4] }), { id: 93, access_plan_ids: [4, 9] });
+    const bound = { ...base, access_plan_ids: [4, 9] };
+    assert.deepEqual(edit(bound, { model_mapping_alias_only: [key] }), { id: 93, model_mapping_alias_only: [key] });
+    const checked = { ...bound, model_mapping_alias_only: [key] };
+    assert.deepEqual(edit(checked, { model_mapping_alias_only: [] }), { id: 93, model_mapping_alias_only: [] });
+    const changed = { model_mapping: { approval: 'gpt-6-luna' }, model_mapping_alias_only: ['approval'] };
+    assert.deepEqual(edit(checked, changed), { id: 93, ...changed });
+    assert.deepEqual(edit(checked, { model_mapping: {} }), { id: 93, model_mapping: {}, model_mapping_alias_only: [] });
+});
+
+test('映射顺序无关；轮询不会引起旧值回写，取消后再次打开按最新快照回填', () => {
+    const h = makeHarness();
+    const old = channelFixture({ model_mapping: { a: 'x', b: 'y' }, model_mapping_alias_only: ['a', 'b'] });
+    const next = channelFixture({ model_mapping: { b: 'z' }, model_mapping_alias_only: ['b'] });
+    h.editButton(h.render(old)).props.onClick();
+    const { onFormDataChange } = h.formOf(h.render(old)).props;
+    onFormDataChange((prev) => ({ ...prev, model_mapping: { b: 'y', a: 'x' }, model_mapping_alias_only: ['b', 'a'] }));
+    assert.deepEqual(h.submit(h.render(old)), { id: 7 });
+    assert.deepEqual(h.submit(h.render(next)), { id: 7 });
+    h.formOf(h.render(next)).props.onCancel();
+    h.editButton(h.render(next)).props.onClick();
+    const reopened = h.render(next);
+    assert.deepEqual(h.formOf(reopened).props.formData.model_mapping, { b: 'z' });
+    assert.deepEqual(h.formOf(reopened).props.formData.model_mapping_alias_only, ['b']);
+    assert.deepEqual(h.submit(reopened), { id: 7 });
+});

@@ -4,7 +4,6 @@ import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { fetchLogById } from '@/api/endpoints/log';
 import { LogCard } from '../log/Item';
-import { renderDecisionBaseCard } from './decision-base-card';
 import { useRiskAuditPreset } from './risk-audit-preset';
 import { Loader2 } from 'lucide-react';
 import { useLocale } from 'next-intl';
@@ -53,7 +52,6 @@ export function RiskAudit({ initialTab }: { initialTab?: RiskAuditTab } = {}) {
         // 底部留白只在这一次给：底栏高度（Track A 维护的变量）+ 16px，桌面 md:pb-4。
         <div className="h-full min-h-0 w-full min-w-0 max-w-full overflow-hidden overflow-y-auto overscroll-contain rounded-t-3xl px-1 pb-[calc(var(--mobile-nav-height)+1rem)] md:pb-4">
             <div className="min-w-0 max-w-full space-y-4">
-            {renderDecisionBaseCard(state)}
             {error ? (
                 <p role="alert" className="min-w-0 max-w-full break-words rounded-xl border border-destructive/30 bg-destructive/5 px-4 py-2 text-sm text-destructive">
                     {t('invalidConfig', { error })}

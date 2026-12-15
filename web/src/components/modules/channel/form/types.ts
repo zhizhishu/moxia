@@ -58,6 +58,7 @@ export interface ChannelFormData {
     openai_embeddings_path: string;
     openai_images_path: string;
     model_mapping?: Record<string, string>;
+    model_mapping_alias_only?: string[];
 }
 
 export interface ChannelFormProps {

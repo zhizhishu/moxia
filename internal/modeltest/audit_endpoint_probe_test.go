@@ -267,21 +267,21 @@ func TestDecisionsAuditProbeBodyContract(t *testing.T) {
 	if spec.endpointName != decisionsTestEndpointName || spec.path != "/v1/decisions" || spec.responseField != "answers" {
 		t.Fatalf("spec = %#v, want the decisions endpoint keyed by answers", spec)
 	}
-	want := `{"input":"ping","model":"gpt-6-luna","questions":[{"instructions":"Is this a ping?","name":"ping","type":"predicate"}]}`
-	raw, err := json.Marshal(spec.body("gpt-6-luna"))
-	if err != nil {
-		t.Fatalf("marshal probe body: %v", err)
+	want := `{"model":"gpt-6-luna","input":"ping","questions":[{"name":"ping","type":"predicate","instructions":"Is this a ping?"}]}`
+	raw, err := spec.body("gpt-6-luna")
+	if err != nil || string(raw) != want {
+		t.Fatalf("probe body = %s (%v), want %s", raw, err, want)
 	}
-	if string(raw) != want {
-		t.Fatalf("probe body = %s, want %s", raw, want)
+	var body struct{ Questions []any }
+	if err := json.Unmarshal(raw, &body); err != nil {
+		t.Fatal(err)
 	}
-	questions, ok := spec.body("gpt-6-luna")["questions"].([]any)
-	if !ok || len(questions) != 1 {
-		t.Fatalf("questions = %#v, want exactly one question", spec.body("gpt-6-luna")["questions"])
+	if len(body.Questions) != 1 {
+		t.Fatalf("questions = %#v, want exactly one question", body.Questions)
 	}
-	question, ok := questions[0].(map[string]any)
+	question, ok := body.Questions[0].(map[string]any)
 	if !ok {
-		t.Fatalf("question = %#v, want an object", questions[0])
+		t.Fatalf("question = %#v, want an object", body.Questions[0])
 	}
 	if question["name"] != "ping" || question["type"] != "predicate" || question["instructions"] != "Is this a ping?" {
 		t.Fatalf("question = %#v, want name/type/instructions", question)

@@ -335,7 +335,7 @@ func runModelAudit(c *gin.Context) {
 	}
 
 	upstreamModel := modelName
-	if mapped, ok := channel.ModelMapping[upstreamModel]; ok && mapped != "" {
+	if mapped, ok := model.ModelMappingLookup(channel.ModelMapping, modelName); ok {
 		upstreamModel = mapped
 	}
 	endpoint := op.AuditEndpointForChannel(*channel)
@@ -352,7 +352,7 @@ func runModelAudit(c *gin.Context) {
 	}
 	defer release()
 
-	sender, err := modeltest.NewRelaySender(*channel, upstreamModel, endpoint)
+	sender, err := modeltest.NewRelaySender(*channel, modelName, endpoint)
 	if err != nil {
 		resp.Error(c, http.StatusBadRequest, err.Error())
 		return

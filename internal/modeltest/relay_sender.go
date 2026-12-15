@@ -397,18 +397,10 @@ func (s *RelaySender) buildRelayRequestWithThinkingOff(ask modelverify.Ask, inje
 	if len(ask.Turns) == 0 && prompt == "" {
 		return relayRequestSpec{}, fmt.Errorf("探针题目为空")
 	}
-	// 入站体一律用调用方给的型号名（model）；判思考形态另算一层「relay 映射之后的
-	// 上游型号」（thinkingModel）。relay 拿到本探针的入站体后会按渠道 model_mapping
-	// 映射一次（relay.go:568-570 的熔断键与 :2577-2586 的 applyModelMapping 都是
-	// `channel.ModelMapping[入站名]`，只认非空命中、不追第二跳），出站整形再按映射后
-	// 的型号判族（chat.go:566/589/856 读 request.Model）。所以上游实际收到哪一族只由
-	// 映射结果决定：alias→claude-sonnet-4 的渠道若还按别名判 DeepSeek/GLM，就会把关
-	// 思考打到 Claude 上。这里用同一张表、同一口径先算一遍（查不到就用原名），只用于
-	// **判定**；入站体里的 model 仍是原名，让 relay 自己映射一次。
+	// 思考形态按单跳后的上游族判；入站体仍传原名给 relay 自己解析。
 	model := s.requestModel
 	thinkingModel := model
-	upstream := s.channel.ModelMapping[model]
-	hasMapping := upstream != ""
+	upstream, hasMapping := dbmodel.ModelMappingLookup(s.channel.ModelMapping, model)
 	if hasMapping {
 		thinkingModel = upstream
 	}

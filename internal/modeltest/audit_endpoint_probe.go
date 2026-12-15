@@ -15,6 +15,7 @@ import (
 
 	"github.com/zhizhishu/moxia/internal/helper"
 	dbmodel "github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/relay/requestaudit"
 	"github.com/zhizhishu/moxia/internal/transformer/outbound"
 	"github.com/zhizhishu/moxia/internal/utils/xurl"
 )
@@ -78,7 +79,7 @@ type auditProbeSpec struct {
 	endpointName  string
 	path          string
 	responseField string
-	body          func(upstreamModel string) map[string]any
+	body          func(upstreamModel string) ([]byte, error)
 }
 
 // decisionsAuditProbe 是 Decisions 端点（POST /v1/decisions）的探针形状。
@@ -92,18 +93,10 @@ func decisionsAuditProbe() auditProbeSpec {
 		endpointName:  decisionsTestEndpointName,
 		path:          "/v1/decisions",
 		responseField: "answers",
-		body: func(upstreamModel string) map[string]any {
-			return map[string]any{
-				"model": upstreamModel,
-				"input": "ping",
-				"questions": []any{
-					map[string]any{
-						"name":         "ping",
-						"type":         "predicate",
-						"instructions": "Is this a ping?",
-					},
-				},
-			}
+		body: func(upstreamModel string) ([]byte, error) {
+			return requestaudit.MarshalDecisionsBody(upstreamModel, []byte("ping"), []requestaudit.Question{
+				{RuleID: "ping", Query: "Is this a ping?"},
+			})
 		},
 	}
 }
@@ -115,11 +108,8 @@ func moderationAuditProbe() auditProbeSpec {
 		endpointName:  moderationTestEndpointName,
 		path:          "/v1/moderations",
 		responseField: "results",
-		body: func(upstreamModel string) map[string]any {
-			return map[string]any{
-				"model": upstreamModel,
-				"input": "ping",
-			}
+		body: func(upstreamModel string) ([]byte, error) {
+			return requestaudit.MarshalModerationBody(upstreamModel, requestaudit.ModerationInput{Text: "ping"})
 		},
 	}
 }
@@ -338,7 +328,7 @@ func (r *modelRunner) tryAuditEndpointChannel(ctx context.Context, channel *dbmo
 // 失败分支的文案只带上游状态码与有界响应片段（与 systemone 探针同一口径）；
 // 成功预览同样有界。请求 URL、key、渠道头一律不进任何一条文案。
 func postAuditEndpointProbe(ctx context.Context, channel *dbmodel.Channel, key, modelName string, spec auditProbeSpec, targetURL string) (int, string, error) {
-	body, err := json.Marshal(spec.body(modelName))
+	body, err := spec.body(modelName)
 	if err != nil {
 		return 0, "", err
 	}

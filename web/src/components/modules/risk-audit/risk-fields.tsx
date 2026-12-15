@@ -13,8 +13,9 @@ import { MicroBars } from '../../ui/micro-bars';
  * `defaultOpen` 缺省 true；它由 false 变 true（刚打开开关 / 出现报错 / 测试结果到达）时自动展开一次，
  * 由 true 变 false 不自动收起——不打断正在编辑的人。
  */
-export function Card({ title, actions, footer, children, collapsible = false, defaultOpen, summary }: {
+export function Card({ title, step, actions, footer, children, collapsible = false, defaultOpen, summary }: {
     title: string;
+    step?: '①' | '②' | '③';
     /** 仅保留在类型里兼容旧调用：描述不再渲染（R2 零解释文案）。 */
     desc?: string;
     actions?: ReactNode;
@@ -43,11 +44,16 @@ export function Card({ title, actions, footer, children, collapsible = false, de
         setRevealed(true);
     };
     const headline = collapsible && !open ? summary : undefined;
+    const number = step && <span aria-hidden="true" className="shrink-0 text-lg font-semibold leading-5 text-primary">{step}</span>;
+    const header = 'flex flex-wrap items-center gap-x-2 gap-y-1 px-4 pt-4 pb-4 sm:px-6 sm:pt-6';
+    const heading = step ? 'min-w-0 break-words text-sm font-semibold leading-5' : 'shrink-0 text-sm font-semibold leading-5';
+    const headerClass = step ? cn(header, 'min-w-0 max-w-full gap-y-2') : header;
     if (!collapsible) {
         return (
             <section className="flex h-full flex-col rounded-3xl border border-border bg-card">
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-4 pt-4 pb-4 sm:px-6 sm:pt-6">
-                    <h3 className="shrink-0 text-sm font-semibold leading-5">{title}</h3>
+                <div className={headerClass}>
+                    {number}
+                    <h3 className={heading}>{title}</h3>
                     {actions}
                 </div>
                 {children}
@@ -59,14 +65,15 @@ export function Card({ title, actions, footer, children, collapsible = false, de
     }
     return (
         <section className={cn('flex flex-col rounded-3xl border border-border bg-card', expanded && 'h-full')}>
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-4 pt-4 pb-4 sm:px-6 sm:pt-6">
+            <div className={headerClass}>
                 <button type="button" onClick={toggle} aria-expanded={open} className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 text-left max-sm:min-h-11">
-                    <span className="shrink-0 text-sm font-semibold leading-5">{title}</span>
+                    {number}
+                    <span className={heading}>{title}</span>
                     {headline ? (
                         <span className="basis-full min-w-0 text-xs text-muted-foreground [overflow-wrap:anywhere]" title={typeof headline === 'string' ? headline : undefined}>{headline}</span>
                     ) : null}
                 </button>
-                {actions}
+                {!step && actions}
                 <button type="button" onClick={toggle} aria-expanded={open} aria-label={title} className="ml-auto inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground max-sm:min-h-11 max-sm:min-w-11">
                     <ChevronRight
                         className={cn(
@@ -76,6 +83,7 @@ export function Card({ title, actions, footer, children, collapsible = false, de
                         aria-hidden="true"
                     />
                 </button>
+                {step && actions}
             </div>
             {expanded ? (
                 <div

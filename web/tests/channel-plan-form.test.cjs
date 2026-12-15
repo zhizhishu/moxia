@@ -201,7 +201,9 @@ test('草稿导入创建：粘贴导入永远不绑方案，草稿合并也不�
 test('源码结构：桌面父栅格给「分组」与「限流卡」同宽（手机 col-span-4、桌面各 6/12）', () => {
     const form = read('src/components/modules/channel/Form.tsx');
     assert.match(form, /import\s*\{\s*useAccessPlansField\s*\}\s*from '\.\/form\/AccessPlansField'/);
-    assert.match(form, /const \{ accessPlansField \} = useAccessPlansField\(context\);/);
+    assert.match(form, /const \{ accessPlansField, plans, plansLoaded \} = useAccessPlansField\(context\);/);
+    assert.equal((form.match(/useAccessPlansField\(/g) ?? []).length, 1);
+    assert.match(form, /useModelMappingCatalog\(context, plans, plansLoaded, models\)/);
 
     // 桌面档那个 4/8/12 父栅格：子项统一 col-span-4（手机整行）、lg:col-span-6（桌面半行）。
     // 分组和限流卡都是它的直接子项，于是两者同宽；列宽只由父级授予，子项不自带 colspan。
@@ -232,4 +234,31 @@ test('源码结构：桌面父栅格给「分组」与「限流卡」同宽（�
     const firstSectionAt = form.indexOf('<MobileSection', mobileAt);
     assert.ok(mobileAt > 0 && mobileBadgeAt > mobileAt, '手机档也渲染绑定方案');
     assert.ok(mobileBadgeAt < firstSectionAt, '手机档独立可见，不塞进折叠的 MobileSection 里');
+});
+
+test('Type 7/8/9 都能加入、取消和重绑 SVIP，未列出的原绑定不丢失', () => {
+    const plans = [{ id: 9, slug: 'svip', display_name: 'SVIP', enabled: true, member_channel_ids: [2] }];
+    for (const type of [7, 8, 9]) {
+        let formData = baseForm({ type, access_plan_ids: [12] });
+        for (const expected of [[9, 12], [12], [9, 12]]) {
+            const view = renderField({ plans, formData });
+            const svip = view.options.find(({ label }) => label === 'SVIP');
+            assert.ok(svip && !svip.node.props.disabled);
+            svip.node.props.onClick();
+            formData = view.writes.at(-1);
+            assert.deepEqual(formData.access_plan_ids, expected);
+            assert.equal(formData.type, type);
+        }
+    }
+});
+
+test('新建决策渠道：仅有效的别名开关和完整绑定增加两个键，空数组不扩展载荷', () => {
+    const form = { ...payloads.createInitialChannelFormData(), type: 8, model_mapping: { '决策/gpt-6-luna': 'gpt-6-luna' },
+        selected_models: ['gpt-6-luna'], access_plan_ids: [9], model_mapping_alias_only: ['失效', '决策/gpt-6-luna'] };
+    const body = payloads.buildCreateChannelPayload(form);
+    assert.deepEqual(Object.keys(body).sort(), [...FROZEN_KEYS, 'access_plan_ids', 'model_mapping_alias_only'].sort());
+    assert.deepEqual(body.model_mapping_alias_only, ['决策/gpt-6-luna']);
+    assert.deepEqual(body.access_plan_ids, [9]);
+    assert.deepEqual(body.selected_models, ['gpt-6-luna']);
+    assert.deepEqual(Object.keys(payloads.buildCreateChannelPayload({ ...form, access_plan_ids: [], model_mapping_alias_only: [] })).sort(), FROZEN_KEYS);
 });

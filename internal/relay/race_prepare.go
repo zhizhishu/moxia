@@ -75,15 +75,10 @@ func raceDelay(channel *dbmodel.Channel) time.Duration {
 // runtimeModelForChannel resolves the upstream model name this channel would use for the
 // given template (channel.ModelMapping applied, else the request's model).
 func runtimeModelForChannel(channel *dbmodel.Channel, req *model.InternalLLMRequest) string {
-	if channel != nil && len(channel.ModelMapping) > 0 && req != nil {
-		if mapped, ok := channel.ModelMapping[req.Model]; ok && mapped != "" {
-			return mapped
-		}
+	if req == nil {
+		return ""
 	}
-	if req != nil {
-		return req.Model
-	}
-	return ""
+	return wireModelForItem(channel, dbmodel.GroupItem{ModelName: req.Model})
 }
 
 // raceContentBudget resolves the pre-content wait budget for awaitRaceContent: the
@@ -154,7 +149,7 @@ func prepareRacerAttempt(
 	key dbmodel.ChannelKey,
 	outAdapter model.Outbound,
 ) (*relayAttempt, *http.Request, []string, error) {
-	return prepareRacerAttemptForTemplate(parentCtx, req, channel, key, req.internalRequest, outAdapter)
+	return prepareRacerAttemptForTemplate(parentCtx, req, channel, key, req.internalRequest, outAdapter, false)
 }
 
 // prepareRacerAttemptForTemplate creates an isolated clone of relayRequest and internalRequest,
@@ -169,6 +164,7 @@ func prepareRacerAttemptForTemplate(
 	key dbmodel.ChannelKey,
 	template *model.InternalLLMRequest,
 	outAdapter model.Outbound,
+	upstreamResolved bool,
 ) (*relayAttempt, *http.Request, []string, error) {
 	// Create an isolated internalRequest clone from the per-channel template.
 	clonedReq := cloneInternalRequestForRetry(template)
@@ -184,6 +180,9 @@ func prepareRacerAttemptForTemplate(
 		usedKey:      key,
 	}
 	ra.internalRequest = clonedReq
+	if upstreamResolved && clonedReq != nil {
+		ra.wireModel = clonedReq.Model
+	}
 	ra.responsesDowngradedToChat = false
 
 	if err := ra.applyTransformOptionsWithInboundSetter(false); err != nil {

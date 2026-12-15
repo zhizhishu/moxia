@@ -1,6 +1,7 @@
 package model
 
 import (
+	"sort"
 	"strings"
 
 	"github.com/zhizhishu/moxia/internal/utils/xstrings"
@@ -99,15 +100,92 @@ func NormalizeModelMapping(raw ModelMapping) ModelMapping {
 		return nil
 	}
 	normalized := make(ModelMapping, len(raw))
-	for clientName, upstreamName := range raw {
+	// Process trimmed duplicates deterministically, with the unpadded key winning.
+	keys := make([]string, 0, len(raw))
+	for key := range raw {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, clientName := range keys {
+		upstreamName := raw[clientName]
 		client := strings.TrimSpace(clientName)
 		upstream := strings.TrimSpace(upstreamName)
 		if client == "" || upstream == "" {
 			continue
 		}
-		normalized[client] = upstream
+		if _, exists := normalized[client]; !exists || client == clientName {
+			normalized[client] = upstream
+		}
 	}
 	return normalized
+}
+
+// ModelMappingLookup resolves exactly one hop. An exact key wins even if its
+// value is empty. Legacy padded and case-folded duplicates have a stable order.
+func ModelMappingLookup(mapping map[string]string, name string) (string, bool) {
+	name = strings.TrimSpace(name)
+	if name == "" || len(mapping) == 0 {
+		return "", false
+	}
+	if value, ok := mapping[name]; ok {
+		value = strings.TrimSpace(value)
+		return value, value != ""
+	}
+	var best, bestRaw string
+	for raw := range mapping {
+		key := strings.TrimSpace(raw)
+		if !strings.EqualFold(key, name) {
+			continue
+		}
+		if best == "" || (key == name && best != name) ||
+			(best != name && key < best) || (key == best && raw < bestRaw) {
+			best, bestRaw = key, raw
+		}
+	}
+	if best == "" {
+		return "", false
+	}
+	value := strings.TrimSpace(mapping[bestRaw])
+	return value, value != ""
+}
+
+// NormalizeModelMappingAliasOnly binds switches to exact rows, not folded
+// names. Deleting one row must not transfer its switch to another.
+func NormalizeModelMappingAliasOnly(aliasOnly []string, mapping map[string]string) []string {
+	out := make([]string, 0, len(aliasOnly))
+	seen := make(map[string]struct{}, len(aliasOnly))
+	for _, raw := range aliasOnly {
+		name := strings.TrimSpace(raw)
+		if name == "" || strings.TrimSpace(mapping[name]) == "" {
+			continue
+		}
+		if _, ok := seen[name]; !ok {
+			seen[name] = struct{}{}
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// ChannelHiddenOriginalModelSet affects direct routes only. An alias can
+// expose a selected upstream, never a discovered-only catalog entry.
+func ChannelHiddenOriginalModelSet(ch *Channel) map[string]struct{} {
+	hidden := make(map[string]struct{})
+	if ch == nil || len(ch.ModelMappingAliasOnly) == 0 {
+		return hidden
+	}
+	selected := make(map[string]struct{})
+	for _, name := range ChannelSelectedModelNames(*ch) {
+		selected[strings.ToLower(name)] = struct{}{}
+	}
+	for _, alias := range NormalizeModelMappingAliasOnly(ch.ModelMappingAliasOnly, ch.ModelMapping) {
+		name := CleanOneMillionCapabilityModelName(ch.ModelMapping[alias])
+		key := strings.ToLower(name)
+		if _, ok := selected[key]; ok && !strings.EqualFold(CleanOneMillionCapabilityModelName(alias), name) {
+			hidden[key] = struct{}{}
+		}
+	}
+	return hidden
 }
 
 // ChannelSelectedModelNames returns the models explicitly enabled by an

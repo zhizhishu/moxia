@@ -143,6 +143,8 @@ func buildGroupRaceCandidate(
 	if template == nil {
 		return groupRaceCandidate{}, false
 	}
+	item.ModelName = wireModelForItem(channel, item)
+	item.UpstreamResolved = true
 	template.Model = item.ModelName
 	// 用 Handler 入口已读好的请求级快照注入：本函数不再回表（一个请求只读一次规则）。
 	// 快照为空（含入口读取失败）即「这个请求没有规则」，候选照常参赛、不注入任何文本。
@@ -155,7 +157,7 @@ func buildGroupRaceCandidate(
 	if len(snapshot.Sources) > 0 {
 		clearResponsesRawPromptShape(template)
 	}
-	runtimeModel := runtimeModelForChannel(channel, template)
+	runtimeModel := template.Model
 	capabilityKey := routingCapabilityKey(template, channel)
 
 	keys := raceKeysForChannel(req, item, channel, endpoint, runtimeModel, capabilityKey, presetKeys)
@@ -220,7 +222,7 @@ func raceKeysForChannel(
 	if preferredKeyID == 0 && req != nil && req.iter != nil {
 		preferredKeyID = req.iter.StickyKeyIDForCurrentChannel(channel.ID)
 	}
-	return balancer.PrioritizeChannelKeysByHealth(base, channel.ID, item.ModelName, preferredKeyID)
+	return balancer.PrioritizeChannelKeysByHealth(base, channel.ID, runtimeModel, preferredKeyID)
 }
 
 // groupRaceChannelCompatible reports whether a channel may join the race for this request
@@ -292,6 +294,7 @@ func interleaveGroupRaceContenders(candidates []groupRaceCandidate) []raceConten
 				internalRequest:        template,
 				promptSnapshot:         c.promptSnapshot,
 				runtimeModel:           c.runtimeModel,
+				upstreamResolved:       true,
 				capabilityKey:          c.capabilityKey,
 				promptOverridesApplied: true,
 			})

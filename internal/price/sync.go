@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -154,19 +155,33 @@ func channelModelNames(ctx context.Context) ([]string, error) {
 	}
 	seen := make(map[string]struct{})
 	names := make([]string, 0, 64)
-	for _, ch := range channels {
-		for _, m := range model.ChannelSelectedModelNames(ch) {
-			n := strings.ToLower(model.CleanOneMillionCapabilityModelName(strings.TrimSpace(m)))
-			if n == "" {
-				continue
-			}
-			if _, ok := seen[n]; ok {
-				continue
-			}
-			seen[n] = struct{}{}
-			names = append(names, n)
+	add := func(raw string) {
+		name := strings.ToLower(model.CleanOneMillionCapabilityModelName(raw))
+		if _, exists := seen[name]; name != "" && !exists {
+			seen[name] = struct{}{}
+			names = append(names, name)
 		}
 	}
+	for _, ch := range channels {
+		selected := model.ChannelSelectedModelNames(ch)
+		for _, name := range selected {
+			add(name) // Hidden originals still need billing prices.
+		}
+		for alias := range ch.ModelMapping {
+			wire, ok := model.ModelMappingLookup(ch.ModelMapping, alias)
+			if !ok {
+				continue
+			}
+			target := model.CleanOneMillionCapabilityModelName(wire)
+			for _, name := range selected {
+				if strings.EqualFold(name, target) {
+					add(alias)
+					break
+				}
+			}
+		}
+	}
+	sort.Strings(names)
 	return names, nil
 }
 
@@ -179,7 +194,7 @@ func buildPreview(ctx context.Context, library func(string) (model.LLMPrice, boo
 	out := SyncPreview{FetchedAt: fetchedAt, Total: len(names), Items: make([]SyncItem, 0, len(names))}
 	for _, name := range names {
 		next, ok := library(name)
-		if !ok {
+		if !ok || next.TokenPriceIsZero() {
 			out.NoLibrary++
 			continue
 		}
@@ -253,7 +268,7 @@ func applyLocked(ctx context.Context, changes []SyncApplyChange, library func(st
 	applied := make(map[string]model.LLMPrice, len(changes))
 	for _, c := range changes {
 		lib, ok := library(c.Name)
-		if !ok || !lib.SameTokenPrice(c.Next.llm()) {
+		if !ok || lib.TokenPriceIsZero() || !lib.SameTokenPrice(c.Next.llm()) {
 			return SyncApplyResult{}, errors.Join(op.ErrLLMPriceConflict, errors.New("the library price changed; reload the preview"))
 		}
 		ops = append(ops, op.LLMLibraryChange{
@@ -274,6 +289,15 @@ func applyLocked(ctx context.Context, changes []SyncApplyChange, library func(st
 		return SyncApplyResult{}, err
 	}
 	fetchMu.Lock()
+	// A tail-derived alias belongs in the DB only. Publishing it as a native
+	// full-name quote would shadow the next refresh of its short name.
+	for name, p := range applied {
+		if strings.ContainsAny(name, "/:") {
+			if native := latestLibrary[name]; native.TokenPriceIsZero() || !native.SameTokenPrice(p) {
+				delete(applied, name)
+			}
+		}
+	}
 	mergeCatalog(applied)
 	fetchMu.Unlock()
 	return res, nil
@@ -288,7 +312,7 @@ func RestoreLibraryPrice(ctx context.Context, name string) (model.LLMInfo, error
 	}
 	return op.LLMUpdateWith(name, ctx, func(stored model.LLMInfo) (model.LLMInfo, error) {
 		stored.Input, stored.Output, stored.CacheRead, stored.CacheWrite = lib.Input, lib.Output, lib.CacheRead, lib.CacheWrite
-		// Only approving a sync preview can opt a row into a new tier.
+		// Restoring the base rate is not a schedule approval or sync.
 		if stored.ContextRates != lib.ContextRates {
 			stored.ContextRates = ""
 		}
@@ -317,12 +341,14 @@ func recordRun(ctx context.Context, run model.PriceSyncRun) {
 	}
 }
 
-// AutoSync is the periodic task (every model_info_update_interval hours). It always
-// refreshes the catalog. When price_auto_sync_enabled is on it then writes only
-// library rows that are new or changed; tier changes require explicit approval.
-// Manual rows are never touched; with
-// price_sync_hold_big_change on, changes over ±50% are held back for the admin. A
-// failed or abnormally small fetch changes nothing.
+func holdSyncItem(it SyncItem, holdBig bool) bool {
+	first := len(it.Current.ContextRates) == 0 && len(it.Next.ContextRates) > 0
+	return (it.TierChange && !first) || (holdBig && it.Big)
+}
+
+// AutoSync refreshes the catalog and, if enabled, updates library rows.
+// A first schedule follows normal big-change protection. Editing or deleting
+// an existing schedule always needs approval. Manual rows are untouched.
 func AutoSync(ctx context.Context) model.PriceSyncRun {
 	syncMu.Lock()
 	defer syncMu.Unlock()
@@ -374,7 +400,7 @@ func AutoSync(ctx context.Context) model.PriceSyncRun {
 		if it.Exists && it.Source == model.LLMSourceManual {
 			continue // never: buildPreview already files these as manual
 		}
-		if it.TierChange || (hold && it.Big) {
+		if holdSyncItem(it, hold) {
 			held = append(held, it.Name)
 			continue
 		}
@@ -405,8 +431,7 @@ type SyncStatus struct {
 	LastFetchAt   time.Time            `json:"last_fetch_at"`
 	NextRunAt     *time.Time           `json:"next_run_at,omitempty"`
 	Runs          []model.PriceSyncRun `json:"runs"`
-	// HeldPending are models the newest auto run held back that still differ from the
-	// library by a big change and still follow it. The page shows a banner for them.
+	// HeldPending rechecks the newest successful auto run against current policy.
 	HeldPending []string `json:"held_pending"`
 }
 
@@ -445,7 +470,12 @@ func Status(ctx context.Context) (SyncStatus, error) {
 			if !ok || !okLib || info.Source == model.LLMSourceManual {
 				continue
 			}
-			if info.ContextRates != lib.ContextRates || IsBigChange(info.LLMPrice, lib) {
+			it := SyncItem{
+				Current: toSyncPrice(info.LLMPrice), Next: toSyncPrice(lib),
+				TierChange: info.ContextRates != lib.ContextRates,
+				Big:        IsBigChange(info.LLMPrice, lib),
+			}
+			if holdSyncItem(it, st.HoldBigChange) {
 				st.HeldPending = append(st.HeldPending, name)
 			}
 		}

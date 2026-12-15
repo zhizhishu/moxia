@@ -48,8 +48,7 @@ func Sample(body []byte) []byte {
 //   - 取样原文；
 //   - 每条启用规则的 id + instructions + action + threshold（按启用顺序，顺序敏感：
 //     decisions 的 questions 就是按这个顺序发出去的）；
-//   - 决策模型 model（空串也是确定值：relay 层钩子已经把默认模型名填好才调进来，见
-//     relay/request_audit_hook.go，所以这里照实进哈希）；
+//   - 本阶段已解析的真实上游模型；
 //   - 决策模型渠道 ID（Config.ChannelID）：换渠道等于换了一个上游裁判，同一份取样问不同
 //     上游没有理由复用概率（next-1129b 第 6 件补的漏项：指纹原先只看 model 名字）。
 //
@@ -114,9 +113,10 @@ type MethodOutcome struct {
 	Categories                        []string `json:"categories,omitempty"` // openai 命中类别
 	Estimated                         bool     `json:"-"`
 	CacheReadTokens, CacheWriteTokens int64    `json:"-"`
+	UpstreamModel                     string   `json:"-"`
 	// Uncovered 记录未送审内容的原因，以及显式阈值但上游未回分数的类别。
 	Uncovered []string `json:"uncovered,omitempty"`
-	Model     string   `json:"model,omitempty"`      // 本方法实际用的模型（记账用真值）
+	Model     string   `json:"model,omitempty"`      // 本方法配置名（可为别名）
 	ChannelID int      `json:"channel_id,omitempty"` // 本方法实际走的渠道（记账按它存，Fusion 中-6）
 	Reason    string   `json:"reason,omitempty"`
 }
@@ -160,16 +160,40 @@ func buildQuestions(rules []Rule) []Question {
 }
 
 type Auditor struct {
-	proofs     proofCache
-	openai     moderationCache
-	caller     DecisionsCaller
-	moderation OpenAIModerationCaller
-	cache      *fingerprintCache
-	now        func() time.Time
+	// ResolveModel is set once at construction. Tests without it pass wire names.
+	ResolveModel func(channelID int, configModel string) (string, error)
+	proofs       proofCache
+	openai       moderationCache
+	caller       DecisionsCaller
+	moderation   OpenAIModerationCaller
+	cache        *fingerprintCache
+	now          func() time.Time
 }
 
 func NewAuditor(caller DecisionsCaller, moderation OpenAIModerationCaller) *Auditor {
 	return &Auditor{caller: caller, moderation: moderation, cache: newFingerprintCache(), now: time.Now}
+}
+
+// Resolve before either proof or verdict lookup. A missing mapping target
+// is an incomplete method, not a reason to skip the other enabled stages.
+func (a *Auditor) resolveMethod(m *MethodOutcome) bool {
+	name := strings.TrimSpace(m.Model)
+	if m.ChannelID > 0 && name != "" {
+		if a.ResolveModel != nil {
+			var err error
+			name, err = a.ResolveModel(m.ChannelID, name)
+			if err != nil {
+				m.Reason = err.Error()
+				return false
+			}
+		}
+		if name != "" {
+			m.UpstreamModel = name
+			return true
+		}
+	}
+	m.Reason = ReasonConfigIncomplete
+	return false
 }
 
 // matchLiterals 本地字面匹配：子串、不区分大小写（中文无大小写、英文用户预期
@@ -286,19 +310,17 @@ func (a *Auditor) AuditRequest(ctx context.Context, cfg *Config, channelID int, 
 	// 旧配置补未审（用户 11-29 升级裁定 + Fusion 18:01 合成口径）：有自然语言规则要审、
 	// 但决策渠道/模型没选齐时，此方法不落「静默跳过」——记一条 unaudited/config_incomplete
 	// 的 decisions 行（零调用、零 tokens），其他已配置方法在上面照常执行。
-	if len(nlRules) > 0 && (channelID <= 0 || model == "") {
-		method := MethodOutcome{Method: MethodDecisions, Reason: ReasonConfigIncomplete, ChannelID: channelID}
+	method := MethodOutcome{Method: MethodDecisions, Model: model, ChannelID: channelID}
+	if len(nlRules) > 0 && !a.resolveMethod(&method) {
 		out.Methods = append(out.Methods, method)
-		unauditedReasons = append(unauditedReasons, "decisions: "+ReasonConfigIncomplete)
-	}
-	if len(nlRules) > 0 && channelID > 0 && model != "" {
+		unauditedReasons = append(unauditedReasons, "decisions: "+method.Reason)
+	} else if len(nlRules) > 0 {
 		started := a.now()
-		method := MethodOutcome{Method: MethodDecisions, Model: model, ChannelID: channelID}
-		audit := a.prepareDecision(input, nlRules, model, channelID)
+		audit := a.prepareDecision(input, nlRules, method.UpstreamModel, channelID)
 		decision := audit.sample
 		method.Sample = string(decision)
 		before := len(out.Findings)
-		fp := fingerprint(decision, nlRules, model, channelID)
+		fp := fingerprint(decision, nlRules, method.UpstreamModel, channelID)
 		if sampleUnavailable {
 			method.Uncovered = []string{input.Uncovered}
 			method.Reason = "uncovered input: " + input.Uncovered
@@ -311,7 +333,7 @@ func (a *Auditor) AuditRequest(ctx context.Context, cfg *Config, channelID int, 
 			method.Reason = "no caller"
 		} else {
 			var usage DecisionUsage
-			verdicts, called, err := a.caller(ctx, SampleContext{Timeout: cfg.DecisionTimeout, ChannelID: channelID, Sample: decision, Model: model, Usage: &usage}, buildQuestions(nlRules))
+			verdicts, called, err := a.caller(ctx, SampleContext{Timeout: cfg.DecisionTimeout, ChannelID: channelID, Sample: decision, Model: method.UpstreamModel, Usage: &usage}, buildQuestions(nlRules))
 			// caller 自报是否真正发出（Fusion 16:20 中-6）：超时/非 200 但已派发也计调用 1。
 			method.Called = called
 			if err != nil {

@@ -63,7 +63,45 @@ var requestAuditModerationCaller = requestaudit.NewChannelModerationCaller(resol
 // 一次 decisions 上游。缓存键 = 取样 + 每条启用规则的 id/instructions/action/threshold +
 // 决策模型 + 决策模型渠道（见 requestaudit.fingerprint）；缓存的仍是概率不是结论，阈值判定
 // 在 finishOutcome 里按当前规则套用。业务渠道 ID 只决定「要不要审」，不进键。
-var requestAuditor = requestaudit.NewAuditor(requestAuditCaller, requestAuditModerationCaller)
+var requestAuditor = newChannelAuditor()
+
+func newChannelAuditor() *requestaudit.Auditor {
+	a := requestaudit.NewAuditor(requestAuditCaller, requestAuditModerationCaller)
+	a.ResolveModel = resolveAuditModelName
+	return a
+}
+
+// ResolveAuditModel translates once. Direct names remain valid, but an alias
+// must target a selected model on this channel, not merely a discovered one.
+func ResolveAuditModel(ch *dbmodel.Channel, name string) (string, bool) {
+	name = strings.TrimSpace(name)
+	if ch == nil || name == "" {
+		return "", false
+	}
+	upstream, ok := dbmodel.ModelMappingLookup(ch.ModelMapping, name)
+	if !ok {
+		return name, true
+	}
+	target := dbmodel.CleanOneMillionCapabilityModelName(upstream)
+	for _, selected := range dbmodel.ChannelSelectedModelNames(*ch) {
+		if strings.EqualFold(selected, target) {
+			return upstream, true
+		}
+	}
+	return "", false
+}
+
+func resolveAuditModelName(channelID int, configModel string) (string, error) {
+	ch, err := snapshot.ChannelGet(channelID)
+	if err != nil || ch == nil {
+		return "", fmt.Errorf("audit channel %d unavailable", channelID)
+	}
+	if !ch.Enabled {
+		return "", fmt.Errorf("audit channel %d disabled", channelID)
+	}
+	name, _ := ResolveAuditModel(ch, configModel)
+	return name, nil
+}
 
 // 拦截响应的固定标识（不含任何上游身份/内容）。回给客户端的文案是设置项
 // （block_message，默认见 requestaudit.DefaultBlockMessage），这里只留错误码。
@@ -83,7 +121,7 @@ const requestAuditBlockedCode = "request_audit_blocked"
 type requestAuditPlan struct {
 	logID    int64
 	cfg      *requestaudit.Config
-	model    string // 真正要进 decisions 请求体的模型（已补默认值）
+	model    string // 决策配置名，实际调用时按审查渠道解析
 	apiKeyID int    // 来源 Key：落拦截记录用（历史记录仍按来源 Key 展示/筛选）
 	userID   int    // 来源用户（APIKeyAuth 的 owner.ID）：审查记录按用户展示/筛选
 	// planID 是本请求已解析的访问方案（0=无方案）：范围判定除业务渠道外还要看这一档。
@@ -154,8 +192,7 @@ func (p *requestAuditPlan) blocksChannel(ctx context.Context, channelID int, rea
 	outcome := requestAuditor.AuditRequest(ctx, p.cfg, p.cfg.ChannelID, p.model, input)
 	p.done, p.outcome = true, outcome
 	// next-1129 第 8 件：每笔审查记账一条（字段照 gpt-load jev/observation.go:5-24 适配）。
-	// 费用平台自担——本链路无任何下游扣费调用；成本按 tokens 记账，花费在查询侧按审计
-	// 模型价格换算。落库失败不阻塞请求路径（审查本身已出结论）。
+	// 审查成本按本次调用价写入，平台自担；落库失败不阻塞请求路径。
 	if len(outcome.Methods) > 0 || !p.cfg.IntentionalSkip() {
 		recordAuditRecord(p.logID, p.apiKeyID, p.userID, p.cfg.ChannelID, p.model, input, outcome, time.Since(started))
 	}
@@ -183,6 +220,10 @@ func (p *requestAuditPlan) blocksAnyChannel(ctx context.Context, contenders []ra
 
 // logAuditOutcome 记录这一笔审查的结论。不记原文、不记渠道密钥。
 func logAuditOutcome(channelID, apiKeyID int, outcome requestaudit.Outcome) {
+	for _, method := range outcome.Methods {
+		log.Debugf("request audit method=%q channel_id=%d request_model=%q upstream_model=%q",
+			method.Method, method.ChannelID, method.Model, method.UpstreamModel)
+	}
 	if !outcome.Audited && !outcome.Blocked {
 		// fail-open：放行但记「未审查」，原因带在日志里。
 		log.Warnf("request audit unaudited (fail-open): channel_id=%d key_id=%d reason=%s", channelID, apiKeyID, outcome.Reason)
@@ -312,7 +353,7 @@ func resolveAuditChannel(ctx context.Context, channelID int, estInputTokens int6
 // recordAuditRecord 把一笔审查写进 request_audit_records（next-1130 第 3 笔改为
 // 逐方法一行：Methods 里每个跑过的方法一行，method 列区分 local/openai/decisions，
 // 旧行视为 decisions）。同步插入（本地库）；失败只记日志不影响放行/拦截结论。
-// OpenAI 免费；决策费用按调用时的模型基础价记录，平台自担。
+// OpenAI 免费；决策费用按调用时的模型价格和实报输入档位记录，平台自担。
 // SampleText 逐方法只在拦住或有命中时存原文（见 auditSampleText），未命中行留空。
 func recordAuditRecord(logID int64, apiKeyID, userID, channelID int, model string, input requestaudit.RequestInput, outcome requestaudit.Outcome, dur time.Duration) {
 	recorder := snapshot.CurrentAuditRecorder()
@@ -383,7 +424,10 @@ func recordAuditRecord(logID int64, apiKeyID, userID, channelID int, model strin
 		}
 		if method.Method == requestaudit.MethodDecisions && method.Called {
 			rec.InputTokens, rec.OutputTokens = method.InputTokens, method.OutputTokens
-			p := price.GetLLMPrice(rec.AuditModel)
+			p := price.GetLLMPrice(method.UpstreamModel)
+			if p == nil || p.IsZero() {
+				p = price.GetLLMPrice(rec.AuditModel)
+			}
 			if p == nil || p.IsZero() {
 				rec.CostState = "platform_unpriced"
 			} else {
@@ -431,6 +475,9 @@ func recordAuditRecord(logID int64, apiKeyID, userID, channelID int, model strin
 }
 
 func decisionAuditCost(m requestaudit.MethodOutcome, p dbmodel.LLMPrice) float64 {
+	if !m.Estimated {
+		p = p.ForPrompt(m.InputTokens)
+	}
 	// 决策输入总数已含缓存读写，不能再按普通输入重复计价。
 	uncached := max(0, m.InputTokens-m.CacheReadTokens-m.CacheWriteTokens)
 	return (float64(uncached)*p.Input + float64(m.OutputTokens)*p.Output +

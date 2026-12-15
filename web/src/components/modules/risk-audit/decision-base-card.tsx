@@ -8,6 +8,7 @@ import { cn } from '@/lib/utils';
 import { ConnectivityGlyph, connectivityState } from './connectivity-glyph';
 import { Card, CardBody, Disclosure, Field, inputCls } from './risk-fields';
 import { renderConnectivityResult } from './risk-methods';
+import { DecisionTriggerControls, StageModeSeg } from './stage-controls';
 import type { useRiskAuditPage } from './use-risk-audit-page';
 
 type RiskAuditState = ReturnType<typeof useRiskAuditPage>;
@@ -18,8 +19,10 @@ export function renderDecisionBaseCard(state: RiskAuditState) {
     const validTimeout = Number.isInteger(base.timeout_seconds) && base.timeout_seconds >= 1 && base.timeout_seconds <= 60;
     return (
         <Card
+            step="③"
             title={t('decision.title')}
-            actions={(
+            actions={<>
+                <StageModeSeg state={state} stage="decision" />
                 <div className="ml-auto flex min-w-0 flex-wrap items-center gap-2">
                     <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
                         {/* Track 12：真实的连通性测试（/v1/decisions），未选齐渠道/模型时 disabled，title 说明原因。
@@ -49,9 +52,10 @@ export function renderDecisionBaseCard(state: RiskAuditState) {
                         {t('decision.saveBase')}
                     </button>
                 </div>
-            )}
+            </>}
         >
             <CardBody>
+                <DecisionTriggerControls state={state} />
                 <p className="sr-only break-words text-xs leading-5 text-muted-foreground">{t('decision.desc')}</p>
                 <div className="grid min-w-0 gap-4 md:grid-cols-3 [&>*]:min-w-0">
                     <Field label={t('decision.channel')} tip={t('decision.channelTip')} hint={base.channel_id > 0 ? undefined : t('decision.channelRequired')}>
@@ -67,7 +71,7 @@ export function renderDecisionBaseCard(state: RiskAuditState) {
                     </Field>
                     <Field label={t('decision.model')} tip={t('decision.modelTip')} hint={base.model ? undefined : t('decision.modelRequired')}>
                         <SearchableSelect
-                            value={base.model}
+                            value={base.model.trim()}
                             onValueChange={(model) => setBaseDraft({ ...base, model })}
                             options={modelOptions}
                             placeholder={t('decision.pickModel')}
@@ -76,6 +80,13 @@ export function renderDecisionBaseCard(state: RiskAuditState) {
                             className="h-9 w-full"
                             disabled={modelOptions.length === 0}
                         />
+                        {state.decisionSelection.stale ? (
+                            <p className="mt-2 break-all text-xs text-amber-700 dark:text-amber-400">{t('modelStale')}</p>
+                        ) : state.decisionSelection.upstream ? (
+                            <p className="mt-2 break-all text-xs text-muted-foreground">
+                                {t('modelWire', { model: base.model.trim(), upstream: state.decisionSelection.upstream })}
+                            </p>
+                        ) : null}
                     </Field>
                     <Field label={t('decision.timeout')}>
                         <input type="number" min={1} max={60} step={1} value={base.timeout_seconds || ''}

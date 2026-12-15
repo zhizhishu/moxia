@@ -180,10 +180,7 @@ retryWithAdapter:
 				outAdapter = chatAdapter
 				ra.internalRequest = cloneInternalRequestForRetry(originalInternalRequest)
 				_ = response.Body.Close()
-				// The pre-transform clone above dropped the channel's model mapping; re-apply
-				// it so the downgraded chat wire carries the upstream model name, not the
-				// client-visible one. (Auto prompt_cache_key is not re-applied here — a known
-				// perf-only gap on this fallback path, not a correctness one.)
+				// Restore the original attempt's wire name, never map its RHS again.
 				ra.applyModelMapping()
 				// The downgrade forwards over chat/completions, which keeps no server-side
 				// response state. Run the chat history bridge on the swapped wire so a
@@ -256,26 +253,21 @@ func outboundAdapterFor(internalRequest *model.InternalLLMRequest, channelType o
 	return adapter
 }
 
-// applyModelMapping remaps ra.internalRequest.Model from the client-visible name
-// to the upstream-expected name using the channel's model_mapping table.
-// The original client name is always preserved in ra.requestModel (set before
-// the first channel attempt and never modified). ra.modelMapped is set so that
-// response transformers can restore the client-visible name in the reply.
+// applyModelMapping also handles raw templates (single-channel racing and
+// probes). Once frozen, the same wire name survives retries and downgrades.
 func (ra *relayAttempt) applyModelMapping() {
-	if ra.channel == nil || len(ra.channel.ModelMapping) == 0 {
+	if ra == nil || ra.relayRequest == nil || ra.internalRequest == nil {
 		return
 	}
-	upstreamModel, ok := ra.channel.ModelMapping[ra.internalRequest.Model]
-	if !ok {
-		return
+	if ra.wireModel == "" {
+		ra.wireModel = ra.internalRequest.Model
+		if ra.channel != nil {
+			if wire, ok := dbmodel.ModelMappingLookup(ra.channel.ModelMapping, ra.wireModel); ok {
+				ra.wireModel, ra.modelMapped = wire, true
+			}
+		}
 	}
-	// 历史行（规范化之前落库的值）可能带空白，读的时候 trim。
-	upstreamModel = strings.TrimSpace(upstreamModel)
-	if upstreamModel == "" {
-		return
-	}
-	ra.internalRequest.Model = upstreamModel
-	ra.modelMapped = true
+	ra.internalRequest.Model = ra.wireModel
 }
 
 func (ra *relayAttempt) applyTransformOptions() error {

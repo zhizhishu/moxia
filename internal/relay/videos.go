@@ -234,10 +234,8 @@ runIterator:
 				continue
 			}
 		}
-		if mapped, ok := channel.ModelMapping[item.ModelName]; ok && mapped != "" {
-			item.ModelName = mapped
-			iter.RemapCurrentModel(mapped)
-		}
+		item.ModelName = wireModelForItem(channel, item)
+		iter.RemapCurrentModel(item.ModelName)
 		availableKeys := channel.GetAvailableChannelKeys()
 		if len(availableKeys) == 0 {
 			iter.Skip(channel.ID, 0, channel.Name, "no available key")

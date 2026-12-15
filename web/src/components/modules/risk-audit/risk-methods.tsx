@@ -9,6 +9,7 @@ import { ConnectivityGlyph, connectivityState } from './connectivity-glyph';
 import { Card, CardBody, Disclosure, Field, NumberField, halfFieldGridCls } from './risk-fields';
 import { normalizePresetLocale } from './rule-presets';
 
+import { StageModeSeg } from './stage-controls';
 import type { useRiskAuditPage } from './use-risk-audit-page';
 type RiskAuditState = ReturnType<typeof useRiskAuditPage>;
 type ConnectivityView = RiskAuditState['connectivity']['decision'];
@@ -58,11 +59,13 @@ export function renderOpenAIMethodCard(state: RiskAuditState) {
         : t('overview.stateOff');
     return (
         <Card
+            step="②"
             title={t('openai.title')}
             collapsible
             defaultOpen
             summary={openaiSummary}
-            actions={(
+            actions={<>
+                <StageModeSeg state={state} stage="openai" />
                 <div className="ml-auto flex min-w-0 flex-wrap items-center gap-2">
                     <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
                         <span className="inline-flex whitespace-nowrap" title={connectivity.openai.disabledTitle || undefined}>
@@ -85,7 +88,7 @@ export function renderOpenAIMethodCard(state: RiskAuditState) {
                         </span>
                     </div>
                 </div>
-            )}
+            </>}
         >
             <CardBody>
                 <p className="sr-only break-words text-xs leading-5 text-muted-foreground">{t('openai.toggle')} · {t('openai.desc')}</p>
@@ -105,7 +108,7 @@ export function renderOpenAIMethodCard(state: RiskAuditState) {
                         </Field>
                         <Field label={t('openai.model')} tip={t('openai.modelTip')} hint={draft.openai.model ? undefined : t('openai.modelRequired')}>
                             <SearchableSelect
-                                value={draft.openai.model}
+                                value={openaiModel}
                                 onValueChange={(model) => mutateOpenAI({ model })}
                                 options={openaiModelOptions}
                                 placeholder={t('openai.pickModel')}
@@ -114,6 +117,13 @@ export function renderOpenAIMethodCard(state: RiskAuditState) {
                                 className="h-9 w-full"
                                 disabled={openaiModelOptions.length === 0}
                             />
+                            {state.openaiSelection.stale ? (
+                                <p className="mt-2 break-all text-xs text-amber-700 dark:text-amber-400">{t('modelStale')}</p>
+                            ) : state.openaiSelection.upstream ? (
+                                <p className="mt-2 break-all text-xs text-muted-foreground">
+                                    {t('modelWire', { model: openaiModel, upstream: state.openaiSelection.upstream })}
+                                </p>
+                            ) : null}
                         </Field>
                     </div>
                     <Disclosure

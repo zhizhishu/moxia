@@ -10,6 +10,9 @@ import (
 
 	dbmodel "github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/relay"
+	"github.com/zhizhishu/moxia/internal/relay/requestaudit"
+	"github.com/zhizhishu/moxia/internal/transformer/outbound"
 )
 
 func runOne(parent context.Context, req dbmodel.ModelTestRequest, modelName string, identity requestIdentity, directChannel *dbmodel.Channel) dbmodel.ModelTestResult {
@@ -67,38 +70,17 @@ func runOne(parent context.Context, req dbmodel.ModelTestRequest, modelName stri
 	runner.relayOutbound = directChannel != nil
 
 	started := time.Now()
-	if directChannel != nil {
-		upstreamModel := modelName
-		if mapped, ok := directChannel.ModelMapping[upstreamModel]; ok && mapped != "" {
-			upstreamModel = mapped
+	if directChannel != nil || req.ChannelID > 0 {
+		channel := directChannel
+		if channel == nil {
+			channel, err = op.ChannelGet(req.ChannelID, ctx)
+			if err != nil {
+				runner.fail(fmt.Errorf("channel %d not found: %w", req.ChannelID, err))
+				runner.result.DurationMs = int(time.Since(started).Milliseconds())
+				return runner.result
+			}
 		}
-		if runner.tryChannel(ctx, directChannel, upstreamModel, false) {
-			runner.result.DurationMs = int(time.Since(started).Milliseconds())
-			return runner.result
-		}
-		if !runner.result.Success && runner.result.Error == "" {
-			runner.fail(errors.New("no available channel key succeeded"))
-		}
-		runner.result.DurationMs = int(time.Since(started).Milliseconds())
-		return runner.result
-	}
-
-	if req.ChannelID > 0 {
-		channel, err := op.ChannelGet(req.ChannelID, ctx)
-		if err != nil {
-			runner.fail(fmt.Errorf("channel %d not found: %w", req.ChannelID, err))
-			runner.result.DurationMs = int(time.Since(started).Milliseconds())
-			return runner.result
-		}
-		upstreamModel := modelName
-		if mapped, ok := channel.ModelMapping[upstreamModel]; ok && mapped != "" {
-			upstreamModel = mapped
-		}
-		if runner.tryChannel(ctx, channel, upstreamModel, false) {
-			runner.result.DurationMs = int(time.Since(started).Milliseconds())
-			return runner.result
-		}
-		if !runner.result.Success && runner.result.Error == "" {
+		if !runner.tryRequested(ctx, channel, modelName, false, false) && runner.result.Error == "" {
 			runner.fail(errors.New("no available channel key succeeded"))
 		}
 		runner.result.DurationMs = int(time.Since(started).Milliseconds())
@@ -134,6 +116,43 @@ func runOne(parent context.Context, req dbmodel.ModelTestRequest, modelName stri
 	}
 	runner.result.DurationMs = int(time.Since(started).Milliseconds())
 	return runner.result
+}
+
+func (r *modelRunner) tryRequested(ctx context.Context, ch *dbmodel.Channel, name string, resolved, respectEnabled bool) bool {
+	if ch == nil || resolved || (respectEnabled && !ch.Enabled) {
+		return r.tryChannel(ctx, ch, name, respectEnabled)
+	}
+	endpoint := r.request.Endpoint
+	audit := isAuditTestEndpoint(endpoint) || (strings.TrimSpace(endpoint) == "" &&
+		(ch.Type == outbound.OutboundTypeOpenAIDecisions || ch.Type == outbound.OutboundTypeOpenAIModeration))
+	if audit {
+		wire, ok := relay.ResolveAuditModel(ch, name)
+		if !ok {
+			r.recordAttempt(ch.ID, 0, channelDisplayName(ch), name, "", dbmodel.AttemptSkipped, 0, 0, requestaudit.ReasonConfigIncomplete)
+			r.result.Error = requestaudit.ReasonConfigIncomplete
+			return false
+		}
+		return r.tryChannel(ctx, ch, wire, respectEnabled)
+	}
+	mapped, ok := dbmodel.ModelMappingLookup(ch.ModelMapping, name)
+	if !ok {
+		return r.tryChannel(ctx, ch, name, respectEnabled)
+	}
+	if !r.relayOutbound || isImageTestEndpoint(endpoint) || isSystemOneTestEndpoint(endpoint) || ch.Type == outbound.OutboundTypeSystemOne {
+		return r.tryChannel(ctx, ch, mapped, respectEnabled)
+	}
+
+	// Direct relay dispatch maps its own inbound body. Feed it the client name
+	// and correct only this call's result metadata, never the channel mapping.
+	start := len(r.result.Attempts)
+	success := r.tryChannel(ctx, ch, name, respectEnabled)
+	for i := start; i < len(r.result.Attempts); i++ {
+		r.result.Attempts[i].ModelName = mapped
+	}
+	if success {
+		r.result.UpstreamModel = mapped
+	}
+	return success
 }
 
 func resolveTimeoutSeconds(req dbmodel.ModelTestRequest, endpoint testEndpoint) int {

@@ -235,8 +235,8 @@ func upstreamModelFor(channel *model.Channel, modelName string) string {
 	if channel == nil {
 		return modelName
 	}
-	if mapped, ok := channel.ModelMapping[modelName]; ok && strings.TrimSpace(mapped) != "" {
-		return strings.TrimSpace(mapped)
+	if mapped, ok := model.ModelMappingLookup(channel.ModelMapping, modelName); ok {
+		return mapped
 	}
 	return modelName
 }

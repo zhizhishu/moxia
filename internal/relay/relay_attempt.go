@@ -119,20 +119,23 @@ func appendGateCandidates(dst, src []balancer.GateCandidate) []balancer.GateCand
 	return dst
 }
 
+func wireModelForItem(ch *dbmodel.Channel, item dbmodel.GroupItem) string {
+	if !item.UpstreamResolved && ch != nil {
+		if wire, ok := dbmodel.ModelMappingLookup(ch.ModelMapping, item.ModelName); ok {
+			return wire
+		}
+	}
+	return item.ModelName
+}
+
 func (ra *relayAttempt) resolveRuntimeModel() string {
 	if ra == nil {
 		return ""
 	}
-	modelName := ""
-	if ra.internalRequest != nil {
-		modelName = ra.internalRequest.Model
+	if ra.wireModel != "" || ra.relayRequest == nil {
+		return ra.wireModel
 	}
-	if ra.channel != nil && len(ra.channel.ModelMapping) > 0 && modelName != "" {
-		if mapped, ok := ra.channel.ModelMapping[modelName]; ok && mapped != "" {
-			return mapped
-		}
-	}
-	return modelName
+	return runtimeModelForChannel(ra.channel, ra.internalRequest)
 }
 
 // estInputTokensForGate 把入站请求体字节数折算成渠道 TPM 闸门的估算输入 tokens。

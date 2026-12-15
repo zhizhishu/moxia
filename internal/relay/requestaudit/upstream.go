@@ -75,24 +75,27 @@ func oneShotClient(base *http.Client) *http.Client {
 	return &cp
 }
 
+// MarshalDecisionsBody is the common wire contract for live audits and probes.
+func MarshalDecisionsBody(upstreamModel string, sample []byte, questions []Question) ([]byte, error) {
+	if upstreamModel == "" {
+		return nil, errors.New("request audit model is required")
+	}
+	payload := decisionsRequest{
+		Model:     upstreamModel,
+		Input:     string(sample),
+		Questions: make([]decisionsQuestion, len(questions)),
+	}
+	for i, q := range questions {
+		payload.Questions[i] = decisionsQuestion{Name: q.RuleID, Type: "predicate", Instructions: q.Query}
+	}
+	return json.Marshal(payload)
+}
+
 // NewChannelDecisionsCaller 用 resolver 构造生产 caller；请求准备完毕才准入，
 // Do 成败都按「上游尝试」记账，2 秒超时由本函数控制。
 func NewChannelDecisionsCaller(resolve ChannelResolver) DecisionsCaller {
 	return func(ctx context.Context, sc SampleContext, questions []Question) (map[string]float64, bool, error) {
-		payload := decisionsRequest{
-			Model:     sc.Model,
-			Input:     string(sc.Sample),
-			Questions: make([]decisionsQuestion, len(questions)),
-		}
-		for i, q := range questions {
-			payload.Questions[i] = decisionsQuestion{Name: q.RuleID, Type: "predicate", Instructions: q.Query}
-		}
-		// 无默认兜底（用户 11-28 14:21）：模型为空 = 配置未选齐，直接报错按未审查处理，
-		// 绝不回落隐藏默认（原 gpt-6-luna 兜底已按用户拍板删除）。
-		if payload.Model == "" {
-			return nil, false, errors.New("request audit model is required")
-		}
-		raw, err := json.Marshal(payload)
+		raw, err := MarshalDecisionsBody(sc.Model, sc.Sample, questions)
 		if err != nil {
 			return nil, false, err
 		}

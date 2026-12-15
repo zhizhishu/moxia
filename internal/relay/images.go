@@ -191,8 +191,7 @@ runIterator:
 		}
 
 		item := iter.Item()
-		// candidateItem 保留改写前的分组条目（ModelName 还是客户端别名），供「无候选就在当前
-		// 渠道重试」重建单候选迭代器：重跑时照样按渠道映射改写，与第一轮逐字节一致。
+		// Preserve the original candidate and resolution bit for a first-token retry.
 		candidateItem := item
 
 		// 获取通道
@@ -221,13 +220,8 @@ runIterator:
 			}
 		}
 
-		// The fallback group keeps the client-facing alias on the candidate; this handler
-		// forwards item.ModelName (and keys the breaker/metrics) directly, so rewrite it to
-		// the upstream model now so Grok/Gemini detection and usage logs see the real model.
-		if mapped, ok := channel.ModelMapping[item.ModelName]; ok && mapped != "" {
-			item.ModelName = mapped
-			iter.RemapCurrentModel(mapped)
-		}
+		item.ModelName = wireModelForItem(channel, item)
+		iter.RemapCurrentModel(item.ModelName)
 
 		availableKeys := channel.GetAvailableChannelKeys()
 		if len(availableKeys) == 0 {

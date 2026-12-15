@@ -412,13 +412,15 @@ func evaluateModeration(categories map[string]bool, scores map[string]float64, t
 	return hits
 }
 
-// OpenAIModerationCaller 生产实现走 ChannelResolver（与 decisions 同一个闸门/RPM
-// 记账）；测试注入 mock，绝不发真实请求。called 口径：HTTP 请求真正发出过
-// （含 429/超时/上游错误）就算 1 次调用；闸门拒/渠道不可用/无输入不算。
+// OpenAIModerationCaller reports called only when dispatched, including HTTP errors and timeouts.
 type OpenAIModerationCaller func(ctx context.Context, channelID int, model string, input ModerationInput) (result *ModerationResult, called bool, err error)
 
-// NewChannelModerationCaller 用 resolver 构造生产 caller：一次 HTTP、3 秒预算、
-// 不重试；429/超时/不可解析都按错误返回，由调用方记「此方法未审」。
+// MarshalModerationBody preserves the live audit input shape in connectivity probes.
+func MarshalModerationBody(upstreamModel string, input ModerationInput) ([]byte, error) {
+	return json.Marshal(moderationAPIRequest{Model: upstreamModel, Input: buildModerationAPIInput(input.Text, input.Images)})
+}
+
+// NewChannelModerationCaller dispatches once with a three-second budget.
 func NewChannelModerationCaller(resolve ChannelResolver) OpenAIModerationCaller {
 	return func(ctx context.Context, channelID int, model string, input ModerationInput) (*ModerationResult, bool, error) {
 		called := false
@@ -426,7 +428,7 @@ func NewChannelModerationCaller(resolve ChannelResolver) OpenAIModerationCaller 
 			// 无输入：没有调用数（拍板口径），也不算错误——上层按「该方法无内容可审」处理。
 			return nil, false, nil
 		}
-		payload, err := json.Marshal(moderationAPIRequest{Model: model, Input: buildModerationAPIInput(input.Text, input.Images)})
+		payload, err := MarshalModerationBody(model, input)
 		if err != nil {
 			return nil, false, err
 		}

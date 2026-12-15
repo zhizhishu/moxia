@@ -29,7 +29,10 @@ func appendAttemptTerms(terms []string, channel *dbmodel.Channel, requested, can
 	if channel.Name != "" {
 		terms = append(terms, privateRouteTerm+channel.Name)
 	}
-	for _, name := range []string{channel.ModelMapping[requested], channel.ModelMapping[candidate], candidate} {
+	// Redaction terms only: never feed a candidate lookup back into routing.
+	fromRequest, _ := dbmodel.ModelMappingLookup(channel.ModelMapping, requested)
+	fromCandidate, _ := dbmodel.ModelMappingLookup(channel.ModelMapping, candidate)
+	for _, name := range []string{fromRequest, fromCandidate, candidate} {
 		if name != "" && name != requested {
 			terms = append(terms, name)
 		}

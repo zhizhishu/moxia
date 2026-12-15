@@ -152,11 +152,11 @@ func (w *Worker) RunOne(ctx context.Context, res *model.ModelAuditResult) {
 		return
 	}
 	upstreamModel := res.Model
-	if mapped, ok := channel.ModelMapping[upstreamModel]; ok && mapped != "" {
+	if mapped, ok := model.ModelMappingLookup(channel.ModelMapping, res.Model); ok {
 		upstreamModel = mapped
 	}
 	endpoint := op.AuditEndpointForChannel(*channel)
-	sender, err := modeltest.NewRelaySender(*channel, upstreamModel, endpoint)
+	sender, err := modeltest.NewRelaySender(*channel, res.Model, endpoint)
 	if err != nil {
 		if errors.Is(err, modeltest.ErrProbeKeysCoolingDown) {
 			failOrRetry(err.Error(), "")

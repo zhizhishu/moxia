@@ -403,7 +403,7 @@ function pageHarness(configOverrides = {}) {
         },
         '@/components/ui/searchable-select': { SearchableSelect: 'SearchableSelect' },
         '@/components/ui/switch': { Switch: 'Switch' },
-        '@/components/modules/user/components/ui-bits': { HelpTip: 'HelpTip', Checkbox: 'Checkbox', btn: '' },
+        '@/components/modules/user/components/ui-bits': { HelpTip: 'HelpTip', Checkbox: 'Checkbox', Seg: 'Seg', btn: '' },
         '@/components/modules/channel/channel-utils': { getSelectedChannelModels: (channel) => channel.selected_models ?? [] },
         '@/lib/utils': { cn: (...values) => values.filter(Boolean).join(' ') },
         'lucide-react': new Proxy({}, { get: (_, name) => name }),

@@ -573,16 +573,41 @@ func TestPriceSyncTierOnlyChangeNeedsApproval(t *testing.T) {
 	if !item.TierChange || item.Kind != price.SyncKindChanged || len(item.Next.ContextRates) != 1 || loadLLMRow(t, id).ContextRates != "" {
 		t.Fatalf("bad preview: %+v", item)
 	}
-	if run := price.AutoSync(ctx); run.Held != 1 || loadLLMRow(t, id).ContextRates != "" {
-		t.Fatalf("automatic tier activation: %+v", run)
+	if run := price.AutoSync(ctx); run.Status != model.PriceSyncStatusOK || run.Changed != 1 || run.Held != 0 || loadLLMRow(t, id).ForPrompt(200001).Input != 4 {
+		t.Fatalf("first schedule was not activated: %+v", run)
 	}
-	apply := func() int { return callHandler(t, applyPriceSync, http.MethodPost, "/api/v1/model/price-sync/apply", applyBody(t, item)).Code }
-	item.Next.ContextRates[0].Input++
-	if apply() != http.StatusConflict || loadLLMRow(t, id).ContextRates != "" {
-		t.Fatal("tampered quote was accepted")
+	apply := func() int {
+		return callHandler(t, applyPriceSync, http.MethodPost, "/api/v1/model/price-sync/apply", applyBody(t, item)).Code
 	}
-	item.Next.ContextRates[0].Input--
-	if apply() != http.StatusOK || loadLLMRow(t, id).ForPrompt(200001).Input != 4 {
-		t.Fatal("approved tier not persisted")
+	for _, quote := range []float64{5, 4, 0} { // unverified edit, verified edit, removal
+		before := loadLLMRow(t, id).ContextRates
+		base.ContextRates = ""
+		if quote > 0 {
+			base.ContextRates = model.EncodeContextRates([]model.ContextRate{{Over: 200000, LLMPrice: p4(quote, 18, 0.4, 0)}})
+		}
+		f.set("google", id, base)
+		item = itemsByName(previewViaHandler(t))[id]
+		if !item.TierChange || item.Kind != price.SyncKindChanged || len(item.Current.ContextRates) != 1 {
+			t.Fatalf("bad edit/removal preview: %+v", item)
+		}
+		if run := price.AutoSync(ctx); run.Held != 1 || run.Changed != 0 || loadLLMRow(t, id).ContextRates != before {
+			t.Fatalf("existing schedule changed without approval: %+v", run)
+		}
+		approved := item.Next.ContextRates
+		item.Next.ContextRates = []model.ContextRate{{Over: 200000, FullRequest: true, LLMPrice: p4(6, 18, 0.4, 0)}}
+		if apply() != http.StatusConflict || loadLLMRow(t, id).ContextRates != before {
+			t.Fatal("tampered quote was accepted")
+		}
+		item.Next.ContextRates = approved
+		if apply() != http.StatusOK || loadLLMRow(t, id).ContextRates != model.EncodeContextRates(approved) {
+			t.Fatal("approved schedule change not persisted")
+		}
+		want := 2.0
+		if quote == 4 {
+			want = 4
+		}
+		if got := loadLLMRow(t, id).ForPrompt(200001).Input; got != want {
+			t.Fatalf("quote %v billed as %v, want %v", quote, got, want)
+		}
 	}
 }

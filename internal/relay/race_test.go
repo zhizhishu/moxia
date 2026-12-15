@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	"github.com/zhizhishu/moxia/internal/db"
 	dbmodel "github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/op"
@@ -17,7 +18,6 @@ import (
 	"github.com/zhizhishu/moxia/internal/transformer/inbound"
 	transformerModel "github.com/zhizhishu/moxia/internal/transformer/model"
 	"github.com/zhizhishu/moxia/internal/transformer/outbound"
-	"github.com/gin-gonic/gin"
 )
 
 func setupRaceTestRequest(t *testing.T, baseURL string) (*httptest.ResponseRecorder, *relayRequest, *dbmodel.Channel) {
@@ -455,13 +455,13 @@ func TestPerRacerOutboundAdapterIsolation(t *testing.T) {
 	}
 
 	ra1, _, _, err := prepareRacerAttemptForTemplate(context.Background(), request, channel,
-		dbmodel.ChannelKey{ID: 1, ChannelID: channel.ID, Enabled: true, ChannelKey: "k1"}, request.internalRequest, first)
+		dbmodel.ChannelKey{ID: 1, ChannelID: channel.ID, Enabled: true, ChannelKey: "k1"}, request.internalRequest, first, false)
 	if err != nil {
 		t.Fatalf("prepare racer 1: %v", err)
 	}
 	defer ra1.redactClose()
 	ra2, _, _, err := prepareRacerAttemptForTemplate(context.Background(), request, channel,
-		dbmodel.ChannelKey{ID: 2, ChannelID: channel.ID, Enabled: true, ChannelKey: "k2"}, request.internalRequest, second)
+		dbmodel.ChannelKey{ID: 2, ChannelID: channel.ID, Enabled: true, ChannelKey: "k2"}, request.internalRequest, second, false)
 	if err != nil {
 		t.Fatalf("prepare racer 2: %v", err)
 	}

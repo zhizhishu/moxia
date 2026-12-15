@@ -190,7 +190,7 @@ func getModel(c *gin.Context) {
 	}
 
 	for _, m := range models {
-		if m == requested {
+		if strings.EqualFold(m, requested) {
 			c.JSON(http.StatusOK, model.OpenAIModel{
 				ID:      m,
 				Object:  "model",
