@@ -145,6 +145,9 @@ type ResponsesStreamEvent struct {
 	SummaryIndex *int               `json:"summary_index,omitempty"`
 	Code         ResponsesErrorCode `json:"code,omitempty"`
 	Message      string             `json:"message,omitempty"`
+
+	Annotation      json.RawMessage `json:"annotation,omitempty"`
+	AnnotationIndex *int            `json:"annotation_index,omitempty"`
 }
 
 // UnmarshalJSON tolerates upstreams that send the top-level `arguments`/`delta`

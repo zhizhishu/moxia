@@ -89,6 +89,7 @@ func (i *ResponsesInput) UnmarshalJSON(data []byte) error {
 }
 
 type ResponsesItem struct {
+	Raw      json.RawMessage `json:"-"`
 	ID       string          `json:"id,omitempty"`
 	Type     string          `json:"type,omitempty"`
 	Role     string          `json:"role,omitempty"`
@@ -189,6 +190,7 @@ func (r *ResponsesItem) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	*r = ResponsesItem(aux.responsesItemAlias)
+	r.Raw = compactResponsesRaw(data)
 	args, err := decodeFlexibleJSONString(aux.Arguments)
 	if err != nil {
 		return err
@@ -257,13 +259,33 @@ type ResponsesReasoningSummary struct {
 }
 
 type ResponsesAnnotation struct {
-	Type       string  `json:"type"`
-	StartIndex *int    `json:"start_index,omitempty"`
-	EndIndex   *int    `json:"end_index,omitempty"`
-	URL        *string `json:"url,omitempty"`
-	Title      *string `json:"title,omitempty"`
-	FileID     *string `json:"file_id,omitempty"`
-	Filename   *string `json:"filename,omitempty"`
+	Raw        json.RawMessage `json:"-"`
+	Type       string          `json:"type"`
+	StartIndex *int            `json:"start_index,omitempty"`
+	EndIndex   *int            `json:"end_index,omitempty"`
+	URL        *string         `json:"url,omitempty"`
+	Title      *string         `json:"title,omitempty"`
+	FileID     *string         `json:"file_id,omitempty"`
+	Filename   *string         `json:"filename,omitempty"`
+}
+
+func (a *ResponsesAnnotation) UnmarshalJSON(data []byte) error {
+	type alias ResponsesAnnotation
+	var decoded alias
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	*a = ResponsesAnnotation(decoded)
+	a.Raw = compactResponsesRaw(data)
+	return nil
+}
+
+func (a ResponsesAnnotation) MarshalJSON() ([]byte, error) {
+	if len(a.Raw) != 0 {
+		return a.Raw, nil
+	}
+	type alias ResponsesAnnotation
+	return encodeJSONNoHTMLEscape(alias(a))
 }
 
 type ResponsesTool struct {

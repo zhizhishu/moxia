@@ -57,6 +57,12 @@ func convertToResponsesAPIResponse(resp *model.InternalLLMResponse) *ResponsesRe
 			result.Output = append(result.Output, reasoningItem)
 		}
 
+		for _, raw := range message.ResponsesWebSearchItems {
+			if item, ok := rawToWebSearchItem(raw); ok {
+				result.Output = append(result.Output, item)
+			}
+		}
+
 		// Handle tool calls
 		if len(message.ToolCalls) > 0 {
 			for _, toolCall := range message.ToolCalls {
@@ -113,6 +119,10 @@ func convertToResponsesAPIResponse(resp *model.InternalLLMResponse) *ResponsesRe
 		}
 
 		// Handle text content
+		annotations := &[]ResponsesAnnotation{}
+		if len(message.ResponsesAnnotations) > 0 {
+			annotations = lo.ToPtr(rawToResponsesAnnotations(message.ResponsesAnnotations))
+		}
 		if message.Content.Content != nil && *message.Content.Content != "" {
 			text := *message.Content.Content
 			result.Output = append(result.Output, ResponsesItem{
@@ -124,7 +134,7 @@ func convertToResponsesAPIResponse(resp *model.InternalLLMResponse) *ResponsesRe
 						{
 							Type:        "output_text",
 							Text:        &text,
-							Annotations: &[]ResponsesAnnotation{},
+							Annotations: annotations,
 						},
 					},
 				},
@@ -159,6 +169,8 @@ func convertToResponsesAPIResponse(resp *model.InternalLLMResponse) *ResponsesRe
 			}
 
 			if len(contentItems) > 0 {
+				// The internal message has a single annotation list, not one per part.
+				contentItems[0].Annotations = annotations
 				result.Output = append(result.Output, ResponsesItem{
 					ID:      responsesMessageItemID(message),
 					Type:    "message",

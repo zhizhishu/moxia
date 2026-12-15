@@ -94,6 +94,9 @@ func (i *ResponseInbound) closeMessageItem() [][]byte {
 		},
 		Phase: i.messagePhase,
 	}
+	if len(i.messageAnnotations) > 0 {
+		item.Content.Items[0].Annotations = lo.ToPtr(append([]ResponsesAnnotation(nil), i.messageAnnotations...))
+	}
 
 	events = append(events, i.enqueueEvent(&ResponsesStreamEvent{
 		Type:        "response.output_item.done",
@@ -105,6 +108,8 @@ func (i *ResponseInbound) closeMessageItem() [][]byte {
 	// never inherits this item's upstream id.
 	i.messageItemID = ""
 	i.messageUpstreamID = ""
+	i.messageAnnotations = nil
+	i.messageAnnotationIndex = 0
 	i.accumulatedText.Reset()
 
 	return events
@@ -137,8 +142,9 @@ func (i *ResponseInbound) closeContentPart() [][]byte {
 		OutputIndex:  lo.ToPtr(outputIdx),
 		ContentIndex: lo.ToPtr(0),
 		Part: &ResponsesContentPart{
-			Type: "output_text",
-			Text: lo.ToPtr(fullText),
+			Type:        "output_text",
+			Text:        lo.ToPtr(fullText),
+			Annotations: i.messageAnnotations,
 		},
 	}))
 
@@ -158,6 +164,9 @@ func (i *ResponseInbound) closeAllOpenItems() [][]byte {
 	// announced before the tool items below are finalized, and any unterminated
 	// markup must still reach the client rather than being swallowed.
 	events = append(events, i.flushPendingGLMInlineToolCallText()...)
+	if i.messageAnnotationIndex < len(i.messageAnnotations) {
+		events = append(events, i.handleAnnotations(nil)...)
+	}
 
 	events = append(events, i.closeReasoningItem()...)
 	events = append(events, i.closeMessageItem()...)

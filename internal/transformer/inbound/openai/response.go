@@ -69,6 +69,16 @@ type ResponseInbound struct {
 	// stale upstream id.
 	messageUpstreamID string
 
+	// Annotations may precede the first text delta; emit them once the part opens.
+	messageAnnotations     []ResponsesAnnotation
+	messageAnnotationIndex int
+
+	// Search progress can omit item_id and carry only the upstream output_index.
+	webSearchOutputIdx   map[string]int
+	webSearchItemIDByIdx map[int]string
+	webSearchAnnounced   map[string]bool
+	webSearchDone        map[string]bool
+
 	// glmInlineBuffer holds a GLM text run that is turning into inline tool call
 	// markup. GLM upstreams emit tool calls as literal text markup split across
 	// stream chunks, so the run must be withheld until the markup closes — streaming

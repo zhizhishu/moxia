@@ -106,19 +106,25 @@ func (i *ResponseInbound) TransformStream(ctx context.Context, stream *model.Int
 		}
 
 		if !i.responseCompleted {
-			// Carry a message item's `phase` (e.g. "commentary") from the upstream
-			// chunk onto the open client-facing message item.
-			if choice.Delta != nil && choice.Delta.ResponsesPhase != nil {
-				i.messagePhase = choice.Delta.ResponsesPhase
-			}
 			// Carry the upstream message item's own id onto the client-facing message
 			// item, so oct echoes the upstream's id rather than minting a short one. It
 			// arrives on the message item's output_item.added, i.e. before any text
 			// delta, so emitTextContent can open the item with it.
 			if choice.Delta != nil && choice.Delta.ResponsesItemID != nil {
 				if id := strings.TrimSpace(*choice.Delta.ResponsesItemID); id != "" {
+					// A citation can identify a new message before its first text.
+					if i.messageItemID != "" && i.messageUpstreamID != "" && id != i.messageItemID &&
+						(len(choice.Delta.ResponsesAnnotations) > 0 || len(i.messageAnnotations) > 0 || len(i.webSearchAnnounced) > 0) {
+						events = append(events, i.closeMessageItem()...)
+						i.messagePhase = nil
+					}
 					i.messageUpstreamID = id
 				}
+			}
+			// Carry a message item's `phase` (e.g. "commentary") from the upstream
+			// chunk onto the open client-facing message item.
+			if choice.Delta != nil && choice.Delta.ResponsesPhase != nil {
+				i.messagePhase = choice.Delta.ResponsesPhase
 			}
 			// Handle reasoning content delta.
 			if choice.Delta != nil && contentIsStillInsideRun {
@@ -130,9 +136,19 @@ func (i *ResponseInbound) TransformStream(ctx context.Context, stream *model.Int
 				}
 			}
 
+			if delta := choice.Delta; delta != nil && contentIsStillInsideRun &&
+				(len(delta.ResponsesWebSearchEvents) > 0 || len(delta.ResponsesWebSearchItems) > 0) {
+				events = append(events, i.handleWebSearchEvents(delta.ResponsesWebSearchEvents, delta.ResponsesWebSearchItems)...)
+			}
+
 			// Handle text content delta: always process text delta before closing items, and allow trailing text fragments
 			if choice.Delta != nil && choice.Delta.Content.Content != nil && *choice.Delta.Content.Content != "" {
 				events = append(events, i.handleTextContent(choice.Delta.Content.Content)...)
+			}
+
+			if delta := choice.Delta; delta != nil &&
+				(len(delta.ResponsesAnnotations) > 0 || i.messageAnnotationIndex < len(i.messageAnnotations)) {
+				events = append(events, i.handleAnnotations(delta.ResponsesAnnotations)...)
 			}
 
 			// Handle image content delta produced by canonical Images API bridging.

@@ -44,6 +44,13 @@ func (o *ResponseOutbound) TransformStream(ctx context.Context, eventData []byte
 		Created: 0,
 	}
 
+	if chunk, handled := handleWebSearchStreamEvent(o, &streamEvent, resp); handled {
+		return chunk, nil
+	}
+	if chunk, handled := handleAnnotationStreamEvent(o, &streamEvent, resp); handled {
+		return chunk, nil
+	}
+
 	switch streamEvent.Type {
 	case "response.created", "response.in_progress":
 		if streamEvent.Response != nil {
@@ -285,7 +292,7 @@ func (o *ResponseOutbound) TransformStream(ctx context.Context, eventData []byte
 			// can replay both on the next turn. A message item's text already streams
 			// via response.output_text.delta, so this emits only these carried fields;
 			// without the id, oct minted a short msg_ id and the upstream saw a foreign
-			// id on the next-turn echo. Emit nothing when the item carries neither.
+			// id on the next-turn echo. Some providers only put citations on done.
 			delta := &model.Message{Role: "assistant"}
 			if streamEvent.Item.Phase != nil {
 				delta.ResponsesPhase = streamEvent.Item.Phase
@@ -293,7 +300,11 @@ func (o *ResponseOutbound) TransformStream(ctx context.Context, eventData []byte
 			if id := strings.TrimSpace(streamEvent.Item.ID); id != "" {
 				delta.ResponsesItemID = lo.ToPtr(id)
 			}
-			if delta.ResponsesPhase == nil && delta.ResponsesItemID == nil {
+			if streamEvent.Type == "response.output_item.done" && !o.hasAnnotationsStream && !o.skipResponseMetadata {
+				delta.ResponsesAnnotations = extractResponsesOutputAnnotations(*streamEvent.Item)
+				o.hasAnnotationsStream = len(delta.ResponsesAnnotations) > 0
+			}
+			if delta.ResponsesPhase == nil && delta.ResponsesItemID == nil && len(delta.ResponsesAnnotations) == 0 {
 				return nil, nil
 			}
 			resp.Choices = []model.Choice{{

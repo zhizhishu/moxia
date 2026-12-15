@@ -66,12 +66,20 @@ type ResponseOutbound struct {
 	hasTextStream                 bool
 	hasReasoningStream            bool
 	hasReasoningSignatureStream   bool
+	hasAnnotationsStream          bool
+	hasWebSearchStream            bool
+	webSearchDone                 map[string]bool
+	skipResponseMetadata          bool
 }
 
 func (o *ResponseOutbound) TransformRequest(ctx context.Context, request *model.InternalLLMRequest, baseUrl, key string) (*http.Request, error) {
 	if request == nil {
 		return nil, fmt.Errorf("request is nil")
 	}
+
+	// A metadata-only chunk would become an extra empty SSE frame for Chat.
+	// Keep direct (zero-value) and native Responses parsing enabled.
+	o.skipResponseMetadata = request.RawAPIFormat != "" && request.RawAPIFormat != model.APIFormatOpenAIResponse
 
 	// Convert to Responses API request format
 	responsesReq := ConvertToResponsesRequest(request)

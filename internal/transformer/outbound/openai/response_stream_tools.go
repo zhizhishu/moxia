@@ -1,6 +1,7 @@
 package openai
 
 import (
+	"encoding/json"
 	"strings"
 
 	"github.com/zhizhishu/moxia/internal/transformer/model"
@@ -23,6 +24,14 @@ func (o *ResponseOutbound) terminalOutputChoice(response *ResponsesResponse) *mo
 	}
 	if o.hasReasoningSignatureStream {
 		message.ReasoningSignature = nil
+	}
+	if o.hasAnnotationsStream || o.skipResponseMetadata {
+		message.ResponsesAnnotations = nil
+	}
+	if o.skipResponseMetadata {
+		message.ResponsesWebSearchItems = nil
+	} else if o.hasWebSearchStream && len(message.ResponsesWebSearchItems) > 0 {
+		o.keepUnfinishedSearches(response.Output, message)
 	}
 	message.ToolCalls = o.terminalToolCallDeltas(response.Output)
 	if terminalOutputMessageIsEmpty(message) {
@@ -87,6 +96,8 @@ func cloneTerminalOutputMessage(message *model.Message) *model.Message {
 	}
 	clone := *message
 	clone.ToolCalls = append([]model.ToolCall(nil), message.ToolCalls...)
+	clone.ResponsesAnnotations = append([]json.RawMessage(nil), message.ResponsesAnnotations...)
+	clone.ResponsesWebSearchItems = append([]json.RawMessage(nil), message.ResponsesWebSearchItems...)
 	clone.Content.MultipleContent = append([]model.MessageContentPart(nil), message.Content.MultipleContent...)
 	return &clone
 }
@@ -99,6 +110,8 @@ func terminalOutputMessageIsEmpty(message *model.Message) bool {
 		len(message.Content.MultipleContent) == 0 &&
 		message.ReasoningContent == nil &&
 		message.ReasoningSignature == nil &&
+		len(message.ResponsesAnnotations) == 0 &&
+		len(message.ResponsesWebSearchItems) == 0 &&
 		len(message.ToolCalls) == 0
 }
 

@@ -30,6 +30,8 @@ func convertToLLMResponseFromResponses(resp *ResponsesResponse) *model.InternalL
 		reasoningContent   strings.Builder
 		reasoningSignature string
 		toolCalls          []model.ToolCall
+		annotations        []json.RawMessage
+		webSearchItems     []json.RawMessage
 		// messagePhase carries the phase of the (last) assistant message output
 		// item, so it survives the upstream->internal hop and the inbound rebuild
 		// can re-emit it on the client-facing message item.
@@ -43,7 +45,12 @@ func convertToLLMResponseFromResponses(resp *ResponsesResponse) *model.InternalL
 
 	for _, outputItem := range resp.Output {
 		switch outputItem.Type {
+		case "web_search_call":
+			if raw := extractResponsesWebSearchItemRaw(outputItem); len(raw) != 0 {
+				webSearchItems = append(webSearchItems, raw)
+			}
 		case "message":
+			annotations = append(annotations, extractResponsesOutputAnnotations(outputItem)...)
 			if outputItem.Content != nil {
 				for _, item := range outputItem.Content.Items {
 					if item.Type == "output_text" && item.Text != nil {
@@ -127,10 +134,12 @@ func convertToLLMResponseFromResponses(resp *ResponsesResponse) *model.InternalL
 	choice := model.Choice{
 		Index: 0,
 		Message: &model.Message{
-			Role:            "assistant",
-			ToolCalls:       toolCalls,
-			ResponsesPhase:  messagePhase,
-			ResponsesItemID: messageItemID,
+			Role:                    "assistant",
+			ToolCalls:               toolCalls,
+			ResponsesPhase:          messagePhase,
+			ResponsesItemID:         messageItemID,
+			ResponsesAnnotations:    annotations,
+			ResponsesWebSearchItems: webSearchItems,
 		},
 	}
 

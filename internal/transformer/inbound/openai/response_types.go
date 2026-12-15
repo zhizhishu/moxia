@@ -68,6 +68,7 @@ func (i *ResponsesInput) UnmarshalJSON(data []byte) error {
 }
 
 type ResponsesItem struct {
+	Raw      json.RawMessage `json:"-"`
 	ID       string          `json:"id,omitempty"`
 	Type     string          `json:"type,omitempty"`
 	Role     string          `json:"role,omitempty"`
@@ -133,6 +134,9 @@ type ResponsesItem struct {
 // without active item"). Real OpenAI and the reference relays (CLIProxyAPI) always
 // emit "summary":[] on the reasoning item. Other item types are unaffected.
 func (item ResponsesItem) MarshalJSON() ([]byte, error) {
+	if len(item.Raw) > 0 {
+		return item.Raw, nil
+	}
 	type alias ResponsesItem
 	data, err := json.Marshal(alias(item))
 	if err != nil {
@@ -252,6 +256,8 @@ type ResponsesReasoningSummary struct {
 }
 
 type ResponsesAnnotation struct {
+	Raw json.RawMessage `json:"-"`
+
 	Type       string  `json:"type"`
 	StartIndex *int    `json:"start_index,omitempty"`
 	EndIndex   *int    `json:"end_index,omitempty"`
@@ -443,6 +449,9 @@ type ResponsesStreamEvent struct {
 	Input        string                `json:"input,omitempty"`
 	SummaryIndex *int                  `json:"summary_index,omitempty"`
 	Part         *ResponsesContentPart `json:"part,omitempty"`
+
+	Annotation      json.RawMessage `json:"annotation,omitempty"`
+	AnnotationIndex *int            `json:"annotation_index,omitempty"`
 }
 
 type ResponsesContentPart struct {

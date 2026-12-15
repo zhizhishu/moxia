@@ -116,6 +116,15 @@ func (s *Stop) UnmarshalJSON(data []byte) error {
 	return errors.New("invalid stop type")
 }
 
+// ResponsesWebSearchEvent carries search progress or an added/done output
+// item between the OpenAI Responses adapters, never on the Chat wire.
+type ResponsesWebSearchEvent struct {
+	Type        string          `json:"-"` // output_item.added/done or response.web_search_call.*
+	ItemID      string          `json:"-"`
+	OutputIndex int             `json:"-"`
+	ItemRaw     json.RawMessage `json:"-"` // raw web_search_call JSON for added/done
+}
+
 // Message represents a message in the conversation.
 type Message struct {
 	Role string `json:"role,omitempty"`
@@ -185,6 +194,15 @@ type Message struct {
 	// when the upstream sent no id, in which case the inbound mints a msg_ fallback.
 	// Not part of the internal model's wire contract, hence json:"-".
 	ResponsesItemID *string `json:"-"`
+
+	// ResponsesAnnotations carries output_text annotations, including url_citation.
+	ResponsesAnnotations []json.RawMessage `json:"-"`
+
+	// ResponsesWebSearchItems preserves complete web_search_call items with action and results.
+	ResponsesWebSearchItems []json.RawMessage `json:"-"`
+
+	// ResponsesWebSearchEvents carries the streaming lifecycle for those items.
+	ResponsesWebSearchEvents []ResponsesWebSearchEvent `json:"-"`
 
 	// CacheControl is used for provider-specific cache control (e.g., Anthropic).
 	// This field is not serialized in JSON.

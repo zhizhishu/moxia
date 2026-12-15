@@ -135,6 +135,9 @@ func (i *ResponseInbound) GetInternalResponse(ctx context.Context) (*model.Inter
 			// Aggregate delta content into message
 			if choice.Delta != nil {
 				delta := choice.Delta
+				msg := existingChoice.Message
+				msg.ResponsesAnnotations = append(msg.ResponsesAnnotations, delta.ResponsesAnnotations...)
+				msg.ResponsesWebSearchItems = append(msg.ResponsesWebSearchItems, delta.ResponsesWebSearchItems...)
 
 				// Set role if present
 				if delta.Role != "" {
@@ -222,6 +225,7 @@ func (i *ResponseInbound) GetInternalResponse(ctx context.Context) (*model.Inter
 	result.Choices = make([]model.Choice, 0, len(choicesMap))
 	for _, idx := range keys {
 		if choice, exists := choicesMap[idx]; exists {
+			i.orderSearchResults(choice.Message)
 			result.Choices = append(result.Choices, *choice)
 		}
 	}
