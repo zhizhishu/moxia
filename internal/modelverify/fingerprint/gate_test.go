@@ -156,3 +156,16 @@ func TestEveryPromptVariantRenders(t *testing.T) {
 		}
 	}
 }
+
+func TestArtifactSpecificNearPairBoundary(t *testing.T) {
+	for _, tc := range []struct {
+		near         float64
+		old, current bool
+	}{
+		{0.07, true, true}, {0.070000001, false, true}, {0.08, false, true}, {0.080000001, false, false},
+	} {
+		if passesShape(0, 0.10, tc.near, sequenceNearbyPairLimit) != tc.old || passesShape(0, 0.10, tc.near, 0.08) != tc.current {
+			t.Fatalf("wrong sequence gate at %g", tc.near)
+		}
+	}
+}

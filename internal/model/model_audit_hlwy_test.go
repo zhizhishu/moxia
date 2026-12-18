@@ -148,8 +148,8 @@ func TestHlwyOptionsValidate(t *testing.T) {
 
 	// 边界：正好装满上限必须放行（只测「超了就拒」会漏掉正常一轮被拒的情形）。
 	t.Run("at_candidate_cap", func(t *testing.T) {
-		if HlwyMaxCandidates != 11 {
-			t.Fatalf("HlwyMaxCandidates = %d, want 11（10 份内置 + 1 份本地自采）", HlwyMaxCandidates)
+		if HlwyMaxCandidates != 12 {
+			t.Fatalf("HlwyMaxCandidates = %d, want 12（11 份内置 + 1 份本地自采）", HlwyMaxCandidates)
 		}
 		opts := base
 		cands := make([]numberdist.Baseline, 0, HlwyMaxCandidates)
@@ -159,7 +159,7 @@ func TestHlwyOptionsValidate(t *testing.T) {
 			cands = append(cands, hlwyTestBaseline(t, id, "y", hlwyTestNumbers(100, 20+i)))
 		}
 		opts.Candidates = cands
-		// Validate 末尾会真序列化一次，因此这同时卡掉「11 份装不进 HlwyMaxOptionsBytes」。
+		// Validate 末尾会真序列化一次，因此这同时卡掉「12 份装不进 HlwyMaxOptionsBytes」。
 		if err := opts.Validate(); err != nil {
 			t.Fatalf("%d 份（正好上限）应通过: %v", len(cands), err)
 		}

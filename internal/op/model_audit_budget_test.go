@@ -2,6 +2,7 @@ package op
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -173,6 +174,26 @@ func TestModelAuditBudgetLimitFallsBackTo200(t *testing.T) {
 		}
 		if _, limit := ModelAuditBudgetStatus(now); limit != modelAuditBudgetDefaultLimit {
 			t.Fatalf("limit with stored value %q = %d, want %d", raw, limit, modelAuditBudgetDefaultLimit)
+		}
+	}
+}
+
+func TestMalformedBudgetNeverReopensWallet(t *testing.T) {
+	setupModelAuditBudgetTest(t)
+	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.Local)
+	for _, raw := range []string{"", "{}", "{", "null", `{"date":"","requests":1}`, `{"date":"2026-12-18","requests":-1}`, `{"date":"2026-12-19","requests":0}`, `{"requests":0}`, `{"date":"2026-12-18"}`} {
+		if err := SettingSetString(model.SettingKeyModelAuditBudgetUsage, raw); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := ModelAuditBudgetStatusChecked(now); !errors.Is(err, ErrAuditBudgetUnavailable) {
+			t.Fatalf("invalid %q reported as available: %v", raw, err)
+		}
+		if ok, _, _ := ModelAuditBudgetReserve(1, now); ok {
+			t.Fatalf("reserved on corrupt ledger %q", raw)
+		}
+		var got model.Setting
+		if err := db.GetDB().Where(model.SettingKeyIs(model.SettingKeyModelAuditBudgetUsage)).Take(&got).Error; err != nil || got.Value != raw {
+			t.Fatalf("rewrote %q: %q %v", raw, got.Value, err)
 		}
 	}
 }

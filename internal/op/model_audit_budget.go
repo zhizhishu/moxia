@@ -1,11 +1,17 @@
 package op
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"sync"
 	"time"
 
+	"github.com/zhizhishu/moxia/internal/db"
 	"github.com/zhizhishu/moxia/internal/model"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // 抽检的每日预算账本。
@@ -20,7 +26,7 @@ import (
 //
 // 几个刻意的取舍：
 //   - 账本按自然日归零（now.In(time.Local) 的 YYYY-MM-DD），跨天不需要任何清理任务；
-//     日期对不上就当今天还没用——多花的可能性远小于"跨天之后再也跑不了"的代价。
+//     只接受合法前一日或初始账本作跨日归零；坏账、未来日期、读失败不派发。
 //   - 扣额度失败（写不进设置表）就不发请求：记不住的账等于没上限，宁可不跑这一轮。
 //   - 只扣"计划请求数"（behavior.PlannedRequests），不是实际发包数：探针会在中途
 //     提前结束，实际用量只会小于等于计划量，所以这是一个保守的上界。
@@ -54,31 +60,43 @@ var modelAuditBudgetMu sync.Mutex
 //   - used：账本上的用量（扣成功时是扣后的值，扣失败时是当前值，供提示文案使用）；
 //   - limit：当日的上限（读不到/≤0 时按 200）。
 func ModelAuditBudgetReserve(planned int, now time.Time) (ok bool, used, limit int) {
-	modelAuditBudgetMu.Lock()
-	defer modelAuditBudgetMu.Unlock()
-
 	limit = modelAuditBudgetLimit()
-	usage := modelAuditBudgetRead(now)
-	if planned < 0 {
-		planned = 0
-	}
-	if usage.Requests+planned > limit {
-		return false, usage.Requests, limit
-	}
-	usage.Requests += planned
-	if !modelAuditBudgetWrite(usage) {
-		// 记不住就不发：账本写不进去时要当"没扣成功"，否则这一段用量永远算不进上限。
-		return false, usage.Requests - planned, limit
-	}
-	return true, usage.Requests, limit
+	used = limit
+	err := creativeBudgetTransaction(context.Background(), now, func(tx *gorm.DB, charge func(int) error) error {
+		limit = modelAuditBudgetLimit()
+		use, err := readBudgetTx(tx, now)
+		if err != nil {
+			used = limit
+			return err
+		}
+		used = use.Requests
+		if planned <= 0 {
+			return nil
+		}
+		if err := charge(planned); err != nil {
+			return err
+		}
+		used += planned
+		return nil
+	})
+	return err == nil, used, limit
 }
 
-// ModelAuditBudgetStatus 返回"今天"的用量与上限（纯读，不扣额度）。
-func ModelAuditBudgetStatus(now time.Time) (used, limit int) {
+var ErrAuditBudgetUnavailable = errors.New("每日额度账本不可读，已停止派发")
+
+func ModelAuditBudgetStatusChecked(now time.Time) (int, int, error) {
 	modelAuditBudgetMu.Lock()
 	defer modelAuditBudgetMu.Unlock()
-	usage := modelAuditBudgetRead(now)
-	return usage.Requests, modelAuditBudgetLimit()
+	limit := modelAuditBudgetLimit()
+	usage, err := readBudgetTx(db.GetDB(), now)
+	if err != nil {
+		return limit, limit, err
+	}
+	return usage.Requests, limit, nil
+}
+func ModelAuditBudgetStatus(now time.Time) (int, int) {
+	used, limit, _ := ModelAuditBudgetStatusChecked(now)
+	return used, limit
 }
 
 // modelAuditBudgetLimit 读当日上限。读不到、不是整数、或 ≤0 一律按 200。
@@ -93,37 +111,85 @@ func modelAuditBudgetLimit() int {
 	return value
 }
 
-// modelAuditBudgetRead 读"当天"的用量。日期不是今天（含读不到/解析失败）一律当 0。
-func modelAuditBudgetRead(now time.Time) modelAuditBudgetUsage {
+// Reject partial or invalid JSON before interpreting the date. Only the exact shape of
+// the seeded empty ledger and legitimately earlier business dates represent a new day.
+func decodeBudget(raw string, now time.Time) (modelAuditBudgetUsage, error) {
 	today := modelAuditBudgetDate(now)
-	raw, err := SettingGetString(model.SettingKeyModelAuditBudgetUsage)
-	if err != nil {
-		return modelAuditBudgetUsage{Date: today}
+	var v struct {
+		Date     *string `json:"date"`
+		Requests *int    `json:"requests"`
 	}
-	var usage modelAuditBudgetUsage
-	if err := json.Unmarshal([]byte(raw), &usage); err != nil {
-		return modelAuditBudgetUsage{Date: today}
+	if err := json.Unmarshal([]byte(raw), &v); err != nil || v.Date == nil || v.Requests == nil || *v.Requests < 0 {
+		return modelAuditBudgetUsage{}, ErrAuditBudgetUnavailable
 	}
-	if usage.Date != today {
-		// 跨天归零：不需要任何清理任务，日期对不上就是"今天还没用"。
-		return modelAuditBudgetUsage{Date: today}
+	if *v.Date == "" && *v.Requests == 0 {
+		return modelAuditBudgetUsage{Date: today}, nil
 	}
-	if usage.Requests < 0 {
-		usage.Requests = 0
+	if _, err := time.Parse("2006-01-02", *v.Date); err != nil || *v.Date > today {
+		return modelAuditBudgetUsage{}, ErrAuditBudgetUnavailable
 	}
-	return usage
+	if *v.Date != today {
+		return modelAuditBudgetUsage{Date: today}, nil
+	}
+	return modelAuditBudgetUsage{Date: today, Requests: *v.Requests}, nil
 }
 
-// modelAuditBudgetWrite 把账本写回设置表。返回是否写成功（调用方必须把它当条件用）。
-func modelAuditBudgetWrite(usage modelAuditBudgetUsage) bool {
-	if usage.Date == "" {
-		return false
+func readBudgetTx(tx *gorm.DB, now time.Time) (modelAuditBudgetUsage, error) {
+	if tx == nil {
+		return modelAuditBudgetUsage{}, ErrAuditBudgetUnavailable
 	}
-	raw, err := json.Marshal(usage)
-	if err != nil {
-		return false
+	var setting model.Setting
+	if err := tx.Where(model.SettingKeyIs(model.SettingKeyModelAuditBudgetUsage)).Take(&setting).Error; err != nil {
+		return modelAuditBudgetUsage{}, fmt.Errorf("%w: %v", ErrAuditBudgetUnavailable, err)
 	}
-	return SettingSetString(model.SettingKeyModelAuditBudgetUsage, string(raw)) == nil
+	return decodeBudget(setting.Value, now)
+}
+
+// The ledger and generation/dispatch changes commit or roll back together. Callbacks
+// never invoke the public SettingSet* or BudgetReserve routines underneath these locks.
+func creativeBudgetTransaction(ctx context.Context, now time.Time, action func(*gorm.DB, func(int) error) error) error {
+	modelAuditBudgetMu.Lock()
+	defer modelAuditBudgetMu.Unlock()
+	settingWriteMu.Lock()
+	defer settingWriteMu.Unlock()
+	if db.GetDB() == nil {
+		return ErrAuditBudgetUnavailable
+	}
+	var committed string
+	err := db.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		charge := func(n int) error {
+			if n <= 0 {
+				return errors.New("invalid reservation size")
+			}
+			use, err := readBudgetTx(tx.Clauses(clause.Locking{Strength: "UPDATE"}), now)
+			if err != nil {
+				return err
+			}
+			limit := modelAuditBudgetLimit()
+			if n > limit || use.Requests > limit-n {
+				return fmt.Errorf("%w：已用 %d / %d 次，需要 %d 次", ErrCreativeBudget, use.Requests, limit, n)
+			}
+			use.Requests += n
+			raw, err := json.Marshal(use)
+			if err != nil {
+				return err
+			}
+			res := tx.Model(&model.Setting{}).Where(model.SettingKeyIs(model.SettingKeyModelAuditBudgetUsage)).Update("value", string(raw))
+			if res.Error != nil {
+				return fmt.Errorf("%w: %v", ErrAuditBudgetUnavailable, res.Error)
+			}
+			if res.RowsAffected != 1 {
+				return ErrAuditBudgetUnavailable
+			}
+			committed = string(raw)
+			return nil
+		}
+		return action(tx, charge)
+	})
+	if err == nil && committed != "" {
+		settingCache.Set(model.SettingKeyModelAuditBudgetUsage, committed)
+	}
+	return err
 }
 
 // modelAuditBudgetDate 是账本的"哪一天"口径：容器本地时区的自然日。

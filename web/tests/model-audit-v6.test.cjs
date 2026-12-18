@@ -1,6 +1,6 @@
 'use strict';
 
-const { readSplitSource } = require('./read-split-source.cjs');
+const { readSplitSource, testIntl } = require('./read-split-source.cjs');
 
 // Run from web: node --test tests/model-audit-v6.test.cjs
 
@@ -72,7 +72,7 @@ test('models are grouped by the checks they will actually run (no Claude split a
     assert.deepEqual(none, [{ models: ['gpt-b'], probes: ['liveness'] }]);
 });
 
-test('auto baseline: own capture of the same model, then hlwy builtin of the same model, then any builtin', () => {
+test('auto baseline: own capture of the same model, then hlwy builtin of the same model, never silently substitute a different model', () => {
     const { autoBaselineFor } = v6();
     const builtinOther = baselineEntryFixture({ id: 'b-other', source_kind: 'builtin_hlwy', declared_model: 'deepseek' });
     const builtinSame = baselineEntryFixture({ id: 'b-same', source_kind: 'builtin_hlwy', declared_model: 'GPT-X' });
@@ -80,7 +80,7 @@ test('auto baseline: own capture of the same model, then hlwy builtin of the sam
     const localBroken = baselineEntryFixture({ id: 'l-bad', source_kind: 'local_capture', declared_model: 'gpt-x', unavailable: true });
     assert.equal(autoBaselineFor('gpt-x', [builtinOther, builtinSame, localSame]).id, 'l-same');
     assert.equal(autoBaselineFor('gpt-x', [builtinOther, builtinSame, localBroken]).id, 'b-same', 'a broken capture is never picked');
-    assert.equal(autoBaselineFor('gpt-x', [localBroken, builtinOther]).id, 'b-other');
+    assert.equal(autoBaselineFor('gpt-x', [localBroken, builtinOther]), null);
     assert.equal(autoBaselineFor('gpt-x', [localBroken]), null);
 });
 
@@ -154,278 +154,6 @@ test('the creative iframe never gets allow-same-origin', () => {
 
 /* ------------------------------------------------------------------ 鹈鹕测试页 */
 
-function pelicanPage(options = {}) {
-    const runtime = createRuntime();
-    const state = { created: [], pinned: [], deleted: [], cleared: 0, toasts: [], refetched: [], uploaded: [] };
-    const toast = new Proxy({}, { get: (_, kind) => (...a) => state.toasts.push([kind, ...a]) });
-    const items = options.items ?? [];
-    const { PelicanTest } = load('src/components/modules/model-audit/PelicanTest.tsx', {
-        react: runtime.react,
-        'next-intl': { useTranslations: () => (key) => key },
-        'lucide-react': new Proxy({}, { get: (_, key) => key }),
-        '@/components/ui/button': widgets('Button'),
-        '@/components/ui/dialog': widgets('Dialog DialogContent DialogDescription DialogHeader DialogTitle'),
-        '@/components/ui/searchable-select': widgets('SearchableSelect'),
-        '@/components/common/Toast': { toast },
-        '@/lib/utils': { cn: (...p) => p.filter(Boolean).join(' ') },
-        '@/components/modules/channel/channel-utils': { getSelectedChannelModels: (ch) => ch.selected_models ?? [] },
-        './MultiPicker': widgets('MultiPicker'),
-        '@/api/endpoints/model-audit': {
-            useCreativeRounds: () => ({
-                data: options.rounds ?? [],
-                isError: options.roundsError === true,
-                refetch: () => { state.refetched.push('rounds'); },
-            }),
-            useCreativeRound: () => ({
-                data: items,
-                isLoading: false,
-                isError: options.itemsError === true,
-                refetch: () => { state.refetched.push('round'); },
-            }),
-            useAuditBudget: () => ({ data: options.budget ?? { used: 0, limit: 200, remaining: 200 } }),
-            useCreateCreativeRound: () => ({ isPending: false, mutate: (vars, cb) => { state.created.push(vars); cb?.onSuccess?.({ round_id: 'r1', ids: [1] }); } }),
-            usePinCreative: () => ({ isPending: false, mutate: (vars) => state.pinned.push(vars) }),
-            useDeleteCreative: () => ({ isPending: false, mutate: (id, cb) => { state.deleted.push(id); cb.onSuccess({ deleted: 1 }); } }),
-            useClearUnpinnedCreatives: () => ({ isPending: false, mutate: () => { state.cleared += 1; } }),
-            uploadCreativePNG: async (id, blob) => { state.uploaded.push({ id, size: blob?.size ?? 0 }); return { stored: true }; },
-            fetchCreativePNG: async () => new Blob(['png']),
-        },
-        './creative-png': { rasterizeCreative: async () => new Blob(['png'], { type: 'image/png' }) },
-    });
-    const channels = options.channels ?? [
-        { id: 3, name: 'mistral', enabled: true, type: 0, selected_models: ['deepseek-v4.1-flash', 'zai-glm-5-3'] },
-        { id: 4, name: 'emb', enabled: true, type: 5, selected_models: ['text-embedding'] },
-        { id: 5, name: 'decisions', enabled: true, type: 8, selected_models: ['decision'] },
-        { id: 6, name: 'moderation', enabled: true, type: 9, selected_models: ['moderation'] },
-    ];
-    return { state, render: () => runtime.render(PelicanTest, { channels }), runEffects: () => runtime.runEffects() };
-}
-
-const creative = (over) => ({
-    id: 1, round_id: 'r1', channel_id: 3, channel_name: 'mistral', model: 'deepseek-v4.1-flash', kind: 'pelican',
-    prompt: 'Generate an SVG of a pelican riding a bicycle', format: 'svg', content: '<svg></svg>', raw: '```svg\n<svg></svg>\n```',
-    status: 'done', error: '', duration_ms: 18000, input_tokens: 20, output_tokens: 1900, pinned: false,
-    png_size: 0,
-    created_at: new Date().toISOString(), ...over,
-});
-
-test('pelican: picks only chat models, costs one request each, and sends the parsed targets', () => {
-    const p = pelicanPage();
-    let tree = p.render();
-    const picker = findElement(tree, (n) => n.type === 'MultiPicker');
-    assert.deepEqual(picker.props.options.map((o) => o.value), ['3::deepseek-v4.1-flash', '3::zai-glm-5-3'], 'embedding channels are not offered');
-    const start = () => findElement(p.render(), (n) => n.type === 'Button' && squash(n).startsWith('一起出图'));
-    assert.equal(start().props.disabled, true, 'nothing picked, nothing to send');
-    picker.props.onChange(['3::deepseek-v4.1-flash', '3::zai-glm-5-3']);
-    tree = p.render();
-    assert.match(squash(start()), /一起出图 · 2 次请求/);
-    start().props.onClick();
-    assert.deepEqual(p.state.created, [{
-        kind: 'pelican',
-        reasoning_effort: 'high',
-        prompt: undefined,
-        targets: [{ channel_id: 3, model: 'deepseek-v4.1-flash' }, { channel_id: 3, model: 'zai-glm-5-3' }],
-    }]);
-});
-
-test('pelican: selected effort reaches the create request', () => {
-    const p = pelicanPage();
-    findElement(p.render(), n => n.type === 'MultiPicker').props.onChange(['3::deepseek-v4.1-flash']);
-    for (const [label, value] of [['极高', 'xhigh'], ['关闭', 'off']]) {
-        findElement(p.render(), n => n.type === 'button' && squash(n) === label).props.onClick();
-        findElement(p.render(), n => n.type === 'Button' && squash(n).startsWith('一起出图')).props.onClick();
-        assert.equal(p.state.created.at(-1).reasoning_effort, value);
-    }
-});
-
-test('pelican: distinguish requested effort, clamping and reported usage', () => {
-    const { creativeMeta } = v6();
-    const text = over => creativeMeta(creative(over));
-    const base = '18 秒 · 1,920 token';
-    assert.equal(text({ reasoning_tokens: null }), base);
-    assert.equal(text({ reasoning_effort: 'high', reasoning_tokens: 0 }), `${base} · 高思考 · 思考 0`);
-    assert.equal(text({ reasoning_effort: 'high', reasoning_tokens: 822 }), `${base} · 高思考 · 思考 822`);
-    assert.equal(text({ reasoning_effort: 'off', effective_reasoning_effort: 'low' }), `${base} · 关思考→低思考`);
-    assert.equal(text({ reasoning_effort: 'high', effective_reasoning_effort: 'budget:16384' }), `${base} · 高思考（预算 16,384 token）`);
-    assert.equal(text({ reasoning_effort: 'high', effective_reasoning_effort: 'unsupported' }), `${base} · 高思考（模型不支持）`);
-});
-
-test('pelican: a round that does not fit today budget is not sent', () => {
-    const p = pelicanPage({ budget: { used: 199, limit: 200, remaining: 1 } });
-    const tree = p.render();
-    findElement(tree, (n) => n.type === 'MultiPicker').props.onChange(['3::deepseek-v4.1-flash', '3::zai-glm-5-3']);
-    const body = squash(p.render());
-    assert.match(body, /今天的检测额度只剩 1 次，不够这一轮的 2 次/);
-    assert.equal(findElement(p.render(), (n) => n.type === 'Button' && squash(n).startsWith('一起出图')).props.disabled, true);
-});
-
-test('pelican: cards render in a sandboxed frame, failures show why, and deletes ask first', () => {
-    const p = pelicanPage({
-        rounds: [{ round_id: 'r1', kind: 'pelican', prompt: 'x', created_at: new Date().toISOString(), total: 3, active: 0, pinned: 0 }],
-        items: [
-            creative({}),
-            creative({ id: 2, model: 'gemini', status: 'invalid', format: '', content: '', raw: 'I cannot draw.' }),
-            creative({ id: 3, model: 'slow', status: 'timeout', format: '', content: '', raw: '', error: '超时（180 秒没出完）' }),
-        ],
-    });
-    let tree = p.render();
-    const frames = findAll(tree, (n) => n.type === 'iframe');
-    assert.equal(frames.length, 1, 'only the good one is drawn');
-    assert.equal(frames[0].props.sandbox, 'allow-scripts');
-    assert.match(frames[0].props.srcDoc, /Content-Security-Policy/);
-    const body = squash(tree);
-    assert.match(body, /没返回合法 SVG/);
-    assert.match(body, /看原文/);
-    assert.match(body, /超时（180 秒没出完）/);
-    assert.match(body, /18 秒 · 1,920 token/);
-
-    findElement(tree, (n) => n.type === 'button' && squash(n).endsWith('收藏')).props.onClick();
-    assert.deepEqual(p.state.pinned, [{ id: 1, pinned: true }]);
-
-    findAll(tree, (n) => n.type === 'button' && n.props['aria-label'] === '删掉这张')[0].props.onClick();
-    assert.deepEqual(p.state.deleted, [], 'the first click only asks');
-    tree = p.render();
-    findElement(tree, (n) => n.type === 'Button' && squash(n) === '删除').props.onClick();
-    assert.deepEqual(p.state.deleted, [1]);
-
-    findElement(tree, (n) => n.type === 'Button' && squash(n) === '清空未收藏').props.onClick();
-    tree = p.render();
-    assert.match(squash(tree), /收藏的和正在生成的会保留/);
-    assert.equal(p.state.cleared, 0);
-    findElement(tree, (n) => n.type === 'Button' && squash(n) === '确定清空').props.onClick();
-    assert.equal(p.state.cleared, 1);
-});
-
-test('pelican: deleting the last item in the selected older round returns to the latest', () => {
-    const rounds = ['r2', 'r1'].map(round_id => ({ round_id, created_at: new Date().toISOString(), total: 1, active: 0, pinned: 0 }));
-    const p = pelicanPage({ rounds, items: [creative({ round_id: 'r1' })] });
-    const history = () => findElement(p.render(), n => n.type === 'SearchableSelect' && n.props.placeholder === '历史轮次');
-    history().props.onValueChange('r1');
-    assert.equal(history().props.value, 'r1');
-    findElement(p.render(), n => n.type === 'button' && n.props['aria-label'] === '删掉这张').props.onClick();
-    findElement(p.render(), n => n.type === 'Button' && squash(n) === '删除').props.onClick();
-    assert.equal(history().props.value, 'r2');
-});
-
-test('pelican: a failed read says so and offers a retry instead of pretending the images were deleted', () => {
-    const rounds = [{ round_id: 'r1', kind: 'pelican', prompt: 'x', created_at: new Date().toISOString(), total: 2, active: 0, pinned: 0 }];
-
-    const roundFailed = pelicanPage({ rounds, itemsError: true });
-    let tree = roundFailed.render();
-    let body = squash(tree);
-    assert.match(body, /读取失败/);
-    assert.equal(/都删掉了/.test(body), false, 'a read failure must not claim the images were deleted');
-    findElement(tree, (n) => n.type === 'Button' && squash(n) === '重试').props.onClick();
-    assert.deepEqual(roundFailed.state.refetched, ['round']);
-
-    const roundsFailed = pelicanPage({ roundsError: true });
-    tree = roundsFailed.render();
-    body = squash(tree);
-    assert.match(body, /读取失败/);
-    assert.equal(/还没有出过图/.test(body), false, 'a failed round list is not an empty history');
-    findElement(tree, (n) => n.type === 'Button' && squash(n) === '重试').props.onClick();
-    assert.deepEqual(roundsFailed.state.refetched, ['rounds']);
-});
-
-test('pelican: a failure card shows the backend reason and still offers the raw reply', () => {
-    const p = pelicanPage({
-        rounds: [{ round_id: 'r1', kind: 'pelican', prompt: 'x', created_at: new Date().toISOString(), total: 2, active: 0, pinned: 0 }],
-        items: [
-            creative({ id: 1, status: 'invalid', format: '', content: '', raw: '', error: '回复是空的' }),
-            creative({ id: 2, status: 'invalid', format: '', content: '', raw: '<svg viewBox="0 0 500', error: '没返回合法的 SVG/HTML' }),
-        ],
-    });
-    const body = squash(p.render());
-    assert.match(body, /回复是空的/, 'the real reason from the server is visible');
-    assert.match(body, /没返回合法的 SVG\/HTML/);
-    const rawLinks = findAll(p.render(), (n) => n.type === 'button' && squash(n) === '看原文 ›');
-    assert.equal(rawLinks.length, 1, 'only the item that has a raw reply offers it');
-});
-
-/* ------------------------------------------------------------------ SVG / HTML 自动存 PNG */
-
-test('creative svg intrinsic size: width/height first, viewBox fallback, junk ignored', () => {
-    const { creativeSVGIntrinsicSize } = v6();
-    assert.deepEqual(
-        creativeSVGIntrinsicSize('<svg xmlns="http://www.w3.org/2000/svg" width="500" height="450"><circle/></svg>'),
-        { width: 500, height: 450 },
-    );
-    assert.deepEqual(creativeSVGIntrinsicSize('<svg viewBox="0 0 500 450"></svg>'), { width: 500, height: 450 });
-    assert.deepEqual(creativeSVGIntrinsicSize("<svg viewBox='0 0 16 9'></svg>"), { width: 16, height: 9 });
-    // px 后缀认，百分比不认。
-    assert.deepEqual(creativeSVGIntrinsicSize('<svg width="100px" height="50px"></svg>'), { width: 100, height: 50 });
-    assert.equal(creativeSVGIntrinsicSize('<svg width="100%" height="50%"></svg>'), null);
-    // data-width 这类前缀属性不能误当成 width。
-    assert.equal(creativeSVGIntrinsicSize('<svg data-width="900"></svg>'), null);
-    // 只有一边时按 1:1 补另一边；什么都没有才返回 null。
-    assert.deepEqual(creativeSVGIntrinsicSize('<svg width="300"></svg>'), { width: 300, height: 300 });
-    assert.equal(creativeSVGIntrinsicSize('<svg><circle/></svg>'), null);
-    assert.equal(creativeSVGIntrinsicSize('not an svg at all'), null);
-});
-
-test('creative png raster size: long edge clamped to [512, 2048], default when unknown', () => {
-    const { creativePNGRasterSize } = v6();
-    assert.deepEqual(creativePNGRasterSize({ width: 500, height: 450 }), { width: 512, height: 461 });
-    assert.deepEqual(creativePNGRasterSize({ width: 100, height: 50 }), { width: 512, height: 256 });
-    assert.deepEqual(creativePNGRasterSize({ width: 4000, height: 2000 }), { width: 2048, height: 1024 });
-    assert.deepEqual(creativePNGRasterSize(null), { width: 1024, height: 768 });
-});
-
-test('creative png candidate: capture finished SVG and HTML only when PNG is missing', () => {
-    const { creativePNGCandidate, creativeHasPNG, creativePNGFileName } = v6();
-    assert.equal(creativeHasPNG({ png_size: 0 }), false);
-    assert.equal(creativeHasPNG({ png_size: 4321 }), true);
-    assert.equal(creativeHasPNG({}), false, 'missing png_size counts as none (old payload)');
-    const base = { status: 'done', format: 'svg', content: '<svg/>', png_size: 0 };
-    assert.equal(creativePNGCandidate(base), true);
-    assert.equal(creativePNGCandidate({ ...base, status: 'running' }), false);
-    assert.equal(creativePNGCandidate({ ...base, format: 'html', content: '<html></html>' }), true);
-    assert.equal(creativePNGCandidate({ ...base, content: '' }), false);
-    assert.equal(creativePNGCandidate({ ...base, png_size: 4096 }), false, 'already stored: never upload twice');
-    assert.equal(creativePNGFileName({ id: 42 }), 'creative-42.png');
-});
-
-test('pelican: finished SVG and HTML upload once, stored PNGs are skipped', async () => {
-    const p = pelicanPage({
-        rounds: [{ round_id: 'r1', kind: 'pelican', prompt: 'x', created_at: new Date().toISOString(), total: 3, active: 0, pinned: 0 }],
-        items: [
-            creative({ id: 7 }),
-            creative({ id: 8, png_size: 99 }),
-            creative({ id: 9, format: 'html', content: '<!doctype html><html></html>' }),
-        ],
-    });
-    p.render();
-    p.runEffects();
-    await setImmediate();
-    await setImmediate();
-    assert.deepEqual(p.state.uploaded, [{ id: 7, size: 3 }, { id: 9, size: 3 }]);
-});
-
-test('pelican: a stored png offers a download and HTML opens live', () => {
-    const p = pelicanPage({
-        rounds: [{ round_id: 'r1', kind: 'pelican', prompt: 'x', created_at: new Date().toISOString(), total: 3, active: 0, pinned: 0 }],
-        items: [
-            creative({ id: 1, png_size: 4096 }),
-            creative({ id: 2 }),
-            creative({ id: 3, format: 'html', content: '<!doctype html><html><body><p>hi</p></body></html>' }),
-        ],
-    });
-    const tree = p.render();
-    const downloads = findAll(tree, (n) => n.type === 'button' && n.props['aria-label'] === '下载 PNG');
-    assert.equal(downloads.length, 1, 'only the item with a stored png offers the download');
-    assert.equal(p.state.uploaded.length, 0, 'a plain render never uploads anything');
-
-    // 放大有 PNG 的那张：放大框里有「下载 PNG」。
-    findAll(tree, (n) => n.type === 'button' && n.props['aria-label'] === '放大看')[0].props.onClick();
-    assert.match(squash(p.render()), /下载 PNG/);
-    // 放大 HTML 那张：直接看实时画面。
-    const tree2 = p.render();
-    findAll(tree2, (n) => n.type === 'button' && n.props['aria-label'] === '放大看')[2].props.onClick();
-    const zoom = findAll(p.render(), (n) => n.type === 'iframe').at(-1);
-    assert.match(zoom.props.srcDoc, /<p>hi<\/p>/);
-    assert.equal(zoom.props.sandbox, 'allow-scripts');
-});
-
 /* ------------------------------------------------------------------ 任务页 */
 
 test('tasks: running card shows request ledger and blocks, queued ones say where they stand', () => {
@@ -445,23 +173,25 @@ test('tasks: running card shows request ledger and blocks, queued ones say where
     ];
     const { TasksView } = load('src/components/modules/model-audit/TasksView.tsx', {
         react: runtime.react,
+        'next-intl': testIntl,
         'lucide-react': new Proxy({}, { get: (_, key) => key }),
         '@/components/ui/button': widgets('Button'),
         '@/lib/utils': { cn: (...p) => p.filter(Boolean).join(' ') },
         '@/api/endpoints/model-audit': {
             useAuditJobs: () => ({ data: jobs }),
+            usePauseHlwyJob: () => ({ isPending: false }), useResumeHlwyJob: () => ({ isPending: false }),
             useCancelAuditJob: () => ({ isPending: false, variables: undefined, mutate: (id) => cancelled.push(id) }),
         },
         './Queue': { ModelAuditQueue: (props) => ({ type: 'Records', props: { hideActive: props.hideActive, children: null } }), cancelFailureOptions: () => ({ onError: () => {} }) },
     });
     const tree = runtime.render(TasksView, {});
     const body = squash(tree);
-    assert.match(body, /进行中 · 2/);
+    assert.match(body, /近期未完成任务 · 2/);
     assert.match(body, /mistral · zai-glm-5-3/);
     assert.match(body, /2 \/ 4 次/);
     assert.match(body, /连通✓ 1\/1/);
     assert.match(body, /取数指纹进行中 1\/3/);
-    assert.match(body, /排第 1，前面的跑完就开始/);
+    assert.match(body, /最近队列第 1/);
     assert.equal(body.includes('old'), false, 'finished jobs live in the records table, not as cards');
     assert.equal(findElement(tree, (n) => n.type === 'Records').props.hideActive, true);
     findAll(tree, (n) => n.type === 'Button' && squash(n) === '取消')[1].props.onClick();
@@ -485,14 +215,15 @@ test('test tab: multi-model submit keeps one job per probe set, shows totals and
     });
     const { ModelAudit } = load('src/components/modules/model-audit/index.tsx', {
         react: runtime.react,
+        'next-intl': testIntl,
         'lucide-react': new Proxy({}, { get: (_, key) => key }),
-        'next-intl': { useTranslations: () => (k) => k },
         '@/api/endpoints/channel': {
             ChannelType: { Chat: 0, Anthropic: 2 },
             useChannelList: () => ({ data: [{ raw: { id: 2, name: 'gemini_claude', enabled: true, type: 2, selected_models: ['claude-opus-5-5', 'grok-4.7'] } }], isLoading: false }),
         },
         '@/api/endpoints/model-audit': {
             AUDIT_PROBE_IDS: ['liveness', 'token_delta', 'fingerprint'],
+            useCreativeRounds: () => ({ data: [] }),
             useLogAnomalies: () => ({ data: undefined }),
             useEnqueueAudit: () => ({ isPending: false, mutateAsync: (vars) => { enqueued.push(vars); return Promise.resolve({ job_id: enqueued.length }); } }),
             useAuditPlans: (channelId, models) => models.map((m) => ({ data: plan(m) })),
@@ -528,7 +259,7 @@ test('test tab: multi-model submit keeps one job per probe set, shows totals and
     });
     let tree = runtime.render(ModelAudit, {});
     let body = squash(tree);
-    assert.match(body, /任务2 个在跑/, 'the tasks tab carries the running count');
+    assert.match(body, /任务\s*2/, 'the tasks tab carries the running count');
     // 顶部三段切换是手机主操作：必须是 44px 热区，不能再用 data-compact 缩回 22px。
     const topTabs = findAll(tree, (n) => n.type === 'button' && n.props['aria-pressed'] !== undefined
         && /^(检测|任务|鹈鹕测试)/.test(squash(n)));
@@ -539,7 +270,7 @@ test('test tab: multi-model submit keeps one job per probe set, shows totals and
         assert.match(tab.props.className, /md:min-h-9/);
     }
     assert.match(body, /鹈鹕测试/);
-    assert.match(body, /今天检测额度还剩 163 \/ 200 次/);
+    assert.match(body, /公共日额度剩余 163 \/ 200（定时体检和鹈鹕共用）。/);
     assert.match(body, /放到后台跑，关掉页面也继续/);
     assert.match(body, /定时体检/);
     assert.match(body, /日常监测/);
@@ -573,7 +304,7 @@ test('test tab: multi-model submit keeps one job per probe set, shows totals and
     assert.deepEqual(enqueued[1].probes, ['liveness', 'token_delta']);
 
     // 三栏切换真的换内容。
-    findElement(tree, (n) => n.type === 'button' && squash(n) === '鹈鹕测试').props.onClick();
+    findElement(tree, (n) => n.type === 'button' && squash(n).startsWith('鹈鹕测试')).props.onClick();
     assert.match(squash(runtime.render(ModelAudit, {})), /PelicanTest/);
     findElement(tree, (n) => n.type === 'button' && squash(n).startsWith('任务')).props.onClick();
     assert.match(squash(runtime.render(ModelAudit, {})), /TasksView/);

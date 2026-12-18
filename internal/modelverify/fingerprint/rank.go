@@ -1,6 +1,7 @@
 package fingerprint
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"sort"
@@ -136,7 +137,31 @@ func baseline(blocks [][]float64, bank Bank) []float64 {
 //	frequency = 0.5*z(LDA) + 0.25*z(近邻) + 0.25*z(去干扰中心)
 //	positional = z(每条回答的位置判别值取平均)
 //	ranking   = 0.5*frequency + 0.5*positional
+//
+// adjustShortlist is provided only in the audited WASM build. No hidden network or host executable.
+var adjustShortlist func(context.Context, []float64, [][]int, [][]float64) error
+
 func RankNumbers(sequences [][]int, det *Detector) ([]float64, error) {
+	return rankNumbersContext(context.Background(), sequences, det)
+}
+
+func rankNumbersContext(ctx context.Context, sequences [][]int, det *Detector) ([]float64, error) {
+	ranking, err := baseRank(sequences, det)
+	if err != nil {
+		return nil, err
+	}
+	if len(det.Rerank) > 0 && len(sequences) == 3 {
+		if adjustShortlist == nil {
+			return nil, fmt.Errorf("未编入锁定的 WASM 重排核")
+		}
+		if err := adjustShortlist(ctx, ranking, sequences, det.Rerank); err != nil {
+			return nil, err
+		}
+	}
+	return ranking, nil
+}
+
+func baseRank(sequences [][]int, det *Detector) ([]float64, error) {
 	if len(sequences) == 0 {
 		return nil, fmt.Errorf("没有可用的数列")
 	}
@@ -225,7 +250,11 @@ func Calibrate(ranking []float64, det *Detector) []float64 {
 	if head.Schema != "shared-confidence-v2" || head.Method != "ranking-temperature" {
 		return nil
 	}
-	if math.IsNaN(head.Tau) || math.IsInf(head.Tau, 0) || head.Tau < 0.001 || head.Tau > 1000 {
+	tau := head.Tau
+	if det.Rerank != nil {
+		tau = head.RerankTau
+	}
+	if math.IsNaN(tau) || math.IsInf(tau, 0) || tau < 0.001 || tau > 1000 {
 		return nil
 	}
 	if binding.BaseSHA256 != det.BaseSHA256 || binding.ReferenceSHA256 != det.SourceReferenceSHA256 {
@@ -246,7 +275,7 @@ func Calibrate(ranking []float64, det *Detector) []float64 {
 		if math.IsNaN(score) || math.IsInf(score, 0) {
 			return nil
 		}
-		logits[i] = head.Tau * score
+		logits[i] = tau * score
 		if logits[i] > maxLogit {
 			maxLogit = logits[i]
 		}

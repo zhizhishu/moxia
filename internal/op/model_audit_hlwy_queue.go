@@ -205,14 +205,24 @@ func ModelAuditEnqueueHlwy(ctx context.Context, in ModelAuditEnqueueInput) (int6
 	var inflight []string
 	if err := db.GetDB().WithContext(ctx).
 		Model(&model.ModelAuditResult{}).
-		Where("channel_id = ? AND model IN ? AND status IN ?",
-			channel.ID, models, []string{model.AuditResultPending, model.AuditResultRunning}).
+		Where("channel_id = ? AND status IN ?",
+			channel.ID, []string{model.AuditResultPending, model.AuditResultRunning, hlwyPaused, hlwyPausing}).
 		Distinct().
 		Pluck("model", &inflight).Error; err != nil {
 		return 0, err
 	}
-	if len(inflight) > 0 {
-		return 0, ErrAuditAlreadyQueued
+	resolve := func(name string) string {
+		if mapped, ok := model.ModelMappingLookup(channel.ModelMapping, name); ok {
+			return mapped
+		}
+		return name
+	}
+	for _, existing := range inflight {
+		for _, name := range models {
+			if resolve(name) == resolve(existing) {
+				return 0, ErrAuditAlreadyQueued
+			}
+		}
 	}
 
 	if auditEnqueueBetweenCheckAndInsert != nil {

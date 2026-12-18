@@ -32,6 +32,7 @@ type Detector struct {
 	ModelIDs              []string     `json:"model_ids"`
 	ResponseCounts        []int        `json:"response_counts"`
 	Calibration           *Calibration `json:"calibration"`
+	Rerank                [][]float64  `json:"-"`
 	Ranker                Ranker       `json:"ranker"`
 }
 
@@ -43,6 +44,7 @@ type Calibration struct {
 	Schema         string  `json:"schema"`
 	Method         string  `json:"method"`
 	Tau            float64 `json:"tau"`
+	RerankTau      float64 `json:"rerank_tau"`
 	CalibrationRun string  `json:"calibration_run"`
 	Binding        Binding `json:"binding"`
 }
@@ -148,26 +150,44 @@ func DecodeDetector(blob []byte) (*Detector, error) {
 		return nil, fmt.Errorf("检测器头长度非法: %d（总长 %d）", headerLen, len(blob))
 	}
 	count := (len(blob) - start) / 4
-	if count <= 0 {
+	if count <= 0 || (len(blob)-start)%4 != 0 {
 		return nil, fmt.Errorf("检测器没有数值区")
 	}
 
-	raw := make([]byte, count*4)
-	for i := 0; i < count; i++ {
-		for b := 0; b < 4; b++ {
-			raw[i*4+b] = blob[start+b*count+i]
-		}
-	}
+	planes := blob[start:]
 	floats := make([]float64, count)
-	for i := 0; i < count; i++ {
-		// 上游存的是 float32；这里同样先按 float32 取值再提升，
-		// 保证与参考实现的精度完全一致（多做一步 float64 运算就会引入偏差）。
-		floats[i] = float64(math.Float32frombits(binary.LittleEndian.Uint32(raw[i*4 : i*4+4])))
+	for i := range floats {
+		bits := uint32(planes[i]) | uint32(planes[count+i])<<8 |
+			uint32(planes[2*count+i])<<16 | uint32(planes[3*count+i])<<24
+		floats[i] = float64(math.Float32frombits(bits))
 	}
 
-	var root any
+	var root map[string]any
 	if err := json.Unmarshal(blob[4:4+headerLen], &root); err != nil {
 		return nil, fmt.Errorf("检测器头不是合法 JSON: %w", err)
+	}
+	// The packed reference banks are slices into the float pool, not rectangular matrices.
+	// Pull them out before marshaling the rest of the header; do not box/copy a million words.
+	var shortlist [][]float64
+	if field, exists := root["rerank"]; exists {
+		rows, ok := field.([]any)
+		if !ok || len(rows) == 0 {
+			return nil, fmt.Errorf("invalid shortlist rows")
+		}
+		shortlist = make([][]float64, len(rows))
+		for i, item := range rows {
+			ref, ok := item.(map[string]any)
+			start, a := toInt(ref["$f32"])
+			n, b := toInt(ref["n"])
+			if !ok || !a || !b || start < 0 || n <= 0 || n > len(floats) || start > len(floats)-n {
+				return nil, fmt.Errorf("invalid shortlist slice %d", i)
+			}
+			shortlist[i] = floats[start : start+n : start+n]
+			if !validReferenceGroups(shortlist[i]) {
+				return nil, fmt.Errorf("invalid shortlist groups at %d", i)
+			}
+		}
+		delete(root, "rerank")
 	}
 	resolved, err := resolveFloatRefs(root, floats)
 	if err != nil {
@@ -192,6 +212,10 @@ func DecodeDetector(blob []byte) (*Detector, error) {
 	if len(det.ModelIDs) != len(det.ResponseCounts) {
 		return nil, fmt.Errorf("检测器模型数与样本数不一致: %d vs %d", len(det.ModelIDs), len(det.ResponseCounts))
 	}
+	if shortlist != nil && len(shortlist) != len(det.ModelIDs) {
+		return nil, fmt.Errorf("shortlist/model count mismatch")
+	}
+	det.Rerank = shortlist
 	return &det, nil
 }
 
@@ -209,14 +233,10 @@ func resolveFloatRefs(node any, floats []float64) (any, error) {
 			if !ok3 || !ok4 {
 				return nil, fmt.Errorf("$f32 引用参数不是整数")
 			}
-			if offset < 0 || length < 0 || offset+length > len(floats) {
+			if offset < 0 || length < 0 || length > len(floats) || offset > len(floats)-length {
 				return nil, fmt.Errorf("$f32 引用越界: offset=%d n=%d 总数=%d", offset, length, len(floats))
 			}
-			out := make([]any, length)
-			for i := 0; i < length; i++ {
-				out[i] = floats[offset+i]
-			}
-			return out, nil
+			return floats[offset : offset+length], nil
 		}
 		for k, child := range v {
 			next, err := resolveFloatRefs(child, floats)
@@ -243,7 +263,7 @@ func resolveFloatRefs(node any, floats []float64) (any, error) {
 func toInt(v any) (int, bool) {
 	switch n := v.(type) {
 	case float64:
-		return int(n), true
+		return int(n), math.Trunc(n) == n && n >= 0 && n <= math.MaxInt32
 	case int:
 		return n, true
 	case json.Number:
@@ -265,4 +285,33 @@ func setDetectorBlobReader(fn func() ([]byte, error)) {
 	detectorOnce = sync.Once{}
 	detectorCached = nil
 	detectorErr = nil
+}
+
+func validReferenceGroups(row []float64) bool {
+	// Layout: group count, then three length-prefixed answer sequences per group.
+	if len(row) == 0 || len(row) > 1<<18 {
+		return false
+	}
+	groups, ok := toInt(row[0])
+	if !ok || groups < 1 || groups > (len(row)-1)/3 {
+		return false
+	}
+	p := 1
+	for i := 0; i < groups*3; i++ {
+		if p >= len(row) {
+			return false
+		}
+		n, ok := toInt(row[p])
+		p++
+		if !ok || n < 1 || n > len(row)-p {
+			return false
+		}
+		for _, v := range row[p : p+n] {
+			if v < 1 || v > 355 || math.Trunc(v) != v {
+				return false
+			}
+		}
+		p += n
+	}
+	return p == len(row)
 }

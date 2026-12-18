@@ -1,6 +1,7 @@
 package fingerprint
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"sort"
@@ -76,6 +77,7 @@ const (
 
 // Analysis 是一次指纹检测的完整结论。
 type Analysis struct {
+	ScoreMode       string       `json:"score_mode,omitempty"`
 	Decision        string       `json:"decision"`
 	Prediction      string       `json:"prediction"`
 	PredictionName  string       `json:"prediction_name"`
@@ -123,6 +125,10 @@ func withBudgetConclusion(explanation string) string {
 
 // Analyze 执行完整推理：解析 → 校验 → 排名 → 校准 → 出结论。
 func Analyze(outputs []Output) (*Analysis, error) {
+	return AnalyzeContext(context.Background(), outputs)
+}
+
+func AnalyzeContext(ctx context.Context, outputs []Output) (*Analysis, error) {
 	det, err := LoadDetector()
 	if err != nil {
 		return nil, err
@@ -133,7 +139,7 @@ func Analyze(outputs []Output) (*Analysis, error) {
 	}
 	// 库与检测器必须配套：上游把这条做成硬校验，因为错配的库会让排名
 	// 完全失去意义，而且错得很隐蔽——照样给出一个"最像"的答案。
-	if models.BuiltAt != det.BankBuiltAt {
+	if models.BuiltAt != det.BankBuiltAt || models.ReferenceSHA256 != det.SourceReferenceSHA256 {
 		return nil, fmt.Errorf("参考库与检测器不配套：库 %q / 检测器 %q", models.BuiltAt, det.BankBuiltAt)
 	}
 	if len(models.Models) != len(det.ModelIDs) {
@@ -211,7 +217,7 @@ func Analyze(outputs []Output) (*Analysis, error) {
 
 	// 排名之前先看形态：脚本凑出来的数字照样能排出一个"最像"的候选，
 	// 那种排名只会误导人。形态与排名都用截断后的 usable（见 requestedNumbers）。
-	shape := sequenceShape(usable)
+	shape := sequenceShapeWithDetector(usable, det.Rerank != nil)
 	base.Sequence = &shape
 	if !shape.ModelLike {
 		base.Decision = DecisionNotModel
@@ -225,14 +231,29 @@ func Analyze(outputs []Output) (*Analysis, error) {
 		return base, nil
 	}
 
-	ranking, err := RankNumbers(usable, det)
+	if len(outputs) > 3 {
+		base.Decision = DecisionUnscorable
+		base.Reason = "校准仅适用于恰好三条回答"
+		return base, nil
+	}
+	var ranking []float64
+	missingKernel := len(usable) == 3 && det.Rerank != nil && adjustShortlist == nil
+	if missingKernel {
+		base.ScoreMode = "first_pass_only"
+		ranking, err = baseRank(usable, det)
+	} else {
+		ranking, err = rankNumbersContext(ctx, usable, det)
+		base.ScoreMode = "first_pass"
+		if len(usable) == 3 && det.Rerank != nil {
+			base.ScoreMode = "shortlist_0.3"
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
-	probabilities := Calibrate(ranking, det)
-	if len(usable) < 3 {
-		// 不足三条只给排名：置信度是在三条样本上校准的，硬套会给出虚高的数字。
-		probabilities = nil
+	var probabilities []float64
+	if len(usable) == 3 && !missingKernel {
+		probabilities = Calibrate(ranking, det)
 	}
 
 	order := make([]int, len(det.ModelIDs))
@@ -276,6 +297,8 @@ func Analyze(outputs []Output) (*Analysis, error) {
 				// 排名照给、置信度照旧不给；"为什么只剩一条"要说出来。
 				base.Reason = withBudgetConclusion(base.Reason)
 			}
+		} else if missingKernel {
+			base.Reason = "三条样本已收到，当前构建仅有首排；未运行完整重排，不给概率或风险分"
 		} else {
 			base.Reason = "校准参数与当前检测器不匹配，只给排名不给置信度"
 		}

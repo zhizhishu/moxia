@@ -97,6 +97,20 @@ type ModelAuditCreative struct {
 	// 就不带这个键）。gorm:"-"：不建列、不参与 AutoMigrate，所以这个字段不占迁移编号。
 	QueuePosition int `json:"queue_position,omitempty" gorm:"-"`
 
+	Generation          int                `json:"generation" gorm:"default:1"`
+	PausedFrom          CreativeSafeString `json:"paused_from,omitempty" gorm:"size:16"`
+	RetryCount          int                `json:"retry_count" gorm:"default:0"`
+	MaxRetries          int                `json:"max_retries" gorm:"default:2"`
+	NextRetryAt         *time.Time         `json:"next_retry_at,omitempty"`
+	WaitReason          CreativeSafeString `json:"wait_reason,omitempty" gorm:"size:64"`
+	FinishReason        CreativeSafeString `json:"finish_reason,omitempty" gorm:"size:32"`
+	ArtifactTruncated   bool               `json:"artifact_truncated,omitempty" gorm:"default:false"`
+	RawStorageTruncated bool               `json:"raw_storage_truncated,omitempty" gorm:"default:false"`
+	StopRequested       bool               `json:"stop_requested,omitempty" gorm:"default:false"`
+	DispatchPhase       CreativeSafeString `json:"dispatch_phase,omitempty" gorm:"size:24"`
+	AutoRetryInvalid    bool               `json:"auto_retry_invalid,omitempty" gorm:"default:false"`
+	AttemptDeadline     *time.Time         `json:"attempt_deadline,omitempty"`
+
 	DurationMs   int64 `json:"duration_ms" gorm:"default:0"`
 	InputTokens  int   `json:"input_tokens" gorm:"default:0"`
 	OutputTokens int   `json:"output_tokens" gorm:"default:0"`
@@ -124,9 +138,12 @@ type ModelAuditCreative struct {
 
 // 鹈鹕测试单张图的状态。
 const (
-	CreativePending = "pending"
-	CreativeRunning = "running"
-	CreativeDone    = "done"
+	CreativePending   = "pending"
+	CreativePaused    = "paused"
+	CreativeRetryWait = "retry_wait"
+	CreativeCanceled  = "canceled"
+	CreativeRunning   = "running"
+	CreativeDone      = "done"
 	// CreativeInvalid 回复了，但里面找不到 SVG/HTML。
 	CreativeInvalid = "invalid"
 	CreativeFailed  = "failed"

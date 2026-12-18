@@ -14,7 +14,6 @@ import (
 	"gorm.io/gorm"
 )
 
-// hlwy 基准目录：内置 10 份只读（来自嵌入数据）+ 本地表里的导入/自采件。
 //
 // 三条边界：
 //
@@ -49,6 +48,7 @@ const hlwyBaselineMaxContentBytes = 4 << 20
 // Unavailable=true 表示这一行存在但读不出来（被改动/结构坏了）。它仍然列在目录里
 // ——「库里确实有这一行」是事实，隐藏它只会让人以为数据丢了；但用它对照必失败。
 type HlwyBaselineEntry struct {
+	CanonicalStem  string                `json:"canonical_stem,omitempty"`
 	ID             string                `json:"id"`
 	Label          string                `json:"label"`
 	SourceKind     string                `json:"source_kind"`
@@ -430,6 +430,9 @@ func hlwyBaselineEntryOf(b numberdist.Baseline, builtin bool, sourceResultID int
 		SourceResultID: sourceResultID,
 		Conditions:     b.Conditions,
 	}
+	if builtin {
+		entry.CanonicalStem, _ = model.HlwyBuiltinStem(b)
+	}
 	if b.CollectedAt != nil {
 		t := b.CollectedAt.UTC()
 		entry.CollectedAt = &t
@@ -439,23 +442,6 @@ func hlwyBaselineEntryOf(b numberdist.Baseline, builtin bool, sourceResultID int
 		entry.ImportedAt = &t
 	}
 	return entry
-}
-
-// hlwyLocalSourceResultID 只读取一行的来源结果 id（不解析内容、不校验）。
-//
-// 专用于离线重算时判断「这份基准是不是本结果自采的」：此时基准本体一律用冻结
-// 快照，不能因为库行坏了就把一次本可完成的读重算拦下来。查不到就返回 0。
-func hlwyLocalSourceResultID(ctx context.Context, id string) int64 {
-	if strings.TrimSpace(id) == "" {
-		return 0
-	}
-	var row model.ModelAuditHlwyBaseline
-	if err := db.GetDB().WithContext(ctx).
-		Select("id", "source_result_id").
-		Where("id = ?", id).First(&row).Error; err != nil {
-		return 0
-	}
-	return row.SourceResultID
 }
 
 // hlwyResultAndJob 取检测结果及其任务，并校验任务种类确实是 hlwy 对照。

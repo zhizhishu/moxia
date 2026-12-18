@@ -24,7 +24,7 @@ func hlwyLeaseOwnershipLost(ctx context.Context, claim op.HlwyClaim, until time.
 func (w *Worker) hlwyRunLoop(ctx context.Context, res *model.ModelAuditResult, claim op.HlwyClaim,
 	opts model.HlwyOptions, sender modelverify.Sender, upstreamModel string, channelRPMLimit int) {
 	var roundInputTokens, roundOutputTokens, roundSlots int
-	runCtx, cancelRun := context.WithTimeout(ctx, time.Duration(op.HlwyRunTimeout(opts.Samples))*time.Second)
+	runCtx, cancelRun := context.WithTimeout(ctx, time.Duration(op.HlwyRunTimeout(opts.Samples))*time.Second-time.Duration(claim.ElapsedMS)*time.Millisecond)
 	defer cancelRun()
 
 	leaseLost := make(chan struct{})
@@ -52,11 +52,22 @@ func (w *Worker) hlwyRunLoop(ctx context.Context, res *model.ModelAuditResult, c
 	})
 
 	state := hlwyRunState{execution: model.HlwyExecutionComplete}
-	failures := 0
+	failures := claim.Failures
+	park := func() (bool, error) {
+		wctx, done := context.WithTimeout(context.WithoutCancel(ctx), hlwyFinishTimeout)
+		defer done()
+		parked, err := op.HlwyParkAtBoundary(wctx, claim, failures, false)
+		if parked {
+			state.execution = "paused"
+			hlwyWriteRoundSummaryLog(wctx, res, upstreamModel, state, claim.StartedAt, roundSlots, roundInputTokens, roundOutputTokens)
+		}
+		return parked, err
+	}
 	for {
 		if runErr := runCtx.Err(); runErr != nil {
 			select {
 			case <-leaseLost:
+				_, _ = park() // A pause can fence heartbeat at the same boundary as reserve.
 				return
 			default:
 			}
@@ -79,6 +90,12 @@ func (w *Worker) hlwyRunLoop(ctx context.Context, res *model.ModelAuditResult, c
 			}
 			break
 		}
+		if parked, perr := park(); parked {
+			return
+		} else if perr != nil {
+			state = hlwyRunState{execution: model.HlwyExecutionFailed, stopReason: "reserve_failed", errMsg: "无法核对格边界，已停止"}
+			break
+		}
 		slot, err := op.HlwyReserveSlot(runCtx, claim, time.Now())
 		if err != nil {
 			switch {
@@ -87,6 +104,7 @@ func (w *Worker) hlwyRunLoop(ctx context.Context, res *model.ModelAuditResult, c
 				state.execution = model.HlwyExecutionCanceled
 				state.stopReason = "canceled"
 			case errors.Is(err, op.ErrHlwyOwnershipLost), errors.Is(err, op.ErrHlwyNotPending):
+				_, _ = park() // A concurrent pause fenced this reserve. Never send.
 				return
 			default:
 				log.Warnf("hlwy result %d reserve failed: %v", res.ID, err)
@@ -148,7 +166,13 @@ func (w *Worker) hlwyRunLoop(ctx context.Context, res *model.ModelAuditResult, c
 	<-leaseDone
 	wctx, wcancel := context.WithTimeout(context.WithoutCancel(ctx), hlwyFinishTimeout)
 	defer wcancel()
-	if err := op.HlwyFinish(wctx, claim, op.HlwyFinishInput{
+	// Fatal response, exhausted slots or deadline beats a late pause request.
+	if _, err := op.HlwyParkAtBoundary(wctx, claim, failures, true); err != nil {
+		log.Warnf("hlwy result %d finish boundary: %v", res.ID, err)
+	}
+	finishClaim := claim
+	finishClaim.StartedAt = claim.StartedAt.Add(-time.Duration(claim.ElapsedMS) * time.Millisecond)
+	if err := op.HlwyFinish(wctx, finishClaim, op.HlwyFinishInput{
 		Execution: state.execution, StopReason: state.stopReason, ErrorMsg: state.errMsg,
 	}, time.Now()); err != nil {
 		log.Warnf("hlwy result %d finish failed: %v", res.ID, err)

@@ -2,56 +2,45 @@ package op
 
 import (
 	"context"
-
+	"errors"
 	"github.com/zhizhishu/moxia/internal/db"
 	"github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/utils/log"
+	"gorm.io/gorm"
+	"time"
 )
 
-// 鹈鹕测试的全局 FIFO 排队位置。
-//
-// 队列只有一条：worker 用 ModelAuditCreativeClaimNext 按 id 升序取最早的一行 pending
-// 占成 running，跟轮次、跟谁发起的都无关。所以一张图「排第几」只看它的 id 前面还有
-// 多少行 running/pending：queue_position = 前面 running+pending 的行数 + 1，1 就是
-// 下一个会被取走的（前面有一张在出 → 它是 2；一张在出的都没有 → 第一个就是 1）。
-//
-// 位置只在读列表时算、不落库（model 里那条字段 gorm:"-"）：队列一直在动，写死的数字
-// 很快就过期，还得再为「什么时候重算」设计一遍（也就等于要加一次迁移）。
-
-// creativeQueueStates 还在队列里的两种状态。终态（done/invalid/failed/timeout）不排队。
-var creativeQueueStates = []string{model.CreativePending, model.CreativeRunning}
-
-// creativeQueuePositions 一条轻量 SQL 取出全库 running+pending 的 id（按 id 升序），
-// 算出每张 pending 的队列位置。
-//
-// 查询里只有这两种状态，所以「前面有几行」就是该行在结果里的下标：下标 i 的 pending
-// 前面有 i 行（含 running 和在它前面入队的 pending），位置 = i + 1。running 不在排队，
-// 不给位置；不在结果里的行（并发删掉/已被取走跑到终态）同样没有位置，调用方留 0。
+// Only due items in open rounds have a queue position; all currently running
+// items occupy the lane before any due job, even after an older id was deferred.
 func creativeQueuePositions(ctx context.Context) (map[int64]int, error) {
-	var rows []model.ModelAuditCreative
-	if err := db.GetDB().WithContext(ctx).Model(&model.ModelAuditCreative{}).
-		Select("id, status").Where("status IN ?", creativeQueueStates).
-		Order("id ASC").Find(&rows).Error; err != nil {
+	type row struct {
+		ID     int64
+		Status string
+	}
+	var rows []row
+	now := time.Now()
+	err := creativeRows(db.GetDB().WithContext(ctx)).
+		Select("id, status").
+		Where("status = ? OR (status IN ? AND COALESCE(stop_requested, ?) = ? AND (next_retry_at IS NULL OR next_retry_at <= ?) AND "+creativeOpenSQL+")",
+			model.CreativeRunning, creativeRunnable, false, false, now).
+		Order("id ASC").
+		Find(&rows).Error
+	if err != nil {
 		return nil, err
 	}
-	positions := make(map[int64]int, len(rows))
-	for i, row := range rows {
-		if row.Status == model.CreativePending {
-			positions[row.ID] = i + 1
+	result := make(map[int64]int, len(rows))
+	for i, r := range rows {
+		if r.Status == model.CreativePending || r.Status == model.CreativeRetryWait {
+			result[r.ID] = i + 1
 		}
 	}
-	return positions, nil
+	return result, nil
 }
 
-// creativeAttachQueuePositions 给这一轮里的 pending 行补上队列位置，其余行保持 0。
-//
-// 结果里没有 pending 就一次查询都不发（页面每 3 秒轮询一次，不能白加 SQL）；有 pending
-// 也只查一次（不是每张一行）。查失败只是没有队位——前端会回退到原来那句「排队中…」，
-// 绝不能让看图这一件事跟着一起失败。
 func creativeAttachQueuePositions(ctx context.Context, items []model.ModelAuditCreative) {
 	waiting := false
 	for _, item := range items {
-		if item.Status == model.CreativePending {
+		if item.Status == model.CreativePending || item.Status == model.CreativeRetryWait {
 			waiting = true
 			break
 		}
@@ -66,7 +55,7 @@ func creativeAttachQueuePositions(ctx context.Context, items []model.ModelAuditC
 		return
 	}
 	for i := range items {
-		if items[i].Status != model.CreativePending {
+		if items[i].Status != model.CreativePending && items[i].Status != model.CreativeRetryWait {
 			continue
 		}
 		items[i].QueuePosition = positions[items[i].ID]
@@ -85,6 +74,71 @@ func creativeListRound(ctx context.Context, roundID string) ([]model.ModelAuditC
 	if err != nil {
 		return items, err
 	}
+	for i := range items {
+		items[i].Generation = items[i].EffectiveGeneration()
+	}
 	creativeAttachQueuePositions(ctx, items)
 	return items, nil
+}
+
+// The outer fields suppress JSON marshaling of the two embedded heavy strings;
+// they are omitted from SQL as well. PNGData already has json:"-".
+type CreativeProgressItem struct {
+	model.ModelAuditCreative
+	Content *struct{} `json:"content,omitempty"`
+	Raw     *struct{} `json:"raw,omitempty"`
+}
+type CreativeProgress struct {
+	RoundID          string                 `json:"round_id"`
+	Mode             string                 `json:"mode"`
+	Revision         int                    `json:"revision"`
+	AutoRetryInvalid bool                   `json:"auto_retry_invalid"`
+	ServerNow        time.Time              `json:"server_now"`
+	Counts           map[string]int         `json:"counts"`
+	AllowedActions   []string               `json:"allowed_actions"`
+	Items            []CreativeProgressItem `json:"items"`
+}
+
+func ModelAuditCreativeProgress(ctx context.Context, id string) (*CreativeProgress, error) {
+	p := &CreativeProgress{RoundID: id, Revision: 1, Mode: "open", Counts: map[string]int{}, AllowedActions: []string{}, ServerNow: time.Now()}
+	tx := db.GetDB().WithContext(ctx)
+	var ctrl model.ModelAuditCreativeRound
+	err := tx.Where("round_id = ?", id).Take(&ctrl).Error
+	if err == nil {
+		p.Mode = ctrl.Mode
+		p.Revision = ctrl.Revision
+		p.AutoRetryInvalid = ctrl.AutoRetryInvalid
+	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, err
+	}
+	var items []model.ModelAuditCreative
+	if err := tx.Omit("content", "raw", "png_data").Where("round_id = ?", id).Order("id ASC").Find(&items).Error; err != nil {
+		return nil, err
+	}
+	if len(items) == 0 {
+		return nil, gorm.ErrRecordNotFound
+	}
+	creativeAttachQueuePositions(ctx, items)
+	for _, status := range []string{model.CreativePending, model.CreativePaused, model.CreativeRunning, model.CreativeRetryWait, model.CreativeDone, model.CreativeInvalid, model.CreativeFailed, model.CreativeTimeout, model.CreativeCanceled} {
+		p.Counts[status] = 0
+	}
+	for _, item := range items {
+		item.Generation = item.EffectiveGeneration()
+		p.Items = append(p.Items, CreativeProgressItem{ModelAuditCreative: item})
+		p.Counts[item.Status]++
+	}
+	active := p.Counts[model.CreativePending]+p.Counts[model.CreativeRetryWait]+p.Counts[model.CreativeRunning]+p.Counts[model.CreativePaused] > 0
+	if active && p.Mode == "open" {
+		p.AllowedActions = append(p.AllowedActions, "pause")
+	}
+	if p.Mode == "paused" {
+		p.AllowedActions = append(p.AllowedActions, "resume")
+	}
+	if active && p.Mode != "stopped" {
+		p.AllowedActions = append(p.AllowedActions, "cancel")
+	}
+	if p.Mode != "paused" && p.Counts[model.CreativeFailed]+p.Counts[model.CreativeTimeout]+p.Counts[model.CreativeInvalid] > 0 {
+		p.AllowedActions = append(p.AllowedActions, "retry-failed")
+	}
+	return p, nil
 }

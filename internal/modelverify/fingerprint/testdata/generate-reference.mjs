@@ -11,13 +11,14 @@ import { registerHooks } from 'node:module';
 import { dirname, resolve, extname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const sourceCommit = 'aa45af3b51486be84e43c47a9c1dda806a1caf36';
+const sourceCommit = '99c77bca4a9e07c9d17b9f3e44fd0c274e3356b7';
 // Reviewed upstream snapshot (main @ sourceCommit): shared_detector.bin, unified_bank.json,
 // unified_reference.jsonl and enrollment-suite.json. A mismatch means the pin moved without review.
 const reviewed = {
-  detector: '46b98a0851359027e78ae621a21568a718e98ba5475140712630c48d85880b22',
-  bank: 'd0d5c8d4c16585c2806dff21b73db9172b8c7e1c1469bbe6bdff5f7d6563aaef',
-  reference: '0f9b48a4ededa115b093bbd46ee0c331fa2a831e0dd28f3d74f1335f048fddb3',
+  detector: 'a209ffa4f8b88620c884bbb3ae4494308b2a81d95996672f034413cb759ebf0f',
+  bank: '866ae73584299f1a443399d70ca410a9c3590057a14ee642aa1625f0ae15ed89',
+  reference: '7421147ce74aff1bb66d467a75c494634bed3eb3cc51fb021a38c325b86abe0a',
+  wasm: 'de671313926e779dfd4e89fdb67428011b3bcaa88fadec5f4827bd708a507f4e',
   suite: '18ccae737392254cbe3bc274a01d5adc8f896a64e79d2bacac0d3ac1444f40c9'
 };
 const [referenceArg, evidenceArg, baselineArg] = process.argv.slice(2);
@@ -59,6 +60,14 @@ const detector = decodeDetector(detectorBytes);
 const referenceBytes = await readFile(resolve(reference, 'data/unified_reference.jsonl'));
 if (sha256(referenceBytes) !== reviewed.reference || sha256(referenceBytes) !== bank.reference_sha256 ||
     !supportsSharedDetector(bank, detector)) throw new Error('Mismatched reference, bank or detector');
+const installedKernel = await readFile(resolve(here, '../rerank.wasm'));
+const sdkKernel = await readFile(resolve(reference, 'sdk/go/rerank.wasm'));
+const webKernel = Buffer.from((await upstream('rerank-wasm.ts')).default, 'base64');
+if (sha256(installedKernel) !== reviewed.wasm || !installedKernel.equals(sdkKernel) || !installedKernel.equals(webKernel))
+  throw new Error('The installed, SDK and TypeScript shortlist kernels must all match');
+if (bank.models.length !== 83 || detector.rerank?.length !== 83 ||
+    detector.calibration?.tau !== 6.046473388162649 || detector.calibration?.rerank_tau !== 4.025871164111761)
+  throw new Error('Reviewed detector shape or temperatures changed');
 const batches = parseReference(referenceBytes.toString('utf8'));
 const oldData = resolve(baseline, 'internal/modelverify/fingerprint');
 const oldBank = await readJSON(resolve(oldData, 'data/models.json'));
@@ -68,13 +77,22 @@ const inputs = existing.map(({source,texts,expected_count}) => ({source,texts,ex
 // Models enrolled since the previous snapshot. Their reference answers exist in the new bank, so they join the
 // fixtures; the old bank cannot rank them, so they stay out of the before/after comparison further down.
 const additional = ['gpt-5.5', 'gemini-3.1-pro-preview', 'gemini-4-argon', 'gemini-4-carbon', 'gemini-4-hydrogen',
-  'step-5', 'ergo-1.0', 'minimax-m4', 'qwen4-35b-a3b'];
+  'step-5', 'ergo-1.0', 'minimax-m4', 'qwen4-35b-a3b', 'muse-ember-1.1', 'deepseek-v4.1-flash-1214', 'gpt-6.3-astra'];
 for (const id of additional) {
   if (inputs.some(input => input.source === id)) continue;
   const samples = batches.filter(batch => batch.model.id === id).flatMap(batch => batch.samples);
   const picked = ['query-01','query-02','query-03'].map(challenge => samples.find(sample => sample.challenge_id === challenge));
   if (picked.some(sample => !sample)) throw new Error('Missing fixed reference samples for ' + id);
   inputs.push({source:id,texts:picked.map(sample => sample.text),expected_count:picked.map(sample => sample.expected_count)});
+}
+// Keep independent complete triples from high-effort and shared-identity batches as regression inputs.
+const queryIDs = ['query-01','query-02','query-03'];
+for (const batch of batches.filter(b => ['gpt-6.3-astra','gpt-6-astra'].includes(b.model.id))) {
+  const picked = queryIDs.map(id => batch.samples.find(s => s.challenge_id === id));
+  if (picked.some(s => !s)) throw new Error('Incomplete reference triple: ' + batch.id);
+  const texts = picked.map(s => s.text);
+  if (!inputs.some(input => JSON.stringify(input.texts) === JSON.stringify(texts)))
+    inputs.push({source:batch.model.id + ':' + batch.id,texts,expected_count:picked.map(s=>s.expected_count)});
 }
 const analyze = (input, bank, artifact) => analyzeSharedOutputs(
   input.texts.map((text,index) => ({text,expected_count:input.expected_count[index]})), bank, artifact, {allowPartial:true});
@@ -101,14 +119,14 @@ const featureGolden = {
 };
 const oldScores = (await readJSON(resolve(oldData,'testdata/g_calib.json'))).scores;
 const scores = detector.model_ids.map((_,index) => oldScores[index % oldScores.length]);
-const calibration = {scores,probs:calibrateRanking(scores,detector)};
+const calibration = {scores,probs:calibrateRanking(scores,detector),first_pass_probs:calibrateRanking(scores,{...detector,rerank:undefined})};
 if (!calibration.probs) throw new Error('Calibration is not bound to the reviewed detector');
 const models = {
   schema:'octopus-fingerprint-models-v1',built_at:bank.built_at,reference_sha256:bank.reference_sha256,
   minimum_valid_numbers:bank.minimum_valid_numbers,recommended_queries:bank.recommended_queries,
   models:bank.models.map(({id,display_name,family,family_name,response_count})=>({id,display_name,family,family_name,response_count}))
 };
-await mkdir(evidence,{recursive:true});
+
 // ../data is preinstalled and reviewed: detector.bin and suite.json must stay byte-identical upstream copies and
 // models.json must still be exactly the table this pin trims from unified_bank.json. The generator only verifies
 // them and never rewrites them; refreshing ../data is a separate reviewed commit (see data/README.md).
@@ -124,6 +142,7 @@ const installedModels = await readFile(resolve(data, 'models.json'), 'utf8');
 if (canonical(JSON.parse(installedModels)) !== canonical(models)) {
   throw new Error('../data/models.json is stale or drifted; refresh it in a separate reviewed commit');
 }
+await mkdir(evidence,{recursive:true});
 for (const [name,value] of Object.entries({'g_parse.json':parseGolden,'g_feat.json':featureGolden,'g_calib.json':calibration,'g_full.json':golden})) {
   const previous = await readFile(resolve(oldData,'testdata',name),'utf8');
   await writeFile(resolve(here,name),JSON.stringify(value) + (previous.endsWith('\n') ? '\n' : ''));
@@ -131,9 +150,10 @@ for (const [name,value] of Object.entries({'g_parse.json':parseGolden,'g_feat.js
 const manifest = {
   source_repository:'https://github.com/Ikaleio/lm-detector',source_commit:sourceCommit,
   bank_built_at:bank.built_at,model_count:bank.models.length,
+  scorer:'lm-detector-sdk-0.3.0', kernel_sha256:reviewed.wasm, sample_mode:'fixed',
   detector_sha256:sha256(detectorBytes),bank_sha256:sha256(bankBytes),reference_sha256:bank.reference_sha256,
   suite_sha256:sha256(await readFile(resolve(reference,'data/enrollment-suite.json'))),
-  calibration:{schema:detector.calibration?.schema,method:detector.calibration?.method,tau:detector.calibration?.tau,
+  calibration:{schema:detector.calibration?.schema,method:detector.calibration?.method,tau:detector.calibration?.tau,rerank_tau:detector.calibration?.rerank_tau,
     base_sha256:detector.calibration?.binding?.base_sha256,reference_sha256:detector.calibration?.binding?.reference_sha256},
   fixture_sources:inputs.map(input => input.source),
   note:'Closed-set relative scores and probabilities are not proof of model identity. All expected values are exported from the reference TypeScript.'

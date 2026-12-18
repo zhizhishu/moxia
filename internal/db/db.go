@@ -129,6 +129,7 @@ func InitDB(dbType, dsn string, debug bool) error {
 		&model.ModelAuditResult{},
 		// 鹈鹕测试（创作题并排看）：独立一张表，7 天自动清理、收藏保留。
 		&model.ModelAuditCreative{},
+		&model.ModelAuditCreativeRound{},
 		// 提示词规则（feat/prompt-rules）：新表只需在这份名单里，让每次启动自动对齐结构。
 		&model.PromptRule{},
 		// hlwy 基准表：同样只走这份名单，不另写一次性迁移。

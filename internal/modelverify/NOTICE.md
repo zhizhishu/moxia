@@ -9,8 +9,8 @@
 |---|---|---|
 | `behavior/` 的用量差分（`token_delta`）与指纹采集的有界补采边界 | [Tencent/AI-Infra-Guard](https://github.com/Tencent/AI-Infra-Guard) 的 `services/api_checker/`（`relay_audit` 行为探针的用量差分 + `common.py` 的采样补采边界）；本文件记录的上游核对版次 `main` @ `97755a63` | Apache-2.0 |
 | `behavior/provenance.go` 的来源线索规则表 | 规则 1-6：[cc-proxy-detector](https://github.com/zxc123aa/cc-proxy-detector) `references/fingerprint-matrix.md:14-34`（核对 `main` @ `98cb298608ae`）；规则 7-9：[modelprint](https://github.com/unclecode/modelprint) `probes/net-headerdna.js:13-42`（核对 `main` @ `339525ad0632`）；规则 10：AI-Infra-Guard 的流完整性检查（其中规则 3b 的 `msg_bdrk_`、规则 5b 的 `toolu_bdrk_` 不在 cc-proxy-detector 矩阵里，是本仓库实测增补，见 `behavior/provenance.go` 的规则注释）。本仓库只重写规则表、不搬运上游代码，出处以 `behavior/provenance.go` 的 `ProvenanceHints` 注释为准 | cc-proxy-detector 与 modelprint 均 MIT，规则 10 随 AI-Infra-Guard 为 Apache-2.0；本仓库实现同本仓库 |
-| `fingerprint/`（含 `data/detector.bin` `suite.json` `models.json`）、`behavior/fingerprint_probe.go` | [Ikaleio/lm-detector](https://github.com/Ikaleio/lm-detector)（上游仓库现名 `Ikaleio/dubias`），核对 `main` @ `aa45af3b`，参考库 82 个模型 | MIT（正文见文末） |
-| `numberdist/`（数字习惯；独立入口，不进 Quick/Full 预设） | 项目名：[hanlinwenyuan/hlwy-ai-checker](https://github.com/hanlinwenyuan/hlwy-ai-checker)，核对 `main` @ `f68c349c`，内置基准 10 份（上游 `baselines/index.json` 同一份清单）。本仓库数据的取数说明另记了不同的上游地址 `https://github.com/hlwy/ai-checker`（`numberdist/data/hlwy/README.md`），两者不假定等同；许可正文见 `numberdist/data/hlwy/LICENSE` | 基准数据 LGPL-2.1，算法按上游公开公式独立重写 |
+| `fingerprint/`（含 `data/detector.bin` `suite.json` `models.json` `rerank.wasm`）、`behavior/fingerprint_probe.go` | [Ikaleio/lm-detector](https://github.com/Ikaleio/lm-detector)（上游仓库现名 `Ikaleio/dubias`），核对 `main` @ `99c77bca`，参考库 83 个模型 | MIT（正文见文末） |
+| `numberdist/`（数字习惯；独立入口，不进 Quick/Full 预设） | 项目名：[hanlinwenyuan/hlwy-ai-checker](https://github.com/hanlinwenyuan/hlwy-ai-checker)，核对 `main` @ `ae80671`，内置基准 11 份（上游 `baselines/index.json` 同一份清单）。本仓库数据的取数说明另记了不同的上游地址 `https://github.com/hlwy/ai-checker`（`numberdist/data/hlwy/README.md`），两者不假定等同；许可正文见 `numberdist/data/hlwy/LICENSE` | 基准数据 LGPL-2.1，算法按上游公开公式独立重写 |
 | `types.go` `observe.go` `jsonanswer.go` `collect.go`；`fingerprint/generator.go` `neighbors.go` `data/neighbors.json` | 本项目自写（不是上游来源） | 同本仓库 |
 
 ## 仍随仓库分发的历史组件
@@ -141,7 +141,7 @@ The `stats/`, `probe/` and `suite/` packages in this directory, their tests, and
 `data/unified_bank.json` 裁剪）。详见 `fingerprint/data/README.md`。
 
 - Source: <https://github.com/Ikaleio/lm-detector>（现名 <https://github.com/Ikaleio/dubias>）
-- Revision: `main` @ `aa45af3b51486be84e43c47a9c1dda806a1caf36`，参考库 82 个模型，`built_at` `2026-12-05T11:16:10.742Z`（记在 `fingerprint/data/models.json`）
+- Revision: `main` @ `99c77bca`，参考库 83 个模型，`built_at` `2026-12-17T10:18:43.421Z`（记在 `fingerprint/data/models.json`）
 - 历史版次：`main` @ `2033f176`（78 个模型）→ `main` @ `175355e8939c2ee7aaeeac2b22186fa5940412c3`（2026-10-30，64 个模型，`built_at` 2026-10-27）
 - Copyright: (c) 2026 xqy2006
 - License: MIT（全文见本文件末尾）

@@ -37,14 +37,21 @@ func registerModelAuditCreativeRoutes() {
 		Use(middleware.RequireJSON()).
 		AddRoute(router.NewRoute("/rounds", http.MethodPost).Handle(createCreativeRound)).
 		AddRoute(router.NewRoute("/items/:id/pin", http.MethodPost).Handle(pinCreativeItem)).
+		AddRoute(router.NewRoute("/items/:id/cancel", http.MethodPost).Handle(creativeControl("cancel", true))).
+		AddRoute(router.NewRoute("/items/:id/retry", http.MethodPost).Handle(creativeControl("retry", true))).
+		AddRoute(router.NewRoute("/rounds/:round/pause", http.MethodPost).Handle(creativeControl("pause", false))).
+		AddRoute(router.NewRoute("/rounds/:round/resume", http.MethodPost).Handle(creativeControl("resume", false))).
+		AddRoute(router.NewRoute("/rounds/:round/cancel", http.MethodPost).Handle(creativeControl("cancel", false))).
+		AddRoute(router.NewRoute("/rounds/:round/retry-failed", http.MethodPost).Handle(creativeControl("retry-failed", false))).
 		AddRoute(router.NewRoute("/clear-unpinned", http.MethodPost).Handle(clearUnpinnedCreatives))
 }
 
 type creativeRoundRequest struct {
-	ReasoningEffort string              `json:"reasoning_effort"`
-	Kind            string              `json:"kind"`
-	Prompt          string              `json:"prompt"`
-	Targets         []op.CreativeTarget `json:"targets"`
+	AutoRetryInvalid bool                `json:"auto_retry_invalid"`
+	ReasoningEffort  string              `json:"reasoning_effort"`
+	Kind             string              `json:"kind"`
+	Prompt           string              `json:"prompt"`
+	Targets          []op.CreativeTarget `json:"targets"`
 }
 
 func createCreativeRound(c *gin.Context) {
@@ -53,14 +60,21 @@ func createCreativeRound(c *gin.Context) {
 		resp.Error(c, http.StatusBadRequest, resp.ErrInvalidJSON)
 		return
 	}
-	roundID, ids, err := op.ModelAuditCreativeEnqueueWithEffort(c.Request.Context(), req.Kind, req.Prompt, req.ReasoningEffort, req.Targets, time.Now())
+	roundID, ids, err := op.ModelAuditCreativeEnqueueControlled(c.Request.Context(), req.Kind, req.Prompt, req.ReasoningEffort, req.Targets, req.AutoRetryInvalid, time.Now())
 	if err != nil {
+		if errors.Is(err, op.ErrAuditBudgetUnavailable) {
+			resp.Error(c, http.StatusServiceUnavailable, err.Error())
+			return
+		}
 		if errors.Is(err, op.ErrCreativeBudget) {
 			resp.Error(c, http.StatusTooManyRequests, err.Error())
 			return
 		}
 		resp.Error(c, http.StatusBadRequest, err.Error())
 		return
+	}
+	if ctrl := creativeRuntime(); ctrl != nil {
+		ctrl.Wake()
 	}
 	resp.Success(c, gin.H{"round_id": roundID, "ids": ids})
 }
@@ -76,6 +90,15 @@ func listCreativeRounds(c *gin.Context) {
 }
 
 func getCreativeRound(c *gin.Context) {
+	if c.Query("view") == "progress" {
+		data, err := op.ModelAuditCreativeProgress(c.Request.Context(), c.Param("round"))
+		if err != nil {
+			creativeControlError(c, err)
+			return
+		}
+		resp.Success(c, data)
+		return
+	}
 	items, err := op.ModelAuditCreativeList(c.Request.Context(), c.Param("round"))
 	if err != nil {
 		resp.Error(c, http.StatusBadRequest, err.Error())
@@ -162,7 +185,16 @@ func uploadCreativeItemPNG(c *gin.Context) {
 		resp.Error(c, http.StatusRequestEntityTooLarge, fmt.Sprintf("PNG 太大了（上限 %d MB）", model.CreativeMaxPNGBytes>>20))
 		return
 	}
-	stored, err := op.ModelAuditCreativeSetPNG(c.Request.Context(), id, data)
+	var generation []int
+	if raw, ok := c.GetQuery("generation"); ok {
+		g, e := strconv.Atoi(raw)
+		if e != nil || g < 1 {
+			resp.Error(c, http.StatusBadRequest, "invalid generation")
+			return
+		}
+		generation = []int{g}
+	}
+	stored, err := op.ModelAuditCreativeSetPNG(c.Request.Context(), id, data, generation...)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			resp.Error(c, http.StatusNotFound, "这张图不存在（可能已经删了）")

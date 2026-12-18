@@ -33,6 +33,8 @@ export function hlwyJobBucket(job: JobLike | null | undefined): HlwyJobBucket {
 }
 
 export function hlwyJobHeadline(job: JobLike | null | undefined): string {
+    if (job?.status === 'paused') return '已暂停，保留已有样本';
+    if (job?.status === 'pausing') return '正在收完当前格';
     switch (hlwyJobBucket(job)) {
         case 'failed':
             return '失败';
@@ -81,7 +83,7 @@ export function hlwyJobLedger(job: JobLike | null | undefined): string {
     const counts = job?.hlwy_summary?.counts;
     if (!counts) return '';
     // 计划数是上限，不是保证：写「最多 N 次调用」，不把上限说成一定拿到的有效样本。
-    const parts = [`最多 ${counts.planned_calls} 次调用`, `已发起 ${counts.started_slots}`, `有效 ${counts.valid}`];
+    const parts = [`计划 ${counts.planned_calls} 格`, `已发起 ${counts.started_slots}`, `有效 ${counts.valid}`];
     if (counts.invalid > 0) parts.push(`无效 ${counts.invalid}`);
     if (counts.failed > 0) parts.push(`失败 ${counts.failed}`);
     if (counts.unresolved > 0) parts.push(`未确认 ${counts.unresolved}`);

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/zhizhishu/moxia/internal/modelverify"
@@ -208,7 +209,9 @@ func TestFingerprintRefillableStatusTable(t *testing.T) {
 	}{
 		{"nil", nil, false},
 		{"无状态码（网络）", &modelverify.UpstreamStatusError{Status: 0, Err: netErr}, true},
-		{"无状态码的普通错误", netErr, true},
+		{"无状态码的普通错误", netErr, false},
+		{"未知600", &modelverify.UpstreamStatusError{Status: 600}, false},
+		{"已取消", &modelverify.UpstreamStatusError{Status: 0, Err: context.Canceled}, false},
 		{"408 超时", &modelverify.UpstreamStatusError{Status: 408}, true},
 		{"429 限流", &modelverify.UpstreamStatusError{Status: 429}, true},
 		{"500", &modelverify.UpstreamStatusError{Status: 500}, true},
@@ -259,5 +262,37 @@ func TestFingerprintRefillBudgetIsBounded(t *testing.T) {
 	}
 	if fingerprintChallenges+fingerprintRefillBudget != 2*fingerprintChallenges {
 		t.Fatalf("整轮最坏请求数应等于题目数的两倍")
+	}
+}
+
+func TestFailedAttemptEvidenceIsBoundedAndSanitized(t *testing.T) {
+	calls := 0
+	s := stubSender{fn: func(modelverify.Ask) (modelverify.Response, error) {
+		calls++
+		return modelverify.Response{}, &modelverify.UpstreamStatusError{Status: 403, Err: errors.New("private upstream body")}
+	}}
+	res := runFingerprint(t.Context(), s, "request-model")
+	slots, ok := res.Data["fingerprint_samples"].([]map[string]any)
+	if !ok || len(slots) != 3 || calls != 1 || slots[0]["state"] != "http_error" || slots[1]["state"] != "not_attempted" {
+		t.Fatalf("missing failure evidence: %+v", slots)
+	}
+	attempts := slots[0]["attempts"].([]map[string]any)
+	if len(attempts) != 1 || attempts[0]["http_status"] != 403 || slots[0]["wire_parameters"] != "unknown" {
+		t.Fatal("bad evidence")
+	}
+	if strings.Contains(fmt.Sprint(res.Err, res.Data), "private upstream body") {
+		t.Fatal("raw failure leaked")
+	}
+}
+
+func TestShortlistDifferencesNeverInheritHistoricalRiskPoints(t *testing.T) {
+	res := Result{OK: true, Data: map[string]any{
+		"fingerprint_decision":   fingerprint.DecisionScorable,
+		"fingerprint_score_mode": "shortlist_0.3",
+		"fingerprint_candidates": []map[string]any{{"model": "muse-ember-1.1", "score": 3.0}, {"model": "gpt-6.3-astra", "score": 1.0}},
+	}}
+	f := fingerprintFindings(res, "gpt-6.3-astra")
+	if len(f) != 1 || f[0].Score != 0 {
+		t.Fatalf("uncalibrated inter-model gap produced risk points: %+v", f)
 	}
 }

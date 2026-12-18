@@ -168,7 +168,7 @@ func TestHlwyOfficialVerdictGrades(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			official := hlwyOfficialBaseline(t, "deepseek-v4.1-flash", numbers)
+			official := hlwyOfficialBaseline(t, "deepseek-v4.1-flash-1017", numbers)
 			// 另一份内置基准一致率更高：判定必须认 BaselineID，不能读 Rank==1。
 			decoy := hlwyOfficialBaseline(t, "gpt-6-astra", hlwyTestNumbers(HlwyDefaultSamples, 72))
 			rep := hlwyVerdictReport(t, hlwyTestNumbers(HlwyDefaultSamples, 73),
@@ -205,8 +205,8 @@ func TestHlwyOfficialVerdictDateSuffixedStem(t *testing.T) {
 		"deepseek-v4.1-flash", "vendor/deepseek-v4.1-flash",
 		official, nil, map[string]float64{official.ID: 0.97})
 	rep.RefreshHlwyVerdict()
-	if rep.Score != 97 || rep.Verdict != HlwyVerdictLow {
-		t.Fatalf("score/verdict = %d/%q, want 97/%q", rep.Score, rep.Verdict, HlwyVerdictLow)
+	if rep.Score != 0 || rep.Verdict != HlwyVerdictUnknown {
+		t.Fatalf("score/verdict = %d/%q, want 0/%q", rep.Score, rep.Verdict, HlwyVerdictUnknown)
 	}
 	if err := rep.Validate(); err != nil {
 		t.Fatalf("判定后的报告必须自洽: %v", err)
@@ -220,8 +220,8 @@ func TestHlwyBuiltinStemAcceptsRealBuiltins(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadBuiltins: %v", err)
 	}
-	if len(builtins) != 10 {
-		t.Fatalf("内置基准 %d 份, want 10", len(builtins))
+	if len(builtins) != numberdist.BuiltinCount {
+		t.Fatalf("内置基准 %d 份, want 11", len(builtins))
 	}
 	for _, b := range builtins {
 		stem, ok := hlwyBuiltinStem(b)
@@ -369,7 +369,7 @@ func TestHlwyOfficialVerdictStaysUnknown(t *testing.T) {
 	t.Run("upstream_model_segment", func(t *testing.T) {
 		// 请求的是别名，实际发往上游的末段才与官方基准同名。
 		rep := hlwyVerdictReport(t, hlwyTestNumbers(HlwyDefaultSamples, 87),
-			"vendor/wrapper-alias", "deepseek-v4.1-flash-1017", official, nil,
+			"vendor/wrapper-alias", "deepseek-v4.1-flash", official, nil,
 			map[string]float64{official.ID: 0.97})
 		rep.RefreshHlwyVerdict()
 		if rep.Score != 97 || rep.Verdict != HlwyVerdictLow {
@@ -466,4 +466,14 @@ func TestHlwyOfficialVerdictLegacyAndTamper(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestHlwySiblingVersionIsNotAnExactVerdict(t *testing.T) {
+	n := hlwyTestNumbers(100, 106)
+	old := hlwyOfficialBaseline(t, "deepseek-v4.1-flash-1017", n)
+	fresh := hlwyOfficialBaseline(t, "deepseek-v4.1-flash-1214", n)
+	r := hlwyVerdictReport(t, n, "alias", "vendor/deepseek-v4.1-flash-1214", old,
+		[]numberdist.Baseline{fresh}, map[string]float64{old.ID: 0.99, fresh.ID: 0.97})
+	r.RefreshHlwyVerdict()
+	hlwyAssertUnknown(t, r, "系列")
 }

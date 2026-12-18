@@ -140,6 +140,9 @@ func (ra *relayAttempt) dispatchUpstream(httpClient *http.Client, req *http.Requ
 			ra.metrics.commitOutboundCacheSummary()
 		}
 	}
+	if sc := creativeScope(relayAttemptGin(ra)); sc != nil {
+		return sc.do(httpClient, req)
+	}
 	return helper.DoPreserveMethodRedirect(httpClient, req)
 }
 
@@ -192,6 +195,11 @@ func (ra *relayAttempt) sendRequest(req *http.Request) (*http.Response, error) {
 	// prepareOutboundHTTPClient 失败时票仍未封口，收尾的 Release 会退还预占。
 	// 唯一要拦在封口之前的是「已经取消」：上下文已经结束（客户端断开／整次请求到点）时
 	// Do 一个字节也发不出去，票留在未封口，Release 按 seq 退还 RPM/TPM 预占。
+	if sc := creativeScope(relayAttemptGin(ra)); sc != nil {
+		if err := sc.admit(ra, req, httpClient); err != nil {
+			return nil, err
+		}
+	}
 	if req.Context().Err() == nil {
 		ra.sealGateTicket()
 	}

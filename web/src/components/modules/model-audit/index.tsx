@@ -7,6 +7,8 @@ import { toast } from '@/components/common/Toast';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
+import { useCreativeRounds } from '@/api/endpoints/model-audit';
+import { recentActiveRounds } from './audit-summary-meta';
 import { TasksView } from './TasksView';
 import { PelicanTest } from './PelicanTest';
 
@@ -21,10 +23,13 @@ import { BackgroundAuditPanel } from './BackgroundAuditPanel';
 
 export function ModelAudit() {
     const page = useAuditPageState();
+    // The header needs only the round catalogue, not per-item progress or artifact payloads.
+    const roundsQuery = useCreativeRounds(30);
+    const roundCount = recentActiveRounds(roundsQuery.data, roundsQuery.isError === true);
     const view = useAuditReportView(page);
     const actions = useAuditPageActions({ ...page, ...view });
     const state = { ...page, ...view, ...actions };
-    const { isLoading, activeJobCount, channels, tab, setTab, pageState, openRow, setOpenRow, focusJobId, openStoredReport, openRecentReport } = state;
+    const { t, isLoading, taskCounts, channels, tab, setTab, pageState, openRow, setOpenRow, focusJobId, openStoredReport, openRecentReport } = state;
     const renderParams = () => renderAuditParams(state);
     // 日常监测的「用量对不上」点进去要真的到对应日志：把模型 + 窗口天数交给日志页筛选。
     // 日志页的筛选 store 只在点这一下时用得到，按需加载，不让检测页首屏背包。
@@ -87,10 +92,14 @@ export function ModelAudit() {
                         />
                     ) : null}
                     {tabButton('test', '检测')}
-                    {tabButton('tasks', '任务', activeJobCount > 0 ? `${activeJobCount} 个在跑` : undefined)}
-                    {tabButton('pelican', '鹈鹕测试')}
+                    {tabButton('tasks', '任务', String(taskCounts?.total ?? '…'))}
+                    {tabButton('pelican', '鹈鹕测试', String(roundCount ?? '…'))}
                 </div>
             </div>
+            <p className="flex flex-wrap justify-end gap-x-2 px-1 text-xs tabular-nums text-muted-foreground">
+                <span>{taskCounts ? t('wave1.taskScope', taskCounts) : t('wave1.taskUnknown')}</span>
+                <span>{roundCount === null ? t('wave1.roundUnknown') : t('wave1.roundScope', { count: roundCount })}</span>
+            </p>
             {tab === 'tasks' && <TasksView onOpenReport={openStoredReport} focusJobId={focusJobId} />}
             {tab === 'pelican' && <PelicanTest channels={channels} />}
 

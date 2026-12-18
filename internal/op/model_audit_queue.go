@@ -187,7 +187,7 @@ func ModelAuditEnqueue(ctx context.Context, in ModelAuditEnqueueInput) (int64, e
 	if err := db.GetDB().WithContext(ctx).
 		Model(&model.ModelAuditResult{}).
 		Where("channel_id = ? AND model IN ? AND status IN ?",
-			channel.ID, models, []string{model.AuditResultPending, model.AuditResultRunning}).
+			channel.ID, models, []string{model.AuditResultPending, model.AuditResultRunning, hlwyPaused, hlwyPausing}).
 		Distinct().
 		Pluck("model", &inflight).Error; err != nil {
 		return 0, err
@@ -346,7 +346,7 @@ func AuditReclaimExpired(ctx context.Context, limit int) int {
 	now := time.Now()
 	var expired []model.ModelAuditResult
 	if err := db.GetDB().WithContext(ctx).
-		Where("status = ?", model.AuditResultRunning).
+		Where("status IN ?", []string{model.AuditResultRunning, hlwyPausing}).
 		Where("next_retry_at IS NOT NULL AND next_retry_at <= ?", now).
 		Order("id ASC").Limit(limit).Find(&expired).Error; err != nil {
 		return 0
@@ -449,7 +449,7 @@ func ModelAuditResultPurge(ctx context.Context) error {
 		// 挡住查询与删除之间新跑进 running 的竞态。
 		busySub := tx.Model(&model.ModelAuditResult{}).
 			Select("DISTINCT job_id").
-			Where("status IN ?", []string{model.AuditResultPending, model.AuditResultRunning}).
+			Where("status IN ?", []string{model.AuditResultPending, model.AuditResultRunning, hlwyPaused, hlwyPausing}).
 			// NOT IN 三值逻辑防空转（fix-1127 返工 r2 第 6 条）：子查询里只要混进
 			// 一行 job_id 为 NULL 的结果行（无任务的散行/旧数据），NOT IN 对任何
 			// 候选都判不出 TRUE，清理会整条为空——明明有可删的也一条不删。
@@ -485,13 +485,12 @@ func ModelAuditResultPurge(ctx context.Context) error {
 }
 
 // ModelAuditJobProgress 重算任务的完成数与状态。
-//
 // 用 COUNT 重算而不是自增，是为了让"进程重启导致某行卡在 running"这类情况
 // 在下次任务推进时自动收敛，不会让进度永远停在 99%。
-func ModelAuditJobProgress(ctx context.Context, jobID int64) {
+func auditOrdinaryProgress(ctx context.Context, jobID int64) {
 	var pending, running, total int64
 	db.GetDB().WithContext(ctx).Model(&model.ModelAuditResult{}).
-		Where("job_id = ? AND status IN ?", jobID, []string{model.AuditResultPending, model.AuditResultRunning}).
+		Where("job_id = ? AND status IN ?", jobID, []string{model.AuditResultPending, model.AuditResultRunning, hlwyPaused, hlwyPausing}).
 		Count(&pending)
 	db.GetDB().WithContext(ctx).Model(&model.ModelAuditResult{}).
 		Where("job_id = ?", jobID).Count(&total)
@@ -546,7 +545,7 @@ type ModelAuditJobSummary struct {
 	Retrying int `json:"retrying,omitempty"`
 	// HlwySummary 仅 hlwy 对照任务且报告可解析时有值：采样账目与可比性，
 	// 全部来自那份唯一的报告，列表不重算。
-	HlwySummary *HlwyJobSummary `json:"hlwy_summary,omitempty"`
+	HlwySummary *hlwyListSummary `json:"hlwy_summary,omitempty"`
 	// PlannedRequests 多探针任务按真实计划（behavior.PlanFor）算出的总请求数，
 	// 跳过的模型不算。hlwy 对照看 HlwySummary 的采样账目，这里为 0。
 	PlannedRequests int `json:"planned_requests,omitempty"`
@@ -676,7 +675,7 @@ func ModelAuditJobListSummaries(ctx context.Context, limit int) ([]ModelAuditJob
 			sum.SingleModel = r.Model
 			sum.SingleStatus = r.Status
 			if isHlwy {
-				sum.HlwySummary = HlwyJobSummaryOf(r.Report)
+				sum.HlwySummary = hlwyListSummaryOf(r.Report)
 			} else {
 				sum.SingleVerdict = r.Verdict
 			}

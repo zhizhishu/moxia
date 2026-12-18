@@ -472,6 +472,7 @@ function auditPage() {
             })),
             useAuditBudget: () => ({ data: undefined }),
             useAuditJobs: () => ({ data: [] }),
+            useCreativeRounds: () => ({ data: [] }),
             useScheduledAudit: () => ({ data: undefined }),
             // hlwy 基准对照的入口。这个文件测的是"页面会不会多打上游"，
             // 所以每个 hook 都给一个不发请求的替身：计划给 null（等于还没读到），

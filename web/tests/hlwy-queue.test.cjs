@@ -120,7 +120,7 @@ test('the row is labelled as a comparison, with the sample ledger instead of a v
     const body = squash(render());
     assert.match(body, /数字习惯对照/);
     // 调用数是上限，不是「一定有 100 个有效样本」。
-    assert.match(body, /gpt-test · 对照完成 · 最多 100 次调用 · 已发起 100 · 有效 100/);
+    assert.match(body, /gpt-test · 对照完成 · 计划 100 格 · 已发起 100 · 有效 100/);
     assert.equal(body.includes('开槽'), false);
 });
 
@@ -247,4 +247,126 @@ test('legacy multi-probe rows keep their old rendering', () => {
     tree = render();
     assert.match(squash(tree), /上游是别家/);
     assert.equal(squash(tree).includes('数字习惯对照'), false, 'a plain audit job is not badged as a comparison');
+});
+
+const hlwy = load('src/components/modules/model-audit/hlwy.ts');
+/* ------------------------------------------------------------------ *
+ * 队列 / 历史记录
+ * ------------------------------------------------------------------ */
+
+test('a finished comparison is complete, not failed, even though its verdict is unknown', () => {
+    // 后端给对照结果写的是 verdict=unknown（它没有风险档位）。旧的「没测成」
+    // 判据正是 unknown —— 直接套过来，一次跑满 100 个样本的对照会显示成没测成。
+    const job = makeJob({
+        kind: 'hlwy_compare',
+        status: 'done',
+        single_verdict: 'unknown',
+        single_status: 'done',
+        hlwy_summary: {
+            execution: 'complete',
+            sufficiency: 'scorable',
+            comparability: 'matched',
+            counts: countsFixture(),
+        },
+    });
+    assert.equal(hlwy.isHlwyJob(job), true);
+    assert.equal(hlwy.hlwyJobBucket(job), 'complete');
+    assert.notEqual(hlwy.hlwyJobBucket(job), 'failed');
+    assert.equal(hlwy.hlwyJobHeadline(job), '对照完成');
+    // 调用数是上限：写「最多 N 次调用」，不把它说成「一定有 100 个有效样本」。
+    assert.equal(hlwy.hlwyJobLedger(job), '计划 100 格 · 已发起 100 · 有效 100');
+});
+
+test('every terminal state has its own bucket', () => {
+    const bucket = (execution, sufficiency = 'scorable', status = 'done') =>
+        hlwy.hlwyJobBucket(
+            makeJob({
+                kind: 'hlwy_compare',
+                status,
+                hlwy_summary: { execution, sufficiency, comparability: 'matched', counts: countsFixture() },
+            })
+        );
+    assert.equal(bucket('complete'), 'complete');
+    assert.equal(bucket('complete', 'insufficient'), 'insufficient');
+    assert.equal(bucket('canceled'), 'stopped');
+    assert.equal(bucket('timed_out'), 'stopped');
+    assert.equal(bucket('interrupted'), 'stopped');
+    assert.equal(bucket('failed'), 'failed');
+    assert.equal(bucket('sampling', 'scorable', 'running'), 'running');
+    assert.match(hlwy.hlwyJobHeadline(makeJob({ kind: 'hlwy_compare', hlwy_summary: { execution: 'canceled' } })), /已停止/);
+});
+
+test('missing summary fabricates nothing', () => {
+    const job = makeJob({ kind: 'hlwy_compare', status: 'running' });
+    assert.equal(hlwy.hlwyJobLedger(job), '', 'no counts, no numbers');
+    assert.equal(hlwy.hlwyJobBucket(job), 'running');
+    // 摘要缺失但任务表说 done：仍旧算完成，不猜成失败。
+    assert.equal(hlwy.hlwyJobBucket(makeJob({ kind: 'hlwy_compare', status: 'done' })), 'complete');
+});
+
+test('non-hlwy jobs are not treated as comparisons', () => {
+    assert.equal(hlwy.isHlwyJob(makeJob({ kind: 'audit' })), false);
+    assert.equal(hlwy.isHlwyJob(makeJob({})), false);
+    assert.equal(hlwy.isHlwyJob(null), false);
+});
+
+test('a failed comparison is called 失败, not 没跑成', () => {
+    const job = makeJob({
+        kind: 'hlwy_compare',
+        status: 'done',
+        hlwy_summary: { execution: 'failed', sufficiency: 'insufficient', counts: countsFixture({ valid: 0 }) },
+    });
+    assert.equal(hlwy.hlwyJobHeadline(job), '失败');
+    assert.equal(hlwy.hlwyExecutionLabel('failed'), '失败');
+});
+
+test('progress counts settled slots, never 100% while a sample is still in flight', () => {
+    const flushing = makeJob({
+        kind: 'hlwy_compare',
+        status: 'running',
+        hlwy_summary: { execution: 'sampling', counts: countsFixture({ started_slots: 100, unresolved: 1 }) },
+    });
+    // 分子是落定槽位（100 - 1），不是已发起：否则进度条顶在 100% 却没有结果。
+    assert.equal(hlwy.hlwyProgressPercent(flushing), 99);
+    assert.equal(hlwy.hlwyInFlightNote(flushing), '正在收尾（已发起 100，1 个样本还没回）');
+
+    const settled = makeJob({
+        kind: 'hlwy_compare',
+        hlwy_summary: { execution: 'complete', counts: countsFixture() },
+    });
+    assert.equal(hlwy.hlwyProgressPercent(settled), 100);
+    assert.equal(hlwy.hlwyInFlightNote(settled), '', 'nothing in flight, nothing to say');
+
+    // 摘要缺失或计划为 0：没有分母就不给百分数，不编一个 0%。
+    assert.equal(hlwy.hlwyProgressPercent(makeJob({ hlwy_summary: {} })), null);
+    assert.equal(hlwy.hlwyProgressPercent(makeJob({ hlwy_summary: { counts: countsFixture({ planned_calls: 0 }) } })), null);
+    // 已发起 1 个、1 个没回：落定 0，进度就是 0，不是 100。
+    assert.equal(
+        hlwy.hlwyProgressPercent(makeJob({ hlwy_summary: { counts: countsFixture({ started_slots: 1, unresolved: 1 }) } })),
+        0
+    );
+});
+
+test('a skipped result only claims 未开始 when nothing was ever started', () => {
+    const partial = JSON.stringify(
+        reportFixture({
+            baseline_comparison: comparisonFixture({
+                counts: countsFixture({ started_slots: 40, valid: 39, unresolved: 1 }),
+            }),
+        })
+    );
+    // 取消时已经发出去的那一次会被标成 skipped，但它花过钱、也有部分结果。
+    assert.equal(hlwy.hlwySkippedText(partial), '已取消，保留已采结果');
+
+    const untouched = JSON.stringify(
+        reportFixture({
+            baseline_comparison: comparisonFixture({
+                counts: countsFixture({ started_slots: 0, valid: 0, unresolved: 0 }),
+            }),
+        })
+    );
+    assert.equal(hlwy.hlwySkippedText(untouched), '任务已停，未开始');
+    // 报告读不出来时不下结论说「跑过了」，按未开始说。
+    assert.equal(hlwy.hlwySkippedText(''), '任务已停，未开始');
+    assert.equal(hlwy.hlwySkippedText('{not json'), '任务已停，未开始');
 });

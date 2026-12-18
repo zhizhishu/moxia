@@ -1,6 +1,7 @@
 package fingerprint
 
 import (
+	"crypto/sha256"
 	_ "embed"
 	"encoding/json"
 	"fmt"
@@ -21,8 +22,8 @@ var modelsBlob []byte
 func init() {
 	// 让 LoadDetector 用打包进来的数据。
 	setDetectorBlobReader(func() ([]byte, error) {
-		if len(detectorBlob) == 0 {
-			return nil, fmt.Errorf("检测器数据为空")
+		if fmt.Sprintf("%x", sha256.Sum256(detectorBlob)) != "a209ffa4f8b88620c884bbb3ae4494308b2a81d95996672f034413cb759ebf0f" {
+			return nil, fmt.Errorf("检测器不匹配锁定的 83 模型制品")
 		}
 		return detectorBlob, nil
 	})

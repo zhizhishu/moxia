@@ -70,11 +70,24 @@ func hlwyReclaimExpiredResult(ctx context.Context, res model.ModelAuditResult, n
 		// 用来判「租约已到期」——否则会把刚续租成功的行误收成终态。
 		at := time.Now()
 		// 复查：期间它可能已经自己收尾、或续租成功了。
-		if cur.Status != model.AuditResultRunning {
+		if cur.Status != model.AuditResultRunning && cur.Status != hlwyPausing {
 			return nil
 		}
 		if cur.NextRetryAt != nil && cur.NextRetryAt.After(at) {
 			return nil
+		}
+		if locked.Status == hlwyPausing {
+			rep, err := model.ParseHlwyReport(cur.Report)
+			if err == nil && rep.Checkpoint != nil && rep.BaselineComparison.StopReason == "" &&
+				rep.BaselineComparison.Counts.StartedSlots < rep.BaselineComparison.Counts.PlannedCalls {
+				touched = true
+				// Lease expiry, not wall-clock time spent offline, ends the active segment.
+				end := at
+				if cur.NextRetryAt != nil && cur.NextRetryAt.Before(end) {
+					end = *cur.NextRetryAt
+				}
+				return hlwyParkLocked(tx, cur, locked.ID, rep, -1, end)
+			}
 		}
 		execution := model.HlwyExecutionInterrupted
 		stopReason := "interrupted"
@@ -109,7 +122,7 @@ func hlwyReclaimExpiredResult(ctx context.Context, res model.ModelAuditResult, n
 		// UPDATE 必须带 attempt 与租约谓词：只查 status 的话，一个刚接管了这行
 		// （attempt 已变、租约全新）的运行会被这条语句把它刚写的报告盖掉。
 		upd := tx.Model(&model.ModelAuditResult{}).
-			Where("id = ? AND status = ? AND attempt = ?", cur.ID, model.AuditResultRunning, cur.Attempt).
+			Where("id = ? AND status = ? AND attempt = ?", cur.ID, cur.Status, cur.Attempt).
 			Where("next_retry_at IS NULL OR next_retry_at <= ?", at).
 			Updates(map[string]any{
 				"status":        status,
@@ -155,7 +168,7 @@ func hlwyCancelJob(ctx context.Context, jobID int64, now time.Time) error {
 		}
 		// 已经跑完的任务再点取消不能改成 canceled：那会把一次真实的采样
 		// 说成「用户主动放弃」，而它已经在报告里给出了结论。
-		if job.Status != model.AuditJobQueued && job.Status != model.AuditJobRunning {
+		if job.Status != model.AuditJobQueued && job.Status != model.AuditJobRunning && job.Status != hlwyResumePending && job.Status != hlwyPaused && job.Status != hlwyPausing {
 			return nil
 		}
 		if err := tx.Model(&model.ModelAuditJob{}).
@@ -167,7 +180,7 @@ func hlwyCancelJob(ctx context.Context, jobID int64, now time.Time) error {
 			return err
 		}
 		var pending []model.ModelAuditResult
-		if err := tx.Where("job_id = ? AND status = ?", jobID, model.AuditResultPending).
+		if err := tx.Where("job_id = ? AND status IN ?", jobID, []string{model.AuditResultPending, hlwyPaused, hlwyPausing}).
 			Order("id ASC").Find(&pending).Error; err != nil {
 			return err
 		}
@@ -179,13 +192,24 @@ func hlwyCancelJob(ctx context.Context, jobID int64, now time.Time) error {
 				"next_retry_at": nil,
 				"finished_at":   now,
 			}
-			if optsErr == nil {
+			if optsErr == nil && res.Report != "" {
+				if rep, err := model.ParseHlwyReport(res.Report); err == nil {
+					rep.BaselineComparison.Execution = model.HlwyExecutionCanceled
+					rep.BaselineComparison.StopReason = "canceled"
+					hlwyRefreshReport(&rep, opts)
+					if token, err := rep.Encode(); err == nil {
+						updates["report"] = token
+						updates["score"] = rep.Score
+						updates["verdict"] = rep.Verdict
+					}
+				}
+			} else if optsErr == nil {
 				if report, ok := hlwyCanceledReport(res, opts); ok {
 					updates["report"] = report
 				}
 			}
 			if err := tx.Model(&model.ModelAuditResult{}).
-				Where("id = ? AND status = ?", res.ID, model.AuditResultPending).
+				Where("id = ? AND status = ?", res.ID, res.Status).
 				Updates(updates).Error; err != nil {
 				return err
 			}

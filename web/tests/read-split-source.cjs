@@ -11,7 +11,11 @@ function readSplitSource(filename, encoding = 'utf8') {
             'use-audit-page-state.tsx', 'use-audit-report-view.tsx',
             'use-audit-page-actions.tsx', 'audit-params.tsx', 'audit-report-view.tsx',
         ],
-        '/components/modules/model-audit/PelicanTest.tsx': ['PelicanTest.tsx', 'CreativeCard.tsx'],
+        '/components/modules/model-audit/PelicanTest.tsx': [
+            'PelicanTest.tsx', 'CreativeCard.tsx', 'CreativeRoundComposer.tsx', 'CreativeRoundToolbar.tsx',
+            'CreativeDialogs.tsx', 'CreativeItemControls.tsx', 'creative-control-model.ts',
+            'use-creative-clock.ts', 'use-creative-artifacts.ts',
+        ],
         '/components/modules/log/index.tsx': [
             'index.tsx', 'log-page-model.tsx', 'use-log-page-state.tsx',
             'use-log-page-controls.tsx', 'log-request-page.tsx', 'log-filter-bar.tsx',
@@ -34,4 +38,13 @@ function readSplitSource(filename, encoding = 'utf8') {
     return readFileSync(filename, encoding);
 }
 
-module.exports = { readSplitSource };
+// Use the integrated Simplified Chinese catalog, not an implementation-copy of the labels.
+const zh = require('../public/locale/zh_hans.json');
+const testIntl = {
+    useLocale: () => 'zh-CN',
+    useTranslations: (namespace = '') => (key, vars = {}) => {
+        const msg = [namespace,key].filter(Boolean).join('.').split('.').reduce((v,k) => v?.[k], zh);
+        return typeof msg === 'string' ? msg.replace(/\{(\w+)\}/g, (s,k) => vars[k] ?? s) : key;
+    },
+};
+module.exports = { readSplitSource, testIntl };

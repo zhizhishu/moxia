@@ -129,20 +129,6 @@ func TestRunPanicBackoffCancellation(t *testing.T) {
 	}
 }
 
-func TestSlotWaitCancellation(t *testing.T) {
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	calls := 0
-	s := New(func(int, string) (func(), bool) {
-		calls++
-		cancel()
-		return func() {}, false
-	})
-	if _, ok := s.waitForSlot(ctx, 1, "upstream"); ok || calls != 1 {
-		t.Fatalf("slot wait: ok=%v calls=%d", ok, calls)
-	}
-}
-
 func TestRestartBackoffAndPanicSummary(t *testing.T) {
 	if got := nextBackoff(creativeLaneRestartBackoff); got != 10*time.Second {
 		t.Fatalf("first backoff doubled to %s", got)

@@ -5,6 +5,7 @@ import { ArrowRight, Check, ChevronDown, CircleAlert, Info, Loader2, RotateCcw, 
 import { useTranslations } from 'next-intl';
 import { getModelIcon } from '@/lib/model-icons';
 import { cn } from '@/lib/utils';
+import { FingerprintSampleCard } from './FingerprintSampleCard';
 import { MicroBars } from '../../ui/micro-bars';
 import { NumberTicker } from '../../ui/number-ticker';
 import { describeDecision, formatProbability, type FingerprintCandidate, type FingerprintSummary } from './fingerprint';
@@ -140,9 +141,10 @@ export function FingerprintCard({
     // 思考吃光额度时只有一条回答参与排名：这会儿说"和声明一致"和主卡那句"指纹无法判断"
     // 直接打架，说"不是一个家族"更是拿一条样本定罪。所以该场景不给任何声明匹配徽标，
     // 只保留参考排名（同"保留排名、不给置信度"的口径）。
-    if (ranked && !budget) {
+    if (ranked && !budget && summary.decision === 'scorable') {
         if (!declaredCandidate) verdict = { text: '参考库中没有所选型号', tone: 'muted' };
         else if (declaredRank === 1) verdict = { text: '与声明的型号一致', tone: 'pass' };
+        else if (summary.scoreMode === 'shortlist_0.3') verdict = { text: t('fingerprint.detail.review'), tone: 'muted' };
         else if (declaredCandidate.familyName && declaredCandidate.familyName === top.familyName)
             verdict = { text: '同系列、不同型号 · 待复核', tone: 'warn' };
         else verdict = { text: '模型系列不同 · 待复核', tone: 'fail' };
@@ -254,14 +256,16 @@ export function FingerprintCard({
             </div>
 
             {/* 2. 三条样本 + 像不像模型手写 */}
+            {!summary.samples.length && <p className="mx-4 mt-2 text-xs text-muted-foreground">{t('fingerprint.detail.legacy')}</p>}
             {summary.samples.length > 0 && (
                 <div className="mt-3 px-4">
                     <div className="flex items-end justify-between gap-3">
                         <p className="text-[11px] text-muted-foreground">每条回答取到的数字量</p>
-                        <MicroBars values={summary.samples.map((sample) => sample.parsed)} className="shrink-0" />
+                        {summary.samples.every(s => !s.attempts) && <MicroBars values={summary.samples.map((sample) => sample.parsed)} className="shrink-0" />}
                     </div>
                     <div className="mt-2 grid grid-cols-4 gap-2 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-4 [&>*]:min-w-0 [&>*]:md:col-span-4 [&>*]:lg:col-span-4">
                         {summary.samples.map((sample) => {
+                            if (sample.attempts) return <FingerprintSampleCard key={sample.index} sample={sample} />;
                             const ratio = sample.expected ? Math.min(100, (sample.parsed / sample.expected) * 100) : sample.accepted ? 100 : 30;
                             return (
                                 <div
@@ -299,6 +303,7 @@ export function FingerprintCard({
                                             style={{ width: `${ratio}%` }}
                                         />
                                     </div>
+                                    <p className="mt-1 text-[10px] text-muted-foreground">{t('fingerprint.detail.legacy')}</p>
                                     {sample.anomalous && <p className="mt-1 truncate text-[10px] text-amber-700 dark:text-amber-300">取值偏大</p>}
                                     {(sample.reason || !sample.accepted) && (
                                         <p className="mt-1 break-words text-[10px] text-amber-700 dark:text-amber-300">

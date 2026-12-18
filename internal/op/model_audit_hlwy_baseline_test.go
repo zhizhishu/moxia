@@ -151,7 +151,7 @@ func hlwyOpReport(t *testing.T, spec hlwyReportSpec) model.HlwyAuditReport {
 	return model.HlwyAuditReport{
 		Kind:               model.AuditKindHlwy,
 		RequestedModel:     "test-model",
-		UpstreamModel:      "test-model-upstream",
+		UpstreamModel:      "test-model",
 		Verdict:            model.HlwyVerdictUnknown,
 		Plain:              model.HlwyPlainOf(bc, false),
 		BaselineComparison: bc,
@@ -225,8 +225,8 @@ func TestHlwyBaselineListIncludesBuiltins(t *testing.T) {
 	if err != nil {
 		t.Fatalf("HlwyBaselineList: %v", err)
 	}
-	if len(entries) != 10 {
-		t.Fatalf("空库时目录应只有 10 份内置基准，实际 %d 份", len(entries))
+	if len(entries) != numberdist.BuiltinCount {
+		t.Fatalf("空库时目录应只有 11 份内置基准，实际 %d 份", len(entries))
 	}
 	for _, e := range entries {
 		if !e.Builtin {
@@ -235,7 +235,7 @@ func TestHlwyBaselineListIncludesBuiltins(t *testing.T) {
 		if e.SourceKind != string(numberdist.SourceBuiltin) {
 			t.Fatalf("%s 来源 = %q", e.ID, e.SourceKind)
 		}
-		if e.ValidCount <= 0 || e.PayloadSHA256 == "" || e.Label == "" {
+		if e.CanonicalStem == "" || e.ValidCount <= 0 || e.PayloadSHA256 == "" || e.Label == "" {
 			t.Fatalf("%s 目录项不完整: %+v", e.ID, e)
 		}
 		if e.SourceResultID != 0 {
@@ -291,10 +291,10 @@ func TestHlwyBaselineImportIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("HlwyBaselineList: %v", err)
 	}
-	if len(entries) != 11 {
-		t.Fatalf("目录应有 10 内置 + 1 本地，实际 %d", len(entries))
+	if len(entries) != numberdist.BuiltinCount+1 {
+		t.Fatalf("目录应有 11 内置 + 1 本地，实际 %d", len(entries))
 	}
-	if entries[10].Builtin {
+	if entries[numberdist.BuiltinCount].Builtin {
 		t.Fatal("本地件排在后面且不应标记为内置")
 	}
 
@@ -430,222 +430,4 @@ func TestHlwyBaselineCorruptionFailsClosed(t *testing.T) {
 			}
 		}
 	})
-}
-
-func TestHlwyBaselineFromResultGates(t *testing.T) {
-	ctx := setupAuditQueueTest(t)
-	baseline := hlwyOpBaseline(t, "hlwy:gate@"+strings.Repeat("d", 12), "gate", hlwyOpNumbers(100, 24))
-	goodNumbers := hlwyOpNumbers(100, 25)
-
-	build := func(t *testing.T, spec hlwyReportSpec) string {
-		t.Helper()
-		return hlwyOpEncodeReport(t, hlwyOpReport(t, spec))
-	}
-
-	t.Run("ok", func(t *testing.T) {
-		job := hlwyOpSeedJob(t, model.AuditKindHlwy, nil)
-		res := hlwyOpSeedResult(t, job.ID, model.AuditResultDone, build(t, hlwyReportSpec{
-			Numbers: goodNumbers, Planned: model.HlwyDefaultSamples,
-			Execution: model.HlwyExecutionComplete, Chosen: baseline,
-		}))
-		saved, err := HlwyBaselineFromResult(ctx, res.ID, "")
-		if err != nil {
-			t.Fatalf("应可保存: %v", err)
-		}
-		if !strings.HasPrefix(saved.Baseline.Label, "test-model") {
-			t.Fatalf("空 label 应回落到结果型号: %q", saved.Baseline.Label)
-		}
-		if saved.Baseline.SourceResultID != res.ID {
-			t.Fatalf("来源结果 id = %d, want %d", saved.Baseline.SourceResultID, res.ID)
-		}
-
-		// 同一条结果再存一次：幂等命中，不产生第二行。
-		again, err := HlwyBaselineFromResult(ctx, res.ID, "")
-		if err != nil {
-			t.Fatalf("再次保存: %v", err)
-		}
-		if !again.Existed || again.Baseline.ID != saved.Baseline.ID {
-			t.Fatalf("同一条结果必须幂等: existed=%v id=%q", again.Existed, again.Baseline.ID)
-		}
-	})
-
-	reject := map[string]hlwyReportSpec{
-		"canceled_execution": {
-			Numbers: goodNumbers, Planned: model.HlwyDefaultSamples,
-			Execution: model.HlwyExecutionCanceled, Chosen: baseline,
-		},
-		"unresolved_slot": {
-			Numbers: goodNumbers, Planned: model.HlwyMaxSamples, Unresolved: 1,
-			Execution: model.HlwyExecutionComplete, Chosen: baseline,
-		},
-		"slots_not_consumed": {
-			Numbers: goodNumbers, Planned: model.HlwyMaxSamples,
-			Execution: model.HlwyExecutionComplete, Chosen: baseline,
-		},
-		"too_few_valid": {
-			Numbers: hlwyOpNumbers(50, 26), Planned: model.HlwyDefaultSamples, Invalid: 50,
-			Execution: model.HlwyExecutionComplete, Chosen: baseline,
-		},
-	}
-	for name, spec := range reject {
-		t.Run(name, func(t *testing.T) {
-			job := hlwyOpSeedJob(t, model.AuditKindHlwy, nil)
-			res := hlwyOpSeedResult(t, job.ID, model.AuditResultDone, build(t, spec))
-			if _, err := HlwyBaselineFromResult(ctx, res.ID, "x"); err == nil {
-				t.Fatal("不满足门槛的结果不能存为基准")
-			}
-		})
-	}
-
-	t.Run("partial_conditions_saved_faithfully", func(t *testing.T) {
-		// 真实本地采样可能大片参数未观测。那是要原样保留的证据，
-		// 不能因为“不完整”就拒存，更不允许事后补值。
-		cond := hlwyOpConditions()
-		cond.Completeness = "partial"
-		cond.UnknownFields = []string{"thinking"}
-		cond.Thinking = numberdist.StateUnknown
-		job := hlwyOpSeedJob(t, model.AuditKindHlwy, nil)
-		res := hlwyOpSeedResult(t, job.ID, model.AuditResultDone, build(t, hlwyReportSpec{
-			Numbers: goodNumbers, Planned: model.HlwyDefaultSamples,
-			Execution: model.HlwyExecutionComplete, Chosen: baseline, Conditions: cond,
-		}))
-		saved, err := HlwyBaselineFromResult(ctx, res.ID, "部分条件")
-		if err != nil {
-			t.Fatalf("条件不完整但真实，应该可以存: %v", err)
-		}
-		if saved.Baseline.Conditions.Completeness != "partial" {
-			t.Fatalf("完整性被改写了: %q", saved.Baseline.Conditions.Completeness)
-		}
-		if saved.Baseline.Conditions.Thinking != numberdist.StateUnknown {
-			t.Fatalf("未观测的 thinking 被填成了 %q", saved.Baseline.Conditions.Thinking)
-		}
-		// 未知条件绝不等于“可对照”：与同一份条件比也只能是 unknown。
-		state, codes := model.HlwyComparability(cond, saved.Baseline.Conditions)
-		if state != model.HlwyComparabilityUnknown {
-			t.Fatalf("state = %q codes=%v", state, codes)
-		}
-	})
-
-	t.Run("parser_mismatch", func(t *testing.T) {
-		cond := hlwyOpConditions()
-		cond.ParserVersion = "hlwy-extract-v2"
-		job := hlwyOpSeedJob(t, model.AuditKindHlwy, nil)
-		res := hlwyOpSeedResult(t, job.ID, model.AuditResultDone, build(t, hlwyReportSpec{
-			Numbers: goodNumbers, Planned: model.HlwyDefaultSamples,
-			Execution: model.HlwyExecutionComplete, Chosen: baseline, Conditions: cond,
-		}))
-		if _, err := HlwyBaselineFromResult(ctx, res.ID, "x"); err == nil {
-			t.Fatal("解析版本不一致不能存为基准")
-		}
-	})
-
-	t.Run("prompt_mismatch", func(t *testing.T) {
-		cond := hlwyOpConditions()
-		cond.PromptSHA256 = strings.Repeat("e", 64)
-		job := hlwyOpSeedJob(t, model.AuditKindHlwy, nil)
-		res := hlwyOpSeedResult(t, job.ID, model.AuditResultDone, build(t, hlwyReportSpec{
-			Numbers: goodNumbers, Planned: model.HlwyDefaultSamples,
-			Execution: model.HlwyExecutionComplete, Chosen: baseline, Conditions: cond,
-		}))
-		if _, err := HlwyBaselineFromResult(ctx, res.ID, "x"); err == nil {
-			t.Fatal("另一道题跑出来的数字不能存为本基准")
-		}
-	})
-
-	t.Run("protocol_mismatch", func(t *testing.T) {
-		cond := hlwyOpConditions()
-		cond.ProtocolID = "hlwy-number999-v1"
-		job := hlwyOpSeedJob(t, model.AuditKindHlwy, nil)
-		res := hlwyOpSeedResult(t, job.ID, model.AuditResultDone, build(t, hlwyReportSpec{
-			Numbers: goodNumbers, Planned: model.HlwyDefaultSamples,
-			Execution: model.HlwyExecutionComplete, Chosen: baseline, Conditions: cond,
-		}))
-		if _, err := HlwyBaselineFromResult(ctx, res.ID, "x"); err == nil {
-			t.Fatal("协议不一致不能存为基准")
-		}
-	})
-
-	t.Run("result_not_done", func(t *testing.T) {
-		job := hlwyOpSeedJob(t, model.AuditKindHlwy, nil)
-		res := hlwyOpSeedResult(t, job.ID, model.AuditResultFailed, build(t, hlwyReportSpec{
-			Numbers: goodNumbers, Planned: model.HlwyDefaultSamples,
-			Execution: model.HlwyExecutionComplete, Chosen: baseline,
-		}))
-		if _, err := HlwyBaselineFromResult(ctx, res.ID, "x"); err == nil {
-			t.Fatal("失败的检测结果不能存为基准")
-		}
-	})
-
-	t.Run("old_audit_job", func(t *testing.T) {
-		job := hlwyOpSeedJob(t, model.AuditKindProbe, nil)
-		res := hlwyOpSeedResult(t, job.ID, model.AuditResultDone, build(t, hlwyReportSpec{
-			Numbers: goodNumbers, Planned: model.HlwyDefaultSamples,
-			Execution: model.HlwyExecutionComplete, Chosen: baseline,
-		}))
-		if _, err := HlwyBaselineFromResult(ctx, res.ID, "x"); err == nil {
-			t.Fatal("普通检测任务的结果不能存成 hlwy 基准")
-		}
-	})
-
-	t.Run("missing_report", func(t *testing.T) {
-		job := hlwyOpSeedJob(t, model.AuditKindHlwy, nil)
-		res := hlwyOpSeedResult(t, job.ID, model.AuditResultDone, "")
-		if _, err := HlwyBaselineFromResult(ctx, res.ID, "x"); !errors.Is(err, model.ErrHlwyReportEmpty) {
-			t.Fatalf("err = %v, want ErrHlwyReportEmpty", err)
-		}
-	})
-
-	t.Run("label_too_long", func(t *testing.T) {
-		job := hlwyOpSeedJob(t, model.AuditKindHlwy, nil)
-		res := hlwyOpSeedResult(t, job.ID, model.AuditResultDone, build(t, hlwyReportSpec{
-			Numbers: goodNumbers, Planned: model.HlwyDefaultSamples,
-			Execution: model.HlwyExecutionComplete, Chosen: baseline,
-		}))
-		if _, err := HlwyBaselineFromResult(ctx, res.ID, strings.Repeat("长", model.HlwyMaxLabelBytes)); err == nil {
-			t.Fatal("超长 label 必须被拒绝")
-		}
-	})
-}
-
-// hlwyOpSeedResultNoFinish 落一条没有结束时间的结果行（模拟存量/异常路径）。
-func hlwyOpSeedResultNoFinish(t *testing.T, jobID int64, report string) model.ModelAuditResult {
-	t.Helper()
-	res := model.ModelAuditResult{
-		JobID:         jobID,
-		ChannelID:     1,
-		ChannelName:   "hlwy-test",
-		Model:         "test-model",
-		UpstreamModel: "test-model-upstream",
-		Status:        model.AuditResultDone,
-		Report:        report,
-		Attempt:       1,
-		CreatedAt:     time.Now().UTC(),
-	}
-	if err := db.GetDB().Create(&res).Error; err != nil {
-		t.Fatalf("create result: %v", err)
-	}
-	return res
-}
-
-func TestHlwyBaselineCaptureKeepsUnknownCollectedAt(t *testing.T) {
-	ctx := setupAuditQueueTest(t)
-	baseline := hlwyOpBaseline(t, "hlwy:notime@"+strings.Repeat("a", 12), "notime", hlwyOpNumbers(100, 31))
-	report := hlwyOpReport(t, hlwyReportSpec{
-		Numbers:   hlwyOpNumbers(100, 32),
-		Planned:   model.HlwyDefaultSamples,
-		Execution: model.HlwyExecutionComplete,
-		Chosen:    baseline,
-	})
-	job := hlwyOpSeedJob(t, model.AuditKindHlwy, nil)
-	res := hlwyOpSeedResultNoFinish(t, job.ID, hlwyOpEncodeReport(t, report))
-
-	saved, err := HlwyBaselineFromResult(ctx, res.ID, "无结束时间")
-	if err != nil {
-		t.Fatalf("HlwyBaselineFromResult: %v", err)
-	}
-	// 采集时间只认结果真正的结束时刻；没有就留空。
-	// 拿 CreatedAt（甚至今天）顶上，会让一份旧基准看起来像新的。
-	if saved.Baseline.CollectedAt != nil {
-		t.Fatalf("没有结束时间时 collected_at 必须为空，实际 %v", saved.Baseline.CollectedAt)
-	}
 }

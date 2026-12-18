@@ -1,7 +1,6 @@
 'use strict';
 
 // Run from web: node --test tests/hlwy-page.test.cjs
-
 const test = require('node:test');
 const assert = require('node:assert');
 const { setImmediate } = require('node:timers/promises');
@@ -21,15 +20,6 @@ const {
     translate,
     widgets,
 } = require('./hlwy-harness.cjs');
-
-/**
- * 检测页上的「基准对照」模式。
- *
- * 这一页只允许存在一个提交动作：切模式换的是按钮的含义（disabled/onClick/文案），
- * 不是再挂一个按钮出来。所以下面每条断言都在数"屏幕上有没有第二个提交入口"，
- * 以及"没读到计划时它敢不敢让用户按"。
- */
-
 const PLAN_OK = {
     kind: 'hlwy_compare',
     enabled: true,
@@ -41,7 +31,6 @@ const PLAN_OK = {
     baseline: { id: 'hlwy:base@abc123456789', label: '社区基准', source_kind: 'builtin_hlwy' },
     conditions_note: '',
 };
-
 function page(options = {}) {
     const runtime = createRuntime();
     const state = {
@@ -65,7 +54,7 @@ function page(options = {}) {
     const { ModelAudit } = load('src/components/modules/model-audit/index.tsx', {
         react: runtime.react,
         'lucide-react': new Proxy({}, { get: (_, key) => key }),
-        'next-intl': { useTranslations: () => translate },
+        'next-intl': { useTranslations: () => (key, args) => key.startsWith('wave1.') ? [key, ...Object.values(args ?? {})].join(' ') : translate(key, args) },
         '@/api/endpoints/channel': {
             ChannelType: { Chat: 0, Anthropic: 2 },
             useChannelList: () => ({ data: state.channels, isLoading: false }),
@@ -110,7 +99,8 @@ function page(options = {}) {
                 },
             })),
             useAuditBudget: () => ({ data: { used: 37, limit: 200, remaining: 163 } }),
-            useAuditJobs: () => ({ data: [] }),
+            useAuditJobs: () => ({ data: options.jobs ?? [] }),
+            useCreativeRounds: () => ({ data: options.rounds ?? [] }),
             useScheduledAudit: () => ({ data: undefined }),
             // hlwy 侧：每个 hook 都给能观测的替身，不发请求。
             useHlwyBaselines: () => ({ data: { baselines: options.baselines ?? [] }, isLoading: false }),
@@ -218,20 +208,19 @@ function page(options = {}) {
 // 页面上唯一的提交按钮：「开始检测 · N 个模型 · 约 X 次」。
 const submitButton = (tree) =>
     findElement(tree, (node) => node.type === 'Button' && squash(node).startsWith('开始检测'));
-
 function submitButtons(tree) {
     return findAll(tree, (node) => node.type === 'Button' && squash(node).startsWith('开始检测'));
 }
-
 test('mounting the page never submits and never reads a comparison plan', () => {
-    const p = page();
+    const p = page({ jobs: [{ status: 'queued' }, { status: 'paused' }], rounds: [{ active: 8 }] });
     const tree = p.render();
+    assert.match(squash(tree), /wave1.taskScope 0 1 0 1 2/);
+    assert.match(squash(tree), /wave1.roundScope 1/);
     assert.equal(p.state.enqueued.length, 0);
     assert.equal(p.state.auditEnqueued.length, 0);
     assert.equal(p.state.toasts.length, 0, 'no toast, no silent action');
     assert.equal(p.state.planCalls.at(-1).enabled, false, 'no plan request while not in comparison mode');
 });
-
 test('turning on 数字习惯 keeps the one submit button and only then reads a plan', () => {
     const p = page();
     let tree = p.render();
@@ -246,7 +235,6 @@ test('turning on 数字习惯 keeps the one submit button and only then reads a 
     assert.equal(p.state.enqueued.length, 0, 'ticking submits nothing');
     assert.equal(p.state.auditEnqueued.length, 0);
 });
-
 test('without a readable plan the button stays off and says why', () => {
     const p = page({ plan: { data: undefined, error: new Error('boom'), isLoading: false } });
     let tree = p.render();
@@ -257,10 +245,9 @@ test('without a readable plan the button stays off and says why', () => {
     const body = squash(tree);
     assert.match(body, /计划没读出来：boom/);
     // 没读到计划就没有调用上限可写：不拿旧数字冒充「最多调用 N 次」。
-    assert.match(body, /数字习惯的调用上限要等计划读出来才知道/);
+    assert.match(body, /wave1.hlwyNoPlan/);
     assert.equal(/最多调用\d+次/.test(body), false, 'no invented call cap is shown');
 });
-
 test('a loaded plan shows its call cap and enables the button', () => {
     const p = page({
         plan: { data: PLAN_OK, error: undefined, isLoading: false },
@@ -273,9 +260,8 @@ test('a loaded plan shows its call cap and enables the button', () => {
 
     const button = submitButton(tree);
     assert.equal(button.props.disabled, false);
-    assert.match(squash(tree), /最多调用100次，会消耗渠道额度/);
+    assert.match(squash(tree), /wave1.hlwyBilling 100/);
 });
-
 test('the comparison submission carries only the comparison fields', async () => {
     const p = page({
         plan: { data: PLAN_OK, error: undefined, isLoading: false },
@@ -313,9 +299,9 @@ test('the comparison submission carries only the comparison fields', async () =>
     assert.equal(p.state.toasts.length, 1);
     assert.equal(p.state.toasts[0][0], 'success');
 });
-
-test('数字习惯 with other checks ticked submits two kinds of job, each with its own fields', async () => {
+test('mapped identity selects the exact reference; submission retains the request alias for both job kinds', async () => {
     const p = page({
+        channels: [{ raw: { id: 7, name: 'c', enabled: true, type: 2, selected_models: ['public-alias'], model_mapping: { 'public-alias': 'gpt-test' } } }],
         plan: { data: PLAN_OK, error: undefined, isLoading: false },
         settings: [{ key: 'model_audit_hlwy_enabled', value: 'true' }],
         baselines: [baselineEntryFixture({ id: 'hlwy:auto@1', source_kind: 'builtin_hlwy', declared_model: 'gpt-test' })],
@@ -330,8 +316,8 @@ test('数字习惯 with other checks ticked submits two kinds of job, each with 
     assert.equal('hlwy' in p.state.auditEnqueued[0], false);
     assert.equal(p.state.enqueued.length, 1, 'and 数字习惯 as its own comparison job');
     assert.equal(p.state.enqueued[0].hlwy.baseline_id, 'hlwy:auto@1');
+    assert.deepEqual(p.state.enqueued[0].models, ['public-alias']);
 });
-
 test('the feature flag off blocks only new submissions, and says so', () => {
     const p = page({ plan: { data: PLAN_OK, error: undefined, isLoading: false } });
     let tree = p.render();
@@ -344,7 +330,6 @@ test('the feature flag off blocks only new submissions, and says so', () => {
     assert.match(squash(tree), /基准对照已在设置里关闭/);
     assert.equal(p.state.enqueued.length, 0);
 });
-
 test('the plan request follows the chosen baseline and sample count', () => {
     const p = page({ plan: { data: PLAN_OK, error: undefined, isLoading: false } });
     p.chooseHlwy(p.render());
@@ -360,7 +345,6 @@ test('the plan request follows the chosen baseline and sample count', () => {
     assert.equal(last.baselineId, 'hlwy:base@abc123456789');
     assert.equal(last.enabled, true);
 });
-
 test('a picked baseline that the server now rejects blocks submission', () => {
     // 选的时候目录里还是好的，等计划回来时这份件已被标成校验没过：
     // 这时按钮要关掉并说明原因，而不是让服务端去拒一次。
@@ -384,7 +368,6 @@ test('a picked baseline that the server now rejects blocks submission', () => {
     assert.match(squash(tree), /选中的基准现在不能用/);
     assert.equal(p.state.enqueued.length, 0);
 });
-
 test('rerunning refills the form from the stored report and enqueues nothing', () => {
     const stored = reportFixture({
         baseline_comparison: comparisonFixture({
@@ -406,7 +389,7 @@ test('rerunning refills the form from the stored report and enqueues nothing', (
     findElement(tree, node => node.type === 'button' && text(node).includes('未启用')).props.onClick();
     tree = p.render();
     // 报告从「记录」里打开：队列只交出一份 JSON 字符串，页面现解析。
-    findElement(tree, (node) => node.type === 'button' && text(node).trim() === '任务').props.onClick();
+    findElement(tree, (node) => node.type === 'button' && text(node).trim().startsWith('任务')).props.onClick();
     tree = p.render();
     p.queue().onOpenReport({
         id: 41,
@@ -446,7 +429,6 @@ test('rerunning refills the form from the stored report and enqueues nothing', (
     // 报告收起来了：旧的结论不该继续挂在"这一次"下面。
     assert.equal(p.state.cardProps.length, cardsBefore, 'the report card is gone after rerun');
 });
-
 test('a rerun whose original channel is gone is blocked, not quietly moved elsewhere', () => {
     const stored = reportFixture({
         baseline_comparison: comparisonFixture({
@@ -462,7 +444,7 @@ test('a rerun whose original channel is gone is blocked, not quietly moved elsew
         channels: [{ raw: { id: 7, name: 'ch-7', enabled: true, type: 2, selected_models: ['gpt-test'] } }],
     });
     let tree = p.render();
-    findElement(tree, (node) => node.type === 'button' && text(node).trim() === '任务').props.onClick();
+    findElement(tree, (node) => node.type === 'button' && text(node).trim().startsWith('任务')).props.onClick();
     tree = p.render();
     p.queue().onOpenReport({
         id: 42,

@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
+import { useTranslations } from 'next-intl';
 import type { CSSProperties } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Switch } from '@/components/ui/switch';
@@ -50,6 +51,7 @@ export function HlwyModePanel({
     planLoading,
     planError,
 }: HlwyModePanelProps) {
+    const t = useTranslations('modelAudit.hlwyControl');
     const { data: catalog, isLoading: catalogLoading, error: catalogError, refetch: refetchCatalog } =
         useHlwyBaselines();
     const importBaseline = useImportHlwyBaseline();
@@ -76,7 +78,7 @@ export function HlwyModePanel({
                 value: entry.id,
                 label: hlwyBaselineOptionLabel(entry),
                 // keywords 是搜索用的**一串文本**，不是字符串数组。
-                keywords: [entry.label, entry.source_kind, hlwySourceLabel(entry.source_kind), entry.declared_model, entry.collected_at, entry.valid_count].filter((value) => value != null).join(' '),
+                keywords: [entry.label, entry.canonical_stem, entry.source_kind, hlwySourceLabel(entry.source_kind), entry.declared_model, entry.collected_at, entry.valid_count].filter((value) => value != null).join(' '),
                 // 校验没过的件照样列出来（用户要知道它存在），但选不中：
                 // SearchableSelect 的 disabled 是真支持的（不触发 onValueChange）。
                 disabled: entry.unavailable === true,
@@ -204,6 +206,7 @@ export function HlwyModePanel({
                     <span>来源：{selected ? hlwySourceLabel(selected.source_kind) : '还没选'}</span>
                     <span>采集日期：{selected?.collected_at ? selected.collected_at.slice(0, 10) : '日期未知'}</span>
                     <span>有效样本：{selected?.valid_count != null ? `${selected.valid_count} 个` : '未知'}</span>
+                    {selected?.canonical_stem && <span>{t('canonicalVersion')}：<code>{selected.canonical_stem}</code></span>}
                     <span>声明模型：{selected?.declared_model || '未标注'}</span>
                 </div>
 

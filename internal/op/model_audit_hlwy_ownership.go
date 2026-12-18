@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/zhizhishu/moxia/internal/db"
@@ -41,6 +42,8 @@ type HlwyClaim struct {
 	Token string
 	// SelfCompare 表示主对照基准就是本结果自己采出来的那份样本。
 	SelfCompare bool
+	ElapsedMS   int64
+	Failures    int
 }
 
 // HlwyClaimResult 领取一条 hlwy 结果的执行权。
@@ -84,6 +87,7 @@ func HlwyClaimResult(ctx context.Context, in HlwyClaimInput, now time.Time) (Hlw
 		StartedAt:   now,
 		SelfCompare: selfCompare,
 	}
+	var blocked bool
 	err = db.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		locked, err := hlwyLockJob(tx, job.ID)
 		if err != nil {
@@ -91,6 +95,9 @@ func HlwyClaimResult(ctx context.Context, in HlwyClaimInput, now time.Time) (Hlw
 		}
 		if locked.Status == model.AuditJobCanceled {
 			return ErrHlwyJobCanceled
+		}
+		if locked.Status == hlwyPausing || locked.Status == hlwyPaused {
+			return ErrHlwyNotPending
 		}
 		var cur model.ModelAuditResult
 		if err := tx.Where("id = ?", res.ID).First(&cur).Error; err != nil {
@@ -101,7 +108,28 @@ func HlwyClaimResult(ctx context.Context, in HlwyClaimInput, now time.Time) (Hlw
 		}
 		attempt := cur.Attempt + 1
 		lease := AuditLeaseUntil(now)
-		rep := hlwyInitialReport(cur, opts, in.UpstreamModel, conditions, selfCompare)
+		rep := hlwyInitialReport(cur, opts, in.UpstreamModel, conditions, selfCompare).Filled()
+		if locked.Status == hlwyResumePending && cur.Attempt > 0 {
+			rep, err = hlwyResumeReport(cur, rep, opts)
+			if err != nil {
+				// Commit the blocked state, keep the exact report for inspection.
+				blocked = true
+				if err := tx.Model(&cur).Updates(map[string]any{"status": hlwyPaused, "error_msg": "续跑条件或断点不一致，未发起采样"}).Error; err != nil {
+					return err
+				}
+				return tx.Model(&model.ModelAuditJob{}).Where("id = ?", job.ID).Update("status", hlwyPaused).Error
+			}
+		} else if cur.Report != "" || cur.Attempt > 0 {
+			return ErrHlwyNotPending
+		}
+		if rep.Checkpoint == nil {
+			rep.Checkpoint = &model.HlwyCheckpoint{}
+		}
+		claim.ElapsedMS = rep.Checkpoint.ElapsedMS
+		claim.Failures = rep.Checkpoint.Failures
+		rep.Checkpoint.FailedAtClaim = rep.BaselineComparison.Counts.Failed
+		rep.Checkpoint.UnresolvedAtClaim = rep.BaselineComparison.Counts.Unresolved
+		rep.Checkpoint.StartedMS = now.UnixMilli()
 		if err := rep.Validate(); err != nil {
 			return fmt.Errorf("初始报告不自洽: %w", err)
 		}
@@ -116,11 +144,11 @@ func HlwyClaimResult(ctx context.Context, in HlwyClaimInput, now time.Time) (Hlw
 				"attempt":       attempt,
 				"next_retry_at": lease,
 				"report":        token,
-				"verdict":       model.HlwyVerdictUnknown,
-				"score":         0,
+				"verdict":       rep.Verdict,
+				"score":         rep.Score,
 				"finding_n":     0,
 				"error_msg":     "",
-				"duration_ms":   0,
+				"duration_ms":   claim.ElapsedMS,
 				"finished_at":   nil,
 			})
 		if upd.Error != nil {
@@ -128,6 +156,13 @@ func HlwyClaimResult(ctx context.Context, in HlwyClaimInput, now time.Time) (Hlw
 		}
 		if upd.RowsAffected == 0 {
 			return ErrHlwyNotPending
+		}
+		jobUpdates := map[string]any{"status": model.AuditJobRunning, "finished": 0}
+		if locked.StartedAt == nil {
+			jobUpdates["started_at"] = now
+		}
+		if err := tx.Model(&model.ModelAuditJob{}).Where("id = ?", job.ID).Updates(jobUpdates).Error; err != nil {
+			return err
 		}
 		claim.Attempt = attempt
 		claim.LeaseUntil = lease
@@ -137,5 +172,25 @@ func HlwyClaimResult(ctx context.Context, in HlwyClaimInput, now time.Time) (Hlw
 	if err != nil {
 		return HlwyClaim{}, err
 	}
+	if blocked {
+		return HlwyClaim{}, ErrHlwyControlConflict
+	}
 	return claim, nil
+}
+
+// hlwyLocalSourceResultID 只读取一行的来源结果 id（不解析内容、不校验）。
+//
+// 专用于离线重算时判断「这份基准是不是本结果自采的」：此时基准本体一律用冻结
+// 快照，不能因为库行坏了就把一次本可完成的读重算拦下来。查不到就返回 0。
+func hlwyLocalSourceResultID(ctx context.Context, id string) int64 {
+	if strings.TrimSpace(id) == "" {
+		return 0
+	}
+	var row model.ModelAuditHlwyBaseline
+	if err := db.GetDB().WithContext(ctx).
+		Select("id", "source_result_id").
+		Where("id = ?", id).First(&row).Error; err != nil {
+		return 0
+	}
+	return row.SourceResultID
 }

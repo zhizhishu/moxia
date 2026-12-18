@@ -259,3 +259,53 @@ func TestCreativeRoundRequestEffort(t *testing.T) {
 		}
 	}
 }
+
+func TestCreativeControlRoutesRequireAdminAndFencePNG(t *testing.T) {
+	ctx := setupSettingAuthTestDB(t)
+	admin := jwtBearer(t, seedSettingAuthSiteSecrets(t, ctx))
+	viewer, err := op.UserCreate(model.UserCreateRequest{Username: "control-viewer", Password: "password", Role: model.UserRoleUser, Status: model.UserStatusActive}, ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine := newCreativePNGEngine(t)
+	done := seedCreativePNGRow(t, model.CreativeDone)
+	const base = "/api/v1/model-audit/creative/"
+	for _, tail := range []string{fmt.Sprintf("items/%d/cancel", done), fmt.Sprintf("items/%d/retry", done), "rounds/r-png/pause", "rounds/r-png/resume", "rounds/r-png/cancel", "rounds/r-png/retry-failed"} {
+		rec := doSettingAuthRequest(engine, http.MethodPost, base+tail, jwtBearer(t, viewer), []byte("{}"))
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("%s: %d", tail, rec.Code)
+		}
+		rec = doCreativePNG(engine, http.MethodPost, base+tail, admin, []byte("not JSON"))
+		if rec.Code == http.StatusOK {
+			t.Fatalf("%s accepted non-JSON", tail)
+		}
+	}
+	for _, action := range []string{"cancel", "retry"} {
+		rec := doSettingAuthRequest(engine, http.MethodPost, base+fmt.Sprintf("items/%d/%s", done, action), admin, []byte("{}"))
+		if rec.Code != http.StatusConflict {
+			t.Fatalf("done %s %d", action, rec.Code)
+		}
+	}
+	rec := doCreativePNG(engine, http.MethodPost, creativePNGPath(done)+"?generation=2", admin, creativePNGUploadBytes(1))
+	if rec.Code != http.StatusOK || storedFromResponse(t, rec) {
+		t.Fatal(rec.Code, rec.Body.String())
+	}
+	rec = doSettingAuthRequest(engine, http.MethodGet, base+"rounds/r-png?view=progress", admin, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatal(rec.Code, rec.Body.String())
+	}
+	var body struct {
+		Data struct {
+			RoundID string           `json:"round_id"`
+			Items   []map[string]any `json:"items"`
+		} `json:"data"`
+	}
+	if e := json.Unmarshal(rec.Body.Bytes(), &body); e != nil || body.Data.RoundID != "r-png" || len(body.Data.Items) != 1 {
+		t.Fatal(rec.Body.String())
+	}
+	for _, field := range []string{"content", "raw", "png_data"} {
+		if _, ok := body.Data.Items[0][field]; ok {
+			t.Fatal(field, "unexpected")
+		}
+	}
+}

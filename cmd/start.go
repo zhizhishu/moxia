@@ -13,6 +13,7 @@ import (
 	"github.com/zhizhishu/moxia/internal/op"
 	"github.com/zhizhishu/moxia/internal/relay/balancer"
 	"github.com/zhizhishu/moxia/internal/server"
+	"github.com/zhizhishu/moxia/internal/server/handlers"
 	"github.com/zhizhishu/moxia/internal/task"
 	"github.com/zhizhishu/moxia/internal/utils/log"
 	"github.com/zhizhishu/moxia/internal/utils/shutdown"
@@ -84,6 +85,7 @@ var startCmd = &cobra.Command{
 		probeJobs := circuit_probe.DefaultService()
 		probeJobs.SetAuditPending(model_audit.Pending)
 		creativeJobs := creative_audit.New(model_audit.AcquireSlot)
+		handlers.SetCreativeRuntimeController(creativeJobs)
 		backgroundJobs := jobs.New(
 			jobs.Job{Name: "model-audit-queue", Run: model_audit.Run},
 			jobs.Job{Name: "model-audit-creative", Run: func(ctx context.Context) {

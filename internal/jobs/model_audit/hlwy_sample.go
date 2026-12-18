@@ -54,7 +54,7 @@ func (w *Worker) hlwyAskWithGateRetry(ctx context.Context, sender modelverify.Se
 		}
 		// Local rejection sent nothing. Poll cancellation every 200ms while waiting,
 		// including a final check before retrying. Real upstream 429 never retries.
-		if !modeltest.WaitChannelGateRoomFor(ctx, w.deps.HlwyGateBusyWait(channelID, rpmLimit), func() bool { return op.HlwyJobCanceled(jobID) }) {
+		if !modeltest.WaitChannelGateRoomFor(ctx, w.deps.HlwyGateBusyWait(channelID, rpmLimit), func() bool { return op.HlwyStopWaiting(jobID) }) {
 			return modelverify.Response{}, err
 		}
 	}

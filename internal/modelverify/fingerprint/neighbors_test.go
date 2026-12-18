@@ -36,6 +36,9 @@ func TestNeighborsMatchDetector(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if len(table.Models) != len(det.ModelIDs) {
+		t.Fatal("stale neighbor catalog contains missing or retired IDs")
+	}
 	for _, id := range det.ModelIDs {
 		list := table.Models[id]
 		if len(list) == 0 {

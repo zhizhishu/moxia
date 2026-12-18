@@ -40,6 +40,7 @@ export type HlwyBaselineEntry = {
     /** 'builtin_hlwy' | 'imported_hlwy' | 'local_capture'（后端权威，前端只映射文案）。 */
     source_kind: string;
     declared_model?: string;
+    canonical_stem?: string;
     api_type?: string;
     /** 采集日期。旧文件缺失/无效时为 null —— 前端只能说「日期未知」，不能补今天。 */
     collected_at?: string | null;
@@ -58,6 +59,9 @@ export type HlwyBaselineEntry = {
     unavailable?: boolean;
     reason_code?: string;
 };
+
+export type HlwyBaselineSummary = HlwyBaselineEntry;
+export type HlwyJobStatus = 'queued' | 'pending' | 'running' | 'pausing' | 'paused' | 'done' | 'canceled';
 
 export type HlwyBaselinesResponse = { baselines: HlwyBaselineEntry[] };
 
@@ -187,3 +191,17 @@ export function useRecompareHlwy() {
         },
     });
 }
+
+function useHlwyControl(action: 'pause' | 'resume') {
+    const client = useQueryClient();
+    return useMutation({
+        mutationFn: (jobID: number) => apiClient.post<{job_id: number; status: HlwyJobStatus}>(
+            action === 'pause' ? '/api/v1/model-audit/hlwy-pause' : '/api/v1/model-audit/hlwy-resume',
+            { job_id: jobID },
+        ),
+        onSuccess: () => { void client.invalidateQueries({ queryKey: ['model-audit'] }); },
+    });
+}
+
+export const usePauseHlwyJob = () => useHlwyControl('pause');
+export const useResumeHlwyJob = () => useHlwyControl('resume');

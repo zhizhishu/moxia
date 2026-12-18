@@ -5,16 +5,29 @@ import { apiClient, API_BASE_URL, authHeaders } from '../client';
 
 /* ------------------------------------------------------------------ *
  * 鹈鹕测试：同一道创作题发给几个模型，各交一份 SVG/HTML 并排看。
- * 每个模型 1 次请求，计入每日检测额度；7 天后自动删，收藏的保留。
+ * 每张逻辑卡预留一份额度；有界补试与手动重画须分开显示。
  * ------------------------------------------------------------------ */
 
 export type CreativeKind = 'pelican' | 'html' | 'custom';
 export type CreativeReasoningEffort = 'off' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
-export type CreativeStatus = 'pending' | 'running' | 'done' | 'invalid' | 'failed' | 'timeout';
+export type CreativeStatus = 'pending' | 'paused' | 'running' | 'retry_wait' | 'done' | 'invalid' | 'failed' | 'timeout' | 'canceled';
 
 export type CreativeItem = {
     id: number;
     round_id: string;
+    generation?: number;
+    paused_from?: string;
+    retry_count?: number;
+    max_retries?: number;
+    next_retry_at?: string;
+    wait_reason?: string;
+    finish_reason?: string;
+    artifact_truncated?: boolean;
+    raw_storage_truncated?: boolean;
+    stop_requested?: boolean;
+    dispatch_phase?: string;
+    auto_retry_invalid?: boolean;
+    attempt_deadline?: string;
     channel_id: number;
     channel_name: string;
     model: string;
@@ -62,25 +75,19 @@ export function useCreativeRounds(limit = 30) {
         queryFn: async () => apiClient.get<CreativeRound[]>(`/api/v1/model-audit/creative/rounds?limit=${limit}`),
         staleTime: 5_000,
         retry: false,
-        refetchInterval: (query) => {
-            const data = query.state.data as CreativeRound[] | undefined;
-            return data?.some((round) => round.active > 0) ? 4_000 : false;
-        },
+        refetchInterval: false,
     });
 }
 
-export function useCreativeRound(roundId: string) {
+export function useCreativeRound(roundId: string, enabled = true) {
     // 同上：isError 会透到 PelicanTest，页面显示「读取失败 + 重试」而不是「图都删掉了」。
     return useQuery({
         queryKey: ['model-audit', 'creative', 'round', roundId],
-        queryFn: async () => apiClient.get<CreativeItem[]>(`/api/v1/model-audit/creative/rounds/${encodeURIComponent(roundId)}`),
-        enabled: roundId !== '',
-        staleTime: 2_000,
+        queryFn: async ({ signal }) => apiClient.get<CreativeItem[]>(`/api/v1/model-audit/creative/rounds/${encodeURIComponent(roundId)}`, undefined, { signal }),
+        enabled: enabled && roundId !== '',
+        staleTime: Infinity,
         retry: false,
-        refetchInterval: (query) => {
-            const data = query.state.data as CreativeItem[] | undefined;
-            return data?.some((item) => item.status === 'pending' || item.status === 'running') ? 3_000 : false;
-        },
+        refetchInterval: false,
     });
 }
 
@@ -92,8 +99,10 @@ function invalidateCreative(queryClient: ReturnType<typeof useQueryClient>) {
 export function useCreateCreativeRound() {
     const queryClient = useQueryClient();
     return useMutation({
-        mutationFn: async (payload: { kind: CreativeKind; prompt?: string; targets: CreativeTarget[]; reasoning_effort?: CreativeReasoningEffort }) =>
-            apiClient.post<{ round_id: string; ids: number[] }>('/api/v1/model-audit/creative/rounds', payload),
+        networkMode: 'always',
+        retry: false,
+        mutationFn: async (payload: { kind: CreativeKind; prompt?: string; targets: CreativeTarget[]; reasoning_effort?: CreativeReasoningEffort; auto_retry_invalid?: boolean }) =>
+            globalThis.navigator?.onLine === false ? Promise.reject(new Error('Offline')) : apiClient.post<{ round_id: string; ids: number[] }>('/api/v1/model-audit/creative/rounds', payload),
         onSuccess: () => invalidateCreative(queryClient),
     });
 }
@@ -130,16 +139,16 @@ export function useClearUnpinnedCreatives() {
  * 鉴权头复用 client.ts 的 authHeaders）。已存过（服务端防重复）时返回 stored=false，
  * 不覆盖。
  */
-export async function uploadCreativePNG(id: number, blob: Blob): Promise<{ stored: boolean }> {
+export async function uploadCreativePNG(id: number, blob: Blob, generation = 1): Promise<{ stored: boolean }> {
     const headers = authHeaders();
     headers.set('Content-Type', 'image/png');
-    const res = await fetch(`${API_BASE_URL}/api/v1/model-audit/creative/items/${id}/png`, {
+    const res = await fetch(`${API_BASE_URL}/api/v1/model-audit/creative/items/${id}/png?generation=${generation}`, {
         method: 'POST',
         headers,
         body: blob,
     });
-            const contentType = res.headers.get('content-type') || '';
-            const payload = contentType.includes('application/json') ? await res.json() : await res.text();
+    const contentType = res.headers.get('content-type') || '';
+    const payload = contentType.includes('application/json') ? await res.json() : await res.text();
     if (!res.ok) {
         const message =
             payload && typeof payload === 'object' && 'message' in payload && typeof payload.message === 'string'
@@ -157,3 +166,6 @@ export async function uploadCreativePNG(id: number, blob: Blob): Promise<{ store
 export function fetchCreativePNG(id: number, signal?: AbortSignal): Promise<Blob> {
     return apiClient.getBlob(`/api/v1/model-audit/creative/items/${id}/png`, { signal });
 }
+
+export * from './creative-control';
+export * from './creative-progress';

@@ -70,3 +70,16 @@ func TestInferFamiliesNewFamiliesAreSelfConsistent(t *testing.T) {
 		}
 	}
 }
+
+func TestMuseBoundary(t *testing.T) {
+	for _, name := range []string{"Muse", "acme/muse-ember-1.1", "MUSE-EMBER-1.1"} {
+		if !FamiliesIntersect(InferFamilies(name), []string{"muse"}) {
+			t.Errorf("missed %s", name)
+		}
+	}
+	for _, name := range []string{"amusement", "museum", "amuse-ember"} {
+		if FamiliesIntersect(InferFamilies(name), []string{"muse"}) {
+			t.Errorf("false hit %s", name)
+		}
+	}
+}

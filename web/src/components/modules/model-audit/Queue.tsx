@@ -27,6 +27,12 @@ export function cancelFailureOptions(): { onError: (error: unknown) => void } {
     };
 }
 
+export function hlwyControlFailureOptions(title: string): { onError: (error: unknown) => void } {
+    return {
+        onError: (error) => toast.error(title, { description: getApiErrorMessage(error) }),
+    };
+}
+
 export function ModelAuditQueue({
     onOpenReport,
     hideActive = false,

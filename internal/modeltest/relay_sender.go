@@ -786,12 +786,15 @@ func (s *RelaySender) sendWithRelayHandler(ctx context.Context, ask modelverify.
 
 		status := recorder.Code
 		body := recorder.Body.Bytes()
-		if injectOff && spec.injectedThinkingOff && status == http.StatusBadRequest && thinkingOffRejected(relayErrorMessage(body)) {
+		if s.creativeEffort == "" && injectOff && spec.injectedThinkingOff && status == http.StatusBadRequest && thinkingOffRejected(relayErrorMessage(body)) {
 			// 上游不认关思考参数：去掉注入重发一次，以第二次结果为准。
 			rejected = true
 			continue
 		}
 		if status >= 400 || parsed == nil {
+			if s.creativeEffort != "" {
+				return creativeSendFailure(status, parsed, body)
+			}
 			// 管理端明细优先：relay 写给客户端的响应体是 clientSafeUpstreamMessage
 			// 打码后的通用文案，管理员看不出上游为什么拒；测试入口把 auditErrorMessage
 			// 口径的原话（含 "upstream said: …"）回写在 gin context 里（Hark 11:48）。
@@ -879,6 +882,9 @@ func relayErrorMessage(body []byte) string {
 func (s *RelaySender) Ask(ctx context.Context, ask modelverify.Ask) (modelverify.Response, error) {
 	_, parsed, err := s.Send(ctx, ask)
 	if err != nil {
+		if s.creativeEffort != "" && parsed != nil {
+			return ProbeResponseFrom(parsed), err
+		}
 		return modelverify.Response{}, err
 	}
 	resp := ProbeResponseFrom(parsed)

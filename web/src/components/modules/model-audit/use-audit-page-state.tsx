@@ -6,8 +6,10 @@ import { useChannelList } from '@/api/endpoints/channel';
 import { type AuditProbeId, type ModelAuditResponse, useEnqueueAudit, useAuditPlans, useAuditBudget, useAuditJobs, useEnqueueHlwyCompare, useHlwyBaselines, useHlwyPlan, useRecompareHlwy, useSaveHlwyBaselineFromResult, type HlwySampleCount,
 } from '@/api/endpoints/model-audit';
 import { getSelectedChannelModels } from '@/components/modules/channel/channel-utils';
-import { ACTIVE_PROBE_IDS, autoBaselineFor, groupModelsByProbes, isActiveJob, requestsFor, totalRequests, type AuditPreset,
+import { ACTIVE_PROBE_IDS, autoBaselineFor, groupModelsByProbes, requestsFor, totalRequests, type AuditPreset,
 } from './v6';
+import { matchHlwyBaseline } from './hlwy-match';
+import { recentJobCounts } from './audit-summary-meta';
 import { hlwyStartState } from './hlwy';
 import { settingBool } from '@/lib/audit-budget';
 import { useSettingList } from '@/api/endpoints/setting';
@@ -43,10 +45,11 @@ export function useAuditPageState() {
     const { data: channelsData, isLoading } = useChannelList();
     // 后台队列入口：提交后立刻返回 job_id，进度与结果在「任务」里看。
     const enqueueAudit = useEnqueueAudit();
-    // 顶部三栏的「任务」徽标：有几个在跑/在排队。
-    const { data: allJobs } = useAuditJobs(50);
-    const activeJobCount = (allJobs ?? []).filter(isActiveJob).length;
-    const { data: budget } = useAuditBudget();
+    const jobsQuery = useAuditJobs(50);
+    const allJobs = jobsQuery.data;
+    const taskCounts = recentJobCounts(allJobs, jobsQuery.isError === true);
+    const budgetQuery = useAuditBudget();
+    const budget = budgetQuery.isError ? undefined : budgetQuery.data;
     // 渠道筛选：默认全部。未启用渠道要能被选到（先测后启用是常见流程），
     // 但默认不抢启用渠道的位置。
     const [channelFilter, setChannelFilter] = useState<'all' | 'enabled' | 'disabled'>('all');
@@ -175,7 +178,15 @@ export function useAuditPageState() {
         false,
     );
     const catalogEntries = hlwyCatalog?.baselines ?? [];
-    const autoBaseline = autoBaselineFor(activeModel, catalogEntries);
+    // Use the configured outbound name only for comparison. Keep the request alias intact.
+    const mapping = channel?.model_mapping;
+    const upstreamFor = (name: string) => mapping && Object.prototype.hasOwnProperty.call(mapping, name)
+        ? mapping[name] : undefined;
+    const recommendation = matchHlwyBaseline(activeModel, upstreamFor(activeModel), catalogEntries);
+    const autoBaseline = recommendation.matchKind === 'exact' ? recommendation.baseline : null;
+    const selectedBaselineFor = (name: string) => hlwyBaselineId ||
+        autoBaselineFor(name, catalogEntries, upstreamFor(name))?.id || '';
+    const unmatched = hlwyOn && targetModels.find((name) => !selectedBaselineFor(name));
     // 计划和按钮看的是「第一个模型这一单」用哪份基准；多选时每个模型各自自动挑。
     const effectiveBaselineId = hlwyBaselineId || autoBaseline?.id || '';
     const hlwyPlanQuery = useHlwyPlan({
@@ -217,7 +228,7 @@ export function useAuditPageState() {
     const probeGroups = groupModelsByProbes(targetModels, () => idsFor(preset));
     const nothingToRun = probeGroups.length === 0 && !hlwyOn;
     const startDisabled =
-        submitting || enqueueAudit.isPending || !channel || targetModels.length === 0 || nothingToRun || (hlwyOn && hlwyStart.disabled) || !!rerunChannelMissingReason;
+        submitting || enqueueAudit.isPending || !channel || targetModels.length === 0 || nothingToRun || !!unmatched || (hlwyOn && hlwyStart.disabled) || !!rerunChannelMissingReason;
     const startReason = rerunChannelMissingReason
         ? rerunChannelMissingReason
         : !channel
@@ -228,7 +239,7 @@ export function useAuditPageState() {
               ? '至少勾一项检查'
               : hlwyOn && hlwyStart.disabled
                 ? hlwyStart.reason
-                : '';
+                : unmatched ? t('wave1.selectForModel', { model: unmatched }) : '';
 
-    return { t, channelsData, isLoading, enqueueAudit, allJobs, activeJobCount, budget, channelFilter, setChannelFilter, channels, enabledChannels, visibleChannels, tab, setTab, channelId, setChannelId, modelNames, setModelNames, setModelNamesExplicit, preset, setPreset, selected, setSelected, pageState, setPageState, report, setReport, errorText, openRow, setOpenRow, hlwyChecked, setHlwyChecked, hlwyBaselineId, setHlwyBaselineId, hlwySamples, setHlwySamples, hlwyPanelOpen, setHlwyPanelOpen, rerunChannelId, setRerunChannelId, recompare, setRecompare, background, setBackground, focusJobId, setFocusJobId, submitting, setSubmitting, reportResultIdRef, channel, models, targetModels, activeModel, planQueries, planOf, idsFor, quickReq, fullReq, probeReq, quickCount, fullCount, rowReq, hlwyOn, hlwyCatalog, enqueueHlwy, recompareHlwy, saveHlwyBaseline, hlwySettings, hlwyFlagEnabled, catalogEntries, autoBaseline, effectiveBaselineId, hlwyPlanQuery, hlwyPlan, hlwyPlanError, hlwySelectedEntry, rerunChannelMissing, rerunChannelMissingReason, hlwyStart, hlwyReq, customReq, totalReq, probeGroups, nothingToRun, startDisabled, startReason };
+    return { t, channelsData, isLoading, enqueueAudit, allJobs, taskCounts, budget, budgetError: budgetQuery.isError, channelFilter, setChannelFilter, channels, enabledChannels, visibleChannels, tab, setTab, channelId, setChannelId, modelNames, setModelNames, setModelNamesExplicit, preset, setPreset, selected, setSelected, pageState, setPageState, report, setReport, errorText, openRow, setOpenRow, hlwyChecked, setHlwyChecked, hlwyBaselineId, setHlwyBaselineId, hlwySamples, setHlwySamples, hlwyPanelOpen, setHlwyPanelOpen, rerunChannelId, setRerunChannelId, recompare, setRecompare, background, setBackground, focusJobId, setFocusJobId, submitting, setSubmitting, reportResultIdRef, channel, models, targetModels, activeModel, planQueries, planOf, idsFor, quickReq, fullReq, probeReq, quickCount, fullCount, rowReq, hlwyOn, hlwyCatalog, enqueueHlwy, recompareHlwy, saveHlwyBaseline, hlwySettings, hlwyFlagEnabled, catalogEntries, recommendation, autoBaseline, selectedBaselineFor, effectiveBaselineId, hlwyPlanQuery, hlwyPlan, hlwyPlanError, hlwySelectedEntry, rerunChannelMissing, rerunChannelMissingReason, hlwyStart, hlwyReq, customReq, totalReq, probeGroups, nothingToRun, startDisabled, startReason };
 }

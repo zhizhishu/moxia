@@ -11,6 +11,7 @@ import { MultiPicker } from './MultiPicker';
 import { type AuditPreset,
 } from './v6';
 import { hlwyBaselineOptionLabel } from './hlwy';
+import { matchReasonKey } from './audit-summary-meta';
 
 
 import type { useAuditPageState } from './use-audit-page-state';
@@ -216,9 +217,9 @@ export function renderAuditParams(state: AuditPageContext) {
                                         ) : (
                                             <>
                                                 <span className="font-medium">自动</span>
-                                                <span className="text-muted-foreground">（同模型优先自己录的，没有用 hlwy 内置）</span>
+                                                <span className="text-muted-foreground">（{state.t(`wave1.match.${matchReasonKey(state.recommendation.reason)}`)}）</span>
                                                 {autoBaseline && <span className="block min-w-0 break-all text-muted-foreground">这次会用：{hlwyBaselineOptionLabel(autoBaseline)}</span>}
-                                                {!autoBaseline && catalogEntries.length > 0 && <span className="block text-amber-700">没有能用的基准，点「换」导入一份</span>}
+                                                {!autoBaseline && catalogEntries.length > 0 && <span className="block text-amber-700">{state.t('wave1.chooseBaseline')}</span>}
                                             </>
                                         )}
                                     </p>
@@ -285,13 +286,13 @@ export function renderAuditParams(state: AuditPageContext) {
                     {!hlwyOn
                         ? '会真的调用上游，按正常价格计费。'
                         : hlwyPlan
-                          ? `会真的调用上游，按正常价格计费；数字习惯每个模型最多调用${hlwyPlan.max_calls ?? hlwySamples}次，会消耗渠道额度。`
-                          : '会真的调用上游，按正常价格计费；数字习惯的调用上限要等计划读出来才知道。'}
+                          ? state.t('wave1.hlwyBilling', { count: hlwyPlan.max_calls ?? hlwySamples })
+                          : state.t('wave1.hlwyNoPlan')}
                     <span className="cursor-help text-muted-foreground/80" title="次数是估算：个别检查会多轮或重试，实际以记录为准。超时跟随渠道检测设置。">ⓘ</span>
                 </p>
-                {budget && (
+                {(budget || state.budgetError) && (
                     <p className="mt-1 text-center text-xs tabular-nums text-muted-foreground">
-                        今天检测额度还剩 {budget.remaining} / {budget.limit} 次（定时体检和鹈鹕测试从这里扣）
+                        {budget ? state.t('wave1.publicBudget', { left: budget.remaining, limit: budget.limit }) : state.t('wave1.budgetUnavailable')}
                     </p>
                 )}
             </section>

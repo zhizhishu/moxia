@@ -189,3 +189,17 @@ test('旧报告没有 low_confidence 位：按概率自己算', () => {
     assert.deepEqual(summary.samples, []);
     assert.equal(summary.modelLike, undefined);
 });
+
+test('failure and unattempted slots remain distinct; no wire settings invented', () => {
+    const s = readFingerprint(reportWith({ fingerprint_samples:[
+        { index:0, state:'http_error', requested_max_tokens:4096, attempts:[{ordinal:1,reason:'http_error', http_status:429, elapsed_ms:30}] },
+        { index:1, state:'not_attempted', attempts:[] },
+    ]}, {error:'request failed'}));
+    assert.equal(s.samples[0].attempts[0].status,429);
+    assert.equal(s.samples[0].attempts[0].parsed,undefined);
+    assert.equal(s.samples[0].requestedLimit,4096);
+    assert.deepEqual(s.samples[1].attempts,[]);
+    assert.equal(s.samples[1].state,'not_attempted');
+    const old=readFingerprint(reportWith({fingerprint_decision:'partial',fingerprint_samples:[{index:0,parsed:80}]}));
+    assert.equal(old.samples[0].attempts,undefined);
+});

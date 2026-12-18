@@ -1,5 +1,7 @@
 import type { AuditJob, AuditPlanResponse, AuditProbeId, AuditViewReport, HlwyBaselineEntry,
 } from '@/api/endpoints/model-audit';
+import { matchHlwyBaseline } from './hlwy-match';
+import { auditJobPhase } from './audit-summary-meta';
 // 退役名单与谓词放 lib：日志详情也要用，不能让它反向依赖整个 v6。
 import { isRetiredHighlightKind, isRetiredProbeId } from '../../../lib/audit-retirement';
 
@@ -243,25 +245,10 @@ export function groupModelsByProbes(
 
 /* ------------------------------------------------------------------ 对比基准 */
 
-function sameModel(a: string | undefined, b: string): boolean {
-    const x = (a ?? '').trim().toLowerCase();
-    const y = b.trim().toLowerCase();
-    return x !== '' && x === y;
-}
-
-/**
- * 「自动」挑对比基准：同模型优先用自己录的（local_capture），没有就用同模型的
- * hlwy 内置；再没有就用第一份能用的 hlwy 内置（对照报告里照样会列出它和所有
- * 候选的相似度）。校验没过的件一律不选。一份都没有返回 null。
- */
-export function autoBaselineFor(model: string, baselines: readonly HlwyBaselineEntry[]): HlwyBaselineEntry | null {
-    const usable = baselines.filter((entry) => entry.unavailable !== true);
-    return (
-        usable.find((entry) => entry.source_kind === 'local_capture' && sameModel(entry.declared_model, model)) ??
-        usable.find((entry) => entry.source_kind === 'builtin_hlwy' && sameModel(entry.declared_model, model)) ??
-        usable.find((entry) => entry.source_kind === 'builtin_hlwy') ??
-        null
-    );
+/** Keep the candidate and its provenance together. Only exact matches may select a paid target. */
+export function autoBaselineFor(model: string, baselines: readonly HlwyBaselineEntry[], upstreamModel?: string): HlwyBaselineEntry | null {
+    const match = matchHlwyBaseline(model, upstreamModel, baselines);
+    return match.matchKind === 'exact' ? match.baseline : null;
 }
 
 /* ------------------------------------------------------------------ 任务卡片 */
@@ -277,7 +264,7 @@ export type TaskBlock = {
 };
 
 export function isActiveJob(job: Pick<AuditJob, 'status'>): boolean {
-    return job.status === 'queued' || job.status === 'running';
+    return auditJobPhase(job.status) !== null;
 }
 
 /** 进行中的任务按队列顺序排（worker 先跑 id 小的），算出「排第几」。 */
@@ -285,7 +272,7 @@ export function queueOrder(jobs: readonly AuditJob[]): { job: AuditJob; position
     const active = jobs.filter(isActiveJob).sort((a, b) => a.id - b.id);
     let waiting = 0;
     return active.map((job) => {
-        if (job.status === 'running') return { job, position: 0 };
+        if (auditJobPhase(job.status) !== 'queued') return { job, position: 0 };
         waiting += 1;
         return { job, position: waiting };
     });

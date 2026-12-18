@@ -3,7 +3,7 @@
 import { useEffect } from 'react';
 import { type AuditProbeId, type AuditResult, type AuditViewReport } from '@/api/endpoints/model-audit';
 import { toast } from '@/components/common/Toast';
-import { ACTIVE_PROBE_IDS, autoBaselineFor, isActiveProbe, type AuditPreset,
+import { ACTIVE_PROBE_IDS, isActiveProbe, type AuditPreset,
 } from './v6';
 import { downloadJson, hlwyExportFull, hlwyExportLegacy, hlwySaveEligibility, readStoredReport,
 } from './hlwy';
@@ -14,7 +14,7 @@ import type { useAuditReportView } from './use-audit-report-view';
 type ViewState = ReturnType<typeof useAuditPageState> & ReturnType<typeof useAuditReportView>;
 
 export function useAuditPageActions(state: ViewState) {
-    const { enqueueAudit, setTab, setChannelId, setModelNames, setPreset, setSelected, setPageState, report, setReport, setHlwyChecked, hlwyBaselineId, setHlwyBaselineId, hlwySamples, setHlwySamples, setHlwyPanelOpen, setRerunChannelId, setRecompare, background, setFocusJobId, setSubmitting, reportResultIdRef, channel, targetModels, hlwyOn, enqueueHlwy, recompareHlwy, saveHlwyBaseline, catalogEntries, hlwyPlan, hlwyStart, probeGroups, nothingToRun, activeView } = state;
+    const { enqueueAudit, setTab, setChannelId, setModelNames, setPreset, setSelected, setPageState, report, setReport, setHlwyChecked, setHlwyBaselineId, hlwySamples, setHlwySamples, setHlwyPanelOpen, setRerunChannelId, setRecompare, background, setFocusJobId, setSubmitting, reportResultIdRef, channel, targetModels, hlwyOn, enqueueHlwy, recompareHlwy, saveHlwyBaseline, selectedBaselineFor, hlwyPlan, hlwyStart, probeGroups, nothingToRun, activeView } = state;
     const chooseChannel = (id: number) => {
         setChannelId(id);
         // 用户自己重新选了渠道：上一条「原来的渠道不见了」的提醒就失效了。
@@ -53,10 +53,10 @@ export function useAuditPageActions(state: ViewState) {
             return;
         }
         const hlwyRuns = hlwyOn
-            ? names.map((name) => ({ name, baselineId: hlwyBaselineId || autoBaselineFor(name, catalogEntries)?.id || '' }))
+            ? names.map((name) => ({ name, baselineId: selectedBaselineFor(name) }))
             : [];
         if (hlwyRuns.some((run) => !run.baselineId)) {
-            toast.warning('没有能用的对比基准：先导入一份，或在正品渠道上录一份');
+            toast.warning(state.t('wave1.chooseBaseline'));
             return;
         }
         setSubmitting(true);

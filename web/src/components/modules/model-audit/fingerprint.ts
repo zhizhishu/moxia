@@ -31,7 +31,18 @@ export type FingerprintDecision = 'scorable' | 'partial' | 'unscorable' | 'not_m
 export const FINGERPRINT_LOW_CONFIDENCE = 0.75;
 
 /** 一条回答的体检结果。 */
+const attemptReasons = ['not_attempted','accepted','too_few_numbers','truncated','thinking_budget','http_error','transport','canceled','deadline','unclassified'] as const;
+type AttemptReason = typeof attemptReasons[number];
+function knownReason(value: unknown): AttemptReason {
+    return attemptReasons.find(reason => reason === value) ?? 'unclassified';
+}
+export type FingerprintAttempt = {
+    ordinal: number; reason: AttemptReason; status?: number; parsed?: number; elapsedMs?: number;
+    finish: string; prompt?: number; completion?: number; reasoning?: number;
+};
 export type FingerprintSample = {
+    state?: AttemptReason; attempts?: FingerprintAttempt[]; minimum?: number;
+    requestedModel?: string; configuredTarget?: string; requestedLimit?: number;
     index: number;
     parsed: number;
     /** 题目要的数字个数（随机出题每题不同）。 */
@@ -77,6 +88,7 @@ export type FingerprintSummary = {
     modelCount: number;
     /** random=随机出题，fixed=固定 36 题对照。 */
     promptMode: string;
+    scoreMode?: string;
     samples: FingerprintSample[];
     /** 回答像不像模型手写；undefined 表示没算（有效数字太少）。 */
     modelLike?: boolean;
@@ -157,6 +169,21 @@ function readSamples(value: unknown): FingerprintSample[] {
             // 旧报告没有这一位：asString 退化成空串，逐题行回退旧提示，绝不当成"没问题"。
             reason: asString(entry.reason),
         };
+        if (Array.isArray(entry.attempts)) {
+            sample.state = knownReason(entry.state);
+            sample.attempts = entry.attempts.slice(0, 3).map(asRecord)
+                .filter(a => typeof a.ordinal === 'number' && Number.isInteger(a.ordinal) && Number(a.ordinal) >= 1 && Number(a.ordinal) <= 3)
+                .map(a => ({
+                    ordinal: Number(a.ordinal), reason: knownReason(a.reason), status: asNumber(a.http_status),
+                    parsed: asNumber(a.parsed), elapsedMs: asNumber(a.elapsed_ms),
+                    finish: ['stop','length','max_tokens','end_turn','content_filter','tool_calls','stop_sequence','other'].includes(asString(a.finish_reason)) ? asString(a.finish_reason) : '',
+                    prompt: asNumber(a.prompt_tokens), completion: asNumber(a.completion_tokens), reasoning: asNumber(a.reasoning_tokens),
+                }));
+            sample.minimum = asNumber(entry.minimum);
+            sample.requestedModel = asString(entry.requested_model);
+            sample.configuredTarget = asString(entry.configured_target);
+            sample.requestedLimit = asNumber(entry.requested_max_tokens);
+        }
         const expected = asNumber(entry.expected);
         if (expected !== undefined && expected > 0) sample.expected = expected;
         out.push(sample);
@@ -189,7 +216,7 @@ export function readFingerprint(
 
     // 探针跑过但什么结论都没有（既没 decision、没候选、也没错误）：
     // 说明这一行是旧数据或后端没写结论，不摆空壳。
-    if (decision === 'unknown' && candidates.length === 0 && !errorText && !predictionName) {
+    if (decision === 'unknown' && candidates.length === 0 && !errorText && !predictionName && !Array.isArray(data.fingerprint_samples)) {
         return null;
     }
 
@@ -205,6 +232,7 @@ export function readFingerprint(
         insufficient: data.insufficient_evidence === true || decision === 'unscorable' || decision === 'not_model',
         modelCount: asNumber(data.fingerprint_model_count) ?? 0,
         promptMode: asString(data.fingerprint_prompt_mode),
+        scoreMode: asString(data.fingerprint_score_mode),
         samples: readSamples(data.fingerprint_samples),
         anomalousSamples: readNumbers(data.fingerprint_anomalous_samples),
         lowConfidence: false,
@@ -252,7 +280,7 @@ export function describeDecision(summary: FingerprintSummary): string {
         case 'scorable':
             return '三条回答都有效，按参考库给出排名与置信度';
         case 'partial':
-            return '有效回答不足三条：只给排名，不给置信度';
+            return summary.reason || '有效回答不足三条：只给排名，不给置信度';
         case 'unscorable':
             return summary.reason ? `证据不足：${summary.reason}` : '证据不足：有效数字太少，连排名都不该给';
         case 'not_model':

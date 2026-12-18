@@ -53,5 +53,6 @@ func (s *RelaySender) markCreativeFirstTokenBypass(c *gin.Context) {
 	if s == nil || c == nil || s.creativeEffort == "" {
 		return
 	}
+	relay.BindCreativeAttempt(c)
 	relay.MarkDisableInternalTestFirstTokenTimeout(c)
 }

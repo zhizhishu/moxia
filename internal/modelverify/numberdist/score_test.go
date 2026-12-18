@@ -205,3 +205,30 @@ func TestDistribution(t *testing.T) {
 		t.Fatal("越界数字应 ok=false")
 	}
 }
+
+func TestFlash1214BaselineIdentityAndNeighbors(t *testing.T) {
+	b := mustBuiltins(t)
+	fresh := b["deepseek-v4.1-flash-1214"]
+	if len(fresh.RawNumbers) != 400 || fresh.Counts[216] != 268 || fresh.ID != "hlwy-builtin:deepseek-v4.1-flash-1214@0c12692dd402" {
+		t.Fatal("incorrect 1214 release payload or identity")
+	}
+	for _, stem := range []string{"deepseek-v4.1-flash-1017", "deepseek-v4.1-flash", "claude-opus-5"} {
+		other := b[stem]
+		a, ok := distributionFromCounts(fresh.Counts)
+		if !ok {
+			t.Fatal("empty new baseline")
+		}
+		z, ok := distributionFromCounts(other.Counts)
+		if !ok {
+			t.Fatal(stem)
+		}
+		v, err := Score(a, z, fresh.Stats.Mode, other.Stats.Mode)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w, err := Score(z, a, other.Stats.Mode, fresh.Stats.Mode)
+		if err != nil || math.IsNaN(v.Overall) || v.Overall <= 0 || v.Overall >= 1 || math.Abs(w.Overall-v.Overall) > 1e-10 {
+			t.Fatalf("neighbor %s: %+v %+v err=%v", stem, v, w, err)
+		}
+	}
+}

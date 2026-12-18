@@ -158,6 +158,9 @@ func estInputTokensForBodyBytes(size int64) int64 {
 // attempt 统一管理一次通道尝试的完整生命周期
 func (ra *relayAttempt) attempt() attemptResult {
 	runtimeModel := ra.resolveRuntimeModel()
+	if creativeScope(relayAttemptGin(ra)) != nil && ra.shouldBridgeImageGenerationToImages() {
+		return attemptResult{Err: errCreativeNotAdmitted, Fatal: true}
+	}
 
 	// 渠道级硬限流闸门（见 balancer/channel_gate.go）：真正发往上游之前，先原子地占住
 	// 本渠道的「并发位 + RPM 滑动窗口名额」。占不到就不是「失败」，是「此刻发不出去」——
@@ -272,6 +275,9 @@ func (ra *relayAttempt) attempt() attemptResult {
 	recordStatusCode := attemptStatusCode(statusCode, fwdErr)
 	committed := ra.wroteMeaningfulDownstream
 	decision := judgeFailureEvidence(fwdErr, recordStatusCode, ra.upstreamResponded, committed)
+	if sc := creativeScope(relayAttemptGin(ra)); sc != nil {
+		sc.observe(decision, fwdErr, committed)
+	}
 	// 同用户同内容重发（next-1130 第 2 件）：这一次若被上游按结构化政策拒绝，抢在失败
 	// 响应发客户端之前同步落表（原请求仍走下面的既有救援/安全出口，本调用不改终态）。
 	// 判定只认解析出来的 envelope 里精确的政策码，普通 4xx/5xx/客户端中断都不写。

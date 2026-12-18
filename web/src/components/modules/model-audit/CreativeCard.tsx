@@ -7,7 +7,10 @@ import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { IntentActions, INTENT_ROW } from '../../ui/intent-actions';
 import { fetchCreativePNG, type CreativeItem } from '@/api/endpoints/model-audit';
-import { creativeFailureText, creativeHasPNG, creativeMeta, creativeSrcDoc } from './v6';
+import { creativeHasPNG, creativeSrcDoc } from './v6';
+import { terminal } from './creative-control-model';
+import { CreativeItemControls, CreativeStatusText, useCreativeMeta } from './CreativeItemControls';
+import type { CreativeCommand } from '@/api/endpoints/model-audit';
 export function CreativeFrame({ item, className, onLoad }: { item: CreativeItem; className?: string; onLoad?: () => void }) {
     return (
         <iframe
@@ -30,7 +33,7 @@ export function CreativeCard({
     onPin,
     onDelete,
     onDownloadPNG,
-    busy,
+    busy, control, now,
 }: {
     item: CreativeItem;
     onZoom: () => void;
@@ -39,11 +42,14 @@ export function CreativeCard({
     onDelete: () => void;
     onDownloadPNG: () => void;
     busy: boolean;
+    now: number;
+    control: { enabled: boolean; mode?: string; remaining?: number; issue: (cmd: CreativeCommand) => void; busy: boolean };
 }) {
     const t = useTranslations('modelAudit.pelican');
+    const creativeMeta = useCreativeMeta();
     const [confirming, setConfirming] = useState(false);
     const ok = item.status === 'done' && item.content !== '';
-    const active = item.status === 'pending' || item.status === 'running';
+    const working = item.status === 'pending' || item.status === 'running';
     const hasPNG = ok && creativeHasPNG(item);
     const [live, setLive] = useState(false);
     const [ready, setReady] = useState(false);
@@ -90,7 +96,7 @@ export function CreativeCard({
                         <button
                             type="button"
                             onClick={onZoom}
-                            aria-label="放大看"
+                            aria-label={t('zoom')}
                             className="absolute inset-0 cursor-zoom-in bg-transparent"
                         />
                         {still && (
@@ -115,12 +121,11 @@ export function CreativeCard({
                     </>
                 ) : (
                     <div className="flex h-full w-full flex-col items-center justify-center gap-1 px-4 text-center text-sm text-muted-foreground">
-                        {active && <Loader2 className="mb-1 size-5 animate-spin text-primary" />}
-                        {/* 排队中那张卡的三种文案全出自 creativeFailureText → creativeQueueText（位置只认后端给的 queue_position），这里不自己编号。 */}
-                        <p className="min-w-0 break-words">{creativeFailureText(item)}</p>
-                        {!active && item.raw && (
+                        {working && <Loader2 className="mb-1 size-5 motion-safe:animate-spin text-primary" />}
+                        <CreativeStatusText item={item} now={now} />
+                        {terminal(item.status) && item.raw && (
                             <button type="button" onClick={onSource} className="text-xs font-medium text-primary hover:underline">
-                                看原文 ›
+                                {t('showRaw')} ›
                             </button>
                         )}
                     </div>
@@ -128,25 +133,25 @@ export function CreativeCard({
             </div>
             <div className="flex flex-1 flex-col gap-1 border-t border-border px-4 py-3">
                 <p className="min-w-0 text-sm font-semibold [overflow-wrap:anywhere]">
-                    {item.channel_name} · {item.model}
+                    {item.channel_name} · {item.model} {ok && <span className="text-xs text-muted-foreground">{t('done')}</span>}
                 </p>
                 <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-                    <span className="tabular-nums">{creativeMeta(item) || (active ? '' : '—')}</span>
+                    <span className="tabular-nums">{creativeMeta(item) || (working ? '' : '—')}</span>
                     <span className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1">
                         {ok && (
                             <>
-                                <button type="button" onClick={onZoom} title="放大看" className="rounded-lg p-1 hover:bg-muted">
+                                <button type="button" onClick={onZoom} title={t('zoom')} className="rounded-lg p-1 hover:bg-muted">
                                     <Maximize2 className="size-3.5" />
                                 </button>
-                                <button type="button" onClick={onSource} title="看源码" className="rounded-lg p-1 hover:bg-muted">
+                                <button type="button" onClick={onSource} title={t('showCode')} className="rounded-lg p-1 hover:bg-muted">
                                     <Code2 className="size-3.5" />
                                 </button>
                                 {creativeHasPNG(item) && (
                                     <button
                                         type="button"
                                         onClick={onDownloadPNG}
-                                        title="下载 PNG"
-                                        aria-label="下载 PNG"
+                                        title={t('download')}
+                                        aria-label={t('download')}
                                         className="rounded-lg p-1 hover:bg-muted"
                                     >
                                         <Download className="size-3.5" />
@@ -154,7 +159,7 @@ export function CreativeCard({
                                 )}
                             </>
                         )}
-                        {!active && (
+                        {terminal(item.status) && control.enabled && (
                             <button
                                 type="button"
                                 onClick={onPin}
@@ -163,20 +168,20 @@ export function CreativeCard({
                             >
                                 <Star className={cn('size-3.5', item.pinned && 'fill-current')} />
                                 <span data-slot="state-stack">
-                                    <span key={item.pinned ? 'pinned' : 'pin'} data-state-label="">{item.pinned ? '已收藏' : '收藏'}</span>
-                                    <span aria-hidden="true" data-ghost="收藏" />
-                                    <span aria-hidden="true" data-ghost="已收藏" />
+                                    <span key={item.pinned ? 'pinned' : 'pin'} data-state-label="">{item.pinned ? t('pinned') : t('pin')}</span>
+                                    <span aria-hidden="true" data-ghost={t('pin')} />
+                                    <span aria-hidden="true" data-ghost={t('pinned')} />
                                 </span>
                             </button>
                         )}
-                        {item.status !== 'running' && (
+                        {terminal(item.status) && control.enabled && (
                             <IntentActions>
                                 <button
                                     type="button"
                                     onClick={() => setConfirming(true)}
                                     disabled={busy}
-                                    title="删掉这张"
-                                    aria-label="删掉这张"
+                                    title={t('deleteItem')}
+                                    aria-label={t('deleteItem')}
                                     className="rounded-lg p-1 hover:bg-destructive/10 hover:text-destructive"
                                 >
                                     <Trash2 className="size-3.5" />
@@ -185,14 +190,15 @@ export function CreativeCard({
                         )}
                     </span>
                 </div>
-                {confirming && (
+                <CreativeItemControls item={item} {...control} />
+                {confirming && control.enabled && terminal(item.status) && (
                     <div role="alertdialog" className="mt-1 flex flex-wrap items-center gap-2 rounded-xl bg-destructive/10 px-2 py-1.5 text-xs text-destructive">
-                        <span className="min-w-0 flex-1 break-words">{item.pinned ? '确定删除这张收藏的图？' : '删除这张图？'}</span>
+                        <span className="min-w-0 flex-1 break-words">{item.pinned ? t('deletePinned') : t('deleteQuestion')}</span>
                         <Button size="sm" variant="destructive" className="h-6 rounded-lg px-2 text-[11px] max-sm:min-h-11" onClick={() => { setConfirming(false); onDelete(); }}>
-                            删除
+                            {t('delete')}
                         </Button>
                         <Button size="sm" variant="ghost" className="h-6 rounded-lg px-2 text-[11px] max-sm:min-h-11" onClick={() => setConfirming(false)}>
-                            取消
+                            {t('back')}
                         </Button>
                     </div>
                 )}

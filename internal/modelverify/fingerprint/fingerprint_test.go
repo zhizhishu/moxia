@@ -33,7 +33,7 @@ func loadJSON(t *testing.T, name string, target any) {
 
 func requireClose(t *testing.T, label string, got, want float64) {
 	t.Helper()
-	if math.Abs(got-want) > closeEnough {
+	if math.IsNaN(got) || math.IsInf(got, 0) || math.Abs(got-want) > closeEnough {
 		t.Fatalf("%s 偏差过大: got %.12f want %.12f (差 %.3e)", label, got, want, math.Abs(got-want))
 	}
 }
@@ -114,6 +114,7 @@ func TestCalibrationMatchesReference(t *testing.T) {
 	var golden struct {
 		Scores []float64 `json:"scores"`
 		Probs  []float64 `json:"probs"`
+		First  []float64 `json:"first_pass_probs"`
 	}
 	loadJSON(t, "g_calib.json", &golden)
 	det, err := LoadDetector()
@@ -126,6 +127,15 @@ func TestCalibrationMatchesReference(t *testing.T) {
 	}
 	if len(got) != len(golden.Probs) {
 		t.Fatalf("校准维度不符: got %d want %d", len(got), len(golden.Probs))
+	}
+	base := *det
+	base.Rerank = nil
+	first := Calibrate(golden.Scores, &base)
+	if len(first) != len(golden.First) || len(first) != 83 {
+		t.Fatal("first-pass calibration fixture is missing")
+	}
+	for i := range first {
+		requireClose(t, "first_pass", first[i], golden.First[i])
 	}
 	sum := 0.0
 	for i := range got {

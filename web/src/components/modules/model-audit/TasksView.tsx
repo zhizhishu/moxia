@@ -1,11 +1,14 @@
 'use client';
 
+import { useTranslations } from 'next-intl';
 import { Loader2, Square } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { auditJobPhase, hlwyControl, recordedHlwyIdentity } from './audit-summary-meta';
 import { cn } from '@/lib/utils';
 import { NumberTicker } from '../../ui/number-ticker';
-import { useAuditJobs, useCancelAuditJob, type AuditJob, type AuditResult } from '@/api/endpoints/model-audit';
+import { useAuditJobs, useCancelAuditJob, usePauseHlwyJob, useResumeHlwyJob, type AuditJob, type AuditResult } from '@/api/endpoints/model-audit';
 import { ModelAuditQueue, cancelFailureOptions } from './Queue';
+import { hlwyControlFailureOptions } from './Queue';
 import { isHlwyJob } from './hlwy';
 import { queueOrder, taskBlocks, type BlockState } from './v6';
 
@@ -19,7 +22,7 @@ import { queueOrder, taskBlocks, type BlockState } from './v6';
 
 const BLOCK_STYLE: Record<BlockState, string> = {
     done: 'bg-primary/10 text-foreground',
-    running: 'bg-sky-500/10 ring-1 ring-sky-500/40 text-foreground',
+    running: 'bg-primary/10 ring-1 ring-primary/40 text-foreground',
     waiting: 'bg-muted/60 text-muted-foreground',
     failed: 'bg-destructive/10 text-destructive',
 };
@@ -58,9 +61,25 @@ function RunningCard({
     onCancel: () => void;
     canceling: boolean;
 }) {
-    const blocks = taskBlocks(job);
+    const t = useTranslations('modelAudit.wave1');
+    const pause = usePauseHlwyJob();
+    const resume = useResumeHlwyJob();
+    const hlwy = isHlwyJob(job);
+    const phase = auditJobPhase(job.status);
+    const control = hlwy ? hlwyControl(job.status) : null;
+    const busy = pause.isPending || resume.isPending || canceling;
+    const changeState = () => {
+        if (busy || !control) return;
+        const opts = typeof hlwyControlFailureOptions === 'function' ? hlwyControlFailureOptions(t('controlFailed')) : undefined;
+        if (control === 'pause') pause.mutate(job.id, opts);
+        else resume.mutate(job.id, opts);
+    };
+    const summary = job.hlwy_summary;
+    const counts = summary?.counts;
+    const identity = recordedHlwyIdentity(summary);
+    const blocks = hlwy ? [] : taskBlocks(job);
     const req = jobRequests(job);
-    const pct = req && req.planned > 0
+    const pct = hlwy && (!counts || !counts.planned_calls) ? null : req && req.planned > 0
         ? Math.min(100, Math.round((req.sent / req.planned) * 100))
         : job.total > 0 ? Math.round((job.finished / job.total) * 100) : 0;
     const queued = position > 0;
@@ -68,40 +87,65 @@ function RunningCard({
     return (
         <section className="animate-[reveal-in_240ms_var(--motion-enter-ease)_backwards] rounded-3xl border border-border bg-card p-4 motion-reduce:animate-none sm:p-5">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                {!queued && <Loader2 className="size-4 shrink-0 animate-spin text-primary" />}
+                {(phase === 'running' || phase === 'pausing') && <Loader2 className="size-4 shrink-0 animate-spin text-primary" />}
                 {/* 标题常是真实模型名：换行显示全称，不截断。 */}
                 <h4 className="min-w-0 break-all text-sm font-semibold">{jobTitle(job)}</h4>
                 <span className="min-w-0 break-words text-xs text-muted-foreground">
-                    {[preset, queued ? `${clock(job.created_at)} 排队` : `${clock(job.started_at || job.created_at)} 开始`, job.trigger === 'schedule' ? '定时' : '手动']
+                    {[preset, queued ? `${clock(job.created_at)} 排队` : phase === 'paused' || phase === 'pausing' ? t(phase) : `${clock(job.started_at || job.created_at)} 开始`, job.trigger === 'schedule' ? '定时' : '手动']
                         .filter(Boolean)
                         .join(' · ')}
                 </span>
                 <span className="ml-auto min-w-0 break-words text-xs text-muted-foreground">
                     {queued
-                        ? `排第 ${position}，前面的跑完就开始`
+                        ? `最近队列第 ${position}`
                         : (
                               <>
-                                  {req ? <NumberTicker value={`${req.sent} / ${req.planned} 次`} /> : null}
-                                  {req && job.total > 1 ? ' · ' : null}
+                                  {req && !hlwy ? <NumberTicker value={`${req.sent} / ${req.planned} 次`} /> : null}
+                                  {req && !hlwy && job.total > 1 ? ' · ' : null}
                                   {job.total > 1 ? <NumberTicker value={`第 ${Math.min(job.finished + 1, job.total)} / ${job.total} 个模型`} /> : null}
                               </>
                           )}
                 </span>
+                {control && (
+                    <Button type="button" variant="outline" size="sm" className="min-h-11 min-w-11 rounded-xl"
+                        onClick={changeState} disabled={busy}>
+                        {t(control)}
+                    </Button>
+                )}
                 <Button
                     variant="outline"
                     size="sm"
                     data-compact="true"
-                    className="h-7 rounded-lg text-xs max-sm:min-h-11"
+                    className="min-h-11 min-w-11 rounded-xl text-xs"
                     onClick={onCancel}
-                    disabled={canceling}
+                    disabled={busy || phase === 'pausing'}
                 >
                     <Square className="size-3" />
                     取消
                 </Button>
             </div>
-            <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
+            {hlwy && (
+                <div className="mt-3 space-y-2 rounded-xl bg-muted/50 p-3">
+                    <dl className="grid min-w-0 gap-2 text-xs sm:grid-cols-3">
+                        {([
+                            ['requestModel', job.single_model],
+                            ['mappedModel', identity.upstream],
+                            ['chosenBaseline', identity.baseline],
+                        ] as const).map(([label, value]) => (
+                            <div key={label} className="min-w-0">
+                                <dt className="text-muted-foreground">{t(label)}</dt>
+                                <dd className="mt-1 break-all font-medium">{value || t('notRecorded')}</dd>
+                            </div>
+                        ))}
+                    </dl>
+                    <p className="text-xs tabular-nums">{counts
+                        ? t('sampleProgress', { valid: counts.valid, started: counts.started_slots, planned: counts.planned_calls })
+                        : t('noProgress')}</p>
+                </div>
+            )}
+            {pct !== null && <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
                 <div className="h-full rounded-full bg-primary transition-all" style={{ width: `${pct}%` }} />
-            </div>
+            </div>}
             {blocks.length > 0 && (
                 <div className="mt-3 grid grid-cols-4 gap-2 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-2 [&>*]:min-w-0 [&>*]:md:col-span-2 [&>*]:lg:col-span-3">
                     {blocks.map((block) => (
@@ -123,19 +167,20 @@ export function TasksView({
     onOpenReport?: (result: AuditResult) => void;
     focusJobId?: number | null;
 }) {
-    const { data: jobs } = useAuditJobs(50);
+    const t = useTranslations('modelAudit.wave1');
+    const { data: jobs, isError } = useAuditJobs(50);
     const cancelJob = useCancelAuditJob();
     const running = queueOrder(jobs ?? []);
     return (
         // 手机：本页按钮（取消等主要操作）统一 44px 命中区，桌面密度不变。
         <div className="min-w-0 space-y-4 max-sm:[&_button]:min-h-11">
             <div className="flex flex-wrap items-baseline justify-between gap-2 px-1">
-                <h3 className="text-base font-semibold">进行中 · <NumberTicker value={running.length} /></h3>
+                <h3 className="text-base font-semibold">{t('recentTasks')}{jobs && !isError ? <> · <NumberTicker value={running.length} /></> : null}</h3>
                 <p className="min-w-0 break-words text-xs text-muted-foreground">后台在跑，关掉页面不影响；跑完到下面「记录」里看报告。</p>
             </div>
-            {running.length === 0 ? (
+            {isError || !jobs ? <p role="status" className="p-4 text-sm text-muted-foreground">{t('taskUnknown')}</p> : running.length === 0 ? (
                 <div data-slot="region" className="rounded-2xl bg-surface-region p-6 text-center text-sm text-muted-foreground">
-                    现在没有在跑的检测。去「检测」选好模型点开始，进度会出现在这里。
+                    {t('noRecentTasks')}
                 </div>
             ) : (
                 <div data-slot="reveal-rows" className="space-y-4">

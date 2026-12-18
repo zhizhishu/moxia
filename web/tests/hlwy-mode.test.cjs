@@ -42,6 +42,7 @@ function panel(overrides = {}) {
     };
 
     const mocks = {
+        'next-intl': { useTranslations: () => (key) => key },
         react: runtime.react,
         '@/components/ui/button': widgets('Button'),
         '@/components/ui/switch': widgets('Switch'),
@@ -188,6 +189,7 @@ test('baseline metadata is on the page, not behind a hover', () => {
 test('a baseline without a collection date says 日期未知', () => {
     const runtime = createRuntime();
     const mocks = {
+        'next-intl': { useTranslations: () => (key) => key },
         react: runtime.react,
         '@/components/ui/button': widgets('Button'),
         '@/components/ui/switch': widgets('Switch'),
@@ -298,6 +300,7 @@ test('a failed write leaves the cached plan alone', () => {
 test('an enabled flag is read from the same key', () => {
     const runtime = createRuntime();
     const mocks = {
+        'next-intl': { useTranslations: () => (key) => key },
         react: runtime.react,
         '@tanstack/react-query': { useQueryClient: () => ({ invalidateQueries: () => {} }) },
         '@/components/ui/button': widgets('Button'),

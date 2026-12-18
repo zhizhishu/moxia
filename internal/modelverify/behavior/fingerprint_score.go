@@ -82,6 +82,9 @@ func fingerprintFindings(res Result, requestedModel string) []Finding {
 		}
 	}
 
+	if stringOf(res.Data, "fingerprint_score_mode") == "first_pass_only" {
+		return []Finding{{Probe: ProbeFingerprint, Severity: SeverityLow, Score: 0, Title: analysis.Reason}}
+	}
 	switch analysis.Decision {
 	case fingerprint.DecisionUnscorable:
 		return []Finding{{
@@ -116,6 +119,18 @@ func fingerprintFindings(res Result, requestedModel string) []Finding {
 			Score:    0,
 			Title:    message,
 		}}
+	}
+
+	// 0.3 changes the scale of top-four gaps. Do not reuse the historical 0.15 risk threshold.
+	if stringOf(res.Data, "fingerprint_score_mode") == "shortlist_0.3" {
+		rank, _ := declaredCandidate(analysis.Results, requestedModel)
+		if rank > 1 {
+			return []Finding{{
+				Probe:    ProbeFingerprint,
+				Severity: SeverityLow,
+				Title:    fmt.Sprintf("声明的 %s 与完整重排最接近的 %s 不同；新版分差阈值尚未验证，仅供复核，不计风险分", requestedModel, displayOrID(analysis)),
+			}}
+		}
 	}
 
 	// ---- DecisionScorable：三条有效样本，有排名也有置信度 ----

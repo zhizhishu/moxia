@@ -1,18 +1,22 @@
 {
   "source_repository": "https://github.com/Ikaleio/lm-detector",
-  "source_commit": "aa45af3b51486be84e43c47a9c1dda806a1caf36",
-  "bank_built_at": "2026-12-05T11:16:10.742Z",
-  "model_count": 82,
-  "detector_sha256": "46b98a0851359027e78ae621a21568a718e98ba5475140712630c48d85880b22",
-  "bank_sha256": "d0d5c8d4c16585c2806dff21b73db9172b8c7e1c1469bbe6bdff5f7d6563aaef",
-  "reference_sha256": "0f9b48a4ededa115b093bbd46ee0c331fa2a831e0dd28f3d74f1335f048fddb3",
+  "source_commit": "99c77bca4a9e07c9d17b9f3e44fd0c274e3356b7",
+  "bank_built_at": "2026-12-17T10:18:43.421Z",
+  "model_count": 83,
+  "scorer": "lm-detector-sdk-0.3.0",
+  "kernel_sha256": "de671313926e779dfd4e89fdb67428011b3bcaa88fadec5f4827bd708a507f4e",
+  "sample_mode": "fixed",
+  "detector_sha256": "a209ffa4f8b88620c884bbb3ae4494308b2a81d95996672f034413cb759ebf0f",
+  "bank_sha256": "866ae73584299f1a443399d70ca410a9c3590057a14ee642aa1625f0ae15ed89",
+  "reference_sha256": "7421147ce74aff1bb66d467a75c494634bed3eb3cc51fb021a38c325b86abe0a",
   "suite_sha256": "18ccae737392254cbe3bc274a01d5adc8f896a64e79d2bacac0d3ac1444f40c9",
   "calibration": {
     "schema": "shared-confidence-v2",
     "method": "ranking-temperature",
-    "tau": 5.056047917454398,
-    "base_sha256": "9120b9f9896c67b9c932e4da4592e7437adc579dfd3290b0ac7b615c6e8297b9",
-    "reference_sha256": "0f9b48a4ededa115b093bbd46ee0c331fa2a831e0dd28f3d74f1335f048fddb3"
+    "tau": 6.046473388162649,
+    "rerank_tau": 4.025871164111761,
+    "base_sha256": "8fc8190caed41debe5bbf3441c5a1c029b96df8b54dfca043de057818b95d092",
+    "reference_sha256": "7421147ce74aff1bb66d467a75c494634bed3eb3cc51fb021a38c325b86abe0a"
   },
   "fixture_sources": [
     "claude-opus-4.6",
@@ -27,7 +31,18 @@
     "step-5",
     "ergo-1.0",
     "minimax-m4",
-    "qwen4-35b-a3b"
+    "qwen4-35b-a3b",
+    "muse-ember-1.1",
+    "deepseek-v4.1-flash-1214",
+    "gpt-6.3-astra",
+    "gpt-6-astra:bb270365-9d92-4207-bee3-1efaffee5dd8",
+    "gpt-6-astra:60b35b90-c1b7-42a4-9ded-672d895a847e",
+    "gpt-6.3-astra:1c751f20-01df-460b-b5ef-783e36365849",
+    "gpt-6.3-astra:1237391b-21a6-4e75-a3a3-9ac9d1649b02",
+    "gpt-6-astra:511ab9f5-405f-47de-b507-e198f87467d5",
+    "gpt-6-astra:07e3824b-cae9-4cda-a830-db51cd82e081",
+    "gpt-6-astra:3491aeea-8bd8-4235-aeec-b40cabe74955",
+    "gpt-6-astra:e9ad20e0-84ce-4106-ac4e-e55d2f81175e"
   ],
   "note": "Closed-set relative scores and probabilities are not proof of model identity. All expected values are exported from the reference TypeScript."
 }

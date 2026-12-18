@@ -60,7 +60,7 @@ func (w *Worker) RunHlwy(ctx context.Context, res *model.ModelAuditResult, job m
 	failWithoutRun := func(msg string) {
 		wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), hlwyFinishTimeout)
 		defer cancel()
-		if err := op.HlwyFailWithoutRun(wctx, res.ID, msg, time.Now()); err != nil {
+		if err := op.HlwyFailPendingSegment(wctx, res, msg); err != nil {
 			log.Warnf("hlwy result %d fail-without-run write failed: %v", res.ID, err)
 		}
 	}
@@ -120,7 +120,7 @@ func hlwyYieldOrGiveUp(ctx context.Context, res *model.ModelAuditResult, reason 
 	if yields := noteModelAuditYield(res.ID); yields > modelAuditYieldCap {
 		clearModelAuditYield(res.ID)
 		msg := "同一渠道同一模型一直有另一次检测在跑，等了约 10 分钟没轮到；本次让位放弃，请稍后手动重检"
-		if err := op.HlwyFailWithoutRun(wctx, res.ID, msg, time.Now()); err != nil {
+		if err := op.HlwyFailPendingSegment(wctx, res, msg); err != nil {
 			log.Warnf("hlwy result %d give-up write failed: %v", res.ID, err)
 		}
 		return

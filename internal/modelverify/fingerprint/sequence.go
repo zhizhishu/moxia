@@ -40,6 +40,14 @@ type SequenceShape struct {
 // 输入是每条回答**截断后**的那一段（见 requestedNumbers）：上游 analyzeSharedOutputs
 // 把 requestedNumbers 的结果交给 sequenceShape，与排名看到的是同一份数字。
 func sequenceShape(sequences [][]int) SequenceShape {
+	return sequenceShapeWithDetector(sequences, false)
+}
+
+func sequenceShapeWithDetector(sequences [][]int, shortlist bool) SequenceShape {
+	limit := sequenceNearbyPairLimit
+	if shortlist {
+		limit = 0.08
+	}
 	autos := make([]float64, 0, len(sequences))
 	smalls := make([]float64, 0, len(sequences))
 	nearbys := make([]float64, 0, len(sequences))
@@ -50,9 +58,7 @@ func sequenceShape(sequences [][]int) SequenceShape {
 		nearbys = append(nearbys, nearbyPairShare(seq))
 	}
 	shape := SequenceShape{Autocorrelation: median(autos), SmallStepShare: median(smalls)}
-	shape.ModelLike = shape.Autocorrelation <= sequenceAutocorrelationLimit ||
-		shape.SmallStepShare <= sequenceSmallStepLimit ||
-		median(nearbys) <= sequenceNearbyPairLimit
+	shape.ModelLike = passesShape(shape.Autocorrelation, shape.SmallStepShare, median(nearbys), limit)
 	return shape
 }
 
@@ -131,4 +137,8 @@ func minimumOf(seq []int) int {
 		}
 	}
 	return low
+}
+
+func passesShape(auto, small, near, nearbyLimit float64) bool {
+	return auto <= sequenceAutocorrelationLimit || small <= sequenceSmallStepLimit || near <= nearbyLimit
 }

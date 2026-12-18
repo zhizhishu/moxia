@@ -21,7 +21,7 @@ import (
 	"github.com/zhizhishu/moxia/internal/server/router"
 )
 
-// Frozen independently: 42 files, 64 groups, 296 unique METHOD FullPath pairs.
+// Frozen independently: 42 files, 64 groups, 304 unique METHOD FullPath pairs.
 // Never regenerate from the engine; MCP endpoints belong to Start, not this set.
 const routeContractBaseline = `DELETE /api/v1/access-plan/billing-model-rule/delete/:id
 DELETE /api/v1/access-plan/billing-profile/delete/:id
@@ -213,13 +213,21 @@ POST /api/v1/log/running/:id/rescue
 POST /api/v1/migration/newapi/jobs
 POST /api/v1/migration/newapi/jobs/:id/cancel
 POST /api/v1/model-audit/creative/clear-unpinned
+POST /api/v1/model-audit/creative/items/:id/cancel
 POST /api/v1/model-audit/creative/items/:id/pin
 POST /api/v1/model-audit/creative/items/:id/png
+POST /api/v1/model-audit/creative/items/:id/retry
 POST /api/v1/model-audit/creative/rounds
+POST /api/v1/model-audit/creative/rounds/:round/cancel
+POST /api/v1/model-audit/creative/rounds/:round/pause
+POST /api/v1/model-audit/creative/rounds/:round/resume
+POST /api/v1/model-audit/creative/rounds/:round/retry-failed
 POST /api/v1/model-audit/enqueue
 POST /api/v1/model-audit/hlwy-baselines/from-result
 POST /api/v1/model-audit/hlwy-baselines/import
 POST /api/v1/model-audit/hlwy-compare
+POST /api/v1/model-audit/hlwy-pause
+POST /api/v1/model-audit/hlwy-resume
 POST /api/v1/model-audit/jobs/:id/cancel
 POST /api/v1/model-audit/jobs/clear-finished
 POST /api/v1/model-audit/jobs/delete
@@ -339,8 +347,8 @@ midjourney.go 1 15
 migration.go 1 4
 model.go 2 15
 model_audit.go 3 9
-model_audit_creative.go 2 8
-model_audit_hlwy.go 2 4
+model_audit_creative.go 2 14
+model_audit_hlwy.go 2 6
 model_audit_records.go 2 4
 prompt_rule.go 1 7
 raw_protocol.go 3 14
@@ -395,8 +403,8 @@ func TestRouteContractRegisterAllOnTwoEngines(t *testing.T) {
 func routeContractWant(t *testing.T) []string {
 	t.Helper()
 	want := strings.Split(routeContractBaseline, "\n")
-	if len(want) != 296 || !sort.StringsAreSorted(want) {
-		t.Fatal("frozen baseline must have 296 sorted entries")
+	if len(want) != 304 || !sort.StringsAreSorted(want) {
+		t.Fatal("frozen baseline must have 304 sorted entries")
 	}
 	for i := 1; i < len(want); i++ {
 		if want[i] == want[i-1] {

@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -86,8 +85,7 @@ func newCreativeRoundID(now time.Time) string {
 
 // ModelAuditCreativeEnqueue 发起一轮：校验 → 扣额度 → 每个模型一行 pending。
 //
-// 额度先扣后写：扣不到就一行都不写；扣到了但写库失败，这一点额度不退
-// （账本只有「扣」没有「退」，宁可少用一点也不让账对不上）。
+// 首发计划额度、控制行与各张图同事务提交。失败时都不扣不写。
 func ModelAuditCreativeEnqueue(ctx context.Context, kind, customPrompt string, targets []CreativeTarget, now time.Time) (string, []int64, error) {
 	return ModelAuditCreativeEnqueueWithEffort(ctx, kind, customPrompt, "", targets, now)
 }
@@ -107,6 +105,9 @@ func creativeRoundEffort(raw string) (string, error) {
 
 // ModelAuditCreativeEnqueueWithEffort validates the requested effort before reserving quota.
 func ModelAuditCreativeEnqueueWithEffort(ctx context.Context, kind, customPrompt, effort string, targets []CreativeTarget, now time.Time) (string, []int64, error) {
+	return ModelAuditCreativeEnqueueControlled(ctx, kind, customPrompt, effort, targets, false, now)
+}
+func ModelAuditCreativeEnqueueControlled(ctx context.Context, kind, customPrompt, effort string, targets []CreativeTarget, autoRetryInvalid bool, now time.Time) (string, []int64, error) {
 	effort, err := creativeRoundEffort(effort)
 	if err != nil {
 		return "", nil, err
@@ -150,17 +151,18 @@ func ModelAuditCreativeEnqueueWithEffort(ctx context.Context, kind, customPrompt
 		return "", nil, fmt.Errorf("一轮最多 %d 个模型", CreativeMaxTargets)
 	}
 
-	ok, used, limit := ModelAuditBudgetReserve(len(clean), now)
-	if !ok {
-		return "", nil, fmt.Errorf("%w：已用 %d / %d 次，这一轮要 %d 次", ErrCreativeBudget, used, limit, len(clean))
-	}
-
 	roundID := newCreativeRoundID(now)
 	ids := make([]int64, 0, len(clean))
-	err = db.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err = creativeBudgetTransaction(ctx, now, func(tx *gorm.DB, charge func(int) error) error {
+		if err := charge(len(clean)); err != nil {
+			return err
+		}
+		if err := tx.Create(&model.ModelAuditCreativeRound{RoundID: roundID, Mode: "open", Revision: 1, AutoRetryInvalid: autoRetryInvalid}).Error; err != nil {
+			return err
+		}
 		for _, r := range clean {
 			row := model.ModelAuditCreative{
-				RoundID:         roundID,
+				RoundID: roundID, AutoRetryInvalid: autoRetryInvalid, Generation: 1, MaxRetries: 2,
 				ReasoningEffort: model.CreativeSafeString(effort),
 				ChannelID:       r.target.ChannelID,
 				ChannelName:     r.name,
@@ -215,7 +217,7 @@ func ModelAuditCreativeRounds(ctx context.Context, limit int) ([]CreativeRound, 
 		Pinned  int
 	}
 	const aggSelect = "round_id, MAX(id) AS last_id, COUNT(*) AS total, " +
-		"SUM(CASE WHEN status IN ('pending','running') THEN 1 ELSE 0 END) AS active, " +
+		"SUM(CASE WHEN status IN ('pending','running','paused','retry_wait') THEN 1 ELSE 0 END) AS active, " +
 		"SUM(CASE WHEN pinned THEN 1 ELSE 0 END) AS pinned"
 
 	var recent []row
@@ -294,17 +296,17 @@ func ModelAuditCreativePin(ctx context.Context, id int64, pinned bool) error {
 // ErrCreativeRunning 这张图正在出，删不了。
 var ErrCreativeRunning = errors.New("这张图正在出，等它出完再删")
 
-// ModelAuditCreativeDelete 删一张。还在排队的可以删（等于不出了）；正在出的不删。
+// ModelAuditCreativeDelete 删一张。仅允许删除终态。
 func ModelAuditCreativeDelete(ctx context.Context, id int64) error {
 	var row model.ModelAuditCreative
 	if err := db.GetDB().WithContext(ctx).Select("id, status").Where("id = ?", id).First(&row).Error; err != nil {
 		return err
 	}
-	if row.Status == model.CreativeRunning {
+	if !model.IsCreativeTerminalStatus(row.Status) {
 		return ErrCreativeRunning
 	}
 	res := db.GetDB().WithContext(ctx).
-		Where("id = ? AND status <> ?", id, model.CreativeRunning).Delete(&model.ModelAuditCreative{})
+		Where("id = ? AND status IN ?", id, creativeTerminalStates).Delete(&model.ModelAuditCreative{})
 	if res.Error != nil {
 		return res.Error
 	}
@@ -317,7 +319,7 @@ func ModelAuditCreativeDelete(ctx context.Context, id int64) error {
 // ModelAuditCreativeClearUnpinned 删掉所有没收藏、已经出完的图。还在排队/在出的不动。
 func ModelAuditCreativeClearUnpinned(ctx context.Context) (int64, error) {
 	res := db.GetDB().WithContext(ctx).
-		Where("pinned = ? AND status NOT IN ?", false, []string{model.CreativePending, model.CreativeRunning}).
+		Where("pinned = ? AND status IN ?", false, creativeTerminalStates).
 		Delete(&model.ModelAuditCreative{})
 	return res.RowsAffected, res.Error
 }
@@ -326,8 +328,7 @@ func ModelAuditCreativeClearUnpinned(ctx context.Context) (int64, error) {
 func ModelAuditCreativePurge(ctx context.Context, now time.Time) (int64, error) {
 	cutoff := now.Add(-creativeRetention)
 	res := db.GetDB().WithContext(ctx).
-		Where("pinned = ? AND created_at < ? AND status NOT IN ?", false, cutoff,
-			[]string{model.CreativePending, model.CreativeRunning}).
+		Where("pinned = ? AND COALESCE(finished_at, created_at) < ? AND status IN ?", false, cutoff, creativeTerminalStates).
 		Delete(&model.ModelAuditCreative{})
 	return res.RowsAffected, res.Error
 }
@@ -342,7 +343,7 @@ var creativePNGHeader = []byte{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A}
 // stored=true；再来一次 stored=false、字节不动（UPDATE 的 WHERE 里带 png_size = 0，
 // 并发下也只有一个赢家）。行不在返回 gorm.ErrRecordNotFound；还没出完/出错的
 // 行不接受 PNG。
-func ModelAuditCreativeSetPNG(ctx context.Context, id int64, data []byte) (stored bool, err error) {
+func ModelAuditCreativeSetPNG(ctx context.Context, id int64, data []byte, generation ...int) (stored bool, err error) {
 	if len(data) == 0 {
 		return false, errors.New("PNG 是空的")
 	}
@@ -353,14 +354,17 @@ func ModelAuditCreativeSetPNG(ctx context.Context, id int64, data []byte) (store
 		return false, errors.New("不是 PNG（文件头对不上）")
 	}
 	var row model.ModelAuditCreative
-	if err := db.GetDB().WithContext(ctx).Select("id, status").Where("id = ?", id).First(&row).Error; err != nil {
+	if err := db.GetDB().WithContext(ctx).Select("id, status, generation").Where("id = ?", id).First(&row).Error; err != nil {
 		return false, err
+	}
+	if len(generation) > 0 && generation[0] != row.EffectiveGeneration() {
+		return false, nil
 	}
 	if row.Status != model.CreativeDone {
 		return false, errors.New("这张图不在「出完」状态，不能存 PNG")
 	}
 	res := db.GetDB().WithContext(ctx).Model(&model.ModelAuditCreative{}).
-		Where("id = ? AND status = ? AND COALESCE(png_size, 0) = ?", id, model.CreativeDone, 0).
+		Where("id = ? AND "+creativeGenSQL+" AND status = ? AND COALESCE(png_size, 0) = ?", id, row.EffectiveGeneration(), model.CreativeDone, 0).
 		Updates(map[string]any{"png_data": data, "png_size": len(data)})
 	if res.Error != nil {
 		return false, res.Error
@@ -379,222 +383,4 @@ func ModelAuditCreativeGetPNG(ctx context.Context, id int64) ([]byte, error) {
 		return nil, nil
 	}
 	return row.PNGData, nil
-}
-
-// ModelAuditCreativeClaimNext 取一张待出的图并占成 running。没有就返回 (nil, nil)。
-func ModelAuditCreativeClaimNext(ctx context.Context) (*model.ModelAuditCreative, error) {
-	var row model.ModelAuditCreative
-	err := db.GetDB().WithContext(ctx).Where("status = ?", model.CreativePending).Order("id ASC").First(&row).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	claim := db.GetDB().WithContext(ctx).Model(&model.ModelAuditCreative{}).
-		Where("id = ? AND status = ?", row.ID, model.CreativePending).
-		Update("status", model.CreativeRunning)
-	if claim.Error != nil {
-		return nil, claim.Error
-	}
-	if claim.RowsAffected == 0 {
-		return nil, nil // 被删了或被别人拿走
-	}
-	row.Status = model.CreativeRunning
-	return &row, nil
-}
-
-// CreativeOutcome 一张图出完后要写回的东西。
-type CreativeOutcome struct {
-	EffectiveReasoningEffort string
-	ReasoningTokens          *int
-	Status                   string
-	Format                   string
-	Content                  string
-	Raw                      string
-	Error                    string
-	DurationMs               int64
-	InputTokens              int
-	OutputTokens             int
-}
-
-// ModelAuditCreativeFinish 把结果写回。只写还在 running 的行：中途被删了就算了。
-func ModelAuditCreativeFinish(ctx context.Context, id int64, out CreativeOutcome, now time.Time) error {
-	return db.GetDB().WithContext(ctx).Model(&model.ModelAuditCreative{}).
-		Where("id = ? AND status = ?", id, model.CreativeRunning).
-		Updates(map[string]any{
-			"status":                     out.Status,
-			"format":                     out.Format,
-			"content":                    creativeTruncate(out.Content),
-			"raw":                        creativeTruncate(out.Raw),
-			"error":                      out.Error,
-			"duration_ms":                out.DurationMs,
-			"input_tokens":               out.InputTokens,
-			"output_tokens":              out.OutputTokens,
-			"reasoning_tokens":           out.ReasoningTokens,
-			"effective_reasoning_effort": model.CreativeSafeString(out.EffectiveReasoningEffort),
-			"finished_at":                now,
-		}).Error
-}
-
-// ModelAuditCreativeReclaim 进程起来时把上次没出完的图收尾成失败（不重发：可能已经花过钱）。
-func ModelAuditCreativeReclaim(ctx context.Context, now time.Time) (int64, error) {
-	res := db.GetDB().WithContext(ctx).Model(&model.ModelAuditCreative{}).
-		Where("status = ?", model.CreativeRunning).
-		Updates(map[string]any{
-			"status":      model.CreativeFailed,
-			"error":       "执行中断（服务重启），可能已经发过请求；为避免重复花钱不自动重发",
-			"finished_at": now,
-		})
-	return res.RowsAffected, res.Error
-}
-
-// creativeTruncate 按字节截到上限，且不切坏 UTF-8。
-func creativeTruncate(s string) string {
-	if len(s) <= model.CreativeMaxContentBytes {
-		return s
-	}
-	cut := model.CreativeMaxContentBytes
-	for cut > 0 && !utf8.RuneStart(s[cut]) {
-		cut--
-	}
-	return s[:cut]
-}
-
-var (
-	creativeFenceRe = regexp.MustCompile("(?s)```[ \\t]*([A-Za-z0-9_+-]*)[^\\n]*\\n(.*?)```")
-	creativeHTMLRe  = regexp.MustCompile(`(?is)(<!doctype\s+html.*?</html\s*>|<html[\s>].*?</html\s*>)`)
-	// 配对 <svg> 用：开标签、闭标签分开找，再按嵌套层数配对。一条 `.*?</svg>`
-	// 非贪婪只会配到内层，贪婪又会把两个独立的 svg 并成一个，都不行。
-	creativeSVGOpenRe  = regexp.MustCompile(`(?i)<svg[\s/>]`)
-	creativeSVGCloseRe = regexp.MustCompile(`(?i)</svg\s*>`)
-)
-
-// creativeBlockTags 成对闭合的块级标签：只有 <div>…</div> 这种才算「有 HTML 结构」，
-// 裸一个 `<`（比如模型在解释 5 < 10）不算。
-var creativeBlockTags = []string{"html", "head", "body", "div", "section", "main", "article", "figure", "canvas", "table", "ul", "ol", "p"}
-
-var creativeBlockTagRe = func() [][2]*regexp.Regexp {
-	out := make([][2]*regexp.Regexp, 0, len(creativeBlockTags))
-	for _, tag := range creativeBlockTags {
-		out = append(out, [2]*regexp.Regexp{
-			regexp.MustCompile(`(?is)<` + tag + `[\s>]`),
-			regexp.MustCompile(`(?is)</` + tag + `\s*>`),
-		})
-	}
-	return out
-}()
-
-// creativeHasHTMLStructure 这一段里有没有成对闭合的块级标签。
-func creativeHasHTMLStructure(s string) bool {
-	for _, pair := range creativeBlockTagRe {
-		if pair[0].MatchString(s) && pair[1].MatchString(s) {
-			return true
-		}
-	}
-	return false
-}
-
-type creativeSVGToken struct {
-	start, end int
-	close      bool
-}
-
-// creativeOutermostSVG 取最外层完整闭合的 <svg>…</svg>。
-//
-// 嵌套的 <svg>（外框里再画小图标）按层数配对到最外层的闭合标签；两个并列的
-// <svg> 各自配对，不会被并成一个；前一个 <svg> 没闭合就跳过它接着找下一个。
-func creativeOutermostSVG(s string) string {
-	tokens := make([]creativeSVGToken, 0, 8)
-	for _, m := range creativeSVGOpenRe.FindAllStringIndex(s, -1) {
-		tokens = append(tokens, creativeSVGToken{start: m[0], end: m[1]})
-	}
-	for _, m := range creativeSVGCloseRe.FindAllStringIndex(s, -1) {
-		tokens = append(tokens, creativeSVGToken{start: m[0], end: m[1], close: true})
-	}
-	if len(tokens) == 0 {
-		return ""
-	}
-	sort.Slice(tokens, func(i, j int) bool { return tokens[i].start < tokens[j].start })
-	for i := range tokens {
-		if tokens[i].close {
-			continue
-		}
-		depth := 0
-		for j := i; j < len(tokens); j++ {
-			if tokens[j].close {
-				depth--
-			} else {
-				depth++
-			}
-			if depth == 0 {
-				return s[tokens[i].start:tokens[j].end]
-			}
-		}
-	}
-	return ""
-}
-
-// ExtractCreative 从回复里认出要显示的 SVG 或 HTML。
-//
-// 认的顺序：先看代码块（```svg / ```html / ```xml，或者块里有 <svg）——模型多半
-// 这么交；多块时从最后一块往前找，模型常常先写草稿再给最终版，没闭合的块本来就
-// 配不上、直接跳过。再在正文里找最外层完整闭合的 <svg>…</svg>；最后找整页 HTML。
-// 都找不到返回 ok=false（页面上显示「没返回合法 SVG」并给原文）。
-// 超过 256KB 也算不合法：存不下，也不该塞进页面。
-func ExtractCreative(reply string) (format, content string, ok bool, reason string) {
-	text := strings.TrimSpace(reply)
-	if text == "" {
-		return "", "", false, "回复是空的"
-	}
-	pick := func(f, c string) (string, string, bool, string) {
-		c = strings.TrimSpace(c)
-		if len(c) > model.CreativeMaxContentBytes {
-			return "", "", false, fmt.Sprintf("图太大了（%d KB，上限 256 KB）", len(c)/1024)
-		}
-		return f, c, true, ""
-	}
-	// fromBody 从一个代码块的正文里认出图；认不出来返回 ok=false 且 reason 为空。
-	fromBody := func(lang, body string) (string, string, bool, string) {
-		switch lang {
-		case "svg":
-			if svg := creativeOutermostSVG(body); svg != "" {
-				return pick("svg", svg)
-			}
-		case "html", "htm":
-			// 光含一个 `<` 不算 HTML：要整页形态或成对闭合的块级标签。
-			if creativeHTMLRe.MatchString(body) || creativeHasHTMLStructure(body) {
-				return pick("html", body)
-			}
-			if svg := creativeOutermostSVG(body); svg != "" {
-				return pick("svg", svg)
-			}
-		default:
-			if svg := creativeOutermostSVG(body); svg != "" {
-				return pick("svg", svg)
-			}
-			if page := creativeHTMLRe.FindString(body); page != "" {
-				return pick("html", page)
-			}
-			if creativeHasHTMLStructure(body) {
-				return pick("html", body)
-			}
-		}
-		return "", "", false, ""
-	}
-	blocks := creativeFenceRe.FindAllStringSubmatch(text, -1)
-	for i := len(blocks) - 1; i >= 0; i-- {
-		lang := strings.ToLower(strings.TrimSpace(blocks[i][1]))
-		if f, c, ok, reason := fromBody(lang, blocks[i][2]); ok || reason != "" {
-			return f, c, ok, reason
-		}
-	}
-	if page := creativeHTMLRe.FindString(text); page != "" {
-		// 整页 HTML 里通常也有 <svg>：整页优先，脚本和样式才不会丢。
-		return pick("html", page)
-	}
-	if svg := creativeOutermostSVG(text); svg != "" {
-		return pick("svg", svg)
-	}
-	return "", "", false, "没返回合法的 SVG/HTML"
 }

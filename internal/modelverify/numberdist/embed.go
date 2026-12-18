@@ -13,17 +13,20 @@ import (
 //go:embed data/hlwy/*.json
 var builtinFS embed.FS
 
+const BuiltinCount = 11
+
 const builtinDir = "data/hlwy"
 
 // builtinSHA256 是内嵌文件的固定摘要清单；加载时逐个校验，防止数据被静默改动。
 var builtinSHA256 = map[string]string{
-	"index.json":                    "01a49fddbc20e6951073278cf1d0cba46a7129e610dbefac1e22b01aa66d5913",
+	"index.json":                    "95747ac78e7cfb4825ca10b7150be7e559defdfde9613fd88904041d50d46b4f",
 	"claude-fable-5-1.json":         "62446cc136c7fdcfd25634b277d79a09f311d7fe43f40d80227de2a98f12c125",
 	"claude-fable-5-2.json":         "bd78575099743d86eda047f7a014e3723e7bcb85d774a50477436bd8663f524d",
 	"claude-opus-5-5.json":          "c7aca3804ea73e47490fc5df751f813711ea907b98e2b7117eae2afb918e2388",
 	"claude-opus-5.json":            "ced94eeb10bd9e1a6b510e3be127b7bfc379e7dc556f8e656071b7bdd19ea6ec",
 	"claude-sonnet-5-5.json":        "7ac4733fcdf198c5b4ad00a91ca8d07830f84a811f0ae5838da35315290134e1",
 	"deepseek-v4.1-flash-1017.json": "8408bc560b9abe6daafe90dc42d3ff95b6e7d833cce3ef10c2cefd7ed70ec75d",
+	"deepseek-v4.1-flash-1214.json": "0c12692dd402855a9fe394fadcaac0d6c42952ea477b87586d917970ac929f30",
 	"deepseek-v4.1-flash.json":      "0fa7cac44edcc2a17188a2d0a5179b4d08b2ac966c2d63d9a28fc135f90de9be",
 	"gpt-6-astra.json":              "4d3ad135d4fcca8799f3b783353c55ff8a8df8d42c1137c8c55a01174c7ecb8c",
 	"gpt-6.2-astra.json":            "ddfa06451fe305b243ab09e636b1340ae502a24a9cec6fa74aa54ad4d9311398",
@@ -34,7 +37,7 @@ var builtinSHA256 = map[string]string{
 var builtinSource = Source{
 	Kind:   SourceBuiltin,
 	Repo:   "hlwy",
-	Commit: "f68c349c85d8d6f0596a5728bc30ebfccd349edc",
+	Commit: "ae80671e08458f7772bed35e73849e1572962be8",
 	Path:   builtinDir,
 }
 
@@ -49,9 +52,9 @@ var (
 	builtinErr  error
 )
 
-// LoadBuiltins 加载 10 份内嵌基准，返回相互独立的深拷贝（调用方可安全改动）。
+// LoadBuiltins 加载 11 份内嵌基准，返回相互独立的深拷贝（调用方可安全改动）。
 //
-// 校验：index.json 列出的每份文件 sha256 必须与清单一致；解析后必须恰好 10 份、
+// 校验：index.json 列出的每份文件 sha256 必须与清单一致；解析后必须恰好 11 份、
 // ID 互不相同、分布合法。任一失败返回错误，绝不返回半份数据。
 func LoadBuiltins() ([]Baseline, error) {
 	builtinOnce.Do(func() {
@@ -72,8 +75,8 @@ func loadBuiltins() ([]Baseline, error) {
 	if err := decodeJSON(indexRaw, &names); err != nil {
 		return nil, fmt.Errorf("解析内置清单失败: %w", err)
 	}
-	if len(names) != 10 {
-		return nil, fmt.Errorf("内置基准应为 10 份，实测 %d", len(names))
+	if len(names) != BuiltinCount {
+		return nil, fmt.Errorf("内置基准应为 11 份，实测 %d", len(names))
 	}
 
 	out := make([]Baseline, 0, len(names))
@@ -95,8 +98,8 @@ func loadBuiltins() ([]Baseline, error) {
 		seen[b.ID] = true
 		out = append(out, b)
 	}
-	if len(out) != 10 {
-		return nil, fmt.Errorf("内置基准应为 10 份，实测 %d", len(out))
+	if len(out) != BuiltinCount {
+		return nil, fmt.Errorf("内置基准应为 11 份，实测 %d", len(out))
 	}
 	return out, nil
 }

@@ -15,7 +15,7 @@ import (
 
 const (
 	creativePollInterval          = 3 * time.Second
-	creativeSlotWait              = 10 * time.Minute
+	creativeSlotWait              = 30 * time.Second
 	creativeLaneRestartBackoff    = 5 * time.Second
 	creativeLaneRestartMaxBackoff = 5 * time.Minute
 	creativeLaneHealthyAfter      = time.Minute
@@ -29,6 +29,9 @@ type AcquireSlot func(int, string) (func(), bool)
 type Service struct {
 	acquireSlot AcquireSlot
 	running     atomic.Bool
+	ctrl        controls
+	wake        chan struct{}
+	nextDue     func(context.Context) (*time.Time, error)
 	// Private seams keep lifecycle checks local without changing persistence APIs.
 	reclaim        func(context.Context, time.Time) (int64, error)
 	claim          func(context.Context) (*model.ModelAuditCreative, error)
@@ -41,6 +44,8 @@ type Service struct {
 func New(acquireSlot func(int, string) (func(), bool)) *Service {
 	s := &Service{
 		acquireSlot:    acquireSlot,
+		wake:           make(chan struct{}, 1),
+		nextDue:        op.ModelAuditCreativeNextDueTime,
 		reclaim:        op.ModelAuditCreativeReclaim,
 		claim:          op.ModelAuditCreativeClaimNext,
 		pollInterval:   creativePollInterval,
@@ -105,14 +110,18 @@ func (s *Service) runLane(ctx context.Context) (panicked bool) {
 			log.Errorf("creative lane panicked: %v\n%s", r, debug.Stack())
 		}
 	}()
-	ticker := time.NewTicker(s.pollInterval)
-	defer ticker.Stop()
+	delay := s.pollInterval
 	for {
+		timer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return false
-		case <-ticker.C:
+		case <-s.wake:
+			timer.Stop()
+		case <-timer.C:
 		}
+		delay = s.pollInterval
 		for ctx.Err() == nil {
 			row, err := s.claim(ctx)
 			if err != nil || row == nil {
@@ -120,6 +129,11 @@ func (s *Service) runLane(ctx context.Context) (panicked bool) {
 			}
 			// ExecuteClaimed settles even a claim racing with cancellation.
 			s.execute(ctx, row)
+		}
+		if ctx.Err() == nil && s.nextDue != nil {
+			if due, err := s.nextDue(ctx); err == nil && due != nil {
+				delay = min(delay, max(50*time.Millisecond, time.Until(*due)))
+			}
 		}
 	}
 }

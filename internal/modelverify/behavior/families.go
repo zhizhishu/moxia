@@ -73,6 +73,7 @@ var familyAliases = map[string][]string{
 	// 与阶跃星辰 Step（step-5）。不认时指纹判定只能对这两个型号说"无法比较"。
 	// 两者都走边界匹配（见 boundaryAliasFamilies）：都是普通英文词。
 	"ergo": {"ergo"},
+	"muse": {"muse"},
 	"step": {"step", "stepfun"},
 	// xai 的别名都是容易撞普通词的短串："xaix"、"myxaiword" 里的 "xai" 不算命中，
 	// 所以也走边界匹配；其它家族保持裸子串语义不变（见 InferFamilies 注释）。
@@ -86,6 +87,7 @@ var familyAliases = map[string][]string{
 // 语义——收紧范围以真实误报为准，不顺手改既有家族。
 var boundaryAliasFamilies = map[string]struct{}{
 	"ergo": {},
+	"muse": {},
 	"step": {},
 	"xai":  {},
 }

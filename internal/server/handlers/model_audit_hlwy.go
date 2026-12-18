@@ -19,9 +19,10 @@ import (
 	"github.com/zhizhishu/moxia/internal/server/middleware"
 	"github.com/zhizhishu/moxia/internal/server/resp"
 	"github.com/zhizhishu/moxia/internal/server/router"
+	"gorm.io/gorm"
 )
 
-// hlwy 基准对照的四个接口：基准目录、导入、存为本轮基准、离线重算。
+// hlwy 基准对照的管理接口：基准目录、导入、存为本轮基准、离线重算。
 //
 // 这里刻意**没有**「直接跑一次对照」的接口：跑一次对照真的会打上游、真的会花钱。
 // 所以只有一条创建路径——走既有的 /enqueue 队列（kind=hlwy_compare），由后台
@@ -56,7 +57,9 @@ func registerModelAuditHlwyRoutes() {
 		AddRoute(
 			router.NewRoute("/hlwy-compare", http.MethodPost).
 				Handle(compareHlwyResult),
-		)
+		).
+		AddRoute(router.NewRoute("/hlwy-pause", http.MethodPost).Handle(pauseHlwyJob)).
+		AddRoute(router.NewRoute("/hlwy-resume", http.MethodPost).Handle(resumeHlwyJob))
 }
 
 // hlwyFromResultRequest 把一次已完成的对照存成基准。
@@ -217,4 +220,31 @@ func hlwyPlan(c *gin.Context) {
 		return
 	}
 	resp.Success(c, plan)
+}
+
+func pauseHlwyJob(c *gin.Context)  { controlHlwyJob(c, false) }
+func resumeHlwyJob(c *gin.Context) { controlHlwyJob(c, true) }
+
+func controlHlwyJob(c *gin.Context, resume bool) {
+	var in struct {
+		JobID int64 `json:"job_id"`
+	}
+	if err := hlwyBindStrictJSON(c, &in); err != nil || in.JobID <= 0 {
+		resp.Error(c, http.StatusBadRequest, "需要正整数 job_id")
+		return
+	}
+	status, err := op.HlwyControl(c.Request.Context(), in.JobID, resume)
+	if errors.Is(err, op.ErrHlwyControlConflict) {
+		resp.Error(c, http.StatusConflict, err.Error())
+		return
+	}
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		resp.Error(c, http.StatusNotFound, "任务不存在")
+		return
+	}
+	if err != nil {
+		resp.Error(c, http.StatusInternalServerError, "任务状态未更改")
+		return
+	}
+	resp.Success(c, gin.H{"job_id": in.JobID, "status": status})
 }
