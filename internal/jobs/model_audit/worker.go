@@ -20,6 +20,7 @@ const (
 // Dependencies permits per-worker test senders/waits without mutable production globals.
 // Nil fields use the production relay sender and channel gate wait policy.
 type Dependencies struct {
+	DriftNewSender   func(model.Channel, string, string) (modelverify.Sender, error)
 	HlwyNewSender    func(model.Channel, string, string) (modelverify.Sender, error)
 	HlwyGateBusyWait func(channelID, rpmLimit int) time.Duration
 }
@@ -27,6 +28,9 @@ type Dependencies struct {
 type Worker struct{ deps Dependencies }
 
 func New(deps Dependencies) *Worker {
+	if deps.DriftNewSender == nil {
+		deps.DriftNewSender = NewHlwySender
+	}
 	if deps.HlwyNewSender == nil {
 		deps.HlwyNewSender = NewHlwySender
 	}
@@ -77,6 +81,15 @@ func Pending(ctx context.Context) bool {
 func (w *Worker) tick(ctx context.Context) {
 	var res model.ModelAuditResult
 	if due(ctx).Order("id ASC").First(&res).Error != nil {
+		return
+	}
+	job, _, err := hlwyDispatchJob(ctx, &res)
+	if err != nil {
+		log.Warnf("model audit dispatch failed for result %d: %v", res.ID, err)
+		return
+	}
+	if job.Kind == model.AuditKindDrift {
+		w.runDrift(ctx, &res)
 		return
 	}
 	w.RunOne(ctx, &res)

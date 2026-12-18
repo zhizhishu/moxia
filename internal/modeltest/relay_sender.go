@@ -462,7 +462,7 @@ func (s *RelaySender) buildRelayRequestWithThinkingOff(ask modelverify.Ask, inje
 			injectedThinkingOff = true
 		}
 		spec = relayRequestSpec{method: http.MethodPost, path: "/v1/chat/completions"}
-		spec.body, err = json.Marshal(body)
+		spec.body, err = s.marshalProbeSampling(body, ask)
 		if err != nil {
 			return spec, err
 		}
@@ -513,7 +513,7 @@ func (s *RelaySender) buildRelayRequestWithThinkingOff(ask modelverify.Ask, inje
 			injectedThinkingOff = true
 		}
 		spec = relayRequestSpec{method: http.MethodPost, path: "/v1/responses"}
-		spec.body, err = json.Marshal(body)
+		spec.body, err = s.marshalProbeSampling(body, ask)
 		if err != nil {
 			return spec, err
 		}
@@ -558,7 +558,7 @@ func (s *RelaySender) buildRelayRequestWithThinkingOff(ask modelverify.Ask, inje
 		}
 		body["messages"] = messages
 		spec = relayRequestSpec{method: http.MethodPost, path: "/v1/messages"}
-		spec.body, err = json.Marshal(body)
+		spec.body, err = s.marshalProbeSampling(body, ask)
 		if err != nil {
 			return spec, err
 		}
@@ -602,7 +602,7 @@ func (s *RelaySender) buildRelayRequestWithThinkingOff(ask modelverify.Ask, inje
 			method: http.MethodPost,
 			path:   "/v1beta/models/" + model + ":generateContent",
 		}
-		spec.body, err = json.Marshal(body)
+		spec.body, err = s.marshalProbeSampling(body, ask)
 		if err != nil {
 			return spec, err
 		}
@@ -786,7 +786,7 @@ func (s *RelaySender) sendWithRelayHandler(ctx context.Context, ask modelverify.
 
 		status := recorder.Code
 		body := recorder.Body.Bytes()
-		if s.creativeEffort == "" && injectOff && spec.injectedThinkingOff && status == http.StatusBadRequest && thinkingOffRejected(relayErrorMessage(body)) {
+		if !singleSamplingCall(ask) && s.creativeEffort == "" && injectOff && spec.injectedThinkingOff && status == http.StatusBadRequest && thinkingOffRejected(relayErrorMessage(body)) {
 			// 上游不认关思考参数：去掉注入重发一次，以第二次结果为准。
 			rejected = true
 			continue
@@ -885,9 +885,9 @@ func (s *RelaySender) Ask(ctx context.Context, ask modelverify.Ask) (modelverify
 		if s.creativeEffort != "" && parsed != nil {
 			return ProbeResponseFrom(parsed), err
 		}
-		return modelverify.Response{}, err
+		return s.samplingResponse(ask, nil, err), err
 	}
-	resp := ProbeResponseFrom(parsed)
+	resp := s.samplingResponse(ask, parsed, nil)
 	resp.DeclaredModel = strings.TrimSpace(parsed.UpstreamDeclaredModel)
 	if resp.DeclaredModel == "" {
 		resp.DeclaredModel = strings.TrimSpace(parsed.Model)

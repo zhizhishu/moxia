@@ -11,6 +11,7 @@ import { useAuditJobDetail, type AuditJob, type AuditResult } from '@/api/endpoi
 import { hlwyComparabilityLabel, hlwyExecutionLabel, hlwyInFlightNote, hlwyJobBucket, hlwyJobHeadline, hlwyJobLedger, hlwyProgressPercent, hlwySkippedText, isHlwyJob, readHlwyComparison, readStoredReport,
 } from './hlwy';
 import { verdictStyle, formatTime, formatDuration, jobProgressText, triggerText, spentText } from './queue-model';
+import { driftSummary } from './v6';
 function batchSummary(job: AuditJob): string {
     const c = job.verdict_counts ?? {};
     const ok = (c.none ?? 0) + (c.low ?? 0);
@@ -62,6 +63,8 @@ export function JobRow({
     const [revealed, setRevealed] = useState(false);
     const active = job.status === 'queued' || job.status === 'running';
     const hlwy = isHlwyJob(job);
+    const drift = job.kind === 'drift_check';
+    const ds = driftSummary(job);
     // 对照任务的进度是「落定槽位 / 计划上限」，不是「已发起 / 计划上限」，也不是
     // 「几个模型跑完了」：一个模型跑完不等于 100 个样本到齐。用已发起当分子，
     // 最后一个样本还在飞的时候进度条就停在 100%，看起来像跑完了却没有结果。
@@ -104,22 +107,28 @@ export function JobRow({
                         <span className="rounded bg-raised px-1.5 py-0.5 text-[10px] text-muted-foreground shadow-raised">
                             #{job.id}
                         </span>
+                        {drift && <span className="rounded-full bg-muted px-2 py-0.5 text-[10px]">{t('driftPage.mode')}</span>}
                         {hlwy && (
                             <span className="rounded-full bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
                                 数字习惯对照
                             </span>
                         )}
                         {active && <Loader2 className="size-3 animate-spin text-primary" />}
-                        {!hlwy && job.preset && (
+                        {!hlwy && !drift && job.preset && (
                             <span className="rounded bg-raised px-1.5 py-0.5 text-[10px] text-muted-foreground shadow-raised">{job.preset}</span>
                         )}
                         <span className="text-[10px] text-muted-foreground">{triggerText(job.trigger ?? '')}</span>
-                        {spentText(job) && <span className="text-[10px] text-muted-foreground">· 花了{spentText(job)}</span>}
+                        {!drift && spentText(job) && <span className="text-[10px] text-muted-foreground">· 花了{spentText(job)}</span>}
                     </div>
                     {/* 副标题经常是真实的模型名 / hlwy 账目：手机整行换行显示全称，
                         不再 truncate 掉后半截。 */}
                     <div className="mt-0.5 break-all text-[11px] text-muted-foreground">
-                        {hlwy
+                        {drift
+                            ? [ds?.requested_model || job.single_model,
+                                ds ? t('driftPage.started', { sent: ds.started_calls, planned: ds.planned_calls }) : t('driftPage.noLedger'),
+                                ds && !active && ds.total > 0 ? t('driftPage.score', { passed: ds.passed, total: ds.total }) : '',
+                            ].filter(Boolean).join(' · ')
+                            : hlwy
                             ? `${job.single_model || '本轮模型'} · ${hlwyJobHeadline(job)}${inFlight ? ` · ${inFlight}` : ''}${ledger ? ` · ${ledger}` : ''}`
                             : active
                               ? jobProgressText(job, t)
@@ -135,7 +144,7 @@ export function JobRow({
                 {/* 进度是真实信息，手机也不能直接藏：原那一个进度元素在手机改到摘要下面
                     独占一行（col-start-2 占满第二列），md 起回到右侧原来的 96px 栏。
                     全程只有一个进度节点，hlwy-queue 断言的就是它。 */}
-                {job.status !== 'canceled' && (
+                {!drift && job.status !== 'canceled' && (
                     <div className="col-start-2 w-full shrink-0 md:w-24">
                         <div className="h-1.5 overflow-hidden rounded-full bg-muted">
                             <div
@@ -205,7 +214,7 @@ export function JobRow({
                     className={cn('grid min-w-0 grid-rows-[1fr]', revealed && 'animate-[reveal-rows_280ms_var(--motion-enter-ease)] motion-reduce:animate-none')}
                 >
                     <div className={cn('min-h-0 min-w-0', revealed && 'overflow-hidden')}>
-                        <JobResults jobID={job.id} hlwy={hlwy} jobStatus={job.status} onOpenReport={onOpenReport} />
+                        <JobResults jobID={job.id} drift={drift} hlwy={hlwy} jobStatus={job.status} onOpenReport={onOpenReport} />
                     </div>
                 </div>
             )}
@@ -214,12 +223,13 @@ export function JobRow({
 }
 
 function JobResults({
-    jobID,
+    jobID, drift,
     hlwy,
     jobStatus,
     onOpenReport,
 }: {
     jobID: number;
+    drift: boolean;
     hlwy?: boolean;
     jobStatus?: string;
     onOpenReport?: (result: AuditResult) => void;
@@ -243,19 +253,20 @@ function JobResults({
     return (
         <div className="space-y-2 px-3 pb-3">
             {results.map((r) => (
-                <ResultRow key={r.id} result={r} hlwy={hlwy} jobStatus={jobStatus} onOpenReport={onOpenReport} />
+                <ResultRow key={r.id} result={r} drift={drift} hlwy={hlwy} jobStatus={jobStatus} onOpenReport={onOpenReport} />
             ))}
         </div>
     );
 }
 
 function ResultRow({
-    result,
+    result, drift,
     hlwy,
     jobStatus,
     onOpenReport,
 }: {
     result: AuditResult;
+    drift: boolean;
     hlwy?: boolean;
     jobStatus?: string;
     onOpenReport?: (result: AuditResult) => void;
@@ -323,6 +334,13 @@ function ResultRow({
         );
     }
 
+    if (drift) {
+        return <div className="flex min-w-0 items-center gap-2 px-2 py-2 text-xs">
+            <span className="min-w-0 flex-1 break-all">{result.model} · {t('driftPage.mode')}</span>
+            {onOpenReport && <button type="button" className="min-h-11 text-primary md:min-h-6"
+                onClick={() => onOpenReport(result)}>{t('queue.openReport')}</button>}
+        </div>;
+    }
     // 基准对照的完成行：没有风险档位，也不该套用「证据不足」那套标题。
     // 状态、相似度、采样账目从报告里读，读不出来就说读不出来。
     if (hlwy) {

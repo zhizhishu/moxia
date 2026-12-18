@@ -237,11 +237,8 @@ const (
 	SettingKeyModelAuditEnabled         SettingKey = "model_audit_enabled"          // Quick 抽检总开关，默认关；关着时定时抽检和日志跟查都不打上游
 	SettingKeyModelAuditFollowUpEnabled SettingKey = "model_audit_followup_enabled" // 抽检开着时，可疑日志是否自动跟查；默认关
 	// SettingKeyModelAuditHlwyEnabled 只控制**新的** hlwy 基准对照能否入队，出厂 false。
-	//
-	// 它不冒充对已在途任务的取消：关掉之后，排队中/运行中的对照继续跑到终态，
-	// 历史与已保存基准仍然可读、可本地重算（那些动作都不打上游）。
-	// 也不并入后台抽检的两个钱包闸门——hlwy 不进定时/可疑日志跟查。
-	SettingKeyModelAuditHlwyEnabled SettingKey = "model_audit_hlwy_enabled"
+	SettingKeyModelAuditHlwyEnabled  SettingKey = "model_audit_hlwy_enabled"
+	SettingKeyModelAuditDriftEnabled SettingKey = "model_audit_drift_enabled"
 	// The two wallet gates of the sampling audit. Every question it sends is a real, billed
 	// upstream request, so the ceilings live in code with hard defaults (200 requests/day for
 	// the whole site, 1 round/day per channel) instead of depending on someone remembering to
@@ -712,6 +709,7 @@ func DefaultSettings() []Setting {
 		{Key: SettingKeyModelAuditEnabled, Value: "false"},         // 少量 token 抽检总开关: 默认关; 关着时定时抽检与可疑日志跟查都不打上游（两条路径都用 Quick 预设）
 		{Key: SettingKeyModelAuditFollowUpEnabled, Value: "false"}, // 抽检开着时, 可疑日志是否自动跟查: 默认关
 		{Key: SettingKeyModelAuditHlwyEnabled, Value: "false"},     // hlwy 基准对照入队开关: 出厂关; 只拦新入队, 不拦历史查看/导入/本地重算
+		{Key: SettingKeyModelAuditDriftEnabled, Value: "false"},
 		// 抽检的两道钱包闸门: 全站每天 200 次上游请求 / 每渠道每天 1 轮。
 		{Key: SettingKeyModelAuditDailyRequestLimit, Value: "200"},
 		{Key: SettingKeyModelAuditChannelDailyRounds, Value: "1"},
@@ -950,7 +948,7 @@ func (s *Setting) Validate() error {
 		SettingKeyDebugLoadBalancer, SettingKeyEmailVerificationEnabled, SettingKeyEmailSMTPSSL,
 		SettingKeyUpstreamUTLSFingerprint, SettingKeyUpstreamHTTP1HeaderOrder, SettingKeyDiagnosticMode, SettingKeyRouteStickyCacheFirst,
 		SettingKeyModelAuditEnabled, SettingKeyModelAuditFollowUpEnabled, SettingKeyLogPassiveProbeEnabled,
-		SettingKeyModelAuditHlwyEnabled,
+		SettingKeyModelAuditHlwyEnabled, SettingKeyModelAuditDriftEnabled,
 		SettingKeyModelAuditFingerprintRandomPrompts,
 		SettingKeyRelayLogReclaimEnabled, SettingKeyAsyncImageEnabled, SettingKeyBatchImageEnabled,
 		SettingKeyPriceAutoSyncEnabled, SettingKeyPriceSyncHoldBigChange,

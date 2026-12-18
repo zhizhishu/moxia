@@ -104,6 +104,8 @@ function page(options = {}) {
             useScheduledAudit: () => ({ data: undefined }),
             // hlwy 侧：每个 hook 都给能观测的替身，不发请求。
             useHlwyBaselines: () => ({ data: { baselines: options.baselines ?? [] }, isLoading: false }),
+            useDriftPlan: () => ({ data: undefined, error: null, isFetching: false }),
+            useEnqueueDriftCheck: () => ({ isPending: false, mutateAsync: async () => { throw Error('unexpected drift enqueue'); } }),
             useHlwyPlan: (input) => {
                 state.planCalls.push(input);
                 return { data: state.plan.data, error: state.plan.error, isLoading: state.plan.isLoading === true };
@@ -161,6 +163,8 @@ function page(options = {}) {
         },
         // 面板自己的渲染由 hlwy-mode.test.cjs 覆盖；这里只要拿到它收到的 props，
         // 好从"用户选了基准"这一步往下走。
+        './DriftModePanel': widgets('DriftModePanel'),
+        './DriftReportCard': widgets('DriftReportCard'),
         './HlwyModePanel': {
             HlwyModePanel: (props) => {
                 state.panelProps.push(props);

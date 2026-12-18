@@ -6,6 +6,7 @@ import { type AuditProbeId } from '@/api/endpoints/model-audit';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
+import { DriftModePanel } from './DriftModePanel';
 import { HlwyModePanel } from './HlwyModePanel';
 import { MultiPicker } from './MultiPicker';
 import { type AuditPreset,
@@ -46,16 +47,17 @@ export function renderAuditParams(state: AuditPageContext) {
         </p>
     );
     const modelsSuffix = targetModels.length > 1 ? `（${targetModels.length} 个模型合计）` : '';
-    // 三档是单选：一排等宽分段 + 下面一行当前档位的范围/次数，不再叠三张带边框的卡。
+    // 四档互斥：一排等宽分段 + 下面一行当前档位的范围/次数，不再叠三张带边框的卡。
     const presetOptions: { id: AuditPreset; title: string; meta: string; desc: string; badge?: string }[] = [
         { id: 'quick', title: '快速', meta: `${quickCount} 项 · 约 ${quickReq} 次${modelsSuffix}`, desc: '通不通、上游报的用量和实际对不对得上。' },
         { id: 'full', title: '全面', meta: `${fullCount} 项 · 约 ${fullReq} 次${modelsSuffix}`, desc: '上面两项再加取数指纹（按取值习惯比对参考库）。不含数字习惯。', badge: '推荐' },
         { id: 'custom', title: '自定义', meta: `约 ${customReq} 次${modelsSuffix}`, desc: '自己在这三项里勾；数字习惯是独立模式，单独入队。' },
+        { id: 'drift', title: state.t('driftPage.mode'), meta: state.t('driftPage.fixed', { calls: state.driftRepeats * 12 }), desc: state.t('driftPage.scope') },
     ];
     const activePreset = presetOptions.find((option) => option.id === preset) ?? presetOptions[0];
     const presetIndex = presetOptions.findIndex((option) => option.id === preset);
-    const submitBusy = submitting || enqueueAudit.isPending;
-    const submitIdleLabel = `开始检测 · ${targetModels.length} 个模型 · 约 ${totalReq} 次`;
+    const submitBusy = submitting || enqueueAudit.isPending || state.enqueueDrift.isPending;
+    const submitIdleLabel = state.driftOn ? state.t('driftPage.submit', { count: totalReq }) : `开始检测 · ${targetModels.length} 个模型 · 约 ${totalReq} 次`;
     const submitLabel = submitBusy ? '提交中…' : submitIdleLabel;
 
     const renderParams = () => (
@@ -106,8 +108,8 @@ export function renderAuditParams(state: AuditPageContext) {
                     </div>
                     <div className="col-span-4 min-w-0 md:col-span-8 lg:col-span-12">
                         <div className="mb-1 flex min-w-0 items-center justify-between gap-2">
-                            <label className="min-w-0 block text-xs text-muted-foreground">模型（可多选）</label>
-                            {models.length > 1 && (
+                            <label className="min-w-0 block text-xs text-muted-foreground">{state.driftOn ? state.t('driftPage.modelLabel') : '模型（可多选）'}</label>
+                            {!state.driftOn && models.length > 1 && (
                                 <button
                                     type="button"
                                     data-compact="true"
@@ -122,6 +124,7 @@ export function renderAuditParams(state: AuditPageContext) {
                         </div>
                         <MultiPicker
                             value={targetModels}
+                            max={state.driftOn ? 1 : undefined}
                             onChange={setModelNamesExplicit}
                             options={models.map((item) => ({ value: item, label: item }))}
                             placeholder={!channel ? '先选渠道' : models.length === 0 ? '该渠道没有可选模型' : '选择模型'}
@@ -142,7 +145,7 @@ export function renderAuditParams(state: AuditPageContext) {
                     aria-label="查多细"
                     data-slot="seg-glide"
                     style={{ '--seg-n': presetOptions.length, '--seg-i': presetIndex, '--seg-pad': '2px', '--seg-radius': '10px' } as CSSProperties}
-                    className="grid w-full grid-cols-3 rounded-xl bg-muted p-0.5"
+                    className="grid w-full grid-cols-4 rounded-xl bg-muted p-0.5"
                 >
                     {presetIndex >= 0 ? <span aria-hidden="true" data-seg-pill="" /> : null}
                     {presetOptions.map((option) => (
@@ -167,6 +170,12 @@ export function renderAuditParams(state: AuditPageContext) {
                     {activePreset.desc}
                 </p>
 
+                {state.driftOn && (
+                    <DriftModePanel repeats={state.driftRepeats} onRepeatsChange={state.setDriftRepeats}
+                        wantLogprobs={state.wantLogprobs} onWantLogprobsChange={state.setWantLogprobs}
+                        plan={state.driftPlan} planLoading={state.driftPlanQuery.isFetching === true}
+                        planError={state.driftPlanError} />
+                )}
                 {preset === 'custom' && (
                     <div data-slot="region" className="mt-3 min-w-0 space-y-3 overflow-x-clip rounded-2xl bg-surface-region p-4 [overflow-wrap:anywhere]">
                         {groupTitle('①', '指纹', '主动')}
@@ -283,14 +292,14 @@ export function renderAuditParams(state: AuditPageContext) {
                     <p className="mt-2 text-center text-xs leading-5 text-amber-700">{startReason}</p>
                 )}
                 <p className="mt-2 flex flex-wrap items-center justify-center gap-1 text-center text-xs text-muted-foreground">
-                    {!hlwyOn
+                    {state.driftOn ? state.t('driftPage.billing') : !hlwyOn
                         ? '会真的调用上游，按正常价格计费。'
                         : hlwyPlan
                           ? state.t('wave1.hlwyBilling', { count: hlwyPlan.max_calls ?? hlwySamples })
                           : state.t('wave1.hlwyNoPlan')}
                     <span className="cursor-help text-muted-foreground/80" title="次数是估算：个别检查会多轮或重试，实际以记录为准。超时跟随渠道检测设置。">ⓘ</span>
                 </p>
-                {(budget || state.budgetError) && (
+                {!state.driftOn && (budget || state.budgetError) && (
                     <p className="mt-1 text-center text-xs tabular-nums text-muted-foreground">
                         {budget ? state.t('wave1.publicBudget', { left: budget.remaining, limit: budget.limit }) : state.t('wave1.budgetUnavailable')}
                     </p>

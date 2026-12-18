@@ -1,4 +1,4 @@
-import type { AuditJob, AuditPlanResponse, AuditProbeId, AuditViewReport, HlwyBaselineEntry,
+import type { AuditJob, AuditPlanResponse, DriftJobSummary, AuditProbeId, AuditViewReport, HlwyBaselineEntry,
 } from '@/api/endpoints/model-audit';
 import { matchHlwyBaseline } from './hlwy-match';
 import { auditJobPhase } from './audit-summary-meta';
@@ -13,7 +13,7 @@ import { isRetiredHighlightKind, isRetiredProbeId } from '../../../lib/audit-ret
 
 /* ------------------------------------------------------------------ 查多细 */
 
-export type AuditPreset = 'quick' | 'full' | 'custom';
+export type AuditPreset = 'quick' | 'full' | 'custom' | 'drift';
 
 /** 每一项检查在任务卡片和自定义列表里的短名字（大白话）。 */
 export const PROBE_SHORT_LABEL: Record<string, string> = {
@@ -279,7 +279,12 @@ export function queueOrder(jobs: readonly AuditJob[]): { job: AuditJob; position
 }
 
 /** 任务卡片上的小方块。数字只来自后端（实时进度或采样账目），读不到就写「等待」。 */
+export function driftSummary(job: AuditJob & { drift_summary?: DriftJobSummary }): DriftJobSummary | null {
+    return job.kind === 'drift_check' ? job.drift_summary ?? null : null;
+}
+
 export function taskBlocks(job: AuditJob): TaskBlock[] {
+    if (job.kind === 'drift_check') return [];
     if (job.kind === 'hlwy_compare') {
         const counts = job.hlwy_summary?.counts;
         const planned = counts?.planned_calls ?? 0;
@@ -316,6 +321,7 @@ export function taskBlocks(job: AuditJob): TaskBlock[] {
 
 /** 记录表里「有问题」：可疑或没测成。 */
 export function jobHasProblem(job: AuditJob): boolean {
+    if (job.kind === 'drift_check') return driftSummary(job)?.execution === 'failed' || job.single_status === 'failed';
     if (job.kind === 'hlwy_compare') return job.hlwy_summary?.execution === 'failed';
     const counts = job.verdict_counts ?? {};
     return (
@@ -328,6 +334,7 @@ export function jobHasProblem(job: AuditJob): boolean {
 
 /** 记录表里的「花了多少次」：多探针看后端账，对照看采样账目。 */
 export function jobRequestsSpent(job: AuditJob): number | null {
+    if (job.kind === 'drift_check') return driftSummary(job)?.started_calls ?? null;
     if (job.kind === 'hlwy_compare') return job.hlwy_summary?.counts?.started_slots ?? null;
     return typeof job.sent_requests === 'number' ? job.sent_requests : null;
 }

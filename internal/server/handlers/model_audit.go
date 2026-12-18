@@ -57,6 +57,10 @@ func registerModelAuditRoutes() {
 				Handle(getModelAuditPlan),
 		).
 		AddRoute(
+			router.NewRoute("/drift-plan", http.MethodGet).
+				Handle(getDriftPlan),
+		).
+		AddRoute(
 			router.NewRoute("/channels/:id/latest", http.MethodGet).
 				Handle(getChannelLatestAudits),
 		)
@@ -68,6 +72,10 @@ func registerModelAuditRoutes() {
 		AddRoute(
 			router.NewRoute("/enqueue", http.MethodPost).
 				Handle(enqueueModelAudit),
+		).
+		AddRoute(
+			router.NewRoute("/drift-compare", http.MethodPost).
+				Handle(compareDriftResults),
 		).
 		AddRoute(
 			router.NewRoute("/jobs/:id/cancel", http.MethodPost).
@@ -112,18 +120,23 @@ func enqueueModelAudit(c *gin.Context) {
 	// 两套参数没有交集（旧的是探针集合，hlwy 是采样次数+基准），用同一个宽容
 	// binder 解一定会在某个字段上默默改变用户意图。所以这里自己读一次 body
 	// 看一眼 kind，再决定交给谁；body 读出来要放回去。
-	raw, err := io.ReadAll(io.LimitReader(c.Request.Body, hlwyRequestBodyLimit))
+	raw, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, hlwyRequestBodyLimit))
 	if err != nil {
 		resp.Error(c, http.StatusBadRequest, resp.ErrInvalidJSON)
 		return
 	}
 	c.Request.Body = io.NopCloser(bytes.NewReader(raw))
 
-	var kindPeek struct {
-		Kind string `json:"kind"`
+	kind, err := peekAuditEnqueueKind(raw)
+	if err != nil {
+		resp.Error(c, http.StatusBadRequest, err.Error())
+		return
 	}
-	_ = json.Unmarshal(raw, &kindPeek)
-	if strings.TrimSpace(kindPeek.Kind) == model.AuditKindHlwy {
+	if kind == model.AuditKindDrift {
+		enqueueDriftAudit(c, raw)
+		return
+	}
+	if kind == model.AuditKindHlwy {
 		enqueueHlwyAudit(c)
 		return
 	}
@@ -262,7 +275,7 @@ func getModelAuditJob(c *gin.Context) {
 	// 旧报告兼容：非 hlwy 任务的详情在透传前做退役清洗（只删 8 个退役探针的
 	// 结果/风险项/错误与 3 个退役要点，不改 verdict/score/plain）；
 	// hlwy 报告是另一种形态，绝不能过 behavior 清洗。
-	if job.Kind != model.AuditKindHlwy {
+	if job.Kind != model.AuditKindHlwy && job.Kind != model.AuditKindDrift {
 		for i := range results {
 			results[i].Report = op.SanitizeAuditReportJSON(results[i].Report)
 		}
@@ -284,10 +297,12 @@ func cancelModelAuditJob(c *gin.Context) {
 }
 
 type modelAuditRequest struct {
-	ChannelID      int      `json:"channel_id"`
-	Model          string   `json:"model"`
-	Probes         []string `json:"probes"`
-	TimeoutSeconds int      `json:"timeout_seconds"`
+	Kind           string          `json:"kind"`
+	Drift          json.RawMessage `json:"drift"`
+	ChannelID      int             `json:"channel_id"`
+	Model          string          `json:"model"`
+	Probes         []string        `json:"probes"`
+	TimeoutSeconds int             `json:"timeout_seconds"`
 	// LogID 可选: 带值时把这次手动审计的结论先到先得地写回那条日志行(trigger=manual),
 	// 用于从日志详情页对单条日志发起检测的场景。0/缺省 = 只跑检测不落库。
 	LogID int64 `json:"log_id"`
@@ -310,6 +325,10 @@ func runModelAudit(c *gin.Context) {
 	var req modelAuditRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		resp.Error(c, http.StatusBadRequest, resp.ErrInvalidJSON)
+		return
+	}
+	if strings.TrimSpace(req.Kind) == model.AuditKindDrift || req.Drift != nil {
+		resp.Error(c, http.StatusBadRequest, "漂移复测只能通过 /enqueue 手动入队")
 		return
 	}
 	if req.ChannelID <= 0 {

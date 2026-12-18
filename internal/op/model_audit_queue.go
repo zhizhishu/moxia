@@ -286,12 +286,8 @@ func ModelAuditJobCancel(ctx context.Context, jobID int64) error {
 	//
 	// 读任务失败就报错返回：宁可不取消，也不能把一条 hlwy 任务当旧任务取消
 	// （那条路径不会把任务写成 canceled，正在采样的线程看不到停止信号）。
-	kind, err := hlwyJobKindOfID(ctx, jobID)
-	if err != nil {
+	if handled, err := auditCancelSpecial(ctx, jobID); handled || err != nil {
 		return err
-	}
-	if kind == model.AuditKindHlwy {
-		return hlwyCancelJob(ctx, jobID, time.Now())
 	}
 	now := time.Now()
 	res := db.GetDB().WithContext(ctx).Model(&model.ModelAuditResult{}).
@@ -359,7 +355,7 @@ func AuditReclaimExpired(ctx context.Context, limit int) int {
 	for _, res := range expired {
 		// hlwy 对照行先自己收尾：它要把已采到的证据写回报告、不碰 attempt，
 		// 并且要区分任务已取消（skipped）与中断（failed）。处理过就跳过旧逻辑。
-		if handled, touched := hlwyReclaimExpiredResult(ctx, res, now); handled {
+		if handled, touched := reclaimAuditSpecial(ctx, res, now); handled {
 			if touched && res.JobID > 0 {
 				touchedJobs[res.JobID] = struct{}{}
 			}
@@ -524,6 +520,7 @@ func auditOrdinaryProgress(ctx context.Context, jobID int64) {
 // ModelAuditJobSummary 是列表页一行的汇总：不必再展开任务就能看到结论。
 type ModelAuditJobSummary struct {
 	model.ModelAuditJob
+	DriftSummary *model.DriftJobSummary `json:"drift_summary,omitempty" gorm:"-"`
 	// Preset 快速 / 全面 / 自定义（按探针集合推断）。
 	Preset string `json:"preset,omitempty"`
 	// SingleModel 单模型任务时的模型名。
@@ -622,7 +619,7 @@ func ModelAuditJobListSummaries(ctx context.Context, limit int) ([]ModelAuditJob
 	}
 	out := make([]ModelAuditJobSummary, 0, len(jobs))
 	for _, job := range jobs {
-		isHlwy := hlwyJobKind(job) == model.AuditKindHlwy
+		isHlwy := hlwyJobKind(job) == model.AuditKindHlwy || job.Kind == model.AuditKindDrift
 		sum := ModelAuditJobSummary{ModelAuditJob: job, Preset: inferPreset(job.Probes)}
 		if isHlwy {
 			// hlwy 对照没有「探针预设」；也不该把冻结的候选快照（几十 KB 的
@@ -675,7 +672,7 @@ func ModelAuditJobListSummaries(ctx context.Context, limit int) ([]ModelAuditJob
 			sum.SingleModel = r.Model
 			sum.SingleStatus = r.Status
 			if isHlwy {
-				sum.HlwySummary = hlwyListSummaryOf(r.Report)
+				auditSpecialListSummary(&sum, job, r)
 			} else {
 				sum.SingleVerdict = r.Verdict
 			}
@@ -768,7 +765,7 @@ func ModelAuditLatestByChannel(ctx context.Context, channelID int) ([]model.Mode
 	// 原本的“高危”会被一次常规对照替换成“没查清”。因此先在 SQL 里把 hlwy 任务
 	// 的结果整个排除（种类在任务行上，不在结果行上）。
 	hlwyJobs := db.GetDB().WithContext(ctx).Model(&model.ModelAuditJob{}).
-		Select("id").Where("kind = ?", model.AuditKindHlwy)
+		Select("id").Where("kind IN ?", []string{model.AuditKindHlwy, model.AuditKindDrift})
 	err := db.GetDB().WithContext(ctx).
 		Where("channel_id = ? AND status IN ?", channelID,
 			[]string{model.AuditResultDone, model.AuditResultFailed}).

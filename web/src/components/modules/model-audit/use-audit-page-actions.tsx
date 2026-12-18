@@ -1,8 +1,9 @@
 'use client';
 
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { type AuditProbeId, type AuditResult, type AuditViewReport } from '@/api/endpoints/model-audit';
 import { toast } from '@/components/common/Toast';
+import { isDriftReport } from './drift-model';
 import { ACTIVE_PROBE_IDS, isActiveProbe, type AuditPreset,
 } from './v6';
 import { downloadJson, hlwyExportFull, hlwyExportLegacy, hlwySaveEligibility, readStoredReport,
@@ -15,6 +16,7 @@ type ViewState = ReturnType<typeof useAuditPageState> & ReturnType<typeof useAud
 
 export function useAuditPageActions(state: ViewState) {
     const { enqueueAudit, setTab, setChannelId, setModelNames, setPreset, setSelected, setPageState, report, setReport, setHlwyChecked, setHlwyBaselineId, hlwySamples, setHlwySamples, setHlwyPanelOpen, setRerunChannelId, setRecompare, background, setFocusJobId, setSubmitting, reportResultIdRef, channel, targetModels, hlwyOn, enqueueHlwy, recompareHlwy, saveHlwyBaseline, selectedBaselineFor, hlwyPlan, hlwyStart, probeGroups, nothingToRun, activeView } = state;
+    const driftSubmitLock = useRef(false);
     const chooseChannel = (id: number) => {
         setChannelId(id);
         // 用户自己重新选了渠道：上一条「原来的渠道不见了」的提醒就失效了。
@@ -42,6 +44,30 @@ export function useAuditPageActions(state: ViewState) {
         const names = targetModels;
         if (names.length === 0) {
             toast.warning('先选要检测的模型');
+            return;
+        }
+        if (state.driftOn) {
+            if (driftSubmitLock.current || state.startDisabled || names.length !== 1 || !state.driftPlan?.enabled) return;
+            driftSubmitLock.current = true;
+            setSubmitting(true);
+            try {
+                const res = await state.enqueueDrift.mutateAsync({
+                    channel_id: channel.id, kind: 'drift_check', models: [names[0]],
+                    drift: { suite_id: state.driftPlan.suite_id, repeats: state.driftRepeats, want_logprobs: state.wantLogprobs },
+                });
+                state.setStoredDrift(null);
+                setReport(null);
+                setRecompare(null);
+                setPageState('idle');
+                setFocusJobId(res.job_id);
+                if (!background) setTab('tasks');
+                toast.success(state.t('driftPage.enqueued', { id: res.job_id }));
+            } catch (error) {
+                toast.error(error instanceof Error ? error.message : state.t('driftPage.submitFailed'));
+            } finally {
+                driftSubmitLock.current = false;
+                setSubmitting(false);
+            }
             return;
         }
         if (nothingToRun) {
@@ -95,6 +121,7 @@ export function useAuditPageActions(state: ViewState) {
             setSubmitting(false);
         }
         if (jobIds.length > 0) {
+            state.setStoredDrift(null);
             // 提交成功就丢掉上一轮的报告：不清的话，用户可能把上一轮结论当成「这次的报告」导出。
             setReport(null);
             setRecompare(null);
@@ -241,11 +268,23 @@ export function useAuditPageActions(state: ViewState) {
     // 把记录里存好的报告重新摊到「检测」页右边。报告以结果行的 report 字段为准，点开时现解析；
     // 解析失败要明确报错，不能静默显示空报告（空报告会被读成「查过没问题」）。
     const openStoredReport = (result: AuditResult) => {
+        // Stored drift reports have a distinct schema, not the multi-probe `results` array.
+        let raw: unknown;
+        try { raw = JSON.parse(result.report); } catch { /* legacy reader provides the error below */ }
+        if (isDriftReport(raw)) {
+            setReport(null);
+            setRecompare(null);
+            state.setStoredDrift({ id: result.id, report: raw });
+            setTab('test');
+            setPageState('report');
+            return;
+        }
         const read = readStoredReport(result.report || '');
         if (!read.ok) {
             toast.error(read.error);
             return;
         }
+        state.setStoredDrift(null);
         const view = read.view as unknown as AuditViewReport;
         setReport({
             result_id: result.id,

@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { useChannelList } from '@/api/endpoints/channel';
-import { type AuditProbeId, type ModelAuditResponse, useEnqueueAudit, useAuditPlans, useAuditBudget, useAuditJobs, useEnqueueHlwyCompare, useHlwyBaselines, useHlwyPlan, useRecompareHlwy, useSaveHlwyBaselineFromResult, type HlwySampleCount,
+import { type AuditProbeId, type ModelAuditResponse, useDriftPlan, useEnqueueDriftCheck, type DriftRepeats, useEnqueueAudit, useAuditPlans, useAuditBudget, useAuditJobs, useEnqueueHlwyCompare, useHlwyBaselines, useHlwyPlan, useRecompareHlwy, useSaveHlwyBaselineFromResult, type HlwySampleCount,
 } from '@/api/endpoints/model-audit';
 import { getSelectedChannelModels } from '@/components/modules/channel/channel-utils';
 import { ACTIVE_PROBE_IDS, autoBaselineFor, groupModelsByProbes, requestsFor, totalRequests, type AuditPreset,
@@ -125,6 +125,25 @@ export function useAuditPageState() {
     const setModelNamesExplicit = (next: string[]) => setModelPick(next);
     const modelNames = modelPick ?? [];
     const activeModel = targetModels[0] ?? '';
+    const driftOn = preset === 'drift';
+    const [driftRepeats, setDriftRepeats] = useState<DriftRepeats>(1);
+    const [wantLogprobs, setWantLogprobs] = useState(false);
+    const [storedDrift, setStoredDrift] = useState<{ id: number; report: unknown } | null>(null);
+    const enqueueDrift = useEnqueueDriftCheck();
+    const driftPlanQuery = useDriftPlan({
+        channelId: channel?.id ?? 0, model: activeModel, repeats: driftRepeats, wantLogprobs,
+        enabled: driftOn && !!channel && targetModels.length === 1,
+    });
+    const driftPlan = driftPlanQuery.data ?? null;
+    const driftPlanError = driftPlanQuery.error instanceof Error ? driftPlanQuery.error.message
+        : driftPlanQuery.error ? String(driftPlanQuery.error) : '';
+    const driftReason = !driftOn ? '' : !channel || targetModels.length !== 1 ? t('driftPage.oneModel')
+        : driftPlanError || (driftPlanQuery.isFetching || !driftPlan ? t('driftPage.awaitPlan')
+        : !driftPlan.enabled ? t('driftPage.disabled')
+        : driftPlan.kind !== 'drift_check' || driftPlan.suite_id !== 'drift-fixed12-v1' ||
+          driftPlan.questions !== 12 || driftPlan.repeats !== driftRepeats ||
+          driftPlan.want_logprobs !== wantLogprobs || driftPlan.planned_calls !== driftRepeats * 12
+          ? t('driftPage.planMismatch') : '');
 
     useEffect(() => {
         if (channelId === null && channel) {
@@ -146,11 +165,12 @@ export function useAuditPageState() {
     }, []);
 
     // 每个模型各自的计划（零请求）：多选时「约 N 次」按各自的计划加起来。
-    const planQueries = useAuditPlans(channel?.id ?? 0, targetModels, !!channel);
+    const planQueries = useAuditPlans(channel?.id ?? 0, targetModels, !!channel && !driftOn);
     const planOf = (name: string) => planQueries[targetModels.indexOf(name)]?.data;
 
     /** 某一档要跑的检查项：quick=连通+差分，full 再加指纹，custom 只从这三项里选。 */
     const idsFor = (which: AuditPreset): AuditProbeId[] => {
+        if (which === 'drift') return [];
         if (which === 'quick') return [...QUICK_IDS];
         if (which === 'full') return [...FULL_IDS];
         const picked = ACTIVE_PROBE_IDS.filter((id) => id !== 'liveness' && selected.includes(id));
@@ -224,22 +244,22 @@ export function useAuditPageState() {
     // 数字习惯每个模型一单，最多 hlwyPlan.max_calls 次（没读到计划就按采样次数估）。
     const hlwyReq = hlwyOn ? (hlwyPlan?.max_calls ?? hlwySamples) * targetModels.length : 0;
     const customReq = probeReq + hlwyReq;
-    const totalReq = preset === 'quick' ? quickReq : preset === 'full' ? fullReq : customReq;
+    const totalReq = driftOn ? driftRepeats * 12 : preset === 'quick' ? quickReq : preset === 'full' ? fullReq : customReq;
     const probeGroups = groupModelsByProbes(targetModels, () => idsFor(preset));
-    const nothingToRun = probeGroups.length === 0 && !hlwyOn;
+    const nothingToRun = probeGroups.length === 0 && !hlwyOn && !driftOn;
     const startDisabled =
-        submitting || enqueueAudit.isPending || !channel || targetModels.length === 0 || nothingToRun || !!unmatched || (hlwyOn && hlwyStart.disabled) || !!rerunChannelMissingReason;
+        submitting || enqueueAudit.isPending || (driftOn && (enqueueDrift.isPending || !!driftReason)) || !channel || targetModels.length === 0 || nothingToRun || !!unmatched || (hlwyOn && hlwyStart.disabled) || !!rerunChannelMissingReason;
     const startReason = rerunChannelMissingReason
         ? rerunChannelMissingReason
         : !channel
           ? '先选渠道'
           : targetModels.length === 0
             ? '先选要检测的模型'
-            : nothingToRun
+            : driftReason ? driftReason : nothingToRun
               ? '至少勾一项检查'
               : hlwyOn && hlwyStart.disabled
                 ? hlwyStart.reason
                 : unmatched ? t('wave1.selectForModel', { model: unmatched }) : '';
 
-    return { t, channelsData, isLoading, enqueueAudit, allJobs, taskCounts, budget, budgetError: budgetQuery.isError, channelFilter, setChannelFilter, channels, enabledChannels, visibleChannels, tab, setTab, channelId, setChannelId, modelNames, setModelNames, setModelNamesExplicit, preset, setPreset, selected, setSelected, pageState, setPageState, report, setReport, errorText, openRow, setOpenRow, hlwyChecked, setHlwyChecked, hlwyBaselineId, setHlwyBaselineId, hlwySamples, setHlwySamples, hlwyPanelOpen, setHlwyPanelOpen, rerunChannelId, setRerunChannelId, recompare, setRecompare, background, setBackground, focusJobId, setFocusJobId, submitting, setSubmitting, reportResultIdRef, channel, models, targetModels, activeModel, planQueries, planOf, idsFor, quickReq, fullReq, probeReq, quickCount, fullCount, rowReq, hlwyOn, hlwyCatalog, enqueueHlwy, recompareHlwy, saveHlwyBaseline, hlwySettings, hlwyFlagEnabled, catalogEntries, recommendation, autoBaseline, selectedBaselineFor, effectiveBaselineId, hlwyPlanQuery, hlwyPlan, hlwyPlanError, hlwySelectedEntry, rerunChannelMissing, rerunChannelMissingReason, hlwyStart, hlwyReq, customReq, totalReq, probeGroups, nothingToRun, startDisabled, startReason };
+    return { driftOn, driftRepeats, setDriftRepeats, wantLogprobs, setWantLogprobs, storedDrift, setStoredDrift, driftPlanQuery, driftPlan, driftPlanError, enqueueDrift, t, channelsData, isLoading, enqueueAudit, allJobs, taskCounts, budget, budgetError: budgetQuery.isError, channelFilter, setChannelFilter, channels, enabledChannels, visibleChannels, tab, setTab, channelId, setChannelId, modelNames, setModelNames, setModelNamesExplicit, preset, setPreset, selected, setSelected, pageState, setPageState, report, setReport, errorText, openRow, setOpenRow, hlwyChecked, setHlwyChecked, hlwyBaselineId, setHlwyBaselineId, hlwySamples, setHlwySamples, hlwyPanelOpen, setHlwyPanelOpen, rerunChannelId, setRerunChannelId, recompare, setRecompare, background, setBackground, focusJobId, setFocusJobId, submitting, setSubmitting, reportResultIdRef, channel, models, targetModels, activeModel, planQueries, planOf, idsFor, quickReq, fullReq, probeReq, quickCount, fullCount, rowReq, hlwyOn, hlwyCatalog, enqueueHlwy, recompareHlwy, saveHlwyBaseline, hlwySettings, hlwyFlagEnabled, catalogEntries, recommendation, autoBaseline, selectedBaselineFor, effectiveBaselineId, hlwyPlanQuery, hlwyPlan, hlwyPlanError, hlwySelectedEntry, rerunChannelMissing, rerunChannelMissingReason, hlwyStart, hlwyReq, customReq, totalReq, probeGroups, nothingToRun, startDisabled, startReason };
 }

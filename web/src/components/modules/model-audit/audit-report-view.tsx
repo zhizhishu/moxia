@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { TONE_DOT_CLASS } from '@/lib/audit-highlights';
 import { probeReasonLabel } from './v6';
+import { DriftReportCard } from './DriftReportCard';
 import { BaselineComparisonCard } from './BaselineComparisonCard';
 
 import { formatDuration, type PageState } from './page-model';
@@ -20,6 +21,9 @@ import { FingerprintCard } from './FingerprintCard';
 import { ProvenanceCard } from './ProvenanceCard';
 export function renderAuditReport(state: AuditPageContext) {
     const { t, enqueueAudit, pageState, report, errorText, setOpenRow, setRecompare, hlwyCatalog, recompareHlwy, saveHlwyBaseline, auditView, rows, fingerprint, highlights, provenance, warnCount, insufficientCount, recompareView, activeView, hasStoredHeadline, copy, rerunHlwy, saveHlwyResult, recompareWith, exportHlwyFull, exportHlwyLegacy, hlwySaveCheck, retestFingerprint, exportJson } = state;
+    if (pageState === 'report' && state.storedDrift) {
+        return <DriftReportCard key={state.storedDrift.id} resultId={state.storedDrift.id} report={state.storedDrift.report} />;
+    }
     return (
                 <section className="min-w-0 max-w-full overflow-x-clip rounded-3xl border border-border bg-card p-4 sm:p-5">
                     {pageState === 'running' && (

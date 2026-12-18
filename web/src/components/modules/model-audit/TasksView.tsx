@@ -10,7 +10,7 @@ import { useAuditJobs, useCancelAuditJob, usePauseHlwyJob, useResumeHlwyJob, typ
 import { ModelAuditQueue, cancelFailureOptions } from './Queue';
 import { hlwyControlFailureOptions } from './Queue';
 import { isHlwyJob } from './hlwy';
-import { queueOrder, taskBlocks, type BlockState } from './v6';
+import { driftSummary, queueOrder, taskBlocks, type BlockState } from './v6';
 
 /**
  * 「任务」页：上面是进行中的任务卡片（总进度、每一项一个小方块、取消），
@@ -65,6 +65,9 @@ function RunningCard({
     const pause = usePauseHlwyJob();
     const resume = useResumeHlwyJob();
     const hlwy = isHlwyJob(job);
+    const drift = job.kind === 'drift_check';
+    const driftT = useTranslations('modelAudit.driftPage');
+    const driftLedger = driftSummary(job);
     const phase = auditJobPhase(job.status);
     const control = hlwy ? hlwyControl(job.status) : null;
     const busy = pause.isPending || resume.isPending || canceling;
@@ -77,13 +80,13 @@ function RunningCard({
     const summary = job.hlwy_summary;
     const counts = summary?.counts;
     const identity = recordedHlwyIdentity(summary);
-    const blocks = hlwy ? [] : taskBlocks(job);
+    const blocks = hlwy || drift ? [] : taskBlocks(job);
     const req = jobRequests(job);
-    const pct = hlwy && (!counts || !counts.planned_calls) ? null : req && req.planned > 0
+    const pct = drift ? null : hlwy && (!counts || !counts.planned_calls) ? null : req && req.planned > 0
         ? Math.min(100, Math.round((req.sent / req.planned) * 100))
         : job.total > 0 ? Math.round((job.finished / job.total) * 100) : 0;
     const queued = position > 0;
-    const preset = isHlwyJob(job) ? '数字习惯' : job.preset;
+    const preset = drift ? driftT('mode') : isHlwyJob(job) ? '数字习惯' : job.preset;
     return (
         <section className="animate-[reveal-in_240ms_var(--motion-enter-ease)_backwards] rounded-3xl border border-border bg-card p-4 motion-reduce:animate-none sm:p-5">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -100,8 +103,8 @@ function RunningCard({
                         ? `最近队列第 ${position}`
                         : (
                               <>
-                                  {req && !hlwy ? <NumberTicker value={`${req.sent} / ${req.planned} 次`} /> : null}
-                                  {req && !hlwy && job.total > 1 ? ' · ' : null}
+                                  {req && !hlwy && !drift ? <NumberTicker value={`${req.sent} / ${req.planned} 次`} /> : null}
+                                  {req && !hlwy && !drift && job.total > 1 ? ' · ' : null}
                                   {job.total > 1 ? <NumberTicker value={`第 ${Math.min(job.finished + 1, job.total)} / ${job.total} 个模型`} /> : null}
                               </>
                           )}
@@ -124,6 +127,8 @@ function RunningCard({
                     取消
                 </Button>
             </div>
+            {drift && <p className="mt-2 text-xs tabular-nums text-muted-foreground">{driftLedger
+                ? driftT('started', { sent: driftLedger.started_calls, planned: driftLedger.planned_calls }) : driftT('noLedger')}</p>}
             {hlwy && (
                 <div className="mt-3 space-y-2 rounded-xl bg-muted/50 p-3">
                     <dl className="grid min-w-0 gap-2 text-xs sm:grid-cols-3">

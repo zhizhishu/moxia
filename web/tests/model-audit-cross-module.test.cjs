@@ -29,6 +29,7 @@ function card(status, kind = 'hlwy_compare', hasSummary = true) {
     const runtime = createRuntime();
     const calls = [];
     const job = { id: 17, total: 1, finished: 0, status, kind, single_model: 'request-alias',
+        drift_summary: kind === 'drift_check' && hasSummary ? { planned_calls: 24, started_calls: 18, total: 24, passed: 0 } : null,
         hlwy_summary: hasSummary ? { upstream_model: 'upstream-snapshot', chosen_baseline_id: 'selected-baseline',
             counts: { started_slots: 60, valid: 56, planned_calls: 100 } } : null };
     const mutation = (action) => () => ({ isPending: false, mutate: (id) => calls.push([action, id]) });
@@ -59,6 +60,16 @@ test('hlwy card: recorded labels, honest sampling counts, reversible controls on
         assert.equal(button.props.disabled, false);
         button.props.onClick();
         assert.deepEqual(calls, [[action, 17]]);
+    }
+});
+
+test('drift task has no pause/resume, no probe progress and does not equate dispatched calls to grades', () => {
+    for (const hasSummary of [true, false]) {
+        const { tree, calls } = card('running', 'drift_check', hasSummary);
+        assert.deepEqual(calls, []);
+        assert.equal(findElement(tree, (el) => el.props.role === 'progressbar'), undefined);
+        assert.equal(findAll(tree, (el) => el.type === 'Button' && ['pause', 'resume'].includes(squash(el))).length, 0);
+        assert.match(squash(tree), hasSummary ? /started 18 24/ : /noLedger/);
     }
 });
 

@@ -21,7 +21,7 @@ import (
 	"github.com/zhizhishu/moxia/internal/server/router"
 )
 
-// Frozen independently: 42 files, 64 groups, 304 unique METHOD FullPath pairs.
+// Frozen independently: 42 files, 64 groups, 306 unique METHOD FullPath pairs.
 // Never regenerate from the engine; MCP endpoints belong to Start, not this set.
 const routeContractBaseline = `DELETE /api/v1/access-plan/billing-model-rule/delete/:id
 DELETE /api/v1/access-plan/billing-profile/delete/:id
@@ -85,6 +85,7 @@ GET /api/v1/model-audit/channels/:id/latest
 GET /api/v1/model-audit/creative/items/:id/png
 GET /api/v1/model-audit/creative/rounds
 GET /api/v1/model-audit/creative/rounds/:round
+GET /api/v1/model-audit/drift-plan
 GET /api/v1/model-audit/hlwy-baselines
 GET /api/v1/model-audit/jobs
 GET /api/v1/model-audit/jobs/:id
@@ -222,6 +223,7 @@ POST /api/v1/model-audit/creative/rounds/:round/cancel
 POST /api/v1/model-audit/creative/rounds/:round/pause
 POST /api/v1/model-audit/creative/rounds/:round/resume
 POST /api/v1/model-audit/creative/rounds/:round/retry-failed
+POST /api/v1/model-audit/drift-compare
 POST /api/v1/model-audit/enqueue
 POST /api/v1/model-audit/hlwy-baselines/from-result
 POST /api/v1/model-audit/hlwy-baselines/import
@@ -346,7 +348,7 @@ media_task.go 1 1
 midjourney.go 1 15
 migration.go 1 4
 model.go 2 15
-model_audit.go 3 9
+model_audit.go 3 11
 model_audit_creative.go 2 14
 model_audit_hlwy.go 2 6
 model_audit_records.go 2 4
@@ -403,8 +405,8 @@ func TestRouteContractRegisterAllOnTwoEngines(t *testing.T) {
 func routeContractWant(t *testing.T) []string {
 	t.Helper()
 	want := strings.Split(routeContractBaseline, "\n")
-	if len(want) != 304 || !sort.StringsAreSorted(want) {
-		t.Fatal("frozen baseline must have 304 sorted entries")
+	if len(want) != 306 || !sort.StringsAreSorted(want) {
+		t.Fatal("frozen baseline must have 306 sorted entries")
 	}
 	for i := 1; i < len(want); i++ {
 		if want[i] == want[i-1] {

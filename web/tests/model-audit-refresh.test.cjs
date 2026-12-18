@@ -478,6 +478,8 @@ function auditPage() {
             // 所以每个 hook 都给一个不发请求的替身：计划给 null（等于还没读到），
             // 目录给空，提交入口记下调用但不真的入队。
             useHlwyBaselines: () => ({ data: { baselines: hlwy.baselines }, isLoading: false }),
+            useDriftPlan: () => ({ data: undefined, error: null, isFetching: false }),
+            useEnqueueDriftCheck: () => ({ isPending: false, mutateAsync: async () => { throw Error('unexpected drift enqueue'); } }),
             useHlwyPlan: () => hlwy.plan,
             useEnqueueHlwyCompare: () => ({
                 isPending: false,
@@ -521,6 +523,8 @@ function auditPage() {
         './ProvenanceCard': { ProvenanceCard: () => null },
         // hlwy 对照的选择区与对照报告卡：各自有独立测试文件（hlwy-mode / hlwy-card），
         // 这里只需要页面能挂载。
+        './DriftModePanel': widgets('DriftModePanel'),
+        './DriftReportCard': widgets('DriftReportCard'),
         './HlwyModePanel': { HlwyModePanel: () => null },
         './BaselineComparisonCard': { BaselineComparisonCard: () => null },
         // 后台检测面板（第三期）自身读设置项、自己保存：渲染与键名由

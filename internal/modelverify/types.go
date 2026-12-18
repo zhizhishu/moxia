@@ -5,6 +5,18 @@ import (
 	"fmt"
 )
 
+// TopLogprobAlt is one alternative reported by the upstream for an output token.
+type TopLogprobAlt struct {
+	Token   string  `json:"token"`
+	Logprob float64 `json:"logprob"`
+}
+
+type TokenLogprob struct {
+	Token   string          `json:"token"`
+	Logprob float64         `json:"logprob"`
+	Top     []TopLogprobAlt `json:"top,omitempty"`
+}
+
 // Response 一次探针请求的协议无关观测输入。
 //
 // 与参考项目的 adapter.Response 同义，但由本项目自行定义以保持包边界：出站层
@@ -24,6 +36,8 @@ type Response struct {
 	FinishReason         string
 	Usage                Usage
 	ToolCalls            []ToolCall
+	TopLogprobs          []TokenLogprob
+	LogprobsStatus       string
 
 	// Signature 是 Anthropic extended thinking 的 thinking.signature 原文
 	// （base64 包裹的 AEAD protobuf，由 Anthropic 私钥签发并绑定模型名）。
@@ -115,9 +129,10 @@ type ToolCall struct {
 // Ask 一次探针请求的可调参数。零值表示"由出站链路按渠道契约决定"——
 // 刻意不在此处设默认 max_tokens 或 temperature，以免探针私自改写 body 形状。
 type Ask struct {
-	Prompt      string
-	MaxTokens   *int
-	Temperature *float64
+	Prompt          string
+	MaxTokens       *int
+	Temperature     *float64 // nil leaves the protocol default; a pointer to 0 is explicit.
+	WantTopLogprobs int      // 0 disables observation; 1..5 requests it on this same call.
 	// Turns 非空时取代 Prompt 成为完整会话；留空则保持单轮 Prompt 行为不变。
 	Turns []Turn
 	// Thinking 要求本轮开启 extended thinking。只有需要 thinking.signature 的

@@ -69,7 +69,7 @@ Endpoint names below are relative to `web/src/api/endpoints/` (extension omitted
 - [mcp](web/src/components/modules/mcp/index.tsx) (7 files): `apikey`, `log`, `log-severity`, `mcp`, `model`, `setting`, `user`
 - [migration](web/src/components/modules/migration/index.tsx) (2 files): `migration`
 - [model](web/src/components/modules/model/index.tsx) (11 files): `access-plan`, `model`, `setting`
-- [model-audit](web/src/components/modules/model-audit/index.tsx) (46 files): `channel`, `model-audit`, `model-audit/hooks/hlwy`, `setting`
+- [model-audit](web/src/components/modules/model-audit/index.tsx) (49 files): `channel`, `model-audit`, `model-audit/hooks/hlwy`, `setting`
 - [navbar](web/src/components/modules/navbar/nav-more-drawer.tsx) (3 files): `user`
 - [prompt](web/src/components/modules/prompt/index.tsx) (19 files): `access-plan`, `channel`, `prompt-rule`, `redteam-lab`,
   `redteam-lab-v2`, `user`
@@ -120,7 +120,7 @@ Dynamic expressions, composed base URLs, and permission checks require source in
   Static path matches: migration
 - [model](web/src/api/endpoints/model.ts): 1 files, 13 URL patterns; `/api/v1/model/channel`, `/api/v1/model/create`
   Static path matches: model
-- [model-audit](web/src/api/endpoints/model-audit.ts): 10 files, 25 URL patterns; `/api/v1/model-audit/budget`,
+- [model-audit](web/src/api/endpoints/model-audit.ts): 11 files, 27 URL patterns; `/api/v1/model-audit/budget`,
   `/api/v1/model-audit/channels/{expr}/latest`
   Static path matches: model_audit, model_audit_creative, model_audit_hlwy, model_audit_records
 - [prompt-rule](web/src/api/endpoints/prompt-rule.ts): 1 files, 7 URL patterns; `/api/v1/prompt-rule/create`, `/api/v1/prompt-rule/delete`
@@ -158,7 +158,7 @@ Dynamic expressions, composed base URLs, and permission checks require source in
 
 Assembly: [internal/server/handlers/routes.go](internal/server/handlers/routes.go) → [internal/server/router/router.go](internal/server/router/router.go);
 caller: [internal/server/server.go](internal/server/server.go#L60) (RegisterRoutes before RegisterAll).
-64 groups / 304 route declarations; paths below are group-relative.
+64 groups / 306 route declarations; paths below are group-relative.
 Group middleware order is preserved. `public` means no group middleware, not an authorization conclusion.
 
 - [access_plan](internal/server/handlers/access_plan.go#L19) `/api/v1/access-plan` [Auth, AdminOnly, RequireJSON]
@@ -229,9 +229,10 @@ Group middleware order is preserved. `public` means no group middleware, not an 
 - [model_audit](internal/server/handlers/model_audit.go#L27) `/api/v1/model-audit` [Auth, AdminOnly, RequireJSON]
   `POST /run`
 - [model_audit](internal/server/handlers/model_audit.go#L36) `/api/v1/model-audit` [Auth, AdminOnly]
-  `GET /channels/:id/latest`; `GET /jobs`; `GET /jobs/:id`; `GET /log-anomalies`; `GET /plan`; `GET /scheduled`
-- [model_audit](internal/server/handlers/model_audit.go#L64) `/api/v1/model-audit` [Auth, AdminOnly, RequireJSON]
-  `POST /enqueue`; `POST /jobs/:id/cancel`
+  `GET /channels/:id/latest`; `GET /drift-plan`; `GET /jobs`; `GET /jobs/:id`; `GET /log-anomalies`; `GET /plan`
+  `GET /scheduled`
+- [model_audit](internal/server/handlers/model_audit.go#L68) `/api/v1/model-audit` [Auth, AdminOnly, RequireJSON]
+  `POST /drift-compare`; `POST /enqueue`; `POST /jobs/:id/cancel`
 - [model_audit_creative](internal/server/handlers/model_audit_creative.go#L23) `/api/v1/model-audit/creative` [Auth, AdminOnly]
   `DELETE /items/:id`; `GET /items/:id/png`; `GET /rounds`; `GET /rounds/:round`; `POST /items/:id/png`
 - [model_audit_creative](internal/server/handlers/model_audit_creative.go#L34) `/api/v1/model-audit/creative` [Auth, AdminOnly, RequireJSON]
@@ -355,10 +356,10 @@ Imports below are direct handler → admin package edges, not exclusive ownershi
 - [internal/db](internal/db) (92 Go files, including tests): database setup and frozen migration set.
   Subtrees: `migrate/`
 - [internal/fingerprint](internal/fingerprint) (3 Go files, including tests): shared fingerprint helpers.
-- [internal/jobs](internal/jobs) (34 Go files, including tests): explicit lifecycle owner plus audit/probe background workers.
+- [internal/jobs](internal/jobs) (36 Go files, including tests): explicit lifecycle owner plus audit/probe background workers.
   Subtrees: `circuit_probe/`, `creative_audit/`, `model_audit/`
-- [internal/model](internal/model) (98 Go files, including tests): persisted/domain structures and contracts.
-- [internal/op](internal/op) (287 Go files, including tests): authoritative persistence/cache operations; shared by slices and data plane.
+- [internal/model](internal/model) (99 Go files, including tests): persisted/domain structures and contracts.
+- [internal/op](internal/op) (289 Go files, including tests): authoritative persistence/cache operations; shared by slices and data plane.
 - [internal/prompt](internal/prompt) (3 Go files, including tests): shared prompt resolution.
 - [internal/redact](internal/redact) (12 Go files, including tests): shared redaction policy/engine.
 - [internal/relay](internal/relay) (516 Go files, including tests): protected forwarding orchestration, balancing, retries and streaming.
