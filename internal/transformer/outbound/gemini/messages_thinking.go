@@ -119,7 +119,7 @@ func geminiFourFamily(modelName string) string {
 	if index := strings.LastIndexByte(name, '/'); index >= 0 {
 		name = name[index+1:]
 	}
-	for _, family := range []string{"argon", "carbon", "hydrogen"} {
+	for _, family := range []string{"argon", "carbon", "hydrogen", "neon"} {
 		prefix := "gemini-4-" + family
 		if name == prefix || strings.HasPrefix(name, prefix+"-") {
 			return family
@@ -129,7 +129,7 @@ func geminiFourFamily(modelName string) string {
 }
 
 func geminiThreeOrFour(modelName string) bool {
-	if geminiFourFamily(modelName) != "" {
+	if geminiFourFamily(modelName) != "" || model.IsNanoBanana3(modelName) {
 		return true
 	}
 	name := strings.ToLower(strings.TrimSpace(modelName))
@@ -176,6 +176,9 @@ func modernGeminiThinkingLevel(effort string, budget *int64, modelName string) s
 		strings.HasPrefix(name, "gemini-3.1-flash-lite-image")
 	switch key {
 	case "low", "medium", "high":
+		if model.IsNanoBanana3(modelName) && key == "low" {
+			return "MINIMAL"
+		}
 		if image31 {
 			if key == "low" {
 				return "MINIMAL"

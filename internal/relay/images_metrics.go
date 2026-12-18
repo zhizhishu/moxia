@@ -248,28 +248,36 @@ func (m *imagesRelayMetrics) buildBillingSnapshot(actualModel string, usage *ima
 		return snapshot
 	}
 	applyImagesUsageCost(&snapshot, usage)
+	applyImageRates(&snapshot, *modelPrice, usage.modalities(), int64(imagesBillableInput(usage)),
+		int64(usage.CacheReadTokenCount()), int64(usage.OutputTokenCount()), usage.HasSeparateCacheInputTokens())
 	return snapshot
 }
 
 // applyImagesUsageCost 按快照里的 token 单价与倍率算出这次用量的费用，写回快照。
 // 同步路径（现查价）与异步任务结算（提交时冻结的价）共用这一份算法。
 func applyImagesUsageCost(snapshot *model.AccessPlanBillingSnapshot, usage *imagesUsage) {
-	inputTokens := usage.InputTokenCount()
+	inputTokens := imagesBillableInput(usage)
 	cacheReadTokens := usage.CacheReadTokenCount()
 	cacheWriteTokens := usage.CacheWriteTokenCount()
+	snapshot.FinalInputCost = float64(inputTokens) * snapshot.BaseInputPrice * snapshot.FinalMultiplier * 1e-6
+	snapshot.FinalOutputCost = float64(usage.OutputTokenCount()) * snapshot.BaseOutputPrice * snapshot.FinalMultiplier * 1e-6
+	snapshot.FinalCacheReadCost = float64(cacheReadTokens) * snapshot.BaseCacheReadPrice * snapshot.FinalMultiplier * 1e-6
+	snapshot.FinalCacheWriteCost = float64(cacheWriteTokens) * snapshot.BaseCacheWritePrice * snapshot.FinalMultiplier * 1e-6
+}
+
+func imagesBillableInput(usage *imagesUsage) int {
+	inputTokens := usage.InputTokenCount()
+	cacheReadTokens := usage.CacheReadTokenCount()
 	if !usage.HasSeparateCacheInputTokens() {
-		if inputTokens < cacheReadTokens+cacheWriteTokens {
-			inputTokens = cacheReadTokens + cacheWriteTokens
+		if inputTokens < cacheReadTokens+usage.CacheWriteTokenCount() {
+			inputTokens = cacheReadTokens + usage.CacheWriteTokenCount()
 		}
 		inputTokens -= cacheReadTokens
 		if inputTokens < 0 {
 			inputTokens = 0
 		}
 	}
-	snapshot.FinalInputCost = float64(inputTokens) * snapshot.BaseInputPrice * snapshot.FinalMultiplier * 1e-6
-	snapshot.FinalOutputCost = float64(usage.OutputTokenCount()) * snapshot.BaseOutputPrice * snapshot.FinalMultiplier * 1e-6
-	snapshot.FinalCacheReadCost = float64(cacheReadTokens) * snapshot.BaseCacheReadPrice * snapshot.FinalMultiplier * 1e-6
-	snapshot.FinalCacheWriteCost = float64(cacheWriteTokens) * snapshot.BaseCacheWritePrice * snapshot.FinalMultiplier * 1e-6
+	return inputTokens
 }
 
 func (m *imagesRelayMetrics) Save(ctx context.Context, success bool, err error, attempts []model.ChannelAttempt) {

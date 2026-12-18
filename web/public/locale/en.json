@@ -1796,6 +1796,14 @@
       "gateSummaryQueue": "queue up to {size} requests when full and return 429 after {wait} seconds",
       "gateSummaryReject": "return 429 immediately when full",
       "keySelectStrategy": "Key Selection Strategy",
+      "desktopSections": {
+        "label": "Channel settings sections",
+        "basic": "Basics",
+        "limits": "Limits",
+        "protect": "Protection",
+        "advanced": "Advanced",
+        "configured": "{count} configured"
+      },
       "keySelectStrategyCostBalanced": "Cost-balanced (default)",
       "keySelectStrategySticky": "Prefer the same key",
       "disableCircuitBreaker": "Disable Circuit Breaker & Cooldown",
@@ -2096,7 +2104,9 @@
       "updateKeys": "Update keys",
       "applied": "Filled the form below. You can fine-tune it before saving.",
       "filledEmpty": "Filled the empty fields in the form below.",
-      "conflictTitle": "The form below has edits. Overwrite the recognized fields?",
+      "openImport": "Quick import",
+      "backToForm": "Back to form",
+      "conflictTitle": "The form has edits. Overwrite the recognized fields?",
       "conflictHint": "Advanced settings, fingerprint and proxy will be kept.",
       "overwrite": "Overwrite recognized fields",
       "fillEmpty": "Fill empty fields only",
@@ -2193,6 +2203,21 @@
           "note": "Requests labeled as probes in the log are not billed to users."
         }
       }
+    },
+    "keyDecode": {
+      "decoded": "Decoded",
+      "undo": "Undo",
+      "decode": "Decode Base64",
+      "invalid": "Invalid key format. Nothing was imported.",
+      "limit": "Import up to 1 MiB and 1,000 keys at a time.",
+      "credential": "Service account credentials cannot be imported as API keys.",
+      "incompleteCredential": "Incomplete service account credentials. Nothing was imported.",
+      "untrustedCredential": "Untrusted service account token URL. Nothing was imported.",
+      "csvMulti": "A cell contains multiple keys. Use paste import instead.",
+      "csvInvalid": "Invalid CSV. Check the header, quotation marks and six columns.",
+      "csvCount": "Decodable key cells: {count}",
+      "csvConvert": "Decode and import",
+      "csvOriginal": "Import unchanged"
     }
   },
   "redact": {
@@ -3575,6 +3600,8 @@
       "pickModel": "Pick a model",
       "categories": "Category thresholds",
       "categoriesTip": "Leave blank or enter 0 to use OpenAI’s verdict. For thresholds above 0 and up to 1, a score at or above the threshold counts as a match.",
+      "officialDefault": "Official default",
+      "thresholdGuide": "Leave blank to use OpenAI’s verdict. To set your own threshold, enter a value from 0.05 to 1. Lower values flag more content.",
       "categoriesHint": "Leave blank or enter 0 to use OpenAI’s verdict. A category with a custom threshold but no score is marked as not covered.",
       "footer": "OpenAI moderation is free. If it times out or hits a rate limit, the remaining checks still run.",
       "offHint": "This check is off.",

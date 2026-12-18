@@ -66,6 +66,7 @@ func (i *GenerateContentInbound) TransformRequest(ctx context.Context, body []by
 		TransformerMetadata: map[string]string{},
 	}
 
+	geminiReq.CaptureImageControls(req.TransformerMetadata)
 	applyGeminiGenerationConfig(req, geminiReq.GenerationConfig)
 	applyGeminiTools(req, geminiReq.Tools, geminiReq.ToolConfig)
 	if len(geminiReq.SafetySettings) > 0 {
@@ -370,12 +371,10 @@ func convertGeminiContent(content *model.GeminiContent, contentIndex int, callID
 		role = "assistant"
 	}
 
-	msg := model.Message{Role: role}
+	msg := model.Message{Role: role, MessageIndex: &contentIndex}
 	var parts []model.MessageContentPart
 	var toolMessages []model.Message
-	// Thought text is buffered instead of grown with `*msg.ReasoningContent += text`:
-	// appending through the pointer re-copies the whole accumulated prefix on every
-	// thought part. Materialized once after the loop.
+	// Buffer thought text once across all parts.
 	var reasoningBuf strings.Builder
 	sawThought := false
 
@@ -522,8 +521,7 @@ func applyGeminiGenerationConfig(req *model.InternalLLMRequest, cfg *model.Gemin
 	if len(cfg.StopSequences) > 0 {
 		req.Stop = &model.Stop{MultipleStop: append([]string(nil), cfg.StopSequences...)}
 	}
-	// Prefer structured responseSchema over a bare application/json mime type so
-	// the schema is not downgraded to json_object and can be re-emitted outbound.
+	// A schema takes precedence over a bare JSON response MIME.
 	if cfg.ResponseSchema != nil {
 		if schemaBytes, err := json.Marshal(cfg.ResponseSchema); err == nil {
 			req.ResponseFormat = &model.ResponseFormat{
@@ -550,14 +548,14 @@ func applyGeminiGenerationConfig(req *model.InternalLLMRequest, cfg *model.Gemin
 			budget := int64(*cfg.ThinkingConfig.ThinkingBudget)
 			req.ReasoningBudget = &budget
 		}
-		// thinkingLevel (e.g. low/medium/high) maps onto the shared effort field.
 		if level := strings.TrimSpace(cfg.ThinkingConfig.ThinkingLevel); level != "" {
 			req.ReasoningEffort = strings.ToLower(level)
 		}
-		// Preserve includeThoughts for the outbound rebuild via metadata so the
-		// original value is re-emitted even when only a budget/level is set.
 		if req.TransformerMetadata == nil {
 			req.TransformerMetadata = map[string]string{}
+		}
+		if cfg.ThinkingConfig.IncludeThoughtsPresent {
+			req.TransformerMetadata["gemini_explicit_include_thoughts"] = "true"
 		}
 		if cfg.ThinkingConfig.IncludeThoughts {
 			req.TransformerMetadata["gemini_include_thoughts"] = "true"
@@ -645,6 +643,8 @@ func convertInternalResponseToGemini(response *model.InternalLLMResponse, stream
 			CandidatesTokenCount: int(response.Usage.CompletionTokens),
 			TotalTokenCount:      int(response.Usage.TotalTokens),
 		}
+		geminiResp.UsageMetadata.PromptTokensDetails, geminiResp.UsageMetadata.CacheTokensDetails = model.NativeGeminiModalityDetails(response.Usage.PromptModalityTokenDetails)
+		geminiResp.UsageMetadata.CandidatesTokensDetails, _ = model.NativeGeminiModalityDetails(response.Usage.CompletionModalityTokenDetails)
 		if response.Usage.PromptTokensDetails != nil {
 			geminiResp.UsageMetadata.CachedContentTokenCount = int(response.Usage.PromptTokensDetails.CachedTokens)
 		}

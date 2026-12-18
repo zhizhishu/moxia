@@ -251,6 +251,10 @@ func (i *ResponseInbound) handleImageContent(parts []model.MessageContentPart) [
 	var events [][]byte
 
 	for _, part := range parts {
+		if meta := part.ResponsesImage; meta != nil {
+			events = append(events, i.nativeImageEvents(meta)...)
+			continue
+		}
 		if part.Type != "image_url" || part.ImageURL == nil {
 			continue
 		}

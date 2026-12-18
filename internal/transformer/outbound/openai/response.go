@@ -69,6 +69,7 @@ type ResponseOutbound struct {
 	hasAnnotationsStream          bool
 	hasWebSearchStream            bool
 	webSearchDone                 map[string]bool
+	imageItemsDone                map[string]bool
 	skipResponseMetadata          bool
 }
 
@@ -162,5 +163,7 @@ func (o *ResponseOutbound) TransformResponse(ctx context.Context, response *http
 	}
 
 	// Convert to internal response
-	return convertToLLMResponseFromResponses(&resp), nil
+	result := convertToLLMResponseFromResponses(&resp, !o.skipResponseMetadata)
+	captureResponsesImageUsage(result.Usage, body, false)
+	return result, nil
 }

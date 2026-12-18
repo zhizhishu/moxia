@@ -32,6 +32,14 @@ const PLACEHOLDER_KEY = 'sk-moxia-xxxxxxxx';
 
 const maskKey = (key: string) => (key.length > 12 ? `${key.slice(0, 7)}…${key.slice(-4)}` : '••••');
 
+function imageRank(name: string) {
+    const id = name.toLowerCase().split('/').pop() ?? '';
+    const tiers = [/^gemini-nano-banana-3(?:-|$)/, /^gemini-nano-banana-2\.1(?:-|$)/, /^gpt-image-2\.6-/, /^gpt-image-2\.5-/, /^gpt-image-2(?:-|$)/];
+    const tier = tiers.findIndex(pattern => pattern.test(id));
+    if (tier >= 0) return tier;
+    return /^(gpt-image-|imagen-|flux[.-])|^gemini-.*-image(?:-|$)|seedream|grok-imagine-image/.test(id) ? 5 : 6;
+}
+
 function AdminSettings() {
     const t = useTranslations('mcp');
     const settings = useSettingList();
@@ -39,7 +47,7 @@ function AdminSettings() {
     const update = useSetSetting();
     const value = (key: string) => settings.data?.find(item => item.key === key)?.value;
     const defaultModel = value(SettingKey.MCPDefaultModel) ?? '';
-    const options = [...new Set([defaultModel, ...(models.data ?? []).map(model => model.name)].filter(Boolean))];
+    const options = [...new Set([defaultModel, ...(models.data ?? []).map(model => model.name)].filter(Boolean))].sort((a, b) => imageRank(a) - imageRank(b) || a.localeCompare(b));
     const disabled = !settings.data || update.isPending;
     const save = (key: string, next: string) => update.mutate(
         { key, value: next },

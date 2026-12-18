@@ -413,7 +413,7 @@ func TestMCPIntegration(t *testing.T) {
 		}
 		txt := result.Content[0].(*mcp.TextContent).Text
 		failure := parseToolFailure(t, result)
-		if failure.status != 502 || failure.message != "service temporarily unavailable, please retry" {
+		if failure.status != 400 || !strings.Contains(failure.message, "mask") {
 			t.Fatalf("mask text = %s", txt)
 		}
 		after, _ := op.UserGet(e.users[0].ID)

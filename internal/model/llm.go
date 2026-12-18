@@ -27,6 +27,11 @@ type LLMPrice struct {
 	Output     float64 `json:"output"`
 	CacheRead  float64 `json:"cache_read"`
 	CacheWrite float64 `json:"cache_write"`
+	// Optional USD per million tokens. Zero inherits the corresponding base rate.
+	ImageInputPrice     float64 `json:"image_input_price,omitempty"`
+	ImageCacheReadPrice float64 `json:"image_cache_read_price,omitempty"`
+	ImageOutputPrice    float64 `json:"image_output_price,omitempty"`
+	TextOutputPrice     float64 `json:"text_output_price,omitempty"`
 	// Canonical JSON, only written via the library sync, never a manual price form.
 	ContextRates string `json:"-" gorm:"type:text"`
 
@@ -52,7 +57,7 @@ type LLMPrice struct {
 // free price, so callers use this to fall through to the models.dev catalog instead of
 // billing the model at 0 forever.
 func (p LLMPrice) IsZero() bool {
-	return p.Input == 0 && p.Output == 0 && p.CacheRead == 0 && p.CacheWrite == 0 && p.PerCall == 0
+	return p.TokenPriceIsZero() && p.PerCall == 0
 }
 
 // SameTokenPrice compares the base rates and the context schedule. PerCall is
@@ -60,7 +65,10 @@ func (p LLMPrice) IsZero() bool {
 // library sync compares and writes token rates only and never touches PerCall.
 func (p LLMPrice) SameTokenPrice(o LLMPrice) bool {
 	return priceNearlyEqual(p.Input, o.Input) && priceNearlyEqual(p.Output, o.Output) &&
-		priceNearlyEqual(p.CacheRead, o.CacheRead) && priceNearlyEqual(p.CacheWrite, o.CacheWrite) && p.ContextRates == o.ContextRates
+		priceNearlyEqual(p.CacheRead, o.CacheRead) && priceNearlyEqual(p.CacheWrite, o.CacheWrite) &&
+		priceNearlyEqual(p.ImageInputPrice, o.ImageInputPrice) && priceNearlyEqual(p.ImageCacheReadPrice, o.ImageCacheReadPrice) &&
+		priceNearlyEqual(p.ImageOutputPrice, o.ImageOutputPrice) && priceNearlyEqual(p.TextOutputPrice, o.TextOutputPrice) &&
+		p.ContextRates == o.ContextRates
 }
 
 // ContextRate is one whole-request price above a strict prompt threshold.
@@ -99,9 +107,10 @@ func (p LLMPrice) ForPrompt(tokens int64) LLMPrice {
 	return p
 }
 
-// TokenPriceIsZero reports whether none of the four token rates is set.
+// TokenPriceIsZero reports whether none of the token rates is set.
 func (p LLMPrice) TokenPriceIsZero() bool {
-	return p.Input == 0 && p.Output == 0 && p.CacheRead == 0 && p.CacheWrite == 0
+	return p.Input == 0 && p.Output == 0 && p.CacheRead == 0 && p.CacheWrite == 0 &&
+		p.ImageInputPrice == 0 && p.ImageCacheReadPrice == 0 && p.ImageOutputPrice == 0 && p.TextOutputPrice == 0
 }
 
 func priceNearlyEqual(a, b float64) bool {

@@ -243,11 +243,12 @@ export function formatScore(score?: number): string {
 }
 
 /** 数值输入：失焦才提交，空 = 0；非法值原样退回已保存值（与熔断页的数值键同一套）。 */
-export function NumberField({ value, max, step, ariaLabel, className, onCommit }: {
+export function NumberField({ value, max, step, ariaLabel, placeholder = '—', className, onCommit }: {
     value: number;
     max?: number;
     step?: number;
     ariaLabel: string;
+    placeholder?: string;
     className?: string;
     onCommit: (next: number) => void;
 }) {
@@ -279,7 +280,7 @@ export function NumberField({ value, max, step, ariaLabel, className, onCommit }
             }}
             aria-label={ariaLabel}
             inputMode="decimal"
-            placeholder="—"
+            placeholder={placeholder}
             step={step}
             className={cn(inputCls, 'tabular-nums', className)}
         />

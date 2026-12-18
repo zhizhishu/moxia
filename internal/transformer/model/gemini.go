@@ -1,6 +1,10 @@
 package model
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+)
 
 // GeminiGenerateContentRequest represents a Gemini API request
 // Shared by both inbound and outbound transformers.
@@ -59,6 +63,7 @@ type GeminiPart struct {
 	FunctionCall     *GeminiFunctionCall     `json:"functionCall,omitempty"`
 	FunctionResponse *GeminiFunctionResponse `json:"functionResponse,omitempty"`
 	FileData         *GeminiFileData         `json:"fileData,omitempty"`
+	ImageMetadata    *GeminiImageMetadata    `json:"imageMetadata,omitempty"`
 	VideoMetadata    *GeminiVideoMetadata    `json:"videoMetadata,omitempty"`
 
 	// Thought indicates if the part is thought from the model
@@ -69,6 +74,11 @@ type GeminiPart struct {
 }
 
 // GeminiBlob represents inline binary data
+type GeminiImageMetadata struct {
+	ReferenceType string `json:"referenceType,omitempty"`
+	Role          string `json:"role,omitempty"`
+}
+
 type GeminiBlob struct {
 	MimeType string `json:"mimeType"`
 	Data     string `json:"data"` // base64 encoded
@@ -102,6 +112,7 @@ type GeminiFunctionResponse struct {
 
 // GeminiTool represents a tool/function definition
 type GeminiTool struct {
+	GoogleSearch         json.RawMessage              `json:"googleSearch,omitempty"`
 	FunctionDeclarations []*GeminiFunctionDeclaration `json:"functionDeclarations,omitempty"`
 	CodeExecution        *GeminiCodeExecution         `json:"codeExecution,omitempty"`
 }
@@ -134,9 +145,19 @@ type GeminiGenerationConfig struct {
 }
 
 // GeminiImageConfig carries Gemini/OpenRouter-style image generation options.
+type GeminiImageOutputOptions struct {
+	MimeType           string `json:"mimeType,omitempty"`
+	CompressionQuality *int   `json:"compressionQuality,omitempty"`
+}
+
 type GeminiImageConfig struct {
-	AspectRatio string `json:"aspectRatio,omitempty"`
-	ImageSize   string `json:"imageSize,omitempty"`
+	Background         string                    `json:"background,omitempty"`
+	Task               string                    `json:"task,omitempty"`
+	ImageOutputOptions *GeminiImageOutputOptions `json:"imageOutputOptions,omitempty"`
+	PersonGeneration   string                    `json:"personGeneration,omitempty"`
+	ProminentPeople    string                    `json:"prominentPeople,omitempty"`
+	AspectRatio        string                    `json:"aspectRatio,omitempty"`
+	ImageSize          string                    `json:"imageSize,omitempty"`
 }
 
 // GeminiSchema for structured output
@@ -151,7 +172,8 @@ type GeminiSchema struct {
 // GeminiThinkingConfig is the thinking features configuration
 type GeminiThinkingConfig struct {
 	// IncludeThoughts indicates whether to include thoughts in the response
-	IncludeThoughts bool `json:"includeThoughts,omitempty"`
+	IncludeThoughts        bool `json:"includeThoughts,omitempty"`
+	IncludeThoughtsPresent bool `json:"-"`
 
 	// ThinkingBudget is the thinking budget in tokens
 	ThinkingBudget *int32 `json:"thinkingBudget,omitempty"`
@@ -196,10 +218,18 @@ type GeminiPromptFeedback struct {
 }
 
 // GeminiUsageMetadata provides token usage information
+type GeminiModalityCount struct {
+	Modality   string `json:"modality"`
+	TokenCount int    `json:"tokenCount"`
+}
+
 type GeminiUsageMetadata struct {
-	PromptTokenCount     int `json:"promptTokenCount"`
-	CandidatesTokenCount int `json:"candidatesTokenCount,omitempty"`
-	TotalTokenCount      int `json:"totalTokenCount"`
+	PromptTokensDetails     []GeminiModalityCount `json:"promptTokensDetails,omitempty"`
+	CandidatesTokensDetails []GeminiModalityCount `json:"candidatesTokensDetails,omitempty"`
+	CacheTokensDetails      []GeminiModalityCount `json:"cacheTokensDetails,omitempty"`
+	PromptTokenCount        int                   `json:"promptTokenCount"`
+	CandidatesTokenCount    int                   `json:"candidatesTokenCount,omitempty"`
+	TotalTokenCount         int                   `json:"totalTokenCount"`
 
 	// CachedContentTokenCount is the number of tokens in the cached content
 	CachedContentTokenCount int `json:"cachedContentTokenCount,omitempty"`
@@ -228,4 +258,130 @@ func (u *GeminiUsageMetadata) UnmarshalJSON(data []byte) error {
 
 func (u *GeminiUsageMetadata) HasThoughtsTokenCount() bool {
 	return u != nil && (u.ThoughtsTokenCountPresent || u.ThoughtsTokenCount > 0)
+}
+
+func (c *GeminiThinkingConfig) UnmarshalJSON(b []byte) error {
+	type alias GeminiThinkingConfig
+	var v struct {
+		alias
+		Explicit *bool `json:"includeThoughts"`
+	}
+	if err := json.Unmarshal(b, &v); err != nil {
+		return err
+	}
+	*c = GeminiThinkingConfig(v.alias)
+	if v.Explicit != nil {
+		c.IncludeThoughts, c.IncludeThoughtsPresent = *v.Explicit, true
+	}
+	return nil
+}
+func (c GeminiThinkingConfig) MarshalJSON() ([]byte, error) {
+	type alias GeminiThinkingConfig
+	if !c.IncludeThoughtsPresent {
+		return json.Marshal(alias(c))
+	}
+	return json.Marshal(struct {
+		alias
+		Explicit bool `json:"includeThoughts"`
+	}{alias(c), c.IncludeThoughts})
+}
+
+// geminiMediaAnnotation has no user text or media bytes. Indexing all media,
+// including documents, avoids shifting MASK onto an unrelated attachment.
+type geminiMediaAnnotation struct {
+	MIME      string
+	Image     *GeminiImageMetadata
+	Signature string
+	Thought   bool
+}
+
+// Capture only native metadata, never raw text or attachments: shaped and redacted
+// content remains the source of truth during the outbound rebuild.
+func (r *GeminiGenerateContentRequest) CaptureImageControls(meta map[string]string) {
+	if cfg := r.GenerationConfig; cfg != nil && cfg.ImageConfig != nil {
+		b, _ := json.Marshal(cfg.ImageConfig)
+		meta["gemini_native_image_config"] = string(b)
+	}
+	for i, c := range r.Contents {
+		if c == nil {
+			continue
+		}
+		var m []geminiMediaAnnotation
+		found := false
+		for _, p := range c.Parts {
+			if p == nil {
+				continue
+			}
+			var mime string
+			switch {
+			case p.InlineData != nil:
+				mime = p.InlineData.MimeType
+			case p.FileData != nil:
+				mime = p.FileData.MimeType
+			default:
+				continue
+			}
+			m = append(m, geminiMediaAnnotation{mime, p.ImageMetadata, p.ThoughtSignature, p.Thought})
+			found = found || p.ImageMetadata != nil || p.ThoughtSignature != "" || p.Thought || p.FileData != nil && mime != ""
+		}
+		if found {
+			b, _ := json.Marshal(m)
+			meta[fmt.Sprintf("gemini_image_parts_%d", i)] = string(b)
+		}
+	}
+	var search []json.RawMessage
+	for _, t := range r.Tools {
+		if t != nil && len(t.GoogleSearch) > 0 {
+			search = append(search, t.GoogleSearch)
+		}
+	}
+	if len(search) > 0 {
+		b, _ := json.Marshal(search)
+		meta["gemini_google_search"] = string(b)
+	}
+}
+func (p *GeminiPart) isImage() bool {
+	return p.InlineData != nil && strings.HasPrefix(strings.ToLower(p.InlineData.MimeType), "image/") || p.FileData != nil && strings.HasPrefix(strings.ToLower(p.FileData.MimeType), "image/")
+}
+func (c *GeminiContent) RestoreImageMetadata(meta map[string]string, index *int) {
+	if index == nil {
+		return
+	}
+	var info []geminiMediaAnnotation
+	raw := meta[fmt.Sprintf("gemini_image_parts_%d", *index)]
+	if raw == "" || json.Unmarshal([]byte(raw), &info) != nil {
+		return
+	}
+	j := 0
+	for _, p := range c.Parts {
+		if p.InlineData == nil && p.FileData == nil {
+			continue
+		}
+		if j >= len(info) {
+			break
+		}
+		a := info[j]
+		j++
+		if p.FileData != nil && a.MIME != "" {
+			p.FileData.MimeType = a.MIME
+		}
+		p.ImageMetadata, p.ThoughtSignature, p.Thought = a.Image, a.Signature, a.Thought
+	}
+}
+func GeminiModalityDetails(native []GeminiModalityCount) []ModalityTokenCount {
+	var out []ModalityTokenCount
+	for _, v := range native {
+		out = append(out, ModalityTokenCount{Modality: v.Modality, TokenCount: int64(v.TokenCount)})
+	}
+	return out
+}
+func NativeGeminiModalityDetails(in []ModalityTokenCount) (out, cache []GeminiModalityCount) {
+	for _, v := range in {
+		if v.Modality == "CACHED_IMAGE" {
+			cache = append(cache, GeminiModalityCount{"IMAGE", int(v.TokenCount)})
+		} else {
+			out = append(out, GeminiModalityCount{v.Modality, int(v.TokenCount)})
+		}
+	}
+	return
 }

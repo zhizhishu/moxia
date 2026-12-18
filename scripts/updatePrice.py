@@ -32,6 +32,7 @@ MODEL_ALIASES: dict[str, list[str]] = {
     "grok-4.6": ["grok-4-6"],
     "grok-4.5": ["grok-4-5"],
     "grok-4.3": ["grok-4-3"],
+    "k3.1-pro": ["kimi-k3.1-pro"],
     "deepseek-v4-flash": ["deepseek-ai/deepseek-v4-flash"],
     "deepseek-v4-pro": ["deepseek-ai/deepseek-v4-pro"],
 }

@@ -21,6 +21,8 @@ import {
     hostOf, isHttpUrl, isPlaceholder, keyShapeOk, looksLikeKey, push, readCsvBranch, readCurlBranch, readJsonBranch, readLineBranch, shorten, stripBearer,
     type RawBlock,
 } from './import-parser-formats';
+import { importKeyFields } from './form/key-import';
+import { credentialIssue, overKeyBudget, type DecodeIssue } from './form/key-base64';
 import { normalizeBaseUrlForChannelType } from './form/helpers';
 
 export type PasteIssueLevel = 'warning' | 'error';
@@ -33,6 +35,7 @@ export interface PasteDraft {
     name: string; nameSource: PasteNameSource;
     type: ChannelType; protocolInferred: boolean;
     baseUrl: string; keys: string[]; probeKeyIndex: number;
+    originalKeys?: string[];
     selectedModels: string[]; discoveredModels: string[];
     defaultTestModel?: string; targetChannelId?: number;
     issues: PasteIssue[];
@@ -41,12 +44,11 @@ export interface PasteDraft {
 export interface ParseChannelResult {
     format: 'csv' | 'json' | 'text';
     drafts: PasteDraft[];
-    errors: Array<{ line: number; message: string }>;
+    errors: Array<{ line: number; message: string; keyIssue?: DecodeIssue }>;
     duplicateKeysRemoved: number;
 };
 
 /** 1 MiB / 1000 条：超过就不解析（后端 CSV 导入同样限 1000 行），先分批，别让浏览器卡死。 */
-const MAX_INPUT_BYTES = 1024 * 1024;
 const MAX_ENTRIES = 1000;
 
 /** validateDraft 自己重算的 code：draft.issues 里的同名旧结论不再搬运，免得改好了还挡着提交。 */
@@ -122,8 +124,8 @@ function generatedName(baseUrl: string): string {
 /** 预处理：去 BOM、CRLF/CR → LF、剥掉整段包裹的 ``` 围栏（围栏行留空，行号不乱）。
  *  返回 null = 超体积/超条数，直接拒收。 */
 function preprocess(text: string): string | null {
+    if (overKeyBudget(text)) return null;
     const raw = String(text ?? '').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
-    if (new TextEncoder().encode(raw).length > MAX_INPUT_BYTES) return null;
     const lines = raw.split('\n');
     const first = lines.findIndex((line) => line.trim() !== '');
     if (first < 0 || !lines[first].trim().startsWith('```')) return lines.join('\n');
@@ -192,7 +194,22 @@ function finalizeDrafts(blocks: RawBlock[], result: ParseChannelResult): PasteDr
         if (same.nameSource === 'generated' && draft.nameSource === 'explicit') { same.name = draft.name; same.nameSource = 'explicit'; }
         same.defaultTestModel = same.defaultTestModel ?? draft.defaultTestModel;
     }
-    return merged.map((draft, index) => ({ ...draft, id: `draft-${index + 1}` }));
+    let total = 0;
+    const out: PasteDraft[] = [];
+    for (const draft of merged) {
+        const parsed = importKeyFields(draft.keys);
+        if (parsed.issue) {
+            result.errors.push({ line: draft.sourceLines[0], message: '密钥未导入', keyIssue: parsed.issue });
+            if (parsed.issue === 'limit') return [];
+            continue;
+        }
+        if ((total += parsed.keys.length) > MAX_ENTRIES) {
+            result.errors.push({ line: draft.sourceLines[0], message: '密钥超过 1000 条，请分批导入' }); return [];
+        }
+        result.duplicateKeysRemoved += parsed.removed;
+        out.push({ ...draft, keys: parsed.keys, ...(parsed.decoded ? { originalKeys: draft.keys } : {}) });
+    }
+    return out;
 }
 
 /** 名字比较键：去首尾空白、连续空白压成一个、小写（和后端按名字匹配的口径一致，大小写不敏感）。 */
@@ -232,6 +249,9 @@ export function parseChannelText(text: string): ParseChannelResult {
     if (prepared === null) return { ...result, errors: [{ line: 1, message: `粘贴内容超过 1 MiB 或超过 ${MAX_ENTRIES} 条，请分批导入` }] };
     const body = prepared.trim();
     if (!body) return result;
+    if (body.startsWith('{') && /"(?:private_key|client_email)"\s*:/.test(body) && credentialIssue(body) !== 'invalid') {
+        result.errors.push({ line: 1, message: '请使用服务账号专用入口', keyIssue: credentialIssue(body) }); return result;
+    }
     let blocks = readCsvBranch(prepared, result);
     if (blocks) result.format = 'csv';
     else if (body.startsWith('{') || body.startsWith('[')) { result.format = 'json'; blocks = readJsonBranch(body, result); }

@@ -12,7 +12,6 @@ import (
 	"github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/op"
 	"github.com/zhizhishu/moxia/internal/relay"
-	"github.com/zhizhishu/moxia/internal/relay/requestaudit"
 	"github.com/zhizhishu/moxia/internal/utils/log"
 )
 
@@ -118,6 +117,7 @@ type SubmitInput struct {
 	OwnerTokenID int
 	// Model 是**客户端请求的**模型名（校验与计量用），真正发给上游的是映射后的名字。
 	Model            string
+	Task             string
 	Items            []SubmitItem
 	ResponseMimeType string
 	AspectRatio      string
@@ -139,6 +139,7 @@ type SubmitInput struct {
 // 放在 HTTP 请求里等，客户端超时重试就会造出两条任务。所以提交只做本地的事：
 // 校验、预扣、落库，然后立刻返回，由推进器去交给上游。
 func (s *Service) Submit(ctx context.Context, input SubmitInput) (*model.BatchImageJob, error) {
+	input.Task = strings.ToUpper(strings.TrimSpace(input.Task))
 	settings := s.settings(ctx)
 	if !settings.Enabled {
 		return nil, ErrDisabled
@@ -160,11 +161,11 @@ func (s *Service) Submit(ctx context.Context, input SubmitInput) (*model.BatchIm
 		}
 	}
 	// 输出单位：一条子项就一张图；多图交付未实现，所以在**受理**这一步就拒（见 batchImageOutputsPerItem）。
-	if err := validateOutputUnits(input.Items); err != nil {
+	if err := validateOutputUnits(input.Items, input.Task); err != nil {
 		return nil, err
 	}
 
-	if digest, ok := batchImagePolicyDigest(input.Items, input.ResponseMimeType, input.AspectRatio, input.ImageSize); ok {
+	if digest, ok := batchImagePolicyDigest(input.Items, input.ResponseMimeType, input.AspectRatio, input.ImageSize, input.Task); ok {
 		if _, code, message, hit := relay.CheckPolicyReplayDigest(input.OwnerUserID, input.OwnerTokenID, digest); hit {
 			return nil, &PolicyReplayRejection{Code: code, Message: message}
 		}
@@ -224,7 +225,7 @@ func (s *Service) Submit(ctx context.Context, input SubmitInput) (*model.BatchIm
 
 	// 预扣：按"全部条目都成功"占一笔额度。终态时按实际成功数结算，多退。
 	// 按上限扣（每条一张，见 batchImageOutputsPerItem）而不是预估扣；代价是提交时手上得有这笔钱。
-	holdAmount := priced.UnitPrice * float64(countOutputs(input.Items))
+	holdAmount := priced.UnitPrice * float64(countOutputs(input.Items, input.Task))
 	if holdAmount > 0 {
 		// 🔴 这里**不能**用 op.UserCanRelay 的返回值当余额。
 		//
@@ -271,6 +272,7 @@ func (s *Service) Submit(ctx context.Context, input SubmitInput) (*model.BatchIm
 		"response_mime_type": input.ResponseMimeType,
 		"aspect_ratio":       input.AspectRatio,
 		"image_size":         input.ImageSize,
+		"task":               input.Task,
 		"provider":           selection.Provider,
 		"items":              redactItemsForStorage(input.Items),
 	})
@@ -353,7 +355,7 @@ func (s *Service) Submit(ctx context.Context, input SubmitInput) (*model.BatchIm
 			RequestHash:         op.BatchImageRequestHash([]byte(item.Prompt)),
 			SourceLineNumber:    index + 1,
 			ProviderSourceObj:   "",
-			ImageCount:          batchImageOutputsPerItem,
+			ImageCount:          requestedUnits(item, input.Task),
 		})
 	}
 	if err := op.BatchImageItemCreateBatch(ctx, items); err != nil {
@@ -378,44 +380,14 @@ func (s *Service) requestHash(input SubmitInput) string {
 		"provider":           input.Provider,
 		"items":              fingerprintItems(input.Items),
 	}
+	if input.Task != "" {
+		payload["task"] = input.Task
+	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		return ""
 	}
 	return op.BatchImageRequestHash(raw)
-}
-
-// batchImagePolicyDigest uses the same complete content at admission and at
-// dispatch, without model/provider/metadata or the generated batch handle.
-func batchImagePolicyDigest(items []SubmitItem, responseMimeType, aspectRatio, imageSize string) ([32]byte, bool) {
-	type reference struct {
-		MIMEType string `json:"mime_type"`
-		DataHash string `json:"data_hash"`
-		FileURI  string `json:"file_uri"`
-	}
-	content := make([]map[string]any, 0, len(items))
-	for _, item := range items {
-		refs := make([]reference, 0, len(item.ReferenceImages))
-		for _, image := range item.ReferenceImages {
-			refs = append(refs, reference{image.MimeType, op.BatchImageRequestHash(image.Data), image.FileURI})
-		}
-		content = append(content, map[string]any{
-			"custom_id": strings.TrimSpace(item.CustomID),
-			"prompt":    item.Prompt,
-			"count":     item.OutputCount,
-			"refs":      refs,
-		})
-	}
-	payload, err := json.Marshal(map[string]any{
-		"batch_image_items":  content,
-		"response_mime_type": responseMimeType,
-		"aspect_ratio":       aspectRatio,
-		"image_size":         imageSize,
-	})
-	if err != nil {
-		return [32]byte{}, false
-	}
-	return requestaudit.PolicyReplayDigest("application/json", payload)
 }
 
 // fingerprintItems 把输入条目变成稳定的指纹串。
@@ -471,6 +443,7 @@ func previewOf(prompt string) string {
 // 另写一套——两套校验迟早会不一致。
 func validateBuildable(input SubmitInput) error {
 	_, err := BuildJSONL(BuildRequest{
+		Task:             input.Task,
 		Items:            input.Items,
 		ResponseMimeType: input.ResponseMimeType,
 		AspectRatio:      input.AspectRatio,
@@ -552,7 +525,7 @@ func (s *Service) Settle(ctx context.Context, job *model.BatchImageJob) (bool, e
 	// 快照为 0（不计费，或加列前的存量行）就按 0 收、预扣全退，绝不拿现价补一个金额。
 	unitPrice := job.UnitPriceSnapshot
 	// 退单不计费：失败与取消的条目都不该收钱。
-	charged := unitPrice * float64(success)
+	charged := unitPrice * float64(settledImageUnits(job, success))
 	// 差额退给用户。holdAmount 是提交时实扣的金额。
 	refund := job.HoldAmount - charged
 	if refund < 0 {

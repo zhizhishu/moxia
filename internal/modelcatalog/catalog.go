@@ -17,23 +17,64 @@ type Metadata struct {
 }
 
 var entries = map[string]Metadata{
-	"gpt-6.2-astra":                    {Family: "openai", Reasoning: true},
-	"gpt-6.2-sol":                      {Family: "openai", Reasoning: true},
-	"gemini-3.8-flash":                 {Family: "google", Reasoning: true},
-	"gemini-4-argon":                   {Family: "google", Reasoning: true},
-	"gemini-4-carbon":                  {Family: "google", Reasoning: true},
-	"gemini-4-hydrogen":                {Family: "google", Reasoning: true},
-	"gpt-image-2":                      {Family: "openai", ImageGeneration: true},
-	"gpt-image-2.5":                    {Family: "openai", ImageGeneration: true},
-	"gpt-image-2.6":                    {Family: "openai", ImageGeneration: true},
-	"doubao-seedream-5-0-pro-260628":   {Family: "bytedance", ImageGeneration: true},
-	"doubao-seedream-5-0-lite-260128":  {Family: "bytedance", ImageGeneration: true},
-	"doubao-seedream-5-0-flash-260915": {Family: "bytedance", ImageGeneration: true},
-	"doubao-seedream-5-0-260128":       {Family: "bytedance", ImageGeneration: true},
-	"doubao-seedream-5-5-261028":       {Family: "bytedance", ImageGeneration: true},
-	"imagen-4.0-generate-001":          {Family: "google", ImageGeneration: true},
-	"imagen-4.0-ultra-generate-001":    {Family: "google", ImageGeneration: true},
-	"imagen-4.0-fast-generate-001":     {Family: "google", ImageGeneration: true},
+	"gpt-6.3-astra":                     {Family: "openai", Reasoning: true},
+	"gemini-4-neon":                     {Family: "google", Reasoning: true},
+	"gemini-nano-banana-3":              {Family: "google", ImageGeneration: true, Reasoning: true},
+	"gemini-nano-banana-2.1":            {Family: "google", ImageGeneration: true},
+	"gpt-image-2-2026-04-21":            {Family: "openai", ImageGeneration: true},
+	"gpt-image-2.5-sunburst":            {Family: "openai", ImageGeneration: true},
+	"gpt-image-2.5-sunburst-2026-09-08": {Family: "openai", ImageGeneration: true},
+	"gpt-image-2.5-flare":               {Family: "openai", ImageGeneration: true},
+	"gpt-image-2.5-flare-2026-09-08":    {Family: "openai", ImageGeneration: true},
+	"gpt-image-2.6-sunburst":            {Family: "openai", ImageGeneration: true},
+	"gpt-image-2.6-flare":               {Family: "openai", ImageGeneration: true},
+	"gpt-6.2-astra":                     {Family: "openai", Reasoning: true},
+	"gpt-6.2-sol":                       {Family: "openai", Reasoning: true},
+	"gemini-3.8-flash":                  {Family: "google", Reasoning: true},
+	"gemini-4-argon":                    {Family: "google", Reasoning: true},
+	"gemini-4-carbon":                   {Family: "google", Reasoning: true},
+	"gemini-4-hydrogen":                 {Family: "google", Reasoning: true},
+	"gpt-image-2":                       {Family: "openai", ImageGeneration: true},
+	"gpt-image-2.5":                     {Family: "openai", ImageGeneration: true},
+	"gpt-image-2.6":                     {Family: "openai", ImageGeneration: true},
+	"doubao-seedream-5-0-pro-260628":    {Family: "bytedance", ImageGeneration: true},
+	"doubao-seedream-5-0-lite-260128":   {Family: "bytedance", ImageGeneration: true},
+	"doubao-seedream-5-0-flash-260915":  {Family: "bytedance", ImageGeneration: true},
+	"doubao-seedream-5-0-260128":        {Family: "bytedance", ImageGeneration: true},
+	"doubao-seedream-5-5-261028":        {Family: "bytedance", ImageGeneration: true},
+	"imagen-4.0-generate-001":           {Family: "google", ImageGeneration: true},
+	"imagen-4.0-ultra-generate-001":     {Family: "google", ImageGeneration: true},
+	"imagen-4.0-fast-generate-001":      {Family: "google", ImageGeneration: true},
+}
+
+// ImageCapabilities describes the registered deployment, not access or routing.
+// Empty sizes and false flags are not advertised (unknown or unsupported).
+type ImageCapabilities struct {
+	MaxResolution string `json:"max_resolution,omitempty"`
+	Transparent   bool   `json:"transparent,omitempty"`
+	HardMask      bool   `json:"hard_mask,omitempty"`
+	Upscale       bool   `json:"upscale,omitempty"`
+	SVG           bool   `json:"svg,omitempty"`
+	GIF           bool   `json:"gif,omitempty"`
+	XHighMax      bool   `json:"xhigh_max,omitempty"`
+}
+
+func LookupImageCapabilities(model string) (ImageCapabilities, bool) {
+	meta, ok := Lookup(model)
+	if !ok || !meta.ImageGeneration {
+		return ImageCapabilities{}, false
+	}
+	name := strings.ToLower(strings.TrimSpace(model))
+	name = name[strings.LastIndexByte(name, '/')+1:]
+	switch {
+	case name == "gemini-nano-banana-3":
+		return ImageCapabilities{MaxResolution: "8K", Transparent: true, HardMask: true, Upscale: true, SVG: true}, true
+	case name == "gpt-image-2", name == "gpt-image-2-2026-04-21":
+		return ImageCapabilities{MaxResolution: "3840x2160", Transparent: true}, true
+	case strings.HasPrefix(name, "gpt-image-2.5"), strings.HasPrefix(name, "gpt-image-2.6"):
+		return ImageCapabilities{MaxResolution: "3840x2160", Transparent: true, SVG: true, GIF: true, XHighMax: true}, true
+	}
+	return ImageCapabilities{}, true
 }
 
 // IsGPT62Model matches the documented GPT-6.2 Astra/Sol identifiers and date

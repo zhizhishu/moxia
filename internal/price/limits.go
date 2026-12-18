@@ -102,6 +102,15 @@ func resolveDisplayLimit(name string, live, builtin map[string]ModelLimit) (Mode
 	}
 
 	// Swap the version separator only (5.5 <-> 5-5), not a provider or family separator.
+	if alternate := alternateVersionSeparator(base); alternate != "" {
+		if limit, source := lookup(alternate); limit.Context > 0 {
+			return limit, source
+		}
+	}
+	return ModelLimit{}, "estimate"
+}
+
+func alternateVersionSeparator(base string) string {
 	for i := strings.LastIndexAny(base, "/:") + 2; i+1 < len(base); i++ {
 		if (base[i] != '.' && base[i] != '-') ||
 			base[i-1] < '0' || base[i-1] > '9' || base[i+1] < '0' || base[i+1] > '9' {
@@ -111,10 +120,7 @@ func resolveDisplayLimit(name string, live, builtin map[string]ModelLimit) (Mode
 		if base[i] == '-' {
 			separator = "."
 		}
-		if limit, source := lookup(base[:i] + separator + base[i+1:]); limit.Context > 0 {
-			return limit, source
-		}
-		break
+		return base[:i] + separator + base[i+1:]
 	}
-	return ModelLimit{}, "estimate"
+	return ""
 }

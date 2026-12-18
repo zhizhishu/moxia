@@ -1,7 +1,9 @@
 package openai
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
 	"strings"
 
 	"github.com/samber/lo"
@@ -9,7 +11,7 @@ import (
 	"github.com/zhizhishu/moxia/internal/transformer/model"
 )
 
-func convertToLLMResponseFromResponses(resp *ResponsesResponse) *model.InternalLLMResponse {
+func convertToLLMResponseFromResponses(resp *ResponsesResponse, nativeImages ...bool) *model.InternalLLMResponse {
 	if resp == nil {
 		return &model.InternalLLMResponse{
 			Object: "chat.completion",
@@ -43,7 +45,7 @@ func convertToLLMResponseFromResponses(resp *ResponsesResponse) *model.InternalL
 		messageItemID *string
 	)
 
-	for _, outputItem := range resp.Output {
+	for index, outputItem := range resp.Output {
 		switch outputItem.Type {
 		case "web_search_call":
 			if raw := extractResponsesWebSearchItemRaw(outputItem); len(raw) != 0 {
@@ -116,17 +118,9 @@ func convertToLLMResponseFromResponses(resp *ResponsesResponse) *model.InternalL
 				}
 			}
 		case "image_generation_call":
-			if outputItem.Result != nil && *outputItem.Result != "" {
-				outputFormat := "png"
-				if outputItem.OutputFormat != nil {
-					outputFormat = *outputItem.OutputFormat
-				}
-				contentParts = append(contentParts, model.MessageContentPart{
-					Type: "image_url",
-					ImageURL: &model.ImageURL{
-						URL: "data:image/" + outputFormat + ";base64," + *outputItem.Result,
-					},
-				})
+			part := responsesImagePart(outputItem, index, len(nativeImages) != 0 && nativeImages[0])
+			if part.ImageURL != nil || part.ResponsesImage != nil {
+				contentParts = append(contentParts, part)
 			}
 		}
 	}
@@ -344,4 +338,121 @@ func (e *ResponsesStreamFailure) reason() string {
 		return "upstream stream failed without error details"
 	}
 	return strings.Join(parts, ", ")
+}
+
+func responsesImagePart(item ResponsesItem, index int, native bool) model.MessageContentPart {
+	var part model.MessageContentPart
+	if item.Result != nil && *item.Result != "" {
+		format := "png"
+		if item.OutputFormat != nil && *item.OutputFormat != "" {
+			format = strings.ToLower(*item.OutputFormat)
+		}
+		switch format {
+		case "svg":
+			format = "svg+xml"
+		case "jpg":
+			format = "jpeg"
+		}
+		part.Type = "image_url"
+		part.ImageURL = &model.ImageURL{URL: "data:image/" + format + ";base64," + *item.Result}
+	}
+	if native {
+		raw := item.Raw
+		if len(raw) == 0 {
+			raw, _ = json.Marshal(item)
+		}
+		part.ResponsesImage = &model.ResponsesImageData{Index: index, Raw: raw}
+	}
+	return part
+}
+
+// Preserve only dimensions the upstream supplied; do not infer image usage
+// from a tool declaration, a preview frame, or the number of results.
+func captureResponsesImageUsage(u *model.Usage, body []byte, event bool) {
+	if u == nil || !bytes.Contains(body, []byte(`"image_tokens"`)) {
+		return
+	}
+	type details struct {
+		Text        int64 `json:"text_tokens"`
+		Image       int64 `json:"image_tokens"`
+		CachedImage int64 `json:"cached_image_tokens"`
+	}
+	type breakdown struct {
+		Input  details `json:"input_tokens_details"`
+		Output details `json:"output_tokens_details"`
+	}
+	var wire struct {
+		Usage    *breakdown `json:"usage"`
+		Response *struct {
+			Usage *breakdown `json:"usage"`
+		} `json:"response"`
+	}
+	if json.Unmarshal(body, &wire) != nil {
+		return
+	}
+	d := wire.Usage
+	if event && wire.Response != nil && wire.Response.Usage != nil {
+		d = wire.Response.Usage
+	}
+	if d == nil {
+		return
+	}
+	add := func(dst *[]model.ModalityTokenCount, kind string, n int64) {
+		if n > 0 {
+			*dst = append(*dst, model.ModalityTokenCount{Modality: kind, TokenCount: n})
+		}
+	}
+	add(&u.PromptModalityTokenDetails, "TEXT", d.Input.Text)
+	add(&u.PromptModalityTokenDetails, "IMAGE", d.Input.Image)
+	add(&u.PromptModalityTokenDetails, "CACHED_IMAGE", d.Input.CachedImage)
+	add(&u.CompletionModalityTokenDetails, "TEXT", d.Output.Text)
+	add(&u.CompletionModalityTokenDetails, "IMAGE", d.Output.Image)
+}
+
+func (o *ResponseOutbound) firstImageDone(id string, index int) bool {
+	if o.imageItemsDone == nil {
+		o.imageItemsDone = make(map[string]bool)
+	}
+	if id == "" {
+		id = fmt.Sprintf("#%d", index)
+	}
+	if o.imageItemsDone[id] {
+		return false
+	}
+	o.imageItemsDone[id] = true
+	return true
+}
+
+func (o *ResponseOutbound) terminalImageChoice(response *ResponsesResponse) *model.Choice {
+	var parts []model.MessageContentPart
+	var stripped *ResponsesResponse
+	for index, item := range response.Output {
+		if item.Type != "image_generation_call" {
+			continue
+		}
+		if stripped == nil {
+			copyResponse := *response
+			copyResponse.Output = append([]ResponsesItem(nil), response.Output...)
+			stripped = &copyResponse
+		}
+		stripped.Output[index] = ResponsesItem{} // preserve tool output indexes.
+		if o.firstImageDone(item.ID, index) {
+			part := responsesImagePart(item, index, !o.skipResponseMetadata)
+			if part.ImageURL != nil || part.ResponsesImage != nil {
+				parts = append(parts, part)
+			}
+		}
+	}
+	if stripped == nil {
+		return o.terminalOutputChoice(response)
+	}
+	choice := o.terminalOutputChoice(stripped)
+	if len(parts) == 0 {
+		return choice
+	}
+	if choice == nil {
+		choice = &model.Choice{Message: &model.Message{Role: "assistant"}}
+	}
+	choice.Message.Content.MultipleContent = append(choice.Message.Content.MultipleContent, parts...)
+	return choice
 }

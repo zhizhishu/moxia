@@ -126,6 +126,14 @@ func AcquireChannelTicket(ctx context.Context, channel ChannelContext) (*balance
 //
 // 返回的 ReadCloser 由调用方负责关闭。mimeType 取自结果里声明的类型。
 func OpenItemImage(ctx context.Context, resolve ContentResolver, job *model.BatchImageJob, item *model.BatchImageItem) (io.ReadCloser, string, error) {
+	return OpenItemArtifact(ctx, resolve, job, item, 0)
+}
+
+// OpenItemArtifact uses a zero-based index within the owned, matched result row.
+func OpenItemArtifact(ctx context.Context, resolve ContentResolver, job *model.BatchImageJob, item *model.BatchImageItem, index int) (io.ReadCloser, string, error) {
+	if index < 0 {
+		return nil, "", ErrItemImageNotFound
+	}
 	if job == nil || item == nil {
 		return nil, "", fmt.Errorf("batch image: open item image with nil job or item")
 	}
@@ -159,9 +167,7 @@ func OpenItemImage(ctx context.Context, resolve ContentResolver, job *model.Batc
 
 	// 边读边找，找到就停。图片字节落在一个有界的单行里（见 maxResultLineBytes）。
 	//
-	// 单位契约：一条子项只交付**一张**图（见 batchImageOutputsPerItem）。上游偶尔会
-	// 一次回多张，这里只取第一张；多张的请求在受理时就被 ErrUnsupportedOutputCount 拒掉，
-	// 所以索引、结算与交付是同一个单位，不会出现"扣了三张的钱只给一张"。
+	// Select the requested validated artifact within this owned result row.
 	var (
 		image    ResultImage
 		mimeType string
@@ -180,10 +186,10 @@ func OpenItemImage(ctx context.Context, resolve ContentResolver, job *model.Batc
 		if !matchResultToItem(lineNumber, result, *item) {
 			return nil
 		}
-		if len(result.Images) == 0 {
+		if index >= len(result.Images) {
 			return nil
 		}
-		image = result.Images[0]
+		image = result.Images[index]
 		mimeType = image.MimeType
 		found = true
 		return errStopResultScan
@@ -202,12 +208,15 @@ func OpenItemImage(ctx context.Context, resolve ContentResolver, job *model.Batc
 
 // ItemImage 是打包下载时的一项。
 type ItemImage struct {
-	CustomID string
-	MimeType string
-	Data     []byte
+	ItemID        string
+	ArtifactIndex int
+	Role          string
+	CustomID      string
+	MimeType      string
+	Data          []byte
 }
 
-// StreamAllImages 依次把每个成功子项的第一张图交给 onImage。
+// StreamAllImages 按上游顺序交付每个成功子项的所有非 thought 产物。
 //
 // 【为什么用回调而不是返回切片】一批 1000 张 4K 图是 GB 级的。
 // 攒齐再交给调用方等于把整批读进内存；回调让调用方可以逐张写进 zip 就扔掉。
@@ -234,9 +243,16 @@ func StreamAllImages(ctx context.Context, resolve ContentResolver, job *model.Ba
 	// 而不是"第 5 个条目"—— 一旦前面有失败行，图就挂到别人名下了。
 	// worker.go 的 indexOne 用的是全量 items，这里必须同口径。
 	wanted := make(map[string]model.BatchImageItem, len(items))
+	reserved := map[string]bool{}
 	order := make([]string, 0, len(items))
 	for _, item := range items {
 		order = append(order, item.CustomID)
+		reserved[strings.Map(func(r rune) rune {
+			if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' {
+				return r
+			}
+			return '_'
+		}, item.CustomID)] = true
 		if item.Status != model.BatchImageItemStatusSuccess {
 			continue
 		}
@@ -299,18 +315,21 @@ func StreamAllImages(ctx context.Context, resolve ContentResolver, job *model.Ba
 			return nil
 		}
 		emitted[item.CustomID] = true
-		// 同上：打包下载也只取每项第一张（单位契约见 batchImageOutputsPerItem）。
-		mimeType := result.Images[0].MimeType
-		if mimeType == "" {
-			mimeType = "image/png"
-		}
-		sendErr = onImage(ItemImage{
-			CustomID: item.CustomID,
-			MimeType: mimeType,
-			Data:     result.Images[0].Data,
-		})
-		if sendErr != nil {
-			return errStopResultScan
+		for index, image := range result.Images {
+			name := item.CustomID
+			if index > 0 {
+				// Extra artifact names cannot collide with another item's primary
+				// entry, even after the handler normalizes ZIP filenames.
+				name = fmt.Sprintf("artifact_%d_%d", item.SourceLineNumber, index+1)
+				for reserved[name] {
+					name = "_" + name
+				}
+				reserved[name] = true
+			}
+			sendErr = onImage(ItemImage{CustomID: name, ItemID: item.CustomID, ArtifactIndex: index, Role: image.Role, MimeType: image.MimeType, Data: image.Data})
+			if sendErr != nil {
+				return errStopResultScan
+			}
 		}
 		if len(emitted) == len(wanted) {
 			// 全部出图了，剩下的行不用再读。

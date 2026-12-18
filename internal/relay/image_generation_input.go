@@ -10,6 +10,7 @@ import (
 	"mime/multipart"
 	"net/textproto"
 	"sort"
+	"strconv"
 	"strings"
 
 	transformerModel "github.com/zhizhishu/moxia/internal/transformer/model"
@@ -166,4 +167,206 @@ func appendGeminiImageConfigFromMetadata(payload map[string]any, req *transforme
 	if err := json.Unmarshal([]byte(raw), &config); err == nil && len(config) > 0 {
 		payload["image_config"] = config
 	}
+}
+
+func imagesGenerationPayloadFromInternalRequest(req *transformerModel.InternalLLMRequest) (map[string]any, string, error) {
+	if req == nil {
+		return nil, "", errors.New("request is nil")
+	}
+	prompt := imagePromptFromMessages(req.Messages)
+	if strings.TrimSpace(prompt) == "" {
+		return nil, "", errors.New("image generation prompt is required")
+	}
+
+	payload := map[string]any{
+		"prompt": prompt,
+	}
+	if req.User != nil && strings.TrimSpace(*req.User) != "" {
+		payload["user"] = *req.User
+	}
+	if req.N != nil {
+		if *req.N < 1 || *req.N > maxImageGenerationN {
+			return nil, "", errors.New("image count n must be between 1 and 10")
+		}
+		payload["n"] = *req.N
+	}
+	if req.SafetyIdentifier != nil {
+		payload["safety_identifier"] = *req.SafetyIdentifier
+	}
+
+	tool := firstImageGenerationTool(req.Tools)
+	outputFormat := ""
+	if tool != nil {
+		if value := strings.TrimSpace(tool.Background); value != "" {
+			payload["background"] = value
+		}
+		if value := strings.TrimSpace(tool.InputFidelity); value != "" {
+			payload["input_fidelity"] = value
+		}
+		if len(tool.InputImageMask) > 0 {
+			payload["input_image_mask"] = tool.InputImageMask
+		}
+		if value := strings.TrimSpace(tool.Moderation); value != "" {
+			payload["moderation"] = value
+		}
+		if tool.OutputCompression != nil {
+			payload["output_compression"] = *tool.OutputCompression
+		}
+		if value := strings.TrimSpace(tool.OutputFormat); value != "" {
+			payload["output_format"] = value
+			outputFormat = value
+		}
+		if tool.PartialImages != nil {
+			payload["partial_images"] = *tool.PartialImages
+		}
+		if value := strings.TrimSpace(tool.Quality); value != "" {
+			payload["quality"] = value
+		}
+		if value := strings.TrimSpace(tool.Size); value != "" {
+			payload["size"] = value
+		}
+		if tool.Watermark {
+			payload["watermark"] = tool.Watermark
+		}
+	}
+	if isGPTImageTarget(req.Model) {
+		if err := applyGPTImageBridgeOptions(req, payload); err != nil {
+			return nil, "", err
+		}
+		outputFormat = stringFromPayload(payload, "output_format")
+	}
+	if outputFormat == "" {
+		outputFormat = "png"
+	}
+	if isAgnesImagesModel(req.Model) {
+		// Emit Agnes-shaped bodies for the chat/responses→images bridge too:
+		// nest response_format/image under extra_body. No-op for non-Agnes and
+		// when neither field is present, so non-Agnes output stays byte-identical.
+		normalizeAgnesImagesPayload(payload)
+	}
+	return payload, outputFormat, nil
+}
+
+func firstImageGenerationTool(tools []transformerModel.Tool) *transformerModel.ImageGeneration {
+	for _, tool := range tools {
+		if tool.ImageGeneration != nil {
+			return tool.ImageGeneration
+		}
+		if strings.EqualFold(strings.TrimSpace(tool.Type), "image_generation") {
+			return &transformerModel.ImageGeneration{}
+		}
+	}
+	return nil
+}
+
+func imagePromptFromMessages(messages []transformerModel.Message) string {
+	var parts []string
+	for _, msg := range messages {
+		role := strings.ToLower(strings.TrimSpace(msg.Role))
+		if role == "assistant" || role == "tool" || role == "function" || role == "system" || role == "developer" {
+			continue
+		}
+		if msg.Content.Content != nil {
+			if text := strings.TrimSpace(*msg.Content.Content); text != "" {
+				parts = append(parts, text)
+			}
+		}
+		for _, part := range msg.Content.MultipleContent {
+			partType := strings.ToLower(strings.TrimSpace(part.Type))
+			if (partType == "text" || partType == "input_text" || partType == "") && part.Text != nil {
+				if text := strings.TrimSpace(*part.Text); text != "" {
+					parts = append(parts, text)
+				}
+			}
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
+func isGPTImageTarget(name string) bool {
+	name = strings.ToLower(strings.TrimSpace(name))
+	return strings.HasPrefix(name[strings.LastIndex(name, "/")+1:], "gpt-image-")
+}
+
+// RawRequest is used only for the image option fields that the Chat and
+// Responses input structs cannot represent. Never copy the full client body.
+func applyGPTImageBridgeOptions(req *transformerModel.InternalLLMRequest, payload map[string]any) error {
+	type options struct {
+		Complexity string `json:"complexity"`
+		FrameCount *int   `json:"frame_count"`
+		FrameMS    *int   `json:"frame_duration_ms"`
+	}
+	var top struct {
+		options
+		N                *int    `json:"n"`
+		SafetyIdentifier *string `json:"safety_identifier"`
+		Tools            []struct {
+			options
+			Type   string   `json:"type"`
+			Nested *options `json:"image_generation"`
+		} `json:"tools"`
+	}
+	if len(req.RawRequest) > 0 {
+		if err := json.Unmarshal(req.RawRequest, &top); err != nil {
+			return fmt.Errorf("invalid GPT Image options: %w", err)
+		}
+	}
+	if top.N != nil {
+		if *top.N < 1 || *top.N > maxImageGenerationN {
+			return errors.New("image count n must be between 1 and 10")
+		}
+		payload["n"] = *top.N
+	}
+	if top.SafetyIdentifier != nil {
+		payload["safety_identifier"] = *top.SafetyIdentifier
+	}
+	settings := top.options
+	for _, tool := range top.Tools {
+		if tool.Type == "image_generation" {
+			settings = tool.options
+			if tool.Nested != nil {
+				settings = *tool.Nested
+			}
+			break
+		}
+	}
+	if settings.Complexity != "" {
+		payload["complexity"] = settings.Complexity
+	}
+	if settings.FrameCount != nil {
+		payload["frame_count"] = *settings.FrameCount
+	}
+	if settings.FrameMS != nil {
+		payload["frame_duration_ms"] = *settings.FrameMS
+	}
+	return validateGPTImageOptions(payload)
+}
+
+func validateGPTImageOptions(p map[string]any) error {
+	format := strings.ToLower(stringFromPayload(p, "output_format"))
+	if (format == "jpeg" || format == "jpg") && strings.EqualFold(stringFromPayload(p, "background"), "transparent") {
+		return errors.New("transparent background is not supported with JPEG")
+	}
+	for _, key := range []string{"frame_count", "frame_duration_ms"} {
+		value, ok := p[key]
+		if !ok {
+			continue
+		}
+		if format != "gif" {
+			return fmt.Errorf("%s requires GIF output", key)
+		}
+		n, err := strconv.Atoi(fmt.Sprint(value))
+		if err != nil || (key == "frame_count" && (n < 2 || n > 16)) || (key == "frame_duration_ms" && n < 20) {
+			return fmt.Errorf("invalid %s: frame_count must be 2–16 and frame_duration_ms at least 20", key)
+		}
+	}
+	if size := strings.ToLower(stringFromPayload(p, "size")); size != "" && size != "auto" {
+		w, h, ok := strings.Cut(size, "x")
+		width, errW := strconv.Atoi(w)
+		height, errH := strconv.Atoi(h)
+		if !ok || errW != nil || errH != nil || min(width, height) < 16 || max(width, height) > 3840 || min(width, height) > 2160 || width%16 != 0 || height%16 != 0 {
+			return errors.New("size must have sides divisible by 16, up to 3840x2160 or its portrait equivalent")
+		}
+	}
+	return nil
 }

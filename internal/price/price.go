@@ -110,7 +110,8 @@ func parseLibrary(raw modelsDevCatalog) map[string]model.LLMPrice {
 			cost := m.Cost.LLMPrice
 			cost.ContextRates = m.Cost.contextRates(provider, id)
 			cost.PerCall = 0
-			if cost.TokenPriceIsZero() || cost.Input < 0 || cost.Output < 0 || cost.CacheRead < 0 || cost.CacheWrite < 0 {
+			if cost.TokenPriceIsZero() || cost.Input < 0 || cost.Output < 0 || cost.CacheRead < 0 || cost.CacheWrite < 0 ||
+				cost.ImageInputPrice < 0 || cost.ImageCacheReadPrice < 0 || cost.ImageOutputPrice < 0 || cost.TextOutputPrice < 0 {
 				continue
 			}
 			isVendor := vendorForModel(id) == provider
@@ -118,6 +119,9 @@ func parseLibrary(raw modelsDevCatalog) map[string]model.LLMPrice {
 				if !isVendor || fromVendor[id] {
 					continue
 				}
+			}
+			if previous, ok := CatalogPrice(id); ok {
+				cost = withMatchingSplitRates(cost, previous)
 			}
 			out[id] = cost
 			fromVendor[id] = isVendor
@@ -205,15 +209,27 @@ func LatestLibraryPrice(modelName string) (model.LLMPrice, bool) {
 	return libraryViewPrice(lib, modelName)
 }
 
-func libraryViewPrice(lib map[string]model.LLMPrice, modelName string) (model.LLMPrice, bool) {
+func priceNames(modelName string) []string {
 	name := strings.ToLower(strings.TrimSpace(modelName))
 	keys := []string{name}
 	if i := strings.LastIndexAny(name, "/:"); i >= 0 && i+1 < len(name) {
 		keys = append(keys, name[i+1:])
 	}
+	for _, k := range keys {
+		short := k[strings.LastIndexAny(k, "/:")+1:]
+		if strings.HasPrefix(short, "claude-") {
+			if alt := alternateVersionSeparator(k); alt != "" {
+				keys = append(keys, alt)
+			}
+		}
+	}
+	return keys
+}
+
+func libraryViewPrice(lib map[string]model.LLMPrice, modelName string) (model.LLMPrice, bool) {
 	llmPriceLock.RLock()
 	defer llmPriceLock.RUnlock()
-	for _, k := range keys {
+	for _, k := range priceNames(modelName) {
 		if p, ok := lib[k]; ok && !p.TokenPriceIsZero() {
 			return p, true
 		}
@@ -266,14 +282,10 @@ func UpdateLLMPrice(ctx context.Context) error {
 // snapshot merged with every good models.dev fetch), ignoring price rows. Like
 // GetLLMPrice it retries a vendor-prefixed name ("openai/gpt-x") by its last segment.
 func CatalogPrice(modelName string) (model.LLMPrice, bool) {
-	name := strings.ToLower(strings.TrimSpace(modelName))
 	llmPriceLock.RLock()
 	defer llmPriceLock.RUnlock()
-	if p, ok := llmPrice[name]; ok && !p.TokenPriceIsZero() {
-		return p, true
-	}
-	if i := strings.LastIndexAny(name, "/:"); i >= 0 && i+1 < len(name) {
-		if p, ok := llmPrice[name[i+1:]]; ok && !p.TokenPriceIsZero() {
+	for _, k := range priceNames(modelName) {
+		if p, ok := llmPrice[k]; ok && !p.TokenPriceIsZero() {
 			return p, true
 		}
 	}
@@ -307,20 +319,47 @@ func SetLLMPrice(modelName string, p model.LLMPrice) {
 }
 
 func GetLLMPrice(modelName string) *model.LLMPrice {
-	name := strings.ToLower(strings.TrimSpace(modelName))
-	if p := lookupLLMPrice(name); p != nil {
-		return p
+	keys := priceNames(modelName)
+	// A non-zero DB row wins over every catalog fallback; never overlay manual prices.
+	for _, k := range keys {
+		if info, ok := op.LLMGetInfo(k); ok && !info.IsZero() {
+			if info.Source != model.LLMSourceLibrary {
+				info.ContextRates = ""
+			} else if p, ok := CatalogPrice(k); ok {
+				info.LLMPrice = withMatchingSplitRates(info.LLMPrice, p)
+			}
+			return &info.LLMPrice
+		}
 	}
-	// Fallback: some upstreams report a vendor-prefixed model name (e.g.
-	// "openai/gpt-x", "vendor:gpt-x") that isn't in the price table under its full
-	// form. Retry with the last "/" or ":" segment so billing isn't silently zeroed
-	// just because the upstream full name doesn't match the catalog key verbatim.
-	if i := strings.LastIndexAny(name, "/:"); i >= 0 && i+1 < len(name) {
-		if p := lookupLLMPrice(name[i+1:]); p != nil {
-			return p
+	llmPriceLock.RLock()
+	defer llmPriceLock.RUnlock()
+	for _, k := range keys {
+		if p, ok := llmPrice[k]; ok {
+			p.ContextRates = "" // A catalog fallback is not an approved row.
+			return &p
 		}
 	}
 	return nil
+}
+
+// Some libraries omit detailed prices. Preserve them only on the same base quote.
+func withMatchingSplitRates(p, source model.LLMPrice) model.LLMPrice {
+	if p.Input != source.Input || p.Output != source.Output || p.CacheRead != source.CacheRead || p.CacheWrite != source.CacheWrite {
+		return p
+	}
+	if p.ImageInputPrice == 0 {
+		p.ImageInputPrice = source.ImageInputPrice
+	}
+	if p.ImageOutputPrice == 0 {
+		p.ImageOutputPrice = source.ImageOutputPrice
+	}
+	if p.ImageCacheReadPrice == 0 {
+		p.ImageCacheReadPrice = source.ImageCacheReadPrice
+	}
+	if p.TextOutputPrice == 0 {
+		p.TextOutputPrice = source.TextOutputPrice
+	}
+	return p
 }
 
 // Priced reports whether billing would actually charge for the model: it resolves
@@ -330,26 +369,4 @@ func GetLLMPrice(modelName string) *model.LLMPrice {
 func Priced(modelName string) bool {
 	p := GetLLMPrice(modelName)
 	return p != nil && !p.IsZero()
-}
-
-func lookupLLMPrice(modelName string) *model.LLMPrice {
-	// A DB row (manual override) wins ONLY when it carries a real price. A zero placeholder
-	// row — auto-created when a model is added to a channel before it had a catalog price —
-	// must NOT shadow the models.dev catalog, or the model bills at 0 forever even though
-	// models.dev now prices it (e.g. gpt-5.6-sol). A deliberate free model would also have no
-	// catalog entry, so it still resolves to nil/0 below.
-	if info, ok := op.LLMGetInfo(modelName); ok && !info.IsZero() {
-		if info.Source != model.LLMSourceLibrary {
-			info.ContextRates = ""
-		}
-		return &info.LLMPrice
-	}
-	llmPriceLock.RLock()
-	defer llmPriceLock.RUnlock()
-	price, ok := llmPrice[modelName]
-	if !ok {
-		return nil
-	}
-	price.ContextRates = "" // A catalog fallback is not an approved row.
-	return &price
 }

@@ -126,6 +126,12 @@ func geminiResponseModality(modality string) string {
 }
 
 func geminiImageConfigFromRequest(request *model.InternalLLMRequest) *model.GeminiImageConfig {
+	if request != nil && request.RawAPIFormat == model.APIFormatGeminiContents {
+		var native model.GeminiImageConfig
+		if raw := request.TransformerMetadata["gemini_native_image_config"]; raw != "" && json.Unmarshal([]byte(raw), &native) == nil {
+			return &native
+		}
+	}
 	if request == nil || !request.IsImageGenerationRequest() {
 		return nil
 	}

@@ -287,6 +287,7 @@ func batchImagePlanContext(c *gin.Context, apiKeyID int) (batchimage.PlanContext
 // 我们的用户是拿程序生成一批 prompt，让他们先拼一个 JSONL 文件再上传是多余的一步。
 type batchImageSubmitRequest struct {
 	Model            string                `json:"model"`
+	Task             string                `json:"task"`
 	Provider         string                `json:"provider"`
 	Items            []batchImageItemInput `json:"items"`
 	ResponseMimeType string                `json:"response_mime_type"`
@@ -397,6 +398,7 @@ func HandleBatchImageSubmit(c *gin.Context) {
 		AccessPlan:       planCtx.Plan,
 		PlanRequired:     planCtx.Required,
 		Model:            strings.TrimSpace(request.Model),
+		Task:             strings.TrimSpace(request.Task),
 		Provider:         strings.TrimSpace(request.Provider),
 		Items:            items,
 		ResponseMimeType: strings.TrimSpace(request.ResponseMimeType),

@@ -36,18 +36,23 @@ const (
 // images/style/mask must be rejected on the tool that does not support it,
 // while an absent field stays distinguishable from an empty one.
 type imageInput struct {
-	Prompt         string    `json:"prompt"`
-	Model          string    `json:"model,omitempty"`
-	Size           string    `json:"size,omitempty"`
-	Quality        string    `json:"quality,omitempty"`
-	N              *int      `json:"n,omitempty"`
-	Background     string    `json:"background,omitempty"`
-	OutputFormat   string    `json:"output_format,omitempty"`
-	AspectRatio    string    `json:"aspect_ratio,omitempty"`
-	ResponseFormat string    `json:"response_format,omitempty"`
-	Style          *string   `json:"style,omitempty"`
-	Images         *[]string `json:"images,omitempty"`
-	Mask           *string   `json:"mask,omitempty"`
+	ImageSize      string             `json:"image_size,omitempty"`
+	Task           string             `json:"task,omitempty"`
+	Complexity     string             `json:"complexity,omitempty"`
+	InputFidelity  string             `json:"input_fidelity,omitempty"`
+	Advanced       *advancedImageArgs `json:"advanced,omitempty"`
+	Prompt         string             `json:"prompt"`
+	Model          string             `json:"model,omitempty"`
+	Size           string             `json:"size,omitempty"`
+	Quality        string             `json:"quality,omitempty"`
+	N              *int               `json:"n,omitempty"`
+	Background     string             `json:"background,omitempty"`
+	OutputFormat   string             `json:"output_format,omitempty"`
+	AspectRatio    string             `json:"aspect_ratio,omitempty"`
+	ResponseFormat string             `json:"response_format,omitempty"`
+	Style          *string            `json:"style,omitempty"`
+	Images         *[]string          `json:"images,omitempty"`
+	Mask           *string            `json:"mask,omitempty"`
 }
 
 func (input *imageInput) imageValues() []string {
@@ -91,6 +96,9 @@ func parseImageInputWithBudgets(raw json.RawMessage, edit bool, budgets imageBud
 			return nil, nil, toolError(http.StatusServiceUnavailable, "MCP default model is unavailable")
 		}
 		input.Model = strings.TrimSpace(value)
+	}
+	if err := validateKnownImageOptions(input); err != nil {
+		return nil, nil, toolError(http.StatusBadRequest, err.Error())
 	}
 	return input, refs, nil
 }
@@ -182,8 +190,11 @@ func sanitizeArgumentName(name string) string {
 }
 
 func validateImageInput(input *imageInput, edit bool) error {
-	if strings.TrimSpace(input.Prompt) == "" {
+	if strings.TrimSpace(input.Prompt) == "" && !(edit && input.Task == "UPSCALE") {
 		return errors.New("prompt is required")
+	}
+	if err := input.validateOptions(edit); err != nil {
+		return err
 	}
 	if input.N != nil && (*input.N < minImageN || *input.N > maxImageN) {
 		return fmt.Errorf("n must be between %d and %d", minImageN, maxImageN)
@@ -220,6 +231,7 @@ func normalizeImageInput(input *imageInput) {
 		return
 	}
 	input.Model = strings.TrimSpace(input.Model)
+	input.Task = strings.ToUpper(strings.TrimSpace(input.Task))
 	input.Size = strings.TrimSpace(input.Size)
 	input.Quality = strings.TrimSpace(input.Quality)
 	input.Background = strings.TrimSpace(input.Background)

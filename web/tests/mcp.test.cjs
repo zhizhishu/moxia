@@ -9,7 +9,7 @@ const { createRuntime, squash, findElement } = require('./hlwy-harness.cjs');
 const read = (file) => readFileSync(path.join(__dirname, '..', file), 'utf8');
 
 /** 把 MCP 页面按一份可控的 auth/stats 状态渲染出来（只 mock 掉网络与 UI 原语）。 */
-function loadMcp({ user = null, isAPIKeyAuth = true, stats = { data: undefined, isLoading: false, isError: false } } = {}) {
+function loadMcp({ modelNames = [], defaultModel = "", user = null, isAPIKeyAuth = true, stats = { data: undefined, isLoading: false, isError: false } } = {}) {
     const runtime = createRuntime();
     const statsArgs = [];
     const navigation = {};
@@ -37,11 +37,11 @@ function loadMcp({ user = null, isAPIKeyAuth = true, stats = { data: undefined, 
         '@/api/client': { API_BASE_URL: '.' },
         '@/api/endpoints/user': { useAuthStore: (selector) => selector({ user, isAPIKeyAuth, token: 'sk-test' }) },
         '@/api/endpoints/apikey': { useAPIKeyList: () => ({ data: [], isLoading: false }) },
-        '@/api/endpoints/model': { useModelList: () => ({ data: [] }) },
+        '@/api/endpoints/model': { useModelList: () => ({ data: modelNames.map(name => ({name})) }) },
         '@/api/endpoints/setting': {
-            useSettingList: () => ({ data: [] }),
+            useSettingList: () => ({ data: [{key:'mcp_default_model',value:defaultModel}] }),
             useSetSetting: () => ({ mutate() {}, isPending: false }),
-            SettingKey: {},
+            SettingKey: {MCPDefaultModel:'mcp_default_model'},
         },
         '@/api/endpoints/mcp': {
             useMCPStats: (userId, days) => { statsArgs.push([userId, days]); return stats; },
@@ -270,4 +270,15 @@ test('MCP locale keys are complete in all three languages', () => {
         assert.ok(locale.mcp.tabs?.byChannel, 'missing mcp.tabs.byChannel');
         assert.ok(locale.mcp.tabs?.byUser, 'missing mcp.tabs.byUser');
     }
+});
+
+test('MCP admin picker prioritizes image candidates while retaining a custom default', () => {
+    const h = loadMcp({user:{id:1,role:'admin'}, defaultModel:'z-private', modelNames:['chat','gpt-image-2','gemini-nano-banana-3','gpt-image-2.6-flare']});
+    const tree=h.runtime.render(h.module.MCP, {});
+    const pick=findElement(tree, node => node.type === 'Select' && node.props.value === 'z-private');
+    assert.ok(pick);
+    const options=squash(findElement(pick, node => node.type === 'SelectContent'));
+    for (const name of ['chat','z-private','gpt-image-2','gemini-nano-banana-3','gpt-image-2.6-flare']) assert.ok(options.includes(name));
+    assert.ok(options.indexOf('gemini-nano-banana-3') < options.indexOf('gpt-image-2.6-flare'));
+    assert.ok(options.indexOf('gpt-image-2.6-flare') < options.indexOf('chat'));
 });

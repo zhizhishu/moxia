@@ -25,9 +25,9 @@ export function useSchedulingSections({ formData, onFormDataChange, channelId, t
             data-slot={isMobile ? undefined : 'region'}
         >
             <div className="text-sm font-medium text-card-foreground">{t('gateTitle')}</div>
-            <div className="grid grid-cols-4 gap-3 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-4 [&>*]:min-w-0 lg:[&>*]:col-span-6">
+            <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-3 [&>*]:min-w-0">
                 <div className="space-y-2">
-                    <label htmlFor={`${idPrefix}-max-concurrent`} className="text-sm font-medium text-card-foreground">
+                    <label htmlFor={`${idPrefix}-max-concurrent`} className="flex min-h-6 items-center text-sm font-medium text-card-foreground">
                         {t('gateMaxConcurrent')}
                     </label>
                     <Input

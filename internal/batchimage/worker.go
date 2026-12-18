@@ -2,7 +2,6 @@ package batchimage
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -289,7 +288,8 @@ func (w *Worker) submitOne(ctx context.Context, job *model.BatchImageJob, provid
 	if err != nil {
 		return w.abort(ctx, job, "batch_image_items_unreadable", err)
 	}
-	jsonl, err := BuildJSONL(BuildRequest{
+	task := jobTask(job)
+	jsonl, err := BuildJSONL(BuildRequest{Task: task,
 		Items:            items,
 		ResponseMimeType: job.ResponseMimeType,
 		AspectRatio:      job.AspectRatio,
@@ -301,7 +301,7 @@ func (w *Worker) submitOne(ctx context.Context, job *model.BatchImageJob, provid
 		return w.abort(ctx, job, "batch_image_build_failed", err)
 	}
 
-	digest, hasDigest := batchImagePolicyDigest(items, job.ResponseMimeType, job.AspectRatio, job.ImageSize)
+	digest, hasDigest := batchImagePolicyDigest(items, job.ResponseMimeType, job.AspectRatio, job.ImageSize, task)
 	if hasDigest {
 		if _, code, message, hit := relay.CheckPolicyReplayDigest(job.OwnerUserID, job.OwnerTokenID, digest); hit {
 			return w.fail(ctx, job, code, errors.New(message), false)
@@ -457,7 +457,9 @@ func (w *Worker) indexOne(ctx context.Context, job *model.BatchImageJob, provide
 	//
 	// 【为什么不只按行号】上游不保证结果顺序（官方 issue 里有乱序 bug）。
 	// 只按行号回填会把 A 的图挂到 B 的名下，是静默的数据错位。
-	var matched int
+	seen := map[int64]bool{}
+	totals := newIndexTotals(job.RequestJSON)
+	task := jobTask(job)
 	var indexErr error
 	parseErr := ParseResults(reader, func(lineNumber int, result ParsedResult) error {
 		var item *model.BatchImageItem
@@ -474,6 +476,10 @@ func (w *Worker) indexOne(ctx context.Context, job *model.BatchImageJob, provide
 			return nil
 		}
 
+		if seen[item.ID] {
+			return nil
+		}
+		seen[item.ID] = true
 		fields := map[string]any{
 			"provider_source_obj": job.ProviderOutputRef,
 			"source_line_number":  lineNumber,
@@ -489,8 +495,8 @@ func (w *Worker) indexOne(ctx context.Context, job *model.BatchImageJob, provide
 			fields["status"] = model.BatchImageItemStatusSuccess
 			fields["mime_type"] = result.Images[0].MimeType
 			fields["file_extension"] = ImageExtension(result.Images[0].MimeType)
-			fields["image_count"] = batchImageOutputsPerItem
-			matched++
+			fields["image_count"] = len(result.Images)
+			totals.add(item.CustomID, job.Model, task, result)
 		} else {
 			fields["status"] = model.BatchImageItemStatusFailed
 			fields["error_code"] = "no_image_returned"
@@ -528,11 +534,15 @@ func (w *Worker) indexOne(ctx context.Context, job *model.BatchImageJob, provide
 		log.Warnf("batch image worker: job %s had %d items with no result line", job.BatchID, pending)
 	}
 
+	snapshot, err := totals.snapshot(job.RequestJSON)
+	if err != nil {
+		return err
+	}
 	// 到这里才算真正完成。
 	now := time.Now().Unix()
 	advanced, err := op.BatchImageStatusCAS(ctx, job.ID,
 		model.BatchImageJobStatusIndexing, model.BatchImageJobStatusCompleted, map[string]any{
-			"completed_at": now,
+			"completed_at": now, "request_json": snapshot,
 		})
 	if err != nil {
 		return err
@@ -540,6 +550,7 @@ func (w *Worker) indexOne(ctx context.Context, job *model.BatchImageJob, provide
 	if !advanced {
 		return nil
 	}
+	job.RequestJSON = snapshot
 	job.Status = model.BatchImageJobStatusCompleted
 
 	// 结账。**必须走 Settle**，不能在这里自己算钱。
@@ -615,36 +626,6 @@ func (w *Worker) fail(ctx context.Context, job *model.BatchImageJob, code string
 }
 
 // loadItems 从库里重建提交用的条目。
-func (w *Worker) loadItems(ctx context.Context, job *model.BatchImageJob) ([]SubmitItem, error) {
-	rows, err := op.BatchImageItemsByBatchID(ctx, job.BatchID)
-	if err != nil {
-		return nil, err
-	}
-	if len(rows) == 0 {
-		return nil, fmt.Errorf("batch image job %s has no items", job.BatchID)
-	}
-	items := make([]SubmitItem, 0, len(rows))
-	for _, row := range rows {
-		// 参考图从快照里恢复。解不开就整批失败——带着"少了几张参考图"的请求
-		// 交给上游，用户会得到和提示词不匹配的图，比失败更糟（而且钱已经扣了）。
-		var references []ReferenceImage
-		if raw := strings.TrimSpace(row.ReferenceImagesJSON); raw != "" && raw != "null" {
-			if err := json.Unmarshal([]byte(raw), &references); err != nil {
-				return nil, fmt.Errorf("batch image job %s item %q: decode reference images: %w",
-					job.BatchID, row.CustomID, err)
-			}
-		}
-		// 输出张数：0 在 JSONL 构建里表示"由上游决定"，所以缺省保持 0 而不是补 1。
-		items = append(items, SubmitItem{
-			CustomID:        row.CustomID,
-			Prompt:          row.Prompt,
-			OutputCount:     row.ImageCount,
-			ReferenceImages: references,
-		})
-	}
-	return items, nil
-}
-
 // resolve 找到这条任务该用的渠道与密钥。
 func (w *Worker) resolve(ctx context.Context, job *model.BatchImageJob) (Provider, *model.Channel, *model.ChannelKey, error) {
 	if w.Service.Resolver == nil {

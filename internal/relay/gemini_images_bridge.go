@@ -19,6 +19,7 @@ import (
 	"github.com/zhizhishu/moxia/internal/relay/balancer"
 	"github.com/zhizhishu/moxia/internal/relay/bodycache"
 	transformerModel "github.com/zhizhishu/moxia/internal/transformer/model"
+	outGemini "github.com/zhizhishu/moxia/internal/transformer/outbound/gemini"
 	"github.com/zhizhishu/moxia/internal/utils/imageprobe"
 	"github.com/zhizhishu/moxia/internal/utils/xurl"
 )
@@ -49,15 +50,7 @@ type geminiImagePrediction struct {
 	RaiFilteredReason  string `json:"raiFilteredReason,omitempty"`
 }
 
-// geminiImagesAttempt 把 Gemini 原生生图/编辑适配成 OpenAI Images 响应。
-//
-// 返回的 written 与 imagesAttempt 的 committed 是同一个口径（next-1129b 第 2 件）：只有
-// 适配后的 JSON 响应体真的写给下游才算提交；上游回 2xx 但转换失败（written=false）时什么
-// 也没落到客户端，依旧可以换候选。
-//
-// gateTicket 是调用方（images.go / images_test_entry.go）为本次尝试占到的渠道闸门票：票由
-// 调用方持有并在收尾 Release，本函数只在本地请求构造成功、紧贴真实 Do 之前封口；管道内的
-// 响应格式转换不是第二次生成，不另取票。
+// The caller owns the gate ticket until a real send; only delivered output commits an attempt.
 func geminiImagesAttempt(
 	ctx context.Context,
 	endpoint string,
@@ -86,20 +79,17 @@ func geminiImagesAttempt(
 		return 0, false, nil, "", errors.New("gemini image bridge does not support streaming Images responses")
 	}
 
+	modelName := strings.TrimSpace(actualModel)
 	var imageParts []*transformerModel.GeminiPart
 	if endpoint == "/images/edits" {
 		var parseErr error
-		jsonPayload, imageParts, parseErr = geminiImageEditInputs(isMultipart, bc, boundary, jsonPayload)
+		jsonPayload, imageParts, parseErr = geminiImageEditInputs(isMultipart, bc, boundary, jsonPayload, modelName)
 		if parseErr != nil {
-			return 0, false, nil, "", parseErr
+			return geminiImageBadRequest(c, parseErr)
 		}
 	}
 	prompt := strings.TrimSpace(stringFromPayload(jsonPayload, "prompt"))
-	if prompt == "" {
-		return 0, false, nil, "", errors.New("image generation prompt is required")
-	}
 
-	modelName := strings.TrimSpace(actualModel)
 	if modelName == "" {
 		modelName = strings.TrimSpace(stringFromPayload(jsonPayload, "model"))
 	}
@@ -109,6 +99,10 @@ func geminiImagesAttempt(
 
 	body, targetURL, err := geminiImageRequestBodyAndURLWithInput(channel.GetBaseUrl(), modelName, channelKey, jsonPayload, prompt, imageParts)
 	if err != nil {
+		var invalid geminiInputError
+		if errors.As(err, &invalid) {
+			return geminiImageBadRequest(c, invalid)
+		}
 		return 0, false, nil, "", err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(body))
@@ -164,7 +158,13 @@ func geminiImagesAttempt(
 	}
 	if metrics != nil {
 		// 一张 data[] 项就是一张真的交付出去的图（P2-6 按实际交付计费）。
-		metrics.SetDeliveredImages(len(imageResp.Data))
+		billable := 0
+		for _, datum := range imageResp.Data {
+			if !strings.EqualFold(datum.Role, "PREVIEW") {
+				billable++
+			}
+		}
+		metrics.SetDeliveredImages(billable)
 	}
 	return respUp.StatusCode, true, usage, upstreamCT, nil
 }
@@ -174,7 +174,13 @@ func geminiImageRequestBodyAndURL(baseURL, modelName, key string, payload map[st
 }
 
 func geminiImageRequestBodyAndURLWithInput(baseURL, modelName, key string, payload map[string]any, prompt string, imageParts []*transformerModel.GeminiPart) ([]byte, string, error) {
+	if prompt == "" && !(transformerModel.IsNanoBanana3(modelName) && strings.EqualFold(geminiImageOption(payload, "task"), "UPSCALE") && len(imageParts) > 0) {
+		return nil, "", geminiInputError("image generation prompt is required")
+	}
 	if transformerModel.IsImagenModel(modelName) {
+		if cfg := geminiImageConfigFromImagesPayload(payload); cfg != nil && cfg.ImageSize == "8K" {
+			return nil, "", geminiInputError("8K is not supported by this model")
+		}
 		if len(imageParts) != 0 {
 			return nil, "", errors.New("Imagen predict cannot accept Gemini image edit parts")
 		}
@@ -197,7 +203,9 @@ func geminiImageRequestBodyAndURLWithInput(baseURL, modelName, key string, paylo
 
 	parts := make([]*transformerModel.GeminiPart, 0, len(imageParts)+1)
 	parts = append(parts, imageParts...)
-	parts = append(parts, &transformerModel.GeminiPart{Text: prompt})
+	if prompt != "" && !(transformerModel.IsNanoBanana3(modelName) && strings.EqualFold(geminiImageOption(payload, "task"), "UPSCALE")) {
+		parts = append(parts, &transformerModel.GeminiPart{Text: prompt})
+	}
 	reqBody := transformerModel.GeminiGenerateContentRequest{
 		Contents: []*transformerModel.GeminiContent{{
 			Role:  "user",
@@ -212,6 +220,9 @@ func geminiImageRequestBodyAndURLWithInput(baseURL, modelName, key string, paylo
 	}
 	if cfg := geminiImageConfigFromImagesPayload(payload); cfg != nil {
 		reqBody.GenerationConfig.ImageConfig = cfg
+	}
+	if err := applyGeminiImageControls(&reqBody, modelName, payload); err != nil {
+		return nil, "", geminiInputError(err.Error())
 	}
 	body, err := json.Marshal(reqBody)
 	if err != nil {
@@ -268,19 +279,7 @@ func openAIImagesResponseFromGemini(body io.Reader, modelName string, payload ma
 		if candidate == nil || candidate.Content == nil {
 			continue
 		}
-		// 一个 candidate 可能带不止一张图。实测（直连上游，`imageSize:"4K"`）一个 candidate
-		// 有四个 part：thinking 文本、**thought 图**（1K，thought:true）、thinking 文本、
-		// 最终图（4K，thought:false + thoughtSignature）。thought 图是模型的思考过程，
-		// 不是交付物；把它也当成 data[] 的一项，只取 data[0] 的客户端就永远拿到那张 1K 的
-		// 思考图——4K 的钱白花。所以这里按 part 的语义位过滤：**跳过 thought part**。
-		//
-		// 同一 candidate 里**所有**非 thought 图都是交付物（P2-7）：只挑一张会让 n>1 的
-		// 客户端少拿图、按实际交付计费也少算；按 part 顺序全部保留，过滤位仍以 thought 为准。
-		//
-		// 回退是**按 candidate** 的：某个 candidate 里一张非 thought 图都没有（模型没交出
-		// 最终图）时，用该 candidate 内像素面积最大的 thought 图保底——宁可给一张降级的图，
-		// 也不让整个 candidate 被当成"上游没有图片数据"，其余 candidate 各走各的。
-		// 同档多张时按像素面积挑（与编码体积无关），面积相同再比数据量，结果确定。
+		// Only legacy models fall back to a thought image when no deliverable exists.
 		before := len(data)
 		var thoughtFallback *transformerModel.GeminiPart
 		fbArea, fbLen := 0, 0
@@ -289,7 +288,17 @@ func openAIImagesResponseFromGemini(body io.Reader, modelName string, payload ma
 				continue
 			}
 			if !part.Thought {
-				data = append(data, geminiImageDatum(part.InlineData.MimeType, part.InlineData.Data, payload))
+				datum := geminiImageDatum(part.InlineData.MimeType, part.InlineData.Data, payload)
+				if part.ImageMetadata != nil {
+					datum.Role = part.ImageMetadata.Role
+					if datum.Role == "" {
+						datum.Role = part.ImageMetadata.ReferenceType
+					}
+				}
+				data = append(data, datum)
+				continue
+			}
+			if transformerModel.IsNanoBanana3(modelName) {
 				continue
 			}
 			area := imageprobe.PixelAreaFromBase64(part.InlineData.Data)
@@ -305,11 +314,12 @@ func openAIImagesResponseFromGemini(body io.Reader, modelName string, payload ma
 	if len(data) == 0 {
 		return nil, nil, errors.New("gemini image response did not contain inline image data")
 	}
+	usage := imagesUsageFromGeminiUsage(geminiResp.UsageMetadata)
 	return &imagesGenerationAPIResponse{
 		Created: time.Now().Unix(),
 		Data:    data,
-		Usage:   imagesUsageFromGeminiUsage(geminiResp.UsageMetadata),
-	}, imagesUsageFromGeminiUsage(geminiResp.UsageMetadata), nil
+		Usage:   usage,
+	}, usage, nil
 }
 
 func geminiImageDatum(mimeType, b64 string, payload map[string]any) imagesGenerationDatum {
@@ -318,62 +328,42 @@ func geminiImageDatum(mimeType, b64 string, payload map[string]any) imagesGenera
 		mimeType = imageMediaType(stringFromPayload(payload, "output_format"))
 	}
 	if strings.EqualFold(strings.TrimSpace(stringFromPayload(payload, "response_format")), "url") {
-		return imagesGenerationDatum{URL: "data:" + mimeType + ";base64," + b64}
+		return imagesGenerationDatum{MimeType: mimeType, URL: "data:" + mimeType + ";base64," + b64}
 	}
-	return imagesGenerationDatum{B64JSON: b64}
+	return imagesGenerationDatum{MimeType: mimeType, B64JSON: b64}
 }
 
-func imagesUsageFromGeminiUsage(usage *transformerModel.GeminiUsageMetadata) *imagesUsage {
-	if usage == nil {
+func imagesUsageFromGeminiUsage(u *transformerModel.GeminiUsageMetadata) *imagesUsage {
+	if u == nil {
 		return nil
 	}
-	return &imagesUsage{
-		PromptTokens:     usage.PromptTokenCount,
-		CompletionTokens: usage.CandidatesTokenCount,
-		TotalTokens:      usage.TotalTokenCount,
+	out := &imagesUsage{PromptTokens: u.PromptTokenCount, CompletionTokens: u.CandidatesTokenCount + u.ThoughtsTokenCount, TotalTokens: u.TotalTokenCount, ThinkingTokens: u.ThoughtsTokenCount}
+	out.InputTokens, out.OutputTokens = out.PromptTokens, out.CompletionTokens
+	if u.CachedContentTokenCount > 0 {
+		out.PromptTokensDetails = &imagesPromptTokensDetails{CachedTokens: u.CachedContentTokenCount}
 	}
-}
-
-func geminiImageConfigFromImagesPayload(payload map[string]any) *transformerModel.GeminiImageConfig {
-	cfg := &transformerModel.GeminiImageConfig{
-		AspectRatio: geminiAspectRatioFromImagePayload(payload),
-		ImageSize:   geminiImageSizeFromImagesPayload(payload),
-	}
-	if cfg.AspectRatio == "" && cfg.ImageSize == "" {
-		return nil
-	}
-	return cfg
-}
-
-// geminiImagesImageConfig 取客户端写的 image_config。
-//
-// 认三种写法：顶层 image_config / imageConfig 对象；JSON 请求里把它写成字符串的；
-// new-api 风格的 extra_body.google.image_config。认不出来返回 nil。
-func geminiImagesImageConfig(payload map[string]any) map[string]any {
-	if payload == nil {
-		return nil
-	}
-	for _, key := range []string{"image_config", "imageConfig"} {
-		switch v := payload[key].(type) {
-		case map[string]any:
-			return v
-		case string:
-			var parsed map[string]any
-			if err := json.Unmarshal([]byte(strings.TrimSpace(v)), &parsed); err == nil && parsed != nil {
-				return parsed
-			}
+	for _, d := range u.PromptTokensDetails {
+		switch strings.ToUpper(d.Modality) {
+		case "TEXT":
+			out.InputTextTokens += d.TokenCount
+		case "IMAGE":
+			out.InputImageTokens += d.TokenCount
 		}
 	}
-	if extra, ok := payload["extra_body"].(map[string]any); ok {
-		if google, ok := extra["google"].(map[string]any); ok {
-			for _, key := range []string{"image_config", "imageConfig"} {
-				if cfg, ok := google[key].(map[string]any); ok {
-					return cfg
-				}
-			}
+	for _, d := range u.CandidatesTokensDetails {
+		switch strings.ToUpper(d.Modality) {
+		case "TEXT":
+			out.OutputTextTokens += d.TokenCount
+		case "IMAGE":
+			out.OutputImageTokens += d.TokenCount
 		}
 	}
-	return nil
+	for _, d := range u.CacheTokensDetails {
+		if strings.EqualFold(d.Modality, "IMAGE") {
+			out.CachedImageTokens += d.TokenCount
+		}
+	}
+	return out
 }
 
 // geminiImageSizeFromImagesPayload 解析 Gemini generateContent 的分辨率档位。
@@ -573,4 +563,7 @@ func normalizeAgnesImagesPayload(payload map[string]any) {
 		extraBody[key] = value
 	}
 	payload["extra_body"] = extraBody
+}
+func sanitizeNanoBananaRequest(req *http.Request) error {
+	return outGemini.SanitizeNanoBananaRequest(req)
 }

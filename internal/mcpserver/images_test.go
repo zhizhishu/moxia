@@ -40,7 +40,7 @@ func TestImageLoopback(t *testing.T) {
 				input["images"] = []string{unitPNG, "data:image/png;base64," + unitPNG}
 				input["mask"] = unitPNG
 				input["background"] = "transparent"
-				input["output_format"] = "jpeg"
+				input["output_format"] = "png"
 				input["aspect_ratio"] = "3:2"
 				input["response_format"] = "url"
 			} else {
@@ -92,7 +92,7 @@ func TestImageLoopback(t *testing.T) {
 					if got := r.MultipartForm.File["image"][0].Header.Get("Content-Type"); got != "image/png" {
 						t.Fatalf("image content type = %q", got)
 					}
-					for name, want := range map[string]string{"model": "fake-model", "size": "2048x1152", "quality": "high", "n": "2", "background": "transparent", "output_format": "jpeg", "aspect_ratio": "3:2", "response_format": "url"} {
+					for name, want := range map[string]string{"model": "fake-model", "size": "2048x1152", "quality": "high", "n": "2", "background": "transparent", "output_format": "png", "aspect_ratio": "3:2", "response_format": "url"} {
 						if got := r.FormValue(name); got != want {
 							t.Fatalf("multipart %s = %q, want %q", name, got, want)
 						}
@@ -152,7 +152,7 @@ func TestImageToolSchemas(t *testing.T) {
 			if !ok {
 				t.Fatalf("properties = %#v", schema["properties"])
 			}
-			want := []string{"prompt", "model", "size", "quality", "n", "background", "output_format", "aspect_ratio", "response_format"}
+			want := []string{"prompt", "model", "size", "quality", "n", "background", "output_format", "aspect_ratio", "response_format", "image_size", "task", "complexity", "input_fidelity", "advanced"}
 			if edit {
 				want = append(want, "images", "mask")
 			} else {
@@ -180,7 +180,7 @@ func TestImageToolSchemas(t *testing.T) {
 				t.Fatalf("required = %#v", schema["required"])
 			}
 			if edit {
-				if len(required) != 2 || required[0] != "prompt" || required[1] != "images" {
+				if len(required) != 1 || required[0] != "images" {
 					t.Fatalf("edit required = %#v", required)
 				}
 				images := properties["images"].(map[string]any)

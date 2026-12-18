@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -13,12 +14,12 @@ import (
 const (
 	// maxOutputImageBytes is the raw decoded byte budget for all images in one
 	// tool response. Base64 on the loopback wire is about 4/3 of this.
-	maxOutputImageBytes = 24 << 20
+	maxOutputImageBytes = 96 << 20
 	// maxSingleOutputImageBytes is the per-image share of that budget. A single
 	// image cannot consume more than the whole response budget.
-	maxSingleOutputImageBytes = 24 << 20
-	// maxImageResponseWireBytes covers the base64 expansion of the 24 MiB raw
-	// budget (32 MiB) plus 2 MiB of JSON/URL framing. The loopback writer
+	maxSingleOutputImageBytes = 48 << 20
+	// maxImageResponseWireBytes covers the base64 expansion of the 96 MiB raw
+	// budget (128 MiB) plus 2 MiB of JSON/URL framing. The loopback writer
 	// enforces this while capturing, so an oversized upstream body is never
 	// buffered in full.
 	maxImageResponseWireBytes = maxOutputImageBytes*4/3 + (2 << 20)
@@ -85,13 +86,17 @@ func imageTool(edit bool) *mcp.Tool {
 			"description": "Optional response shape supported by some upstreams: b64_json for inline image bytes (default) or url for links.",
 		},
 	}
+	for k, hint := range map[string]string{"image_size": "Native resolution tier or supported dimensions.", "task": "Image operation, e.g. UPSCALE or SVG_LAYERING.", "complexity": "Image planning effort.", "input_fidelity": "Reference fidelity, if supported."} {
+		properties[k] = map[string]any{"type": "string", "description": hint}
+	}
+	properties["advanced"] = advancedSchema()
 	required := []string{"prompt"}
 	name, description := "generate_image", "Generate images from a prompt. Supported parameter values depend on the selected model and are passed through unchanged. Billed to your Moxia API key."
 	if edit {
 		name, description = "edit_image", "Edit 1–16 images supplied as base64 or data URLs. Supported parameter values depend on the selected model and are passed through unchanged. Billed to your Moxia API key."
 		properties["prompt"] = map[string]any{
 			"type":        "string",
-			"description": "Text prompt describing the edit to apply.",
+			"description": "Text prompt describing the edit; optional only for UPSCALE.",
 		}
 		properties["images"] = map[string]any{
 			"type":        "array",
@@ -107,7 +112,7 @@ func imageTool(edit bool) *mcp.Tool {
 			"type":        "string",
 			"description": "Optional base64 or data URL mask image; must be supplied together with images.",
 		}
-		required = append(required, "images")
+		required = []string{"images"}
 	} else {
 		properties["style"] = map[string]any{
 			"type":        "string",
@@ -134,6 +139,8 @@ func callImageWithBudgets(ctx context.Context, loopback http.Handler, caller *ht
 	if failure != nil {
 		return failure
 	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
 	status, payload, err := callLoopback(ctx, loopback, caller, http.MethodPost, path, contentType, body, budgets.responseWire)
 	if err != nil {
 		return imageLoopbackError(err, budgets)
@@ -147,7 +154,7 @@ func callImageWithBudgets(ctx context.Context, loopback http.Handler, caller *ht
 func imageLoopbackError(err error, budgets imageBudgets) *mcp.CallToolResult {
 	switch {
 	case errors.Is(err, errResponseTooLarge):
-		return toolError(http.StatusBadGateway, fmt.Sprintf("image response exceeded the %s wire capture limit. Reduce n/size, request output_format=webp/jpeg, or use response_format=url.", formatByteSize(budgets.responseWire)))
+		return toolError(http.StatusBadGateway, fmt.Sprintf("image response exceeded the %s wire capture limit. Reduce n/size or request output_format=webp/jpeg.", formatByteSize(budgets.responseWire)))
 	case errors.Is(err, context.Canceled):
 		return toolError(mcpStatusClientClosedRequest, "request canceled by client")
 	case errors.Is(err, context.DeadlineExceeded):

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"mime/multipart"
 	"net/http"
 	"net/textproto"
@@ -89,6 +90,11 @@ func parseJSONModelAndStreamBytes(body []byte) (payload map[string]any, modelNam
 		return nil, "", false, err
 	}
 
+	if isGPTImageTarget(modelStr) {
+		if err := validateGPTImageOptions(m); err != nil {
+			return nil, "", false, err
+		}
+	}
 	return m, strings.TrimSpace(modelStr), stream, nil
 }
 
@@ -247,6 +253,13 @@ func imagesAttempt(
 			// the caller sent them. Streaming is untouched.
 			normalizeAgnesImagesPayload(jsonPayload)
 		}
+		if isGPTImageTarget(actualModel) {
+			jsonPayload = maps.Clone(jsonPayload)
+			delete(jsonPayload, "response_format")
+			if err := validateGPTImageOptions(jsonPayload); err != nil {
+				return 0, false, nil, "", err
+			}
+		}
 		jsonPayload["model"] = actualModel
 		b, err := json.Marshal(jsonPayload)
 		if err != nil {
@@ -383,6 +396,11 @@ func copyMultipartReplaceModel(src io.Reader, boundary string, dst *multipart.Wr
 				break
 			}
 			return err
+		}
+
+		if isGPTImageTarget(newModel) && part.FormName() == "response_format" && part.FileName() == "" {
+			_ = part.Close()
+			continue
 		}
 
 		hdr := make(textproto.MIMEHeader, len(part.Header))

@@ -20,6 +20,9 @@ func (o *MessagesOutbound) TransformRequest(ctx context.Context, request *model.
 	// Convert internal request to Gemini format
 	geminiReq := convertLLMToGeminiRequest(request)
 
+	if err := geminiReq.ValidateImageRequest(request.Model); err != nil {
+		return nil, err
+	}
 	body, err := json.Marshal(geminiReq)
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal gemini request: %w", err)
@@ -116,4 +119,78 @@ func (o *MessagesOutbound) TransformStream(ctx context.Context, eventData []byte
 
 	// Convert to internal format
 	return convertGeminiToLLMResponse(&geminiResp, true), nil
+}
+
+// SanitizeNanoBananaRequest is called after channel parameter overrides and only
+// on Gemini outbound. Match the final URL, not the client's requested alias.
+func SanitizeNanoBananaRequest(req *http.Request) error {
+	if req == nil || req.URL == nil || req.Body == nil {
+		return nil
+	}
+	path, method, ok := strings.Cut(req.URL.Path, ":")
+	if !ok || (method != "generateContent" && method != "streamGenerateContent") || !model.IsNanoBanana3(path) {
+		return nil
+	}
+	b, err := io.ReadAll(req.Body)
+	if err != nil {
+		return err
+	}
+	if err := req.Body.Close(); err != nil {
+		return err
+	}
+	var body map[string]json.RawMessage
+	if err := json.Unmarshal(b, &body); err != nil {
+		return err
+	}
+	clean := func(m map[string]json.RawMessage) bool {
+		changed := false
+		for _, key := range []string{"temperature", "topP", "topK", "seed", "logprobs", "responseLogprobs", "top_p", "top_k", "response_logprobs"} {
+			if _, ok := m[key]; ok {
+				delete(m, key)
+				changed = true
+			}
+		}
+		return changed
+	}
+	changed := clean(body)
+	for _, k := range []string{"generationConfig", "generation_config"} {
+		if raw := body[k]; raw != nil {
+			var cfg map[string]json.RawMessage
+			if err := json.Unmarshal(raw, &cfg); err != nil {
+				return err
+			}
+			dirty := clean(cfg)
+			var img model.GeminiImageConfig
+			if v := cfg["imageConfig"]; v != nil {
+				if err := json.Unmarshal(v, &img); err != nil {
+					return err
+				}
+				if err := img.Validate(path); err != nil {
+					return err
+				}
+			}
+			if strings.EqualFold(img.Task, "UPSCALE") {
+				delete(cfg, "thinkingConfig")
+				delete(cfg, "thinking_config")
+				dirty = true
+			}
+			if dirty {
+				body[k], err = json.Marshal(cfg)
+				if err != nil {
+					return err
+				}
+				changed = true
+			}
+		}
+	}
+	if changed {
+		b, err = json.Marshal(body)
+		if err != nil {
+			return err
+		}
+	}
+	req.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(b)), nil }
+	req.Body, _ = req.GetBody()
+	req.ContentLength = int64(len(b))
+	return nil
 }

@@ -11,6 +11,7 @@ import { useImportChannelCSV, type ChannelCSVImportResult } from '@/api/endpoint
 import { getSelectedChannelModels } from './channel-utils';
 import { validateDraft, type PasteDraft } from './import-parser';
 import { usePasteImport, type PasteRowRuntime } from './usePasteImport';
+import { CSVKeyImportButton } from './form/KeyDecodeActions';
 import { PastePreviewRow } from './PastePreviewRow';
 
 const SAMPLE_CSV = `type,name,baseURL,apiKey,supportedModels,defaultTestModel
@@ -31,6 +32,7 @@ const TAB_CLASS = 'inline-flex h-8 max-sm:h-11 min-w-0 items-center gap-2 rounde
 export function ChannelImportCSV({ onPrefillDraft, debianProfileId }: ChannelImportCSVProps = {}) {
     const inputRef = useRef<HTMLInputElement | null>(null);
     const t = useTranslations('channel.importCSV');
+    const td = useTranslations('channel.keyDecode');
     const tq = useTranslations('channel.quickImport');
     const importCSV = useImportChannelCSV();
     const paste = usePasteImport({ debianProfileId });
@@ -43,11 +45,7 @@ export function ChannelImportCSV({ onPrefillDraft, debianProfileId }: ChannelImp
     const [clipboardNotice, setClipboardNotice] = useState('');
     const [refreshError, setRefreshError] = useState('');
 
-    const handleImport = async () => {
-        if (!file) {
-            toast.warning(t('needFile'));
-            return;
-        }
+    const handleImport = async (file: File) => {
         try {
             const data = await importCSV.mutateAsync({ file, replaceKey });
             setResult(data);
@@ -200,6 +198,7 @@ export function ChannelImportCSV({ onPrefillDraft, debianProfileId }: ChannelImp
                                     {paste.parseFormat && tq('parseFormat', { format: paste.parseFormat })}
                                     {paste.duplicateKeysRemoved > 0 && ` · ${tq('duplicateRemoved', { count: paste.duplicateKeysRemoved })}`}
                                     {paste.parseErrors.length > 0 && ` · ${tq('parseErrorCount', { count: paste.parseErrors.length })}`}
+                                    {[...new Set(paste.parseErrors.map((e) => e.keyIssue))].map((issue) => issue && <span key={issue}> · {td(issue)}</span>)}
                                 </p>
                             )}
 
@@ -353,10 +352,8 @@ export function ChannelImportCSV({ onPrefillDraft, debianProfileId }: ChannelImp
                                 setResult(null);
                             }}
                         />
-                        <Button type="button" onClick={handleImport} disabled={importCSV.isPending}>
-                            {importCSV.isPending ? <Loader2 className="size-4 animate-spin" /> : <Upload className="size-4" />}
-                            {importCSV.isPending ? t('importing') : t('start')}
-                        </Button>
+                        <CSVKeyImportButton file={file} replaceKey={replaceKey} disabled={importCSV.isPending}
+                            label={importCSV.isPending ? t('importing') : t('start')} upload={handleImport} />
                     </div>
 
                     <label className="mt-3 flex items-center gap-2 text-xs text-muted-foreground">

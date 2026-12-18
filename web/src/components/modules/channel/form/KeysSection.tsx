@@ -1,108 +1,78 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { useTranslations } from 'next-intl';
 import { Plus, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { toast } from '@/components/common/Toast';
+import { KeyDecodeActions } from './KeyDecodeActions';
+import { inspectKey } from './key-base64';
+import { parseKeyInput } from './key-import';
 import { cn } from '@/lib/utils';
 import type { ChannelKeyFormItem, FormContext } from './types';
 
 export function useKeysSection({ formData, onFormDataChange, t }: FormContext) {
     const [bulkKeyText, setBulkKeyText] = useState('');
     const [showBulkKey, setShowBulkKey] = useState(false);
-    const parseBulkKeys = (value: string): { keys: string[]; invalid: boolean } => {
-        const clean = (s: string) => s.replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
-        const trimmed = clean(value);
-        if (!trimmed) return { keys: [], invalid: false };
-        if (trimmed.startsWith('[')) {
-            try {
-                const arr = JSON.parse(trimmed) as unknown;
-                if (Array.isArray(arr)) {
-                    const keys = [...new Set(
-                        (arr as unknown[]).filter((k): k is string => typeof k === 'string').map(clean).filter(Boolean),
-                    )];
-                    return { keys, invalid: false };
-                }
-                return { keys: [], invalid: true };
-            } catch {
-                return { keys: [], invalid: true };
-            }
+    const td = useTranslations('channel.keyDecode');
+    const [focused, setFocused] = useState<number | null>(null);
+    const [entryError, setEntryError] = useState<{ index: number; rows: ChannelKeyFormItem[]; raw: string }>();
+    const [undo, setUndo] = useState<{ before: ChannelKeyFormItem[]; after: ChannelKeyFormItem[]; index: number; text?: string }>();
+    useEffect(() => { if (undo && undo.after !== formData.keys) setUndo(undefined); }, [formData.keys, undo]);
+
+    function apply(keys: string[], index: number, replaceSlot: boolean, decoded: boolean, text?: string) {
+        const before = formData.keys;
+        const existing = new Set(before.filter((_, i) => !replaceSlot || i !== index).map((k) => k.channel_key.trim()));
+        const additions = keys.filter((key) => !existing.has(key));
+        if (!additions.length) { toast.error(t('bulkAddKeyAllDup')); return; }
+        const next = before.slice();
+        const item = (channel_key: string): ChannelKeyFormItem => ({ enabled: true, channel_key });
+        let actionIndex = index;
+        if (replaceSlot) {
+            next.splice(index, 1, { ...next[index], channel_key: additions[0] }, ...additions.slice(1).map(item));
         }
-        return { keys: [...new Set(trimmed.split(/[\r\n,]+/).map(clean).filter(Boolean))], invalid: false };
-    };
-    const handleKeyPaste = (idx: number, e: React.ClipboardEvent<HTMLInputElement>) => {
-        const text = e.clipboardData.getData('text');
-        const { keys: parsed, invalid } = parseBulkKeys(text);
-        if (invalid) {
-            e.preventDefault();
-            toast.error(t('bulkAddKeyInvalid'));
-            return;
-        }
-        if (parsed.length <= 1) return;
-        e.preventDefault();
-        const currentKeys = formData.keys;
-        const existingSet = new Set(currentKeys.map((k) => k.channel_key.trim()).filter(Boolean));
-        const additions = parsed.filter((k) => !existingSet.has(k));
-        if (additions.length === 0) {
-            toast.error(t('bulkAddKeyAllDup'));
-            return;
-        }
-        const slotIsEmpty = !currentKeys[idx]?.channel_key.trim();
-        const [first, ...rest] = additions;
-        let nextKeys: ChannelKeyFormItem[];
-        if (slotIsEmpty) {
-            nextKeys = [
-                ...currentKeys.slice(0, idx),
-                { enabled: true, channel_key: first },
-                ...currentKeys.slice(idx + 1),
-                ...rest.map((k): ChannelKeyFormItem => ({ enabled: true, channel_key: k })),
-            ];
+        else if (index >= 0 && !before[index].channel_key.trim()) {
+            next[index] = item(additions[0]); next.push(...additions.slice(1).map(item));
         } else {
-            nextKeys = [
-                ...currentKeys.slice(0, idx + 1),
-                ...additions.map((k): ChannelKeyFormItem => ({ enabled: true, channel_key: k })),
-                ...currentKeys.slice(idx + 1),
-            ];
+            actionIndex = index + 1; next.splice(actionIndex, 0, ...additions.map(item));
         }
-        onFormDataChange({ ...formData, keys: nextKeys });
-        toast.success(t('bulkAddKeyAdded', { count: additions.length }));
+        if (next.length > 1000) { toast.error(td('limit')); return false; }
+        setUndo(decoded ? { before, after: next, index: actionIndex, text } : undefined);
+        onFormDataChange({ ...formData, keys: next });
+        if (additions.length > 1 || text !== undefined) toast.success(t('bulkAddKeyAdded', { count: additions.length }));
+        return true;
+    }
+    const handleKeyPaste = (idx: number, e: React.ClipboardEvent<HTMLInputElement>) => {
+        const raw = e.clipboardData.getData('text');
+        const input = e.currentTarget;
+        if (input.value && (input.selectionStart !== 0 || input.selectionEnd !== input.value.length)) {
+            // Never overwrite a partial selection; still keep private credential files out of a live form.
+            if (inspectKey(raw).kind === 'blocked') { e.preventDefault(); toast.error(td('invalid')); }
+            return;
+        }
+        const parsed = parseKeyInput(raw);
+        if (parsed.issue) { e.preventDefault(); toast.error(td(parsed.issue)); return; }
+        if (!parsed.keys.length || (parsed.keys.length === 1 && parsed.keys[0] === raw)) return;
+        e.preventDefault();
+        apply(parsed.keys, idx, parsed.keys.length === 1, parsed.decoded > 0);
     };
     const handleBulkAddKeys = () => {
-        const { keys: parsed, invalid } = parseBulkKeys(bulkKeyText);
-        if (invalid) {
-            toast.error(t('bulkAddKeyInvalid'));
-            return;
-        }
-        if (parsed.length === 0) return;
-        const currentKeys = formData.keys ?? [];
-        const existingSet = new Set(currentKeys.map((k) => k.channel_key.trim()).filter(Boolean));
-        const additions = parsed.filter((k) => !existingSet.has(k));
-        if (additions.length === 0) {
-            toast.error(t('bulkAddKeyAllDup'));
-            setBulkKeyText('');
-            return;
-        }
-        const lastIdx = currentKeys.length - 1;
-        const lastIsEmpty = lastIdx >= 0 && !currentKeys[lastIdx].channel_key.trim();
-        const [first, ...rest] = additions;
-        let nextKeys: ChannelKeyFormItem[];
-        if (lastIsEmpty) {
-            // A filled empty slot must not inherit its old id, remark, or disabled flag.
-            nextKeys = [
-                ...currentKeys.slice(0, lastIdx),
-                { enabled: true, channel_key: first },
-                ...rest.map((k): ChannelKeyFormItem => ({ enabled: true, channel_key: k })),
-            ];
-        } else {
-            nextKeys = [
-                ...currentKeys,
-                ...additions.map((k): ChannelKeyFormItem => ({ enabled: true, channel_key: k })),
-            ];
-        }
-        onFormDataChange({ ...formData, keys: nextKeys });
-        setBulkKeyText('');
-        toast.success(t('bulkAddKeyAdded', { count: additions.length }));
+        const parsed = parseKeyInput(bulkKeyText);
+        if (parsed.issue) { toast.error(td(parsed.issue)); return; }
+        if (!parsed.keys.length) return;
+        if (apply(parsed.keys, formData.keys.length - 1, false, parsed.decoded > 0, bulkKeyText)) setBulkKeyText('');
     };
+    function decodeActions(index: number) {
+        const result = focused === index ? inspectKey(formData.keys[index].channel_key) : undefined;
+        const active = undo && undo.after === formData.keys && undo.index === index;
+        return <KeyDecodeActions onDecode={!active && (result?.kind === 'auto' || result?.kind === 'confirm')
+            ? () => apply(result.keys, index, true, true) : undefined}
+            onUndo={active ? () => {
+                onFormDataChange({ ...formData, keys: undo.before });
+                if (undo.text !== undefined) setBulkKeyText(undo.text);
+                setUndo(undefined);
+            } : undefined} />;
+    }
     const handleAddKey = () => onFormDataChange({
         ...formData, keys: [...formData.keys, { enabled: true, channel_key: '' }],
     });
@@ -110,6 +80,15 @@ export function useKeysSection({ formData, onFormDataChange, t }: FormContext) {
         const next = formData.keys.map((k, i) => (i === idx ? { ...k, ...patch } : k));
         onFormDataChange({ ...formData, keys: next });
     };
+    function editValue(idx: number, raw: string) {
+        const result = inspectKey(raw);
+        if (result.kind !== 'blocked') { setEntryError(undefined); handleUpdateKey(idx, { channel_key: raw }); return; }
+        // Keep an incomplete explicit marker editable without exposing it to a probe or save.
+        if (result.issue === 'invalid' && /^(?:b64|base64):/i.test(raw.trim())) {
+            const rows = formData.keys.map((item, i) => i === idx ? { ...item, channel_key: '' } : item);
+            setEntryError({ index: idx, rows, raw }); onFormDataChange({ ...formData, keys: rows });
+        } else toast.error(td(result.issue));
+    }
     const handleRemoveKey = (idx: number) => {
         const curr = formData.keys ?? [];
         if (curr.length <= 1) return;
@@ -145,7 +124,7 @@ export function useKeysSection({ formData, onFormDataChange, t }: FormContext) {
                 {showBulkKey && (
                     <div className="space-y-2 rounded-2xl bg-background p-2">
                         <textarea
-                            value={bulkKeyText} onChange={(e) => setBulkKeyText(e.target.value)}
+                            value={bulkKeyText} onChange={(e) => { setUndo(undefined); setBulkKeyText(e.target.value); }}
                             placeholder={t('bulkAddKeyPlaceholder')} spellCheck={false}
                             className="min-h-20 w-full rounded-xl border border-border bg-background px-3 py-2 font-mono text-xs leading-relaxed text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         />
@@ -164,12 +143,16 @@ export function useKeysSection({ formData, onFormDataChange, t }: FormContext) {
                     {/* 窄屏（<sm）改竖排：Key 独占一行，第二行 remark 伸缩 + 开关 + 删除；sm+ 回到四轨网格。 */}
                     {(formData.keys ?? []).map((k, idx) => (
                         <div key={k.id ?? `new-${idx}`} className="flex min-w-0 flex-col gap-2 sm:grid sm:grid-cols-[minmax(0,1fr)_minmax(8rem,1fr)_auto_auto] sm:items-center">
-                            <Input
-                                type="text" value={k.channel_key}
-                                onChange={(e) => handleUpdateKey(idx, { channel_key: e.target.value })}
-                                onPaste={(e) => handleKeyPaste(idx, e)} placeholder={t('apiKey')}
-                                required={idx === 0} className="w-full min-w-0 rounded-xl"
-                            />
+                            <div className="min-w-0" onFocus={() => setFocused(idx)}>
+                                <Input
+                                    type="text" value={entryError?.rows === formData.keys && entryError.index === idx ? entryError.raw : k.channel_key}
+                                    ref={(input) => { input?.setCustomValidity(entryError?.rows === formData.keys && entryError.index === idx ? td('invalid') : ''); }}
+                                    onChange={(e) => editValue(idx, e.target.value)}
+                                    onPaste={(e) => handleKeyPaste(idx, e)} placeholder={t('apiKey')}
+                                    required={idx === 0} className="w-full min-w-0 rounded-xl"
+                                />
+                                {decodeActions(idx)}
+                            </div>
                             {/* sm:contents 把 remark / 开关 / 删除提升为四轨网格的直接子项，remark 落在第 2 轨（minmax(8rem,1fr)），不再被挤成一窄条。 */}
                             <div className="flex min-w-0 items-center gap-2 sm:contents">
                                 <Input

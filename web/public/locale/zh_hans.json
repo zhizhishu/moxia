@@ -1796,6 +1796,14 @@
       "gateSummaryQueue": "满时最多排队 {size} 个，等 {wait} 秒仍没空位就返回 429",
       "gateSummaryReject": "满时立即返回 429",
       "keySelectStrategy": "Key 选择策略",
+      "desktopSections": {
+        "label": "渠道设置分区",
+        "basic": "基础",
+        "limits": "限流",
+        "protect": "保护",
+        "advanced": "高级",
+        "configured": "{count} 项已配"
+      },
       "keySelectStrategyCostBalanced": "成本均衡（默认）",
       "keySelectStrategySticky": "优先用同一把 Key",
       "disableCircuitBreaker": "关闭熔断与冷却",
@@ -2096,7 +2104,9 @@
       "updateKeys": "更新 Key",
       "applied": "已填入下方表单，可继续细调。",
       "filledEmpty": "已补充下方表单的空白字段。",
-      "conflictTitle": "下方表单已有编辑，是否覆盖已识别字段？",
+      "openImport": "快速导入",
+      "backToForm": "返回填写",
+      "conflictTitle": "表单已有编辑，是否覆盖已识别字段？",
       "conflictHint": "高级配置、指纹和代理将保留。",
       "overwrite": "覆盖识别字段",
       "fillEmpty": "仅补空白字段",
@@ -2193,6 +2203,21 @@
           "note": "日志中标为「探测」的请求不计入用户账单。"
         }
       }
+    },
+    "keyDecode": {
+      "decoded": "已解码",
+      "undo": "还原",
+      "decode": "解码 Base64",
+      "invalid": "密钥格式无效，未导入",
+      "limit": "超过 1 MiB 或 1000 把密钥，请分批导入",
+      "credential": "服务账号凭证不能作为普通 API Key 导入",
+      "incompleteCredential": "服务账号凭证不完整，未导入",
+      "untrustedCredential": "服务账号令牌地址不受信任，未导入",
+      "csvMulti": "同一单元格含多把密钥，请使用粘贴导入",
+      "csvInvalid": "CSV 格式无效，请检查表头、引号和六列数据",
+      "csvCount": "发现 {count} 个可解码的密钥单元格",
+      "csvConvert": "解码后导入",
+      "csvOriginal": "原样导入"
     }
   },
   "redact": {
@@ -3575,6 +3600,8 @@
       "pickModel": "选择模型",
       "categories": "按类别阈值",
       "categoriesTip": "留空或填 0，沿用 OpenAI 的判断。填入大于 0、不超过 1 的阈值，分数达到就算命中。",
+      "officialDefault": "官方默认",
+      "thresholdGuide": "留空就按 OpenAI 官方判定。要自己调整，填 0.05–1 之间的小数；数值越低，越容易触发。",
       "categoriesHint": "留空或填 0，沿用 OpenAI 的判断。自定义阈值的类别缺少分数时，标为「未覆盖」。",
       "footer": "OpenAI 审查免费。超时或被限流时，跳过这一步，继续审查。",
       "offHint": "已跳过这一步。",

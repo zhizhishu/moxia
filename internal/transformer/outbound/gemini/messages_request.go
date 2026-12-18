@@ -47,6 +47,7 @@ func convertLLMToGeminiRequest(request *model.InternalLLMRequest) *model.GeminiG
 				content.Parts = append(content.Parts, geminiPartsFromMultipleContent(msg.Content.MultipleContent)...)
 			}
 
+			content.RestoreImageMetadata(request.TransformerMetadata, msg.MessageIndex)
 			geminiReq.Contents = append(geminiReq.Contents, content)
 
 		case "assistant":
@@ -114,6 +115,7 @@ func convertLLMToGeminiRequest(request *model.InternalLLMRequest) *model.GeminiG
 					})
 				}
 			}
+			content.RestoreImageMetadata(request.TransformerMetadata, msg.MessageIndex)
 			geminiReq.Contents = append(geminiReq.Contents, content)
 
 		case "tool":
@@ -144,7 +146,7 @@ func convertLLMToGeminiRequest(request *model.InternalLLMRequest) *model.GeminiG
 	}
 	// Gemini 4 ignores temperature/topP/topK. Do not forward legacy knobs
 	// that the provider's migration guide explicitly asks callers to remove.
-	if geminiFourFamily(request.Model) == "" {
+	if geminiFourFamily(request.Model) == "" && !model.IsNanoBanana3(request.Model) {
 		if request.Temperature != nil {
 			config.Temperature = request.Temperature
 			hasConfig = true
@@ -257,6 +259,21 @@ func convertLLMToGeminiRequest(request *model.InternalLLMRequest) *model.GeminiG
 		hasConfig = true
 	}
 
+	if model.IsNanoBanana3(request.Model) {
+		raw, explicit := request.TransformerMetadata["gemini_explicit_include_thoughts"]
+		explicit = explicit && raw == "true"
+		if explicit && config.ThinkingConfig == nil {
+			config.ThinkingConfig = &model.GeminiThinkingConfig{}
+			hasConfig = true
+		}
+		if t := config.ThinkingConfig; t != nil {
+			t.IncludeThoughtsPresent = explicit
+			t.IncludeThoughts = explicit && includeThoughtsFromRequest(request)
+		}
+		if config.ImageConfig != nil && config.ImageConfig.Task == "UPSCALE" {
+			config.ThinkingConfig = nil
+		}
+	}
 	if hasConfig {
 		geminiReq.GenerationConfig = config
 	}
@@ -294,6 +311,13 @@ func convertLLMToGeminiRequest(request *model.InternalLLMRequest) *model.GeminiG
 
 		if len(functionDeclarations) > 0 {
 			geminiReq.Tools = []*model.GeminiTool{{FunctionDeclarations: functionDeclarations}}
+		}
+	}
+
+	var grounding []json.RawMessage
+	if raw := request.TransformerMetadata["gemini_google_search"]; raw != "" && json.Unmarshal([]byte(raw), &grounding) == nil {
+		for _, g := range grounding {
+			geminiReq.Tools = append(geminiReq.Tools, &model.GeminiTool{GoogleSearch: g})
 		}
 	}
 

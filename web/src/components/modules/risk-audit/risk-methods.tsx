@@ -133,19 +133,20 @@ export function renderOpenAIMethodCard(state: RiskAuditState) {
                         summary={customCategories > 0 ? t('openai.categoriesCount', { n: customCategories }) : t('openai.categoriesDefault')}
                         aside={<HelpTip content={t('openai.categoriesHint')} />}
                     >
+                        <p className="mb-2 text-xs leading-5 text-muted-foreground">{t('openai.thresholdGuide')}</p>
                         <div className="grid min-w-0 max-w-full grid-cols-4 gap-2 md:grid-cols-8 lg:grid-cols-12 [&>*]:col-span-4 [&>*]:min-w-0 [&>*]:md:col-span-8 [&>*]:lg:col-span-6">
                             {OPENAI_MODERATION_CATEGORIES.map((category) => {
                                 const value = draft.openai?.category_thresholds?.[category] ?? 0;
                                 const imageCapable = OPENAI_IMAGE_CATEGORIES.includes(category);
                                 return (
                                     <div key={category} className="flex min-w-0 max-w-full items-center gap-2">
-                                        {/* 标签占剩余宽度（truncate 带 title），输入框定宽 80px：在桌面 2 列及 390px 单列都绝不顶宽。 */}
                                         <span className="flex min-w-0 flex-1 items-center gap-1 text-xs leading-5 text-muted-foreground" title={category}>
                                             <span className="min-w-0 truncate">{t(`openai.cat.${category.replace(/\//g, '_')}`)}</span>
                                             {imageCapable ? <span className="shrink-0 rounded bg-muted px-1 text-[10px] leading-4 text-muted-foreground">{t('openai.catImage')}</span> : null}
                                         </span>
                                         <NumberField
-                                            className="h-8 w-20 shrink-0 border-transparent bg-muted/40 px-2 text-right focus:border-ring focus:ring-[3px] focus:ring-ring/50"
+                                            placeholder={t('openai.officialDefault')}
+                                            className="h-8 w-32 max-w-[48%] shrink-0 border-transparent bg-muted/40 px-2 text-right focus:border-ring focus:ring-[3px] focus:ring-ring/50"
                                             value={value}
                                             max={1}
                                             step={0.05}

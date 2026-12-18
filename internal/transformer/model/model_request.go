@@ -12,6 +12,10 @@ func (r *InternalLLMRequest) Validate() error {
 		return errors.New("model is required")
 	}
 
+	if r.IsDirectImageModelRequest() && r.N != nil && (*r.N < 1 || *r.N > 10) {
+		return errors.New("image count n must be between 1 and 10")
+	}
+
 	// 检查是否是 embedding 请求。
 	//
 	// 🔴 这里必须用 r.IsEmbeddingRequest()，不能重算 `r.EmbeddingInput != nil`。
@@ -179,13 +183,24 @@ func (r *InternalLLMRequest) IsImageGenerationRequest() bool {
 	if r == nil {
 		return false
 	}
-	if isImageGenerationModelName(r.Model) {
+	if r.IsDirectImageModelRequest() || r.HasImageGenerationTool() {
 		return true
 	}
 	for _, modality := range r.Modalities {
 		if strings.EqualFold(strings.TrimSpace(modality), "image") {
 			return true
 		}
+	}
+	return false
+}
+
+func (r *InternalLLMRequest) IsDirectImageModelRequest() bool {
+	return r != nil && isImageGenerationModelName(r.Model)
+}
+
+func (r *InternalLLMRequest) HasImageGenerationTool() bool {
+	if r == nil {
+		return false
 	}
 	for _, tool := range r.Tools {
 		if tool.ImageGeneration != nil || strings.EqualFold(strings.TrimSpace(tool.Type), "image_generation") {
@@ -222,6 +237,10 @@ func isImageGenerationModelName(name string) bool {
 }
 
 func isGeminiImageGenerationModelName(name string) bool {
+	base := name[strings.LastIndex(name, "/")+1:]
+	if base == "gemini-nano-banana-3" || base == "gemini-nano-banana-2.1" {
+		return true
+	}
 	return strings.Contains(name, "gemini-") &&
 		(strings.Contains(name, "-image") || strings.Contains(name, "image-generation"))
 }

@@ -2,12 +2,17 @@ package relay
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	transformerModel "github.com/zhizhishu/moxia/internal/transformer/model"
 )
 
 // proxyNonStream 将上游非流式响应原样透传到下游，同时尽量提取 usage（避免解析巨大 b64_json）。
@@ -128,4 +133,130 @@ func proxySSE(ctx context.Context, c *gin.Context, respUp *http.Response, firstT
 		ClientSafeSecrets:         clientSafeSecrets,
 	})
 	return usage, written, err
+}
+
+func internalResponseFromImagesGeneration(body io.Reader, requestModel, actualModel, outputFormat string) (*transformerModel.InternalLLMResponse, error) {
+	var imageResp imagesGenerationAPIResponse
+	if err := json.NewDecoder(body).Decode(&imageResp); err != nil {
+		return nil, fmt.Errorf("failed to decode image generation response: %w", err)
+	}
+	return internalResponseFromImagesGenerationAPI(&imageResp, requestModel, actualModel, outputFormat)
+}
+
+func internalResponseFromImagesGenerationAPI(imageResp *imagesGenerationAPIResponse, requestModel, actualModel, outputFormat string) (*transformerModel.InternalLLMResponse, error) {
+	if imageResp == nil {
+		return nil, errors.New("image generation response is nil")
+	}
+	parts := make([]transformerModel.MessageContentPart, 0, len(imageResp.Data)+1)
+	for _, item := range imageResp.Data {
+		url := strings.TrimSpace(item.URL)
+		if b64 := strings.TrimSpace(item.B64JSON); b64 != "" {
+			mime := item.MimeType
+			if mime == "" {
+				mime = imageMediaType(outputFormat)
+			}
+			url = "data:" + mime + ";base64," + b64
+		}
+		if url == "" {
+			continue
+		}
+		parts = append(parts, transformerModel.MessageContentPart{
+			Type: "image_url",
+			ImageURL: &transformerModel.ImageURL{
+				URL: url,
+			},
+		})
+	}
+	if len(parts) == 0 {
+		return nil, errors.New("image generation response did not contain image data")
+	}
+
+	finishReason := "stop"
+	modelName := strings.TrimSpace(actualModel)
+	if modelName == "" {
+		modelName = requestModel
+	}
+	created := imageResp.Created
+	if created == 0 {
+		created = time.Now().Unix()
+	}
+	return &transformerModel.InternalLLMResponse{
+		ID:      "img_" + strings.ReplaceAll(uuid.NewString(), "-", ""),
+		Object:  "chat.completion",
+		Created: created,
+		Model:   modelName,
+		Choices: []transformerModel.Choice{
+			{
+				Index: 0,
+				Message: &transformerModel.Message{
+					Role: "assistant",
+					Content: transformerModel.MessageContent{
+						MultipleContent: parts,
+					},
+				},
+				FinishReason: &finishReason,
+			},
+		},
+		Usage: internalUsageFromImagesUsage(imageResp.Usage),
+	}, nil
+}
+
+func imageMediaType(outputFormat string) string {
+	switch strings.ToLower(strings.TrimSpace(outputFormat)) {
+	case "gif":
+		return "image/gif"
+	case "svg", "svg+xml":
+		return "image/svg+xml"
+	case "jpg", "jpeg":
+		return "image/jpeg"
+	case "webp":
+		return "image/webp"
+	default:
+		return "image/png"
+	}
+}
+
+func internalUsageFromImagesUsage(u *imagesUsage) *transformerModel.Usage {
+	if u == nil {
+		return nil
+	}
+	promptTokens := int64(u.InputTokenCount())
+	completionTokens := int64(u.OutputTokenCount())
+	totalTokens := int64(u.TotalTokens)
+	if totalTokens == 0 {
+		totalTokens = promptTokens + completionTokens
+	}
+	usage := &transformerModel.Usage{
+		PromptTokens:             promptTokens,
+		CompletionTokens:         completionTokens,
+		TotalTokens:              totalTokens,
+		CacheCreationInputTokens: int64(u.CacheWriteTokenCount()),
+		SeparateCacheInputTokens: u.HasSeparateCacheInputTokens(),
+	}
+	if cached := int64(u.CacheReadTokenCount()); cached > 0 {
+		usage.PromptTokensDetails = &transformerModel.PromptTokensDetails{CachedTokens: cached}
+	}
+	if u.OutputTokensDetails != nil && u.OutputTokensDetails.ReasoningTokens > 0 {
+		usage.CompletionTokensDetails = &transformerModel.CompletionTokensDetails{
+			ReasoningTokens: int64(u.OutputTokensDetails.ReasoningTokens),
+		}
+	}
+	add := func(dst *[]transformerModel.ModalityTokenCount, kind string, n int) {
+		if n > 0 {
+			*dst = append(*dst, transformerModel.ModalityTokenCount{Modality: kind, TokenCount: int64(n)})
+		}
+	}
+	add(&usage.PromptModalityTokenDetails, "TEXT", u.InputTextTokens)
+	add(&usage.PromptModalityTokenDetails, "IMAGE", u.InputImageTokens)
+	add(&usage.PromptModalityTokenDetails, "CACHED_IMAGE", u.CachedImageTokens)
+	add(&usage.CompletionModalityTokenDetails, "TEXT", u.OutputTextTokens)
+	add(&usage.CompletionModalityTokenDetails, "IMAGE", u.OutputImageTokens)
+	if u.ThinkingTokens > 0 {
+		if usage.CompletionTokensDetails == nil {
+			usage.CompletionTokensDetails = &transformerModel.CompletionTokensDetails{}
+		}
+		usage.CompletionTokensDetails.ReasoningTokens = int64(u.ThinkingTokens)
+		usage.CompletionTokensDetails.ReasoningTokensPresent = true
+	}
+	return usage
 }

@@ -21,7 +21,7 @@ func (s *Service) submitWithUserQuota(ctx context.Context, input SubmitInput, se
 	if err := validateBuildable(input); err != nil {
 		return nil, true, err
 	}
-	hold := settings.UnitPrice * float64(countOutputs(input.Items))
+	hold := settings.UnitPrice * float64(countOutputs(input.Items, input.Task))
 	if hold > 0 {
 		enough, err := op.UserHasBalance(input.OwnerUserID, hold, ctx)
 		if err != nil {
@@ -32,7 +32,7 @@ func (s *Service) submitWithUserQuota(ctx context.Context, input SubmitInput, se
 		}
 	}
 	requestJSON, err := json.Marshal(map[string]any{
-		"model": input.Model, "response_mime_type": input.ResponseMimeType,
+		"task": input.Task, "model": input.Model, "response_mime_type": input.ResponseMimeType,
 		"aspect_ratio": input.AspectRatio, "image_size": input.ImageSize,
 		"provider": selection.Provider, "items": redactItemsForStorage(input.Items),
 	})
@@ -62,7 +62,7 @@ func (s *Service) submitWithUserQuota(ctx context.Context, input SubmitInput, se
 			Status: model.BatchImageItemStatusPending, PromptPreview: previewOf(item.Prompt),
 			Prompt: item.Prompt, ReferenceImagesJSON: string(referenceJSON),
 			RequestHash: op.BatchImageRequestHash([]byte(item.Prompt)), SourceLineNumber: index + 1,
-			ProviderSourceObj: "", ImageCount: batchImageOutputsPerItem,
+			ProviderSourceObj: "", ImageCount: requestedUnits(item, input.Task),
 		})
 	}
 	handled, err := op.UserQuotaBatchCreate(ctx, job, items)
@@ -99,7 +99,7 @@ func (s *Service) settleWithUserQuota(ctx context.Context, job *model.BatchImage
 	// 只用提交那一刻冻结的单价（已含档位倍率），绝不回读配置现价：冻结 0
 	//（不计费 / 存量行）就按 0 收、预扣全退，不拿现价补一个金额出来。
 	unitPrice := job.UnitPriceSnapshot
-	charged := unitPrice * float64(success)
+	charged := unitPrice * float64(settledImageUnits(job, success))
 	if charged > job.HoldAmount {
 		charged = job.HoldAmount
 	}

@@ -128,9 +128,12 @@ export function usePasteImport(options: UsePasteImportOptions = {}) {
         parsedText.current = value;
         setTextChangedSinceParse(false);
         setHasEditedPreview(false);
-        setParseResult({ ...result, drafts: next });
+        setParseResult({ ...result, drafts: [] });
         setError(null);
         return { ...result, drafts: next };
+    }
+    function clearUndo(id: string) {
+        commitDrafts(draftsRef.current.map((draft) => draft.id === id && draft.originalKeys ? { ...draft, originalKeys: undefined } : draft));
     }
     function clearAll() {
         if (submitting.current) return;
@@ -156,7 +159,7 @@ export function usePasteImport(options: UsePasteImportOptions = {}) {
         const next = draftsRef.current.map((draft) => draft.id === id ? {
             ...draft, ...patch, id, revision: draft.revision + 1,
             ...(patch.name !== undefined && patch.nameSource === undefined ? { nameSource: 'explicit' as const } : {}),
-            ...((patch.baseUrl !== undefined || patch.type !== undefined) && patch.discoveredModels === undefined ? { discoveredModels: [] } : {}),
+            ...((patch.baseUrl !== undefined || patch.type !== undefined || patch.keys !== undefined || patch.probeKeyIndex !== undefined) && patch.discoveredModels === undefined ? { discoveredModels: [] } : {}),
         } : draft);
         commitDrafts(resolveRows(next, channels.current));
         setHasEditedPreview(true);
@@ -272,8 +275,10 @@ export function usePasteImport(options: UsePasteImportOptions = {}) {
                         const target = existing.find((channel) => channel.id === draft.targetChannelId);
                         if (!target) throw { code: 409 };
                         const update = buildKeyUpdatePayload(target, draft, replacing);
+                        if (replacing && !draft.keys.some((key) => key.trim())) throw { code: 422 };
                         if (!update.addedCount && !update.deletedCount) {
                             if (!update.skippedDuplicates) throw { code: 422 };
+                            clearUndo(draft.id);
                             setRow(draft.id, { submitStatus: 'done', submitAction: 'skipped' });
                             continue;
                         }
@@ -290,6 +295,7 @@ export function usePasteImport(options: UsePasteImportOptions = {}) {
                         attempted = sent = true;
                         createdChannelId = await writeChannel('create', payload);
                     }
+                    clearUndo(draft.id);
                     setRow(draft.id, { submitStatus: 'done', submitAction: draft.targetChannelId === undefined ? 'created' : 'updated', createdChannelId });
                 } catch (cause) {
                     const known = !sent || httpStatus(cause);

@@ -1796,6 +1796,14 @@
       "gateSummaryQueue": "滿時最多排隊 {size} 個，等 {wait} 秒仍沒空位就回傳 429",
       "gateSummaryReject": "滿時立刻回傳 429",
       "keySelectStrategy": "Key 選擇策略",
+      "desktopSections": {
+        "label": "渠道設定分區",
+        "basic": "基礎",
+        "limits": "限流",
+        "protect": "保護",
+        "advanced": "進階",
+        "configured": "已設定 {count} 項"
+      },
       "keySelectStrategyCostBalanced": "成本均衡（默認）",
       "keySelectStrategySticky": "優先用同一把 Key",
       "disableCircuitBreaker": "關閉熔斷與冷卻",
@@ -2096,7 +2104,9 @@
       "updateKeys": "更新 Key",
       "applied": "已填入下方表單，可繼續細調。",
       "filledEmpty": "已補充下方表單的空白欄位。",
-      "conflictTitle": "下方表單已有編輯，是否覆寫已辨識欄位？",
+      "openImport": "快速匯入",
+      "backToForm": "返回填寫",
+      "conflictTitle": "表單已有編輯，是否覆寫已辨識欄位？",
       "conflictHint": "進階設定、指紋和代理將保留。",
       "overwrite": "覆寫辨識欄位",
       "fillEmpty": "僅補空白欄位",
@@ -2193,6 +2203,21 @@
           "note": "記錄中標為「探測」的請求不計入使用者帳單。"
         }
       }
+    },
+    "keyDecode": {
+      "decoded": "已解碼",
+      "undo": "還原",
+      "decode": "解碼 Base64",
+      "invalid": "金鑰格式無效，未匯入",
+      "limit": "超過 1 MiB 或 1000 把金鑰，請分批匯入",
+      "credential": "服務帳號憑證不能作為一般 API Key 匯入",
+      "incompleteCredential": "服務帳號憑證不完整，未匯入",
+      "untrustedCredential": "服務帳號權杖位址不受信任，未匯入",
+      "csvMulti": "同一儲存格含多把金鑰，請使用貼上匯入",
+      "csvInvalid": "CSV 格式無效，請檢查標頭、引號和六欄資料",
+      "csvCount": "找到 {count} 個可解碼的金鑰儲存格",
+      "csvConvert": "解碼後匯入",
+      "csvOriginal": "原樣匯入"
     }
   },
   "redact": {
@@ -3575,6 +3600,8 @@
       "pickModel": "選擇模型",
       "categories": "按類別閾值",
       "categoriesTip": "留空或填 0，沿用 OpenAI 的判斷。填入大於 0、不超過 1 的閾值，分數達到就算命中。",
+      "officialDefault": "官方預設",
+      "thresholdGuide": "留空就按 OpenAI 官方判定。要自行調整，請填 0.05–1 之間的小數；數值越低，越容易觸發。",
       "categoriesHint": "留空或填 0，沿用 OpenAI 的判斷。自訂閾值的類別缺少分數時，標為「未涵蓋」。",
       "footer": "OpenAI 審查免費。逾時或受到流量限制時，跳過這一步，繼續審查。",
       "offHint": "已略過這一步。",

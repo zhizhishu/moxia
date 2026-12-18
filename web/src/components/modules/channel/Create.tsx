@@ -35,6 +35,7 @@ export function CreateDialogContent() {
     // 用户在档案列表回来之前就显式选过（含选「全局」0）：那就不再套 Debian 默认。
     const profileTouchedByUser = useRef(false);
     const [formData, setFormData] = useState<ChannelFormData>(() => createInitialChannelFormData());
+    const [importOpen, setImportOpen] = useState(false);
     const [pendingDraft, setPendingDraft] = useState<PasteDraft | null>(null);
     // 创建失败要把后端那句话留在表单里：`toast` 会被划过，弹窗还要开着给用户改。
     const [createError, setCreateError] = useState<string | null>(null);
@@ -61,9 +62,10 @@ export function CreateDialogContent() {
     const applyDraft = (draft: PasteDraft, overwrite: boolean) => {
         setFormData((prev) => mergeDraftIntoFormData(prev, draft, overwrite));
         setPendingDraft(null);
+        setImportOpen(false);
         toast.success(overwrite ? tq('applied') : tq('filledEmpty'));
         // The body is the single scroll owner; bring the freshly filled form top into view.
-        formTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        requestAnimationFrame(() => formTopRef.current?.scrollIntoView({ block: 'start' }));
     };
 
     // No conflict: the draft is all the form has, so merge it straight in. With conflicts
@@ -107,10 +109,14 @@ export function CreateDialogContent() {
     };
 
     return (
-        <div className="flex min-h-0 min-w-0 flex-auto flex-col w-[calc(100vw-1rem)] max-w-full md:max-w-xl">
+        <div className="flex min-h-0 min-w-0 flex-auto flex-col w-[calc(100vw-1rem)] max-w-full md:max-w-6xl">
             <MorphingDialogTitle className="shrink-0 px-4 pt-4 md:px-6 md:pt-5">
-                <header className="mb-6 flex items-center justify-between">
-                    <h2 className="text-2xl font-bold text-card-foreground">{t('dialogTitle')}</h2>
+                <header className="mb-4 flex items-center gap-2">
+                    <h2 className="mr-auto min-w-0 text-2xl font-bold text-card-foreground">{t('dialogTitle')}</h2>
+                    <Button type="button" variant="outline" size="sm" aria-expanded={importOpen}
+                        aria-controls="new-channel-import" onClick={() => setImportOpen((open) => !open)}>
+                        {importOpen ? tq('backToForm') : tq('openImport')}
+                    </Button>
                     <MorphingDialogClose
                         className="relative right-0 top-0"
                         variants={{
@@ -122,24 +128,26 @@ export function CreateDialogContent() {
                 </header>
             </MorphingDialogTitle>
             <MorphingDialogDescription disableLayoutAnimation className="flex-auto min-h-0 overflow-y-auto px-4 pb-6 md:px-6">
-                <ChannelImportCSV onPrefillDraft={handlePrefillDraft} debianProfileId={debianProfileId} />
-                {pendingDraft !== null && (
-                    <div role="status" className="mb-5 rounded-2xl border border-amber-500/30 bg-amber-500/8 px-4 py-3 text-sm">
-                        <div className="flex items-start gap-2">
-                            <TriangleAlert className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
-                            <div className="min-w-0 flex-auto">
-                                <p className="font-medium text-card-foreground">{tq('conflictTitle')}</p>
-                                <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{tq('conflictHint')}</p>
-                                <div className="mt-3 flex flex-wrap items-center gap-2">
-                                    <Button type="button" size="sm" onClick={() => applyDraft(pendingDraft, true)}>{tq('overwrite')}</Button>
-                                    <Button type="button" size="sm" variant="outline" onClick={() => applyDraft(pendingDraft, false)}>{tq('fillEmpty')}</Button>
-                                    <Button type="button" size="sm" variant="ghost" onClick={() => setPendingDraft(null)}>{tq('cancel')}</Button>
+                <div id="new-channel-import" hidden={!importOpen}>
+                    <ChannelImportCSV onPrefillDraft={handlePrefillDraft} debianProfileId={debianProfileId} />
+                    {pendingDraft !== null && (
+                        <div role="status" className="mb-5 rounded-2xl border border-amber-500/30 bg-amber-500/8 px-4 py-3 text-sm">
+                            <div className="flex items-start gap-2">
+                                <TriangleAlert className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                                <div className="min-w-0 flex-auto">
+                                    <p className="font-medium text-card-foreground">{tq('conflictTitle')}</p>
+                                    <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{tq('conflictHint')}</p>
+                                    <div className="mt-3 flex flex-wrap items-center gap-2">
+                                        <Button type="button" size="sm" onClick={() => applyDraft(pendingDraft, true)}>{tq('overwrite')}</Button>
+                                        <Button type="button" size="sm" variant="outline" onClick={() => applyDraft(pendingDraft, false)}>{tq('fillEmpty')}</Button>
+                                        <Button type="button" size="sm" variant="ghost" onClick={() => setPendingDraft(null)}>{tq('cancel')}</Button>
+                                    </div>
                                 </div>
                             </div>
                         </div>
-                    </div>
-                )}
-                <div ref={formTopRef}>
+                    )}
+                </div>
+                <div ref={formTopRef} hidden={importOpen}>
                     {createError && (
                         <div role="alert" className="mb-4 rounded-2xl border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">
                             {createError}

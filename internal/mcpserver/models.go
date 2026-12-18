@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/zhizhishu/moxia/internal/modelcatalog"
 	"github.com/zhizhishu/moxia/internal/price"
 	transformermodel "github.com/zhizhishu/moxia/internal/transformer/model"
 )
@@ -22,18 +23,23 @@ const imageModelsMaxBytes = 8 << 20
 type imageModelsInput struct{}
 
 type imageModelPrice struct {
-	Input      float64 `json:"input"`
-	Output     float64 `json:"output"`
-	CacheRead  float64 `json:"cache_read"`
-	CacheWrite float64 `json:"cache_write"`
-	PerCall    float64 `json:"per_call"`
+	ImageInputPrice     float64 `json:"image_input_price,omitempty"`
+	ImageCacheReadPrice float64 `json:"image_cache_read_price,omitempty"`
+	ImageOutputPrice    float64 `json:"image_output_price,omitempty"`
+	TextOutputPrice     float64 `json:"text_output_price,omitempty"`
+	Input               float64 `json:"input"`
+	Output              float64 `json:"output"`
+	CacheRead           float64 `json:"cache_read"`
+	CacheWrite          float64 `json:"cache_write"`
+	PerCall             float64 `json:"per_call"`
 }
 
 // imageModelCapabilities is deliberately conservative: the repository can
 // positively recognise generation models, but it has no edit-capability catalog.
 type imageModelCapabilities struct {
-	Generation string `json:"generation"` // "known" or "unknown"
-	Edit       string `json:"edit"`       // always "unknown" for now
+	Details    *modelcatalog.ImageCapabilities `json:"image,omitempty"`
+	Generation string                          `json:"generation"` // "known" or "unknown"
+	Edit       string                          `json:"edit"`       // always "unknown" for now
 }
 
 type imageModelInfo struct {
@@ -145,6 +151,9 @@ func buildImageModelsResult(ids []string) imageModelsResult {
 				Edit:       "unknown",
 			},
 		}
+		if caps, ok := modelcatalog.LookupImageCapabilities(id); ok && imageGeneration {
+			entry.Capabilities.Details = &caps
+		}
 		if imageGeneration {
 			entry.Capabilities.Generation = "known"
 		}
@@ -154,6 +163,8 @@ func buildImageModelsResult(ids []string) imageModelsResult {
 		if resolved := price.GetLLMPrice(id); resolved != nil {
 			entry.Priced = !resolved.IsZero()
 			entry.Price = &imageModelPrice{
+				ImageInputPrice: resolved.ImageInputPrice, ImageCacheReadPrice: resolved.ImageCacheReadPrice,
+				ImageOutputPrice: resolved.ImageOutputPrice, TextOutputPrice: resolved.TextOutputPrice,
 				Input:      resolved.Input,
 				Output:     resolved.Output,
 				CacheRead:  resolved.CacheRead,
@@ -163,7 +174,14 @@ func buildImageModelsResult(ids []string) imageModelsResult {
 		}
 		result.Models = append(result.Models, entry)
 	}
-	sort.Slice(result.Models, func(i, j int) bool { return result.Models[i].ID < result.Models[j].ID })
+	sort.Slice(result.Models, func(i, j int) bool {
+		a, b := result.Models[i], result.Models[j]
+		x, y := imageModelRank(a), imageModelRank(b)
+		if x != y {
+			return x < y
+		}
+		return a.ID < b.ID
+	})
 	for _, entry := range result.Models {
 		if entry.ImageGeneration {
 			result.ImageModels = append(result.ImageModels, entry.ID)
@@ -182,6 +200,22 @@ func buildImageModelsResult(ids []string) imageModelsResult {
 func imageGenerationModel(name string) bool {
 	request := &transformermodel.InternalLLMRequest{Model: name}
 	return request.IsImageGenerationRequest()
+}
+
+func imageModelRank(entry imageModelInfo) int {
+	if !entry.ImageGeneration {
+		return 9
+	}
+	id := strings.ToLower(entry.ID)
+	if i := strings.LastIndexByte(id, '/'); i >= 0 {
+		id = id[i+1:]
+	}
+	for i, prefix := range []string{"gemini-nano-banana-3", "gemini-nano-banana-2.1", "gpt-image-2.6-", "gpt-image-2.5-", "gpt-image-2"} {
+		if id == prefix || strings.HasPrefix(id, prefix+"-") || strings.HasSuffix(prefix, "-") && strings.HasPrefix(id, prefix) {
+			return i
+		}
+	}
+	return 8
 }
 
 func imageModelsNotes() []string {

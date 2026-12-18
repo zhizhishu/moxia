@@ -38,19 +38,19 @@ func TestOutputImageBudgets(t *testing.T) {
 			name:    "single-image-limit",
 			body:    oneImage,
 			budgets: outputBudgets(pngSize-1, 1<<20, 1<<20),
-			want:    []string{"[status=502 code=bad_gateway]", "data[0]", "per-image output limit", "response_format=url"},
+			want:    []string{"[status=502 code=bad_gateway]", "data[0]", "per-image output limit"},
 		},
 		{
 			name:    "total-limit",
 			body:    twoImages,
 			budgets: outputBudgets(1<<20, pngSize+10, 1<<20),
-			want:    []string{"[status=502 code=bad_gateway]", "output budget", "output_format=webp/jpeg", "response_format=url"},
+			want:    []string{"data[1]", "output budget", "output_format=webp/jpeg"},
 		},
 		{
 			name:    "wire-limit",
 			body:    oneImage,
 			budgets: outputBudgets(1<<20, 1<<20, 16),
-			want:    []string{"[status=502 code=bad_gateway]", "wire capture limit", "output_format=webp/jpeg", "response_format=url"},
+			want:    []string{"[status=502 code=bad_gateway]", "wire capture limit", "output_format=webp/jpeg"},
 		},
 		{
 			name:    "exact-output-budget",
@@ -70,10 +70,11 @@ func TestOutputImageBudgets(t *testing.T) {
 				}
 				return
 			}
-			if result == nil || !result.IsError || len(result.Content) != 1 {
+			partial := tc.name == "total-limit"
+			if result == nil || result.IsError == partial || len(result.Content) != map[bool]int{true: 2, false: 1}[partial] {
 				t.Fatalf("result = %+v", result)
 			}
-			text := result.Content[0].(*mcp.TextContent).Text
+			text := result.Content[len(result.Content)-1].(*mcp.TextContent).Text
 			for _, want := range tc.want {
 				if !strings.Contains(text, want) {
 					t.Fatalf("text = %q, want contains %q", text, want)

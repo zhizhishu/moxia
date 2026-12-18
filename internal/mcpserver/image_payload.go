@@ -167,6 +167,9 @@ func imageMultipartFields(input *imageInput) []imageMultipartField {
 	if input.N != nil {
 		fields = append(fields, imageMultipartField{name: "n", value: strconv.Itoa(*input.N)})
 	}
+	for k, v := range input.optionFields() {
+		fields = append(fields, imageMultipartField{name: k, value: fmt.Sprint(v)})
+	}
 	return append(fields,
 		imageMultipartField{name: "background", value: input.Background},
 		imageMultipartField{name: "output_format", value: input.OutputFormat},
@@ -181,7 +184,12 @@ func imageMultipartFields(input *imageInput) []imageMultipartField {
 // bypassed.
 func buildImageRequestBody(input *imageInput, refs []inboundImageRef, edit bool, budgets imageBudgets) (string, string, *bytes.Buffer, *mcp.CallToolResult) {
 	if !edit {
-		payload, err := json.Marshal(input)
+		wire := *input
+		wire.Advanced = nil
+		payload, err := json.Marshal(struct {
+			*imageInput
+			*advancedImageArgs
+		}{&wire, input.Advanced})
 		if err != nil {
 			return "", "", nil, toolError(http.StatusInternalServerError, "cannot encode image request")
 		}

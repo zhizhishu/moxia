@@ -175,14 +175,14 @@ export function renderBasicSections({ formData, onFormDataChange, t, idPrefix }:
     return { nameField, typeField, keyStrategyField, baseUrlsBlock, enabledRow };
 }
 
-export function renderActions({ onCancel, cancelText, isPending, pendingText, submitText }: ChannelFormProps) {
+export function renderActions({ onCancel, cancelText, isPending, pendingText, submitText }: ChannelFormProps, isMobile: boolean) {
     return (
         <>
-            <div className={cn(`flex flex-col gap-3 pt-2 ${onCancel ? 'sm:flex-row' : ''}`)}>
+            <div className={cn('flex gap-3 pt-2', isMobile ? `flex-col ${onCancel ? 'sm:flex-row' : ''}` : 'justify-end')}>
                 {onCancel && cancelText && (
-                    <Button type="button" variant="secondary" onClick={onCancel} className="w-full sm:flex-1 rounded-2xl h-12">{cancelText}</Button>
+                    <Button type="button" variant="secondary" onClick={onCancel} className={cn('rounded-2xl', isMobile ? 'h-12 w-full sm:flex-1' : 'h-10 px-6')}>{cancelText}</Button>
                 )}
-                <Button type="submit" disabled={isPending} className="w-full sm:flex-1 rounded-2xl h-12">
+                <Button type="submit" disabled={isPending} className={cn('rounded-2xl', isMobile ? 'h-12 w-full sm:flex-1' : 'h-10 px-6')}>
                     {isPending ? pendingText : submitText}
                 </Button>
             </div>

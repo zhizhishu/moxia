@@ -145,7 +145,76 @@ func (m *RelayMetrics) buildBillingSnapshot(actualModel string, usage *transform
 	snapshot.FinalOutputCost = float64(outputTokens) * snapshot.BaseOutputPrice * snapshot.FinalMultiplier * 1e-6
 	snapshot.FinalCacheReadCost = float64(cacheReadTokens) * snapshot.BaseCacheReadPrice * snapshot.FinalMultiplier * 1e-6
 	snapshot.FinalCacheWriteCost = float64(cacheWriteTokens) * snapshot.BaseCacheWritePrice * snapshot.FinalMultiplier * 1e-6
+	applyImageRates(&snapshot, *modelPrice, chatImageModalities(usage), inputTokens, cacheReadTokens, outputTokens,
+		usage.AnthropicUsage || usage.SeparateCacheInputTokens)
 	return snapshot
+}
+
+func chatImageModalities(u *transformerModel.Usage) (s imageModalities) {
+	for _, b := range u.PromptModalityTokenDetails {
+		switch strings.ToUpper(b.Modality) {
+		case "IMAGE":
+			s.inputImage += max(0, b.TokenCount)
+		case "TEXT":
+			s.inputText += max(0, b.TokenCount)
+		case "CACHED_IMAGE":
+			s.cachedImage += max(0, b.TokenCount)
+			s.cacheSplitKnown = true
+		}
+	}
+	for _, b := range u.CompletionModalityTokenDetails {
+		switch strings.ToUpper(b.Modality) {
+		case "IMAGE":
+			s.outputImage += max(0, b.TokenCount)
+		case "TEXT":
+			s.outputText += max(0, b.TokenCount)
+		}
+	}
+	if usageHasSeparateReasoning(u) {
+		s.outputText += u.CompletionTokensDetails.ReasoningTokens
+	}
+	return s
+}
+
+// Replace a measured subset's base price, not its parent total. All counts are
+// per response. Partial or contradictory detail cannot add to the upstream total.
+func applyImageRates(s *model.AccessPlanBillingSnapshot, p model.LLMPrice, d imageModalities, input, cache, output int64, separateCache bool) {
+	if p.ImageInputPrice == 0 && p.ImageCacheReadPrice == 0 && p.ImageOutputPrice == 0 && p.TextOutputPrice == 0 {
+		return
+	}
+	input, cache, output = max(0, input), max(0, cache), max(0, output)
+	scale := s.FinalMultiplier * 1e-6
+	cachedImage := min(cache, d.cachedImage)
+	if !separateCache && d.inputImage > 0 {
+		cachedImage = min(cachedImage, d.inputImage)
+	}
+	if cachedImage > 0 && p.ImageCacheReadPrice > 0 {
+		s.FinalCacheReadCost = (float64(cache-cachedImage)*p.CacheRead + float64(cachedImage)*p.ImageCacheReadPrice) * scale
+	}
+	// An aggregate mixed cache hit does not identify which input tokens
+	// were cached. Leave the ambiguous input at the base rate.
+	if p.ImageInputPrice > 0 && (cache == 0 || separateCache || d.cacheSplitKnown) {
+		img := d.inputImage
+		if !separateCache {
+			img -= cachedImage
+		}
+		img = min(input, max(0, img))
+		s.FinalInputCost = (float64(input-img)*p.Input + float64(img)*p.ImageInputPrice) * scale
+	}
+	if p.ImageOutputPrice > 0 && (d.outputImage > 0 || d.outputText > 0) {
+		img := min(output, d.outputImage)
+		txt := min(output-img, d.outputText)
+		textRate := p.Output
+		if p.TextOutputPrice > 0 {
+			textRate = p.TextOutputPrice
+		}
+		// For an image output with a reported split the remaining tokens
+		// include text and thinking; the aggregate already contains both.
+		if img > 0 {
+			txt = output - img
+		}
+		s.FinalOutputCost = (float64(img)*p.ImageOutputPrice + float64(txt)*textRate + float64(output-img-txt)*p.Output) * scale
+	}
 }
 
 // usageHasSeparateReasoning reports whether the upstream reported a positive thought

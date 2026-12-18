@@ -44,6 +44,10 @@ func (o *ResponseOutbound) TransformStream(ctx context.Context, eventData []byte
 		Created: 0,
 	}
 
+	if chunk, handled := o.nativeImageStream(&streamEvent, eventData, resp); handled {
+		return chunk, nil
+	}
+
 	if chunk, handled := handleWebSearchStreamEvent(o, &streamEvent, resp); handled {
 		return chunk, nil
 	}
@@ -352,7 +356,7 @@ func (o *ResponseOutbound) TransformStream(ctx context.Context, eventData []byte
 				resp.Model = o.streamModel
 			}
 			resp.ServiceTier = streamEvent.Response.ServiceTier
-			terminalChoice := o.terminalOutputChoice(streamEvent.Response)
+			terminalChoice := o.terminalImageChoice(streamEvent.Response)
 			var finishReason *string
 			if streamEvent.Response.Status != nil {
 				switch *streamEvent.Response.Status {
@@ -393,6 +397,7 @@ func (o *ResponseOutbound) TransformStream(ctx context.Context, eventData []byte
 		}
 		if usage != nil {
 			resp.Usage = convertResponsesUsage(usage)
+			captureResponsesImageUsage(resp.Usage, eventData, true)
 		}
 
 	case "response.incomplete":
@@ -419,4 +424,33 @@ func (o *ResponseOutbound) TransformStream(ctx context.Context, eventData []byte
 	}
 
 	return resp, nil
+}
+
+func (o *ResponseOutbound) nativeImageStream(e *ResponsesStreamEvent, raw []byte, resp *model.InternalLLMResponse) (*model.InternalLLMResponse, bool) {
+	isItem := (e.Type == "response.output_item.added" || e.Type == "response.output_item.done") && e.Item != nil && e.Item.Type == "image_generation_call"
+	switch e.Type {
+	case "response.image_generation_call.partial_image", "response.image_generation_call.in_progress", "response.image_generation_call.generating", "response.image_generation_call.completed":
+	default:
+		if !isItem {
+			return nil, false
+		}
+	}
+	done := isItem && e.Type == "response.output_item.done"
+	if !done && o.skipResponseMetadata {
+		return nil, true
+	}
+	var part model.MessageContentPart
+	if done {
+		if !o.firstImageDone(e.Item.ID, e.OutputIndex) {
+			return nil, true
+		}
+		part = responsesImagePart(*e.Item, e.OutputIndex, !o.skipResponseMetadata)
+		if part.ImageURL == nil && part.ResponsesImage == nil {
+			return nil, true
+		}
+	} else {
+		part.ResponsesImage = &model.ResponsesImageData{Index: e.OutputIndex, Event: e.Type, Raw: bytes.Clone(raw)}
+	}
+	resp.Choices = []model.Choice{{Delta: &model.Message{Role: "assistant", Content: model.MessageContent{MultipleContent: []model.MessageContentPart{part}}}}}
+	return resp, true
 }

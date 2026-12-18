@@ -1,7 +1,6 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { useIsMobile } from '@/hooks/useIsMobile';
-import { cn } from '@/lib/utils';
 import { channelCapabilityOnCount } from '@/lib/channel-capabilities';
 import { useNavStore } from '../navbar/nav-store';
 import { X } from 'lucide-react';
@@ -9,7 +8,8 @@ import { Badge } from '@/components/ui/badge';
 import { IntentActions, INTENT_ROW } from '../../ui/intent-actions';
 import { ModelAuditChipDot, ModelAuditChipExpand, ModelAuditChipToolbar, filterAuditChips, useModelAuditChips } from './audit/ModelChipDots';
 import { useModelChipCollapse, type ModelToolbarProps, type EnabledModelsProps } from './form/ModelAudit';
-import { AdvancedSettingsShell, MobileSection } from './form/SectionPrimitives';
+import { MobileSection } from './form/SectionPrimitives';
+import { DesktopSectionNav, DesktopSectionPanel, revealInvalidField, type DesktopSection } from './form/DesktopSectionNav';
 import { renderActions, renderBasicSections } from './form/BasicSections';
 import { useSchedulingSections } from './form/SchedulingSections';
 import { useAccessPlansField } from './form/AccessPlansField';
@@ -40,14 +40,13 @@ export function ChannelForm({
     onCancel,
     cancelText,
     idPrefix = 'channel',
-    advancedMode = 'accordion',
-    advancedOpen = false,
     channelId,
     formId,
     hideMobileActions = false,
 }: ChannelFormProps) {
     const t = useTranslations('channel.form');
     const isMobile = useIsMobile();
+    const [section, setSection] = useState<DesktopSection>('basic');
     // Preserve the original one-row-at-a-time initialization and early returns.
     useEffect(() => {
         if (!formData.base_urls || formData.base_urls.length === 0) {
@@ -76,8 +75,6 @@ export function ChannelForm({
     const { capabilitiesBlock, hasCapabilityItems } = renderCapabilitiesSection(context);
     const { breakerBlock, probeBlock } = renderReliabilitySections(context);
     const { pathsBlock, regexBlock, paramBlock } = renderRewriteSections(context);
-    const isAdvancedPanel = advancedMode === 'panel';
-    const showAdvanced = !isAdvancedPanel || advancedOpen;
     const setActiveNavItem = useNavStore((state) => state.setActiveItem);
     // 去向说明不再拆「一句提示 + 一个链接」：单一短链接就是唯一入口（label 复用 promptMovedHint）。
     const promptBlock = (
@@ -91,54 +88,56 @@ export function ChannelForm({
             </button>
         </p>
     );
-    const actionsBlock = renderActions({ formData, onFormDataChange, onSubmit, isPending, submitText, pendingText, onCancel, cancelText });
-    // 高级分区：面板档两列并排，折叠档按原来的单列顺序叠。
-    const advancedShell = showAdvanced && (
-        <AdvancedSettingsShell panel={isAdvancedPanel} title={t('advanced')}>
-            <div className="min-w-0 space-y-4">
-                {proxyBlock}
-                {cloakBlock}
-                {breakerBlock}
-                {probeBlock}
-            </div>
-            <div className="min-w-0 space-y-4">
-                {pathsBlock}
-                {headersBlock}
-                {regexBlock}
-                {paramBlock}
-                {promptBlock}
-            </div>
-        </AdvancedSettingsShell>
-    );
-
+    const actionsBlock = renderActions({ formData, onFormDataChange, onSubmit, isPending, submitText, pendingText, onCancel, cancelText }, isMobile);
     if (!isMobile) {
+        const panel = { active: section, idPrefix };
         return (
-            <form onSubmit={onSubmit} className="space-y-4 px-1">
-                {/* 面板档的高级分区跟着「高级」按钮就地展开，不再浮在右上方遮住表单。 */}
-                {isAdvancedPanel && advancedShell}
-                <div className={cn("grid grid-cols-4 md:grid-cols-8 lg:grid-cols-12 gap-4 [&>*]:col-span-4 [&>*]:min-w-0 lg:[&>*]:col-span-6")}>
-                    {nameField}
-                    {typeField}
-                    <div className="space-y-4">
+            <form noValidate onSubmit={(event) => {
+                if (revealInvalidField(event.currentTarget, setSection)) { event.preventDefault(); return; }
+                onSubmit(event);
+            }} className="space-y-6 px-1">
+                <DesktopSectionNav {...panel} onChange={setSection} t={t} formData={formData} />
+                <DesktopSectionPanel {...panel} section="basic">
+                    <div className="grid min-w-0 grid-cols-12 items-start gap-4">
+                        <div className="col-span-5 min-w-0">{nameField}</div>
+                        <div className="col-span-3 min-w-0">{typeField}</div>
+                        <div className="col-span-4 min-w-0">{accessPlansField}</div>
+                    </div>
+                    {baseUrlsBlock}
+                    {keysBlock}
+                    {modelsCore}
+                    {hasCapabilityItems && capabilitiesBlock}
+                    {testResultBlock}
+                    {enabledRow}
+                </DesktopSectionPanel>
+                <DesktopSectionPanel {...panel} section="limits">
+                    <div className="grid grid-cols-2 items-start gap-6 [&>*]:min-w-0">
                         {keyStrategyField}
                         {raceField}
-                        {accessPlansField}
                     </div>
                     {gateCard}
-                </div>
-                {baseUrlsBlock}
-                {keysBlock}
-                <div className="space-y-4">
-                    {modelsCore}
-                    {hasCapabilityItems && (
-                        <div className="rounded-2xl bg-surface-region p-4" data-slot="region">
-                            {capabilitiesBlock}
+                </DesktopSectionPanel>
+                <DesktopSectionPanel {...panel} section="protect">
+                    <div className="grid grid-cols-2 items-start gap-8">
+                        {breakerBlock}
+                        {probeBlock}
+                    </div>
+                </DesktopSectionPanel>
+                <DesktopSectionPanel {...panel} section="advanced">
+                    <div className="grid grid-cols-2 items-start gap-8">
+                        <div className="min-w-0 space-y-6">
+                            {proxyBlock}
+                            {cloakBlock}
+                            {regexBlock}
+                            {pathsBlock}
                         </div>
-                    )}
-                    {testResultBlock}
-                </div>
-                {!isAdvancedPanel && advancedShell}
-                {enabledRow}
+                        <div className="min-w-0 space-y-6">
+                            {headersBlock}
+                            {paramBlock}
+                            {promptBlock}
+                        </div>
+                    </div>
+                </DesktopSectionPanel>
                 {actionsBlock}
             </form>
         );

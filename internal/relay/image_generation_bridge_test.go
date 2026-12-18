@@ -15,6 +15,7 @@ import (
 	dbmodel "github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/op"
 	"github.com/zhizhishu/moxia/internal/transformer/inbound"
+	tmodel "github.com/zhizhishu/moxia/internal/transformer/model"
 	"github.com/zhizhishu/moxia/internal/transformer/outbound"
 )
 
@@ -772,5 +773,47 @@ func createImageBridgeGroup(t *testing.T, ctx context.Context, baseURL, requestM
 	}
 	if err := op.ChannelCreate(&channel, ctx); err != nil {
 		t.Fatalf("create channel: %v", err)
+	}
+}
+
+func TestNativeImageToolUsesResponsesBeforeImageBridge(t *testing.T) {
+	req := &tmodel.InternalLLMRequest{Model: "gpt-6.3-astra", RawAPIFormat: tmodel.APIFormatOpenAIResponse, Tools: []tmodel.Tool{{Type: "image_generation"}}}
+	ra := &relayAttempt{relayRequest: &relayRequest{internalRequest: req, inboundType: inbound.InboundTypeOpenAIResponse}, channel: &dbmodel.Channel{Type: outbound.OutboundTypeOpenAIResponse}}
+	if ra.shouldBridgeImageGenerationToImages() {
+		t.Fatal("a tool declaration must not dispatch an image generation")
+	}
+	req.Model = "gpt-image-2.6-sunburst"
+	if !ra.shouldBridgeImageGenerationToImages() {
+		t.Fatal("direct image model lost its canonical bridge")
+	}
+	req.RawAPIFormat = tmodel.APIFormatGeminiContents
+	ra.inboundType = inbound.InboundTypeGemini
+	if ra.shouldBridgeImageGenerationToImages() {
+		t.Fatal("native Gemini request was rewritten")
+	}
+}
+
+func TestGPTImageExplicitOptions(t *testing.T) {
+	for _, tc := range []struct {
+		fields  string
+		invalid bool
+	}{
+		{`"size":"3840x2160","quality":"max","output_format":"gif","frame_count":16,"frame_duration_ms":20`, false},
+		{`"output_format":"svg","quality":"xhigh"`, false},
+		{`"output_format":"jpeg","background":"transparent"`, true},
+		{`"output_format":"webp","frame_count":4`, true},
+		{`"output_format":"gif","frame_count":17`, true},
+		{`"output_format":"gif","frame_duration_ms":19`, true},
+		{`"size":"3856x2160"`, true},
+		{`"size":"1001x1024"`, true},
+		{`"n":11`, true},
+	} {
+		_, _, _, err := parseJSONModelAndStreamBytes([]byte(`{"model":"gpt-image-2.6-flare",` + tc.fields + `}`))
+		if (err != nil) != tc.invalid {
+			t.Fatalf("%s: %v", tc.fields, err)
+		}
+	}
+	if imageMediaType("gif") != "image/gif" || imageMediaType("svg") != "image/svg+xml" {
+		t.Fatal("incorrect image MIME")
 	}
 }

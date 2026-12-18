@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
+import { PreviewKeyActions } from './form/KeyDecodeActions';
 import { normalizeBaseUrlForChannelType } from './form/helpers';
 import { maskChannelKey, type PasteDraft, type PasteIssue } from './import-parser';
 import type { PasteRowRuntime } from './usePasteImport';
@@ -38,7 +39,6 @@ const TYPE_OPTIONS = [
     { value: ChannelType.OpenAIDecisions, label: 'typeOpenAIDecisions' },
     { value: ChannelType.OpenAIModeration, label: 'typeOpenAIModeration' },
 ] as const;
-
 const STATUS_LABEL: Record<string, string> = { idle: 'statusIdle', queued: 'statusQueued', submitting: 'statusSubmitting', done: 'statusDone', failed: 'statusFailed', unknown: 'statusUnknown' };
 
 function statusTone(status: string, skipped: boolean) {
@@ -48,7 +48,6 @@ function statusTone(status: string, skipped: boolean) {
     if (status === 'unknown') return 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300';
     return 'border-border text-muted-foreground';
 }
-
 const issueTone = (issue: PasteIssue) => (issue.level === 'error' ? 'text-destructive' : 'text-amber-700 dark:text-amber-300');
 
 export function PastePreviewRow({
@@ -186,6 +185,7 @@ export function PastePreviewRow({
                         >
                             {revealed ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
                         </Button>
+                        <PreviewKeyActions keys={keys} index={keyIndex} originalKeys={draft.originalKeys} disabled={editLocked} onPatch={onPatch} />
                         {keys.length > 1 && (
                             <>
                                 <span className="text-xs text-muted-foreground">{t('keyCount', { count: keys.length })}</span>

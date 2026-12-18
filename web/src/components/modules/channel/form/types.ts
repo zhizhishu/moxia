@@ -71,8 +71,6 @@ export interface ChannelFormProps {
     onCancel?: () => void;
     cancelText?: string;
     idPrefix?: string;
-    advancedMode?: 'accordion' | 'panel';
-    advancedOpen?: boolean;
     channelId?: number;
     formId?: string;
     hideMobileActions?: boolean;

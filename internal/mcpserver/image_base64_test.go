@@ -238,10 +238,10 @@ func TestOutputBudgetsUseDecodedBytesAcrossCRLF(t *testing.T) {
 	t.Run("total-decoded-limit", func(t *testing.T) {
 		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(two)) })
 		result := callImageWithBudgets(context.Background(), handler, httptest.NewRequest("POST", "/mcp", nil), []byte(`{"model":"fake","prompt":"a"}`), false, outputBudgets(pngSize, 2*pngSize-1, 1<<20))
-		if result == nil || !result.IsError {
+		if result == nil || result.IsError || len(result.Content) != 2 {
 			t.Fatalf("result = %+v", result)
 		}
-		text := result.Content[0].(*mcp.TextContent).Text
+		text := result.Content[1].(*mcp.TextContent).Text
 		if !strings.Contains(text, "output budget") {
 			t.Fatalf("text = %q", text)
 		}

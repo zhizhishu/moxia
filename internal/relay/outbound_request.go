@@ -221,6 +221,11 @@ func (ra *relayAttempt) prepareOutboundAttempt(
 	if err := applyParamOverrideForRequest(outboundRequest, ra.channel.ParamOverride, ra.internalRequest); err != nil {
 		return prepared, err
 	}
+	if ra.channel.Type == outbound.OutboundTypeGemini && ra.channel.ParamOverride != nil && *ra.channel.ParamOverride != "" {
+		if err := sanitizeNanoBananaRequest(outboundRequest); err != nil {
+			return prepared, err
+		}
+	}
 	// Only the post-override bytes are the actual wire body. If reading consumes
 	// part of the body and fails, abort rather than sending a truncated request.
 	ra.metrics.stageOutboundCacheSummary(nil)

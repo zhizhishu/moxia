@@ -7,6 +7,8 @@
  * 的类型（擦除，运行时不存在环），运行时依赖只往 import-parser.ts 单向导出。
  */
 import type { ChannelType } from '@/api/endpoints/channel/hooks/types';
+import { inspectKey, looksLikeKey, stripBearer } from './form/key-base64';
+import { CSV_HEADER, scanCsv } from './form/csv-key-preprocess';
 import type { PasteIssue, PasteIssueLevel } from './import-parser';
 
 /** 类型编号 = 后端 OutboundType = channels.type；这里只写数字、不引枚举运行时，node 测试才能直接
@@ -40,7 +42,6 @@ const RETIRED_TYPES = new Set(['4', 'volcengine', 'volc']);
 export type BlockField = 'url' | 'key' | 'models' | 'name' | 'type';
 /** 各分支统一落到这个中间形态；notes 是只有解析这一行时才知道的持久 issue（如 CSV 缺名字）。 */
 export type RawBlock = { line: number; url?: string; name?: string; keys: string[]; models: string[]; type?: ChannelType; defaultModel?: string; notes: PasteIssue[] };
-type CsvRecord = { line: number; fields: string[] };
 
 export function blockAt(line: number): RawBlock {
     return { line, keys: [], models: [], notes: [] };
@@ -57,32 +58,7 @@ export function shorten(value: string, stripQuery = false): string {
     return safe.length > 60 ? `${safe.slice(0, 60)}…` : safe;
 }
 
-/** 只剥前缀的 Bearer；单独一个 Bearer 不是密钥（占位符表里另外拦）。 */
-export function stripBearer(value: string): string {
-    return String(value ?? '').trim().replace(/^bearer\s+/i, '').trim();
-}
-
-/** 裸 key 只认这些「明摆着是密钥」的前缀（掩码也按同一张表留前缀）；随便一个长单词绝不当密钥。 */
-export const KEY_PREFIXES = ['sk-ant-', 'sk-proj-', 'sk-or-', 'sk-', 'sk_', 'aiza', 'key-', 'cr_', 'gsk_', 'xai-', 'hf_', 'pplx-', 'r8_', 'nvapi-', 'glsk_'];
-export const PLACEHOLDERS = [/\$\{/, /^\$[A-Za-z_]\w*$/, /^<[^>]*>$/, /^bearer$/i, /^\{\{.*\}\}$/, /^(?:changeme|todo|tbd|none|null|undefined)$/i, /^(?:x{3,}|\.{3,}|\*{3,})$/i, /x{3,}$/i, /your[-_ ]?(?:api[-_ ]?)?key/i, /^(?:api[-_]?key|token|key)$/i];
-
-export function isPlaceholder(value: string): boolean {
-    const text = value.trim();
-    return !text || PLACEHOLDERS.some((pattern) => pattern.test(text));
-}
-
-export function keyShapeOk(value: string): boolean {
-    return value.length >= 8 && value.length <= 512 && /^[A-Za-z0-9._\-+/=:]+$/.test(value);
-}
-
-/** 裸 token 是否像密钥：先看明确前缀，再用长度与字符集兜一层。 */
-export function looksLikeKey(token: string): boolean {
-    const value = stripBearer(token);
-    if (value.length < 12 || value.length > 512 || !/^[A-Za-z0-9._\-+/=]+$/.test(value)) return false;
-    const lower = value.toLowerCase();
-    return KEY_PREFIXES.some((prefix) => lower.startsWith(prefix));
-}
-
+export { KEY_PREFIXES, PLACEHOLDERS, isPlaceholder, keyShapeOk, looksLikeKey, stripBearer } from './form/key-base64';
 export function hostOf(value: string): string {
     try { return new URL(value.trim()).hostname.toLowerCase(); } catch { return ''; }
 }
@@ -127,7 +103,6 @@ const JSON_FIELDS: Array<[BlockField, string[]]> = [
 const JSON_FIELD = new Map<string, BlockField>(JSON_FIELDS.flatMap(([field, aliases]) => aliases.map((alias) => [labelKey(alias), field] as [string, BlockField])));
 const jsonFieldOf = (key: string) => JSON_FIELD.get(labelKey(key));
 
-const CSV_HEADER = ['type', 'name', 'baseurl', 'apikey', 'supportedmodels', 'defaulttestmodel'];
 const CURL_START = /^\s*(?:\$\s*)?(?:sudo\s+)?curl(?:\.exe)?\b/i;
 const CURL_VALUE_FLAGS = new Set(['-H', '--header', '-d', '--data', '--data-raw', '--data-binary', '--data-ascii', '--json', '--url', '-X', '--request', '-u', '--user', '-A', '--user-agent', '-b', '--cookie', '-e', '--referer', '-o', '--output']);
 /** 引号没闭合就把下一行算作续行（多行 body 常见）；转义不区分，只当续行判据用。 */
@@ -150,37 +125,6 @@ function listValue(value: unknown): string[] {
 function lineOfText(text: string, needle: string): number {
     const index = needle.trim() ? text.indexOf(needle.trim()) : -1;
     return index < 0 ? 1 : text.slice(0, index).split('\n').length;
-}
-
-/** RFC4180：引号包裹、"" 转义、引号内换行都认；行号记的是这条记录起始行。 */
-function scanCsv(text: string): { records: CsvRecord[]; error?: { line: number; message: string } } {
-    const records: CsvRecord[] = [];
-    let fields: string[] = [], field = '', quoted = false, afterQuote = false, started = false, line = 1, recordLine = 1;
-    for (let index = 0; index < text.length; index += 1) {
-        const char = text[index];
-        if (quoted) {
-            if (char !== '"') { if (char === '\n') line += 1; field += char; }
-            else if (text[index + 1] === '"') { field += '"'; index += 1; }
-            else { quoted = false; afterQuote = true; }
-            continue;
-        }
-        if (afterQuote && char !== ',' && char !== '\n' && char !== '\r') return { records, error: { line, message: 'CSV 引号结束后只能是分隔符或换行' } };
-        if (char === '"') {
-            if (field) return { records, error: { line, message: 'CSV 双引号必须从字段开头开始' } };
-            quoted = true; started = true; continue;
-        }
-        if (char === '\n') {
-            fields.push(field);
-            if (started || fields.length > 1 || fields[0].trim() !== '') records.push({ line: recordLine, fields });
-            fields = []; field = ''; afterQuote = false; started = false; line += 1; recordLine = line;
-            continue;
-        }
-        if (char === ',') { fields.push(field); field = ''; afterQuote = false; started = true; continue; }
-        if (char !== '\r') { field += char; started = true; }
-    }
-    if (quoted) return { records, error: { line: recordLine, message: 'CSV 里有没闭合的双引号' } };
-    if (started) { fields.push(field); records.push({ line: recordLine, fields }); }
-    return { records };
 }
 
 /** 第一支：认表头（大小写不敏感、整行六列）。认出来就只按 CSV 走，后面再错也只报错。 */
@@ -227,7 +171,11 @@ export function readJsonBranch(text: string, result: { errors: Array<{ line: num
         const block = blockAt(line);
         block.url = textValue(pick('url'));
         block.name = textValue(pick('name'));
-        block.keys = listValue(pick('key'));
+        const key = pick('key');
+        if (key !== undefined && !(typeof key === 'string' || Array.isArray(key) && key.every((v) => typeof v === 'string'))) {
+            result.errors.push({ line, message: '密钥字段必须是字符串或字符串数组' }); continue;
+        }
+        block.keys = typeof key === 'string' && /^\s*[\[{]/.test(key) ? [key] : listValue(key);
         block.models = listValue(pick('models'));
         block.type = resolved.type;
         blocks.push(block);
@@ -259,6 +207,7 @@ function takeCurlHeader(value: string, block: RawBlock) {
     const match = /^\s*([A-Za-z0-9-]+)\s*:\s*(.+)$/.exec(value);
     const name = (match?.[1] ?? '').toLowerCase();
     if (name !== 'authorization' && name !== 'x-api-key' && name !== 'x-goog-api-key') return;
+    if (name === 'authorization' && !/^Bearer\s+\S/i.test(match?.[2] ?? '')) return;
     const key = stripBearer(match?.[2] ?? '');
     if (key) block.keys.push(key);
 }
@@ -310,11 +259,12 @@ export function readCurlBranch(text: string, result: { errors: Array<{ line: num
 function parseLooseLine(raw: string): { url?: string; keys: string[] } {
     const keys: string[] = [];
     const url = /https?:\/\/[^\s"'<>()|,;]+/i.exec(raw)?.[0].replace(/[.,;:]+$/, '');
-    const bearer = /bearer\s+([A-Za-z0-9._\-]+)/i.exec(raw);
-    if (bearer && looksLikeKey(bearer[1])) keys.push(bearer[1]);
+    if (/\bBasic\s+\S+/i.test(raw)) return { url, keys };
     for (const token of raw.split(/[\s,，;；"'|]+/)) {
         const value = stripBearer(token.replace(/[.,:]+$/, ''));
-        if (value && looksLikeKey(value) && !keys.includes(value)) keys.push(value);
+        if (!value || keys.includes(value)) continue;
+        const decoded = inspectKey(value);
+        if (looksLikeKey(value) || decoded.kind === 'auto' || decoded.kind === 'blocked' || (decoded.kind === 'confirm' && (raw.trim() === value || /^Bearer\s+/i.test(raw.trim())))) keys.push(value);
     }
     return url ? { url, keys } : { keys };
 }
@@ -336,6 +286,7 @@ function columnSeparator(line: string): string | undefined {
 function assignField(block: RawBlock, field: BlockField, value: string, line: number, result: { errors: Array<{ line: number; message: string }> }) {
     const unquote = value.replace(/^["'`]+|["'`]+$/g, '');
     if (field === 'url') block.url = unquote;
+    else if (field === 'key' && (/^Basic\s/i.test(unquote) || /[{}\[\]]/.test(unquote) && !/^\$\{\w+\}$/.test(unquote))) block.keys.push(unquote);
     else if (field === 'key') block.keys.push(...stripBearer(unquote).split(/[\s,，;；|]+/).filter(Boolean));
     else if (field === 'models') block.models.push(...unquote.split(/[|、\s]+/).filter(Boolean));
     else if (field === 'name') block.name = value;

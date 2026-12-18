@@ -1,7 +1,9 @@
 package openai
 
 import (
+	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/samber/lo"
@@ -23,6 +25,7 @@ func convertToResponsesAPIResponse(resp *model.InternalLLMResponse) *ResponsesRe
 	// Convert usage
 	result.Usage = convertUsageToResponses(resp.Usage)
 
+	var images []indexedResponseImage
 	// Convert choices to output items
 	for _, choice := range resp.Choices {
 		var message *model.Message
@@ -145,6 +148,12 @@ func convertToResponsesAPIResponse(resp *model.InternalLLMResponse) *ResponsesRe
 			contentItems := make([]ResponsesItem, 0)
 
 			for _, part := range message.Content.MultipleContent {
+				if meta := part.ResponsesImage; meta != nil {
+					if item, ok := nativeImageItem(meta); ok {
+						images = append(images, indexedResponseImage{meta.Index, item})
+					}
+					continue
+				}
 				switch part.Type {
 				case "text":
 					if part.Text != nil {
@@ -197,6 +206,7 @@ func convertToResponsesAPIResponse(resp *model.InternalLLMResponse) *ResponsesRe
 		}
 	}
 
+	result.Output = insertResponseImages(result.Output, images)
 	// If no output items, create empty message
 	if len(result.Output) == 0 {
 		emptyText := ""
@@ -308,4 +318,66 @@ func generateImageGenerationItemID() string {
 
 func generateResponseID() string {
 	return fmt.Sprintf("resp_%s", lo.RandomString(24, lo.AlphanumericCharset))
+}
+
+type indexedResponseImage struct {
+	index int
+	item  ResponsesItem
+}
+
+func nativeImageItem(meta *model.ResponsesImageData) (ResponsesItem, bool) {
+	var header struct{ ID, Type string }
+	if meta.Event != "" || json.Unmarshal(meta.Raw, &header) != nil || header.Type != "image_generation_call" {
+		return ResponsesItem{}, false
+	}
+	return ResponsesItem{Type: header.Type, ID: header.ID, Raw: meta.Raw}, true
+}
+
+func insertResponseImages(out []ResponsesItem, images []indexedResponseImage) []ResponsesItem {
+	sort.SliceStable(images, func(i, j int) bool { return images[i].index < images[j].index })
+	var seen map[string]bool
+	for _, image := range images {
+		if id := image.item.ID; id != "" {
+			if seen == nil {
+				seen = make(map[string]bool)
+			}
+			if seen[id] {
+				continue
+			}
+			seen[id] = true
+		}
+		n := max(0, min(image.index, len(out)))
+		out = append(out, ResponsesItem{})
+		copy(out[n+1:], out[n:])
+		out[n] = image.item
+	}
+	return out
+}
+
+func (i *ResponseInbound) nativeImageEvents(meta *model.ResponsesImageData) [][]byte {
+	if meta.Index < 0 {
+		return nil
+	}
+	i.nextOutputIndex = max(i.nextOutputIndex, meta.Index+1)
+	if meta.Event == "" {
+		item, ok := nativeImageItem(meta)
+		if !ok {
+			return nil
+		}
+		return [][]byte{i.enqueueEvent(&ResponsesStreamEvent{Type: "response.output_item.done", OutputIndex: &meta.Index, Item: &item})}
+	}
+	// Progress frames can be large. Forward them once and do not retain
+	// preview payloads in the chunk list used to aggregate completed items.
+	var event map[string]json.RawMessage
+	if json.Unmarshal(meta.Raw, &event) != nil {
+		return nil
+	}
+	meta.Raw = nil
+	event["sequence_number"], _ = json.Marshal(i.sequenceNumber)
+	i.sequenceNumber++
+	raw, err := json.Marshal(event)
+	if err != nil {
+		return nil
+	}
+	return [][]byte{formatSSEData(raw)}
 }

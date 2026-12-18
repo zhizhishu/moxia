@@ -2,6 +2,7 @@ package batchimage
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -73,38 +74,64 @@ func batchImageModelMultiplier(rules []model.AccessBillingModelRule, billingMode
 	return 1
 }
 
-// countOutputs 数这一批最多会出多少张图（用于预扣）。
-//
-// 预扣张数与单价合成一笔钱，所以和计价放在同一个文件；service.go 因此守住 662 行。
-// 单位与 batchImageOutputsPerItem 一致：一条子项就是一张，所以预扣就是**条数**——
-// 以前按每条的 output_count 求和，用户选 3 张就被多冻两份钱却只拿到一张。
-// 历史任务行里可能还带着 >1 的旧值，这里同样按一条一项夹住，不再按旧值冻钱。
-func countOutputs(items []SubmitItem) int {
-	return len(items) * batchImageOutputsPerItem
-}
-
-// batchImageOutputsPerItem 是一条子项交付的图片张数，**单位契约**。
-//
-// 交付（content.go 只发每项第一张）、索引（worker 只记这一项）与结算（按成功条数 ×
-// 冻结单价）必须用同一个单位，否则用户会被多冻钱或少拿图。多图交付（一项多张图）
-// 尚未实现，所以在受理时直接拒 output_count > 1，而不是假装支持。
+// Candidate count remains one. In a layering request output_count declares
+// the maximum billable image artifacts authorized for that row.
 const batchImageOutputsPerItem = 1
 
-// ErrUnsupportedOutputCount 表示某条子项要求的出图张数超出单位契约（当前只支持一项一张）。
-//
-// 与 ErrTooManyItems 分开：那条是"一批太多条"，这条是"一条要多张"，客户端改的地方不同。
-var ErrUnsupportedOutputCount = errors.New("batch image delivers exactly one image per item")
+func layering(task string) bool {
+	return task == "SVG_LAYERING" || task == "LAYERING" || task == "RASTER_LAYERING"
+}
 
-// validateOutputUnits 在**受理**这一步就按单位契约拒单。
-//
-// 允许 0：那是"不指定，由上游默认"的存量写法，预扣与结算都按一张算（与单位契约同口径），
-// 所以不把 0 当成多图。负数由构建器的校验报错，这里不重复。
-func validateOutputUnits(items []SubmitItem) error {
+func requestedUnits(item SubmitItem, task string) int {
+	if layering(task) && item.OutputCount > 1 {
+		return item.OutputCount
+	}
+	return 1
+}
+
+func countOutputs(items []SubmitItem, tasks ...string) int {
+	task := ""
+	if len(tasks) > 0 {
+		task = tasks[0]
+	}
+	count := 0
 	for _, item := range items {
-		if item.OutputCount > batchImageOutputsPerItem {
-			return fmt.Errorf("%w: item %q asks for %d images per item, at most %d supported",
-				ErrUnsupportedOutputCount, item.CustomID, item.OutputCount, batchImageOutputsPerItem)
+		count += requestedUnits(item, task)
+	}
+	return count
+}
+
+var ErrUnsupportedOutputCount = errors.New("batch image output_count outside supported range")
+
+func validateOutputUnits(items []SubmitItem, tasks ...string) error {
+	limit := 1
+	if len(tasks) > 0 && layering(tasks[0]) {
+		limit = 16
+	}
+	for _, item := range items {
+		if item.OutputCount < 0 || item.OutputCount > limit {
+			return fmt.Errorf("%w: item %q asks for %d images per item, at most %d supported", ErrUnsupportedOutputCount, item.CustomID, item.OutputCount, limit)
 		}
 	}
 	return nil
+}
+
+// Derived during indexing, never from caller metadata. Legacy rows retain
+// their original one-unit-per-success contract.
+func settledImageUnits(job *model.BatchImageJob, success int) int {
+	var snapshot struct {
+		Billable *int `json:"indexed_billable_images"`
+	}
+	if json.Unmarshal([]byte(job.RequestJSON), &snapshot) == nil && snapshot.Billable != nil && *snapshot.Billable >= 0 {
+		return *snapshot.Billable
+	}
+	return success
+}
+
+func jobTask(job *model.BatchImageJob) string {
+	var snapshot struct {
+		Task string `json:"task"`
+	}
+	_ = json.Unmarshal([]byte(job.RequestJSON), &snapshot)
+	return snapshot.Task
 }

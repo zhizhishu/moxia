@@ -18,7 +18,6 @@ import (
 	"github.com/zhizhishu/moxia/internal/helper"
 	"github.com/zhizhishu/moxia/internal/utils/log"
 
-	"github.com/google/uuid"
 	"github.com/zhizhishu/moxia/internal/transformer/inbound"
 	transformerModel "github.com/zhizhishu/moxia/internal/transformer/model"
 	"github.com/zhizhishu/moxia/internal/transformer/outbound"
@@ -40,13 +39,22 @@ type imagesGenerationDatum struct {
 	URL           string `json:"url,omitempty"`
 	B64JSON       string `json:"b64_json,omitempty"`
 	RevisedPrompt string `json:"revised_prompt,omitempty"`
+	MimeType      string `json:"mime_type,omitempty"`
+	Role          string `json:"role,omitempty"`
 }
 
 func (ra *relayAttempt) shouldBridgeImageGenerationToImages() bool {
 	if ra == nil || ra.internalRequest == nil || ra.channel == nil {
 		return false
 	}
-	if !ra.internalRequest.IsImageGenerationRequest() {
+	req := ra.internalRequest
+	if req.RawAPIFormat == transformerModel.APIFormatGeminiContents || ra.inboundType == inbound.InboundTypeGemini {
+		return false
+	}
+	if (req.RawAPIFormat == transformerModel.APIFormatOpenAIResponse || ra.inboundType == inbound.InboundTypeOpenAIResponse) && !req.IsDirectImageModelRequest() && req.HasImageGenerationTool() {
+		return false
+	}
+	if !req.IsImageGenerationRequest() {
 		return false
 	}
 	return isImageGenerationRequestCompatibleChannelType(ra.channel.Type)
@@ -385,6 +393,9 @@ func (ra *relayAttempt) ensureResponsesImageResultsBase64(ctx context.Context, r
 			}
 			dataURL, err := ra.downloadImageToBase64DataURL(ctx, u)
 			if err != nil {
+				if errors.Is(err, errImageDownloadTooLarge) {
+					return err
+				}
 				// Best-effort: a fetch failure must not fail an upstream generation that
 				// already succeeded. Leave the URL (no worse than before) — the Responses
 				// result is then a URL rather than base64, which the client can still fetch.
@@ -403,6 +414,7 @@ func (ra *relayAttempt) ensureResponsesImageResultsBase64(ctx context.Context, r
 // allowPrivateImageDownloadHosts is a test-only hook. Production keeps it false so the SSRF
 // guard blocks private/loopback/link-local destinations; tests that serve images from an
 // httptest server (127.0.0.1) flip it true for the duration of the test.
+var errImageDownloadTooLarge = errors.New("image download exceeds 32 MiB")
 var allowPrivateImageDownloadHosts = false
 
 // imageDownloadClient fetches upstream-provided image URLs to satisfy a Responses base64
@@ -467,9 +479,12 @@ func (ra *relayAttempt) downloadImageToBase64DataURL(ctx context.Context, rawURL
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return "", fmt.Errorf("image download returned HTTP %d", resp.StatusCode)
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxDownloadedImageBytes))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxDownloadedImageBytes+1))
 	if err != nil {
 		return "", err
+	}
+	if len(data) > maxDownloadedImageBytes {
+		return "", errImageDownloadTooLarge
 	}
 	if len(data) == 0 {
 		return "", errors.New("image download returned an empty body")
@@ -482,211 +497,4 @@ func (ra *relayAttempt) downloadImageToBase64DataURL(ctx context.Context, rawURL
 		mime = "image/png"
 	}
 	return "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data), nil
-}
-
-func imagesGenerationPayloadFromInternalRequest(req *transformerModel.InternalLLMRequest) (map[string]any, string, error) {
-	if req == nil {
-		return nil, "", errors.New("request is nil")
-	}
-	prompt := imagePromptFromMessages(req.Messages)
-	if strings.TrimSpace(prompt) == "" {
-		return nil, "", errors.New("image generation prompt is required")
-	}
-
-	payload := map[string]any{
-		"prompt": prompt,
-	}
-	if req.User != nil && strings.TrimSpace(*req.User) != "" {
-		payload["user"] = *req.User
-	}
-	// Thread the requested image count so a client asking for n images gets n instead of
-	// always 1. Billing is usage-token based, so cost scales with the upstream usage the
-	// n images produce — no separate n multiplier. Clamp to a sane ceiling so a pathological
-	// n cannot fan out; the upstream still enforces its own per-model limit.
-	if req.N != nil && *req.N > 0 {
-		payload["n"] = min(*req.N, maxImageGenerationN)
-	}
-
-	tool := firstImageGenerationTool(req.Tools)
-	outputFormat := ""
-	if tool != nil {
-		if value := strings.TrimSpace(tool.Background); value != "" {
-			payload["background"] = value
-		}
-		if value := strings.TrimSpace(tool.InputFidelity); value != "" {
-			payload["input_fidelity"] = value
-		}
-		if len(tool.InputImageMask) > 0 {
-			payload["input_image_mask"] = tool.InputImageMask
-		}
-		if value := strings.TrimSpace(tool.Moderation); value != "" {
-			payload["moderation"] = value
-		}
-		if tool.OutputCompression != nil {
-			payload["output_compression"] = *tool.OutputCompression
-		}
-		if value := strings.TrimSpace(tool.OutputFormat); value != "" {
-			payload["output_format"] = value
-			outputFormat = value
-		}
-		if tool.PartialImages != nil {
-			payload["partial_images"] = *tool.PartialImages
-		}
-		if value := strings.TrimSpace(tool.Quality); value != "" {
-			payload["quality"] = value
-		}
-		if value := strings.TrimSpace(tool.Size); value != "" {
-			payload["size"] = value
-		}
-		if tool.Watermark {
-			payload["watermark"] = tool.Watermark
-		}
-	}
-	if outputFormat == "" {
-		outputFormat = "png"
-	}
-	if isAgnesImagesModel(req.Model) {
-		// Emit Agnes-shaped bodies for the chat/responses→images bridge too:
-		// nest response_format/image under extra_body. No-op for non-Agnes and
-		// when neither field is present, so non-Agnes output stays byte-identical.
-		normalizeAgnesImagesPayload(payload)
-	}
-	return payload, outputFormat, nil
-}
-
-func firstImageGenerationTool(tools []transformerModel.Tool) *transformerModel.ImageGeneration {
-	for _, tool := range tools {
-		if tool.ImageGeneration != nil {
-			return tool.ImageGeneration
-		}
-		if strings.EqualFold(strings.TrimSpace(tool.Type), "image_generation") {
-			return &transformerModel.ImageGeneration{}
-		}
-	}
-	return nil
-}
-
-func imagePromptFromMessages(messages []transformerModel.Message) string {
-	var parts []string
-	for _, msg := range messages {
-		role := strings.ToLower(strings.TrimSpace(msg.Role))
-		if role == "assistant" || role == "tool" || role == "function" || role == "system" || role == "developer" {
-			continue
-		}
-		if msg.Content.Content != nil {
-			if text := strings.TrimSpace(*msg.Content.Content); text != "" {
-				parts = append(parts, text)
-			}
-		}
-		for _, part := range msg.Content.MultipleContent {
-			partType := strings.ToLower(strings.TrimSpace(part.Type))
-			if (partType == "text" || partType == "input_text" || partType == "") && part.Text != nil {
-				if text := strings.TrimSpace(*part.Text); text != "" {
-					parts = append(parts, text)
-				}
-			}
-		}
-	}
-	return strings.Join(parts, "\n")
-}
-
-func internalResponseFromImagesGeneration(body io.Reader, requestModel, actualModel, outputFormat string) (*transformerModel.InternalLLMResponse, error) {
-	var imageResp imagesGenerationAPIResponse
-	if err := json.NewDecoder(body).Decode(&imageResp); err != nil {
-		return nil, fmt.Errorf("failed to decode image generation response: %w", err)
-	}
-	return internalResponseFromImagesGenerationAPI(&imageResp, requestModel, actualModel, outputFormat)
-}
-
-func internalResponseFromImagesGenerationAPI(imageResp *imagesGenerationAPIResponse, requestModel, actualModel, outputFormat string) (*transformerModel.InternalLLMResponse, error) {
-	if imageResp == nil {
-		return nil, errors.New("image generation response is nil")
-	}
-	parts := make([]transformerModel.MessageContentPart, 0, len(imageResp.Data)+1)
-	for _, item := range imageResp.Data {
-		url := strings.TrimSpace(item.URL)
-		if b64 := strings.TrimSpace(item.B64JSON); b64 != "" {
-			url = "data:" + imageMediaType(outputFormat) + ";base64," + b64
-		}
-		if url == "" {
-			continue
-		}
-		parts = append(parts, transformerModel.MessageContentPart{
-			Type: "image_url",
-			ImageURL: &transformerModel.ImageURL{
-				URL: url,
-			},
-		})
-	}
-	if len(parts) == 0 {
-		return nil, errors.New("image generation response did not contain image data")
-	}
-
-	finishReason := "stop"
-	modelName := strings.TrimSpace(actualModel)
-	if modelName == "" {
-		modelName = requestModel
-	}
-	created := imageResp.Created
-	if created == 0 {
-		created = time.Now().Unix()
-	}
-	return &transformerModel.InternalLLMResponse{
-		ID:      "img_" + strings.ReplaceAll(uuid.NewString(), "-", ""),
-		Object:  "chat.completion",
-		Created: created,
-		Model:   modelName,
-		Choices: []transformerModel.Choice{
-			{
-				Index: 0,
-				Message: &transformerModel.Message{
-					Role: "assistant",
-					Content: transformerModel.MessageContent{
-						MultipleContent: parts,
-					},
-				},
-				FinishReason: &finishReason,
-			},
-		},
-		Usage: internalUsageFromImagesUsage(imageResp.Usage),
-	}, nil
-}
-
-func imageMediaType(outputFormat string) string {
-	switch strings.ToLower(strings.TrimSpace(outputFormat)) {
-	case "jpg", "jpeg":
-		return "image/jpeg"
-	case "webp":
-		return "image/webp"
-	default:
-		return "image/png"
-	}
-}
-
-func internalUsageFromImagesUsage(u *imagesUsage) *transformerModel.Usage {
-	if u == nil {
-		return nil
-	}
-	promptTokens := int64(u.InputTokenCount())
-	completionTokens := int64(u.OutputTokenCount())
-	totalTokens := int64(u.TotalTokens)
-	if totalTokens == 0 {
-		totalTokens = promptTokens + completionTokens
-	}
-	usage := &transformerModel.Usage{
-		PromptTokens:             promptTokens,
-		CompletionTokens:         completionTokens,
-		TotalTokens:              totalTokens,
-		CacheCreationInputTokens: int64(u.CacheWriteTokenCount()),
-		SeparateCacheInputTokens: u.HasSeparateCacheInputTokens(),
-	}
-	if cached := int64(u.CacheReadTokenCount()); cached > 0 {
-		usage.PromptTokensDetails = &transformerModel.PromptTokensDetails{CachedTokens: cached}
-	}
-	if u.OutputTokensDetails != nil && u.OutputTokensDetails.ReasoningTokens > 0 {
-		usage.CompletionTokensDetails = &transformerModel.CompletionTokensDetails{
-			ReasoningTokens: int64(u.OutputTokensDetails.ReasoningTokens),
-		}
-	}
-	return usage
 }

@@ -127,7 +127,9 @@ type ResponsesWebSearchEvent struct {
 
 // Message represents a message in the conversation.
 type Message struct {
-	Role string `json:"role,omitempty"`
+	// Native result items include incomplete calls without a base64 result.
+	ResponsesImageItems []ResponsesImageData `json:"-"`
+	Role                string               `json:"role,omitempty"`
 	// Content of the message.
 	// string or []ContentPart, be careful about the omitzero tag, it required.
 	// Some framework may depended on the behavior, we should not response the field if not present.
@@ -280,7 +282,16 @@ func (c *MessageContent) UnmarshalJSON(data []byte) error {
 }
 
 // MessageContentPart represents different types of content (text, image, etc.)
+// ResponsesImageData is request-local metadata for a native Responses image item
+// or progress frame. It is never serialized on other protocols.
+type ResponsesImageData struct {
+	Index int
+	Event string
+	Raw   json.RawMessage
+}
+
 type MessageContentPart struct {
+	ResponsesImage *ResponsesImageData `json:"-"`
 	// Type is the type of the content part.
 	// e.g. "text", "image_url"
 	Type string `json:"type"`
