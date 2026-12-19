@@ -16,6 +16,7 @@ func convertToInternalRequest(req *ResponsesRequest) (*model.InternalLLMRequest,
 		Model:                req.Model,
 		Temperature:          req.Temperature,
 		TopP:                 req.TopP,
+		SafetyIdentifier:     req.SafetyIdentifier,
 		Stream:               req.Stream,
 		Store:                req.Store,
 		ServiceTier:          req.ServiceTier,
@@ -157,6 +158,9 @@ func convertToolChoiceToInternal(src *ResponsesToolChoice) *model.ToolChoice {
 			name = src.Function.Name
 		}
 		if name == "" {
+			if strings.EqualFold(strings.TrimSpace(*src.Type), "image_generation") {
+				return &model.ToolChoice{NamedToolChoice: &model.NamedToolChoice{Type: "image_generation"}}
+			}
 			return nil
 		}
 		result.NamedToolChoice = &model.NamedToolChoice{

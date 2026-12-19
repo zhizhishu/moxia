@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"mime"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -48,11 +47,7 @@ func ImagesHandler(endpoint string, c *gin.Context) {
 		resp.Error(c, http.StatusInternalServerError, err.Error())
 		return
 	}
-	defer func() {
-		if cerr := bc.Close(); cerr != nil {
-			log.Warnf("failed to close images body cache: %v", cerr)
-		}
-	}()
+	defer closeImagesBodyCache(bc)
 
 	contentType := c.GetHeader("Content-Type")
 	isMultipart := strings.Contains(strings.ToLower(contentType), "multipart/form-data")
@@ -155,9 +150,8 @@ func ImagesHandler(endpoint string, c *gin.Context) {
 	metrics.RequestUserAgent = c.Request.UserAgent()
 	metrics.SetAccessPlan(routeResult.AccessPlan, routeResult.AccessRouteRule, routeResult.AccessRouteUsed)
 	metrics.SetClientSession(clientSession)
-	metrics.RequestContent = metrics.upstreamBodyLog.contentWithImages(func(capture *imageCapture) string {
-		return buildImagesRequestContentForLogWith(isMultipart, bc, jsonPayload, capture)
-	})
+	var editPrep geminiEditPreparation
+	editPrep.initLog(metrics, endpoint, stream, isMultipart, bc, jsonPayload)
 	// 调试模式：挂记录器（只读观察，关着时 ctx 原样）并记下这次选路。
 	ctx = metrics.enableDebugCapture(ctx, c.Request.Header)
 	metrics.debug.route("primary", group, iter, stickyEnabled)
@@ -255,6 +249,19 @@ runIterator:
 				return
 			}
 
+			var prepared *preparedGeminiEdit
+			if endpoint == "/images/edits" && !stream && !isMultipart {
+				editPrep.selectEditLog(metrics, channel.Type != outbound.OutboundTypeGemini, jsonPayload)
+			}
+			if channel.Type == outbound.OutboundTypeGemini && endpoint == "/images/edits" && !stream {
+				prepared, err = editPrep.forModel(ctx, isMultipart, bc, boundary, jsonPayload, item.ModelName)
+				if err != nil || ctx.Err() != nil {
+					state.lastErr = finishGeminiEditPreparation(ctx, c, err)
+					metrics.Save(ctx, false, state.lastErr, append(allAttempts, iter.Attempts()...))
+					return
+				}
+			}
+
 			log.Infof("images request model %s, mode: %d, forwarding to channel: %s model: %s (attempt %d/%d, key %d/%d, sticky=%t, stream=%t)",
 				requestModel, group.Mode, channel.Name, item.ModelName,
 				iter.Index()+1, iter.Len(), keyIndex+1, len(availableKeys), iter.IsSticky(), stream)
@@ -303,7 +310,7 @@ runIterator:
 				}
 				if channel.Type == outbound.OutboundTypeGemini {
 					defer mirrorGeminiImageResponse(c, &usage, &fwdErr)()
-					statusCode, committed, usage, upstreamCT, fwdErr = geminiImagesAttempt(ctx, endpoint, c, isMultipart, bc, boundary, jsonPayload, stream, channel, usedKey.ChannelKey, metrics, item.ModelName, releaseGate)
+					statusCode, committed, usage, upstreamCT, fwdErr = geminiImagesAttempt(ctx, endpoint, c, isMultipart, bc, boundary, jsonPayload, stream, channel, usedKey.ChannelKey, metrics, item.ModelName, releaseGate, prepared)
 				} else {
 					statusCode, committed, usage, upstreamCT, fwdErr = imagesAttempt(ctx, endpoint, c, bc, isMultipart, boundary, jsonPayload, stream, channel, usedKey.ChannelKey, group.FirstTokenTimeOut, metrics, item.ModelName, releaseGate)
 				}
@@ -493,20 +500,5 @@ runIterator:
 	}
 	state.lastErr = finalErr
 	metrics.Save(ctx, false, finalErr, allAttempts)
-	// SSE 已经开给客户端（只写过心跳/协议外壳，真内容一行都没发）：终态不能再写 JSON。
-	//
-	// 报告 M2：这一层已经写出 200 + text/event-stream，resp.ErrorWithCode 的 JSON 错误体
-	// 既改不了状态行，也不在 SSE 事件里 —— 客户端看到的是“流凭空断了”。改成写一帧
-	// 带内安全错误（同样不带渠道/上游身份）。未开流时下面照旧回 HTTP 错误（状态码语义不变）。
-	if stream && c.Writer.Written() {
-		writeImagesStreamFailure(c, finalErr)
-		return
-	}
-	status, code, message := relayErrorResponse(finalErr, attemptSecrets...)
-	if gateExhausted {
-		// 头部未提交时才写得出节奏提示；Retry-After 口径与 relay.go 相同（固定 1s）。
-		status, code, message = http.StatusTooManyRequests, channelRateLimitedCode, channelRateLimitedMessage
-		c.Header("Retry-After", strconv.Itoa(channelRateLimitedRetryAfterSeconds))
-	}
-	resp.ErrorWithCode(c, status, code, message)
+	writeFinalImagesError(c, stream, gateExhausted, finalErr, attemptSecrets, resp.ErrorWithCode)
 }

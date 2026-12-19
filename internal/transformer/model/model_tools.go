@@ -159,6 +159,13 @@ func (t *ToolChoice) UnmarshalJSON(data []byte) error {
 // parameters. It mirrors the OpenRouter/OpenAI Responses API fields we care
 // about, but is intentionally loose to allow forward-compatibility.
 type ImageGeneration struct {
+	Model           string          `json:"model,omitempty"`
+	Action          string          `json:"action,omitempty"`
+	Complexity      string          `json:"complexity,omitempty"`
+	FrameCount      *int64          `json:"frame_count,omitempty"`
+	FrameDurationMs *int64          `json:"frame_duration_ms,omitempty"`
+	SVG             json.RawMessage `json:"svg,omitempty"`
+
 	// One of opaque, transparent.
 	Background     string         `json:"background,omitempty"`
 	InputFidelity  string         `json:"input_fidelity,omitempty"`

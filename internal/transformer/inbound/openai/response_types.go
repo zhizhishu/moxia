@@ -31,6 +31,7 @@ type ResponsesRequest struct {
 	MaxOutputTokens      *int64                `json:"max_output_tokens,omitempty"`
 	Temperature          *float64              `json:"temperature,omitempty"`
 	TopP                 *float64              `json:"top_p,omitempty"`
+	SafetyIdentifier     *string               `json:"safety_identifier,omitempty"`
 	Reasoning            *ResponsesReasoning   `json:"reasoning,omitempty"`
 	Include              []string              `json:"include,omitempty"`
 	TopLogprobs          *int64                `json:"top_logprobs,omitempty"`
@@ -284,6 +285,12 @@ type ResponsesTool struct {
 	Moderation        string          `json:"moderation,omitempty"`
 	PartialImages     *int64          `json:"partial_images,omitempty"`
 	Watermark         bool            `json:"watermark,omitempty"`
+	Model             string          `json:"model,omitempty"`
+	Action            string          `json:"action,omitempty"`
+	Complexity        string          `json:"complexity,omitempty"`
+	FrameCount        *int64          `json:"frame_count,omitempty"`
+	FrameDurationMs   *int64          `json:"frame_duration_ms,omitempty"`
+	SVG               json.RawMessage `json:"svg,omitempty"`
 }
 
 func (t *ResponsesTool) UnmarshalJSON(data []byte) error {

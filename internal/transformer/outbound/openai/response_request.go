@@ -17,6 +17,7 @@ func ConvertToResponsesRequest(req *model.InternalLLMRequest) *ResponsesRequest 
 		KeyOrder:             append([]string(nil), req.ResponsesKeyOrder...),
 		Temperature:          req.Temperature,
 		TopP:                 req.TopP,
+		SafetyIdentifier:     req.SafetyIdentifier,
 		Stream:               req.Stream,
 		Store:                req.Store,
 		ServiceTier:          req.ServiceTier,
@@ -428,17 +429,23 @@ func convertToolsToResponses(tools []model.Tool, defaultNonStrict bool) []Respon
 			rt := ResponsesTool{
 				Type: "image_generation",
 			}
-			if tool.ImageGeneration != nil {
-				rt.Background = tool.ImageGeneration.Background
-				rt.InputFidelity = tool.ImageGeneration.InputFidelity
-				rt.InputImageMask = tool.ImageGeneration.InputImageMask
-				rt.Moderation = tool.ImageGeneration.Moderation
-				rt.OutputFormat = tool.ImageGeneration.OutputFormat
-				rt.Quality = tool.ImageGeneration.Quality
-				rt.Size = tool.ImageGeneration.Size
-				rt.OutputCompression = tool.ImageGeneration.OutputCompression
-				rt.PartialImages = tool.ImageGeneration.PartialImages
-				rt.Watermark = tool.ImageGeneration.Watermark
+			if image := tool.ImageGeneration; image != nil {
+				rt.Model = image.Model
+				rt.Action = image.Action
+				rt.Complexity = image.Complexity
+				rt.FrameCount = image.FrameCount
+				rt.FrameDurationMs = image.FrameDurationMs
+				rt.SVG = append(json.RawMessage(nil), image.SVG...)
+				rt.Background = image.Background
+				rt.InputFidelity = image.InputFidelity
+				rt.InputImageMask = image.InputImageMask
+				rt.Moderation = image.Moderation
+				rt.OutputFormat = image.OutputFormat
+				rt.Quality = image.Quality
+				rt.Size = image.Size
+				rt.OutputCompression = image.OutputCompression
+				rt.PartialImages = image.PartialImages
+				rt.Watermark = image.Watermark
 			}
 			result = append(result, rt)
 		}
@@ -455,12 +462,18 @@ func convertToolChoiceToResponses(tc *model.ToolChoice) *ResponsesToolChoice {
 	if tc.ToolChoice != nil {
 		result.Mode = tc.ToolChoice
 	} else if tc.NamedToolChoice != nil {
-		toolType := strings.ToLower(tc.NamedToolChoice.Type)
+		toolType := strings.ToLower(strings.TrimSpace(tc.NamedToolChoice.Type))
 		if toolType == "" || toolType == "tool" {
 			toolType = "function"
 		}
+		name := strings.TrimSpace(tc.NamedToolChoice.Function.Name)
+		if toolType == "function" && name == "" {
+			return nil
+		}
 		result.Type = &toolType
-		result.Name = &tc.NamedToolChoice.Function.Name
+		if name != "" {
+			result.Name = &name
+		}
 	}
 	return result
 }

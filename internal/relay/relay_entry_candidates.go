@@ -30,6 +30,7 @@ func dedicatedEndpointSkipReason(channelType outbound.OutboundType) string {
 // runCandidateSweep returns true only for an original handler-return exit.
 func (h *relayHandlerPhases) runCandidateSweep() bool {
 	h.req.iter = h.iter
+	hostedImage := h.requestedResponsesHostedImage()
 attemptChannels:
 	for h.iter.Next() {
 		if clientGone, stopErr := relayStop(h.originalRequest.Context(), h.c.Request.Context(), h.interventionCtx, h.rescueFired); clientGone {
@@ -69,6 +70,10 @@ attemptChannels:
 				h.iter.Skip(channel.ID, 0, channel.Name, "channel disabled")
 				continue
 			}
+		}
+		if hostedImage && !isResponsesHostedImageCandidateCompatible(channel, item) {
+			h.iter.Skip(channel.ID, 0, channel.Name, responsesHostedImageUnsupportedReason)
+			continue
 		}
 		if h.protectionSkip(channel) {
 			continue
@@ -439,5 +444,6 @@ attemptChannels:
 			break
 		}
 	}
+	h.classifyHostedImageExhaustion(hostedImage)
 	return false
 }

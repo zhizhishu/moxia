@@ -38,6 +38,7 @@ type ResponsesRequest struct {
 	MaxOutputTokens      *int64                `json:"max_output_tokens,omitempty"`
 	Temperature          *float64              `json:"temperature,omitempty"`
 	TopP                 *float64              `json:"top_p,omitempty"`
+	SafetyIdentifier     *string               `json:"safety_identifier,omitempty"`
 
 	// KeyOrder is the top-level key sequence the Responses client actually sent. It is
 	// replayed by MarshalJSON so a same-protocol relay emits the body in the client's
@@ -305,6 +306,12 @@ type ResponsesTool struct {
 	Moderation        string          `json:"moderation,omitempty"`
 	PartialImages     *int64          `json:"partial_images,omitempty"`
 	Watermark         bool            `json:"watermark,omitempty"`
+	Model             string          `json:"model,omitempty"`
+	Action            string          `json:"action,omitempty"`
+	Complexity        string          `json:"complexity,omitempty"`
+	FrameCount        *int64          `json:"frame_count,omitempty"`
+	FrameDurationMs   *int64          `json:"frame_duration_ms,omitempty"`
+	SVG               json.RawMessage `json:"svg,omitempty"`
 }
 
 func (t ResponsesTool) MarshalJSON() ([]byte, error) {

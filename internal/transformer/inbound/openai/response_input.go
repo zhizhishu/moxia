@@ -280,6 +280,12 @@ func convertToolsToInternal(tools []ResponsesTool) ([]model.Tool, error) {
 			result = append(result, model.Tool{
 				Type: "image_generation",
 				ImageGeneration: &model.ImageGeneration{
+					Model:             tool.Model,
+					Action:            tool.Action,
+					Complexity:        tool.Complexity,
+					FrameCount:        tool.FrameCount,
+					FrameDurationMs:   tool.FrameDurationMs,
+					SVG:               append(json.RawMessage(nil), tool.SVG...),
 					Background:        tool.Background,
 					InputFidelity:     tool.InputFidelity,
 					InputImageMask:    tool.InputImageMask,

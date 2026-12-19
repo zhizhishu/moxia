@@ -1,13 +1,14 @@
 package relay
 
 import (
+	"bytes"
+	"context"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"image"
-	_ "image/jpeg"
-	"image/png"
 	"io"
 	"mime"
 	"mime/multipart"
@@ -19,37 +20,22 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/zhizhishu/moxia/internal/relay/bodycache"
 	transformerModel "github.com/zhizhishu/moxia/internal/transformer/model"
-	"github.com/zhizhishu/moxia/internal/utils/xurl"
 )
 
 // geminiImageEditInputs converts the existing OpenAI Images edits input surface into
 // Gemini image parts. Generations do not enter this path, so their wire shape stays
 // unchanged. The body cache already enforces the configurable media upload limit.
 func geminiImageEditInputs(isMultipart bool, bc *bodycache.BodyCache, boundary string, payload map[string]any, modelNames ...string) (map[string]any, []*transformerModel.GeminiPart, error) {
+	return geminiImageEditInputsWithContext(context.Background(), isMultipart, bc, boundary, payload, modelNames...)
+}
+
+func geminiImageEditInputsWithContext(ctx context.Context, isMultipart bool, bc *bodycache.BodyCache, boundary string, payload map[string]any, modelNames ...string) (map[string]any, []*transformerModel.GeminiPart, error) {
 	modelName := stringFromPayload(payload, "model")
 	if len(modelNames) > 0 && modelNames[0] != "" {
 		modelName = modelNames[0]
 	}
 	if !isMultipart {
-		if payload == nil {
-			return nil, nil, errors.New("nil image edit payload")
-		}
-		parts, err := geminiImageEditJSONParts(payload)
-		if err != nil {
-			return nil, nil, err
-		}
-		var mask *transformerModel.GeminiPart
-		if v := payload["mask"]; v != nil {
-			if !transformerModel.IsNanoBanana3(modelName) {
-				return nil, nil, errors.New("this model does not support masks")
-			}
-			masks, err := geminiImageEditJSONParts(map[string]any{"image": v})
-			if err != nil {
-				return nil, nil, err
-			}
-			mask = masks[0]
-		}
-		parts, err = geminiReferenceParts(parts, mask, modelName)
+		parts, err := geminiEditSourceParts(ctx, payload, modelName, fetchVerifiedPublicImage, maxDownloadedImageBytes)
 		return payload, parts, err
 	}
 	if bc == nil {
@@ -156,115 +142,6 @@ func geminiImageEditInputs(isMultipart bool, bc *bodycache.BodyCache, boundary s
 	return parsed, parts, err
 }
 
-func geminiImageEditJSONParts(payload map[string]any) ([]*transformerModel.GeminiPart, error) {
-	refs := make([]any, 0, 2)
-	if v, ok := payload["image"]; ok {
-		refs = append(refs, v)
-	}
-	if v, ok := payload["images"]; ok {
-		switch arr := v.(type) {
-		case []any:
-			refs = append(refs, arr...)
-		default:
-			refs = append(refs, arr)
-		}
-	}
-	if len(refs) == 0 {
-		return nil, errors.New("image edit requires at least one source image")
-	}
-	if len(refs) > 16 {
-		return nil, errors.New("too many source images (maximum 16)")
-	}
-	parts := make([]*transformerModel.GeminiPart, 0, len(refs))
-	for _, ref := range refs {
-		var source string
-		switch v := ref.(type) {
-		case string:
-			source = v
-		case map[string]any:
-			if _, hasFileID := v["file_id"]; hasFileID {
-				return nil, errors.New("Gemini image edits require image data, not OpenAI file_id")
-			}
-			switch imageURL := v["image_url"].(type) {
-			case string:
-				source = imageURL
-			case map[string]any:
-				source, _ = imageURL["url"].(string)
-			}
-		}
-		dataURL := xurl.ParseDataURL(strings.TrimSpace(source))
-		if dataURL == nil || !dataURL.IsBase64 || !strings.HasPrefix(strings.ToLower(dataURL.MediaType), "image/") {
-			return nil, errors.New("Gemini image edits require a base64 image data URL or multipart image file")
-		}
-		if _, err := base64.StdEncoding.DecodeString(dataURL.Data); err != nil {
-			return nil, fmt.Errorf("invalid base64 source image: %w", err)
-		}
-		parts = append(parts, &transformerModel.GeminiPart{InlineData: &transformerModel.GeminiBlob{
-			MimeType: dataURL.MediaType, Data: dataURL.Data,
-		}})
-	}
-	return parts, nil
-}
-
-func geminiReferenceParts(parts []*transformerModel.GeminiPart, mask *transformerModel.GeminiPart, name string) ([]*transformerModel.GeminiPart, error) {
-	if !transformerModel.IsNanoBanana3(name) {
-		if mask != nil {
-			return nil, errors.New("this model does not support masks")
-		}
-		return parts, nil
-	}
-	if len(parts) > 14 {
-		return nil, errors.New("too many source images (maximum 14)")
-	}
-	if mask == nil {
-		return parts, nil
-	}
-	if len(parts) != 1 {
-		return nil, errors.New("masked edits require one base image and one mask")
-	}
-	if err := validateGeminiBinaryMask(parts[0], mask); err != nil {
-		return nil, err
-	}
-	parts[0].ImageMetadata = &transformerModel.GeminiImageMetadata{ReferenceType: "BASE_IMAGE"}
-	mask.ImageMetadata = &transformerModel.GeminiImageMetadata{ReferenceType: "MASK"}
-	return append(parts, mask), nil
-}
-
-// Inspect headers before allocating pixels. Never re-encode client images.
-func validateGeminiBinaryMask(base, mask *transformerModel.GeminiPart) error {
-	reader := func(p *transformerModel.GeminiPart) io.Reader {
-		return base64.NewDecoder(base64.StdEncoding, strings.NewReader(p.InlineData.Data))
-	}
-	a, _, err := image.DecodeConfig(reader(base))
-	if err != nil || a.Width > 2048 || a.Height > 2048 {
-		return errors.New("masked edits require a readable base image of at most 2K")
-	}
-	b, err := png.DecodeConfig(reader(mask))
-	if err != nil || a.Width != b.Width || a.Height != b.Height {
-		return errors.New("mask must be a PNG matching the base image dimensions")
-	}
-	img, err := png.Decode(reader(mask))
-	if err != nil {
-		return errors.New("invalid PNG mask")
-	}
-	// Binary alpha masks can carry arbitrary RGB, while an opaque mask must be
-	// black/white. Reject soft alpha or greyscale gradients, do not threshold them.
-	alpha, mono := false, true
-	for y := 0; y < b.Height; y++ {
-		for x := 0; x < b.Width; x++ {
-			r, g, bl, al := img.At(x, y).RGBA()
-			if al != 0 && al != 65535 {
-				return errors.New("mask alpha must be binary")
-			}
-			alpha = alpha || al == 0
-			mono = mono && r == g && g == bl && (r == 0 || r == 65535)
-		}
-	}
-	if !alpha && !mono {
-		return errors.New("opaque mask pixels must be black or white")
-	}
-	return nil
-}
 func geminiImageConfigFromImagesPayload(payload map[string]any) *transformerModel.GeminiImageConfig {
 	cfg := &transformerModel.GeminiImageConfig{
 		AspectRatio: geminiAspectRatioFromImagePayload(payload),
@@ -437,4 +314,101 @@ func geminiImageBadRequest(c *gin.Context, err error) (int, bool, *imagesUsage, 
 	}
 	c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": gin.H{"type": "invalid_request_error", "code": "invalid_image_parameters", "message": message}})
 	return http.StatusBadRequest, true, nil, "", err
+}
+
+func geminiDisplaySize(raw []byte) (int, int, bool) {
+	if len(raw) >= 12 && string(raw[:4]) == "RIFF" && string(raw[8:12]) == "WEBP" {
+		return geminiWebPDimensions(raw)
+	}
+	if len(raw) >= 13 && (string(raw[:6]) == "GIF87a" || string(raw[:6]) == "GIF89a") {
+		return int(binary.LittleEndian.Uint16(raw[6:8])), int(binary.LittleEndian.Uint16(raw[8:10])), true
+	}
+	cfg, format, err := image.DecodeConfig(bytes.NewReader(raw))
+	if err != nil || (format != "png" && format != "jpeg") {
+		return 0, 0, false
+	}
+	if format == "jpeg" {
+		orientation, ok := geminiJPEGOrientation(raw)
+		if !ok {
+			return 0, 0, false
+		}
+		if orientation >= 5 {
+			return cfg.Height, cfg.Width, true
+		}
+	}
+	return cfg.Width, cfg.Height, true
+}
+
+// These fields describe the displayed canvas; no pixel or full-frame allocation.
+func geminiWebPDimensions(raw []byte) (int, int, bool) {
+	end := int64(binary.LittleEndian.Uint32(raw[4:8])) + 8
+	if end < 20 || end > int64(len(raw)) {
+		return 0, 0, false
+	}
+	size := int64(binary.LittleEndian.Uint32(raw[16:20]))
+	if size > end-20 {
+		return 0, 0, false
+	}
+	d := raw[20 : 20+int(size)]
+	switch string(raw[12:16]) {
+	case "VP8X":
+		if len(d) != 10 {
+			break
+		}
+		u24 := func(b []byte) int { return int(b[0]) | int(b[1])<<8 | int(b[2])<<16 }
+		return 1 + u24(d[4:7]), 1 + u24(d[7:10]), true
+	case "VP8L":
+		if len(d) < 5 || d[0] != 0x2f || d[4]>>5 != 0 {
+			break
+		}
+		bits := binary.LittleEndian.Uint32(d[1:5])
+		return 1 + int(bits&0x3fff), 1 + int((bits>>14)&0x3fff), true
+	case "VP8 ":
+		if len(d) < 10 || d[0]&1 != 0 || !bytes.Equal(d[3:6], []byte{0x9d, 1, 0x2a}) {
+			break
+		}
+		return int(binary.LittleEndian.Uint16(d[6:8]) & 0x3fff), int(binary.LittleEndian.Uint16(d[8:10]) & 0x3fff), true
+	}
+	return 0, 0, false
+}
+
+func geminiExifOrientation(tiff []byte) (int, bool) {
+	if len(tiff) < 8 {
+		return 0, false
+	}
+	var order binary.ByteOrder
+	switch string(tiff[:2]) {
+	case "II":
+		order = binary.LittleEndian
+	case "MM":
+		order = binary.BigEndian
+	default:
+		return 0, false
+	}
+	p := int64(order.Uint32(tiff[4:8]))
+	if order.Uint16(tiff[2:4]) != 42 || p < 8 || p > int64(len(tiff))-2 {
+		return 0, false
+	}
+	count := int64(order.Uint16(tiff[p:]))
+	p += 2
+	if count*12+4 > int64(len(tiff))-p {
+		return 0, false
+	}
+	orientation := 0
+	for i := int64(0); i < count; i++ {
+		v := tiff[p+i*12 : p+(i+1)*12]
+		if order.Uint16(v) != 0x0112 {
+			continue
+		}
+		o := int(order.Uint16(v[8:10]))
+		if orientation != 0 || order.Uint16(v[2:]) != 3 || order.Uint32(v[4:]) != 1 || o < 1 || o > 8 {
+			return 0, false
+		}
+		orientation = o
+	}
+	return orientation, true
+}
+
+func geminiImageRequestBodyAndURL(baseURL, modelName, key string, payload map[string]any, prompt string) ([]byte, string, error) {
+	return geminiImageRequestBodyAndURLWithInput(baseURL, modelName, key, payload, prompt, nil)
 }

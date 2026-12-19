@@ -64,7 +64,7 @@ func geminiImagesAttempt(
 	channelKey string,
 	metrics *imagesRelayMetrics,
 	actualModel string,
-	gateTicket *balancer.GateAdmission,
+	gateTicket *balancer.GateAdmission, prepared ...*preparedGeminiEdit,
 ) (statusCode int, written bool, usage *imagesUsage, upstreamCT string, err error) {
 	if endpoint != "/images/generations" && endpoint != "/images/edits" {
 		return 0, false, nil, "", fmt.Errorf("unsupported Gemini images endpoint %s", endpoint)
@@ -82,11 +82,14 @@ func geminiImagesAttempt(
 	modelName := strings.TrimSpace(actualModel)
 	var imageParts []*transformerModel.GeminiPart
 	if endpoint == "/images/edits" {
-		var parseErr error
-		jsonPayload, imageParts, parseErr = geminiImageEditInputs(isMultipart, bc, boundary, jsonPayload, modelName)
-		if parseErr != nil {
-			return geminiImageBadRequest(c, parseErr)
+		edit, err := directOrPreparedGeminiEdit(ctx, prepared, isMultipart, bc, boundary, jsonPayload, modelName)
+		if err != nil {
+			if ctx.Err() != nil {
+				return 0, false, nil, "", ctx.Err()
+			}
+			return geminiImageBadRequest(c, err)
 		}
+		jsonPayload, imageParts = edit.payload, edit.parts
 	}
 	prompt := strings.TrimSpace(stringFromPayload(jsonPayload, "prompt"))
 
@@ -97,7 +100,7 @@ func geminiImagesAttempt(
 		return 0, false, nil, "", errors.New("image generation model is required")
 	}
 
-	body, targetURL, err := geminiImageRequestBodyAndURLWithInput(channel.GetBaseUrl(), modelName, channelKey, jsonPayload, prompt, imageParts)
+	body, targetURL, err := geminiImageRequestBodyAndURLWithInput(channel.GetBaseUrl(), modelName, channelKey, jsonPayload, prompt, imageParts, prepared...)
 	if err != nil {
 		var invalid geminiInputError
 		if errors.As(err, &invalid) {
@@ -169,11 +172,7 @@ func geminiImagesAttempt(
 	return respUp.StatusCode, true, usage, upstreamCT, nil
 }
 
-func geminiImageRequestBodyAndURL(baseURL, modelName, key string, payload map[string]any, prompt string) ([]byte, string, error) {
-	return geminiImageRequestBodyAndURLWithInput(baseURL, modelName, key, payload, prompt, nil)
-}
-
-func geminiImageRequestBodyAndURLWithInput(baseURL, modelName, key string, payload map[string]any, prompt string, imageParts []*transformerModel.GeminiPart) ([]byte, string, error) {
+func geminiImageRequestSpec(modelName string, payload map[string]any, prompt string, imageParts []*transformerModel.GeminiPart) (any, string, error) {
 	if prompt == "" && !(transformerModel.IsNanoBanana3(modelName) && strings.EqualFold(geminiImageOption(payload, "task"), "UPSCALE") && len(imageParts) > 0) {
 		return nil, "", geminiInputError("image generation prompt is required")
 	}
@@ -193,12 +192,7 @@ func geminiImageRequestBodyAndURLWithInput(baseURL, modelName, key string, paylo
 				ImageSize:        imagenImageSizeFromImagesPayload(payload),
 			},
 		}
-		body, err := json.Marshal(reqBody)
-		if err != nil {
-			return nil, "", fmt.Errorf("failed to marshal gemini imagen request: %w", err)
-		}
-		targetURL, err := joinGeminiModelMethod(baseURL, modelName, "predict", key)
-		return body, targetURL, err
+		return reqBody, "predict", nil
 	}
 
 	parts := make([]*transformerModel.GeminiPart, 0, len(imageParts)+1)
@@ -224,12 +218,7 @@ func geminiImageRequestBodyAndURLWithInput(baseURL, modelName, key string, paylo
 	if err := applyGeminiImageControls(&reqBody, modelName, payload); err != nil {
 		return nil, "", geminiInputError(err.Error())
 	}
-	body, err := json.Marshal(reqBody)
-	if err != nil {
-		return nil, "", fmt.Errorf("failed to marshal gemini image generateContent request: %w", err)
-	}
-	targetURL, err := joinGeminiModelMethod(baseURL, modelName, "generateContent", key)
-	return body, targetURL, err
+	return reqBody, "generateContent", nil
 }
 
 func joinGeminiModelMethod(baseURL, modelName, method, key string) (string, error) {
@@ -566,4 +555,15 @@ func normalizeAgnesImagesPayload(payload map[string]any) {
 }
 func sanitizeNanoBananaRequest(req *http.Request) error {
 	return outGemini.SanitizeNanoBananaRequest(req)
+}
+
+func directOrPreparedGeminiEdit(ctx context.Context, prepared []*preparedGeminiEdit, multi bool, bc *bodycache.BodyCache, boundary string, payload map[string]any, name string) (*preparedGeminiEdit, error) {
+	if len(prepared) > 0 && prepared[0] != nil {
+		return prepared[0], nil
+	}
+	payload, parts, err := geminiImageEditInputsWithContext(ctx, multi, bc, boundary, payload, name)
+	if err != nil {
+		return nil, err
+	}
+	return &preparedGeminiEdit{payload: payload, parts: parts}, nil
 }
