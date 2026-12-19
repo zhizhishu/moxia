@@ -69,7 +69,12 @@ func (b *multiImageBarrier) wait(ctx context.Context) error {
 	case <-release:
 		return nil
 	case <-ctx.Done():
-		return ctx.Err()
+		select {
+		case <-release:
+			return nil
+		default:
+			return ctx.Err()
+		}
 	case <-timer.C:
 		b.mu.Lock()
 		b.failures++
