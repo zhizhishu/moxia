@@ -3,9 +3,12 @@ package op
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/zhizhishu/moxia/internal/db"
 	"github.com/zhizhishu/moxia/internal/model"
+	"github.com/zhizhishu/moxia/internal/utils/log"
+	"gorm.io/gorm"
 )
 
 // UserCanRelay 是中继请求唯一的一道额度闸，现在是「检查 + 预留」的原子步骤。
@@ -44,6 +47,9 @@ func UserCanRelay(userID int, ctx context.Context) (float64, error) {
 	}
 	if user.IsAdmin() {
 		return 0, nil
+	}
+	if err := userBillingReviewError(user.ID); err != nil {
+		return 0, err
 	}
 	user, err = UserRefreshMonthlyWindow(user.ID, ctx)
 	if err != nil {
@@ -133,6 +139,9 @@ func UserHasBalance(userID int, amount float64, ctx context.Context) (bool, erro
 	if user.IsAdmin() {
 		return true, nil
 	}
+	if err := userBillingReviewError(user.ID); err != nil {
+		return false, err
+	}
 	user, err = UserRefreshMonthlyWindow(user.ID, ctx)
 	if err != nil {
 		return false, err
@@ -170,6 +179,9 @@ func UserRelayRemaining(userID int, ctx context.Context) (float64, bool, error) 
 	if !user.IsActive() {
 		return 0, false, fmt.Errorf("user is disabled")
 	}
+	if err := userBillingReviewError(user.ID); err != nil {
+		return 0, false, err
+	}
 	user, err = UserRefreshMonthlyWindow(user.ID, ctx)
 	if err != nil {
 		return 0, false, err
@@ -198,23 +210,38 @@ func UserRecordUsage(userID int, cost float64, ctx context.Context) error {
 	if user.IsAdmin() {
 		return nil
 	}
-	user, err = UserRefreshMonthlyWindow(user.ID, ctx)
-	if err != nil {
+	if err := userBillingReviewError(user.ID); err != nil {
 		return err
 	}
+	p := userBillingPendingFor(user.ID)
 	if userMonthlyActive(user) {
-		user.MonthlyUsed += cost
-		if err := db.GetDB().WithContext(ctx).Model(&model.User{}).Where("id = ?", user.ID).Update("monthly_used", user.MonthlyUsed).Error; err != nil {
-			return fmt.Errorf("failed to record monthly usage: %w", err)
+		now := time.Now()
+		next := nextMonthlyReset(now).Unix()
+		if p.monthly > 0 && p.resetAt != user.MonthlyResetAt {
+			// Admission/admin may already have opened a later daily window.
+			// Yesterday's unpublished aggregate must not become today's usage.
+			p.monthly, p.reset, p.oldReset = 0, false, 0
 		}
-		userCache.Set(user.ID, user)
-		return nil
-	}
-	user.Balance = maxFloat(user.Balance-cost, 0)
-	if err := db.GetDB().WithContext(ctx).Model(&model.User{}).Where("id = ?", user.ID).Update("balance", user.Balance).Error; err != nil {
-		return fmt.Errorf("failed to deduct balance: %w", err)
+		if !(user.MonthlyResetAt > now.Unix() && user.MonthlyResetAt <= next) {
+			p.oldReset, p.reset, p.monthly = user.MonthlyResetAt, true, 0
+			user.MonthlyResetAt, user.MonthlyUsed = next, 0
+		}
+		p.resetAt = user.MonthlyResetAt
+		p.monthly += cost
+		user.MonthlyUsed += cost
+		p.floor = user.MonthlyUsed
+	} else {
+		user.Balance = maxFloat(user.Balance-cost, 0)
+		p.debit += cost
+		p.ceiling = user.Balance
 	}
 	userCache.Set(user.ID, user)
+	userBillingSetPending(user.ID, p)
+	// Callers treat an error as uncharged (notably precharges and realtime).
+	// A queued debit is accepted: only the flusher may retry this delta.
+	if err := userBillingPersistLocked(ctx, user.ID, p); err != nil {
+		log.Warnf("user billing debit retained for user %d: %v", user.ID, err)
+	}
 	return nil
 }
 
@@ -243,22 +270,33 @@ func UserRefundUsage(userID int, cost float64, ctx context.Context) error {
 	if user.IsAdmin() {
 		return nil
 	}
+	// Preserve debit/refund order, especially when either operation clamps at zero.
+	if p := userBillingPendingFor(user.ID); p != (userBillingDelta{}) {
+		if err := userBillingPersistLocked(ctx, user.ID, p); err != nil {
+			return err
+		}
+	}
 	user, err = UserRefreshMonthlyWindow(user.ID, ctx)
 	if err != nil {
 		return err
 	}
+	column, expr := "balance", gorm.Expr("balance + ?", cost)
 	if userMonthlyActive(user) {
-		user.MonthlyUsed = maxFloat(user.MonthlyUsed-cost, 0)
-		if err := db.GetDB().WithContext(ctx).Model(&model.User{}).Where("id = ?", user.ID).Update("monthly_used", user.MonthlyUsed).Error; err != nil {
-			return fmt.Errorf("failed to refund monthly usage: %w", err)
-		}
-		userCache.Set(user.ID, user)
-		return nil
+		column, expr = "monthly_used", gorm.Expr("CASE WHEN monthly_used >= ? THEN monthly_used - ? ELSE 0 END", cost, cost)
 	}
-	user.Balance = roundBalance(user.Balance + cost)
-	if err := db.GetDB().WithContext(ctx).Model(&model.User{}).Where("id = ?", user.ID).Update("balance", user.Balance).Error; err != nil {
-		return fmt.Errorf("failed to refund balance: %w", err)
+	var fresh model.User
+	if err := db.WriteExec(ctx, func(conn *gorm.DB) error {
+		return conn.Transaction(func(tx *gorm.DB) error {
+			q := tx.Model(&model.User{}).Where("id = ?", user.ID)
+			if err := q.Update(column, expr).Error; err != nil {
+				return err
+			}
+			return userBillingReadMoney(tx, user.ID, &fresh)
+		})
+	}); err != nil {
+		return fmt.Errorf("failed to refund usage: %w", err)
 	}
-	userCache.Set(user.ID, user)
+	fresh.Balance = roundBalance(fresh.Balance)
+	userCacheMergeMoney(fresh)
 	return nil
 }

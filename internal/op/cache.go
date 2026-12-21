@@ -2,12 +2,14 @@ package op
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/zhizhishu/moxia/internal/db"
 	"github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/snapshot"
+	"gorm.io/gorm"
 )
 
 const cacheOperationTimeout = 60 * time.Second
@@ -27,7 +29,12 @@ func (requestAuditDBRecorder) Begin() func(*model.RequestAuditRecord) error {
 		return nil
 	}
 	return func(rec *model.RequestAuditRecord) error {
-		return store.Create(rec).Error
+		return db.WriteExec(context.Background(), func(conn *gorm.DB) error {
+			if db.GetDB() != store {
+				return errors.New("audit database changed before record was saved")
+			}
+			return conn.Create(rec).Error
+		})
 	}
 }
 
@@ -79,29 +86,7 @@ func refreshRuntimeCaches(ctx context.Context) error {
 func SaveCache() error {
 	ctx, cancel := context.WithTimeout(context.Background(), cacheOperationTimeout)
 	defer cancel()
-	if err := StatsSaveDB(ctx); err != nil {
-		return err
-	}
-	if err := ChannelKeySaveDB(ctx); err != nil {
-		return err
-	}
-	if err := RelayLogSaveDBTask(ctx); err != nil {
-		return err
-	}
-	// relay IP 审计改成周期批量落库后(见 UserRecordRelayIP), 优雅退出时把待落库的
-	// last_relay_ip/at 余量刷进 DB, 否则最多丢一个周期(1 分钟)的审计更新。
-	if err := UserRelayIPSaveDB(ctx); err != nil {
-		return err
-	}
-	// 用户 IP / 客户端来源记录同理：退出前把内存里攒的刷进 DB。
-	if err := UserAccessSaveDB(ctx); err != nil {
-		return err
-	}
-	if err := UserClientSaveDB(ctx); err != nil {
-		return err
-	}
-	if err := APIKeyLastUsedSaveDB(ctx); err != nil {
-		return err
-	}
-	return nil
+	billingErr := UserBillingFlushPending(ctx)
+	return errors.Join(billingErr, StatsSaveDB(ctx), ChannelKeySaveDB(ctx), RelayLogSaveDBTask(ctx),
+		UserRelayIPSaveDB(ctx), UserAccessSaveDB(ctx), UserClientSaveDB(ctx), APIKeyLastUsedSaveDB(ctx))
 }

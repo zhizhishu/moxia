@@ -31,13 +31,21 @@ func RelayLogSaveDBTask(ctx context.Context) error {
 		cleanupErr := relayLogCleanup(ctx)
 		// 日志删完再清扫图片：刚失去最后一条引用的文件这一轮就能看到。
 		relayLogImageSweepLogged(ctx, RelayLogImageOrphanGrace)
+		_, freedChunkBytes, sweepErr := RelayLogSweepOrphanBodyChunks(ctx, 2000)
+		relayLogInvalidateFreedChunks(freedChunkBytes)
+		compacted, savedLegacyBytes, compactErr := RelayLogCompactLegacyBodies(ctx, 128, 20*time.Second)
+		if compacted > 0 || freedChunkBytes > 0 || savedLegacyBytes > 0 {
+			if reclaimErr := RelayLogReclaimDeadSpace(ctx); reclaimErr != nil {
+				log.Debugf("relay log chunk-space reclaim: %v", reclaimErr)
+			}
+		}
 		// 用量汇总按自己的保留天数（stats_keep_period）清理，与日志清理互不影响。
 		rollupErr := StatsUsageRollupCleanup(ctx)
 		// 脱敏实证遥测（redact_events）也有自己的短留存（redact_audit_keep_days：
 		// 0 = 只记统计、不存原文片段，统计行按 30 天保留）。失败只并入错误，
 		// 不改变 relay_logs 与 stats_usage_rollups 的行为。
 		_, auditErr := RedactEventsPrune(ctx, RedactAuditKeepDays())
-		return errors.Join(flushErr, cleanupErr, rollupErr, auditErr)
+		return errors.Join(flushErr, cleanupErr, rollupErr, auditErr, sweepErr, compactErr)
 	}
 	// 不落库时不会再存新图，但以前存的照样要过期、照样受容量上限约束。
 	relayLogImageSweepLogged(ctx, RelayLogImageOrphanGrace)
@@ -102,6 +110,7 @@ func relayLogApproxBytes(relayLog model.RelayLog) int64 {
 		len(relayLog.ChannelName) +
 		len(relayLog.ActualModelName) +
 		len(relayLog.RequestContent) +
+		len(relayLog.UpstreamRequestBody) +
 		len(relayLog.ResponseContent) +
 		len(relayLog.Error) +
 		256

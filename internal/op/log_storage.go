@@ -70,7 +70,7 @@ func relayLogColumnBytesSQL(column string, hasOctetLength bool) string {
 //
 //	len(RequestModelName) + len(RequestEndpoint) + len(RequestPath) +
 //	len(RequestAPIKeyName) + len(ChannelName) + len(ActualModelName) +
-//	len(RequestContent) + len(ResponseContent) + len(Error) +
+//	len(RequestContent) + len(UpstreamRequestBody) + len(ResponseContent) + len(Error) +
 //	json.Marshal(Attempts) 的长度 + json.Marshal(DebugInfo) 的长度 + 256
 func relayLogBytesSQL(hasOctetLength bool) string {
 	col := func(name string) string { return relayLogColumnBytesSQL(name, hasOctetLength) }
@@ -82,6 +82,7 @@ func relayLogBytesSQL(hasOctetLength bool) string {
 		" + " + col("channel_name") +
 		" + " + col("actual_model_name") +
 		" + " + col("request_content") +
+		" + " + col("upstream_request_body") +
 		" + " + col("response_content") +
 		" + " + col("error") +
 		" + " + col("attempts") +
@@ -113,8 +114,8 @@ var errLogStorageChanged = errors.New("log storage changed; retry measurement")
 var errLogStorageCalculating = errors.New("log storage calculation in progress")
 
 type relayLogStorageMeasurement struct {
-	MainBytes, IndexBytes, OrphanBytes, Rows, Upper int64
-	Generation                                      uint64
+	MainBytes, IndexBytes, ChunkBytes, OrphanBytes, Rows, Upper int64
+	Generation                                                  uint64
 }
 
 func relayLogStorageEpoch() (uint64, error) {
@@ -191,6 +192,12 @@ func relayLogMeasureStorage(ctx context.Context, conn *gorm.DB, scope *model.Rel
 	if err == nil {
 		err = conn.WithContext(pageCtx).Model(&model.RelayLog{}).Select("COALESCE(MAX(id),0)").Scan(&total.Upper).Error
 	}
+	if err == nil && (scope == nil || (scope.UserID == 0 && scope.APIKeyID == 0 &&
+		scope.Endpoint == "" && scope.Provider == "" && scope.Model == "" && scope.RequestSource == "" &&
+		scope.Severity == "" && !scope.RetriedOnly && !scope.HideModelTest &&
+		scope.UpstreamModelMismatch == nil && strings.TrimSpace(scope.Search) == "")) {
+		total.ChunkBytes, err = relayLogStoredChunkBytes(pageCtx, conn)
+	}
 	hasIndex := false
 	if err == nil && includeIndex {
 		hasIndex, err = relayLogStorageHasIndex(pageCtx, conn)
@@ -263,11 +270,11 @@ func relayLogMeasureStorage(ctx context.Context, conn *gorm.DB, scope *model.Rel
 }
 
 func relayLogStoredBytes(ctx context.Context, scope *model.RelayLogScope) (int64, int64, error) {
-	result, err := relayLogMeasureStorage(ctx, db.GetDB(), scope, false)
-	return result.MainBytes, result.Rows, err
+	result, err := relayLogMeasureStorage(ctx, db.GetReadDB(), scope, false)
+	return result.MainBytes + result.ChunkBytes, result.Rows, err
 }
 
 func relayLogSearchIndexBytes(ctx context.Context) (int64, error) {
-	result, err := relayLogMeasureStorage(ctx, db.GetDB(), nil, true)
+	result, err := relayLogMeasureStorage(ctx, db.GetReadDB(), nil, true)
 	return result.IndexBytes, err
 }

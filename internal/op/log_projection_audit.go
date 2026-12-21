@@ -88,13 +88,15 @@ func RelayLogGetByID(ctx context.Context, id int64, scope *model.RelayLogScope) 
 	}
 	relayLogCacheLock.Unlock()
 	var item model.RelayLog
-	query := db.GetDB().WithContext(ctx).Where("id = ?", id)
+	query := db.GetReadDB().WithContext(ctx).Where("id = ?", id)
 	query = relayLogApplyScope(query, scope)
 	if err := query.First(&item).Error; err != nil {
 		return nil, err
 	}
 	if scope != nil && scope.Redact {
 		item = RelayLogRedact(item)
+	} else if err := RelayLogHydrateBodyPtr(ctx, &item); err != nil {
+		return nil, err
 	}
 	return withSanitizedAuditReport(&item), nil
 }
@@ -125,17 +127,21 @@ func RelayLogMarkAudited(ctx context.Context, logID int64, verdict string, score
 	if logID <= 0 {
 		return nil
 	}
-	result := db.GetDB().WithContext(ctx).Model(&model.RelayLog{}).
-		Where("id = ? AND (model_audit_verdict IS NULL OR model_audit_verdict = '')", logID).
-		Updates(map[string]any{
-			"model_audit_verdict":   verdict,
-			"model_audit_score":     score,
-			"model_audit_finding_n": findingN,
-			"model_audit_trigger":   trigger,
-			"model_audit_report":    reportJSON,
-		})
-	if result.Error != nil {
+	var affected int64
+	if err := db.WriteExec(ctx, func(conn *gorm.DB) error {
+		result := conn.Model(&model.RelayLog{}).
+			Where("id = ? AND (model_audit_verdict IS NULL OR model_audit_verdict = '')", logID).
+			Updates(map[string]any{
+				"model_audit_verdict":   verdict,
+				"model_audit_score":     score,
+				"model_audit_finding_n": findingN,
+				"model_audit_trigger":   trigger,
+				"model_audit_report":    reportJSON,
+			})
+		affected = result.RowsAffected
 		return result.Error
+	}); err != nil {
+		return err
 	}
 	// 库里改了，内存缓存里的同一行也必须跟着改 —— 否则详情接口会返回"没检测过"。
 	//
@@ -148,7 +154,7 @@ func RelayLogMarkAudited(ctx context.Context, logID int64, verdict string, score
 	//
 	// 这里只在 RowsAffected>0 时同步：0 表示"库里已有更早的结论占位"，此时以库里
 	// 的旧结论为准，缓存不能拿新值去覆盖它 —— 那会破坏"先到先得"语义。
-	if result.RowsAffected > 0 {
+	if affected > 0 {
 		relayLogApplyAuditToCache(logID, verdict, score, findingN, trigger, reportJSON)
 	}
 	return nil

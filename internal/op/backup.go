@@ -17,7 +17,7 @@ import (
 const dbDumpVersion = 3
 
 func DBExportAll(ctx context.Context, includeLogs, includeStats bool) (*model.DBDump, error) {
-	conn := db.GetDB().WithContext(ctx)
+	conn := db.GetReadDB().WithContext(ctx)
 
 	d := &model.DBDump{
 		Version:      dbDumpVersion,
@@ -75,6 +75,9 @@ func DBExportAll(ctx context.Context, includeLogs, includeStats bool) (*model.DB
 	if includeLogs {
 		if err := conn.Find(&d.RelayLogs).Error; err != nil {
 			return nil, fmt.Errorf("export relay_logs: %w", err)
+		}
+		if err := RelayLogHydrateBodies(ctx, d.RelayLogs); err != nil {
+			return nil, fmt.Errorf("hydrate relay_logs: %w", err)
 		}
 	}
 
@@ -156,10 +159,9 @@ func DBImportIncremental(ctx context.Context, dump *model.DBDump) (*model.DBImpo
 		return nil, fmt.Errorf("unsupported dump version: %d", dump.Version)
 	}
 
-	conn := db.GetDB().WithContext(ctx)
 	res := &model.DBImportResult{RowsAffected: map[string]int64{}}
 
-	err := conn.Transaction(func(tx *gorm.DB) error {
+	err := db.WriteTx(ctx, func(tx *gorm.DB) error {
 		// base tables
 		if n, err := createDoNothing(tx, dump.Users); err != nil {
 			return fmt.Errorf("import users: %w", err)

@@ -56,8 +56,8 @@ func relayLogStorageMeasured(ctx context.Context, scope *model.RelayLogScope) (r
 	if err != nil {
 		return relayLogStorageMeasurement{}, err
 	}
-	conn := db.GetDB()
-	key := relayLogStorageCacheKey{conn, string(encoded)}
+	readConn := db.GetReadDB()
+	key := relayLogStorageCacheKey{db.GetDB(), string(encoded)}
 	for {
 		if err := ctx.Err(); err != nil {
 			return relayLogStorageMeasurement{}, err
@@ -97,7 +97,7 @@ func relayLogStorageMeasured(ctx context.Context, scope *model.RelayLogScope) (r
 				measureCtx, cancel := context.WithTimeout(context.Background(), relayLogStorageMeasureTimeout)
 				defer cancel()
 				includeIndex := copiedScope == nil || (copiedScope.UserID == 0 && copiedScope.APIKeyID == 0)
-				measurement, queryErr := relayLogMeasureStorage(measureCtx, conn, copiedScope, includeIndex)
+				measurement, queryErr := relayLogMeasureStorage(measureCtx, readConn, copiedScope, includeIndex)
 				ttl := relayLogStorageTTL
 				if queryErr != nil {
 					ttl = 15 * time.Second
@@ -128,7 +128,7 @@ func relayLogCachedStoredBytes(ctx context.Context, scope *model.RelayLogScope) 
 	if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
 		return 0, errLogStorageCalculating
 	}
-	return result.MainBytes + result.IndexBytes, err
+	return result.MainBytes + result.IndexBytes + result.ChunkBytes, err
 }
 
 // relayLogStorageInfoBounded combines cached SQL totals with live settings and pending logs.
@@ -160,4 +160,13 @@ func relayLogStorageInfoBounded(ctx context.Context, scope *model.RelayLogScope)
 		MaxBytes:    maxBytes,
 		MaxGB:       maxGB,
 	}, nil
+}
+
+func relayLogInvalidateFreedChunks(freed int64) {
+	if freed > 0 {
+		relayLogStorageCache.Lock()
+		relayLogStorageCache.generation++
+		clear(relayLogStorageCache.entries)
+		relayLogStorageCache.Unlock()
+	}
 }

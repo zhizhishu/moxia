@@ -177,6 +177,11 @@ func backfillLegacyOwnership(ctx context.Context) error {
 }
 
 func userRefreshCache(ctx context.Context) error {
+	// Rare full reload: fence the DB snapshot through publication against money writers.
+	for i := range userLocks {
+		userLocks[i].Lock()
+		defer userLocks[i].Unlock()
+	}
 	var users []model.User
 	if err := db.GetDB().WithContext(ctx).Find(&users).Error; err != nil {
 		return err
@@ -188,6 +193,7 @@ func userRefreshCache(ctx context.Context) error {
 		byID[user.ID] = user
 		byName[normalizeUsername(user.Username)] = user.ID
 	}
+	userOverlayPendingBilling(byID)
 	userCache.ReplaceAll(byID)
 	userNameIDMap.ReplaceAll(byName)
 	return nil
@@ -223,7 +229,7 @@ func UserGet(id int) (model.User, error) {
 		return model.User{}, fmt.Errorf("user not found")
 	}
 	user.Normalize()
-	return user, nil
+	return userBillingLimitCached(user), nil
 }
 
 func UserGetByUsername(username string) (model.User, error) {

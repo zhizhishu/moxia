@@ -48,7 +48,7 @@ func RelayLogClear(ctx context.Context, scope *model.RelayLogScope) error {
 
 	for {
 		var clearIDs []int64
-		if err := relayLogApplyScope(db.GetDB().WithContext(ctx).Model(&model.RelayLog{}), scope).
+		if err := relayLogApplyScope(db.GetReadDB().WithContext(ctx).Model(&model.RelayLog{}), scope).
 			Order("id ASC").Limit(relayLogDeleteChunk).Pluck("id", &clearIDs).Error; err != nil {
 			return err
 		}
@@ -56,7 +56,7 @@ func RelayLogClear(ctx context.Context, scope *model.RelayLogScope) error {
 			break
 		}
 		if err := statsRollupWrite(func() error {
-			return db.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			return db.WriteTx(ctx, func(tx *gorm.DB) error {
 				return relayLogDeleteBatchTx(tx, clearIDs)
 			})
 		}); err != nil {
@@ -67,5 +67,6 @@ func RelayLogClear(ctx context.Context, scope *model.RelayLogScope) error {
 	// 清空是用户想立刻腾出空间：没了引用的图片马上删（只给正在落库的留一分钟）。
 	// 清扫开头会删掉指向已不存在日志的引用行，上面 Pluck 失败的分支也一样兜得住。
 	relayLogImageSweepLogged(ctx, relayLogImageClearGrace)
+	_, _, _ = RelayLogSweepOrphanBodyChunks(ctx, 5000)
 	return nil
 }

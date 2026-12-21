@@ -30,7 +30,7 @@ import (
 
 // statsOldestLogTime 是库里日志、折叠用量与内存队列里最早的时间；MIN(time) 由时间索引直接给出。
 func statsOldestLogTime(ctx context.Context) (int64, error) {
-	conn := db.GetDB().WithContext(ctx)
+	conn := db.GetReadDB().WithContext(ctx)
 	var oldest sql.NullInt64
 	if err := conn.Raw("SELECT MIN(time) FROM relay_logs").Scan(&oldest).Error; err != nil {
 		return 0, err
@@ -239,7 +239,7 @@ func statsResolveNames(ctx context.Context, by string, items []model.StatsBreakd
 			ids = append(ids, item.ID)
 		}
 	}
-	conn := db.GetDB().WithContext(ctx)
+	conn := db.GetReadDB().WithContext(ctx)
 	names := make(map[int]string, len(ids))
 	owners := make(map[int]int)
 	switch by {

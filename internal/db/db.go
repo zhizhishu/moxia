@@ -1,7 +1,10 @@
 package db
 
 import (
+	"database/sql"
+	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 
@@ -13,30 +16,20 @@ import (
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
+	"gorm.io/gorm/schema"
 )
 
-var db *gorm.DB
+var db, readDB *gorm.DB
 
 const maxIdleConns = 10
 
 func InitDB(dbType, dsn string, debug bool) error {
+	_ = closeReadDB()
 	var err error
-	// SkipDefaultTransaction: GORM otherwise wraps every single Create/Update/Delete in
-	// its own BEGIN...COMMIT. On SQLite (single-writer) with a large connection pool this
-	// makes concurrent per-request writes (relay log / stats / ip / usage / session) all
-	// issue BEGIN at once, which collides as "cannot start a transaction within a
-	// transaction" and holds the write lock long enough to cascade into database-is-locked
-	// (SQLITE_BUSY) across every log/stats write AND the log-list reads. Single statements
-	// are already atomic, so the wrapper buys nothing here; skipping it turns each write
-	// into one short bare statement. Explicit Transaction()/Begin() calls (admin CRUD) keep
-	// their own transactions and are unaffected. Harmless for MySQL/Postgres.
-	// CreateBatchSize caps how many rows GORM binds per INSERT on a batch Create. The
-	// async relay-log flusher can hand Create() the whole pending queue (up to 500 rows);
-	// RelayLog has ~60 columns, so an unbounded batch would bind ~30k parameters — perilously
-	// close to SQLite's default 32766 bound-variable cap, i.e. one poison-scale flush away
-	// from every full-queue write failing with "too many SQL variables" exactly when the DB
-	// is already behind. Splitting at 100 rows/statement keeps every INSERT well under the cap
-	// (and under MySQL's max_allowed_packet) with no behaviour change to callers.
+	// Single-statement writes are already atomic. Do not wrap each relay log, stats,
+	// or session write in BEGIN/COMMIT and force SQLite writers to fight for locks.
+	// Explicit transactions remain unchanged. Limit batches to 100 rows to stay
+	// below SQLite's bind-variable and MySQL's packet limits for wide relay logs.
 	gormConfig := gorm.Config{Logger: logger.Discard, SkipDefaultTransaction: true, CreateBatchSize: 100}
 	if debug {
 		gormConfig.Logger = logger.Default.LogMode(logger.Info)
@@ -61,11 +54,7 @@ func InitDB(dbType, dsn string, debug bool) error {
 	if err != nil {
 		return err
 	}
-
-	sqlDB.SetMaxIdleConns(maxIdleConns)
-	sqlDB.SetMaxOpenConns(100)
-	sqlDB.SetConnMaxLifetime(time.Hour)
-	sqlDB.SetConnMaxIdleTime(10 * time.Minute)
+	configurePool(dbType, sqlDB)
 
 	if err := migrate.BeforeAutoMigrate(db); err != nil {
 		return err
@@ -109,6 +98,8 @@ func InitDB(dbType, dsn string, debug bool) error {
 		&model.StatsUsageRollup{},
 		&model.RelayLog{},
 		&model.RelayLogImage{},
+		&model.RelayLogBodyChunk{},
+		&model.RelayLogBodyRef{},
 		// 🔴 日志搜索投影表与它的回填标记同样必须在这份名单里，理由与下面的检测表相同：
 		// 只靠 migrate/014 建表，等于把"表在不在"押在一次性迁移的执行历史上。
 		// 名单里有它，任何老库（014 记成已执行而表不在、表被删过、标记表是旧结构）
@@ -164,6 +155,9 @@ func InitDB(dbType, dsn string, debug bool) error {
 	if err := dropMySQLTextDefaults(db, autoMigrateModels); err != nil {
 		return err
 	}
+	if err := prepareBodyChunkSchema(db); err != nil {
+		return err
+	}
 	if err := db.AutoMigrate(autoMigrateModels...); err != nil {
 		return err
 	}
@@ -175,6 +169,11 @@ func InitDB(dbType, dsn string, debug bool) error {
 	}
 	if err := migrate.AfterAutoMigrate(db); err != nil {
 		return err
+	}
+	if dbType == "sqlite" {
+		if err := attachSQLiteReadPool(dsn, &gormConfig); err != nil {
+			return err
+		}
 	}
 	// Postgres: schema changes during migrations can invalidate cached prepared plans
 	// (e.g. "cached plan must not change result type"). The pgx driver keeps its own
@@ -189,54 +188,57 @@ func InitDB(dbType, dsn string, debug bool) error {
 	return nil
 }
 
+func configurePool(dbType string, sqlDB *sql.DB) {
+	if dbType == "sqlite" {
+		sqlDB.SetMaxIdleConns(4)
+		sqlDB.SetMaxOpenConns(16)
+	} else {
+		sqlDB.SetMaxIdleConns(maxIdleConns)
+		sqlDB.SetMaxOpenConns(100)
+	}
+	sqlDB.SetConnMaxLifetime(time.Hour)
+	sqlDB.SetConnMaxIdleTime(10 * time.Minute)
+}
+
+func attachSQLiteReadPool(dsn string, gormConfig *gorm.Config) error {
+	if !isSQLiteFileDSN(dsn) {
+		return nil
+	}
+	var err error
+	readDB, err = initSQLiteReadOnly(dsn, gormConfig)
+	return err
+}
+
+// PostgreSQL has no BLOB type. Only this pool’s cached model schema uses bytea.
+func prepareBodyChunkSchema(conn *gorm.DB) error {
+	if conn.Dialector.Name() != "postgres" {
+		return nil
+	}
+	stmt := &gorm.Statement{DB: conn}
+	if err := stmt.Parse(&model.RelayLogBodyChunk{}); err != nil {
+		return err
+	}
+	stmt.Schema.LookUpField("Data").DataType = schema.Bytes
+	return nil
+}
+
 // SQLiteBusyTimeoutMs 是每条 SQLite 连接的默认 busy_timeout（DSN 里设置）。
 // 后台 WAL 检查点会在借来的连接上临时调低它，用完必须恢复成这个值再还回连接池。
-const SQLiteBusyTimeoutMs = 5000
+const SQLiteBusyTimeoutMs = 30000
 
-// SQLiteJournalSizeLimitBytes 是 PRAGMA journal_size_limit 的取值：128 MiB。
-//
-// 为什么必须设：WAL 模式下 SQLite 检查点之后**不会**截短 -wal 文件，而是从头覆盖复用
-// （覆盖比追加快）。默认值 -1 = 不限，所以 -wal 只要被撑大过一次（启动回填/迁移期间有
-// 长读者挡住检查点回绕、日志全表扫描等），就会永远停在历史最高水位——生产上 data.db-wal
-// 一直是 9.48 GB 就是这样来的。设了上限后，每次 WAL 回绕（reset）或提交时，SQLite 会
-// 把超出上限的部分截掉。
-//
-// 为什么是 128 MiB（不是 0，也不是更大）：
-//   - wal_autocheckpoint 保持默认 1000 页（4 KiB 页 ≈ 4 MiB），正常写入下 WAL 只有几 MiB，
-//     128 MiB 对稳态没有任何影响；
-//   - 设成 0 会让每次回绕都把文件截到最小，下一批写入再重新扩展文件——日志写入密集的
-//     库上是白白的 ftruncate + 扩容 I/O；留 128 MiB 余量吸收一次批量回填/incremental_vacuum
-//     的突发，不必反复伸缩；
-//   - 同类项目的取值都在这个量级：PocketBase 200 MB，Litestream 的紧急截断阈值 ~500 MB；
-//     本库日志体量大、磁盘曾被挤满过，取偏小的 128 MiB，把 WAL 的"常驻占用"压在主库的
-//     千分之几以内。
-//
-// 注意它只在 WAL 回绕时生效：有长读者让 WAL 一直回绕不了时它也无能为力，
-// 那种情况由 op 包的周期 WAL 检查点任务（TRUNCATE，短超时、忙就跳过）兜底。
+// SQLiteJournalSizeLimitBytes caps the WAL file retained after a successful reset.
+// WAL normally reuses pages: without a cap a single long reader during a backfill
+// can leave a multi-GB file indefinitely. Keep 128 MiB of reusable headroom rather
+// than truncating on every checkpoint. The periodic checkpoint still handles the
+// case where long-lived readers have prevented a reset in the first place.
 const SQLiteJournalSizeLimitBytes = 128 << 20
 
 func initSQLite(path string, config *gorm.Config) (*gorm.DB, error) {
-	// The driver is glebarez/sqlite (modernc, pure-Go), NOT mattn/go-sqlite3. modernc only
-	// honours the "_pragma=name(value)" DSN dialect — it silently ignores the mattn-style
-	// "_journal_mode=WAL" / "_synchronous=NORMAL" keys (url.ParseQuery keeps them but the
-	// driver's applyQueryParams only reads q["_pragma"]). This file used the mattn dialect,
-	// so for a long time ONLY busy_timeout was actually in effect (the driver hard-codes that
-	// one default) and WAL was NEVER on — the DB ran in rollback-journal mode where a writer
-	// blocks every reader and vice-versa, serialising the whole request hot path. Switch to
-	// the dialect the driver reads. (internal/migration/newapi already used the correct form.)
-	//
-	//   journal_mode(WAL): readers stop blocking the writer — the point of this fix.
-	//   synchronous(NORMAL): safe under WAL, far fewer fsyncs than the FULL default.
-	//   busy_timeout / cache_size / mmap_size: same intent as before, now actually applied.
-	//
-	// Deliberately NOT set: foreign_keys. This DB has run with FK enforcement OFF since day
-	// one; turning it ON here could start rejecting writes against any pre-existing orphaned
-	// row — a behaviour change unrelated to the perf fix, so it stays a separate, testable
-	// decision. auto_vacuum / locking_mode dropped too: a DSN pragma cannot change auto_vacuum
-	// without a full VACUUM, and locking_mode NORMAL is already the default (EXCLUSIVE would
-	// defeat WAL's multi-reader benefit).
-	//
-	//   journal_size_limit: WAL 文件"缩回去"的上限，见 SQLiteJournalSizeLimitBytes 的注释。
+	// glebarez/sqlite (pure-Go modernc) requires _pragma=name(value), not mattn's
+	// _journal_mode or _synchronous options. WAL allows concurrent readers;
+	// NORMAL avoids an fsync per commit. Leave the historic foreign-key setting
+	// alone: changing it would reject writes to pre-existing orphan rows.
+	// Changing auto_vacuum requires VACUUM; EXCLUSIVE locking would negate WAL.
 	params := []string{
 		"_pragma=journal_mode(WAL)",
 		"_pragma=synchronous(NORMAL)",
@@ -245,7 +247,49 @@ func initSQLite(path string, config *gorm.Config) (*gorm.DB, error) {
 		"_pragma=mmap_size(268435456)",
 		fmt.Sprintf("_pragma=journal_size_limit(%d)", SQLiteJournalSizeLimitBytes),
 	}
-	return gorm.Open(sqlite.Open(path+"?"+strings.Join(params, "&")), config)
+	sep := "?"
+	if strings.Contains(path, "?") {
+		sep = "&"
+	}
+	return gorm.Open(sqlite.Open(path+sep+strings.Join(params, "&")), config)
+}
+
+func isSQLiteFileDSN(dsn string) bool {
+	base, query, _ := strings.Cut(dsn, "?")
+	if strings.HasPrefix(base, "file:") {
+		base, _ = url.PathUnescape(strings.TrimPrefix(base, "file:"))
+	}
+	opts, err := url.ParseQuery(query)
+	return err == nil && base != "" && base != ":memory:" && !strings.EqualFold(opts.Get("mode"), "memory")
+}
+
+func initSQLiteReadOnly(dsn string, config *gorm.Config) (*gorm.DB, error) {
+	base, query, _ := strings.Cut(dsn, "?")
+	opts, err := url.ParseQuery(query)
+	if err != nil {
+		return nil, err
+	}
+	// Retain URI options (including VFS), but never replay the writer’s PRAGMAs.
+	opts.Del("_pragma")
+	if strings.HasPrefix(base, "file:") {
+		opts.Set("mode", "ro")
+	}
+	for _, pragma := range []string{"query_only(1)", fmt.Sprintf("busy_timeout(%d)", SQLiteBusyTimeoutMs), "cache_size(10000)", "mmap_size(268435456)"} {
+		opts.Add("_pragma", pragma)
+	}
+	conn, err := gorm.Open(sqlite.Open(base+"?"+opts.Encode()), config)
+	if err != nil {
+		return nil, err
+	}
+	pool, err := conn.DB()
+	if err != nil {
+		return nil, err
+	}
+	pool.SetMaxIdleConns(8)
+	pool.SetMaxOpenConns(16)
+	pool.SetConnMaxLifetime(time.Hour)
+	pool.SetConnMaxIdleTime(10 * time.Minute)
+	return conn, nil
 }
 
 func initMySQL(dsn string, config *gorm.Config) (*gorm.DB, error) {
@@ -261,14 +305,38 @@ func initPostgres(dsn string, config *gorm.Config) (*gorm.DB, error) {
 	return gorm.Open(postgres.Open(dsn), config)
 }
 
-func Close() error {
-	sqlDB, err := db.DB()
+func closeReadDB() error {
+	old := readDB
+	readDB = nil
+	if old == nil || old == db {
+		return nil
+	}
+	pool, err := old.DB()
 	if err != nil {
 		return err
 	}
-	return sqlDB.Close()
+	return pool.Close()
+}
+
+func Close() error {
+	readErr := closeReadDB()
+	if db == nil {
+		return readErr
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		return errors.Join(readErr, err)
+	}
+	return errors.Join(readErr, sqlDB.Close())
 }
 
 func GetDB() *gorm.DB {
+	return db
+}
+
+func GetReadDB() *gorm.DB {
+	if readDB != nil {
+		return readDB
+	}
 	return db
 }

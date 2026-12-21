@@ -112,13 +112,15 @@ func CacheDiagnosticsGet(ctx context.Context) (model.CacheDiagnostics, error) {
 
 func cacheDiagnosticLogs(ctx context.Context) ([]model.RelayLog, error) {
 	var dbLogs []model.RelayLog
-	err := db.GetDB().WithContext(ctx).
+	err := db.GetReadDB().WithContext(ctx).
 		Model(&model.RelayLog{}).
 		Select("id", "time", "user_id", "api_key_id", "request_endpoint", "request_path", "request_model_name", "actual_model_name", "input_tokens", "cache_hit_tokens", "cache_write_tokens", "cache_input_tokens", "request_content", "error_code", "error_strategy").
 		Find(&dbLogs).Error
 	if err != nil {
 		return nil, err
 	}
+
+	RelayLogHydrateBodiesBestEffort(ctx, dbLogs)
 
 	// Snapshot the in-memory cache under the lock BEFORE sizing logs, so the capacity hint
 	// reads the local copy's length instead of len(relayLogCache) unlocked (a data race the

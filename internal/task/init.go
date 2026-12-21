@@ -17,6 +17,7 @@ const (
 	TaskPriceUpdate         = "price_update"
 	TaskStatsSave           = "stats_save"
 	TaskRelayLogSave        = "relay_log_save"
+	TaskUserBillingSave     = "user_billing_save"
 	TaskUserRelayIPSave     = "user_relay_ip_save"
 	TaskUserAccessSave      = "user_access_save"
 	TaskChannelKeySave      = "channel_key_save"
@@ -126,6 +127,7 @@ func Init() {
 	// （op.ModelAuditBudgetReserve，全站默认 200 次/天）。
 	Register(TaskModelAuditQuick, scheduledAuditInterval, false, ModelAuditQuickTask)
 	RegisterAuditFollowUp()
+	Register(TaskUserBillingSave, 15*time.Second, false, op.UserBillingFlushTask)
 	Register(TaskUserRelayIPSave, 1*time.Minute, false, op.UserRelayIPSaveDBTask)
 	Register(TaskUserAccessSave, 1*time.Minute, false, op.UserAccessSaveDBTask)
 

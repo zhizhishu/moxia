@@ -54,14 +54,21 @@ func relayLogSearchCond(trimmed string, userProjection bool) (string, []any) {
 
 // relayLogSearchIndexQuery 返回"在投影表里按关键词匹配"的查询, 由调用方决定
 // 取多少条、怎么排序。
-func relayLogSearchIndexQuery(search string, userProjection bool) *gorm.DB {
+func relayLogSearchIndexQuery(base *gorm.DB, search string, userProjection bool) *gorm.DB {
 	cond, args := relayLogSearchCond(strings.TrimSpace(search), userProjection)
-	return db.GetDB().Table(relayLogSearchIndexTable).Where(cond, args...)
+	return base.Session(&gorm.Session{NewDB: true}).Table(relayLogSearchIndexTable).Where(cond, args...)
 }
 
-// relayLogSearchReady 报告投影表是否可用于加速。
-func relayLogSearchReady() bool {
-	return db.GetDB().Migrator().HasTable(relayLogSearchIndexTable)
+func relayLogSearchReady(ctx context.Context) bool {
+	return db.GetReadDB().WithContext(ctx).Migrator().HasTable(relayLogSearchIndexTable)
+}
+
+func relayLogPageSearchState(ctx context.Context, search string) (bool, bool, int64) {
+	if search == "" || !relayLogSearchReady(ctx) {
+		return false, false, 0
+	}
+	complete, cursor := relayLogSearchIndexState(ctx)
+	return true, complete, cursor
 }
 
 // relayLogApplySearchOnMainTable 是退路(投影表不可用): 与历史行为逐字一致。
@@ -89,11 +96,10 @@ const relayLogSearchMaxIndexRounds = 8
 //  2. 投影表回填未完成时, 它只对 id <= cursor 负责; 大于游标的那段再在主表上 LIKE
 //     一次并合并。修复前只要投影表给出了 >0 个命中就只用它们, 回填期间只在主表里的
 //     老日志被静默漏掉(补表那段时间新日志也会命中, 所以这是常态而非边角)。
-func relayLogSearchTopIDs(ctx context.Context, newIDQuery func() *gorm.DB, search string, limit int, userProjection bool) ([]int64, error) {
+func relayLogSearchTopIDs(base *gorm.DB, newIDQuery func() *gorm.DB, search string, limit int, userProjection, complete bool, cursor int64) ([]int64, error) {
 	if limit <= 0 {
 		return nil, nil
 	}
-	complete, cursor := relayLogSearchIndexState(ctx)
 
 	seen := make(map[int64]struct{}, limit)
 	out := make([]int64, 0, limit)
@@ -140,7 +146,7 @@ func relayLogSearchTopIDs(ctx context.Context, newIDQuery func() *gorm.DB, searc
 			add(rest)
 			break
 		}
-		q := relayLogSearchIndexQuery(search, userProjection).Select("id")
+		q := relayLogSearchIndexQuery(base, search, userProjection).Select("id")
 		if before > 0 {
 			q = q.Where("id < ?", before)
 		}
@@ -182,15 +188,19 @@ func relayLogApplySearch(query *gorm.DB, search string, userProjection bool) *go
 	if trimmed == "" {
 		return query
 	}
-	if !relayLogSearchReady() {
-		return relayLogApplySearchOnMainTable(query, trimmed, userProjection)
-	}
 	ctx := context.Background()
 	if query.Statement != nil && query.Statement.Context != nil {
 		ctx = query.Statement.Context
 	}
-	sub := relayLogSearchIndexQuery(trimmed, userProjection).Select("id")
-	complete, cursor := relayLogSearchIndexState(ctx)
+	ready, complete, cursor := relayLogPageSearchState(ctx, trimmed)
+	return relayLogApplyKnownSearch(query, trimmed, userProjection, ready, complete, cursor)
+}
+
+func relayLogApplyKnownSearch(query *gorm.DB, trimmed string, userProjection, ready, complete bool, cursor int64) *gorm.DB {
+	if !ready {
+		return relayLogApplySearchOnMainTable(query, trimmed, userProjection)
+	}
+	sub := relayLogSearchIndexQuery(query, trimmed, userProjection).Select("id")
 	if complete {
 		return query.Where("id IN (?)", sub)
 	}

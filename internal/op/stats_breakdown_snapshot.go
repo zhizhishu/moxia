@@ -157,7 +157,7 @@ func statsLoadSnapshot(tx *gorm.DB, scope statsScope, spec statsAggSpec, rng Sta
 }
 
 func statsAggregate(ctx context.Context, by string, spec statsAggSpec, rng StatsRange) (map[string]*statsAggGroup, error) {
-	stored, pending, err := statsReadSnapshot(ctx, db.GetDB(), statsScope{kind: by, role: model.UserRoleAdmin}, spec, rng)
+	stored, pending, err := statsReadSnapshot(ctx, db.GetReadDB(), statsScope{kind: by, role: model.UserRoleAdmin}, spec, rng)
 	if err != nil {
 		return nil, err
 	}

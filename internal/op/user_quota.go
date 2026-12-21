@@ -23,8 +23,7 @@ var (
 	ErrUserQuotaConflict = errors.New("quota policy changed; reload before saving")
 )
 
-// UserQuotaAdmission has no client-controlled receipt identifier. A relay
-// generates one server ID; durable jobs use their existing stable job ID.
+// UserQuotaAdmission uses the server-generated receipt ID or the stable job ID.
 type UserQuotaAdmission struct {
 	SourceKey    string
 	SourceKind   string
@@ -95,8 +94,10 @@ func UserQuotaPolicySave(ctx context.Context, wanted model.UserQuotaPolicy) (*mo
 		return nil, fmt.Errorf("quota policies are for ordinary users")
 	}
 	now := userQuotaNow()
+	original := wanted
 	var saved model.UserQuotaPolicy
-	err = db.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err = db.WriteTx(ctx, func(tx *gorm.DB) error {
+		wanted = original
 		var old model.UserQuotaPolicy
 		found := tx.First(&old, "user_id = ?", wanted.UserID).Error
 		if found != nil && !errors.Is(found, gorm.ErrRecordNotFound) {
@@ -207,7 +208,8 @@ func UserQuotaAdmit(ctx context.Context, input UserQuotaAdmission, persist func(
 	}
 	var receipt *model.UserQuotaReceipt
 	var updatedUser *model.User
-	err = db.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err = db.WriteTx(ctx, func(tx *gorm.DB) error {
+		receipt, updatedUser = nil, nil
 		if err := userQuotaLockPolicy(tx, input.UserID); err != nil {
 			return err
 		}
@@ -314,7 +316,6 @@ func UserQuotaAdmit(ctx context.Context, input UserQuotaAdmission, persist func(
 	}
 	return receipt, nil
 }
-
 func userQuotaValidCost(cost float64) bool {
 	return !math.IsNaN(cost) && !math.IsInf(cost, 0) && cost >= 0
 }
@@ -330,6 +331,11 @@ func UserQuotaSettle(ctx context.Context, sourceKey string, userID int, targetCo
 		return false, fmt.Errorf("invalid quota settlement")
 	}
 	var first model.UserQuotaReceipt
+	defer func() {
+		if err != nil && persist == nil && first.SettledAt == 0 {
+			userQuotaEnqueueSettlementRetry(sourceKey, userID, targetCost, failedUnits, outcome)
+		}
+	}()
 	lookup := db.GetDB().WithContext(ctx).First(&first, "source_key = ? AND user_id = ?", sourceKey, userID).Error
 	if errors.Is(lookup, gorm.ErrRecordNotFound) {
 		return false, nil
@@ -345,7 +351,8 @@ func UserQuotaSettle(ctx context.Context, sourceKey string, userID int, targetCo
 		return true, err
 	}
 	var updatedUser *model.User
-	err = db.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err = db.WriteTx(ctx, func(tx *gorm.DB) error {
+		updatedUser = nil
 		if err := userQuotaLockPolicy(tx, userID); err != nil {
 			return err
 		}
@@ -400,13 +407,13 @@ func UserQuotaSettle(ctx context.Context, sourceKey string, userID int, targetCo
 	return true, err
 }
 
-// userQuotaApplyBillTx uses exactly the existing UserRecordUsage/RefundUsage
-// arithmetic, including the current daily card window and balance clamping.
-// Only the transaction boundary is different; original-window attribution is
-// solely for the independent quota counters.
+// Do not write absolute cached money while an uncommitted relative debit is pending.
 func userQuotaApplyBillTx(tx *gorm.DB, user model.User, delta float64, now time.Time) (model.User, error) {
 	if delta == 0 || user.IsAdmin() {
 		return user, nil
+	}
+	if userBillingPendingFor(user.ID) != (userBillingDelta{}) {
+		return user, fmt.Errorf("previous user debit is pending")
 	}
 	updates := map[string]any{}
 	if userMonthlyActive(user) {
@@ -474,7 +481,6 @@ func UserQuotaStatusGet(ctx context.Context, userID int) (model.UserQuotaStatus,
 	err = db.GetDB().WithContext(ctx).Model(&model.UserQuotaReceipt{}).Where("user_id = ? AND settled_at = 0", userID).Count(&status.PendingReceipts).Error
 	return status, err
 }
-
 func userQuotaAvailable(user model.User, now time.Time) float64 {
 	available := user.Balance
 	if userMonthlyActive(user) {

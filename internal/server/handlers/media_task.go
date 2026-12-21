@@ -294,11 +294,16 @@ func relayImageResultURLs(c *gin.Context, rows []op.MediaTaskRow, isAdmin bool) 
 			ResponseContent string
 		}
 		batch := ids[i:min(i+20, len(ids))]
-		if err := db.GetDB().WithContext(c.Request.Context()).Raw("SELECT id, response_content FROM relay_logs WHERE id IN ?", batch).Scan(&logs).Error; err != nil {
+		if err := db.GetReadDB().WithContext(c.Request.Context()).Raw("SELECT id, response_content FROM relay_logs WHERE id IN ?", batch).Scan(&logs).Error; err != nil {
 			return out
 		}
 		for _, row := range logs {
-			out[row.ID] = relayImageResultURL(row.ResponseContent, isAdmin)
+			// Bind chunk references to this already-scoped log, not just to a manifest string.
+			item := model.RelayLog{ID: row.ID, ResponseContent: row.ResponseContent}
+			if err := op.RelayLogHydrateBodyPtr(c.Request.Context(), &item); err != nil {
+				continue
+			}
+			out[row.ID] = relayImageResultURL(item.ResponseContent, isAdmin)
 		}
 	}
 	return out

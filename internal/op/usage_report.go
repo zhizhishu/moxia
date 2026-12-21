@@ -43,7 +43,7 @@ func ParseUsageReportRange(preset, start, end string) (StatsRange, error) {
 // UsageReportGet 读已落库日志 + 日志被删前折叠的 stats_usage_rollups；cost 是记录的收费（含 0）。
 func UsageReportGet(ctx context.Context, actor model.User, rng StatsRange, f UsageReportFilter) (model.UsageReport, error) {
 	out := model.UsageReport{Start: rng.FromDate, End: rng.ToDate, Group: f.Group, Rows: []model.UsageReportRow{}, Daily: []model.UsageReportDay{}}
-	base := db.GetDB()
+	base := db.GetReadDB()
 	if !actor.IsAdmin() {
 		if actor.ID <= 0 {
 			return out, ErrUsageReportForbidden

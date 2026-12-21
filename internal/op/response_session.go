@@ -64,29 +64,28 @@ func ResponseSessionBindOwned(ctx context.Context, responseID string, channelID,
 		Source:         source,
 		ExpiresAt:      now.Add(ttl),
 	}
-	return conn.WithContext(ctx).Clauses(clause.OnConflict{
-		Columns: []clause.Column{{Name: "response_id_hash"}},
-		DoUpdates: clause.Assignments(map[string]any{
-			"channel_id":     row.ChannelID,
-			"channel_key_id": row.ChannelKeyID,
-			"owner_token_id": row.OwnerTokenID,
-			"owner_user_id":  row.OwnerUserID,
-			"root_hash":      row.RootHash,
-			"source":         row.Source,
-			"transcript_json": gorm.Expr(
-				"CASE WHEN owner_token_id = ? AND owner_user_id = ? THEN transcript_json ELSE '' END",
-				row.OwnerTokenID,
-				row.OwnerUserID,
-			),
-			"tools_json": gorm.Expr(
-				"CASE WHEN owner_token_id = ? AND owner_user_id = ? THEN tools_json ELSE '' END",
-				row.OwnerTokenID,
-				row.OwnerUserID,
-			),
-			"expires_at": row.ExpiresAt,
-			"updated_at": now,
-		}),
-	}).Create(&row).Error
+	return db.WriteExec(ctx, func(conn *gorm.DB) error {
+		// Qualify existing columns for PostgreSQL. MySQL evaluates assignments
+		// left-to-right, so decide both transcript fields before changing owner.
+		column := func(name string) clause.Column { return clause.Column{Table: clause.CurrentTable, Name: name} }
+		keep := func(name string) clause.Expr {
+			return gorm.Expr("CASE WHEN ? = ? AND ? = ? THEN ? ELSE '' END",
+				column("owner_token_id"), row.OwnerTokenID, column("owner_user_id"), row.OwnerUserID, column(name))
+		}
+		updates := clause.Set{
+			{Column: clause.Column{Name: "transcript_json"}, Value: keep("transcript_json")},
+			{Column: clause.Column{Name: "tools_json"}, Value: keep("tools_json")},
+		}
+		updates = append(updates, clause.Assignments(map[string]any{
+			"channel_id": row.ChannelID, "channel_key_id": row.ChannelKeyID,
+			"owner_token_id": row.OwnerTokenID, "owner_user_id": row.OwnerUserID,
+			"root_hash": row.RootHash, "source": row.Source,
+			"expires_at": row.ExpiresAt, "updated_at": now,
+		})...)
+		return conn.Clauses(clause.OnConflict{
+			Columns: []clause.Column{{Name: "response_id_hash"}}, DoUpdates: updates,
+		}).Create(&row).Error
+	})
 }
 
 func ResponseSessionOwner(ctx context.Context, responseID string) (model.ResponseSession, bool, error) {
@@ -94,7 +93,7 @@ func ResponseSessionOwner(ctx context.Context, responseID string) (model.Respons
 	if responseIDHash == "" {
 		return model.ResponseSession{}, false, nil
 	}
-	conn := db.GetDB()
+	conn := db.GetReadDB()
 	if conn == nil {
 		return model.ResponseSession{}, false, nil
 	}
@@ -145,14 +144,16 @@ func ResponseSessionBindTranscript(
 	if err != nil {
 		return err
 	}
-	return conn.WithContext(ctx).
-		Model(&model.ResponseSession{}).
-		Where("response_id_hash = ? AND owner_token_id = ? AND owner_user_id = ?", responseIDHash, ownerTokenID, ownerUserID).
-		Updates(map[string]any{
-			"transcript_json": string(transcriptBytes),
-			"tools_json":      string(toolsBytes),
-			"expires_at":      time.Now().Add(ttl),
-		}).Error
+	return db.WriteExec(ctx, func(conn *gorm.DB) error {
+		return conn.
+			Model(&model.ResponseSession{}).
+			Where("response_id_hash = ? AND owner_token_id = ? AND owner_user_id = ?", responseIDHash, ownerTokenID, ownerUserID).
+			Updates(map[string]any{
+				"transcript_json": string(transcriptBytes),
+				"tools_json":      string(toolsBytes),
+				"expires_at":      time.Now().Add(ttl),
+			}).Error
+	})
 }
 
 func ResponseSessionTranscriptOwned(
@@ -201,5 +202,7 @@ func ResponseSessionPruneExpired(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return conn.WithContext(ctx).Where("expires_at <= ?", time.Now()).Delete(&model.ResponseSession{}).Error
+	return db.WriteExec(ctx, func(conn *gorm.DB) error {
+		return conn.Where("expires_at <= ?", time.Now()).Delete(&model.ResponseSession{}).Error
+	})
 }

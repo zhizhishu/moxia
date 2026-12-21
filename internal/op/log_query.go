@@ -15,7 +15,7 @@ import (
 func RelayLogList(ctx context.Context, startTime, endTime *int, page, pageSize int, scope *model.RelayLogScope) ([]model.RelayLog, error) {
 	// 导出「完整正文」时才取那两列；列表页照旧 omitting，避免把几十 KB/行的正文
 	// 拉进内存又立刻清掉。见 model.RelayLogScope.IncludeContent 的说明。
-	keepContent := scope != nil && scope.IncludeContent
+	keepContent := scope != nil && scope.IncludeContent && !scope.Redact
 	contentOmit := []string{"request_content", "response_content", "upstream_request_body", "model_audit_report", "debug_info"}
 	if keepContent {
 		contentOmit = []string{"model_audit_report", "debug_info"}
@@ -70,6 +70,12 @@ func RelayLogList(ctx context.Context, startTime, endTime *int, page, pageSize i
 			dbLimit = pageSize
 		}
 		if dbLimit > 0 {
+			search := ""
+			if scope != nil {
+				search = strings.TrimSpace(scope.Search)
+			}
+			// Resolve global metadata before reserving a read connection for the page.
+			ready, complete, cursor := relayLogPageSearchState(ctx, search)
 			if dbLimit <= relayLogTwoPhaseMaxIDs {
 				// Two-phase read for interactive pages: first pluck ONLY the ids that match the
 				// filter (ORDER+LIMIT), then fetch the full rows for just those ids. A
@@ -85,7 +91,7 @@ func RelayLogList(ctx context.Context, startTime, endTime *int, page, pageSize i
 				// Phase 1 (pluck ids) + phase 2 (fetch rows) run in ONE read transaction so they
 				// see a single consistent snapshot; without it a concurrent delete between them
 				// could underfill the page (and make an export loop mistake the short page for EOF).
-				txErr := db.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+				txErr := db.GetReadDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 					idQuery := tx.Model(&model.RelayLog{})
 					if hasTimeFilter {
 						idQuery = idQuery.Where("time >= ? AND time <= ?", *startTime, *endTime)
@@ -108,11 +114,7 @@ func RelayLogList(ctx context.Context, startTime, endTime *int, page, pageSize i
 					// 按 id 排序而不是 time: id 由 snowflake.GenerateID 发号, 本身就是严格单调
 					// 递增的毫秒时间戳, 而 time 只有秒级精度。同一秒内 time 相等会让排序退化,
 					// 快速失败的请求(几百毫秒就结束)拿到连续大 id 后会整批压在慢成功请求上方。
-					search := ""
-					if scope != nil {
-						search = strings.TrimSpace(scope.Search)
-					}
-					if search != "" && relayLogSearchReady() {
+					if ready {
 						newIDQuery := func() *gorm.DB {
 							q := tx.Model(&model.RelayLog{})
 							if hasTimeFilter {
@@ -120,7 +122,7 @@ func RelayLogList(ctx context.Context, startTime, endTime *int, page, pageSize i
 							}
 							return relayLogApplyScopeBase(q, scope)
 						}
-						found, err := relayLogSearchTopIDs(ctx, newIDQuery, search, dbLimit, relayLogUserProjection(scope))
+						found, err := relayLogSearchTopIDs(tx, newIDQuery, search, dbLimit, relayLogUserProjection(scope), complete, cursor)
 						if err != nil {
 							return err
 						}
@@ -172,8 +174,8 @@ func RelayLogList(ctx context.Context, startTime, endTime *int, page, pageSize i
 						q = q.Where("time >= ? AND time <= ?", *startTime, *endTime)
 					}
 					q = relayLogApplyScopeBase(q, scope)
-					if scope != nil && strings.TrimSpace(scope.Search) != "" {
-						q = relayLogApplySearch(q, scope.Search, scope.UserProjection)
+					if search != "" {
+						q = relayLogApplyKnownSearch(q, search, relayLogUserProjection(scope), ready, complete, cursor)
 					}
 					return q
 				}
@@ -209,6 +211,10 @@ func RelayLogList(ctx context.Context, startTime, endTime *int, page, pageSize i
 		for i := range result {
 			result[i] = RelayLogRedact(result[i])
 		}
+	} else if keepContent {
+		if err := RelayLogHydrateBodies(ctx, result); err != nil {
+			return nil, err
+		}
 	}
 
 	return result, nil
@@ -243,7 +249,7 @@ func relayLogFetchWindow(ctx context.Context, build func(*gorm.DB) *gorm.DB, cac
 		cacheIdx int // >= 0: 来自缓存; -1: 来自数据库
 	}
 	var out []model.RelayLog
-	err := db.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := db.GetReadDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var keys []pageKey
 		if err := build(tx).Select("id, time").Order("id DESC").Limit(dbLimit).Scan(&keys).Error; err != nil {
 			return err

@@ -1,20 +1,6 @@
 package op
 
-// 日志存储容量：精确统计与有界收缩。
-//
-// 这一对函数替代了原先的 relayLogStorageRows —— 那个实现把整张 relay_logs 的
-// request_content / response_content 一次性 Find 进内存再算大小。生产上日志
-// 几十万行、正文常在几百字节到几十 KB，于是"统计容量"这个动作本身要吃掉几十 GB
-// 内存：进程被 OOM 杀掉 → 清理没跑完 → 日志继续涨 → 下次再被杀，形成死循环。
-// 磁盘从 10GB 上限一路涨到 59GB 就是这么来的。
-//
-// 现在的做法：
-//   - 统计走 SQL 聚合(SUM(LENGTH(...)))，只在 DB 内累加，Go 侧内存恒定；
-//   - 删除按 id 分批，每批之间让出，不会一次构造出巨大的 IN 列表；
-//   - 额外计算搜索投影表的真实占用，让上限把副本也算进去(否则副本无限增长)。
-//
-// 注意 relayLogApproxBytes 的"每行 +256 结构性开销"在 SQL 里也保留了(256.0*COUNT)，
-// 这样容量数字与历史口径、与前端显示保持一致，不会突然"变小"而让人误以为少了日志。
+// Bounded storage cleanup. Measure and choose candidates outside the write gate.
 
 import (
 	"context"
@@ -25,11 +11,20 @@ import (
 	"github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/utils/log"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // relayLogDeleteBatchTx 在 tx 里删一批日志：投影 → 图片引用 → 折叠用量（stats_usage_rollups）→ 主表。
 // 投影删不掉整批回滚，绝不先删主表；折叠在第一条写之后，SQLite 上不会撞“先读后写”的快照冲突。
 func relayLogDeleteBatchTx(tx *gorm.DB, ids []int64) error {
+	// The compactor locks these same parent IDs before publishing references.
+	if !db.IsSQLite(tx) {
+		var locked []int64
+		if err := tx.Model(&model.RelayLog{}).Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("id IN ?", ids).Order("id ASC").Pluck("id", &locked).Error; err != nil {
+			return err
+		}
+	}
 	if err := relayLogSearchIndexDeleteByIDs(tx, ids); err != nil {
 		return err
 	}
@@ -37,6 +32,9 @@ func relayLogDeleteBatchTx(tx *gorm.DB, ids []int64) error {
 		if err := tx.Where("log_id IN ?", ids).Delete(&model.RelayLogImage{}).Error; err != nil {
 			return err
 		}
+	}
+	if err := relayLogDeleteBodyRefsTx(tx, ids); err != nil {
+		return err
 	}
 	if err := statsRollupFoldLogs(tx, ids); err != nil {
 		return err
@@ -56,7 +54,7 @@ func relayLogDeleteExpiredBefore(ctx context.Context, cutoff int64) error {
 	// Do not evict a valid measurement when the time index has no candidates.
 	// The authoritative batch IDs are read again under the mutation lock.
 	var candidate int
-	probe := db.GetDB().WithContext(ctx).Model(&model.RelayLog{}).
+	probe := db.GetReadDB().WithContext(ctx).Model(&model.RelayLog{}).
 		Select("1").Where("time < ?", cutoff).Limit(1).Scan(&candidate)
 	if probe.Error != nil || candidate == 0 {
 		return probe.Error
@@ -71,7 +69,7 @@ func relayLogDeleteExpiredBefore(ctx context.Context, cutoff int64) error {
 
 	for {
 		var ids []int64
-		if err := db.GetDB().WithContext(ctx).Model(&model.RelayLog{}).
+		if err := db.GetReadDB().WithContext(ctx).Model(&model.RelayLog{}).
 			Where("time < ?", cutoff).
 			Order("id ASC").Limit(relayLogDeleteChunk).
 			Pluck("id", &ids).Error; err != nil {
@@ -87,7 +85,7 @@ func relayLogDeleteExpiredBefore(ctx context.Context, cutoff int64) error {
 		// 保留期从主表取 id、容量只看主表字节，两条判据都够不着它。
 		// 宁可这一轮少删一批（下一轮 10 分钟后重试），也不要留下清不掉的垃圾。
 		if err := statsRollupWrite(func() error {
-			return db.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			return db.WriteTx(ctx, func(tx *gorm.DB) error {
 				return relayLogDeleteBatchTx(tx, ids)
 			})
 		}); err != nil {
@@ -100,7 +98,11 @@ func relayLogDeleteExpiredBefore(ctx context.Context, cutoff int64) error {
 		if time.Since(start) > deadline {
 			return nil
 		}
-		if err := ctx.Err(); err != nil {
+		if len(ids) == relayLogDeleteChunk {
+			if err := relayLogPauseDelete(ctx); err != nil {
+				return err
+			}
+		} else if err := ctx.Err(); err != nil {
 			return err
 		}
 	}
@@ -112,7 +114,22 @@ func relayLogCleanupByStorageBounded(ctx context.Context) error {
 	return err
 }
 
-const relayLogDeleteChunk = 5000
+const (
+	relayLogDeleteChunk         = 200
+	relayLogDeleteBatchMaxBytes = 8 << 20
+	relayLogDeleteBatchPause    = 10 * time.Millisecond
+)
+
+func relayLogPauseDelete(ctx context.Context) error {
+	t := time.NewTimer(relayLogDeleteBatchPause)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
 
 func relayLogCleanupStorageMeasured(ctx context.Context) (int64, error) {
 	_, maxBytes, err := relayLogMaxStorage()
@@ -124,8 +141,24 @@ func relayLogCleanupStorageMeasured(ctx context.Context) (int64, error) {
 		return 0, err
 	}
 	// Orphans cannot authorize deletion of unrelated live logs.
-	remaining := measured.MainBytes + measured.IndexBytes - measured.OrphanBytes
-	hasOctetLength, err := relayLogHasOctetLength(ctx, db.GetDB())
+	remaining := measured.MainBytes + measured.IndexBytes + measured.ChunkBytes - measured.OrphanBytes
+	if remaining > maxBytes && measured.ChunkBytes > 0 {
+		// Existing garbage is not a reason to evict live rows. Sweep it first
+		// and discard the stale measurement before making destructive decisions.
+		n, freed, sweepErr := RelayLogSweepOrphanBodyChunks(ctx, 2000)
+		relayLogInvalidateFreedChunks(freed)
+		if sweepErr != nil || n == 2000 {
+			return 0, sweepErr
+		}
+		if freed > 0 {
+			measured, err = relayLogStorageMeasured(ctx, nil)
+			if err != nil {
+				return 0, err
+			}
+			remaining = measured.MainBytes + measured.IndexBytes + measured.ChunkBytes - measured.OrphanBytes
+		}
+	}
+	hasOctetLength, err := relayLogHasOctetLength(ctx, db.GetReadDB())
 	if err != nil {
 		return 0, err
 	}
@@ -149,61 +182,32 @@ func relayLogCleanupStorageMeasured(ctx context.Context) (int64, error) {
 		}
 		relayLogStorageCache.activeMutations++
 		relayLogStorageCache.Unlock()
-		var removed int64
-		var ids []int64
-		err = statsRollupWrite(func() error {
-			return db.GetDB().WithContext(pageCtx).Transaction(func(tx *gorm.DB) error {
-				hasIndex, err := relayLogStorageHasIndex(pageCtx, tx)
-				if err != nil {
-					return err
-				}
-				var candidates []struct{ ID, Bytes int64 }
-				limit := relayLogStoragePageSize
-				if available := measured.Rows - deleted - 1; available < int64(limit) {
-					limit = int(available)
-				}
-				if err := tx.Model(&model.RelayLog{}).Where("id <= ?", measured.Upper).Order("id ASC").Limit(limit).
-					Select("id, " + mainSQL + "+256 AS bytes").Scan(&candidates).Error; err != nil {
-					return err
-				}
-				indexBytesByID := make(map[int64]int64, len(candidates))
-				if hasIndex && len(candidates) > 0 {
-					candidateIDs := make([]int64, len(candidates))
-					for i, candidate := range candidates {
-						candidateIDs[i] = candidate.ID
-					}
-					var projection []struct{ ID, Bytes int64 }
-					if err := tx.Table(relayLogSearchIndexTable).Where("id IN ?", candidateIDs).Select("id, " + indexSQL + " AS bytes").Scan(&projection).Error; err != nil {
-						return err
-					}
-					for _, row := range projection {
-						indexBytesByID[row.ID] = row.Bytes
-					}
-				}
-				for _, candidate := range candidates {
-					bytes := candidate.Bytes + indexBytesByID[candidate.ID]
-					ids = append(ids, candidate.ID)
-					removed += bytes
-					if remaining-removed <= maxBytes {
-						break
-					}
-				}
-				if len(ids) == 0 {
-					return nil
-				}
-				return relayLogDeleteBatchTx(tx, ids)
+		limit := int(min(int64(relayLogDeleteChunk), measured.Rows-deleted-1))
+		ids, removed, err := relayLogDeleteCandidates(pageCtx, limit, measured.Upper, remaining-maxBytes, mainSQL, indexSQL, measured.ChunkBytes > 0)
+		release() // release the scan slot before acquiring the writer gate
+		committed := false
+		if err == nil && len(ids) > 0 {
+			err = statsRollupWrite(func() error {
+				return db.WriteTx(ctx, func(tx *gorm.DB) error { return relayLogDeleteBatchTx(tx, ids) })
 			})
-		})
+			committed = err == nil
+		}
+		var deferNextBatch bool
+		if committed && measured.ChunkBytes > 0 {
+			n, freed, sweepErr := RelayLogSweepOrphanBodyChunks(ctx, len(ids)*64)
+			removed += freed
+			// Finish orphan work next pass before authorizing any more live evictions.
+			deferNextBatch = sweepErr != nil || n == len(ids)*64
+		}
 		relayLogStorageCache.Lock()
 		relayLogStorageCache.activeMutations--
-		if err == nil && len(ids) != 0 {
+		if committed {
 			relayLogStorageCache.generation++
 			measured.Generation = relayLogStorageCache.generation
 			clear(relayLogStorageCache.entries)
 		}
 		relayLogStorageCache.Unlock()
 		relayLogStorageMutationMu.Unlock()
-		release()
 		if err != nil {
 			return deleted, err
 		}
@@ -212,9 +216,65 @@ func relayLogCleanupStorageMeasured(ctx context.Context) (int64, error) {
 		}
 		remaining -= removed
 		deleted += int64(len(ids))
+		if deferNextBatch {
+			return deleted, ctx.Err()
+		}
+		if remaining > maxBytes && measured.Rows-deleted > 1 {
+			if err := relayLogPauseDelete(ctx); err != nil {
+				return deleted, err
+			}
+		}
 	}
 	if measured.OrphanBytes > 0 && remaining+measured.OrphanBytes > maxBytes {
 		return deleted, errors.New("orphan log search rows require repair")
 	}
 	return deleted, nil
+}
+
+func relayLogDeleteCandidates(ctx context.Context, limit int, upper, excess int64, mainSQL, indexSQL string, hasChunks bool) ([]int64, int64, error) {
+	conn := db.GetReadDB().WithContext(ctx)
+	hasIndex, err := relayLogStorageHasIndex(ctx, conn)
+	if err != nil {
+		return nil, 0, err
+	}
+	columns := "id, " + mainSQL + "+256 AS bytes"
+	if hasChunks {
+		columns += ", CASE WHEN EXISTS (SELECT 1 FROM relay_log_body_refs r WHERE r.log_id = relay_logs.id) THEN 1 ELSE 0 END AS chunked"
+	}
+	var candidates []struct{ ID, Bytes, Chunked int64 }
+	if err := conn.Model(&model.RelayLog{}).Where("id <= ?", upper).Order("id ASC").Limit(limit).
+		Select(columns).Scan(&candidates).Error; err != nil {
+		return nil, 0, err
+	}
+	ids := make([]int64, 0, len(candidates))
+	indexBytes := make(map[int64]int64)
+	if hasIndex && len(candidates) > 0 {
+		for _, row := range candidates {
+			ids = append(ids, row.ID)
+		}
+		var projections []struct{ ID, Bytes int64 }
+		if err := conn.Table(relayLogSearchIndexTable).Where("id IN ?", ids).
+			Select("id, " + indexSQL + " AS bytes").Scan(&projections).Error; err != nil {
+			return nil, 0, err
+		}
+		for _, row := range projections {
+			indexBytes[row.ID] = row.Bytes
+		}
+		ids = ids[:0]
+	}
+	var removed int64
+	for _, row := range candidates {
+		size := row.Bytes + indexBytes[row.ID]
+		if len(ids) > 0 && removed+size > relayLogDeleteBatchMaxBytes {
+			break
+		}
+		ids = append(ids, row.ID)
+		removed += size // One oversized legacy row must still make progress.
+		// Even a tiny manifest can release many MiB. Account for its actual
+		// GC result before adding another ID to the deletion prefix.
+		if row.Chunked != 0 || removed >= excess || removed >= relayLogDeleteBatchMaxBytes {
+			break
+		}
+	}
+	return ids, removed, nil
 }
