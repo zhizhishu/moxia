@@ -11,7 +11,7 @@ import (
 
 func TestLogStorageMaintenanceSharesCancelableScanGate(t *testing.T) {
 	ctx := setupRelayLogTest(t)
-	sqlDB, err := db.GetDB().DB()
+	sqlDB, err := db.GetReadDB().DB()
 	if err != nil {
 		t.Fatal(err)
 	}

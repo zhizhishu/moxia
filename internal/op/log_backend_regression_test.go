@@ -184,7 +184,7 @@ func TestRelayLogStorageCacheScopeConfigAndErrors(t *testing.T) {
 
 func TestRelayLogStorageSingleFlightAndWaiterCancellation(t *testing.T) {
 	ctx := setupRelayLogTest(t)
-	sqlDB, err := db.GetDB().DB()
+	sqlDB, err := db.GetReadDB().DB()
 	if err != nil {
 		t.Fatal(err)
 	}
