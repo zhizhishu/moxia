@@ -16,6 +16,13 @@ import (
 	"github.com/zhizhishu/moxia/internal/utils/safe"
 )
 
+const imagesUpstreamErrorBodyLimit = 16 * 1024
+
+// streamKeepaliveComment 是注入到 Images SSE 透传流的 keepalive 心跳。Images 走
+// OpenAI 兼容流，与主路径 handleStreamResponse 的 OpenAI 心跳一致使用 SSE 注释行
+// (":\n\n")：合法、被客户端忽略、不污染数据流、也不参与 usage/id 扫描。
+var streamKeepaliveComment = []byte(":\n\n")
+
 func proxySSEWithOptions(ctx context.Context, c *gin.Context, respUp *http.Response, firstTokenTimeOutSec int, metrics firstTokenMetrics, options proxySSEOptions) (*imagesUsage, bool, string, error) {
 	if ct := respUp.Header.Get("Content-Type"); ct != "" && !strings.Contains(strings.ToLower(ct), "text/event-stream") {
 		b, _ := io.ReadAll(io.LimitReader(respUp.Body, imagesUpstreamErrorBodyLimit))

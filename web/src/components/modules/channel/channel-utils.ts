@@ -171,14 +171,6 @@ export function getPrimaryChannelModel(channel: Channel): string {
     return getSelectedChannelModels(channel)[0] ?? '';
 }
 
-export function getPrimaryBaseUrl(channel: Channel): string {
-    return channel.base_urls?.find((item) => item.url.trim())?.url ?? '';
-}
-
-export function getChannelRequestCount(channel: Channel): number {
-    const stats = channel.stats;
-    return Math.max(0, stats?.request_success ?? 0) + Math.max(0, stats?.request_failed ?? 0);
-}
 
 export function filterChannel(channel: Channel, searchTerm: string): boolean {
     const term = searchTerm.toLowerCase().trim();

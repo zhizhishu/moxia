@@ -364,7 +364,7 @@ func (s *circuitProbeScheduler) tick(now time.Time) {
 	s.due = s.due[:0]
 
 	for id, run := range s.runs {
-		if now.Sub(run.startedAt) > probeLaneTimeout {
+		if !run.settling && now.Sub(run.startedAt) > probeLaneTimeout {
 			delete(s.runs, id)
 		}
 	}
@@ -611,18 +611,12 @@ func (s *circuitProbeScheduler) claim(now time.Time) (CircuitProbeClaim, bool) {
 // 车道**到结算结束**才放开（见 defer releaseRun）：结算期间 tick/claim 只会看到
 // running，同一渠道不会有新探测在状态改到一半时插进来。
 func (s *circuitProbeScheduler) complete(claim CircuitProbeClaim, report CircuitProbeReport) {
-	now := s.now()
-
-	s.mu.Lock()
-	run := s.runs[claim.Target.ChannelID]
-	if run == nil || run.id != claim.ID || run.target.key() != claim.Target.key() {
-		// 不是这一条（重复结算 / 已作废 / 对不上号）：什么都不改，也不碰车道。
-		s.mu.Unlock()
+	cfg, cb, ok := s.beginSettlement(claim)
+	if !ok {
 		return
 	}
-	cfg, cb := s.cfg, s.cb
-	s.mu.Unlock()
-	defer s.releaseRun(claim)
+	defer s.releaseRun(claim, true)
+	now := s.now()
 
 	target := claim.Target
 	tuple := target.tupleKey()
@@ -690,15 +684,6 @@ func (s *circuitProbeScheduler) complete(claim CircuitProbeClaim, report Circuit
 		// 不是渠道的锅（调用方取消 / 我们自己没发出去）：只落一条历史，不改熔断状态。
 		s.countOutcome(now, target.ChannelID, func(totals *CircuitProbeTotals) { totals.Skipped++ })
 		s.recordResult(now, claim, report, probeSkippedResult(report.Outcome))
-	}
-}
-
-// releaseRun 只放开自己那一条车道占用（别人的在飞探测不动）。
-func (s *circuitProbeScheduler) releaseRun(claim CircuitProbeClaim) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if run := s.runs[claim.Target.ChannelID]; run != nil && run.id == claim.ID && run.target.key() == claim.Target.key() {
-		delete(s.runs, claim.Target.ChannelID)
 	}
 }
 
@@ -947,7 +932,7 @@ func RunDueCircuitProbes(ctx context.Context) int {
 			ran++
 			safe.SafeGo("circuit-probe", func() {
 				defer func() { done <- struct{}{} }()
-				defer s.releaseRun(claim)
+				defer s.releaseRun(claim, false)
 				s.complete(claim, cb.RunProbe(ctx, claim))
 			})
 		}

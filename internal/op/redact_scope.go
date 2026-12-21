@@ -78,10 +78,12 @@ func RedactScopeMatch(planID, channelID int, channelLegacyEnabled bool) bool {
 	entry := redactScopeParsed.Load()
 	if entry == nil || entry.raw != raw {
 		scope, decodeErr := decodeRedactScope(raw)
+		entry = &redactScopeEntry{raw: raw, ok: decodeErr == nil}
 		if decodeErr != nil {
 			warnRedactScopeBadValue(raw, decodeErr)
+		} else {
+			entry.scope = scope.Compile()
 		}
-		entry = &redactScopeEntry{raw: raw, scope: scope, ok: decodeErr == nil}
 		redactScopeParsed.Store(entry)
 	}
 	if !entry.ok {
@@ -94,7 +96,7 @@ func RedactScopeMatch(planID, channelID int, channelLegacyEnabled bool) bool {
 // 变了才重新 json.Unmarshal。ok=false 表示这份值坏掉，调用方回退旧口径。
 type redactScopeEntry struct {
 	raw   string
-	scope policyscope.Scope
+	scope policyscope.CompiledScope
 	ok    bool
 }
 

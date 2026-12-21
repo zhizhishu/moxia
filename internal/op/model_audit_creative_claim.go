@@ -235,12 +235,16 @@ func ModelAuditCreativeReclaim(ctx context.Context, now time.Time) (int64, error
 			}
 			var item model.ModelAuditCreative
 			q := creativeRunningGen(tx, row.ID, row.EffectiveGeneration())
-			e = q.Session(&gorm.Session{}).Select("dispatch_phase,stop_requested").Take(&item).Error
+			e = q.Session(&gorm.Session{}).Select("dispatch_phase,stop_requested,retry_count").Take(&item).Error
 			if errors.Is(e, gorm.ErrRecordNotFound) {
 				continue
 			}
 			if e != nil {
 				return e
+			}
+			ready := model.CreativePending
+			if item.RetryCount > 0 {
+				ready = model.CreativeRetryWait
 			}
 			v := map[string]any{"dispatch_phase": nil}
 			switch {
@@ -253,9 +257,9 @@ func ModelAuditCreativeReclaim(ctx context.Context, now time.Time) (int64, error
 				v["finished_at"] = now
 			case control.Mode == "paused":
 				v["status"] = model.CreativePaused
-				v["paused_from"] = model.CreativePending
+				v["paused_from"] = ready
 			default:
-				v["status"] = model.CreativePending
+				v["status"] = ready
 			}
 			res := q.Updates(v)
 			if res.Error != nil {

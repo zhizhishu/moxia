@@ -7,8 +7,31 @@ type probeRun struct {
 	id         int64
 	target     CircuitProbeTarget
 	generation string
+	settling   bool
 	manual     bool
 	startedAt  time.Time
+}
+
+func (s *circuitProbeScheduler) beginSettlement(claim CircuitProbeClaim) (CircuitProbeConfig, CircuitProbeCallbacks, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	run := s.runs[claim.Target.ChannelID]
+	if run == nil || run.id != claim.ID || run.target.key() != claim.Target.key() || run.settling {
+		return CircuitProbeConfig{}, CircuitProbeCallbacks{}, false
+	}
+	run.settling = true
+	return s.cfg, s.cb, true
+}
+
+// A worker unwinding before settlement may abandon only an active reservation.
+// Once ownership transfers, only the settler's defer may return that lane.
+func (s *circuitProbeScheduler) releaseRun(claim CircuitProbeClaim, settling bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	run := s.runs[claim.Target.ChannelID]
+	if run != nil && run.id == claim.ID && run.target.key() == claim.Target.key() && run.settling == settling {
+		delete(s.runs, claim.Target.ChannelID)
+	}
 }
 
 func (s *circuitProbeScheduler) manualSnapshot() []probeManualRequest {

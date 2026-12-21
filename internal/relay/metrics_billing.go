@@ -201,9 +201,13 @@ func applyImageRates(s *model.AccessPlanBillingSnapshot, p model.LLMPrice, d ima
 		img = min(input, max(0, img))
 		s.FinalInputCost = (float64(input-img)*p.Input + float64(img)*p.ImageInputPrice) * scale
 	}
-	if p.ImageOutputPrice > 0 && (d.outputImage > 0 || d.outputText > 0) {
+	if (p.ImageOutputPrice > 0 || p.TextOutputPrice > 0) && (d.outputImage > 0 || d.outputText > 0) {
 		img := min(output, d.outputImage)
 		txt := min(output-img, d.outputText)
+		imageRate := p.Output
+		if p.ImageOutputPrice > 0 {
+			imageRate = p.ImageOutputPrice
+		}
 		textRate := p.Output
 		if p.TextOutputPrice > 0 {
 			textRate = p.TextOutputPrice
@@ -213,7 +217,7 @@ func applyImageRates(s *model.AccessPlanBillingSnapshot, p model.LLMPrice, d ima
 		if img > 0 {
 			txt = output - img
 		}
-		s.FinalOutputCost = (float64(img)*p.ImageOutputPrice + float64(txt)*textRate + float64(output-img-txt)*p.Output) * scale
+		s.FinalOutputCost = (float64(img)*imageRate + float64(txt)*textRate + float64(output-img-txt)*p.Output) * scale
 	}
 }
 

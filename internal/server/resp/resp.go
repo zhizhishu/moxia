@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"github.com/zhizhishu/moxia/internal/httperror"
 )
 
 type ResponseStruct struct {
@@ -22,7 +23,7 @@ func Success(c *gin.Context, data any) {
 }
 
 func Error(c *gin.Context, code int, err string) {
-	ErrorWithCode(c, code, "", err)
+	httperror.Error(c, code, err)
 }
 
 // OpenAIError writes an OpenAI-standard error envelope
@@ -38,22 +39,9 @@ func Error(c *gin.Context, code int, err string) {
 // pre-commit). Post-stream branches use writeResponsesFailedSSE / writeChatErrorSSE which
 // already emit the correct shape on the committed SSE stream.
 func OpenAIError(c *gin.Context, code int, errType string, errCode string, message string) {
-	if errType == "" {
-		errType = "invalid_request_error"
-	}
-	c.AbortWithStatusJSON(code, gin.H{
-		"error": gin.H{
-			"message": message,
-			"type":    errType,
-			"code":    errCode,
-		},
-	})
+	httperror.OpenAIError(c, code, errType, errCode, message)
 }
 
 func ErrorWithCode(c *gin.Context, code int, errorCode string, err string) {
-	c.AbortWithStatusJSON(code, ResponseStruct{
-		Code:      code,
-		ErrorCode: errorCode,
-		Message:   err,
-	})
+	httperror.ErrorWithCode(c, code, errorCode, err)
 }

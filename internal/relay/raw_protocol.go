@@ -11,12 +11,12 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	resp "github.com/zhizhishu/moxia/internal/httperror"
 	"github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/op"
 	"github.com/zhizhishu/moxia/internal/relay/balancer"
 	"github.com/zhizhishu/moxia/internal/relay/bodycache"
 	"github.com/zhizhishu/moxia/internal/relay/requestaudit"
-	"github.com/zhizhishu/moxia/internal/server/resp"
 	"github.com/zhizhishu/moxia/internal/transformer/outbound"
 	"github.com/zhizhishu/moxia/internal/utils/log"
 )

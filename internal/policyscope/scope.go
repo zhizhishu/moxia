@@ -197,29 +197,8 @@ func (s Scope) EffectiveMode() string {
 // 零分配：值接收只拷六个切片头；入参 0/负值时相应维度直接不参与（不会误比 0）。
 // 去重与去脏值由 Normalize / 读侧归一一次性做完，所以这里原值直比即可。
 func (s Scope) Allows(planID, channelID int) bool {
-	mode := s.EffectiveMode()
-	if mode == ScopeOff {
-		return false
-	}
-	if planID > 0 && ContainsID(s.ExcludePlanIDs, planID) {
-		return false
-	}
-	if channelID > 0 && ContainsID(s.ExcludeChannelIDs, channelID) {
-		return false
-	}
-	if planID > 0 && channelID > 0 && ContainsPlanChannel(s.ExcludePlanChannels, planID, channelID) {
-		return false
-	}
-	if mode == ScopeGlobal {
-		return true
-	}
-	if channelID > 0 && ContainsID(s.ChannelIDs, channelID) {
-		return true
-	}
-	if planID > 0 && ContainsID(s.PlanIDs, planID) {
-		return true
-	}
-	return planID > 0 && channelID > 0 && ContainsPlanChannel(s.PlanChannels, planID, channelID)
+	view := scopeView(s)
+	return view.Allows(planID, channelID)
 }
 
 // ContainsID 报告 id 是否在列表里（原值直比，没归一过的脏值永远不等于正 id）。

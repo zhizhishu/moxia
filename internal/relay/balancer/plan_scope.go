@@ -76,16 +76,56 @@ func planRotateLevelScoped(planID int, level []model.GroupItem) []model.GroupIte
 		return append([]model.GroupItem(nil), level...)
 	}
 	start := int((atomic.AddUint64(planRoundRobinCounterForItems(planID, level), 1) - 1) % uint64(len(level)))
-	healthy := make([]model.GroupItem, 0, len(level))
-	unhealthy := make([]model.GroupItem, 0)
-	for offset := 0; offset < len(level); offset++ {
-		item := level[(start+offset)%len(level)]
-		if planRotateHealthy(item) {
-			healthy = append(healthy, item)
-		} else {
-			unhealthy = append(unhealthy, item)
+	var counts [4]int
+	for i := range level {
+		bucket := rotateBucket(spreadTier(level[i]))
+		if bucket < 0 {
+			// Preserve the old stable order if spreadTier ever gains a new tier.
+			out := rotateCopy(level, start)
+			sort.SliceStable(out, func(i, j int) bool {
+				a, b := spreadTier(out[i]), spreadTier(out[j])
+				if planRotateHealthy(out[i]) && planRotateHealthy(out[j]) {
+					return false
+				}
+				return a < b
+			})
+			return out
+		}
+		counts[bucket]++
+	}
+	for _, n := range counts {
+		if n == len(level) {
+			return rotateCopy(level, start)
 		}
 	}
-	sort.SliceStable(unhealthy, func(i, j int) bool { return spreadTier(unhealthy[i]) < spreadTier(unhealthy[j]) })
-	return append(healthy, unhealthy...)
+	next := [4]int{0, counts[0], counts[0] + counts[1], counts[0] + counts[1] + counts[2]}
+	out := make([]model.GroupItem, len(level))
+	for i := 0; i < len(level); i++ {
+		bucket := rotateBucket(spreadTier(level[start]))
+		out[next[bucket]] = level[start]
+		next[bucket]++
+		start++
+		if start == len(level) {
+			start = 0
+		}
+	}
+	return out
+}
+
+func rotateBucket(tier int) int {
+	switch tier {
+	case 0, 1:
+		return 0
+	case 2, 3, 4:
+		return tier - 1
+	default:
+		return -1
+	}
+}
+
+func rotateCopy(level []model.GroupItem, start int) []model.GroupItem {
+	out := make([]model.GroupItem, len(level))
+	n := copy(out, level[start:])
+	copy(out[n:], level[:start])
+	return out
 }

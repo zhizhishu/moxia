@@ -149,12 +149,11 @@ func runVideoTaskPollOnce() {
 	polledBySweep := sweepTimedOutVideoTasks(sweepCtx)
 	sweepCancel()
 
-	tasks, err := op.VideoTaskListUnfinished(ctx, videoTaskPollBatchLimit)
+	tasks, err := listVideoPollWindow(ctx, polledBySweep)
 	if err != nil {
 		log.Warnf("video task poll: list unfinished tasks failed: %v", err)
 		return
 	}
-	tasks = dropVideoTasksAlreadyPolledThisRound(tasks, polledBySweep)
 	if len(tasks) == 0 {
 		return
 	}
@@ -654,21 +653,4 @@ func videoTaskTimeoutResolvedUpstream(ctx context.Context, task model.VideoTask)
 	// 上游还在干活（或给了不认识的状态）：本地判超时是错的，留在未完成集合里继续推进。
 	log.Warnf("video task poll: task %s exceeded the local %s timeout but the upstream still reports %q; keeping it unfinished", task.UpstreamTaskID, videoTaskPollTimeout, result.status)
 	return true
-}
-
-// dropVideoTasksAlreadyPolledThisRound 把本轮超时收口里刚问过上游的任务从待推进批次里剔掉。
-// 它们这一轮的上游答案刚刚落库，同一轮再问一遍既不会更快收敛，又会让一条慢上游的耗时
-// 在一轮里被算两次（预算是 120s，不是 240s）。
-func dropVideoTasksAlreadyPolledThisRound(tasks []model.VideoTask, polled map[int64]struct{}) []model.VideoTask {
-	if len(polled) == 0 {
-		return tasks
-	}
-	filtered := tasks[:0]
-	for _, task := range tasks {
-		if _, ok := polled[task.ID]; ok {
-			continue
-		}
-		filtered = append(filtered, task)
-	}
-	return filtered
 }

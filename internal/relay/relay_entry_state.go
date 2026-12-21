@@ -459,23 +459,6 @@ func (h *relayHandlerPhases) sanitizeRoutingError(text string) string {
 	return truncateUTF8(clientSafeUpstreamMessage(text, h.attemptSecrets...), 512)
 }
 
-func routingTryOutcome(success bool, skipped bool) string {
-	if skipped {
-		return "skipped"
-	}
-	if success {
-		return "success"
-	}
-	return "error"
-}
-
-func routingTryErrorText(err error) string {
-	if err == nil {
-		return ""
-	}
-	return err.Error()
-}
-
 func normalizeRoutingTryStatus(status string) string {
 	switch status {
 	case "trying", "success", "error", "skipped", "circuit_open", "resting", "risk_stop":

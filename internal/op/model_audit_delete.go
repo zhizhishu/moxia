@@ -3,10 +3,12 @@ package op
 import (
 	"context"
 	"errors"
+	"slices"
 
 	"github.com/zhizhishu/moxia/internal/db"
 	"github.com/zhizhishu/moxia/internal/model"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // 检测记录的手动清理：单条删、勾选批量删、一键清空已完成。
@@ -30,30 +32,52 @@ type ModelAuditDeleteResult struct {
 	SkippedBusy []int64 `json:"skipped_busy"`
 }
 
-// auditBusyJobIDs 返回 ids 里还不能删的任务：任务本身 queued/running，
-// 或者还有结果行处于 pending/running。
+var auditActiveResults = []string{model.AuditResultPending, model.AuditResultRunning, hlwyPaused, hlwyPausing}
+
+// Lock parents before checking results, in the same order as HLWY control. The
+// no-op write also takes SQLite's writer lock (SELECT FOR UPDATE alone does not).
+// Only present jobs appear in the returned map; missing IDs do not own results.
+func auditDeletionEligibility(tx *gorm.DB, ids []int64) (map[int64]bool, error) {
+	ordered := slices.Clone(ids)
+	slices.Sort(ordered)
+	for _, id := range ordered {
+		if err := tx.Exec("UPDATE model_audit_jobs SET status = status WHERE id = ?", id).Error; err != nil {
+			return nil, err
+		}
+	}
+	lock := clause.Locking{Strength: "UPDATE"}
+	var jobs []model.ModelAuditJob
+	if err := tx.Clauses(lock).Select("id", "status").Where("id IN ?", ordered).Find(&jobs).Error; err != nil {
+		return nil, err
+	}
+	allowed := make(map[int64]bool, len(jobs))
+	for _, job := range jobs {
+		allowed[job.ID] = job.Status == model.AuditJobDone || job.Status == model.AuditJobCanceled
+	}
+	var active []int64
+	if err := tx.Clauses(lock).Model(&model.ModelAuditResult{}).
+		Where("job_id IN ? AND status IN ?", ordered, auditActiveResults).Pluck("job_id", &active).Error; err != nil {
+		return nil, err
+	}
+	for _, id := range active {
+		if _, found := allowed[id]; found {
+			allowed[id] = false
+		}
+	}
+	return allowed, nil
+}
+
+// Retention candidates may have disappeared or changed since the initial scan.
 func auditBusyJobIDs(tx *gorm.DB, ids []int64) (map[int64]struct{}, error) {
+	allowed, err := auditDeletionEligibility(tx, ids)
+	if err != nil {
+		return nil, err
+	}
 	busy := make(map[int64]struct{})
-	if len(ids) == 0 {
-		return busy, nil
-	}
-	var jobBusy []int64
-	if err := tx.Model(&model.ModelAuditJob{}).
-		Where("id IN ? AND status IN ?", ids, []string{model.AuditJobQueued, model.AuditJobRunning}).
-		Pluck("id", &jobBusy).Error; err != nil {
-		return nil, err
-	}
-	for _, id := range jobBusy {
-		busy[id] = struct{}{}
-	}
-	var rowBusy []int64
-	if err := tx.Model(&model.ModelAuditResult{}).
-		Where("job_id IN ? AND status IN ?", ids, []string{model.AuditResultPending, model.AuditResultRunning}).
-		Distinct().Pluck("job_id", &rowBusy).Error; err != nil {
-		return nil, err
-	}
-	for _, id := range rowBusy {
-		busy[id] = struct{}{}
+	for _, id := range ids {
+		if !allowed[id] {
+			busy[id] = struct{}{}
+		}
 	}
 	return busy, nil
 }
@@ -80,13 +104,17 @@ func ModelAuditJobsDelete(ctx context.Context, ids []int64) (ModelAuditDeleteRes
 		return out, errors.New("一次最多删 500 条")
 	}
 	err := db.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		busy, err := auditBusyJobIDs(tx, clean)
+		allowed, err := auditDeletionEligibility(tx, clean)
 		if err != nil {
 			return err
 		}
 		del := make([]int64, 0, len(clean))
 		for _, id := range clean {
-			if _, b := busy[id]; b {
+			ok, exists := allowed[id]
+			if !exists {
+				continue
+			}
+			if !ok {
 				out.SkippedBusy = append(out.SkippedBusy, id)
 				continue
 			}
@@ -113,19 +141,15 @@ func ModelAuditJobDelete(ctx context.Context, id int64) error {
 	if id <= 0 {
 		return errors.New("任务 id 无效")
 	}
-	var n int64
-	if err := db.GetDB().WithContext(ctx).Model(&model.ModelAuditJob{}).Where("id = ?", id).Count(&n).Error; err != nil {
-		return err
-	}
-	if n == 0 {
-		return gorm.ErrRecordNotFound
-	}
 	res, err := ModelAuditJobsDelete(ctx, []int64{id})
 	if err != nil {
 		return err
 	}
 	if len(res.SkippedBusy) > 0 {
 		return ErrAuditJobBusy
+	}
+	if res.Deleted == 0 {
+		return gorm.ErrRecordNotFound
 	}
 	return nil
 }
@@ -139,7 +163,7 @@ func ModelAuditJobsClearFinished(ctx context.Context) (ModelAuditDeleteResult, e
 		if err := db.GetDB().WithContext(ctx).Model(&model.ModelAuditJob{}).
 			Where("status IN ?", []string{model.AuditJobDone, model.AuditJobCanceled}).
 			Where("id NOT IN (?)", db.GetDB().Model(&model.ModelAuditResult{}).Select("job_id").
-				Where("status IN ?", []string{model.AuditResultPending, model.AuditResultRunning})).
+				Where("job_id IS NOT NULL AND status IN ?", auditActiveResults)).
 			Order("id ASC").Limit(500).Pluck("id", &ids).Error; err != nil {
 			return total, err
 		}

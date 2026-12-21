@@ -9,8 +9,8 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	resp "github.com/zhizhishu/moxia/internal/httperror"
 	dbmodel "github.com/zhizhishu/moxia/internal/model"
-	"github.com/zhizhishu/moxia/internal/server/resp"
 	"github.com/zhizhishu/moxia/internal/transformer/inbound"
 	"github.com/zhizhishu/moxia/internal/transformer/model"
 )

@@ -10,23 +10,16 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	resp "github.com/zhizhishu/moxia/internal/httperror"
 	"github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/op"
 	"github.com/zhizhishu/moxia/internal/relay/balancer"
 	"github.com/zhizhishu/moxia/internal/relay/bodycache"
 	"github.com/zhizhishu/moxia/internal/relay/errorjudge"
 	"github.com/zhizhishu/moxia/internal/requestsource"
-	"github.com/zhizhishu/moxia/internal/server/resp"
 	"github.com/zhizhishu/moxia/internal/transformer/outbound"
 	"github.com/zhizhishu/moxia/internal/utils/log"
 )
-
-const imagesUpstreamErrorBodyLimit = 16 * 1024
-
-// streamKeepaliveComment 是注入到 Images SSE 透传流的 keepalive 心跳。Images 走
-// OpenAI 兼容流，与主路径 handleStreamResponse 的 OpenAI 心跳一致使用 SSE 注释行
-// (":\n\n")：合法、被客户端忽略、不污染数据流、也不参与 usage/id 扫描。
-var streamKeepaliveComment = []byte(":\n\n")
 
 // ImagesHandler 是 OpenAI Images API 的统一 relay 入口。
 // endpoint 形如：/images/generations、/images/edits、/images/variations（不含 /v1 前缀）。

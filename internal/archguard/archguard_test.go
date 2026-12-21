@@ -1,6 +1,7 @@
 package archguard
 
 import (
+	"fmt"
 	"reflect"
 	"sort"
 	"strings"
@@ -30,6 +31,13 @@ func TestRepositoryArchitecture(t *testing.T) {
 	}{
 		{"imports", func() []string { return checkImports(edges, legacyImportExceptions) }},
 		{"sizes", func() []string { return checkSizes(sizes, legacySizeCaps) }},
+		{"stale-size-caps", func() []string {
+			issues, hints := staleSizeCaps(sizes, legacySizeCaps)
+			for _, hint := range hints {
+				t.Logf("%s", hint)
+			}
+			return issues
+		}},
 		{"migrations", func() []string { return checkMigrations(migrations, currentMigrations) }},
 	} {
 		t.Run(check.name, func(t *testing.T) {
@@ -37,6 +45,51 @@ func TestRepositoryArchitecture(t *testing.T) {
 				t.Error(issue)
 			}
 		})
+	}
+}
+
+// staleSizeCaps checks the lower edge of each exemption. Growth remains the
+// responsibility of checkSizes; unused headroom above sizeLimit is advisory.
+func staleSizeCaps(sizes map[string]int, caps []sizeCap) (issues, hints []string) {
+	for _, cap := range caps {
+		actual, ok := sizes[cap.file]
+		switch {
+		case !ok:
+			issues = append(issues, fmt.Sprintf("remove stale size cap: %s missing from scanned sources (cap %d)", cap.file, cap.lines))
+		case actual <= sizeLimit:
+			issues = append(issues, fmt.Sprintf("remove graduated size cap: %s has %d physical lines (cap %d)", cap.file, actual, cap.lines))
+		case actual < cap.lines:
+			hints = append(hints, fmt.Sprintf("can tighten size cap: %s has %d physical lines (cap %d)", cap.file, actual, cap.lines))
+		}
+	}
+	sort.Strings(issues)
+	sort.Strings(hints)
+	return issues, hints
+}
+
+// Exercise both sides of graduation and the old hard ceiling separately.
+func TestStaleSizeCaps(t *testing.T) {
+	sizes := map[string]int{"empty": 0, "under": 499, "edge": 500, "exact": 501, "shrink": 501, "growth": 701}
+	caps := []sizeCap{{"edge", 700}, {"empty", 700}, {"exact", 501}, {"gone", 700}, {"growth", 700}, {"shrink", 700}, {"under", 700}}
+	issues, hints := staleSizeCaps(sizes, caps)
+	want := []string{
+		"remove graduated size cap: edge has 500 physical lines (cap 700)",
+		"remove graduated size cap: empty has 0 physical lines (cap 700)",
+		"remove graduated size cap: under has 499 physical lines (cap 700)",
+		"remove stale size cap: gone missing from scanned sources (cap 700)",
+	}
+	if !reflect.DeepEqual(issues, want) {
+		t.Errorf("stale caps: got %v, want %v", issues, want)
+	}
+	if want := []string{"can tighten size cap: shrink has 501 physical lines (cap 700)"}; !reflect.DeepEqual(hints, want) {
+		t.Errorf("tightening hints: got %v, want %v", hints, want)
+	}
+	if got, want := checkSizes(sizes, caps), []string{"size cap exceeded: growth has 701 physical lines, cap 700"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("upper bound: got %v, want %v", got, want)
+	}
+	// Removing a stale exemption prevents a later file at that path inheriting it.
+	if got, want := checkSizes(map[string]int{"gone": 501}, nil), []string{"size cap exceeded: gone has 501 physical lines, cap 500"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("recreated path: got %v, want %v", got, want)
 	}
 }
 

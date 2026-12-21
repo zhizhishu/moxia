@@ -6,11 +6,26 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/zhizhishu/moxia/internal/db"
 	"github.com/zhizhishu/moxia/internal/model"
 	"gorm.io/gorm"
 )
 
 var errUserQuotaTaskAdvanced = errors.New("quota task was already advanced")
+
+// UserQuotaReceiptExists distinguishes historical jobs from configured jobs.
+// Current policy disablement never changes a job's original accounting path.
+func UserQuotaReceiptExists(ctx context.Context, sourceKey string, userID int) (bool, error) {
+	if userID <= 0 || db.GetDB() == nil {
+		return false, nil
+	}
+	var receipt model.UserQuotaReceipt
+	err := db.GetDB().WithContext(ctx).Select("source_key").First(&receipt, "source_key = ? AND user_id = ?", sourceKey, userID).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return false, nil
+	}
+	return err == nil, err
+}
 
 func UserQuotaImageTaskCreate(ctx context.Context, task *model.ImageTask) (bool, error) {
 	if task == nil || task.TaskID == "" || task.ExpiresAt <= 0 {

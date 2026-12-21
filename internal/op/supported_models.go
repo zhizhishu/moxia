@@ -32,23 +32,25 @@ func IsModelSupported(supportedModels string, modelName string) bool {
 	if modelName == "" {
 		return false
 	}
-	for _, allowed := range SupportedModelsList(supportedModels) {
-		if supportedModelMatches(allowed, modelName) {
+	requested := dbmodel.CleanOneMillionCapabilityModelName(modelName)
+	for part := range strings.SplitSeq(supportedModels, ",") {
+		name := dbmodel.CleanOneMillionCapabilityModelName(part)
+		if name != "" && strings.EqualFold(dbmodel.CleanOneMillionCapabilityModelName(name), requested) {
+			return true
+		}
+	}
+
+	// Preserve list deduplication on alias misses, but expand the request only once.
+	var requestAliases []string
+	for _, name := range SupportedModelsList(supportedModels) {
+		if requestAliases == nil {
+			requestAliases = modelSupportAliases(requested)
+		}
+		if aliasSetIntersects(modelSupportAliases(dbmodel.CleanOneMillionCapabilityModelName(name)), requestAliases) {
 			return true
 		}
 	}
 	return false
-}
-
-func supportedModelMatches(allowed string, requested string) bool {
-	allowed = strings.TrimSpace(allowed)
-	requested = dbmodel.CleanOneMillionCapabilityModelName(requested)
-	allowed = dbmodel.CleanOneMillionCapabilityModelName(allowed)
-	if strings.EqualFold(allowed, requested) {
-		return true
-	}
-
-	return aliasSetIntersects(modelSupportAliases(allowed), modelSupportAliases(requested))
 }
 
 func modelSupportAliases(modelName string) []string {

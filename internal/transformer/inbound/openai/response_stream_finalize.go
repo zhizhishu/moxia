@@ -198,10 +198,24 @@ func (i *ResponseInbound) closeToolItem(idx int) [][]byte {
 	// and the codex client pairs the call_id on next turn. Mirrors sub2api's
 	// announceChatToolItem force=true fallback in closeChatToolItems.
 	if !i.toolCallItemStarted[idx] {
-		defer func() { i.toolCallItemStarted[idx] = true }()
 		events := i.announceToolItem(idx)
-		remaining := i.finalizeToolItem(idx)
-		return append(events, remaining...)
+		i.toolCallItemStarted[idx] = true
+		tc := i.toolCalls[idx]
+		if tc.Function.Arguments != "" {
+			event := &ResponsesStreamEvent{
+				Type:         "response.function_call_arguments.delta",
+				ItemID:       lo.ToPtr(i.toolCallItemID[idx]),
+				OutputIndex:  lo.ToPtr(i.toolCallOutputIndex[idx]),
+				ContentIndex: lo.ToPtr(0),
+				Delta:        tc.Function.Arguments,
+			}
+			if tc.Type == model.ToolCallTypeCustom {
+				event.Type = "response.custom_tool_call_input.delta"
+				event.ContentIndex = nil
+			}
+			events = append(events, i.enqueueEvent(event))
+		}
+		return append(events, i.finalizeToolItem(idx)...)
 	}
 
 	return i.finalizeToolItem(idx)
