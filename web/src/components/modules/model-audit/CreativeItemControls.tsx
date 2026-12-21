@@ -27,7 +27,7 @@ export function CreativeStatusText({ item: i, now }: { item: CreativeItem; now: 
     const reason = i.wait_reason ?? '';
     const recognized = ['rate_limited','upstream_5xx','network_error','slot_busy','invalid_output'].includes(reason);
     return <div className="min-w-0 space-y-1 break-words">
-        <p>{known ? t(i.status) : t('unknownState')}</p>
+        {(i.status !== 'timeout' || !i.error) && <p>{known ? t(i.status) : t('unknownState')}</p>}
         {i.status === 'pending' && Number.isSafeInteger(position) && position! > 0 && (
             <p>{position === 1 ? t('queueNext') : t('queueAhead', {count: position! - 1})}</p>)}
         {i.status === 'retry_wait' && <>

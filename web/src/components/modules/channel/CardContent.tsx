@@ -28,7 +28,7 @@ import { channelProtectionFields, getSelectedChannelModels } from './channel-uti
 import { normalizePlanIds, samePlanIds } from './channel-plan-utils';
 import { mappingPatch, readMappingFields } from './form/model-mapping';
 // 自动同步闸门的唯一出处：创建与编辑都问同一个 helper，类型 6/7/8/9 才不会一边关一边漏。
-import { modelListSyncDisabled } from './form/helpers';
+import { buildChannelCloakPayload, modelListSyncDisabled, normalizeCloakFastMode } from './form/helpers';
 
 export function CardContent({ channel, stats }: { channel: Channel; stats: StatsMetricsFormatted }) {
     const { setIsOpen } = useMorphingDialog();
@@ -36,6 +36,12 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
     const deleteChannel = useDeleteChannel();
     const [isEditing, setIsEditing] = useState(false);
     const [isConfirmingDelete, setIsConfirmingDelete] = useState(false);
+    const cloakSnapshot = {
+        cloak_mode: channel.cloak?.mode || 'auto',
+        cloak_profile_id: channel.cloak?.profile_id ?? 0,
+        cloak_shape: channel.cloak?.shape ?? '',
+        cloak_fast_mode: normalizeCloakFastMode(channel.cloak?.fast_mode),
+    };
     const mappingSnapshot = readMappingFields(channel);
     const mappingBase = useRef(mappingSnapshot);
     const [formData, setFormData] = useState<ChannelFormData>({
@@ -60,9 +66,7 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
         enabled: channel.enabled,
         base_urls: channel.base_urls?.length ? channel.base_urls : [{ url: '', delay: 0 }],
         custom_header: channel.custom_header ?? [],
-        cloak_mode: channel.cloak?.mode || 'auto',
-        cloak_profile_id: channel.cloak?.profile_id ?? 0,
-        cloak_shape: channel.cloak?.shape ?? '',
+        ...cloakSnapshot,
         channel_proxy: channel.channel_proxy ?? '',
         param_override: channel.param_override ?? '',
         keys: channel.keys.length > 0
@@ -164,14 +168,10 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
                 .filter((h) => h.header_key && h.header_value !== '');
         }
 
-        const nextCloakMode = formData.cloak_mode || 'auto';
-        const curCloakMode = channel.cloak?.mode || 'auto';
-        const nextCloakProfileID = formData.cloak_profile_id ?? 0;
-        const curCloakProfileID = channel.cloak?.profile_id ?? 0;
-        const nextCloakShape = formData.cloak_shape || '';
-        const curCloakShape = channel.cloak?.shape || '';
-        if (nextCloakMode !== curCloakMode || nextCloakProfileID !== curCloakProfileID || nextCloakShape !== curCloakShape) {
-            req.cloak = { mode: nextCloakMode, profile_id: nextCloakProfileID, shape: nextCloakShape };
+        const nextCloak = buildChannelCloakPayload(formData);
+        if (nextCloak.mode !== cloakSnapshot.cloak_mode || nextCloak.profile_id !== cloakSnapshot.cloak_profile_id ||
+            nextCloak.shape !== cloakSnapshot.cloak_shape || (nextCloak.fast_mode ?? '') !== cloakSnapshot.cloak_fast_mode) {
+            req.cloak = nextCloak;
         }
 
         const nextChannelProxy = formData.channel_proxy.trim();
@@ -414,7 +414,7 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
                                 // 进入编辑时重新取快照；编辑期间的轮询不能让旧映射变成待提交的改动。
                                 mappingBase.current = mappingSnapshot;
                                 setFormData((prev) => ({
-                                    ...prev, ...channelProtectionFields(channel), ...mappingSnapshot,
+                                    ...prev, ...channelProtectionFields(channel), ...mappingSnapshot, ...cloakSnapshot,
                                     probe_enabled: channel.probe_enabled ?? false, probe_daily_cap: channel.probe_daily_cap ?? 0,
                                     probe_max_failures: channel.probe_max_failures ?? 0, probe_model: channel.probe_model ?? '',
                                     access_plan_ids: normalizePlanIds(channel.access_plan_ids),

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	dbmodel "github.com/zhizhishu/moxia/internal/model"
 	"github.com/zhizhishu/moxia/internal/transformer/inbound"
 	transformerModel "github.com/zhizhishu/moxia/internal/transformer/model"
 	"github.com/zhizhishu/moxia/internal/transformer/outbound"
@@ -272,4 +273,28 @@ func metadataStringValue(metadata map[string]any, key string) string {
 	default:
 		return ""
 	}
+}
+
+func resolveChannelCodexFastMode(ch *dbmodel.Channel) bool {
+	if ch != nil {
+		switch ch.Cloak.NormalizedFastMode() {
+		case "on":
+			return true
+		case "off":
+			return false
+		}
+	}
+	return settingBool(dbmodel.SettingKeyCodexFastMode, false)
+}
+
+// A channel can supply a default service tier, but never override the client's tier.
+func applyChannelCodexFastMode(req *transformerModel.InternalLLMRequest, ch *dbmodel.Channel) {
+	if req == nil || !resolveChannelCodexFastMode(ch) {
+		return
+	}
+	if req.ServiceTier != nil && strings.TrimSpace(*req.ServiceTier) != "" {
+		return
+	}
+	tier := "priority"
+	req.ServiceTier = &tier
 }

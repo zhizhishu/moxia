@@ -48,6 +48,7 @@ export type ChannelCloak = {
     profile_id?: number;
     // Chat 渠道专用：出站身份族（'' 通用 / 'claude' / 'codex'）。Anthropic/Responses 忽略。
     shape?: string;
+    fast_mode?: '' | 'on' | 'off' | string;
 };
 
 export type ChannelKey = {

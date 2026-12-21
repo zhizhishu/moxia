@@ -17,6 +17,7 @@ function pelicanPage(options = {}) {
         './use-creative-clock': { useCreativeClock: () => 0, useCreativeForeground: () => true },
         'lucide-react': new Proxy({}, { get: (_, key) => key }),
         '@/components/ui/button': widgets('Button'),
+        '@/components/ui/switch': widgets('Switch'),
         '@/components/ui/dialog': widgets('Dialog DialogContent DialogDescription DialogHeader DialogTitle'),
         '@/components/ui/searchable-select': widgets('SearchableSelect'),
         '@/components/common/Toast': { toast },
@@ -128,7 +129,7 @@ test('pelican: cards render in a sandboxed frame, failures show why, and deletes
         items: [
             creative({}),
             creative({ id: 2, model: 'gemini', status: 'invalid', format: '', content: '', raw: 'I cannot draw.' }),
-            creative({ id: 3, model: 'slow', status: 'timeout', format: '', content: '', raw: '', error: '超时（180 秒没出完）' }),
+            creative({ id: 3, model: 'slow', status: 'timeout', format: '', content: '', raw: '', error: '超时（600 秒没出完）' }),
         ],
     });
     let tree = p.render();
@@ -139,7 +140,11 @@ test('pelican: cards render in a sandboxed frame, failures show why, and deletes
     const body = squash(tree);
     assert.match(body, /未取得合法 SVG\/HTML/);
     assert.match(body, /看原文/);
-    assert.match(body, /超时（180 秒没出完）/);
+    const statusLines = findAll(tree, n => n.type === 'p' && squash(n).startsWith('超时'));
+    assert.deepEqual(statusLines.map(n => squash(n)), ['超时（600 秒没出完）']);
+    assert.doesNotMatch(body, /未报告实际请求总数/);
+    assert.doesNotMatch(body, /。\s*·/u);
+    assert.match(body, /收藏的保留 · 每张卡预留.*补试增加 · 今日剩余/u);
     assert.match(body, /18 秒 · 1,920 token/);
 
     findElement(tree, (n) => n.type === 'button' && squash(n).endsWith('收藏')).props.onClick();
@@ -157,6 +162,24 @@ test('pelican: cards render in a sandboxed frame, failures show why, and deletes
     assert.equal(p.state.cleared, 0);
     findElement(tree, (n) => n.type === 'Button' && squash(n) === '确认').props.onClick();
     assert.equal(p.state.cleared, 1);
+});
+
+test('pelican: timeout without a backend detail keeps its status; paid retry is an opt-in switch', () => {
+    const p = pelicanPage({
+        rounds: [{ round_id: 'r1', created_at: '2026-01-01', total: 1, active: 0, pinned: 0 }],
+        items: [creative({ status: 'timeout', format: '', content: '', raw: '', error: '' })],
+    });
+    const tree = p.render();
+    assert.match(squash(tree), /超时/);
+    assert.doesNotMatch(squash(tree), /费用以实际回报为准/);
+    const retry = () => findElement(p.render(), n => n.type === 'Switch' && n.props['aria-label'].includes('自动补画'));
+    assert.equal(retry().props.checked, false);
+    retry().props.onCheckedChange(true);
+    assert.equal(retry().props.checked, true);
+    findElement(p.render(), n => n.type === 'MultiPicker').props.onChange(['3::deepseek-v4.1-flash']);
+    findElement(p.render(), n => n.type === 'Button' && squash(n).startsWith('一起出图')).props.onClick();
+    assert.equal(p.state.created.at(-1).auto_retry_invalid, true);
+    assert.equal(retry().props.checked, false, 'the next round must opt in again');
 });
 
 test('pelican: deleting the last item in the selected older round returns to the latest', () => {

@@ -38,6 +38,7 @@ func TestCreativeThinkingDefaultsReachUpstream(t *testing.T) {
 		{"responses-high", "gpt-5-codex", "", responses, "high", map[string]any{"reasoning.effort": "high", "text.verbosity": "medium"}},
 		{"responses-astra", "gpt-6-astra", "low", responses, "low", map[string]any{"text.verbosity": "medium"}},
 		{"responses-sol", "gpt-6.2-sol", "high", responses, "high", map[string]any{"text.verbosity": "medium"}},
+		{"responses-6.3-astra-max", "gpt-6.3-astra", "max", responses, "max", map[string]any{"reasoning.effort": "max", "text.verbosity": "medium"}},
 		{"responses-chat", "gpt-5-chat-latest", "high", responses, "unsupported", map[string]any{"text.verbosity": nil}},
 		{"responses-o3", "o3", "high", responses, "high", map[string]any{"text.verbosity": nil}},
 		{"responses-grok", "grok-4", "high", responses, "high", map[string]any{"text.verbosity": nil}},

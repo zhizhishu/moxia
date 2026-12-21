@@ -239,10 +239,10 @@ func isDeepSeekModel(model string) bool {
 	return strings.Contains(strings.ToLower(model), "deepseek")
 }
 
-// isGPT62ReasoningModel recognizes only documented Astra/Sol IDs and date snapshots.
-// Other GPT-6.2 variant names are not assumed to have the same capabilities.
+// isGPT62ReasoningModel recognizes documented GPT-6.2/6.3 reasoning IDs.
+// Unlisted variants are not assumed to have the same capabilities.
 func isGPT62ReasoningModel(name string) bool {
-	return modelcatalog.IsGPT62Model(name)
+	return modelcatalog.IsGPT62Or63Model(name)
 }
 
 // isOpenAIReasoningChatModel reports whether the model name targets an OpenAI

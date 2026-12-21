@@ -37,6 +37,7 @@ export interface ChannelFormData {
     cloak_mode: string;
     cloak_profile_id: number;
     cloak_shape: string;
+    cloak_fast_mode?: '' | 'on' | 'off' | string;
     channel_proxy: string;
     param_override: string;
     keys: ChannelKeyFormItem[];

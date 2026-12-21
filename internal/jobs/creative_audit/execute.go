@@ -220,21 +220,24 @@ func (s *Service) ExecuteClaimed(ctx context.Context, row *model.ModelAuditCreat
 	finish(out)
 }
 
-// Creative（鹈鹕）总超时按思考档位分两档（用户 11-29 拍板）：xhigh / max 要多推演一会儿，
-// 给 creativeTimeoutLong；其余档（off/low/medium/high/空值）creativeTimeoutShort。
+// Creative（鹈鹕）总超时分三档：max 给 creativeTimeoutMax，xhigh 给 creativeTimeoutLong，
+// 其余档（off/low/medium/high/空值）用 creativeTimeoutShort。
 //
 // 这是「一张图」的硬上限，也是传给 relay 的有界 context：Creative 绕过内部渠道测试的
 // 全局首字超时后，整张图就由这道钟兜底，所以它不是可选的。
 const (
 	creativeTimeoutShort = 240 * time.Second
 	creativeTimeoutLong  = 360 * time.Second
+	creativeTimeoutMax   = 600 * time.Second
 )
 
 // creativeTimeoutForEffort 给出这个档位下一张图的总超时。档位未知/空值一律算短档
 // （与 SetCreativeThinkingEffort 的「缺省 = high」同口径）。
 func creativeTimeoutForEffort(effort string) time.Duration {
 	switch strings.ToLower(strings.TrimSpace(effort)) {
-	case "xhigh", "max":
+	case "max":
+		return creativeTimeoutMax
+	case "xhigh":
 		return creativeTimeoutLong
 	default:
 		return creativeTimeoutShort

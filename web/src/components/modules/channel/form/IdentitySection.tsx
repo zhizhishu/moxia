@@ -3,11 +3,18 @@ import { useFingerprintProfileList } from '@/api/endpoints/fingerprint-profile';
 import { Fingerprint } from 'lucide-react';
 import { Switch } from '@/components/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { isChatShapeChannel } from './helpers';
+import { cn } from '@/lib/utils';
+import { isChatShapeChannel, normalizeCloakFastMode } from './helpers';
 import type { FormContext } from './types';
 
 /** 引用了已经不在列表里的身份档案时的提示：id 留着，界面说清它去哪了。 */
 const MISSING_PROFILE_TEXT = '原档案已删除（当前回落全局默认）';
+
+const FAST_OPTIONS = [
+    ['', 'cloakFastInherit'],
+    ['on', 'cloakFastOn'],
+    ['off', 'cloakFastOff'],
+] as const;
 
 export function useIdentitySection({ formData, onFormDataChange, t, idPrefix }: FormContext) {
     const { data: fingerprintProfiles } = useFingerprintProfileList();
@@ -19,6 +26,9 @@ export function useIdentitySection({ formData, onFormDataChange, t, idPrefix }: 
     // 列表查成功了但确实是空的（一个档案都没有），同样算“已确认档案不存在”，不能只看 length>0。
     const missingProfile = currentProfileId > 0 && !knownProfile;
     const missingProfileConfirmed = missingProfile && fingerprintProfiles !== undefined;
+    const showFastMode = formData.type === ChannelType.OpenAIResponse
+        && !['never', 'off', 'false', 'disabled'].includes((formData.cloak_mode || 'auto').trim().toLowerCase());
+    const fastMode = showFastMode ? normalizeCloakFastMode(formData.cloak_fast_mode) : '';
     return (
         <>
             <div className="space-y-3 rounded-xl border border-border bg-background/50 p-4">
@@ -93,6 +103,28 @@ export function useIdentitySection({ formData, onFormDataChange, t, idPrefix }: 
                         </p>
                     )}
                 </div>
+                {showFastMode && (
+                    <div className="space-y-2">
+                        <span className="text-xs font-medium text-muted-foreground">{t('cloakFastMode')}</span>
+                        <div role="group" aria-label={t('cloakFastMode')} className="grid grid-cols-3 gap-1 rounded-xl bg-muted p-1">
+                            {FAST_OPTIONS.map(([value, label]) => (
+                                <button
+                                    key={value}
+                                    type="button"
+                                    aria-pressed={fastMode === value}
+                                    className={cn(
+                                        'min-h-9 max-md:min-h-11 min-w-0 truncate rounded-lg px-2 py-2 text-xs font-medium transition-colors',
+                                        fastMode === value ? 'bg-card font-semibold text-primary shadow-sm' : 'text-muted-foreground',
+                                    )}
+                                    onClick={() => onFormDataChange({ ...formData, cloak_fast_mode: value })}
+                                >
+                                    {t(label)}
+                                </button>
+                            ))}
+                        </div>
+                        <p className="text-xs leading-relaxed text-muted-foreground">{t('cloakFastHint')}</p>
+                    </div>
+                )}
             </div>
         </>
     );

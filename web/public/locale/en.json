@@ -513,7 +513,7 @@
     "codexFastMode": {
       "label": "Codex faster processing (Fast)",
       "description": "Ask for faster processing. It may cost more without improving speed.",
-      "hint": "Only applies to Responses channels using a Codex profile. Requests priority only if the client left the tier unset. Reasoning effort and retries stay unchanged."
+      "hint": "Global default for Responses channels using a Codex profile; individual channels can override it under Advanced → Codex simulation. Never overwrites a client-supplied tier."
     },
     "streamKeepalive": {
       "label": "Stream keepalive interval",
@@ -1924,6 +1924,11 @@
       "cloakProfile": "Identity profile",
       "cloakProfileGlobal": "Default (follow global)",
       "cloakProfileHint": "Choose a client profile from Settings. Simulation uses its Claude or Codex identifier. Otherwise it uses the generic identifier.",
+      "cloakFastMode": "Priority processing (Fast)",
+      "cloakFastInherit": "Follow global",
+      "cloakFastOn": "Always on",
+      "cloakFastOff": "Always off",
+      "cloakFastHint": "Requests priority service tier when unset by client; automatically restored on failover.",
       "modelMapping": "Model redirect",
       "modelMappingHint": "When a request asks for the left name, this channel is called with the right name instead.",
       "modelMappingClientName": "Requested model",
@@ -2490,7 +2495,7 @@
       "done": "Completed",
       "invalid": "No valid SVG or HTML",
       "failed": "Request failed",
-      "timeout": "Timed out; billing depends on reported usage",
+      "timeout": "Timed out",
       "canceled": "Canceled",
       "unknownState": "Unknown status. Refresh to check.",
       "queueNext": "Next in queue",
@@ -2593,7 +2598,9 @@
       "disabled": "New runs are disabled. Historical results can still be viewed and compared offline.",
       "repeats": "Attempts per question",
       "rounds": "{n, plural, one {# attempt} other {# attempts}}",
-      "requestLog": "Request top-k logprobs on the same call (optional; no extra requests)",
+      "requestLog": "Collect token confidence (logprobs)",
+      "requestLogHint": "Returned in the same request at no extra call cost; skipped automatically if unsupported.",
+      "suiteHashLabel": "Suite checksum",
       "loading": "Loading plan…",
       "needPlan": "Select one channel and one model. A plan is required before starting.",
       "quote": "Planned upstream calls: {calls}. Timeout: {seconds} seconds.",

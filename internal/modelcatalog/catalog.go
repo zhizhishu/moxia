@@ -18,6 +18,7 @@ type Metadata struct {
 
 var entries = map[string]Metadata{
 	"gpt-6.3-astra":                     {Family: "openai", Reasoning: true},
+	"gpt-6.3-astra-healthcare":          {Family: "openai", Reasoning: true},
 	"gemini-4-neon":                     {Family: "google", Reasoning: true},
 	"gemini-nano-banana-3":              {Family: "google", ImageGeneration: true, Reasoning: true},
 	"gemini-nano-banana-2.1":            {Family: "google", ImageGeneration: true},
@@ -97,6 +98,31 @@ func IsGPT62Model(id string) bool {
 	return false
 }
 
+// IsGPT63Model matches the documented GPT-6.3 Astra identifiers and date
+// snapshots only. Do not assume unlisted variants share the same wire contract.
+func IsGPT63Model(id string) bool {
+	name := strings.ToLower(strings.TrimSpace(id))
+	if i := strings.LastIndexByte(name, '/'); i >= 0 {
+		name = name[i+1:]
+	}
+	for _, base := range []string{"gpt-6.3-astra-healthcare", "gpt-6.3-astra"} {
+		if name == base {
+			return true
+		}
+		if date, ok := strings.CutPrefix(name, base+"-"); ok {
+			if _, err := time.Parse(time.DateOnly, date); err == nil {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// IsGPT62Or63Model reports whether id is a registered GPT-6.2 or GPT-6.3 model or date snapshot.
+func IsGPT62Or63Model(id string) bool {
+	return IsGPT62Model(id) || IsGPT63Model(id)
+}
+
 // Lookup recognizes a model ID, including a provider path, for metadata lookup
 // only. Callers must keep the original ID when storing or forwarding a request.
 // In particular, -high and -xhigh are part of the full model ID here; they do not
@@ -111,6 +137,13 @@ func Lookup(modelID string) (Metadata, bool) {
 	}
 	if IsGPT62Model(name) {
 		for _, base := range []string{"gpt-6.2-astra", "gpt-6.2-sol"} {
+			if strings.HasPrefix(name, base) {
+				return entries[base], true
+			}
+		}
+	}
+	if IsGPT63Model(name) {
+		for _, base := range []string{"gpt-6.3-astra-healthcare", "gpt-6.3-astra"} {
 			if strings.HasPrefix(name, base) {
 				return entries[base], true
 			}

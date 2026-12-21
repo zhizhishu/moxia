@@ -28,6 +28,8 @@ export function CreativeRoundToolbar({ rounds, roundId, select, progress: p, ena
                 placeholder={t('history')} searchPlaceholder={t('searchTopic')} emptyText={t('noMatch')}
                 className="h-11 w-56 text-xs max-sm:min-w-0 max-sm:flex-1" />}
             <Button size="sm" variant="ghost" onClick={read} className="min-h-11">{t('refresh')}</Button>
+            <Button size="sm" variant="ghost" disabled={!enabled || busy || !rounds.length}
+                className="min-h-11 text-muted-foreground hover:text-destructive" onClick={clear}>{t('clear')}</Button>
         </div>
         {round?.prompt && <details className="min-w-0 text-xs text-muted-foreground">
             <summary className="flex min-h-11 cursor-pointer items-center"><span className="truncate">{t('topic')}: {round.prompt}</span></summary>
@@ -40,7 +42,6 @@ export function CreativeRoundToolbar({ rounds, roundId, select, progress: p, ena
                 {t('finished', {count:rows.filter(i=>terminal(i.status)).length, total:rows.length})}
                 {statuses.filter(s=>(p.counts?.[s] ?? 0)>0).map(s=><span key={s}> · {t(s)} {p.counts[s]}</span>)}
             </p>
-            <p className="text-xs text-muted-foreground">{t('attemptsUnknown')}</p>
             <p className="text-xs text-muted-foreground">{t(p.auto_retry_invalid ? 'policyOn' : 'policyOff')}</p>
             <div className="flex flex-wrap gap-2">
                 {(['pause','resume','cancel','retry-failed'] as const).filter(a=>p.allowed_actions.includes(a)).map((a: RoundAction) => (
@@ -52,8 +53,6 @@ export function CreativeRoundToolbar({ rounds, roundId, select, progress: p, ena
                     </Button>))}
             </div>
         </>}
-        <Button size="sm" variant="ghost" disabled={!enabled || busy || !rounds.length}
-            className="min-h-11 text-muted-foreground hover:text-destructive" onClick={clear}>{t('clear')}</Button>
     </section>;
 }
 

@@ -49,7 +49,7 @@ func (ra *relayAttempt) prepareCodexRequestShape() {
 	// run store=false, so this only coerces the incoherent store=true case.
 	store := false
 	req.Store = &store
-	applyCodexFastMode(req)
+	applyChannelCodexFastMode(req, ra.channel)
 	if !ra.inboundLooksLikeCodexClient() {
 		applyCodexDefaultReasoningEffort(req, settingString(dbmodel.SettingKeyCodexDefaultReasoningEffort, "none"))
 	}
@@ -118,17 +118,10 @@ func suppressCodexHoistedContext(req *transformerModel.InternalLLMRequest) {
 }
 
 func applyCodexFastMode(req *transformerModel.InternalLLMRequest) {
-	if req == nil || !settingBool(dbmodel.SettingKeyCodexFastMode, false) {
-		return
-	}
 	// Official Codex Fast is a service-tier request, not a verbosity/effort downgrade.
 	// CLIProxyAPI maps speed=fast / service_tier=fast onto service_tier=priority and
 	// leaves reasoning untouched. If the client already sent a tier, keep it.
-	if req.ServiceTier != nil && strings.TrimSpace(*req.ServiceTier) != "" {
-		return
-	}
-	tier := "priority"
-	req.ServiceTier = &tier
+	applyChannelCodexFastMode(req, nil)
 }
 
 // applyCodexDefaultReasoningEffort is "默认思考强度 (OpenAI / Codex)": it fills reasoning.effort
@@ -347,7 +340,7 @@ func normalizeCodexReasoningEffort(req *transformerModel.InternalLLMRequest) {
 	//   - "max" is NOT downgraded to "xhigh": the upstream's own error message lists
 	//     "max" as supported for gpt-6, so the generic non-5.6 max→xhigh remap below
 	//     must not run for this family.
-	if isGPT6Model(req.Model) || modelcatalog.IsGPT62Model(req.Model) {
+	if isGPT6Model(req.Model) || modelcatalog.IsGPT62Or63Model(req.Model) {
 		if effort != "" {
 			if !codexEffortAllowSet[effort] {
 				req.ReasoningEffort = "low"

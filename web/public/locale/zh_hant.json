@@ -513,7 +513,7 @@
     "codexFastMode": {
       "label": "Codex 優先處理（Fast）",
       "description": "請求優先處理，可能加價，不保證提速。",
-      "hint": "僅用於啟用 Codex 身分的 Responses 渠道。客戶端沒選等級時才申請優先處理，不改變思考強度，也不自動重送。"
+      "hint": "作為啟用 Codex 身分的 Responses 渠道全域預設值；單一渠道可在「進階 → Codex 模擬」中單獨強制開啟或關閉。客戶端自帶等級時不覆蓋。"
     },
     "streamKeepalive": {
       "label": "串流保活間隔",
@@ -1924,6 +1924,11 @@
       "cloakProfile": "身份套件",
       "cloakProfileGlobal": "預設（跟隨全域）",
       "cloakProfileHint": "從設定中選擇客戶端身分。開啟模擬時使用 Claude 或 Codex 識別碼，關閉時使用通用識別碼。",
+      "cloakFastMode": "優先處理（Fast）",
+      "cloakFastInherit": "跟隨全域",
+      "cloakFastOn": "強制開啟",
+      "cloakFastOff": "強制關閉",
+      "cloakFastHint": "客戶端未指定等級時申請優先佇列（service_tier=priority），切換渠道自動還原。",
       "modelMapping": "模型重新導向",
       "modelMappingHint": "使用者請求左邊的模型名時，轉發給這個渠道改用右邊的名字。",
       "modelMappingClientName": "請求模型",
@@ -2490,7 +2495,7 @@
       "done": "已完成",
       "invalid": "未取得有效 SVG/HTML",
       "failed": "上游失敗",
-      "timeout": "逾時，費用以實際回報為準",
+      "timeout": "逾時",
       "canceled": "已中斷",
       "unknownState": "狀態未知，請重新讀取",
       "queueNext": "即將開始…",
@@ -2593,7 +2598,9 @@
       "disabled": "新複測已關閉，仍可查看及離線比較歷史結果。",
       "repeats": "每題作答次數",
       "rounds": "{n} 次",
-      "requestLog": "在同一次請求中索取 top-k logprobs（選用，不額外發請求）",
+      "requestLog": "順帶採集模型自信度（logprobs）",
+      "requestLogHint": "同一次請求順帶傳回詞機率，不額外發請求；渠道不支援時自動跳過。",
+      "suiteHashLabel": "題集校驗碼",
       "loading": "正在讀取計畫…",
       "needPlan": "請選擇一個渠道和一個模型。取得計畫前無法提交。",
       "quote": "計畫上游請求 {calls} 次，逾時 {seconds} 秒。",

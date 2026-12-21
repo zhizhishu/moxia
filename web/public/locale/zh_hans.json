@@ -513,7 +513,7 @@
     "codexFastMode": {
       "label": "Codex 优先处理（Fast）",
       "description": "请求优先处理，可能加价，不保证提速。",
-      "hint": "仅用于启用 Codex 身份的 Responses 渠道。客户端没选档位时才申请优先处理，不改变思考强度，也不自动重发。"
+      "hint": "作为启用 Codex 身份的 Responses 渠道全局默认值；单渠道可在「高级 → Codex 模拟」中单独强制开启或关闭。客户端自带档位时不覆盖。"
     },
     "streamKeepalive": {
       "label": "流式保活间隔",
@@ -1924,6 +1924,11 @@
       "cloakProfile": "身份套件",
       "cloakProfileGlobal": "默认（跟随全局）",
       "cloakProfileHint": "从设置中选择客户端身份。开启模拟时使用 Claude 或 Codex 标识，关闭时使用通用标识。",
+      "cloakFastMode": "优先处理（Fast）",
+      "cloakFastInherit": "跟随全局",
+      "cloakFastOn": "强制开启",
+      "cloakFastOff": "强制关闭",
+      "cloakFastHint": "客户端未指定档位时申请优先队列（service_tier=priority），切渠道自动还原。",
       "modelMapping": "模型重定向",
       "modelMappingHint": "用户请求左边的模型名时，转发给这个渠道改用右边的名字。",
       "modelMappingClientName": "请求模型",
@@ -2490,7 +2495,7 @@
       "done": "已完成",
       "invalid": "未取得合法 SVG/HTML",
       "failed": "上游失败",
-      "timeout": "超时，费用以实际回报为准",
+      "timeout": "超时",
       "canceled": "已中断",
       "unknownState": "状态未知，请重新读取",
       "queueNext": "即将开始…",
@@ -2593,7 +2598,9 @@
       "disabled": "新复测已关闭，仍可查看和离线比较历史结果。",
       "repeats": "每题作答次数",
       "rounds": "{n} 次",
-      "requestLog": "在同一次请求中索取 top-k logprobs（可选，不额外发请求）",
+      "requestLog": "顺带采集模型自信度（logprobs）",
+      "requestLogHint": "同一次请求顺带返回词概率，不额外发请求；渠道不支持时自动跳过。",
+      "suiteHashLabel": "题集校验码",
       "loading": "正在读取计划…",
       "needPlan": "请选择一个渠道和一个模型。未取得计划前不能提交。",
       "quote": "计划上游请求 {calls} 次，超时 {seconds} 秒。",

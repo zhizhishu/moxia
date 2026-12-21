@@ -2,7 +2,6 @@ package creative_audit
 
 import (
 	"context"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -11,7 +10,7 @@ import (
 	"github.com/zhizhishu/moxia/internal/modelverify"
 )
 
-// Creative（鹈鹕）的档位总超时（用户 11-29 拍板）：xhigh / max 360s，其余 240s。
+// Creative（鹈鹕）的档位总超时：max 600s、xhigh 360s，其余 240s。
 //
 // 三条都要钉住：
 //   - 档位映射本身（含空值、未知值与大小写/空白）；
@@ -27,28 +26,36 @@ func TestCreativeTimeoutForEffortTiers(t *testing.T) {
 			t.Fatalf("creativeTimeoutForEffort(%q) = %s, want 240s", effort, got)
 		}
 	}
-	// 长档：只有最高两档多要时间；大小写/空白不影响档位。
-	for _, effort := range []string{"xhigh", "max", " XHIGH ", "Max"} {
+	// 大小写/空白不影响长档和最高档的识别。
+	for _, effort := range []string{"xhigh", " XHIGH "} {
 		if got := creativeTimeoutForEffort(effort); got != 360*time.Second {
 			t.Fatalf("creativeTimeoutForEffort(%q) = %s, want 360s", effort, got)
 		}
 	}
+	for _, effort := range []string{"max", " MaX "} {
+		if got := creativeTimeoutForEffort(effort); got != 600*time.Second {
+			t.Fatalf("creativeTimeoutForEffort(%q) = %s, want 600s", effort, got)
+		}
+	}
 }
 
-// 超时文案必须报出本次实际用的秒数：240 档写 240，360 档写 360。
+// 超时文案必须报出本次实际用的秒数：240、360 或 600。
 // 用中文括号与「秒没出完」的原话——前端原样展示这一句。
 func TestCreativeTimeoutMessageUsesTheActualTier(t *testing.T) {
-	for effort, wantSecond := range map[string]int{"high": 240, "xhigh": 360} {
+	for effort, want := range map[string]string{
+		"high":  "超时（240 秒没出完）",
+		"xhigh": "超时（360 秒没出完）",
+		"max":   "超时（600 秒没出完）",
+	} {
 		t.Run(effort, func(t *testing.T) {
 			timeout := creativeTimeoutForEffort(effort)
 			out := creativeResponseOutcome(
 				modelverify.Response{Content: "<svg>partial"},
-				context.DeadlineExceeded, "high", nil, context.DeadlineExceeded, timeout,
+				context.DeadlineExceeded, effort, nil, context.DeadlineExceeded, timeout,
 			)
 			if out.Status != model.CreativeTimeout {
 				t.Fatalf("status = %q, want %q", out.Status, model.CreativeTimeout)
 			}
-			want := "超时（" + strconv.Itoa(wantSecond) + " 秒没出完）"
 			if out.Error != want {
 				t.Fatalf("error = %q, want %q（必须报本次实际档位，不是写死的旧常量）", out.Error, want)
 			}
@@ -77,21 +84,21 @@ func assertCreativeRunBound(t *testing.T, parent context.Context, effort string,
 	}
 }
 
-// 有界 context 不许丢：调用方只有 90s 时，240/360 的档位都必须按 90s 收。
+// 有界 context 不许丢：调用方只有 90s 时，三档都必须按 90s 收。
 func TestCreativeRunContextTakesTheEarlierCallerDeadline(t *testing.T) {
 	parent, cancelParent := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancelParent()
-	for _, effort := range []string{"high", "xhigh"} {
+	for _, effort := range []string{"high", "xhigh", "max"} {
 		assertCreativeRunBound(t, parent, effort, 90*time.Second)
 	}
 }
 
-// 调用方很有耐心时按档位收：240s / 360s，而不是无限等。
+// 调用方很有耐心时按档位收：240s / 360s / 600s，而不是无限等。
 func TestCreativeRunContextUsesTheTierWhenTheCallerIsPatient(t *testing.T) {
 	parent, cancelParent := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancelParent()
-	for _, effort := range []string{"high", "xhigh"} {
-		assertCreativeRunBound(t, parent, effort, creativeTimeoutForEffort(effort))
+	for effort, want := range map[string]time.Duration{"high": 240 * time.Second, "xhigh": 360 * time.Second, "max": 600 * time.Second} {
+		assertCreativeRunBound(t, parent, effort, want)
 	}
 }
 

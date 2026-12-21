@@ -3,6 +3,7 @@ import { useMemo, useState, type CSSProperties } from 'react';
 import { useTranslations } from 'next-intl';
 import { ChevronDown, Loader2, Sparkles } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Switch } from '@/components/ui/switch';
 import { toast } from '@/components/common/Toast';
 import { cn } from '@/lib/utils';
 import type { Channel } from '@/api/endpoints/channel';
@@ -193,13 +194,15 @@ export function CreativeRoundComposer({ channels, hasHistory, budget, capable, o
                     </div>
                 </div>
                 <p className="mt-3 text-xs text-muted-foreground">
-                    {t('retention')} {' · '} {t('reserveNote')}
-                    {budget && <> · {t('budget', { remaining: budget.remaining, limit: budget.limit })}</>}
+                    {[t('retention'), t('reserveNote'), budget ? t('budget', { remaining: budget.remaining, limit: budget.limit }) : '']
+                        .map(part => part.replace(/[。.]+$/u, '').trim()).filter(Boolean).join(' · ')}
                 </p>
                 {capable && <details className="mt-2 text-sm">
                     <summary className="min-h-11 cursor-pointer">{t('advanced')}</summary>
-                    <label className="flex min-h-11 items-center gap-2"><input type="checkbox" checked={autoRetryInvalid}
-                        onChange={e => setAutoRetryInvalid(e.target.checked)} />{t('invalidOnce')}</label>
+                    <label className="flex min-h-11 items-center gap-2">
+                        <Switch checked={autoRetryInvalid} onCheckedChange={setAutoRetryInvalid} aria-label={t('invalidOnce')} />
+                        {t('invalidOnce')}
+                    </label>
                 </details>}
             </section>
     </>);

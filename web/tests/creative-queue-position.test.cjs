@@ -34,6 +34,7 @@ function pelicanPage(options = {}) {
         './use-creative-clock': {useCreativeClock:()=>0,useCreativeForeground:()=>true},
         'lucide-react': new Proxy({}, { get: (_, key) => key }),
         '@/components/ui/button': widgets('Button'),
+        '@/components/ui/switch': widgets('Switch'),
         '@/components/ui/dialog': widgets('Dialog DialogContent DialogDescription DialogHeader DialogTitle'),
         '@/components/ui/searchable-select': widgets('SearchableSelect'),
         '@/components/common/Toast': { toast: quiet },

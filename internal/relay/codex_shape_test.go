@@ -524,6 +524,14 @@ func TestNormalizeCodexReasoningEffort(t *testing.T) {
 		{"high on gpt-5.6 preserved", "high", "gpt-5.6-sol", "high"},
 		{"xhigh on gpt-5.6 preserved", "xhigh", "gpt-5.6-sol", "xhigh"},
 		{"low on gpt-5.5 passes through (only 5.6 defaults)", "low", "gpt-5.5", "low"},
+		{"gpt-6.3-astra/max", "max", "gpt-6.3-astra", "max"},
+		{"gpt-6.3-astra/MAX", "MAX", "gpt-6.3-astra", "max"},
+		{"gpt-6.3-astra/none", "none", "gpt-6.3-astra", "low"},
+		{"gpt-6.3-astra/unset", "", "gpt-6.3-astra", ""},
+		{"openai/gpt-6.3-astra-2026-12-15/max", "max", "openai/gpt-6.3-astra-2026-12-15", "max"},
+		{"openai/gpt-6.3-astra-2026-12-15/MAX", "MAX", "openai/gpt-6.3-astra-2026-12-15", "max"},
+		{"openai/gpt-6.3-astra-2026-12-15/none", "none", "openai/gpt-6.3-astra-2026-12-15", "low"},
+		{"openai/gpt-6.3-astra-2026-12-15/unset", "", "openai/gpt-6.3-astra-2026-12-15", ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

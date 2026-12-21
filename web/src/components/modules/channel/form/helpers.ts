@@ -1,4 +1,25 @@
 import { ChannelType } from '@/api/endpoints/channel';
+import type { ChannelCloak } from '@/api/endpoints/channel/hooks/types';
+
+export function normalizeCloakFastMode(raw?: string | null): '' | 'on' | 'off' {
+    const value = raw?.trim().toLowerCase();
+    return value === 'on' || value === 'off' ? value : '';
+}
+
+export function buildChannelCloakPayload(src: {
+    cloak_mode?: string;
+    cloak_profile_id?: number;
+    cloak_shape?: string;
+    cloak_fast_mode?: string | null;
+}): ChannelCloak {
+    const fastMode = normalizeCloakFastMode(src.cloak_fast_mode);
+    return {
+        mode: src.cloak_mode || 'auto',
+        profile_id: src.cloak_profile_id ?? 0,
+        shape: src.cloak_shape || '',
+        ...(fastMode ? { fast_mode: fastMode } : {}),
+    };
+}
 
 const CHANNEL_BASE_URL_SUFFIXES: Partial<Record<ChannelType, string[]>> = {
     [ChannelType.OpenAIChat]: ['/v1/chat/completions', '/chat/completions', '/v1/models', '/models', '/v1'],

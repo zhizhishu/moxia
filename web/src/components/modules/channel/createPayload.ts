@@ -9,7 +9,7 @@ import { ChannelType } from '@/api/endpoints/channel/hooks/types';
 import type { Channel, CreateChannelRequest, UpdateChannelRequest } from '@/api/endpoints/channel/hooks/types';
 import { dedupeKeys, type PasteDraft } from './import-parser';
 import { isPlaceholder, stripBearer } from './import-parser-formats';
-import { normalizeBaseUrlForChannelType, modelListSyncDisabled } from './form/helpers';
+import { buildChannelCloakPayload, normalizeBaseUrlForChannelType, modelListSyncDisabled } from './form/helpers';
 import type { ChannelFormData } from './form/types';
 import { normalizeAliasOnly } from './form/model-mapping';
 import { normalizePlanIds } from './channel-plan-utils';
@@ -61,7 +61,7 @@ export function createInitialChannelFormData(debianProfileId = 0): ChannelFormDa
         disable_circuit_breaker: false, probe_enabled: false,
         probe_daily_cap: 0, probe_max_failures: 0, probe_model: '',
         base_urls: [{ url: '', delay: 0 }], custom_header: [],
-        cloak_mode: 'auto', cloak_profile_id: debianProfileId, cloak_shape: '',
+        cloak_mode: 'auto', cloak_profile_id: debianProfileId, cloak_shape: '', cloak_fast_mode: '',
         channel_proxy: '', param_override: '',
         keys: [{ enabled: true, channel_key: '', remark: '' }],
         model: '', custom_model: '', discovered_models: [], selected_models: [],
@@ -105,7 +105,7 @@ export function buildCreateChannelPayload(formData: ChannelFormData): CreateChan
         proxy: formData.proxy,
         auto_sync: modelListSyncDisabled(formData.type) ? false : formData.auto_sync,
         custom_header: headers,
-        cloak: { mode: formData.cloak_mode || 'auto', profile_id: formData.cloak_profile_id ?? 0, shape: formData.cloak_shape || '' },
+        cloak: buildChannelCloakPayload(formData),
         channel_proxy: (formData.channel_proxy ?? '').trim(),
         openai_chat_path: (formData.openai_chat_path ?? '').trim(), openai_models_path: (formData.openai_models_path ?? '').trim(),
         openai_embeddings_path: (formData.openai_embeddings_path ?? '').trim(), openai_images_path: (formData.openai_images_path ?? '').trim(),

@@ -9,7 +9,7 @@ import {
     sanitizeChannelTestError, channelTestResponsePreview, findChannelTestEndpointMismatches,
     type ChannelTestEndpointMismatch, type ModelTestEndpoint,
 } from '@/lib/channel-test';
-import { normalizeBaseUrlForChannelType } from './helpers';
+import { buildChannelCloakPayload, normalizeBaseUrlForChannelType } from './helpers';
 import type { FormContext } from './types';
 import type { ModelSelection } from './useModelSelection';
 
@@ -66,7 +66,7 @@ export function useChannelTest({ formData, channelId, t }: FormContext, { inputV
         proxy: formData.proxy,
         auto_sync: formData.auto_sync,
         custom_header: formData.custom_header?.filter((header) => header.header_key.trim()) || [],
-        cloak: { mode: formData.cloak_mode || 'auto', profile_id: formData.cloak_profile_id ?? 0, shape: formData.cloak_shape || '' },
+        cloak: buildChannelCloakPayload(formData),
         channel_proxy: formData.channel_proxy?.trim() || null,
         openai_chat_path: formData.openai_chat_path.trim(),
         openai_models_path: formData.openai_models_path.trim(),

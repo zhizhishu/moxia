@@ -1,5 +1,7 @@
 package model
 
+import "strings"
+
 // KeySelectStrategy controls the order in which a channel's available keys are tried.
 type KeySelectStrategy int
 
@@ -196,7 +198,18 @@ type ChannelCloak struct {
 	// settings, byte-for-byte identical to the behaviour before profiles existed.
 	// A value > 0 points at a FingerprintProfile row so two channels (e.g. two
 	// upstream keys behind different egress IPs) can present distinct devices.
-	ProfileID int `json:"profile_id,omitempty"`
+	ProfileID int    `json:"profile_id,omitempty"`
+	FastMode  string `json:"fast_mode,omitempty"`
+}
+
+// NormalizedFastMode returns the channel override, or "" to inherit the global setting.
+func (c ChannelCloak) NormalizedFastMode() string {
+	switch v := strings.ToLower(strings.TrimSpace(c.FastMode)); v {
+	case "on", "off":
+		return v
+	default:
+		return ""
+	}
 }
 
 type ChannelKey struct {

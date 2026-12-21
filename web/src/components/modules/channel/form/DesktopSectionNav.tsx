@@ -37,8 +37,11 @@ export function DesktopSectionNav({ active, idPrefix, onChange, formData, t }: S
         formData.rpm_limit > 0 && `RPM ${formData.rpm_limit}`,
         formData.tpm_limit > 0 && `TPM ${formData.tpm_limit}`,
     ].filter(Boolean).join(' · ');
+    const fastOverride = (formData.cloak_fast_mode ?? '').trim().toLowerCase();
     const advanced = [
-        formData.proxy || formData.channel_proxy.trim(), formData.cloak_profile_id || formData.cloak_shape.trim() || formData.cloak_mode !== 'auto',
+        formData.proxy || formData.channel_proxy.trim(),
+        formData.cloak_profile_id || formData.cloak_shape.trim() || formData.cloak_mode !== 'auto' ||
+            (formData.type === 1 && (fastOverride === 'on' || fastOverride === 'off')),
         formData.match_regex.trim(), formData.param_override.trim(), formData.custom_header?.some((h) => h.header_key.trim()),
         [formData.openai_chat_path, formData.openai_models_path, formData.openai_embeddings_path, formData.openai_images_path].some((path) => path?.trim()),
     ].filter(Boolean).length;

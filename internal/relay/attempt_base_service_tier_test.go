@@ -59,6 +59,66 @@ func TestAttemptBaseRestoresClientServiceTier(t *testing.T) {
 	}
 }
 
+func TestChannelCloakNormalizedFastMode(t *testing.T) {
+	for raw, want := range map[string]string{
+		"": "", "inherit": "", "unknown": "", "  On\t": "on", "\tOFF ": "off",
+	} {
+		if got := (dbmodel.ChannelCloak{FastMode: raw}).NormalizedFastMode(); got != want {
+			t.Errorf("NormalizedFastMode(%q) = %q, want %q", raw, got, want)
+		}
+	}
+}
+
+// Exercise just the body-field policy and the existing attempt snapshot. This
+// does not simulate routing, transport, or selection of an outbound adapter.
+func TestChannelCloakFastModeOverridesGlobalAndRestoresOnFailover(t *testing.T) {
+	setupRescueDeadlineDB(t)
+	modes := []string{"", "off", "on"}
+	for _, global := range []string{"false", "true"} {
+		if err := op.SettingSetString(dbmodel.SettingKeyCodexFastMode, global); err != nil {
+			t.Fatalf("set global Fast=%s: %v", global, err)
+		}
+		for _, first := range modes {
+			for _, next := range modes {
+				for _, client := range []string{"<absent>", "auto", "default", "flex", "priority"} {
+					t.Run("global="+global+"/first="+first+"/next="+next+"/client="+client, func(t *testing.T) {
+						var original *string
+						if client != "<absent>" {
+							value := client
+							original = &value
+						}
+						req := &model.InternalLLMRequest{Model: "gpt-6-astra", ServiceTier: original, ReasoningEffort: "high"}
+						base := captureAttemptBase(req)
+						for step, mode := range []string{first, next} {
+							base.restore(req, "gpt-6-astra")
+							if req.ServiceTier != original {
+								t.Fatalf("hop %d: previous tier leaked through restore", step+1)
+							}
+							ch := &dbmodel.Channel{ID: step + 1, Cloak: dbmodel.ChannelCloak{FastMode: mode}}
+							applyChannelCodexFastMode(req, ch)
+							inject := original == nil && (mode == "on" || mode == "" && global == "true")
+							if inject {
+								if req.ServiceTier == nil || *req.ServiceTier != "priority" {
+									t.Fatalf("hop %d: missing priority", step+1)
+								}
+							} else if req.ServiceTier != original || (original != nil && *original != client) {
+								t.Fatalf("hop %d: client tier changed", step+1)
+							}
+							if req.ReasoningEffort != "high" {
+								t.Fatalf("hop %d: effort changed to %q", step+1, req.ReasoningEffort)
+							}
+						}
+						base.restore(req, "gpt-6-astra")
+						if req.ServiceTier != original {
+							t.Fatal("final restore did not recover client tier")
+						}
+					})
+				}
+			}
+		}
+	}
+}
+
 func TestAttemptBaseServiceTierOutboundRetryAndFailover(t *testing.T) {
 	setupRescueDeadlineDB(t)
 
@@ -196,4 +256,108 @@ func serviceTierOutboundRequest(t *testing.T, ra *relayAttempt) (*http.Request, 
 		t.Fatalf("read outbound body: %v", err)
 	}
 	return wire, body
+}
+
+func TestAttemptBaseChannelFastModeWireFailover(t *testing.T) {
+	setupRescueDeadlineDB(t)
+
+	type hopSpec struct {
+		ch         *dbmodel.Channel
+		expectFast bool
+	}
+	scenarios := []struct {
+		global string
+		hops   []hopSpec
+	}{
+		{
+			global: "false",
+			hops: []hopSpec{
+				{&dbmodel.Channel{ID: 1, Type: outbound.OutboundTypeOpenAIResponse, Cloak: dbmodel.ChannelCloak{Mode: "auto", FastMode: "on"}}, true},
+				{&dbmodel.Channel{ID: 2, Type: outbound.OutboundTypeOpenAIResponse, Cloak: dbmodel.ChannelCloak{Mode: "auto", FastMode: ""}}, false},
+				{&dbmodel.Channel{ID: 3, Type: outbound.OutboundTypeOpenAIResponse, Cloak: dbmodel.ChannelCloak{Mode: "never", FastMode: "on"}}, false},
+			},
+		},
+		{
+			global: "true",
+			hops: []hopSpec{
+				{&dbmodel.Channel{ID: 1, Type: outbound.OutboundTypeOpenAIResponse, Cloak: dbmodel.ChannelCloak{Mode: "auto", FastMode: "off"}}, false},
+				{&dbmodel.Channel{ID: 2, Type: outbound.OutboundTypeOpenAIResponse, Cloak: dbmodel.ChannelCloak{Mode: "auto", FastMode: ""}}, true},
+				{&dbmodel.Channel{ID: 3, Type: outbound.OutboundTypeAnthropic, Cloak: dbmodel.ChannelCloak{Mode: "never", FastMode: "on"}}, false},
+			},
+		},
+	}
+
+	for _, sc := range scenarios {
+		for _, client := range []string{"<absent>", "auto", "default", "flex", "priority"} {
+			t.Run("global="+sc.global+"/client="+client, func(t *testing.T) {
+				if err := op.SettingSetString(dbmodel.SettingKeyCodexFastMode, sc.global); err != nil {
+					t.Fatalf("set Codex Fast=%s: %v", sc.global, err)
+				}
+				var original *string
+				if client != "<absent>" {
+					val := client
+					original = &val
+				}
+				instruction, text := "Answer briefly.", "ping"
+				stream := true
+				session := "channel-fast-wire-session"
+				req := &model.InternalLLMRequest{
+					Model:             "gpt-6.3-astra",
+					RawAPIFormat:      model.APIFormatOpenAIResponse,
+					ServiceTier:       original,
+					Stream:            &stream,
+					Messages:          []model.Message{{Role: "developer", Content: model.MessageContent{Content: &instruction}}, {Role: "user", Content: model.MessageContent{Content: &text}}},
+					ResponsesInputRaw: json.RawMessage(`[{"role":"developer","content":[{"type":"input_text","text":"Answer briefly."}]},{"role":"user","content":[{"type":"input_text","text":"ping"}]}]`),
+					ReasoningEffort:   "max",
+					PromptCacheKey:    &session,
+					ClientMetadata:    json.RawMessage(`{"x-codex-installation-id":"test-installation","x-codex-window-id":"channel-fast-wire-session:0","x-codex-turn-metadata":"{\"turn_id\":\"test-turn\"}"}`),
+				}
+				base := captureAttemptBase(req)
+				c, _ := gin.CreateTestContext(httptest.NewRecorder())
+				c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+				c.Request.Header.Set("User-Agent", "test-client/1.0")
+				c.Request.Header.Set("Content-Type", "application/json")
+				ra := &relayAttempt{
+					relayRequest: &relayRequest{
+						c:                c,
+						internalRequest:  req,
+						inboundType:      inbound.InboundTypeOpenAIResponse,
+						requestModel:     "gpt-6.3-astra",
+						clientSessionKey: session,
+					},
+					usedKey: dbmodel.ChannelKey{ID: 1, ChannelKey: "test-key"},
+				}
+
+				for idx, hop := range sc.hops {
+					ra.channel = hop.ch
+					base.restore(req, "gpt-6.3-astra")
+					_, body := serviceTierOutboundRequest(t, ra)
+					var payload map[string]any
+					if err := json.Unmarshal(body, &payload); err != nil {
+						t.Fatalf("hop %d decode outbound body: %v", idx, err)
+					}
+					wantTier := original
+					if original == nil && hop.expectFast {
+						priority := "priority"
+						wantTier = &priority
+					}
+					gotTier, present := payload["service_tier"]
+					if wantTier == nil {
+						if present {
+							t.Fatalf("hop %d: unexpected service_tier=%v", idx, gotTier)
+						}
+					} else if !present || gotTier != *wantTier {
+						t.Fatalf("hop %d: service_tier=%v, want %q", idx, gotTier, *wantTier)
+					}
+					// Also assert gpt-6.3-astra max effort stays "max" on Responses Codex hops!
+					if hop.ch.Type == outbound.OutboundTypeOpenAIResponse && hop.ch.Cloak.Mode != "never" {
+						reasoning, _ := payload["reasoning"].(map[string]any)
+						if gotEffort, _ := reasoning["effort"].(string); gotEffort != "max" {
+							t.Fatalf("hop %d: gpt-6.3-astra reasoning.effort=%q, want \"max\"", idx, gotEffort)
+						}
+					}
+				}
+			})
+		}
+	}
 }
