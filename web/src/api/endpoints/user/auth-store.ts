@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 import { createSafeStorage } from '@/lib/safe-storage';
-import { apiClient, getSharedQueryClient, resetUserCaches, setAuthStoreGetter, setViewerScopeGetter } from '../../client';
+import { apiClient, getSharedQueryClient, logoutServerSession, resetUserCaches, setAuthStoreGetter, setViewerScopeGetter } from '../../client';
 import { logger } from '@/lib/logger';
 import type { User } from './types';
 
@@ -23,7 +23,7 @@ export interface AuthState {
     sessionId: string;
 
     // Actions
-    setAuth: (token: string, expireAt: string, user: User) => void;
+    setAuth: (token: string | null, expireAt: string, user: User) => void;
     setAPIKeyAuth: (apiKey: string) => void;
     checkAuth: () => Promise<void>;
     logout: () => void;
@@ -32,6 +32,42 @@ export interface AuthState {
 // 持久化只写这五个字段；存储层统一走 createSafeStorage()（每个 store 一个实例，隐私模式/配额满也不抛）。
 // sessionId 是随机 opaque 值，不是 token 派生标识；不能把 token/其哈希写进键或存储。
 type PersistedAuth = Pick<AuthState, 'token' | 'expireAt' | 'isAPIKeyAuth' | 'user' | 'sessionId'>;
+
+const tabSlot = 'moxia-apikey-preview';
+type TabPreview = { token: string; sessionId: string };
+
+function saveTabPreview(value: TabPreview | null) {
+    if (typeof window === 'undefined') return;
+    try {
+        if (value) window.sessionStorage.setItem(tabSlot, JSON.stringify(value));
+        else window.sessionStorage.removeItem(tabSlot);
+    } catch { /* The in-memory session also works without tab storage. */ }
+}
+
+function readTabPreview(): TabPreview | null {
+    try {
+        if (typeof window === 'undefined') return null;
+        const v = JSON.parse(window.sessionStorage.getItem(tabSlot) || 'null');
+        return v && typeof v.token === 'string' && v.token && typeof v.sessionId === 'string' && v.sessionId
+            ? { token: v.token, sessionId: v.sessionId } : null;
+    } catch { return null; }
+}
+
+// Zustand does not write on a normal merge. Erase pre-cookie credentials on first load.
+function scrubLegacyAuth() {
+    if (typeof window === 'undefined') return;
+    try {
+        const disk = window.localStorage;
+        const raw = disk.getItem('auth-storage');
+        if (!raw) return;
+        try {
+            const envelope = JSON.parse(raw);
+            if (envelope?.state?.token == null) return;
+            envelope.state.token = null;
+            disk.setItem('auth-storage', JSON.stringify(envelope));
+        } catch { disk.removeItem('auth-storage'); }
+    } catch { /* Browser storage can be disabled or read-only. */ }
+}
 
 let fallbackCounter = 0;
 
@@ -93,11 +129,12 @@ export const useAuthStore = create<AuthState>()(
                 user: null,
                 sessionId: createSessionId(),
 
-                setAuth: (token: string, expireAt: string, user: User) => {
+                setAuth: (_token: string | null, expireAt: string, user: User) => {
+                    saveTabPreview(null);
                     publishSession({
                         isAuthenticated: true,
                         isAPIKeyAuth: false,
-                        token,
+                        token: null,
                         expireAt,
                         user,
                         sessionId: createSessionId(),
@@ -106,34 +143,30 @@ export const useAuthStore = create<AuthState>()(
                 },
 
                 setAPIKeyAuth: (apiKey: string) => {
+                    const sessionId = createSessionId();
+                    saveTabPreview({ token: apiKey, sessionId });
                     publishSession({
                         isAuthenticated: true,
                         isAPIKeyAuth: true,
                         token: apiKey,
                         expireAt: null,
                         user: null,
-                        sessionId: createSessionId(),
+                        sessionId,
                         isLoading: false
                     });
                 },
 
                 checkAuth: async () => {
-                    const { token, expireAt, isAPIKeyAuth, sessionId } = get();
-
-                    if (!token) {
-                        // token 被外部清掉也要走完整登出（换身份 + 清缓存）。
-                        if (get().isAuthenticated) {
-                            get().logout();
+                    const { token, expireAt, isAPIKeyAuth, sessionId, user, isAuthenticated } = get();
+                    if (isAPIKeyAuth && !token) { get().logout(); return; }
+                    if (!isAPIKeyAuth) {
+                        const hasCookieSessionHint = Boolean(expireAt || user || isAuthenticated);
+                        if (!hasCookieSessionHint) {
+                            isolateSessionCaches();
+                            set({ isAuthenticated: false, isLoading: false });
                             return;
                         }
-                        isolateSessionCaches();
-                        set({ isAuthenticated: false, isLoading: false });
-                        return;
-                    }
-
-                    // API Key 不检查本地过期时间
-                    if (!isAPIKeyAuth) {
-                        if (!expireAt || Date.now() >= new Date(expireAt).getTime()) {
+                        if (!expireAt || !(Date.now() < Date.parse(expireAt))) {
                             get().logout();
                             return;
                         }
@@ -143,7 +176,7 @@ export const useAuthStore = create<AuthState>()(
                     try {
                         // API Key 模式只需校验 key 是否有效即可
                         const endpoint = isAPIKeyAuth ? '/api/v1/apikey/login' : '/api/v1/user/status';
-                        const user = await apiClient.get<User | null>(endpoint);
+                        const user = await apiClient.get<User | null>(endpoint, undefined, { logoutOn401: false });
                         // 在途期间登录/登出/换号（或有更新的一次状态检查）了：
                         // 这份响应属于旧会话，直接丢弃，既不能覆盖新用户，也不能把新身份踢下线。
                         const current = get();
@@ -162,6 +195,9 @@ export const useAuthStore = create<AuthState>()(
                 },
 
                 logout: () => {
+                    const { isAPIKeyAuth, isAuthenticated, user, expireAt } = get();
+                    const hadWebSession = !isAPIKeyAuth && Boolean(isAuthenticated || user || expireAt);
+                    saveTabPreview(null);
                     publishSession({
                         isAuthenticated: false,
                         isAPIKeyAuth: false,
@@ -171,6 +207,7 @@ export const useAuthStore = create<AuthState>()(
                         sessionId: createSessionId(),
                         isLoading: false
                     });
+                    if (hadWebSession) void logoutServerSession();
                 }
             };
         },
@@ -178,15 +215,16 @@ export const useAuthStore = create<AuthState>()(
             name: 'auth-storage',
             storage: createJSONStorage<PersistedAuth>(createSafeStorage),
             partialize: (state) => ({
-                token: state.token,
-                expireAt: state.expireAt,
-                isAPIKeyAuth: state.isAPIKeyAuth,
-                user: state.user,
+                token: null,
+                expireAt: state.isAPIKeyAuth ? null : state.expireAt,
+                isAPIKeyAuth: false,
+                user: state.isAPIKeyAuth ? null : state.user,
                 sessionId: state.sessionId,
             }),
             // 持久化恢复完成（含失败）同样清一次缓存：恢复出来的身份不能继承
             // 上一轮内存缓存；启动时 client 还没登记也没关系，client 会在登记时补清。
             onRehydrateStorage: () => () => {
+                scrubLegacyAuth();
                 // 启动时 Provider 还没登记（也没有缓存）就不必排队清空；
                 // 异步恢复发生在运行期时 client 已在，恢复出来的身份不能继承旧缓存。
                 if (getSharedQueryClient()) isolateSessionCaches();
@@ -195,11 +233,17 @@ export const useAuthStore = create<AuthState>()(
                 const persisted: Partial<PersistedAuth> = persistedState && typeof persistedState === 'object'
                     ? persistedState as Partial<PersistedAuth>
                     : {};
+                const preview = readTabPreview();
+                const webHint = !preview && !persisted.isAPIKeyAuth && Boolean(persisted.expireAt && persisted.user);
                 return {
                     ...currentState,
-                    ...persisted,
-                    // 旧版本持久化里没有 sessionId：补一个新的，别让键变成 undefined。
-                    sessionId: normalizeSessionId(persisted.sessionId),
+                    isAuthenticated: false,
+                    isLoading: true,
+                    token: preview?.token ?? null,
+                    isAPIKeyAuth: Boolean(preview),
+                    expireAt: webHint ? persisted.expireAt! : null,
+                    user: webHint ? persisted.user! : null,
+                    sessionId: preview?.sessionId ?? normalizeSessionId(persisted.sessionId),
                 };
             },
         }
@@ -244,7 +288,7 @@ if (typeof window !== 'undefined') {
     setAuthStoreGetter(() => {
         const state = useAuthStore.getState();
         return {
-            token: state.token,
+            token: state.isAPIKeyAuth ? state.token : null,
             logout: state.logout
         };
     });

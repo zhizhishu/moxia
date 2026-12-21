@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/zhizhishu/moxia/internal/model"
-	"github.com/zhizhishu/moxia/internal/op"
+	"github.com/zhizhishu/moxia/internal/utils/xurl"
 )
 
 const channelProxyProbeTimeout = 10 * time.Second
@@ -33,25 +33,13 @@ func ChannelProxyInfoFor(channel *model.Channel) (ChannelProxyInfo, error) {
 		return ChannelProxyInfo{Description: "direct"}, nil
 	}
 
-	source := "system"
-	proxyURL := ""
-	if channel.ChannelProxy != nil && strings.TrimSpace(*channel.ChannelProxy) != "" {
-		source = "channel"
-		proxyURL = strings.TrimSpace(*channel.ChannelProxy)
-	} else {
-		value, err := op.SettingGetString(model.SettingKeyProxyURL)
-		if err != nil {
-			return ChannelProxyInfo{Used: true, Source: source}, err
-		}
-		proxyURL = strings.TrimSpace(value)
-	}
-	if proxyURL == "" {
-		return ChannelProxyInfo{Used: true, Source: source}, fmt.Errorf("proxy url is empty")
-	}
-
-	parsed, err := url.Parse(proxyURL)
+	raw, source, err := resolveChannelProxyURL(channel)
 	if err != nil {
-		return ChannelProxyInfo{Used: true, Source: source}, fmt.Errorf("invalid proxy url: %w", err)
+		return ChannelProxyInfo{Used: true, Source: source}, err
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return ChannelProxyInfo{Used: true, Source: source}, fmt.Errorf("invalid proxy url")
 	}
 	scheme := strings.ToLower(strings.TrimSpace(parsed.Scheme))
 	host := parsed.Host
@@ -59,7 +47,7 @@ func ChannelProxyInfoFor(channel *model.Channel) (ChannelProxyInfo, error) {
 		scheme = "proxy"
 	}
 	if host == "" {
-		host = redactedURLForDisplay(proxyURL)
+		host = redactedURLForDisplay(raw)
 	}
 	description := fmt.Sprintf("%s %s proxy %s", source, scheme, host)
 	return ChannelProxyInfo{
@@ -79,7 +67,13 @@ func CheckChannelProxyConnectivity(ctx context.Context, channel *model.Channel) 
 	if channel == nil {
 		return ChannelProxyInfo{}, 0, fmt.Errorf("channel is nil")
 	}
+	target := strings.TrimSpace(channel.GetBaseUrl())
 	if !channel.Proxy {
+		if target != "" {
+			if err := xurl.ValidateAdminOutboundURL(target); err != nil {
+				return ChannelProxyInfo{}, 0, err
+			}
+		}
 		return ChannelProxyInfo{}, 0, nil
 	}
 
@@ -87,17 +81,25 @@ func CheckChannelProxyConnectivity(ctx context.Context, channel *model.Channel) 
 	if err != nil {
 		return info, 0, err
 	}
-	client, err := ChannelHttpClient(channel)
+	if target != "" {
+		if err := xurl.ValidateAdminOutboundURL(target); err != nil {
+			return info, 0, err
+		}
+	}
+	client, err := adminProbeHTTPClient(channel)
 	if err != nil {
 		return info, 0, err
 	}
 
-	target := strings.TrimSpace(channel.GetBaseUrl())
+	defer client.CloseIdleConnections()
 	if target == "" {
 		return info, 0, fmt.Errorf("channel has no base url")
 	}
 	probeURL, err := normalizeProxyProbeURL(target)
 	if err != nil {
+		return info, 0, err
+	}
+	if err := xurl.ValidateAdminOutboundURL(probeURL); err != nil {
 		return info, 0, err
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, channelProxyProbeTimeout)
@@ -122,7 +124,7 @@ func CheckChannelProxyConnectivity(ctx context.Context, channel *model.Channel) 
 func normalizeProxyProbeURL(raw string) (string, error) {
 	parsed, err := url.Parse(raw)
 	if err != nil {
-		return "", fmt.Errorf("invalid base url: %w", err)
+		return "", fmt.Errorf("invalid base url")
 	}
 	if parsed.Scheme == "" || parsed.Host == "" {
 		return "", fmt.Errorf("invalid base url")

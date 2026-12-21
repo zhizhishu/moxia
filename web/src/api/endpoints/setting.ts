@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { apiClient, API_BASE_URL } from '../client';
+import { apiClient, API_BASE_URL, apiCredentialsMode, authHeaders } from '../client';
 import { logger } from '@/lib/logger';
 import { toast } from '@/components/common/Toast';
 import { useAuthStore } from './user';
@@ -289,12 +289,6 @@ function getDataField<T>(value: unknown): T | undefined {
     return (value as ApiResponse<T>).data;
 }
 
-function getAuthHeader(): string {
-    const token = useAuthStore.getState().token;
-    if (!token) throw new Error('Not authenticated');
-    return `Bearer ${token}`;
-}
-
 function parseFilename(contentDisposition: string | null): string | null {
     if (!contentDisposition) return null;
     // e.g. attachment; filename="moxia-export-20250101120000.json"
@@ -336,9 +330,8 @@ export function useExportDB() {
 
             const res = await fetch(`${API_BASE_URL}/api/v1/setting/export?${params.toString()}`, {
                 method: 'GET',
-                headers: {
-                    Authorization: getAuthHeader(),
-                },
+                credentials: apiCredentialsMode(),
+                headers: authHeaders(useAuthStore.getState()),
             });
 
             if (!res.ok) {
@@ -369,9 +362,8 @@ export function useImportDB() {
 
             const res = await fetch(`${API_BASE_URL}/api/v1/setting/import`, {
                 method: 'POST',
-                headers: {
-                    Authorization: getAuthHeader(),
-                },
+                credentials: apiCredentialsMode(),
+                headers: authHeaders(useAuthStore.getState()),
                 body: form,
             });
 

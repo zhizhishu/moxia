@@ -1,14 +1,9 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { API_BASE_URL } from '../client';
+import { apiCredentialsMode, authHeaders } from '../../../client';
 import { logger } from '@/lib/logger';
 import { useAuthStore } from './user';
 import type { ChannelCSVImportResult } from './types';
-export function getAuthHeader() {
-    const token = useAuthStore.getState().token;
-    if (!token) throw new Error('Not authenticated');
-    return `Bearer ${token}`;
-}
-
 export function getAPIMessage(value: unknown): string | undefined {
     if (!value || typeof value !== 'object') return undefined;
     const message = (value as { message?: unknown }).message;
@@ -31,7 +26,8 @@ export function useImportChannelCSV() {
             if (data.dryRun) form.append('dry_run', 'true');
             const res = await fetch(`${API_BASE_URL}/api/v1/channel/import-csv`, {
                 method: 'POST',
-                headers: { Authorization: getAuthHeader() },
+                credentials: apiCredentialsMode(),
+                headers: authHeaders(useAuthStore.getState()),
                 body: form,
             });
             const contentType = res.headers.get('content-type') || '';

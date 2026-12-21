@@ -471,7 +471,7 @@ func TestMCPIntegration(t *testing.T) {
 				}
 			}
 		}
-		if got := request(e, "GET", "/api/v1/mcp/stats", "", ""); got.Code != 400 {
+		if got := request(e, "GET", "/api/v1/mcp/stats", "", ""); got.Code != 401 {
 			t.Fatalf("stats without JWT=%d", got.Code)
 		}
 	})

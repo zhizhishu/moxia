@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '../../client';
 import { logger } from '@/lib/logger';
@@ -23,11 +23,12 @@ export function useLogin() {
 
     return useMutation({
         mutationFn: async (data: UserLoginRequest) => {
-            return apiClient.post<UserLoginResponse>('/api/v1/user/login', data);
+            const { expire_at, user } = await apiClient.post<UserLoginResponse>('/api/v1/user/login', data);
+            return { expire_at, user };
         },
         onSuccess: (data) => {
             // 保存到 zustand store
-            setAuth(data.token, data.expire_at, data.user);
+            setAuth(null, data.expire_at, data.user);
         },
         onError: (error) => {
             logger.error('登录失败:', error);
@@ -114,7 +115,10 @@ export function useAuth() {
         isLoading: store.isLoading,
         user: store.user,
         isAdmin: store.user?.role === 'admin',
-        logout: store.logout,
+        logout: () => {
+            // Delayed account-change callbacks must not clear a subsequently signed-in user.
+            if (useAuthStore.getState().sessionId === store.sessionId) store.logout();
+        },
     };
 }
 
@@ -138,14 +142,11 @@ export function useCheckInStatus(options?: { enabled?: boolean }) {
 export function useCheckIn() {
     const queryClient = useQueryClient();
     // 记下发起签到的会话：登出/换号后才落地的旧响应不允许把新用户资料写回 store。
-    const sessionAtStart = useRef<string | null>(null);
     return useMutation({
         mutationFn: () => apiClient.post<UserCheckInResponse>('/api/v1/user/check-in', {}),
-        onMutate: () => {
-            sessionAtStart.current = useAuthStore.getState().sessionId;
-        },
-        onSuccess: (data) => {
-            if (sessionAtStart.current !== useAuthStore.getState().sessionId) return;
+        onMutate: () => useAuthStore.getState().sessionId,
+        onSuccess: (data, _variables, sessionAtStart) => {
+            if (sessionAtStart !== useAuthStore.getState().sessionId) return;
             useAuthStore.setState({ user: data.user });
             queryClient.invalidateQueries({ queryKey: ['user', 'check-in', 'status'] });
         },
@@ -160,10 +161,11 @@ export function useRegister() {
 
     return useMutation({
         mutationFn: async (data: UserRegisterRequest) => {
-            return apiClient.post<UserLoginResponse>('/api/v1/user/register', data);
+            const { expire_at, user } = await apiClient.post<UserLoginResponse>('/api/v1/user/register', data);
+            return { expire_at, user };
         },
         onSuccess: (data) => {
-            setAuth(data.token, data.expire_at, data.user);
+            setAuth(null, data.expire_at, data.user);
         },
         onError: (error) => {
             logger.error('注册失败:', error);

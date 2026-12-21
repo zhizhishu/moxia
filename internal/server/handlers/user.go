@@ -23,7 +23,8 @@ func registerUserRoutes() {
 		AddRoute(
 			router.NewRoute("/registration-options", http.MethodGet).
 				Handle(registrationOptions),
-		)
+		).
+		AddRoute(router.NewRoute("/logout", http.MethodPost).Handle(logout))
 
 	router.NewGroupRouter("/api/v1/user").
 		Use(middleware.RequireJSON()).
@@ -132,6 +133,10 @@ func login(c *gin.Context) {
 		resp.Error(c, http.StatusBadRequest, resp.ErrInvalidJSON)
 		return
 	}
+	if retryAfter, ok := middleware.CheckLoginAllowed(c, userLogin.Username); !ok {
+		middleware.RespondRateLimited(c, retryAfter, "too many failed login attempts, please try again later")
+		return
+	}
 	result, err := account.Login(userLogin, auth.GenerateJWTToken, func() (string, int64, context.Context) {
 		return middleware.ResolveClientIP(c), time.Now().Unix(), c.Request.Context()
 	})
@@ -140,10 +145,22 @@ func login(c *gin.Context) {
 			resp.Error(c, http.StatusInternalServerError, resp.ErrInternalServer)
 			return
 		}
+		middleware.RecordLoginFailure(c, userLogin.Username)
 		resp.Error(c, http.StatusUnauthorized, resp.ErrUnauthorized)
 		return
 	}
+	middleware.RecordLoginSuccess(c, userLogin.Username)
+	middleware.SetSessionCookie(c, result.Token, result.ExpireAt)
 	resp.Success(c, result)
+}
+
+func logout(c *gin.Context) {
+	if middleware.ReadSessionCookie(c) != "" && !middleware.VerifyCookieCSRF(c) {
+		resp.Error(c, http.StatusForbidden, "cross-origin cookie request forbidden")
+		return
+	}
+	middleware.ClearSessionCookie(c)
+	resp.Success(c, "logged out")
 }
 
 func registrationOptions(c *gin.Context) {
@@ -156,6 +173,10 @@ func register(c *gin.Context) {
 		resp.Error(c, http.StatusBadRequest, resp.ErrInvalidJSON)
 		return
 	}
+	if retryAfter, ok := middleware.AllowRegisterAttempt(c); !ok {
+		middleware.RespondRateLimited(c, retryAfter, "too many registration attempts, please try again later")
+		return
+	}
 	result, err := account.Register(userRegister, middleware.ResolveClientIP(c), c.Request.Context(), auth.GenerateJWTToken)
 	if err != nil {
 		if account.TokenFailed(err) {
@@ -165,6 +186,7 @@ func register(c *gin.Context) {
 		resp.Error(c, http.StatusBadRequest, err.Error())
 		return
 	}
+	middleware.SetSessionCookie(c, result.Token, result.ExpireAt)
 	resp.Success(c, result)
 }
 
@@ -177,18 +199,8 @@ func sendVerificationCode(c *gin.Context) {
 		return
 	}
 
-	// Rate-limit IP key: middleware.ResolveClientIP resolves the real client IP via
-	// the trusted-proxy set (Cloudflare ranges + MOXIA_TRUSTED_PROXIES + the
-	// trusted_proxies setting) and CF-Connecting-IP / X-Forwarded-For, so it is
-	// accurate behind a trusted proxy and NOT spoofable from an untrusted peer. Do
-	// not read the raw CF-Connecting-IP header here — that would bypass the trust
-	// check and let an attacker forge the rate-limit key.
+	// Use the trusted proxy resolver; only a verified administrator receives the admin scope.
 	ipKey := middleware.ResolveClientIP(c)
-
-	// This route has no Auth middleware, so verify any presented bearer token
-	// the same way Auth() does (cryptographic VerifyJWTToken) and only treat the
-	// caller as admin when the token verifies AND the user is an admin. No token,
-	// an invalid token, or a non-admin user all yield isAdmin = false.
 	var bearer *string
 	if authz := c.GetHeader("Authorization"); strings.HasPrefix(authz, "Bearer ") {
 		token := strings.TrimPrefix(authz, "Bearer ")
@@ -208,10 +220,16 @@ func changePassword(c *gin.Context) {
 		resp.Error(c, http.StatusBadRequest, resp.ErrInvalidJSON)
 		return
 	}
-	if err := account.ChangePassword(middleware.CurrentUserID(c), user); err != nil {
+	userID := middleware.CurrentUserID(c)
+	if retryAfter, ok := middleware.AllowSensitiveUserAction(c, "change_password", userID); !ok {
+		middleware.RespondRateLimited(c, retryAfter, "too many password change attempts, please try again later")
+		return
+	}
+	if err := account.ChangePassword(userID, user); err != nil {
 		resp.Error(c, http.StatusBadRequest, err.Error())
 		return
 	}
+	middleware.ClearSessionCookie(c)
 	resp.Success(c, "password changed successfully")
 }
 
@@ -225,6 +243,7 @@ func changeUsername(c *gin.Context) {
 		resp.Error(c, http.StatusBadRequest, err.Error())
 		return
 	}
+	middleware.ClearSessionCookie(c)
 	resp.Success(c, "username changed successfully")
 }
 

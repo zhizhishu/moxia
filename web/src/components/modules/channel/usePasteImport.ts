@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { API_BASE_URL, authHeaders } from '@/api/client';
+import { API_BASE_URL, apiCredentialsMode, authHeaders } from '@/api/client';
 import { useChannelList } from '@/api/endpoints/channel/hooks/list';
 import { useFetchModel } from '@/api/endpoints/channel/hooks/testing';
 import type { Channel, FetchModelRequest } from '@/api/endpoints/channel/hooks/types';
@@ -46,6 +46,7 @@ async function writeChannel(action: 'create' | 'update', payload: unknown): Prom
     headers.set('Content-Type', 'application/json');
     const response = await fetch(`${API_BASE_URL}/api/v1/channel/${action}`, {
         method: 'POST', headers, body: JSON.stringify(payload),
+        credentials: typeof apiCredentialsMode === 'function' ? apiCredentialsMode() : 'same-origin',
     });
     if (!response.ok) throw { status: response.status };
     let body: unknown;

@@ -149,11 +149,11 @@ func TestCreativePNGEndpoints(t *testing.T) {
 		}
 	})
 
-	t.Run("no auth is refused as a bad request", func(t *testing.T) {
+	t.Run("no auth is refused as unauthorized", func(t *testing.T) {
 		for _, method := range []string{http.MethodPost, http.MethodGet} {
 			rec := doCreativePNG(engine, method, creativePNGPath(doneID), "", nil)
-			if rec.Code != http.StatusBadRequest {
-				t.Fatalf("%s without auth = %d, want 400", method, rec.Code)
+			if rec.Code != http.StatusUnauthorized {
+				t.Fatalf("%s without auth = %d, want 401", method, rec.Code)
 			}
 		}
 	})

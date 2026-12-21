@@ -19,7 +19,7 @@ func TestUsageReportRoutes(t *testing.T) {
 		token, path string
 		code        int
 	}{
-		{"", base, http.StatusBadRequest},
+		{"", base, http.StatusUnauthorized},
 		{f.adminJWT, base, http.StatusOK},
 		{f.userJWT, base + fmt.Sprintf("&user_id=%d", f.bob.ID), http.StatusOK},
 		{f.userJWT, base + fmt.Sprintf("&api_key_id=%d", f.keyB.ID), http.StatusForbidden},

@@ -158,7 +158,7 @@ Dynamic expressions, composed base URLs, and permission checks require source in
 
 Assembly: [internal/server/handlers/routes.go](internal/server/handlers/routes.go) → [internal/server/router/router.go](internal/server/router/router.go);
 caller: [internal/server/server.go](internal/server/server.go#L60) (RegisterRoutes before RegisterAll).
-64 groups / 306 route declarations; paths below are group-relative.
+64 groups / 307 route declarations; paths below are group-relative.
 Group middleware order is preserved. `public` means no group middleware, not an authorization conclusion.
 
 - [access_plan](internal/server/handlers/access_plan.go#L19) `/api/v1/access-plan` [Auth, AdminOnly, RequireJSON]
@@ -201,12 +201,11 @@ Group middleware order is preserved. `public` means no group middleware, not an 
 - [intervention](internal/server/handlers/intervention.go#L17) `/api/v1/intervention` [Auth, AdminOnly]
   `GET /:id`; `GET /list`; `POST /:id/abort`; `POST /:id/retry`
 - [log](internal/server/handlers/log.go#L26) `/api/v1/log` [Auth]
-  `DELETE /clear`; `GET /:id`; `GET /count`; `GET /export`; `GET /list`; `GET /model-facets`; `GET /state-snapshot`
-  `GET /storage`; `GET /stream-token`
-- [log](internal/server/handlers/log.go#L65) `/api/v1/log` [public]
+  `GET /:id`; `GET /count`; `GET /export`; `GET /list`; `GET /model-facets`; `GET /state-snapshot`; `GET /stream-token`
+- [log](internal/server/handlers/log.go#L57) `/api/v1/log` [public]
   `GET /stream`; `GET /stream-state`
-- [log](internal/server/handlers/log.go#L76) `/api/v1/log` [Auth, AdminOnly]
-  `GET /diagnostics`; `GET /health`; `POST /cleanup`
+- [log](internal/server/handlers/log.go#L68) `/api/v1/log` [Auth, AdminOnly]
+  `DELETE /clear`; `GET /diagnostics`; `GET /health`; `GET /storage`; `POST /cleanup`
 - [log_image](internal/server/handlers/log_image.go#L18) `/api/v1/log` [Auth, AdminOnly]
   `GET /image/:hash`
 - [mcp](internal/server/handlers/mcp.go#L15) `/api/v1/mcp` [Auth]
@@ -300,12 +299,12 @@ Group middleware order is preserved. `public` means no group middleware, not an 
 - [usage_report](internal/server/handlers/usage_report.go#L17) `/api/v1/stats` [Auth]
   `GET /usage-report`; `GET /usage-report.csv`
 - [user](internal/server/handlers/user.go#L22) `/api/v1/user` [public]
-  `GET /registration-options`
-- [user](internal/server/handlers/user.go#L28) `/api/v1/user` [RequireJSON]
+  `GET /registration-options`; `POST /logout`
+- [user](internal/server/handlers/user.go#L29) `/api/v1/user` [RequireJSON]
   `POST /login`; `POST /register`; `POST /send-verification-code`
-- [user](internal/server/handlers/user.go#L43) `/api/v1/user` [Auth, RequireJSON]
+- [user](internal/server/handlers/user.go#L44) `/api/v1/user` [Auth, RequireJSON]
   `GET /check-in/status`; `GET /status`; `POST /change-password`; `POST /change-username`; `POST /check-in`
-- [user](internal/server/handlers/user.go#L67) `/api/v1/user` [Auth, AdminOnly, RequireJSON]
+- [user](internal/server/handlers/user.go#L68) `/api/v1/user` [Auth, AdminOnly, RequireJSON]
   `DELETE /delete/:id`; `GET /access`; `GET /access/config`; `GET /access/detail`; `GET /balance-log`; `GET /list`
   `GET /telemetry`; `GET /usage`; `POST /balance`; `POST /batch`; `POST /create`; `POST /quota`; `POST /reset-password`
   `POST /update`
@@ -369,7 +368,7 @@ Imports below are direct handler → admin package edges, not exclusive ownershi
   Subtrees: `auditconfig/`, `channeltype/`, `decisionbase/`
 - [internal/transformer](internal/transformer) (238 Go files, including tests): inbound/unified model/outbound protocol conversion.
   Subtrees: `inbound/`, `model/`, `outbound/`
-- [internal/utils](internal/utils) (30 Go files, including tests): shared utility packages.
+- [internal/utils](internal/utils) (32 Go files, including tests): shared utility packages.
   Subtrees: `cache/`, `diff/`, `diskspace/`, `imageprobe/`, `log/`, `mime/`, `safe/`, `shutdown/`, `snowflake/`, `tokenizer/`, `xredact/`,
   `xsse/`, `xstrings/`, `xurl/`
 

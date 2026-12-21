@@ -70,6 +70,7 @@ function loadAuthStore() {
         '../../client': {
             apiClient: { get: (...args) => getImpl(...args) },
             setAuthStoreGetter: () => {},
+            logoutServerSession: () => Promise.resolve(),
             setViewerScopeGetter: () => {},
             getSharedQueryClient: () => ({}),
             resetUserCaches: () => { resets.push('reset'); },
@@ -153,7 +154,7 @@ test('late checkAuth success cannot replace a later login', async () => {
     await checking;
 
     assert.notEqual(sessionA, sessionB);
-    assert.equal(store.getState().token, 'token-b');
+    assert.equal(store.getState().token, null);
     assert.equal(store.getState().user.id, 2);
     assert.equal(store.getState().sessionId, sessionB);
 });
@@ -171,7 +172,7 @@ test('late checkAuth failure cannot log out a later login', async () => {
     pending.reject(new Error('stale 401'));
     await checking;
 
-    assert.equal(store.getState().token, 'token-b');
+    assert.equal(store.getState().token, null);
     assert.equal(store.getState().isAuthenticated, true);
     assert.equal(store.getState().user.id, 2);
     assert.equal(store.getState().sessionId, sessionB);
@@ -197,17 +198,16 @@ test('a late check-in success from the previous session cannot overwrite the new
         './types': {},
     });
 
-    const stale = useCheckIn();
-    stale.onMutate();
+    const checkin = useCheckIn();
+    const stale = checkin.onMutate();
     state.sessionId = 's_checkin_b';
     state.user = { id: 2 };
-    stale.onSuccess({ user: { id: 1 } });
+    const fresh = checkin.onMutate();
+    checkin.onSuccess({ user: { id: 1 } }, undefined, stale);
     assert.equal(state.user.id, 2, 'the stale response must not replace the later login user');
     assert.equal(invalidations.length, 0, 'and it must not refresh caches for the wrong session');
 
-    const fresh = useCheckIn();
-    fresh.onMutate();
-    fresh.onSuccess({ user: { id: 3 } });
+    checkin.onSuccess({ user: { id: 3 } }, undefined, fresh);
     assert.equal(state.user.id, 3, 'the current session still applies its own check-in result');
     assert.equal(invalidations.length, 1);
 });
@@ -250,7 +250,8 @@ test('rehydration keeps a persisted opaque session id and fills legacy state', (
         { token: 'persisted-token', expireAt: future(), isAPIKeyAuth: false, user: user(2), sessionId: 's_persisted' },
         current,
     );
-    assert.equal(restored.token, 'persisted-token');
+    assert.equal(restored.token, null);
+    assert.equal(restored.user.id, 2);
     assert.equal(restored.sessionId, 's_persisted', 'rehydration keeps the same viewer scope');
 
     const legacy = options.merge({ token: 'legacy-token', user: user(3) }, current);

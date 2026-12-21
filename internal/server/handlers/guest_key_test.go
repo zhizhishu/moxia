@@ -155,6 +155,7 @@ func TestGuestKeyManagementRejectsNonAdmin(t *testing.T) {
 var guestKeyPublicAPIRoutes = map[string]bool{
 	"GET /api/v1/user/registration-options":    true,
 	"POST /api/v1/user/login":                  true,
+	"POST /api/v1/user/logout":                 true,
 	"POST /api/v1/user/register":               true,
 	"POST /api/v1/user/send-verification-code": true,
 	"GET /api/v1/log/stream":                   true,

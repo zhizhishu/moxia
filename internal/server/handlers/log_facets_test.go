@@ -371,8 +371,8 @@ func TestLogModelFacetsRouteAndAuth(t *testing.T) {
 		return rec
 	}
 
-	// middleware.Auth() 的真实行为：完全没带凭证是 400，带了但坏掉才是 401。
-	if rec := do(facetPath, ""); rec.Code != http.StatusBadRequest {
+	// middleware.Auth() 的真实行为：未带凭证与坏凭证统一返回 401。
+	if rec := do(facetPath, ""); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("no credential: status=%d body=%s", rec.Code, rec.Body.String())
 	}
 	if rec := do(facetPath, "definitely-not-a-valid-token"); rec.Code != http.StatusUnauthorized {

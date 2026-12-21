@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { apiClient, API_BASE_URL, authHeaders } from '../client';
+import { apiClient, API_BASE_URL, apiCredentialsMode, authHeaders } from '../client';
 
 
 
@@ -144,6 +144,7 @@ export async function uploadCreativePNG(id: number, blob: Blob, generation = 1):
     headers.set('Content-Type', 'image/png');
     const res = await fetch(`${API_BASE_URL}/api/v1/model-audit/creative/items/${id}/png?generation=${generation}`, {
         method: 'POST',
+        credentials: typeof apiCredentialsMode === 'function' ? apiCredentialsMode() : 'same-origin',
         headers,
         body: blob,
     });

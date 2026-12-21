@@ -4,18 +4,39 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/zhizhishu/moxia/internal/db"
 	"github.com/zhizhishu/moxia/internal/model"
+	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 )
+
+var (
+	dummyPasswordOnce sync.Once
+	dummyPasswordHash []byte
+)
+
+func dummyUserPasswordHash() []byte {
+	dummyPasswordOnce.Do(func() {
+		// This fixed input is never an account credential.
+		hash, err := bcrypt.GenerateFromPassword([]byte("moxia-no-account"), bcrypt.DefaultCost)
+		if err != nil {
+			panic("cannot initialize dummy password hash")
+		}
+		dummyPasswordHash = hash
+	})
+	return dummyPasswordHash
+}
 
 func UserVerify(username, password string) (model.User, error) {
 	user, err := UserGetByUsername(username)
 	if err != nil {
+		_ = bcrypt.CompareHashAndPassword(dummyUserPasswordHash(), []byte(password))
 		return model.User{}, fmt.Errorf("incorrect username")
 	}
 	if !user.IsActive() {
+		_ = bcrypt.CompareHashAndPassword(dummyUserPasswordHash(), []byte(password))
 		return model.User{}, fmt.Errorf("user disabled")
 	}
 	if err := user.ComparePassword(password); err != nil {

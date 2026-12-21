@@ -17,10 +17,11 @@ import (
 )
 
 func FetchModels(ctx context.Context, request model.Channel) ([]string, error) {
-	client, err := ChannelHttpClient(&request)
+	client, err := adminProbeHTTPClient(&request)
 	if err != nil {
 		return nil, err
 	}
+	defer client.CloseIdleConnections()
 	fetchModel := make([]string, 0)
 	switch request.Type {
 	case outbound.OutboundTypeAnthropic:
@@ -53,11 +54,7 @@ func FetchModels(ctx context.Context, request model.Channel) ([]string, error) {
 	return fetchModel, nil
 }
 
-// refer: https://platform.openai.com/docs/api-reference/models/list
-// ensureFetchModelsOK returns a clear error when the upstream model-list request
-// failed with a non-2xx status, instead of letting json.Decode fail cryptically
-// on an HTML/error body (the classic "looks like empty model list / invalid
-// character" symptom). On 2xx it leaves the body untouched for decoding.
+// Report non-2xx responses before decoding a model list.
 func ensureFetchModelsOK(resp *http.Response) error {
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		return nil
@@ -74,9 +71,7 @@ func ensureFetchModelsOK(resp *http.Response) error {
 }
 
 func fetchOpenAIModels(client *http.Client, ctx context.Context, request model.Channel) ([]string, error) {
-	// Custom (type 6) channels store a full request URL instead of a base URL, so
-	// their model list has to be derived. They get their own bounded candidate
-	// ladder (see fetchCustomChannelModels) instead of the single join below.
+	// Custom channels use their own bounded candidate list.
 	if request.Type == outbound.OutboundTypeCustomOpenAIChat {
 		return fetchCustomChannelModels(client, ctx, request)
 	}
@@ -86,6 +81,9 @@ func fetchOpenAIModels(client *http.Client, ctx context.Context, request model.C
 		return nil, err
 	}
 
+	if err := xurl.ValidateAdminOutboundURL(modelURL); err != nil {
+		return nil, err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, modelURL, nil)
 	if err != nil {
 		return nil, err
@@ -298,6 +296,9 @@ func fetchCustomChannelModels(client *http.Client, ctx context.Context, request 
 // channel's own credentials (Bearer key plus every configured custom header), the
 // same way the OpenAI-compatible fetch path does.
 func fetchCustomChannelModelsOnce(client *http.Client, ctx context.Context, request model.Channel, modelURL string) ([]string, error) {
+	if err := xurl.ValidateAdminOutboundURL(modelURL); err != nil {
+		return nil, err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, modelURL, nil)
 	if err != nil {
 		return nil, errors.New("the request could not be built from the channel URL")
@@ -344,6 +345,8 @@ func fetchCustomChannelModelsOnce(client *http.Client, ctx context.Context, requ
 // the UI and the logs.
 func customModelsTransportCause(err error) string {
 	switch {
+	case errors.Is(err, xurl.ErrBlockedOutboundTarget):
+		return xurl.ErrBlockedOutboundTarget.Error()
 	case errors.Is(err, context.DeadlineExceeded):
 		return "the request timed out"
 	case errors.Is(err, context.Canceled):
@@ -367,12 +370,10 @@ func fetchGeminiModels(client *http.Client, ctx context.Context, request model.C
 			return nil, err
 		}
 
-		req, err := http.NewRequestWithContext(
-			ctx,
-			http.MethodGet,
-			modelURL,
-			nil,
-		)
+		if err := xurl.ValidateAdminOutboundURL(modelURL); err != nil {
+			return nil, err
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, modelURL, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -431,12 +432,10 @@ func fetchAnthropicModels(client *http.Client, ctx context.Context, request mode
 			return nil, err
 		}
 
-		req, err := http.NewRequestWithContext(
-			ctx,
-			http.MethodGet,
-			modelURL,
-			nil,
-		)
+		if err := xurl.ValidateAdminOutboundURL(modelURL); err != nil {
+			return nil, err
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, modelURL, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -463,13 +462,7 @@ func fetchAnthropicModels(client *http.Client, ctx context.Context, request mode
 
 		if err := ensureFetchModelsOK(resp); err != nil {
 			if len(allModels) == 0 {
-				// Some Anthropic-compatible upstreams (new-api-style proxies) reject
-				// the native Anthropic model-list auth (X-Api-Key) and only serve an
-				// OpenAI-style /v1/models behind Bearer auth, returning 401
-				// "no token provided". Fall back to the OpenAI-style listing (same
-				// fallback as the empty-result case below) instead of surfacing the
-				// auth error. Real Anthropic upstreams accept X-Api-Key and never
-				// reach this branch.
+				// Some compatible gateways only serve the OpenAI-style list with Bearer auth.
 				return fetchOpenAIModels(client, ctx, request)
 			}
 			break

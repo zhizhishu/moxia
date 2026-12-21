@@ -38,14 +38,6 @@ func registerLogRoutes() {
 				Handle(exportLog),
 		).
 		AddRoute(
-			router.NewRoute("/clear", http.MethodDelete).
-				Handle(clearLog),
-		).
-		AddRoute(
-			router.NewRoute("/storage", http.MethodGet).
-				Handle(getLogStorage),
-		).
-		AddRoute(
 			router.NewRoute("/stream-token", http.MethodGet).
 				Handle(getStreamToken),
 		).
@@ -76,6 +68,14 @@ func registerLogRoutes() {
 	router.NewGroupRouter("/api/v1/log").
 		Use(middleware.Auth()).
 		Use(middleware.AdminOnly()).
+		AddRoute(
+			router.NewRoute("/clear", http.MethodDelete).
+				Handle(clearLog),
+		).
+		AddRoute(
+			router.NewRoute("/storage", http.MethodGet).
+				Handle(getLogStorage),
+		).
 		AddRoute(router.NewRoute("/diagnostics", http.MethodGet).Handle(getLogDiagnostics)).
 		AddRoute(
 			router.NewRoute("/health", http.MethodGet).
@@ -171,11 +171,7 @@ func countLog(c *gin.Context) {
 }
 
 func clearLog(c *gin.Context) {
-	scope := logScopeFromContext(c)
-	if middleware.CurrentUserIsAdmin(c) {
-		scope = model.RelayLogScope{}
-	}
-	if err := adminlogs.Clear(c.Request.Context(), &scope); err != nil {
+	if err := adminlogs.Clear(c.Request.Context(), &model.RelayLogScope{}); err != nil {
 		resp.Error(c, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -213,11 +209,7 @@ func getLog(c *gin.Context) {
 }
 
 func getLogStorage(c *gin.Context) {
-	scope := logScopeFromContext(c)
-	if middleware.CurrentUserIsAdmin(c) {
-		scope = model.RelayLogScope{}
-	}
-	storage, err := adminlogs.Storage(c.Request.Context(), &scope)
+	storage, err := adminlogs.Storage(c.Request.Context(), &model.RelayLogScope{})
 	if err != nil {
 		resp.Error(c, http.StatusInternalServerError, err.Error())
 		return

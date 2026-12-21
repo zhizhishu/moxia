@@ -4,12 +4,27 @@ import (
 	"context"
 	"net/http"
 	"time"
+
+	"github.com/zhizhishu/moxia/internal/utils/xurl"
 )
 
 func GetUrlDelay(httpClient *http.Client, url string, ctx context.Context) (int, error) {
+	if err := xurl.ValidateAdminOutboundURL(url); err != nil {
+		return 0, err
+	}
 	start := time.Now()
-	req, _ := http.NewRequestWithContext(ctx, http.MethodHead, url, nil)
-	resp, err := httpClient.Do(req)
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, url, nil)
+	if err != nil {
+		return 0, err
+	}
+	if err := validateDelayDestination(req); err != nil {
+		return 0, err
+	}
+	client, err := guardedDelayClient(httpClient)
+	if err != nil {
+		return 0, err
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return 0, err
 	}

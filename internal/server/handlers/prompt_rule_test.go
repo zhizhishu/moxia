@@ -128,8 +128,8 @@ func TestPromptRuleAuthGates(t *testing.T) {
 	promptRuleAdminDB(t)
 	engine := promptRuleRouter()
 
-	if rec := promptRuleDo(t, engine, http.MethodGet, "/api/v1/prompt-rule/list", "", ""); rec.Code != http.StatusBadRequest {
-		t.Fatalf("missing token on GET: want 400, got %d %s", rec.Code, rec.Body.String())
+	if rec := promptRuleDo(t, engine, http.MethodGet, "/api/v1/prompt-rule/list", "", ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("missing token on GET: want 401, got %d %s", rec.Code, rec.Body.String())
 	}
 	if rec := promptRuleDo(t, engine, http.MethodPost, "/api/v1/prompt-rule/create", "not-a-token", "{}"); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("bad token: want 401, got %d %s", rec.Code, rec.Body.String())

@@ -78,7 +78,7 @@ func TestLogDiagnosticsAuthAndValidation(t *testing.T) {
 	assertRefusalBody(t, doSettingAuthRequest(engine, http.MethodGet, "/api/v1/setting/secret?key=admin_access_token", settingAuthAdminToken, nil), 403)
 	call("", jwtBearer(t, admin), 200)
 	call("", jwtBearer(t, user), 403)
-	call("", "", 400)
+	call("", "", 401)
 	call("", "invalid", 401)
 	for _, query := range []string{"hours=0", "hours=721", "hours=abc", "hours=1&start_time=1&end_time=2", "start_time=1", "start_time=200&end_time=100", "start_time=1&end_time=2678401", "limit=0", "limit=abc", "channel_id=abc", "api_key_id=-1", "user_id=0"} {
 		call("?"+query, settingAuthAdminToken, 400)

@@ -1,5 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiClient, API_BASE_URL } from '../client';
+import { apiCredentialsMode, authHeaders } from '../../../client';
 import { useAuthStore } from './user';
 import { logger } from '@/lib/logger';
 import { saveStreamToFile } from '@/lib/log-export';
@@ -24,12 +25,6 @@ export async function fetchLogById(id: number): Promise<RelayLog> {
  */
 export async function fetchLogImage(hash: string, signal?: AbortSignal): Promise<Blob> {
     return apiClient.getBlob(`/api/v1/log/image/${hash}`, { signal });
-}
-
-function getAuthHeader(): string {
-    const token = useAuthStore.getState().token;
-    if (!token) throw new Error('Not authenticated');
-    return `Bearer ${token}`;
 }
 
 function exportFilename(startTime?: number, endTime?: number) {
@@ -65,7 +60,8 @@ export function useExportLogs() {
             if (params.upstream_model_mismatch === false) query.set('upstream_model_mismatch', '0');
             const res = await fetch(`${API_BASE_URL}/api/v1/log/export?${query.toString()}`, {
                 method: 'GET',
-                headers: { Authorization: getAuthHeader() },
+                credentials: apiCredentialsMode(),
+                headers: authHeaders(useAuthStore.getState()),
                 signal: params.signal,
             });
             if (!res.ok) {

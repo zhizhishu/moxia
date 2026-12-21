@@ -17,34 +17,39 @@ import (
 
 func Auth() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		token := c.GetHeader("Authorization")
+		token := strings.TrimSpace(c.GetHeader("Authorization"))
+		transport, method := "bearer", "jwt"
 		if token == "" {
-			resp.Error(c, http.StatusBadRequest, resp.ErrBadRequest)
+			transport = "cookie"
+			token = ReadSessionCookie(c)
+		} else if len(token) >= 7 && strings.EqualFold(token[:7], "Bearer ") {
+			token = strings.TrimSpace(token[7:])
+		}
+		if token == "" {
+			resp.Error(c, http.StatusUnauthorized, resp.ErrUnauthorized)
 			c.Abort()
 			return
 		}
-		bearer := strings.TrimPrefix(token, "Bearer ")
-		user, ok := auth.VerifyJWTToken(bearer)
+		user, ok := auth.VerifyJWTToken(token)
+		if !ok && transport == "bearer" {
+			user, ok = auth.VerifyAdminAccessToken(token)
+			method = "admin_token"
+		}
 		if !ok {
-			// Long-lived admin access token fallback for automation/CLI that cannot hold
-			// a short-lived login JWT. Only matches a non-empty configured token (empty =
-			// disabled, never a backdoor); see auth.VerifyAdminAccessToken.
-			if admin, matched := auth.VerifyAdminAccessToken(bearer); matched {
-				// Distinguish the credential kind so handlers can refuse to let an
-				// automation token export a secret (see setting.getSettingSecret).
-				// The settings group guards site secrets with a WHITELIST on the other
-				// value ("jwt"), so renaming these markers denies loudly rather than
-				// silently opening a hole.
-				c.Set("auth_method", "admin_token")
-				SetCurrentUser(c, admin)
-				c.Next()
-				return
+			if transport == "cookie" {
+				ClearSessionCookie(c)
 			}
 			resp.Error(c, http.StatusUnauthorized, resp.ErrUnauthorized)
 			c.Abort()
 			return
 		}
-		c.Set("auth_method", "jwt")
+		if transport == "cookie" && !VerifyCookieCSRF(c) {
+			resp.Error(c, http.StatusForbidden, "cross-origin cookie request forbidden")
+			c.Abort()
+			return
+		}
+		c.Set("auth_method", method)
+		c.Set("auth_transport", transport)
 		SetCurrentUser(c, user)
 		c.Next()
 	}

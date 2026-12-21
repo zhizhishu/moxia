@@ -4,6 +4,23 @@ import { HttpStatus } from './types';
 
 export const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || '.';
 
+export function apiCredentialsMode(): RequestCredentials {
+    return /^(?:https?:)?\/\//i.test(API_BASE_URL) ? 'include' : 'same-origin';
+}
+
+// A late logout response carries Set-Cookie. Wait for it before issuing a new login.
+let pendingLogout: Promise<void> | null = null;
+
+export async function logoutServerSession(): Promise<void> {
+    if (typeof fetch !== 'function') return;
+    if (!pendingLogout) {
+        pendingLogout = fetch(`${API_BASE_URL}/api/v1/user/logout`, {
+            method: 'POST', credentials: apiCredentialsMode(),
+        }).then(() => {}, () => {}).finally(() => { pendingLogout = null; });
+    }
+    await pendingLogout;
+}
+
 /**
  * 请求失败时抛出的错误对象：保留 HTTP 状态码和响应体细节，
  * 方便调用方用 `instanceof ApiRequestError` / `error.code` 分支，
@@ -133,7 +150,7 @@ function sanitizeErrorMessage(value: string): string {
 /**
  * 处理响应
  */
-async function handleResponse<T>(response: Response, identity: RequestIdentity = currentRequestIdentity()): Promise<T> {
+async function handleResponse<T>(response: Response, identity: RequestIdentity, logoutOn401 = true): Promise<T> {
     const contentType = response.headers.get('content-type');
     const isJson = contentType?.includes('application/json');
 
@@ -154,7 +171,7 @@ async function handleResponse<T>(response: Response, identity: RequestIdentity =
             payload && 'details' in payload ? payload.details : payload,
         );
 
-        handleError(error, identity);
+        if (logoutOn401) handleError(error, identity);
         throw error;
     }
 
@@ -170,7 +187,8 @@ async function handleResponse<T>(response: Response, identity: RequestIdentity =
  * 带上登录 token 的请求头（从 zustand store 取）。也导出给需要裸 fetch 的
  * 端点用（如鹈鹕 PNG 的字节上传——apiClient.post 只会发 JSON）。
  */
-export function authHeaders(): Headers {
+export function authHeaders(state?: { isAuthenticated: boolean; token: string | null; user: unknown }): Headers {
+    if (state && !state.isAuthenticated && !state.token && !state.user) throw new Error('Not authenticated');
     const headers = new Headers();
     const token = currentAuthToken();
     if (token) {
@@ -194,6 +212,7 @@ async function requestBlob(path: string, options?: { signal?: AbortSignal }): Pr
     const identity = currentRequestIdentity();
     const response = await fetch(`${API_BASE_URL}${path}`, {
         method: 'GET',
+        credentials: apiCredentialsMode(),
         headers: authHeaders(),
         signal: options?.signal,
     });
@@ -212,8 +231,11 @@ async function request<T>(
     body?: BodyInit,
     params?: Record<string, string | number | boolean>,
     // 可选：调用方传入 AbortSignal 以取消这单次请求（不传时行为完全不变）。
-    options?: { signal?: AbortSignal }
+    options?: { signal?: AbortSignal; logoutOn401?: boolean }
 ): Promise<T> {
+    if (pendingLogout && method === 'POST' && (path === '/api/v1/user/login' || path === '/api/v1/user/register')) {
+        await pendingLogout;
+    }
     // 构建 URL
     const searchParams = params ? new URLSearchParams(
         Object.entries(params).map(([k, v]) => [k, String(v)])
@@ -232,12 +254,13 @@ async function request<T>(
     // 发送请求
     const response = await fetch(url.toString(), {
         method,
+        credentials: apiCredentialsMode(),
         headers,
         body,
         signal: options?.signal,
     });
 
-    return handleResponse<T>(response, identity);
+    return handleResponse<T>(response, identity, options?.logoutOn401);
 }
 
 /**
@@ -247,7 +270,7 @@ export const apiClient = {
     /**
      * GET 请求
      */
-    get: <T>(path: string, params?: Record<string, string | number | boolean>, options?: { signal?: AbortSignal }): Promise<T> =>
+    get: <T>(path: string, params?: Record<string, string | number | boolean>, options?: { signal?: AbortSignal; logoutOn401?: boolean }): Promise<T> =>
         request<T>('GET', path, undefined, params, options),
 
     /**

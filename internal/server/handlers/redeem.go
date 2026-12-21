@@ -99,7 +99,12 @@ func redeemCode(c *gin.Context) {
 		resp.Error(c, http.StatusBadRequest, resp.ErrInvalidJSON)
 		return
 	}
-	user, err := op.RedeemCodeRedeem(req.Code, middleware.CurrentUserID(c), c.Request.Context())
+	userID := middleware.CurrentUserID(c)
+	if retryAfter, ok := middleware.AllowSensitiveUserAction(c, "redeem", userID); !ok {
+		middleware.RespondRateLimited(c, retryAfter, "too many redeem attempts, please try again later")
+		return
+	}
+	user, err := op.RedeemCodeRedeem(req.Code, userID, c.Request.Context())
 	if err != nil {
 		resp.Error(c, http.StatusBadRequest, err.Error())
 		return

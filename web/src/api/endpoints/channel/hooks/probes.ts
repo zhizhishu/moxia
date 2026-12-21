@@ -1,7 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiClient, API_BASE_URL } from '../client';
 import { logger } from '@/lib/logger';
-import { getAuthHeader, getAPIMessage } from './import-csv';
+import { apiCredentialsMode, authHeaders } from '../../../client';
+import { useAuthStore } from './user';
+import { getAPIMessage } from './import-csv';
 /** One open or half-open breaker entry of a channel (key × model, optionally endpoint/capability). */
 export interface ChannelCircuitEntry {
     key_id: number;
@@ -169,9 +171,12 @@ export function useRunChannelProbe() {
 
     return useMutation({
         mutationFn: async (data: ChannelProbeRequest): Promise<ChannelProbeResult> => {
+            const headers = authHeaders(useAuthStore.getState());
+            headers.set('Content-Type', 'application/json');
             const res = await fetch(`${API_BASE_URL}/api/v1/channel/probe`, {
                 method: 'POST',
-                headers: { Authorization: getAuthHeader(), 'Content-Type': 'application/json' },
+                credentials: apiCredentialsMode(),
+                headers,
                 body: JSON.stringify(data),
             });
             const contentType = res.headers.get('content-type') || '';

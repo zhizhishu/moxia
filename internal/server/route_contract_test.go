@@ -21,7 +21,7 @@ import (
 	"github.com/zhizhishu/moxia/internal/server/router"
 )
 
-// Frozen independently: 42 files, 64 groups, 306 unique METHOD FullPath pairs.
+// Frozen independently: 42 files, 64 groups, 307 unique METHOD FullPath pairs.
 // Never regenerate from the engine; MCP endpoints belong to Start, not this set.
 const routeContractBaseline = `DELETE /api/v1/access-plan/billing-model-rule/delete/:id
 DELETE /api/v1/access-plan/billing-profile/delete/:id
@@ -273,6 +273,7 @@ POST /api/v1/user/change-username
 POST /api/v1/user/check-in
 POST /api/v1/user/create
 POST /api/v1/user/login
+POST /api/v1/user/logout
 POST /api/v1/user/quota
 POST /api/v1/user/register
 POST /api/v1/user/reset-password
@@ -368,7 +369,7 @@ stats.go 3 11
 tasks.go 1 5
 update.go 1 5
 usage_report.go 1 2
-user.go 4 23
+user.go 4 24
 user_quota.go 2 3
 video_task.go 1 1
 videos.go 1 11`
@@ -405,8 +406,8 @@ func TestRouteContractRegisterAllOnTwoEngines(t *testing.T) {
 func routeContractWant(t *testing.T) []string {
 	t.Helper()
 	want := strings.Split(routeContractBaseline, "\n")
-	if len(want) != 306 || !sort.StringsAreSorted(want) {
-		t.Fatal("frozen baseline must have 306 sorted entries")
+	if len(want) != 307 || !sort.StringsAreSorted(want) {
+		t.Fatal("frozen baseline must have 307 sorted entries")
 	}
 	for i := 1; i < len(want); i++ {
 		if want[i] == want[i-1] {
@@ -702,10 +703,13 @@ func routeContractAuth(t *testing.T, entry routeContractEntry) {
 	public := map[string]string{
 		"GET /api/v1/user/registration-options":    "registrationOptions",
 		"POST /api/v1/user/login":                  "login",
+		"POST /api/v1/user/logout":                 "logout",
 		"POST /api/v1/user/register":               "register",
 		"POST /api/v1/user/send-verification-code": "sendVerificationCode",
 	}
 	adminRoutes := map[string]string{
+		"DELETE /api/v1/log/clear":     "clearLog",
+		"GET /api/v1/log/storage":      "getLogStorage",
 		"GET /api/v1/routing/snapshot": "getRoutingSnapshot",
 	}
 	if handler, ok := adminRoutes[entry.key]; ok {
